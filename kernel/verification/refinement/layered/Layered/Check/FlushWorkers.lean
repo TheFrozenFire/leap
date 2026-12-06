@@ -1,16 +1,17 @@
+import Layered.Check.VerifierFrameTheorem
 import Layered.Check.WorkerAttempts
+import Layered.Check.WorkerEpilogue
+import LeapRefinement.Host.DiagnosticMapErr
 import Layered.Check.FlushOwner
 import Layered.Check.FlushIdle
 import Layered.Check.FlushFields
 import Layered.Check.PoolReaders
 
-/-! Declaration certificates and pooled stores of accepted, dispatched workers. -/
+/-! Checks accepted by every dispatched worker and the store pool after the batch settles. -/
 
 set_option autoImplicit false
-
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
-
 namespace Layered.Check
 
 private theorem worker_checkpoint_eq {a b : term.Terms}
@@ -79,10 +80,6 @@ private theorem worker_entry_returns {R : Type} (ri : parse.Ranges R)
       (∀ n, (staticWorld fork pb.env j.context j.context.known).authorized n → NatReservedOK (staticWorld fork pb.env j.context j.context.known)) ∧
       j.decl.ty.val < arenaLen fork.scope.nodes ∧ ∀ v, j.value = some v → v.val < arenaLen fork.scope.nodes)
     (unique : ∀ j ∈ pb.jobs.val, ∀ k ∈ pb.jobs.val, j.context.generation = k.context.generation → j.context = k.context)
-    (epilogue : ∀ {t0 t1 s0 s1 job base b0 b1}, parse.check_one t0 pb.env s0 job base b0 = Result.ok ((t1, s1, .Ok ()), b1) →
-      ∃ next keep, parse.check_job t0 pb.env s0 job = Result.ok (next, keep, .Ok ()) ∧
-        ((t1 = next ∧ s1 = keep ∧ term.Terms.checkpoint next = Result.ok base) ∨
-          (term.Terms.rewind next base = Result.ok t1 ∧ (nbe.Store.release_values keep = Result.ok s1 ∨ nbe.Store.clear keep = Result.ok s1))))
     (run : parse.worker_entry ri fork pb.env initial pb.jobs.slice pb.order.slice ranges pb.store_budget =
       Result.ok ((res, returned, lr, pan, covered), flag)) :
     WorkerStorePost (WorkerStoreAt fork pb initial returned) returned res ∧
@@ -108,7 +105,7 @@ private theorem worker_entry_returns {R : Type} (ri : parse.Ranges R)
     have envT := env.grow (arenaExtends_of_cells nc) hl.mem lv.mem (arenaExtends_of_cells lc)
     have world := staticWorld_congr_env_cells (kn := job.context.known) dead env envT nc lc (fun _ => rfl) (fun _ => rfl)
     have length := arenaLen_le_of_extends hs.terms.nodesWF st.terms.nodesWF (arenaExtends_of_cells nc)
-    obtain ⟨next, keep, jobRun, finish⟩ := epilogue one
+    obtain ⟨next, keep, jobRun, finish⟩ := check_one_checkpoint one
     obtain ⟨st', lv', it', np, mp, lp, nt, mt, lt_, ck', nc', mc', lc', gen, key, hold, ⟨G, inv, empty⟩, cert⟩ :=
       worker_finish_success vf member entry res st lv it private_ tail envT (closed.of_cells (funext nc)) (world ▸ nat)
         safe dead ⟨lt_of_lt_of_le ty length, fun v h => lt_of_lt_of_le (value v h) length⟩ (mark.trans ck) jobRun finish
@@ -148,22 +145,29 @@ private theorem DeclsClosed.snapshot {a b : term.Terms} {owner reader : env.Envi
     fun m d hit root mem i k below read nm hm => spells (nat m d (decls ▸ hit) root mem i k below read nm hm),
     fun m d hit root mem i k below read nm hm => spells (str m d (decls ▸ hit) root mem i k below read nm hm)⟩
 
+private theorem settle_map_err {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {t t'}
+    (h : core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t')) : r = .Ok () ∧ t' = t := by
+  cases r with
+  | Ok u =>
+    rw [Leap.Host.mapErrDiag_ok] at h
+    cases Result.ok_injective h
+    exact ⟨rfl, rfl⟩
+  | Err e =>
+    rw [Leap.Host.mapErrDiag_err] at h
+    obtain ⟨⟨_, _⟩, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h
+
+-- Elaborating the dependent submit and settle frame tuples needs the larger heartbeat budget.
 set_option maxHeartbeats 1500000 in
-/-- A successful flush preserves the pool and certifies its jobs whenever the worker epilogue keeps successful stores at the worker checkpoint. -/
-theorem flush_workers_of_checkpoint
+/-- A successful flush drains the original jobs with certificates at the final owner and preserves every returned store's invariant. -/
+theorem flush_workers
     (pool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool)) (f : F)
       (h : parse.checkers.Handle T) (r : T), parse.checkers.run inst f = Result.ok (.Ok h) →
       h.wait = Result.ok (.Ok r) → ∃ b, inst.call_once f () = Result.ok (r, b))
     (catchWorker : ∀ {S O A F : Type} (inst : core.ops.function.FnOnce F (S × O) (A × O)) (s : S) (o o' : O) (f : F) (a : A),
       parse.catch_worker inst s o f = Result.ok (.Ok a, o') → inst.call_once f (s, o) = Result.ok (a, o'))
-    (arc : ArcGetMutLaw)
-    (mapErr : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
-      Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
-    (vf : VerifierFrame)
-    (epilogue : ∀ {ev t0 t1 s0 s1 job base b0 b1}, parse.check_one t0 ev s0 job base b0 = Result.ok ((t1, s1, .Ok ()), b1) →
-      ∃ next keep, parse.check_job t0 ev s0 job = Result.ok (next, keep, .Ok ()) ∧
-        ((t1 = next ∧ s1 = keep ∧ term.Terms.checkpoint next = Result.ok base) ∨
-          (term.Terms.rewind next base = Result.ok t1 ∧ (nbe.Store.release_values keep = Result.ok s1 ∨ nbe.Store.clear keep = Result.ok s1))))
+    (arc : ArcBaseGetMutLaw)
     {a b : parse.Input} {rows ownerCtx} (hs : StoreOK a.t.u.levels a.t.scope) (hl : LevelArenaWF a.t.u.levels) (hi : InstOK a.t)
     (tables : FlushNameTablesOK a.env) (env : EnvOK a.t a.env ownerCtx rows) (batch : a.pending_batch = none)
     (entries : ∀ s ∈ a.stores.val, StorePoolEntryOK a rows s)
@@ -177,7 +181,8 @@ theorem flush_workers_of_checkpoint
     (run : a.flush = Result.ok (.Ok (), b)) :
     (∀ s ∈ b.stores.val, StorePoolEntryOK b rows s) ∧
       ∀ job ∈ a.jobs.val, DeclDerivesCert (staticWorld b.t b.env job.context job.context.known) job.decl job.value job.theorem := by
-  obtain ⟨_, _, emptyJobs, _, noBatch, frame⟩ := flush_owner_frame pool (fun _ _ _ => arc _ _ _) mapErr hs hl hi tables env run
+  have mapErr := fun r t out h => @settle_map_err r t out h
+  obtain ⟨_, _, emptyJobs, _, noBatch, frame⟩ := flush_owner_frame pool arc mapErr hs hl hi tables env run
   have reset := (flush_verdict_fields mapErr run).1
   obtain ⟨_, _, _, _, _, _, _, _, first, second, before, mid, after⟩ := flush_ok (fun _ _ _ h => (mapErr _ _ _ h).1) run
   obtain ⟨_, firstEq⟩ := finish_without_batch_eq mapErr batch before
@@ -189,7 +194,7 @@ theorem flush_workers_of_checkpoint
   obtain ⟨pb, tBase, installed, _, sameJobs, pbD, pbM, pbN, pbK, pbEnv, _, _, _, _, _, _, secondTables,
     secondEnv, _, _, _, _, _, _, _, _, _, _, _, _, baseN, _, baseL, _, secondStore, secondLevels, secondInst,
     _, _, _, remaining, worker⟩ := submit_jobs_ok (inp := {a with transaction_failed := true})
-      (inp' := {second with transaction_failed := true}) pool (fun _ _ _ => arc _ _ _) (StorePoolEntryOK a rows)
+      (inp' := {second with transaction_failed := true}) pool arc (StorePoolEntryOK a rows)
       (fun _ _ clone seed => .inl (seed_pool_with_holder base clone seed)) entries hs hl hi tables submit
   have kept (s) (entry : StorePoolEntryOK a rows s) := frame.pool_entry hl reset emptyJobs noBatch entry
   have waited {d : parse.Dispatched} (hd : d ∈ second.pending.val) {s lr pan cov}
@@ -220,12 +225,12 @@ theorem flush_workers_of_checkpoint
       obtain ⟨_, denotes, _⟩ := closedTerm
       obtain ⟨_, cell, _⟩ := rawDenotes_children denotes
       exact arenaCell_some_lt sf.terms.nodesWF (hn _ _ cell)
-    obtain ⟨post, coverage⟩ := worker_entry_returns ri catchWorker vf saved sf lf if_ ⟨pn,pm,pl⟩ ⟨tn,tm,tl⟩
+    obtain ⟨post, coverage⟩ := worker_entry_returns ri catchWorker (verifierFrame_of_base arc) saved sf lf if_ ⟨pn,pm,pl⟩ ⟨tn,tm,tl⟩
       (closed.snapshot nc pbD pbM pbK) (fun j mem => by
         obtain ⟨_, kj, safe, dead, _, _, nat, ty, val⟩ := jobFacts j (sameJobs ▸ mem)
         refine ⟨(reader mem).1, fun i text o ht hv => (resolve_dead _ _ _ _ dead).trans (kj i text o ht hv), safe, dead,
           (reader mem).2 ▸ nat, bounded ty, fun v hv => bounded (val v (by simp [hv]))⟩)
-      (fun j hj k hk => unique j (sameJobs ▸ hj) k (sameJobs ▸ hk)) epilogue call
+      (fun j hj k hk => unique j (sameJobs ▸ hj) k (sameJobs ▸ hk)) call
     refine ⟨?_, fun r hr p lo high => ?_⟩
     · rcases post with rfl | ⟨j, mem, gen, _, holder, G, inv, empty⟩
       · exact kept _ entry

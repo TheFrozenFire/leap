@@ -98,9 +98,7 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
     (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = ok kn)
     (cached : CachedContextOK input) (hclosed : DeclsClosed input.t input.env)
-    (unpacked : input.env.name_map.flat = none) (idle : input.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input.views.local = ok 0#usize)
+    (unpacked : input.env.name_map.flat = none) (route : SpellingRouteTotal input)
     (checks : HolderOK input.t input.env input.checks.verdict_known input.checks.native)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
     (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
@@ -172,7 +170,7 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
   have hRN := recursorNamesFrame_of hRA
   obtain ⟨recorded, ctx, u, store, taken, ops, -, hr, capture, select, -, -, shape, -, clean, -, hokR, hlwR, hiR,
     heC, hn, hl, hvC, holder, hcl, -⟩ :=
-    check_block_recorded vf hokI hlwI hinstI hEI cached hclosed unpacked idle localLen checks base h
+    check_block_recorded vf hokI hlwI hinstI hEI cached hclosed unpacked route checks base h
   obtain ⟨ushape, -⟩ := input_context_progress capture
   obtain ⟨ureset, usource, -⟩ := input_context_cached cached capture
   obtain ⟨-, -, -, htk, -⟩ := package_store_fields select
@@ -416,9 +414,7 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
     (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = ok kn)
     (cached : CachedContextOK input) (hclosed : DeclsClosed input.t input.env)
-    (unpacked : input.env.name_map.flat = none) (idle : input.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input.views.local = ok 0#usize)
+    (unpacked : input.env.name_map.flat = none) (route : SpellingRouteTotal input)
     (checks : HolderOK input.t input.env input.checks.verdict_known input.checks.native)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
     (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
@@ -466,6 +462,7 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
         inductive.install_inductive_metadata out4 (alloc.vec.Vec.deref inds) recursive reflexive nested res
           (alloc.vec.Vec.deref ils) = ok input5 ∧
         inductive.validate_all input5 used1 = ok (.Ok (), out)) ∧
+      SpellingRouteTotal input3 ∧
       (∀ R : U32 → Option env.Decl, StoreOK out4.t.u.levels out4.t.scope → LevelArenaWF out4.t.u.levels →
         InstOK out4.t → EnvOK out4.t out4.env synthetic.Context.LIVE R →
         res.val < arenaLen out4.t.u.levels → (∀ i ∈ inds.val, DeclFacts out4.t out4.env i.d) →
@@ -485,12 +482,16 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
                 ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = ok (.Ok (), t')) := by
   obtain ⟨recorded, ctx, hr, hre, hn, hl, hokR, hlwR, hiR, heC, hvC, holder, clean, hrr, hrs, hrb, hrv, hcl, input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, used, hi0, hcI, hcC, -, hnd, htk,
     hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, -, hnt3, hrecR, hused, hG, -, hd3, input1, _, _, _, hlit, hrrn⟩ :=
-    check_block_front hRA vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks base hntI hnp h
+    check_block_front hRA vf hokI hlwI hinstI hEI hKI cached hclosed unpacked route checks base hntI hnp h
   obtain ⟨used1, input5, hu1, hinst, hval⟩ := hG rfl
+  have literalFrame := check_block_literals_input hlit
+  have literalRoute : SpellingRouteTotal input1 := route.of_frame
+    (literalFrame.2.2.2.1.1.trans hrv) (fun _ _ => by rw [literalFrame.1, hre])
+  have generatedRoute := reserved_recursor_names_route literalRoute (by rw [literalFrame.1, hre]; exact hntI) hrrn
   refine ⟨recorded, ctx, hr, hre, hn, hl, hokR, hlwR, hiR, heC, hvC, holder, clean, hrr, hrs, hrb, hrv, hcl, input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0, hcI, hcC, hnd, htk,
     hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, ⟨input1, check_block_literals_input hlit, hrrn⟩, hnt3,
     hrecR, hd3,
-    ⟨used1, input5, hinst, hval⟩, fun R hokR hlwR hinstR hER hres' hfsR => ?_⟩
+    ⟨used1, input5, hinst, hval⟩, generatedRoute, fun R hokR hlwR hinstR hER hres' hfsR => ?_⟩
   obtain ⟨ds, hds, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, hdep, hsafe⟩ :=
     block_tail_ok hbv hinst hval R hokR hlwR hinstR hER hres' hfsR
   exact ⟨ds, hds, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, hdep, fun n hn => hsafe n
@@ -592,15 +593,14 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
                 ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = ok (.Ok (), t')) := by
   obtain ⟨recorded, ctx, hr, hre, hn, hl, hokR, hlwR, hiR, -, -, holder, clean, hrr, hrs, hrb, hrv, -, input3, recnames,
     input4, generated, recursive, reflexive, nested, result, index_levels, i, hi0, hcI, hcC, hnd, htk, hmeta', hcp',
-    hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, ⟨input1, hfr1, hrrn⟩, hnt3, hrecR, hd3, -, htail⟩ :=
-    check_block_front_generated hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks base
+    hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, ⟨input1, hfr1, hrrn⟩, hnt3, hrecR, hd3, -, _, htail⟩ :=
+    check_block_front_generated hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked
+      (SpellingRouteTotal.idle idle localLen) checks base
       hntI hnp h
   have hfr1' := hfr1
   obtain ⟨he1, ht1, hc1, hd1, hcx1, hsrc1, hrst1, hgen1, hbv1⟩ := hfr1
   have hnt1 : NameTablesOK input1.env := by rw [he1, hre]; exact hntI
   have hv1 : input1.views = input.views := hd1.1.trans hrv
-  have hloc1 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input1.views.local = ok 0#usize := by rw [hv1]; exact localLen
   have hsp1 : ∀ text, parse.views.Input.spelling input1 text = parse.views.Input.spelling recorded text := by
     intro text
     unfold parse.views.Input.spelling parse.views.Input.visible_constant
@@ -612,7 +612,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
     rw [he1, hcx1]
     refine c4 (by rw [← hrst1]; exact hr0) (by rw [← hsrc1, ← he1, ← hd1.1]; exact hs0) text hst o ?_
     rw [← hsp1]; exact hso
-  obtain ⟨hcache3, hout3, hsyn3, hflat3, hdecl3, hxk3⟩ := reserved_recursor_names_cached hcache1 hnt1 hloc1 hrrn
+  obtain ⟨hcache3, hout3, hsyn3, hflat3, hdecl3, hxk3⟩ := reserved_recursor_names_cached hcache1 hnt1 hrrn
   have hv3 : input3.views = input.views := hd3.1
   have hrst3 : input3.context_reset = false := by rw [hout3]; exact hrst1.trans hrr
   have hsrc3 : input3.context_source = (input3.env.synthetic_installs, input3.views.current,
@@ -634,7 +634,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
     exact HolderOK.grow base (fun i x hx => by rw [hn]; exact hx) (fun i x hx => by rw [hl]; exact hx) hkeys3
       (IndexExtends.of_extends hnx3) hrows3
   obtain ⟨hliveR, hER, hvR, G0, hst0⟩ := record_package_store_inv (rows := rows) vf hokI hlwI hinstI hEI cached
-    hclosed unpacked idle localLen guard checks base hr
+    hclosed unpacked (SpellingRouteTotal.idle idle localLen) guard checks base hr
   have hctx3 : input3.context = recorded.context := by rw [hout3]; exact hcx1
   have hxk3' : ArenaExtends input.env.name_keys input3.env.name_keys := by rw [← hre, ← he1]; exact hxk3
   have hst3 : StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G0 input3.checks
@@ -743,14 +743,13 @@ theorem check_block_export_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFr
   obtain ⟨recorded, ctx, hr, hre, hn, hl, hokR, hlwR, hiR, -, -, holder, clean, hrr, hrs, hrb, hrv, -, input3, recnames,
     input4, generated, recursive, reflexive, nested, result, index_levels, i, used, hi0, hcI, hcC, hcR, hnd, htk, hmeta',
     hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, -, hnt3, hrecR, hused, -, hExp, hd3, input1, _, _, _, hlit, hrrn⟩ :=
-    check_block_front hRA vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks base hntI hnp h
+    check_block_front hRA vf hokI hlwI hinstI hEI hKI cached hclosed unpacked
+      (SpellingRouteTotal.idle idle localLen) checks base hntI hnp h
   have hfr1 := check_block_literals_input hlit
   have hfr1' := hfr1
   obtain ⟨he1, ht1, hc1, hd1, hcx1, hsrc1, hrst1, hgen1, hbv1⟩ := hfr1
   have hnt1 : NameTablesOK input1.env := by rw [he1, hre]; exact hntI
   have hv1 : input1.views = input.views := hd1.1.trans hrv
-  have hloc1 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input1.views.local = ok 0#usize := by rw [hv1]; exact localLen
   have hsp1 : ∀ text, parse.views.Input.spelling input1 text = parse.views.Input.spelling recorded text := by
     intro text
     unfold parse.views.Input.spelling parse.views.Input.visible_constant
@@ -762,7 +761,7 @@ theorem check_block_export_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFr
     rw [he1, hcx1]
     refine c4 (by rw [← hrst1]; exact hr0) (by rw [← hsrc1, ← he1, ← hd1.1]; exact hs0) text hst o ?_
     rw [← hsp1]; exact hso
-  obtain ⟨hcache3, hout3, hsyn3, hflat3, hdecl3, hxk3⟩ := reserved_recursor_names_cached hcache1 hnt1 hloc1 hrrn
+  obtain ⟨hcache3, hout3, hsyn3, hflat3, hdecl3, hxk3⟩ := reserved_recursor_names_cached hcache1 hnt1 hrrn
   have hv3 : input3.views = input.views := hd3.1
   have hrst3 : input3.context_reset = false := by rw [hout3]; exact hrst1.trans hrr
   have hsrc3 : input3.context_source = (input3.env.synthetic_installs, input3.views.current,
@@ -784,7 +783,7 @@ theorem check_block_export_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFr
     exact HolderOK.grow base (fun i x hx => by rw [hn]; exact hx) (fun i x hx => by rw [hl]; exact hx) hkeys3
       (IndexExtends.of_extends hnx3) hrows3
   obtain ⟨hliveR, hER, hvR, G0, hst0⟩ := record_package_store_inv (rows := rows) vf hokI hlwI hinstI hEI cached
-    hclosed unpacked idle localLen guard checks base hr
+    hclosed unpacked (SpellingRouteTotal.idle idle localLen) guard checks base hr
   have hctx3 : input3.context = recorded.context := by rw [hout3]; exact hcx1
   have hxk3' : ArenaExtends input.env.name_keys input3.env.name_keys := by rw [← hre, ← he1]; exact hxk3
   have hst3 : StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G0 input3.checks

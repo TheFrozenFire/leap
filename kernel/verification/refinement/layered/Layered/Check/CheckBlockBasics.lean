@@ -650,38 +650,16 @@ theorem reserved_recursor_names_loop_fixed :
     obtain ⟨hf, hs⟩ := ih iter1 { inp with env := e } recnames1 out h3 hnt'
     exact ⟨hf.trans hflat, hs.trans hsyn⟩
 
-/-- The spelling of a text (`parse/views.rs`) reads the name map, the declaration map and the views. With no
-local renamings, when the name map keeps its answers and every new answer names no declaration, and the
-declaration map and the views stay, every spelling stays. -/
-theorem spelling_eq_of_names_grow {inp inp' : parse.Input} (hv : inp'.views = inp.views)
-    (hd : inp'.env.decls = inp.env.decls)
-    (hloc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
-    (text : Str) (hname : nameGet inp'.env text = nameGet inp.env text ∨
-      (nameGet inp.env text = ok none ∧ ∃ a, nameGet inp'.env text = ok (some a) ∧
-        storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-          U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-          (core.borrow.Borrow.Blanket U32) (alloc.sync.Arc.deref inp.env.decls) a = ok false)) :
+/-- A spelling reads the same result in views with the same route,
+declarations and raw lookup at that text. -/
+theorem spelling_eq_of_name_lookup {inp inp' : parse.Input} (views : inp'.views = inp.views)
+    (decls : inp'.env.decls = inp.env.decls) {text : Str}
+    (lookup : nameGet inp'.env text = nameGet inp.env text) :
     parse.views.Input.spelling inp' text = parse.views.Input.spelling inp text := by
-  have hvc : ∀ (x : parse.Input) (v : U32), x.views = inp.views → parse.views.Input.visible_constant x v = ok v := by
-    intro x v hx
-    unfold parse.views.Input.visible_constant
-    rw [hx, hloc]
-    simp
-  unfold parse.views.Input.spelling
+  unfold parse.views.Input.spelling parse.views.Input.visible_constant
   simp only [env.Environment.impl.name_map, env.Environment.impl.decls, bind_ok]
-  rcases hname with heq | ⟨hnone, a, hsome, hck⟩
-  · unfold nameGet at heq
-    rw [heq]
-    congr 1
-    funext o
-    cases o with
-    | none => rfl
-    | some v => simp only [hvc inp' v hv, hvc inp v rfl, bind_ok, ↓reduceIte, hd, hv]
-  · unfold nameGet at hnone hsome
-    rw [hsome, hnone]
-    simp only [bind_ok, hvc inp' a hv, ↓reduceIte, hd, hck]
-    rfl
+  unfold nameGet at lookup
+  rw [lookup, views, decls]
 
 /-- The spelling texts of `synthetic::SPELLINGS`. -/
 def spellingStrings : List String :=
@@ -771,8 +749,6 @@ theorem reserved_recursor_names_loop_tables :
 synthetic install counter and the views stay, and no spelling text changes its spelling. -/
 theorem reserved_recursor_names_cached {inp inp' : parse.Input} {names : Slice U32}
     {recnames : alloc.vec.Vec U32} (hc : CachedContextOK inp) (hnt : NameTablesOK inp.env)
-    (hloc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
     (h : inductive.reserved_recursor_names inp names = ok (recnames, inp')) :
     CachedContextOK inp' ∧ inp' = { inp with env := inp'.env } ∧
       inp'.env.synthetic_installs = inp.env.synthetic_installs ∧ inp'.env.name_map.flat = inp.env.name_map.flat ∧
@@ -797,9 +773,23 @@ theorem reserved_recursor_names_cached {inp inp' : parse.Input} {names : Slice U
   · have hr0 : inp.context_reset = false := by rw [← show inp'.context_reset = inp.context_reset by rw [hout]]; exact hr
     have hsrc0 : inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) := by
       rw [← hsyn, ← hviews, ← show inp'.context_source = inp.context_source by rw [hout]]; exact hsrc
-    have hseq := spelling_eq_of_names_grow (inp := inp) (inp' := inp') hviews hk.1 hloc text (.inl (hsp text hst))
+    have hseq := spelling_eq_of_name_lookup (inp := inp) (inp' := inp') hviews hk.1 (hsp text hst)
     rw [hctx, resolve_nonlive_env hlive]
     exact hspell hr0 hsrc0 text hst o (by rw [← hseq]; exact hso)
+
+/-- The recursor names do not change any fixed raw spelling lookup or
+the view route those keys take. -/
+theorem reserved_recursor_names_route {inp inp' : parse.Input} {names : Slice U32}
+    {recnames : alloc.vec.Vec U32} (route : SpellingRouteTotal inp) (hnt : NameTablesOK inp.env)
+    (call : inductive.reserved_recursor_names inp names = ok (recnames, inp')) :
+    SpellingRouteTotal inp' := by
+  unfold inductive.reserved_recursor_names at call
+  obtain ⟨iter, iterAt, next⟩ := bind_eq_ok call
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at iterAt
+  cases Result.ok_injective iterAt
+  obtain ⟨_, shape, _, _, _, _⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') next
+  change inp' = { inp with env := inp'.env } at shape
+  exact route.of_frame (by rw [shape]) (reserved_recursor_names_loop_spellings _ inp _ (recnames, inp') next hnt)
 
 /-- `inductive::reserved_recursor_names` keeps native authorization: interning the recursor names over
 consistent name tables leaves an authorized name authorized over grown terms and rows. -/

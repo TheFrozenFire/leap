@@ -172,16 +172,23 @@ import Layered.Session.Reach
 import Layered.Session.Rollback
 import Layered.Session.TermBuilders
 import Layered.Session.Transactions
+import Layered.Check.FingerprintSpec
 import Layered.Check.FlushFields
+import Layered.Check.FlushWorkers
+import Layered.Check.M4Framing
+import Layered.Check.M4Views
+import Layered.Check.QueryRetry
+import Layered.Check.WorkerAttempts
 import Layered.Check.PoolReaders
 import Layered.Check.PoolRelease
 import Layered.Check.PoolSeed
-import Layered.Check.QueryRetry
 import Layered.Check.SavedBatch
 import Layered.Check.WorkerDiagnostic
 import Layered.Check.WorkerJobSound
 import Layered.Check.WorkerRetry
 import Layered.Check.WorkerSignatureFrame
+import Layered.Session.FlushJoin
+import Layered.Session.FlushReady
 import Layered.Session.DeclsCut
 import Layered.Session.ReadyRows
 import Layered.Session.ValidateMap
@@ -189,6 +196,7 @@ import Layered.Check.M4Framing
 import Layered.Check.M4Views
 
 import Layered.Check.ModuleBinds
+import Layered.Check.ModuleBlockCaptures
 import Layered.Check.ModuleClosure
 import Layered.Check.ModuleCodec
 import Layered.Check.ModuleDeclarationReads
@@ -206,6 +214,7 @@ import Layered.Check.ModuleOpen
 import Layered.Check.ModulePacked
 import Layered.Check.ModulePayloadReads
 import Layered.Check.ModulePayloadWrites
+import Layered.Check.ModulePrefix
 import Layered.Check.ModulePublicationCursor
 import Layered.Check.ModuleQuotients
 import Layered.Check.ModuleReader
@@ -213,6 +222,7 @@ import Layered.Check.ModuleRegistration
 import Layered.Check.ModuleRuleFuel
 import Layered.Check.ModuleRulePayloads
 import Layered.Check.ModuleScope
+import Layered.Check.ModuleStructuralPlacement
 import Layered.Check.ModuleTableDecode
 import Layered.Check.ModuleTableRows
 import Layered.Check.ModuleTermFields

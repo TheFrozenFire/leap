@@ -31,6 +31,8 @@ fn main() {
     assert!(cfg!(target_endian = "little") && usize::BITS == 64);
     println!("KERNEL_BASE_ABI\t{}", env!("KERNEL_BASE_ABI"));
     flat::check_rejection_values();
+    flat::check_stable_backing();
+    parse::artifact::check_section_hash();
     snapshot::compare_refusals();
     library::compare();
     decoder::compare();

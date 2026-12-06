@@ -64,37 +64,6 @@ private theorem matching_names {ctx : synthetic.Context} {names : Array (Option 
             liftFun2, core.cmp.impls.PartialEqU32.eq]
         exact List.cons.injEq _ _ _ _ |>.mpr ⟨hxy, ih ys (by simpa using hl) h⟩
 
-/-- The kernel can reduce the search on a fixed table after eliminating the result binds. -/
-private def pureSearch {α : Type} (cmp : α → α → Ordering) (xs : List α) (key : α) :
-    Nat → Nat → Nat → core.result.Result Nat Nat
-  | 0, lo, _ => .Err lo
-  | fuel + 1, lo, hi =>
-    if lo ≥ hi then .Err lo else
-      let mid := lo + (hi - lo) / 2
-      match xs[mid]? with
-      | none => .Err lo
-      | some x => match cmp x key with
-        | .eq => .Ok mid
-        | .lt => pureSearch cmp xs key fuel (mid + 1) hi
-        | .gt => pureSearch cmp xs key fuel lo mid
-
-private theorem search_bytes (xs : List Str) (key : Str) (fuel lo hi : Nat) :
-    StdModel.binarySearchAux (Shared0A.Insts.CoreCmpOrd Str.Insts.CoreCmpOrd).cmp xs key fuel lo hi =
-      ok (pureSearch StdModel.cmpByteList (xs.map (·.val)) key.val fuel lo hi) := by
-  induction fuel generalizing lo hi with
-  | zero => rfl
-  | succ fuel ih =>
-    rw [StdModel.binarySearchAux, pureSearch]
-    split
-    · rfl
-    · simp only [List.getElem?_map]
-      cases atMid : xs[lo + (hi - lo) / 2]? with
-      | none => rfl
-      | some v =>
-        simp only [Option.map_some, Shared0A.Insts.CoreCmpOrd.cmp,
-          Str.Insts.CoreCmpOrd.cmp, bind_ok]
-        cases StdModel.cmpByteList v.val key.val <;> first | rfl | apply ih
-
 theorem spelling_position {text : Str} (member : SpellingText text) :
     ∃ i : Usize, synthetic.position text = ok (some i) ∧ synthetic.SPELLINGS.val[i.val]? = some text := by
   obtain ⟨j, hj⟩ := member
@@ -102,21 +71,12 @@ theorem spelling_position {text : Str} (member : SpellingText text) :
     obtain ⟨hl, _⟩ := List.getElem?_eq_some_iff.mp hj
     simpa [synthetic.SPELLINGS.property] using hl
   have small : 25 < 2 ^ UScalarTy.Usize.numBits := (25#usize).hBounds
-  have indexed (i : Fin 25) : StdModel.binarySearchAux (Shared0A.Insts.CoreCmpOrd Str.Insts.CoreCmpOrd).cmp
-      synthetic.SPELLINGS.val (synthetic.SPELLINGS.val[i.val]'(by simp [synthetic.SPELLINGS.property]))
-      26 0 25 = ok (.Ok i.val) := by
-    rw [search_bytes]
-    unfold synthetic.SPELLINGS
-    simp only [Array.make_val, List.map_cons, List.map_nil]
-    fin_cases i <;>
-      simp (disch := (rw [U32.max_eq]; decide +kernel)) only [toStr_eq, toStrOfLe, Slice.from_val, Leap.Refinement.Terms.byteArray_toList_eq_data_toList,
-        ← String.utf8Encode_toList] <;> rfl
   obtain ⟨_, same⟩ := List.getElem?_eq_some_iff.mp hj
   subst text
   refine ⟨(UScalar.ofNatCore j (Nat.lt_trans bound small) : Usize), ?_, hj⟩
   unfold synthetic.position core.slice.Slice.binary_search
   simp only [lift, bind_ok, Array.to_slice, Slice.from_val, synthetic.SPELLINGS.property]
-  have found := indexed ⟨j, bound⟩
+  have found := spelling_search_indexed ⟨j, bound⟩
   dsimp only [Fin.val, Shared0A.Insts.CoreCmpOrd] at found
   simp only [show (25#usize).val = 25 from rfl, Nat.reduceAdd, found, bind_ok]
   have fits : j < 2 ^ System.Platform.numBits := Nat.lt_trans bound small
@@ -335,7 +295,8 @@ theorem SpellingRouteTotal.of_owner_lookup {inp : parse.Input} (localMap : inp.v
 /-- The owner overlay can fall through to the mapped index. A decoded
 index with words supplies a return for every key, including a miss. -/
 theorem owner_lookup_total {owners : storage.packed.OwnerMap}
-    (index : ∀ base, owners.base = some base → ∃ words, (alloc.sync.Arc.deref base).readDeclIndex () = ok words)
+    (index : ∀ base, owners.base = some base →
+      ∃ slots, (alloc.sync.Arc.deref base).readDeclIndex () = ok slots)
     (key : U32) : ∃ entry, storage.packed.OwnerMap.lookup_entry owners key = ok entry := by
   unfold storage.packed.OwnerMap.lookup_entry
   rw [hashmap_get _ core.cmp.EqU32 U32.Insts.CoreHashHash (f := id) (fun _ => rfl)
@@ -347,17 +308,16 @@ theorem owner_lookup_total {owners : storage.packed.OwnerMap}
     cases baseAt : owners.base with
     | none => exact ⟨none, by simp [core.option.Option.as_ref, bind_ok]⟩
     | some base =>
-      obtain ⟨words, buffer⟩ := index base baseAt
-      change base.readDeclIndex () = ok words at buffer
+      obtain ⟨slots, read⟩ := index base baseAt
+      change base.readDeclIndex () = ok slots at read
       simp only [core.option.Option.as_ref, bind_ok, lift, alloc.sync.Arc.deref,
-        storage.packed.MappedOwnerBase.get]
-      rw [buffer, bind_ok]
+        storage.packed.MappedOwnerBase.get, read]
       exact ⟨_, rfl⟩
 
 theorem SpellingRouteTotal.of_owner_data {inp : parse.Input}
     (localMap : inp.views.local.flat = none)
     (index : ∀ base, inp.views.owners.base = some base →
-      ∃ words, (alloc.sync.Arc.deref base).readDeclIndex () = ok words)
+      ∃ slots, (alloc.sync.Arc.deref base).readDeclIndex () = ok slots)
     (closure : ∀ current, inp.views.current = some current →
       ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index inp.views.closures
         (UScalar.cast .Usize current) = ok words) :

@@ -423,13 +423,13 @@ theorem reserved_shape_axiom_name {a1 : Str} {arity : Usize}
 /-- On any `Definition`, `Opaque`, or non-reserved `Axiom` declaration (i.e., whenever
 `builtins.reserved_shape` does not return `Shape.Axiom`, or `d.kind` is `Definition`/`Opaque`),
 `builtins.validate` leaves the term store `t` identically unchanged (`t' = t`). -/
-theorem builtins_validate_nonreserved_eq {t t' : term.Terms} {ev : env.Environment}
+private theorem builtins_validate_plain_eq {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl}
     (hKindOrName : (∃ v h, d.kind = .Definition v h) ∨ d.kind = .Opaque ∨
-      (d.kind = .Axiom ∧ ∀ s, arenaCell ev.names d.name.val = some s →
+      (d.kind = .Axiom ∧ ∀ s, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names
+        (UScalar.cast .Usize d.name) = ok s →
         s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
         s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))
-    (hNWF : InMemoryArenaWF ev.names)
     (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     t' = t := by
   unfold builtins.validate at h
@@ -439,9 +439,6 @@ theorem builtins_validate_nonreserved_eq {t t' : term.Terms} {ev : env.Environme
   obtain ⟨q1, hq1, h⟩ := bind_eq_ok h
   obtain ⟨sh, hsh, h⟩ := bind_eq_ok h
   obtain ⟨s0, hs0, hM⟩ := bind_eq_ok h
-  have hCell : arenaCell ev.names d.name.val = some a1 := by
-    have := arena_index_cell hNWF ha1
-    simpa [cast_usize_val] using this
   cases s0 with
   | inr p =>
     dsimp only at hM
@@ -606,12 +603,38 @@ theorem builtins_validate_nonreserved_eq {t t' : term.Terms} {ev : env.Environme
                   obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
                   obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
                   cases Result.ok_injective hs1
-                · obtain ⟨hn1, hn2, hn3, hn4⟩ := hnotRes _ hCell
+                · obtain ⟨hn1, hn2, hn3, hn4⟩ := hnotRes _ ha1
                   rcases reserved_shape_axiom_name hsh with rfl | rfl | rfl | rfl
                   · exact (hn1 rfl).elim
                   · exact (hn2 rfl).elim
                   · exact (hn3 rfl).elim
                   · exact (hn4 rfl).elim
+
+/-- A validated definition preserves the term store. -/
+theorem builtins_validate_definition_eq {t t' : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {d : env.Decl} {value : U32} {hints : env.Hints}
+    (definition : d.kind = .Definition value hints) (call : builtins.validate t ev ctx d = ok (.Ok (), t')) :
+    t' = t :=
+  builtins_validate_plain_eq (.inl ⟨_, _, definition⟩) call
+
+/-- On any `Definition`, `Opaque`, or non-reserved `Axiom` declaration (i.e., whenever
+`builtins.reserved_shape` does not return `Shape.Axiom`, or `d.kind` is `Definition`/`Opaque`),
+`builtins.validate` leaves the term store `t` identically unchanged (`t' = t`). -/
+theorem builtins_validate_nonreserved_eq {t t' : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {d : env.Decl}
+    (hKindOrName : (∃ v h, d.kind = .Definition v h) ∨ d.kind = .Opaque ∨
+      (d.kind = .Axiom ∧ ∀ s, arenaCell ev.names d.name.val = some s →
+        s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
+        s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))
+    (hNWF : InMemoryArenaWF ev.names)
+    (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
+    t' = t := by
+  apply builtins_validate_plain_eq _ h
+  rcases hKindOrName with definition | opaqueKind | ⟨axiomKind, plain⟩
+  · exact .inl definition
+  · exact .inr (.inl opaqueKind)
+  · refine .inr (.inr ⟨axiomKind, fun text read => plain text ?_⟩)
+    simpa only [cast_usize_val] using arena_index_cell hNWF read
 
 #print axioms InputOuterEq.refl
 #print axioms InputOuterEq.trans

@@ -1,6 +1,7 @@
 module
 
 public import ModuleTheory.BlockReads
+public import ModuleTheory.BlockTransport
 public import ModuleTheory.Capture
 public import ModuleTheory.Catalogue
 public import ModuleTheory.Chain
@@ -49,6 +50,7 @@ public import ModuleTheory.RuleWitnesses
 public import ModuleTheory.Seed
 public import ModuleTheory.StepDispatch
 public import ModuleTheory.StepTransport
+public import ModuleTheory.StagedReading
 public import ModuleTheory.Transport
 public import ModuleTheory.InductiveDenotes
 public import ModuleTheory.Reserved

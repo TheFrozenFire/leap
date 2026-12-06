@@ -114,9 +114,12 @@ private theorem dispatch_success_fields {W Work : Type}
       rw [(pooled_store_frame pop).1] at run
       exact ih iter' { a with t := t', stores := rest.stores } b work' pending' done_ run
 
-private theorem submit_jobs_verdict_fields {a b : parse.Input} {budget}
+private def flushReaderFields (inp : parse.Input) :=
+  (inp.context_reset, inp.base_verdicts, inp.recording_deps, inp.dependencies, inp.string_package)
+
+private theorem submit_jobs_reader_fields {a b : parse.Input} {budget}
     (run : a.submit_jobs budget = Result.ok (.Ok (), b)) :
-    b.context_reset = a.context_reset ∧ b.base_verdicts = a.base_verdicts := by
+    flushReaderFields b = flushReaderFields a := by
   unfold parse.Input.submit_jobs at run
   iterate 2 obtain ⟨_, -, run⟩ := bind_eq_ok run
   simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, alloc.sync.Arc.clone, bind_ok] at run
@@ -132,16 +135,33 @@ private theorem submit_jobs_verdict_fields {a b : parse.Input} {budget}
     · obtain ⟨⟨_, _⟩, launch, dispatch⟩ := bind_eq_ok dispatch
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective dispatch)
       have fields := dispatch_success_fields _ _ _ _ _ _ _ _ launch
-      have reset := congrArg parse.Input.context_reset fields
-      have base := congrArg parse.Input.base_verdicts fields
-      exact ⟨reset, base⟩
+      have projected := congrArg flushReaderFields fields
+      exact projected
     · iterate 2 obtain ⟨_, -, dispatch⟩ := bind_eq_ok dispatch
       obtain ⟨⟨_, _⟩, launch, dispatch⟩ := bind_eq_ok dispatch
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective dispatch)
       have fields := dispatch_success_fields _ _ _ _ _ _ _ _ launch
-      have reset := congrArg parse.Input.context_reset fields
-      have base := congrArg parse.Input.base_verdicts fields
-      exact ⟨reset, base⟩
+      have projected := congrArg flushReaderFields fields
+      exact projected
+
+private theorem flush_reader_fields
+    (mapErr : ∀ r t t',
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
+    {a b : parse.Input} (run : a.flush = Result.ok (.Ok (), b)) :
+    flushReaderFields b = flushReaderFields a := by
+  obtain ⟨-, -, -, -, -, -, -, -, first, second, before, mid, after⟩ :=
+    flush_ok (fun r t t' h => (mapErr r t t' h).1) run
+  have f := finish_success_fields mapErr before
+  have g := finish_success_fields mapErr after
+  have kept : flushReaderFields second = flushReaderFields first := by
+    rcases mid with ⟨-, rfl⟩ | ⟨-, _, -, submit⟩
+    · rfl
+    · exact submit_jobs_reader_fields (a := { first with transaction_failed := true })
+        (b := { second with transaction_failed := true }) submit
+  have left := congrArg flushReaderFields f
+  have right := congrArg flushReaderFields g
+  exact right.trans (kept.trans left)
 
 /-- Successful dispatch and settlement keep the outstanding context reset and the base verdict map. -/
 theorem flush_verdict_fields
@@ -150,19 +170,17 @@ theorem flush_verdict_fields
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {a b : parse.Input} (run : a.flush = Result.ok (.Ok (), b)) :
     b.context_reset = a.context_reset ∧ b.base_verdicts = a.base_verdicts := by
-  obtain ⟨-, -, -, -, -, -, -, -, first, second, before, mid, after⟩ :=
-    flush_ok (fun r t t' h => (mapErr r t t' h).1) run
-  have f := finish_success_fields mapErr before
-  have g := finish_success_fields mapErr after
-  have kept : second.context_reset = first.context_reset ∧ second.base_verdicts = first.base_verdicts := by
-    rcases mid with ⟨-, rfl⟩ | ⟨-, _, -, submit⟩
-    · exact ⟨rfl, rfl⟩
-    · exact submit_jobs_verdict_fields (a := { first with transaction_failed := true })
-        (b := { second with transaction_failed := true }) submit
-  have fr := congrArg parse.Input.context_reset f
-  have fb := congrArg parse.Input.base_verdicts f
-  have gr := congrArg parse.Input.context_reset g
-  have gb := congrArg parse.Input.base_verdicts g
-  exact ⟨gr.trans (kept.1.trans fr), gb.trans (kept.2.trans fb)⟩
+  have eq := flush_reader_fields mapErr run
+  exact ⟨congrArg Prod.fst eq, congrArg (fun x => x.2.1) eq⟩
+
+/-- Flush preserves the recording mode, the plain dependency marks and the checked string-package flag. -/
+theorem flush_literal_fields
+    (mapErr : ∀ r t t',
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
+    {a b : parse.Input} (run : a.flush = Result.ok (.Ok (), b)) :
+    b.recording_deps = a.recording_deps ∧ b.dependencies = a.dependencies ∧ b.string_package = a.string_package := by
+  have eq := flush_reader_fields mapErr run
+  exact ⟨congrArg (fun x => x.2.2.1) eq, congrArg (fun x => x.2.2.2.1) eq, congrArg (fun x => x.2.2.2.2) eq⟩
 
 end Layered.Check
