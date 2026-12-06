@@ -1784,7 +1784,36 @@ theorem inductive_add_typed_generate_inner
               = some d ∧ (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) ∧
               ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = Result.ok (.Ok (), t')) := by
-  sorry
+  obtain ⟨inds, -, ctors, header, input1, hindsB, hctorsB, hbh, -, hcb⟩ := add_typed_ok h
+  obtain ⟨hnames, i0, hi0, hnp, -, hpl, hinp1⟩ := block_header_ok hbh
+  obtain ⟨hsc, hok1, hlw1, hinst1, hxL⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
+  have hxN : ArenaExtends input.t.scope.nodes input1.t.scope.nodes := by rw [hsc]; exact ArenaExtends.refl _
+  have he1 : input1.env = input.env := by rw [hinp1]
+  have hck1 : input1.checks = input.checks := by rw [hinp1]
+  have hnp' : header.np.val < 2 ^ 32 := by
+    obtain ⟨tyb, -, -, hp0, -⟩ := hindsB i0 (List.mem_of_getElem? (by simpa [vec_deref_val] using hi0))
+    rw [hnp, hp0]
+    exact block.params.hBounds
+  obtain ⟨recorded, hrec, hre, hrn, hrl, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested,
+    res, ils, i0', hi0', hcI, hcC, hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3, hrst3,
+    hsrc3, hflat3, hcur3, hloc3, hhold3, hbase3, hnt3, hrecR, hok3, hlw3, hinst3, hxN3, hxL3,
+    ⟨input1', ⟨hie, hit, hic, -⟩, hrrn⟩, hgn, hnest, hflat, htail⟩ :=
+    check_block_generated_ok (input := input1) hNP hRA hbv vf hok1 hlw1 hinst1
+      (by rw [he1]; exact hEI.grow hxN hlwI.mem hlw1.mem hxL) (by rw [he1]; exact hKI)
+      (by rw [hinp1]; exact cached) (by rw [he1]; exact hclosed.of_cells (by rw [hsc]))
+      (by rw [he1]; exact unpacked) (by rw [hinp1]; exact idle) (by rw [hinp1]; exact localLen)
+      (by
+        rw [he1, hck1]
+        exact HolderOK.grow checks hxN hxL (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _))
+      (by
+        rw [he1, show input1.base_verdicts = input.base_verdicts by rw [hinp1]]
+        exact HolderOK.grow base hxN hxL (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _))
+      (by rw [hck1]; exact guard) (by rw [he1]; exact hntI) hnp' hcb
+  refine ⟨inds, ctors, header, input1, recorded, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive,
+    nested, res, ils, i0', hcb, hindsB, hctorsB, by rw [hnames, vec_deref_val], hnp', by rw [hinp1], hxN, hxL, hrec,
+    hre, hrn, hrl, hi0', hcI, hcC, hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3, hrst3,
+    hsrc3, hflat3, hcur3, hloc3, hhold3, hbase3, hnt3, hrecR, hok3, hlw3, hinst3, hxN3, hxL3,
+    ⟨input1', hit, by rw [hie, hre], hic, hrrn⟩, hgn, hnest, hflat, htail⟩
 
 private theorem cast_ctx_teleWF {ζ : Sigs} {E : Env ζ} {ℓ₁ ℓ₂ n₁ n₂ m₁ m₂ : Nat}
     {P : Level ℓ₁ → Prop} {Q : Level ℓ₂ → Prop}
