@@ -30,13 +30,17 @@ theorem writer_binds_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     w.commit_at run
   exact ⟨before, after, pair, module, sec, pre, post, pairAt, argAt, guard, bytes, digest, writer_binds written⟩
 
-theorem module_arg_name_decodes {arg : ModuleArg} {module : parse.artifact.Module}
-    (matched : arg.AtABI module) : strToUTF8? module.name = some arg.name := by
-  obtain ⟨_, _, _, rfl⟩ := matched
+theorem abi_string_decodes (text : String) (fits : text.toUTF8.size ≤ Usize.max) :
+    strToUTF8? (stringToStr text fits) = some text := by
   apply Layered.Session.strToUTF8_of_bytes
-  simp only [ModuleArg.abi, stringToStr, Layered.Session.bv, Layered.Session.sbv, Slice.from_val,
+  simp only [stringToStr, Layered.Session.bv, Layered.Session.sbv, Slice.from_val,
     List.map_map, String.toUTF8_eq_toByteArray, Layered.Check.byteArray_toList]
   exact List.map_congr_left (fun _ _ => rfl)
+
+theorem module_arg_name_decodes {arg : ModuleArg} {module : parse.artifact.Module}
+    (matched : arg.AtABI module) : strToUTF8? module.name = some arg.name := by
+  obtain ⟨fits, _, _, rfl⟩ := matched
+  exact abi_string_decodes arg.name fits
 
 /-- The captured name-arena invariant supplies UTF-8 at each structural
 name operand read by the writer. -/

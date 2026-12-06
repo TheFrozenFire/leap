@@ -745,38 +745,56 @@ private theorem add_module_keeps_mask_registry {before after : parse.views.Modul
 private theorem select_all_loop_keeps_views {views : parse.views.ModuleViews}
     {terms : term.Terms} {environment : env.Environment} :
     ∀ localMap i ranks result,
-      views.select_all_loop terms environment localMap i ranks = ok result →
+      localMap.flat = none → views.select_all_loop terms environment localMap i ranks = ok result →
       match result with
-      | .inl (_, after) => after = views
-      | .inr (after, _) => after = views := by
+      | .inl (status, after) => after = views ∧ ∃ error, status = .Err error
+      | .inr (after, localMap') => after = views ∧ localMap'.flat = none := by
   partial_induct parse.views.ModuleViews.select_all_loop
-  intro loop ih localMap i ranks result call
+  intro loop ih localMap i ranks result unpacked call
   dsimp only at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   split at call
   · obtain ⟨_, _, call⟩ := bind_eq_ok call
     obtain ⟨⟨status, _⟩, _, call⟩ := bind_eq_ok call
     cases status with
-    | Err _ => cases Result.ok_injective call; rfl
-    | Ok _ =>
-      obtain ⟨_, _, call⟩ := bind_eq_ok call
+    | Err error => cases Result.ok_injective call; exact ⟨rfl, error, rfl⟩
+    | Ok choice =>
+      obtain ⟨next, inserted, call⟩ := bind_eq_ok call
+      have flat : next.flat = none := by
+        cases choice with
+        | none =>
+          cases Result.ok_injective inserted
+          exact unpacked
+        | some _ =>
+          dsimp only at inserted
+          split at inserted
+          · exact (map_insert_flat inserted).trans unpacked
+          · cases Result.ok_injective inserted
+            exact unpacked
       simp only [lift, bind_ok] at call
-      exact ih _ _ _ _ call
-  · cases Result.ok_injective call; rfl
+      exact ih _ _ _ _ flat call
+  · cases Result.ok_injective call
+    exact ⟨rfl, unpacked⟩
 
 private theorem select_all_keeps_view_fields {views after : parse.views.ModuleViews}
     {terms : term.Terms} {environment : env.Environment}
     (call : views.select_all terms environment = ok (.Ok (), after)) :
-    moduleViewFields after = moduleViewFields views ∧ dependencyViews after = dependencyViews views := by
+    moduleViewFields after = moduleViewFields views ∧ dependencyViews after = dependencyViews views ∧
+      after.local.flat = none := by
   unfold parse.views.ModuleViews.select_all at call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨localMap, fresh, call⟩ := bind_eq_ok call
+  have unpacked : localMap.flat = none := by
+    unfold storage.Map.Insts.CoreDefaultDefault.default at fresh
+    iterate 2 obtain ⟨_, _, fresh⟩ := bind_eq_ok fresh
+    cases Result.ok_injective fresh
+    rfl
   obtain ⟨result, loop, call⟩ := bind_eq_ok call
-  have kept := select_all_loop_keeps_views _ _ _ _ loop
+  have kept := select_all_loop_keeps_views _ _ _ _ unpacked loop
   cases result with
   | inl output =>
-    rcases output with ⟨_, _⟩
+    rcases output with ⟨verdict, _⟩
+    obtain ⟨_, error, rfl⟩ := kept
     cases Result.ok_injective call
-    exact ⟨congrArg moduleViewFields kept, congrArg dependencyViews kept⟩
   | inr output =>
     rcases output with ⟨_, _⟩
     dsimp only at call
@@ -784,18 +802,18 @@ private theorem select_all_keeps_view_fields {views after : parse.views.ModuleVi
     split at call
     · simp only [lift, bind_ok] at call
       cases Result.ok_injective call
-      exact ⟨by simpa only [] using congrArg moduleViewFields kept,
-        by simpa only [] using congrArg dependencyViews kept⟩
+      exact ⟨by simpa only [] using congrArg moduleViewFields kept.1,
+        by simpa only [] using congrArg dependencyViews kept.1, kept.2⟩
     · cases Result.ok_injective call
-      exact ⟨by simpa only [] using congrArg moduleViewFields kept,
-        by simpa only [] using congrArg dependencyViews kept⟩
+      exact ⟨by simpa only [] using congrArg moduleViewFields kept.1,
+        by simpa only [] using congrArg dependencyViews kept.1, kept.2⟩
 
 theorem select_all_keeps_owner_state {before after : parse.views.ModuleViews}
     {terms : term.Terms} {environment : env.Environment}
     (call : before.select_all terms environment = ok (.Ok (), after)) :
     after.current = before.current ∧ after.installed_blocks = before.installed_blocks ∧
       decodeOwnerFields after = decodeOwnerFields before := by
-  obtain ⟨fields, dependencies⟩ := select_all_keeps_view_fields call
+  obtain ⟨fields, dependencies, _⟩ := select_all_keeps_view_fields call
   exact ⟨congrArg (fun f => f.2.1) fields, congrArg (fun f => f.2.2.2) fields,
     congrArg (fun f => f.2.2.2.2) dependencies⟩
 
@@ -817,7 +835,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
         after.views.next_row = before.views.next_row ∧ after.views.owners = before.views.owners ∧
         after.views.native_modules = before.views.native_modules ∧ after.views.native_indices = before.views.native_indices ∧
         after.t = before.t ∧ queuedWork after = queuedWork before ∧
-        envNameFields after.env = envNameFields before.env := by
+        envNameFields after.env = envNameFields before.env ∧ after.views.local.flat = none := by
   unfold parse.views.Input.enter_module_view at call
   dsimp only at call
   split at call
@@ -890,7 +908,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                 cases Result.ok_injective call
               | Ok _ =>
                 simp only [lift, bind_ok] at call
-                obtain ⟨kept, selectedRegistry⟩ := select_all_keeps_view_fields routedAt
+                obtain ⟨kept, selectedRegistry, localMap⟩ := select_all_keeps_view_fields routedAt
                 have keptMask : selectedViews.partial_definitions = maskedViews.partial_definitions :=
                   congrArg Prod.fst kept
                 have keptCurrent : selectedViews.current = maskedViews.current :=
@@ -920,7 +938,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   exact ⟨effective, effectiveRows,
                     by rwa [keptMask],
                     by rw [keptCurrent, current]; rfl, artifacts, blocks, views, owner, registration, modules, closures,
-                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys, rfl, rfl, fieldNames⟩
+                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys, rfl, rfl, fieldNames, localMap⟩
                 · unfold parse.Input.clear_dependencies at call
                   simp only [Aeneas.Std.bind_assoc, bind_ok] at call
                   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -928,7 +946,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   exact ⟨effective, effectiveRows,
                     by rwa [keptMask],
                     by rw [keptCurrent, current]; rfl, artifacts, blocks, views, owner, registration, modules, closures,
-                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys, rfl, rfl, fieldNames⟩
+                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys, rfl, rfl, fieldNames, localMap⟩
 
 private theorem restore_rows_loop (arc : ArcGetMutLaw) (saved : List env.Decl)
     {before after : env.Environment} {rows : U32 → Option env.Decl}

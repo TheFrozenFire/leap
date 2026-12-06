@@ -266,7 +266,7 @@ theorem ModuleInputAt.enter_module {before after : parse.Input} {event : Nat} {m
   obtain ⟨empty, pending, zero⟩ := entry.idle (enter_inactive call)
   obtain ⟨prior, table⟩ := entry.ready.rows
   obtain ⟨effective, rows, mask, active, registry, blocks, registered, owner, ⟨registration⟩, modules, closures,
-    current, identities, nextRow, owners, nativeNames, nativeKeys, terms, work, names⟩ :=
+    current, identities, nextRow, owners, nativeNames, nativeKeys, terms, work, names, _⟩ :=
     enter_module_mask_frame arc table empty call
   have readRegistry key : moduleMapGet after.views.artifacts key = moduleMapGet before.views.artifacts key := by
     rw [registry]
@@ -348,19 +348,22 @@ theorem ModuleInputAt.enter_module {before after : parse.Input} {event : Nat} {m
   · intro i e slot key found selected
     exact keepKey key (entry.registryRows i e slot key ((readRegistry i) ▸ found) selected)
 
-/-- The active ordinal after a successful opening reads the closure
-appended by that same call. -/
-theorem ModuleInputAt.current_closure_at_entry {before after : parse.Input} {event : Nat}
+/-- An accepted opening builds an unpacked local route, retains both lookup
+backings, and installs the closure at the active ordinal. -/
+theorem ModuleInputAt.spelling_fields_at_entry {before after : parse.Input} {event : Nat}
     {module : U32} {text : Str} {imports : Slice U32} {axioms : Slice (U32 × U32)}
     (entry : ModuleInputAt before event) (arc : ArcGetMutLaw)
     (call : parse.views.Input.enter_module_view before module text imports axioms = Result.ok (.Ok (), after)) :
-    ∀ cur, after.views.current = some cur →
-      ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index after.views.closures
-        (UScalar.cast .Usize cur) = Result.ok words := by
-  intro cur active
+    after.views.local.flat = none ∧ after.env.name_map = before.env.name_map ∧
+      after.views.owners = before.views.owners ∧
+      ∀ cur, after.views.current = some cur →
+        ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index after.views.closures
+          (UScalar.cast .Usize cur) = Result.ok words := by
   obtain ⟨prior, table⟩ := entry.ready.rows
-  obtain ⟨_, _, _, _, _, _, registered, owner, ⟨registration⟩, _, closures, current, _⟩ :=
-    enter_module_mask_frame arc table (entry.idle (enter_inactive call)).1 call
+  obtain ⟨_, _, _, _, _, _, registered, owner, ⟨registration⟩, _, closures, current, _, _, owners,
+    _, _, _, _, names, localMap⟩ := enter_module_mask_frame arc table (entry.idle (enter_inactive call)).1 call
+  refine ⟨localMap, congrArg (fun fields => fields.2.1) names, owners, ?_⟩
+  intro cur active
   have same := Option.some.inj (active.symm.trans current)
   subst cur
   have atAppend : UScalar.cast .Usize owner = before.views.closures.len := by
@@ -545,6 +548,22 @@ theorem ModuleInputAt.begin_module {before after : parse.Input} {event : Nat} {a
   have published := entry.checkpoint arc mapErr mapErrOk opening.publication
   have marked := published.checkpoint arc mapErr mapErrOk opening.moduleMark
   exact marked.enter_module arc opening.enter
+
+/-- The active closure at a returned artifact opening comes from the
+registration performed after both checkpoint calls. -/
+theorem ModuleInputAt.current_closure_at_begin {before after : parse.Input} {event : Nat}
+    {arg : parse.artifact.Module} {pair : parse.artifact.ModuleCheckpoint}
+    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (call : parse.artifact.Input.begin_module_artifact before arg = Result.ok (.Ok pair, after)) :
+    ∀ cur, after.views.current = some cur →
+      ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index after.views.closures
+        (UScalar.cast .Usize cur) = Result.ok words := by
+  obtain ⟨_, _, _, ⟨opening⟩⟩ := begin_module_binds call
+  have reached := (entry.checkpoint arc mapErr mapErrOk opening.publication).checkpoint
+    arc mapErr mapErrOk opening.moduleMark
+  exact (reached.spelling_fields_at_entry arc opening.enter).2.2.2
 
 /-- A successful writer closes both marks, retaining its earlier
 occurrences and associating its returned registry with the fetched rows. -/
@@ -816,6 +835,94 @@ private theorem ModuleInputsAt.returned {pre post : EndHostState} {event : Nat}
   intro i out read
   rw [frame] at read
   exact entry.set_input updated (Nat.le_succ _) List.nil i out read
+
+theorem ModuleInputsAt.new_input_return {b : BuildIdentity} {state pre post : EndHostState}
+    {event : Nat} {threads : NonZeroUsize} {obs : EndHostObs} {ret : CallReturn (.newInput threads)}
+    (entry : ModuleInputsAt pre event) (arc : ArcGetMutLaw)
+    (graph : sessionGraphAt b state event (.newInput threads) ret pre post obs) :
+    ModuleInputsAt post (event + 1) := by
+  obtain ⟨input, call, _, frame, _⟩ := graph.1.2.2
+  exact entry.returned (ModuleInputAt.new_input arc call) (funext frame)
+
+theorem ModuleInputsAt.str_name_return {b : BuildIdentity} {state pre post : EndHostState}
+    {event : Nat} {id : InputId} {parent : U32} {text : String} {obs : EndHostObs} {ret : U32}
+    (entry : ModuleInputsAt pre event)
+    (graph : sessionGraphAt b state event (.strName id parent text) ret pre post obs)
+    (live : LiveEvent (sessionEventAt event (.strName id parent text) ret pre post obs)) :
+    ModuleInputsAt post (event + 1) := by
+  obtain ⟨before, after, fits, read, call, frame⟩ := graph.1.2.2
+  obtain ⟨selected, found, bound, _⟩ := live
+  cases Option.some.inj (found.symm.trans read)
+  exact entry.returned ((entry id before read).str_name bound ⟨text, abi_string_decodes text fits⟩ call)
+    (funext frame.1)
+
+theorem ModuleInputsAt.num_name_return {b : BuildIdentity} {state pre post : EndHostState}
+    {event : Nat} {id : InputId} {parent : U32} {part : num_bigint.biguint.BigUint}
+    {obs : EndHostObs} {ret : U32}
+    (entry : ModuleInputsAt pre event)
+    (graph : sessionGraphAt b state event (.numName id parent part) ret pre post obs)
+    (live : LiveEvent (sessionEventAt event (.numName id parent part) ret pre post obs)) :
+    ModuleInputsAt post (event + 1) := by
+  obtain ⟨before, after, read, call, frame⟩ := graph.1.2.2
+  obtain ⟨selected, found, bound⟩ := live
+  cases Option.some.inj (found.symm.trans read)
+  exact entry.returned ((entry id before read).num_name bound call) (funext frame.1)
+
+theorem ModuleInputsAt.level_return {b : BuildIdentity} {state pre post : EndHostState}
+    {event : Nat} {id : InputId} {level : level_ast.Univ} {obs : EndHostObs} {ret : U32}
+    (entry : ModuleInputsAt pre event)
+    (graph : sessionGraphAt b state event (.level id level) ret pre post obs) :
+    ModuleInputsAt post (event + 1) := by
+  obtain ⟨before, after, read, call, frame⟩ := graph.1.2.2
+  exact entry.returned ((entry id before read).level call) (funext frame.1)
+
+theorem ModuleInputsAt.node_return {b : BuildIdentity} {state pre post : EndHostState}
+    {event : Nat} {id : InputId} {node : expr_ast.Node} {obs : EndHostObs} {ret : U32}
+    (entry : ModuleInputsAt pre event)
+    (graph : sessionGraphAt b state event (.node id node) ret pre post obs)
+    (live : LiveEvent (sessionEventAt event (.node id node) ret pre post obs)) :
+    ModuleInputsAt post (event + 1) := by
+  obtain ⟨before, after, read, call, frame⟩ := graph.1.2.2
+  obtain ⟨selected, found, handles⟩ := live
+  cases Option.some.inj (found.symm.trans read)
+  exact entry.returned ((entry id before read).node handles call) (funext frame.1)
+
+theorem ModuleInputsAt.take_release_return {b : BuildIdentity} {state pre post : EndHostState}
+    {event : Nat} {id : InputId} {obs : EndHostObs} {ret : Bool}
+    (entry : ModuleInputsAt pre event)
+    (graph : sessionGraphAt b state event (.takeRelease id) ret pre post obs) :
+    ModuleInputsAt post (event + 1) := by
+  obtain ⟨before, after, read, call, frame⟩ := graph.1.2.2
+  exact entry.returned ((entry id before read).take_release call) (funext frame.1)
+
+theorem ModuleInputsAt.inspect_return {b : BuildIdentity} {state pre post : EndHostState}
+    {event : Nat} {id : InputId} {op : InspectOp} {obs : EndHostObs} {ret : op.Ret}
+    (entry : ModuleInputsAt pre event)
+    (graph : sessionGraphAt b state event (.inspect id op) ret pre post obs) :
+    ModuleInputsAt post (event + 1) := by
+  obtain ⟨before, read, _, frame⟩ := graph.1.2.2
+  exact entry.returned ((entry id before read).advance (Nat.le_succ _)) (funext frame.1)
+
+theorem ModuleInputsAt.name_native_return {pre post : EndHostState} {event : Nat}
+    {i : InputId} {m : U32} {text : Str} {obs : EndHostObs}
+    {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (entry : ModuleInputsAt pre event)
+    (graph : mutateAt pre post i status obs (fun input => parse.views.Input.name_native_module input m text)) :
+    ModuleInputsAt post (event + 1) := by
+  obtain ⟨before, after, read, call, _, rfl⟩ := graph
+  exact entry.returned ((entry i before read).name_native call) rfl
+
+theorem ModuleInputsAt.flush_return {b : BuildIdentity} {state pre post : EndHostState}
+    {event : Nat} {id : InputId} {obs : EndHostObs} {ret : CallReturn (.flush id)}
+    (entry : ModuleInputsAt pre event) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
+    (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    (graph : sessionGraphAt b state event (.flush id) ret pre post obs) :
+    ModuleInputsAt post (event + 1) := by
+  obtain ⟨before, after, read, call, frame⟩ := graph.1.2.2
+  exact entry.returned ((entry id before read).flush arc okFrame errFrame call) (funext frame.1)
 
 /-- The host's checkpoint arm keeps the live prefix on either verdict. -/
 theorem ModuleInputsAt.checkpoint_return {b : BuildIdentity} {state pre post : EndHostState}

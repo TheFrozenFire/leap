@@ -221,7 +221,7 @@ theorem ReaderBinds.replayed_name_keys {H : Type} {inst : parse.artifact.Section
   obtain ⟨pubRows, pubMask, _, _, _⟩ := checkpoint_rows arc mapErrOk table entry.publication
   obtain ⟨markedRows, markedMask, _, _, _⟩ := checkpoint_rows arc mapErrOk pubRows entry.moduleMark
   have empty : entry.marked.views.partial_definitions.val = [] := by rw [markedMask, pubMask, unmasked]
-  obtain ⟨_, openedRows, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, fields⟩ :=
+  obtain ⟨_, openedRows, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, fields, _⟩ :=
     enter_module_mask_frame arc markedRows empty entry.enter
   obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
   obtain ⟨_, trace, order, _, _⟩ := call.replayed_rows openedRows
