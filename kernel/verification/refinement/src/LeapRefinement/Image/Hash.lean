@@ -6,7 +6,7 @@ public import LeapRefinement.Image.Lookup
 # Stable hashes and hash-table lookups
 
 The hash the image envelope names by `hashId` (`leap-splitmix32-v1`): `mix`, `wordsHash` and the three key
-hashes below, of level views, name keys and display strings, and the node fingerprint of the hint index.
+hashes below, of level views, name keys and display strings.
 
 The three hash tables `LEVEL_TABLE`, `NAME_TABLE` and `DISPLAY_TABLE` index `LEVELS`, `NAMES` and the display
 strings of `NAMES`. A key of `LEVEL_TABLE` is a level view (`LevelView Nat`, the structure of a `LEVELS` record),
@@ -70,24 +70,6 @@ def keyHash : KeyView Nat → Nat
   | .root => 0
   | .str p s => high (foldMix (mix 1 (UInt64.ofNat p)) (s.toUTF8.toList.map UInt8.toNat))
   | .num p n => high (foldMix (mix 2 (UInt64.ofNat p)) (u32Digits n))
-
-/-- One step of the node fingerprint: `h * 0xf1357aea2e62a9c5 + word`, wrapping. -/
-def mixHint (h word : UInt64) : UInt64 := h * 0xf1357aea2e62a9c5 + word
-
-/-- The 64-bit fingerprint of a node record, by which the hint index orders a bucket and whose low word it
-stores. -/
-def nodeFingerprint : NodeView Nat → UInt64
-  | .bound i => mixHint 1 (UInt64.ofNat i)
-  | .free i => mixHint 2 (UInt64.ofNat i)
-  | .sort l => mixHint 3 (UInt64.ofNat l)
-  | .const c ls => ls.foldl (fun h l => mixHint h (UInt64.ofNat l)) (mixHint 4 (UInt64.ofNat c))
-  | .app f a => mixHint (mixHint 5 (UInt64.ofNat f)) (UInt64.ofNat a)
-  | .lam t b => mixHint (mixHint 6 (UInt64.ofNat t)) (UInt64.ofNat b)
-  | .pi t b => mixHint (mixHint 7 (UInt64.ofNat t)) (UInt64.ofNat b)
-  | .letE t v b => mixHint (mixHint (mixHint 8 (UInt64.ofNat t)) (UInt64.ofNat v)) (UInt64.ofNat b)
-  | .proj s i a => mixHint (mixHint (mixHint 9 (UInt64.ofNat s)) (UInt64.ofNat i)) (UInt64.ofNat a)
-  | .natLit n => (u32Digits n).foldl (fun h w => mixHint h (UInt64.ofNat w)) 10
-  | .strLit s => s.toUTF8.toList.foldl (fun h w => mixHint h w.toUInt64) 11
 
 /-- The slot a hash starts its probe at in a table of `len` slots. -/
 def slot (hash len : Nat) : Nat := (hash * 0x9e3779b97f4a7c15 % 2 ^ 64 / 2 ^ 32) % len

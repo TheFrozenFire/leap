@@ -79,7 +79,7 @@ theorem cells_of_projection {f : ImageFormat} {b : ByteArray} {V : ImageProjecti
       (∀ i, metaCell b d i = readOf V.metadata[i]?) := by
   unfold decodeProjection at h
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨d', hd', keys, hk, display, hdi, levels, hl, nodes, hn, metadata, hm, decls, -, hinted, -, freeNames, -, boot, -,
+  obtain ⟨d', hd', keys, hk, display, hdi, levels, hl, nodes, hn, metadata, hm, decls, -, boot, -,
     hrest⟩ := h
   rw [hd] at hd'
   cases hd'

@@ -5,10 +5,29 @@ public import LeapRefinement.Image.Projection
 /-!
 # Metadata agreement
 
-`MetadataAgrees S V`: each node's stored metadata is the specification the checker relies on
-(`scope_backend.rs` `Meta`, as `Layered.Terms.MetaExact` states it for built cells): the loose
-bound and the largest free variable of the node's term exactly, its loose-index mask exactly
-unless it is the all-variables mask, and closed levels where it is not marked polymorphic.
+`MetadataAgrees V`: the node and metadata records of an image satisfy what the checker's term store is proved
+under (`Layered.Terms.ArenasOK`), each field for the reason given.
+
+* Every node unfolds (`Unfolds`): each child handle is in range and the node graph has no cycle
+  (`ArenasOK.decodes`).
+* Every level handle inside a node is in range (`ArenasOK.levelsIn`). Name handles inside a node are not
+  constrained: a name handle that is not a record's resolves to no declaration, and the checker refuses the
+  constant.
+* `free` is exact (`MetaExact.free`) and `loose` is exact (`MetaExact.sbound`, `MetaExact.lbound`). The kernel
+  code itself reads only an upper bound from them; exactness is the store invariant the term layer is proved
+  under, and `Meta::combine` computes a parent's fields from its children's stored ones.
+* The mask is exact unless it is the all-variables mask (`MetaExact.mask`); the kernel saturates a parent's mask
+  when a child's bound is wide, so the sentinel is a value of the format and not a function of the term.
+* `poly = false` implies that every level the term mentions is closed (`ArenasOK.poly`); `poly = true` says
+  nothing.
+
+The metadata grammar (`decodeMeta` in `Image/Records.lean`) gives an unescaped record `free = 0` and a `loose`
+derived from its mask, so for such a record these equations require a term with no free variable whose loose
+bound is that of the mask.
+
+This file defines part of the format that the end statement's external-bytes premise reads (`decode` of
+`ideas/kernel-end-statement.md` §4.1 for this format). It is statement text: a change to it is an interface change
+and needs both reviewers' signatures.
 -/
 
 @[expose] public section
@@ -102,10 +121,17 @@ def MetaSpec (levels : Array (LevelView Nat)) (m : WireMeta) (t : Tree) : Prop :
     (m.mask ≠ allVariables → ∀ j, (j < 64 ∧ m.mask.testBit j = true) ↔ t.Occurs j) ∧
     (m.poly = false → ∀ l ∈ t.levels, LevelClosed levels l)
 
-/-- `MetadataAgrees`: every node of the projection unfolds and its metadata is its
-specification. -/
+/-- The level handles of a node record. -/
+def nodeLevels : NodeView Nat → List Nat
+  | .sort l => [l]
+  | .const _ ls => ls
+  | _ => []
+
+/-- `MetadataAgrees`: every node of the projection unfolds, its level handles are in range and its metadata is
+its specification. -/
 def MetadataAgrees (V : ImageProjection) : Prop :=
   V.metadata.size = V.nodes.size ∧
+    (∀ (i : Nat) n, V.nodes[i]? = some n → ∀ l ∈ nodeLevels n, l < V.levels.size) ∧
     ∀ i < V.nodes.size, ∃ t m, Unfolds V.nodes i t ∧ V.metadata[i]? = some m ∧
       MetaSpec V.levels m t
 
