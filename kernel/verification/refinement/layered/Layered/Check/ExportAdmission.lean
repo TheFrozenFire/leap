@@ -605,8 +605,8 @@ theorem inductive_add_export_generate_inner
 
 /-- Outer framing of an accepted `inductive.add`: the record leaves the outer fields of the input unchanged. -/
 theorem inductive_add_outer_eq {input out : parse.Input} {v : json.Value}
-    (h : inductive.add input v = ok (.Ok (), out)) : InputOuterEq out input := by
-  obtain ⟨-, -, -, -, -, input1, -, -, -, hbh, -, hcb⟩ := add_export_ok h
+    (h : inductive.add input v = Result.ok (.Ok (), out)) : InputOuterEq out input := by
+  obtain ⟨_inds, _ctors0, _ctors, _header, _recs, _input1, _hI, _hC, _hR, hbh, _ho, hcb⟩ := add_export_ok h
   exact (check_block_outer_eq hcb).trans (block_header_outer_eq hbh)
 
 #print axioms inductive_add_outer_eq
