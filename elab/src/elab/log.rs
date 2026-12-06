@@ -570,4 +570,28 @@ mod tests {
         assert_eq!(el.take_module_messages(), ["refused", "1:0: warning: own"]);
     }
 
+    /// Each constant the module adds records where it was added and whether its command suppresses its errors (a
+    /// partial command after a parse error), whichever code adds it: the kernel's refusal of the `_simp_1` lemma
+    /// `@[simp]` makes for a nameless theorem is suppressed with that command's other errors, whenever it is reported.
+    #[test]
+    fn an_added_constant_records_its_command_s_suppression_and_reference() {
+        use crate::syntax::{Info, Node};
+        let mut el = elab();
+        let prop = el.m.st.prop();
+        let at = Syntax::with_info(Node::Atom("theorem".into()), Info::Synth { pos: 1, end: 8, canonical: true });
+        let quiet = el.m.st.names.of("quiet");
+        let loud = el.m.st.names.of("loud");
+        let axiom = |name| crate::env::Const { name, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Axiom, unsafe_: false };
+        el.with_ref(&at, |el| {
+            el.suppress_elab_errors = true;
+            el.install_const(axiom(quiet), crate::modules::Exported::AsIs)?;
+            el.suppress_elab_errors = false;
+            el.install_const(axiom(loud), crate::modules::Exported::AsIs)
+        }).unwrap();
+        assert!(el.suppressed_decls.contains(&quiet));
+        assert!(!el.suppressed_decls.contains(&loud));
+        assert_eq!(el.decl_refs[&quiet].head_pos(), Some(1));
+        assert_eq!(el.decl_refs[&loud].head_pos(), Some(1));
+    }
+
 }
