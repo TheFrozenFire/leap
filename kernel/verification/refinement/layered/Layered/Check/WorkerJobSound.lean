@@ -1,3 +1,4 @@
+import Layered.Check.BuiltinsValidateFrame
 import Layered.Check.WorkerCertificate
 import Layered.Check.ParseSoundness
 
@@ -6,9 +7,32 @@ import Layered.Check.ParseSoundness
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean
+open Leap.EndStatement (arenaLen)
+open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
 open Layered.Nbe Layered.Nbe.Sound
 
 namespace Layered.Check
+
+/-- The queued declaration's type and value are in the batch's term arena. Its derivations
+in a private worker extension therefore restrict to the original batch reader. -/
+theorem DeclDerivesCert.restrict {parent child : term.Terms} {reader ctx known rows} {decl : env.Decl} {value : Option U32} {thm : Bool}
+    (store : StoreOK parent.u.levels parent.scope) (levels : LevelArenaWF parent.u.levels)
+    (envOK : EnvOK parent reader ctx rows)
+    (nodes : ArenaExtends parent.scope.nodes child.scope.nodes)
+    (univs : ArenaExtends parent.u.levels child.u.levels)
+    (typeBound : decl.ty.val < arenaLen parent.scope.nodes)
+    (valueBound : ∀ v, value = some v → v.val < arenaLen parent.scope.nodes)
+    (cert : DeclDerivesCert (staticWorld child reader ctx known) decl value thm) :
+    DeclDerivesCert (staticWorld parent reader ctx known) decl value thm := by
+  obtain ⟨Δ, τ, u, empty, safe, params, inferred, sort, prop, checked⟩ := cert
+  have locals : LocalsInBase (arenaLen parent.scope.nodes) Δ := fun lid l hl => by
+    rw [empty lid] at hl
+    cases hl
+  obtain ⟨inferred', bounded⟩ := derives_restrict_arenas store levels envOK nodes univs inferred locals
+    ⟨trivial, typeBound⟩
+  exact ⟨Δ, τ, u, empty, safe, params, inferred', (derives_restrict_arenas store levels envOK nodes univs
+    sort locals bounded).1, prop, fun v hv => (derives_restrict_arenas store levels envOK nodes univs
+    (checked v hv) locals ⟨trivial, valueBound v hv, typeBound⟩).1⟩
 
 theorem DeclDerivesCert.metalean_sound {W : World} {g : GenContextC} {d : env.Decl}
     {value : Option U32} {thm : Bool} (cert : DeclDerivesCert W d value thm)

@@ -98,7 +98,9 @@ theorem engine_new_frozen_fields {t : term.Terms} {ev : env.Environment} {ctx : 
     en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = Result.ok en.known ∧
       en.nodes.val = t.scope.nodes.base.values.val ∧
       en.«meta».val = t.scope.«meta».base.values.val ∧
-      en.locals.val = [] := by
+      en.locals.val = [] ∧ en.s.verdict_known = en.known ∧
+      (s.verdict_known = en.known → en.s.native = s.native) ∧
+      (s.verdict_known ≠ en.known → en.s.native.contents.entries = []) := by
   unfold term.Terms.frozen at hfrozen
   obtain ⟨a, ha, hfrozen⟩ := bind_eq_ok hfrozen
   obtain ⟨a1, ha1, hfrozen⟩ := bind_eq_ok hfrozen
@@ -112,56 +114,8 @@ theorem engine_new_frozen_fields {t : term.Terms} {ev : env.Environment} {ctx : 
   cases Result.ok_injective hb1
   unfold term.Frozen.impl.meta at hb2
   cases Result.ok_injective hb2
-  unfold nbe.Engine.new at hnew
-  rcases hls : s.last_scope with ⟨v, b, b', scope⟩
-  rw [hls] at hnew
-  dsimp only at hnew
-  obtain ⟨s1, hs1, hA⟩ := bind_eq_ok hnew
-  obtain ⟨p, hs2, hB⟩ := bind_eq_ok hA
-  rcases p with ⟨nodes1, meta1, env2, context1, s2, scope1⟩
-  have hfix : nodes1 = some (alloc.sync.Arc.deref (alloc.sync.Arc.clone t.scope.nodes.base)) ∧
-      meta1 = some (alloc.sync.Arc.deref (alloc.sync.Arc.clone t.scope.«meta».base)) ∧
-      env2 = ev ∧ context1 = ctx := by
-    cases s1 with
-    | inl _ =>
-      iterate 8 obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
-      have e := Result.ok_injective hs2
-      simp only [Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl, rfl, rfl, -⟩ := e
-      exact ⟨rfl, rfl, rfl, rfl⟩
-    | inr t1 =>
-      cases Result.ok_injective hs2
-      split at hs1
-      · obtain ⟨y, hy, hs1⟩ := bind_eq_ok hs1
-        rcases y with _ | y
-        · cases Result.ok_injective hs1
-        · cases Result.ok_injective hs1
-          split at hy
-          · obtain ⟨z, hz, hy⟩ := bind_eq_ok hy
-            rcases z with _ | z
-            · cases Result.ok_injective hy
-            · cases Result.ok_injective hy
-              split at hz
-              · obtain ⟨b3, _, hz⟩ := bind_eq_ok hz
-                split at hz
-                · have e := Result.ok_injective hz
-                  simp only [Sum.inr.injEq, Prod.mk.injEq] at e
-                  obtain ⟨rfl, rfl, rfl, rfl, -⟩ := e
-                  exact ⟨rfl, rfl, rfl, rfl⟩
-                · cases Result.ok_injective hz
-              · cases Result.ok_injective hz
-          · cases Result.ok_injective hy
-      · cases Result.ok_injective hs1
-  obtain ⟨hn1, hm1, he2, hc1⟩ := hfix
-  subst hn1 hm1 he2 hc1
-  obtain ⟨kn, hkn, hrest⟩ := bind_eq_ok hB
-  simp only [lift, bind_ok, core.option.Option.map_or,
-    nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BaseNodeShared2SliceNode.call_once,
-    nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1BaseMetaShared2SliceMeta.call_once,
-    storage.Base.contiguous, alloc.sync.Arc.deref, alloc.sync.Arc.clone] at hrest
-  iterate 4 obtain ⟨_, _, hrest⟩ := bind_eq_ok hrest
-  cases Result.ok_injective hrest
-  exact ⟨rfl, rfl, rfl, hkn, by simp [alloc.vec.Vec.deref], by simp [alloc.vec.Vec.deref], rfl⟩
+  obtain ⟨ht, he, hc, hk, nodes, metas, locals, _, key, keep, clear⟩ := engine_new_overlay_fields hnew
+  exact ⟨ht, he, hc, hk, nodes, metas, locals, key, keep, clear⟩
 
 /-- A node overlay equal to the arena's frozen base satisfies `NodeOverlayOK`. -/
 theorem nodeOverlayOK_of_base {en : nbe.Engine}

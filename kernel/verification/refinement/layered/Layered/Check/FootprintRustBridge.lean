@@ -145,7 +145,7 @@ theorem check_declaration_derives_cert {G : Ghost}
     · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
       cases Result.ok_injective hfin
   subst hr
-  obtain ⟨ht, henv, hctx, hkn', hnodes, hmeta, henLoc⟩ :=
+  obtain ⟨ht, henv, hctx, hkn', hnodes, hmeta, henLoc, _⟩ :=
     engine_new_frozen_fields hfrozen hb1 hb2 hnew
   have hknEq : en.known = kn := Result.ok_injective (hkn'.symm.trans hkn)
   have hWeq : engineWorld en = staticWorld t env1 context kn :=
