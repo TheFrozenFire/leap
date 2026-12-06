@@ -1300,7 +1300,7 @@ impl Obj {
     }
     /// A closure of function `fun` of `arity` parameters, none of them applied.
     pub fn closure(fun: u32, arity: u16) -> Obj {
-        unsafe { Obj::from_raw(alloc_closure(fun as usize, arity, 0)) }
+        Obj::closure_of(fun, arity as usize, Vec::new())
     }
     /// The closure of function `f` of `arity` parameters applied to `fixed`, fewer than `arity`, which it takes over.
     pub fn closure_of(f: u32, arity: usize, fixed: Vec<Obj>) -> Obj {
