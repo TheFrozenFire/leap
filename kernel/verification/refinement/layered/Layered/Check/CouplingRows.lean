@@ -10,6 +10,55 @@ open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
 namespace Layered.Check
 
+/-- The native operation at an existing name index is preserved by name-arena growth. -/
+theorem staticWorld_natOp_back_of_lt {t t' : term.Terms} {ev ev' : env.Environment} {ctx ctx' : synthetic.Context}
+    {kn kn' : nbe.Known} {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows)
+    (hxNm : ArenaExtends ev.names ev'.names) (m : U32) (op : native.Op)
+    (hmLt : m.val < arenaLen ev.names)
+    (hnop : (staticWorld t' ev' ctx' kn').natOp m = some op) :
+    (staticWorld t ev ctx kn).natOp m = some op := by
+  obtain ⟨s0, hs0⟩ := arenaCell_of_lt hE.namesWF hmLt
+  have hIdxEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev'.names (UScalar.cast .Usize m) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names (UScalar.cast .Usize m) := by
+    unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
+    have hg0 : verified_arena.Arena.try_get ev.names (UScalar.cast .Usize m) =
+        Result.ok (arenaCell ev.names (UScalar.cast .Usize m).val) := by
+      rw [arena_try_get_eq_append _ hE.namesWF, arenaCell_eq_append hE.namesWF]
+    have hg1 : verified_arena.Arena.try_get ev'.names (UScalar.cast .Usize m) =
+        Result.ok (arenaCell ev'.names (UScalar.cast .Usize m).val) := by
+      rw [arena_try_get_eq_append _ hE'.namesWF, arenaCell_eq_append hE'.namesWF]
+    unfold verified_arena.Arena.try_get at hg0 hg1
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at hg0 hg1 ⊢
+    rw [hg0, hg1]
+    have hc0 : arenaCell ev.names (UScalar.cast .Usize m).val = some s0 := by simpa using hs0
+    rw [hc0, hxNm _ _ hc0]
+  dsimp only [staticWorld] at hnop ⊢
+  split at hnop
+  · rename_i h1
+    have hEqOp : h1.choose = op := Option.some.inj hnop
+    obtain ⟨s1, hs1, hnat1⟩ := h1.choose_spec
+    obtain ⟨a, ha, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective ha
+    obtain ⟨i, hi, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective hi
+    obtain ⟨a1, ha1, hs1⟩ := bind_eq_ok hs1
+    rw [hIdxEq] at ha1
+    have hs1' : (do
+      let a ← env.Environment.impl.names ev
+      let i ← lift (UScalar.cast .Usize m)
+      let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+      Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s1 := by
+      rw [env.Environment.impl.names, bind_ok, lift, bind_ok, ha1, bind_ok]; exact hs1
+    split
+    · rename_i h0
+      obtain ⟨s0', hs0', hnat0⟩ := h0.choose_spec
+      rw [hs1'] at hs0'
+      cases Result.ok_injective hs0'
+      rw [hnat1] at hnat0
+      rw [← Option.some.inj (Result.ok_injective hnat0), hEqOp]
+    · rename_i h0
+      exact (h0 ⟨h1.choose, s1, hs1', hnat1⟩).elim
+  · cases hnop
+
+
 /-- The native operation of a declared constant reads its name, which a grown name arena keeps. -/
 theorem staticWorld_natOp_back {t t' : term.Terms} {ev ev' : env.Environment} {ctx ctx' : synthetic.Context}
     {kn kn' : nbe.Known} {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows)
@@ -22,46 +71,7 @@ theorem staticWorld_natOp_back {t t' : term.Terms} {ev ev' : env.Environment} {c
   | none => rw [hr] at hdne; exact (hdne rfl).elim
   | some d =>
     have hmLt : m.val < arenaLen ev.names := hE.rowsNamed m d hr
-    obtain ⟨s0, hs0⟩ := arenaCell_of_lt hE.namesWF hmLt
-    have hIdxEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev'.names (UScalar.cast .Usize m) =
-        verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names (UScalar.cast .Usize m) := by
-      unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
-      have hg0 : verified_arena.Arena.try_get ev.names (UScalar.cast .Usize m) =
-          Result.ok (arenaCell ev.names (UScalar.cast .Usize m).val) := by
-        rw [arena_try_get_eq_append _ hE.namesWF, arenaCell_eq_append hE.namesWF]
-      have hg1 : verified_arena.Arena.try_get ev'.names (UScalar.cast .Usize m) =
-          Result.ok (arenaCell ev'.names (UScalar.cast .Usize m).val) := by
-        rw [arena_try_get_eq_append _ hE'.namesWF, arenaCell_eq_append hE'.namesWF]
-      unfold verified_arena.Arena.try_get at hg0 hg1
-      simp only [lift, alloc.sync.Arc.deref, bind_ok] at hg0 hg1 ⊢
-      rw [hg0, hg1]
-      have hc0 : arenaCell ev.names (UScalar.cast .Usize m).val = some s0 := by simpa using hs0
-      rw [hc0, hxNm _ _ hc0]
-    dsimp only [staticWorld] at hnop ⊢
-    split at hnop
-    · rename_i h1
-      have hEqOp : h1.choose = op := Option.some.inj hnop
-      obtain ⟨s1, hs1, hnat1⟩ := h1.choose_spec
-      obtain ⟨a, ha, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective ha
-      obtain ⟨i, hi, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective hi
-      obtain ⟨a1, ha1, hs1⟩ := bind_eq_ok hs1
-      rw [hIdxEq] at ha1
-      have hs1' : (do
-        let a ← env.Environment.impl.names ev
-        let i ← lift (UScalar.cast .Usize m)
-        let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
-        Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s1 := by
-        rw [env.Environment.impl.names, bind_ok, lift, bind_ok, ha1, bind_ok]; exact hs1
-      split
-      · rename_i h0
-        obtain ⟨s0', hs0', hnat0⟩ := h0.choose_spec
-        rw [hs1'] at hs0'
-        cases Result.ok_injective hs0'
-        rw [hnat1] at hnat0
-        rw [← Option.some.inj (Result.ok_injective hnat0), hEqOp]
-      · rename_i h0
-        exact (h0 ⟨h1.choose, s1, hs1', hnat1⟩).elim
-    · cases hnop
+    exact staticWorld_natOp_back_of_lt hE hE' hxNm m op hmLt hnop
 
 theorem view_class_rows_congr {t t' : term.Terms} {ev ev' : env.Environment} {ctx ctx' : synthetic.Context}
     {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows) {vw : nbe.View}

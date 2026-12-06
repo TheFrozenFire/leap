@@ -1,4 +1,4 @@
-import Layered.Check.PooledNameRows
+import Layered.Check.PoolReaders
 import Layered.Check.PoolRelease
 import Layered.Session.Alloc
 import Layered.Check.NestedRestore
@@ -2215,6 +2215,7 @@ theorem m4_coupled_reframe {inp inp' : parse.Input} {T : M4Target}
     (hroot : inp'.root = inp.root)
     (ht : inp'.t = inp.t) (hev : inp'.env = inp.env)
     (hctx : inp'.context = inp.context) (hgen : inp'.generations = inp.generations)
+    (hCapture : inp'.context_reset = false → inp.context_reset = false)
     (hEffStep : ∀ ctx, EffectiveCtx inp ctx → EffectiveCtx inp' ctx)
     (htf : inp'.transaction_failed = inp.transaction_failed)
     (hcur : inp'.views.current = inp.views.current)
@@ -2290,12 +2291,7 @@ theorem m4_coupled_reframe {inp inp' : parse.Input} {T : M4Target}
       exact ⟨fun j hj => hJobMap j (hPb0.1 j hj), hPb0.2⟩
   · intro htf' s hs
     rw [hst] at hs
-    rcases hStores (htf.symm.trans htf') s hs with hNone | ⟨ctx', G, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩
-    · exact Or.inl hNone
-    · refine Or.inr ⟨ctx', G, h1, h2, by rw [hgen]; exact h3,
-        by rw [hctx]; exact h4, by rw [hjb]; exact h5,
-        by rw [hev]; exact h6, by rw [ht, hev]; exact h7,
-        by rw [ht, hev]; exact h8, h9⟩
+    exact (hStores (htf.symm.trans htf') s hs).reframe ht hev hctx hgen hCapture hjb hpb
   · rw [hchk, ht, hev]; exact hChkInv
   · intro job hj; rw [hjb] at hj; exact hJobMap job (hJobsInv job hj)
   · rw [hjb]; exact hJobsUniq
@@ -2338,7 +2334,8 @@ theorem input_into_root_sound {inp inp' : parse.Input} {T : M4Target}
   obtain ⟨rows, ctx, _, hok, hlw, hinst, hnt, hEff, hlive, hgenLe, hE, hknOK, hPmc, hVrc, hFp0,
     hNoPb, hStores, hChkInv, hJobsInv, hJobsUniq, hCov⟩ := hC
   exact ⟨rows, ctx, rfl, hok, hlw, hinst, hnt, hEff, hlive, hgenLe, hE, hknOK, hPmc, hVrc,
-    hFp0.mono hFpa, hNoPb, hStores, hChkInv, hJobsInv, hJobsUniq, hCov⟩
+    hFp0.mono hFpa, hNoPb, (fun clean s hs => (hStores clean s hs).reframe rfl rfl rfl rfl id rfl rfl),
+    hChkInv, hJobsInv, hJobsUniq, hCov⟩
 
 /-- `parse.Input.is_root` returns `inp.root` without mutating `inp`. -/
 theorem input_is_root_spec (inp : parse.Input) :
@@ -2759,6 +2756,14 @@ theorem moduleViews_visible_none {mv : parse.views.ModuleViews}
 
 /-! ### 4. Memory Release (`take_large_checking_release` & `release_checking_memory`) -/
 
+private theorem m1_coupled_bookkeeping {inp : parse.Input} {T : M1Target}
+    (h : M1InputCoupled inp T) (large : Bool) (fps : declaration.identical.Fingerprints) :
+    M1InputCoupled { inp with large_checking_release := large, fingerprints := fps } T := by
+  obtain ⟨rows, store, levels, inst, names, env, dead, bound, known, cur, localMap, failed,
+    batch, pool, checks, jobs, uniq, coverage⟩ := h
+  exact ⟨rows, store, levels, inst, names, env, dead, bound, known, cur, localMap, failed,
+    batch, fun s hs => (pool s hs).reframe rfl rfl rfl rfl id rfl rfl, checks, jobs, uniq, coverage⟩
+
 /-- `parse.Input.take_large_checking_release` reads and clears only `large_checking_release`,
 preserving `M4InputCoupled`, `M1InputCoupled`, `WorldAgreesC`, and `EnvJournaled`. -/
 theorem take_large_checking_release_coupled {inp inp' : parse.Input} {b : Bool} {T : M4Target}
@@ -2780,10 +2785,10 @@ theorem take_large_checking_release_coupled {inp inp' : parse.Input} {b : Bool} 
     ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
      fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
   refine ⟨rfl, rfl,
-    fun hC => m4_coupled_reframe hC rfl rfl rfl rfl rfl (fun _ h => h) rfl rfl rfl rfl rfl rfl rfl
+    fun hC => m4_coupled_reframe hC rfl rfl rfl rfl rfl id (fun _ h => h) rfl rfl rfl rfl rfl rfl rfl
       (fun _ hv => hv) (fun _ _ ho => ho) (fun ht => ht) (fun _ _ _ _ _ _ ho hi hm => ⟨ho, hi, hm⟩)
       (fun hf => hf.mono hFpa) rfl rfl rfl rfl rfl,
-    fun hC1 => hC1,
+    fun hC1 => m1_coupled_bookkeeping hC1 _ _,
     fun hWA => hWA,
     fun _ hj => hj⟩
 
@@ -3460,11 +3465,11 @@ theorem release_checking_memory_coupled (hArc : ArcGetMutLaw)
         · obtain ⟨rows, ctx, hrt, hok, hlw, hinst, hnt, hEff, hlive, hgenLe, hE, hknOK, hPmc, hVrc, hFp0,
             hNoPb, hStores, hChkInv, hJobsInv, hJobsUniq, hCov⟩ := hC
           exact ⟨rows, ctx, hrt, hok, hlw, hinst, hnt, hEff, hlive, hgenLe, hE, hknOK, hPmc, hVrc,
-            hFp0.mono hFpa, hNoPb, (fun clean => pool.entries (hStores clean)), hChkInv, hJobsInv, hJobsUniq, hCov⟩
+            hFp0.mono hFpa, hNoPb, (fun clean s hs => (pool.entries (hStores clean) s hs).reframe rfl rfl rfl rfl id rfl rfl), hChkInv, hJobsInv, hJobsUniq, hCov⟩
         · obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hcur, hloc,
             htf0, hNoPb, hStores, hChkInv, hJobsInv, hJobsUniq, hCov⟩ := hC1
           exact ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hcur, hloc,
-            htf0, hNoPb, (pool.entries hStores), hChkInv, hJobsInv, hJobsUniq, hCov⟩
+            htf0, hNoPb, (fun s hs => (pool.entries hStores s hs).reframe rfl rfl rfl rfl id rfl rfl), hChkInv, hJobsInv, hJobsUniq, hCov⟩
 
 /-- **Headline Theorem (`declaration.identical.fingerprint_of` Structural Soundness & Framing):**
 On BOTH `.Ok fp` and `.Err e`, `fingerprint_of` mutates ONLY `inp.fingerprints`, preserves real
@@ -3513,10 +3518,10 @@ theorem fingerprint_of_coupled {inp inp' : parse.Input} {e : U32} {T : M4Target}
     exact ⟨hf2.mono hAgreeDefTo2,
       fun fp hok => ⟨(hres fp hok).mono hAgreeDefTo2, (hres fp hok).mono hAgreeDefTo0⟩⟩
   refine ⟨rfl, hFpPres,
-    fun hC => m4_coupled_reframe hC rfl rfl rfl rfl rfl (fun _ h => h) rfl rfl rfl rfl rfl rfl rfl
+    fun hC => m4_coupled_reframe hC rfl rfl rfl rfl rfl id (fun _ h => h) rfl rfl rfl rfl rfl rfl rfl
       (fun _ hv => hv) (fun _ _ ho => ho) (fun ht => ht) (fun _ _ _ _ _ _ ho hi hm => ⟨ho, hi, hm⟩)
       (fun hf => (hFpPres hf).1) rfl rfl rfl rfl rfl,
-    fun hC1 => hC1,
+    fun hC1 => m1_coupled_bookkeeping hC1 _ _,
     fun hWA => hWA,
     fun _ hj => hj⟩
 
@@ -3539,10 +3544,10 @@ theorem forget_fingerprints_coupled {inp inp' : parse.Input} {T : M4Target}
   cases Result.ok_injective h
   have hfv : FingerprintsValidFor { inp with fingerprints := f } f := FingerprintsValidFor.empty hf
   refine ⟨rfl, hfv,
-    fun hC => m4_coupled_reframe hC rfl rfl rfl rfl rfl (fun _ h => h) rfl rfl rfl rfl rfl rfl rfl
+    fun hC => m4_coupled_reframe hC rfl rfl rfl rfl rfl id (fun _ h => h) rfl rfl rfl rfl rfl rfl rfl
       (fun _ hv => hv) (fun _ _ ho => ho) (fun ht => ht) (fun _ _ _ _ _ _ ho hi hm => ⟨ho, hi, hm⟩)
       (fun _ => hfv) rfl rfl rfl rfl rfl,
-    fun hC1 => hC1,
+    fun hC1 => m1_coupled_bookkeeping hC1 _ _,
     fun hWA => hWA,
     fun _ hj => hj⟩
 
@@ -3608,7 +3613,7 @@ theorem name_native_module_coupled {inp inp' : parse.Input} {module : U32} {nm :
     rw [hev, hcur, hloc, how, hclo]
   refine ⟨ht, hev, hctx, hcr, hgen, hroot, hcur, hloc, hmint, hcop, hclo, hpdef, how, hba, hid,
     htx, htf, hpb, hst, hchk, hjb, hfp,
-    fun hC => m4_coupled_reframe hC hroot ht hev hctx hgen
+    fun hC => m4_coupled_reframe hC hroot ht hev hctx hgen (fun h => hcr ▸ h)
       (fun c hc => ⟨hc.1, by rw [hgen]; exact hc.2.1,
         fun h0 => (hc.2.2.1 (by rw [← hcr]; exact h0)).trans hctx.symm,
         fun h0 => let ⟨hsp, hnew⟩ := hc.2.2.2 (by rw [← hcr]; exact h0); ⟨spellingNames_congr hSpEq hsp, hnew⟩⟩)
@@ -3630,11 +3635,7 @@ theorem name_native_module_coupled {inp inp' : parse.Input} {module : U32} {nm :
         by rw [htf]; exact htf0, by rw [hpb]; exact hpb0,
         fun s hs => by
           rw [hst] at hs
-          rcases hStores s hs with hN | ⟨ctx, G, a1, a2, a3, a4, a5, a6, a7, a8, a9⟩
-          · exact Or.inl hN
-          · exact Or.inr ⟨ctx, G, a1, a2, by rw [hgen]; exact a3, by rw [hctx]; exact a4,
-              by rw [hjb]; exact a5, by rw [hev]; exact a6, by rw [ht, hev]; exact a7,
-              by rw [ht, hev]; exact a8, a9⟩,
+          exact (hStores s hs).reframe ht hev hctx hgen (fun h => hcr ▸ h) hjb hpb,
         by rw [hchk, ht, hev]; exact hChkInv,
         fun job hj => by
           rw [hjb] at hj
@@ -3952,7 +3953,6 @@ private theorem viewRoutingCoherent_mint {inp inp' : parse.Input} {rows : U32 �
 into `views.local`); also lifts `WorldAgreesC` separately under `hAuthEq` when `context_reset = false`. -/
 private theorem m4_coupled_of_name_intern {inp inp' : parse.Input} {T : M4Target}
     (hC : M4InputCoupled inp T)
-    (pool : inp.transaction_failed = false → ∀ s ∈ inp.stores.val, HolderOK inp.t inp.env s.verdict_known s.native)
     (hStep : EnvNameInternStep inp.env inp'.env)
     (hroot : inp'.root = inp.root) (ht : inp'.t = inp.t)
     (hctx : inp'.context = inp.context) (hcr : inp'.context_reset = inp.context_reset)
@@ -4005,10 +4005,25 @@ private theorem m4_coupled_of_name_intern {inp inp' : parse.Input} {T : M4Target
   have hStores' : inp'.transaction_failed = false → ∀ s ∈ inp'.stores.val, StorePoolEntryOK inp' rows s := by
     intro htf' s hs
     rw [hst] at hs
-    rcases hStores (htf.symm.trans htf') s hs with hNone | ⟨ctx', G, a1, a2, a3, a4, a5, a6, a7, a8, a9⟩
-    · exact Or.inl hNone
-    · have hcE' : EnvOK inp'.t inp'.env ctx' rows := by
-        rw [ht]; exact hEnvStep inp.t ctx' rows a7
+    rcases hStores (htf.symm.trans htf') s hs with fresh | ⟨tag, gs, dead, bound, holder, positive, readers⟩
+    · exact .inl fresh
+    have holder' := holder.grow hxN hxL (IndexExtends.of_extends hxKeys) (IndexExtends.of_extends hxNm)
+      (fun m d hd => ⟨d, by rw [hdEq]; exact hd, RowKept.refl d⟩)
+    have len := arenaLen_le_of_extends hE.namesWF hE1.namesWF hxNm
+    refine .inr ⟨tag, gs, dead, hgen ▸ bound, holder', fun n hit => Nat.lt_of_lt_of_le (positive n hit) len, ?_⟩
+    intro reader context eligible same
+    have current : PoolEligible inp inp.env context →
+        tag = context ∧ ∃ (jr : U32 → Option env.Decl) (G : Ghost),
+          (inp'.env = inp'.env → jr = rows) ∧ KnownOK inp'.env context context.known ∧
+          EnvOK inp'.t inp'.env context jr ∧ StoreInv (staticWorld inp'.t inp'.env context context.known) G s inp'.env ∧
+          ∀ lid, G.locals s.context.val lid = none := by
+      intro old
+      obtain ⟨eqTag, jr, G, rowEq, known, a7, a8, empty⟩ := readers _ _ old same
+      have eqRows := rowEq rfl
+      subst jr
+      subst context
+      have hcE' : EnvOK inp'.t inp'.env tag rows := by
+        rw [ht]; exact hEnvStep inp.t tag rows a7
       have hIdxMono : ∀ (n : U32) (s : Str),
           (do
             let a ← env.Environment.impl.names inp.env
@@ -4062,8 +4077,8 @@ private theorem m4_coupled_of_name_intern {inp inp' : parse.Input} {T : M4Target
           | Err _ =>
             obtain ⟨_, _, h⟩ := bind_eq_ok h; cases Result.ok_injective h
         · intro hrn; rw [(env_get_rows hr n d).mpr hrn, bind_ok]
-      have hWE : WorldExtends (staticWorld inp.t inp.env ctx' ctx'.known)
-          (staticWorld inp'.t inp'.env ctx' ctx'.known) := by
+      have hWE : WorldExtends (staticWorld inp.t inp.env tag tag.known)
+          (staticWorld inp'.t inp'.env tag tag.known) := by
         refine ⟨(fun e n h => by rw [ht]; exact h),
           (fun l u h => by rw [ht]; exact h),
           (fun l u h => by rw [ht]; exact h),
@@ -4101,21 +4116,27 @@ private theorem m4_coupled_of_name_intern {inp inp' : parse.Input} {T : M4Target
             ⟨⟨op, s, hIdxMono n s hs, hnat⟩,
              NativeMatch.mono hxN hxL (IndexExtends.of_extends hxKeys)
                (IndexExtends.of_extends hxNm)
-               (fun text m' hr => (resolve_dead inp.env inp'.env ctx' text a2).trans hr)
+               (fun text m' hr => (resolve_dead inp.env inp'.env tag text dead).trans hr)
                (fun m' d hd => by rw [hdEq]; exact hd) hnm⟩)⟩
-      have back : ∀ n op, (n, true) ∈ s.native.contents.entries →
-          (staticWorld inp'.t inp'.env ctx' ctx'.known).natOp n = some op →
-          (staticWorld inp.t inp.env ctx' ctx'.known).natOp n = some op := by
-        intro n op hit recognized
-        obtain ⟨d, found⟩ := (pool (htf.symm.trans htf') s hs).has_decl hit
-        have row := Result.ok_injective ((a7.table.map n).symm.trans found)
-        exact staticWorld_natOp_back a7 hcE' hxNm n op (by rw [staticWorld_decl_eq_rows hcE', row]; simp) recognized
-      refine Or.inr ⟨ctx', G, a1, a2, by rw [hgen]; exact a3, by rw [hctx]; exact a4,
-        by rw [hjb]; exact a5,
-        fun slot text hsm => by rw [resolve_dead inp.env inp'.env ctx' text a2]; exact a6 slot text hsm,
-        hcE',
-        StoreInv.env_congr_rows (StoreInv.mono_world hWE back a8) a7 hcE',
-        a9⟩
+      refine ⟨rfl, rows, G, fun _ => rfl, ?_, hcE', ?_, empty⟩
+      · intro slot text hsm
+        rw [resolve_dead inp.env inp'.env tag text dead]
+        exact known slot text hsm
+      · have back : ∀ n op, (n, true) ∈ s.native.contents.entries →
+            (staticWorld inp'.t inp'.env tag tag.known).natOp n = some op →
+            (staticWorld inp.t inp.env tag tag.known).natOp n = some op := by
+          intro n op hit recognized
+          exact staticWorld_natOp_back_of_lt a7 hcE' hxNm n op (positive n hit) recognized
+        exact StoreInv.env_congr_rows (a8.mono_world hWE back) a7 hcE'
+    cases eligible with
+    | captured live => exact current (by rw [hctx]; exact .captured (hcr ▸ live))
+    | queued member => exact current (.queued (hjb ▸ member))
+    | batch installed member =>
+      obtain ⟨eqTag, jr, G, _, known, envOK, inv, empty⟩ := readers _ _ (.batch (hpb ▸ installed) member) same
+      refine ⟨eqTag, jr, G, ?_, known, ht ▸ envOK, ht ▸ inv, empty⟩
+      intro eqEnv
+      funext n
+      exact Result.ok_injective ((envOK.table.map n).symm.trans (eqEnv ▸ hE1.table.map n))
   have hFpa : FingerprintsAgree inp inp' :=
     ⟨fun _ _ h => by rw [ht]; exact h,
      fun _ _ h => by rw [ht]; exact h,
@@ -4228,16 +4249,14 @@ private theorem display_step :
 
 /-- **Headline Theorem (`parse.views.Input.display_name` Framing):**
 Only interns display names in `inp.env` (keeping `env.decls` and every non-`env` field identical),
-preserving `M4InputCoupled` given the clean pool’s receipts and preserving
+preserving `M4InputCoupled` and preserving
 `WorldAgreesC` under `hAuthEq` when `context_reset = false`. -/
 theorem display_name_coupled {inp inp' : parse.Input} {n m : U32} {T : M4Target}
     (h : parse.views.Input.display_name inp n = Result.ok (m, inp')) :
     inp' = { inp with env := inp'.env } ∧
     EnvNameInternStep inp.env inp'.env ∧
-    ((inp.transaction_failed = false → ∀ s ∈ inp.stores.val, HolderOK inp.t inp.env s.verdict_known s.native) →
-      M4InputCoupled inp T → M4InputCoupled inp' T) ∧
+    (M4InputCoupled inp T → M4InputCoupled inp' T) ∧
     (∀ {hE₀ : EnvWF T.base.E},
-      (inp.transaction_failed = false → ∀ s ∈ inp.stores.val, HolderOK inp.t inp.env s.verdict_known s.native) →
       M4InputCoupled inp T →
       inp.context_reset = false →
       WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
@@ -4257,8 +4276,8 @@ theorem display_name_coupled {inp inp' : parse.Input} {n m : U32} {T : M4Target}
       · exact display_step inp n (m, inp') h
     · exact display_step inp n (m, inp') h
   obtain ⟨heq, hst⟩ := hStep
-  have hLift := fun (pool : (inp.transaction_failed = false → ∀ s ∈ inp.stores.val, HolderOK inp.t inp.env s.verdict_known s.native)) (hC : M4InputCoupled inp T) =>
-    m4_coupled_of_name_intern hC pool hst (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+  have hLift := fun (hC : M4InputCoupled inp T) =>
+    m4_coupled_of_name_intern hC hst (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       (fun _ _ hnt _ hVrc => by
         refine ⟨fun h0 => by rw [heq]; exact hVrc.1 (by rw [heq] at h0; exact h0),
@@ -4287,7 +4306,7 @@ theorem display_name_coupled {inp inp' : parse.Input} {n m : U32} {T : M4Target}
            by rw [heq]; exact hVrc.2.2.2.2.2.2⟩⟩)
       (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-  exact ⟨heq, hst, fun pool hC => (hLift pool hC).1, fun pool hC hNoReset hWA hAuth => (hLift pool hC).2 hNoReset hWA hAuth⟩
+  exact ⟨heq, hst, fun hC => (hLift hC).1, fun hC hNoReset hWA hAuth => (hLift hC).2 hNoReset hWA hAuth⟩
 
 private theorem relocate_minted_prefix_step {inp : parse.Input} :
     ∀ (n : U32) (res : Option U32 × parse.Input),
@@ -4452,7 +4471,7 @@ private theorem view_declaration_name_loop_step {marker : U32} :
 Only interns fresh copy names in `inp.env` and (when `views.current.isSome`) inserts a fresh
 uninstalled copy reservation into `views.{local, minted}` and bumps `views.generation`. Preserves
 the strengthened active-view `ViewRoutingCoherent`, `PartialMaskCoherent`, `FingerprintsValidFor`,
-`EnvJournaled`, and `M4InputCoupled` given the clean pool’s receipts,
+`EnvJournaled`, and `M4InputCoupled` from the tagged pool entries,
 and preserves `WorldAgreesC` under `hAuthEq` when `context_reset = false`. -/
 theorem view_declaration_name_coupled {inp inp' : parse.Input} {n m : U32} {protect : Bool}
     {T : M4Target}
@@ -4467,10 +4486,8 @@ theorem view_declaration_name_coupled {inp inp' : parse.Input} {n m : U32} {prot
     inp'.views.base = inp.views.base ∧
     inp'.views.identities = inp.views.identities ∧
     (inp.views.current = none → inp' = inp ∧ m = n) ∧
-    ((inp.transaction_failed = false → ∀ s ∈ inp.stores.val, HolderOK inp.t inp.env s.verdict_known s.native) →
-      M4InputCoupled inp T → M4InputCoupled inp' T) ∧
+    (M4InputCoupled inp T → M4InputCoupled inp' T) ∧
     (∀ {hE₀ : EnvWF T.base.E},
-      (inp.transaction_failed = false → ∀ s ∈ inp.stores.val, HolderOK inp.t inp.env s.verdict_known s.native) →
       M4InputCoupled inp T →
       inp.context_reset = false →
       WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
@@ -4724,16 +4741,16 @@ theorem view_declaration_name_coupled {inp inp' : parse.Input} {n m : U32} {prot
     · have hE' : EnvOK inp.t inp'.env ctx rows := hst.2.2.2.1 inp.t ctx rows hE
       exact viewRoutingCoherent_mint hVrc hst.2.1 ((hst.2.2.1 hnt).1.1.bounded) hcurNe hcur how hclo hcop hcopOf hlocNone hmintNone
         (env_taken_false_rows_none hE' htk) hinsM hinsL
-  have hLift := fun (pool : (inp.transaction_failed = false → ∀ s ∈ inp.stores.val, HolderOK inp.t inp.env s.verdict_known s.native)) (hC : M4InputCoupled inp T) =>
-    m4_coupled_of_name_intern hC pool hst (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+  have hLift := fun (hC : M4InputCoupled inp T) =>
+    m4_coupled_of_name_intern hC hst (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       (by rw [heq]) (by rw [heq]) hcur hpdef hVrcStep how hclo hmod hcop hba hid
       (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
   exact ⟨heq, hst, hcur, hpdef, how, hclo, hcop, hba, hid, hnone,
-    fun pool hC => (hLift pool hC).1, fun pool hC hNoReset hWA hAuth => (hLift pool hC).2 hNoReset hWA hAuth⟩
+    fun hC => (hLift hC).1, fun hC hNoReset hWA hAuth => (hLift hC).2 hNoReset hWA hAuth⟩
 
 /-- **Headline Theorem (`parse.views.Input.declaration_name` Framing):**
 Delegates directly to `view_declaration_name inp n inp.root` and preserves `M4InputCoupled`
-given the clean pool’s receipts and `WorldAgreesC` under `hAuthEq`
+and `WorldAgreesC` under `hAuthEq`
 when `context_reset = false`. -/
 theorem declaration_name_coupled {inp inp' : parse.Input} {n m : U32}
     {T : M4Target}
@@ -4741,10 +4758,8 @@ theorem declaration_name_coupled {inp inp' : parse.Input} {n m : U32}
     inp' = { inp with env := inp'.env, views := inp'.views } ∧
     EnvNameInternStep inp.env inp'.env ∧
     (inp.views.current = none → inp' = inp ∧ m = n) ∧
-    ((inp.transaction_failed = false → ∀ s ∈ inp.stores.val, HolderOK inp.t inp.env s.verdict_known s.native) →
-      M4InputCoupled inp T → M4InputCoupled inp' T) ∧
+    (M4InputCoupled inp T → M4InputCoupled inp' T) ∧
     (∀ {hE₀ : EnvWF T.base.E},
-      (inp.transaction_failed = false → ∀ s ∈ inp.stores.val, HolderOK inp.t inp.env s.verdict_known s.native) →
       M4InputCoupled inp T →
       inp.context_reset = false →
       WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
