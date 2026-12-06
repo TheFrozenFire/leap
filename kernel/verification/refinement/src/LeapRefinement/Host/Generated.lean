@@ -295,21 +295,18 @@ theorem declarationPass_recovers (env1 : env.Environment) (context : synthetic.C
     exact ih _ _ call
 
 def declarationAttempts
-    (budget : host_impl% signature sourceCall for limits.Budget.from)
-    (checkTyped : host_impl% signature sourceCall for check.check_typed)
-    (authorize : host_impl% signature sourceCall for native.authorized)
-    : host_impl% signature sourceCall for check.check_declaration_loop := by
+    (budget : body_impl% for limits.Budget.from)
+    (checkTyped : body_impl% for check.check_typed)
+    (authorize : body_impl% for native.authorized)
+    : body_impl% for check.check_declaration_loop := by
   intro t env1 context store d value thm limits1
-  have round (st : term.Terms × nbe.Store) : Implementation (σ := signature) sourceCall ((declarationPass env1 context d value thm limits1) st) := by
+  have round (st : term.Terms × nbe.Store) : BodyImplementation ((declarationPass env1 context d value thm limits1) st) := by
     obtain ⟨t, store⟩ := st
     unfold declarationPass
     dsimp only [uncurry_apply_pair]
     derive_host_body [limits.Budget.from := budget, check.check_typed := checkTyped, native.authorized := authorize]
-  have fact := repeat_factors (fun st => (round st).factors) (t, store)
-  refine ⟨_, ⟨fun out h => fact.replay out (declarationPass_returns env1 context d value thm limits1 _ _ _ h), ?_⟩⟩
-  intro q out rest h
-  obtain ⟨used, consumed, recover⟩ := fact.recover q out rest h
-  exact ⟨used, consumed, fun m => declarationPass_recovers env1 context d value thm limits1 (t, store) out (recover m)⟩
+  exact BodyImplementation.iterate round (t, store) (fun out =>
+    ⟨declarationPass_returns env1 context d value thm limits1 _ _ out, declarationPass_recovers env1 context d value thm limits1 (t, store) out⟩)
 
 def queryPass (params : alloc.vec.Vec U32) (query : parse.query.Query) (n : Usize) (state : parse.Input × nbe.Store) : Result (Sum (core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input) (parse.Input × nbe.Store)) := do
   let (self, store) := state
@@ -377,65 +374,65 @@ theorem queryPass_recovers (params : alloc.vec.Vec U32) (query : parse.query.Que
     exact ih _ _ call
 
 def queryAttempts
-    (answer : host_impl% signature sourceCall for parse.query.answer)
-    (authorize : host_impl% signature sourceCall for native.authorized)
-    : host_impl% signature sourceCall for parse.query.Input.query_loop := by
+    (answer : body_impl% for parse.query.answer)
+    (authorize : body_impl% for native.authorized)
+    : body_impl% for parse.query.Input.query_loop := by
   intro self params query n store
-  have round (st : parse.Input × nbe.Store) : Implementation (σ := signature) sourceCall ((queryPass params query n) st) := by
+  have round (st : parse.Input × nbe.Store) : BodyImplementation ((queryPass params query n) st) := by
     obtain ⟨self, store⟩ := st
     unfold queryPass
     dsimp only [uncurry_apply_pair]
     derive_host_body [parse.query.answer := answer, native.authorized := authorize]
-  have fact := repeat_factors (fun st => (round st).factors) (self, store)
-  refine ⟨_, ⟨fun out h => fact.replay out (queryPass_returns params query n _ _ _ h), ?_⟩⟩
-  intro q out rest h
-  obtain ⟨used, consumed, recover⟩ := fact.recover q out rest h
-  exact ⟨used, consumed, fun m => queryPass_recovers params query n (self, store) out (recover m)⟩
+  exact BodyImplementation.iterate round (self, store) (fun out =>
+    ⟨queryPass_returns params query n _ _ out, queryPass_recovers params query n (self, store) out⟩)
 
 def checkDeclarationBody
-    (attempts : host_impl% signature sourceCall for check.check_declaration_loop)
-    : host_impl% signature sourceCall for check.check_declaration := by
+    (attempts : body_impl% for check.check_declaration_loop)
+    : body_impl% for check.check_declaration := by
   intros; unfold check.check_declaration
   derive_host_body [check.check_declaration_loop := attempts]
 
 def validatedBody
-    (validate : host_impl% signature sourceCall for parse.validate_worker_signature)
-    (declaration : host_impl% signature sourceCall for check.check_declaration)
-    : host_impl% signature sourceCall for parse.check_validated := by
+    (validate : body_impl% for parse.validate_worker_signature)
+    (declaration : body_impl% for check.check_declaration)
+    : body_impl% for parse.check_validated := by
   intros; unfold parse.check_validated
   derive_host_body [parse.validate_worker_signature := validate,
     check.check_declaration := declaration]
 
 def checkJobBody
-    (validated : host_impl% signature sourceCall for parse.check_validated)
-    : host_impl% signature sourceCall for parse.check_job := by
+    (validated : body_impl% for parse.check_validated)
+    : body_impl% for parse.check_job := by
   intros; unfold parse.check_job
   derive_host_body [parse.check_validated := validated]
 
 def checkOneBody
-    (job : host_impl% signature sourceCall for parse.check_job)
-    : host_impl% signature sourceCall for parse.check_one := by
+    (job : body_impl% for parse.check_job)
+    : body_impl% for parse.check_one := by
   intros; unfold parse.check_one
   derive_host_body [parse.check_job := job]
 
 /-- Budget creation at the actual attempt; all other budget fields come from the captured limits. -/
 def passBudget (lim : limits.Limits) :
-    Implementation (σ := signature) sourceCall (limits.Budget.from lim) := by
-  let pass := (Implementation.read (σ := signature) (call := sourceCall) .pass_check_check_declaration_loop lim.cancel).bind
+    BodyImplementation (limits.Budget.from lim) := by
+  let pass := (BodyImplementation.read .pass_check_check_declaration_loop lim.cancel).bind
     (fun token => .lift (limits.Budget.from { lim with cancel := token }))
   have source : (sourceCall .pass_check_check_declaration_loop lim.cancel >>= fun token =>
       limits.Budget.from { lim with cancel := token }) = limits.Budget.from lim := by
     exact bind_ok lim.cancel (fun (t : limits.CancelToken) => limits.Budget.from { lim with cancel := t })
-  exact ⟨pass.core, source ▸ pass.factors⟩
+  exact ⟨⟨pass.implementation.core, source ▸ pass.implementation.factors⟩, pass.body, pass.agrees⟩
 
-def checkOneCore :=
+def checkOneProgram :=
   checkOneBody (checkJobBody (validatedBody
     (fun t env ctx d => .lift (parse.validate_worker_signature t env ctx d))
     (checkDeclarationBody (declarationAttempts passBudget
       (fun en d value thm => .lift (check.check_typed en d value thm))
       (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))))))
 
-def queryLoopCore := queryAttempts
+def checkOneCore : host_impl% signature sourceCall for parse.check_one :=
+  fun t env store job base budget => (checkOneProgram t env store job base budget).implementation
+
+def queryLoopProgram := queryAttempts
   (fun ck query n => .lift (parse.query.answer ck query n))
   (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))
 
@@ -806,40 +803,51 @@ def declareCore
   intros; unfold declaration.Input.declare
   derive_host_body [core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 := declareContinuationCore]
 
-def queryCore
-    : host_impl% signature sourceCall for parse.query.Input.query := by
+def queryProgram
+    : body_impl% for parse.query.Input.query := by
   intros; unfold parse.query.Input.query
-  derive_host_body [parse.query.Input.query_loop := queryLoopCore,
-    parse.Input.flush := flushCore]
+  derive_host_body [parse.query.Input.query_loop := queryLoopProgram,
+    parse.Input.flush := flushProgram]
 
-def inferCore
-    : host_impl% signature sourceCall for parse.query.Input.infer_under := by
+def inferProgram
+    : body_impl% for parse.query.Input.infer_under := by
   intros; unfold parse.query.Input.infer_under
-  derive_host_body [parse.query.Input.query := queryCore]
+  derive_host_body [parse.query.Input.query := queryProgram]
 
-def whnfCore
-    : host_impl% signature sourceCall for parse.query.Input.whnf_under := by
+def inferCore : host_impl% signature sourceCall for parse.query.Input.infer_under :=
+  fun i params e n => (inferProgram i params e n).implementation
+
+def whnfProgram
+    : body_impl% for parse.query.Input.whnf_under := by
   intros; unfold parse.query.Input.whnf_under
-  derive_host_body [parse.query.Input.query := queryCore]
+  derive_host_body [parse.query.Input.query := queryProgram]
 
-def defEqCore
-    : host_impl% signature sourceCall for parse.query.Input.is_def_eq_under := by
+def whnfCore : host_impl% signature sourceCall for parse.query.Input.whnf_under :=
+  fun i params e n => (whnfProgram i params e n).implementation
+
+def defEqProgram
+    : body_impl% for parse.query.Input.is_def_eq_under := by
   intros; unfold parse.query.Input.is_def_eq_under
-  derive_host_body [parse.query.Input.query := queryCore]
+  derive_host_body [parse.query.Input.query := queryProgram]
+
+def defEqCore : host_impl% signature sourceCall for parse.query.Input.is_def_eq_under :=
+  fun i params a b n => (defEqProgram i params a b n).implementation
 
 def commitProgram
     : body_impl% for parse.transaction.Input.commit_checkpoint := by
   intros; unfold parse.transaction.Input.commit_checkpoint
   derive_host_body [parse.Input.flush := flushProgram]
 
-def commitCore (i : parse.Input) (token : parse.transaction.Checkpoint) := (commitProgram i token).implementation
+def commitCore : host_impl% signature sourceCall for parse.transaction.Input.commit_checkpoint :=
+  fun i token => (commitProgram i token).implementation
 
 def rollbackProgram
     : body_impl% for parse.transaction.Input.rollback := by
   intros; unfold parse.transaction.Input.rollback
   derive_host_body [parse.Input.finish := finishProgram]
 
-def rollbackCore (i : parse.Input) (token : parse.transaction.Checkpoint) := (rollbackProgram i token).implementation
+def rollbackCore : host_impl% signature sourceCall for parse.transaction.Input.rollback :=
+  fun i token => (rollbackProgram i token).implementation
 
 def runClosureProgram_0
     : body_impl% for parse.Input.submit_jobs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool.call_once := by

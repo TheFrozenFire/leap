@@ -306,6 +306,117 @@ theorem Body.MatchesCore.bind {α β : Type} {first : Body α} {next : α → Bo
     rw [bindCore, (firstCore q a mid).mpr front, bind_ok]
     exact (nextCore a mid value rest).mpr tail
 
+/-- Each iteration retains the state it started from and the current frame of that round. -/
+def Body.iterate {S R : Type} (round : S → Body (Sum R S)) (start : S) : Body R where
+  Frame := (s : S) × (round s).Frame
+  entry := ⟨start, (round start).entry⟩
+  next := fun ⟨s, f⟩ =>
+    ((round s).next f).translate (fun frame => ⟨s, frame⟩) fun
+      | .inl out => .done out
+      | .inr next => .reduce ⟨next, (round next).entry⟩
+
+private def iterMove {S R : Type} (round : S → Body (Sum R S)) (s : S) :
+    Sum (Sum R S) (round s).Frame → Sum R ((t : S) × (round t).Frame)
+  | .inl (.inl out) => .inl out
+  | .inl (.inr next) => .inr ⟨next, (round next).entry⟩
+  | .inr f => .inr ⟨s, f⟩
+
+private theorem iterate_step {S R : Type} (round : S → Body (Sum R S)) (start s : S)
+    (f : (round s).Frame) (q : Cursor Generated.signature) :
+    (Body.iterate round start).step ⟨s, f⟩ q = (do
+      let (op, rest) ← (round s).step f q
+      ok (iterMove round s op, rest)) := by
+  unfold Body.step Body.iterate
+  dsimp only
+  cases (round s).next f <;> simp [Next.translate, iterMove, pureCore, bindCore, bind_ok, Function.comp_def]
+  case read k arg resume =>
+    apply congrArg (Std.bind (takeReply (σ := Generated.signature) k arg q))
+    funext ⟨v, rest⟩
+    change _ = Std.bind (ok _) _
+    rw [bind_ok]
+    rfl
+  case done action => cases action <;> rfl
+
+private theorem Returns.iterate_round {S R : Type} (round : S → Body (Sum R S)) (start s : S)
+    {f : (round s).Frame} {q mid rest} {action : Sum R S} {out : R}
+    (first : Returns (round s) f q action mid)
+    (later : match action with
+      | .inl value => value = out ∧ mid = rest
+      | .inr next => Returns (Body.iterate round start) ⟨next, (round next).entry⟩ mid out rest) :
+    Returns (Body.iterate round start) ⟨s, f⟩ q out rest := by
+  induction first with
+  | done step =>
+    rename_i f q action mid
+    cases action with
+    | inl value =>
+      obtain ⟨rfl, rfl⟩ := later
+      exact .done (by rw [iterate_step, step, bind_ok]; rfl)
+    | inr next => exact .more (by rw [iterate_step, step, bind_ok]; rfl) later
+  | @more f next q mid action tail step _ ih =>
+    apply Returns.more (by rw [iterate_step, step, bind_ok]; rfl)
+    cases action <;> exact ih later
+
+private theorem Returns.iterate_split {S R : Type} (round : S → Body (Sum R S)) (start : S)
+    (core : S → Core Generated.signature (Sum R S)) (agrees : ∀ s, (round s).MatchesCore (core s))
+    {pair : (Body.iterate round start).Frame} {q out rest}
+    (run : Returns (Body.iterate round start) pair q out rest) :
+    ∃ action mid, Returns (round pair.1) pair.2 q action mid ∧
+      (match action with
+      | .inl value => ok (value, mid)
+      | .inr next => repeatCore core next mid) = ok (out, rest) := by
+  induction run with
+  | @done pair q out rest step =>
+    obtain ⟨s, f⟩ := pair
+    rw [iterate_step] at step
+    obtain ⟨⟨op, cursor⟩, front, last⟩ := bind_eq_ok step
+    cases op with
+    | inr f => cases Result.ok_injective last
+    | inl action =>
+      cases action with
+      | inr next => cases Result.ok_injective last
+      | inl value =>
+        cases Result.ok_injective last
+        exact ⟨_, _, .done front, rfl⟩
+  | @more pair next q mid out rest step _ ih =>
+    obtain ⟨s, f⟩ := pair
+    rw [iterate_step] at step
+    obtain ⟨⟨op, cursor⟩, front, last⟩ := bind_eq_ok step
+    cases op with
+    | inr frame =>
+      cases Result.ok_injective last
+      obtain ⟨action, tail, later, finish⟩ := ih
+      exact ⟨_, _, .more front later, finish⟩
+    | inl action =>
+      cases action with
+      | inl value => cases Result.ok_injective last
+      | inr state =>
+        cases Result.ok_injective last
+        obtain ⟨a, tail, later, finish⟩ := ih
+        refine ⟨_, _, .done front, ?_⟩
+        change repeatCore core state _ = _
+        rw [repeatCore, (agrees state _ _ _).1 later.eval, bind_ok]
+        exact finish
+
+theorem Body.MatchesCore.iterate {S R : Type} {round : S → Body (Sum R S)}
+    {core : S → Core Generated.signature (Sum R S)} (agrees : ∀ s, (round s).MatchesCore (core s))
+    (start : S) : (Body.iterate round start).MatchesCore (repeatCore core start) := by
+  intro q out rest
+  constructor
+  · intro run
+    obtain ⟨action, mid, front, later⟩ := (eval_returns _ _ _ _ _ run).iterate_split round start core agrees
+    rw [repeatCore, (agrees start _ _ _).1 front.eval, bind_ok]
+    exact later
+  · suffices back : ∀ s q out rest, repeatCore core s q = ok (out, rest) →
+        Returns (Body.iterate round start) ⟨s, (round s).entry⟩ q out rest by
+      exact fun run => (back start q out rest run).eval
+    partial_induct repeatCore
+    intro loop ih s q out rest run
+    obtain ⟨⟨action, mid⟩, front, later⟩ := bind_eq_ok run
+    refine Returns.iterate_round round start s (eval_returns _ _ _ _ _ ((agrees s _ _ _).2 front)) ?_
+    cases action with
+    | inl value => cases Result.ok_injective later; exact ⟨rfl, rfl⟩
+    | inr next => exact ih next mid out rest later
+
 /-- The same compiled source expression supplies a consuming equation and
 a typed program that retains its suspended frames. -/
 structure BodyImplementation {α : Type} (original : Result α) where
@@ -326,5 +437,18 @@ noncomputable def BodyImplementation.bind {α β : Type} {first : Result α} {ne
     BodyImplementation (first >>= next) :=
   ⟨f.implementation.bind (fun a => (g a).implementation),
     f.body.bind (fun a => (g a).body), f.agrees.bind (fun a => (g a).agrees)⟩
+
+/-- Compile repeated rounds when the extracted loop and the rounds have the same returns. -/
+noncomputable def BodyImplementation.iterate {S R : Type} {step : S → Result (Sum R S)}
+    (round : ∀ s, BodyImplementation (step s)) (start : S) {original : Result R}
+    (returns : ∀ out, original = ok out ↔ repeatSource step start = ok out) :
+    BodyImplementation original := by
+  let body := Body.iterate (fun s => (round s).body) start
+  have fact := repeat_factors (fun s => (round s).implementation.factors) start
+  refine ⟨⟨_, ⟨fun out h => fact.replay out ((returns out).1 h), ?_⟩⟩,
+    body, Body.MatchesCore.iterate (fun s => (round s).agrees) start⟩
+  intro q out rest h
+  obtain ⟨used, consumed, recover⟩ := fact.recover q out rest h
+  exact ⟨used, consumed, fun m => (returns out).2 (recover m)⟩
 
 end Leap.Host.Occurrence

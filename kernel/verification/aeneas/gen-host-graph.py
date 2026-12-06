@@ -273,19 +273,16 @@ theorem {stem}Pass_recovers {fixed} : ∀ (state : {state}) out,
 """.rstrip())
     print(f"\ndef {stem}Attempts")
     for decl, label in rules:
-        print(f"    ({label} : host_impl% signature sourceCall for {decl})")
-    print(f"""    : host_impl% signature sourceCall for {loop} := by
+        print(f"    ({label} : body_impl% for {decl})")
+    print(f"""    : body_impl% for {loop} := by
   intro {intros}
-  have round (st : {state}) : Implementation (σ := signature) sourceCall (({prefix}) st) := by
+  have round (st : {state}) : BodyImplementation (({prefix}) st) := by
     obtain ⟨{mutable}, store⟩ := st
     unfold {stem}Pass
     dsimp only [uncurry_apply_pair]
     derive_host_body [{", ".join(f"{decl} := {label}" for decl, label in rules)}]
-  have fact := repeat_factors (fun st => (round st).factors) ({mutable}, store)
-  refine ⟨_, ⟨fun out h => fact.replay out ({stem}Pass_returns {args} _ _ _ h), ?_⟩⟩
-  intro q out rest h
-  obtain ⟨used, consumed, recover⟩ := fact.recover q out rest h
-  exact ⟨used, consumed, fun m => {stem}Pass_recovers {args} ({mutable}, store) out (recover m)⟩
+  exact BodyImplementation.iterate round ({mutable}, store) (fun out =>
+    ⟨{stem}Pass_returns {args} _ _ out, {stem}Pass_recovers {args} ({mutable}, store) out⟩)
 """.rstrip())
 
 
@@ -651,33 +648,37 @@ theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatch
     retry_loop(bodies, query=True)
     pointwise_body("checkDeclarationBody", "check.check_declaration", [
         ("check.check_declaration_loop", "attempts"),
-    ])
+    ], program=True)
     pointwise_body("validatedBody", "parse.check_validated", [
         ("parse.validate_worker_signature", "validate"), ("check.check_declaration", "declaration"),
-    ])
-    pointwise_body("checkJobBody", "parse.check_job", [("parse.check_validated", "validated")])
-    pointwise_body("checkOneBody", "parse.check_one", [("parse.check_job", "job")])
+    ], program=True)
+    pointwise_body("checkJobBody", "parse.check_job", [("parse.check_validated", "validated")], program=True)
+    pointwise_body("checkOneBody", "parse.check_one", [("parse.check_job", "job")], program=True)
     print("""
 /-- Budget creation at the actual attempt; all other budget fields come from the captured limits. -/
 def passBudget (lim : limits.Limits) :
-    Implementation (σ := signature) sourceCall (limits.Budget.from lim) := by
-  let pass := (Implementation.read (σ := signature) (call := sourceCall) .pass_check_check_declaration_loop lim.cancel).bind
+    BodyImplementation (limits.Budget.from lim) := by
+  let pass := (BodyImplementation.read .pass_check_check_declaration_loop lim.cancel).bind
     (fun token => .lift (limits.Budget.from { lim with cancel := token }))
   have source : (sourceCall .pass_check_check_declaration_loop lim.cancel >>= fun token =>
       limits.Budget.from { lim with cancel := token }) = limits.Budget.from lim := by
     exact bind_ok lim.cancel (fun (t : limits.CancelToken) => limits.Budget.from { lim with cancel := t })
-  exact ⟨pass.core, source ▸ pass.factors⟩
+  exact ⟨⟨pass.implementation.core, source ▸ pass.implementation.factors⟩, pass.body, pass.agrees⟩
 
-def checkOneCore :=
+def checkOneProgram :=
   checkOneBody (checkJobBody (validatedBody
     (fun t env ctx d => .lift (parse.validate_worker_signature t env ctx d))
     (checkDeclarationBody (declarationAttempts passBudget
       (fun en d value thm => .lift (check.check_typed en d value thm))
       (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))))))
 
-def queryLoopCore := queryAttempts
+def checkOneCore : host_impl% signature sourceCall for parse.check_one :=
+  fun t env store job base budget => (checkOneProgram t env store job base budget).implementation
+
+def queryLoopProgram := queryAttempts
   (fun ck query n => .lift (parse.query.answer ck query n))
   (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))
+
 """.rstrip())
     pointwise_body("positionsBody", "parse.check_positions", [
         ("parse.check_positions_loop", "positions"),
@@ -832,7 +833,6 @@ theorem checkpointCore_factors (i : parse.Input) :
 """.rstrip())
     print("\ndef installCore := installBody submitCore")
     direct = {
-        "parse.query.Input.query_loop": "queryLoopCore",
         "parse.Input.install": "installCore",
         "parse.Input.finish": "finishCore",
         "parse.Input.flush": "flushCore",
@@ -854,20 +854,35 @@ theorem checkpointCore_factors (i : parse.Input) :
         ("parse.transaction.Input.commit_checkpoint", "commitCore"),
         ("parse.transaction.Input.rollback", "rollbackCore"),
     ]
+    programs = {
+        "parse.query.Input.query_loop": "queryLoopProgram",
+        "parse.Input.flush": "flushProgram",
+        "parse.Input.finish": "finishProgram",
+    }
     for callee, label in parents:
         references = set(re.findall(r"[\w.]+", bodies[callee].partition(":=")[2]))
-        lift = [f"{dependency} := {impl}" for dependency, impl in direct.items() if dependency in references]
-        if not lift:
+        typed = callee.startswith("parse.query.Input.") or callee in (
+            "parse.transaction.Input.rollback", "parse.transaction.Input.commit_checkpoint",
+        )
+        callees = programs if typed else direct
+        rules = [f"{dependency} := {impl}" for dependency, impl in callees.items() if dependency in references]
+        if not rules:
             raise ValueError(f"{callee}: no affected callee in the stamped body")
-        if callee in ("parse.transaction.Input.rollback", "parse.transaction.Input.commit_checkpoint"):
+        if typed:
             name = label.removesuffix("Core") + "Program"
-            program_rules = [rule.replace("finishCore", "finishProgram").replace("flushCore", "flushProgram")
-                             for rule in lift]
-            pointwise_body(name, callee, [], program_rules, program=True)
-            print(f"\ndef {label} (i : parse.Input) (token : parse.transaction.Checkpoint) := "
-                  f"({name} i token).implementation")
+            pointwise_body(name, callee, [], rules, program=True)
+            programs[callee] = name
+            if callee == "parse.query.Input.query":
+                continue
+            args = {
+                "commitCore": "i token", "rollbackCore": "i token",
+                "whnfCore": "i params e n", "inferCore": "i params e n",
+                "defEqCore": "i params a b n",
+            }[label]
+            print(f"\ndef {label} : host_impl% signature sourceCall for {callee} :="
+                  f"\n  fun {args} => ({name} {args}).implementation")
         else:
-            pointwise_body(label, callee, [], lift)
+            pointwise_body(label, callee, [], rules)
         direct[callee] = label
     for i, (once, _) in enumerate(dictionaries):
         entry = once + ".call_once"
