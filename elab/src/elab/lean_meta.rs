@@ -4390,9 +4390,10 @@ impl<C: Core> Elab<C> {
     fn compile_batch(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
         let start = crate::instr::raw();
         let before = run_instructions::<C>();
-        // Under `Elab.async`, `compileDecls` compiles in a snapshot task: its messages come after the command's own.
+        // Under `Elab.async`, `compileDecls` compiles in a snapshot task: its messages come after the command's own, and
+        // the macro scopes it takes are the task's state (`wrapAsyncAsSnapshot`), not the command's.
         let r = if self.m.opts().elab_async {
-            self.in_task_log(|me| me.lean_meta_compile_go(groups, inlines, impls, recovering))
+            self.with_scopes_restored(|me| me.in_task_log(|me| me.lean_meta_compile_go(groups, inlines, impls, recovering)))
         } else {
             self.lean_meta_compile_go(groups, inlines, impls, recovering)
         };
