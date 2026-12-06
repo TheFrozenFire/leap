@@ -51,7 +51,7 @@ impl BranchLeanGraph {
                 if o.children().any(|child| impure.contains(&child.addr())) {
                     impure.insert(o.addr());
                 } else {
-                    objects.handoff_remember_pure(o);
+                    objects.handoff_remember_pure(o.raw());
                 }
                 continue;
             }
@@ -64,7 +64,7 @@ impl BranchLeanGraph {
                 image_roots.insert(o.addr());
                 continue;
             }
-            if objects.handoff_is_pure(o) {
+            if objects.handoff_is_pure(o.raw()) {
                 shared_roots.insert(o.addr());
                 continue;
             }
