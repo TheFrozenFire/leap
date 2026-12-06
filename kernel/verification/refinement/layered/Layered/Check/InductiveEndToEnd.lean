@@ -4160,10 +4160,10 @@ theorem inductive_add_typed_metalean_sound
     inductive_generate_inner_of_front (input := input) hauth hccr (fun _ _ _ _ _ _ _ _ _ => True) hnames hi0 hlenR ht3
       (by rw [← hev1]; exact hnx3) hE3 cached3 hrst3 hsrc3 hflat3 (SpellingRouteTotal.idle hcur3 hloc3) hbase3 hnt3 hrecR hlw3
       (hxN1.trans hxN3) (hxL1.trans hxL3) hgen hinp2 hxN2 hxL2 hok2 hlw2 hinst2 hhold2 ⟨G2', hst2⟩ hfs hcfs
-      (fun i hi => by
+      (fun c hc i hi => by
         obtain ⟨tyb, htyb, hif, _, _⟩ := hindsB i hi
         obtain ⟨_, _, _, _, huns', _⟩ := hif
-        exact huns'.trans (hsafeB.1 tyb htyb))
+        exact (hcfs c hc).2.trans (huns'.trans (hsafeB.1 tyb htyb)).symm)
       (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => trivial)
   refine ⟨hnest0, hgen, hinp2, hxN2, hxL2, hok2, hlw2, hinst2, hhold2, G2', hst2, t, levels, params, names, recps,
     shapes, elim, b, k, ck0, ck1, ck2, ck3, ck4, ck5, ck7, ck8, before2, before3, t7, e7, p1, p2, p3, p4, depCtx,
