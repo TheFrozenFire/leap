@@ -560,6 +560,7 @@ impl Shape for Level {
             Ctor::Heap { tag: 3, objs: 2, size } if size >= 32 => { todo.push::<Level>(o, 0); todo.push::<Level>(o, 1); Ok(()) }
             Ctor::Heap { tag: 4, objs: 1, size } if size >= 24 => { todo.push::<Name>(o, 0); Ok(()) }
             Ctor::Heap { tag: 5, objs: 1, size } if size >= 24 => { todo.push::<LevelMVarId>(o, 0); Ok(()) }
+            Ctor::Other(crate::obj::EXTERNAL) => Ok(()),
             c => Err(format!("a Lean.Level: {c}")),
         }
     }
@@ -764,6 +765,7 @@ impl Shape for Expr {
             Ctor::Heap { tag: 9, objs: 1, size } if size >= 24 => { todo.push::<Literal>(o, 0); Ok(()) }
             Ctor::Heap { tag: 10, objs: 2, size } if size >= 32 => { todo.push::<KVMap>(o, 0); todo.push::<Expr>(o, 1); Ok(()) }
             Ctor::Heap { tag: 11, objs: 3, size } if size >= 40 => { todo.push::<Name>(o, 0); todo.push::<Nat>(o, 1); todo.push::<Expr>(o, 2); Ok(()) }
+            Ctor::Other(crate::obj::EXTERNAL) => Ok(()),
             c => Err(format!("a Lean.Expr: {c}")),
         }
     }

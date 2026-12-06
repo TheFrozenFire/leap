@@ -271,8 +271,9 @@ def copyImpls (ty : String) (generics : String) : String :=
   s!"impl<{generics}> Clone for {ty} \{\n    #[inline(always)]\n    fn clone(&self) -> Self \{ *self }\n}\n\nimpl<{generics}> Copy for {ty} \{}\n\n"
 
 /-- `Shape` for the type `mt` (its parameters `ts`, named `name`) of constructors `ctors`: an object built by one of
-them, the constructor's own fields of a size the layout gives, each object field queued for its own type's check. -/
-def shapeImpl (name : Name) (mt : String) (ts : List String) (ctors : Array VCtor) : String := Id.run do
+them, the constructor's own fields of a size the layout gives, each object field queued for its own type's check; for
+a `hosted` type also a host object, whose views read it through the host. -/
+def shapeImpl (name : Name) (mt : String) (ts : List String) (ctors : Array VCtor) (hosted : Bool) : String := Id.run do
   let generics := if ts.isEmpty then "" else s!"<{", ".intercalate (ts.map (· ++ ": Shape"))}>"
   let mut arms := ""
   for c in ctors do
@@ -284,6 +285,8 @@ def shapeImpl (name : Name) (mt : String) (ts : List String) (ctors : Array VCto
         | .obj _ _ m j => some s!" todo.push::<{m}>(o, {j});"
         | _ => none
       arms := arms ++ s!"            Ctor::Heap \{ tag: {i.cidx}, objs: {i.size}, size } if size >= {8 + 8 * (i.size + i.usize) + i.ssize} => \{{pushes} Ok(()) }\n"
+  if hosted then
+    arms := arms ++ "            Ctor::Other(crate::obj::EXTERNAL) => Ok(()),\n"
   return s!"impl{generics} Shape for {mt} \{\n    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> \{\n        match Ctor::of(o) \{\n{arms}            c => Err(format!(\"a {name}: \{c}\")),\n        }\n    }\n}\n\n"
 
 def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
@@ -304,7 +307,7 @@ def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
   let ctors ← iv.ctors.toArray.mapM (ctorOf known typeIdx)
   let mut out := if ts.isEmpty then s!"/// `{e.name}`\npub enum {m} \{}\n\n"
     else s!"/// `{e.name}`\npub struct {mt}(PhantomData<fn() -> ({String.join (ts.map (· ++ ", "))})>);\n\n"
-  out := out ++ shapeImpl e.name mt ts ctors
+  out := out ++ shapeImpl e.name mt ts ctors e.hosted
   if h : ctors.size = 1 then
     let c := ctors[0]
     out := out ++ s!"impl<'a{tps}> Ref<'a, {mt}> \{\n{accessors c e.hosted "self"}}\n\n"
