@@ -13,8 +13,8 @@ open Leap.Host.Generated
 namespace Leap.Host.Occurrence
 
 private theorem returningLift {α β} {f : Result α} {g : α → Core Generated.signature β} {q v rest}
-    (call : bindCore (liftCore f) g q = ok (v,rest)) :
-    ∃ a, f = ok a ∧ g a q = ok (v,rest) := by
+    (call : bindCore (liftCore f) g q = ok (v, rest)) :
+    ∃ a, f = ok a ∧ g a q = ok (v, rest) := by
   obtain ⟨⟨a, cursor⟩, lifted, tail⟩ := bind_eq_ok call
   obtain ⟨x, returned, packed⟩ := bind_eq_ok lifted
   cases Result.ok_injective packed
