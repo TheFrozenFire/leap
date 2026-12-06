@@ -855,4 +855,56 @@ theorem writer_finish_header {W : Type} {wi : Kernel.core.io.write.Write W}
   rw [← p1, show ((0#u64 : U64)).val = 0 from rfl,
     put_at_zero (by rw [hHl, zeroHeader_length]) hne, ← p3, hev, hlens]
 
+
+/-- The sections a finished writer holds: the ended ones, the open one, and empty ones up to
+seventeen. -/
+def closedSecs (done : List (List U8)) (cur : List U8) : List (List U8) := (openAt done cur 18).1
+
+theorem writer_finish {W : Type} {wi : Kernel.core.io.write.Write W}
+    {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
+    {count : Usize} {source : U64 × U64} :
+    ∀ (k : Nat) (x : Kernel.flat.writer.Writer W) (done : List (List U8)) (cur : List U8) (w : W),
+      18 - x.current.val = k → WriterAt abs x done cur →
+      Kernel.flat.writer.Writer.finish_loop0 wi si x count source = Result.ok (.Ok w) →
+      abs w = ⟨headerBytes 0x3da3e0a326dbb57d#u64 source (u64of count.val) (secLens (closedSecs done cur)) ++
+        writerBody (closedSecs done cur) List.nil,
+        ((secLens (closedSecs done cur)).foldl alignStep (u64of 632)).val⟩ := by
+  intro k
+  induction k with
+  | zero =>
+    intro x done cur w hk hx h
+    have hc := hx.current
+    have h17 : done.length = 17 := by have := hx.le; omega
+    have hcur := hx.closed h17
+    subst hcur
+    unfold closedSecs
+    rw [openAt_le (by omega)]
+    exact writer_finish_header hs hx h17 h
+  | succ k ih =>
+    intro x done cur w hk hx h
+    have hc := hx.current
+    have hlt : done.length < 17 := by omega
+    rw [Kernel.flat.writer.Writer.finish_loop0.eq_def] at h
+    have hle : x.current ≤ Kernel.flat.SECTIONS := by
+      show x.current.val ≤ (Kernel.flat.SECTIONS).val
+      simp [Kernel.flat.SECTIONS]; omega
+    simp only [hle, ↓reduceIte] at h
+    obtain ⟨⟨r, x1⟩, c1, h⟩ := bind_eq_ok h
+    rcases r with u | e <;> simp only [uncurry_apply_pair] at h
+    swap; · exact absurd h err_ne_ok
+    have hx1 := writer_end_section hs hx hlt c1
+    have := ih x1 (done ++ [cur]) List.nil w (by rw [hx1.current]; simp; omega) hx1 h
+    unfold closedSecs at this ⊢
+    rwa [openAt_step (by omega)] at this
+
+theorem writer_finish_ok {W : Type} {wi : Kernel.core.io.write.Write W}
+    {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
+    {count : Usize} {source : U64 × U64} {x : Kernel.flat.writer.Writer W} {done : List (List U8)}
+    {cur : List U8} {w : W} (hx : WriterAt abs x done cur)
+    (h : Kernel.flat.writer.Writer.finish wi si x count source = Result.ok (.Ok w)) :
+    abs w = ⟨headerBytes 0x3da3e0a326dbb57d#u64 source (u64of count.val) (secLens (closedSecs done cur)) ++
+        writerBody (closedSecs done cur) List.nil,
+        ((secLens (closedSecs done cur)).foldl alignStep (u64of 632)).val⟩ :=
+  writer_finish hs _ x done cur w rfl hx h
+
 end Leap.Image
