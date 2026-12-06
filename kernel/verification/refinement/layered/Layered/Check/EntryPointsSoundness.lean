@@ -886,8 +886,9 @@ theorem storePool_extend_rows
     ∀ s ∈ inp'.stores.val, StorePoolEntryOK inp' rows' s := by
   intro s hs
   rw [hStoresEq] at hs
-  rcases hPool s hs with hNone | ⟨tag, hsgen, hdead, hle, hhold, hnamed, hreaders⟩
-  · exact Or.inl hNone
+  rcases hPool s hs with ⟨hgen, hhold0, hvals⟩ | ⟨tag, hsgen, hdead, hle, hhold, hnamed, hreaders⟩
+  · exact Or.inl ⟨hgen, HolderOK.grow hhold0 hxN hxL (IndexExtends.of_extends hxK) (IndexExtends.of_extends hxNm)
+      (rowsKept_of_rows hE.table hE'.table hSub), hvals⟩
   have hlen : arenaLen inp.env.names ≤ arenaLen inp'.env.names :=
     arenaLen_le_of_extends hE.namesWF hE'.namesWF hxNm
   -- An eligible reader of the old input carries over to the new environment in the same context.

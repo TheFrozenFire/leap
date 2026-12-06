@@ -168,6 +168,8 @@ structure FrameReach (p : RustPrefix) (iid : InputId) (below : Nat) (s : SavedFr
   literals : LiteralAdmission s.inpC
   stringFlag : s.cp.string_package = s.inpC.string_package
   memoLen : s.cp.dependencies.val = s.inpC.dependencies.len.val
+  /-- The base verdicts are keyed receipts at the checkpoint, where an owned rollback restores the input. -/
+  baseHolder : HolderOK s.inpC.t s.inpC.env s.inpC.base_verdicts.1 s.inpC.base_verdicts.2
 
 /-- Unmarking the nodes logged since the frame's checkpoint gives the dependency memo the frame saved. -/
 def DepUndoOK (inp : parse.Input) (s : SavedFrame) : Prop :=
@@ -315,10 +317,12 @@ structure InputReady (fullInd : Bool) (ij : InputJournal) (inp : parse.Input) (d
     QuotEvidence index (v (ij.H.appendSubmitted pre)) (qv q) sig (quotKind kq)
   block : ∀ pre q tail params types, ij.Q = pre ++ q :: tail → (qv q).submitted = .block params types →
     (qv q).submittedSafe = true → BlockArm index fullInd (v (ij.H.appendSubmitted pre)) (qv q)
-  pool : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp d.rows s ∧ HolderOK inp.t inp.env s.verdict_known s.native
+  pool : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp d.rows s
   checks : (∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
     HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native
-  base : ∀ m yes, (m, yes) ∉ inp.base_verdicts.2.contents.entries
+  /-- The base verdicts a pool seed starts from are keyed receipts. Within the session calls only `Input::new`
+  writes them, empty; a thawed input carries the verdicts recorded at its freeze. -/
+  baseHolder : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2
 
 /-- Even on poison, a later owned rollback may join this physical batch and import its error. -/
 def FinishReady (inp : parse.Input) : Prop :=

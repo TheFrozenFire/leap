@@ -382,6 +382,6 @@ theorem InputReach.declareEntry {fullInd : Bool} {p : RustPrefix} {owners : List
       (∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') := by
   have hr := hR.ready hok
   exact ⟨hr.cached, hR.declsClosed hc hok, hR.core.unpacked.2.2.2.2.2.2.1, hR.core.views.current,
-    hR.core.views.localMap.1, hr.checks.2, fun _ _ m hm => absurd hm (hr.base m true), hr.checks.1⟩
+    hR.core.views.localMap.1, hr.checks.2, hr.baseHolder, hr.checks.1⟩
 
 end Layered.Session
