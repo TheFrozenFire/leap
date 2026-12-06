@@ -216,9 +216,9 @@ theorem dep_marks {a b : parse.Input} {root : U32} (wf : InMemoryArenaWF a.t.sco
 
 theorem RootMarked.mono {a b : parse.Input} {r : U32} (h : RootMarked a r) (hm : ∀ u, DepMarked a u → DepMarked b u)
     (hx : ArenaExtends a.t.scope.nodes b.t.scope.nodes) : RootMarked b r := by
-  rcases h with h | ⟨x, hx', hc, hn, hs⟩
+  rcases h with h | ⟨x, hx', hc, hn, hs, hk⟩
   · exact .inl (hm r h)
-  · exact .inr ⟨x, hx _ _ hx', hc, hn, hs⟩
+  · exact .inr ⟨x, hx _ _ hx', hc, hn, hs, hk⟩
 
 /-- `validate_all`'s walk over a recursor's rules (`inductive.rs:988-992`): every rule right-hand side ends marked
 or a quiet leaf, and every mark stays. -/

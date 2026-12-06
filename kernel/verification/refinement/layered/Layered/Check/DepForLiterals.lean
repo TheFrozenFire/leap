@@ -24,7 +24,7 @@ def LitSpelled (ev : env.Environment) : expr_ast.Node → Prop
 
 /-- A node with no children that is not a literal. -/
 def QuietLeaf (nodes : Nat → Option expr_ast.Node) (e : U32) : Prop :=
-  ∃ x, nodes e.val = some x ∧ nodeChildren x = ([]) ∧ (∀ k, x ≠ .Nat k) ∧ ∀ s, x ≠ .Str s
+  ∃ x, nodes e.val = some x ∧ nodeChildren x = ([]) ∧ (∀ k, x ≠ .Nat k) ∧ (∀ s, x ≠ .Str s) ∧ nodeConsts x = ([])
 
 /-- The literal check of a popped node: it was marked already, or it is a node whose literal the walk checked. -/
 abbrev ForLit (a b : parse.Input) (e : U32) : Prop :=
@@ -211,7 +211,7 @@ theorem dep_for_loop_induct (owner_id : U32) (is_job : Bool) (hid : owner_id ≠
               .inr (by simp [nodeConsts]), by simp [nodeChildren]⟩)
         | Bound k | Free k | «Sort» k =>
           cases Result.ok_injective hs2; cases Result.ok_injective hs3; cases Result.ok_injective hs
-          exact cont self todo1 h rfl rfl rfl rfl (.inr ⟨_, hcell, rfl⟩) (.inl ⟨rfl, rfl, .inr ⟨_, hcell, rfl, (fun _ h => nomatch h), (fun _ h => nomatch h)⟩⟩)
+          exact cont self todo1 h rfl rfl rfl rfl (.inr ⟨_, hcell, rfl⟩) (.inl ⟨rfl, rfl, .inr ⟨_, hcell, rfl, (fun _ h => nomatch h), (fun _ h => nomatch h), rfl⟩⟩)
     | true =>
       simp only [↓reduceIte] at hs
       split at hs
@@ -444,7 +444,7 @@ theorem dep_for_loop_induct (owner_id : U32) (is_job : Bool) (hid : owner_id ≠
               (.inl ⟨rfl, rfl, .inl (hmk hpm)⟩)
         | Bound k | Free k | «Sort» k =>
           exact cont self todo1 (fin_job _ _ (route_set _ _ (Result.ok_injective hs2).symm)) rfl rfl rfl rfl (.inr ⟨_, hcell, rfl⟩)
-            (.inl ⟨rfl, rfl, .inr ⟨_, hcell, rfl, (fun _ h => nomatch h), (fun _ h => nomatch h)⟩⟩)
+            (.inl ⟨rfl, rfl, .inr ⟨_, hcell, rfl, (fun _ h => nomatch h), (fun _ h => nomatch h), rfl⟩⟩)
 
 /-- The literal receipts of a recording walk over the worklist `todo`: each node it marked is marked by `M0` or has
 its literal support spelled and its children marked, pending, or quiet leaves. -/
@@ -571,7 +571,7 @@ theorem ForPending.memo {ev : env.Environment} {nodes : Nat → Option expr_ast.
     induction below with
     | root => exact .inl hm
     | @child e1 x c _ cell mem ih =>
-      rcases ih with h1 | ⟨m, h0, hb⟩ | ⟨y, hy, hch, -, -⟩
+      rcases ih with h1 | ⟨m, h0, hb⟩ | ⟨y, hy, hch, -, -, -⟩
       · rcases hp.2 e1 h1 with h0 | ⟨y, hy, -, hch⟩
         · exact .inr (.inl ⟨e1, h0, .child .root cell mem⟩)
         · rw [cell] at hy; cases hy
@@ -581,7 +581,7 @@ theorem ForPending.memo {ev : env.Environment} {nodes : Nat → Option expr_ast.
           · exact .inr (.inr h2)
       · exact .inr (.inl ⟨m, h0, .child hb cell mem⟩)
       · rw [cell] at hy; cases hy; rw [hch] at mem; cases mem
-  rcases reach with h1 | ⟨m, h0, hb⟩ | ⟨y, hy, -, hn, hs⟩
+  rcases reach with h1 | ⟨m, h0, hb⟩ | ⟨y, hy, -, hn, hs, -⟩
   · rcases hp.2 e h1 with h0 | ⟨y, hy, hys, -⟩
     · exact hold e nm h0 ⟨e, .root, needs⟩
     · rcases needs with ⟨⟨k, cell⟩, mem⟩ | ⟨⟨s, cell⟩, mem⟩
@@ -596,7 +596,7 @@ theorem ForPending.memo {ev : env.Environment} {nodes : Nat → Option expr_ast.
 theorem QuietLeaf.no_literal {nodes : Nat → Option expr_ast.Node} {r : U32} (hq : QuietLeaf nodes r) (nm : Lean.Name) :
     ¬ LiteralAt nodes r nm := by
   rintro ⟨e, below, needs⟩
-  obtain ⟨y, hy, hch, hn, hs⟩ := hq
+  obtain ⟨y, hy, hch, hn, hs, -⟩ := hq
   have he : e = r := by
     clear needs
     induction below with
