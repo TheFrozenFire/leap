@@ -262,7 +262,7 @@ theorem ViewCallOp.run_idle {inp inp' : parse.Input} {k : Nat} (hv : ViewsIdle i
   cases op with
   | declarationName n =>
     unfold ViewCallOp.run parse.views.Input.declaration_name parse.views.Input.view_declaration_name at h
-    simp only [hv.current, core.option.Option.is_none, ↓reduceIte] at h
+    simp only [hv.current, core.option.Option.is_none] at h
     exact (Prod.mk.inj (Result.ok_injective h)).2.symm
   | displayName n =>
     unfold ViewCallOp.run parse.views.Input.display_name at h
