@@ -10,6 +10,7 @@ public import LeapRefinement.Image.Projection
 public import LeapRefinement.Image.Index
 public import LeapRefinement.Image.Metadata
 public import LeapRefinement.Image.Registry
+public import LeapRefinement.Image.Decode
 public import LeapRefinement.Image.Total
 public import LeapRefinement.Image.Catalogue
 public import LeapRefinement.Image.Physical

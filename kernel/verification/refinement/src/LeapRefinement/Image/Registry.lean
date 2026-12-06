@@ -1,6 +1,6 @@
 module
 
-public import LeapRefinement.Image.Projection
+public import LeapRefinement.Image.Metadata
 
 /-!
 # Ownership in a bootstrap registry
@@ -8,7 +8,9 @@ public import LeapRefinement.Image.Projection
 The forward and reverse owner/row projections the bootstrap loader checks (`read_module`,
 `decode_bootstrap_registry`): the declaration record of each module row carries that row's
 `(ordinal, row)` pair in the owner table, every declaration record is owned by exactly one module
-row, and the owner table has one pair per declaration record.
+row, and the owner table has one pair per declaration record. A level entry of a module's row table
+whose byte is `0` names a closed level: the reader takes that byte as the level's polymorphism flag when it
+imports the level into a later section, and a term built on it is then marked not polymorphic.
 -/
 
 @[expose] public section
@@ -31,5 +33,9 @@ def RegistryOwnership (V : ImageProjection) (R : RegistryProjection) : Prop :=
     (∀ o r n, RowOf R o r n → ∃ i, recordOf V n = some i ∧ R.owners[i]? = some (o, r)) ∧
     (∀ i < V.decls.size, ∃ o r row, R.owners[i]? = some (o, r) ∧ V.decls[i]? = some row ∧
       RowOf R o r row.name)
+
+/-- Every level entry of a module's row table marked without parameters names a closed level of `V`. -/
+def RegistryLevelsClosed (V : ImageProjection) (R : RegistryProjection) : Prop :=
+  ∀ m ∈ R.modules, ∀ e ∈ m.levels, e.2 = 0 → LevelClosed V.levels e.1
 
 end Leap.Image
