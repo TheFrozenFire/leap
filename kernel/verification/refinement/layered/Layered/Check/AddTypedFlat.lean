@@ -121,7 +121,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
     CacheTrack.start (by rw [hinp2]; exact hcache3) (by rw [hinp2]; exact hrst3) (by rw [hinp2]; exact hsrc3)
       (by rw [hinp2]; exact hcur3) (by rw [hinp2]; exact hloc3) (by rw [he2]; exact hflat3)
       (by rw [he2]; exact hE3.table) (by rw [he2]; exact hnt3)
-  obtain ⟨-, -, -, -, ds, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hds, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hokO, hlwO, hinstO, hresO, hxNO, hxLO, -, -, -, -, -, hnmO, hntO, hknO, hstO, -, hkeepO, hEO, hDeclRec, hDeclNames, hfromO, hkeysO, -⟩ :=
+  obtain ⟨-, -, -, -, ds, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hds, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hokO, hlwO, hinstO, hresO, hxNO, hxLO, -, -, -, -, -, hnmO, hntO, hknO, hstO, -, hkeepO, hEO, hDeclRec, hDeclNames, hfromO, hkeysO, -⟩ :=
     generate_inner_ok nativeAuthorizedFrame hauth hccr (inp := inp2) (inds := alloc.vec.Vec.deref inds)
       (ctors := alloc.vec.Vec.deref ctors) (recnames := alloc.vec.Vec.deref recnames) (G := G2) hok2 hlw2 hinst2
       (by rw [he2]; exact hE3t.grow hxN2 hlw3.mem hlw2.mem hxL2) (by rw [he2]; exact hnt3)

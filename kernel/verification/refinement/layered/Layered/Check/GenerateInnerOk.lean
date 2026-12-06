@@ -642,6 +642,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
         ∀ (i : Nat) (text : Str) (m : U32), (knownTexts.map toStr)[i]? = some text →
           (knownOptions ck3.en.known)[i]? = some (some m) →
           nameGet ck3.en.env text = ok (some m) ∧ ((ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) m).isSome) ∧
+      NameTablesOK ck3.en.env ∧
       LevelArenaWF ck3.en.t.u.levels ∧
       ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
       ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
@@ -1250,7 +1251,8 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
         rwa [hpe2, hn1] at this,
       fun i text m ht hi => by
         rw [hev3]
-        exact slot_of_spelling hr3 idle3 local3 (by rw [hpe2]; exact T2.flat) hk3s i text m ht hi⟩, ho3.levels, hxN3, hxL3, hpar3, huns3,
+        exact slot_of_spelling hr3 idle3 local3 (by rw [hpe2]; exact T2.flat) hk3s i text m ht hi⟩,
+    by rw [hev3, hpe2]; exact hntI.congr hn1 hmap1 hkeys1 hint1, ho3.levels, hxN3, hxL3, hpar3, huns3,
     hpart3, hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev3], hc, hcert⟩,
     hinv5, ho5.levels, hxN5, hxL5, hpar5, huns5, hpart5, hb, hsc7, hip7, hxL7,
     hinv7, ho7, hm7, ht7, hev7, hctx7,
