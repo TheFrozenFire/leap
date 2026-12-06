@@ -23,7 +23,8 @@ namespace Leap.EndStatement
 open ModuleWire (Digest WireBytes SectionId SectionRecords decodeSection)
 
 /-- The byte formats a product or acquisition can have. At the module restriction every product and acquisition
-is a sparse section. -/
+is a sparse section. The image layer adds its formats as constructors of this type and extends
+`Product.format`/`Acq.format` accordingly. -/
 inductive ArtifactFormat where
   | section
   deriving DecidableEq
@@ -58,6 +59,17 @@ def Eligible (w : Product p) (a : Acq p) : Prop :=
   w.event.val < a.event.val ∧ w.bytes = a.bytes ∧
   w.format = a.format ∧ w.checkingIdentity = a.checkingIdentity ∧
   w.depAddresses = a.depAddresses
+
+/-- With the format and dependency addresses read from the exact bytes, eligibility is an earlier event with the
+same bytes and the same checking identity. -/
+theorem eligible_iff (w : Product p) (a : Acq p) :
+    Eligible w a ↔ w.event.val < a.event.val ∧ w.bytes = a.bytes ∧ w.checkingIdentity = a.checkingIdentity := by
+  constructor
+  · intro h
+    exact ⟨h.1, h.2.1, h.2.2.2.1⟩
+  · intro h
+    refine ⟨h.1, h.2.1, rfl, h.2.2, ?_⟩
+    simp only [Product.depAddresses, Acq.depAddresses, h.2.1]
 
 inductive InstallSource (p : EndPrefix LaterOp) where
   | committed (w : Product p)
