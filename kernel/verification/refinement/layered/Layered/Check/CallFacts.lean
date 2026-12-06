@@ -579,4 +579,97 @@ theorem install_base {inp : parse.Input} {d : env.Decl} {value : Option U32} {th
                     | (cases (Prod.mk.inj (Result.ok_injective h)).2; exact hb3)
                     | (cases (Prod.mk.inj (Result.ok_injective h)).2; clear_steps; simp_all only [])
 
+theorem display_name_base {inp : parse.Input} {n : U32} {p : U32 × parse.Input}
+    (h : parse.views.Input.display_name inp n = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
+  obtain ⟨_, _⟩ := p
+  exact (display_name_outer_tables h).1.1.base
+
+private theorem register_installed_loop0_base (types : Slice U32) :
+    ∀ (inp : parse.Input) installed i p,
+      parse.views.Input.register_installed_loop0 types inp installed i = Result.ok p →
+      p.1.base_verdicts = inp.base_verdicts := by
+  partial_induct parse.views.Input.register_installed_loop0
+  intro loop ih inp installed i p h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; rfl)
+    | (have := ih _ _ _ _ h; clear_steps; simp_all only [])
+
+private theorem register_installed_loop1_base (i1 : Usize) (first first1 : U32) (nested : Usize) :
+    ∀ (inp : parse.Input) installed k p,
+      parse.views.Input.register_installed_loop1 inp installed i1 first first1 nested k = Result.ok p →
+      p.1.base_verdicts = inp.base_verdicts := by
+  partial_induct parse.views.Input.register_installed_loop1
+  intro loop ih inp installed k p h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; rfl)
+    | (have := ih _ _ _ _ h; clear_steps; simp_all only [])
+
+private theorem register_installed_loop2_base (installed : alloc.vec.Vec U32) :
+    ∀ (inp : parse.Input) i out,
+      parse.views.Input.register_installed_loop2 inp installed i = Result.ok out →
+      out.base_verdicts = inp.base_verdicts := by
+  partial_induct parse.views.Input.register_installed_loop2
+  intro loop ih inp i out h
+  unwind h using [display_name_base]
+  all_goals first
+    | (cases Result.ok_injective h; rfl)
+    | (have := ih _ _ _ h; clear_steps; simp_all only [])
+
+private theorem register_installed_loop0_base' {types inp installed i p}
+    (h : parse.views.Input.register_installed_loop0 types inp installed i = Result.ok p) :
+    p.1.base_verdicts = inp.base_verdicts := by
+  apply register_installed_loop0_base; exact h
+
+private theorem register_installed_loop1_base' {inp installed i1 first first1 nested k p}
+    (h : parse.views.Input.register_installed_loop1 inp installed i1 first first1 nested k = Result.ok p) :
+    p.1.base_verdicts = inp.base_verdicts := by
+  apply register_installed_loop1_base; exact h
+
+private theorem register_installed_loop2_base' {inp installed i out}
+    (h : parse.views.Input.register_installed_loop2 inp installed i = Result.ok out) :
+    out.base_verdicts = inp.base_verdicts := by
+  apply register_installed_loop2_base; exact h
+
+theorem register_installed_base {inp out : parse.Input} {names types : Slice U32}
+    (h : parse.views.Input.register_installed inp names types = Result.ok out) :
+    out.base_verdicts = inp.base_verdicts := by
+  unfold parse.views.Input.register_installed at h
+  unwind h using [register_installed_loop0_base', register_installed_loop1_base', register_installed_loop2_base']
+  all_goals first
+    | (cases Result.ok_injective h; clear_steps; simp_all only []; done)
+    | (cases Result.ok_injective h; simp at *)
+
+theorem declare_base {inp inp' : parse.Input} {d : declaration.Declaration}
+    (h : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) : inp'.base_verdicts = inp.base_verdicts := by
+  obtain ⟨checked, -, inner, registration⟩ := declare_success_calls h
+  have hc : checked.base_verdicts = inp.base_verdicts := by
+    rcases declare_inner_arms inner with ⟨-, rfl⟩ | ⟨-, arm⟩
+    · rfl
+    · cases d with
+      | Axiom sig uns =>
+        obtain ⟨_, -, hi⟩ := arm
+        exact install_base hi
+      | Definition sig val hints safety =>
+        obtain ⟨-, _, -, hi⟩ := arm
+        exact install_base hi
+      | Theorem sig val =>
+        obtain ⟨-, _, -, hi⟩ := arm
+        exact install_base hi
+      | Opaque sig val uns =>
+        obtain ⟨-, _, -, hi⟩ := arm
+        exact install_base hi
+      | Inductive block =>
+        obtain ⟨inp1, ha, hf⟩ := arm
+        exact (finish_package_base hf).trans (inductive_add_typed_outer_eq ha).base
+      | Quotient sig kind =>
+        obtain ⟨_, _, _, inp1, -, -, -, hq, hf⟩ := arm
+        exact (finish_package_base hf).trans (quotient_declare_outer_tables hq).1.1.base
+      | MutualDefinitions defs safety =>
+        exact (mutual_definition_block_outer_eq arm).1.base
+  rcases registration with rfl | ⟨_, _, -, -, hreg⟩
+  · exact hc
+  · exact (register_installed_base hreg).trans hc
+
 end Layered.Check

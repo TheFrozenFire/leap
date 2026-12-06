@@ -1021,7 +1021,7 @@ private theorem display_outer_tables (inp : parse.Input) :
         unfold env.Environment.num_name at hnn
         exact ⟨hO1, hD1, fun hnt => (intern_name_tables (hnt1 hnt) hnn).1⟩
 
-private theorem display_name_outer_tables {inp inp' : parse.Input} {n d : U32}
+theorem display_name_outer_tables {inp inp' : parse.Input} {n d : U32}
     (h : parse.views.Input.display_name inp n = Result.ok (d, inp')) :
     InputOuterCtxEq inp' inp ∧ DepKeep inp' inp ∧ (NameTablesOK inp.env → NameTablesOK inp'.env) := by
   unfold parse.views.Input.display_name at h
