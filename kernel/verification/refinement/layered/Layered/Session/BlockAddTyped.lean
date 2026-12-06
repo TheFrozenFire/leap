@@ -1,5 +1,6 @@
 import Layered.Session.BlockRecord
 import Layered.Check.AddTyped
+import Layered.Session.DeclsCut
 
 /-!
 # `add_typed`'s frame from its own `check_block` call
@@ -149,5 +150,31 @@ theorem check_block_at_header (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen :
     obtain ⟨x, hx⟩ := (hinds ind hind).2
     rw [he, ← hntI.2.2.1]
     exact arenaCell_some_lt hntI.1 hx
+
+/-- `Input::declare` on a fresh inductive block at a ready input coupled to its journal keeps the physical core over
+the same frames and returns the frame of `BlockCalls` on every outcome, failing the transaction on a refusal, given
+the verifier frame and `generate_nested`'s frame. -/
+theorem declare_block_phys (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen : GenerateNestedFrame)
+    {fullInd : Bool} {p : RustPrefix} {owners : List Nat} {ij : InputJournal} {inp inp' : parse.Input}
+    {d : ReachData} {blk : declaration.InductiveBlock}
+    {res : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hR : InputReach fullInd p ij inp d) (hcpl : InputCoupled p owners ij inp)
+    (htf : inp.transaction_failed = false)
+    (hfresh : declaration.identical.Input.identical_redeclaration inp (.Inductive blk) = Result.ok (.Ok false))
+    (h : declaration.Input.declare inp (.Inductive blk) = Result.ok (res, inp')) :
+    (∃ rows', InputCore inp' rows' d.frames.length) ∧ ReturnFrame inp inp' d.frames ∧
+      inp'.transaction_failed = (match res with | .Ok _ => false | .Err _ => true) := by
+  have hr := hR.ready htf
+  have htrs : d.frames ≠ [] → core.option.Option.is_some inp.transaction = true := by
+    intro hne
+    rw [hR.transaction]
+    cases hf : d.frames with
+    | nil => exact absurd hf hne
+    | cons s _ => rfl
+  refine declare_inductive_frame hR.core.views.root hR.core.views.current htf hfresh hR.journaled hR.depUndo hr.cached
+    htrs hR.core (fun r0 temp ha => add_typed_typedAt hArc
+      (fun s o inds ctors header r hinds hbh hcb =>
+        check_block_at_header hArc vf hGen hR.core hr.live hr.cached (hR.declsClosed hcpl htf) hr.checks.2
+          hr.baseHolder hr.phys.1.2.1 hinds hbh hcb) ha) h
 
 end Layered.Session
