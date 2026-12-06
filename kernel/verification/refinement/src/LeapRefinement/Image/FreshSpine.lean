@@ -622,6 +622,86 @@ theorem levels_frame (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input} {ou
     cases Result.ok_injective h
     exact absurd hs1 (levels_loop_err _ _ _ _ _)
 
+theorem meta_frame (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input} {out out' : Kernel.flat.writer.Writer W}
+    (h : Kernel.snapshot.encode.write_meta wi si out inp none = Result.ok (.Ok (), out')) :
+    SecFrame abs (fun j => j = Kernel.flat.META.val - 1 ∨ j = Kernel.flat.META_ESC.val - 1) out out' := by
+  unfold Kernel.snapshot.encode.write_meta at h
+  simp only [Std.bind_ok, uncurry_apply_pair] at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+  have hsel : s2 = Sum.inr (.Ok (), out') ∨ s2 = Sum.inl (.Ok (), out') := by
+    cases s2 with
+    | inl p => exact Or.inr (by rw [Result.ok_injective h])
+    | inr p => exact Or.inl (by rw [Result.ok_injective h])
+  exact meta_loop_frame hs _ _ _ _ _ _ _ hs2 _ hsel
+
+theorem names_frame (hs : SinkFollows wi si abs) (hlaw : UncachedReadLaw) {inp : Kernel.parse.Input}
+    {KD : Type} {keyDec : Kernel.storage.Decoder KD Kernel.env.NameKey} {keyImage : alloc.sync.Arc Kernel.flat.Image}
+    {keyLen : Usize} (hK : ProvAt keyDec keyImage keyLen inp.env.name_keys.base)
+    {SD : Type} {nameDec : Kernel.storage.Decoder SD (alloc.sync.Arc Str)} {nameImage : alloc.sync.Arc Kernel.flat.Image}
+    {nameLen : Usize} (hN : ProvAt nameDec nameImage nameLen inp.env.names.base)
+    {out out' : Kernel.flat.writer.Writer W} {pool pool' : Kernel.snapshot.encode.Pools} {tn : Usize} {hh}
+    (h : Kernel.snapshot.encode.write_names wi si out inp none pool tn = Result.ok (.Ok hh, out', pool')) :
+    SecFrame abs (· = Kernel.flat.NAMES.val - 1) out out' ∧ PoolExt pool pool' := by
+  unfold Kernel.snapshot.encode.write_names at h
+  obtain ⟨s, hs0, h⟩ := bind_eq_ok h
+  simp only at hs0
+  obtain ⟨v, -, hs0⟩ := bind_eq_ok hs0
+  cases Result.ok_injective hs0
+  simp only [uncurry_apply_pair] at h
+  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+  obtain ⟨nh', dh'⟩ := hh
+  have hsel : s1 = Sum.inl (out', pool', nh', dh') ∨ s1 = Sum.inr (.Ok (nh', dh'), out', pool') := by
+    cases s1 with
+    | inl p =>
+      obtain ⟨o2, p2, n2, d2⟩ := p
+      simp only [uncurry_apply_pair] at h
+      have hh := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hh
+      obtain ⟨⟨rfl, rfl⟩, rfl, rfl⟩ := hh
+      exact Or.inl rfl
+    | inr p => exact Or.inr (by rw [Result.ok_injective h])
+  exact names_loop_frame hs hlaw hK hN _ _ _ _ _ _ hs1 _ _ _ _ hsel
+
+theorem nodes_frame (hs : SinkFollows wi si abs) (hlaw : UncachedReadLaw) {inp : Kernel.parse.Input}
+    {ND : Type} {nodeDec : Kernel.storage.Decoder ND Kernel.expr_ast.Node}
+    {nodeImage : alloc.sync.Arc Kernel.flat.Image} {nodeLen : Usize}
+    (hP : ProvAt nodeDec nodeImage nodeLen inp.t.scope.nodes.base)
+    {out out' : Kernel.flat.writer.Writer W} {pool pool' : Kernel.snapshot.encode.Pools} {v}
+    (h : Kernel.snapshot.encode.write_nodes wi si out inp none pool = Result.ok (.Ok v, out', pool')) :
+    SecFrame abs (fun j => j = Kernel.flat.NODES.val - 1 ∨ j = Kernel.flat.NODES_ESC.val - 1) out out' ∧
+      PoolExt pool pool' := by
+  unfold Kernel.snapshot.encode.write_nodes at h
+  simp only [Std.bind_ok, uncurry_apply_pair] at h
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  cases Result.ok_injective hst
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+  have hsel : s2 = Sum.inr (v, out', pool') ∨ s2 = Sum.inl (.Ok v, out', pool') := by
+    cases s2 with
+    | inl p => exact Or.inr (by rw [Result.ok_injective h])
+    | inr p =>
+      obtain ⟨v2, o2, p2⟩ := p
+      simp only [uncurry_apply_pair] at h
+      have hh := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hh
+      obtain ⟨rfl, rfl, rfl⟩ := hh
+      exact Or.inl rfl
+  exact nodes_loop_frame hs hlaw hP _ _ _ _ _ _ _ _ _ hs2 _ _ _ hsel
+
+theorem hints_frame (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input} {nc mc tk : U32}
+    {out out' : Kernel.flat.writer.Writer W}
+    (h : Kernel.snapshot.encode.write_hints_fresh wi si out inp nc mc tk = Result.ok (.Ok (), out')) :
+    SecFrame abs (fun j => j = Kernel.flat.HINTS.val - 1 ∨ j = Kernel.flat.HINT_TABLE.val - 1) out out' := by
+  unfold Kernel.snapshot.encode.write_hints_fresh at h
+  iterate 9 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+  simp only [uncurry_apply_pair] at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  exact hints_loop_frame hs _ _ _ _ h
+
 end frames
 
 end Leap.Image
