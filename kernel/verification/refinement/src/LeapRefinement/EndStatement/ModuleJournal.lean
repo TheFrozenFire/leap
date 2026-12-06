@@ -86,7 +86,7 @@ inductive ModuleObs (LaterOp : Type → Type) where
   | currentState (eventIdx : Nat) (iid : InputId) (H : ModuleHistory) (Q : List SubmittedRecord)
       (failed : Bool) (arenas : CapturedArenas) (installedKeys : List InstalledEntry)
   /-- `Obs.savedFrame`, with the frame's cut read at the segments of its mark. -/
-  | savedFrame (eventIdx : Nat) (iid : InputId) (frame : FrameState) (cut : ModuleHistory) (mark : SavedMark)
+  | savedFrame (eventIdx : Nat) (iid : InputId) (frame : FrameState) (cut : ModuleHistory)
   /-- `Obs.settledState`. -/
   | settledState (eventIdx : Nat) (iid : InputId) (H : ModuleHistory) (arenas : CapturedArenas)
   /-- `Obs.retainedPrefix`. -/
@@ -104,6 +104,8 @@ inductive ModuleObs (LaterOp : Type → Type) where
   | discrepancy (eventIdx : Nat) (reason : String)
   /-- A live input's module view data and root flag at the end of an event. -/
   | viewState (eventIdx : Nat) (iid : InputId) (views : ViewData) (isRoot : Bool)
+  /-- The view data saved at a mark on a live input's stack at the end of an event. -/
+  | savedViews (eventIdx : Nat) (iid : InputId) (token : TokenId) (views : ViewData)
   /-- A published section product with its producing cut. -/
   | productObs (eventIdx : Nat) (product : ProductReturn) (cut : ModuleHistory)
 
@@ -135,7 +137,7 @@ def ModuleJournal.lift {LaterOp : Type → Type} (J : ModuleJournal) : Obs → M
     .currentState idx iid (interpret (J.segments iid) H) Q failed arenas keys
   | .savedFrame idx iid fr =>
     match J.saved fr.tokenId with
-    | some m => .savedFrame idx iid fr (interpret ((J.segments iid).take m.segments) fr.cut) m
+    | some m => .savedFrame idx iid fr (interpret ((J.segments iid).take m.segments) fr.cut)
     | none => .discrepancy idx "saved frame without a recorded mark"
   | .settledState idx iid H arenas => .settledState idx iid (interpret (J.segments iid) H) arenas
   | .retainedPrefix idx iid H arenas => .retainedPrefix idx iid (interpret (J.segments iid) H) arenas
@@ -147,9 +149,43 @@ def ModuleJournal.lift {LaterOp : Type → Type} (J : ModuleJournal) : Obs → M
     .queryObs idx iid (interpret (J.segments iid) H) kind params a b n result pre post
   | .discrepancy idx reason => .discrepancy idx reason
 
-/-- The view data and root flag of every live input. -/
+/-- The view data and root flag of every live input, and the view data saved at each mark on its stack. -/
 def ModuleJournal.viewStates {LaterOp : Type → Type} (J : ModuleJournal) (idx : Nat) : List (ModuleObs LaterOp) :=
-  J.session.liveIds.filterMap fun iid => (J.views iid).map fun v => .viewState idx iid v (iid ∈ J.roots)
+  J.session.liveIds.flatMap fun iid =>
+    ((J.views iid).map fun v => ModuleObs.viewState idx iid v (iid ∈ J.roots)).toList ++
+    (((J.session.inputs iid).map (·.frames)).getD []).filterMap fun fr =>
+      (J.saved fr.tokenId).map fun m => .savedViews idx iid fr.tokenId m.views
+
+/-- A session observation as a module observation: every cut is a session history. -/
+def ModuleObs.ofSession {LaterOp : Type → Type} : Obs → ModuleObs LaterOp
+  | .boundary idx ev => .sessionBoundary idx ev
+  | .currentState idx iid H Q failed arenas keys => .currentState idx iid (.base H) Q failed arenas keys
+  | .savedFrame idx iid fr => .savedFrame idx iid fr (.base fr.cut)
+  | .settledState idx iid H arenas => .settledState idx iid (.base H) arenas
+  | .retainedPrefix idx iid H arenas => .retainedPrefix idx iid (.base H) arenas
+  | .freshReceipt idx iid base pred sub => .freshReceipt idx iid (.base base) (.base pred) sub
+  | .duplicateReceipt idx iid H Q decl pre existing delta =>
+    .duplicateReceipt idx iid (.base H) Q decl pre existing delta
+  | .queryObs idx iid H kind params a b n result pre post =>
+    .queryObs idx iid (.base H) kind params a b n result pre post
+  | .discrepancy idx reason => .discrepancy idx reason
+
+theorem ModuleObs.ofSession_injective {LaterOp : Type → Type} :
+    Function.Injective (ModuleObs.ofSession (LaterOp := LaterOp)) := by
+  intro a b h
+  cases a <;> cases b <;> simp_all [ModuleObs.ofSession]
+
+/-- With no segments, reading an M1 observation at the journal is `ofSession`, provided a saved frame's mark is
+recorded. -/
+theorem ModuleJournal.lift_eq_ofSession {LaterOp : Type → Type} (J : ModuleJournal) (o : Obs)
+    (hseg : ∀ i, J.segments i = [])
+    (hmark : ∀ idx iid fr, o = .savedFrame idx iid fr → (J.saved fr.tokenId).isSome) :
+    J.lift (LaterOp := LaterOp) o = ModuleObs.ofSession o := by
+  cases o with
+  | savedFrame idx iid fr =>
+    obtain ⟨m, hm⟩ := Option.isSome_iff_exists.mp (hmark idx iid fr rfl)
+    simp [ModuleJournal.lift, ModuleObs.ofSession, hm, hseg, interpret]
+  | _ => simp [ModuleJournal.lift, ModuleObs.ofSession, hseg, interpret]
 
 /-! ### Session calls -/
 
