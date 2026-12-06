@@ -57,11 +57,9 @@ theorem validate_all_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) :
   obtain ⟨⟨o, it1⟩, -, h⟩ := bind_eq_ok h
   cases o with
   | none =>
-    try simp only at h
     cases Result.ok_injective h
     exact T
   | some nm =>
-    try simp only at h
     obtain ⟨m, -, h⟩ := bind_eq_ok h
     obtain ⟨o1, -, h⟩ := bind_eq_ok h
     obtain ⟨r, -, h⟩ := bind_eq_ok h
