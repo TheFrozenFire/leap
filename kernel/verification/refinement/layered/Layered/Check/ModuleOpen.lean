@@ -107,4 +107,89 @@ theorem begin_module_binds {before after : parse.Input} {arg : parse.artifact.Mo
     | Err _ => cases Result.ok_injective h
     | Ok imports => exact ⟨hPublish, imports, hResolve, open_module_binds h⟩
 
+/-- The state-changing operations reached before a module opening refuses. -/
+inductive OpenRefusal (before : parse.Input) (arg : parse.artifact.Module) :
+    parse.Input → Prop where
+  | unchanged : OpenRefusal before arg before
+  | publication {error output} :
+      parse.transaction.Input.checkpoint before = ok (.Err error, output) →
+      OpenRefusal before arg output
+  | moduleMark {publication promoted refused error verdict output} :
+      parse.transaction.Input.checkpoint before = ok (.Ok publication, promoted) →
+      parse.transaction.Input.checkpoint promoted = ok (.Err error, refused) →
+      parse.transaction.Input.rollback refused publication = ok (verdict, output) →
+      OpenRefusal before arg output
+  | enter {publication moduleMark promoted marked refused imports error verdict output} :
+      parse.transaction.Input.checkpoint before = ok (.Ok publication, promoted) →
+      parse.transaction.Input.checkpoint promoted = ok (.Ok moduleMark, marked) →
+      parse.views.Input.enter_module_view marked arg.index arg.name imports arg.partial_axioms =
+        ok (.Err error, refused) →
+      parse.artifact.Input.rollback_module_artifact refused
+        { module := moduleMark, publication := publication, toolchain := arg.toolchain } =
+        ok (verdict, output) →
+      OpenRefusal before arg output
+
+theorem open_module_refusal {before after : parse.Input} {arg : parse.artifact.Module}
+    {imports : parse.artifact.ResolvedImports} {error : error_ast.Error error.Diagnostic}
+    (call : parse.artifact.Input.open_module_artifact before arg imports = ok (.Err error, after)) :
+    OpenRefusal before arg after := by
+  unfold parse.artifact.Input.open_module_artifact at call
+  obtain ⟨ready, _, call⟩ := bind_eq_ok call
+  cases ready with
+  | Err _ =>
+    cases Result.ok_injective call
+    exact .unchanged
+  | Ok _ =>
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    split at call
+    · obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      exact .unchanged
+    · iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      split at call
+      · obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        exact .unchanged
+      · obtain ⟨_, _, call⟩ := bind_eq_ok call
+        split at call
+        · obtain ⟨_, _, call⟩ := bind_eq_ok call
+          cases Result.ok_injective call
+          exact .unchanged
+        · obtain ⟨⟨pub, promoted⟩, pubAt, call⟩ := bind_eq_ok call
+          cases pub with
+          | Err _ =>
+            cases Result.ok_injective call
+            exact .publication pubAt
+          | Ok pub =>
+            obtain ⟨⟨mark, marked⟩, markAt, call⟩ := bind_eq_ok call
+            cases mark with
+            | Err _ =>
+              obtain ⟨⟨rollback, _⟩, undone, call⟩ := bind_eq_ok call
+              cases rollback <;> cases Result.ok_injective call <;> exact .moduleMark pubAt markAt undone
+            | Ok mark =>
+              obtain ⟨⟨entered, _⟩, enterAt, call⟩ := bind_eq_ok call
+              cases entered with
+              | Ok _ => cases (Prod.mk.inj (Result.ok_injective call)).1
+              | Err _ =>
+                obtain ⟨⟨rollback, _⟩, undone, call⟩ := bind_eq_ok call
+                cases rollback <;> cases Result.ok_injective call <;> exact .enter pubAt markAt enterAt undone
+
+theorem begin_module_refusal {before after : parse.Input} {arg : parse.artifact.Module}
+    {error : error_ast.Error error.Diagnostic}
+    (call : parse.artifact.Input.begin_module_artifact before arg = ok (.Err error, after)) :
+    OpenRefusal before arg after := by
+  unfold parse.artifact.Input.begin_module_artifact at call
+  obtain ⟨ready, _, call⟩ := bind_eq_ok call
+  cases ready with
+  | Err _ =>
+    cases Result.ok_injective call
+    exact .unchanged
+  | Ok _ =>
+    obtain ⟨resolved, _, call⟩ := bind_eq_ok call
+    cases resolved with
+    | Err _ =>
+      cases Result.ok_injective call
+      exact .unchanged
+    | Ok _ => exact open_module_refusal call
+
 end Layered.Check
