@@ -1,4 +1,4 @@
-import Layered.Check.VerifierFrameOps
+import Layered.Check.VerifierFrameMethods
 
 /-! Frames of the verifier's loops, by induction on their fixed points. -/
 

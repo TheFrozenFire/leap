@@ -1,6 +1,7 @@
 import Layered.Check.VerifierFrameLoops
 
-/-! Frames of the verifier's methods that run its loops, and of the methods that call those:'s composite methods, each from the frames of the methods it calls. -/
+/-! Frames of the verifier's methods that run its loops, up to the operation check `op`, each from the
+frames of the methods it calls. -/
 
 set_option autoImplicit false
 set_option maxErrors 2000
