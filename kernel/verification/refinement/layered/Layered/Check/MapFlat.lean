@@ -10,9 +10,9 @@ Interning and removal write an interner's base map only through `Arc::get_mut`, 
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint
+open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint Layered.Check
 
-namespace Layered.Check
+namespace Layered.Session
 
 /-- Interning never packs the interner's base map. -/
 theorem interner_insert_flat (hArc : ArcGetMutLaw) {K V : Type} {hH : core.hash.Hash K}
@@ -260,4 +260,4 @@ theorem LevelSteps.mapKeep (hArc : ArcGetMutLaw) {t t' : term.Terms} (h : LevelS
   | refl => exact .refl _
   | step _ hl ih => exact ih.trans (terms_level_mapKeep hArc hl)
 
-end Layered.Check
+end Layered.Session

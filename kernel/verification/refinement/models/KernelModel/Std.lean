@@ -3033,3 +3033,29 @@ def alloc.string.String.Insts.CoreCmpPartialEqStr.ne (s : String) (bytes : Str) 
 @[rust_fun "core::option::{core::option::Option<@T>}::replace"]
 def core.option.Option.replace {T : Type _} (self : Option T) (value : T) :
     Result (Option T × Option T) := ok (self, some value)
+
+def alloc.string.String.as_bytes (s : String) : Result (Slice Std.U8) :=
+  StdModel.strOfString s
+
+def core.num.Usize.div_ceil (x y : Std.Usize) : Result Std.Usize := do
+  let quotient ← x / y
+  let remainder ← x % y
+  if remainder = 0#usize then ok quotient else quotient + 1#usize
+
+def Shared0U128.Insts.CoreOpsBitShrI32U128.shr (x : Std.U128) (shift : Std.I32) :
+    Result Std.U128 := ok (Std.UScalar.wrapping_shr_IScalar x shift)
+
+def alloc.vec.Vec.new.Insts.CoreOpsFunctionFnOnceTupleVec.call_once (T : Type _) (_ _ : Unit) :
+    Result (alloc.vec.Vec T) := ok (alloc.vec.Vec.new T)
+
+def Pair.Insts.CoreCmpPartialOrdPair.le {U T : Type _} (first : core.cmp.PartialOrd U U)
+    (last : core.cmp.PartialOrd T T) (x y : U × T) : Result Bool := do
+  let order ← first.partial_cmp x.1 y.1
+  match order with
+  | some .eq => last.le x.2 y.2
+  | some .lt => ok true
+  | _ => ok false
+
+def core.io.seek.Seek.stream_position.default {Self : Type _} (inst : core.io.seek.Seek Self)
+    (self : Self) : Result ((core.result.Result Std.U64 core.io.error.Error) × Self) :=
+  inst.seek self (.Current 0#i64)

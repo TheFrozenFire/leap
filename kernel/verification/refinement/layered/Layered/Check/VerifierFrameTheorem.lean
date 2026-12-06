@@ -74,7 +74,7 @@ theorem op_step_frame (arc : ArcBaseGetMutLaw) {rows : U32 → Option env.Decl} 
   subst ht
   obtain ⟨st1, growth, scope, -, -, -⟩ := verifier_one st levelCall
   have oneMap : ArcGetMutLaw → built.u.map.base.flat = en.t.u.map.base.flat :=
-    fun hArc => terms_succ_map_flat hArc levelCall
+    fun hArc => Layered.Session.terms_succ_map_flat hArc levelCall
   have hv : VS rows Δ ⟨{en with t := built}, 0#u32, one, nat, zero, succ, boolean⟩ := ⟨G, st1⟩
   have he : EnvAt rows ev ⟨{en with t := built}, 0#u32, one, nat, zero, succ, boolean⟩ :=
     ⟨ctx, hin.envOK.grow growth.nodesExt hin.levels.mem growth.2.1.mem growth.levelsExt⟩
@@ -87,7 +87,7 @@ theorem op_step_frame (arc : ArcBaseGetMutLaw) {rows : U32 → Option env.Decl} 
     verifier_rewind_frame arc hin.store hin.levels checkpoint (growth.trans g.ext) metaExt rewind
   exact ⟨so, lo, io, nv, mv, lv, fun p => ⟨by rw [np]; exact p, nb⟩, fun p => ⟨by rw [mp]; exact p, mb⟩,
     fun p => ⟨by rw [lp]; exact p, lb⟩, by rw [nb], by rw [mb], by rw [lb], fun hArc =>
-      (terms_rewind_map_flat hArc rewind).trans ((g.map hArc).trans (oneMap hArc))⟩
+      (Layered.Session.terms_rewind_map_flat hArc rewind).trans ((g.map hArc).trans (oneMap hArc))⟩
 
 /-- The frame of a returning authorization or verification. -/
 def AuthorizedFrame (rows : U32 → Option env.Decl) (ev : env.Environment) (ctx : synthetic.Context)
