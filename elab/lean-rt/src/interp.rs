@@ -1193,7 +1193,7 @@ impl<H: Host> Rt<H> {
         let h = self.fns[self.current() as usize].head.as_ref()?;
         let (p, &a) = (h.params.get(i)?, args.get(i)?);
         // SAFETY: an object argument of the running call, alive while its arguments are.
-        p.ty.is_obj().then(|| unsafe { Ref::from_raw(a as O) })
+        p.ty.is_obj().then(|| unsafe { <Ref<'a> as crate::typed::Param>::take(a) })
     }
 
     /// Release the arguments `args` of function `f` that its declaration takes owned.
