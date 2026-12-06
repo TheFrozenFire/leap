@@ -64,7 +64,7 @@ theorem record_step (hArc : ArcGetMutLaw) (vf : VerifierFrame) {U : U32 → Prop
     ⟨by rw [he]; exact hc.rows, by rw [he]; exact hc.partialShape, by rw [he]; exact hc.keys, hs', hl', hi', hun, hvi,
       hc.fingerprintsTo hcl hf hvi hs' hl' (by rw [he]; exact hc.keys.tables.2.1)⟩
   have outer : InputOuterEq o u := by
-    rw [shape]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    rw [shape]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have hvN := arenaVals_eq_of_cells hc.store.terms.nodesWF hs'.terms.nodesWF (congrFun hn)
   have hvL := arenaVals_eq_of_cells hc.levels.mem hl'.mem (congrFun hlev)
   refine ⟨⟨rows, core⟩, outer.trans p.outer, hb, ?_, fun c => ?_, ⟨by rw [hvN], by rw [hm], by rw [hvL]⟩,

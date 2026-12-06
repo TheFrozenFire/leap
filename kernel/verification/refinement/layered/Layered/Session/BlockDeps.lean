@@ -283,7 +283,7 @@ theorem check_dependencies_undo {self self' : parse.Input} {e : U32}
 theorem UndoStep.step {C : parse.Input → Prop} {U : U32 → Prop} (hC : CacheCongr C) {a b : parse.Input}
     (h : UndoStep b a) : StepFrame C C U b a := fun rows _ hc => by
   obtain ⟨m, u, t, sp, rfl⟩ := h.shape
-  exact ⟨⟨rows, hc.congr rfl rfl rfl rfl rfl⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl,
+  exact ⟨⟨rows, hc.congr rfl rfl rfl rfl rfl⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl,
     ContextProgress.refl a, hC rfl rfl rfl rfl rfl rfl, TermsPrefix.refl _, NamesPrefix.refl _,
     fun _ _ hd _ => hd, fun _ hj => hj, h.undo⟩
 

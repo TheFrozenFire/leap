@@ -155,7 +155,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
         exact hnx3.trans (by rw [← he2]; exact (hnkG (by rw [he2]; exact hnt3.1)).2)
       have hdsafe := (hsd text (hx5 _ _ hcell) hrsv).1
       rcases (hwG.trans hwI) _ _ (by rw [hR5.map, hd5]) with hold | hflag
-      · rw [habs] at hold; cases hold
+      · rw [habs] at hold; cases Result.ok_injective hold
       · rw [hdsafe, ← hU, hu] at hflag; cases hflag
   have hfs' : ∀ x ∈ inds.val, DeclFacts input.t input.env x.d := fun x hx =>
     ⟨hcI x hx, fun text hc ht => ⟨hsafeR x.d (.inl (List.mem_map_of_mem hx)) text hc ht, (hfs x hx).1⟩, (hfs x hx).2⟩

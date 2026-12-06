@@ -85,7 +85,7 @@ theorem Kept.trans {a b c : parse.Input} (h₁ : Kept a b) (h₂ : Kept b c) : K
 
 theorem Kept.flag (a : parse.Input) (b : Bool) : Kept a { a with string_package := b } :=
   ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
-    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
 
 theorem Kept.typed {a b : parse.Input} (h : Kept a b) : TypedFrame b a := fun rows _ hc =>
   have hb := h.1
