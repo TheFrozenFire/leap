@@ -2,6 +2,7 @@ import Layered.Session.BlockPhys
 import Layered.Session.MapKeep
 import Layered.Check.RecursorDeclarations
 import Layered.Check.CheckBlockBasics
+import Layered.Session.Names
 
 /-!
 # The physical frame of `add_typed`, step by step
@@ -186,5 +187,88 @@ theorem check_block_literals_kept {input input' : parse.Input} {inds : Slice ind
     | (cases Result.ok_injective h; exact check_block_literals_loop0_kept _ _ _ ‹_›)
     | (cases Result.ok_injective h; exact (check_block_literals_loop0_kept _ _ _ ‹_›).trans
         (check_block_literals_loop1_kept _ _ _ _ ‹_›))
+
+/-! ### Recursor names -/
+
+theorem rec_ascii : ∀ c ∈ "rec".toList, c.toNat < 128 := by
+  intro c hc
+  have h : ("rec".toList.all fun c => decide (c.toNat < 128)) = true := by decide
+  simp only [List.all_eq_true, decide_eq_true_eq] at h
+  exact h c hc
+
+theorem rec_utf8 : strToUTF8? (toStr "rec") = some "rec" := by
+  apply strToUTF8_of_bytes
+  unfold bv
+  rw [toStr_ascii (s := "rec") (lit_fits _ (by decide)) rec_ascii, sbv_ascii rec_ascii]
+
+/-- Interning `X.rec` for each live name keeps the core, grows the name arenas and keeps the open journal. -/
+theorem reserved_recursor_names_loop_core :
+    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
+      (out : alloc.vec.Vec U32 × parse.Input),
+      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out →
+      (∀ n ∈ sliceRest iter, n.val < arenaLen inp.env.name_keys) →
+      ∀ rows k, InputCore inp rows k →
+        InputCore out.2 rows k ∧ NamesPrefix inp.env out.2.env ∧
+          ∀ snaps, EnvJournaled inp.env snaps → EnvJournaled out.2.env snaps := by
+  partial_induct inductive.reserved_recursor_names_loop
+  intro loop ih iter inp recnames out h hlive rows k hc
+  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
+  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o with
+  | none =>
+    simp only at h1
+    cases Result.ok_injective h1
+    exact ⟨hc, NamesPrefix.refl _, fun _ hj => hj⟩
+  | some n =>
+    simp only at h1
+    have hmem : n ∈ sliceRest iter := by
+      cases hr : sliceRest iter with
+      | nil => rw [hr] at ho1; simp at ho1
+      | cons x xs => rw [hr] at ho1; simp at ho1; rw [ho1]; exact List.mem_cons_self
+    obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    obtain ⟨recnames1, -, h3⟩ := bind_eq_ok h2
+    unfold env.Environment.str_name at hsn
+    simp only [core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at hsn
+    have hc1 : InputCore { inp with env := e } rows k :=
+      hc.intern (key := .Str n (toStr "rec")) ⟨hlive n hmem, _, rec_utf8⟩ hsn
+    obtain ⟨-, hxN, -⟩ := intern_name_facts hc.keys.tables hsn
+    obtain ⟨-, -, -, hxK⟩ := intern_name_tables hc.keys.tables hsn
+    have hlen : arenaLen inp.env.name_keys ≤ arenaLen e.name_keys :=
+      arenaLen_le_of_extends hc.keys.tables.2.1 hc1.keys.tables.2.1 hxK
+    have hlive1 : ∀ m ∈ sliceRest iter1, m.val < arenaLen e.name_keys := fun m hm => by
+      have : m ∈ sliceRest iter := by
+        rw [hrest] at hm
+        cases hr : sliceRest iter with
+        | nil => rw [hr] at hm; simp at hm
+        | cons x xs => rw [hr] at hm; exact List.mem_cons_of_mem _ hm
+      exact Nat.lt_of_lt_of_le (hlive m this) hlen
+    obtain ⟨hco, hnp, hjo⟩ := ih iter1 { inp with env := e } recnames1 out h3 hlive1 rows k hc1
+    exact ⟨hco, ⟨(arenaVals_prefix_of_extends hc.keys.tables.1 hc1.keys.tables.1 hxN).trans hnp.1,
+      (arenaVals_prefix_of_extends hc.keys.tables.2.1 hc1.keys.tables.2.1 hxK).trans hnp.2⟩,
+      fun snaps hj => hjo snaps (intern_name_journaled hj hsn)⟩
+
+/-- `inductive::reserved_recursor_names` (`inductive.rs:796-802`) on live type names writes only the name tables. -/
+theorem reserved_recursor_names_typed {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
+    (hlive : ∀ n ∈ names.val, n.val < arenaLen inp.env.name_keys)
+    (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) : TypedFrame inp' inp :=
+  fun rows k hc => by
+    have h' := h
+    unfold inductive.reserved_recursor_names at h'
+    obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h'
+    unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+    cases Result.ok_injective hiter
+    obtain ⟨-, hout, ⟨hdecls, -⟩, -⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h1
+    obtain ⟨hco, hnp, hjo⟩ := reserved_recursor_names_loop_core _ inp _ (recnames, inp') h1
+      (fun n hn => hlive n (by simpa [sliceRest] using hn)) rows k hc
+    dsimp only at hout hdecls hco hnp hjo
+    have hb : inp' = { inp with env := inp'.env } := hout
+    refine ⟨⟨rows, hco⟩, by rw [hb]; exact InputOuterEq.refl inp, by rw [hb], by rw [hb]; exact ContextProgress.refl inp,
+      fun hcached => (reserved_recursor_names_cached hcached hc.keys.tables hc.views.localMap.1 h).1,
+      by rw [hb]; exact TermsPrefix.refl _, hnp, fun m d hd => ?_, hjo, fun s hs => ?_⟩
+    · show lookupDeclInMap inp'.env.decls m = _
+      rw [hdecls]; exact hd
+    · rw [hb]; exact hs
 
 end Layered.Session
