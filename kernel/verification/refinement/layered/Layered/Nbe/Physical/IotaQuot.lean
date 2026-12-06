@@ -703,6 +703,7 @@ theorem iota_step {W : World} {fs : Proof.Core.Functions}
                   have hp04 := hp03.trans hp4
                   -- Step 5: inspect `major3 = Neutral (Const c clevels Constructor) csp`
                   obtain ⟨vw4, hvw4, h⟩ := bind_eq_ok h
+                  simp only [hvw4, bind_ok] at h
                   obtain ⟨v5, hv5, h⟩ := bind_eq_ok h
                   obtain ⟨_, _, _, hsv5⟩ := view_val_spec hvw4 hv5
                   cases v5 with
@@ -1245,6 +1246,7 @@ theorem quot_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨m1, hm1R, hm1Sc, hm1U, hm1Ev⟩ := hwhPost
       have hm1U0 : UsableBy o (G1.handles.val val) := usableBy_trans_iq hmajU hm1U
       obtain ⟨vw1, hvw1, h⟩ := bind_eq_ok h
+      simp only [hvw1, bind_ok] at h
       obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
       obtain ⟨_, _, _, hsv2⟩ := view_val_spec hvw1 hv2
       cases v2 with

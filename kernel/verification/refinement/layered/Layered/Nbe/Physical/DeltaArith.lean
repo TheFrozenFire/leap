@@ -426,7 +426,6 @@ theorem delta_step_step {W : World} {fs : Proof.Core.Functions}
   intro G Δ en en' v a r hinv hread hbel hallow hcall
   core_opaque dsimp only [Proof.Core.delta_step.body] at hcall
   obtain ⟨vw, hvw, hcall⟩ := bind_eq_ok hcall
-  simp only [hvw, bind_ok] at hcall
   obtain ⟨v2, hv2, hcall⟩ := bind_eq_ok hcall
   obtain ⟨slot, hget, hslVal, hsv⟩ := view_val_spec hvw hv2
   cases v2 with
@@ -441,6 +440,7 @@ theorem delta_step_step {W : World} {fs : Proof.Core.Functions}
         · split at hcall
           · exact hc.step hinv hread hbel hallow hcall
           · obtain ⟨v3, hv3, hcall⟩ := bind_eq_ok hcall
+            simp only [hv3, bind_ok] at hcall
             obtain ⟨i1, hi1, hcall⟩ := bind_eq_ok hcall
             split at hcall
             · obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
@@ -1259,7 +1259,6 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
           exact ⟨G, EnginePost.refl hinv, trivial⟩
         have hAuth : W.authorized n := hinv.extra.native n true (hashmap_get_mem_u32 hoAuth) rfl op hOp
         have hNatRes : NatReservedOK W := hinv.world.authorizedNatReserved n hAuth
-        obtain ⟨vw1, hvw1, hcall⟩ := bind_eq_ok hcall
         obtain ⟨argsSl, hargsSl, hcall⟩ := bind_eq_ok hcall
         obtain ⟨arg0, harg0, hcall⟩ := bind_eq_ok hcall
         obtain ⟨arg1, harg1, hcall⟩ := bind_eq_ok hcall
@@ -1269,7 +1268,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
         subst hvsEq
         obtain ⟨x0, x1, hvsPair⟩ := list_len_two_elim hvsLen
         subst hvsPair
-        have hslArgsEq : argsSl.val = [x0, x1] := view_args_spec hvw1 hspH hargsSl
+        have hslArgsEq : argsSl.val = [x0, x1] := view_args_spec hvw hspH hargsSl
         have hx0 : arg0 = x0 := slice_index_0_2 hslArgsEq harg0
         have hx1 : arg1 = x1 := slice_index_1_2 hslArgsEq harg1
         subst hx0; subst hx1

@@ -608,6 +608,7 @@ theorem structure_eta_step {W : World} {fs : Proof.Core.Functions}
                       exact ⟨G3, hp13, (by receipt)⟩
                     | Ok isProp =>
                       obtain ⟨vw4, hvw4, h⟩ := bind_eq_ok h
+                      simp only [hvw4, bind_ok] at h
                       obtain ⟨rDecl, hrDecl, h⟩ := bind_eq_ok h
                       cases rDecl with
                       | Err e =>
