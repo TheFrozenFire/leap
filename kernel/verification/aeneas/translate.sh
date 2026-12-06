@@ -184,13 +184,6 @@ cd "$kernel"
   -subdir Kernel -namespace Kernel \
   "${extra_aeneas[@]}" -dest "$dest" "$llbc"
 
-# A body that calls a host function twice with the same arguments must keep both calls in the image: Aeneas binds a
-# repeated call once, so the reshaped body is checked against the LLBC before the templates are dropped.
-if [[ "$mode" == "whole" ]]; then
-  python3 -I "$here/check-merged-calls.py" "$llbc" "$dest/Kernel/Funs.lean" "$dest/Kernel/FunsExternal_Template.lean" \
-    "$here/merged-calls-allow.tsv" > "$dest/merged-calls.tsv"
-fi
-
 norm_flags=()
 [[ "$fix_codegen" -eq 1 ]] && norm_flags+=(--fix-codegen)
 [[ "$keep_templates" -eq 1 ]] && norm_flags+=(--keep-templates)

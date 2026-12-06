@@ -1,1 +1,0 @@
-flat.Image.from_mapped	flat.bad	the first call is in the branch of `!cfg!(target_endian = "little")`, a constant-false condition the extraction drops
