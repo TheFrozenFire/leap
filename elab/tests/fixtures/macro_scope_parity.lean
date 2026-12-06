@@ -70,7 +70,6 @@ section
 variable (n : Nat)
 macro "rules_support" : command => `(
   syntax "parity_sq " term:max : term
-  macro_rules | `(parity_sq $$x) => `($$x * $$x)
   notation "parity⟪" x "⟫" => Nat.succ x
   infixl:65 " +⁺ " => Nat.add
   macro "parity_twice " x:term:max : term => `($$x + $$x)
@@ -78,6 +77,14 @@ macro "rules_support" : command => `(
   deriving instance TypeName for Shade)
 rules_support
 end
+
+-- A structure whose field's type depends on two earlier fields: its injectivity proof substitutes each of them by
+-- `introSubstEq`'s fallback.
+structure Window where
+  lo : Nat
+  len : Nat
+  pos : Fin (lo + len)
+  deriving TypeName
 
 open Lean in
 #eval show CoreM Unit from do
