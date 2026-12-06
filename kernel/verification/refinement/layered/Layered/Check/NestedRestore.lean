@@ -384,7 +384,9 @@ theorem restore_ok (recmap : Slice (U32 × U32)) :
                 exact .inr ⟨_, _, rfl, RestoreStep.terms hg1, fun v hv => by cases hv⟩
               · obtain ⟨⟨template, inp1⟩, hb, hs1⟩ := bind_eq_ok hs1
                 obtain ⟨hstb, htmpl⟩ := nested_bind_ok hg1.1 (hn.mono hg1.2.1) hnf hb
-                rw [hs4, bind_ok] at hs1
+                obtain ⟨s4', hs4', hs1⟩ := bind_eq_ok hs1
+                rw [hs4] at hs4'
+                cases Result.ok_injective hs4'
                 obtain ⟨s5, hs5, hs1⟩ := bind_eq_ok hs1
                 obtain ⟨iter, hiter, hs1⟩ := bind_eq_ok hs1
                 unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
