@@ -4,6 +4,7 @@ import Layered.Check.InstallUninterpreted
 import Layered.Check.CommitRewind
 import Layered.Check.NdjsonInstall
 import Layered.Check.FlushFields
+import Layered.Session.Declare
 import LeapRefinement.Models.Host
 import LeapRefinement.Host.DiagnosticMapErr
 
@@ -20,7 +21,7 @@ spellings, and the marks stay closed.
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Models
-open Leap.Refinement.Terms Layered.Terms Layered.Session Layered.Nbe Layered.Nbe.Physical
+open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Session Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
 
@@ -42,7 +43,7 @@ abbrev USeen := std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher al
 
 theorem useen_insert {seen seen1 : USeen} {e : U32} {b : Bool}
     (h : std.collections.hash.set.HashSet.insert core.cmp.EqU32 U32.Insts.CoreHashHash
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher seen e = ok (b, seen1)) :
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher seen e = Result.ok (b, seen1)) :
     (b = false → hashSetMem seen e) ∧ ∀ u, hashSetMem seen1 u ↔ u = e ∨ hashSetMem seen u := by
   obtain ⟨hfr, hmem, hother⟩ := hashSet_insert_spec _ _ _ eqSpec_u32 _ _ _ _ h
   refine ⟨fun hb => ?_, fun u => ?_⟩
@@ -99,7 +100,7 @@ theorem uclosed_fresh {inp : parse.Input} {scope : List (U32 × Usize)} {seen se
 
 /-- A closed walk with nothing pending: every constant below a visited node is declared or in scope. -/
 theorem UClosed.reach {inp : parse.Input} {scope : List (U32 × Usize)} {seen : USeen}
-    (h : UClosed inp scope seen []) {u n : U32} (hr : ConstReach (arenaCell inp.t.scope.nodes) u n) :
+    (h : UClosed inp scope seen ([])) {u n : U32} (hr : ConstReach (arenaCell inp.t.scope.nodes) u n) :
     hashSetMem seen u → Declared inp n ∨ ∃ p ∈ scope, p.1 = n := by
   induction hr with
   | here hx hn =>
@@ -115,7 +116,7 @@ theorem UClosed.reach {inp : parse.Input} {scope : List (U32 × Usize)} {seen : 
 
 /-- A closed walk with nothing pending: every literal below a visited node has its support spelled. -/
 theorem UClosed.literal {inp : parse.Input} {scope : List (U32 × Usize)} {seen : USeen}
-    (h : UClosed inp scope seen []) {u : U32} (hm : hashSetMem seen u) {nm : Lean.Name}
+    (h : UClosed inp scope seen ([])) {u : U32} (hm : hashSetMem seen u) {nm : Lean.Name}
     (hl : LiteralAt (arenaCell inp.t.scope.nodes) u nm) : Spelled inp.env nm := by
   obtain ⟨e, below, needs⟩ := hl
   have hit : hashSetMem seen e := by
@@ -132,13 +133,13 @@ theorem UClosed.literal {inp : parse.Input} {scope : List (U32 × Usize)} {seen 
   · rw [cell] at hx; cases hx; exact hg.2 nm mem
 
 theorem scope_find {scope : Slice (U32 × Usize)} {nm : U32} {p : U32 × Usize} {it' : core.slice.iter.Iter (U32 × Usize)}
-    {it : core.slice.iter.Iter (U32 × Usize)} (hit : core.slice.Slice.iter scope = ok it)
+    {it : core.slice.iter.Iter (U32 × Usize)} (hit : core.slice.Slice.iter scope = Result.ok it)
     (h : core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find
       parse.Input.check_uninterpreted_expr.closure.Insts.CoreOpsFunctionFnMutTupleShared3Shared0PairU32UsizeBool
-      it nm = ok (some p, it')) : ∃ q ∈ scope.val, q.1 = nm := by
+      it nm = Result.ok (some p, it')) : ∃ q ∈ scope.val, q.1 = nm := by
   have hq := find_some_spec (Q := fun q : U32 × Usize => q.1 = nm) (fun x b p' hc => by
-    unfold parse.Input.check_uninterpreted_expr.closure.Insts.CoreOpsFunctionFnMutTupleShared3Shared0PairU32UsizeBool.call_mut at hc
-    simp only [lift, bind_ok] at hc
+    simp only [parse.Input.check_uninterpreted_expr.closure.Insts.CoreOpsFunctionFnMutTupleShared3Shared0PairU32UsizeBool.call_mut,
+      lift, bind_ok] at hc
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hc)
     exact ⟨rfl, fun hb => by simpa using hb⟩) h
   have hrest : sliceRest it = scope.val := by
@@ -152,7 +153,7 @@ theorem uninterp_loop_inr (params : Slice U32) (scope : Slice (U32 × Usize)) (r
     (m : scope_backend.Meta) :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) (seen : USeen)
       (res : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)),
-      parse.Input.check_uninterpreted_expr_loop0 params scope todo self root rej m seen = ok res →
+      parse.Input.check_uninterpreted_expr_loop0 params scope todo self root rej m seen = Result.ok res →
       ∀ p, res = .inr p → ∃ e, p.1 = .Err e := by
   partial_induct parse.Input.check_uninterpreted_expr_loop0
   intro loop ih todo self seen res h p hp
@@ -169,12 +170,12 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
     (rej : Bool) (m : scope_backend.Meta) (hnt : NameTablesOK inp0.env) (hwf : InMemoryArenaWF inp0.t.scope.nodes) :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) (seen : USeen)
       (res : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)),
-      parse.Input.check_uninterpreted_expr_loop0 params scope todo self root rej m seen = ok res →
+      parse.Input.check_uninterpreted_expr_loop0 params scope todo self root rej m seen = Result.ok res →
       ∀ out, res = .inl out → SPOnly self inp0 →
       (self.string_package = true → ∀ nm ∈ strLitNames, Spelled inp0.env nm) →
       UClosed inp0 scope.val seen todo.val → (hashSetMem seen root ∨ root ∈ todo.val) →
       SPOnly out inp0 ∧ (out.string_package = true → ∀ nm ∈ strLitNames, Spelled inp0.env nm) ∧
-        ∃ seen' : USeen, UClosed inp0 scope.val seen' [] ∧ hashSetMem seen' root := by
+        ∃ seen' : USeen, UClosed inp0 scope.val seen' ([]) ∧ hashSetMem seen' root := by
   partial_induct parse.Input.check_uninterpreted_expr_loop0
   intro loop ih todo self seen res h out hout hsp hc hcl hroot
   obtain ⟨⟨o, ret1⟩, hpop, h⟩ := bind_eq_ok h
@@ -196,11 +197,11 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
     obtain ⟨hold, hmem⟩ := useen_insert hins
     cases b with
     | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      simp only at h
       obtain ⟨hcl', hroot'⟩ := uclosed_skip hcl (hold rfl) hmem hroot
       exact ih ret1 _ seen1 res h out hout ⟨sp0, rfl⟩ hc hcl' hroot'
     | true =>
-      simp only [↓reduceIte] at h
+      simp only at h
       obtain ⟨s, hs, h⟩ := bind_eq_ok h
       simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hs
       cases Result.ok_injective hs
@@ -213,7 +214,7 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
         rwa [U32.cast_Usize_val_eq] at hc0
       obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
       have fin : ∀ self' todo', s1 = .inr (.inl (self', seen1, todo')) →
-          loop todo' self' root rej m seen1 = ok res := by
+          loop todo' self' root rej m seen1 = Result.ok res := by
         intro self' todo' he
         subst he
         obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
@@ -222,7 +223,7 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
         cases Result.ok_injective hs3
         exact h
       have fin2 : ∀ a b1, s1 = .inl (seen1, ret1, a, b1) → ∃ todo' : alloc.vec.Vec U32,
-          todo'.val = ret1.val ++ [a, b1] ∧ loop todo' { inp0 with string_package := sp0 } root rej m seen1 = ok res := by
+          todo'.val = ret1.val ++ [a, b1] ∧ loop todo' { inp0 with string_package := sp0 } root rej m seen1 = Result.ok res := by
         intro a b1 he
         subst he
         obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
@@ -242,17 +243,17 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
         cases Result.ok_injective h
         cases hout
       have close : ∀ (self' : parse.Input) (todo' : alloc.vec.Vec U32),
-          loop todo' self' root rej m seen1 = ok res → SPOnly self' inp0 →
+          loop todo' self' root rej m seen1 = Result.ok res → SPOnly self' inp0 →
           (self'.string_package = true → ∀ nm ∈ strLitNames, Spelled inp0.env nm) →
           UninterpGood inp0 scope.val nd →
           (∀ c ∈ ret1.val, c ∈ todo'.val) → (∀ c ∈ nodeChildren nd, c ∈ todo'.val) →
           SPOnly out inp0 ∧ (out.string_package = true → ∀ nm ∈ strLitNames, Spelled inp0.env nm) ∧
-            ∃ seen' : USeen, UClosed inp0 scope.val seen' [] ∧ hashSetMem seen' root := by
+            ∃ seen' : USeen, UClosed inp0 scope.val seen' ([]) ∧ hashSetMem seen' root := by
         intro self' todo' hl hsp' hc' hg ht hch
         obtain ⟨hcl', hroot'⟩ := uclosed_fresh hcl hmem hcell hg ht hch hroot
         exact ih todo' self' seen1 res hl out hout hsp' hc' hcl' hroot'
       have hdecl : ∀ {n : U32} {d : env.Decl},
-          parse.views.Input.get_dependency { inp0 with string_package := sp0 } n = ok (.Ok d) → Declared inp0 n :=
+          parse.views.Input.get_dependency { inp0 with string_package := sp0 } n = Result.ok (.Ok d) → Declared inp0 n :=
         fun hr => (declared_congr (inp := inp0) (inp' := { inp0 with string_package := sp0 }) rfl rfl).mp ⟨_, hr⟩
       cases nd with
       | «Sort» level =>
@@ -289,7 +290,7 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
         | Ok u =>
           cases u
           exact close _ ret1 (fin _ _ (Result.ok_injective hs1).symm) ⟨sp0, rfl⟩ hc
-            ⟨by simp [nodeConsts], nat_dependencies_spelled hnt hr⟩ (fun _ h => h) (by simp [nodeChildren])
+            ⟨by simp [nodeConsts], nat_dependencies_spelled (input := { inp0 with string_package := sp0 }) hnt hr⟩ (fun _ h => h) (by simp [nodeChildren])
         | Err e1 => exact (fin_err _ (Result.ok_injective hs1).symm).elim
       | Str x =>
         obtain ⟨⟨r, self1⟩, hr, hs1⟩ := bind_eq_ok hs1
@@ -297,7 +298,7 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
         | Ok u =>
           cases u
           have hsp1 := string_literal_support_sp hr
-          have hsup := string_support_spelled hnt hc hr
+          have hsup := string_support_spelled (input := { inp0 with string_package := sp0 }) hnt hc hr
           exact close self1 ret1 (fin _ _ (Result.ok_injective hs1).symm) (SPOnly.trans hsp1 ⟨sp0, rfl⟩)
             (fun _ => hsup) ⟨by simp [nodeConsts], hsup⟩ (fun _ h => h) (by simp [nodeChildren])
         | Err e1 => exact (fin_err _ (Result.ok_injective hs1).symm).elim
@@ -378,7 +379,7 @@ set only after the string support was checked. -/
 theorem uninterp_ok {self self' : parse.Input} {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
     {rej : Bool} (hnt : NameTablesOK self.env) (hwf : InMemoryArenaWF self.t.scope.nodes)
     (hc : self.string_package = true → ∀ nm ∈ strLitNames, Spelled self.env nm)
-    (h : parse.Input.check_uninterpreted_expr self root params scope rej = ok (.Ok (), self')) :
+    (h : parse.Input.check_uninterpreted_expr self root params scope rej = Result.ok (.Ok (), self')) :
     SPOnly self' self ∧ (self'.string_package = true → ∀ nm ∈ strLitNames, Spelled self.env nm) ∧
       (∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n ∨ ∃ p ∈ scope.val, p.1 = n) ∧
       (∀ nm, LiteralAt (arenaCell self.t.scope.nodes) root nm → Spelled self.env nm) := by
@@ -401,11 +402,12 @@ theorem uninterp_ok {self self' : parse.Input} {root : U32} {params : Slice U32}
       obtain ⟨s0, hs0, hemp⟩ := hashSet_default_spec (T := U32) rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
         (by unfold rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default; rfl)
       rw [hs0] at hseen
-      cases Result.ok_injective hseen
+      have hss := Result.ok_injective hseen
+      subst hss
       simp only [lift] at hy
       cases Result.ok_injective hy
-      have hroot : root ∈ (alloc.slice.Slice.into_vec (Std.Array.to_slice (Array.make 1#usize [root]))).val := by
-        simp [alloc.slice.Slice.into_vec, Std.Array.to_slice, Array.make]
+      have hroot : root ∈ (alloc.slice.Slice.into_vec (Std.Array.to_slice (Array.make 1#usize ([root])))).val := by
+        exact List.mem_singleton_self root
       cases res with
       | inr p =>
         obtain ⟨e, he⟩ := uninterp_loop_inr params scope root rej mt _ _ _ _ hres p rfl
@@ -692,7 +694,7 @@ theorem install_declsClosed (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d
     rcases hkind with h1 | ⟨v, _, h1, hv⟩ | h1
     · simp only [declRoots, h1, List.mem_singleton] at mem
       exact mem ▸ List.mem_cons_self
-    · simp only [declRoots, h1, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at mem
+    · simp only [declRoots, h1, List.mem_cons, List.not_mem_nil, or_false] at mem
       rcases mem with rfl | rfl
       · exact List.mem_cons_self
       · simp [hv]
@@ -760,18 +762,26 @@ theorem install_declsClosed (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d
   have K0 : IChecked inp inp := ⟨InputInstallCoreEq.refl _, rfl, hdep, hlit⟩
   have hA : IChecked inp self1 ∧ k = d.kind ∧ value2 = value ∧
       ∀ root ∈ d.ty :: value.toList, RootOK inp d.name root := by
+    have kindOf : ∀ {k' : env.Kind} {b2 : Bool},
+        (match d.kind with
+          | env.Kind.Axiom => Result.ok (env.Kind.Axiom, false)
+          | env.Kind.Definition _ _ => Result.ok (d.kind, true)
+          | env.Kind.Opaque => Result.ok (env.Kind.Opaque, false)
+          | _ => Result.ok (d.kind, false) : Result (env.Kind × Bool)) = Result.ok (k', b2) → k' = d.kind := by
+      intro k' b2 hkb
+      split at hkb <;> cases Result.ok_injective hkb <;> first | rfl | exact (‹d.kind = _›).symm
     split at hs1
     · -- the structural walks of an unsafe or partial row
       obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+      simp only [lift] at hs3
+      cases Result.ok_injective hs3
       obtain ⟨⟨r2, sA⟩, hu1, hs1⟩ := bind_eq_ok hs1
       obtain ⟨r3, hr3, hs1⟩ := bind_eq_ok hs1
       cases r3 with
       | Err e => cases Result.ok_injective hs1
       | Ok u =>
         cases u
-        cases map_err_ok_inv hr3
-        simp only [lift] at hs3
-        cases Result.ok_injective hs3
+        rw [map_err_ok_inv hr3] at hu1
         obtain ⟨KA, hreachA, hlitA⟩ := K0.uninterp hnt hwf hu1
         have rootTy : RootOK inp d.name d.ty :=
           ⟨fun n hn => (hreachA n hn).elim .inl (fun ⟨p, hp, _⟩ => absurd hp (by simp [Array.to_slice, Std.Array.empty])),
@@ -792,16 +802,18 @@ theorem install_declsClosed (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d
           | Err e => cases Result.ok_injective hs1
           | Ok u =>
             cases u
-            cases map_err_ok_inv hr5
+            rw [map_err_ok_inv hr5] at hu2
             cases Result.ok_injective hs1
-            have hk' : k' = d.kind := by
-              split at hkb <;> cases Result.ok_injective hkb <;> first | rfl | simp_all
             have hscope : ∀ p ∈ scope.val, p.1 = d.name := by
               intro p hp
-              split at hsc <;> cases Result.ok_injective hsc <;>
-                simp [Array.to_slice, Array.make, Std.Array.empty] at hp <;> simp [hp]
+              split at hsc
+              · cases Result.ok_injective hsc
+                simp [Array.to_slice, Array.make] at hp
+                simp [hp]
+              · cases Result.ok_injective hsc
+                simp [Array.to_slice, Std.Array.empty] at hp
             obtain ⟨KB, hreachB, hlitB⟩ := KA.uninterp hnt hwf hu2
-            refine ⟨KB, hk', rfl, fun root mem => ?_⟩
+            refine ⟨KB, kindOf hkb, rfl, fun root mem => ?_⟩
             rcases List.mem_cons.mp mem with rfl | mem
             · exact rootTy
             · simp only [Option.toList, List.mem_singleton] at mem
@@ -811,14 +823,6 @@ theorem install_declsClosed (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d
       obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
       have hs2e : s2 = .inl (self1, k, value2) := by cases s2 <;> exact Result.ok_injective hs1
       subst hs2e
-      have kindOf : ∀ {k' : env.Kind} {b2 : Bool},
-          (match d.kind with
-            | env.Kind.Axiom => ok (env.Kind.Axiom, false)
-            | env.Kind.Definition _ _ => ok (d.kind, true)
-            | env.Kind.Opaque => ok (env.Kind.Opaque, false)
-            | _ => ok (d.kind, false) : Result (env.Kind × Bool)) = ok (k', b2) → k' = d.kind := by
-        intro k' b2 hkb
-        split at hkb <;> cases Result.ok_injective hkb <;> first | rfl | simp_all
       split at hs2
       · rename_i hrec
         obtain ⟨job_idx, hj, hs2⟩ := bind_eq_ok hs2
@@ -905,10 +909,14 @@ theorem install_declsClosed (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d
             exact ⟨K4.scope hu2, kindOf hkb, rfl, roots⟩
           · cases Result.ok_injective hs2
             exact ⟨K4, kindOf hkb, rfl, roots⟩
-  obtain ⟨K1, rfl, rfl, roots⟩ := hA
-  have hroots' : ∀ root ∈ declRoots d, RootOK inp d.name root := fun root mem => roots root (hroots root mem)
+  obtain ⟨K1, hkd, -, roots⟩ := hA
+  have plain' : ∀ o : Option (alloc.sync.Arc env.Identity), plainKind ({ d with kind := k, identity := o } : env.Decl).kind :=
+    fun _ => by rw [hkd]; exact plain
+  have hroots' : ∀ o : Option (alloc.sync.Arc env.Identity), ∀ root ∈ declRoots ({ d with kind := k, identity := o } : env.Decl),
+      RootOK inp d.name root := fun o root mem => by
+    rw [hkd] at mem
+    exact roots root (hroots root mem)
   -- the tail: an identity, then the row and, for a checked declaration, its job
-  dsimp only at h
   obtain ⟨b2, -, h⟩ := bind_eq_ok h
   obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
   cases s2 with
@@ -957,12 +965,12 @@ theorem install_declsClosed (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d
     cases r3
     case Err => cases (Prod.mk.inj (Result.ok_injective h)).1
     cases (Prod.mk.inj (Result.ok_injective h)).2
-    have ht1 : t1 = self3.t := validate_flagged_terms hfl hval1
+    have ht1 : t1 = self3.t := validate_flagged_terms (d := { d with kind := k, identity := o }) hfl hval1
     have eq31 : DepTablesEq self3 self1 :=
       ⟨ht3.trans ht2, he3.trans he2, hv3.trans hv2, hr3.trans hr2, by rw [hg3, hg2], hd3.trans hd2⟩
-    exact insert_facts (d := { d with kind := d.kind, identity := o }) hok hrows hdc ((ht3.trans ht2).trans K1.t)
+    exact insert_facts (d := { d with kind := k, identity := o }) hok hrows hdc ((ht3.trans ht2).trans K1.t)
       ((he3.trans he2).trans K1.env) (K1.closed.tables eq31) (LiteralAdmission.tables eq31 (hf3.trans hf2) K1.literals)
-      plain hroots' hins ht1 rfl rfl rfl rfl rfl
+      (plain' o) (hroots' o) hins ht1 rfl rfl rfl rfl rfl
   · -- a checked row and its job
     obtain ⟨job_idx, -, h⟩ := bind_eq_ok h
     obtain ⟨dg, hdg, h⟩ := bind_eq_ok h
@@ -976,20 +984,21 @@ theorem install_declsClosed (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d
       · cases Result.ok_injective hdg
         rfl
     obtain ⟨d1, hd1, h⟩ := bind_eq_ok h
+    simp only [lift, alloc.sync.Arc.new] at hd1
+    cases Result.ok_injective hd1
     obtain ⟨⟨ctx', self3⟩, hctx, h⟩ := bind_eq_ok h
     obtain ⟨ht3, he3, hv3, hr3, hg3, hd3, -, -, -⟩ := views_context_frame hctx
     have hf3 : self3.string_package = self2.string_package := by
       obtain ⟨shape, -⟩ := input_context_progress hctx
       rw [shape]
     obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+    simp only [lift, alloc.sync.Arc.clone] at ha1
+    cases Result.ok_injective ha1
     obtain ⟨⟨r2, e⟩, hins, h⟩ := bind_eq_ok h
     cases r2
     case Err => cases (Prod.mk.inj (Result.ok_injective h)).1
     obtain ⟨l, -, h⟩ := bind_eq_ok h
     obtain ⟨v, -, h⟩ := bind_eq_ok h
-    simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.clone] at hd1 ha1
-    cases Result.ok_injective hd1
-    cases Result.ok_injective ha1
     have hins' := insert_arc_new hins
     have eq31 : DepTablesEq self3 self1 :=
       ⟨ht3.trans ht2, he3.trans he2, hv3.trans hv2, hr3.trans hr2,
@@ -1001,12 +1010,14 @@ theorem install_declsClosed (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d
         b.dependencies = self3.dependencies → b.string_package = self3.string_package →
         DeclsClosed b.t b.env ∧ DepClosed b ∧ LiteralAdmission b := by
       intro b hbt hbe hbv hbr hbo hbd hbf
-      exact insert_facts (d := { d with kind := d.kind, identity := o }) hok hrows hdc hts hes (K1.closed.tables eq31)
-        (LiteralAdmission.tables eq31 (hf3.trans hf2) K1.literals) plain hroots' (by rw [hbe]; exact hins')
+      exact insert_facts (d := { d with kind := k, identity := o }) hok hrows hdc hts hes (K1.closed.tables eq31)
+        (LiteralAdmission.tables eq31 (hf3.trans hf2) K1.literals) (plain' o) (hroots' o) (by rw [hbe]; exact hins')
         hbt hbv hbr hbo hbd hbf
-    cases hdq : self3.defer_submit
-    · simp only [hdq, Bool.false_eq_true, ↓reduceIte] at h
-      split at h
+    split at h
+    · obtain ⟨i1, -, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).2
+      exact hX _ rfl rfl rfl rfl rfl rfl rfl
+    · split at h
       · obtain ⟨i1, -, h⟩ := bind_eq_ok h
         obtain ⟨⟨r3, self4⟩, hsub, h⟩ := bind_eq_ok h
         cases r3
@@ -1014,17 +1025,18 @@ theorem install_declsClosed (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d
         obtain ⟨i2, -, h⟩ := bind_eq_ok h
         cases (Prod.mk.inj (Result.ok_injective h)).2
         obtain ⟨hA, hB, hC⟩ := hX { self3 with env := e, jobs := v } rfl rfl rfl rfl rfl rfl rfl
-        obtain ⟨-, -, names, map, keys, intern⟩ := env_insert_rows (hes ▸ hrows) hins'
-        have hntX : NameTablesOK e := (hes ▸ hnt : NameTablesOK self3.env).congr names map keys intern
-        obtain ⟨sA, sB, sC⟩ := submit_facts hArc (a := { self3 with env := e, jobs := v }) (hts ▸ hok) (hts ▸ hlw)
-          (hts ▸ hinst) hntX.flush hA hB hC hsub
-        exact ⟨sA, sB.tables ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, LiteralAdmission.tables ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl sC⟩
+        have hrows3 : EnvRows self3.env rows := by rw [hes]; exact hrows
+        have hnt3 : NameTablesOK self3.env := by rw [hes]; exact hnt
+        have hok3 : StoreOK self3.t.u.levels self3.t.scope := by rw [hts]; exact hok
+        have hlw3 : LevelArenaWF self3.t.u.levels := by rw [hts]; exact hlw
+        have hinst3 : InstOK self3.t := by rw [hts]; exact hinst
+        obtain ⟨-, -, names, map, keys, intern⟩ := env_insert_rows hrows3 hins'
+        have hntX : NameTablesOK e := hnt3.congr names map keys intern
+        obtain ⟨sA, sB, sC⟩ := submit_facts hArc (a := { self3 with env := e, jobs := v }) hok3 hlw3
+          hinst3 hntX.flush hA hB hC hsub
+        exact ⟨sA, sB.tables ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, LiteralAdmission.tables (a := self4) ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl sC⟩
       · obtain ⟨i1, -, h⟩ := bind_eq_ok h
         cases (Prod.mk.inj (Result.ok_injective h)).2
         exact hX _ rfl rfl rfl rfl rfl rfl rfl
-    · simp only [hdq, ↓reduceIte] at h
-      obtain ⟨i1, -, h⟩ := bind_eq_ok h
-      cases (Prod.mk.inj (Result.ok_injective h)).2
-      exact hX _ rfl rfl rfl rfl rfl rfl rfl
 
 end Layered.Check
