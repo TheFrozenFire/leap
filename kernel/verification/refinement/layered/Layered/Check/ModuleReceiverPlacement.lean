@@ -100,7 +100,10 @@ structure PhysicalSectionPlacement {LaterOp : Type → Type} {b : BuildIdentity}
   onLocal : ∀ addr ordinal member,
     localDirectoryMember l.sectionId l.layout addr = some (ordinal, member) →
     ∃ row ∈ l.blocks.flatMap (·.rows), row.address = addr ∧ row.key = member.key.val ∧
-      place addr = some row.atReceiver
+      place addr = some row.atReceiver ∧
+      ∃ (native : env.Decl), l.declarations.flatten[addr.index]? = some native ∧
+        lookupDeclInMap l.after.env.decls member.key = Result.ok (some native) ∧
+        row.installed = artifactRow native
   onDependency : ∀ addr key,
     DependencyDeclAt l.before l.bind.imports.direct.val addr key →
     ∃ o, place addr = some o ∧ byKey key = some o
@@ -144,8 +147,8 @@ theorem ReceiverLocalAt.placement {LaterOp : Type → Type} {b : BuildIdentity}
     simp [place, loc, placeLocal, old read, read]
   refine ⟨⟨place, byKey, ?_, ?_, ?_, ?_, operands⟩⟩
   · intro addr ordinal member read
-    obtain ⟨row, memberAt, address, occ, _, key, _⟩ := l.member_at read
-    exact ⟨row, memberAt, address, key, occ.symm ▸ localRead read⟩
+    obtain ⟨row, memberAt, address, occ, _, key, _, received⟩ := l.member_at read
+    exact ⟨row, memberAt, address, key, occ.symm ▸ localRead read, received⟩
   · intro addr key read
     obtain ⟨o, oAt, keyAt⟩ := prior.total addr key read
     exact ⟨o, priorRead oAt, keyAt⟩

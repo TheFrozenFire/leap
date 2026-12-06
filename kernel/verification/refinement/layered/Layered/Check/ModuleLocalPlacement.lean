@@ -9,7 +9,7 @@ open Leap.EndStatement ModuleWire
 
 namespace Layered.Check.ModuleCodec
 
-private theorem installedByKey_member {rows : List env.Decl} {prior : U32 → Option env.Decl}
+theorem installedByKey_member {rows : List env.Decl} {prior : U32 → Option env.Decl}
     (distinct : (rows.map (·.name)).Nodup) {row : env.Decl} (member : row ∈ rows) :
     installedByKey rows prior row.name = some row := by
   induction rows with

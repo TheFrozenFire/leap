@@ -229,6 +229,7 @@ structure ModuleRegistration (before after : parse.views.ModuleViews) (moduleInd
   nativeIdentity : Option (alloc.sync.Arc Str)
   storedName : alloc.sync.Arc Str
   ordinalAtEnd : ordinal.val = before.closures.len.val
+  indexFresh : moduleMapGet before.modules moduleIndex = ok none
   parentClosures : List (U32 × alloc.vec.Vec U64)
   orderedImports : List.Forall₂ (fun key (ord, bits) =>
     moduleMapGet before.modules key = ok (some ord) ∧
@@ -298,12 +299,18 @@ theorem add_module_registration {before after : parse.views.ModuleViews} {module
     (h : parse.views.ModuleViews.add_module before moduleIndex moduleName imports = ok (.Ok ordinal, after)) :
     Nonempty (ModuleRegistration before after moduleIndex moduleName imports ordinal) := by
   unfold parse.views.ModuleViews.add_module at h
-  obtain ⟨usedIndex, _, h⟩ := bind_eq_ok h
+  obtain ⟨usedIndex, hUsedIndex, h⟩ := bind_eq_ok h
   cases usedIndex with
   | true =>
     iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
   | false =>
+    have indexFresh : moduleMapGet before.modules moduleIndex = ok none := by
+      unfold storage.Map.contains_key at hUsedIndex
+      obtain ⟨entry, found, result⟩ := bind_eq_ok hUsedIndex
+      cases entry with
+      | none => exact found
+      | some _ => cases Result.ok_injective result
     obtain ⟨usedName, _, h⟩ := bind_eq_ok h
     cases usedName with
     | true =>
@@ -380,7 +387,7 @@ theorem add_module_registration {before after : parse.views.ModuleViews} {module
               (BitVec.ofNat _ 1) <<< (ordinal.val % 64) := by
             rw [U64.wrapping_shl_bv_eq, bitAt, Nat.mod_mod]
             rfl
-          refine ⟨⟨parents, closure, nativeIdentity, storedName, ordAtEnd, parentClosures, ?_, ?_,
+          refine ⟨⟨parents, closure, nativeIdentity, storedName, ordAtEnd, indexFresh, parentClosures, ?_, ?_,
             hNative, hOwnedName, hInsertIndex, hInsertName, hAppendClosure, hAppendIdentity,
             hAppendName, hAppendParents, ?_⟩⟩
           · simpa using hLookup

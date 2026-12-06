@@ -121,41 +121,42 @@ private theorem commit_env_frame (arc : ArcGetMutLaw)
 
 private theorem clear_view_frame {before after : parse.views.ModuleViews}
     (call : parse.views.ModuleViews.clear_view before = Result.ok after) :
-    after.artifacts = before.artifacts ∧ after.copy_of = before.copy_of ∧ after.current = before.current := by
+    after.artifacts = before.artifacts ∧ after.copy_of = before.copy_of ∧ after.current = before.current ∧
+      after.partial_definitions = before.partial_definitions := by
   unfold parse.views.ModuleViews.clear_view at call
   unwind call
-  all_goals (cases Result.ok_injective call; exact ⟨rfl, rfl, rfl⟩)
+  all_goals (cases Result.ok_injective call; exact ⟨rfl, rfl, rfl, rfl⟩)
 
 private theorem commit_views_lookups {before after : parse.views.ModuleViews}
     {mark : parse.views.ViewsMark} (call : parse.views.ModuleViews.commit before mark = Result.ok after) :
     (∀ key, wordMapGet after.artifacts key = wordMapGet before.artifacts key) ∧
     (∀ key, wordMapGet after.copy_of key = wordMapGet before.copy_of key) ∧
-    (mark.current = none → after.current = none) := by
+    (mark.current = none → after.current = none) ∧ after.partial_definitions = before.partial_definitions := by
   unfold parse.views.ModuleViews.commit at call
   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨registry, committed, call⟩ := bind_eq_ok call
   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨copies, copyAt, call⟩ := bind_eq_ok call
   have kept : after.artifacts = registry ∧ after.copy_of = copies ∧
-      (mark.current = none → after.current = none) := by
+      (mark.current = none → after.current = none) ∧ after.partial_definitions = before.partial_definitions := by
     dsimp only at call
     split at call
     · split at call
       · iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
-        obtain ⟨artifacts, copies, current⟩ := clear_view_frame call
-        exact ⟨artifacts, copies, fun _ => current⟩
+        obtain ⟨artifacts, copies, current, mask⟩ := clear_view_frame call
+        exact ⟨artifacts, copies, fun _ => current, mask⟩
       · rename_i inactive
         cases Result.ok_injective call
-        refine ⟨rfl, rfl, fun _ => ?_⟩
+        refine ⟨rfl, rfl, fun _ => ?_, rfl⟩
         cases present : before.current
         · rfl
         · simp [present, core.option.Option.is_some] at inactive
     · rename_i outer
       cases Result.ok_injective call
-      refine ⟨rfl, rfl, fun markAt => ?_⟩
+      refine ⟨rfl, rfl, fun markAt => ?_, rfl⟩
       simp [markAt, core.option.Option.is_none] at outer
   exact ⟨fun key => kept.1.symm ▸ word_map_commit_get committed key,
-    fun key => kept.2.1.symm ▸ word_map_commit_get copyAt key, kept.2.2⟩
+    fun key => kept.2.1.symm ▸ word_map_commit_get copyAt key, kept.2.2.1, kept.2.2.2⟩
 
 private theorem artifact_commit_success {before after : parse.Input}
     {cp : parse.transaction.Checkpoint}
@@ -370,6 +371,46 @@ private theorem restore_input_frame {before after : parse.Input}
     cases Result.ok_injective restored
     rfl
 
+/-- A close to an inactive mark drains the temporary definition mask. At
+an already inactive input, the close retains the empty mask. -/
+theorem artifact_commit_mask_empty {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    (call : parse.artifact.Input.commit_artifact_checkpoint before cp = Result.ok (.Ok (), after))
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (mark : cp.views.current = none)
+    (inactiveEmpty : before.views.current = none → before.views.partial_definitions.val = []) :
+    after.views.partial_definitions.val = [] := by
+  obtain ⟨flushed, restored, closes, flush, isClose, restore, remains, _, viewsCommit, _⟩ :=
+    input_commit_frame (artifact_commit_success call)
+  rw [(commit_views_lookups viewsCommit).2.2.2]
+  cases active : before.views.current with
+  | none =>
+    have noClose : closes = false := Bool.eq_false_iff.mpr (fun yes => by
+      have impossible := (isClose.mp yes).2
+      rw [active] at impossible
+      cases impossible)
+    rw [remains noClose, (flush_rows_views mapErrOk flush).2.1]
+    exact inactiveEmpty active
+  | some _ =>
+    have closing : closes = true := isClose.mpr ⟨by rw [mark]; rfl, by rw [active]; rfl⟩
+    rcases (restore_input_frame (restore closing)).1 with ⟨rfl, empty⟩ | restoredAt
+    · exact empty
+    · unfold parse.views.ModuleViews.restore_partial_definitions at restoredAt
+      obtain ⟨⟨iter, drained⟩, drain, restoredAt⟩ := bind_eq_ok restoredAt
+      obtain ⟨_, _, restoredAt⟩ := bind_eq_ok restoredAt
+      have maskAt := congrArg (fun pair : parse.views.ModuleViews × env.Environment =>
+        pair.1.partial_definitions.val) (Result.ok_injective restoredAt)
+      rw [← maskAt]
+      unfold alloc.vec.Vec.drain core.ops.range.RangeFull.Insts.CoreOpsRangeRangeBounds at drain
+      simp only [core.ops.range.RangeFull.Insts.CoreOpsRangeRangeBounds.start_bound,
+        core.ops.range.RangeFull.Insts.CoreOpsRangeRangeBounds.end_bound, bind_ok] at drain
+      split at drain
+      · obtain ⟨_, atDrain⟩ := Prod.mk.inj (Result.ok_injective drain)
+        rw [← atDrain]
+        simp [alloc.vec.Vec.len, alloc.vec.Vec.from]
+        rfl
+      · simp at drain
+
 /-- At the actual inner close, restore the original predecessor rows while
 retaining precisely the declarations read from the payload. -/
 theorem ReaderBinds.close_payload_rows {H : Type} {inst : parse.artifact.SectionHasher H}
@@ -418,7 +459,7 @@ theorem ReaderBinds.close_payload_rows {H : Type} {inst : parse.artifact.Section
       simpa only [eq] using flushedRows
     · exact call.replay.restore_rows arc openedRows mask names savedAt flushedRows restoredAt
   exact ⟨(commit_env_frame arc commit).2.2 _ restoredRows,
-    (commit_views_lookups viewsCommit).2.2 mark, by rw [jobsAt, jobsKept, jobsEmpty],
+    (commit_views_lookups viewsCommit).2.2.1 mark, by rw [jobsAt, jobsKept, jobsEmpty],
     by rw [pendingAt, pendingKept, pendingEmpty], by rw [batchAt, batchKept, batchEmpty]⟩
 
 /-- The outer checkpoint on an inactive, drained input preserves the packed
@@ -631,7 +672,7 @@ theorem WriterBinds.tables_at {H : Type} {inst : parse.artifact.SectionHasher H}
     · exact (restore_input_frame (restore rfl)).2.2
   exact call.publish.tables_at arc mapErr mapErrOk
     (by rw [jobsAt, preserved.1, jobsEmpty]) (by rw [pendingAt, preserved.2.1, pendingEmpty])
-    (by rw [batchAt, preserved.2.2, batchEmpty]) ((commit_views_lookups viewsCommit).2.2 mark)
+    (by rw [batchAt, preserved.2.2, batchEmpty]) ((commit_views_lookups viewsCommit).2.2.1 mark)
 
 /-- After both checkpoints close, the declaration delta is still the exact
 payload and the registry points to its packed tables. -/

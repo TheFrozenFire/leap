@@ -140,7 +140,7 @@ private theorem native_text {s : String} (h : s.toByteArray.size ≤ U32.max) :
   change UInt8.ofNat b.toNat = b
   exact UInt8.ofNat_toNat
 
-private theorem quotient_wire_strings :
+theorem quotient_wire_strings :
     Leap.EndStatement.strToUTF8? (toStr "type") = some "type" ∧
     Leap.EndStatement.strToUTF8? (toStr "ctor") = some "ctor" ∧
     Leap.EndStatement.strToUTF8? (toStr "lift") = some "lift" ∧

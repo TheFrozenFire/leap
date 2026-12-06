@@ -160,7 +160,8 @@ private theorem replay_blocks_member {cells : Cells Nat} {sectionId : SectionId}
       row.address = ⟨sectionId, .decl, start + i⟩ ∧
       row.atReceiver = ⟨epoch, event, start + i⟩ ∧
       row.memberIndex = member.member.val ∧ row.key = member.key.val ∧ row.display = member.display.val ∧
-      row.installed.name = member.key.val := by
+      ∃ (native : env.Decl), rows.flatten[i]? = some native ∧
+        native.name = member.key ∧ row.installed = artifactRow native := by
   induction paired generalizing start i with
   | nil => simp [directoryMembers] at found
   | @cons d members ds rs same _ ih =>
@@ -189,17 +190,21 @@ private theorem replay_blocks_member {cells : Cells Nat} {sectionId : SectionId}
             d.placed members).length := by simp only [List.length_zipWith, Nat.lt_min]; exact ⟨inBlock, inner⟩
         have selected := List.getElem_mem (h := bound)
         simpa only [replayBlock, List.getElem_zipWith, slot, row] using selected
-      refine ⟨row, ?_, ?_, ?_, rfl, rfl, rfl, congrArg UScalar.val (Option.some.inj nameAt)⟩
+      refine ⟨row, ?_, ?_, ?_, rfl, rfl, rfl, members[i], ?_, Option.some.inj nameAt, rfl⟩
       · exact List.mem_flatMap.mpr ⟨replayBlock cells sectionId epoch event start d members, by simp [replayBlocks], present⟩
       · simp [row, replayMember, slotIndex]
       · simp [row, replayMember, slotIndex]
+      · simp only [List.flatten_cons, List.getElem?_append_left inner, List.getElem?_eq_getElem inner]
     · rw [List.getElem?_append_right (by simpa only [List.length_map] using Nat.le_of_not_gt inBlock),
         List.length_map] at found
-      obtain ⟨row, inside, address, occurrence, fields⟩ :=
+      obtain ⟨row, inside, address, occurrence, memberIndex, key, display, native, nativeAt, named, read⟩ :=
         ih (fun b mem => aligned b (List.mem_cons_of_mem _ mem)) (start + d.size.val) found
       have offset : start + d.size.val + (i - d.placed.length) = start + i := by omega
-      exact ⟨row, by simp only [List.zip_cons_cons, replayBlocks, List.flatMap_cons, List.mem_append]; exact .inr inside,
-        by rwa [offset] at address, by rwa [offset] at occurrence, fields⟩
+      refine ⟨row, by simp only [List.zip_cons_cons, replayBlocks, List.flatMap_cons, List.mem_append]; exact .inr inside,
+        by rwa [offset] at address, by rwa [offset] at occurrence, memberIndex, key, display, native, ?_, named, read⟩
+      have outside : members.length ≤ i := by omega
+      rw [List.flatten_cons, List.getElem?_append_right outside, lengthEq]
+      exact nativeAt
 
 /-- Every local replay row comes from the same directory reservation and
 payload read, and the set of installed rows is the actual returned map delta. -/
@@ -224,6 +229,7 @@ structure ReceiverLocalAt {LaterOp : Type → Type} {b : BuildIdentity}
   directory : records.directory = layout.map DirectoryBlockRead.record
   aligned : DirectoryMembersAligned layout
   declarations : List (List env.Decl)
+  declarationKeys : declarations.flatten.map (·.name) = bind.rows.declarations.val
   registered : List.Forall₂ (fun d members => members.map (·.name) = d.placed.map (·.key)) layout declarations
   reads : PayloadBlocksRead bind.replay.imported.deref bind.replay.needs.deref bind.rows bind.replay.directory
     0#usize 0#usize bind.replay.afterTerms bind.replay.termsTail declarations bind.replayed bind.replay.finalTail
@@ -244,7 +250,9 @@ theorem ReceiverLocalAt.member_at {LaterOp : Type → Type} {b : BuildIdentity}
     ∃ row ∈ localAt.blocks.flatMap (·.rows),
       row.address = address ∧ row.atReceiver = ⟨epoch, a.event.val, address.index⟩ ∧
       row.memberIndex = member.member.val ∧ row.key = member.key.val ∧ row.display = member.display.val ∧
-      row.installed.name = member.key.val := by
+      ∃ (native : env.Decl), localAt.declarations.flatten[address.index]? = some native ∧
+        lookupDeclInMap localAt.after.env.decls member.key = Result.ok (some native) ∧
+        row.installed = artifactRow native := by
   unfold localDirectoryMember at found
   split at found
   · rename_i selected
@@ -256,9 +264,14 @@ theorem ReceiverLocalAt.member_at {LaterOp : Type → Type} {b : BuildIdentity}
         subst_vars
         rfl
     rw [localAt.localBlocks]
-    simpa only [Nat.zero_add, identified] using
+    obtain ⟨row, present, addressAt, occurrence, memberIndex, key, display, native, nativeAt, named, read⟩ :=
       replay_blocks_member (cells := artifactCells localAt.bind.replayed) (sectionId := localAt.sectionId)
         (epoch := epoch) (event := a.event.val) localAt.registered localAt.aligned 0 found
+    have distinct := localAt.declarationKeys.symm ▸ localAt.bind.replay.payload_prefix_fresh.2
+    have installed := installedByKey_member (prior := localAt.prior) distinct (List.mem_of_getElem? nativeAt)
+    refine ⟨row, present, by simpa only [Nat.zero_add, identified] using addressAt,
+      by simpa only [Nat.zero_add] using occurrence, memberIndex, key, display, native, nativeAt, ?_, read⟩
+    rw [← named, localAt.delta.map, installed]
   · cases found
 
 /-- Assemble the local part of a receiver witness from the actual successful
@@ -286,7 +299,7 @@ theorem receiver_local_at_return {LaterOp : Type → Type} {b : BuildIdentity}
   let blocks := replayBlocks (artifactCells call.replayed) sectionId epoch a.event.val 0 (layout.zip declarations)
   refine ⟨⟨before, after, module, fits, tag, atPre, atPost, argAt, tagAt, call, records,
     by simpa only [abiBytes_roundtrip] using decoded, sectionId, sectionAt, layout, directory, aligned,
-    declarations, alignedPayload, trace, blocks, rfl, ?_, prior, table, installed, packed⟩⟩
+    declarations, names, alignedPayload, trace, blocks, rfl, ?_, prior, table, installed, packed⟩⟩
   rw [directory]
   have sizesAt := replay_blocks_lengths (cells := artifactCells call.replayed) (sectionId := sectionId)
     (epoch := epoch) (event := a.event.val) alignedPayload aligned 0
