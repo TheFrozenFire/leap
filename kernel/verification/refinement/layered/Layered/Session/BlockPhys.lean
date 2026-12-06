@@ -240,8 +240,8 @@ theorem NamesPrefix.refl (e : env.Environment) : NamesPrefix e e := ⟨List.pref
 
 /-- What a step of `add_typed` keeps on every outcome from an input with a physical core over `k` frames: a core with
 the same frames, the outer fields and base verdicts, a progressing context that stays valid, grown term and name
-arenas, every row, the open journal and every frame's dependency undo. -/
-structure TypedPost (temp inp : parse.Input) (k : Nat) : Prop where
+arenas, every row outside the names `U`, the open journal and every frame's dependency undo. -/
+structure TypedPost (U : U32 → Prop) (temp inp : parse.Input) (k : Nat) : Prop where
   core : ∃ rows', InputCore temp rows' k
   outer : InputOuterEq temp inp
   base : temp.base_verdicts = inp.base_verdicts
@@ -249,26 +249,51 @@ structure TypedPost (temp inp : parse.Input) (k : Nat) : Prop where
   cached : CachedContextOK inp → CachedContextOK temp
   terms : TermsPrefix inp.t temp.t
   names : NamesPrefix inp.env temp.env
-  keeps : MapKeeps inp temp
+  keeps : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok (some d) → ¬ U m →
+    lookupDeclInMap temp.env.decls m = Result.ok (some d)
   journaled : ∀ snaps, EnvJournaled inp.env snaps → EnvJournaled temp.env snaps
   depUndo : ∀ s, DepUndoOK inp s → DepUndoOK temp s
 
-/-- A step of `add_typed` from any input with a physical core. -/
-def TypedFrame (temp inp : parse.Input) : Prop := ∀ rows k, InputCore inp rows k → TypedPost temp inp k
+/-- A step of `add_typed` from any input with a physical core, writing rows only at the names `U`. -/
+def TypedFrameOn (U : U32 → Prop) (temp inp : parse.Input) : Prop := ∀ rows k, InputCore inp rows k → TypedPost U temp inp k
 
-theorem TypedFrame.refl (a : parse.Input) : TypedFrame a a := fun rows _ hc =>
+/-- A step of `add_typed` that keeps every row. -/
+abbrev TypedFrame (temp inp : parse.Input) : Prop := TypedFrameOn (fun _ => False) temp inp
+
+theorem TypedFrameOn.refl {U : U32 → Prop} (a : parse.Input) : TypedFrameOn U a a := fun rows _ hc =>
   ⟨⟨rows, hc⟩, InputOuterEq.refl a, rfl, ContextProgress.refl a, id,
     ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩, ⟨List.prefix_refl _, List.prefix_refl _⟩,
-    fun _ _ h => h, fun _ h => h, fun _ h => h⟩
+    fun _ _ h _ => h, fun _ h => h, fun _ h => h⟩
 
-theorem TypedFrame.trans {a b c : parse.Input} (h₁ : TypedFrame b a) (h₂ : TypedFrame c b) : TypedFrame c a :=
+theorem TypedFrame.refl (a : parse.Input) : TypedFrame a a := TypedFrameOn.refl a
+
+theorem TypedFrameOn.trans {U : U32 → Prop} {a b c : parse.Input} (h₁ : TypedFrameOn U b a) (h₂ : TypedFrameOn U c b) :
+    TypedFrameOn U c a :=
   fun rows k hc =>
     let p₁ := h₁ rows k hc
     let p₂ := h₂ p₁.core.choose k p₁.core.choose_spec
     ⟨p₂.core, p₂.outer.trans p₁.outer, p₂.base.trans p₁.base, p₂.progress.trans p₁.progress, p₂.cached ∘ p₁.cached,
       ⟨p₁.terms.1.trans p₂.terms.1, p₁.terms.2.1.trans p₂.terms.2.1, p₁.terms.2.2.trans p₂.terms.2.2⟩,
-      ⟨p₁.names.1.trans p₂.names.1, p₁.names.2.trans p₂.names.2⟩, fun k d h => p₂.keeps k d (p₁.keeps k d h),
+      ⟨p₁.names.1.trans p₂.names.1, p₁.names.2.trans p₂.names.2⟩,
+      fun m d h hu => p₂.keeps m d (p₁.keeps m d h hu) hu,
       fun snaps h => p₂.journaled snaps (p₁.journaled snaps h), fun s h => p₂.depUndo s (p₁.depUndo s h)⟩
+
+theorem TypedFrame.trans {a b c : parse.Input} (h₁ : TypedFrame b a) (h₂ : TypedFrame c b) : TypedFrame c a :=
+  TypedFrameOn.trans h₁ h₂
+
+/-- A step keeping every row writes rows only at any names. -/
+theorem TypedFrame.on {a b : parse.Input} (U : U32 → Prop) (h : TypedFrame b a) : TypedFrameOn U b a :=
+  fun rows k hc => let p := h rows k hc
+    ⟨p.core, p.outer, p.base, p.progress, p.cached, p.terms, p.names, fun m d hd _ => p.keeps m d hd id,
+      p.journaled, p.depUndo⟩
+
+/-- Writing rows only at names the step's input does not have keeps every row of the input. -/
+theorem TypedFrameOn.close {U : U32 → Prop} {a b : parse.Input} (h : TypedFrameOn U b a)
+    (hU : ∀ m, U m → lookupDeclInMap a.env.decls m = Result.ok none) : TypedFrame b a :=
+  fun rows k hc => let p := h rows k hc
+    ⟨p.core, p.outer, p.base, p.progress, p.cached, p.terms, p.names,
+      fun m d hd _ => p.keeps m d hd fun hu => (by rw [hU m hu] at hd; cases Result.ok_injective hd),
+      p.journaled, p.depUndo⟩
 
 /-- A step that changes only the terms, keeping them well formed, every cell and the unpacked level map. -/
 theorem TypedFrame.ofTerms {inp : parse.Input} {t' : term.Terms}
@@ -284,7 +309,7 @@ theorem TypedFrame.ofTerms {inp : parse.Input} {t' : term.Terms}
     ⟨arenaVals_prefix_of_extends hc.store.terms.nodesWF hok.terms.nodesWF hxN,
       arenaVals_prefix_of_extends hc.store.terms.metasWF hok.terms.metasWF hxM,
       arenaVals_prefix_of_extends hc.levels.mem hlw.mem hxL⟩,
-    NamesPrefix.refl _, fun _ _ h => h, fun _ h => h, fun _ h => h⟩
+    NamesPrefix.refl _, fun _ _ h _ => h, fun _ h => h, fun _ h => h⟩
 
 /-- The core of an input carries to one with the same body. -/
 theorem InputCore.sameBody {a b : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
@@ -322,14 +347,14 @@ theorem ReturnFrame.of_body {inp mid : parse.Input} {frames : List SavedFrame}
 
 theorem ReturnFrame.of_typed {inp temp mid : parse.Input} {frames : List SavedFrame}
     (hj : EnvJournaled inp.env (frames.reverse.map (·.e0))) (hdu : ∀ s ∈ frames, DepUndoOK inp s)
-    (hcached : CachedContextOK inp) {k : Nat} (tf : TypedPost temp inp k) (hb : SameBody temp mid) :
+    (hcached : CachedContextOK inp) {k : Nat} (tf : TypedPost (fun _ => False) temp inp k) (hb : SameBody temp mid) :
     ReturnFrame inp mid frames := by
   obtain ⟨o1, o2, o3, o4, -, o6, -, -, -, -, -, o12⟩ := tf.outer
   have hdu' : ∀ s ∈ frames, DepUndoOK mid s := fun s hs => by
     have h := tf.depUndo s (hdu s hs)
     unfold DepUndoOK at h ⊢; rw [hb.dependencies, hb.dependencyUndo]; exact h
   exact ⟨by rw [hb.t]; exact tf.terms, by rw [hb.env]; exact tf.names,
-    fun k d h => by rw [hb.env]; exact tf.keeps k d h, by rw [hb.env]; exact tf.journaled _ hj, hdu',
+    fun k d h => by rw [hb.env]; exact tf.keeps k d h id, by rw [hb.env]; exact tf.journaled _ hj, hdu',
     hb.transaction.trans o6, hb.jobs.trans o1, hb.pending.trans o2, hb.pendingBatch.trans o3, hb.stores.trans o4,
     hb.base.trans tf.base, by rw [hb.generations]; exact tf.progress.1,
     (tf.cached hcached).congr hb.env hb.context hb.generations hb.contextReset hb.contextSource hb.views,
