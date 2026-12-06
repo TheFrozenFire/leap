@@ -2,6 +2,7 @@ import Layered.Check.CommitRewind
 import Layered.Check.NdjsonFootprint
 import Layered.Check.InstallUninterpreted
 import Layered.Check.NdjsonRecords
+import Layered.Check.DeclareFrames
 
 /-!
 # The Dependency Tables across `install` (`parse.rs:1276-1369`)
@@ -50,7 +51,7 @@ theorem MapsKeep.trans {a b c : parse.Input} (h1 : MapsKeep a b) (h2 : MapsKeep 
   ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h1.2.2.1.trans h2.2.2.1, h1.2.2.2.1.trans h2.2.2.2.1,
     h1.2.2.2.2.trans h2.2.2.2.2⟩
 
-theorem InputOuterEq.maps {a b : parse.Input} (h : InputOuterEq a b) : MapsKeep a b := h.2.2.2.2.2.2.2.2.2
+theorem InputOuterEq.maps {a b : parse.Input} (h : InputOuterEq a b) : MapsKeep a b := h.2.2.2.2.2.2.2
 
 /-- `fingerprint_of` changes only its cache. -/
 theorem fingerprint_of_frame {self self' : parse.Input} {e : U32}
@@ -101,7 +102,7 @@ theorem InstallKeeps.tables {inp s s' : parse.Input} {a : verified_arena.Arena e
     (hk : InstallKeeps inp a s) (hc : InputInstallCoreEq s' s) (ht : DepTablesEq s' s) :
     InstallKeeps inp a s' := by
   obtain ⟨-, -, -, hr, ho, hd⟩ := ht
-  refine ⟨hc.trans hk.1, hr.trans hk.2.1, hk.2.2.1.tables ⟨hc.1, hc.2.1, hc.2.2.2.2.2.2.2.2.1, hr, ho, hd⟩,
+  refine ⟨hc.trans hk.1, hr.trans hk.2.1, hk.2.2.1.tables ⟨hc.1, hc.2.1, hc.2.2.2.2.2.2.2.2.2.2.2.1, hr, ho, hd⟩,
     fun hm u hu => ?_, fun h0 => ho.trans (hk.2.2.2.2 h0)⟩
   refine hk.2.2.2.1 hm u ?_
   unfold DepMarked at hu ⊢
@@ -267,7 +268,7 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
         have hji := next_job_index_not_max hj
         have K1 : InstallKeeps inp a
             ({ inp with dep_graph := { inp.dep_graph with stamp := sv, in_deg := iv, out_deg := ov } } : parse.Input) :=
-          K0.tables ⟨rfl, rfl, rfl, rfl, InputOuterEq.refl _⟩ (DepTablesEq.refl _)
+          K0.tables (InputInstallCoreEq.refl _) (DepTablesEq.refl _)
         have K2 := K1.dep_for hji hrec hwf hwa hx hty hd1
         obtain ⟨⟨r3, sB⟩, hu1, hs2⟩ := bind_eq_ok hs2
         cases r3
@@ -344,24 +345,29 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
       | (cases Result.ok_injective hs2; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
       | (cases Result.ok_injective hs2; clear_steps; simp_all only [TailFrame, MapsKeep, and_true])
   obtain ⟨ht2, he2, hv2, hr2, hg2, hd2, hdf2, hjb2, hm2⟩ := hF2
-  have hmI : MapsKeep self2 inp := hm2.trans hK1.1.2.2.2.2.maps
+  have hmI : MapsKeep self2 inp := hm2.trans hK1.1.2.2.2.2.2.2.2.maps
   dsimp only at h
   split at h
   · -- an uninterpreted row
+    obtain ⟨⟨ctx, self3⟩, hctx, h⟩ := bind_eq_ok h
+    obtain ⟨ht3, he3, hv3, hr3, hg3, hd3, -, -, hm3⟩ := views_context_frame hctx
+    simp only [lift, bind_ok] at h
     obtain ⟨⟨r2, t1⟩, hval1, h⟩ := bind_eq_ok h
     cases r2
     case Err => cases (Prod.mk.inj (Result.ok_injective h)).1
     obtain ⟨⟨r3, e⟩, hins, h⟩ := bind_eq_ok h
     cases r3
     case Err => cases (Prod.mk.inj (Result.ok_injective h)).1
-    obtain ⟨i, -, h⟩ := bind_eq_ok h
     cases (Prod.mk.inj (Result.ok_injective h)).2
-    have hok2 : StoreOK self2.t.u.levels self2.t.scope := by rw [ht2]; exact hok1
-    obtain ⟨-, -, -, hxt, -⟩ := hbv _ _ _ _ _ _ hval1 hok2 (by rw [ht2, hc1.1]; exact hlw) (by rw [ht2, hc1.1]; exact hinst)
-    refine ⟨hK1.grow hok1 (by rw [← ht2]; exact hxt) (fun n hn => ?_) hr2 (by rw [hg2]) hd2, hmI,
-      hr2.trans hK1.2.1, fun h0 => (congrArg parse.DepGraph.owner hg2).trans (hK1.2.2.2.2 h0)⟩
-    refine declared_insert (a := self2) (b := { self2 with t := t1, env := e }) (by rw [he2]; exact hrows1) rfl hins n ?_
-    exact (declared_congr hv2 he2).mpr hn
+    have hok3 : StoreOK self3.t.u.levels self3.t.scope := by rw [ht3, ht2]; exact hok1
+    obtain ⟨-, -, -, hxt, -⟩ := hbv _ _ _ _ _ _ hval1 hok3 (by rw [ht3, ht2, hc1.1]; exact hlw)
+      (by rw [ht3, ht2, hc1.1]; exact hinst)
+    refine ⟨hK1.grow hok1 (by rw [← ht2, ← ht3]; exact hxt) (fun n hn => ?_) (hr3.trans hr2) (by rw [hg3, hg2])
+      (hd3.trans hd2), hm3.trans hmI, (hr3.trans hr2).trans hK1.2.1,
+      fun h0 => (congrArg parse.DepGraph.owner (hg3.trans hg2)).trans (hK1.2.2.2.2 h0)⟩
+    refine declared_insert (a := self3) (b := { self3 with t := t1, env := e }) (by rw [he3, he2]; exact hrows1) rfl
+      hins n ?_
+    exact (declared_congr (hv3.trans hv2) (he3.trans he2)).mpr hn
   · -- a checked row and its job
     obtain ⟨job_idx, -, h⟩ := bind_eq_ok h
     obtain ⟨dg, hdg, h⟩ := bind_eq_ok h
@@ -390,7 +396,7 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
         split at h
         · rename_i hge
           have hlen : v.val.length = inp.jobs.val.length + 1 := by
-            rw [Layered.Nbe.vec_push hv, List.length_append, hjb3, hjb2, hc1.2.2.2.2.1]; rfl
+            rw [Layered.Nbe.vec_push hv, List.length_append, hjb3, hjb2, hc1.2.2.2.2.2.2.2.1]; rfl
           rcases hNoSub with hd | hlt
           · rw [← hdf, hdq] at hd; cases hd
           · have : parse.BATCH.val ≤ v.val.length := by simpa [alloc.vec.Vec.len] using hge
