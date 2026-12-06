@@ -1375,7 +1375,7 @@ fn freeze_lctx_in<C: Core>(rt: &mut Rt<H<C>>, l: Ref<'_, lean::LocalContext>) ->
 
 lean_rt::prim! {
     /// `Leap.freezeExpr (e : @&)`.
-    fn freeze_expr[C: Core](rt: H<C>, e: Ref<lean::Expr>) -> Obj<lean::Expr> {
+    fn freeze_expr[C: Core](rt: H<C>) for lean_rt::overrides::LeapFreezeExpr => (e) -> Obj<lean::Expr> {
         freeze_expr_in(rt, e)
     }
 }
@@ -1383,7 +1383,7 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `Leap.instantiateInContext (mctx : @&) (e : @&)`: `e` read in Lean's metavariable context `mctx`, which need
     /// not be a context the engine synchronized (a tree's context, once its declaration's frames ended).
-    fn instantiate_in_context[C: Core](rt: H<C>, mctx: Ref<MetavarContext>, e: Ref<lean::Expr>) -> Obj<lean::Expr> {
+    fn instantiate_in_context[C: Core](rt: H<C>) for lean_rt::overrides::LeapInstantiateInContext => (mctx, e) -> Obj<lean::Expr> {
         if rt.host.frozen_mctxs.is_frozen(mctx) { super::terms::instantiate_frozen_mvars(rt, mctx, e) }
         else { super::terms::instantiate_mvars_in(rt, mctx, e) }
     }
@@ -1391,14 +1391,21 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Leap.freezeFVarId (x : @&)` and `Leap.freezeMVarId (m : @&)`.
-    fn freeze_var[const MVAR: bool, C: Core](rt: H<C>, x: Ref<lean::Name>) -> Obj<lean::Name> {
-        freeze_var_in::<MVAR, C>(rt, x)
+    fn freeze_fvar[C: Core](rt: H<C>) for lean_rt::overrides::LeapFreezeFVarId => (x) -> Obj<lean::Name> {
+        freeze_var_in::<false, C>(rt, x)
+    }
+}
+
+lean_rt::prim! {
+    /// `Leap.freezeMVarId (m : @&)`.
+    fn freeze_mvar[C: Core](rt: H<C>) for lean_rt::overrides::LeapFreezeMVarId => (x) -> Obj<lean::Name> {
+        freeze_var_in::<true, C>(rt, x)
     }
 }
 
 lean_rt::prim! {
     /// `Leap.frozenMCtx (m : @&)`.
-    fn frozen_mctx[C: Core](rt: H<C>, m: Ref<MetavarContext>) -> Obj<MetavarContext> {
+    fn frozen_mctx[C: Core](rt: H<C>) for lean_rt::overrides::LeapFrozenMCtx => (m) -> Obj<MetavarContext> {
         frozen_mctx_in(rt, m)
     }
 }
@@ -1415,7 +1422,7 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Leap.freezeLCtx (lctx : @&)`.
-    fn freeze_lctx[C: Core](rt: H<C>, lctx: Ref<lean::LocalContext>) -> Obj<lean::LocalContext> {
+    fn freeze_lctx[C: Core](rt: H<C>) for lean_rt::overrides::LeapFreezeLCtx => (lctx) -> Obj<lean::LocalContext> {
         freeze_lctx_in(rt, lctx)
     }
 }
@@ -1430,12 +1437,12 @@ pub(super) fn is_fvar_only_mvar(k: Ref<'_, lean_rt::views::Name>) -> bool {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_typed("Leap.freezeExpr", freeze_expr::<C>());
-    rt.over_typed("Leap.instantiateInContext", instantiate_in_context::<C>());
-    rt.over_typed("Leap.freezeFVarId", freeze_var::<false, C>());
-    rt.over_typed("Leap.freezeMVarId", freeze_var::<true, C>());
-    rt.over_typed("Leap.frozenMCtx", frozen_mctx::<C>());
-    rt.over_typed("Leap.freezeLCtx", freeze_lctx::<C>());
+    rt.over_sig::<lean_rt::overrides::LeapFreezeExpr>(freeze_expr::<C>);
+    rt.over_sig::<lean_rt::overrides::LeapInstantiateInContext>(instantiate_in_context::<C>);
+    rt.over_sig::<lean_rt::overrides::LeapFreezeFVarId>(freeze_fvar::<C>);
+    rt.over_sig::<lean_rt::overrides::LeapFreezeMVarId>(freeze_mvar::<C>);
+    rt.over_sig::<lean_rt::overrides::LeapFrozenMCtx>(frozen_mctx::<C>);
+    rt.over_sig::<lean_rt::overrides::LeapFreezeLCtx>(freeze_lctx::<C>);
     rt.over_typed("Leap.freezeObject", freeze_object::<C>());
 }
 
