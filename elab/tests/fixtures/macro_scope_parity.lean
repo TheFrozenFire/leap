@@ -35,6 +35,31 @@ macro "shape_support" : command => `(
 set_option pp.all false in
 shape_support
 
+-- An enumeration's `DecidableEq` compiles its `ofNat` in a snapshot task (`Elab.async`), and an indexed family's
+-- names a second side only for the fields its type does not determine; then a handler in the command's context.
+inductive Color where
+  | red | green | blue
+
+inductive Vec (α : Type) : Nat → Type where
+  | nil : Vec α 0
+  | cons (a : α) (v : Vec α n) : Vec α (n + 1)
+
+macro "color_support" : command => `(
+  deriving instance DecidableEq for Color
+  deriving instance DecidableEq for Vec
+  deriving instance TypeName for Color)
+
+color_support
+
+-- A simp set's registration as a macro makes it, a parser of a namespaced name between its two initializers.
+macro "register_simp_set" ext:ident extProc:ident id:ident : command => do
+  let idParser := mkIdentFrom id (`Parser.Attr ++ id.getId)
+  `(initialize $ext : Meta.SimpExtension ← Meta.registerSimpAttr $(quote id.getId) "simp set" $(quote id.getId)
+    syntax (name := $idParser:ident) $(quote id.getId.toString):str (Parser.Tactic.simpPre <|> Parser.Tactic.simpPost)? patternIgnore("← " <|> "<- ")? (prio)? : attr
+    initialize $extProc : Meta.Simp.SimprocExtension ← Meta.Simp.registerSimprocAttr `parity_procs "simprocs" none `parity_procs)
+
+register_simp_set paritySimpExt paritySimprocExt parity_simp
+
 open Lean in
 #eval show CoreM Unit from do
   let names := (← getEnv).constants.map₂.toList.map (·.1) |>.filter (·.hasMacroScopes)
