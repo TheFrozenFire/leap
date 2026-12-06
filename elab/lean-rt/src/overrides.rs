@@ -4162,3 +4162,21 @@ impl Signature for DiscrTreeAlterSimproc {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
 
+/// `_private.Init.Data.Array.Basic.0.Array.forIn'Unsafe.loop._at_.Lean.Compiler.LCNF.FixedParams.evalApp.spec_5`, of `_private.Init.Data.Array.Basic.0.Array.forIn'Unsafe.loop : {α : Type u} → {β : Type v} → {m : Type v → Type w} → [Monad m] → (as : Array α) → ((a : α) → Array.instMembership.mem as a → β → m (ForInStep β)) → USize → USize → β → m β`
+pub enum LcnfFixedParamsEvalAppLoop {}
+
+impl ParamAt<0> for LcnfFixedParamsEvalAppLoop { type T = Name; }
+impl ParamAt<1> for LcnfFixedParamsEvalAppLoop { type T = Array<Any>; }
+impl ParamAt<2> for LcnfFixedParamsEvalAppLoop { type T = Array<Any>; }
+impl ParamAt<5> for LcnfFixedParamsEvalAppLoop { type T = Any; }
+impl ParamAt<6> for LcnfFixedParamsEvalAppLoop { type T = Any; }
+impl ParamAt<7> for LcnfFixedParamsEvalAppLoop { type T = Any; }
+impl Signature for LcnfFixedParamsEvalAppLoop {
+    const NAME: &'static str = "_private.Init.Data.Array.Basic.0.Array.forIn'Unsafe.loop._at_.Lean.Compiler.LCNF.FixedParams.evalApp.spec_5";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <usize as Param>::PASS, <usize as Param>::PASS, <Obj<Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<StateResult<Any, Any, Any>> as Give>::PASS };
+    type Params<'a> = (Obj<Name>, Ref<'a, Array<Any>>, Ref<'a, Array<Any>>, usize, usize, Obj<Any>, Ref<'a, Any>, Obj<Any>, );
+    type Result = Obj<StateResult<Any, Any, Any>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), ) }
+}
+
