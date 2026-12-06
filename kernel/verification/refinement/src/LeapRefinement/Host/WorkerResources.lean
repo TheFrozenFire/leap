@@ -1,6 +1,6 @@
 module
 
-public import LeapRefinement.Host.Heap
+public import LeapRefinement.Host.ArcCells
 public import LeapRefinement.Host.Claim
 
 /-! Typed cells for the pool task and worker result channels in checkers.rs. -/
@@ -69,6 +69,7 @@ inductive WorkerCell : IdKind → Type where
   | restoreLimits : WorkerCell .scope
   | pool : WorkerCell .pool
   | externalFlag : WorkerCell .flag
+  | arc (k : OpeningArc) : WorkerCell .allocation
 
 def WorkerCell.Value (p : Nat) : {k : IdKind} → WorkerCell k → Type
   | _, .fifo kind => Channel p (Message p kind)
@@ -81,6 +82,7 @@ def WorkerCell.Value (p : Nat) : {k : IdKind} → WorkerCell k → Type
   | _, .restoreLimits => LimitsGuard p
   | _, .pool => ResourceId p .mutex
   | _, .externalFlag => Bool
+  | _, .arc k => ArcCell p k.Value
 
 abbrev workerCells (p : Nat) : CellSignature := ⟨WorkerCell, WorkerCell.Value p⟩
 abbrev WorkerHeap (p : Nat) := Heap p (workerCells p)

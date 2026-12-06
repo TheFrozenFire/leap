@@ -83,6 +83,28 @@ structure CellStep {A p} (atom : AtomicExecution p) (pos : Nat)
     atom.event pos = some ⟨l.activation.lane, predecessors, l.action⟩
   readSource : ∀ loc src bit, l.observation = .poll loc src bit → atom.source pos = src
 
+/-- The allocated, borrowed or updated Arc cell is the one named by the
+operation at this process position and activation. -/
+theorem heapEffect_arc_iff {A p pos h after predecessors} {owner : Activation p}
+    {op : ArcOp p} {reply : op.Reply} :
+    heapEffect h (⟨owner, .worker (.arc op) reply⟩ : Label A p) pos = some (after, predecessors) ↔
+      (∃ tls, h.read ⟨.lane, owner.lane, .threadLocal⟩ = some tls) ∧
+      op.step owner.lane owner.ticket pos h = some (reply, after) ∧ predecessors = [] := by
+  classical
+  cases lookup : h.read ⟨.lane, owner.lane, .threadLocal⟩ with
+  | none => simp [heapEffect, lookup, Option.bind]
+  | some tls =>
+    cases physical : op.step owner.lane owner.ticket pos h with
+    | none => simp [heapEffect, lookup, WorkerOp.step, physical, Option.bind]
+    | some result =>
+      obtain ⟨r, updated⟩ := result
+      simp only [heapEffect, lookup, WorkerOp.step, physical]
+      change (guard (r = reply) >>= fun _ : Unit => some (updated, [])) = some (after, predecessors) ↔ _
+      by_cases same : r = reply
+      · subst r
+        simp [guard, eq_comm]
+      · simp [guard, same]
+
 theorem heapEffect_declaring_iff {A p pos h after predecessors} {owner : Activation p} {v ticket} :
     heapEffect h (⟨owner, .returnSite ⟨.declaring_parse_Input_install, (), v, ticket⟩⟩ : Label A p) pos =
         some (after, predecessors) ↔

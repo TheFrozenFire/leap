@@ -1,6 +1,6 @@
 module
 
-public import LeapRefinement.Host.WorkerResources
+public import LeapRefinement.Host.ArcEvents
 
 /-! Primitive queue and lock events of the worker pool. Receive and lock acquisition
 recover their synchronization predecessor from the cell at the event. -/
@@ -44,6 +44,7 @@ inductive WorkerOp (p : Nat) where
   | unlock (kind : WorkerLock) (id : ResourceId p .mutex) (panicking : Bool)
       (value : kind.Protected p)
   | takeHandle (handle : ResourceId p .mutex)
+  | arc (op : ArcOp p)
   | slotWrite (slot : ResourceId p .slot) (value : parse.Progress)
 
 def WorkerOp.Reply {p : Nat} : WorkerOp p → Type
@@ -53,6 +54,7 @@ def WorkerOp.Reply {p : Nat} : WorkerOp p → Type
   | .send kind .. => Except (Message p kind) Unit
   | .recv kind _ => Option (Message p kind)
   | .lock kind .. => Bool × kind.Protected p
+  | .arc op => op.Reply
   | .takeHandle _ => ResourceId p .endpoint
   | .unlock .. | .slotWrite .. => Unit
 
@@ -92,6 +94,9 @@ noncomputable def WorkerOp.step {p : Nat} (lane : ResourceId p .lane)
   | .takeHandle handle => do
     let (rx, h') ← h.takeHandle handle
     return ⟨rx, h', []⟩
+  | .arc op => do
+    let (reply, updated) ← op.step lane ticket atEvent h
+    return ⟨reply, updated, []⟩
   | .slotWrite id value => do
     let key : CellKey p (workerCells p) := ⟨.slot, id, .progress⟩
     let (borrower, _) ← h.read key
