@@ -104,6 +104,9 @@ impl Host for Checker<'_> {
         self.fresh += 1;
         hygienic(&mut self.e.m.st.names, base, self.e.module, self.fresh)
     }
+    fn take_macro_scopes(&mut self, n: usize) {
+        self.fresh += n as u64;
+    }
     fn hygiene(&self) -> bool {
         self.e.m.opts.hygiene
     }
