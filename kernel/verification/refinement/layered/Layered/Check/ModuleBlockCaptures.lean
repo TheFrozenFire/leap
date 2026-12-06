@@ -180,6 +180,72 @@ theorem nested_new_keeps_route {entry output : parse.Input} {inds : Slice induct
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, envAt, views⟩ := nested_new_capture call
   exact route.of_frame views (fun text _ => by rw [envAt])
 
+/-- Closing a nested constructor or auxiliary type takes its own package
+and reinstalls the discovery locals before binding the saved parameters. -/
+theorem nested_bind_capture {input output : parse.Input} {nested : inductive.Nested}
+    {expr bound : U32} {lambda : Bool}
+    (call : nested.bind input expr lambda = Result.ok (bound, output)) :
+    ∃ (capture : PackageCapture input) (start closed : check.Checker) (locals : nbe.Engine),
+      check.Checker.new capture.taken.t capture.taken.env capture.ctx capture.selected nested.ps =
+        Result.ok start ∧
+      nbe.Engine.initialize_locals start.en nested.locals = Result.ok locals ∧
+      check.Checker.bind { start with en := { locals with local_binders := nested.local_binders } }
+        nested.params.deref expr lambda = Result.ok (bound, closed) ∧
+      output = { capture.taken with t := closed.en.t, checks := closed.en.s } := by
+  unfold inductive.Nested.bind at call
+  simp only [lift, alloc.sync.Arc.deref, bind_ok, check.Checker.into_parts, nbe.Engine.into_parts] at call
+  obtain ⟨⟨ctx, captured⟩, atContext, call⟩ := bind_eq_ok call
+  obtain ⟨⟨selected, taken⟩, atStore, call⟩ := bind_eq_ok call
+  obtain ⟨⟨terms, _⟩, taking, call⟩ := bind_eq_ok call
+  obtain ⟨params, copiedParams, call⟩ := bind_eq_ok call
+  obtain ⟨start, atChecker, call⟩ := bind_eq_ok call
+  obtain ⟨savedLocals, copiedLocals, call⟩ := bind_eq_ok call
+  obtain ⟨locals, selectedLocals, call⟩ := bind_eq_ok call
+  obtain ⟨binders, copiedBinders, call⟩ := bind_eq_ok call
+  obtain ⟨⟨result, closed⟩, atBind, call⟩ := bind_eq_ok call
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  have paramsAt := Result.ok_injective
+    ((vec_clone_ok (inst := core.clone.CloneU32) (fun _ => rfl) nested.ps).symm.trans copiedParams)
+  have localsAt := Result.ok_injective
+    ((vec_clone_ok (inst := BuiltinClone (U32 × Option U32)) (fun _ => rfl) nested.locals).symm.trans copiedLocals)
+  have bindersAt := Result.ok_injective
+    ((vec_clone_ok (inst := BuiltinClone (U32 × U32)) (fun _ => rfl) nested.local_binders).symm.trans copiedBinders)
+  let capture : PackageCapture input := ⟨ctx, captured, selected, taken, atContext, atStore⟩
+  refine ⟨capture, start, closed, locals, ?_, ?_, ?_, rfl⟩
+  · simpa only [capture, take_terms taking, ← paramsAt] using atChecker
+  · simpa only [← localsAt] using selectedLocals
+  · simpa only [← bindersAt] using atBind
+
+/-- Fixed spelling at the binder is read from the package used at that
+discovery stage, where auxiliary name allocation may have advanced the table. -/
+theorem nested_bind_spelling {input output : parse.Input} {nested : inductive.Nested}
+    {expr bound : U32} {lambda : Bool} {rows : U32 → Option env.Decl}
+    (call : nested.bind input expr lambda = Result.ok (bound, output))
+    (table : EnvRows input.env rows) (cache : CachedContextOK input)
+    (nameMap : input.env.name_map.flat = none) (route : SpellingRouteTotal input) :
+    ∃ (capture : PackageCapture input) (start closed : check.Checker) (locals : nbe.Engine),
+      check.Checker.new capture.taken.t capture.taken.env capture.ctx capture.selected nested.ps =
+        Result.ok start ∧
+      nbe.Engine.initialize_locals start.en nested.locals = Result.ok locals ∧
+      check.Checker.bind { start with en := { locals with local_binders := nested.local_binders } }
+        nested.params.deref expr lambda = Result.ok (bound, closed) ∧
+      output = { capture.taken with t := closed.en.t, checks := closed.en.s } ∧
+      ∀ text, SpellingText text → ∀ key,
+        synthetic.resolve locals.env locals.context text = Result.ok (some key) ↔
+          ViewSpellingAt input rows text key := by
+  obtain ⟨capture, start, closed, locals, started, initialized, bound, returned⟩ := nested_bind_capture call
+  obtain ⟨_, envAt, ctxAt, _⟩ := checker_with_safety_fields started
+  have initializedFrame : locals.env = start.en.env ∧ locals.context = start.en.context := by
+    unfold nbe.Engine.initialize_locals at initialized
+    obtain ⟨_, _, initialized⟩ := bind_eq_ok initialized
+    obtain ⟨_, _, initialized⟩ := bind_eq_ok initialized
+    cases Result.ok_injective initialized
+    exact ⟨rfl, rfl⟩
+  refine ⟨capture, start, closed, locals, started, initialized, bound, returned, ?_⟩
+  intro text fixed key
+  rw [initializedFrame.1, initializedFrame.2]
+  exact capture.checker_spelling table cache nameMap route rfl rfl envAt ctxAt text fixed key
+
 /-- The successful constructor-discovery walk records each opened type,
 its nested replacement and the binder that closes the replacement. -/
 inductive ConstructorDiscovery :
