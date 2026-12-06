@@ -106,7 +106,7 @@ pub fn serve() -> i32 {
     };
     base.prepare_forks();
     listener.set_nonblocking(true).expect("a nonblocking listener");
-    let watchdog = std::path::PathBuf::from(format!("/proc/{}", template.watchdog));
+    let watchdog = template.watchdog;
     let mut workers: Vec<std::os::fd::OwnedFd> = Vec::new();
     let mut idle_since = Instant::now();
     let mut forks = 0usize;
@@ -145,11 +145,18 @@ pub fn serve() -> i32 {
         if !workers.is_empty() {
             idle_since = Instant::now();
         }
-        if !watchdog.exists() || idle_since.elapsed() > IDLE {
+        if !alive(watchdog) || idle_since.elapsed() > IDLE {
             return 0;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Whether the process `pid` runs: it exists and has not ended (an ended process its parent has not reaped yet is a
+/// zombie, state `Z`).
+fn alive(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|stat| stat.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().chars().next() != Some('Z')))
 }
 
 /// Fail the connections waiting at `listener`, and those that come while the watchdog lives, with `error`: the base
