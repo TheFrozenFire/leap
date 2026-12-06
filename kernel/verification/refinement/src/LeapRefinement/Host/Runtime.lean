@@ -54,25 +54,38 @@ def drawInputs {p} (t : ResourceId p .invocation) (arg : Generated.Arg DrawSite)
     List BindEvent :=
   [.enter t.serial DrawSite arg, .leave ⟨DrawSite, arg, answer.map (fun x => ⟨x.toBitVec⟩), t.serial⟩]
 
-def Entry.drawLeaf {A} : Entry A → Bool
-  | .site .draw_parse_transaction_Input_checkpoint _ => true
+def isResourceSite : Generated.Site → Bool
+  | .draw_parse_transaction_Input_checkpoint | .declaring_parse_Input_install => true
   | _ => false
+
+def Entry.resourceLeaf {A} : Entry A → Bool
+  | .site k _ => isResourceSite k
+  | _ => false
+
+/-- Declaring reads the lane's limits at its returning boundary. The draw uses the
+earlier counter event, whose stored answer already resides in the child frame. -/
+def returnInputs (r : ReplyAt Generated.signature) : List BindEvent :=
+  match r.site with
+  | .declaring_parse_Input_install => [.enter r.ticket r.site r.arg, .leave r]
+  | _ => []
 
 def bracketInputs {A p} (leaf : Bool) (who emitter : Activation p) : Option (Bracket A p) → List BindEvent
   | some (.beginSite t k a) => if emitter = who then [.enter t.serial k a] else []
-  | some (.returnSite r) => if emitter = who then [.leave r] else []
+  | some (.returnSite r) =>
+    if emitter = who then [.leave r]
+    else if leaf && decide (⟨emitter.lane, ⟨r.ticket⟩⟩ = who) then returnInputs r else []
   | some (.draw t a v) => if leaf && decide (⟨emitter.lane, t⟩ = who) then drawInputs t a v else []
   | _ => []
 
-/-- Generated entries consume their children's binds. A draw leaf additionally consumes
-the typed counter observation addressed to its own lane and ticket. -/
+/-- Generated entries consume their children's binds. A resource leaf consumes its own
+physical observations, addressed to its lane and ticket. -/
 def Entry.events {A p} (e : Entry A) (who : Activation p) (labels : List (Label A p)) : List BindEvent :=
-  if e.drawLeaf then labels.flatMap (fun l => bracketInputs true who l.activation l.bracket)
+  if e.resourceLeaf then labels.flatMap (fun l => bracketInputs true who l.activation l.bracket)
   else bindEvents who labels
 
 def Entry.cursor {A p} (e : Entry A) (who : Activation p) (labels : List (Label A p)) :
     Cursor Generated.signature :=
-  if e.drawLeaf then (e.events who labels).filterMap BindEvent.reply else cursorFor who labels
+  if e.resourceLeaf then (e.events who labels).filterMap BindEvent.reply else cursorFor who labels
 
 structure Saved {A : ABI} (code : CodeTable A) (p : Nat) where
   activation : Activation p
@@ -109,6 +122,6 @@ theorem FinishedAt.eval {A p} {code : CodeTable A} {owner : Activation p}
     (code e).body.eval (code e).body.entry (e.cursor owner inner ++ suffix) =
       .ok ((code e).pack r, suffix) := by
   have run := Body.finished_eval h suffix
-  cases leaf : e.drawLeaf <;> simpa [Entry.cursor, Entry.events, leaf, bindEvents_replies] using run
+  cases leaf : e.resourceLeaf <;> simpa [Entry.cursor, Entry.events, leaf, bindEvents_replies] using run
 
 end Leap.Host.Occurrence

@@ -80,16 +80,24 @@ structure CellStep {A p} (atom : AtomicExecution p) (pos : Nat)
     atom.event pos = some ⟨l.activation.lane, predecessors, l.action⟩
   readSource : ∀ loc src bit, l.observation = .poll loc src bit → atom.source pos = src
 
+theorem heapEffect_declaring_iff {A p pos h after predecessors} {owner : Activation p} {v ticket} :
+    heapEffect h (⟨owner, .returnSite ⟨.declaring_parse_Input_install, (), v, ticket⟩⟩ : Label A p) pos =
+        some (after, predecessors) ↔
+      ∃ tls, h.read ⟨.lane, owner.lane, .threadLocal⟩ = some tls ∧
+        DeclaringReply tls v ∧ h = after ∧ predecessors = [] := by
+  classical
+  cases lookup : h.read ⟨.lane, owner.lane, .threadLocal⟩ with
+  | none => simp [heapEffect, lookup, Option.bind]
+  | some tls =>
+    by_cases valid : DeclaringReply tls v <;> simp [heapEffect, lookup, Option.bind, guard, valid, eq_comm]
+
 theorem CellStep.declaring_return {A p atom pos s t} {owner : Activation p} {v ticket}
     (h : CellStep (A := A) atom pos s
       ⟨owner, .returnSite ⟨.declaring_parse_Input_install, (), v, ticket⟩⟩ t) :
     ∃ tls, s.heap.read ⟨.lane, owner.lane, .threadLocal⟩ = some tls ∧ DeclaringReply tls v := by
   obtain ⟨_, effect, _⟩ := h.heapAndAtomic
-  unfold heapEffect at effect
-  obtain ⟨tls, read, effect⟩ := Option.bind_eq_some_iff.mp effect
-  refine ⟨tls, read, ?_⟩
-  by_contra invalid
-  simp [guard, invalid] at effect
+  obtain ⟨tls, present, valid, _, _⟩ := heapEffect_declaring_iff.mp effect
+  exact ⟨tls, present, valid⟩
 
 theorem CellStep.pass_return {A p atom pos s t} {owner : Activation p} {captured token ticket}
     (h : CellStep (A := A) atom pos s

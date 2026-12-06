@@ -13,8 +13,8 @@ def Saved.start {A p} (code : CodeTable A) (owner : Activation p) (parent : Opti
     (e : Entry A) : Saved code p :=
   ⟨owner, parent, e, .running (code e).body.entry⟩
 
-def FinishedFrom {α} (b : Body α) (frame : CursorState b.Frame) (value : α) : Prop :=
-  ∃ f, BodyPrefix b frame [] (.running f) ∧ b.next f = .done value
+def FinishedFrom {α} (b : Body α) (frame : CursorState b.Frame) (events : List BindEvent) (value : α) : Prop :=
+  ∃ f, BodyPrefix b frame events (.running f) ∧ b.next f = .done value
 
 /-- This projection tracks the call stack of the selected lane. Cell events
 with no bracket have their resource effects checked in the common cell replay. -/
@@ -26,15 +26,15 @@ inductive BracketStep {A p} (code : CodeTable A) (owner : Activation p) :
       BracketStep code owner n [] (some (.enter c a)) (n+1)
         [Saved.start code owner none (.abi c a)]
   | leave {n c a r out f}
-      (done_ : FinishedFrom (code (.abi c a)).body f ((code (.abi c a)).pack ⟨r,out⟩)) :
+      (done_ : FinishedFrom (code (.abi c a)).body f [] ((code (.abi c a)).pack ⟨r,out⟩)) :
       BracketStep code owner n [⟨owner, none, .abi c a, f⟩] (some (.leave c a r out)) n []
-  | beginSite {n ancestor e f g t k a stack} (generated : e.drawLeaf = false) (fresh : t.serial = n)
+  | beginSite {n ancestor e f g t k a stack} (generated : e.resourceLeaf = false) (fresh : t.serial = n)
       (call : BodyPrefix (code e).body f [.enter t.serial k a] (.waiting g t.serial)) :
       BracketStep code owner n (⟨owner, ancestor, e, f⟩ :: stack) (some (.beginSite t k a))
         (n+1) (Saved.start code ⟨owner.lane,t⟩ (some owner) (.site k a) ::
           ⟨owner, ancestor, e, .waiting g t.serial⟩ :: stack)
   | returnSite {n ancestor e f g t k a v child stack}
-      (done_ : FinishedFrom (code (.site k a)).body child ((code (.site k a)).pack v))
+      (done_ : FinishedFrom (code (.site k a)).body child (returnInputs ⟨k,a,v,t.serial⟩) ((code (.site k a)).pack v))
       (resume : BodyPrefix (code e).body (.waiting f t.serial) [.leave ⟨k,a,v,t.serial⟩] g) :
       BracketStep code owner n (⟨⟨owner.lane,t⟩, some owner, .site k a, child⟩ ::
         ⟨owner, ancestor, e, .waiting f t.serial⟩ :: stack) (some (.returnSite ⟨k,a,v,t.serial⟩))
