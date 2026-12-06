@@ -990,7 +990,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
     (done_ : ∀ a, out.2.1 = a → P a [])
     (step : ∀ (a b : parse.Input) (tail next : List U32) (e : U32) (nd : expr_ast.Node),
       arenaCell a.t.scope.nodes e.val = some nd →
-      b.t = a.t → b.env = a.env → b.views = a.views → b.recording_deps = a.recording_deps →
+      b.t = a.t → b.env = a.env → b.views = a.views → b.recording_deps = a.recording_deps → b.base_verdicts = a.base_verdicts →
       WalkLiteral a b nd → MarkStep a.dependencies tail b.dependencies next →
       (∀ u ∈ next, u ∈ tail ∨ u ∈ nodeChildren nd) →
       (∀ n ∈ nodeConsts nd, Declared a n) → (∀ c ∈ nodeChildren nd, MarkedB b.dependencies c) →
@@ -1023,14 +1023,14 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
     obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
     have cont : ∀ (self' : parse.Input) (todo' : alloc.vec.Vec U32), s2 = .inl (self', todo') →
         self'.t = self.t → self'.env = self.env → self'.views = self.views →
-        self'.recording_deps = self.recording_deps → WalkLiteral self self' nd →
+        self'.recording_deps = self.recording_deps → self'.base_verdicts = self.base_verdicts → WalkLiteral self self' nd →
         MarkStep self.dependencies todo1.val self'.dependencies todo'.val →
         (∀ u ∈ todo'.val, u ∈ todo1.val ∨ u ∈ nodeChildren nd) →
         (∀ n ∈ nodeConsts nd, Declared self n) → (∀ c ∈ nodeChildren nd, MarkedB self'.dependencies c) →
         P self (todo1.val ++ [e]) := by
-      intro self' todo' eq ht he hv hr lit marks pushed constants children
+      intro self' todo' eq ht he hv hr base lit marks pushed constants children
       subst eq
-      exact step self self' _ _ e nd hcell ht he hv hr lit marks pushed constants children
+      exact step self self' _ _ e nd hcell ht he hv hr base lit marks pushed constants children
         (ih todo' self' h hok (ht ▸ hwf))
     have fin_err : ∀ t, s2 = .inr t → (∃ e1, t.1 = .Err e1) → False := by
       intro t he ht
@@ -1050,7 +1050,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       cases r with
       | Err e1 => exact (fin_err _ (route_err _ (Result.ok_injective hs1).symm) ⟨e1, rfl⟩).elim
       | Ok d =>
-        exact cont self todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl rfl (MarkStep.refl _ _) (fun _ h => .inl h)
+        exact cont self todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl rfl rfl (MarkStep.refl _ _) (fun _ h => .inl h)
           (fun n hn => by simp only [nodeConsts, List.mem_singleton] at hn; subst hn; exact ⟨d, hr⟩)
           (by simp [nodeChildren])
     | App a b | Lam a b | Pi a b =>
@@ -1069,7 +1069,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       obtain ⟨⟨b4, back1⟩, hmut1, hs2⟩ := bind_eq_ok hs2
       obtain ⟨w', w1', t2, hms2, hq2, hmb, hk2⟩ := mark_tail
         (K := fun x y z => ok (Sum.inl (({ self with dependencies := x, dependency_undo := y } : parse.Input), z))) hmut1 hs2
-      exact cont _ t2 (Result.ok_injective hk2).symm rfl rfl rfl rfl rfl (hms1.trans hms2)
+      exact cont _ t2 (Result.ok_injective hk2).symm rfl rfl rfl rfl rfl rfl (hms1.trans hms2)
         (fun u hu => (hq2 u hu).elim (fun hu => (hq1 u hu).elim .inl (fun h => .inr (by subst h; simp [nodeChildren]))) (fun h => .inr (by subst h; simp [nodeChildren])))
         (by simp [nodeConsts])
         (fun c hc => by
@@ -1098,7 +1098,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       obtain ⟨w'', w1'', t3, hms3, hq3, hmc, hk3⟩ := mark_tail
         (K := fun x y z => ok (Sum.inr (Sum.inl (({ self with dependencies := x, dependency_undo := y } : parse.Input), z))))
         hmut2 hs1
-      exact cont _ t3 (route_set _ (Result.ok_injective hk3).symm) rfl rfl rfl rfl rfl
+      exact cont _ t3 (route_set _ (Result.ok_injective hk3).symm) rfl rfl rfl rfl rfl rfl
         ((hms1.trans hms2).trans hms3)
         (fun u hu => (hq3 u hu).elim (fun hu => (hq2 u hu).elim (fun hu => (hq1 u hu).elim .inl (fun h => .inr (by subst h; simp [nodeChildren]))) (fun h => .inr (by subst h; simp [nodeChildren]))) (fun h => .inr (by subst h; simp [nodeChildren])))
         (by simp [nodeConsts])
@@ -1118,7 +1118,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       cases r with
       | Err e1 => exact (fin_err _ (route_err _ (Result.ok_injective hs1).symm) ⟨e1, rfl⟩).elim
       | Ok d =>
-        exact cont _ _ (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl rfl hms1
+        exact cont _ _ (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl rfl rfl hms1
           (fun u hu => (hq1 u hu).elim .inl (fun h => .inr (by subst h; simp [nodeChildren])))
           (fun n hn => by
             simp only [nodeConsts, List.mem_singleton] at hn
@@ -1131,7 +1131,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       cases r with
       | Err e1 => exact (fin_err _ (route_err _ (Result.ok_injective hs1).symm) ⟨e1, rfl⟩).elim
       | Ok _ =>
-        exact cont self todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl ⟨rfl, by rw [show Array.to_slice term.NAT_LITERAL_NAMES = _ from Result.ok_injective slice]; exact literal⟩ (MarkStep.refl _ _) (fun _ h => .inl h)
+        exact cont self todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl rfl ⟨rfl, by rw [show Array.to_slice term.NAT_LITERAL_NAMES = _ from Result.ok_injective slice]; exact literal⟩ (MarkStep.refl _ _) (fun _ h => .inl h)
           (by simp [nodeConsts]) (by simp [nodeChildren])
     | Str k =>
       obtain ⟨⟨r, self1⟩, hsl, hs1⟩ := bind_eq_ok hs1
@@ -1139,10 +1139,10 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       cases r with
       | Err e1 => exact (fin_err _ (route_err _ (Result.ok_injective hs1).symm) ⟨e1, rfl⟩).elim
       | Ok _ =>
-        exact cont _ todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl ⟨_, hsl, rfl⟩ (MarkStep.refl _ _) (fun _ h => .inl h)
+        exact cont _ todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl rfl ⟨_, hsl, rfl⟩ (MarkStep.refl _ _) (fun _ h => .inl h)
           (by simp [nodeConsts]) (by simp [nodeChildren])
     | Bound k | Free k | «Sort» k =>
-      exact cont self todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl rfl (MarkStep.refl _ _) (fun _ h => .inl h)
+      exact cont self todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl rfl rfl (MarkStep.refl _ _) (fun _ h => .inl h)
         (by simp [nodeConsts]) (by simp [nodeChildren])
 
 /-- `check_dependencies`' worklist loop (`parse.rs:1677-1721`): when it succeeds, every reached node
@@ -1168,7 +1168,7 @@ theorem depB_loop_ok :
   · intro a eq G hcb hG
     rw [eq]
     exact ⟨rfl, rfl, rfl, rfl, hcb, hG, fun _ _ _ _ hu => .inl hu⟩
-  · intro self self' tail next e nd hcell ht he hv hrd _ hms htq hcon hch ih G hcb hG
+  · intro self self' tail next e nd hcell ht he hv hrd _ _ hms htq hcon hch ih G hcb hG
     have hcb' := closedB_step (inp' := self') (fun n => declared_congr hv he) hcb hcell hms hcon hch
     obtain ⟨h1, h2, h3, h0, h4, h5, hb⟩ := ih G
       (by rw [ht]; exact hcb') (fun g hg => hms.1 g (hG g hg))
