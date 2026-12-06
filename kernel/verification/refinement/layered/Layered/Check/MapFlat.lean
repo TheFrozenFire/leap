@@ -1,10 +1,11 @@
 import Layered.Check.InputShape
 import Layered.Check.EnvTransaction
+import Layered.Check.Instantiate
 
 /-!
 # The level map's base stays unpacked
 
-Interning and removal write an interner's base map only through `Arc::get_mut`, and neither packs it: the base's `flat` field is kept by level interning and by a rewind of the term store.
+Interning and removal write an interner's base map only through `Arc::get_mut`, and neither packs it: the base's `flat` field is kept by level interning and by a rewind of the term store (`MapKeep`).
 -/
 
 set_option autoImplicit false
@@ -224,5 +225,39 @@ theorem terms_rewind_map_flat (hArc : ArcGetMutLaw) {t t' : term.Terms} {mark : 
     obtain ⟨hints1, hl, hr⟩ := bind_eq_ok hr
     cases Result.ok_injective hr
     exact level_rewind_loop_flat hArc _ _ _ hl
+
+/-- `t'` has the level map base of `t`'s packing. -/
+def MapKeep (t t' : term.Terms) : Prop := t'.u.map.base.flat = t.u.map.base.flat
+
+theorem MapKeep.refl (t : term.Terms) : MapKeep t t := rfl
+
+theorem MapKeep.trans {a b c : term.Terms} (h₁ : MapKeep a b) (h₂ : MapKeep b c) : MapKeep a c :=
+  Eq.trans h₂ h₁
+
+theorem MapKeep.of_u {t t' : term.Terms} (h : t'.u = t.u) : MapKeep t t' := by
+  unfold MapKeep; rw [h]
+
+theorem MapKeep.of_scopeOnly {t t' : term.Terms} (h : ScopeOnly t t') : MapKeep t t' := by
+  unfold MapKeep; rw [h]
+
+theorem terms_level_mapKeep (hArc : ArcGetMutLaw) {t t' : term.Terms} {n : level_ast.Univ} {r : U32}
+    (h : term.Terms.level t n = Result.ok (r, t')) : MapKeep t t' := by
+  unfold term.Terms.level at h
+  obtain ⟨⟨i, u⟩, hu, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact universes_level_flat hArc hu
+
+theorem terms_succ_mapKeep (hArc : ArcGetMutLaw) {t t' : term.Terms} {a r : U32}
+    (h : term.Terms.succ t a = Result.ok (r, t')) : MapKeep t t' :=
+  terms_succ_map_flat hArc h
+
+theorem terms_node_mapKeep {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
+    (h : term.Terms.node t n = Result.ok (i, t')) : MapKeep t t' :=
+  .of_scopeOnly (terms_node_scope h)
+
+theorem LevelSteps.mapKeep (hArc : ArcGetMutLaw) {t t' : term.Terms} (h : LevelSteps t t') : MapKeep t t' := by
+  induction h with
+  | refl => exact .refl _
+  | step _ hl ih => exact ih.trans (terms_level_mapKeep hArc hl)
 
 end Layered.Check
