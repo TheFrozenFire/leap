@@ -63,14 +63,14 @@ theorem known_slot_present {inp : parse.Input} {rows : U32 → Option env.Decl}
     (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
     (unpacked : inp.env.name_map.flat = none) :
-    ∀ (i : Nat) (m : U32), (knownOptions inp.context.known)[i]? = some (some m) → (rows m).isSome := by
-  intro i m hi
-  have hil : i < knownTexts.length := by
-    have := (List.getElem?_eq_some_iff.mp hi).1
-    simpa [knownOptions, knownTexts] using this
-  obtain ⟨K, hK⟩ : ∃ K, knownTexts[i]? = some K := ⟨_, List.getElem?_eq_getElem hil⟩
+    ∀ (i : Nat) (text : Str) (m : U32), (knownTexts.map toStr)[i]? = some text →
+      (knownOptions inp.context.known)[i]? = some (some m) →
+      nameGet inp.env text = Result.ok (some m) ∧ (rows m).isSome := by
+  intro i text m htext hi
+  obtain ⟨K, hK, rfl⟩ : ∃ K, knownTexts[i]? = some K ∧ toStr K = text := by
+    simp only [List.getElem?_map, Option.map_eq_some_iff] at htext
+    exact htext
   have hKm : K ∈ knownTexts := List.mem_of_getElem? hK
-  have htext : (knownTexts.map toStr)[i]? = some (toStr K) := by simp [hK]
   have hres := cache.1 i (toStr K) (some m) htext hi
   obtain ⟨o, ho⟩ := nameGet_total unpacked (toStr K)
   have hsp := spelling_idle_rows hr idle localLen ho
@@ -83,7 +83,8 @@ theorem known_slot_present {inp : parse.Input} {rows : U32 → Option env.Decl}
     simp only [Option.bind_some] at hsome
     by_cases hn : (rows n).isSome
     · simp only [hn, ↓reduceIte, Option.some.injEq] at hsome
-      rw [hsome]; exact hn
+      subst hsome
+      exact ⟨ho, hn⟩
     · simp [hn] at hsome
 
 end Layered.Check
