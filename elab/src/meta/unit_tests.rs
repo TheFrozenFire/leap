@@ -98,6 +98,34 @@ fn traversal_visits_a_shared_subterm_once_and_counts_the_hit() {
     assert!(shared > once && shared <= once + 3, "{once} {shared}");
 }
 
+/// A traversal counts the same units whatever traversals ran before it and however its terms are numbered
+/// (ideas/heartbeats.md, rule 6).
+#[test]
+fn traversal_units_do_not_depend_on_earlier_traversals() {
+    let count = |m: &mut Meta, open: Expr, v: Expr| {
+        let before = by_path();
+        m.st.instantiate1(open, v);
+        since(before, Path::Traverse)
+    };
+    let mut m = meta();
+    let v = m.st.nat_lit(5);
+    let bvar = m.st.bvar(0);
+    let open = spine(&mut m, 3000, bvar);
+    let fresh = count(&mut m, open, v);
+    let mut m = meta();
+    let w = m.st.nat_lit(6);
+    let bvar = m.st.bvar(0);
+    let g = m.n("g");
+    let g = m.st.cnst(g, &[]);
+    // Other terms first, so that the spine's terms are numbered differently, and a large traversal that grows the
+    // pooled cache.
+    let other = (0..4000).fold(bvar, |e, i| { let c = m.st.nat_lit(1000 + i); m.st.apps(g, &[c, e]) });
+    m.st.instantiate1(other, w);
+    let v = m.st.nat_lit(5);
+    let open = spine(&mut m, 3000, bvar);
+    assert_eq!(count(&mut m, open, v), fresh);
+}
+
 /// `d0 := 0` and `d(i+1) := d(i)`, reducible.
 fn definition_chain(m: &mut Meta, n: u32) -> Expr {
     let nat = m.st.cnst(m.k.nat, &[]);
