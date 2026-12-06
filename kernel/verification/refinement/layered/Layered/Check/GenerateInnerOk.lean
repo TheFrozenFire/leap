@@ -1,5 +1,6 @@
 import Layered.Check.GenerateStages
 import Layered.Check.StageObligations
+import Layered.Check.StageKnown
 
 /-!
 # `generate_inner` End to End
@@ -633,6 +634,14 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds ∧
       ils.val.length = inds.val.length ∧
       (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = p2.ctx ∧ ck3.en.known = p2.ctx.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧
+      ((∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
+          (knownOptions ck1.en.known)[i]? = some o → parse.views.Input.spelling inp text = ok o) ∧
+        (∀ (i : Nat) (text : Str) (o1 o3 : Option U32), (knownTexts.map toStr)[i]? = some text →
+          (knownOptions ck1.en.known)[i]? = some o1 → (knownOptions ck3.en.known)[i]? = some o3 →
+          o3 = o1 ∨ (o1 = none ∧ ∃ n ∈ ds.map (·.name), o3 = some n ∧ arenaCell inp.env.names n.val = some text)) ∧
+        ∀ (i : Nat) (text : Str) (m : U32), (knownTexts.map toStr)[i]? = some text →
+          (knownOptions ck3.en.known)[i]? = some (some m) →
+          nameGet ck3.en.env text = ok (some m) ∧ ((ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) m).isSome) ∧
       LevelArenaWF ck3.en.t.u.levels ∧
       ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
       ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
@@ -1212,9 +1221,36 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     have h := hfu4.2
     rw [hpe3, hkeys2, hpe2, hkeys1] at h
     rw [hkO]; exact h
+  -- the known constants of the first two stages
+  have hk1s := known_spellings T.cache T.reset T.source hEI.table T.idle T.localLen T.unpacked
+  rw [← hkn1] at hk1s
+  have hr3 : EnvRows p2.taken.env (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
+      Function.update r d.name (some d)) rows) := hE1L.table
+  have hk3s := p2.spellings T2 hr3
+  rw [← hk3] at hk3s
+  have idle3 : p2.taken.views.current = none := by rw [p2.takenFields.2.1]; exact T2.idle
+  have local3 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash p2.taken.views.local = ok 0#usize := by
+    rw [p2.takenFields.2.1]; exact T2.localLen
+  have hcls := known_classify (added := ds.map (·.name)) hEI.table hr3 T.idle T.localLen idle3 local3 T.unpacked
+    (by rw [hpe2, hmap1]) (by rw [hpe2]; exact hntI.congr hn1 hmap1 hkeys1 hint1)
+    (fun n h => by
+      obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp h
+      rw [hsub1 n d hd]; rfl)
+    (fun n h => by
+      by_cases hn : n ∈ ds.map (·.name)
+      · exact .inr hn
+      · rw [foldl_update_not_mem ds rows hn] at h; exact .inl h)
+    hk1s hk3s
   refine ⟨G1, Δ1, ul, pqs, ds, G3, Δ3, G5, Δ5, G7, Δ7, hinv1, hX1, ho1.env, ⟨hev1, by rw [hev3, hpe2, hmap1]⟩,
     hpar1, huns1, hpart1, hrl, hlv, hlvC, hall, hallC, hgI1, hrun, hlitP, hplen, hrecF, hcs, hds, hils,
-    ⟨hinv3, ho3, hctx3, hk3, by rw [hev3, hpe2, hn1, hev1], hloc3⟩, ho3.levels, hxN3, hxL3, hpar3, huns3,
+    ⟨hinv3, ho3, hctx3, hk3, by rw [hev3, hpe2, hn1, hev1], hloc3⟩,
+    ⟨hk1s, fun i text o1 o3 ht h1 h3 => by
+        have := hcls i text o1 o3 ht h1 h3
+        rwa [hpe2, hn1] at this,
+      fun i text m ht hi => by
+        rw [hev3]
+        exact slot_of_spelling hr3 idle3 local3 (by rw [hpe2]; exact T2.flat) hk3s i text m ht hi⟩, ho3.levels, hxN3, hxL3, hpar3, huns3,
     hpart3, hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev3], hc, hcert⟩,
     hinv5, ho5.levels, hxN5, hxL5, hpar5, huns5, hpart5, hb, hsc7, hip7, hxL7,
     hinv7, ho7, hm7, ht7, hev7, hctx7,
