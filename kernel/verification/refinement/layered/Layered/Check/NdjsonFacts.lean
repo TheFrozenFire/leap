@@ -253,10 +253,10 @@ theorem const_record_m1Facts (hArcB : ArcBaseGetMutLaw) (hArc : ArcGetMutLaw) {p
   refine ⟨hcache, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · have h1 : DeclsClosed t mid.env := hdcM.of_cells (funext hcM)
     exact ⟨h1.partialShape, h1.consts, h1.blockMeta, h1.nat, h1.str⟩
-  · show mid.env.name_map.flat = none
+  · change mid.env.name_map.flat = none
     rw [install_nameMap hdecl]
     exact hfl
-  · show mid.base_verdicts.2.contents.entries = []
+  · change mid.base_verdicts.2.contents.entries = []
     rw [install_base hdecl]
     exact hb
   · exact DepClosed.grow hdepM hokM hxP (fun n h => h) rfl rfl rfl
@@ -349,15 +349,15 @@ theorem quot_record_m1Facts (hArc : ArcGetMutLaw) {pre post m1 mid : parse.Input
   refine ⟨hcache, ?_, ?_, ?_, hdepOut, ?_, ?_⟩
   · have h1 : DeclsClosed t mid.env := hdcM.shrink hxS
     exact ⟨h1.partialShape, h1.consts, h1.blockMeta, h1.nat, h1.str⟩
-  · show mid.env.name_map.flat = none
+  · change mid.env.name_map.flat = none
     rw [heF, hflQ]
     exact hfl
-  · show mid.base_verdicts.2.contents.entries = []
+  · change mid.base_verdicts.2.contents.entries = []
     rw [finish_package_base hfp, (quotient_declare_outer_tables hqd).1.1.base]
     exact hb
   · exact LiteralAdmission.shrink (a := mid) hlitM hxS (fun u h => h) rfl (fun nm sp => sp)
   · refine hj.transport ?_ hxP hdead
-    show mid.jobs = pre.jobs
+    change mid.jobs = pre.jobs
     rw [hjF, hjobsQ]
 
 end Layered.Check
