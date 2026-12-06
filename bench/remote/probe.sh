@@ -6,7 +6,8 @@
 # layout (passes.py reads them) and build.log, and OUT/lost-parts.txt the parts whose run lost its connection or timed
 # out (their items are unknown, not failing); exits 3 when SHA does not build, 4 when the pinned generation of the
 # shared data has another export format than SHA's exporter writes (lib.sh's shared_format_check; nothing runs). The term part runs on a snapshot built
-# by SHA's elaborator (build-meta) when the shared one has other data types.
+# by SHA's elaborator (build-meta) when the shared one has other data types; another part that stops on the shared
+# snapshots' other data types (info.rs's schema assertion) observed nothing, and is listed in lost-parts.txt.
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 repo=$(cd "$REMOTE_DIR/../.." && pwd)
@@ -159,8 +160,9 @@ if [ "$part" = term ] && grep -q 'rebuild it with build-meta' "$out/term.log"; t
   rm -rf "$out/term"
   ENV=$snap "$partsh" "$tree" "$out" term
 fi
+[ "$part" = term ] || ! grep -rqs 'written by an elaborator with other data types' "$out/$part.log" "$out/$part" || exit 125
 EOF
-  case $rc in 124 | 255) echo "$part" >> "$out/lost-parts.txt" ;; esac
+  case $rc in 124 | 125 | 255) echo "$part" >> "$out/lost-parts.txt" ;; esac
 done
 if [ -n "$performance_base" ] && [ "$performance_base" = "$sha" ]; then
   for part in ${measurements//,/ }; do

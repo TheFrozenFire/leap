@@ -1516,6 +1516,7 @@ impl BranchExtensionStates {
         }
         let local_decls = rt.local_decls();
         let refused = local_decls.refused().iter().map(|&(id, _)| id).collect();
+        let roots: Vec<_> = roots.iter().map(|&o| super::boundary::lent(o)).collect();
         let graph = super::proof_graph::BranchLeanGraph::capture(rt, &roots, &refused)?;
         Ok(Self { local_decls, graph, base, current: current_states, checked: checked_states,
             checked_is_current, checked_constants,
@@ -2084,7 +2085,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
                 let entry = if !has_data && source == EntrySource::Declarations { module_ir_entries(rt, &t, name) } else { build.get(&t).copied() };
                 if let Some(field) = entry && field != empty && !is_scalar(field) {
                     if !unsafe { is_persistent(field) } { owned.push(field); }
-                    immutable &= rt.host.hs.immutable_image_contains(&rt.host.im, field);
+                    immutable &= rt.host.hs.immutable_image_contains(&rt.host.im, field as usize);
                 }
                 entry
             }
@@ -2205,17 +2206,17 @@ fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> O {
     }
     h.elab_held();
     let o = match h.elab_ref().m.env().unmaterialized_source(i) {
-        // Not decoded yet: the record with its type; a definition's or opaque's value a lazy root
-        // ([`super::lazy_value`]), an axiom form without its value.
+        // Not decoded yet: the record with its type; a definition's or opaque's value decoded, an axiom form without its
+        // value. (A theorem's proof stays a lazy root, [`super::lazy_value`].)
         Some(source) => {
             let (c, node) = { let e = &h.elab_ref().m; e.env().decode_typed_shell(e.st_ref(), source) };
             let c = if axiom { c.exported_axiom() } else { c };
             let ty = expr(h, c.ty).into_raw();
             let value = match node {
                 _ if axiom => None,
-                Some(node) => {
-                    let kind = if matches!(c.kind, Kind::Opaque { .. }) { super::lazy_value::OPAQUE } else { super::lazy_value::DEFINITION };
-                    Some(super::lazy_value::make(h, (source.0, node), kind).into_raw())
+                Some(_) => {
+                    let c = h.elab_ref().m.materialize(Resolved::Indexed { i, axiom }).clone();
+                    c.value_if_ready().map(|v| expr(h, v).into_raw())
                 }
                 None => c.value_if_ready().map(|v| expr(h, v).into_raw()),
             };
