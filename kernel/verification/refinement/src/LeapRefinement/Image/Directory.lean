@@ -3,10 +3,11 @@ module
 /-!
 # The flat image envelope and section directory
 
-An independent reading of a flat image's header and section directory (format v9, seventeen
-sections), with bounds checked in natural numbers and an explicit check at each Rust width. It
-returns the declaration count and each section's record count and byte range, or the error branch
-`flat.rs::Image::load` takes.
+A flat image's header and section directory (format v9, seventeen sections), read with bounds checked in natural
+numbers. It returns the declaration count and each section's record count and byte range, or the check that
+fails. The format is indexed by the reading context `ImageFormat`: the build's ABI fingerprint, the expected source
+identity, the target's `usize` and `isize` bounds and whether a bootstrap image is expected. An image valid at one
+index is not valid at another.
 
 Checks that are properties of the format: the magic, version and hash id; the ABI fingerprint and the source
 identity; the section count and the file length; each directory entry's id, width, offset (contiguous after the
