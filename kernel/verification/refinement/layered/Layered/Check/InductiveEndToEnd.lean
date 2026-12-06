@@ -2493,19 +2493,17 @@ theorem targetIndices_of_phase2
     {params levels : alloc.vec.Vec U32} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))} {ds : List env.Decl} {i0 : inductive.Ind}
     {g : GenContextC} {S : U32 → Bool} {L₀ : LogicalWorld}
-    {hnd0 : i0.d.params.val.Nodup}
+    {hnd0 : i0.d.params.val.Nodup} {gL : LitGate} {pqs : List (U32 × RawTerm)}
     (hi0 : inds.val[0]? = some i0)
     (hE1 : EnvOK ck1.en.t ck1.en.env ck1.en.context rows)
     (hck3 : Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
-        Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = synthetic.Context.LIVE ∧
-        ck3.en.known = ck1.en.known ∧ ck3.en.env.names = ck1.en.env.names ∧
+        Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.env.names = ck1.en.env.names ∧
         (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added))
     (hxN13 : ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes)
     (hxL13 : ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels)
     (hdsNames : ∀ d ∈ ds, d.name ∈ inds.val.map (·.d.name))
     (hΔ3p : Δ3.params = i0.d.params.val) (hΔ3u : Δ3.unsafe_ = false)
     (hcerts3 : List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck3.en.env ∧
-      ck0.en.context = synthetic.Context.LIVE ∧
       CtorCert (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
         (engineWorld ck3.en) G3.locals Δ3 ck0 ck3 x inds.slice
         (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul .Positive sh) ctors.val shapes.val)
@@ -2536,13 +2534,26 @@ theorem targetIndices_of_phase2
       ExprProjTeleOK L₀.E L₀.B (arenaCell ck3.en.t.scope.nodes) (inds.val[s.val]'hs).d.ty ty' ∧
       (L₀.E[.nil] ⊢ ty' ≡ Metalean.Ctx.pi (.sort lv₀) (ctxRecast hnl rfl (I.params ++ I.indices s)) typ) ∧
       LvlDenotes i0.d.params.val ul lv₀)
+    (hps : OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs)
+    (hTr : KnownAgrees ck3.en.known ck1.en.known gL ∧ KnownAgrees ck1.en.known ck3.en.known gL ∧
+      LitWorld (engineWorld ck3.en) gL (fun _ => False) ∧
+      (∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc → ¬ RawHasLit gL rc) ∧
+      ∀ k (hk : k < pqs.length), ¬ RawHasLit gL (pqs[k]'hk).2 ∧
+        (∀ i, RawFree (pqs[k]'hk).2 i → ∃ j, ∃ hj : j < k, (pqs[j]'(by omega)).1.val = i) ∧
+        ∃ ty, ck1.en.locals.val[(pqs[k]'hk).1.val]? = some (ty, none))
     (hPI : TeleWF L₀.E (fun _ => True) .nil I.params)
     (hXI : ∀ s : Fin ι.nsorts, TeleWF L₀.E (fun _ => True) I.params (I.indices s)) :
     ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)),
       I.IdxWF L₀.E (I.params ++ (I.ctors s c).ordinaryTele) s Level.param
         (fun p => .var ⟨p.val, by omega⟩) (I.ctors s c).targetIndices := by
   intro s c
-  obtain ⟨hinv3, ho3, -, hkn3, hnm3, ⟨added, hloc3⟩⟩ := hck3
+  obtain ⟨hinv3, ho3, hnm3, ⟨added, hloc3⟩⟩ := hck3
+  obtain ⟨hK31, -, hLW3, hrcLit, hpqLit⟩ := hTr
+  have hOpen3 : ∀ lid l, G3.locals Δ3.context lid = some l →
+      ∃ tyExpr, ck3.en.locals.val[l.index]? = some (tyExpr, l.value) ∧
+        Replays (engineWorld ck3.en) G3.locals Δ3 (.eval CEnv.empty tyExpr l.ty) := fun lid l hl => by
+    obtain ⟨tyE, hget, hev⟩ := hinv3.extra.openLocals lid l hl
+    exact ⟨tyE, hget, Evidence.replays hev rfl⟩
   let L_ck1 : LogicalWorld := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
     (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
   let L3 : LogicalWorld := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
@@ -2553,13 +2564,14 @@ theorem targetIndices_of_phase2
     foldl_update_eq_of_forall_ne (fun d : env.Decl => d.name) (fun d => d) ds rows n
       (fun d hd heq => hn (heq ▸ hdsNames d hd))
   have hRes1 : ∀ c occ, L_ck1.B.resolve c = some occ → S c = false := hRes
-  obtain ⟨hSubW3, hKn3, hStr3, hkm3, hL3⟩ := ctorWorld_masked (L := L_ck1) hE1 hE3 hrows hkn3 hnm3 hxN13 hxL13
+  obtain ⟨hSubW3, hKn3, hStr3, hkm3, hL3⟩ := ctorWorld_masked (e₁ := { ck3.en with known := ck1.en.known }) (L := L_ck1) hE1 hE3 hrows rfl hnm3 hxN13 hxL13
     hFresh hClosed hKn hStr hkm (WorldAgreesC.mask hLS hRes1) rfl rfl hAuthBack
   have hRes3 : ∀ c occ, L3.B.resolve c = some occ → S c = false := hRes
-  have hnd3 : ∀ u : U32, (engineWorld ck3.en).node u = arenaCell ck3.en.t.scope.nodes u.val := fun _ => rfl
+  have hnd3 : ∀ u : U32, (engineWorld { ck3.en with known := ck1.en.known }).node u =
+      arenaCell ck3.en.t.scope.nodes u.val := fun _ => rfl
   obtain ⟨j, hj, hjs, hMo, hMr, hName, hRU, -⟩ := hCtorMatch s c
   have hjmem : ctors.val[j]'hj ∈ ctors.val := List.getElem_mem hj
-  obtain ⟨ck0, -, -, hcert⟩ := hcerts3.get hj hjs
+  obtain ⟨ck0, -, hcert⟩ := hcerts3.get hj hjs
   obtain ⟨i0', xs, qsF, rfF, bodyF, rbF, hi0', ⟨τ, -, hInfR, -⟩, hOR, -, hct, hbody, idx, indices, ind, rr, hrr,
     -, hindName, hspine, -, -, -, -, -, hnpX, -, -⟩ := hcert
   have hi0eq : i0' = i0 := by
@@ -2568,7 +2580,17 @@ theorem targetIndices_of_phase2
     rw [hsv, hi0] at h1
     exact (Option.some.inj h1).symm
   rw [hi0eq] at hct hnpX
-  obtain ⟨rc, hrc, -, -⟩ := hCtorClosed _ hjmem
+  obtain ⟨rc, hrc, -, hrcB⟩ := hCtorClosed _ hjmem
+  have hrcClosed : ∃ r, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) (ctors.val[j]'hj).d.ty r ∧
+      ¬ RawHasLit gL r ∧ ∀ i, ¬ RawFree r i :=
+    ⟨rc, hrc, hrcLit _ hjmem rc hrc, fun i hi => by
+      obtain ⟨u, -, hu⟩ := RawFree.freeIn hi
+      have := freeIn_lt hu
+      omega⟩
+  obtain ⟨-, hLF, hctW, -⟩ := ctorWalk_lit_params hK31 hLW3 hOpen3 hxN13 hloc3 hps hpqLit hct hOR hrcClosed
+  have hInfW := (Replays.lit_form hLF hInfR ⟨litEnvFor_empty _ _ _ _, by
+    obtain ⟨r, hr, hl, hf⟩ := hrcClosed
+    exact RawTermDenotes.litTerm (fun _ => rfl) hr hl (fun i hi => absurd hi (hf i))⟩).1
   obtain ⟨hs, ty', lv₀, hty'D, hty'P, hty'Eq, -⟩ := hHeadTy s
   have hnmS : (inds.val[s.val]'hs).d.name = ind.d.name := by
     have h1 : (inds.val.map (·.d.name))[s.val]? = some (ctors.val[j]'hj).induct := hName
@@ -2580,11 +2602,12 @@ theorem targetIndices_of_phase2
   rw [hnmS] at hdI
   have hlvls3 : List.Forall₂ (LvlEval (arenaCell ck3.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) :=
     hlvls.imp fun _ _ h => LvlEval.mono hxL13 h
-  have hnd₀ : ∀ u : U32, (maskWorld (engineWorld ck3.en) S).node u = L3.nodes u.val := fun u => by
+  have hnd₀ : ∀ u : U32, (maskWorld (engineWorld { ck3.en with known := ck1.en.known }) S).node u = L3.nodes u.val :=
+      fun u => by
     rw [hSubW3.node_eq]; rfl
-  have hInf := hInfR.derives_current
+  have hInf := hInfW.derives_current
   refine ctorTarget_idxWF (Δ := { Δ3 with locals := G3.locals Δ3.context }) (Δc := Δ3) S hSubW3 hKn3 hStr3 hkm3 hΔ3u L3 hL3 hRes3
-    hΔ3p.symm rfl hnd3 rfl hct ?_ hInf hrc I s c hnl hnp (hMr hnp) (hMo _ _ _ hct hOR).1 hRU ?_ hdI (by rw [hdIp]) ?_
+    hΔ3p.symm rfl hnd3 rfl hctW ?_ hInf hrc I s c hnl hnp (hMr hnp) (hMo _ _ _ hct hOR).1 hRU ?_ hdI (by rw [hdIp]) ?_
     (fun us lsC hus hargs => args_paramLevels (lvls := (alloc.vec.Vec.deref levels).val)
       (by simpa [alloc.vec.Vec.deref] using hlvls3) us lsC hus hargs) ty' (by rw [hdIty]; exact hty'D)
     (by rw [hdIty]; exact hty'P) hty'Eq hPI (hXI s)
