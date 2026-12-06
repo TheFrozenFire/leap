@@ -46,7 +46,7 @@ fi
 
 # The Lean version of the nearest `lean-toolchain` at or above DIR; empty for none, or for one naming no version.
 version=
-d=$(cd "$dir" 2> /dev/null && pwd -P) || d=
+d=$(CDPATH= cd "$dir" 2> /dev/null && pwd -P) || d=
 while [ -n "$d" ]; do
   if [ -f "$d/lean-toolchain" ]; then
     line=$(head -n 1 "$d/lean-toolchain" | tr -d ' \r\t')
