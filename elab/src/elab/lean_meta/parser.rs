@@ -7,7 +7,7 @@
 //!
 //! Lean parsers receive the token trie of the active parser scope. Native callbacks recover the scope from the
 //! enclosing parse and the cacheable fields from the context supplied by Lean.
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 use super::lend::Lend;
 use super::syntax::{lean_name, native_name_ref};
 use super::{Meta, MetaHost};

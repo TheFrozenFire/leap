@@ -1,6 +1,6 @@
 //! `Std.Internal.UV.TCP.Socket`: Lean's `runtime/uv/tcp.cpp`. Each operation in progress (a connection, a send, a
 //! receive, an accept, a shutdown) holds a reference to the socket and resolves the promise it returned.
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 use super::addr::{of_sockaddr, to_sockaddr};
 use super::ffi::{Req, SockAddr, UV_CONNECT, UV_EAGAIN, UV_ENOBUFS, UV_EOF, UV_SHUTDOWN, UV_WRITE, Writes, buffers, set_buf, uv_buf_t, uv_handle_t,
     uv_req_t, uv_stream_t};

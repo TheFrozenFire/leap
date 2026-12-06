@@ -1,5 +1,5 @@
 //! `Std.Internal.UV.UDP.Socket`: Lean's `runtime/uv/udp.cpp`.
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 use super::addr::{ip_addr_ntop, of_sockaddr, to_sockaddr};
 use super::ffi::{Req, SockAddr, UV_ENOBUFS, UV_UDP_SEND, Writes, buffers, set_buf, uv_buf_t, uv_handle_t, uv_req_t};
 use super::tcp::name_of;

@@ -1,5 +1,5 @@
 //! Lean.Data.Trie's UTF-8 byte traversal and path copying, in Lean's child order.
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 use super::MetaHost;
 use crate::core::Core;
 use lean_rt::containers::ByteArray;
