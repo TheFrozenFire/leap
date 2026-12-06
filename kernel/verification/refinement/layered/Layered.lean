@@ -130,6 +130,7 @@ import Layered.Check.StageKnown
 import Layered.Check.ValidateShape
 import Layered.Check.LitCerts
 import Layered.Check.StageGate
+import Layered.Check.StageLit
 
 /-!
 # Layered Verification Root Target
