@@ -44,8 +44,12 @@ def sessionArmWitness : (c : Call) → (a : SessionArgs c) → (r : CallReturn c
     | .declare .., a, _, x | .flush .., a, _, x | .viewOp .., a, _, x
     | .releaseMem .., a, _, x | .takeRelease .., a, _, x => (a, x)
 
+inductive SessionDrop where
+  | input (id : InputId)
+  | token (id : TokenId)
+
 def sessionABI : Leap.Host.Occurrence.ABI :=
-  ⟨HostState, Call, SessionArgs, CallReturn, SessionWriteback⟩
+  ⟨HostState, SessionDrop, Call, SessionArgs, CallReturn, SessionWriteback⟩
 
 /-- The factorization retains each original input lookup, returned receiver and raw token verdict. -/
 theorem sessionArmWitness_surjective (c : Call) (r : CallReturn c) (w : ArmWitness c) :

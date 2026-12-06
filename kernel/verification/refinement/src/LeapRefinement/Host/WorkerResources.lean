@@ -43,9 +43,9 @@ structure ScopedLimits (p : Nat) where
 
 def ScopedLimits.initial (p : Nat) : ScopedLimits p := ⟨core.num.U64.MAX, 0#u32, .never⟩
 
-def ScopedLimits.withLimits {p : Nat} (heartbeats : U64) (depth : U32) (flag : ResourceId p .flag) :
+def ScopedLimits.withLimits {p : Nat} (heartbeats : U64) (depth : U32) (flag : Flag p) :
     ScopedLimits p :=
-  ⟨if heartbeats = 0#u64 then core.num.U64.MAX else heartbeats, depth, .allocated flag⟩
+  ⟨if heartbeats = 0#u64 then core.num.U64.MAX else heartbeats, depth, flag⟩
 
 structure ThreadLocal (p : Nat) where
   limits : ScopedLimits p

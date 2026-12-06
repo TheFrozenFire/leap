@@ -56,7 +56,7 @@ noncomputable def heapEffect {A p} (h : WorkerHeap p) (l : Label A p) (pos : Nat
     | .poll (.allocated id) _ _ =>
       let _ ← h.read ⟨.flag, id, .externalFlag⟩
       return (h, [])
-    | .poll .never .. | .enterABI .. | .leaveABI .. | .beginSite ..
+    | .poll .never .. | .dropPublic .. | .enterABI .. | .leaveABI .. | .beginSite ..
       | .returnSite .. | .draw .. => return (h, [])
 
 structure CellStep {A p} (atom : AtomicExecution p) (pos : Nat)

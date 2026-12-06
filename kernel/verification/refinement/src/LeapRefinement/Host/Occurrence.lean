@@ -15,6 +15,7 @@ universe u v
 /-- The public alphabet supplies the Rust argument and result types at each entry. -/
 structure ABI where
   State : Type
+  Drop : Type
   Call : Type u
   Args : Call → Type
   Return : Call → Type
@@ -27,6 +28,7 @@ structure Activation (p : Nat) where
   deriving DecidableEq
 
 inductive Observation (A : ABI) (p : Nat) where
+  | dropPublic (what : A.Drop)
   | enterABI (call : A.Call) (args : A.Args call)
   | leaveABI (call : A.Call) (args : A.Args call) (ret : A.Return call)
       (outputs : A.Writeback call args ret)
@@ -35,7 +37,7 @@ inductive Observation (A : ABI) (p : Nat) where
   | draw (ticket : ResourceId p .invocation) (arg : Generated.Arg DrawSite) (answer : Option UInt64)
   | worker (op : WorkerOp p) (answer : op.Reply)
   | pushScope (heartbeats : Aeneas.Std.U64) (depth : Aeneas.Std.U32)
-      (flag : ResourceId p .flag) (guardId : ResourceId p .scope)
+      (flag : Flag p) (guardId : ResourceId p .scope)
   | popScope (guardId : ResourceId p .scope)
   | bindPool (pool : ResourceId p .pool)
   | flagWrite (flag : ResourceId p .flag) (value : Bool)

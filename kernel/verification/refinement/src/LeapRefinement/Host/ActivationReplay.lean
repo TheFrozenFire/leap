@@ -10,6 +10,7 @@ Each instruction return resumes the exact parent continuation that opened it. -/
 namespace Leap.Host.Occurrence
 
 inductive Bracket (A : ABI) (p : Nat) where
+  | callerDrop
   | enter (call : A.Call) (args : A.Args call)
   | leave (call : A.Call) (args : A.Args call) (ret : A.Return call)
       (out : A.Writeback call args ret)
@@ -19,6 +20,7 @@ inductive Bracket (A : ABI) (p : Nat) where
 
 def Label.bracket {A p} (l : Label A p) : Option (Bracket A p) :=
   match l.observation with
+  | .dropPublic _ => some .callerDrop
   | .enterABI c a => some (.enter c a)
   | .leaveABI c a r out => some (.leave c a r out)
   | .beginSite t k a => some (.beginSite t k a)
@@ -38,6 +40,7 @@ with no bracket have their resource effects checked in the common cell replay. -
 inductive BracketStep {A p} (code : CodeTable A) (owner : Activation p) :
     Nat → List (Saved code p) → Option (Bracket A p) → Nat → List (Saved code p) → Prop where
   | other {n stack} : BracketStep code owner n stack none n stack
+  | callerDrop {n} : BracketStep code owner n [] (some .callerDrop) n []
   | enter {n c a} (fresh : owner.ticket.serial = n) :
       BracketStep code owner n [] (some (.enter c a)) (n+1)
         [Saved.start code owner none (.abi c a)]
