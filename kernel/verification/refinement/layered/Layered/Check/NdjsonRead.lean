@@ -414,7 +414,7 @@ theorem ReadPhys.install_safe (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
   obtain ⟨⟨hdc', hmk⟩, hmaps, -, -⟩ := install_depClosed hbv hok hlw hinst hE.table hdc (.inl hdefer)
     hok.terms.nodesWF (ArenaExtends.refl _) hty hval h
   obtain ⟨_, _, _, d1, inpMid, lim, hn1, _, hty1, hk1, _, _, htM, _, _, _, _, hvwM, _, _, hdefM, _, _, hnkM, _,
-    hntM, hliveM, _, hknM, _, hEM, _, hfin⟩ := input_install_safe_ok hok hnt hE hlive hkn hloc hSafe hKind hNamed h
+    hntM, hliveM, _, hknM, _, hEM, _, _, hfin⟩ := input_install_safe_ok hok hnt hE hlive hkn hloc hSafe hKind hNamed h
   have heq : inp' = { inpMid with count := inp'.count } := by
     rcases hfin with heq | ⟨hdf, -⟩
     · exact heq

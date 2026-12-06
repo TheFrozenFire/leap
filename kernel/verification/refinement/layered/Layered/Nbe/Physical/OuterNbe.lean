@@ -496,7 +496,8 @@ private theorem check_value_pending_loop {W : World}
               (iter.slice.val.drop iter.i) ∧
             ∃ tv, ∀ Δ', ScopeFrame G'.locals Δ Δ' →
               Derives W Δ' (.eval σ i1 tv) ∧
-                (Derives W Δ' (.conv τ tv) ∨ Derives W Δ' (.conv tv τ))) := by
+                (Derives W Δ' (.conv τ tv) ∨ Derives W Δ' (.conv tv τ))) ∧
+          ∀ f, (Sum.elim id id out).1 = .Err f → FailureIn W G' Δ (Sum.elim id id out).2 f := by
   partial_induct nbe.Engine.check_value.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop0_loop0
   intro loop ih iter e i i1 i2 b ei sv vt e1 c s s1 e2 c1 out h G Δ σ τ hinv hrep hσB hei hvt hτB
     hvtA hpend
@@ -523,7 +524,7 @@ private theorem check_value_pending_loop {W : World}
     | Err err =>
       cases Result.ok_injective hs2
       cases Result.ok_injective h
-      exact ⟨G3, hp3, fun hc => by cases hc⟩
+      exact ⟨G3, hp3, (fun hc => by cases hc), (fun _ hf => by cases hf; receipt)⟩
     | Ok val =>
       obtain ⟨bv, hvalR, hvalSc, hvalUs, hvalEv⟩ := hevOut
       dsimp only at hs2
@@ -542,24 +543,24 @@ private theorem check_value_pending_loop {W : World}
       | Err err =>
         cases Result.ok_injective hs3
         cases Result.ok_injective h
-        exact ⟨G4, hp3.trans hp4, fun hc => by cases hc⟩
+        exact ⟨G4, hp3.trans hp4, (fun hc => by cases hc), (fun _ hf => by cases hf; receipt)⟩
       | Ok ok1 =>
         cases ok1 with
         | false =>
           cases Result.ok_injective hs3
           cases Result.ok_injective h
-          exact ⟨G4, hp3.trans hp4, fun hc => by cases hc⟩
+          exact ⟨G4, hp3.trans hp4, (fun hc => by cases hc), (fun _ hf => by cases hf)⟩
         | true =>
           cases Result.ok_injective hs3
           dsimp only at h
           have hp34 := hp3.trans hp4
-          obtain ⟨G5, hp5, hout⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h G4 Δ σ τ hp34.inv
+          obtain ⟨G5, hp5, hout, hfail⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h G4 Δ σ τ hp34.inv
             (hrep.mono hp34.ext) (by rw [hp34.sameD]; exact hσB)
             (by rw [hp34.ghost.envOrigin hrep]; exact hei) (hvt.mono hp34.ext)
             (by rw [hp34.sameD]; exact hτB) (by rw [hp34.ghost.valOrigin hvt]; exact hvtA)
             ((hpend.sub (fun p hm => by rw [hdrop]; exact List.mem_cons_of_mem _ hm)).mono
               hp34.ext hp34.ghost (by rw [hp34.sameD]))
-          refine ⟨G5, hp34.trans hp5, fun hOk => ?_⟩
+          refine ⟨G5, hp34.trans hp5, fun hOk => ?_, hfail⟩
           obtain ⟨hdone, tv, htv⟩ := hout hOk
           refine ⟨?_, tv, htv⟩
           rw [hdrop]
@@ -584,7 +585,7 @@ private theorem check_value_pending_loop {W : World}
     cases r with
     | Err err =>
       cases Result.ok_injective h
-      exact ⟨G3, hp3, fun hc => by cases hc⟩
+      exact ⟨G3, hp3, (fun hc => by cases hc), (fun _ hf => by cases hf; receipt)⟩
     | Ok val =>
       obtain ⟨tv, hvalR, hvalSc, hvalUs, hvalEv⟩ := hevOut
       obtain ⟨⟨r1, e4⟩, hcv, h⟩ := bind_eq_ok h
@@ -595,7 +596,7 @@ private theorem check_value_pending_loop {W : World}
       have hvtA3 : (G3.handles.val vt).Allows Δ := by rw [hp3.ghost.valOrigin hvt]; exact hvtA
       obtain ⟨G4, hp4, hcvOut⟩ := hConv hp3.inv (hvt.mono hp3.ext) hvalR
         (by rw [hp3.sameD]; exact hτB) (by rw [hp3.sameD]; exact hvalSc e.d.val hσB) hvtA3 hvalA hcv
-      refine ⟨G4, hp3.trans hp4, fun hOk => ?_⟩
+      refine ⟨G4, hp3.trans hp4, fun hOk => ?_, fun f hf => by cases (show r1 = .Err f from hf); receipt⟩
       change r1 = .Ok true at hOk
       subst hOk
       refine ⟨(by rw [hdropNil]; intro p hm; cases hm), tv, fun Δ' hf => ⟨?_, ?_⟩⟩
@@ -635,7 +636,8 @@ private theorem check_value_loop {W : World}
         ∃ G', EnginePost W G Δ e { out.2.1 with d := e.d } G' ∧
           (out.1 = .Ok true →
             PendingDone W G'.locals Δ (EngineRd out.2.1) sv.data.val ∧
-            ∀ Δ', ScopeFrame G'.locals Δ Δ' → Derives W Δ' (.checkValue b σ i i1)) := by
+            ∀ Δ', ScopeFrame G'.locals Δ Δ' → Derives W Δ' (.checkValue b σ i i1)) ∧
+          ∀ f, out.1 = .Err f → FailureIn W G' Δ { out.2.1 with d := e.d } f := by
   partial_induct nbe.Engine.check_value.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop0
   intro loop ih e i i1 i2 b ei sv e1 c out h G Δ σ hinv hrep hσB hei hpend
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
@@ -653,7 +655,7 @@ private theorem check_value_loop {W : World}
     cases r with
     | Err err =>
       cases Result.ok_injective h
-      exact ⟨G2, hp2.withD_self, fun hc => by cases hc⟩
+      exact ⟨G2, hp2.withD_self, (fun hc => by cases hc), (fun _ hf => by cases hf; receipt)⟩
     | Ok val =>
       obtain ⟨τ, hvalR, hvalSc, hvalUs, hvalEv⟩ := hinfOut
       have hvalEv' : ScopedEvidence W G2 (evalOrigin W Δ G.handles ei i) Δ.scope
@@ -664,14 +666,14 @@ private theorem check_value_loop {W : World}
       cases Result.ok_injective hiter
       obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
       have hiA : (evalOrigin W Δ G.handles ei i).Allows Δ := evalOrigin_allows_of_env hei
-      obtain ⟨G3, hp3, hout⟩ := check_value_pending_loop hEval hConv _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      obtain ⟨G3, hp3, hout, hfail⟩ := check_value_pending_loop hEval hConv _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
         hs1 G2 Δ σ τ hp2.inv (hrep.mono hp2.ext) (by rw [hp2.sameD]; exact hσB)
         (by rw [hp2.ghost.envOrigin hrep]; exact hei) hvalR (by rw [hp2.sameD]; exact hvalSc _ hσB)
         (hvalUs Δ hiA) (hpend.mono hp2.ext hp2.ghost (by rw [hp2.sameD]))
       have hout' : out = ((Sum.elim id id s1).1, (Sum.elim id id s1).2, i, i1, b, ei, sv) := by
         cases s1 <;> exact (Result.ok_injective h).symm
       subst hout'
-      refine ⟨G3, (hp2.trans hp3).withD_self, fun hOk => ?_⟩
+      refine ⟨G3, (hp2.trans hp3).withD_self, fun hOk => ?_, hfail⟩
       obtain ⟨hdone, tv, htv⟩ := hout hOk
       refine ⟨hdone, fun Δ' hf => ?_⟩
       have hinfD := replay_mono hp3.ghost.locals
@@ -693,7 +695,7 @@ private theorem check_value_loop {W : World}
       obtain ⟨_, _, hs⟩ := bind_eq_ok hs
       cases Result.ok_injective hs
       cases Result.ok_injective h
-      exact ⟨G, (EnginePost.refl hinv).withD_self, fun hc => by cases hc⟩
+      exact ⟨G, (EnginePost.refl hinv).withD_self, (fun hc => by cases hc), (fun _ hf => by cases hf; receipt)⟩
     · obtain ⟨s1', hs1', hs⟩ := bind_eq_ok hs
       obtain ⟨s2, hs2, hs⟩ := bind_eq_ok hs
       -- Domain phase: either skipped (shared domain under `allSame`) or inferred and sorted.
@@ -729,7 +731,8 @@ private theorem check_value_loop {W : World}
             obtain ⟨⟨r1, e3⟩, hssl, hs2⟩ := bind_eq_ok hs2
             have haA : (evalOrigin W Δ G.handles ei a).Allows Δ := evalOrigin_allows_of_env hei
             obtain ⟨G3, hp3, hsslOut⟩ := hSSL hp2.inv hvalR
-              (by rw [hp2.sameD]; exact hvalSc _ hσB) (hvalUs Δ haA) hssl
+              (by rw [hp2.sameD]; exact hvalSc _ hσB) (hvalUs Δ haA)
+              (EnvAt.post hp2 ⟨σ, hrep, hσB, hei⟩) (infer_out_node (check := true) haA hvalEv) hssl
             cases r1 with
             | Err _ => cases Result.ok_injective hs2
             | Ok l =>
@@ -739,7 +742,8 @@ private theorem check_value_loop {W : World}
               · exact replay_mono hp3.ghost.locals
                   (ScopedEvidence.replay hp2.inv.frame.scopeEntry hvalEv' haA) Δ' hf
               · exact Evidence.replay hwh (hvalUs Δ haA) Δ' hf
-      have hB : ∀ t, s2 = .inr t → ∃ G2', EnginePost W G Δ e t.2.1 G2' ∧ t.1 ≠ .Ok true := by
+      have hB : ∀ t, s2 = .inr t → ∃ G2', EnginePost W G Δ e t.2.1 G2' ∧ t.1 ≠ .Ok true ∧
+          ∀ f, t.1 = .Err f → FailureIn W G2' Δ t.2.1 f := by
         intro t hs2Eq
         subst hs2Eq
         by_cases hskip : b = true ∧ a = b1
@@ -761,24 +765,25 @@ private theorem check_value_loop {W : World}
           cases r with
           | Err _ =>
             cases Result.ok_injective hs2
-            exact ⟨G2, hp2, fun hc => by cases hc⟩
+            exact ⟨G2, hp2, (fun hc => by cases hc), (fun _ hf => by cases hf; receipt)⟩
           | Ok val =>
-            obtain ⟨dt, hvalR, hvalSc, hvalUs, _⟩ := hinfOut
+            obtain ⟨dt, hvalR, hvalSc, hvalUs, hvalEv⟩ := hinfOut
             obtain ⟨⟨r1, e3⟩, hssl, hs2⟩ := bind_eq_ok hs2
             have haA : (evalOrigin W Δ G.handles ei a).Allows Δ := evalOrigin_allows_of_env hei
-            obtain ⟨G3, hp3, _⟩ := hSSL hp2.inv hvalR
-              (by rw [hp2.sameD]; exact hvalSc _ hσB) (hvalUs Δ haA) hssl
+            obtain ⟨G3, hp3, hsslOut⟩ := hSSL hp2.inv hvalR
+              (by rw [hp2.sameD]; exact hvalSc _ hσB) (hvalUs Δ haA)
+              (EnvAt.post hp2 ⟨σ, hrep, hσB, hei⟩) (infer_out_node (check := true) haA hvalEv) hssl
             cases r1 with
             | Err _ =>
               cases Result.ok_injective hs2
-              exact ⟨G3, hp2.trans hp3, fun hc => by cases hc⟩
+              exact ⟨G3, hp2.trans hp3, (fun hc => by cases hc), (fun _ hf => by cases hf; receipt)⟩
             | Ok _ => cases Result.ok_injective hs2
       cases s2 with
       | inr t =>
-        obtain ⟨G2, hp2, hne⟩ := hB t rfl
+        obtain ⟨G2, hp2, hne, hfail⟩ := hB t rfl
         cases Result.ok_injective hs
         cases Result.ok_injective h
-        exact ⟨G2, hp2.withD_self, fun hOk => absurd hOk hne⟩
+        exact ⟨G2, hp2.withD_self, fun hOk => absurd hOk hne, hfail⟩
       | inl e2' =>
         obtain ⟨G2, hp2, hdom⟩ := hA e2' rfl
         dsimp only at hs
@@ -791,7 +796,7 @@ private theorem check_value_loop {W : World}
         | Err _ =>
           cases Result.ok_injective hs
           cases Result.ok_injective h
-          exact ⟨G3, hp23.withD_self, fun hc => by cases hc⟩
+          exact ⟨G3, hp23.withD_self, (fun hc => by cases hc), (fun _ hf => by cases hf; receipt)⟩
         | Ok val =>
           obtain ⟨dv, hvalR, hvalSc, hvalUs, hvalEv⟩ := hevOut
           obtain ⟨⟨b2, sv1⟩, hpush, hs⟩ := bind_eq_ok hs
@@ -860,10 +865,10 @@ private theorem check_value_loop {W : World}
                   by rw [hg35.valOrigin hvalR]; exact hvalA,
                   by rw [hg5.envOrigin hrep]; exact hei⟩
             · exact hold
-          obtain ⟨G6, hp6, hout⟩ := ih _ _ _ _ _ _ _ _ _ _ h G5 Δ _ hp5.inv hrep5 hσ5 hei5 hpend5
+          obtain ⟨G6, hp6, hout, hfail⟩ := ih _ _ _ _ _ _ _ _ _ _ h G5 Δ _ hp5.inv hrep5 hσ5 hei5 hpend5
           have hfin := EnginePost.trans_withD hpA (hp5.trans hp6)
           rw [engine_withD_withD] at hfin
-          refine ⟨G6, hfin, fun hOk => ?_⟩
+          refine ⟨G6, hfin, fun hOk => ?_, hfail⟩
           obtain ⟨hdone1, hcv⟩ := hout hOk
           have hg26 : LocalTable.Grows G2.locals G6.locals :=
             ((grows_of_post hp3).trans' (grows_of_post hp4)).trans'
@@ -923,7 +928,8 @@ theorem check_value_sound (W : World)
     (hinv : Inv W G Δ en) (h : nbe.Engine.check_value en value ty = ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       (r = .Ok true →
-        ScopedEvidence W G' (.dependent Δ.context) Δ.scope (.checkValue true CEnv.empty value ty)) := by
+        ScopedEvidence W G' (.dependent Δ.context) Δ.scope (.checkValue true CEnv.empty value ty)) ∧
+      ∀ f, r = .Err f → FailureIn W G' Δ en' f := by
   have hc := core_fixpoint_contract W
   have hEval : EvalFnSpec W nbe.Engine.eval := engine_eval_sound W
   have hInfer : InferSpec W nbe.Engine.infer := engine_infer_sound W
@@ -947,15 +953,15 @@ theorem check_value_sound (W : World)
     obtain ⟨⟨r0, e1, i3, i4, b1, ei1, sv1⟩, hl, hcm⟩ := bind_eq_ok hcm
     cases Result.ok_injective hcm
     cases Result.ok_injective h
-    obtain ⟨G', hp, hout⟩ := check_value_loop hEval hInfer hSSL hConv _ _ _ _ _ _ _ _ _ _ hl G Δ
+    obtain ⟨G', hp, hout, hfail⟩ := check_value_loop hEval hInfer hSSL hConv _ _ _ _ _ _ _ _ _ _ hl G Δ
       CEnv.empty hinv hroot hrootB hrootA (fun p hm => by cases (show p ∈ ([] : List (nbe.V × nbe.EnvId × U32)) from hm))
-    refine ⟨G', hp, fun hOk => ScopedEvidence.of_replay hp.inv.frame.scopeEntry (hout hOk).2⟩
+    refine ⟨G', hp, fun hOk => ScopedEvidence.of_replay hp.inv.frame.scopeEntry (hout hOk).2, hfail⟩
   · obtain ⟨⟨r1, e1⟩, hinf, h⟩ := bind_eq_ok h
     obtain ⟨G1, hp1, hinfOut⟩ := hInfer hinv hroot hrootB hrootA hinf
     cases r1 with
     | Err _ =>
       cases Result.ok_injective h
-      exact ⟨G1, hp1, fun hc => by cases hc⟩
+      exact ⟨G1, hp1, (fun hc => by cases hc), (fun _ hf => by cases hf; receipt)⟩
     | Ok val =>
       obtain ⟨τ, hvalR, hvalSc, hvalUs, hvalEv⟩ := hinfOut
       have hvalEv' : ScopedEvidence W G1 (evalOrigin W Δ G.handles nbe.ROOT value) Δ.scope
@@ -968,7 +974,7 @@ theorem check_value_sound (W : World)
       cases r2 with
       | Err _ =>
         cases Result.ok_injective h
-        exact ⟨G2, hp1.trans hp2, fun hc => by cases hc⟩
+        exact ⟨G2, hp1.trans hp2, (fun hc => by cases hc), (fun _ hf => by cases hf; receipt)⟩
       | Ok val1 =>
         obtain ⟨tv, htvR, htvSc, htvUs, htvEv⟩ := hevOut
         have htA : (evalOrigin W Δ G2.handles nbe.ROOT ty).Allows Δ :=
@@ -979,7 +985,7 @@ theorem check_value_sound (W : World)
           (by rw [hp2.sameD, hp1.sameD]; exact hvalSc _ CEnv.Below.root)
           (by rw [hp2.sameD, hp1.sameD]; exact htvSc _ CEnv.Below.root)
           hvalA2 (htvUs Δ htA) h
-        refine ⟨G3, (hp1.trans hp2).trans hp3, fun hOk => ?_⟩
+        refine ⟨G3, (hp1.trans hp2).trans hp3, fun hOk => ?_, fun f hf => by subst hf; receipt⟩
         subst hOk
         have hcv := ConversionEvidence.replay (hcvOut rfl)
           (LocalOrigin.join_allows_refines hvalA2 (htvUs Δ htA)).1
@@ -1241,16 +1247,17 @@ private theorem tele_leaf {W : World}
         | core.result.Result.Err _ => ok (r1, self2)
       | core.result.Result.Err e1 => ok (core.result.Result.Err e1, self1)) = ok out) :
     ∃ G', EnginePost W G Δ self { out.2 with d := self.d } G' ∧
-      ∀ l, out.1 = .Ok l → ∃ τ U, (EngineRd out.2).LvlReads l (us.foldr Lvl.imax U) ∧
+      (∀ l, out.1 = .Ok l → ∃ τ U, (EngineRd out.2).LvlReads l (us.foldr Lvl.imax U) ∧
         ScopedEvidence W G' o Δ.scope (.infer .full σ e τ) ∧
         Evidence W G'.locals o (.whnf τ (.sort U)) ∧
-        (∀ dom body, W.node e = some (.Pi dom body) → τ = .sort U) := by
+        (∀ dom body, W.node e = some (.Pi dom body) → τ = .sort U)) ∧
+      ∀ f, out.1 = .Err f → FailureIn W G' Δ { out.2 with d := self.d } f := by
   obtain ⟨⟨r, self1⟩, hinf, h⟩ := bind_eq_ok h
   obtain ⟨G1, hp1, hinfOut⟩ := hInfer hinv hrep hσB hei hinf
   cases r with
   | Err _ =>
     cases Result.ok_injective h
-    exact ⟨G1, hp1.withD_self, fun l hl => by cases hl⟩
+    exact ⟨G1, hp1.withD_self, (fun l hl => by cases hl), (fun _ hf => by cases hf; receipt)⟩
   | Ok val =>
     obtain ⟨τ, hvalR, hvalSc, hvalUs, hvalEv⟩ := hinfOut
     have hvalEv' : ScopedEvidence W G1 (evalOrigin W Δ G.handles env1 e) Δ.scope
@@ -1258,11 +1265,11 @@ private theorem tele_leaf {W : World}
     obtain ⟨⟨r1, self2⟩, hssl, h⟩ := bind_eq_ok h
     have heA : (evalOrigin W Δ G.handles env1 e).Allows Δ := evalOrigin_allows_of_env hei
     obtain ⟨G2, hp2, hsslOut⟩ := hSSL hp1.inv hvalR (by rw [hp1.sameD]; exact hvalSc _ hσB)
-      (hvalUs Δ heA) hssl
+      (hvalUs Δ heA) (EnvAt.post hp1 ⟨σ, hrep, hσB, hei⟩) (infer_out_node (check := true) heA hvalEv) hssl
     cases r1 with
     | Err _ =>
       cases Result.ok_injective h
-      exact ⟨G2, (hp1.trans hp2).withD_self, fun l hl => by cases hl⟩
+      exact ⟨G2, (hp1.trans hp2).withD_self, (fun l hl => by cases hl), (fun _ hf => by cases hf; receipt)⟩
     | Ok val1 =>
       obtain ⟨U, hUR, hwh⟩ := hsslOut
       obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
@@ -1280,7 +1287,7 @@ private theorem tele_leaf {W : World}
       have hp12 := hp1.trans hp2
       obtain ⟨hp3, hlR⟩ := hfold _ _ _ _ hfd G2 Δ us U hp2.inv rfl
         (hfor.imp (fun _ _ hr => hp12.ext.lvl hr)) hUR
-      refine ⟨G2, (hp12.trans hp3).withD_self, fun l' hl' => ?_⟩
+      refine ⟨G2, (hp12.trans hp3).withD_self, fun l' hl' => ?_, fun _ hf => by cases hf⟩
       cases hl'
       refine ⟨τ, U, hlR, ?_, ?_, fun dom body hpi => absurd hpi (hnotPi dom body)⟩
       · exact (scopedEvidence_mono_origin' hoR hvalEv').mono hp2.ghost.locals hp2.ghost.scopes
@@ -1318,10 +1325,11 @@ private theorem tele_inner_loop {W : World}
         (G.handles.env env1).Allows Δ → (evalOrigin W Δ G.handles env1 e).Refines o →
         List.Forall₂ (EngineRd self).LvlReads sorts.data.val us →
         ∃ G', EnginePost W G Δ self { out.2 with d := self.d } G' ∧
-          ∀ l, out.1 = .Ok l → ∃ τ U, (EngineRd out.2).LvlReads l (us.foldr Lvl.imax U) ∧
+          (∀ l, out.1 = .Ok l → ∃ τ U, (EngineRd out.2).LvlReads l (us.foldr Lvl.imax U) ∧
             ScopedEvidence W G' o Δ.scope (.infer .full σ e τ) ∧
             Evidence W G'.locals o (.whnf τ (.sort U)) ∧
-            (∀ dom body, W.node e = some (.Pi dom body) → τ = .sort U) := by
+            (∀ dom body, W.node e = some (.Pi dom body) → τ = .sort U)) ∧
+          ∀ f, out.1 = .Err f → FailureIn W G' Δ { out.2 with d := self.d } f := by
   partial_induct nbe.Engine.check_telescope_inner_loop0
   intro loop ih self e env1 sorts out h G Δ σ o us hinv hrep hσB hei hoR hfor
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
@@ -1335,7 +1343,7 @@ private theorem tele_inner_loop {W : World}
     · obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      exact ⟨G, (EnginePost.refl hinv).withD_self, fun l hl => by cases hl⟩
+      exact ⟨G, (EnginePost.refl hinv).withD_self, (fun l hl => by cases hl), (fun _ hf => by cases hf; receipt)⟩
     · have henvR : (G.handles.env env1).Refines o :=
         refines_trans (env_refines_evalOrigin hei) hoR
       have hdomR : (evalOrigin W Δ G.handles env1 dom).Refines o := by
@@ -1348,7 +1356,7 @@ private theorem tele_inner_loop {W : World}
       cases r with
       | Err _ =>
         cases Result.ok_injective h
-        exact ⟨G1, hp1.withD_self, fun l hl => by cases hl⟩
+        exact ⟨G1, hp1.withD_self, (fun l hl => by cases hl), (fun _ hf => by cases hf; receipt)⟩
       | Ok val =>
         obtain ⟨dt, hvalR, hvalSc, hvalUs, hvalEv⟩ := hinfOut
         have hvalEv' : ScopedEvidence W G1 (evalOrigin W Δ G.handles env1 dom) Δ.scope
@@ -1356,11 +1364,11 @@ private theorem tele_inner_loop {W : World}
         obtain ⟨⟨r1, self2⟩, hssl, h⟩ := bind_eq_ok h
         have hdA : (evalOrigin W Δ G.handles env1 dom).Allows Δ := evalOrigin_allows_of_env hei
         obtain ⟨G2, hp2, hsslOut⟩ := hSSL hp1.inv hvalR (by rw [hp1.sameD]; exact hvalSc _ hσB)
-          (hvalUs Δ hdA) hssl
+          (hvalUs Δ hdA) (EnvAt.post hp1 ⟨σ, hrep, hσB, hei⟩) (infer_out_node (check := true) hdA hvalEv) hssl
         cases r1 with
         | Err _ =>
           cases Result.ok_injective h
-          exact ⟨G2, (hp1.trans hp2).withD_self, fun l hl => by cases hl⟩
+          exact ⟨G2, (hp1.trans hp2).withD_self, (fun l hl => by cases hl), (fun _ hf => by cases hf; receipt)⟩
         | Ok val1 =>
           obtain ⟨udom, hudR, hwh⟩ := hsslOut
           obtain ⟨sorts1, hpush, h⟩ := bind_eq_ok h
@@ -1373,7 +1381,7 @@ private theorem tele_inner_loop {W : World}
           cases r2 with
           | Err _ =>
             cases Result.ok_injective h
-            exact ⟨G3, hp13.withD_self, fun l hl => by cases hl⟩
+            exact ⟨G3, hp13.withD_self, (fun l hl => by cases hl), (fun _ hf => by cases hf; receipt)⟩
           | Ok val2 =>
             obtain ⟨d, hdR, hdSc, hdUs, hdEv⟩ := hevOut
             obtain ⟨⟨x, self4⟩, hfr, h⟩ := bind_eq_ok h
@@ -1428,11 +1436,11 @@ private theorem tele_inner_loop {W : World}
               rw [hsorts1]
               exact List.rel_append (hfor.imp (fun _ _ hr => hx5.lvl hr))
                 (.cons (((hp3.ext.trans hp4.ext).trans hp5.ext).lvl hudR) .nil)
-            obtain ⟨G6, hp6, hout⟩ := ih _ _ _ _ _ h G5 Δ _ o (us ++ [udom]) hp5.inv hrep5 hσ5
+            obtain ⟨G6, hp6, hout, hfail⟩ := ih _ _ _ _ _ h G5 Δ _ o (us ++ [udom]) hp5.inv hrep5 hσ5
               hei5 hbodyR hfor5
             have hfin := EnginePost.trans_withD hpA (hp5.trans hp6)
             rw [engine_withD_withD] at hfin
-            refine ⟨G6, hfin, fun l hl => ?_⟩
+            refine ⟨G6, hfin, fun l hl => ?_, hfail⟩
             obtain ⟨τb, Ub, hlR, hinfB, hwhB, _⟩ := hout l hl
             have hg16 : LocalTable.Grows G1.locals G6.locals :=
               (grows_of_post hp2).trans' ((grows_of_post hp3).trans' ((grows_of_post hp4).trans'
@@ -1498,10 +1506,12 @@ private theorem tele_infer_sort {W : World}
     (hinf : nbe.Engine.infer e0 true nbe.ROOT ty = ok (.Ok val, e1))
     (hsl : nbe.Engine.sort_level e1 val = ok (r2, e2)) :
     ∃ G2, EnginePost W G Δ en e2 G2 ∧
-      ∀ l, r2 = .Ok l → ∃ τ u, (EngineRd e2).LvlReads l u ∧
+      (∀ l, r2 = .Ok l → ∃ τ u, (EngineRd e2).LvlReads l u ∧
         ScopedEvidence W G2 (evalOrigin W Δ G.handles nbe.ROOT ty) Δ.scope
           (.infer .full CEnv.empty ty τ) ∧
-        Evidence W G2.locals (evalOrigin W Δ G.handles nbe.ROOT ty) (.whnf τ (.sort u)) := by
+        Evidence W G2.locals (evalOrigin W Δ G.handles nbe.ROOT ty) (.whnf τ (.sort u))) ∧
+      (∀ f, r2 = .Err f → FailureIn W G2 Δ e2 f) ∧
+      ∀ f, FailureIn W G0 Δ e0 f → FailureIn W G2 Δ e2 f := by
   have hroot : EnvRep (EngineRd en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
   have hrootA0 : (G0.handles.env nbe.ROOT).Allows Δ := by
     rw [hp0.ghost.envOrigin hroot, hinv.cache.substRootsOrigin.1]; trivial
@@ -1515,7 +1525,8 @@ private theorem tele_infer_sort {W : World}
   have hoA : (evalOrigin W Δ G.handles nbe.ROOT ty).Allows Δ :=
     evalOrigin_allows_of_env (by rw [hinv.cache.substRootsOrigin.1]; trivial)
   obtain ⟨G2, hp2, hslOut⟩ := hSL hp1.inv hvalR (hvalSc _ CEnv.Below.root) (hvalUs Δ hoA) hsl
-  refine ⟨G2, (hp0.trans hp1).trans hp2, fun l hl => ?_⟩
+  refine ⟨G2, (hp0.trans hp1).trans hp2, fun l hl => ?_, (fun f hf => by subst hf; receipt),
+    fun _ hf => FailureIn.post (hp1.trans hp2) hf⟩
   subst hl
   obtain ⟨u, hlR, hwh⟩ := hslOut
   exact ⟨τ, u, hlR, hvalEv'.mono hp2.ghost.locals hp2.ghost.scopes,
@@ -1530,10 +1541,11 @@ theorem check_telescope_sound (W : World)
     {r : core.result.Result U32 nbe.Failure}
     (hinv : Inv W G Δ en) (h : nbe.Engine.check_telescope en ty = ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
-      ∀ l, r = .Ok l → ∃ τ u, (EngineRd en').LvlReads l u ∧
+      (∀ l, r = .Ok l → ∃ τ u, (EngineRd en').LvlReads l u ∧
         ScopedEvidence W G' (evalOrigin W Δ G.handles nbe.ROOT ty) Δ.scope
           (.infer .full CEnv.empty ty τ) ∧
-        Evidence W G'.locals (evalOrigin W Δ G.handles nbe.ROOT ty) (.whnf τ (.sort u)) := by
+        Evidence W G'.locals (evalOrigin W Δ G.handles nbe.ROOT ty) (.whnf τ (.sort u))) ∧
+      ∀ f, r = .Err f → FailureIn W G' Δ en' f := by
   have hc := core_fixpoint_contract W
   have hEval : EvalFnSpec W nbe.Engine.eval := engine_eval_sound W
   have hInfer : InferSpec W nbe.Engine.infer := engine_infer_sound W
@@ -1555,9 +1567,11 @@ theorem check_telescope_sound (W : World)
     cases r1 with
     | Err _ =>
       cases Result.ok_injective h
-      obtain ⟨G1, hp1, _⟩ := hInfer hinv hroot CEnv.Below.root hrootA hinf
-      exact ⟨G1, hp1, fun l hl => by cases hl⟩
-    | Ok val => exact tele_infer_sort hInfer hSL hinv (EnginePost.refl hinv) hinf h
+      obtain ⟨G1, hp1, hinf0⟩ := hInfer hinv hroot CEnv.Below.root hrootA hinf
+      exact ⟨G1, hp1, (fun l hl => by cases hl), (fun _ hf => by cases hf; receipt)⟩
+    | Ok val =>
+      obtain ⟨G2, hp2, hok2, herr2, -⟩ := tele_infer_sort hInfer hSL hinv (EnginePost.refl hinv) hinf h
+      exact ⟨G2, hp2, hok2, herr2⟩
   | inr p =>
     cases Result.ok_injective h
     split at hs
@@ -1651,7 +1665,7 @@ theorem check_telescope_sound (W : World)
               subst hσ0
               rw [hrootI] at huT hInfEv
               obtain ⟨G2, hp2, hslOut⟩ := hSL hinv htR (hscT _ CEnv.Below.root) (huT Δ trivial) hsl
-              refine ⟨G2, hp2, fun l hl => ?_⟩
+              refine ⟨G2, hp2, fun l hl => ?_, fun f hf => by subst hf; receipt⟩
               subst hl
               obtain ⟨u, hlR, hwh⟩ := hslOut
               refine ⟨τ, u, hlR, ?_, evidence_mono_origin' (refines_trans huT
@@ -1674,7 +1688,7 @@ theorem check_telescope_sound (W : World)
           obtain ⟨sorts, hsorts, hinner⟩ := bind_eq_ok hinner
           unfold smallvec.SmallVec.new at hsorts
           cases Result.ok_injective hsorts
-          obtain ⟨G1, hp1, hout⟩ := tele_inner_loop hEval hInfer hSSL en.d _ _ _ _ _ hinner G Δ
+          obtain ⟨G1, hp1, hout, hfail⟩ := tele_inner_loop hEval hInfer hSSL en.d _ _ _ _ _ hinner G Δ
             CEnv.empty (evalOrigin W Δ G.handles nbe.ROOT ty) [] hinv hroot CEnv.Below.root hrootA
             (fun _ h' => h') .nil
           cases res with
@@ -1704,7 +1718,7 @@ theorem check_telescope_sound (W : World)
             have hp3 := hp2.inv.setInfer ht' (pack_val hi3)
               (hroot.mono (hp1.ext.trans hp2.ext)) hsR (fun _ _ => .sort)
               (by rw [hGs]; exact fun _ _ => trivial) hInfEv
-            refine ⟨G2, hp1.trans (hp2.trans hp3), fun l' hl' => ?_⟩
+            refine ⟨G2, hp1.trans (hp2.trans hp3), fun l' hl' => ?_, fun _ hf => by cases hf⟩
             cases hl'
             refine ⟨.sort U, U, (hp2.ext.trans hp3.ext).lvl hlR, ?_, fun _ _ _ => .whnfRefl⟩
             rw [hoI]; exact hinfE2
@@ -1721,7 +1735,7 @@ theorem check_telescope_sound (W : World)
                 | Diagnostic _ => cases Result.ok_injective hs2
               cases hq
               cases Result.ok_injective hs
-              exact ⟨G1, hp1, fun l hl => by cases hl⟩
+              exact ⟨G1, hp1, (fun l hl => by cases hl), (fun _ hf => by cases hf; receipt)⟩
             | inl err =>
               obtain ⟨⟨rr, self2⟩, hinf, hs⟩ := bind_eq_ok hs
               cases rr with
@@ -1729,19 +1743,29 @@ theorem check_telescope_sound (W : World)
                 cases Result.ok_injective hs
                 have hrootA1 : (G1.handles.env nbe.ROOT).Allows Δ := by
                   rw [hp1.ghost.envOrigin hroot]; exact hrootA
-                obtain ⟨G2, hp2, _⟩ := hInfer hp1.inv (hroot.mono hp1.ext) CEnv.Below.root hrootA1 hinf
-                exact ⟨G2, hp1.trans hp2, fun l hl => by cases hl⟩
+                obtain ⟨G2, hp2, hinf0⟩ := hInfer hp1.inv (hroot.mono hp1.ext) CEnv.Below.root hrootA1 hinf
+                exact ⟨G2, hp1.trans hp2, (fun l hl => by cases hl), (fun _ hf => by cases hf; receipt)⟩
               | Ok val =>
                 obtain ⟨⟨r1, self3⟩, hsl, hs⟩ := bind_eq_ok hs
                 obtain ⟨r2, hor, hs⟩ := bind_eq_ok hs
                 cases Result.ok_injective hs
-                obtain ⟨G3, hp3, hout3⟩ := tele_infer_sort hInfer hSL hinv hp1 hinf hsl
-                refine ⟨G3, hp3, fun l hl => hout3 l ?_⟩
-                subst hl
+                obtain ⟨G3, hp3, hout3, herr3, htr3⟩ := tele_infer_sort hInfer hSL hinv hp1 hinf hsl
+                have hfe : FailureIn W G1 Δ { self1 with d := en.d } err := by
+                  have hf0 := hfail f rfl
+                  cases f with
+                  | Error e =>
+                    cases e <;> first
+                      | (cases Result.ok_injective hs2; exact hf0)
+                      | cases Result.ok_injective hs2
+                  | Diagnostic _ => cases Result.ok_injective hs2; exact hf0
                 unfold core.result.Result.or at hor
                 cases r1 with
-                | Ok l1 => cases Result.ok_injective hor; rfl
-                | Err _ => cases Result.ok_injective hor
+                | Ok l1 =>
+                  cases Result.ok_injective hor
+                  exact ⟨G3, hp3, fun l hl => hout3 l hl, fun e he => herr3 e he⟩
+                | Err _ =>
+                  cases Result.ok_injective hor
+                  exact ⟨G3, hp3, (fun l hl => by cases hl), fun e he => by cases he; exact htr3 _ hfe⟩
     · cases Result.ok_injective hs
 
 #print axioms Derives.with_context

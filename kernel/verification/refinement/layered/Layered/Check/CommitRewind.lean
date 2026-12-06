@@ -1,4 +1,7 @@
-import Layered.Check.ExportAdmission
+import Layered.Check.VerifyRecsOk
+import Layered.Check.NdjsonInductive
+import Layered.Check.ParseSoundness
+import Layered.Check.FlushFrames
 import Layered.Check.InstallUninterpreted
 import Layered.Check.Transaction
 import Layered.Check.ValidateAllDeps
@@ -45,7 +48,7 @@ theorem terms_rewind_nodes_ok (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {n : 
     cases Result.ok_injective hvl'
     rfl
   obtain ⟨hwn', hvn, hwm', hvm, hScE, hAcE, hBcE, hValE, hRet⟩ :=
-    storage_rewind_vals hArc hok.terms.nodesWF hok.terms.metasWF hsr
+    storage_rewind_vals hArc.base hok.terms.nodesWF hok.terms.metasWF hsr
   have hpre : arenaVals t0.scope.nodes <+: arenaVals t.scope.nodes := by
     refine ⟨(arenaVals t.scope.nodes).drop (arenaVals t0.scope.nodes).length, ?_⟩
     refine List.ext_getElem? fun k => ?_
@@ -493,7 +496,7 @@ theorem mutual_definition_block_depClosed {inp inp' : parse.Input}
     (hdc : DepClosed inp) (h : declaration.Input.mutual_definition_block inp defs sf = Result.ok (.Ok (), inp')) :
     DepClosed inp' := by
   have hfr := mutual_definition_block_frame hok hE h
-  obtain ⟨-, -, decls, -, -, -, -, -, -, hE2, -, -⟩ := mutual_definition_block_ok hok hE h
+  obtain ⟨-, -, decls, -, -, -, -, -, hE2, -⟩ := mutual_definition_block_ok hok hE h
   refine DepClosed.grow hdc hok (by rw [hfr]; exact ArenaExtends.refl _) (fun n hn => ?_) (by rw [hfr])
     (by rw [hfr]) (by rw [hfr])
   exact declared_of_rows hE2.table (by rw [hfr]) hn

@@ -196,8 +196,9 @@ inductive NodeBelow (nodes : Nat → Option expr_ast.Node) (root : U32) : U32 �
   | root : NodeBelow nodes root root
   | child {e x c} : NodeBelow nodes root e → nodes e.val = some x → c ∈ nodeChildren x → NodeBelow nodes root c
 
+/-- The text of `nm`, its components joined by dots, maps to a declared slot that denotes `nm`. Stated for names whose components need no quoting, such as the literal support names, for which the joined text is the displayed text. -/
 def Spelled (ev : env.Environment) (nm : Lean.Name) : Prop :=
-  ∃ (n : U32) (d : env.Decl), nameGet ev (toStr nm.toString) = ok (some n) ∧
+  ∃ (n : U32) (d : env.Decl), nameGet ev (toStr (nm.toStringWithSep "." false)) = ok (some n) ∧
     NameKeyDenotes (arenaCell ev.name_keys) n nm ∧ lookupDeclInMap ev.decls n = ok (some d)
 
 structure DeclsClosed (t : term.Terms) (ev : env.Environment) : Prop where
