@@ -242,9 +242,10 @@ theorem abstract_range_go_ok (p : U32 × U32) :
   intro go ih t e depth cache out h hok hc
   obtain ⟨lo, hi⟩ := p
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  simp only [hs, bind_ok] at h
   unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
   cases Result.ok_injective hs
-  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
+  simp only [lift, bind_ok] at h
   obtain ⟨m, hm, h⟩ := bind_eq_ok h
   have hmc := arena_index_cell hok.terms.metasWF hm
   rw [cast_usize_val] at hmc
