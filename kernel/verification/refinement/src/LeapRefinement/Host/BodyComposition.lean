@@ -259,4 +259,25 @@ theorem Body.MatchesCore.bind {α β : Type} {first : Body α} {next : α → Bo
     rw [bindCore, (firstCore q a mid).mpr front, bind_ok]
     exact (nextCore a mid value rest).mpr tail
 
+/-- The same compiled source expression supplies a consuming equation and
+a typed program that retains its suspended frames. -/
+structure BodyImplementation {α : Type} (original : Result α) where
+  implementation : Implementation (σ := Generated.signature) Generated.sourceCall original
+  body : Body α
+  agrees : body.MatchesCore implementation.core
+
+noncomputable def BodyImplementation.lift {α : Type} (original : Result α) : BodyImplementation original :=
+  ⟨Implementation.lift original, Body.lift original, .lift original⟩
+
+noncomputable def BodyImplementation.read (site : Generated.Site) (arg : Generated.Arg site) :
+    BodyImplementation (Generated.sourceCall site arg) :=
+  ⟨Implementation.read (σ := Generated.signature) (call := Generated.sourceCall) site arg,
+    Body.read site arg, .read site arg⟩
+
+noncomputable def BodyImplementation.bind {α β : Type} {first : Result α} {next : α → Result β}
+    (f : BodyImplementation first) (g : ∀ a, BodyImplementation (next a)) :
+    BodyImplementation (first >>= next) :=
+  ⟨f.implementation.bind (fun a => (g a).implementation),
+    f.body.bind (fun a => (g a).body), f.agrees.bind (fun a => (g a).agrees)⟩
+
 end Leap.Host.Occurrence
