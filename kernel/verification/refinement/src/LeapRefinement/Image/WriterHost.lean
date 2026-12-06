@@ -49,7 +49,7 @@ def UncachedBase {D T : Type} (dec : Kernel.storage.Decoder D T) (image : alloc.
   (∃ h : i.val < b.values.val.length, v = b.values.val[i.val]) ∨
   (b.values.val.length ≤ i.val ∧ ∃ fl, b.flat = some fl ∧
     ((fl.prefix_len.val ≤ i.val ∧ Kernel.storage.Base.get_packed b i = Result.ok (some v)) ∨
-     (i.val < fl.prefix_len.val ∧ dec.decode image i = Result.ok v)))
+     (i.val < fl.prefix_len.val ∧ (∃ p, fl.pages = some p) ∧ dec.decode image i = Result.ok v)))
 
 /-- Entry `i` of an arena as `Arena::with_uncached` reads it (`storage/producer.rs:39–45`). -/
 def UncachedEntry {D T : Type} (dec : Kernel.storage.Decoder D T) (image : alloc.sync.Arc Kernel.flat.Image)
@@ -175,7 +175,8 @@ def ImagePrefixBase {T : Type} (image : alloc.sync.Arc Kernel.flat.Image) (b : K
     (r : Option (alloc.sync.Arc Kernel.flat.Image × Usize)) : Prop :=
   match r with
   | none => ¬ (b.values.val = [] ∧ ∃ fl p, b.flat = some fl ∧ fl.pages = some p)
-  | some (img, n) => img = image ∧ b.values.val = [] ∧ ∃ fl, b.flat = some fl ∧ n = fl.prefix_len
+  | some (img, n) => img = image ∧ b.values.val = [] ∧
+      ∃ fl p, b.flat = some fl ∧ fl.pages = some p ∧ n = fl.prefix_len
 
 def ImagePrefixLaw : Prop :=
   (∀ {D T : Type} (dec : Kernel.storage.Decoder D T) (image : alloc.sync.Arc Kernel.flat.Image)
