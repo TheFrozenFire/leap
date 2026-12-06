@@ -698,6 +698,15 @@ private theorem select_all_keeps_view_fields {views after : parse.views.ModuleVi
       exact ⟨by simpa only [] using congrArg moduleViewFields kept,
         by simpa only [] using congrArg dependencyViews kept⟩
 
+theorem select_all_keeps_owner_state {before after : parse.views.ModuleViews}
+    {terms : term.Terms} {environment : env.Environment}
+    (call : before.select_all terms environment = ok (.Ok (), after)) :
+    after.current = before.current ∧ after.installed_blocks = before.installed_blocks ∧
+      decodeOwnerFields after = decodeOwnerFields before := by
+  obtain ⟨fields, dependencies⟩ := select_all_keeps_view_fields call
+  exact ⟨congrArg (fun f => f.2.1) fields, congrArg (fun f => f.2.2.2) fields,
+    congrArg (fun f => f.2.2.2.2) dependencies⟩
+
 /-- Opening a module carries the actual selected mask through route selection
 and dependency reset. -/
 theorem enter_module_mask_frame (arc : ArcGetMutLaw)

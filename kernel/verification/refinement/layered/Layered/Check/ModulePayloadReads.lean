@@ -214,6 +214,30 @@ theorem DeclarationReads.key_at {block input group start index reader decoded ta
       rwa [flat] at next
 
 /-- A payload row's key comes from the same directory slot as its flattened ordinal. -/
+private theorem DeclarationReads.partial_definitions {block input group start index reader rows tail}
+    (trace : DeclarationReads block input group start index reader rows tail) :
+    ∀ row ∈ rows, row.«partial» = true → ∃ value hints, row.kind = .Definition value hints := by
+  induction trace with
+  | nil => simp
+  | cons read _ ih =>
+    intro row included partialFlag
+    rcases List.mem_cons.mp included with rfl | earlier
+    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, shape, _⟩ :=
+        declaration_payload_header read
+      exact shape partialFlag
+    · exact ih row earlier partialFlag
+
+theorem PayloadBlocksRead.partial_definitions {imports needs rows directory index block input reader decoded output tail}
+    (trace : PayloadBlocksRead imports needs rows directory index block input reader decoded output tail) :
+    ∀ row ∈ decoded.flatten, row.«partial» = true → ∃ value hints, row.kind = .Definition value hints := by
+  induction trace with
+  | nil => simp
+  | cons _ _ _ _ read _ _ _ _ ih =>
+    intro row included partialFlag
+    rcases List.mem_append.mp included with head | rest
+    · exact read.partial_definitions row head partialFlag
+    · exact ih row rest partialFlag
+
 theorem PayloadBlocksRead.key_at {imports needs rows directory index block input reader decoded output tail}
     (trace : PayloadBlocksRead imports needs rows directory index block input reader decoded output tail)
     {i : Nat} {row : env.Decl} (atRow : decoded.flatten[i]? = some row)

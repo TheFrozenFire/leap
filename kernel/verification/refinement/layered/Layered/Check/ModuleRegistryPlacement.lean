@@ -1,15 +1,56 @@
 import Layered.Check.ModuleReceiverPlacement
 import Layered.Check.InputBuilders
+import Layered.Session.Alloc
 
 /-! # Recovering qualified placement from registry ownership -/
 
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Leap.Refinement.Fixpoint
-open Leap.EndStatement ModuleWire Leap.SessionTheory
+open Leap.EndStatement ModuleWire Leap.SessionTheory Leap.Refinement.Levels Leap.Refinement.Terms
 open Layered.Session Layered.Check
 
 namespace Layered.Check.ModuleCodec
+
+/-- The levels in registered sections still refer to the current arena, with
+closedness certified at every packed slot whose parameter flag is false. -/
+def RegistryUniversesOK (input : parse.Input) : Prop :=
+  ∀ moduleIndex entry (index : Usize) key flag,
+    moduleMapGet input.views.artifacts moduleIndex = .ok (some entry) →
+    (alloc.sync.Arc.deref entry).rows.level index = .ok (some (key, flag)) →
+    UniverseRowOK input.t.u.levels key flag
+
+theorem LocalUniversesOK.packed {arena : verified_arena.Arena level_ast.Univ}
+    {input : parse.Input} {rows : parse.artifact.arena.Rows}
+    {addresses : Slice (Array U8 32#usize × U32)} {installed : parse.artifact.InstalledRows}
+    (valid : LocalUniversesOK arena rows) (packed : PackedRowsAt input rows addresses installed)
+    {index : Usize} {key : U32} {flag : Bool} (read : installed.level index = .ok (some (key, flag))) :
+    UniverseRowOK arena key flag := by
+  obtain ⟨_, _, bound, _, _, _, _, _, _, table, _⟩ := packed
+  rw [table] at read
+  obtain ⟨⟨source, sourceFlag⟩, selected, stored⟩ := Option.bind_eq_some_iff.mp (Result.ok_injective read)
+  by_cases fits : source.val < bound.val
+  · obtain ⟨rfl, rfl⟩ : source = key ∧ sourceFlag = flag := by
+      simpa [storage.packed.MappedArtifactRows.boundedId, fits] using stored
+    obtain ⟨sourceAt, flagAt⟩ := List.getElem?_zip_eq_some.mp selected
+    exact valid.2 index.val source sourceFlag sourceAt flagAt
+  · simp [storage.packed.MappedArtifactRows.boundedId, fits] at stored
+
+theorem ReplayBinds.imported_universes {opened replayed : parse.Input}
+    {reader : parse.artifact.wire.Reader} {arg : parse.artifact.Module}
+    {tag : parse.artifact.manifest.Provenance} {rows : parse.artifact.arena.Rows}
+    {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    (call : ReplayBinds opened replayed reader arg tag rows addresses) (registry : RegistryUniversesOK opened) :
+    ImportedUniversesOK opened.t.u.levels call.imported.deref := by
+  obtain ⟨refs, _, readRefs, _, resolved⟩ := read_references_fields call.readRefs
+  intro slot entry index key flag selected read
+  have found : entry ∈ call.imported.val := by
+    have member := List.mem_of_getElem? selected
+    simpa only [alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using member
+  rw [call.importedRows, readRefs, List.map_map] at found
+  obtain ⟨ref, mem, rfl⟩ := List.mem_map.mp found
+  obtain ⟨_, _, _, _, entryAt, _, _⟩ := resolved ref mem
+  exact registry ref.2.1 ref.2.2 index key flag entryAt read
 
 /-- A published declaration table agrees with the native name map and the
 owner map. The owner map stores the module ordinal and the row's table index. -/
@@ -413,6 +454,47 @@ structure RegistryHistoryAt (before : parse.Input) (event : Nat) where
     (alloc.sync.Arc.deref entry).rows.get .Declarations slot = .ok (some key) →
     ∃ o, byKey key = some o ∧ o.eventIdx < event
 
+/-- A frame that keeps registry lookups carries every earlier occurrence to
+the new event bound. This applies to a rollback's saved receiver as well. -/
+theorem RegistryHistoryAt.transport {before after : parse.Input} {earliest event : Nat}
+    (prior : RegistryHistoryAt before earliest) (elapsed : earliest ≤ event)
+    (registry : ∀ index, moduleMapGet after.views.artifacts index = moduleMapGet before.views.artifacts index) :
+    ∃ next : RegistryHistoryAt after event, next.byKey = prior.byKey := by
+  refine ⟨⟨prior.byKey, prior.injective, fun found => (prior.earlier found).trans_le elapsed, ?_⟩, rfl⟩
+  intro index entry slot key present selected
+  rw [registry] at present
+  obtain ⟨o, oAt, earlier⟩ := prior.placed index entry slot key present selected
+  exact ⟨o, oAt, earlier.trans_le elapsed⟩
+
+theorem RegistryOwnership.of_frame {before after : parse.Input} (prior : RegistryOwnership before)
+    (frame : OwnerRegistryFrame before.views after.views)
+    (registry : ∀ index, moduleMapGet after.views.artifacts index = moduleMapGet before.views.artifacts index) :
+    RegistryOwnership after := by
+  obtain ⟨_, _, names, indices, modules, owners⟩ := frame
+  have nativeName (i : U32) : parse.views.Input.native_module_name after i = parse.views.Input.native_module_name before i := by
+    rw [native_name_get, native_name_get, names]
+  have nativeIndex (text : Str) : parse.views.Input.native_module_index after text =
+      parse.views.Input.native_module_index before text := by
+    rw [native_index_get, native_index_get]
+    unfold nativeIndexGet
+    rw [indices]
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro i text registered
+    rw [nativeName] at registered
+    rw [nativeIndex]
+    exact prior.nativeInverse i text registered
+  · intro i entry registered
+    rw [registry] at registered
+    rw [nativeIndex]
+    exact prior.nameAt i entry registered
+  · intro i j o left right
+    rw [modules] at left right
+    exact prior.ordinalInj left right
+  · intro i entry slot key registered selected
+    rw [registry] at registered
+    obtain ⟨o, row, hModule, hOwner, hRow⟩ := prior.owner i entry slot key registered selected
+    exact ⟨o, row, (modules i).trans hModule, (owners key).trans hOwner, hRow⟩
+
 private theorem default_module_lookup {V : Type} {m : storage.Map U32 V}
     (made : storage.Map.Insts.CoreDefaultDefault.default U32 V = .ok m) (key : U32) :
     moduleMapGet m key = .ok none := by
@@ -563,6 +645,28 @@ theorem input_new_root_artifact_facts
   · intro event
     obtain ⟨h⟩ := history event
     exact ⟨⟨h.byKey, h.injective, h.earlier, h.placed⟩⟩
+
+/-- The source prefix starts with the physical writer invariants and an empty
+history. Root creation changes the root flag of the same freshly allocated input. -/
+theorem input_new_writer_ready (arc : ArcGetMutLaw)
+    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
+    {input : parse.Input} (call : parse.Input.new threads = .ok input) :
+    WriterEntryReady input ∧ SourcePartialDefinitions input := by
+  have core := Layered.Session.input_new_core arc call
+  exact ⟨⟨⟨_, core.rows⟩, core.keys, (input_new_artifact_facts call).1, core.store, core.levels, core.inst⟩,
+    fun key row found _ => by cases (env_get_rows core.rows key row).mp found⟩
+
+theorem input_new_root_writer_ready (arc : ArcGetMutLaw)
+    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
+    {input : parse.Input} (call : parse.Input.new_root threads = .ok input) :
+    WriterEntryReady input ∧ SourcePartialDefinitions input := by
+  unfold parse.Input.new_root at call
+  obtain ⟨before, created, call⟩ := bind_eq_ok call
+  unfold parse.Input.into_root at call
+  cases Result.ok_injective call
+  obtain ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst⟩, partialRows⟩ :=
+    input_new_writer_ready arc created
+  exact ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst⟩, partialRows⟩
 
 /-- The returned registry extends retained occurrences with the directory
 keys at this event. Previously installed sections retain their occurrences. -/

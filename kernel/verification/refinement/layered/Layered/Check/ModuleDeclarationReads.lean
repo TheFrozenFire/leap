@@ -190,6 +190,7 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) block.rows.declarations index =
         ok row.name ∧ row.params = params ∧ row.ty = ty ∧ row.unsafe_ = unsafeFlag ∧
       row.«partial» = partialFlag ∧
+      (row.«partial» = true → ∃ value hints, row.kind = .Definition value hints) ∧
       ∃ (identityStart : parse.artifact.wire.Reader) (kind : KindRec) (identity : IdentityRec),
         reads readKind (remainingBytes kindStart) kind (remainingBytes identityStart) ∧
         reads readIdentity (remainingBytes identityStart) identity (remainingBytes tail) := by
@@ -507,21 +508,31 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
                                   cases Result.ok_injective readIdAt
                               unpack_replay call
                               obtain ⟨_, _, call⟩ := bind_eq_ok call
-                              obtain ⟨accepted, _, call⟩ := bind_eq_ok call
+                              obtain ⟨accepted, acceptedAt, call⟩ := bind_eq_ok call
                               cases accepted with
                               | inl _ => unpack_replay call; reject_replay call
                               | inr approved =>
                                 rcases approved with ⟨storedKind, allowed⟩
+                                have definition (isPartial : partialFlag = true) (admitted : allowed = true) :
+                                    ∃ value hints, storedKind = .Definition value hints := by
+                                  subst partialFlag
+                                  cases physicalKind <;>
+                                    simp only [Bool.true_eq, ↓reduceIte, not_true_eq_false, decide_false] at acceptedAt <;>
+                                    unwind acceptedAt
+                                  all_goals cases Result.ok_injective acceptedAt <;> first
+                                    | exact ⟨_, _, rfl⟩
+                                    | contradiction
                                 unpack_replay call
                                 split at call
-                                · obtain ⟨_, _, call⟩ := bind_eq_ok call
+                                · have permitted : allowed = true := by assumption
+                                  obtain ⟨_, _, call⟩ := bind_eq_ok call
                                   split at call
                                   · obtain ⟨key, keyAt, call⟩ := bind_eq_ok call
                                     obtain ⟨_, _, call⟩ := bind_eq_ok call
                                     cases Result.ok_injective call
                                     obtain ⟨kind, kindWire⟩ := kindRead
                                     obtain ⟨identity, identityWire⟩ := identityRead
-                                    exact ⟨keyAt, rfl, rfl, rfl, rfl, identityStart, kind, identity,
+                                    exact ⟨keyAt, rfl, rfl, rfl, rfl, fun isPartial => definition isPartial permitted, identityStart, kind, identity,
                                       kindWire, identityWire⟩
                                   · reject_replay call
                                 · reject_replay call
@@ -536,7 +547,7 @@ theorem declaration_payload_decoded {block : parse.artifact.decls.BlockReader}
       reads readPayload (remainingBytes reader) record (remainingBytes tail) ∧
       record.unsafeFlag = row.unsafe_ ∧ record.partialFlag = row.«partial» := by
   obtain ⟨unsafeFlag, partialFlag, _, operands, typeRef, _, _, _, _, _, header, _, _, _, _,
-    _, _, _, unsafeAt, partialAt, _, kind, identity, kindRead, identityRead⟩ :=
+    _, _, _, unsafeAt, partialAt, _, _, kind, identity, kindRead, identityRead⟩ :=
     declaration_payload_header call
   exact ⟨⟨unsafeFlag, partialFlag, operands.map (wireRow ∘ Prod.fst), wireRow typeRef, kind, identity⟩,
     read_payload_of_fields header kindRead identityRead, unsafeAt.symm, partialAt.symm⟩

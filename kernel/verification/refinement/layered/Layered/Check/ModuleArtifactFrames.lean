@@ -137,6 +137,26 @@ theorem enter_module_artifacts_ready (arc : ArcGetMutLaw)
     obtain ⟨saved, flag, _⟩ := mask.1 row member
     exact partialDef row saved flag
 
+/-- The mask leaves only unmasked definitions with the partial bit set. -/
+theorem SourcePartialDefinitions.enter_module {before after : parse.Input}
+    {module : U32} {text : Str} {imports : Slice U32} {axioms : Slice (U32 × U32)}
+    {prior : U32 → Option env.Decl} (definitions : SourcePartialDefinitions before)
+    (arc : ArcGetMutLaw) (table : EnvRows before.env prior) (empty : before.views.partial_definitions.val = [])
+    (call : parse.views.Input.enter_module_view before module text imports axioms = Result.ok (.Ok (), after)) :
+    SourcePartialDefinitions after := by
+  obtain ⟨_, visible, mask, _⟩ := enter_module_mask_frame arc table empty call
+  intro key row found partialFlag
+  have atRow := (env_get_rows visible key row).mp found
+  have unmasked : ∀ saved ∈ after.views.partial_definitions.val, saved.name ≠ key := by
+    intro saved member same
+    obtain ⟨_, _, replaced, replacedAt, unflagged, _⟩ := mask.1 saved member
+    rw [same, atRow] at replacedAt
+    have equal := Option.some.inj replacedAt
+    rw [← equal, partialFlag] at unflagged
+    cases unflagged
+  have original := (mask.2 key unmasked).symm.trans atRow
+  exact definitions key row ((env_get_rows table key row).mpr original) partialFlag
+
 /-- Restore artifact readiness from the same checkpoint that supplied the
 environment and registry journals. -/
 theorem artifact_ready_restored {input after saved : parse.Input} {mark : parse.views.ViewsMark}
@@ -300,5 +320,46 @@ theorem ReaderBinds.after_ready {H : Type} {inst : parse.artifact.SectionHasher 
       exact trace.quotient_text columns (List.mem_of_find?_eq_some hit) kind textAt
   · simp [afterMask]
   · simp [PendingBlockGroups, afterBlocks]
+
+theorem ReaderBinds.after_partial_definitions {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
+    (unmasked : before.views.partial_definitions.val = []) (definitions : SourcePartialDefinitions before) :
+    SourcePartialDefinitions after := by
+  obtain ⟨blocks, trace, _, afterTable, _⟩ := call.committed_rows arc mapErr mapErrOk table unmasked
+  intro key row found partialFlag
+  have published := (env_get_rows afterTable key row).mp found
+  unfold installedByKey at published
+  cases member : blocks.flatten.find? (fun row => row.name == key) with
+  | none =>
+    rw [member, Option.orElse_none] at published
+    exact definitions key row ((env_get_rows table key row).mpr published) partialFlag
+  | some decoded =>
+    rw [member, Option.orElse_some] at published
+    cases Option.some.inj published
+    exact trace.partial_definitions _ (List.mem_of_find?_eq_some member) partialFlag
+
+theorem WriterBinds.after_partial_definitions {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (mark : cp.module.views.current = none) {rows : U32 → Option env.Decl} (table : EnvRows before.env rows)
+    (ready : ArtifactsReady before) (definitions : SourcePartialDefinitions before) : SourcePartialDefinitions after := by
+  obtain ⟨jobs, pending, batch, inactive⟩ := call.inner_idle mapErrOk mark
+  obtain ⟨_, _, _, ⟨closedRows, closedTable⟩, rowAt⟩ := call.inner_rows arc mapErrOk table
+  have afterTable := (call.publish.committed arc mapErr mapErrOk jobs pending batch inactive).2.2.2.2 closedRows closedTable
+  intro key row found partialFlag
+  have read := (env_get_rows closedTable key row).mpr ((env_get_rows afterTable key row).mp found)
+  rcases rowAt key row read with original | ⟨saved, _⟩
+  · exact definitions key row original partialFlag
+  · exact ready.savedDefinitions row saved
 
 end Layered.Check.ModuleCodec

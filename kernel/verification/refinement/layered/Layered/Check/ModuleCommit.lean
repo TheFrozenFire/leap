@@ -2,6 +2,7 @@ import Layered.Check.ModuleInstallRows
 import Layered.Check.Transaction
 import Layered.Check.FlushFrames
 import Layered.Check.ModuleOpen
+import Layered.Check.ModuleOwnerJournal
 
 /-! # Declaration and registry lookups across artifact checkpoint closes -/
 
@@ -172,6 +173,64 @@ private theorem commit_views_lookups {before after : parse.views.ModuleViews}
       all_goals simp [markAt, core.option.Option.is_none] at outer
   exact ⟨fun key => kept.1.symm ▸ word_map_commit_get committed key,
     fun key => kept.2.1.symm ▸ word_map_commit_get copyAt key, kept.2.2⟩
+
+private theorem clear_view_preserves_numbering {before after : parse.views.ModuleViews}
+    (call : before.clear_view = Result.ok after) :
+    after.owners = before.owners ∧ after.next_row = before.next_row := by
+  unfold parse.views.ModuleViews.clear_view at call
+  unwind call
+  all_goals cases Result.ok_injective call; exact ⟨rfl, rfl⟩
+
+/-- The active or inactive view returned by rollback uses the owner journal's
+restored map, the recorded row counter and the recorded writing-vector extent. -/
+theorem rollback_owner_views {before after saved : parse.views.ModuleViews}
+    {terms : term.Terms} {environment : env.Environment} {mark : parse.views.ViewsMark}
+    {snapshots : List OwnerSnapshot}
+    (call : before.rollback terms environment mark = Result.ok after)
+    (journal : OwnerJournaled before.owners (snapshots ++ [ownerSnapshot saved.owners]))
+    (backing : before.owners.base = saved.owners.base) :
+    OwnerJournaled after.owners snapshots ∧
+    (∀ key, storage.packed.OwnerMap.lookup_entry after.owners key =
+      storage.packed.OwnerMap.lookup_entry saved.owners key) ∧
+    after.current = mark.current ∧ after.next_row = mark.next_row ∧
+    after.installed_blocks.val = before.installed_blocks.val.take mark.blocks.val := by
+  unfold parse.views.ModuleViews.rollback at call
+  iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨owners, ownerRollback, call⟩ := bind_eq_ok call
+  iterate 7 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨blocks, truncated, call⟩ := bind_eq_ok call
+  obtain ⟨⟨direct, mask⟩, _, call⟩ := bind_eq_ok call
+  obtain ⟨cleared, clearedAt, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, clearCurrent, _, clearBlocks⟩ := clear_view_frame clearedAt
+  obtain ⟨clearOwners, clearRow⟩ := clear_view_preserves_numbering clearedAt
+  obtain ⟨retained, savedAt, base⟩ := owner_journal_rollback journal ownerRollback
+  have blockContents : blocks.val = before.installed_blocks.val.take mark.blocks.val := by
+    unfold alloc.vec.Vec.truncate at truncated
+    cases Result.ok_injective truncated
+    change (Slice.from _ _).val = _
+    simp only [Slice.from_val]
+  have atReturn : after.owners = owners ∧ after.next_row = mark.next_row ∧
+      after.current = mark.current ∧ after.installed_blocks = blocks := by
+    dsimp only at call
+    split at call
+    · obtain ⟨⟨verdict, selected⟩, selectedAt, call⟩ := bind_eq_ok call
+      cases verdict with
+      | Err _ => simp [core.result.Result.expect] at call
+      | Ok value =>
+        cases value
+        change Aeneas.Std.bind (Result.ok (() : Unit)) (fun _ => Result.ok selected) = Result.ok after at call
+        rw [bind_ok] at call
+        cases Result.ok_injective call
+        obtain ⟨active, vector, fields⟩ := select_all_keeps_owner_state selectedAt
+        exact ⟨(congrArg (fun f => f.2.2.1) fields).trans clearOwners,
+          (congrArg Prod.fst fields).trans clearRow, active.trans clearCurrent, vector.trans clearBlocks⟩
+    · cases Result.ok_injective call
+      exact ⟨clearOwners, clearRow, clearCurrent, clearBlocks⟩
+  obtain ⟨ownerAt, offset, active, blockAt⟩ := atReturn
+  refine ⟨ownerAt.symm ▸ retained, fun key => ?_, active, offset, ?_⟩
+  · rw [ownerAt]
+    exact owner_snapshot_lookup savedAt (base.trans backing) key
+  · rw [blockAt, blockContents]
 
 /-- The registry journal restores lookup against the saved inactive view.
 The same rollback clears its mask and truncates its pending writing vector. -/

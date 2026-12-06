@@ -57,6 +57,12 @@ def PendingBlockGroups (input : parse.Input) : Prop :=
     ∀ row group, env.Environment.get input.env key = ok (.Ok row) → pendingGroup row = ok group →
       (group = .Single → block.val.length = 1) ∧ group ≠ .BootstrapInductive
 
+/-- Source-installed partial rows have bodies in the effective table. An active
+mask saves such a row and replaces it with an axiom whose partial flag is false. -/
+def SourcePartialDefinitions (input : parse.Input) : Prop :=
+  ∀ key row, env.Environment.get input.env key = ok (.Ok row) → row.«partial» = true →
+    ∃ value hints, row.kind = .Definition value hints
+
 /-- The registry and pending block facts for reachable source inputs. -/
 structure ArtifactsReady (input : parse.Input) : Prop where
   registry : RegistryNamesDecode input
