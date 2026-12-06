@@ -98,9 +98,12 @@ part() {
 # toolchain built by leap).
 deps_sets() { printf '%s\n' 'core core' 'lean toolchain' 'comppoly mathlib' 'aeneas mathlib' 'compstark compstark-deps' 'ours lean'; }
 
-# deps_stale: whether the set of any part the run completed differs from the published one in format or modules.
+# deps_stale: whether the set of any part the run completed differs from the published one in format or modules, or
+# the run's toolchain set (part leap) from its revision's published one in its core-key, which the run's sets, the same
+# as the published ones when its changes left our Lean core's build as it was, then record.
 deps_stale() {
   local p part
+  [ ! -e "$out/leap.done" ] || [ "$(cat "$out/leap/set/core-key")" = "$(cat "$HOME/code/leap-scratch/deps/leap/$(python3 -B "$REMOTE_DIR/leapmeta-key.py" dir "$(cat "$out/revision")")/core-key" 2> /dev/null)" ] || return 0
   while read -r p part; do
     [ -e "$out/$part.done" ] || continue
     [ "$(cat "$out/$part/set/format" "$out/$part/set/modules.txt" | sha256sum)" = \
