@@ -286,4 +286,20 @@ theorem uniform_gate_noLit {t t' : term.Terms} {ev : env.Environment} {names : a
   · rw [hstr hg] at hok
     cases Result.ok_injective hok
 
+/-- A scoped telescope's binder types reach only the allowed locals and earlier binders. -/
+theorem TeleScoped.frees : ∀ {F : Nat → Prop} {qs : List (U32 × RawTerm)}, TeleScoped F qs →
+    ∀ k (hk : k < qs.length) i, RawFree (qs[k]'hk).2 i → F i ∨ ∃ j, ∃ hj : j < k, (qs[j]'(by omega)).1.val = i
+  | _, [], _, k, hk, _, _ => absurd hk (by simp)
+  | F, q :: qs, ⟨h1, h2⟩, k, hk, i, hi => by
+    cases k with
+    | zero =>
+      obtain ⟨u, rfl, hu⟩ := RawFree.freeIn hi
+      exact .inl (h1 u hu)
+    | succ k =>
+      rcases TeleScoped.frees h2 k (by simpa using hk) i hi with h | ⟨j, hj, hji⟩
+      · rcases h with h | h
+        · exact .inl h
+        · exact .inr ⟨0, by omega, h.symm⟩
+      · exact .inr ⟨j + 1, by omega, hji⟩
+
 end Layered.Check
