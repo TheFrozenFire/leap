@@ -131,4 +131,56 @@ theorem CtorTele.lit (hL : LitFrame W g F k' T Δ) {ckF : check.Checker} {np : U
 
 end
 
+theorem LitWorld.mono {W : World} {g : LitGate} {F F' : Nat → Prop} (hF : ∀ i, F i → F' i) (h : LitWorld W g F) :
+    LitWorld W g F' := fun n d hd =>
+  ⟨(h n d hd).1.mono hF, fun v hints hk => ((h n d hd).2.1 v hints hk).mono hF,
+    fun np ni nm nmin rules k ind hk r hr => ((h n d hd).2.2 np ni nm nmin rules k ind hk r hr).mono hF⟩
+
+/-- The locals of an ordered run whose type terms hold no gated literal and reach only earlier locals hold no
+gated literal in the table, as the evaluations of their type terms. -/
+theorem litTable_of_run {W : World} {g : LitGate} {k' : nbe.Known} {T : LocalTable} {Δ : Ctx}
+    {en : nbe.Engine} {qs : List (U32 × RawTerm)}
+    (hK : KnownAgrees W.known k' g) (hW : LitWorld W g (fun _ => False))
+    (hn : ∀ x, W.node x = arenaCell en.t.scope.nodes x.val)
+    (hopen : ∀ lid l, T Δ.context lid = some l →
+      ∃ tyE, en.locals.val[l.index]? = some (tyE, l.value) ∧ Replays W T Δ (.eval CEnv.empty tyE l.ty))
+    (hcur : OFrame T Δ (.dependent Δ.context) Δ)
+    (hloc : ∀ q ∈ qs, ∃ ty, en.locals.val[q.1.val]? = some (ty, none) ∧
+      RawTermDenotes (arenaCell en.t.scope.nodes) ty q.2)
+    (hraw : ∀ k (hk : k < qs.length), ¬ RawHasLit g (qs[k]'hk).2 ∧
+      ∀ i, RawFree (qs[k]'hk).2 i → ∃ j, ∃ hj : j < k, (qs[j]'(by omega)).1.val = i) :
+    LitTable W g (fun i => ∃ q ∈ qs, q.1.val = i) T Δ.context := by
+  let Fk : Nat → Nat → Prop := fun k i => ∃ j, ∃ hj : j < k, ∃ hjq : j < qs.length, (qs[j]'hjq).1.val = i
+  have key : ∀ k (hk : k < qs.length), ∀ lid l, T Δ.context lid = some l → l.index = (qs[k]'hk).1.val →
+      LitVal W g (Fk k) l.ty ∧ l.value = none := by
+    intro k
+    induction k using Nat.strong_induction_on with
+    | _ k ih =>
+      intro hk lid l hl hidx
+      obtain ⟨tyE, hget, hev⟩ := hopen lid l hl
+      obtain ⟨ty, hty, hraw'⟩ := hloc _ (List.getElem_mem hk)
+      rw [hidx, hty] at hget
+      obtain ⟨hte, hval⟩ := Prod.mk.inj (Option.some.inj hget)
+      subst hte
+      have hT : LitTable W g (Fk k) T Δ.context := by
+        intro lid' l' hl' hF'
+        obtain ⟨j, hj, hjq, hji⟩ := hF'
+        obtain ⟨h1, h2⟩ := ih j hj hjq lid' l' hl' hji.symm
+        refine ⟨h1.mono fun i ⟨j', hj', hjq', h'⟩ => ⟨j', by omega, hjq', h'⟩, fun e he => ?_⟩
+        rw [h2] at he
+        cases he
+      have hlt : LitTerm W g (Fk k) ty := RawTermDenotes.litTerm hn hraw' (hraw k hk).1 fun i hi => by
+        obtain ⟨j, hj, hji⟩ := (hraw k hk).2 i hi
+        exact ⟨j, hj, by omega, hji⟩
+      have hout := (Derives.lit_transport_of hK (LitWorld.mono (fun _ h => h.elim) hW) (hev Δ hcur) (hT.ctx hcur)
+        (show LitInputs W g (Fk k) (.eval CEnv.empty ty l.ty) from ⟨litEnvFor_empty _ _ _ _, hlt⟩)).1
+      exact ⟨hout, hval.symm⟩
+  intro lid l hl hF
+  obtain ⟨q, hq, hqi⟩ := hF
+  obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hq
+  obtain ⟨h1, h2⟩ := key k hk lid l hl hqi.symm
+  refine ⟨h1.mono fun i ⟨j, _, hjq, h'⟩ => ⟨_, List.getElem_mem hjq, h'⟩, fun e he => ?_⟩
+  rw [h2] at he
+  cases he
+
 end Layered.Check
