@@ -1,5 +1,6 @@
 import Layered.Check.NdjsonLines
 import Layered.Check.EntryPhysCore
+import Layered.Check.EntryPhysNew
 
 /-!
 # The Physical Tables Between Entry Points
@@ -435,7 +436,7 @@ theorem M1EntryStep.physCore (hbv : BuiltinsValidateFrame) {p₀ p₁ : parse.In
     obtain ⟨-, hok, hlw, hinst, hnt, -⟩ := hC₀
     obtain ⟨h1, h2⟩ := flush_physCore hMapErrOk hArcGetMut hok hlw hinst hnt.flush hP hRust
     exact ⟨h1, fun _ => h2⟩
-  | @flushBatch inp inp' _ _ _ _ hArcGetMut hMapErrOk _ _ _ hRust _ =>
+  | @flushBatch inp inp' _ _ _ _ hArcGetMut hMapErrOk _ _ hRust _ =>
     dsimp only at hC₀ hC₁ hP ⊢
     obtain ⟨-, hok, hlw, hinst, hnt, -⟩ := hC₀
     obtain ⟨h1, h2⟩ := flush_physCore hMapErrOk hArcGetMut hok hlw hinst hnt.flush hP hRust
@@ -569,72 +570,5 @@ theorem M1EntryStep.physCore (hbv : BuiltinsValidateFrame) {p₀ p₁ : parse.In
 
 #print axioms M1EntryStep.physCore
 
-theorem indexMap_default_ok {P : U32 → Prop} {m : parse.IndexMap}
-    (h : parse.IndexMap.Insts.CoreDefaultDefault.default = Result.ok m) : IndexMapOK P m := by
-  unfold parse.IndexMap.Insts.CoreDefaultDefault.default at h
-  obtain ⟨v, hv, h⟩ := bind_eq_ok h
-  obtain ⟨hm, hhm, h⟩ := bind_eq_ok h
-  obtain ⟨o, -, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at hv
-  have hv' := (Result.ok_injective hv).symm
-  have hc : hm.contents = KernelModel.FiniteMap.empty := by
-    unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
-    obtain ⟨_, -, hhm⟩ := bind_eq_ok hhm
-    rw [← Result.ok_injective hhm]
-  refine ⟨fun x hx => ?_, fun k x hk => ?_⟩
-  · rw [hv'] at hx; simp [alloc.vec.Vec.new] at hx
-  · rw [hc] at hk; simp [fmLook, KernelModel.FiniteMap.empty] at hk
-
-/-- `Input::new` (`parse.rs:378-430`) starts with the tables of an entry point: the index maps hold the root name
-and level, nothing is recorded, and no mutual block is open. -/
-theorem input_new_entryPhys {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
-    {inp₀ : parse.Input} (hnew : parse.Input.new threads = Result.ok inp₀) : EntryPhys inp₀ := by
-  obtain ⟨⟨-, -, -, -, hnt, -⟩, -⟩ := input_new_coupled_init (K₀ := fun _ => True) hnew
-  unfold parse.Input.new at hnew
-  obtain ⟨t, ht, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨e, -, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨im, him, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨levels, hlevels, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨im1, him1, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨dg, hdg, hnew⟩ := bind_eq_ok hnew
-  simp only [node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
-  iterate 8 obtain ⟨_, -, hnew⟩ := bind_eq_ok hnew
-  cases Result.ok_injective hnew
-  have hlv : arenaCell t.u.levels (0#u32).val = some .Zero := (terms_new_invariants ht).2.2.2.2 0
-  have hsingle (im : parse.IndexMap) (him : parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter
-      (Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter (ingest.Index × U32) 1#usize)
-      (Array.make 1#usize [(ingest.Index.Small 0#u64, 0#u32)]) = Result.ok im) : ∀ {P : U32 → Prop}, P 0#u32 → IndexMapOK P im := by
-    intro P hP
-    unfold parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter at him
-    obtain ⟨m0, hm0, him⟩ := bind_eq_ok him
-    obtain ⟨it, hit, him⟩ := bind_eq_ok him
-    unfold parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter_loop at him
-    obtain ⟨⟨o, it1⟩, hn, him⟩ := bind_eq_ok him
-    simp only [Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter] at hit
-    cases Result.ok_injective hit
-    simp only [core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, StdModel.arrayIterator,
-      StdModel.arrayNext] at hn
-    cases Result.ok_injective hn
-    obtain ⟨m1, hm1, him⟩ := bind_eq_ok him
-    unfold parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter_loop at him
-    obtain ⟨⟨o2, it2⟩, hn2, him⟩ := bind_eq_ok him
-    simp only [core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, StdModel.arrayIterator,
-      StdModel.arrayNext] at hn2
-    cases Result.ok_injective hn2
-    cases Result.ok_injective him
-    exact indexMap_insert_ok (indexMap_default_ok hm0) hP hm1
-  have hown : dg.owner.val = [] := by
-    unfold parse.DepGraph.Insts.CoreDefaultDefault.default at hdg
-    simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at hdg
-    cases Result.ok_injective hdg
-    rfl
-  refine ⟨⟨⟨hsingle im him ⟨_, hnt.2.2.2.1⟩, hsingle levels hlevels ⟨_, hlv⟩, indexMap_default_ok him1⟩, rfl, hown, ?_⟩, rfl⟩
-  unfold DepClosed
-  simp only [Bool.false_eq_true, ↓reduceIte]
-  exact ⟨fun u x hm => by simp [MarkedB, memoFlag, alloc.vec.Vec.new] at hm,
-    fun u hm => by simp [MarkedB, memoFlag, alloc.vec.Vec.new] at hm, fun _ _ => rfl⟩
-
-#print axioms input_new_entryPhys
 
 end Layered.Check
