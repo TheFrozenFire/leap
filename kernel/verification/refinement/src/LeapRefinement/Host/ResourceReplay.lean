@@ -105,6 +105,26 @@ theorem heapEffect_arc_iff {A p pos h after predecessors} {owner : Activation p}
         simp [guard, eq_comm]
       · simp [guard, same]
 
+theorem heapEffect_capacity_iff {A p pos h after predecessors} {owner : Activation p}
+    {op : CapacityOp p} {reply : op.Reply} :
+    heapEffect h (⟨owner, .worker (.capacity op) reply⟩ : Label A p) pos = some (after, predecessors) ↔
+      (∃ tls, h.read ⟨.lane, owner.lane, .threadLocal⟩ = some tls) ∧
+      op.step h = some (reply, after) ∧ predecessors = [] := by
+  classical
+  cases lookup : h.read ⟨.lane, owner.lane, .threadLocal⟩ with
+  | none => simp [heapEffect, lookup, Option.bind]
+  | some tls =>
+    cases physical : op.step h with
+    | none => simp [heapEffect, lookup, WorkerOp.step, physical, Option.bind]
+    | some result =>
+      obtain ⟨r, updated⟩ := result
+      simp only [heapEffect, lookup, WorkerOp.step, physical]
+      change (guard (r = reply) >>= fun _ : Unit => some (updated, [])) = some (after, predecessors) ↔ _
+      by_cases same : r = reply
+      · subst r
+        simp [guard, eq_comm]
+      · simp [guard, same]
+
 theorem heapEffect_declaring_iff {A p pos h after predecessors} {owner : Activation p} {v ticket} :
     heapEffect h (⟨owner, .returnSite ⟨.declaring_parse_Input_install, (), v, ticket⟩⟩ : Label A p) pos =
         some (after, predecessors) ↔

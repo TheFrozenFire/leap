@@ -57,6 +57,14 @@ structure LimitsGuard (p : Nat) where
   lane : ResourceId p .lane
   saved : ScopedLimits p
 
+inductive ArenaVector where
+  | level | name | nameKey
+
+abbrev ArenaVector.Element : ArenaVector → Type
+  | .level => level_ast.Univ
+  | .name => alloc.sync.Arc Str
+  | .nameKey => env.NameKey
+
 /-- The channel tag and endpoint role are checked on every use of its nominal ID. -/
 inductive WorkerCell : IdKind → Type where
   | fifo (type : MessageKind) : WorkerCell .channel
@@ -70,6 +78,7 @@ inductive WorkerCell : IdKind → Type where
   | pool : WorkerCell .pool
   | externalFlag : WorkerCell .flag
   | arc (k : OpeningArc) : WorkerCell .allocation
+  | vector (k : ArenaVector) : WorkerCell .allocation
 
 def WorkerCell.Value (p : Nat) : {k : IdKind} → WorkerCell k → Type
   | _, .fifo kind => Channel p (Message p kind)
@@ -83,6 +92,7 @@ def WorkerCell.Value (p : Nat) : {k : IdKind} → WorkerCell k → Type
   | _, .pool => ResourceId p .mutex
   | _, .externalFlag => Bool
   | _, .arc k => ArcCell p k.Value
+  | _, .vector _ => Usize
 
 abbrev workerCells (p : Nat) : CellSignature := ⟨WorkerCell, WorkerCell.Value p⟩
 abbrev WorkerHeap (p : Nat) := Heap p (workerCells p)

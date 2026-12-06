@@ -25,6 +25,7 @@ public import LeapRefinement.Host.SessionProgram
 public import LeapRefinement.Host.ThreadEvents
 public import LeapRefinement.Host.ThreadProgram
 public import LeapRefinement.Host.InternerAllocation
+public import LeapRefinement.Host.ArenaCapacity
 public import LeapRefinement.Host.AttemptFinish
 public import LeapRefinement.Host.WorkerEvents
 public import LeapRefinement.Host.WorkerProgram
