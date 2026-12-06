@@ -922,7 +922,7 @@ theorem input_install_safe_ok
           rw [he4NM]; exact hand3,
     hknOK4, hknNew4, hE4, hvJobsVal, fun hr => ?_, hFinish⟩
   · have h1 := capture_after_reset (i := { self2 with dep_graph := dg })
-      (by change self2.context_reset = true; rw [hCore20.2.2.2.2.2.2.1]; exact hr) hctx3
+      (by change self2.context_reset = true; rw [show self2.context_reset = inp.context_reset from congrArg Prod.fst hCore20.2.2.2.2.2.2.1]; exact hr) hctx3
     change inp.generations.val < self3.context.generation.val
     rw [← hctxEq3, h1]
     change inp.generations.val < self2.generations.val + 1
@@ -983,7 +983,7 @@ private theorem display_outer_tables (inp : parse.Input) :
         unfold env.Environment.num_name at hnn
         exact ⟨hO1, hD1, fun hnt => (intern_name_tables (hnt1 hnt) hnn).1⟩
 
-private theorem display_name_outer_tables {inp inp' : parse.Input} {n d : U32}
+theorem display_name_outer_tables {inp inp' : parse.Input} {n d : U32}
     (h : parse.views.Input.display_name inp n = Result.ok (d, inp')) :
     InputOuterCtxEq inp' inp ∧ DepKeep inp' inp ∧ (NameTablesOK inp.env → NameTablesOK inp'.env) := by
   unfold parse.views.Input.display_name at h
@@ -1187,13 +1187,13 @@ theorem GenFrame.trans {a b c : parse.Input} (h1 : GenFrame a b) (h2 : GenFrame 
 theorem input_context_genFrame {inp out : parse.Input} {ctx : synthetic.Context}
     (h : parse.views.Input.context inp = Result.ok (ctx, out)) : GenFrame out inp := by
   rw [input_context_shape h]
-  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
+  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
 
 /-- Selecting a stage's package store keeps the outer fields and the dependency tables. -/
 theorem package_store_genFrame {inp taken : parse.Input} {ctx : synthetic.Context} {store : nbe.Store}
     (h : parse.Input.package_store inp ctx = Result.ok (store, taken)) : GenFrame taken inp := by
   obtain ⟨_, _, _, rfl, _⟩ := package_store_fields h
-  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
+  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
 
 private theorem validate_all_rules_outer_eq (n0 : U32)
     (iter1 : std.collections.hash.set.IntoIter U32 alloc.alloc.Global)
@@ -2552,7 +2552,7 @@ theorem declare_inner_arms {inp checked : parse.Input} {d : declaration.Declarat
           exact ⟨kindStr, s, decl, inp1, hks, hs, hr1, hqd, hfp⟩
       | MutualDefinitions defs safety => exact hdi
 
-private theorem declare_ok_dispatch_with {inp inp' : parse.Input} {d : declaration.Declaration}
+theorem declare_ok_dispatch_with {inp inp' : parse.Input} {d : declaration.Declaration}
     (hInnerFrame : ∀ inp1, declaration.Input.declare_inner inp d = Result.ok (.Ok (), inp1) →
       inp1.views.current = none ∧ inp1.transaction_failed = inp.transaction_failed)
     (h : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) :
