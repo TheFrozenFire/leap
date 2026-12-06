@@ -1016,4 +1016,83 @@ theorem dirWords_get : ∀ (lens : List U64) (i0 : Nat) (o : U64) (i : Nat), i <
       · rw [sh 2, h3, show i0 + 1 + i = i0 + (i + 1) by omega]; simp
       · rw [sh 3, h4]; simp [offAt]
 
+
+/-- Where section `i` starts in a finished stream. -/
+def natOff (secs : List (List U8)) (i : Nat) : Nat := 632 + ((secs.take i).map padTo8).flatten.length
+
+theorem padTo8_length (s : List U8) : (padTo8 s).length = alignUp8 s.length := by
+  simp only [padTo8, List.length_append, List.length_replicate, alignUp8, alignDown8]
+  omega
+
+theorem natOff_zero (secs : List (List U8)) : natOff secs 0 = 632 := by simp [natOff]
+
+theorem natOff_succ (secs : List (List U8)) (i : Nat) (h : i < secs.length) :
+    natOff secs (i + 1) = natOff secs i + alignUp8 secs[i].length := by
+  simp only [natOff, List.take_succ, List.getElem?_eq_getElem h, Option.toList_some, List.map_append,
+    List.flatten_append, List.length_append, List.map_cons, List.map_nil, List.flatten_cons,
+    List.flatten_nil, List.append_nil, padTo8_length]
+  omega
+
+theorem natOff_mono (secs : List (List U8)) {i j : Nat} (h : i ≤ j) : natOff secs i ≤ natOff secs j := by
+  induction j with
+  | zero => have : i = 0 := by omega
+            subst this; exact Nat.le_refl _
+  | succ j ih =>
+    by_cases hij : i = j + 1
+    · subst hij; exact Nat.le_refl _
+    · have := ih (by omega)
+      by_cases hj : j < secs.length
+      · rw [natOff_succ secs j hj]; omega
+      · simp only [natOff] at this ⊢
+        rw [List.take_of_length_le (by omega : secs.length ≤ j + 1)]
+        rw [List.take_of_length_le (by omega : secs.length ≤ j)] at this
+        exact this
+
+theorem natOff_mod8 (secs : List (List U8)) (i : Nat) : natOff secs i % 8 = 0 := by
+  induction i with
+  | zero => rw [natOff_zero]
+  | succ i ih =>
+    by_cases h : i < secs.length
+    · rw [natOff_succ secs i h]; simp only [alignUp8, alignDown8]; omega
+    · simp only [natOff] at ih ⊢
+      rw [List.take_of_length_le (by omega : secs.length ≤ i + 1)]
+      rw [List.take_of_length_le (by omega : secs.length ≤ i)] at ih
+      exact ih
+
+theorem natOff_all (secs : List (List U8)) (h : secs.length = 17) :
+    natOff secs 17 = 632 + (writerBody secs List.nil).length := by
+  simp [natOff, writerBody, List.take_of_length_le (by omega : secs.length ≤ 17)]
+
+theorem alignStep_val {o len : U64} (h : o.val + len.val + 7 < 2 ^ 64) :
+    (alignStep o len).val = alignUp8 (o.val + len.val) := by
+  rw [alignStep, and_not7_val, UScalar.wrapping_add_val_eq, UScalar.wrapping_add_val_eq,
+    show (7#u64 : U64).val = 7 from rfl, UScalar.size_def, show UScalarTy.U64.numBits = 64 from rfl]
+  rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+  rfl
+
+theorem offAt_val (secs : List (List U8)) (h17 : secs.length = 17) (hb : natOff secs 17 < 2 ^ 64) :
+    ∀ i, i ≤ 17 → (offAt (secLens secs) (u64of 632) i).val = natOff secs i := by
+  intro i
+  induction i with
+  | zero => intro _; simp [offAt, u64of_val, natOff_zero]
+  | succ i ih =>
+    intro hi
+    have hlt : i < secs.length := by omega
+    have hi' := ih (by omega)
+    have hle := natOff_mono secs (show i + 1 ≤ 17 by omega)
+    rw [natOff_succ secs i hlt] at hle ⊢
+    have hlen : (u64of secs[i].length).val = secs[i].length := by
+      rw [u64of_val, Nat.mod_eq_of_lt]; simp only [alignUp8, alignDown8] at hle; omega
+    have e : offAt (secLens secs) (u64of 632) (i + 1) = alignStep (offAt (secLens secs) (u64of 632) i) (u64of secs[i].length) := by
+      simp only [offAt, secLens, List.map_take]
+      rw [List.take_succ, List.getElem?_map, List.getElem?_eq_getElem hlt]
+      simp [List.foldl_append]
+    have h8 := natOff_mod8 secs 17
+    have hbd : (offAt (secLens secs) (u64of 632) i).val + (u64of secs[i].length).val + 7 < 2 ^ 64 := by
+      rw [hi', hlen]; simp only [alignUp8, alignDown8] at hle; omega
+    rw [e, alignStep_val hbd, hi', hlen]
+    have := natOff_mod8 secs i
+    simp only [alignUp8, alignDown8]
+    omega
+
 end Leap.Image
