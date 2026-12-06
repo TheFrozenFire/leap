@@ -18,21 +18,6 @@ namespace Layered.Check
 
 /-! ### Free locals of raw terms -/
 
-theorem freeIn_frees {i : U32} {qs : List (U32 × RawTerm)} {x : RawTerm}
-    (hx : x ∈ qs.map fun q => RawTerm.free q.1) (h : FreeIn i x) : ∃ q ∈ qs, q.1 = i := by
-  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
-  exact ⟨q, hq, h⟩
-
-theorem freeIn_spine_arg {i : U32} : ∀ {r x : RawTerm}, x ∈ (RawTerm.spine r).2 → FreeIn i x → FreeIn i r
-  | .app f a, x, hx, h => by
-    simp only [RawTerm.spine, List.mem_append, List.mem_singleton] at hx
-    rcases hx with hx | rfl
-    · exact .inl (freeIn_spine_arg hx h)
-    · exact .inr h
-  | .bound _, _, hx, _ | .free _, _, hx, _ | .sort _, _, hx, _ | .const _ _, _, hx, _
-  | .lam _ _, _, hx, _ | .pi _ _, _, hx, _ | .letE _ _ _, _, hx, _ | .proj _ _ _, _, hx, _
-  | .natLit _, _, hx, _ | .strLit _, _, hx, _ => by simp [RawTerm.spine] at hx
-
 theorem freeIn_peelRaw {i : U32} {r rbF : RawTerm} {m : Nat} (h : PeelRaw r m rbF) (hi : FreeIn i rbF) :
     FreeIn i r := by
   induction h with
