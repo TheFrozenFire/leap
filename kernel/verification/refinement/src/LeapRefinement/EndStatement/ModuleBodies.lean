@@ -52,6 +52,52 @@ theorem checkpointBody_return {input after : parse.Input}
     obtain ⟨ticket, cursorAt⟩ := (takeReply_ok_iff ..).mp readOwner
     exact .inr ⟨settled, mid, counter, owner, ticket, tail, flushed, staticCounter, cursorAt, returned⟩
 
+theorem afterFlushBody_owner {input after : parse.Input} {owner : Option U64}
+    {cp : parse.transaction.Checkpoint} {q rest : Cursor signature}
+    (call : (afterFlushBody input owner).implementation.core q = Result.ok ((core.result.Result.Ok cp, after), rest)) :
+    owner = some cp.owner := by
+  change Std.bind (liftCore (core.option.Option.ok_or owner (toStr "checkpoint identities exhausted")) q) _ = _ at call
+  cases owner with
+  | none =>
+    have step : liftCore (σ := signature) (core.option.Option.ok_or (none : Option U64)
+        (toStr "checkpoint identities exhausted")) q = Result.ok (.Err (toStr "checkpoint identities exhausted"), q) := by
+      simp [liftCore, core.option.Option.ok_or, bind_ok]
+    rw [step, bind_ok] at call
+    obtain ⟨_, refusal, done_⟩ := bind_eq_ok call
+    cases Result.ok_injective done_
+    obtain ⟨_, _, refusal⟩ := bind_eq_ok refusal
+    cases (Prod.mk.inj (Result.ok_injective refusal)).1
+  | some value =>
+    have step : liftCore (σ := signature) (core.option.Option.ok_or (some value)
+        (toStr "checkpoint identities exhausted")) q = Result.ok (.Ok value, q) := by
+      simp [liftCore, core.option.Option.ok_or, bind_ok]
+    rw [step, bind_ok] at call
+    obtain ⟨⟨t, mid⟩, _, call⟩ := bind_eq_ok call
+    obtain ⟨⟨⟨r, env⟩, tail⟩, _, call⟩ := bind_eq_ok call
+    cases r with
+    | Err err =>
+      obtain ⟨_, refused, done_⟩ := bind_eq_ok call
+      cases Result.ok_injective refused
+      cases Result.ok_injective done_
+    | Ok ledger =>
+      obtain ⟨⟨status, out⟩, allocate, done_⟩ := bind_eq_ok call
+      cases Result.ok_injective done_
+      iterate 7 obtain ⟨_, _, allocate⟩ := bind_eq_ok allocate
+      cases (Prod.mk.inj (Result.ok_injective allocate)).1
+      rfl
+/-- A successful checkpoint's draw lies between its flush instructions and its allocation instructions. -/
+theorem checkpointBody_owner_between {input after : parse.Input} {cp : parse.transaction.Checkpoint}
+    {q rest : Cursor signature} (run : (checkpointBody input).core q = Result.ok ((.Ok cp, after), rest)) :
+    ∃ (before afterDraw : Cursor signature) (arg : Generated.Arg .draw_parse_transaction_Input_checkpoint)
+      (ticket : Nat), q = before ++ ⟨.draw_parse_transaction_Input_checkpoint, arg, some cp.owner, ticket⟩ ::
+        (afterDraw ++ rest) := by
+  rcases checkpointBody_return run with ⟨_, impossible, _⟩ |
+    ⟨settled, mid, counter, owner, ticket, tail, flush, _, atDraw, allocate⟩
+  · cases impossible
+  · obtain ⟨before, atFlush, _⟩ := (flushCore input).factors.recover _ _ _ flush
+    obtain ⟨afterDraw, atEnd, _⟩ := (afterFlushBody settled owner).implementation.factors.recover _ _ _ allocate
+    exact ⟨before, afterDraw, counter, ticket, by rw [atFlush, atDraw, atEnd, afterFlushBody_owner allocate]⟩
+
 def rollbackModuleBody :
     host_impl% signature sourceCall for parse.artifact.Input.rollback_module_artifact := by
   intros
