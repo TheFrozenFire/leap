@@ -31,10 +31,19 @@ def PageOK {D T : Type} (dec : Kernel.storage.Decoder D T) (image : alloc.sync.A
     (len : Usize) (i : Usize) : Prop :=
   i.val < len.val ∧ i.val / 64 * 64 + 64 ≤ Usize.max ∧ ∃ vs, pageValues dec image len.val i.val = Result.ok vs
 
+/-- The layout an arena's reads agree on: materialized values within the base, the image prefix
+within the sealed part, and the whole arena within `usize` (`Base::get_with_tail` reads the tail
+at a wrapped index). -/
+structure MappedBaseWF {T : Type} (a : Kernel.verified_arena.Arena T) : Prop where
+  values : a.base.values.val.length ≤ a.base.len.val
+  sealed : ∀ fl, a.base.flat = some fl → fl.prefix_len.val ≤ fl.sealed_len.val
+  bounded : a.base.len.val + a.tail.val.length ≤ Usize.max
+
 def UncachedAgrees : Prop :=
   ∀ {D T : Type} (dec : Kernel.storage.Decoder D T) (image : alloc.sync.Arc Kernel.flat.Image) (len : Usize)
     (a : Kernel.verified_arena.Arena T) (i : Usize) (v : T),
-    ProvAt dec image len a.base → PagesFamilyReturn dec image len → PagesFamilyHostReads dec image len →
+    MappedBaseWF a → ProvAt dec image len a.base → PagesFamilyReturn dec image len →
+    PagesFamilyHostReads dec image len →
     (∀ fl, a.base.flat = some fl → i.val < fl.prefix_len.val → PageOK dec image len i) →
     UncachedEntry dec image a i v → arenaCell a i.val = some v
 
