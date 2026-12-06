@@ -154,6 +154,53 @@ private theorem eval_returns {α : Type} (b : Body α) :
   | inl out => cases Result.ok_injective run; exact .done step
   | inr next => exact .more step (ih next mid a rest run)
 
+/-- The entry and return of each consumed instruction, in cursor order. -/
+def cursorEvents (q : Cursor Generated.signature) : List BindEvent :=
+  q.flatMap fun r => [.enter r.ticket r.site r.arg, .leave r]
+
+private theorem Returns.to_prefix {α : Type} {b : Body α} {frame : b.Frame}
+    {q rest : Cursor Generated.signature} {value : α} (run : Returns b frame q value rest) :
+    ∃ used last, q = used ++ rest ∧
+      BodyPrefix b (.running frame) (cursorEvents used) (.running last) ∧ b.next last = .done value := by
+  induction run with
+  | @done frame q value rest step =>
+    cases shape : b.next frame with
+    | reduce _ => simp [Body.step, shape, pureCore] at step
+    | read site arg resume =>
+      simp only [Body.step, shape] at step
+      obtain ⟨_, _, out⟩ := bind_eq_ok step
+      cases Result.ok_injective out
+    | done a =>
+      simp only [Body.step, shape, pureCore] at step
+      obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective step)
+      cases Sum.inl.inj same
+      exact ⟨[], frame, rfl, .stop _, shape⟩
+    | fail _ | diverge | unwind _ | abort _ => simp [Body.step, shape] at step
+  | @more frame next q mid value rest step tail ih =>
+    obtain ⟨used, last, span, after, finish⟩ := ih
+    cases shape : b.next frame with
+    | reduce moved =>
+      simp only [Body.step, shape, pureCore] at step
+      obtain ⟨moved, rfl⟩ := Prod.mk.inj (Result.ok_injective step)
+      cases Sum.inr.inj moved
+      exact ⟨used, last, span, .reduce shape after, finish⟩
+    | read site arg resume =>
+      simp only [Body.step, shape] at step
+      obtain ⟨⟨reply, remaining⟩, read, out⟩ := bind_eq_ok step
+      obtain ⟨moved, rfl⟩ := Prod.mk.inj (Result.ok_injective out)
+      cases Sum.inr.inj moved
+      obtain ⟨ticket, rfl⟩ := (takeReply_ok_iff ..).mp read
+      exact ⟨_ :: used, last, congrArg (List.cons _) span, .enter shape (.leave shape after), finish⟩
+    | done _ => simp [Body.step, shape, pureCore] at step
+    | fail _ | diverge | unwind _ | abort _ => simp [Body.step, shape] at step
+
+theorem Body.finished_of_eval {α : Type} {b : Body α} {q : Cursor Generated.signature}
+    {value : α} (run : b.eval b.entry q = Result.ok (value, [])) :
+    b.finished (cursorEvents q) value := by
+  obtain ⟨used, last, span, prefixRun, final⟩ := (eval_returns b _ _ _ _ run).to_prefix
+  rw [span, List.append_nil]
+  exact ⟨last, prefixRun, final⟩
+
 private theorem Returns.in_next {α β : Type} {b : Body α} {g : α → Body β} {a : α}
     {frame : (g a).Frame} {q rest : Cursor Generated.signature} {value : β}
     (run : Returns (g a) frame q value rest) :
