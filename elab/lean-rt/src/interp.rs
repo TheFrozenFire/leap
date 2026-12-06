@@ -4594,11 +4594,11 @@ mod tests {
         let constant = ir(&mut rt, "allocated_constant", 0, vec![Op::Unreachable], vec![]);
         rt.fns[constant as usize].head.as_mut().unwrap().ret = Ty::Object;
         rt.inits.insert(constant, initializer);
+        // The constant's value is persistent: reading it takes no reference to release.
         for _ in 0..2 {
             let start = heartbeats();
-            let v = rt.call(constant, &[]).unwrap() as O;
+            rt.call(constant, &[]).unwrap();
             assert_eq!(heartbeats(), start);
-            dec(v);
         }
     }
 
