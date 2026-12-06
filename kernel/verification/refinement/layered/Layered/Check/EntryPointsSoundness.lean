@@ -921,7 +921,7 @@ theorem storePool_extend_rows
         exact (staticWorld_natOp_of_cell hcE.namesWF hcE'.namesWF ((hxNm _ _ hx).trans hx.symm)).symm.trans hnew))
         hcE hcE' hSub
     exact ⟨rfl, rows', G, fun _ => rfl, hckn', hcE', hcinv', hcloc⟩
-  have stale : ∀ ctx, ctx.generation = inp'.context.generation → tag.generation = ctx.generation →
+  have stale : ∀ ctx : synthetic.Context, ctx.generation = inp'.context.generation → tag.generation = ctx.generation →
       inp.generations.val < inp'.context.generation.val → False := by
     intro ctx h1 h2 hlt
     have : tag.generation.val = inp'.context.generation.val := by rw [h2, h1]
@@ -943,7 +943,7 @@ theorem storePool_extend_rows
     · rcases hCtxStep with ⟨hcc, _⟩ | hlt
       · rw [hc, hcc] at same ⊢
         exact transport inp.context (.captured (hnot hcc)) same
-      · exact (stale job.context hc same hlt).elim
+      · exact (stale job.context (by rw [hc]) same hlt).elim
   | batch hpb _ => rw [hPb] at hpb; cases hpb
 
 theorem staticWorld_levels_eval {t : term.Terms} {ev : env.Environment}
@@ -2405,9 +2405,6 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
       M1EntryStep (inp, T₀)
         (inp', ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩)
 
-/-- The quotient type `Quot` declared from `inp` by `quotient::declare` and `finish_package`: under the
-premises of the typed `declareQuotType`, the logical world gains `.quot` and the coupling moves to the new
-target. Shared by the typed `declare` and the NDJSON `quot` record. -/
 /-- A quotient package keeps the input's context-reset flag. -/
 theorem quotient_package_reset {inp inp1 inp' : parse.Input} {decl : env.Decl} {kindStr : Str}
     (hqd : quotient.declare inp decl kindStr = Result.ok (.Ok (), inp1))
@@ -2415,6 +2412,9 @@ theorem quotient_package_reset {inp inp1 inp' : parse.Input} {decl : env.Decl} {
     inp'.context_reset = inp.context_reset :=
   (finish_package_ok hfp).2.2.2.2.2.2.2.2.2.2.2.2.1.trans (quotient_declare_outer_tables hqd).1.2.2.2
 
+/-- The quotient type `Quot` declared from `inp` by `quotient::declare` and `finish_package`: under the
+premises of the typed `declareQuotType`, the logical world gains `.quot` and the coupling moves to the new
+target. Shared by the typed `declare` and the NDJSON `quot` record. -/
 theorem quot_type_step {inp inp1 inp' : parse.Input} {decl : env.Decl} {s : String} {kindStr : Str}
     {T₀ : M1Target} (hE₀ : EnvWF T₀.E) (hC₀ : M1InputCoupled inp T₀)
     (hWA₀ : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T₀.g T₀.K
@@ -3003,19 +3003,6 @@ theorem quot_member_step {inp inp1 inp' : parse.Input} {dName : U32} {dParams : 
 /-- `flush` with no queued job (`parse.rs:2079-2083`) keeps the coupling with the flush name tables, the
 interning table and the name keys, and leaves the logical world where it was. -/
 theorem flush_empty_stepF {inp inp' : parse.Input} {T : M1Target}
-    (hPool : ∀ {T0 F : Type} (inst : core.ops.function.FnOnce F Unit (T0 × Bool))
-      (f : F) (h : parse.checkers.Handle T0) (res : T0),
-      parse.checkers.run inst f = Result.ok (.Ok h) →
-      parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hCatch : ∀ {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O))
-      (s : S) (o o' : O) (f : F) (r : R),
-      parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
-      inst.call_once f (s, o) = Result.ok (r, o'))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
-      (back : Option (storage.Base α) → storage.Base α),
-      alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
-      (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
       core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
@@ -3710,7 +3697,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
     dsimp only at hE₀ hC₀ hWA₀ ⊢
     have hnt : NameTablesOK inp.env := by obtain ⟨_, _, _, _, h, _⟩ := hC₀; exact h
     obtain ⟨⟨hi, hk⟩, ⟨⟨st, hCF, hst⟩⟩⟩ :=
-      flush_empty_stepF hPool hCatch hArcGetMut hMapErrOk hEmpty hRust hE₀ hC₀.toF hWA₀
+      flush_empty_stepF hMapErrOk hEmpty hRust hE₀ hC₀.toF hWA₀
     exact ⟨hE₀, ⟨⟨st, hCF.toFull hnt hi hk, hst⟩⟩⟩
   | @flushBatch inp inp' T₀ T₁ hPool hCatch hArcGetMut hMapErrOk gOf
       hJobsKindOrName hJobsWorld hRust admit =>
@@ -4545,11 +4532,11 @@ theorem m1_chain_new_level_node_declare_flush
        (fun _ hofL => by dsimp [litC, B₇] at hofL; cases hofL)⟩
       (fun cname _ _ _ _ _ _ _ _ hauth => by rw [hW76Eq] at hauth; exact (hNoAuth6 cname hauth).elim)
       (fun _ => by
-        intro ι η sSort c _ _ _ fieldIdx _ _
+        intro ι η _ _ sSort c _ _ _ fieldIdx _ _
         cases η with
         | there η0 =>
           cases η0 with
-          | here => rcases fieldIdx with f | r; exact f.elim0; exact r.elim0
+          | here => exact fieldIdx.elim0
           | there η1 => cases η1)
   have hAdmit7' : FlushBatchAdmit inp₇ (fun _ => emptyGen) inp₆.jobs.val T₀
       ⟨emptyGen, fun _ => False, _, E₇, pre₇, B₇, [], .nil, false, false⟩ := by
