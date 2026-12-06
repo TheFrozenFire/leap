@@ -94,7 +94,7 @@ theorem InputReady.ofTerms {fullInd : Bool} {ij : InputJournal} {d : ReachData}
     (core' : InputCore { inp with t := t' } d.rows d.frames.length)
     (grow : TermsPrefix inp.t t') (hxN : ArenaExtends inp.t.scope.nodes t'.scope.nodes)
     (hxL : ArenaExtends inp.t.u.levels t'.u.levels)
-    (literals : LiteralAdmission { inp with t := t' }) (cached : CachedContextOK { inp with t := t' }) :
+    (literals : LiteralAdmission { inp with t := t' }) :
     InputReady fullInd ij { inp with t := t' } d := by
   have hlw := core.levels.mem
   have hlw' := core'.levels.mem
@@ -109,7 +109,7 @@ theorem InputReady.ofTerms {fullInd : Bool} {ij : InputJournal} {d : ReachData}
           tx.mono fun _ ⟨raw, hraw, h0⟩ => ⟨raw, hraw.mono hxN, h0⟩⟩, rec, owner,
           DepClosed.grow dc core.store hxN (fun _ hn => hn) rfl rfl rfl⟩, clique⟩
       literals := literals
-      cached := cached
+      cached := h.cached
       jobOf := fun s hs => (h.jobOf s hs).ofTerms hxN hxL hlw hlw'
       batch := ?_
       pool := fun s hs => StorePoolEntryOK.ofTerms hxN hxL hlw hlw' (h.pool s hs)
@@ -126,12 +126,29 @@ theorem InputReach.ofTerms {fullInd : Bool} {p : RustPrefix} {ij : InputJournal}
     (h : InputReach fullInd p ij inp d) (core' : InputCore { inp with t := t' } d.rows d.frames.length)
     (grow : TermsPrefix inp.t t') (hxN : ArenaExtends inp.t.scope.nodes t'.scope.nodes)
     (hxL : ArenaExtends inp.t.u.levels t'.u.levels)
-    (literals : LiteralAdmission { inp with t := t' }) (cached : CachedContextOK { inp with t := t' }) :
+    (literals : inp.transaction_failed = false → LiteralAdmission { inp with t := t' }) :
     InputReach fullInd p ij { inp with t := t' } d :=
   { h with
     core := core'
     finish := h.finish.ofTerms grow
     chain := chain_grow h.chain grow
-    ready := fun hok => (h.ready hok).ofTerms h.core core' grow hxN hxL literals cached }
+    ready := fun hok => (h.ready hok).ofTerms h.core core' grow hxN hxL (literals hok) }
+
+theorem _root_.Layered.Check.ArenaGrowth.valsPrefix {α : Type} {a b : verified_arena.Arena α} (h : ArenaGrowth a b) :
+    arenaVals a <+: arenaVals b := by
+  unfold arenaVals
+  rw [h.base]
+  exact List.prefix_append_right_inj _ |>.mpr h.tail
+
+theorem _root_.Layered.Check.TermArenaGrowth.termsPrefix {a b : term.Terms} (h : TermArenaGrowth a b) : TermsPrefix a b :=
+  ⟨h.nodes.valsPrefix, h.metas.valsPrefix, h.levels.valsPrefix⟩
+
+/-- A call whose terms grow by appending keeps what the input carries. -/
+theorem InputReach.ofGrowth {fullInd : Bool} {p : RustPrefix} {ij : InputJournal} {d : ReachData}
+    (h : InputReach fullInd p ij inp d) (core' : InputCore { inp with t := t' } d.rows d.frames.length)
+    (g : TermArenaGrowth inp.t t') (literals : inp.transaction_failed = false → LiteralAdmission { inp with t := t' }) :
+    InputReach fullInd p ij { inp with t := t' } d :=
+  h.ofTerms core' g.termsPrefix (g.nodes.cells h.core.store.terms.nodesWF core'.store.terms.nodesWF)
+    (g.levels.cells h.core.levels.mem core'.levels.mem) literals
 
 end Layered.Session

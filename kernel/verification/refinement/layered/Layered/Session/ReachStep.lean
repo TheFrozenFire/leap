@@ -30,6 +30,12 @@ theorem InputReach.append {fullInd : Bool} {p : RustPrefix} (q : RustPrefix) {ij
     InputReach fullInd (p ++ q) ij inp d :=
   { h with frame := fun i s hs => (h.frame i s hs).append q }
 
+/-- A journal entry's recorded poison flag and arenas are not read by `InputReach`. -/
+theorem InputReach.setJournal {fullInd : Bool} {p : RustPrefix} {ij : InputJournal} {inp : Kernel.parse.Input}
+    {d : ReachData} (h : InputReach fullInd p ij inp d) (f : Bool) (a : CapturedArenas) :
+    InputReach fullInd p { ij with failed := f, arenas := a } inp d :=
+  { h with ready := fun hok => { h.ready hok with } }
+
 theorem ReachAll.append {fullInd : Bool} {p : RustPrefix} (q : RustPrefix) {st : HostState} {s : Journal}
     (h : ReachAll fullInd p st s) : ReachAll fullInd (p ++ q) st s := fun iid ij inp hij hinp =>
   let ⟨d, hd⟩ := h iid ij inp hij hinp

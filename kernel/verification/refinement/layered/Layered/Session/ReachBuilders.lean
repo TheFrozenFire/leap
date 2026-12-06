@@ -1,0 +1,52 @@
+import Layered.Session.ReachGrow
+import Layered.Session.TermBuilders
+import LeapRefinement.Session.Declare
+
+/-!
+# The builder calls keep the reachable-prefix invariant
+
+`Input::level` grows only the input's terms, so it keeps `SessionReach`: the skeleton's invariant by the call's own
+frame, and the returned input's `InputReach` by the terms-growth transport.
+-/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.SessionTheory Leap.Refinement.Fixpoint
+open Layered.Check
+
+namespace Layered.Session
+
+theorem SessionReach.level (hArc : ArcGetMutLaw) {fullInd : Bool} {p : RustPrefix} {iid : InputId}
+    {u : level_ast.Univ} {pre post : HostState} {ret : U32} {obs : HostObs (.level iid u)}
+    (hR : SessionReach fullInd p) (hstep : StepGraph (endState p) ⟨.level iid u, pre, ret, post, obs⟩)
+    (literals : ∀ {inp inp' : parse.Input} {r : U32}, parse.Input.level inp u = Result.ok (r, inp') →
+      LiteralAdmission inp → LiteralAdmission inp') :
+    SessionReach fullInd (p ++ [⟨.level iid u, pre, ret, post, obs⟩]) := by
+  obtain ⟨hF, inp, inp', hpre, hcall, hU⟩ := hstep
+  obtain ⟨hHpre, hCpre⟩ := hR.inv.frame hF
+  obtain ⟨ij, hij, hijid, hc⟩ := hCpre.entry hpre
+  have hpost : post.inputs iid = some inp' := by rw [hU.1]; simp
+  obtain ⟨hl, hinp'⟩ := input_level_call hcall
+  have hf : inp'.transaction_failed = inp.transaction_failed := by rw [hinp']
+  have hsame : MapSame inp inp' := fun k => by rw [hinp']
+  have hadv := advance_eq (journal p) ⟨.level iid u, pre, ret, post, obs⟩
+  rw [journal_nextEvent] at hadv
+  simp only [advanceAt, hij, hpost] at hadv
+  have hRpre := ReachAll.frame (fullInd := fullInd) hR.input hF
+  obtain ⟨d, hd⟩ := hRpre iid ij inp hij hpre
+  have core' : InputCore inp' d.rows d.frames.length := InputCore.level hArc hd.core hcall
+  have hd' : InputReach fullInd (p ++ [⟨.level iid u, pre, ret, post, obs⟩])
+      { ij with failed := inp'.transaction_failed, arenas := captureArenas inp' } inp' d := by
+    have reach := (hd.ofGrowth (t' := inp'.t) (hinp' ▸ core') (term_level_arena_growth hl)
+      fun hok => hinp' ▸ literals hcall (hd.ready hok).literals).append [⟨.level iid u, pre, ret, post, obs⟩]
+    rw [← hinp'] at reach
+    exact reach.setJournal _ _
+  refine ⟨SessionInv.of_step (hHpre.frameUpdate (by simp [hpre]) hU)
+    (by rw [hadv]; exact hCpre.frameUpdate hU hijid (hc.keep _ hf hsame)), ?_⟩
+  have hall := ReachAll.frameUpdate hRpre hU hd'
+  intro j ij' inp'' hj hinp''
+  rw [journal_snoc, hadv] at hj
+  rw [endState_snoc] at hinp''
+  exact hall j ij' inp'' hj hinp''
+
+end Layered.Session
