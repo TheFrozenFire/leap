@@ -3037,7 +3037,7 @@ theorem ordinaryFields_of_phase2
     obtain ⟨_, _, hc1, -, -⟩ := hps.1.get hk hk'
     exact ⟨hk', hc1, hxN13 _ _ hc1⟩
   have hfinal := ctorOrdinary_wf S hSubW3 hKn3 hStr3 hkm3 hΔ3u L3 hL3 hRes3 hΔ3p.symm rfl hnd3 rfl hGad3
-    hOpen3 hBelow3 hct hOR hrc hrcN hrcF' (Nat.le_of_eq hrcB) I s c hnl hnp hul Δ_params₀ hWFp₀ hΔpI
+    hBelow3 hct hOR (fun lid l hl _ => hOpen3 lid l hl) hrc hrcN hrcF' (Nat.le_of_eq hrcB) I s c hnl hnp hul Δ_params₀ hWFp₀ hΔpI
     (fun f hf qs q t x ρ φ _ hqs hpx hcx hhist hspec _ hβ hPart hFree hCleanT hDom lid l hl hidx => by
       have hpx' : params.val[f]? = some x := by simpa [alloc.vec.Vec.deref] using hpx
       obtain ⟨hflt, hxeq⟩ := List.getElem?_eq_some_iff.mp hpx'
@@ -3107,7 +3107,8 @@ theorem ordinaryFields_of_phase2
           (fun i => (hav1 i).mono_world hX3) (exprDenotes_mono_arenas hxN13 hxL13 hden1)
           (exprProjTeleOK_mono_arenas hxN13 hpt1) hty1 heq1.symm
       exact ⟨hBelow3 lid l hl hvn.symm, hvn.symm, hCleanTy, T_slot, hRep, hEqT⟩)
-    (hM.2 rc hrc) (fun m hm => hFresh m hm) (fun nm hnm => hLitFresh nm hnm) hM.1
+    (hM.2 rc hrc) (fun m hm => hFresh m hm) (fun nm hnm => ⟨fun h => absurd h (hLitFresh nm hnm).1, fun h => absurd h (hLitFresh nm hnm).2⟩)
+    hM.1
     (by rw [← hOR.1.length_eq]; exact hnpX)
   refine ⟨hfinal.1, fun fr => ?_⟩
   obtain ⟨f', Γ', ρ', φ', hk', hΓ', -, hPart', hFree', hClean', -, hspecF, hEqF, hseenF⟩ := hfinal.2
