@@ -11,9 +11,9 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-private def InNodes (t : term.Terms) (e : U32) : Prop := e.val < arenaLen t.scope.nodes
+def InNodes (t : term.Terms) (e : U32) : Prop := e.val < arenaLen t.scope.nodes
 
-private theorem nodes_mono {t u : term.Terms} (wf : StoreOK t.u.levels t.scope) (ext : TermsPrivExt t u)
+theorem nodes_mono {t u : term.Terms} (wf : StoreOK t.u.levels t.scope) (ext : TermsPrivExt t u)
     {e : U32} (h : InNodes t e) : InNodes u e :=
   Nat.lt_of_lt_of_le h (arenaLen_le_of_extends wf.terms.nodesWF ext.1.terms.nodesWF ext.nodesExt)
 

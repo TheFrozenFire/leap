@@ -1349,7 +1349,7 @@ theorem m4_input_rollback_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrTermsEx
       have hvN := arenaVals_eq_of_cells hok1.terms.nodesWF hokF.terms.nodesWF hcnF
       have hvM := arenaVals_eq_of_cells hok1.terms.metasWF hokF.terms.metasWF hcmF
       have hvL := arenaVals_eq_of_cells hlw1.mem hlwF.mem hclF'
-      obtain ⟨hok', hlw', hinst', hN, hM, hL⟩ := terms_rewind_restores hArc hokC hlwC hokF hlwF
+      obtain ⟨hok', hlw', hinst', hN, hM, hL⟩ := terms_rewind_restores hArc.base hokC hlwC hokF hlwF
         (by rw [hvN]; exact hpN.trans hN1) (by rw [hvM]; exact hpM.trans hM1)
         (by rw [hvL]; exact hpL.trans hL1) hmN hmL hrw
       obtain ⟨hj', hag, hwN', hwK', hC⟩ :=

@@ -85,6 +85,7 @@ import Layered.Check.QueryReclose
 import Layered.Check.QuoteMotive
 import Layered.Check.QuoteSound
 import Layered.Check.RecursorClosed
+import Layered.Check.RecursorCounts
 import Layered.Check.RecursorDeclarations
 import Layered.Check.RecursorRule
 import Layered.Check.RecursorBridge
@@ -112,14 +113,27 @@ import Layered.Check.Transaction
 import Layered.Check.TypeFormers
 import Layered.Check.ValidateAllDeps
 import Layered.Check.VerifyRecsOk
+import Layered.Check.VerifierFrameTheorem
 import Layered.Nbe.CTermNames
 import Layered.Nbe.NbeSoundness
 import Layered.Nbe.Sound.DerivesSound
 import Layered.Nbe.Sound.NatOpEquations
 import Layered.Nbe.Sound.WorldAgreesWitness
+import Layered.Nbe.LitModes
+import Layered.Nbe.KnownTransport
+import Layered.Nbe.KnownTransportLit
+import Layered.Nbe.LitRaw
+import Layered.Nbe.LitInfer
 import Layered.Terms.Import
 import ReleaseAudit.Claims
 import ReleaseAudit.Coverage
+import Layered.Check.LitOcc
+import Layered.Check.StageKnown
+import Layered.Check.ValidateShape
+import Layered.Check.LitCerts
+import Layered.Check.StageGate
+import Layered.Check.StageLit
+import Layered.Check.StageNat
 
 /-!
 # Layered Verification Root Target

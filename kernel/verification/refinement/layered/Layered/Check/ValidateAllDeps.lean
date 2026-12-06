@@ -471,6 +471,12 @@ theorem declared_of_rows {a b : parse.Input} {rows : U32 → Option env.Decl} (h
   | Ok u => rw [hvis', bind_ok]; exact (env_get_rows hr n d').mpr hd'
   | Err _ => cases Result.ok_injective h
 
+theorem DepFields.marksBelow {a b : parse.Input} {N : Nat} (hd : DepFields a b) (h : MarksBelow b N) :
+    MarksBelow a N := fun u hu => h u (by
+  unfold DepMarked at hu ⊢
+  rw [hd.2.1, hd.2.2.1, hd.2.2.2] at hu
+  exact hu)
+
 #print axioms declared_of_rows
 #print axioms validate_all_deps
 #print axioms validate_all_loop_deps

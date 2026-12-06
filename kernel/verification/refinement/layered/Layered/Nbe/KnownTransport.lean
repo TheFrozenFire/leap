@@ -80,10 +80,9 @@ theorem AbsentArg.known {n : Std.U32} {i : Nat} (h : AbsentArg W n i) : AbsentAr
 
 theorem SameClosure.known {x y : CVal} (h : SameClosure W x y) : SameClosure { W with known := k' } x y := by
   cases x <;> cases y <;> simp only [SameClosure] at h ⊢
-  all_goals first
-    | exact h
-    | (obtain ⟨h1, h2, h3, h4, h5⟩ := h
-       exact ⟨h1, h2, fun i hi => h3 i fun ha => hi ha.known, fun i hi => h4 i fun ha => hi ha.known, h5⟩)
+  all_goals
+    obtain ⟨h1, h2, h3, h4, h5⟩ := h
+    exact ⟨h1, h2, fun i hi => h3 i fun ha => hi ha.known, fun i hi => h4 i fun ha => hi ha.known, h5⟩
 
 theorem World.LevelUsesOnly.known {l : Std.U32} {ps : List Std.U32} (h : W.LevelUsesOnly l ps) :
     World.LevelUsesOnly { W with known := k' } l ps :=
@@ -99,34 +98,5 @@ theorem NeutralApplication.known (hs : k'.nat_succ = W.known.nat_succ ∨ k'.nat
   · exact absurd (hs ▸ h1 : (none : Option Std.U32) = some n) (by simp)
 
 end Known
-
-open Lean Elab Tactic Meta in
-/-- Close an induction case on `Derives` by its own constructor, discharging side conditions by assumption or
-by the transfer lemmas above. Unsolved side conditions are logged and left open. -/
-elab "same_ctor_known" : tactic => do
-  let g ← getMainGoal
-  let tag := (← g.getTag).eraseMacroScopes
-  let some last := tag.components.getLast? | throwError "no case tag"
-  let c := mkIdent (``Derives ++ last)
-  evalTactic (← `(tactic| apply $c))
-  evalTactic (← `(tactic| all_goals first
-    | assumption
-    | exact Agree.known ‹_›
-    | exact PiAvoids.known ‹_›
-    | exact AbsentArg.known ‹_›
-    | exact SameClosure.known ‹_›
-    | exact NeutralApplication.known ‹_› ‹_›
-    | (intro hg; obtain ⟨h1, h2⟩ := ‹_ → _› hg; exact ⟨h1, fun hs => (h2 hs).known⟩)
-    | (intro hg; obtain ⟨h1, h2, h3⟩ := ‹_ → _› hg; exact ⟨h1, h2, fun hs j hj => (h3 hs j hj).known⟩)
-    | skip))
-  for g' in ← getGoals do
-    logInfo m!"NEED {last}: {← g'.getType}"
-
-theorem Derives.known_transport_probe {W : World} {k' : nbe.Known} {Δ : Ctx} {J : Form}
-    (hs : k'.nat_succ = W.known.nat_succ ∨ k'.nat_succ = none)
-    (h : Derives W Δ J) : Derives { W with known := k' } Δ J := by
-  induction h
-  all_goals same_ctor_known
-  all_goals sorry
 
 end Layered.Nbe
