@@ -3564,8 +3564,6 @@ const LAKE_OPTIONS: &str = include_str!("../lean-meta/LakeOptions.lean");
 /// The source of `LeapServer`, the LSP request adapter (elab/lean-meta/LeapServer.lean).
 const LEAP_SERVER: &str = include_str!("../lean-meta/LeapServer.lean");
 
-/// The cached dependency set of `LeapServer` built once over `base` (`~/.cache/leap/lsp-server/KEY`),
-/// emitting a progress line when the one-time build is needed.
 /// The reference index's entries of `plan`'s modules.
 fn workspace_module_infos(plan: &Plan) -> Vec<crate::lsp::refs::WorkspaceModuleInfo> {
     plan.modules
@@ -3597,6 +3595,8 @@ pub(crate) fn lsp_workspace_modules(file: &Path, workspace_dir: &Path, lake_mode
     try_workspace_plan_with_progress(&ws, &[], &path, &mut |_| {}).map_or_else(|_| Vec::new(), |plan| workspace_module_infos(&plan))
 }
 
+/// The cached dependency set of `LeapServer` built once over `base` (`~/.cache/leap/lsp-server/KEY`),
+/// emitting a progress line when the one-time build is needed.
 pub(crate) fn lsp_server_set_with_progress(base: &Path, on_progress: &mut dyn FnMut(&str)) -> PathBuf {
     let cached = program_set_cached(base, "lsp-server", LEAP_SERVER);
     crate::build::lsp_env::lsp_phase(if cached { "server set: cached check (hit)" } else { "server set: cached check (miss)" });

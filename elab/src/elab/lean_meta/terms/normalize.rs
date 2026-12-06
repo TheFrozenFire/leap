@@ -1,4 +1,5 @@
 //! Core expression transformations, using Lean's level normalizer, head beta reduction and system checks.
+#![forbid(unsafe_code)]
 use super::*;
 use super::super::metam::{CoreArgs, With};
 use lean_rt::typed::Erased;
@@ -156,8 +157,8 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_sig::<lean_rt::overrides::SymNormalizeLevels>(normalize::<C>);
-    rt.over_sig::<lean_rt::overrides::CoreBetaReduce>(beta_reduce::<C>);
+    rt.over_sig(normalize::<C>());
+    rt.over_sig(beta_reduce::<C>());
 }
 
 #[cfg(test)]

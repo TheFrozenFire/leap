@@ -1,4 +1,5 @@
 //! Lean's binding constructors, including their computed `Expr.data` fields.
+#![forbid(unsafe_code)]
 use super::*;
 use lean_rt::name::mix_hash;
 use lean_rt::view::Str;
@@ -263,35 +264,35 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_sig::<lean_rt::overrides::NameStrOverride>(name_str::<C>);
-    rt.over_sig::<lean_rt::overrides::NameNumOverride>(name_num::<C>);
-    rt.over_sig::<lean_rt::overrides::NameAppendCore>(name_append::<C>);
-    rt.over_sig::<lean_rt::overrides::NameAppend>(name_append_hygienic::<C>);
-    rt.over_sig::<lean_rt::overrides::NameMkStr1>(name_str1::<C>);
-    rt.over_sig::<lean_rt::overrides::NameMkStr2>(name_str2::<C>);
-    rt.over_sig::<lean_rt::overrides::NameMkStr3>(name_str3::<C>);
-    rt.over_sig::<lean_rt::overrides::NameMkStr4>(name_str4::<C>);
-    rt.over_sig::<lean_rt::overrides::NameMkStr5>(name_str5::<C>);
-    rt.over_sig::<lean_rt::overrides::NameMkStr6>(name_str6::<C>);
-    rt.over_sig::<lean_rt::overrides::NameMkStr7>(name_str7::<C>);
-    rt.over_sig::<lean_rt::overrides::NameMkStr8>(name_str8::<C>);
-    rt.over_sig::<lean_rt::overrides::MkSort>(sort::<C>);
-    rt.over_sig::<lean_rt::overrides::MkFVar>(fvar::<C>);
-    rt.over_sig::<lean_rt::overrides::MkMVar>(mvar::<C>);
-    rt.over_sig::<lean_rt::overrides::MkConst>(constant::<C>);
-    rt.over_sig::<lean_rt::overrides::ExprSortOverride>(sort_1::<C>);
-    rt.over_sig::<lean_rt::overrides::ExprFVarOverride>(fvar_1::<C>);
-    rt.over_sig::<lean_rt::overrides::ExprMVarOverride>(mvar_1::<C>);
-    rt.over_sig::<lean_rt::overrides::ExprConstOverride>(constant_1::<C>);
-    rt.over_sig::<lean_rt::overrides::LevelSuccOverride>(level_succ::<C>);
-    rt.over_sig::<lean_rt::overrides::LevelMaxOverride>(level_max::<C>);
-    rt.over_sig::<lean_rt::overrides::LevelIMaxOverride>(level_imax::<C>);
-    rt.over_sig::<lean_rt::overrides::LevelParamOverride>(level_param::<C>);
-    rt.over_sig::<lean_rt::overrides::LevelMVarOverride>(level_mvar::<C>);
-    rt.over_sig::<lean_rt::overrides::ExprAppOverride>(app::<C>);
-    rt.over_sig::<lean_rt::overrides::ExprLamOverride>(lam::<C>);
-    rt.over_sig::<lean_rt::overrides::ExprForallEOverride>(forall::<C>);
-    rt.over_sig::<lean_rt::overrides::ExprLetEOverride>(let_expr::<C>);
+    rt.over_sig(name_str::<C>());
+    rt.over_sig(name_num::<C>());
+    rt.over_sig(name_append::<C>());
+    rt.over_sig(name_append_hygienic::<C>());
+    rt.over_sig(name_str1::<C>());
+    rt.over_sig(name_str2::<C>());
+    rt.over_sig(name_str3::<C>());
+    rt.over_sig(name_str4::<C>());
+    rt.over_sig(name_str5::<C>());
+    rt.over_sig(name_str6::<C>());
+    rt.over_sig(name_str7::<C>());
+    rt.over_sig(name_str8::<C>());
+    rt.over_sig(sort::<C>());
+    rt.over_sig(fvar::<C>());
+    rt.over_sig(mvar::<C>());
+    rt.over_sig(constant::<C>());
+    rt.over_sig(sort_1::<C>());
+    rt.over_sig(fvar_1::<C>());
+    rt.over_sig(mvar_1::<C>());
+    rt.over_sig(constant_1::<C>());
+    rt.over_sig(level_succ::<C>());
+    rt.over_sig(level_max::<C>());
+    rt.over_sig(level_imax::<C>());
+    rt.over_sig(level_param::<C>());
+    rt.over_sig(level_mvar::<C>());
+    rt.over_sig(app::<C>());
+    rt.over_sig(lam::<C>());
+    rt.over_sig(forall::<C>());
+    rt.over_sig(let_expr::<C>());
 }
 
 #[cfg(test)]

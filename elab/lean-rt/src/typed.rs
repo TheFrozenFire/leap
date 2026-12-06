@@ -452,8 +452,36 @@ impl<S> IrFn<S> {
     }
 }
 
-/// A primitive replacing a function of a generated signature: it reads its arguments through the signature.
-pub type SigPrim<H> = fn(&mut crate::interp::Rt<H>, PrimArgs<'_>) -> crate::interp::R<u64>;
+/// A primitive replacing the function of signature `S` (`prim!`'s signature form), which [`Rt::over_sig`] registers
+/// for that function: it reads the arguments at `S`'s parameter types.
+pub struct SigFn<H: Host, S>(Prim<H>, std::marker::PhantomData<fn() -> S>);
+
+impl<H: Host, S: Signature> SigFn<H, S> {
+    /// The primitive running `f` on its arguments read at `S`'s parameter types. `f` holds no data (a closure that
+    /// captures nothing), so the primitive makes its own copy of it.
+    #[inline(always)]
+    pub fn new<F>(_f: F) -> Self
+    where
+        F: for<'a> Fn(&mut crate::interp::Rt<H>, S::Params<'a>) -> crate::interp::R<u64> + Copy + 'static,
+    {
+        const { assert!(std::mem::size_of::<F>() == 0, "a signature primitive captures nothing") };
+        fn run<H: Host, S: Signature, F>(rt: &mut crate::interp::Rt<H>, args: &[u64]) -> crate::interp::R<u64>
+        where
+            F: for<'a> Fn(&mut crate::interp::Rt<H>, S::Params<'a>) -> crate::interp::R<u64> + Copy + 'static,
+        {
+            // SAFETY: `F` is zero-sized (`new` checks) and `Copy`, and `new` was given a value of it: its one value
+            // takes no bytes, so this is a copy of that value.
+            let f: F = unsafe { std::mem::MaybeUninit::<F>::uninit().assume_init() };
+            f(rt, S::unpack(PrimArgs(args)))
+        }
+        SigFn(run::<H, S, F>, std::marker::PhantomData)
+    }
+
+    /// The primitive with `S`'s signature, as the interpreter calls it.
+    pub fn typed(self) -> Typed<H> {
+        Typed { imp: self.0, sig: S::SIG }
+    }
+}
 
 /// A Lean function the host calls, taking `A` and giving `T` as its declaration does ([`Rt::typed_fn`] checks), with
 /// [`Rt::call_fn`].
@@ -481,12 +509,6 @@ fn result<T: Param>(w: u64) -> T {
     // SAFETY: the callers' functions were checked to return `T` ([`Rt::typed_fn`], [`Rt::call_stub`]), or are the
     // running replacement's, or a closure applied at the type its caller gives.
     unsafe { T::take(w) }
-}
-
-/// Primitive `f` of a generated signature as the interpreter calls it.
-pub(crate) fn sig_imp<H: Host>(f: SigPrim<H>) -> Prim<H> {
-    // SAFETY: `PrimArgs` is a transparent slice of the argument words, so `f` takes them as a `Prim` does.
-    unsafe { std::mem::transmute::<SigPrim<H>, Prim<H>>(f) }
 }
 
 impl<H: Host> crate::interp::Rt<H> {
@@ -613,7 +635,7 @@ impl<H: Host> crate::interp::Rt<H> {
 }
 
 /// A primitive replacing a function of a generated signature: `prim! { fn name(rt) for overrides::F => (x, y) -> Obj<T>
-/// { … } }` defines `name::<H>`, which [`Rt::over_sig`] registers for `F`'s function, its parameters `x`, `y` at the
+/// { … } }` defines `name::<H>()`, which [`Rt::over_sig`] registers for `F`'s function, its parameters `x`, `y` at the
 /// signature's types and its result the signature's.
 ///
 /// Declare a primitive with typed parameters: `prim! { fn name(rt, x: Ref, y: Obj, n: usize) -> Obj { … } }` defines
@@ -626,28 +648,40 @@ impl<H: Host> crate::interp::Rt<H> {
 macro_rules! prim {
     ($(#[$m:meta])* $vis:vis fn $name:ident[$($gen:tt)*]($rt:ident: $host:ty) for $sig:path => ($($p:ident),* $(,)?) -> $ret:ty $body:block) => {
         $(#[$m])*
-        $vis fn $name<$($gen)*>(__rt: &mut $crate::interp::Rt<$host>, __args: $crate::typed::PrimArgs<'_>) -> $crate::interp::R<u64> {
-            #[allow(unused_variables, unused_mut)]
-            #[inline(always)]
-            fn typed<$($gen)*>($rt: &mut $crate::interp::Rt<$host>, ($($p,)*): <$sig as $crate::typed::Signature>::Params<'_>) -> $crate::interp::R<$ret> $body
+        $vis fn $name<$($gen)*>() -> $crate::typed::SigFn<$host, $sig> {
             let _: fn($ret) -> <$sig as $crate::typed::Signature>::Result = |r| r;
-            let __r = typed(__rt, <$sig as $crate::typed::Signature>::unpack(__args))?;
-            #[allow(unused_imports)]
-            use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
-            (&$crate::typed::Returned(std::cell::Cell::new(Some(__r)))).returned(__rt).map($crate::typed::Give::give)
+            $crate::typed::SigFn::<$host, $sig>::new(|__rt, __params| {
+                #[allow(unused_variables, unused_mut)]
+                let ($($p,)*) = __params;
+                let __r = {
+                    let $rt = &mut *__rt;
+                    #[allow(unused_mut)]
+                    let mut typed = move || -> $crate::interp::R<$ret> { $body };
+                    typed()?
+                };
+                #[allow(unused_imports)]
+                use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
+                (&$crate::typed::Returned(std::cell::Cell::new(Some(__r)))).returned(__rt).map($crate::typed::Give::give)
+            })
         }
     };
     ($(#[$m:meta])* $vis:vis fn $name:ident($rt:ident) for $sig:path => ($($p:ident),* $(,)?) -> $ret:ty $body:block) => {
         $(#[$m])*
-        $vis fn $name<H: $crate::interp::Host>(__rt: &mut $crate::interp::Rt<H>, __args: $crate::typed::PrimArgs<'_>) -> $crate::interp::R<u64> {
-            #[allow(unused_variables, unused_mut)]
-            #[inline(always)]
-            fn typed<H: $crate::interp::Host>($rt: &mut $crate::interp::Rt<H>, ($($p,)*): <$sig as $crate::typed::Signature>::Params<'_>) -> $crate::interp::R<$ret> $body
+        $vis fn $name<H: $crate::interp::Host>() -> $crate::typed::SigFn<H, $sig> {
             let _: fn($ret) -> <$sig as $crate::typed::Signature>::Result = |r| r;
-            let __r = typed(__rt, <$sig as $crate::typed::Signature>::unpack(__args))?;
-            #[allow(unused_imports)]
-            use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
-            (&$crate::typed::Returned(std::cell::Cell::new(Some(__r)))).returned(__rt).map($crate::typed::Give::give)
+            $crate::typed::SigFn::<H, $sig>::new(|__rt, __params| {
+                #[allow(unused_variables, unused_mut)]
+                let ($($p,)*) = __params;
+                let __r = {
+                    let $rt = &mut *__rt;
+                    #[allow(unused_mut)]
+                    let mut typed = move || -> $crate::interp::R<$ret> { $body };
+                    typed()?
+                };
+                #[allow(unused_imports)]
+                use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
+                (&$crate::typed::Returned(std::cell::Cell::new(Some(__r)))).returned(__rt).map($crate::typed::Give::give)
+            })
         }
     };
     ($(#[$m:meta])* $vis:vis fn $name:ident[$($gen:tt)*]($rt:ident: $host:ty $(, $p:ident: $t:ty)* $(,)?) -> $ret:ty $body:block) => {

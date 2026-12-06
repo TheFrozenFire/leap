@@ -218,8 +218,8 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
-    rt.over_sig::<lean_rt::overrides::GetOptionDecl>(declaration::<C>);
-    rt.over_sig::<lean_rt::overrides::OptionsGetBool>(get_bool::<C>);
+    rt.over_sig(declaration::<C>());
+    rt.over_sig(get_bool::<C>());
     // This core specialization fixes `KVMap.Value Bool` to Lean's built-in dictionary.
     rt.over_typed("Lean.Option.get._at_.Lean.Meta.Simp.userPreSimprocs.spec_0", bool_option::<C>());
     rt.over_typed("Lean.Option.get._at_.Lean.Core.getMaxHeartbeats.spec_0", nat_option::<C>());

@@ -1116,7 +1116,7 @@ fn infer_const_type_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, us
         return lean_rt::calls::throw_unknown_const(rt, name.to_owned(), m.cctx, m.csref, Erased).map(Obj::rethrow);
     };
     if cv.level_params().iter().count() == us.iter().count() {
-        return lean_rt::calls::core_type_inst(rt, cv.to_owned(), us.to_owned(), m.csref.erase(), Erased);
+        return lean_rt::calls::core_type_inst(rt, cv.to_owned(), us.to_owned(), m.csref, Erased);
     }
     lean_rt::calls::throw_incorrect_levels(rt, name.to_owned(), us.to_owned(), m.ctx, m.sref, m.cctx, m.csref, Erased).map(Obj::rethrow)
 }
@@ -3606,7 +3606,7 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `withSynthesizeImp._redArg (k) (postpone)` in `TermElabM`.
     fn with_synthesize_red[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeImpRedArg => (k, postpone, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        with_synthesis_scope(rt, io_ref::<lean::TermState>(tsref), |rt| rt.fallback_fn((k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
+        with_synthesis_scope(rt, tsref, |rt| rt.fallback_fn((k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
@@ -3620,7 +3620,7 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `withSynthesizeLightImp._redArg (k)` in `TermElabM`.
     fn with_synthesize_light_red[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeLightImpRedArg => (k, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        with_synthesis_scope(rt, io_ref::<lean::TermState>(tsref), |rt| rt.fallback_fn((k, tctx, tsref, ctx, sref, cctx, csref, w)))
+        with_synthesis_scope(rt, tsref, |rt| rt.fallback_fn((k, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
@@ -3636,7 +3636,7 @@ lean_rt::prim! {
     /// `Term.saveState._redArg (tsref) (sref) (csref)`.
     fn save_state_red[C: Core](rt: H<C>) for lean_rt::overrides::TermSaveStateRedArg => (tsref, sref, csref, w) -> Obj<IoResult<lean::TermSavedState>> {
         let r = rt.fallback_fn((tsref, sref, csref, w))?;
-        term_save_state_of(rt, io_ref::<lean::TermState>(tsref), r)
+        term_save_state_of(rt, tsref, r)
     }
 }
 
@@ -3650,73 +3650,73 @@ lean_rt::prim! {
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_specialized("Lean.MessageData.formatAux", super::messages::format_message::<C>, lean_rt::interp::Own::Borrow);
-    rt.over_sig::<lean_rt::overrides::LeapTermStateRoot>(term_state_root::<C>);
-    rt.over_sig::<lean_rt::overrides::MatchGetMatcherInfo>(matcher_info::<C>);
-    if super::file_build() { rt.over_sig::<lean_rt::overrides::EnvironmentGetProjectionFnInfo>(projection_info::<C>); }
-    rt.over_sig::<lean_rt::overrides::CoreCheckSystem>(check_system_prim::<C>);
-    rt.over_sig::<lean_rt::overrides::FVarIdGetType>(fvar_get_type::<C>);
-    rt.over_sig::<lean_rt::overrides::FVarIdGetTypeRedArg>(fvar_get_type_red::<C>);
-    rt.over_sig::<lean_rt::overrides::TermWithSynthesizeImp>(with_synthesize::<C>);
-    rt.over_sig::<lean_rt::overrides::TermWithSynthesizeImpRedArg>(with_synthesize_red::<C>);
-    rt.over_sig::<lean_rt::overrides::TermWithSynthesizeLightImp>(with_synthesize_light::<C>);
-    rt.over_sig::<lean_rt::overrides::TermWithSynthesizeLightImpRedArg>(with_synthesize_light_red::<C>);
-    rt.over_sig::<lean_rt::overrides::TermSaveState>(save_state::<C>);
-    rt.over_sig::<lean_rt::overrides::TermSaveStateRedArg>(save_state_red::<C>);
-    rt.over_sig::<lean_rt::overrides::TermSavedStateRestore>(saved_state_restore::<C>);
+    rt.over_sig(term_state_root::<C>());
+    rt.over_sig(matcher_info::<C>());
+    if super::file_build() { rt.over_sig(projection_info::<C>()); }
+    rt.over_sig(check_system_prim::<C>());
+    rt.over_sig(fvar_get_type::<C>());
+    rt.over_sig(fvar_get_type_red::<C>());
+    rt.over_sig(with_synthesize::<C>());
+    rt.over_sig(with_synthesize_red::<C>());
+    rt.over_sig(with_synthesize_light::<C>());
+    rt.over_sig(with_synthesize_light_red::<C>());
+    rt.over_sig(save_state::<C>());
+    rt.over_sig(save_state_red::<C>());
+    rt.over_sig(saved_state_restore::<C>());
     terms::register(rt);
-    rt.over_sig::<lean_rt::overrides::LeapCommitMessages>(super::messages::commit_prim::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapCommitSnapshotTasks>(super::messages::commit_snapshot_tasks_prim::<C>);
+    rt.over_sig(super::messages::commit_prim::<C>());
+    rt.over_sig(super::messages::commit_snapshot_tasks_prim::<C>());
     let ps: &[(&str, Typed<H<C>>)] = &[
         ("Leap.currentMessages", super::messages::current_prim::<C>()),
         ("Leap.currentSnapshotTasks", super::messages::current_snapshot_tasks_prim::<C>()),
         ("Leap.renderCapturedMessage", super::messages::render_captured_prim::<C>()),
     ];
-    rt.over_sig::<lean_rt::overrides::MetaWhnfCore>(whnf_core::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaCanUnfoldDefault>(can_unfold_default::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaSynthInstance>(synth_instance::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaSynthInstanceCore>(synth_instance_core::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaInferConstType>(infer_const_type::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaGetUnfoldableConst>(get_unfoldable_const::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaGetUnfoldableConstNoEx>(get_unfoldable_const_no_ex::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaWhnfCoreGo>(whnf_core_go::<C>);
-    rt.over_sig::<lean_rt::overrides::MatchIsMatchEqnTheorem>(is_match_eqn_theorem::<C>);
-    rt.over_sig::<lean_rt::overrides::GetReducibilityStatusCore>(reducibility_status::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapInitHeartbeats>(init_heartbeats::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapSuppressElabErrors>(suppress_elab_errors::<C>);
-    rt.over_sig::<lean_rt::overrides::MkAppN>(mk_app_n::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaMkAppM>(mk_app_m::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaMkAppMTerm>(mk_app_m_term::<C>);
-    rt.over_sig::<lean_rt::overrides::TermRegisterMVarErrorInfo>(register_mvar_error_info::<C>);
-    rt.over_sig::<lean_rt::overrides::TermRegisterMVarErrorInfoRedArg>(register_mvar_error_info_red::<C>);
-    rt.over_sig::<lean_rt::overrides::TermRegisterMVarArgName>(register_mvar_arg_name::<C>);
-    rt.over_sig::<lean_rt::overrides::TermRegisterMVarArgNameRedArg>(register_mvar_arg_name_red::<C>);
-    rt.over_sig::<lean_rt::overrides::TermRegisterLevelMVarErrorInfo>(register_level_mvar_error_info::<C>);
-    rt.over_sig::<lean_rt::overrides::TermRegisterLevelMVarErrorInfoRedArg>(register_level_mvar_error_info_red::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaWhnfD>(whnf_d::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaWhnfR>(whnf_r::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaWhnfI>(whnf_i::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaWhnfEasyCases>(whnf_easy_cases::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaMkLambdaFVars>(mk_lambda_fvars::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaMkForallFVars>(mk_forall_fvars::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaMkAuxTheorem>(mk_aux_theorem::<C>);
-    rt.over_sig::<lean_rt::overrides::TacticEvalTactic>(eval_tactic::<C>);
-    rt.over_sig::<lean_rt::overrides::TermElabTerm>(elab_term::<C>);
-    rt.over_sig::<lean_rt::overrides::TermElabDo>(elab_do::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapRunFixedTerm>(run_fixed_term::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapRunNativeDoAction>(run_native_do_action::<C>);
-    rt.over_sig::<lean_rt::overrides::TermSynthesizeSyntheticMVars>(synthesize::<C>);
-    rt.over_sig::<lean_rt::overrides::TermSynthesizeSyntheticMVarsNoPostponing>(synthesize_no_postponing::<C>);
-    rt.over_sig::<lean_rt::overrides::TermSynthesizeUsingDefault>(synthesize_using_default::<C>);
-    rt.over_sig::<lean_rt::overrides::TermLogUnassignedUsingErrorInfos>(log_unassigned_using_error_infos::<C>);
-    rt.over_sig::<lean_rt::overrides::TermLogUnassignedLevelMVarsUsingErrorInfos>(log_unassigned_levels::<C>);
-    rt.over_sig::<lean_rt::overrides::MatchGetEquationsForImpl>(get_match_equations::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapKeptFrameOptions>(frame_options::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapKeptKeyedConfig>(keyed_config::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapAuxDeclNGen>(aux_decl_ngen::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapSetAuxDeclNGen>(set_aux_decl_ngen::<C>);
-    rt.over_sig::<lean_rt::overrides::ComputedFieldsSetComputedFields>(set_computed_fields::<C>);
-    rt.over_sig::<lean_rt::overrides::CommandElabCommand>(elab_command::<C>);
-    rt.over_sig::<lean_rt::overrides::CommandElabDeclaration>(elab_declaration::<C>);
+    rt.over_sig(whnf_core::<C>());
+    rt.over_sig(can_unfold_default::<C>());
+    rt.over_sig(synth_instance::<C>());
+    rt.over_sig(synth_instance_core::<C>());
+    rt.over_sig(infer_const_type::<C>());
+    rt.over_sig(get_unfoldable_const::<C>());
+    rt.over_sig(get_unfoldable_const_no_ex::<C>());
+    rt.over_sig(whnf_core_go::<C>());
+    rt.over_sig(is_match_eqn_theorem::<C>());
+    rt.over_sig(reducibility_status::<C>());
+    rt.over_sig(init_heartbeats::<C>());
+    rt.over_sig(suppress_elab_errors::<C>());
+    rt.over_sig(mk_app_n::<C>());
+    rt.over_sig(mk_app_m::<C>());
+    rt.over_sig(mk_app_m_term::<C>());
+    rt.over_sig(register_mvar_error_info::<C>());
+    rt.over_sig(register_mvar_error_info_red::<C>());
+    rt.over_sig(register_mvar_arg_name::<C>());
+    rt.over_sig(register_mvar_arg_name_red::<C>());
+    rt.over_sig(register_level_mvar_error_info::<C>());
+    rt.over_sig(register_level_mvar_error_info_red::<C>());
+    rt.over_sig(whnf_d::<C>());
+    rt.over_sig(whnf_r::<C>());
+    rt.over_sig(whnf_i::<C>());
+    rt.over_sig(whnf_easy_cases::<C>());
+    rt.over_sig(mk_lambda_fvars::<C>());
+    rt.over_sig(mk_forall_fvars::<C>());
+    rt.over_sig(mk_aux_theorem::<C>());
+    rt.over_sig(eval_tactic::<C>());
+    rt.over_sig(elab_term::<C>());
+    rt.over_sig(elab_do::<C>());
+    rt.over_sig(run_fixed_term::<C>());
+    rt.over_sig(run_native_do_action::<C>());
+    rt.over_sig(synthesize::<C>());
+    rt.over_sig(synthesize_no_postponing::<C>());
+    rt.over_sig(synthesize_using_default::<C>());
+    rt.over_sig(log_unassigned_using_error_infos::<C>());
+    rt.over_sig(log_unassigned_levels::<C>());
+    rt.over_sig(get_match_equations::<C>());
+    rt.over_sig(frame_options::<C>());
+    rt.over_sig(keyed_config::<C>());
+    rt.over_sig(aux_decl_ngen::<C>());
+    rt.over_sig(set_aux_decl_ngen::<C>());
+    rt.over_sig(set_computed_fields::<C>());
+    rt.over_sig(elab_command::<C>());
+    rt.over_sig(elab_declaration::<C>());
     for &(n, f) in ps {
         rt.over_typed(n, f);
     }

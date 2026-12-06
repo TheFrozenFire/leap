@@ -1122,8 +1122,8 @@ impl<H: Host> Rt<H> {
     }
 
     /// Replace the function of generated signature `S` by primitive `f`, before the IR is added.
-    pub fn over_sig<S: crate::typed::Signature>(&mut self, f: crate::typed::SigPrim<H>) {
-        self.over_typed(S::NAME, crate::typed::Typed { imp: crate::typed::sig_imp(f), sig: S::SIG });
+    pub fn over_sig<S: crate::typed::Signature>(&mut self, f: crate::typed::SigFn<H, S>) {
+        self.over_typed(S::NAME, f.typed());
     }
 
     /// Replace the function `name` and each of its specializations by a primitive, before the IR is added. The

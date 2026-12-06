@@ -347,13 +347,13 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_sig::<lean_rt::overrides::ExprInstantiateLevelParams>(list::<C>);
-    rt.over_sig::<lean_rt::overrides::ExprInstantiateLevelParamsNoCache>(list_no_cache::<C>);
-    rt.over_sig::<lean_rt::overrides::InstantiateLevelParamsNoCacheReplace>(list_core_no_cache::<C>);
-    rt.over_sig::<lean_rt::overrides::ConstantInfoInstantiateTypeLevelParams>(constant_type::<C>);
-    rt.over_sig::<lean_rt::overrides::ExprInstantiateLevelParamsArray>(array::<C>);
-    rt.over_sig::<lean_rt::overrides::InstantiateLevelParamsCoreList>(list_core::<C>);
-    rt.over_sig::<lean_rt::overrides::InstantiateLevelParamsCoreArray>(array_core::<C>);
+    rt.over_sig(list::<C>());
+    rt.over_sig(list_no_cache::<C>());
+    rt.over_sig(list_core_no_cache::<C>());
+    rt.over_sig(constant_type::<C>());
+    rt.over_sig(array::<C>());
+    rt.over_sig(list_core::<C>());
+    rt.over_sig(array_core::<C>());
 }
 
 #[cfg(test)]

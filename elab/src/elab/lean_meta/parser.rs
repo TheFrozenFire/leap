@@ -63,7 +63,7 @@ lean_rt::prim! {
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_sig::<lean_rt::overrides::LeapNativeParserFn>(native_parser_fn::<C>);
+    rt.over_sig(native_parser_fn::<C>());
 }
 
 /// The meta layer, working for `e`.
