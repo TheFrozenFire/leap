@@ -348,6 +348,28 @@ theorem ModuleInputAt.enter_module {before after : parse.Input} {event : Nat} {m
   · intro i e slot key found selected
     exact keepKey key (entry.registryRows i e slot key ((readRegistry i) ▸ found) selected)
 
+/-- The active ordinal after a successful opening reads the closure
+appended by that same call. -/
+theorem ModuleInputAt.current_closure_at_entry {before after : parse.Input} {event : Nat}
+    {module : U32} {text : Str} {imports : Slice U32} {axioms : Slice (U32 × U32)}
+    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw)
+    (call : parse.views.Input.enter_module_view before module text imports axioms = Result.ok (.Ok (), after)) :
+    ∀ cur, after.views.current = some cur →
+      ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index after.views.closures
+        (UScalar.cast .Usize cur) = Result.ok words := by
+  intro cur active
+  obtain ⟨prior, table⟩ := entry.ready.rows
+  obtain ⟨_, _, _, _, _, _, registered, owner, ⟨registration⟩, _, closures, current, _⟩ :=
+    enter_module_mask_frame arc table (entry.idle (enter_inactive call)).1 call
+  have same := Option.some.inj (active.symm.trans current)
+  subst cur
+  have atAppend : UScalar.cast .Usize owner = before.views.closures.len := by
+    apply UScalar.eq_of_val_eq
+    rw [show (UScalar.cast .Usize owner).val = owner.val by scalar_tac, registration.ordinalAtEnd]
+  refine ⟨registration.closure, ?_⟩
+  rw [closures, atAppend]
+  exact (base_push_extends_and_index entry.closureOrder.length registration.closureAppend).2
+
 /-- Successful root entry returns the ordinary module entry with the root
 observation set to that module index. -/
 theorem ModuleInputAt.enter_root {before after : parse.Input} {event : Nat} {module : U32}
