@@ -8,8 +8,12 @@ public import LeapRefinement.Image.Bootstrap
 `image-interface.md`, "Image representation and observations": the independent traversal of a
 whole image. After the directory checks it decodes every record of the name, level, node,
 metadata and declaration sections in order, and the bootstrap registry with its own cursor (an
-export base has an empty bootstrap section). Raw bytes, padding, the hash and hint tables and the
-free-name cache are not part of the projection; the indexed observers check them.
+export base has an empty bootstrap section).
+
+The derived sections (the hash tables, the dense declaration index, the hint index and the
+free-variable cache) are not part of the projection; `Image/Index.lean` states what they must be
+relative to it, and `hintIds` and `freeNamePairs` read the last two. Padding, alignment bytes and
+pool bytes no record references are unconstrained.
 -/
 
 @[expose] public section
@@ -35,6 +39,15 @@ def decodeAll {α : Type} (decode : Nat → Option α) (n : Nat) : Option (Array
 /-- The bytes of section `id`. -/
 def sectionBytes (b : ByteArray) (d : Directory) (id : Nat) : Option (List UInt8) :=
   bytesAt b (d.lo id) (d.hi id - d.lo id)
+
+/-- The node ids of the `HINTS` records `(low word, id)`, in record order. -/
+def hintIds (b : ByteArray) (d : Directory) : Option (List Nat) :=
+  (List.range (d.countOf HINTS)).mapM fun j => u32At b d HINTS (2 * j + 1)
+
+/-- The `(variable, node)` pairs of the `FREE_NAMES` records, in record order. -/
+def freeNamePairs (b : ByteArray) (d : Directory) : Option (List (Nat × Nat)) :=
+  (List.range (d.countOf FREE_NAMES)).mapM fun j => do
+    pure ((← u32At b d FREE_NAMES (2 * j)), (← u32At b d FREE_NAMES (2 * j + 1)))
 
 /-- `decodeProjection`: the directory, then every record of every decoded section. -/
 def decodeProjection (f : ImageFormat) (b : ByteArray) : Option ImageProjection := do

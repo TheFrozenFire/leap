@@ -1,6 +1,6 @@
 module
 
-public import Metalean.Export.Basic
+public import Metalean.Export.Flags
 
 /-!
 # Pure cell views, submissions, cuts and placements

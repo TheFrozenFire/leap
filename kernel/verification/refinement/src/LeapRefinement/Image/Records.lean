@@ -6,12 +6,30 @@ public import SessionTheory.Views
 /-!
 # Records of a flat image
 
-The independent structural decoders of single records: nodes with their escapes, term metadata,
-levels, name keys and display strings, and declaration rows with their kind payload and identity.
-A decoder returns `none` exactly where `snapshot.rs`'s decoder panics: an index outside its
-section, a bad tag, an invalid escape or flag word, or bytes that are not UTF-8. A decoder returns
-the values `snapshot/decode.rs` (at `6a38713182`) returns; the former arms of `decodeKind` and
-`decodeIdentity` and the recursor arm of `decodeKind` read their fields in that file's order.
+The record layouts of a flat image's sections, and one decoder per record. Pool references are `(offset, length)`
+word pairs into `WORDS`, or `(lo, hi, length)` triples into `BYTES` at byte offset `lo + hi * 2^32`.
+- A node is three `u32` words: tag, then operands. With the escape bit `2^31` set in the tag word, its third word
+  is zero and its operands are the three words of `NODES_ESC` record at the index in its second word. Tags 0–10
+  are bound, free, sort, const (level list in `WORDS`), app, lam, pi, let, proj, a natural literal (little-endian
+  bytes) and a string literal (UTF-8 bytes).
+- A metadata entry is one `u32` word. Below the escape bit it holds a 30-bit dependency mask and the polymorphic bit
+  at bit 30. With the escape bit, its low bits times three index three `u64` words of `META_ESC`: the loose-variable
+  bound, the mask (all ones when the bound is at least `2^16 - 1`), and the free-variable field with the
+  polymorphic bit at bit 32 and nothing above. The loose-variable bound of an unescaped entry is derived from its
+  mask; the wire does not store it.
+- A level is three words: tag (zero, param, succ, max, imax) and operands.
+- A name is eight words: tag (root, string, number), parent, the component's byte reference and the display
+  string's byte reference.
+- A declaration is eight words: key, parameter list reference, type, kind tag, flags (unsafe bit 0, partial bit 1,
+  nothing above), and its payload reference in `WORDS`: the kind's fields, then from `identityPrefix` on the
+  identity suffix.
+
+A decoder is partial: it fails on an index outside its section, an unknown tag, an invalid escape or flag word,
+or bytes that are not UTF-8. The correspondence with the kernel's decoder is the agreement lemma's.
+
+This file defines the format that the end statement's external-bytes premise reads (`decode` of
+`ideas/kernel-end-statement.md` §4.1 for this format). It is statement text: a change to it is an interface
+change and needs both reviewers' signatures.
 -/
 
 @[expose] public section
@@ -184,6 +202,7 @@ def decodeIdentity (b : ByteArray) (d : Directory) (q : List Nat) :
   | 2 => do pure (some (.body (← idx q 1) true))
   | 5 => do
     let ws ← (List.range 4).mapM fun k => idx q (k + 1)
+    -- The four words form a 128-bit value, the first word most significant.
     pure (some (.theoremHash (ws.foldl (fun f w => (f * 2 ^ 32 + w) % 2 ^ 128) 0)))
   | 3 => do
     let np ← idx q 1
@@ -197,11 +216,13 @@ def decodeIdentity (b : ByteArray) (d : Directory) (q : List Nat) :
   | 4 => do pure (some (.ctor (← idx q 1) (← idx q 2) (← idx q 3) ((← idx q 4) ≠ 0)))
   | _ => none
 
-/-- Where the identity suffix starts in the payload of each kind. -/
+/-- Where the identity suffix starts in the payload of each kind: after the eight recursor fields for tag 5. An
+unknown kind tag has already failed in `decodeKind`. -/
 def identityPrefix : Nat → Nat
   | 0 | 2 => 0
   | 1 | 4 | 6 => 3
   | 3 => 11
+  | 5 => 8
   | _ => 8
 
 /-- `decode_decl_entry`: the declaration's key and its row. -/
