@@ -13,20 +13,6 @@ open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint Layere
 
 namespace Layered.Session
 
-/-- `t'` has the level map base of `t`'s packing. -/
-def MapKeep (t t' : term.Terms) : Prop := t'.u.map.base.flat = t.u.map.base.flat
-
-theorem MapKeep.refl (t : term.Terms) : MapKeep t t := rfl
-
-theorem MapKeep.trans {a b c : term.Terms} (h₁ : MapKeep a b) (h₂ : MapKeep b c) : MapKeep a c :=
-  Eq.trans h₂ h₁
-
-theorem MapKeep.of_u {t t' : term.Terms} (h : t'.u = t.u) : MapKeep t t' := by
-  unfold MapKeep; rw [h]
-
-theorem MapKeep.of_scopeOnly {t t' : term.Terms} (h : ScopeOnly t t') : MapKeep t t' := by
-  unfold MapKeep; rw [h]
-
 theorem make_max_flat (hArc : ArcGetMutLaw) {a a' : verified_arena.Arena level_ast.Univ}
     {m m' : verified_interner.Interner level_ast.Univ U32} {x y : U32} {o : Option U32}
     (h : verified_level_store.make_max a m x y = Result.ok (o, a', m')) : m'.base.flat = m.base.flat := by
@@ -102,26 +88,6 @@ theorem substitute_flat (hArc : ArcGetMutLaw) (params args : Slice U32) :
         split at h
         · exact (make_max_flat hArc h).trans e
         · exact (make_imax_flat hArc h).trans e
-
-theorem terms_level_mapKeep (hArc : ArcGetMutLaw) {t t' : term.Terms} {n : level_ast.Univ} {r : U32}
-    (h : term.Terms.level t n = Result.ok (r, t')) : MapKeep t t' := by
-  unfold term.Terms.level at h
-  obtain ⟨⟨i, u⟩, hu, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  exact universes_level_flat hArc hu
-
-theorem terms_succ_mapKeep (hArc : ArcGetMutLaw) {t t' : term.Terms} {a r : U32}
-    (h : term.Terms.succ t a = Result.ok (r, t')) : MapKeep t t' :=
-  terms_succ_map_flat hArc h
-
-theorem terms_node_mapKeep {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
-    (h : term.Terms.node t n = Result.ok (i, t')) : MapKeep t t' :=
-  .of_scopeOnly (terms_node_scope h)
-
-theorem LevelSteps.mapKeep (hArc : ArcGetMutLaw) {t t' : term.Terms} (h : LevelSteps t t') : MapKeep t t' := by
-  induction h with
-  | refl => exact .refl _
-  | step _ hl ih => exact ih.trans (terms_level_mapKeep hArc hl)
 
 theorem terms_subst_level_mapKeep (hArc : ArcGetMutLaw) {t t' : term.Terms} {l i : U32} {ps us : Slice U32}
     (h : term.Terms.subst_level t l ps us = Result.ok (i, t')) : MapKeep t t' := by
