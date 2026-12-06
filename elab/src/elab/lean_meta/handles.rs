@@ -1702,7 +1702,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
             let l = f(0);
             let v = l.field(0);
             if l.tag() == 0 {
-                let n = lean_rt::prims::num::big(v.raw());
+                let n = lean_rt::prims::num::big(v);
                 let n = n.to_biguint().unwrap();
                 h.elab_held().m.mk_nat_big(n)
             } else {
@@ -1724,7 +1724,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
             let st = h.elab_held().m.st();
             let index = match index.to_machine::<u32>() {
                 Some(i) => ProjIndex::Small(i),
-                None => st.ex.proj_index(lean_rt::prims::num::big(index.raw()).to_biguint().unwrap()),
+                None => st.ex.proj_index(lean_rt::prims::num::big(index.erase()).to_biguint().unwrap()),
             };
             st.mk(E::Proj(s, index, y))
         }
@@ -1749,8 +1749,8 @@ fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: Ref) -> R<KV> {
             0 => KVal::Str(v.field(0).str().into()),
             1 => KVal::Bool(v.scalar_field::<u8>(0, 0) != 0),
             2 => KVal::Name(native_name(h, v.field(0).raw())),
-            3 => KVal::Nat(lean_rt::prims::num::big(v.field(0).raw()).to_biguint().unwrap()),
-            4 => KVal::Int(lean_rt::prims::num::int_big(v.field(0).raw())),
+            3 => KVal::Nat(lean_rt::prims::num::big(v.field(0)).to_biguint().unwrap()),
+            4 => KVal::Int(lean_rt::prims::num::int_big(v.field(0))),
             5 => KVal::Syntax(super::syntax::metadata_syntax(h, v.field(0))?.into()),
             t => return trap(format!("unknown DataValue tag {t}")),
         };

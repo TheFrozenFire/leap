@@ -11,12 +11,13 @@ use num_traits::{One, Signed, ToPrimitive, Zero};
 
 pub const MAX_SMALL_NAT: u64 = (usize::MAX >> 1) as u64;
 
-/// A `Nat` or `Int` object's value.
-pub fn big(o: O) -> BigInt {
-    if is_scalar(o) { BigInt::from(unbx(o) as u64) } else { unsafe { mpz_value(o) } }
+/// A `Nat`'s value.
+pub fn big(o: Ref<'_>) -> BigInt {
+    if o.is_scalar() { BigInt::from(o.unbox() as u64) } else { o.big_number().expect("a Nat") }
 }
-pub fn int_big(o: O) -> BigInt {
-    if is_scalar(o) { BigInt::from(unbx(o) as u32 as i32) } else { unsafe { mpz_value(o) } }
+/// An `Int`'s value.
+pub fn int_big(o: Ref<'_>) -> BigInt {
+    if o.is_scalar() { BigInt::from(o.unbox() as u32 as i32) } else { o.big_number().expect("an Int") }
 }
 pub fn mk_nat(v: BigInt) -> O {
     match v.to_u64() {
@@ -34,13 +35,8 @@ pub fn mk_int_i64(x: i64) -> O {
     Obj::<Int>::of_i64(x).into_raw()
 }
 /// The low 64 bits of a `Nat` (`lean_uint64_of_nat`).
-pub fn nat_u64(o: O) -> u64 {
-    if is_scalar(o) {
-        unbx(o) as u64
-    } else {
-        let v = big(o);
-        v.to_u64_digits().1.first().copied().unwrap_or(0)
-    }
+pub fn nat_u64(o: Ref<'_>) -> u64 {
+    if o.is_scalar() { o.unbox() as u64 } else { big(o).to_u64_digits().1.first().copied().unwrap_or(0) }
 }
 
 /// A binary `Nat` operation: `fast` on two small values when it does not overflow, else `slow` on big ones.
@@ -500,54 +496,7 @@ crate::prim! {
 // Floating point as Lean's runtime computes it (`lean.h`, the C library's functions the `@[extern]`s name).
 // `Float32` values are their bits in the low 32 bits of a scalar.
 
-unsafe extern "C" {
-    safe fn sin(x: f64) -> f64;
-    safe fn cos(x: f64) -> f64;
-    safe fn tan(x: f64) -> f64;
-    safe fn asin(x: f64) -> f64;
-    safe fn acos(x: f64) -> f64;
-    safe fn atan(x: f64) -> f64;
-    safe fn atan2(y: f64, x: f64) -> f64;
-    safe fn sinh(x: f64) -> f64;
-    safe fn cosh(x: f64) -> f64;
-    safe fn tanh(x: f64) -> f64;
-    safe fn asinh(x: f64) -> f64;
-    safe fn acosh(x: f64) -> f64;
-    safe fn atanh(x: f64) -> f64;
-    safe fn exp2(x: f64) -> f64;
-    safe fn cbrt(x: f64) -> f64;
-    safe fn fma(x: f64, y: f64, z: f64) -> f64;
-    safe fn frexp(x: f64, e: &mut i32) -> f64;
-    safe fn scalbn(x: f64, n: i32) -> f64;
-    safe fn sinf(x: f32) -> f32;
-    safe fn cosf(x: f32) -> f32;
-    safe fn tanf(x: f32) -> f32;
-    safe fn asinf(x: f32) -> f32;
-    safe fn acosf(x: f32) -> f32;
-    safe fn atanf(x: f32) -> f32;
-    safe fn atan2f(y: f32, x: f32) -> f32;
-    safe fn sinhf(x: f32) -> f32;
-    safe fn coshf(x: f32) -> f32;
-    safe fn tanhf(x: f32) -> f32;
-    safe fn asinhf(x: f32) -> f32;
-    safe fn acoshf(x: f32) -> f32;
-    safe fn atanhf(x: f32) -> f32;
-    safe fn expf(x: f32) -> f32;
-    safe fn exp2f(x: f32) -> f32;
-    safe fn logf(x: f32) -> f32;
-    safe fn log2f(x: f32) -> f32;
-    safe fn log10f(x: f32) -> f32;
-    safe fn powf(x: f32, y: f32) -> f32;
-    safe fn sqrtf(x: f32) -> f32;
-    safe fn cbrtf(x: f32) -> f32;
-    safe fn fmaf(x: f32, y: f32, z: f32) -> f32;
-    safe fn ceilf(x: f32) -> f32;
-    safe fn floorf(x: f32) -> f32;
-    safe fn roundf(x: f32) -> f32;
-    safe fn fabsf(x: f32) -> f32;
-    safe fn frexpf(x: f32, e: &mut i32) -> f32;
-    safe fn scalbnf(x: f32, n: i32) -> f32;
-}
+use leap_sys::libm::*;
 
 macro_rules! libm1 {
     ($name:ident, $c:ident) => {
