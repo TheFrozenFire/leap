@@ -1,6 +1,7 @@
 import Layered.Check.VerifierFrameOperations
 import Layered.Check.VerifierCalls
 import Layered.Check.VerifierRewind
+import Layered.Check.HoldsRefusal
 
 /-!
 # The verifier frame
@@ -195,4 +196,13 @@ theorem verifierFrame (arc : ArcBaseGetMutLaw) (hF : ∀ rows, HoldsRefusalFrame
   intro t ev ctx rows kn vs n b t' vs' store levels inst envOK known resolutions _ _ call
   exact authorized_frame arc (hF rows) known resolutions t vs n b t' vs' call ⟨store, levels, inst, envOK⟩
 
+/-- The verifier frame from the `Arc::get_mut` contract at `storage.Base` alone: a refusing schema check
+keeps the frame (`holds_refusal_frame`). -/
+theorem verifierFrame_of_base (arc : ArcBaseGetMutLaw) : VerifierFrame :=
+  verifierFrame arc fun _ => by
+    intro _ _ _ _ _ _ _ _ state ht hl hr hctx call
+    exact holds_refusal_frame state ht hl hr hctx call
+
 end Layered.Check
+
+#print axioms Layered.Check.verifierFrame_of_base

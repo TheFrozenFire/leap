@@ -82,7 +82,7 @@ theorem VS.envAt {rows Δ} {v : native.Verifier} (h : VS rows Δ v) : EnvAt rows
 
 /-- The step and state of a builder whose result keeps the verifier's other engine fields. -/
 theorem built_frame {rows Δ} {v w : native.Verifier} (hv : VS rows Δ v)
-    (hen : w.en = {v.en with t := w.en.t}) (growth : TermsPrivExt v.en.t w.en.t)
+    (hen : w.en = { v.en with t := w.en.t }) (growth : TermsPrivExt v.en.t w.en.t)
     (metas : ArenaExtends v.en.t.scope.«meta» w.en.t.scope.«meta») : Step v w ∧ VS rows Δ w := by
   obtain ⟨G, s⟩ := hv
   refine ⟨⟨s.store, s.levels, growth, metas⟩, G, ?_⟩
