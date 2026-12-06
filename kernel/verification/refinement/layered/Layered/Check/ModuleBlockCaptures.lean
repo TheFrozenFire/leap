@@ -132,6 +132,69 @@ theorem nested_new_keeps_route {entry output : parse.Input} {inds : Slice induct
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, envAt, views⟩ := nested_new_capture call
   exact route.of_frame views (fun text _ => by rw [envAt])
 
+/-- The successful constructor-discovery walk records each opened type,
+its nested replacement and the binder that closes the replacement. -/
+inductive ConstructorDiscovery :
+    Usize → inductive.Nested → parse.Input → inductive.Nested → parse.Input → Prop
+  | done {idx nested input} (endOfCtors : ¬idx < nested.ctors.len) :
+      ConstructorDiscovery idx nested input nested input
+  | step {idx nested input nextNested nextInput finalNested finalInput}
+      {ctor cloned target : inductive.Ctor} {arity : Usize} {opened replaced bound : U32}
+      {openInput replaceInput : parse.Input} {replaceNested : inductive.Nested}
+      {writeBack : inductive.Ctor → alloc.vec.Vec inductive.Ctor}
+      (within : idx < nested.ctors.len)
+      (read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice inductive.Ctor)
+        nested.ctors idx = Result.ok ctor)
+      (copy : inductive.Ctor.Insts.CoreCloneClone.clone ctor = Result.ok cloned)
+      (arityAt : inductive.pi_arity input.t cloned.d.ty = Result.ok arity)
+      (enoughParameters : ¬arity < nested.params.len)
+      (openType : nested.instantiate_params input cloned.d.ty nested.params.deref =
+        Result.ok (.Ok opened, openInput))
+      (replace : nested.replace openInput opened = Result.ok (.Ok replaced, replaceNested, replaceInput))
+      (bindType : replaceNested.bind replaceInput replaced false = Result.ok (bound, nextInput))
+      (targetAt : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice inductive.Ctor)
+        replaceNested.ctors idx = Result.ok (target, writeBack))
+      (updated : nextNested = { replaceNested with ctors := writeBack { target with d := { target.d with ty := bound } } })
+      (later : ConstructorDiscovery (idx.wrapping_add 1#usize) nextNested nextInput finalNested finalInput) :
+      ConstructorDiscovery idx nested input finalNested finalInput
+
+private theorem constructor_discovery_loop :
+    ∀ nested input idx finalNested finalInput,
+      inductive.Nested.replace_ctors_loop nested input idx = Result.ok (.Ok (), finalNested, finalInput) →
+      ConstructorDiscovery idx nested input finalNested finalInput := by
+  partial_induct inductive.Nested.replace_ctors_loop
+  intro loop ih nested input idx finalNested finalInput run
+  dsimp only at run
+  split at run
+  · rename_i within
+    obtain ⟨ctor, read, run⟩ := bind_eq_ok run
+    obtain ⟨cloned, copy, run⟩ := bind_eq_ok run
+    obtain ⟨arity, arityAt, run⟩ := bind_eq_ok run
+    split at run
+    · obtain ⟨_, _, run⟩ := bind_eq_ok run
+      cases (Result.ok_injective run)
+    · rename_i enough
+      obtain ⟨⟨opened, openInput⟩, openType, run⟩ := bind_eq_ok run
+      cases opened with
+      | Err _ => cases (Result.ok_injective run)
+      | Ok opened =>
+        obtain ⟨⟨replaced, replaceNested, replaceInput⟩, replace, run⟩ := bind_eq_ok run
+        cases replaced with
+        | Err _ => cases (Result.ok_injective run)
+        | Ok replaced =>
+          obtain ⟨⟨bound, nextInput⟩, bindType, run⟩ := bind_eq_ok run
+          obtain ⟨⟨target, writeBack⟩, targetAt, run⟩ := bind_eq_ok run
+          simp only [lift, bind_ok] at run
+          exact .step within read copy arityAt enough openType replace bindType targetAt rfl (ih _ _ _ _ _ run)
+  · rename_i endOfCtors
+    cases Result.ok_injective run
+    exact .done endOfCtors
+
+theorem nested_replace_ctors_discovery {entry output : parse.Input} {nested finalNested : inductive.Nested}
+    (call : nested.replace_ctors entry = Result.ok (.Ok (), finalNested, output)) :
+    ConstructorDiscovery 0#usize nested entry finalNested output :=
+  constructor_discovery_loop nested entry 0#usize finalNested output call
+
 /-- The first checker of an accepted generation reads former signatures
 in the spelling scope of its actual package. Parameter levels have already
 been allocated in that package's cells. -/
