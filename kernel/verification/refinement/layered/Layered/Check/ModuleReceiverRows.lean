@@ -232,6 +232,7 @@ structure ReceiverLocalAt {LaterOp : Type → Type} {b : BuildIdentity}
   layout : List DirectoryBlockRead
   directory : records.directory = layout.map DirectoryBlockRead.record
   aligned : DirectoryMembersAligned layout
+  directoryKeys : bind.rows.declarations.val = layout.flatMap (fun b => b.placed.map (·.key))
   directoryMember : ∀ address ordinal member, localDirectoryMember sectionId layout address = some (ordinal, member) →
     DirectoryMemberFields bind.replay.tables bind.replay.imported.deref member ∧
     bind.replay.directory.display.val[address.index]? = some member.display ∧
@@ -398,7 +399,8 @@ theorem receiver_local_at_return {LaterOp : Type → Type} {b : BuildIdentity}
   let blocks := replayBlocks (artifactCells call.replayed) sectionId epoch a.event.val 0 (layout.zip declarations)
   refine ⟨⟨before, after, module, fits, tag, atPre, atPost, argAt, tagAt, call, records,
     by simpa only [abiBytes_roundtrip] using decoded, sectionId, sectionAt, layout, directory, aligned,
-    ?_, declarations, names, alignedPayload, trace, blocks, rfl, ?_, prior, table, installed, packed, registry⟩⟩
+    layoutKeys, ?_, declarations, names, alignedPayload, trace, blocks, rfl, ?_, prior, table,
+    installed, packed, registry⟩⟩
   · intro address ordinal member found
     obtain ⟨fields, _, display, generated, arity, blockIndex, content, _⟩ := members address ordinal member found
     exact ⟨fields, display, generated, arity, blockIndex, content⟩

@@ -196,6 +196,53 @@ theorem ReceiverLocalAt.placement {LaterOp : Type → Type} {b : BuildIdentity}
       cases y
       simp_all
 
+/-- Resolve an actual declaration operand to the occurrence selected by
+the acquisition's single placement. A local operand uses the reserved member
+at its flattened index, and a sparse operand uses the packed predecessor row
+at the exact dependency slot. -/
+theorem PhysicalSectionPlacement.declaration_operand_placed {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} {a : Acq p} {epoch : Nat}
+    {l : ReceiverLocalAt I a epoch} (placed : PhysicalSectionPlacement l) (names : RegistryNamesDecode l.before)
+    {ref : parse.artifact.wire.Row} {key : U32}
+    (read : parse.artifact.arena.resolve ref l.bind.rows l.bind.replay.imported.deref .Declarations =
+      Result.ok (.Ok key)) :
+    ∃ (address : RowAddress) (occ : Placement), placed.place address = some occ ∧
+      address.index = ref.index.val ∧
+      ((ref.slot = parse.artifact.wire.SELF_SLOT ∧ ∃ ordinal member,
+          localDirectoryMember l.sectionId l.layout address = some (ordinal, member) ∧ member.key = key) ∨
+       (ref.slot ≠ parse.artifact.wire.SELF_SLOT ∧
+        ∃ dep, SparseOperandAt l.before l.bind.imports.direct.val l.bind.payload l.bind.replay.refsTail ref dep ∧
+          DependencyDeclAt l.before l.bind.imports.direct.val address key ∧ placed.byKey key = some occ)) := by
+  rcases placed.operands.ordinary l.bind.rows ref .Declarations key read with
+    ⟨self, entries, atTable, atKey⟩ | ⟨sparse, dep, atSlot, atKey⟩
+  · have entriesAt := (Result.ok_injective atTable).symm
+    change entries = l.bind.rows.declarations.deref at entriesAt
+    subst entries
+    have atKey : l.bind.rows.declarations.val[ref.index.val]? = some key := by
+      simpa only [alloc.vec.Vec.deref, Slice.from_val] using atKey
+    have mapped : (directoryMembers l.layout).map (fun p => p.2.key) = l.bind.rows.declarations.val := by
+      rw [l.directoryKeys]
+      simp [directoryMembers, List.map_flatMap, List.map_map, Function.comp_def]
+    rw [← mapped, List.getElem?_map] at atKey
+    obtain ⟨⟨ordinal, member⟩, inDirectory, rfl⟩ := Option.map_eq_some_iff.mp atKey
+    let address : RowAddress := ⟨l.sectionId, .decl, ref.index.val⟩
+    have selected : localDirectoryMember l.sectionId l.layout address = some (ordinal, member) := by
+      simpa [address, localDirectoryMember] using inDirectory
+    obtain ⟨row, _, _, _, _, _, _, _, occurrence, _⟩ := placed.onLocal address ordinal member selected
+    exact ⟨address, row.atReceiver, occurrence, rfl, .inl ⟨self, ordinal, member, selected, rfl⟩⟩
+  · have actual := atSlot
+    obtain ⟨_, _, _, inClosure, registered⟩ := actual
+    obtain ⟨text, utf8⟩ := names dep.2.1 dep.2.2 registered
+    let entry := alloc.sync.Arc.deref dep.2.2
+    let address : RowAddress :=
+      ⟨⟨text, digestAtReturn entry.toolchain, digestAtReturn entry.hash⟩, .decl, ref.index.val⟩
+    let slot := UScalar.cast .Usize ref.index
+    have index : slot.val = ref.index.val := by dsimp [slot]; scalar_tac
+    have dependency : DependencyDeclAt l.before l.bind.imports.direct.val address key :=
+      ⟨rfl, dep.2.1, dep.2.2, slot, inClosure, registered, utf8, rfl, rfl, index, atKey⟩
+    obtain ⟨occ, occurrence, earlier⟩ := placed.onDependency address key dependency
+    exact ⟨address, occ, occurrence, rfl, .inr ⟨sparse, dep, atSlot, dependency, earlier⟩⟩
+
 structure ReceiverAt {LaterOp : Type → Type} {b : BuildIdentity}
     (I : ArtifactInterpretation b) {p : EndPrefix LaterOp} (a : Acq p) where
   localReturn : ReceiverLocalAt I a a.value.input
