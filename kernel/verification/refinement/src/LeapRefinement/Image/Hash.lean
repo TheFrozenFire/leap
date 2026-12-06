@@ -5,10 +5,22 @@ public import LeapRefinement.Image.Lookup
 /-!
 # Stable hashes and hash-table lookups
 
-The kernel's `leap-splitmix32-v1` hashes of level, name-key and display keys (`storage.rs`,
-`env.rs`, `term.rs`), and the bounded probe of a flat image's hash table (`Map::get_base`, the
-`MappedHash` branch): at most one pass over the slots, stopping at an empty slot, and comparing
-the referenced entry's key whenever the stored hash matches.
+The hash the image envelope names by `hashId` (`leap-splitmix32-v1`): `mix`, `wordsHash` and the three key
+hashes below, of level views, name keys and display strings, and the node fingerprint of the hint index.
+
+The three hash tables `LEVEL_TABLE`, `NAME_TABLE` and `DISPLAY_TABLE` index `LEVELS`, `NAMES` and the display
+strings of `NAMES`. A key of `LEVEL_TABLE` is a level view (`LevelView Nat`, the structure of a `LEVELS` record),
+a key of `NAME_TABLE` a name key (`KeyView Nat`, the structural part of a `NAMES` record), a key of
+`DISPLAY_TABLE` a display string. A table is a sequence of `u64` slots: `0` is empty, otherwise the high word is
+the key's hash and the low word one plus a record index. The probe of a key starts at `slot hash len` and reads at
+most `len` slots (`len` the table's slot count), stepping to the next slot cyclically. It returns the first
+referenced record holding the key, `absent` at an empty slot or when the `len` slots are exhausted, and no return
+when a needed slot or record does not decode or a slot whose hash matches references record `0`. Where the bytes
+agree with the projection (`Image/Index.lean`), `absent` is returned exactly for the keys no record holds.
+
+This file defines part of the format that the end statement's external-bytes premise reads (`decode` of
+`ideas/kernel-end-statement.md` §4.1 for this format). It is statement text: a change to it is an interface change
+and needs both reviewers' signatures.
 -/
 
 @[expose] public section
@@ -59,7 +71,25 @@ def keyHash : KeyView Nat → Nat
   | .str p s => high (foldMix (mix 1 (UInt64.ofNat p)) (s.toUTF8.toList.map UInt8.toNat))
   | .num p n => high (foldMix (mix 2 (UInt64.ofNat p)) (u32Digits n))
 
-/-- `storage.rs::slot`. -/
+/-- One step of the node fingerprint: `h * 0xf1357aea2e62a9c5 + word`, wrapping. -/
+def mixHint (h word : UInt64) : UInt64 := h * 0xf1357aea2e62a9c5 + word
+
+/-- The 64-bit fingerprint of a node record, by which the hint index orders a bucket and whose low word it
+stores. -/
+def nodeFingerprint : NodeView Nat → UInt64
+  | .bound i => mixHint 1 (UInt64.ofNat i)
+  | .free i => mixHint 2 (UInt64.ofNat i)
+  | .sort l => mixHint 3 (UInt64.ofNat l)
+  | .const c ls => ls.foldl (fun h l => mixHint h (UInt64.ofNat l)) (mixHint 4 (UInt64.ofNat c))
+  | .app f a => mixHint (mixHint 5 (UInt64.ofNat f)) (UInt64.ofNat a)
+  | .lam t b => mixHint (mixHint 6 (UInt64.ofNat t)) (UInt64.ofNat b)
+  | .pi t b => mixHint (mixHint 7 (UInt64.ofNat t)) (UInt64.ofNat b)
+  | .letE t v b => mixHint (mixHint (mixHint 8 (UInt64.ofNat t)) (UInt64.ofNat v)) (UInt64.ofNat b)
+  | .proj s i a => mixHint (mixHint (mixHint 9 (UInt64.ofNat s)) (UInt64.ofNat i)) (UInt64.ofNat a)
+  | .natLit n => (u32Digits n).foldl (fun h w => mixHint h (UInt64.ofNat w)) 10
+  | .strLit s => s.toUTF8.toList.foldl (fun h w => mixHint h w.toUInt64) 11
+
+/-- The slot a hash starts its probe at in a table of `len` slots. -/
 def slot (hash len : Nat) : Nat := (hash * 0x9e3779b97f4a7c15 % 2 ^ 64 / 2 ^ 32) % len
 
 /-- The probe of hash table `table` for a key of hash `hash`, over the entries `entry` (record
