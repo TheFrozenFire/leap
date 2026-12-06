@@ -73,9 +73,9 @@ theorem sliceEq_u32_true {a b : Slice U32} (h : StdModel.sliceEq core.cmp.Partia
 
 /-- The kind an accepted `builtins::validate` gives a declaration whose name text has a reserved shape. -/
 def ShapeKind (ev : env.Environment) (d : env.Decl) : builtins.Shape → Prop
-  | .Inductive _ _ expected => ∃ params indices ctors r1 r2 r3 all r4 r5,
-      d.kind = .Inductive params indices ctors r1 r2 r3 all r4 r5 ∧ all.val = [d.name] ∧
-      builtins.ctors_match ev (alloc.vec.Vec.deref ctors) expected = ok true
+  | .Inductive np ni expected => ∃ params indices ctors r1 r2 r3 all r4 r5,
+      d.kind = .Inductive params indices ctors r1 r2 r3 all r4 r5 ∧ params = np ∧ indices = ni ∧
+      all.val = [d.name] ∧ builtins.ctors_match ev (alloc.vec.Vec.deref ctors) expected = ok true
   | .Constructor _ _ _ => ∃ induct params fields, d.kind = .Constructor induct params fields
   | .Axiom => True
 
@@ -124,11 +124,14 @@ theorem validate_shape_kind {t t' : term.Terms} {ev : env.Environment} {ctx : sy
         cases Result.ok_injective hs1
         simp only at h
         cases (Prod.mk.inj (Result.ok_injective h)).1
+      rename_i hpar
       split at hs1
       · iterate 5 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
         cases Result.ok_injective hs1
         simp only at h
         cases (Prod.mk.inj (Result.ok_injective h)).1
+      rename_i hind
+      simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hpar hind
       obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
       obtain ⟨b, hb, hs1⟩ := bind_eq_ok hs1
       cases b with
@@ -149,7 +152,7 @@ theorem validate_shape_kind {t t' : term.Terms} {ev : env.Environment} {ctx : sy
           simp only at h
           cases (Prod.mk.inj (Result.ok_injective h)).1
         | true =>
-          refine ⟨params, indices, ctors, r1, r2, r3, all, r4, r5, hk, ?_, hb1⟩
+          refine ⟨params, indices, ctors, r1, r2, r3, all, r4, r5, hk, hpar, hind, ?_, hb1⟩
           unfold alloc.vec.Vec.as_slice at hs2
           cases Result.ok_injective hs2
           unfold Shared0Slice.Insts.CoreCmpPartialEqArray.ne at hb
