@@ -199,10 +199,19 @@ theorem flush_nameMapFlat
 /-! ### The fresh input -/
 
 /-- What the declaration entries read of an input beside `M1InputCoupled`: the cached context, closed
-declarations, the unpacked name map and the base verdicts' holder. -/
+declarations, the unpacked name map and an empty base verdict map. The base verdicts are written only by
+`Input::new`, with an empty map, and by `thaw`; the M1 and NDJSON streams start at `Input.new` and never thaw,
+so the map stays empty. An input that came from `thaw` does not satisfy this predicate. -/
 def M1InputFacts (inp : parse.Input) : Prop :=
   CachedContextOK inp ∧ DeclsClosed inp.t inp.env ∧ inp.env.name_map.flat = none ∧
-    HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2
+    inp.base_verdicts.2.contents.entries = []
+
+/-- An empty base verdict map has a holder at every term arena and environment. -/
+theorem M1InputFacts.baseHolder {inp : parse.Input} (h : M1InputFacts inp) :
+    HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 := by
+  intro _ _ m hm
+  rw [h.2.2.2] at hm
+  cases hm
 
 private theorem map_default_flat {K V : Type} {m : storage.Map K V}
     (h : storage.Map.Insts.CoreDefaultDefault.default K V = Result.ok m) : m.flat = none := by
@@ -272,9 +281,7 @@ theorem input_new_facts {threads : core.num.nonzero.NonZero Usize core.num.niche
     fun h => by rw [hreset] at h; cases h⟩, ?_, by rw [hev]; exact env_new_nameMapFlat he, ?_⟩
   · exact ⟨fun m d hd _ => (hnone m d hd).elim, fun m d hd => (hnone m d hd).elim,
       fun m d hd => (hnone m d hd).elim, fun m d hd => (hnone m d hd).elim, fun m d hd => (hnone m d hd).elim⟩
-  · intro _ _ m hm
-    rw [hbase] at hm
-    cases hm
+  · exact hbase
 
 /-! ### The base verdicts
 
