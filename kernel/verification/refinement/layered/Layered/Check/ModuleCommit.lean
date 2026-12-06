@@ -665,9 +665,6 @@ theorem artifact_commit_terms {before after : parse.Input} {cp : parse.transacti
   · rw [remains rfl]
   · exact (restore_input_frame (restore rfl)).2.2.2.2.2
 
-private abbrev envNameFields (environment : env.Environment) :=
-  (environment.names, environment.name_map, environment.name_keys, environment.name_intern)
-
 private theorem restore_partial_name_fields :
     ∀ saved before after,
       parse.views.ModuleViews.restore_partial_definitions_loop saved before = Result.ok after →
@@ -973,14 +970,14 @@ theorem ReaderBinds.replay_idle {H : Type} {inst : parse.artifact.SectionHasher 
   obtain ⟨pubRows, pubMask, _⟩ := checkpoint_rows arc mapErrOk table entry.publication
   obtain ⟨markedRows, markedMask, _⟩ := checkpoint_rows arc mapErrOk pubRows entry.moduleMark
   have empty : entry.marked.views.partial_definitions.val = [] := by rw [markedMask, pubMask, unmasked]
-  obtain ⟨effective, openedRows, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, enteredWork⟩ :=
+  obtain ⟨effective, openedRows, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, enteredWork, _⟩ :=
     enter_module_mask_frame arc markedRows empty entry.enter
   obtain ⟨_, flush, _, _, _, _, _, _, pendingAt, batchAt, _, jobsAt⟩ := input_checkpoint_frame entry.moduleMark
   obtain ⟨_, _, idleJobs, idlePending, idleBatch⟩ := flush_rows_views mapErrOk flush
   obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
   obtain ⟨_, trace, names, _, _⟩ := call.replayed_rows openedRows
   obtain ⟨_, _, _, replayedWork⟩ := trace.rows_frame (openedRows.kept prepared.1.1) (names.symm ▸ distinct)
-  have work := (replayedWork.trans prepared.1.2.2.2).trans enteredWork
+  have work := (replayedWork.trans prepared.1.2.2.2.1).trans enteredWork
   have jobs := congrArg Prod.fst work
   have pending := congrArg (fun w => w.2.1) work
   have batch := congrArg (fun w => w.2.2) work

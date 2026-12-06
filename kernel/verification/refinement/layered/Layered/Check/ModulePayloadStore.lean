@@ -1,5 +1,6 @@
 import Layered.Check.ModuleRegistryPlacement
 import Layered.Check.ModuleArtifactFrames
+import Layered.Check.ModuleReplayNames
 import Layered.Check.QuotientReplayFrame
 import Layered.Session.Import
 
@@ -254,7 +255,7 @@ theorem ReaderBinds.after_entry_ready {H : Type} {inst : parse.artifact.SectionH
     (ready : WriterEntryReady before) (unmasked : before.views.partial_definitions.val = [])
     (registry : RegistryUniversesOK before) {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (types : ∀ key row, prior key = some row → TermClosed before.t row.ty)
-    (replayNames : NameKeysOK call.replayed.env) (inferSort : QuotientSortPreservesStore)
+    (inferSort : QuotientSortPreservesStore)
     {text : String} (utf8 : strToUTF8? arg.name = some text) :
     WriterEntryReady after ∧ RegistryUniversesOK after ∧
       ∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) → TermClosed after.t row.ty := by
@@ -263,6 +264,7 @@ theorem ReaderBinds.after_entry_ready {H : Type} {inst : parse.artifact.SectionH
   obtain ⟨rows, inactive, jobs, pending, batch, _, _, _⟩ :=
     call.close_payload_rows arc mapErrOk opened mask active trace order
   obtain ⟨replayJobs, replayPending, replayBatch⟩ := call.replay_idle arc mapErrOk table unmasked
+  have replayNames := call.replayed_name_keys arc mapErr mapErrOk ready unmasked table
   have closedNames : NameKeysOK call.closed.env := by
     apply artifact_commit_name_keys arc call.closeModule
     intro settled flush

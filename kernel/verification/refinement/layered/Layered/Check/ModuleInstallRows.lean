@@ -70,7 +70,7 @@ private def insertRowsResult (input : parse.Input) (prior : U32 → Option env.D
   | .inl (out, _) =>
       EnvRows out.env (installedByKey declarations prior) ∧
       (∀ row ∈ declarations, prior row.name = none) ∧
-      moduleViewFields out.views = moduleViewFields input.views
+      moduleViewFields out.views = moduleViewFields input.views ∧ envNameFields out.env = envNameFields input.env
   | .inr _ => True
 
 private theorem register_decoded_rows {directory : parse.artifact.decls.Directory}
@@ -102,7 +102,10 @@ private theorem register_decoded_rows {directory : parse.artifact.decls.Director
       simp only [lift, bind_ok] at call
       obtain ⟨display, _, call⟩ := bind_eq_ok call
       obtain ⟨next, registered, call⟩ := bind_eq_ok call
-      have ⟨keyFree, wrote, _⟩ := env_insert_rows before inserted
+      obtain ⟨keyFree, wrote, names, nameMap, nameKeys, nameIntern⟩ := env_insert_rows before inserted
+      have namesAt : envNameFields next.env = envNameFields input.env := by
+        rw [register_artifact_keeps_env registered]
+        simp only [envNameFields, names, nameMap, nameKeys, nameIntern]
       have ready : EnvRows next.env (Function.update prior row.name (some row)) := by
         rw [register_artifact_keeps_env registered]
         exact wrote
@@ -111,12 +114,12 @@ private theorem register_decoded_rows {directory : parse.artifact.decls.Director
       | inr _ => trivial
       | inl complete =>
         rcases complete with ⟨out, tail⟩
-        obtain ⟨post, fresh, maskKept⟩ := following
+        obtain ⟨post, fresh, maskKept, namesKept⟩ := following
         have registeredMask : moduleViewFields next.views = moduleViewFields input.views :=
           register_artifact_keeps_view_fields (before := { input with env }) registered
         obtain ⟨preceding, listEq⟩ := List.getLast?_eq_some_iff.mp itemEq.symm
         have restList : rest.val = preceding := by simp [restEq, listEq]
-        refine ⟨?_, ?_, maskKept.trans registeredMask⟩
+        refine ⟨?_, ?_, maskKept.trans registeredMask, namesKept.trans namesAt⟩
         · rw [restList] at post
           rw [listEq, installedByKey_append, installedByKey_singleton]
           exact post
@@ -141,7 +144,7 @@ theorem insert_registration_rows {directory : parse.artifact.decls.Directory}
       ok (.inl (output, tail))) :
     EnvRows output.env (installedByKey declarations.val prior) ∧
     (∀ row ∈ declarations.val, prior row.name = none) ∧
-    moduleViewFields output.views = moduleViewFields input.views :=
+    moduleViewFields output.views = moduleViewFields input.views ∧ envNameFields output.env = envNameFields input.env :=
   register_decoded_rows declarations input index _ prior before call
 
 private theorem installedByKey_reverse_fold (rows : List env.Decl) (prior : U32 → Option env.Decl) :
@@ -171,23 +174,25 @@ private theorem mutual_insert_rows {names : alloc.vec.Vec U32} {scope : alloc.ve
       parse.Input.mutual_definitions_loop0_loop0 iter input names scope = ok (.inl output) →
       EnvRows input.env prior →
       EnvRows output.env (installedByKey (iter.val.map Prod.fst).reverse prior) ∧ output.views = input.views ∧ output.t = input.t ∧
-      queuedWork output = queuedWork input := by
+      queuedWork output = queuedWork input ∧ envNameFields output.env = envNameFields input.env := by
   partial_induct parse.Input.mutual_definitions_loop0_loop0
   intro loop ih iter input output prior call rows
   obtain ⟨⟨item, rest⟩, nextAt, call⟩ := bind_eq_ok call
   rcases intoIter_next nextAt with ⟨rfl, empty⟩ | ⟨⟨row, _⟩, rfl, order⟩
   · cases Result.ok_injective call
     rw [empty]
-    exact ⟨rows, rfl, rfl, rfl⟩
+    exact ⟨rows, rfl, rfl, rfl, rfl⟩
   · obtain ⟨⟨status, environment⟩, inserted, call⟩ := bind_eq_ok call
     cases status with
     | Err _ => cases Result.ok_injective call
     | Ok _ =>
       simp only [lift, bind_ok] at call
-      obtain ⟨_, next, _⟩ := env_insert_rows rows inserted
-      obtain ⟨final, kept, terms, work⟩ := ih rest _ output _ call next
+      obtain ⟨_, next, names, nameMap, nameKeys, nameIntern⟩ := env_insert_rows rows inserted
+      obtain ⟨final, kept, terms, work, finalNames⟩ := ih rest _ output _ call next
+      have namesAt : envNameFields environment = envNameFields input.env := by
+        simp only [envNameFields, names, nameMap, nameKeys, nameIntern]
       rw [order, List.map_cons, List.reverse_cons, installedByKey_append, installedByKey_singleton]
-      exact ⟨final, kept, terms, work⟩
+      exact ⟨final, kept, terms, work, finalNames.trans namesAt⟩
 
 private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
     {names : alloc.vec.Vec U32} {scope : alloc.vec.Vec (U32 × Usize)} :
@@ -197,7 +202,7 @@ private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
       EnvRows input.env prior →
       (∀ pair ∈ sliceRest iter, ∃ hints, pair.1.kind = .Definition pair.2 hints) →
       EnvRows output.env (installedByKey (decls.val.map Prod.fst).reverse prior) ∧ output.views = input.views ∧ output.t = input.t ∧
-      queuedWork output = queuedWork input := by
+      queuedWork output = queuedWork input ∧ envNameFields output.env = envNameFields input.env := by
   partial_induct parse.Input.mutual_definitions_loop0
   intro loop ih input iter output prior result call success rows definitions
   obtain ⟨⟨item, rest⟩, popped, call⟩ := bind_eq_ok call
@@ -274,15 +279,16 @@ private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
         obtain ⟨sameEnv, sameViews, sameTerms, sameWork, declsEq, namesEq, scopeEq, iterEq⟩ := same
         have nextRows : EnvRows next.env prior := sameEnv.symm ▸ rows
         simp only [declsEq, namesEq, scopeEq, iterEq] at call
-        obtain ⟨outRows, views, terms, work⟩ := ih _ _ _ _ _ call success nextRows restDefs
-        exact ⟨outRows, views.trans sameViews, terms.trans sameTerms, work.trans sameWork⟩
+        obtain ⟨outRows, views, terms, work, names⟩ := ih _ _ _ _ _ call success nextRows restDefs
+        exact ⟨outRows, views.trans sameViews, terms.trans sameTerms, work.trans sameWork,
+          names.trans (congrArg envNameFields sameEnv)⟩
 
 private theorem mutual_definitions_rows {input output : parse.Input} {defs : alloc.vec.Vec (env.Decl × U32)}
     {prior : U32 → Option env.Decl} (before : EnvRows input.env prior)
     (definitions : ∀ pair ∈ defs.val, ∃ hints, pair.1.kind = .Definition pair.2 hints)
     (call : parse.Input.mutual_definitions input defs = ok (.Ok (), output)) :
     EnvRows output.env (installedByKey (defs.val.map Prod.fst).reverse prior) ∧ output.views = input.views ∧ output.t = input.t ∧
-      queuedWork output = queuedWork input := by
+      queuedWork output = queuedWork input ∧ envNameFields output.env = envNameFields input.env := by
   have atEntry : ∀ it, SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
       alloc.alloc.Global defs = ok it →
       ∀ pair ∈ sliceRest it, ∃ hints, pair.1.kind = .Definition pair.2 hints := by
@@ -312,11 +318,12 @@ theorem rechecked_registration_rows {input checked output : parse.Input}
     (check : parse.Input.mutual_definitions input defs = ok (.Ok (), checked))
     (published : output.env = checked.env) :
     EnvRows output.env (installedByKey declarations.val.reverse prior) ∧
-    checked.views = input.views ∧ checked.t = input.t ∧ queuedWork checked = queuedWork input := by
+    checked.views = input.views ∧ checked.t = input.t ∧ queuedWork checked = queuedWork input ∧
+      envNameFields output.env = envNameFields input.env := by
   obtain ⟨keys, definitions⟩ := rechecked_definitions operands
-  obtain ⟨rows, views, terms, work⟩ := mutual_definitions_rows before definitions check
+  obtain ⟨rows, views, terms, work, names⟩ := mutual_definitions_rows before definitions check
   rw [← keys, published]
-  exact ⟨rows, views, terms, work⟩
+  exact ⟨rows, views, terms, work, names⟩
 
 /-- Insertion and masked rechecking agree on the decoded rows and preserve
 the saved partial definitions through registration. -/
@@ -331,7 +338,7 @@ theorem BlockPublication.rows_frame {input output : parse.Input}
       OwnerRegistrations (declarations.val.map env.Decl.name) input.views output.views := by
   cases publication with
   | @inserted directory checked count reversed order kept saved _ _ _ owners call =>
-    obtain ⟨rows, _, mask⟩ := insert_registration_rows (input := { checked with count }) (before.kept kept) call
+    obtain ⟨rows, _, mask, _⟩ := insert_registration_rows (input := { checked with count }) (before.kept kept) call
     rw [order, installedByKey_reverse prior distinct] at rows
     exact ⟨rows, mask.trans (congrArg moduleViewFields saved), saved ▸ owners⟩
   | rechecked _ _ operands check post saved owners _ _ =>
@@ -358,6 +365,25 @@ theorem BlockPublication.preserves_terms {input output : parse.Input}
     obtain ⟨_, _, checkedTerms, _⟩ := rechecked_registration_rows before operands check post
     rwa [terms, checkedTerms]
 
+/-- Publication changes the name tables only through the actual quotient
+precheck, when that branch was selected. -/
+theorem BlockPublication.name_fields {input output : parse.Input}
+    {group : parse.artifact.decls.Group} {declarations : alloc.vec.Vec env.Decl}
+    {reader tail : parse.artifact.wire.Reader} {start : Usize} {prior : U32 → Option env.Decl}
+    (publication : BlockPublication input output group declarations reader tail start)
+    (before : EnvRows input.env prior) :
+    ∃ checked : parse.Input, envNameFields output.env = envNameFields checked.env ∧
+      (checked = input ∨ ∃ row display, quotient.check_replayed input row display = ok (.Ok (), checked)) := by
+  cases publication with
+  | @inserted directory checked count reversed order kept saved checking terms work owners publish =>
+    obtain ⟨_, _, _, names⟩ := insert_registration_rows (input := { checked with count }) (before.kept kept) publish
+    refine ⟨checked, names, ?_⟩
+    rcases checking with same | ⟨row, display, _, check⟩
+    · exact .inl same
+    · exact .inr ⟨row, display, check⟩
+  | rechecked _ _ operands check post _ _ _ _ =>
+    exact ⟨input, (rechecked_registration_rows before operands check post).2.2.2.2, .inl rfl⟩
+
 /-- Neither an inserted block nor a masked recheck submits background work. -/
 theorem BlockPublication.queued_work {input output : parse.Input}
     {group : parse.artifact.decls.Group} {declarations : alloc.vec.Vec env.Decl}
@@ -367,7 +393,7 @@ theorem BlockPublication.queued_work {input output : parse.Input}
   cases publication with
   | inserted _ _ _ _ _ work _ _ => exact work
   | rechecked _ _ operands check post _ _ _ work =>
-    exact work.trans (rechecked_registration_rows before operands check post).2.2.2
+    exact work.trans (rechecked_registration_rows before operands check post).2.2.2.1
 
 /-- The payload reader publishes blocks in directory order, retaining the
 same mask across the complete sequence. -/
@@ -469,7 +495,7 @@ private theorem replace_saved_row (arc : ArcGetMutLaw)
     {before after : env.Environment} {rows : U32 → Option env.Decl} {row : env.Decl}
     (envRows : EnvRows before rows)
     (replaced : env.Environment.replace_view_declaration before row = ok after) :
-    EnvRows after (Function.update rows row.name (some row)) ∧ after.name_keys = before.name_keys := by
+    EnvRows after (Function.update rows row.name (some row)) ∧ envNameFields after = envNameFields before := by
   unfold env.Environment.replace_view_declaration at replaced
   obtain ⟨_, _, replaced⟩ := bind_eq_ok replaced
   obtain ⟨_, _, replaced⟩ := bind_eq_ok replaced
@@ -553,13 +579,14 @@ private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
         ok (.Ok (), outViews, outEnv) →
       EnvRows environment effective → PartialMaskFrame prior effective views.partial_definitions.val →
       ∃ output, EnvRows outEnv output ∧ PartialMaskFrame prior output outViews.partial_definitions.val ∧
-        outViews.current = views.current ∧ dependencyViews outViews = dependencyViews views := by
+        outViews.current = views.current ∧ dependencyViews outViews = dependencyViews views ∧
+          envNameFields outEnv = envNameFields environment := by
   partial_induct parse.views.ModuleViews.select_partial_axioms_loop0
   intro loop ih iter views environment outViews outEnv effective call rows frame
   dsimp only at call
   obtain ⟨⟨operand, remaining⟩, _, call⟩ := bind_eq_ok call
   cases operand with
-  | none => cases Result.ok_injective call; exact ⟨effective, rows, frame, rfl, rfl⟩
+  | none => cases Result.ok_injective call; exact ⟨effective, rows, frame, rfl, rfl, rfl⟩
   | some operand =>
     obtain ⟨module, display⟩ := operand
     obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -627,9 +654,11 @@ private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
                   identity := none }
                 have selectedAt : effective row.name = some row := by simpa only [atName] using atKey
                 have extended := frame.push (masked := masked) selectedAt partialAt atName.symm rfl rfl rfl
-                exact ih remaining { views with partial_definitions := saved } next _ _ _ call
-                  (replace_saved_row arc rows replaced).1
-                  (by simpa only [Leap.Refinement.Models.vec_push_val pushed, alloc.sync.Arc.new, masked] using extended)
+                obtain ⟨nextRows, names⟩ := replace_saved_row arc rows replaced
+                obtain ⟨final, finalRows, finalMask, finalCurrent, finalViews, finalNames⟩ :=
+                  ih remaining { views with partial_definitions := saved } next _ _ _ call nextRows
+                    (by simpa only [Leap.Refinement.Models.vec_push_val pushed, alloc.sync.Arc.new, masked] using extended)
+                exact ⟨final, finalRows, finalMask, finalCurrent, finalViews, finalNames.trans names⟩
               · obtain ⟨_, _, call⟩ := bind_eq_ok call
                 cases Result.ok_injective call
 
@@ -641,7 +670,8 @@ theorem select_partial_axioms_frame (arc : ArcGetMutLaw)
     (rows : EnvRows environment prior) (empty : views.partial_definitions.val = [])
     (call : views.select_partial_axioms environment axioms = ok (.Ok (), outViews, outEnv)) :
     ∃ effective, EnvRows outEnv effective ∧ PartialMaskFrame prior effective outViews.partial_definitions.val ∧
-      outViews.current = views.current ∧ dependencyViews outViews = dependencyViews views := by
+      outViews.current = views.current ∧ dependencyViews outViews = dependencyViews views ∧
+      envNameFields outEnv = envNameFields environment := by
   unfold parse.views.ModuleViews.select_partial_axioms at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -786,7 +816,8 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
         after.views.current = some owner ∧ after.views.identities = registered.identities ∧
         after.views.next_row = before.views.next_row ∧ after.views.owners = before.views.owners ∧
         after.views.native_modules = before.views.native_modules ∧ after.views.native_indices = before.views.native_indices ∧
-        after.t = before.t ∧ queuedWork after = queuedWork before := by
+        after.t = before.t ∧ queuedWork after = queuedWork before ∧
+        envNameFields after.env = envNameFields before.env := by
   unfold parse.views.Input.enter_module_view at call
   dsimp only at call
   split at call
@@ -866,7 +897,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   congrArg (fun fields => fields.2.1) kept
                 obtain ⟨unmasked, entryRegistry, entryBlocks, entryRow, entryOwners, entryNames, entryKeys⟩ :=
                   add_module_keeps_mask_registry addedAt
-                obtain ⟨effective, effectiveRows, frame, current, maskedRegistry⟩ :=
+                obtain ⟨effective, effectiveRows, frame, current, maskedRegistry, fieldNames⟩ :=
                   select_partial_axioms_frame arc rows (unmasked.symm ▸ empty) maskAt
                 have registry := selectedRegistry.trans maskedRegistry
                 have artifacts := (congrArg (fun fields => fields.2.2.1) registry).trans entryRegistry
@@ -889,7 +920,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   exact ⟨effective, effectiveRows,
                     by rwa [keptMask],
                     by rw [keptCurrent, current]; rfl, artifacts, blocks, views, owner, registration, modules, closures,
-                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys, rfl, rfl⟩
+                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys, rfl, rfl, fieldNames⟩
                 · unfold parse.Input.clear_dependencies at call
                   simp only [Aeneas.Std.bind_assoc, bind_ok] at call
                   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -897,7 +928,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   exact ⟨effective, effectiveRows,
                     by rwa [keptMask],
                     by rw [keptCurrent, current]; rfl, artifacts, blocks, views, owner, registration, modules, closures,
-                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys, rfl, rfl⟩
+                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys, rfl, rfl, fieldNames⟩
 
 private theorem restore_rows_loop (arc : ArcGetMutLaw) (saved : List env.Decl)
     {before after : env.Environment} {rows : U32 → Option env.Decl}
@@ -919,7 +950,7 @@ private theorem restore_rows_loop (arc : ArcGetMutLaw) (saved : List env.Decl)
     obtain ⟨next, replaced, iterated⟩ := bind_eq_ok restored
     obtain ⟨inserted, keys⟩ := replace_saved_row arc envRows replaced
     obtain ⟨final, kept⟩ := ih inserted iterated
-    exact ⟨final, kept.trans keys⟩
+    exact ⟨final, kept.trans (congrArg (fun f => f.2.2.1) keys)⟩
 
 /-- The mask restoration replaces exactly the saved keys, in drain order. -/
 theorem restore_partial_rows (arc : ArcGetMutLaw)

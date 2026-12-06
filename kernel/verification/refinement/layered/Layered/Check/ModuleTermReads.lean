@@ -515,7 +515,9 @@ private theorem ReadNameFields.decl_frame {rows imported input tag start appende
     DeclarationFrame input appended := by
   cases fields with
   | root => exact .refl _
-  | str _ _ _ intern => exact .str intern
+  | str _ _ text intern =>
+    obtain ⟨_, utf8, _⟩ := reader_text_fields text
+    exact .str intern (.decoded utf8)
   | num _ _ _ intern => exact .num intern
 
 theorem NameRowReads.decl_frame {imported input reader rows names out tail result}

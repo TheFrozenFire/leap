@@ -474,6 +474,10 @@ private theorem directory_members_read (imported : Slice parse.artifact.Installe
            cases resolved)
         | (directory_next_call call std.collections.hash.set.HashSet.insert
            obtain ⟨⟨freshKey, nextReserved⟩, reservationAt, call⟩ := bind_eq_ok call)
+        | (directory_next_call call env.Environment.name_key
+           obtain ⟨nameKey, keyAt, call⟩ := bind_eq_ok call
+           rw [nameKey_clone nameKey, bind_ok] at call
+           cases nameKey)
         | (directory_next_call call env.Environment.str_name
            obtain ⟨⟨actualKey, namedEnv⟩, generatedNameAt, call⟩ := bind_eq_ok call)
         | (directory_next_call call parse.views.Input.replay_declaration_name
@@ -560,7 +564,7 @@ private theorem directory_members_read (imported : Slice parse.artifact.Installe
             refine DirectoryReserveFrame.append (left := [head.key]) ?_ frame
             first
             | have kept := str_name_decl_frame generatedNameAt
-              refine ⟨⟨.str generatedNameAt, ?_⟩, rfl, rfl, rfl⟩
+              refine ⟨⟨.str generatedNameAt (.suffix keyAt), ?_⟩, rfl, rfl, rfl⟩
               simpa only [List.mem_singleton, forall_eq, head, pushedValue, kept.1] using vacant
             | obtain ⟨named, terms⟩ := replay_name_frame replayNameAt
               refine ⟨⟨named, ?_⟩, terms, rfl, rfl⟩
@@ -570,7 +574,7 @@ private theorem directory_members_read (imported : Slice parse.artifact.Installe
       have count : remaining = 0 := by
         have bound : size.val ≤ index.val := Nat.le_of_not_gt done
         omega
-      refine ⟨[], [], count.symm, ?_, ?_, by simp, by simp, by simp, by simp, by simp, by simp, by simp, rfl, rfl, rfl, ⟨⟨by simp, by simp⟩, by simp, fun _ old => old⟩, by simp, rfl, by simp [DirectoryReserveFrame, DirectoryRowFrame, DeclarationFrame, DeclsKept]⟩
+      refine ⟨[], [], count.symm, ?_, ?_, by simp, by simp, by simp, by simp, by simp, by simp, by simp, rfl, rfl, rfl, ⟨⟨by simp, by simp⟩, by simp, fun _ old => old⟩, by simp, rfl, by simp [DirectoryReserveFrame, DirectoryRowFrame, DeclarationFrame, DeclsKept, DecoderNameSteps.refl]⟩
       · rw [count]; rfl
       · rw [count]; rfl
 
@@ -798,7 +802,7 @@ private theorem directory_blocks_read (imported : Slice parse.artifact.Installed
       have empty : remaining = 0 := by
         have bound : count.val ≤ block.val := Nat.le_of_not_gt done
         omega
-      refine ⟨[], ?_, ?_, by simp [DirectoryMembersAligned], by simp [DirectoryColumns], by simp [DirectoryKeysFresh], by simp, rfl, by simp [DirectoryReserveFrame, DirectoryRowFrame, DeclarationFrame, DeclsKept]⟩
+      refine ⟨[], ?_, ?_, by simp [DirectoryMembersAligned], by simp [DirectoryColumns], by simp [DirectoryKeysFresh], by simp, rfl, by simp [DirectoryReserveFrame, DirectoryRowFrame, DeclarationFrame, DeclsKept, DecoderNameSteps.refl]⟩
       · rw [empty]; rfl
       · rw [empty]; rfl
 

@@ -1,12 +1,33 @@
 import Layered.Check.InternName
+import LeapRefinement.Decode
 
 /-! # Declaration and saved-mask frames of artifact name relocation -/
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.EndStatement
+
 
 namespace Layered.Check.ModuleCodec
+
+/-- The origin of a string component read by the artifact decoder. -/
+inductive DecoderNameText (entry : env.Environment) : Str → Prop where
+  | decoded {part : Str} {text : String} : strToUTF8? part = some text → DecoderNameText entry part
+  | suffix {key parent : U32} {part : alloc.sync.Arc Str} :
+      entry.name_key key = Result.ok (.Str parent part) → DecoderNameText entry (alloc.sync.Arc.deref part)
+  | copyMarker : DecoderNameText entry parse.views.COPY
+
+/-- Name writes preserve the structural path of each decoded key. A relocated
+suffix reads its component from the entry of the relocation, even if the
+prefix is interned before the suffix. -/
+inductive DecoderNameSteps : env.Environment → env.Environment → Prop where
+  | refl (entry : env.Environment) : DecoderNameSteps entry entry
+  | trans {a b c : env.Environment} : DecoderNameSteps a b → DecoderNameSteps b c → DecoderNameSteps a c
+  | num {entry after : env.Environment} {parent key : U32} {part : num_bigint.biguint.BigUint} :
+      entry.num_name parent part = Result.ok (key, after) → DecoderNameSteps entry after
+  | str {entry mid after : env.Environment} {parent key : U32} {part : Str} :
+      DecoderNameSteps entry mid → DecoderNameText entry part →
+      mid.str_name parent part = Result.ok (key, after) → DecoderNameSteps entry after
 
 /-- View state retained by decoder interning and row publication. -/
 abbrev moduleViewFields (views : parse.views.ModuleViews) :=
@@ -17,6 +38,10 @@ abbrev decodeOwnerFields (views : parse.views.ModuleViews) :=
   (views.next_row, views.identities, views.owners,
     (views.closures, views.modules, views.native_modules, views.native_indices))
 
+/-- The four name tables retained by row publication. -/
+abbrev envNameFields (environment : env.Environment) :=
+  (environment.names, environment.name_map, environment.name_keys, environment.name_intern)
+
 /-- Work queued by the host, separate from the cells that replay installs. -/
 abbrev queuedWork (input : parse.Input) :=
   (input.jobs, input.pending, input.pending_batch)
@@ -25,10 +50,11 @@ def DeclarationFrame (before after : parse.Input) : Prop :=
   DeclsKept before.env after.env ∧
   ((moduleViewFields after.views, decodeOwnerFields after.views) =
     (moduleViewFields before.views, decodeOwnerFields before.views)) ∧
-  (NameTablesOK before.env → NameTablesOK after.env) ∧ queuedWork after = queuedWork before
+  (NameTablesOK before.env → NameTablesOK after.env) ∧ queuedWork after = queuedWork before ∧
+  DecoderNameSteps before.env after.env
 
 theorem DeclarationFrame.refl (input : parse.Input) : DeclarationFrame input input :=
-  ⟨DeclsKept.refl _, rfl, id, rfl⟩
+  ⟨DeclsKept.refl _, rfl, id, rfl, .refl _⟩
 
 theorem DeclarationFrame.views {before after : parse.Input} (frame : DeclarationFrame before after) :
     moduleViewFields after.views = moduleViewFields before.views := congrArg Prod.fst frame.2.1
@@ -39,10 +65,10 @@ theorem DeclarationFrame.owners {before after : parse.Input} (frame : Declaratio
 theorem DeclarationFrame.trans {a b c : parse.Input}
     (first : DeclarationFrame a b) (second : DeclarationFrame b c) : DeclarationFrame a c :=
   ⟨first.1.trans second.1, second.2.1.trans first.2.1,
-    fun tables => second.2.2.1 (first.2.2.1 tables), second.2.2.2.trans first.2.2.2⟩
+    fun tables => second.2.2.1 (first.2.2.1 tables), second.2.2.2.1.trans first.2.2.2.1, first.2.2.2.2.trans second.2.2.2.2⟩
 
 theorem str_name_decl_frame {before after : env.Environment} {pre key : U32} {text : Str}
-    (call : env.Environment.str_name before pre text = ok (key, after)) :
+    (call : env.Environment.str_name before pre text = Result.ok (key, after)) :
     DeclsKept before after := by
   unfold env.Environment.str_name at call
   obtain ⟨_, _, interned⟩ := bind_eq_ok call
@@ -50,29 +76,39 @@ theorem str_name_decl_frame {before after : env.Environment} {pre key : U32} {te
 
 theorem num_name_decl_frame {before after : env.Environment} {pre key : U32}
     {num : num_bigint.biguint.BigUint}
-    (call : env.Environment.num_name before pre num = ok (key, after)) :
+    (call : env.Environment.num_name before pre num = Result.ok (key, after)) :
     DeclsKept before after := by
   unfold env.Environment.num_name at call
   exact (Layered.Check.intern_name_kept call)
 
+private theorem DeclarationFrame.str_after {input next : parse.Input} {after : env.Environment}
+    {pre key : U32} {text : Str} (frame : DeclarationFrame input next)
+    (call : env.Environment.str_name next.env pre text = Result.ok (key, after))
+    (origin : DecoderNameText input.env text) :
+    DeclarationFrame input { next with env := after } :=
+  ⟨frame.1.trans (str_name_decl_frame call), frame.2.1, fun tables =>
+    (str_name_tables (frame.2.2.1 tables) call).1, frame.2.2.2.1,
+    .str frame.2.2.2.2 origin call⟩
+
 theorem DeclarationFrame.str {input : parse.Input} {after : env.Environment} {pre key : U32}
-    {text : Str} (call : env.Environment.str_name input.env pre text = ok (key, after)) :
+    {text : Str} (call : env.Environment.str_name input.env pre text = Result.ok (key, after))
+    (origin : DecoderNameText input.env text) :
     DeclarationFrame input { input with env := after } :=
-  ⟨str_name_decl_frame call, rfl, fun tables => (str_name_tables tables call).1, rfl⟩
+  (DeclarationFrame.refl _).str_after call origin
 
 theorem DeclarationFrame.num {input : parse.Input} {after : env.Environment} {pre key : U32}
-    {num : num_bigint.biguint.BigUint} (call : env.Environment.num_name input.env pre num = ok (key, after)) :
+    {num : num_bigint.biguint.BigUint} (call : env.Environment.num_name input.env pre num = Result.ok (key, after)) :
     DeclarationFrame input { input with env := after } :=
-  ⟨num_name_decl_frame call, rfl, fun tables => (intern_name_tables tables call).1, rfl⟩
+  ⟨num_name_decl_frame call, rfl, fun tables => (intern_name_tables tables call).1, rfl, .num call⟩
 
 private theorem relocate_prefix_frame {input : parse.Input} :
     ∀ (key : U32) (out : Option U32 × parse.Input),
-      parse.views.Input.relocate_minted_prefix input key = ok out → DeclarationFrame input out.2 ∧ out.2.t = input.t := by
+      parse.views.Input.relocate_minted_prefix input key = Result.ok out → DeclarationFrame input out.2 ∧ out.2.t = input.t := by
   partial_induct parse.views.Input.relocate_minted_prefix
   intro loop ih key out call
   dsimp only at call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  obtain ⟨nameKey, _, call⟩ := bind_eq_ok call
+  obtain ⟨nameKey, keyAt, call⟩ := bind_eq_ok call
+  rw [nameKey_clone nameKey, bind_ok] at call
   cases nameKey with
   | Root => cases Result.ok_injective call; exact ⟨.refl _, rfl⟩
   | Str pre text | Num pre number =>
@@ -91,7 +127,7 @@ private theorem relocate_prefix_frame {input : parse.Input} :
             simp only [↓reduceIte, lift, bind_ok] at selected
             obtain ⟨⟨_, _⟩, named, selected⟩ := bind_eq_ok selected
             cases Sum.inr.inj (Result.ok_injective selected)
-            exact ⟨by first | exact .str named | exact .num named, rfl⟩
+            exact ⟨by first | exact .str named (.suffix keyAt) | exact .num named, rfl⟩
       cases Result.ok_injective call
       exact frame
     | inl ignored =>
@@ -103,10 +139,13 @@ private theorem relocate_prefix_frame {input : parse.Input} :
         try simp only [lift, bind_ok] at call
         obtain ⟨⟨_, _⟩, named, call⟩ := bind_eq_ok call
         cases Result.ok_injective call
-        exact ⟨frame.1.trans (by first | exact .str named | exact .num named), frame.2⟩
+        refine ⟨?_, frame.2⟩
+        first
+        | exact frame.1.str_after named (.suffix keyAt)
+        | exact frame.1.trans (.num named)
 
 private theorem minted_prefix_frame {input after : parse.Input} {key : U32} {result : Option U32}
-    (call : parse.views.Input.minted_prefix input key = ok (result, after)) :
+    (call : parse.views.Input.minted_prefix input key = Result.ok (result, after)) :
     DeclarationFrame input after ∧ after.t = input.t := by
   unfold parse.views.Input.minted_prefix at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -116,7 +155,7 @@ private theorem minted_prefix_frame {input after : parse.Input} {key : U32} {res
 
 private theorem mint_copy_frame {marker : U32} :
     ∀ (input : parse.Input) (ordinal : U32) (out : parse.Input × U32),
-      parse.views.Input.view_declaration_name_loop input marker ordinal = ok out →
+      parse.views.Input.view_declaration_name_loop input marker ordinal = Result.ok out →
       DeclarationFrame input out.1 ∧ out.1.t = input.t := by
   partial_induct parse.views.Input.view_declaration_name_loop
   intro loop ih input ordinal out call
@@ -156,7 +195,7 @@ private theorem mint_copy_frame {marker : U32} :
 /-- Name relocation preserves the effective declaration map and the rows saved
 by the active partial-definition mask. -/
 theorem replay_name_frame {input output : parse.Input} {requested key : U32}
-    (call : parse.views.Input.replay_declaration_name input requested = ok (key, output)) :
+    (call : parse.views.Input.replay_declaration_name input requested = Result.ok (key, output)) :
     DeclarationFrame input output ∧ output.t = input.t := by
   unfold parse.views.Input.replay_declaration_name parse.views.Input.view_declaration_name at call
   dsimp only at call
@@ -253,7 +292,7 @@ theorem replay_name_frame {input output : parse.Input} {requested key : U32}
             iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
             cases Result.ok_injective call
             have internFrame : DeclarationFrame next { next with env := interned } :=
-              DeclarationFrame.str nameAt
+              DeclarationFrame.str nameAt .copyMarker
             obtain ⟨mintFrame, mintTerms⟩ := mint_copy_frame _ _ _ mintAt
             exact ⟨prefixFrame.1.trans (selectedFrame.1.trans (internFrame.trans mintFrame)),
               mintTerms.trans (selectedFrame.2.trans prefixFrame.2)⟩
