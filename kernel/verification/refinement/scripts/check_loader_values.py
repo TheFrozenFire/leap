@@ -99,7 +99,7 @@ def compare_dense_range(fields):
 
 
 def add_checked_case(equations, counts, name, command):
-    index = sum(counts.values())
+    index = len(equations)
     label = f"LoaderValueCase.c{index}"
     if command.startswith("#guard "):
         equations.extend([command, f"noncomputable def {label} : Bool := {command.removeprefix('#guard ')}"])
@@ -111,7 +111,8 @@ def add_checked_case(equations, counts, name, command):
     counts[name] = counts.get(name, 0) + 1
 
 
-def write_coverage(counts):
+def write_coverage(counts, contract_cases):
+    direct = set()
     path = ROOT / ".lake/build/loader-value-coverage.tsv"
     with path.open("w") as stream:
         writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
@@ -134,6 +135,8 @@ def write_coverage(counts):
                 scope = "one-based slots, out-of-range key and deferred failure on an aligned ragged index"
             if name == "Kernel.storage.packed.DenseIndex.as_slice":
                 scope = "loaded backing observed eight-aligned; ranges 0..0, 0..16, 4..12, 0..3"
+            if kind == "direct on listed cases":
+                direct.add(name)
             writer.writerow((name, kind, count, name, scope))
         writer.writerow(("Kernel.storage.packed.DenseIndex.as_slice", "left unrelated", "",
                          "bytemuck.cast_slice", "misaligned starts at 1..5, 2..6, 3..7, 1..1; Rust panics"))
@@ -143,9 +146,12 @@ def write_coverage(counts):
                                  "separate coverage requires comparison through every caller"))
         for name in ("flat.Mapped.Insts.CoreCloneClone.clone", "flat.mapped_bytes", "flat.Image.load"):
             writer.writerow((name, "conditional on backing interpretation", "", name, ""))
+        for name, count in sorted(contract_cases.items()):
+            writer.writerow((name, "host error constructor cases", count, name, "Rust kind and display"))
         for name in ("flat.bad", "flat.Rejection.into_io", "snapshot.thaw.refused"):
             writer.writerow((name, "opaque error constructor interpretation", "", name, ""))
     print(f"Loader coverage and host-refinement rows: {path}")
+    return direct
 
 
 def main():
@@ -168,6 +174,8 @@ def main():
         shutil.copyfile(LOADER / "values.rs", example / "main.rs")
         for module in ("library.rs", "decoder.rs", "writer.rs"):
             shutil.copyfile(LOADER / module, example / module)
+        with (example / "artifact/mod.rs").open("a") as source:
+            source.write("\n" + (LOADER / "section-hash.rs").read_text())
         with (example / "flat.rs").open("a") as source:
             source.write("\n" + (LOADER / "rejections.rs").read_text())
         with (example / "storage/packed.rs").open("a") as source:
@@ -203,6 +211,8 @@ def main():
         equations.append((LOADER / "DecoderPrelude.lean").read_text())
         equations.append((LOADER / "OwnerPrelude.lean").read_text())
         equations.append((LOADER / "WriterPrelude.lean").read_text())
+        equations.append((LOADER / "HostRows.lean").read_text())
+        contract_cases = {}
         owner_rows = set()
         dense_ranges = []
         seen = []
@@ -220,7 +230,8 @@ def main():
                     error = f"(flat.invalidDataError (toStr {json.dumps(message, ensure_ascii=False)}))"
                 else:
                     raise ValueError(f"unexpected rejection kind: {row}")
-                equations.append(f"example : flat.Rejection.into_io .{variant} = ok {error} := by rfl")
+                add_checked_case(equations, contract_cases, "flat.Rejection.into_io",
+                                 f"example : flat.Rejection.into_io .{variant} = ok {error} := by rfl")
                 rejections.add(variant)
                 continue
             fields = row.split("\t")
@@ -230,7 +241,8 @@ def main():
                     raise ValueError(f"unexpected thaw refusal: {fields}")
                 refusals[caller] = message
                 arg = f"(toStr {json.dumps(message)})"
-                equations.append(f"example : snapshot.thaw.refused {arg} = ok (snapshot.thaw.otherError {arg}) := by rfl")
+                add_checked_case(equations, contract_cases, "snapshot.thaw.refused",
+                                 f"example : snapshot.thaw.refused {arg} = ok (snapshot.thaw.otherError {arg}) := by rfl")
                 continue
             if fields[0] == "dense-range":
                 dense_ranges.append((int(fields[1]), int(fields[2]), fields[4]))
@@ -296,15 +308,23 @@ def main():
             raise ValueError(f"unexpected owner cases: {owner_rows ^ required_owners}")
         if not all(library_cases.values()):
             raise ValueError(f"missing library cases: {library_cases}")
-        if "Eof" not in rejections:
-            raise ValueError("missing EOF rejection")
+        if "Eof" not in rejections or len(rejections) != 14:
+            raise ValueError(f"incomplete rejection observations: {sorted(rejections)}")
         expected = [(a, b, False) for a, b in CASTS] + [("U8", "U32", True), ("U8", "U64", True)]
         if sorted(seen) != sorted(expected):
             raise ValueError(f"unexpected cast outcomes: {seen}")
         file = temp / "LoaderValues.lean"
         file.write_text("\n\n".join(equations) + "\n")
         subprocess.run(["lake", "env", "lean", str(file)], cwd=ROOT, check=True)
-        write_coverage(counts)
+        # A perturbed Rust display must fail the same equation as the positive observation.
+        control = temp / "RejectionMessageControl.lean"
+        control.write_text("import Kernel.FunsExternal\nopen Aeneas Aeneas.Std Result Kernel\n"
+                           'example : flat.Rejection.into_io .Format = ok (flat.invalidDataError (toStr "mutated message")) := by rfl\n')
+        proc = subprocess.run(["lake", "env", "lean", str(control)], cwd=ROOT, capture_output=True, text=True)
+        if proc.returncode != 1 or re.findall(r"RejectionMessageControl.lean:(\d+):\d+: error", proc.stdout) != ["3"]:
+            raise ValueError(f"changed rejection message control failed: {proc.stdout}")
+        print("Negative control rejected the changed .Format display at its equation")
+        direct = write_coverage(counts, contract_cases)
         for row in rows:
             columns = row.split("\t")
             status = "rust-only" if columns[0] == "dense-range" and columns[4] == "misaligned" else "checked"
@@ -313,6 +333,8 @@ def main():
               f"{len(owner_rows)} owner observations, {len(dense_ranges)} dense ranges, {len(seen)} casts, "
               f"{2 * library_cases['slice-array']} slice/array comparisons and {library_cases['range-clone']} "
               f"range clones at {stamp['commit']}.")
+
+        return direct, set(contract_cases)
 
 
 if __name__ == "__main__":
