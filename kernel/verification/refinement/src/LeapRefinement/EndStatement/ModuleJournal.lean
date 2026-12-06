@@ -189,31 +189,39 @@ theorem ModuleJournal.lift_eq_ofSession {LaterOp : Type → Type} (J : ModuleJou
 
 /-! ### Session calls -/
 
-/-- The segment and mark bookkeeping after a session call, from its post-state:
+/-- The segment and mark bookkeeping after a session call, from the M1 journal before the call (`pre`) and the
+post-state:
 - a successful `checkpoint` records the input's segment count and view data at the new mark;
-- a successful `rollbackCp` restores the segment count and view data recorded at the rolled-back mark (its entry
-  is kept for no later use, since its token is consumed);
-- a successful `commitCp` drops the committed mark's entry;
+- a successful `rollbackCp` that rolled back the input's top frame restores the segment count and view data
+  recorded at that mark;
 - `newInput` starts an input with no segments;
-- every other call refreshes the receiver's view data from its post-state. -/
-noncomputable def ModuleJournal.afterSession (J : ModuleJournal) (call : Call) (ret : CallReturn call)
-    (post : EndHostState) : ModuleJournal :=
-  let refresh (i : InputId) : ModuleJournal :=
-    { J with views := fun j => if j = i then (post.inputs i).map (·.views) else J.views j }
+- every other call refreshes the receiver's view data from its post-state.
+Entries are never removed. A token is the index of the event that issued it with a slot (`TokenId`), so no two
+marks of a prefix share one, and an entry outlives its frame unread. A rollback whose mark has no entry is a
+discrepancy. -/
+noncomputable def ModuleJournal.afterSession {LaterOp : Type → Type} (J : ModuleJournal) (pre : Journal) (idx : Nat)
+    (call : Call) (ret : CallReturn call) (post : EndHostState) : ModuleJournal × List (ModuleObs LaterOp) :=
+  let refresh (i : InputId) : ModuleJournal × List (ModuleObs LaterOp) :=
+    ({ J with views := fun j => if j = i then (post.inputs i).map (·.views) else J.views j }, [])
   match call, ret with
-  | .newInput _, iid => { refresh iid with segments := fun j => if j = iid then [] else J.segments j }
+  | .newInput _, iid =>
+    ({ (refresh iid).1 with segments := fun j => if j = iid then [] else J.segments j }, [])
   | .checkpoint i, .Ok tid =>
-    { refresh i with
+    ({ (refresh i).1 with
       saved := fun t => if t = tid then
-        (post.inputs i).map fun inp => ⟨(J.segments i).length, inp.views⟩ else J.saved t }
+        (post.inputs i).map fun inp => ⟨(J.segments i).length, inp.views⟩ else J.saved t }, [])
   | .rollbackCp i tid, .Ok () =>
-    match J.saved tid with
-    | some m =>
-      { J with
-        segments := fun j => if j = i then (J.segments i).take m.segments else J.segments j
-        views := fun j => if j = i then some m.views else J.views j }
-    | none => J
-  | .commitCp i tid, .Ok () => { refresh i with saved := fun t => if t = tid then none else J.saved t }
+    match (pre.inputs i).bind (·.frames.head?) with
+    | some top =>
+      if top.tokenId = tid then
+        match J.saved tid with
+        | some m =>
+          ({ J with
+              segments := fun j => if j = i then (J.segments i).take m.segments else J.segments j
+              views := fun j => if j = i then some m.views else J.views j }, [])
+        | none => (J, [.discrepancy idx "rolled-back mark without a recorded mark"])
+      else (J, [])
+    | none => (J, [])
   | .strName i .., _ | .numName i .., _ | .level i _, _ | .node i _, _ | .inspect i _, _ | .viewOp i _, _
   | .releaseMem i, _ | .takeRelease i, _ | .declare i _, _ | .flush i, _ | .checkpoint i, _
   | .commitCp i _, _ | .rollbackCp i _, _ | .whnfUnder i .., _ | .inferUnder i .., _ | .defEqUnder i .., _ =>
@@ -239,8 +247,11 @@ def Opens {b : BuildIdentity} (I : ArtifactInterpretation b) (input : parse.Inpu
   parse.views.Input.native_module_name input raw.index = .ok (some raw.name) ∧
   parse.views.Input.has_unowned_declarations input = .ok false
 
-/-- The opening settlement of a begin or import (`openingSettlement` of `module-interface.md:484`): the pre-checkpoint
-tests pass and the call succeeds or leaves its receiver drained, so the opening flush promoted the queue. -/
+/-- The opening settlement of a begin or import (`openingSettlement` of `module-interface.md:484`: "`opens e ∧ (ok
+e.ret ∨ drained e.post)` … On this settlement advance `H := promote H Q` and empty `Q` even if a later bind restores
+both temporary marks"): the pre-checkpoint tests pass and the call succeeds or leaves its receiver drained. It is
+M1's rule for a checkpoint that flushed and then failed (`Journal.lean`, the `checkpoint` error case: a drained
+post-state promotes the queue). A failed opening flush poisons the receiver, which is then not drained. -/
 def OpeningSettlement {b : BuildIdentity} (I : ArtifactInterpretation b) (input after : parse.Input)
     (raw : parse.artifact.Module) (importing : Option (Slice U8 × Array U8 32#usize)) (succeeded : Bool) : Prop :=
   Opens I input raw importing ∧ (succeeded = true ∨ drained after)
@@ -265,7 +276,10 @@ noncomputable def ModuleJournal.refresh (J : ModuleJournal) (i : InputId) (after
       session := J.session.setInput i { ij with failed := after.transaction_failed, arenas := captureArenas after }
       views := fun j => if j = i then some after.views else J.views j }
 
-/-- A frame saved at an artifact begin: the receiver's settled cut and entries before entry into the new view. -/
+/-- A frame saved at an artifact begin: the receiver's settled cut and entries before entry into the new view. Its
+arenas are the post-state's: the opening flush ran in the first mark's checkpoint, and entering the view
+(`enter_module_view`, `parse/views.rs:639-672`) changes the views, declaration masks, checking stores and
+dependency marks, not the name, level or node arenas. -/
 noncomputable def openingFrame (idx : Nat) (ij : InputJournal) (mark : ActiveMark) (after : parse.Input) :
     FrameState where
   eventIdx := idx
@@ -305,7 +319,8 @@ noncomputable def ModuleJournal.survivors {LaterOp : Type → Type} (J : ModuleJ
             views := fun j => if j = i then some m.views else J.views j },
           [.settledState idx i (interpret segs oldest.cut) (captureArenas after)])
 
-/-- The installed entries of an import's replay delta, settled, at the import event. -/
+/-- The installed entries of an import's replay delta, settled, at the import event, with the receiver as epoch as
+M1 numbers a declare's fresh rows (`freshRowEntries iid idx`, `Journal.lean:294`). -/
 def importedEntries (epoch idx : Nat) (rows : List (U32 × Kernel.env.Decl)) : List InstalledEntry :=
   settleInstalledKeys (freshRowEntries epoch idx rows)
 
@@ -313,7 +328,13 @@ def importedEntries (epoch idx : Nat) (rows : List (U32 × Kernel.env.Decl)) : L
 def postInput (post : EndHostState) (i : InputId) : Option parse.Input := post.inputs i
 
 /-- A module call (the `advance` table of `module-interface.md:516-530`), on the journal from which the caller's
-dropped inputs are erased. Each case cites the kernel function the call runs. -/
+dropped inputs are erased. Each case cites the kernel function the call runs. A successful begin or import whose
+opening settlement does not hold is a discrepancy.
+
+While a module's two marks are on the receiver's stack, no session `commitCp` or `rollbackCp` succeeds: both check
+that the checkpoint is the active transaction (`owns_checkpoint`, `parse/transaction.rs:522-528`), and the active
+transaction is the inner module mark, which no caller token holds. So M1's frame transitions never succeed on a
+frame list topped by artifact frames. -/
 noncomputable def ModuleJournal.moduleCall {LaterOp : Type → Type} {b : BuildIdentity}
     (I : ArtifactInterpretation b) (J : ModuleJournal) (idx : Nat) {α : Type} (op : ModuleOp α) (ret : α)
     (pre post : EndHostState) (obs : EndHostObs) : ModuleJournal × List (ModuleObs LaterOp) := by
@@ -355,6 +376,7 @@ noncomputable def ModuleJournal.moduleCall {LaterOp : Type → Type} {b : BuildI
       let (K, extra) := if settles then J.promote idx i after else (J, [])
       match r with
       | .Ok pair =>
+        if ¬ settles then (J, [.discrepancy idx "begin succeeded without its opening settlement"]) else
         match K.session.inputs i, post.marks i with
         | some ij, inner :: outer :: _ =>
           let m : SavedMark := ⟨(K.segments i).length, input.views⟩
@@ -388,7 +410,6 @@ noncomputable def ModuleJournal.moduleCall {LaterOp : Type → Type} {b : BuildI
           installedKeys := settleInstalledKeys ij.installedKeys }
         ({ J with
             session := J.session.setInput i ij'
-            saved := fun t => if ij.frames.any (fun fr => fr.tokenId = t ∧ t ∉ alive) then none else J.saved t
             views := fun j => if j = i then some after.views else J.views j
             products := fun k => if k = idx then some (product, cut) else J.products k },
           [.productObs idx product cut])
@@ -412,6 +433,7 @@ noncomputable def ModuleJournal.moduleCall {LaterOp : Type → Type} {b : BuildI
       let (K, extra) := if settles then J.promote idx i after else (J, [])
       match r with
       | .Ok tag =>
+        if ¬ settles then (J, [.discrepancy idx "import succeeded without its opening settlement"]) else
         match K.session.inputs i with
         | some ij =>
           let delta : RowDelta := ⟨obs.installedDelta, obs.removedKeys, captureArenas after⟩
@@ -438,8 +460,8 @@ noncomputable def ModuleJournal.advance {LaterOp : Type → Type} {b : BuildIden
   match ev with
   | ⟨index, .session call, pre, ret, post, obs⟩ =>
     let (s', os) := Leap.EndStatement.advance J.session (sessionEventAt index call ret pre post obs)
-    let J' := ({ J with session := s' } : ModuleJournal).afterSession call ret post
-    (J', os.map J'.lift)
+    let (J', more) := ({ J with session := s' } : ModuleJournal).afterSession J.session J.session.nextEvent call ret post
+    (J', os.map J'.lift ++ more)
   | ⟨_, .moduleOp op, pre, ret, post, obs⟩ =>
     let J0 : ModuleJournal := { J with
       session := { eraseDropped J.session obs.droppedInputs with nextEvent := J.session.nextEvent + 1 } }
