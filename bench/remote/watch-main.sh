@@ -123,7 +123,7 @@ leap_prune() {
   systemctl --user is-active -q leap-set-prune && return 0
   [ -n "$(python3 -B "$repo/bench/remote/leap-prune.py" list 2> /dev/null)" ] || return 0
   systemd-run --user --unit=leap-set-prune --collect -q -p WorkingDirectory="$repo" -E PATH="$PATH" -E HOME="$HOME" \
-    bench/remote/shared-write python3 -B bench/remote/leap-prune.py prune || true
+    "$repo/bench/remote/shared-write" python3 -B "$repo/bench/remote/leap-prune.py" prune || true
 }
 
 # wake_sweep: remote-job's wake in the background, one at a time: its webhook tries take minutes when hooks fail, which
