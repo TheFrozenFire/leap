@@ -134,6 +134,7 @@ import Layered.Check.StageGate
 import Layered.Check.StageLit
 import Layered.Check.StageNat
 import Layered.Check.StageTransport
+import Layered.Check.InductiveFront
 
 /-!
 # Layered Verification Root Target
