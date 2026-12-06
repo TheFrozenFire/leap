@@ -17,7 +17,7 @@ public import LeapRefinement.Image
 public import LeapRefinement.Host.Boundary
 public import LeapRefinement.Host.BudgetPoll
 public import LeapRefinement.Host.Checkpoint
-public import LeapRefinement.Host.CheckpointLog
+public import LeapRefinement.Host.Occurrence
 public import LeapRefinement.Host.ThreadEvents
 public import LeapRefinement.Host.WorkerEvents
 public import LeapRefinement.EndStatement.ModuleCalls
