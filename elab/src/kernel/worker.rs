@@ -1576,11 +1576,9 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
     release_checking_memory(k)?;
     // The base's input as the sessions start from it, frozen again once a request changed it.
     let mut frozen: Option<std::sync::Arc<leap_kernel::snapshot::Frozen>> = None;
-    let mut image: Option<std::sync::Arc<memmap2::Mmap>> = None;
-    let mut imports_since_image_trim: u32 = 0;
     send(&mut output, &endpoint.response(Ok(endpoint.id.bytes()), None))?;
     loop {
-        match requests(kernel.as_mut().unwrap(), &mut input, &mut output, &mut endpoint, &mut image, &mut imports_since_image_trim)? {
+        match requests(kernel.as_mut().unwrap(), &mut input, &mut output, &mut endpoint)? {
             Stop::Fork(name) => {
                 let session = open_session(kernel.as_mut().unwrap(), &mut frozen, &mut endpoint.changed, &name);
                 send(&mut output, &endpoint.response(session.map(|id| id.bytes()), None))?;
@@ -1592,7 +1590,7 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
             Stop::Retire => {
                 drop(frozen);
                 drop(kernel);
-                if let Some(map) = image.take() {
+                if let Some(map) = endpoint.image.take() {
                     let _ = crate::expr::release_mmap_pages(&map);
                 }
                 collect_pages();
@@ -1862,9 +1860,7 @@ fn serve_session(slot: &'static Slot, session: Session) -> Result<(), String> {
     let mut output = BufWriter::new(stream);
     let mut endpoint = Endpoint::begin(id);
     send(&mut output, &endpoint.response(Ok(id.bytes()), None))?;
-    let mut session_image = None;
-    let mut session_imports = 0;
-    match requests(&mut kernel, &mut input, &mut output, &mut endpoint, &mut session_image, &mut session_imports)? {
+    match requests(&mut kernel, &mut input, &mut output, &mut endpoint)? {
         Stop::Closed => Ok(()),
         Stop::Quit => send(&mut output, &endpoint.response(Ok(Vec::new()), None)),
         Stop::Fork(_) | Stop::Retire => Err("a session opens no sessions and is not retired".into()),
@@ -1887,11 +1883,23 @@ struct Endpoint {
     cpu: [u64; 2],
     /// The base's: whether a request changed its input since the last session's freeze.
     changed: bool,
+    /// The base worker's mapped bootstrap/restage image, retained for periodic and post-WriteImage `MADV_DONTNEED`.
+    image: Option<std::sync::Arc<memmap2::Mmap>>,
+    /// Base worker imports since the last `MADV_DONTNEED` pass on `image`.
+    imports_since_image_trim: u32,
 }
 
 impl Endpoint {
     fn begin(id: EndpointId) -> Self {
-        Self { id, instructions: crate::instr::count_with_threads(), cycles: crate::instr::cycles_with_threads(), cpu: id.cpu_times(), changed: true }
+        Self {
+            id,
+            instructions: crate::instr::count_with_threads(),
+            cycles: crate::instr::cycles_with_threads(),
+            cpu: id.cpu_times(),
+            changed: true,
+            image: None,
+            imports_since_image_trim: 0,
+        }
     }
 
     fn response(&self, result: Result<Vec<u8>, String>, report: Option<super::report::Report>) -> Response {
@@ -1928,14 +1936,7 @@ const IMAGE_TRIM_IMPORTS: u32 = 64;
 
 /// Serve requests until `Quit`, `Retire` (answered), clean EOF between requests (`Closed`), or a `Fork`, whose socket
 /// name it answers.
-fn requests(
-    kernel: &mut Kernel,
-    input: &mut impl Read,
-    output: &mut impl Write,
-    endpoint: &mut Endpoint,
-    image: &mut Option<std::sync::Arc<memmap2::Mmap>>,
-    imports_since_image_trim: &mut u32,
-) -> Result<Stop, String> {
+fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write, endpoint: &mut Endpoint) -> Result<Stop, String> {
     let mut initial = Store::empty();
     // The decoder's zero level and empty level list survive request-local arena resets.
     initial.lv.checkpoint();
@@ -1963,10 +1964,10 @@ fn requests(
                         imports_since_trim = 0;
                         release_checking_memory(kernel)?;
                     }
-                    *imports_since_image_trim += 1;
-                    if *imports_since_image_trim >= IMAGE_TRIM_IMPORTS {
-                        *imports_since_image_trim = 0;
-                        if let Some(map) = image.as_deref() {
+                    endpoint.imports_since_image_trim += 1;
+                    if endpoint.imports_since_image_trim >= IMAGE_TRIM_IMPORTS {
+                        endpoint.imports_since_image_trim = 0;
+                        if let Some(map) = endpoint.image.as_deref() {
                             let _ = crate::expr::release_mmap_pages(map);
                         }
                     }
@@ -1977,25 +1978,25 @@ fn requests(
             Request::LoadBootstrapImage(path, sections) => load_bootstrap_image(&path, &sections)
                 .map(|(input, map)| {
                     imports_since_trim = 0;
-                    *imports_since_image_trim = 0;
+                    endpoint.imports_since_image_trim = 0;
                     let _ = crate::expr::release_mmap_pages(&map);
-                    *image = Some(map);
+                    endpoint.image = Some(map);
                     *kernel = Kernel { input, to: super::ToKernel::new() };
                     Vec::new()
                 }),
             Request::LoadRootImage(path, sections) => load_root_image(&path, &sections)
                 .map(|(input, map)| {
                     imports_since_trim = 0;
-                    *imports_since_image_trim = 0;
+                    endpoint.imports_since_image_trim = 0;
                     let _ = crate::expr::release_mmap_pages(&map);
-                    *image = Some(map);
+                    endpoint.image = Some(map);
                     *kernel = Kernel { input, to: super::ToKernel::new() };
                     Vec::new()
                 }),
             Request::NewRoot => {
                 imports_since_trim = 0;
-                *imports_since_image_trim = 0;
-                *image = None;
+                endpoint.imports_since_image_trim = 0;
+                endpoint.image = None;
                 *kernel = Kernel { input: leap_kernel::parse::Input::new_root(std::num::NonZeroUsize::MIN), to: super::ToKernel::new() };
                 Ok(Vec::new())
             }
@@ -2077,7 +2078,7 @@ fn requests(
                 let res = leap_kernel::snapshot::write_bootstrap(&kernel.input, &path, &sections, crate::artifact::toolchain())
                     .map(|()| Vec::new()).map_err(|e| format!("{}: {e}", path.display()));
                 // `write_bootstrap` streams the entire mapped base image; drop its clean PTEs before the replacement worker starts.
-                if let Some(map) = image.as_deref() {
+                if let Some(map) = endpoint.image.as_deref() {
                     let _ = crate::expr::release_mmap_pages(map);
                 }
                 res
