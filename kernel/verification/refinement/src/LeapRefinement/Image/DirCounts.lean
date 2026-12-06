@@ -230,7 +230,7 @@ theorem nodes_loop_count (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input}
           simp only at hs3
           cases u
           obtain ⟨d1, c1', hx1, -, -, hv1⟩ := u32s_view hs hx hw
-          have hne := Leap.Refinement.Models.vec_extend_from_slice_u32_val hne1
+          have hne := Leap.Refinement.Models.vec_extend_from_slice_val (fun _ => rfl) hne1
           refine Or.inl ⟨out1, _, d1, c1', [a, b, c], (Result.ok_injective hs3).symm, hx1,
             fun j hj => by rw [hv1 j, ite_eq_right hj], ?_, ?_, by simp, rfl⟩
           · rw [hv1, ite_eq_left rfl, List.length_append, leBytes32_length, array3_slice_length]
@@ -357,5 +357,151 @@ theorem u64s_view (hs : SinkFollows wi si abs) {x x' : Kernel.flat.writer.Writer
       ∀ j, secView done' cur' j = if j = id.val - 1 then secView done cur j ++ leBytes64 words.val else secView done cur j := by
   obtain ⟨hge, -, hx'⟩ := writer_u64s hs hx h
   exact ⟨_, _, hx', fun j => secView_put hge j⟩
+
+theorem meta_esc_bit : Kernel.snapshot.decode.META_ESC_BIT = Result.ok 2147483648#u32 := by
+  unfold Kernel.snapshot.decode.META_ESC_BIT
+  rfl
+
+theorem array1_slice_length (a : Array U32 1#usize) : (Array.to_slice a).val.length = 1 := by
+  simp [Array.to_slice]
+
+theorem array3_u64_slice_length (a : Array U64 3#usize) : (Array.to_slice a).val.length = 3 := by
+  simp [Array.to_slice]
+
+/-- The metadata loop of the fresh branch: four bytes per record to the metadata section, and at
+its end the escape records, three `u64` words per escaping record, to the escape section; the
+escape count stays below the guard. -/
+theorem meta_loop_count (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input} :
+    ∀ (out : Kernel.flat.writer.Writer W) (ms : Usize) (cnt : U32) (esc : alloc.vec.Vec U64)
+      (st : Kernel.scope_backend.Storage) (iter : core.ops.range.Range Usize) out'
+      (done : List (List U8)) (cur : List U8), WriterAt abs out done cur →
+      cnt.val ≤ 2 ^ 31 - 1 →
+      Kernel.snapshot.encode.write_meta_loop wi si out inp none ms cnt esc st iter =
+        Result.ok (Sum.inr (.Ok (), out')) →
+      ∃ done' cur' escs k, WriterAt abs out' done' cur' ∧
+        (∀ j, j ≠ Kernel.flat.META.val - 1 → j ≠ Kernel.flat.META_ESC.val - 1 →
+          secView done' cur' j = secView done cur j) ∧
+        (secView done' cur' (Kernel.flat.META.val - 1)).length =
+          (secView done cur (Kernel.flat.META.val - 1)).length + 4 * (iter.end.val - iter.start.val) ∧
+        secView done' cur' (Kernel.flat.META_ESC.val - 1) =
+          secView done cur (Kernel.flat.META_ESC.val - 1) ++ leBytes64 (esc.val ++ escs) ∧
+        escs.length = 3 * k ∧ k ≤ iter.end.val - iter.start.val ∧ cnt.val + k ≤ 2 ^ 31 - 1 := by
+  partial_induct Kernel.snapshot.encode.write_meta_loop
+  intro f ih out ms cnt esc st iter out' done cur hx hcnt h
+  obtain ⟨⟨o, iter1⟩, hnx, h⟩ := bind_eq_ok h
+  obtain ⟨hlt, hge⟩ := Leap.Refinement.Models.range_next_usize_spec hnx
+  simp only [uncurry_apply_pair] at h
+  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    have hle : iter.end.val ≤ iter.start.val := by
+      by_contra hc; exact absurd (hlt (by omega)).1 (by simp)
+    simp only [Std.bind_ok] at hs1
+    obtain ⟨⟨r, out2⟩, hw, hs1⟩ := bind_eq_ok hs1
+    simp only [uncurry_apply_pair] at hs1
+    cases Result.ok_injective hs1
+    simp only at h
+    have hh := Result.ok_injective h
+    simp only [Sum.inr.injEq, Prod.mk.injEq] at hh
+    obtain ⟨rfl, rfl⟩ := hh
+    obtain ⟨d1, c1, hx1, hv1⟩ := u64s_view hs hx hw
+    refine ⟨d1, c1, [], 0, hx1, fun j h1 h2 => by rw [hv1 j, ite_eq_right h2], ?_, ?_, rfl, by omega, by omega⟩
+    · rw [hv1, ite_eq_right (by simp [sec_META_val, sec_META_ESC_val])]; omega
+    · rw [hv1, ite_eq_left rfl]; simp [alloc.vec.Vec.deref, Slice.from_val]
+  | some i1 =>
+    have hlt' : iter.start.val < iter.end.val := by
+      by_contra hc; exact absurd (hge (by omega)).1 (by simp)
+    obtain ⟨-, hst, hen⟩ := hlt hlt'
+    obtain ⟨s2, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨m, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨loose, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨mask, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+    simp only [lift, Std.bind_ok] at hs3
+    -- the record: inline, escaping, or an error
+    have h3 : (∃ out1 d1 c1, s3 = Sum.inr (Sum.inl (out1, cnt, esc, iter1)) ∧ WriterAt abs out1 d1 c1 ∧
+        (∀ j, j ≠ Kernel.flat.META.val - 1 → secView d1 c1 j = secView done cur j) ∧
+        (secView d1 c1 (Kernel.flat.META.val - 1)).length = (secView done cur (Kernel.flat.META.val - 1)).length + 4) ∨
+        s3 = Sum.inl iter1 ∨ (∃ r out1, s3 = Sum.inr (Sum.inr (r, out1))) := by
+      split at hs3
+      · obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        split at hs3
+        · split at hs3
+          · obtain ⟨⟨r, out1⟩, hw, hs3⟩ := bind_eq_ok hs3
+            simp only [uncurry_apply_pair] at hs3
+            cases r with
+            | Ok u =>
+              simp only at hs3
+              cases u
+              obtain ⟨d1, c1, hx1, -, -, hv1⟩ := u32s_view hs hx hw
+              refine Or.inl ⟨out1, d1, c1, (Result.ok_injective hs3).symm, hx1,
+                fun j hj => by rw [hv1 j, ite_eq_right hj], ?_⟩
+              rw [hv1, ite_eq_left rfl, List.length_append, leBytes32_length, array1_slice_length]
+            | Err e =>
+              simp only at hs3
+              exact Or.inr (Or.inr ⟨_, _, (Result.ok_injective hs3).symm⟩)
+          · exact Or.inr (Or.inl (Result.ok_injective hs3).symm)
+        · exact Or.inr (Or.inl (Result.ok_injective hs3).symm)
+      · exact Or.inr (Or.inl (Result.ok_injective hs3).symm)
+    obtain ⟨s4, hs4, hs1⟩ := bind_eq_ok hs1
+    have h4 : (∃ out1 cnt1 esc1 d1 c1 added k1, s4 = Sum.inl (out1, cnt1, esc1, iter1) ∧ WriterAt abs out1 d1 c1 ∧
+        (∀ j, j ≠ Kernel.flat.META.val - 1 → secView d1 c1 j = secView done cur j) ∧
+        (secView d1 c1 (Kernel.flat.META.val - 1)).length = (secView done cur (Kernel.flat.META.val - 1)).length + 4 ∧
+        esc1.val = esc.val ++ added ∧ added.length = 3 * k1 ∧ k1 ≤ 1 ∧ cnt1.val = cnt.val + k1 ∧
+        cnt1.val ≤ 2 ^ 31 - 1) ∨ (∃ p, s4 = Sum.inr p) := by
+      rcases h3 with ⟨out1, d1, c1, rfl, hx1, ho1, hn1⟩ | rfl | ⟨r, out1, rfl⟩
+      · simp only at hs4
+        cases Result.ok_injective hs4
+        exact Or.inl ⟨out1, cnt, esc, d1, c1, [], 0, rfl, hx1, ho1, hn1, by simp, rfl, Nat.zero_le _, by simp, hcnt⟩
+      · simp only [meta_esc_bit, Std.bind_ok, lift, massert] at hs4
+        split at hs4
+        · rename_i hg
+          obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+          obtain ⟨⟨r1, out1⟩, hw, hs4⟩ := bind_eq_ok hs4
+          cases r1 with
+          | Ok u =>
+            obtain ⟨esc1, he1, hs4⟩ := bind_eq_ok hs4
+            cases Result.ok_injective hs4
+            cases u
+            obtain ⟨d1, c1, hx1, -, -, hv1⟩ := u32s_view hs hx hw
+            have hesc := Leap.Refinement.Models.vec_extend_from_slice_val (fun _ => rfl) he1
+            have hgv : cnt.val < 2 ^ 31 - 1 := by
+              have := hg
+              simp only [UScalar.lt_equiv] at this
+              have h31 : (U32.wrapping_sub 2147483648#u32 1#u32).val = 2147483647 := by rfl
+              rw [h31] at this
+              omega
+            have hw1 : (cnt.wrapping_add 1#u32).val = cnt.val + 1 := by
+              rw [U32.wrapping_add_val_eq, show (1#u32 : U32).val = 1 from rfl]
+              exact Nat.mod_eq_of_lt (by simp [U32.size, U32.numBits]; omega)
+            refine Or.inl ⟨out1, _, esc1, d1, c1, _, 1, rfl, hx1, fun j hj => by rw [hv1 j, ite_eq_right hj], ?_,
+              hesc, by rw [array3_u64_slice_length], le_refl _, hw1, by rw [hw1]; omega⟩
+            rw [hv1, ite_eq_left rfl, List.length_append, leBytes32_length, array1_slice_length]
+          | Err e =>
+            exact Or.inr ⟨_, (Result.ok_injective hs4).symm⟩
+        · simp at hs4
+      · simp only at hs4
+        cases Result.ok_injective hs4
+        exact Or.inr ⟨_, rfl⟩
+    obtain ⟨s5, hs5, hs1⟩ := bind_eq_ok hs1
+    rcases h4 with ⟨out1, cnt1, esc1, d1, c1, added, k1, rfl, hx1, ho1, hn1, he1, hl1, hk1, hc1, hcb⟩ | ⟨p, rfl⟩
+    · simp only at hs5
+      cases Result.ok_injective hs5
+      simp only at hs1
+      cases Result.ok_injective hs1
+      simp only [uncurry_apply_pair] at h
+      obtain ⟨d2, c2, escs, k, hx2, ho2, hn2, he2, hl2, hk2, hc2⟩ := ih _ _ _ _ _ _ _ _ _ hx1 hcb h
+      refine ⟨d2, c2, added ++ escs, k1 + k, hx2, fun j h1 h2 => by rw [ho2 j h1 h2, ho1 j h1], ?_, ?_, ?_, ?_, ?_⟩
+      · rw [hn2, hn1, hst, hen]; omega
+      · rw [he2, he1, ho1 _ (by simp [sec_META_val, sec_META_ESC_val]), List.append_assoc]
+      · rw [List.length_append, hl1, hl2]; ring
+      · rw [hst, hen] at hk2; omega
+      · omega
+    · simp only at hs5
+      cases Result.ok_injective hs5
+      simp only at hs1
+      cases Result.ok_injective hs1
+      simp only at h
+      exact absurd (Result.ok_injective h) (by simp)
 
 end Leap.Image
