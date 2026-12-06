@@ -1,6 +1,6 @@
 import Layered.Check.WorkerCertificate
 import Layered.Check.FootprintConsistent
-import Layered.Check.EntryPointsSoundness
+import Layered.Check.FlushBatchAdmit
 import Layered.Check.BuiltinsValidateFrame
 
 /-!

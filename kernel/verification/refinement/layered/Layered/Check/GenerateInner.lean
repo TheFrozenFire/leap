@@ -272,7 +272,8 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
           TeleScoped (fun _ => False) pqs ∧
           ((∀ ind ∈ inds.val, RawLit ck.en.t.scope.nodes ind.d.ty) →
             (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit ck.en.t.scope.nodes root) →
-            ∀ q ∈ pqs, ¬ RawHasLit strGate q.2)) ∧
+            ∀ q ∈ pqs, ¬ RawHasLit strGate q.2) ∧
+          (inds.val ≠ [] → ValueFree out.2.1.en.locals pqs)) ∧
         GadgetsInv out.2.1.en.t rows out.2.1.gadgets ∧ (∀ g, ck.gadgets = some g → out.2.1.gadgets = some g) ∧
         (inds.val ≠ [] → out.2.2.val.length = np.val) ∧ ils.val.length = inds.val.length ∧
         ∀ S, NamesFresh (engineWorld ck.en) S → (∀ ind ∈ inds.val, RawNamed ck.en.t.scope.nodes ind.d.ty S) →
@@ -297,7 +298,7 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
     | Err _ => cases Result.ok_injective h; cases hout
     | Ok _ =>
       cases Result.ok_injective h
-      obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun, hTP, hlitP⟩, hgI1, hmono1, hlen, hils, hallC⟩ :=
+      obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun, hTP, hlitP, hvfP⟩, hgI1, hmono1, hlen, hils, hallC⟩ :=
         check_type_formers_ok hF hinv ho hmeta htys hcls hparams hgI htf res ils hout
       have hq01 := hq1
       obtain ⟨hg2, G2, hq2⟩ := check_ctor_param_domains_ok hF hpd hq1.inv hq1.outer (by rw [hq1.meta]; exact hmeta)
@@ -306,7 +307,9 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
         (by simpa [alloc.vec.Vec.deref] using hrun.1)
       refine ⟨G2, ul, hq1.trans hq2, LvlEval.mono hq2.xL hres, fun ind hind => (hall ind hind).mono hq2.wx
         hq2.ghost.locals hq2.xN hq2.xL hq2.locals (List.prefix_refl _) (fun g0 h0 => hg2.trans h0),
-        ⟨pqs, hrun.grow hq2.xN hq2.locals, hTP, hlitP⟩, by rw [hg2]; exact hgI1.mono hq2.xN hq2.xL,
+        ⟨pqs, hrun.grow hq2.xN hq2.locals, hTP, hlitP, fun hne => (hvfP hne).grow hq2.locals fun q hq => by
+          obtain ⟨v, hv⟩ := forall₂_mem_right hrun.1 hq
+          exact hv.lt_len⟩, by rw [hg2]; exact hgI1.mono hq2.xN hq2.xL,
         fun g0 h0 => hg2.trans (hmono1 g0 h0), hlen, hils, fun S hfr hN s hs => ?_⟩
       obtain ⟨xs, hl, hc, hvf, hpol⟩ := hallC S hfr hN s hs
       exact ⟨xs, hl, hc.mono hq2.wx hq2.ghost.locals hq2.xN hq2.xL hq2.locals (List.prefix_refl _)

@@ -1661,7 +1661,9 @@ theorem check_type_formers_loop_ok (np : Usize) :
               ((∀ q ∈ pqs, ¬ RawHasLit strGate q.2) →
                 (∀ ind ∈ iter.iter.slice.val.drop iter.iter.i, RawLit ck.en.t.scope.nodes ind.d.ty) →
                 (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit ck.en.t.scope.nodes root) →
-                ∀ q ∈ pqs', ¬ RawHasLit strGate q.2)) ∧
+                ∀ q ∈ pqs', ¬ RawHasLit strGate q.2) ∧
+              ((0 < iter.count.val ∨ iter.iter.slice.val.drop iter.iter.i ≠ []) →
+                ValueFree out.2.1.en.locals pqs')) ∧
             params.val <+: out.2.2.val ∧
             GadgetsInv out.2.1.en.t rows out.2.1.gadgets ∧ (∀ g, ck.gadgets = some g → out.2.1.gadgets = some g) ∧
             ((0 < iter.count.val ∨ iter.iter.slice.val.drop iter.iter.i ≠ []) → out.2.2.val.length = np.val) ∧
@@ -1685,7 +1687,8 @@ theorem check_type_formers_loop_ok (np : Usize) :
   · cases Result.ok_injective hA
     simp only [core.result.Result.Ok.injEq, Prod.mk.injEq] at hout
     obtain ⟨rfl, rfl⟩ := hout
-    refine ⟨G, ul, QuotePost.refl hinv ho, fun _ => rfl, hres, fun ind hind => ?_, ⟨pqs, hparams, hTP, fun h _ _ => h⟩,
+    refine ⟨G, ul, QuotePost.refl hinv ho, fun _ => rfl, hres, fun ind hind => ?_, ⟨pqs, hparams, hTP, fun h _ _ => h,
+      fun h => h.elim hvf0 (fun hne => absurd (List.drop_eq_nil_of_le hge) hne)⟩,
       List.prefix_refl _, hgI, fun _ h => h, fun h => ?_, by rw [List.drop_eq_nil_of_le hge]; rfl,
       fun _ _ _ _ j hj => absurd hj (by omega)⟩
     · rw [List.drop_eq_nil_of_le hge] at hind
@@ -1904,7 +1907,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
                   exact hP
               split at hG
               · rename_i h0c
-                obtain ⟨G4, ul', hq4, hul', hres', hall, ⟨pqsF, hpFo, hTPF, hlitF⟩, hpreF, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
+                obtain ⟨G4, ul', hq4, hul', hres', hall, ⟨pqsF, hpFo, hTPF, hlitF, hvfF⟩, hpreF, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
                   ih iter1 ck3 params1 l ils1 out hG G3 Δ ul1 hq3.inv hq3.outer (by rw [hq13.meta]; exact hmeta)
                     (fun ind hm => hq13.lt ho (htys ind (htail ind hm))) pqs2 (hp2.grow hq3.xN hq3.locals) hTP2
                     (fun _ => hvf3)
@@ -1913,7 +1916,8 @@ theorem check_type_formers_loop_ok (np : Usize) :
                 have hu := hul' hcount1
                 subst hu
                 refine ⟨G4, ul', hq13.trans hq4, fun hc => ?_, hres', fun ind hm => ?_, ⟨pqsF, hpFo, hTPF, fun hP hT hR => hlitF (hLP2 hP hT hR)
-                  (fun ind hm => (hT ind (htail ind hm)).mono hq13.xN) fun n d hd r hr => (hR n d hd r hr).mono hq13.xN⟩,
+                  (fun ind hm => (hT ind (htail ind hm)).mono hq13.xN) (fun n d hd r hr => (hR n d hd r hr).mono hq13.xN),
+                  fun _ => hvfF (.inl hcount1)⟩,
                   hpre2.trans hpreF,
                   hgIF, fun g0 h0 => hmonoF g0 (hmono3 g0 h0), fun _ => hlenF (.inl hcount1), hils _ hilsF,
                   fun S hfr hNs hPA j hj => ?_⟩
@@ -1957,7 +1961,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
                     unfold universe.Terms.level_eq term.Universes.level_eq at hle
                     exact verified_universe_equivalent_sound_lvlEval hq3.outer.levels.mem hul1 hresM hle
                   subst hu1
-                  obtain ⟨G4, ul', hq4, hul', hres', hall, ⟨pqsF, hpFo, hTPF, hlitF⟩, hpreF, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
+                  obtain ⟨G4, ul', hq4, hul', hres', hall, ⟨pqsF, hpFo, hTPF, hlitF, hvfF⟩, hpreF, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
                     ih iter1 ck3 params1 result ils1 out hH G3 Δ ul1 hq3.inv hq3.outer (by rw [hq13.meta]; exact hmeta)
                       (fun ind hm => hq13.lt ho (htys ind (htail ind hm))) pqs2 (hp2.grow hq3.xN hq3.locals) hTP2
                     (fun _ => hvf3)
@@ -1966,7 +1970,8 @@ theorem check_type_formers_loop_ok (np : Usize) :
                   have hu := hul' hcount1
                   subst hu
                   refine ⟨G4, ul', hq13.trans hq4, fun _ => rfl, hres', fun ind hm => ?_, ⟨pqsF, hpFo, hTPF, fun hP hT hR => hlitF (hLP2 hP hT hR)
-                  (fun ind hm => (hT ind (htail ind hm)).mono hq13.xN) fun n d hd r hr => (hR n d hd r hr).mono hq13.xN⟩,
+                  (fun ind hm => (hT ind (htail ind hm)).mono hq13.xN) (fun n d hd r hr => (hR n d hd r hr).mono hq13.xN),
+                  fun _ => hvfF (.inl hcount1)⟩,
                   hpre2.trans hpreF,
                     hgIF, fun g0 h0 => hmonoF g0 (hmono3 g0 h0), fun _ => hlenF (.inl hcount1), hils _ hilsF,
                     fun S hfr hNs hPA j hj => ?_⟩
@@ -2017,7 +2022,8 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
         (∃ pqs, OpenedRun out.2.1.en.t.scope.nodes out.2.1.en.locals out.2.2.val pqs ∧
           TeleScoped (fun _ => False) pqs ∧
           ((∀ ind ∈ inds.val, RawLit ck.en.t.scope.nodes ind.d.ty) → (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit ck.en.t.scope.nodes root) →
-            ∀ q ∈ pqs, ¬ RawHasLit strGate q.2)) ∧
+            ∀ q ∈ pqs, ¬ RawHasLit strGate q.2) ∧
+          (inds.val ≠ [] → ValueFree out.2.1.en.locals pqs)) ∧
         GadgetsInv out.2.1.en.t rows out.2.1.gadgets ∧ (∀ g, ck.gadgets = some g → out.2.1.gadgets = some g) ∧
         (inds.val ≠ [] → out.2.2.val.length = np.val) ∧ ils.val.length = inds.val.length ∧
         ∀ S, NamesFresh (engineWorld ck.en) S → (∀ ind ∈ inds.val, RawNamed ck.en.t.scope.nodes ind.d.ty S) →
@@ -2037,12 +2043,13 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
   simp only [core.iter.traits.iterator.Iterator.enumerate.trait_default,
     core.iter.traits.iterator.Iterator.enumerate.default] at hit2
   cases Result.ok_injective hit2
-  obtain ⟨G', ul', hq, -, hres, hall, ⟨pqsF, hpFo, hTPF, hlitF⟩, -, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
+  obtain ⟨G', ul', hq, -, hres, hall, ⟨pqsF, hpFo, hTPF, hlitF, hvfF⟩, -, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
     check_type_formers_loop_ok hF np _ ck params 0#u32 _ out hB
     G Δ Lvl.zero hinv ho hmeta (fun ind hm => htys ind (by simpa using hm)) [] (by rw [hparams]; exact ⟨.nil, .nil⟩)
     trivial (fun h => by simp at h) (fun ind hm => hcls ind (by simpa using hm)) (fun _ => hparams) (fun h => by simp at h) (.zero ho.levels.zeroAt0) hgI res ils hout
   exact ⟨G', ul', hq, hres, fun ind hm => hall ind (by simpa using hm),
-    ⟨pqsF, hpFo, hTPF, fun hT hR => hlitF (fun _ h => by cases h) (fun ind hm => hT ind (by simpa using hm)) hR⟩,
+    ⟨pqsF, hpFo, hTPF, fun hT hR => hlitF (fun _ h => by cases h) (fun ind hm => hT ind (by simpa using hm)) hR,
+      fun hne => hvfF (.inr (by simpa using hne))⟩,
     hgIF, hmonoF,
     fun hne => hlenF (.inr (by simpa using hne)), by simpa [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] using hilsF,
     fun S hfr hN s hs => by
