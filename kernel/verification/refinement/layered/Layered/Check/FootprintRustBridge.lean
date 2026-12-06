@@ -2,6 +2,7 @@ import Layered.Check.WorkerCertificate
 import Layered.Check.FootprintConsistent
 import Layered.Check.EntryPointsSoundness
 import Layered.Check.BuiltinsValidateFrame
+import Layered.Check.RawReaders
 
 /-!
 # Rust `parse.Input` → `RawOpTrace` Footprint Bridge (M4 Part II)
@@ -1476,24 +1477,7 @@ noncomputable def input_new_seed
     {inp : parse.Input}
     (hnew : parse.Input.new threads = Result.ok inp) :
     SeedData (RustRawState.ofNew inp).toRawState := by
-  have hlive : inp.context.live = false := by
-    unfold parse.Input.new at hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨c, hc, hnew⟩ := bind_eq_ok hnew
-    simp only [lift, alloc.sync.Arc.new, node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    cases Result.ok_injective hnew
-    unfold synthetic.Context.new at hc
-    obtain ⟨_, _, hc⟩ := bind_eq_ok hc
-    cases Result.ok_injective hc; rfl
+  have hlive := (raw_new_readers hnew).1
   have hkn : nbe.Known.new inp.env inp.context = Result.ok inp.context.known := by
     unfold nbe.Known.new synthetic.known
     simp only [hlive, Bool.false_eq_true, ↓reduceIte]
@@ -1531,24 +1515,7 @@ noncomputable def input_new_restrictedSeed
     (hnew : parse.Input.new threads = Result.ok inp)
     (Keep : Occurrence → Bool) :
     RestrictedSeed (input_new_seed hnew) Keep := by
-  have hlive : inp.context.live = false := by
-    unfold parse.Input.new at hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨c, hc, hnew⟩ := bind_eq_ok hnew
-    simp only [lift, alloc.sync.Arc.new, node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    cases Result.ok_injective hnew
-    unfold synthetic.Context.new at hc
-    obtain ⟨_, _, hc⟩ := bind_eq_ok hc
-    cases Result.ok_injective hc; rfl
+  have hlive := (raw_new_readers hnew).1
   have hkn : nbe.Known.new inp.env inp.context = Result.ok inp.context.known := by
     unfold nbe.Known.new synthetic.known
     simp only [hlive, Bool.false_eq_true, ↓reduceIte]
@@ -1866,18 +1833,7 @@ theorem input_new_rustRawStateInv
     {inp : parse.Input}
     (hnew : parse.Input.new threads = Result.ok inp) :
     RustRawStateInv (RustRawState.ofNew inp) (fun _ => none) := by
-  have hlive : inp.context.live = false := by
-    unfold parse.Input.new at hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew; obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew; obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew; obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨c, hc, hnew⟩ := bind_eq_ok hnew
-    simp only [lift, alloc.sync.Arc.new, node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew; obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew; obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    cases Result.ok_injective hnew
-    unfold synthetic.Context.new at hc
-    obtain ⟨_, _, hc⟩ := bind_eq_ok hc; cases Result.ok_injective hc; rfl
+  have hlive := (raw_new_readers hnew).1
   have hkn : nbe.Known.new inp.env inp.context = Result.ok inp.context.known := by
     unfold nbe.Known.new synthetic.known; simp only [hlive, Bool.false_eq_true, ↓reduceIte]
   obtain ⟨hJobs, hPend, hPb, hStores, _, _, hVwCur, hVwLoc, hLive, hGen, hCtxGen,
@@ -3213,49 +3169,9 @@ theorem rust_sorryAx_def_footprint_witness
       ¬ ('.' :: "myDef".toList) <:+ K.toList ∧ ¬ ('.' :: "«myDef»".toList) <:+ K.toList := by decide
   have hNoKnown0 : ∀ K ∈ knownTexts, ∀ n, nameGet inp₀.env (toStr K) ≠ Result.ok (some n) := by
     intro K hK n hng
-    have h0len : arenaCell inp₀.env.names n.val = some (toStr K) := hnt0.2.2.2.2.2.1 (toStr K) n hng
-    have hlen1 : arenaLen inp₀.env.names = 1 := by
-      unfold parse.Input.new at hnew
-      obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew; obtain ⟨e, he, hnew⟩ := bind_eq_ok hnew
-      obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew; obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-      obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew; obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-      obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-      simp only [lift, alloc.sync.Arc.new, node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
-      obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-      obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-      obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-      obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-      cases Result.ok_injective hnew
-      unfold env.Environment.new at he
-      obtain ⟨e0, he0, he⟩ := bind_eq_ok he; obtain ⟨_, _, he⟩ := bind_eq_ok he
-      obtain ⟨a1, ha1, he⟩ := bind_eq_ok he; obtain ⟨_, _, he⟩ := bind_eq_ok he
-      obtain ⟨_, _, he⟩ := bind_eq_ok he; obtain ⟨⟨_, _⟩, hnm, he⟩ := bind_eq_ok he
-      obtain ⟨_, _, he⟩ := bind_eq_ok he; cases Result.ok_injective he
-      unfold env.Environment.name_map_mut at hnm
-      obtain ⟨⟨_, _⟩, _, hnm⟩ := bind_eq_ok hnm; obtain ⟨⟨_, _⟩, hmk, hnm⟩ := bind_eq_ok hnm
-      unfold alloc.sync.Arc.make_mut at hmk
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmk)
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnm)
-      unfold env.Environment.Insts.CoreDefaultDefault.default at he0
-      obtain ⟨_, _, he0⟩ := bind_eq_ok he0; obtain ⟨an, han, he0⟩ := bind_eq_ok he0
-      obtain ⟨_, _, he0⟩ := bind_eq_ok he0; obtain ⟨_, _, he0⟩ := bind_eq_ok he0
-      obtain ⟨_, _, he0⟩ := bind_eq_ok he0; obtain ⟨_, _, he0⟩ := bind_eq_ok he0
-      obtain ⟨_, _, he0⟩ := bind_eq_ok he0; obtain ⟨_, _, he0⟩ := bind_eq_ok he0
-      rw [← Result.ok_injective he0] at ha1
-      have hwn0 : InMemoryArenaWF an ∧ arenaLen an = 0 := by
-        unfold verified_arena.Arena.Insts.CoreDefaultDefault.default at han
-        obtain ⟨b, hb, han⟩ := bind_eq_ok han
-        simp only [lift, alloc.sync.Arc.new, bind_ok] at han; cases Result.ok_injective han
-        unfold storage.Base.new at hb; cases Result.ok_injective hb
-        exact ⟨⟨rfl, rfl, by simp [arenaLen, alloc.vec.Vec.new]⟩, rfl⟩
-      obtain ⟨_, _, hln1, _, _⟩ := arena_push_spec hwn0.1 (by rw [hwn0.2]; scalar_tac) ha1
-      rw [hwn0.2] at hln1; exact hln1
-    have hnlt : n.val < arenaLen inp₀.env.names := arenaCell_some_lt hE0.namesWF h0len
-    have hn0 : n.val = 0 := by omega
-    have hnt0Zero : arenaCell inp₀.env.names 0 = some (toStr "") := hnt0.2.2.2.2.1
-    rw [hn0, hnt0Zero] at h0len
-    have ⟨hKl, hKne⟩ := hKnownNotEmpty K hK
-    exact hKne (hToStrInj hKl (by decide) (Option.some.inj h0len).symm)
+    have display := ((env_new_invariants (t := inp₀.t) (input_new_env hnew)).2.2 _ _ hng).1
+    obtain ⟨len, nonempty⟩ := hKnownNotEmpty K hK
+    exact nonempty (hToStrInj len (by decide) display)
   -- Track builder cells (`str_name`, `level`, `node`) for `hraw`, `hNoKnown2`, `hNonResAx`, `hTyRefs`, `hValRefs`:
   obtain ⟨hinp1, _, _, _, _, _, hnt1, hE1, _⟩ := input_str_name_sound hnt0 hE0 hnameS
   obtain ⟨hinp2, _, _, _, _, hxN2, hnt2, hE2, _⟩ := input_str_name_sound hnt1 hE1 hnameD
