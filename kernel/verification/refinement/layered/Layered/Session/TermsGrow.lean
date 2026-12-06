@@ -24,7 +24,7 @@ open Lean Elab Tactic Meta in
 /-- Close `TermArenaGrowth x y` by chaining the recorded growth facts and term equalities from `x` to `y`. -/
 partial def growthChain (fuel : Nat) : TacticM Unit := withMainContext do
   if fuel == 0 then throwError "growth_chain: no path"
-  let g ← instantiateMVars (← getMainTarget)
+  let g := (← instantiateMVars (← getMainTarget)).consumeMData
   unless g.isAppOfArity ``TermArenaGrowth 2 do throwError "growth_chain: not a growth goal"
   let x := g.getArg! 0
   let y := g.getArg! 1
@@ -33,7 +33,7 @@ partial def growthChain (fuel : Nat) : TacticM Unit := withMainContext do
     return
   for ld in (← getLCtx) do
     if ld.isImplementationDetail then continue
-    let ty ← instantiateMVars ld.type
+    let ty := (← instantiateMVars ld.type).consumeMData
     let step? : Option Expr ←
       if ty.isAppOfArity ``TermArenaGrowth 2 then
         if (← isDefEq (ty.getArg! 0) x) && !(← isDefEq (ty.getArg! 1) x) then pure (some ld.toExpr) else pure none
@@ -254,5 +254,52 @@ theorem checker_bind_growth {ck ck' : check.Checker} {vars : Slice U32} {body r 
     have hck := (Prod.mk.inj (Result.ok_injective h)).2
     rw [← hck]
     exact hp
+
+/-! ### `builtins::validate` -/
+
+set_option maxHeartbeats 3000000 in
+-- Unwinding `expected_type` takes more than the default budget: it has a branch per reserved name.
+/-- `builtins.expected_type` grows the checker's term arenas on every return. -/
+theorem expected_type_growth {ck ck' : check.Checker} {nm : Str} {u : U32}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (h : builtins.expected_type ck nm u = Result.ok (r, ck')) : TermArenaGrowth ck.en.t ck'.en.t := by
+  unfold builtins.expected_type at h
+  repeat' (first
+    | ite_split h
+    | unwind_step h terms_succ_growth term_node_arena_growth named_const_growth checker_local_growth
+        checker_bind_growth terms_apps_growth terms_app_growth terms_constant_growth)
+  all_goals
+    first
+      | (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); growth_chain)
+      | (have := named_const_growth h; growth_chain)
+
+/-- `builtins.check_signature` grows the checker's term arenas on every return. -/
+theorem check_signature_growth {ck ck' : check.Checker} {nm : Str} {u ty : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : builtins.check_signature ck nm u ty = Result.ok (r, ck')) : TermArenaGrowth ck.en.t ck'.en.t := by
+  unfold builtins.check_signature at h
+  obtain ⟨⟨r0, ck1⟩, hexp, h⟩ := bind_eq_ok h
+  have hk := expected_type_growth hexp
+  cases r0 with
+  | Err _ => cases Result.ok_injective h; exact hk
+  | Ok val =>
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    split at h
+    · cases Result.ok_injective h; exact hk
+    · iterate 5 obtain ⟨_, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h; exact hk
+
+set_option maxHeartbeats 3000000 in
+-- Unwinding `validate` takes more than the default budget: it has a branch per reserved shape.
+/-- `builtins.validate` grows the term arenas on every verdict. -/
+theorem validate_growth {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {d : env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : builtins.validate t ev ctx d = Result.ok (r, t')) : TermArenaGrowth t t' := by
+  unfold builtins.validate at h
+  repeat' (first
+    | ite_split h
+    | unwind_step h terms_succ_growth term_level_arena_growth check_signature_growth checker_new_terms
+        into_parts_terms mem_take_terms)
+  all_goals (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); growth_chain)
 
 end Layered.Session
