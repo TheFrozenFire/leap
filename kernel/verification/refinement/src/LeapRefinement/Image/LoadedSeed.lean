@@ -63,4 +63,21 @@ theorem from_image_seed {img : alloc.sync.Arc Kernel.flat.Image}
   obtain ⟨h1, h2⟩ := input_new_seed e_input
   exact ⟨h1, h2⟩
 
+/-- An input `thaw` returns starts from `Input::new`: its pool of checking stores is empty. -/
+theorem thaw_seed {base : alloc.sync.Arc Kernel.snapshot.thaw.Frozen}
+    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
+    {inp : Kernel.parse.Input} (h : Kernel.snapshot.thaw.thaw base threads = Result.ok inp) :
+    inp.stores.val = [] := by
+  unfold Kernel.snapshot.thaw.thaw at h
+  iterate 19 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨input0, hnew, h⟩ := bind_eq_ok h
+  iterate 15 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨input1, hv, h⟩ := bind_eq_ok h
+  iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold Kernel.parse.Input.thaw_views at hv
+  obtain ⟨_, _, hv⟩ := bind_eq_ok hv
+  cases Result.ok_injective hv
+  exact (input_new_seed hnew).2
+
 end Leap.Image
