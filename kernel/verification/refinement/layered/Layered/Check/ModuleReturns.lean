@@ -30,7 +30,7 @@ theorem writer_binds_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     w.commit_at run
   exact ⟨before, after, pair, module, sec, pre, post, pairAt, argAt, guard, bytes, digest, writer_binds written⟩
 
-private theorem module_arg_name_decodes {arg : ModuleArg} {module : parse.artifact.Module}
+theorem module_arg_name_decodes {arg : ModuleArg} {module : parse.artifact.Module}
     (matched : arg.AtABI module) : strToUTF8? module.name = some arg.name := by
   obtain ⟨_, _, _, rfl⟩ := matched
   apply Layered.Session.strToUTF8_of_bytes
@@ -500,6 +500,13 @@ private theorem pair_marks_prefix {LaterOp : Type → Type} {b : BuildIdentity} 
     · rw [List.mem_singleton] at now
       subst event
       exact pre
+
+/-- The wrapper consumes the compound handle opened at an inactive mask. -/
+theorem product_module_mark_inactive {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
+    {pair : parse.artifact.ModuleCheckpoint} (owned : p[w.event].pre.pairs w.value.pair = some pair) :
+    pair.module.views.current = none :=
+  (pair_marks_prefix run).2 p[w.event] (List.getElem_mem (h := w.event.isLt)) w.value.pair pair owned
 
 /-- At the writer's actual returned receiver, the newly installed table
 belongs to the product's module and uses its recorded block order. -/

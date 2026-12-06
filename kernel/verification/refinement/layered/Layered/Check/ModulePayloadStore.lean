@@ -240,6 +240,48 @@ theorem ReaderBinds.after_store {H : Type} {inst : parse.artifact.SectionHasher 
         simpa only [installedByKey, selected, Option.orElse_some] using atKey
       exact closed key row ((env_get_rows replayRows key row).mpr atReplay)
 
+set_option maxHeartbeats 600000 in
+-- The close binders retain the complete extracted input records.
+/-- Successful acquisition provides the next call's readiness once the
+payload's name keys and quotient evaluator frame have been established. -/
+theorem ReaderBinds.after_entry_ready {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (ready : WriterEntryReady before) (unmasked : before.views.partial_definitions.val = [])
+    (registry : RegistryUniversesOK before) {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
+    (types : ∀ key row, prior key = some row → TermClosed before.t row.ty)
+    (replayNames : NameKeysOK call.replayed.env) (inferSort : QuotientSortPreservesStore)
+    {text : String} (utf8 : strToUTF8? arg.name = some text) :
+    WriterEntryReady after ∧ RegistryUniversesOK after ∧
+      ∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) → TermClosed after.t row.ty := by
+  obtain ⟨_, _, effective, opened, mask, active⟩ := call.opened_rows_registry arc mapErrOk table unmasked
+  obtain ⟨declarations, trace, order, _, _⟩ := call.replayed_rows opened
+  obtain ⟨rows, inactive, jobs, pending, batch, _, _, _⟩ :=
+    call.close_payload_rows arc mapErrOk opened mask active trace order
+  obtain ⟨replayJobs, replayPending, replayBatch⟩ := call.replay_idle arc mapErrOk table unmasked
+  have closedNames : NameKeysOK call.closed.env := by
+    apply artifact_commit_name_keys arc call.closeModule
+    intro settled flush
+    have envAt := (flush_idle mapErr mapErrOk replayJobs replayPending replayBatch flush).2.1
+    exact envAt.symm ▸ replayNames
+  let publishing := {call.closed with views := {call.closed.views with artifacts := call.publish.registry}}
+  have finalNames : NameKeysOK after.env := by
+    apply artifact_commit_name_keys (before := publishing) arc call.publish.close
+    intro settled flush
+    have envAt : settled.env = call.closed.env :=
+      (flush_idle mapErr mapErrOk (inp := publishing) jobs pending batch flush).2.1
+    exact envAt.symm ▸ closedNames
+  have final := call.publish.committed arc mapErr mapErrOk jobs pending batch inactive
+  have artifacts := call.after_ready arc mapErr mapErrOk table unmasked ready.artifacts utf8
+  obtain ⟨physical, _, _, finalRegistry, finalTypes⟩ :=
+    call.after_store arc mapErr mapErrOk ready unmasked registry table types inferSort
+  exact ⟨⟨⟨_, final.2.2.2.2 _ rows⟩, finalNames, artifacts, physical.store, physical.levels, physical.inst⟩,
+    finalRegistry, finalTypes⟩
+
 /-- A successful writer settles the actual input left by moving its blocks.
 Its outer publication retains that store. -/
 theorem WriterBinds.after_store {H : Type} {inst : parse.artifact.SectionHasher H}
@@ -301,5 +343,19 @@ theorem WriterBinds.after_entry_ready {H : Type} {inst : parse.artifact.SectionH
   obtain ⟨physical, _, _⟩ := call.after_store arc mapErr mapErrOk mark ready
   exact ⟨⟨rows, final.2.2.2.2 rows closedTable⟩, names, call.after_ready arc mapErr mapErrOk mark table ready.artifacts utf8,
     physical.store, physical.levels, physical.inst⟩
+
+/-- The reached receiver of a successful public write is ready for its next
+artifact operation, using the compound handle obtained from that event. -/
+theorem writer_ready_at_return {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (ready : ∀ before, w.before = some before → WriterEntryReady before) :
+    ∃ after, w.after = some after ∧ WriterEntryReady after := by
+  obtain ⟨before, after, pair, _, _, pre, post, owned, argument, _, _, _, ⟨bind⟩⟩ :=
+    writer_binds_at_return run w
+  exact ⟨after, post, bind.after_entry_ready arc mapErr mapErrOk (product_module_mark_inactive run w owned)
+    (ready before pre) (module_arg_name_decodes argument)⟩
 
 end Layered.Check.ModuleCodec
