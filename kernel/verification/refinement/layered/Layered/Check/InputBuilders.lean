@@ -436,6 +436,7 @@ theorem env_new_invariants {e : env.Environment} {t : term.Terms}
   obtain ⟨a2, ha2, he⟩ := bind_eq_ok he
   obtain ⟨mInt, hmInt, he⟩ := bind_eq_ok he
   obtain ⟨⟨m1, back⟩, hnm, he⟩ := bind_eq_ok he
+  simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at he
   obtain ⟨m2, hm2, he⟩ := bind_eq_ok he
   cases Result.ok_injective he
   have ha0Eq : a0 = toStr "" := by
@@ -623,6 +624,7 @@ theorem input_new_entry_sound
   obtain ⟨t, ht, hnew⟩ := bind_eq_ok hnew
   obtain ⟨e, he, hnew⟩ := bind_eq_ok hnew
   obtain ⟨im, _, hnew⟩ := bind_eq_ok hnew
+  obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨im1, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨dg, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨s, hs, hnew⟩ := bind_eq_ok hnew

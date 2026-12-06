@@ -154,6 +154,7 @@ theorem input_new_worldAgreesC {threads : core.num.nonzero.NonZero Usize core.nu
   obtain ⟨t, ht, hnew⟩ := bind_eq_ok hnew
   obtain ⟨e, he, hnew⟩ := bind_eq_ok hnew
   obtain ⟨im, _, hnew⟩ := bind_eq_ok hnew
+  obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨im1, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨dg, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨s, _, hnew⟩ := bind_eq_ok hnew
@@ -193,6 +194,7 @@ theorem input_new_worldAgreesC {threads : core.num.nonzero.NonZero Usize core.nu
     obtain ⟨_, _, he⟩ := bind_eq_ok he
     obtain ⟨_, _, he⟩ := bind_eq_ok he
     obtain ⟨⟨m1, back⟩, hnm, he⟩ := bind_eq_ok he
+    simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at he
     obtain ⟨m2, _, he⟩ := bind_eq_ok he
     cases Result.ok_injective he
     unfold env.Environment.name_map_mut at hnm

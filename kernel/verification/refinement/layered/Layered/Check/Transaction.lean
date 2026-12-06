@@ -1152,7 +1152,7 @@ theorem input_new_env {threads : core.num.nonzero.NonZero Usize core.num.niche_t
   unfold parse.Input.new at h
   obtain ⟨t, -, h1⟩ := bind_eq_ok h
   obtain ⟨e, he, h2⟩ := bind_eq_ok h1
-  iterate 15 obtain ⟨_, -, h2⟩ := bind_eq_ok h2
+  iterate 16 obtain ⟨_, -, h2⟩ := bind_eq_ok h2
   cases Result.ok_injective h2
   exact he
 

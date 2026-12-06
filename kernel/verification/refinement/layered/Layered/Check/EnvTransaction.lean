@@ -496,6 +496,7 @@ theorem env_new_journaled {ev : env.Environment} (h : env.Environment.new = Resu
   obtain ⟨a2, -, h4⟩ := bind_eq_ok h3
   obtain ⟨m, hm, h5⟩ := bind_eq_ok h4
   obtain ⟨⟨m1, back⟩, hnm, h6⟩ := bind_eq_ok h5
+  simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at h6
   obtain ⟨m2, hm2, h7⟩ := bind_eq_ok h6
   cases Result.ok_injective h7
   obtain ⟨hd, hn, hi⟩ := env_default_undo he
@@ -527,6 +528,7 @@ theorem env_new_cache {ev : env.Environment} (h : env.Environment.new = Result.o
   obtain ⟨a2, -, h4⟩ := bind_eq_ok h3
   obtain ⟨m, -, h5⟩ := bind_eq_ok h4
   obtain ⟨⟨m1, back⟩, hnm, h6⟩ := bind_eq_ok h5
+  simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at h6
   obtain ⟨m2, -, h7⟩ := bind_eq_ok h6
   cases Result.ok_injective h7
   exact name_map_mut_cache hnm m2

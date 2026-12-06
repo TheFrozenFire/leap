@@ -696,7 +696,7 @@ theorem input_new_artifact_facts
   unfold parse.Input.new at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨environment, envAt, call⟩ := bind_eq_ok call
-  iterate 6 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  iterate 7 obtain ⟨_, _, call⟩ := bind_eq_ok call
   simp only [lift, alloc.sync.Arc.new, node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at call
   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨views, viewAt, call⟩ := bind_eq_ok call

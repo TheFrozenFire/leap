@@ -68,6 +68,7 @@ theorem env_new_shape {e : env.Environment} (he : env.Environment.new = Result.o
   obtain ⟨a2, ha2, he⟩ := bind_eq_ok he
   obtain ⟨mInt, hmInt, he⟩ := bind_eq_ok he
   obtain ⟨⟨m1, back⟩, hnm, he⟩ := bind_eq_ok he
+  simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at he
   obtain ⟨m2, hm2, he⟩ := bind_eq_ok he
   cases Result.ok_injective he
   unfold env.Environment.name_map_mut at hnm
@@ -195,6 +196,7 @@ theorem input_new_core (hArc : ArcGetMutLaw)
   unfold parse.Input.new at hnew
   obtain ⟨t, ht, hnew⟩ := bind_eq_ok hnew
   obtain ⟨e, he, hnew⟩ := bind_eq_ok hnew
+  obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew

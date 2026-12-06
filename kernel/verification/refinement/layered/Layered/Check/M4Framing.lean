@@ -2141,6 +2141,7 @@ theorem input_new_m4_coupled
     obtain ⟨t, _, hnew0⟩ := bind_eq_ok hnew0
     obtain ⟨e, he, hnew0⟩ := bind_eq_ok hnew0
     obtain ⟨im, _, hnew0⟩ := bind_eq_ok hnew0
+    obtain ⟨_, _, hnew0⟩ := bind_eq_ok hnew0
     obtain ⟨im1, _, hnew0⟩ := bind_eq_ok hnew0
     obtain ⟨dg, _, hnew0⟩ := bind_eq_ok hnew0
     obtain ⟨s, _, hnew0⟩ := bind_eq_ok hnew0
@@ -2193,6 +2194,7 @@ theorem input_new_m4_coupled
         obtain ⟨e0, he0, he⟩ := bind_eq_ok he
         iterate 4 obtain ⟨_, _, he⟩ := bind_eq_ok he
         obtain ⟨⟨mNm0, back⟩, hmut, he⟩ := bind_eq_ok he
+        simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at he
         obtain ⟨mNm1, hmNm1, he⟩ := bind_eq_ok he
         cases Result.ok_injective he
         unfold env.Environment.Insts.CoreDefaultDefault.default at he0
