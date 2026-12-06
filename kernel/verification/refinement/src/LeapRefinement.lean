@@ -22,3 +22,4 @@ public import LeapRefinement.Host.WorkerEvents
 public import LeapRefinement.EndStatement.ModuleCalls
 public import LeapRefinement.EndStatement.ModulePinned
 public import LeapRefinement.EndStatement.ModulePlans
+public import LeapRefinement.EndStatement.ModuleSources
