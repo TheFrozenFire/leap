@@ -24,6 +24,8 @@ public import LeapRefinement.Image.WriterFrame
 public import LeapRefinement.Image.DeclRecord
 public import LeapRefinement.Image.StreamRead
 public import LeapRefinement.Image.VisitWrite
+public import LeapRefinement.Image.TableCapacity
+public import LeapRefinement.Image.DirCounts
 public import LeapRefinement.Image.FreshSpine
 public import LeapRefinement.Image.FreshProof
 public import LeapRefinement.Image.LoadedSeed

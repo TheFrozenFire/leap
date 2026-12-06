@@ -132,6 +132,7 @@ import Layered.Check.LoadedHolder
 import Layered.Check.DeclsFrame
 import Layered.Check.BaseTransport
 import Layered.Check.ThawHolder
+import Layered.Check.WriterInputs
 import Layered.Check.LitOcc
 import Layered.Check.StageKnown
 import Layered.Check.ValidateShape

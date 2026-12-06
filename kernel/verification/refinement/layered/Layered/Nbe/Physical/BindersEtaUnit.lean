@@ -95,7 +95,7 @@ private theorem range_next_usize_be {iter iter1 : core.ops.range.Range Usize} {o
     (o = none ∧ iter.start.val ≥ iter.«end».val) ∨
     (o = some iter.start ∧ iter.start.val < iter.«end».val ∧
       iter1.start.val = iter.start.val + 1 ∧ iter1.«end» = iter.«end») := by
-  have hs := range_next_usize_spec h
+  have hs := Leap.Refinement.Models.range_next_usize_spec h
   by_cases hlt : iter.start.val < iter.«end».val
   · obtain ⟨ho, hs', he'⟩ := hs.1 hlt
     exact .inr ⟨ho, hlt, hs', he'⟩
