@@ -3,6 +3,7 @@ import Layered.Check.ModuleArtifactFrames
 import Layered.Check.ModuleReplayNames
 import Layered.Check.QuotientReplayFrame
 import Layered.Session.Import
+import Layered.Nbe.Physical.EngineTermsFrame
 
 /-! # Physical stores through an artifact payload -/
 
@@ -53,32 +54,15 @@ private theorem closed_at_growing_nodes {entry exit : term.Terms} {ty : U32}
   obtain ⟨T, read, bound⟩ := closed
   exact ⟨T, read.mono grows, bound⟩
 
-/-- Physical preservation at the checker call reached by a successful
-quotient replay. -/
-def QuotientSortPreservesStore : Prop :=
-  ∀ (input : parse.Input) (d : env.Decl) (display : U32) (out : parse.Input)
-      (e : env.Environment) (start : term.Terms) (s : nbe.Store) (ps : alloc.vec.Vec U32)
-      (base stage checked : check.Checker) (l : U32) (T : RawTerm),
-      quotient.check_replayed input d display = Result.ok (.Ok (), out) →
-      nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s →
-      check.Checker.new start e synthetic.Context.LIVE s ps = Result.ok base →
-      Grown base stage → ScopeOnly base.en.t stage.en.t → stage.en.locals.val ≠ [] →
-      ImportTermsOK stage.en.t → RawTermDenotes (arenaCell stage.en.t.scope.nodes) d.ty T →
-      check.Checker.infer_sort stage d.ty true = Result.ok (.Ok l, checked) →
-      ImportTermsOK checked.en.t ∧ ArenaExtends stage.en.t.scope.nodes checked.en.t.scope.nodes ∧
-        ArenaExtends stage.en.t.u.levels checked.en.t.u.levels
-
-/-- The final universe writes are already physical. Only the two evaluator
-calls need to preserve the term store used as their input. -/
-theorem QuotientSortPreservesStore.of_term_frames
-    (infer : ∀ (input output : nbe.Engine) e v,
-      nbe.Engine.infer input true nbe.ROOT e = Result.ok (.Ok v, output) → output.t = input.t)
-    (whnf : ∀ (input output : nbe.Engine) v w,
-      nbe.Engine.whnf input v = Result.ok (.Ok w, output) → output.t = input.t) :
-    QuotientSortPreservesStore := by
-  intro _ d _ _ _ _ _ _ _ stage checked _ _ _ _ _ _ _ _ entry _ call
+/-- The evaluator preserves the term store on both successful calls in sort
+inference. The trailing universe writes preserve the store and old cells. -/
+private theorem quotient_sort_preserves_store {stage checked : check.Checker} {ty l : U32}
+    (entry : ImportTermsOK stage.en.t)
+    (call : check.Checker.infer_sort stage ty true = Result.ok (.Ok l, checked)) :
+    ImportTermsOK checked.en.t ∧ ArenaExtends stage.en.t.scope.nodes checked.en.t.scope.nodes ∧
+      ArenaExtends stage.en.t.u.levels checked.en.t.u.levels := by
   obtain ⟨mid, normalized, v, w, inferred, head, writes⟩ := infer_sort_level_steps call
-  have kept := (whnf mid normalized v w head).trans (infer stage.en mid d.ty v inferred)
+  have kept := (engine_whnf_terms_frame head).trans (engine_infer_terms_frame inferred)
   rw [kept] at writes
   obtain ⟨scope, store, levels, memo, univs⟩ := writes.ok entry.store entry.levels entry.inst
   refine ⟨⟨store, levels, memo⟩, ?_, univs⟩
@@ -92,8 +76,7 @@ theorem PayloadBlocksRead.preserves_store {imports needs rows directory index bl
       input reader declarations output tail) {prior : U32 → Option env.Decl}
     (table : EnvRows input.env prior) (entry : ImportTermsOK input.t)
     (types : ∀ key row, prior key = some row → TermClosed input.t row.ty)
-    (distinct : (declarations.flatten.map env.Decl.name).Nodup)
-    (inferSort : QuotientSortPreservesStore) :
+    (distinct : (declarations.flatten.map env.Decl.name).Nodup) :
     ImportTermsOK output.t ∧ ArenaExtends input.t.scope.nodes output.t.scope.nodes ∧
       ArenaExtends input.t.u.levels output.t.u.levels ∧
       ∀ key row, installedByKey declarations.flatten prior key = some row → TermClosed output.t row.ty := by
@@ -113,15 +96,14 @@ theorem PayloadBlocksRead.preserves_store {imports needs rows directory index bl
         intro row display checked selected replayed
         rw [decodedAt] at selected
         obtain ⟨T, decoded, _⟩ := rowTypes row (List.mem_of_getElem? selected)
-        obtain ⟨e, start, s, ps, base, stage, final, l, defaultAt, newAt, grown, scope, locals, store, levels,
-          inst, nodes, univs, readType, sorted, outputAt⟩ :=
+        obtain ⟨_, _, _, _, _, stage, final, _, _, _, _, _, _, store, levels,
+          inst, nodes, univs, _, sorted, outputAt⟩ :=
           replayed_quotient_sort_entry replayed table entry.store entry.levels entry.inst
             (fun key row found => by
               obtain ⟨raw, typed, _⟩ := types key row found
               exact ⟨raw, typed⟩) decoded
         obtain ⟨finished, finalNodes, finalLevels⟩ :=
-          inferSort input row display checked e start s ps base stage final l T replayed defaultAt newAt
-            grown scope locals ⟨store, levels, inst⟩ readType sorted
+          quotient_sort_preserves_store ⟨store, levels, inst⟩ sorted
         rw [outputAt]
         exact ⟨finished, nodes.trans finalNodes, univs.trans finalLevels⟩)
     have nextTypes key row (found : installedByKey decoded prior key = some row) : TermClosed next.t row.ty := by
@@ -160,8 +142,7 @@ theorem ReaderBinds.replayed_store {H : Type} {inst : parse.artifact.SectionHash
       Result.ok (.Ok (), t') → r = .Ok ())
     (ready : WriterEntryReady before) (unmasked : before.views.partial_definitions.val = [])
     (registry : RegistryUniversesOK before) {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
-    (types : ∀ key row, prior key = some row → TermClosed before.t row.ty)
-    (inferSort : QuotientSortPreservesStore) :
+    (types : ∀ key row, prior key = some row → TermClosed before.t row.ty) :
     ImportTermsOK call.replayed.t ∧ ArenaExtends before.t.scope.nodes call.replayed.t.scope.nodes ∧
       ArenaExtends before.t.u.levels call.replayed.t.u.levels ∧
       LocalUniversesOK call.replayed.t.u.levels call.rows ∧
@@ -184,7 +165,7 @@ theorem ReaderBinds.replayed_store {H : Type} {inst : parse.artifact.SectionHash
       rw [Option.some.inj read, typeAt]
       exact types saved.name saved original
   obtain ⟨final, nodes, univs, closed⟩ := trace.preserves_store (opened.kept prepared.1.1)
-    ⟨store, levels, memo⟩ effectiveTypes (names.symm ▸ distinct) inferSort
+    ⟨store, levels, memo⟩ effectiveTypes (names.symm ▸ distinct)
   refine ⟨final, nodeGrow.trans nodes, levelGrow.trans univs, ⟨localRows.1, ?_⟩, ?_⟩
   · intro i key flag found atFlag
     exact (localRows.2 i key flag found atFlag).mono univs levels final.levels
@@ -202,13 +183,12 @@ theorem ReaderBinds.after_store {H : Type} {inst : parse.artifact.SectionHasher 
       Result.ok (.Ok (), t') → r = .Ok ())
     (ready : WriterEntryReady before) (unmasked : before.views.partial_definitions.val = [])
     (registry : RegistryUniversesOK before) {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
-    (types : ∀ key row, prior key = some row → TermClosed before.t row.ty)
-    (inferSort : QuotientSortPreservesStore) :
+    (types : ∀ key row, prior key = some row → TermClosed before.t row.ty) :
     ImportTermsOK after.t ∧ ArenaExtends before.t.scope.nodes after.t.scope.nodes ∧
       ArenaExtends before.t.u.levels after.t.u.levels ∧ RegistryUniversesOK after ∧
       ∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) → TermClosed after.t row.ty := by
   obtain ⟨physical, nodes, univs, localRows, closed⟩ :=
-    call.replayed_store arc mapErr mapErrOk ready unmasked registry table types inferSort
+    call.replayed_store arc mapErr mapErrOk ready unmasked registry table types
   obtain ⟨settled, flush, closedTerms⟩ := artifact_commit_terms call.closeModule
   obtain ⟨idleJobs, idlePending, idleBatch⟩ := call.replay_idle arc mapErrOk table unmasked
   have settledTerms := (flush_idle mapErr mapErrOk idleJobs idlePending idleBatch flush).1
@@ -244,7 +224,7 @@ theorem ReaderBinds.after_store {H : Type} {inst : parse.artifact.SectionHasher 
 set_option maxHeartbeats 600000 in
 -- The close binders retain the complete extracted input records.
 /-- Successful acquisition provides the next call's readiness once the
-payload's name keys and quotient evaluator frame have been established. -/
+payload restores its predecessor mask and publishes the installed rows. -/
 theorem ReaderBinds.after_entry_ready {H : Type} {inst : parse.artifact.SectionHasher H}
     {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
@@ -255,7 +235,6 @@ theorem ReaderBinds.after_entry_ready {H : Type} {inst : parse.artifact.SectionH
     (ready : WriterEntryReady before) (unmasked : before.views.partial_definitions.val = [])
     (registry : RegistryUniversesOK before) {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (types : ∀ key row, prior key = some row → TermClosed before.t row.ty)
-    (inferSort : QuotientSortPreservesStore)
     {text : String} (utf8 : strToUTF8? arg.name = some text) :
     WriterEntryReady after ∧ RegistryUniversesOK after ∧
       ∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) → TermClosed after.t row.ty := by
@@ -280,7 +259,7 @@ theorem ReaderBinds.after_entry_ready {H : Type} {inst : parse.artifact.SectionH
   have final := call.publish.committed arc mapErr mapErrOk jobs pending batch inactive
   have artifacts := call.after_ready arc mapErr mapErrOk table unmasked ready.artifacts utf8
   obtain ⟨physical, _, _, finalRegistry, finalTypes⟩ :=
-    call.after_store arc mapErr mapErrOk ready unmasked registry table types inferSort
+    call.after_store arc mapErr mapErrOk ready unmasked registry table types
   exact ⟨⟨⟨_, final.2.2.2.2 _ rows⟩, finalNames, artifacts, physical.store, physical.levels, physical.inst⟩,
     finalRegistry, finalTypes⟩
 
