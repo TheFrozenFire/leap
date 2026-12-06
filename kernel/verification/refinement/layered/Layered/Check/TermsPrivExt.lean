@@ -488,6 +488,12 @@ private theorem storage_intern_growth {s s' : scope_backend.Storage} {sh : scope
     | none => cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩
     | some val => exact storage_node_growth h
 
+theorem storage_intern_meta_ext {a b : scope_backend.Storage} {sh : scope_store.Shape} {o : Option U32}
+    (wa : InMemoryArenaWF a.«meta») (wb : InMemoryArenaWF b.«meta»)
+    (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern a sh = ok (o, b)) :
+    ArenaExtends a.«meta» b.«meta» :=
+  (storage_intern_growth call).2.cells wa wb
+
 private theorem close_atom_growth (target : U32) :
     ∀ (s : scope_backend.Storage) (e depth : U32) (res : Option U32 × scope_backend.Storage),
       verified_scope_engine.close_atom
@@ -724,5 +730,127 @@ theorem terms_abstract_range_meta_ext {a b : term.Terms} {e lo hi : U32} {i : U3
     (wa : InMemoryArenaWF a.scope.«meta») (wb : InMemoryArenaWF b.scope.«meta»)
     (call : term.Terms.abstract_range a e lo hi = ok (i, b)) : ArenaExtends a.scope.«meta» b.scope.«meta» :=
   (terms_abstract_range_growth call).2.cells wa wb
+
+private theorem subst_levels_loop_scope (ps us : Slice U32) :
+    ∀ iter t v (out : term.Terms × alloc.vec.Vec U32),
+      term.Terms.instantiate_levels.subst_levels_loop ps us iter t v = ok out →
+      out.1.scope = t.scope := by
+  partial_induct term.Terms.instantiate_levels.subst_levels_loop
+  intro loop ih iter t v out call
+  obtain ⟨⟨arg, next⟩, _, call⟩ := bind_eq_ok call
+  cases arg with
+  | none => cases Result.ok_injective call; rfl
+  | some l =>
+    obtain ⟨⟨i, t'⟩, sub, call⟩ := bind_eq_ok call
+    obtain ⟨v', _, call⟩ := bind_eq_ok call
+    unfold term.Terms.subst_level at sub
+    obtain ⟨⟨_, _⟩, _, sub⟩ := bind_eq_ok sub
+    cases Result.ok_injective sub
+    have eq := ih next _ v' out call
+    exact eq
+
+private theorem instantiate_go_meta_growth (ps us : Slice U32) :
+    ∀ t e cache (out : U32 × term.Terms × InstMap),
+      term.Terms.instantiate_levels.go t e ps us cache = ok out →
+      ArenaGrowth t.scope.«meta» out.2.1.scope.«meta» := by
+  partial_induct term.Terms.instantiate_levels.go
+  intro go ih t e cache out call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  simp only [lift, bind_ok] at call
+  obtain ⟨m, _, call⟩ := bind_eq_ok call
+  split at call
+  · obtain ⟨hit, _, call⟩ := bind_eq_ok call
+    cases hit with
+    | some _ => cases Result.ok_injective call; exact .refl _
+    | none =>
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      obtain ⟨node, _, call⟩ := bind_eq_ok call
+      obtain ⟨⟨t', cache', node'⟩, step, call⟩ := bind_eq_ok call
+      have growth : ArenaGrowth t.scope.«meta» t'.scope.«meta» := by
+        cases node with
+        | «Sort» l =>
+          obtain ⟨⟨_, _⟩, sub, step⟩ := bind_eq_ok step
+          unfold term.Terms.subst_level at sub
+          obtain ⟨⟨_, _⟩, _, sub⟩ := bind_eq_ok sub
+          cases Result.ok_injective sub
+          cases Result.ok_injective step
+          exact .refl _
+        | Const n ls =>
+          obtain ⟨_, _, step⟩ := bind_eq_ok step
+          obtain ⟨⟨_, _⟩, sub, step⟩ := bind_eq_ok step
+          unfold term.Terms.instantiate_levels.subst_levels at sub
+          obtain ⟨iter, _, sub⟩ := bind_eq_ok sub
+          obtain ⟨⟨t1, v1⟩, loop, sub⟩ := bind_eq_ok sub
+          obtain ⟨_, _, sub⟩ := bind_eq_ok sub
+          have scopeEq := subst_levels_loop_scope ps us iter t _ (t1, v1) loop
+          cases Result.ok_injective sub
+          cases Result.ok_injective step
+          dsimp only at scopeEq
+          rw [scopeEq]
+          exact .refl _
+        | App _ _ | Lam _ _ | Pi _ _ =>
+          obtain ⟨⟨_, _, _⟩, left, step⟩ := bind_eq_ok step
+          obtain ⟨⟨_, _, _⟩, right, step⟩ := bind_eq_ok step
+          cases Result.ok_injective step
+          exact (ih _ _ _ _ left).trans (ih _ _ _ _ right)
+        | Let _ _ _ =>
+          obtain ⟨⟨_, _, _⟩, ty, step⟩ := bind_eq_ok step
+          obtain ⟨⟨_, _, _⟩, val, step⟩ := bind_eq_ok step
+          obtain ⟨⟨_, _, _⟩, body, step⟩ := bind_eq_ok step
+          cases Result.ok_injective step
+          exact ((ih _ _ _ _ ty).trans (ih _ _ _ _ val)).trans (ih _ _ _ _ body)
+        | Proj _ _ _ =>
+          obtain ⟨⟨_, _, _⟩, sub, step⟩ := bind_eq_ok step
+          cases Result.ok_injective step
+          exact ih _ _ _ _ sub
+        | _ => cases Result.ok_injective step; exact .refl _
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      obtain ⟨same, _, call⟩ := bind_eq_ok call
+      split at call
+      · obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        exact growth
+      · obtain ⟨⟨_, _⟩, intern, call⟩ := bind_eq_ok call
+        obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        exact growth.trans (terms_node_growth intern).2
+  · cases Result.ok_injective call; exact .refl _
+
+theorem terms_instantiate_levels_meta_ext {a b : term.Terms} {e i : U32} {ps us : Slice U32}
+    (wa : InMemoryArenaWF a.scope.«meta») (wb : InMemoryArenaWF b.scope.«meta»)
+    (call : term.Terms.instantiate_levels a e ps us = ok (i, b)) :
+    ArenaExtends a.scope.«meta» b.scope.«meta» := by
+  unfold term.Terms.instantiate_levels at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · cases Result.ok_injective call; exact .refl _
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  simp only [lift, bind_ok] at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    split at call
+    · cases Result.ok_injective call; exact .refl _
+    obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    split at call
+    · iterate 5 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      obtain ⟨⟨_, _, _⟩, go, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      have growth := instantiate_go_meta_growth ps us _ _ _ _ go
+      exact growth.cells wa wb
+    · obtain ⟨_, _, call⟩ := bind_eq_ok call
+      split at call
+      · iterate 5 obtain ⟨_, _, call⟩ := bind_eq_ok call
+        obtain ⟨⟨_, _, _⟩, go, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        have growth := instantiate_go_meta_growth ps us _ _ _ _ go
+        exact growth.cells wa wb
+      · obtain ⟨⟨_, _, _⟩, go, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        have growth := instantiate_go_meta_growth ps us _ _ _ _ go
+        exact growth.cells wa wb
+  · cases Result.ok_injective call; exact .refl _
 
 end Layered.Check
