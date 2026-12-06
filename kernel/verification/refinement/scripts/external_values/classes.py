@@ -172,11 +172,23 @@ def unused_walk(output, names):
     return [] if proc.returncode == 0 else [f"classed-unused walk failed: {output / 'classed-unused.log'}"]
 
 
-def check(output, inventory, direct, templates, fixtures, delegations, host, typefields):
+def missing_host_evidence(names, checked, plan_rows):
+    return set(names) - (checked & plan_rows)
+
+
+def check(output, inventory, direct, templates, fixtures, delegations, host, typefields, references, plan):
     """The classes' premises on the stamped image: `fixtures` are the comparison fixtures, `delegations`,
     `host` and `typefields` the texts of `BoundaryDelegations.lean`, the host models and `TypeFields.lean`."""
     errors = []
     rows = classes()
+    plan_rows = set(re.findall(r"^\| `([^`]+)` \|", plan, re.M))
+    if missing := missing_host_evidence(HOST_ROWS, references, plan_rows):
+        errors.append(f"signed host rows missing a checked equation or stamped plan row: {sorted(missing)}")
+    # Removing either side of the relation must make a real row fail.
+    control = "flat.Rejection.into_io"
+    for checks, plan_names in ((references - {control}, plan_rows), (references, plan_rows - {control})):
+        if control not in missing_host_evidence(HOST_ROWS, checks, plan_names):
+            errors.append(f"host-row control accepted {control} without its equation or plan entry")
     if stale := sorted((set(rows) | FIXTURE_FIELDS | set(OBSERVED)) - set(inventory)):
         errors.append(f"classed rows that are not linked values: {stale}")
     if compared := sorted((set(rows) | FIXTURE_FIELDS | set(OBSERVED)) & direct):

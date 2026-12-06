@@ -315,7 +315,15 @@ def main():
             raise ValueError(f"unexpected cast outcomes: {seen}")
         file = temp / "LoaderValues.lean"
         file.write_text("\n\n".join(equations) + "\n")
-        subprocess.run(["lake", "env", "lean", str(file)], cwd=ROOT, check=True)
+        checked = subprocess.run(["lake", "env", "lean", str(file)], cwd=ROOT, text=True, stdout=subprocess.PIPE)
+        print(checked.stdout, end="")
+        checked.check_returncode()
+        receipts = re.findall(r"^LoaderCaseReference (\S+) (\S+)$", checked.stdout, re.M)
+        references = {target for theorem, target in receipts if theorem.startswith("LoaderHostRows.")}
+        rejection = "flat.Rejection.into_io"
+        if sum(name == rejection and theorem.startswith("LoaderValueCase.") for theorem, name in receipts) != len(rejections):
+            raise ValueError("the rejection arms lack a checked reference to into_io")
+        references.add(rejection)
         # A perturbed Rust display must fail the same equation as the positive observation.
         control = temp / "RejectionMessageControl.lean"
         control.write_text("import Kernel.FunsExternal\nopen Aeneas Aeneas.Std Result Kernel\n"
@@ -334,7 +342,7 @@ def main():
               f"{2 * library_cases['slice-array']} slice/array comparisons and {library_cases['range-clone']} "
               f"range clones at {stamp['commit']}.")
 
-        return direct, set(contract_cases)
+        return direct, set(contract_cases), references
 
 
 if __name__ == "__main__":
