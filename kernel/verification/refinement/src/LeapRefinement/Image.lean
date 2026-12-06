@@ -21,3 +21,4 @@ public import LeapRefinement.Image.MappedLookup
 public import LeapRefinement.Image.FreezeThaw
 public import LeapRefinement.Image.Writer
 public import LeapRefinement.Image.LoadedSeed
+public import LeapRefinement.Image.WriterHost
