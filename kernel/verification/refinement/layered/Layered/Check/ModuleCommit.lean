@@ -3,6 +3,7 @@ import Layered.Check.Transaction
 import Layered.Check.FlushFrames
 import Layered.Check.ModuleOpen
 import Layered.Check.ModuleOwnerJournal
+import Layered.Session.Declare
 
 /-! # Declaration and registry lookups across artifact checkpoint closes -/
 
@@ -139,23 +140,51 @@ theorem begin_env_agrees (arc : ArcGetMutLaw) {before after : env.Environment} {
   · rw [intern]; rfl
   · rw [intern]
 
+private theorem commit_env_agrees (arc : ArcGetMutLaw) {before after : env.Environment}
+    (call : env.Environment.commit_transaction before = Result.ok after) :
+    EnvAgrees after before ∧ after.names = before.names ∧ after.name_keys = before.name_keys ∧
+      after.checking_cache = before.checking_cache := by
+  unfold env.Environment.commit_transaction at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨_, backDecls⟩, exclusive, call⟩ := bind_eq_ok call
+  obtain ⟨rfl, declBack⟩ := arc_exclusive_mut_ok arc exclusive
+  obtain ⟨decls, declAt, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨_, backNames⟩, exclusive, call⟩ := bind_eq_ok call
+  obtain ⟨rfl, nameBack⟩ := arc_exclusive_mut_ok arc exclusive
+  obtain ⟨names, nameAt, call⟩ := bind_eq_ok call
+  obtain ⟨intern, internAt, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  have declsEq := Layered.Session.map_commit_frame declAt
+  have namesEq := Layered.Session.map_commit_frame nameAt
+  have internEq := Layered.Session.map_commit_frame internAt
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, rfl, rfl⟩, rfl, rfl, rfl⟩
+  · change mapSnap (backDecls decls) = mapSnap before.decls
+    rw [declBack, declsEq]
+    rfl
+  · change (backDecls decls).flat = before.decls.flat
+    rw [declBack, declsEq]
+  · change mapSnap (backNames names) = mapSnap before.name_map
+    rw [nameBack, namesEq]
+    rfl
+  · change (backNames names).flat = before.name_map.flat
+    rw [nameBack, namesEq]
+  · change mapSnap intern = mapSnap before.name_intern
+    rw [internEq]
+    rfl
+  · change intern.flat = before.name_intern.flat
+    rw [internEq]
+
 private theorem commit_env_frame (arc : ArcGetMutLaw)
     {before after : env.Environment}
     (call : env.Environment.commit_transaction before = Result.ok after) :
     after.names = before.names ∧ after.name_keys = before.name_keys ∧
       ∀ rows : U32 → Option env.Decl, EnvRows before rows → EnvRows after rows := by
-  unfold env.Environment.commit_transaction at call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  obtain ⟨⟨_, writeBack⟩, exclusive, call⟩ := bind_eq_ok call
-  obtain ⟨rfl, back⟩ := arc_exclusive_mut_ok arc exclusive
-  obtain ⟨decls, committed, call⟩ := bind_eq_ok call
-  iterate 5 obtain ⟨_, _, call⟩ := bind_eq_ok call
-  cases Result.ok_injective call
-  refine ⟨rfl, rfl, fun rows table => { table with map := fun key => ?_ }⟩
-  change lookupDeclInMap (writeBack decls) key = _
-  rw [back]
-  exact (word_map_commit_get committed key).trans (table.map key)
+  obtain ⟨agree, names, nameKeys, cache⟩ := commit_env_agrees arc call
+  exact ⟨names, nameKeys, fun _ rows => rows.agree agree (.inr cache)⟩
+
 
 private theorem clear_view_frame {before after : parse.views.ModuleViews}
     (call : parse.views.ModuleViews.clear_view before = Result.ok after) :
@@ -635,6 +664,59 @@ theorem artifact_commit_terms {before after : parse.Input} {cp : parse.transacti
   cases closes
   · rw [remains rfl]
   · exact (restore_input_frame (restore rfl)).2.2.2.2.2
+
+private abbrev envNameFields (environment : env.Environment) :=
+  (environment.names, environment.name_map, environment.name_keys, environment.name_intern)
+
+private theorem restore_partial_name_fields :
+    ∀ saved before after,
+      parse.views.ModuleViews.restore_partial_definitions_loop saved before = Result.ok after →
+      envNameFields after = envNameFields before := by
+  partial_induct parse.views.ModuleViews.restore_partial_definitions_loop
+  intro loop ih saved before after call
+  obtain ⟨⟨selected, rest⟩, _, call⟩ := bind_eq_ok call
+  cases selected with
+  | none => cases Result.ok_injective call; rfl
+  | some row =>
+    obtain ⟨next, replaced, call⟩ := bind_eq_ok call
+    have later := ih rest next after call
+    unfold env.Environment.replace_view_declaration at replaced
+    iterate 6 obtain ⟨_, _, replaced⟩ := bind_eq_ok replaced
+    cases Result.ok_injective replaced
+    exact later
+
+private theorem restore_input_names {before after : parse.Input}
+    (call : parse.views.Input.restore_partial_definitions before = Result.ok after)
+    (names : Layered.Session.NameKeysOK before.env) : Layered.Session.NameKeysOK after.env := by
+  rcases (restore_input_frame call).1 with ⟨rfl, _⟩ | restored
+  · exact names
+  · unfold parse.views.ModuleViews.restore_partial_definitions at restored
+    obtain ⟨⟨saved, _⟩, _, restored⟩ := bind_eq_ok restored
+    obtain ⟨env, rows, restored⟩ := bind_eq_ok restored
+    have envAt := congrArg Prod.snd (Result.ok_injective restored)
+    change env = after.env at envAt
+    rw [← envAt]
+    have kept := restore_partial_name_fields saved before.env env rows
+    exact names.congr_names (congrArg Prod.fst kept) (congrArg (fun f => f.2.1) kept)
+      (congrArg (fun f => f.2.2.1) kept) (congrArg (fun f => f.2.2.2) kept)
+
+/-- The close's restore and commit preserve the structural name keys from
+the actual flush, including when a partial-definition mask is drained. -/
+theorem artifact_commit_name_keys {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    (arc : ArcGetMutLaw)
+    (call : parse.artifact.Input.commit_artifact_checkpoint before cp = Result.ok (.Ok (), after))
+    (names : ∀ settled, parse.Input.flush before = Result.ok (.Ok (), settled) →
+      Layered.Session.NameKeysOK settled.env) : Layered.Session.NameKeysOK after.env := by
+  obtain ⟨flushed, restored, closes, flush, _, restore, remains, committed, _⟩ :=
+    input_commit_frame (artifact_commit_success call)
+  have flushedNames := names flushed flush
+  have restoredNames : Layered.Session.NameKeysOK restored.env := by
+    cases closes
+    · rw [remains rfl]; exact flushedNames
+    · exact restore_input_names (restore rfl) flushedNames
+  obtain ⟨agrees, displays, keys, _⟩ := commit_env_agrees arc committed
+  exact restoredNames.agree agrees (displays.symm ▸ restoredNames.tables.1)
+    (keys.symm ▸ restoredNames.tables.2.1)
 
 private theorem restore_artifacts {before after : parse.Input}
     (call : parse.views.Input.restore_partial_definitions before = Result.ok after) :

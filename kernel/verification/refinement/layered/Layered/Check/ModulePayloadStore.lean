@@ -1,4 +1,5 @@
 import Layered.Check.ModuleRegistryPlacement
+import Layered.Check.ModuleArtifactFrames
 import Layered.Check.QuotientReplayFrame
 import Layered.Session.Import
 
@@ -265,5 +266,40 @@ theorem WriterBinds.after_store {H : Type} {inst : parse.artifact.SectionHasher 
   · intro key level found
     rw [settledFrame.levelCells]
     exact found
+
+set_option maxHeartbeats 600000 in
+-- The close binders retain the complete extracted input records.
+/-- Successful publication supplies the physical conditions for a subsequent
+artifact call using the returned receiver. -/
+theorem WriterBinds.after_entry_ready {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (mark : cp.module.views.current = none) (ready : WriterEntryReady before)
+    {text : String} (utf8 : strToUTF8? arg.name = some text) : WriterEntryReady after := by
+  obtain ⟨prior, table⟩ := ready.rows
+  obtain ⟨jobs, pending, batch, inactive⟩ := call.inner_idle mapErrOk mark
+  obtain ⟨_, _, _, ⟨rows, closedTable⟩, _⟩ := call.inner_rows arc mapErrOk table
+  have final := call.publish.committed arc mapErr mapErrOk jobs pending batch inactive
+  let moved := {before with views := {before.views with installed_blocks := call.emptied}}
+  have closedNames : NameKeysOK call.closed.env := by
+    apply artifact_commit_name_keys (before := moved) arc call.closeModule
+    intro settled flush
+    have frame := flush_success_frame (before := moved) arc mapErr mapErrOk ready.store ready.levels ready.inst
+      ready.names.tables.flush flush
+    exact ready.names.agree frame.env frame.namesWF frame.keysWF
+  let publishing := {call.closed with views := {call.closed.views with artifacts := call.publish.registry}}
+  have names : NameKeysOK after.env := by
+    apply artifact_commit_name_keys (before := publishing) arc call.publish.close
+    intro settled flush
+    have envAt : settled.env = call.closed.env :=
+      (flush_idle mapErr mapErrOk (inp := publishing) jobs pending batch flush).2.1
+    exact envAt.symm ▸ closedNames
+  obtain ⟨physical, _, _⟩ := call.after_store arc mapErr mapErrOk mark ready
+  exact ⟨⟨rows, final.2.2.2.2 rows closedTable⟩, names, call.after_ready arc mapErr mapErrOk mark table ready.artifacts utf8,
+    physical.store, physical.levels, physical.inst⟩
 
 end Layered.Check.ModuleCodec
