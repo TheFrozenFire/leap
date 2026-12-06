@@ -1488,7 +1488,6 @@ theorem Inv.of_same_closure {W G Δ} {en en' : nbe.Engine} {x y : nbe.V}
           · push Not at hsub
             have hne : (nd1.subst != nd2.subst) = false := by simp [hsub]
             simp only [hne, Bool.false_eq_true, ↓reduceIte] at h
-            obtain ⟨vw3, hvw3, h⟩ := bind_eq_ok h
             obtain ⟨md, hmd, h⟩ := bind_eq_ok h
             obtain ⟨mb, hmb, h⟩ := bind_eq_ok h
             by_cases hmdAll : md = scope_backend.ALL_VARIABLES
@@ -1513,10 +1512,10 @@ theorem Inv.of_same_closure {W G Δ} {en en' : nbe.Engine} {x y : nbe.V}
                 have hmbShVal : mbSh.val = mb.val / 2 := by
                   rw [u64_shiftRight_i32_one_val (rfl : lift (UScalar.wrapping_shr_IScalar mb 1#i32) = ok mbSh),
                     Nat.shiftRight_eq_div_pow]
-                have hmdAv := view_mask_not_all_avoids hinv hvw3 hmd hmdAll
-                have hmbAv := view_mask_not_all_avoids hinv hvw3 hmb hmbAll
+                have hmdAv := view_mask_not_all_avoids hinv hvw hmd hmdAll
+                have hmbAv := view_mask_not_all_avoids hinv hvw hmb hmbAll
                 rcases hshape with ⟨σ1, σ2, rfl, rfl, hr1, hr2⟩ | ⟨σ1, σ2, rfl, rfl, hr1, hr2⟩
-                · have hcells := view_env_agree_spec hinv hvw3 hr1 hr2 hAgr
+                · have hcells := view_env_agree_spec hinv hvw hr1 hr2 hAgr
                   have hsubEq := envRep_subst_eq_of_same_subst hnd1Get hnd2Get hsub hr1 hr2
                   refine ⟨rfl, rfl, ?_, ?_, hsubEq⟩
                   · intro i hna
@@ -1527,7 +1526,7 @@ theorem Inv.of_same_closure {W G Δ} {en en' : nbe.Engine} {x y : nbe.V}
                     have hshBit : mbSh.val.testBit i = true := by
                       rw [hmbShVal, ← Nat.testBit_succ]; exact hbit
                     exact hcells i (by omega) (by rw [UScalar.val_or, Nat.testBit_or, hshBit]; simp)
-                · have hcells := view_env_agree_spec hinv hvw3 hr1 hr2 hAgr
+                · have hcells := view_env_agree_spec hinv hvw hr1 hr2 hAgr
                   have hsubEq := envRep_subst_eq_of_same_subst hnd1Get hnd2Get hsub hr1 hr2
                   refine ⟨rfl, rfl, ?_, ?_, hsubEq⟩
                   · intro i hna

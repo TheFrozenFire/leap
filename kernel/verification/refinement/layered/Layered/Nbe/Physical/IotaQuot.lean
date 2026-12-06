@@ -404,6 +404,7 @@ theorem iota_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨vs', hvs', hfor'⟩ := SpineHandles.of_reads hspR
     exact (SpineHandles.functional hspH hvs') ▸ hfor'
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+  simp only [hvw, bind_ok] at h
   obtain ⟨rDecl, hrDecl, h⟩ := bind_eq_ok h
   cases rDecl with
   | Err e =>
@@ -1195,6 +1196,7 @@ theorem quot_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨vs', hvs', hfor'⟩ := SpineHandles.of_reads hspR
     exact (SpineHandles.functional hspH hvs') ▸ hfor'
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+  simp only [hvw, bind_ok] at h
   obtain ⟨c0, hc0, h⟩ := bind_eq_ok h
   have hc0Eq : c0 = c := (hinv.world.cls vw n c0 hvw hc0).trans hcls.1
   subst c0

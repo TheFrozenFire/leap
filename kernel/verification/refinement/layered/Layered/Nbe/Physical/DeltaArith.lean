@@ -223,6 +223,7 @@ theorem definition_step {W : World} {fs : Proof.Core.Functions}
     exact ⟨G, EnginePost.refl hinv, d, val, hints, σ₀, a, hd, hkind, hsafe, hlen, hroot, ha, hcl, hGv, hev⟩
   | none =>
     obtain ⟨vw, hvw, hcall⟩ := bind_eq_ok hcall
+    simp only [hvw, bind_ok] at hcall
     obtain ⟨rd, hrd, hcall⟩ := bind_eq_ok hcall
     cases rd with
     | Err e =>
@@ -425,6 +426,7 @@ theorem delta_step_step {W : World} {fs : Proof.Core.Functions}
   intro G Δ en en' v a r hinv hread hbel hallow hcall
   core_opaque dsimp only [Proof.Core.delta_step.body] at hcall
   obtain ⟨vw, hvw, hcall⟩ := bind_eq_ok hcall
+  simp only [hvw, bind_ok] at hcall
   obtain ⟨v2, hv2, hcall⟩ := bind_eq_ok hcall
   obtain ⟨slot, hget, hslVal, hsv⟩ := view_val_spec hvw hv2
   cases v2 with
@@ -645,6 +647,7 @@ theorem increment_operand_loop_step {W : World} {fs : Proof.Core.Functions}
                   | _ => cases Result.ok_injective hb
                 obtain ⟨ls, rfl⟩ := hHeadAdd
                 obtain ⟨vw2, hvw2, hs3⟩ := bind_eq_ok hs3
+                simp only [hvw2, bind_ok] at hs3
                 obtain ⟨i2, hi2, hs3⟩ := bind_eq_ok hs3
                 obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
                 have hs4Case : s4 = .inl () ∨
@@ -1214,6 +1217,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
     exact ⟨G, EnginePost.refl hinv, trivial⟩
   simp only [Bool.false_eq_true, ↓reduceIte] at hcall
   obtain ⟨vw, hvw, hcall⟩ := bind_eq_ok hcall
+  simp only [hvw, bind_ok] at hcall
   obtain ⟨iLen, hiLen, hcall⟩ := bind_eq_ok hcall
   by_cases hne2 : (iLen != 2#u32) = true
   · simp only [hne2, ↓reduceIte] at hcall
