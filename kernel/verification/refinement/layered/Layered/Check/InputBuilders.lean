@@ -1169,6 +1169,8 @@ theorem terms_fork_leased_ok {t child parent' : term.Terms} {lease : term.TermsL
   obtain ⟨⟨⟨hc, _⟩, hp⟩, _, hsf⟩ := bind_eq_ok hsf
   obtain ⟨fnC, hfnC, hsf⟩ := bind_eq_ok hsf
   obtain ⟨c1, hc1, hsf⟩ := bind_eq_ok hsf
+  obtain ⟨c2, hc2, hsf⟩ := bind_eq_ok hsf
+  obtain ⟨c3, hc3, hsf⟩ := bind_eq_ok hsf
   obtain ⟨blen, _, hsf⟩ := bind_eq_ok hsf
   have hinjS := Result.ok_injective hsf
   simp only [Prod.mk.injEq] at hinjS
@@ -1195,16 +1197,16 @@ theorem terms_fork_leased_ok {t child parent' : term.Terms} {lease : term.TermsL
   have hlwP : LevelArenaWF lp := levelArenaWF_of_cells_eq hlw hwlp hclp
   let scC : scope_backend.Storage :=
     { nodes := nc, «meta» := mc, hints := hc, free_names := fnC,
-      subst_cache := c1, abstract_cache := c1, block_cache := c1,
+      subst_cache := c1, abstract_cache := c2, block_cache := c3,
       values := alloc.vec.Vec.new U32, base_len := blen }
   have hokC : StoreOK lc scC :=
     { terms := arenasOK_of_cells_eq hok.terms hwlc hwnc hwmc hllc hlnc hlmc hclc hcnc hcmc
       freeNames :=
         ⟨fun v idx hch => by rw [hcnc]; exact hok.freeNames.sound v idx ((cache_has_congr_lookup hfnLu).mp hch),
          fun e v hch => by rw [hcnc] at hch; exact (cache_has_congr_lookup hfnLu).mpr (hok.freeNames.complete e v hch)⟩
-      abstracts := fun _ _ _ _ hch => (cache_has_of_empty hc1E hch).elim
+      abstracts := fun _ _ _ _ hch => (cache_has_of_empty (cache_default_empty hc2) hch).elim
       substs := fun _ _ _ _ hch => (cache_has_of_empty hc1E hch).elim
-      blocks := fun _ _ _ hch => (cache_has_of_empty hc1E hch).elim
+      blocks := fun _ _ _ hch => (cache_has_of_empty (cache_default_empty hc3) hch).elim
       values := fun _ hmem => by cases hmem }
   have hokP : StoreOK lp { t.scope with nodes := np, «meta» := mp, hints := hp } :=
     { terms := arenasOK_of_cells_eq hok.terms hwlp hwnp hwmp hllp hlnp hlmp hclp hcnp hcmp
