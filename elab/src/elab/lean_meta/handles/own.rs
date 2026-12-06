@@ -247,12 +247,12 @@ impl Objects {
         self.published.collect(&mut self.persistent);
     }
 
-    pub(crate) fn handoff_is_pure(&self, o: O) -> bool { self.handoff_pure.contains(&o) }
+    pub(crate) fn handoff_is_pure(&self, o: Ref<'_>) -> bool { self.handoff_pure.contains(&o.raw()) }
 
     /// A published node's reference in the index certifies its lifetime and immutable edges.
-    pub(crate) fn handoff_remember_pure(&mut self, o: O) {
-        if unsafe { ref_count(o) == 0 } || self.published.contains(&o) {
-            self.handoff_pure.insert(State::retain(o));
+    pub(crate) fn handoff_remember_pure(&mut self, o: Ref<'_>) {
+        if o.is_persistent() || self.published.contains(&o.raw()) {
+            self.handoff_pure.insert(State::retain(o.raw()));
         }
     }
 
