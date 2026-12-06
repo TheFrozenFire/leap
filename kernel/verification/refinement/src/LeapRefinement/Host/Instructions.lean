@@ -3,6 +3,7 @@ module
 
 public import Kernel
 public import LeapRefinement.Host.Recorded
+public import LeapRefinement.Host.WorkerResources
 
 @[expose] public section
 noncomputable section
@@ -37,6 +38,9 @@ inductive Site where
   | catchWorker_parse_Input_recheck_0
   | catchWorker_parse_worker_entry_0
   | catchWorker_parse_worker_entry_1
+  | exclusive (k : OpeningArc)
+  | tailCapacity (k : ArenaVector)
+  | baseCapacity (k : ArenaVector)
   | pass_check_check_declaration_loop
 
 def Arg : Site → Type
@@ -51,6 +55,9 @@ def Arg : Site → Type
   | .catchWorker_parse_Input_recheck_0 => (catchInstruction parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore).Arg
   | .catchWorker_parse_worker_entry_0 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges)).Arg
   | .catchWorker_parse_worker_entry_1 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges)).Arg
+  | .exclusive k => alloc.sync.Arc k.Value
+  | .tailCapacity k => alloc.vec.Vec k.Element
+  | .baseCapacity k => alloc.vec.Vec k.Element
   | .pass_check_check_declaration_loop => limits.CancelToken
 
 def Reply : Site → Type
@@ -65,6 +72,9 @@ def Reply : Site → Type
   | .catchWorker_parse_Input_recheck_0 => (catchInstruction parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore).Reply
   | .catchWorker_parse_worker_entry_0 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges)).Reply
   | .catchWorker_parse_worker_entry_1 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges)).Reply
+  | .exclusive k => Option k.Value × (Option k.Value → alloc.sync.Arc k.Value)
+  | .tailCapacity _ => Std.Usize
+  | .baseCapacity _ => Std.Usize
   | .pass_check_check_declaration_loop => limits.CancelToken
 
 abbrev signature : Signature := ⟨Site, Arg, Reply⟩
@@ -81,6 +91,9 @@ def sourceCall : (k : Site) → Arg k → Result (Reply k)
   | .catchWorker_parse_Input_recheck_0, a => (catchInstruction parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore).call a
   | .catchWorker_parse_worker_entry_0, a => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges)).call a
   | .catchWorker_parse_worker_entry_1, a => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges)).call a
+  | .exclusive _, arc => alloc.sync.Arc.get_mut alloc.alloc.Global arc
+  | .tailCapacity _, v => alloc.vec.Vec.capacity alloc.alloc.Global v
+  | .baseCapacity _, v => alloc.vec.Vec.capacity alloc.alloc.Global v
   | .pass_check_check_declaration_loop, token => ok token
 
 end Leap.Host.Generated

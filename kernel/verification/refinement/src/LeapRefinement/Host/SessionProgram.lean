@@ -17,7 +17,7 @@ noncomputable def sessionEntryCode (c : Call) (args : SessionArgs c) :
     EntryCode (Entry.abi (A := sessionABI) c args) := by
   cases c with
   | newInput threads =>
-    exact ⟨_, Body.lift (parse.Input.new threads), fun p => p.2⟩
+    exact ⟨_, (inputNewBody threads).body, fun p => p.2⟩
   | strName _ pfx s =>
     exact ⟨_, Body.lift (parse.Input.str_name args.val pfx (stringToStr s args.property)),
       fun p => (p.1, p.2)⟩
@@ -49,7 +49,8 @@ theorem sessionEntry_eval_iff (ev : CallEvent) (args : SessionArgs ev.call)
       arm.body.core q = Result.ok (arm.value, rest) := by
   obtain ⟨c, pre, ret, post, obs⟩ := ev
   cases c with
-  | newInput | strName | numName | level | node | inspect |
+  | newInput threads => exact (inputNewBody threads).agrees q _ rest
+  | strName | numName | level | node | inspect |
     viewOp | releaseMem | takeRelease => exact Body.MatchesCore.lift _ q _ rest
   | declare _ d => exact (declareProgram args d).agrees q _ rest
   | flush _ => exact (flushProgram args).agrees q _ rest

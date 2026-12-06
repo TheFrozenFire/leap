@@ -441,6 +441,24 @@ def emit_instructions(bodies, sites):
         pattern = ("(" + ", ".join(names) + ")" if len(names) > 1 else names[0] if names else "()")
         calls.append(f"  | .{tag}, {pattern} => " + " ".join([target, *names]))
 
+    # The two capacity reads have the same type but name different owned buffers.
+    for caller, operation, receivers in (
+        ("verified_exclusive.arc_exclusive_mut", "alloc.sync.Arc.get_mut", ["a"]),
+        ("storage.Base.append", "alloc.vec.Vec.capacity", ["tail", "values"]),
+    ):
+        actual = re.findall(re.escape(operation) + r"\s+alloc\.alloc\.Global\s+(\w+)", bodies[caller])
+        if actual != receivers:
+            raise ValueError(f"{caller}: unexpected {operation} receivers: {actual}")
+    ctors.append("  | exclusive (k : OpeningArc)")
+    args.append("  | .exclusive k => alloc.sync.Arc k.Value")
+    replies.append("  | .exclusive k => Option k.Value × (Option k.Value → alloc.sync.Arc k.Value)")
+    calls.append("  | .exclusive _, arc => alloc.sync.Arc.get_mut alloc.alloc.Global arc")
+    for tag in ("tailCapacity", "baseCapacity"):
+        ctors.append(f"  | {tag} (k : ArenaVector)")
+        args.append(f"  | .{tag} k => alloc.vec.Vec k.Element")
+        replies.append(f"  | .{tag} _ => Std.Usize")
+        calls.append(f"  | .{tag} _, v => alloc.vec.Vec.capacity alloc.alloc.Global v")
+
     # A pass records the token consumed by this invocation of Budget::from.
     # The source projection uses the captured token in the stamped budget.
     budget_callers = [name for name, body in bodies.items()
@@ -457,6 +475,7 @@ module
 
 public import Kernel
 public import LeapRefinement.Host.Recorded
+public import LeapRefinement.Host.WorkerResources
 
 @[expose] public section
 noncomputable section
@@ -505,6 +524,61 @@ public meta import LeapRefinement.Host.Derive
 noncomputable section
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Host.Occurrence
 namespace Leap.Host.Generated""")
+    print("""
+def exclusiveBody (k : OpeningArc) (arc : alloc.sync.Arc k.Value) :
+    BodyImplementation (verified_exclusive.arc_exclusive_mut arc) := by
+  unfold verified_exclusive.arc_exclusive_mut
+  derive_host_body [alloc.sync.Arc.get_mut := BodyImplementation.read (.exclusive k) arc]
+
+def baseAppendBody (k : ArenaVector) (base : storage.Base k.Element) (tail : alloc.vec.Vec k.Element) :
+    BodyImplementation (storage.Base.append base tail) := by
+  unfold storage.Base.append
+  derive_host_body [alloc.vec.Vec.capacity := BodyImplementation.read (.tailCapacity k) tail,
+    alloc.vec.Vec.capacity := BodyImplementation.read (.baseCapacity k)]
+""".rstrip())
+    print("""
+def levelInsertBody : body_impl% for
+    (verified_interner.Interner.insert (V := Std.U32) level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
+      level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone) := by
+  intros; unfold verified_interner.Interner.insert
+  derive_host_body [verified_exclusive.arc_exclusive_mut := exclusiveBody .levelInterner]
+""".rstrip())
+    for name, source, rules in [
+        ("levelInternBody", "verified_level_store.intern", [("verified_interner.Interner.insert", "levelInsertBody")]),
+        ("universeLevelBody", "term.Universes.level", [("verified_level_store.intern", "levelInternBody")]),
+        ("universeDefaultBody", "term.Universes.Insts.CoreDefaultDefault.default", [("term.Universes.level", "universeLevelBody")]),
+        ("termsDefaultBody", "term.Terms.Insts.CoreDefaultDefault.default",
+         [("term.Universes.Insts.CoreDefaultDefault.default", "universeDefaultBody")]),
+        ("termsNewBody", "term.Terms.new", [("term.Terms.Insts.CoreDefaultDefault.default", "termsDefaultBody")]),
+        ("storeDefaultBody", "nbe.Store.Insts.CoreDefaultDefault.default",
+         [("term.Universes.Insts.CoreDefaultDefault.default", "universeDefaultBody")]),
+        ("inputNewBody", "parse.Input.new",
+         [("term.Terms.new", "termsNewBody"), ("nbe.Store.Insts.CoreDefaultDefault.default", "storeDefaultBody")]),
+    ]:
+        pointwise_body(name, source, [], [f"{callee} := {impl}" for callee, impl in rules], program=True)
+
+    print("\ndef inputNewCore threads := (inputNewBody threads).implementation")
+
+    for kind, arc in (("level", "levelBase"), ("name", "nameBase"), ("nameKey", "nameKeyBase")):
+        print(f"""
+def {kind}ArenaFreezeBody : body_impl% for (@verified_arena.Arena.freeze (ArenaVector.Element .{kind})) := by
+  intros; unfold verified_arena.Arena.freeze
+  derive_host_body [verified_exclusive.arc_exclusive_mut := exclusiveBody .{arc},
+    storage.Base.append := baseAppendBody .{kind}]
+""".rstrip())
+    pointwise_body("universeFreezeBody", "term.Universes.freeze", [],
+                   ["verified_arena.Arena.freeze := levelArenaFreezeBody"], program=True)
+    pointwise_body("termsFreezeBody", "term.Terms.freeze", [],
+                   ["term.Universes.freeze := universeFreezeBody"], program=True)
+    pointwise_body("envBeginBody", "env.Environment.begin_transaction", [], [
+        "verified_arena.Arena.freeze := nameArenaFreezeBody", "verified_arena.Arena.freeze := nameKeyArenaFreezeBody",
+        "verified_exclusive.arc_exclusive_mut := exclusiveBody .declMap",
+        "verified_exclusive.arc_exclusive_mut := exclusiveBody .nameMap",
+    ], program=True)
+    pointwise_body("afterFlushBody", "parse.transaction.Input.checkpoint_after_flush", [], [
+        "term.Terms.freeze := termsFreezeBody", "env.Environment.begin_transaction := envBeginBody",
+    ], program=True)
+
     caller = "parse.Shared.Insts.Leap_kernelParseRanges.next_range"
     tag, = [tag for tag, target, c in sites if c == caller and target == "parse.claim_range"]
     pointwise_body("nextRange", caller, [], [
@@ -812,8 +886,7 @@ def flushProgram := flushBody submitProgram (flushContinuationBody (flushCallbac
 def flushCore (i : parse.Input) := (flushProgram i).implementation
 
 def checkpointCore (i : parse.Input) :=
-  checkpointEquation flushCore (fun j owner => Implementation.lift
-    (call := sourceCall) (σ := signature) (parse.transaction.Input.checkpoint_after_flush j owner)) i
+  checkpointEquation flushCore (fun j owner => (afterFlushBody j owner).implementation) i
 
 theorem checkpointCore_factors (i : parse.Input) :
     Factors (σ := signature) sourceCall (parse.transaction.Input.checkpoint i) (checkpointCore i).core :=
@@ -884,7 +957,7 @@ def emit_boundary():
     input_ty = "Kernel.parse.Input"
     cp_ty = "Kernel.parse.transaction.Checkpoint"
     pair_ty = f"{input_ty} × {input_ty}"
-    cores = {"declare": "declareCore", "flush": "flushCore", "checkpoint": "checkpointCore",
+    cores = {"newInput": "inputNewCore", "declare": "declareCore", "flush": "flushCore", "checkpoint": "checkpointCore",
              "commitCp": "commitCore", "rollbackCp": "rollbackCore", "inferUnder": "inferCore",
              "whnfUnder": "whnfCore", "defEqUnder": "defEqCore"}
     witnesses, frames, equations, checks = [], [], [], []

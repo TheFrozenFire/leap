@@ -37,7 +37,7 @@ noncomputable def checkpointBinds (inp : parse.Input) : Compiled (checkpointCore
     intro counter
     apply Compiled.bind (Compiled.read .draw_parse_transaction_Input_checkpoint counter)
     intro owner
-    exact Compiled.lift (parse.transaction.Input.checkpoint_after_flush settled owner)
+    exact ⟨(afterFlushBody settled owner).body, (afterFlushBody settled owner).agrees⟩
 
 /-- The public checkpoint program, including the complete flush before its static lookup. -/
 noncomputable def checkpointProgram (inp : parse.Input) :

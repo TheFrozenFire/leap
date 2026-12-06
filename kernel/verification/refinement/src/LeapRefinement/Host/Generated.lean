@@ -11,6 +11,100 @@ noncomputable section
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Host.Occurrence
 namespace Leap.Host.Generated
 
+def exclusiveBody (k : OpeningArc) (arc : alloc.sync.Arc k.Value) :
+    BodyImplementation (verified_exclusive.arc_exclusive_mut arc) := by
+  unfold verified_exclusive.arc_exclusive_mut
+  derive_host_body [alloc.sync.Arc.get_mut := BodyImplementation.read (.exclusive k) arc]
+
+def baseAppendBody (k : ArenaVector) (base : storage.Base k.Element) (tail : alloc.vec.Vec k.Element) :
+    BodyImplementation (storage.Base.append base tail) := by
+  unfold storage.Base.append
+  derive_host_body [alloc.vec.Vec.capacity := BodyImplementation.read (.tailCapacity k) tail,
+    alloc.vec.Vec.capacity := BodyImplementation.read (.baseCapacity k)]
+
+def levelInsertBody : body_impl% for
+    (verified_interner.Interner.insert (V := Std.U32) level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
+      level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone) := by
+  intros; unfold verified_interner.Interner.insert
+  derive_host_body [verified_exclusive.arc_exclusive_mut := exclusiveBody .levelInterner]
+
+def levelInternBody
+    : body_impl% for verified_level_store.intern := by
+  intros; unfold verified_level_store.intern
+  derive_host_body [verified_interner.Interner.insert := levelInsertBody]
+
+def universeLevelBody
+    : body_impl% for term.Universes.level := by
+  intros; unfold term.Universes.level
+  derive_host_body [verified_level_store.intern := levelInternBody]
+
+def universeDefaultBody
+    : body_impl% for term.Universes.Insts.CoreDefaultDefault.default := by
+  intros; unfold term.Universes.Insts.CoreDefaultDefault.default
+  derive_host_body [term.Universes.level := universeLevelBody]
+
+def termsDefaultBody
+    : body_impl% for term.Terms.Insts.CoreDefaultDefault.default := by
+  intros; unfold term.Terms.Insts.CoreDefaultDefault.default
+  derive_host_body [term.Universes.Insts.CoreDefaultDefault.default := universeDefaultBody]
+
+def termsNewBody
+    : body_impl% for term.Terms.new := by
+  intros; unfold term.Terms.new
+  derive_host_body [term.Terms.Insts.CoreDefaultDefault.default := termsDefaultBody]
+
+def storeDefaultBody
+    : body_impl% for nbe.Store.Insts.CoreDefaultDefault.default := by
+  intros; unfold nbe.Store.Insts.CoreDefaultDefault.default
+  derive_host_body [term.Universes.Insts.CoreDefaultDefault.default := universeDefaultBody]
+
+def inputNewBody
+    : body_impl% for parse.Input.new := by
+  intros; unfold parse.Input.new
+  derive_host_body [term.Terms.new := termsNewBody,
+    nbe.Store.Insts.CoreDefaultDefault.default := storeDefaultBody]
+
+def inputNewCore threads := (inputNewBody threads).implementation
+
+def levelArenaFreezeBody : body_impl% for (@verified_arena.Arena.freeze (ArenaVector.Element .level)) := by
+  intros; unfold verified_arena.Arena.freeze
+  derive_host_body [verified_exclusive.arc_exclusive_mut := exclusiveBody .levelBase,
+    storage.Base.append := baseAppendBody .level]
+
+def nameArenaFreezeBody : body_impl% for (@verified_arena.Arena.freeze (ArenaVector.Element .name)) := by
+  intros; unfold verified_arena.Arena.freeze
+  derive_host_body [verified_exclusive.arc_exclusive_mut := exclusiveBody .nameBase,
+    storage.Base.append := baseAppendBody .name]
+
+def nameKeyArenaFreezeBody : body_impl% for (@verified_arena.Arena.freeze (ArenaVector.Element .nameKey)) := by
+  intros; unfold verified_arena.Arena.freeze
+  derive_host_body [verified_exclusive.arc_exclusive_mut := exclusiveBody .nameKeyBase,
+    storage.Base.append := baseAppendBody .nameKey]
+
+def universeFreezeBody
+    : body_impl% for term.Universes.freeze := by
+  intros; unfold term.Universes.freeze
+  derive_host_body [verified_arena.Arena.freeze := levelArenaFreezeBody]
+
+def termsFreezeBody
+    : body_impl% for term.Terms.freeze := by
+  intros; unfold term.Terms.freeze
+  derive_host_body [term.Universes.freeze := universeFreezeBody]
+
+def envBeginBody
+    : body_impl% for env.Environment.begin_transaction := by
+  intros; unfold env.Environment.begin_transaction
+  derive_host_body [verified_arena.Arena.freeze := nameArenaFreezeBody,
+    verified_arena.Arena.freeze := nameKeyArenaFreezeBody,
+    verified_exclusive.arc_exclusive_mut := exclusiveBody .declMap,
+    verified_exclusive.arc_exclusive_mut := exclusiveBody .nameMap]
+
+def afterFlushBody
+    : body_impl% for parse.transaction.Input.checkpoint_after_flush := by
+  intros; unfold parse.transaction.Input.checkpoint_after_flush
+  derive_host_body [term.Terms.freeze := termsFreezeBody,
+    env.Environment.begin_transaction := envBeginBody]
+
 def nextRange
     : body_impl% for parse.Shared.Insts.Leap_kernelParseRanges.next_range := by
   intros; unfold parse.Shared.Insts.Leap_kernelParseRanges.next_range
@@ -762,8 +856,7 @@ def flushProgram := flushBody submitProgram (flushContinuationBody (flushCallbac
 def flushCore (i : parse.Input) := (flushProgram i).implementation
 
 def checkpointCore (i : parse.Input) :=
-  checkpointEquation flushCore (fun j owner => Implementation.lift
-    (call := sourceCall) (σ := signature) (parse.transaction.Input.checkpoint_after_flush j owner)) i
+  checkpointEquation flushCore (fun j owner => (afterFlushBody j owner).implementation) i
 
 theorem checkpointCore_factors (i : parse.Input) :
     Factors (σ := signature) sourceCall (parse.transaction.Input.checkpoint i) (checkpointCore i).core :=
