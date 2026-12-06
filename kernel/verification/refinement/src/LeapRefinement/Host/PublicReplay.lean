@@ -39,4 +39,62 @@ structure BoundaryStep {A p} {code : CodeTable A} (ops : PublicOps A p)
   cells : CellStep atom history.length s.cells l t.cells
   stack : ActivationStep s.activations l t.activations
 
+/-- Every step sees the actual prefix, including interleaved operations on other lanes. -/
+inductive BoundaryReplay {A p} {code : CodeTable A} (ops : PublicOps A p)
+    (atom : AtomicExecution p) : List (Label A p) → Resources code p →
+      List (Label A p) → Resources code p → Prop where
+  | nil (history state) : BoundaryReplay ops atom history state [] state
+  | cons {history state label mid labels final} (head : BoundaryStep ops atom history state label mid)
+      (tail : BoundaryReplay ops atom (history ++ [label]) mid labels final) :
+      BoundaryReplay ops atom history state (label :: labels) final
+
+namespace BoundaryReplay
+
+variable {A : ABI} {p : Nat} {code : CodeTable A} {ops : PublicOps A p} {atom : AtomicExecution p}
+    {history first later labels : List (Label A p)} {s t u : Resources code p}
+
+theorem append (front : BoundaryReplay ops atom history s first t)
+    (back : BoundaryReplay ops atom (history ++ first) t later u) :
+    BoundaryReplay ops atom history s (first ++ later) u := by
+  induction front with
+  | nil => simpa using back
+  | cons head _ ih => exact .cons head (ih (by simpa using back))
+
+theorem split (run : BoundaryReplay ops atom history s (first ++ later) u) :
+    ∃ t, BoundaryReplay ops atom history s first t ∧
+      BoundaryReplay ops atom (history ++ first) t later u := by
+  induction first generalizing history s with
+  | nil => exact ⟨s, .nil _ _, by simpa using run⟩
+  | cons label first ih =>
+    cases run with
+    | cons head tail =>
+      obtain ⟨mid, before, after⟩ := ih tail
+      exact ⟨mid, .cons head before, by simpa using after⟩
+
+theorem stepAt {label : Label A p} (run : BoundaryReplay ops atom history s (first ++ label :: later) u) :
+    ∃ before after, BoundaryReplay ops atom history s first before ∧
+      BoundaryStep ops atom (history ++ first) before label after ∧
+      BoundaryReplay ops atom ((history ++ first) ++ [label]) after later u := by
+  obtain ⟨before, front, back⟩ := run.split
+  cases back with
+  | cons step tail => exact ⟨_, _, front, step, tail⟩
+
+theorem cells (run : BoundaryReplay ops atom history s labels t) :
+    CellReplay atom history.length s.cells labels t.cells := by
+  induction run with
+  | nil => exact .nil _ _
+  | cons head _ ih => exact .cons head.cells (by simpa using ih)
+
+theorem activations (run : BoundaryReplay ops atom history s labels t) :
+    ActivationReplay s.activations labels t.activations := by
+  induction run with
+  | nil => exact .nil _
+  | cons head _ ih => exact .cons head.stack ih
+
+theorem draws (run : BoundaryReplay ops atom history s labels t) :
+    DrawReplay s.cells.draws (labels.map Label.drawEvent) t.cells.draws :=
+  run.cells.drawReplay
+
+end BoundaryReplay
+
 end Leap.Host.Occurrence

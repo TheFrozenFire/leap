@@ -27,6 +27,11 @@ def Label.action {A p} (l : Label A p) : AtomicAction p :=
   | .poll flag _ bit => .read flag bit
   | _ => .other
 
+/-- The queued declaration copies the limits and the flag location of the executing lane. -/
+def DeclaringReply {p : Nat} (tls : ThreadLocal p) (reply : Kernel.limits.Limits) : Prop :=
+  reply.heartbeats = tls.limits.heartbeats ∧ reply.max_rec_depth = tls.limits.depth ∧
+    AtomicExecution.TokenAt tls.limits.cancel reply.cancel
+
 /-- Replay the named heap cells. Invocation brackets and checkpoint events leave
 these cells alone; the draw and activation components check them separately. -/
 noncomputable def heapEffect {A p} (h : WorkerHeap p) (l : Label A p) (pos : Nat) :
@@ -34,7 +39,7 @@ noncomputable def heapEffect {A p} (h : WorkerHeap p) (l : Label A p) (pos : Nat
   classical
   exact do
     let lane := l.activation.lane
-    let _ ← h.read ⟨.lane, lane, .threadLocal⟩
+    let tls ← h.read ⟨.lane, lane, .threadLocal⟩
     match l.observation with
     | .worker op answer =>
       let effect ← op.step lane l.activation.ticket pos h
@@ -56,6 +61,15 @@ noncomputable def heapEffect {A p} (h : WorkerHeap p) (l : Label A p) (pos : Nat
     | .poll (.allocated id) _ _ =>
       let _ ← h.read ⟨.flag, id, .externalFlag⟩
       return (h, [])
+    | .returnSite ⟨.declaring_parse_Input_install, _, value, _⟩ =>
+      guard (DeclaringReply tls value)
+      return (h, [])
+    | .returnSite ⟨.pass_check_check_declaration_loop, captured, token, _⟩ =>
+      guard (captured.StartsAt token)
+      match token with
+      | KernelModel.PollToken.never => pure ()
+      | KernelModel.PollToken.atLoc loc _ _ => h.requireFlag (.allocated ⟨loc⟩)
+      return (h, [])
     | .poll .never .. | .dropPublic .. | .enterABI .. | .leaveABI .. | .beginSite ..
       | .returnSite .. | .draw .. => return (h, [])
 
@@ -65,6 +79,27 @@ structure CellStep {A p} (atom : AtomicExecution p) (pos : Nat)
   heapAndAtomic : ∃ predecessors, heapEffect s.heap l pos = some (t.heap, predecessors) ∧
     atom.event pos = some ⟨l.activation.lane, predecessors, l.action⟩
   readSource : ∀ loc src bit, l.observation = .poll loc src bit → atom.source pos = src
+
+theorem CellStep.declaring_return {A p atom pos s t} {owner : Activation p} {v ticket}
+    (h : CellStep (A := A) atom pos s
+      ⟨owner, .returnSite ⟨.declaring_parse_Input_install, (), v, ticket⟩⟩ t) :
+    ∃ tls, s.heap.read ⟨.lane, owner.lane, .threadLocal⟩ = some tls ∧ DeclaringReply tls v := by
+  obtain ⟨_, effect, _⟩ := h.heapAndAtomic
+  unfold heapEffect at effect
+  obtain ⟨tls, read, effect⟩ := Option.bind_eq_some_iff.mp effect
+  refine ⟨tls, read, ?_⟩
+  by_contra invalid
+  simp [guard, invalid] at effect
+
+theorem CellStep.pass_return {A p atom pos s t} {owner : Activation p} {captured token ticket}
+    (h : CellStep (A := A) atom pos s
+      ⟨owner, .returnSite ⟨.pass_check_check_declaration_loop, captured, token, ticket⟩⟩ t) :
+    captured.StartsAt token := by
+  obtain ⟨_, effect, _⟩ := h.heapAndAtomic
+  unfold heapEffect at effect
+  obtain ⟨_, _, effect⟩ := Option.bind_eq_some_iff.mp effect
+  by_contra invalid
+  simp [guard, invalid] at effect
 
 inductive CellReplay {A p} (atom : AtomicExecution p) :
     Nat → CellState p → List (Label A p) → CellState p → Prop where
