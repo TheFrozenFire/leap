@@ -12,6 +12,9 @@ Fields of `OpenObligations` (`Obligations.lean`, `SemanticObligations.lean`, `Se
 | `inspect` | `get_decl_spec`, `name_key_spec`, `name_text_spec`, `name_count_spec`, `get_level_spec`, `get_node_spec`, `term_counts_spec`, `visible_constant_spec`, `declared_spec`, `view_generation_spec` (`M4Framing.lean:3243-3379`) | PhysInv clauses: `EnvRows` with dense-cache agreement (`env.rs:628-638`), `InMemoryArenaWF`, arena bounds below `2^64` for the exact counts; a `repeated` lemma | W4 | 1 |
 | `displayName` | `display_name_coupled` (`M4Framing.lean:6346`) | PhysInv: no installed or minted copies on a view-free input; induction on the valid name-key prefix to `DisplayOf n n` | W4 | 1 |
 | `releaseMemOk` | `release_checking_memory_coupled` (`M4Framing.lean:4237`) with §5 `arcCowLaw` for `ArcGetMutLaw` | PhysInv: `InputUnpacked`; handle and row preservation read off that lemma | W4 | 1 |
+| `ExportIndAdmit`, `WrittenCtorTele` (`Check/InductiveObligations.lean`) | built at the introduction of a level-zero, index-free, single-constructor member from its stored constructor type (`theory/SessionTheory/Rows.lean:234`, `session-interface.md:396–400`) | the producer | W4 | 3 |
+| `ExportIndAdmit`, `PropProjMotiveOKForDecor` per decoration | the admission's prop-projection check (`theory/SessionTheory/Rows.lean:398`) | the producer | W4 | 3 |
+| `ExportIndAdmit`, `TypedFieldExchange` per constructor | the admission's `fieldExchanges` (`theory/SessionTheory/Block.lean:207`) through `rowFieldExchange_of_typed` (`Nbe/FieldExchange.lean`) | the application at the admission | W1 | 3 |
 
 ## Physical fields (20)
 
