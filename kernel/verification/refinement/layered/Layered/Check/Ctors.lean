@@ -1,4 +1,5 @@
 import Layered.Check.TypeFormers
+import Layered.Check.RecursiveArgument
 
 /-!
 # Constructors of an Inductive Block (`inductive.rs`: `check_ctors`)
@@ -291,16 +292,51 @@ def StepBacks (np : Usize) (ps : Slice U32) (ctor : inductive.Ctor) (opened : al
     k3 (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11) =
       (np, ps, ctor, opened, rl, f, inds, lvls, rf, names, refl, a11))
 
+/-- A positivity walk's outcome names its residual and peeled locals. -/
+theorem RecOutcome.of_pos {c ck' : check.Checker} {rows : U32 → Option env.Decl} {Avoid Indep : RawTerm → Prop}
+    {inds : Slice inductive.Ind} {params levels : Slice U32} {e : U32} {raw : RawTerm} {xs : alloc.vec.Vec U32}
+    {o : Option (U32 × alloc.vec.Vec U32)} (h : PosOutcome c ck' rows Avoid Indep inds params levels e raw xs o) :
+    RecOutcome c ck' xs o := by
+  obtain ⟨raw', ps, -, hfresh, -, hsome, -⟩ := h
+  exact ⟨ps, hfresh, fun e' xs' hs => by
+    obtain ⟨hd, -, ht, hf, -⟩ := hsome e' xs' hs
+    exact ⟨⟨raw', hd⟩, ht, hf⟩⟩
+
+/-- A positivity walk's residual stays in scope: its steps contract closed definitions and peel locals. -/
+theorem ShapeScope.of_pos {c ck' : check.Checker} {rows : U32 → Option env.Decl} {Avoid Indep : RawTerm → Prop}
+    {inds : Slice inductive.Ind} {params levels : Slice U32} {e : U32} {raw : RawTerm}
+    {qs : List (U32 × RawTerm)} {o : Option (U32 × alloc.vec.Vec U32)} (hst : PosState c ck' rows)
+    (h : PosOutcome c ck' rows Avoid Indep inds params levels e raw (alloc.vec.Vec.new U32) o) :
+    ShapeScope ck' qs raw o := fun _ hra fam xs' hpo => by
+  obtain ⟨raw', ps, hsteps, -, -, hsome, -⟩ := h
+  obtain ⟨hfam, -, -, hxs, -⟩ := hsome fam xs' hpo
+  have hE := hst.2.2.2.1
+  have hrows : ∀ n d value hints V, rows n = some d → d.kind = .Definition value hints →
+      RawTermDenotes (arenaCell ck'.en.t.scope.nodes) value V → ∀ i, ¬ FreeIn i V := by
+    intro n d value hints V hd hk hV i hi
+    obtain ⟨raw0, hr, h0⟩ := hE.valueClosed n d value hints hd hk
+    rw [RawTermDenotes.functional hV hr] at hi
+    exact freeBound_eq_zero_iff.mp h0 i hi
+  obtain ⟨hT, hR⟩ := hsteps.scoped hrows hra
+  exact ⟨ps, raw', by simpa using hxs, hfam, hT, hR⟩
+
+/-- A step that keeps the checker invariant keeps the state `positive` keeps. -/
+theorem PosState.of_quotePost {G G' : Ghost} {Δ : Ctx} {c ck' : check.Checker} {rows : U32 → Option env.Decl}
+    (hq : QuotePost rows G Δ c.en ck'.en G')
+    (hg : GadgetsInv c.en.t rows c.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) : PosState c ck' rows :=
+  ⟨hq.outer.store, hq.outer.levels, hq.outer.inst, hq.outer.env, hq.xN, hq.xL, hq.env, hq.context, hq.known, hg,
+    hq.locals⟩
+
 macro "ctor_err " h:ident hro:ident : tactic => `(tactic| (
   have hbad := (Prod.mk.inj (Result.ok_injective $h:ident)).1
   cases hbad.trans $hro:ident))
 
 include hF in
-/-- `inductive::check_ctor`'s telescope step (`inductive.rs:1309-1357`) on a safe constructor: at a
+/-- `inductive::check_ctor`'s telescope step (`inductive.rs:1309-1357`): at a
 parameter position it binds the block's parameter, whose type converts with the domain; at a field
 position it checks that the domain is a type whose sort lies below the block's level (or the block is a
-proposition), walks a `Positive` field positively, opens a fresh local for the field and, for a
-recursive field, records its shape. -/
+proposition), walks a `Positive` field positively (an unsafe constructor's only for its recursive argument), opens a
+fresh local for the field and, for a recursive field, records its shape. -/
 theorem ctor_step_ok
     {np : Usize} {ps : Slice U32} {ctor : inductive.Ctor} {opened : alloc.vec.Vec U32} {rl : U32}
     {f : inductive.Fields} {inds : Slice inductive.Ind} {lvls : Slice U32} {rf : alloc.vec.Vec U32}
@@ -310,7 +346,7 @@ theorem ctor_step_ok
     {k0 k1 k2 k3 : inductive.check_ctor.closure → inductive.check_ctor.closure}
     (h : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut (np, ps, ctor, opened, rl, f, inds, lvls, rf, names, refl, shapes) (ck, count, a, binder) =
       ok (r, ck', c', k0, k1, k2, k3))
-    {o : Option U32} (hro : r = .Ok o) (hsafe : ctor.d.unsafe_ = false)
+    {o : Option U32} (hro : r = .Ok o) (hflag : ctor.d.unsafe_ = Δ.unsafe_)
     {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hmeta : ck.en.«meta».val = []) {ra : RawTerm} (ha : RawTermDenotes (arenaCell ck.en.t.scope.nodes) a ra)
     {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) rl ul) {qs : List (U32 × RawTerm)}
@@ -339,8 +375,9 @@ theorem ctor_step_ok
             ArenaExtends cB.en.t.scope.nodes ck'.en.t.scope.nodes ∧
             ArenaExtends cB.en.t.u.levels ck'.en.t.u.levels ∧
             (∃ added, ck'.en.locals.val = cB.en.locals.val ++ added) ∧
-            PosOutcome cA cB rows (PosAvoid cA.en.env nm)
-              (PosIndep cA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32) po ∧
+            ((Δ.unsafe_ = false → PosOutcome cA cB rows (PosAvoid cA.en.env nm)
+              (PosIndep cA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32) po) ∧
+              ShapeScope cB qs ra po) ∧
             ((po = none ∧ shapes'.val = shapes.val ++ [none] ∧ rf' = rf) ∨
               ∃ fam xs i3 pps rfam, po = some (fam, xs) ∧
                 shapes'.val = shapes.val ++ [some (i3, alloc.vec.Vec.len xs)] ∧ rf'.val = rf.val ++ [x] ∧
@@ -476,24 +513,42 @@ theorem ctor_step_ok
               (GadgetsInv ckA.en.t rows ckA.gadgets → GadgetsInv ckB.en.t rows ckB.gadgets) ∧
               ckB.en.«meta».val = [] ∧ (f = .Restored → shape = none) ∧
             (f = .Positive → ∃ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) ∧
-              PosOutcome ckA ckB rows (PosAvoid ckA.en.env nm)
+              (Δ.unsafe_ = false → PosOutcome ckA ckB rows (PosAvoid ckA.en.env nm)
                 (PosIndep ckA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32)
-                shape ∧
+                shape) ∧
+              RecOutcome ckA ckB (alloc.vec.Vec.new U32) shape ∧ ShapeScope ckB qs ra shape ∧
               PosState ckA ckB rows) := by
           intro c3 f1 ckB shape hs
           subst hs
           cases f with
           | Positive =>
-            simp only [hsafe, Bool.false_eq_true, ↓reduceIte] at hs5
-            obtain ⟨⟨r1, ckB'⟩, hpos, hs5⟩ := bind_eq_ok hs5
-            cases r1 with
-            | Err _ => cases Result.ok_injective hs5
-            | Ok po =>
-              cases Result.ok_injective hs5
-              obtain ⟨⟨GB, hqB, hmB⟩, hst, nm, hnm, hout⟩ := positive_ok hF hpos rfl hqA.outer.store
-                hqA.outer.levels hqA.outer.inst hqA.outer.env hqA.inv hqA.outer hmA (ha.mono hqA.xN)
-              exact ⟨rfl, rfl, GB, hqB, hst.2.2.2.2.2.2.2.2.2.1, hmB, fun hf => (by cases hf),
-                fun _ => ⟨nm, hnm, hout, hst⟩⟩
+            cases hcu : ctor.d.unsafe_ with
+            | false =>
+              simp only [hcu, Bool.false_eq_true, ↓reduceIte] at hs5
+              obtain ⟨⟨r1, ckB'⟩, hpos, hs5⟩ := bind_eq_ok hs5
+              cases r1 with
+              | Err _ => cases Result.ok_injective hs5
+              | Ok po =>
+                cases Result.ok_injective hs5
+                obtain ⟨⟨GB, hqB, hmB⟩, hst, nm, hnm, hout⟩ := positive_ok hF hpos rfl hqA.outer.store
+                  hqA.outer.levels hqA.outer.inst hqA.outer.env hqA.inv hqA.outer hmA (ha.mono hqA.xN)
+                exact ⟨rfl, rfl, GB, hqB, hst.2.2.2.2.2.2.2.2.2.1, hmB, fun hf => (by cases hf),
+                  fun _ => ⟨nm, hnm, fun _ => hout, RecOutcome.of_pos hout, ShapeScope.of_pos hst hout, hst⟩⟩
+            | true =>
+              simp only [hcu, ↓reduceIte] at hs5
+              obtain ⟨⟨r1, ckB'⟩, hrec, hs5⟩ := bind_eq_ok hs5
+              cases r1 with
+              | Err _ => cases Result.ok_injective hs5
+              | Ok po =>
+                cases Result.ok_injective hs5
+                have hla : a.val < arenaLen ckA.en.t.scope.nodes := by
+                  obtain ⟨_, hc⟩ := rawTermDenotes_cell (ha.mono hqA.xN)
+                  exact arenaCell_some_lt hqA.outer.store.terms.nodesWF hc
+                obtain ⟨⟨GB, hqB, hmB⟩, hgB, hout⟩ := recursive_argument_ok hF hrec rfl hqA.inv hqA.outer hmA hla
+                exact ⟨rfl, rfl, GB, hqB, hgB, hmB, fun hf => (by cases hf),
+                  fun _ => ⟨⟨inds.val.map (·.d.name), by simpa using inds.property⟩, rfl,
+                    fun hΔ => absurd (hcu.symm.trans (hflag.trans hΔ)) (by decide), hout,
+                    recursive_argument_scope hF hrec rfl hqA.inv hqA.outer hmA hla (ha.mono hqA.xN), PosState.of_quotePost hqB hgB⟩⟩
           | Restored =>
             cases Result.ok_injective hs5
             exact ⟨rfl, rfl, GA, QuotePost.refl hqA.inv hqA.outer, fun hg => hg, hmA, fun _ => rfl,
@@ -503,13 +558,13 @@ theorem ctor_step_ok
           subst hs
           cases f with
           | Positive =>
-            simp only [hsafe, Bool.false_eq_true, ↓reduceIte] at hs5
-            obtain ⟨⟨r1, ckB'⟩, hpos, hs5⟩ := bind_eq_ok hs5
-            cases r1 with
-            | Err e =>
-              cases Result.ok_injective hs5
-              exact ⟨e, rfl⟩
-            | Ok _ => cases Result.ok_injective hs5
+            cases hcu : ctor.d.unsafe_ <;> simp only [hcu, Bool.false_eq_true, ↓reduceIte] at hs5 <;>
+            · obtain ⟨⟨r1, ckB'⟩, -, hs5⟩ := bind_eq_ok hs5
+              cases r1 with
+              | Err e =>
+                cases Result.ok_injective hs5
+                exact ⟨e, rfl⟩
+              | Ok _ => cases Result.ok_injective hs5
           | Restored => cases Result.ok_injective hs5
         cases s5 with
         | inr t =>
@@ -579,17 +634,17 @@ theorem ctor_step_ok
                 fun _ => ⟨Layered.Nbe.vec_push hv3, rfl⟩, fun hP => ?_⟩,
               fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl,
               fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl⟩
-            obtain ⟨nm, hnm, hout, hst⟩ := hPosC hP
-            exact ⟨ckA, ckB, nm, none, hnm, hst, hgIA, ha.mono hqA.xN, hqA.env, hqA.context, hqA.xN, hxi', hqA.locals, hqBD.xN, hqBD.xL, hqBD.locals, hout,
+            obtain ⟨nm, hnm, hpos, -, hscope, hst⟩ := hPosC hP
+            exact ⟨ckA, ckB, nm, none, hnm, hst, hgIA, ha.mono hqA.xN, hqA.env, hqA.context, hqA.xN, hxi', hqA.locals, hqBD.xN, hqBD.xL, hqBD.locals, ⟨hpos, hscope⟩,
               .inl ⟨rfl, Layered.Nbe.vec_push hv3, rfl⟩⟩
           | some pr =>
             obtain ⟨fam, xs⟩ := pr
             cases f with
             | Restored => cases hRes rfl
             | Positive =>
-            obtain ⟨nm, hnm, hout, hst⟩ := hPosC rfl
-            obtain ⟨rfam, pps, -, hfresh, -, hsome, -⟩ := id hout
-            obtain ⟨hfam, -, -, hfor, -⟩ := hsome fam xs rfl
+            obtain ⟨nm, hnm, hpos, hrecO, hscope, hst⟩ := hPosC rfl
+            obtain ⟨pps, hfresh, hsome⟩ := hrecO
+            obtain ⟨⟨rfam, hfam⟩, -, hfor⟩ := hsome fam xs rfl
             have hfor' : List.Forall₂ (VarOK ckB.en.t.scope.nodes ckB.en.locals) xs.val pps := by
               simpa using hfor
             obtain ⟨binders, hbin, hT⟩ := bind_eq_ok hT
@@ -657,7 +712,7 @@ theorem ctor_step_ok
                 ⟨g, (hgg g rfl).mono (hqBD.xN.trans hqE.xN) (hqBD.xL.trans hqE.xL), hUn⟩, fun hf => (by cases hf),
                 fun _ => ⟨ckA, ckB, nm, some (fam, xs), hnm, hst, hgIA,
                   ha.mono hqA.xN, hqA.env, hqA.context, hqA.xN, hxi', hqA.locals, hqBD.xN.trans hqE.xN, hqBD.xL.trans hqE.xL,
-                  (hqBD.trans hqE).locals, hout, .inr ⟨fam, xs, i3, pps, rfam, rfl, Layered.Nbe.vec_push hv3,
+                  (hqBD.trans hqE).locals, ⟨hpos, hscope⟩, .inr ⟨fam, xs, i3, pps, rfam, rfl, Layered.Nbe.vec_push hv3,
                     Layered.Nbe.vec_push hv4, hfor'.imp (fun _ _ hv => hv.grow (hqBD.xN.trans hqE.xN)
                       (hqBD.trans hqE).locals), hfam.mono (hqBD.xN.trans hqE.xN), hri3⟩⟩⟩,
               fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl,
@@ -700,8 +755,9 @@ abbrev CtorArg (rows : U32 → Option env.Decl) (W : World) (T : LocalTable) (Δ
       ArenaExtends cB.en.t.scope.nodes ck'.en.t.scope.nodes ∧
       ArenaExtends cB.en.t.u.levels ck'.en.t.u.levels ∧
       (∃ added, ck'.en.locals.val = cB.en.locals.val ++ added) ∧
-      PosOutcome cA cB rows (PosAvoid cA.en.env nm)
-        (PosIndep cA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32) po ∧
+      ((Δ.unsafe_ = false → PosOutcome cA cB rows (PosAvoid cA.en.env nm)
+        (PosIndep cA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32) po) ∧
+        ShapeScope cB qs ra po) ∧
       ((po = none ∧ shapes'.val = shapes.val ++ [none] ∧ rf' = rf) ∨
         ∃ fam xs i3 pps rfam, po = some (fam, xs) ∧
           shapes'.val = shapes.val ++ [some (i3, alloc.vec.Vec.len xs)] ∧ rf'.val = rf.val ++ [x] ∧
@@ -804,7 +860,7 @@ def ProjBacks (k0 k1 : inductive.check_ctor.closure → alloc.vec.Vec U32) (k2 :
   (∀ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11, k3 (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11) = a11)
 
 include hF in
-/-- `Checker::telescope` for `check_ctor` (`check.rs:314-324`) on a safe constructor: an accepted walk
+/-- `Checker::telescope` for `check_ctor` (`check.rs:314-324`): an accepted walk
 peels the Π binders of the constructor type, instantiating each domain at the handles bound so far and
 binding the next handle by the telescope step, and ends with the instantiated residual. -/
 theorem ctor_tele_loop_ok :
@@ -820,8 +876,9 @@ theorem ctor_tele_loop_ok :
         (f : inductive.Fields) (inds : Slice inductive.Ind) (lvls : Slice U32) (rf : alloc.vec.Vec U32)
         (names : Slice U32) (refl : Bool) (shapes : alloc.vec.Vec (Option (U32 × Usize))),
       next = (np, ps, ctor, opened, rl, f, inds, lvls, rf, names, refl, shapes) → opened.val = values.val →
-      ProjBacks back back1 back2 back3 → ctor.d.unsafe_ = false →
-      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld self.en) G Δ self.en → OuterOK rows self.en →
+      ProjBacks back back1 back2 back3 →
+      ∀ (G : Ghost) (Δ : Ctx), ctor.d.unsafe_ = Δ.unsafe_ → Inv (engineWorld self.en) G Δ self.en →
+        OuterOK rows self.en →
         self.en.«meta».val = [] →
       ∀ rb, RawTermDenotes (arenaCell self.en.t.scope.nodes) body rb →
       ∀ ul, LvlEval (arenaCell self.en.t.u.levels) rl ul →
@@ -843,7 +900,7 @@ theorem ctor_tele_loop_ok :
           ProjBacks k0 k1 k2 k3 := by
   partial_induct check.Checker.telescope01check_ctorclosure_loop
   intro loop ih back back1 back2 back3 self next values body out h np ps ctor opened rl f inds lvls rf names refl
-    shapes hnext hov hB hsafe G Δ hinv ho hmeta rb hrb ul hrl qs pqs hopen hps hpre hrfv hgI vs rest ckF nextF k0 k1
+    shapes hnext hov hB G Δ hsafe hinv ho hmeta rb hrb ul hrl qs pqs hopen hps hpre hrfv hgI vs rest ckF nextF k0 k1
     k2 k3 hout
   subst hnext hout
   try simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -934,7 +991,7 @@ theorem ctor_tele_loop_ok :
             · exact hB.2.1 _ _ _ _ _ _ _ _ _ _ _ _
             · exact hB.2.2.1 _ _ _ _ _ _ _ _ _ _ _ _
             · exact hB.2.2.2 _ _ _ _ _ _ _ _ _ _ _ _)
-          hsafe G1 Δ hq1.inv hq1.outer hm1 rb1 (hrb1.mono (hqS.xN.trans hq1.xN)) ul (hq1.lvl (hqS.lvl hrl))
+          G1 Δ hsafe hq1.inv hq1.outer hm1 rb1 (hrb1.mono (hqS.xN.trans hq1.xN)) ul (hq1.lvl (hqS.lvl hrl))
           (qs ++ [q]) pqs (by rw [hv1v, ← hov]; exact hrun1)
           (hps.grow (hqS.xN.trans hq1.xN) (hqS.trans hq1).locals) hpre1
           (fun y hy => by
@@ -1115,7 +1172,7 @@ theorem check_ctor_loop_err (inds : Slice inductive.Ind) :
       cases hout
 
 include hF in
-/-- `inductive::check_ctor` (`inductive.rs:1293-1376`) on a safe constructor: its type is a type; the
+/-- `inductive::check_ctor` (`inductive.rs:1293-1376`): its type is a type; the
 telescope walks its binders, binding the block's parameters and then fresh locals for the fields; the
 residual applies a member of the block to the parameters and to indices that avoid the block and are
 independent of the recursive fields; and the member owns the constructor at its position with the
@@ -1124,7 +1181,7 @@ theorem check_ctor_ok {ck ck' : check.Checker} {c : inductive.Ctor}
     {inds : Slice inductive.Ind} {params levels names : Slice U32} {result : U32} {fields : inductive.Fields}
     {b : Bool} {shapes : alloc.vec.Vec (Option (U32 × Usize))}
     (h : inductive.check_ctor ck c inds params levels result names fields = ok (.Ok (b, shapes), ck'))
-    (hsafe : c.d.unsafe_ = false) {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en)
+    {G : Ghost} {Δ : Ctx} (hsafe : c.d.unsafe_ = Δ.unsafe_) (hinv : Inv (engineWorld ck.en) G Δ ck.en)
     (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = []) (hty : c.d.ty.val < arenaLen ck.en.t.scope.nodes)
     {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) result ul) {pqs : List (U32 × RawTerm)}
     (hps : OpenedRun ck.en.t.scope.nodes ck.en.locals params.val pqs) (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
@@ -1161,7 +1218,7 @@ theorem check_ctor_ok {ck ck' : check.Checker} {c : inductive.Ctor}
           (alloc.vec.Vec.new (Option (U32 × Usize))) rfl rfl
           ⟨fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl,
             fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl⟩
-          hsafe G1 Δ hq1.inv hq1.outer hm1 rty (hrty.mono hq1.xN) ul (hq1.lvl hrl) [] pqs ⟨.nil, .nil⟩
+          G1 Δ hsafe hq1.inv hq1.outer hm1 rty (hrty.mono hq1.xN) ul (hq1.lvl hrl) [] pqs ⟨.nil, .nil⟩
           (hps.grow hq1.xN hq1.locals) (fun _ => by simp) (fun y hy => by simp at hy) hgI1 vs rest ckT nT k0 k1 k2
           k3 rfl
       subst hnF
@@ -1227,7 +1284,7 @@ theorem check_ctor_ok {ck ck' : check.Checker} {c : inductive.Ctor}
 /-! ### The constructors of a block -/
 
 include hF in
-/-- `inductive::check_ctors` loop (`inductive.rs:1274-1288`) on safe constructors: each constructor is
+/-- `inductive::check_ctors` loop (`inductive.rs:1274-1288`): each constructor is
 checked in turn on the checker its predecessor left, and its shapes are appended. -/
 theorem check_ctors_loop_ok (inds : Slice inductive.Ind)
     (params levels names : Slice U32) (result : U32) (fields : inductive.Fields) :
@@ -1236,8 +1293,9 @@ theorem check_ctors_loop_ok (inds : Slice inductive.Ind)
         (error_ast.Error error.Diagnostic)) × check.Checker),
       inductive.check_ctors_loop inds params levels names iter c result fields reflexive shapes = ok out →
       ∀ refl' shapes' ck', out = (.Ok (refl', shapes'), ck') →
-      (∀ x ∈ sliceRest iter, x.d.unsafe_ = false ∧ ∃ r, RawTermDenotes (arenaCell c.en.t.scope.nodes) x.d.ty r) →
-      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
+      ∀ (G : Ghost) (Δ : Ctx),
+      (∀ x ∈ sliceRest iter, x.d.unsafe_ = Δ.unsafe_ ∧ ∃ r, RawTermDenotes (arenaCell c.en.t.scope.nodes) x.d.ty r) →
+      Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
       ∀ ul, LvlEval (arenaCell c.en.t.u.levels) result ul →
       ∀ pqs, OpenedRun c.en.t.scope.nodes c.en.locals params.val pqs → GadgetsInv c.en.t rows c.gadgets →
       ∃ G' shs, QuotePost rows G Δ c.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧
@@ -1246,7 +1304,7 @@ theorem check_ctors_loop_ok (inds : Slice inductive.Ind)
           CtorCert rows (engineWorld ck'.en) G'.locals Δ ck0 ck' x inds params levels ul fields sh)
           (sliceRest iter) shs := by
   partial_induct inductive.check_ctors_loop
-  intro loop ih iter c reflexive shapes out h refl' shapes' ck' hout hall G Δ hinv ho hmeta ul hrl pqs hps hgI
+  intro loop ih iter c reflexive shapes out h refl' shapes' ck' hout G Δ hall hinv ho hmeta ul hrl pqs hps hgI
   subst hout
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
   obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
@@ -1280,25 +1338,26 @@ theorem check_ctors_loop_ok (inds : Slice inductive.Ind)
       obtain ⟨n, hc⟩ := rtd_cell hrty
       obtain ⟨G1, hq1, hgI1, hm1, hcert⟩ := check_ctor_ok hF hcc hs1 hinv ho hmeta
         (arenaCell_some_lt ho.store.terms.nodesWF hc) hrl hps hgI
-      obtain ⟨G', shs, hq, hgIF, hm, hshv, hfor⟩ := ih _ _ _ _ _ h _ _ _ rfl
+      obtain ⟨G', shs, hq, hgIF, hm, hshv, hfor⟩ := ih _ _ _ _ _ h _ _ _ rfl G1 Δ
         (fun x hx => by
           obtain ⟨hs, r, hr⟩ := hall x (by rw [hcons]; exact List.mem_cons_of_mem _ hx)
           exact ⟨hs, r, hr.mono hq1.xN⟩)
-        G1 Δ hq1.inv hq1.outer hm1 ul (hq1.lvl hrl) pqs (hps.grow hq1.xN hq1.locals) hgI1
+        hq1.inv hq1.outer hm1 ul (hq1.lvl hrl) pqs (hps.grow hq1.xN hq1.locals) hgI1
       refine ⟨G', sh :: shs, hq1.trans hq, hgIF, hm, by rw [hshv, Layered.Nbe.vec_push hsh1]; simp, ?_⟩
       rw [hcons]
       exact .cons ⟨c, rfl, rfl, hcert.mono hq.wx hq.ghost.locals hq.xN hq.xL hq.locals hq.env hq.context⟩
         (hfor.imp fun _ _ ⟨ck0, he, hc, hct⟩ => ⟨ck0, he.trans hq1.env, hc.trans hq1.context, hct⟩)
 
 include hF in
-/-- `inductive::check_ctors` (`inductive.rs:1262-1288`) on safe constructors: every constructor of the
+/-- `inductive::check_ctors` (`inductive.rs:1262-1288`): every constructor of the
 block passes `check_ctor`, and the shapes of their recursive fields are collected in order. -/
 theorem check_ctors_ok {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
     {inds : Slice inductive.Ind} {params levels names : Slice U32} {result : U32} {fields : inductive.Fields}
     {refl : Bool} {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))}
     (h : inductive.check_ctors ck ctors inds params levels result names fields = ok (.Ok (refl, shapes), ck'))
-    (hall : ∀ x ∈ ctors.val, x.d.unsafe_ = false ∧ ∃ r, RawTermDenotes (arenaCell ck.en.t.scope.nodes) x.d.ty r)
-    {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    {G : Ghost} {Δ : Ctx}
+    (hall : ∀ x ∈ ctors.val, x.d.unsafe_ = Δ.unsafe_ ∧ ∃ r, RawTermDenotes (arenaCell ck.en.t.scope.nodes) x.d.ty r)
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hmeta : ck.en.«meta».val = []) {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) result ul)
     {pqs : List (U32 × RawTerm)} (hps : OpenedRun ck.en.t.scope.nodes ck.en.locals params.val pqs)
     (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
@@ -1311,7 +1370,7 @@ theorem check_ctors_ok {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit
   cases Result.ok_injective hit
   obtain ⟨G', shs, hq, hgIF, hm, hshv, hfor⟩ := check_ctors_loop_ok hF inds params levels names result fields
-    _ _ _ _ _ h _ _ _ rfl (by simpa [sliceRest] using hall) G Δ hinv ho hmeta ul hrl pqs hps hgI
+    _ _ _ _ _ h _ _ _ rfl G Δ (by simpa [sliceRest] using hall) hinv ho hmeta ul hrl pqs hps hgI
   refine ⟨G', hq, hgIF, hm, ?_⟩
   have hs : shapes.val = shs := by simpa using hshv
   rw [hs]

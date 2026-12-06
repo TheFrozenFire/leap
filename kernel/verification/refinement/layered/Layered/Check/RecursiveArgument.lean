@@ -191,4 +191,27 @@ theorem recursive_argument_ok (hF : NativeAuthorizedFrame) {rows : U32 → Optio
   unfold inductive.recursive_argument at h
   exact recursive_argument_loop_ok hF rows inds params levels _ _ _ _ _ _ _ h o hro G Δ hinv ho hmeta he
 
+/-- A recursive field's residual, when its type has its frees among the opened locals `qs`, has its frees among `qs`
+and the peeled locals: what closes the field's recorded shape. -/
+def ShapeScope (cB : check.Checker) (qs : List (U32 × RawTerm)) (ra : RawTerm)
+    (po : Option (U32 × alloc.vec.Vec U32)) : Prop :=
+  TeleScoped (fun _ => False) qs → (∀ i, FreeIn i ra → addQs (fun _ => False) qs i.val) →
+    ∀ fam xs', po = some (fam, xs') → ∃ ps' raw',
+      List.Forall₂ (VarOK cB.en.t.scope.nodes cB.en.locals) xs'.val ps' ∧
+      RawTermDenotes (arenaCell cB.en.t.scope.nodes) fam raw' ∧ TeleScoped (addQs (fun _ => False) qs) ps' ∧
+      ∀ i, FreeIn i raw' → addQs (addQs (fun _ => False) qs) ps' i.val
+
+/-- `recursive_argument`'s residual stays among the opened locals and its peels: `Checker::whnf` keeps a term's
+frees (`checker_whnf_ok`'s clean conclusion) and each peel binds a fresh local. -/
+theorem recursive_argument_scope (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
+    {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.Ind} {params levels : Slice U32}
+    {r : core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic)}
+    {o : Option (U32 × alloc.vec.Vec U32)}
+    (h : inductive.recursive_argument ck e inds params levels = ok (r, ck')) (hro : r = .Ok o)
+    {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (hmeta : ck.en.«meta».val = []) (he : e.val < arenaLen ck.en.t.scope.nodes) {raw : RawTerm}
+    (hr : RawTermDenotes (arenaCell ck.en.t.scope.nodes) e raw) {qs : List (U32 × RawTerm)} :
+    ShapeScope ck' qs raw o := by
+  sorry
+
 end Layered.Check
