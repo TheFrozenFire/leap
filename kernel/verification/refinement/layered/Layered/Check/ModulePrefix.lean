@@ -384,6 +384,18 @@ theorem ModuleInputAt.checkpoint {before after : parse.Input} {event : Nat} {cp 
     obtain ⟨row, live⟩ := entry.registryRows i e slot key ((registry i) ▸ found) selected
     exact ⟨row, (env_get_rows afterRows key row).mpr ((env_get_rows rows key row).mp live)⟩
 
+theorem ModuleInputAt.flush {before after : parse.Input} {event : Nat}
+    {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
+    (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    (call : parse.Input.flush before = Result.ok (verdict, after)) :
+    ModuleInputAt after (event + 1) := by
+  obtain ⟨ready, views, retained, nodes, levels⟩ := entry.ready.flush arc okFrame errFrame call
+  exact entry.keep_view ready views retained nodes levels (Nat.le_succ _)
+
 /-- Both opening checkpoints occur within the same host event, so earlier
 registry occurrences retain their event bound when the module becomes active. -/
 theorem ModuleInputAt.begin_module {before after : parse.Input} {event : Nat} {arg : parse.artifact.Module}

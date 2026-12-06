@@ -683,27 +683,39 @@ private theorem WriterEntryReady.finish {before after : parse.Input}
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     (call : parse.Input.finish before = Result.ok (verdict, after)) :
-    WriterEntryReady after ∧ after.views = before.views := by
+    WriterEntryReady after ∧ after.views = before.views ∧
+      (∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
+        env.Environment.get before.env key = Result.ok (.Ok row)) ∧
+      ArenaExtends before.t.scope.nodes after.t.scope.nodes ∧
+      ArenaExtends before.t.u.levels after.t.u.levels := by
   obtain ⟨mid, pending, frame, _, mapped, envAt, viewAt, _, _⟩ :=
     finish_pre arc ready.store ready.levels ready.inst ready.names.tables.flush call
   have middle := ready.settle frame
-  obtain ⟨rows, table⟩ := middle.rows
+  obtain ⟨rows, entryRows⟩ := ready.rows
+  have table := entryRows.agree frame.env (.inr frame.cache)
   have afterRows : EnvRows after.env rows := by rw [envAt]; exact table
-  have terms : ImportTermsOK after.t := by
+  have step : ImportTermsOK after.t ∧ ArenaExtends mid.t.scope.nodes after.t.scope.nodes ∧
+      ArenaExtends mid.t.u.levels after.t.u.levels := by
     cases pending with
     | Ok value =>
       cases value
       rw [okFrame] at mapped
       rw [← (Prod.mk.inj (Result.ok_injective mapped)).2]
-      exact ⟨middle.store, middle.levels, middle.inst⟩
+      exact ⟨⟨middle.store, middle.levels, middle.inst⟩, .refl _, .refl _⟩
     | Err error =>
       rw [errFrame] at mapped
       obtain ⟨⟨_, terms⟩, imported, mapped⟩ := bind_eq_ok mapped
-      have importedTerms := (import_diag_terms_ok arc ⟨middle.store, middle.levels, middle.inst⟩ imported).1
+      obtain ⟨importedTerms, nodes, levels, _⟩ :=
+        import_diag_terms_ok arc ⟨middle.store, middle.levels, middle.inst⟩ imported
       rw [← (Prod.mk.inj (Result.ok_injective mapped)).2]
-      exact importedTerms
+      exact ⟨importedTerms, nodes, levels⟩
+  obtain ⟨terms, nodes, levels⟩ := step
+  have keepsNodes : ArenaExtends before.t.scope.nodes mid.t.scope.nodes := fun k _ read => (frame.nodes k).trans read
+  have keepsLevels : ArenaExtends before.t.u.levels mid.t.u.levels := fun k _ read => (frame.levelCells k).trans read
   exact ⟨⟨⟨rows, afterRows⟩, envAt.symm ▸ middle.names, middle.artifacts.rows_frame table afterRows viewAt,
-    terms.store, terms.levels, terms.inst⟩, viewAt.trans frame.views⟩
+    terms.store, terms.levels, terms.inst⟩, viewAt.trans frame.views,
+    fun key row => (env_get_rows afterRows key row).trans (env_get_rows entryRows key row).symm,
+    keepsNodes.trans nodes, keepsLevels.trans levels⟩
 
 /-- The actual flush preserves the writer's physical invariants on successful
 and failed verdicts, including when a module view is active. -/
@@ -715,20 +727,39 @@ theorem WriterEntryReady.flush {before after : parse.Input}
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     (call : parse.Input.flush before = Result.ok (verdict, after)) :
-    WriterEntryReady after ∧ after.views = before.views := by
-  let P (input : parse.Input) := WriterEntryReady input ∧ input.views = before.views
+    WriterEntryReady after ∧ after.views = before.views ∧
+      (∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
+        env.Environment.get before.env key = Result.ok (.Ok row)) ∧
+      ArenaExtends before.t.scope.nodes after.t.scope.nodes ∧
+      ArenaExtends before.t.u.levels after.t.u.levels := by
+  let P (input : parse.Input) := WriterEntryReady input ∧ input.views = before.views ∧
+    (∀ key row, env.Environment.get input.env key = Result.ok (.Ok row) ↔
+      env.Environment.get before.env key = Result.ok (.Ok row)) ∧
+    ArenaExtends before.t.scope.nodes input.t.scope.nodes ∧ ArenaExtends before.t.u.levels input.t.u.levels
   have poison {input : parse.Input} (entry : P input) (value : Bool) :
       P { input with transaction_failed := value } := by
-    obtain ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst⟩, views⟩ := entry
-    exact ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst⟩, views⟩
+    obtain ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst⟩,
+      views, retained, growNodes, growLevels⟩ := entry
+    exact ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst⟩,
+      views, retained, growNodes, growLevels⟩
   have finish {a b : parse.Input} {ret} (entry : P a) (ran : parse.Input.finish a = Result.ok (ret, b)) : P b := by
-    obtain ⟨ready, viewAt⟩ := entry.1.finish arc okFrame errFrame ran
-    exact ⟨ready, viewAt.trans entry.2⟩
+    obtain ⟨entryReady, views, retained, growNodes, growLevels⟩ := entry
+    obtain ⟨ready, viewAt, kept, nodes, levels⟩ := entryReady.finish arc okFrame errFrame ran
+    exact ⟨ready, viewAt.trans views, fun key row => (kept key row).trans (retained key row),
+      growNodes.trans nodes, growLevels.trans levels⟩
   have jobs {a b : parse.Input} {budget ret} (entry : P a)
       (ran : parse.Input.submit_jobs a budget = Result.ok (ret, b)) : P b := by
-    obtain ⟨frame, _⟩ := submit_jobs_frame arc entry.1.store entry.1.levels entry.1.inst entry.1.names.tables.flush ran
-    exact ⟨entry.1.settle frame, frame.views.trans entry.2⟩
-  exact input_flush_preserves P finish (input_submit_preserves P finish jobs poison) poison ⟨ready, rfl⟩ call
+    obtain ⟨entryReady, views, retained, growNodes, growLevels⟩ := entry
+    obtain ⟨frame, _⟩ := submit_jobs_frame arc entryReady.store entryReady.levels entryReady.inst
+      entryReady.names.tables.flush ran
+    obtain ⟨rows, table⟩ := entryReady.rows
+    have kept := table.agree frame.env (.inr frame.cache)
+    exact ⟨entryReady.settle frame, frame.views.trans views,
+      fun key row => (env_get_rows kept key row).trans ((env_get_rows table key row).symm.trans (retained key row)),
+      growNodes.trans (fun k _ read => (frame.nodes k).trans read),
+      growLevels.trans (fun k _ read => (frame.levelCells k).trans read)⟩
+  exact input_flush_preserves P finish (input_submit_preserves P finish jobs poison) poison
+    ⟨ready, rfl, fun _ _ => Iff.rfl, .refl _, .refl _⟩ call
 
 theorem writer_at_return_of_ready {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
