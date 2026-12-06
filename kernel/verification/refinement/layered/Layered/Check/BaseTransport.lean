@@ -1,6 +1,8 @@
 import Layered.Check.StorageBase
+import Layered.Check.EnvTransaction
 import Layered.Check.Iter
 import LeapRefinement.Image.WriterHost
+import LeapRefinement.Terms.Arena
 
 /-!
 # Reads of a base across sealing and sharing
@@ -395,5 +397,270 @@ theorem share_get {D T : Type} {dec : storage.Decoder D T} {image : alloc.sync.A
         · rename_i hpi
           simp only [hpi, ↓reduceIte]
           exact hg
+
+/-- The layout an arena's reads rely on: its base's layout, and the whole arena within `usize`
+(`get_with_tail` reads the tail at a wrapped index). -/
+structure ArenaLayout {T : Type} (a : verified_arena.Arena T) : Prop where
+  base : BaseLayout a.base
+  bounded : a.base.len.val + a.tail.val.length ≤ Usize.max
+
+theorem wrapping_sub_lt (x y : Usize) (h : x.val < y.val) :
+    (Std.Usize.wrapping_sub x y).val = x.val + (Usize.max + 1 - y.val) := by
+  have hsize : UScalar.size .Usize = Usize.max + 1 := by
+    rw [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+    have hpos : 0 < 2 ^ Usize.numBits := by positivity
+    omega
+  have hy : y.val ≤ Usize.max := by scalar_tac
+  change (UScalar.wrapping_sub x y).val = _
+  rw [UScalar.wrapping_sub_val_eq, hsize, Nat.mod_eq_of_lt (by omega)]
+
+theorem slice_get_val {T : Type} (s : Slice T) (i : Usize) :
+    core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice T) s i = Result.ok s.val[i.val]? := by
+  unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+  simp
+
+/-- A base read with an empty tail is its read. -/
+theorem get_with_tail_nil {T : Type} (b : storage.Base T) (i : Usize) {s : Slice T} (hs : s.val = []) :
+    storage.Base.get_with_tail b i s = storage.Base.get b i := by
+  unfold storage.Base.get_with_tail storage.Base.get
+  simp only [vec_slice_get, bind_ok]
+  cases b.values.val[i.val]? with
+  | some _ => rfl
+  | none =>
+    simp only [lift, bind_ok, slice_get_val, hs, List.getElem?_nil]
+    cases hf : b.flat with
+    | none => simp [storage.Base.get_packed, hf, core.option.Option.is_none, core.option.Option.as_ref]
+    | some _ => simp [core.option.Option.is_none]
+
+/-- An arena of the layout reads its base below the base's length and its tail from there. -/
+theorem try_get_layout {T : Type} {a : verified_arena.Arena T} (hl : ArenaLayout a) (i : Usize) :
+    verified_arena.Arena.try_get a i =
+      if i.val < a.base.len.val then storage.Base.get a.base i
+      else Result.ok a.tail.val[i.val - a.base.len.val]? := by
+  have hbl := hl.base.len
+  have hbd := hl.bounded
+  unfold verified_arena.Arena.try_get storage.Base.get_with_tail
+  simp only [lift, alloc.sync.Arc.deref, bind_ok, slice_get_val, alloc.vec.Vec.deref, Slice.from_val]
+  cases hf : a.base.flat with
+  | none =>
+    simp only [BaseLenWF, hf] at hbl
+    by_cases hi : i.val < a.base.len.val
+    · have hx : a.base.values.val[i.val]? = some (a.base.values.val[i.val]'(by omega)) :=
+        List.getElem?_eq_getElem _
+      rw [get_plain hf, hx]
+      simp only [hi, ↓reduceIte]
+    · have hx : a.base.values.val[i.val]? = none := List.getElem?_eq_none (by omega)
+      simp only [hx, hi, ↓reduceIte]
+      have hw : (core.num.Usize.wrapping_sub i a.base.len).val = i.val - a.base.len.val :=
+        uscalar_wrapping_sub_val i a.base.len (by omega)
+      rw [hw]
+      cases a.tail.val[i.val - a.base.len.val]? with
+      | some _ => rfl
+      | none => simp [storage.Base.get_packed, hf, core.option.Option.as_ref]
+  | some f =>
+    simp only [BaseLenWF, hf] at hbl
+    have hx : a.base.values.val[i.val]? = none := by rw [hbl.1]; rfl
+    simp only [hx]
+    have hget : storage.Base.get a.base i = storage.Base.get_packed a.base i := by
+      unfold storage.Base.get
+      simp [vec_slice_get, hbl.1, hf, core.option.Option.is_none]
+    by_cases hi : i.val < a.base.len.val
+    · simp only [hi, ↓reduceIte]
+      have hw : (core.num.Usize.wrapping_sub i a.base.len).val = _ := wrapping_sub_lt i a.base.len hi
+      rw [hw, List.getElem?_eq_none (by omega), hget]
+    · simp only [hi, ↓reduceIte]
+      have hw : (core.num.Usize.wrapping_sub i a.base.len).val = i.val - a.base.len.val :=
+        uscalar_wrapping_sub_val i a.base.len (by omega)
+      rw [hw]
+      cases a.tail.val[i.val - a.base.len.val]? with
+      | some _ => rfl
+      | none =>
+        rw [← hget, get_flat hl.base hf]
+        have hs : f.sealed_len.val ≤ i.val := by omega
+        simp only [hs, ↓reduceIte]
+        rw [List.getElem?_eq_none (by omega)]
+
+/-- `append` of a tail that fits: onto the materialized values of a plain base, onto the flat
+tail of a flat one. -/
+theorem base_append {T : Type} {b b' : storage.Base T} {tail tail' : alloc.vec.Vec T}
+    (hbound : b.len.val + tail.val.length ≤ Usize.max)
+    (h : storage.Base.append b tail = Result.ok (b', tail')) :
+    b'.len.val = b.len.val + tail.val.length ∧ tail'.val = [] ∧
+      match b.flat with
+      | none => b'.flat = none ∧ b'.values.val = b.values.val ++ tail.val
+      | some f => b'.values = b.values ∧
+          ∃ t', b'.flat = some { f with tail := t' } ∧ t'.val = f.tail.val ++ tail.val := by
+  cases hf : b.flat with
+  | none =>
+    obtain ⟨hf', hl', hv', ht'⟩ := Leap.Refinement.Terms.storage_base_append_spec hf hbound h
+    exact ⟨hl', ht', hf', hv'⟩
+  | some f =>
+    unfold storage.Base.append at h
+    have hlen' := usize_wrapping_add_val b.len (alloc.vec.Vec.len tail) hbound
+    simp only [hf, lift, bind_ok, alloc.vec.Vec.is_empty, uncurry_apply_pair] at h
+    by_cases he : f.tail.val.isEmpty = true
+    · have hnil : f.tail.val = [] := List.isEmpty_iff.mp he
+      simp only [he, ↓reduceIte] at h
+      obtain ⟨_, _, h3⟩ := bind_eq_ok h
+      obtain ⟨_, _, h4⟩ := bind_eq_ok h3
+      split at h4
+      · simp only [core.mem.swap] at h4
+        cases Result.ok_injective h4
+        exact ⟨hlen', hnil, rfl, _, rfl, by simp [hnil]⟩
+      · obtain ⟨⟨v1, t1⟩, happ, hret⟩ := bind_eq_ok h4
+        cases Result.ok_injective hret
+        simp only [alloc.vec.Vec.append] at happ
+        split at happ
+        · cases Result.ok_injective happ
+          exact ⟨hlen', rfl, rfl, _, rfl, by simp [hnil]⟩
+        · simp at happ
+    · have heFalse : f.tail.val.isEmpty = false := Bool.eq_false_iff.mpr he
+      simp only [heFalse, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨⟨v1, t1⟩, happ, hret⟩ := bind_eq_ok h
+      cases Result.ok_injective hret
+      simp only [alloc.vec.Vec.append] at happ
+      split at happ
+      · cases Result.ok_injective happ
+        exact ⟨hlen', rfl, rfl, _, rfl, by simp⟩
+      · simp at happ
+
+/-- `append` keeps the layout; the appended base reads the old base below its length, and the
+appended values from there. -/
+theorem append_get {T : Type} {b b' : storage.Base T} {tail tail' : alloc.vec.Vec T} (hl : BaseLayout b)
+    (hbound : b.len.val + tail.val.length ≤ Usize.max)
+    (h : storage.Base.append b tail = Result.ok (b', tail')) :
+    BaseLayout b' ∧ b'.len.val = b.len.val + tail.val.length ∧ tail'.val = [] ∧
+      (∀ fl, b'.flat = some fl → ∃ f, b.flat = some f ∧ fl.pages = f.pages) ∧
+      ∀ i, storage.Base.get b' i =
+        if i.val < b.len.val then storage.Base.get b i else Result.ok tail.val[i.val - b.len.val]? := by
+  obtain ⟨hlen', ht', hshape⟩ := base_append hbound h
+  have hbl := hl.len
+  cases hf : b.flat with
+  | none =>
+    rw [hf] at hshape
+    obtain ⟨hf', hv'⟩ := hshape
+    simp only [BaseLenWF, hf] at hbl
+    have hl' : BaseLayout b' := ⟨by simp only [BaseLenWF, hf', hv', hlen', hbl, List.length_append],
+      (fun _ h' => by simp [hf'] at h')⟩
+    refine ⟨hl', hlen', ht', (fun _ h' => by simp [hf'] at h'), fun i => ?_⟩
+    rw [get_plain hf', get_plain hf, hv']
+    by_cases hi : i.val < b.len.val
+    · simp only [hi, ↓reduceIte]
+      rw [List.getElem?_append_left (by omega)]
+    · simp only [hi, ↓reduceIte]
+      rw [List.getElem?_append_right (by omega), hbl]
+  | some f =>
+    rw [hf] at hshape
+    obtain ⟨hv', t', hf', ht''⟩ := hshape
+    simp only [BaseLenWF, hf] at hbl
+    obtain ⟨hpre, htile⟩ := hl.tiles f hf
+    have hl' : BaseLayout b' := ⟨by
+        unfold BaseLenWF
+        rw [hf']
+        exact ⟨by rw [hv']; exact hbl.1, by rw [hlen', ht'', List.length_append, hbl.2]; dsimp only; omega⟩,
+      (fun f' h' => by rw [hf'] at h'; cases h'; exact ⟨hpre, htile⟩)⟩
+    refine ⟨hl', hlen', ht', (fun fl h' => by rw [hf'] at h'; cases h'; exact ⟨f, rfl, rfl⟩), fun i => ?_⟩
+    rw [get_flat hl' hf']
+    by_cases hi : i.val < b.len.val
+    · simp only [hi, ↓reduceIte]
+      rw [get_flat hl hf]
+      by_cases hs : f.sealed_len.val ≤ i.val
+      · simp only [hs, ↓reduceIte, ht'']
+        rw [List.getElem?_append_left (by omega)]
+      · simp only [hs, ↓reduceIte]
+    · simp only [hi, ↓reduceIte]
+      have hs : f.sealed_len.val ≤ i.val := by omega
+      simp only [hs, ↓reduceIte, ht'']
+      rw [List.getElem?_append_right (by omega)]
+      congr 2
+      omega
+
+/-- `arc_exclusive_mut` of a base under the `Arc::get_mut` contract lends the base and writes back
+what it is given. -/
+theorem arc_exclusive_base {T : Type} (arc : ArcBaseGetMutLaw) {x b : storage.Base T}
+    {back : storage.Base T → alloc.sync.Arc (storage.Base T)}
+    (h : verified_exclusive.arc_exclusive_mut x = Result.ok (b, back)) : b = x ∧ ∀ y, back y = y := by
+  unfold verified_exclusive.arc_exclusive_mut at h
+  obtain ⟨⟨o, gback⟩, hgm, h1⟩ := bind_eq_ok h
+  rcases arc x o gback hgm with ⟨rfl, _⟩ | ⟨rfl, hback⟩
+  · obtain ⟨_, hexp, _⟩ := bind_eq_ok h1
+    simp [core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at hexp
+  · obtain ⟨⟨t0, expBack⟩, hexp, h2⟩ := bind_eq_ok h1
+    simp only [core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at hexp
+    rcases Prod.mk.inj (Result.ok_injective hexp) with ⟨rfl, rfl⟩
+    rcases Prod.mk.inj (Result.ok_injective h2) with ⟨rfl, rfl⟩
+    exact ⟨rfl, fun y => hback y⟩
+
+/-- A returning `freeze` moves the arena's tail into its base: the base keeps the layout and the
+cache, and reads every cell of the arena. -/
+theorem freeze_cells {T : Type} {a a' : verified_arena.Arena T} (arc : ArcBaseGetMutLaw) (hl : ArenaLayout a)
+    (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
+    BaseLayout a'.base ∧
+      (∀ fl, a'.base.flat = some fl → ∃ f, a.base.flat = some f ∧ fl.pages = f.pages) ∧
+      ∀ i, storage.Base.get a'.base i = verified_arena.Arena.try_get a i := by
+  unfold verified_arena.Arena.freeze at h
+  simp only [alloc.vec.Vec.is_empty, bind_ok] at h
+  by_cases he : a.tail.val.isEmpty = true
+  · simp only [he, ↓reduceIte] at h
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    refine ⟨hl.base, fun fl h' => ⟨fl, h', rfl⟩, fun i => ?_⟩
+    unfold verified_arena.Arena.try_get
+    simp only [lift, alloc.sync.Arc.deref, bind_ok]
+    rw [get_with_tail_nil _ _ (by simpa [alloc.vec.Vec.deref] using List.isEmpty_iff.mp he)]
+  · simp only [he, Bool.false_eq_true, ↓reduceIte] at h
+    split at h
+    · simp at h
+    split at h
+    · simp at h
+    obtain ⟨⟨base0, backEx⟩, hex, h2⟩ := bind_eq_ok h
+    obtain ⟨rfl, hback⟩ := arc_exclusive_base arc hex
+    obtain ⟨⟨b1, v1⟩, happ, hret⟩ := bind_eq_ok h2
+    cases (Prod.mk.inj (Result.ok_injective hret)).2
+    obtain ⟨hl1, -, -, hpages, hget⟩ := append_get hl.base hl.bounded happ
+    refine ⟨by rw [hback]; exact hl1, fun fl h' => hpages fl (by rwa [hback] at h'), fun i => ?_⟩
+    rw [hback, hget, try_get_layout hl]
+
+/-- The base a returning `seal_shared` gives: `freeze`, then the base lent under the `Arc::get_mut`
+contract, sealed and shared. It keeps the layout and the cache family, and reads every cell of the
+arena. -/
+theorem seal_shared_cells {D T : Type} {dec : storage.Decoder D T} {image : alloc.sync.Arc flat.Image}
+    {len : Usize} {a a' : verified_arena.Arena T} {b1 : storage.Base T} (arc : ArcBaseGetMutLaw)
+    (hl : ArenaLayout a) (hprov : Leap.Image.ProvAt dec image len a.base)
+    (hret : Leap.Image.PagesFamilyReturn dec image len) (hreads : Leap.Image.PagesFamilyHostReads dec image len)
+    (hlen : len.val + 64 ≤ Usize.max)
+    (h : verified_arena.Arena.seal_shared a = Result.ok (some b1, a')) :
+    BaseLayout b1 ∧ Leap.Image.ProvAt dec image len b1 ∧
+      ∀ i x, verified_arena.Arena.try_get a i = Result.ok (some x) →
+        storage.Base.get b1 i = Result.ok (some x) := by
+  unfold verified_arena.Arena.seal_shared at h
+  split at h
+  · simp at h
+  split at h
+  · simp at h
+  obtain ⟨⟨fr, a1⟩, hfr, h⟩ := bind_eq_ok h
+  cases fr with
+  | false => simp at h
+  | true =>
+    simp only [↓reduceIte] at h
+    obtain ⟨⟨base, backEx⟩, hex, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, -⟩ := arc_exclusive_base arc hex
+    obtain ⟨base1, hseal, h⟩ := bind_eq_ok h
+    obtain ⟨b2, hshare, h⟩ := bind_eq_ok h
+    cases (Option.some.inj (Prod.mk.inj (Result.ok_injective h)).1)
+    obtain ⟨hl1, hpages1, hget1⟩ := freeze_cells arc hl hfr
+    obtain ⟨hl2, -, ⟨f', hf', -, hp'⟩, hget2⟩ := seal_get hl1 hseal
+    have hprov2 : Leap.Image.ProvAt dec image len base1 := by
+      intro fl p hfl hp
+      rw [hf'] at hfl
+      cases hfl
+      rw [hp'] at hp
+      cases hf1 : a1.base.flat with
+      | none => simp [hf1] at hp
+      | some f1 =>
+        simp only [hf1, Option.bind_some] at hp
+        obtain ⟨f0, hf0, hpp⟩ := hpages1 f1 hf1
+        exact hprov f0 p hf0 (hpp ▸ hp)
+    obtain ⟨hl3, hprov3, hget3⟩ := share_get hl2 hprov2 hret hreads hlen hshare
+    exact ⟨hl3, hprov3, fun i x hx => hget3 i x (by rw [hget2, hget1]; exact hx)⟩
 
 end Layered.Check
