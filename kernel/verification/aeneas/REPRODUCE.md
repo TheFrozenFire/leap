@@ -12,7 +12,7 @@
   rustup toolchain install nightly-2026-09-17 -c rustc-dev -c llvm-tools -c rust-src -c miri
   ```
 - **Charon:** `zksecurity/charon-pp` branch `leap-kernel` (`charon 0.1.308`).
-- **Aeneas:** `zksecurity/aeneas-pp` at `03c159c3` (carries `Aeneas/Std/Alloc/Sync.lean` for `Arc<T>`).
+- **Aeneas:** `zksecurity/aeneas-pp` at `2b744668` with `simplify_duplicate_calls` disabled to preserve individual allocation and host-call occurrences.
 - **Lean + Mathlib:** `leanprover/lean4:v4.36.0-rc2` with Mathlib `v4.36.0-rc2` (matching `kernel/verification/metalean/lean-toolchain`).
 
 ## 2. One-command extraction and build
