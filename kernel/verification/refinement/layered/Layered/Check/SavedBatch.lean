@@ -309,6 +309,70 @@ theorem saved_store_after_trim {parent child : term.Terms} {pb : parse.PendingBa
   exact saved_store_of_tag (post.2.2.1.trans gen) unique
     (by rw [post.2.2.2, key, post.2.1]; exact receipts'.holder known) post.1 (fun _ => rfl)
 
+/-- On dispatch the jobs are the owner's former queue. Move an untouched or newly seeded
+store to the worker fork and its batch environment, using the snapshot's actual cells. -/
+theorem saved_store_of_dispatch {inp : parse.Input} {child : term.Terms} {pb : parse.PendingBatch} {s rows}
+    (entry : StorePoolEntryOK inp rows s) (jobs : pb.jobs.val = inp.jobs.val)
+    (decls : pb.env.decls = inp.env.decls)
+    (names : ∀ i, arenaCell pb.env.names i = arenaCell inp.env.names i)
+    (keys : ∀ i, arenaCell pb.env.name_keys i = arenaCell inp.env.name_keys i)
+    (envAt : ∀ ctx rs, EnvOK inp.t inp.env ctx rs → EnvOK inp.t pb.env ctx rs)
+    (levels : LevelArenaWF inp.t.u.levels) (levels' : LevelArenaWF child.u.levels)
+    (nodes : ∀ i, arenaCell child.scope.nodes i = arenaCell inp.t.scope.nodes i)
+    (univs : ∀ i, arenaCell child.u.levels i = arenaCell inp.t.u.levels i) :
+    SavedStore child pb s := by
+  have hn := arenaExtends_of_cells nodes
+  have hl := arenaExtends_of_cells univs
+  have receipt := entry.holder.grow hn hl (IndexExtends.of_extends (arenaExtends_of_cells keys))
+    (IndexExtends.of_extends (arenaExtends_of_cells names))
+    (show RowsKept inp.env pb.env from fun _ d hd => ⟨d, by rw [decls]; exact hd, RowKept.refl d⟩)
+  rcases entry with ⟨_, _, values⟩ | ⟨tag, gen, dead, _, _, _, reads⟩
+  · exact saved_store_of_fresh receipt values
+  refine ⟨receipt, fun job member retained => ?_⟩
+  rcases retained with fresh | matched
+  · rw [gen] at fresh; cases fresh
+  obtain ⟨eq, jr, G, _, _, env, inv, empty⟩ := reads _ _ (.queued (jobs ▸ member))
+    (Option.some.inj (gen.symm.trans matched))
+  have env' := (envAt _ jr env).grow hn levels.mem levels'.mem hl
+  have same := staticWorld_congr_env_cells (kn := job.context.known) (eq ▸ dead) env env' nodes univs names keys
+  exact ⟨G, s.native, same ▸ storeInv_of_rows_extend inv env env' (fun _ _ h => h), empty⟩
+
+/-- A waited dispatch starts on its actual private fork with a store valid in the saved
+batch. Dispatch may pop a pooled store or seed a fresh one with the owner's base receipts. -/
+theorem submitted_worker_start
+    (pool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool)) (f : F)
+      (h : parse.checkers.Handle T) (r : T), parse.checkers.run inst f = Result.ok (.Ok h) →
+      h.wait = Result.ok (.Ok r) → ∃ b, inst.call_once f () = Result.ok (r, b))
+    (arc : ArcGetMutLaw) {inp out : parse.Input} {budget rows pb} {d : parse.Dispatched} {result}
+    (store : StoreOK inp.t.u.levels inp.t.scope) (levels : LevelArenaWF inp.t.u.levels) (inst : InstOK inp.t)
+    (tables : FlushNameTablesOK inp.env) (entries : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp rows s)
+    (holder : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
+    (submit : inp.submit_jobs budget = Result.ok (.Ok (), out)) (batch : out.pending_batch = some pb)
+    (member : d ∈ out.pending.val) (waited : d.handle.wait = Result.ok (.Ok result)) :
+    ∃ (R : Type) (rangesInst : parse.Ranges R) (t : term.Terms) (s : nbe.Store) (ranges : R) (okFlag : Bool),
+      SavedStore t pb s ∧ StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧
+      t.scope.nodes.private = true ∧ t.scope.«meta».private = true ∧ t.u.levels.private = true ∧
+      t.scope.nodes.tail.val = [] ∧ t.scope.«meta».tail.val = [] ∧ t.u.levels.tail.val = [] ∧
+      (∀ k, arenaCell t.scope.nodes k = arenaCell inp.t.scope.nodes k) ∧
+      (∀ k, arenaCell t.scope.«meta» k = arenaCell inp.t.scope.«meta» k) ∧
+      (∀ k, arenaCell t.u.levels k = arenaCell inp.t.u.levels k) ∧
+      parse.worker_entry rangesInst t pb.env s pb.jobs.slice pb.order.slice ranges pb.store_budget =
+        Result.ok (result, okFlag) := by
+  obtain ⟨actual, base, installed, _, jobs, decls, _, names, keys, envAt,
+    _, _, _, _, _, _, _, _,
+    _, _, _, _, _, _, _, _, _, _, _, _, nodeBase, metaBase, levelBase, _,
+    _, _, _, _, _, _, _, worker⟩ :=
+    submit_jobs_ok pool (fun x o back h => arc x o back h) (StorePoolEntryOK inp rows)
+      (fun _ _ clone seed => .inl (seed_pool_with_holder holder clone seed)) entries store levels inst tables submit
+  cases Option.some.inj (installed.symm.trans batch)
+  obtain ⟨R, ri, t, s, ranges, flag, entry, hs, hl, hi, pn, pm, pl, tn, tm, tl, _, _, _,
+    nodeFork, metaFork, levelFork, run⟩ := worker d member result waited
+  have nodes := fun k => (nodeFork k).trans (nodeBase k)
+  have univs := fun k => (levelFork k).trans (levelBase k)
+  exact ⟨R, ri, t, s, ranges, flag, saved_store_of_dispatch entry jobs decls names keys
+    (envAt inp.t) levels hl nodes univs, hs, hl, hi, pn, pm, pl, tn, tm, tl, nodes,
+    fun k => (metaFork k).trans (metaBase k), univs, run⟩
+
 /-- At detachment the stored receipt comes from the batch snapshot. Eligibility supplies the class-bearing store only on a matching generation. -/
 theorem saved_store_of_batch {H Q inp b mid rows s} (reach : Layered.Session.BatchReach H Q inp b mid)
     (member : s ∈ inp.stores.val) (entry : StorePoolEntryOK inp rows s)
