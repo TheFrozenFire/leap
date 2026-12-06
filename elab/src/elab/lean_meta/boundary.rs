@@ -3745,8 +3745,7 @@ mod expression_tests {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
             lean_rt::prim! {
-                fn predicate[const EXTENDED: bool](rt: H<Native>, e: Ref) -> Obj {
-                    let e = e.downcast::<lean::Expr>().map_err(lean_rt::interp::Trap)?;
+                fn predicate[const EXTENDED: bool](rt: H<Native>, e: Ref<lean::Expr>) -> Obj {
                     let found = matches!(e.view(rt)?, ExprView::Fvar(_));
                     Ok(Obj::scalar(if EXTENDED { usize::from(!found) } else { usize::from(found) }))
                 }
