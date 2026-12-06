@@ -93,4 +93,21 @@ theorem install_jobsReady {inp out : parse.Input} {d : env.Decl} {value : Option
     rw [hout]
     exact ⟨JobsReady.empty hempty, fun j hjm => by rw [hempty] at hjm; cases hjm⟩
 
+/-- An `install` of an unsafe or partial row (`parse.rs:1187-1250`) keeps the queued jobs ready: it queues no job, and
+its passes, the capture and the flagged row's validation leave the store, so only the environment grows, which a dead
+job context does not read. -/
+theorem install_flagged_jobsReady {inp out : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}
+    (hu : d.unsafe_ = true ∨ d.«partial» = true)
+    (hj : JobsReady inp) (hdead : ∀ j ∈ inp.jobs.val, j.context.live = false)
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), out)) :
+    JobsReady out ∧ ∀ j ∈ out.jobs.val, j.context.live = false := by
+  obtain ⟨self2, self3, ctx, d', t1, e, c, hout, hcore, hctx, -, -, -, -, -, -, hdu, hdp, hval, -⟩ :=
+    install_uninterpreted_eq hu h
+  have ht1 : t1 = self3.t := validate_flagged_terms (by rw [hdu, hdp]; exact hu) hval
+  obtain ⟨ht3, -, -, -, -, -, -, hj3, -⟩ := views_context_frame hctx
+  have hjobs : out.jobs = inp.jobs := by rw [hout]; exact hj3.trans hcore.2.2.2.2.2.2.2.1
+  have ht : out.t = inp.t := by rw [hout]; exact ht1.trans (ht3.trans hcore.1)
+  exact ⟨JobsReady.transport hj hjobs (by rw [ht]; exact ArenaExtends.refl _) hdead,
+    fun j hjm => hdead j (by rw [← hjobs]; exact hjm)⟩
+
 end Layered.Check

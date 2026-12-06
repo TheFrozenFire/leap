@@ -462,7 +462,7 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
         inductive.install_inductive_metadata out4 (alloc.vec.Vec.deref inds) recursive reflexive nested res
           (alloc.vec.Vec.deref ils) = ok input5 ∧
         inductive.validate_all input5 used1 = ok (.Ok (), out) ∧
-        ∀ n ∈ blockNames inds.val ctors.val [], SetMem used1 n) ∧
+        ∀ n, n ∈ blockNames inds.val ctors.val [] ∨ n ∈ decls.val.map (·.name) → SetMem used1 n) ∧
       SpellingRouteTotal input3 ∧
       (∀ R : U32 → Option env.Decl, StoreOK out4.t.u.levels out4.t.scope → LevelArenaWF out4.t.u.levels →
         InstOK out4.t → EnvOK out4.t out4.env synthetic.Context.LIVE R →
@@ -492,7 +492,7 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
   refine ⟨recorded, ctx, hr, hre, hn, hl, hokR, hlwR, hiR, heC, hvC, holder, clean, hrr, hrs, hrb, hrv, hcl, input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0, hcI, hcC, hnd, htk,
     hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, ⟨input1, check_block_literals_input hlit, hrrn⟩, hnt3,
     hrecR, hd3,
-    ⟨used1, input5, hinst, hval, fun n hn => (hu1 n).mpr (.inl ((hused n).mpr hn))⟩, generatedRoute,
+    ⟨used1, input5, hinst, hval, fun n hn => (hu1 n).mpr (hn.imp (fun hn => (hused n).mpr hn) id)⟩, generatedRoute,
     fun R hokR hlwR hinstR hER hres' hfsR => ?_⟩
   obtain ⟨ds, hds, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, hdep, hsafe⟩ :=
     block_tail_ok hbv hinst hval R hokR hlwR hinstR hER hres' hfsR
@@ -598,7 +598,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
         inductive.install_inductive_metadata out4 (alloc.vec.Vec.deref inds) recursive reflexive nested res
           (alloc.vec.Vec.deref ils) = ok input5 ∧
         inductive.validate_all input5 used1 = ok (.Ok (), out) ∧
-        ∀ n ∈ blockNames inds.val ctors.val [], SetMem used1 n) := by
+        ∀ n, n ∈ blockNames inds.val ctors.val [] ∨ n ∈ decls.val.map (·.name) → SetMem used1 n) := by
   obtain ⟨recorded, ctx, hr, hre, hn, hl, hokR, hlwR, hiR, -, -, holder, clean, hrr, hrs, hrb, hrv, -, input3, recnames,
     input4, generated, recursive, reflexive, nested, result, index_levels, i, hi0, hcI, hcC, hnd, htk, hmeta', hcp',
     hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, ⟨input1, hfr1, hrrn⟩, hnt3, hrecR, hd3, hcalls, _, htail⟩ :=
