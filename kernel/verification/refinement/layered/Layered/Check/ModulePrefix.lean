@@ -457,6 +457,59 @@ theorem ModuleInputAt.flush {before after : parse.Input} {event : Nat}
   obtain ⟨ready, views, retained, nodes, levels⟩ := entry.ready.flush arc okFrame errFrame call
   exact entry.keep_view ready views retained nodes levels (Nat.le_succ _)
 
+/-- A refused checkpoint keeps the flush successor, possibly with frozen
+terms and a cleared environment cache. -/
+theorem ModuleInputAt.checkpoint_error {before after : parse.Input} {event : Nat}
+    {refusal : error_ast.Error error.Diagnostic}
+    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
+    (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    (call : parse.transaction.Input.checkpoint before = Result.ok (.Err refusal, after)) :
+    ModuleInputAt after (event + 1) := by
+  unfold parse.transaction.Input.checkpoint at call
+  obtain ⟨⟨verdict, flushed⟩, flush, call⟩ := bind_eq_ok call
+  have reached := entry.flush arc okFrame errFrame flush
+  cases verdict with
+  | Err _ =>
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact reached
+  | Ok _ =>
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    unfold parse.transaction.Input.checkpoint_after_flush at call
+    obtain ⟨owner, _, call⟩ := bind_eq_ok call
+    cases owner with
+    | Err _ =>
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+      exact reached
+    | Ok val =>
+      obtain ⟨t, frozen, call⟩ := bind_eq_ok call
+      obtain ⟨⟨started, env⟩, begin, call⟩ := bind_eq_ok call
+      cases started with
+      | Ok _ =>
+        unwind call
+        cases (Prod.mk.inj (Result.ok_injective call)).1
+      | Err _ =>
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+        cases (Layered.Session.begin_transaction_err begin)
+        obtain ⟨prior, rows⟩ := reached.ready.rows
+        have agree := Layered.Session.envAgrees_cache flushed.env
+        have kept := rows.agree agree (.inl rfl)
+        have names := reached.ready.names.agree agree reached.ready.names.tables.1 reached.ready.names.tables.2.1
+        obtain ⟨store, levels, inst, nodes, _, levelsAt, _⟩ := Layered.Check.terms_freeze_ok
+          reached.ready.store reached.ready.levels reached.ready.inst (fun _ _ _ h => arc _ _ _ h) frozen
+        refine reached.keep_view
+          ⟨⟨prior, kept⟩, names, reached.ready.artifacts.rows_frame rows kept rfl, store, levels, inst⟩
+          rfl (fun key row => (env_get_rows kept key row).trans (env_get_rows rows key row).symm)
+          ?_ ?_ (Nat.le_refl _)
+        · intro slot value found
+          simpa only [nodes] using found
+        · intro slot value found
+          simpa only [levelsAt] using found
+
 /-- Both opening checkpoints occur within the same host event, so earlier
 registry occurrences retain their event bound when the module becomes active. -/
 theorem ModuleInputAt.begin_module {before after : parse.Input} {event : Nat} {arg : parse.artifact.Module}
@@ -741,6 +794,27 @@ private theorem ModuleInputsAt.returned {pre post : EndHostState} {event : Nat}
   intro i out read
   rw [frame] at read
   exact entry.set_input updated (Nat.le_succ _) List.nil i out read
+
+/-- The host's checkpoint arm keeps the live prefix on either verdict. -/
+theorem ModuleInputsAt.checkpoint_return {b : BuildIdentity} {state pre post : EndHostState}
+    {event : Nat} {id : InputId} {obs : EndHostObs} {ret : CallReturn (.checkpoint id)}
+    (entry : ModuleInputsAt pre event) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    (graph : sessionGraphAt b state event (.checkpoint id) ret pre post obs) :
+    ModuleInputsAt post (event + 1) := by
+  obtain ⟨before, after, verdict, selected, call, returned⟩ := graph.1.2.2
+  have reached := entry id before selected
+  cases verdict <;> cases ret
+  · obtain ⟨_, frame, _⟩ := returned
+    exact entry.returned ((reached.checkpoint arc okFrame okSource call).advance (Nat.le_succ _)) (funext frame)
+  · exact False.elim returned
+  · exact False.elim returned
+  · exact entry.returned (reached.checkpoint_error arc okFrame errFrame call) (funext returned.2.1)
 
 /-- At a writer event, the predicate at the preceding prefix supplies the
 physical witness and the readiness of the actual returned host state. -/
