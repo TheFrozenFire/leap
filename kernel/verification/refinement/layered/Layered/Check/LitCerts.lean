@@ -205,13 +205,6 @@ theorem litTable_of_run {W : World} {g : LitGate} {k' : nbe.Known} {T : LocalTab
 theorem engineWorld_with_known (en : nbe.Engine) (k : nbe.Known) :
     engineWorld { en with known := k } = { engineWorld en with known := k } := rfl
 
-theorem Unannotates.lit {unary binary : List (Option U32)} {r r' : RawTerm} (h : Unannotates unary binary r r')
-    {g : LitGate} : (RawHasLit g r' → RawHasLit g r) ∧ ∀ i, RawFree r' i → RawFree r i := by
-  induction h with
-  | refl => exact ⟨id, fun _ h => h⟩
-  | unary _ _ ih => exact ⟨fun h => .inr (ih.1 h), fun i h => .inr (ih.2 i h)⟩
-  | binary _ _ ih => exact ⟨fun h => .inl (.inr (ih.1 h)), fun i h => .inl (.inr (ih.2 i h))⟩
-
 /-- The field locals a constructor walk binds over a closed, literal-free type hold literal-free types that reach
 only earlier binders' locals. -/
 theorem CtorTele.fieldRaws {rows : U32 → Option env.Decl} {W : World} {T : LocalTable} {Δ : Ctx}

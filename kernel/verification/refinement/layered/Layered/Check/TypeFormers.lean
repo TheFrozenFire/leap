@@ -1,4 +1,5 @@
 import Layered.Check.NameScoping
+import Layered.Check.LitScoping
 import Layered.Check.Positive
 
 /-!
@@ -707,7 +708,7 @@ theorem former_tele_loop_ok :
           BinderFact (engineWorld ck1.en) G1.locals Δ ck1.en ck1.gadgets params1 np.val count.val (x, a) ∧
           BinderPolarity (engineWorld ck1.en) G1.locals Δ ck1.en ck1.gadgets first np.val count.val (x, a) ∧
           ((∃ q added tyl, VarOK ck1.en.t.scope.nodes ck1.en.locals x q ∧ (∀ i, FreeIn i q.2 → FreeIn i ra) ∧
-              (∀ c, ConstIn c q.2 → ConstIn c ra) ∧
+              (∀ c, ConstIn c q.2 → ConstIn c ra) ∧ (RawHasLit strGate q.2 → RawHasLit strGate ra) ∧
               ck1.en.locals.val = ck.en.locals.val ++ added ++ [(tyl, none)] ∧
               q.1.val = (ck.en.locals.val ++ added).length ∧
               RawTermDenotes (arenaCell ck1.en.t.scope.nodes) tyl q.2 ∧ (first = false → np.val ≤ count.val)) ∨
@@ -762,7 +763,7 @@ theorem former_tele_loop_ok :
                 ⟨fun _ => ⟨(xi, ra1), ⟨a1, none, hcellv, (by rw [hloc2, hxi]; simp), hra1.mono hx2⟩, ra, g, a1, hgad2,
                   hra.mono hx2, hUn, (by rw [hloc2, hxi]; simp)⟩, fun h => absurd (hfst.symm.trans h.1) (by simp)⟩,
                 .inl ⟨(xi, ra1), [], a1, ⟨a1, none, hcellv, by rw [hloc2, hxi]; simp, hra1.mono hx2⟩,
-                  fun i hi => freeIn_unannotates hUn hi, fun c hc => constIn_unannotates hUn hc, by rw [hloc2]; simp,
+                  fun i hi => freeIn_unannotates hUn hi, fun c hc => constIn_unannotates hUn hc, (Unannotates.lit hUn).1, by rw [hloc2]; simp,
                   by rw [hxi']; simp, hra1.mono hx2, fun h => by rw [hfst] at h; cases h⟩,
                 fun h => absurd hcnt (Nat.not_lt.mpr h),
                 fun m hm => ?_⟩
@@ -917,7 +918,7 @@ theorem former_tele_loop_ok :
             ⟨fun _ => ⟨(xi, ra1), ⟨a1, none, hcellL, (by rw [hlocL, hxi]; simp), hra1.mono hqL.xN⟩, ra, g, a1, hgadL,
               hra.mono hq.xN, hUn, (by rw [hlocL, hxi]; simp)⟩, fun h => absurd h.2 hcnt⟩,
             .inl ⟨(xi, ra1), addM, a1, ⟨a1, none, hcellL, by rw [hlocL, hxi]; simp, hra1.mono hqL.xN⟩,
-              fun i hi => freeIn_unannotates hUn hi, fun c hc => constIn_unannotates hUn hc,
+              fun i hi => freeIn_unannotates hUn hi, fun c hc => constIn_unannotates hUn hc, (Unannotates.lit hUn).1,
               by rw [hlocL]; exact congrArg (· ++ [(a1, none)]) haddM,
               by rw [← haddM]; exact hxi, hra1.mono hqL.xN, fun _ => Nat.le_of_not_lt hcnt⟩, fun _ q hq' => ?_,
               fun m hm => ?_⟩
@@ -987,7 +988,7 @@ theorem former_tele_loop_ok :
         have hgad2 : ck2.gadgets = ck1.gadgets := (congrArg check.Checker.gadgets hck2).trans rfl
         have hq13 := (hq1.trans hq2).trans hq3
         have hroom : count.val < ck1.en.locals.val.length := by
-          rcases hnew1 with ⟨_, added, _, _, _, _, heq, _⟩ | ⟨_, _, hget⟩
+          rcases hnew1 with ⟨_, added, _, _, _, _, _, heq, _⟩ | ⟨_, _, hget⟩
           · rw [heq, List.length_append, List.length_append, List.length_singleton]
             omega
           · obtain ⟨extra, heq⟩ := hq1.locals
@@ -1091,7 +1092,7 @@ theorem former_tele_loop_ok :
               omega
           · -- the bound locals carry no value
             rcases List.mem_cons.mp hq with rfl | hq
-            · rcases hnew1 with ⟨q, added, tyl, hvq, -, -, hlocq, hq1v, -, -⟩ | ⟨hf0, -, hxc⟩
+            · rcases hnew1 with ⟨q, added, tyl, hvq, -, -, -, hlocq, hq1v, -, -⟩ | ⟨hf0, -, hxc⟩
               · obtain rfl := VarOK.functional hvq hv0
                 have h1 : ck1.en.locals.val[q.1.val]? = some (tyl, none) := by rw [hlocq, hq1v]; simp
                 obtain ⟨add, hadd⟩ := hq1F.locals
@@ -1120,7 +1121,7 @@ theorem former_tele_loop_ok :
                 LocalsNamed ck1.en.t.scope.nodes ck1.en.locals.val S (fun i => F i ∨ i = q0.1.val) ∧
                 (first = false → ParamsAhead ck1.en.t.scope.nodes ck1.en.locals S (fun i => F i ∨ i = q0.1.val)
                   (params1.val.drop count1.val)) := by
-              rcases hnew1 with ⟨q, added, tyl, hvq, hfq, hcq, hlocq, hq1v, htyl, hnpc⟩ | ⟨hf0, hc0, hxc⟩
+              rcases hnew1 with ⟨q, added, tyl, hvq, hfq, hcq, -, hlocq, hq1v, htyl, hnpc⟩ | ⟨hf0, hc0, hxc⟩
               · obtain rfl := VarOK.functional hvq hv0
                 have hqF : ∀ i, FreeIn i q.2 → F i.val := fun i hi => hpi i (.inl (hfq i hi))
                 have hpush := ((hL.grow hq1.xN ⟨added, rfl⟩ hF).push (ty := tyl)
