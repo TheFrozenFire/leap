@@ -2,6 +2,8 @@ import Layered.Check.DeclareFrames
 import Layered.Check.InductiveObligations
 import Layered.Check.M1Coupling
 import Layered.Check.RowNodesCongr
+import Layered.Check.FlushIdle
+import Layered.Check.FlushOwner
 
 /-!
 # The M1 entry steps
@@ -3032,48 +3034,10 @@ theorem flush_empty_stepF {inp inp' : parse.Input} {T : M1Target}
       M1InputCoupledF inp' T ∧
       (inp'.env.name_intern = inp.env.name_intern ∧
         ∀ k, arenaCell inp'.env.name_keys k = arenaCell inp.env.name_keys k) := by
-    obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
-      htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
-    obtain ⟨_, htf', hjb', _, hpb', hvw', _, hctx', hgen', hchk', hok', hlw', hinst',
-      hcn', _, hcl', _, _, hni', _, hcnE', hckE', hntF', hE', hStores', _⟩ :=
-      flush_metalean_sound (gOf := fun _ => T.g) hPool hCatch hArcGetMut hMapErrOk
-        hok hlw hinst hnt hE hNoPb hStores
-        (fun j hj => by rw [hEmpty] at hj; cases hj)
-        (fun j hj => by rw [hEmpty] at hj; cases hj)
-        (fun j hj => by rw [hEmpty] at hj; cases hj)
-        (fun j hj => by rw [hEmpty] at hj; cases hj)
-        (fun j hj => by rw [hEmpty] at hj; cases hj)
-        (fun j hj => by rw [hEmpty] at hj; cases hj)
-        (fun j hj => by rw [hEmpty] at hj; cases hj) hRust
-    have hWEq : staticWorld inp'.t inp'.env inp'.context inp'.context.known =
-        staticWorld inp.t inp.env inp.context inp.context.known := by
-      rw [hctx']
-      exact staticWorld_congr_env_cells hlive hE (by rw [← hctx']; exact hE') hcn' hcl' hcnE' hckE'
-    have hL₀Eq : T.toLogicalWorld inp' hE₀ = T.toLogicalWorld inp hE₀ := by
-      unfold M1Target.toLogicalWorld
-      congr 1
-      · funext k; exact hcn' k
-      · funext k; exact hcl' k
-    have hWA1 : WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
-        T.g T.K (T.toLogicalWorld inp' hE₀) := by
-      rw [hWEq, hL₀Eq]; exact hWA₀
-    have hknOK' : KnownOK inp'.env inp'.context inp'.context.known := by
-      intro slot text hsm
-      rw [hctx'] at hsm ⊢
-      have h0 := hknOK slot text hsm
-      unfold synthetic.resolve at h0 ⊢
-      simp only [hlive, Bool.false_eq_true, ↓reduceIte] at h0 ⊢; exact h0
-    have hC₁ : M1InputCoupledF inp' T := by
-      refine ⟨rows, hok', hlw', hinst', hntF', hE', (by rw [hctx']; exact hlive),
-        (by rw [hctx', hgen']; exact hgenLe), hknOK', (by rw [hvw']; exact hvwCur),
-        (by rw [hvw']; exact hvwLoc), htf', hpb', hStores', (by rw [hchk']; exact hChkInv),
-        (fun j hj => by rw [hjb'] at hj; cases hj),
-        (fun j1 hj1 => by rw [hjb'] at hj1; cases hj1),
-        (fun n d hr hu hp => ?_)⟩
-      rcases hCov n d hr hu hp with hRes | ⟨j, hj, _⟩
-      · exact Or.inl hRes
-      · rw [hEmpty] at hj; cases hj
-    exact ⟨hWA1, hC₁, hni', hckE'⟩
+    have hC := hC₀
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, hNoPb, _⟩ := hC
+    obtain rfl := flush_empty_eq hMapErrOk hEmpty hNoPb hRust
+    exact ⟨hWA₀, hC₀, rfl, fun _ => rfl⟩
   exact ⟨hAll.2.2, ⟨⟨⟨.refl, Category.comp_id _, fun _ => hAll.1⟩, hAll.2.1, .refl⟩⟩⟩
 
 
@@ -4483,20 +4447,14 @@ theorem m1_chain_new_level_node_declare_flush
       indDecor_mono := fun _ _ h => by cases h }
   -- Pull cell facts forward to `inp₇`:
   obtain ⟨rows6, hok6, hlw6, hinst6, hnt6, hE6C, hlive6C, _, _, _, _, _, hNoPb6, hStores6, _, hJobsInv6, hJobsGenUniq6, _⟩ := hC₆
-  obtain ⟨_, _, hjb7Empty, _, _, _, _, hCtx76, _, _, _, _, _,
-    hcn76, _, hcl76, _, _, _, _, hcnE76, hckE76, _, hE6', _, _⟩ :=
-    flush_metalean_sound (gOf := fun _ => emptyGen) hPool hCatch hArcGetMut hMapErrOk
-      hok6 hlw6 hinst6 hnt6.flush hE6C hNoPb6 hStores6
-      (fun j hj => (hJobsInv6 j hj).1)
-      (fun j hj => by rw [hjb6, List.mem_singleton] at hj; subst hj; exact .inl ⟨valIdx, hints, hd1k⟩)
-      (fun j hj => ⟨(hJobsInv6 j hj).2.2.2.1, (hJobsInv6 j hj).2.2.2.2.1, (hJobsInv6 j hj).2.2.2.2.2.1⟩)
-      (fun j hj => (hJobsInv6 j hj).2.2.2.2.2.2.1)
-      (fun j hj => (hJobsInv6 j hj).2.2.2.2.2.2.2)
-      hJobsGenUniq6
-      (fun j hj => by
-        rw [hjb6, List.mem_singleton] at hj; subst hj
-        exact ⟨fun m hm => (hNoAuth6 m hm).elim, hKnown6⟩)
-      hflush
+  obtain ⟨_, _, hjb7Empty, _, _, hF76⟩ :=
+    flush_owner_frame hPool hArcGetMut hMapErrOk hok6 hlw6 hinst6 hnt6.flush hE6C hflush
+  have hCtx76 := hF76.context
+  have hcn76 := hF76.nodes
+  have hcl76 := hF76.levels
+  have hcnE76 := hF76.names
+  have hckE76 := hF76.keys
+  have hE6' := hF76.envOK
   have hE7rows : EnvOK inp₇.t inp₇.env inp₇.context (Function.update rows0 nm (some d1)) := by
     have hEqRows : rows6 = Function.update rows0 nm (some d1) := by
       funext n
