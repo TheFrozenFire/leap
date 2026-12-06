@@ -975,48 +975,6 @@ theorem storePool_extend_rows
     exact Or.inr ⟨ctx, G, hsgen, hclive, Nat.le_trans hcgen hGenLe, hcctx', hcjb',
       hckn', hcE', hcinv', hcloc⟩
 
-theorem staticWorld_decl_eq_rows {t : term.Terms} {ev : env.Environment}
-    {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
-    (hE : EnvOK t ev ctx rows) (n : U32) :
-    (staticWorld t ev ctx kn).decl n = (rows n).map declInfo := by
-  have hSide : ∀ d,
-      (do
-        let r ← env.Environment.get ev n
-        match r with
-        | core.result.Result.Ok val => Result.ok (core.result.Result.Ok (E := nbe.Failure) val)
-        | core.result.Result.Err e => do
-          let e1 ← nbe.Failure.Insts.CoreConvertFromErrorDiagnostic.«from» e
-          Result.ok (core.result.Result.Err (T := env.Decl) e1)) = Result.ok (.Ok d) ↔
-      rows n = some d := by
-    intro d
-    constructor
-    · intro h
-      obtain ⟨r, hget, h⟩ := bind_eq_ok h
-      cases r with
-      | Ok v =>
-        have hv := core.result.Result.Ok.inj (Result.ok_injective h)
-        subst hv; exact (env_get_rows hE.table n v).mp hget
-      | Err _ =>
-        obtain ⟨_, _, h⟩ := bind_eq_ok h; cases Result.ok_injective h
-    · intro hrn; rw [(env_get_rows hE.table n d).mpr hrn, bind_ok]
-  dsimp only [staticWorld]
-  cases hr : rows n with
-  | none =>
-    split
-    · rename_i hex
-      have := (hSide hex.choose).mp hex.choose_spec
-      rw [hr] at this; cases this
-    · rfl
-  | some d =>
-    split
-    · rename_i hex
-      have hch := (hSide hex.choose).mp hex.choose_spec
-      rw [hr] at hch
-      rw [Option.some.inj hch]
-      rfl
-    · rename_i hneg
-      exact (hneg ⟨d, (hSide d).mpr hr⟩).elim
-
 theorem staticWorld_levels_eval {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} (l : U32) (v : Lvl)
     (h : (staticWorld t ev ctx kn).level l = some v) :

@@ -201,7 +201,7 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
       List.Forall₂ (MetaRow recursive reflexive nested res) (inds.val.zip ils.val) dsMeta ∧
       StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧ NameTablesOK out.env ∧
       ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
-      out.env.names = out4.env.names ∧ out.checks = out4.checks ∧
+      out.env.names = out4.env.names ∧ out.env.name_keys = out4.env.name_keys ∧ out.checks = out4.checks ∧
       (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
       EnvOK out.t out.env synthetic.Context.LIVE
         (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
@@ -223,10 +223,22 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
           RawTermDenotes (arenaCell out.t.scope.nodes) r.rhs raw → ∀ c, ConstIn c raw →
             c ∉ omittedNames decls.val recs.val) ∧
       DepClosed out ∧ (MarksBelow input (arenaLen input.t.scope.nodes) → MarksBelow out (arenaLen input.t.scope.nodes)) ∧
-      ∀ n d, env.Environment.get out.env n = Result.ok (.Ok d) →
+      (∀ n d, env.Environment.get out.env n = Result.ok (.Ok d) →
         TermClosed input.t d.ty ∧ (∀ val hints, d.kind = .Definition val hints → TermClosed input.t val) ∧
         ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
-          TermClosed input.t r.rhs := by
+          TermClosed input.t r.rhs) ∧
+      ∀ n, SetMem used n → ∃ d,
+        (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+          (fun n => if n ∈ omittedNames decls.val recs.val then none else
+            dsSup.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+              (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+                (ctors.val.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) =>
+                    Function.update r c.d.name (some (ctorRow i0.params c)))
+                  (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+                    rows))) n)) n = some d ∧
+          (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
+            d.unsafe_ = false ∧ d.«partial» = false) ∧
+          ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = Result.ok (.Ok (), t') := by
   have hgen : GeneratedReads (arenaCell out4.t.scope.nodes) (alloc.vec.Vec.deref decls).val := by
     rw [vec_deref_val]
     intro d hd
@@ -270,7 +282,7 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
   have hres5 := Nat.lt_of_lt_of_le hresLt (arenaLen_le_of_extends hlw4.mem hlw5.mem hxL5)
   have hfs5 : ∀ i ∈ inds.val, DeclFacts input5.t input5.env i.d := fun i hi =>
     (hindF4 i hi).grow hxN5 hE4.namesWF hE5.namesWF (by rw [hn5]; exact ArenaExtends.refl _)
-  obtain ⟨dsMeta, hdsMeta, hckOut, hnmOut, -, -, -, hntOut, hokOut, hlwOut, hinstOut, hxNOut, hxLOut, hEOut, -⟩ :=
+  obtain ⟨dsMeta, hdsMeta, hckOut, hnmOut, -, hkOut, -, hntOut, hokOut, hlwOut, hinstOut, hxNOut, hxLOut, hEOut, -, hvalF⟩ :=
     block_tail_ok hbv hmeta hval _ hok5 hlw5 hinst5 hE5 hres5 hfs5
   have hav := export_validate_avoid (omitted := omittedNames decls.val recs.val) hbv hdcI hokI hrowsI
     (by rw [hinp5]; exact hd4) (hxN4.trans hxN5) hok5 hlw5 hinst5 hE5 hres5 hfs5
@@ -389,10 +401,10 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
       fun np ni nm nmin rules k ind hk r hr => hEI.rhsClosed n d np ni nm nmin rules k ind r hb hk hr⟩
   obtain ⟨hevOut, -⟩ := validate_all_safe hval hE6.table hE6.namesWF
   refine ⟨dsSup, dsMeta, hdsSup, hdsMeta, hokOut, hlwOut, hinstOut, hntOut (hnt4.congr hn5 hm5 hk5 hi5),
-    hxN5.trans hxNOut, hxL5.trans hxLOut, hnmOut.trans hn5, hckOut, by rw [hckOut]; exact hstOut, hEOut,
+    hxN5.trans hxNOut, hxL5.trans hxLOut, hnmOut.trans hn5, hkOut.trans hk5, hckOut, by rw [hckOut]; exact hstOut, hEOut,
     fun a ha => (hcert a ha).mono hxNOut hxLOut, havoid, hav, hdcOut,
     fun hm => hmkOut input.t.scope.nodes hokI.terms.nodesWF hxN6 (fun n _ d hd => ?_) (hd6.marksBelow hm),
-    fun n d hget => hclAll n d (by rw [← hevOut]; exact hget)⟩
+    fun n d hget => hclAll n d (by rw [← hevOut]; exact hget), hvalF⟩
   obtain ⟨⟨raw, hraw, -⟩, -, hrules⟩ := hclAll n d ((env_get_rows hE6.table n d).mpr hd)
   exact ⟨⟨raw, hraw⟩, fun np ni nm nmin rules k ind hk r hr =>
     let ⟨raw', h', _⟩ := hrules np ni nm nmin rules k ind hk r hr
@@ -493,7 +505,7 @@ theorem inductive_add_export_generate_inner
       (∀ r ∈ recs.val, r.d.«partial» = false ∧ r.d.params.val.Nodup) ∧
       header.names.val = inds.val.map (·.d.name) ∧
       header.np.val < 2 ^ 32 ∧
-      input1 = { input with t := input1.t } ∧
+      input1 = { input with t := input1.t } ∧ input1.t.scope = input.t.scope ∧
       ArenaExtends input.t.scope.nodes input1.t.scope.nodes ∧
       ArenaExtends input.t.u.levels input1.t.u.levels ∧
       parse.Input.record_package_verdicts input1 = Result.ok recorded ∧ recorded.env = input1.env ∧
@@ -588,7 +600,7 @@ theorem inductive_add_export_generate_inner
     fun c hc => ⟨fun hu => (hC c hc).1.declFacts hT1 hV1 hnt1 hu, Nat.le_of_lt (hC c hc).2⟩,
     fun r hr hu => (hR r hr).declFacts hT1 hV1 hnt1 hu,
     fun r hr => ⟨by obtain ⟨_, _, hb⟩ := hR r hr; exact (base_decl_ok hb).2.1, (hR r hr).params_nodup⟩,
-    by rw [hnames, vec_deref_val], hnp', hinp1, hxN, hxL, hrec,
+    by rw [hnames, vec_deref_val], hnp', hinp1, by rw [hsc], hxN, hxL, hrec,
     hre, hrn, hrl, hi0', hcI, hcC, hcR, hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3, hrst3,
     hsrc3, hflat3, hcur3, hloc3, hhold3, hbase3, hnt3, hrecR, hd3, hok3, hlw3, hinst3, hxN3, hxL3,
     ⟨input1', hit, by rw [hie, hre], hic, hrrn⟩, hgn, hnest, hflat, hrr, htail⟩
