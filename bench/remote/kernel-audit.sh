@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# kernel-audit.sh tick | drain | request SHA: the kernel proof's release audit of the pushed tips of
+# kernel-audit.sh tick | drain | request SHA | rerun SHA: the kernel proof's release audit of the pushed tips of
 # origin/kernel-metatheory, on the audit VM (remote/kernel-audit/vm, a kernel-role xlarge with the 30-minute idle stop):
 # each drain audits the newest queued tip and records the older ones it supersedes as `superseded`, and a tip asked for
 # by name (request) is audited whatever comes after it.
@@ -11,7 +11,7 @@
 # activity no longer lists) sends a `gap` event to the infra thread; so does a queue whose oldest entry waits more than an
 # hour (`behind`, at most one an hour).
 # request SHA: queue SHA (fetched if need be) as asked for by name, so that no later push supersedes it, and start the
-# drain.
+# drain. rerun SHA (below): audit a tip with a verdict again.
 # drain: the queued tips one at a time, newest first among those not asked for by name (the others it supersedes get
 # index.tsv's exit `superseded` and a meta.json naming the tip that superseded them, and no event), each `kernel/verification/audit/run.sh OUT PREV` at that commit, from the
 # worktree ~/kp-wt/kernel-audit (a kernel checkout, so remote-run runs it on the audit VM, warm from tip to tip), with
@@ -192,6 +192,16 @@ audit() {
   if [ -n "$prev" ]; then
     vm_ssh "$vm" "mkdir -p '$prev'" && vm_rsync "$vm" -a --delete --exclude build "$prev/" "$vm:$prev/"
   fi
+  # The Rust commit the proof's extraction is stamped with (refinement/generated/Kernel/Generated.stamp's `commit`), which
+  # the run's identity controls read with git archive: in the VM's clone, beside SHA, though no ancestor of it.
+  local stamped
+  stamped=$(git -C "$repo" show "$sha:kernel/verification/refinement/generated/Kernel/Generated.stamp" 2> /dev/null | awk '$1 == "commit" {print $2; exit}')
+  if [ -n "$stamped" ]; then
+    { git -C "$repo" cat-file -e "$stamped^{commit}" 2> /dev/null || git -C "$repo" fetch -q origin "$stamped"; } &&
+      vm_ssh_config "$vm" > /dev/null &&
+      GIT_SSH_COMMAND="ssh -F $R/ssh/$vm" git -C "$repo" push -q -f "$vm:/home/agent/code/leap" "$stamped:refs/kernel-audit/stamped" ||
+      echo "kernel-audit: could not give the VM the stamped Rust commit $stamped" >> "$out/remote-run.log"
+  fi
   start=$SECONDS
   status=0
   # On the VM, the run starts only in a tree at SHA (exit 97 otherwise).
@@ -254,9 +264,21 @@ request() {
   echo "queued $sha; its verdict: $results/$sha/meta.json"
 }
 
+# rerun SHA: audit SHA again, which has a verdict already (an input the run lacked is there now): its earlier result
+# stays as $results/SHA.earlier-END (END its end time), its line in index.tsv too, and SHA is queued as request queues it.
+rerun() {
+  local sha end
+  sha=$(git -C "$repo" rev-parse --verify "$1^{commit}") || { echo "kernel-audit.sh rerun: no commit $1" >&2; exit 2; }
+  [ -s "$results/$sha/meta.json" ] || { echo "kernel-audit.sh rerun: $sha has no result to rerun; request it" >&2; exit 2; }
+  end=$(jq -r '.end // "unended"' "$results/$sha/meta.json" | tr -d ':')
+  mv "$results/$sha" "$results/$sha.earlier-$end"
+  request "$sha"
+}
+
 case $1 in
   tick) tick ;;
   drain) drain ;;
   request) request "$2" ;;
+  rerun) rerun "$2" ;;
   *) echo "kernel-audit.sh tick | drain | request SHA" >&2; exit 2 ;;
 esac
