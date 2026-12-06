@@ -560,6 +560,24 @@ fn checked_boxed(r: Ref<'_>, n: usize) {
     let _ = (r, n);
 }
 
+impl crate::verified::Shape for Int {
+    fn shape(o: O, _: &mut crate::verified::Shapes) -> Result<(), String> {
+        match crate::verified::Ctor::of(o) {
+            crate::verified::Ctor::Scalar(_) | crate::verified::Ctor::Other(MPZ) => Ok(()),
+            c => Err(format!("an Int: {c}")),
+        }
+    }
+}
+
+impl crate::verified::Shape for Float {
+    fn shape(o: O, _: &mut crate::verified::Shapes) -> Result<(), String> {
+        match crate::verified::Ctor::of(o) {
+            crate::verified::Ctor::Heap { tag: 0, objs: 0, size } if size >= 16 => Ok(()),
+            c => Err(format!("a boxed Float: {c}")),
+        }
+    }
+}
+
 impl<'a> Ref<'a, Float> {
     #[inline(always)]
     pub fn value(self) -> f64 {
@@ -659,6 +677,30 @@ impl<'a, U> Ref<'a, U> {
         // SAFETY: an external object, whose kind word says what it owns.
         unsafe { (external_kind(o) == T::KIND).then(|| Ref::from_raw(o).cast()) }
     }
+}
+
+/// The runtime containers a plain primitive takes ([`crate::typed::Plain`]): decoding one checks the object's kind, and
+/// what it holds is erased or scalars, read through accessors of that kind.
+macro_rules! plain_container {
+    ($([$($g:tt)*] $t:ty, $what:literal, |$o:ident| $is:expr;)*) => {$(
+        impl<'a, $($g)*> crate::typed::Plain for Ref<'a, $t> {
+            #[inline(always)]
+            fn decode(w: u64) -> crate::interp::R<Self> { crate::typed::lent_as(w, |$o| $is, $what) }
+        }
+        impl<$($g)*> crate::typed::Plain for Obj<$t> {
+            #[inline(always)]
+            fn decode(w: u64) -> crate::interp::R<Self> { crate::typed::given_as(w, |$o| $is, $what) }
+        }
+    )*};
+}
+plain_container! {
+    [] Str, "a string", |o| !o.is_scalar() && o.tag() == STRING;
+    [] crate::view::Nat, "a natural number", |o| o.is_scalar() || o.tag() == MPZ;
+    [] Int, "an integer", |o| o.is_scalar() || o.tag() == MPZ;
+    [] Array<Any>, "an array", |o| !o.is_scalar() && o.tag() == ARRAY;
+    [E: Elem] ScalarArray<E>, "a scalar array of its element size", |o| o.is_scalar_array_of(size_of::<E>());
+    [T: ExternalKind] External<T>, "an external object of its kind", |o| o.external::<T>().is_some();
+    [] crate::view::Opt<Any>, "an option", |o| if o.is_scalar() { o.unbox() == 0 } else { o.tag() == 1 && o.num_objs() == 1 };
 }
 
 /// An external object that Lean code sees as a value of `For`: it reads its constructor and fields through the host's

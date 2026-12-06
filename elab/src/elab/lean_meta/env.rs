@@ -9630,7 +9630,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Kernel.isDiagnosticsEnabled", kernel_diag::<C>()),
         ("Lean.Environment.areRealizationsEnabledForConst", realize::enabled::<C>()),
         ("Lean.Environment.enableRealizationsForConst", realize::enable::<C>()),
-        ("Leap.realizeValueIsolated", realize::isolated::<C>()),
         ("Lean.Environment.replayConsts", replay_consts::<C>()),
         ("Lean.addDecl", add_decl::<C>()),
         ("Lean.Meta.realizeConst", realize_const::<C>()),
@@ -9651,6 +9650,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     for &(n, f) in ps {
         rt.over_typed(n, f);
     }
+    rt.over_sig(realize::isolated::<C>());
     // Their bodies serve each arity they are called at.
     rt.over("Std.DHashMap.Internal.Raw₀.contains", realize::modules_contains, Own::Borrow);
     rt.over("Lean.compileDecls", compile_decls, Own::Borrow);

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """leap-prune.py list|prune: the complete artifact toolchain sets (deps/leap/DIR in the shared data's working copy) that
-nothing reads any more, one DIR per line; with `prune`, also their removal, run under shared-write, which publishes the
-generation without them, so that the pool's VMs, whose copy mirrors a generation, drop them at their next sync.
+nothing reads any more, and the projects' sets over a Lean core no remaining toolchain set holds (deps/by-core/CORE,
+deps-publish.sh), one path under deps/ per line; with `prune`, also their removal, run under shared-write, which
+publishes the generation without them, so that the pool's VMs, whose copy mirrors a generation, drop them at their next
+sync.
 A set is kept when it is
 - the set of a head of main in the last KEEP_MAIN (origin/main's first-parent history, from its head at the window's
   start; workers' checkouts are based on one of them),
@@ -9,6 +11,7 @@ A set is kept when it is
   whose leapmeta-revision names its DIR),
 - the set of a remote-run job that has not ended (jobs/ID/sha, resolved in the job's own repository), or
 - published in the last KEEP_NEW (a landing's candidate set, which its guard reads after the publish)."""
+import hashlib
 import re
 import shutil
 import subprocess
@@ -20,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 SCRATCH = Path.home() / 'code/leap-scratch'
 SETS = SCRATCH / 'deps/leap'
+BY_CORE = SCRATCH / 'deps/by-core'
 JOBS = SCRATCH / 'remote/jobs'
 KEEP_MAIN = '3 days'
 KEEP_NEW = 24 * 3600
@@ -76,19 +80,29 @@ def job_sets():
     return names
 
 
+def core_id(toolchain):
+    """The Lean core of a toolchain set (elab/src/build/deps.rs's core_id): the SHA-256 of its manifest's lines
+    outside LeapMeta."""
+    lines = (l for l in (toolchain / 'modules.txt').read_text().splitlines() if not l.startswith('LeapMeta'))
+    return hashlib.sha256(''.join(f'{l}\n' for l in lines).encode()).hexdigest()
+
+
 def unread():
     keep = main_sets() | toolchain_sets() | job_sets()
     now = time.time()
-    return sorted(d.name for d in SETS.iterdir()
-                  if d.is_dir() and NAME.fullmatch(d.name) and d.name not in keep and now - d.stat().st_mtime > KEEP_NEW)
+    sets = [d for d in SETS.iterdir() if d.is_dir() and NAME.fullmatch(d.name)]
+    gone = {d.name for d in sets if d.name not in keep and now - d.stat().st_mtime > KEEP_NEW}
+    cores = {core_id(d) for d in sets if d.name not in gone}
+    old = {c.name for c in BY_CORE.iterdir() if c.is_dir() and c.name not in cores} if BY_CORE.is_dir() else set()
+    return sorted(f'leap/{n}' for n in gone) + sorted(f'by-core/{c}' for c in old)
 
 
 match sys.argv[1:]:
     case ['list']:
         print('\n'.join(unread()))
     case ['prune']:
-        for name in unread():
-            shutil.rmtree(SETS / name)
-            print(f'deps/leap/{name}: removed')
+        for path in unread():
+            shutil.rmtree(SCRATCH / 'deps' / path)
+            print(f'deps/{path}: removed')
     case _:
         sys.exit('usage: leap-prune.py list|prune')

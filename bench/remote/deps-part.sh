@@ -91,6 +91,8 @@ wait "$build" || status=$?
 # Only a whole set: one has its module list and its format.
 if [ -s "$w/set/modules.txt" ] && [ -s "$w/set/format" ]; then
   [ -z "$toolchain" ] || printf '%s\n' "$toolchain" > "$w/set/toolchain"
+  # The Lean core it is built over (elab/src/build/deps.rs's core_id), which a build over the set checks.
+  [ -z "$toolchain" ] || grep -v '^LeapMeta' "$toolchain/modules.txt" | sha256sum | cut -c1-64 > "$w/set/core-id"
   cp -a "$w/set" "$out/$part/set"
 fi
 for f in summary.json inputs/expected-modules.txt inputs/owners.json; do [ ! -e "$w/$f" ] || cp "$w/$f" "$out/$part/"; done

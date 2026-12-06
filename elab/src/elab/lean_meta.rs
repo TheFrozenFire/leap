@@ -1090,19 +1090,7 @@ type TermRenderer<C> = fn(&mut Rt<MetaHost<C>>, Obj<lean_rt::views::FrameSpec>, 
 /// The closure of runtime function `f` applied to `fixed`, owned.
 fn partial<C: Core>(rt: &Rt<MetaHost<C>>, f: u32, fixed: Vec<Obj>) -> Obj {
     let arity = rt.arity(f).unwrap_or_else(|| panic!("{} has a declaration", rt.name_of(f)));
-    closure_of(f, arity, fixed)
-}
-
-/// The closure of runtime function `f` of `arity` parameters applied to `fixed`, owned.
-fn closure_of(f: u32, arity: usize, fixed: Vec<Obj>) -> Obj {
-    // SAFETY: a fresh closure of `f` with room for its fixed arguments, which it takes.
-    unsafe {
-        let c = alloc_closure(f as usize, arity as u16, fixed.len() as u16);
-        for (i, a) in fixed.into_iter().enumerate() {
-            *closure_args(c).add(i) = a.into_raw();
-        }
-        Obj::from_raw(c)
-    }
+    Obj::closure_of(f, arity, fixed)
 }
 
 /// The value of `IO` result `out`, or a trap with its error, which building `what` threw.
@@ -1746,7 +1734,7 @@ impl<C: Core> Meta<C> {
         rt.host.im = im;
         // `getCurrNamespace` takes the context and state, the others an argument too.
         let methods = [("expandMacro?", 3), ("getCurrNamespace", 2), ("hasDecl", 3), ("resolveNamespace", 3), ("resolveGlobalName", 3)]
-            .map(|(m, arity)| closure_of(rt.fun_id(mk_name(&format!("leap.macro.{m}"))), arity, Vec::new()));
+            .map(|(m, arity)| Obj::closure_of(rt.fun_id(mk_name(&format!("leap.macro.{m}"))), arity, Vec::new()));
         let methods = Obj::ctor(0, methods, 0);
         methods.mark_persistent();
         rt.host.macro_methods = methods;
@@ -5823,7 +5811,6 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn publish_lean_const(&mut self, c: crate::env::Const, export: crate::modules::Exported) -> R<()> {
         let name = c.name;
-        self.note_added(name);
         // The kernel's `alreadyDeclared`: a constant of the name this module sees, as the caller's environment has
         // the module's constants.
         if self.m.sees_name_in_view(name) {
