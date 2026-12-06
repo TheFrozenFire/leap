@@ -219,6 +219,9 @@ theorem wadd_one {c : Usize} {n : Nat} (hc : c.val = n) (hn : n + 1 < 2 ^ 32) :
 theorem widths_pos (i : Nat) (hi : i < 17) : 0 < widths.getD i 0 := by
   revert i; decide
 
+theorem widths_le (i : Nat) (hi : i < 17) : widths.getD i 0 ≤ 32 := by
+  revert i; decide
+
 theorem lenOf_close (done : List (List U8)) (cur : List U8) (i : Nat) :
     lenOf (done ++ [cur]) List.nil i = lenOf done cur i := by
   unfold lenOf
@@ -528,5 +531,198 @@ theorem writer_u64s {W : Type} {wi : Kernel.core.io.write.Write W}
   obtain ⟨sb, hsb, h⟩ := bind_eq_ok h
   rw [← cast64_val hsb]
   exact writer_put hs hx h
+
+
+/-! ### The header -/
+
+/-- One step of the header's running end: the section's bytes, then padding to eight, as `u64`
+arithmetic wraps. -/
+def alignStep (e len : U64) : U64 :=
+  UScalar.wrapping_add (UScalar.wrapping_add e len) 7#u64 &&& ~~~7#u64
+
+theorem arr_next_cons {T : Type} {N : Usize} (x : T) (xs : List T) :
+    core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next (N := N) ⟨x :: xs⟩ =
+      Result.ok (some x, ⟨xs⟩) := rfl
+
+theorem arr_next_nil {T : Type} {N : Usize} :
+    core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next (N := N) (⟨[]⟩ : core.array.iter.IntoIter T N) =
+      Result.ok (none, ⟨[]⟩) := rfl
+
+theorem extend_val {v v' : alloc.vec.Vec U8} {s : Slice U8}
+    (h : alloc.vec.Vec.extend_from_slice core.clone.CloneU8 v s = Result.ok v') : v'.val = v.val ++ s.val := by
+  unfold alloc.vec.Vec.extend_from_slice at h
+  split at h
+  · obtain ⟨s', hs', h⟩ := bind_eq_ok h
+    obtain ⟨s'', hs'', p⟩ := spec_eq_ok (List.clone_spec (l := s.val) (clone := core.clone.CloneU8.clone)
+      (fun _ _ => rfl))
+    rw [hs'] at hs''
+    cases Result.ok_injective hs''
+    cases Result.ok_injective h
+    simp [p.1]
+  · exact absurd h fail_ne_ok
+
+theorem finish_end_loop :
+    ∀ (l : List U64) (e r : U64),
+      Kernel.flat.writer.Writer.finish_loop0_loop0 (⟨l⟩ : core.array.iter.IntoIter U64 17#usize) e = Result.ok r →
+      r = l.foldl alignStep e := by
+  intro l
+  induction l with
+  | nil =>
+    intro e r h
+    rw [Kernel.flat.writer.Writer.finish_loop0_loop0.eq_def, arr_next_nil] at h
+    simp only [Std.bind_ok] at h
+    exact (Result.ok_injective h).symm
+  | cons x xs ih =>
+    intro e r h
+    rw [Kernel.flat.writer.Writer.finish_loop0_loop0.eq_def, arr_next_cons] at h
+    simp only [Std.bind_ok, lift] at h
+    exact ih _ _ h
+
+theorem finish_words_loop :
+    ∀ (l : List U64) (hd r : alloc.vec.Vec U8),
+      Kernel.flat.writer.Writer.finish_loop0_loop1 (⟨l⟩ : core.array.iter.IntoIter U64 6#usize) hd = Result.ok r →
+      r.val = hd.val ++ leBytes64 l := by
+  intro l
+  induction l with
+  | nil =>
+    intro hd r h
+    rw [Kernel.flat.writer.Writer.finish_loop0_loop1.eq_def, arr_next_nil] at h
+    simp only [Std.bind_ok] at h
+    cases Result.ok_injective h
+    simp [leBytes64]
+  | cons x xs ih =>
+    intro hd r h
+    rw [Kernel.flat.writer.Writer.finish_loop0_loop1.eq_def, arr_next_cons] at h
+    simp only [Std.bind_ok, lift] at h
+    obtain ⟨hd1, h1, h⟩ := bind_eq_ok h
+    rw [ih _ _ h, extend_val h1, Array.val_to_slice]
+    simp [leBytes64]
+
+
+/-- A `u64` of a number, wrapped. -/
+def u64of (n : Nat) : U64 := ⟨BitVec.ofNat 64 n⟩
+
+theorem u64of_val (n : Nat) : (u64of n).val = n % 2 ^ 64 :=
+  BitVec.toNat_ofNat _ _
+
+theorem u64_ext {a b : U64} (h : a.val = b.val) : a = b := by
+  cases a; cases b; simp only [UScalar.val] at h; congr; exact BitVec.eq_of_toNat_eq h
+
+/-- The directory entries the header gives sections `i, i + 1, …` of byte lengths `lens`, the
+first starting at `off`: id, record width, record count and offset. -/
+def dirWords : List U64 → Nat → U64 → List U64
+  | [], _, _ => []
+  | len :: l, i, off =>
+    [u64of (i + 1), u64of (widths.getD i 0), u64of (len.val / widths.getD i 0), off] ++
+      dirWords l (i + 1) (alignStep off len)
+
+theorem finish_entry_words :
+    ∀ (l : List U64) (hd r : alloc.vec.Vec U8),
+      Kernel.flat.writer.Writer.finish_loop0_loop2_loop0 (⟨l⟩ : core.array.iter.IntoIter U64 4#usize) hd =
+        Result.ok r →
+      r.val = hd.val ++ leBytes64 l := by
+  intro l
+  induction l with
+  | nil =>
+    intro hd r h
+    rw [Kernel.flat.writer.Writer.finish_loop0_loop2_loop0.eq_def, arr_next_nil] at h
+    simp only [Std.bind_ok] at h
+    cases Result.ok_injective h
+    simp [leBytes64]
+  | cons x xs ih =>
+    intro hd r h
+    rw [Kernel.flat.writer.Writer.finish_loop0_loop2_loop0.eq_def, arr_next_cons] at h
+    simp only [Std.bind_ok, lift] at h
+    obtain ⟨hd1, h1, h⟩ := bind_eq_ok h
+    rw [ih _ _ h, extend_val h1, Array.val_to_slice]
+    simp [leBytes64]
+
+theorem add_val {ty : UScalarTy} {x y z : UScalar ty} (hmax : x.val + y.val ≤ UScalar.max ty)
+    (h : x + y = Result.ok z) : z.val = x.val + y.val := by
+  obtain ⟨z', h', p⟩ := spec_eq_ok (UScalar.add_spec hmax)
+  rw [h] at h'
+  cases Result.ok_injective h'
+  exact p
+
+theorem div_val {ty : UScalarTy} {x y z : UScalar ty} (hy : y.val ≠ 0) (h : x / y = Result.ok z) :
+    z.val = x.val / y.val := by
+  obtain ⟨z', h', p⟩ := UScalar.div_spec x hy
+  rw [h] at h'
+  cases Result.ok_injective h'
+  exact p
+
+theorem usize_max_big : 2 ^ 32 - 1 ≤ UScalar.max UScalarTy.Usize := by
+  have := usize_big
+  rw [UScalar.max_def]
+  omega
+
+theorem enum_next_nil (cnt : Usize) :
+    core.iter.adapters.enumerate.IteratorEnumerate.next
+      (Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator U64 17#usize)
+      ⟨(⟨[]⟩ : core.array.iter.IntoIter U64 17#usize), cnt⟩ = Result.ok (none, ⟨⟨[]⟩, cnt⟩) := by
+  unfold core.iter.adapters.enumerate.IteratorEnumerate.next
+  rw [show (Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator U64 17#usize).next ⟨[]⟩ =
+    Result.ok (none, ⟨[]⟩) from rfl, Std.bind_ok]
+  rfl
+
+theorem enum_next_cons (x : U64) (xs : List U64) (cnt : Usize) :
+    core.iter.adapters.enumerate.IteratorEnumerate.next
+      (Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator U64 17#usize)
+      ⟨(⟨x :: xs⟩ : core.array.iter.IntoIter U64 17#usize), cnt⟩ =
+      (do let c ← cnt + 1#usize; Result.ok (some (cnt, x), ⟨⟨xs⟩, c⟩)) := by
+  unfold core.iter.adapters.enumerate.IteratorEnumerate.next
+  rw [show (Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator U64 17#usize).next ⟨x :: xs⟩ =
+    Result.ok (some x, ⟨xs⟩) from rfl, Std.bind_ok]
+  rfl
+
+theorem finish_entries_loop :
+    ∀ (l : List U64) (cnt : Usize) (hd r : alloc.vec.Vec U8) (off : U64),
+      cnt.val + l.length ≤ 17 →
+      Kernel.flat.writer.Writer.finish_loop0_loop2
+        ⟨(⟨l⟩ : core.array.iter.IntoIter U64 17#usize), cnt⟩ hd off = Result.ok r →
+      r.val = hd.val ++ leBytes64 (dirWords l cnt.val off) := by
+  intro l
+  induction l with
+  | nil =>
+    intro cnt hd r off _ h
+    rw [Kernel.flat.writer.Writer.finish_loop0_loop2.eq_def, enum_next_nil, Std.bind_ok] at h
+    cases Result.ok_injective h
+    simp [dirWords, leBytes64]
+  | cons x xs ih =>
+    intro cnt hd r off hlen h
+    rw [Kernel.flat.writer.Writer.finish_loop0_loop2.eq_def, enum_next_cons] at h
+    have hcnt : cnt.val < 17 := by simp at hlen; omega
+    obtain ⟨⟨o, it1⟩, hn, h⟩ := bind_eq_ok h
+    obtain ⟨c, hc, hn⟩ := bind_eq_ok hn
+    have hcv := add_val (by have := usize_max_big; rw [show (1#usize : Usize).val = 1 from rfl]; omega) hc
+    cases Result.ok_injective hn
+    simp only [uncurry_apply_pair, lift, Std.bind_ok] at h
+    obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
+    rw [arr_index _ _ hcnt] at hi3
+    have hi3v : i3.val = widths.getD cnt.val 0 := by rw [← Result.ok_injective hi3]; exact widths_val _ hcnt
+    obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
+    have hi4v := div_val (by rw [hi3v]; exact Nat.pos_iff_ne_zero.mp (widths_pos _ hcnt)) hi4
+    obtain ⟨it2, hit2, h⟩ := bind_eq_ok h
+    obtain ⟨hd1, hhd1, h⟩ := bind_eq_ok h
+    simp only [Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter] at hit2
+    rw [← Result.ok_injective hit2, Array.make_val] at hhd1
+    have e1 := finish_entry_words _ _ _ hhd1
+    try simp only [lift, Std.bind_ok] at h
+    have e2 := ih c hd1 r _ (by rw [hcv]; simp at hlen; rw [show (1#usize : Usize).val = 1 from rfl]; omega) h
+    rw [e2, e1, hcv, show (1#usize : Usize).val = 1 from rfl]
+    have hw1 : UScalar.cast UScalarTy.U64 (Usize.wrapping_add cnt 1#usize) = u64of (cnt.val + 1) := by
+      apply u64_ext
+      rw [UScalar.cast_val_eq, wadd_one rfl (by omega), u64of_val]
+      rfl
+    have hw2 : i3 = u64of (widths.getD cnt.val 0) := by
+      apply u64_ext; rw [hi3v, u64of_val]
+      exact (Nat.mod_eq_of_lt (by have := widths_le cnt.val hcnt; omega)).symm
+    have hw3 : i4 = u64of (x.val / widths.getD cnt.val 0) := by
+      apply u64_ext; rw [hi4v, hi3v, u64of_val]
+      exact (Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.div_le_self _ _) x.hBounds)).symm
+    have hal : U64.wrapping_add (U64.wrapping_add off x) 7#u64 &&& ~~~7#u64 = alignStep off x := by
+      rw [alignStep, u64_wadd, u64_wadd]
+    rw [hw1, hw2, hw3, hal]
+    simp [dirWords, leBytes64]
 
 end Leap.Image
