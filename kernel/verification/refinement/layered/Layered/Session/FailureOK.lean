@@ -16,29 +16,6 @@ open Layered.Nbe.Physical
 
 namespace Layered.Session
 
-/-- `FailureOK` against an engine's terms: source terms are cells of its node arena. -/
-abbrev FailureAt (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (f : nbe.Failure) : Prop :=
-  FailureOK G Δ (EngineRd en) (fun e => e.val < Leap.EndStatement.arenaLen en.t.scope.nodes) f
-
-/-- A refusal from inside the engine reads back against the engine's terms: a node of the engine's world is a
-cell of its node arena. -/
-theorem FailureIn.arena {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f : nbe.Failure}
-    (ho : OuterOK rows en) (h : FailureIn (engineWorld en) G Δ en f) : FailureAt G Δ en f :=
-  FailureOK.mono (.refl _) (.refl _ _) (fun e he => by
-    obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp he
-    exact arenaCell_some_lt ho.store.terms.nodesWF hx) h
-
-/-- An engine post-state keeps the payload of every failure raised before it. -/
-theorem FailureAt.post {W : World} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {f : nbe.Failure}
-    (hp : EnginePost W G Δ en en' G') (h : FailureAt G Δ en f) : FailureAt G' Δ en' f :=
-  FailureOK.mono hp.ext hp.ghost (fun _ he => by rw [hp.sameT]; exact he) h
-
-/-- A quoting step keeps the payload of every failure raised before it. -/
-theorem FailureAt.quote {rows : U32 → Option env.Decl} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
-    {f : nbe.Failure} (hp : QuotePost rows G Δ en en' G') (ho : OuterOK rows en) (h : FailureAt G Δ en f) :
-    FailureAt G' Δ en' f :=
-  FailureOK.mono hp.ext hp.ghost (fun _ he => hp.lt ho he) h
-
 /-! ### Reading a refusal back -/
 
 /-- The diagnostic state of an engine. -/
