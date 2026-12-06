@@ -6,7 +6,7 @@ import ModuleTheory.BlockTransport
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Kernel Leap.SessionTheory Leap.ModuleTheory Leap.EndStatement
+open Aeneas Aeneas.Std Result Kernel Leap.SessionTheory Leap.ModuleTheory Leap.EndStatement Leap.Refinement.Fixpoint
 
 namespace Layered.Terms
 
@@ -120,6 +120,237 @@ theorem generate_inner_former_scope {input output : parse.Input}
     unfold parse.views.Input.visible_constant
     rw [viewsSame]
   simp only [ViewSpellingAt, envSame, viewsSame, route]
+
+/-- At each row, the rule checker takes its own package before reading the
+recursor. Its result supplies the next row's input. -/
+inductive ComputationRuleCalls : List env.Decl → parse.Input → parse.Input → Prop
+  | nil (input : parse.Input) : ComputationRuleCalls [] input input
+  | cons {row : env.Decl} {rows : List env.Decl} {input next output : parse.Input}
+      (call : inductive.check_recursor_rules input row = Result.ok (.Ok (), next))
+      (rest : ComputationRuleCalls rows next output) :
+      ComputationRuleCalls (row :: rows) input output
+
+private theorem computation_rule_calls_loop :
+    ∀ (it : core.slice.iter.Iter env.Decl) (input output : parse.Input),
+      inductive.check_computation_rules_loop it input = Result.ok (.Ok (), output) →
+      ComputationRuleCalls (sliceRest it) input output := by
+  partial_induct inductive.check_computation_rules_loop
+  intro loop ih it input output run
+  obtain ⟨⟨row, tail⟩, step, run⟩ := bind_eq_ok run
+  obtain ⟨head, rest⟩ := slice_next_rest step
+  cases remaining : sliceRest it with
+  | nil =>
+    simp only [remaining, List.head?_nil] at head
+    cases head
+    cases (Prod.mk.inj (Result.ok_injective run)).2
+    exact .nil _
+  | cons first later =>
+    simp only [remaining, List.head?_cons, List.tail_cons] at head rest
+    cases head
+    obtain ⟨⟨result, next⟩, checked, run⟩ := bind_eq_ok run
+    cases result with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+    | Ok value =>
+      cases value
+      exact .cons checked (rest ▸ ih tail next output run)
+
+theorem computation_rule_calls {input output : parse.Input} {rows : Slice env.Decl}
+    (call : inductive.check_computation_rules input rows = Result.ok (.Ok (), output)) :
+    ComputationRuleCalls rows.val input output := by
+  unfold inductive.check_computation_rules at call
+  obtain ⟨it, iterator, call⟩ := bind_eq_ok call
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at iterator
+  cases Result.ok_injective iterator
+  exact computation_rule_calls_loop _ _ _ call
+
+/-- The ordered rule checks preserve the declaration table and visibility
+route at every recursor boundary. -/
+theorem ComputationRuleCalls.keeps_scope {rows : List env.Decl} {input output : parse.Input}
+    (calls : ComputationRuleCalls rows input output) :
+    output.env = input.env ∧ output.views = input.views ∧
+      (CachedContextOK input → CachedContextOK output) := by
+  induction calls with
+  | nil => exact ⟨rfl, rfl, id⟩
+  | cons call _ ih =>
+    have step := check_recursor_rules_frame call
+    refine ⟨ih.1.trans ?_, ih.2.1.trans ?_, ih.2.2 ∘ step.cached⟩
+    · rw [step.fields]
+    · rw [step.fields]
+
+private theorem ComputationRuleCalls.call_at
+    {rows : List env.Decl} {input output : parse.Input} (calls : ComputationRuleCalls rows input output)
+    {row : env.Decl} {index : Nat} (selected : rows[index]? = some row) :
+    ∃ before after, ComputationRuleCalls (rows.take index) input before ∧
+      inductive.check_recursor_rules before row = Result.ok (.Ok (), after) ∧
+      ComputationRuleCalls (rows.drop (index + 1)) after output := by
+  induction calls generalizing index with
+  | nil => simp at selected
+  | cons call rest ih =>
+    cases index with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at selected
+      exact ⟨_, _, .nil _, selected ▸ call, rest⟩
+    | succ i =>
+      obtain ⟨before, after, prior, selected, following⟩ := ih selected
+      exact ⟨before, after, .cons call prior, selected, following⟩
+
+/-- The returned terms and checks at an accepted recursor-rule stage come
+from the actual checker selected at that row's physical package. -/
+theorem ComputationRuleCalls.capture_at
+    {rows : List env.Decl} {input output : parse.Input} (calls : ComputationRuleCalls rows input output)
+    {row : env.Decl} {index : Nat} (selected : rows[index]? = some row) :
+    ∃ before after, ∃ capture : PackageCapture before, ∃ opened checked : check.Checker,
+      ComputationRuleCalls (rows.take index) input before ∧
+      inductive.check_recursor_rules before row = Result.ok (.Ok (), after) ∧
+      ComputationRuleCalls (rows.drop (index + 1)) after output ∧
+      check.Checker.with_safety capture.taken.t capture.taken.env capture.ctx capture.selected
+        row.params row.unsafe_ = Result.ok opened ∧
+      inductive.recursor_rules_preserve_types opened row = Result.ok (.Ok (), checked) ∧
+      after = { capture.taken with t := checked.en.t, checks := checked.en.s } ∧
+      opened.en.env = input.env ∧ capture.taken.views = input.views := by
+  obtain ⟨before, after, prior, call, following⟩ := calls.call_at selected
+  have returned := call
+  unfold inductive.check_recursor_rules at returned
+  simp only [lift, alloc.sync.Arc.deref, bind_ok, check.Checker.into_parts, nbe.Engine.into_parts] at returned
+  obtain ⟨⟨ctx, captured⟩, context, returned⟩ := bind_eq_ok returned
+  obtain ⟨⟨store, taken⟩, package, returned⟩ := bind_eq_ok returned
+  obtain ⟨⟨terms, _⟩, takenTerms, returned⟩ := bind_eq_ok returned
+  obtain ⟨params, copied, returned⟩ := bind_eq_ok returned
+  obtain ⟨opened, start, returned⟩ := bind_eq_ok returned
+  obtain ⟨⟨status, checked⟩, checkRules, returned⟩ := bind_eq_ok returned
+  obtain ⟨rfl, final⟩ := Prod.mk.inj (Result.ok_injective returned)
+  have termsAt := take_terms takenTerms
+  have paramsAt := Result.ok_injective ((vec_clone_ok (inst := core.clone.CloneU32) (fun _ => rfl) row.params).symm.trans copied)
+  let capture : PackageCapture before := ⟨ctx, captured, store, taken, context, package⟩
+  have started : check.Checker.with_safety capture.taken.t capture.taken.env capture.ctx capture.selected
+      row.params row.unsafe_ = Result.ok opened := by
+    change check.Checker.with_safety taken.t taken.env ctx store row.params row.unsafe_ = _
+    simpa only [← termsAt, ← paramsAt] using start
+  have scope := prior.keeps_scope
+  have envAt := (checker_with_safety_fields started).2.1.trans (capture.fields.2.1.trans scope.1)
+  exact ⟨before, after, capture, opened, checked, prior, call, following, started, checkRules, final.symm,
+    envAt, capture.module_view.2.trans scope.2.1⟩
+
+/-- The order and checker states of the rule checks for one recursor. -/
+inductive RecursorRuleCalls (application : inductive.RecursorApp) :
+    List env.Rule → check.Checker → check.Checker → Prop
+  | nil (checker : check.Checker) : RecursorRuleCalls application List.nil checker checker
+  | cons {rule : env.Rule} {rules : List env.Rule} {before next after : check.Checker}
+      (call : application.check_rule before rule = Result.ok (.Ok (), next))
+      (rest : RecursorRuleCalls application rules next after) :
+      RecursorRuleCalls application (rule :: rules) before after
+
+private theorem recursor_rule_calls_loop :
+    ∀ (application : inductive.RecursorApp)
+      (it : core.slice.iter.Iter env.Rule) (start : check.Checker) result,
+      inductive.recursor_rules_preserve_types_loop it start application = Result.ok result →
+      match result with
+      | .inl after => RecursorRuleCalls application (sliceRest it) start after
+      | .inr (status, _) => ∃ err, status = .Err err := by
+  intro application
+  partial_induct inductive.recursor_rules_preserve_types_loop
+  intro loop ih it start result run
+  obtain ⟨⟨rule, tail⟩, step, run⟩ := bind_eq_ok run
+  obtain ⟨head, rest⟩ := slice_next_rest step
+  cases remaining : sliceRest it with
+  | nil =>
+    simp only [remaining, List.head?_nil] at head
+    cases head
+    cases Result.ok_injective run
+    exact .nil _
+  | cons first later =>
+    simp only [remaining, List.head?_cons, List.tail_cons] at head rest
+    cases head
+    obtain ⟨⟨status, next⟩, checked, run⟩ := bind_eq_ok run
+    cases status with
+    | Err err =>
+      cases Result.ok_injective run
+      exact ⟨err, rfl⟩
+    | Ok value =>
+      cases value
+      have following := ih tail next result run
+      cases result with
+      | inl after => exact .cons checked (rest ▸ following)
+      | inr result => exact following
+
+/-- Acceptance supplies the generated recursor application and the exact
+checker state immediately before the first rule. -/
+theorem recursor_rule_calls {row : env.Decl} {start after : check.Checker}
+    {params indices motives minors : Usize} {rules : alloc.vec.Vec env.Rule}
+    {k : Bool} {owner : U32}
+    (kind : row.kind = .Recursor params indices motives minors rules k owner)
+    (call : inductive.recursor_rules_preserve_types start row = Result.ok (.Ok (), after)) :
+    ∃ application before,
+      RecursorRuleCalls application rules.val before after ∧
+      application.name = row.name := by
+  unfold inductive.recursor_rules_preserve_types at call
+  rw [kind] at call
+  obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨sort, _⟩, _, call⟩ := bind_eq_ok call
+  cases sort with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective call)).1
+  | Ok _ =>
+    iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨leading, _, call⟩ := bind_eq_ok call
+    obtain ⟨⟨telescope, _⟩, _, call⟩ := bind_eq_ok call
+    cases telescope with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective call)).1
+    | Ok info =>
+      rcases info with ⟨leadingBinders, tail⟩
+      change (if leadingBinders.len < leading then _ else _) =
+        Result.ok (core.result.Result.Ok (), after) at call
+      split at call
+      · obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases (Prod.mk.inj (Result.ok_injective call)).1
+      · iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+        obtain ⟨⟨arrow, check⟩, _, call⟩ := bind_eq_ok call
+        cases arrow with
+        | Err _ => cases (Prod.mk.inj (Result.ok_injective call)).1
+        | Ok info =>
+          rcases info with ⟨_, _, _⟩
+          obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
+          iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
+          obtain ⟨node, _, call⟩ := bind_eq_ok call
+          cases node <;> try
+            (obtain ⟨_, _, refused⟩ := bind_eq_ok call
+             cases (Prod.mk.inj (Result.ok_injective refused)).1)
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          obtain ⟨it, iteration, call⟩ := bind_eq_ok call
+          obtain ⟨run, trace, call⟩ := bind_eq_ok call
+          have steps := recursor_rule_calls_loop _ _ _ _ trace
+          cases run with
+          | inl finished =>
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+            simp only [SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
+              core.slice.Slice.iter] at iteration
+            cases Result.ok_injective iteration
+            exact ⟨_, _, steps, rfl⟩
+          | inr result =>
+            rcases result with ⟨status, endCheck⟩
+            cases Result.ok_injective call
+            obtain ⟨_, impossible⟩ := steps
+            cases impossible
+
+/-- Split the computation at the physical rule ordinal, keeping both sides
+of the ordered trace. -/
+theorem RecursorRuleCalls.call_at {application : inductive.RecursorApp}
+    {rules : List env.Rule} {input output : check.Checker}
+    (calls : RecursorRuleCalls application rules input output)
+    {rule : env.Rule} {index : Nat} (selected : rules[index]? = some rule) :
+    ∃ before after, RecursorRuleCalls application (rules.take index) input before ∧
+      application.check_rule before rule = Result.ok (.Ok (), after) ∧
+      RecursorRuleCalls application (rules.drop (index + 1)) after output := by
+  induction calls generalizing index with
+  | nil => simp at selected
+  | cons call rest ih =>
+    cases index with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at selected
+      exact ⟨_, _, .nil _, selected ▸ call, rest⟩
+    | succ i =>
+      obtain ⟨before, after, prior, selected, following⟩ := ih selected
+      exact ⟨before, after, .cons call prior, selected, following⟩
 
 /-- An occupied rule RHS in the captured source arena supplies the two
 physical rank functions used to inspect its relocated head spine. -/
