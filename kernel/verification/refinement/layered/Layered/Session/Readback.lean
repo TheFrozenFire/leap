@@ -112,7 +112,7 @@ theorem _root_.Layered.Check.ReadbackPostIn.atState {A : Bool} {G G' : Ghost} {�
     (st : nbe.diagnostic.DiagnosticState) (h : ReadbackPostIn A rows G Δ en en' G') :
     ReadbackPostIn A rows G Δ (ctl st en) (ctl st en') G' :=
   ⟨Inv.atState st h.inv, h.outer.atState st, h.ext, h.ghost, h.xN, h.xL, h.env, h.context, h.known, h.sameLocals,
-    rfl, h.wx, h.meta, h.generation, h.native, h.verdictKnown, h.grow⟩
+    rfl, h.wx, h.meta, h.generation, h.native, h.verdictKnown, h.grow, h.map⟩
 
 /-- Growth of the term arenas between stores that keep their invariants, as private growth. -/
 theorem PrivGrow.of_growth {a b : term.Terms} (hg : TermArenaGrowth a b) (ha : StoreOK a.u.levels a.scope)
@@ -261,6 +261,7 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
               simpa [alloc.vec.Vec.deref, h'] using hxs) ho5.inst hins
         have hq6 := ReadbackPostIn.of_write nativeAuthorizedFrame (en := { en with t := t' }) hinv5 ho5
           (PrivGrow.of_growth (terms_instantiate_levels_growth hins) ho5.store ho5.levels hok6 hlw6 hinst6)
+          fun hA => instantiate_levels_mapKeep hA hins
         obtain ⟨te, hte⟩ := ho.decodes he1
         obtain ⟨raw', hraw'⟩ := hraw6 te (by simpa [hsc5] using hte)
         exact ⟨G, hq5.trans hq6, raw', hraw'.1⟩
@@ -272,6 +273,7 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
     have hq4 := ReadbackPostIn.of_write nativeAuthorizedFrame hq3.inv hq3.outer
       (PrivGrow.of_growth ⟨hsg.1, hsg.2, by rw [hu]; exact ArenaGrowth.refl _⟩ hq3.outer.store hq3.outer.levels hok'
         (by rw [hu]; exact hq3.outer.levels) (hq3.outer.inst.scope_grow hso hx))
+      fun _ => MapKeep.of_u hu
     obtain ⟨_, hc⟩ := rawTermDenotes_cell hr
     exact ⟨G3, hq3.trans hq4, arenaCell_some_lt hq4.outer.store.terms.nodesWF hc⟩
   | some i1 =>
