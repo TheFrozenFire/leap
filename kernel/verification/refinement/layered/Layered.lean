@@ -207,6 +207,7 @@ import Layered.Check.ModuleNameWrites
 import Layered.Check.ModuleNatural
 import Layered.Check.ModuleOpen
 import Layered.Check.ModulePacked
+import Layered.Check.ModulePayloadPlacement
 import Layered.Check.ModulePayloadReads
 import Layered.Check.ModulePayloadWrites
 import Layered.Check.ModulePrefix

@@ -14,19 +14,19 @@ open Layered.Session Layered.Terms
 
 namespace Layered.Check.ModuleCodec
 
-private def keyIndex : KeyView U32 → KeyView Nat
+def keyIndex : KeyView U32 → KeyView Nat
   | .root => .root
   | .str p s => .str p.val s
   | .num p n => .num p.val n
 
-private def levelIndex : LevelView U32 → LevelView Nat
+def levelIndex : LevelView U32 → LevelView Nat
   | .zero => .zero
   | .param n => .param n.val
   | .succ u => .succ u.val
   | .max u v => .max u.val v.val
   | .imax u v => .imax u.val v.val
 
-private def kindIndex : KindView U32 → KindView Nat
+def kindIndex : KindView U32 → KindView Nat
   | .axiomRow => .axiomRow
   | .definition v h => .definition v.val h
   | .opaqueRow => .opaqueRow
@@ -37,7 +37,7 @@ private def kindIndex : KindView U32 → KindView Nat
     .recursor np ni nm nn (rules.map fun r => ⟨r.ctor.val, r.nfields, r.rhs.val⟩) flag parent.val
   | .quotient tag => .quotient tag
 
-private def identityIndex : IdentityView U32 → IdentityView Nat
+def identityIndex : IdentityView U32 → IdentityView Nat
   | .body v theoremTag => .body v.val theoremTag
   | .theoremHash hash => .theoremHash hash
   | .former np ni cs all nested rec refl unsafeFlag =>

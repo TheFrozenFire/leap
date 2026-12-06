@@ -463,6 +463,20 @@ private theorem canonical_word_value (word : U32) :
     rw [octets, BitVec.fromLEBytes_toLEBytes (by decide : 32 % 8 = 0), BitVec.toNat_cast]
   exact (word_value encoded).symm.trans (congrArg UScalar.val readback)
 
+theorem u128_to_le_bytes_val (word : U128) :
+    leValue ((core.num.U128.to_le_bytes word).val.map fun b => UInt8.ofNat b.val) = word.val := by
+  let encoded := core.num.U128.to_le_bytes word
+  have readback : core.num.U128.from_le_bytes encoded = word := by
+    apply U128.bv_eq_imp_eq
+    have octets : List.map U8.bv encoded.val = word.bv.toLEBytes := by
+      simp only [encoded, core.num.U128.to_le_bytes, Aeneas.Std.Array.from_val, List.map_map]
+      change List.map id _ = _
+      exact List.map_id _
+    apply BitVec.eq_of_toNat_eq
+    change (BitVec.fromLEBytes (List.map U8.bv encoded.val)).toNat = word.bv.toNat
+    rw [octets, BitVec.fromLEBytes_toLEBytes (by decide : 128 % 8 = 0), BitVec.toNat_cast]
+  exact (u128_from_le_bytes_val encoded).symm.trans (congrArg UScalar.val readback)
+
 theorem canonical_word_reads (word : U32) (suffix : WireBytes) :
     reads readU32 (((core.num.U32.to_le_bytes word).val.map fun b => UInt8.ofNat b.val) ++ suffix)
       word.val suffix := by
