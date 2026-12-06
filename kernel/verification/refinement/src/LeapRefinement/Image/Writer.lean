@@ -907,4 +907,66 @@ theorem writer_finish_ok {W : Type} {wi : Kernel.core.io.write.Write W}
         ((secLens (closedSecs done cur)).foldl alignStep (u64of 632)).val⟩ :=
   writer_finish hs _ x done cur w rfl hx h
 
+
+/-! ### Reading the stream back -/
+
+theorem leValue_toLEBytes : ∀ (w : Nat) (b : BitVec w), w % 8 = 0 → leValue b.toLEBytes = b.toNat := by
+  intro w
+  induction w using Nat.strong_induction_on with
+  | _ w ih =>
+    intro b hw
+    unfold BitVec.toLEBytes
+    split
+    · rename_i hpos
+      simp only [leValue]
+      rw [ih (w - 8) (by omega) _ (by omega)]
+      simp only [BitVec.toNat_setWidth, BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+      have hb := b.isLt
+      have hlt : b.toNat / 2 ^ 8 < 2 ^ (w - 8) := by
+        rw [Nat.div_lt_iff_lt_mul (by positivity), ← Nat.pow_add, Nat.sub_add_cancel (by omega)]
+        exact hb
+      rw [Nat.mod_eq_of_lt hlt]
+      omega
+    · have : w = 0 := by omega
+      subst this
+      simp only [leValue]
+      have := b.isLt
+      simp at this
+      omega
+
+theorem le_bytes_value (w : U64) : leValue ((core.num.U64.to_le_bytes w).val.map U8.bv) = w.val := by
+  have h : (core.num.U64.to_le_bytes w).val.map U8.bv = w.bv.toLEBytes := by
+    simp [core.num.U64.to_le_bytes, Array.from_val, List.map_map]
+  rw [h, leValue_toLEBytes _ _ (by rfl)]
+  rfl
+
+
+/-- The byte view of a list of bytes no longer than a slice can be. -/
+def bytesOfL (l : List U8) : ByteArray := ⟨(l.map fun x => UInt8.ofNat x.val).toArray⟩
+
+theorem bytesOfL_size (l : List U8) : (bytesOfL l).size = l.length := by
+  simp [bytesOfL, ByteArray.size]
+
+theorem bytesOfL_eq (l : List U8) (h : l.length ≤ Usize.max) : bytesOfL l = bytesOf (Slice.from l h) := by
+  simp [bytesOfL, bytesOf, Slice.from_val]
+
+/-- A little-endian word read where `to_le_bytes` wrote it. -/
+theorem word_at (pre post : List U8) (w : U64) (hmax : (pre ++ (core.num.U64.to_le_bytes w).val ++ post).length ≤ Usize.max) :
+    leNat (bytesOfL (pre ++ (core.num.U64.to_le_bytes w).val ++ post)) pre.length 8 = some w.val := by
+  have hX : (core.num.U64.to_le_bytes w).val.length = 8 := (core.num.U64.to_le_bytes w).property
+  rw [bytesOfL_eq _ hmax, leNat_bytesOf, dif_pos (by simp only [Slice.from_val, List.length_append, hX]; omega)]
+  refine congrArg some ?_
+  rw [← le_bytes_value w, leValue_eight _ hX]
+  simp only [Slice.from_val, List.append_assoc]
+  simp only [List.getElem_append_right (Nat.le_add_right _ _), Nat.add_sub_cancel_left,
+    List.getElem_append_right (Nat.le_refl _), Nat.sub_self]
+  simp only [List.getElem_append_left (by omega : 0 < (core.num.U64.to_le_bytes w).val.length),
+    List.getElem_append_left (by omega : 1 < (core.num.U64.to_le_bytes w).val.length),
+    List.getElem_append_left (by omega : 2 < (core.num.U64.to_le_bytes w).val.length),
+    List.getElem_append_left (by omega : 3 < (core.num.U64.to_le_bytes w).val.length),
+    List.getElem_append_left (by omega : 4 < (core.num.U64.to_le_bytes w).val.length),
+    List.getElem_append_left (by omega : 5 < (core.num.U64.to_le_bytes w).val.length),
+    List.getElem_append_left (by omega : 6 < (core.num.U64.to_le_bytes w).val.length),
+    List.getElem_append_left (by omega : 7 < (core.num.U64.to_le_bytes w).val.length)]
+
 end Leap.Image
