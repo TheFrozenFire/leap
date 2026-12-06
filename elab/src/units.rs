@@ -25,10 +25,12 @@ pub enum Path {
     Discr,
     /// A step of a term order comparison (`acLt`).
     Order,
+    /// An assignment of the metavariable state undone or replayed, returning to a saved state.
+    State,
 }
 
-pub const PATHS: [Path; 8] =
-    [Path::Store, Path::Traverse, Path::Whnf, Path::Defeq, Path::Infer, Path::Synth, Path::Discr, Path::Order];
+pub const PATHS: [Path; 9] =
+    [Path::Store, Path::Traverse, Path::Whnf, Path::Defeq, Path::Infer, Path::Synth, Path::Discr, Path::Order, Path::State];
 
 impl Path {
     pub fn name(self) -> &'static str {
@@ -41,6 +43,7 @@ impl Path {
             Path::Synth => "synth",
             Path::Discr => "discr",
             Path::Order => "order",
+            Path::State => "state",
         }
     }
 }

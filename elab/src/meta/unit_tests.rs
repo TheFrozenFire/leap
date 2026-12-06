@@ -364,3 +364,22 @@ fn a_term_decoded_during_the_declaration_counts_at_its_first_use() {
     assert_eq!(m.st.app(one, two), decoded);
     assert_eq!(since(before, Path::Store), 1, "once");
 }
+
+/// Returning to a saved state counts a unit per assignment it undoes.
+#[test]
+fn state_units_grow_with_the_assignments_a_restore_undoes() {
+    for n in [20u64, 40] {
+        let mut m = meta();
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let saved = m.save();
+        let zero = m.st.nat_lit(0);
+        for _ in 0..n {
+            let x = m.new_mvar(nat, MKind::Natural);
+            let E::MVar(i) = m.st.get(x) else { unreachable!() };
+            m.assign(i, zero);
+        }
+        let before = by_path();
+        m.restore(saved);
+        assert!(since(before, Path::State) >= n, "{n}: {}", since(before, Path::State));
+    }
+}

@@ -3157,6 +3157,7 @@ impl Meta {
         let mut zeta_undone = false;
         let mut diagnostic_rollback = self.diagnostic_versions.rollback(s.trail);
         while self.trail.len() > s.trail {
+            crate::units::unit(crate::units::Path::State);
             let undo = self.trail.pop().unwrap();
             if let Some(rollback) = &mut diagnostic_rollback { rollback.record(self, &undo); }
             match undo {
@@ -3396,6 +3397,7 @@ impl Meta {
         self.undone.1.set_span(&snap.undone.1);
     }
     fn replay(&mut self, e: &SnapEntry) {
+        crate::units::unit(crate::units::Path::State);
         match e {
             SnapEntry::Assign(m, v) => {
                 if self.massign[*m as usize].is_none() {
