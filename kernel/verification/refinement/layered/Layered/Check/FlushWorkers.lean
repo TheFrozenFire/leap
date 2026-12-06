@@ -159,6 +159,89 @@ private theorem settle_map_err {r : core.result.Result Unit (error_ast.Error err
     cases Result.ok_injective h
 
 set_option maxHeartbeats 1500000 in
+-- Elaborating the dependent submit frame tuple needs the larger heartbeat budget.
+/-- A successful dispatch of the queued jobs fixes what each worker returns when its handle is joined successfully:
+the store it was handed, eligible at the dispatching input, or a store a job of the batch left, with keyed receipts and
+the values of that job's static world over the dispatched input; and a certificate over the dispatched input for every
+job the worker covered. -/
+theorem submit_jobs_results
+    (pool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool)) (f : F)
+      (h : parse.checkers.Handle T) (r : T), parse.checkers.run inst f = Result.ok (.Ok h) →
+      h.wait = Result.ok (.Ok r) → ∃ b, inst.call_once f () = Result.ok (r, b))
+    (catchWorker : ∀ {S O A F : Type} (inst : core.ops.function.FnOnce F (S × O) (A × O)) (s : S) (o o' : O) (f : F) (a : A),
+      parse.catch_worker inst s o f = Result.ok (.Ok a, o') → inst.call_once f (s, o) = Result.ok (a, o'))
+    (arc : ArcBaseGetMutLaw)
+    {a b : parse.Input} {rows} {budget : Usize} (hs : StoreOK a.t.u.levels a.t.scope) (hl : LevelArenaWF a.t.u.levels)
+    (hi : InstOK a.t) (tables : FlushNameTablesOK a.env) (entries : ∀ s ∈ a.stores.val, StorePoolEntryOK a rows s)
+    (base : HolderOK a.t a.env a.base_verdicts.1 a.base_verdicts.2) (closed : DeclsClosed a.t a.env)
+    (jobFacts : ∀ j ∈ a.jobs.val, EnvOK a.t a.env j.context rows ∧ KnownResolutions a.env j.context j.context.known ∧
+      j.decl.unsafe_ = false ∧ j.context.live = false ∧ j.context.generation.val ≤ a.generations.val ∧
+      (j.context.generation = a.context.generation → j.context = a.context) ∧
+      (∀ n, (staticWorld a.t a.env j.context j.context.known).authorized n → NatReservedOK (staticWorld a.t a.env j.context j.context.known)) ∧
+      TermClosed a.t j.decl.ty ∧ ∀ v ∈ j.value.toList, TermClosed a.t v)
+    (unique : ∀ j ∈ a.jobs.val, ∀ k ∈ a.jobs.val, j.context.generation = k.context.generation → j.context = k.context)
+    (submit : a.submit_jobs budget = Result.ok (.Ok (), b)) :
+    ∃ pb, b.pending_batch = some pb ∧ pb.jobs.val = a.jobs.val ∧
+      ∀ d ∈ b.pending.val, ∀ s lr pan cov, d.handle.wait = Result.ok (.Ok (.Ok (), s, lr, pan, cov)) →
+        (StorePoolEntryOK a rows s ∨ ∃ job ∈ pb.jobs.val, s.generation = some job.context.generation ∧
+          s.verdict_known = job.context.known ∧ HolderOK b.t pb.env s.verdict_known s.native ∧
+          ∃ G, StoreInv (staticWorld b.t pb.env job.context job.context.known) G s pb.env ∧
+            ∀ lid, G.locals s.context.val lid = none) ∧
+        ∀ r ∈ cov.val, ∀ p : Nat, r.1.val ≤ p → p < r.2.val →
+          ∃ idx job, pb.order.val[p]? = some idx ∧ pb.jobs.val[idx.val]? = some job ∧
+            DeclDerivesCert (staticWorld b.t b.env job.context job.context.known) job.decl job.value job.theorem := by
+  obtain ⟨pb, tBase, installed, _, sameJobs, pbD, pbM, pbN, pbK, pbEnv, _, _, _, _, bN, bK, _,
+    secondEnv, _, _, _, _, _, _, _, _, _, _, _, _, baseN, _, baseL, _, _, bl, _, bnC, _, blC, _, worker⟩ :=
+    submit_jobs_ok pool arc (StorePoolEntryOK a rows)
+      (fun _ _ clone seed => .inl (seed_pool_with_holder base clone seed)) entries hs hl hi tables submit
+  refine ⟨pb, installed, sameJobs, fun d hd s lr pan cov wait => ?_⟩
+  obtain ⟨R, ri, fork, initial, ranges, flag, entry, sf, lf, if_, pn, pm, pl, tn, tm, tl, _, _, _,
+    cellsN, _, cellsL, call⟩ := worker d hd _ wait
+  have nc := fun k => (cellsN k).trans (baseN k)
+  have lc := fun k => (cellsL k).trans (baseL k)
+  have hn := arenaExtends_of_cells nc
+  have hu := arenaExtends_of_cells lc
+  have saved := saved_store_of_dispatch entry sameJobs pbD pbN pbK (pbEnv a.t) hl lf nc lc
+  have reader {job : parse.Job} (mem : job ∈ pb.jobs.val) :
+      EnvOK fork pb.env job.context rows ∧
+      staticWorld fork pb.env job.context job.context.known = staticWorld a.t a.env job.context job.context.known := by
+    obtain ⟨start, _, _, dead, _⟩ := jobFacts job (sameJobs ▸ mem)
+    have end_ := (pbEnv a.t _ _ start).grow hn hl.mem lf.mem hu
+    exact ⟨end_, staticWorld_congr_env_cells dead start end_ nc lc pbN pbK⟩
+  have dispatched {job : parse.Job} (mem : job ∈ pb.jobs.val) :
+      staticWorld b.t b.env job.context job.context.known = staticWorld a.t a.env job.context job.context.known := by
+    obtain ⟨start, _, _, dead, _⟩ := jobFacts job (sameJobs ▸ mem)
+    exact staticWorld_congr_env_cells dead start (secondEnv _ _ start) bnC blC bN bK
+  have bounded {e} (closedTerm : TermClosed a.t e) : e.val < arenaLen fork.scope.nodes := by
+    obtain ⟨_, denotes, _⟩ := closedTerm
+    obtain ⟨_, cell, _⟩ := rawDenotes_children denotes
+    exact arenaCell_some_lt sf.terms.nodesWF (hn _ _ cell)
+  obtain ⟨post, coverage⟩ := worker_entry_returns ri catchWorker (verifierFrame_of_base arc) saved sf lf if_ ⟨pn,pm,pl⟩ ⟨tn,tm,tl⟩
+    (closed.snapshot nc pbD pbM pbK) (fun j mem => by
+      obtain ⟨_, kj, safe, dead, _, _, nat, ty, val⟩ := jobFacts j (sameJobs ▸ mem)
+      refine ⟨(reader mem).1, fun i text o ht hv => (resolve_dead _ _ _ _ dead).trans (kj i text o ht hv), safe, dead,
+        (reader mem).2 ▸ nat, bounded ty, fun v hv => bounded (val v (by simp [hv]))⟩)
+    (fun j hj k hk => unique j (sameJobs ▸ hj) k (sameJobs ▸ hk)) call
+  have fb : ∀ k, arenaCell b.t.scope.nodes k = arenaCell fork.scope.nodes k :=
+    fun k => (bnC k).trans ((baseN k).symm.trans (cellsN k).symm)
+  have fbl : ∀ k, arenaCell b.t.u.levels k = arenaCell fork.u.levels k :=
+    fun k => (blC k).trans ((baseL k).symm.trans (cellsL k).symm)
+  refine ⟨?_, fun r hr p lo high => ?_⟩
+  · rcases post with rfl | ⟨j, mem, gen, vk, holder, G, inv, empty⟩
+    · exact .inl entry
+    obtain ⟨ea, _, _, dead, _⟩ := jobFacts j (sameJobs ▸ mem)
+    have eb : EnvOK b.t pb.env j.context rows :=
+      pbEnv b.t _ _ (ea.grow (arenaExtends_of_cells bnC) hl.mem bl.mem (arenaExtends_of_cells blC))
+    have world : staticWorld b.t pb.env j.context j.context.known = staticWorld fork pb.env j.context j.context.known :=
+      staticWorld_congr_env_cells dead (reader mem).1 eb fb fbl (fun _ => rfl) (fun _ => rfl)
+    have holder' := holder.grow (arenaExtends_of_cells fb) (arenaExtends_of_cells fbl) (.refl _) (.refl _)
+      (show RowsKept pb.env pb.env from fun _ d hd => ⟨d, hd, RowKept.refl d⟩)
+    exact .inr ⟨j, mem, gen, vk, holder', G, world ▸ inv, empty⟩
+  · obtain ⟨idx, job, pos, jobAt, cert⟩ := coverage r hr p lo high
+    have mem := List.mem_of_getElem? jobAt
+    exact ⟨idx, job, pos, jobAt, ((dispatched mem).trans (reader mem).2.symm) ▸ cert⟩
+
+set_option maxHeartbeats 1500000 in
 -- Elaborating the dependent submit and settle frame tuples needs the larger heartbeat budget.
 /-- A successful flush drains the original jobs with certificates at the final owner and preserves every returned store's invariant. -/
 theorem flush_workers
