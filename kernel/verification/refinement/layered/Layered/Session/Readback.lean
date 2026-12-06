@@ -129,7 +129,8 @@ theorem quote_readback {A : Bool} {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {
     (h : nbe.Engine.quote en v = Result.ok (r, en')) :
     ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ QuoteOut r en' ∧
       QuoteCleanIn A en' G' Δ (fun W S F => CleanVal W S F a) r ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f :=
-  quote_invIn nativeAuthorizedFrame A hinv ho hr hb ha h
+  let ⟨G', hp, hout, hcl, _, hf⟩ := quote_invIn nativeAuthorizedFrame A hinv ho hr hb ha h
+  ⟨G', hp, hout, hcl, hf⟩
 
 /-- Terms read back below an engine's node arena decode there. -/
 theorem decode_all {en : nbe.Engine} (ho : OuterOKIn A rows en) :

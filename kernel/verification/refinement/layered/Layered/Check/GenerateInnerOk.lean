@@ -1,5 +1,6 @@
 import Layered.Check.GenerateStages
 import Layered.Check.StageObligations
+import Layered.Check.RecursorCounts
 
 /-!
 # `generate_inner` End to End
@@ -618,7 +619,10 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
             ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
           ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
             (decide (s = 0)) i0.params.val k (xs[k]'hk)) ∧ GadgetsInv ck1.en.t rows ck1.gadgets ∧
-      OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ params.val.length = i0.params.val ∧
+      OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧
+      ((∀ ind ∈ inds.val, RawLit inp.t.scope.nodes ind.d.ty) →
+        (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit inp.t.scope.nodes root) →
+        ∀ q ∈ pqs, ¬ RawHasLit strGate q.2) ∧ params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
           (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
@@ -704,7 +708,8 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
         context := out.context
         context_source := out.context_source
         context_reset := out.context_reset
-        generations := out.generations } := by
+        generations := out.generations } ∧
+      (∀ d ∈ decls.val, CountsBelow d) := by
   obtain ⟨hpt1, hpe1, -⟩ := p1.fields
   simp only at hpt1 hpe1
   -- the first stage: the entry's capture returns its cached context
@@ -774,7 +779,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   rw [hpe1] at hrec
   -- phase 1
   obtain ⟨G1, Δ1, ul, ds, hinv1, ho1, hX1, hev1, hctx1, hkn1, hm1, hpar1, huns1, hpart1, hxN1, hxL1, hrl, hlv, hlvC,
-    hall, hallC, hgI1, ⟨pqs, hrun, hTP⟩, hplen, hrecF, hinp1, hn1, hmap1, hkeys1, hint1, hres1, hils, hcs, hds, hsub1,
+    hall, hallC, hgI1, ⟨pqs, hrun, hTP, hlitP⟩, hplen, hrecF, hinp1, hn1, hmap1, hkeys1, hint1, hres1, hils, hcs, hds, hsub1,
     hE1, hgen1, hnat1, hvk1, hxLt1⟩ :=
     generate_phase1 hF hokI hlwI hinstI hEI envCtx1 hK1 hKO1 hW1 hst1 hNat1 htys hctys hfs hi0 hpl hws native1
       hfd hrec hpe1 hdci
@@ -1121,8 +1126,11 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   have hcls7 : ∀ i ∈ inds.val, RawScoped ck7.en.t.scope.nodes i.d.ty (fun _ => False) := fun i hi =>
     RawScoped.of_closed (hfs i hi).1 (hxN15.trans hN57)
   obtain ⟨G8, self, _, _, _, _, _, _, _, _, _, _, _, hq8, -, -, -, hsn, -, -, -, -, -, -, -, -, hcertsM, hIs, -, -, -,
-    hMiv, hMivLen, -, hcertsMin, hR, -, hdo, hTPR⟩ :=
+    hMiv, hMivLen, -, -, hcertsMin, hR, -, hdo, hTPR⟩ :=
     recursor_declarations_ok hF hrd hinv7 ho7 hm7 htys7 (by rw [vec_deref_val]; exact hcrs7)
+      (by rw [vec_deref_val]; exact hlen) hrlen hcls7 (by rw [with_safety_gadgets hws7]; exact gadgetsInv_none)
+  have hcounts : ∀ d ∈ decls.val, CountsBelow d :=
+    recursor_declarations_counts hF hrd hinv7 ho7 hm7 htys7 (by rw [vec_deref_val]; exact hcrs7)
       (by rw [vec_deref_val]; exact hlen) hrlen hcls7 (by rw [with_safety_gadgets hws7]; exact gadgetsInv_none)
   -- the generated rows are closed
   have hcl := recursor_rows_closed hTPR hcertsM hIs hMiv hcertsMin hR
@@ -1210,7 +1218,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     rw [hpe3, hkeys2, hpe2, hkeys1] at h
     rw [hkO]; exact h
   refine ⟨G1, Δ1, ul, pqs, ds, G3, Δ3, G5, Δ5, G7, Δ7, hinv1, hX1, ho1.env, ⟨hev1, by rw [hev3, hpe2, hmap1]⟩,
-    hpar1, huns1, hpart1, hrl, hlv, hlvC, hall, hallC, hgI1, hrun, hplen, hrecF, hcs, hds, hils,
+    hpar1, huns1, hpart1, hrl, hlv, hlvC, hall, hallC, hgI1, hrun, hlitP, hplen, hrecF, hcs, hds, hils,
     ⟨hinv3, ho3, hctx3, hk3, by rw [hev3, hpe2, hn1, hev1], hloc3⟩, ho3.levels, hxN3, hxL3, hpar3, huns3,
     hpart3, hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev3], hc, hcert⟩,
     hinv5, ho5.levels, hxN5, hxL5, hpar5, huns5, hpart5, hb, hsc7, hip7, hxL7,
@@ -1226,7 +1234,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     hN58.trans hxNO, hL58.trans hxLO, hxNO, hxLO, hq8.xL, by rw [hnO]; exact hIE, hntE.congr hnO hmO hkO hiO,
     by rw [known_new_name_map hmO, hknE, known_new_name_map hmI3], hstO,
     fun d hd => (hrows d (by rw [vec_deref_val]; exact hd)).mono hxNO hq8.outer.levels.mem hlwO.mem hxLO hnO,
-    fun n d0 hd0 => by rw [vec_deref_val] at hpresO; exact hpresO n d0 (hsub2 n d0 (hsub1 n d0 hd0)), hEO, hDeclRec, hDeclNames, hfrom, hkeysO, hfrO.2⟩
+    fun n d0 hd0 => by rw [vec_deref_val] at hpresO; exact hpresO n d0 (hsub2 n d0 (hsub1 n d0 hd0)), hEO, hDeclRec, hDeclNames, hfrom, hkeysO, hfrO.2, hcounts⟩
 
 #print axioms generate_inner_ok
 #print axioms ctorRaw_of_certs

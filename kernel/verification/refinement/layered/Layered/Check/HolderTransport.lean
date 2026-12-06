@@ -9,7 +9,7 @@ open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Terms
 
 namespace Layered.Check
 
-private theorem known_spelling {text : Str} (member : text ∈ knownTexts.map toStr) :
+theorem known_spelling {text : Str} (member : text ∈ knownTexts.map toStr) :
     SpellingText text := by
   have inside : text ∈ synthetic.SPELLINGS.val := by
     simp only [knownTexts, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at member
