@@ -442,6 +442,19 @@ theorem ModuleInputAt.spelling_fields_at_entry {before after : parse.Input} {eve
   rw [closures, atAppend]
   exact (base_push_extends_and_index entry.closureOrder.length registration.closureAppend).2
 
+/-- The selected module's closure and the returning owner lookup supply
+the scoped spelling route on the receiver returned by view entry. -/
+theorem ModuleInputAt.spelling_route_at_entry {before after : parse.Input} {event : Nat} {module : U32}
+    {text : Str} {imports : Slice U32} {axioms : Slice (U32 × U32)}
+    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw)
+    (unpacked : before.env.name_map.flat = none)
+    (ownerLookup : ∀ key, ∃ owner, storage.packed.OwnerMap.lookup_entry before.views.owners key = Result.ok owner)
+    (call : parse.views.Input.enter_module_view before module text imports axioms = Result.ok (.Ok (), after)) :
+    after.env.name_map.flat = none ∧ SpellingRouteTotal after := by
+  obtain ⟨localMap, nameMap, owners, closure⟩ := entry.spelling_fields_at_entry arc call
+  exact ⟨(congrArg (·.flat) nameMap).trans unpacked,
+    .of_owner_lookup localMap (fun _ _ key _ => by rw [owners]; exact ownerLookup key) closure⟩
+
 private theorem enter_root_binds {before after : parse.Input} {module : U32}
     {text : Str} {imports : Slice U32} {axioms : Slice (U32 × U32)}
     (call : parse.views.Input.enter_root_view before module text imports axioms = Result.ok (.Ok (), after)) :
@@ -487,11 +500,9 @@ theorem ModuleInputAt.spelling_route_at_root {before after : parse.Input} {event
     (ownerLookup : ∀ key, ∃ owner, storage.packed.OwnerMap.lookup_entry before.views.owners key = Result.ok owner)
     (call : parse.views.Input.enter_root_view before module text imports axioms = Result.ok (.Ok (), after)) :
     after.env.name_map.flat = none ∧ SpellingRouteTotal after := by
-  obtain ⟨entered, opened, rfl⟩ := enter_root_binds call
-  obtain ⟨localMap, nameMap, owners, closure⟩ := entry.spelling_fields_at_entry arc opened
-  have route : SpellingRouteTotal entered := .of_owner_lookup localMap
-    (fun _ _ key _ => by rw [owners]; exact ownerLookup key) closure
-  exact ⟨(congrArg (·.flat) nameMap).trans unpacked, route.of_frame rfl (fun _ _ => rfl)⟩
+  obtain ⟨_, opened, rfl⟩ := enter_root_binds call
+  obtain ⟨nameMap, route⟩ := entry.spelling_route_at_entry arc unpacked ownerLookup opened
+  exact ⟨nameMap, route.of_frame rfl (fun _ _ => rfl)⟩
 
 /-- Opening a mark on the returned flush receiver freezes its arenas and
 keeps the physical rows and registry history. -/
@@ -522,6 +533,17 @@ theorem ModuleInputAt.checkpoint_after_flush {before after : parse.Input} {event
     (congrArg alloc.vec.Vec.val blocks) rowIndex
     (fun key row => (env_get_rows kept key row).trans (env_get_rows table key row).symm)
     keepNodes keepLevels (Nat.le_refl _)
+
+theorem ModuleInputAt.checkpoint_after_flush_routes {before after : parse.Input} {event : Nat}
+    {owner : Option U64} {cp : parse.transaction.Checkpoint}
+    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw)
+    (call : parse.transaction.Input.checkpoint_after_flush before owner = Result.ok (.Ok cp, after)) :
+    after.env.name_map.flat = before.env.name_map.flat ∧
+      ∀ key, storage.packed.OwnerMap.lookup_entry after.views.owners key =
+        storage.packed.OwnerMap.lookup_entry before.views.owners key := by
+  obtain ⟨_, _, began, _, views, _⟩ := checkpoint_after_flush_frame call
+  obtain ⟨agree, _, _⟩ := begin_env_agrees arc entry.ready.names.tables.1 entry.ready.names.tables.2.1 began
+  exact ⟨agree.2.2.2.1, (checkpoint_views_begin_frame views).1.2.2.2.2.2⟩
 
 /-- A successful checkpoint keeps every registered key, while the actual
 settlement can grow the level and term arenas. -/
