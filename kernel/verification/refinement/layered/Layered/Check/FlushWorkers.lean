@@ -241,6 +241,35 @@ theorem submit_jobs_results
     have mem := List.mem_of_getElem? jobAt
     exact ⟨idx, job, pos, jobAt, ((dispatched mem).trans (reader mem).2.symm) ▸ cert⟩
 
+/-- Settling a batch in flight keeps every pooled store or puts back what a joined worker returned, and every job of the
+batch was covered by a worker that returned successfully. -/
+theorem finish_settles
+    (mapErr : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
+    {x y : parse.Input} {rows ownerCtx} {pb : parse.PendingBatch} {P : nbe.Store → Prop} {Cert : parse.Job → Prop}
+    (hs : StoreOK x.t.u.levels x.t.scope) (hl : LevelArenaWF x.t.u.levels) (hi : InstOK x.t)
+    (tables : FlushNameTablesOK x.env) (env : EnvOK x.t x.env ownerCtx rows) (installed : x.pending_batch = some pb)
+    (results : ∀ d ∈ x.pending.val, ∀ s lr pan cov, d.handle.wait = Result.ok (.Ok (.Ok (), s, lr, pan, cov)) →
+      P s ∧ ∀ r ∈ cov.val, ∀ p : Nat, r.1.val ≤ p → p < r.2.val →
+        ∃ idx job, pb.order.val[p]? = some idx ∧ pb.jobs.val[idx.val]? = some job ∧ Cert job)
+    (run : x.finish = Result.ok (.Ok (), y)) :
+    (∀ s ∈ y.stores.val, s ∈ x.stores.val ∨ P s) ∧ ∀ job ∈ pb.jobs.val, Cert job := by
+  refine ⟨?_, fun j mem => ?_⟩
+  · obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_, stores⟩ :=
+      finish_framing (inp := x) mapErr hs hl hi tables env run
+    intro s mem
+    rcases stores s mem with remain | ⟨d, hd, _, _, _, join_⟩
+    · exact .inl remain
+    · exact .inr (results d hd _ _ _ _ join_).1
+  · obtain ⟨i, atJob⟩ := List.mem_iff_getElem?.mp mem
+    obtain ⟨d, hd, _, _, _, _, wait, r, hr, _, _, p, lo, high, idx, atPos, eq⟩ :=
+      (finish_ok (inp := x) (fun _ _ _ h => (mapErr _ _ _ h).1) installed run).2.1 i (List.getElem?_eq_some_iff.mp atJob).1
+    obtain ⟨idx', j', atPos', atJob', cert⟩ := (results d hd _ _ _ _ wait).2 r hr p lo high
+    cases Option.some.inj (atPos'.symm.trans atPos)
+    rw [eq, atJob] at atJob'
+    cases atJob'
+    exact cert
+
 set_option maxHeartbeats 1500000 in
 -- Elaborating the dependent submit and settle frame tuples needs the larger heartbeat budget.
 /-- A successful flush drains the original jobs with certificates at the final owner and preserves every returned store's invariant. -/
@@ -274,79 +303,48 @@ theorem flush_workers
   · have endEq := (finish_without_batch_eq mapErr batch after).2
     subst b
     exact ⟨entries, fun job member => by rw [empty] at member; cases member⟩
-  obtain ⟨pb, tBase, installed, _, sameJobs, pbD, pbM, pbN, pbK, pbEnv, _, _, _, _, _, _, secondTables,
-    secondEnv, _, _, _, _, _, _, _, _, _, _, _, _, baseN, _, baseL, _, secondStore, secondLevels, secondInst,
-    _, _, _, remaining, worker⟩ := submit_jobs_ok (inp := {a with transaction_failed := true})
+  obtain ⟨pb, _, installed, _, sameJobs, pbD, _, pbN, pbK, pbEnv, _, _, _, _, bN, bK, secondTables,
+    secondEnv, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, secondStore, secondLevels, secondInst,
+    snC, _, slC, remaining, _⟩ := submit_jobs_ok (inp := {a with transaction_failed := true})
       (inp' := {second with transaction_failed := true}) pool arc (StorePoolEntryOK a rows)
       (fun _ _ clone seed => .inl (seed_pool_with_holder base clone seed)) entries hs hl hi tables submit
+  obtain ⟨pb', installed', -, results⟩ := submit_jobs_results pool catchWorker arc
+    (a := {a with transaction_failed := true}) (b := {second with transaction_failed := true}) hs hl hi tables
+    (fun s mem => (entries s mem).reframe rfl rfl rfl rfl id rfl rfl) base closed jobFacts unique submit
+  cases Option.some.inj (installed'.symm.trans installed)
   have kept (s) (entry : StorePoolEntryOK a rows s) := frame.pool_entry hl reset emptyJobs noBatch entry
-  have waited {d : parse.Dispatched} (hd : d ∈ second.pending.val) {s lr pan cov}
-      (wait : d.handle.wait = Result.ok (.Ok (.Ok (), s, lr, pan, cov))) :
-      StorePoolEntryOK b rows s ∧ ∀ r ∈ cov.val, ∀ p : Nat, r.1.val ≤ p → p < r.2.val →
-        ∃ idx job, pb.order.val[p]? = some idx ∧ pb.jobs.val[idx.val]? = some job ∧
-          DeclDerivesCert (staticWorld b.t b.env job.context job.context.known) job.decl job.value job.theorem := by
-    obtain ⟨R, ri, fork, initial, ranges, flag, entry, sf, lf, if_, pn, pm, pl, tn, tm, tl, _, _, _,
-      cellsN, _, cellsL, call⟩ := worker d hd _ wait
-    have nc := fun k => (cellsN k).trans (baseN k)
-    have lc := fun k => (cellsL k).trans (baseL k)
-    have hn := arenaExtends_of_cells nc
-    have hu := arenaExtends_of_cells lc
-    have saved := saved_store_of_dispatch entry sameJobs pbD pbN pbK (pbEnv a.t) hl lf nc lc
-    have reader {job : parse.Job} (mem : job ∈ pb.jobs.val) :
-        EnvOK fork pb.env job.context rows ∧
-        staticWorld fork pb.env job.context job.context.known = staticWorld a.t a.env job.context job.context.known := by
-      obtain ⟨start, _, _, dead, _⟩ := jobFacts job (sameJobs ▸ mem)
-      have end_ := (pbEnv a.t _ _ start).grow hn hl.mem lf.mem hu
-      exact ⟨end_, staticWorld_congr_env_cells dead start end_ nc lc pbN pbK⟩
-    have finalReader {job : parse.Job} (mem : job ∈ pb.jobs.val) :
-        EnvOK b.t b.env job.context rows ∧
-        staticWorld b.t b.env job.context job.context.known = staticWorld fork pb.env job.context job.context.known := by
-      obtain ⟨ej, _, _, dead, _⟩ := jobFacts job (sameJobs ▸ mem)
-      have fin := frame.reader ej hl
-      exact ⟨fin, (staticWorld_congr_env_cells dead ej fin frame.nodes frame.levels frame.names frame.keys).trans (reader mem).2.symm⟩
-    have bounded {e} (closedTerm : TermClosed a.t e) : e.val < arenaLen fork.scope.nodes := by
-      obtain ⟨_, denotes, _⟩ := closedTerm
-      obtain ⟨_, cell, _⟩ := rawDenotes_children denotes
-      exact arenaCell_some_lt sf.terms.nodesWF (hn _ _ cell)
-    obtain ⟨post, coverage⟩ := worker_entry_returns ri catchWorker (verifierFrame_of_base arc) saved sf lf if_ ⟨pn,pm,pl⟩ ⟨tn,tm,tl⟩
-      (closed.snapshot nc pbD pbM pbK) (fun j mem => by
-        obtain ⟨_, kj, safe, dead, _, _, nat, ty, val⟩ := jobFacts j (sameJobs ▸ mem)
-        refine ⟨(reader mem).1, fun i text o ht hv => (resolve_dead _ _ _ _ dead).trans (kj i text o ht hv), safe, dead,
-          (reader mem).2 ▸ nat, bounded ty, fun v hv => bounded (val v (by simp [hv]))⟩)
-      (fun j hj k hk => unique j (sameJobs ▸ hj) k (sameJobs ▸ hk)) call
-    refine ⟨?_, fun r hr p lo high => ?_⟩
-    · rcases post with rfl | ⟨j, mem, gen, _, holder, G, inv, empty⟩
-      · exact kept _ entry
-      obtain ⟨_, known, _, dead, bound, agrees, _⟩ := jobFacts j (sameJobs ▸ mem)
-      have move {α : Type} {x y z : verified_arena.Arena α}
-          (xy : ∀ k, arenaCell x k = arenaCell y k) (zy : ∀ k, arenaCell z k = arenaCell y k) : ArenaExtends x z :=
-        arenaExtends_of_cells (fun k => (zy k).trans (xy k).symm)
-      have holder' := holder.grow (move nc frame.nodes) (move lc frame.levels)
-        (IndexExtends.of_extends (move pbK frame.keys)) (IndexExtends.of_extends (move pbN frame.names))
-        (show RowsKept pb.env b.env from fun _ d hd => ⟨d, by rw [frame.decls, ← pbD]; exact hd, RowKept.refl d⟩)
-      have ⟨ef, world⟩ := finalReader mem
-      exact .of_finished_job gen dead (frame.generations ▸ bound)
-        (fun _ eq => (agrees (eq.trans (congrArg synthetic.Context.generation frame.context))).trans frame.context.symm)
-        emptyJobs noBatch holder' (fun slot text hm => (resolve_dead _ _ _ _ dead).trans (known.knownOK slot text hm))
-        ef (world ▸ storeInv_of_rows_extend inv (reader mem).1 ef (fun _ _ h => h)) empty
-    · obtain ⟨idx, job, pos, jobAt, cert⟩ := coverage r hr p lo high
-      exact ⟨idx, job, pos, jobAt, (finalReader (List.mem_of_getElem? jobAt)).2 ▸ cert⟩
-  refine ⟨?_, ?_⟩
-  · obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_, stores⟩ :=
-      finish_framing (inp := second) mapErr secondStore secondLevels secondInst secondTables (secondEnv _ _ env) after
-    intro s mem
-    rcases stores s mem with remain | ⟨d, hd, _, _, _, join_⟩
-    · exact kept s (remaining s remain)
-    · exact (waited hd join_).1
-  · intro j mem
-    have inBatch : j ∈ pb.jobs.val := sameJobs ▸ mem
-    obtain ⟨i, atJob⟩ := List.mem_iff_getElem?.mp inBatch
-    obtain ⟨d, hd, _, _, _, _, wait, r, hr, _, _, p, lo, high, idx, atPos, eq⟩ :=
-      (finish_ok (inp := second) (fun _ _ _ h => (mapErr _ _ _ h).1) installed after).2.1 i (List.getElem?_eq_some_iff.mp atJob).1
-    obtain ⟨idx', j', atPos', atJob', cert⟩ := (waited hd wait).2 r hr p lo high
-    cases Option.some.inj (atPos'.symm.trans atPos)
-    rw [eq, atJob] at atJob'
-    cases atJob'
-    exact cert
+  have toFinal {s : nbe.Store} (ret : StorePoolEntryOK {a with transaction_failed := true} rows s ∨
+      ∃ job ∈ pb.jobs.val, s.generation = some job.context.generation ∧ s.verdict_known = job.context.known ∧
+        HolderOK second.t pb.env s.verdict_known s.native ∧
+        ∃ G, StoreInv (staticWorld second.t pb.env job.context job.context.known) G s pb.env ∧
+          ∀ lid, G.locals s.context.val lid = none) : StorePoolEntryOK b rows s := by
+    rcases ret with entry | ⟨j, mem, gen, _, holder, G, inv, empty⟩
+    · exact kept _ (entry.reframe rfl rfl rfl rfl id rfl rfl)
+    obtain ⟨ej, known, _, dead, bound, agrees, _⟩ := jobFacts j (sameJobs ▸ mem)
+    have toB {α : Type} {x y z : verified_arena.Arena α}
+        (xz : ∀ k, arenaCell x k = arenaCell z k) (yz : ∀ k, arenaCell y k = arenaCell z k) : ArenaExtends y x :=
+      arenaExtends_of_cells (fun k => (xz k).trans (yz k).symm)
+    have holder' := holder.grow (toB frame.nodes snC) (toB frame.levels slC)
+      (IndexExtends.of_extends (toB frame.keys pbK)) (IndexExtends.of_extends (toB frame.names pbN))
+      (show RowsKept pb.env b.env from fun _ d hd => ⟨d, by rw [frame.decls, ← pbD]; exact hd, RowKept.refl d⟩)
+    have ef := frame.reader ej hl
+    have es : EnvOK second.t pb.env j.context rows :=
+      pbEnv second.t _ _ (ej.grow (arenaExtends_of_cells snC) hl.mem secondLevels.mem (arenaExtends_of_cells slC))
+    have world : staticWorld b.t b.env j.context j.context.known = staticWorld second.t pb.env j.context j.context.known :=
+      (staticWorld_congr_env_cells dead ej ef frame.nodes frame.levels frame.names frame.keys).trans
+        (staticWorld_congr_env_cells dead ej es snC slC pbN pbK).symm
+    exact .of_finished_job gen dead (frame.generations ▸ bound)
+      (fun _ eq => (agrees (eq.trans (congrArg synthetic.Context.generation frame.context))).trans frame.context.symm)
+      emptyJobs noBatch holder' (fun slot text hm => (resolve_dead _ _ _ _ dead).trans (known.knownOK slot text hm))
+      ef (world ▸ storeInv_of_rows_extend inv es ef (fun _ _ h => h)) empty
+  obtain ⟨stores, certs⟩ := finish_settles mapErr (x := second) secondStore secondLevels secondInst secondTables
+    (secondEnv _ _ env) installed results after
+  refine ⟨fun s mem => (stores s mem).elim (fun remain => kept s (remaining s remain)) toFinal, fun j mem => ?_⟩
+  have inBatch : j ∈ pb.jobs.val := sameJobs ▸ mem
+  obtain ⟨ej, _, _, dead, _⟩ := jobFacts j mem
+  have world : staticWorld b.t b.env j.context j.context.known = staticWorld second.t second.env j.context j.context.known :=
+    (staticWorld_congr_env_cells dead ej (frame.reader ej hl) frame.nodes frame.levels frame.names frame.keys).trans
+      (staticWorld_congr_env_cells dead ej (secondEnv _ _ ej) snC slC bN bK).symm
+  exact world ▸ certs j inBatch
 
 end Layered.Check
