@@ -321,19 +321,11 @@ axiom alloc.string.FromUtf8Error : Type
 @[rust_type "num_bigint::ParseBigIntError"]
 axiom num_bigint.ParseBigIntError : Type
 
-/-- [leap_kernel::flat::writer::Writer]
-    Source: 'src/flat/writer.rs', lines 6:0-11:1 -/
-axiom flat.writer.Writer (W : Type _) : Type
-
 /-- [leap_kernel::snapshot::Staged]
-    Source: 'src/snapshot.rs', lines 137:0-140:1 -/
+    Source: 'src/snapshot.rs', lines 140:0-143:1 -/
 axiom snapshot.Staged : Type
 
 /-- [leap_kernel::snapshot::Backing]
-    Source: 'src/snapshot.rs', lines 152:0-152:40 -/
+    Source: 'src/snapshot.rs', lines 155:0-155:40 -/
 axiom snapshot.Backing : Type
-
-/-- [leap_kernel::snapshot::Pools]
-    Source: 'src/snapshot.rs', lines 222:0-227:1 -/
-axiom snapshot.Pools : Type
 

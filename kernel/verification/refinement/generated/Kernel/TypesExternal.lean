@@ -117,10 +117,6 @@ axiom std.path.PathBuf : Type
 
 axiom alloc.io.buffered.bufwriter.BufWriter (W : Type _) : Type
 
-axiom flat.writer.Writer (W : Type _) : Type
-
 axiom snapshot.Staged : Type
 
 axiom snapshot.Backing : Type
-
-axiom snapshot.Pools : Type

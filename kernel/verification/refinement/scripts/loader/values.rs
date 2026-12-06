@@ -3,6 +3,7 @@
 include!("modules.rs");
 mod library;
 mod decoder;
+mod writer;
 
 use std::fmt::Debug;
 use std::panic::{catch_unwind, RefUnwindSafe};
@@ -33,6 +34,7 @@ fn main() {
     snapshot::compare_refusals();
     library::compare();
     decoder::compare();
+    writer::observations();
     storage::packed::compare_owner_reads();
     storage::packed::compare_dense_ranges();
     let words = [0x8070_6050_4030_2010u64, 0xff00_3000_2200_0011];

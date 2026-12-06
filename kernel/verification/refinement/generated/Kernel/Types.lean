@@ -76,6 +76,8 @@ inductive core.io.seek.SeekFrom where
 structure core.io.seek.Seek (Self : Type _) where
   seek : Self → core.io.seek.SeekFrom → Result ((core.result.Result Std.U64
     core.io.error.Error) × Self)
+  stream_position : Self → Result ((core.result.Result Std.U64
+    core.io.error.Error) × Self)
 
 /-- Trait declaration: [core::io::write::Write]
     Source: '/rustc/library/core/src/io/write.rs', lines 52:0-52:15
@@ -86,6 +88,8 @@ structure core.io.write.Write (Self : Type _) where
   write : Self → Slice Std.U8 → Result ((core.result.Result Std.Usize
     core.io.error.Error) × Self)
   flush : Self → Result ((core.result.Result Unit core.io.error.Error) × Self)
+  write_all : Self → Slice Std.U8 → Result ((core.result.Result Unit
+    core.io.error.Error) × Self)
 
 /-- [core::marker::PhantomData]
     Source: '/rustc/library/core/src/marker.rs', lines 811:0-811:39
@@ -1161,6 +1165,17 @@ def inductive.check_ctor.closure :=
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step::{closure}]
     Source: 'src/nbe.rs', lines 4964:31-4975:17 -/
 def nbe.Engine.congruent_step.closure := Bool × nbe.V × nbe.V × Std.U32
+
+/-- [leap_kernel::snapshot::encode::write_hints_extending::{closure#2}]
+    Source: 'src/snapshot/encode.rs', lines 553:55-563:5 -/
+def snapshot.encode.write_hints_extending.closure_2 (W : Type _) :=
+  Std.U32 × Std.U32 × Std.U32 × Std.U32 × Slice Std.U32 × Std.Usize ×
+  alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#3}]
+    Source: 'src/snapshot/encode.rs', lines 665:55-671:5 -/
+def snapshot.encode.write_hints_fresh.closure_3 (W : Type _) :=
+  Std.Usize × alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)
 
 /-- Trait declaration: [core::str::traits::FromStr]
     Source: '/rustc/library/core/src/str/traits.rs', lines 868:0-868:30
@@ -3516,6 +3531,13 @@ def storage.Base.seal.closure (T : Type _) := Unit
     Source: 'src/error.rs', lines 437:18-437:45 -/
 def error.Storage.show.closure := error.Storage × Std.Usize
 
+/-- [leap_kernel::flat::writer::Writer]
+    Source: 'src/flat/writer.rs', lines 6:0-11:1 -/
+structure flat.writer.Writer (W : Type _) where
+  w : W
+  current : Std.Usize
+  lens : Array Std.U64 17#usize
+
 /-- [leap_kernel::flat::Layout]
     Source: 'src/flat.rs', lines 98:0-102:1 -/
 structure flat.Layout where
@@ -3959,6 +3981,86 @@ structure snapshot.pages.Footprint (Self : Type _) where
 @[reducible]
 def snapshot.decode.decode_decl_entry.closure := Unit
 
+/-- [leap_kernel::snapshot::encode::Pools]
+    Source: 'src/snapshot/encode.rs', lines 4:0-9:1 -/
+structure snapshot.encode.Pools where
+  words_base : Std.U32
+  bytes_base : Std.U64
+  words : alloc.vec.Vec Std.U32
+  bytes : alloc.vec.Vec Std.U8
+
+/-- [leap_kernel::snapshot::encode::shared_base_image::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 58:53-58:84 -/
+@[reducible]
+def snapshot.encode.shared_base_image.closure := alloc.sync.Arc flat.Image
+
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{closure}]
+    Source: 'src/verified_interner.rs', lines 53:50-53:89 -/
+@[reducible]
+def verified_interner.Interner.entries.closure (K : Type _) (V : Type _) :=
+  verified_interner.Interner K V
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#2}]
+    Source: 'src/snapshot/encode.rs', lines 650:33-650:99 -/
+@[reducible]
+def snapshot.encode.write_hints_fresh.closure_2 (W : Type _) := Unit
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 645:49-648:9 -/
+def snapshot.encode.write_hints_fresh.closure_1.closure (W : Type _) :=
+  Std.U32 × Std.U32 × Std.U32
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}]
+    Source: 'src/snapshot/encode.rs', lines 644:64-649:5 -/
+def snapshot.encode.write_hints_fresh.closure_1 (W : Type _) :=
+  parse.Input × Std.U32 × Std.U32
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 636:80-636:111 -/
+@[reducible]
+def snapshot.encode.write_hints_fresh.closure (W : Type _) := Unit
+
+/-- [leap_kernel::snapshot::encode::write_hints_extending::{closure#1}]
+    Source: 'src/snapshot/encode.rs', lines 532:37-532:103 -/
+@[reducible]
+def snapshot.encode.write_hints_extending.closure_1 (W : Type _) := Unit
+
+/-- [leap_kernel::snapshot::encode::write_hints_extending::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 522:69-527:13 -/
+def snapshot.encode.write_hints_extending.closure (W : Type _) :=
+  Std.U32 × Std.U32
+
+/-- [leap_kernel::snapshot::encode::write_decls::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 494:55-499:9 -/
+def snapshot.encode.write_decls.closure (W : Type _) :=
+  snapshot.encode.Pools × Std.Usize × alloc.vec.Vec Std.U32 ×
+  flat.writer.Writer W
+
+/-- [leap_kernel::snapshot::encode::write_names::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 427:87-450:9 -/
+def snapshot.encode.write_names.closure (W : Type _) :=
+  parse.Input × Std.Usize × snapshot.encode.Pools
+
+/-- [leap_kernel::snapshot::encode::write_levels::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 398:54-398:60 -/
+@[reducible]
+def snapshot.encode.write_levels.closure (W : Type _) := Unit
+
+/-- [leap_kernel::snapshot::encode::write_meta::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 364:46-364:52 -/
+@[reducible]
+def snapshot.encode.write_meta.closure (W : Type _) := Unit
+
+/-- [leap_kernel::snapshot::encode::write_nodes::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 306:60-336:9 -/
+def snapshot.encode.write_nodes.closure (W : Type _) :=
+  parse.Input × Std.Usize × alloc.vec.Vec Std.U32 × snapshot.encode.Pools
+
+/-- [leap_kernel::snapshot::encode::write_names::{closure}::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 428:47-449:13 -/
+def snapshot.encode.write_names.closure.closure (W : Type _) :=
+  env.NameKey × snapshot.encode.Pools
+
 /-- [leap_kernel::snapshot::thaw::Frozen]
     Source: 'src/snapshot/thaw.rs', lines 21:0-38:1
     Visibility: public -/
@@ -3989,11 +4091,5 @@ def storage.Map.shared_page_bytes.closure (K : Type _) (V : Type _) := Unit
     Visibility: public -/
 structure verified_driver.Results (E : Type _) where
   result : core.result.Result Unit (Std.Usize × E)
-
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{closure}]
-    Source: 'src/verified_interner.rs', lines 53:50-53:89 -/
-@[reducible]
-def verified_interner.Interner.entries.closure (K : Type _) (V : Type _) :=
-  verified_interner.Interner K V
 
 end Kernel

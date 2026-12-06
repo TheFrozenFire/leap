@@ -85319,6 +85319,17 @@ def alloc.sync.Arc.Insts.CoreFmtDebug {T : Type _} (A : Type _)
   fmt := alloc.sync.Arc.Insts.CoreFmtDebug.fmt A corefmtDebugInst
 }
 
+/-- Trait implementation: [alloc::vec::{alloc::vec::Vec<T>}::{impl core::ops::function::FnOnce<(), alloc::vec::Vec<T>> for alloc::vec::{alloc::vec::Vec<T>}::new<T>}]
+    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 464:4-464:30
+    Name pattern: [core::ops::function::FnOnce<@, (), alloc::vec::Vec<@T>>] -/
+@[reducible, rust_trait_impl
+  "core::ops::function::FnOnce<@, (), alloc::vec::Vec<@T>>"]
+def alloc.vec.Vec.new.Insts.CoreOpsFunctionFnOnceTupleVec (T : Type _) :
+  core.ops.function.FnOnce Unit Unit (alloc.vec.Vec T) := {
+  call_once := alloc.vec.Vec.new.Insts.CoreOpsFunctionFnOnceTupleVec.call_once
+    T
+}
+
 /-- Trait implementation: [num_bigint::biguint::convert::{impl core::str::traits::FromStr<num_bigint::ParseBigIntError> for num_bigint::biguint::BigUint}]
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint/convert.rs', lines 22:0-22:24
     Name pattern: [core::str::traits::FromStr<num_bigint::biguint::BigUint, num_bigint::ParseBigIntError>] -/
@@ -99166,6 +99177,412 @@ def expr_ast.Node.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq expr_ast.Node := {
 }
 
+/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::new]:
+    Source: 'src/flat/writer.rs', lines 16:4-25:5 -/
+def flat.writer.Writer.new
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (w : W) :
+  Result (core.result.Result (flat.writer.Writer W) core.io.error.Error)
+  := do
+  let (r, w1) ← coreioseekSeekInst.stream_position w
+  match r with
+  | core.result.Result.Ok val =>
+    if val != 0#u64
+    then
+      let e ← flat.bad (toStr "a base is written into an empty sink")
+      ok (core.result.Result.Err e)
+    else
+      let (r1, w2) ←
+        coreioseekSeekInst.seek w1 (core.io.seek.SeekFrom.End 0#i64)
+      match r1 with
+      | core.result.Result.Ok val1 =>
+        if val1 != 0#u64
+        then
+          let e ← flat.bad (toStr "a base is written into an empty sink")
+          ok (core.result.Result.Err e)
+        else
+          let a := Array.repeat 632#usize 0#u8
+          let s ← lift (Array.to_slice a)
+          let (r2, w3) ← coreiowriteWriteInst.write_all w2 s
+          match r2 with
+          | core.result.Result.Ok _ =>
+            let a1 := Array.repeat 17#usize 0#u64
+            ok (core.result.Result.Ok
+              { w := w3, current := 1#usize, lens := a1 })
+          | core.result.Result.Err e => ok (core.result.Result.Err e)
+      | core.result.Result.Err e => ok (core.result.Result.Err e)
+  | core.result.Result.Err e => ok (core.result.Result.Err e)
+
+/-- [leap_kernel::flat::SECTIONS]
+    Source: 'src/flat.rs', lines 25:0-25:27 -/
+@[global_simps, irreducible] def flat.SECTIONS : Std.Usize := 17#usize
+
+/-- [leap_kernel::flat::WIDTHS]
+    Source: 'src/flat.rs', lines 26:0-26:90 -/
+@[global_simps, irreducible]
+def flat.WIDTHS : Array Std.U64 17#usize :=
+  Array.make 17#usize [
+    12#u64, 12#u64, 4#u64, 24#u64, 12#u64, 32#u64, 32#u64, 4#u64, 1#u64, 8#u64,
+    4#u64, 8#u64, 8#u64, 8#u64, 4#u64, 8#u64, 1#u64
+    ]
+
+/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::end_section]:
+    Source: 'src/flat/writer.rs', lines 47:4-53:5 -/
+def flat.writer.Writer.end_section
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (self : flat.writer.Writer W) :
+  Result ((core.result.Result Unit core.io.error.Error) × (flat.writer.Writer
+    W))
+  := do
+  let i ← lift (Std.Usize.wrapping_sub self.current 1#usize)
+  let len ← Array.index_usize self.lens i
+  let i1 ← lift (Std.Usize.wrapping_sub self.current 1#usize)
+  let i2 ← Array.index_usize flat.WIDTHS i1
+  let left_val ← len % i2
+  if left_val = 0#u64
+  then
+    let a := Array.repeat 7#usize 0#u8
+    let i3 ← len % 8#u64
+    let i4 ← lift (Std.U64.wrapping_sub 8#u64 i3)
+    let i5 ← i4 % 8#u64
+    let i6 ← lift (UScalar.cast .Usize i5)
+    let s ←
+      core.array.Array.index (core.ops.index.IndexSlice
+        (core.slice.index.SliceIndexRangeToUsizeSlice Std.U8)) a
+        { «end» := i6 }
+    let (r, t) ← coreiowriteWriteInst.write_all self.w s
+    match r with
+    | core.result.Result.Ok _ =>
+      let i7 ← lift (Std.Usize.wrapping_add self.current 1#usize)
+      ok (core.result.Result.Ok (), { self with w := t, current := i7 })
+    | core.result.Result.Err _ => ok (r, { self with w := t })
+  else
+    let a ←
+      core.fmt.rt.Argument.new_display Usize.Insts.CoreFmtDisplay self.current
+    let _ ←
+      core.fmt.Arguments.new
+        (Array.make 38#usize [
+          13#u8, 98#u8, 97#u8, 115#u8, 101#u8, 32#u8, 115#u8, 101#u8, 99#u8,
+          116#u8, 105#u8, 111#u8, 110#u8, 32#u8, 192#u8, 21#u8, 32#u8, 101#u8,
+          110#u8, 100#u8, 115#u8, 32#u8, 105#u8, 110#u8, 115#u8, 105#u8,
+          100#u8, 101#u8, 32#u8, 97#u8, 32#u8, 114#u8, 101#u8, 99#u8, 111#u8,
+          114#u8, 100#u8, 0#u8
+          ]) (Array.make 1#usize [ a ])
+    fail panic
+
+/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::put]: loop 0:
+    Source: 'src/flat/writer.rs', lines 31:8-33:9 -/
+@[rust_loop]
+def flat.writer.Writer.put_loop
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (self : flat.writer.Writer W)
+  (id : Std.Usize) :
+  Result (_root_.Sum ((core.result.Result Unit core.io.error.Error) ×
+    (flat.writer.Writer W)) (flat.writer.Writer W))
+  := do
+  if self.current < id
+  then
+    let (r, self1) ←
+      flat.writer.Writer.end_section coreiowriteWriteInst coreioseekSeekInst
+        self
+    match r with
+    | core.result.Result.Ok _ =>
+      flat.writer.Writer.put_loop coreiowriteWriteInst coreioseekSeekInst self1
+        id
+    | core.result.Result.Err _ => ok (Sum.inl (r, self1))
+  else ok (Sum.inr self)
+partial_fixpoint
+
+/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::put]:
+    Source: 'src/flat/writer.rs', lines 29:4-37:5 -/
+def flat.writer.Writer.put
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (self : flat.writer.Writer W)
+  (id : Std.Usize) (bytes : Slice Std.U8) :
+  Result ((core.result.Result Unit core.io.error.Error) × (flat.writer.Writer
+    W))
+  := do
+  if id >= self.current
+  then
+    if id <= flat.SECTIONS
+    then
+      let s : _root_.Sum ((core.result.Result Unit core.io.error.Error) ×
+        (flat.writer.Writer W)) (flat.writer.Writer W) ←
+        flat.writer.Writer.put_loop coreiowriteWriteInst coreioseekSeekInst
+          self id
+      match s with
+      | Sum.inl p => ok p
+      | Sum.inr w =>
+        let (r, t) ← coreiowriteWriteInst.write_all w.w bytes
+        match r with
+        | core.result.Result.Ok _ =>
+          let i := Slice.len bytes
+          let i1 ← lift (UScalar.cast .U64 i)
+          let i2 ← lift (Std.Usize.wrapping_sub id 1#usize)
+          let i3 ← Array.index_usize w.lens i2
+          let i4 ← lift (Std.U64.wrapping_add i3 i1)
+          let a ← Array.update w.lens i2 i4
+          ok (core.result.Result.Ok (), { w with w := t, lens := a })
+        | core.result.Result.Err _ => ok (r, { w with w := t })
+    else
+      let a ← core.fmt.rt.Argument.new_display Usize.Insts.CoreFmtDisplay id
+      let _ ←
+        core.fmt.Arguments.new
+          (Array.make 38#usize [
+            13#u8, 98#u8, 97#u8, 115#u8, 101#u8, 32#u8, 115#u8, 101#u8, 99#u8,
+            116#u8, 105#u8, 111#u8, 110#u8, 32#u8, 192#u8, 21#u8, 32#u8,
+            119#u8, 114#u8, 105#u8, 116#u8, 116#u8, 101#u8, 110#u8, 32#u8,
+            111#u8, 117#u8, 116#u8, 32#u8, 111#u8, 102#u8, 32#u8, 111#u8,
+            114#u8, 100#u8, 101#u8, 114#u8, 0#u8
+            ]) (Array.make 1#usize [ a ])
+      fail panic
+  else
+    let a ← core.fmt.rt.Argument.new_display Usize.Insts.CoreFmtDisplay id
+    let _ ←
+      core.fmt.Arguments.new
+        (Array.make 38#usize [
+          13#u8, 98#u8, 97#u8, 115#u8, 101#u8, 32#u8, 115#u8, 101#u8, 99#u8,
+          116#u8, 105#u8, 111#u8, 110#u8, 32#u8, 192#u8, 21#u8, 32#u8, 119#u8,
+          114#u8, 105#u8, 116#u8, 116#u8, 101#u8, 110#u8, 32#u8, 111#u8,
+          117#u8, 116#u8, 32#u8, 111#u8, 102#u8, 32#u8, 111#u8, 114#u8, 100#u8,
+          101#u8, 114#u8, 0#u8
+          ]) (Array.make 1#usize [ a ])
+    fail panic
+
+/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::u32s]:
+    Source: 'src/flat/writer.rs', lines 39:4-41:5 -/
+def flat.writer.Writer.u32s
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (self : flat.writer.Writer W)
+  (id : Std.Usize) (words : Slice Std.U32) :
+  Result ((core.result.Result Unit core.io.error.Error) × (flat.writer.Writer
+    W))
+  := do
+  let s ←
+    bytemuck.cast_slice (bytemuck.no_uninit.NoUninit.Blanket
+      U32.Insts.BytemuckPodPod) (bytemuck.anybitpattern.AnyBitPattern.Blanket
+      U8.Insts.BytemuckPodPod) words
+  flat.writer.Writer.put coreiowriteWriteInst coreioseekSeekInst self id s
+
+/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::u64s]:
+    Source: 'src/flat/writer.rs', lines 43:4-45:5 -/
+def flat.writer.Writer.u64s
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (self : flat.writer.Writer W)
+  (id : Std.Usize) (words : Slice Std.U64) :
+  Result ((core.result.Result Unit core.io.error.Error) × (flat.writer.Writer
+    W))
+  := do
+  let s ←
+    bytemuck.cast_slice (bytemuck.no_uninit.NoUninit.Blanket
+      U64.Insts.BytemuckPodPod) (bytemuck.anybitpattern.AnyBitPattern.Blanket
+      U8.Insts.BytemuckPodPod) words
+  flat.writer.Writer.put coreiowriteWriteInst coreioseekSeekInst self id s
+
+/-- [leap_kernel::flat::HEADER]
+    Source: 'src/flat.rs', lines 30:0-30:58 -/
+@[global_simps, irreducible]
+def flat.HEADER : Result Std.U64 := do
+  let i ← 8#u64 * 7#u64
+  let i1 ← 8#u64 + i
+  let i2 ← i1 + 24#u64
+  let i3 ← lift (UScalar.cast .U64 flat.SECTIONS)
+  let i4 ← i3 * 32#u64
+  i2 + i4
+
+/-- [leap_kernel::flat::HASH]
+    Source: 'src/flat.rs', lines 29:0-29:58 -/
+@[global_simps, irreducible]
+def flat.HASH : Array Std.U8 24#usize :=
+  Array.make 24#usize [
+    108#u8, 101#u8, 97#u8, 112#u8, 45#u8, 115#u8, 112#u8, 108#u8, 105#u8,
+    116#u8, 109#u8, 105#u8, 120#u8, 51#u8, 50#u8, 45#u8, 118#u8, 49#u8, 0#u8,
+    0#u8, 0#u8, 0#u8, 0#u8, 0#u8
+    ]
+
+/-- [leap_kernel::flat::VERSION]
+    Source: 'src/flat.rs', lines 28:0-28:23 -/
+@[global_simps, irreducible] def flat.VERSION : Std.U64 := 9#u64
+
+/-- [leap_kernel::flat::MAGIC]
+    Source: 'src/flat.rs', lines 27:0-27:36 -/
+@[global_simps, irreducible]
+def flat.MAGIC : Array Std.U8 8#usize :=
+  Array.make 8#usize [
+    108#u8, 101#u8, 97#u8, 112#u8, 98#u8, 97#u8, 115#u8, 101#u8
+    ]
+
+/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::finish]: loop 1:
+    Source: 'src/flat/writer.rs', lines 62:8-64:9 -/
+@[rust_loop]
+def flat.writer.Writer.finish_loop0_loop0
+  (iter : core.array.iter.IntoIter Std.U64 17#usize) («end» : Std.U64) :
+  Result Std.U64
+  := do
+  let (o, iter1) ←
+    core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next iter
+  match o with
+  | none => ok «end»
+  | some len =>
+    let i ← lift (Std.U64.wrapping_add «end» len)
+    let i1 ← lift (Std.U64.wrapping_add i 7#u64)
+    let i2 ← lift (~~~ 7#u64)
+    let end1 ← lift (i1 &&& i2)
+    flat.writer.Writer.finish_loop0_loop0 iter1 end1
+partial_fixpoint
+
+/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::finish]: loop 2:
+    Source: 'src/flat/writer.rs', lines 68:8-70:9 -/
+@[rust_loop]
+def flat.writer.Writer.finish_loop0_loop1
+  (iter : core.array.iter.IntoIter Std.U64 6#usize)
+  (header : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let (o, iter1) ←
+    core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next iter
+  match o with
+  | none => ok header
+  | some n =>
+    let a ← lift (core.num.U64.to_le_bytes n)
+    let s ← lift (Array.to_slice a)
+    let header1 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 header s
+    flat.writer.Writer.finish_loop0_loop1 iter1 header1
+partial_fixpoint
+
+/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::finish]: loop 4:
+    Source: 'src/flat/writer.rs', lines 73:12-75:13 -/
+@[rust_loop]
+def flat.writer.Writer.finish_loop0_loop2_loop0
+  (iter : core.array.iter.IntoIter Std.U64 4#usize)
+  (header : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let (o, iter1) ←
+    core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next iter
+  match o with
+  | none => ok header
+  | some n =>
+    let a ← lift (core.num.U64.to_le_bytes n)
+    let s ← lift (Array.to_slice a)
+    let header1 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 header s
+    flat.writer.Writer.finish_loop0_loop2_loop0 iter1 header1
+partial_fixpoint
+
+/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::finish]: loop 3:
+    Source: 'src/flat/writer.rs', lines 72:8-77:9 -/
+@[rust_loop]
+def flat.writer.Writer.finish_loop0_loop2
+  (iter : core.iter.adapters.enumerate.Enumerate (core.array.iter.IntoIter
+  Std.U64 17#usize)) (header : alloc.vec.Vec Std.U8) (offset : Std.U64) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let (o, iter1) ←
+    core.iter.adapters.enumerate.IteratorEnumerate.next
+      (core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.U64
+      17#usize) iter
+  match o with
+  | none => ok header
+  | some p =>
+    let (i, len) := p
+    let i1 ← lift (Std.Usize.wrapping_add i 1#usize)
+    let i2 ← lift (UScalar.cast .U64 i1)
+    let i3 ← Array.index_usize flat.WIDTHS i
+    let i4 ← len / i3
+    let iter2 ←
+      Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
+        (Array.make 4#usize [ i2, i3, i4, offset ])
+    let header1 ← flat.writer.Writer.finish_loop0_loop2_loop0 iter2 header
+    let i5 ← lift (Std.U64.wrapping_add offset len)
+    let i6 ← lift (Std.U64.wrapping_add i5 7#u64)
+    let i7 ← lift (~~~ 7#u64)
+    let offset1 ← lift (i6 &&& i7)
+    flat.writer.Writer.finish_loop0_loop2 iter1 header1 offset1
+partial_fixpoint
+
+/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::finish]: loop 0:
+    Source: 'src/flat/writer.rs', lines 57:8-84:5 -/
+@[rust_loop]
+def flat.writer.Writer.finish_loop0
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (self : flat.writer.Writer W)
+  (count : Std.Usize) (source : (Std.U64 × Std.U64)) :
+  Result (core.result.Result W core.io.error.Error)
+  := do
+  if self.current <= flat.SECTIONS
+  then
+    let (r, self1) ←
+      flat.writer.Writer.end_section coreiowriteWriteInst coreioseekSeekInst
+        self
+    match r with
+    | core.result.Result.Ok _ =>
+      flat.writer.Writer.finish_loop0 coreiowriteWriteInst coreioseekSeekInst
+        self1 count source
+    | core.result.Result.Err e => ok (core.result.Result.Err e)
+  else
+    let i ← flat.HEADER
+    let i1 ← lift (UScalar.cast .Usize i)
+    let header := alloc.vec.Vec.with_capacity Std.U8 i1
+    let iter ←
+      Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
+        self.lens
+    let «end» ← flat.writer.Writer.finish_loop0_loop0 iter i
+    let s ← lift (Array.to_slice flat.MAGIC)
+    let header1 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 header s
+    let a ← lift (core.num.U64.to_le_bytes flat.VERSION)
+    let s1 ← lift (Array.to_slice a)
+    let header2 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 header1 s1
+    let s2 ← lift (Array.to_slice flat.HASH)
+    let header3 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 header2 s2
+    let i2 ← flat.fingerprint
+    let (i3, i4) := source
+    let i5 ← lift (UScalar.cast .U64 count)
+    let i6 ← lift (UScalar.cast .U64 flat.SECTIONS)
+    let iter1 ←
+      Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
+        (Array.make 6#usize [ i2, i3, i4, i5, i6, «end» ])
+    let header4 ← flat.writer.Writer.finish_loop0_loop1 iter1 header3
+    let ii ←
+      Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
+        self.lens
+    let iter2 ←
+      core.iter.traits.iterator.Iterator.enumerate.trait_default
+        (core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.U64
+        17#usize) ii
+    let header5 ← flat.writer.Writer.finish_loop0_loop2 iter2 header4 i
+    let (r, t) ←
+      coreioseekSeekInst.seek self.w (core.io.seek.SeekFrom.Start 0#u64)
+    match r with
+    | core.result.Result.Ok _ =>
+      let s3 := alloc.vec.Vec.deref header5
+      let (r1, t1) ← coreiowriteWriteInst.write_all t s3
+      match r1 with
+      | core.result.Result.Ok _ =>
+        let (r2, t2) ←
+          coreioseekSeekInst.seek t1 (core.io.seek.SeekFrom.Start «end»)
+        match r2 with
+        | core.result.Result.Ok _ =>
+          let (r3, t3) ← coreiowriteWriteInst.flush t2
+          match r3 with
+          | core.result.Result.Ok _ => ok (core.result.Result.Ok t3)
+          | core.result.Result.Err e => ok (core.result.Result.Err e)
+        | core.result.Result.Err e => ok (core.result.Result.Err e)
+      | core.result.Result.Err e => ok (core.result.Result.Err e)
+    | core.result.Result.Err e => ok (core.result.Result.Err e)
+partial_fixpoint
+
+/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::finish]:
+    Source: 'src/flat/writer.rs', lines 56:4-84:5 -/
+@[reducible]
+def flat.writer.Writer.finish
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (self : flat.writer.Writer W)
+  (count : Std.Usize) (source : (Std.U64 × Std.U64)) :
+  Result (core.result.Result W core.io.error.Error)
+  := do
+  flat.writer.Writer.finish_loop0 coreiowriteWriteInst coreioseekSeekInst self
+    count source
+
 /-- [leap_kernel::flat::NODES]
     Source: 'src/flat.rs', lines 8:0-8:34 -/
 @[global_simps, irreducible] def flat.NODES : Std.Usize := 1#usize
@@ -99225,52 +99642,6 @@ def expr_ast.Node.Insts.CoreMarkerStructuralPartialEq :
 /-- [leap_kernel::flat::BOOTSTRAP]
     Source: 'src/flat.rs', lines 24:0-24:39 -/
 @[global_simps, irreducible] def flat.BOOTSTRAP : Std.Usize := 17#usize
-
-/-- [leap_kernel::flat::SECTIONS]
-    Source: 'src/flat.rs', lines 25:0-25:27 -/
-@[global_simps, irreducible] def flat.SECTIONS : Std.Usize := 17#usize
-
-/-- [leap_kernel::flat::WIDTHS]
-    Source: 'src/flat.rs', lines 26:0-26:90 -/
-@[global_simps, irreducible]
-def flat.WIDTHS : Array Std.U64 17#usize :=
-  Array.make 17#usize [
-    12#u64, 12#u64, 4#u64, 24#u64, 12#u64, 32#u64, 32#u64, 4#u64, 1#u64, 8#u64,
-    4#u64, 8#u64, 8#u64, 8#u64, 4#u64, 8#u64, 1#u64
-    ]
-
-/-- [leap_kernel::flat::MAGIC]
-    Source: 'src/flat.rs', lines 27:0-27:36 -/
-@[global_simps, irreducible]
-def flat.MAGIC : Array Std.U8 8#usize :=
-  Array.make 8#usize [
-    108#u8, 101#u8, 97#u8, 112#u8, 98#u8, 97#u8, 115#u8, 101#u8
-    ]
-
-/-- [leap_kernel::flat::VERSION]
-    Source: 'src/flat.rs', lines 28:0-28:23 -/
-@[global_simps, irreducible] def flat.VERSION : Std.U64 := 9#u64
-
-/-- [leap_kernel::flat::HASH]
-    Source: 'src/flat.rs', lines 29:0-29:58 -/
-@[global_simps, irreducible]
-def flat.HASH : Array Std.U8 24#usize :=
-  Array.make 24#usize [
-    108#u8, 101#u8, 97#u8, 112#u8, 45#u8, 115#u8, 112#u8, 108#u8, 105#u8,
-    116#u8, 109#u8, 105#u8, 120#u8, 51#u8, 50#u8, 45#u8, 118#u8, 49#u8, 0#u8,
-    0#u8, 0#u8, 0#u8, 0#u8, 0#u8
-    ]
-
-/-- [leap_kernel::flat::HEADER]
-    Source: 'src/flat.rs', lines 30:0-30:58 -/
-@[global_simps, irreducible]
-def flat.HEADER : Result Std.U64 := do
-  let i ← 8#u64 * 7#u64
-  let i1 ← 8#u64 + i
-  let i2 ← i1 + 24#u64
-  let i3 ← lift (UScalar.cast .U64 flat.SECTIONS)
-  let i4 ← i3 * 32#u64
-  i2 + i4
 
 /-- Trait implementation: [leap_kernel::flat::{impl core::clone::Clone for leap_kernel::flat::Mapped}]
     Source: 'src/flat.rs', lines 36:9-36:14 -/
@@ -112552,6 +112923,3293 @@ def snapshot.decode.DeclEntries.Insts.Leap_kernelStorageDecoderPairU32ArcDecl :
     snapshot.decode.DeclEntries.Insts.Leap_kernelStorageDecoderPairU32ArcDecl.decoded_bytes
 }
 
+/-- [leap_kernel::snapshot::encode::narrow]:
+    Source: 'src/snapshot/encode.rs', lines 10:0-12:1 -/
+def snapshot.encode.narrow (n : Std.Usize) : Result Std.U32 := do
+  let r ← core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from n
+  core.result.Result.expect core.num.error.TryFromIntError.Insts.CoreFmtDebug r
+    (toStr "snapshot exceeds u32 representation")
+
+/-- [leap_kernel::snapshot::encode::{leap_kernel::snapshot::encode::Pools}::new]:
+    Source: 'src/snapshot/encode.rs', lines 14:4-16:5 -/
+def snapshot.encode.Pools.new
+  (words_base : Std.U32) (bytes_base : Std.U64) :
+  Result snapshot.encode.Pools
+  := do
+  ok
+    {
+      words_base,
+      bytes_base,
+      words := (alloc.vec.Vec.new Std.U32),
+      bytes := (alloc.vec.Vec.new Std.U8)
+    }
+
+/-- [leap_kernel::snapshot::encode::{leap_kernel::snapshot::encode::Pools}::words_pos]:
+    Source: 'src/snapshot/encode.rs', lines 17:4-21:5 -/
+def snapshot.encode.Pools.words_pos
+  (self : snapshot.encode.Pools) : Result Std.U32 := do
+  let i := alloc.vec.Vec.len self.words
+  let i1 ← snapshot.encode.narrow i
+  let o ← lift (U32.checked_add self.words_base i1)
+  core.option.Option.expect o (toStr "snapshot exceeds u32 representation")
+
+/-- [leap_kernel::snapshot::encode::{leap_kernel::snapshot::encode::Pools}::words]:
+    Source: 'src/snapshot/encode.rs', lines 22:4-27:5 -/
+def snapshot.encode.Pools.impl.words
+  (self : snapshot.encode.Pools) (words : Slice Std.U32) :
+  Result ((Std.U32 × Std.U32) × snapshot.encode.Pools)
+  := do
+  let start ← snapshot.encode.Pools.words_pos self
+  let v ← alloc.vec.Vec.extend_from_slice core.clone.CloneU32 self.words words
+  let _ ← snapshot.encode.Pools.words_pos { self with words := v }
+  let i := Slice.len words
+  let i1 ← snapshot.encode.narrow i
+  ok ((start, i1), { self with words := v })
+
+/-- [leap_kernel::snapshot::encode::{leap_kernel::snapshot::encode::Pools}::bytes]:
+    Source: 'src/snapshot/encode.rs', lines 28:4-35:5 -/
+def snapshot.encode.Pools.impl.bytes
+  (self : snapshot.encode.Pools) (bytes : Slice Std.U8) :
+  Result ((Array Std.U32 3#usize) × snapshot.encode.Pools)
+  := do
+  let i := alloc.vec.Vec.len self.bytes
+  let i1 ← lift (UScalar.cast .U64 i)
+  let o ← lift (U64.checked_add self.bytes_base i1)
+  let offset ← core.option.Option.expect o (toStr "snapshot bytes overflow")
+  let v ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 self.bytes bytes
+  let i2 ← lift (UScalar.cast .U32 offset)
+  let i3 ← lift (Std.UScalar.wrapping_shr_IScalar offset 32#i32)
+  let i4 ← lift (UScalar.cast .U32 i3)
+  let i5 := Slice.len bytes
+  let i6 ← snapshot.encode.narrow i5
+  ok (Array.make 3#usize [ i2, i4, i6 ], { self with bytes := v })
+
+/-- [leap_kernel::snapshot::encode::shared_base_image::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::hint_index::HintIndex>,), bool> for leap_kernel::snapshot::encode::shared_base_image::{closure}<'_0, '_1>}::call_once]:
+    Source: 'src/snapshot/encode.rs', lines 58:53-58:84 -/
+def
+  snapshot.encode.shared_base_image.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcHintIndexBool.call_once
+  (c : snapshot.encode.shared_base_image.closure)
+  (tupled_args : alloc.sync.Arc hint_index.HintIndex) :
+  Result Bool
+  := do
+  let hi ← lift (alloc.sync.Arc.deref tupled_args)
+  let a ← hint_index.HintIndex.impl.image hi
+  alloc.sync.Arc.ptr_eq alloc.alloc.Global a c
+
+/-- Trait implementation: [leap_kernel::snapshot::encode::shared_base_image::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::hint_index::HintIndex>,), bool> for leap_kernel::snapshot::encode::shared_base_image::{closure}<'_0, '_1>}]
+    Source: 'src/snapshot/encode.rs', lines 58:53-58:84 -/
+@[reducible]
+def
+  snapshot.encode.shared_base_image.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcHintIndexBool
+  : core.ops.function.FnOnce snapshot.encode.shared_base_image.closure
+  (alloc.sync.Arc hint_index.HintIndex) Bool := {
+  call_once :=
+    snapshot.encode.shared_base_image.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcHintIndexBool.call_once
+}
+
+/-- [leap_kernel::snapshot::encode::shared_base_image]:
+    Source: 'src/snapshot/encode.rs', lines 40:0-64:1 -/
+def snapshot.encode.shared_base_image
+  (input : parse.Input) : Result (Option (alloc.sync.Arc flat.Image)) := do
+  let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
+  let o ← storage.producer.Arena.image_prefix s.nodes
+  match o with
+  | some p =>
+    let (img, n_nodes) := p
+    let o1 ← storage.producer.Arena.image_prefix s.meta
+    match o1 with
+    | some p1 =>
+      let (m_img, n_meta) := p1
+      let o2 ← storage.producer.Arena.image_prefix input.t.u.levels
+      match o2 with
+      | some p2 =>
+        let (l_img, n_levels) := p2
+        let a ← env.Environment.impl.names input.env
+        let o3 ← storage.producer.Arena.image_prefix a
+        match o3 with
+        | some p3 =>
+          let (nm_img, n_names) := p3
+          let a1 ← env.Environment.impl.name_keys input.env
+          let o4 ← storage.producer.Arena.image_prefix a1
+          match o4 with
+          | some p4 =>
+            let (nk_img, n_name_keys) := p4
+            let m ← env.Environment.impl.decls input.env
+            let o5 ←
+              storage.producer.Map.image_prefix U32.Insts.CoreHashHash
+                core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m
+            match o5 with
+            | some p5 =>
+              let (d_img, n_decls) := p5
+              let b ← alloc.sync.Arc.ptr_eq alloc.alloc.Global img m_img
+              if b
+              then
+                let b1 ← alloc.sync.Arc.ptr_eq alloc.alloc.Global img l_img
+                if b1
+                then
+                  let b2 ← alloc.sync.Arc.ptr_eq alloc.alloc.Global img nm_img
+                  if b2
+                  then
+                    let b3 ←
+                      alloc.sync.Arc.ptr_eq alloc.alloc.Global img nk_img
+                    if b3
+                    then
+                      let b4 ←
+                        alloc.sync.Arc.ptr_eq alloc.alloc.Global img d_img
+                      if b4
+                      then
+                        let i ← lift (alloc.sync.Arc.deref img)
+                        let i1 ← flat.Image.records i flat.NODES
+                        if n_nodes = i1
+                        then
+                          let i2 ← lift (alloc.sync.Arc.deref img)
+                          let i3 ← flat.Image.records i2 flat.META
+                          if n_meta = i3
+                          then
+                            let i4 ← lift (alloc.sync.Arc.deref img)
+                            let i5 ← flat.Image.records i4 flat.LEVELS
+                            if n_levels = i5
+                            then
+                              let i6 ← lift (alloc.sync.Arc.deref img)
+                              let i7 ← flat.Image.records i6 flat.NAMES
+                              if n_names = i7
+                              then
+                                let i8 ← lift (alloc.sync.Arc.deref img)
+                                let i9 ← flat.Image.records i8 flat.NAMES
+                                if n_name_keys = i9
+                                then
+                                  let i10 ← lift (alloc.sync.Arc.deref img)
+                                  let i11 ← flat.Image.records i10 flat.DECLS
+                                  if n_decls = i11
+                                  then
+                                    let s1 ←
+                                      term.Terms.Insts.CoreOpsDerefDerefStorage.deref
+                                        input.t
+                                    let o6 ←
+                                      core.option.Option.as_ref s1.hints.packed
+                                    let b5 ←
+                                      core.option.Option.is_some_and
+                                        snapshot.encode.shared_base_image.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcHintIndexBool
+                                        o6 img
+                                    if b5
+                                    then ok (some img)
+                                    else ok none
+                                  else ok none
+                                else ok none
+                              else ok none
+                            else ok none
+                          else ok none
+                        else ok none
+                      else ok none
+                    else ok none
+                  else ok none
+                else ok none
+              else ok none
+            | none => ok none
+          | none => ok none
+        | none => ok none
+      | none => ok none
+    | none => ok none
+  | none => ok none
+
+/-- [leap_kernel::snapshot::encode::encode_decl_record]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 124:12-127:13 -/
+@[rust_loop]
+def snapshot.encode.encode_decl_record_loop
+  (iter : core.slice.iter.Iter env.Rule) («name» : Std.U32) (d : env.Decl)
+  (pool : snapshot.encode.Pools) (ps : Std.U32) (nps : Std.U32)
+  (params : Std.Usize) (indices : Std.Usize) (motives : Std.Usize)
+  (minors : Std.Usize) (rules : alloc.vec.Vec env.Rule) (k : Bool)
+  (induct : Std.U32) (offset : Std.U32) :
+  Result (env.Decl × snapshot.encode.Pools)
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (d, pool)
+  | some rule =>
+    let i ← snapshot.encode.narrow rule.nfields
+    let s ←
+      lift (Array.to_slice (Array.make 3#usize [ rule.ctor, i, rule.rhs ]))
+    let v ← alloc.vec.Vec.extend_from_slice core.clone.CloneU32 pool.words s
+    snapshot.encode.encode_decl_record_loop iter1 «name» d
+      { pool with words := v } ps nps params indices motives minors rules k
+      induct offset
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::encode_decl_record]:
+    Source: 'src/snapshot/encode.rs', lines 66:0-171:1 -/
+def snapshot.encode.encode_decl_record
+  («name» : Std.U32) (d : env.Decl) (pool : snapshot.encode.Pools) :
+  Result ((Array Std.U32 8#usize) × snapshot.encode.Pools)
+  := do
+  let s := alloc.vec.Vec.deref d.params
+  let ((ps, nps), pool1) ← snapshot.encode.Pools.impl.words pool s
+  let (d1, pool2, kind, payload) ←
+    match d.kind with
+    | env.Kind.Axiom => ok (d, pool1, 0#u32, alloc.vec.Vec.new Std.U32)
+    | env.Kind.Definition value hints =>
+      do
+      let (tag, height) ←
+        match hints with
+        | env.Hints.Opaque => ok (0#u32, 0#u32)
+        | env.Hints.Abbrev => ok (1#u32, 0#u32)
+        | env.Hints.Regular h => ok (2#u32, h)
+      let y ←
+        lift (Std.Array.to_slice (Array.make 3#usize [ value, tag, height ] :
+          Array Std.U32 3#usize))
+      let ret := alloc.slice.Slice.into_vec y
+      ok (d, pool1, 1#u32, ret)
+    | env.Kind.Opaque => ok (d, pool1, 2#u32, alloc.vec.Vec.new Std.U32)
+    | env.Kind.Inductive params indices ctors recursive reflexive nested all
+      result index =>
+      do
+      let s1 := alloc.vec.Vec.deref ctors
+      let ((cs, ncs), pool3) ← snapshot.encode.Pools.impl.words pool1 s1
+      let s2 := alloc.vec.Vec.deref all
+      let ((all1, nall), pool4) ← snapshot.encode.Pools.impl.words pool3 s2
+      let i ← snapshot.encode.narrow params
+      let i1 ← snapshot.encode.narrow indices
+      let i2 ← lift (UScalar.cast_fromBool .U32 recursive)
+      let i3 ← lift (UScalar.cast_fromBool .U32 reflexive)
+      let i4 ← snapshot.encode.narrow nested
+      let y ←
+        lift (Std.Array.to_slice
+          (Array.make 11#usize [
+             i, i1, i2, cs, ncs, all1, nall, i3, i4, result, index
+             ] : Array Std.U32 11#usize))
+      let ret := alloc.slice.Slice.into_vec y
+      ok (d, pool4, 3#u32, ret)
+    | env.Kind.Constructor induct params fields =>
+      do
+      let i ← snapshot.encode.narrow params
+      let i1 ← snapshot.encode.narrow fields
+      let y ←
+        lift (Std.Array.to_slice (Array.make 3#usize [ induct, i, i1 ] : Array
+          Std.U32 3#usize))
+      let ret := alloc.slice.Slice.into_vec y
+      ok (d, pool1, 4#u32, ret)
+    | env.Kind.Recursor params indices motives minors rules k induct =>
+      do
+      let offset ← snapshot.encode.Pools.words_pos pool1
+      let iter ←
+        SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
+          alloc.alloc.Global rules
+      let (d2, pool3) ←
+        snapshot.encode.encode_decl_record_loop iter «name» d pool1 ps nps
+          params indices motives minors rules k induct offset
+      let _ ← snapshot.encode.Pools.words_pos pool3
+      let i ← snapshot.encode.narrow params
+      let i1 ← snapshot.encode.narrow indices
+      let i2 ← snapshot.encode.narrow motives
+      let i3 ← snapshot.encode.narrow minors
+      let i4 ← lift (UScalar.cast_fromBool .U32 k)
+      let i5 := alloc.vec.Vec.len rules
+      let i6 ← snapshot.encode.narrow i5
+      let y ←
+        lift (Std.Array.to_slice
+          (Array.make 8#usize [ i, i1, i2, i3, i4, induct, offset, i6 ] : Array
+          Std.U32 8#usize))
+      let ret := alloc.slice.Slice.into_vec y
+      ok (d2, pool3, 5#u32, ret)
+    | env.Kind.Quot s1 =>
+      do
+      let s2 ← alloc.string.String.as_bytes s1
+      let (a, pool3) ← snapshot.encode.Pools.impl.bytes pool1 s2
+      let s3 ← lift (Array.to_slice a)
+      let v ← alloc.slice.Slice.to_vec core.clone.CloneU32 s3
+      ok (d, pool3, 6#u32, v)
+  let o ←
+    core.option.Option.as_deref (core.ops.deref.DerefArc env.Identity)
+      d1.identity
+  match o with
+  | none =>
+    let payload1 ← alloc.vec.Vec.push payload 0#u32
+    let s1 := alloc.vec.Vec.deref payload1
+    let ((payload2, n), pool3) ← snapshot.encode.Pools.impl.words pool2 s1
+    let i ← lift (UScalar.cast_fromBool .U32 d1.unsafe_)
+    let i1 ← lift (UScalar.cast_fromBool .U32 d1.partial)
+    let i2 ← lift (Std.UScalar.wrapping_shl_IScalar i1 1#i32)
+    let i3 ← lift (i ||| i2)
+    ok (Array.make 8#usize [ «name», ps, nps, d1.ty, kind, i3, payload2, n ],
+      pool3)
+  | some i =>
+    match i with
+    | env.Identity.Body value «theorem» =>
+      if «theorem»
+      then
+        let s1 ← lift (Array.to_slice (Array.make 2#usize [ 2#u32, value ]))
+        let payload1 ←
+          alloc.vec.Vec.extend_from_slice core.clone.CloneU32 payload s1
+        let s2 := alloc.vec.Vec.deref payload1
+        let ((payload2, n), pool3) ← snapshot.encode.Pools.impl.words pool2 s2
+        let i1 ← lift (UScalar.cast_fromBool .U32 d1.unsafe_)
+        let i2 ← lift (UScalar.cast_fromBool .U32 d1.partial)
+        let i3 ← lift (Std.UScalar.wrapping_shl_IScalar i2 1#i32)
+        let i4 ← lift (i1 ||| i3)
+        ok
+          (Array.make 8#usize [ «name», ps, nps, d1.ty, kind, i4, payload2, n ],
+          pool3)
+      else
+        let s1 ← lift (Array.to_slice (Array.make 2#usize [ 1#u32, value ]))
+        let payload1 ←
+          alloc.vec.Vec.extend_from_slice core.clone.CloneU32 payload s1
+        let s2 := alloc.vec.Vec.deref payload1
+        let ((payload2, n), pool3) ← snapshot.encode.Pools.impl.words pool2 s2
+        let i1 ← lift (UScalar.cast_fromBool .U32 d1.unsafe_)
+        let i2 ← lift (UScalar.cast_fromBool .U32 d1.partial)
+        let i3 ← lift (Std.UScalar.wrapping_shl_IScalar i2 1#i32)
+        let i4 ← lift (i1 ||| i3)
+        ok
+          (Array.make 8#usize [ «name», ps, nps, d1.ty, kind, i4, payload2, n ],
+          pool3)
+    | env.Identity.Theorem fingerprint =>
+      let i1 ← Shared0U128.Insts.CoreOpsBitShrI32U128.shr fingerprint 96#i32
+      let i2 ← lift (UScalar.cast .U32 i1)
+      let i3 ← Shared0U128.Insts.CoreOpsBitShrI32U128.shr fingerprint 64#i32
+      let i4 ← lift (UScalar.cast .U32 i3)
+      let i5 ← Shared0U128.Insts.CoreOpsBitShrI32U128.shr fingerprint 32#i32
+      let i6 ← lift (UScalar.cast .U32 i5)
+      let i7 ← lift (UScalar.cast .U32 fingerprint)
+      let s1 ←
+        lift (Array.to_slice (Array.make 5#usize [ 5#u32, i2, i4, i6, i7 ]))
+      let payload1 ←
+        alloc.vec.Vec.extend_from_slice core.clone.CloneU32 payload s1
+      let s2 := alloc.vec.Vec.deref payload1
+      let ((payload2, n), pool3) ← snapshot.encode.Pools.impl.words pool2 s2
+      let i8 ← lift (UScalar.cast_fromBool .U32 d1.unsafe_)
+      let i9 ← lift (UScalar.cast_fromBool .U32 d1.partial)
+      let i10 ← lift (Std.UScalar.wrapping_shl_IScalar i9 1#i32)
+      let i11 ← lift (i8 ||| i10)
+      ok
+        (Array.make 8#usize [ «name», ps, nps, d1.ty, kind, i11, payload2, n ],
+        pool3)
+    | env.Identity.Inductive params indices ctors all nested recursive
+      reflexive unsafe_ =>
+      let s1 := alloc.vec.Vec.deref ctors
+      let ((cs, ncs), pool3) ← snapshot.encode.Pools.impl.words pool2 s1
+      let s2 := alloc.vec.Vec.deref all
+      let ((all1, nall), pool4) ← snapshot.encode.Pools.impl.words pool3 s2
+      let i1 ← snapshot.encode.narrow params
+      let i2 ← snapshot.encode.narrow indices
+      let i3 ← snapshot.encode.narrow nested
+      let i4 ← lift (UScalar.cast_fromBool .U32 recursive)
+      let i5 ← lift (UScalar.cast_fromBool .U32 reflexive)
+      let i6 ← lift (UScalar.cast_fromBool .U32 unsafe_)
+      let s3 ←
+        lift (Array.to_slice
+          (Array.make 11#usize [
+            3#u32, i1, i2, i3, i4, i5, cs, ncs, all1, nall, i6
+            ]))
+      let payload1 ←
+        alloc.vec.Vec.extend_from_slice core.clone.CloneU32 payload s3
+      let s4 := alloc.vec.Vec.deref payload1
+      let ((payload2, n), pool5) ← snapshot.encode.Pools.impl.words pool4 s4
+      let i7 ← lift (UScalar.cast_fromBool .U32 d1.unsafe_)
+      let i8 ← lift (UScalar.cast_fromBool .U32 d1.partial)
+      let i9 ← lift (Std.UScalar.wrapping_shl_IScalar i8 1#i32)
+      let i10 ← lift (i7 ||| i9)
+      ok
+        (Array.make 8#usize [ «name», ps, nps, d1.ty, kind, i10, payload2, n ],
+        pool5)
+    | env.Identity.Constructor induct params fields unsafe_ =>
+      let i1 ← snapshot.encode.narrow params
+      let i2 ← snapshot.encode.narrow fields
+      let i3 ← lift (UScalar.cast_fromBool .U32 unsafe_)
+      let s1 ←
+        lift (Array.to_slice
+          (Array.make 5#usize [ 4#u32, induct, i1, i2, i3 ]))
+      let payload1 ←
+        alloc.vec.Vec.extend_from_slice core.clone.CloneU32 payload s1
+      let s2 := alloc.vec.Vec.deref payload1
+      let ((payload2, n), pool3) ← snapshot.encode.Pools.impl.words pool2 s2
+      let i4 ← lift (UScalar.cast_fromBool .U32 d1.unsafe_)
+      let i5 ← lift (UScalar.cast_fromBool .U32 d1.partial)
+      let i6 ← lift (Std.UScalar.wrapping_shl_IScalar i5 1#i32)
+      let i7 ← lift (i4 ||| i6)
+      ok (Array.make 8#usize [ «name», ps, nps, d1.ty, kind, i7, payload2, n ],
+        pool3)
+
+/-- [leap_kernel::snapshot::encode::hashes_from_base_table]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 177:4-187:5 -/
+@[rust_loop]
+def snapshot.encode.hashes_from_base_table_loop
+  (iter : core.slice.iter.Iter Std.U64) (base_len : Std.Usize)
+  (hashes : alloc.vec.Vec Std.U32) (seen_bits : alloc.vec.Vec Std.U64)
+  (seen : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × Std.Usize)
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (hashes, seen)
+  | some entry =>
+    if entry != 0#u64
+    then
+      let i ← lift (UScalar.cast .U32 entry)
+      let o1 ← lift (U32.checked_sub i 1#u32)
+      let i1 ← core.option.Option.expect o1 (toStr "invalid base table slot")
+      let id ← lift (UScalar.cast .Usize i1)
+      massert (id < base_len)
+      let i2 ← lift (id &&& 63#usize)
+      let mask ← lift (Std.UScalar.wrapping_shl_UScalar 1#u64 i2)
+      let i3 ← lift (Std.UScalar.wrapping_shr_IScalar id 6#i32)
+      let i4 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64)
+          seen_bits i3
+      let i5 ← lift (i4 &&& mask)
+      massert (i5 = 0#u64)
+      let i6 ← lift (Std.UScalar.wrapping_shr_IScalar id 6#i32)
+      let (i7, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U64)
+          seen_bits i6
+      let i8 ← lift (i7 ||| mask)
+      let i9 ← lift (Std.UScalar.wrapping_shr_IScalar entry 32#i32)
+      let (_, index_mut_back1) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          hashes id
+      let i10 ← lift (UScalar.cast .U32 i9)
+      let seen1 ← lift (Std.Usize.wrapping_add seen 1#usize)
+      let hashes1 := index_mut_back1 i10
+      let seen_bits1 := index_mut_back i8
+      snapshot.encode.hashes_from_base_table_loop iter1 base_len hashes1
+        seen_bits1 seen1
+    else
+      snapshot.encode.hashes_from_base_table_loop iter1 base_len hashes
+        seen_bits seen
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::hashes_from_base_table]:
+    Source: 'src/snapshot/encode.rs', lines 173:0-190:1 -/
+def snapshot.encode.hashes_from_base_table
+  (old_table : Slice Std.U64) (base_len : Std.Usize) (total_len : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  let hashes ← alloc.vec.from_elem core.clone.CloneU32 0#u32 total_len
+  let i ← core.num.Usize.div_ceil base_len 64#usize
+  let seen_bits ← alloc.vec.from_elem core.clone.CloneU64 0#u64 i
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      old_table
+  let (hashes1, seen) ←
+    snapshot.encode.hashes_from_base_table_loop iter base_len hashes seen_bits
+      0#usize
+  if seen = base_len
+  then ok hashes1
+  else
+    let _ ← core.fmt.Arguments.from_str (toStr "incomplete base hash table")
+    fail panic
+
+/-- [leap_kernel::snapshot::encode::old_hint_key]:
+    Source: 'src/snapshot/encode.rs', lines 193:0-203:1 -/
+def snapshot.encode.old_hint_key
+  (nk : Std.U32) (old_nodes : Std.U32) (node_count : Std.U32)
+  (old_names : Std.U32) (name_count : Std.U32) :
+  Result (Option Std.U32)
+  := do
+  if nk < old_nodes
+  then ok (some nk)
+  else
+    let s : _root_.Sum _ (Option Std.U32) ←
+      if nk >= node_count
+      then
+        do
+        let i ← lift (Std.U32.wrapping_add node_count old_names)
+        if nk < i
+        then
+          let i1 ← lift (Std.U32.wrapping_sub nk node_count)
+          let i2 ← lift (Std.U32.wrapping_add old_nodes i1)
+          ok (Sum.inr (some i2))
+        else ok (Sum.inl ())
+      else ok (Sum.inl ())
+    match s with
+    | Sum.inl _ =>
+      let i ← lift (Std.U32.wrapping_add node_count name_count)
+      if nk = i
+      then
+        let i1 ← lift (Std.U32.wrapping_add old_nodes old_names)
+        ok (some i1)
+      else ok none
+    | Sum.inr o => ok o
+
+/-- [leap_kernel::snapshot::encode::stream_hint_table::CHUNK]
+    Source: 'src/snapshot/encode.rs', lines 212:4-212:32 -/
+@[global_simps, irreducible]
+def snapshot.encode.stream_hint_table.CHUNK : Std.Usize := 16384#usize
+
+/-- [leap_kernel::snapshot::encode::stream_hint_table]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 215:4-226:1 -/
+@[rust_loop]
+def snapshot.encode.stream_hint_table_loop
+  {W : Type _} {T1 : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (coreopsfunctionFnMutT1TupleU32U32Inst : core.ops.function.FnMut T1 Std.U32
+  Std.U32) (iter : core.ops.range.Range Std.U32) (out : flat.writer.Writer W)
+  (bucket_len : T1) (buf : alloc.vec.Vec Std.U32) (offset : Std.U32) :
+  Result ((core.result.Result Std.U32 core.io.error.Error) ×
+    (flat.writer.Writer W))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepU32 iter
+  match o with
+  | none =>
+    let buf1 ← alloc.vec.Vec.push buf offset
+    let s := alloc.vec.Vec.deref buf1
+    let (r, out1) ←
+      flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+        flat.HINT_TABLE s
+    match r with
+    | core.result.Result.Ok _ => ok (core.result.Result.Ok offset, out1)
+    | core.result.Result.Err e => ok (core.result.Result.Err e, out1)
+  | some nk =>
+    let buf1 ← alloc.vec.Vec.push buf offset
+    let i := alloc.vec.Vec.len buf1
+    let s : _root_.Sum _ ((core.result.Result Std.U32 core.io.error.Error) × _)
+      ←
+      if i = snapshot.encode.stream_hint_table.CHUNK
+      then
+        do
+        let s1 := alloc.vec.Vec.deref buf1
+        let (r, out1) ←
+          flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+            flat.HINT_TABLE s1
+        match r with
+        | core.result.Result.Ok _ =>
+          let buf2 ← alloc.vec.Vec.clear alloc.alloc.Global buf1
+          ok (Sum.inl (out1, buf2, iter1))
+        | core.result.Result.Err e =>
+          ok (Sum.inr (core.result.Result.Err e, out1))
+      else ok (Sum.inl (out, buf1, iter1))
+    match s with
+    | Sum.inl t =>
+      let (out1, buf2, iter2) := t
+      let (i1, bucket_len1) ←
+        coreopsfunctionFnMutT1TupleU32U32Inst.call_mut bucket_len nk
+      let o1 ← lift (U32.checked_add offset i1)
+      let offset1 ← core.option.Option.expect o1 (toStr "hint index exhausted")
+      snapshot.encode.stream_hint_table_loop coreiowriteWriteInst
+        coreioseekSeekInst coreopsfunctionFnMutT1TupleU32U32Inst iter2 out1
+        bucket_len1 buf2 offset1
+    | Sum.inr p => ok p
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::stream_hint_table]:
+    Source: 'src/snapshot/encode.rs', lines 207:0-226:1 -/
+def snapshot.encode.stream_hint_table
+  {W : Type _} {T1 : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (coreopsfunctionFnMutT1TupleU32U32Inst : core.ops.function.FnMut T1 Std.U32
+  Std.U32) (out : flat.writer.Writer W) (total_keys : Std.U32)
+  (bucket_len : T1) :
+  Result ((core.result.Result Std.U32 core.io.error.Error) ×
+    (flat.writer.Writer W))
+  := do
+  let buf :=
+    alloc.vec.Vec.with_capacity Std.U32 snapshot.encode.stream_hint_table.CHUNK
+  snapshot.encode.stream_hint_table_loop coreiowriteWriteInst
+    coreioseekSeekInst coreopsfunctionFnMutT1TupleU32U32Inst
+    { start := 0#u32, «end» := total_keys } out bucket_len buf 0#u32
+
+/-- [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnMut<(u32,), u32> for leap_kernel::snapshot::encode::write_hints_extending::{closure#2}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, W>}::call_mut]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 559:14-559:40 -/
+@[rust_loop]
+def
+  snapshot.encode.write_hints_extending.closure_2.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
+  (v : alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)) (i : Std.U32)
+  (i1 : Std.U32) (i2 : Std.U32) (i3 : Std.U32) (start : Std.Usize)
+  (nk : Std.U32) (old_count : Std.U32) (start1 : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i4 := alloc.vec.Vec.len v
+  let s ←
+    if start < i4
+    then
+      do
+      let (i5, _, _) ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+          Std.U64 × Std.U32)) v start
+      if i5 = nk
+      then
+        let i6 ← lift (Std.Usize.wrapping_add start 1#usize)
+        ok (Sum.inr (i, i1, i2, i3, i6, nk, old_count, start1))
+      else ok (Sum.inl ())
+    else ok (Sum.inl ())
+  match s with
+  | Sum.inl _ => ok start
+  | Sum.inr t =>
+    let (i5, i6, i7, i8, i9, i10, i11, i12) := t
+    snapshot.encode.write_hints_extending.closure_2.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
+      v i5 i6 i7 i8 i9 i10 i11 i12
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnMut<(u32,), u32> for leap_kernel::snapshot::encode::write_hints_extending::{closure#2}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, W>}::call_mut]:
+    Source: 'src/snapshot/encode.rs', lines 553:55-563:5 -/
+def
+  snapshot.encode.write_hints_extending.closure_2.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_hints_extending.closure_2 W)
+  (tupled_args : Std.U32) :
+  Result (Std.U32 × (snapshot.encode.write_hints_extending.closure_2 W) ×
+    (snapshot.encode.write_hints_extending.closure_2 W →
+    snapshot.encode.write_hints_extending.closure_2 W))
+  := do
+  let (i, i1, i2, i3, s, start, v) := c
+  let o ← snapshot.encode.old_hint_key tupled_args i i1 i2 i3
+  let old_count ←
+    match o with
+    | none => ok 0#u32
+    | some ok1 =>
+      do
+      let i4 ← lift (UScalar.cast .Usize ok1)
+      let i5 ← lift (Std.Usize.wrapping_add i4 1#usize)
+      let i6 ← Slice.index_usize s i5
+      let i7 ← lift (UScalar.cast .Usize ok1)
+      let i8 ← Slice.index_usize s i7
+      ok (Std.U32.wrapping_sub i6 i8)
+  let i4 ←
+    snapshot.encode.write_hints_extending.closure_2.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
+      v i i1 i2 i3 start tupled_args old_count start
+  let i5 ← lift (Std.Usize.wrapping_sub i4 start)
+  let i6 ← lift (UScalar.cast .U32 i5)
+  let o1 ← lift (U32.checked_add old_count i6)
+  let i7 ← core.option.Option.expect o1 (toStr "hint index exhausted")
+  let back :=
+    fun (c1 : snapshot.encode.write_hints_extending.closure_2 W) =>
+      let (_, _, _, _, _, i8, _) := c1
+      (i, i1, i2, i3, s, i8, v)
+  ok (i7, (i, i1, i2, i3, s, i4, v), back)
+
+/-- [leap_kernel::snapshot::encode::stream_hint_table::<_, _, leap_kernel::snapshot::encode::write_hints_extending::{closure#2}<_, _, _, _, _, _, _, _>>]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 215:4-226:1 -/
+@[rust_loop]
+def snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_2_loop
+  {T0 : Type _} (coreiowriteWriteInst : core.io.write.Write T0)
+  (coreioseekSeekInst : core.io.seek.Seek T0) (coreiowriteWriteInst1 :
+  core.io.write.Write T0) (coreioseekSeekInst1 : core.io.seek.Seek T0)
+  (back : snapshot.encode.write_hints_extending.closure_2 T0 → Std.Usize)
+  (out : flat.writer.Writer T0)
+  (bucket_len : snapshot.encode.write_hints_extending.closure_2 T0)
+  (buf : alloc.vec.Vec Std.U32) (offset : Std.U32)
+  (iter : core.ops.range.Range Std.U32) :
+  Result ((core.result.Result Std.U32 core.io.error.Error) ×
+    (flat.writer.Writer T0) × Std.Usize)
+  := do
+  let (i, i1, i2, i3, s, i4, v) := bucket_len
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepU32 iter
+  match o with
+  | none =>
+    let buf1 ← alloc.vec.Vec.push buf offset
+    let s1 := alloc.vec.Vec.deref buf1
+    let (r, out1) ←
+      flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+        flat.HINT_TABLE s1
+    match r with
+    | core.result.Result.Ok _ =>
+      ok (core.result.Result.Ok offset, out1, back bucket_len)
+    | core.result.Result.Err e =>
+      ok (core.result.Result.Err e, out1, back bucket_len)
+  | some nk =>
+    let buf1 ← alloc.vec.Vec.push buf offset
+    let i5 := alloc.vec.Vec.len buf1
+    let s1 : _root_.Sum _ ((core.result.Result Std.U32 core.io.error.Error) × _
+      × _ × (Std.Usize → Std.Usize)) ←
+      if i5 = snapshot.encode.stream_hint_table.CHUNK
+      then
+        do
+        let s2 := alloc.vec.Vec.deref buf1
+        let (r, out1) ←
+          flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+            flat.HINT_TABLE s2
+        match r with
+        | core.result.Result.Ok _ =>
+          let buf2 ← alloc.vec.Vec.clear alloc.alloc.Global buf1
+          ok (Sum.inl (out1, buf2, iter1))
+        | core.result.Result.Err e =>
+          ok (Sum.inr (core.result.Result.Err e, out1, i4,
+            fun i6 => back (i, i1, i2, i3, s, i6, v)))
+      else ok (Sum.inl (out, buf1, iter1))
+    match s1 with
+    | Sum.inl t =>
+      let (out1, buf2, iter2) := t
+      let (i6, bucket_len1, call_mut_back) ←
+        snapshot.encode.write_hints_extending.closure_2.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut
+          coreiowriteWriteInst1 coreioseekSeekInst1 bucket_len nk
+      let o1 ← lift (U32.checked_add offset i6)
+      let offset1 ← core.option.Option.expect o1 (toStr "hint index exhausted")
+      snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_2_loop
+        coreiowriteWriteInst coreioseekSeekInst coreiowriteWriteInst1
+        coreioseekSeekInst1
+        (fun c =>
+          let (_, _, _, _, _, i7, _) := call_mut_back c
+          back (i, i1, i2, i3, s, i7, v)) out1 bucket_len1 buf2 offset1 iter2
+    | Sum.inr t => let (r, w, i6, f) := t
+                   ok (r, w, f i6)
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::stream_hint_table::<_, _, leap_kernel::snapshot::encode::write_hints_extending::{closure#2}<_, _, _, _, _, _, _, _>>]:
+    Source: 'src/snapshot/encode.rs', lines 207:0-226:1 -/
+def snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_2
+  {T0 : Type _} (coreiowriteWriteInst : core.io.write.Write T0)
+  (coreioseekSeekInst : core.io.seek.Seek T0) (coreiowriteWriteInst1 :
+  core.io.write.Write T0) (coreioseekSeekInst1 : core.io.seek.Seek T0)
+  (out : flat.writer.Writer T0) (total_keys : Std.U32)
+  (bucket_len : snapshot.encode.write_hints_extending.closure_2 T0) :
+  Result ((core.result.Result Std.U32 core.io.error.Error) ×
+    (flat.writer.Writer T0) × (snapshot.encode.write_hints_extending.closure_2
+    T0))
+  := do
+  let (i, i1, i2, i3, s, _, v) := bucket_len
+  let buf :=
+    alloc.vec.Vec.with_capacity Std.U32 snapshot.encode.stream_hint_table.CHUNK
+  let (r, out1, back) ←
+    snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_2_loop
+      coreiowriteWriteInst coreioseekSeekInst coreiowriteWriteInst1
+      coreioseekSeekInst1
+      (fun (c : snapshot.encode.write_hints_extending.closure_2 T0) =>
+        let (_, _, _, _, _, i4, _) := c
+        i4) out bucket_len buf 0#u32 { start := 0#u32, «end» := total_keys }
+  ok (r, out1, (i, i1, i2, i3, s, back, v))
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnMut<(u32,), u32> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#3}<'_0, '_1, W>}::call_mut]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 667:14-667:32 -/
+@[rust_loop]
+def
+  snapshot.encode.write_hints_fresh.closure_3.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
+  (v : alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)) (start : Std.Usize)
+  (nk : Std.U32) (start1 : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i := alloc.vec.Vec.len v
+  let s ←
+    if start < i
+    then
+      do
+      let (i1, _, _) ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+          Std.U64 × Std.U32)) v start
+      if i1 = nk
+      then
+        let i2 ← lift (Std.Usize.wrapping_add start 1#usize)
+        ok (Sum.inr (i2, nk, start1))
+      else ok (Sum.inl ())
+    else ok (Sum.inl ())
+  match s with
+  | Sum.inl _ => ok start
+  | Sum.inr t =>
+    let (i1, i2, i3) := t
+    snapshot.encode.write_hints_fresh.closure_3.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
+      v i1 i2 i3
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnMut<(u32,), u32> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#3}<'_0, '_1, W>}::call_mut]:
+    Source: 'src/snapshot/encode.rs', lines 665:55-671:5 -/
+def
+  snapshot.encode.write_hints_fresh.closure_3.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_hints_fresh.closure_3 W) (tupled_args : Std.U32) :
+  Result (Std.U32 × (snapshot.encode.write_hints_fresh.closure_3 W) ×
+    (snapshot.encode.write_hints_fresh.closure_3 W →
+    snapshot.encode.write_hints_fresh.closure_3 W))
+  := do
+  let (start, v) := c
+  let i ←
+    snapshot.encode.write_hints_fresh.closure_3.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
+      v start tupled_args start
+  let i1 ← lift (Std.Usize.wrapping_sub i start)
+  let i2 ← lift (UScalar.cast .U32 i1)
+  let back :=
+    fun (c1 : snapshot.encode.write_hints_fresh.closure_3 W) =>
+      let (i3, _) := c1
+      (i3, v)
+  ok (i2, (i, v), back)
+
+/-- [leap_kernel::snapshot::encode::stream_hint_table::<_, _, leap_kernel::snapshot::encode::write_hints_fresh::{closure#3}<_, _, _>>]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 215:4-226:1 -/
+@[rust_loop]
+def snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop
+  {T0 : Type _} (coreiowriteWriteInst : core.io.write.Write T0)
+  (coreioseekSeekInst : core.io.seek.Seek T0) (coreiowriteWriteInst1 :
+  core.io.write.Write T0) (coreioseekSeekInst1 : core.io.seek.Seek T0)
+  (back : snapshot.encode.write_hints_fresh.closure_3 T0 → Std.Usize)
+  (out : flat.writer.Writer T0)
+  (bucket_len : snapshot.encode.write_hints_fresh.closure_3 T0)
+  (buf : alloc.vec.Vec Std.U32) (offset : Std.U32)
+  (iter : core.ops.range.Range Std.U32) :
+  Result ((core.result.Result Std.U32 core.io.error.Error) ×
+    (flat.writer.Writer T0) × Std.Usize)
+  := do
+  let (i, v) := bucket_len
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepU32 iter
+  match o with
+  | none =>
+    let buf1 ← alloc.vec.Vec.push buf offset
+    let s := alloc.vec.Vec.deref buf1
+    let (r, out1) ←
+      flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+        flat.HINT_TABLE s
+    match r with
+    | core.result.Result.Ok _ =>
+      ok (core.result.Result.Ok offset, out1, back bucket_len)
+    | core.result.Result.Err e =>
+      ok (core.result.Result.Err e, out1, back bucket_len)
+  | some nk =>
+    let buf1 ← alloc.vec.Vec.push buf offset
+    let i1 := alloc.vec.Vec.len buf1
+    let s : _root_.Sum _ ((core.result.Result Std.U32 core.io.error.Error) × _
+      × _ × (Std.Usize → Std.Usize)) ←
+      if i1 = snapshot.encode.stream_hint_table.CHUNK
+      then
+        do
+        let s1 := alloc.vec.Vec.deref buf1
+        let (r, out1) ←
+          flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+            flat.HINT_TABLE s1
+        match r with
+        | core.result.Result.Ok _ =>
+          let buf2 ← alloc.vec.Vec.clear alloc.alloc.Global buf1
+          ok (Sum.inl (out1, buf2, iter1))
+        | core.result.Result.Err e =>
+          ok (Sum.inr (core.result.Result.Err e, out1, i,
+            fun i2 => back (i2, v)))
+      else ok (Sum.inl (out, buf1, iter1))
+    match s with
+    | Sum.inl t =>
+      let (out1, buf2, iter2) := t
+      let (i2, bucket_len1, call_mut_back) ←
+        snapshot.encode.write_hints_fresh.closure_3.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut
+          coreiowriteWriteInst1 coreioseekSeekInst1 bucket_len nk
+      let o1 ← lift (U32.checked_add offset i2)
+      let offset1 ← core.option.Option.expect o1 (toStr "hint index exhausted")
+      snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop
+        coreiowriteWriteInst coreioseekSeekInst coreiowriteWriteInst1
+        coreioseekSeekInst1
+        (fun c => let (i3, _) := call_mut_back c
+                  back (i3, v)) out1 bucket_len1 buf2 offset1 iter2
+    | Sum.inr t => let (r, w, i2, f) := t
+                   ok (r, w, f i2)
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::stream_hint_table::<_, _, leap_kernel::snapshot::encode::write_hints_fresh::{closure#3}<_, _, _>>]:
+    Source: 'src/snapshot/encode.rs', lines 207:0-226:1 -/
+def snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3
+  {T0 : Type _} (coreiowriteWriteInst : core.io.write.Write T0)
+  (coreioseekSeekInst : core.io.seek.Seek T0) (coreiowriteWriteInst1 :
+  core.io.write.Write T0) (coreioseekSeekInst1 : core.io.seek.Seek T0)
+  (out : flat.writer.Writer T0) (total_keys : Std.U32)
+  (bucket_len : snapshot.encode.write_hints_fresh.closure_3 T0) :
+  Result ((core.result.Result Std.U32 core.io.error.Error) ×
+    (flat.writer.Writer T0) × (snapshot.encode.write_hints_fresh.closure_3 T0))
+  := do
+  let (_, v) := bucket_len
+  let buf :=
+    alloc.vec.Vec.with_capacity Std.U32 snapshot.encode.stream_hint_table.CHUNK
+  let (r, out1, back) ←
+    snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop
+      coreiowriteWriteInst coreioseekSeekInst coreiowriteWriteInst1
+      coreioseekSeekInst1
+      (fun (c : snapshot.encode.write_hints_fresh.closure_3 T0) =>
+        let (i, _) := c
+        i) out bucket_len buf 0#u32 { start := 0#u32, «end» := total_keys }
+  ok (r, out1, (back, v))
+
+/-- [leap_kernel::storage::table]: loop 1:
+    Source: 'src/storage.rs', lines 332:8-334:9 -/
+@[rust_loop]
+def storage.table_loop0_loop0
+  (cap : Std.Usize) (slots : alloc.vec.Vec Std.U64) (s : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64) slots s
+  if i != 0#u64
+  then
+    let i1 ← lift (Std.Usize.wrapping_add s 1#usize)
+    let i2 ← lift (Std.Usize.wrapping_sub cap 1#usize)
+    let s1 ← lift (i1 &&& i2)
+    storage.table_loop0_loop0 cap slots s1
+  else ok s
+partial_fixpoint
+
+/-- [leap_kernel::storage::table]: loop 0:
+    Source: 'src/storage.rs', lines 326:4-336:5 -/
+@[rust_loop]
+def storage.table_loop0
+  (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
+  Std.U32)) (cap : Std.Usize) (slots : alloc.vec.Vec Std.U64) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let (o, iter1) ←
+    core.iter.adapters.enumerate.IteratorEnumerate.next
+      (core.iter.traits.iterator.IteratorSliceIter Std.U32) iter
+  match o with
+  | none => ok slots
+  | some p =>
+    let (i, hash) := p
+    let r ← core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from i
+    let i1 ←
+      core.result.Result.expect
+        core.num.error.TryFromIntError.Insts.CoreFmtDebug r (toStr
+        "table exhausted")
+    let o1 ← lift (U32.checked_add i1 1#u32)
+    let id ← core.option.Option.expect o1 (toStr "table exhausted")
+    let s ← storage.slot hash cap
+    let s1 ← storage.table_loop0_loop0 cap slots s
+    let i2 ← lift (UScalar.cast .U64 hash)
+    let i3 ← lift (Std.UScalar.wrapping_shl_IScalar i2 32#i32)
+    let i4 ← lift (UScalar.cast .U64 id)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U64)
+        slots s1
+    let i5 ← lift (i3 ||| i4)
+    let slots1 := index_mut_back i5
+    storage.table_loop0 iter1 cap slots1
+partial_fixpoint
+
+/-- [leap_kernel::storage::table]:
+    Source: 'src/storage.rs', lines 318:0-338:1 -/
+def storage.table
+  (hashes : Slice Std.U32) : Result (alloc.vec.Vec Std.U64) := do
+  let i := Slice.len hashes
+  let o ← lift (Usize.checked_mul i 2#usize)
+  let o1 ←
+    core.option.Option.and_then
+      core.num.Usize.checked_next_power_of_two.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionUsize
+      o ()
+  let i1 ← core.option.Option.expect o1 (toStr "table too large")
+  let cap ← lift (core.cmp.impls.OrdUsize.max i1 16#usize)
+  let slots ← alloc.vec.from_elem core.clone.CloneU64 0#u64 cap
+  let i2 ← core.slice.Slice.iter hashes
+  let iter ←
+    core.iter.traits.iterator.Iterator.enumerate.trait_default
+      (core.iter.traits.iterator.IteratorSliceIter Std.U32) i2
+  storage.table_loop0 iter cap slots
+
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{impl core::ops::function::FnMut<(&'_3 (&'_0 K, &'_1 V),), bool> for leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{closure}<'_0, '_1, '_2, K, V>}::call_mut]:
+    Source: 'src/verified_interner.rs', lines 53:50-53:89 -/
+def
+  verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnMutTupleShared3PairShared0KShared1VBool.call_mut
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
+  K) (c : verified_interner.Interner.entries.closure K V)
+  (tupled_args : (K × V)) :
+  Result (Bool × (verified_interner.Interner.entries.closure K V))
+  := do
+  let (key, _) := tupled_args
+  let b ←
+    std.collections.hash.map.HashMap.contains_key corecmpEqInst
+      corehashHashInst
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+      (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst c.tail key
+  ok (¬ b, c)
+
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{impl core::ops::function::FnOnce<(&'_3 (&'_0 K, &'_1 V),), bool> for leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{closure}<'_0, '_1, '_2, K, V>}::call_once]:
+    Source: 'src/verified_interner.rs', lines 53:50-53:89 -/
+def
+  verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnOnceTupleShared3PairShared0KShared1VBool.call_once
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
+  K) (c : verified_interner.Interner.entries.closure K V) (p : (K × V)) :
+  Result Bool
+  := do
+  let (b, _) ←
+    verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnMutTupleShared3PairShared0KShared1VBool.call_mut
+      corehashHashInst corecmpEqInst storageStableHashInst c p
+  ok b
+
+/-- Trait implementation: [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{impl core::ops::function::FnOnce<(&'_3 (&'_0 K, &'_1 V),), bool> for leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{closure}<'_0, '_1, '_2, K, V>}]
+    Source: 'src/verified_interner.rs', lines 53:50-53:89 -/
+@[reducible]
+def
+  verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnOnceTupleShared3PairShared0KShared1VBool
+  {K : Type _} (V : Type _) (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
+  K) : core.ops.function.FnOnce (verified_interner.Interner.entries.closure K
+  V) (K × V) Bool := {
+  call_once :=
+    verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnOnceTupleShared3PairShared0KShared1VBool.call_once
+    corehashHashInst corecmpEqInst storageStableHashInst
+}
+
+/-- Trait implementation: [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{impl core::ops::function::FnMut<(&'_3 (&'_0 K, &'_1 V),), bool> for leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{closure}<'_0, '_1, '_2, K, V>}]
+    Source: 'src/verified_interner.rs', lines 53:50-53:89 -/
+@[reducible]
+def
+  verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnMutTupleShared3PairShared0KShared1VBool
+  {K : Type _} (V : Type _) (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
+  K) : core.ops.function.FnMut (verified_interner.Interner.entries.closure K V)
+  (K × V) Bool := {
+  FnOnceInst :=
+    verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnOnceTupleShared3PairShared0KShared1VBool
+    V corehashHashInst corecmpEqInst storageStableHashInst
+  call_mut :=
+    verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnMutTupleShared3PairShared0KShared1VBool.call_mut
+    corehashHashInst corecmpEqInst storageStableHashInst
+}
+
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries]:
+    Source: 'src/verified_interner.rs', lines 52:4-56:5 -/
+def verified_interner.Interner.entries
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
+  K) (self : verified_interner.Interner K V) :
+  Result (alloc.vec.Vec (K × V))
+  := do
+  let m ← lift (alloc.sync.Arc.deref self.base)
+  let ii ←
+    storage.producer.Map.iter corehashHashInst corecmpEqInst
+      storageStableHashInst m
+  let f ←
+    core.iter.traits.iterator.Iterator.filter.default
+      (core.iter.traits.iterator.IteratorVecIntoIter (K × V))
+      (verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnMutTupleShared3PairShared0KShared1VBool
+      V corehashHashInst corecmpEqInst storageStableHashInst) ii self
+  let entries ←
+    core.iter.traits.iterator.Iterator.collect.default
+      (core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator
+      (core.iter.traits.iterator.IteratorVecIntoIter (K × V))
+      (verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnMutTupleShared3PairShared0KShared1VBool
+      V corehashHashInst corecmpEqInst storageStableHashInst))
+      (core.iter.traits.collect.FromIteratorVec (K × V)) f
+  let i ← std.collections.hash.map.HashMap.iter self.tail
+  alloc.vec.Vec.Insts.CoreIterTraitsCollectExtend.extend alloc.alloc.Global
+    (core.iter.traits.collect.IntoIterator.Blanket
+    (std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV
+    K V)) entries i
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::HINT_CHUNK]
+    Source: 'src/snapshot/encode.rs', lines 651:4-651:37 -/
+@[global_simps, irreducible]
+def snapshot.encode.write_hints_fresh.HINT_CHUNK : Std.Usize := 16384#usize
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnMut<(&'_0 (u32, u64, u32),), (u32, u32, u64, core::cmp::Reverse<u32>)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#2}<W>}::call_mut]:
+    Source: 'src/snapshot/encode.rs', lines 650:33-650:99 -/
+def
+  snapshot.encode.write_hints_fresh.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_mut
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_hints_fresh.closure_2 W)
+  (tupled_args : (Std.U32 × Std.U64 × Std.U32)) :
+  Result ((Std.U32 × Std.U32 × Std.U64 × (core.cmp.Reverse Std.U32)) ×
+    (snapshot.encode.write_hints_fresh.closure_2 W))
+  := do
+  let (key, hash, id) := tupled_args
+  let i ← lift (UScalar.cast .U32 hash)
+  ok ((key, i, hash, id), c)
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnOnce<(&'_0 (u32, u64, u32),), (u32, u32, u64, core::cmp::Reverse<u32>)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#2}<W>}::call_once]:
+    Source: 'src/snapshot/encode.rs', lines 650:33-650:99 -/
+def
+  snapshot.encode.write_hints_fresh.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_once
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_hints_fresh.closure_2 W)
+  (t : (Std.U32 × Std.U64 × Std.U32)) :
+  Result (Std.U32 × Std.U32 × Std.U64 × (core.cmp.Reverse Std.U32))
+  := do
+  let (t1, _) ←
+    snapshot.encode.write_hints_fresh.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_mut
+      coreiowriteWriteInst coreioseekSeekInst c t
+  ok t1
+
+/-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnOnce<(&'_0 (u32, u64, u32),), (u32, u32, u64, core::cmp::Reverse<u32>)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#2}<W>}]
+    Source: 'src/snapshot/encode.rs', lines 650:33-650:99 -/
+@[reducible]
+def
+  snapshot.encode.write_hints_fresh.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) : core.ops.function.FnOnce
+  (snapshot.encode.write_hints_fresh.closure_2 W) (Std.U32 × Std.U64 × Std.U32)
+  (Std.U32 × Std.U32 × Std.U64 × (core.cmp.Reverse Std.U32)) := {
+  call_once :=
+    snapshot.encode.write_hints_fresh.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_once
+    coreiowriteWriteInst coreioseekSeekInst
+}
+
+/-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnMut<(&'_0 (u32, u64, u32),), (u32, u32, u64, core::cmp::Reverse<u32>)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#2}<W>}]
+    Source: 'src/snapshot/encode.rs', lines 650:33-650:99 -/
+@[reducible]
+def
+  snapshot.encode.write_hints_fresh.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) : core.ops.function.FnMut
+  (snapshot.encode.write_hints_fresh.closure_2 W) (Std.U32 × Std.U64 × Std.U32)
+  (Std.U32 × Std.U32 × Std.U64 × (core.cmp.Reverse Std.U32)) := {
+  FnOnceInst :=
+    snapshot.encode.write_hints_fresh.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32
+    coreiowriteWriteInst coreioseekSeekInst
+  call_mut :=
+    snapshot.encode.write_hints_fresh.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_mut
+    coreiowriteWriteInst coreioseekSeekInst
+}
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}::{impl core::ops::function::FnOnce<(&'_3 leap_kernel::expr_ast::Node,), (u32, u64, u32)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}::{closure}<'_0, '_1, '_2, W>}::call_once]:
+    Source: 'src/snapshot/encode.rs', lines 645:49-648:9 -/
+def
+  snapshot.encode.write_hints_fresh.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleShared3NodeTupleU32U64U32.call_once
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_hints_fresh.closure_1.closure W)
+  (tupled_args : expr_ast.Node) :
+  Result (Std.U32 × Std.U64 × Std.U32)
+  := do
+  let (i, i1, i2) := c
+  let o ← hint_index.key tupled_args i i1
+  let key ← core.option.Option.expect o (toStr "a hinted node of the image")
+  let i3 ← verified_node_eq.fingerprint tupled_args
+  ok (key, i3, i2)
+
+/-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}::{impl core::ops::function::FnOnce<(&'_3 leap_kernel::expr_ast::Node,), (u32, u64, u32)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}::{closure}<'_0, '_1, '_2, W>}]
+    Source: 'src/snapshot/encode.rs', lines 645:49-648:9 -/
+@[reducible]
+def
+  snapshot.encode.write_hints_fresh.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleShared3NodeTupleU32U64U32
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) : core.ops.function.FnOnce
+  (snapshot.encode.write_hints_fresh.closure_1.closure W) expr_ast.Node
+  (Std.U32 × Std.U64 × Std.U32) := {
+  call_once :=
+    snapshot.encode.write_hints_fresh.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleShared3NodeTupleU32U64U32.call_once
+    coreiowriteWriteInst coreioseekSeekInst
+}
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnMut<(u32,), (u32, u64, u32)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}<'_0, '_1, '_2, W>}::call_mut]:
+    Source: 'src/snapshot/encode.rs', lines 644:64-649:5 -/
+def
+  snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnMutTupleU32TupleU32U64U32.call_mut
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_hints_fresh.closure_1 W) (tupled_args : Std.U32) :
+  Result ((Std.U32 × Std.U64 × Std.U32) ×
+    (snapshot.encode.write_hints_fresh.closure_1 W))
+  := do
+  let (i, i1, i2) := c
+  let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref i.t
+  let i3 ← lift (UScalar.cast .Usize tupled_args)
+  let t ←
+    storage.producer.Arena.with_uncached
+      (snapshot.encode.write_hints_fresh.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleShared3NodeTupleU32U64U32
+      coreiowriteWriteInst coreioseekSeekInst) s.nodes i3 (i1, i2, tupled_args)
+  ok (t, c)
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnOnce<(u32,), (u32, u64, u32)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}<'_0, '_1, '_2, W>}::call_once]:
+    Source: 'src/snapshot/encode.rs', lines 644:64-649:5 -/
+def
+  snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32TupleU32U64U32.call_once
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_hints_fresh.closure_1 W) (i : Std.U32) :
+  Result (Std.U32 × Std.U64 × Std.U32)
+  := do
+  let (t, _) ←
+    snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnMutTupleU32TupleU32U64U32.call_mut
+      coreiowriteWriteInst coreioseekSeekInst c i
+  ok t
+
+/-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnOnce<(u32,), (u32, u64, u32)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}<'_0, '_1, '_2, W>}]
+    Source: 'src/snapshot/encode.rs', lines 644:64-649:5 -/
+@[reducible]
+def
+  snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32TupleU32U64U32
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) : core.ops.function.FnOnce
+  (snapshot.encode.write_hints_fresh.closure_1 W) Std.U32 (Std.U32 × Std.U64 ×
+  Std.U32) := {
+  call_once :=
+    snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32TupleU32U64U32.call_once
+    coreiowriteWriteInst coreioseekSeekInst
+}
+
+/-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnMut<(u32,), (u32, u64, u32)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}<'_0, '_1, '_2, W>}]
+    Source: 'src/snapshot/encode.rs', lines 644:64-649:5 -/
+@[reducible]
+def
+  snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnMutTupleU32TupleU32U64U32
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) : core.ops.function.FnMut
+  (snapshot.encode.write_hints_fresh.closure_1 W) Std.U32 (Std.U32 × Std.U64 ×
+  Std.U32) := {
+  FnOnceInst :=
+    snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32TupleU32U64U32
+    coreiowriteWriteInst coreioseekSeekInst
+  call_mut :=
+    snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnMutTupleU32TupleU32U64U32.call_mut
+    coreiowriteWriteInst coreioseekSeekInst
+}
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::hint_index::HintIndex>,), alloc::vec::Vec<u32>> for leap_kernel::snapshot::encode::write_hints_fresh::{closure}<'_0, W>}::call_once]:
+    Source: 'src/snapshot/encode.rs', lines 636:80-636:111 -/
+def
+  snapshot.encode.write_hints_fresh.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcHintIndexVecU32.call_once
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_hints_fresh.closure W)
+  (tupled_args : alloc.sync.Arc hint_index.HintIndex) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  let hi ← lift (alloc.sync.Arc.deref tupled_args)
+  let m ← hint_index.HintIndex.ids hi
+  core.iter.traits.iterator.Iterator.collect.default
+    (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
+    (core.iter.traits.iterator.IteratorChunksExact Std.U32)
+    hint_index.HintIndex.ids.closure.Insts.CoreOpsFunctionFnMutTupleShared0SliceU32U32)
+    (core.iter.traits.collect.FromIteratorVec Std.U32) m
+
+/-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::hint_index::HintIndex>,), alloc::vec::Vec<u32>> for leap_kernel::snapshot::encode::write_hints_fresh::{closure}<'_0, W>}]
+    Source: 'src/snapshot/encode.rs', lines 636:80-636:111 -/
+@[reducible]
+def
+  snapshot.encode.write_hints_fresh.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcHintIndexVecU32
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) : core.ops.function.FnOnce
+  (snapshot.encode.write_hints_fresh.closure W) (alloc.sync.Arc
+  hint_index.HintIndex) (alloc.vec.Vec Std.U32) := {
+  call_once :=
+    snapshot.encode.write_hints_fresh.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcHintIndexVecU32.call_once
+    coreiowriteWriteInst coreioseekSeekInst
+}
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh]: loop 2:
+    Source: 'src/snapshot/encode.rs', lines 639:8-642:9 -/
+@[rust_loop]
+def snapshot.encode.write_hints_fresh_loop0_loop0
+  (next : Option Std.U32) (i : parse.Input) (ids : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  match next with
+  | none => ok ids
+  | some id =>
+    let ids1 ← alloc.vec.Vec.push ids id
+    let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref i.t
+    let o ←
+      verified_interner.Interner.get U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
+        s.hints.previous id
+    let next1 ← core.option.OptionShared0T.copied core.marker.CopyU32 o
+    snapshot.encode.write_hints_fresh_loop0_loop0 next1 i ids1
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 637:4-643:5 -/
+@[rust_loop]
+def snapshot.encode.write_hints_fresh_loop0
+  (iter : alloc.vec.into_iter.IntoIter (Std.U32 × Std.U32)) (i : parse.Input)
+  (ids : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  let (o, iter1) ← alloc.vec.into_iter.IteratorIntoIter.next iter
+  match o with
+  | none => ok ids
+  | some p =>
+    let (_, head) := p
+    let ids1 ← snapshot.encode.write_hints_fresh_loop0_loop0 (some head) i ids
+    snapshot.encode.write_hints_fresh_loop0 iter1 i ids1
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh]: loop 1:
+    Source: 'src/snapshot/encode.rs', lines 653:4-675:1 -/
+@[rust_loop]
+def snapshot.encode.write_hints_fresh_loop1
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (iter : core.slice.iter.Iter (Std.U32 × Std.U64 × Std.U32))
+  (out : flat.writer.Writer W) (total_keys : Std.U32)
+  (entries : alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32))
+  (hint_buf : alloc.vec.Vec Std.U32) :
+  Result ((core.result.Result Unit core.io.error.Error) × (flat.writer.Writer
+    W))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none =>
+    let b ← alloc.vec.Vec.is_empty alloc.alloc.Global hint_buf
+    let s ←
+      if b
+      then ok (Sum.inl out)
+      else
+        do
+        let s1 := alloc.vec.Vec.deref hint_buf
+        let (r, out1) ←
+          flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+            flat.HINTS s1
+        match r with
+        | core.result.Result.Ok _ => ok (Sum.inl out1)
+        | core.result.Result.Err _ => ok (Sum.inr (r, out1))
+    match s with
+    | Sum.inl out1 =>
+      let (r, out2, c) ←
+        snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3
+          coreiowriteWriteInst coreioseekSeekInst coreiowriteWriteInst
+          coreioseekSeekInst out1 total_keys (0#usize, entries)
+      match r with
+      | core.result.Result.Ok val =>
+        let (ei, _) := c
+        let right_val := alloc.vec.Vec.len entries
+        if ei = right_val
+        then
+          let left_val ← lift (UScalar.cast .Usize val)
+          let right_val1 := alloc.vec.Vec.len entries
+          if left_val = right_val1
+          then ok (core.result.Result.Ok (), out2)
+          else
+            let _ ←
+              core.fmt.Arguments.from_str (toStr
+                "hint directory total mismatch")
+            fail panic
+        else
+          let _ ←
+            core.fmt.Arguments.from_str (toStr
+              "a hinted node's key beyond the index")
+          fail panic
+      | core.result.Result.Err e => ok (core.result.Result.Err e, out2)
+    | Sum.inr p => ok p
+  | some t =>
+    let (_, hash, id) := t
+    let i ← lift (UScalar.cast .U32 hash)
+    let hint_buf1 ← alloc.vec.Vec.push hint_buf i
+    let hint_buf2 ← alloc.vec.Vec.push hint_buf1 id
+    let i1 := alloc.vec.Vec.len hint_buf2
+    if i1 = snapshot.encode.write_hints_fresh.HINT_CHUNK
+    then
+      let s := alloc.vec.Vec.deref hint_buf2
+      let (r, out1) ←
+        flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+          flat.HINTS s
+      match r with
+      | core.result.Result.Ok _ =>
+        let hint_buf3 ← alloc.vec.Vec.clear alloc.alloc.Global hint_buf2
+        snapshot.encode.write_hints_fresh_loop1 coreiowriteWriteInst
+          coreioseekSeekInst iter1 out1 total_keys entries hint_buf3
+      | core.result.Result.Err _ => ok (r, out1)
+    else
+      snapshot.encode.write_hints_fresh_loop1 coreiowriteWriteInst
+        coreioseekSeekInst iter1 out total_keys entries hint_buf2
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh]:
+    Source: 'src/snapshot/encode.rs', lines 629:0-675:1 -/
+def snapshot.encode.write_hints_fresh
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (out : flat.writer.Writer W)
+  (input : parse.Input) (node_count : Std.U32) (name_count : Std.U32)
+  (total_keys : Std.U32) :
+  Result ((core.result.Result Unit core.io.error.Error) × (flat.writer.Writer
+    W))
+  := do
+  let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
+  let o ← core.option.Option.as_ref s.hints.packed
+  let ids ←
+    core.option.Option.map_or_else
+      (alloc.vec.Vec.new.Insts.CoreOpsFunctionFnOnceTupleVec Std.U32)
+      (snapshot.encode.write_hints_fresh.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcHintIndexVecU32
+      coreiowriteWriteInst coreioseekSeekInst) o () ()
+  let v ←
+    verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.hints.heads
+  let iter ← alloc.vec.IntoIteratorVec.into_iter v
+  let ids1 ← snapshot.encode.write_hints_fresh_loop0 iter input ids
+  let ii ← alloc.vec.IntoIteratorVec.into_iter ids1
+  let m ←
+    core.iter.traits.iterator.Iterator.map.default
+      (core.iter.traits.iterator.IteratorVecIntoIter Std.U32)
+      (snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnMutTupleU32TupleU32U64U32
+      coreiowriteWriteInst coreioseekSeekInst) ii (input, node_count,
+      name_count)
+  let entries ←
+    core.iter.traits.iterator.Iterator.collect.default
+      (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
+      (core.iter.traits.iterator.IteratorVecIntoIter Std.U32)
+      (snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnMutTupleU32TupleU32U64U32
+      coreiowriteWriteInst coreioseekSeekInst))
+      (core.iter.traits.collect.FromIteratorVec (Std.U32 × Std.U64 × Std.U32))
+      m
+  let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut entries)
+  let s2 ←
+    core.slice.Slice.sort_unstable_by_key
+      (snapshot.encode.write_hints_fresh.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32
+      coreiowriteWriteInst coreioseekSeekInst) (TupleWVUT.Insts.CoreCmpOrd
+      core.cmp.OrdU32 core.cmp.OrdU32 core.cmp.OrdU64
+      (core.cmp.Reverse.Insts.CoreCmpOrd core.cmp.OrdU32)) s1 ()
+  let hint_buf :=
+    alloc.vec.Vec.with_capacity Std.U32
+      snapshot.encode.write_hints_fresh.HINT_CHUNK
+  let entries1 := deref_mut_back s2
+  let iter1 ←
+    SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
+      alloc.alloc.Global entries1
+  snapshot.encode.write_hints_fresh_loop1 coreiowriteWriteInst
+    coreioseekSeekInst iter1 out total_keys entries1 hint_buf
+
+/-- [leap_kernel::verified_node_eq::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::expr_ast::Node,), u64> for for<'_0_1> leap_kernel::verified_node_eq::fingerprint<'_0_1>}::call_once]:
+    Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_node_eq.rs', lines 14:0-51:1
+    Visibility: public -/
+def
+  verified_node_eq.fingerprint.Insts.CoreOpsFunctionFnOnceTupleShared0NodeU64.call_once
+  (_ : Unit) (args : expr_ast.Node) : Result Std.U64 := do
+  verified_node_eq.fingerprint args
+
+/-- Trait implementation: [leap_kernel::verified_node_eq::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::expr_ast::Node,), u64> for for<'_0_1> leap_kernel::verified_node_eq::fingerprint<'_0_1>}]
+    Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_node_eq.rs', lines 14:0-51:1 -/
+@[reducible]
+def verified_node_eq.fingerprint.Insts.CoreOpsFunctionFnOnceTupleShared0NodeU64
+  : core.ops.function.FnOnce Unit expr_ast.Node Std.U64 := {
+  call_once :=
+    verified_node_eq.fingerprint.Insts.CoreOpsFunctionFnOnceTupleShared0NodeU64.call_once
+}
+
+/-- [leap_kernel::snapshot::encode::write_hint_bucket]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 586:8-589:88 -/
+@[rust_loop]
+def snapshot.encode.write_hint_bucket_loop0
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (new : Slice (Std.U32 × Std.U64 × Std.U32)) (out : flat.writer.Writer W)
+  (input : parse.Input) (written : Std.U32)
+  (iter : core.slice.iter.Iter (Std.U32 × Std.U64 × Std.U32)) :
+  Result ((core.result.Result Std.U32 core.io.error.Error) ×
+    (flat.writer.Writer W))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  let s : _root_.Sum ((core.result.Result Std.U32 core.io.error.Error) × _) _ ←
+    match o with
+    | none =>
+      do
+      let i := Slice.len new
+      let i1 ← lift (UScalar.cast .U32 i)
+      let o1 ← lift (U32.checked_add written i1)
+      let i2 ← core.option.Option.expect o1 (toStr "hint index exhausted")
+      ok (Sum.inl (core.result.Result.Ok i2, out))
+    | some t =>
+      do
+      let (_, hash, id) := t
+      let i ← lift (UScalar.cast .U32 hash)
+      let s1 ← lift (Array.to_slice (Array.make 2#usize [ i, id ]))
+      let (r, out1) ←
+        flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+          flat.HINTS s1
+      match r with
+      | core.result.Result.Ok _ => ok (Sum.inr (out1, input, written, iter1))
+      | core.result.Result.Err e =>
+        ok (Sum.inl (core.result.Result.Err e, out1))
+  match s with
+  | Sum.inl p => ok p
+  | Sum.inr t =>
+    let (w, i, i1, i2) := t
+    snapshot.encode.write_hint_bucket_loop0 coreiowriteWriteInst
+      coreioseekSeekInst new w i i1 i2
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_hint_bucket]: loop 2:
+    Source: 'src/snapshot/encode.rs', lines 618:4-623:5 -/
+@[rust_loop]
+def snapshot.encode.write_hint_bucket_loop1_loop0
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (new : Slice (Std.U32 × Std.U64 × Std.U32)) (out : flat.writer.Writer W)
+  (input : parse.Input) (written : Std.U32) (old_pairs : Std.Usize)
+  (oi : Std.Usize) (nj : Std.Usize) :
+  Result (_root_.Sum ((core.result.Result Std.U32 core.io.error.Error) ×
+    (flat.writer.Writer W)) ((flat.writer.Writer W) × Std.U32))
+  := do
+  let i := Slice.len new
+  if nj < i
+  then
+    let t ← Slice.index_usize new nj
+    let (_, new_hash, _) := t
+    let (_, _, new_id) := t
+    let i1 ← lift (UScalar.cast .U32 new_hash)
+    let s ← lift (Array.to_slice (Array.make 2#usize [ i1, new_id ]))
+    let (r, out1) ←
+      flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+        flat.HINTS s
+    match r with
+    | core.result.Result.Ok _ =>
+      let nj1 ← lift (Std.Usize.wrapping_add nj 1#usize)
+      let o ← lift (U32.checked_add written 1#u32)
+      let written1 ← core.option.Option.expect o (toStr "hint index exhausted")
+      snapshot.encode.write_hint_bucket_loop1_loop0 coreiowriteWriteInst
+        coreioseekSeekInst new out1 input written1 old_pairs oi nj1
+    | core.result.Result.Err e => ok (Sum.inl (core.result.Result.Err e, out1))
+  else ok (Sum.inr (out, written))
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_hint_bucket]: loop 1:
+    Source: 'src/snapshot/encode.rs', lines 593:10-613:5 -/
+@[rust_loop]
+def snapshot.encode.write_hint_bucket_loop1
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (old_bucket : Slice Std.U32)
+  (new : Slice (Std.U32 × Std.U64 × Std.U32)) (out : flat.writer.Writer W)
+  (input : parse.Input) (written : Std.U32) (old_pairs : Std.Usize)
+  (oi : Std.Usize) (nj : Std.Usize) :
+  Result (_root_.Sum ((core.result.Result Std.U32 core.io.error.Error) ×
+    (flat.writer.Writer W)) (Std.U32 × (flat.writer.Writer W)))
+  := do
+  let s ←
+    if oi < old_pairs
+    then
+      let i := Slice.len new
+      if nj < i
+      then
+        do
+        let i1 ← lift (Std.Usize.wrapping_mul oi 2#usize)
+        let old_low ← Slice.index_usize old_bucket i1
+        let i2 ← lift (Std.Usize.wrapping_mul oi 2#usize)
+        let i3 ← lift (Std.Usize.wrapping_add i2 1#usize)
+        let old_id ← Slice.index_usize old_bucket i3
+        let t ← Slice.index_usize new nj
+        let (_, new_hash, _) := t
+        let (_, _, new_id) := t
+        let new_low ← lift (UScalar.cast .U32 new_hash)
+        let o ← lift (core.cmp.impls.OrdU32.cmp old_low new_low)
+        let take_old ←
+          match o with
+          | Ordering.lt => ok true
+          | Ordering.eq =>
+            do
+            let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
+            let i4 ← lift (UScalar.cast .Usize old_id)
+            let old_hash ←
+              storage.producer.Arena.with_uncached
+                verified_node_eq.fingerprint.Insts.CoreOpsFunctionFnOnceTupleShared0NodeU64
+                s1.nodes i4 ()
+            Pair.Insts.CoreCmpPartialOrdPair.le core.cmp.PartialOrdU64
+              (core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse
+              core.cmp.PartialOrdU32) (old_hash, old_id) (new_hash, new_id)
+          | Ordering.gt => ok false
+        let s1 : _root_.Sum _ ((core.result.Result Std.U32 core.io.error.Error)
+          × _) ←
+          if take_old
+          then
+            do
+            let s2 ←
+              lift (Array.to_slice (Array.make 2#usize [ old_low, old_id ]))
+            let (r, out1) ←
+              flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst
+                out flat.HINTS s2
+            match r with
+            | core.result.Result.Ok _ =>
+              let oi1 ← lift (Std.Usize.wrapping_add oi 1#usize)
+              ok (Sum.inl (out1, oi1, nj))
+            | core.result.Result.Err e =>
+              ok (Sum.inr (core.result.Result.Err e, out1))
+          else
+            do
+            let s2 ←
+              lift (Array.to_slice (Array.make 2#usize [ new_low, new_id ]))
+            let (r, out1) ←
+              flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst
+                out flat.HINTS s2
+            match r with
+            | core.result.Result.Ok _ =>
+              let nj1 ← lift (Std.Usize.wrapping_add nj 1#usize)
+              ok (Sum.inl (out1, oi, nj1))
+            | core.result.Result.Err e =>
+              ok (Sum.inr (core.result.Result.Err e, out1))
+        let s2 ←
+          match s1 with
+          | Sum.inl t1 =>
+            do
+            let (out1, oi1, nj1) := t1
+            let o1 ← lift (U32.checked_add written 1#u32)
+            let written1 ←
+              core.option.Option.expect o1 (toStr "hint index exhausted")
+            ok (Sum.inr (out1, input, written1, old_pairs, oi1, nj1))
+          | Sum.inr p => ok (Sum.inl p)
+        match s2 with
+        | Sum.inl p => ok (Sum.inr (Sum.inr p))
+        | Sum.inr t1 => ok (Sum.inr (Sum.inl t1))
+      else ok (Sum.inl ())
+    else ok (Sum.inl ())
+  let s1 ←
+    match s with
+    | Sum.inl _ =>
+      do
+      let s2 : _root_.Sum _ ((core.result.Result Std.U32 core.io.error.Error) ×
+        _) ←
+        if oi < old_pairs
+        then
+          do
+          let i ← lift (Std.Usize.wrapping_mul oi 2#usize)
+          let s3 ←
+            core.slice.index.Slice.index
+              (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U32)
+              old_bucket { start := i }
+          let (r, out1) ←
+            flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+              flat.HINTS s3
+          match r with
+          | core.result.Result.Ok _ =>
+            let i1 ← lift (Std.Usize.wrapping_sub old_pairs oi)
+            let i2 ← lift (UScalar.cast .U32 i1)
+            let o ← lift (U32.checked_add written i2)
+            let written1 ←
+              core.option.Option.expect o (toStr "hint index exhausted")
+            ok (Sum.inl (out1, written1))
+          | core.result.Result.Err e =>
+            ok (Sum.inr (core.result.Result.Err e, out1))
+        else ok (Sum.inl (out, written))
+      match s2 with
+      | Sum.inl p =>
+        let (out1, written1) := p
+        let s3 : _root_.Sum ((core.result.Result Std.U32 core.io.error.Error) ×
+          (flat.writer.Writer W)) ((flat.writer.Writer W) × Std.U32) ←
+          snapshot.encode.write_hint_bucket_loop1_loop0 coreiowriteWriteInst
+            coreioseekSeekInst new out1 input written1 old_pairs oi nj
+        match s3 with
+        | Sum.inl p1 => ok (Sum.inl p1)
+        | Sum.inr p1 =>
+          let (out2, written2) := p1
+          ok (Sum.inr (Sum.inr (written2, out2)))
+      | Sum.inr p => ok (Sum.inl p)
+    | Sum.inr s2 =>
+      match s2 with
+      | Sum.inl t => ok (Sum.inr (Sum.inl t))
+      | Sum.inr p => ok (Sum.inl p)
+  match s1 with
+  | Sum.inl p => ok (Sum.inl p)
+  | Sum.inr s2 =>
+    match s2 with
+    | Sum.inl t =>
+      let (w, i, i1, i2, i3, i4) := t
+      snapshot.encode.write_hint_bucket_loop1 coreiowriteWriteInst
+        coreioseekSeekInst old_bucket new w i i1 i2 i3 i4
+    | Sum.inr p => ok (Sum.inr p)
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_hint_bucket]:
+    Source: 'src/snapshot/encode.rs', lines 571:0-625:1 -/
+def snapshot.encode.write_hint_bucket
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (out : flat.writer.Writer W)
+  (input : parse.Input) (old_bucket : Slice Std.U32)
+  (new : Slice (Std.U32 × Std.U64 × Std.U32)) (written : Std.U32) :
+  Result ((core.result.Result Std.U32 core.io.error.Error) ×
+    (flat.writer.Writer W))
+  := do
+  let b ← core.slice.Slice.is_empty new
+  if b
+  then
+    let b1 ← core.slice.Slice.is_empty old_bucket
+    if b1
+    then ok (core.result.Result.Ok written, out)
+    else
+      let (r, out1) ←
+        flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+          flat.HINTS old_bucket
+      match r with
+      | core.result.Result.Ok _ =>
+        let i := Slice.len old_bucket
+        let i1 ← i / 2#usize
+        let i2 ← lift (UScalar.cast .U32 i1)
+        let o ← lift (U32.checked_add written i2)
+        let written1 ←
+          core.option.Option.expect o (toStr "hint index exhausted")
+        ok (core.result.Result.Ok written1, out1)
+      | core.result.Result.Err e => ok (core.result.Result.Err e, out1)
+  else
+    let b1 ← core.slice.Slice.is_empty old_bucket
+    if b1
+    then
+      let iter ←
+        SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+          new
+      snapshot.encode.write_hint_bucket_loop0 coreiowriteWriteInst
+        coreioseekSeekInst new out input written iter
+    else
+      let i := Slice.len old_bucket
+      let old_pairs ← i / 2#usize
+      let s : _root_.Sum ((core.result.Result Std.U32 core.io.error.Error) ×
+        (flat.writer.Writer W)) (Std.U32 × (flat.writer.Writer W)) ←
+        snapshot.encode.write_hint_bucket_loop1 coreiowriteWriteInst
+          coreioseekSeekInst old_bucket new out input written old_pairs 0#usize
+          0#usize
+      match s with
+      | Sum.inl p => ok p
+      | Sum.inr p => let (i1, out1) := p
+                     ok (core.result.Result.Ok i1, out1)
+
+/-- [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnMut<(&'_0 (u32, u64, u32),), (u32, u32, u64, core::cmp::Reverse<u32>)> for leap_kernel::snapshot::encode::write_hints_extending::{closure#1}<W>}::call_mut]:
+    Source: 'src/snapshot/encode.rs', lines 532:37-532:103 -/
+def
+  snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_mut
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_hints_extending.closure_1 W)
+  (tupled_args : (Std.U32 × Std.U64 × Std.U32)) :
+  Result ((Std.U32 × Std.U32 × Std.U64 × (core.cmp.Reverse Std.U32)) ×
+    (snapshot.encode.write_hints_extending.closure_1 W))
+  := do
+  let (key, hash, id) := tupled_args
+  let i ← lift (UScalar.cast .U32 hash)
+  ok ((key, i, hash, id), c)
+
+/-- [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnOnce<(&'_0 (u32, u64, u32),), (u32, u32, u64, core::cmp::Reverse<u32>)> for leap_kernel::snapshot::encode::write_hints_extending::{closure#1}<W>}::call_once]:
+    Source: 'src/snapshot/encode.rs', lines 532:37-532:103 -/
+def
+  snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_once
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_hints_extending.closure_1 W)
+  (t : (Std.U32 × Std.U64 × Std.U32)) :
+  Result (Std.U32 × Std.U32 × Std.U64 × (core.cmp.Reverse Std.U32))
+  := do
+  let (t1, _) ←
+    snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_mut
+      coreiowriteWriteInst coreioseekSeekInst c t
+  ok t1
+
+/-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnOnce<(&'_0 (u32, u64, u32),), (u32, u32, u64, core::cmp::Reverse<u32>)> for leap_kernel::snapshot::encode::write_hints_extending::{closure#1}<W>}]
+    Source: 'src/snapshot/encode.rs', lines 532:37-532:103 -/
+@[reducible]
+def
+  snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) : core.ops.function.FnOnce
+  (snapshot.encode.write_hints_extending.closure_1 W) (Std.U32 × Std.U64 ×
+  Std.U32) (Std.U32 × Std.U32 × Std.U64 × (core.cmp.Reverse Std.U32)) := {
+  call_once :=
+    snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_once
+    coreiowriteWriteInst coreioseekSeekInst
+}
+
+/-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnMut<(&'_0 (u32, u64, u32),), (u32, u32, u64, core::cmp::Reverse<u32>)> for leap_kernel::snapshot::encode::write_hints_extending::{closure#1}<W>}]
+    Source: 'src/snapshot/encode.rs', lines 532:37-532:103 -/
+@[reducible]
+def
+  snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) : core.ops.function.FnMut
+  (snapshot.encode.write_hints_extending.closure_1 W) (Std.U32 × Std.U64 ×
+  Std.U32) (Std.U32 × Std.U32 × Std.U64 × (core.cmp.Reverse Std.U32)) := {
+  FnOnceInst :=
+    snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32
+    coreiowriteWriteInst coreioseekSeekInst
+  call_mut :=
+    snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_mut
+    coreiowriteWriteInst coreioseekSeekInst
+}
+
+/-- [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::expr_ast::Node,), (u32, u64)> for leap_kernel::snapshot::encode::write_hints_extending::{closure}<'_0, '_1, W>}::call_once]:
+    Source: 'src/snapshot/encode.rs', lines 522:69-527:13 -/
+def
+  snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnOnceTupleShared2NodePairU32U64.call_once
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_hints_extending.closure W)
+  (tupled_args : expr_ast.Node) :
+  Result (Std.U32 × Std.U64)
+  := do
+  let (i, i1) := c
+  let o ← hint_index.key tupled_args i i1
+  let i2 ← core.option.Option.expect o (toStr "a hinted node of the image")
+  let i3 ← verified_node_eq.fingerprint tupled_args
+  ok (i2, i3)
+
+/-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::expr_ast::Node,), (u32, u64)> for leap_kernel::snapshot::encode::write_hints_extending::{closure}<'_0, '_1, W>}]
+    Source: 'src/snapshot/encode.rs', lines 522:69-527:13 -/
+@[reducible]
+def
+  snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnOnceTupleShared2NodePairU32U64
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) : core.ops.function.FnOnce
+  (snapshot.encode.write_hints_extending.closure W) expr_ast.Node (Std.U32 ×
+  Std.U64) := {
+  call_once :=
+    snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnOnceTupleShared2NodePairU32U64.call_once
+    coreiowriteWriteInst coreioseekSeekInst
+}
+
+/-- [leap_kernel::snapshot::encode::write_hints_extending]: loop 3:
+    Source: 'src/snapshot/encode.rs', lines 521:8-530:9 -/
+@[rust_loop]
+def snapshot.encode.write_hints_extending_loop0_loop0
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (next : Option Std.U32)
+  (i : parse.Input) (node_count : Std.U32) (name_count : Std.U32)
+  (new_entries : alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32))
+  := do
+  match next with
+  | none => ok new_entries
+  | some id =>
+    let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref i.t
+    let i1 ← lift (UScalar.cast .Usize id)
+    let (key, fp) ←
+      storage.producer.Arena.with_uncached
+        (snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnOnceTupleShared2NodePairU32U64
+        coreiowriteWriteInst coreioseekSeekInst) s.nodes i1 (node_count,
+        name_count)
+    let new_entries1 ← alloc.vec.Vec.push new_entries (key, fp, id)
+    let o ←
+      verified_interner.Interner.get U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
+        s.hints.previous id
+    let next1 ← core.option.OptionShared0T.copied core.marker.CopyU32 o
+    snapshot.encode.write_hints_extending_loop0_loop0 coreiowriteWriteInst
+      coreioseekSeekInst next1 i node_count name_count new_entries1
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_hints_extending]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 519:4-531:5 -/
+@[rust_loop]
+def snapshot.encode.write_hints_extending_loop0
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (iter : alloc.vec.into_iter.IntoIter (Std.U32 × Std.U32)) (i : parse.Input)
+  (node_count : Std.U32) (name_count : Std.U32)
+  (new_entries : alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32))
+  := do
+  let (o, iter1) ← alloc.vec.into_iter.IteratorIntoIter.next iter
+  match o with
+  | none => ok new_entries
+  | some p =>
+    let (_, head) := p
+    let new_entries1 ←
+      snapshot.encode.write_hints_extending_loop0_loop0 coreiowriteWriteInst
+        coreioseekSeekInst (some head) i node_count name_count new_entries
+    snapshot.encode.write_hints_extending_loop0 coreiowriteWriteInst
+      coreioseekSeekInst iter1 i node_count name_count new_entries1
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_hints_extending]: loop 2:
+    Source: 'src/snapshot/encode.rs', lines 545:14-545:40 -/
+@[rust_loop]
+def snapshot.encode.write_hints_extending_loop1_loop0
+  {W : Type _} (out : flat.writer.Writer W) (i : parse.Input)
+  (img : flat.Image) (node_count : Std.U32) (name_count : Std.U32)
+  (total_keys : Std.U32) (old_nodes : Std.U32) (old_names : Std.U32)
+  (old_dir : Slice Std.U32) (old_hints : Slice Std.U32)
+  (new_entries : alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32))
+  (written_hints : Std.U32) (ni : Std.Usize) (nk : Std.U32)
+  (iter : core.ops.range.Range Std.U32) (nk1 : Std.U32)
+  (old_bucket : Slice Std.U32) (ni1 : Std.Usize) (i1 : Std.Usize)
+  (i2 : Std.Usize) (i3 : Std.Usize) (i4 : Std.Usize) :
+  Result (parse.Input × Std.Usize)
+  := do
+  let i5 := alloc.vec.Vec.len new_entries
+  let s ←
+    if ni1 < i5
+    then
+      do
+      let (i6, _, _) ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+          Std.U64 × Std.U32)) new_entries ni1
+      if i6 = nk1
+      then
+        let ni_end ← lift (Std.Usize.wrapping_add ni1 1#usize)
+        ok (Sum.inr (out, i, img, node_count, name_count, total_keys,
+          old_nodes, old_names, old_dir, old_hints, new_entries, written_hints,
+          ni, nk, iter, nk1, old_bucket, ni_end, i1, i2, i3, i4))
+      else ok (Sum.inl ())
+    else ok (Sum.inl ())
+  match s with
+  | Sum.inl _ => ok (i, ni1)
+  | Sum.inr t =>
+    let (w, i6, i7, i8, i9, i10, i11, i12, s1, s2, v, i13, i14, i15, r, i16,
+      s3, i17, i18, i19, i20, i21) :=
+      t
+    snapshot.encode.write_hints_extending_loop1_loop0 w i6 i7 i8 i9 i10 i11 i12
+      s1 s2 v i13 i14 i15 r i16 s3 i17 i18 i19 i20 i21
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_hints_extending]: loop 1:
+    Source: 'src/snapshot/encode.rs', lines 535:4-567:1 -/
+@[rust_loop]
+def snapshot.encode.write_hints_extending_loop1
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (iter : core.ops.range.Range Std.U32) (out : flat.writer.Writer W)
+  (i : parse.Input) (img : flat.Image) (node_count : Std.U32)
+  (name_count : Std.U32) (total_keys : Std.U32) (old_nodes : Std.U32)
+  (old_names : Std.U32) (old_dir : Slice Std.U32) (old_hints : Slice Std.U32)
+  (new_entries : alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32))
+  (written_hints : Std.U32) (ni : Std.Usize) (i1 : Std.Usize) (i2 : Std.Usize)
+  (i3 : Std.Usize) (i4 : Std.Usize) :
+  Result ((core.result.Result Unit core.io.error.Error) × (flat.writer.Writer
+    W))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepU32 iter
+  match o with
+  | none =>
+    let right_val := alloc.vec.Vec.len new_entries
+    if ni = right_val
+    then
+      let (r, out1, c) ←
+        snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_2
+          coreiowriteWriteInst coreioseekSeekInst coreiowriteWriteInst
+          coreioseekSeekInst out total_keys (old_nodes, node_count, old_names,
+          name_count, old_dir, 0#usize, new_entries)
+      match r with
+      | core.result.Result.Ok val =>
+        let (_, _, _, _, _, dir_ni, _) := c
+        let right_val1 := alloc.vec.Vec.len new_entries
+        if dir_ni = right_val1
+        then
+          if val = written_hints
+          then ok (core.result.Result.Ok (), out1)
+          else
+            let _ ←
+              core.fmt.Arguments.from_str (toStr
+                "hint directory total mismatch")
+            fail panic
+        else
+          let _ ←
+            core.fmt.Arguments.from_str (toStr
+              "a hinted node's key beyond the index")
+          fail panic
+      | core.result.Result.Err e => ok (core.result.Result.Err e, out1)
+    else
+      let _ ←
+        core.fmt.Arguments.from_str (toStr
+          "a hinted node's key beyond the index")
+      fail panic
+  | some nk =>
+    let o1 ←
+      snapshot.encode.old_hint_key nk old_nodes node_count old_names name_count
+    let old_bucket ←
+      match o1 with
+      | none => ok (Array.to_slice (Std.Array.empty Std.U32))
+      | some ok1 =>
+        do
+        let i5 ← lift (UScalar.cast .Usize ok1)
+        let i6 ← Slice.index_usize old_dir i5
+        let lo ← lift (UScalar.cast .Usize i6)
+        let i7 ← lift (UScalar.cast .Usize ok1)
+        let i8 ← lift (Std.Usize.wrapping_add i7 1#usize)
+        let i9 ← Slice.index_usize old_dir i8
+        let hi ← lift (UScalar.cast .Usize i9)
+        let i10 ← lift (Std.Usize.wrapping_mul lo 2#usize)
+        let i11 ← lift (Std.Usize.wrapping_mul hi 2#usize)
+        core.slice.index.Slice.index
+          (core.slice.index.SliceIndexRangeUsizeSlice Std.U32) old_hints
+          { start := i10, «end» := i11 }
+    let (i5, ni_end) ←
+      snapshot.encode.write_hints_extending_loop1_loop0 out i img node_count
+        name_count total_keys old_nodes old_names old_dir old_hints new_entries
+        written_hints ni nk iter1 nk old_bucket ni i1 i2 i3 i4
+    let s ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice (Std.U32
+        × Std.U64 × Std.U32)) new_entries { start := ni, «end» := ni_end }
+    let (r, out1) ←
+      snapshot.encode.write_hint_bucket coreiowriteWriteInst coreioseekSeekInst
+        out i5 old_bucket s written_hints
+    match r with
+    | core.result.Result.Ok val =>
+      snapshot.encode.write_hints_extending_loop1 coreiowriteWriteInst
+        coreioseekSeekInst iter1 out1 i5 img node_count name_count total_keys
+        old_nodes old_names old_dir old_hints new_entries val ni_end i1 i2 i3
+        i4
+    | core.result.Result.Err e => ok (core.result.Result.Err e, out1)
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_hints_extending]:
+    Source: 'src/snapshot/encode.rs', lines 506:0-567:1 -/
+def snapshot.encode.write_hints_extending
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (out : flat.writer.Writer W)
+  (input : parse.Input) (img : flat.Image) (node_count : Std.U32)
+  (name_count : Std.U32) (total_keys : Std.U32) :
+  Result ((core.result.Result Unit core.io.error.Error) × (flat.writer.Writer
+    W))
+  := do
+  let i ← flat.Image.records img flat.NODES
+  let old_nodes ← snapshot.encode.narrow i
+  let i1 ← flat.Image.records img flat.NAMES
+  let old_names ← snapshot.encode.narrow i1
+  let old_dir ← flat.Image.u32s img flat.HINT_TABLE
+  let old_hints ← flat.Image.u32s img flat.HINTS
+  let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
+  let v ←
+    verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.hints.heads
+  let iter ← alloc.vec.IntoIteratorVec.into_iter v
+  let new_entries ←
+    snapshot.encode.write_hints_extending_loop0 coreiowriteWriteInst
+      coreioseekSeekInst iter input node_count name_count (alloc.vec.Vec.new
+      (Std.U32 × Std.U64 × Std.U32))
+  let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut new_entries)
+  let s2 ←
+    core.slice.Slice.sort_unstable_by_key
+      (snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32
+      coreiowriteWriteInst coreioseekSeekInst) (TupleWVUT.Insts.CoreCmpOrd
+      core.cmp.OrdU32 core.cmp.OrdU32 core.cmp.OrdU64
+      (core.cmp.Reverse.Insts.CoreCmpOrd core.cmp.OrdU32)) s1 ()
+  let new_entries1 := deref_mut_back s2
+  snapshot.encode.write_hints_extending_loop1 coreiowriteWriteInst
+    coreioseekSeekInst { start := 0#u32, «end» := total_keys } out input img
+    node_count name_count total_keys old_nodes old_names old_dir old_hints
+    new_entries1 0#u32 0#usize flat.NODES flat.NAMES flat.HINT_TABLE
+    flat.HINTS
+
+/-- [leap_kernel::snapshot::encode::write_decls]: loop 1:
+    Source: 'src/snapshot/encode.rs', lines 475:12-477:13 -/
+@[rust_loop]
+def snapshot.encode.write_decls_loop0_loop0
+  {W : Type _} (out : flat.writer.Writer W) (i : parse.Input)
+  (img : alloc.sync.Arc flat.Image) (pool : snapshot.encode.Pools)
+  (total_names : Std.Usize) (written : Std.Usize)
+  (decl_index : alloc.vec.Vec Std.U32) (base_decls : Slice Std.U32)
+  (base_count : Std.Usize)
+  (decls : storage.Map Std.U32 (alloc.sync.Arc env.Decl))
+  («local» : alloc.vec.Vec (Std.U32 × (alloc.sync.Arc env.Decl)))
+  (bi : Std.Usize) (li : Std.Usize) (i1 : Std.Usize) (i2 : Std.Usize)
+  (i3 : flat.Image) :
+  Result (parse.Input × Std.Usize)
+  := do
+  let s ←
+    if bi < base_count
+    then
+      do
+      let i4 ← lift (Std.Usize.wrapping_mul bi 8#usize)
+      let i5 ← Slice.index_usize base_decls i4
+      let b ←
+        storage.producer.Map.is_overridden_or_removed U32.Insts.CoreHashHash
+          core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash decls i5
+      if b
+      then
+        let bi1 ← lift (Std.Usize.wrapping_add bi 1#usize)
+        ok (Sum.inr (out, i, img, pool, total_names, written, decl_index,
+          base_decls, base_count, decls, «local», bi1, li, i1, i2, i3))
+      else ok (Sum.inl ())
+    else ok (Sum.inl ())
+  match s with
+  | Sum.inl _ => ok (i, bi)
+  | Sum.inr t =>
+    let (w, i4, a, p, i5, i6, v, s1, i7, m, v1, i8, i9, i10, i11, i12) := t
+    snapshot.encode.write_decls_loop0_loop0 w i4 a p i5 i6 v s1 i7 m v1 i8 i9
+      i10 i11 i12
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_decls]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 468:4-500:5 -/
+@[rust_loop]
+def snapshot.encode.write_decls_loop0
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (out : flat.writer.Writer W)
+  (i : parse.Input) (img : alloc.sync.Arc flat.Image)
+  (pool : snapshot.encode.Pools) (total_names : Std.Usize)
+  (written : Std.Usize) (decl_index : alloc.vec.Vec Std.U32)
+  (base_decls : Slice Std.U32) (base_count : Std.Usize)
+  (decls : storage.Map Std.U32 (alloc.sync.Arc env.Decl))
+  («local» : alloc.vec.Vec (Std.U32 × (alloc.sync.Arc env.Decl)))
+  (bi : Std.Usize) (li : Std.Usize) (i1 : Std.Usize) (i2 : Std.Usize)
+  (i3 : flat.Image) :
+  Result (_root_.Sum ((core.result.Result (alloc.vec.Vec Std.U32)
+    core.io.error.Error) × (flat.writer.Writer W) × snapshot.encode.Pools)
+    ((flat.writer.Writer W) × snapshot.encode.Pools × (alloc.vec.Vec Std.U32)))
+  := do
+  let s ←
+    if bi < base_count
+    then ok (Sum.inl ())
+    else
+      let i4 := alloc.vec.Vec.len «local»
+      if li < i4
+      then ok (Sum.inl ())
+      else ok (Sum.inr (out, pool, decl_index))
+  match s with
+  | Sum.inl _ =>
+    let (i4, bi1) ←
+      snapshot.encode.write_decls_loop0_loop0 out i img pool total_names
+        written decl_index base_decls base_count decls «local» bi li i1 i2 i3
+    let s1 : _root_.Sum _ (_root_.Sum ((core.result.Result (alloc.vec.Vec
+      Std.U32) core.io.error.Error) × _ × _) _) ←
+      if bi1 < base_count
+      then
+        do
+        let i5 := alloc.vec.Vec.len «local»
+        let s2 ←
+          if li = i5
+          then ok (Sum.inl ())
+          else
+            do
+            let i6 ← lift (Std.Usize.wrapping_mul bi1 8#usize)
+            let i7 ← Slice.index_usize base_decls i6
+            let (i8, _) ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                (Std.U32 × (alloc.sync.Arc env.Decl))) «local» li
+            if i7 < i8
+            then ok (Sum.inl ())
+            else ok (Sum.inr ())
+        match s2 with
+        | Sum.inl _ =>
+          let i6 ← lift (Std.Usize.wrapping_mul bi1 8#usize)
+          let i7 ← lift (Std.Usize.wrapping_mul bi1 8#usize)
+          let i8 ← lift (Std.Usize.wrapping_add i7 8#usize)
+          let rec ←
+            core.slice.index.Slice.index
+              (core.slice.index.SliceIndexRangeUsizeSlice Std.U32) base_decls
+              { start := i6, «end» := i8 }
+          let written1 ← lift (Std.Usize.wrapping_add written 1#usize)
+          let i9 ← snapshot.encode.narrow written1
+          let i10 ← Slice.index_usize rec 0#usize
+          let i11 ← lift (UScalar.cast .Usize i10)
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U32) decl_index i11
+          let (r, out1) ←
+            flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+              flat.DECLS rec
+          match r with
+          | core.result.Result.Ok _ =>
+            let bi2 ← lift (Std.Usize.wrapping_add bi1 1#usize)
+            let decl_index1 := index_mut_back i9
+            ok (Sum.inr (Sum.inr (out1, pool, written1, decl_index1, bi2, li)))
+          | core.result.Result.Err e =>
+            ok (Sum.inr (Sum.inl (core.result.Result.Err e, out1, pool)))
+        | Sum.inr _ => ok (Sum.inl ())
+      else ok (Sum.inl ())
+    let s2 : _root_.Sum ((core.result.Result (alloc.vec.Vec Std.U32)
+      core.io.error.Error) × (flat.writer.Writer W) × snapshot.encode.Pools)
+      ((flat.writer.Writer W) × snapshot.encode.Pools × Std.Usize ×
+      (alloc.vec.Vec Std.U32) × Std.Usize × Std.Usize) ←
+      match s1 with
+      | Sum.inl _ =>
+        let i5 := alloc.vec.Vec.len «local»
+        if li < i5
+        then
+          do
+          let («name», d) ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32
+              × (alloc.sync.Arc env.Decl))) «local» li
+          let d1 ← lift (alloc.sync.Arc.deref d)
+          let (rec, pool1) ← snapshot.encode.encode_decl_record «name» d1 pool
+          let written1 ← lift (Std.Usize.wrapping_add written 1#usize)
+          let i6 ← snapshot.encode.narrow written1
+          let i7 ← lift (UScalar.cast .Usize «name»)
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U32) decl_index i7
+          let s3 ← lift (Array.to_slice rec)
+          let (r, out1) ←
+            flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+              flat.DECLS s3
+          match r with
+          | core.result.Result.Ok _ =>
+            let li1 ← lift (Std.Usize.wrapping_add li 1#usize)
+            let decl_index1 := index_mut_back i6
+            ok (Sum.inr (out1, pool1, written1, decl_index1, bi1, li1))
+          | core.result.Result.Err e =>
+            ok (Sum.inl (core.result.Result.Err e, out1, pool1))
+        else ok (Sum.inr (out, pool, written, decl_index, bi1, li))
+      | Sum.inr s3 => ok s3
+    let s3 ←
+      match s2 with
+      | Sum.inl t => ok (Sum.inr t)
+      | Sum.inr t => ok (Sum.inl t)
+    match s3 with
+    | Sum.inl t =>
+      let (out1, pool1, written1, decl_index1, bi2, li1) := t
+      snapshot.encode.write_decls_loop0 coreiowriteWriteInst coreioseekSeekInst
+        out1 i4 img pool1 total_names written1 decl_index1 base_decls
+        base_count decls «local» bi2 li1 i1 i2 i3
+    | Sum.inr t => ok (Sum.inl t)
+  | Sum.inr t => ok (Sum.inr t)
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_decls]:
+    Source: 'src/snapshot/encode.rs', lines 459:0-502:1 -/
+def snapshot.encode.write_decls
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (out : flat.writer.Writer W)
+  (input : parse.Input) (base_img : Option (alloc.sync.Arc flat.Image))
+  (pool : snapshot.encode.Pools) (total_names : Std.Usize) :
+  Result ((core.result.Result (alloc.vec.Vec Std.U32) core.io.error.Error) ×
+    (flat.writer.Writer W) × snapshot.encode.Pools)
+  := do
+  let decl_index ← alloc.vec.from_elem core.clone.CloneU32 0#u32 total_names
+  match base_img with
+  | none =>
+    let m ← env.Environment.impl.decls input.env
+    let (r, c, _, c1, c2) ←
+      storage.producer.Map.try_for_each_sorted_uncached0U32ArcDeclErrorwrite_declsclosure
+        U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash core.cmp.OrdU32
+        core.clone.CloneU32 coreiowriteWriteInst coreioseekSeekInst m (pool,
+        0#usize, decl_index, out)
+    match r with
+    | core.result.Result.Ok _ =>
+      let (_, _, decl_index1, _) := c1
+      let (_, _, _, out1) := c2
+      let (pool1, _, _, _) := c
+      ok (core.result.Result.Ok decl_index1, out1, pool1)
+    | core.result.Result.Err e =>
+      let (_, _, _, out1) := c2
+      let (pool1, _, _, _) := c
+      ok (core.result.Result.Err e, out1, pool1)
+  | some img =>
+    let i ← lift (alloc.sync.Arc.deref img)
+    let base_decls ← flat.Image.u32s i flat.DECLS
+    let i1 ← lift (alloc.sync.Arc.deref img)
+    let base_count ← flat.Image.records i1 flat.DECLS
+    let decls ← env.Environment.impl.decls input.env
+    let «local» ←
+      storage.producer.Map.sorted_local_entries U32.Insts.CoreHashHash
+        core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash core.cmp.OrdU32
+        decls
+    let s : _root_.Sum ((core.result.Result (alloc.vec.Vec Std.U32)
+      core.io.error.Error) × (flat.writer.Writer W) × snapshot.encode.Pools)
+      ((flat.writer.Writer W) × snapshot.encode.Pools × (alloc.vec.Vec
+      Std.U32)) ←
+      snapshot.encode.write_decls_loop0 coreiowriteWriteInst coreioseekSeekInst
+        out input img pool total_names 0#usize decl_index base_decls base_count
+        decls «local» 0#usize 0#usize flat.DECLS flat.DECLS i
+    match s with
+    | Sum.inl t => ok t
+    | Sum.inr t =>
+      let (out1, pool1, decl_index1) := t
+      ok (core.result.Result.Ok decl_index1, out1, pool1)
+
+/-- [leap_kernel::snapshot::encode::write_names]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 426:4-456:1 -/
+@[rust_loop]
+def snapshot.encode.write_names_loop
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (iter : core.ops.range.Range Std.Usize) (out : flat.writer.Writer W)
+  (input : parse.Input) (pool : snapshot.encode.Pools)
+  (name_hashes : alloc.vec.Vec Std.U32)
+  (display_hashes : alloc.vec.Vec Std.U32) :
+  Result (_root_.Sum ((flat.writer.Writer W) × snapshot.encode.Pools ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)) ((core.result.Result
+    ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)) core.io.error.Error) ×
+    (flat.writer.Writer W) × snapshot.encode.Pools))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
+  match o with
+  | none => ok (Sum.inl (out, pool, name_hashes, display_hashes))
+  | some i =>
+    let a ← env.Environment.impl.name_keys input.env
+    let ((record, name_hash, display_hash), c) ←
+      storage.producer.Arena.with_uncached0NameKeyTupleArrayU328U32U32write_namesclosure
+        coreiowriteWriteInst coreioseekSeekInst a i (input, i, pool)
+    let s ← lift (Array.to_slice record)
+    let (r, out1) ←
+      flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+        flat.NAMES s
+    match r with
+    | core.result.Result.Ok _ =>
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          name_hashes i
+      let (_, index_mut_back1) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          display_hashes i
+      let display_hashes1 := index_mut_back1 display_hash
+      let name_hashes1 := index_mut_back name_hash
+      let (_, _, pool1) := c
+      snapshot.encode.write_names_loop coreiowriteWriteInst coreioseekSeekInst
+        iter1 out1 input pool1 name_hashes1 display_hashes1
+    | core.result.Result.Err e =>
+      let (_, _, pool1) := c
+      ok (Sum.inr (core.result.Result.Err e, out1, pool1))
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_names]:
+    Source: 'src/snapshot/encode.rs', lines 407:0-456:1 -/
+def snapshot.encode.write_names
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (out : flat.writer.Writer W)
+  (input : parse.Input) (base_img : Option (alloc.sync.Arc flat.Image))
+  (pool : snapshot.encode.Pools) (total_names : Std.Usize) :
+  Result ((core.result.Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32)) core.io.error.Error) × (flat.writer.Writer W) ×
+    snapshot.encode.Pools)
+  := do
+  let s : _root_.Sum (_ × _ × (Option (alloc.sync.Arc flat.Image)) × _ × _ × _)
+    ((core.result.Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+    core.io.error.Error) × _ × _) ←
+    match base_img with
+    | none =>
+      do
+      let v ← alloc.vec.from_elem core.clone.CloneU32 0#u32 total_names
+      ok (Sum.inl (out, input, none, 0#usize, v, v))
+    | some img =>
+      do
+      let i ← lift (alloc.sync.Arc.deref img)
+      let s1 ← flat.Image.section_bytes i flat.NAMES
+      let (r, out1) ←
+        flat.writer.Writer.put coreiowriteWriteInst coreioseekSeekInst out
+          flat.NAMES s1
+      match r with
+      | core.result.Result.Ok _ =>
+        let i1 ← lift (alloc.sync.Arc.deref img)
+        let base_len ← flat.Image.records i1 flat.NAMES
+        let i2 ← lift (alloc.sync.Arc.deref img)
+        let s2 ← flat.Image.u64s i2 flat.NAME_TABLE
+        let v ← snapshot.encode.hashes_from_base_table s2 base_len total_names
+        let i3 ← lift (alloc.sync.Arc.deref img)
+        let s3 ← flat.Image.u64s i3 flat.DISPLAY_TABLE
+        let v1 ← snapshot.encode.hashes_from_base_table s3 base_len total_names
+        ok (Sum.inl (out1, input, base_img, base_len, v, v1))
+      | core.result.Result.Err e =>
+        ok (Sum.inr (core.result.Result.Err e, out1, pool))
+  match s with
+  | Sum.inl t =>
+    let (out1, input1, _, names_start, name_hashes, display_hashes) := t
+    let s1 : _root_.Sum ((flat.writer.Writer W) × snapshot.encode.Pools ×
+      (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)) ((core.result.Result
+      ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)) core.io.error.Error)
+      × (flat.writer.Writer W) × snapshot.encode.Pools) ←
+      snapshot.encode.write_names_loop coreiowriteWriteInst coreioseekSeekInst
+        { start := names_start, «end» := total_names } out1 input1 pool
+        name_hashes display_hashes
+    match s1 with
+    | Sum.inl t1 =>
+      let (out2, pool1, name_hashes1, display_hashes1) := t1
+      ok (core.result.Result.Ok (name_hashes1, display_hashes1), out2, pool1)
+    | Sum.inr t1 => ok t1
+  | Sum.inr t => ok t
+
+/-- [leap_kernel::snapshot::encode::write_levels::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::level_ast::Univ,), leap_kernel::level_ast::Univ> for leap_kernel::snapshot::encode::write_levels::{closure}<W>}::call_once]:
+    Source: 'src/snapshot/encode.rs', lines 398:54-398:60 -/
+def
+  snapshot.encode.write_levels.closure.Insts.CoreOpsFunctionFnOnceTupleShared0UnivUniv.call_once
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_levels.closure W) (tupled_args : level_ast.Univ) :
+  Result level_ast.Univ
+  := do
+  ok tupled_args
+
+/-- Trait implementation: [leap_kernel::snapshot::encode::write_levels::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::level_ast::Univ,), leap_kernel::level_ast::Univ> for leap_kernel::snapshot::encode::write_levels::{closure}<W>}]
+    Source: 'src/snapshot/encode.rs', lines 398:54-398:60 -/
+@[reducible]
+def
+  snapshot.encode.write_levels.closure.Insts.CoreOpsFunctionFnOnceTupleShared0UnivUniv
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) : core.ops.function.FnOnce
+  (snapshot.encode.write_levels.closure W) level_ast.Univ level_ast.Univ := {
+  call_once :=
+    snapshot.encode.write_levels.closure.Insts.CoreOpsFunctionFnOnceTupleShared0UnivUniv.call_once
+    coreiowriteWriteInst coreioseekSeekInst
+}
+
+/-- [leap_kernel::snapshot::encode::write_levels]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 397:4-403:1 -/
+@[rust_loop]
+def snapshot.encode.write_levels_loop
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (iter : core.ops.range.Range Std.Usize) (out : flat.writer.Writer W)
+  (i : parse.Input) (level_hashes : alloc.vec.Vec Std.U32) :
+  Result (_root_.Sum ((flat.writer.Writer W) × (alloc.vec.Vec Std.U32))
+    ((core.result.Result (alloc.vec.Vec Std.U32) core.io.error.Error) ×
+    (flat.writer.Writer W)))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
+  match o with
+  | none => ok (Sum.inl (out, level_hashes))
+  | some i1 =>
+    let level ←
+      storage.producer.Arena.with_uncached
+        (snapshot.encode.write_levels.closure.Insts.CoreOpsFunctionFnOnceTupleShared0UnivUniv
+        coreiowriteWriteInst coreioseekSeekInst) i.t.u.levels i1 ()
+    let a ← term.level_record level
+    let s ← lift (Array.to_slice a)
+    let (r, out1) ←
+      flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+        flat.LEVELS s
+    match r with
+    | core.result.Result.Ok _ =>
+      let i2 ←
+        level_ast.Univ.Insts.Leap_kernelStorageStableHash.stable_hash level
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          level_hashes i1
+      let level_hashes1 := index_mut_back i2
+      snapshot.encode.write_levels_loop coreiowriteWriteInst coreioseekSeekInst
+        iter1 out1 i level_hashes1
+    | core.result.Result.Err e => ok (Sum.inr (core.result.Result.Err e, out1))
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_levels]:
+    Source: 'src/snapshot/encode.rs', lines 383:0-403:1 -/
+def snapshot.encode.write_levels
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (out : flat.writer.Writer W)
+  (input : parse.Input) (base_img : Option (alloc.sync.Arc flat.Image)) :
+  Result ((core.result.Result (alloc.vec.Vec Std.U32) core.io.error.Error) ×
+    (flat.writer.Writer W))
+  := do
+  let total_levels ← verified_arena.Arena.len input.t.u.levels
+  let s : _root_.Sum (_ × (Option (alloc.sync.Arc flat.Image)) × _ × _)
+    ((core.result.Result (alloc.vec.Vec Std.U32) core.io.error.Error) × _) ←
+    match base_img with
+    | none =>
+      do
+      let v ← alloc.vec.from_elem core.clone.CloneU32 0#u32 total_levels
+      ok (Sum.inl (out, none, 0#usize, v))
+    | some img =>
+      do
+      let i ← lift (alloc.sync.Arc.deref img)
+      let s1 ← flat.Image.section_bytes i flat.LEVELS
+      let (r, out1) ←
+        flat.writer.Writer.put coreiowriteWriteInst coreioseekSeekInst out
+          flat.LEVELS s1
+      match r with
+      | core.result.Result.Ok _ =>
+        let i1 ← lift (alloc.sync.Arc.deref img)
+        let base_len ← flat.Image.records i1 flat.LEVELS
+        let i2 ← lift (alloc.sync.Arc.deref img)
+        let s2 ← flat.Image.u64s i2 flat.LEVEL_TABLE
+        let v ← snapshot.encode.hashes_from_base_table s2 base_len total_levels
+        ok (Sum.inl (out1, base_img, base_len, v))
+      | core.result.Result.Err e =>
+        ok (Sum.inr (core.result.Result.Err e, out1))
+  match s with
+  | Sum.inl t =>
+    let (out1, _, levels_start, level_hashes) := t
+    let s1 : _root_.Sum ((flat.writer.Writer W) × (alloc.vec.Vec Std.U32))
+      ((core.result.Result (alloc.vec.Vec Std.U32) core.io.error.Error) ×
+      (flat.writer.Writer W)) ←
+      snapshot.encode.write_levels_loop coreiowriteWriteInst coreioseekSeekInst
+        { start := levels_start, «end» := total_levels } out1 input
+        level_hashes
+    match s1 with
+    | Sum.inl p =>
+      let (out2, level_hashes1) := p
+      ok (core.result.Result.Ok level_hashes1, out2)
+    | Sum.inr p => ok p
+  | Sum.inr p => ok p
+
+/-- [leap_kernel::snapshot::encode::write_meta::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::scope_backend::Meta,), leap_kernel::scope_backend::Meta> for leap_kernel::snapshot::encode::write_meta::{closure}<W>}::call_once]:
+    Source: 'src/snapshot/encode.rs', lines 364:46-364:52 -/
+def
+  snapshot.encode.write_meta.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MetaMeta.call_once
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_meta.closure W) (tupled_args : scope_backend.Meta)
+  :
+  Result scope_backend.Meta
+  := do
+  ok tupled_args
+
+/-- Trait implementation: [leap_kernel::snapshot::encode::write_meta::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::scope_backend::Meta,), leap_kernel::scope_backend::Meta> for leap_kernel::snapshot::encode::write_meta::{closure}<W>}]
+    Source: 'src/snapshot/encode.rs', lines 364:46-364:52 -/
+@[reducible]
+def
+  snapshot.encode.write_meta.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MetaMeta
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) : core.ops.function.FnOnce
+  (snapshot.encode.write_meta.closure W) scope_backend.Meta scope_backend.Meta
+  := {
+  call_once :=
+    snapshot.encode.write_meta.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MetaMeta.call_once
+    coreiowriteWriteInst coreioseekSeekInst
+}
+
+/-- [leap_kernel::snapshot::encode::write_meta]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 363:4-380:1 -/
+@[rust_loop]
+def snapshot.encode.write_meta_loop
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (out : flat.writer.Writer W)
+  (i : parse.Input) (base_img : Option (alloc.sync.Arc flat.Image))
+  (meta_start : Std.Usize) (meta_esc_count : Std.U32)
+  (meta_esc : alloc.vec.Vec Std.U64) (s : scope_backend.Storage)
+  (iter : core.ops.range.Range Std.Usize) :
+  Result (_root_.Sum ((core.result.Result Unit core.io.error.Error) ×
+    (flat.writer.Writer W)) ((core.result.Result Unit core.io.error.Error) ×
+    (flat.writer.Writer W)))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
+  let s1 ←
+    match o with
+    | none =>
+      do
+      let s2 ←
+        match base_img with
+        | none => ok (Sum.inl out)
+        | some img =>
+          do
+          let i1 ← lift (alloc.sync.Arc.deref img)
+          let s3 ← flat.Image.section_bytes i1 flat.META_ESC
+          let (r, out1) ←
+            flat.writer.Writer.put coreiowriteWriteInst coreioseekSeekInst out
+              flat.META_ESC s3
+          match r with
+          | core.result.Result.Ok _ => ok (Sum.inl out1)
+          | core.result.Result.Err _ => ok (Sum.inr (r, out1))
+      match s2 with
+      | Sum.inl out1 =>
+        let s3 := alloc.vec.Vec.deref meta_esc
+        let (r, out2) ←
+          flat.writer.Writer.u64s coreiowriteWriteInst coreioseekSeekInst out1
+            flat.META_ESC s3
+        ok (Sum.inr (Sum.inr (r, out2)))
+      | Sum.inr p => ok (Sum.inl p)
+    | some i1 =>
+      do
+      let s2 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref i.t
+      let m ←
+        storage.producer.Arena.with_uncached
+          (snapshot.encode.write_meta.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MetaMeta
+          coreiowriteWriteInst coreioseekSeekInst) s2.meta i1 ()
+      let loose ← scope_backend.Meta.loose m
+      let mask ← scope_backend.Meta.mask m
+      let s3 ←
+        if m.free = 0#u32
+        then
+          do
+          let i2 ← snapshot.decode.META_MASK_BITS
+          let i3 ← lift (UScalar.cast .U64 i2)
+          if mask <= i3
+          then
+            let i4 ← lift (core.num.U64.leading_zeros mask)
+            let i5 ← lift (Std.U32.wrapping_sub 64#u32 i4)
+            let i6 ← lift (UScalar.cast .U64 i5)
+            if loose = i6
+            then
+              let i7 ← lift (UScalar.cast .U32 mask)
+              let i8 ← lift (UScalar.cast_fromBool .U32 m.polymorphic)
+              let i9 ← lift (Std.UScalar.wrapping_shl_IScalar i8 30#i32)
+              let i10 ← lift (i7 ||| i9)
+              let s4 ← lift (Array.to_slice (Array.make 1#usize [ i10 ]))
+              let (r, out1) ←
+                flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst
+                  out flat.META s4
+              match r with
+              | core.result.Result.Ok _ =>
+                ok (Sum.inr (Sum.inl (out1, meta_esc_count, meta_esc, iter1)))
+              | core.result.Result.Err _ => ok (Sum.inr (Sum.inr (r, out1)))
+            else ok (Sum.inl iter1)
+          else ok (Sum.inl iter1)
+        else ok (Sum.inl iter1)
+      let s4 : _root_.Sum ((flat.writer.Writer W) × Std.U32 × (alloc.vec.Vec
+        Std.U64) × (core.ops.range.Range Std.Usize)) ((core.result.Result Unit
+        core.io.error.Error) × (flat.writer.Writer W)) ←
+        match s3 with
+        | Sum.inl r =>
+          do
+          let i2 ← snapshot.decode.META_ESC_BIT
+          massert (meta_esc_count < i2)
+          let i3 ← lift (i2 ||| meta_esc_count)
+          let s5 ← lift (Array.to_slice (Array.make 1#usize [ i3 ]))
+          let (r1, out1) ←
+            flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+              flat.META s5
+          match r1 with
+          | core.result.Result.Ok _ =>
+            let i4 ← lift (UScalar.cast .U64 m.free)
+            let i5 ← lift (UScalar.cast_fromBool .U64 m.polymorphic)
+            let i6 ← lift (Std.UScalar.wrapping_shl_IScalar i5 32#i32)
+            let i7 ← lift (i4 ||| i6)
+            let s6 ←
+              lift (Array.to_slice (Array.make 3#usize [ loose, mask, i7 ]))
+            let meta_esc1 ←
+              alloc.vec.Vec.extend_from_slice core.clone.CloneU64 meta_esc s6
+            let meta_esc_count1 ←
+              lift (Std.U32.wrapping_add meta_esc_count 1#u32)
+            ok (Sum.inl (out1, meta_esc_count1, meta_esc1, r))
+          | core.result.Result.Err _ => ok (Sum.inr (r1, out1))
+        | Sum.inr s5 => ok s5
+      let s5 ←
+        match s4 with
+        | Sum.inl t =>
+          let (out1, meta_esc_count1, meta_esc1, iter2) := t
+          ok (Sum.inr (out1, i, base_img, meta_start, meta_esc_count1,
+            meta_esc1, s, iter2))
+        | Sum.inr p => ok (Sum.inl p)
+      match s5 with
+      | Sum.inl p => ok (Sum.inl p)
+      | Sum.inr t => ok (Sum.inr (Sum.inl t))
+  match s1 with
+  | Sum.inl p => ok (Sum.inl p)
+  | Sum.inr s2 =>
+    match s2 with
+    | Sum.inl t =>
+      let (w, i1, o1, i2, i3, v, s3, r) := t
+      snapshot.encode.write_meta_loop coreiowriteWriteInst coreioseekSeekInst w
+        i1 o1 i2 i3 v s3 r
+    | Sum.inr p => ok (Sum.inr p)
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_meta]:
+    Source: 'src/snapshot/encode.rs', lines 354:0-380:1 -/
+def snapshot.encode.write_meta
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (out : flat.writer.Writer W)
+  (input : parse.Input) (base_img : Option (alloc.sync.Arc flat.Image)) :
+  Result ((core.result.Result Unit core.io.error.Error) × (flat.writer.Writer
+    W))
+  := do
+  let s : _root_.Sum (_ × (Option (alloc.sync.Arc flat.Image)) × _ × _) _ ←
+    match base_img with
+    | none => ok (Sum.inl (out, none, 0#usize, 0#u32))
+    | some img =>
+      do
+      let i ← lift (alloc.sync.Arc.deref img)
+      let s1 ← flat.Image.section_bytes i flat.META
+      let (r, out1) ←
+        flat.writer.Writer.put coreiowriteWriteInst coreioseekSeekInst out
+          flat.META s1
+      match r with
+      | core.result.Result.Ok _ =>
+        let i1 ← lift (alloc.sync.Arc.deref img)
+        let i2 ← flat.Image.records i1 flat.META
+        let i3 ← lift (alloc.sync.Arc.deref img)
+        let i4 ← flat.Image.records i3 flat.META_ESC
+        let i5 ← snapshot.encode.narrow i4
+        ok (Sum.inl (out1, base_img, i2, i5))
+      | core.result.Result.Err _ => ok (Sum.inr (r, out1))
+  match s with
+  | Sum.inl t =>
+    let (out1, base_img1, meta_start, meta_esc_count) := t
+    let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
+    let i ← verified_arena.Arena.len s1.meta
+    let s2 : _root_.Sum ((core.result.Result Unit core.io.error.Error) ×
+      (flat.writer.Writer W)) ((core.result.Result Unit core.io.error.Error) ×
+      (flat.writer.Writer W)) ←
+      snapshot.encode.write_meta_loop coreiowriteWriteInst coreioseekSeekInst
+        out1 input base_img1 meta_start meta_esc_count (alloc.vec.Vec.new
+        Std.U64) s1 { start := meta_start, «end» := i }
+    match s2 with
+    | Sum.inl p => ok p
+    | Sum.inr p => ok p
+  | Sum.inr p => ok p
+
+/-- [leap_kernel::snapshot::encode::write_nodes]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 295:12-299:13 -/
+@[rust_loop]
+def snapshot.encode.write_nodes_loop0
+  {W : Type _} (iter : core.slice.iter.ChunksExact Std.U32)
+  (out : flat.writer.Writer W) (input : parse.Input)
+  (img : alloc.sync.Arc flat.Image) (pool : snapshot.encode.Pools)
+  (free_names : alloc.vec.Vec Std.U32) (s : Slice Std.U32) (i : flat.Image)
+  (i1 : Std.Usize) (i2 : Std.Usize) (i3 : Std.Usize) :
+  Result (parse.Input × (alloc.vec.Vec Std.U32))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorChunksExact.next iter
+  match o with
+  | none => ok (input, free_names)
+  | some pair =>
+    let i4 ← Slice.index_usize pair 0#usize
+    let o1 ←
+      verified_cache.Cache.get input.t.scope.free_names (i4, 0#u32, 0#u32)
+    let i5 ← Slice.index_usize pair 1#usize
+    let b ←
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32
+        o1 (some i5)
+    if b
+    then
+      let free_names1 ←
+        alloc.vec.Vec.extend_from_slice core.clone.CloneU32 free_names pair
+      snapshot.encode.write_nodes_loop0 iter1 out input img pool free_names1 s
+        i i1 i2 i3
+    else
+      snapshot.encode.write_nodes_loop0 iter1 out input img pool free_names s i
+        i1 i2 i3
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_nodes]: loop 1:
+    Source: 'src/snapshot/encode.rs', lines 305:4-351:1 -/
+@[rust_loop]
+def snapshot.encode.write_nodes_loop1
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (out : flat.writer.Writer W)
+  (i : parse.Input) (base_img : Option (alloc.sync.Arc flat.Image))
+  (pool : snapshot.encode.Pools) (free_names : alloc.vec.Vec Std.U32)
+  (nodes_start : Std.Usize) (nodes_esc_count : Std.U32)
+  (nodes_esc : alloc.vec.Vec Std.U32) (s : scope_backend.Storage)
+  (iter : core.ops.range.Range Std.Usize) :
+  Result (_root_.Sum ((core.result.Result (alloc.vec.Vec Std.U32)
+    core.io.error.Error) × (flat.writer.Writer W) × snapshot.encode.Pools)
+    ((alloc.vec.Vec Std.U32) × (flat.writer.Writer W) × snapshot.encode.Pools))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
+  let s1 : _root_.Sum ((core.result.Result (alloc.vec.Vec Std.U32)
+    core.io.error.Error) × (flat.writer.Writer W) × snapshot.encode.Pools) _ ←
+    match o with
+    | none =>
+      do
+      let s2 : _root_.Sum _ ((core.result.Result (alloc.vec.Vec Std.U32)
+        core.io.error.Error) × _ × _) ←
+        match base_img with
+        | none => ok (Sum.inl out)
+        | some img =>
+          do
+          let i1 ← lift (alloc.sync.Arc.deref img)
+          let s3 ← flat.Image.section_bytes i1 flat.NODES_ESC
+          let (r, out1) ←
+            flat.writer.Writer.put coreiowriteWriteInst coreioseekSeekInst out
+              flat.NODES_ESC s3
+          match r with
+          | core.result.Result.Ok _ => ok (Sum.inl out1)
+          | core.result.Result.Err e =>
+            ok (Sum.inr (core.result.Result.Err e, out1, pool))
+      match s2 with
+      | Sum.inl out1 =>
+        let s3 := alloc.vec.Vec.deref nodes_esc
+        let (r, out2) ←
+          flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out1
+            flat.NODES_ESC s3
+        match r with
+        | core.result.Result.Ok _ =>
+          ok (Sum.inr (Sum.inr (free_names, out2, pool)))
+        | core.result.Result.Err e =>
+          ok (Sum.inl (core.result.Result.Err e, out2, pool))
+      | Sum.inr t => ok (Sum.inl t)
+    | some i1 =>
+      do
+      let s2 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref i.t
+      let ((tag, a, b, c), c1, c2) ←
+        storage.producer.Arena.with_uncached0NodeTupleU32U32U32U32write_nodesclosure
+          coreiowriteWriteInst coreioseekSeekInst s2.nodes i1 (i, i1,
+          free_names, pool)
+      let s3 : _root_.Sum _ ((core.result.Result (alloc.vec.Vec Std.U32)
+        core.io.error.Error) × _ × _) ←
+        if c = 0#u32
+        then
+          do
+          let s4 ← lift (Array.to_slice (Array.make 3#usize [ tag, a, b ]))
+          let (r, out1) ←
+            flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+              flat.NODES s4
+          match r with
+          | core.result.Result.Ok _ =>
+            let (_, _, _, pool1) := c2
+            let (_, _, free_names1, _) := c1
+            ok (Sum.inl (out1, pool1, free_names1, nodes_esc_count, nodes_esc,
+              iter1))
+          | core.result.Result.Err e =>
+            let (_, _, _, pool1) := c2
+            ok (Sum.inr (core.result.Result.Err e, out1, pool1))
+        else
+          do
+          let o1 ← lift (U32.checked_add nodes_esc_count 1#u32)
+          let nodes_esc_count1 ←
+            core.option.Option.expect o1 (toStr "node escape table overflow")
+          let s4 ← lift (Array.to_slice (Array.make 3#usize [ a, b, c ]))
+          let nodes_esc1 ←
+            alloc.vec.Vec.extend_from_slice core.clone.CloneU32 nodes_esc s4
+          let i2 ← snapshot.decode.NODE_ESC_BIT
+          let i3 ← lift (tag ||| i2)
+          let s5 ←
+            lift (Array.to_slice
+              (Array.make 3#usize [ i3, nodes_esc_count, 0#u32 ]))
+          let (r, out1) ←
+            flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
+              flat.NODES s5
+          match r with
+          | core.result.Result.Ok _ =>
+            let (_, _, _, pool1) := c2
+            let (_, _, free_names1, _) := c1
+            ok (Sum.inl (out1, pool1, free_names1, nodes_esc_count1,
+              nodes_esc1, iter1))
+          | core.result.Result.Err e =>
+            let (_, _, _, pool1) := c2
+            ok (Sum.inr (core.result.Result.Err e, out1, pool1))
+      let s4 ←
+        match s3 with
+        | Sum.inl t =>
+          let (out1, pool1, free_names1, nodes_esc_count1, nodes_esc1, iter2)
+            :=
+            t
+          ok (Sum.inr (out1, i, base_img, pool1, free_names1, nodes_start,
+            nodes_esc_count1, nodes_esc1, s, iter2))
+        | Sum.inr t => ok (Sum.inl t)
+      match s4 with
+      | Sum.inl t => ok (Sum.inl t)
+      | Sum.inr t => ok (Sum.inr (Sum.inl t))
+  match s1 with
+  | Sum.inl t => ok (Sum.inl t)
+  | Sum.inr s2 =>
+    match s2 with
+    | Sum.inl t =>
+      let (w, i1, o1, p, v, i2, i3, v1, s3, r) := t
+      snapshot.encode.write_nodes_loop1 coreiowriteWriteInst coreioseekSeekInst
+        w i1 o1 p v i2 i3 v1 s3 r
+    | Sum.inr t => ok (Sum.inr t)
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::encode::write_nodes]:
+    Source: 'src/snapshot/encode.rs', lines 285:0-351:1 -/
+def snapshot.encode.write_nodes
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (out : flat.writer.Writer W)
+  (input : parse.Input) (base_img : Option (alloc.sync.Arc flat.Image))
+  (pool : snapshot.encode.Pools) :
+  Result ((core.result.Result (alloc.vec.Vec Std.U32) core.io.error.Error) ×
+    (flat.writer.Writer W) × snapshot.encode.Pools)
+  := do
+  let s : _root_.Sum (_ × _ × (Option (alloc.sync.Arc flat.Image)) ×
+    (alloc.vec.Vec Std.U32) × _ × _) ((core.result.Result (alloc.vec.Vec
+    Std.U32) core.io.error.Error) × _ × _) ←
+    match base_img with
+    | none =>
+      ok (Sum.inl (out, input, none, alloc.vec.Vec.new Std.U32, 0#usize,
+        0#u32))
+    | some img =>
+      do
+      let i ← lift (alloc.sync.Arc.deref img)
+      let s1 ← flat.Image.section_bytes i flat.NODES
+      let (r, out1) ←
+        flat.writer.Writer.put coreiowriteWriteInst coreioseekSeekInst out
+          flat.NODES s1
+      match r with
+      | core.result.Result.Ok _ =>
+        let i1 ← lift (alloc.sync.Arc.deref img)
+        let s2 ← flat.Image.u32s i1 flat.FREE_NAMES
+        let iter ← core.slice.Slice.chunks_exact s2 2#usize
+        let (input1, free_names) ←
+          snapshot.encode.write_nodes_loop0 iter out1 input img pool
+            (alloc.vec.Vec.new Std.U32) s2 i1 flat.NODES flat.NODES
+            flat.FREE_NAMES
+        let i2 ← lift (alloc.sync.Arc.deref img)
+        let i3 ← flat.Image.records i2 flat.NODES
+        let i4 ← lift (alloc.sync.Arc.deref img)
+        let i5 ← flat.Image.records i4 flat.NODES_ESC
+        let i6 ← snapshot.encode.narrow i5
+        ok (Sum.inl (out1, input1, base_img, free_names, i3, i6))
+      | core.result.Result.Err e =>
+        ok (Sum.inr (core.result.Result.Err e, out1, pool))
+  match s with
+  | Sum.inl t =>
+    let (out1, input1, base_img1, free_names, nodes_start, nodes_esc_count) :=
+      t
+    let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input1.t
+    let i ← verified_arena.Arena.len s1.nodes
+    let s2 : _root_.Sum ((core.result.Result (alloc.vec.Vec Std.U32)
+      core.io.error.Error) × (flat.writer.Writer W) × snapshot.encode.Pools)
+      ((alloc.vec.Vec Std.U32) × (flat.writer.Writer W) ×
+      snapshot.encode.Pools) ←
+      snapshot.encode.write_nodes_loop1 coreiowriteWriteInst coreioseekSeekInst
+        out1 input1 base_img1 pool free_names nodes_start nodes_esc_count
+        (alloc.vec.Vec.new Std.U32) s1 { start := nodes_start, «end» := i }
+    match s2 with
+    | Sum.inl t1 => ok t1
+    | Sum.inr t1 =>
+      let (v, out2, pool1) := t1
+      ok (core.result.Result.Ok v, out2, pool1)
+  | Sum.inr t => ok t
+
+/-- [leap_kernel::snapshot::encode::encode]:
+    Source: 'src/snapshot/encode.rs', lines 231:0-281:1 -/
+def snapshot.encode.encode
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) (input : parse.Input)
+  (bootstrap : Slice Std.U8) (source : (Std.U64 × Std.U64)) (w : W) :
+  Result (core.result.Result W core.io.error.Error)
+  := do
+  let r ← flat.writer.Writer.new coreiowriteWriteInst coreioseekSeekInst w
+  match r with
+  | core.result.Result.Ok val =>
+    let base_img ← snapshot.encode.shared_base_image input
+    let pool ←
+      match base_img with
+      | none => snapshot.encode.Pools.new 0#u32 0#u64
+      | some img =>
+        do
+        let i ← lift (alloc.sync.Arc.deref img)
+        let i1 ← flat.Image.records i flat.WORDS
+        let i2 ← snapshot.encode.narrow i1
+        let i3 ← lift (alloc.sync.Arc.deref img)
+        let i4 ← flat.Image.records i3 flat.BYTES
+        let i5 ← lift (UScalar.cast .U64 i4)
+        snapshot.encode.Pools.new i2 i5
+    let (r1, val1, pool1) ←
+      snapshot.encode.write_nodes coreiowriteWriteInst coreioseekSeekInst val
+        input base_img pool
+    match r1 with
+    | core.result.Result.Ok val2 =>
+      let (r2, val3) ←
+        snapshot.encode.write_meta coreiowriteWriteInst coreioseekSeekInst val1
+          input base_img
+      match r2 with
+      | core.result.Result.Ok _ =>
+        let (r3, val4) ←
+          snapshot.encode.write_levels coreiowriteWriteInst coreioseekSeekInst
+            val3 input base_img
+        match r3 with
+        | core.result.Result.Ok val5 =>
+          let a ← env.Environment.impl.names input.env
+          let total_names ← verified_arena.Arena.len a
+          let (r4, val6, pool2) ←
+            snapshot.encode.write_names coreiowriteWriteInst coreioseekSeekInst
+              val4 input base_img pool1 total_names
+          match r4 with
+          | core.result.Result.Ok val7 =>
+            let (name_hashes, display_hashes) := val7
+            let (r5, val8, pool3) ←
+              snapshot.encode.write_decls coreiowriteWriteInst
+                coreioseekSeekInst val6 input base_img pool2 total_names
+            match r5 with
+            | core.result.Result.Ok val9 =>
+              let s : _root_.Sum (_ × (Option (alloc.sync.Arc flat.Image)) × _)
+                (core.result.Result W core.io.error.Error) ←
+                match base_img with
+                | none => ok (Sum.inl (val8, none, pool3))
+                | some img =>
+                  do
+                  let i ← lift (alloc.sync.Arc.deref img)
+                  let s1 ← flat.Image.section_bytes i flat.WORDS
+                  let (r6, val10) ←
+                    flat.writer.Writer.put coreiowriteWriteInst
+                      coreioseekSeekInst val8 flat.WORDS s1
+                  match r6 with
+                  | core.result.Result.Ok _ =>
+                    ok (Sum.inl (val10, base_img, pool3))
+                  | core.result.Result.Err e =>
+                    ok (Sum.inr (core.result.Result.Err e))
+              match s with
+              | Sum.inl t =>
+                let (out, base_img1, pool4) := t
+                let s1 := alloc.vec.Vec.deref pool4.words
+                let (r6, out1) ←
+                  flat.writer.Writer.u32s coreiowriteWriteInst
+                    coreioseekSeekInst out flat.WORDS s1
+                match r6 with
+                | core.result.Result.Ok _ =>
+                  let s2 : _root_.Sum (_ × (Option (alloc.sync.Arc
+                    flat.Image))) (core.result.Result W core.io.error.Error) ←
+                    match base_img1 with
+                    | none => ok (Sum.inl (out1, none))
+                    | some img =>
+                      do
+                      let i ← lift (alloc.sync.Arc.deref img)
+                      let s3 ← flat.Image.section_bytes i flat.BYTES
+                      let (r7, out2) ←
+                        flat.writer.Writer.put coreiowriteWriteInst
+                          coreioseekSeekInst out1 flat.BYTES s3
+                      match r7 with
+                      | core.result.Result.Ok _ =>
+                        ok (Sum.inl (out2, base_img1))
+                      | core.result.Result.Err e =>
+                        ok (Sum.inr (core.result.Result.Err e))
+                  match s2 with
+                  | Sum.inl p =>
+                    let (out2, base_img2) := p
+                    let s3 := alloc.vec.Vec.deref pool4.bytes
+                    let (r7, out3) ←
+                      flat.writer.Writer.put coreiowriteWriteInst
+                        coreioseekSeekInst out2 flat.BYTES s3
+                    match r7 with
+                    | core.result.Result.Ok _ =>
+                      core.mem.drop pool4
+                      let s4 ←
+                        term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
+                      let i ← verified_arena.Arena.len s4.nodes
+                      let node_count ← snapshot.encode.narrow i
+                      let name_count ← snapshot.encode.narrow total_names
+                      let o ← lift (U32.checked_add node_count name_count)
+                      let i1 ←
+                        core.option.Option.expect o (toStr
+                          "hint index exhausted")
+                      let o1 ← lift (U32.checked_add i1 1#u32)
+                      let total_keys ←
+                        core.option.Option.expect o1 (toStr
+                          "hint index exhausted")
+                      let s5 : _root_.Sum _ (core.result.Result W
+                        core.io.error.Error) ←
+                        match base_img2 with
+                        | none =>
+                          do
+                          let (r8, out4) ←
+                            snapshot.encode.write_hints_fresh
+                              coreiowriteWriteInst coreioseekSeekInst out3
+                              input node_count name_count total_keys
+                          match r8 with
+                          | core.result.Result.Ok _ => ok (Sum.inl out4)
+                          | core.result.Result.Err e =>
+                            ok (Sum.inr (core.result.Result.Err e))
+                        | some img =>
+                          do
+                          let i2 ← lift (alloc.sync.Arc.deref img)
+                          let (r8, out4) ←
+                            snapshot.encode.write_hints_extending
+                              coreiowriteWriteInst coreioseekSeekInst out3
+                              input i2 node_count name_count total_keys
+                          match r8 with
+                          | core.result.Result.Ok _ => ok (Sum.inl out4)
+                          | core.result.Result.Err e =>
+                            ok (Sum.inr (core.result.Result.Err e))
+                      match s5 with
+                      | Sum.inl out4 =>
+                        let s6 := alloc.vec.Vec.deref val5
+                        let v ← storage.table s6
+                        let s7 := alloc.vec.Vec.deref v
+                        let (r8, out5) ←
+                          flat.writer.Writer.u64s coreiowriteWriteInst
+                            coreioseekSeekInst out4 flat.LEVEL_TABLE s7
+                        match r8 with
+                        | core.result.Result.Ok _ =>
+                          core.mem.drop val5
+                          let s8 := alloc.vec.Vec.deref name_hashes
+                          let v1 ← storage.table s8
+                          let s9 := alloc.vec.Vec.deref v1
+                          let (r9, out6) ←
+                            flat.writer.Writer.u64s coreiowriteWriteInst
+                              coreioseekSeekInst out5 flat.NAME_TABLE s9
+                          match r9 with
+                          | core.result.Result.Ok _ =>
+                            core.mem.drop name_hashes
+                            let s10 := alloc.vec.Vec.deref display_hashes
+                            let v2 ← storage.table s10
+                            let s11 := alloc.vec.Vec.deref v2
+                            let (r10, out7) ←
+                              flat.writer.Writer.u64s coreiowriteWriteInst
+                                coreioseekSeekInst out6 flat.DISPLAY_TABLE s11
+                            match r10 with
+                            | core.result.Result.Ok _ =>
+                              core.mem.drop display_hashes
+                              let s12 := alloc.vec.Vec.deref val9
+                              let (r11, out8) ←
+                                flat.writer.Writer.u32s coreiowriteWriteInst
+                                  coreioseekSeekInst out7 flat.DECL_INDEX s12
+                              match r11 with
+                              | core.result.Result.Ok _ =>
+                                core.mem.drop val9
+                                let s13 := alloc.vec.Vec.deref val2
+                                let (r12, out9) ←
+                                  flat.writer.Writer.u32s coreiowriteWriteInst
+                                    coreioseekSeekInst out8 flat.FREE_NAMES s13
+                                match r12 with
+                                | core.result.Result.Ok _ =>
+                                  core.mem.drop val2
+                                  let (r13, out10) ←
+                                    flat.writer.Writer.put coreiowriteWriteInst
+                                      coreioseekSeekInst out9 flat.BOOTSTRAP
+                                      bootstrap
+                                  match r13 with
+                                  | core.result.Result.Ok _ =>
+                                    flat.writer.Writer.finish
+                                      coreiowriteWriteInst coreioseekSeekInst
+                                      out10 input.count source
+                                  | core.result.Result.Err e =>
+                                    ok (core.result.Result.Err e)
+                                | core.result.Result.Err e =>
+                                  ok (core.result.Result.Err e)
+                              | core.result.Result.Err e =>
+                                ok (core.result.Result.Err e)
+                            | core.result.Result.Err e =>
+                              ok (core.result.Result.Err e)
+                          | core.result.Result.Err e =>
+                            ok (core.result.Result.Err e)
+                        | core.result.Result.Err e =>
+                          ok (core.result.Result.Err e)
+                      | Sum.inr r8 => ok r8
+                    | core.result.Result.Err e => ok (core.result.Result.Err e)
+                  | Sum.inr r7 => ok r7
+                | core.result.Result.Err e => ok (core.result.Result.Err e)
+              | Sum.inr r6 => ok r6
+            | core.result.Result.Err e => ok (core.result.Result.Err e)
+          | core.result.Result.Err e => ok (core.result.Result.Err e)
+        | core.result.Result.Err e => ok (core.result.Result.Err e)
+      | core.result.Result.Err e => ok (core.result.Result.Err e)
+    | core.result.Result.Err e => ok (core.result.Result.Err e)
+  | core.result.Result.Err e => ok (core.result.Result.Err e)
+
+/-- [leap_kernel::snapshot::encode::write_nodes::{impl core::ops::function::FnOnce<(&'_4 leap_kernel::expr_ast::Node,), (u32, u32, u32, u32)> for leap_kernel::snapshot::encode::write_nodes::{closure}<'_0, '_1, '_2, '_3, W>}::call_once]:
+    Source: 'src/snapshot/encode.rs', lines 306:60-336:9 -/
+def
+  snapshot.encode.write_nodes.closure.Insts.CoreOpsFunctionFnOnceTupleShared4NodeTupleU32U32U32U32.call_once
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_nodes.closure W) (tupled_args : expr_ast.Node) :
+  Result ((Std.U32 × Std.U32 × Std.U32 × Std.U32) ×
+    (snapshot.encode.write_nodes.closure W) ×
+    (snapshot.encode.write_nodes.closure W))
+  := do
+  let (i, i1, v, p) := c
+  match tupled_args with
+  | expr_ast.Node.Bound a => ok ((0#u32, a, 0#u32, 0#u32), c, c)
+  | expr_ast.Node.Free a =>
+    let o ← verified_cache.Cache.get i.t.scope.free_names (a, 0#u32, 0#u32)
+    let i2 ← lift (UScalar.cast .U32 i1)
+    let b ←
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32
+        o (some i2)
+    if b
+    then
+      let i3 ← lift (UScalar.cast .U32 i1)
+      let s ← lift (Array.to_slice (Array.make 2#usize [ a, i3 ]))
+      let v1 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU32 v s
+      ok ((1#u32, a, 0#u32, 0#u32), (i, i1, v1, p), c)
+    else ok ((1#u32, a, 0#u32, 0#u32), c, c)
+  | expr_ast.Node.Sort a => ok ((2#u32, a, 0#u32, 0#u32), c, c)
+  | expr_ast.Node.Const a us =>
+    let s ←
+      expr_ast.universe_args.UniverseArgs.Insts.CoreOpsDerefDerefSliceU32.deref
+        us
+    let b ← core.slice.Slice.is_empty s
+    if b
+    then ok ((3#u32, a, 0#u32, 0#u32), c, c)
+    else
+      let ((off, len), p1) ← snapshot.encode.Pools.impl.words p s
+      ok ((3#u32, a, off, len), c, (i, i1, v, p1))
+  | expr_ast.Node.App a b => ok ((4#u32, a, b, 0#u32), c, c)
+  | expr_ast.Node.Lam a b => ok ((5#u32, a, b, 0#u32), c, c)
+  | expr_ast.Node.Pi a b => ok ((6#u32, a, b, 0#u32), c, c)
+  | expr_ast.Node.Let a b c1 => ok ((7#u32, a, b, c1), c, c)
+  | expr_ast.Node.Proj a b c1 => ok ((8#u32, a, b, c1), c, c)
+  | expr_ast.Node.Nat n =>
+    let bu ← lift (alloc.sync.Arc.deref n)
+    let v1 ← num_bigint.biguint.BigUint.to_bytes_le bu
+    let s := alloc.vec.Vec.deref v1
+    let (a, p1) ← snapshot.encode.Pools.impl.bytes p s
+    let a1 ← Array.index_usize a 0#usize
+    let b ← Array.index_usize a 1#usize
+    let c1 ← Array.index_usize a 2#usize
+    ok ((9#u32, a1, b, c1), c, (i, i1, v, p1))
+  | expr_ast.Node.Str s =>
+    let s1 ← lift (alloc.sync.Arc.deref s)
+    let s2 ← alloc.string.String.as_bytes s1
+    let (a, p1) ← snapshot.encode.Pools.impl.bytes p s2
+    let a1 ← Array.index_usize a 0#usize
+    let b ← Array.index_usize a 1#usize
+    let c1 ← Array.index_usize a 2#usize
+    ok ((10#u32, a1, b, c1), c, (i, i1, v, p1))
+
+/-- [leap_kernel::snapshot::encode::write_names::{impl core::ops::function::FnOnce<(&'_3 leap_kernel::env::NameKey,), ([u32; 8usize], u32, u32)> for leap_kernel::snapshot::encode::write_names::{closure}<'_0, '_1, '_2, W>}::call_once]:
+    Source: 'src/snapshot/encode.rs', lines 427:87-450:9 -/
+def
+  snapshot.encode.write_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared3NameKeyTupleArrayU328U32U32.call_once
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_names.closure W) (tupled_args : env.NameKey) :
+  Result (((Array Std.U32 8#usize) × Std.U32 × Std.U32) ×
+    (snapshot.encode.write_names.closure W))
+  := do
+  let (i, i1, p) := c
+  let a ← env.Environment.impl.names i.env
+  let (t, c1) ←
+    storage.producer.Arena.with_uncached0ArcStrTupleArrayU328U32U32write_namesclosureclosure
+      coreiowriteWriteInst coreioseekSeekInst a i1 (tupled_args, p)
+  let (_, p1) := c1
+  ok (t, (i, i1, p1))
+
+/-- [leap_kernel::snapshot::encode::write_names::{closure}::{impl core::ops::function::FnOnce<(&'_2 alloc::sync::Arc<str>,), ([u32; 8usize], u32, u32)> for leap_kernel::snapshot::encode::write_names::{closure}::{closure}<'_0, '_1, W>}::call_once]:
+    Source: 'src/snapshot/encode.rs', lines 428:47-449:13 -/
+def
+  snapshot.encode.write_names.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2ArcStrTupleArrayU328U32U32.call_once
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_names.closure.closure W)
+  (tupled_args : alloc.sync.Arc Str) :
+  Result (((Array Std.U32 8#usize) × Std.U32 × Std.U32) ×
+    (snapshot.encode.write_names.closure.closure W))
+  := do
+  let (nk, p) := c
+  match nk with
+  | env.NameKey.Root =>
+    let component := Array.repeat 3#usize 0#u32
+    let s ← lift (alloc.sync.Arc.deref tupled_args)
+    let s1 ← core.str.Str.as_bytes s
+    let (display, p1) ← snapshot.encode.Pools.impl.bytes p s1
+    let i ← Array.index_usize component 0#usize
+    let i1 ← Array.index_usize component 1#usize
+    let i2 ← Array.index_usize component 2#usize
+    let i3 ← Array.index_usize display 0#usize
+    let i4 ← Array.index_usize display 1#usize
+    let i5 ← Array.index_usize display 2#usize
+    let i6 ←
+      env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash
+        env.NameKey.Root
+    let i7 ←
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash
+        tupled_args
+    ok ((Array.make 8#usize [ 0#u32, 0#u32, i, i1, i2, i3, i4, i5 ], i6, i7),
+      (nk, p1))
+  | env.NameKey.Str pre s =>
+    let s1 ← lift (alloc.sync.Arc.deref s)
+    let s2 ← core.str.Str.as_bytes s1
+    let (component, p1) ← snapshot.encode.Pools.impl.bytes p s2
+    let s3 ← lift (alloc.sync.Arc.deref tupled_args)
+    let s4 ← core.str.Str.as_bytes s3
+    let (display, p2) ← snapshot.encode.Pools.impl.bytes p1 s4
+    let i ← Array.index_usize component 0#usize
+    let i1 ← Array.index_usize component 1#usize
+    let i2 ← Array.index_usize component 2#usize
+    let i3 ← Array.index_usize display 0#usize
+    let i4 ← Array.index_usize display 1#usize
+    let i5 ← Array.index_usize display 2#usize
+    let i6 ← env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash nk
+    let i7 ←
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash
+        tupled_args
+    ok ((Array.make 8#usize [ 1#u32, pre, i, i1, i2, i3, i4, i5 ], i6, i7),
+      (nk, p2))
+  | env.NameKey.Num pre n =>
+    let v ← num_bigint.biguint.BigUint.to_bytes_le n
+    let s := alloc.vec.Vec.deref v
+    let (component, p1) ← snapshot.encode.Pools.impl.bytes p s
+    let s1 ← lift (alloc.sync.Arc.deref tupled_args)
+    let s2 ← core.str.Str.as_bytes s1
+    let (display, p2) ← snapshot.encode.Pools.impl.bytes p1 s2
+    let i ← Array.index_usize component 0#usize
+    let i1 ← Array.index_usize component 1#usize
+    let i2 ← Array.index_usize component 2#usize
+    let i3 ← Array.index_usize display 0#usize
+    let i4 ← Array.index_usize display 1#usize
+    let i5 ← Array.index_usize display 2#usize
+    let i6 ← env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash nk
+    let i7 ←
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash
+        tupled_args
+    ok ((Array.make 8#usize [ 2#u32, pre, i, i1, i2, i3, i4, i5 ], i6, i7),
+      (nk, p2))
+
+/-- [leap_kernel::snapshot::encode::write_decls::{impl core::ops::function::FnMut<(&'_4 u32, &'_5 alloc::sync::Arc<leap_kernel::env::Decl>), core::result::Result<(), core::io::error::Error>> for leap_kernel::snapshot::encode::write_decls::{closure}<'_0, '_1, '_2, '_3, W>}::call_mut]:
+    Source: 'src/snapshot/encode.rs', lines 494:55-499:9 -/
+def
+  snapshot.encode.write_decls.closure.Insts.CoreOpsFunctionFnMutPairShared4U32Shared5ArcDeclResultTupleError.call_mut
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (c : snapshot.encode.write_decls.closure W)
+  (tupled_args : (Std.U32 × (alloc.sync.Arc env.Decl))) :
+  Result ((core.result.Result Unit core.io.error.Error) ×
+    (snapshot.encode.write_decls.closure W) ×
+    (snapshot.encode.write_decls.closure W →
+    snapshot.encode.write_decls.closure W) ×
+    (snapshot.encode.write_decls.closure W →
+    snapshot.encode.write_decls.closure W) ×
+    (snapshot.encode.write_decls.closure W →
+    snapshot.encode.write_decls.closure W) ×
+    (snapshot.encode.write_decls.closure W →
+    snapshot.encode.write_decls.closure W))
+  := do
+  let (p, i, v, w) := c
+  let («name», d) := tupled_args
+  let d1 ← lift (alloc.sync.Arc.deref d)
+  let (rec, p1) ← snapshot.encode.encode_decl_record «name» d1 p
+  let i1 ← lift (Std.Usize.wrapping_add i 1#usize)
+  let i2 ← snapshot.encode.narrow i1
+  let i3 ← lift (UScalar.cast .Usize «name»)
+  let (_, index_mut_back) ←
+    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32) v
+      i3
+  let s ← lift (Array.to_slice rec)
+  let (r, w1) ←
+    flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst w
+      flat.DECLS s
+  let v1 := index_mut_back i2
+  let back :=
+    fun (c1 : snapshot.encode.write_decls.closure W) =>
+      let (p2, _, _, _) := c1
+      (p2, i, v, w)
+  let back1 :=
+    fun (c1 : snapshot.encode.write_decls.closure W) =>
+      let (_, i4, _, _) := c1
+      (p, i4, v, w)
+  let back2 :=
+    fun (c1 : snapshot.encode.write_decls.closure W) =>
+      let (_, _, v2, _) := c1
+      (p, i, v2, w)
+  let back3 :=
+    fun (c1 : snapshot.encode.write_decls.closure W) =>
+      let (_, _, _, w2) := c1
+      (p, i, v, w2)
+  ok (r, (p1, i1, v1, w1), back, back1, back2, back3)
+
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::frozen_map]:
     Source: 'src/verified_interner.rs', lines 42:4-51:5 -/
 def verified_interner.Interner.frozen_map
@@ -113390,7 +117048,7 @@ def snapshot.thaw.from_image
     })
 
 /-- Trait implementation: [leap_kernel::snapshot::{impl core::ops::drop::Drop for leap_kernel::snapshot::Staged<'_0>}]
-    Source: 'src/snapshot.rs', lines 142:0-148:1 -/
+    Source: 'src/snapshot.rs', lines 145:0-151:1 -/
 @[reducible]
 def snapshot.Staged.Insts.CoreOpsDropDrop : core.ops.drop.Drop snapshot.Staged
   := {
@@ -113420,78 +117078,6 @@ def U64.Insts.Leap_kernelStorageStableHash : storage.StableHash Std.U64 := {
   stable_hash := U64.Insts.Leap_kernelStorageStableHash.stable_hash
   dense_id := storage.StableHash.dense_id.default
 }
-
-/-- [leap_kernel::storage::table]: loop 1:
-    Source: 'src/storage.rs', lines 332:8-334:9 -/
-@[rust_loop]
-def storage.table_loop0_loop0
-  (cap : Std.Usize) (slots : alloc.vec.Vec Std.U64) (s : Std.Usize) :
-  Result Std.Usize
-  := do
-  let i ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64) slots s
-  if i != 0#u64
-  then
-    let i1 ← lift (Std.Usize.wrapping_add s 1#usize)
-    let i2 ← lift (Std.Usize.wrapping_sub cap 1#usize)
-    let s1 ← lift (i1 &&& i2)
-    storage.table_loop0_loop0 cap slots s1
-  else ok s
-partial_fixpoint
-
-/-- [leap_kernel::storage::table]: loop 0:
-    Source: 'src/storage.rs', lines 326:4-336:5 -/
-@[rust_loop]
-def storage.table_loop0
-  (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
-  Std.U32)) (cap : Std.Usize) (slots : alloc.vec.Vec Std.U64) :
-  Result (alloc.vec.Vec Std.U64)
-  := do
-  let (o, iter1) ←
-    core.iter.adapters.enumerate.IteratorEnumerate.next
-      (core.iter.traits.iterator.IteratorSliceIter Std.U32) iter
-  match o with
-  | none => ok slots
-  | some p =>
-    let (i, hash) := p
-    let r ← core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from i
-    let i1 ←
-      core.result.Result.expect
-        core.num.error.TryFromIntError.Insts.CoreFmtDebug r (toStr
-        "table exhausted")
-    let o1 ← lift (U32.checked_add i1 1#u32)
-    let id ← core.option.Option.expect o1 (toStr "table exhausted")
-    let s ← storage.slot hash cap
-    let s1 ← storage.table_loop0_loop0 cap slots s
-    let i2 ← lift (UScalar.cast .U64 hash)
-    let i3 ← lift (Std.UScalar.wrapping_shl_IScalar i2 32#i32)
-    let i4 ← lift (UScalar.cast .U64 id)
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U64)
-        slots s1
-    let i5 ← lift (i3 ||| i4)
-    let slots1 := index_mut_back i5
-    storage.table_loop0 iter1 cap slots1
-partial_fixpoint
-
-/-- [leap_kernel::storage::table]:
-    Source: 'src/storage.rs', lines 318:0-338:1 -/
-def storage.table
-  (hashes : Slice Std.U32) : Result (alloc.vec.Vec Std.U64) := do
-  let i := Slice.len hashes
-  let o ← lift (Usize.checked_mul i 2#usize)
-  let o1 ←
-    core.option.Option.and_then
-      core.num.Usize.checked_next_power_of_two.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionUsize
-      o ()
-  let i1 ← core.option.Option.expect o1 (toStr "table too large")
-  let cap ← lift (core.cmp.impls.OrdUsize.max i1 16#usize)
-  let slots ← alloc.vec.from_elem core.clone.CloneU64 0#u64 cap
-  let i2 ← core.slice.Slice.iter hashes
-  let iter ←
-    core.iter.traits.iterator.Iterator.enumerate.trait_default
-      (core.iter.traits.iterator.IteratorSliceIter Std.U32) i2
-  storage.table_loop0 iter cap slots
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::Lookup}]
     Source: 'src/storage.rs', lines 340:9-340:14 -/
@@ -113875,99 +117461,6 @@ def verified_driver.status
   match error1 with
   | none => ok 0#i32
   | some error2 => error_ast.Error.exit_code error2
-
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{impl core::ops::function::FnMut<(&'_3 (&'_0 K, &'_1 V),), bool> for leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{closure}<'_0, '_1, '_2, K, V>}::call_mut]:
-    Source: 'src/verified_interner.rs', lines 53:50-53:89 -/
-def
-  verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnMutTupleShared3PairShared0KShared1VBool.call_mut
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
-  K) (c : verified_interner.Interner.entries.closure K V)
-  (tupled_args : (K × V)) :
-  Result (Bool × (verified_interner.Interner.entries.closure K V))
-  := do
-  let (key, _) := tupled_args
-  let b ←
-    std.collections.hash.map.HashMap.contains_key corecmpEqInst
-      corehashHashInst
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-      (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst c.tail key
-  ok (¬ b, c)
-
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{impl core::ops::function::FnOnce<(&'_3 (&'_0 K, &'_1 V),), bool> for leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{closure}<'_0, '_1, '_2, K, V>}::call_once]:
-    Source: 'src/verified_interner.rs', lines 53:50-53:89 -/
-def
-  verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnOnceTupleShared3PairShared0KShared1VBool.call_once
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
-  K) (c : verified_interner.Interner.entries.closure K V) (p : (K × V)) :
-  Result Bool
-  := do
-  let (b, _) ←
-    verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnMutTupleShared3PairShared0KShared1VBool.call_mut
-      corehashHashInst corecmpEqInst storageStableHashInst c p
-  ok b
-
-/-- Trait implementation: [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{impl core::ops::function::FnOnce<(&'_3 (&'_0 K, &'_1 V),), bool> for leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{closure}<'_0, '_1, '_2, K, V>}]
-    Source: 'src/verified_interner.rs', lines 53:50-53:89 -/
-@[reducible]
-def
-  verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnOnceTupleShared3PairShared0KShared1VBool
-  {K : Type _} (V : Type _) (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
-  K) : core.ops.function.FnOnce (verified_interner.Interner.entries.closure K
-  V) (K × V) Bool := {
-  call_once :=
-    verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnOnceTupleShared3PairShared0KShared1VBool.call_once
-    corehashHashInst corecmpEqInst storageStableHashInst
-}
-
-/-- Trait implementation: [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{impl core::ops::function::FnMut<(&'_3 (&'_0 K, &'_1 V),), bool> for leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{closure}<'_0, '_1, '_2, K, V>}]
-    Source: 'src/verified_interner.rs', lines 53:50-53:89 -/
-@[reducible]
-def
-  verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnMutTupleShared3PairShared0KShared1VBool
-  {K : Type _} (V : Type _) (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
-  K) : core.ops.function.FnMut (verified_interner.Interner.entries.closure K V)
-  (K × V) Bool := {
-  FnOnceInst :=
-    verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnOnceTupleShared3PairShared0KShared1VBool
-    V corehashHashInst corecmpEqInst storageStableHashInst
-  call_mut :=
-    verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnMutTupleShared3PairShared0KShared1VBool.call_mut
-    corehashHashInst corecmpEqInst storageStableHashInst
-}
-
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries]:
-    Source: 'src/verified_interner.rs', lines 52:4-56:5 -/
-def verified_interner.Interner.entries
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
-  K) (self : verified_interner.Interner K V) :
-  Result (alloc.vec.Vec (K × V))
-  := do
-  let m ← lift (alloc.sync.Arc.deref self.base)
-  let ii ←
-    storage.producer.Map.iter corehashHashInst corecmpEqInst
-      storageStableHashInst m
-  let f ←
-    core.iter.traits.iterator.Iterator.filter.default
-      (core.iter.traits.iterator.IteratorVecIntoIter (K × V))
-      (verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnMutTupleShared3PairShared0KShared1VBool
-      V corehashHashInst corecmpEqInst storageStableHashInst) ii self
-  let entries ←
-    core.iter.traits.iterator.Iterator.collect.default
-      (core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator
-      (core.iter.traits.iterator.IteratorVecIntoIter (K × V))
-      (verified_interner.Interner.entries.closure.Insts.CoreOpsFunctionFnMutTupleShared3PairShared0KShared1VBool
-      V corehashHashInst corecmpEqInst storageStableHashInst))
-      (core.iter.traits.collect.FromIteratorVec (K × V)) f
-  let i ← std.collections.hash.map.HashMap.iter self.tail
-  alloc.vec.Vec.Insts.CoreIterTraitsCollectExtend.extend alloc.alloc.Global
-    (core.iter.traits.collect.IntoIterator.Blanket
-    (std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV
-    K V)) entries i
 
 /-- Trait implementation: [leap_kernel::verified_interner::{impl core::default::Default for leap_kernel::verified_interner::Interner<K, V>}]
     Source: 'src/verified_macros.rs', lines 63:57-63:58; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 91:0-97:1 -/

@@ -166,7 +166,7 @@ def main():
         example = kernel / "examples/loader_values"
         shutil.copytree(kernel / "src", example)
         shutil.copyfile(LOADER / "values.rs", example / "main.rs")
-        for module in ("library.rs", "decoder.rs"):
+        for module in ("library.rs", "decoder.rs", "writer.rs"):
             shutil.copyfile(LOADER / module, example / module)
         with (example / "flat.rs").open("a") as source:
             source.write("\n" + (LOADER / "rejections.rs").read_text())
@@ -202,6 +202,7 @@ def main():
                          f"example : flat.fingerprint = ok 0x{match[1]}#u64 := by rfl")
         equations.append((LOADER / "DecoderPrelude.lean").read_text())
         equations.append((LOADER / "OwnerPrelude.lean").read_text())
+        equations.append((LOADER / "WriterPrelude.lean").read_text())
         owner_rows = set()
         dense_ranges = []
         seen = []
@@ -244,7 +245,7 @@ def main():
                 target, command = compare_owner(fields)
                 add_checked_case(equations, counts, target, command)
                 continue
-            if fields[0] == "decoder":
+            if fields[0] in {"decoder", "writer"}:
                 _, symbol, command = fields
                 add_checked_case(equations, counts, symbol, command)
                 continue
@@ -263,6 +264,20 @@ def main():
                      "core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.fold"):
             if name not in counts:
                 raise ValueError(f"missing decoder comparison for {name}")
+        writer_cases = {
+            "alloc.string.String.as_bytes": 2,
+            "alloc.vec.Vec.new.Insts.CoreOpsFunctionFnOnceTupleVec.call_once": 1,
+            "core.io.seek.Seek.stream_position.default": 2,
+            "core.num.Usize.div_ceil": 6,
+            "core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.le": 3,
+            "core.option.Option.map_or_else": 2,
+            "num_bigint.biguint.BigUint.to_bytes_le": 6,
+            "Pair.Insts.CoreCmpPartialOrdPair.le": 5,
+            "Shared0U128.Insts.CoreOpsBitShrI32U128.shr": 9,
+        }
+        for name, expected_count in writer_cases.items():
+            if counts.get(name) != expected_count:
+                raise ValueError(f"{name} has {counts.get(name, 0)} comparisons; expected {expected_count}")
         messages = thaw_refusal_messages((kernel / "src/snapshot/thaw.rs").read_text())
         if len(refusals) != 2 or set(refusals.values()) != messages:
             raise ValueError(f"thaw refusal observations {refusals} differ from source messages {messages}")
