@@ -1,5 +1,6 @@
 import Layered.Check.VerifierStart
 import Layered.Check.VerifierBuilders
+import Layered.Check.VerifierRowReads
 
 /-!
 # The frame of the native verifier's builders
@@ -24,6 +25,7 @@ def VS (rows : U32 → Option env.Decl) (Δ : Ctx) (v : native.Verifier) : Prop 
 /-- A step of the verifier: the term store privately extends and the metadata arena extends. -/
 structure Step (v w : native.Verifier) : Prop where
   src : StoreOK v.en.t.u.levels v.en.t.scope
+  levels : LevelArenaWF v.en.t.u.levels
   ext : TermsPrivExt v.en.t w.en.t
   metas : ArenaExtends v.en.t.scope.«meta» w.en.t.scope.«meta»
 
@@ -34,11 +36,25 @@ theorem VS.store {rows Δ} {v : native.Verifier} (h : VS rows Δ v) :
 theorem VS.base {rows Δ} {v : native.Verifier} (h : VS rows Δ v) : TermsPrivExt v.en.t v.en.t := by
   obtain ⟨_, s⟩ := h; exact TermsPrivExt.of_base s.store s.levels s.inst
 
+theorem VS.levels {rows Δ} {v : native.Verifier} (h : VS rows Δ v) : LevelArenaWF v.en.t.u.levels := by
+  obtain ⟨_, s⟩ := h; exact s.levels
+
 theorem Step.refl {rows Δ} {v : native.Verifier} (h : VS rows Δ v) : Step v v :=
-  ⟨h.store, h.base, ArenaExtends.refl _⟩
+  ⟨h.store, h.levels, h.base, ArenaExtends.refl _⟩
 
 theorem Step.trans {u v w : native.Verifier} (a : Step u v) (b : Step v w) : Step u w :=
-  ⟨a.src, a.ext.trans b.ext, a.metas.trans b.metas⟩
+  ⟨a.src, a.levels, a.ext.trans b.ext, a.metas.trans b.metas⟩
+
+/-- The frame of a verifier loop's result: a verdict the loop returns, as a check's frame, or the
+verifier the loop finishes with, which keeps the state. -/
+def LoopPost (rows : U32 → Option env.Decl) (Δ : Ctx) (v : native.Verifier)
+    (res : Sum (Option Unit × native.Verifier) native.Verifier) : Prop :=
+  (∀ p, res = .inl p → Step v p.2 ∧ (p.1 = some () → VS rows Δ p.2)) ∧
+    ∀ w, res = .inr w → Step v w ∧ VS rows Δ w
+
+theorem LoopPost.pre {rows Δ} {u v : native.Verifier} {res} (g : Step u v) (h : LoopPost rows Δ v res) :
+    LoopPost rows Δ u res :=
+  ⟨fun p hp => ⟨g.trans (h.1 p hp).1, (h.1 p hp).2⟩, fun w hw => ⟨g.trans (h.2 w hw).1, (h.2 w hw).2⟩⟩
 
 /-- A handle of the verifier's term store. -/
 def Live (v : native.Verifier) (x : U32) : Prop := x.val < arenaLen v.en.t.scope.nodes
@@ -50,12 +66,24 @@ theorem Live.raw {v : native.Verifier} {x : U32} (base : TermsPrivExt v.en.t v.e
     ∃ raw, RawTermDenotes (arenaCell v.en.t.scope.nodes) x raw :=
   base.1.terms.decodes x h
 
+/-- An environment whose rows the verifier's term store closes, as `EnvOK` for some context. -/
+def EnvAt (rows : U32 → Option env.Decl) (ev : env.Environment) (v : native.Verifier) : Prop :=
+  ∃ ctx, EnvOK v.en.t ev ctx rows
+
+theorem EnvAt.lift {rows ev} {v w : native.Verifier} (h : EnvAt rows ev v) (g : Step v w) :
+    EnvAt rows ev w := by
+  obtain ⟨ctx, h⟩ := h
+  exact ⟨ctx, h.grow g.ext.nodesExt g.levels.mem g.ext.2.1.mem g.ext.levelsExt⟩
+
+theorem VS.envAt {rows Δ} {v : native.Verifier} (h : VS rows Δ v) : EnvAt rows v.en.env v := by
+  obtain ⟨_, s⟩ := h; exact ⟨_, s.envOK⟩
+
 /-- The step and state of a builder whose result keeps the verifier's other engine fields. -/
 theorem built_frame {rows Δ} {v w : native.Verifier} (hv : VS rows Δ v)
     (hen : w.en = {v.en with t := w.en.t}) (growth : TermsPrivExt v.en.t w.en.t)
     (metas : ArenaExtends v.en.t.scope.«meta» w.en.t.scope.«meta») : Step v w ∧ VS rows Δ w := by
   obtain ⟨G, s⟩ := hv
-  refine ⟨⟨s.store, growth, metas⟩, G, ?_⟩
+  refine ⟨⟨s.store, s.levels, growth, metas⟩, G, ?_⟩
   rw [hen]
   exact (s.terms growth).1
 

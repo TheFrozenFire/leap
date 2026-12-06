@@ -214,6 +214,13 @@ theorem bits_lam {rows Δ} {self out : native.Verifier} {b : native.Bits} {g_ : 
   vstart native.Verifier.bits_lam
   vrun
 
+theorem bits_schemas {rows Δ} {self out : native.Verifier} {b : native.Bits} {res : Option Unit}
+    (hv : VS rows Δ self) (call : native.Verifier.bits_schemas self b = ok (res, out))
+    (hF : HoldsRefusalFrame rows := by assumption)  :
+    Step self out ∧ (res = some () → VS rows Δ out) := by
+  vstart native.Verifier.bits_schemas
+  vrun
+
 theorem eager {rows Δ} {self out : native.Verifier} {x : native.Fix} {e : Std.U32} {res : U32}
     (hv : VS rows Δ self) (call : native.Verifier.eager self x e = ok (res, out))
     (hF : HoldsRefusalFrame rows := by assumption) (h_e : Live self e := by vlive) :
@@ -310,6 +317,27 @@ theorem descent {rows Δ} {self out : native.Verifier} {x : native.Fix} {args : 
     (hF : HoldsRefusalFrame rows := by assumption) (h_args : LiveArr self args := by vlive_arr) :
     Step self out ∧ VS rows Δ out ∧ Live out res := by
   vstart native.Verifier.descent
+  vrun
+
+theorem recursion {rows Δ} {self out : native.Verifier} {x : native.Fix} {f : native.Fuel} {g_ : Std.U32} {k : Std.U32} {s : Std.U32} {hs : Std.U32} {res : U32}
+    (hv : VS rows Δ self) (call : native.Verifier.recursion self x f g_ k s hs = ok (res, out))
+    (hF : HoldsRefusalFrame rows := by assumption) (h_g_ : Live self g_ := by vlive) (h_k : Live self k := by vlive) (h_s : Live self s := by vlive) (h_hs : Live self hs := by vlive) :
+    Step self out ∧ VS rows Δ out ∧ Live out res := by
+  vstart native.Verifier.recursion
+  vrun
+
+theorem fix_recursion_schemas {rows Δ} {self out : native.Verifier} {f : native.Fuel} {x : native.Fix} {res : Option Unit}
+    (hv : VS rows Δ self) (call : native.Verifier.fix_recursion_schemas self f x = ok (res, out))
+    (hF : HoldsRefusalFrame rows := by assumption)  :
+    Step self out ∧ (res = some () → VS rows Δ out) := by
+  vstart native.Verifier.fix_recursion_schemas
+  vrun
+
+theorem fix_schemas {rows Δ} {self out : native.Verifier} {l : native.Logic} {f : native.Fuel} {x : native.Fix} {res : Option Unit}
+    (hv : VS rows Δ self) (call : native.Verifier.fix_schemas self l f x = ok (res, out))
+    (hF : HoldsRefusalFrame rows := by assumption)  :
+    Step self out ∧ (res = some () → VS rows Δ out) := by
+  vstart native.Verifier.fix_schemas
   vrun
 
 theorem fuel_lemma {rows Δ} {self out : native.Verifier} {f : native.Fuel} {args : Array Std.U32 6#usize} {res : U32}
@@ -410,6 +438,13 @@ theorem euclid_lam {rows Δ} {self out : native.Verifier} {e : native.Euclid} {r
   vstart native.Verifier.euclid_lam
   vrun
 
+theorem euclid_schemas {rows Δ} {self out : native.Verifier} {e : native.Euclid} {res : Option Unit}
+    (hv : VS rows Δ self) (call : native.Verifier.euclid_schemas self e = ok (res, out))
+    (hF : HoldsRefusalFrame rows := by assumption)  :
+    Step self out ∧ (res = some () → VS rows Δ out) := by
+  vstart native.Verifier.euclid_schemas
+  vrun
+
 theorem mod_short {rows Δ} {self out : native.Verifier} {f : native.Fuel} {l : native.Logic} {x : Std.U32} {y : Std.U32} {res : U32}
     (hv : VS rows Δ self) (call : native.Verifier.mod_short self f l x y = ok (res, out))
     (hF : HoldsRefusalFrame rows := by assumption) (h_x : Live self x := by vlive) (h_y : Live self y := by vlive) :
@@ -499,6 +534,13 @@ theorem fuel_step_branch_schemas {rows Δ} {self out : native.Verifier} {f : nat
     (hF : HoldsRefusalFrame rows := by assumption)  :
     Step self out ∧ (res = some () → VS rows Δ out) := by
   vstart native.Verifier.fuel_step_branch_schemas
+  vrun
+
+theorem fuel_step_schemas {rows Δ} {self out : native.Verifier} {f : native.Fuel} {l : native.Logic} {r : native.Recursion} {res : Option Unit}
+    (hv : VS rows Δ self) (call : native.Verifier.fuel_step_schemas self f l r = ok (res, out))
+    (hF : HoldsRefusalFrame rows := by assumption)  :
+    Step self out ∧ (res = some () → VS rows Δ out) := by
+  vstart native.Verifier.fuel_step_schemas
   vrun
 
 theorem on_zero {rows Δ} {self out : native.Verifier} {f : native.Fuel} {l : native.Logic} {r : native.Recursion} {x : Std.U32} {y : Std.U32} {res : U32}
