@@ -2165,11 +2165,12 @@ theorem input_new_m4_coupled
         mapLenU32 mv.minted = Result.ok 0#usize ∧
         (∀ c, mapGetU32 mv.minted c = Result.ok none) := by
       unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at hmv
-      obtain ⟨m, hmDef, hmv⟩ := bind_eq_ok hmv
+      obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
       iterate 3 obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
       obtain ⟨bClo, hbClo, hmv⟩ := bind_eq_ok hmv
       obtain ⟨om, hom, hmv⟩ := bind_eq_ok hmv
-      iterate 11 obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
+      iterate 10 obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
+      obtain ⟨_, hmDef, hmv⟩ := bind_eq_ok hmv
       obtain ⟨_, mintedAt, hmv⟩ := bind_eq_ok hmv
       obtain ⟨v2, hv2, hmv⟩ := bind_eq_ok hmv
       obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
