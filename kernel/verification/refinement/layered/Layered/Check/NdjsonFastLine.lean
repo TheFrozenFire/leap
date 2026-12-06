@@ -17,7 +17,7 @@ open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Layered.Term
 namespace Layered.Check
 
 /-- What a fast line keeps: the input changes only in its terms, environment, name and expression maps
-and the copy-component flag of its views, which it only sets, and the invariants hold. -/
+and the copy-component flag of its views, which it only sets, the names only grow, and the invariants hold. -/
 abbrev FastLinePost (inp inp' : parse.Input) (ctx : synthetic.Context) (rows : U32 → Option env.Decl) : Prop :=
   (∃ (tt : term.Terms) (ev : env.Environment) (nm xm : parse.IndexMap) (b : Bool),
     (inp.views.read_copy_component = true → b = true) ∧
@@ -25,7 +25,8 @@ abbrev FastLinePost (inp inp' : parse.Input) (ctx : synthetic.Context) (rows : U
   StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
   NameTablesOK inp'.env ∧ EnvOK inp'.t inp'.env ctx rows ∧ IngestTablesOK inp' ∧
   ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
-  DeclsKept inp.env inp'.env ∧ NamesKeep inp.env inp'.env
+  DeclsKept inp.env inp'.env ∧ NamesKeep inp.env inp'.env ∧ NamesGrow inp.env inp'.env ∧
+  ArenaExtends inp.env.name_keys inp'.env.name_keys ∧ inp'.env.name_map.flat = inp.env.name_map.flat
 
 section
 variable {inp : parse.Input} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
@@ -35,7 +36,8 @@ include hok hlw hinst hnt hE hT
 
 theorem fastLinePost_refl : FastLinePost inp inp ctx rows :=
   ⟨⟨inp.t, inp.env, inp.names, inp.exprs, inp.views.read_copy_component, id, rfl⟩, hok, hlw, hinst, hnt, hE, hT,
-    ArenaExtends.refl _, ArenaExtends.refl _, DeclsKept.refl _, NamesKeep.refl _⟩
+    ArenaExtends.refl _, ArenaExtends.refl _, DeclsKept.refl _, NamesKeep.refl _, NamesGrow.refl _,
+    ArenaExtends.refl _, rfl⟩
 
 /-- A node imported over handles of the expression map, pushed onto its dense part. -/
 theorem fast_node_leaf {n : expr_ast.Node} {r : RawTerm} {e : U32} {t' : term.Terms} {d : alloc.vec.Vec U32}
@@ -59,7 +61,8 @@ theorem fast_node_leaf {n : expr_ast.Node} {r : RawTerm} {e : U32} {t' : term.Te
     hE.grow hxN hlw.mem (by rw [hu]; exact hlw.mem) (by rw [hu]; exact ArenaExtends.refl _),
     ⟨hT.1, hT.2.1.mono fun _ ⟨u, hc⟩ => ⟨u, by rw [hu]; exact hc⟩,
       indexMap_push_ok (hT.2.2.mono fun _ ⟨raw, hraw, h0⟩ => ⟨raw, hraw.mono hxN, h0⟩) ⟨r, hden, hf⟩ hp⟩,
-    hxN, by rw [hu]; exact ArenaExtends.refl _, DeclsKept.refl _, NamesKeep.refl _⟩
+    hxN, by rw [hu]; exact ArenaExtends.refl _, DeclsKept.refl _, NamesKeep.refl _, NamesGrow.refl _,
+    ArenaExtends.refl _, rfl⟩
 
 /-- A string name interned under a prefix, pushed onto the dense part of the name map. -/
 theorem fast_str_name_leaf {self1 : parse.Input} {pre n : U32} {part : Str} {e : env.Environment}
@@ -82,9 +85,14 @@ theorem fast_str_name_leaf {self1 : parse.Input} {pre n : U32} {part : Str} {e :
   obtain ⟨bv, hbv, rfl⟩ := hself1
   obtain ⟨hnt', _, hcell, hxk⟩ := str_name_tables hnt hs
   obtain ⟨hk, hg, hkeep, hc⟩ := str_name_interns hs
+  have hfl : e.name_map.flat = inp.env.name_map.flat := by
+    have hs' := hs
+    unfold env.Environment.str_name at hs'
+    obtain ⟨_, _, hs'⟩ := bind_eq_ok hs'
+    exact (intern_name_shape hnt hs').2.2
   exact ⟨⟨inp.t, e, _, inp.exprs, bv, hbv, rfl⟩, hok, hlw, hinst, hnt', hE.intern hk hg hkeep hc,
     ⟨indexMap_push_ok (hT.1.mono fun _ hv => hv.mono hxk) ⟨_, hcell⟩ hp, hT.2.1, hT.2.2⟩,
-    ArenaExtends.refl _, ArenaExtends.refl _, hk, hkeep⟩
+    ArenaExtends.refl _, ArenaExtends.refl _, hk, hkeep, hg, hxk, hfl⟩
 
 /-- A numeric name interned under a prefix, pushed onto the dense part of the name map. -/
 theorem fast_num_name_leaf {pre n : U32} {i : num_bigint.biguint.BigUint} {e : env.Environment}
@@ -98,10 +106,11 @@ theorem fast_num_name_leaf {pre n : U32} {i : num_bigint.biguint.BigUint} {e : e
   have hg := intern_name_grow hs
   have hkeep := intern_name_keep hs
   have hc := intern_name_cells hs
+  have hfl := (intern_name_shape hnt hs).2.2
   exact ⟨⟨inp.t, e, _, inp.exprs, inp.views.read_copy_component, id, rfl⟩, hok, hlw, hinst, hnt',
     hE.intern hk hg hkeep hc,
     ⟨indexMap_push_ok (hT.1.mono fun _ hv => hv.mono hxk) ⟨_, hcell⟩ hp, hT.2.1, hT.2.2⟩,
-    ArenaExtends.refl _, ArenaExtends.refl _, hk, hkeep⟩
+    ArenaExtends.refl _, ArenaExtends.refl _, hk, hkeep, hg, hxk, hfl⟩
 
 end
 

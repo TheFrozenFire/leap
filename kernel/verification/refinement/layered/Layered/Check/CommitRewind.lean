@@ -400,6 +400,14 @@ theorem checkpoint_nodes {t : term.Terms} {nodes lv : Usize} (hw : InMemoryArena
   cases (Prod.mk.inj (Result.ok_injective h)).1
   exact arena_len_spec hw hi
 
+/-- `Environment::log_writes` opens a write log and changes nothing else. -/
+theorem log_writes_env {e e' : env.Environment} (h : env.Environment.log_writes e = Result.ok e') :
+    ∃ w, e' = { e with written := w } := by
+  unfold env.Environment.log_writes at h
+  obtain ⟨⟨o, o1⟩, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  exact ⟨o1, (Result.ok_injective h).symm⟩
+
 /-- `Environment::take_writes` hands back the write log and closes it. -/
 theorem take_writes_env {e e1 : env.Environment} {written : alloc.vec.Vec U32}
     (h : env.Environment.take_writes e = Result.ok (written, e1)) : e1 = { e with written := none } := by
