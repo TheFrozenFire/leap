@@ -84,10 +84,10 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
       nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE ∧
       (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
       HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧
-      (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
-        (input.recording_deps = false → out.dep_graph.owner = input.dep_graph.owner)) ∧
       ∃ R, EnvOK out.t out.env synthetic.Context.LIVE R ∧
-        BlockRows rows R (blockNames inds.val ctors.val ([]) ++ recnames.val)) := by
+        BlockRows rows R (blockNames inds.val ctors.val ([]) ++ recnames.val) ∧
+        (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
+          (input.recording_deps = false → out.dep_graph.owner = input.dep_graph.owner))) := by
   obtain ⟨recorded, hrec, -, -, -, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0,
     hcI, hcC, -, htk, -, -, hlenR, -, ht3, -, hnx3, hE3, hK3, hcache3, hrst3, hsrc3, hflat3, hcur3, hloc3, -, hbase3,
     hnt3, hrecR, hd3, hok3, hlw3, -, hxN3, hxL3, hres, -, hnest, hP, htail⟩ :=
@@ -175,7 +175,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
         exact HolderOK.grow hbase3 hxN2 hxL2 (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _))
       (by rw [hckO]; exact hfromO) (hxNO.trans hxNF) (hxLO.trans hxLF) (by rw [hkF]; exact hkeysO)
       (IndexExtends.of_extends (by rw [hnO]; exact hnmO)) (rowsKept_of_rows (by rw [he2]; exact hE3.table) hEF.table ?keep),
-    hDep, _, hEF, ?keep, ?fresh⟩
+    _, hEF, ⟨?keep, ?fresh⟩, hDep⟩
   case keep =>
     intro n d hd
     have hfresh : ∀ x ∈ dsMeta, x.name ≠ n := by
@@ -261,10 +261,10 @@ theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
         nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE ∧
         (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
         HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧
-        (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
-          (input.recording_deps = false → out.dep_graph.owner = input.dep_graph.owner)) ∧
         ∃ R, EnvOK out.t out.env synthetic.Context.LIVE R ∧
-          BlockRows rows R (blockNames inds.val ctors.val ([]) ++ recnames.val)) := by
+          BlockRows rows R (blockNames inds.val ctors.val ([]) ++ recnames.val) ∧
+          (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
+            (input.recording_deps = false → out.dep_graph.owner = input.dep_graph.owner))) := by
   obtain ⟨inds, -, ctors, header, input1, hindsB, hctorsB, hbh, -, hcb⟩ := add_typed_ok h
   obtain ⟨hnames, i0, hi0, hnp, -, hpl, hinp1⟩ := block_header_ok hbh
   obtain ⟨hsc, hok1, hlw1, hinst1, hxL⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
@@ -301,11 +301,11 @@ theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     hcb
   refine ⟨inds, ctors, header, input1, recorded, input3, recnames, nst1, inp2, hindsB, hctorsB, hbh, hcb, hrec, hres,
     hnest, fun hmap => ?_⟩
-  obtain ⟨hokO, hlwO, hinstO, hxNO, hxLO, hnmO, hntO, hknO, hstO, hholdO, hdepO, R, hEO, hrowsO⟩ := hflat hmap
+  obtain ⟨hokO, hlwO, hinstO, hxNO, hxLO, hnmO, hntO, hknO, hstO, hholdO, R, hEO, hrowsO, hdepO⟩ := hflat hmap
   rw [he1] at hnmO hknO
   have hd1 : DepFields input1 input := by rw [hinp1]; exact DepFields.refl _
-  refine ⟨hokO, hlwO, hinstO, hxN.trans hxNO, hxL.trans hxLO, hnmO, hntO, hknO, hstO, hholdO, fun hdc => ?_,
-    R, hEO, hrowsO⟩
+  refine ⟨hokO, hlwO, hinstO, hxN.trans hxNO, hxL.trans hxLO, hnmO, hntO, hknO, hstO, hholdO,
+    R, hEO, hrowsO, fun hdc => ?_⟩
   obtain ⟨hdcO, hrO, hoO⟩ := hdepO (DepClosed.grow hdc hokI hxN (fun n hn => by rw [hinp1]; exact hn)
     hd1.2.1 hd1.2.2.2 hd1.2.2.1)
   exact ⟨hdcO, hrO.trans hd1.2.1, fun h0 => (hoO (hd1.2.1.trans h0)).trans hd1.2.2.2⟩
