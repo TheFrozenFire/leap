@@ -1670,7 +1670,7 @@ private theorem install_rules_outer_eq {s s' : parse.Input} {ds : Slice env.Decl
   cases Result.ok_injective hi
   exact install_rules_loop_outer_eq it s s1 hs1
 
-private theorem generate_inner_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
+theorem generate_inner_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
     {cs0 : Slice inductive.Ctor} {rn : Slice U32} {r0}
     (hg : inductive.generate_inner s is0 cs0 rn = Result.ok (r0, s')) :
     GenFrame s' s := by

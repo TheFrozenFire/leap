@@ -69,7 +69,14 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
       c.fields.val ≤ 2 ^ 32)
     (hsafe : ∀ c ∈ ctors.val, c.d.unsafe_ = false)
     (h : inductive.check_block input inds ctors header .Generated = ok (.Ok (), out)) :
-    ∃ (nst1 : inductive.Nested) (recnames : alloc.vec.Vec U32), nst1.mapping.val = [] →
+    ∃ (recorded input3 : parse.Input) (recnames : alloc.vec.Vec U32) (nst1 : inductive.Nested) (inp2 : parse.Input),
+      parse.Input.record_package_verdicts input = ok recorded ∧
+      (∃ input1' : parse.Input, InputFrame recorded input1' ∧
+        inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = ok (recnames, input3)) ∧
+      (∃ (nst : inductive.Nested) (inp1' : parse.Input),
+        inductive.Nested.new input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) = ok (.Ok nst, inp1') ∧
+        inductive.Nested.replace_ctors nst inp1' = ok (.Ok (), nst1, inp2)) ∧
+      (nst1.mapping.val = [] →
       StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
       ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
       ArenaExtends input.env.names out.env.names ∧ NameTablesOK out.env ∧
@@ -77,16 +84,16 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
       (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
       HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧
       ∃ R, EnvOK out.t out.env synthetic.Context.LIVE R ∧
-        BlockRows rows R (blockNames inds.val ctors.val [] ++ recnames.val) := by
-  obtain ⟨recorded, -, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0,
+        BlockRows rows R (blockNames inds.val ctors.val [] ++ recnames.val)) := by
+  obtain ⟨recorded, hrec, -, -, -, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0,
     hcI, hcC, -, htk, -, -, hlenR, -, ht3, -, hnx3, hE3, hK3, hcache3, hrst3, hsrc3, hflat3, hcur3, hloc3, -, hbase3,
-    hnt3, hrecR, hok3, hlw3, -, hxN3, hxL3, hP, htail⟩ :=
+    hnt3, hrecR, hok3, hlw3, -, hxN3, hxL3, hres, -, hnest, hP, htail⟩ :=
     check_block_generated_ok hNP hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks
       base guard hntI hnp h
   have hfs' : ∀ x ∈ inds.val, DeclFacts input.t input.env x.d := fun x hx => ⟨hcI x hx, (hfs x hx).1, (hfs x hx).2⟩
   have hcfs' : ∀ c ∈ ctors.val, DeclFacts input.t input.env c.d ∧ c.fields.val ≤ 2 ^ 32 := fun c hc =>
     ⟨⟨hcC c hc, (hcfs c hc).1, (hcfs c hc).2.1⟩, (hcfs c hc).2.2⟩
-  refine ⟨nst1, recnames, fun hmap => ?_⟩
+  refine ⟨recorded, input3, recnames, nst1, inp2, hrec, hres, hnest, fun hmap => ?_⟩
   obtain ⟨hnn, hgi, hinp2, hxN2, hxL2, hok2, hlw2, hinst2, hhold2, G2, hst2⟩ := hP hmap
   subst hnn
   have he2 : inp2.env = input3.env := by rw [hinp2]
@@ -114,7 +121,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
     CacheTrack.start (by rw [hinp2]; exact hcache3) (by rw [hinp2]; exact hrst3) (by rw [hinp2]; exact hsrc3)
       (by rw [hinp2]; exact hcur3) (by rw [hinp2]; exact hloc3) (by rw [he2]; exact hflat3)
       (by rw [he2]; exact hE3.table) (by rw [he2]; exact hnt3)
-  obtain ⟨-, -, -, -, ds, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hds, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hokO, hlwO, hinstO, hresO, hxNO, hxLO, -, -, -, -, -, hnmO, hntO, hknO, hstO, -, hkeepO, hEO, hDeclRec, hDeclNames, hfromO, hkeysO, -⟩ :=
+  obtain ⟨-, -, -, -, ds, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hds, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hokO, hlwO, hinstO, hresO, hxNO, hxLO, -, -, -, -, -, hnmO, hntO, hknO, hstO, -, hkeepO, hEO, hDeclRec, hDeclNames, hfromO, hkeysO, -⟩ :=
     generate_inner_ok nativeAuthorizedFrame hauth hccr (inp := inp2) (inds := alloc.vec.Vec.deref inds)
       (ctors := alloc.vec.Vec.deref ctors) (recnames := alloc.vec.Vec.deref recnames) (G := G2) hok2 hlw2 hinst2
       (by rw [he2]; exact hE3t.grow hxN2 hlw3.mem hlw2.mem hxL2) (by rw [he2]; exact hnt3)
@@ -216,11 +223,20 @@ theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     (hsafeB : (∀ tyb ∈ block.types.val, tyb.unsafe_ = false) ∧
       ∀ tyb ∈ block.types.val, ∀ cb ∈ tyb.constructors.val, cb.unsafe_ = false)
     (h : inductive.add_typed input block = ok (.Ok (), out)) :
-    ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) (nst1 : inductive.Nested)
-      (recnames : alloc.vec.Vec U32),
+    ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) (header : inductive.BlockHeader)
+      (input1 recorded input3 : parse.Input) (recnames : alloc.vec.Vec U32) (nst1 : inductive.Nested)
+      (inp2 : parse.Input),
       (∀ ind ∈ inds.val, ∃ tyb ∈ block.types.val, IndFromBlock input block.params tyb ind) ∧
       (∀ c ∈ ctors.val, ∃ tyb ∈ block.types.val, ∃ cb ∈ tyb.constructors.val,
         CtorFromBlock input block.params tyb.signature.name cb c) ∧
+      inductive.block_header input (alloc.vec.Vec.deref inds) = ok (.Ok header, input1) ∧
+      inductive.check_block input1 inds ctors header .Generated = ok (.Ok (), out) ∧
+      parse.Input.record_package_verdicts input1 = ok recorded ∧
+      (∃ input1' : parse.Input, InputFrame recorded input1' ∧
+        inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = ok (recnames, input3)) ∧
+      (∃ (nst : inductive.Nested) (inp1' : parse.Input),
+        inductive.Nested.new input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) = ok (.Ok nst, inp1') ∧
+        inductive.Nested.replace_ctors nst inp1' = ok (.Ok (), nst1, inp2)) ∧
       (nst1.mapping.val = [] →
         StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
         ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
@@ -240,7 +256,7 @@ theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     obtain ⟨tyb, -, -, hp0, -⟩ := hindsB i0 (List.mem_of_getElem? (by simpa [vec_deref_val] using hi0))
     rw [hnp, hp0]
     exact block.params.hBounds
-  obtain ⟨nst1, recnames, hflat⟩ := check_block_flat_ok (input := input1) hNP hRA hbv hauth hccr vf hok1 hlw1 hinst1
+  obtain ⟨recorded, input3, recnames, nst1, inp2, hrec, hres, hnest, hflat⟩ := check_block_flat_ok (input := input1) hNP hRA hbv hauth hccr vf hok1 hlw1 hinst1
     (by rw [he1]; exact hEI.grow hxN hlwI.mem hlw1.mem hxL) (by rw [he1]; exact hKI)
     (by rw [hinp1]; exact cached) (by rw [he1]; exact hclosed.of_cells (by rw [hsc]))
     (by rw [he1]; exact unpacked) (by rw [hinp1]; exact idle) (by rw [hinp1]; exact localLen)
@@ -264,7 +280,8 @@ theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
       obtain ⟨tyb, htyb, cb, hcb', ⟨-, -, -, -, hu, -⟩, -⟩ := hctorsB c hc
       exact hu.trans (hsafeB.2 tyb htyb cb hcb'))
     hcb
-  refine ⟨inds, ctors, nst1, recnames, hindsB, hctorsB, fun hmap => ?_⟩
+  refine ⟨inds, ctors, header, input1, recorded, input3, recnames, nst1, inp2, hindsB, hctorsB, hbh, hcb, hrec, hres,
+    hnest, fun hmap => ?_⟩
   obtain ⟨hokO, hlwO, hinstO, hxNO, hxLO, hnmO, hntO, hknO, hstO, hholdO, R, hEO, hrowsO⟩ := hflat hmap
   rw [he1] at hnmO hknO
   exact ⟨hokO, hlwO, hinstO, hxN.trans hxNO, hxL.trans hxLO, hnmO, hntO, hknO, hstO, hholdO, R, hEO, hrowsO⟩

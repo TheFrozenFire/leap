@@ -125,6 +125,13 @@ import Layered.Nbe.LitInfer
 import Layered.Terms.Import
 import ReleaseAudit.Claims
 import ReleaseAudit.Coverage
+import Layered.Check.LitOcc
+import Layered.Check.StageKnown
+import Layered.Check.ValidateShape
+import Layered.Check.LitCerts
+import Layered.Check.StageGate
+import Layered.Check.StageLit
+import Layered.Check.StageNat
 
 /-!
 # Layered Verification Root Target
