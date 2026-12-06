@@ -238,6 +238,10 @@ impl<C: Core> Elab<C> {
     /// (`mkUnusedBaseName`). The elaboration leaves nothing behind (`set savedState`), auxiliary declarations
     /// included.
     fn mk_instance_name(&mut self, binders: &[Syntax], ty: &Syntax, exporting: bool) -> R<Name> {
+        self.with_scopes_restored(|me| me.mk_instance_name_saved(binders, ty, exporting))
+    }
+
+    fn mk_instance_name_saved(&mut self, binders: &[Syntax], ty: &Syntax, exporting: bool) -> R<Name> {
         // `runTermElabM`: a fresh elaboration, nothing of the command before it cached (its own names were hidden).
         self.reset();
         self.scope.sync(&mut self.m);
