@@ -213,8 +213,10 @@ theorem SessionReach.strName {fullInd : Bool} {p : RustPrefix} {iid : InputId} {
     {pre post : HostState} {ret : U32} {obs : HostObs (.strName iid pfx s)}
     (hR : SessionReach fullInd p) (hstep : StepGraph (endState p) ⟨.strName iid pfx s, pre, ret, post, obs⟩)
     (hlive : LiveEvent ⟨.strName iid pfx s, pre, ret, post, obs⟩)
-    (literals : ∀ {inp inp' : parse.Input} {r : U32} {hs : s.toUTF8.size ≤ Usize.max}, parse.Input.str_name inp pfx (stringToStr s hs) = Result.ok (r, inp') →
-      LiteralAdmission inp → LiteralAdmission inp')
+    (literals : ∀ {inp inp' : parse.Input} {r : U32} {hs : s.toUTF8.size ≤ Usize.max} {ctx : synthetic.Context}
+      {rows : U32 → Option env.Decl}, NameTablesOK inp.env → StoreOK inp.t.u.levels inp.t.scope →
+      EnvOK inp.t inp.env ctx rows → DeclsClosed inp.t inp.env → DepClosed inp → LiteralAdmission inp →
+      parse.Input.str_name inp pfx (stringToStr s hs) = Result.ok (r, inp') → LiteralAdmission inp')
     (cached : ∀ {inp inp' : parse.Input} {r : U32} {hs : s.toUTF8.size ≤ Usize.max}, parse.Input.str_name inp pfx (stringToStr s hs) = Result.ok (r, inp') →
       CachedContextOK inp → CachedContextOK inp') :
     SessionReach fullInd (p ++ [⟨.strName iid pfx s, pre, ret, post, obs⟩]) := by
@@ -239,7 +241,8 @@ theorem SessionReach.strName {fullInd : Bool} {p : RustPrefix} {iid : InputId} {
   have hd' : InputReach fullInd (p ++ [⟨.strName iid pfx s, pre, ret, post, obs⟩])
       { ij with failed := inp'.transaction_failed, arenas := captureArenas inp' } inp' d := by
     have reach := (hd.ofNames (ev' := inp'.env) (hinp' ▸ core') (NamesStep.intern hd.core.keys.tables hn)
-      (fun hok => hinp' ▸ literals hcall (hd.ready hok).literals)
+      (fun hok => hinp' ▸ literals hd.core.keys.tables hd.core.store (hd.ready hok).live (hd.declsClosed hc hok)
+        (hd.ready hok).phys.1.2.2.2 (hd.ready hok).literals hcall)
       (fun hok => hinp' ▸ cached hcall (hd.ready hok).cached)).append [⟨.strName iid pfx s, pre, ret, post, obs⟩]
     rw [← hinp'] at reach
     exact reach.setJournal _ _
@@ -255,8 +258,10 @@ theorem SessionReach.numName {fullInd : Bool} {p : RustPrefix} {iid : InputId} {
     {pre post : HostState} {ret : U32} {obs : HostObs (.numName iid pfx k)}
     (hR : SessionReach fullInd p) (hstep : StepGraph (endState p) ⟨.numName iid pfx k, pre, ret, post, obs⟩)
     (hlive : LiveEvent ⟨.numName iid pfx k, pre, ret, post, obs⟩)
-    (literals : ∀ {inp inp' : parse.Input} {r : U32}, parse.Input.num_name inp pfx k = Result.ok (r, inp') →
-      LiteralAdmission inp → LiteralAdmission inp')
+    (literals : ∀ {inp inp' : parse.Input} {r : U32} {ctx : synthetic.Context}
+      {rows : U32 → Option env.Decl}, NameTablesOK inp.env → StoreOK inp.t.u.levels inp.t.scope →
+      EnvOK inp.t inp.env ctx rows → DeclsClosed inp.t inp.env → DepClosed inp → LiteralAdmission inp →
+      parse.Input.num_name inp pfx k = Result.ok (r, inp') → LiteralAdmission inp')
     (cached : ∀ {inp inp' : parse.Input} {r : U32}, parse.Input.num_name inp pfx k = Result.ok (r, inp') →
       CachedContextOK inp → CachedContextOK inp') :
     SessionReach fullInd (p ++ [⟨.numName iid pfx k, pre, ret, post, obs⟩]) := by
@@ -281,7 +286,8 @@ theorem SessionReach.numName {fullInd : Bool} {p : RustPrefix} {iid : InputId} {
   have hd' : InputReach fullInd (p ++ [⟨.numName iid pfx k, pre, ret, post, obs⟩])
       { ij with failed := inp'.transaction_failed, arenas := captureArenas inp' } inp' d := by
     have reach := (hd.ofNames (ev' := inp'.env) (hinp' ▸ core') (NamesStep.intern hd.core.keys.tables hn)
-      (fun hok => hinp' ▸ literals hcall (hd.ready hok).literals)
+      (fun hok => hinp' ▸ literals hd.core.keys.tables hd.core.store (hd.ready hok).live (hd.declsClosed hc hok)
+        (hd.ready hok).phys.1.2.2.2 (hd.ready hok).literals hcall)
       (fun hok => hinp' ▸ cached hcall (hd.ready hok).cached)).append [⟨.numName iid pfx k, pre, ret, post, obs⟩]
     rw [← hinp'] at reach
     exact reach.setJournal _ _
