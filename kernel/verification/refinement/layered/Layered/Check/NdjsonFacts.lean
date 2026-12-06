@@ -142,4 +142,23 @@ theorem expr_record_m1Facts {inp out : parse.Input} {id : ingest.Index} {ex : in
   exact builder_m1Facts hnt hok hE hdead hF hcache hdepOut (by rw [he]; exact NameStep.refl hnt) hxN (by rw [he])
     (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
 
+/-- `parse.Input.declaration` (`parse.rs:1113-1115`), an `install` without a fingerprint, keeps the entry facts, given
+the cached context at its output: the row's walks keep the declarations closed (`install_declsClosed`), the queue
+stays ready (`install_any_jobsReady`), and the name map and the base verdicts are untouched. -/
+theorem declaration_m1Facts (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d : env.Decl} {value : Option U32}
+    {thm : Bool} {rows : U32 → Option env.Decl}
+    (hnt : NameTablesOK inp.env) (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
+    (hinst : InstOK inp.t) (hE : EnvOK inp.t inp.env inp.context rows)
+    (hknOK : KnownOK inp.env inp.context inp.context.known)
+    (hNoLoc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.«local» = Result.ok 0#usize)
+    (hKind : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
+    (hdead : ∀ j ∈ inp.jobs.val, j.context.live = false) (hF : M1InputFacts inp) (hcache : CachedContextOK out)
+    (h : parse.Input.declaration inp d value thm = Result.ok (.Ok (), out)) : M1InputFacts out := by
+  unfold parse.Input.declaration at h
+  obtain ⟨hc, hdc, hfl, hb, hdep, hlit, hj⟩ := hF
+  obtain ⟨hdcO, hdepO, hlitO⟩ := install_declsClosed hArc hnt hok hlw hinst hE hdc hdep hlit hKind h
+  obtain ⟨hjO, -⟩ := install_any_jobsReady hok hnt hE hc.2.1 hknOK hc.1 hNoLoc hKind hj hdead h
+  exact ⟨hcache, hdcO, by rw [install_nameMap h]; exact hfl, by rw [install_base h]; exact hb, hdepO, hlitO, hjO⟩
+
 end Layered.Check
