@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Translate leap-kernel to Lean with Charon and Aeneas (zksecurity/aeneas-pp, branch leap-kernel,
+# Translate leap-kernel to Lean with Charon and Aeneas (zksecurity/aeneas-pp, branch leap-preserve-call-occurrences,
 # rev 2b744668; zksecurity/charon-pp, branch leap-kernel, rev 90d3f8dc).
 #
 # Modes:
