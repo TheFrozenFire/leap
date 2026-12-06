@@ -46,4 +46,51 @@ theorem flush_jobsReady {inp out : parse.Input} (h : parse.Input.flush inp = Res
     JobsReady out :=
   JobsReady.empty (flush_ok (fun _ _ _ hh => (settle_map_err_ok hh).1) h).2.2.1
 
+/-- A safe `install` (`parse.rs:1196-1237`) keeps the queued jobs ready: it queues the row's job with the context it has
+just captured, which is dead and resolves the known names, over a type and a value `check_closed` found closed; a
+full batch submits, which drains the queue. -/
+theorem install_jobsReady {inp out : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}
+    {rows : U32 → Option env.Decl} (hok : StoreOK inp.t.u.levels inp.t.scope) (hnt : NameTablesOK inp.env)
+    (hE : EnvOK inp.t inp.env inp.context rows) (hlive : inp.context.live = false)
+    (hknOK : KnownOK inp.env inp.context inp.context.known)
+    (hkr : KnownResolutions inp.env inp.context inp.context.known)
+    (hNoLoc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.«local» = Result.ok 0#usize)
+    (hSafe : d.unsafe_ = false ∧ d.«partial» = false)
+    (hKind : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
+    (hNamed : d.name.val < arenaLen inp.env.names)
+    (hj : JobsReady inp) (hdead : ∀ j ∈ inp.jobs.val, j.context.live = false)
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), out)) :
+    JobsReady out ∧ ∀ j ∈ out.jobs.val, j.context.live = false := by
+  obtain ⟨-, hty, hval, d1, inpMid, lim, -, -, hd1ty, -, -, -, htM, -, -, -, -, -, -, -, -, -, -, -, -, -, hliveM,
+    hctxM, hknM, -, -, hjobsM, -, hout⟩ := input_install_safe_ok hok hnt hE hlive hknOK hNoLoc hSafe hKind hNamed h
+  have hkrM : KnownResolutions inpMid.env inpMid.context inpMid.context.known := by
+    rcases hctxM with ⟨hc, -⟩ | ⟨-, -, -, heager, hand⟩
+    · rw [hc]; exact hkr.dead hlive
+    · exact knownResolutions_of_slots hknM heager hand
+  have hM : JobsReady inpMid ∧ ∀ j ∈ inpMid.jobs.val, j.context.live = false := by
+    refine ⟨fun j hjm => ?_, fun j hjm => ?_⟩
+    · rw [hjobsM] at hjm
+      rcases List.mem_append.mp hjm with hjo | hjn
+      · obtain ⟨hk, hty', hval'⟩ := hj j hjo
+        exact ⟨hk.dead (hdead j hjo), htM ▸ hty', fun v hv => htM ▸ hval' v hv⟩
+      · rw [List.mem_singleton.mp hjn]
+        refine ⟨hkrM, by rw [htM]; exact hd1ty ▸ hty, fun v hv => ?_⟩
+        rw [htM]
+        exact hval v (by simpa using hv)
+    · rw [hjobsM] at hjm
+      rcases List.mem_append.mp hjm with hjo | hjn
+      · exact hdead j hjo
+      · rw [List.mem_singleton.mp hjn]; exact hliveM
+  rcases hout with hout | ⟨-, -, sb, self4, hsub, hout⟩
+  · rw [hout]
+    exact hM
+  · have hempty : self4.jobs.val = [] := by
+      obtain ⟨inp1, hfin, -, -, -, rest⟩ := submit_ok (fun _ _ _ hh => (settle_map_err_ok hh).1) hsub
+      rcases rest with ⟨hj1, rfl⟩ | ⟨-, -, hj4, -⟩
+      · exact hj1
+      · exact hj4
+    rw [hout]
+    exact ⟨JobsReady.empty hempty, fun j hjm => by rw [hempty] at hjm; cases hjm⟩
+
 end Layered.Check
