@@ -1,3 +1,4 @@
+import Layered.Check.WorkerEpilogue
 import Layered.Check.InputNewWorld
 import Layered.Check.WorkerCalls
 import Layered.Builtins.Validate
@@ -92,30 +93,8 @@ theorem check_one_budget {t t' : term.Terms} {env1 : env.Environment}
       ((t' = t1 ∧ store' = store1) ∨
         ((nbe.Store.release_values store1 = Result.ok store' ∨ nbe.Store.clear store1 = Result.ok store') ∧
           term.Terms.rewind t1 base = Result.ok t')) := by
-  unfold parse.check_one at h
-  obtain ⟨⟨t1, store1, r⟩, hjob, h⟩ := bind_eq_ok h
-  obtain ⟨sz, _, h⟩ := bind_eq_ok h
-  obtain ⟨lim, _, h⟩ := bind_eq_ok h
-  cases r with
-  | Ok u =>
-    cases u
-    refine ⟨t1, store1, hjob, ?_⟩
-    dsimp only at h
-    split at h
-    · split at h
-      · obtain ⟨s2, release, h⟩ := bind_eq_ok h
-        obtain ⟨t2, rewind, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
-        exact .inr ⟨.inl release, rewind⟩
-      · obtain ⟨s2, clear, h⟩ := bind_eq_ok h
-        obtain ⟨t2, rewind, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
-        exact .inr ⟨.inr clear, rewind⟩
-    · cases Result.ok_injective h
-      exact .inl ⟨rfl, rfl⟩
-  | Err e =>
-    iterate 7 obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
+  obtain ⟨next, keep, jobRun, exit⟩ := check_one_checkpoint h
+  exact ⟨next, keep, jobRun, exit.imp (fun ⟨terms, storeEq, _⟩ => ⟨terms, storeEq⟩) And.symm⟩
 
 /-- `parse::check_one` (`parse.rs:2609-2636`) returns `.Ok ()` only when `parse::check_job`
 returns `.Ok ()` (the post-check memory-budget rewind/release cannot turn an `Err` into `Ok`). -/
@@ -150,10 +129,18 @@ theorem check_one_err_store {t t' : term.Terms} {env1 : env.Environment}
     exact defaultStore
   | Ok u =>
     cases u
-    dsimp only at h
-    split at h
-    · split at h <;> (iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h) <;> cases Result.ok_injective h
-    · cases Result.ok_injective h
+    obtain ⟨choice, selected, h⟩ := bind_eq_ok h
+    cases choice with
+    | inl u =>
+      cases u
+      dsimp only at h
+      split at h <;> (iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h) <;> cases Result.ok_injective h
+    | inr out =>
+      cases Result.ok_injective h
+      split at selected
+      · cases Result.ok_injective selected
+      · iterate 2 obtain ⟨_, _, selected⟩ := bind_eq_ok selected
+        split at selected <;> cases Result.ok_injective selected
 
 /-- Closed `Metalean` typing and single-step `EnvWF` soundness conclusion for a checked declaration
 `(d, value, thm)` at world `W` and generation context `g`. -/

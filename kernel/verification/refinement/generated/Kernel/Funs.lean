@@ -859,656 +859,128 @@ def core.result.Result.Insts.CoreFmtDebug {T : Type _} {E : Type _}
   fmt := core.result.Result.Insts.CoreFmtDebug.fmt fmtDebugInst fmtDebugInst1
 }
 
-/-- [core::result::{core::result::Result<T, E>}::and_then]:
-    Source: '/rustc/library/core/src/result.rs', lines 1485:4-1487:64
-    Name pattern: [core::result::{core::result::Result<@T, @E>}::and_then]
+/-- Trait implementation: [rustc_hash::{impl core::default::Default for rustc_hash::FxBuildHasher}]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 318:44-318:51
+    Name pattern: [core::default::Default<rustc_hash::FxBuildHasher>] -/
+@[reducible, rust_trait_impl
+  "core::default::Default<rustc_hash::FxBuildHasher>"]
+def rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault : core.default.Default
+  rustc_hash.FxBuildHasher := {
+  default := rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default
+}
+
+/-- [leap_kernel::storage::{impl core::default::Default for leap_kernel::storage::Map<K, V>}::default]:
+    Source: 'src/storage.rs', lines 363:4-371:5
     Visibility: public -/
-@[rust_fun "core::result::{core::result::Result<@T, @E>}::and_then"]
-def core.result.Result.and_then
-  {T : Type _} {E : Type _} {U : Type _} {F : Type _}
-  (opsfunctionFnOnceFTupleTResultInst : core.ops.function.FnOnce F T
-  (core.result.Result U E)) (self : core.result.Result T E) (op : F) :
-  Result (core.result.Result U E)
-  := do
-  let (r, b) ←
-    match self with
-    | core.result.Result.Ok t =>
+def storage.Map.Insts.CoreDefaultDefault.default
+  (K : Type _) (V : Type _) : Result (storage.Map K V) := do
+  let hm ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      K V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let hs ←
+    std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default K
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  ok
+    { flat := none, «local» := hm, removed := hs, len := 0#usize, undo := none
+    }
+
+/-- [leap_kernel::verified_interner::{impl core::default::Default for leap_kernel::verified_interner::Interner<K, V>}::default]:
+    Source: 'src/verified_macros.rs', lines 56:8-56:51; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 91:0-97:1
+    Visibility: public -/
+def verified_interner.Interner.Insts.CoreDefaultDefault.default
+  (K : Type _) (V : Type _) : Result (verified_interner.Interner K V) := do
+  let m ← storage.Map.Insts.CoreDefaultDefault.default K V
+  let a ← lift (alloc.sync.Arc.new m)
+  let hm ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      K V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  ok { base := a, tail := hm, «private» := false, leases := 0#usize }
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::new]:
+    Source: 'src/storage.rs', lines 61:4-67:5 -/
+def storage.Base.new (T : Type _) : Result (storage.Base T) := do
+  ok { values := (alloc.vec.Vec.new T), len := 0#usize, flat := none }
+
+/-- [leap_kernel::verified_arena::{impl core::default::Default for leap_kernel::verified_arena::Arena<T>}::default]:
+    Source: 'src/verified_macros.rs', lines 56:8-56:51; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 115:0-121:1
+    Visibility: public -/
+def verified_arena.Arena.Insts.CoreDefaultDefault.default
+  (T : Type _) : Result (verified_arena.Arena T) := do
+  let b ← storage.Base.new T
+  let a ← lift (alloc.sync.Arc.new b)
+  ok
+    {
+      base := a,
+      tail := (alloc.vec.Vec.new T),
+      «private» := false,
+      leases := 0#usize
+    }
+
+/-- [leap_kernel::verified_level_store::fits]:
+    Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_level_store.rs', lines 20:0-24:1
+    Visibility: public -/
+def verified_level_store.fits
+  (node : level_ast.Univ) (length : Std.Usize) : Result Bool := do
+  let s : _root_.Sum _ Bool ←
+    match node with
+    | level_ast.Univ.Succ a =>
       do
-      let r1 ← opsfunctionFnOnceFTupleTResultInst.call_once op t
-      ok (r1, false)
-    | core.result.Result.Err e => ok (core.result.Result.Err e, true)
-  if b
-  then ok r
-  else ok r
+      let i ← lift (UScalar.cast .Usize a)
+      ok (Sum.inr (decide (i < length)))
+    | level_ast.Univ.Max a b => ok (Sum.inl (a, b))
+    | level_ast.Univ.IMax a b => ok (Sum.inl (a, b))
+    | _ => ok (Sum.inr true)
+  match s with
+  | Sum.inl p =>
+    let (a, b) := p
+    let i ← lift (UScalar.cast .Usize a)
+    if i < length
+    then let i1 ← lift (UScalar.cast .Usize b)
+         ok (decide (i1 < length))
+    else ok false
+  | Sum.inr b => ok b
 
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::retire]:
-    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 98:0-184:1 -/
-def verified_interner.Interner.retire
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
-  K) (corecloneCloneInst : core.clone.Clone K)
-  (self : verified_interner.Interner K V)
-  (lease : verified_interner.InternerLease) :
-  Result (verified_interner.Interner K V)
-  := do
-  massert (self.leases > 0#usize)
-  let i ← lift (Std.Usize.wrapping_sub self.leases 1#usize)
-  ok { self with leases := i }
-
-/-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::retire]:
-    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 123:0-255:1 -/
-def verified_arena.Arena.retire
-  {T : Type _} (self : verified_arena.Arena T)
-  (lease : verified_arena.ArenaLease) :
-  Result (verified_arena.Arena T)
-  := do
-  massert (self.leases > 0#usize)
-  let i ← lift (Std.Usize.wrapping_sub self.leases 1#usize)
-  ok { self with leases := i }
-
-/-- [leap_kernel::term::level_record]:
-    Source: 'src/term.rs', lines 19:0-27:1 -/
-def term.level_record
-  (level : level_ast.Univ) : Result (Array Std.U32 3#usize) := do
-  match level with
-  | level_ast.Univ.Zero => ok (Array.repeat 3#usize 0#u32)
-  | level_ast.Univ.Param p => ok (Array.make 3#usize [ 1#u32, p, 0#u32 ])
-  | level_ast.Univ.Succ a => ok (Array.make 3#usize [ 2#u32, a, 0#u32 ])
-  | level_ast.Univ.Max a b => ok (Array.make 3#usize [ 3#u32, a, b ])
-  | level_ast.Univ.IMax a b => ok (Array.make 3#usize [ 4#u32, a, b ])
-
-/-- [leap_kernel::storage::mix]:
-    Source: 'src/storage.rs', lines 273:0-280:1 -/
-def storage.mix (h : Std.U64) (word : Std.U64) : Result Std.U64 := do
-  let h1 ← lift (h ^^^ word)
-  let h2 ← lift (core.num.U64.wrapping_mul h1 11400714819323198485#u64)
-  let i ← lift (Std.UScalar.wrapping_shr_IScalar h2 31#i32)
-  let h3 ← lift (h2 ^^^ i)
-  let h4 ← lift (core.num.U64.wrapping_mul h3 13787848793156543929#u64)
-  let i1 ← lift (Std.UScalar.wrapping_shr_IScalar h4 29#i32)
-  let h5 ← lift (h4 ^^^ i1)
-  ok (core.num.U64.wrapping_mul h5 10723151780598845931#u64)
-
-/-- [leap_kernel::storage::words_hash]: loop 0:
-    Source: 'src/storage.rs', lines 283:4-285:5 -/
-@[rust_loop]
-def storage.words_hash_loop
-  (iter : core.slice.iter.Iter Std.U32) (h : Std.U64) : Result Std.U64 := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
-  match o with
-  | none => ok h
-  | some word =>
-    let i ← lift (UScalar.cast .U64 word)
-    let h1 ← storage.mix h i
-    storage.words_hash_loop iter1 h1
-partial_fixpoint
-
-/-- [leap_kernel::storage::words_hash]:
-    Source: 'src/storage.rs', lines 281:0-287:1 -/
-def storage.words_hash (words : Slice Std.U32) : Result Std.U32 := do
-  let iter ←
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-      words
-  let h ← storage.words_hash_loop iter 0#u64
-  let i ← lift (Std.UScalar.wrapping_shr_IScalar h 32#i32)
-  ok (UScalar.cast .U32 i)
-
-/-- [leap_kernel::term::{impl leap_kernel::storage::StableHash for leap_kernel::level_ast::Univ}::stable_hash]:
-    Source: 'src/term.rs', lines 15:4-17:5 -/
-def level_ast.Univ.Insts.Leap_kernelStorageStableHash.stable_hash
-  (self : level_ast.Univ) : Result Std.U32 := do
-  let a ← term.level_record self
-  let s ← lift (Array.to_slice a)
-  storage.words_hash s
-
-/-- [leap_kernel::storage::StableHash::dense_id]:
-    Source: 'src/storage.rs', lines 269:4-271:5 -/
-@[trait_default]
-def storage.StableHash.dense_id.default
-  {Self : Type _} (self : Self) : Result (Option Std.Usize) := do
-  ok none
-
-/-- Trait implementation: [leap_kernel::term::{impl leap_kernel::storage::StableHash for leap_kernel::level_ast::Univ}]
-    Source: 'src/term.rs', lines 14:0-18:1 -/
-@[reducible]
-def level_ast.Univ.Insts.Leap_kernelStorageStableHash : storage.StableHash
-  level_ast.Univ := {
-  stable_hash := level_ast.Univ.Insts.Leap_kernelStorageStableHash.stable_hash
-  dense_id := storage.StableHash.dense_id.default
-}
-
-/-- [leap_kernel::level_ast::{impl core::cmp::PartialEq<leap_kernel::level_ast::Univ> for leap_kernel::level_ast::Univ}::eq]:
-    Source: 'src/level_ast.rs', lines 6:26-6:35
+/-- [leap_kernel::verified_level_store::same]:
+    Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_level_store.rs', lines 11:0-19:1
     Visibility: public -/
-def level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq
-  (self : level_ast.Univ) (other : level_ast.Univ) : Result Bool := do
-  let self1 := read_discriminant self
-  let other1 := read_discriminant other
-  if self1 = other1
-  then
-    match self with
-    | level_ast.Univ.Zero => ok true
-    | level_ast.Univ.Param __self_0 =>
-      match other with
-      | level_ast.Univ.Param __arg1_0 =>
-        lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
-      | _ => ok true
-    | level_ast.Univ.Succ __self_0 =>
-      match other with
-      | level_ast.Univ.Succ __arg1_0 =>
-        lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
-      | _ => ok true
-    | level_ast.Univ.Max __self_0 __self_1 =>
-      match other with
-      | level_ast.Univ.Max __arg1_0 __arg1_1 =>
-        let b ← lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
-        if b
-        then lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
-        else ok false
-      | _ => ok true
-    | level_ast.Univ.IMax __self_0 __self_1 =>
-      match other with
-      | level_ast.Univ.IMax __arg1_0 __arg1_1 =>
-        let b ← lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
-        if b
-        then lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
-        else ok false
-      | _ => ok true
-  else ok false
-
-/-- Trait implementation: [leap_kernel::level_ast::{impl core::cmp::PartialEq<leap_kernel::level_ast::Univ> for leap_kernel::level_ast::Univ}]
-    Source: 'src/level_ast.rs', lines 6:26-6:35 -/
-@[reducible]
-impl_def level_ast.Univ.Insts.CoreCmpPartialEqUniv : core.cmp.PartialEq
-  level_ast.Univ level_ast.Univ := {
-  eq := level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq
-  ne := core.cmp.PartialEq.ne.trait_default
-    level_ast.Univ.Insts.CoreCmpPartialEqUniv
-}
-
-/-- Trait implementation: [leap_kernel::level_ast::{impl core::cmp::Eq for leap_kernel::level_ast::Univ}]
-    Source: 'src/level_ast.rs', lines 6:37-6:39 -/
-@[reducible]
-def level_ast.Univ.Insts.CoreCmpEq : core.cmp.Eq level_ast.Univ := {
-  partialEqInst := level_ast.Univ.Insts.CoreCmpPartialEqUniv
-}
-
-/-- [leap_kernel::level_ast::{impl core::hash::Hash for leap_kernel::level_ast::Univ}::hash]:
-    Source: 'src/level_ast.rs', lines 6:20-6:24
-    Visibility: public -/
-def level_ast.Univ.Insts.CoreHashHash.hash
-  {__H : Type _} (corehashHasherInst : core.hash.Hasher __H)
-  (self : level_ast.Univ) (state : __H) :
-  Result __H
-  := do
-  let self1 := read_discriminant self
-  let state1 ← Isize.Insts.CoreHashHash.hash corehashHasherInst self1 state
-  match self with
-  | level_ast.Univ.Zero => ok state1
-  | level_ast.Univ.Param __self_0 =>
-    U32.Insts.CoreHashHash.hash corehashHasherInst __self_0 state1
-  | level_ast.Univ.Succ __self_0 =>
-    U32.Insts.CoreHashHash.hash corehashHasherInst __self_0 state1
-  | level_ast.Univ.Max __self_0 __self_1 =>
-    let state2 ← U32.Insts.CoreHashHash.hash corehashHasherInst __self_0 state1
-    U32.Insts.CoreHashHash.hash corehashHasherInst __self_1 state2
-  | level_ast.Univ.IMax __self_0 __self_1 =>
-    let state2 ← U32.Insts.CoreHashHash.hash corehashHasherInst __self_0 state1
-    U32.Insts.CoreHashHash.hash corehashHasherInst __self_1 state2
-
-/-- Trait implementation: [leap_kernel::level_ast::{impl core::hash::Hash for leap_kernel::level_ast::Univ}]
-    Source: 'src/level_ast.rs', lines 6:20-6:24 -/
-@[reducible]
-def level_ast.Univ.Insts.CoreHashHash : core.hash.Hash level_ast.Univ := {
-  hash := fun {H : Type} (corehashHasherInst : core.hash.Hasher H) =>
-    level_ast.Univ.Insts.CoreHashHash.hash corehashHasherInst
-}
-
-/-- [leap_kernel::level_ast::{impl core::clone::Clone for leap_kernel::level_ast::Univ}::clone]:
-    Source: 'src/level_ast.rs', lines 5:13-5:18
-    Visibility: public -/
-def level_ast.Univ.Insts.CoreCloneClone.clone
-  (self : level_ast.Univ) : Result level_ast.Univ := do
-  ok self
-
-/-- Trait implementation: [leap_kernel::level_ast::{impl core::clone::Clone for leap_kernel::level_ast::Univ}]
-    Source: 'src/level_ast.rs', lines 5:13-5:18 -/
-@[reducible]
-def level_ast.Univ.Insts.CoreCloneClone : core.clone.Clone level_ast.Univ := {
-  clone := level_ast.Univ.Insts.CoreCloneClone.clone
-}
-
-/-- [leap_kernel::term::{leap_kernel::term::Universes}::retire]:
-    Source: 'src/term.rs', lines 430:4-433:5 -/
-def term.Universes.retire
-  (self : term.Universes) (levels : verified_arena.ArenaLease)
-  (map : verified_interner.InternerLease) :
-  Result term.Universes
-  := do
-  let a ← verified_arena.Arena.retire self.levels levels
-  let i ←
-    verified_interner.Interner.retire level_ast.Univ.Insts.CoreHashHash
-      level_ast.Univ.Insts.CoreCmpEq
-      level_ast.Univ.Insts.Leap_kernelStorageStableHash
-      level_ast.Univ.Insts.CoreCloneClone self.map map
-  ok { levels := a, map := i }
-
-/-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u32}::dense_id]:
-    Source: 'src/storage.rs', lines 297:4-299:5 -/
-def U32.Insts.Leap_kernelStorageStableHash.dense_id
-  (self : Std.U32) : Result (Option Std.Usize) := do
-  let i ← lift (UScalar.cast .Usize self)
-  ok (some i)
-
-/-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u64}::stable_hash]:
-    Source: 'src/storage.rs', lines 289:4-291:5 -/
-def U64.Insts.Leap_kernelStorageStableHash.stable_hash
-  (self : Std.U64) : Result Std.U32 := do
-  let i ← storage.mix 0#u64 self
-  let i1 ← lift (Std.UScalar.wrapping_shr_IScalar i 32#i32)
-  ok (UScalar.cast .U32 i1)
-
-/-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u32}::stable_hash]:
-    Source: 'src/storage.rs', lines 294:4-296:5 -/
-def U32.Insts.Leap_kernelStorageStableHash.stable_hash
-  (self : Std.U32) : Result Std.U32 := do
-  let i ← lift (UScalar.cast .U64 self)
-  U64.Insts.Leap_kernelStorageStableHash.stable_hash i
-
-/-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u32}]
-    Source: 'src/storage.rs', lines 293:0-300:1 -/
-@[reducible]
-def U32.Insts.Leap_kernelStorageStableHash : storage.StableHash Std.U32 := {
-  stable_hash := U32.Insts.Leap_kernelStorageStableHash.stable_hash
-  dense_id := U32.Insts.Leap_kernelStorageStableHash.dense_id
-}
-
-/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::TermHints}::retire]:
-    Source: 'src/scope_backend.rs', lines 199:4-202:5 -/
-def scope_backend.TermHints.retire
-  (self : scope_backend.TermHints) (lease : scope_backend.HintsLease) :
-  Result scope_backend.TermHints
-  := do
-  let i ←
-    verified_interner.Interner.retire U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 self.heads
-      lease.heads
-  let i1 ←
-    verified_interner.Interner.retire U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 self.previous
-      lease.previous
-  ok { self with heads := i, previous := i1 }
-
-/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::retire]:
-    Source: 'src/scope_backend.rs', lines 521:4-525:5 -/
-def scope_backend.Storage.retire
-  (self : scope_backend.Storage) (lease : scope_backend.StorageLease) :
-  Result scope_backend.Storage
-  := do
-  let a ← verified_arena.Arena.retire self.nodes lease.nodes
-  let a1 ← verified_arena.Arena.retire self.meta lease.meta
-  let th ← scope_backend.TermHints.retire self.hints lease.hints
-  ok { self with nodes := a, «meta» := a1, hints := th }
-
-/-- [leap_kernel::term::{leap_kernel::term::Terms}::retire]:
-    Source: 'src/term.rs', lines 153:4-156:5 -/
-def term.Terms.retire
-  (self : term.Terms) (lease : term.TermsLease) : Result term.Terms := do
-  let s ← scope_backend.Storage.retire self.scope lease.scope
-  let u ← term.Universes.retire self.u lease.levels lease.map
-  ok { self with scope := s, u }
-
-/-- [leap_kernel::parse::covered_indices]: loop 1:
-    Source: 'src/parse.rs', lines 2680:8-2682:9 -/
-@[rust_loop]
-def parse.covered_indices_loop0_loop0
-  (iter : core.slice.iter.Iter Std.Usize) (seen : Slice Bool) :
-  Result (Slice Bool)
-  := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
-  match o with
-  | none => ok seen
-  | some orig_idx =>
-    let s ← Slice.update seen orig_idx true
-    parse.covered_indices_loop0_loop0 iter1 s
-partial_fixpoint
-
-/-- [leap_kernel::parse::covered_indices]: loop 0:
-    Source: 'src/parse.rs', lines 2676:4-2685:1 -/
-@[rust_loop]
-def parse.covered_indices_loop0
-  (order : Slice Std.Usize)
-  (iter : core.slice.iter.Iter (Std.Usize × Std.Usize)) (seen : Slice Bool) :
-  Result (Bool × (Slice Bool))
-  := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
-  match o with
-  | none => ok (true, seen)
-  | some p =>
-    let (start, «end») := p
-    if start > «end»
-    then ok (false, seen)
-    else
-      let i := Slice.len order
-      if «end» > i
-      then ok (false, seen)
-      else
-        let s ←
-          core.slice.index.Slice.index
-            (core.slice.index.SliceIndexRangeUsizeSlice Std.Usize) order
-            { start, «end» }
-        let iter2 ←
-          SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-            s
-        let seen1 ← parse.covered_indices_loop0_loop0 iter2 seen
-        parse.covered_indices_loop0 order iter1 seen1
-partial_fixpoint
-
-/-- [leap_kernel::parse::covered_indices]:
-    Source: 'src/parse.rs', lines 2675:0-2685:1 -/
-def parse.covered_indices
-  (order : Slice Std.Usize) (covered : Slice (Std.Usize × Std.Usize))
-  (seen : Slice Bool) :
-  Result (Bool × (Slice Bool))
-  := do
-  let iter ←
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-      covered
-  parse.covered_indices_loop0 order iter seen
-
-/-- [leap_kernel::parse::keep_earliest::{impl core::ops::function::FnOnce<(&'_0 (usize, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>),), bool> for leap_kernel::parse::keep_earliest::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/parse.rs', lines 2443:32-2443:61 -/
-def
-  parse.keep_earliest.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairUsizeErrorDiagnosticBool.call_once
-  (c : parse.keep_earliest.closure)
-  (tupled_args : (Std.Usize × (error_ast.Error error.Diagnostic))) :
-  Result Bool
-  := do
-  let (best, _) := tupled_args
-  ok (decide (c < best))
-
-/-- Trait implementation: [leap_kernel::parse::keep_earliest::{impl core::ops::function::FnOnce<(&'_0 (usize, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>),), bool> for leap_kernel::parse::keep_earliest::{closure}<'_0, '_1>}]
-    Source: 'src/parse.rs', lines 2443:32-2443:61 -/
-@[reducible]
-def
-  parse.keep_earliest.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairUsizeErrorDiagnosticBool
-  : core.ops.function.FnOnce parse.keep_earliest.closure (Std.Usize ×
-  (error_ast.Error error.Diagnostic)) Bool := {
-  call_once :=
-    parse.keep_earliest.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairUsizeErrorDiagnosticBool.call_once
-}
-
-/-- [leap_kernel::parse::keep_earliest]:
-    Source: 'src/parse.rs', lines 2442:0-2446:1 -/
-def parse.keep_earliest
-  (slot : Option (Std.Usize × (error_ast.Error error.Diagnostic)))
-  (failure : (Std.Usize × (error_ast.Error error.Diagnostic))) :
-  Result (Option (Std.Usize × (error_ast.Error error.Diagnostic)))
-  := do
-  let o ← core.option.Option.as_ref slot
-  let (i, _) := failure
-  let b ←
-    core.option.Option.is_none_or
-      parse.keep_earliest.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairUsizeErrorDiagnosticBool
-      o i
-  if b
-  then ok (some failure)
-  else ok slot
-
-/-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::List}::clone]:
-    Source: 'src/nbe.rs', lines 138:9-138:14
-    Visibility: public -/
-def nbe.List.Insts.CoreCloneClone.clone
-  (self : nbe.List) : Result nbe.List := do
-  ok self
-
-/-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::List}]
-    Source: 'src/nbe.rs', lines 138:9-138:14 -/
-@[reducible]
-def nbe.List.Insts.CoreCloneClone : core.clone.Clone nbe.List := {
-  clone := nbe.List.Insts.CoreCloneClone.clone
-}
-
-/-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::List}]
-    Source: 'src/nbe.rs', lines 138:16-138:20 -/
-@[reducible]
-def nbe.List.Insts.CoreMarkerCopy : core.marker.Copy nbe.List := {
-  cloneInst := nbe.List.Insts.CoreCloneClone
-}
-
-/-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::EnvId}::clone]:
-    Source: 'src/nbe.rs', lines 118:9-118:14
-    Visibility: public -/
-def nbe.EnvId.Insts.CoreCloneClone.clone
-  (self : nbe.EnvId) : Result nbe.EnvId := do
-  ok self
-
-/-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::EnvId}]
-    Source: 'src/nbe.rs', lines 118:9-118:14 -/
-@[reducible]
-def nbe.EnvId.Insts.CoreCloneClone : core.clone.Clone nbe.EnvId := {
-  clone := nbe.EnvId.Insts.CoreCloneClone.clone
-}
-
-/-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::EnvId}]
-    Source: 'src/nbe.rs', lines 118:16-118:20 -/
-@[reducible]
-def nbe.EnvId.Insts.CoreMarkerCopy : core.marker.Copy nbe.EnvId := {
-  cloneInst := nbe.EnvId.Insts.CoreCloneClone
-}
-
-/-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::V}::clone]:
-    Source: 'src/nbe.rs', lines 116:9-116:14
-    Visibility: public -/
-def nbe.V.Insts.CoreCloneClone.clone (self : nbe.V) : Result nbe.V := do
-  ok self
-
-/-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::V}]
-    Source: 'src/nbe.rs', lines 116:9-116:14 -/
-@[reducible]
-def nbe.V.Insts.CoreCloneClone : core.clone.Clone nbe.V := {
-  clone := nbe.V.Insts.CoreCloneClone.clone
-}
-
-/-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::V}]
-    Source: 'src/nbe.rs', lines 116:16-116:20 -/
-@[reducible]
-def nbe.V.Insts.CoreMarkerCopy : core.marker.Copy nbe.V := {
-  cloneInst := nbe.V.Insts.CoreCloneClone
-}
-
-/-- [leap_kernel::error::{leap_kernel::error::Diagnostic}::new]:
-    Source: 'src/error.rs', lines 227:4-235:5 -/
-def error.Diagnostic.new
-  (exception : error.KernelException) (presentation : error.Presentation) :
-  Result error.Diagnostic
-  := do
-  ok
-    {
-      exception,
-      presentation,
-      contexts := (alloc.vec.Vec.new String),
-      storage := none,
-      provisional_constants := (alloc.vec.Vec.new declaration.Signature)
-    }
-
-/-- [leap_kernel::error::{impl core::convert::From<alloc::string::String> for leap_kernel::error::Diagnostic}::from]:
-    Source: 'src/error.rs', lines 213:4-218:5
-    Visibility: public -/
-def error.Diagnostic.Insts.CoreConvertFromString.from
-  (message : String) : Result error.Diagnostic := do
-  let s ← alloc.string.String.Insts.CoreCloneClone.clone message
-  error.Diagnostic.new (error.KernelException.Other s) (error.Presentation.Text
-    message)
-
-/-- Trait implementation: [leap_kernel::error::{impl core::convert::From<alloc::string::String> for leap_kernel::error::Diagnostic}]
-    Source: 'src/error.rs', lines 212:0-219:1 -/
-@[reducible]
-def error.Diagnostic.Insts.CoreConvertFromString : core.convert.From
-  error.Diagnostic String := {
-  «from» := error.Diagnostic.Insts.CoreConvertFromString.from
-}
-
-/-- [leap_kernel::error::{impl core::convert::From<&'_0 str> for leap_kernel::error::Diagnostic}::from]:
-    Source: 'src/error.rs', lines 221:4-223:5
-    Visibility: public -/
-def error.Diagnostic.Insts.CoreConvertFromShared0Str.from
-  (message : Str) : Result error.Diagnostic := do
-  let s ← Str.Insts.AllocBorrowToOwnedString.to_owned message
-  core.convert.IntoFrom.into error.Diagnostic.Insts.CoreConvertFromString s
-
-/-- Trait implementation: [leap_kernel::error::{impl core::convert::From<&'_0 str> for leap_kernel::error::Diagnostic}]
-    Source: 'src/error.rs', lines 220:0-224:1 -/
-@[reducible]
-def error.Diagnostic.Insts.CoreConvertFromShared0Str : core.convert.From
-  error.Diagnostic Str := {
-  «from» := error.Diagnostic.Insts.CoreConvertFromShared0Str.from
-}
-
-/-- [leap_kernel::error::{impl core::convert::From<&'_0 str> for leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}::from]:
-    Source: 'src/error.rs', lines 394:4-396:5
-    Visibility: public -/
-def error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.from
-  (message : Str) : Result (error_ast.Error error.Diagnostic) := do
-  let d ←
-    core.convert.IntoFrom.into error.Diagnostic.Insts.CoreConvertFromShared0Str
-      message
-  ok (error_ast.Error.Invalid d)
-
-/-- Trait implementation: [leap_kernel::error::{impl core::convert::From<&'_0 str> for leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}]
-    Source: 'src/error.rs', lines 393:0-397:1 -/
-@[reducible]
-def error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str :
-  core.convert.From (error_ast.Error error.Diagnostic) Str := {
-  «from» := error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.from
-}
-
-/-- [leap_kernel::parse::settle_worker_outcome]:
-    Source: 'src/parse.rs', lines 2432:0-2439:1 -/
-def parse.settle_worker_outcome
-  (received : Option ((core.result.Result Unit (Std.Usize × (error_ast.Error
-  error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize ×
-  Std.Usize)))) :
-  Result ((Option (Std.Usize × (error_ast.Error error.Diagnostic))) × (Option
-    nbe.Store) × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize)))
-  := do
-  match received with
-  | none =>
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-        "worker panic")
-    ok (some (0#usize, e), none, false, true, alloc.vec.Vec.new (Std.Usize ×
-      Std.Usize))
-  | some t =>
-    let (r, store, large_release, panicked, covered) := t
-    let o ← core.result.Result.err r
-    ok (o, some store, large_release, panicked, covered)
-
-/-- [leap_kernel::env::{leap_kernel::env::MapLedger}::entry]: loop 0:
-    Source: 'src/env.rs', lines 172:14-179:5 -/
-@[rust_loop]
-def env.MapLedger.entry_loop
-  (self : env.MapLedger) (label : Std.U64) (i : Std.Usize) :
-  Result (Option Std.Usize)
-  := do
-  let i1 := alloc.vec.Vec.len self.holders
-  if i < i1
-  then
-    let (i2, _) ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U64 ×
-        Std.Usize)) self.holders i
-    if i2 = label
-    then ok (some i)
-    else
-      let i3 ← lift (Std.Usize.wrapping_add i 1#usize)
-      env.MapLedger.entry_loop self label i3
-  else ok none
-partial_fixpoint
-
-/-- [leap_kernel::env::{leap_kernel::env::MapLedger}::entry]:
-    Source: 'src/env.rs', lines 170:4-179:5 -/
-@[reducible]
-def env.MapLedger.entry
-  (self : env.MapLedger) (label : Std.U64) : Result (Option Std.Usize) := do
-  env.MapLedger.entry_loop self label 0#usize
-
-/-- [leap_kernel::env::{leap_kernel::env::MapLedger}::release]:
-    Source: 'src/env.rs', lines 190:4-196:5 -/
-def env.MapLedger.release
-  (self : env.MapLedger) (label : Std.U64) : Result env.MapLedger := do
-  let o ← env.MapLedger.entry self label
-  let i ← core.option.Option.expect o (toStr "a holder of this map")
-  let ((i1, i2), index_mut_back) ←
-    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Std.U64 ×
-      Std.Usize)) self.holders i
-  let i3 ← lift (Std.Usize.wrapping_sub i2 1#usize)
-  let v := index_mut_back (i1, i3)
-  let (_, i4) ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U64 ×
-      Std.Usize)) v i
-  if i4 = 0#usize
-  then
-    let (_, v1) ← alloc.vec.Vec.swap_remove alloc.alloc.Global v i
-    ok { self with holders := v1 }
-  else ok { self with holders := v }
-
-/-- [leap_kernel::env::{leap_kernel::env::Environment}::retire_snapshot]:
-    Source: 'src/env.rs', lines 435:4-440:5 -/
-def env.Environment.retire_snapshot
-  (self : env.Environment) (lease : env.SnapshotLease) :
-  Result env.Environment
-  := do
-  let a ← verified_arena.Arena.retire self.names lease.names
-  let a1 ← verified_arena.Arena.retire self.name_keys lease.name_keys
-  let ml ← env.MapLedger.release self.decls_ledger lease.decls
-  let ml1 ← env.MapLedger.release self.names_ledger lease.name_map
-  ok
-    {
-      self
-        with
-        names := a, name_keys := a1, decls_ledger := ml, names_ledger := ml1
-    }
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::release_batch]:
-    Source: 'src/parse.rs', lines 2094:4-2098:5 -/
-def parse.Input.release_batch
-  (self : parse.Input) (batch : parse.PendingBatch) : Result parse.Input := do
-  core.mem.drop batch.env
-  let e ← env.Environment.retire_snapshot self.env batch.snapshot
-  ok { self with env := e }
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::len]:
-    Source: 'src/storage.rs', lines 137:4-139:5 -/
-def storage.Base.impl.len
-  {T : Type _} (self : storage.Base T) : Result Std.Usize := do
-  ok self.len
-
-/-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::len]:
-    Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 123:0-255:1
-    Visibility: public -/
-def verified_arena.Arena.len
-  {T : Type _} (self : verified_arena.Arena T) : Result Std.Usize := do
-  let b ← lift (alloc.sync.Arc.deref self.base)
-  let i ← storage.Base.impl.len b
-  let i1 := alloc.vec.Vec.len self.tail
-  ok (Std.Usize.wrapping_add i i1)
-
-/-- [leap_kernel::term::{impl core::ops::deref::Deref<leap_kernel::scope_backend::Storage> for leap_kernel::term::Terms}::deref]:
-    Source: 'src/term.rs', lines 85:4-87:5
-    Visibility: public -/
-def term.Terms.Insts.CoreOpsDerefDerefStorage.deref
-  (self : term.Terms) : Result scope_backend.Storage := do
-  ok self.scope
-
-/-- [leap_kernel::term::{leap_kernel::term::Terms}::checkpoint]:
-    Source: 'src/term.rs', lines 171:4-173:5 -/
-def term.Terms.checkpoint
-  (self : term.Terms) : Result (Std.Usize × Std.Usize) := do
-  let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self
-  let i ← verified_arena.Arena.len s.nodes
-  let i1 ← verified_arena.Arena.len self.u.levels
-  ok (i, i1)
+def verified_level_store.same
+  (a : level_ast.Univ) (b : level_ast.Univ) : Result Bool := do
+  let s ←
+    match a with
+    | level_ast.Univ.Zero =>
+      match b with
+      | level_ast.Univ.Zero => ok (Sum.inr true)
+      | _ => ok (Sum.inr false)
+    | level_ast.Univ.Param a1 =>
+      match b with
+      | level_ast.Univ.Param b1 =>
+        do
+        let b2 ← lift (core.cmp.impls.PartialEqU32.eq a1 b1)
+        ok (Sum.inr b2)
+      | _ => ok (Sum.inr false)
+    | level_ast.Univ.Succ a1 =>
+      match b with
+      | level_ast.Univ.Succ b1 =>
+        do
+        let b2 ← lift (core.cmp.impls.PartialEqU32.eq a1 b1)
+        ok (Sum.inr b2)
+      | _ => ok (Sum.inr false)
+    | level_ast.Univ.Max a1 b1 =>
+      match b with
+      | level_ast.Univ.Max c d => ok (Sum.inl (a1, b1, c, d))
+      | _ => ok (Sum.inr false)
+    | level_ast.Univ.IMax a1 b1 =>
+      match b with
+      | level_ast.Univ.IMax c d => ok (Sum.inl (a1, b1, c, d))
+      | _ => ok (Sum.inr false)
+  match s with
+  | Sum.inl t =>
+    let (a1, b1, c, d) := t
+    let b2 ← lift (core.cmp.impls.PartialEqU32.eq a1 c)
+    if b2
+    then lift (core.cmp.impls.PartialEqU32.eq b1 d)
+    else ok false
+  | Sum.inr b1 => ok b1
 
 /-- [leap_kernel::verified_exclusive::arc_exclusive_mut]:
     Source: 'src/verified_exclusive.rs', lines 7:0-9:1 -/
@@ -2039,993 +1511,6 @@ def storage.Map.insert
       ok { self with «local» := hm, removed := hs, len := i, undo := o3 }
   | Sum.inr m => ok m
 
-/-- Trait implementation: [rustc_hash::{impl core::default::Default for rustc_hash::FxBuildHasher}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 318:44-318:51
-    Name pattern: [core::default::Default<rustc_hash::FxBuildHasher>] -/
-@[reducible, rust_trait_impl
-  "core::default::Default<rustc_hash::FxBuildHasher>"]
-def rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault : core.default.Default
-  rustc_hash.FxBuildHasher := {
-  default := rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default
-}
-
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::freeze]: loop 0:
-    Source: 'src/verified_interner.rs', lines 201:16-204:18
-    Visibility: public -/
-@[rust_loop]
-def verified_interner.Interner.freeze_loop
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
-  K) (coremarkerCopyInst : core.marker.Copy K) (corecloneCloneInst :
-  core.clone.Clone V)
-  (hm : std.collections.hash.map.HashMap K V rustc_hash.FxBuildHasher
-  alloc.alloc.Global) (b : Bool) (i : Std.Usize) (base : storage.Map K V)
-  (remaining : Std.Usize) (entries : std.collections.hash.map.Iter K V) :
-  Result (storage.Map K V)
-  := do
-  let s ←
-    if remaining > 0#usize
-    then
-      do
-      let (o, entries1) ←
-        std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next
-          entries
-      match o with
-      | none => ok (Sum.inl ())
-      | some p =>
-        let (key, value) := p
-        let t ← corecloneCloneInst.clone value
-        let base1 ←
-          storage.Map.insert corehashHashInst corecmpEqInst
-            storageStableHashInst coremarkerCopyInst.cloneInst base key t
-        let remaining1 ← lift (Std.Usize.wrapping_sub remaining 1#usize)
-        ok (Sum.inr (hm, b, i, base1, remaining1, entries1))
-    else ok (Sum.inl ())
-  match s with
-  | Sum.inl _ => ok base
-  | Sum.inr t =>
-    let (hm1, b1, i1, m, i2, i3) := t
-    verified_interner.Interner.freeze_loop corehashHashInst corecmpEqInst
-      storageStableHashInst coremarkerCopyInst corecloneCloneInst hm1 b1 i1 m
-      i2 i3
-partial_fixpoint
-
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::freeze]:
-    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 185:0-210:1
-    Visibility: public -/
-def verified_interner.Interner.freeze
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
-  K) (coremarkerCopyInst : core.marker.Copy K) (corecloneCloneInst :
-  core.clone.Clone V) (self : verified_interner.Interner K V) :
-  Result (Bool × (verified_interner.Interner K V))
-  := do
-  let b ← std.collections.hash.map.HashMap.is_empty self.tail
-  if b
-  then ok (true, self)
-  else
-    if self.private
-    then ok (false, self)
-    else
-      if self.leases > 0#usize
-      then ok (false, self)
-      else
-        let (base, arc_exclusive_mut_back) ←
-          verified_exclusive.arc_exclusive_mut self.base
-        let remaining ← std.collections.hash.map.HashMap.len self.tail
-        let entries ← std.collections.hash.map.HashMap.iter self.tail
-        let base1 ←
-          verified_interner.Interner.freeze_loop corehashHashInst corecmpEqInst
-            storageStableHashInst coremarkerCopyInst corecloneCloneInst
-            self.tail self.private self.leases base remaining entries
-        let hm ←
-          std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-            K V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-        let a := arc_exclusive_mut_back base1
-        ok (true, { self with base := a, tail := hm })
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::append]:
-    Source: 'src/storage.rs', lines 185:4-194:5 -/
-def storage.Base.append
-  {T : Type _} (self : storage.Base T) (tail : alloc.vec.Vec T) :
-  Result ((storage.Base T) × (alloc.vec.Vec T))
-  := do
-  let i := alloc.vec.Vec.len tail
-  let i1 ← lift (Std.Usize.wrapping_add self.len i)
-  let (values, back) ←
-    match self.flat with
-    | none => ok (self.values, fun v => (v, none))
-    | some flat1 =>
-      ok (flat1.tail, fun v => (self.values, some { flat1 with tail := v }))
-  let b ← alloc.vec.Vec.is_empty alloc.alloc.Global values
-  if b
-  then
-    let i2 ← alloc.vec.Vec.capacity alloc.alloc.Global tail
-    let i3 ← alloc.vec.Vec.capacity alloc.alloc.Global values
-    if i2 >= i3
-    then
-      let (values1, tail1) := core.mem.swap values tail
-      let (v, o) := back values1
-      ok ({ values := v, len := i1, flat := o }, tail1)
-    else
-      let (values1, tail1) ←
-        alloc.vec.Vec.append alloc.alloc.Global values tail
-      let (v, o) := back values1
-      ok ({ values := v, len := i1, flat := o }, tail1)
-  else
-    let (values1, tail1) ← alloc.vec.Vec.append alloc.alloc.Global values tail
-    let (v, o) := back values1
-    ok ({ values := v, len := i1, flat := o }, tail1)
-
-/-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::freeze]:
-    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 123:0-255:1
-    Visibility: public -/
-def verified_arena.Arena.freeze
-  {T : Type _} (self : verified_arena.Arena T) :
-  Result (Bool × (verified_arena.Arena T))
-  := do
-  let b ← alloc.vec.Vec.is_empty alloc.alloc.Global self.tail
-  if b
-  then ok (true, self)
-  else
-    if self.private
-    then ok (false, self)
-    else
-      if self.leases > 0#usize
-      then ok (false, self)
-      else
-        let (base, arc_exclusive_mut_back) ←
-          verified_exclusive.arc_exclusive_mut self.base
-        let (base1, v) ← storage.Base.append base self.tail
-        let a := arc_exclusive_mut_back base1
-        ok (true, { self with base := a, tail := v })
-
-/-- Trait implementation: [leap_kernel::level_ast::{impl core::marker::Copy for leap_kernel::level_ast::Univ}]
-    Source: 'src/level_ast.rs', lines 5:20-5:24 -/
-@[reducible]
-def level_ast.Univ.Insts.CoreMarkerCopy : core.marker.Copy level_ast.Univ := {
-  cloneInst := level_ast.Univ.Insts.CoreCloneClone
-}
-
-/-- [leap_kernel::term::{leap_kernel::term::Universes}::freeze]:
-    Source: 'src/term.rs', lines 434:4-437:5 -/
-def term.Universes.freeze (self : term.Universes) : Result term.Universes := do
-  let (b, a) ← verified_arena.Arena.freeze self.levels
-  massert b
-  let (b1, i) ←
-    verified_interner.Interner.freeze level_ast.Univ.Insts.CoreHashHash
-      level_ast.Univ.Insts.CoreCmpEq
-      level_ast.Univ.Insts.Leap_kernelStorageStableHash
-      level_ast.Univ.Insts.CoreMarkerCopy core.clone.CloneU32 self.map
-  massert b1
-  ok { levels := a, map := i }
-
-/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::freeze]:
-    Source: 'src/scope_backend.rs', lines 496:4-501:5 -/
-def scope_backend.Storage.freeze
-  (self : scope_backend.Storage) : Result (Bool × scope_backend.Storage) := do
-  let (b, a) ← verified_arena.Arena.freeze self.nodes
-  if b
-  then
-    let (b1, a1) ← verified_arena.Arena.freeze self.meta
-    if b1
-    then
-      let (b2, i) ←
-        verified_interner.Interner.freeze U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32
-          core.clone.CloneU32 self.hints.heads
-      if b2
-      then
-        let (b3, i1) ←
-          verified_interner.Interner.freeze U32.Insts.CoreHashHash
-            core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-            core.marker.CopyU32 core.clone.CloneU32 self.hints.previous
-        ok (b3,
-          {
-            self
-              with
-              nodes := a,
-              «meta» := a1,
-              hints := { self.hints with heads := i, previous := i1 }
-          })
-      else
-        ok (false,
-          {
-            self
-              with
-              nodes := a, «meta» := a1, hints := { self.hints with heads := i }
-          })
-    else ok (false, { self with nodes := a, «meta» := a1 })
-  else ok (false, { self with nodes := a })
-
-/-- [leap_kernel::term::{leap_kernel::term::Terms}::freeze]:
-    Source: 'src/term.rs', lines 167:4-170:5 -/
-def term.Terms.freeze (self : term.Terms) : Result term.Terms := do
-  let (b, s) ← scope_backend.Storage.freeze self.scope
-  massert b
-  let u ← term.Universes.freeze self.u
-  ok { self with scope := s, u }
-
-/-- Trait implementation: [alloc::alloc::{impl core::alloc::AllocatorClone for alloc::alloc::Global}]
-    Source: '/rustc/library/alloc/src/alloc.rs', lines 62:0-62:50
-    Name pattern: [core::alloc::AllocatorClone<alloc::alloc::Global>] -/
-@[reducible, rust_trait_impl
-  "core::alloc::AllocatorClone<alloc::alloc::Global>"]
-def alloc.alloc.Global.Insts.CoreAllocAllocatorClone :
-  core.alloc.AllocatorClone alloc.alloc.Global := {
-  cloneCloneInst := core.clone.CloneGlobal
-}
-
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::fork_leased]:
-    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 98:0-184:1 -/
-def verified_interner.Interner.fork_leased
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
-  K) (corecloneCloneInst : core.clone.Clone K)
-  (self : verified_interner.Interner K V) :
-  Result (((verified_interner.Interner K V) × verified_interner.InternerLease)
-    × (verified_interner.Interner K V))
-  := do
-  let b ← std.collections.hash.map.HashMap.is_empty self.tail
-  massert b
-  massert (¬ self.private)
-  massert (self.leases < core.num.Usize.MAX)
-  let i ← lift (Std.Usize.wrapping_add self.leases 1#usize)
-  let a ← lift (alloc.sync.Arc.clone self.base)
-  let hm ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      K V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  ok (({ base := a, tail := hm, «private» := true, leases := 0#usize },
-    { held := () }), { self with leases := i })
-
-/-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::fork_leased]:
-    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 123:0-255:1 -/
-def verified_arena.Arena.fork_leased
-  {T : Type _} (self : verified_arena.Arena T) :
-  Result (((verified_arena.Arena T) × verified_arena.ArenaLease) ×
-    (verified_arena.Arena T))
-  := do
-  let b ← alloc.vec.Vec.is_empty alloc.alloc.Global self.tail
-  massert b
-  massert (¬ self.private)
-  massert (self.leases < core.num.Usize.MAX)
-  let i ← lift (Std.Usize.wrapping_add self.leases 1#usize)
-  let a ← lift (alloc.sync.Arc.clone self.base)
-  ok
-    (({
-        base := a,
-        tail := (alloc.vec.Vec.new T),
-        «private» := true,
-        leases := 0#usize
-      }, { held := () }), { self with leases := i })
-
-/-- [leap_kernel::term::{leap_kernel::term::Universes}::fork_leased]:
-    Source: 'src/term.rs', lines 425:4-429:5 -/
-def term.Universes.fork_leased
-  (self : term.Universes) :
-  Result ((term.Universes × (verified_arena.ArenaLease ×
-    verified_interner.InternerLease)) × term.Universes)
-  := do
-  let ((levels, levels_lease), a) ←
-    verified_arena.Arena.fork_leased self.levels
-  let ((map, map_lease), i) ←
-    verified_interner.Interner.fork_leased level_ast.Univ.Insts.CoreHashHash
-      level_ast.Univ.Insts.CoreCmpEq
-      level_ast.Univ.Insts.Leap_kernelStorageStableHash
-      level_ast.Univ.Insts.CoreCloneClone self.map
-  ok (({ levels, map }, (levels_lease, map_lease)), { levels := a, map := i })
-
-/-- Trait implementation: [rustc_hash::{impl core::clone::Clone for rustc_hash::FxBuildHasher}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 317:15-317:20
-    Name pattern: [core::clone::Clone<rustc_hash::FxBuildHasher>] -/
-@[reducible, rust_trait_impl "core::clone::Clone<rustc_hash::FxBuildHasher>"]
-def rustc_hash.FxBuildHasher.Insts.CoreCloneClone : core.clone.Clone
-  rustc_hash.FxBuildHasher := {
-  clone := rustc_hash.FxBuildHasher.Insts.CoreCloneClone.clone
-}
-
-/-- [leap_kernel::verified_cache::{leap_kernel::verified_cache::Cache}::fork]:
-    Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/verified_cache.rs', lines 82:0-88:1
-    Visibility: public -/
-def verified_cache.Cache.fork
-  (self : verified_cache.Cache) : Result verified_cache.Cache := do
-  let hm ←
-    std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone
-      core.clone.CloneU128 core.clone.CloneU32
-      rustc_hash.FxBuildHasher.Insts.CoreCloneClone core.clone.CloneGlobal
-      self.data
-  ok { data := hm }
-
-/-- [leap_kernel::verified_cache::{impl core::default::Default for leap_kernel::verified_cache::Cache}::default]:
-    Source: 'src/verified_macros.rs', lines 56:8-56:51; this code is generated from a macro invocation at: 'src/verified_cache.rs', lines 32:0-38:1
-    Visibility: public -/
-def verified_cache.Cache.Insts.CoreDefaultDefault.default
-  : Result verified_cache.Cache := do
-  let hm ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      Std.U128 Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  ok { data := hm }
-
-/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::TermHints}::fork_leased]:
-    Source: 'src/scope_backend.rs', lines 193:4-197:5 -/
-def scope_backend.TermHints.fork_leased
-  (self : scope_backend.TermHints) :
-  Result ((scope_backend.TermHints × scope_backend.HintsLease) ×
-    scope_backend.TermHints)
-  := do
-  let ((heads, heads_lease), i) ←
-    verified_interner.Interner.fork_leased U32.Insts.CoreHashHash
-      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
-      self.heads
-  let ((previous, previous_lease), i1) ←
-    verified_interner.Interner.fork_leased U32.Insts.CoreHashHash
-      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
-      self.previous
-  let o ←
-    core.option.Option.Insts.CoreCloneClone.clone (core.clone.CloneArc
-      hint_index.HintIndex) self.packed
-  ok (({ packed := o, heads, previous },
-    { heads := heads_lease, previous := previous_lease }),
-    { self with heads := i, previous := i1 })
-
-/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::fork_leased]:
-    Source: 'src/scope_backend.rs', lines 503:4-519:5 -/
-def scope_backend.Storage.fork_leased
-  (self : scope_backend.Storage) :
-  Result ((scope_backend.Storage × scope_backend.StorageLease) ×
-    scope_backend.Storage)
-  := do
-  let ((nodes, nodes_lease), a) ← verified_arena.Arena.fork_leased self.nodes
-  let ((«meta», meta_lease), a1) ← verified_arena.Arena.fork_leased self.meta
-  let ((hints, hints_lease), th) ←
-    scope_backend.TermHints.fork_leased self.hints
-  let c ← verified_cache.Cache.fork self.free_names
-  let c1 ← verified_cache.Cache.Insts.CoreDefaultDefault.default
-  let i ← verified_arena.Arena.len a
-  ok
-    (({
-        nodes,
-        «meta»,
-        hints,
-        free_names := c,
-        subst_cache := c1,
-        abstract_cache := c1,
-        block_cache := c1,
-        values := (alloc.vec.Vec.new Std.U32),
-        base_len := i
-      }, { nodes := nodes_lease, «meta» := meta_lease, hints := hints_lease }),
-    { self with nodes := a, «meta» := a1, hints := th })
-
-/-- [leap_kernel::term::{leap_kernel::term::Terms}::fork_leased]:
-    Source: 'src/term.rs', lines 140:4-151:5 -/
-def term.Terms.fork_leased
-  (self : term.Terms) :
-  Result ((term.Terms × term.TermsLease) × term.Terms)
-  := do
-  let ((scope, scope_lease), s) ← scope_backend.Storage.fork_leased self.scope
-  let ((u, (levels, map)), u1) ← term.Universes.fork_leased self.u
-  let hm ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      Std.U32 Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  ok
-    (({
-        scope,
-        u,
-        instantiated := hm,
-        instance_params := (alloc.vec.Vec.new Std.U32),
-        instance_levels := (alloc.vec.Vec.new Std.U32)
-      }, { scope := scope_lease, levels, map }),
-    { self with scope := s, u := u1 })
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::get_with_tail]:
-    Source: 'src/storage.rs', lines 156:4-160:5 -/
-def storage.Base.get_with_tail
-  {T : Type _} (self : storage.Base T) (i : Std.Usize) (tail : Slice T) :
-  Result (Option T)
-  := do
-  let s := alloc.vec.Vec.deref self.values
-  let o ← core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice T) s i
-  match o with
-  | none =>
-    let i1 ← lift (core.num.Usize.wrapping_sub i self.len)
-    let o1 ←
-      core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice T) tail i1
-    match o1 with
-    | none => storage.Base.get_packed self i
-    | some _ => ok o1
-  | some _ => ok o
-
-/-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::get]:
-    Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 123:0-255:1
-    Visibility: public -/
-def verified_arena.Arena.get
-  {T : Type _} (self : verified_arena.Arena T) (i : Std.Usize) : Result T := do
-  let b ← lift (alloc.sync.Arc.deref self.base)
-  let s := alloc.vec.Vec.deref self.tail
-  let o ← storage.Base.get_with_tail b i s
-  core.option.Option.expect o (toStr "arena index out of bounds")
-
-/-- [leap_kernel::verified_arena::{impl core::ops::index::Index<usize, T> for leap_kernel::verified_arena::Arena<T>}::index]:
-    Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 280:0-287:1
-    Visibility: public -/
-def verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-  {T : Type _} (self : verified_arena.Arena T) (i : Std.Usize) : Result T := do
-  verified_arena.Arena.get self i
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::remove]:
-    Source: 'src/storage.rs', lines 616:4-636:5 -/
-def storage.Map.remove
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
-  (corecloneCloneInst : core.clone.Clone K) (self : storage.Map K V)
-  (key : K) :
-  Result (Bool × (storage.Map K V))
-  := do
-  let b := core.option.Option.is_none self.flat
-  let s ←
-    if b
-    then
-      let b1 := core.option.Option.is_none self.undo
-      if b1
-      then
-        do
-        let (o, hm) ←
-          std.collections.hash.map.HashMap.remove corecmpEqInst
-            corehashHashInst
-            rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-            (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst
-            self.local key
-        let b2 := core.option.Option.is_some o
-        ok (Sum.inr (b2, { self with «local» := hm }))
-      else ok (Sum.inl ())
-    else ok (Sum.inl ())
-  match s with
-  | Sum.inl _ =>
-    let b1 ←
-      storage.Map.contains_key corehashHashInst corecmpEqInst StableHashInst
-        corehashHashInst corecmpEqInst StableHashInst
-        (core.borrow.Borrow.Blanket K) self key
-    if b1
-    then
-      let removed ←
-        std.collections.hash.set.HashSet.contains corecmpEqInst
-          corehashHashInst
-          rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-          (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst
-          self.removed key
-      let o ←
-        storage.Map.get_base corehashHashInst corecmpEqInst StableHashInst
-          corehashHashInst corecmpEqInst StableHashInst
-          (core.borrow.Borrow.Blanket K) self key
-      let b2 := core.option.Option.is_some o
-      let hs ←
-        if b2
-        then
-          do
-          let t ← corecloneCloneInst.clone key
-          let (_, hs1) ←
-            std.collections.hash.set.HashSet.insert corecmpEqInst
-              corehashHashInst
-              rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-              self.removed t
-          ok hs1
-        else ok self.removed
-      let (old, hm) ←
-        std.collections.hash.map.HashMap.remove corecmpEqInst corehashHashInst
-          rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-          (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst
-          self.local key
-      let b3 := core.option.Option.is_some self.flat
-      let i ←
-        if b3
-        then ok (Std.Usize.wrapping_sub self.len 1#usize)
-        else ok self.len
-      match self.undo with
-      | none => ok (true, { self with «local» := hm, removed := hs, len := i })
-      | some undo =>
-        let t ← corecloneCloneInst.clone key
-        let v ← alloc.vec.Vec.push undo.entries (t, old, removed)
-        ok (true,
-          {
-            self
-              with
-              «local» := hm,
-              removed := hs,
-              len := i,
-              undo := (some { undo with entries := v })
-          })
-    else ok (false, self)
-  | Sum.inr p => ok p
-
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::remove]:
-    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 98:0-184:1
-    Visibility: public -/
-def verified_interner.Interner.remove
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
-  K) (corecloneCloneInst : core.clone.Clone K)
-  (self : verified_interner.Interner K V) (key : K) :
-  Result (Bool × (verified_interner.Interner K V))
-  := do
-  let (o, hm) ←
-    std.collections.hash.map.HashMap.remove corecmpEqInst corehashHashInst
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-      (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst self.tail
-      key
-  let b := core.option.Option.is_some o
-  if b
-  then ok (true, { self with tail := hm })
-  else
-    if self.private
-    then ok (false, { self with tail := hm })
-    else
-      if self.leases > 0#usize
-      then ok (false, { self with tail := hm })
-      else
-        let (m, arc_exclusive_mut_back) ←
-          verified_exclusive.arc_exclusive_mut self.base
-        let (_, m1) ←
-          storage.Map.remove corehashHashInst corecmpEqInst
-            storageStableHashInst corecloneCloneInst m key
-        let a := arc_exclusive_mut_back m1
-        ok (true, { self with base := a, tail := hm })
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::split_off]:
-    Source: 'src/storage.rs', lines 228:4-235:5 -/
-def storage.Base.split_off
-  {T : Type _} (self : storage.Base T) (n : Std.Usize) :
-  Result ((alloc.vec.Vec T) × (storage.Base T))
-  := do
-  match self.flat with
-  | none =>
-    let (result, v) ←
-      alloc.vec.Vec.split_off core.clone.CloneGlobal self.values n
-    ok (result, { values := v, len := n, flat := none })
-  | some flat1 =>
-    let o ← lift (Usize.checked_sub n flat1.sealed_len)
-    let i ← core.option.Option.expect o (toStr "rewind below base")
-    let (result, v) ←
-      alloc.vec.Vec.split_off core.clone.CloneGlobal flat1.tail i
-    ok (result,
-      { self with len := n, flat := (some { flat1 with tail := v }) })
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::can_rewind]:
-    Source: 'src/storage.rs', lines 215:4-220:5 -/
-def storage.Base.can_rewind
-  {T : Type _} (self : storage.Base T) (n : Std.Usize) : Result Bool := do
-  match self.flat with
-  | none => ok true
-  | some flat1 => ok (decide (n >= flat1.sealed_len))
-
-/-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::drain_from]:
-    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 123:0-255:1
-    Visibility: public -/
-def verified_arena.Arena.drain_from
-  {T : Type _} (self : verified_arena.Arena T) (n : Std.Usize) :
-  Result ((Option (alloc.vec.Vec T)) × (verified_arena.Arena T))
-  := do
-  let b ← lift (alloc.sync.Arc.deref self.base)
-  let i ← storage.Base.impl.len b
-  if n >= i
-  then
-    let b1 ← lift (alloc.sync.Arc.deref self.base)
-    let i1 ← storage.Base.impl.len b1
-    let i2 ← lift (Std.Usize.wrapping_sub n i1)
-    let (v, v1) ← alloc.vec.Vec.split_off core.clone.CloneGlobal self.tail i2
-    ok (some v, { self with tail := v1 })
-  else
-    if self.private
-    then ok (none, self)
-    else
-      let b1 ← alloc.vec.Vec.is_empty alloc.alloc.Global self.tail
-      if b1
-      then
-        if self.leases > 0#usize
-        then ok (none, self)
-        else
-          let (base, arc_exclusive_mut_back) ←
-            verified_exclusive.arc_exclusive_mut self.base
-          let b2 ← storage.Base.can_rewind base n
-          if b2
-          then
-            let (v, base1) ← storage.Base.split_off base n
-            let a := arc_exclusive_mut_back base1
-            ok (some v, { self with base := a })
-          else
-            let a := arc_exclusive_mut_back base
-            ok (none, { self with base := a })
-      else ok (none, self)
-
-/-- [leap_kernel::verified_level_store::rewind]: loop 0:
-    Source: 'src/verified_level_store.rs', lines 72:8-74:10
-    Visibility: public -/
-@[rust_loop]
-def verified_level_store.rewind_loop
-  (hints : verified_interner.Interner level_ast.Univ Std.U32)
-  (removed : alloc.vec.Vec level_ast.Univ) :
-  Result (verified_interner.Interner level_ast.Univ Std.U32)
-  := do
-  let b ← alloc.vec.Vec.is_empty alloc.alloc.Global removed
-  if b
-  then ok hints
-  else
-    let (o, removed1) ← alloc.vec.Vec.pop alloc.alloc.Global removed
-    let node ← core.option.Option.unwrap o
-    let (_, hints1) ←
-      verified_interner.Interner.remove level_ast.Univ.Insts.CoreHashHash
-        level_ast.Univ.Insts.CoreCmpEq
-        level_ast.Univ.Insts.Leap_kernelStorageStableHash
-        level_ast.Univ.Insts.CoreCloneClone hints node
-    verified_level_store.rewind_loop hints1 removed1
-partial_fixpoint
-
-/-- [leap_kernel::verified_level_store::rewind]:
-    Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_level_store.rs', lines 64:0-83:1
-    Visibility: public -/
-def verified_level_store.rewind
-  (source : verified_arena.Arena level_ast.Univ)
-  (hints : verified_interner.Interner level_ast.Univ Std.U32)
-  (length : Std.Usize) :
-  Result (Bool × (verified_arena.Arena level_ast.Univ) ×
-    (verified_interner.Interner level_ast.Univ Std.U32))
-  := do
-  let (o, source1) ← verified_arena.Arena.drain_from source length
-  match o with
-  | none => ok (false, source1, hints)
-  | some removed =>
-    let hints1 ← verified_level_store.rewind_loop hints removed
-    ok (true, source1, hints1)
-
-/-- [leap_kernel::term::{leap_kernel::term::Universes}::rewind]:
-    Source: 'src/term.rs', lines 438:4-443:5 -/
-def term.Universes.rewind
-  (self : term.Universes) (len : Std.Usize) : Result term.Universes := do
-  let (b, a, i) ← verified_level_store.rewind self.levels self.map len
-  massert b
-  ok { levels := a, map := i }
-
-/-- [leap_kernel::verified_node_eq::mix_hint]:
-    Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_node_eq.rs', lines 9:0-13:1 -/
-def verified_node_eq.mix_hint
-  (hash : Std.U64) (word : Std.U64) : Result Std.U64 := do
-  let i ← lift (core.num.U64.wrapping_mul hash 17380933483125451205#u64)
-  ok (core.num.U64.wrapping_add i word)
-
-/-- [leap_kernel::expr_ast::universe_args::{leap_kernel::expr_ast::universe_args::UniverseArgs}::as_slice]:
-    Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/universe_args.rs', lines 26:0-76:1
-    Visibility: public -/
-def expr_ast.universe_args.UniverseArgs.as_slice
-  (self : expr_ast.universe_args.UniverseArgs) : Result (Slice Std.U32) := do
-  match self with
-  | none => ok (Array.to_slice (Std.Array.empty Std.U32))
-  | some values =>
-    let v ← lift (alloc.sync.Arc.deref values)
-    alloc.vec.Vec.as_slice alloc.alloc.Global v
-
-/-- [leap_kernel::verified_node_eq::fingerprint]: loop 0:
-    Source: 'src/verified_node_eq.rs', lines 25:16-27:18
-    Visibility: public -/
-@[rust_loop]
-def verified_node_eq.fingerprint_loop0
-  (levels : Slice Std.U32) (hash : Std.U64) (i : Std.Usize) :
-  Result Std.U64
-  := do
-  let i1 := Slice.len levels
-  if i < i1
-  then
-    let i2 ← Slice.index_usize levels i
-    let i3 ← lift (UScalar.cast .U64 i2)
-    let hash1 ← verified_node_eq.mix_hint hash i3
-    let i4 ← lift (Std.Usize.wrapping_add i 1#usize)
-    verified_node_eq.fingerprint_loop0 levels hash1 i4
-  else ok hash
-partial_fixpoint
-
-/-- [leap_kernel::verified_node_eq::fingerprint]: loop 1:
-    Source: 'src/verified_node_eq.rs', lines 37:16-39:18
-    Visibility: public -/
-@[rust_loop]
-def verified_node_eq.fingerprint_loop1
-  (digits : alloc.vec.Vec Std.U32) (hash : Std.U64) (i : Std.Usize) :
-  Result Std.U64
-  := do
-  let i1 := alloc.vec.Vec.len digits
-  if i < i1
-  then
-    let i2 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        digits i
-    let i3 ← lift (UScalar.cast .U64 i2)
-    let hash1 ← verified_node_eq.mix_hint hash i3
-    let i4 ← lift (Std.Usize.wrapping_add i 1#usize)
-    verified_node_eq.fingerprint_loop1 digits hash1 i4
-  else ok hash
-partial_fixpoint
-
-/-- [leap_kernel::verified_node_eq::fingerprint]: loop 2:
-    Source: 'src/verified_node_eq.rs', lines 44:16-46:18
-    Visibility: public -/
-@[rust_loop]
-def verified_node_eq.fingerprint_loop2
-  (bytes : Slice Std.U8) (hash : Std.U64) (i : Std.Usize) :
-  Result Std.U64
-  := do
-  let i1 := Slice.len bytes
-  if i < i1
-  then
-    let i2 ← Slice.index_usize bytes i
-    let i3 ← lift (UScalar.cast .U64 i2)
-    let hash1 ← verified_node_eq.mix_hint hash i3
-    let i4 ← lift (Std.Usize.wrapping_add i 1#usize)
-    verified_node_eq.fingerprint_loop2 bytes hash1 i4
-  else ok hash
-partial_fixpoint
-
-/-- [leap_kernel::verified_node_eq::fingerprint]:
-    Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_node_eq.rs', lines 14:0-51:1
-    Visibility: public -/
-def verified_node_eq.fingerprint (node : expr_ast.Node) : Result Std.U64 := do
-  match node with
-  | expr_ast.Node.Bound i =>
-    let i1 ← lift (UScalar.cast .U64 i)
-    verified_node_eq.mix_hint 1#u64 i1
-  | expr_ast.Node.Free i =>
-    let i1 ← lift (UScalar.cast .U64 i)
-    verified_node_eq.mix_hint 2#u64 i1
-  | expr_ast.Node.Sort i =>
-    let i1 ← lift (UScalar.cast .U64 i)
-    verified_node_eq.mix_hint 3#u64 i1
-  | expr_ast.Node.Const «name» levels =>
-    let levels1 ← expr_ast.universe_args.UniverseArgs.as_slice levels
-    let i ← lift (UScalar.cast .U64 «name»)
-    let hash ← verified_node_eq.mix_hint 4#u64 i
-    verified_node_eq.fingerprint_loop0 levels1 hash 0#usize
-  | expr_ast.Node.App a b =>
-    let i ← lift (UScalar.cast .U64 a)
-    let i1 ← verified_node_eq.mix_hint 5#u64 i
-    let i2 ← lift (UScalar.cast .U64 b)
-    verified_node_eq.mix_hint i1 i2
-  | expr_ast.Node.Lam a b =>
-    let i ← lift (UScalar.cast .U64 a)
-    let i1 ← verified_node_eq.mix_hint 6#u64 i
-    let i2 ← lift (UScalar.cast .U64 b)
-    verified_node_eq.mix_hint i1 i2
-  | expr_ast.Node.Pi a b =>
-    let i ← lift (UScalar.cast .U64 a)
-    let i1 ← verified_node_eq.mix_hint 7#u64 i
-    let i2 ← lift (UScalar.cast .U64 b)
-    verified_node_eq.mix_hint i1 i2
-  | expr_ast.Node.Let a v b =>
-    let i ← lift (UScalar.cast .U64 a)
-    let i1 ← verified_node_eq.mix_hint 8#u64 i
-    let i2 ← lift (UScalar.cast .U64 v)
-    let i3 ← verified_node_eq.mix_hint i1 i2
-    let i4 ← lift (UScalar.cast .U64 b)
-    verified_node_eq.mix_hint i3 i4
-  | expr_ast.Node.Proj n i a =>
-    let i1 ← lift (UScalar.cast .U64 n)
-    let i2 ← verified_node_eq.mix_hint 9#u64 i1
-    let i3 ← lift (UScalar.cast .U64 i)
-    let i4 ← verified_node_eq.mix_hint i2 i3
-    let i5 ← lift (UScalar.cast .U64 a)
-    verified_node_eq.mix_hint i4 i5
-  | expr_ast.Node.Nat n =>
-    let bu ← lift (alloc.sync.Arc.deref n)
-    let digits ← num_bigint.biguint.BigUint.to_u32_digits bu
-    verified_node_eq.fingerprint_loop1 digits 10#u64 0#usize
-  | expr_ast.Node.Str s =>
-    let s1 ← lift (alloc.sync.Arc.deref s)
-    let s2 ← alloc.string.String.as_str s1
-    let bytes ← core.str.Str.as_bytes s2
-    verified_node_eq.fingerprint_loop2 bytes 11#u64 0#usize
-
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::clear_local]:
-    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 98:0-184:1
-    Visibility: public -/
-def verified_interner.Interner.clear_local
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
-  K) (corecloneCloneInst : core.clone.Clone K)
-  (self : verified_interner.Interner K V) :
-  Result (verified_interner.Interner K V)
-  := do
-  let i ← std.collections.hash.map.HashMap.capacity self.tail
-  if i <= 16384#usize
-  then
-    let hm ← std.collections.hash.map.HashMap.clear self.tail
-    ok { self with tail := hm }
-  else
-    let hm ←
-      std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-        K V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-    ok { self with tail := hm }
-
-/-- [leap_kernel::verified_cache::{leap_kernel::verified_cache::Cache}::release]:
-    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_cache.rs', lines 39:0-81:1
-    Visibility: public -/
-def verified_cache.Cache.release
-  (self : verified_cache.Cache) : Result verified_cache.Cache := do
-  let i ← std.collections.hash.map.HashMap.capacity self.data
-  if i <= 16384#usize
-  then
-    let hm ← std.collections.hash.map.HashMap.clear self.data
-    ok { data := hm }
-  else
-    let hm ←
-      std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-        Std.U128 Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-    ok { data := hm }
-
-/-- [leap_kernel::verified_cache::{leap_kernel::verified_cache::Cache}::retain_below]: loop 0:
-    Source: 'src/verified_cache.rs', lines 69:12-74:14
-    Visibility: public -/
-@[rust_loop]
-def verified_cache.Cache.retain_below_loop
-  (c : verified_cache.Cache) (length : Std.Usize)
-  (retained : std.collections.hash.map.HashMap Std.U128 Std.U32
-  rustc_hash.FxBuildHasher alloc.alloc.Global) (remaining : Std.Usize)
-  (entries : std.collections.hash.map.Iter Std.U128 Std.U32) :
-  Result (std.collections.hash.map.HashMap Std.U128 Std.U32
-    rustc_hash.FxBuildHasher alloc.alloc.Global)
-  := do
-  let s ←
-    if remaining > 0#usize
-    then
-      do
-      let (o, entries1) ←
-        std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next
-          entries
-      match o with
-      | none => ok (Sum.inl ())
-      | some p =>
-        let (key, value) := p
-        let i ← lift (UScalar.cast .Usize value)
-        let retained1 ←
-          if i < length
-          then
-            do
-            let (_, retained2) ←
-              std.collections.hash.map.HashMap.insert core.cmp.EqU128
-                U128.Insts.CoreHashHash
-                rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                retained key value
-            ok retained2
-          else ok retained
-        let remaining1 ← lift (Std.Usize.wrapping_sub remaining 1#usize)
-        ok (Sum.inr (c, length, retained1, remaining1, entries1))
-    else ok (Sum.inl ())
-  match s with
-  | Sum.inl _ => ok retained
-  | Sum.inr t =>
-    let (c1, i, hm, i1, i2) := t
-    verified_cache.Cache.retain_below_loop c1 i hm i1 i2
-partial_fixpoint
-
-/-- [leap_kernel::verified_cache::{leap_kernel::verified_cache::Cache}::retain_below]:
-    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_cache.rs', lines 39:0-81:1
-    Visibility: public -/
-def verified_cache.Cache.retain_below
-  (self : verified_cache.Cache) (length : Std.Usize) :
-  Result verified_cache.Cache
-  := do
-  let retained ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      Std.U128 Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let remaining ← std.collections.hash.map.HashMap.len self.data
-  let entries ← std.collections.hash.map.HashMap.iter self.data
-  let retained1 ←
-    verified_cache.Cache.retain_below_loop self length retained remaining
-      entries
-  ok { data := retained1 }
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::truncate]:
-    Source: 'src/storage.rs', lines 221:4-227:5 -/
-def storage.Base.truncate
-  {T : Type _} (self : storage.Base T) (n : Std.Usize) :
-  Result (storage.Base T)
-  := do
-  match self.flat with
-  | none =>
-    let v ← alloc.vec.Vec.truncate alloc.alloc.Global self.values n
-    let i ← lift (core.cmp.impls.OrdUsize.min self.len n)
-    ok { values := v, len := i, flat := none }
-  | some flat1 =>
-    let o ← lift (Usize.checked_sub n flat1.sealed_len)
-    let i ← core.option.Option.expect o (toStr "rewind below base")
-    let v ← alloc.vec.Vec.truncate alloc.alloc.Global flat1.tail i
-    let i1 ← lift (core.cmp.impls.OrdUsize.min self.len n)
-    ok { self with len := i1, flat := (some { flat1 with tail := v }) }
-
-/-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::truncate]:
-    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 123:0-255:1
-    Visibility: public -/
-def verified_arena.Arena.truncate
-  {T : Type _} (self : verified_arena.Arena T) (n : Std.Usize) :
-  Result (Bool × (verified_arena.Arena T))
-  := do
-  let b ← lift (alloc.sync.Arc.deref self.base)
-  let i ← storage.Base.impl.len b
-  if n >= i
-  then
-    let b1 ← lift (alloc.sync.Arc.deref self.base)
-    let i1 ← storage.Base.impl.len b1
-    let i2 ← lift (Std.Usize.wrapping_sub n i1)
-    let v ← alloc.vec.Vec.truncate alloc.alloc.Global self.tail i2
-    ok (true, { self with tail := v })
-  else
-    if self.private
-    then ok (false, self)
-    else
-      let b1 ← alloc.vec.Vec.is_empty alloc.alloc.Global self.tail
-      if b1
-      then
-        if self.leases > 0#usize
-        then ok (false, self)
-        else
-          let (base, arc_exclusive_mut_back) ←
-            verified_exclusive.arc_exclusive_mut self.base
-          let b2 ← storage.Base.can_rewind base n
-          if b2
-          then
-            let base1 ← storage.Base.truncate base n
-            let a := arc_exclusive_mut_back base1
-            ok (true, { self with base := a })
-          else
-            let a := arc_exclusive_mut_back base
-            ok (false, { self with base := a })
-      else ok (false, self)
-
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::remove_exact]:
-    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 98:0-184:1
-    Visibility: public -/
-def verified_interner.Interner.remove_exact
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
-  K) (corecloneCloneInst : core.clone.Clone K)
-  (self : verified_interner.Interner K V) (key : K) :
-  Result (Bool × (verified_interner.Interner K V))
-  := do
-  let s ←
-    if self.private
-    then ok (Sum.inl ())
-    else
-      if self.leases = 0#usize
-      then
-        do
-        let (_, hm) ←
-          std.collections.hash.map.HashMap.remove corecmpEqInst
-            corehashHashInst
-            rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-            (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst
-            self.tail key
-        let (m, arc_exclusive_mut_back) ←
-          verified_exclusive.arc_exclusive_mut self.base
-        let (_, m1) ←
-          storage.Map.remove corehashHashInst corecmpEqInst
-            storageStableHashInst corecloneCloneInst m key
-        let a := arc_exclusive_mut_back m1
-        ok (Sum.inr (true, { self with base := a, tail := hm }))
-      else ok (Sum.inl ())
-  match s with
-  | Sum.inl _ =>
-    let m ← lift (alloc.sync.Arc.deref self.base)
-    let o ←
-      storage.Map.get corehashHashInst corecmpEqInst storageStableHashInst
-        corehashHashInst corecmpEqInst storageStableHashInst
-        (core.borrow.Borrow.Blanket K) m key
-    let b := core.option.Option.is_some o
-    if b
-    then ok (false, self)
-    else
-      let (o1, hm) ←
-        std.collections.hash.map.HashMap.remove corecmpEqInst corehashHashInst
-          rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-          (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst
-          self.tail key
-      let b1 := core.option.Option.is_some o1
-      ok (b1, { self with tail := hm })
-  | Sum.inr p => ok p
-
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::insert]:
     Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 98:0-184:1
     Visibility: public -/
@@ -3093,281 +1578,6 @@ def verified_interner.Interner.get
       (core.borrow.Borrow.Blanket K) m key
   | some _ => ok o
 
-/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::TermHints}::pop]:
-    Source: 'src/scope_backend.rs', lines 173:4-183:5 -/
-def scope_backend.TermHints.pop
-  (self : scope_backend.TermHints) (tag : Std.U32) (id : Std.U32) :
-  Result (Bool × scope_backend.TermHints)
-  := do
-  let o ←
-    verified_interner.Interner.get U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 self.heads tag
-  let b ←
-    core.cmp.PartialEq.ne.trait_default
-      (core.option.Option.Insts.CoreCmpPartialEqOption
-      (core.cmp.PartialEqShared core.cmp.PartialEqU32)) o (some id)
-  if b
-  then ok (true, self)
-  else
-    let o1 ←
-      verified_interner.Interner.get U32.Insts.CoreHashHash core.cmp.EqU32
-        U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
-        self.previous id
-    match o1 with
-    | none =>
-      let (b1, i) ←
-        verified_interner.Interner.remove_exact U32.Insts.CoreHashHash
-          core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-          core.clone.CloneU32 self.heads tag
-      ok (b1, { self with heads := i })
-    | some older =>
-      let i ←
-        verified_interner.Interner.insert U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
-          self.heads tag older
-      let (b1, i1) ←
-        verified_interner.Interner.remove_exact U32.Insts.CoreHashHash
-          core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-          core.clone.CloneU32 self.previous id
-      ok (b1, { self with heads := i, previous := i1 })
-
-/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::rewind]: loop 0:
-    Source: 'src/scope_backend.rs', lines 561:8-567:9 -/
-@[rust_loop]
-def scope_backend.Storage.rewind_loop
-  (removed : alloc.vec.Vec expr_ast.Node) (s : scope_backend.Storage)
-  (length : Std.Usize) :
-  Result (_root_.Sum scope_backend.Storage scope_backend.Storage)
-  := do
-  let (o, removed1) ← alloc.vec.Vec.pop alloc.alloc.Global removed
-  match o with
-  | none => ok (Sum.inl s)
-  | some node =>
-    let hash ← verified_node_eq.fingerprint node
-    let i := alloc.vec.Vec.len removed1
-    let i1 ← lift (Std.Usize.wrapping_add length i)
-    let id ← lift (UScalar.cast .U32 i1)
-    let i2 ← lift (UScalar.cast .U32 hash)
-    let (b, th) ← scope_backend.TermHints.pop s.hints i2 id
-    if b
-    then
-      scope_backend.Storage.rewind_loop removed1 { s with hints := th } length
-    else ok (Sum.inr { s with hints := th })
-partial_fixpoint
-
-/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::rewind]:
-    Source: 'src/scope_backend.rs', lines 540:4-569:5 -/
-def scope_backend.Storage.rewind
-  (self : scope_backend.Storage) (length : Std.Usize) :
-  Result (Bool × scope_backend.Storage)
-  := do
-  let c ← verified_cache.Cache.release self.subst_cache
-  let c1 ← verified_cache.Cache.release self.abstract_cache
-  let c2 ← verified_cache.Cache.release self.block_cache
-  let v ← alloc.vec.Vec.clear alloc.alloc.Global self.values
-  let s ←
-    if self.base_len > 0#usize
-    then
-      if length = self.base_len
-      then
-        do
-        let (b, a) ← verified_arena.Arena.truncate self.nodes length
-        if b
-        then
-          let (b1, a1) ← verified_arena.Arena.truncate self.meta length
-          if b1
-          then
-            let i ←
-              verified_interner.Interner.clear_local U32.Insts.CoreHashHash
-                core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-                core.clone.CloneU32 self.hints.heads
-            let i1 ←
-              verified_interner.Interner.clear_local U32.Insts.CoreHashHash
-                core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-                core.clone.CloneU32 self.hints.previous
-            let c3 ← verified_cache.Cache.retain_below self.free_names length
-            ok (Sum.inr (true,
-              {
-                self
-                  with
-                  nodes := a,
-                  «meta» := a1,
-                  hints := { self.hints with heads := i, previous := i1 },
-                  free_names := c3,
-                  subst_cache := c,
-                  abstract_cache := c1,
-                  block_cache := c2,
-                  values := v
-              }))
-          else
-            ok (Sum.inr (false,
-              {
-                self
-                  with
-                  nodes := a,
-                  «meta» := a1,
-                  subst_cache := c,
-                  abstract_cache := c1,
-                  block_cache := c2,
-                  values := v
-              }))
-        else
-          ok (Sum.inr (false,
-            {
-              self
-                with
-                nodes := a,
-                subst_cache := c,
-                abstract_cache := c1,
-                block_cache := c2,
-                values := v
-            }))
-      else ok (Sum.inl ())
-    else ok (Sum.inl ())
-  match s with
-  | Sum.inl _ =>
-    let (o, a) ← verified_arena.Arena.drain_from self.nodes length
-    match o with
-    | none =>
-      ok (false,
-        {
-          self
-            with
-            nodes := a,
-            subst_cache := c,
-            abstract_cache := c1,
-            block_cache := c2,
-            values := v
-        })
-    | some removed =>
-      let (b, a1) ← verified_arena.Arena.truncate self.meta length
-      if b
-      then
-        let c3 ← verified_cache.Cache.retain_below self.free_names length
-        let s1 : _root_.Sum scope_backend.Storage scope_backend.Storage ←
-          scope_backend.Storage.rewind_loop removed
-            {
-              self
-                with
-                nodes := a,
-                «meta» := a1,
-                free_names := c3,
-                subst_cache := c,
-                abstract_cache := c1,
-                block_cache := c2,
-                values := v
-            } length
-        match s1 with
-        | Sum.inl s2 => ok (true, s2)
-        | Sum.inr s2 => ok (false, s2)
-      else
-        ok (false,
-          {
-            self
-              with
-              nodes := a,
-              «meta» := a1,
-              subst_cache := c,
-              abstract_cache := c1,
-              block_cache := c2,
-              values := v
-          })
-  | Sum.inr p => ok p
-
-/-- [leap_kernel::term::{leap_kernel::term::Terms}::rewind_nodes]:
-    Source: 'src/term.rs', lines 179:4-184:5 -/
-def term.Terms.rewind_nodes
-  (self : term.Terms) (nodes : Std.Usize) : Result term.Terms := do
-  let hm ← std.collections.hash.map.HashMap.clear self.instantiated
-  let v ← alloc.vec.Vec.clear alloc.alloc.Global self.instance_params
-  let v1 ← alloc.vec.Vec.clear alloc.alloc.Global self.instance_levels
-  let (b, s) ← scope_backend.Storage.rewind self.scope nodes
-  massert b
-  ok
-    {
-      self
-        with
-        scope := s,
-        instantiated := hm,
-        instance_params := v,
-        instance_levels := v1
-    }
-
-/-- [leap_kernel::term::{leap_kernel::term::Terms}::rewind]:
-    Source: 'src/term.rs', lines 174:4-177:5 -/
-def term.Terms.rewind
-  (self : term.Terms) (p : (Std.Usize × Std.Usize)) : Result term.Terms := do
-  let (nodes, levels) := p
-  let self1 ← term.Terms.rewind_nodes self nodes
-  let u ← term.Universes.rewind self1.u levels
-  ok { self1 with u }
-
-/-- [leap_kernel::verified_level_store::fits]:
-    Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_level_store.rs', lines 20:0-24:1
-    Visibility: public -/
-def verified_level_store.fits
-  (node : level_ast.Univ) (length : Std.Usize) : Result Bool := do
-  let s : _root_.Sum _ Bool ←
-    match node with
-    | level_ast.Univ.Succ a =>
-      do
-      let i ← lift (UScalar.cast .Usize a)
-      ok (Sum.inr (decide (i < length)))
-    | level_ast.Univ.Max a b => ok (Sum.inl (a, b))
-    | level_ast.Univ.IMax a b => ok (Sum.inl (a, b))
-    | _ => ok (Sum.inr true)
-  match s with
-  | Sum.inl p =>
-    let (a, b) := p
-    let i ← lift (UScalar.cast .Usize a)
-    if i < length
-    then let i1 ← lift (UScalar.cast .Usize b)
-         ok (decide (i1 < length))
-    else ok false
-  | Sum.inr b => ok b
-
-/-- [leap_kernel::verified_level_store::same]:
-    Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_level_store.rs', lines 11:0-19:1
-    Visibility: public -/
-def verified_level_store.same
-  (a : level_ast.Univ) (b : level_ast.Univ) : Result Bool := do
-  let s ←
-    match a with
-    | level_ast.Univ.Zero =>
-      match b with
-      | level_ast.Univ.Zero => ok (Sum.inr true)
-      | _ => ok (Sum.inr false)
-    | level_ast.Univ.Param a1 =>
-      match b with
-      | level_ast.Univ.Param b1 =>
-        do
-        let b2 ← lift (core.cmp.impls.PartialEqU32.eq a1 b1)
-        ok (Sum.inr b2)
-      | _ => ok (Sum.inr false)
-    | level_ast.Univ.Succ a1 =>
-      match b with
-      | level_ast.Univ.Succ b1 =>
-        do
-        let b2 ← lift (core.cmp.impls.PartialEqU32.eq a1 b1)
-        ok (Sum.inr b2)
-      | _ => ok (Sum.inr false)
-    | level_ast.Univ.Max a1 b1 =>
-      match b with
-      | level_ast.Univ.Max c d => ok (Sum.inl (a1, b1, c, d))
-      | _ => ok (Sum.inr false)
-    | level_ast.Univ.IMax a1 b1 =>
-      match b with
-      | level_ast.Univ.IMax c d => ok (Sum.inl (a1, b1, c, d))
-      | _ => ok (Sum.inr false)
-  match s with
-  | Sum.inl t =>
-    let (a1, b1, c, d) := t
-    let b2 ← lift (core.cmp.impls.PartialEqU32.eq a1 c)
-    if b2
-    then lift (core.cmp.impls.PartialEqU32.eq b1 d)
-    else ok false
-  | Sum.inr b1 => ok b1
-
 /-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::push]:
     Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 123:0-255:1
     Visibility: public -/
@@ -3377,6 +1587,40 @@ def verified_arena.Arena.push
   := do
   let v ← alloc.vec.Vec.push self.tail value
   ok { self with tail := v }
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::len]:
+    Source: 'src/storage.rs', lines 137:4-139:5 -/
+def storage.Base.impl.len
+  {T : Type _} (self : storage.Base T) : Result Std.Usize := do
+  ok self.len
+
+/-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::len]:
+    Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 123:0-255:1
+    Visibility: public -/
+def verified_arena.Arena.len
+  {T : Type _} (self : verified_arena.Arena T) : Result Std.Usize := do
+  let b ← lift (alloc.sync.Arc.deref self.base)
+  let i ← storage.Base.impl.len b
+  let i1 := alloc.vec.Vec.len self.tail
+  ok (Std.Usize.wrapping_add i i1)
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::get_with_tail]:
+    Source: 'src/storage.rs', lines 156:4-160:5 -/
+def storage.Base.get_with_tail
+  {T : Type _} (self : storage.Base T) (i : Std.Usize) (tail : Slice T) :
+  Result (Option T)
+  := do
+  let s := alloc.vec.Vec.deref self.values
+  let o ← core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice T) s i
+  match o with
+  | none =>
+    let i1 ← lift (core.num.Usize.wrapping_sub i self.len)
+    let o1 ←
+      core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice T) tail i1
+    match o1 with
+    | none => storage.Base.get_packed self i
+    | some _ => ok o1
+  | some _ => ok o
 
 /-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::try_get]:
     Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 123:0-255:1
@@ -3388,6 +1632,178 @@ def verified_arena.Arena.try_get
   let b ← lift (alloc.sync.Arc.deref self.base)
   let s := alloc.vec.Vec.deref self.tail
   storage.Base.get_with_tail b i s
+
+/-- [leap_kernel::term::level_record]:
+    Source: 'src/term.rs', lines 19:0-27:1 -/
+def term.level_record
+  (level : level_ast.Univ) : Result (Array Std.U32 3#usize) := do
+  match level with
+  | level_ast.Univ.Zero => ok (Array.repeat 3#usize 0#u32)
+  | level_ast.Univ.Param p => ok (Array.make 3#usize [ 1#u32, p, 0#u32 ])
+  | level_ast.Univ.Succ a => ok (Array.make 3#usize [ 2#u32, a, 0#u32 ])
+  | level_ast.Univ.Max a b => ok (Array.make 3#usize [ 3#u32, a, b ])
+  | level_ast.Univ.IMax a b => ok (Array.make 3#usize [ 4#u32, a, b ])
+
+/-- [leap_kernel::storage::mix]:
+    Source: 'src/storage.rs', lines 273:0-280:1 -/
+def storage.mix (h : Std.U64) (word : Std.U64) : Result Std.U64 := do
+  let h1 ← lift (h ^^^ word)
+  let h2 ← lift (core.num.U64.wrapping_mul h1 11400714819323198485#u64)
+  let i ← lift (Std.UScalar.wrapping_shr_IScalar h2 31#i32)
+  let h3 ← lift (h2 ^^^ i)
+  let h4 ← lift (core.num.U64.wrapping_mul h3 13787848793156543929#u64)
+  let i1 ← lift (Std.UScalar.wrapping_shr_IScalar h4 29#i32)
+  let h5 ← lift (h4 ^^^ i1)
+  ok (core.num.U64.wrapping_mul h5 10723151780598845931#u64)
+
+/-- [leap_kernel::storage::words_hash]: loop 0:
+    Source: 'src/storage.rs', lines 283:4-285:5 -/
+@[rust_loop]
+def storage.words_hash_loop
+  (iter : core.slice.iter.Iter Std.U32) (h : Std.U64) : Result Std.U64 := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok h
+  | some word =>
+    let i ← lift (UScalar.cast .U64 word)
+    let h1 ← storage.mix h i
+    storage.words_hash_loop iter1 h1
+partial_fixpoint
+
+/-- [leap_kernel::storage::words_hash]:
+    Source: 'src/storage.rs', lines 281:0-287:1 -/
+def storage.words_hash (words : Slice Std.U32) : Result Std.U32 := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      words
+  let h ← storage.words_hash_loop iter 0#u64
+  let i ← lift (Std.UScalar.wrapping_shr_IScalar h 32#i32)
+  ok (UScalar.cast .U32 i)
+
+/-- [leap_kernel::term::{impl leap_kernel::storage::StableHash for leap_kernel::level_ast::Univ}::stable_hash]:
+    Source: 'src/term.rs', lines 15:4-17:5 -/
+def level_ast.Univ.Insts.Leap_kernelStorageStableHash.stable_hash
+  (self : level_ast.Univ) : Result Std.U32 := do
+  let a ← term.level_record self
+  let s ← lift (Array.to_slice a)
+  storage.words_hash s
+
+/-- [leap_kernel::storage::StableHash::dense_id]:
+    Source: 'src/storage.rs', lines 269:4-271:5 -/
+@[trait_default]
+def storage.StableHash.dense_id.default
+  {Self : Type _} (self : Self) : Result (Option Std.Usize) := do
+  ok none
+
+/-- Trait implementation: [leap_kernel::term::{impl leap_kernel::storage::StableHash for leap_kernel::level_ast::Univ}]
+    Source: 'src/term.rs', lines 14:0-18:1 -/
+@[reducible]
+def level_ast.Univ.Insts.Leap_kernelStorageStableHash : storage.StableHash
+  level_ast.Univ := {
+  stable_hash := level_ast.Univ.Insts.Leap_kernelStorageStableHash.stable_hash
+  dense_id := storage.StableHash.dense_id.default
+}
+
+/-- [leap_kernel::level_ast::{impl core::cmp::PartialEq<leap_kernel::level_ast::Univ> for leap_kernel::level_ast::Univ}::eq]:
+    Source: 'src/level_ast.rs', lines 6:26-6:35
+    Visibility: public -/
+def level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq
+  (self : level_ast.Univ) (other : level_ast.Univ) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  if self1 = other1
+  then
+    match self with
+    | level_ast.Univ.Zero => ok true
+    | level_ast.Univ.Param __self_0 =>
+      match other with
+      | level_ast.Univ.Param __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+      | _ => ok true
+    | level_ast.Univ.Succ __self_0 =>
+      match other with
+      | level_ast.Univ.Succ __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+      | _ => ok true
+    | level_ast.Univ.Max __self_0 __self_1 =>
+      match other with
+      | level_ast.Univ.Max __arg1_0 __arg1_1 =>
+        let b ← lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+        if b
+        then lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
+        else ok false
+      | _ => ok true
+    | level_ast.Univ.IMax __self_0 __self_1 =>
+      match other with
+      | level_ast.Univ.IMax __arg1_0 __arg1_1 =>
+        let b ← lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+        if b
+        then lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
+        else ok false
+      | _ => ok true
+  else ok false
+
+/-- Trait implementation: [leap_kernel::level_ast::{impl core::cmp::PartialEq<leap_kernel::level_ast::Univ> for leap_kernel::level_ast::Univ}]
+    Source: 'src/level_ast.rs', lines 6:26-6:35 -/
+@[reducible]
+impl_def level_ast.Univ.Insts.CoreCmpPartialEqUniv : core.cmp.PartialEq
+  level_ast.Univ level_ast.Univ := {
+  eq := level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    level_ast.Univ.Insts.CoreCmpPartialEqUniv
+}
+
+/-- Trait implementation: [leap_kernel::level_ast::{impl core::cmp::Eq for leap_kernel::level_ast::Univ}]
+    Source: 'src/level_ast.rs', lines 6:37-6:39 -/
+@[reducible]
+def level_ast.Univ.Insts.CoreCmpEq : core.cmp.Eq level_ast.Univ := {
+  partialEqInst := level_ast.Univ.Insts.CoreCmpPartialEqUniv
+}
+
+/-- [leap_kernel::level_ast::{impl core::hash::Hash for leap_kernel::level_ast::Univ}::hash]:
+    Source: 'src/level_ast.rs', lines 6:20-6:24
+    Visibility: public -/
+def level_ast.Univ.Insts.CoreHashHash.hash
+  {__H : Type _} (corehashHasherInst : core.hash.Hasher __H)
+  (self : level_ast.Univ) (state : __H) :
+  Result __H
+  := do
+  let self1 := read_discriminant self
+  let state1 ← Isize.Insts.CoreHashHash.hash corehashHasherInst self1 state
+  match self with
+  | level_ast.Univ.Zero => ok state1
+  | level_ast.Univ.Param __self_0 =>
+    U32.Insts.CoreHashHash.hash corehashHasherInst __self_0 state1
+  | level_ast.Univ.Succ __self_0 =>
+    U32.Insts.CoreHashHash.hash corehashHasherInst __self_0 state1
+  | level_ast.Univ.Max __self_0 __self_1 =>
+    let state2 ← U32.Insts.CoreHashHash.hash corehashHasherInst __self_0 state1
+    U32.Insts.CoreHashHash.hash corehashHasherInst __self_1 state2
+  | level_ast.Univ.IMax __self_0 __self_1 =>
+    let state2 ← U32.Insts.CoreHashHash.hash corehashHasherInst __self_0 state1
+    U32.Insts.CoreHashHash.hash corehashHasherInst __self_1 state2
+
+/-- Trait implementation: [leap_kernel::level_ast::{impl core::hash::Hash for leap_kernel::level_ast::Univ}]
+    Source: 'src/level_ast.rs', lines 6:20-6:24 -/
+@[reducible]
+def level_ast.Univ.Insts.CoreHashHash : core.hash.Hash level_ast.Univ := {
+  hash := fun {H : Type} (corehashHasherInst : core.hash.Hasher H) =>
+    level_ast.Univ.Insts.CoreHashHash.hash corehashHasherInst
+}
+
+/-- [leap_kernel::level_ast::{impl core::clone::Clone for leap_kernel::level_ast::Univ}::clone]:
+    Source: 'src/level_ast.rs', lines 5:13-5:18
+    Visibility: public -/
+def level_ast.Univ.Insts.CoreCloneClone.clone
+  (self : level_ast.Univ) : Result level_ast.Univ := do
+  ok self
+
+/-- Trait implementation: [leap_kernel::level_ast::{impl core::clone::Clone for leap_kernel::level_ast::Univ}]
+    Source: 'src/level_ast.rs', lines 5:13-5:18 -/
+@[reducible]
+def level_ast.Univ.Insts.CoreCloneClone : core.clone.Clone level_ast.Univ := {
+  clone := level_ast.Univ.Insts.CoreCloneClone.clone
+}
 
 /-- [leap_kernel::verified_level_store::intern]:
     Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_level_store.rs', lines 25:0-62:1
@@ -3460,62 +1876,6 @@ def term.Universes.level
       "universe construction exhausted its representation or used an invalid child")
   ok (i1, { levels := a, map := i })
 
-/-- [leap_kernel::term::{leap_kernel::term::Terms}::level]:
-    Source: 'src/term.rs', lines 230:4-232:5 -/
-def term.Terms.level
-  (self : term.Terms) (n : level_ast.Univ) :
-  Result (Std.U32 × term.Terms)
-  := do
-  let (i, u) ← term.Universes.level self.u n
-  ok (i, { self with u })
-
-/-- [leap_kernel::storage::{impl core::default::Default for leap_kernel::storage::Map<K, V>}::default]:
-    Source: 'src/storage.rs', lines 363:4-371:5
-    Visibility: public -/
-def storage.Map.Insts.CoreDefaultDefault.default
-  (K : Type _) (V : Type _) : Result (storage.Map K V) := do
-  let hm ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      K V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let hs ←
-    std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default K
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  ok
-    { flat := none, «local» := hm, removed := hs, len := 0#usize, undo := none
-    }
-
-/-- [leap_kernel::verified_interner::{impl core::default::Default for leap_kernel::verified_interner::Interner<K, V>}::default]:
-    Source: 'src/verified_macros.rs', lines 56:8-56:51; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 91:0-97:1
-    Visibility: public -/
-def verified_interner.Interner.Insts.CoreDefaultDefault.default
-  (K : Type _) (V : Type _) : Result (verified_interner.Interner K V) := do
-  let m ← storage.Map.Insts.CoreDefaultDefault.default K V
-  let a ← lift (alloc.sync.Arc.new m)
-  let hm ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      K V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  ok { base := a, tail := hm, «private» := false, leases := 0#usize }
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::new]:
-    Source: 'src/storage.rs', lines 61:4-67:5 -/
-def storage.Base.new (T : Type _) : Result (storage.Base T) := do
-  ok { values := (alloc.vec.Vec.new T), len := 0#usize, flat := none }
-
-/-- [leap_kernel::verified_arena::{impl core::default::Default for leap_kernel::verified_arena::Arena<T>}::default]:
-    Source: 'src/verified_macros.rs', lines 56:8-56:51; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 115:0-121:1
-    Visibility: public -/
-def verified_arena.Arena.Insts.CoreDefaultDefault.default
-  (T : Type _) : Result (verified_arena.Arena T) := do
-  let b ← storage.Base.new T
-  let a ← lift (alloc.sync.Arc.new b)
-  ok
-    {
-      base := a,
-      tail := (alloc.vec.Vec.new T),
-      «private» := false,
-      leases := 0#usize
-    }
-
 /-- [leap_kernel::term::{impl core::default::Default for leap_kernel::term::Universes}::default]:
     Source: 'src/term.rs', lines 409:4-416:5
     Visibility: public -/
@@ -3528,6 +1888,16 @@ def term.Universes.Insts.CoreDefaultDefault.default
   let (_, u) ←
     term.Universes.level { levels := a, map := i } level_ast.Univ.Zero
   ok u
+
+/-- [leap_kernel::verified_cache::{impl core::default::Default for leap_kernel::verified_cache::Cache}::default]:
+    Source: 'src/verified_macros.rs', lines 56:8-56:51; this code is generated from a macro invocation at: 'src/verified_cache.rs', lines 32:0-38:1
+    Visibility: public -/
+def verified_cache.Cache.Insts.CoreDefaultDefault.default
+  : Result verified_cache.Cache := do
+  let hm ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      Std.U128 Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  ok { data := hm }
 
 /-- [leap_kernel::scope_backend::{impl core::default::Default for leap_kernel::scope_backend::TermHints}::default]:
     Source: 'src/scope_backend.rs', lines 152:9-152:16
@@ -3590,1613 +1960,88 @@ def term.Terms.Insts.CoreDefaultDefault : core.default.Default term.Terms := {
   default := term.Terms.Insts.CoreDefaultDefault.default
 }
 
-/-- [leap_kernel::table::{impl core::default::Default for leap_kernel::table::Lossy<T, BITS>}::default]:
-    Source: 'src/table.rs', lines 214:4-219:5
+/-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::get]:
+    Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 123:0-255:1
     Visibility: public -/
-def table.Lossy.Insts.CoreDefaultDefault.default
-  {T : Type _} (BITS : Std.U32) (coremarkerCopyInst : core.marker.Copy T)
-  (coredefaultDefaultInst : core.default.Default T) :
-  Result (table.Lossy T BITS)
-  := do
-  ok { slots := (alloc.vec.Vec.new (table.LossySlot T)), epoch := 1#u32 }
+def verified_arena.Arena.get
+  {T : Type _} (self : verified_arena.Arena T) (i : Std.Usize) : Result T := do
+  let b ← lift (alloc.sync.Arc.deref self.base)
+  let s := alloc.vec.Vec.deref self.tail
+  let o ← storage.Base.get_with_tail b i s
+  core.option.Option.expect o (toStr "arena index out of bounds")
 
-/-- [leap_kernel::table::{impl core::default::Default for leap_kernel::table::Table<T>}::default]:
-    Source: 'src/table.rs', lines 46:4-54:5
+/-- [leap_kernel::verified_arena::{impl core::ops::index::Index<usize, T> for leap_kernel::verified_arena::Arena<T>}::index]:
+    Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 280:0-287:1
     Visibility: public -/
-def table.Table.Insts.CoreDefaultDefault.default
-  {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
-  (coredefaultDefaultInst : core.default.Default T) :
-  Result (table.Table T)
-  := do
-  let t ← coredefaultDefaultInst.default
-  ok
-    {
-      slots := (alloc.vec.Vec.new (table.Slot T)),
-      len := 0#usize,
-      limit := 0#usize,
-      shift := 64#u32,
-      filler := t
-    }
-
-/-- Trait implementation: [leap_kernel::table::{impl core::default::Default for leap_kernel::table::Table<T>}]
-    Source: 'src/table.rs', lines 45:0-55:1 -/
-@[reducible]
-def table.Table.Insts.CoreDefaultDefault {T : Type _} (coremarkerCopyInst :
-  core.marker.Copy T) (coredefaultDefaultInst : core.default.Default T) :
-  core.default.Default (table.Table T) := {
-  default := table.Table.Insts.CoreDefaultDefault.default coremarkerCopyInst
-    coredefaultDefaultInst
-}
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Known}::NONE]
-    Source: 'src/nbe.rs', lines 829:4-832:6 -/
-@[global_simps, irreducible]
-def nbe.Known.NONE : nbe.Known :=
-  {
-    nat := none,
-    nat_zero := none,
-    nat_succ := none,
-    string := none,
-    string_of_list := none,
-    char_ := none,
-    char_of_nat := none,
-    list := none,
-    list_nil := none,
-    list_cons := none,
-    bool_true := none,
-    bool_false := none,
-    eager_reduce := none,
-    and := none
-  }
-
-/-- [leap_kernel::nbe::NONE]
-    Source: 'src/nbe.rs', lines 74:0-74:27 -/
-@[global_simps, irreducible] def nbe.NONE : Std.U32 := core.num.U32.MAX
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Slot}::new]:
-    Source: 'src/nbe.rs', lines 228:4-234:5 -/
-def nbe.Slot.new (val : nbe.Val) : Result nbe.Slot := do
-  ok { val, whnf_or_domain := nbe.NONE, red := nbe.NONE }
-
-/-- [leap_kernel::nbe::ROOT]
-    Source: 'src/nbe.rs', lines 141:0-141:29 -/
-@[global_simps, irreducible] def nbe.ROOT : nbe.EnvId := 0#u32
-
-/-- Trait implementation: [alloc::boxed::{impl core::hash::Hash for alloc::boxed::Box<T>}]
-    Source: '/rustc/library/alloc/src/boxed.rs', lines 2226:0-2226:55
-    Name pattern: [core::hash::Hash<Box<@T>>] -/
-@[reducible, rust_trait_impl "core::hash::Hash<Box<@T>>"]
-def Box.Insts.CoreHashHash {T : Type _} (A : Type _) (corehashHashInst :
-  core.hash.Hash T) : core.hash.Hash T := {
-  hash := fun {H : Type} (corehashHasherInst : core.hash.Hasher H) =>
-    Box.Insts.CoreHashHash.hash A corehashHashInst corehashHasherInst
-}
-
-/-- Trait implementation: [alloc::boxed::{impl core::cmp::Eq for alloc::boxed::Box<T>}]
-    Source: '/rustc/library/alloc/src/boxed.rs', lines 2223:0-2223:51
-    Name pattern: [core::cmp::Eq<Box<@T>>] -/
-@[reducible, rust_trait_impl "core::cmp::Eq<Box<@T>>"]
-def Box.Insts.CoreCmpEq {T : Type _} (A : Type _) (corecmpEqInst : core.cmp.Eq
-  T) : core.cmp.Eq T := {
-  partialEqInst := core.cmp.PartialEqBox corecmpEqInst.partialEqInst
-}
-
-/-- Trait implementation: [core::slice::cmp::{impl core::cmp::PartialEq<[U]> for [T]}]
-    Source: '/rustc/library/core/src/slice/cmp.rs', lines 14:0-16:28
-    Name pattern: [core::cmp::PartialEq<[@T], [@U]>] -/
-@[reducible, rust_trait_impl "core::cmp::PartialEq<[@T], [@U]>"]
-impl_def Slice.Insts.CoreCmpPartialEqSlice {T : Type _} {U : Type _}
-  (cmpPartialEqInst : core.cmp.PartialEq T U) : core.cmp.PartialEq (Slice T)
-  (Slice U) := {
-  eq := core.slice.cmp.PartialEqSlice.eq cmpPartialEqInst
-  ne := core.cmp.PartialEq.ne.trait_default (Slice.Insts.CoreCmpPartialEqSlice
-    cmpPartialEqInst)
-}
-
-/-- Trait implementation: [core::slice::cmp::{impl core::cmp::Eq for [T]}]
-    Source: '/rustc/library/core/src/slice/cmp.rs', lines 33:0-33:36
-    Name pattern: [core::cmp::Eq<[@T]>] -/
-@[reducible, rust_trait_impl "core::cmp::Eq<[@T]>"]
-def Slice.Insts.CoreCmpEq {T : Type _} (cmpEqInst : core.cmp.Eq T) :
-  core.cmp.Eq (Slice T) := {
-  partialEqInst := Slice.Insts.CoreCmpPartialEqSlice cmpEqInst.partialEqInst
-}
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::init]:
-    Source: 'src/nbe.rs', lines 719:4-735:5 -/
-def nbe.Store.init (self : nbe.Store) : Result nbe.Store := do
-  let s ← nbe.Slot.new nbe.Val.Unused
-  let v ← alloc.vec.Vec.push self.vals s
-  let v1 ←
-    alloc.vec.Vec.push self.spines ({ start := 0#u32, len := 0#u32 } :
-      nbe.Spine)
-  let v2 ←
-    alloc.vec.Vec.push self.envs
-      ({
-         parent := nbe.ROOT,
-         value := 0#u32,
-         len := 0#u32,
-         subst := nbe.NONE,
-         frame_start := nbe.NONE,
-         base := nbe.ROOT,
-         presence := 0#u64,
-         pruned := nbe.ROOT,
-         pruned_before := nbe.ROOT
-       } : nbe.EnvNode)
-  let s1 ←
-    lift (Std.Array.to_slice (Std.Array.empty Std.U32 : Array Std.U32 0#usize))
-  let v3 ← alloc.vec.Vec.push self.lists s1
-  let s2 ←
-    lift (Std.Array.to_slice (Std.Array.empty Std.U32 : Array Std.U32 0#usize))
-  let (_, hm) ←
-    std.collections.hash.map.HashMap.insert (Box.Insts.CoreCmpEq
-      alloc.alloc.Global (Slice.Insts.CoreCmpEq core.cmp.EqU32))
-      (Box.Insts.CoreHashHash alloc.alloc.Global (Slice.Insts.CoreHashHash
-      U32.Insts.CoreHashHash))
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher self.list_ids
-      s2 0#u32
-  ok
-    {
-      self
-        with
-        vals := v, spines := v1, envs := v2, lists := v3, list_ids := hm
-    }
-
-/-- [leap_kernel::nbe::UNUSED]
-    Source: 'src/nbe.rs', lines 147:0-147:23 -/
-@[global_simps, irreducible] def nbe.UNUSED : nbe.V := 0#u32
-
-/-- [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::List}::default]:
-    Source: 'src/nbe.rs', lines 138:50-138:57
-    Visibility: public -/
-def nbe.List.Insts.CoreDefaultDefault.default : Result nbe.List := do
-  ok (core.default.DefaultU32.default)
-
-/-- Trait implementation: [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::List}]
-    Source: 'src/nbe.rs', lines 138:50-138:57 -/
-@[reducible]
-def nbe.List.Insts.CoreDefaultDefault : core.default.Default nbe.List := {
-  default := nbe.List.Insts.CoreDefaultDefault.default
-}
-
-/-- [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::EnvId}::default]:
-    Source: 'src/nbe.rs', lines 118:50-118:57
-    Visibility: public -/
-def nbe.EnvId.Insts.CoreDefaultDefault.default : Result nbe.EnvId := do
-  ok (core.default.DefaultU32.default)
-
-/-- Trait implementation: [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::EnvId}]
-    Source: 'src/nbe.rs', lines 118:50-118:57 -/
-@[reducible]
-def nbe.EnvId.Insts.CoreDefaultDefault : core.default.Default nbe.EnvId := {
-  default := nbe.EnvId.Insts.CoreDefaultDefault.default
-}
-
-/-- [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::V}::default]:
-    Source: 'src/nbe.rs', lines 116:67-116:74
-    Visibility: public -/
-def nbe.V.Insts.CoreDefaultDefault.default : Result nbe.V := do
-  ok (core.default.DefaultU32.default)
-
-/-- Trait implementation: [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::V}]
-    Source: 'src/nbe.rs', lines 116:67-116:74 -/
-@[reducible]
-def nbe.V.Insts.CoreDefaultDefault : core.default.Default nbe.V := {
-  default := nbe.V.Insts.CoreDefaultDefault.default
-}
-
-/-- [leap_kernel::nbe::env_index::{impl core::default::Default for leap_kernel::nbe::env_index::NeuIndex}::default]:
-    Source: 'src/nbe/env_index.rs', lines 110:16-110:23
-    Visibility: public -/
-def nbe.env_index.NeuIndex.Insts.CoreDefaultDefault.default
-  : Result nbe.env_index.NeuIndex := do
-  let v ← alloc.vec.Vec.Insts.CoreDefaultDefault.default Std.U32
-  ok
-    {
-      slots := v,
-      len := (core.default.DefaultUsize.default),
-      limit := (core.default.DefaultUsize.default),
-      id_mask := (core.default.DefaultU32.default)
-    }
-
-/-- [leap_kernel::nbe::env_index::{impl core::default::Default for leap_kernel::nbe::env_index::EnvIndex}::default]:
-    Source: 'src/nbe/env_index.rs', lines 5:16-5:23
-    Visibility: public -/
-def nbe.env_index.EnvIndex.Insts.CoreDefaultDefault.default
-  : Result nbe.env_index.EnvIndex := do
-  let v ← alloc.vec.Vec.Insts.CoreDefaultDefault.default Std.U32
-  ok
-    {
-      slots := v,
-      len := (core.default.DefaultUsize.default),
-      limit := (core.default.DefaultUsize.default),
-      id_mask := (core.default.DefaultU32.default)
-    }
-
-/-- Trait implementation: [core::tuple::{impl core::default::Default for (U, T)}]
-    Source: '/rustc/library/core/src/tuple.rs', lines 124:12-124:70; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
-    Name pattern: [core::default::Default<(@U, @T)>] -/
-@[reducible, rust_trait_impl "core::default::Default<(@U, @T)>"]
-def Pair.Insts.CoreDefaultDefault {U : Type _} {T : Type _} (defaultDefaultInst
-  : core.default.Default U) (defaultDefaultInst1 : core.default.Default T) :
-  core.default.Default (U × T) := {
-  default := Pair.Insts.CoreDefaultDefault.default defaultDefaultInst
-    defaultDefaultInst1
-}
-
-/-- Trait implementation: [core::tuple::{impl core::default::Default for (V, U, T)}]
-    Source: '/rustc/library/core/src/tuple.rs', lines 124:12-124:70; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
-    Name pattern: [core::default::Default<(@V, @U, @T)>] -/
-@[reducible, rust_trait_impl "core::default::Default<(@V, @U, @T)>"]
-def TupleVUT.Insts.CoreDefaultDefault {V : Type _} {U : Type _} {T : Type _}
-  (defaultDefaultInst : core.default.Default V) (defaultDefaultInst1 :
-  core.default.Default U) (defaultDefaultInst2 : core.default.Default T) :
-  core.default.Default (V × U × T) := {
-  default := TupleVUT.Insts.CoreDefaultDefault.default defaultDefaultInst
-    defaultDefaultInst1 defaultDefaultInst2
-}
-
-/-- [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::Store}::default]:
-    Source: 'src/nbe.rs', lines 461:4-523:5
-    Visibility: public -/
-def nbe.Store.Insts.CoreDefaultDefault.default : Result nbe.Store := do
-  let u ← term.Universes.Insts.CoreDefaultDefault.default
-  let hm ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      (Std.U32 × Std.U32) Bool
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let t ←
-    table.Table.Insts.CoreDefaultDefault.default core.marker.CopyU32
-      core.default.DefaultU32
-  let v ← alloc.vec.Vec.Insts.CoreDefaultDefault.default nbe.Slot
-  let v1 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default nbe.Spine
-  let v2 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default nbe.V
-  let v3 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default nbe.EnvNode
-  let ei ← nbe.env_index.EnvIndex.Insts.CoreDefaultDefault.default
-  let hm1 ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      Std.U32 (alloc.vec.Vec Std.U32)
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let hm2 ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      (Std.U32 × (alloc.vec.Vec (Std.U32 × nbe.V))) nbe.EnvId
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let t1 ←
-    table.Table.Insts.CoreDefaultDefault.default nbe.EnvId.Insts.CoreMarkerCopy
-      nbe.EnvId.Insts.CoreDefaultDefault
-  let t2 ←
-    table.Table.Insts.CoreDefaultDefault.default (BuiltinCopy Unit)
-      Tuple.Insts.CoreDefaultDefault
-  let v4 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default (Slice Std.U32)
-  let t3 ←
-    table.Table.Insts.CoreDefaultDefault.default nbe.List.Insts.CoreMarkerCopy
-      nbe.List.Insts.CoreDefaultDefault
-  let hm3 ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      (Slice Std.U32) nbe.List
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let v5 ←
-    alloc.vec.Vec.Insts.CoreDefaultDefault.default (alloc.sync.Arc
-      num_bigint.biguint.BigUint)
-  let hm4 ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      (alloc.sync.Arc num_bigint.biguint.BigUint) nbe.V
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let v6 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default nbe.Subst
-  let v7 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default nbe.LocalInfo
-  let ni ← nbe.env_index.NeuIndex.Insts.CoreDefaultDefault.default
-  let t4 ←
-    table.Table.Insts.CoreDefaultDefault.default nbe.V.Insts.CoreMarkerCopy
-      nbe.V.Insts.CoreDefaultDefault
-  let l ←
-    table.Lossy.Insts.CoreDefaultDefault.default 16#u32
-      nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
-  let hm5 ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      (Std.U32 × Std.U32 × Std.U32 × (Option Std.U32)) nbe.V
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let hm6 ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      Std.U32 nbe.V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let t5 ←
-    table.Table.Insts.CoreDefaultDefault.default (BuiltinCopy (nbe.V × nbe.List
-      × Std.U32)) (TupleVUT.Insts.CoreDefaultDefault
-      nbe.V.Insts.CoreDefaultDefault nbe.List.Insts.CoreDefaultDefault
-      core.default.DefaultU32)
-  let hm7 ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      (Std.U32 × nbe.List) nbe.V
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let hm8 ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      (Std.U32 × Std.U32 × Std.U32) nbe.V
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let t6 ←
-    table.Table.Insts.CoreDefaultDefault.default (BuiltinCopy (nbe.V ×
-      Std.U32)) (Pair.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault
-      core.default.DefaultU32)
-  let hm9 ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      nbe.V nbe.V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let hm10 ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      nbe.V Bool rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let v8 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default (Option Bool)
-  let a ←
-    core.default.DefaultArray.default 2#usize
-      (table.Table.Insts.CoreDefaultDefault (BuiltinCopy Unit)
-      Tuple.Insts.CoreDefaultDefault)
-  let hm11 ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      ((alloc.vec.Vec Std.U32) × Bool × Bool) Std.U32
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let hm12 ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      Std.U32 Bool rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let hm13 ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      Std.U32 nbe.Signature rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  nbe.Store.init
-    {
-      u,
-      level_eqs := hm,
-      imported := t,
-      vals := v,
-      spines := v1,
-      spine_args := v2,
-      envs := v3,
-      frame_values := v2,
-      frame_ids := ei,
-      exact_vars := hm1,
-      sparse_envs := hm2,
-      sparse_keys := t1,
-      complete_envs := t2,
-      sparse_bytes := 0#usize,
-      lists := v4,
-      list1 := t3,
-      list2 := t3,
-      list_ids := hm3,
-      nats := v5,
-      nat_ids := hm4,
-      substs := v6,
-      locals := v7,
-      neus := ni,
-      heads := t4,
-      vars := t4,
-      insts := l,
-      sorts := t4,
-      prop_val := nbe.UNUSED,
-      extended := ei,
-      subst_ids := t,
-      local_ids := hm5,
-      context := 0#u32,
-      literals := hm6,
-      subst_levels := t,
-      subst_lists := t3,
-      eval := t4,
-      consts := t4,
-      const_infer := t5,
-      const_lists := t3,
-      const_subst_lists := t3,
-      const_types := hm7,
-      unfolded := hm7,
-      rules := hm8,
-      infer := t6,
-      types := hm9,
-      checked := t4,
-      props := hm10,
-      closed := v8,
-      equal := a,
-      unequal := a,
-      incongruent := a,
-      scopes := hm11,
-      last_scope := (alloc.vec.Vec.new Std.U32, false, false, 0#u32),
-      native := hm12,
-      signatures := hm13,
-      generation := none,
-      verdict_known := nbe.Known.NONE
-    }
-
-/-- [leap_kernel::error::{impl core::convert::From<alloc::string::String> for leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}::from]:
-    Source: 'src/error.rs', lines 389:4-391:5
-    Visibility: public -/
-def error_ast.ErrorDiagnostic.Insts.CoreConvertFromString.from
-  (message : String) : Result (error_ast.Error error.Diagnostic) := do
-  let d ←
-    core.convert.IntoFrom.into error.Diagnostic.Insts.CoreConvertFromString
-      message
-  ok (error_ast.Error.Invalid d)
-
-/-- Trait implementation: [leap_kernel::error::{impl core::convert::From<alloc::string::String> for leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}]
-    Source: 'src/error.rs', lines 388:0-392:1 -/
-@[reducible]
-def error_ast.ErrorDiagnostic.Insts.CoreConvertFromString : core.convert.From
-  (error_ast.Error error.Diagnostic) String := {
-  «from» := error_ast.ErrorDiagnostic.Insts.CoreConvertFromString.from
-}
-
-/-- [leap_kernel::env::{leap_kernel::env::Environment}::names]:
-    Source: 'src/env.rs', lines 280:4-282:5 -/
-def env.Environment.impl.names
-  (self : env.Environment) :
-  Result (verified_arena.Arena (alloc.sync.Arc Str))
-  := do
-  ok self.names
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::into_parts]:
-    Source: 'src/nbe.rs', lines 1569:4-1571:5 -/
-def nbe.Engine.into_parts
-  (self : nbe.Engine) : Result (term.Terms × nbe.Store) := do
-  ok (self.t, self.s)
-
-/-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::into_parts]:
-    Source: 'src/check.rs', lines 221:4-223:5 -/
-def check.Checker.into_parts
-  (self : check.Checker) : Result (term.Terms × nbe.Store) := do
-  nbe.Engine.into_parts self.en
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::contiguous]:
-    Source: 'src/storage.rs', lines 142:4-144:5 -/
-def storage.Base.contiguous
-  {T : Type _} (self : storage.Base T) : Result (Slice T) := do
-  ok (alloc.vec.Vec.deref self.values)
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::storage::Base<leap_kernel::scope_backend::Meta>,), &'_3 [leap_kernel::scope_backend::Meta]> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure#1}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 1489:35-1489:53 -/
-def
-  nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1BaseMetaShared2SliceMeta.call_once
-  (c : nbe.Engine.new.closure_1)
-  (tupled_args : storage.Base scope_backend.Meta) :
-  Result (Slice scope_backend.Meta)
-  := do
-  storage.Base.contiguous tupled_args
-
-/-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::storage::Base<leap_kernel::scope_backend::Meta>,), &'_3 [leap_kernel::scope_backend::Meta]> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure#1}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 1489:35-1489:53 -/
-@[reducible]
-def
-  nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1BaseMetaShared2SliceMeta
-  : core.ops.function.FnOnce nbe.Engine.new.closure_1 (storage.Base
-  scope_backend.Meta) (Slice scope_backend.Meta) := {
-  call_once :=
-    nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1BaseMetaShared2SliceMeta.call_once
-}
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::storage::Base<leap_kernel::expr_ast::Node>,), &'_3 [leap_kernel::expr_ast::Node]> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 1488:37-1488:55 -/
-def
-  nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BaseNodeShared2SliceNode.call_once
-  (c : nbe.Engine.new.closure) (tupled_args : storage.Base expr_ast.Node) :
-  Result (Slice expr_ast.Node)
-  := do
-  storage.Base.contiguous tupled_args
-
-/-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::storage::Base<leap_kernel::expr_ast::Node>,), &'_3 [leap_kernel::expr_ast::Node]> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 1488:37-1488:55 -/
-@[reducible]
-def
-  nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BaseNodeShared2SliceNode
-  : core.ops.function.FnOnce nbe.Engine.new.closure (storage.Base
-  expr_ast.Node) (Slice expr_ast.Node) := {
-  call_once :=
-    nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BaseNodeShared2SliceNode.call_once
-}
-
-/-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for str}::stable_hash]: loop 0:
-    Source: 'src/storage.rs', lines 304:8-306:9 -/
-@[rust_loop]
-def Str.Insts.Leap_kernelStorageStableHash.stable_hash_loop
-  (iter : core.slice.iter.Iter Std.U8) (h : Std.U64) : Result Std.U64 := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
-  match o with
-  | none => ok h
-  | some b =>
-    let i ← lift (UScalar.cast .U64 b)
-    let h1 ← storage.mix h i
-    Str.Insts.Leap_kernelStorageStableHash.stable_hash_loop iter1 h1
-partial_fixpoint
-
-/-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for str}::stable_hash]:
-    Source: 'src/storage.rs', lines 302:4-308:5 -/
-def Str.Insts.Leap_kernelStorageStableHash.stable_hash
-  (self : Str) : Result Std.U32 := do
-  let s ← core.str.Str.as_bytes self
-  let iter ←
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter s
-  let h ← Str.Insts.Leap_kernelStorageStableHash.stable_hash_loop iter 0#u64
-  let i ← lift (Std.UScalar.wrapping_shr_IScalar h 32#i32)
-  ok (UScalar.cast .U32 i)
-
-/-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for alloc::sync::Arc<str>}::stable_hash]:
-    Source: 'src/storage.rs', lines 311:4-313:5 -/
-def alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash
-  (self : alloc.sync.Arc Str) : Result Std.U32 := do
-  let s ← lift (alloc.sync.Arc.deref self)
-  Str.Insts.Leap_kernelStorageStableHash.stable_hash s
-
-/-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for alloc::sync::Arc<str>}]
-    Source: 'src/storage.rs', lines 310:0-314:1 -/
-@[reducible]
-def alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash : storage.StableHash
-  (alloc.sync.Arc Str) := {
-  stable_hash :=
-    alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash
-  dense_id := storage.StableHash.dense_id.default
-}
-
-/-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for str}]
-    Source: 'src/storage.rs', lines 301:0-309:1 -/
-@[reducible]
-def Str.Insts.Leap_kernelStorageStableHash : storage.StableHash Str := {
-  stable_hash := Str.Insts.Leap_kernelStorageStableHash.stable_hash
-  dense_id := storage.StableHash.dense_id.default
-}
-
-/-- [leap_kernel::env::{leap_kernel::env::Environment}::name_map]:
-    Source: 'src/env.rs', lines 284:4-286:5 -/
-def env.Environment.impl.name_map
-  (self : env.Environment) :
-  Result (storage.Map (alloc.sync.Arc Str) Std.U32)
-  := do
-  ok (alloc.sync.Arc.deref self.name_map)
-
-/-- Trait implementation: [alloc::sync::{impl core::hash::Hash for alloc::sync::Arc<T>}]
-    Source: '/rustc/library/alloc/src/sync.rs', lines 4032:0-4032:55
-    Name pattern: [core::hash::Hash<alloc::sync::Arc<@T>>] -/
-@[reducible, rust_trait_impl "core::hash::Hash<alloc::sync::Arc<@T>>"]
-def alloc.sync.Arc.Insts.CoreHashHash {T : Type _} (A : Type _)
-  (corehashHashInst : core.hash.Hash T) : core.hash.Hash (alloc.sync.Arc T)
-  := {
-  hash := fun {H : Type} (corehashHasherInst : core.hash.Hasher H) =>
-    alloc.sync.Arc.Insts.CoreHashHash.hash A corehashHashInst
-    corehashHasherInst
-}
-
-/-- Trait implementation: [alloc::sync::{impl core::cmp::Eq for alloc::sync::Arc<T>}]
-    Source: '/rustc/library/alloc/src/sync.rs', lines 3880:0-3880:51
-    Name pattern: [core::cmp::Eq<alloc::sync::Arc<@T>>] -/
-@[reducible, rust_trait_impl "core::cmp::Eq<alloc::sync::Arc<@T>>"]
-def alloc.sync.Arc.Insts.CoreCmpEq {T : Type _} (A : Type _) (corecmpEqInst :
-  core.cmp.Eq T) : core.cmp.Eq (alloc.sync.Arc T) := {
-  partialEqInst := core.cmp.PartialEqArc corecmpEqInst.partialEqInst
-}
-
-/-- Trait implementation: [core::str::traits::{impl core::cmp::PartialEq<str> for str}]
-    Source: '/rustc/library/core/src/str/traits.rs', lines 27:0-27:28
-    Name pattern: [core::cmp::PartialEq<str, str>] -/
-@[reducible, rust_trait_impl "core::cmp::PartialEq<str, str>"]
-impl_def Str.Insts.CoreCmpPartialEqStr : core.cmp.PartialEq Str Str := {
-  eq := Str.Insts.CoreCmpPartialEqStr.eq
-  ne := core.cmp.PartialEq.ne.trait_default Str.Insts.CoreCmpPartialEqStr
-}
-
-/-- Trait implementation: [core::str::traits::{impl core::cmp::Eq for str}]
-    Source: '/rustc/library/core/src/str/traits.rs', lines 36:0-36:21
-    Name pattern: [core::cmp::Eq<str>] -/
-@[reducible, rust_trait_impl "core::cmp::Eq<str>"]
-def Str.Insts.CoreCmpEq : core.cmp.Eq Str := {
-  partialEqInst := Str.Insts.CoreCmpPartialEqStr
-}
-
-/-- [leap_kernel::synthetic::known::{impl core::ops::function::Fn<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}::call]:
-    Source: 'src/synthetic.rs', lines 112:36-112:76 -/
-def
-  synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
-  (c : synthetic.known.closure) (tupled_args : Str) :
-  Result (Option Std.U32)
-  := do
-  let m ← env.Environment.impl.name_map c
-  let o ←
-    storage.Map.get (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
-      Str.Insts.CoreHashHash) (alloc.sync.Arc.Insts.CoreCmpEq
-      alloc.alloc.Global Str.Insts.CoreCmpEq)
-      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
-      Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
-      Str.Insts.Leap_kernelStorageStableHash (core.borrow.BorrowArc Str) m
-      tupled_args
-  core.option.OptionShared0T.copied core.marker.CopyU32 o
-
-/-- [leap_kernel::synthetic::known::{impl core::ops::function::FnMut<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}::call_mut]:
-    Source: 'src/synthetic.rs', lines 112:36-112:76 -/
-def
-  synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut
-  (state : synthetic.known.closure) (args : Str) :
-  Result ((Option Std.U32) × synthetic.known.closure)
-  := do
-  let o ←
-    synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
-      state args
-  ok (o, state)
-
-/-- [leap_kernel::synthetic::known::{impl core::ops::function::FnOnce<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}::call_once]:
-    Source: 'src/synthetic.rs', lines 112:36-112:76 -/
-def
-  synthetic.known.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32.call_once
-  (c : synthetic.known.closure) (s : Str) : Result (Option Std.U32) := do
-  let (o, _) ←
-    synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut
-      c s
-  ok o
-
-/-- Trait implementation: [leap_kernel::synthetic::known::{impl core::ops::function::FnOnce<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}]
-    Source: 'src/synthetic.rs', lines 112:36-112:76 -/
-@[reducible]
-def synthetic.known.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32
-  : core.ops.function.FnOnce synthetic.known.closure Str (Option Std.U32) := {
-  call_once :=
-    synthetic.known.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32.call_once
-}
-
-/-- Trait implementation: [leap_kernel::synthetic::known::{impl core::ops::function::FnMut<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}]
-    Source: 'src/synthetic.rs', lines 112:36-112:76 -/
-@[reducible]
-def synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32
-  : core.ops.function.FnMut synthetic.known.closure Str (Option Std.U32) := {
-  FnOnceInst :=
-    synthetic.known.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32
-  call_mut :=
-    synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut
-}
-
-/-- Trait implementation: [leap_kernel::synthetic::known::{impl core::ops::function::Fn<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}]
-    Source: 'src/synthetic.rs', lines 112:36-112:76 -/
-@[reducible]
-def synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32 :
-  core.ops.function.Fn synthetic.known.closure Str (Option Std.U32) := {
-  FnMutInst :=
-    synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32
-  call :=
-    synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
-}
-
-/-- [leap_kernel::nbe::EAGER_REDUCE_NAME]
-    Source: 'src/nbe.rs', lines 806:0-806:57 -/
-@[global_simps, irreducible]
-def nbe.EAGER_REDUCE_NAME : Str := toStr "eagerReduce"
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Known}::resolved]:
-    Source: 'src/nbe.rs', lines 838:4-855:5 -/
-def nbe.Known.resolved
-  {T0 : Type _} (coreopsfunctionFnT0TupleSharedStrOptionU32Inst :
-  core.ops.function.Fn T0 Str (Option Std.U32)) («name» : T0) :
-  Result nbe.Known
-  := do
-  let o ←
-    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr "Nat")
-  let o1 ←
-    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr
-      "Nat.zero")
-  let o2 ←
-    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr
-      "Nat.succ")
-  let o3 ←
-    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr "String")
-  let o4 ←
-    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr
-      "String.ofList")
-  let o5 ←
-    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr "Char")
-  let o6 ←
-    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr
-      "Char.ofNat")
-  let o7 ←
-    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr "List")
-  let o8 ←
-    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr
-      "List.nil")
-  let o9 ←
-    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr
-      "List.cons")
-  let o10 ←
-    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr
-      "Bool.true")
-  let o11 ←
-    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr
-      "Bool.false")
-  let o12 ←
-    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name»
-      nbe.EAGER_REDUCE_NAME
-  let o13 ←
-    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr "And")
-  ok
-    {
-      nat := o,
-      nat_zero := o1,
-      nat_succ := o2,
-      string := o3,
-      string_of_list := o4,
-      char_ := o5,
-      char_of_nat := o6,
-      list := o7,
-      list_nil := o8,
-      list_cons := o9,
-      bool_true := o10,
-      bool_false := o11,
-      eager_reduce := o12,
-      and := o13
-    }
-
-/-- [leap_kernel::synthetic::known]:
-    Source: 'src/synthetic.rs', lines 110:0-116:1 -/
-def synthetic.known
-  (env1 : env.Environment) (context : synthetic.Context) :
-  Result nbe.Known
-  := do
-  if context.live
-  then
-    nbe.Known.resolved
-      synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32
-      env1
-  else ok context.known
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Known}::new]:
-    Source: 'src/nbe.rs', lines 834:4-836:5 -/
-def nbe.Known.new
-  (env1 : env.Environment) (context : synthetic.Context) :
-  Result nbe.Known
-  := do
-  synthetic.known env1 context
-
-/-- [leap_kernel::nbe::{impl core::cmp::PartialEq<leap_kernel::nbe::Known> for leap_kernel::nbe::Known}::eq]:
-    Source: 'src/nbe.rs', lines 809:22-809:31
-    Visibility: public -/
-def nbe.Known.Insts.CoreCmpPartialEqKnown.eq
-  (self : nbe.Known) (other : nbe.Known) : Result Bool := do
-  let b ←
-    core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32
-      self.nat other.nat
-  if b
-  then
-    let b1 ←
-      core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32
-        self.nat_zero other.nat_zero
-    if b1
-    then
-      let b2 ←
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU32 self.nat_succ other.nat_succ
-      if b2
-      then
-        let b3 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU32 self.string other.string
-        if b3
-        then
-          let b4 ←
-            core.option.Option.Insts.CoreCmpPartialEqOption.eq
-              core.cmp.PartialEqU32 self.string_of_list other.string_of_list
-          if b4
-          then
-            let b5 ←
-              core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                core.cmp.PartialEqU32 self.char_ other.char_
-            if b5
-            then
-              let b6 ←
-                core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                  core.cmp.PartialEqU32 self.char_of_nat other.char_of_nat
-              if b6
-              then
-                let b7 ←
-                  core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                    core.cmp.PartialEqU32 self.list other.list
-                if b7
-                then
-                  let b8 ←
-                    core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                      core.cmp.PartialEqU32 self.list_nil other.list_nil
-                  if b8
-                  then
-                    let b9 ←
-                      core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                        core.cmp.PartialEqU32 self.list_cons other.list_cons
-                    if b9
-                    then
-                      let b10 ←
-                        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                          core.cmp.PartialEqU32 self.bool_true other.bool_true
-                      if b10
-                      then
-                        let b11 ←
-                          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                            core.cmp.PartialEqU32 self.bool_false
-                            other.bool_false
-                        if b11
-                        then
-                          let b12 ←
-                            core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                              core.cmp.PartialEqU32 self.eager_reduce
-                              other.eager_reduce
-                          if b12
-                          then
-                            core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                              core.cmp.PartialEqU32 self.and other.and
-                          else ok false
-                        else ok false
-                      else ok false
-                    else ok false
-                  else ok false
-                else ok false
-              else ok false
-            else ok false
-          else ok false
-        else ok false
-      else ok false
-    else ok false
-  else ok false
-
-/-- Trait implementation: [leap_kernel::nbe::{impl core::cmp::PartialEq<leap_kernel::nbe::Known> for leap_kernel::nbe::Known}]
-    Source: 'src/nbe.rs', lines 809:22-809:31 -/
-@[reducible]
-impl_def nbe.Known.Insts.CoreCmpPartialEqKnown : core.cmp.PartialEq nbe.Known
-  nbe.Known := {
-  eq := nbe.Known.Insts.CoreCmpPartialEqKnown.eq
-  ne := core.cmp.PartialEq.ne.trait_default
-    nbe.Known.Insts.CoreCmpPartialEqKnown
-}
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::keep_verdicts_for]:
-    Source: 'src/nbe.rs', lines 678:4-683:5 -/
-def nbe.Store.keep_verdicts_for
-  (self : nbe.Store) (known : nbe.Known) : Result nbe.Store := do
-  let b ←
-    core.cmp.PartialEq.ne.trait_default nbe.Known.Insts.CoreCmpPartialEqKnown
-      self.verdict_known known
-  if b
-  then
-    let hm ← std.collections.hash.map.HashMap.clear self.native
-    ok { self with native := hm, verdict_known := known }
-  else ok self
-
-/-- [leap_kernel::nbe::DEPTH_LIMIT]
-    Source: 'src/nbe.rs', lines 111:0-111:33 -/
-@[global_simps, irreducible] def nbe.DEPTH_LIMIT : Std.U32 := 500000#u32
-
-/-- [leap_kernel::nbe::STUCK]
-    Source: 'src/nbe.rs', lines 103:0-103:32 -/
-@[global_simps, irreducible]
-def nbe.STUCK : Result Std.U32 := core.num.U32.MAX - 1#u32
-
-/-- [leap_kernel::nbe::id]:
-    Source: 'src/nbe.rs', lines 97:0-102:1 -/
-def nbe.id (len : Std.Usize) : Result Std.U32 := do
-  let r ← core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from len
-  match r with
-  | core.result.Result.Ok i => let i1 ← nbe.STUCK
-                               massert (i < i1)
-                               ok i
-  | core.result.Result.Err _ => fail panic
-
-/-- [leap_kernel::nbe::reduction::{leap_kernel::nbe::reduction::Admission}::new]:
-    Source: 'src/nbe/reduction.rs', lines 13:4-18:5 -/
-def nbe.reduction.Admission.new
-  (entry_values : Std.Usize) : Result nbe.reduction.Admission := do
-  let i ← lift (Std.Usize.wrapping_mul 128#usize 1024#usize)
-  let i1 ← lift (core.num.Usize.saturating_add entry_values i)
-  ok { head := none, observe_at := i1 }
-
-/-- [leap_kernel::limits::{leap_kernel::limits::Budget}::unlimited]:
-    Source: 'src/limits.rs', lines 89:4-91:5 -/
-def limits.Budget.unlimited : Result limits.Budget := do
-  let ct ← limits.CancelToken.never
-  ok { left := core.num.U64.MAX, cancel := ct, reached := none }
-
-/-- Trait implementation: [alloc::vec::{impl core::cmp::Eq for alloc::vec::Vec<T>}]
-    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 4383:0-4383:42
-    Name pattern: [core::cmp::Eq<alloc::vec::Vec<@T>>] -/
-@[reducible, rust_trait_impl "core::cmp::Eq<alloc::vec::Vec<@T>>"]
-def alloc.vec.Vec.Insts.CoreCmpEq {T : Type _} (A : Type _) (corecmpEqInst :
-  core.cmp.Eq T) : core.cmp.Eq (alloc.vec.Vec T) := {
-  partialEqInst := core.cmp.PartialEqVec corecmpEqInst.partialEqInst
-}
-
-/-- Trait implementation: [alloc::vec::{impl core::hash::Hash for alloc::vec::Vec<T>}]
-    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 3963:0-3963:46
-    Name pattern: [core::hash::Hash<alloc::vec::Vec<@T>>] -/
-@[reducible, rust_trait_impl "core::hash::Hash<alloc::vec::Vec<@T>>"]
-def alloc.vec.Vec.Insts.CoreHashHash {T : Type _} (A : Type _)
-  (corehashHashInst : core.hash.Hash T) : core.hash.Hash (alloc.vec.Vec T) := {
-  hash := fun {H : Type} (corehashHasherInst : core.hash.Hasher H) =>
-    alloc.vec.Vec.Insts.CoreHashHash.hash A corehashHashInst corehashHasherInst
-}
-
-/-- Trait implementation: [core::tuple::{impl core::cmp::PartialEq<(V, U, T)> for (V, U, T)}]
-    Source: '/rustc/library/core/src/tuple.rs', lines 28:12-28:74; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
-    Name pattern: [core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>] -/
-@[reducible, rust_trait_impl
-  "core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>"]
-def TupleVUT.Insts.CoreCmpPartialEqTupleVUT {V : Type _} {U : Type _} {T :
-  Type _} (cmpPartialEqInst : core.cmp.PartialEq V V) (cmpPartialEqInst1 :
-  core.cmp.PartialEq U U) (cmpPartialEqInst2 : core.cmp.PartialEq T T) :
-  core.cmp.PartialEq (V × U × T) (V × U × T) := {
-  eq := TupleVUT.Insts.CoreCmpPartialEqTupleVUT.eq cmpPartialEqInst
-    cmpPartialEqInst1 cmpPartialEqInst2
-  ne := TupleVUT.Insts.CoreCmpPartialEqTupleVUT.ne cmpPartialEqInst
-    cmpPartialEqInst1 cmpPartialEqInst2
-}
-
-/-- Trait implementation: [core::tuple::{impl core::cmp::Eq for (V, U, T)}]
-    Source: '/rustc/library/core/src/tuple.rs', lines 44:12-44:60; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
-    Name pattern: [core::cmp::Eq<(@V, @U, @T)>] -/
-@[reducible, rust_trait_impl "core::cmp::Eq<(@V, @U, @T)>"]
-def TupleVUT.Insts.CoreCmpEq {V : Type _} {U : Type _} {T : Type _} (cmpEqInst
-  : core.cmp.Eq V) (cmpEqInst1 : core.cmp.Eq U) (cmpEqInst2 : core.cmp.Eq T) :
-  core.cmp.Eq (V × U × T) := {
-  partialEqInst := TupleVUT.Insts.CoreCmpPartialEqTupleVUT
-    cmpEqInst.partialEqInst cmpEqInst1.partialEqInst cmpEqInst2.partialEqInst
-}
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new]:
-    Source: 'src/nbe.rs', lines 1452:4-1518:5 -/
-def nbe.Engine.new
-  (t : term.Terms) (nodes : Option (storage.Base expr_ast.Node))
-  («meta» : Option (storage.Base scope_backend.Meta)) (env1 : env.Environment)
-  (context : synthetic.Context) (s : nbe.Store)
-  (params : alloc.vec.Vec Std.U32) (unsafe_ : Bool) («partial» : Bool) :
-  Result nbe.Engine
-  := do
-  let (v, b, b1, scope) := s.last_scope
-  let s1 : _root_.Sum Unit ((Option (storage.Base expr_ast.Node)) × (Option
-    (storage.Base scope_backend.Meta)) × env.Environment × synthetic.Context ×
-    nbe.Store × Std.U32) ←
-    if scope != 0#u32
-    then
-      do
-      let s2 : _root_.Sum Unit ((Option (storage.Base expr_ast.Node)) × (Option
-        (storage.Base scope_backend.Meta)) × env.Environment ×
-        synthetic.Context × nbe.Store × Std.U32) ←
-        if b = unsafe_
-        then
-          do
-          let s3 ←
-            if b1 = «partial»
-            then
-              do
-              let b2 ←
-                alloc.vec.partial_eq.PartialEqVec.eq core.cmp.PartialEqU32 v
-                  params
-              if b2
-              then ok (Sum.inr (nodes, «meta», env1, context, s, scope))
-              else ok (Sum.inl ())
-            else ok (Sum.inl ())
-          match s3 with
-          | Sum.inl _ => ok (Sum.inl ())
-          | Sum.inr _ => ok s3
-        else ok (Sum.inl ())
-      match s2 with
-      | Sum.inl _ => ok (Sum.inl ())
-      | Sum.inr _ => ok s2
-    else ok (Sum.inl ())
-  let (nodes1, meta1, env2, context1, s2, scope1) ←
-    match s1 with
-    | Sum.inl _ =>
-      do
-      let i ← std.collections.hash.map.HashMap.len s.scopes
-      let i1 ← nbe.id i
-      let next ← lift (Std.U32.wrapping_add i1 1#u32)
-      let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 params
-      let (e, entry_back) ←
-        std.collections.hash.map.HashMap.entry (TupleVUT.Insts.CoreCmpEq
-          (alloc.vec.Vec.Insts.CoreCmpEq alloc.alloc.Global core.cmp.EqU32)
-          Bool.Insts.CoreCmpEq Bool.Insts.CoreCmpEq)
-          (TupleTBC.Insts.CoreHashHash (alloc.vec.Vec.Insts.CoreHashHash
-          alloc.alloc.Global U32.Insts.CoreHashHash) Bool.Insts.CoreHashHash
-          Bool.Insts.CoreHashHash)
-          rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-          s.scopes (v1, unsafe_, «partial»)
-      let (scope2, or_insert_back) ←
-        std.collections.hash.map.Entry.or_insert e next
-      let v2 ← alloc.vec.Vec.clear alloc.alloc.Global v
-      let s3 := alloc.vec.Vec.deref params
-      let v3 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU32 v2 s3
-      let e1 := or_insert_back scope2
-      let hm := entry_back e1
-      ok (nodes, «meta», env1, context,
-        { s with scopes := hm, last_scope := (v3, unsafe_, «partial», scope2) },
-        scope2)
-    | Sum.inr t1 => ok t1
-  let known ← nbe.Known.new env2 context1
-  let s3 ← nbe.Store.keep_verdicts_for s2 known
-  let s4 ← lift (Array.to_slice (Std.Array.empty expr_ast.Node))
-  let s5 ←
-    core.option.Option.map_or
-      nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BaseNodeShared2SliceNode
-      nodes1 s4 ()
-  let s6 ← lift (Array.to_slice (Std.Array.empty scope_backend.Meta))
-  let s7 ←
-    core.option.Option.map_or
-      nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1BaseMetaShared2SliceMeta
-      meta1 s6 ()
-  let i := alloc.vec.Vec.len s3.vals
-  let a ← nbe.reduction.Admission.new i
-  let t1 ←
-    table.Table.Insts.CoreDefaultDefault.default nbe.V.Insts.CoreMarkerCopy
-      nbe.V.Insts.CoreDefaultDefault
-  let b2 ← limits.Budget.unlimited
-  ok
-    {
-      t,
-      nodes := s5,
-      «meta» := s7,
-      env := env2,
-      context := context1,
-      s := s3,
-      params,
-      locals := (alloc.vec.Vec.new (Std.U32 × (Option Std.U32))),
-      local_binders := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
-      local_infer := t1,
-      local_eval := t1,
-      local_values := (alloc.vec.Vec.new (Option nbe.V)),
-      scope := scope1,
-      unsafe_,
-      known,
-      string_expansion_supported := none,
-      eager := false,
-      native := nbe.Native.Recorded,
-      wanted := none,
-      d := 0#u32,
-      depth := 0#u32,
-      depth_limit := nbe.DEPTH_LIMIT,
-      budget := b2,
-      admission := a,
-      in_whnf := false,
-      first_trial_env := nbe.NONE,
-      trial_evals := (alloc.vec.Vec.new nbe.reduction.Evaluation),
-      probe := none,
-      aborted := false
-    }
-
-/-- [leap_kernel::table::{leap_kernel::table::Lossy<T, BITS>}::clear]: loop 0:
-    Source: 'src/table.rs', lines 274:12-276:13 -/
-@[rust_loop]
-def table.Lossy.clear_loop
-  {T : Type _} (iter : core.slice.iter.IterMut (table.LossySlot T))
-  (back : core.slice.iter.IterMut (table.LossySlot T) → core.slice.iter.IterMut
-  (table.LossySlot T)) :
-  Result (core.slice.iter.IterMut (table.LossySlot T))
-  := do
-  let (o, iter1, next_back) ← core.slice.iter.IteratorIterMut.next iter
-  match o with
-  | none => ok (let im := next_back iter1 none
-                back im)
-  | some slot =>
-    table.Lossy.clear_loop iter1
-      (fun im =>
-        let im1 := next_back im (some { slot with epoch := 0#u32 })
-        back im1)
-partial_fixpoint
-
-/-- [leap_kernel::table::{leap_kernel::table::Lossy<T, BITS>}::clear]:
-    Source: 'src/table.rs', lines 268:4-279:5 -/
-def table.Lossy.clear
-  {T : Type _} {BITS : Std.U32} (coremarkerCopyInst : core.marker.Copy T)
-  (coredefaultDefaultInst : core.default.Default T) (self : table.Lossy T BITS)
-  :
-  Result (table.Lossy T BITS)
-  := do
-  let b ← alloc.vec.Vec.is_empty alloc.alloc.Global self.slots
-  if b
-  then ok self
-  else
-    let i ← lift (core.num.U32.wrapping_add self.epoch 1#u32)
-    if i = 0#u32
-    then
-      let (iter, into_iter_back) ←
-        MutAVec.Insts.CoreIterTraitsCollectIntoIteratorMutATIterMut.into_iter
-          alloc.alloc.Global self.slots
-      let back ← table.Lossy.clear_loop iter (fun im => im)
-      let v := into_iter_back back
-      ok { slots := v, epoch := 1#u32 }
-    else ok { self with epoch := i }
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::new_local_context]:
-    Source: 'src/nbe.rs', lines 750:4-753:5 -/
-def nbe.Store.new_local_context (self : nbe.Store) : Result nbe.Store := do
-  let o ← lift (U32.checked_add self.context 1#u32)
-  let i ← core.option.Option.expect o (toStr "local context overflow")
-  let l ←
-    table.Lossy.clear nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
-      self.insts
-  ok { self with insts := l, context := i }
-
-/-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::with_safety]:
-    Source: 'src/check.rs', lines 176:4-193:5 -/
-def check.Checker.with_safety
-  (t : term.Terms) (env1 : env.Environment) (context : synthetic.Context)
-  (store : nbe.Store) (params : alloc.vec.Vec Std.U32) (unsafe_ : Bool) :
-  Result check.Checker
-  := do
-  let store1 ← nbe.Store.new_local_context store
-  let e ← nbe.Engine.new t none none env1 context store1 params unsafe_ false
-  ok { en := e, gadgets := none }
-
-/-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::new]:
-    Source: 'src/check.rs', lines 172:4-174:5 -/
-def check.Checker.new
-  (t : term.Terms) (env1 : env.Environment) (context : synthetic.Context)
-  (store : nbe.Store) (params : alloc.vec.Vec Std.U32) :
-  Result check.Checker
-  := do
-  check.Checker.with_safety t env1 context store params false
-
-/-- [leap_kernel::builtins::reserved_shape]:
-    Source: 'src/builtins.rs', lines 164:0-185:1 -/
-def builtins.reserved_shape
-  («name» : Str) : Result (Option (Std.Usize × builtins.Shape)) := do
-  let b ← Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "False")
-  if b
-  then
-    ok (some (0#usize, builtins.Shape.Inductive 0#usize 0#usize
-      builtins.Ctors.None))
-  else
-    let b1 ← Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "True")
-    if b1
-    then
-      ok (some (0#usize, builtins.Shape.Inductive 0#usize 0#usize
-        builtins.Ctors.TrueIntro))
-    else
-      let b2 ← Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "True.intro")
-      if b2
-      then
-        ok (some (0#usize, builtins.Shape.Constructor (toStr "True") 0#usize
-          0#usize))
-      else
-        let b3 ← Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "Eq")
-        if b3
-        then
-          ok (some (1#usize, builtins.Shape.Inductive 2#usize 1#usize
-            builtins.Ctors.EqRefl))
-        else
-          let b4 ← Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "Eq.refl")
-          if b4
-          then
-            ok (some (1#usize, builtins.Shape.Constructor (toStr "Eq") 2#usize
-              0#usize))
-          else
-            let b5 ← Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "Nat")
-            if b5
-            then
-              ok (some (0#usize, builtins.Shape.Inductive 0#usize 0#usize
-                builtins.Ctors.Nat))
-            else
-              let b6 ←
-                Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "Nat.zero")
-              if b6
-              then
-                ok (some (0#usize, builtins.Shape.Constructor (toStr "Nat")
-                  0#usize 0#usize))
-              else
-                let b7 ←
-                  Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "Nat.succ")
-                if b7
-                then
-                  ok (some (0#usize, builtins.Shape.Constructor (toStr "Nat")
-                    0#usize 1#usize))
-                else
-                  let b8 ←
-                    Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "Bool")
-                  if b8
-                  then
-                    ok (some (0#usize, builtins.Shape.Inductive 0#usize 0#usize
-                      builtins.Ctors.Bool))
-                  else
-                    let b9 ←
-                      Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr
-                        "Bool.false")
-                    if b9
-                    then
-                      ok (some (0#usize, builtins.Shape.Constructor (toStr
-                        "Bool") 0#usize 0#usize))
-                    else
-                      let b10 ←
-                        Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr
-                          "Bool.true")
-                      if b10
-                      then
-                        ok (some (0#usize, builtins.Shape.Constructor (toStr
-                          "Bool") 0#usize 0#usize))
-                      else
-                        let b11 ←
-                          Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr
-                            "Nonempty")
-                        if b11
-                        then
-                          ok (some (1#usize, builtins.Shape.Inductive 1#usize
-                            0#usize builtins.Ctors.NonemptyIntro))
-                        else
-                          let b12 ←
-                            Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr
-                              "Nonempty.intro")
-                          if b12
-                          then
-                            ok (some (1#usize, builtins.Shape.Constructor
-                              (toStr "Nonempty") 1#usize 1#usize))
-                          else
-                            let b13 ←
-                              Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr
-                                "Iff")
-                            if b13
-                            then
-                              ok (some (0#usize, builtins.Shape.Inductive
-                                2#usize 0#usize builtins.Ctors.IffIntro))
-                            else
-                              let b14 ←
-                                Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr
-                                  "Iff.intro")
-                              if b14
-                              then
-                                ok (some (0#usize, builtins.Shape.Constructor
-                                  (toStr "Iff") 2#usize 2#usize))
-                              else
-                                let b15 ←
-                                  Str.Insts.CoreCmpPartialEqStr.eq «name»
-                                    (toStr "propext")
-                                if b15
-                                then ok (some (0#usize, builtins.Shape.Axiom))
-                                else
-                                  let b16 ←
-                                    Str.Insts.CoreCmpPartialEqStr.eq «name»
-                                      (toStr "Classical.choice")
-                                  if b16
-                                  then
-                                    ok (some (1#usize, builtins.Shape.Axiom))
-                                  else
-                                    let b17 ←
-                                      Str.Insts.CoreCmpPartialEqStr.eq «name»
-                                        (toStr "Quot.sound")
-                                    if b17
-                                    then
-                                      ok (some (1#usize, builtins.Shape.Axiom))
-                                    else
-                                      let b18 ←
-                                        Str.Insts.CoreCmpPartialEqStr.eq «name»
-                                          (toStr "Lean.trustCompiler")
-                                      if b18
-                                      then
-                                        ok (some (0#usize,
-                                          builtins.Shape.Axiom))
-                                      else ok none
-
-/-- [leap_kernel::builtins::{leap_kernel::builtins::Ctors}::name]:
-    Source: 'src/builtins.rs', lines 29:4-41:5 -/
-def builtins.Ctors.name
-  (self : builtins.Ctors) (i : Std.Usize) : Result Str := do
-  match self with
-  | builtins.Ctors.None => fail panic
-  | builtins.Ctors.TrueIntro =>
-    match i.val with
-    | 0 => ok (toStr "True.intro")
-    | _ => fail panic
-  | builtins.Ctors.EqRefl =>
-    match i.val with
-    | 0 => ok (toStr "Eq.refl")
-    | _ => fail panic
-  | builtins.Ctors.Nat =>
-    match i.val with
-    | 0 => ok (toStr "Nat.zero")
-    | 1 => ok (toStr "Nat.succ")
-    | _ => fail panic
-  | builtins.Ctors.Bool =>
-    match i.val with
-    | 0 => ok (toStr "Bool.false")
-    | 1 => ok (toStr "Bool.true")
-    | _ => fail panic
-  | builtins.Ctors.NonemptyIntro =>
-    match i.val with
-    | 0 => ok (toStr "Nonempty.intro")
-    | _ => fail panic
-  | builtins.Ctors.IffIntro =>
-    match i.val with
-    | 0 => ok (toStr "Iff.intro")
-    | _ => fail panic
-
-/-- [leap_kernel::builtins::{leap_kernel::builtins::Ctors}::len]:
-    Source: 'src/builtins.rs', lines 22:4-28:5 -/
-def builtins.Ctors.len (self : builtins.Ctors) : Result Std.Usize := do
-  match self with
-  | builtins.Ctors.None => ok 0#usize
-  | builtins.Ctors.Nat => ok 2#usize
-  | builtins.Ctors.Bool => ok 2#usize
-  | _ => ok 1#usize
-
-/-- [leap_kernel::builtins::ctors_match]: loop 0:
-    Source: 'src/builtins.rs', lines 154:4-161:1 -/
-@[rust_loop]
-def builtins.ctors_match_loop
-  (ctors : Slice Std.U32) (env1 : env.Environment) (expected : builtins.Ctors)
-  (i : Std.Usize) :
-  Result (_root_.Sum Unit Unit)
-  := do
-  let i1 := Slice.len ctors
-  if i < i1
-  then
-    let a ← env.Environment.impl.names env1
-    let i2 ← Slice.index_usize ctors i
-    let i3 ← lift (UScalar.cast .Usize i2)
-    let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i3
-    let s ← lift (alloc.sync.Arc.as_ref a1)
-    let s1 ← builtins.Ctors.name expected i
-    let b ←
-      core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr s s1
-    if b
-    then ok (Sum.inl ())
-    else
-      let i4 ← lift (Std.Usize.wrapping_add i 1#usize)
-      builtins.ctors_match_loop ctors env1 expected i4
-  else ok (Sum.inr ())
-partial_fixpoint
-
-/-- [leap_kernel::builtins::ctors_match]:
-    Source: 'src/builtins.rs', lines 149:0-161:1 -/
-def builtins.ctors_match
-  (env1 : env.Environment) (ctors : Slice Std.U32) (expected : builtins.Ctors)
-  :
-  Result Bool
-  := do
-  let i := Slice.len ctors
-  let i1 ← builtins.Ctors.len expected
-  if i != i1
-  then ok false
-  else
-    let s : _root_.Sum Unit Unit ←
-      builtins.ctors_match_loop ctors env1 expected 0#usize
-    match s with
-    | Sum.inl _ => ok false
-    | Sum.inr _ => ok true
-
-/-- [leap_kernel::expr_ast::universe_args::{leap_kernel::expr_ast::universe_args::UniverseArgs}::same]: loop 0:
-    Source: 'src/universe_args.rs', lines 48:24-57:21
-    Visibility: public -/
-@[rust_loop]
-def expr_ast.universe_args.UniverseArgs.same_loop
-  (b : alloc.sync.Arc (alloc.vec.Vec Std.U32))
-  (a : alloc.sync.Arc (alloc.vec.Vec Std.U32)) (i : Std.Usize) :
-  Result (_root_.Sum Unit Unit)
-  := do
-  let v ← lift (alloc.sync.Arc.deref a)
-  let i1 := alloc.vec.Vec.len v
-  if i < i1
-  then
-    let v1 ← lift (alloc.sync.Arc.deref a)
-    let i2 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v1 i
-    let v2 ← lift (alloc.sync.Arc.deref b)
-    let i3 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v2 i
-    if i2 != i3
-    then ok (Sum.inl ())
-    else
-      let i4 ← lift (Std.Usize.wrapping_add i 1#usize)
-      expr_ast.universe_args.UniverseArgs.same_loop b a i4
-  else ok (Sum.inr ())
-partial_fixpoint
-
-/-- [leap_kernel::expr_ast::universe_args::{leap_kernel::expr_ast::universe_args::UniverseArgs}::same]:
+def verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+  {T : Type _} (self : verified_arena.Arena T) (i : Std.Usize) : Result T := do
+  verified_arena.Arena.get self i
+
+/-- [leap_kernel::expr_ast::universe_args::{leap_kernel::expr_ast::universe_args::UniverseArgs}::as_slice]:
     Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/universe_args.rs', lines 26:0-76:1
     Visibility: public -/
-def expr_ast.universe_args.UniverseArgs.same
-  (self : expr_ast.universe_args.UniverseArgs)
-  (other : expr_ast.universe_args.UniverseArgs) :
-  Result Bool
-  := do
+def expr_ast.universe_args.UniverseArgs.as_slice
+  (self : expr_ast.universe_args.UniverseArgs) : Result (Slice Std.U32) := do
   match self with
-  | none => match other with
-            | none => ok true
-            | some _ => ok false
-  | some a =>
-    match other with
-    | none => ok false
-    | some b =>
-      let v ← lift (alloc.sync.Arc.deref a)
-      let i := alloc.vec.Vec.len v
-      let v1 ← lift (alloc.sync.Arc.deref b)
-      let i1 := alloc.vec.Vec.len v1
-      if i != i1
-      then ok false
-      else
-        let s : _root_.Sum Unit Unit ←
-          expr_ast.universe_args.UniverseArgs.same_loop b a 0#usize
-        match s with
-        | Sum.inl _ => ok false
-        | Sum.inr _ => ok true
+  | none => ok (Array.to_slice (Std.Array.empty Std.U32))
+  | some values =>
+    let v ← lift (alloc.sync.Arc.deref values)
+    alloc.vec.Vec.as_slice alloc.alloc.Global v
 
-/-- [leap_kernel::verified_node_eq::same]:
-    Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_node_eq.rs', lines 65:0-86:1
+/-- [leap_kernel::expr_ast::universe_args::{impl core::ops::deref::Deref<[u32]> for leap_kernel::expr_ast::universe_args::UniverseArgs}::deref]:
+    Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/universe_args.rs', lines 87:0-94:1
     Visibility: public -/
-def verified_node_eq.same
-  (a : expr_ast.Node) (b : expr_ast.Node) : Result Bool := do
-  let s ←
-    match a with
-    | expr_ast.Node.Bound a1 =>
-      match b with
-      | expr_ast.Node.Bound b1 =>
-        do
-        let equal ← lift (core.cmp.impls.PartialEqU32.eq a1 b1)
-        ok (Sum.inr equal)
-      | _ => ok (Sum.inr false)
-    | expr_ast.Node.Free a1 =>
-      match b with
-      | expr_ast.Node.Free b1 =>
-        do
-        let equal ← lift (core.cmp.impls.PartialEqU32.eq a1 b1)
-        ok (Sum.inr equal)
-      | _ => ok (Sum.inr false)
-    | expr_ast.Node.Sort a1 =>
-      match b with
-      | expr_ast.Node.Sort b1 =>
-        do
-        let equal ← lift (core.cmp.impls.PartialEqU32.eq a1 b1)
-        ok (Sum.inr equal)
-      | _ => ok (Sum.inr false)
-    | expr_ast.Node.Const a1 x =>
-      match b with
-      | expr_ast.Node.Const b1 y =>
-        do
-        let b2 ← lift (core.cmp.impls.PartialEqU32.eq a1 b1)
-        if b2
-        then
-          let equal ← expr_ast.universe_args.UniverseArgs.same x y
-          ok (Sum.inr equal)
-        else ok (Sum.inr false)
-      | _ => ok (Sum.inr false)
-    | expr_ast.Node.App a1 b1 =>
-      match b with
-      | expr_ast.Node.App c d => ok (Sum.inl (a1, b1, c, d))
-      | _ => ok (Sum.inr false)
-    | expr_ast.Node.Lam a1 b1 =>
-      match b with
-      | expr_ast.Node.Lam c d => ok (Sum.inl (a1, b1, c, d))
-      | _ => ok (Sum.inr false)
-    | expr_ast.Node.Pi a1 b1 =>
-      match b with
-      | expr_ast.Node.Pi c d => ok (Sum.inl (a1, b1, c, d))
-      | _ => ok (Sum.inr false)
-    | expr_ast.Node.Let a1 v b1 =>
-      match b with
-      | expr_ast.Node.Let c w d =>
-        do
-        let b2 ← lift (core.cmp.impls.PartialEqU32.eq a1 c)
-        if b2
-        then
-          let b3 ← lift (core.cmp.impls.PartialEqU32.eq v w)
-          if b3
-          then
-            let equal ← lift (core.cmp.impls.PartialEqU32.eq b1 d)
-            ok (Sum.inr equal)
-          else ok (Sum.inr false)
-        else ok (Sum.inr false)
-      | _ => ok (Sum.inr false)
-    | expr_ast.Node.Proj n i a1 =>
-      match b with
-      | expr_ast.Node.Proj m j b1 =>
-        do
-        let b2 ← lift (core.cmp.impls.PartialEqU32.eq n m)
-        if b2
-        then
-          let b3 ← lift (core.cmp.impls.PartialEqU32.eq i j)
-          if b3
-          then
-            let equal ← lift (core.cmp.impls.PartialEqU32.eq a1 b1)
-            ok (Sum.inr equal)
-          else ok (Sum.inr false)
-        else ok (Sum.inr false)
-      | _ => ok (Sum.inr false)
-    | expr_ast.Node.Nat a1 =>
-      match b with
-      | expr_ast.Node.Nat b1 =>
-        do
-        let bu ← lift (alloc.sync.Arc.deref a1)
-        let bu1 ← lift (alloc.sync.Arc.deref b1)
-        let equal ←
-          num_bigint.biguint.BigUint.Insts.CoreCmpPartialEqBigUint.eq bu bu1
-        ok (Sum.inr equal)
-      | _ => ok (Sum.inr false)
-    | expr_ast.Node.Str a1 =>
-      match b with
-      | expr_ast.Node.Str b1 =>
-        do
-        let s1 ← lift (alloc.sync.Arc.deref a1)
-        let s2 ← alloc.string.String.as_str s1
-        let s3 ← lift (alloc.sync.Arc.deref b1)
-        let s4 ← alloc.string.String.as_str s3
-        let equal ← Str.Insts.CoreCmpPartialEqStr.eq s2 s4
-        ok (Sum.inr equal)
-      | _ => ok (Sum.inr false)
-  match s with
-  | Sum.inl t =>
-    let (a1, b1, c, d) := t
-    let b2 ← lift (core.cmp.impls.PartialEqU32.eq a1 c)
-    if b2
-    then lift (core.cmp.impls.PartialEqU32.eq b1 d)
-    else ok false
-  | Sum.inr b1 => ok b1
+def expr_ast.universe_args.UniverseArgs.Insts.CoreOpsDerefDerefSliceU32.deref
+  (self : expr_ast.universe_args.UniverseArgs) : Result (Slice Std.U32) := do
+  expr_ast.universe_args.UniverseArgs.as_slice self
 
-/-- [leap_kernel::verified_structural::same]:
-    Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_structural.rs', lines 7:0-22:1
+/-- [leap_kernel::expr_ast::universe_args::{leap_kernel::expr_ast::universe_args::UniverseArgs}::new]:
+    Source: 'src/verified_macros.rs', lines 56:8-56:51; this code is generated from a macro invocation at: 'src/universe_args.rs', lines 26:0-76:1
     Visibility: public -/
-def verified_structural.same
-  (nodes : verified_arena.Arena expr_ast.Node) (a : Std.U32) (b : Std.U32) :
-  Result Bool
+def expr_ast.universe_args.UniverseArgs.new
+  (values : alloc.vec.Vec Std.U32) :
+  Result expr_ast.universe_args.UniverseArgs
   := do
-  if a = b
-  then ok true
-  else
-    let i ← lift (UScalar.cast .Usize a)
-    let left ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index nodes i
-    let i1 ← lift (UScalar.cast .Usize b)
-    let right ←
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index nodes i1
-    let s ←
-      match left with
-      | expr_ast.Node.App x y =>
-        match right with
-        | expr_ast.Node.App u v => ok (Sum.inl (x, y, u, v))
-        | _ => do
-               let b1 ← verified_node_eq.same left right
-               ok (Sum.inr b1)
-      | expr_ast.Node.Lam x y =>
-        match right with
-        | expr_ast.Node.Lam u v => ok (Sum.inl (x, y, u, v))
-        | _ => do
-               let b1 ← verified_node_eq.same left right
-               ok (Sum.inr b1)
-      | expr_ast.Node.Pi x y =>
-        match right with
-        | expr_ast.Node.Pi u v => ok (Sum.inl (x, y, u, v))
-        | _ => do
-               let b1 ← verified_node_eq.same left right
-               ok (Sum.inr b1)
-      | expr_ast.Node.Let x y z =>
-        match right with
-        | expr_ast.Node.Let u v w =>
-          do
-          let b1 ← verified_structural.same nodes x u
-          if b1
-          then
-            let b2 ← verified_structural.same nodes y v
-            if b2
-            then let b3 ← verified_structural.same nodes z w
-                 ok (Sum.inr b3)
-            else ok (Sum.inr false)
-          else ok (Sum.inr false)
-        | _ => do
-               let b1 ← verified_node_eq.same left right
-               ok (Sum.inr b1)
-      | expr_ast.Node.Proj n i2 x =>
-        match right with
-        | expr_ast.Node.Proj m j y =>
-          do
-          let b1 ← lift (core.cmp.impls.PartialEqU32.eq n m)
-          if b1
-          then
-            let b2 ← lift (core.cmp.impls.PartialEqU32.eq i2 j)
-            if b2
-            then let b3 ← verified_structural.same nodes x y
-                 ok (Sum.inr b3)
-            else ok (Sum.inr false)
-          else ok (Sum.inr false)
-        | _ => do
-               let b1 ← verified_node_eq.same left right
-               ok (Sum.inr b1)
-      | _ => do
-             let b1 ← verified_node_eq.same left right
-             ok (Sum.inr b1)
-    match s with
-    | Sum.inl t =>
-      let (x, y, u, v) := t
-      let b1 ← verified_structural.same nodes x u
-      if b1
-      then verified_structural.same nodes y v
-      else ok false
-    | Sum.inr b1 => ok b1
+  let b ← alloc.vec.Vec.is_empty alloc.alloc.Global values
+  if b
+  then ok none
+  else let a ← lift (alloc.sync.Arc.new values)
+       ok (some a)
+
+/-- [leap_kernel::expr_ast::universe_args::{leap_kernel::expr_ast::universe_args::UniverseArgs}::from_slice]: loop 0:
+    Source: 'src/universe_args.rs', lines 66:12-72:14
+    Visibility: public -/
+@[rust_loop]
+def expr_ast.universe_args.UniverseArgs.from_slice_loop
+  (values : Slice Std.U32) (copied : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  let i1 := Slice.len values
+  if i < i1
+  then
+    let i2 ← Slice.index_usize values i
+    let copied1 ← alloc.vec.Vec.push copied i2
+    let i3 ← lift (Std.Usize.wrapping_add i 1#usize)
+    expr_ast.universe_args.UniverseArgs.from_slice_loop values copied1 i3
+  else ok copied
 partial_fixpoint
 
-/-- [leap_kernel::term::{leap_kernel::term::Terms}::same_structure]:
-    Source: 'src/term.rs', lines 222:4-224:5 -/
-def term.Terms.same_structure
-  (self : term.Terms) (a : Std.U32) (b : Std.U32) : Result Bool := do
-  let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self
-  verified_structural.same s.nodes a b
+/-- [leap_kernel::expr_ast::universe_args::{leap_kernel::expr_ast::universe_args::UniverseArgs}::from_slice]:
+    Source: 'src/verified_macros.rs', lines 56:8-56:51; this code is generated from a macro invocation at: 'src/universe_args.rs', lines 26:0-76:1
+    Visibility: public -/
+def expr_ast.universe_args.UniverseArgs.from_slice
+  (values : Slice Std.U32) : Result expr_ast.universe_args.UniverseArgs := do
+  let copied ←
+    expr_ast.universe_args.UniverseArgs.from_slice_loop values
+      (alloc.vec.Vec.new Std.U32) 0#usize
+  expr_ast.universe_args.UniverseArgs.new copied
+
+/-- [leap_kernel::term::universe_args]:
+    Source: 'src/term.rs', lines 486:0-488:1
+    Visibility: public -/
+def term.universe_args
+  (levels : Slice Std.U32) : Result expr_ast.universe_args.UniverseArgs := do
+  expr_ast.universe_args.UniverseArgs.from_slice levels
 
 /-- [leap_kernel::verified_level_scope::allowed]:
     Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_level_scope.rs', lines 7:0-19:1
@@ -5362,6 +2207,130 @@ def verified_node_eq.children_before
     else ok false
   | Sum.inr b => ok b
 
+/-- [leap_kernel::verified_node_eq::mix_hint]:
+    Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_node_eq.rs', lines 9:0-13:1 -/
+def verified_node_eq.mix_hint
+  (hash : Std.U64) (word : Std.U64) : Result Std.U64 := do
+  let i ← lift (core.num.U64.wrapping_mul hash 17380933483125451205#u64)
+  ok (core.num.U64.wrapping_add i word)
+
+/-- [leap_kernel::verified_node_eq::fingerprint]: loop 0:
+    Source: 'src/verified_node_eq.rs', lines 25:16-27:18
+    Visibility: public -/
+@[rust_loop]
+def verified_node_eq.fingerprint_loop0
+  (levels : Slice Std.U32) (hash : Std.U64) (i : Std.Usize) :
+  Result Std.U64
+  := do
+  let i1 := Slice.len levels
+  if i < i1
+  then
+    let i2 ← Slice.index_usize levels i
+    let i3 ← lift (UScalar.cast .U64 i2)
+    let hash1 ← verified_node_eq.mix_hint hash i3
+    let i4 ← lift (Std.Usize.wrapping_add i 1#usize)
+    verified_node_eq.fingerprint_loop0 levels hash1 i4
+  else ok hash
+partial_fixpoint
+
+/-- [leap_kernel::verified_node_eq::fingerprint]: loop 1:
+    Source: 'src/verified_node_eq.rs', lines 37:16-39:18
+    Visibility: public -/
+@[rust_loop]
+def verified_node_eq.fingerprint_loop1
+  (digits : alloc.vec.Vec Std.U32) (hash : Std.U64) (i : Std.Usize) :
+  Result Std.U64
+  := do
+  let i1 := alloc.vec.Vec.len digits
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        digits i
+    let i3 ← lift (UScalar.cast .U64 i2)
+    let hash1 ← verified_node_eq.mix_hint hash i3
+    let i4 ← lift (Std.Usize.wrapping_add i 1#usize)
+    verified_node_eq.fingerprint_loop1 digits hash1 i4
+  else ok hash
+partial_fixpoint
+
+/-- [leap_kernel::verified_node_eq::fingerprint]: loop 2:
+    Source: 'src/verified_node_eq.rs', lines 44:16-46:18
+    Visibility: public -/
+@[rust_loop]
+def verified_node_eq.fingerprint_loop2
+  (bytes : Slice Std.U8) (hash : Std.U64) (i : Std.Usize) :
+  Result Std.U64
+  := do
+  let i1 := Slice.len bytes
+  if i < i1
+  then
+    let i2 ← Slice.index_usize bytes i
+    let i3 ← lift (UScalar.cast .U64 i2)
+    let hash1 ← verified_node_eq.mix_hint hash i3
+    let i4 ← lift (Std.Usize.wrapping_add i 1#usize)
+    verified_node_eq.fingerprint_loop2 bytes hash1 i4
+  else ok hash
+partial_fixpoint
+
+/-- [leap_kernel::verified_node_eq::fingerprint]:
+    Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_node_eq.rs', lines 14:0-51:1
+    Visibility: public -/
+def verified_node_eq.fingerprint (node : expr_ast.Node) : Result Std.U64 := do
+  match node with
+  | expr_ast.Node.Bound i =>
+    let i1 ← lift (UScalar.cast .U64 i)
+    verified_node_eq.mix_hint 1#u64 i1
+  | expr_ast.Node.Free i =>
+    let i1 ← lift (UScalar.cast .U64 i)
+    verified_node_eq.mix_hint 2#u64 i1
+  | expr_ast.Node.Sort i =>
+    let i1 ← lift (UScalar.cast .U64 i)
+    verified_node_eq.mix_hint 3#u64 i1
+  | expr_ast.Node.Const «name» levels =>
+    let levels1 ← expr_ast.universe_args.UniverseArgs.as_slice levels
+    let i ← lift (UScalar.cast .U64 «name»)
+    let hash ← verified_node_eq.mix_hint 4#u64 i
+    verified_node_eq.fingerprint_loop0 levels1 hash 0#usize
+  | expr_ast.Node.App a b =>
+    let i ← lift (UScalar.cast .U64 a)
+    let i1 ← verified_node_eq.mix_hint 5#u64 i
+    let i2 ← lift (UScalar.cast .U64 b)
+    verified_node_eq.mix_hint i1 i2
+  | expr_ast.Node.Lam a b =>
+    let i ← lift (UScalar.cast .U64 a)
+    let i1 ← verified_node_eq.mix_hint 6#u64 i
+    let i2 ← lift (UScalar.cast .U64 b)
+    verified_node_eq.mix_hint i1 i2
+  | expr_ast.Node.Pi a b =>
+    let i ← lift (UScalar.cast .U64 a)
+    let i1 ← verified_node_eq.mix_hint 7#u64 i
+    let i2 ← lift (UScalar.cast .U64 b)
+    verified_node_eq.mix_hint i1 i2
+  | expr_ast.Node.Let a v b =>
+    let i ← lift (UScalar.cast .U64 a)
+    let i1 ← verified_node_eq.mix_hint 8#u64 i
+    let i2 ← lift (UScalar.cast .U64 v)
+    let i3 ← verified_node_eq.mix_hint i1 i2
+    let i4 ← lift (UScalar.cast .U64 b)
+    verified_node_eq.mix_hint i3 i4
+  | expr_ast.Node.Proj n i a =>
+    let i1 ← lift (UScalar.cast .U64 n)
+    let i2 ← verified_node_eq.mix_hint 9#u64 i1
+    let i3 ← lift (UScalar.cast .U64 i)
+    let i4 ← verified_node_eq.mix_hint i2 i3
+    let i5 ← lift (UScalar.cast .U64 a)
+    verified_node_eq.mix_hint i4 i5
+  | expr_ast.Node.Nat n =>
+    let bu ← lift (alloc.sync.Arc.deref n)
+    let digits ← num_bigint.biguint.BigUint.to_u32_digits bu
+    verified_node_eq.fingerprint_loop1 digits 10#u64 0#usize
+  | expr_ast.Node.Str s =>
+    let s1 ← lift (alloc.sync.Arc.deref s)
+    let s2 ← alloc.string.String.as_str s1
+    let bytes ← core.str.Str.as_bytes s2
+    verified_node_eq.fingerprint_loop2 bytes 11#u64 0#usize
+
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::get_local]:
     Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 98:0-184:1
     Visibility: public -/
@@ -5375,6 +2344,212 @@ def verified_interner.Interner.get_local
   std.collections.hash.map.HashMap.get corecmpEqInst corehashHashInst
     rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
     (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst self.tail key
+
+/-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u32}::dense_id]:
+    Source: 'src/storage.rs', lines 297:4-299:5 -/
+def U32.Insts.Leap_kernelStorageStableHash.dense_id
+  (self : Std.U32) : Result (Option Std.Usize) := do
+  let i ← lift (UScalar.cast .Usize self)
+  ok (some i)
+
+/-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u64}::stable_hash]:
+    Source: 'src/storage.rs', lines 289:4-291:5 -/
+def U64.Insts.Leap_kernelStorageStableHash.stable_hash
+  (self : Std.U64) : Result Std.U32 := do
+  let i ← storage.mix 0#u64 self
+  let i1 ← lift (Std.UScalar.wrapping_shr_IScalar i 32#i32)
+  ok (UScalar.cast .U32 i1)
+
+/-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u32}::stable_hash]:
+    Source: 'src/storage.rs', lines 294:4-296:5 -/
+def U32.Insts.Leap_kernelStorageStableHash.stable_hash
+  (self : Std.U32) : Result Std.U32 := do
+  let i ← lift (UScalar.cast .U64 self)
+  U64.Insts.Leap_kernelStorageStableHash.stable_hash i
+
+/-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u32}]
+    Source: 'src/storage.rs', lines 293:0-300:1 -/
+@[reducible]
+def U32.Insts.Leap_kernelStorageStableHash : storage.StableHash Std.U32 := {
+  stable_hash := U32.Insts.Leap_kernelStorageStableHash.stable_hash
+  dense_id := U32.Insts.Leap_kernelStorageStableHash.dense_id
+}
+
+/-- [leap_kernel::expr_ast::universe_args::{leap_kernel::expr_ast::universe_args::UniverseArgs}::same]: loop 0:
+    Source: 'src/universe_args.rs', lines 48:24-57:21
+    Visibility: public -/
+@[rust_loop]
+def expr_ast.universe_args.UniverseArgs.same_loop
+  (b : alloc.sync.Arc (alloc.vec.Vec Std.U32))
+  (a : alloc.sync.Arc (alloc.vec.Vec Std.U32)) (i : Std.Usize) :
+  Result (_root_.Sum Unit Unit)
+  := do
+  let v ← lift (alloc.sync.Arc.deref a)
+  let i1 := alloc.vec.Vec.len v
+  if i < i1
+  then
+    let v1 ← lift (alloc.sync.Arc.deref a)
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v1 i
+    let v2 ← lift (alloc.sync.Arc.deref b)
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v2 i
+    if i2 != i3
+    then ok (Sum.inl ())
+    else
+      let i4 ← lift (Std.Usize.wrapping_add i 1#usize)
+      expr_ast.universe_args.UniverseArgs.same_loop b a i4
+  else ok (Sum.inr ())
+partial_fixpoint
+
+/-- [leap_kernel::expr_ast::universe_args::{leap_kernel::expr_ast::universe_args::UniverseArgs}::same]:
+    Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/universe_args.rs', lines 26:0-76:1
+    Visibility: public -/
+def expr_ast.universe_args.UniverseArgs.same
+  (self : expr_ast.universe_args.UniverseArgs)
+  (other : expr_ast.universe_args.UniverseArgs) :
+  Result Bool
+  := do
+  match self with
+  | none => match other with
+            | none => ok true
+            | some _ => ok false
+  | some a =>
+    match other with
+    | none => ok false
+    | some b =>
+      let v ← lift (alloc.sync.Arc.deref a)
+      let i := alloc.vec.Vec.len v
+      let v1 ← lift (alloc.sync.Arc.deref b)
+      let i1 := alloc.vec.Vec.len v1
+      if i != i1
+      then ok false
+      else
+        let s : _root_.Sum Unit Unit ←
+          expr_ast.universe_args.UniverseArgs.same_loop b a 0#usize
+        match s with
+        | Sum.inl _ => ok false
+        | Sum.inr _ => ok true
+
+/-- Trait implementation: [core::str::traits::{impl core::cmp::PartialEq<str> for str}]
+    Source: '/rustc/library/core/src/str/traits.rs', lines 27:0-27:28
+    Name pattern: [core::cmp::PartialEq<str, str>] -/
+@[reducible, rust_trait_impl "core::cmp::PartialEq<str, str>"]
+impl_def Str.Insts.CoreCmpPartialEqStr : core.cmp.PartialEq Str Str := {
+  eq := Str.Insts.CoreCmpPartialEqStr.eq
+  ne := core.cmp.PartialEq.ne.trait_default Str.Insts.CoreCmpPartialEqStr
+}
+
+/-- [leap_kernel::verified_node_eq::same]:
+    Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_node_eq.rs', lines 65:0-86:1
+    Visibility: public -/
+def verified_node_eq.same
+  (a : expr_ast.Node) (b : expr_ast.Node) : Result Bool := do
+  let s ←
+    match a with
+    | expr_ast.Node.Bound a1 =>
+      match b with
+      | expr_ast.Node.Bound b1 =>
+        do
+        let equal ← lift (core.cmp.impls.PartialEqU32.eq a1 b1)
+        ok (Sum.inr equal)
+      | _ => ok (Sum.inr false)
+    | expr_ast.Node.Free a1 =>
+      match b with
+      | expr_ast.Node.Free b1 =>
+        do
+        let equal ← lift (core.cmp.impls.PartialEqU32.eq a1 b1)
+        ok (Sum.inr equal)
+      | _ => ok (Sum.inr false)
+    | expr_ast.Node.Sort a1 =>
+      match b with
+      | expr_ast.Node.Sort b1 =>
+        do
+        let equal ← lift (core.cmp.impls.PartialEqU32.eq a1 b1)
+        ok (Sum.inr equal)
+      | _ => ok (Sum.inr false)
+    | expr_ast.Node.Const a1 x =>
+      match b with
+      | expr_ast.Node.Const b1 y =>
+        do
+        let b2 ← lift (core.cmp.impls.PartialEqU32.eq a1 b1)
+        if b2
+        then
+          let equal ← expr_ast.universe_args.UniverseArgs.same x y
+          ok (Sum.inr equal)
+        else ok (Sum.inr false)
+      | _ => ok (Sum.inr false)
+    | expr_ast.Node.App a1 b1 =>
+      match b with
+      | expr_ast.Node.App c d => ok (Sum.inl (a1, b1, c, d))
+      | _ => ok (Sum.inr false)
+    | expr_ast.Node.Lam a1 b1 =>
+      match b with
+      | expr_ast.Node.Lam c d => ok (Sum.inl (a1, b1, c, d))
+      | _ => ok (Sum.inr false)
+    | expr_ast.Node.Pi a1 b1 =>
+      match b with
+      | expr_ast.Node.Pi c d => ok (Sum.inl (a1, b1, c, d))
+      | _ => ok (Sum.inr false)
+    | expr_ast.Node.Let a1 v b1 =>
+      match b with
+      | expr_ast.Node.Let c w d =>
+        do
+        let b2 ← lift (core.cmp.impls.PartialEqU32.eq a1 c)
+        if b2
+        then
+          let b3 ← lift (core.cmp.impls.PartialEqU32.eq v w)
+          if b3
+          then
+            let equal ← lift (core.cmp.impls.PartialEqU32.eq b1 d)
+            ok (Sum.inr equal)
+          else ok (Sum.inr false)
+        else ok (Sum.inr false)
+      | _ => ok (Sum.inr false)
+    | expr_ast.Node.Proj n i a1 =>
+      match b with
+      | expr_ast.Node.Proj m j b1 =>
+        do
+        let b2 ← lift (core.cmp.impls.PartialEqU32.eq n m)
+        if b2
+        then
+          let b3 ← lift (core.cmp.impls.PartialEqU32.eq i j)
+          if b3
+          then
+            let equal ← lift (core.cmp.impls.PartialEqU32.eq a1 b1)
+            ok (Sum.inr equal)
+          else ok (Sum.inr false)
+        else ok (Sum.inr false)
+      | _ => ok (Sum.inr false)
+    | expr_ast.Node.Nat a1 =>
+      match b with
+      | expr_ast.Node.Nat b1 =>
+        do
+        let bu ← lift (alloc.sync.Arc.deref a1)
+        let bu1 ← lift (alloc.sync.Arc.deref b1)
+        let equal ←
+          num_bigint.biguint.BigUint.Insts.CoreCmpPartialEqBigUint.eq bu bu1
+        ok (Sum.inr equal)
+      | _ => ok (Sum.inr false)
+    | expr_ast.Node.Str a1 =>
+      match b with
+      | expr_ast.Node.Str b1 =>
+        do
+        let s1 ← lift (alloc.sync.Arc.deref a1)
+        let s2 ← alloc.string.String.as_str s1
+        let s3 ← lift (alloc.sync.Arc.deref b1)
+        let s4 ← alloc.string.String.as_str s3
+        let equal ← Str.Insts.CoreCmpPartialEqStr.eq s2 s4
+        ok (Sum.inr equal)
+      | _ => ok (Sum.inr false)
+  match s with
+  | Sum.inl t =>
+    let (a1, b1, c, d) := t
+    let b2 ← lift (core.cmp.impls.PartialEqU32.eq a1 c)
+    if b2
+    then lift (core.cmp.impls.PartialEqU32.eq b1 d)
+    else ok false
+  | Sum.inr b1 => ok b1
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::matches_hint]:
     Source: 'src/scope_backend.rs', lines 403:4-408:5 -/
@@ -6368,6 +3543,3827 @@ def term.Terms.node
       "expression construction exhausted its representation or used an invalid child")
   ok (i, { self with scope := s })
 
+/-- [leap_kernel::term::{leap_kernel::term::Terms}::constant]:
+    Source: 'src/term.rs', lines 265:4-267:5 -/
+def term.Terms.constant
+  (self : term.Terms) (n : Std.U32) (us : Slice Std.U32) :
+  Result (Std.U32 × term.Terms)
+  := do
+  let ua ← term.universe_args us
+  term.Terms.node self (expr_ast.Node.Const n ua)
+
+/-- [leap_kernel::term::{impl core::ops::deref::Deref<leap_kernel::scope_backend::Storage> for leap_kernel::term::Terms}::deref]:
+    Source: 'src/term.rs', lines 85:4-87:5
+    Visibility: public -/
+def term.Terms.Insts.CoreOpsDerefDerefStorage.deref
+  (self : term.Terms) : Result scope_backend.Storage := do
+  ok self.scope
+
+/-- Trait implementation: [alloc::alloc::{impl core::alloc::AllocatorClone for alloc::alloc::Global}]
+    Source: '/rustc/library/alloc/src/alloc.rs', lines 62:0-62:50
+    Name pattern: [core::alloc::AllocatorClone<alloc::alloc::Global>] -/
+@[reducible, rust_trait_impl
+  "core::alloc::AllocatorClone<alloc::alloc::Global>"]
+def alloc.alloc.Global.Insts.CoreAllocAllocatorClone :
+  core.alloc.AllocatorClone alloc.alloc.Global := {
+  cloneCloneInst := core.clone.CloneGlobal
+}
+
+/-- [leap_kernel::expr_ast::universe_args::{impl core::clone::Clone for leap_kernel::expr_ast::universe_args::UniverseArgs}::clone]:
+    Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/universe_args.rs', lines 77:0-86:1
+    Visibility: public -/
+def expr_ast.universe_args.UniverseArgs.Insts.CoreCloneClone.clone
+  (self : expr_ast.universe_args.UniverseArgs) :
+  Result expr_ast.universe_args.UniverseArgs
+  := do
+  match self with
+  | none => ok none
+  | some values => let a ← lift (alloc.sync.Arc.clone values)
+                   ok (some a)
+
+/-- [leap_kernel::expr_ast::{impl core::clone::Clone for leap_kernel::expr_ast::Node}::clone]:
+    Source: 'src/expr_ast.rs', lines 10:13-10:18
+    Visibility: public -/
+def expr_ast.Node.Insts.CoreCloneClone.clone
+  (self : expr_ast.Node) : Result expr_ast.Node := do
+  match self with
+  | expr_ast.Node.Bound __self_0 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    ok (expr_ast.Node.Bound i)
+  | expr_ast.Node.Free __self_0 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    ok (expr_ast.Node.Free i)
+  | expr_ast.Node.Sort __self_0 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    ok (expr_ast.Node.Sort i)
+  | expr_ast.Node.Const __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    let ua ←
+      expr_ast.universe_args.UniverseArgs.Insts.CoreCloneClone.clone __self_1
+    ok (expr_ast.Node.Const i ua)
+  | expr_ast.Node.App __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
+    ok (expr_ast.Node.App i i1)
+  | expr_ast.Node.Lam __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
+    ok (expr_ast.Node.Lam i i1)
+  | expr_ast.Node.Pi __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
+    ok (expr_ast.Node.Pi i i1)
+  | expr_ast.Node.Let __self_0 __self_1 __self_2 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
+    let i2 ← lift (core.clone.impls.CloneU32.clone __self_2)
+    ok (expr_ast.Node.Let i i1 i2)
+  | expr_ast.Node.Proj __self_0 __self_1 __self_2 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
+    let i2 ← lift (core.clone.impls.CloneU32.clone __self_2)
+    ok (expr_ast.Node.Proj i i1 i2)
+  | expr_ast.Node.Nat __self_0 =>
+    let a ← lift (alloc.sync.Arc.clone __self_0)
+    ok (expr_ast.Node.Nat a)
+  | expr_ast.Node.Str __self_0 =>
+    let a ← lift (alloc.sync.Arc.clone __self_0)
+    ok (expr_ast.Node.Str a)
+
+/-- [leap_kernel::error::{leap_kernel::error::Importer<'_0>}::level]: loop 0:
+    Source: 'src/error.rs', lines 463:8-488:9 -/
+@[rust_loop]
+def error.Importer.level_loop
+  (ret : alloc.vec.Vec (Std.U32 × Bool)) (i : error.Importer) :
+  Result error.Importer
+  := do
+  let (o, ret1) ← alloc.vec.Vec.pop alloc.alloc.Global ret
+  match o with
+  | none => ok i
+  | some p =>
+    let (l, ready) := p
+    let b ←
+      std.collections.hash.map.HashMap.contains_key core.cmp.EqU32
+        U32.Insts.CoreHashHash
+        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+        (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
+        core.cmp.EqU32 i.levels l
+    if b
+    then error.Importer.level_loop ret1 i
+    else
+      let i1 ← lift (UScalar.cast .Usize l)
+      let node ←
+        verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          i.source.u.levels i1
+      if ready
+      then
+        let node1 ←
+          match node with
+          | level_ast.Univ.Zero => ok level_ast.Univ.Zero
+          | level_ast.Univ.Param _ => ok node
+          | level_ast.Univ.Succ a =>
+            do
+            let i2 ←
+              std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                core.cmp.EqU32 U32.Insts.CoreHashHash
+                (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                U32.Insts.CoreHashHash
+                rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                i.levels a
+            ok (level_ast.Univ.Succ i2)
+          | level_ast.Univ.Max a b1 =>
+            do
+            let i2 ←
+              std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                core.cmp.EqU32 U32.Insts.CoreHashHash
+                (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                U32.Insts.CoreHashHash
+                rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                i.levels a
+            let i3 ←
+              std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                core.cmp.EqU32 U32.Insts.CoreHashHash
+                (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                U32.Insts.CoreHashHash
+                rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                i.levels b1
+            ok (level_ast.Univ.Max i2 i3)
+          | level_ast.Univ.IMax a b1 =>
+            do
+            let i2 ←
+              std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                core.cmp.EqU32 U32.Insts.CoreHashHash
+                (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                U32.Insts.CoreHashHash
+                rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                i.levels a
+            let i3 ←
+              std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                core.cmp.EqU32 U32.Insts.CoreHashHash
+                (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                U32.Insts.CoreHashHash
+                rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                i.levels b1
+            ok (level_ast.Univ.IMax i2 i3)
+        let (out, u) ← term.Universes.level i.target.u node1
+        let (_, hm) ←
+          std.collections.hash.map.HashMap.insert core.cmp.EqU32
+            U32.Insts.CoreHashHash
+            rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+            i.levels l out
+        error.Importer.level_loop ret1
+          { i with target := { i.target with u }, levels := hm }
+      else
+        let ret2 ← alloc.vec.Vec.push ret1 (l, true)
+        let s ←
+          match node with
+          | level_ast.Univ.Succ a =>
+            do
+            let ret3 ← alloc.vec.Vec.push ret2 (a, false)
+            ok (Sum.inr ret3)
+          | level_ast.Univ.Max a b1 => ok (Sum.inl (a, b1))
+          | level_ast.Univ.IMax a b1 => ok (Sum.inl (a, b1))
+          | _ => ok (Sum.inr ret2)
+        let todo ←
+          match s with
+          | Sum.inl p1 =>
+            do
+            let (a, b1) := p1
+            let ret3 ← alloc.vec.Vec.push ret2 (a, false)
+            alloc.vec.Vec.push ret3 (b1, false)
+          | Sum.inr v => ok v
+        error.Importer.level_loop todo i
+partial_fixpoint
+
+/-- [leap_kernel::error::{leap_kernel::error::Importer<'_0>}::level]:
+    Source: 'src/error.rs', lines 461:4-490:5 -/
+def error.Importer.level
+  (self : error.Importer) (root : Std.U32) :
+  Result (Std.U32 × error.Importer)
+  := do
+  let y ←
+    lift (Std.Array.to_slice (Array.make 1#usize [ (root, false) ] : Array
+      (Std.U32 × Bool) 1#usize))
+  let ret := alloc.slice.Slice.into_vec y
+  let i ← error.Importer.level_loop ret self
+  let i1 ←
+    std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+      core.cmp.EqU32 U32.Insts.CoreHashHash (core.borrow.Borrow.Blanket
+      Std.U32) core.cmp.EqU32 U32.Insts.CoreHashHash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher i.levels root
+  ok (i1, i)
+
+/-- [leap_kernel::error::{leap_kernel::error::Importer<'_0>}::expr]: loop 1:
+    Source: 'src/error.rs', lines 519:20-521:21 -/
+@[rust_loop]
+def error.Importer.expr_loop0_loop0
+  (iter : core.slice.iter.Iter Std.U32) (self : error.Importer)
+  (root : Std.U32) (todo : alloc.vec.Vec (Std.U32 × Bool)) (e : Std.U32)
+  (ready : Bool) (e1 : Std.U32) (ready1 : Bool) (n : Std.U32) (n1 : Std.U32)
+  (us : expr_ast.universe_args.UniverseArgs) (imported : alloc.vec.Vec Std.U32)
+  (s : Slice Std.U32) (t : term.Terms) (t1 : term.Terms) :
+  Result (error.Importer × (alloc.vec.Vec Std.U32))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (self, imported)
+  | some level =>
+    let (i, self1) ← error.Importer.level self level
+    let imported1 ← alloc.vec.Vec.push imported i
+    error.Importer.expr_loop0_loop0 iter1 self1 root todo e ready e1 ready1 n
+      n1 us imported1 s t t1
+partial_fixpoint
+
+/-- [leap_kernel::error::{leap_kernel::error::Importer<'_0>}::expr]: loop 0:
+    Source: 'src/error.rs', lines 493:8-536:9 -/
+@[rust_loop]
+def error.Importer.expr_loop0
+  (ret : alloc.vec.Vec (Std.U32 × Bool)) (i : error.Importer) (root : Std.U32)
+  (t : term.Terms) :
+  Result error.Importer
+  := do
+  let (o, ret1) ← alloc.vec.Vec.pop alloc.alloc.Global ret
+  match o with
+  | none => ok i
+  | some p =>
+    let (e, ready) := p
+    let b ←
+      std.collections.hash.map.HashMap.contains_key core.cmp.EqU32
+        U32.Insts.CoreHashHash
+        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+        (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
+        core.cmp.EqU32 i.exprs e
+    let s : _root_.Sum (error.Importer × (alloc.vec.Vec (Std.U32 × Bool)))
+      (error.Importer × Std.U32 × (alloc.vec.Vec (Std.U32 × Bool)) ×
+      term.Terms) ←
+      if b
+      then ok (Sum.inl (i, ret1))
+      else
+        do
+        let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref i.source
+        let i1 ← lift (UScalar.cast .Usize e)
+        let n ←
+          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index s1.nodes i1
+        let node ← expr_ast.Node.Insts.CoreCloneClone.clone n
+        let s2 ←
+          if ready
+          then
+            do
+            let s3 : _root_.Sum (_ × _ × expr_ast.Node) _ ←
+              match node with
+              | expr_ast.Node.Sort l =>
+                do
+                let (i2, self) ← error.Importer.level i l
+                ok (Sum.inl (self, ret1, expr_ast.Node.Sort i2))
+              | expr_ast.Node.Const n1 us =>
+                do
+                let s4 ←
+                  expr_ast.universe_args.UniverseArgs.Insts.CoreOpsDerefDerefSliceU32.deref
+                    us
+                let i2 := Slice.len s4
+                let imported := alloc.vec.Vec.with_capacity Std.U32 i2
+                let iter ← core.slice.Slice.iter s4
+                let (i3, us1) ←
+                  error.Importer.expr_loop0_loop0 iter i root ret1 e ready e
+                    ready n1 n1 us imported s4 t i.source
+                let s5 := alloc.vec.Vec.deref us1
+                let (out, t1) ← term.Terms.constant i3.target n1 s5
+                let (_, hm) ←
+                  std.collections.hash.map.HashMap.insert core.cmp.EqU32
+                    U32.Insts.CoreHashHash
+                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                    i3.exprs e out
+                ok (Sum.inr ({ i3 with target := t1, exprs := hm }, ret1))
+              | expr_ast.Node.App a b1 =>
+                do
+                let i2 ←
+                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                    core.cmp.EqU32 U32.Insts.CoreHashHash
+                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                    U32.Insts.CoreHashHash
+                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                    i.exprs a
+                let i3 ←
+                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                    core.cmp.EqU32 U32.Insts.CoreHashHash
+                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                    U32.Insts.CoreHashHash
+                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                    i.exprs b1
+                ok (Sum.inl (i, ret1, expr_ast.Node.App i2 i3))
+              | expr_ast.Node.Lam a b1 =>
+                do
+                let i2 ←
+                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                    core.cmp.EqU32 U32.Insts.CoreHashHash
+                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                    U32.Insts.CoreHashHash
+                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                    i.exprs a
+                let i3 ←
+                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                    core.cmp.EqU32 U32.Insts.CoreHashHash
+                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                    U32.Insts.CoreHashHash
+                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                    i.exprs b1
+                ok (Sum.inl (i, ret1, expr_ast.Node.Lam i2 i3))
+              | expr_ast.Node.Pi a b1 =>
+                do
+                let i2 ←
+                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                    core.cmp.EqU32 U32.Insts.CoreHashHash
+                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                    U32.Insts.CoreHashHash
+                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                    i.exprs a
+                let i3 ←
+                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                    core.cmp.EqU32 U32.Insts.CoreHashHash
+                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                    U32.Insts.CoreHashHash
+                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                    i.exprs b1
+                ok (Sum.inl (i, ret1, expr_ast.Node.Pi i2 i3))
+              | expr_ast.Node.Let a b1 c =>
+                do
+                let i2 ←
+                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                    core.cmp.EqU32 U32.Insts.CoreHashHash
+                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                    U32.Insts.CoreHashHash
+                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                    i.exprs a
+                let i3 ←
+                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                    core.cmp.EqU32 U32.Insts.CoreHashHash
+                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                    U32.Insts.CoreHashHash
+                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                    i.exprs b1
+                let i4 ←
+                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                    core.cmp.EqU32 U32.Insts.CoreHashHash
+                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                    U32.Insts.CoreHashHash
+                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                    i.exprs c
+                ok (Sum.inl (i, ret1, expr_ast.Node.Let i2 i3 i4))
+              | expr_ast.Node.Proj n1 i2 a =>
+                do
+                let i3 ←
+                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                    core.cmp.EqU32 U32.Insts.CoreHashHash
+                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                    U32.Insts.CoreHashHash
+                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                    i.exprs a
+                ok (Sum.inl (i, ret1, expr_ast.Node.Proj n1 i2 i3))
+              | _ => ok (Sum.inl (i, ret1, node))
+            match s3 with
+            | Sum.inl t1 =>
+              let (self, todo, node1) := t1
+              let (out, t2) ← term.Terms.node self.target node1
+              let (_, hm) ←
+                std.collections.hash.map.HashMap.insert core.cmp.EqU32
+                  U32.Insts.CoreHashHash
+                  rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                  self.exprs e out
+              ok (Sum.inr ({ self with target := t2, exprs := hm }, root, todo,
+                t))
+            | Sum.inr p1 => ok (Sum.inl p1)
+          else
+            do
+            let ret2 ← alloc.vec.Vec.push ret1 (e, true)
+            let s3 ←
+              match node with
+              | expr_ast.Node.App a b1 => ok (Sum.inl (a, b1))
+              | expr_ast.Node.Lam a b1 => ok (Sum.inl (a, b1))
+              | expr_ast.Node.Pi a b1 => ok (Sum.inl (a, b1))
+              | expr_ast.Node.Let a b1 c =>
+                do
+                let ret3 ← alloc.vec.Vec.push ret2 (a, false)
+                let ret4 ← alloc.vec.Vec.push ret3 (b1, false)
+                let ret5 ← alloc.vec.Vec.push ret4 (c, false)
+                ok (Sum.inr ret5)
+              | expr_ast.Node.Proj _ _ a =>
+                do
+                let ret3 ← alloc.vec.Vec.push ret2 (a, false)
+                ok (Sum.inr ret3)
+              | _ => ok (Sum.inr ret2)
+            let todo ←
+              match s3 with
+              | Sum.inl p1 =>
+                do
+                let (a, b1) := p1
+                let ret3 ← alloc.vec.Vec.push ret2 (a, false)
+                alloc.vec.Vec.push ret3 (b1, false)
+              | Sum.inr v => ok v
+            ok (Sum.inl (i, todo))
+        match s2 with
+        | Sum.inl _ => ok s2
+        | Sum.inr _ => ok s2
+    match s with
+    | Sum.inl p1 =>
+      let (i1, todo) := p1
+      error.Importer.expr_loop0 todo i1 root t
+    | Sum.inr t1 =>
+      let (i1, i2, v, t2) := t1
+      error.Importer.expr_loop0 v i1 i2 t2
+partial_fixpoint
+
+/-- [leap_kernel::error::{leap_kernel::error::Importer<'_0>}::expr]:
+    Source: 'src/error.rs', lines 491:4-538:5 -/
+def error.Importer.expr
+  (self : error.Importer) (root : Std.U32) :
+  Result (Std.U32 × error.Importer)
+  := do
+  let y ←
+    lift (Std.Array.to_slice (Array.make 1#usize [ (root, false) ] : Array
+      (Std.U32 × Bool) 1#usize))
+  let ret := alloc.slice.Slice.into_vec y
+  let i ← error.Importer.expr_loop0 ret self root self.source
+  let i1 ←
+    std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+      core.cmp.EqU32 U32.Insts.CoreHashHash (core.borrow.Borrow.Blanket
+      Std.U32) core.cmp.EqU32 U32.Insts.CoreHashHash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher i.exprs root
+  ok (i1, i)
+
+/-- [leap_kernel::error::{leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}::diagnostic_mut]:
+    Source: 'src/error.rs', lines 331:4-335:5 -/
+def error.ErrorDiagnostic.diagnostic_mut
+  (self : error_ast.Error error.Diagnostic) :
+  Result (error.Diagnostic × (error.Diagnostic → error_ast.Error
+    error.Diagnostic))
+  := do
+  match self with
+  | error_ast.Error.Invalid d => ok (d, error_ast.Error.Invalid)
+  | error_ast.Error.Unsupported d => ok (d, error_ast.Error.Unsupported)
+
+/-- [leap_kernel::error::{leap_kernel::error::LocalDeclaration}::import_exprs]:
+    Source: 'src/error.rs', lines 45:4-56:5 -/
+def error.LocalDeclaration.import_exprs
+  (self : error.LocalDeclaration) (importer : error.Importer) :
+  Result (error.LocalDeclaration × error.Importer)
+  := do
+  let (ty, importer1) ← error.Importer.expr importer self.ty
+  let (importer2, value) ←
+    match self.value with
+    | none => ok (importer1, none)
+    | some value1 =>
+      do
+      let (i, importer3) ← error.Importer.expr importer1 value1
+      ok (importer3, some i)
+  match self.binder with
+  | none => ok ({ self with ty, value }, importer2)
+  | some binder =>
+    let (i, importer3) ← error.Importer.expr importer2 binder
+    ok ({ self with ty, value, binder := (some i) }, importer3)
+
+/-- [leap_kernel::error::{leap_kernel::error::LocalContext}::import_exprs]: loop 0:
+    Source: 'src/error.rs', lines 34:8-36:9 -/
+@[rust_loop]
+def error.LocalContext.import_exprs_loop0
+  (iter : alloc.vec.into_iter.IntoIter error.LocalDeclaration)
+  (importer : error.Importer) (locals : alloc.vec.Vec error.LocalDeclaration) :
+  Result (error.Importer × (alloc.vec.Vec error.LocalDeclaration))
+  := do
+  let (o, iter1) ← alloc.vec.into_iter.IteratorIntoIter.next iter
+  match o with
+  | none => ok (importer, locals)
+  | some «local» =>
+    let (ld, importer1) ← error.LocalDeclaration.import_exprs «local» importer
+    let locals1 ← alloc.vec.Vec.push locals ld
+    error.LocalContext.import_exprs_loop0 iter1 importer1 locals1
+partial_fixpoint
+
+/-- [leap_kernel::error::{leap_kernel::error::LocalContext}::import_exprs]: loop 1:
+    Source: 'src/error.rs', lines 38:8-40:9 -/
+@[rust_loop]
+def error.LocalContext.import_exprs_loop1
+  (iter : alloc.vec.into_iter.IntoIter error.LocalDeclaration)
+  (importer : error.Importer) (bound : alloc.vec.Vec error.LocalDeclaration) :
+  Result (error.Importer × (alloc.vec.Vec error.LocalDeclaration))
+  := do
+  let (o, iter1) ← alloc.vec.into_iter.IteratorIntoIter.next iter
+  match o with
+  | none => ok (importer, bound)
+  | some «local» =>
+    let (ld, importer1) ← error.LocalDeclaration.import_exprs «local» importer
+    let bound1 ← alloc.vec.Vec.push bound ld
+    error.LocalContext.import_exprs_loop1 iter1 importer1 bound1
+partial_fixpoint
+
+/-- [leap_kernel::error::{leap_kernel::error::LocalContext}::import_exprs]:
+    Source: 'src/error.rs', lines 32:4-42:5 -/
+def error.LocalContext.import_exprs
+  (self : error.LocalContext) (importer : error.Importer) :
+  Result (error.LocalContext × error.Importer)
+  := do
+  let i := alloc.vec.Vec.len self.locals
+  let locals := alloc.vec.Vec.with_capacity error.LocalDeclaration i
+  let iter ← alloc.vec.IntoIteratorVec.into_iter self.locals
+  let (i1, locals1) ←
+    error.LocalContext.import_exprs_loop0 iter importer locals
+  let i2 := alloc.vec.Vec.len self.bound
+  let bound := alloc.vec.Vec.with_capacity error.LocalDeclaration i2
+  let iter1 ← alloc.vec.IntoIteratorVec.into_iter self.bound
+  let (i3, bound1) ← error.LocalContext.import_exprs_loop1 iter1 i1 bound
+  ok ({ locals := locals1, bound := bound1 }, i3)
+
+/-- [leap_kernel::error::{leap_kernel::error::KernelException}::import_exprs]:
+    Source: 'src/error.rs', lines 134:4-177:5 -/
+def error.KernelException.import_exprs
+  (self : error.KernelException) (importer : error.Importer) :
+  Result (error.KernelException × error.Importer)
+  := do
+  match self with
+  | error.KernelException.DeclTypeMismatch declaration1 given_type =>
+    match declaration1 with
+    | declaration.Declaration.Definition signature value hints safety =>
+      let (i, importer1) ← error.Importer.expr importer signature.ty
+      let (i1, importer2) ← error.Importer.expr importer1 value
+      let (i2, importer3) ← error.Importer.expr importer2 given_type
+      ok (error.KernelException.DeclTypeMismatch
+        (declaration.Declaration.Definition { signature with ty := i } i1 hints
+        safety) i2, importer3)
+    | declaration.Declaration.Theorem signature value =>
+      let (i, importer1) ← error.Importer.expr importer signature.ty
+      let (i1, importer2) ← error.Importer.expr importer1 value
+      let (i2, importer3) ← error.Importer.expr importer2 given_type
+      ok (error.KernelException.DeclTypeMismatch
+        (declaration.Declaration.Theorem { signature with ty := i } i1) i2,
+        importer3)
+    | declaration.Declaration.Opaque signature value unsafe_ =>
+      let (i, importer1) ← error.Importer.expr importer signature.ty
+      let (i1, importer2) ← error.Importer.expr importer1 value
+      let (i2, importer3) ← error.Importer.expr importer2 given_type
+      ok (error.KernelException.DeclTypeMismatch
+        (declaration.Declaration.Opaque { signature with ty := i } i1 unsafe_)
+        i2, importer3)
+    | _ => fail panic
+  | error.KernelException.DeclHasMVars «name» expr =>
+    let (i, importer1) ← error.Importer.expr importer expr
+    ok (error.KernelException.DeclHasMVars «name» i, importer1)
+  | error.KernelException.DeclHasFVars «name» expr =>
+    let (i, importer1) ← error.Importer.expr importer expr
+    ok (error.KernelException.DeclHasFVars «name» i, importer1)
+  | error.KernelException.FunExpected lctx expr =>
+    let (lc, importer1) ← error.LocalContext.import_exprs lctx importer
+    let (i, importer2) ← error.Importer.expr importer1 expr
+    ok (error.KernelException.FunExpected lc i, importer2)
+  | error.KernelException.TypeExpected lctx expr =>
+    let (lc, importer1) ← error.LocalContext.import_exprs lctx importer
+    let (i, importer2) ← error.Importer.expr importer1 expr
+    ok (error.KernelException.TypeExpected lc i, importer2)
+  | error.KernelException.LetTypeMismatch lctx binder given_type expected_type
+    =>
+    let (lc, importer1) ← error.LocalContext.import_exprs lctx importer
+    let (i, importer2) ← error.Importer.expr importer1 binder
+    let (i1, importer3) ← error.Importer.expr importer2 given_type
+    let (i2, importer4) ← error.Importer.expr importer3 expected_type
+    ok (error.KernelException.LetTypeMismatch lc i i1 i2, importer4)
+  | error.KernelException.ExprTypeMismatch lctx expr expected_type =>
+    let (lc, importer1) ← error.LocalContext.import_exprs lctx importer
+    let (i, importer2) ← error.Importer.expr importer1 expr
+    let (i1, importer3) ← error.Importer.expr importer2 expected_type
+    ok (error.KernelException.ExprTypeMismatch lc i i1, importer3)
+  | error.KernelException.AppTypeMismatch lctx app fn_type arg_type =>
+    let (lc, importer1) ← error.LocalContext.import_exprs lctx importer
+    let (i, importer2) ← error.Importer.expr importer1 app
+    let (i1, importer3) ← error.Importer.expr importer2 fn_type
+    let (i2, importer4) ← error.Importer.expr importer3 arg_type
+    ok (error.KernelException.AppTypeMismatch lc i i1 i2, importer4)
+  | error.KernelException.InvalidProj lctx proj =>
+    let (lc, importer1) ← error.LocalContext.import_exprs lctx importer
+    let (i, importer2) ← error.Importer.expr importer1 proj
+    ok (error.KernelException.InvalidProj lc i, importer2)
+  | error.KernelException.ThmTypeIsNotProp «name» ty =>
+    let (i, importer1) ← error.Importer.expr importer ty
+    ok (error.KernelException.ThmTypeIsNotProp «name» i, importer1)
+  | error.KernelException.DeterministicTimeout =>
+    ok (error.KernelException.DeterministicTimeout, importer)
+  | error.KernelException.ExcessiveMemory =>
+    ok (error.KernelException.ExcessiveMemory, importer)
+  | error.KernelException.DeepRecursion =>
+    ok (error.KernelException.DeepRecursion, importer)
+  | error.KernelException.Interrupted =>
+    ok (error.KernelException.Interrupted, importer)
+  | _ => ok (self, importer)
+
+/-- [leap_kernel::error::{impl core::clone::Clone for leap_kernel::error::LocalDeclaration}::clone]:
+    Source: 'src/error.rs', lines 20:9-20:14
+    Visibility: public -/
+def error.LocalDeclaration.Insts.CoreCloneClone.clone
+  (self : error.LocalDeclaration) : Result error.LocalDeclaration := do
+  let i ← lift (core.clone.impls.CloneU32.clone self.index)
+  let i1 ← lift (core.clone.impls.CloneU32.clone self.ty)
+  let o ←
+    core.option.Option.Insts.CoreCloneClone.clone core.clone.CloneU32
+      self.value
+  let o1 ←
+    core.option.Option.Insts.CoreCloneClone.clone core.clone.CloneU32
+      self.binder
+  let o2 ←
+    core.option.Option.Insts.CoreCloneClone.clone (BuiltinClone (Std.U32 ×
+      Std.U32)) self.binder_origin
+  ok { index := i, ty := i1, value := o, binder := o1, binder_origin := o2 }
+
+/-- Trait implementation: [leap_kernel::error::{impl core::clone::Clone for leap_kernel::error::LocalDeclaration}]
+    Source: 'src/error.rs', lines 20:9-20:14 -/
+@[reducible]
+def error.LocalDeclaration.Insts.CoreCloneClone : core.clone.Clone
+  error.LocalDeclaration := {
+  clone := error.LocalDeclaration.Insts.CoreCloneClone.clone
+}
+
+/-- [leap_kernel::error::{impl core::clone::Clone for leap_kernel::error::LocalContext}::clone]:
+    Source: 'src/error.rs', lines 15:9-15:14
+    Visibility: public -/
+def error.LocalContext.Insts.CoreCloneClone.clone
+  (self : error.LocalContext) : Result error.LocalContext := do
+  let v ←
+    alloc.vec.CloneVec.clone error.LocalDeclaration.Insts.CoreCloneClone
+      self.locals
+  let v1 ←
+    alloc.vec.CloneVec.clone error.LocalDeclaration.Insts.CoreCloneClone
+      self.bound
+  ok { locals := v, bound := v1 }
+
+/-- [leap_kernel::env::{impl core::clone::Clone for leap_kernel::env::Hints}::clone]:
+    Source: 'src/env.rs', lines 13:9-13:14
+    Visibility: public -/
+def env.Hints.Insts.CoreCloneClone.clone
+  (self : env.Hints) : Result env.Hints := do
+  ok self
+
+/-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Signature}::clone]:
+    Source: 'src/declaration.rs', lines 28:9-28:14
+    Visibility: public -/
+def declaration.Signature.Insts.CoreCloneClone.clone
+  (self : declaration.Signature) : Result declaration.Signature := do
+  let i ← lift (core.clone.impls.CloneU32.clone self.name)
+  let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 self.params
+  let i1 ← lift (core.clone.impls.CloneU32.clone self.ty)
+  ok { «name» := i, params := v, ty := i1 }
+
+/-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::MutualDefinition}::clone]:
+    Source: 'src/declaration.rs', lines 89:9-89:14
+    Visibility: public -/
+def declaration.MutualDefinition.Insts.CoreCloneClone.clone
+  (self : declaration.MutualDefinition) :
+  Result declaration.MutualDefinition
+  := do
+  let s ← declaration.Signature.Insts.CoreCloneClone.clone self.signature
+  let i ← lift (core.clone.impls.CloneU32.clone self.value)
+  let h ← env.Hints.Insts.CoreCloneClone.clone self.hints
+  ok { signature := s, value := i, hints := h }
+
+/-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::MutualDefinition}]
+    Source: 'src/declaration.rs', lines 89:9-89:14 -/
+@[reducible]
+def declaration.MutualDefinition.Insts.CoreCloneClone : core.clone.Clone
+  declaration.MutualDefinition := {
+  clone := declaration.MutualDefinition.Insts.CoreCloneClone.clone
+}
+
+/-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Constructor}::clone]:
+    Source: 'src/declaration.rs', lines 80:9-80:14
+    Visibility: public -/
+def declaration.Constructor.Insts.CoreCloneClone.clone
+  (self : declaration.Constructor) : Result declaration.Constructor := do
+  let s ← declaration.Signature.Insts.CoreCloneClone.clone self.signature
+  let i ← lift (core.clone.impls.CloneU32.clone self.fields)
+  let b ← lift (core.clone.impls.CloneBool.clone self.unsafe_)
+  ok { signature := s, fields := i, unsafe_ := b }
+
+/-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Constructor}]
+    Source: 'src/declaration.rs', lines 80:9-80:14 -/
+@[reducible]
+def declaration.Constructor.Insts.CoreCloneClone : core.clone.Clone
+  declaration.Constructor := {
+  clone := declaration.Constructor.Insts.CoreCloneClone.clone
+}
+
+/-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Inductive}::clone]:
+    Source: 'src/declaration.rs', lines 72:9-72:14
+    Visibility: public -/
+def declaration.Inductive.Insts.CoreCloneClone.clone
+  (self : declaration.Inductive) : Result declaration.Inductive := do
+  let s ← declaration.Signature.Insts.CoreCloneClone.clone self.signature
+  let i ← lift (core.clone.impls.CloneU32.clone self.indices)
+  let v ←
+    alloc.vec.CloneVec.clone declaration.Constructor.Insts.CoreCloneClone
+      self.constructors
+  let b ← lift (core.clone.impls.CloneBool.clone self.unsafe_)
+  ok { signature := s, indices := i, constructors := v, unsafe_ := b }
+
+/-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Inductive}]
+    Source: 'src/declaration.rs', lines 72:9-72:14 -/
+@[reducible]
+def declaration.Inductive.Insts.CoreCloneClone : core.clone.Clone
+  declaration.Inductive := {
+  clone := declaration.Inductive.Insts.CoreCloneClone.clone
+}
+
+/-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::InductiveBlock}::clone]:
+    Source: 'src/declaration.rs', lines 63:9-63:14
+    Visibility: public -/
+def declaration.InductiveBlock.Insts.CoreCloneClone.clone
+  (self : declaration.InductiveBlock) : Result declaration.InductiveBlock := do
+  let i ← lift (core.clone.impls.CloneU32.clone self.params)
+  let v ←
+    alloc.vec.CloneVec.clone declaration.Inductive.Insts.CoreCloneClone
+      self.types
+  ok { params := i, types := v }
+
+/-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::QuotientKind}::clone]:
+    Source: 'src/declaration.rs', lines 43:9-43:14
+    Visibility: public -/
+def declaration.QuotientKind.Insts.CoreCloneClone.clone
+  (self : declaration.QuotientKind) : Result declaration.QuotientKind := do
+  ok self
+
+/-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Safety}::clone]:
+    Source: 'src/declaration.rs', lines 36:9-36:14
+    Visibility: public -/
+def declaration.Safety.Insts.CoreCloneClone.clone
+  (self : declaration.Safety) : Result declaration.Safety := do
+  ok self
+
+/-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Declaration}::clone]:
+    Source: 'src/declaration.rs', lines 98:9-98:14
+    Visibility: public -/
+def declaration.Declaration.Insts.CoreCloneClone.clone
+  (self : declaration.Declaration) : Result declaration.Declaration := do
+  match self with
+  | declaration.Declaration.Axiom __self_0 __self_1 =>
+    let s ← declaration.Signature.Insts.CoreCloneClone.clone __self_0
+    let b ← lift (core.clone.impls.CloneBool.clone __self_1)
+    ok (declaration.Declaration.Axiom s b)
+  | declaration.Declaration.Definition __self_0 __self_1 __self_2 __self_3 =>
+    let s ← declaration.Signature.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
+    let h ← env.Hints.Insts.CoreCloneClone.clone __self_2
+    let s1 ← declaration.Safety.Insts.CoreCloneClone.clone __self_3
+    ok (declaration.Declaration.Definition s i h s1)
+  | declaration.Declaration.Theorem __self_0 __self_1 =>
+    let s ← declaration.Signature.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
+    ok (declaration.Declaration.Theorem s i)
+  | declaration.Declaration.Opaque __self_0 __self_1 __self_2 =>
+    let s ← declaration.Signature.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
+    let b ← lift (core.clone.impls.CloneBool.clone __self_2)
+    ok (declaration.Declaration.Opaque s i b)
+  | declaration.Declaration.Inductive __self_0 =>
+    let ib ← declaration.InductiveBlock.Insts.CoreCloneClone.clone __self_0
+    ok (declaration.Declaration.Inductive ib)
+  | declaration.Declaration.Quotient __self_0 __self_1 =>
+    let s ← declaration.Signature.Insts.CoreCloneClone.clone __self_0
+    let qk ← declaration.QuotientKind.Insts.CoreCloneClone.clone __self_1
+    ok (declaration.Declaration.Quotient s qk)
+  | declaration.Declaration.MutualDefinitions __self_0 __self_1 =>
+    let v ←
+      alloc.vec.CloneVec.clone
+        declaration.MutualDefinition.Insts.CoreCloneClone __self_0
+    let s ← declaration.Safety.Insts.CoreCloneClone.clone __self_1
+    ok (declaration.Declaration.MutualDefinitions v s)
+
+/-- [leap_kernel::error::{impl core::clone::Clone for leap_kernel::error::KernelException}::clone]:
+    Source: 'src/error.rs', lines 62:9-62:14
+    Visibility: public -/
+def error.KernelException.Insts.CoreCloneClone.clone
+  (self : error.KernelException) : Result error.KernelException := do
+  match self with
+  | error.KernelException.UnknownConstant __self_0 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    ok (error.KernelException.UnknownConstant i)
+  | error.KernelException.AlreadyDeclared __self_0 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    ok (error.KernelException.AlreadyDeclared i)
+  | error.KernelException.DeclTypeMismatch __self_0 __self_1 =>
+    let d ← declaration.Declaration.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
+    ok (error.KernelException.DeclTypeMismatch d i)
+  | error.KernelException.DeclHasMVars __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
+    ok (error.KernelException.DeclHasMVars i i1)
+  | error.KernelException.DeclHasFVars __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
+    ok (error.KernelException.DeclHasFVars i i1)
+  | error.KernelException.FunExpected __self_0 __self_1 =>
+    let lc ← error.LocalContext.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
+    ok (error.KernelException.FunExpected lc i)
+  | error.KernelException.TypeExpected __self_0 __self_1 =>
+    let lc ← error.LocalContext.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
+    ok (error.KernelException.TypeExpected lc i)
+  | error.KernelException.LetTypeMismatch __self_0 __self_1 __self_2 __self_3
+    =>
+    let lc ← error.LocalContext.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
+    let i1 ← lift (core.clone.impls.CloneU32.clone __self_2)
+    let i2 ← lift (core.clone.impls.CloneU32.clone __self_3)
+    ok (error.KernelException.LetTypeMismatch lc i i1 i2)
+  | error.KernelException.ExprTypeMismatch __self_0 __self_1 __self_2 =>
+    let lc ← error.LocalContext.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
+    let i1 ← lift (core.clone.impls.CloneU32.clone __self_2)
+    ok (error.KernelException.ExprTypeMismatch lc i i1)
+  | error.KernelException.AppTypeMismatch __self_0 __self_1 __self_2 __self_3
+    =>
+    let lc ← error.LocalContext.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
+    let i1 ← lift (core.clone.impls.CloneU32.clone __self_2)
+    let i2 ← lift (core.clone.impls.CloneU32.clone __self_3)
+    ok (error.KernelException.AppTypeMismatch lc i i1 i2)
+  | error.KernelException.InvalidProj __self_0 __self_1 =>
+    let lc ← error.LocalContext.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
+    ok (error.KernelException.InvalidProj lc i)
+  | error.KernelException.ThmTypeIsNotProp __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
+    ok (error.KernelException.ThmTypeIsNotProp i i1)
+  | error.KernelException.Other __self_0 =>
+    let s ← alloc.string.String.Insts.CoreCloneClone.clone __self_0
+    ok (error.KernelException.Other s)
+  | error.KernelException.DeterministicTimeout =>
+    ok error.KernelException.DeterministicTimeout
+  | error.KernelException.ExcessiveMemory =>
+    ok error.KernelException.ExcessiveMemory
+  | error.KernelException.DeepRecursion =>
+    ok error.KernelException.DeepRecursion
+  | error.KernelException.Interrupted => ok error.KernelException.Interrupted
+
+/-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Signature}]
+    Source: 'src/declaration.rs', lines 28:9-28:14 -/
+@[reducible]
+def declaration.Signature.Insts.CoreCloneClone : core.clone.Clone
+  declaration.Signature := {
+  clone := declaration.Signature.Insts.CoreCloneClone.clone
+}
+
+/-- [leap_kernel::error::{leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}::import]: loop 0:
+    Source: 'src/error.rs', lines 379:12-383:13 -/
+@[rust_loop]
+def error.ErrorDiagnostic.import_loop
+  (v : alloc.vec.Vec declaration.Signature) (importer : error.Importer)
+  (index : Std.Usize) :
+  Result ((alloc.vec.Vec declaration.Signature) × error.Importer)
+  := do
+  let i := alloc.vec.Vec.len v
+  if index < i
+  then
+    let s ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        declaration.Signature) v index
+    let (i1, importer1) ← error.Importer.expr importer s.ty
+    let (s1, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        declaration.Signature) v index
+    let index1 ← lift (Std.Usize.wrapping_add index 1#usize)
+    let v1 := index_mut_back { s1 with ty := i1 }
+    error.ErrorDiagnostic.import_loop v1 importer1 index1
+  else ok (v, importer)
+partial_fixpoint
+
+/-- [leap_kernel::error::{leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}::import]:
+    Source: 'src/error.rs', lines 366:4-386:5 -/
+def error.ErrorDiagnostic.import
+  (self : error_ast.Error error.Diagnostic) (terms : term.Terms) :
+  Result ((error_ast.Error error.Diagnostic) × term.Terms)
+  := do
+  let (d, diagnostic_mut_back) ← error.ErrorDiagnostic.diagnostic_mut self
+  match d.storage with
+  | none => let self1 := diagnostic_mut_back d
+            ok (self1, terms)
+  | some storage1 =>
+    let (t, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault terms
+    let hm ←
+      std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+        Std.U32 Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+    let ke ←
+      error.KernelException.Insts.CoreCloneClone.clone storage1.exception
+    let ke1 ← error.KernelException.Insts.CoreCloneClone.clone ke
+    let (ke2, importer) ←
+      error.KernelException.import_exprs ke1
+        { source := storage1.terms, target := t, exprs := hm, levels := hm }
+    let v ←
+      alloc.vec.CloneVec.clone declaration.Signature.Insts.CoreCloneClone
+        storage1.provisional_constants
+    let (v1, i) ← error.ErrorDiagnostic.import_loop v importer 0#usize
+    let self1 :=
+      diagnostic_mut_back
+        { d with exception := ke2, provisional_constants := v1 }
+    ok (self1, i.target)
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::settle_batch::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::parse::{leap_kernel::parse::Input}::settle_batch::{closure}<'_0>}::call_once]:
+    Source: 'src/parse.rs', lines 1843:24-1846:9 -/
+def
+  parse.Input.settle_batch.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
+  (c : parse.Input.settle_batch.closure)
+  (tupled_args : error_ast.Error error.Diagnostic) :
+  Result ((error_ast.Error error.Diagnostic) ×
+    parse.Input.settle_batch.closure)
+  := do
+  let (tupled_args1, t) ← error.ErrorDiagnostic.import tupled_args c
+  ok (tupled_args1, t)
+
+/-- [core::result::{core::result::Result<T, E>}::map_err::<_, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>, leap_kernel::parse::{leap_kernel::parse::Input}::settle_batch::{closure}<_>>]:
+    Source: '/rustc/library/core/src/result.rs', lines 961:4-963:53
+    Name pattern: [core::result::{core::result::Result<@T, @E>}::map_err]
+    Visibility: public -/
+@[rust_fun "core::result::{core::result::Result<@T, @E>}::map_err"]
+def
+  core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure
+  {T0 : Type _}
+  (self : core.result.Result T0 (error_ast.Error error.Diagnostic))
+  (op : parse.Input.settle_batch.closure) :
+  Result ((core.result.Result T0 (error_ast.Error error.Diagnostic)) ×
+    parse.Input.settle_batch.closure)
+  := do
+  let (r, b, back) ←
+    match self with
+    | core.result.Result.Ok _ => ok (self, true, op)
+    | core.result.Result.Err e =>
+      do
+      let (e1, c) ←
+        parse.Input.settle_batch.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
+          op e
+      ok (core.result.Result.Err e1, false, c)
+  if b
+  then ok (r, back)
+  else ok (r, back)
+
+/-- [core::result::{core::result::Result<T, E>}::and_then]:
+    Source: '/rustc/library/core/src/result.rs', lines 1485:4-1487:64
+    Name pattern: [core::result::{core::result::Result<@T, @E>}::and_then]
+    Visibility: public -/
+@[rust_fun "core::result::{core::result::Result<@T, @E>}::and_then"]
+def core.result.Result.and_then
+  {T : Type _} {E : Type _} {U : Type _} {F : Type _}
+  (opsfunctionFnOnceFTupleTResultInst : core.ops.function.FnOnce F T
+  (core.result.Result U E)) (self : core.result.Result T E) (op : F) :
+  Result (core.result.Result U E)
+  := do
+  let (r, b) ←
+    match self with
+    | core.result.Result.Ok t =>
+      do
+      let r1 ← opsfunctionFnOnceFTupleTResultInst.call_once op t
+      ok (r1, false)
+    | core.result.Result.Err e => ok (core.result.Result.Err e, true)
+  if b
+  then ok r
+  else ok r
+
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::retire]:
+    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 98:0-184:1 -/
+def verified_interner.Interner.retire
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
+  K) (corecloneCloneInst : core.clone.Clone K)
+  (self : verified_interner.Interner K V)
+  (lease : verified_interner.InternerLease) :
+  Result (verified_interner.Interner K V)
+  := do
+  massert (self.leases > 0#usize)
+  let i ← lift (Std.Usize.wrapping_sub self.leases 1#usize)
+  ok { self with leases := i }
+
+/-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::retire]:
+    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 123:0-255:1 -/
+def verified_arena.Arena.retire
+  {T : Type _} (self : verified_arena.Arena T)
+  (lease : verified_arena.ArenaLease) :
+  Result (verified_arena.Arena T)
+  := do
+  massert (self.leases > 0#usize)
+  let i ← lift (Std.Usize.wrapping_sub self.leases 1#usize)
+  ok { self with leases := i }
+
+/-- [leap_kernel::term::{leap_kernel::term::Universes}::retire]:
+    Source: 'src/term.rs', lines 430:4-433:5 -/
+def term.Universes.retire
+  (self : term.Universes) (levels : verified_arena.ArenaLease)
+  (map : verified_interner.InternerLease) :
+  Result term.Universes
+  := do
+  let a ← verified_arena.Arena.retire self.levels levels
+  let i ←
+    verified_interner.Interner.retire level_ast.Univ.Insts.CoreHashHash
+      level_ast.Univ.Insts.CoreCmpEq
+      level_ast.Univ.Insts.Leap_kernelStorageStableHash
+      level_ast.Univ.Insts.CoreCloneClone self.map map
+  ok { levels := a, map := i }
+
+/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::TermHints}::retire]:
+    Source: 'src/scope_backend.rs', lines 199:4-202:5 -/
+def scope_backend.TermHints.retire
+  (self : scope_backend.TermHints) (lease : scope_backend.HintsLease) :
+  Result scope_backend.TermHints
+  := do
+  let i ←
+    verified_interner.Interner.retire U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 self.heads
+      lease.heads
+  let i1 ←
+    verified_interner.Interner.retire U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 self.previous
+      lease.previous
+  ok { self with heads := i, previous := i1 }
+
+/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::retire]:
+    Source: 'src/scope_backend.rs', lines 521:4-525:5 -/
+def scope_backend.Storage.retire
+  (self : scope_backend.Storage) (lease : scope_backend.StorageLease) :
+  Result scope_backend.Storage
+  := do
+  let a ← verified_arena.Arena.retire self.nodes lease.nodes
+  let a1 ← verified_arena.Arena.retire self.meta lease.meta
+  let th ← scope_backend.TermHints.retire self.hints lease.hints
+  ok { self with nodes := a, «meta» := a1, hints := th }
+
+/-- [leap_kernel::term::{leap_kernel::term::Terms}::retire]:
+    Source: 'src/term.rs', lines 153:4-156:5 -/
+def term.Terms.retire
+  (self : term.Terms) (lease : term.TermsLease) : Result term.Terms := do
+  let s ← scope_backend.Storage.retire self.scope lease.scope
+  let u ← term.Universes.retire self.u lease.levels lease.map
+  ok { self with scope := s, u }
+
+/-- [leap_kernel::parse::covered_indices]: loop 1:
+    Source: 'src/parse.rs', lines 2682:8-2684:9 -/
+@[rust_loop]
+def parse.covered_indices_loop0_loop0
+  (iter : core.slice.iter.Iter Std.Usize) (seen : Slice Bool) :
+  Result (Slice Bool)
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok seen
+  | some orig_idx =>
+    let s ← Slice.update seen orig_idx true
+    parse.covered_indices_loop0_loop0 iter1 s
+partial_fixpoint
+
+/-- [leap_kernel::parse::covered_indices]: loop 0:
+    Source: 'src/parse.rs', lines 2678:4-2687:1 -/
+@[rust_loop]
+def parse.covered_indices_loop0
+  (order : Slice Std.Usize)
+  (iter : core.slice.iter.Iter (Std.Usize × Std.Usize)) (seen : Slice Bool) :
+  Result (Bool × (Slice Bool))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (true, seen)
+  | some p =>
+    let (start, «end») := p
+    if start > «end»
+    then ok (false, seen)
+    else
+      let i := Slice.len order
+      if «end» > i
+      then ok (false, seen)
+      else
+        let s ←
+          core.slice.index.Slice.index
+            (core.slice.index.SliceIndexRangeUsizeSlice Std.Usize) order
+            { start, «end» }
+        let iter2 ←
+          SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+            s
+        let seen1 ← parse.covered_indices_loop0_loop0 iter2 seen
+        parse.covered_indices_loop0 order iter1 seen1
+partial_fixpoint
+
+/-- [leap_kernel::parse::covered_indices]:
+    Source: 'src/parse.rs', lines 2677:0-2687:1 -/
+def parse.covered_indices
+  (order : Slice Std.Usize) (covered : Slice (Std.Usize × Std.Usize))
+  (seen : Slice Bool) :
+  Result (Bool × (Slice Bool))
+  := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      covered
+  parse.covered_indices_loop0 order iter seen
+
+/-- [leap_kernel::parse::keep_earliest::{impl core::ops::function::FnOnce<(&'_0 (usize, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>),), bool> for leap_kernel::parse::keep_earliest::{closure}<'_0, '_1>}::call_once]:
+    Source: 'src/parse.rs', lines 2443:32-2443:61 -/
+def
+  parse.keep_earliest.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairUsizeErrorDiagnosticBool.call_once
+  (c : parse.keep_earliest.closure)
+  (tupled_args : (Std.Usize × (error_ast.Error error.Diagnostic))) :
+  Result Bool
+  := do
+  let (best, _) := tupled_args
+  ok (decide (c < best))
+
+/-- Trait implementation: [leap_kernel::parse::keep_earliest::{impl core::ops::function::FnOnce<(&'_0 (usize, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>),), bool> for leap_kernel::parse::keep_earliest::{closure}<'_0, '_1>}]
+    Source: 'src/parse.rs', lines 2443:32-2443:61 -/
+@[reducible]
+def
+  parse.keep_earliest.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairUsizeErrorDiagnosticBool
+  : core.ops.function.FnOnce parse.keep_earliest.closure (Std.Usize ×
+  (error_ast.Error error.Diagnostic)) Bool := {
+  call_once :=
+    parse.keep_earliest.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairUsizeErrorDiagnosticBool.call_once
+}
+
+/-- [leap_kernel::parse::keep_earliest]:
+    Source: 'src/parse.rs', lines 2442:0-2446:1 -/
+def parse.keep_earliest
+  (slot : Option (Std.Usize × (error_ast.Error error.Diagnostic)))
+  (failure : (Std.Usize × (error_ast.Error error.Diagnostic))) :
+  Result (Option (Std.Usize × (error_ast.Error error.Diagnostic)))
+  := do
+  let o ← core.option.Option.as_ref slot
+  let (i, _) := failure
+  let b ←
+    core.option.Option.is_none_or
+      parse.keep_earliest.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairUsizeErrorDiagnosticBool
+      o i
+  if b
+  then ok (some failure)
+  else ok slot
+
+/-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::List}::clone]:
+    Source: 'src/nbe.rs', lines 138:9-138:14
+    Visibility: public -/
+def nbe.List.Insts.CoreCloneClone.clone
+  (self : nbe.List) : Result nbe.List := do
+  ok self
+
+/-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::List}]
+    Source: 'src/nbe.rs', lines 138:9-138:14 -/
+@[reducible]
+def nbe.List.Insts.CoreCloneClone : core.clone.Clone nbe.List := {
+  clone := nbe.List.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::List}]
+    Source: 'src/nbe.rs', lines 138:16-138:20 -/
+@[reducible]
+def nbe.List.Insts.CoreMarkerCopy : core.marker.Copy nbe.List := {
+  cloneInst := nbe.List.Insts.CoreCloneClone
+}
+
+/-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::EnvId}::clone]:
+    Source: 'src/nbe.rs', lines 118:9-118:14
+    Visibility: public -/
+def nbe.EnvId.Insts.CoreCloneClone.clone
+  (self : nbe.EnvId) : Result nbe.EnvId := do
+  ok self
+
+/-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::EnvId}]
+    Source: 'src/nbe.rs', lines 118:9-118:14 -/
+@[reducible]
+def nbe.EnvId.Insts.CoreCloneClone : core.clone.Clone nbe.EnvId := {
+  clone := nbe.EnvId.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::EnvId}]
+    Source: 'src/nbe.rs', lines 118:16-118:20 -/
+@[reducible]
+def nbe.EnvId.Insts.CoreMarkerCopy : core.marker.Copy nbe.EnvId := {
+  cloneInst := nbe.EnvId.Insts.CoreCloneClone
+}
+
+/-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::V}::clone]:
+    Source: 'src/nbe.rs', lines 116:9-116:14
+    Visibility: public -/
+def nbe.V.Insts.CoreCloneClone.clone (self : nbe.V) : Result nbe.V := do
+  ok self
+
+/-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::V}]
+    Source: 'src/nbe.rs', lines 116:9-116:14 -/
+@[reducible]
+def nbe.V.Insts.CoreCloneClone : core.clone.Clone nbe.V := {
+  clone := nbe.V.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::V}]
+    Source: 'src/nbe.rs', lines 116:16-116:20 -/
+@[reducible]
+def nbe.V.Insts.CoreMarkerCopy : core.marker.Copy nbe.V := {
+  cloneInst := nbe.V.Insts.CoreCloneClone
+}
+
+/-- [leap_kernel::error::{leap_kernel::error::Diagnostic}::new]:
+    Source: 'src/error.rs', lines 227:4-235:5 -/
+def error.Diagnostic.new
+  (exception : error.KernelException) (presentation : error.Presentation) :
+  Result error.Diagnostic
+  := do
+  ok
+    {
+      exception,
+      presentation,
+      contexts := (alloc.vec.Vec.new String),
+      storage := none,
+      provisional_constants := (alloc.vec.Vec.new declaration.Signature)
+    }
+
+/-- [leap_kernel::error::{impl core::convert::From<alloc::string::String> for leap_kernel::error::Diagnostic}::from]:
+    Source: 'src/error.rs', lines 213:4-218:5
+    Visibility: public -/
+def error.Diagnostic.Insts.CoreConvertFromString.from
+  (message : String) : Result error.Diagnostic := do
+  let s ← alloc.string.String.Insts.CoreCloneClone.clone message
+  error.Diagnostic.new (error.KernelException.Other s) (error.Presentation.Text
+    message)
+
+/-- Trait implementation: [leap_kernel::error::{impl core::convert::From<alloc::string::String> for leap_kernel::error::Diagnostic}]
+    Source: 'src/error.rs', lines 212:0-219:1 -/
+@[reducible]
+def error.Diagnostic.Insts.CoreConvertFromString : core.convert.From
+  error.Diagnostic String := {
+  «from» := error.Diagnostic.Insts.CoreConvertFromString.from
+}
+
+/-- [leap_kernel::error::{impl core::convert::From<&'_0 str> for leap_kernel::error::Diagnostic}::from]:
+    Source: 'src/error.rs', lines 221:4-223:5
+    Visibility: public -/
+def error.Diagnostic.Insts.CoreConvertFromShared0Str.from
+  (message : Str) : Result error.Diagnostic := do
+  let s ← Str.Insts.AllocBorrowToOwnedString.to_owned message
+  core.convert.IntoFrom.into error.Diagnostic.Insts.CoreConvertFromString s
+
+/-- Trait implementation: [leap_kernel::error::{impl core::convert::From<&'_0 str> for leap_kernel::error::Diagnostic}]
+    Source: 'src/error.rs', lines 220:0-224:1 -/
+@[reducible]
+def error.Diagnostic.Insts.CoreConvertFromShared0Str : core.convert.From
+  error.Diagnostic Str := {
+  «from» := error.Diagnostic.Insts.CoreConvertFromShared0Str.from
+}
+
+/-- [leap_kernel::error::{impl core::convert::From<&'_0 str> for leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}::from]:
+    Source: 'src/error.rs', lines 394:4-396:5
+    Visibility: public -/
+def error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.from
+  (message : Str) : Result (error_ast.Error error.Diagnostic) := do
+  let d ←
+    core.convert.IntoFrom.into error.Diagnostic.Insts.CoreConvertFromShared0Str
+      message
+  ok (error_ast.Error.Invalid d)
+
+/-- Trait implementation: [leap_kernel::error::{impl core::convert::From<&'_0 str> for leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}]
+    Source: 'src/error.rs', lines 393:0-397:1 -/
+@[reducible]
+def error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str :
+  core.convert.From (error_ast.Error error.Diagnostic) Str := {
+  «from» := error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.from
+}
+
+/-- [leap_kernel::parse::settle_worker_outcome]:
+    Source: 'src/parse.rs', lines 2432:0-2439:1 -/
+def parse.settle_worker_outcome
+  (received : Option ((core.result.Result Unit (Std.Usize × (error_ast.Error
+  error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize ×
+  Std.Usize)))) :
+  Result ((Option (Std.Usize × (error_ast.Error error.Diagnostic))) × (Option
+    nbe.Store) × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize)))
+  := do
+  match received with
+  | none =>
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+        "worker panic")
+    ok (some (0#usize, e), none, false, true, alloc.vec.Vec.new (Std.Usize ×
+      Std.Usize))
+  | some t =>
+    let (r, store, large_release, panicked, covered) := t
+    let o ← core.result.Result.err r
+    ok (o, some store, large_release, panicked, covered)
+
+/-- [leap_kernel::env::{leap_kernel::env::MapLedger}::entry]: loop 0:
+    Source: 'src/env.rs', lines 172:14-179:5 -/
+@[rust_loop]
+def env.MapLedger.entry_loop
+  (self : env.MapLedger) (label : Std.U64) (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  let i1 := alloc.vec.Vec.len self.holders
+  if i < i1
+  then
+    let (i2, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U64 ×
+        Std.Usize)) self.holders i
+    if i2 = label
+    then ok (some i)
+    else
+      let i3 ← lift (Std.Usize.wrapping_add i 1#usize)
+      env.MapLedger.entry_loop self label i3
+  else ok none
+partial_fixpoint
+
+/-- [leap_kernel::env::{leap_kernel::env::MapLedger}::entry]:
+    Source: 'src/env.rs', lines 170:4-179:5 -/
+@[reducible]
+def env.MapLedger.entry
+  (self : env.MapLedger) (label : Std.U64) : Result (Option Std.Usize) := do
+  env.MapLedger.entry_loop self label 0#usize
+
+/-- [leap_kernel::env::{leap_kernel::env::MapLedger}::release]:
+    Source: 'src/env.rs', lines 190:4-196:5 -/
+def env.MapLedger.release
+  (self : env.MapLedger) (label : Std.U64) : Result env.MapLedger := do
+  let o ← env.MapLedger.entry self label
+  let i ← core.option.Option.expect o (toStr "a holder of this map")
+  let ((i1, i2), index_mut_back) ←
+    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Std.U64 ×
+      Std.Usize)) self.holders i
+  let i3 ← lift (Std.Usize.wrapping_sub i2 1#usize)
+  let v := index_mut_back (i1, i3)
+  let (_, i4) ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U64 ×
+      Std.Usize)) v i
+  if i4 = 0#usize
+  then
+    let (_, v1) ← alloc.vec.Vec.swap_remove alloc.alloc.Global v i
+    ok { self with holders := v1 }
+  else ok { self with holders := v }
+
+/-- [leap_kernel::env::{leap_kernel::env::Environment}::retire_snapshot]:
+    Source: 'src/env.rs', lines 435:4-440:5 -/
+def env.Environment.retire_snapshot
+  (self : env.Environment) (lease : env.SnapshotLease) :
+  Result env.Environment
+  := do
+  let a ← verified_arena.Arena.retire self.names lease.names
+  let a1 ← verified_arena.Arena.retire self.name_keys lease.name_keys
+  let ml ← env.MapLedger.release self.decls_ledger lease.decls
+  let ml1 ← env.MapLedger.release self.names_ledger lease.name_map
+  ok
+    {
+      self
+        with
+        names := a, name_keys := a1, decls_ledger := ml, names_ledger := ml1
+    }
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::release_batch]:
+    Source: 'src/parse.rs', lines 2094:4-2098:5 -/
+def parse.Input.release_batch
+  (self : parse.Input) (batch : parse.PendingBatch) : Result parse.Input := do
+  core.mem.drop batch.env
+  let e ← env.Environment.retire_snapshot self.env batch.snapshot
+  ok { self with env := e }
+
+/-- [leap_kernel::term::{leap_kernel::term::Terms}::checkpoint]:
+    Source: 'src/term.rs', lines 171:4-173:5 -/
+def term.Terms.checkpoint
+  (self : term.Terms) : Result (Std.Usize × Std.Usize) := do
+  let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self
+  let i ← verified_arena.Arena.len s.nodes
+  let i1 ← verified_arena.Arena.len self.u.levels
+  ok (i, i1)
+
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::freeze]: loop 0:
+    Source: 'src/verified_interner.rs', lines 201:16-204:18
+    Visibility: public -/
+@[rust_loop]
+def verified_interner.Interner.freeze_loop
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
+  K) (coremarkerCopyInst : core.marker.Copy K) (corecloneCloneInst :
+  core.clone.Clone V)
+  (hm : std.collections.hash.map.HashMap K V rustc_hash.FxBuildHasher
+  alloc.alloc.Global) (b : Bool) (i : Std.Usize) (base : storage.Map K V)
+  (remaining : Std.Usize) (entries : std.collections.hash.map.Iter K V) :
+  Result (storage.Map K V)
+  := do
+  let s ←
+    if remaining > 0#usize
+    then
+      do
+      let (o, entries1) ←
+        std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next
+          entries
+      match o with
+      | none => ok (Sum.inl ())
+      | some p =>
+        let (key, value) := p
+        let t ← corecloneCloneInst.clone value
+        let base1 ←
+          storage.Map.insert corehashHashInst corecmpEqInst
+            storageStableHashInst coremarkerCopyInst.cloneInst base key t
+        let remaining1 ← lift (Std.Usize.wrapping_sub remaining 1#usize)
+        ok (Sum.inr (hm, b, i, base1, remaining1, entries1))
+    else ok (Sum.inl ())
+  match s with
+  | Sum.inl _ => ok base
+  | Sum.inr t =>
+    let (hm1, b1, i1, m, i2, i3) := t
+    verified_interner.Interner.freeze_loop corehashHashInst corecmpEqInst
+      storageStableHashInst coremarkerCopyInst corecloneCloneInst hm1 b1 i1 m
+      i2 i3
+partial_fixpoint
+
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::freeze]:
+    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 185:0-210:1
+    Visibility: public -/
+def verified_interner.Interner.freeze
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
+  K) (coremarkerCopyInst : core.marker.Copy K) (corecloneCloneInst :
+  core.clone.Clone V) (self : verified_interner.Interner K V) :
+  Result (Bool × (verified_interner.Interner K V))
+  := do
+  let b ← std.collections.hash.map.HashMap.is_empty self.tail
+  if b
+  then ok (true, self)
+  else
+    if self.private
+    then ok (false, self)
+    else
+      if self.leases > 0#usize
+      then ok (false, self)
+      else
+        let (base, arc_exclusive_mut_back) ←
+          verified_exclusive.arc_exclusive_mut self.base
+        let remaining ← std.collections.hash.map.HashMap.len self.tail
+        let entries ← std.collections.hash.map.HashMap.iter self.tail
+        let base1 ←
+          verified_interner.Interner.freeze_loop corehashHashInst corecmpEqInst
+            storageStableHashInst coremarkerCopyInst corecloneCloneInst
+            self.tail self.private self.leases base remaining entries
+        let hm ←
+          std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+            K V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+        let a := arc_exclusive_mut_back base1
+        ok (true, { self with base := a, tail := hm })
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::append]:
+    Source: 'src/storage.rs', lines 185:4-194:5 -/
+def storage.Base.append
+  {T : Type _} (self : storage.Base T) (tail : alloc.vec.Vec T) :
+  Result ((storage.Base T) × (alloc.vec.Vec T))
+  := do
+  let i := alloc.vec.Vec.len tail
+  let i1 ← lift (Std.Usize.wrapping_add self.len i)
+  let (values, back) ←
+    match self.flat with
+    | none => ok (self.values, fun v => (v, none))
+    | some flat1 =>
+      ok (flat1.tail, fun v => (self.values, some { flat1 with tail := v }))
+  let b ← alloc.vec.Vec.is_empty alloc.alloc.Global values
+  if b
+  then
+    let i2 ← alloc.vec.Vec.capacity alloc.alloc.Global tail
+    let i3 ← alloc.vec.Vec.capacity alloc.alloc.Global values
+    if i2 >= i3
+    then
+      let (values1, tail1) := core.mem.swap values tail
+      let (v, o) := back values1
+      ok ({ values := v, len := i1, flat := o }, tail1)
+    else
+      let (values1, tail1) ←
+        alloc.vec.Vec.append alloc.alloc.Global values tail
+      let (v, o) := back values1
+      ok ({ values := v, len := i1, flat := o }, tail1)
+  else
+    let (values1, tail1) ← alloc.vec.Vec.append alloc.alloc.Global values tail
+    let (v, o) := back values1
+    ok ({ values := v, len := i1, flat := o }, tail1)
+
+/-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::freeze]:
+    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 123:0-255:1
+    Visibility: public -/
+def verified_arena.Arena.freeze
+  {T : Type _} (self : verified_arena.Arena T) :
+  Result (Bool × (verified_arena.Arena T))
+  := do
+  let b ← alloc.vec.Vec.is_empty alloc.alloc.Global self.tail
+  if b
+  then ok (true, self)
+  else
+    if self.private
+    then ok (false, self)
+    else
+      if self.leases > 0#usize
+      then ok (false, self)
+      else
+        let (base, arc_exclusive_mut_back) ←
+          verified_exclusive.arc_exclusive_mut self.base
+        let (base1, v) ← storage.Base.append base self.tail
+        let a := arc_exclusive_mut_back base1
+        ok (true, { self with base := a, tail := v })
+
+/-- Trait implementation: [leap_kernel::level_ast::{impl core::marker::Copy for leap_kernel::level_ast::Univ}]
+    Source: 'src/level_ast.rs', lines 5:20-5:24 -/
+@[reducible]
+def level_ast.Univ.Insts.CoreMarkerCopy : core.marker.Copy level_ast.Univ := {
+  cloneInst := level_ast.Univ.Insts.CoreCloneClone
+}
+
+/-- [leap_kernel::term::{leap_kernel::term::Universes}::freeze]:
+    Source: 'src/term.rs', lines 434:4-437:5 -/
+def term.Universes.freeze (self : term.Universes) : Result term.Universes := do
+  let (b, a) ← verified_arena.Arena.freeze self.levels
+  massert b
+  let (b1, i) ←
+    verified_interner.Interner.freeze level_ast.Univ.Insts.CoreHashHash
+      level_ast.Univ.Insts.CoreCmpEq
+      level_ast.Univ.Insts.Leap_kernelStorageStableHash
+      level_ast.Univ.Insts.CoreMarkerCopy core.clone.CloneU32 self.map
+  massert b1
+  ok { levels := a, map := i }
+
+/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::freeze]:
+    Source: 'src/scope_backend.rs', lines 496:4-501:5 -/
+def scope_backend.Storage.freeze
+  (self : scope_backend.Storage) : Result (Bool × scope_backend.Storage) := do
+  let (b, a) ← verified_arena.Arena.freeze self.nodes
+  if b
+  then
+    let (b1, a1) ← verified_arena.Arena.freeze self.meta
+    if b1
+    then
+      let (b2, i) ←
+        verified_interner.Interner.freeze U32.Insts.CoreHashHash core.cmp.EqU32
+          U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32
+          core.clone.CloneU32 self.hints.heads
+      if b2
+      then
+        let (b3, i1) ←
+          verified_interner.Interner.freeze U32.Insts.CoreHashHash
+            core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+            core.marker.CopyU32 core.clone.CloneU32 self.hints.previous
+        ok (b3,
+          {
+            self
+              with
+              nodes := a,
+              «meta» := a1,
+              hints := { self.hints with heads := i, previous := i1 }
+          })
+      else
+        ok (false,
+          {
+            self
+              with
+              nodes := a, «meta» := a1, hints := { self.hints with heads := i }
+          })
+    else ok (false, { self with nodes := a, «meta» := a1 })
+  else ok (false, { self with nodes := a })
+
+/-- [leap_kernel::term::{leap_kernel::term::Terms}::freeze]:
+    Source: 'src/term.rs', lines 167:4-170:5 -/
+def term.Terms.freeze (self : term.Terms) : Result term.Terms := do
+  let (b, s) ← scope_backend.Storage.freeze self.scope
+  massert b
+  let u ← term.Universes.freeze self.u
+  ok { self with scope := s, u }
+
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::fork_leased]:
+    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 98:0-184:1 -/
+def verified_interner.Interner.fork_leased
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
+  K) (corecloneCloneInst : core.clone.Clone K)
+  (self : verified_interner.Interner K V) :
+  Result (((verified_interner.Interner K V) × verified_interner.InternerLease)
+    × (verified_interner.Interner K V))
+  := do
+  let b ← std.collections.hash.map.HashMap.is_empty self.tail
+  massert b
+  massert (¬ self.private)
+  massert (self.leases < core.num.Usize.MAX)
+  let i ← lift (Std.Usize.wrapping_add self.leases 1#usize)
+  let a ← lift (alloc.sync.Arc.clone self.base)
+  let hm ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      K V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  ok (({ base := a, tail := hm, «private» := true, leases := 0#usize },
+    { held := () }), { self with leases := i })
+
+/-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::fork_leased]:
+    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 123:0-255:1 -/
+def verified_arena.Arena.fork_leased
+  {T : Type _} (self : verified_arena.Arena T) :
+  Result (((verified_arena.Arena T) × verified_arena.ArenaLease) ×
+    (verified_arena.Arena T))
+  := do
+  let b ← alloc.vec.Vec.is_empty alloc.alloc.Global self.tail
+  massert b
+  massert (¬ self.private)
+  massert (self.leases < core.num.Usize.MAX)
+  let i ← lift (Std.Usize.wrapping_add self.leases 1#usize)
+  let a ← lift (alloc.sync.Arc.clone self.base)
+  ok
+    (({
+        base := a,
+        tail := (alloc.vec.Vec.new T),
+        «private» := true,
+        leases := 0#usize
+      }, { held := () }), { self with leases := i })
+
+/-- [leap_kernel::term::{leap_kernel::term::Universes}::fork_leased]:
+    Source: 'src/term.rs', lines 425:4-429:5 -/
+def term.Universes.fork_leased
+  (self : term.Universes) :
+  Result ((term.Universes × (verified_arena.ArenaLease ×
+    verified_interner.InternerLease)) × term.Universes)
+  := do
+  let ((levels, levels_lease), a) ←
+    verified_arena.Arena.fork_leased self.levels
+  let ((map, map_lease), i) ←
+    verified_interner.Interner.fork_leased level_ast.Univ.Insts.CoreHashHash
+      level_ast.Univ.Insts.CoreCmpEq
+      level_ast.Univ.Insts.Leap_kernelStorageStableHash
+      level_ast.Univ.Insts.CoreCloneClone self.map
+  ok (({ levels, map }, (levels_lease, map_lease)), { levels := a, map := i })
+
+/-- Trait implementation: [rustc_hash::{impl core::clone::Clone for rustc_hash::FxBuildHasher}]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 317:15-317:20
+    Name pattern: [core::clone::Clone<rustc_hash::FxBuildHasher>] -/
+@[reducible, rust_trait_impl "core::clone::Clone<rustc_hash::FxBuildHasher>"]
+def rustc_hash.FxBuildHasher.Insts.CoreCloneClone : core.clone.Clone
+  rustc_hash.FxBuildHasher := {
+  clone := rustc_hash.FxBuildHasher.Insts.CoreCloneClone.clone
+}
+
+/-- [leap_kernel::verified_cache::{leap_kernel::verified_cache::Cache}::fork]:
+    Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/verified_cache.rs', lines 82:0-88:1
+    Visibility: public -/
+def verified_cache.Cache.fork
+  (self : verified_cache.Cache) : Result verified_cache.Cache := do
+  let hm ←
+    std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone
+      core.clone.CloneU128 core.clone.CloneU32
+      rustc_hash.FxBuildHasher.Insts.CoreCloneClone core.clone.CloneGlobal
+      self.data
+  ok { data := hm }
+
+/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::TermHints}::fork_leased]:
+    Source: 'src/scope_backend.rs', lines 193:4-197:5 -/
+def scope_backend.TermHints.fork_leased
+  (self : scope_backend.TermHints) :
+  Result ((scope_backend.TermHints × scope_backend.HintsLease) ×
+    scope_backend.TermHints)
+  := do
+  let ((heads, heads_lease), i) ←
+    verified_interner.Interner.fork_leased U32.Insts.CoreHashHash
+      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
+      self.heads
+  let ((previous, previous_lease), i1) ←
+    verified_interner.Interner.fork_leased U32.Insts.CoreHashHash
+      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
+      self.previous
+  let o ←
+    core.option.Option.Insts.CoreCloneClone.clone (core.clone.CloneArc
+      hint_index.HintIndex) self.packed
+  ok (({ packed := o, heads, previous },
+    { heads := heads_lease, previous := previous_lease }),
+    { self with heads := i, previous := i1 })
+
+/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::fork_leased]:
+    Source: 'src/scope_backend.rs', lines 503:4-519:5 -/
+def scope_backend.Storage.fork_leased
+  (self : scope_backend.Storage) :
+  Result ((scope_backend.Storage × scope_backend.StorageLease) ×
+    scope_backend.Storage)
+  := do
+  let ((nodes, nodes_lease), a) ← verified_arena.Arena.fork_leased self.nodes
+  let ((«meta», meta_lease), a1) ← verified_arena.Arena.fork_leased self.meta
+  let ((hints, hints_lease), th) ←
+    scope_backend.TermHints.fork_leased self.hints
+  let c ← verified_cache.Cache.fork self.free_names
+  let c1 ← verified_cache.Cache.Insts.CoreDefaultDefault.default
+  let i ← verified_arena.Arena.len a
+  ok
+    (({
+        nodes,
+        «meta»,
+        hints,
+        free_names := c,
+        subst_cache := c1,
+        abstract_cache := c1,
+        block_cache := c1,
+        values := (alloc.vec.Vec.new Std.U32),
+        base_len := i
+      }, { nodes := nodes_lease, «meta» := meta_lease, hints := hints_lease }),
+    { self with nodes := a, «meta» := a1, hints := th })
+
+/-- [leap_kernel::term::{leap_kernel::term::Terms}::fork_leased]:
+    Source: 'src/term.rs', lines 140:4-151:5 -/
+def term.Terms.fork_leased
+  (self : term.Terms) :
+  Result ((term.Terms × term.TermsLease) × term.Terms)
+  := do
+  let ((scope, scope_lease), s) ← scope_backend.Storage.fork_leased self.scope
+  let ((u, (levels, map)), u1) ← term.Universes.fork_leased self.u
+  let hm ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      Std.U32 Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  ok
+    (({
+        scope,
+        u,
+        instantiated := hm,
+        instance_params := (alloc.vec.Vec.new Std.U32),
+        instance_levels := (alloc.vec.Vec.new Std.U32)
+      }, { scope := scope_lease, levels, map }),
+    { self with scope := s, u := u1 })
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::remove]:
+    Source: 'src/storage.rs', lines 616:4-636:5 -/
+def storage.Map.remove
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
+  (corecloneCloneInst : core.clone.Clone K) (self : storage.Map K V)
+  (key : K) :
+  Result (Bool × (storage.Map K V))
+  := do
+  let b := core.option.Option.is_none self.flat
+  let s ←
+    if b
+    then
+      let b1 := core.option.Option.is_none self.undo
+      if b1
+      then
+        do
+        let (o, hm) ←
+          std.collections.hash.map.HashMap.remove corecmpEqInst
+            corehashHashInst
+            rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+            (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst
+            self.local key
+        let b2 := core.option.Option.is_some o
+        ok (Sum.inr (b2, { self with «local» := hm }))
+      else ok (Sum.inl ())
+    else ok (Sum.inl ())
+  match s with
+  | Sum.inl _ =>
+    let b1 ←
+      storage.Map.contains_key corehashHashInst corecmpEqInst StableHashInst
+        corehashHashInst corecmpEqInst StableHashInst
+        (core.borrow.Borrow.Blanket K) self key
+    if b1
+    then
+      let removed ←
+        std.collections.hash.set.HashSet.contains corecmpEqInst
+          corehashHashInst
+          rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+          (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst
+          self.removed key
+      let o ←
+        storage.Map.get_base corehashHashInst corecmpEqInst StableHashInst
+          corehashHashInst corecmpEqInst StableHashInst
+          (core.borrow.Borrow.Blanket K) self key
+      let b2 := core.option.Option.is_some o
+      let hs ←
+        if b2
+        then
+          do
+          let t ← corecloneCloneInst.clone key
+          let (_, hs1) ←
+            std.collections.hash.set.HashSet.insert corecmpEqInst
+              corehashHashInst
+              rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+              self.removed t
+          ok hs1
+        else ok self.removed
+      let (old, hm) ←
+        std.collections.hash.map.HashMap.remove corecmpEqInst corehashHashInst
+          rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+          (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst
+          self.local key
+      let b3 := core.option.Option.is_some self.flat
+      let i ←
+        if b3
+        then ok (Std.Usize.wrapping_sub self.len 1#usize)
+        else ok self.len
+      match self.undo with
+      | none => ok (true, { self with «local» := hm, removed := hs, len := i })
+      | some undo =>
+        let t ← corecloneCloneInst.clone key
+        let v ← alloc.vec.Vec.push undo.entries (t, old, removed)
+        ok (true,
+          {
+            self
+              with
+              «local» := hm,
+              removed := hs,
+              len := i,
+              undo := (some { undo with entries := v })
+          })
+    else ok (false, self)
+  | Sum.inr p => ok p
+
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::remove]:
+    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 98:0-184:1
+    Visibility: public -/
+def verified_interner.Interner.remove
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
+  K) (corecloneCloneInst : core.clone.Clone K)
+  (self : verified_interner.Interner K V) (key : K) :
+  Result (Bool × (verified_interner.Interner K V))
+  := do
+  let (o, hm) ←
+    std.collections.hash.map.HashMap.remove corecmpEqInst corehashHashInst
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+      (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst self.tail
+      key
+  let b := core.option.Option.is_some o
+  if b
+  then ok (true, { self with tail := hm })
+  else
+    if self.private
+    then ok (false, { self with tail := hm })
+    else
+      if self.leases > 0#usize
+      then ok (false, { self with tail := hm })
+      else
+        let (m, arc_exclusive_mut_back) ←
+          verified_exclusive.arc_exclusive_mut self.base
+        let (_, m1) ←
+          storage.Map.remove corehashHashInst corecmpEqInst
+            storageStableHashInst corecloneCloneInst m key
+        let a := arc_exclusive_mut_back m1
+        ok (true, { self with base := a, tail := hm })
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::split_off]:
+    Source: 'src/storage.rs', lines 228:4-235:5 -/
+def storage.Base.split_off
+  {T : Type _} (self : storage.Base T) (n : Std.Usize) :
+  Result ((alloc.vec.Vec T) × (storage.Base T))
+  := do
+  match self.flat with
+  | none =>
+    let (result, v) ←
+      alloc.vec.Vec.split_off core.clone.CloneGlobal self.values n
+    ok (result, { values := v, len := n, flat := none })
+  | some flat1 =>
+    let o ← lift (Usize.checked_sub n flat1.sealed_len)
+    let i ← core.option.Option.expect o (toStr "rewind below base")
+    let (result, v) ←
+      alloc.vec.Vec.split_off core.clone.CloneGlobal flat1.tail i
+    ok (result,
+      { self with len := n, flat := (some { flat1 with tail := v }) })
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::can_rewind]:
+    Source: 'src/storage.rs', lines 215:4-220:5 -/
+def storage.Base.can_rewind
+  {T : Type _} (self : storage.Base T) (n : Std.Usize) : Result Bool := do
+  match self.flat with
+  | none => ok true
+  | some flat1 => ok (decide (n >= flat1.sealed_len))
+
+/-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::drain_from]:
+    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 123:0-255:1
+    Visibility: public -/
+def verified_arena.Arena.drain_from
+  {T : Type _} (self : verified_arena.Arena T) (n : Std.Usize) :
+  Result ((Option (alloc.vec.Vec T)) × (verified_arena.Arena T))
+  := do
+  let b ← lift (alloc.sync.Arc.deref self.base)
+  let i ← storage.Base.impl.len b
+  if n >= i
+  then
+    let b1 ← lift (alloc.sync.Arc.deref self.base)
+    let i1 ← storage.Base.impl.len b1
+    let i2 ← lift (Std.Usize.wrapping_sub n i1)
+    let (v, v1) ← alloc.vec.Vec.split_off core.clone.CloneGlobal self.tail i2
+    ok (some v, { self with tail := v1 })
+  else
+    if self.private
+    then ok (none, self)
+    else
+      let b1 ← alloc.vec.Vec.is_empty alloc.alloc.Global self.tail
+      if b1
+      then
+        if self.leases > 0#usize
+        then ok (none, self)
+        else
+          let (base, arc_exclusive_mut_back) ←
+            verified_exclusive.arc_exclusive_mut self.base
+          let b2 ← storage.Base.can_rewind base n
+          if b2
+          then
+            let (v, base1) ← storage.Base.split_off base n
+            let a := arc_exclusive_mut_back base1
+            ok (some v, { self with base := a })
+          else
+            let a := arc_exclusive_mut_back base
+            ok (none, { self with base := a })
+      else ok (none, self)
+
+/-- [leap_kernel::verified_level_store::rewind]: loop 0:
+    Source: 'src/verified_level_store.rs', lines 72:8-74:10
+    Visibility: public -/
+@[rust_loop]
+def verified_level_store.rewind_loop
+  (hints : verified_interner.Interner level_ast.Univ Std.U32)
+  (removed : alloc.vec.Vec level_ast.Univ) :
+  Result (verified_interner.Interner level_ast.Univ Std.U32)
+  := do
+  let b ← alloc.vec.Vec.is_empty alloc.alloc.Global removed
+  if b
+  then ok hints
+  else
+    let (o, removed1) ← alloc.vec.Vec.pop alloc.alloc.Global removed
+    let node ← core.option.Option.unwrap o
+    let (_, hints1) ←
+      verified_interner.Interner.remove level_ast.Univ.Insts.CoreHashHash
+        level_ast.Univ.Insts.CoreCmpEq
+        level_ast.Univ.Insts.Leap_kernelStorageStableHash
+        level_ast.Univ.Insts.CoreCloneClone hints node
+    verified_level_store.rewind_loop hints1 removed1
+partial_fixpoint
+
+/-- [leap_kernel::verified_level_store::rewind]:
+    Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_level_store.rs', lines 64:0-83:1
+    Visibility: public -/
+def verified_level_store.rewind
+  (source : verified_arena.Arena level_ast.Univ)
+  (hints : verified_interner.Interner level_ast.Univ Std.U32)
+  (length : Std.Usize) :
+  Result (Bool × (verified_arena.Arena level_ast.Univ) ×
+    (verified_interner.Interner level_ast.Univ Std.U32))
+  := do
+  let (o, source1) ← verified_arena.Arena.drain_from source length
+  match o with
+  | none => ok (false, source1, hints)
+  | some removed =>
+    let hints1 ← verified_level_store.rewind_loop hints removed
+    ok (true, source1, hints1)
+
+/-- [leap_kernel::term::{leap_kernel::term::Universes}::rewind]:
+    Source: 'src/term.rs', lines 438:4-443:5 -/
+def term.Universes.rewind
+  (self : term.Universes) (len : Std.Usize) : Result term.Universes := do
+  let (b, a, i) ← verified_level_store.rewind self.levels self.map len
+  massert b
+  ok { levels := a, map := i }
+
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::clear_local]:
+    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 98:0-184:1
+    Visibility: public -/
+def verified_interner.Interner.clear_local
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
+  K) (corecloneCloneInst : core.clone.Clone K)
+  (self : verified_interner.Interner K V) :
+  Result (verified_interner.Interner K V)
+  := do
+  let i ← std.collections.hash.map.HashMap.capacity self.tail
+  if i <= 16384#usize
+  then
+    let hm ← std.collections.hash.map.HashMap.clear self.tail
+    ok { self with tail := hm }
+  else
+    let hm ←
+      std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+        K V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+    ok { self with tail := hm }
+
+/-- [leap_kernel::verified_cache::{leap_kernel::verified_cache::Cache}::release]:
+    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_cache.rs', lines 39:0-81:1
+    Visibility: public -/
+def verified_cache.Cache.release
+  (self : verified_cache.Cache) : Result verified_cache.Cache := do
+  let i ← std.collections.hash.map.HashMap.capacity self.data
+  if i <= 16384#usize
+  then
+    let hm ← std.collections.hash.map.HashMap.clear self.data
+    ok { data := hm }
+  else
+    let hm ←
+      std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+        Std.U128 Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+    ok { data := hm }
+
+/-- [leap_kernel::verified_cache::{leap_kernel::verified_cache::Cache}::retain_below]: loop 0:
+    Source: 'src/verified_cache.rs', lines 69:12-74:14
+    Visibility: public -/
+@[rust_loop]
+def verified_cache.Cache.retain_below_loop
+  (c : verified_cache.Cache) (length : Std.Usize)
+  (retained : std.collections.hash.map.HashMap Std.U128 Std.U32
+  rustc_hash.FxBuildHasher alloc.alloc.Global) (remaining : Std.Usize)
+  (entries : std.collections.hash.map.Iter Std.U128 Std.U32) :
+  Result (std.collections.hash.map.HashMap Std.U128 Std.U32
+    rustc_hash.FxBuildHasher alloc.alloc.Global)
+  := do
+  let s ←
+    if remaining > 0#usize
+    then
+      do
+      let (o, entries1) ←
+        std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next
+          entries
+      match o with
+      | none => ok (Sum.inl ())
+      | some p =>
+        let (key, value) := p
+        let i ← lift (UScalar.cast .Usize value)
+        let retained1 ←
+          if i < length
+          then
+            do
+            let (_, retained2) ←
+              std.collections.hash.map.HashMap.insert core.cmp.EqU128
+                U128.Insts.CoreHashHash
+                rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                retained key value
+            ok retained2
+          else ok retained
+        let remaining1 ← lift (Std.Usize.wrapping_sub remaining 1#usize)
+        ok (Sum.inr (c, length, retained1, remaining1, entries1))
+    else ok (Sum.inl ())
+  match s with
+  | Sum.inl _ => ok retained
+  | Sum.inr t =>
+    let (c1, i, hm, i1, i2) := t
+    verified_cache.Cache.retain_below_loop c1 i hm i1 i2
+partial_fixpoint
+
+/-- [leap_kernel::verified_cache::{leap_kernel::verified_cache::Cache}::retain_below]:
+    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_cache.rs', lines 39:0-81:1
+    Visibility: public -/
+def verified_cache.Cache.retain_below
+  (self : verified_cache.Cache) (length : Std.Usize) :
+  Result verified_cache.Cache
+  := do
+  let retained ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      Std.U128 Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let remaining ← std.collections.hash.map.HashMap.len self.data
+  let entries ← std.collections.hash.map.HashMap.iter self.data
+  let retained1 ←
+    verified_cache.Cache.retain_below_loop self length retained remaining
+      entries
+  ok { data := retained1 }
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::truncate]:
+    Source: 'src/storage.rs', lines 221:4-227:5 -/
+def storage.Base.truncate
+  {T : Type _} (self : storage.Base T) (n : Std.Usize) :
+  Result (storage.Base T)
+  := do
+  match self.flat with
+  | none =>
+    let v ← alloc.vec.Vec.truncate alloc.alloc.Global self.values n
+    let i ← lift (core.cmp.impls.OrdUsize.min self.len n)
+    ok { values := v, len := i, flat := none }
+  | some flat1 =>
+    let o ← lift (Usize.checked_sub n flat1.sealed_len)
+    let i ← core.option.Option.expect o (toStr "rewind below base")
+    let v ← alloc.vec.Vec.truncate alloc.alloc.Global flat1.tail i
+    let i1 ← lift (core.cmp.impls.OrdUsize.min self.len n)
+    ok { self with len := i1, flat := (some { flat1 with tail := v }) }
+
+/-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::truncate]:
+    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 123:0-255:1
+    Visibility: public -/
+def verified_arena.Arena.truncate
+  {T : Type _} (self : verified_arena.Arena T) (n : Std.Usize) :
+  Result (Bool × (verified_arena.Arena T))
+  := do
+  let b ← lift (alloc.sync.Arc.deref self.base)
+  let i ← storage.Base.impl.len b
+  if n >= i
+  then
+    let b1 ← lift (alloc.sync.Arc.deref self.base)
+    let i1 ← storage.Base.impl.len b1
+    let i2 ← lift (Std.Usize.wrapping_sub n i1)
+    let v ← alloc.vec.Vec.truncate alloc.alloc.Global self.tail i2
+    ok (true, { self with tail := v })
+  else
+    if self.private
+    then ok (false, self)
+    else
+      let b1 ← alloc.vec.Vec.is_empty alloc.alloc.Global self.tail
+      if b1
+      then
+        if self.leases > 0#usize
+        then ok (false, self)
+        else
+          let (base, arc_exclusive_mut_back) ←
+            verified_exclusive.arc_exclusive_mut self.base
+          let b2 ← storage.Base.can_rewind base n
+          if b2
+          then
+            let base1 ← storage.Base.truncate base n
+            let a := arc_exclusive_mut_back base1
+            ok (true, { self with base := a })
+          else
+            let a := arc_exclusive_mut_back base
+            ok (false, { self with base := a })
+      else ok (false, self)
+
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::remove_exact]:
+    Source: 'src/verified_macros.rs', lines 51:8-51:63; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 98:0-184:1
+    Visibility: public -/
+def verified_interner.Interner.remove_exact
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
+  K) (corecloneCloneInst : core.clone.Clone K)
+  (self : verified_interner.Interner K V) (key : K) :
+  Result (Bool × (verified_interner.Interner K V))
+  := do
+  let s ←
+    if self.private
+    then ok (Sum.inl ())
+    else
+      if self.leases = 0#usize
+      then
+        do
+        let (_, hm) ←
+          std.collections.hash.map.HashMap.remove corecmpEqInst
+            corehashHashInst
+            rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+            (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst
+            self.tail key
+        let (m, arc_exclusive_mut_back) ←
+          verified_exclusive.arc_exclusive_mut self.base
+        let (_, m1) ←
+          storage.Map.remove corehashHashInst corecmpEqInst
+            storageStableHashInst corecloneCloneInst m key
+        let a := arc_exclusive_mut_back m1
+        ok (Sum.inr (true, { self with base := a, tail := hm }))
+      else ok (Sum.inl ())
+  match s with
+  | Sum.inl _ =>
+    let m ← lift (alloc.sync.Arc.deref self.base)
+    let o ←
+      storage.Map.get corehashHashInst corecmpEqInst storageStableHashInst
+        corehashHashInst corecmpEqInst storageStableHashInst
+        (core.borrow.Borrow.Blanket K) m key
+    let b := core.option.Option.is_some o
+    if b
+    then ok (false, self)
+    else
+      let (o1, hm) ←
+        std.collections.hash.map.HashMap.remove corecmpEqInst corehashHashInst
+          rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+          (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst
+          self.tail key
+      let b1 := core.option.Option.is_some o1
+      ok (b1, { self with tail := hm })
+  | Sum.inr p => ok p
+
+/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::TermHints}::pop]:
+    Source: 'src/scope_backend.rs', lines 173:4-183:5 -/
+def scope_backend.TermHints.pop
+  (self : scope_backend.TermHints) (tag : Std.U32) (id : Std.U32) :
+  Result (Bool × scope_backend.TermHints)
+  := do
+  let o ←
+    verified_interner.Interner.get U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 self.heads tag
+  let b ←
+    core.cmp.PartialEq.ne.trait_default
+      (core.option.Option.Insts.CoreCmpPartialEqOption
+      (core.cmp.PartialEqShared core.cmp.PartialEqU32)) o (some id)
+  if b
+  then ok (true, self)
+  else
+    let o1 ←
+      verified_interner.Interner.get U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
+        self.previous id
+    match o1 with
+    | none =>
+      let (b1, i) ←
+        verified_interner.Interner.remove_exact U32.Insts.CoreHashHash
+          core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+          core.clone.CloneU32 self.heads tag
+      ok (b1, { self with heads := i })
+    | some older =>
+      let i ←
+        verified_interner.Interner.insert U32.Insts.CoreHashHash core.cmp.EqU32
+          U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
+          self.heads tag older
+      let (b1, i1) ←
+        verified_interner.Interner.remove_exact U32.Insts.CoreHashHash
+          core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+          core.clone.CloneU32 self.previous id
+      ok (b1, { self with heads := i, previous := i1 })
+
+/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::rewind]: loop 0:
+    Source: 'src/scope_backend.rs', lines 561:8-567:9 -/
+@[rust_loop]
+def scope_backend.Storage.rewind_loop
+  (removed : alloc.vec.Vec expr_ast.Node) (s : scope_backend.Storage)
+  (length : Std.Usize) :
+  Result (_root_.Sum scope_backend.Storage scope_backend.Storage)
+  := do
+  let (o, removed1) ← alloc.vec.Vec.pop alloc.alloc.Global removed
+  match o with
+  | none => ok (Sum.inl s)
+  | some node =>
+    let hash ← verified_node_eq.fingerprint node
+    let i := alloc.vec.Vec.len removed1
+    let i1 ← lift (Std.Usize.wrapping_add length i)
+    let id ← lift (UScalar.cast .U32 i1)
+    let i2 ← lift (UScalar.cast .U32 hash)
+    let (b, th) ← scope_backend.TermHints.pop s.hints i2 id
+    if b
+    then
+      scope_backend.Storage.rewind_loop removed1 { s with hints := th } length
+    else ok (Sum.inr { s with hints := th })
+partial_fixpoint
+
+/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::rewind]:
+    Source: 'src/scope_backend.rs', lines 540:4-569:5 -/
+def scope_backend.Storage.rewind
+  (self : scope_backend.Storage) (length : Std.Usize) :
+  Result (Bool × scope_backend.Storage)
+  := do
+  let c ← verified_cache.Cache.release self.subst_cache
+  let c1 ← verified_cache.Cache.release self.abstract_cache
+  let c2 ← verified_cache.Cache.release self.block_cache
+  let v ← alloc.vec.Vec.clear alloc.alloc.Global self.values
+  let s ←
+    if self.base_len > 0#usize
+    then
+      if length = self.base_len
+      then
+        do
+        let (b, a) ← verified_arena.Arena.truncate self.nodes length
+        if b
+        then
+          let (b1, a1) ← verified_arena.Arena.truncate self.meta length
+          if b1
+          then
+            let i ←
+              verified_interner.Interner.clear_local U32.Insts.CoreHashHash
+                core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+                core.clone.CloneU32 self.hints.heads
+            let i1 ←
+              verified_interner.Interner.clear_local U32.Insts.CoreHashHash
+                core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+                core.clone.CloneU32 self.hints.previous
+            let c3 ← verified_cache.Cache.retain_below self.free_names length
+            ok (Sum.inr (true,
+              {
+                self
+                  with
+                  nodes := a,
+                  «meta» := a1,
+                  hints := { self.hints with heads := i, previous := i1 },
+                  free_names := c3,
+                  subst_cache := c,
+                  abstract_cache := c1,
+                  block_cache := c2,
+                  values := v
+              }))
+          else
+            ok (Sum.inr (false,
+              {
+                self
+                  with
+                  nodes := a,
+                  «meta» := a1,
+                  subst_cache := c,
+                  abstract_cache := c1,
+                  block_cache := c2,
+                  values := v
+              }))
+        else
+          ok (Sum.inr (false,
+            {
+              self
+                with
+                nodes := a,
+                subst_cache := c,
+                abstract_cache := c1,
+                block_cache := c2,
+                values := v
+            }))
+      else ok (Sum.inl ())
+    else ok (Sum.inl ())
+  match s with
+  | Sum.inl _ =>
+    let (o, a) ← verified_arena.Arena.drain_from self.nodes length
+    match o with
+    | none =>
+      ok (false,
+        {
+          self
+            with
+            nodes := a,
+            subst_cache := c,
+            abstract_cache := c1,
+            block_cache := c2,
+            values := v
+        })
+    | some removed =>
+      let (b, a1) ← verified_arena.Arena.truncate self.meta length
+      if b
+      then
+        let c3 ← verified_cache.Cache.retain_below self.free_names length
+        let s1 : _root_.Sum scope_backend.Storage scope_backend.Storage ←
+          scope_backend.Storage.rewind_loop removed
+            {
+              self
+                with
+                nodes := a,
+                «meta» := a1,
+                free_names := c3,
+                subst_cache := c,
+                abstract_cache := c1,
+                block_cache := c2,
+                values := v
+            } length
+        match s1 with
+        | Sum.inl s2 => ok (true, s2)
+        | Sum.inr s2 => ok (false, s2)
+      else
+        ok (false,
+          {
+            self
+              with
+              nodes := a,
+              «meta» := a1,
+              subst_cache := c,
+              abstract_cache := c1,
+              block_cache := c2,
+              values := v
+          })
+  | Sum.inr p => ok p
+
+/-- [leap_kernel::term::{leap_kernel::term::Terms}::rewind_nodes]:
+    Source: 'src/term.rs', lines 179:4-184:5 -/
+def term.Terms.rewind_nodes
+  (self : term.Terms) (nodes : Std.Usize) : Result term.Terms := do
+  let hm ← std.collections.hash.map.HashMap.clear self.instantiated
+  let v ← alloc.vec.Vec.clear alloc.alloc.Global self.instance_params
+  let v1 ← alloc.vec.Vec.clear alloc.alloc.Global self.instance_levels
+  let (b, s) ← scope_backend.Storage.rewind self.scope nodes
+  massert b
+  ok
+    {
+      self
+        with
+        scope := s,
+        instantiated := hm,
+        instance_params := v,
+        instance_levels := v1
+    }
+
+/-- [leap_kernel::term::{leap_kernel::term::Terms}::rewind]:
+    Source: 'src/term.rs', lines 174:4-177:5 -/
+def term.Terms.rewind
+  (self : term.Terms) (p : (Std.Usize × Std.Usize)) : Result term.Terms := do
+  let (nodes, levels) := p
+  let self1 ← term.Terms.rewind_nodes self nodes
+  let u ← term.Universes.rewind self1.u levels
+  ok { self1 with u }
+
+/-- [leap_kernel::term::{leap_kernel::term::Terms}::level]:
+    Source: 'src/term.rs', lines 230:4-232:5 -/
+def term.Terms.level
+  (self : term.Terms) (n : level_ast.Univ) :
+  Result (Std.U32 × term.Terms)
+  := do
+  let (i, u) ← term.Universes.level self.u n
+  ok (i, { self with u })
+
+/-- [leap_kernel::table::{impl core::default::Default for leap_kernel::table::Lossy<T, BITS>}::default]:
+    Source: 'src/table.rs', lines 214:4-219:5
+    Visibility: public -/
+def table.Lossy.Insts.CoreDefaultDefault.default
+  {T : Type _} (BITS : Std.U32) (coremarkerCopyInst : core.marker.Copy T)
+  (coredefaultDefaultInst : core.default.Default T) :
+  Result (table.Lossy T BITS)
+  := do
+  ok { slots := (alloc.vec.Vec.new (table.LossySlot T)), epoch := 1#u32 }
+
+/-- [leap_kernel::table::{impl core::default::Default for leap_kernel::table::Table<T>}::default]:
+    Source: 'src/table.rs', lines 46:4-54:5
+    Visibility: public -/
+def table.Table.Insts.CoreDefaultDefault.default
+  {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
+  (coredefaultDefaultInst : core.default.Default T) :
+  Result (table.Table T)
+  := do
+  let t ← coredefaultDefaultInst.default
+  ok
+    {
+      slots := (alloc.vec.Vec.new (table.Slot T)),
+      len := 0#usize,
+      limit := 0#usize,
+      shift := 64#u32,
+      filler := t
+    }
+
+/-- Trait implementation: [leap_kernel::table::{impl core::default::Default for leap_kernel::table::Table<T>}]
+    Source: 'src/table.rs', lines 45:0-55:1 -/
+@[reducible]
+def table.Table.Insts.CoreDefaultDefault {T : Type _} (coremarkerCopyInst :
+  core.marker.Copy T) (coredefaultDefaultInst : core.default.Default T) :
+  core.default.Default (table.Table T) := {
+  default := table.Table.Insts.CoreDefaultDefault.default coremarkerCopyInst
+    coredefaultDefaultInst
+}
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Known}::NONE]
+    Source: 'src/nbe.rs', lines 829:4-832:6 -/
+@[global_simps, irreducible]
+def nbe.Known.NONE : nbe.Known :=
+  {
+    nat := none,
+    nat_zero := none,
+    nat_succ := none,
+    string := none,
+    string_of_list := none,
+    char_ := none,
+    char_of_nat := none,
+    list := none,
+    list_nil := none,
+    list_cons := none,
+    bool_true := none,
+    bool_false := none,
+    eager_reduce := none,
+    and := none
+  }
+
+/-- [leap_kernel::nbe::NONE]
+    Source: 'src/nbe.rs', lines 74:0-74:27 -/
+@[global_simps, irreducible] def nbe.NONE : Std.U32 := core.num.U32.MAX
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Slot}::new]:
+    Source: 'src/nbe.rs', lines 228:4-234:5 -/
+def nbe.Slot.new (val : nbe.Val) : Result nbe.Slot := do
+  ok { val, whnf_or_domain := nbe.NONE, red := nbe.NONE }
+
+/-- [leap_kernel::nbe::ROOT]
+    Source: 'src/nbe.rs', lines 141:0-141:29 -/
+@[global_simps, irreducible] def nbe.ROOT : nbe.EnvId := 0#u32
+
+/-- Trait implementation: [alloc::boxed::{impl core::hash::Hash for alloc::boxed::Box<T>}]
+    Source: '/rustc/library/alloc/src/boxed.rs', lines 2226:0-2226:55
+    Name pattern: [core::hash::Hash<Box<@T>>] -/
+@[reducible, rust_trait_impl "core::hash::Hash<Box<@T>>"]
+def Box.Insts.CoreHashHash {T : Type _} (A : Type _) (corehashHashInst :
+  core.hash.Hash T) : core.hash.Hash T := {
+  hash := fun {H : Type} (corehashHasherInst : core.hash.Hasher H) =>
+    Box.Insts.CoreHashHash.hash A corehashHashInst corehashHasherInst
+}
+
+/-- Trait implementation: [alloc::boxed::{impl core::cmp::Eq for alloc::boxed::Box<T>}]
+    Source: '/rustc/library/alloc/src/boxed.rs', lines 2223:0-2223:51
+    Name pattern: [core::cmp::Eq<Box<@T>>] -/
+@[reducible, rust_trait_impl "core::cmp::Eq<Box<@T>>"]
+def Box.Insts.CoreCmpEq {T : Type _} (A : Type _) (corecmpEqInst : core.cmp.Eq
+  T) : core.cmp.Eq T := {
+  partialEqInst := core.cmp.PartialEqBox corecmpEqInst.partialEqInst
+}
+
+/-- Trait implementation: [core::slice::cmp::{impl core::cmp::PartialEq<[U]> for [T]}]
+    Source: '/rustc/library/core/src/slice/cmp.rs', lines 14:0-16:28
+    Name pattern: [core::cmp::PartialEq<[@T], [@U]>] -/
+@[reducible, rust_trait_impl "core::cmp::PartialEq<[@T], [@U]>"]
+impl_def Slice.Insts.CoreCmpPartialEqSlice {T : Type _} {U : Type _}
+  (cmpPartialEqInst : core.cmp.PartialEq T U) : core.cmp.PartialEq (Slice T)
+  (Slice U) := {
+  eq := core.slice.cmp.PartialEqSlice.eq cmpPartialEqInst
+  ne := core.cmp.PartialEq.ne.trait_default (Slice.Insts.CoreCmpPartialEqSlice
+    cmpPartialEqInst)
+}
+
+/-- Trait implementation: [core::slice::cmp::{impl core::cmp::Eq for [T]}]
+    Source: '/rustc/library/core/src/slice/cmp.rs', lines 33:0-33:36
+    Name pattern: [core::cmp::Eq<[@T]>] -/
+@[reducible, rust_trait_impl "core::cmp::Eq<[@T]>"]
+def Slice.Insts.CoreCmpEq {T : Type _} (cmpEqInst : core.cmp.Eq T) :
+  core.cmp.Eq (Slice T) := {
+  partialEqInst := Slice.Insts.CoreCmpPartialEqSlice cmpEqInst.partialEqInst
+}
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::init]:
+    Source: 'src/nbe.rs', lines 719:4-735:5 -/
+def nbe.Store.init (self : nbe.Store) : Result nbe.Store := do
+  let s ← nbe.Slot.new nbe.Val.Unused
+  let v ← alloc.vec.Vec.push self.vals s
+  let v1 ←
+    alloc.vec.Vec.push self.spines ({ start := 0#u32, len := 0#u32 } :
+      nbe.Spine)
+  let v2 ←
+    alloc.vec.Vec.push self.envs
+      ({
+         parent := nbe.ROOT,
+         value := 0#u32,
+         len := 0#u32,
+         subst := nbe.NONE,
+         frame_start := nbe.NONE,
+         base := nbe.ROOT,
+         presence := 0#u64,
+         pruned := nbe.ROOT,
+         pruned_before := nbe.ROOT
+       } : nbe.EnvNode)
+  let s1 ←
+    lift (Std.Array.to_slice (Std.Array.empty Std.U32 : Array Std.U32 0#usize))
+  let v3 ← alloc.vec.Vec.push self.lists s1
+  let s2 ←
+    lift (Std.Array.to_slice (Std.Array.empty Std.U32 : Array Std.U32 0#usize))
+  let (_, hm) ←
+    std.collections.hash.map.HashMap.insert (Box.Insts.CoreCmpEq
+      alloc.alloc.Global (Slice.Insts.CoreCmpEq core.cmp.EqU32))
+      (Box.Insts.CoreHashHash alloc.alloc.Global (Slice.Insts.CoreHashHash
+      U32.Insts.CoreHashHash))
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher self.list_ids
+      s2 0#u32
+  ok
+    {
+      self
+        with
+        vals := v, spines := v1, envs := v2, lists := v3, list_ids := hm
+    }
+
+/-- [leap_kernel::nbe::UNUSED]
+    Source: 'src/nbe.rs', lines 147:0-147:23 -/
+@[global_simps, irreducible] def nbe.UNUSED : nbe.V := 0#u32
+
+/-- [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::List}::default]:
+    Source: 'src/nbe.rs', lines 138:50-138:57
+    Visibility: public -/
+def nbe.List.Insts.CoreDefaultDefault.default : Result nbe.List := do
+  ok (core.default.DefaultU32.default)
+
+/-- Trait implementation: [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::List}]
+    Source: 'src/nbe.rs', lines 138:50-138:57 -/
+@[reducible]
+def nbe.List.Insts.CoreDefaultDefault : core.default.Default nbe.List := {
+  default := nbe.List.Insts.CoreDefaultDefault.default
+}
+
+/-- [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::EnvId}::default]:
+    Source: 'src/nbe.rs', lines 118:50-118:57
+    Visibility: public -/
+def nbe.EnvId.Insts.CoreDefaultDefault.default : Result nbe.EnvId := do
+  ok (core.default.DefaultU32.default)
+
+/-- Trait implementation: [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::EnvId}]
+    Source: 'src/nbe.rs', lines 118:50-118:57 -/
+@[reducible]
+def nbe.EnvId.Insts.CoreDefaultDefault : core.default.Default nbe.EnvId := {
+  default := nbe.EnvId.Insts.CoreDefaultDefault.default
+}
+
+/-- [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::V}::default]:
+    Source: 'src/nbe.rs', lines 116:67-116:74
+    Visibility: public -/
+def nbe.V.Insts.CoreDefaultDefault.default : Result nbe.V := do
+  ok (core.default.DefaultU32.default)
+
+/-- Trait implementation: [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::V}]
+    Source: 'src/nbe.rs', lines 116:67-116:74 -/
+@[reducible]
+def nbe.V.Insts.CoreDefaultDefault : core.default.Default nbe.V := {
+  default := nbe.V.Insts.CoreDefaultDefault.default
+}
+
+/-- [leap_kernel::nbe::env_index::{impl core::default::Default for leap_kernel::nbe::env_index::NeuIndex}::default]:
+    Source: 'src/nbe/env_index.rs', lines 110:16-110:23
+    Visibility: public -/
+def nbe.env_index.NeuIndex.Insts.CoreDefaultDefault.default
+  : Result nbe.env_index.NeuIndex := do
+  let v ← alloc.vec.Vec.Insts.CoreDefaultDefault.default Std.U32
+  ok
+    {
+      slots := v,
+      len := (core.default.DefaultUsize.default),
+      limit := (core.default.DefaultUsize.default),
+      id_mask := (core.default.DefaultU32.default)
+    }
+
+/-- [leap_kernel::nbe::env_index::{impl core::default::Default for leap_kernel::nbe::env_index::EnvIndex}::default]:
+    Source: 'src/nbe/env_index.rs', lines 5:16-5:23
+    Visibility: public -/
+def nbe.env_index.EnvIndex.Insts.CoreDefaultDefault.default
+  : Result nbe.env_index.EnvIndex := do
+  let v ← alloc.vec.Vec.Insts.CoreDefaultDefault.default Std.U32
+  ok
+    {
+      slots := v,
+      len := (core.default.DefaultUsize.default),
+      limit := (core.default.DefaultUsize.default),
+      id_mask := (core.default.DefaultU32.default)
+    }
+
+/-- Trait implementation: [core::tuple::{impl core::default::Default for (U, T)}]
+    Source: '/rustc/library/core/src/tuple.rs', lines 124:12-124:70; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
+    Name pattern: [core::default::Default<(@U, @T)>] -/
+@[reducible, rust_trait_impl "core::default::Default<(@U, @T)>"]
+def Pair.Insts.CoreDefaultDefault {U : Type _} {T : Type _} (defaultDefaultInst
+  : core.default.Default U) (defaultDefaultInst1 : core.default.Default T) :
+  core.default.Default (U × T) := {
+  default := Pair.Insts.CoreDefaultDefault.default defaultDefaultInst
+    defaultDefaultInst1
+}
+
+/-- Trait implementation: [core::tuple::{impl core::default::Default for (V, U, T)}]
+    Source: '/rustc/library/core/src/tuple.rs', lines 124:12-124:70; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
+    Name pattern: [core::default::Default<(@V, @U, @T)>] -/
+@[reducible, rust_trait_impl "core::default::Default<(@V, @U, @T)>"]
+def TupleVUT.Insts.CoreDefaultDefault {V : Type _} {U : Type _} {T : Type _}
+  (defaultDefaultInst : core.default.Default V) (defaultDefaultInst1 :
+  core.default.Default U) (defaultDefaultInst2 : core.default.Default T) :
+  core.default.Default (V × U × T) := {
+  default := TupleVUT.Insts.CoreDefaultDefault.default defaultDefaultInst
+    defaultDefaultInst1 defaultDefaultInst2
+}
+
+/-- [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::Store}::default]:
+    Source: 'src/nbe.rs', lines 461:4-523:5
+    Visibility: public -/
+def nbe.Store.Insts.CoreDefaultDefault.default : Result nbe.Store := do
+  let u ← term.Universes.Insts.CoreDefaultDefault.default
+  let hm ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      (Std.U32 × Std.U32) Bool
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let t ←
+    table.Table.Insts.CoreDefaultDefault.default core.marker.CopyU32
+      core.default.DefaultU32
+  let v ← alloc.vec.Vec.Insts.CoreDefaultDefault.default nbe.Slot
+  let v1 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default nbe.Spine
+  let v2 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default nbe.V
+  let v3 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default nbe.EnvNode
+  let ei ← nbe.env_index.EnvIndex.Insts.CoreDefaultDefault.default
+  let hm1 ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      Std.U32 (alloc.vec.Vec Std.U32)
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let hm2 ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      (Std.U32 × (alloc.vec.Vec (Std.U32 × nbe.V))) nbe.EnvId
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let t1 ←
+    table.Table.Insts.CoreDefaultDefault.default nbe.EnvId.Insts.CoreMarkerCopy
+      nbe.EnvId.Insts.CoreDefaultDefault
+  let t2 ←
+    table.Table.Insts.CoreDefaultDefault.default (BuiltinCopy Unit)
+      Tuple.Insts.CoreDefaultDefault
+  let v4 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default (Slice Std.U32)
+  let t3 ←
+    table.Table.Insts.CoreDefaultDefault.default nbe.List.Insts.CoreMarkerCopy
+      nbe.List.Insts.CoreDefaultDefault
+  let hm3 ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      (Slice Std.U32) nbe.List
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let v5 ←
+    alloc.vec.Vec.Insts.CoreDefaultDefault.default (alloc.sync.Arc
+      num_bigint.biguint.BigUint)
+  let hm4 ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      (alloc.sync.Arc num_bigint.biguint.BigUint) nbe.V
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let v6 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default nbe.Subst
+  let v7 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default nbe.LocalInfo
+  let ni ← nbe.env_index.NeuIndex.Insts.CoreDefaultDefault.default
+  let t4 ←
+    table.Table.Insts.CoreDefaultDefault.default nbe.V.Insts.CoreMarkerCopy
+      nbe.V.Insts.CoreDefaultDefault
+  let l ←
+    table.Lossy.Insts.CoreDefaultDefault.default 16#u32
+      nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
+  let hm5 ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      (Std.U32 × Std.U32 × Std.U32 × (Option Std.U32)) nbe.V
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let hm6 ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      Std.U32 nbe.V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let t5 ←
+    table.Table.Insts.CoreDefaultDefault.default (BuiltinCopy (nbe.V × nbe.List
+      × Std.U32)) (TupleVUT.Insts.CoreDefaultDefault
+      nbe.V.Insts.CoreDefaultDefault nbe.List.Insts.CoreDefaultDefault
+      core.default.DefaultU32)
+  let hm7 ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      (Std.U32 × nbe.List) nbe.V
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let hm8 ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      (Std.U32 × Std.U32 × Std.U32) nbe.V
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let t6 ←
+    table.Table.Insts.CoreDefaultDefault.default (BuiltinCopy (nbe.V ×
+      Std.U32)) (Pair.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault
+      core.default.DefaultU32)
+  let hm9 ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      nbe.V nbe.V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let hm10 ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      nbe.V Bool rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let v8 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default (Option Bool)
+  let a ←
+    core.default.DefaultArray.default 2#usize
+      (table.Table.Insts.CoreDefaultDefault (BuiltinCopy Unit)
+      Tuple.Insts.CoreDefaultDefault)
+  let hm11 ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      ((alloc.vec.Vec Std.U32) × Bool × Bool) Std.U32
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let hm12 ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      Std.U32 Bool rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let hm13 ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      Std.U32 nbe.Signature rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  nbe.Store.init
+    {
+      u,
+      level_eqs := hm,
+      imported := t,
+      vals := v,
+      spines := v1,
+      spine_args := v2,
+      envs := v3,
+      frame_values := v2,
+      frame_ids := ei,
+      exact_vars := hm1,
+      sparse_envs := hm2,
+      sparse_keys := t1,
+      complete_envs := t2,
+      sparse_bytes := 0#usize,
+      lists := v4,
+      list1 := t3,
+      list2 := t3,
+      list_ids := hm3,
+      nats := v5,
+      nat_ids := hm4,
+      substs := v6,
+      locals := v7,
+      neus := ni,
+      heads := t4,
+      vars := t4,
+      insts := l,
+      sorts := t4,
+      prop_val := nbe.UNUSED,
+      extended := ei,
+      subst_ids := t,
+      local_ids := hm5,
+      context := 0#u32,
+      literals := hm6,
+      subst_levels := t,
+      subst_lists := t3,
+      eval := t4,
+      consts := t4,
+      const_infer := t5,
+      const_lists := t3,
+      const_subst_lists := t3,
+      const_types := hm7,
+      unfolded := hm7,
+      rules := hm8,
+      infer := t6,
+      types := hm9,
+      checked := t4,
+      props := hm10,
+      closed := v8,
+      equal := a,
+      unequal := a,
+      incongruent := a,
+      scopes := hm11,
+      last_scope := (alloc.vec.Vec.new Std.U32, false, false, 0#u32),
+      native := hm12,
+      signatures := hm13,
+      generation := none,
+      verdict_known := nbe.Known.NONE
+    }
+
+/-- [leap_kernel::error::{impl core::convert::From<alloc::string::String> for leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}::from]:
+    Source: 'src/error.rs', lines 389:4-391:5
+    Visibility: public -/
+def error_ast.ErrorDiagnostic.Insts.CoreConvertFromString.from
+  (message : String) : Result (error_ast.Error error.Diagnostic) := do
+  let d ←
+    core.convert.IntoFrom.into error.Diagnostic.Insts.CoreConvertFromString
+      message
+  ok (error_ast.Error.Invalid d)
+
+/-- Trait implementation: [leap_kernel::error::{impl core::convert::From<alloc::string::String> for leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}]
+    Source: 'src/error.rs', lines 388:0-392:1 -/
+@[reducible]
+def error_ast.ErrorDiagnostic.Insts.CoreConvertFromString : core.convert.From
+  (error_ast.Error error.Diagnostic) String := {
+  «from» := error_ast.ErrorDiagnostic.Insts.CoreConvertFromString.from
+}
+
+/-- [leap_kernel::env::{leap_kernel::env::Environment}::names]:
+    Source: 'src/env.rs', lines 280:4-282:5 -/
+def env.Environment.impl.names
+  (self : env.Environment) :
+  Result (verified_arena.Arena (alloc.sync.Arc Str))
+  := do
+  ok self.names
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::into_parts]:
+    Source: 'src/nbe.rs', lines 1569:4-1571:5 -/
+def nbe.Engine.into_parts
+  (self : nbe.Engine) : Result (term.Terms × nbe.Store) := do
+  ok (self.t, self.s)
+
+/-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::into_parts]:
+    Source: 'src/check.rs', lines 221:4-223:5 -/
+def check.Checker.into_parts
+  (self : check.Checker) : Result (term.Terms × nbe.Store) := do
+  nbe.Engine.into_parts self.en
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::contiguous]:
+    Source: 'src/storage.rs', lines 142:4-144:5 -/
+def storage.Base.contiguous
+  {T : Type _} (self : storage.Base T) : Result (Slice T) := do
+  ok (alloc.vec.Vec.deref self.values)
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::storage::Base<leap_kernel::scope_backend::Meta>,), &'_3 [leap_kernel::scope_backend::Meta]> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure#1}<'a, '_1, '_2, '_3>}::call_once]:
+    Source: 'src/nbe.rs', lines 1489:35-1489:53 -/
+def
+  nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1BaseMetaShared2SliceMeta.call_once
+  (c : nbe.Engine.new.closure_1)
+  (tupled_args : storage.Base scope_backend.Meta) :
+  Result (Slice scope_backend.Meta)
+  := do
+  storage.Base.contiguous tupled_args
+
+/-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::storage::Base<leap_kernel::scope_backend::Meta>,), &'_3 [leap_kernel::scope_backend::Meta]> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure#1}<'a, '_1, '_2, '_3>}]
+    Source: 'src/nbe.rs', lines 1489:35-1489:53 -/
+@[reducible]
+def
+  nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1BaseMetaShared2SliceMeta
+  : core.ops.function.FnOnce nbe.Engine.new.closure_1 (storage.Base
+  scope_backend.Meta) (Slice scope_backend.Meta) := {
+  call_once :=
+    nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1BaseMetaShared2SliceMeta.call_once
+}
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::storage::Base<leap_kernel::expr_ast::Node>,), &'_3 [leap_kernel::expr_ast::Node]> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure}<'a, '_1, '_2, '_3>}::call_once]:
+    Source: 'src/nbe.rs', lines 1488:37-1488:55 -/
+def
+  nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BaseNodeShared2SliceNode.call_once
+  (c : nbe.Engine.new.closure) (tupled_args : storage.Base expr_ast.Node) :
+  Result (Slice expr_ast.Node)
+  := do
+  storage.Base.contiguous tupled_args
+
+/-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::storage::Base<leap_kernel::expr_ast::Node>,), &'_3 [leap_kernel::expr_ast::Node]> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure}<'a, '_1, '_2, '_3>}]
+    Source: 'src/nbe.rs', lines 1488:37-1488:55 -/
+@[reducible]
+def
+  nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BaseNodeShared2SliceNode
+  : core.ops.function.FnOnce nbe.Engine.new.closure (storage.Base
+  expr_ast.Node) (Slice expr_ast.Node) := {
+  call_once :=
+    nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BaseNodeShared2SliceNode.call_once
+}
+
+/-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for str}::stable_hash]: loop 0:
+    Source: 'src/storage.rs', lines 304:8-306:9 -/
+@[rust_loop]
+def Str.Insts.Leap_kernelStorageStableHash.stable_hash_loop
+  (iter : core.slice.iter.Iter Std.U8) (h : Std.U64) : Result Std.U64 := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok h
+  | some b =>
+    let i ← lift (UScalar.cast .U64 b)
+    let h1 ← storage.mix h i
+    Str.Insts.Leap_kernelStorageStableHash.stable_hash_loop iter1 h1
+partial_fixpoint
+
+/-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for str}::stable_hash]:
+    Source: 'src/storage.rs', lines 302:4-308:5 -/
+def Str.Insts.Leap_kernelStorageStableHash.stable_hash
+  (self : Str) : Result Std.U32 := do
+  let s ← core.str.Str.as_bytes self
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter s
+  let h ← Str.Insts.Leap_kernelStorageStableHash.stable_hash_loop iter 0#u64
+  let i ← lift (Std.UScalar.wrapping_shr_IScalar h 32#i32)
+  ok (UScalar.cast .U32 i)
+
+/-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for alloc::sync::Arc<str>}::stable_hash]:
+    Source: 'src/storage.rs', lines 311:4-313:5 -/
+def alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash
+  (self : alloc.sync.Arc Str) : Result Std.U32 := do
+  let s ← lift (alloc.sync.Arc.deref self)
+  Str.Insts.Leap_kernelStorageStableHash.stable_hash s
+
+/-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for alloc::sync::Arc<str>}]
+    Source: 'src/storage.rs', lines 310:0-314:1 -/
+@[reducible]
+def alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash : storage.StableHash
+  (alloc.sync.Arc Str) := {
+  stable_hash :=
+    alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash
+  dense_id := storage.StableHash.dense_id.default
+}
+
+/-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for str}]
+    Source: 'src/storage.rs', lines 301:0-309:1 -/
+@[reducible]
+def Str.Insts.Leap_kernelStorageStableHash : storage.StableHash Str := {
+  stable_hash := Str.Insts.Leap_kernelStorageStableHash.stable_hash
+  dense_id := storage.StableHash.dense_id.default
+}
+
+/-- [leap_kernel::env::{leap_kernel::env::Environment}::name_map]:
+    Source: 'src/env.rs', lines 284:4-286:5 -/
+def env.Environment.impl.name_map
+  (self : env.Environment) :
+  Result (storage.Map (alloc.sync.Arc Str) Std.U32)
+  := do
+  ok (alloc.sync.Arc.deref self.name_map)
+
+/-- Trait implementation: [alloc::sync::{impl core::hash::Hash for alloc::sync::Arc<T>}]
+    Source: '/rustc/library/alloc/src/sync.rs', lines 4032:0-4032:55
+    Name pattern: [core::hash::Hash<alloc::sync::Arc<@T>>] -/
+@[reducible, rust_trait_impl "core::hash::Hash<alloc::sync::Arc<@T>>"]
+def alloc.sync.Arc.Insts.CoreHashHash {T : Type _} (A : Type _)
+  (corehashHashInst : core.hash.Hash T) : core.hash.Hash (alloc.sync.Arc T)
+  := {
+  hash := fun {H : Type} (corehashHasherInst : core.hash.Hasher H) =>
+    alloc.sync.Arc.Insts.CoreHashHash.hash A corehashHashInst
+    corehashHasherInst
+}
+
+/-- Trait implementation: [alloc::sync::{impl core::cmp::Eq for alloc::sync::Arc<T>}]
+    Source: '/rustc/library/alloc/src/sync.rs', lines 3880:0-3880:51
+    Name pattern: [core::cmp::Eq<alloc::sync::Arc<@T>>] -/
+@[reducible, rust_trait_impl "core::cmp::Eq<alloc::sync::Arc<@T>>"]
+def alloc.sync.Arc.Insts.CoreCmpEq {T : Type _} (A : Type _) (corecmpEqInst :
+  core.cmp.Eq T) : core.cmp.Eq (alloc.sync.Arc T) := {
+  partialEqInst := core.cmp.PartialEqArc corecmpEqInst.partialEqInst
+}
+
+/-- Trait implementation: [core::str::traits::{impl core::cmp::Eq for str}]
+    Source: '/rustc/library/core/src/str/traits.rs', lines 36:0-36:21
+    Name pattern: [core::cmp::Eq<str>] -/
+@[reducible, rust_trait_impl "core::cmp::Eq<str>"]
+def Str.Insts.CoreCmpEq : core.cmp.Eq Str := {
+  partialEqInst := Str.Insts.CoreCmpPartialEqStr
+}
+
+/-- [leap_kernel::synthetic::known::{impl core::ops::function::Fn<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}::call]:
+    Source: 'src/synthetic.rs', lines 112:36-112:76 -/
+def
+  synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
+  (c : synthetic.known.closure) (tupled_args : Str) :
+  Result (Option Std.U32)
+  := do
+  let m ← env.Environment.impl.name_map c
+  let o ←
+    storage.Map.get (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
+      Str.Insts.CoreHashHash) (alloc.sync.Arc.Insts.CoreCmpEq
+      alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+      Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
+      Str.Insts.Leap_kernelStorageStableHash (core.borrow.BorrowArc Str) m
+      tupled_args
+  core.option.OptionShared0T.copied core.marker.CopyU32 o
+
+/-- [leap_kernel::synthetic::known::{impl core::ops::function::FnMut<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}::call_mut]:
+    Source: 'src/synthetic.rs', lines 112:36-112:76 -/
+def
+  synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut
+  (state : synthetic.known.closure) (args : Str) :
+  Result ((Option Std.U32) × synthetic.known.closure)
+  := do
+  let o ←
+    synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
+      state args
+  ok (o, state)
+
+/-- [leap_kernel::synthetic::known::{impl core::ops::function::FnOnce<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}::call_once]:
+    Source: 'src/synthetic.rs', lines 112:36-112:76 -/
+def
+  synthetic.known.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32.call_once
+  (c : synthetic.known.closure) (s : Str) : Result (Option Std.U32) := do
+  let (o, _) ←
+    synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut
+      c s
+  ok o
+
+/-- Trait implementation: [leap_kernel::synthetic::known::{impl core::ops::function::FnOnce<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}]
+    Source: 'src/synthetic.rs', lines 112:36-112:76 -/
+@[reducible]
+def synthetic.known.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32
+  : core.ops.function.FnOnce synthetic.known.closure Str (Option Std.U32) := {
+  call_once :=
+    synthetic.known.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32.call_once
+}
+
+/-- Trait implementation: [leap_kernel::synthetic::known::{impl core::ops::function::FnMut<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}]
+    Source: 'src/synthetic.rs', lines 112:36-112:76 -/
+@[reducible]
+def synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32
+  : core.ops.function.FnMut synthetic.known.closure Str (Option Std.U32) := {
+  FnOnceInst :=
+    synthetic.known.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32
+  call_mut :=
+    synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut
+}
+
+/-- Trait implementation: [leap_kernel::synthetic::known::{impl core::ops::function::Fn<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}]
+    Source: 'src/synthetic.rs', lines 112:36-112:76 -/
+@[reducible]
+def synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32 :
+  core.ops.function.Fn synthetic.known.closure Str (Option Std.U32) := {
+  FnMutInst :=
+    synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32
+  call :=
+    synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
+}
+
+/-- [leap_kernel::nbe::EAGER_REDUCE_NAME]
+    Source: 'src/nbe.rs', lines 806:0-806:57 -/
+@[global_simps, irreducible]
+def nbe.EAGER_REDUCE_NAME : Str := toStr "eagerReduce"
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Known}::resolved]:
+    Source: 'src/nbe.rs', lines 838:4-855:5 -/
+def nbe.Known.resolved
+  {T0 : Type _} (coreopsfunctionFnT0TupleSharedStrOptionU32Inst :
+  core.ops.function.Fn T0 Str (Option Std.U32)) («name» : T0) :
+  Result nbe.Known
+  := do
+  let o ←
+    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr "Nat")
+  let o1 ←
+    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr
+      "Nat.zero")
+  let o2 ←
+    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr
+      "Nat.succ")
+  let o3 ←
+    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr "String")
+  let o4 ←
+    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr
+      "String.ofList")
+  let o5 ←
+    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr "Char")
+  let o6 ←
+    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr
+      "Char.ofNat")
+  let o7 ←
+    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr "List")
+  let o8 ←
+    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr
+      "List.nil")
+  let o9 ←
+    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr
+      "List.cons")
+  let o10 ←
+    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr
+      "Bool.true")
+  let o11 ←
+    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr
+      "Bool.false")
+  let o12 ←
+    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name»
+      nbe.EAGER_REDUCE_NAME
+  let o13 ←
+    coreopsfunctionFnT0TupleSharedStrOptionU32Inst.call «name» (toStr "And")
+  ok
+    {
+      nat := o,
+      nat_zero := o1,
+      nat_succ := o2,
+      string := o3,
+      string_of_list := o4,
+      char_ := o5,
+      char_of_nat := o6,
+      list := o7,
+      list_nil := o8,
+      list_cons := o9,
+      bool_true := o10,
+      bool_false := o11,
+      eager_reduce := o12,
+      and := o13
+    }
+
+/-- [leap_kernel::synthetic::known]:
+    Source: 'src/synthetic.rs', lines 110:0-116:1 -/
+def synthetic.known
+  (env1 : env.Environment) (context : synthetic.Context) :
+  Result nbe.Known
+  := do
+  if context.live
+  then
+    nbe.Known.resolved
+      synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32
+      env1
+  else ok context.known
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Known}::new]:
+    Source: 'src/nbe.rs', lines 834:4-836:5 -/
+def nbe.Known.new
+  (env1 : env.Environment) (context : synthetic.Context) :
+  Result nbe.Known
+  := do
+  synthetic.known env1 context
+
+/-- [leap_kernel::nbe::{impl core::cmp::PartialEq<leap_kernel::nbe::Known> for leap_kernel::nbe::Known}::eq]:
+    Source: 'src/nbe.rs', lines 809:22-809:31
+    Visibility: public -/
+def nbe.Known.Insts.CoreCmpPartialEqKnown.eq
+  (self : nbe.Known) (other : nbe.Known) : Result Bool := do
+  let b ←
+    core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32
+      self.nat other.nat
+  if b
+  then
+    let b1 ←
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32
+        self.nat_zero other.nat_zero
+    if b1
+    then
+      let b2 ←
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU32 self.nat_succ other.nat_succ
+      if b2
+      then
+        let b3 ←
+          core.option.Option.Insts.CoreCmpPartialEqOption.eq
+            core.cmp.PartialEqU32 self.string other.string
+        if b3
+        then
+          let b4 ←
+            core.option.Option.Insts.CoreCmpPartialEqOption.eq
+              core.cmp.PartialEqU32 self.string_of_list other.string_of_list
+          if b4
+          then
+            let b5 ←
+              core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                core.cmp.PartialEqU32 self.char_ other.char_
+            if b5
+            then
+              let b6 ←
+                core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                  core.cmp.PartialEqU32 self.char_of_nat other.char_of_nat
+              if b6
+              then
+                let b7 ←
+                  core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                    core.cmp.PartialEqU32 self.list other.list
+                if b7
+                then
+                  let b8 ←
+                    core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                      core.cmp.PartialEqU32 self.list_nil other.list_nil
+                  if b8
+                  then
+                    let b9 ←
+                      core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                        core.cmp.PartialEqU32 self.list_cons other.list_cons
+                    if b9
+                    then
+                      let b10 ←
+                        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                          core.cmp.PartialEqU32 self.bool_true other.bool_true
+                      if b10
+                      then
+                        let b11 ←
+                          core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                            core.cmp.PartialEqU32 self.bool_false
+                            other.bool_false
+                        if b11
+                        then
+                          let b12 ←
+                            core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                              core.cmp.PartialEqU32 self.eager_reduce
+                              other.eager_reduce
+                          if b12
+                          then
+                            core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                              core.cmp.PartialEqU32 self.and other.and
+                          else ok false
+                        else ok false
+                      else ok false
+                    else ok false
+                  else ok false
+                else ok false
+              else ok false
+            else ok false
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+  else ok false
+
+/-- Trait implementation: [leap_kernel::nbe::{impl core::cmp::PartialEq<leap_kernel::nbe::Known> for leap_kernel::nbe::Known}]
+    Source: 'src/nbe.rs', lines 809:22-809:31 -/
+@[reducible]
+impl_def nbe.Known.Insts.CoreCmpPartialEqKnown : core.cmp.PartialEq nbe.Known
+  nbe.Known := {
+  eq := nbe.Known.Insts.CoreCmpPartialEqKnown.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    nbe.Known.Insts.CoreCmpPartialEqKnown
+}
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::keep_verdicts_for]:
+    Source: 'src/nbe.rs', lines 678:4-683:5 -/
+def nbe.Store.keep_verdicts_for
+  (self : nbe.Store) (known : nbe.Known) : Result nbe.Store := do
+  let b ←
+    core.cmp.PartialEq.ne.trait_default nbe.Known.Insts.CoreCmpPartialEqKnown
+      self.verdict_known known
+  if b
+  then
+    let hm ← std.collections.hash.map.HashMap.clear self.native
+    ok { self with native := hm, verdict_known := known }
+  else ok self
+
+/-- [leap_kernel::nbe::DEPTH_LIMIT]
+    Source: 'src/nbe.rs', lines 111:0-111:33 -/
+@[global_simps, irreducible] def nbe.DEPTH_LIMIT : Std.U32 := 500000#u32
+
+/-- [leap_kernel::nbe::STUCK]
+    Source: 'src/nbe.rs', lines 103:0-103:32 -/
+@[global_simps, irreducible]
+def nbe.STUCK : Result Std.U32 := core.num.U32.MAX - 1#u32
+
+/-- [leap_kernel::nbe::id]:
+    Source: 'src/nbe.rs', lines 97:0-102:1 -/
+def nbe.id (len : Std.Usize) : Result Std.U32 := do
+  let r ← core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from len
+  match r with
+  | core.result.Result.Ok i => let i1 ← nbe.STUCK
+                               massert (i < i1)
+                               ok i
+  | core.result.Result.Err _ => fail panic
+
+/-- [leap_kernel::nbe::reduction::{leap_kernel::nbe::reduction::Admission}::new]:
+    Source: 'src/nbe/reduction.rs', lines 13:4-18:5 -/
+def nbe.reduction.Admission.new
+  (entry_values : Std.Usize) : Result nbe.reduction.Admission := do
+  let i ← lift (Std.Usize.wrapping_mul 128#usize 1024#usize)
+  let i1 ← lift (core.num.Usize.saturating_add entry_values i)
+  ok { head := none, observe_at := i1 }
+
+/-- [leap_kernel::limits::{leap_kernel::limits::Budget}::unlimited]:
+    Source: 'src/limits.rs', lines 89:4-91:5 -/
+def limits.Budget.unlimited : Result limits.Budget := do
+  let ct ← limits.CancelToken.never
+  ok { left := core.num.U64.MAX, cancel := ct, reached := none }
+
+/-- Trait implementation: [alloc::vec::{impl core::cmp::Eq for alloc::vec::Vec<T>}]
+    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 4383:0-4383:42
+    Name pattern: [core::cmp::Eq<alloc::vec::Vec<@T>>] -/
+@[reducible, rust_trait_impl "core::cmp::Eq<alloc::vec::Vec<@T>>"]
+def alloc.vec.Vec.Insts.CoreCmpEq {T : Type _} (A : Type _) (corecmpEqInst :
+  core.cmp.Eq T) : core.cmp.Eq (alloc.vec.Vec T) := {
+  partialEqInst := core.cmp.PartialEqVec corecmpEqInst.partialEqInst
+}
+
+/-- Trait implementation: [alloc::vec::{impl core::hash::Hash for alloc::vec::Vec<T>}]
+    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 3963:0-3963:46
+    Name pattern: [core::hash::Hash<alloc::vec::Vec<@T>>] -/
+@[reducible, rust_trait_impl "core::hash::Hash<alloc::vec::Vec<@T>>"]
+def alloc.vec.Vec.Insts.CoreHashHash {T : Type _} (A : Type _)
+  (corehashHashInst : core.hash.Hash T) : core.hash.Hash (alloc.vec.Vec T) := {
+  hash := fun {H : Type} (corehashHasherInst : core.hash.Hasher H) =>
+    alloc.vec.Vec.Insts.CoreHashHash.hash A corehashHashInst corehashHasherInst
+}
+
+/-- Trait implementation: [core::tuple::{impl core::cmp::PartialEq<(V, U, T)> for (V, U, T)}]
+    Source: '/rustc/library/core/src/tuple.rs', lines 28:12-28:74; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
+    Name pattern: [core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>] -/
+@[reducible, rust_trait_impl
+  "core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>"]
+def TupleVUT.Insts.CoreCmpPartialEqTupleVUT {V : Type _} {U : Type _} {T :
+  Type _} (cmpPartialEqInst : core.cmp.PartialEq V V) (cmpPartialEqInst1 :
+  core.cmp.PartialEq U U) (cmpPartialEqInst2 : core.cmp.PartialEq T T) :
+  core.cmp.PartialEq (V × U × T) (V × U × T) := {
+  eq := TupleVUT.Insts.CoreCmpPartialEqTupleVUT.eq cmpPartialEqInst
+    cmpPartialEqInst1 cmpPartialEqInst2
+  ne := TupleVUT.Insts.CoreCmpPartialEqTupleVUT.ne cmpPartialEqInst
+    cmpPartialEqInst1 cmpPartialEqInst2
+}
+
+/-- Trait implementation: [core::tuple::{impl core::cmp::Eq for (V, U, T)}]
+    Source: '/rustc/library/core/src/tuple.rs', lines 44:12-44:60; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
+    Name pattern: [core::cmp::Eq<(@V, @U, @T)>] -/
+@[reducible, rust_trait_impl "core::cmp::Eq<(@V, @U, @T)>"]
+def TupleVUT.Insts.CoreCmpEq {V : Type _} {U : Type _} {T : Type _} (cmpEqInst
+  : core.cmp.Eq V) (cmpEqInst1 : core.cmp.Eq U) (cmpEqInst2 : core.cmp.Eq T) :
+  core.cmp.Eq (V × U × T) := {
+  partialEqInst := TupleVUT.Insts.CoreCmpPartialEqTupleVUT
+    cmpEqInst.partialEqInst cmpEqInst1.partialEqInst cmpEqInst2.partialEqInst
+}
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new]:
+    Source: 'src/nbe.rs', lines 1452:4-1518:5 -/
+def nbe.Engine.new
+  (t : term.Terms) (nodes : Option (storage.Base expr_ast.Node))
+  («meta» : Option (storage.Base scope_backend.Meta)) (env1 : env.Environment)
+  (context : synthetic.Context) (s : nbe.Store)
+  (params : alloc.vec.Vec Std.U32) (unsafe_ : Bool) («partial» : Bool) :
+  Result nbe.Engine
+  := do
+  let (v, b, b1, scope) := s.last_scope
+  let s1 : _root_.Sum Unit ((Option (storage.Base expr_ast.Node)) × (Option
+    (storage.Base scope_backend.Meta)) × env.Environment × synthetic.Context ×
+    nbe.Store × Std.U32) ←
+    if scope != 0#u32
+    then
+      do
+      let s2 : _root_.Sum Unit ((Option (storage.Base expr_ast.Node)) × (Option
+        (storage.Base scope_backend.Meta)) × env.Environment ×
+        synthetic.Context × nbe.Store × Std.U32) ←
+        if b = unsafe_
+        then
+          do
+          let s3 ←
+            if b1 = «partial»
+            then
+              do
+              let b2 ←
+                alloc.vec.partial_eq.PartialEqVec.eq core.cmp.PartialEqU32 v
+                  params
+              if b2
+              then ok (Sum.inr (nodes, «meta», env1, context, s, scope))
+              else ok (Sum.inl ())
+            else ok (Sum.inl ())
+          match s3 with
+          | Sum.inl _ => ok (Sum.inl ())
+          | Sum.inr _ => ok s3
+        else ok (Sum.inl ())
+      match s2 with
+      | Sum.inl _ => ok (Sum.inl ())
+      | Sum.inr _ => ok s2
+    else ok (Sum.inl ())
+  let (nodes1, meta1, env2, context1, s2, scope1) ←
+    match s1 with
+    | Sum.inl _ =>
+      do
+      let i ← std.collections.hash.map.HashMap.len s.scopes
+      let i1 ← nbe.id i
+      let next ← lift (Std.U32.wrapping_add i1 1#u32)
+      let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 params
+      let (e, entry_back) ←
+        std.collections.hash.map.HashMap.entry (TupleVUT.Insts.CoreCmpEq
+          (alloc.vec.Vec.Insts.CoreCmpEq alloc.alloc.Global core.cmp.EqU32)
+          Bool.Insts.CoreCmpEq Bool.Insts.CoreCmpEq)
+          (TupleTBC.Insts.CoreHashHash (alloc.vec.Vec.Insts.CoreHashHash
+          alloc.alloc.Global U32.Insts.CoreHashHash) Bool.Insts.CoreHashHash
+          Bool.Insts.CoreHashHash)
+          rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+          s.scopes (v1, unsafe_, «partial»)
+      let (scope2, or_insert_back) ←
+        std.collections.hash.map.Entry.or_insert e next
+      let v2 ← alloc.vec.Vec.clear alloc.alloc.Global v
+      let s3 := alloc.vec.Vec.deref params
+      let v3 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU32 v2 s3
+      let e1 := or_insert_back scope2
+      let hm := entry_back e1
+      ok (nodes, «meta», env1, context,
+        { s with scopes := hm, last_scope := (v3, unsafe_, «partial», scope2) },
+        scope2)
+    | Sum.inr t1 => ok t1
+  let known ← nbe.Known.new env2 context1
+  let s3 ← nbe.Store.keep_verdicts_for s2 known
+  let s4 ← lift (Array.to_slice (Std.Array.empty expr_ast.Node))
+  let s5 ←
+    core.option.Option.map_or
+      nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BaseNodeShared2SliceNode
+      nodes1 s4 ()
+  let s6 ← lift (Array.to_slice (Std.Array.empty scope_backend.Meta))
+  let s7 ←
+    core.option.Option.map_or
+      nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1BaseMetaShared2SliceMeta
+      meta1 s6 ()
+  let i := alloc.vec.Vec.len s3.vals
+  let a ← nbe.reduction.Admission.new i
+  let t1 ←
+    table.Table.Insts.CoreDefaultDefault.default nbe.V.Insts.CoreMarkerCopy
+      nbe.V.Insts.CoreDefaultDefault
+  let b2 ← limits.Budget.unlimited
+  ok
+    {
+      t,
+      nodes := s5,
+      «meta» := s7,
+      env := env2,
+      context := context1,
+      s := s3,
+      params,
+      locals := (alloc.vec.Vec.new (Std.U32 × (Option Std.U32))),
+      local_binders := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
+      local_infer := t1,
+      local_eval := t1,
+      local_values := (alloc.vec.Vec.new (Option nbe.V)),
+      scope := scope1,
+      unsafe_,
+      known,
+      string_expansion_supported := none,
+      eager := false,
+      native := nbe.Native.Recorded,
+      wanted := none,
+      d := 0#u32,
+      depth := 0#u32,
+      depth_limit := nbe.DEPTH_LIMIT,
+      budget := b2,
+      admission := a,
+      in_whnf := false,
+      first_trial_env := nbe.NONE,
+      trial_evals := (alloc.vec.Vec.new nbe.reduction.Evaluation),
+      probe := none,
+      aborted := false
+    }
+
+/-- [leap_kernel::table::{leap_kernel::table::Lossy<T, BITS>}::clear]: loop 0:
+    Source: 'src/table.rs', lines 274:12-276:13 -/
+@[rust_loop]
+def table.Lossy.clear_loop
+  {T : Type _} (iter : core.slice.iter.IterMut (table.LossySlot T))
+  (back : core.slice.iter.IterMut (table.LossySlot T) → core.slice.iter.IterMut
+  (table.LossySlot T)) :
+  Result (core.slice.iter.IterMut (table.LossySlot T))
+  := do
+  let (o, iter1, next_back) ← core.slice.iter.IteratorIterMut.next iter
+  match o with
+  | none => ok (let im := next_back iter1 none
+                back im)
+  | some slot =>
+    table.Lossy.clear_loop iter1
+      (fun im =>
+        let im1 := next_back im (some { slot with epoch := 0#u32 })
+        back im1)
+partial_fixpoint
+
+/-- [leap_kernel::table::{leap_kernel::table::Lossy<T, BITS>}::clear]:
+    Source: 'src/table.rs', lines 268:4-279:5 -/
+def table.Lossy.clear
+  {T : Type _} {BITS : Std.U32} (coremarkerCopyInst : core.marker.Copy T)
+  (coredefaultDefaultInst : core.default.Default T) (self : table.Lossy T BITS)
+  :
+  Result (table.Lossy T BITS)
+  := do
+  let b ← alloc.vec.Vec.is_empty alloc.alloc.Global self.slots
+  if b
+  then ok self
+  else
+    let i ← lift (core.num.U32.wrapping_add self.epoch 1#u32)
+    if i = 0#u32
+    then
+      let (iter, into_iter_back) ←
+        MutAVec.Insts.CoreIterTraitsCollectIntoIteratorMutATIterMut.into_iter
+          alloc.alloc.Global self.slots
+      let back ← table.Lossy.clear_loop iter (fun im => im)
+      let v := into_iter_back back
+      ok { slots := v, epoch := 1#u32 }
+    else ok { self with epoch := i }
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::new_local_context]:
+    Source: 'src/nbe.rs', lines 750:4-753:5 -/
+def nbe.Store.new_local_context (self : nbe.Store) : Result nbe.Store := do
+  let o ← lift (U32.checked_add self.context 1#u32)
+  let i ← core.option.Option.expect o (toStr "local context overflow")
+  let l ←
+    table.Lossy.clear nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
+      self.insts
+  ok { self with insts := l, context := i }
+
+/-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::with_safety]:
+    Source: 'src/check.rs', lines 176:4-193:5 -/
+def check.Checker.with_safety
+  (t : term.Terms) (env1 : env.Environment) (context : synthetic.Context)
+  (store : nbe.Store) (params : alloc.vec.Vec Std.U32) (unsafe_ : Bool) :
+  Result check.Checker
+  := do
+  let store1 ← nbe.Store.new_local_context store
+  let e ← nbe.Engine.new t none none env1 context store1 params unsafe_ false
+  ok { en := e, gadgets := none }
+
+/-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::new]:
+    Source: 'src/check.rs', lines 172:4-174:5 -/
+def check.Checker.new
+  (t : term.Terms) (env1 : env.Environment) (context : synthetic.Context)
+  (store : nbe.Store) (params : alloc.vec.Vec Std.U32) :
+  Result check.Checker
+  := do
+  check.Checker.with_safety t env1 context store params false
+
+/-- [leap_kernel::builtins::reserved_shape]:
+    Source: 'src/builtins.rs', lines 164:0-185:1 -/
+def builtins.reserved_shape
+  («name» : Str) : Result (Option (Std.Usize × builtins.Shape)) := do
+  let b ← Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "False")
+  if b
+  then
+    ok (some (0#usize, builtins.Shape.Inductive 0#usize 0#usize
+      builtins.Ctors.None))
+  else
+    let b1 ← Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "True")
+    if b1
+    then
+      ok (some (0#usize, builtins.Shape.Inductive 0#usize 0#usize
+        builtins.Ctors.TrueIntro))
+    else
+      let b2 ← Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "True.intro")
+      if b2
+      then
+        ok (some (0#usize, builtins.Shape.Constructor (toStr "True") 0#usize
+          0#usize))
+      else
+        let b3 ← Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "Eq")
+        if b3
+        then
+          ok (some (1#usize, builtins.Shape.Inductive 2#usize 1#usize
+            builtins.Ctors.EqRefl))
+        else
+          let b4 ← Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "Eq.refl")
+          if b4
+          then
+            ok (some (1#usize, builtins.Shape.Constructor (toStr "Eq") 2#usize
+              0#usize))
+          else
+            let b5 ← Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "Nat")
+            if b5
+            then
+              ok (some (0#usize, builtins.Shape.Inductive 0#usize 0#usize
+                builtins.Ctors.Nat))
+            else
+              let b6 ←
+                Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "Nat.zero")
+              if b6
+              then
+                ok (some (0#usize, builtins.Shape.Constructor (toStr "Nat")
+                  0#usize 0#usize))
+              else
+                let b7 ←
+                  Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "Nat.succ")
+                if b7
+                then
+                  ok (some (0#usize, builtins.Shape.Constructor (toStr "Nat")
+                    0#usize 1#usize))
+                else
+                  let b8 ←
+                    Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "Bool")
+                  if b8
+                  then
+                    ok (some (0#usize, builtins.Shape.Inductive 0#usize 0#usize
+                      builtins.Ctors.Bool))
+                  else
+                    let b9 ←
+                      Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr
+                        "Bool.false")
+                    if b9
+                    then
+                      ok (some (0#usize, builtins.Shape.Constructor (toStr
+                        "Bool") 0#usize 0#usize))
+                    else
+                      let b10 ←
+                        Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr
+                          "Bool.true")
+                      if b10
+                      then
+                        ok (some (0#usize, builtins.Shape.Constructor (toStr
+                          "Bool") 0#usize 0#usize))
+                      else
+                        let b11 ←
+                          Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr
+                            "Nonempty")
+                        if b11
+                        then
+                          ok (some (1#usize, builtins.Shape.Inductive 1#usize
+                            0#usize builtins.Ctors.NonemptyIntro))
+                        else
+                          let b12 ←
+                            Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr
+                              "Nonempty.intro")
+                          if b12
+                          then
+                            ok (some (1#usize, builtins.Shape.Constructor
+                              (toStr "Nonempty") 1#usize 1#usize))
+                          else
+                            let b13 ←
+                              Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr
+                                "Iff")
+                            if b13
+                            then
+                              ok (some (0#usize, builtins.Shape.Inductive
+                                2#usize 0#usize builtins.Ctors.IffIntro))
+                            else
+                              let b14 ←
+                                Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr
+                                  "Iff.intro")
+                              if b14
+                              then
+                                ok (some (0#usize, builtins.Shape.Constructor
+                                  (toStr "Iff") 2#usize 2#usize))
+                              else
+                                let b15 ←
+                                  Str.Insts.CoreCmpPartialEqStr.eq «name»
+                                    (toStr "propext")
+                                if b15
+                                then ok (some (0#usize, builtins.Shape.Axiom))
+                                else
+                                  let b16 ←
+                                    Str.Insts.CoreCmpPartialEqStr.eq «name»
+                                      (toStr "Classical.choice")
+                                  if b16
+                                  then
+                                    ok (some (1#usize, builtins.Shape.Axiom))
+                                  else
+                                    let b17 ←
+                                      Str.Insts.CoreCmpPartialEqStr.eq «name»
+                                        (toStr "Quot.sound")
+                                    if b17
+                                    then
+                                      ok (some (1#usize, builtins.Shape.Axiom))
+                                    else
+                                      let b18 ←
+                                        Str.Insts.CoreCmpPartialEqStr.eq «name»
+                                          (toStr "Lean.trustCompiler")
+                                      if b18
+                                      then
+                                        ok (some (0#usize,
+                                          builtins.Shape.Axiom))
+                                      else ok none
+
+/-- [leap_kernel::builtins::{leap_kernel::builtins::Ctors}::name]:
+    Source: 'src/builtins.rs', lines 29:4-41:5 -/
+def builtins.Ctors.name
+  (self : builtins.Ctors) (i : Std.Usize) : Result Str := do
+  match self with
+  | builtins.Ctors.None => fail panic
+  | builtins.Ctors.TrueIntro =>
+    match i.val with
+    | 0 => ok (toStr "True.intro")
+    | _ => fail panic
+  | builtins.Ctors.EqRefl =>
+    match i.val with
+    | 0 => ok (toStr "Eq.refl")
+    | _ => fail panic
+  | builtins.Ctors.Nat =>
+    match i.val with
+    | 0 => ok (toStr "Nat.zero")
+    | 1 => ok (toStr "Nat.succ")
+    | _ => fail panic
+  | builtins.Ctors.Bool =>
+    match i.val with
+    | 0 => ok (toStr "Bool.false")
+    | 1 => ok (toStr "Bool.true")
+    | _ => fail panic
+  | builtins.Ctors.NonemptyIntro =>
+    match i.val with
+    | 0 => ok (toStr "Nonempty.intro")
+    | _ => fail panic
+  | builtins.Ctors.IffIntro =>
+    match i.val with
+    | 0 => ok (toStr "Iff.intro")
+    | _ => fail panic
+
+/-- [leap_kernel::builtins::{leap_kernel::builtins::Ctors}::len]:
+    Source: 'src/builtins.rs', lines 22:4-28:5 -/
+def builtins.Ctors.len (self : builtins.Ctors) : Result Std.Usize := do
+  match self with
+  | builtins.Ctors.None => ok 0#usize
+  | builtins.Ctors.Nat => ok 2#usize
+  | builtins.Ctors.Bool => ok 2#usize
+  | _ => ok 1#usize
+
+/-- [leap_kernel::builtins::ctors_match]: loop 0:
+    Source: 'src/builtins.rs', lines 154:4-161:1 -/
+@[rust_loop]
+def builtins.ctors_match_loop
+  (ctors : Slice Std.U32) (env1 : env.Environment) (expected : builtins.Ctors)
+  (i : Std.Usize) :
+  Result (_root_.Sum Unit Unit)
+  := do
+  let i1 := Slice.len ctors
+  if i < i1
+  then
+    let a ← env.Environment.impl.names env1
+    let i2 ← Slice.index_usize ctors i
+    let i3 ← lift (UScalar.cast .Usize i2)
+    let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i3
+    let s ← lift (alloc.sync.Arc.as_ref a1)
+    let s1 ← builtins.Ctors.name expected i
+    let b ←
+      core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr s s1
+    if b
+    then ok (Sum.inl ())
+    else
+      let i4 ← lift (Std.Usize.wrapping_add i 1#usize)
+      builtins.ctors_match_loop ctors env1 expected i4
+  else ok (Sum.inr ())
+partial_fixpoint
+
+/-- [leap_kernel::builtins::ctors_match]:
+    Source: 'src/builtins.rs', lines 149:0-161:1 -/
+def builtins.ctors_match
+  (env1 : env.Environment) (ctors : Slice Std.U32) (expected : builtins.Ctors)
+  :
+  Result Bool
+  := do
+  let i := Slice.len ctors
+  let i1 ← builtins.Ctors.len expected
+  if i != i1
+  then ok false
+  else
+    let s : _root_.Sum Unit Unit ←
+      builtins.ctors_match_loop ctors env1 expected 0#usize
+    match s with
+    | Sum.inl _ => ok false
+    | Sum.inr _ => ok true
+
+/-- [leap_kernel::verified_structural::same]:
+    Source: 'src/verified_macros.rs', lines 16:21-16:64; this code is generated from a macro invocation at: 'src/verified_structural.rs', lines 7:0-22:1
+    Visibility: public -/
+def verified_structural.same
+  (nodes : verified_arena.Arena expr_ast.Node) (a : Std.U32) (b : Std.U32) :
+  Result Bool
+  := do
+  if a = b
+  then ok true
+  else
+    let i ← lift (UScalar.cast .Usize a)
+    let left ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index nodes i
+    let i1 ← lift (UScalar.cast .Usize b)
+    let right ←
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index nodes i1
+    let s ←
+      match left with
+      | expr_ast.Node.App x y =>
+        match right with
+        | expr_ast.Node.App u v => ok (Sum.inl (x, y, u, v))
+        | _ => do
+               let b1 ← verified_node_eq.same left right
+               ok (Sum.inr b1)
+      | expr_ast.Node.Lam x y =>
+        match right with
+        | expr_ast.Node.Lam u v => ok (Sum.inl (x, y, u, v))
+        | _ => do
+               let b1 ← verified_node_eq.same left right
+               ok (Sum.inr b1)
+      | expr_ast.Node.Pi x y =>
+        match right with
+        | expr_ast.Node.Pi u v => ok (Sum.inl (x, y, u, v))
+        | _ => do
+               let b1 ← verified_node_eq.same left right
+               ok (Sum.inr b1)
+      | expr_ast.Node.Let x y z =>
+        match right with
+        | expr_ast.Node.Let u v w =>
+          do
+          let b1 ← verified_structural.same nodes x u
+          if b1
+          then
+            let b2 ← verified_structural.same nodes y v
+            if b2
+            then let b3 ← verified_structural.same nodes z w
+                 ok (Sum.inr b3)
+            else ok (Sum.inr false)
+          else ok (Sum.inr false)
+        | _ => do
+               let b1 ← verified_node_eq.same left right
+               ok (Sum.inr b1)
+      | expr_ast.Node.Proj n i2 x =>
+        match right with
+        | expr_ast.Node.Proj m j y =>
+          do
+          let b1 ← lift (core.cmp.impls.PartialEqU32.eq n m)
+          if b1
+          then
+            let b2 ← lift (core.cmp.impls.PartialEqU32.eq i2 j)
+            if b2
+            then let b3 ← verified_structural.same nodes x y
+                 ok (Sum.inr b3)
+            else ok (Sum.inr false)
+          else ok (Sum.inr false)
+        | _ => do
+               let b1 ← verified_node_eq.same left right
+               ok (Sum.inr b1)
+      | _ => do
+             let b1 ← verified_node_eq.same left right
+             ok (Sum.inr b1)
+    match s with
+    | Sum.inl t =>
+      let (x, y, u, v) := t
+      let b1 ← verified_structural.same nodes x u
+      if b1
+      then verified_structural.same nodes y v
+      else ok false
+    | Sum.inr b1 => ok b1
+partial_fixpoint
+
+/-- [leap_kernel::term::{leap_kernel::term::Terms}::same_structure]:
+    Source: 'src/term.rs', lines 222:4-224:5 -/
+def term.Terms.same_structure
+  (self : term.Terms) (a : Std.U32) (b : Std.U32) : Result Bool := do
+  let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self
+  verified_structural.same s.nodes a b
+
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::app]:
     Source: 'src/term.rs', lines 250:4-252:5 -/
 def term.Terms.app
@@ -6416,63 +7412,6 @@ def term.Terms.succ
   (self : term.Terms) (a : Std.U32) : Result (Std.U32 × term.Terms) := do
   let (i, u) ← term.Universes.succ self.u a
   ok (i, { self with u })
-
-/-- [leap_kernel::expr_ast::universe_args::{leap_kernel::expr_ast::universe_args::UniverseArgs}::new]:
-    Source: 'src/verified_macros.rs', lines 56:8-56:51; this code is generated from a macro invocation at: 'src/universe_args.rs', lines 26:0-76:1
-    Visibility: public -/
-def expr_ast.universe_args.UniverseArgs.new
-  (values : alloc.vec.Vec Std.U32) :
-  Result expr_ast.universe_args.UniverseArgs
-  := do
-  let b ← alloc.vec.Vec.is_empty alloc.alloc.Global values
-  if b
-  then ok none
-  else let a ← lift (alloc.sync.Arc.new values)
-       ok (some a)
-
-/-- [leap_kernel::expr_ast::universe_args::{leap_kernel::expr_ast::universe_args::UniverseArgs}::from_slice]: loop 0:
-    Source: 'src/universe_args.rs', lines 66:12-72:14
-    Visibility: public -/
-@[rust_loop]
-def expr_ast.universe_args.UniverseArgs.from_slice_loop
-  (values : Slice Std.U32) (copied : alloc.vec.Vec Std.U32) (i : Std.Usize) :
-  Result (alloc.vec.Vec Std.U32)
-  := do
-  let i1 := Slice.len values
-  if i < i1
-  then
-    let i2 ← Slice.index_usize values i
-    let copied1 ← alloc.vec.Vec.push copied i2
-    let i3 ← lift (Std.Usize.wrapping_add i 1#usize)
-    expr_ast.universe_args.UniverseArgs.from_slice_loop values copied1 i3
-  else ok copied
-partial_fixpoint
-
-/-- [leap_kernel::expr_ast::universe_args::{leap_kernel::expr_ast::universe_args::UniverseArgs}::from_slice]:
-    Source: 'src/verified_macros.rs', lines 56:8-56:51; this code is generated from a macro invocation at: 'src/universe_args.rs', lines 26:0-76:1
-    Visibility: public -/
-def expr_ast.universe_args.UniverseArgs.from_slice
-  (values : Slice Std.U32) : Result expr_ast.universe_args.UniverseArgs := do
-  let copied ←
-    expr_ast.universe_args.UniverseArgs.from_slice_loop values
-      (alloc.vec.Vec.new Std.U32) 0#usize
-  expr_ast.universe_args.UniverseArgs.new copied
-
-/-- [leap_kernel::term::universe_args]:
-    Source: 'src/term.rs', lines 486:0-488:1
-    Visibility: public -/
-def term.universe_args
-  (levels : Slice Std.U32) : Result expr_ast.universe_args.UniverseArgs := do
-  expr_ast.universe_args.UniverseArgs.from_slice levels
-
-/-- [leap_kernel::term::{leap_kernel::term::Terms}::constant]:
-    Source: 'src/term.rs', lines 265:4-267:5 -/
-def term.Terms.constant
-  (self : term.Terms) (n : Std.U32) (us : Slice Std.U32) :
-  Result (Std.U32 × term.Terms)
-  := do
-  let ua ← term.universe_args us
-  term.Terms.node self (expr_ast.Node.Const n ua)
 
 /-- [leap_kernel::error::{leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}::with_presentation]:
     Source: 'src/error.rs', lines 341:4-346:5 -/
@@ -6851,67 +7790,6 @@ def check.Checker.named_const
       ok (core.result.Result.Ok i, { self with en := { self.en with t } })
     | core.result.Result.Err e => ok (core.result.Result.Err e, self)
   | core.result.Result.Err _ => ok (r, self)
-
-/-- [leap_kernel::expr_ast::universe_args::{impl core::clone::Clone for leap_kernel::expr_ast::universe_args::UniverseArgs}::clone]:
-    Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/universe_args.rs', lines 77:0-86:1
-    Visibility: public -/
-def expr_ast.universe_args.UniverseArgs.Insts.CoreCloneClone.clone
-  (self : expr_ast.universe_args.UniverseArgs) :
-  Result expr_ast.universe_args.UniverseArgs
-  := do
-  match self with
-  | none => ok none
-  | some values => let a ← lift (alloc.sync.Arc.clone values)
-                   ok (some a)
-
-/-- [leap_kernel::expr_ast::{impl core::clone::Clone for leap_kernel::expr_ast::Node}::clone]:
-    Source: 'src/expr_ast.rs', lines 10:13-10:18
-    Visibility: public -/
-def expr_ast.Node.Insts.CoreCloneClone.clone
-  (self : expr_ast.Node) : Result expr_ast.Node := do
-  match self with
-  | expr_ast.Node.Bound __self_0 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    ok (expr_ast.Node.Bound i)
-  | expr_ast.Node.Free __self_0 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    ok (expr_ast.Node.Free i)
-  | expr_ast.Node.Sort __self_0 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    ok (expr_ast.Node.Sort i)
-  | expr_ast.Node.Const __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    let ua ←
-      expr_ast.universe_args.UniverseArgs.Insts.CoreCloneClone.clone __self_1
-    ok (expr_ast.Node.Const i ua)
-  | expr_ast.Node.App __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (expr_ast.Node.App i i1)
-  | expr_ast.Node.Lam __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (expr_ast.Node.Lam i i1)
-  | expr_ast.Node.Pi __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (expr_ast.Node.Pi i i1)
-  | expr_ast.Node.Let __self_0 __self_1 __self_2 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
-    let i2 ← lift (core.clone.impls.CloneU32.clone __self_2)
-    ok (expr_ast.Node.Let i i1 i2)
-  | expr_ast.Node.Proj __self_0 __self_1 __self_2 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
-    let i2 ← lift (core.clone.impls.CloneU32.clone __self_2)
-    ok (expr_ast.Node.Proj i i1 i2)
-  | expr_ast.Node.Nat __self_0 =>
-    let a ← lift (alloc.sync.Arc.clone __self_0)
-    ok (expr_ast.Node.Nat a)
-  | expr_ast.Node.Str __self_0 =>
-    let a ← lift (alloc.sync.Arc.clone __self_0)
-    ok (expr_ast.Node.Str a)
 
 /-- Trait implementation: [core::tuple::{impl core::cmp::PartialEq<(U, T)> for (U, T)}]
     Source: '/rustc/library/core/src/tuple.rs', lines 28:12-28:74; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
@@ -8823,7 +9701,7 @@ def builtins.validate
   | Sum.inr p => ok p
 
 /-- [leap_kernel::parse::validate_worker_signature]:
-    Source: 'src/parse.rs', lines 2735:0-2742:1 -/
+    Source: 'src/parse.rs', lines 2737:0-2744:1 -/
 def parse.validate_worker_signature
   (t : term.Terms) (env1 : env.Environment) (context : synthetic.Context)
   (decl : env.Decl) :
@@ -9424,13 +10302,6 @@ def verified_arena.Arena.base_len
   {T : Type _} (self : verified_arena.Arena T) : Result Std.Usize := do
   let b ← lift (alloc.sync.Arc.deref self.base)
   storage.Base.impl.len b
-
-/-- [leap_kernel::expr_ast::universe_args::{impl core::ops::deref::Deref<[u32]> for leap_kernel::expr_ast::universe_args::UniverseArgs}::deref]:
-    Source: 'src/verified_macros.rs', lines 46:8-46:59; this code is generated from a macro invocation at: 'src/universe_args.rs', lines 87:0-94:1
-    Visibility: public -/
-def expr_ast.universe_args.UniverseArgs.Insts.CoreOpsDerefDerefSliceU32.deref
-  (self : expr_ast.universe_args.UniverseArgs) : Result (Slice Std.U32) := do
-  expr_ast.universe_args.UniverseArgs.as_slice self
 
 /-- [leap_kernel::verified_universe::extend]: loop 0:
     Source: 'src/verified_universe.rs', lines 326:8-331:11
@@ -50402,17 +51273,6 @@ def nbe.diagnostic.diagnostic_term
       ok (core.result.Result.Ok i, { engine1 with t })
     | core.result.Result.Err _ => ok (r, engine1)
 
-/-- [leap_kernel::error::{leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}::diagnostic_mut]:
-    Source: 'src/error.rs', lines 331:4-335:5 -/
-def error.ErrorDiagnostic.diagnostic_mut
-  (self : error_ast.Error error.Diagnostic) :
-  Result (error.Diagnostic × (error.Diagnostic → error_ast.Error
-    error.Diagnostic))
-  := do
-  match self with
-  | error_ast.Error.Invalid d => ok (d, error_ast.Error.Invalid)
-  | error_ast.Error.Unsupported d => ok (d, error_ast.Error.Unsupported)
-
 /-- [leap_kernel::error::{leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}::replace_exception]:
     Source: 'src/error.rs', lines 353:4-357:5 -/
 def error.ErrorDiagnostic.replace_exception
@@ -50939,366 +51799,6 @@ def nbe.diagnostic.Engine.diagnostic_context
 def term.Terms.new : Result term.Terms := do
   term.Terms.Insts.CoreDefaultDefault.default
 
-/-- [leap_kernel::error::{leap_kernel::error::Importer<'_0>}::level]: loop 0:
-    Source: 'src/error.rs', lines 463:8-488:9 -/
-@[rust_loop]
-def error.Importer.level_loop
-  (ret : alloc.vec.Vec (Std.U32 × Bool)) (i : error.Importer) :
-  Result error.Importer
-  := do
-  let (o, ret1) ← alloc.vec.Vec.pop alloc.alloc.Global ret
-  match o with
-  | none => ok i
-  | some p =>
-    let (l, ready) := p
-    let b ←
-      std.collections.hash.map.HashMap.contains_key core.cmp.EqU32
-        U32.Insts.CoreHashHash
-        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-        (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-        core.cmp.EqU32 i.levels l
-    if b
-    then error.Importer.level_loop ret1 i
-    else
-      let i1 ← lift (UScalar.cast .Usize l)
-      let node ←
-        verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-          i.source.u.levels i1
-      if ready
-      then
-        let node1 ←
-          match node with
-          | level_ast.Univ.Zero => ok level_ast.Univ.Zero
-          | level_ast.Univ.Param _ => ok node
-          | level_ast.Univ.Succ a =>
-            do
-            let i2 ←
-              std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-                core.cmp.EqU32 U32.Insts.CoreHashHash
-                (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
-                U32.Insts.CoreHashHash
-                rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                i.levels a
-            ok (level_ast.Univ.Succ i2)
-          | level_ast.Univ.Max a b1 =>
-            do
-            let i2 ←
-              std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-                core.cmp.EqU32 U32.Insts.CoreHashHash
-                (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
-                U32.Insts.CoreHashHash
-                rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                i.levels a
-            let i3 ←
-              std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-                core.cmp.EqU32 U32.Insts.CoreHashHash
-                (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
-                U32.Insts.CoreHashHash
-                rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                i.levels b1
-            ok (level_ast.Univ.Max i2 i3)
-          | level_ast.Univ.IMax a b1 =>
-            do
-            let i2 ←
-              std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-                core.cmp.EqU32 U32.Insts.CoreHashHash
-                (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
-                U32.Insts.CoreHashHash
-                rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                i.levels a
-            let i3 ←
-              std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-                core.cmp.EqU32 U32.Insts.CoreHashHash
-                (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
-                U32.Insts.CoreHashHash
-                rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                i.levels b1
-            ok (level_ast.Univ.IMax i2 i3)
-        let (out, u) ← term.Universes.level i.target.u node1
-        let (_, hm) ←
-          std.collections.hash.map.HashMap.insert core.cmp.EqU32
-            U32.Insts.CoreHashHash
-            rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-            i.levels l out
-        error.Importer.level_loop ret1
-          { i with target := { i.target with u }, levels := hm }
-      else
-        let ret2 ← alloc.vec.Vec.push ret1 (l, true)
-        let s ←
-          match node with
-          | level_ast.Univ.Succ a =>
-            do
-            let ret3 ← alloc.vec.Vec.push ret2 (a, false)
-            ok (Sum.inr ret3)
-          | level_ast.Univ.Max a b1 => ok (Sum.inl (a, b1))
-          | level_ast.Univ.IMax a b1 => ok (Sum.inl (a, b1))
-          | _ => ok (Sum.inr ret2)
-        let todo ←
-          match s with
-          | Sum.inl p1 =>
-            do
-            let (a, b1) := p1
-            let ret3 ← alloc.vec.Vec.push ret2 (a, false)
-            alloc.vec.Vec.push ret3 (b1, false)
-          | Sum.inr v => ok v
-        error.Importer.level_loop todo i
-partial_fixpoint
-
-/-- [leap_kernel::error::{leap_kernel::error::Importer<'_0>}::level]:
-    Source: 'src/error.rs', lines 461:4-490:5 -/
-def error.Importer.level
-  (self : error.Importer) (root : Std.U32) :
-  Result (Std.U32 × error.Importer)
-  := do
-  let y ←
-    lift (Std.Array.to_slice (Array.make 1#usize [ (root, false) ] : Array
-      (Std.U32 × Bool) 1#usize))
-  let ret := alloc.slice.Slice.into_vec y
-  let i ← error.Importer.level_loop ret self
-  let i1 ←
-    std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-      core.cmp.EqU32 U32.Insts.CoreHashHash (core.borrow.Borrow.Blanket
-      Std.U32) core.cmp.EqU32 U32.Insts.CoreHashHash
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher i.levels root
-  ok (i1, i)
-
-/-- [leap_kernel::error::{leap_kernel::error::Importer<'_0>}::expr]: loop 1:
-    Source: 'src/error.rs', lines 519:20-521:21 -/
-@[rust_loop]
-def error.Importer.expr_loop0_loop0
-  (iter : core.slice.iter.Iter Std.U32) (self : error.Importer)
-  (root : Std.U32) (todo : alloc.vec.Vec (Std.U32 × Bool)) (e : Std.U32)
-  (ready : Bool) (e1 : Std.U32) (ready1 : Bool) (n : Std.U32) (n1 : Std.U32)
-  (us : expr_ast.universe_args.UniverseArgs) (imported : alloc.vec.Vec Std.U32)
-  (s : Slice Std.U32) (t : term.Terms) (t1 : term.Terms) :
-  Result (error.Importer × (alloc.vec.Vec Std.U32))
-  := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
-  match o with
-  | none => ok (self, imported)
-  | some level =>
-    let (i, self1) ← error.Importer.level self level
-    let imported1 ← alloc.vec.Vec.push imported i
-    error.Importer.expr_loop0_loop0 iter1 self1 root todo e ready e1 ready1 n
-      n1 us imported1 s t t1
-partial_fixpoint
-
-/-- [leap_kernel::error::{leap_kernel::error::Importer<'_0>}::expr]: loop 0:
-    Source: 'src/error.rs', lines 493:8-536:9 -/
-@[rust_loop]
-def error.Importer.expr_loop0
-  (ret : alloc.vec.Vec (Std.U32 × Bool)) (i : error.Importer) (root : Std.U32)
-  (t : term.Terms) :
-  Result error.Importer
-  := do
-  let (o, ret1) ← alloc.vec.Vec.pop alloc.alloc.Global ret
-  match o with
-  | none => ok i
-  | some p =>
-    let (e, ready) := p
-    let b ←
-      std.collections.hash.map.HashMap.contains_key core.cmp.EqU32
-        U32.Insts.CoreHashHash
-        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-        (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-        core.cmp.EqU32 i.exprs e
-    let s : _root_.Sum (error.Importer × (alloc.vec.Vec (Std.U32 × Bool)))
-      (error.Importer × Std.U32 × (alloc.vec.Vec (Std.U32 × Bool)) ×
-      term.Terms) ←
-      if b
-      then ok (Sum.inl (i, ret1))
-      else
-        do
-        let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref i.source
-        let i1 ← lift (UScalar.cast .Usize e)
-        let n ←
-          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index s1.nodes i1
-        let node ← expr_ast.Node.Insts.CoreCloneClone.clone n
-        let s2 ←
-          if ready
-          then
-            do
-            let s3 : _root_.Sum (_ × _ × expr_ast.Node) _ ←
-              match node with
-              | expr_ast.Node.Sort l =>
-                do
-                let (i2, self) ← error.Importer.level i l
-                ok (Sum.inl (self, ret1, expr_ast.Node.Sort i2))
-              | expr_ast.Node.Const n1 us =>
-                do
-                let s4 ←
-                  expr_ast.universe_args.UniverseArgs.Insts.CoreOpsDerefDerefSliceU32.deref
-                    us
-                let i2 := Slice.len s4
-                let imported := alloc.vec.Vec.with_capacity Std.U32 i2
-                let iter ← core.slice.Slice.iter s4
-                let (i3, us1) ←
-                  error.Importer.expr_loop0_loop0 iter i root ret1 e ready e
-                    ready n1 n1 us imported s4 t i.source
-                let s5 := alloc.vec.Vec.deref us1
-                let (out, t1) ← term.Terms.constant i3.target n1 s5
-                let (_, hm) ←
-                  std.collections.hash.map.HashMap.insert core.cmp.EqU32
-                    U32.Insts.CoreHashHash
-                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                    i3.exprs e out
-                ok (Sum.inr ({ i3 with target := t1, exprs := hm }, ret1))
-              | expr_ast.Node.App a b1 =>
-                do
-                let i2 ←
-                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-                    core.cmp.EqU32 U32.Insts.CoreHashHash
-                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
-                    U32.Insts.CoreHashHash
-                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                    i.exprs a
-                let i3 ←
-                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-                    core.cmp.EqU32 U32.Insts.CoreHashHash
-                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
-                    U32.Insts.CoreHashHash
-                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                    i.exprs b1
-                ok (Sum.inl (i, ret1, expr_ast.Node.App i2 i3))
-              | expr_ast.Node.Lam a b1 =>
-                do
-                let i2 ←
-                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-                    core.cmp.EqU32 U32.Insts.CoreHashHash
-                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
-                    U32.Insts.CoreHashHash
-                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                    i.exprs a
-                let i3 ←
-                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-                    core.cmp.EqU32 U32.Insts.CoreHashHash
-                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
-                    U32.Insts.CoreHashHash
-                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                    i.exprs b1
-                ok (Sum.inl (i, ret1, expr_ast.Node.Lam i2 i3))
-              | expr_ast.Node.Pi a b1 =>
-                do
-                let i2 ←
-                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-                    core.cmp.EqU32 U32.Insts.CoreHashHash
-                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
-                    U32.Insts.CoreHashHash
-                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                    i.exprs a
-                let i3 ←
-                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-                    core.cmp.EqU32 U32.Insts.CoreHashHash
-                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
-                    U32.Insts.CoreHashHash
-                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                    i.exprs b1
-                ok (Sum.inl (i, ret1, expr_ast.Node.Pi i2 i3))
-              | expr_ast.Node.Let a b1 c =>
-                do
-                let i2 ←
-                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-                    core.cmp.EqU32 U32.Insts.CoreHashHash
-                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
-                    U32.Insts.CoreHashHash
-                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                    i.exprs a
-                let i3 ←
-                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-                    core.cmp.EqU32 U32.Insts.CoreHashHash
-                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
-                    U32.Insts.CoreHashHash
-                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                    i.exprs b1
-                let i4 ←
-                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-                    core.cmp.EqU32 U32.Insts.CoreHashHash
-                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
-                    U32.Insts.CoreHashHash
-                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                    i.exprs c
-                ok (Sum.inl (i, ret1, expr_ast.Node.Let i2 i3 i4))
-              | expr_ast.Node.Proj n1 i2 a =>
-                do
-                let i3 ←
-                  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-                    core.cmp.EqU32 U32.Insts.CoreHashHash
-                    (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
-                    U32.Insts.CoreHashHash
-                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                    i.exprs a
-                ok (Sum.inl (i, ret1, expr_ast.Node.Proj n1 i2 i3))
-              | _ => ok (Sum.inl (i, ret1, node))
-            match s3 with
-            | Sum.inl t1 =>
-              let (self, todo, node1) := t1
-              let (out, t2) ← term.Terms.node self.target node1
-              let (_, hm) ←
-                std.collections.hash.map.HashMap.insert core.cmp.EqU32
-                  U32.Insts.CoreHashHash
-                  rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                  self.exprs e out
-              ok (Sum.inr ({ self with target := t2, exprs := hm }, root, todo,
-                t))
-            | Sum.inr p1 => ok (Sum.inl p1)
-          else
-            do
-            let ret2 ← alloc.vec.Vec.push ret1 (e, true)
-            let s3 ←
-              match node with
-              | expr_ast.Node.App a b1 => ok (Sum.inl (a, b1))
-              | expr_ast.Node.Lam a b1 => ok (Sum.inl (a, b1))
-              | expr_ast.Node.Pi a b1 => ok (Sum.inl (a, b1))
-              | expr_ast.Node.Let a b1 c =>
-                do
-                let ret3 ← alloc.vec.Vec.push ret2 (a, false)
-                let ret4 ← alloc.vec.Vec.push ret3 (b1, false)
-                let ret5 ← alloc.vec.Vec.push ret4 (c, false)
-                ok (Sum.inr ret5)
-              | expr_ast.Node.Proj _ _ a =>
-                do
-                let ret3 ← alloc.vec.Vec.push ret2 (a, false)
-                ok (Sum.inr ret3)
-              | _ => ok (Sum.inr ret2)
-            let todo ←
-              match s3 with
-              | Sum.inl p1 =>
-                do
-                let (a, b1) := p1
-                let ret3 ← alloc.vec.Vec.push ret2 (a, false)
-                alloc.vec.Vec.push ret3 (b1, false)
-              | Sum.inr v => ok v
-            ok (Sum.inl (i, todo))
-        match s2 with
-        | Sum.inl _ => ok s2
-        | Sum.inr _ => ok s2
-    match s with
-    | Sum.inl p1 =>
-      let (i1, todo) := p1
-      error.Importer.expr_loop0 todo i1 root t
-    | Sum.inr t1 =>
-      let (i1, i2, v, t2) := t1
-      error.Importer.expr_loop0 v i1 i2 t2
-partial_fixpoint
-
-/-- [leap_kernel::error::{leap_kernel::error::Importer<'_0>}::expr]:
-    Source: 'src/error.rs', lines 491:4-538:5 -/
-def error.Importer.expr
-  (self : error.Importer) (root : Std.U32) :
-  Result (Std.U32 × error.Importer)
-  := do
-  let y ←
-    lift (Std.Array.to_slice (Array.make 1#usize [ (root, false) ] : Array
-      (Std.U32 × Bool) 1#usize))
-  let ret := alloc.slice.Slice.into_vec y
-  let i ← error.Importer.expr_loop0 ret self root self.source
-  let i1 ←
-    std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
-      core.cmp.EqU32 U32.Insts.CoreHashHash (core.borrow.Borrow.Blanket
-      Std.U32) core.cmp.EqU32 U32.Insts.CoreHashHash
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher i.exprs root
-  ok (i1, i)
-
 /-- [leap_kernel::error::{leap_kernel::error::Diagnostic}::attach::{impl core::ops::function::FnMut<(usize,), alloc::sync::Arc<str>> for leap_kernel::error::{leap_kernel::error::Diagnostic}::attach::{closure}<'_0>}::call_mut]:
     Source: 'src/error.rs', lines 293:46-293:72 -/
 def
@@ -51344,414 +51844,6 @@ def error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArcStr
     error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeArcStr
   call_mut :=
     error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArcStr.call_mut
-}
-
-/-- [leap_kernel::error::{leap_kernel::error::LocalDeclaration}::import_exprs]:
-    Source: 'src/error.rs', lines 45:4-56:5 -/
-def error.LocalDeclaration.import_exprs
-  (self : error.LocalDeclaration) (importer : error.Importer) :
-  Result (error.LocalDeclaration × error.Importer)
-  := do
-  let (ty, importer1) ← error.Importer.expr importer self.ty
-  let (importer2, value) ←
-    match self.value with
-    | none => ok (importer1, none)
-    | some value1 =>
-      do
-      let (i, importer3) ← error.Importer.expr importer1 value1
-      ok (importer3, some i)
-  match self.binder with
-  | none => ok ({ self with ty, value }, importer2)
-  | some binder =>
-    let (i, importer3) ← error.Importer.expr importer2 binder
-    ok ({ self with ty, value, binder := (some i) }, importer3)
-
-/-- [leap_kernel::error::{leap_kernel::error::LocalContext}::import_exprs]: loop 0:
-    Source: 'src/error.rs', lines 34:8-36:9 -/
-@[rust_loop]
-def error.LocalContext.import_exprs_loop0
-  (iter : alloc.vec.into_iter.IntoIter error.LocalDeclaration)
-  (importer : error.Importer) (locals : alloc.vec.Vec error.LocalDeclaration) :
-  Result (error.Importer × (alloc.vec.Vec error.LocalDeclaration))
-  := do
-  let (o, iter1) ← alloc.vec.into_iter.IteratorIntoIter.next iter
-  match o with
-  | none => ok (importer, locals)
-  | some «local» =>
-    let (ld, importer1) ← error.LocalDeclaration.import_exprs «local» importer
-    let locals1 ← alloc.vec.Vec.push locals ld
-    error.LocalContext.import_exprs_loop0 iter1 importer1 locals1
-partial_fixpoint
-
-/-- [leap_kernel::error::{leap_kernel::error::LocalContext}::import_exprs]: loop 1:
-    Source: 'src/error.rs', lines 38:8-40:9 -/
-@[rust_loop]
-def error.LocalContext.import_exprs_loop1
-  (iter : alloc.vec.into_iter.IntoIter error.LocalDeclaration)
-  (importer : error.Importer) (bound : alloc.vec.Vec error.LocalDeclaration) :
-  Result (error.Importer × (alloc.vec.Vec error.LocalDeclaration))
-  := do
-  let (o, iter1) ← alloc.vec.into_iter.IteratorIntoIter.next iter
-  match o with
-  | none => ok (importer, bound)
-  | some «local» =>
-    let (ld, importer1) ← error.LocalDeclaration.import_exprs «local» importer
-    let bound1 ← alloc.vec.Vec.push bound ld
-    error.LocalContext.import_exprs_loop1 iter1 importer1 bound1
-partial_fixpoint
-
-/-- [leap_kernel::error::{leap_kernel::error::LocalContext}::import_exprs]:
-    Source: 'src/error.rs', lines 32:4-42:5 -/
-def error.LocalContext.import_exprs
-  (self : error.LocalContext) (importer : error.Importer) :
-  Result (error.LocalContext × error.Importer)
-  := do
-  let i := alloc.vec.Vec.len self.locals
-  let locals := alloc.vec.Vec.with_capacity error.LocalDeclaration i
-  let iter ← alloc.vec.IntoIteratorVec.into_iter self.locals
-  let (i1, locals1) ←
-    error.LocalContext.import_exprs_loop0 iter importer locals
-  let i2 := alloc.vec.Vec.len self.bound
-  let bound := alloc.vec.Vec.with_capacity error.LocalDeclaration i2
-  let iter1 ← alloc.vec.IntoIteratorVec.into_iter self.bound
-  let (i3, bound1) ← error.LocalContext.import_exprs_loop1 iter1 i1 bound
-  ok ({ locals := locals1, bound := bound1 }, i3)
-
-/-- [leap_kernel::error::{leap_kernel::error::KernelException}::import_exprs]:
-    Source: 'src/error.rs', lines 134:4-177:5 -/
-def error.KernelException.import_exprs
-  (self : error.KernelException) (importer : error.Importer) :
-  Result (error.KernelException × error.Importer)
-  := do
-  match self with
-  | error.KernelException.DeclTypeMismatch declaration1 given_type =>
-    match declaration1 with
-    | declaration.Declaration.Definition signature value hints safety =>
-      let (i, importer1) ← error.Importer.expr importer signature.ty
-      let (i1, importer2) ← error.Importer.expr importer1 value
-      let (i2, importer3) ← error.Importer.expr importer2 given_type
-      ok (error.KernelException.DeclTypeMismatch
-        (declaration.Declaration.Definition { signature with ty := i } i1 hints
-        safety) i2, importer3)
-    | declaration.Declaration.Theorem signature value =>
-      let (i, importer1) ← error.Importer.expr importer signature.ty
-      let (i1, importer2) ← error.Importer.expr importer1 value
-      let (i2, importer3) ← error.Importer.expr importer2 given_type
-      ok (error.KernelException.DeclTypeMismatch
-        (declaration.Declaration.Theorem { signature with ty := i } i1) i2,
-        importer3)
-    | declaration.Declaration.Opaque signature value unsafe_ =>
-      let (i, importer1) ← error.Importer.expr importer signature.ty
-      let (i1, importer2) ← error.Importer.expr importer1 value
-      let (i2, importer3) ← error.Importer.expr importer2 given_type
-      ok (error.KernelException.DeclTypeMismatch
-        (declaration.Declaration.Opaque { signature with ty := i } i1 unsafe_)
-        i2, importer3)
-    | _ => fail panic
-  | error.KernelException.DeclHasMVars «name» expr =>
-    let (i, importer1) ← error.Importer.expr importer expr
-    ok (error.KernelException.DeclHasMVars «name» i, importer1)
-  | error.KernelException.DeclHasFVars «name» expr =>
-    let (i, importer1) ← error.Importer.expr importer expr
-    ok (error.KernelException.DeclHasFVars «name» i, importer1)
-  | error.KernelException.FunExpected lctx expr =>
-    let (lc, importer1) ← error.LocalContext.import_exprs lctx importer
-    let (i, importer2) ← error.Importer.expr importer1 expr
-    ok (error.KernelException.FunExpected lc i, importer2)
-  | error.KernelException.TypeExpected lctx expr =>
-    let (lc, importer1) ← error.LocalContext.import_exprs lctx importer
-    let (i, importer2) ← error.Importer.expr importer1 expr
-    ok (error.KernelException.TypeExpected lc i, importer2)
-  | error.KernelException.LetTypeMismatch lctx binder given_type expected_type
-    =>
-    let (lc, importer1) ← error.LocalContext.import_exprs lctx importer
-    let (i, importer2) ← error.Importer.expr importer1 binder
-    let (i1, importer3) ← error.Importer.expr importer2 given_type
-    let (i2, importer4) ← error.Importer.expr importer3 expected_type
-    ok (error.KernelException.LetTypeMismatch lc i i1 i2, importer4)
-  | error.KernelException.ExprTypeMismatch lctx expr expected_type =>
-    let (lc, importer1) ← error.LocalContext.import_exprs lctx importer
-    let (i, importer2) ← error.Importer.expr importer1 expr
-    let (i1, importer3) ← error.Importer.expr importer2 expected_type
-    ok (error.KernelException.ExprTypeMismatch lc i i1, importer3)
-  | error.KernelException.AppTypeMismatch lctx app fn_type arg_type =>
-    let (lc, importer1) ← error.LocalContext.import_exprs lctx importer
-    let (i, importer2) ← error.Importer.expr importer1 app
-    let (i1, importer3) ← error.Importer.expr importer2 fn_type
-    let (i2, importer4) ← error.Importer.expr importer3 arg_type
-    ok (error.KernelException.AppTypeMismatch lc i i1 i2, importer4)
-  | error.KernelException.InvalidProj lctx proj =>
-    let (lc, importer1) ← error.LocalContext.import_exprs lctx importer
-    let (i, importer2) ← error.Importer.expr importer1 proj
-    ok (error.KernelException.InvalidProj lc i, importer2)
-  | error.KernelException.ThmTypeIsNotProp «name» ty =>
-    let (i, importer1) ← error.Importer.expr importer ty
-    ok (error.KernelException.ThmTypeIsNotProp «name» i, importer1)
-  | error.KernelException.DeterministicTimeout =>
-    ok (error.KernelException.DeterministicTimeout, importer)
-  | error.KernelException.ExcessiveMemory =>
-    ok (error.KernelException.ExcessiveMemory, importer)
-  | error.KernelException.DeepRecursion =>
-    ok (error.KernelException.DeepRecursion, importer)
-  | error.KernelException.Interrupted =>
-    ok (error.KernelException.Interrupted, importer)
-  | _ => ok (self, importer)
-
-/-- [leap_kernel::error::{impl core::clone::Clone for leap_kernel::error::LocalDeclaration}::clone]:
-    Source: 'src/error.rs', lines 20:9-20:14
-    Visibility: public -/
-def error.LocalDeclaration.Insts.CoreCloneClone.clone
-  (self : error.LocalDeclaration) : Result error.LocalDeclaration := do
-  let i ← lift (core.clone.impls.CloneU32.clone self.index)
-  let i1 ← lift (core.clone.impls.CloneU32.clone self.ty)
-  let o ←
-    core.option.Option.Insts.CoreCloneClone.clone core.clone.CloneU32
-      self.value
-  let o1 ←
-    core.option.Option.Insts.CoreCloneClone.clone core.clone.CloneU32
-      self.binder
-  let o2 ←
-    core.option.Option.Insts.CoreCloneClone.clone (BuiltinClone (Std.U32 ×
-      Std.U32)) self.binder_origin
-  ok { index := i, ty := i1, value := o, binder := o1, binder_origin := o2 }
-
-/-- Trait implementation: [leap_kernel::error::{impl core::clone::Clone for leap_kernel::error::LocalDeclaration}]
-    Source: 'src/error.rs', lines 20:9-20:14 -/
-@[reducible]
-def error.LocalDeclaration.Insts.CoreCloneClone : core.clone.Clone
-  error.LocalDeclaration := {
-  clone := error.LocalDeclaration.Insts.CoreCloneClone.clone
-}
-
-/-- [leap_kernel::error::{impl core::clone::Clone for leap_kernel::error::LocalContext}::clone]:
-    Source: 'src/error.rs', lines 15:9-15:14
-    Visibility: public -/
-def error.LocalContext.Insts.CoreCloneClone.clone
-  (self : error.LocalContext) : Result error.LocalContext := do
-  let v ←
-    alloc.vec.CloneVec.clone error.LocalDeclaration.Insts.CoreCloneClone
-      self.locals
-  let v1 ←
-    alloc.vec.CloneVec.clone error.LocalDeclaration.Insts.CoreCloneClone
-      self.bound
-  ok { locals := v, bound := v1 }
-
-/-- [leap_kernel::env::{impl core::clone::Clone for leap_kernel::env::Hints}::clone]:
-    Source: 'src/env.rs', lines 13:9-13:14
-    Visibility: public -/
-def env.Hints.Insts.CoreCloneClone.clone
-  (self : env.Hints) : Result env.Hints := do
-  ok self
-
-/-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Signature}::clone]:
-    Source: 'src/declaration.rs', lines 28:9-28:14
-    Visibility: public -/
-def declaration.Signature.Insts.CoreCloneClone.clone
-  (self : declaration.Signature) : Result declaration.Signature := do
-  let i ← lift (core.clone.impls.CloneU32.clone self.name)
-  let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 self.params
-  let i1 ← lift (core.clone.impls.CloneU32.clone self.ty)
-  ok { «name» := i, params := v, ty := i1 }
-
-/-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::MutualDefinition}::clone]:
-    Source: 'src/declaration.rs', lines 89:9-89:14
-    Visibility: public -/
-def declaration.MutualDefinition.Insts.CoreCloneClone.clone
-  (self : declaration.MutualDefinition) :
-  Result declaration.MutualDefinition
-  := do
-  let s ← declaration.Signature.Insts.CoreCloneClone.clone self.signature
-  let i ← lift (core.clone.impls.CloneU32.clone self.value)
-  let h ← env.Hints.Insts.CoreCloneClone.clone self.hints
-  ok { signature := s, value := i, hints := h }
-
-/-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::MutualDefinition}]
-    Source: 'src/declaration.rs', lines 89:9-89:14 -/
-@[reducible]
-def declaration.MutualDefinition.Insts.CoreCloneClone : core.clone.Clone
-  declaration.MutualDefinition := {
-  clone := declaration.MutualDefinition.Insts.CoreCloneClone.clone
-}
-
-/-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Constructor}::clone]:
-    Source: 'src/declaration.rs', lines 80:9-80:14
-    Visibility: public -/
-def declaration.Constructor.Insts.CoreCloneClone.clone
-  (self : declaration.Constructor) : Result declaration.Constructor := do
-  let s ← declaration.Signature.Insts.CoreCloneClone.clone self.signature
-  let i ← lift (core.clone.impls.CloneU32.clone self.fields)
-  let b ← lift (core.clone.impls.CloneBool.clone self.unsafe_)
-  ok { signature := s, fields := i, unsafe_ := b }
-
-/-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Constructor}]
-    Source: 'src/declaration.rs', lines 80:9-80:14 -/
-@[reducible]
-def declaration.Constructor.Insts.CoreCloneClone : core.clone.Clone
-  declaration.Constructor := {
-  clone := declaration.Constructor.Insts.CoreCloneClone.clone
-}
-
-/-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Inductive}::clone]:
-    Source: 'src/declaration.rs', lines 72:9-72:14
-    Visibility: public -/
-def declaration.Inductive.Insts.CoreCloneClone.clone
-  (self : declaration.Inductive) : Result declaration.Inductive := do
-  let s ← declaration.Signature.Insts.CoreCloneClone.clone self.signature
-  let i ← lift (core.clone.impls.CloneU32.clone self.indices)
-  let v ←
-    alloc.vec.CloneVec.clone declaration.Constructor.Insts.CoreCloneClone
-      self.constructors
-  let b ← lift (core.clone.impls.CloneBool.clone self.unsafe_)
-  ok { signature := s, indices := i, constructors := v, unsafe_ := b }
-
-/-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Inductive}]
-    Source: 'src/declaration.rs', lines 72:9-72:14 -/
-@[reducible]
-def declaration.Inductive.Insts.CoreCloneClone : core.clone.Clone
-  declaration.Inductive := {
-  clone := declaration.Inductive.Insts.CoreCloneClone.clone
-}
-
-/-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::InductiveBlock}::clone]:
-    Source: 'src/declaration.rs', lines 63:9-63:14
-    Visibility: public -/
-def declaration.InductiveBlock.Insts.CoreCloneClone.clone
-  (self : declaration.InductiveBlock) : Result declaration.InductiveBlock := do
-  let i ← lift (core.clone.impls.CloneU32.clone self.params)
-  let v ←
-    alloc.vec.CloneVec.clone declaration.Inductive.Insts.CoreCloneClone
-      self.types
-  ok { params := i, types := v }
-
-/-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::QuotientKind}::clone]:
-    Source: 'src/declaration.rs', lines 43:9-43:14
-    Visibility: public -/
-def declaration.QuotientKind.Insts.CoreCloneClone.clone
-  (self : declaration.QuotientKind) : Result declaration.QuotientKind := do
-  ok self
-
-/-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Safety}::clone]:
-    Source: 'src/declaration.rs', lines 36:9-36:14
-    Visibility: public -/
-def declaration.Safety.Insts.CoreCloneClone.clone
-  (self : declaration.Safety) : Result declaration.Safety := do
-  ok self
-
-/-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Declaration}::clone]:
-    Source: 'src/declaration.rs', lines 98:9-98:14
-    Visibility: public -/
-def declaration.Declaration.Insts.CoreCloneClone.clone
-  (self : declaration.Declaration) : Result declaration.Declaration := do
-  match self with
-  | declaration.Declaration.Axiom __self_0 __self_1 =>
-    let s ← declaration.Signature.Insts.CoreCloneClone.clone __self_0
-    let b ← lift (core.clone.impls.CloneBool.clone __self_1)
-    ok (declaration.Declaration.Axiom s b)
-  | declaration.Declaration.Definition __self_0 __self_1 __self_2 __self_3 =>
-    let s ← declaration.Signature.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
-    let h ← env.Hints.Insts.CoreCloneClone.clone __self_2
-    let s1 ← declaration.Safety.Insts.CoreCloneClone.clone __self_3
-    ok (declaration.Declaration.Definition s i h s1)
-  | declaration.Declaration.Theorem __self_0 __self_1 =>
-    let s ← declaration.Signature.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (declaration.Declaration.Theorem s i)
-  | declaration.Declaration.Opaque __self_0 __self_1 __self_2 =>
-    let s ← declaration.Signature.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
-    let b ← lift (core.clone.impls.CloneBool.clone __self_2)
-    ok (declaration.Declaration.Opaque s i b)
-  | declaration.Declaration.Inductive __self_0 =>
-    let ib ← declaration.InductiveBlock.Insts.CoreCloneClone.clone __self_0
-    ok (declaration.Declaration.Inductive ib)
-  | declaration.Declaration.Quotient __self_0 __self_1 =>
-    let s ← declaration.Signature.Insts.CoreCloneClone.clone __self_0
-    let qk ← declaration.QuotientKind.Insts.CoreCloneClone.clone __self_1
-    ok (declaration.Declaration.Quotient s qk)
-  | declaration.Declaration.MutualDefinitions __self_0 __self_1 =>
-    let v ←
-      alloc.vec.CloneVec.clone
-        declaration.MutualDefinition.Insts.CoreCloneClone __self_0
-    let s ← declaration.Safety.Insts.CoreCloneClone.clone __self_1
-    ok (declaration.Declaration.MutualDefinitions v s)
-
-/-- [leap_kernel::error::{impl core::clone::Clone for leap_kernel::error::KernelException}::clone]:
-    Source: 'src/error.rs', lines 62:9-62:14
-    Visibility: public -/
-def error.KernelException.Insts.CoreCloneClone.clone
-  (self : error.KernelException) : Result error.KernelException := do
-  match self with
-  | error.KernelException.UnknownConstant __self_0 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    ok (error.KernelException.UnknownConstant i)
-  | error.KernelException.AlreadyDeclared __self_0 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    ok (error.KernelException.AlreadyDeclared i)
-  | error.KernelException.DeclTypeMismatch __self_0 __self_1 =>
-    let d ← declaration.Declaration.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (error.KernelException.DeclTypeMismatch d i)
-  | error.KernelException.DeclHasMVars __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (error.KernelException.DeclHasMVars i i1)
-  | error.KernelException.DeclHasFVars __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (error.KernelException.DeclHasFVars i i1)
-  | error.KernelException.FunExpected __self_0 __self_1 =>
-    let lc ← error.LocalContext.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (error.KernelException.FunExpected lc i)
-  | error.KernelException.TypeExpected __self_0 __self_1 =>
-    let lc ← error.LocalContext.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (error.KernelException.TypeExpected lc i)
-  | error.KernelException.LetTypeMismatch __self_0 __self_1 __self_2 __self_3
-    =>
-    let lc ← error.LocalContext.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
-    let i1 ← lift (core.clone.impls.CloneU32.clone __self_2)
-    let i2 ← lift (core.clone.impls.CloneU32.clone __self_3)
-    ok (error.KernelException.LetTypeMismatch lc i i1 i2)
-  | error.KernelException.ExprTypeMismatch __self_0 __self_1 __self_2 =>
-    let lc ← error.LocalContext.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
-    let i1 ← lift (core.clone.impls.CloneU32.clone __self_2)
-    ok (error.KernelException.ExprTypeMismatch lc i i1)
-  | error.KernelException.AppTypeMismatch __self_0 __self_1 __self_2 __self_3
-    =>
-    let lc ← error.LocalContext.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
-    let i1 ← lift (core.clone.impls.CloneU32.clone __self_2)
-    let i2 ← lift (core.clone.impls.CloneU32.clone __self_3)
-    ok (error.KernelException.AppTypeMismatch lc i i1 i2)
-  | error.KernelException.InvalidProj __self_0 __self_1 =>
-    let lc ← error.LocalContext.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (error.KernelException.InvalidProj lc i)
-  | error.KernelException.ThmTypeIsNotProp __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (error.KernelException.ThmTypeIsNotProp i i1)
-  | error.KernelException.Other __self_0 =>
-    let s ← alloc.string.String.Insts.CoreCloneClone.clone __self_0
-    ok (error.KernelException.Other s)
-  | error.KernelException.DeterministicTimeout =>
-    ok error.KernelException.DeterministicTimeout
-  | error.KernelException.ExcessiveMemory =>
-    ok error.KernelException.ExcessiveMemory
-  | error.KernelException.DeepRecursion =>
-    ok error.KernelException.DeepRecursion
-  | error.KernelException.Interrupted => ok error.KernelException.Interrupted
-
-/-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Signature}]
-    Source: 'src/declaration.rs', lines 28:9-28:14 -/
-@[reducible]
-def declaration.Signature.Insts.CoreCloneClone : core.clone.Clone
-  declaration.Signature := {
-  clone := declaration.Signature.Insts.CoreCloneClone.clone
 }
 
 /-- [leap_kernel::error::{leap_kernel::error::Diagnostic}::attach]: loop 0:
@@ -57078,7 +57170,7 @@ def check.check_declaration
   ok (t1, store1, r1)
 
 /-- [leap_kernel::parse::check_validated]:
-    Source: 'src/parse.rs', lines 2745:0-2750:1 -/
+    Source: 'src/parse.rs', lines 2747:0-2752:1 -/
 def parse.check_validated
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
   (job : parse.Job) :
@@ -57148,7 +57240,7 @@ def nbe.Store.for_context
     ok { self1 with generation := (some context.generation) }
 
 /-- [leap_kernel::parse::check_job]:
-    Source: 'src/parse.rs', lines 2717:0-2732:1 -/
+    Source: 'src/parse.rs', lines 2719:0-2734:1 -/
 def parse.check_job
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
   (job : parse.Job) :
@@ -57453,7 +57545,7 @@ def error.ErrorDiagnostic.context
   ok (diagnostic_mut_back { d with contexts := v })
 
 /-- [leap_kernel::parse::check_one]:
-    Source: 'src/parse.rs', lines 2644:0-2671:1 -/
+    Source: 'src/parse.rs', lines 2644:0-2673:1 -/
 def parse.check_one
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
   (job : parse.Job) (base : (Std.Usize × Std.Usize))
@@ -57466,8 +57558,27 @@ def parse.check_one
   let i ← lift (Std.Usize.wrapping_mul 2#usize budget.bytes)
   match r with
   | core.result.Result.Ok _ =>
-    if size > budget.bytes
-    then
+    let s : _root_.Sum _ ((_ × _ × (core.result.Result Unit (error_ast.Error
+      error.Diagnostic))) × _) ←
+      if size > budget.bytes
+      then ok (Sum.inl ())
+      else
+        do
+        let p ← term.Terms.checkpoint t1
+        let b ←
+          Pair.Insts.CoreCmpPartialEqPair.ne core.cmp.PartialEqUsize
+            core.cmp.PartialEqUsize p base
+        if b
+        then ok (Sum.inl ())
+        else
+          ok (Sum.inr ((t1, store1, core.result.Result.Ok ()),
+            {
+              budget
+                with
+                large_release := (budget.large_release || (decide (size > i)))
+            }))
+    match s with
+    | Sum.inl _ =>
       if size > i
       then
         let store2 ← nbe.Store.release_values store1
@@ -57487,13 +57598,7 @@ def parse.check_one
               with
               large_release := (budget.large_release || (decide (size > i)))
           })
-    else
-      ok ((t1, store1, core.result.Result.Ok ()),
-        {
-          budget
-            with
-            large_release := (budget.large_release || (decide (size > i)))
-        })
+    | Sum.inr p => ok p
   | core.result.Result.Err e =>
     let s ← nbe.Store.Insts.CoreDefaultDefault.default
     let a ← env.Environment.impl.names env1
@@ -57510,7 +57615,7 @@ def parse.check_one
       })
 
 /-- [leap_kernel::parse::recheck_run]: loop 0:
-    Source: 'src/parse.rs', lines 2701:4-2715:1 -/
+    Source: 'src/parse.rs', lines 2703:4-2717:1 -/
 @[rust_loop]
 def parse.recheck_run_loop
   (state : parse.RecheckState) (t : term.Terms) (s : nbe.Store)
@@ -57551,7 +57656,7 @@ def parse.recheck_run_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::recheck_run]:
-    Source: 'src/parse.rs', lines 2699:0-2715:1 -/
+    Source: 'src/parse.rs', lines 2701:0-2717:1 -/
 def parse.recheck_run
   (state : parse.RecheckState) (progress : parse.Progress) :
   Result (((Option (Std.Usize × (error_ast.Error error.Diagnostic))) ×
@@ -57563,7 +57668,7 @@ def parse.recheck_run
   ok ((o, s), progress1)
 
 /-- [leap_kernel::parse::{impl core::ops::function::FnOnce<(leap_kernel::parse::RecheckState<'_0>, &'_1 mut leap_kernel::parse::Progress), (core::option::Option<(usize, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>)>, leap_kernel::nbe::Store)> for for<'_0_1, '_1_1> leap_kernel::parse::recheck_run<'_0_1, '_1_1>}::call_once]:
-    Source: 'src/parse.rs', lines 2699:0-2715:1 -/
+    Source: 'src/parse.rs', lines 2701:0-2717:1 -/
 def
   parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore.call_once
   (_ : Unit) (args : (parse.RecheckState × parse.Progress)) :
@@ -57574,7 +57679,7 @@ def
   parse.recheck_run rs p
 
 /-- Trait implementation: [leap_kernel::parse::{impl core::ops::function::FnOnce<(leap_kernel::parse::RecheckState<'_0>, &'_1 mut leap_kernel::parse::Progress), (core::option::Option<(usize, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>)>, leap_kernel::nbe::Store)> for for<'_0_1, '_1_1> leap_kernel::parse::recheck_run<'_0_1, '_1_1>}]
-    Source: 'src/parse.rs', lines 2699:0-2715:1 -/
+    Source: 'src/parse.rs', lines 2701:0-2717:1 -/
 @[reducible]
 def
   parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore
@@ -98697,60 +98802,6 @@ def error.ErrorDiagnostic.provisional_constants
   let d ← error.ErrorDiagnostic.diagnostic self
   ok (alloc.vec.Vec.deref d.provisional_constants)
 
-/-- [leap_kernel::error::{leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}::import]: loop 0:
-    Source: 'src/error.rs', lines 379:12-383:13 -/
-@[rust_loop]
-def error.ErrorDiagnostic.import_loop
-  (v : alloc.vec.Vec declaration.Signature) (importer : error.Importer)
-  (index : Std.Usize) :
-  Result ((alloc.vec.Vec declaration.Signature) × error.Importer)
-  := do
-  let i := alloc.vec.Vec.len v
-  if index < i
-  then
-    let s ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        declaration.Signature) v index
-    let (i1, importer1) ← error.Importer.expr importer s.ty
-    let (s1, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-        declaration.Signature) v index
-    let index1 ← lift (Std.Usize.wrapping_add index 1#usize)
-    let v1 := index_mut_back { s1 with ty := i1 }
-    error.ErrorDiagnostic.import_loop v1 importer1 index1
-  else ok (v, importer)
-partial_fixpoint
-
-/-- [leap_kernel::error::{leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}::import]:
-    Source: 'src/error.rs', lines 366:4-386:5 -/
-def error.ErrorDiagnostic.import
-  (self : error_ast.Error error.Diagnostic) (terms : term.Terms) :
-  Result ((error_ast.Error error.Diagnostic) × term.Terms)
-  := do
-  let (d, diagnostic_mut_back) ← error.ErrorDiagnostic.diagnostic_mut self
-  match d.storage with
-  | none => let self1 := diagnostic_mut_back d
-            ok (self1, terms)
-  | some storage1 =>
-    let (t, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault terms
-    let hm ←
-      std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-        Std.U32 Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-    let ke ←
-      error.KernelException.Insts.CoreCloneClone.clone storage1.exception
-    let ke1 ← error.KernelException.Insts.CoreCloneClone.clone ke
-    let (ke2, importer) ←
-      error.KernelException.import_exprs ke1
-        { source := storage1.terms, target := t, exprs := hm, levels := hm }
-    let v ←
-      alloc.vec.CloneVec.clone declaration.Signature.Insts.CoreCloneClone
-        storage1.provisional_constants
-    let (v1, i) ← error.ErrorDiagnostic.import_loop v importer 0#usize
-    let self1 :=
-      diagnostic_mut_back
-        { d with exception := ke2, provisional_constants := v1 }
-    ok (self1, i.target)
-
 set_option maxHeartbeats 200000 in
 mutual
 
@@ -111685,18 +111736,6 @@ def
         let (_, _, d2) := c1
         (i, i1, d2)
     ok (r2, (line_no, i3, d1), back, back1, back2)
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::settle_batch::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::parse::{leap_kernel::parse::Input}::settle_batch::{closure}<'_0>}::call_once]:
-    Source: 'src/parse.rs', lines 1843:24-1846:9 -/
-def
-  parse.Input.settle_batch.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
-  (c : parse.Input.settle_batch.closure)
-  (tupled_args : error_ast.Error error.Diagnostic) :
-  Result ((error_ast.Error error.Diagnostic) ×
-    parse.Input.settle_batch.closure)
-  := do
-  let (tupled_args1, t) ← error.ErrorDiagnostic.import tupled_args c
-  ok (tupled_args1, t)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::take_large_checking_release]:
     Source: 'src/parse.rs', lines 1873:4-1875:5

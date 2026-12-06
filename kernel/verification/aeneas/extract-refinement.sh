@@ -17,7 +17,7 @@ repo=$(cd "$here/../../.." && pwd)
 refinement="$here/../refinement"
 gen_dir="$refinement/generated/Kernel"
 
-commit=ec2e97e4eb2461bb06b88610f54861135ff937c2
+commit=5a80ecacdbdb5713e94bf79c0b01fbf4731c97e1
 mode=whole
 apply_probe_patches=0
 setup_only=0
@@ -166,5 +166,5 @@ for name in ("TypesExternal.lean", "FunsExternal.lean"):
 PY
 
 if [[ "$mode" == whole && "$apply_probe_patches" -eq 0 ]]; then
-  python3 "$refinement/scripts/check_loader_values.py"
+  python3 "$refinement/scripts/check_external_values.py" "$refinement/.lake/build/external-values"
 fi
