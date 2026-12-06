@@ -26,7 +26,7 @@ theorem writer_binds_at_return {LaterOp : Type → Type} {b : BuildIdentity}
       parse.Input.ensure_publishes before = .ok (.Ok ()) ∧
       w.value.bytes = bytesAtReturn sec.bytes ∧ w.value.digest = digestAtReturn sec.hash ∧
       Nonempty (WriterBinds I.dictionary I.hasher before after pair module (abiProvenance w.value.tag) sec) := by
-  obtain ⟨before, after, pair, module, sec, pre, post, pairAt, argAt, guard, written, bytes, digest, _, _⟩ :=
+  obtain ⟨before, after, pair, module, sec, pre, post, pairAt, argAt, guard, written, bytes, digest, _, _, _⟩ :=
     w.commit_at run
   exact ⟨before, after, pair, module, sec, pre, post, pairAt, argAt, guard, bytes, digest, writer_binds written⟩
 
@@ -355,7 +355,7 @@ theorem reader_binds_at_return {LaterOp : Type → Type} {b : BuildIdentity}
       a.value.tag = provenanceAtReturn tag ∧
       Nonempty (ReaderBinds I.dictionary I.hasher before after module (abiBytes a.value.bytes fits)
         (abiDigest a.value.expected) tag) := by
-  obtain ⟨before, after, module, fits, tag, pre, post, argAt, read, tagAt⟩ := a.import_at run
+  obtain ⟨before, after, module, fits, tag, pre, post, argAt, read, tagAt, _⟩ := a.import_at run
   exact ⟨before, after, module, fits, tag, pre, post, argAt, tagAt, reader_binds read⟩
 
 theorem abiBytes_roundtrip (bytes : WireBytes) (fits : bytes.length ≤ Usize.max) :

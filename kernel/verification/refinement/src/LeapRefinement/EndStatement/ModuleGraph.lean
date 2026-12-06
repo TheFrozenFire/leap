@@ -464,7 +464,8 @@ theorem Product.commit_at {LaterOp : Type → Type} {b : BuildIdentity} {I : Art
         (abiProvenance w.value.tag) I.hasher = .ok (.Ok sec, after) ∧
       w.value.bytes = bytesAtReturn sec.bytes ∧ w.value.digest = digestAtReturn sec.hash ∧
       p[w.event].post.pairs w.value.pair = none ∧
-      p[w.event].post.products p[w.event].index = some w.value := by
+      p[w.event].post.products p[w.event].index = some w.value ∧
+      p[w.event].post.inputs = setHostEntry p[w.event].pre.inputs w.value.input (some after) := by
   obtain ⟨st, _, graph⟩ := run.mem_step (List.getElem_mem (h := w.event.isLt))
   have returned := w.returned
   simp only [Product.before, Product.after]
@@ -489,7 +490,7 @@ theorem Product.commit_at {LaterOp : Type → Type} {b : BuildIdentity} {I : Art
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (core.result.Result.Ok.inj out)
           obtain ⟨guard, written⟩ := ArtifactInterpretation.commit_success_iff.mp callAt
           simp only [← returned]
-          refine ⟨input, after, pair, raw, sec, inputAt, ?_, pairAt, argAt, guard, written, rfl, rfl, ?_, ?_⟩ <;>
+          refine ⟨input, after, pair, raw, sec, inputAt, ?_, pairAt, argAt, guard, written, rfl, rfl, ?_, ?_, rfl⟩ <;>
             simp [EndHostState.setInput, setHostEntry]
 
 /-- Invert a successful acquisition event with its original bytes and hash. -/
@@ -499,7 +500,8 @@ theorem Acq.import_at {LaterOp : Type → Type} {b : BuildIdentity} {I : Artifac
       a.before = some before ∧ a.after = some after ∧ a.value.arg.AtABI module ∧
       parse.artifact.Input.import_hashed_artifact I.dictionary before module
         (abiBytes a.value.bytes fits) (abiDigest a.value.expected) I.hasher = .ok (.Ok tag, after) ∧
-      a.value.tag = provenanceAtReturn tag := by
+      a.value.tag = provenanceAtReturn tag ∧
+      p[a.event].post.inputs = setHostEntry p[a.event].pre.inputs a.value.input (some after) := by
   obtain ⟨st, _, graph⟩ := run.mem_step (List.getElem_mem (h := a.event.isLt))
   have returned := a.returned
   simp only [Acq.before, Acq.after]
@@ -524,6 +526,6 @@ theorem Acq.import_at {LaterOp : Type → Type} {b : BuildIdentity} {I : Artifac
           obtain ⟨tagAt, rfl⟩ := Prod.mk.inj (Result.ok_injective result)
           simp only [← returned]
           exact ⟨input, returnedInput, raw, fits, rawTag, inputAt, by simp [EndHostState.setInput, setHostEntry],
-            argAt, called, core.result.Result.Ok.inj tagAt.symm⟩
+            argAt, called, core.result.Result.Ok.inj tagAt.symm, rfl⟩
 
 end Leap.EndStatement

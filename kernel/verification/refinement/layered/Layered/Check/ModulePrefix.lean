@@ -127,6 +127,27 @@ theorem ModuleInputAt.keep_view {before after : parse.Input} {event next : Nat}
     obtain ⟨row, existsOnEntry⟩ := entry.registryRows i e slot key ((registry i) ▸ found) selected
     exact ⟨row, (retained key row).mpr existsOnEntry⟩
 
+private theorem ModuleInputAt.reframe {before after : parse.Input} {event next : Nat}
+    (entry : ModuleInputAt before event) (views : after.views = before.views)
+    (envAt : after.env = before.env) (terms : after.t = before.t) (elapsed : event ≤ next) :
+    ModuleInputAt after next := by
+  obtain ⟨prior, table⟩ := entry.ready.rows
+  have kept : EnvRows after.env prior := envAt.symm ▸ table
+  have ready : WriterEntryReady after := ⟨⟨prior, kept⟩, envAt.symm ▸ entry.ready.names,
+    entry.ready.artifacts.rows_frame table kept views, terms.symm ▸ entry.ready.store,
+    terms.symm ▸ entry.ready.levels, terms.symm ▸ entry.ready.inst⟩
+  exact entry.keep_view ready views (fun _ _ => by rw [envAt])
+    (terms.symm ▸ .refl _) (terms.symm ▸ .refl _) elapsed
+
+theorem ModuleInputAt.take_release {before after : parse.Input} {event : Nat} {flag : Bool}
+    (entry : ModuleInputAt before event)
+    (call : parse.Input.take_large_checking_release before = Result.ok (flag, after)) :
+    ModuleInputAt after (event + 1) := by
+  simp only [parse.Input.take_large_checking_release, core.mem.take,
+    core.default.DefaultBool.default, bind_ok] at call
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  exact entry.reframe rfl rfl rfl (Nat.le_succ _)
+
 theorem ModuleInputAt.level {before after : parse.Input} {event : Nat} {level : level_ast.Univ} {key : U32}
     (entry : ModuleInputAt before event) (call : parse.Input.level before level = Result.ok (key, after)) :
     ModuleInputAt after (event + 1) := by
@@ -326,6 +347,34 @@ theorem ModuleInputAt.enter_module {before after : parse.Input} {event : Nat} {m
     exact entry.types _ _ ((env_get_rows table _ _).mpr (mask.1 row member).1)
   · intro i e slot key found selected
     exact keepKey key (entry.registryRows i e slot key ((readRegistry i) ▸ found) selected)
+
+/-- Successful root entry returns the ordinary module entry with the root
+observation set to that module index. -/
+theorem ModuleInputAt.enter_root {before after : parse.Input} {event : Nat} {module : U32}
+    {text : Str} {imports : Slice U32} {axioms : Slice (U32 × U32)}
+    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw)
+    (call : parse.views.Input.enter_root_view before module text imports axioms = Result.ok (.Ok (), after)) :
+    ModuleInputAt after (event + 1) := by
+  unfold parse.views.Input.enter_root_view at call
+  obtain ⟨check, _, call⟩ := bind_eq_ok call
+  cases check with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective call)).1
+  | Ok _ =>
+    cases hRoot : before.root
+    · simp only [hRoot, Bool.false_eq_true, ↓reduceIte] at call
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases (Prod.mk.inj (Result.ok_injective call)).1
+    · simp only [hRoot, ↓reduceIte] at call
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      split at call
+      · obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases (Prod.mk.inj (Result.ok_injective call)).1
+      · obtain ⟨⟨verdict, live⟩, entered, call⟩ := bind_eq_ok call
+        cases verdict with
+        | Err _ => cases (Prod.mk.inj (Result.ok_injective call)).1
+        | Ok _ =>
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+          exact (entry.enter_module arc entered).reframe rfl rfl rfl (Nat.le_refl _)
 
 /-- A successful checkpoint keeps every registered key, while the actual
 settlement can grow the level and term arenas. -/
@@ -682,5 +731,67 @@ theorem ModuleInputsAt.before_event {LaterOp : Type → Type} {b : BuildIdentity
     ModuleInputAt input event.val := by
   rw [(run.predecessor_at event).2.2] at read
   exact (entry.drop p[event.val].hostObs) id input read
+
+/-- Advance the selected receiver after a host update, while the other live
+inputs carry their histories to the next event. -/
+private theorem ModuleInputsAt.returned {pre post : EndHostState} {event : Nat}
+    (entry : ModuleInputsAt pre event) {id : InputId} {input : parse.Input}
+    (updated : ModuleInputAt input (event + 1))
+    (frame : post.inputs = setHostEntry pre.inputs id (some input)) : ModuleInputsAt post (event + 1) := by
+  intro i out read
+  rw [frame] at read
+  exact entry.set_input updated (Nat.le_succ _) List.nil i out read
+
+/-- At a writer event, the predicate at the preceding prefix supplies the
+physical witness and the readiness of the actual returned host state. -/
+theorem ModuleInputsAt.writer_return {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
+    (entry : ModuleInputsAt (EndPrefix.endState (p.take w.event.val)) w.event.val)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ()) :
+    Nonempty (WriterAt I w) ∧ ModuleInputsAt p[w.event].post (w.event.val + 1) := by
+  obtain ⟨before, after, pair, module, sec, pre, _, owned, argument, _, written, _, _, _, _, frame⟩ :=
+    w.commit_at run
+  have reached := entry.before_event run w.event pre
+  have physical := writer_at_return_of_ready run w arc mapErr mapErrOk
+    (fun _ read => (entry.before_event run w.event read).ready)
+  obtain ⟨bind⟩ := writer_binds written
+  have ready := reached.after_writer bind arc mapErr mapErrOk (product_module_mark_inactive run w owned)
+    (module_arg_name_decodes argument)
+  have drops := (run.predecessor_at w.event).2.2
+  exact ⟨physical, (drops.symm ▸ entry.drop p[w.event].hostObs).returned ready frame⟩
+
+/-- At a receiver event, read dependency addresses from the actual
+predecessor history and then advance the returned host state. -/
+theorem ModuleInputsAt.receiver_return {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (a : Acq p)
+    (entry : ModuleInputsAt (EndPrefix.endState (p.take a.event.val)) a.event.val)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ()) :
+    Nonempty (ReceiverAt I a) ∧ ModuleInputsAt p[a.event].post (a.event.val + 1) := by
+  obtain ⟨before, after, module, fits, tag, pre, post, _, imported, _, frame⟩ := a.import_at run
+  obtain ⟨bind⟩ := reader_binds imported
+  obtain ⟨opened⟩ := open_module_binds bind.openModule
+  have inactive : before.views.current = none := by
+    have read := opened.preflight.inactive
+    unfold parse.views.Input.in_module at read
+    cases current : before.views.current
+    · rfl
+    · simp [current, core.option.Option.is_some] at read
+  have unmasked := (entry.before_event run a.event pre).idle inactive |>.1
+  obtain ⟨witness⟩ := receiver_at_return_of_history run a arc mapErr mapErrOk (fun input read => by
+    cases Option.some.inj (read.symm.trans pre)
+    have reached := entry.before_event run a.event pre
+    exact ⟨reached.ready.rows, unmasked, reached.closureOrder, reached.ownership⟩)
+    (fun _ read => by
+      obtain ⟨history, _, _⟩ := (entry.before_event run a.event read).history
+      exact ⟨history⟩)
+  have reached := entry.before_event run a.event witness.localReturn.source
+  have ready := reached.after_import witness.localReturn arc mapErr mapErrOk
+  have same := Option.some.inj (witness.localReturn.returned.symm.trans post)
+  have drops := (run.predecessor_at a.event).2.2
+  exact ⟨⟨witness⟩, (drops.symm ▸ entry.drop p[a.event].hostObs).returned (same ▸ ready) frame⟩
 
 end Layered.Check.ModuleCodec
