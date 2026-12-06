@@ -223,11 +223,11 @@ theorem usize?_narrow {n : Usize} {m : U32} (h : Kernel.snapshot.encode.narrow n
     usize? m.val = some n := by
   rw [narrow_val h]; exact usize?_val n
 
-theorem mapM_some_of {α β : Type} {g : α → Option β} {f : α → β} :
+theorem record_mapM_some {α β : Type} {g : α → Option β} {f : α → β} :
     ∀ (l : List α), (∀ x ∈ l, g x = some (f x)) → l.mapM g = some (l.map f)
   | [], _ => rfl
   | x :: l, h => by
-    rw [List.mapM_cons, h x (by simp), mapM_some_of l (fun y hy => h y (by simp [hy]))]
+    rw [List.mapM_cons, h x (by simp), record_mapM_some l (fun y hy => h y (by simp [hy]))]
     rfl
 
 theorem mapM_u32? : ∀ l : List U32, (l.map (·.val)).mapM u32? = some l
@@ -334,7 +334,7 @@ theorem rules_read (rs : List Kernel.env.Rule) :
       pure (⟨← idx (ruleWords rs) (3 * k), ← idx (ruleWords rs) (3 * k + 1),
         ← idx (ruleWords rs) (3 * k + 2)⟩ : RuleView Nat)) =
       some (rs.map fun r => (⟨r.ctor.val, r.nfields.val, r.rhs.val⟩ : RuleView Nat)) := by
-  rw [mapM_some_of (f := fun k => if h : k < rs.length then
+  rw [record_mapM_some (f := fun k => if h : k < rs.length then
       (⟨rs[k].ctor.val, rs[k].nfields.val, rs[k].rhs.val⟩ : RuleView Nat) else ⟨0, 0, 0⟩)]
   · congr 1
     apply List.ext_getElem (by simp)
