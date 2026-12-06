@@ -1770,7 +1770,7 @@ theorem inductive_add_typed_generate_inner
   obtain ⟨recorded, hrec, hre, hrn, hrl, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested,
     res, ils, i0', hi0', hcI, hcC, hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3, hrst3,
     hsrc3, hflat3, hcur3, hloc3, hhold3, hbase3, hnt3, hrecR, hd3, hok3, hlw3, hinst3, hxN3, hxL3,
-    ⟨input1', ⟨hie, hit, hic, -⟩, hrrn⟩, hgn, hnest, hflat, htail⟩ :=
+    ⟨input1', ⟨hie, hit, hic, -⟩, hrrn⟩, hgn, hnest, hflat, htail, -⟩ :=
     check_block_generated_ok (input := input1) hNP hRA hbv vf hok1 hlw1 hinst1
       (by rw [he1]; exact hEI.grow hxN hlwI.mem hlw1.mem hxL) (by rw [he1]; exact hKI)
       (by rw [hinp1]; exact cached) (by rw [he1]; exact hclosed.of_cells (by rw [hsc]))

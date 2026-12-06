@@ -387,4 +387,48 @@ theorem generate_inner_flags {inp out : parse.Input} {inds : Slice inductive.Ind
   rw [e3, n3] at hx4
   exact ⟨hw4, hx4⟩
 
+/-- `install_inductive_metadata`'s loop writes each family's row with its own flag. -/
+theorem install_inductive_metadata_loop_flags (recursive reflexive : Bool) (nested : Usize) (result : U32) (U : Bool) :
+    ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
+      (inp res : parse.Input),
+      inductive.install_inductive_metadata_loop iter inp recursive reflexive nested result = ok res →
+      (∀ i ∈ sliceRest iter.fst, i.d.unsafe_ = U) → ∀ R, EnvRows inp.env R →
+      (∃ R', EnvRows res.env R') ∧ WritesU U inp.env res.env ∧ res.env.names = inp.env.names := by
+  partial_induct inductive.install_inductive_metadata_loop
+  intro loop ih iter inp res h hU R hR
+  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  rcases zip_slice_next hnext with ⟨rfl, -⟩ | ⟨i1, index, rfl, hfst, -⟩
+  · simp only at h1
+    cases Result.ok_injective h1
+    exact ⟨⟨R, hR⟩, WritesU.refl _ _, rfl⟩
+  · simp only at h1
+    obtain ⟨d, hd, h2⟩ := bind_eq_ok h1
+    obtain ⟨v, -, h3⟩ := bind_eq_ok h2
+    obtain ⟨v1, -, h4⟩ := bind_eq_ok h3
+    obtain ⟨a, -, h5⟩ := bind_eq_ok h4
+    obtain ⟨inp1, hrep, h6⟩ := bind_eq_ok h5
+    have hdd := decl_clone_eq hd
+    subst hdd
+    obtain ⟨hw, hR', hn⟩ := WritesU.replace hR hrep (hU i1 (by rw [hfst]; exact List.mem_cons_self))
+    obtain ⟨hr, hw', hn'⟩ :=
+      ih _ _ _ h6 (fun i hi => hU i (by rw [hfst]; exact List.mem_cons_of_mem _ hi)) _ hR'
+    exact ⟨hr, hw.trans hw', hn'.trans hn⟩
+
+theorem install_inductive_metadata_flags {inp out : parse.Input} {inds : Slice inductive.Ind}
+    {recursive reflexive : Bool} {nested : Usize} {result : U32} {index_levels : Slice U32} {U : Bool}
+    {R : U32 → Option env.Decl} (hU : ∀ i ∈ inds.val, i.d.unsafe_ = U) (hR : EnvRows inp.env R)
+    (h : inductive.install_inductive_metadata inp inds recursive reflexive nested result index_levels = ok out) :
+    (∃ R', EnvRows out.env R') ∧ WritesU U inp.env out.env ∧ out.env.names = inp.env.names := by
+  unfold inductive.install_inductive_metadata at h
+  obtain ⟨i, hi, h1⟩ := bind_eq_ok h
+  unfold core.slice.Slice.iter at hi
+  cases Result.ok_injective hi
+  obtain ⟨iter, hiter, h2⟩ := bind_eq_ok h1
+  simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at hiter
+  cases Result.ok_injective hiter
+  exact install_inductive_metadata_loop_flags recursive reflexive nested result U _ _ _ h2
+    (fun i hi => hU i (by simpa [sliceRest] using hi)) R hR
+
 end Layered.Check

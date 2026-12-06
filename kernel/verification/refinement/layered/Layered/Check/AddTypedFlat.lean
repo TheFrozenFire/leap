@@ -2,6 +2,7 @@ import Layered.Check.CheckBlock
 import Layered.Check.MetaStore
 import Layered.Check.AddTyped
 import Layered.Check.DeclareFrames
+import Layered.Check.MemberFlags
 
 /-!
 # A block of generated recursors without nesting
@@ -63,10 +64,8 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
     (guard : ∀ W' ev', NativeOK W' ⟨input.checks, ev'⟩ → StoreInv W' Ghost.init input.checks ev')
     (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
     (hhdr : header.names.val = inds.val.map (·.d.name))
-    (hfs : ∀ i ∈ inds.val, (∀ text, arenaCell input.env.names i.d.name.val = some text → text ∈ reservedTexts →
-      i.d.unsafe_ = false ∧ i.d.«partial» = false) ∧ i.d.name.val < arenaLen input.env.names)
-    (hcfs : ∀ c ∈ ctors.val, (∀ text, arenaCell input.env.names c.d.name.val = some text → text ∈ reservedTexts →
-      c.d.unsafe_ = false ∧ c.d.«partial» = false) ∧ c.d.name.val < arenaLen input.env.names ∧
+    (hfs : ∀ i ∈ inds.val, i.d.«partial» = false ∧ i.d.name.val < arenaLen input.env.names)
+    (hcfs : ∀ c ∈ ctors.val, c.d.«partial» = false ∧ c.d.name.val < arenaLen input.env.names ∧
       c.fields.val ≤ 2 ^ 32)
     (hsafe : ∀ c ∈ ctors.val, c.d.unsafe_ = false)
     (h : inductive.check_block input inds ctors header .Generated = Result.ok (.Ok (), out)) :
@@ -89,13 +88,10 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
         (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
           (input.recording_deps = false → out.dep_graph.owner = input.dep_graph.owner))) := by
   obtain ⟨recorded, hrec, -, -, -, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0,
-    hcI, hcC, -, htk, -, -, hlenR, -, ht3, -, hnx3, hE3, hK3, hcache3, hrst3, hsrc3, hflat3, hcur3, hloc3, -, hbase3,
-    hnt3, hrecR, hd3, hok3, hlw3, -, hxN3, hxL3, hres, -, hnest, hP, htail⟩ :=
+    hcI, hcC, -, htk, hfI, hfC, hlenR, -, ht3, -, hnx3, hE3, hK3, hcache3, hrst3, hsrc3, hflat3, hcur3, hloc3, -, hbase3,
+    hnt3, hrecR, hd3, hok3, hlw3, -, hxN3, hxL3, hres, -, hnest, hP, htail, hcalls⟩ :=
     check_block_generated_ok hNP hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks
       base guard hntI hnp h
-  have hfs' : ∀ x ∈ inds.val, DeclFacts input.t input.env x.d := fun x hx => ⟨hcI x hx, (hfs x hx).1, (hfs x hx).2⟩
-  have hcfs' : ∀ c ∈ ctors.val, DeclFacts input.t input.env c.d ∧ c.fields.val ≤ 2 ^ 32 := fun c hc =>
-    ⟨⟨hcC c hc, (hcfs c hc).1, (hcfs c hc).2.1⟩, (hcfs c hc).2.2⟩
   refine ⟨recorded, input3, recnames, nst1, inp2, hrec, hres, hnest, fun hmap => ?_⟩
   obtain ⟨hnn, hgi, hinp2, hxN2, hxL2, hok2, hlw2, hinst2, hhold2, G2, hst2⟩ := hP hmap
   subst hnn
@@ -125,6 +121,48 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
       (SpellingRouteTotal.idle (by rw [hinp2]; exact hcur3) (by rw [hinp2]; exact hloc3))
       (by rw [he2]; exact hflat3)
       (by rw [he2]; exact hE3.table) (by rw [he2]; exact hnt3)
+  -- a member with a reserved name is safe: the run's `validate_all` reads the member's row, which carries the
+  -- members' shared flag, and `builtins::validate` refuses an unsafe row with a reserved name
+  have hsafeR : ∀ dd : env.Decl, (dd ∈ inds.val.map (·.d) ∨ dd ∈ ctors.val.map (·.d)) →
+      ∀ text, arenaCell input.env.names dd.name.val = some text → text ∈ reservedTexts → dd.unsafe_ = false := by
+    intro dd hdd text hcell hrsv
+    cases hu : dd.unsafe_ with
+    | false => rfl
+    | true =>
+      exfalso
+      have hU : dd.unsafe_ = i0.d.unsafe_ := by
+        rcases hdd with hdd | hdd
+        · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hdd; exact (hfI x hx).1
+        · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hdd; exact (hfC x hx).1
+      have hn : dd.name ∈ blockNames inds.val ctors.val ([]) := by
+        simp only [blockNames, List.mem_append, List.mem_map]
+        rcases hdd with hdd | hdd
+        · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hdd; exact .inl (.inl ⟨x, hx, rfl⟩)
+        · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hdd; exact .inl (.inr ⟨x, hx, rfl⟩)
+      obtain ⟨used1, input5, hinst5, hval5, hmem5⟩ := hcalls
+      have habs : lookupDeclInMap inp2.env.decls dd.name = ok none := by
+        rw [he2, hE3.table.map, taken_false_rows hEI.table (htk _ hn)]
+      obtain ⟨hwG, hnkG⟩ := generate_inner_flags (U := i0.d.unsafe_) (R := rows)
+        (fun x hx => (hfI x (dI hx)).1) (fun c hc => (hfC c (dC hc)).1) (by rw [he2]; exact hE3.table) hgi
+      have T4 := generate_inner_track hgi ⟨inp2, T⟩
+      obtain ⟨R4, hR4⟩ := T4.rows
+      have hnt4 : NameTablesOK out4.env := T4.elim fun _ T => T.tables
+      obtain ⟨⟨R5, hR5⟩, hwI, hnI⟩ := install_inductive_metadata_flags (U := i0.d.unsafe_)
+        (fun x hx => (hfI x (dI hx)).1) hR4 hinst5
+      obtain ⟨-, -, -, hs5, -⟩ := validate_all_safe hval5 hR5 (by rw [hnI]; exact hnt4.1)
+      obtain ⟨d, hd5, hsd⟩ := hs5 _ (hmem5 _ hn)
+      have hx5 : ArenaExtends input.env.names input5.env.names := by
+        rw [hnI]
+        exact hnx3.trans (by rw [← he2]; exact (hnkG (by rw [he2]; exact hnt3.1)).2)
+      have hdsafe := (hsd text (hx5 _ _ hcell) hrsv).1
+      rcases (hwG.trans hwI) _ _ (by rw [hR5.map, hd5]) with hold | hflag
+      · rw [habs] at hold; cases hold
+      · rw [hdsafe, ← hU, hu] at hflag; cases hflag
+  have hfs' : ∀ x ∈ inds.val, DeclFacts input.t input.env x.d := fun x hx =>
+    ⟨hcI x hx, fun text hc ht => ⟨hsafeR x.d (.inl (List.mem_map_of_mem hx)) text hc ht, (hfs x hx).1⟩, (hfs x hx).2⟩
+  have hcfs' : ∀ c ∈ ctors.val, DeclFacts input.t input.env c.d ∧ c.fields.val ≤ 2 ^ 32 := fun c hc =>
+    ⟨⟨hcC c hc, fun text h1 h2 => ⟨hsafeR c.d (.inr (List.mem_map_of_mem hc)) text h1 h2, (hcfs c hc).1⟩,
+      (hcfs c hc).2.1⟩, (hcfs c hc).2.2⟩
   obtain ⟨-, -, -, -, ds, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hds, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hokO, hlwO, hinstO, hresO, hxNO, hxLO, -, -, -, -, -, hnmO, hntO, hknO, hstO, -, hkeepO, hEO, hDeclRec, hDeclNames, hfromO, hkeysO, -⟩ :=
     generate_inner_ok nativeAuthorizedFrame hauth hccr (inp := inp2) (inds := alloc.vec.Vec.deref inds)
       (ctors := alloc.vec.Vec.deref ctors) (recnames := alloc.vec.Vec.deref recnames) (G := G2) hok2 hlw2 hinst2
@@ -287,14 +325,13 @@ theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
       exact HolderOK.grow base hxN hxL (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _))
     (by rw [hck1]; exact guard) (by rw [he1]; exact hntI) hnp' (by rw [hnames, vec_deref_val])
     (fun x hx => by
-      obtain ⟨tyb, htyb, ⟨-, -, -, -, hu, hp, ⟨nx, hnx⟩, -⟩, -⟩ := hindsB x hx
+      obtain ⟨tyb, htyb, ⟨-, -, -, -, -, hp, ⟨nx, hnx⟩, -⟩, -⟩ := hindsB x hx
       rw [he1]
-      exact ⟨fun _ _ _ => ⟨hu.trans (hsafeB.1 tyb htyb), hp⟩, arenaCell_some_lt hntI.1 hnx⟩)
+      exact ⟨hp, arenaCell_some_lt hntI.1 hnx⟩)
     (fun c hc => by
-      obtain ⟨tyb, htyb, cb, hcb', ⟨-, -, -, -, hu, hp, ⟨nx, hnx⟩, -⟩, -, -, hfl⟩ := hctorsB c hc
+      obtain ⟨tyb, htyb, cb, hcb', ⟨-, -, -, -, -, hp, ⟨nx, hnx⟩, -⟩, -, -, hfl⟩ := hctorsB c hc
       rw [he1]
-      exact ⟨fun _ _ _ => ⟨hu.trans (hsafeB.2 tyb htyb cb hcb'), hp⟩, arenaCell_some_lt hntI.1 hnx,
-        by rw [hfl]; exact Nat.le_of_lt cb.fields.hBounds⟩)
+      exact ⟨hp, arenaCell_some_lt hntI.1 hnx, by rw [hfl]; exact Nat.le_of_lt cb.fields.hBounds⟩)
     (fun c hc => by
       obtain ⟨tyb, htyb, cb, hcb', ⟨-, -, -, -, hu, -⟩, -⟩ := hctorsB c hc
       exact hu.trans (hsafeB.2 tyb htyb cb hcb'))
