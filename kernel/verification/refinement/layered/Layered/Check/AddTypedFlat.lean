@@ -149,7 +149,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
       obtain ⟨⟨R5, hR5⟩, hwI, hnI⟩ := install_inductive_metadata_flags (U := i0.d.unsafe_)
         (fun x hx => (hfI x (dI hx)).1) hR4 hinst5
       obtain ⟨-, -, -, hs5, -⟩ := validate_all_safe hval5 hR5 (by rw [hnI]; exact hnt4.1)
-      obtain ⟨d, hd5, hsd⟩ := hs5 _ (hmem5 _ hn)
+      obtain ⟨d, hd5, hsd⟩ := hs5 _ (hmem5 _ (.inl hn))
       have hx5 : ArenaExtends input.env.names input5.env.names := by
         rw [hnI]
         exact hnx3.trans (by rw [← he2]; exact (hnkG (by rw [he2]; exact hnt3.1)).2)
