@@ -36,6 +36,27 @@ theorem PackageCapture.checker_native {entry : parse.Input} (p : PackageCapture 
     rw [ht, he, hc, take]; exact valid
   exact ⟨v, v.nativeOK_for⟩
 
+/-- The terms, environment and checks of a stage capture are those of its entry. -/
+theorem PackageCapture.fields {entry : parse.Input} (p : PackageCapture entry) :
+    p.taken.t = entry.t ∧ p.taken.env = entry.env ∧ p.captured.checks = entry.checks := by
+  obtain ⟨shape, -⟩ := input_context_progress p.capture
+  obtain ⟨_, _, _, htk, _⟩ := package_store_fields p.selectStore
+  rw [htk, shape]
+  exact ⟨rfl, rfl, rfl⟩
+
+/-- At a capture from an idle input with a clean cache, the live environment invariant holds at the
+captured context, over any terms. -/
+theorem PackageCapture.envCtx {entry : parse.Input} (p : PackageCapture entry) (cache : CachedContextOK entry)
+    (unpacked : entry.env.name_map.flat = none) (idle : entry.views.current = none)
+    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash entry.views.local = ok 0#usize) :
+    ∀ (t' : term.Terms) (rows' : U32 → Option env.Decl),
+      EnvOK t' p.taken.env synthetic.Context.LIVE rows' → EnvOK t' p.taken.env p.ctx rows' := by
+  intro t' rows' live
+  obtain ⟨-, he, -⟩ := p.fields
+  rw [he] at live ⊢
+  exact input_context_envOK live cache unpacked idle localLen p.capture
+
 /-- The locals a checker saves before handing back its parts are the engine's locals. -/
 theorem saved_locals_eq {en : nbe.Engine} {s : Slice (U32 × Option U32)} {sl : alloc.vec.Vec (U32 × Option U32)}
     (hs : nbe.Engine.impl.locals en = ok s)

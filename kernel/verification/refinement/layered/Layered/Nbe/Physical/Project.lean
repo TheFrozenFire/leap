@@ -56,7 +56,7 @@ private def ProjectResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engin
     (s : nbe.V) (n i : U32) (vs : CVal) (r : core.result.Result nbe.V nbe.Failure) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok out =>
       ∃ vr, ReadsVal (EngineRd en') out vr ∧ ScopedBy vs.Below vr ∧
         UsableBy (G.handles.val s) (G'.handles.val out) ∧
@@ -152,6 +152,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
         let (f, self2) ← nbe.Engine.projection_error en s n i (toStr "projection of a non-structure value")
         ok (core.result.Result.Err f, self2)) = ok (r, en')) :
     ProjectResult W G Δ en en' s n i vs r := by
+  have hsV : ValAt G Δ (EngineRd en) en.d s := ⟨vs, hread, hbel, hallow⟩
   obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
   obtain ⟨v3, hv3, h⟩ := bind_eq_ok h
   obtain ⟨sl, _, _, hsv⟩ := view_val_spec hv2 hv3
@@ -172,7 +173,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
             cases r0 with
             | Err e0 =>
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              exact ⟨G, EnginePost.refl hinv, trivial⟩
+              exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
             | Ok val =>
               obtain ⟨di, hdi, _, _, hkind, _, _⟩ := hinv.world.decl v2 c val hv2 hr0
               change (match val.kind with | env.Kind.Constructor _ _ _ => _ | _ => _) = ok (r, en') at h
@@ -208,7 +209,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                       cases r1 with
                       | Err e0 =>
                         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                        exact ⟨G, EnginePost.refl hinv, trivial⟩
+                        exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
                       | Ok val1 =>
                         cases val1 with
                         | true =>
@@ -253,7 +254,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                           cases r2 with
                           | Err e0 =>
                             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                            exact ⟨G3, hp2, trivial⟩
+                            exact ⟨G3, hp2, (by receipt)⟩
                           | Ok val2 =>
                             obtain ⟨τA, hval2R, hscA, hval2Us, hscEv⟩ := hctOut
                             have hsOrig3 : G3.handles.val s = G.handles.val s :=
@@ -267,7 +268,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                             cases r3 with
                             | Err e0 =>
                               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                              exact ⟨G4, hp13, trivial⟩
+                              exact ⟨G4, hp13, (by receipt)⟩
                             | Ok tProj =>
                               obtain ⟨τP, _, _, _, hptEv⟩ := hptOut
                               obtain ⟨v4, hv4, h⟩ := bind_eq_ok h
@@ -374,7 +375,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     have hEq := projection_error_spec hpe
     subst hEq
-    exact ⟨G, EnginePost.refl hinv, trivial⟩
+    exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
 
 /-- Physical-gate step theorem for `nbe.Engine.project` on `Proof.Core`. -/
 theorem project_step {W : World} {fs : Proof.Core.Functions}
@@ -398,7 +399,7 @@ theorem project_step {W : World} {fs : Proof.Core.Functions}
       | Err e0 =>
         cases Result.ok_injective hs1
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G1, hp1, trivial⟩
+        exact ⟨G1, hp1, (by receipt)⟩
       | Ok opt =>
         cases opt with
         | none =>
@@ -419,7 +420,7 @@ theorem project_step {W : World} {fs : Proof.Core.Functions}
           | Err e0 =>
             cases Result.ok_injective hs1
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G2, hp12, trivial⟩
+            exact ⟨G2, hp12, (by receipt)⟩
           | Ok val1 =>
             cases Result.ok_injective hs1
             obtain ⟨vc', hval1R, hscW, huW, hwhEv⟩ := hwhOut
@@ -428,7 +429,7 @@ theorem project_step {W : World} {fs : Proof.Core.Functions}
             obtain ⟨G3, hp3, hst2⟩ := project_stage2 hc hp2.inv hval1R (hscW _ (hclC _)) hval1Allow h
             refine ⟨G3, hp12.trans hp3, ?_⟩
             cases r with
-            | Err _ => trivial
+            | Err _ => receipt
             | Ok out =>
               obtain ⟨vr, hvr, hscP, huP, hpEv⟩ := hst2
               have hclC' : Closed vc' := fun k => hscW k (hclC k)

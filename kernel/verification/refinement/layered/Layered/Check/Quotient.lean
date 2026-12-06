@@ -71,17 +71,21 @@ private def SigOK (ck0 ck : check.Checker) (ty expected : U32) (T E : RawTerm) :
     ScopeOnly ck0.en.t ck.en.t ∧ StoreOK ck.en.t.u.levels ck.en.t.scope ∧ RawTermDenotes (arenaCell ck.en.t.scope.nodes) ty T ∧
     RawTermDenotes (arenaCell ck.en.t.scope.nodes) expected E
 
-/-- `check_quotient_type` (`quotient.rs:128-216`): on acceptance, the declared type is the canonical
-quotient signature, and acceptance is the type's `infer_sort` succeeding on the checker that built it. -/
-theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : Str}
-    {quot mk eq u v : U32} {T : RawTerm} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
+/-- `check_quotient_type` (`quotient.rs:128-216`) on every verdict: the checker builds the expected
+signature by scope writes and locals, then either refuses a type of another shape, returning that checker,
+or the declared type is the canonical quotient signature and the result is the type's `infer_sort` on that
+checker, accepting exactly when `infer_sort` does. -/
+theorem check_quotient_type_frame {ck ck' : check.Checker} {d : env.Decl} {kind : Str}
+    {quot mk eq u v : U32} {T : RawTerm} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
     (hty : RawTermDenotes (arenaCell ck.en.t.scope.nodes) d.ty T)
-    (h : quotient.check_quotient_type ck d kind quot mk eq u v = ok (.Ok (), ck')) :
-    T = quotSigRaw kind quot mk eq u v ∧
-      ∃ ck6 l, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ ArenaExtends ck.en.t.scope.nodes ck6.en.t.scope.nodes ∧
-        ScopeOnly ck.en.t ck6.en.t ∧ StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧
-        RawTermDenotes (arenaCell ck6.en.t.scope.nodes) d.ty T ∧
-        check.Checker.infer_sort ck6 d.ty true = ok (.Ok l, ck') := by
+    (h : quotient.check_quotient_type ck d kind quot mk eq u v = ok (r, ck')) :
+    ∃ ck6, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ ArenaExtends ck.en.t.scope.nodes ck6.en.t.scope.nodes ∧
+      ScopeOnly ck.en.t ck6.en.t ∧ StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧
+      RawTermDenotes (arenaCell ck6.en.t.scope.nodes) d.ty T ∧
+      ((ck' = ck6 ∧ ∃ e, r = .Err e) ∨
+        (T = quotSigRaw kind quot mk eq u v ∧ ∃ r', check.Checker.infer_sort ck6 d.ty true = ok (r', ck') ∧
+          (r = .Ok () → ∃ l, r' = .Ok l))) := by
   unfold quotient.check_quotient_type at h
   simp only [lift, bind_ok] at h
   have Q0 : QS ck.en.t ck.en.t ck.en.locals [(d.ty, T)] [] := by
@@ -310,15 +314,35 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
   split at h
   · rename_i hb
     have hTE := same_true _ hok6.terms.nodesWF _ _ _ hb2 hb _ _ hT6 hE6
-    obtain ⟨⟨r, ck7⟩, hinf, h⟩ := bind_eq_ok h
-    refine ⟨hTE, ck6, ?_⟩
-    cases r with
+    obtain ⟨⟨r', ck7⟩, hinf, h⟩ := bind_eq_ok h
+    refine ⟨ck6, hg6, hne6, hxk, hsk, hok6, hT6, .inr ⟨hTE, r', ?_⟩⟩
+    cases r' with
     | Ok l =>
-      cases Result.ok_injective h
-      exact ⟨l, hg6, hne6, hxk, hsk, hok6, hT6, hinf⟩
-    | Err e => simp at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨hinf, fun _ => ⟨l, rfl⟩⟩
+    | Err e =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨hinf, fun hr => by cases hr⟩
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
-    simp at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨ck6, hg6, hne6, hxk, hsk, hok6, hT6, .inl ⟨rfl, _, rfl⟩⟩
+
+/-- `check_quotient_type` (`quotient.rs:128-216`): on acceptance, the declared type is the canonical
+quotient signature, and acceptance is the type's `infer_sort` succeeding on the checker that built it. -/
+theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : Str}
+    {quot mk eq u v : U32} {T : RawTerm} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
+    (hty : RawTermDenotes (arenaCell ck.en.t.scope.nodes) d.ty T)
+    (h : quotient.check_quotient_type ck d kind quot mk eq u v = ok (.Ok (), ck')) :
+    T = quotSigRaw kind quot mk eq u v ∧
+      ∃ ck6 l, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ ArenaExtends ck.en.t.scope.nodes ck6.en.t.scope.nodes ∧
+        ScopeOnly ck.en.t ck6.en.t ∧ StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧
+        RawTermDenotes (arenaCell ck6.en.t.scope.nodes) d.ty T ∧
+        check.Checker.infer_sort ck6 d.ty true = ok (.Ok l, ck') := by
+  obtain ⟨ck6, hg6, hne6, hxk, hsk, hok6, hT6, hc⟩ := check_quotient_type_frame hok hty h
+  rcases hc with ⟨-, e, he⟩ | ⟨hTE, r', hinf, hr⟩
+  · cases he
+  · obtain ⟨l, rfl⟩ := hr rfl
+    exact ⟨hTE, ck6, l, hg6, hne6, hxk, hsk, hok6, hT6, hinf⟩
 
 /-- `check_quotient_type` (`quotient.rs:128-216`) from a checker whose grown engines satisfy `Inv`
 given their world (`checker_with_safety_grown_inv`): the declared type is the canonical

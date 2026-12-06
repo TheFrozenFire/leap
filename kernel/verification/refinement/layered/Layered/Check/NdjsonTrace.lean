@@ -316,7 +316,7 @@ theorem readStep_quot (hArc : ArcGetMutLaw) {pre post mid m1 : parse.Input} {e :
     unfold core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str
       alloc.string.String.Insts.CoreConvertFromShared0Str.from at hinto
     exact strOfString_stringOfStr hinto
-  obtain ⟨_, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, hnone, hnt', -, hEd, hN3, -, -, -, hNK3,
+  obtain ⟨_, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, hnone, hnt', -, hEd, hN3, -, -, -, -, hNK3,
     -⟩ := quotient_package_entry_sound hok hlw hinst hnt hE hlive hroot htf hdk hStrEq hqd hfp
   obtain ⟨hO, -, -⟩ := quotient_declare_outer_tables hqd
   have hfr : mid = { m1 with checks := mid.checks, count := mid.count } := by

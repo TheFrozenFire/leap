@@ -104,6 +104,82 @@ theorem package_store_frame {inp rest : parse.Input} {ctx : synthetic.Context} {
   · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨_, _, hf, rfl, hs, rfl, key, valid, holder⟩
 
+/-- Every positive verdict of `s'` comes from `s` or from the base verdicts `base`, each under a key equal to
+`s'`'s. Negative verdicts are unconstrained: receipts are owed only for positive entries (`VerdictsOK`). -/
+def VerdictsFrom (s' s : nbe.Store) (base : nbe.Known × NativeVerdicts) : Prop :=
+  ∀ m, (m, true) ∈ s'.native.contents.entries →
+    ((m, true) ∈ s.native.contents.entries ∧ s'.verdict_known = s.verdict_known) ∨
+    ((m, true) ∈ base.2.contents.entries ∧ s'.verdict_known = base.1)
+
+theorem VerdictsFrom.refl (s : nbe.Store) (base : nbe.Known × NativeVerdicts) : VerdictsFrom s s base :=
+  fun _ hm => .inl ⟨hm, rfl⟩
+
+theorem VerdictsFrom.trans {s'' s' s : nbe.Store} {base : nbe.Known × NativeVerdicts}
+    (h2 : VerdictsFrom s'' s' base) (h1 : VerdictsFrom s' s base) : VerdictsFrom s'' s base := fun m hm => by
+  rcases h2 m hm with ⟨hm', hk⟩ | hb
+  · rcases h1 m hm' with ⟨hm0, hk'⟩ | ⟨hb0, hk'⟩
+    · exact .inl ⟨hm0, hk.trans hk'⟩
+    · exact .inr ⟨hb0, hk.trans hk'⟩
+  · exact .inr hb
+
+theorem VerdictsFrom.of_eq {s' s : nbe.Store} (base : nbe.Known × NativeVerdicts) (hn : s'.native = s.native)
+    (hk : s'.verdict_known = s.verdict_known) : VerdictsFrom s' s base := fun _ hm => .inl ⟨by rw [← hn]; exact hm, hk⟩
+
+/-- The store `package_store` (`parse.rs:1928-1945`) selects has the context's key, and its positive verdicts
+come from the input's checking store under an equal key, or from the base verdicts under the base key. -/
+theorem package_store_from {inp rest : parse.Input} {ctx : synthetic.Context} {store : nbe.Store}
+    (h : parse.Input.package_store inp ctx = ok (store, rest)) :
+    store.verdict_known = ctx.known ∧ VerdictsFrom store inp.checks inp.base_verdicts := by
+  classical
+  unfold parse.Input.package_store at h
+  obtain ⟨⟨old, fresh⟩, ht, h⟩ := bind_eq_ok h
+  unfold core.mem.take at ht
+  obtain ⟨_, hf, ht⟩ := bind_eq_ok ht
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective ht)
+  obtain ⟨selected, hs, h⟩ := bind_eq_ok h
+  obtain ⟨k, hk, h⟩ := bind_eq_ok h
+  unfold synthetic.Context.impl.known at hk
+  obtain ⟨_, _, hk⟩ := bind_eq_ok hk
+  cases Result.ok_injective hk
+  obtain ⟨k', _, vs, hk', _, _, kept, cleared, hsel⟩ := Layered.Nbe.store_for_context_spec hs
+  unfold synthetic.Context.impl.known at hk'
+  obtain ⟨_, _, hk'⟩ := bind_eq_ok hk'
+  cases Result.ok_injective hk'
+  have hselk : selected.verdict_known = ctx.known := by rw [hsel]
+  have hselFrom : VerdictsFrom selected inp.checks inp.base_verdicts := fun m hm => by
+    by_cases eq : inp.checks.verdict_known = ctx.known
+    · rw [hsel] at hm
+      simp only at hm
+      rw [kept eq] at hm
+      exact .inl ⟨hm, hselk.trans eq.symm⟩
+    · have clear := KernelModel.map_clear_spec inp.checks.native
+      rw [cleared eq, WP.spec_ok] at clear
+      rw [hsel] at hm
+      simp only at hm
+      rw [clear] at hm
+      cases hm
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  rw [Layered.Nbe.verdict_known_eq] at hb
+  cases Result.ok_injective hb
+  split at h
+  · rename_i eq
+    obtain ⟨it, hit, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i, seeded⟩, hseed, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hiter := KernelModel.map_iter_spec inp.base_verdicts.2
+    change std.collections.hash.map.HashMap.iter _ = ok it at hit
+    rw [hit, WP.spec_ok] at hiter
+    have hbk : ctx.known = inp.base_verdicts.1 := of_decide_eq_true eq
+    obtain ⟨-, shape, hv⟩ := seed_loop (fun m => ((m, true) ∈ inp.checks.native.contents.entries ∧
+        ctx.known = inp.checks.verdict_known) ∨
+        ((m, true) ∈ inp.base_verdicts.2.contents.entries ∧ ctx.known = inp.base_verdicts.1)) _ _ _ _ _ hseed
+      (fun n hn => (hselFrom n hn).imp (fun h => ⟨h.1, hselk.symm.trans h.2⟩) (fun h => ⟨h.1, hselk.symm.trans h.2⟩))
+      (fun n hn => .inr ⟨hiter.1.subset hn, hbk⟩)
+    have stored : seeded.verdict_known = ctx.known := (congrArg nbe.Store.verdict_known shape).trans hselk
+    exact ⟨stored, fun m hm => by rw [stored]; exact hv m hm⟩
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨hselk, hselFrom⟩
+
 /-- Taking the stage checker installs the default store in the input. Base seeding
 changes only the native map of the selected checker. -/
 theorem package_store_fields {inp taken : parse.Input} {ctx : synthetic.Context} {store : nbe.Store}
@@ -322,7 +398,7 @@ theorem finish_package_ok {inp inp' : parse.Input}
     inp'.transaction = inp.transaction ∧
     inp'.transaction_failed = inp.transaction_failed ∧
     inp'.context = inp.context ∧
-    inp'.generations = inp.generations ∧
+    inp'.generations = inp.generations ∧ inp'.context_reset = inp.context_reset ∧
     inp'.checks.native = inp.checks.native ∧ inp'.checks.verdict_known = inp.checks.verdict_known ∧
     (∀ W' ev', NativeOK W' ⟨inp'.checks, ev'⟩ → StoreInv W' Ghost.init inp'.checks ev') ∧
     (HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native →
@@ -341,7 +417,7 @@ theorem finish_package_ok {inp inp' : parse.Input}
     simp only [Prod.mk.injEq] at hinj
     obtain ⟨_, rfl⟩ := hinj
     obtain ⟨⟨fresh, hf, rfl⟩, guarded⟩ := reset_keeping_verdicts_spec hs
-    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, guarded, id⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, guarded, id⟩
 
 #print axioms record_package_verdicts_frame
 #print axioms finish_package_ok

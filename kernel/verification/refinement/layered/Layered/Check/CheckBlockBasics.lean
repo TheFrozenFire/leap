@@ -4,6 +4,7 @@ import Layered.Check.InductiveClosed
 import Layered.Check.ReserveNames
 import Layered.Check.Uniform
 import Layered.Check.EnvTransaction
+import Layered.Check.SpellTrack
 
 /-!
 # Inductive Block Frames
@@ -766,12 +767,6 @@ theorem reserved_recursor_names_loop_tables :
       · exact (hgood rn hrn).mono hnt.1 hnt'.1 (hkeep hnt.1).2
       · exact rec_name_unreserved hnt' hcell
 
-/-- At a captured (non-live) context a resolution reads only the context's slots, not the environment. -/
-theorem resolve_nonlive_env {ev ev' : env.Environment} {ctx : synthetic.Context} (hl : ctx.live = false)
-    (text : Str) : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
-  unfold synthetic.resolve
-  simp only [hl, Bool.false_eq_true, ↓reduceIte]
-
 /-- Interning the recursor names keeps a clean context cache: the cached context resolves as before, the
 synthetic install counter and the views stay, and no spelling text changes its spelling. -/
 theorem reserved_recursor_names_cached {inp inp' : parse.Input} {names : Slice U32}
@@ -818,6 +813,16 @@ def RecursorNamesAuthFrame : Prop :=
       (∀ m d, rs m = some d → rs' m = some d) →
       NativeMatch t inp.env synthetic.Context.LIVE m →
       NativeMatch t' inp'.env synthetic.Context.LIVE m
+
+/-- `inductive::reserved_recursor_names` keeps the lookups of the known texts. -/
+theorem reserved_recursor_names_texts {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
+    (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = ok (recnames, inp')) :
+    ∀ K ∈ knownTexts, nameGet inp'.env (toStr K) = nameGet inp.env (toStr K) := by
+  unfold inductive.reserved_recursor_names at h
+  obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  exact (reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt).2.1
 
 /-- `inductive::reserved_recursor_names` keeps consistent name tables consistent and the known constants,
 and interns names whose texts are not reserved. -/

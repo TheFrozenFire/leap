@@ -67,7 +67,6 @@ theorem propProj_snoc (W₀ : TWorld) {sig : Sig} (entry : Entry W₀.ζ sig) (o
     convert this using 2
     all_goals first
       | rfl
-      | exact decor_map_mapHead (Env.Prefix.step (E₁ := W₀.E) (entry := entry) .refl) r d₀
       | exact heq_of_eq (decor_map_mapHead (Env.Prefix.step (E₁ := W₀.E) (entry := entry) .refl) r d₀)
 
 end Leap.SessionTheory

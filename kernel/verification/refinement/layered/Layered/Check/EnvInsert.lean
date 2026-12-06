@@ -132,6 +132,27 @@ theorem env_insert_rows {ev ev' : env.Environment} {rows : U32 → Option env.De
     iterate 6 obtain ⟨_, _, hi⟩ := bind_eq_ok hi
     cases (Prod.mk.inj (Result.ok_injective hi)).1
 
+/-- A refused insertion returns the environment unchanged. -/
+theorem env_insert_err {ev ev' : env.Environment} {d : env.Decl} {e : error_ast.Error error.Diagnostic}
+    (h : env.Environment.insert ev d = Result.ok (.Err e, ev')) : ev' = ev := by
+  unfold env.Environment.insert env.Environment.insert_arc at h
+  simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, bind_ok] at h
+  split at h
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+  obtain ⟨b, _, h⟩ := bind_eq_ok h
+  cases b
+  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+  · simp only [↓reduceIte] at h
+    iterate 6 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+
 #print axioms decls_mut_back
 
 end Layered.Check

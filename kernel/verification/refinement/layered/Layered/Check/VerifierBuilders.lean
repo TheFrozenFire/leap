@@ -23,7 +23,7 @@ theorem BuiltTerm.before {a b c : term.Terms} {e : U32} {raw : RawTerm}
     (metas : ArenaExtends a.scope.«meta» b.scope.«meta») : BuiltTerm a c e raw :=
   ⟨ab.trans built.growth, metas.trans built.metas, built.reads⟩
 
-private theorem built_node {a b : term.Terms} {nd : expr_ast.Node} {e : U32} {raw : RawTerm}
+theorem built_node {a b : term.Terms} {nd : expr_ast.Node} {e : U32} {raw : RawTerm}
     (base : TermsPrivExt a a) (call : term.Terms.node a nd = ok (e, b))
     (reads : RawOfNode (arenaCell a.scope.nodes) nd raw) : BuiltTerm a b e raw := by
   obtain ⟨growth, _⟩ := terms_node_priv_ext base call reads

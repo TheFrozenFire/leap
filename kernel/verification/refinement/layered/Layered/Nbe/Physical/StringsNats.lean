@@ -138,7 +138,7 @@ theorem string_list_loop_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨s15, hs15, hcall⟩ := bind_eq_ok hcall
       cases Result.ok_injective hs15
       cases Result.ok_injective hcall
-      exact ⟨G2, err, rfl, hp1.trans hp2⟩
+      exact ⟨G2, err, rfl, hp1.trans hp2, by receipt⟩
     | Ok val =>
       obtain ⟨Ch, hChR, hChSc, hChU, hChEv⟩ := happ1Post
       rw [hOfO1, hCodeO, LocalOrigin.join_independent_left] at hChU hChEv
@@ -158,7 +158,7 @@ theorem string_list_loop_step {W : World} {fs : Proof.Core.Functions}
         cases Result.ok_injective hs16
         cases Result.ok_injective hs15
         cases Result.ok_injective hcall
-        exact ⟨G3, err, rfl, hp03⟩
+        exact ⟨G3, err, rfl, hp03, by receipt⟩
       | Ok val1 =>
         obtain ⟨P, hPR, hPSc, hPU, hPEv⟩ := happ2Post
         rw [hCo2O2, hChO, LocalOrigin.join_independent_left] at hPU hPEv
@@ -176,7 +176,7 @@ theorem string_list_loop_step {W : World} {fs : Proof.Core.Functions}
           cases Result.ok_injective hs16
           cases Result.ok_injective hs15
           cases Result.ok_injective hcall
-          exact ⟨G4, err, rfl, hp04⟩
+          exact ⟨G4, err, rfl, hp04, by receipt⟩
         | Ok val2 =>
           obtain ⟨rVal', hR'R, hR'Sc, hR'U, hR'Ev⟩ := happ3Post
           rw [hPO, hListO3, LocalOrigin.join_independent_left] at hR'U hR'Ev
@@ -206,8 +206,8 @@ theorem string_list_loop_step {W : World} {fs : Proof.Core.Functions}
             simpa [List.append_assoc] using hOutEv
           | inr p =>
             rcases p with ⟨rFin, en'⟩
-            obtain ⟨G', err, rfl, hpRest⟩ := hrec
-            exact ⟨G', err, rfl, hp04.trans hpRest⟩
+            obtain ⟨G', err, rfl, hpRest, hfRest⟩ := hrec
+            exact ⟨G', err, rfl, hp04.trans hpRest, hfRest⟩
 
 theorem string_list_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -235,7 +235,7 @@ theorem string_list_step {W : World} {fs : Proof.Core.Functions}
     cases rParts with
     | Err err =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G, EnginePost.refl hinv, trivial⟩
+      exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
     | Ok parts =>
       rcases parts with ⟨char_, nil, cons, of_nat, of_list⟩
       obtain ⟨hKnCh, hKnNi, hKnCo, hKnCn, hKnOl⟩ := hpartsPost
@@ -271,7 +271,7 @@ theorem string_list_step {W : World} {fs : Proof.Core.Functions}
       cases r1 with
       | Err err =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G6, hp06, trivial⟩
+        exact ⟨G6, hp06, (by receipt)⟩
       | Ok val1 =>
         obtain ⟨l0, hl0R, hl0Sc, hl0U, hl0Ev⟩ := happ1Post
         rw [hNiO5, hChO5, LocalOrigin.join_independent_left] at hl0U hl0Ev
@@ -293,7 +293,7 @@ theorem string_list_step {W : World} {fs : Proof.Core.Functions}
         cases r2 with
         | Err err =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-          exact ⟨G8, hp08, trivial⟩
+          exact ⟨G8, hp08, (by receipt)⟩
         | Ok val2 =>
           obtain ⟨c1Val, hc1R, hc1Sc, hc1U, hc1Ev⟩ := happ2Post
           rw [hCoO7, hChO7, LocalOrigin.join_independent_left] at hc1U hc1Ev
@@ -321,9 +321,9 @@ theorem string_list_step {W : World} {fs : Proof.Core.Functions}
             simpa using hOutEv
           | inr p =>
             rcases p with ⟨rErr, e1⟩
-            obtain ⟨G9, err, rfl, hp9⟩ := hloop
+            obtain ⟨G9, err, rfl, hp9, hf9⟩ := hloop
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-            exact ⟨G9, hp08.trans hp9, trivial⟩
+            exact ⟨G9, hp08.trans hp9, hf9⟩
   | _ => simp at hcall
 
 /-! ### 3. `string_constructor` and `string_type` -/
@@ -349,7 +349,7 @@ theorem string_constructor_step {W : World} {fs : Proof.Core.Functions}
     cases r1 with
     | Err err =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G2, hp02, trivial⟩
+      exact ⟨G2, hp02, (by receipt)⟩
     | Ok val =>
       obtain ⟨text, vOut, hWNode, hOutR, hOutCl, hOutO, hOutEv⟩ := hlistPost
       obtain ⟨⟨r2, self3⟩, hparts, hcall⟩ := bind_eq_ok hcall
@@ -357,7 +357,7 @@ theorem string_constructor_step {W : World} {fs : Proof.Core.Functions}
       cases r2 with
       | Err err =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G2, hp02, trivial⟩
+        exact ⟨G2, hp02, (by receipt)⟩
       | Ok parts =>
         rcases parts with ⟨_, _, _, _, of_list⟩
         have hKnOl := hpartsPost.2.2.2.2
@@ -379,7 +379,7 @@ theorem string_constructor_step {W : World} {fs : Proof.Core.Functions}
         | Err err =>
           unfold core.result.Result.map at hr4
           cases Result.ok_injective hr4
-          exact ⟨G5, hp05, trivial⟩
+          exact ⟨G5, hp05, (by receipt)⟩
         | Ok vCtor =>
           unfold core.result.Result.map core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
             core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption.call_once at hr4
@@ -404,7 +404,7 @@ theorem as_nat_step {W : World} {fs : Proof.Core.Functions}
   cases r1 with
   | Err err =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G1, hp1, trivial⟩
+    exact ⟨G1, hp1, (by receipt)⟩
   | Ok val =>
     obtain ⟨b, hbR, hbSc, hbU, hbEv⟩ := hwhnfPost
     have hbBel : b.Below self1.d.val := hbSc _ (hp1.sameD ▸ hBel)
@@ -412,7 +412,7 @@ theorem as_nat_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨G2, hp2, hnatPost⟩ := hc.nat_from_whnf hp1.inv hNatRes hbR hbBel hbAllow hcall
     refine ⟨G2, hp1.trans hp2, ?_⟩
     cases r with
-    | Err _ => trivial
+    | Err _ => receipt
     | Ok opt =>
       cases opt with
       | none => trivial
@@ -564,7 +564,7 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
                 cases r1 with
                 | Err err =>
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                  exact ⟨G1, hp1, trivial⟩
+                  exact ⟨G1, hp1, (by receipt)⟩
                 | Ok val =>
                   obtain ⟨b, hbR, hbSc, hbU, hbEv⟩ := hwhnfPost
                   have hbBel : b.Below self1.d.val := hbSc _ (hp1.sameD ▸ hPredBel)
@@ -572,7 +572,7 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
                   obtain ⟨G2, hp2, hrecPost⟩ := hc.nat_from_whnf_loop hp1.inv hNatRes hbR hbBel hbAllow hcall
                   refine ⟨G2, hp1.trans hp2, ?_⟩
                   cases r with
-                  | Err _ => trivial
+                  | Err _ => receipt
                   | Ok opt =>
                     cases opt with
                     | none => trivial
@@ -607,7 +607,7 @@ theorem nat_from_whnf_step {W : World} {fs : Proof.Core.Functions}
   obtain ⟨G', hp, hpost⟩ := hc.nat_from_whnf_loop hinv hNatRes hRead hBel hAllow hcall
   refine ⟨G', hp, ?_⟩
   cases r with
-  | Err _ => trivial
+  | Err _ => receipt
   | Ok opt =>
     cases opt with
     | none => trivial

@@ -127,7 +127,7 @@ private theorem lam_domain_closure_branch {W G Δ} {en en' : nbe.Engine}
         | core.result.Result.Err _ => ok (r0, self1)) = ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       match (generalizing := false) r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok dom =>
         ∃ D, ReadsVal (EngineRd en') dom D ∧ ScopedBy a.Below D ∧
           UsableBy (G.handles.val v) (G'.handles.val dom) ∧
@@ -149,7 +149,7 @@ private theorem lam_domain_closure_branch {W G Δ} {en en' : nbe.Engine}
     cases r0 with
     | Err e0 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, trivial⟩
+      exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
       obtain ⟨⟨s1, back⟩, hidx, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -245,7 +245,7 @@ theorem ty_value_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨G1, hp1, hevOut⟩ := hc.eval hinv henvR hbel hallow h
     refine ⟨G1, hp1, ?_⟩
     cases r with
-    | Err _ => trivial
+    | Err _ => receipt
     | Ok v =>
       obtain ⟨b, hb, hsc, hu, hev⟩ := hevOut
       have hOrigEq : evalOrigin W Δ G1.handles env1 e = evalOrigin W Δ G.handles env1 e :=
@@ -280,7 +280,7 @@ private theorem ty_pi_slow_path {W G Δ} {en en' : nbe.Engine}
       | core.result.Result.Err e => ok (core.result.Result.Err e, self1)) = ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       match (generalizing := false) r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok pi =>
         ∃ T0 P, PiRep W G' (EngineRd en') pi P (tyOrigin W Δ G.handles t) ∧
           ScopedBy (fun k => tc.Below k) P ∧
@@ -291,7 +291,7 @@ private theorem ty_pi_slow_path {W G Δ} {en en' : nbe.Engine}
   cases r0 with
   | Err e =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hbody)
-    exact ⟨G1, hp1, trivial⟩
+    exact ⟨G1, hp1, (by receipt)⟩
   | Ok val =>
     obtain ⟨T0, hvalR, hscT0, huT0, htyEv⟩ := htvOut
     have hallowTy : (tyOrigin W Δ G.handles t).Allows Δ := by
@@ -305,7 +305,7 @@ private theorem ty_pi_slow_path {W G Δ} {en en' : nbe.Engine}
     cases r1 with
     | Err e =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hbody)
-      exact ⟨G2, hp12, trivial⟩
+      exact ⟨G2, hp12, (by receipt)⟩
     | Ok val1 =>
       obtain ⟨P, hval1R, hscP, huP, hwhEv⟩ := hwhOut
       obtain ⟨vw, hvw, hbody⟩ := bind_eq_ok hbody
@@ -339,7 +339,7 @@ private theorem ty_pi_slow_path {W G Δ} {en en' : nbe.Engine}
       | _ =>
         obtain ⟨f, _, hbody⟩ := bind_eq_ok hbody
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hbody)
-        exact ⟨G2, hp12, trivial⟩
+        exact ⟨G2, hp12, (by receipt)⟩
 
 /-- Batch B step theorem for `nbe.Engine.ty_pi` on `Proof.Core`. -/
 theorem ty_pi_step {W : World} {fs : Proof.Core.Functions}
@@ -405,7 +405,7 @@ theorem pi_domain_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨G1, hp1, hevOut⟩ := hc.eval hinv henvR (CVal.Below.pi_inv hbel) (hEnvUs Δ hallow) h
     refine ⟨G1, hp1, ?_⟩
     cases r with
-    | Err _ => trivial
+    | Err _ => receipt
     | Ok dom =>
       obtain ⟨D, hD, hscD, huD, hevD⟩ := hevOut
       have hevOrigEq : evalOrigin W Δ G1.handles env1 d = evalOrigin W Δ G.handles env1 d :=
@@ -420,7 +420,7 @@ theorem pi_domain_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨G1, hp1, hdomOut⟩ := hc.lam_domain hinv hpR (.inr trivial) hbel (huP Δ hallow) h
     refine ⟨G1, hp1, ?_⟩
     cases r with
-    | Err _ => trivial
+    | Err _ => receipt
     | Ok dom =>
       obtain ⟨D, hD, hscD, huD, hevD⟩ := hdomOut
       exact ⟨D, hD, hscD, huD.trans huP, fun Δ' hcur hΔ' => hevD Δ' hcur (huP Δ' hΔ')⟩
@@ -429,7 +429,7 @@ theorem pi_domain_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨G1, hp1, hdomOut⟩ := hc.lam_domain hinv hpR (.inr trivial) hbel (huP Δ hallow) h
     refine ⟨G1, hp1, ?_⟩
     cases r with
-    | Err _ => trivial
+    | Err _ => receipt
     | Ok dom =>
       obtain ⟨D, hD, hscD, huD, hevD⟩ := hdomOut
       exact ⟨D, hD, hscD, huD.trans huP, fun Δ' hcur hΔ' => hevD Δ' hcur (huP Δ' hΔ')⟩
@@ -497,7 +497,7 @@ theorem pi_apply_step {W : World} {fs : Proof.Core.Functions}
     | Err e0 =>
       unfold core.result.Result.map at hr1
       cases Result.ok_injective hr1
-      exact ⟨G1, hp1, trivial⟩
+      exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
       unfold core.result.Result.map nbe.Ty.Value.Insts.CoreOpsFunctionFnOnceTupleVTy
         nbe.Ty.Value.Insts.CoreOpsFunctionFnOnceTupleVTy.call_once nbe.Ty.Value.constructor at hr1
@@ -558,7 +558,7 @@ theorem instantiate_step {W : World} {fs : Proof.Core.Functions}
         cases r0 with
         | Err e0 =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact ⟨G2, hp12, trivial⟩
+          exact ⟨G2, hp12, (by receipt)⟩
         | Ok val =>
           obtain ⟨l', hl', h⟩ := bind_eq_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -604,7 +604,7 @@ theorem instantiate_step {W : World} {fs : Proof.Core.Functions}
       have hp12 := hp1.trans hp2
       refine ⟨G2, hp12, ?_⟩
       cases r with
-      | Err _ => trivial
+      | Err _ => receipt
       | Ok val =>
         obtain ⟨vr, hvr, hscVr, huVr, hevVr⟩ := hinfOut
         simp only [Bool.false_eq_true, ↓reduceIte] at hevVr

@@ -1555,7 +1555,7 @@ theorem string_type_step {W G Δ} {en en' : nbe.Engine} {r : core.result.Result 
     (hinv : Inv W G Δ en) (h : nbe.Engine.string_type en = ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t => ∃ n τ, W.Known W.known.string n ∧ W.Named n [] τ ∧
           ReadsVal (EngineRd en') t τ ∧ Closed τ ∧ G'.handles.val t = .independent ∧
           ∀ e text, W.node e = some (.Str text) → W.StringTypeSchema e := by
@@ -1566,14 +1566,14 @@ theorem string_type_step {W G Δ} {en en' : nbe.Engine} {r : core.result.Result 
   | false =>
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨G, frame, trivial⟩
+    exact ⟨G, frame, (by receipt)⟩
   | true =>
     obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
     obtain ⟨nameResult, hr, h⟩ := bind_eq_ok h
     cases nameResult with
     | Err err =>
       cases Result.ok_injective h
-      exact ⟨G, frame, trivial⟩
+      exact ⟨G, frame, (by receipt)⟩
     | Ok n =>
       simp only [lift, bind_ok] at h
       obtain ⟨⟨v, built⟩, hnamed, h⟩ := bind_eq_ok h
@@ -1592,7 +1592,7 @@ theorem Inv.of_string_parts {W G Δ} {en en' : nbe.Engine}
     (hinv : Inv W G Δ en) (h : nbe.Engine.string_parts en = ok (r, en')) :
     en' = en ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G Δ en' f
       | .Ok (ch, ni, co, cn, ol) =>
         W.Known W.known.char_ ch ∧ W.Known W.known.list_nil ni ∧
         W.Known W.known.list_cons co ∧ W.Known W.known.char_of_nat cn ∧
@@ -1603,32 +1603,32 @@ theorem Inv.of_string_parts {W G Δ} {en en' : nbe.Engine}
   cases r0 with
   | Err e =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨rfl, trivial⟩
+    exact ⟨rfl, (by receipt)⟩
   | Ok ch =>
     obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
     obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
     cases r1 with
     | Err e =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨rfl, trivial⟩
+      exact ⟨rfl, (by receipt)⟩
     | Ok ni =>
       obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
       cases r2 with
       | Err e =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨rfl, trivial⟩
+        exact ⟨rfl, (by receipt)⟩
       | Ok co =>
         obtain ⟨r3, hr3, h⟩ := bind_eq_ok h
         cases r3 with
         | Err e =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact ⟨rfl, trivial⟩
+          exact ⟨rfl, (by receipt)⟩
         | Ok cn =>
           obtain ⟨r4, hr4, h⟩ := bind_eq_ok h
           cases r4 with
           | Err e =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨rfl, trivial⟩
+            exact ⟨rfl, (by receipt)⟩
           | Ok ol =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             have hkn := hinv.world.known

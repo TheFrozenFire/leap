@@ -9,7 +9,7 @@ open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Terms
 
 namespace Layered.Check
 
-private theorem known_spelling {text : Str} (member : text ∈ knownTexts.map toStr) :
+theorem known_spelling {text : Str} (member : text ∈ knownTexts.map toStr) :
     SpellingText text := by
   have inside : text ∈ synthetic.SPELLINGS.val := by
     simp only [knownTexts, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at member
@@ -19,6 +19,29 @@ private theorem known_spelling {text : Str} (member : text ∈ knownTexts.map to
     all_goals repeat' first | exact Or.inl rfl | apply Or.inr
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem inside
   exact ⟨i, List.getElem?_eq_getElem hi⟩
+
+/-- A dead synthetic context can realize every positive resolution in a verifier cache key. -/
+theorem exists_headsAt (ev : env.Environment) (key : nbe.Known) :
+    ∃ ctx, HeadsAt ev ctx key := by
+  let slot := fun text : Str => (knownOptions key)[(knownTexts.map toStr).idxOf text]?.join
+  let names := Array.make spellingSlotCount (synthetic.SPELLINGS.val.map slot)
+    (by simp [synthetic.SPELLINGS.property])
+  let ctx := { synthetic.Context.LIVE with live := false, names }
+  refine ⟨ctx, ?_⟩
+  intro i text m atText atKey
+  obtain ⟨p, pos, spelling⟩ := spelling_position (known_spelling (List.mem_of_getElem? atText))
+  obtain ⟨bound, eq⟩ := List.getElem?_eq_some_iff.mp atText
+  have unique : (knownTexts.map toStr).Nodup := by
+    simp (disch := (rw [U32.max_eq]; decide)) [knownTexts, toStr_eq_iff]
+  have index : (knownTexts.map toStr).idxOf text = i := eq ▸ unique.idxOf_getElem i bound
+  have read : ctx.names.val[p.val]? = some (some m) := by
+    simp [ctx, names, Array.make_val, List.getElem?_map, spelling, slot, index, atKey]
+  unfold synthetic.resolve
+  rw [pos, bind_ok]
+  have dead : ctx.live = false := rfl
+  simp [dead, core.option.Option.and_then,
+    synthetic.resolve.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionU32.call_once,
+    Array.index_usize, read]
 
 private noncomputable def positiveSlot (ev : env.Environment) (ctx : synthetic.Context) (text : Str) :
     Option U32 := by

@@ -22,20 +22,25 @@ def eqTypeRaw (eu : U32) : RawTerm := .pi (.sort eu) (.pi (.bound 0) (.pi (.boun
 def eqReflRaw (eq eu : U32) : RawTerm :=
   .pi (.sort eu) (.pi (.bound 0) (.app (.app (.app (.const eq [eu]) (.bound 1)) (.bound 0)) (.bound 0)))
 
-/-- `check_eq` (`quotient.rs:99-126`): an accepted `Eq` has the canonical type, and its constructor's
-type, with its universe parameters substituted by `eu`, is the canonical `Eq.refl` type. -/
-theorem check_eq_sound {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Decl} {TI TC : RawTerm}
-    {ueq : Lvl} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope) (hw : LevelArenaWF ck.en.t.u.levels)
+/-- `check_eq` (`quotient.rs:99-126`) on every verdict: the checker grows by scope writes, locals and, past
+the type test, a level instantiation, keeping the term store's invariants. An accepted `Eq` has the canonical
+type, and its constructor's type, with its universe parameters substituted by `eu`, is the canonical
+`Eq.refl` type. -/
+theorem check_eq_frame {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Decl} {TI TC : RawTerm}
+    {ueq : Lvl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hok : StoreOK ck.en.t.u.levels ck.en.t.scope) (hw : LevelArenaWF ck.en.t.u.levels)
     (hinst : InstOK ck.en.t)
     (hti : RawTermDenotes (arenaCell ck.en.t.scope.nodes) eqi.ty TI)
     (htc : RawTermDenotes (arenaCell ck.en.t.scope.nodes) eqc.ty TC)
     (heu : LvlEval (arenaCell ck.en.t.u.levels) eu ueq)
-    (h : quotient.check_eq ck eq eu eqi eqc = ok (.Ok (), ck')) :
-    TI = eqTypeRaw eu ∧
-      RawLvlMap (LevelSubst (arenaCell ck'.en.t.u.levels) eqc.params.val [ueq]) TC (eqReflRaw eq eu) ∧
-      Grown ck ck' ∧ ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧
+    (h : quotient.check_eq ck eq eu eqi eqc = ok (r, ck')) :
+    Grown ck ck' ∧ ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧
       ArenaExtends ck.en.t.u.levels ck'.en.t.u.levels ∧ StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧
-      LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t := by
+      LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
+      (ScopeOnly ck.en.t ck'.en.t ∨ ∃ t5 e ps us r', ScopeOnly ck.en.t t5 ∧
+        term.Terms.instantiate_levels t5 e ps us = ok (r', ck'.en.t)) ∧
+      (r = .Ok () → TI = eqTypeRaw eu ∧
+        RawLvlMap (LevelSubst (arenaCell ck'.en.t.u.levels) eqc.params.val [ueq]) TC (eqReflRaw eq eu)) := by
   unfold quotient.check_eq at h
   simp only [lift, bind_ok] at h
   have Q0 : QS ck.en.t ck.en.t ck.en.locals [(eqi.ty, TI), (eqc.ty, TC)] [] := by
@@ -124,7 +129,8 @@ theorem check_eq_sound {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Dec
         exact hb1) hb1t _ _ ((Q10.raws _ (List.Mem.head _)).mono hx11) hraw'
       have G : Grown ck ck5 :=
         ((((((Grown.refl ck).withT t1).trans G3).trans G4).trans G5).trans G6 |>.withT t3).trans G10
-      refine ⟨?_, ?_, G.withT t4, E10.trans hx11, by rw [← hu5]; exact hxl11, hok11, hw11, hi11⟩
+      refine ⟨G.withT t4, E10.trans hx11, by rw [← hu5]; exact hxl11, hok11, hw11, hi11,
+        .inr ⟨ck5.en.t, _, _, _, _, S10, h11⟩, fun _ => ⟨?_, ?_⟩⟩
       · simp only at hTI
         rw [← hTI]; unfold eqTypeRaw; qclose
       · have hp : (alloc.vec.Vec.deref eqc.params).val = eqc.params.val := by
@@ -133,9 +139,35 @@ theorem check_eq_sound {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Dec
         convert hmap.mono (fun _ _ h => h.1) using 1
         unfold eqReflRaw; qclose
     · obtain ⟨_, _, h⟩ := bind_eq_ok h
-      simp at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      have G : Grown ck ck5 :=
+        ((((((Grown.refl ck).withT t1).trans G3).trans G4).trans G5).trans G6 |>.withT t3).trans G10
+      exact ⟨G.withT t4, E10.trans hx11, by rw [← hu5]; exact hxl11, hok11, hw11, hi11,
+        .inr ⟨ck5.en.t, _, _, _, _, S10, h11⟩, fun hr => by cases hr⟩
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
-    simp at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hu4 : ck4.en.t.u = ck.en.t.u := by rw [S6]
+    exact ⟨(((((Grown.refl ck).withT t1).trans G3).trans G4).trans G5).trans G6, E6,
+      by rw [hu4]; exact ArenaExtends.refl _, Q6.ok, by rw [hu4]; exact hw, hinst.scope_grow S6 E6, .inl S6,
+      fun hr => by cases hr⟩
+
+/-- `check_eq` (`quotient.rs:99-126`): an accepted `Eq` has the canonical type, and its constructor's
+type, with its universe parameters substituted by `eu`, is the canonical `Eq.refl` type. -/
+theorem check_eq_sound {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Decl} {TI TC : RawTerm}
+    {ueq : Lvl} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope) (hw : LevelArenaWF ck.en.t.u.levels)
+    (hinst : InstOK ck.en.t)
+    (hti : RawTermDenotes (arenaCell ck.en.t.scope.nodes) eqi.ty TI)
+    (htc : RawTermDenotes (arenaCell ck.en.t.scope.nodes) eqc.ty TC)
+    (heu : LvlEval (arenaCell ck.en.t.u.levels) eu ueq)
+    (h : quotient.check_eq ck eq eu eqi eqc = ok (.Ok (), ck')) :
+    TI = eqTypeRaw eu ∧
+      RawLvlMap (LevelSubst (arenaCell ck'.en.t.u.levels) eqc.params.val [ueq]) TC (eqReflRaw eq eu) ∧
+      Grown ck ck' ∧ ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧
+      ArenaExtends ck.en.t.u.levels ck'.en.t.u.levels ∧ StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧
+      LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t := by
+  obtain ⟨hg, hxN, hxL, hok', hw', hi', -, hsem⟩ := check_eq_frame hok hw hinst hti htc heu h
+  obtain ⟨hTI, hmap⟩ := hsem rfl
+  exact ⟨hTI, hmap, hg, hxN, hxL, hok', hw', hi'⟩
 
 #print axioms check_eq_sound
 

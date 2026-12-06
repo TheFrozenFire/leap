@@ -1,3 +1,4 @@
+import Layered.Check.RecordedStore
 import Layered.Check.CheckBlockBasics
 import Layered.Check.HolderTransport
 
@@ -500,9 +501,12 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
       U32.Insts.Leap_kernelStorageStableHash input.views.local = ok 0#usize)
     (checks : HolderOK input.t input.env input.checks.verdict_known input.checks.native)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
+    (guard : ∀ W' ev', NativeOK W' ⟨input.checks, ev'⟩ → StoreInv W' Ghost.init input.checks ev')
     (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
     (h : inductive.check_block input inds ctors header .Generated = ok (.Ok (), out)) :
-    ∃ recorded : parse.Input, parse.Input.record_package_verdicts input = ok recorded ∧
+    ∃ recorded : parse.Input, parse.Input.record_package_verdicts input = ok recorded ∧ recorded.env = input.env ∧
+      arenaCell recorded.t.scope.nodes = arenaCell input.t.scope.nodes ∧
+      arenaCell recorded.t.u.levels = arenaCell input.t.u.levels ∧
     ∃ (input3 : parse.Input) (recnames : alloc.vec.Vec U32) (nst1 : inductive.Nested) (inp2 out4 : parse.Input)
       (decls : alloc.vec.Vec env.Decl) (recursive reflexive : Bool) (nested : Usize) (res : U32)
       (ils : alloc.vec.Vec U32) (i0 : inductive.Ind),
@@ -532,11 +536,19 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
         U32.Insts.Leap_kernelStorageStableHash input3.views.local = ok 0#usize ∧
       HolderOK input3.t input3.env input3.checks.verdict_known input3.checks.native ∧
       HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 ∧
+      NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
+      StoreOK input3.t.u.levels input3.t.scope ∧ LevelArenaWF input3.t.u.levels ∧ InstOK input3.t ∧
+      ArenaExtends input.t.scope.nodes input3.t.scope.nodes ∧ ArenaExtends input.t.u.levels input3.t.u.levels ∧
+      (∃ input1' : parse.Input, InputFrame recorded input1' ∧
+        inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = ok (recnames, input3)) ∧
+      inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
+        (alloc.vec.Vec.deref recnames) .Generated = ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4) ∧
+      (∃ (nst : inductive.Nested) (inp1' : parse.Input),
+        inductive.Nested.new input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) = ok (.Ok nst, inp1') ∧
+        inductive.Nested.replace_ctors nst inp1' = ok (.Ok (), nst1, inp2)) ∧
       (nst1.mapping.val = [] → nested = 0#usize ∧
         inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
           (alloc.vec.Vec.deref recnames) = ok (.Ok (decls, recursive, reflexive, res, ils), out4) ∧
-        ∀ G, StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G input3.checks
-            input3.env →
           inp2 = { input3 with t := inp2.t, checks := inp2.checks } ∧
           ArenaExtends input3.t.scope.nodes inp2.t.scope.nodes ∧ ArenaExtends input3.t.u.levels inp2.t.u.levels ∧
           StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
@@ -562,6 +574,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
     hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, ⟨input1, hfr1, hrrn⟩, hnt3, hrecR, hd3, -, htail⟩ :=
     check_block_front_generated hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks base
       hntI hnp h
+  have hfr1' := hfr1
   obtain ⟨he1, ht1, hc1, hd1, hcx1, hsrc1, hrst1, hgen1, hbv1⟩ := hfr1
   have hnt1 : NameTablesOK input1.env := by rw [he1, hre]; exact hntI
   have hv1 : input1.views = input.views := hd1.1.trans hrv
@@ -599,14 +612,25 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
     rw [show input3.base_verdicts = input.base_verdicts by rw [hout3, hbv1, hrb], ht3]
     exact HolderOK.grow base (fun i x hx => by rw [hn]; exact hx) (fun i x hx => by rw [hl]; exact hx) hkeys3
       (IndexExtends.of_extends hnx3) hrows3
+  obtain ⟨hliveR, hER, hvR, G0, hst0⟩ := record_package_store_inv (rows := rows) vf hokI hlwI hinstI hEI cached
+    hclosed unpacked idle localLen guard checks base hr
+  have hctx3 : input3.context = recorded.context := by rw [hout3]; exact hcx1
+  have hxk3' : ArenaExtends input.env.name_keys input3.env.name_keys := by rw [← hre, ← he1]; exact hxk3
+  have hst3 : StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G0 input3.checks
+      input3.env := by
+    rw [ht3, hc3, hctx3]
+    exact storeInv_static_grow hliveR hER (hER.nonlive_grow hliveR hE3 hnx3) hnx3 hxk3' (fun _ _ h => h) hvR hst0
   obtain ⟨nst, nst1, inp1', inp2, hnew, hrc, hflat⟩ := generate_nested_flat hgn
-  refine ⟨recorded, hr, input3, recnames, nst1, inp2, input4, generated, recursive, reflexive, nested, result,
+  refine ⟨recorded, hr, hre, hn, hl, input3, recnames, nst1, inp2, input4, generated, recursive, reflexive, nested, result,
     index_levels, i, hi0, hcI, hcC, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hcache3, hrst3,
-    hsrc3, hflat3', hcur3, hloc3, hhold3, hbase3, fun hmap => ?_, htail⟩
+    hsrc3, hflat3', hcur3, hloc3, hhold3, hbase3, hnt3, hrecR,
+    by rw [ht3]; exact hokR, by rw [ht3]; exact hlwR, by rw [ht3]; exact hiR,
+    fun i x hx => by rw [ht3, hn]; exact hx, fun i x hx => by rw [ht3, hl]; exact hx, ⟨input1, hfr1', hrrn⟩, hgn,
+    ⟨nst, inp1', hnew, hrc⟩, fun hmap => ?_, htail⟩
   obtain ⟨hnn, hgi⟩ := hflat hmap
-  refine ⟨hnn, hgi, fun G hst => ?_⟩
-  exact hNP rows input3 inp1' inp2 _ _ nst nst1 G (by rw [ht3]; exact hokR) (by rw [ht3]; exact hlwR)
-    (by rw [ht3]; exact hiR) (by rw [ht3]; exact hE3) hflat3' hcur3 hloc3 hcache3 hrst3 hsrc3 hhold3 hbase3 hst
+  refine ⟨hnn, hgi, ?_⟩
+  exact hNP rows input3 inp1' inp2 _ _ nst nst1 G0 (by rw [ht3]; exact hokR) (by rw [ht3]; exact hlwR)
+    (by rw [ht3]; exact hiR) (by rw [ht3]; exact hE3) hflat3' hcur3 hloc3 hcache3 hrst3 hsrc3 hhold3 hbase3 hst3
     hnew hrc hmap
 #print axioms check_block_generated_ok
 

@@ -51,10 +51,6 @@ theorem constReach_of_constIn {nodes : Nat → Option expr_ast.Node} :
     · exact .child h (by simp [nodeChildren]) (ihs hc)
   | _ => intro c hc; exact (hc : False).elim
 
-theorem rawTermDenotes_cell {nodes : Nat → Option expr_ast.Node} {e : U32} {r : RawTerm}
-    (h : RawTermDenotes nodes e r) : ∃ x, nodes e.val = some x := by
-  cases h <;> exact ⟨_, by assumption⟩
-
 /-- The children of a decoded node decode. -/
 theorem decode_child {nodes : Nat → Option expr_ast.Node} {c : U32} {rc : RawTerm} (h : RawTermDenotes nodes c rc)
     {x : expr_ast.Node} (hx : nodes c.val = some x) {d : U32} (hd : d ∈ nodeChildren x) :

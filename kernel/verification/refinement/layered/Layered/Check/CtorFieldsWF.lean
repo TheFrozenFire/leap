@@ -1,6 +1,7 @@
 import Layered.Check.InductiveBridge
 import Layered.Check.VerifyRecsOk
 import Layered.Check.RigidTele
+import Layered.Check.LitOcc
 
 /-!
 # Constructor Fields Read Before Admission
@@ -397,7 +398,8 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
     (hnd : ∀ u : U32, W.node u = arenaCell ckF.en.t.scope.nodes u.val)
     (hLnd : L.nodes = arenaCell ckF.en.t.scope.nodes)
     (hGad : ∀ g', GadgetsOK ckF.en.t rows g' → GadgetsSound L g'.unary.val g'.binary.val)
-    (hOpen : ∀ lid l, T Δ.context lid = some l →
+    {Fopen : Nat → Prop}
+    (hOpen : ∀ lid l, T Δ.context lid = some l → Fopen l.index →
       ∃ tyExpr, ckF.en.locals.val[l.index]? = some (tyExpr, l.value) ∧
         Replays W T Δ (.eval CEnv.empty tyExpr l.ty))
     (hBelow : ∀ lid l, T Δ.context lid = some l → l.value = none → l.ty.Below 0)
@@ -466,7 +468,7 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
       P s f Γ φ → P s' f Γ φ)
     (hct : CtorTele (arenaCell ckF.en.t.scope.nodes)
       (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls) s e xs sF ef)
-    (hPw : sF.1.Pairwise (fun a b => a.1.val < b.1.val)) :
+    (hPw : sF.1.Pairwise (fun a b => a.1.val < b.1.val)) (hOpenF : ∀ p ∈ sF.1, Fopen p.1.val) :
     ∀ (f : Nat) (Γ : Metalean.Ctx L.ζ L.ps.length 0 f) (ρ : VarMap L.ζ L.ps.length f)
       (φ : U32 → Option (Var f)) (re : RawTerm),
       P s f Γ φ → (L.E[Γ] ⊢ ok) → RigidDomBelow ρ.rigid 0 → LocalsPartialOK W L Γ ρ (T Δ.context) →
@@ -494,13 +496,13 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
       ∃ q, s'.1 = s.1 ++ [q] := fun _ _ _ _ h => by
     obtain ⟨_, q, _, _, hq, _⟩ := h
     exact ⟨q, hq⟩
-  revert hPw
+  revert hPw hOpenF
   induction hct with
   | stop _ _ =>
-    intro _ f Γ ρ φ _ hP hΓ hβ hPart hFree hCleanT _ _ _ _ _ _ _ hDom _
+    intro _ _ f Γ ρ φ _ hP hΓ hβ hPart hFree hCleanT _ _ _ _ _ _ _ hDom _
     exact ⟨f, Γ, ρ, φ, hP, hΓ, hβ, hPart, hFree, hCleanT, hDom⟩
   | @pi s s' s'' e a b x ef xs' hc hstep hrest ih =>
-    intro hPw f Γ ρ φ re hP hΓ hβ hPart hFree hCleanT hre hPeel hreN hreF hreMB hfk hSplit hDom hVar
+    intro hPw hOpenF f Γ ρ φ re hP hΓ hβ hPart hFree hCleanT hre hPeel hreN hreF hreMB hfk hSplit hDom hVar
     obtain ⟨ra0, rb0, rfl, hra0, hrb0⟩ := raw_inv hc hre
     obtain ⟨_, q, ra, d, hs', _, _, _, _, hra, hd, harg⟩ := hstep
     have hraEq : ra0 = ra := RawTermDenotes.functional hra0 hra
@@ -556,7 +558,7 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
       intro lv A hTy hBind hP1 hfk1 hrf
       obtain ⟨hΓA, hβ1, hPart1, hFree1, hCleanT1, hF1⟩ :=
         frame_extend S L Γ ρ φ hΓ hβ hTy hPart hFree hCleanT hφfresh hBind
-      refine ih hParam hOrd hExp hRec hPw (f + 1) (Γ.snoc A) _ (extendFree φ q.1) rb0 hP1 hΓA hβ1 hPart1 hFree1 hCleanT1 hrb0
+      refine ih hParam hOrd hExp hRec hPw hOpenF (f + 1) (Γ.snoc A) _ (extendFree φ q.1) rb0 hP1 hΓA hβ1 hPart1 hFree1 hCleanT1 hrb0
         hPeel' hreN' hreF' hrbMB hfk1 ?_ ?_ hVrest
       · intro p hp
         rw [hs'] at hp
@@ -591,7 +593,9 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
             RawTermDenotes (arenaCell ckF.en.t.scope.nodes) tyExpr q.2 ∧
             Replays W T Δ (.eval CEnv.empty tyExpr l.ty) := by
         intro lid l hl hidx
-        obtain ⟨tyE, hget, hev⟩ := hOpen lid l hl
+        obtain ⟨tyE, hget, hev⟩ := hOpen lid l hl (by
+          obtain ⟨t, ht⟩ := hpre1
+          rw [hidx]; exact hOpenF q (by rw [ht, hs']; simp))
         rw [hidx, hloc1] at hget
         have hE : a1 = tyE ∧ none = l.value := by simpa using hget
         obtain ⟨rfl, hvn⟩ := hE
@@ -651,7 +655,7 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
           hExp s s' q f Γ ρ φ ra0 rb0 d nm hnp hPeel hs' hshO hpre1 hpre2 hnm hd hfc hAI hφfresh hP hΓ hβ hPart hFree hCleanT
         exact hNext lv A hTy hBind hP1 hfk1 hrfEq
     · -- a recursive field: the frame stays
-      refine ih hParam hOrd hExp hRec hPw f Γ ρ φ rb0 (hRec s s' q f Γ φ ra0 rb0 x d hnp hPeel hd hfc hs' ⟨_, hshR⟩ hrfEq hcx hφfresh hpre1 hpre2 hP) hΓ hβ hPart hFree hCleanT
+      refine ih hParam hOrd hExp hRec hPw hOpenF f Γ ρ φ rb0 (hRec s s' q f Γ φ ra0 rb0 x d hnp hPeel hd hfc hs' ⟨_, hshR⟩ hrfEq hcx hφfresh hpre1 hpre2 hP) hΓ hβ hPart hFree hCleanT
         hrb0 hPeel' hreN' hreF' hrbMB (fun h => by rw [hlen'] at h; omega) ?_ ?_ hVrest
       · intro p hp
         rw [hs'] at hp
@@ -861,14 +865,14 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
     (hnd : ∀ u : U32, W.node u = arenaCell ckF.en.t.scope.nodes u.val)
     (hLnd : L.nodes = arenaCell ckF.en.t.scope.nodes)
     (hGad : ∀ g', GadgetsOK ckF.en.t rows g' → GadgetsSound L g'.unary.val g'.binary.val)
-    (hOpen : ∀ lid l, T Δ.context lid = some l →
-      ∃ tyExpr, ckF.en.locals.val[l.index]? = some (tyExpr, l.value) ∧
-        Replays W T Δ (.eval CEnv.empty tyExpr l.ty))
     (hBelow : ∀ lid l, T Δ.context lid = some l → l.value = none → l.ty.Below 0)
     {ct : inductive.Ctor} {xs : List U32} {sF : CtorWalkState} {ef : U32}
     (hct : CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls)
       ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) ct.d.ty xs sF ef)
     (hOR : OpenedRun ckF.en.t.scope.nodes ckF.en.locals xs sF.1)
+    (hOpen : ∀ lid l, T Δ.context lid = some l → (∃ p ∈ sF.1, p.1.val = l.index) →
+      ∃ tyExpr, ckF.en.locals.val[l.index]? = some (tyExpr, l.value) ∧
+        Replays W T Δ (.eval CEnv.empty tyExpr l.ty))
     {rc : RawTerm} (hrc : RawTermDenotes (arenaCell ckF.en.t.scope.nodes) ct.d.ty rc)
     (hrcN : ∀ c, ConstIn c rc → S c = false ∨ c ∈ inds.val.map (·.d.name))
     (hrcF : ∀ i : U32, ¬ FreeIn i rc) (hrcB : rc.maxBound ≤ 0)
@@ -909,11 +913,11 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
         ∀ τ u, Replays W T Δ (.infer .full CEnv.empty d τ) → Replays W T Δ (.whnf τ (.sort u)) →
           LvlDenotes L.ps u (levelRecast hnl ((I.ctors s c).ordinary k).level))
     (hFresh : ∀ m ∈ inds.val.map (·.d.name), S m = true)
-    (hLitFresh : ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
-      inductive.literal_has_occ ckF.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
-          (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
-        inductive.literal_has_occ ckF.en.env (Array.to_slice term.STRING_LITERAL_NAMES)
-          (alloc.vec.Vec.deref nm) ≠ Result.ok true)
+    (hLitRaw : ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
+      (inductive.literal_has_occ ckF.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
+          (alloc.vec.Vec.deref nm) = Result.ok true → ¬ RawHasLit ⟨true, false⟩ rc) ∧
+        (inductive.literal_has_occ ckF.en.env (Array.to_slice term.STRING_LITERAL_NAMES)
+          (alloc.vec.Vec.deref nm) = Result.ok true → ¬ RawHasLit ⟨false, true⟩ rc))
     (hNF : sF.2.2.val.countP (·.isNone) = (ι.ctors s c).nfields) (hnpF : np.val ≤ sF.1.length) :
     (∀ k : Fin (ι.ctors s c).nfields,
       FieldWF L.E (I.params ++ (I.ctors s c).ordinaryTeleAux k.val (by omega)) ((I.ctors s c).ordinary k) ∧
@@ -1168,11 +1172,12 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
     obtain ⟨hDenI, -⟩ := hMatch st.1.length ra rb k hPeel hnp' hshAt htake st.1 (q :: t) hsF1 rfl hnd' f hk Γ φ hEq hspec d hd
     have hnd0 : ∀ e : U32, W.node e = arenaCell ckF.en.t.scope.nodes e.val := hnd
     have hndL : ∀ u : U32, W.node u = L.nodes u.val := fun u => by rw [hnd, hLnd]
-    have hdepth := hLitFresh nm hnm
+    have hdepth := hLitRaw nm hnm
     refine hAI ⟨fun hocc => ?_, fun y hy i hyi hfi => ?_⟩
-    · rcases occ_cases hocc with h | h | ⟨c', hc', hci⟩
-      · exact hdepth.1 h
-      · exact hdepth.2 h
+    · rcases occ_cases (Occ.const_of_piPeel hPeel (fun _ => RawHasLit.not_free_map (·.1) st.1) hdepth.1 hdepth.2
+          hocc) with h | h | ⟨c', hc', hci⟩
+      · exact h
+      · exact h
       · have hcn : c' ∈ inds.val.map (·.d.name) := by simpa [alloc.vec.Vec.deref, hnm] using hc'
         obtain ⟨occ, hres⟩ := resolve_of_exprDenotes_names hndL hDenI (cTermNames_of_constIn hnd0 hd hci)
         have h1 := hRes c' occ hres
@@ -1238,8 +1243,8 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
         rw [getElem_snoc_right hs' _ rfl]
         exact ⟨hcx, hφq⟩
   obtain ⟨f', Γ', ρ', φ', hPF, hΓ', hβ', hPart', hFree', hClean', hDom'⟩ :=
-    ctorFields_walk S hSubW hKn hStr hkm huns L hL hRes hLps hLu hnd hLnd hGad hOpen hBelow
-    rc P hParam' hOrd' hExp' hRec' hct hPw 0 .nil VarMap.empty (fun _ => none) rc
+    ctorFields_walk S hSubW hKn hStr hkm huns L hL hRes hLps hLu hnd hLnd hGad (Fopen := fun i => ∃ p ∈ sF.1, p.1.val = i) hOpen hBelow
+    rc P hParam' hOrd' hExp' hRec' hct hPw (fun p hp => ⟨p, hp, rfl⟩) 0 .nil VarMap.empty (fun _ => none) rc
     ⟨(Nat.zero_sub _).symm, fun j hj => absurd hj (Nat.not_lt_zero _), fun _ => ⟨rfl, (ctx_zero_eq_nil _).symm⟩,
       fun hle => ⟨Nat.zero_le _, by
         have h0 : np.val = 0 := by simpa using hle

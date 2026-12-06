@@ -1,8 +1,10 @@
 import Layered.Builtins.Validate
 import Layered.Check.AddTyped
+import Layered.Check.AddTypedFlat
 import Layered.Check.ArenaShrink
 import Layered.Check.BuiltinsValidateFrame
 import Layered.Check.CheckBlockBasics
+import Layered.Check.ValidateFrameProof
 import Layered.Check.CheckBlock
 import Layered.Check.CheckBlockNested
 import Layered.Check.CheckLevels
@@ -41,6 +43,7 @@ import Layered.Check.GenerateInnerOk
 import Layered.Check.GenerateNested
 import Layered.Check.InductiveBridge
 import Layered.Check.InductiveClosed
+import Layered.Check.InductiveObligations
 import Layered.Check.InductiveEndToEnd
 import Layered.Check.InductiveSoundness
 import Layered.Check.InstallUninterpreted
@@ -82,6 +85,7 @@ import Layered.Check.QueryReclose
 import Layered.Check.QuoteMotive
 import Layered.Check.QuoteSound
 import Layered.Check.RecursorClosed
+import Layered.Check.RecursorCounts
 import Layered.Check.RecursorDeclarations
 import Layered.Check.RecursorRule
 import Layered.Check.RecursorBridge
@@ -101,6 +105,7 @@ import Layered.Check.ReserveNames
 import Layered.Check.RewindWorld
 import Layered.Check.RigidTele
 import Layered.Check.Scoping
+import Layered.Check.SpellingReset
 import SessionTheory.SigsEmb
 import Layered.Check.SigsEmbSyntax
 import Layered.Check.Stage1Bridge
@@ -109,17 +114,30 @@ import Layered.Check.Transaction
 import Layered.Check.TypeFormers
 import Layered.Check.ValidateAllDeps
 import Layered.Check.VerifyRecsOk
+import Layered.Check.VerifierFrameTheorem
 import Layered.Nbe.CTermNames
 import Layered.Nbe.NbeSoundness
 import Layered.Nbe.Sound.DerivesSound
 import Layered.Nbe.Sound.NatOpEquations
 import Layered.Nbe.Sound.WorldAgreesWitness
+import Layered.Nbe.LitModes
+import Layered.Nbe.KnownTransport
+import Layered.Nbe.KnownTransportLit
+import Layered.Nbe.LitRaw
+import Layered.Nbe.LitInfer
 import Layered.Terms.Import
 import ReleaseAudit.Claims
 import ReleaseAudit.Coverage
 import Layered.Check.LoadedHolder
 import Layered.Check.DeclsFrame
 import Layered.Check.BaseTransport
+import Layered.Check.LitOcc
+import Layered.Check.StageKnown
+import Layered.Check.ValidateShape
+import Layered.Check.LitCerts
+import Layered.Check.StageGate
+import Layered.Check.StageLit
+import Layered.Check.StageNat
 
 /-!
 # Layered Verification Root Target

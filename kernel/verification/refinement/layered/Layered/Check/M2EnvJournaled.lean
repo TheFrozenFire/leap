@@ -476,15 +476,15 @@ theorem input_install_safe_journaled
                   obtain ⟨lim, _, h⟩ := bind_eq_ok h
                   obtain ⟨vJobs, _, h⟩ := bind_eq_ok h
                   have hE2 : EnvOK self2.t self2.env self2.context rows := by
-                    rw [hCore20.1, hCore20.2.1, hCore20.2.2.2.2.2.2.2.2.2.2.2.1]; exact hE
+                    rw [hCore20.1, hCore20.2.1, hCore20.2.2.2.2.2.2.2.2.2.2.2.2.1]; exact hE
                   have hnt2 : NameTablesOK self2.env := by rw [hCore20.2.1]; exact hnt
                   have hlive2 : self2.context.live = false := by
-                    rw [hCore20.2.2.2.2.2.2.2.2.2.2.2.1]; exact hlive
+                    rw [hCore20.2.2.2.2.2.2.2.2.2.2.2.2.1]; exact hlive
                   have hknOK2 : KnownOK self2.env self2.context self2.context.known := by
-                    rw [hCore20.2.1, hCore20.2.2.2.2.2.2.2.2.2.2.2.1]; exact hknOK
+                    rw [hCore20.2.1, hCore20.2.2.2.2.2.2.2.2.2.2.2.2.1]; exact hknOK
                   have hNoLoc2 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
                       U32.Insts.Leap_kernelStorageStableHash self2.views.«local» = Result.ok 0#usize := by
-                    rw [hCore20.2.2.2.2.2.2.2.2.1]; exact hNoLoc
+                    rw [hCore20.2.2.2.2.2.2.2.2.2.1]; exact hNoLoc
                   obtain ⟨ht3, he3, -, -, -, -, -, -, -, -, -, -, -, -, -, hE3⟩ :=
                     views_context_ok (self := { self2 with dep_graph := dg }) hnt2 hE2 hlive2 hknOK2 hNoLoc2 hctx3
                   have hEnv3 : self3.env = inp.env := he3.trans hCore20.2.1

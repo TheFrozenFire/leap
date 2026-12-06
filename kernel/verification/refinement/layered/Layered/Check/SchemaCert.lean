@@ -29,7 +29,7 @@ private theorem schema_type {W G Δ en en' pi level} (inv : Inv W G Δ en)
   | Err err => obtain ⟨_, impossible⟩ := verdict_err diag; cases impossible
   | Ok result =>
     obtain ⟨ident, rfl⟩ := verdict_ok diag
-    obtain ⟨G', post, evidence⟩ := check_telescope_sound W inv run
+    obtain ⟨G', post, evidence, -⟩ := check_telescope_sound W inv run
     obtain ⟨τ, u, _, infers, normalizes⟩ := evidence result rfl
     have allowed : (evalOrigin W Δ G.handles nbe.ROOT pi).Allows Δ :=
       evalOrigin_allows_of_env (by rw [inv.cache.substRootsOrigin.1]; trivial)
@@ -47,7 +47,7 @@ private theorem schema_value {W G Δ en en' l pi} (inv : Inv W G Δ en)
   | Ok b =>
     obtain ⟨ident, rfl⟩ := verdict_ok diag
     cases ident
-    obtain ⟨G', post, checked⟩ := check_value_sound W inv run
+    obtain ⟨G', post, checked, -⟩ := check_value_sound W inv run
     exact ⟨G', post, ScopedEvidence.replay post.inv.frame.scopeEntry (checked rfl) rfl⟩
 
 /-- All checks after the builders preserve their terms, with a certificate in the returned local table. -/

@@ -1,4 +1,5 @@
 import Layered.Check.NdjsonRead
+import Layered.Check.CouplingRows
 import Layered.Check.EntryPointsSoundness
 import Layered.Check.RewindWorld
 
@@ -21,59 +22,6 @@ open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 open Layered.Check Layered.Builtins
 
 namespace Layered.Check
-
-/-- The native operation of a declared constant reads its name, which a grown name arena keeps. -/
-theorem staticWorld_natOp_back {t t' : term.Terms} {ev ev' : env.Environment} {ctx ctx' : synthetic.Context}
-    {kn kn' : nbe.Known} {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows)
-    (hxNm : ArenaExtends ev.names ev'.names) (m : U32) (op : native.Op)
-    (hdne : (staticWorld t' ev' ctx' kn').decl m ≠ none)
-    (hnop : (staticWorld t' ev' ctx' kn').natOp m = some op) :
-    (staticWorld t ev ctx kn).natOp m = some op := by
-  rw [staticWorld_decl_eq_rows hE'] at hdne
-  cases hr : rows m with
-  | none => rw [hr] at hdne; exact (hdne rfl).elim
-  | some d =>
-    have hmLt : m.val < arenaLen ev.names := hE.rowsNamed m d hr
-    obtain ⟨s0, hs0⟩ := arenaCell_of_lt hE.namesWF hmLt
-    have hIdxEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev'.names (UScalar.cast .Usize m) =
-        verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names (UScalar.cast .Usize m) := by
-      unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
-      have hg0 : verified_arena.Arena.try_get ev.names (UScalar.cast .Usize m) =
-          Result.ok (arenaCell ev.names (UScalar.cast .Usize m).val) := by
-        rw [arena_try_get_eq_append _ hE.namesWF, arenaCell_eq_append hE.namesWF]
-      have hg1 : verified_arena.Arena.try_get ev'.names (UScalar.cast .Usize m) =
-          Result.ok (arenaCell ev'.names (UScalar.cast .Usize m).val) := by
-        rw [arena_try_get_eq_append _ hE'.namesWF, arenaCell_eq_append hE'.namesWF]
-      unfold verified_arena.Arena.try_get at hg0 hg1
-      simp only [lift, alloc.sync.Arc.deref, bind_ok] at hg0 hg1 ⊢
-      rw [hg0, hg1]
-      have hc0 : arenaCell ev.names (UScalar.cast .Usize m).val = some s0 := by simpa using hs0
-      rw [hc0, hxNm _ _ hc0]
-    dsimp only [staticWorld] at hnop ⊢
-    split at hnop
-    · rename_i h1
-      have hEqOp : h1.choose = op := Option.some.inj hnop
-      obtain ⟨s1, hs1, hnat1⟩ := h1.choose_spec
-      obtain ⟨a, ha, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective ha
-      obtain ⟨i, hi, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective hi
-      obtain ⟨a1, ha1, hs1⟩ := bind_eq_ok hs1
-      rw [hIdxEq] at ha1
-      have hs1' : (do
-        let a ← env.Environment.impl.names ev
-        let i ← lift (UScalar.cast .Usize m)
-        let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
-        Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s1 := by
-        rw [env.Environment.impl.names, bind_ok, lift, bind_ok, ha1, bind_ok]; exact hs1
-      split
-      · rename_i h0
-        obtain ⟨s0', hs0', hnat0⟩ := h0.choose_spec
-        rw [hs1'] at hs0'
-        cases Result.ok_injective hs0'
-        rw [hnat1] at hnat0
-        rw [← Option.some.inj (Result.ok_injective hnat0), hEqOp]
-      · rename_i h0
-        exact (h0 ⟨h1.choose, s1, hs1', hnat1⟩).elim
-    · cases hnop
 
 /-- The fields of an input that the M1 coupling does not read beyond the terms and the environment stay. -/
 def CoupleFrame (inp inp' : parse.Input) : Prop :=
@@ -207,7 +155,7 @@ theorem coupled_install_safe {inp inp' : parse.Input} {T : M1Target} {hE₀ : En
     htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC
   obtain ⟨hNone0, _, _, d1, inpMid, lim, hd1Name, _, _, _, hd1Uns, hd1Part,
     htM, hchkM, hpdM, hpbM, hstM, hvwM, htrM, htfM, hdefM,
-    henN, henNM, henNK, henNI, hntM, hliveM, hgenStepM, hknOKM, _, hEM, hjbM, hNoAutoOrSub⟩ :=
+    henN, henNM, henNK, henNI, hntM, hliveM, hgenStepM, hknOKM, _, hEM, hjbM, -, hNoAutoOrSub⟩ :=
     input_install_safe_ok hok hnt hE hlive hknOK hvwLoc ⟨huns0, hpart0⟩ hkind0 hnamed0 hinstC
   have hinp'Eq : inp' = { inpMid with count := inp'.count } := by
     rcases hNoAutoOrSub with heq | ⟨hdefFalse, _, _⟩
@@ -711,33 +659,6 @@ theorem EnvOK.cache_none {t : term.Terms} {ev ev' : env.Environment} {ctx : synt
   rowsNamed n d hd' := by rw [hn]; exact h.rowsNamed n d hd'
   namesWF := by rw [hn]; exact h.namesWF
   quotKind := h.quotKind
-
-theorem view_class_rows_congr {t t' : term.Terms} {ev ev' : env.Environment} {ctx ctx' : synthetic.Context}
-    {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows) {vw : nbe.View}
-    (hvw : vw.env = ev') (n : U32) : nbe.View.class vw n = nbe.View.class { vw with env := ev } n := by
-  obtain ⟨c, hc⟩ := view_class_total hE' hvw n
-  obtain ⟨c', hc'⟩ := view_class_total hE (vw := { vw with env := ev }) rfl n
-  rw [hc, hc', view_class_rows_env hE'.table hvw hc, view_class_rows_env hE.table rfl hc']
-
-theorem contains_decl_rows_congr {ev ev' : env.Environment} {rows : U32 → Option env.Decl} (hr : EnvRows ev rows)
-    (hr' : EnvRows ev' rows) (n : U32) : ev'.contains_decl n = ev.contains_decl n := by
-  obtain ⟨b, hb⟩ := contains_decl_total hr' n
-  obtain ⟨b', hb'⟩ := contains_decl_total hr n
-  rw [hb, hb']
-  have h1 := contains_decl_rows hr' hb
-  have h2 := contains_decl_rows hr hb'
-  cases b <;> cases b' <;> simp_all
-
-/-- A store's invariant reads the environment only through its rows. -/
-theorem StoreInv.env_congr_rows {W : World} {G : Ghost} {s : nbe.Store} {t t' : term.Terms}
-    {ev ev' : env.Environment} {ctx ctx' : synthetic.Context} {rows : U32 → Option env.Decl}
-    (h : StoreInv W G s ev) (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows) : StoreInv W G s ev' :=
-  h.transport h.clearable (fun _ _ h => h) rfl rfl (fun _ _ h => h) h.cache.scopes h.scopesValid h.scopesBound
-    h.lastScopeValid (hheadsEnv := fun hh k v n ls hpack hhas => by
-      obtain ⟨c, hslot, hcls, hcont⟩ := hh k v n ls hpack hhas
-      refine ⟨c, hslot, fun vw hvw => ?_, by rw [contains_decl_rows_congr hE.table hE'.table]; exact hcont⟩
-      rw [view_class_rows_congr hE hE' hvw]
-      exact hcls _ rfl)
 
 /-- The M1 coupling holds of an input whose environment keeps the declarations, the name tables and the rows,
 whatever its checking cache. -/
