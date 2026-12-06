@@ -361,8 +361,8 @@ theorem ctor_step_ok
     {k0 k1 k2 k3 : inductive.check_ctor.closure → inductive.check_ctor.closure}
     (h : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut (np, ps, ctor, opened, rl, f, inds, lvls, rf, names, refl, shapes) (ck, count, a, binder) =
       ok (r, ck', c', k0, k1, k2, k3))
-    {o : Option U32} (hro : r = .Ok o) (hflag : ctor.d.unsafe_ = Δ.unsafe_)
-    {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    {o : Option U32} (hro : r = .Ok o)
+    {G : Ghost} {Δ : Ctx} (hflag : ctor.d.unsafe_ = Δ.unsafe_) (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hmeta : ck.en.«meta».val = []) {ra : RawTerm} (ha : RawTermDenotes (arenaCell ck.en.t.scope.nodes) a ra)
     {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) rl ul) {qs : List (U32 × RawTerm)}
     (hopen : OpenedRun ck.en.t.scope.nodes ck.en.locals opened.val qs) (hvf : ValueFree ck.en.locals qs)
@@ -561,7 +561,7 @@ theorem ctor_step_ok
                   exact arenaCell_some_lt hqA.outer.store.terms.nodesWF hc
                 obtain ⟨⟨GB, hqB, hmB⟩, hgB, hout⟩ := recursive_argument_ok hF hrec rfl hqA.inv hqA.outer hmA hla
                 exact ⟨rfl, rfl, GB, hqB, hgB, hmB, fun hf => (by cases hf),
-                  fun _ => ⟨⟨inds.val.map (·.d.name), by simpa using inds.property⟩, rfl,
+                  fun _ => ⟨Slice.from (inds.val.map (·.d.name)) (by simpa using inds.property), by simp,
                     fun hΔ => absurd (hcu.symm.trans (hflag.trans hΔ)) (by decide), hout,
                     recursive_argument_scope hF hrec rfl hqA.inv hqA.outer hmA hla (ha.mono hqA.xN)
                       (hopen.grow hqA.xN hqA.locals) (hvf.grow' hopen hqA.locals), PosState.of_quotePost hqB hgB⟩⟩
@@ -1011,7 +1011,7 @@ theorem ctor_tele_loop_ok :
               simp only [List.get_eq_getElem] at this
               rw [hpv] at this
               exact this.grow (hqS.xN.trans hq1.xN) (hqS.trans hq1).locals
-            rw [VarOK.functional (forall₂_last hrun1.1) h1] at hk ⊢
+            rw [VarOK.functional (forall₂_last hrun1.1) h1] at hk
             exact hvfp.grow' hps (hqS.trans hq1).locals _ (List.getElem_mem hlp) ty val hk
           · obtain ⟨-, -, ⟨a1, hloc1⟩, -⟩ := hfld1 (Nat.le_of_not_lt hlt)
             rw [hloc1] at hk
