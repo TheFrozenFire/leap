@@ -611,6 +611,68 @@ theorem WriterEntryReady.node {before after : parse.Input} {node : expr_ast.Node
     · rw [scope]; exact memo.mono grows (ArenaExtends.refl _)
   exact ready.terms returned store (u.symm ▸ ready.levels) inst
 
+private theorem WriterEntryReady.settle {before after : parse.Input} (ready : WriterEntryReady before)
+    (frame : SettleFrame before after) : WriterEntryReady after := by
+  obtain ⟨rows, table⟩ := ready.rows
+  have kept := table.agree frame.env (.inr frame.cache)
+  exact ⟨⟨rows, kept⟩, ready.names.agree frame.env frame.namesWF frame.keysWF,
+    ready.artifacts.rows_frame table kept frame.views, frame.store, frame.levels, frame.inst⟩
+
+private theorem WriterEntryReady.finish {before after : parse.Input}
+    {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (ready : WriterEntryReady before) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
+    (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    (call : parse.Input.finish before = Result.ok (verdict, after)) :
+    WriterEntryReady after ∧ after.views = before.views := by
+  obtain ⟨mid, pending, frame, _, mapped, envAt, viewAt, _, _⟩ :=
+    finish_pre arc ready.store ready.levels ready.inst ready.names.tables.flush call
+  have middle := ready.settle frame
+  obtain ⟨rows, table⟩ := middle.rows
+  have afterRows : EnvRows after.env rows := by rw [envAt]; exact table
+  have terms : ImportTermsOK after.t := by
+    cases pending with
+    | Ok value =>
+      cases value
+      rw [okFrame] at mapped
+      rw [← (Prod.mk.inj (Result.ok_injective mapped)).2]
+      exact ⟨middle.store, middle.levels, middle.inst⟩
+    | Err error =>
+      rw [errFrame] at mapped
+      obtain ⟨⟨_, terms⟩, imported, mapped⟩ := bind_eq_ok mapped
+      have importedTerms := (import_diag_terms_ok arc ⟨middle.store, middle.levels, middle.inst⟩ imported).1
+      rw [← (Prod.mk.inj (Result.ok_injective mapped)).2]
+      exact importedTerms
+  exact ⟨⟨⟨rows, afterRows⟩, envAt.symm ▸ middle.names, middle.artifacts.rows_frame table afterRows viewAt,
+    terms.store, terms.levels, terms.inst⟩, viewAt.trans frame.views⟩
+
+/-- The actual flush preserves the writer's physical invariants on successful
+and failed verdicts, including when a module view is active. -/
+theorem WriterEntryReady.flush {before after : parse.Input}
+    {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (ready : WriterEntryReady before) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
+    (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    (call : parse.Input.flush before = Result.ok (verdict, after)) :
+    WriterEntryReady after ∧ after.views = before.views := by
+  let P (input : parse.Input) := WriterEntryReady input ∧ input.views = before.views
+  have poison {input : parse.Input} (entry : P input) (value : Bool) :
+      P { input with transaction_failed := value } := by
+    obtain ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst⟩, views⟩ := entry
+    exact ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst⟩, views⟩
+  have finish {a b : parse.Input} {ret} (entry : P a) (ran : parse.Input.finish a = Result.ok (ret, b)) : P b := by
+    obtain ⟨ready, viewAt⟩ := entry.1.finish arc okFrame errFrame ran
+    exact ⟨ready, viewAt.trans entry.2⟩
+  have jobs {a b : parse.Input} {budget ret} (entry : P a)
+      (ran : parse.Input.submit_jobs a budget = Result.ok (ret, b)) : P b := by
+    obtain ⟨frame, _⟩ := submit_jobs_frame arc entry.1.store entry.1.levels entry.1.inst entry.1.names.tables.flush ran
+    exact ⟨entry.1.settle frame, frame.views.trans entry.2⟩
+  exact input_flush_preserves P finish (input_submit_preserves P finish jobs poison) poison ⟨ready, rfl⟩ call
+
 theorem writer_at_return_of_ready {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)

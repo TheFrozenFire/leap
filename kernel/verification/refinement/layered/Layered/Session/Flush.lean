@@ -502,20 +502,15 @@ theorem InputCore.finish (hArc : ArcGetMutLaw)
     have ht : out.t = t' := (Prod.mk.inj (Result.ok_injective hme)).2.symm
     exact (hm.importDiag hArc himp).1.congr he ht hv hr hfp
 
-/-- The core after every returned `submit`. -/
-theorem InputCore.submit (hArc : ArcGetMutLaw)
-    (hOk : ∀ (x : Unit) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (.Ok x) t = Result.ok (.Ok x, t))
-    (hErr : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
-        let (e', t') ← error.ErrorDiagnostic.import e t
-        Result.ok (.Err e', t')))
-    {a out : parse.Input} {sb : Usize} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
-    (h : parse.Input.submit a sb = Result.ok (r, out)) : InputCore out rows k := by
+theorem input_submit_preserves (P : parse.Input → Prop)
+    (finish : ∀ {a b verdict}, P a → parse.Input.finish a = Result.ok (verdict, b) → P b)
+    (jobs : ∀ {a b budget verdict}, P a → parse.Input.submit_jobs a budget = Result.ok (verdict, b) → P b)
+    (poison : ∀ {a}, P a → ∀ value, P { a with transaction_failed := value })
+    {a out : parse.Input} {budget : Usize} {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hc : P a) (h : parse.Input.submit a budget = Result.ok (verdict, out)) : P out := by
   unfold parse.Input.submit at h
   obtain ⟨⟨r0, self1⟩, hfin, h⟩ := bind_eq_ok h
-  have h1 := hc.finish hArc hOk hErr hfin
+  have h1 := finish hc hfin
   cases r0 with
   | Err _ =>
     cases (Prod.mk.inj (Result.ok_injective h)).2
@@ -528,10 +523,68 @@ theorem InputCore.submit (hArc : ArcGetMutLaw)
     · simp only [core.mem.replace, Aeneas.Std.uncurry_apply_pair] at h
       obtain ⟨⟨r1, self2⟩, hsj, h⟩ := bind_eq_ok h
       cases (Prod.mk.inj (Result.ok_injective h)).2
-      obtain ⟨hf, -⟩ := submit_jobs_frame hArc (a := { self1 with transaction_failed := true })
-        h1.store h1.levels h1.inst h1.keys.tables.flush hsj
-      exact ((h1.congr (inp' := { self1 with transaction_failed := true }) rfl rfl rfl rfl rfl).settle hf).congr
-        rfl rfl rfl rfl rfl
+      exact poison (jobs (poison h1 true) hsj) self1.transaction_failed
+
+theorem input_flush_preserves (P : parse.Input → Prop)
+    (finish : ∀ {a b verdict}, P a → parse.Input.finish a = Result.ok (verdict, b) → P b)
+    (submit : ∀ {a b budget verdict}, P a → parse.Input.submit a budget = Result.ok (verdict, b) → P b)
+    (poison : ∀ {a}, P a → ∀ value, P { a with transaction_failed := value })
+    {a out : parse.Input} {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hc : P a) (h : parse.Input.flush a = Result.ok (verdict, out)) : P out := by
+  unfold parse.Input.flush at h
+  obtain ⟨rdy, _, h⟩ := bind_eq_ok h
+  cases rdy with
+  | Err _ =>
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    exact hc
+  | Ok _ =>
+    obtain ⟨sb, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r1, self1⟩, hsub, h⟩ := bind_eq_ok h
+    have h1 := submit hc hsub
+    obtain ⟨⟨r2, c⟩, hthen, h⟩ := bind_eq_ok h
+    have h2 : P c := by
+      unfold core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure at hthen
+      obtain ⟨⟨r3, b, back⟩, hm, hthen⟩ := bind_eq_ok hthen
+      have hback : back = c := by
+        cases b <;> exact (Prod.mk.inj (Result.ok_injective hthen)).2
+      subst hback
+      split at hm
+      · obtain ⟨⟨r4, c4⟩, hcall, hm⟩ := bind_eq_ok hm
+        cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hm)).2).2
+        unfold parse.Input.flush.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once at hcall
+        obtain ⟨⟨r5, i5⟩, hfin, hcall⟩ := bind_eq_ok hcall
+        cases (Prod.mk.inj (Result.ok_injective hcall)).2
+        exact finish h1 hfin
+      · cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hm)).2).2
+        exact h1
+    obtain ⟨result, _, h⟩ := bind_eq_ok h
+    unfold parse.transaction.Input.transaction_result at h
+    obtain ⟨b, _, h⟩ := bind_eq_ok h
+    split at h
+    · cases (Prod.mk.inj (Result.ok_injective h)).2
+      exact poison h2 true
+    · cases (Prod.mk.inj (Result.ok_injective h)).2
+      exact h2
+
+/-- The core after every returned `submit`. -/
+theorem InputCore.submit (hArc : ArcGetMutLaw)
+    (hOk : ∀ (x : Unit) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (.Ok x) t = Result.ok (.Ok x, t))
+    (hErr : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    {a out : parse.Input} {sb : Usize} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
+    (h : parse.Input.submit a sb = Result.ok (r, out)) : InputCore out rows k := by
+  apply input_submit_preserves (P := fun input => InputCore input rows k) _ _ _ hc h
+  · intro _ _ _ ready call
+    exact ready.finish hArc hOk hErr call
+  · intro _ _ _ _ ready call
+    obtain ⟨frame, _⟩ := submit_jobs_frame hArc ready.store ready.levels ready.inst ready.keys.tables.flush call
+    exact ready.settle frame
+  · intro _ ready _
+    exact ready.congr rfl rfl rfl rfl rfl
 
 /-- The core after every returned flush. -/
 theorem InputCore.flush (hArc : ArcGetMutLaw)
@@ -544,39 +597,12 @@ theorem InputCore.flush (hArc : ArcGetMutLaw)
     {a out : parse.Input} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
     (h : parse.Input.flush a = Result.ok (r, out)) : InputCore out rows k := by
-  unfold parse.Input.flush at h
-  obtain ⟨rdy, _, h⟩ := bind_eq_ok h
-  cases rdy with
-  | Err _ =>
-    cases (Prod.mk.inj (Result.ok_injective h)).2
-    exact hc
-  | Ok _ =>
-    obtain ⟨sb, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨r1, self1⟩, hsub, h⟩ := bind_eq_ok h
-    have h1 := hc.submit hArc hOk hErr hsub
-    obtain ⟨⟨r2, c⟩, hthen, h⟩ := bind_eq_ok h
-    have h2 : InputCore c rows k := by
-      unfold core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure at hthen
-      obtain ⟨⟨r3, b, back⟩, hm, hthen⟩ := bind_eq_ok hthen
-      have hback : back = c := by
-        cases b <;> exact (Prod.mk.inj (Result.ok_injective hthen)).2
-      subst hback
-      split at hm
-      · obtain ⟨⟨r4, c4⟩, hcall, hm⟩ := bind_eq_ok hm
-        cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hm)).2).2
-        unfold parse.Input.flush.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once at hcall
-        obtain ⟨⟨r5, i5⟩, hfin, hcall⟩ := bind_eq_ok hcall
-        cases (Prod.mk.inj (Result.ok_injective hcall)).2
-        exact h1.finish hArc hOk hErr hfin
-      · cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hm)).2).2
-        exact h1
-    obtain ⟨result, _, h⟩ := bind_eq_ok h
-    unfold parse.transaction.Input.transaction_result at h
-    obtain ⟨b, _, h⟩ := bind_eq_ok h
-    split at h
-    · cases (Prod.mk.inj (Result.ok_injective h)).2
-      exact h2.congr rfl rfl rfl rfl rfl
-    · cases (Prod.mk.inj (Result.ok_injective h)).2
-      exact h2
+  apply input_flush_preserves (P := fun input => InputCore input rows k) _ _ _ hc h
+  · intro _ _ _ ready call
+    exact ready.finish hArc hOk hErr call
+  · intro _ _ _ _ ready call
+    exact ready.submit hArc hOk hErr call
+  · intro _ ready _
+    exact ready.congr rfl rfl rfl rfl rfl
 
 end Layered.Session

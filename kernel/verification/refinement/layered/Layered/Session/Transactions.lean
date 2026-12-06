@@ -17,6 +17,23 @@ namespace Layered.Session
 
 /-! ### Environments that agree -/
 
+theorem NameKeysOK.agree {before after : env.Environment} (keys : NameKeysOK before)
+    (environment : EnvAgrees after before) (namesWF : InMemoryArenaWF after.names)
+    (keysWF : InMemoryArenaWF after.name_keys) : NameKeysOK after := by
+  have sameKeys := arenaCell_agree keys.tables.2.1 keysWF environment.2.2.2.2.2.2.2
+  have sameNames := arenaCell_agree keys.tables.1 namesWF environment.2.2.2.2.2.2.1
+  refine ⟨keys.tables.agree environment namesWF keysWF, ?_, ?_, ?_, ?_⟩
+  · intro i p s found
+    exact keys.strParent i p s (by simpa only [sameKeys] using found)
+  · intro i p n found
+    exact keys.numParent i p n (by simpa only [sameKeys] using found)
+  · intro i p s found
+    exact keys.utf8 i p s (by simpa only [sameKeys] using found)
+  · intro sp fixed n q denoted named
+    rw [nameGet_agree environment]
+    exact keys.spelling sp fixed n q (by simpa only [sameKeys] using denoted)
+      (by simpa only [sameNames] using named)
+
 /-- The core reads an environment only through what agreeing environments share. -/
 theorem InputCore.envAgree {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {ev' : env.Environment}
     (hc : InputCore inp rows k) (hE : EnvAgrees ev' inp.env)
@@ -34,19 +51,7 @@ theorem InputCore.envAgree {inp : parse.Input} {rows : U32 → Option env.Decl} 
   refine
     { rows := hc.rows.agree hE hcc
       partialShape := fun n d hd hp => hc.partialShape n d (by rw [← lookupDeclInMap_agree hE]; exact hd) hp
-      keys :=
-        { tables := hnt.agree hE hwN hwK
-          strParent := fun i p s h => hc.keys.strParent i p s (by change arenaCell ev'.name_keys i = _ at h; rwa [hcK] at h)
-          numParent := fun i p n h => hc.keys.numParent i p n (by change arenaCell ev'.name_keys i = _ at h; rwa [hcK] at h)
-          utf8 := fun i p s h => hc.keys.utf8 i p s (by change arenaCell ev'.name_keys i = _ at h; rwa [hcK] at h)
-          spelling := fun sp hsp n q hd hq => by
-            change nameGet ev' q = _
-            rw [nameGet_agree hE]
-            change NameKeyDenotes (arenaCell ev'.name_keys) n sp at hd
-            change arenaCell ev'.names n.val = some q at hq
-            rw [hcK] at hd
-            rw [hcN] at hq
-            exact hc.keys.spelling sp hsp n q hd hq }
+      keys := hc.keys.agree hE hwN hwK
       store := hc.store
       levels := hc.levels
       inst := hc.inst
