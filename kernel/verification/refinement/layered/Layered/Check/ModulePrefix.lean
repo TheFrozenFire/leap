@@ -690,7 +690,10 @@ private theorem ModuleInputAt.after_native_registration {checked after : parse.I
     (live : ∀ key occ, prior.byKey key = some occ →
       ∃ row, env.Environment.get checked.env key = Result.ok (.Ok row))
     (freshHistory : ∀ key ∈ installed.val, prior.byKey key = none) :
-    ModuleInputAt after (event + 1) := by
+    ModuleInputAt after (event + 1) ∧ ∃ next : RegistryHistoryAt after (event + 1),
+      ModuleHistoryAt next ∧ ∀ key, next.byKey key = match installed.val.idxOf? key with
+        | some i => some ⟨epoch, event, i⟩
+        | none => prior.byKey key := by
   obtain ⟨rows, table⟩ := entry.ready.rows
   have kept := table.kept physical
   have readEq key row : env.Environment.get after.env key = Result.ok (.Ok row) ↔
@@ -748,35 +751,37 @@ private theorem ModuleInputAt.after_native_registration {checked after : parse.I
   have ready : WriterEntryReady after := ⟨⟨rows, kept⟩, names.name_keys entry.ready.names, artifacts,
     terms.symm ▸ entry.ready.store, terms.symm ▸ entry.ready.levels, terms.symm ▸ entry.ready.inst⟩
   obtain ⟨next, coordinate⟩ := prior.after_native_registration (epoch := epoch) trace output freshHistory
-  refine ⟨ready, fun key row found => entry.partials key row ((readEq key row).mp found),
+  have nextHistory : ModuleHistoryAt next := by
+    constructor
+    · intro key member ⟨row, found⟩
+      rw [coordinate]
+      cases atIndex : installed.val.idxOf? key with
+      | some i => exact ⟨_, rfl⟩
+      | none =>
+        rw [blocks, List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.append_nil, List.mem_append] at member
+        rcases member with earlier | added
+        · rcases found with read | ⟨saved, same⟩
+          · exact recorded key earlier ⟨row, .inl ((readEq key row).mp read)⟩
+          · exact recorded key earlier ⟨row, .inr ⟨mask ▸ saved, same⟩⟩
+        · exact ((List.idxOf?_eq_none_iff.mp atIndex) added).elim
+    · intro key occ found
+      rw [coordinate] at found
+      cases atIndex : installed.val.idxOf? key with
+      | none =>
+        rw [atIndex] at found
+        obtain ⟨row, reads⟩ := live key occ found
+        exact ⟨row, (readEq key row).mpr reads⟩
+      | some i =>
+        obtain ⟨bound, named, _⟩ := List.idxOf?_eq_some_iff.mp atIndex
+        obtain ⟨row, reads⟩ := installedRows key (named ▸ List.getElem_mem (h := bound))
+        exact ⟨row, (readEq key row).mpr reads⟩
+  refine ⟨⟨ready, fun key row found => entry.partials key row ((readEq key row).mp found),
     fun key row found => terms.symm ▸ entry.types key row ((readEq key row).mp found),
     entry.universes.frame registry (terms.symm ▸ .refl _) entry.ready.levels ready.levels,
-    ownership, entry.closureOrder.of_closures_eq closures, ⟨next, ?_, ?_⟩, ?_,
+    ownership, entry.closureOrder.of_closures_eq closures, ⟨next, nextHistory⟩, ?_,
     entry.ordinals.congr (congrArg storage.Base.len closures) (fun key => by rw [modulesAt]),
     idAt.symm ▸ entry.identities, by rw [idAt, closures]; exact entry.identityLength,
-    entry.pendingOwners.append_installed trace output vector active native distinct apart, ?_, ?_⟩
-  · intro key member ⟨row, found⟩
-    rw [coordinate]
-    cases atIndex : installed.val.idxOf? key with
-    | some i => exact ⟨_, rfl⟩
-    | none =>
-      rw [blocks, List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.append_nil, List.mem_append] at member
-      rcases member with earlier | added
-      · rcases found with read | ⟨saved, same⟩
-        · exact recorded key earlier ⟨row, .inl ((readEq key row).mp read)⟩
-        · exact recorded key earlier ⟨row, .inr ⟨mask ▸ saved, same⟩⟩
-      · exact ((List.idxOf?_eq_none_iff.mp atIndex) added).elim
-  · intro key occ found
-    rw [coordinate] at found
-    cases atIndex : installed.val.idxOf? key with
-    | none =>
-      rw [atIndex] at found
-      obtain ⟨row, reads⟩ := live key occ found
-      exact ⟨row, (readEq key row).mpr reads⟩
-    | some i =>
-      obtain ⟨bound, named, _⟩ := List.idxOf?_eq_some_iff.mp atIndex
-      obtain ⟨row, reads⟩ := installedRows key (named ▸ List.getElem_mem (h := bound))
-      exact ⟨row, (readEq key row).mpr reads⟩
+    entry.pendingOwners.append_installed trace output vector active native distinct apart, ?_, ?_⟩, next, nextHistory, coordinate⟩
   · intro inactive
     rw [current] at inactive
     cases inactive
@@ -785,6 +790,46 @@ private theorem ModuleInputAt.after_native_registration {checked after : parse.I
   · intro i e slot key found selected
     obtain ⟨row, live⟩ := entry.registryRows i e slot key ((registry i) ▸ found) selected
     exact ⟨row, (readEq key row).mpr live⟩
+
+/-- The non-inductive registration writes the sole installed key at the
+declaration event. Its prior absence comes from the history of the checker return. -/
+theorem ModuleInputAt.register_single {checked after : parse.Input} {event epoch : Nat}
+    (entry : ModuleInputAt checked event) {names types : Slice U32} {key : U32} {row : env.Decl}
+    {current : U32} {identity : alloc.sync.Arc Str} (active : checked.views.current = some current)
+    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index checked.views.identities
+      (UScalar.cast .Usize current) = Result.ok (some identity))
+    (keyAt : names.val = [key]) (noFormers : types.val = [])
+    (read : env.Environment.get checked.env key = Result.ok (.Ok row))
+    (unowned : storage.packed.OwnerMap.lookup_entry checked.views.owners key = Result.ok none)
+    (unmasked : ∀ saved ∈ checked.views.partial_definitions.val, saved.name ≠ key)
+    (group : pendingGroup row ≠ Result.ok .BootstrapInductive)
+    {prior : RegistryHistoryAt checked event} (history : ModuleHistoryAt prior) (fresh : prior.byKey key = none)
+    (call : parse.views.Input.register_installed checked names types = Result.ok after) :
+    ModuleInputAt after (event + 1) ∧ ∃ next : RegistryHistoryAt after (event + 1),
+      ModuleHistoryAt next ∧ next.byKey key = some ⟨epoch, event, 0⟩ ∧
+        ∀ other ≠ key, next.byKey other = prior.byKey other := by
+  obtain ⟨installed, registered, trace, output, vector, physical, namesKept, terms, exactKeys⟩ :=
+    register_installed_native active native call
+  have singleton : installed.val = [key] := (exactKeys noFormers).trans keyAt
+  have onlyKey (k : U32) (member : k ∈ installed.val) : k = key := by simpa [singleton] using member
+  obtain ⟨ready, next, live, coordinate⟩ :=
+    entry.after_native_registration (epoch := epoch) trace output vector physical namesKept terms active native
+      (by simp [singleton]) (fun k member => (onlyKey k member).symm ▸ ⟨row, read⟩)
+      (fun k member => (onlyKey k member).symm ▸ unowned) (by
+        intro head selected
+        have atHead : head = key := by simpa [singleton, eq_comm] using selected
+        subst head
+        refine ⟨unmasked, ?_⟩
+        intro found tag readAt tagAt
+        cases core.result.Result.Ok.inj (Result.ok_injective (read.symm.trans readAt))
+        exact ⟨fun _ => by rw [singleton]; rfl, fun isBootstrap => group (isBootstrap ▸ tagAt)⟩)
+      prior history.1 history.2 (fun k member => (onlyKey k member).symm ▸ fresh)
+  refine ⟨ready, next, live, ?_, ?_⟩
+  · rw [coordinate, singleton]
+    simp
+  · intro other different
+    rw [coordinate, singleton]
+    simp [Ne.symm different]
 
 private theorem ModuleInputAt.insert_constant {input checked : parse.Input}
     {event : Nat} (entry : ModuleInputAt input event) {row : env.Decl}
