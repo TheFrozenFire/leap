@@ -490,6 +490,7 @@ theorem ModuleInputAt.enter_module {before after : parse.Input} {event : Nat} {m
       unfold parse.views.Input.native_module_index
       rw [nativeKeys]
     refine ⟨fun key text h => by rw [indexAt]; exact entry.ownership.nativeInverse key text ((nativeAt key) ▸ h),
+      fun text key h => by rw [nativeAt]; exact entry.ownership.nativeIndexForward text key ((indexAt text) ▸ h),
       fun key e found => by rw [indexAt]; exact entry.ownership.nameAt key e ((readRegistry key) ▸ found),
       ordinals.2, ?_⟩
     intro m e slot key found selected
