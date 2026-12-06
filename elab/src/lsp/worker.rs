@@ -691,6 +691,8 @@ fn serve(l: Loop, mut session: Option<LspSession>) -> i32 {
     let mut pending_requests: Vec<(RequestId, String, String)> = Vec::new();
     let mut deferred_events: Vec<WorkerEvent> = Vec::new();
     let stats_enabled = std::env::var_os("LEAP_LSP_STATS").is_some();
+    // What the first version's elaboration learned goes to the template once.
+    let mut learned_saved = false;
 
     let flush_waiters = |io_out: &WorkerIo, waiters: &mut Vec<(RequestId, i64)>, processed: i64| -> io::Result<()> {
         let mut remaining = Vec::new();
@@ -826,6 +828,10 @@ fn serve(l: Loop, mut session: Option<LspSession>) -> i32 {
 
             match outcome {
                 ElaborateOutcome::Done { reused_commands, elaborated_commands, kernel_resubmitted } => {
+                    if !learned_saved && let Some(sess) = session.as_ref() {
+                        sess.save_learned();
+                        learned_saved = true;
+                    }
                     if stats_enabled {
                         eprintln!(
                             "leap-lsp-stats: uri={} version={} reused={} elaborated={} kernel_resubmitted={}",

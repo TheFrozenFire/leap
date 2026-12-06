@@ -161,6 +161,8 @@ pub(crate) struct LspSession {
     cached_doc: Option<lean_rt::obj::Obj>,
     /// Temporary working directory (persisted terms backing file), cleaned up on drop.
     work_dir: PathBuf,
+    /// Where the template the session's worker was forked from takes what the worker learned.
+    learned_dir: PathBuf,
 }
 
 impl Drop for LspSession {
@@ -712,6 +714,33 @@ impl LspBase {
         crate::elab::return_freed_memory();
     }
 
+    /// The directory the workers forked from this base leave what they learned in ([`LspBase::absorb_learned`]).
+    pub(crate) fn learned_dir(&self) -> PathBuf {
+        self.work_dir.0.join("learned")
+    }
+
+    /// Take what the workers forked so far learned (prepared code, resolved slots) and the base has not taken yet, as
+    /// the build's zygote takes its lanes': the workers forked next inherit it instead of each preparing its own.
+    pub(crate) fn absorb_learned(&mut self) {
+        let Ok(files) = std::fs::read_dir(self.learned_dir()) else { return };
+        let (mut learned, mut slots) = (Vec::new(), Vec::new());
+        for file in files.flatten() {
+            let path = file.path();
+            if path.extension().is_none_or(|x| x != "bin") { continue; }
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            let _ = std::fs::remove_file(&path);
+            let Ok((rows, resolved)) = bincode::deserialize::<lean_meta::Learned>(&bytes) else { continue };
+            learned.extend(rows);
+            slots.extend(resolved);
+        }
+        if learned.is_empty() && slots.is_empty() { return; }
+        let (_, prepared, _) = lean_meta::absorb_learned(&mut self.cx.e, &learned, &slots);
+        if prepared > 0 {
+            lean_meta::release_ir_pages(&mut self.cx.e);
+        }
+        crate::elab::return_freed_memory();
+    }
+
     /// Open a session of the base's kernel at the abstract socket `name`, for the worker about to be forked.
     pub(crate) fn fork_kernel(&mut self, name: &str) -> Result<(), String> {
         match self.cx.e.m.kernel.as_mut() {
@@ -721,7 +750,8 @@ impl LspBase {
     }
 
     /// In a worker forked from the base's template: layers of its own over the state it shares with the template, as a
-    /// build's lane takes them, and the kernel session the template opened for it at `kernel` ([`LspBase::fork_kernel`]).
+    /// build's lane takes them, what it learns recorded ([`LspSession::save_learned`]), and the kernel session the
+    /// template opened for it at `kernel` ([`LspBase::fork_kernel`]).
     pub(crate) fn after_fork(&mut self, kernel: &str) -> Result<(), String> {
         crate::instr::after_fork();
         lean_rt::obj::after_fork();
@@ -734,6 +764,7 @@ impl LspBase {
         }
         cx.ps.layer_for_lane();
         lean_meta::layer_for_lane(&mut cx.e);
+        lean_meta::begin_learning();
         // The template's kernel stays the template's: the worker takes the session it opened.
         if let Some(template_kernel) = cx.e.m.kernel.take() {
             std::mem::forget(template_kernel);
@@ -809,6 +840,7 @@ impl LspSession {
         lsp_phase("open: begin");
         let set = DependencySet::load(&config.set_dir);
         let (_, of, extra, _) = partition_dependency_set(set, &config.module_name, &direct_imports).map_err(unknown_imports)?;
+        let learned_dir = base.learned_dir();
         let LspBase { mut cx, base, of: base_of, work_dir, deps_lease, kernel_lease } = base;
         std::mem::forget((work_dir, deps_lease, kernel_lease));
         if of != base_of {
@@ -1014,7 +1046,13 @@ impl LspSession {
             sticky_messages: Vec::new(),
             cached_doc: None,
             work_dir,
+            learned_dir,
         })
+    }
+
+    /// Leave what the session's worker learned so far for its template ([`LspBase::absorb_learned`]).
+    pub(crate) fn save_learned(&self) {
+        lean_meta::save_learned(&self.learned_dir, &std::process::id().to_string());
     }
 
     /// Roll back all elaborator, parser, linter, and kernel state to `snapshots[keep]`.

@@ -113,6 +113,7 @@ pub fn serve() -> i32 {
     loop {
         match listener.accept() {
             Ok((stream, _)) => {
+                base.absorb_learned();
                 forks += 1;
                 let kernel = format!("leap-lsp-kernel-{}-{forks}", std::process::id());
                 if let Err(e) = base.fork_kernel(&kernel) {
