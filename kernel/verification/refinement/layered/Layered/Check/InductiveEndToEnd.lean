@@ -1578,33 +1578,6 @@ theorem rowReadsAsC_new_recursor_primary_iota {ζ₀ : Sigs} {E₀ : Env ζ₀} 
 
 /-! ### 4. End-to-End Non-Nested `inductive.add_typed` Soundness -/
 
-/-- Helper: `staticWorld t ev synthetic.Context.LIVE kn` satisfies `WorldOf t ev synthetic.Context.LIVE kn`. -/
-private theorem worldOf_staticWorld (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) :
-    WorldOf t ev synthetic.Context.LIVE kn (staticWorld t ev synthetic.Context.LIVE kn) :=
-  fun _ ht hev hctx hkn => engineWorld_eq_staticWorld ht hev hctx hkn
-
-/-- Helper: any successful call to `inductive.generate_inner` witnesses an `nbe.Engine`
-(hence a `limits.CancelToken` without extra axioms). -/
-private theorem generate_inner_exists_engine {inp out : parse.Input}
-    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
-    {decls : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {res : U32}
-    {ils : alloc.vec.Vec U32}
-    (h : inductive.generate_inner inp inds ctors recnames =
-      Result.ok (.Ok (decls, recursive, reflexive, res, ils), out)) :
-    Nonempty nbe.Engine := by
-  unfold inductive.generate_inner at h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨ck, -, _⟩ := bind_eq_ok h
-  exact ⟨ck.en⟩
-
 private theorem exprDenotes_mono_arenas {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes₀ nodes₁ : Nat → Option expr_ast.Node}
