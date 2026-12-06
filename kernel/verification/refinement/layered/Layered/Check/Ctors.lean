@@ -561,7 +561,7 @@ theorem ctor_step_ok
                   exact arenaCell_some_lt hqA.outer.store.terms.nodesWF hc
                 obtain ⟨⟨GB, hqB, hmB⟩, hgB, hout⟩ := recursive_argument_ok hF hrec rfl hqA.inv hqA.outer hmA hla
                 exact ⟨rfl, rfl, GB, hqB, hgB, hmB, fun hf => (by cases hf),
-                  fun _ => ⟨Slice.from (inds.val.map (·.d.name)) (by simpa using inds.property), by simp,
+                  fun _ => ⟨alloc.vec.Vec.from (inds.val.map (·.d.name)) (by simpa using inds.property), by simp [alloc.vec.Vec.from_val],
                     fun hΔ => absurd (hcu.symm.trans (hflag.trans hΔ)) (by decide), hout,
                     recursive_argument_scope hF hrec rfl hqA.inv hqA.outer hmA hla (ha.mono hqA.xN)
                       (hopen.grow hqA.xN hqA.locals) (hvf.grow' hopen hqA.locals), PosState.of_quotePost hqB hgB⟩⟩
