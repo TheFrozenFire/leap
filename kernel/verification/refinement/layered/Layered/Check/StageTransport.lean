@@ -29,21 +29,15 @@ theorem knownTexts_lookup {k : nbe.Known} {i : Nat} {o : Option U32} (hi : (know
     simpa [knownOptions, knownTexts] using this
   exact ⟨_, List.getElem?_eq_getElem hlt⟩
 
-/-- Names without a row at an idle entry fill no known constant whose slots are the entry's spellings. -/
-theorem families_not_known {inp : parse.Input} {rows : U32 → Option env.Decl} {k : nbe.Known}
-    (hr : EnvRows inp.env rows) (idle : inp.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize)
-    (unpacked : inp.env.name_map.flat = none)
-    (hk : ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
-      (knownOptions k)[i]? = some o → parse.views.Input.spelling inp text = Result.ok o)
-    {names : List U32} (hfresh : ∀ m ∈ names, rows m = none) :
+/-- A fresh family cannot fill a known slot of the entry's captured context. -/
+theorem families_not_known {rows : U32 → Option env.Decl} {k : nbe.Known}
+    (present : ∀ (i : Nat) (m : U32), (knownOptions k)[i]? = some (some m) → (rows m).isSome)
+    {names : List U32} (fresh : ∀ m ∈ names, rows m = none) :
     ∀ m ∈ names, ∀ i : Nat, (knownOptions k)[i]? ≠ some (some m) := by
-  intro m hm i hi
-  obtain ⟨text, ht⟩ := knownTexts_lookup hi
-  have h := (slot_of_spelling hr idle localLen unpacked hk i text m ht hi).2
-  rw [hfresh m hm] at h
-  cases h
+  intro m member i read
+  have found := present i m read
+  rw [fresh m member] at found
+  cases found
 
 /-- The reserved `Nat` constructor slots are empty when no present row displays a `Nat` constructor name. -/
 theorem nat_ctor_slots_none {ev : env.Environment} {rows : U32 → Option env.Decl} {k : nbe.Known}
@@ -123,16 +117,13 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
     {ds : List env.Decl} {inds : List inductive.Ind} {ctors : List inductive.Ctor} {pqs : List (U32 × RawTerm)}
     {names : alloc.vec.Vec U32} {levels : List U32} {np : Nat} {T1 : LocalTable} {Δ1 : Ctx}
     -- the entry
-    (hEI : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (idle : inp.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize)
-    (unpacked : inp.env.name_map.flat = none)
+    {entryContext : synthetic.Context} (hEI : EnvOK inp.t inp.env entryContext rows)
     -- an earlier input with the entry's rows whose declarations are closed
-    {t0 : term.Terms} {ev0 : env.Environment} (hE0 : EnvOK t0 ev0 synthetic.Context.LIVE rows)
+    {t0 : term.Terms} {ev0 : env.Environment} {earlierContext : synthetic.Context}
+    (hE0 : EnvOK t0 ev0 earlierContext rows)
     (hDC : DeclsClosed t0 ev0) (hx0 : ArenaExtends t0.scope.nodes inp.t.scope.nodes)
     -- the run
-    (hk1 : ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
-      (knownOptions ck1.en.known)[i]? = some o → parse.views.Input.spelling inp text = Result.ok o)
+    (hslot1 : ∀ (i : Nat) (m : U32), (knownOptions ck1.en.known)[i]? = some (some m) → (rows m).isSome)
     (hcls : ∀ (i : Nat) (text : Str) (o1 o3 : Option U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions ck1.en.known)[i]? = some o1 → (knownOptions ck3.en.known)[i]? = some o3 →
       o3 = o1 ∨ (o1 = none ∧ ∃ n ∈ ds.map (·.name), o3 = some n ∧ arenaCell inp.env.names n.val = some text))
@@ -251,7 +242,7 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
   have hlitOcc := stageGate_literal (names := alloc.vec.Vec.deref names) hcls
     (fun i text m ht hi => (hslot3 i text m ht hi).1) hgetE hunU
     (fun n hn => by rw [vec_deref_val]; exact hnames n hn)
-  refine ⟨families_not_known hEI.table idle localLen unpacked hk1 hfresh, hA31, hA13,
+  refine ⟨families_not_known hslot1 hfresh, hA31, hA13,
     litWorld_engine_of_rows hE3 hrows3,
     fun c hc => uniform_gate_noLit (hU c hc) (hctcl c hc) hxU hlitOcc.1 hlitOcc.2,
     fun c hc => uniform_lit_raw (hU c hc) (hctcl c hc) hxU hgetE, fun q hq => ?_⟩
@@ -345,73 +336,74 @@ theorem Spelled.nameGet_text {ev : env.Environment} (hnt : NameTablesOK ev) {nm 
   have hc := hnt.2.2.2.2.2.1 _ n hget
   obtain ⟨q, hq, hbq⟩ := denotes_display hnt hden hpl hne
   rw [hc] at hq
-  have htext : text = toStr nm.toString := bv_inj (hb.trans (by rw [Option.some.inj hq]; exact hbq.symm))
+  have htext : text = toStr (nm.toStringWithSep "." false) := bv_inj (hb.trans (by rw [Option.some.inj hq]; exact hbq.symm))
   subst htext
   exact ⟨n, d, hget, hd⟩
 
-/-- A known constant empty at an idle entry leaves its literal name unspelled in an environment with the entry's
-rows whose lookups of the known texts agree with the entry's. -/
-theorem slot_none_unspelled {inp : parse.Input} {rows : U32 → Option env.Decl} {ev0 : env.Environment}
-    {k : nbe.Known} (hr : EnvRows inp.env rows) (hr0 : EnvRows ev0 rows) (hnt0 : NameTablesOK ev0)
-    (idle : inp.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize)
-    (hk : ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
-      (knownOptions k)[i]? = some o → parse.views.Input.spelling inp text = Result.ok o)
-    (hget : ∀ K ∈ knownTexts, nameGet ev0 (toStr K) = nameGet inp.env (toStr K))
-    (i : Nat) (s : String) (nm : Lean.Name) (hpn : plainNameB nm = true) (hl : s.length ≤ 1000)
-    (ha : ∀ c ∈ s.toList, c.toNat < 128) (hj : joinBytes nm = s.toList.map Char.toNat)
-    (hts : knownTexts[i]? = some s) (hi : (knownOptions k)[i]? = some none) : ¬ Spelled ev0 nm := by
-  intro hsp
-  obtain ⟨hpl, hne⟩ := plainName_of hpn
-  obtain ⟨n, d, hg, hd⟩ := Spelled.nameGet_text hnt0 hpl hne (bv_lit hl ha hj) hsp
-  have hrow : rows n = some d := by
-    have := hr0.map n
-    rw [hd] at this
-    exact (Result.ok_injective this).symm
-  have hK : s ∈ knownTexts := List.mem_of_getElem? hts
-  have hsp' := spelling_idle_rows hr idle localLen ((hget s hK).symm.trans hg)
-  have ht : (knownTexts.map toStr)[i]? = some (toStr s) := by simp [hts]
-  rw [hk i _ none ht hi] at hsp'
-  have := Result.ok_injective hsp'
-  simp [hrow] at this
-
-/-- A literal kind the gate opens has a support name that an environment with the first stage's rows and lookups
-does not spell. -/
-theorem gate_unspelled {inp : parse.Input} {rows : U32 → Option env.Decl} {ev0 : env.Environment}
+/-- A changed known slot names a fresh row at its raw key. In an earlier
+environment with the entry rows, that same raw key has no declaration. -/
+theorem gate_unspelled {rows : U32 → Option env.Decl} {earlier later : env.Environment}
     {k1 k3 : nbe.Known} {added : List U32} {names : Nat → Option Str}
     (hcls : ∀ (i : Nat) text o1 o3, (knownTexts.map toStr)[i]? = some text → (knownOptions k1)[i]? = some o1 →
       (knownOptions k3)[i]? = some o3 →
       o3 = o1 ∨ (o1 = none ∧ ∃ n ∈ added, o3 = some n ∧ names n.val = some text))
-    (hr : EnvRows inp.env rows) (hr0 : EnvRows ev0 rows) (hnt0 : NameTablesOK ev0)
-    (idle : inp.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize)
-    (hk : ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
-      (knownOptions k1)[i]? = some o → parse.views.Input.spelling inp text = Result.ok o)
-    (hget : ∀ K ∈ knownTexts, nameGet ev0 (toStr K) = nameGet inp.env (toStr K)) :
-    ((stageGate k1 k3).nat = true → ∃ nm ∈ natLitNames, ¬ Spelled ev0 nm) ∧
-    ((stageGate k1 k3).str = true → ∃ nm ∈ strLitNames, ¬ Spelled ev0 nm) := by
-  have hU := slot_none_unspelled hr hr0 hnt0 idle localLen hk hget
-  obtain ⟨hgn, hgs⟩ := stageGate_empty hcls
-  refine ⟨fun h => ⟨`Nat, by simp [natLitNames],
-    hU 0 "Nat" `Nat rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, hgn h])⟩, fun h => ?_⟩
-  rcases hgs h with h | h | h | h | h | h | h | h
-  · exact ⟨`Nat, by simp [strLitNames, natLitNames],
-      hU 0 "Nat" `Nat rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, h])⟩
-  · exact ⟨`String, by simp [strLitNames],
-      hU 3 "String" `String rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, h])⟩
-  · exact ⟨`String.ofList, by simp [strLitNames],
-      hU 4 "String.ofList" `String.ofList rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, h])⟩
-  · exact ⟨`Char, by simp [strLitNames],
-      hU 5 "Char" `Char rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, h])⟩
-  · exact ⟨`Char.ofNat, by simp [strLitNames],
-      hU 6 "Char.ofNat" `Char.ofNat rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, h])⟩
-  · exact ⟨`List, by simp [strLitNames],
-      hU 7 "List" `List rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, h])⟩
-  · exact ⟨`List.nil, by simp [strLitNames],
-      hU 8 "List.nil" `List.nil rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, h])⟩
-  · exact ⟨`List.cons, by simp [strLitNames],
-      hU 9 "List.cons" `List.cons rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, h])⟩
+    (slot3 : ∀ (i : Nat) text m, (knownTexts.map toStr)[i]? = some text →
+      (knownOptions k3)[i]? = some (some m) → nameGet later text = Result.ok (some m))
+    (fresh : ∀ n ∈ added, rows n = none)
+    (earlierRows : EnvRows earlier rows) (earlierNames : NameTablesOK earlier)
+    (sameLookup : ∀ s ∈ knownTexts, nameGet earlier (toStr s) = nameGet later (toStr s)) :
+    ((stageGate k1 k3).nat = true → ∃ nm ∈ natLitNames, ¬ Spelled earlier nm) ∧
+    ((stageGate k1 k3).str = true → ∃ nm ∈ strLitNames, ¬ Spelled earlier nm) := by
+  have unspelled (i : Nat) (s : String) (nm : Lean.Name)
+      (plain : plainNameB nm = true) (len : s.length ≤ 1000)
+      (ascii : ∀ c ∈ s.toList, c.toNat < 128) (bytes : joinBytes nm = s.toList.map Char.toNat)
+      (named : knownTexts[i]? = some s) {o1 o3 : Option U32}
+      (read1 : (knownOptions k1)[i]? = some o1) (read3 : (knownOptions k3)[i]? = some o3)
+      (changed : o3 ≠ o1) : ¬ Spelled earlier nm := by
+    intro spelled
+    have textAt : (knownTexts.map toStr)[i]? = some (toStr s) := by simp [named]
+    rcases hcls i (toStr s) o1 o3 textAt read1 read3 with same | ⟨_, n, addedAt, rfl, _⟩
+    · exact changed same
+    · have lookup := slot3 i (toStr s) n textAt read3
+      obtain ⟨plainName, nonempty⟩ := plainName_of plain
+      obtain ⟨key, row, earlierLookup, earlierRow⟩ :=
+        Spelled.nameGet_text earlierNames plainName nonempty (bv_lit len ascii bytes) spelled
+      have keyAt := Option.some.inj (Result.ok_injective
+        (earlierLookup.symm.trans ((sameLookup s (List.mem_of_getElem? named)).trans lookup)))
+      subst key
+      have rowAt := earlierRows.map n
+      rw [earlierRow, fresh n addedAt] at rowAt
+      cases Result.ok_injective rowAt
+  refine ⟨fun h => ?_, fun h => ?_⟩
+  · simp only [stageGate, decide_eq_true_eq] at h
+    exact ⟨`Nat, by simp [natLitNames],
+      unspelled 0 "Nat" `Nat rfl (by decide) (ascii_of (by decide)) (by decide) rfl
+        (by simp [knownOptions]) (by simp [knownOptions]) h⟩
+  · simp only [stageGate, decide_eq_true_eq] at h
+    rcases h with h | h | h | h | h | h | h | h
+    · exact ⟨`Nat, by simp [strLitNames, natLitNames],
+        unspelled 0 "Nat" `Nat rfl (by decide) (ascii_of (by decide)) (by decide) rfl
+          (by simp [knownOptions]) (by simp [knownOptions]) h⟩
+    · exact ⟨`String, by simp [strLitNames],
+        unspelled 3 "String" `String rfl (by decide) (ascii_of (by decide)) (by decide) rfl
+          (by simp [knownOptions]) (by simp [knownOptions]) h⟩
+    · exact ⟨`String.ofList, by simp [strLitNames],
+        unspelled 4 "String.ofList" `String.ofList rfl (by decide) (ascii_of (by decide)) (by decide) rfl
+          (by simp [knownOptions]) (by simp [knownOptions]) h⟩
+    · exact ⟨`Char, by simp [strLitNames],
+        unspelled 5 "Char" `Char rfl (by decide) (ascii_of (by decide)) (by decide) rfl
+          (by simp [knownOptions]) (by simp [knownOptions]) h⟩
+    · exact ⟨`Char.ofNat, by simp [strLitNames],
+        unspelled 6 "Char.ofNat" `Char.ofNat rfl (by decide) (ascii_of (by decide)) (by decide) rfl
+          (by simp [knownOptions]) (by simp [knownOptions]) h⟩
+    · exact ⟨`List, by simp [strLitNames],
+        unspelled 7 "List" `List rfl (by decide) (ascii_of (by decide)) (by decide) rfl
+          (by simp [knownOptions]) (by simp [knownOptions]) h⟩
+    · exact ⟨`List.nil, by simp [strLitNames],
+        unspelled 8 "List.nil" `List.nil rfl (by decide) (ascii_of (by decide)) (by decide) rfl
+          (by simp [knownOptions]) (by simp [knownOptions]) h⟩
+    · exact ⟨`List.cons, by simp [strLitNames],
+        unspelled 9 "List.cons" `List.cons rfl (by decide) (ascii_of (by decide)) (by decide) rfl
+          (by simp [knownOptions]) (by simp [knownOptions]) h⟩
 
 end Layered.Check

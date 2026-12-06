@@ -63,7 +63,7 @@ theorem CacheTracked.replace {inp out : parse.Input} {d : env.Decl} (T : CacheTr
       rw [Function.update_self, ← Result.ok_injective this]; rfl
     · rw [Function.update_of_ne hn']
   have S' := (S.keep (env_put_installs hpu) fun text _ => by unfold nameGet; rw [hm]).rowsPresent hpres
-  exact ⟨cap, T.cache, T.reset, T.source, T.idle, T.localLen, T.unpacked, ⟨rows0, _, N, hr0, hrw', S'⟩,
+  exact ⟨cap, T.cache, T.reset, T.source, T.route, T.unpacked, ⟨rows0, _, N, hr0, hrw', S'⟩,
     T.tables.congr hn hm hk hint, by rw [hm]; exact T.flat, T.context, T.views, T.resetEq, T.sourceEq,
     T.generations⟩
 
@@ -300,7 +300,7 @@ theorem CacheTracked.fresh_universe {inp : parse.Input} {ev' : env.Environment} 
   have S' := S.keep hinst fun text hst => by
     obtain ⟨K, hK, rfl⟩ := spellingText_mem hst
     exact hsp K hK
-  exact ⟨cap, T.cache, T.reset, T.source, T.idle, T.localLen, T.unpacked, ⟨rows0, rows, N, hr0, hrw', S'⟩, hnt',
+  exact ⟨cap, T.cache, T.reset, T.source, T.route, T.unpacked, ⟨rows0, rows, N, hr0, hrw', S'⟩, hnt',
     by change ev'.name_map.flat = none; rw [hflat]; exact T.flat, T.context, T.views, T.resetEq, T.sourceEq,
     T.generations⟩
 
@@ -579,13 +579,10 @@ theorem generate_inner_track {inp out : parse.Input} {inds : Slice inductive.Ind
   | none => rw [hrx] at hpx; cases hpx
   | some y => exact ⟨y, rfl⟩
 
-theorem CacheTracked.idle {inp : parse.Input} (T : CacheTracked inp) : inp.views.current = none :=
-  T.elim fun _ T => by rw [T.views]; exact T.idle
-
-theorem CacheTracked.localLen {inp : parse.Input} (T : CacheTracked inp) :
-    storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize :=
-  T.elim fun _ T => by rw [T.views]; exact T.localLen
+theorem CacheTracked.route {inp : parse.Input} (T : CacheTracked inp) : SpellingRouteTotal inp := by
+  obtain ⟨_, track⟩ := T
+  obtain ⟨_, _, _, _, _, names⟩ := track.track
+  exact track.route.of_frame track.views names.names
 
 theorem CacheTracked.flat {inp : parse.Input} (T : CacheTracked inp) : inp.env.name_map.flat = none :=
   T.elim fun _ T => T.flat

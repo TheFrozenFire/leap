@@ -13,3 +13,8 @@ public import LeapRefinement.Terms.CalculusBridge
 public import LeapRefinement.Levels.Compare
 public import LeapRefinement.Levels.Universe
 public import LeapRefinement.Levels.Store
+public import LeapRefinement.Host.Boundary
+public import LeapRefinement.Host.BudgetPoll
+public import LeapRefinement.Host.Checkpoint
+public import LeapRefinement.Host.ThreadEvents
+public import LeapRefinement.Host.WorkerEvents
