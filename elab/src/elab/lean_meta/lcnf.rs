@@ -57,7 +57,6 @@ lean_rt::prim! {
     /// decl.name then …`, as the compiler specializes it, through the declarations named `declName` alone: each runs
     /// the loop's own body (its IR, from that position to the next), and the others leave the state as the body would.
     fn eval_app_loop[C: Core](rt: MetaHost<C>) for lean_rt::overrides::LcnfFixedParamsEvalAppLoop => (name, args, decls, size, start, b, ctx, state) -> Obj<StateResult<Any, Any, Any>> {
-        let f = rt.typed_fn::<(Obj<Name>, Ref<Array<Any>>, Ref<Array<Any>>, usize, usize, Obj, Ref, Obj), Obj<StateResult<Any, Any, Any>>>(rt.current());
         // Without an index, each position runs the body, which compares the names itself.
         let found = INDEX.with(|i| matching(&mut i.borrow_mut(), decls, name.borrow().erase(), start, size))
             .unwrap_or_else(|| (start as u32..size.max(start) as u32).collect());
@@ -65,7 +64,7 @@ lean_rt::prim! {
         for k in found {
             // The body at `k`, whose loop ends at `k + 1`.
             let k = k as usize;
-            let r = rt.call_fn_ir(f, (name.clone(), args, decls, k + 1, k, Obj::scalar(0), ctx, state))?;
+            let r: Obj<StateResult<Any, Any, Any>> = rt.fallback_fn((name.clone(), args, decls, k + 1, k, Obj::scalar(0), ctx, state))?;
             // `EStateM.Result.ok a s` or `.error e s`.
             match r.borrow().view() {
                 StateResultView::Ok(ok) => state = ok.field1().to_owned(),
