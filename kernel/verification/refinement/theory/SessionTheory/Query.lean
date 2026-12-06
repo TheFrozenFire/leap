@@ -157,10 +157,10 @@ inductive ReturnedDomainsMatch {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E
       E[Ξ.toCtx] ⊢ D.subst Ξ.letSubst ≡ A.subst Ξ.letSubst : .sort u →
       ReturnedDomainsMatch E BPost post ps hnodup (Ξ.snocLet A v) (doms ++ [d])
 
-/-- The signed query postcondition at settled cut `h` in world `W`. -/
-noncomputable def QueryPostT (h : Cut H) (W : TWorld) (obs : QueryView H) : Prop :=
-  let BPre := W.pub index h obs.before
-  let BPost := W.pub index h obs.after
+/-- The signed query postcondition in world `W`, the operands read at `BPre` and the answer at
+`BPost`. -/
+noncomputable def QueryPostWith (W : TWorld) (BPre BPost : BindingTable H W.E W.pre)
+    (obs : QueryView H) : Prop :=
   let pre := obs.before
   let post := obs.after
   let params := obs.params
@@ -206,5 +206,9 @@ noncomputable def QueryPostT (h : Cut H) (W : TWorld) (obs : QueryView H) : Prop
                 W.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T
         | .defEq, .flag false => True
         | _, _ => False
+
+/-- The signed query postcondition at settled cut `h` in world `W`. -/
+noncomputable def QueryPostT (h : Cut H) (W : TWorld) (obs : QueryView H) : Prop :=
+  QueryPostWith index W (W.pub index h obs.before) (W.pub index h obs.after) obs
 
 end Leap.SessionTheory
