@@ -263,4 +263,69 @@ theorem CtorTele.fieldRaws {rows : U32 → Option env.Decl} {W : World} {T : Loc
     · have hle' : s1.1.length ≤ k := by rw [hs1]; simp; omega
       exact ih ⟨rb, hrb, fun h' => hl (.inr h'), fun i hi => hfr i (.inr hi)⟩ k hk hle' hnp
 
+/-- A constructor walk over a closed, literal-free type whose parameter binders' locals hold literal-free types
+over earlier binders moves to the known table `k'`, together with the evaluations of its locals' types, in the
+frame of its own binder locals. -/
+theorem ctorWalk_lit {rows : U32 → Option env.Decl} {W : World} {g : LitGate} {k' : nbe.Known} {T : LocalTable}
+    {Δ : Ctx} {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl} {f : inductive.Fields}
+    {inds : Slice inductive.Ind} {lvls : Slice U32} {e ef : U32} {xs : List U32} {sF : CtorWalkState}
+    (hK : KnownAgrees W.known k' g) (hW : LitWorld W g (fun _ => False))
+    (hn : ∀ y, W.node y = arenaCell ckF.en.t.scope.nodes y.val)
+    (hopen : ∀ lid l, T Δ.context lid = some l →
+      ∃ tyE, ckF.en.locals.val[l.index]? = some (tyE, l.value) ∧ Replays W T Δ (.eval CEnv.empty tyE l.ty))
+    (hct : CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δ ckF np ps ul f inds lvls)
+      ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) e xs sF ef)
+    (hOR : OpenedRun ckF.en.t.scope.nodes ckF.en.locals xs sF.1)
+    (hrc : ∃ r, RawTermDenotes (arenaCell ckF.en.t.scope.nodes) e r ∧ ¬ RawHasLit g r ∧ ∀ i, ¬ RawFree r i)
+    (hparams : ∀ k (hk : k < sF.1.length), k < np.val → ¬ RawHasLit g (sF.1[k]'hk).2 ∧
+      (∀ i, RawFree (sF.1[k]'hk).2 i → ∃ j, ∃ hj : j < k, (sF.1[j]'(by omega)).1.val = i) ∧
+      ∃ ty, ckF.en.locals.val[(sF.1[k]'hk).1.val]? = some (ty, none)) :
+    LitFrame W g (fun i => ∃ q ∈ sF.1, q.1.val = i) k' T Δ ∧
+    CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows { W with known := k' } T Δ ckF np ps ul f inds lvls)
+      ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) e xs sF ef ∧
+    ∀ lid l, T Δ.context lid = some l → (∃ q ∈ sF.1, q.1.val = l.index) →
+      ∃ tyE, ckF.en.locals.val[l.index]? = some (tyE, l.value) ∧
+        Replays { W with known := k' } T Δ (.eval CEnv.empty tyE l.ty) := by
+  let F : Nat → Prop := fun i => ∃ q ∈ sF.1, q.1.val = i
+  have hraw : ∀ k (hk : k < sF.1.length), ¬ RawHasLit g (sF.1[k]'hk).2 ∧
+      (∀ i, RawFree (sF.1[k]'hk).2 i → ∃ j, ∃ hj : j < k, (sF.1[j]'(by omega)).1.val = i) ∧
+      ∃ ty, ckF.en.locals.val[(sF.1[k]'hk).1.val]? = some (ty, none) := by
+    intro k hk
+    by_cases hkn : k < np.val
+    · exact hparams k hk hkn
+    · obtain ⟨h1, h2, a1, h3⟩ := CtorTele.fieldRaws hct hrc k hk (Nat.zero_le _) (by omega)
+      exact ⟨h1, h2, a1, h3⟩
+  have hloc : ∀ q ∈ sF.1, ∃ ty, ckF.en.locals.val[q.1.val]? = some (ty, none) ∧
+      RawTermDenotes (arenaCell ckF.en.t.scope.nodes) ty q.2 := by
+    intro q hq
+    obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hq
+    obtain ⟨-, -, ty, hty⟩ := hraw k hk
+    have hkx : k < xs.length := by rw [hOR.1.length_eq]; exact hk
+    obtain ⟨ty', val', -, hloc', hden⟩ := hOR.1.get hkx hk
+    simp only [List.get_eq_getElem] at hloc' hden
+    rw [hty] at hloc'
+    cases (Prod.mk.inj (Option.some.inj hloc')).1
+    exact ⟨ty, hty, hden⟩
+  have hT : LitTable W g F T Δ.context := litTable_of_run hK hW hn hopen hloc
+    (fun k hk => ⟨(hraw k hk).1, (hraw k hk).2.1⟩)
+  have hL : LitFrame W g F k' T Δ := ⟨hK, LitWorld.mono (fun _ h => h.elim) hW, hT⟩
+  have hFq : ∀ q ∈ sF.1, F q.1.val := fun q hq => ⟨q, hq, rfl⟩
+  have hlitTy : ∀ q ∈ sF.1, ∀ ty v, ckF.en.locals.val[q.1.val]? = some (ty, v) → LitTerm W g F ty := by
+    intro q hq ty v hl
+    obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hq
+    obtain ⟨ty', hty', hden⟩ := hloc _ hq
+    rw [hty'] at hl
+    cases (Prod.mk.inj (Option.some.inj hl)).1
+    exact RawTermDenotes.litTerm hn hden (hraw k hk).1 fun i hi => by
+      obtain ⟨j, hj, hji⟩ := (hraw k hk).2.1 i hi
+      exact ⟨_, List.getElem_mem _, hji⟩
+  refine ⟨hL, (CtorTele.lit hL hn hct hrc hFq (by simpa using hOR.1)
+    (fun k hk _ ty v hl => hlitTy _ (List.getElem_mem hk) ty v hl)).1, ?_⟩
+  intro lid l hl hq
+  obtain ⟨tyE, hget, hev⟩ := hopen lid l hl
+  obtain ⟨q, hqm, hqi⟩ := hq
+  refine ⟨tyE, hget, (Replays.lit_form hL hev ⟨litEnvFor_empty _ _ _ _, ?_⟩).1⟩
+  rw [← hqi] at hget
+  exact hlitTy q hqm tyE l.value hget
+
 end Layered.Check
