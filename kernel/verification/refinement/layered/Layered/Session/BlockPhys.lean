@@ -320,21 +320,40 @@ theorem StepFrame.recache {C C' D D' : parse.Input → Prop} {U : U32 → Prop} 
   fun rows k hcore => let p := h rows k hcore
     ⟨p.core, p.outer, p.base, p.progress, hc, p.terms, p.names, p.keeps, p.journaled, p.depUndo⟩
 
+/-- A cache property that only the environment, context fields and views decide. -/
+def CacheCongr (C : parse.Input → Prop) : Prop :=
+  ∀ {a b : parse.Input}, b.env = a.env → b.context = a.context → b.views = a.views →
+    b.context_reset = a.context_reset → b.context_source = a.context_source → b.generations = a.generations → C a → C b
+
+theorem cachedContextOK_congr : CacheCongr CachedContextOK := fun he hc hg' hr hs hg h => h.congr he hc hg hr hs hg'
+
+theorem cacheTracked_congr : CacheCongr CacheTracked := fun he hc hv hr hs hg h => h.congr he hc hv hr hs hg
+
 /-- A step that changes only the terms, keeping them well formed, every cell and the unpacked level map. -/
+theorem StepFrame.ofTerms {C : parse.Input → Prop} {U : U32 → Prop} (hC : CacheCongr C) {inp : parse.Input}
+    {t' : term.Terms}
+    (h : StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
+      inp.t.u.map.base.flat = none →
+      StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
+        ArenaExtends inp.t.scope.nodes t'.scope.nodes ∧ ArenaExtends inp.t.scope.«meta» t'.scope.«meta» ∧
+        ArenaExtends inp.t.u.levels t'.u.levels ∧ t'.u.map.base.flat = none) :
+    StepFrame C C U { inp with t := t' } inp := fun rows _ hc => by
+  obtain ⟨hok, hlw, hinst, hxN, hxM, hxL, hmap⟩ := h hc.store hc.levels hc.inst hc.unpacked.2.2.2.1
+  exact ⟨⟨rows, hc.ofTerms hok hlw hinst hxN hxL hmap⟩, InputOuterEq.refl inp, rfl, ContextProgress.refl inp,
+    hC rfl rfl rfl rfl rfl rfl,
+    ⟨arenaVals_prefix_of_extends hc.store.terms.nodesWF hok.terms.nodesWF hxN,
+      arenaVals_prefix_of_extends hc.store.terms.metasWF hok.terms.metasWF hxM,
+      arenaVals_prefix_of_extends hc.levels.mem hlw.mem hxL⟩,
+    NamesPrefix.refl _, fun _ _ h _ => h, fun _ h => h, fun _ _ h => h⟩
+
 theorem TypedFrame.ofTerms {inp : parse.Input} {t' : term.Terms}
     (h : StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
       inp.t.u.map.base.flat = none →
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
         ArenaExtends inp.t.scope.nodes t'.scope.nodes ∧ ArenaExtends inp.t.scope.«meta» t'.scope.«meta» ∧
         ArenaExtends inp.t.u.levels t'.u.levels ∧ t'.u.map.base.flat = none) :
-    TypedFrame { inp with t := t' } inp := fun rows _ hc => by
-  obtain ⟨hok, hlw, hinst, hxN, hxM, hxL, hmap⟩ := h hc.store hc.levels hc.inst hc.unpacked.2.2.2.1
-  exact ⟨⟨rows, hc.ofTerms hok hlw hinst hxN hxL hmap⟩, InputOuterEq.refl inp, rfl, ContextProgress.refl inp,
-    fun h => h.congr rfl rfl rfl rfl rfl rfl,
-    ⟨arenaVals_prefix_of_extends hc.store.terms.nodesWF hok.terms.nodesWF hxN,
-      arenaVals_prefix_of_extends hc.store.terms.metasWF hok.terms.metasWF hxM,
-      arenaVals_prefix_of_extends hc.levels.mem hlw.mem hxL⟩,
-    NamesPrefix.refl _, fun _ _ h _ => h, fun _ h => h, fun _ _ h => h⟩
+    TypedFrame { inp with t := t' } inp :=
+  StepFrame.ofTerms cachedContextOK_congr h
 
 /-- The core of an input carries to one with the same body. -/
 theorem InputCore.sameBody {a b : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)

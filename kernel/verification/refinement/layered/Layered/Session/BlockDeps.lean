@@ -279,4 +279,28 @@ theorem check_dependencies_undo {self self' : parse.Input} {e : U32}
     have h4 : UndoStep { self2 with dep_todo := todo3 } self2 := UndoStep.todo self2 todo3
     exact ((h1.trans h2).trans h3).trans h4
 
+/-- A dependency step keeps the frame. -/
+theorem UndoStep.step {C : parse.Input → Prop} {U : U32 → Prop} (hC : CacheCongr C) {a b : parse.Input}
+    (h : UndoStep b a) : StepFrame C C U b a := fun rows _ hc => by
+  obtain ⟨m, u, t, sp, rfl⟩ := h.shape
+  exact ⟨⟨rows, hc.congr rfl rfl rfl rfl rfl⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl,
+    ContextProgress.refl a, hC rfl rfl rfl rfl rfl rfl, TermsPrefix.refl _, NamesPrefix.refl _,
+    fun _ _ hd _ => hd, fun _ hj => hj, h.undo⟩
+
+/-- A context capture keeps the frame, starting a track at its output. -/
+theorem context_step {C : parse.Input → Prop} {U : U32 → Prop} {inp out : parse.Input} {ctx : synthetic.Context}
+    (h : parse.views.Input.context inp = Result.ok (ctx, out)) (hC : C inp → CacheTracked out) :
+    StepFrame C CacheTracked U out inp := fun rows _ hc => by
+  obtain ⟨ht, he, -, -, ho, hp⟩ := input_context_frame h
+  obtain ⟨shape, -⟩ := input_context_progress h
+  have hv : out.views = inp.views := by rw [shape]
+  have hr : out.root = inp.root := by rw [shape]
+  have hf : out.fingerprints = inp.fingerprints := by rw [shape]
+  have hb : out.base_verdicts = inp.base_verdicts := by rw [shape]
+  have hd : out.dependencies = inp.dependencies := by rw [shape]
+  have hu : out.dependency_undo = inp.dependency_undo := by rw [shape]
+  exact ⟨⟨rows, hc.congr he ht hv hr hf⟩, ho, hb, hp, hC, by rw [ht]; exact TermsPrefix.refl _,
+    by rw [he]; exact NamesPrefix.refl _, fun _ _ hd' _ => by rw [he]; exact hd', fun _ hj => by rw [he]; exact hj,
+    fun _ s hs => by unfold DepUndoOK at hs ⊢; rw [hd, hu]; exact hs⟩
+
 end Layered.Session
