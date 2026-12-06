@@ -344,18 +344,6 @@ axiom core.result.Result.Insts.CoreFmtDebug.fmt
   core.result.Result T E → core.fmt.Formatter → Result ((core.result.Result
     Unit core.fmt.Error) × core.fmt.Formatter)
 
-/-- [core::result::{core::result::Result<T, E>}::map_err::<_, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>, leap_kernel::parse::{leap_kernel::parse::Input}::settle_batch::{closure}<_>>]:
-    Source: '/rustc/library/core/src/result.rs', lines 961:4-963:53
-    Name pattern: [core::result::{core::result::Result<@T, @E>}::map_err]
-    Visibility: public -/
-@[rust_fun "core::result::{core::result::Result<@T, @E>}::map_err"]
-axiom
-  core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure
-  {T0 : Type _} :
-  core.result.Result T0 (error_ast.Error error.Diagnostic) →
-    parse.Input.settle_batch.closure → Result ((core.result.Result T0
-    (error_ast.Error error.Diagnostic)) × parse.Input.settle_batch.closure)
-
 /-- [leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Pages<T>}::get]:
     Source: 'src/storage/page_cache.rs', lines 51:4-53:5 -/
 axiom storage.page_cache.Pages.get
@@ -1037,7 +1025,7 @@ noncomputable def flat.mapped_bytes (backing : flat.Mapped) : Result (Slice Std.
 axiom flat.identity : std.path.Path → Result (core.result.Result (Std.U64 × Std.U64) core.io.error.Error)
 
 /-- The ABI emitted by the stamped kernel's build script. -/
-def flat.fingerprint : Result Std.U64 := ok 0x3da3e0a326dbb57d#u64
+def flat.fingerprint : Result Std.U64 := ok 0x305cb3e4bce3dba5#u64
 
 axiom flat.invalidDataError : Str → core.io.error.Error
 
