@@ -26,7 +26,11 @@ Rust function reads, at every argument it quantifies over.
 - `PtrEqLaw`: a `true` reply of `Arc::ptr_eq` on two images is one allocation, so one image. A
   `false` reply says nothing.
 
-These leave unrelated the page-cache effects of the reads, allocation and timing, and panics.
+These leave unrelated the page-cache effects of the reads, allocation and timing, and panics. The
+prefix reading equates a read of record `i` now with `dec.decode image i` of the model's image
+value, and `FlatVisited` gives one value for the visit's two reads of each flat entry, for its key
+and for the callback (`storage/producer.rs:104–110`, `:117–120`): both hold under stable backing,
+as `PagesReturn` does.
 -/
 
 @[expose] public section
@@ -152,7 +156,7 @@ def DeclVisitLaw : Prop :=
       core.cmp.OrdU32 core.clone.CloneU32 wi si m c = Result.ok (r, c0, c1, c2, c3) →
     ∃ flat loc cf, FlatVisited dec image m flat ∧ LocalEntries m loc ∧
       visitFold wi si ((flat ++ loc).mergeSort (fun a b => decide (a.1.val ≤ b.1.val))) c = Result.ok (r, cf) ∧
-      c0.1 = cf.1 ∧ c2.2.2.2 = cf.2.2.2 ∧ (r = .Ok () → c1.2.2.1 = cf.2.2.1)
+      c0.1 = cf.1 ∧ c3.2.2.2 = cf.2.2.2 ∧ (r = .Ok () → c2.2.2.1 = cf.2.2.1)
 
 /-- `Map::is_overridden_or_removed` (`storage/producer.rs:56–58`). -/
 def OverriddenLaw : Prop :=
