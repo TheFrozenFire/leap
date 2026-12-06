@@ -640,8 +640,7 @@ impl<C: Core> Host for MetaHost<C> {
         handles::app(rt, unsafe { Obj::from_raw(f) }, unsafe { Obj::from_raw(a) }).map(Obj::into_raw)
     }
     fn ext_expr_app_fn(rt: &mut Rt<Self>, o: O, mdata: bool) -> lean_rt::interp::R<O> {
-        let (head, _) = handles::app_spine(rt, unsafe { Ref::from_raw(o) }, mdata)?;
-        Ok(handles::expr(&mut rt.host, head).into_raw())
+        handles::app_fn(rt, unsafe { Ref::from_raw(o) }, mdata).map(Obj::into_raw)
     }
     fn ext_expr_app_num_args(rt: &mut Rt<Self>, o: O, mdata: bool) -> lean_rt::interp::R<usize> {
         handles::app_spine(rt, unsafe { Ref::from_raw(o) }, mdata).map(|(_, n)| n)
