@@ -102,6 +102,33 @@ theorem check_one_ok {t t' : term.Terms} {env1 : env.Environment}
     iterate 7 obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
 
+/-- A worker returns its threaded store on acceptance and the default store on refusal. -/
+def WorkerStorePost (accepted : Prop) (s : nbe.Store) {ε : Type} : core.result.Result Unit ε → Prop
+  | .Ok () => accepted
+  | .Err _ => nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s
+
+/-- A refused check reports the failing job and returns a fresh store, regardless of the budget. -/
+theorem check_one_err_store {t t' : term.Terms} {env1 : env.Environment}
+    {store store' : nbe.Store} {job : parse.Job} {base : Usize × Usize} {err}
+    {budget budget' : parse.CheckingBudget}
+    (h : parse.check_one t env1 store job base budget = Result.ok ((t', store', .Err err), budget')) :
+    nbe.Store.Insts.CoreDefaultDefault.default = Result.ok store' := by
+  unfold parse.check_one at h
+  obtain ⟨⟨t1, store1, r⟩, _, h⟩ := bind_eq_ok h
+  iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases r with
+  | Err _ =>
+    obtain ⟨fresh, defaultStore, h⟩ := bind_eq_ok h
+    iterate 6 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact defaultStore
+  | Ok u =>
+    cases u
+    dsimp only at h
+    split at h
+    · split at h <;> (iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h) <;> cases Result.ok_injective h
+    · cases Result.ok_injective h
+
 /-- Closed `Metalean` typing and single-step `EnvWF` soundness conclusion for a checked declaration
 `(d, value, thm)` at world `W` and generation context `g`. -/
 abbrev DeclMetaleanSound (W : World) (g : GenContextC) (d : env.Decl)
@@ -233,7 +260,7 @@ theorem check_positions_loop_ok (jobs : Slice parse.Job) (order : Slice Usize)
       I t store →
       parse.check_positions_loop jobs order t env1 store covered base budget end_ position =
         Result.ok (t', store', res, covered', budget') →
-      (res = .Ok () → I t' store') ∧
+      WorkerStorePost (I t' store') store' res ∧
       ∀ (r : Usize × Usize) (p : Nat),
         r ∈ covered'.val → r.1.val ≤ p → p < r.2.val →
         (∃ r0 ∈ covered.val, r0.1.val ≤ p ∧ p < r0.2.val) ∨
@@ -254,8 +281,8 @@ theorem check_positions_loop_ok (jobs : Slice parse.Job) (order : Slice Usize)
     | Err e =>
       have hinj := Result.ok_injective h
       simp only [Prod.mk.injEq] at hinj
-      obtain ⟨-, -, rfl, rfl, -⟩ := hinj
-      exact ⟨fun hok => (by cases hok), fun r p hr hlo hhi => .inl ⟨r, hr, hlo, hhi⟩⟩
+      obtain ⟨-, rfl, rfl, rfl, -⟩ := hinj
+      exact ⟨check_one_err_store hco, fun r p hr hlo hhi => .inl ⟨r, hr, hlo, hhi⟩⟩
     | Ok u =>
       cases u
       obtain ⟨cov1, hcov1, h⟩ := bind_eq_ok h
@@ -272,8 +299,8 @@ theorem check_positions_loop_ok (jobs : Slice parse.Job) (order : Slice Usize)
       · exact .inr hchecked
   · have hinj := Result.ok_injective h
     simp only [Prod.mk.injEq] at hinj
-    obtain ⟨rfl, rfl, -, rfl, -⟩ := hinj
-    exact ⟨fun _ => hI, fun r p hr hlo hhi => .inl ⟨r, hr, hlo, hhi⟩⟩
+    obtain ⟨rfl, rfl, rfl, rfl, -⟩ := hinj
+    exact ⟨hI, fun r p hr hlo hhi => .inl ⟨r, hr, hlo, hhi⟩⟩
 
 /-- `parse::check_positions` (`parse.rs:2582-2605`): threads step invariant `I` across all checked
 positions in `range` and certifies every newly covered position `p` in `covered'` passed
@@ -292,7 +319,7 @@ theorem check_positions_ok {t t' : term.Terms} {env1 : env.Environment}
     (hI : I t store)
     (h : parse.check_positions t env1 store jobs order range covered base budget =
       Result.ok ((t', store', res), covered', budget')) :
-    (res = .Ok () → I t' store') ∧
+    WorkerStorePost (I t' store') store' res ∧
     ∀ (r : Usize × Usize) (p : Nat),
       r ∈ covered'.val → r.1.val ≤ p → p < r.2.val →
       (∃ r0 ∈ covered.val, r0.1.val ≤ p ∧ p < r0.2.val) ∨
@@ -331,7 +358,7 @@ theorem worker_loop_loop_ok {T0 : Type} (RangesInst : parse.Ranges T0)
       I terms store →
       parse.worker_loop_loop RangesInst jobs order ranges terms env1 store base progress covered =
         Result.ok (terms', store', res, ranges', progress', covered') →
-      (res = .Ok () → I terms' store') ∧
+      WorkerStorePost (I terms' store') store' res ∧
       ∀ (r : Usize × Usize) (p : Nat),
         r ∈ covered'.val → r.1.val ≤ p → p < r.2.val →
         (∃ r0 ∈ covered.val, r0.1.val ≤ p ∧ p < r0.2.val) ∨
@@ -350,8 +377,8 @@ theorem worker_loop_loop_ok {T0 : Type} (RangesInst : parse.Ranges T0)
   | none =>
     have hinj := Result.ok_injective h
     simp only [Prod.mk.injEq] at hinj
-    obtain ⟨rfl, rfl, -, -, -, rfl⟩ := hinj
-    exact ⟨fun _ => hI, fun r p hr hlo hhi => .inl ⟨r, hr, hlo, hhi⟩⟩
+    obtain ⟨rfl, rfl, rfl, -, -, rfl⟩ := hinj
+    exact ⟨hI, fun r p hr hlo hhi => .inl ⟨r, hr, hlo, hhi⟩⟩
   | some range =>
     rcases range with ⟨i, j⟩
     simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -372,7 +399,7 @@ theorem worker_loop_loop_ok {T0 : Type} (RangesInst : parse.Ranges T0)
         cases r1 with
         | Err _ => simp [core.result.Result.is_err] at hb
         | Ok u => cases u; rfl
-      have hI1 : I t1 st1 := hI1_ok hr1Ok
+      have hI1 : I t1 st1 := by simpa only [hr1Ok, WorkerStorePost] using hI1_ok
       obtain ⟨hIend, hcovEnd⟩ := ih ranges1 t1 st1 { «at» := i1, budget := cb } cov1
         terms' store' res ranges' progress' covered' hI1 h
       refine ⟨hIend, fun r p hr hlo hhi => ?_⟩
@@ -398,7 +425,7 @@ theorem worker_loop_ok {T0 : Type} (RangesInst : parse.Ranges T0)
     (hI : I terms store)
     (h : parse.worker_loop RangesInst terms env1 store jobs order ranges base progress covered =
       Result.ok ((terms', store', res), ranges', progress', covered')) :
-    (res = .Ok () → I terms' store') ∧
+    WorkerStorePost (I terms' store') store' res ∧
     ∀ (r : Usize × Usize) (p : Nat),
       r ∈ covered'.val → r.1.val ≤ p → p < r.2.val →
       (∃ r0 ∈ covered.val, r0.1.val ≤ p ∧ p < r0.2.val) ∨
@@ -433,7 +460,7 @@ theorem worker_run_ok {R : Type} (RangesInst : parse.Ranges R)
     (hI : I state.terms state.store)
     (h : parse.worker_run RangesInst state progress =
       Result.ok ((res, store', covered), progress')) :
-    (res = .Ok () → ∃ terms', I terms' store') ∧
+    WorkerStorePost (∃ terms', I terms' store') store' res ∧
     ∀ (r : Usize × Usize) (p : Nat),
       r ∈ covered.val → r.1.val ≤ p → p < r.2.val →
       ∃ (orig_idx : Usize) (job : parse.Job) (t0 t1 : term.Terms) (st0 st1 : nbe.Store)
@@ -448,7 +475,7 @@ theorem worker_run_ok {R : Type} (RangesInst : parse.Ranges R)
   simp only [Prod.mk.injEq] at hinj
   obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := hinj
   obtain ⟨hIend, hcov⟩ := worker_loop_ok RangesInst I hStep hI hloop
-  refine ⟨fun hok => ⟨t1, hIend hok⟩, fun r p hr hlo hhi => ?_⟩
+  refine ⟨by cases r1 with | Ok u => cases u; exact ⟨t1, hIend⟩ | Err _ => exact hIend, fun r p hr hlo hhi => ?_⟩
   rcases hcov r p hr hlo hhi with ⟨r0, hr0, _, _⟩ | hchecked
   · simp [alloc.vec.Vec.new] at hr0
   · exact hchecked
@@ -477,6 +504,7 @@ theorem worker_entry_ok {T0 : Type} (RangesInst : parse.Ranges T0)
         I t1 st1)
     (h : parse.worker_entry RangesInst terms env1 store jobs order ranges store_budget =
       Result.ok ((res, store', lr, pan, covered), okFlag)) :
+    WorkerStorePost (∃ t, I t store') store' res ∧
     ∀ (r : Usize × Usize) (p : Nat),
       r ∈ covered.val → r.1.val ≤ p → p < r.2.val →
       ∃ (base : Usize × Usize) (orig_idx : Usize) (job : parse.Job)
@@ -492,10 +520,11 @@ theorem worker_entry_ok {T0 : Type} (RangesInst : parse.Ranges T0)
   cases rc with
   | Err _ =>
     obtain ⟨e, _, h⟩ := bind_eq_ok h
-    obtain ⟨s, _, h⟩ := bind_eq_ok h
+    obtain ⟨s, fresh, h⟩ := bind_eq_ok h
     have hinj := Result.ok_injective h
     simp only [Prod.mk.injEq] at hinj
-    obtain ⟨⟨-, -, -, -, rfl⟩, -⟩ := hinj
+    obtain ⟨⟨rfl, rfl, -, -, rfl⟩, -⟩ := hinj
+    refine ⟨fresh, ?_⟩
     intro r p hr _ _
     simp [alloc.vec.Vec.new] at hr
   | Ok tup =>
@@ -515,8 +544,9 @@ theorem worker_entry_ok {T0 : Type} (RangesInst : parse.Ranges T0)
       parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize.call_once
       at hrun
     simp only [Aeneas.Std.uncurry_apply_pair] at hrun
+    obtain ⟨post, hcov⟩ := worker_run_ok RangesInst I (hStep base hbase) hI hrun
+    refine ⟨post, ?_⟩
     intro r p hr hlo hhi
-    obtain ⟨_, hcov⟩ := worker_run_ok RangesInst I (hStep base hbase) hI hrun
     obtain ⟨orig_idx, job, t0, t1, st0, st1', bud0, bud1, hI0, hord, hjob, hco⟩ :=
       hcov r p hr hlo hhi
     exact ⟨base, orig_idx, job, t0, t1, st0, st1', bud0, bud1, hI0, hbase, hord, hjob, hco⟩

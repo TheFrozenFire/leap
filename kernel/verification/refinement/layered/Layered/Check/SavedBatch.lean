@@ -20,6 +20,27 @@ def WorkerReturns (d : parse.Dispatched) (s : nbe.Store) : Prop :=
     parse.checkers.Handle.wait d.handle = Result.ok result ∧ core.result.Result.ok result = Result.ok received ∧
     parse.settle_worker_outcome received = Result.ok (failure, some s, lr, lost, covered)
 
+/-- A store pushed by the join loop is the store of the outcome returned by this handle. -/
+theorem WorkerReturns.waited {d s} (returned : WorkerReturns d s) :
+    ∃ r lr panic covered, parse.checkers.Handle.wait d.handle = Result.ok (.Ok (r, s, lr, panic, covered)) := by
+  obtain ⟨received, value, failure, lr, lost, covered, wait, get, settle⟩ := returned
+  cases received with
+  | Err err =>
+    cases Result.ok_injective get
+    unfold parse.settle_worker_outcome at settle
+    obtain ⟨_, _, settle⟩ := bind_eq_ok settle
+    cases Result.ok_injective settle
+  | Ok worker =>
+    cases Result.ok_injective get
+    obtain ⟨r, st, large, panic, ran⟩ := worker
+    unfold parse.settle_worker_outcome at settle
+    simp only [Aeneas.Std.uncurry_apply_pair] at settle
+    obtain ⟨_, _, settle⟩ := bind_eq_ok settle
+    have eq := Result.ok_injective settle
+    simp only [Prod.mk.injEq, Option.some.injEq] at eq
+    obtain ⟨_, rfl, _, _, _⟩ := eq
+    exact ⟨_, _, _, _, wait⟩
+
 /-- The saved batch remains a local parameter throughout settlement. The only stores added to the pool come from handles in this iteration. -/
 theorem settle_pool (P : nbe.Store → Prop) (batch : Option parse.PendingBatch) :
     ∀ (iter : alloc.vec.into_iter.IntoIter parse.Dispatched) (t : term.Terms)
@@ -188,6 +209,24 @@ def SavedStore (t : term.Terms) (pb : parse.PendingBatch) (s : nbe.Store) : Prop
   HolderOK t pb.env s.verdict_known s.native ∧
   ∀ job ∈ pb.jobs.val, s.generation = none ∨ s.generation = some job.context.generation →
     ∃ G, StoreInv (staticWorld t pb.env job.context job.context.known) G s pb.env ∧ ∀ lid, G.locals s.context.val lid = none
+
+/-- Refusal and caught panic both return a default store. It is valid at every job of the saved batch. -/
+theorem saved_store_of_default {t pb s} (fresh : nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s) :
+    SavedStore t pb s := by
+  refine ⟨fun ctx heads n member => ?_, fun job _ _ => ⟨Ghost.init, (store_default_inv fresh).1, fun _ => rfl⟩⟩
+  rw [(store_default_spec fresh).2.2.1] at member
+  cases member
+
+theorem refused_worker_saved_store {R : Type} (rangesInst : parse.Ranges R)
+    (catchWorker : ∀ {S O A F : Type} (inst : core.ops.function.FnOnce F (S × O) (A × O))
+      (s : S) (o o' : O) (f : F) (a : A),
+      parse.catch_worker inst s o f = Result.ok (.Ok a, o') → inst.call_once f (s, o) = Result.ok (a, o'))
+    {fork reader initial returned holderTerms pb order jobs ranges budget err lr panic covered flag}
+    (call : parse.worker_entry rangesInst fork reader initial jobs order ranges budget =
+      Result.ok ((.Err err, returned, lr, panic, covered), flag)) :
+    SavedStore holderTerms pb returned := by
+  exact saved_store_of_default (worker_entry_ok rangesInst catchWorker (fun _ _ => True) trivial
+    (fun _ _ _ _ _ _ _ _ _ _ _ _ => trivial) call).1
 
 private theorem extends_of_prefix {α : Type} {a b : verified_arena.Arena α}
     (wa : InMemoryArenaWF a) (wb : InMemoryArenaWF b) (pre : arenaVals a <+: arenaVals b) :

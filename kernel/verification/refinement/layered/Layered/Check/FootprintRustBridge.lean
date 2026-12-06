@@ -550,34 +550,7 @@ private theorem worker_entry_inv_bridge {T0 : Type} (RangesInst : parse.Ranges T
     (h : parse.worker_entry RangesInst terms env1 store jobs order ranges store_budget =
       Result.ok ((.Ok (), store', lr, pan, covered), okFlag)) :
     ∃ terms', I terms' store' := by
-  unfold parse.worker_entry at h
-  obtain ⟨base, hbase, h⟩ := bind_eq_ok h
-  obtain ⟨⟨rc, prog⟩, hcw, h⟩ := bind_eq_ok h
-  cases rc with
-  | Err _ =>
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    have hinj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hinj
-    cases hinj.1.1
-  | Ok tup =>
-    rcases tup with ⟨r1, st1, cov1⟩
-    simp only [Aeneas.Std.uncurry_apply_pair] at h
-    have hinj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hinj
-    obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ := hinj
-    have hrun := hCatch
-      (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize
-        RangesInst)
-      { terms, store, ranges, env := env1, jobs, order, base }
-      { «at» := 0#usize, budget := { bytes := store_budget, large_release := false } }
-      prog () (.Ok (), st1, cov1) hcw
-    unfold
-      parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize
-      parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize.call_once
-      at hrun
-    simp only [Aeneas.Std.uncurry_apply_pair] at hrun
-    exact (worker_run_ok RangesInst I (hStep base hbase) hI hrun).1 rfl
+  exact (worker_entry_ok RangesInst hCatch I hI hStep h).1
 
 /-- Generalized worker invariant allowing `builtins.validate` to extend the worker's private
 `Terms` tail (`TermsPrivExt tBase t`) across arbitrary declarations (including prelude reserved
@@ -641,8 +614,8 @@ private theorem finish_workers_all_jobs_checked_ext {inp inp' : parse.Input} {pb
     hcov idx hidx
   obtain ⟨T0, RangesInst, terms, st, ranges, okFlag, hIinit, hentry⟩ := hWorkers d hd _ hwait
   obtain ⟨base, orig_idx, job, t0, t1, st0, st1, bud0, bud1, hI0, hbase, hord, hjob, hco⟩ :=
-    worker_entry_ok RangesInst hCatch I (hInitImp terms st hIinit)
-      (fun base hbase => hStep terms st base hIinit hbase) hentry r p hr hp1 hp2
+    (worker_entry_ok RangesInst hCatch I (hInitImp terms st hIinit)
+      (fun base hbase => hStep terms st base hIinit hbase) hentry).2 r p hr hp1 hp2
   have horig_eq : orig_idx = u := by
     have hord' : pb.order.val[p]? = some orig_idx := hord
     rw [hpu] at hord'
