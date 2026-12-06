@@ -93,7 +93,7 @@ theorem Kept.typed {a b : parse.Input} (h : Kept a b) : TypedFrame b a := fun ro
     fun c => c.congr hb.env hb.context hb.generations hb.contextReset hb.contextSource hb.views,
     by rw [hb.t]; exact TermsPrefix.refl _, by rw [hb.env]; exact NamesPrefix.refl _,
     fun _ _ hd _ => by rw [hb.env]; exact hd, fun _ hj => by rw [hb.env]; exact hj,
-    fun s hs => by unfold DepUndoOK at hs ⊢; rw [hb.dependencies, hb.dependencyUndo]; exact hs⟩
+    fun _ s hs => by unfold DepUndoOK at hs ⊢; rw [hb.dependencies, hb.dependencyUndo]; exact hs⟩
 
 theorem string_literal_support_kept {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -266,7 +266,7 @@ theorem reserved_recursor_names_typed {inp inp' : parse.Input} {names : Slice U3
     have hb : inp' = { inp with env := inp'.env } := hout
     refine ⟨⟨rows, hco⟩, by rw [hb]; exact InputOuterEq.refl inp, by rw [hb], by rw [hb]; exact ContextProgress.refl inp,
       fun hcached => (reserved_recursor_names_cached hcached hc.keys.tables hc.views.localMap.1 h).1,
-      by rw [hb]; exact TermsPrefix.refl _, hnp, fun m d hd _ => ?_, hjo, fun s hs => ?_⟩
+      by rw [hb]; exact TermsPrefix.refl _, hnp, fun m d hd _ => ?_, hjo, fun _ s hs => ?_⟩
     · show lookupDeclInMap inp'.env.decls m = _
       rw [hdecls]; exact hd
     · rw [hb]; exact hs

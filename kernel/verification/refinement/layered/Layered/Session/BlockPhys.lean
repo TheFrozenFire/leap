@@ -254,7 +254,7 @@ structure StepPost (C C' : parse.Input → Prop) (U : U32 → Prop) (temp inp : 
   keeps : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok (some d) → ¬ U m →
     lookupDeclInMap temp.env.decls m = Result.ok (some d)
   journaled : ∀ snaps, EnvJournaled inp.env snaps → EnvJournaled temp.env snaps
-  depUndo : ∀ s, DepUndoOK inp s → DepUndoOK temp s
+  depUndo : Aeneas.Std.core.option.Option.is_some inp.transaction = true → ∀ s, DepUndoOK inp s → DepUndoOK temp s
 
 /-- A step of `add_typed` from any input with a physical core. -/
 def StepFrame (C C' : parse.Input → Prop) (U : U32 → Prop) (temp inp : parse.Input) : Prop :=
@@ -273,7 +273,7 @@ theorem StepFrame.refl {C : parse.Input → Prop} {U : U32 → Prop} (a : parse.
   fun rows _ hc =>
   ⟨⟨rows, hc⟩, InputOuterEq.refl a, rfl, ContextProgress.refl a, id,
     ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩, ⟨List.prefix_refl _, List.prefix_refl _⟩,
-    fun _ _ h _ => h, fun _ h => h, fun _ h => h⟩
+    fun _ _ h _ => h, fun _ h => h, fun _ _ h => h⟩
 
 theorem TypedFrame.refl (a : parse.Input) : TypedFrame a a := StepFrame.refl a
 
@@ -286,7 +286,8 @@ theorem StepFrame.trans {C₁ C₂ C₃ : parse.Input → Prop} {U : U32 → Pro
       ⟨p₁.terms.1.trans p₂.terms.1, p₁.terms.2.1.trans p₂.terms.2.1, p₁.terms.2.2.trans p₂.terms.2.2⟩,
       ⟨p₁.names.1.trans p₂.names.1, p₁.names.2.trans p₂.names.2⟩,
       fun m d h hu => p₂.keeps m d (p₁.keeps m d h hu) hu,
-      fun snaps h => p₂.journaled snaps (p₁.journaled snaps h), fun s h => p₂.depUndo s (p₁.depUndo s h)⟩
+      fun snaps h => p₂.journaled snaps (p₁.journaled snaps h),
+      fun ht s h => p₂.depUndo (by rw [p₁.outer.2.2.2.2.2.1]; exact ht) s (p₁.depUndo ht s h)⟩
 
 theorem TypedFrame.trans {a b c : parse.Input} (h₁ : TypedFrame b a) (h₂ : TypedFrame c b) : TypedFrame c a :=
   StepFrame.trans h₁ h₂
@@ -333,7 +334,7 @@ theorem TypedFrame.ofTerms {inp : parse.Input} {t' : term.Terms}
     ⟨arenaVals_prefix_of_extends hc.store.terms.nodesWF hok.terms.nodesWF hxN,
       arenaVals_prefix_of_extends hc.store.terms.metasWF hok.terms.metasWF hxM,
       arenaVals_prefix_of_extends hc.levels.mem hlw.mem hxL⟩,
-    NamesPrefix.refl _, fun _ _ h _ => h, fun _ h => h, fun _ h => h⟩
+    NamesPrefix.refl _, fun _ _ h _ => h, fun _ h => h, fun _ _ h => h⟩
 
 /-- The core of an input carries to one with the same body. -/
 theorem InputCore.sameBody {a b : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
@@ -371,11 +372,12 @@ theorem ReturnFrame.of_body {inp mid : parse.Input} {frames : List SavedFrame}
 
 theorem ReturnFrame.of_typed {inp temp mid : parse.Input} {frames : List SavedFrame}
     (hj : EnvJournaled inp.env (frames.reverse.map (·.e0))) (hdu : ∀ s ∈ frames, DepUndoOK inp s)
-    (hcached : CachedContextOK inp) {k : Nat} (tf : StepPost CachedContextOK CachedContextOK (fun _ => False) temp inp k) (hb : SameBody temp mid) :
+    (hcached : CachedContextOK inp) (htrs : frames ≠ [] → core.option.Option.is_some inp.transaction = true) {k : Nat}
+    (tf : StepPost CachedContextOK CachedContextOK (fun _ => False) temp inp k) (hb : SameBody temp mid) :
     ReturnFrame inp mid frames := by
   obtain ⟨o1, o2, o3, o4, -, o6, -, -, -, -, -, o12⟩ := tf.outer
   have hdu' : ∀ s ∈ frames, DepUndoOK mid s := fun s hs => by
-    have h := tf.depUndo s (hdu s hs)
+    have h := tf.depUndo (htrs (List.ne_nil_of_mem hs)) s (hdu s hs)
     unfold DepUndoOK at h ⊢; rw [hb.dependencies, hb.dependencyUndo]; exact h
   exact ⟨by rw [hb.t]; exact tf.terms, by rw [hb.env]; exact tf.names,
     fun k d h => by rw [hb.env]; exact tf.keeps k d h id, by rw [hb.env]; exact tf.journaled _ hj, hdu',
@@ -390,7 +392,8 @@ theorem declare_inductive_frame {inp inp' : parse.Input} {blk : declaration.Indu
     (hroot : inp.root = false) (hcur : inp.views.current = none) (htf : inp.transaction_failed = false)
     (hfresh : declaration.identical.Input.identical_redeclaration inp (.Inductive blk) = Result.ok (.Ok false))
     (hj : EnvJournaled inp.env (frames.reverse.map (·.e0))) (hdu : ∀ s ∈ frames, DepUndoOK inp s)
-    (hcached : CachedContextOK inp) {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore inp rows k)
+    (hcached : CachedContextOK inp) (htrs : frames ≠ [] → core.option.Option.is_some inp.transaction = true)
+    {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore inp rows k)
     (hTF : ∀ r0 temp, inductive.add_typed inp blk = Result.ok (r0, temp) → TypedFrame temp inp)
     (h : declaration.Input.declare inp (.Inductive blk) = Result.ok (res, inp')) :
     (∃ rows', InputCore inp' rows' k) ∧ ReturnFrame inp inp' frames ∧
@@ -403,7 +406,7 @@ theorem declare_inductive_frame {inp inp' : parse.Input} {blk : declaration.Indu
     have tf := hTF _ _ ha rows k hc
     have hb : SameBody temp (failOn res { temp with checks := s, count := c }) :=
       (SameBody.finish s c).trans (SameBody.of_failOn _ _)
-    refine ⟨?_, ReturnFrame.of_typed hj hdu hcached tf hb, ?_⟩
+    refine ⟨?_, ReturnFrame.of_typed hj hdu hcached htrs tf hb, ?_⟩
     · obtain ⟨rows', hc'⟩ := tf.core
       exact ⟨rows', hc'.sameBody hb⟩
     · cases r0 with
