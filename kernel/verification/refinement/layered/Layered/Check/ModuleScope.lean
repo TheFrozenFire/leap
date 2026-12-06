@@ -183,10 +183,11 @@ theorem literal_dependencies_spellings {inp : parse.Input} {names : Slice Str}
 theorem spelling_total {inp : parse.Input} {rows : U32 → Option env.Decl}
     (hRows : EnvRows inp.env rows)
     (hLocal : inp.views.local.flat = none) (hNames : inp.env.name_map.flat = none)
-    (hOwner : inp.views.owners.base = none)
     (hClosure : ∀ cur, inp.views.current = some cur →
       ∃ closure, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index inp.views.closures
-        (UScalar.cast .Usize cur) = ok closure) (text : Str) :
+        (UScalar.cast .Usize cur) = ok closure) (text : Str)
+    (hOwner : ∀ key, nameGet inp.env text = ok (some key) →
+      ∃ entry, storage.packed.OwnerMap.lookup_entry inp.views.owners key = ok entry) :
     ∃ v, parse.views.Input.spelling inp text = ok v := by
   have hName : ∃ o, nameGet inp.env text = ok o := by
     unfold nameGet storage.Map.get
@@ -212,7 +213,7 @@ theorem spelling_total {inp : parse.Input} {rows : U32 → Option env.Decl}
       have hRow := hRows.map n
       unfold lookupDeclInMap at hRow
       rw [hRow, bind_ok]
-      obtain ⟨_, hVisible⟩ := visible_total ⟨_, owner_lookup_local hOwner n⟩ hClosure
+      obtain ⟨_, hVisible⟩ := visible_total (hOwner n hGet) hClosure
       cases rows n <;> simp [hVisible, bind_ok, core.bool.Bool.then_some]
     · exact ⟨none, by simp [hEq, core.bool.Bool.then_some]⟩
 
