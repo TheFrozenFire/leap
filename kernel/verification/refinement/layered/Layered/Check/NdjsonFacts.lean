@@ -263,4 +263,101 @@ theorem const_record_m1Facts (hArcB : ArcBaseGetMutLaw) (hArc : ArcGetMutLaw) {p
   · exact LiteralAdmission.grow_cells hokM hdepM hlitM hxP (fun u h => h) rfl (fun nm _ sp => sp)
   · exact hjM.transport rfl hxP hdeadM
 
+theorem NodeBelow.mono {a b : verified_arena.Arena expr_ast.Node} (hx : ArenaExtends a b) {root e : U32}
+    (h : NodeBelow (arenaCell a) root e) : NodeBelow (arenaCell b) root e := by
+  induction h with
+  | root => exact .root
+  | child _ hxa hc ih => exact .child ih (hx _ _ hxa) hc
+
+/-- The declarations stay closed over fewer cells: every walk through the smaller arena is a walk through the
+larger one. -/
+theorem DeclsClosed.shrink {t t' : term.Terms} {ev : env.Environment} (h : DeclsClosed t' ev)
+    (hx : ArenaExtends t.scope.nodes t'.scope.nodes) : DeclsClosed t ev where
+  partialShape := h.partialShape
+  consts m d hd root mem n hr := h.consts m d hd root mem n (hr.mono hx)
+  blockMeta := h.blockMeta
+  nat m d hd root mem e k hb hc := h.nat m d hd root mem e k (hb.mono hx) (hx _ _ hc)
+  str m d hd root mem e x hb hc := h.str m d hd root mem e x (hb.mono hx) (hx _ _ hc)
+
+/-- The literal support stays admitted over fewer cells and fewer marks. -/
+theorem LiteralAdmission.shrink {a b : parse.Input} (h : LiteralAdmission a)
+    (hx : ArenaExtends b.t.scope.nodes a.t.scope.nodes) (hmark : ∀ u, DepMarked b u → DepMarked a u)
+    (hflag : b.string_package = a.string_package) (hsp : ∀ nm, Spelled a.env nm → Spelled b.env nm) :
+    LiteralAdmission b := by
+  refine ⟨fun hf nm mem => hsp nm (h.cached (hflag.symm.trans hf) nm mem), fun root nm hm hl => ?_⟩
+  obtain ⟨e, hb, hlit⟩ := hl
+  refine hsp nm (h.memo root nm (hmark root hm) ⟨e, hb.mono hx, ?_⟩)
+  rcases hlit with ⟨⟨k, hk⟩, hn⟩ | ⟨⟨x, hxs⟩, hn⟩
+  · exact .inl ⟨⟨k, hx _ _ hk⟩, hn⟩
+  · exact .inr ⟨⟨x, hxs |> hx _ _⟩, hn⟩
+
+/-- A quotient record line (`commit_inner` of a quotient primitive) keeps the entry facts, given the cached context
+and the dependency marks at its output: with the write log open, `record` declares the primitive
+(`quotient_declsClosed`) and finishes its package, and the rewind restores the input's cells, over which the
+declarations and the literal support stay closed. -/
+theorem quot_record_m1Facts (hArc : ArcGetMutLaw) {pre post m1 mid : parse.Input}
+    {v : json.Value} {e : env.Environment} {d : env.Decl} {kind : Str} {k : String}
+    {rows : U32 → Option env.Decl}
+    (hnt : NameTablesOK pre.env) (hok : StoreOK pre.t.u.levels pre.t.scope) (hlw : LevelArenaWF pre.t.u.levels)
+    (hinst : InstOK pre.t) (hE : EnvOK pre.t pre.env pre.context rows) (hroot : pre.root = false)
+    (hk : d.kind = .Quot k) (hks : ∃ x, StdModel.strOfString k = Result.ok x)
+    (hdead : ∀ j ∈ pre.jobs.val, j.context.live = false) (hF : M1InputFacts pre)
+    (hcache : CachedContextOK post) (hdepOut : DepClosed post)
+    (hc : parse.Input.commit_inner pre (.Other v) = Result.ok (.Ok (), post))
+    (hlog : env.Environment.log_writes pre.env = Result.ok e)
+    (hrec : parse.Input.record { pre with env := e } v = Result.ok (.Ok (), mid))
+    (hqd : quotient.declare { pre with env := e } d kind = Result.ok (.Ok (), m1))
+    (hfp : parse.Input.finish_package m1 (.Ok ()) = Result.ok (.Ok (), mid)) :
+    M1InputFacts post := by
+  obtain ⟨wl, rfl⟩ := log_writes_env hlog
+  rcases commit_inner_frame hc with hct | ⟨v', self1, nodes, lv, e', self2, written, e1, t, hct, hck, hlw', hrec', htw,
+    hrw, -, rfl⟩
+  · unfold parse.Input.commit_term at hct; cases (Prod.mk.inj (Result.ok_injective hct)).1
+  unfold parse.Input.commit_term at hct
+  obtain ⟨hv, rfl⟩ := Prod.mk.inj (Result.ok_injective hct)
+  cases hv
+  rw [hlw'] at hlog
+  cases Result.ok_injective hlog
+  rw [hrec] at hrec'
+  cases (Prod.mk.inj (Result.ok_injective hrec')).2
+  have he1 := take_writes_env htw
+  subst he1
+  obtain ⟨-, hdc, hfl, hb, hdep, hlit, hj⟩ := hF
+  -- the input with the write log open
+  have hntA : NameTablesOK { pre.env with written := wl } := hnt.congr_get rfl rfl rfl (fun _ => rfl)
+  have hEA : EnvOK pre.t { pre.env with written := wl } pre.context rows := hE.env_congr rfl rfl rfl rfl
+  have hdcA : DeclsClosed pre.t { pre.env with written := wl } :=
+    hdc.intern hnt hntA rfl (ArenaExtends.refl _) (ArenaExtends.refl _) ⟨le_rfl, fun _ _ => .inl rfl⟩
+  have hlitA : LiteralAdmission ({ pre with env := { pre.env with written := wl } } : parse.Input) :=
+    ⟨fun hf nm m => hlit.cached hf nm m, fun root nm hm hl => hlit.memo root nm hm hl⟩
+  -- the primitive and its package
+  obtain ⟨hdcQ, hdepQ, hlitQ⟩ := quotient_declsClosed (inp := { pre with env := { pre.env with written := wl } })
+    hntA hok hlw hinst hEA hdcA hdep hlitA hroot hk hks hqd
+  obtain ⟨hxQ, hokQ, hjobsQ⟩ := quotient_grows (inp := { pre with env := { pre.env with written := wl } })
+    hntA hok hlw hinst hEA hroot hk hks hqd
+  have hflQ := quotient_nameMapFlat (inp := { pre with env := { pre.env with written := wl } }) hntA hroot hqd
+  obtain ⟨hdcM, -, hlitM⟩ := finish_package_facts hfp hdcQ hdepQ hlitQ
+  obtain ⟨-, htF, heF, hjF, -⟩ := finish_package_ok hfp
+  -- the rewind restores the input's cells
+  have hn := checkpoint_nodes hok.terms.nodesWF hck
+  obtain ⟨-, -, -, hcells⟩ := terms_rewind_nodes_ok hArc hok (by rw [htF]; exact hokQ) (by rw [htF]; exact hxQ) hn hrw
+  have hxS : ArenaExtends t.scope.nodes mid.t.scope.nodes := fun i x h => by
+    rw [hcells] at h
+    rw [htF]
+    exact hxQ i x h
+  have hxP : ArenaExtends pre.t.scope.nodes t.scope.nodes := fun i x h => by rw [hcells]; exact h
+  refine ⟨hcache, ?_, ?_, ?_, hdepOut, ?_, ?_⟩
+  · have h1 : DeclsClosed t mid.env := hdcM.shrink hxS
+    exact ⟨h1.partialShape, h1.consts, h1.blockMeta, h1.nat, h1.str⟩
+  · show mid.env.name_map.flat = none
+    rw [heF, hflQ]
+    exact hfl
+  · show mid.base_verdicts.2.contents.entries = []
+    rw [finish_package_base hfp, (quotient_declare_outer_tables hqd).1.1.base]
+    exact hb
+  · exact LiteralAdmission.shrink (a := mid) hlitM hxS (fun u h => h) rfl (fun nm sp => sp)
+  · refine hj.transport ?_ hxP hdead
+    show mid.jobs = pre.jobs
+    rw [hjF, hjobsQ]
+
 end Layered.Check

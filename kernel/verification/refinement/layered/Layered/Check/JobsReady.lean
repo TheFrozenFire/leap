@@ -190,16 +190,15 @@ theorem install_any_jobsReady {inp out : parse.Input} {d : env.Decl} {value : Op
     · exact install_flagged_jobsReady (.inr hp) hj hdead h
   · exact install_flagged_jobsReady (.inl hu) hj hdead h
 
-/-- `quotient::declare` at a session input keeps the queued jobs ready: it queues no job, and its checks and the
-validation of the primitive's row only grow the store. -/
-theorem quotient_jobsReady {inp out : parse.Input} {d : env.Decl} {kind : Str} {k : String}
+/-- `quotient::declare` at a session input only grows the store: its checks and the validation of the primitive's
+row extend the cells and keep the store's invariants. -/
+theorem quotient_grows {inp out : parse.Input} {d : env.Decl} {kind : Str} {k : String}
     {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hnt : NameTablesOK inp.env) (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t) (henv : EnvOK inp.t inp.env ctx rows)
     (hroot : inp.root = false) (hk : d.kind = .Quot k) (hks : ∃ x, StdModel.strOfString k = Result.ok x)
-    (hj : JobsReady inp) (hdead : ∀ j ∈ inp.jobs.val, j.context.live = false)
     (h : quotient.declare inp d kind = Result.ok (.Ok (), out)) :
-    JobsReady out ∧ ∀ j ∈ out.jobs.val, j.context.live = false := by
+    ArenaExtends inp.t.scope.nodes out.t.scope.nodes ∧ StoreOK out.t.u.levels out.t.scope ∧ out.jobs = inp.jobs := by
   have hELive := envOK_live_of_nameTablesOK henv hnt
   obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, hsig, -⟩ :=
     quotient_declare_sound hok hlw hinst hELive hk hks hroot h
@@ -216,11 +215,24 @@ theorem quotient_jobsReady {inp out : parse.Input} {d : env.Decl} {kind : Str} {
     (fun key row hget => by
       obtain ⟨raw, hraw, -⟩ := henv.tyClosed key row ((env_get_rows hrowsC key row).mp hget)
       exact ⟨raw, hraw⟩) hsig
-  obtain ⟨-, -, -, xV, -⟩ := builtinsValidateFrame _ _ _ _ _ _ validate okP lwP instP
+  obtain ⟨okV, -, -, xV, -⟩ := builtinsValidateFrame _ _ _ _ _ _ validate okP lwP instP
   have hcP := quotient_primitive_frame primitive
   have hjobs : out.jobs = inp.jobs := by rw [returned, hcP]
-  have ht : out.t = t := by rw [returned]
-  exact ⟨hj.transport hjobs (by rw [ht]; exact xP.trans xV) hdead, fun j hj' => hdead j (by rw [← hjobs]; exact hj')⟩
+  subst returned
+  exact ⟨xP.trans xV, okV, hjobs⟩
+
+/-- `quotient::declare` at a session input keeps the queued jobs ready: it queues no job, and its checks and the
+validation of the primitive's row only grow the store. -/
+theorem quotient_jobsReady {inp out : parse.Input} {d : env.Decl} {kind : Str} {k : String}
+    {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
+    (hnt : NameTablesOK inp.env) (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
+    (hinst : InstOK inp.t) (henv : EnvOK inp.t inp.env ctx rows)
+    (hroot : inp.root = false) (hk : d.kind = .Quot k) (hks : ∃ x, StdModel.strOfString k = Result.ok x)
+    (hj : JobsReady inp) (hdead : ∀ j ∈ inp.jobs.val, j.context.live = false)
+    (h : quotient.declare inp d kind = Result.ok (.Ok (), out)) :
+    JobsReady out ∧ ∀ j ∈ out.jobs.val, j.context.live = false := by
+  obtain ⟨hx, -, hjobs⟩ := quotient_grows hnt hok hlw hinst henv hroot hk hks h
+  exact ⟨hj.transport hjobs hx hdead, fun j hj' => hdead j (by rw [← hjobs]; exact hj')⟩
 
 /-- `Input::declare` of a constant or a quotient primitive at an idle session input keeps the queued jobs ready: an
 installed constant through `install_any_jobsReady`, a quotient primitive through `quotient_jobsReady` and
