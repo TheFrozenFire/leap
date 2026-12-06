@@ -279,31 +279,31 @@ impl MapPool {
 /// The bits of the largest traversal cache the pool keeps for reuse, so that one large traversal does not hold its
 /// memory afterwards.
 const TCACHE_KEEP_BITS: u32 = 18;
-/// The bits of a new traversal cache, as large as most traversals need, so that it seldom grows; it grows fourfold
-/// whenever it is half full.
+/// The bits of a new traversal cache, as large as most traversals need, so that it seldom grows; it grows fourfold.
 const TCACHE_MIN_BITS: u32 = 16;
 
 /// A memo from a term and a caller-supplied key to a term, by linear probing. The key identifies the binder offset
 /// during a traversal or the receiving context during free-variable translation. A generation invalidates old
 /// entries. The memo is exact: it keeps every entry of the current traversal, so that what a traversal visits, and
 /// the units it counts, depend on the term alone, not on term numbering or earlier traversals (ideas/heartbeats.md,
-/// rule 6).
+/// rule 6). It grows when a key's probe runs past [`TCACHE_PROBE`] slots.
 pub struct TCache {
     slots: Box<[(u64, u32, u32)]>,
     shift: u32,
-    puts: usize,
     generation: u32,
     /// Level lists already substituted in this traversal (universe instantiation).
     pub lists: Vec<(u32, u32)>,
 }
 
+/// The slots a key's probe may take before the cache grows.
+const TCACHE_PROBE: usize = 8;
+
 impl TCache {
     fn new() -> Box<TCache> {
-        Box::new(TCache { slots: vec![(0, 0, 0); 1 << TCACHE_MIN_BITS].into_boxed_slice(), shift: 64 - TCACHE_MIN_BITS, puts: 0, generation: 0, lists: Vec::new() })
+        Box::new(TCache { slots: vec![(0, 0, 0); 1 << TCACHE_MIN_BITS].into_boxed_slice(), shift: 64 - TCACHE_MIN_BITS, generation: 0, lists: Vec::new() })
     }
     fn begin(&mut self) {
         self.lists.clear();
-        self.puts = 0;
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
             self.slots.fill((0, 0, 0));
@@ -328,11 +328,11 @@ impl TCache {
         }
         self.get_after(i, key)
     }
-    /// [`TCache::get`] past a first slot that holds another key.
+    /// [`TCache::get`] past a first slot that holds another key, within the probe's reach, where `put` places keys.
     #[inline(never)]
     fn get_after(&self, mut i: usize, key: u64) -> Option<Expr> {
         let mask = self.slots.len() - 1;
-        loop {
+        for _ in 1..TCACHE_PROBE {
             i = (i + 1) & mask;
             let (k, v, g) = self.slots[i];
             if g != self.generation {
@@ -342,40 +342,39 @@ impl TCache {
                 return Some(Expr(v));
             }
         }
+        None
     }
     #[inline]
     pub fn put(&mut self, e: Expr, off: u32, r: Expr) {
-        // At most half full: a miss scans few slots.
-        if (self.puts + 1) * 2 > self.slots.len() {
-            self.grow();
-        }
         let key = (e.0 as u64) | (off as u64) << 32;
-        if self.insert(key, r.0) {
-            self.puts += 1;
-        }
-    }
-    /// Whether `key` was new.
-    #[inline]
-    fn insert(&mut self, key: u64, v: u32) -> bool {
         let i = self.slot(key);
         let (k, _, g) = self.slots[i];
         if g != self.generation || k == key {
-            self.slots[i] = (key, v, self.generation);
-            return g != self.generation;
+            self.slots[i] = (key, r.0, self.generation);
+        } else {
+            self.put_after(i, key, r.0);
         }
-        self.insert_after(i, key, v)
     }
-    /// [`TCache::insert`] past a first slot that holds another key.
+    /// [`TCache::put`] past a first slot that holds another key: the next free slot within the probe's reach, else
+    /// the cache grows.
     #[inline(never)]
-    fn insert_after(&mut self, mut i: usize, key: u64, v: u32) -> bool {
+    fn put_after(&mut self, mut i: usize, key: u64, v: u32) {
         let mask = self.slots.len() - 1;
-        loop {
+        for _ in 1..TCACHE_PROBE {
             i = (i + 1) & mask;
             let (k, _, g) = self.slots[i];
             if g != self.generation || k == key {
                 self.slots[i] = (key, v, self.generation);
-                return g != self.generation;
+                return;
             }
+        }
+        self.grow();
+        let i = self.slot(key);
+        let (k, _, g) = self.slots[i];
+        if g != self.generation || k == key {
+            self.slots[i] = (key, v, self.generation);
+        } else {
+            self.put_after(i, key, v);
         }
     }
     #[inline(never)]
@@ -387,7 +386,7 @@ impl TCache {
         self.generation = 1;
         for (k, v, g) in old.iter().copied() {
             if g == generation {
-                self.insert(k, v);
+                self.put(Expr(k as u32), (k >> 32) as u32, Expr(v));
             }
         }
     }
