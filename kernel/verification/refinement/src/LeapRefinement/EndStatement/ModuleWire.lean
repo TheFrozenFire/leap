@@ -8,8 +8,8 @@ resolved nor range-checked here, and `resolveRef` is a separate helper. State-de
 and partial-recheck guards) belong to `ReceiverAt`.
 
 Every guard `decodeSection` enforces is checked by the Rust section reader
-(`kernel/src/artifact/{wire,manifest,arena,decls,mod}.rs`), with no narrowing beyond what the
-reader checks:
+(`kernel/src/artifact/{wire,manifest,arena,decls,mod}.rs` at `f7b82d7bdb`), with no narrowing
+beyond what the reader checks:
 - magic `"leap-kernel-section"` and version `2` (`manifest.rs:63`, `wire.rs:3-4`);
 - strict boolean flags (`0`/`1`) and valid UTF-8 text (`wire.rs:54-60,80-82`);
 - strict discriminant tags for provenance (`manifest.rs:69-74`), names/levels/terms (`arena.rs`),
