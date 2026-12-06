@@ -180,6 +180,8 @@ import Layered.Check.WorkerSignatureFrame
 import Layered.Session.DeclsCut
 import Layered.Session.ReadyRows
 import Layered.Session.ValidateMap
+import Layered.Check.M4Framing
+import Layered.Check.M4Views
 
 /-!
 # Layered Verification Root Target
