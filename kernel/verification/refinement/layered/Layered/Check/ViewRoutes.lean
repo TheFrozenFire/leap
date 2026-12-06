@@ -8,27 +8,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 
 namespace Layered.Check
 
-/-- The owner overlay can fall through to the mapped index. A decoded
-index with words supplies a return for every key, including a miss. -/
-theorem owner_lookup_total {owners : storage.packed.OwnerMap}
-    (index : ∀ base, owners.base = some base → (alloc.sync.Arc.deref base).declIndex.words.isSome)
-    (key : U32) : ∃ entry, storage.packed.OwnerMap.lookup_entry owners key = ok entry := by
-  unfold storage.packed.OwnerMap.lookup_entry
-  rw [hashmap_get _ core.cmp.EqU32 U32.Insts.CoreHashHash (f := id) (fun _ => rfl)
-    U32.Insts.CoreHashHash lawfulEq_u32 owners.local key, bind_ok]
-  simp only [id_eq]
-  cases ((owners.local.contents.entries.find? fun p => decide (p.1 = key)).map Prod.snd) with
-  | some entry => exact ⟨some entry, rfl⟩
-  | none =>
-    cases baseAt : owners.base with
-    | none => exact ⟨none, by simp [baseAt, core.option.Option.as_ref, bind_ok]⟩
-    | some base =>
-      obtain ⟨words, buffer⟩ := Option.isSome_iff_exists.mp (index base baseAt)
-      simp only [baseAt, core.option.Option.as_ref, bind_ok, lift, alloc.sync.Arc.deref,
-        storage.packed.MappedOwnerBase.get, storage.packed.DenseIndex.as_slice]
-      rw [buffer, bind_ok]
-      exact ⟨_, rfl⟩
-
 theorem visible_owned {views : parse.views.ModuleViews} {cur owner row n : U32}
     (hCurrent : views.current = some cur)
     (hOwner : storage.packed.OwnerMap.lookup_entry views.owners n = ok (some (owner, row))) :
