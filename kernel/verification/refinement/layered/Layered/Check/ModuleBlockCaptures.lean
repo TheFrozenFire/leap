@@ -216,6 +216,21 @@ theorem nested_bind_capture {input output : parse.Input} {nested : inductive.Nes
   · simpa only [← localsAt] using selectedLocals
   · simpa only [← bindersAt] using atBind
 
+/-- The binder keeps the declaration and visibility tables of its entry,
+and its returned cache comes from the actual context capture. -/
+theorem nested_bind_keeps_scope {input output : parse.Input} {nested : inductive.Nested}
+    {expr bound : U32} {lambda : Bool}
+    (call : nested.bind input expr lambda = Result.ok (bound, output)) :
+    output.env = input.env ∧ output.views = input.views ∧
+      (CachedContextOK input → CachedContextOK output) := by
+  obtain ⟨capture, _, _, _, _, _, _, returned⟩ := nested_bind_capture call
+  refine ⟨by rw [returned]; exact capture.fields.2.1, by rw [returned]; exact capture.module_view.2, ?_⟩
+  intro cache
+  have cached := (input_context_cached cache capture.capture).2.2
+  obtain ⟨_, _, _, taken, _, _⟩ := package_store_fields capture.selectStore
+  rw [returned, taken]
+  exact cached
+
 /-- Fixed spelling at the binder is read from the package used at that
 discovery stage, where auxiliary name allocation may have advanced the table. -/
 theorem nested_bind_spelling {input output : parse.Input} {nested : inductive.Nested}
