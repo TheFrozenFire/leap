@@ -19,43 +19,44 @@ theorem known_new_nonlive {ev : env.Environment} {ctx : synthetic.Context} (hl :
     nbe.Known.new ev ctx = ok ctx.known := by
   simp [nbe.Known.new, synthetic.known, hl]
 
-theorem nameGet_total {ev : env.Environment} (unpacked : ev.name_map.flat = none) (text : Str) :
-    ∃ o, nameGet ev text = ok o := by
-  unfold nameGet storage.Map.get
-  simp only [alloc.sync.Arc.deref]
-  rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str _ text, bind_ok]
-  cases ((ev.name_map.local.contents.entries.find? (fun p => decide (id p.1 = text))).map Prod.snd) with
-  | none => exact ⟨none, by simp [unpacked, core.option.Option.is_none]⟩
-  | some v => exact ⟨some v, rfl⟩
+theorem PackageCapture.spelling_agrees {entry : parse.Input} (p : PackageCapture entry)
+    (cache : CachedContextOK entry) (unpacked : entry.env.name_map.flat = none) (route : SpellingRouteTotal entry)
+    {rows : U32 → Option env.Decl} (table : EnvRows entry.env rows) : SpellingAgrees p.taken p.ctx := by
+  intro text fixed
+  obtain ⟨reset, source, cached⟩ := input_context_cached cache p.capture
+  obtain ⟨shape, context, _⟩ := input_context_progress p.capture
+  obtain ⟨result, spelling⟩ := spelling_returns table unpacked route fixed
+  have reached : parse.views.Input.spelling p.captured text = ok result := by rw [shape]; exact spelling
+  have read := cached.2.2.2 reset source text fixed result reached
+  obtain ⟨_, _, _, taken, _⟩ := package_store_fields p.selectStore
+  rw [taken, context]
+  change synthetic.resolve p.captured.env p.captured.context text = parse.views.Input.spelling p.captured text
+  exact read.trans reached.symm
 
-/-- At a capture from an input with a clean cache, idle views and unpacked name map, a spelling the
-captured context resolves to a slot names a present row. -/
+/-- A captured spelling can drop a raw LIVE slot. A positive result
+still names the same raw key. -/
+theorem SpellingAgrees.resolve_live {inp : parse.Input} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
+    (agreement : SpellingAgrees inp ctx) (table : EnvRows inp.env rows)
+    {text : Str} (fixed : SpellingText text) {result : Option U32}
+    (captured : synthetic.resolve inp.env ctx text = ok result) :
+    result = none ∨ synthetic.resolve inp.env synthetic.Context.LIVE text = ok result := by
+  cases result with
+  | none => exact .inl rfl
+  | some key =>
+    have read := (agreement text fixed).symm.trans captured
+    have lookup := (spelling_positive table read).1
+    exact .inr (by rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE]), lookup, bind_ok])
+
+/-- A positive spelling in the captured context names a present row in
+the actual view. -/
 theorem PackageCapture.resolve_present {entry : parse.Input} (p : PackageCapture entry)
-    (cache : CachedContextOK entry) (unpacked : entry.env.name_map.flat = none)
-    (idle : entry.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash entry.views.local = ok 0#usize)
-    {rows : U32 → Option env.Decl} (hr : EnvRows entry.env rows) :
+    (cache : CachedContextOK entry) (unpacked : entry.env.name_map.flat = none) (route : SpellingRouteTotal entry)
+    {rows : U32 → Option env.Decl} (table : EnvRows entry.env rows) :
     ∀ text, SpellingText text → ∀ n, synthetic.resolve entry.env p.ctx text = ok (some n) → (rows n).isSome := by
-  intro text hst n hn
-  obtain ⟨hreset, hsrc, cache'⟩ := input_context_cached cache p.capture
-  obtain ⟨shape, hctx, -⟩ := input_context_progress p.capture
-  have he : p.captured.env = entry.env := by rw [shape]
-  have hv : p.captured.views = entry.views := by rw [shape]
-  obtain ⟨o, ho⟩ := nameGet_total unpacked text
-  have hsp := spelling_idle_rows (inp := p.captured) (by rw [he]; exact hr) (by rw [hv]; exact idle)
-    (by rw [hv]; exact localLen) (by rw [he]; exact ho)
-  have hres := cache'.2.2.2 hreset hsrc text hst _ hsp
-  rw [he, ← hctx, hn] at hres
-  cases o with
-  | none => cases Result.ok_injective hres
-  | some m =>
-    simp only [Option.bind_some] at hres
-    split at hres
-    · rename_i hm
-      cases Option.some.inj (Result.ok_injective hres)
-      exact hm
-    · cases Result.ok_injective hres
+  intro text fixed n resolves
+  have read := p.spelling_agrees cache unpacked route table text fixed
+  rw [p.fields.2.1, resolves] at read
+  exact (spelling_positive (p.fields.2.1.symm ▸ table) read.symm).2.1
 
 theorem spellings_val : synthetic.SPELLINGS.val = spellingStrings.map toStr := by
   unfold synthetic.SPELLINGS spellingStrings

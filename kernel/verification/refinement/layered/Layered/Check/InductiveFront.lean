@@ -43,9 +43,7 @@ theorem inductive_generate_inner_of_front
     (hE3 : EnvOK recorded.t input3.env synthetic.Context.LIVE rows)
     (cached3 : CachedContextOK input3) (hrst3 : input3.context_reset = false)
     (hsrc3 : input3.context_source = (input3.env.synthetic_installs, input3.views.current, input3.views.generation))
-    (hflat3 : input3.env.name_map.flat = none) (hcur3 : input3.views.current = none)
-    (hloc3 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input3.views.local = Result.ok 0#usize)
+    (hflat3 : input3.env.name_map.flat = none) (hroute3 : SpellingRouteTotal input3)
     (base3 : HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2)
     (hnt3 : NameTablesOK input3.env) (hrecR : ∀ rn ∈ recnames.val, RecGood input3.env rn)
     (hlw3 : LevelArenaWF input3.t.u.levels)
@@ -276,7 +274,9 @@ theorem inductive_generate_inner_of_front
       NameTablesOK ck3.en.env ∧
       WorldExtends (engineWorld ck1.en) (engineWorld { ck3.en with known := ck1.en.known }) ∧
       ArenaExtends inp2.t.scope.nodes ck1.en.t.scope.nodes ∧
-      TeleScoped (fun _ => False) pqs ∧ ValueFree ck1.en.locals pqs := by
+      TeleScoped (fun _ => False) pqs ∧ ValueFree ck1.en.locals pqs ∧
+      SpellingAgrees p1.taken p1.ctx ∧ SpellingAgrees p2.taken p2.ctx ∧
+      SpellingAgrees p3.taken p3.ctx ∧ SpellingAgrees p4.taken p4.ctx := by
   have he2 : inp2.env = input3.env := by rw [hinp2]
   have hctx2 : inp2.context = input3.context := by rw [hinp2]
   have hb2 : inp2.base_verdicts = input3.base_verdicts := by rw [hinp2]
@@ -312,7 +312,8 @@ theorem inductive_generate_inner_of_front
   subst hi0i
   have T : CacheTrack inp2 inp2 :=
     CacheTrack.start (by rw [hinp2]; exact cached3) (by rw [hinp2]; exact hrst3) (by rw [hinp2]; exact hsrc3)
-      (by rw [hinp2]; exact hcur3) (by rw [hinp2]; exact hloc3) (by rw [he2]; exact hflat3)
+      (hroute3.of_frame (by rw [hinp2]) (fun _ _ => by rw [he2]))
+      (by rw [he2]; exact hflat3)
       (by rw [he2]; exact hE3.table) (by rw [he2]; exact hnt3)
   have hrlen : (alloc.vec.Vec.deref inds).val.length ≤ (alloc.vec.Vec.deref recnames).val.length := by
     rw [vec_deref_val, vec_deref_val, hrecLen, hnames, List.length_map]
@@ -322,7 +323,7 @@ theorem inductive_generate_inner_of_front
     hX13, hX13k, hxNi1, hxN13, hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3, hinv5, hlw5, hX35, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7sc, ht7ip,
     hxL57, hinv7, hX57, ho7, hm7, ht7, hev7, hctx7, hbt7, hbf7, hp7, htys7, hcls7, ⟨crs, hcrs7⟩, hlen7, hkEq, hbt,
     hbf, hokO, hlwO, hinstO, hresO, hxNO, hxLO, hxN5O, hxL5O, hxN8O, hxL8O, hxL78, hnmO, hntO, hknO, hstO, hRowO,
-    hkeepO, hEO, hDeclRec, hDeclNames, hfromO, hkeysO, hOutEq, -⟩ :=
+    hkeepO, hEO, hDeclRec, hDeclNames, hfromO, hkeysO, hOutEq, -, scopes⟩ :=
     generate_inner_ok nativeAuthorizedFrame hauth hccr (inp := inp2) (inds := alloc.vec.Vec.deref inds)
       (ctors := alloc.vec.Vec.deref ctors) (recnames := alloc.vec.Vec.deref recnames) (G := G2) hok2 hlw2 hinst2
       hE2 (by rw [he2]; exact hnt3)
@@ -467,6 +468,6 @@ theorem inductive_generate_inner_of_front
     hEO, hDeclRec, hDeclNames, hfromO, hkeysO, hOutEq,
     ⟨selfRec, Pv, Is.map (·.2.2), Miv, Rs, Is, by rw [hsn, hEqDeref], by rw [hsu, hEqDeref], hsk, hRecs, by rw [← hEqDeref]; exact hDeclOut⟩,
     hTail ds ck5 names hokO hlwO hinstO hresO hxN0O hxL0O hxN5O hxL5O hnm0O hntO (by rw [hknO, he2]) hstO hholdO
-      hds1 hDeclRec hRowO hgf hDeclNames hDeclInd hindF4 hEO, by simpa only [vec_deref_val] using hlitP, hKS, hnt3k, hX13k, hxNi1, hTP1, hvf1⟩
+      hds1 hDeclRec hRowO hgf hDeclNames hDeclInd hindF4 hEO, by simpa only [vec_deref_val] using hlitP, hKS, hnt3k, hX13k, hxNi1, hTP1, hvf1, scopes⟩
 
 end Layered.Check

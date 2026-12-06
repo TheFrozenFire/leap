@@ -1479,7 +1479,9 @@ private theorem declare_inductives_outer_eq {s s' : parse.Input} {is0 : Slice in
   unwind hd
   exact hLoop _ _ s (r0, s') hd
 
-private theorem declare_checked_inductives_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
+/-- Provisional former installation writes the environment over the fixed
+module view. The generated loop puts rows without invoking view naming. -/
+theorem declare_checked_inductives_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
     {cs0 : Slice inductive.Ctor} {names : Slice U32} {rec : Bool} {res0 : U32} {ils : Slice U32} {r0}
     (hd : inductive.declare_checked_inductives s is0 cs0 names rec res0 ils = Result.ok (r0, s')) :
     GenFrame s' s := by
@@ -1509,7 +1511,9 @@ private theorem declare_checked_inductives_outer_eq {s s' : parse.Input} {is0 : 
     | inl _ => cases Result.ok_injective hd; exact h0
     | inr _ => cases Result.ok_injective hd; exact h0
 
-private theorem declare_constructors_outer_eq {s s' : parse.Input} {cs0 : Slice inductive.Ctor}
+/-- Constructor installation writes the same provisional environment with
+the routing and visibility fields in force at entry. -/
+theorem declare_constructors_outer_eq {s s' : parse.Input} {cs0 : Slice inductive.Ctor}
     {np : Usize} {r0}
     (hd : inductive.declare_constructors s cs0 np = Result.ok (r0, s')) :
     GenFrame s' s := by
