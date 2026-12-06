@@ -9,14 +9,30 @@ refinement = audit.parent / "refinement"
 stamp = (refinement / "generated/Kernel/Generated.stamp").read_text()
 calls = (refinement / "src/LeapRefinement/EndStatement/Calls.lean").read_text()
 check = checker["check"]
-check(stamp, calls)
+repo = audit.parents[2]
+digest = checker["generated_digest"](lambda path: (repo / path).read_bytes())
+check(stamp, calls, digest)
+
+
+def reject(stamp_text, generated, reason):
+    try:
+        check(stamp_text, calls, generated)
+    except ValueError as error:
+        if reason not in str(error):
+            raise
+        print(error)
+    else:
+        raise SystemExit(f"missing rejection: {reason}")
+
+
 for field, key in checker["FIELDS"].items():
     lines = [line + "x" if line.startswith(key + " ") else line for line in stamp.splitlines()]
-    try:
-        check("\n".join(lines), calls)
-    except ValueError as error:
-        if f"expected {field} :=" not in str(error):
-            raise
-        print(f"rejected changed {key} at {field}")
-    else:
-        raise SystemExit(f"accepted a changed {key}")
+    reject("\n".join(lines), digest, f"expected {field} :=")
+reject(stamp.replace("patches none", "patches patch:123"), digest, "expected patches none")
+reject(stamp.replace("mode whole", "mode slice"), digest, "expected mode whole")
+for name in ("Types.lean", "Funs.lean"):
+    def changed(path):
+        content = (repo / path).read_bytes()
+        return content + b"\n" if path.endswith("/" + name) else content
+
+    reject(stamp, checker["generated_digest"](changed), "differs from the committed")
