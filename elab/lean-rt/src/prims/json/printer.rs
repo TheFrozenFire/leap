@@ -115,7 +115,7 @@ impl Queue<'_> {
 
 crate::prim! {
     /// `Lean.Json.compress (j)`.
-    fn compress(rt, j: Obj<Json>) -> Obj<Str> {
+    fn compress(rt) for crate::overrides::JsonCompress => (j) -> Obj<Str> {
         let queue = Queue { kinds: vec![0], values: vec![j.borrow()], keys: Vec::new() };
         Ok(Obj::string_of(&queue.render(String::new())))
     }
@@ -127,7 +127,7 @@ crate::prim! {
         let (acc, q) = (acc.borrow(), q.borrow());
         let field = |i| q.field(i).downcast::<Array<Any>>().map_err(crate::interp::Trap);
         let kinds = field(0)?.iter().map(|k| k.unbox()).collect();
-        let values = q.field(1).downcast::<Array<Json>>().map_err(crate::interp::Trap)?.iter().collect();
+        let values = q.field(1).check_shape::<Array<Json>>().map_err(crate::interp::Trap)?.iter().collect();
         let keys = q.field(2).downcast::<Array<Str>>().map_err(crate::interp::Trap)?.iter().collect();
         let queue = Queue { kinds, values, keys };
         Ok(Obj::string_of(&queue.render(acc.as_str().to_owned())))
@@ -135,7 +135,7 @@ crate::prim! {
 }
 
 pub fn register<H: Host>(rt: &mut Rt<H>) {
-    rt.over_typed("Lean.Json.compress", compress());
+    rt.over_sig(compress());
     rt.over_typed("_private.Lean.Data.Json.Printer.0.Lean.Json.compress.go", compress_go());
 }
 

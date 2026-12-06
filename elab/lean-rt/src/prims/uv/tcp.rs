@@ -113,7 +113,8 @@ extern "C" fn on_send<H: Host>(req: *mut uv_req_t, status: i32) {
 }
 crate::prim! {
     /// `Socket.send (socket : @&) (data : Array ByteArray)`: the promise of the write.
-    pub(crate) fn tcp_send(rt, sock: Ref<Handle<Socket>>, data: Obj<Array<ByteArray>>, _w: Erased) -> Obj {
+    pub(crate) fn tcp_send(rt, sock: Ref<Handle<Socket>>, data: Obj<Array<Any>>, _w: Erased) -> Obj {
+        let data = data.downcast_elements::<ByteArray>().map_err(crate::interp::Trap)?;
         let s = sock.state();
         let promise = new_promise(rt);
         if data.borrow().is_empty() {

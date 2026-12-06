@@ -912,6 +912,12 @@ pub fn new_promise<H: Host>(rt: &mut Rt<H>) -> Obj<Promise> {
     unsafe { Obj::from_raw(cell(rt, PROMISE, task, bx(0))).cast() }
 }
 
+/// A promise argument of a plain primitive: a promise cell, which holds its result task.
+impl<'a> crate::typed::Plain for Ref<'a, Promise> {
+    #[inline(always)]
+    fn decode(w: u64) -> R<Self> { crate::typed::lent_as(w, |o| o.object_kind() == ObjKind::Promise, "a promise") }
+}
+
 impl<'a> Ref<'a, Promise> {
     /// The promise's result task.
     pub fn task(self) -> Ref<'a> {

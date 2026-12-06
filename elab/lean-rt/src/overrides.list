@@ -266,3 +266,9 @@ Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lea
 Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.SimpTheorems.addSimpTheorem.spec_0.spec_1 as DiscrTreeAlterSimpTheorem
 Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_1 as DiscrTreeAlterSimproc
 _private.Init.Data.Array.Basic.0.Array.forIn'Unsafe.loop._at_.Lean.Compiler.LCNF.FixedParams.evalApp.spec_5 as LcnfFixedParamsEvalAppLoop
+Array.mk as ArrayMk
+String.mk as StringMk
+String.ofList as StringOfList
+Lean.Name.beq as NameBeq
+Lean.Json.compress as JsonCompress
+Leap.realizeValueIsolated as LeapRealizeValueIsolated

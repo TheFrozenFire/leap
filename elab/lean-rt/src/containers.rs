@@ -402,14 +402,16 @@ unsafe fn sarray_copy(o: O, cap: usize) -> O {
     }
 }
 
+/// Whether `o` is a scalar array of `E`s.
+#[inline(always)]
+fn is_scalar_array_of<E>(o: O) -> bool {
+    // SAFETY: a heap object's header gives its kind, and a scalar array's its element size.
+    !is_scalar(o) && unsafe { tag(o) == SCALAR_ARRAY && sarray_elem(o) == size_of::<E>() }
+}
+
 impl<E: Elem> crate::verified::Shape for ScalarArray<E> {
     fn shape(o: O, _: &mut crate::verified::Shapes) -> Result<(), String> {
-        // SAFETY: a heap object's header gives its kind, and a scalar array's its element size.
-        if !is_scalar(o) && unsafe { tag(o) == SCALAR_ARRAY && sarray_elem(o) == size_of::<E>() } {
-            Ok(())
-        } else {
-            Err(format!("a scalar array of {}-byte elements", size_of::<E>()))
-        }
+        if is_scalar_array_of::<E>(o) { Ok(()) } else { Err(format!("a scalar array of {}-byte elements", size_of::<E>())) }
     }
 }
 
@@ -560,6 +562,15 @@ fn checked_boxed(r: Ref<'_>, n: usize) {
     let _ = (r, n);
 }
 
+impl crate::verified::Shape for Float {
+    fn shape(o: O, _: &mut crate::verified::Shapes) -> Result<(), String> {
+        match crate::verified::Ctor::of(o) {
+            crate::verified::Ctor::Heap { tag: 0, objs: 0, size } if size >= 16 => Ok(()),
+            c => Err(format!("a boxed Float: {c}")),
+        }
+    }
+}
+
 impl<'a> Ref<'a, Float> {
     #[inline(always)]
     pub fn value(self) -> f64 {
@@ -659,6 +670,42 @@ impl<'a, U> Ref<'a, U> {
         // SAFETY: an external object, whose kind word says what it owns.
         unsafe { (external_kind(o) == T::KIND).then(|| Ref::from_raw(o).cast()) }
     }
+}
+
+impl Obj<Array<Any>> {
+    /// The array as one of `T`s, each element checked to be one in its outermost object ([`Ref::downcast`]): for
+    /// elements whose contents are scalars (`ByteArray`, `Float`), the whole check.
+    pub fn downcast_elements<T: crate::verified::Shape>(self) -> Result<Obj<Array<T>>, String> {
+        for e in self.borrow().iter() {
+            e.downcast::<T>()?;
+        }
+        // SAFETY: each element was checked to be a `T`.
+        Ok(unsafe { self.cast() })
+    }
+}
+
+/// The runtime containers a plain primitive takes ([`crate::typed::Plain`]): decoding one checks the object's kind, and
+/// what it holds is erased or scalars, read through accessors of that kind.
+macro_rules! plain_container {
+    ($([$($g:tt)*] $t:ty, $what:literal, |$o:ident| $is:expr;)*) => {$(
+        impl<'a, $($g)*> crate::typed::Plain for Ref<'a, $t> {
+            #[inline(always)]
+            fn decode(w: u64) -> crate::interp::R<Self> { crate::typed::lent_as(w, |$o| $is, $what) }
+        }
+        impl<$($g)*> crate::typed::Plain for Obj<$t> {
+            #[inline(always)]
+            fn decode(w: u64) -> crate::interp::R<Self> { crate::typed::given_as(w, |$o| $is, $what) }
+        }
+    )*};
+}
+plain_container! {
+    [] Str, "a string", |o| o.object_kind() == ObjKind::String;
+    [] crate::view::Nat, "a natural number", |o| o.is_scalar() || o.object_kind() == ObjKind::BigNum;
+    [] Int, "an integer", |o| o.is_scalar() || o.object_kind() == ObjKind::BigNum;
+    [] Array<Any>, "an array", |o| o.object_kind() == ObjKind::Array;
+    [E: Elem] ScalarArray<E>, "a scalar array of its element size", |o| is_scalar_array_of::<E>(o.raw());
+    [T: ExternalKind] External<T>, "an external object of its kind", |o| o.external::<T>().is_some();
+    [] crate::view::Opt<Any>, "an option", |o| (o.is_scalar() && o.unbox() == 0) || (o.object_kind() == ObjKind::Ctor(1) && o.num_objs() == 1);
 }
 
 /// An external object that Lean code sees as a value of `For`: it reads its constructor and fields through the host's
