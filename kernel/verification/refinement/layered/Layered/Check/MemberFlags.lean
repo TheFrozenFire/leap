@@ -245,7 +245,10 @@ theorem install_rules_flags {inp out : parse.Input} {decls : Slice env.Decl} {U 
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
-  exact install_rules_loop_flags U _ _ _ h (fun d hd => hU d (by simpa [sliceRest] using hd)) R hR
+  obtain ⟨input1, hloop, h⟩ := bind_eq_ok h
+  obtain ⟨s, -, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact install_rules_loop_flags U _ _ _ hloop (fun d hd => hU d (by simpa [sliceRest] using hd)) R hR
 
 /-- `Recursors::declarations`' loop gives each recursor its family's flag. -/
 theorem declarations_loop_flags (self : inductive.Recursors) (inds : Slice inductive.Ind)
