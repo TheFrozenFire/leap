@@ -248,7 +248,7 @@ theorem install_rules_flags {inp out : parse.Input} {decls : Slice env.Decl} {U 
   obtain ⟨input1, hloop, h⟩ := bind_eq_ok h
   obtain ⟨s, -, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact install_rules_loop_flags U _ _ _ hloop (fun d hd => hU d (by simpa [sliceRest] using hd)) R hR
+  exact install_rules_loop_flags U _ inp input1 hloop (fun d hd => hU d (by simpa [sliceRest] using hd)) R hR
 
 /-- `Recursors::declarations`' loop gives each recursor its family's flag. -/
 theorem declarations_loop_flags (self : inductive.Recursors) (inds : Slice inductive.Ind)
