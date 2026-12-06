@@ -1059,7 +1059,7 @@ mod tests {
     }
 
     lean_rt::prim! {
-        fn predicate[](rt: FindHost, x: Obj<lean::Expr>) -> Obj<Nat> {
+        fn predicate[](rt: FindHost, x: Obj) -> Obj<Nat> {
             let x = x.borrow().addr();
             rt.host.visited.push(x);
             let step = if rt.host.extended {

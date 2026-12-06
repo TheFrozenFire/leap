@@ -93,7 +93,9 @@ mod tests {
     }
 
     lean_rt::prim! {
-        fn pre[C: Core](rt: H<C>, e: Obj<lean::Expr>, _mctx: Obj<lean::MetaContext>, _ms: Obj<StRef<lean::MetaState>>, cctx: Obj<lean::CoreContext>, _cs: Obj<StRef<lean::CoreState>>, _w: Erased) -> Obj<IoResult<lean::TransformStep>> {
+        fn pre[C: Core](rt: H<C>, e: Obj, _mctx: Obj, _ms: Obj, cctx: Obj, _cs: Obj, _w: Erased) -> Obj<IoResult<lean::TransformStep>> {
+            let e = e.borrow().downcast::<lean::Expr>().map_err(lean_rt::interp::Trap)?.to_owned();
+            let cctx = cctx.borrow().downcast::<lean::CoreContext>().map_err(lean_rt::interp::Trap)?.to_owned();
             let ExprView::Bvar(bvar) = e.borrow().view(rt)? else { unreachable!("the fixture visits bound variables") };
             let index = bvar.de_bruijn_index(rt)?.to_machine().expect("fixture bound variable index");
             STEPS.with_borrow_mut(|log| log.push((index, cctx.borrow().curr_rec_depth().to_machine().expect("fixture recursion depth"))));
