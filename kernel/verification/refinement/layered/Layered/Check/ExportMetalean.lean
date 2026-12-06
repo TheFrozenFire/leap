@@ -608,7 +608,6 @@ theorem inductive_add_export_metalean_sound
                                   (I.params ++ I.indices s)) ∧
                               TeleWF L₀.E (fun _ => True) I.params (I.indices s))) →
                       BlockNamesFresh (engineWorld ck1.en) (fun c => ∃ occ, L₀.B.resolve c = some occ) inds.val →
-                      KnownSlotPath (engineWorld ck1.en) L₀.E I h0 inds.val →
                       (∀ m occ, L₀.B.resolve m = some occ → (engineWorld ck3.en).authorized m →
                         (engineWorld ck1.en).authorized m) →
                       (∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
@@ -616,11 +615,6 @@ theorem inductive_add_export_metalean_sound
                           c ∈ inds.val.map (·.d.name)) →
                       (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
                         rc.maxBound = 0 ∧ rc.freeBound = 0) →
-                      ((∀ m ∈ inds.val.map (·.d.name), ¬ KnownSlot (engineWorld ck1.en) m) → ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
-                        inductive.literal_has_occ ck3.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
-                            (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
-                          inductive.literal_has_occ ck3.en.env (Array.to_slice term.STRING_LITERAL_NAMES)
-                            (alloc.vec.Vec.deref nm) ≠ Result.ok true) →
                       CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) i0.params (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul inds.slice →
                       ∀ (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
                         (B₁ : BindingTable (L₀.E.snoc (.inductive I)) L₀.pre.step)
@@ -690,13 +684,6 @@ theorem inductive_add_export_metalean_sound
                           litC (L₀.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
                           litC (L₀.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
                           ((L₀.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧ ((L₀.E.snoc (.inductive I))[.nil] ⊢ bf : boolT)) →
-                      (∀ ofL : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                        litC (L₀.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
-                        (∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
-                          ofL = ofL₀.map (.step .refl)) ∨
-                        ∃ strT A : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                          litC (L₀.E.snoc (.inductive I)) B₁ `String List.nil = some strT ∧
-                          ((L₀.E.snoc (.inductive I))[.nil] ⊢ ofL : .forallE A strT.wk)) →
                       (∀ cname op x y r occ rc,
                         (withRows (staticWorld out.t out.env synthetic.Context.LIVE knOut) (blockRows rows ds i0.params ctors.val decls.val dsMeta)).ClassIs cname .Definition →
                         (withRows (staticWorld out.t out.env synthetic.Context.LIVE knOut) (blockRows rows ds i0.params ctors.val decls.val dsMeta)).natOp cname = some op →
@@ -725,7 +712,7 @@ theorem inductive_add_export_metalean_sound
                           (((((L₀.E.snoc (.inductive I)).get (η₀.map (.step .refl))).block.ctors sSort c).ordinary j).level{ls}) (.inl j) →
                         GenericProjOK L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls
                           ((((L₀.E.get η₀).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-                      NewIndPropProjOblig (pre₀ := L₀.pre) I →
+                      NewIndPropProjOblig B₁ →
                       let W₀ := staticWorld input.t input.env synthetic.Context.LIVE kn
                       let W₁ := staticWorld out.t out.env synthetic.Context.LIVE knOut
                       let L_ck1 : LogicalWorld :=
@@ -786,9 +773,9 @@ theorem inductive_add_export_metalean_sound
     exact (validate_all_outer_eq hval').trans ((install_inductive_metadata_outer_eq hmeta').trans (h3.trans
       (h4.trans ((reserved_recursor_names_outer_eq hres').trans ((check_block_literals_outer_eq hlit').trans (h6.trans h7))))))
   intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1 hBlockFoot ι I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch
-    hSingleSub hFormerMatch hFootFresh hKnownPath hAuthBack hCtorFoot hCtorClosed hLitFresh hCtorMatch ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome
+    hSingleSub hFormerMatch hFootFresh hAuthBack hCtorFoot hCtorClosed hCtorMatch ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome
     hDecOnlyProp hext hdecInj hIndRows hCtorRowBind hRecrRows hOldResolve hBuiltin hResolveSafe hResolvesFoot
-    hSpellings hKnown hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hStrNew hNativeSplit hReflect hPropNew
+    hSpellings hKnown hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hNativeSplit hReflect hPropNew
   -- the generated block: the logical step of the block with generated recursors
   have hi0m : i0 ∈ inds.val := List.mem_of_getElem? hi0
   have hi0Unif := hIndU i0 hi0m
@@ -830,10 +817,10 @@ theorem inductive_add_export_metalean_sound
       obtain ⟨dRaw, h1, h2⟩ := Option.map_eq_some_iff.mp hd
       exact ⟨dRaw, h1, h2.symm⟩)
     hL₀ hL₀nd hL₀src hnd0 hSubW1 hkm1 hL_ck1 hBlockFoot hRowW1
-    I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch hSingleSub hFormerMatch hFootFresh hKnownPath hAuthBack hCtorFoot hCtorClosed hLitFresh hCtorMatch
+    I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch hSingleSub hFormerMatch hFootFresh hAuthBack hCtorFoot hCtorClosed hCtorMatch
     ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome hDecOnlyProp hext hdecInj
     hIndRows hCtorRowBind hRecrRows hOldResolve hResolveSafe hResolvesFoot hSpellings hKnown
-    hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hStrNew hNativeSplit hReflect hPropNew
+    hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hNativeSplit hReflect hPropNew
   -- the omitted recursors are fresh recursor names
   have hom : ∀ c ∈ omittedNames decls.val recs.val, c ∈ recnames.val := fun c hc => by
     obtain ⟨hc1, -⟩ := List.mem_filter.mp hc

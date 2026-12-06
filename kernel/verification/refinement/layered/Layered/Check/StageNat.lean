@@ -84,4 +84,20 @@ theorem nat_ctor_slots_empty {ev : env.Environment} {rows3 : U32 → Option env.
       rw [hs3] at hrow
       cases hrow
 
+/-- A family of an accepted block that displays `Nat` has the reserved shape: no parameters and no indices, and
+its constructors display `Nat.zero` and `Nat.succ`. -/
+theorem nat_family_shape {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {d : env.Decl}
+    (hname : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names (UScalar.cast .Usize d.name) =
+      Result.ok (toStr "Nat"))
+    (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
+    ∃ ctors r1 r2 r3 all r4 r5, d.kind = .Inductive 0#usize 0#usize ctors r1 r2 r3 all r4 r5 ∧
+      ∃ z s, (alloc.vec.Vec.deref ctors).val = [z, s] ∧
+        verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names (UScalar.cast .Usize z) =
+          Result.ok (toStr "Nat.zero") ∧
+        verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names (UScalar.cast .Usize s) =
+          Result.ok (toStr "Nat.succ") := by
+  obtain ⟨params, indices, ctors, r1, r2, r3, all, r4, r5, hk, rfl, rfl, -, hm⟩ :=
+    validate_shape_kind hname reserved_shape_nat h
+  exact ⟨ctors, r1, r2, r3, all, r4, r5, hk, ctors_match_nat hm⟩
+
 end Layered.Check

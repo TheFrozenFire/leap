@@ -133,7 +133,8 @@ def IndRowBind {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ
   (∀ c : Fin (ι.nctors s),
     (dec.ctorPerm (.inl s) c).TeleMatch
       (((B.ctors s c).fieldTele B .here Level.param .var).castEnd (Nat.add_assoc ..))
-      (dec.srcFields (.inl s) c)) ∧
+      (dec.srcFields (.inl s) c) ∧
+    Leap.EndStatement.TypedFieldExchange E₀ I dec (.inl s) c) ∧
   (∃ hct : ind.ctors.val.length = ι.nctors s,
     ∀ (j : Nat) (hj : j < ind.ctors.val.length),
       ∃ occC, B₁.resolve (ind.ctors.val[j]'hj) = some occC ∧
@@ -230,36 +231,12 @@ def blockRows (rows : U32 → Option env.Decl) (ds : List env.Decl) (np : Usize)
           Function.update r c.d.name (some (ctorRow np c)))
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)))
 
-/-- Prop-projection motive obligation for the newly admitted inductive block `.here`
-(for `worldAgrees_extend_step_lifted`'s `hPropSplit`). -/
-def NewIndPropProjOblig {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as ⟶ E₀.as}
-    {ι : IndSig} (I : Inductive ζ₀ ι) : Prop :=
-  let E₁ := E₀.snoc (.inductive I)
-  let B := (E₁.get .here).block
-  ∀ (sSort : Fin ι.nsorts) (c : Fin (ι.nctors sSort))
-    (hi : IsEmpty (Fin (ι.nindices sSort))) {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ)
-    (fieldIdx : Fin (ι.ctors sSort c).nfields ⊕ Fin (ι.ctors sSort c).nrecFields),
-    B.level = .zero →
-    (∀ c' : Fin (ι.nctors sSort), c' = c) →
-    match fieldIdx with
-    | .inl f =>
-      (∀ (j : Fin (ι.ctors sSort c).nfields) (_ : j.val < f.val),
-        (((B.ctors sSort c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
-        GenericProjOK E₁ .here (Head.here.map (pre₀.step (entry := .inductive I)).sigs)
-          sSort c hi ls (((B.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-      E₁[B.params{ls}.snoc (.ind .here sSort ls Subst.id hi.elim)] ⊢
-        canonicalProjMotive E₁ .here (Head.here.map (pre₀.step (entry := .inductive I)).sigs)
-          sSort c hi ls Subst.id (.inl f) :
-        .sort (((B.ctors sSort c).ordinary f).level{ls})
-    | .inr r =>
-      (∀ (j : Fin (ι.ctors sSort c).nfields),
-        ((recFieldBaseType E₁ .here sSort c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
-        GenericProjOK E₁ .here (Head.here.map (pre₀.step (entry := .inductive I)).sigs)
-          sSort c hi ls (((B.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-      ∃ u_r : Level ℓ,
-        E₁[B.params{ls}.snoc (.ind .here sSort ls Subst.id hi.elim)] ⊢
-          canonicalProjMotive E₁ .here (Head.here.map (pre₀.step (entry := .inductive I)).sigs)
-            sSort c hi ls Subst.id (.inr r) : .sort u_r
+/-- Prop-projection motive obligation for the newly admitted inductive block `.here` under each of its decorations
+in `B₁` (for `worldAgrees_extend_step_lifted`'s `hPropSplit`). -/
+def NewIndPropProjOblig {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+    {pre₁ : punitEnv.as ⟶ (E₀.snoc (.inductive I)).as} (B₁ : BindingTable (E₀.snoc (.inductive I)) pre₁) : Prop :=
+  ∀ dec : IndBlockDecor (E₀.snoc (.inductive I)) .here, B₁.indDecor .here = some dec →
+    Leap.SessionTheory.PropProjMotiveOKForDecor (E₀.snoc (.inductive I)) pre₁ .here dec
 
 /-- The recursor declarations' certificates a block's recursor rows are read from: the parameter walk of the first
 former, each family's motive certificate and its `InfoIn` locals, the order of all the opened locals, the minor premise
@@ -376,13 +353,8 @@ def CtorRowBind {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive �
           (∀ c' : Fin (ι.nctors sSort), c' = c) →
           (hi : IsEmpty (Fin (ι.nindices sSort))) →
           ∀ dec', B₁.indDecor .here = some dec' →
-            let ret : Expr (ζ₀.snoc (.inductive ι)) ι.nlevels (ι.nparams + ι.allCtorArity (.inl sSort) c) :=
-              .ind .here sSort Level.param (fun p => .var ⟨p.val, by omega⟩) hi.elim
-            ty₀ = hnlevels ▸ (B.params ++ dec'.srcFields (.inl sSort) c).pi ret ∧
-            ∀ (f : Nat) (_ : f < ι.allCtorArity (.inl sSort) c) (bNode : U32),
-              PiBodyAt nodesOut ct.d.ty (ι.nparams + f) bNode →
-              SrcFieldUsed dec' sSort c f →
-              ¬ NodesAvoids nodesOut bNode 0)
+            Leap.SessionTheory.WrittenCtorTele Layered.Session.index E₁ .here (Layered.Session.tableT B₁)
+              (Layered.Session.nodesV nodesOut) ct.d.ty sSort c hi dec' (hnlevels ▸ ty₀))
 
 /-- The family rows' binding obligations: each family name resolves to its family's coordinate, and a block with
 constructors satisfies `IndRowBind`. -/
@@ -447,18 +419,29 @@ def KnownSlot (W : World) (c : U32) : Prop :=
     W.known.string_of_list = some c ∨ W.known.char_ = some c ∨ W.known.char_of_nat = some c ∨
     W.known.list = some c ∨ W.known.list_nil = some c ∨ W.known.list_cons = some c
 
+/-- A name no known constant slot holds fills no `Known` slot. -/
+theorem not_knownSlot {W : World} {m : U32} (h : ∀ i : Nat, (knownOptions W.known)[i]? ≠ some (some m)) :
+    ¬ KnownSlot W m := by
+  intro hk
+  rcases hk with hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk
+  · exact h 0 (by simp [knownOptions, hk])
+  · exact h 1 (by simp [knownOptions, hk])
+  · exact h 2 (by simp [knownOptions, hk])
+  · exact h 10 (by simp [knownOptions, hk])
+  · exact h 11 (by simp [knownOptions, hk])
+  · exact h 3 (by simp [knownOptions, hk])
+  · exact h 4 (by simp [knownOptions, hk])
+  · exact h 5 (by simp [knownOptions, hk])
+  · exact h 6 (by simp [knownOptions, hk])
+  · exact h 7 (by simp [knownOptions, hk])
+  · exact h 8 (by simp [knownOptions, hk])
+  · exact h 9 (by simp [knownOptions, hk])
+
 /-- The block's family names are new in the world `W` of its phase-1 check: none is settled (`resolved`), no
 declared row mentions one, and no family's type mentions one. -/
 def BlockNamesFresh (W : World) (resolved : U32 → Prop) (inds : List inductive.Ind) : Prop :=
   ∀ m ∈ inds.map (·.d.name), ¬ resolved m ∧ (∀ n d, W.decl n = some d → ¬ CRowEdge W n m) ∧
     ∀ ind ∈ inds, ¬ CTermNames W.node ind.d.ty m
-
-/-- How a block's constructor typing is obtained: from its phase-2 certificates when no family name fills a
-`Known` slot, and otherwise (the blocks `Nat`, `String`, `Char`, `List`, whose families the strengthening cannot
-mask) from its direct typing `BlockDirectWF`. -/
-def KnownSlotPath (W : World) {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I : Inductive ζ₀ ι) (h0 : ι.nnested = 0)
-    (inds : List inductive.Ind) : Prop :=
-  (∀ m ∈ inds.map (·.d.name), ¬ KnownSlot W m) ∨ BlockDirectWF E₀ I h0
 
 /-- The world `W` with the declaration rows `R`. -/
 noncomputable def withRows (W : Layered.Nbe.World) (R : U32 → Option env.Decl) : Layered.Nbe.World :=
@@ -780,7 +763,6 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                                   (I.params ++ I.indices s)) ∧
                               TeleWF L₀.E (fun _ => True) I.params (I.indices s))) ∧
                       BlockNamesFresh (engineWorld ck1.en) (fun c => ∃ occ, L₀.B.resolve c = some occ) inds.val ∧
-                      KnownSlotPath (engineWorld ck1.en) L₀.E I h0 inds.val ∧
                       (∀ m occ, L₀.B.resolve m = some occ → (engineWorld ck3.en).authorized m →
                         (engineWorld ck1.en).authorized m) ∧
                       (∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
@@ -788,11 +770,6 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                           c ∈ inds.val.map (·.d.name)) ∧
                       (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
                         rc.maxBound = 0 ∧ rc.freeBound = 0) ∧
-                      ((∀ m ∈ inds.val.map (·.d.name), ¬ KnownSlot (engineWorld ck1.en) m) → ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
-                        inductive.literal_has_occ ck3.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
-                            (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
-                          inductive.literal_has_occ ck3.en.env (Array.to_slice term.STRING_LITERAL_NAMES)
-                            (alloc.vec.Vec.deref nm) ≠ Result.ok true) ∧
                       CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) i0.params (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul inds.slice ∧
                       ∃ (dec : IndBlockDecor (L₀.E.snoc (.inductive I)) .here),
                       B₁.indDecor .here = some dec ∧
@@ -860,13 +837,6 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                           litC (L₀.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
                           litC (L₀.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
                           ((L₀.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧ ((L₀.E.snoc (.inductive I))[.nil] ⊢ bf : boolT)) ∧
-                      (∀ ofL : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                        litC (L₀.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
-                        (∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
-                          ofL = ofL₀.map (.step .refl)) ∨
-                        ∃ strT A : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                          litC (L₀.E.snoc (.inductive I)) B₁ `String List.nil = some strT ∧
-                          ((L₀.E.snoc (.inductive I))[.nil] ⊢ ofL : .forallE A strT.wk)) ∧
                       (∀ cname op x y r occ rc,
                         (withRows (staticWorld out.t out.env synthetic.Context.LIVE knOut) (blockRows rows ds i0.params ctors.val decls.val dsMeta)).ClassIs cname .Definition →
                         (withRows (staticWorld out.t out.env synthetic.Context.LIVE knOut) (blockRows rows ds i0.params ctors.val decls.val dsMeta)).natOp cname = some op →
@@ -895,6 +865,6 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                           (((((L₀.E.snoc (.inductive I)).get (η₀.map (.step .refl))).block.ctors sSort c).ordinary j).level{ls}) (.inl j) →
                         GenericProjOK L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls
                           ((((L₀.E.get η₀).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) ∧
-                      NewIndPropProjOblig (pre₀ := L₀.pre) I)))))
+                      NewIndPropProjOblig B₁)))))
 
 end Layered.Check
