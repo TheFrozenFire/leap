@@ -4,6 +4,7 @@ import Layered.Check.NativeFrame
 import Layered.Check.FlushFrames
 import Layered.Check.PackageContext
 import Layered.Check.DeclareFrames
+import Layered.Check.NdjsonDeps
 
 /-!
 # Facts of Single Kernel Calls
@@ -199,18 +200,26 @@ theorem flush_nameMapFlat
 /-! ### The fresh input -/
 
 /-- What the declaration entries read of an input beside `M1InputCoupled`: the cached context, closed
-declarations, the unpacked name map and an empty base verdict map. The base verdicts are written only by
-`Input::new`, with an empty map, and by `thaw`; the M1 and NDJSON streams start at `Input.new` and never thaw,
-so the map stays empty. An input that came from `thaw` does not satisfy this predicate. -/
+declarations, the unpacked name map, an empty base verdict map, the dependency marks closed over declared
+constants and the literal support of the marked roots and the cached string flag spelled.
+
+The base verdicts are written only by `Input::new`, with an empty map, and by `thaw`; the M1 and NDJSON streams
+start at `Input.new` and never thaw, so the map stays empty. An input that came from `thaw` does not satisfy this
+predicate.
+
+The dependency marks hold of unfailed inputs only: a refused walk leaves marks whose descendants it never
+checked, and the refused declaration fails the input until a rollback restores the marks. `M1InputCoupled`
+requires `transaction_failed = false`. A spelled name stays spelled because the environment only grows and the
+idle view of `M1InputCoupled` masks nothing. -/
 def M1InputFacts (inp : parse.Input) : Prop :=
   CachedContextOK inp ∧ DeclsClosed inp.t inp.env ∧ inp.env.name_map.flat = none ∧
-    inp.base_verdicts.2.contents.entries = []
+    inp.base_verdicts.2.contents.entries = [] ∧ DepClosed inp ∧ Layered.Session.LiteralAdmission inp
 
 /-- An empty base verdict map has a holder at every term arena and environment. -/
 theorem M1InputFacts.baseHolder {inp : parse.Input} (h : M1InputFacts inp) :
     HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 := by
   intro _ _ m hm
-  rw [h.2.2.2] at hm
+  rw [h.2.2.2.1] at hm
   cases hm
 
 private theorem map_default_flat {K V : Type} {m : storage.Map K V}
@@ -248,7 +257,8 @@ private theorem input_new_parts {threads : core.num.nonzero.NonZero Usize core.n
     ∃ (ev : env.Environment) (c : synthetic.Context) (gen : U64) (names : Array (Option U32) 25#usize),
       env.Environment.new = Result.ok ev ∧ synthetic.Context.new gen names = Result.ok c ∧
       inp.env = ev ∧ inp.context = c ∧ inp.context_reset = true ∧
-      inp.base_verdicts.2.contents.entries = [] := by
+      inp.base_verdicts.2.contents.entries = [] ∧ inp.recording_deps = false ∧ inp.string_package = false ∧
+      ∀ u, memoFlag inp.dependencies u = false := by
   unfold parse.Input.new at hnew
   obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨ev, he, hnew⟩ := bind_eq_ok hnew
@@ -261,12 +271,12 @@ private theorem input_new_parts {threads : core.num.nonzero.NonZero Usize core.n
   unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
   obtain ⟨_, -, hhm⟩ := bind_eq_ok hhm
   cases Result.ok_injective hhm
-  exact ⟨ev, c, _, _, he, hc, rfl, rfl, rfl, rfl⟩
+  exact ⟨ev, c, _, _, he, hc, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl⟩
 
 /-- `parse.Input.new` starts with the facts the declaration entries read. -/
 theorem input_new_facts {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {inp : parse.Input} (hnew : parse.Input.new threads = Result.ok inp) : M1InputFacts inp := by
-  obtain ⟨ev, c, gen, names, he, hc, hev, hctx, hreset, hbase⟩ := input_new_parts hnew
+  obtain ⟨ev, c, gen, names, he, hc, hev, hctx, hreset, hbase, hrec, hstr, hmemo⟩ := input_new_parts hnew
   have hkn : nbe.Known.new inp.env inp.context = Result.ok inp.context.known := by
     have hcl := (knownOK_of_context_new (ev := ev) hc).1
     rw [hctx]
@@ -278,10 +288,24 @@ theorem input_new_facts {threads : core.num.nonzero.NonZero Usize core.num.niche
     rw [hECtx.table.map m] at hd
     cases Result.ok_injective hd
   refine ⟨⟨by rw [hctx]; exact knownResolutions_of_context_new hc, hlive, by rw [hgen0, hcgen0],
-    fun h => by rw [hreset] at h; cases h⟩, ?_, by rw [hev]; exact env_new_nameMapFlat he, ?_⟩
+    fun h => by rw [hreset] at h; cases h⟩, ?_, by rw [hev]; exact env_new_nameMapFlat he, hbase, ?_, ?_⟩
   · exact ⟨fun m d hd _ => (hnone m d hd).elim, fun m d hd => (hnone m d hd).elim,
       fun m d hd => (hnone m d hd).elim, fun m d hd => (hnone m d hd).elim, fun m d hd => (hnone m d hd).elim⟩
-  · exact hbase
+  · unfold DepClosed
+    simp only [hrec, Bool.false_eq_true, ↓reduceIte]
+    refine ⟨fun u _ hm _ => ?_, fun u hm => ?_, fun j _ => hmemo j⟩
+    · unfold MarkedB at hm
+      rw [hmemo] at hm
+      cases hm
+    · unfold MarkedB at hm
+      rw [hmemo] at hm
+      cases hm
+  · refine ⟨fun h => (by rw [hstr] at h; cases h), fun root _ hm _ => ?_⟩
+    unfold DepMarked at hm
+    simp only [hrec, Bool.false_eq_true, ↓reduceIte] at hm
+    unfold MarkedB at hm
+    rw [hmemo] at hm
+    cases hm
 
 /-! ### The base verdicts
 
@@ -678,5 +702,135 @@ theorem declare_base {inp inp' : parse.Input} {d : declaration.Declaration}
   rcases registration with rfl | ⟨_, _, -, -, hreg⟩
   · exact hc
   · exact (register_installed_base hreg).trans hc
+
+/-! ### The name map
+
+Calls that intern no name keep the environment's name map as it is. -/
+
+theorem put_nameMap {ev ev' : env.Environment} {d : alloc.sync.Arc env.Decl}
+    (h : env.Environment.put ev d = Result.ok ev') : ev'.name_map = ev.name_map := by
+  unfold env.Environment.put at h
+  split at h
+  · obtain ⟨⟨m, back⟩, hdm, h⟩ := bind_eq_ok h
+    simp only [lift, bind_ok] at h
+    obtain ⟨m1, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact (decls_mut_back hdm m1).2.2.2.2.1
+  · simp only [lift, bind_ok] at h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨m, back⟩, hdm, h⟩ := bind_eq_ok h
+    obtain ⟨m1, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact (decls_mut_back hdm m1).2.2.2.2.1
+
+theorem insert_arc_nameMap {ev : env.Environment} {d : alloc.sync.Arc env.Decl} {p}
+    (h : env.Environment.insert_arc ev d = Result.ok p) : p.2.name_map = ev.name_map := by
+  unfold env.Environment.insert_arc at h
+  unwind h using [put_nameMap]
+  all_goals first
+    | (cases Result.ok_injective h; rfl)
+    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+
+theorem insert_nameMap {ev : env.Environment} {d : env.Decl} {p}
+    (h : env.Environment.insert ev d = Result.ok p) : p.2.name_map = ev.name_map := by
+  unfold env.Environment.insert at h
+  simp only [lift, bind_ok] at h
+  exact insert_arc_nameMap h
+
+theorem snapshot_for_checking_nameMap {ev : env.Environment} {p}
+    (h : env.Environment.snapshot_for_checking ev = Result.ok p) : p.2.name_map = ev.name_map := by
+  unfold env.Environment.snapshot_for_checking at h
+  unwind h
+  all_goals (cases Result.ok_injective h; rfl)
+
+theorem retire_snapshot_nameMap {ev ev' : env.Environment} {lease : env.SnapshotLease}
+    (h : env.Environment.retire_snapshot ev lease = Result.ok ev') : ev'.name_map = ev.name_map := by
+  unfold env.Environment.retire_snapshot at h
+  unwind h
+  all_goals (cases Result.ok_injective h; rfl)
+
+theorem release_batch_nameMap {inp out : parse.Input} {b : parse.PendingBatch}
+    (h : parse.Input.release_batch inp b = Result.ok out) : out.env.name_map = inp.env.name_map := by
+  unfold parse.Input.release_batch at h
+  unwind h using [retire_snapshot_nameMap]
+  all_goals (cases Result.ok_injective h; clear_steps; simp_all only [])
+
+theorem pooled_store_nameMap {inp : parse.Input} {p : nbe.Store × parse.Input}
+    (h : parse.Input.pooled_store inp = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
+  unfold parse.Input.pooled_store at h
+  unwind h
+  all_goals (cases Result.ok_injective h; rfl)
+
+private theorem join_abandoned_loop_nameMap :
+    ∀ iter (inp out : parse.Input), parse.Input.join_abandoned_loop iter inp = Result.ok out →
+      out.env.name_map = inp.env.name_map := by
+  partial_induct parse.Input.join_abandoned_loop
+  intro loop ih iter inp out h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; rfl)
+    | (have := ih _ _ _ h; clear_steps; simp_all only [])
+
+theorem join_abandoned_nameMap {inp out : parse.Input} {ds : alloc.vec.Vec parse.Dispatched}
+    (h : parse.Input.join_abandoned inp ds = Result.ok out) : out.env.name_map = inp.env.name_map := by
+  unfold parse.Input.join_abandoned at h
+  obtain ⟨iter, -, h⟩ := bind_eq_ok h
+  exact join_abandoned_loop_nameMap iter inp out h
+
+private theorem dispatch_loop_nameMap {W T1 : Type} {i1 i2} :
+    ∀ iter (inp : parse.Input) (work : T1) dispatched p,
+      @parse.Input.dispatch_loop W T1 i1 i2 iter inp work dispatched = Result.ok p →
+      p.2.env.name_map = inp.env.name_map := by
+  partial_induct parse.Input.dispatch_loop
+  intro loop ih iter inp work dispatched p h
+  unwind h using [pooled_store_nameMap, join_abandoned_nameMap]
+  all_goals first
+    | (cases Result.ok_injective h; rfl)
+    | (have := ih _ _ _ _ _ h; clear_steps; simp_all only [])
+    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+
+theorem dispatch_nameMap {W T1 : Type} {i1 i2} {inp : parse.Input} {workers : Usize} {work : T1} {p}
+    (h : @parse.Input.dispatch W T1 i1 i2 inp workers work = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
+  unfold parse.Input.dispatch at h
+  exact dispatch_loop_nameMap _ _ _ _ _ h
+
+theorem submit_jobs_nameMap {inp : parse.Input} {budget : Usize} {p}
+    (h : parse.Input.submit_jobs inp budget = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
+  unfold parse.Input.submit_jobs at h
+  unwind h using [dispatch_nameMap, release_batch_nameMap, snapshot_for_checking_nameMap]
+  all_goals first
+    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+
+theorem recheck_nameMap {inp : parse.Input} {batch : parse.PendingBatch} {seen : Slice Bool} {before : Usize} {p}
+    (h : parse.Input.recheck inp batch seen before = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
+  unfold parse.Input.recheck at h
+  unwind h using [pooled_store_nameMap]
+  all_goals (cases Result.ok_injective h; clear_steps; simp_all only [])
+
+theorem settle_batch_nameMap {inp : parse.Input} {p}
+    (h : parse.Input.settle_batch inp = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
+  unfold parse.Input.settle_batch at h
+  unwind h using [recheck_nameMap, release_batch_nameMap]
+  all_goals first
+    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+
+theorem finish_nameMap {inp : parse.Input} {p}
+    (h : parse.Input.finish inp = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
+  unfold parse.Input.finish at h
+  unwind h using [settle_batch_nameMap]
+  all_goals first
+    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+
+theorem submit_nameMap {inp : parse.Input} {budget : Usize} {p}
+    (h : parse.Input.submit inp budget = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
+  obtain ⟨verdict, out⟩ := p
+  exact input_submit_preserves (fun x => x.env.name_map = inp.env.name_map)
+    (fun ha hf => (finish_nameMap hf).trans ha) (fun ha hs => (submit_jobs_nameMap hs).trans ha) (fun ha _ => ha) rfl h
+
+theorem flush_nameMap {inp : parse.Input} {p}
+    (h : parse.Input.flush inp = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
+  obtain ⟨verdict, out⟩ := p
+  exact input_flush_preserves (fun x => x.env.name_map = inp.env.name_map)
+    (fun ha hf => (finish_nameMap hf).trans ha) (fun ha hs => (submit_nameMap hs).trans ha) (fun ha _ => ha) rfl h
 
 end Layered.Check

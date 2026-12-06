@@ -1377,3 +1377,21 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF se
 #print axioms dep_ok
 
 end Layered.Check
+
+namespace Layered.Session
+
+open Layered.Check
+
+/-! ### Literal admission -/
+
+def LiteralAt (nodes : Nat → Option expr_ast.Node) (root : U32) (nm : Lean.Name) : Prop :=
+  ∃ e, NodeBelow nodes root e ∧
+    (((∃ k, nodes e.val = some (.Nat k)) ∧ nm ∈ natLitNames) ∨
+     ((∃ x, nodes e.val = some (.Str x)) ∧ nm ∈ strLitNames))
+
+/-- The literal dependencies of the marked roots and the cached string flag are spelled. -/
+structure LiteralAdmission (inp : parse.Input) : Prop where
+  cached : inp.string_package = true → ∀ nm ∈ strLitNames, Spelled inp.env nm
+  memo : ∀ root nm, DepMarked inp root → LiteralAt (arenaCell inp.t.scope.nodes) root nm → Spelled inp.env nm
+
+end Layered.Session
