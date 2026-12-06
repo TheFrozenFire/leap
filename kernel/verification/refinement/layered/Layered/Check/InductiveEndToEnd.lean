@@ -1202,7 +1202,7 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
       d.unsafe_ = false → d.«partial» = false → B.resolve n = some occ →
       RowReadsAsC (LogicalWorld.mk ζ E hE pre B (arenaCell ck3.en.t.scope.nodes)
         (arenaCell ck3.en.t.u.levels) ps hnodup false false) (declInfo d) occ)
-    (hcert : CtorCert rows W T Δ ck0 ck3 c inds params levels ul .Positive sh)
+    (hcert : CtorCert rows W T Δ ck0 ck3 c inds params levels ul .Positive sh) (hΔu : Δ.unsafe_ = false)
     (hD : ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels)
       ps hnodup .nil (fun _ => none) c.d.ty cTy')
     (hP : ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) c.d.ty cTy')
@@ -1349,9 +1349,9 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
       have hLenK : (states[k]'(by omega)).1.length = k := hStLen k (by omega)
       have hPwK : (states[k]'(by omega)).1.Pairwise (fun a b => a.1.val < b.1.val) := hStPw k (by omega)
       obtain ⟨_, _, _, _, _, hPosFn⟩ := hArg.2 (by omega)
-      obtain ⟨cA, cB, nm, po, _, _, hGadA, _, _, _, _, _, ⟨addedA, hLocA⟩, hxNB, hxLB, ⟨addedB, hLocB⟩, hPosOut,
-        hShCase⟩ := hPosFn rfl
-      obtain ⟨raw', qsP, _, hQsIdx, _, hSomeP, hWalkFn⟩ := hPosOut
+      obtain ⟨cA, cB, nm, po, _, _, hGadA, _, _, _, _, _, ⟨addedA, hLocA⟩, hxNB, hxLB, ⟨addedB, hLocB⟩,
+        ⟨hPosOutFn, -⟩, hShCase⟩ := hPosFn rfl
+      obtain ⟨raw', qsP, _, hQsIdx, _, hSomeP, hWalkFn⟩ := hPosOutFn hΔu
       obtain ⟨efP, hPosWalk, hefEq⟩ := hWalkFn hGadA
       have hWalkCk3 := hPosWalk.mono hxNB hxLB
       have hmbRa : ra.maxBound ≤ k := exprDenotes_maxBound_le hDk' hra
@@ -2945,7 +2945,7 @@ theorem inductive_generate_inner_to_metalean_rows
     obtain ⟨ck0, _, hcertJ⟩ := hcj
     obtain ⟨i0_c, xs, _, _, bodyF, doms, hdoms, states, hst, Δ_ctor, ef', uf,
       hi0_c, hle, hsub, hWF, hBind, hDf, hPf, hTyf, hEq⟩ :=
-      ctorCert_to_ctorTele_and_pos hE₁ hDefSoundC hcertJ htyD3 htyP3 htyTy
+      ctorCert_to_ctorTele_and_pos hE₁ hDefSoundC hcertJ hΔ3u htyD3 htyP3 htyTy
     obtain ⟨sSort, c, _, hco, -, -, -, hDecTy, -⟩ :=
       hPostTele i0_c xs bodyF doms hdoms states hst Δ_ctor ef' uf hi0_c hle hsub hWF
       (fun k hk => ⟨(hBind k hk).1, (hBind k hk).2.1, (hBind k hk).2.2.1, fun hge =>
@@ -3250,7 +3250,7 @@ theorem inductive_generate_inner_to_metalean_rows
             obtain ⟨ck0, _, hcertJ⟩ := hcj
             obtain ⟨i0_c, xs, _, _, bodyF, doms, hdoms, states, hst, Δ_ctor, ef', uf,
               hi0_c, hle, hsub, hWF, hBind, hDf, hPf, hTyf, hEq⟩ :=
-              ctorCert_to_ctorTele_and_pos hE₁ hDefSoundC hcertJ htyD3 htyP3 htyTy
+              ctorCert_to_ctorTele_and_pos hE₁ hDefSoundC hcertJ hΔ3u htyD3 htyP3 htyTy
             obtain ⟨sSort, c, occInd, hco, hIndRes, hIndCo, hFields, hDecTy, hPropCtor⟩ :=
               hPostTele i0_c xs bodyF doms hdoms states hst Δ_ctor ef' uf
                 hi0_c hle hsub hWF (fun k hk => ⟨(hBind k hk).1, (hBind k hk).2.1, (hBind k hk).2.2.1, fun hge =>
