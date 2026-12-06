@@ -174,7 +174,7 @@ mod tests {
         assert_eq!(rt.fns[go as usize].head.as_ref().unwrap().params.len(), 2);
         let check = |rt: &mut Rt<_>, value| {
             inc(value);
-            let native = (compress::<_>().imp)(rt, &[value as u64]).unwrap() as O;
+            let native = (compress::<_>().typed().imp)(rt, &[value as u64]).unwrap() as O;
             let stock = rt.call_borrowing(reference, &[value as u64]).unwrap() as O;
             unsafe { assert_eq!(str_ref(native), str_ref(stock)); }
             dec(native); dec(stock); dec(value);
