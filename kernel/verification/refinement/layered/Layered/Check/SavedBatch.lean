@@ -213,6 +213,16 @@ def SavedStore (t : term.Terms) (pb : parse.PendingBatch) (s : nbe.Store) : Prop
     ∃ G vs, StoreInv (staticWorld t pb.env job.context job.context.known) G { s with native := vs } pb.env ∧
       ∀ lid, G.locals s.context.val lid = none
 
+/-- The detached batch's key receipt and the fresh store's value invariant suffice
+even when an empty recheck puts a seed with a populated map back in the pool. -/
+theorem saved_store_of_fresh {t : term.Terms} {pb : parse.PendingBatch} {s : nbe.Store}
+    (receipt : HolderOK t pb.env s.verdict_known s.native)
+    (values : ∀ W reader, ∃ vs : NativeVerdicts, StoreInv W Ghost.init { s with native := vs } reader) :
+    SavedStore t pb s := by
+  refine ⟨receipt, fun job _ _ => ?_⟩
+  obtain ⟨vs, inv⟩ := values (staticWorld t pb.env job.context job.context.known) pb.env
+  exact ⟨Ghost.init, vs, inv, fun _ => rfl⟩
+
 /-- Refusal and caught panic both return a default store. It is valid at every job of the saved batch. -/
 theorem saved_store_of_default {t pb s} (fresh : nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s) :
     SavedStore t pb s := by
@@ -309,8 +319,9 @@ theorem saved_store_of_batch {H Q inp b mid rows s} (reach : Layered.Session.Bat
   refine ⟨(reach.poolAtBatch s member).grow (extends_of_prefix postNodes nodes prefixN)
     (extends_of_prefix postLevels levels prefixL) (.refl _) (.refl _) (fun _ d hd => ⟨d, hd, RowKept.refl d⟩), ?_⟩
   intro job hj retains
-  rcases entry with ⟨_, fresh⟩ | ⟨tag, gen, _, _, _, _, readers⟩
-  · exact ⟨Ghost.init, s.native, fresh _ _⟩
+  rcases entry with ⟨_, _, fresh⟩ | ⟨tag, gen, _, _, _, _, readers⟩
+  · obtain ⟨vs, inv⟩ := fresh _ _
+    exact ⟨Ghost.init, vs, inv, fun _ => rfl⟩
   · rcases retains with noTag | same
     · rw [gen] at noTag; cases noTag
     · obtain ⟨_, _, G, _, _, _, inv, empty⟩ := readers _ _ (.batch reach.batch.2.1 hj)

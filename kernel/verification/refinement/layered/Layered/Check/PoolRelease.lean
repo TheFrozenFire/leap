@@ -1,5 +1,4 @@
-import Layered.Check.StorePool
-import Layered.Session.CoreCalls
+import Layered.Check.PoolSeed
 
 set_option autoImplicit false
 
@@ -76,11 +75,10 @@ theorem release_values_fields {s s' : nbe.Store} (h : nbe.Store.release_values s
 
 theorem StorePoolEntryOK.release {i rows s s'} (entry : StorePoolEntryOK i rows s)
     (rel : nbe.Store.release_values s = Result.ok s') : StorePoolEntryOK i rows s' := by
-  rcases entry with ⟨gen, clear⟩ | ⟨tag, gen, dead, le, hold, named, readers⟩
-  · have eq := (store_release_values_inv (clear (staticWorld i.t i.env i.context i.context.known) i.env).1 rel).2.2.2.2
-    exact .inl ⟨eq.trans gen, fun W ev => ⟨(store_release_values_inv (clear W ev).1 rel).1, fun _ => rfl⟩⟩
-  · obtain ⟨nat, gen', vk⟩ := release_values_fields rel
-    refine .inr ⟨tag, gen'.trans gen, dead, le, by rw [nat, vk]; exact hold, fun n hn => named n (nat ▸ hn),
+  obtain ⟨nat, gen', vk⟩ := release_values_fields rel
+  rcases entry with ⟨gen, holder, values⟩ | ⟨tag, gen, dead, le, hold, named, readers⟩
+  · exact .inl ⟨gen'.trans gen, by rw [nat, vk]; exact holder, release_pool_values values rel⟩
+  · refine .inr ⟨tag, gen'.trans gen, dead, le, by rw [nat, vk]; exact hold, fun n hn => named n (nat ▸ hn),
       fun reader ctx elig same => ?_⟩
     obtain ⟨eq, jobRows, G, hrows, known, env, inv, _⟩ := readers reader ctx elig same
     exact ⟨eq, jobRows, Ghost.init, hrows, known, env, (store_release_values_inv inv rel).1, fun _ => rfl⟩

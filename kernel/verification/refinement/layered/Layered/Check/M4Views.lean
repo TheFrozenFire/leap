@@ -1003,10 +1003,12 @@ private theorem storePoolEntryOK_of_rows_eq {inp inp' : parse.Input} {ctx : synt
     (hMap : inp'.env.name_map = inp.env.name_map) (before : EnvRows inp.env rows)
     (hE' : EnvOK inp.t inp'.env ctx rows) (h : StorePoolEntryOK inp rows st) :
     StorePoolEntryOK inp' rows st := by
-  rcases h with fresh | ⟨tag, gs, dead, bound, holder, positive, readers⟩
-  · exact .inl fresh
   have kept := rowsKept_of_changes before hE'.table (fun _ _ _ ne => (ne rfl).elim)
-  refine .inr ⟨tag, gs, dead, hgen ▸ bound, ht ▸ holder_of_rows_kept hNm hK kept holder, hNm ▸ positive, ?_⟩
+  have moveHolder {key native} (hold : HolderOK inp.t inp.env key native) : HolderOK inp'.t inp'.env key native :=
+    ht ▸ holder_of_rows_kept hNm hK kept hold
+  rcases h with ⟨gen, holder, values⟩ | ⟨tag, gs, dead, bound, holder, positive, readers⟩
+  · exact .inl ⟨gen, moveHolder holder, values⟩
+  refine .inr ⟨tag, gs, dead, hgen ▸ bound, moveHolder holder, hNm ▸ positive, ?_⟩
   intro reader context eligible same
   have owner (old : PoolEligible inp inp.env context) :
       tag = context ∧ ∃ (jr : U32 → Option env.Decl) (G : Ghost),

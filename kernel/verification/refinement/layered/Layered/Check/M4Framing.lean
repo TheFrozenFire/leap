@@ -4005,12 +4005,13 @@ private theorem m4_coupled_of_name_intern {inp inp' : parse.Input} {T : M4Target
   have hStores' : inp'.transaction_failed = false → ∀ s ∈ inp'.stores.val, StorePoolEntryOK inp' rows s := by
     intro htf' s hs
     rw [hst] at hs
-    rcases hStores (htf.symm.trans htf') s hs with fresh | ⟨tag, gs, dead, bound, holder, positive, readers⟩
-    · exact .inl fresh
-    have holder' := holder.grow hxN hxL (IndexExtends.of_extends hxKeys) (IndexExtends.of_extends hxNm)
-      (fun m d hd => ⟨d, by rw [hdEq]; exact hd, RowKept.refl d⟩)
+    have moveHolder {key native} (hold : HolderOK inp.t inp.env key native) : HolderOK inp'.t inp'.env key native :=
+      hold.grow hxN hxL (IndexExtends.of_extends hxKeys) (IndexExtends.of_extends hxNm)
+        (fun m d hd => ⟨d, by rw [hdEq]; exact hd, RowKept.refl d⟩)
+    rcases hStores (htf.symm.trans htf') s hs with ⟨gen, holder, values⟩ | ⟨tag, gs, dead, bound, holder, positive, readers⟩
+    · exact .inl ⟨gen, moveHolder holder, values⟩
     have len := arenaLen_le_of_extends hE.namesWF hE1.namesWF hxNm
-    refine .inr ⟨tag, gs, dead, hgen ▸ bound, holder', fun n hit => Nat.lt_of_lt_of_le (positive n hit) len, ?_⟩
+    refine .inr ⟨tag, gs, dead, hgen ▸ bound, moveHolder holder, fun n hit => Nat.lt_of_lt_of_le (positive n hit) len, ?_⟩
     intro reader context eligible same
     have current : PoolEligible inp inp.env context →
         tag = context ∧ ∃ (jr : U32 → Option env.Decl) (G : Ghost),
