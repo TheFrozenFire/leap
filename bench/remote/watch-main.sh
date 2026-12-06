@@ -12,7 +12,7 @@
 # lifetimes long (pool_keepalive) and stops the pool's and the kernel team's VMs that idled (stop_idle;
 # a lease or vm-wake resumes one); every five minutes it records whether each worker and kernel VM is busy
 # (busy_sample, for the spend table's idle hours); it keeps main's artifact toolchain set published (leap_set) and over
-# main's own Lean core (leap_core); and it
+# main's own Lean core (leap_core), and prunes the sets nothing reads any more (leap_prune); and it
 # queues each new tip of origin/kernel-metatheory for the kernel proof's release audit (kernel-audit.sh). Runs as the
 # user service validate-watch.
 # stock_baselines: stock's baselines whose stored measurement is stale (its key differs: the guards, the project's pins,
@@ -116,6 +116,16 @@ leap_core() {
   systemctl --user start --no-block validate-deps.service || true
 }
 
+# leap_prune: the artifact toolchain sets nothing reads any more (leap-prune.py) removed under shared-write, as user unit
+# leap-set-prune, so that the next generation, which the pool's VMs mirror, lacks them.
+leap_prune() {
+  local repo=$HOME/code/leap
+  systemctl --user is-active -q leap-set-prune && return 0
+  [ -n "$(python3 -B "$repo/bench/remote/leap-prune.py" list 2> /dev/null)" ] || return 0
+  systemd-run --user --unit=leap-set-prune --collect -q -p WorkingDirectory="$repo" -E PATH="$PATH" -E HOME="$HOME" \
+    bench/remote/shared-write python3 -B bench/remote/leap-prune.py prune || true
+}
+
 # wake_sweep: remote-job's wake in the background, one at a time: its webhook tries take minutes when hooks fail, which
 # would hold up the idle stops and validations of this loop.
 wake_sweep() {
@@ -127,7 +137,7 @@ main() {
   source "$repo/bench/remote/lib.sh"
   while :; do
     n=$((n + 1))
-    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; spend; "$REMOTE_DIR/remote-job" gc || true; python3 -B "$REMOTE_DIR/deps-prune.py" > /dev/null || true; wake_sweep; }
+    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; spend; "$REMOTE_DIR/remote-job" gc || true; python3 -B "$REMOTE_DIR/deps-prune.py" > /dev/null || true; leap_prune; wake_sweep; }
     pool_keepalive
     stop_idle
     [ $((n % 5)) != 3 ] || busy_sample &
