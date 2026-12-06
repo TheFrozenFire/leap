@@ -4339,11 +4339,15 @@ theorem inductive_add_typed_metalean_sound
   have hxN3Out : ArenaExtends ck3.en.t.scope.nodes out.t.scope.nodes := hxN35.trans (hxN5O.trans hxNF)
   have hxL3Out : ArenaExtends ck3.en.t.u.levels out.t.u.levels := hxL35.trans (hxL5O.trans hxLF)
   exact inductive_generate_inner_to_metalean (gL := stageGate ck1.en.known ck3.en.known) hEI hi0 hIndUnif0 hCtorUnif0
-    hΔ1p (hΔ1u.trans hi0Safe) hinv1 hres1 hClean1 hNoFree1 hgI1 hds1 hils1 hCtorsFilt hcerts3
+    hΔ1p (hΔ1u.trans hi0Safe) hinv1 hres1 hClean1 hNoFree1 hgI1 hds1 hils1 hCtorsFilt
+    (hcerts3.imp fun _ _ h => by
+      obtain ⟨ck0, he, -, hc⟩ := h
+      rw [show alloc.vec.Vec.deref inds = inds.slice from Slice.ext _ _ (Slice.from_val inds.val inds.property)] at hc
+      exact ⟨ck0, he, hc⟩)
     ⟨hck3.1, hck3.2.1, hck3.2.2.2.2.1, hck3.2.2.2.2.2⟩ hX13k hΔ3p (hΔ3u.trans hi0Safe) hrun1 hE1ck hlv1
     (hnd.sublist ((List.sublist_append_left _ _).trans (List.sublist_append_left _ _))) hlw3' hlw5
     hxN13 hxL13 hxL35 (hxN13.trans hxN3Out) (hxL13.trans hxL3Out) hxN3Out hxL3Out hb5 hsu hRecs.minLen hDeclOut
-    (hRecs.mono hxNF hxLF) hkEq hbt hbf hMeta hxNF hxLF hEF hL₀ hL₀nd hL₀src hnd0 (worldSubClosed_engine hE1ck) hkm1
+    (hRecs.mono hxNF hxLF) hkEq hbt hbf hMeta (hxN4.trans hxNF) (hxL4.trans hxLF) hEF hL₀ hL₀nd hL₀src hnd0 (worldSubClosed_engine hE1ck) hkm1
     hL_ck1 hBlockFoot (fun n row hr => by rw [engineWorld_decl_rows hE1ck.table, hr]; rfl)
     I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch hSingleSub hFormerMatch hFootFresh
     hAuthBack hCtorFoot hCtorClosed hNK (fun ct hct rc hrc nm hnm => hLitRawO ct hct rc hrc nm (by rw [hnm, hnames]))
