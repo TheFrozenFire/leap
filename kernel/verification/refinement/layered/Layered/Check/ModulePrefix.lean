@@ -1,5 +1,7 @@
 import Layered.Check.ModulePayloadStore
 import Layered.Check.DeclareFrames
+import Layered.Check.InstallUninterpreted
+import Layered.Check.ValidateFrameProof
 import Layered.Session.CoreCalls
 
 /-! # Physical readiness along a module source prefix -/
@@ -766,6 +768,116 @@ private theorem ModuleInputAt.after_native_registration {checked after : parse.I
   · intro i e slot key found selected
     obtain ⟨row, live⟩ := entry.registryRows i e slot key ((registry i) ▸ found) selected
     exact ⟨row, (readEq key row).mpr live⟩
+
+/-- The non-queued constant arm extends the physical checker input by its
+validated row. Pending and published occurrences keep their old rows. -/
+theorem ModuleInputAt.install_uninterpreted {input checked : parse.Input}
+    {event : Nat} (entry : ModuleInputAt input event) {decl : env.Decl} {value : Option U32}
+    {theoremBody fingerprinted : Bool}
+    (uninterpreted : decl.unsafe_ = true ∨ decl.«partial» = true)
+    (plain : plainKind decl.kind)
+    (partialKind : decl.«partial» = true → ∃ value hints, decl.kind = .Definition value hints)
+    (unowned : storage.packed.OwnerMap.lookup_entry input.views.owners decl.name = Result.ok none)
+    (call : parse.Input.install input decl value theoremBody fingerprinted = Result.ok (.Ok (), checked)) :
+    ∃ row, row.name = decl.name ∧ env.Environment.get checked.env decl.name = Result.ok (.Ok row) ∧
+      ModuleInputAt checked event := by
+  obtain ⟨mid, captured, ctx, row, terms, environment, _, returned, frame, context, closed, _,
+    nameAt, _, typeAt, kindAt, _, partialAt, validate, insert⟩ := install_uninterpreted_eq uninterpreted call
+  obtain ⟨termsBefore, envBefore, _, _, outer, _⟩ := input_context_frame context
+  rw [termsBefore, frame.1, envBefore, frame.2.1] at validate
+  rw [envBefore, frame.2.1] at insert
+  obtain ⟨rows, table⟩ := entry.ready.rows
+  obtain ⟨absent, inserted, names, nameMap, keys, interning⟩ := env_insert_rows table insert
+  rw [nameAt] at absent inserted
+  have kept : EnvRows checked.env (Function.update rows decl.name (some row)) := by rwa [returned]
+  have view : checked.views = input.views := by
+    rw [returned]
+    exact outer.2.2.2.2.1.trans frame.2.2.2.2.2.2.2.2.2.2.2.1
+  obtain ⟨store, levels, inst, nodes, growL⟩ := builtinsValidateFrame _ _ _ _ _ _ validate
+    entry.ready.store entry.ready.levels entry.ready.inst
+  have growN : ArenaExtends input.t.scope.nodes checked.t.scope.nodes := by rwa [returned]
+  have levelGrow : ArenaExtends input.t.u.levels checked.t.u.levels := by rwa [returned]
+  have freshType : TermClosed checked.t row.ty := by
+    rw [typeAt]
+    exact closed_at_growing_nodes (check_closed_ok entry.ready.store closed) growN
+  have retain key old (read : env.Environment.get input.env key = Result.ok (.Ok old)) :
+      env.Environment.get checked.env key = Result.ok (.Ok old) := by
+    have oldAt := (env_get_rows table key old).mp read
+    have different : key ≠ decl.name := by
+      intro same
+      rw [same, absent] at oldAt
+      cases oldAt
+    exact (env_get_rows kept key old).mpr (by rw [Function.update_of_ne different, oldAt])
+  have source key current (read : env.Environment.get checked.env key = Result.ok (.Ok current)) :
+      (key = decl.name ∧ current = row) ∨ env.Environment.get input.env key = Result.ok (.Ok current) := by
+    have currentAt := (env_get_rows kept key current).mp read
+    by_cases same : key = decl.name
+    · subst key
+      rw [Function.update_self] at currentAt
+      exact .inl ⟨rfl, (Option.some.inj currentAt).symm⟩
+    · rw [Function.update_of_ne same] at currentAt
+      exact .inr ((env_get_rows table key current).mpr currentAt)
+  have oldPending : decl.name ∉ input.views.installed_blocks.val.flatMap (·.val) := by
+    intro member
+    cases current : input.views.current with
+    | none => simp [(entry.idle current).2.1] at member
+    | some ordinal =>
+      obtain ⟨index, selected⟩ := List.mem_iff_getElem?.mp member
+      obtain ⟨_, read, _, _⟩ := entry.pendingOwners.2 ordinal current index decl.name selected
+      rw [unowned] at read
+      have impossible := Result.ok_injective read
+      cases impossible
+  have artifacts : ArtifactsReady checked := by
+    refine ⟨by unfold RegistryNamesDecode; rw [view]; exact entry.ready.artifacts.registry, ?_,
+      by rw [view]; exact entry.ready.artifacts.savedDefinitions, ?_⟩
+    · intro key new kind text found tag display
+      rcases source key new found with ⟨_, rfl⟩ | prior
+      · rw [← kindAt, tag] at plain
+        cases plain
+      · exact entry.ready.artifacts.quotients key new kind text prior tag display
+    · intro block present key first
+      have here : block ∈ input.views.installed_blocks.val := by rwa [view] at present
+      obtain ⟨mask, group⟩ := entry.ready.artifacts.groups block here key first
+      have different : key ≠ decl.name := fun same =>
+        oldPending (same ▸ List.mem_flatMap.mpr ⟨block, here, List.mem_of_getElem? first⟩)
+      exact ⟨by rw [view]; exact mask, fun current tag found =>
+        group current tag ((source key current found).resolve_left (fun h => different h.1))⟩
+  have ready : WriterEntryReady checked := ⟨⟨_, kept⟩,
+    entry.ready.names.congr_names (by rwa [returned]) (by rwa [returned]) (by rwa [returned]) (by rwa [returned]),
+    artifacts, by rwa [returned], by rwa [returned], by rwa [returned]⟩
+  have registry i : moduleMapGet checked.views.artifacts i = moduleMapGet input.views.artifacts i := by rw [view]
+  obtain ⟨history, pending, live⟩ := entry.history
+  obtain ⟨next, coordinate⟩ := history.transport (Nat.le_refl event) registry
+  refine ⟨row, nameAt, (env_get_rows kept _ _).mpr (by rw [Function.update_self]), ?_⟩
+  refine ⟨ready, ?_, ?_, entry.universes.frame registry levelGrow entry.ready.levels ready.levels,
+    entry.ownership.of_frame (view.symm ▸ ⟨rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl⟩) registry,
+    view.symm ▸ entry.closureOrder, ⟨next, ?_, ?_⟩, view.symm ▸ entry.idle, view.symm ▸ entry.ordinals,
+    view.symm ▸ entry.identities, view.symm ▸ entry.identityLength, view.symm ▸ entry.pendingOwners, ?_, ?_⟩
+  · intro key new found flag
+    rcases source key new found with ⟨_, rfl⟩ | prior
+    · obtain ⟨body, hints, shape⟩ := partialKind (partialAt.symm ▸ flag)
+      exact ⟨body, hints, kindAt.trans shape⟩
+    · exact entry.partials key new prior flag
+  · intro key new found
+    rcases source key new found with ⟨_, rfl⟩ | prior
+    · exact freshType
+    · exact closed_at_growing_nodes (entry.types key new prior) growN
+  · intro key member ⟨priorRow, read⟩
+    rw [view] at member
+    rw [coordinate]
+    rcases read with found | ⟨masked, same⟩
+    · have readBefore := (source key priorRow found).resolve_left (fun h => oldPending (h.1 ▸ member))
+      exact pending key member ⟨priorRow, .inl readBefore⟩
+    · exact pending key member ⟨priorRow, .inr ⟨view ▸ masked, same⟩⟩
+  · intro key occ found
+    rw [coordinate] at found
+    obtain ⟨old, read⟩ := live key occ found
+    exact ⟨old, retain key old read⟩
+  · intro row member
+    exact closed_at_growing_nodes (entry.savedTypes row (view ▸ member)) growN
+  · intro i e slot key found selected
+    obtain ⟨old, read⟩ := entry.registryRows i e slot key ((registry i) ▸ found) selected
+    exact ⟨old, retain key old read⟩
 
 /-- At allocation the saved input and the actual journal entries agree.
 The checkpoint's extents are those of this returned input. -/
