@@ -10,7 +10,8 @@ public import LeapRefinement.Image.Registry
 `decode` of `ideas/kernel-end-statement.md` §4.1 for a flat image: the partial structural format equations on the
 exact bytes under the format `f`. It decodes the whole projection (`decodeProjection`) and succeeds when the
 derived sections agree with it (`IndexIntegrity`), the node and metadata records satisfy `MetadataAgrees` and, for
-a bootstrap image, the registry's owner table agrees with the declaration records (`RegistryOwnership`). Only
+a bootstrap image, the registry's owner table agrees with the declaration records (`RegistryOwnership`) and its
+level entries marked without parameters are closed levels (`RegistryLevelsClosed`). Only
 success or failure is exposed.
 
 Its result is the rows a source determines (`ImageRows`): the name keys and displays, the levels and nodes as the
@@ -47,7 +48,8 @@ def ImageProjection.rows (V : ImageProjection) : ImageRows :=
 
 /-- The derived sections and metadata of the image `b` agree with its projection `V`. -/
 def DerivedAgree (f : ImageFormat) (b : ByteArray) (V : ImageProjection) : Prop :=
-  IndexIntegrity f b V ∧ MetadataAgrees V ∧ ∀ R, V.registry = some R → RegistryOwnership V R
+  IndexIntegrity f b V ∧ MetadataAgrees V ∧
+    ∀ R, V.registry = some R → RegistryOwnership V R ∧ RegistryLevelsClosed V R
 
 /-- The flat image decoder. -/
 noncomputable def decode (f : ImageFormat) (b : ByteArray) : Option ImageRows := by

@@ -5,12 +5,21 @@ public import LeapRefinement.Image.Records
 /-!
 # The bootstrap registry of an image
 
-The structural reading of the `BOOTSTRAP` section with its own cursor (`artifact/wire.rs`
-`Reader`, the layout of `artifact/io/bootstrap.rs`): magic and toolchain, the section identities,
-zero padding to a word, the name-ordered `(ordinal, row)` owner table, then per module its name,
-direct imports, the byte ranges of its three packed tables and its 44-byte declaration rows, and
-nothing after. The loader's checks against the expected sections, the declaration index and the
-owner table are separate predicates on this projection.
+The `BOOTSTRAP` section read with its own cursor: the magic and the toolchain digest, the section identities
+(module, section digest, provenance), zero padding to a word, the `(ordinal, row)` owner table with one entry per
+declaration record, then per module its name, its direct imports, its section-local row tables and its
+declaration rows, and nothing after.
+
+A module's row tables map the local name, level and term indices of its section to handles of the image, a level
+entry with the byte recording whether the level mentions a universe parameter; a declaration row holds the name
+and display handles and the row's qualified address in the section (section digest and member index). A later
+section that depends on the module resolves its references through these tables, so their contents are part of
+the projection; where they lie in the section is not.
+
+The toolchain and the identities are compared by the reader with the sections and toolchain its caller expects,
+and a mismatch is refused; a returning load therefore has them equal to the expected ones, and the format does
+not mention the expectation. An entry of a row table that is out of range, or a level byte above `1`, makes the
+reader's accessor fail where it is used; the format does not exclude them.
 
 This file defines the format that the end statement's external-bytes premise reads (`decode` of
 `ideas/kernel-end-statement.md` §4.1 for this format). It is statement text: a change to it is an interface
@@ -64,21 +73,24 @@ structure BootIdentity where
   provenance : Nat
   deriving DecidableEq, Repr
 
-/-- A declaration row of a module: its name and display handles and the packed remainder. -/
+/-- A declaration row of a module: its name and display handles, and the qualified address of the row in the
+module's section (the section digest and the member index). -/
 structure BootRow where
   name : Nat
   display : Nat
-  rest : List UInt8
+  digest : List UInt8
+  member : Nat
   deriving DecidableEq, Repr
 
-/-- A module of the registry: its name, direct imports, the byte ranges of its name, level and
-term tables within the section, and its declaration rows. -/
+/-- A module of the registry: its name, direct imports, and its section-local row tables, which map the
+section's local name, level, term and declaration indices to handles of the image. A level entry carries the
+level handle and the byte recording whether the level mentions a universe parameter. -/
 structure BootModule where
   name : String
   direct : List Nat
-  names : Nat × Nat
-  levels : Nat × Nat
-  terms : Nat × Nat
+  names : List Nat
+  levels : List (Nat × Nat)
+  terms : List Nat
   rows : List BootRow
   deriving DecidableEq, Repr
 
@@ -97,12 +109,15 @@ def readIdentity : Cursor BootIdentity := do
   if provenance > 2 then failure
   pure ⟨module, digest, provenance⟩
 
-/-- `table_range`: a counted table of `width`-byte records, as a byte range of the section. -/
-def readTable (length width : Nat) : Cursor (Nat × Nat) := do
-  let n ← readCount width
-  let start := length - (← remaining)
-  let bs ← take (n * width)
-  pure (start, start + bs.length)
+/-- A counted table of `u32` entries. -/
+def readU32Table : Cursor (List Nat) := do
+  let n ← readCount 4
+  (List.range n).mapM fun _ => readU32
+
+/-- A counted table of 5-byte level entries: a `u32` handle and a byte. -/
+def readLevelTable : Cursor (List (Nat × Nat)) := do
+  let n ← readCount 5
+  (List.range n).mapM fun _ => do pure ((← readU32), (← readByte))
 
 /-- `read_id`: a handle below `bound`. -/
 def readId (bound : Nat) : Cursor Nat := do
@@ -113,16 +128,16 @@ def readId (bound : Nat) : Cursor Nat := do
 def readRow (nameBound : Nat) : Cursor BootRow := do
   let name ← readId nameBound
   let display ← readId nameBound
-  let rest ← take 36
-  pure ⟨name, display, rest⟩
+  let digest ← take 32
+  let member ← readU32
+  pure ⟨name, display, digest, member⟩
 
-def readModule (length nameBound : Nat) : Cursor BootModule := do
+def readModule (nameBound : Nat) : Cursor BootModule := do
   let name ← readText
-  let k ← readCount 4
-  let direct ← (List.range k).mapM fun _ => readU32
-  let names ← readTable length 4
-  let levels ← readTable length 5
-  let terms ← readTable length 4
+  let direct ← readU32Table
+  let names ← readU32Table
+  let levels ← readLevelTable
+  let terms ← readU32Table
   let n ← readCount 44
   let rows ← (List.range n).mapM fun _ => readRow nameBound
   pure ⟨name, direct, names, levels, terms, rows⟩
@@ -147,7 +162,7 @@ where
       let o ← readU32
       let r ← readU32
       pure (o, r)
-    let modules ← identities.mapM fun _ => readModule bs.length nameBound
+    let modules ← identities.mapM fun _ => readModule nameBound
     pure ⟨toolchain, identities, owners, modules⟩
 
 end Leap.Image

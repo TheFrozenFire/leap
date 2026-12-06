@@ -13,9 +13,10 @@ under (`Layered.Terms.ArenasOK`), each field for the reason given.
 * Every level handle inside a node is in range (`ArenasOK.levelsIn`). Name handles inside a node are not
   constrained: a name handle that is not a record's resolves to no declaration, and the checker refuses the
   constant.
-* `free` is exact (`MetaExact.free`) and `loose` is exact (`MetaExact.sbound`, `MetaExact.lbound`). The kernel
-  code itself reads only an upper bound from them; exactness is the store invariant the term layer is proved
-  under, and `Meta::combine` computes a parent's fields from its children's stored ones.
+* `free` is exact (`MetaExact.free`) and `loose` is exact (`MetaExact.sbound`, `MetaExact.lbound`). This is a
+  deliberate choice and stronger than the kernel needs: the kernel code reads only upper bounds from them and does
+  not check them. They are exact because the term store's invariant, under which the checker is verified, is
+  exact, and `Meta::combine` computes a parent's fields from its children's stored ones.
 * The mask is exact unless it is the all-variables mask (`MetaExact.mask`); the kernel saturates a parent's mask
   when a child's bound is wide, so the sentinel is a value of the format and not a function of the term.
 * `poly = false` implies that every level the term mentions is closed (`ArenasOK.poly`); `poly = true` says
