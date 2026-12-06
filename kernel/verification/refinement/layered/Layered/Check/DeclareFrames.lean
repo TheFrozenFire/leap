@@ -870,7 +870,7 @@ theorem input_install_safe_ok
                           rw [he4NM]; exact hand3,
                     hknOK4, hknNew4, hE4, hvJobsVal, fun hr => ?_, ?_⟩
                   · have h1 := capture_after_reset (i := { self2 with dep_graph := dg })
-                      (by change self2.context_reset = true; rw [hCore20.2.2.2.2.2.2.1]; exact hr) hctx3
+                      (by change self2.context_reset = true; rw [show self2.context_reset = inp.context_reset from congrArg Prod.fst hCore20.2.2.2.2.2.2.1]; exact hr) hctx3
                     change inp.generations.val < self3.context.generation.val
                     rw [← hctxEq3, h1]
                     change inp.generations.val < self2.generations.val + 1
