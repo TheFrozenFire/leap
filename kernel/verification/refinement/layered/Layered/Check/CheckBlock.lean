@@ -1,6 +1,7 @@
 import Layered.Check.RecordedStore
 import Layered.Check.CheckBlockBasics
 import Layered.Check.HolderTransport
+import Layered.Check.ValidateAllDeps
 
 /-!
 # Checking an Inductive Block
@@ -41,6 +42,8 @@ theorem block_tail_ok (hbv : BuiltinsValidateFrame) {inX input5 out : parse.Inpu
         ArenaExtends inX.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends inX.t.u.levels out.t.u.levels ∧
         EnvOK out.t out.env synthetic.Context.LIVE
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
+        (DepClosed inX → DepClosed out ∧ out.recording_deps = inX.recording_deps ∧
+          (inX.recording_deps = false → out.dep_graph.owner = inX.dep_graph.owner)) ∧
         ∀ n, SetMem used n →
           ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
             = some d ∧ (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
@@ -61,7 +64,16 @@ theorem block_tail_ok (hbv : BuiltinsValidateFrame) {inX input5 out : parse.Inpu
     rw [hev6]; exact hE5.grow hxN6 hlwR.mem hlw6.mem hxL6
   refine ⟨ds, hds, by rw [hck6, hc5], by rw [hev6, hn5], by rw [hev6, hm5], by rw [hev6, hk5],
     by rw [hev6, hi5], fun hnt => hnt.congr (by rw [hev6, hn5]) (by rw [hev6, hm5]) (by rw [hev6, hk5])
-      (by rw [hev6, hi5]), hok6, hlw6, hinst6, hxN6, hxL6, hE6, fun n hmem => ?_⟩
+      (by rw [hev6, hi5]), hok6, hlw6, hinst6, hxN6, hxL6, hE6, fun hdc4 => ?_, fun n hmem => ?_⟩
+  · have hdc5 : DepClosed input5 :=
+      DepClosed.grow hdc4 hokR (by rw [ht5]; exact ArenaExtends.refl _)
+        (fun n hn => declared_of_rows hE5.table (by rw [hinp5]) hn (foldl_update_isSome _ _ _ (declared_rows hER.table hn)))
+        (by rw [hinp5]) (by rw [hinp5]) (by rw [hinp5])
+    obtain ⟨hdcO, hrO, hgO⟩ := validate_all_frame hbv hval hE5.table (by rw [ht5]; exact hokR) (by rw [ht5]; exact hlwR)
+      (by rw [ht5]; exact hinstR) hdc5
+    have hr5 : input5.recording_deps = inX.recording_deps := by rw [hinp5]
+    have ho5 : input5.dep_graph.owner = inX.dep_graph.owner := by rw [hinp5]
+    exact ⟨hdcO, hrO.trans hr5, fun h0 => (congrArg parse.DepGraph.owner (hgO (hr5.trans h0))).trans ho5⟩
   obtain ⟨d, hd, hs⟩ := hsafe6 n hmem
   obtain ⟨d', hd', t, t', c, hv⟩ := hvalid6 n hmem
   obtain rfl := Option.some.inj (hd.symm.trans hd')
@@ -464,6 +476,8 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
           ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
           EnvOK out.t out.env synthetic.Context.LIVE
             (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
+          (DepClosed out4 → DepClosed out ∧ out.recording_deps = out4.recording_deps ∧
+            (out4.recording_deps = false → out.dep_graph.owner = out4.dep_graph.owner)) ∧
           ∀ n, n ∈ blockNames inds.val ctors.val [] ∨ n ∈ decls.val.map (·.name) →
             ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
               = some d ∧ (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
@@ -477,9 +491,9 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
     hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, ⟨input1, check_block_literals_input hlit, hrrn⟩, hnt3,
     hrecR, hd3,
     ⟨used1, input5, hinst, hval⟩, fun R hokR hlwR hinstR hER hres' hfsR => ?_⟩
-  obtain ⟨ds, hds, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, hsafe⟩ :=
+  obtain ⟨ds, hds, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, hdep, hsafe⟩ :=
     block_tail_ok hbv hinst hval R hokR hlwR hinstR hER hres' hfsR
-  exact ⟨ds, hds, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, fun n hn => hsafe n
+  exact ⟨ds, hds, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, hdep, fun n hn => hsafe n
     ((hu1 n).mpr (hn.imp (fun hn => (hused n).mpr hn) id))⟩
 
 #print axioms check_block_front_generated
@@ -569,6 +583,8 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
           ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
           EnvOK out.t out.env synthetic.Context.LIVE
             (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
+          (DepClosed out4 → DepClosed out ∧ out.recording_deps = out4.recording_deps ∧
+            (out4.recording_deps = false → out.dep_graph.owner = out4.dep_graph.owner)) ∧
           ∀ n, n ∈ blockNames inds.val ctors.val [] ∨ n ∈ decls.val.map (·.name) →
             ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
               = some d ∧ (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →

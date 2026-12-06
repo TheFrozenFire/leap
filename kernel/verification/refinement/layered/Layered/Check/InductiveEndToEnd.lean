@@ -1752,6 +1752,8 @@ theorem inductive_add_typed_generate_inner
           ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
           EnvOK out.t out.env synthetic.Context.LIVE
             (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
+          (DepClosed out4 → DepClosed out ∧ out.recording_deps = out4.recording_deps ∧
+            (out4.recording_deps = false → out.dep_graph.owner = out4.dep_graph.owner)) ∧
           ∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) →
             ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
               = some d ∧ (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
