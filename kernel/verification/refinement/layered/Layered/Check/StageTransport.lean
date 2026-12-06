@@ -336,7 +336,8 @@ theorem Spelled.nameGet_text {ev : env.Environment} (hnt : NameTablesOK ev) {nm 
   have hc := hnt.2.2.2.2.2.1 _ n hget
   obtain ⟨q, hq, hbq⟩ := denotes_display hnt hden hpl hne
   rw [hc] at hq
-  have htext : text = toStr nm.toString := bv_inj (hb.trans (by rw [Option.some.inj hq]; exact hbq.symm))
+  cases Option.some.inj hq
+  have htext := bv_inj (hb.trans hbq.symm)
   subst htext
   exact ⟨n, d, hget, hd⟩
 
