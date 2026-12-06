@@ -119,6 +119,7 @@ import ReleaseAudit.Claims
 import ReleaseAudit.Coverage
 import Layered.Check.LoadedHolder
 import Layered.Check.DeclsFrame
+import Layered.Check.BaseTransport
 
 /-!
 # Layered Verification Root Target
