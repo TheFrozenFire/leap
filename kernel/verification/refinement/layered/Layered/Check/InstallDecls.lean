@@ -539,7 +539,7 @@ itself, and its literals are spelled. -/
 theorem DeclsClosed.insert_row {t : term.Terms} {a b : env.Environment} {rows : U32 → Option env.Decl} {d : env.Decl}
     (h : DeclsClosed t a) (hrows : EnvRows a rows) (out : EnvRows b (Function.update rows d.name (some d)))
     (fresh : rows d.name = none) (map : b.name_map = a.name_map) (keys : b.name_keys = a.name_keys)
-    (plain : plainKind d.kind)
+    (part : d.«partial» = true → plainKind d.kind) (hmeta : declMeta d = [])
     (consts : ∀ root ∈ declRoots d, ∀ n, ConstReach (arenaCell t.scope.nodes) root n →
       (∃ x, rows n = some x) ∨ n = d.name)
     (literals : ∀ root ∈ declRoots d, ∀ nm, LiteralAt (arenaCell t.scope.nodes) root nm → Spelled a nm) :
@@ -564,16 +564,16 @@ theorem DeclsClosed.insert_row {t : term.Terms} {a b : env.Environment} {rows : 
     · subst m; simp only [Function.update_self, Option.some.injEq] at hx; exact .inl hx.symm
     · exact .inr (by rw [hrows.map, ← Function.update_of_ne ne (some d) rows, hx])
   constructor
-  · intro n x hit _; rcases source hit with rfl | old
-    · exact plain
-    · exact h.partialShape n x old ‹_›
+  · intro n x hit hp; rcases source hit with rfl | old
+    · exact part hp
+    · exact h.partialShape n x old hp
   · intro m x hit root mem n dep; rcases source hit with rfl | old
     · rcases consts root mem n dep with ⟨x', hx⟩ | rfl
       · exact ⟨x', keep hx⟩
       · exact ⟨_, self_row⟩
     · exact liftExists (h.consts m x old root mem n dep)
   · intro m x hit n mem; rcases source hit with rfl | old
-    · cases kind : x.kind <;> simp [declMeta, kind, plainKind] at mem plain
+    · rw [hmeta] at mem; cases mem
     · exact liftExists (h.blockMeta m x old n mem)
   · intro m x hit root mem e k below cell nm need; apply spell
     rcases source hit with rfl | old
@@ -600,7 +600,11 @@ theorem insert_facts {inp s b : parse.Input} {rows : U32 → Option env.Decl} {d
   have spell {nm} (sp : Spelled s.env nm) : Spelled b.env nm := spelled_insert hrows' hins sp
   refine ⟨?_, ?_, ?_⟩
   · rw [ht, hts]
-    refine DeclsClosed.insert_row (hes ▸ hdc) hrows' out fresh map keys plain (fun root mem n hn => ?_)
+    have hmeta : declMeta d = [] := by
+      unfold declMeta
+      revert plain
+      cases d.kind <;> simp [plainKind]
+    refine DeclsClosed.insert_row (hes ▸ hdc) hrows' out fresh map keys (fun _ => plain) hmeta (fun root mem n hn => ?_)
       (fun root mem nm hl => (hroots root mem).2 nm hl |> (hes ▸ ·))
     rcases (hroots root mem).1 n hn with hdn | rfl
     · exact .inl (declared_rows hrows hdn)
