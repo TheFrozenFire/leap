@@ -1,0 +1,36 @@
+import Lean
+open Lean
+
+/-! Hygienic names as stock Lean makes them: each `instImpl` below is named by the scope its handler's
+`withFreshMacroScope` takes, after every scope the elaboration before it took. -/
+
+-- An inductive type without a type, of several constructors (each with its `sizeOf_spec`), derived `Inhabited`
+-- (whose instance name elaborates its binders and type) before `TypeName`.
+inductive Msg where
+  | text (s : String)
+  | node (n : Nat) (m : Msg)
+  | leaf
+  deriving Inhabited, TypeName
+
+-- A structure without a type.
+structure Point where
+  x : Nat
+  y : String
+  deriving Inhabited, TypeName
+
+inductive Shape where
+  | circle | square
+
+-- Definitions compiled in their declaration's context, an anonymous instance named without taking scopes, then a
+-- handler in the command's context.
+macro "shape_support" : command => `(
+  def Shape.sides (s : Shape) (n : Nat) : Nat := match s, n with
+    | .circle, 0 => 0
+    | .circle, _ + 1 => 1
+    | .square, _ => 4
+  instance : Inhabited Shape := ⟨.circle⟩
+  deriving instance TypeName for Shape)
+
+-- `c₁ in c₂` takes the scopes of its expansion before the macro's.
+set_option pp.all false in
+shape_support

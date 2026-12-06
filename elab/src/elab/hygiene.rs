@@ -226,6 +226,14 @@ impl<C: Core> Elab<C> {
         })
     }
 
+    /// `f` with the fresh scopes it takes given back after: a `set savedState` of the command state.
+    pub(super) fn with_scopes_restored<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let next = QUOT.with(|q| q.borrow().next);
+        let r = f(self);
+        QUOT.with(|q| q.borrow_mut().next = next);
+        r
+    }
+
     /// The scopes `n` steps of Lean's elaboration take that the native elaborator does not run as such (macro
     /// attempts, the commands of a macro's expansion it elaborates in place).
     pub(super) fn take_macro_scopes(&mut self, n: usize) {

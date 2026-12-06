@@ -596,3 +596,18 @@ fn engine_rec_depth_is_a_runtime_exception() {
 fn constructor_app_lets_runtime_exceptions_through() {
     check_project(&[("CompPoly", include_str!("../fixtures/constructor_app_runtime.lean"))]);
 }
+
+/// Hygienic names are stock's exactly: derived instances' names (`mkInstName` elaborates their binders and type),
+/// an inductive type's constructions and default header, compilation in the declaration's quotation context, an
+/// anonymous instance's name taking no scopes, and `c₁ in c₂` as its expansion.
+#[test]
+fn hygienic_names_take_stocks_scopes() {
+    let project = check_project(&[("Aeneas", include_str!("../fixtures/macro_scope_parity.lean"))]);
+    for row in rows(&project.0.join("out")) {
+        // The compiled code's declarations stock's build names otherwise (`irDifference.renamed`, stock's first).
+        let renamed = row["irDifference"]["renamed"].as_array().cloned().unwrap_or_default();
+        let hygienic: Vec<_> = renamed.into_iter().filter(|pair| pair.to_string().contains("_hyg")).collect();
+        assert!(hygienic.is_empty(), "{hygienic:?}");
+        assert_eq!(row["compatible"], serde_json::json!(true), "{row}");
+    }
+}
