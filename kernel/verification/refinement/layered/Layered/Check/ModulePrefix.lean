@@ -1,4 +1,6 @@
 import Layered.Check.ModulePayloadStore
+import Layered.Check.DeclareFrames
+import Layered.Session.CoreCalls
 
 /-! # Physical readiness along a module source prefix -/
 
@@ -189,6 +191,17 @@ theorem ModuleInputAt.take_release {before after : parse.Input} {event : Nat} {f
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
   exact entry.reframe rfl rfl rfl (Nat.le_succ _)
 
+theorem ModuleInputAt.release_mem {before after : parse.Input} {event : Nat}
+    {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (unpacked : InputUnpacked before)
+    (call : parse.Input.release_checking_memory before = Result.ok (status, after)) :
+    ModuleInputAt after (event + 1) := by
+  have frame := release_checking_memory_frame arc unpacked call
+  have views := congrArg parse.Input.views frame
+  have envAt := congrArg parse.Input.env frame
+  have termAt := congrArg parse.Input.t frame
+  exact entry.reframe views envAt termAt (Nat.le_succ _)
+
 theorem ModuleInputAt.level {before after : parse.Input} {event : Nat} {level : level_ast.Univ} {key : U32}
     (entry : ModuleInputAt before event) (call : parse.Input.level before level = Result.ok (key, after)) :
     ModuleInputAt after (event + 1) := by
@@ -258,6 +271,21 @@ private theorem name_native_keeps_input {before after : parse.Input} {module : U
   all_goals
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
     rfl
+
+/-- A live mark prevents changes to the native identity tables. -/
+theorem name_native_module_active_mark {before after : parse.Input} {module : U32} {text : Str}
+    {owner : U64} {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (active : before.transaction = some owner)
+    (call : parse.views.Input.name_native_module before module text = Result.ok (status, after)) :
+    after = before := by
+  unfold parse.views.Input.name_native_module at call
+  obtain ⟨ready, _, call⟩ := bind_eq_ok call
+  cases ready with
+  | Err _ => exact (Prod.mk.inj (Result.ok_injective call)).2.symm
+  | Ok _ =>
+    simp only [active, core.option.Option.is_some, Option.isSome, ↓reduceIte] at call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    exact (Prod.mk.inj (Result.ok_injective call)).2.symm
 
 theorem ModuleInputAt.name_native {before after : parse.Input} {event : Nat} {module : U32} {text : Str}
     {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -533,6 +561,71 @@ theorem ModuleInputAt.checkpoint {before after : parse.Input} {event : Nat} {cp 
   · intro i e slot key found selected
     obtain ⟨row, live⟩ := entry.registryRows i e slot key ((registry i) ▸ found) selected
     exact ⟨row, (env_get_rows afterRows key row).mpr ((env_get_rows rows key row).mp live)⟩
+
+/-- At a successful typed declaration in a native view, the inner checker
+preserves the view. If the declaration registers, the exact appended vector
+and its owner writes come from that call's checked input. -/
+theorem declare_native_registration {before after : parse.Input} {decl : declaration.Declaration}
+    {current : U32} {identity : alloc.sync.Arc Str} (active : before.views.current = some current)
+    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index before.views.identities
+      (UScalar.cast .Usize current) = Result.ok (some identity))
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (call : declaration.Input.declare before decl = Result.ok (.Ok (), after)) :
+    ∃ checked, declaration.Input.declare_inner before decl = Result.ok (.Ok (), checked) ∧
+      checked.views = before.views ∧
+      (after = checked ∨ ∃ names types installed registered,
+        decl.names = Result.ok (names, types) ∧
+        parse.views.Input.register_installed checked names.deref types.deref = Result.ok after ∧
+        OwnerRegistrations installed.val before.views registered ∧
+        after.views = { registered with installed_blocks := after.views.installed_blocks } ∧
+        after.views.installed_blocks.val = registered.installed_blocks.val ++ [installed]) := by
+  obtain ⟨checked, _, admitted, returned | ⟨names, types, declared, _, registration⟩⟩ := declare_success_calls call
+  · exact ⟨checked, admitted, (declare_inner_views_frame okSource admitted).1, .inl returned⟩
+  · have views := (declare_inner_views_frame okSource admitted).1
+    have activeAt : checked.views.current = some current := by rwa [views]
+    have nativeAt : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index checked.views.identities
+        (UScalar.cast .Usize current) = Result.ok (some identity) := by rwa [views]
+    obtain ⟨installed, registered, trace, frame, vector⟩ :=
+      register_installed_native activeAt nativeAt registration
+    exact ⟨checked, admitted, views, .inr ⟨names, types, installed, registered, declared,
+      registration, views ▸ trace, frame, vector⟩⟩
+
+/-- At allocation the saved input and the actual journal entries agree.
+The checkpoint's extents are those of this returned input. -/
+theorem ModuleInputAt.checkpoint_saved {before after : parse.Input} {event : Nat}
+    {cp : parse.transaction.Checkpoint} {environments : List env.Environment} {owners : List OwnerSnapshot}
+    {modules : List (MapSnap U32 U32)}
+    {registries : List (MapSnap U32 (alloc.sync.Arc parse.artifact.Installed))}
+    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (envJournal : EnvJournaled before.env environments)
+    (ownerJournal : OwnerJournaled before.views.owners owners)
+    (moduleJournal : Journaled before.views.modules modules)
+    (registryJournal : Journaled before.views.artifacts registries)
+    (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after)) :
+    ∃ saved,
+      ModuleInputAt after event ∧ EnvJournaled after.env (environments ++ [saved]) ∧ EnvAgrees after.env saved ∧
+      OwnerJournaled after.views.owners (owners ++ [ownerSnapshot after.views.owners]) ∧
+      Journaled after.views.modules (modules ++ [mapSnap after.views.modules]) ∧
+      Journaled after.views.artifacts (registries ++ [mapSnap after.views.artifacts]) ∧
+      term.Terms.checkpoint after.t = Result.ok cp.terms ∧ cp.names.val = arenaLen after.env.names ∧
+      cp.views.closures = after.views.closures.len ∧ cp.views.current = after.views.current ∧
+      cp.views.next_row = after.views.next_row ∧ cp.views.blocks.val = after.views.installed_blocks.val.length ∧
+      cp.parent = before.transaction ∧ after.transaction = some cp.owner := by
+  obtain ⟨saved, envJournal, agrees, names, terms, parent, owner⟩ :=
+    checkpoint_environment_saved arc mapErr okSource entry.ready.store entry.ready.levels
+      entry.ready.inst entry.ready.names.tables.flush envJournal call
+  obtain ⟨ownerJournal, _⟩ := checkpoint_owner_journal call okSource ownerJournal
+  obtain ⟨moduleJournal, registryJournal, _, _⟩ :=
+    checkpoint_directory_journals call okSource moduleJournal registryJournal
+  obtain ⟨ext, active, row, blocks⟩ := checkpoint_view_extents call okSource
+  obtain ⟨frame, rowAt, _, _, activeAt, blocksAt⟩ := checkpoint_owner_registry call okSource
+  exact ⟨saved, entry.checkpoint arc mapErr okSource call, envJournal, agrees, ownerJournal,
+    moduleJournal, registryJournal, terms, names, ext.trans (congrArg storage.Base.len frame.1).symm,
+    active.trans activeAt.symm, row.trans rowAt.symm,
+    blocks.trans (congrArg (fun v => v.val.length) blocksAt).symm, parent, owner⟩
 
 theorem ModuleInputAt.flush {before after : parse.Input} {event : Nat}
     {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -1107,6 +1200,15 @@ theorem ModuleInputsAt.take_release_return {b : BuildIdentity} {state pre post :
   obtain ⟨before, after, read, call, frame⟩ := graph.1.2.2
   exact entry.returned ((entry id before read).take_release call) (funext frame.1)
 
+theorem ModuleInputsAt.release_mem_return {b : BuildIdentity} {state pre post : EndHostState}
+    {event : Nat} {id : InputId} {obs : EndHostObs} {ret : CallReturn (.releaseMem id)}
+    (entry : ModuleInputsAt pre event) (arc : ArcGetMutLaw)
+    (unpacked : ∀ input, pre.inputs id = some input → InputUnpacked input)
+    (graph : sessionGraphAt b state event (.releaseMem id) ret pre post obs) :
+    ModuleInputsAt post (event + 1) := by
+  obtain ⟨before, after, read, call, frame⟩ := graph.1.2.2
+  exact entry.returned ((entry id before read).release_mem arc (unpacked _ read) call) (funext frame.1)
+
 theorem ModuleInputsAt.view_op_return {b : BuildIdentity} {state pre post : EndHostState}
     {event : Nat} {id : InputId} {op : ViewCallOp} {obs : EndHostObs} {ret : U32}
     (entry : ModuleInputsAt pre event)
@@ -1195,6 +1297,38 @@ theorem ModuleInputsAt.checkpoint_return {b : BuildIdentity} {state pre post : E
   · exact False.elim returned
   · exact False.elim returned
   · exact entry.returned (reached.checkpoint_error arc okFrame errFrame call) (funext returned.2.1)
+
+/-- The host selects the ordinary token and receiver used by the commit.
+The view condition is needed only on the accepted return. -/
+theorem ModuleInputsAt.commit_checkpoint_return {b : BuildIdentity} {state pre post : EndHostState}
+    {event : Nat} {id : InputId} {token : TokenId} {obs : EndHostObs}
+    {ret : CallReturn (.commitCp id token)}
+    (entry : ModuleInputsAt pre event) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    (graph : sessionGraphAt b state event (.commitCp id token) ret pre post obs)
+    (keepView : ∀ input cp, pre.inputs id = some input → pre.tokens token = some cp →
+      ret = .Ok () → cp.views.current.isSome ∨ input.views.current = none) :
+    ModuleInputsAt post (event + 1) := by
+  obtain ⟨before, after, cp, read, selected, call, _, frame, _⟩ := graph.1.2.2
+  exact entry.returned ((entry id before read).commit_checkpoint arc okFrame okSource
+    errFrame call (keepView before cp read selected)) (funext frame)
+
+/-- Wrong-owner rollback consumes its token and leaves the receiver at the
+same physical prefix. -/
+theorem ModuleInputsAt.rollback_checkpoint_refusal {b : BuildIdentity} {state pre post : EndHostState}
+    {event : Nat} {id : InputId} {token : TokenId} {obs : EndHostObs}
+    {error : error_ast.Error error.Diagnostic}
+    (entry : ModuleInputsAt pre event)
+    (graph : sessionGraphAt b state event (.rollbackCp id token) (.Err error) pre post obs) :
+    ModuleInputsAt post (event + 1) := by
+  obtain ⟨before, after, _, read, _, _, _, frame, _, _, _, _, _, _, unchanged, _⟩ := graph.1.2.2
+  subst after
+  exact entry.returned ((entry id before read).advance (Nat.le_succ _)) (funext frame)
 
 /-- At a writer event, the predicate at the preceding prefix supplies the
 physical witness and the readiness of the actual returned host state. -/

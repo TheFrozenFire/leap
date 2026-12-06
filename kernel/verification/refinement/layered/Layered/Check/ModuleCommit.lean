@@ -1,6 +1,7 @@
 import Layered.Check.ModuleInstallRows
 import Layered.Check.Transaction
 import Layered.Check.FlushFrames
+import Layered.Check.FlushFields
 import Layered.Check.ModuleOpen
 import Layered.Check.ModuleOwnerJournal
 import Layered.Session.Declare
@@ -10,7 +11,8 @@ import Layered.Session.Declare
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Leap.EndStatement (lookupDeclInMap)
+open Leap.EndStatement (lookupDeclInMap arenaLen)
+open Leap.Refinement.Terms
 
 namespace Layered.Check.ModuleCodec
 
@@ -550,8 +552,8 @@ theorem checkpoint_directory_journals {before after : parse.Input} {cp : parse.t
       Result.ok (.Ok (), t') → r = .Ok ())
     (moduleJournal : Journaled before.views.modules modules)
     (artifactJournal : Journaled before.views.artifacts artifacts) :
-    Journaled after.views.modules (modules ++ [mapSnap before.views.modules]) ∧
-      Journaled after.views.artifacts (artifacts ++ [mapSnap before.views.artifacts]) ∧
+    Journaled after.views.modules (modules ++ [mapSnap after.views.modules]) ∧
+      Journaled after.views.artifacts (artifacts ++ [mapSnap after.views.artifacts]) ∧
       after.views.modules.flat = before.views.modules.flat ∧ after.views.artifacts.flat = before.views.artifacts.flat := by
   obtain ⟨_, flush, _, _, _, began, _⟩ := input_checkpoint_frame call
   have kept := (flush_rows_views mapErrOk flush).2.1
@@ -562,10 +564,10 @@ theorem checkpoint_directory_journals {before after : parse.Input} {cp : parse.t
   obtain ⟨_, artifactsAt, began⟩ := bind_eq_ok began
   iterate 5 obtain ⟨_, _, began⟩ := bind_eq_ok began
   have shape := (Prod.mk.inj (Result.ok_injective began)).2
-  obtain ⟨modules, _, moduleBase⟩ := journaled_begin _ _ _ moduleJournal modulesAt
-  obtain ⟨artifacts, _, artifactBase⟩ := journaled_begin _ _ _ artifactJournal artifactsAt
+  obtain ⟨modules, moduleSaved, moduleBase⟩ := journaled_begin _ _ _ moduleJournal modulesAt
+  obtain ⟨artifacts, artifactSaved, artifactBase⟩ := journaled_begin _ _ _ artifactJournal artifactsAt
   rw [← shape]
-  exact ⟨modules, artifacts, moduleBase, artifactBase⟩
+  exact ⟨moduleSaved.symm ▸ modules, artifactSaved.symm ▸ artifacts, moduleBase, artifactBase⟩
 
 theorem checkpoint_owner_journal {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     {snapshots : List OwnerSnapshot}
@@ -573,11 +575,11 @@ theorem checkpoint_owner_journal {before after : parse.Input} {cp : parse.transa
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (prior : OwnerJournaled before.views.owners snapshots) :
-    OwnerJournaled after.views.owners (snapshots ++ [ownerSnapshot before.views.owners]) ∧
+    OwnerJournaled after.views.owners (snapshots ++ [ownerSnapshot after.views.owners]) ∧
       after.views.owners.base = before.views.owners.base := by
   obtain ⟨_, _, _, began, _, _⟩ := checkpoint_owner_registry call mapErrOk
-  obtain ⟨recorded, _, backing⟩ := owner_journal_begin prior began
-  exact ⟨recorded, backing⟩
+  obtain ⟨recorded, saved, backing⟩ := owner_journal_begin prior began
+  exact ⟨saved.symm ▸ recorded, backing⟩
 
 theorem checkpoint_rows
     (arc : ArcGetMutLaw)
@@ -603,6 +605,50 @@ theorem checkpoint_rows
   rw [← viewAt, ← viewsAt]
   exact ⟨rfl, rfl, word_map_get_undo (map_begin_undo moduleAt),
     word_map_get_undo (map_begin_undo artifactAt)⟩
+
+/-- At checkpoint allocation the environment journal records the actual
+post-flush state. Dispatch and settlement preserve the three journaled maps
+and the name cells, so the older snapshots still agree. -/
+theorem checkpoint_environment_saved {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    {snaps : List env.Environment} (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (store : Layered.Terms.StoreOK before.t.u.levels before.t.scope)
+    (levels : Leap.Refinement.Levels.LevelArenaWF before.t.u.levels) (inst : InstOK before.t)
+    (names : FlushNameTablesOK before.env) (journal : EnvJournaled before.env snaps)
+    (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after)) :
+    ∃ saved,
+      EnvJournaled after.env (snaps ++ [saved]) ∧ EnvAgrees after.env saved ∧
+      cp.names.val = arenaLen after.env.names ∧ term.Terms.checkpoint after.t = Result.ok cp.terms ∧
+      cp.parent = before.transaction ∧ after.transaction = some cp.owner := by
+  have mapLaw r t t' (returned : core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t')) : r = .Ok () ∧ t' = t := by
+    have same := okSource r t t' returned
+    subst r
+    rw [mapErr] at returned
+    exact ⟨rfl, (Prod.mk.inj (Result.ok_injective returned)).2.symm⟩
+  obtain ⟨flushed, flush, _, begins, terms, _, parent, owner, _⟩ := input_checkpoint_frame call
+  obtain ⟨_, budget, _, sent, submit, finish⟩ := flush_success_binds flush
+  obtain ⟨_, _, _, _, _, storeS, levelsS, instS, _, _, declsS, mapS, internS, _, namesS, keysS, tablesS, _⟩ :=
+    submit_dep_frame mapLaw arc store levels inst names submit
+  obtain ⟨_, _, _, _, _, _, _, declsF, mapF, internF, _, namesF, keysF, tablesF⟩ :=
+    finish_dep_frame mapLaw storeS levelsS instS tablesS finish
+  have displays := arenaVals_eq_of_cells names.1 tablesF.1 (fun k => (namesF k).trans (namesS k))
+  have keys := arenaVals_eq_of_cells names.2.1 tablesF.2.1 (fun k => (keysF k).trans (keysS k))
+  have flushedJournal : EnvJournaled flushed.env snaps := by
+    obtain ⟨decls, declBase, nameMap, nameBase, intern, internBase, sizes⟩ := journal
+    unfold EnvJournaled
+    rw [declsF.trans declsS, mapF.trans mapS, internF.trans internS]
+    exact ⟨decls, declBase, nameMap, nameBase, intern, internBase,
+      pairwise_snoc_replace sizes displays keys⟩
+  obtain ⟨opened, agrees, length, wf, _⟩ := env_begin_journaled arc flushedJournal tablesF.1 tablesF.2.1 begins
+  have size : arenaLen after.env.names = arenaLen flushed.env.names := by
+    rw [← arenaVals_length wf, agrees.2.2.2.2.2.2.1, arenaVals_length tablesF.1]
+  obtain ⟨_, _, _, transactionS, _⟩ := submit_ok okSource submit
+  have fields := finish_success_fields mapLaw finish
+  have transactionF := congrArg parse.Input.transaction fields
+  exact ⟨flushed.env, opened, agrees, length.trans size.symm, terms,
+    parent.trans (transactionF.trans transactionS), owner⟩
 
 /-- The checkpoint records the registry after the actual flush and the
 writing-vector extent at which rollback must resume. -/
@@ -1027,6 +1073,32 @@ theorem checkpoint_commit_refusal {before after : parse.Input} {cp : parse.trans
       | Ok _ =>
         unwind call
         all_goals cases (Prod.mk.inj (Result.ok_injective call)).1
+
+/-- The active import root cannot be closed by an accepted commit. -/
+theorem checkpoint_commit_keeps_root_view {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    (root : parse.Input.in_root_view before = Result.ok true)
+    (call : parse.transaction.Input.commit_checkpoint before cp = Result.ok (.Ok (), after)) :
+    cp.views.current.isSome ∨ before.views.current = none := by
+  cases mark : cp.views.current with
+  | some _ => exact .inl (by simp [mark])
+  | none =>
+    right
+    cases active : before.views.current with
+    | none => rfl
+    | some _ =>
+      exfalso
+      unfold parse.transaction.Input.commit_checkpoint at call
+      obtain ⟨owner, _, call⟩ := bind_eq_ok call
+      cases owner with
+      | Err _ => cases (Prod.mk.inj (Result.ok_injective call)).1
+      | Ok _ =>
+        simp only [mark, core.option.Option.is_none, Option.isNone, ↓reduceIte,
+          parse.views.Input.in_module, core.option.Option.is_some, active, Option.isSome, bind_ok,
+          root] at call
+        obtain ⟨selected, select, call⟩ := bind_eq_ok call
+        obtain ⟨_, _, select⟩ := bind_eq_ok select
+        cases Result.ok_injective select
+        cases (Prod.mk.inj (Result.ok_injective call)).1
 
 /-- An accepted commit that leaves the view open performs a successful
 flush and commits the two tables without changing their reads. -/

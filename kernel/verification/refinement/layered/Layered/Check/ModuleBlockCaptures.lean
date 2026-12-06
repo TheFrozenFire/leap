@@ -71,6 +71,67 @@ theorem _root_.Layered.Check.PackageCapture.module_scope {entry : parse.Input}
       unfold parse.views.Input.visible_constant
       rw [viewAt]] using scope
 
+/-- Discovery opens the former's parameters in the checker at the
+actual package capture. The returned state keeps that capture's environment
+and view, with the terms and store from parameter opening. -/
+theorem nested_new_capture {entry output : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {nested : inductive.Nested}
+    (call : inductive.Nested.new entry inds ctors = Result.ok (.Ok nested, output)) :
+    ∃ (former : inductive.Ind) (terms : term.Terms)
+      (capture : PackageCapture { entry with t := terms }) (start opened : check.Checker),
+      Slice.index_usize inds 0#usize = Result.ok former ∧
+      term.Terms.param_levels entry.t (alloc.vec.Vec.deref former.d.params) =
+        Result.ok (nested.levels, terms) ∧
+      check.Checker.with_safety capture.taken.t capture.taken.env capture.ctx capture.selected former.d.params
+        former.d.unsafe_ = Result.ok start ∧
+      inductive.param_locals start former.d.ty former.params = Result.ok (.Ok nested.params, opened) ∧
+      nested.ps = former.d.params ∧ nested.locals = opened.en.locals ∧
+      nested.local_binders = opened.en.local_binders ∧ nested.mapping.val = [] ∧
+      output = { capture.taken with t := opened.en.t, checks := opened.en.s } ∧
+      output.env = entry.env ∧ output.views = entry.views := by
+  unfold inductive.Nested.new at call
+  simp only [lift, alloc.sync.Arc.deref, bind_ok, check.Checker.into_parts, nbe.Engine.into_parts] at call
+  obtain ⟨former, first, call⟩ := bind_eq_ok call
+  obtain ⟨params, copied, call⟩ := bind_eq_ok call
+  obtain ⟨⟨levels, terms⟩, parameterLevels, call⟩ := bind_eq_ok call
+  obtain ⟨⟨ctx, captured⟩, atContext, call⟩ := bind_eq_ok call
+  obtain ⟨⟨selected, taken⟩, selectedStore, call⟩ := bind_eq_ok call
+  obtain ⟨⟨savedTerms, _⟩, taking, call⟩ := bind_eq_ok call
+  obtain ⟨params', copiedAgain, call⟩ := bind_eq_ok call
+  obtain ⟨start, checker, call⟩ := bind_eq_ok call
+  obtain ⟨⟨status, opened⟩, opening, call⟩ := bind_eq_ok call
+  obtain ⟨slice, localsAt, call⟩ := bind_eq_ok call
+  obtain ⟨locals, copyingLocals, call⟩ := bind_eq_ok call
+  obtain ⟨binders, copyingBinders, call⟩ := bind_eq_ok call
+  cases status with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective call)).1
+  | Ok _ =>
+    iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨statusAt, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    cases core.result.Result.Ok.inj statusAt
+    have paramsAt := Result.ok_injective
+      ((vec_clone_ok (inst := core.clone.CloneU32) (fun _ => rfl) former.d.params).symm.trans copied)
+    have recopy := Result.ok_injective
+      ((vec_clone_ok (inst := core.clone.CloneU32) (fun _ => rfl) params).symm.trans copiedAgain)
+    have bindersAt := Result.ok_injective
+      ((vec_clone_ok (inst := BuiltinClone (U32 × U32)) (fun _ => rfl) opened.en.local_binders).symm.trans copyingBinders)
+    let capture : PackageCapture { entry with t := terms } :=
+      ⟨ctx, captured, selected, taken, atContext, selectedStore⟩
+    refine ⟨former, terms, capture, start, opened, first, ?_, ?_, opening, paramsAt.symm,
+      saved_locals_eq localsAt copyingLocals, bindersAt.symm, rfl, rfl, capture.fields.2.1, capture.module_view.2⟩
+    · simpa only [← paramsAt] using parameterLevels
+    · change check.Checker.with_safety taken.t taken.env ctx selected former.d.params former.d.unsafe_ = _
+      simpa only [take_terms taking, ← recopy, ← paramsAt] using checker
+
+/-- Discovery returns the same spelling route with the opened parameters. -/
+theorem nested_new_keeps_route {entry output : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {nested : inductive.Nested}
+    (route : SpellingRouteTotal entry)
+    (call : inductive.Nested.new entry inds ctors = Result.ok (.Ok nested, output)) :
+    SpellingRouteTotal output := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, envAt, views⟩ := nested_new_capture call
+  exact route.of_frame views (fun text _ => by rw [envAt])
+
 /-- The first checker of an accepted generation reads former signatures
 in the spelling scope of its actual package. Parameter levels have already
 been allocated in that package's cells. -/
