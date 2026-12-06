@@ -319,7 +319,7 @@ theorem range_next_cases {iter iter' : core.ops.range.Range Usize} {o : Option U
     (iter.«end».val ≤ iter.start.val ∧ o = none ∧ iter = iter') ∨
     (iter.start.val < iter.«end».val ∧ o = some iter.start ∧
       iter'.start.val = iter.start.val + 1 ∧ iter'.«end» = iter.«end») := by
-  have hs := range_next_usize_spec h
+  have hs := Leap.Refinement.Models.range_next_usize_spec h
   by_cases hlt : iter.start.val < iter.«end».val
   · obtain ⟨ho, hs', he'⟩ := hs.1 hlt
     exact .inr ⟨hlt, ho, hs', he'⟩
