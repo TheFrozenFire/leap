@@ -703,7 +703,7 @@ def BindingTableAtView {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.pu
   (∀ occ, B_safe.coord occ = B_phys.coordPhys occ) ∧
   (∀ sp occ, B_safe.support sp = some occ ↔
     B_phys.supportPhys sp = some occ ∧ ∃ rc, B_phys.coordPhys occ = some rc) ∧
-  (∀ sp n, sp ∈ fixedSpellings → nameGet inp.env (toStr sp.toString) = Result.ok (some n) →
+  (∀ sp n, sp ∈ fixedSpellings → nameGet inp.env (toStr (sp.toStringWithSep "." false)) = Result.ok (some n) →
     ((∃ occ, B_phys.supportPhys sp = some occ ∧ B_phys.resolvePhys n = some occ) ↔
       (rows n).isSome ∧ ViewVisible inp n ∧ parse.views.Input.visible_constant inp n = Result.ok n))
 
@@ -775,7 +775,7 @@ theorem input_spelling_iff {inp : parse.Input} {ctx : synthetic.Context}
 to a different copy name. -/
 def ProtectedSpellingsUnshadowed (inp : parse.Input) (rows : U32 → Option env.Decl) : Prop :=
   ∀ sp ∈ fixedSpellings, ∀ n d,
-    nameGet inp.env (toStr sp.toString) = Result.ok (some n) →
+    nameGet inp.env (toStr (sp.toStringWithSep "." false)) = Result.ok (some n) →
     rows n = some d → d.unsafe_ = false → d.«partial» = false →
     ViewVisible inp n →
     parse.views.Input.visible_constant inp n = Result.ok n
@@ -796,7 +796,7 @@ theorem visible_constant_eq_of_local_none {inp : parse.Input} {n : U32}
 routed in `views.local` (including all unshadowed views). -/
 theorem protectedSpellingsUnshadowed_of_local_none {inp : parse.Input} {rows : U32 → Option env.Decl}
     (hUnshadow : ∀ sp ∈ fixedSpellings, ∀ n,
-      nameGet inp.env (toStr sp.toString) = Result.ok (some n) →
+      nameGet inp.env (toStr (sp.toStringWithSep "." false)) = Result.ok (some n) →
       mapGetU32 inp.views.«local» n = Result.ok none) :
     ProtectedSpellingsUnshadowed inp rows :=
   fun sp hsp n _ hng _ _ _ _ => visible_constant_eq_of_local_none (hUnshadow sp hsp n hng)
@@ -818,11 +818,11 @@ theorem live_vs_scoped_spelling_agree {inp : parse.Input} {ctx : synthetic.Conte
     {sp : Lean.Name} (hsp : sp ∈ fixedSpellings) {n : U32} {d : env.Decl}
     (hr : rows n = some d) (hu : d.unsafe_ = false) (hp : d.«partial» = false)
     (hvis : ViewVisible inp n) :
-    synthetic.resolve inp.env synthetic.Context.LIVE (toStr sp.toString) = Result.ok (some n) ↔
-      parse.views.Input.spelling inp (toStr sp.toString) = Result.ok (some n) := by
-  have hLive : synthetic.resolve inp.env synthetic.Context.LIVE (toStr sp.toString) = Result.ok (some n) ↔
-      nameGet inp.env (toStr sp.toString) = Result.ok (some n) := by
-    rw [resolve_live_get inp.env synthetic.Context.LIVE (toStr sp.toString)
+    synthetic.resolve inp.env synthetic.Context.LIVE (toStr (sp.toStringWithSep "." false)) = Result.ok (some n) ↔
+      parse.views.Input.spelling inp (toStr (sp.toStringWithSep "." false)) = Result.ok (some n) := by
+  have hLive : synthetic.resolve inp.env synthetic.Context.LIVE (toStr (sp.toStringWithSep "." false)) = Result.ok (some n) ↔
+      nameGet inp.env (toStr (sp.toStringWithSep "." false)) = Result.ok (some n) := by
+    rw [resolve_live_get inp.env synthetic.Context.LIVE (toStr (sp.toStringWithSep "." false))
       (by simp [synthetic.Context.LIVE])]
     constructor
     · intro h; obtain ⟨o, ho, h⟩ := bind_eq_ok h; cases Result.ok_injective h; exact ho
@@ -2007,7 +2007,7 @@ theorem bindingTableAtView_of_coupled {inp : parse.Input} {T : M4Target}
     (hWA : WorldAgreesC (staticWorld inp.t inp.env ctx ctx.known) T.base.g T.base.K
       (T.toLogicalWorld inp hE₀))
     (hGenName : ∀ sp ∈ fixedSpellings, ∀ n,
-      nameGet inp.env (toStr sp.toString) = Result.ok (some n) → T.base.g.resolve sp = some n)
+      nameGet inp.env (toStr (sp.toStringWithSep "." false)) = Result.ok (some n) → T.base.g.resolve sp = some n)
     (occNone : Occurrence) (hOccNone : T.base.B.coord occNone = none) :
     ∃ B_phys : PhysicalBindingTable T.base.ζ,
       BindingTableAtView inp rows B_phys (viewScopedBinding inp T.base.g T.base.B) := by
@@ -2036,7 +2036,7 @@ theorem bindingTableAtView_of_coupled {inp : parse.Input} {T : M4Target}
     | some occ => some occ
     | none =>
       if h : sp ∈ fixedSpellings ∧
-          ∃ n, nameGet inp.env (toStr sp.toString) = Result.ok (some n) ∧
+          ∃ n, nameGet inp.env (toStr (sp.toStringWithSep "." false)) = Result.ok (some n) ∧
             (rows n).isSome ∧ ViewVisible inp n ∧ parse.views.Input.visible_constant inp n = Result.ok n
       then some occNone else none
   refine ⟨⟨resolvePhys, T.base.B.coord, supportPhys⟩, ?_, ?_, ?_, (fun _ => rfl), ?_, ?_⟩
@@ -2101,7 +2101,7 @@ theorem bindingTableAtView_of_coupled {inp : parse.Input} {T : M4Target}
       | none =>
         rw [hb] at hsp
         by_cases hcond : sp ∈ fixedSpellings ∧
-            ∃ n, nameGet inp.env (toStr sp.toString) = Result.ok (some n) ∧
+            ∃ n, nameGet inp.env (toStr (sp.toStringWithSep "." false)) = Result.ok (some n) ∧
               (rows n).isSome ∧ ViewVisible inp n ∧ parse.views.Input.visible_constant inp n = Result.ok n
         · rw [dite_eq_left hcond] at hsp; cases Option.some.inj hsp; rw [hOccNone] at hco; cases hco
         · rw [dite_eq_right hcond] at hsp; cases hsp
@@ -2128,7 +2128,7 @@ theorem bindingTableAtView_of_coupled {inp : parse.Input} {T : M4Target}
         | none =>
           rw [hb] at hsup
           by_cases hcond2 : sp ∈ fixedSpellings ∧
-              ∃ n', nameGet inp.env (toStr sp.toString) = Result.ok (some n') ∧
+              ∃ n', nameGet inp.env (toStr (sp.toStringWithSep "." false)) = Result.ok (some n') ∧
                 (rows n').isSome ∧ ViewVisible inp n' ∧ parse.views.Input.visible_constant inp n' = Result.ok n'
           · obtain ⟨_, n', hng', hr', hv', hvc'⟩ := hcond2
             have hneq : n' = n := Option.some.inj (Result.ok_injective (hng'.symm.trans hng))
@@ -2164,7 +2164,7 @@ theorem bindingTableAtView_of_coupled {inp : parse.Input} {T : M4Target}
         refine ⟨occNone, ?_, ?_⟩
         · dsimp only [supportPhys]; rw [hBs]
           have hcond : sp ∈ fixedSpellings ∧
-              ∃ n0, nameGet inp.env (toStr sp.toString) = Result.ok (some n0) ∧
+              ∃ n0, nameGet inp.env (toStr (sp.toStringWithSep "." false)) = Result.ok (some n0) ∧
                 (rows n0).isSome ∧ ViewVisible inp n0 ∧ parse.views.Input.visible_constant inp n0 = Result.ok n0 :=
             ⟨hsp, n, hng, hr, hvis, hvc⟩
           rw [dite_eq_left hcond]

@@ -2327,12 +2327,12 @@ theorem enter_module_view_scoped_worldAgreesC (hArc : ArcGetMutLaw)
     (hEdgeVis : ∀ n m, ViewVisible inp' n →
       CRowEdge (staticWorld inp'.t inp'.env inp'.context inp'.context.known) n m → ViewVisible inp' m)
     (hUnshadow : ∀ sp ∈ fixedSpellings, ∀ n,
-      nameGet inp'.env (toStr sp.toString) = Result.ok (some n) →
+      nameGet inp'.env (toStr (sp.toStringWithSep "." false)) = Result.ok (some n) →
       mapGetU32 inp'.views.«local» n = Result.ok none)
     (hGenName : ∀ sp ∈ fixedSpellings, ∀ n,
-      nameGet inp'.env (toStr sp.toString) = Result.ok (some n) → T.base.g.resolve sp = some n)
+      nameGet inp'.env (toStr (sp.toStringWithSep "." false)) = Result.ok (some n) → T.base.g.resolve sp = some n)
     (hNameGen : ∀ sp ∈ fixedSpellings, ∀ n,
-      T.base.g.resolve sp = some n → nameGet inp'.env (toStr sp.toString) = Result.ok (some n))
+      T.base.g.resolve sp = some n → nameGet inp'.env (toStr (sp.toStringWithSep "." false)) = Result.ok (some n))
     (hLitVis : ∀ sp,
       sp ∈ [`Nat, `Nat.zero, `Nat.succ, `Bool, `Bool.true, `Bool.false,
             `Char, `Char.ofNat, `List.nil, `List.cons, `String, `String.ofList] →
