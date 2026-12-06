@@ -57,13 +57,13 @@ impl<C: Core + 'static> Default for Parsing<C> {
 
 lean_rt::prim! {
     /// `Leap.nativeParserFn (id : @&) (c : @&) (s : @&)`.
-    fn native_parser_fn[C: Core](rt: H<C>, id: Ref<Nat>, c: Ref, s: Ref) -> Obj {
+    fn native_parser_fn[C: Core](rt: H<C>) for lean_rt::overrides::LeapNativeParserFn => (id, c, s) -> Obj {
         native_parser_fn_in(rt, id, c, s)
     }
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_typed("Leap.nativeParserFn", native_parser_fn::<C>());
+    rt.over_sig::<lean_rt::overrides::LeapNativeParserFn>(native_parser_fn::<C>);
 }
 
 /// The meta layer, working for `e`.

@@ -28,18 +28,18 @@ fn arguments<C: Core>(rt: &mut Rt<H<C>>, mut e: Obj<lean::Expr>, mut array: Obj<
 }
 
 lean_rt::prim! {
-    fn app_args[C: Core](rt: H<C>, e: Obj<lean::Expr>, array: Obj<Array<lean::Expr>>, index: Obj<Nat>) -> Obj<Array<lean::Expr>> {
+    fn app_args[C: Core](rt: H<C>) for lean_rt::overrides::ExprGetAppArgsAux => (e, array, index) -> Obj<Array<lean::Expr>> {
         arguments(rt, e, array, index.borrow(), false)
     }
 }
 lean_rt::prim! {
-    fn bounded_app_args[C: Core](rt: H<C>, e: Obj<lean::Expr>, array: Obj<Array<lean::Expr>>, index: Obj<Nat>) -> Obj<Array<lean::Expr>> {
+    fn bounded_app_args[C: Core](rt: H<C>) for lean_rt::overrides::ExprGetBoundedAppArgsAux => (e, array, index) -> Obj<Array<lean::Expr>> {
         arguments(rt, e, array, index.borrow(), true)
     }
 }
 lean_rt::prim! {
     /// `getAppRevArgsAux`: the arguments of `e`'s spine pushed onto `array`, last first.
-    fn app_rev_args[C: Core](rt: H<C>, e: Obj<lean::Expr>, array: Obj<Array<lean::Expr>>) -> Obj<Array<lean::Expr>> {
+    fn app_rev_args[C: Core](rt: H<C>) for lean_rt::overrides::ExprGetAppRevArgsAux => (e, array) -> Obj<Array<lean::Expr>> {
         let (mut e, mut array) = (e, array);
         while let ExprView::App(app) = e.borrow().view(rt)? {
             let (f, value) = (app.fn_(rt)?.to_owned(), app.arg(rt)?.to_owned());
@@ -51,9 +51,9 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_typed("_private.Lean.Expr.0.Lean.Expr.getAppArgsAux", app_args::<C>());
-    rt.over_typed("_private.Lean.Expr.0.Lean.Expr.getBoundedAppArgsAux", bounded_app_args::<C>());
-    rt.over_typed("_private.Lean.Expr.0.Lean.Expr.getAppRevArgsAux", app_rev_args::<C>());
+    rt.over_sig::<lean_rt::overrides::ExprGetAppArgsAux>(app_args::<C>);
+    rt.over_sig::<lean_rt::overrides::ExprGetBoundedAppArgsAux>(bounded_app_args::<C>);
+    rt.over_sig::<lean_rt::overrides::ExprGetAppRevArgsAux>(app_rev_args::<C>);
 }
 
 #[cfg(test)]

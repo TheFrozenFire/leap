@@ -3664,11 +3664,11 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig::<lean_rt::overrides::TermSaveStateRedArg>(save_state_red::<C>);
     rt.over_sig::<lean_rt::overrides::TermSavedStateRestore>(saved_state_restore::<C>);
     terms::register(rt);
+    rt.over_sig::<lean_rt::overrides::LeapCommitMessages>(super::messages::commit_prim::<C>);
+    rt.over_sig::<lean_rt::overrides::LeapCommitSnapshotTasks>(super::messages::commit_snapshot_tasks_prim::<C>);
     let ps: &[(&str, Typed<H<C>>)] = &[
         ("Leap.currentMessages", super::messages::current_prim::<C>()),
-        ("Leap.commitMessages", super::messages::commit_prim::<C>()),
         ("Leap.currentSnapshotTasks", super::messages::current_snapshot_tasks_prim::<C>()),
-        ("Leap.commitSnapshotTasks", super::messages::commit_snapshot_tasks_prim::<C>()),
         ("Leap.renderCapturedMessage", super::messages::render_captured_prim::<C>()),
     ];
     rt.over_sig::<lean_rt::overrides::MetaWhnfCore>(whnf_core::<C>);
