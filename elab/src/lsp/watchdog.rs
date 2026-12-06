@@ -895,6 +895,9 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                             let (tx, dir, lake_mode) = (wd.tx.clone(), std::path::PathBuf::from(&wd.workspace_dir), wd.lake_mode);
                             thread::spawn(move || {
                                 let modules = crate::cli::lsp_workspace_modules(&file, &dir, lake_mode);
+                                // The workspace's plan was parsed whole to list its modules; the watchdog then mostly
+                                // waits, so its freed pages go back now.
+                                crate::elab::return_freed_memory();
                                 let _ = tx.send(Event::WorkspaceModules(modules));
                             });
                         }

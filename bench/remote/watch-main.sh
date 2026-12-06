@@ -11,7 +11,8 @@
 # (stock_baselines) and writes the day's Boat spend per VM and role (spend); every minute it keeps the pool's VMs'
 # lifetimes long (pool_keepalive) and stops the pool's and the kernel team's VMs that idled (stop_idle;
 # a lease or vm-wake resumes one); every five minutes it records whether each worker and kernel VM is busy
-# (busy_sample, for the spend table's idle hours); it keeps main's artifact toolchain set published (leap_set); and it
+# (busy_sample, for the spend table's idle hours); it keeps main's artifact toolchain set published (leap_set) and over
+# main's own Lean core (leap_core), and prunes the sets nothing reads any more (leap_prune); and it
 # queues each new tip of origin/kernel-metatheory for the kernel proof's release audit (kernel-audit.sh). Runs as the
 # user service validate-watch.
 # stock_baselines: stock's baselines whose stored measurement is stale (its key differs: the guards, the project's pins,
@@ -98,6 +99,33 @@ leap_set() {
     _ "$out" "$prev" "$dir" || true
 }
 
+# leap_core: when the published artifact toolchain set origin/main's head reads lacks the Lean core the head builds (its
+# core-key differs from the head's, leapmeta-key.py core), the dependency validation at the head (user service
+# validate-deps: deps-run.sh then runs the core, lean and leap parts and the sets over them, and publishes them
+# together), once per head (R/leap-core-head) and one run at a time.
+leap_core() {
+  local repo=$HOME/code/leap s=$HOME/code/leap-scratch head dir
+  systemctl --user is-active -q validate-deps.service && return 0
+  head=$(git -C "$repo" rev-parse origin/main)
+  [ "$(cat "$R/leap-core-head" 2> /dev/null)" != "$head" ] || return 0
+  dir=$(python3 -B "$repo/bench/remote/leapmeta-key.py" dir "$head") && [[ $dir =~ ^[0-9a-f]{64}$ ]] || return 0
+  [ -s "$s/deps/leap/$dir/format" ] || return 0
+  [ "$(cat "$s/deps/leap/$dir/core-key" 2> /dev/null)" != "$(python3 -B "$repo/bench/remote/leapmeta-key.py" core "$head")" ] || return 0
+  say "main's artifact toolchain set deps/leap/$dir lacks main's Lean core; rebuilding it at ${head:0:12} (validate-deps)"
+  echo "$head" > "$R/leap-core-head"
+  systemctl --user start --no-block validate-deps.service || true
+}
+
+# leap_prune: the artifact toolchain sets nothing reads any more (leap-prune.py) removed under shared-write, as user unit
+# leap-set-prune, so that the next generation, which the pool's VMs mirror, lacks them.
+leap_prune() {
+  local repo=$HOME/code/leap
+  systemctl --user is-active -q leap-set-prune && return 0
+  [ -n "$(python3 -B "$repo/bench/remote/leap-prune.py" list 2> /dev/null)" ] || return 0
+  systemd-run --user --unit=leap-set-prune --collect -q -p WorkingDirectory="$repo" -E PATH="$PATH" -E HOME="$HOME" \
+    "$repo/bench/remote/shared-write" python3 -B "$repo/bench/remote/leap-prune.py" prune || true
+}
+
 # wake_sweep: remote-job's wake in the background, one at a time: its webhook tries take minutes when hooks fail, which
 # would hold up the idle stops and validations of this loop.
 wake_sweep() {
@@ -109,11 +137,12 @@ main() {
   source "$repo/bench/remote/lib.sh"
   while :; do
     n=$((n + 1))
-    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; spend; "$REMOTE_DIR/remote-job" gc || true; python3 -B "$REMOTE_DIR/deps-prune.py" > /dev/null || true; wake_sweep; }
+    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; spend; "$REMOTE_DIR/remote-job" gc || true; python3 -B "$REMOTE_DIR/deps-prune.py" > /dev/null || true; leap_prune; wake_sweep; }
     pool_keepalive
     stop_idle
     [ $((n % 5)) != 3 ] || busy_sample &
     leap_set
+    leap_core
     git -C "$repo" fetch -q origin || true
     "$REMOTE_DIR/kernel-audit.sh" tick || true
     # Workers run remote-run and land from this checkout: every five minutes it is fast-forwarded to origin/main when it

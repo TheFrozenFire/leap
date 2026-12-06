@@ -41,8 +41,8 @@ pub fn t<H: Host>(symbol: &'static str, lean: &'static str, model: Model, imp: c
 }
 
 /// An unverified extern replacing the function of generated signature `S`.
-pub fn ts<S: crate::typed::Signature, H: Host>(symbol: &'static str, model: Model, imp: crate::typed::SigPrim<H>) -> Extern<H> {
-    Extern { symbol, lean: S::NAME, model, imp: crate::typed::sig_imp(imp), own: Own::Typed(S::SIG), status: Status::Unverified }
+pub fn ts<S: crate::typed::Signature, H: Host>(symbol: &'static str, model: Model, imp: crate::typed::SigFn<H, S>) -> Extern<H> {
+    t(symbol, S::NAME, model, imp.typed())
 }
 
 /// An unverified extern.

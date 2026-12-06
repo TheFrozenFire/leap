@@ -1,5 +1,6 @@
 //! Lean's expression debug printer (library/print.cpp). Free variables and metavariables print
 //! with the names in the input term. Printing needs neither declarations nor assignments.
+#![forbid(unsafe_code)]
 use super::*;
 
 use lean_rt::view::Str;

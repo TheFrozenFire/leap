@@ -3,6 +3,7 @@
 //! metavariable context their metavariables and local contexts belong to, so a registration is kept as Lean's value,
 //! in order among the native ones, and read when the registry is: then the caller's metavariable context is the
 //! engine's.
+#![forbid(unsafe_code)]
 use super::{MetaHost, env, state, syntax};
 use crate::core::Core;
 use crate::elab::Elab;

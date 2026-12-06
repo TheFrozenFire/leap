@@ -1,6 +1,7 @@
 //! Lean's persistent hash maps (`PersistentHashMap`, and `PersistentHashSet` over one), read in place: the
 //! entries one map has that another lacks, skipping the subtrees the two share. A map is its root node:
 //! `entries` (an array of `entry k v`, `ref node` or `null`) or `collision` (keys, values).
+#![forbid(unsafe_code)]
 use lean_rt::obj::*;
 use lean_rt::view::Array;
 use lean_rt::views::{PhmEntry, PhmEntryMut, PhmEntryView, PhmNode, PhmNodeMut, PhmNodeView};

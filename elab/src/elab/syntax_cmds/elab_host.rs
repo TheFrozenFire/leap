@@ -105,6 +105,9 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn fresh_name(&mut self, base: &str) -> Name {
         self.e.macro_scoped(base)
     }
+    fn take_macro_scopes(&mut self, n: usize) {
+        self.e.take_macro_scopes(n);
+    }
     fn hygiene(&self) -> bool {
         self.e.m.opts().hygiene
     }

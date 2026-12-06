@@ -1,4 +1,5 @@
 //! Project a native match problem for Lean's `Problem.toMessageData`.
+#![forbid(unsafe_code)]
 use super::*;
 use crate::elab::matcher::{Alt, Example, Pattern, Problem};
 use crate::expr::Expr;
