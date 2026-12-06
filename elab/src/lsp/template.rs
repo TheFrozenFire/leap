@@ -16,7 +16,8 @@ pub(crate) const WATCHDOG: &str = "LEAP_LSP_WATCHDOG";
 /// How long a template whose workers all ended waits for another before it ends.
 const IDLE: Duration = Duration::from_secs(60);
 
-/// What a template is started with: the base it loads, and the environment its workers elaborate in.
+/// What a template is started with: the base it loads, and the environment its workers elaborate in (the one the
+/// `lsp-worker` that starts it has, which the template inherits).
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Template {
     spec: BaseSpec,
@@ -96,18 +97,6 @@ pub fn serve() -> i32 {
         }
     };
     let Ok(listener) = UnixListener::bind_addr(&address(&template.socket())) else { return 0 };
-    // SAFETY: the template has no other thread yet.
-    unsafe {
-        match &template.toolchain {
-            Some(t) => std::env::set_var("LEAP_TOOLCHAIN", t),
-            None => std::env::remove_var("LEAP_TOOLCHAIN"),
-        }
-        std::env::remove_var("LEAP_LEAN_PATH");
-        match &template.src_search_path {
-            Some(p) => std::env::set_var("LEAN_SRC_PATH", p),
-            None => std::env::remove_var("LEAN_SRC_PATH"),
-        }
-    }
     let mut base = match LspBase::load(template.spec, &mut |_| {}) {
         Ok(base) => base,
         Err((_, error)) => {
