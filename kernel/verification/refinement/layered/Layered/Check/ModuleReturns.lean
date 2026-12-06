@@ -907,6 +907,8 @@ theorem receiver_rows_at_return {LaterOp : Type → Type} {b : BuildIdentity}
           call.addresses.val[address.index]? = some (member.digest, member.member)) ∧
         PayloadBlocksRead call.replay.imported.deref call.replay.needs.deref call.rows call.replay.directory
           0#usize 0#usize call.replay.afterTerms call.replay.termsTail declarations call.replayed call.replay.finalTail ∧
+        List.Forall₂ (PayloadFieldsRead call.rows call.replay.imported.deref)
+          records.payload declarations.flatten ∧
         declarations.flatten.map (·.name) = call.rows.declarations.val ∧
         EnvRows after.env (installedByKey declarations.flatten prior) ∧
         InstalledTablesAt after module.index call.rows call.addresses := by
@@ -916,9 +918,10 @@ theorem receiver_rows_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     call.committed_rows arc mapErr mapErrOk (table before atPre) (unmasked before atPre)
   obtain ⟨records, decoded, provenance, _, _, _, _, _, _, _, layout, directory, aligned, columns, distinct, fields, _⟩ :=
     call.decoded_section
+  have payloadFields := call.payload_fields_of_trace decoded trace names
   refine ⟨before, after, module, fits, tag, atPre, atPost, argAt, tagAt, call, declarations,
     records, layout, by simpa only [abiBytes_roundtrip] using decoded, provenance.trans tagAt.symm,
-    directory, aligned, columns, distinct, fields, ?_, trace, names, installed, packed⟩
+    directory, aligned, columns, distinct, fields, ?_, trace, payloadFields, names, installed, packed⟩
   intro sectionId address ordinal member found
   rw [call.replay.memberAddresses]
   exact (columns.localMember found).2.2.2.2.2
