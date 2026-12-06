@@ -142,7 +142,7 @@ theorem WriterBinds.decoderInputs_of_ready {H : Type} {inst : parse.artifact.Sec
     (names : NameKeysOK before.env) (ready : ArtifactsReady before)
     (store : StoreOK before.t.u.levels before.t.scope) (levels : LevelArenaWF before.t.u.levels)
     (intern : InstOK before.t) : call.DecoderInputs := by
-  obtain ⟨flushed, flush, keys, rowAt⟩ := call.inner_rows arc mapErrOk table
+  obtain ⟨flushed, flush, keys, _, rowAt⟩ := call.inner_rows arc mapErrOk table
   let moved := {before with views := {before.views with installed_blocks := call.emptied}}
   have frame := flush_success_frame (before := moved) arc mapErr mapErrOk store levels intern names.tables.flush flush
   have cells : arenaCell call.closed.env.name_keys = arenaCell before.env.name_keys := by

@@ -568,6 +568,7 @@ structure DirectoryBlockRead where
   digest : Digest
   members : List DirMember
   placed : List DirectoryMemberRead
+  single : group = .Single → size.val = 1
 
 def DirectoryBlockRead.record (b : DirectoryBlockRead) : DirBlock :=
   ⟨groupView b.group, b.digest, b.members⟩
@@ -633,7 +634,7 @@ theorem directory_block_placement {prior after : parse.artifact.decls.Directory}
     have zero : (0#usize).val = 0 := rfl
     simp only [reads, zero, Nat.sub_zero] at rest
     simp only [reads] at groupField sizeField digestField
-    refine ⟨⟨block, group, size, digest, members, placed⟩, ?_, rfl, lengthEq, ?_, ?_, decls, displays, generated,
+    refine ⟨⟨block, group, size, digest, members, placed, single⟩, ?_, rfl, lengthEq, ?_, ?_, decls, displays, generated,
       arities, blocks, addresses, ?_, ?_, wire, fresh, fields, namesKept, frame⟩
     · simp [reads, readDirBlock, Bind.bind, StateT.bind, Pure.pure, StateT.pure, groupField, sizeField,
         guard, positive, ite_eq_left singleGuard, ite_eq_left bootstrapGuard, digestField, rest, DirectoryBlockRead.record]

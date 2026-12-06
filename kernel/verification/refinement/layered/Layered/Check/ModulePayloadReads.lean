@@ -107,6 +107,8 @@ inductive PayloadBlocksRead (imports : Slice parse.artifact.InstalledRows)
       (publication : parse.artifact.decls.BlockReader.read_block_loop0
         ⟨imports, rows, needs, directory, ordinal⟩ ordinal input after group size index complete size =
         ok (.Ok (), next, middle))
+      (call : parse.artifact.decls.BlockReader.read_block ⟨imports, rows, needs, directory, ordinal⟩
+        input reader group size index = ok (.Ok (), next, middle))
       (following : PayloadBlocksRead imports needs rows directory (index.wrapping_add size)
         (block.wrapping_add 1#usize) next middle rest out tail) :
     PayloadBlocksRead imports needs rows directory index block input reader (decoded :: rest) out tail
@@ -146,7 +148,7 @@ private theorem read_payload_blocks_loop
           obtain ⟨rest, len, follows⟩ := ih _ shorter _ nextBlock next middle rfl call
           obtain ⟨decoded, after, complete, count, read, recorded, publication⟩ := read_block_payloads published
           exact ⟨decoded :: rest, by simp only [List.length_cons, len]; omega,
-            .cons groupAt sizeAt numbered count read recorded publication follows⟩
+            .cons groupAt sizeAt numbered count read recorded publication published follows⟩
     · rename_i done
       cases Result.ok_injective call
       have past : directory.groups.val.length ≤ block.val := by simpa using Nat.le_of_not_gt done
@@ -177,7 +179,7 @@ theorem ReaderBinds.payload_calls {H : Type} {inst : parse.artifact.SectionHashe
         declarations call.replayed call.replay.finalTail :=
   read_blocks_payloads call.replay.readBlocks
 
-private theorem vector_index_at {α : Type} {entries : alloc.vec.Vec α} {i : Usize} {value : α}
+theorem vector_index_at {α : Type} {entries : alloc.vec.Vec α} {i : Usize} {value : α}
     (call : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) entries i = ok value) :
     entries.val[i.val]? = some value := by
   simp only [alloc.vec.Vec.index, Slice.index_usize, Slice.getElem?_Usize_eq] at call
@@ -220,7 +222,7 @@ theorem PayloadBlocksRead.key_at {imports needs rows directory index block input
   induction trace generalizing i with
   | nil => simp at atRow
   | @cons index block input reader group size ordinal decoded after complete next middle rest out tail
-      _ _ _ count read _ _ _ ih =>
+      _ _ _ count read _ _ _ _ ih =>
     simp only [List.flatten_cons] at atRow
     by_cases inBlock : i < decoded.length
     · rw [List.getElem?_append_left inBlock] at atRow
@@ -244,7 +246,7 @@ private theorem PayloadBlocksRead.sizes {imports needs rows directory index bloc
     rw [List.drop_eq_nil_of_le past]
     rfl
   | @cons index block input reader group size ordinal decoded after complete next middle rest out tail
-      _ sizeAt _ count _ _ _ _ ih =>
+      _ sizeAt _ count _ _ _ _ _ ih =>
     have hit := vector_index_at sizeAt
     obtain ⟨within, entry⟩ := List.getElem?_eq_some_iff.mp hit
     have advance := usize_wrapping_succ_val block within directory.sizes.slice.property
@@ -470,7 +472,7 @@ theorem PayloadBlocksRead.decoded {imports needs rows directory index block inpu
         (records.map Prod.fst) (remainingBytes tail) := by
   induction trace with
   | nil => exact ⟨[], rfl, rfl⟩
-  | cons _ _ _ _ readsAt _ publication _ ih =>
+  | cons _ _ _ _ readsAt _ publication _ _ ih =>
     obtain ⟨records, rows, headRead⟩ := readsAt.decoded
     obtain ⟨rest, restRows, restRead⟩ := ih
     rw [block_publication_cursor publication] at restRead

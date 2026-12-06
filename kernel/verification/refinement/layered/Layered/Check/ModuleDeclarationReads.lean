@@ -688,7 +688,7 @@ theorem replayed_quotient_row_shape {block : parse.artifact.decls.BlockReader}
                                 · reject_replay read
                               · reject_replay read
 
-private theorem wrapping_add_zero (n : Usize) : n.wrapping_add 0#usize = n := by
+theorem usize_wrapping_add_zero (n : Usize) : n.wrapping_add 0#usize = n := by
   apply UScalar.eq_of_val_eq
   rw [Usize.wrapping_add_val_eq]
   change (n.val + 0) % _ = n.val
@@ -742,7 +742,7 @@ private theorem singleton_insert {dir : parse.artifact.decls.Directory}
     subst found
     cases Result.ok_injective call
     have indexAt : index = start := by
-      simp only [lift, wrapping_add_zero] at added
+      simp only [lift, usize_wrapping_add_zero] at added
       exact (Result.ok_injective added).symm
     subst index
     exact ⟨rfl, env', display, inserted, displayAt, registeredAt⟩
@@ -770,7 +770,7 @@ theorem single_block_calls {block : parse.artifact.decls.BlockReader} {before af
   simp only [one, ↓reduceIte] at call
   obtain ⟨index, added, call⟩ := bind_eq_ok call
   have sameIndex : index = start := by
-    simp only [lift, wrapping_add_zero] at added
+    simp only [lift, usize_wrapping_add_zero] at added
     exact (Result.ok_injective added).symm
   subst index
   obtain ⟨⟨status, payloadTail⟩, decoded, call⟩ := bind_eq_ok call

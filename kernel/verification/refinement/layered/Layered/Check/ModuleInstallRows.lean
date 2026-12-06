@@ -319,7 +319,7 @@ theorem PayloadBlocksRead.rows_frame {imports needs rows directory index block i
       moduleViewFields output.views = moduleViewFields input.views := by
   induction trace generalizing prior with
   | nil => exact ⟨before, rfl⟩
-  | @cons _ _ _ _ _ _ _ decoded _ complete _ _ rest _ _ _ _ _ _ _ decodedAt publication _ ih =>
+  | @cons _ _ _ _ _ _ _ decoded _ complete _ _ rest _ _ _ _ _ _ _ decodedAt publication _ _ ih =>
     have parts : (decoded.map (·.name) ++ rest.flatten.map (·.name)).Nodup := by
       simpa only [List.flatten_cons, List.map_append] using distinct
     obtain ⟨headKeys, restKeys, _⟩ := List.nodup_append.mp parts
