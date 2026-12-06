@@ -60,7 +60,8 @@ theorem ContextProgress.trans {a b c : parse.Input} (h1 : ContextProgress a b) (
 /-- Core fields of `parse.Input` untouched by dependency/scope/fingerprint passes inside `parse.Input.install`. -/
 def InputInstallCoreEq (a b : parse.Input) : Prop :=
   a.t = b.t ∧ a.env = b.env ∧ a.checks = b.checks ∧ a.defer_submit = b.defer_submit ∧
-    a.context = b.context ∧ a.generations = b.generations ∧ a.context_reset = b.context_reset ∧ InputOuterEq a b
+    a.context = b.context ∧ a.generations = b.generations ∧
+    (a.context_reset, a.context_source) = (b.context_reset, b.context_source) ∧ InputOuterEq a b
 
 theorem InputInstallCoreEq.refl (a : parse.Input) : InputInstallCoreEq a a :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl a⟩

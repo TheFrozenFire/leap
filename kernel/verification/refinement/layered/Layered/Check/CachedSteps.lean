@@ -18,6 +18,7 @@ fresh name without a declaration (`intern_name_lookup`).
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms
+open Layered.Terms Layered.Nbe
 
 namespace Layered.Check
 
@@ -204,5 +205,259 @@ theorem cached_num_name {inp inp' : parse.Input} {pre n : U32} {part : num_bigin
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hrun)
   unfold env.Environment.num_name at he
   exact cached_intern h hnt hflat hE hloc he
+
+/-- The cache of an input depends only on its environment, context, generation count, reset flag, source and
+views. -/
+theorem CachedContextOK.congr {a b : parse.Input} (h : CachedContextOK a) (he : b.env = a.env)
+    (hc : b.context = a.context) (hg : b.generations = a.generations) (hr : b.context_reset = a.context_reset)
+    (hs : b.context_source = a.context_source) (hv : b.views = a.views) : CachedContextOK b :=
+  h.frame hc (by rw [hg]) fun hr' hs' => ⟨by rw [← hr]; exact hr', by rw [← hs, hs', he, hv], fun text _ =>
+    spelling_eq_of_name_lookup hv (by rw [he]) (by rw [he])⟩
+
+/-- `parse.Input.install` of a safe declaration that does not submit keeps the cache: the checks before the
+capture keep the cached context and its bookkeeping, the capture returns a clean cache at the current source,
+and writing the row keeps it tracked. -/
+theorem install_cached {inp inp' : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}
+    {rows : U32 → Option env.Decl} (hcache : CachedContextOK inp) (hok : StoreOK inp.t.u.levels inp.t.scope)
+    (hnt : NameTablesOK inp.env) (hflat : inp.env.name_map.flat = none) (hE : EnvOK inp.t inp.env inp.context rows)
+    (hidle : inp.views.current = none)
+    (hloc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.«local» = Result.ok 0#usize)
+    (hSafe : d.unsafe_ = false ∧ d.«partial» = false)
+    (hKind : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
+    (hNoSub : inp.defer_submit = true ∨ inp.jobs.val.length + 1 < parse.BATCH.val)
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) : CachedContextOK inp' := by
+  unfold parse.Input.install at h
+  obtain ⟨r0, _, h⟩ := bind_eq_ok h
+  cases r0 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok u0 =>
+    cases u0
+    obtain ⟨b0, _, h⟩ := bind_eq_ok h
+    cases b0 with
+    | true =>
+      simp only [↓reduceIte] at h
+      iterate 8 obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨b1, _, h⟩ := bind_eq_ok h
+      cases b1 with
+      | true =>
+        simp only [↓reduceIte] at h
+        iterate 8 obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases (Prod.mk.inj (Result.ok_injective h)).1
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
+        cases r1 with
+        | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+        | Ok u1 =>
+          cases u1
+          obtain ⟨sVal, hsVal, hM⟩ := bind_eq_ok h
+          cases sVal with
+          | inr p =>
+            have hErr : ∃ e, p.1 = .Err e := by
+              cases value with
+              | none => cases Result.ok_injective hsVal
+              | some v =>
+                obtain ⟨r2, _, hsVal⟩ := bind_eq_ok hsVal
+                cases r2 with
+                | Ok _ => cases Result.ok_injective hsVal
+                | Err e => cases Sum.inr.inj (Result.ok_injective hsVal); exact ⟨e, rfl⟩
+            obtain ⟨_, hpe⟩ := hErr
+            have hp1 := (Prod.mk.inj (Result.ok_injective hM)).1
+            rw [hpe] at hp1; cases hp1
+          | inl value1 =>
+            have hValSpec : value = value1 ∧ ∀ v, value = some v → TermClosed inp.t v := by
+              cases value with
+              | none =>
+                cases Sum.inl.inj (Result.ok_injective hsVal)
+                exact ⟨rfl, fun _ h0 => by cases h0⟩
+              | some v =>
+                obtain ⟨r2, hr2, hsVal⟩ := bind_eq_ok hsVal
+                cases r2 with
+                | Err _ => cases Result.ok_injective hsVal
+                | Ok u2 =>
+                  cases u2
+                  cases Sum.inl.inj (Result.ok_injective hsVal)
+                  exact ⟨rfl, fun v' hv' => by cases Option.some.inj hv'; exact check_closed_ok hok hr2⟩
+            have hValClosed := hValSpec.2
+            have hveq1 : value1 = value := hValSpec.1.symm
+            subst value1
+            obtain ⟨unint, hunint, hM⟩ := bind_eq_ok hM
+            have hunintFalse : unint = false := by
+              rw [hSafe.1, hSafe.2] at hunint
+              simp only [Bool.false_eq_true, ↓reduceIte] at hunint
+              exact (Result.ok_injective hunint).symm
+            subst hunintFalse
+            obtain ⟨s1, hs1, hAfter1⟩ := bind_eq_ok hM
+            have hS1All : match s1 with
+                | Sum.inr p => ∃ e, p.1 = core.result.Result.Err e
+                | Sum.inl (self1, k1, value2) => InputInstallCoreEq self1 inp ∧ k1 = d.kind ∧ value2 = value := by
+              have hs := hs1
+              simp only [Bool.false_eq_true, ↓reduceIte] at hs
+              obtain ⟨s2, hs2, hEq⟩ := bind_eq_ok hs
+              have hsEq : s2 = s1 := by
+                cases s2 <;> exact Result.ok_injective hEq
+              subst hsEq
+              split at hs2
+              · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨⟨_, _, _⟩, _, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨⟨r2, self1'⟩, hd2, hs2⟩ := bind_eq_ok hs2
+                change (match r2 with | core.result.Result.Ok _ => _ | core.result.Result.Err _ => _) = _ at hs2
+                have hC1' : InputInstallCoreEq self1' inp :=
+                  (check_dependencies_for_install_core hd2).trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl _⟩
+                cases r2 with
+                | Err e => dsimp only at hs2; cases Result.ok_injective hs2; exact ⟨e, rfl⟩
+                | Ok _ =>
+                  dsimp only at hs2
+                  obtain ⟨⟨r3, self2'⟩, hu3, hs2⟩ := bind_eq_ok hs2
+                  have hC2' : InputInstallCoreEq self2' inp := (check_universe_scope_install_core hu3).trans hC1'
+                  cases r3 with
+                  | Err e => cases Result.ok_injective hs2; exact ⟨e, rfl⟩
+                  | Ok _ =>
+                    obtain ⟨s4, hs4, hs2⟩ := bind_eq_ok hs2
+                    have hs4Eq : s4 = s2 := by cases s4 <;> exact Result.ok_injective hs2
+                    subst hs4Eq
+                    cases value with
+                    | none => cases Result.ok_injective hs4; exact ⟨hC2', rfl, rfl⟩
+                    | some v2 =>
+                      obtain ⟨⟨r4, self3'⟩, hd4, hs4⟩ := bind_eq_ok hs4
+                      have hC3' : InputInstallCoreEq self3' inp := (check_dependencies_for_install_core hd4).trans hC2'
+                      cases r4 with
+                      | Err e => cases Result.ok_injective hs4; exact ⟨e, rfl⟩
+                      | Ok _ =>
+                        obtain ⟨⟨k, b2⟩, hkb, hs4⟩ := bind_eq_ok hs4
+                        have hkEq : k = d.kind := by
+                          rcases hKind with hk | ⟨_, _, hk, _⟩ | hk <;>
+                          · rw [hk] at hkb ⊢
+                            exact (Prod.mk.inj (Result.ok_injective hkb)).1.symm
+                        cases b2 with
+                        | false =>
+                          cases Result.ok_injective hs4; exact ⟨hC3', hkEq, rfl⟩
+                        | true =>
+                          obtain ⟨⟨r5, self4'⟩, hu5, hs4⟩ := bind_eq_ok hs4
+                          have hC4' : InputInstallCoreEq self4' inp := (check_universe_scope_install_core hu5).trans hC3'
+                          cases r5 with
+                          | Err e => cases Result.ok_injective hs4; exact ⟨e, rfl⟩
+                          | Ok _ => cases Result.ok_injective hs4; exact ⟨hC4', hkEq, rfl⟩
+              · obtain ⟨⟨r2, self1'⟩, hd2, hs2⟩ := bind_eq_ok hs2
+                change (match r2 with | core.result.Result.Ok _ => _ | core.result.Result.Err _ => _) = _ at hs2
+                have hC1' : InputInstallCoreEq self1' inp := check_dependencies_install_core hd2
+                cases r2 with
+                | Err e => dsimp only at hs2; cases Result.ok_injective hs2; exact ⟨e, rfl⟩
+                | Ok _ =>
+                  dsimp only at hs2
+                  obtain ⟨⟨r3, self2'⟩, hu3, hs2⟩ := bind_eq_ok hs2
+                  have hC2' : InputInstallCoreEq self2' inp := (check_universe_scope_install_core hu3).trans hC1'
+                  cases r3 with
+                  | Err e => cases Result.ok_injective hs2; exact ⟨e, rfl⟩
+                  | Ok _ =>
+                    cases value with
+                    | none => cases Result.ok_injective hs2; exact ⟨hC2', rfl, rfl⟩
+                    | some v2 =>
+                      obtain ⟨⟨r4, self3'⟩, hd4, hs2⟩ := bind_eq_ok hs2
+                      have hC3' : InputInstallCoreEq self3' inp := (check_dependencies_install_core hd4).trans hC2'
+                      cases r4 with
+                      | Err e => cases Result.ok_injective hs2; exact ⟨e, rfl⟩
+                      | Ok _ =>
+                        obtain ⟨⟨k, b2⟩, hkb, hs2⟩ := bind_eq_ok hs2
+                        have hkEq : k = d.kind := by
+                          rcases hKind with hk | ⟨_, _, hk, _⟩ | hk <;>
+                          · rw [hk] at hkb ⊢
+                            exact (Prod.mk.inj (Result.ok_injective hkb)).1.symm
+                        cases b2 with
+                        | false =>
+                          cases Result.ok_injective hs2; exact ⟨hC3', hkEq, rfl⟩
+                        | true =>
+                          obtain ⟨⟨r5, self4'⟩, hu5, hs2⟩ := bind_eq_ok hs2
+                          have hC4' : InputInstallCoreEq self4' inp := (check_universe_scope_install_core hu5).trans hC3'
+                          cases r5 with
+                          | Err e => cases Result.ok_injective hs2; exact ⟨e, rfl⟩
+                          | Ok _ => cases Result.ok_injective hs2; exact ⟨hC4', hkEq, rfl⟩
+            have hS1Res := hS1All
+            cases s1 with
+            | inr p =>
+              obtain ⟨_, hpe⟩ := hS1Res
+              have hp1 := (Prod.mk.inj (Result.ok_injective hAfter1)).1
+              rw [hpe] at hp1; cases hp1
+            | inl tup =>
+              rcases tup with ⟨self1, k1, value2⟩
+              obtain ⟨hCore1, rfl, rfl⟩ := hS1Res
+              obtain ⟨b2, _, hAfter1⟩ := bind_eq_ok hAfter1
+              obtain ⟨s2, hs2, hAfter1⟩ := bind_eq_ok hAfter1
+              cases s2 with
+              | inr p =>
+                exfalso
+                have hp1 := (Prod.mk.inj (Result.ok_injective hAfter1)).1
+                unwind hs2
+                all_goals first
+                  | (simp at hs2; done)
+                  | (cases Result.ok_injective hs2; cases hp1)
+              | inl tup2 =>
+                rcases tup2 with ⟨self2, idOpt⟩
+                have hCore2 : InputInstallCoreEq self2 self1 := by
+                  unwind hs2 using [fingerprint_of_install_core]
+                  all_goals first
+                    | (simp at hs2; done)
+                    | (cases Result.ok_injective hs2; exact InputInstallCoreEq.refl _)
+                    | (have h0 := Sum.inl.inj (Result.ok_injective hs2)
+                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj h0
+                       clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
+                have hCore20 : InputInstallCoreEq self2 inp := hCore2.trans hCore1
+                simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at hAfter1
+                obtain ⟨_, -, hAfter1⟩ := bind_eq_ok hAfter1
+                obtain ⟨dg, _, hAfter1⟩ := bind_eq_ok hAfter1
+                simp only [alloc.sync.Arc.new] at hAfter1
+                obtain ⟨⟨ctx3, self3⟩, hctx3, hAfter1⟩ := bind_eq_ok hAfter1
+                simp only [alloc.sync.Arc.clone] at hAfter1
+                obtain ⟨⟨r2, e4⟩, hins, hAfter1⟩ := bind_eq_ok hAfter1
+                cases r2 with
+                | Err _ => cases (Prod.mk.inj (Result.ok_injective hAfter1)).1
+                | Ok u2 =>
+                  cases u2
+                  obtain ⟨lim, _, hAfter1⟩ := bind_eq_ok hAfter1
+                  obtain ⟨vJobs, hvJobs, hAfter1⟩ := bind_eq_ok hAfter1
+                  have hrs := hCore20.2.2.2.2.2.2.1
+                  simp only [Prod.mk.injEq] at hrs
+                  have hx : CachedContextOK { self2 with dep_graph := dg } :=
+                    hcache.congr hCore20.2.1 hCore20.2.2.2.2.1 hCore20.2.2.2.2.2.1 hrs.1 hrs.2 hCore20.vtf.1
+                  obtain ⟨hreset3, hsrc3, hcache3⟩ := input_context_cached hx hctx3
+                  obtain ⟨-, he3, -, hdef3, ho3, -⟩ := input_context_frame hctx3
+                  have hv3 : self3.views = inp.views := ho3.2.2.2.2.1.trans hCore20.vtf.1
+                  have henv3 : self3.env = inp.env := he3.trans hCore20.2.1
+                  have hins' : env.Environment.insert self3.env { d with kind := d.kind, identity := idOpt } =
+                      Result.ok (.Ok (), e4) := by
+                    unfold env.Environment.insert
+                    simp only [lift, alloc.sync.Arc.new, bind_ok]
+                    exact hins
+                  have T : CacheTrack self3 self3 :=
+                    CacheTrack.start hcache3 hreset3 hsrc3
+                      (SpellingRouteTotal.idle (by rw [hv3]; exact hidle) (by rw [hv3]; exact hloc))
+                      (by rw [henv3]; exact hflat) (by rw [henv3]; exact hE.table) (by rw [henv3]; exact hnt)
+                  have hmid : CachedContextOK { self3 with env := e4, jobs := vJobs } :=
+                    (T.insert hins').congr rfl rfl rfl rfl rfl rfl |>.cached
+                  have hlen : vJobs.val.length = inp.jobs.val.length + 1 := by
+                    rw [Layered.Nbe.vec_push hvJobs, List.length_append, ho3.1, hCore20.2.2.2.2.2.2.2.1]
+                    rfl
+                  have hdefs : self3.defer_submit = inp.defer_submit := hdef3.trans hCore20.2.2.2.1
+                  cases hds : self3.defer_submit with
+                  | true =>
+                    rw [hds] at hAfter1; simp only [↓reduceIte] at hAfter1
+                    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hAfter1)
+                    exact hmid.congr rfl rfl rfl rfl rfl rfl
+                  | false =>
+                    rw [hds] at hAfter1; simp only [Bool.false_eq_true, ↓reduceIte] at hAfter1
+                    split at hAfter1
+                    · rename_i hge
+                      exfalso
+                      have hge' : parse.BATCH.val ≤ vJobs.val.length := by simpa [alloc.vec.Vec.len] using hge
+                      rcases hNoSub with hdefT | hlt
+                      · rw [← hdefs, hds] at hdefT; cases hdefT
+                      · omega
+                    · obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hAfter1)
+                      exact hmid.congr rfl rfl rfl rfl rfl rfl
 
 end Layered.Check
