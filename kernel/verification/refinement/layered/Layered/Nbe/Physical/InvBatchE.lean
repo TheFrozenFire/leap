@@ -839,6 +839,7 @@ theorem Inv.of_same_head {W G Δ} {en en' : nbe.Engine} {x y : nbe.V} {b : Bool}
     (b = true → ∃ hx hy xs ys, vx = .neutral hx xs ∧ vy = .neutral hy ys ∧ SameHead W hx hy) := by
   unfold nbe.Engine.same_head at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+  simp only [hvw, bind_ok] at h
   obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
   obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
   have hsx := view_val_slot hvw hv1
