@@ -239,8 +239,8 @@ theorem default_decls_flat {e : env.Environment}
   obtain ⟨a, ha, h⟩ := bind_eq_ok h
   walk_return
   cases Result.ok_injective h
-  show a.flat = none
-  simp only [alloc.sync.Arc.default, storage.Map.Insts.CoreDefaultDefault] at ha
+  change a.flat = none
+  simp only [alloc.sync.Arc.default] at ha
   unfold storage.Map.Insts.CoreDefaultDefault.default at ha
   obtain ⟨_, -, ha⟩ := bind_eq_ok ha
   obtain ⟨_, -, ha⟩ := bind_eq_ok ha
