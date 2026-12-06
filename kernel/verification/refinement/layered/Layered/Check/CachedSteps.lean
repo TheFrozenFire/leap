@@ -1,5 +1,7 @@
 import Layered.Check.CallFacts
 import Layered.Check.CheckBlockBasics
+import Layered.Check.FlushOwner
+import Layered.Check.FlushFields
 
 /-!
 # The cached context across the M1 calls
@@ -18,7 +20,7 @@ fresh name without a declaration (`intern_name_lookup`).
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms
-open Layered.Terms Layered.Nbe
+open Layered.Terms Layered.Nbe Leap.Refinement.Levels
 
 namespace Layered.Check
 
@@ -459,5 +461,31 @@ theorem install_cached {inp inp' : parse.Input} {d : env.Decl} {value : Option U
                       · omega
                     · obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hAfter1)
                       exact hmid.congr rfl rfl rfl rfl rfl rfl
+
+/-- A successful `flush` keeps the cache: it keeps the cached context, its reset flag and source, the
+generation count, the views, the declarations, the name map and the install counter. -/
+theorem cached_flush
+    (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
+      (f : F) (h : parse.checkers.Handle T) (res : T),
+      parse.checkers.run inst f = Result.ok (.Ok h) →
+      parse.checkers.Handle.wait h = Result.ok (.Ok res) →
+      ∃ b, inst.call_once f () = Result.ok (res, b))
+    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+      (back : Option (storage.Base α) → storage.Base α),
+      alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
+      (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
+    (hMapErrOk : ∀ r t t',
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
+    {inp inp' : parse.Input} {rows : U32 → Option env.Decl} (h : CachedContextOK inp)
+    (hs : StoreOK inp.t.u.levels inp.t.scope) (hl : LevelArenaWF inp.t.u.levels) (hi : InstOK inp.t)
+    (hnt : NameTablesOK inp.env) (hE : EnvOK inp.t inp.env inp.context rows)
+    (run : inp.flush = Result.ok (.Ok (), inp')) : CachedContextOK inp' := by
+  obtain ⟨-, -, -, -, -, F⟩ := flush_owner_frame hPool hArcGetMut hMapErrOk hs hl hi hnt.flush hE run
+  have hreset := (flush_verdict_fields hMapErrOk run).1
+  obtain ⟨hsrc, hinst⟩ := flush_cache_fields hMapErrOk run
+  refine h.frame F.context (by rw [F.generations]) fun hr hs' => ⟨by rw [← hreset]; exact hr, ?_, fun text _ => ?_⟩
+  · rw [← hsrc, hs', hinst, F.views]
+  · exact spelling_eq_of_name_lookup F.views F.decls (by unfold nameGet; rw [F.nameMap])
 
 end Layered.Check
