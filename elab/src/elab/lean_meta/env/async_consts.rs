@@ -145,13 +145,13 @@ fn materialize<C: Core>(rt: &mut Rt<H<C>>, view: &View) -> R<O> {
     };
     let mut items = Vec::with_capacity(entries.len() - done);
     for (n, branch) in &entries[done..] {
-        let info = async_constant(rt, view.consts, *n, view.public).expect("a constant of the collection").into_object();
-        let branch: Vec<O> = branch.iter().map(|&b| {
-            async_constant(rt, view.consts, b, view.public).expect("a constant of the branch").into_object()
+        let info = async_constant(rt, view.consts, *n, view.public).expect("a constant of the collection").into_obj();
+        let branch: Vec<Obj> = branch.iter().map(|&b| {
+            async_constant(rt, view.consts, b, view.public).expect("a constant of the branch").into_obj()
         }).collect();
-        items.push(mk(0, &[info, lean_rt::prims::array::mk_array(&branch)], 0));
+        items.push(Obj::ctor(0, [info, Obj::array_of(branch.into_iter()).erase()], 0));
     }
-    let items = State(lean_rt::prims::array::mk_array(&items));
+    let items = State::from(Obj::array_of(items.into_iter()).erase());
     let f = super::super::fun(rt, "_private.LeapMeta.0.Leap.addAsyncConsts");
     let value = rt.call_borrowing(f, &[from as u64, items.0 as u64]);
     dec(from);
