@@ -562,10 +562,9 @@ impl<C: Core> Elab<C> {
 /// what comparing it takes.
 pub(super) struct FieldView {
     pub a: Syntax,
-    pub b: Syntax,
-    /// The field occurs in the constructor's result type (or a type of one that does): the second side's pattern is
-    /// `.(a)`.
-    pub dependent: bool,
+    /// The second side's name; none for a field that occurs in the constructor's result type (or in a type of one
+    /// that does), whose second pattern is `.(a)`.
+    pub b: Option<Syntax>,
     pub prop: bool,
     /// The head constant of its type (`isAppOf`).
     pub head: Option<Name>,
@@ -664,8 +663,8 @@ impl<C: Core> Elab<C> {
                 }
             }
             let a = self.ds_fresh("a");
-            let b = self.ds_fresh("b");
-            out.push(FieldView { a, b, dependent, prop, head, used_later });
+            let b = (!dependent).then(|| self.ds_fresh("b"));
+            out.push(FieldView { a, b, prop, head, used_later });
         }
         self.m.set_lctx(lctx);
         Ok(out)
@@ -1068,11 +1067,12 @@ impl<C: Core> Elab<C> {
                     let mut todo = Vec::new();
                     for f in &fields {
                         p1.push(f.a.clone());
-                        if f.dependent {
-                            p2.push(self.ds_inaccessible(f.a.clone()));
-                        } else {
-                            p2.push(f.b.clone());
-                            todo.push((f.a.clone(), f.b.clone(), ctx.aux_of(f.head), f.prop));
+                        match &f.b {
+                            None => p2.push(self.ds_inaccessible(f.a.clone())),
+                            Some(b) => {
+                                p2.push(b.clone());
+                                todo.push((f.a.clone(), b.clone(), ctx.aux_of(f.head), f.prop));
+                            }
                         }
                     }
                     let c = Syntax::ident(c1);
