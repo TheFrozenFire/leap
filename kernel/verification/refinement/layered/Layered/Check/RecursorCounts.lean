@@ -39,6 +39,14 @@ theorem length_le_flatMap_info (Is : List (List (U32 × RawTerm) × (U32 × RawT
   | nil => simp
   | cons iq Is ih => simp only [List.flatMap_cons, List.length_append, List.length_cons]; omega
 
+/-- The bound gives the value gate's `RecursorCountSite.PhysicalLength` premises (`n.val ≤ (2 ^ 63 - 1) / 4`) for the
+four counts, under which the site's sums are exact. -/
+theorem CountsBelow.physical {d : env.Decl} (h : CountsBelow d) {p i m n : Usize} {rules : alloc.vec.Vec env.Rule}
+    {k : Bool} {ind : U32} (hk : d.kind = .Recursor p i m n rules k ind) :
+    p.val ≤ (2 ^ 63 - 1) / 4 ∧ i.val ≤ (2 ^ 63 - 1) / 4 ∧ m.val ≤ (2 ^ 63 - 1) / 4 ∧ n.val ≤ (2 ^ 63 - 1) / 4 := by
+  obtain ⟨hp, hi, hm, hn⟩ := h p i m n rules k ind hk
+  omega
+
 include hF in
 /-- In an accepted `recursor_declarations` run, each generated recursor's parameter, index, motive and minor counts
 are at most `2 ^ 32`. -/
