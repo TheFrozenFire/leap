@@ -44,6 +44,6 @@ theorem JobsReady.empty {a : parse.Input} (h : a.jobs.val = []) : JobsReady a :=
 /-- `flush` drains the queue (`parse.rs:1996`). -/
 theorem flush_jobsReady {inp out : parse.Input} (h : parse.Input.flush inp = Result.ok (.Ok (), out)) :
     JobsReady out :=
-  JobsReady.empty (flush_ok (fun r t t' hh => (settle_map_err_ok hh).1) h).2.2.1
+  JobsReady.empty (flush_ok (fun _ _ _ hh => (settle_map_err_ok hh).1) h).2.2.1
 
 end Layered.Check
