@@ -1225,13 +1225,13 @@ theorem GenFrame.trans {a b c : parse.Input} (h1 : GenFrame a b) (h2 : GenFrame 
 theorem input_context_genFrame {inp out : parse.Input} {ctx : synthetic.Context}
     (h : parse.views.Input.context inp = Result.ok (ctx, out)) : GenFrame out inp := by
   rw [input_context_shape h]
-  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
+  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
 
 /-- Selecting a stage's package store keeps the outer fields and the dependency tables. -/
 theorem package_store_genFrame {inp taken : parse.Input} {ctx : synthetic.Context} {store : nbe.Store}
     (h : parse.Input.package_store inp ctx = Result.ok (store, taken)) : GenFrame taken inp := by
   obtain ⟨_, _, _, rfl, _⟩ := package_store_fields h
-  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
+  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
 
 private theorem validate_all_rules_outer_eq (n0 : U32)
     (iter1 : std.collections.hash.set.IntoIter U32 alloc.alloc.Global)
