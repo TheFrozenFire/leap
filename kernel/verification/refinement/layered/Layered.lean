@@ -112,6 +112,7 @@ import Layered.Check.Transaction
 import Layered.Check.TypeFormers
 import Layered.Check.ValidateAllDeps
 import Layered.Check.VerifyRecsOk
+import Layered.Check.VerifierFrameTheorem
 import Layered.Nbe.CTermNames
 import Layered.Nbe.NbeSoundness
 import Layered.Nbe.Sound.DerivesSound
