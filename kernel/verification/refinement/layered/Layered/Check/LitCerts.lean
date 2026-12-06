@@ -328,4 +328,36 @@ theorem ctorWalk_lit {rows : U32 → Option env.Decl} {W : World} {g : LitGate} 
   rw [← hqi] at hget
   exact hlitTy q hqm tyE l.value hget
 
+theorem world_with_known_back (W : World) (k' : nbe.Known) : { { W with known := k' } with known := W.known } = W := by
+  cases W; rfl
+
+/-- A frame that moves `W` to `k'` moves `W` at `k'` back to `W`'s table when the tables also agree the other way. -/
+theorem LitFrame.back {W : World} {g : LitGate} {F : Nat → Prop} {k' : nbe.Known} {T : LocalTable} {Δ : Ctx}
+    (hL : LitFrame W g F k' T Δ) (hK' : KnownAgrees k' W.known g) :
+    LitFrame { W with known := k' } g F W.known T Δ :=
+  ⟨hK', fun n d hd => by
+      obtain ⟨h1, h2, h3⟩ := hL.2.1 n d hd
+      exact ⟨LitTerm.of_node (W₁ := W) (W₂ := { W with known := k' }) rfl h1,
+        fun v hints hk => LitTerm.of_node (W₁ := W) (W₂ := { W with known := k' }) rfl (h2 v hints hk),
+        fun np ni nm nmin rules k ind hk r hr =>
+          LitTerm.of_node (W₁ := W) (W₂ := { W with known := k' }) rfl (h3 np ni nm nmin rules k ind hk r hr)⟩,
+    fun lid l hl hF => by
+      obtain ⟨h1, h2⟩ := hL.2.2 lid l hl hF
+      exact ⟨LitVal.of_node (W₁ := W) (W₂ := { W with known := k' }) rfl h1,
+        fun e he => LitTerm.of_node (W₁ := W) (W₂ := { W with known := k' }) rfl (h2 e he)⟩⟩
+
+/-- A field's type inference and its sort, read at `W` with the table `k'`, replay at `W` on a literal-free domain. -/
+theorem replays_infer_sort_back {W : World} {g : LitGate} {F : Nat → Prop} {k' : nbe.Known} {T : LocalTable}
+    {Δ : Ctx} (hL : LitFrame W g F k' T Δ) (hK' : KnownAgrees k' W.known g) {d : U32} {τ : CVal} {u : Lvl}
+    (hd : LitTerm W g F d) (hI : Replays { W with known := k' } T Δ (.infer .full CEnv.empty d τ))
+    (hWh : Replays { W with known := k' } T Δ (.whnf τ (.sort u))) :
+    Replays W T Δ (.infer .full CEnv.empty d τ) ∧ Replays W T Δ (.whnf τ (.sort u)) := by
+  have hB := hL.back hK'
+  obtain ⟨hI', hτ⟩ := Replays.lit_form hB hI
+    ⟨litEnvFor_empty _ _ _ _, LitTerm.of_node (W₁ := W) (W₂ := { W with known := k' }) rfl hd⟩
+  rw [world_with_known_back] at hI'
+  have hWh' := (Replays.lit_form hB hWh hτ).1
+  rw [world_with_known_back] at hWh'
+  exact ⟨hI', hWh'⟩
+
 end Layered.Check
