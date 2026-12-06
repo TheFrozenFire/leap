@@ -207,6 +207,8 @@ structure JobOf (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.Input) 
   dead : s.job.context.live = false ∧ s.job.context.generation.val ≤ inp.generations.val
   known : KnownResolutions inp.env s.job.context s.job.context.known
   env : EnvOK inp.t inp.env s.job.context rows
+  /-- The job's type and submitted value are closed terms of the input, theorem and opaque bodies included. -/
+  closed : TermClosed inp.t s.job.decl.ty ∧ ∀ e ∈ s.job.value.toList, TermClosed inp.t e
   dependencies : ∀ e ∈ s.job.decl.ty :: s.job.value.toList, ∀ n,
     (∃ x, Below index (av s.q.captured.preArenas) e x ∧
       ((∃ ls, (av s.q.captured.preArenas).node (index x) = some (.const n ls)) ∨
@@ -317,8 +319,6 @@ structure InputReady (fullInd : Bool) (ij : InputJournal) (inp : parse.Input) (d
   checks : (∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
     HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native
   base : ∀ m yes, (m, yes) ∉ inp.base_verdicts.2.contents.entries
-  /-- Every declared row's constants, block names and literal names resolve to rows and spellings. -/
-  closed : DeclsClosed inp.t inp.env
 
 /-- Even on poison, a later owned rollback may join this physical batch and import its error. -/
 def FinishReady (inp : parse.Input) : Prop :=
@@ -344,18 +344,5 @@ structure SessionReach (fullInd : Bool) (p : RustPrefix) : Prop where
   inv : SessionInv p
   input : ∀ iid ij inp, (journal p).inputs iid = some ij → (endState p).inputs iid = some inp →
     ∃ d, InputReach fullInd p ij inp d
-
-/-- What a declaration entry step reads at a ready input: the cached context, closed declarations, the unpacked name
-map, idle views, both verdict holders, and the store guard of its checks. -/
-theorem InputReach.declareEntry {fullInd : Bool} {p : RustPrefix} {ij : InputJournal} {inp : parse.Input}
-    {d : ReachData} (hR : InputReach fullInd p ij inp d) (hok : inp.transaction_failed = false) :
-    CachedContextOK inp ∧ DeclsClosed inp.t inp.env ∧ inp.env.name_map.flat = none ∧ inp.views.current = none ∧
-      mapLen inp.views.«local» = Result.ok 0#usize ∧
-      HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native ∧
-      HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 ∧
-      (∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') := by
-  have hr := hR.ready hok
-  exact ⟨hr.cached, hr.closed, hR.core.unpacked.2.2.2.2.2.2.1, hR.core.views.current, hR.core.views.localMap.1, hr.checks.2,
-    fun _ _ m hm => absurd hm (hr.base m true), hr.checks.1⟩
 
 end Layered.Session

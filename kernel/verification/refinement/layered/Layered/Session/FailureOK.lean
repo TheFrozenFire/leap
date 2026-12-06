@@ -16,29 +16,6 @@ open Layered.Nbe.Physical
 
 namespace Layered.Session
 
-/-- `FailureOK` against an engine's terms: source terms are cells of its node arena. -/
-abbrev FailureAt (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (f : nbe.Failure) : Prop :=
-  FailureOK G Δ (EngineRd en) (fun e => e.val < Leap.EndStatement.arenaLen en.t.scope.nodes) f
-
-/-- A refusal from inside the engine reads back against the engine's terms: a node of the engine's world is a
-cell of its node arena. -/
-theorem FailureIn.arena {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f : nbe.Failure}
-    (ho : OuterOK rows en) (h : FailureIn (engineWorld en) G Δ en f) : FailureAt G Δ en f :=
-  FailureOK.mono (.refl _) (.refl _ _) (fun e he => by
-    obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp he
-    exact arenaCell_some_lt ho.store.terms.nodesWF hx) h
-
-/-- An engine post-state keeps the payload of every failure raised before it. -/
-theorem FailureAt.post {W : World} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {f : nbe.Failure}
-    (hp : EnginePost W G Δ en en' G') (h : FailureAt G Δ en f) : FailureAt G' Δ en' f :=
-  FailureOK.mono hp.ext hp.ghost (fun _ he => by rw [hp.sameT]; exact he) h
-
-/-- A quoting step keeps the payload of every failure raised before it. -/
-theorem FailureAt.quote {rows : U32 → Option env.Decl} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
-    {f : nbe.Failure} (hp : QuotePost rows G Δ en en' G') (ho : OuterOK rows en) (h : FailureAt G Δ en f) :
-    FailureAt G' Δ en' f :=
-  FailureOK.mono hp.ext hp.ghost (fun _ he => hp.lt ho he) h
-
 /-! ### Reading a refusal back -/
 
 /-- The diagnostic state of an engine. -/
@@ -95,23 +72,23 @@ theorem QuotePost.atState {rows : U32 → Option env.Decl} {G G' : Ghost} {Δ : 
   ⟨Inv.atState st h.inv, OuterOK.atState st h.outer, h.ext, h.ghost, h.xN, h.xL, h.env, h.context, h.known, h.locals,
     rfl, h.wx, h.meta, h.generation, h.native, h.verdictKnown⟩
 
-/-- What reading a pending diagnostic back uses of the engine: quoting a value, and evaluating a recorded type. Each
-is its contract with the receipt on refusal: `quote` as `QuoteSpec` states it, and `ty_value` as `TyValueSpec` does
-in the engine's world. -/
-structure ReadbackSpecs (rows : U32 → Option env.Decl) : Prop where
-  quote : ∀ {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
-    {r : core.result.Result U32 nbe.Failure},
-    Inv (engineWorld en) G Δ en → OuterOK rows en → ReadsVal (EngineRd en) v a → a.Below en.d.val →
-    (G.handles.val v).Allows Δ → nbe.Engine.quote en v = Result.ok (r, en') →
-    ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧ QuoteClean en' G' Δ (fun W S F => CleanVal W S F a) r ∧
-      ∀ f, r = .Err f → FailureAt G' Δ en' f
-  tyValue : ∀ {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {t : nbe.Ty} {tc : TyCode}
-    {r : core.result.Result nbe.V nbe.Failure},
-    Inv (engineWorld en) G Δ en → TyRep (EngineRd en) t tc → tc.Below en.d.val → tyAllows G.handles Δ t →
-    nbe.Engine.ty_value en t = Result.ok (r, en') →
+/-- `ty_value` in the engine's world (`TyValueSpec`), with the receipt on refusal. -/
+theorem ty_value_receipt {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {t : nbe.Ty} {tc : TyCode}
+    {r : core.result.Result nbe.V nbe.Failure}
+    (hinv : Inv (engineWorld en) G Δ en) (hr : TyRep (EngineRd en) t tc) (hb : tc.Below en.d.val)
+    (ha : tyAllows G.handles Δ t) (h : nbe.Engine.ty_value en t = Result.ok (r, en')) :
     ∃ G', EnginePost (engineWorld en) G Δ en en' G' ∧
       (∀ v, r = .Ok v → ∃ b, ReadsVal (EngineRd en') v b ∧ ScopedBy (fun k => tc.Below k) b ∧
         UsableBy (tyOrigin (engineWorld en) Δ G.handles t) (G'.handles.val v)) ∧
-      ∀ f, r = .Err f → FailureIn (engineWorld en) G' Δ en' f
+      ∀ f, r = .Err f → FailureIn (engineWorld en) G' Δ en' f := by
+  have spec : TyValueSpec (engineWorld en) nbe.Engine.ty_value :=
+    Proof.Core.ty_value.eq_functions ▸ (core_fixpoint_contract (engineWorld en)).ty_value
+  obtain ⟨G', hp, hres⟩ := spec hinv hr hb ha h
+  refine ⟨G', hp, fun v hv => ?_, fun f hf => ?_⟩
+  · subst hv
+    obtain ⟨b, h1, h2, h3, -⟩ := hres
+    exact ⟨b, h1, h2, h3⟩
+  · subst hf
+    exact hres
 
 end Layered.Session
