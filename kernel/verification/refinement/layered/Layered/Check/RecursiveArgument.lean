@@ -201,8 +201,196 @@ def ShapeScope (cB : check.Checker) (qs : List (U32 × RawTerm)) (ra : RawTerm)
       RawTermDenotes (arenaCell cB.en.t.scope.nodes) fam raw' ∧ TeleScoped (addQs (fun _ => False) qs) ps' ∧
       ∀ i, FreeIn i raw' → addQs (addQs (fun _ => False) qs) ps' i.val
 
+/-- A telescope scoped over `F` with increasing indices: each binder's frees are in `F` or earlier binders. -/
+theorem TeleScoped.earlier : ∀ {F : Nat → Prop} {qs : List (U32 × RawTerm)}, TeleScoped F qs →
+    qs.Pairwise (fun a b => a.1.val < b.1.val) →
+    ∀ q ∈ qs, ∀ i, FreeIn i q.2 → F i.val ∨ ∃ q' ∈ qs, q'.1.val = i.val ∧ q'.1.val < q.1.val
+  | _, [], _, _, q, hq, _, _ => absurd hq (by simp)
+  | F, q0 :: rest, ⟨h1, h2⟩, hpw, q, hq, i, hi => by
+    rcases List.mem_cons.mp hq with rfl | hq
+    · exact .inl (h1 i hi)
+    · obtain ⟨hlt, hpw'⟩ := List.pairwise_cons.mp hpw
+      rcases TeleScoped.earlier h2 hpw' q hq i hi with h | ⟨q', hq', he, hl⟩
+      · rcases h with h | h
+        · exact .inl h
+        · exact .inr ⟨q0, List.mem_cons_self, h.symm, by rw [← h.symm ▸ rfl]; exact h ▸ hlt q hq⟩
+      · exact .inr ⟨q', List.mem_cons_of_mem _ hq', he, hl⟩
+
+/-- The opened locals of a run, with no values and types scoped by the earlier ones, are scoped. -/
+theorem localsScoped_of_opened {nodes : verified_arena.Arena expr_ast.Node} {locals : alloc.vec.Vec (U32 × Option U32)}
+    {vs : List U32} {qs : List (U32 × RawTerm)} (hopen : OpenedRun nodes locals vs qs) (hvf : ValueFree locals qs)
+    (hT : TeleScoped (fun _ => False) qs) : LocalsScoped nodes locals.val (addQs (fun _ => False) qs) := by
+  intro k ty val hk hFk
+  rcases hFk with hf | ⟨q, hq, hqk⟩
+  · exact hf.elim
+  obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hq
+  obtain ⟨ty', val', -, hloc, hden⟩ := hv
+  rw [hqk, hk] at hloc
+  cases hloc
+  refine ⟨⟨q.2, hden, fun i hi => ?_⟩, fun e he => ?_⟩
+  · rcases TeleScoped.earlier hT hopen.2 q hq i hi with h | ⟨q', hq', he', hl⟩
+    · exact h.elim
+    · exact ⟨.inr ⟨q', hq', he'⟩, by rw [← hqk, ← he']; exact hl⟩
+  · have := hvf q hq ty' val' (by rw [hqk]; exact hk)
+    rw [this] at he
+    cases he
+
+/-- `recursive_argument`'s loop keeps its residual among the scoped locals and its peels. -/
+theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 → Option env.Decl)
+    (inds : Slice inductive.Ind) (params levels : Slice U32) :
+    ∀ (c : check.Checker) (e : U32) (xs : alloc.vec.Vec U32) (e1 : env.Environment) (c1 : synthetic.Context)
+      (r : core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic))
+      (ck' : check.Checker),
+      inductive.recursive_argument_loop inds params levels c e xs e1 c1 = ok (r, ck') →
+      ∀ o, r = .Ok o →
+      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
+      e.val < arenaLen c.en.t.scope.nodes →
+      ∀ F : Nat → Prop, (∀ i, F i → i < c.en.locals.val.length) → LocalsScoped c.en.t.scope.nodes c.en.locals.val F →
+      RawScoped c.en.t.scope.nodes e F →
+      ∀ fam xs', o = some (fam, xs') → ∃ ps' raw', xs'.val.take xs.val.length = xs.val ∧
+        List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) (xs'.val.drop xs.val.length) ps' ∧
+        RawTermDenotes (arenaCell ck'.en.t.scope.nodes) fam raw' ∧ TeleScoped F ps' ∧
+        ∀ i, FreeIn i raw' → addQs F ps' i.val := by
+  partial_induct inductive.recursive_argument_loop
+  intro loop ih c e xs e1 c1 r ck' h o hro G Δ hinv ho hmeta he F hFlt hLS hRS fam xs' hso
+  obtain ⟨⟨r0, ck⟩, hwh, h⟩ := bind_eq_ok h
+  cases r0 with
+  | Err _ =>
+    simp only [bind_ok] at h
+    cases Result.ok_injective h
+    cases hro
+  | Ok val =>
+    obtain ⟨G1, hq1, hck, hlt, -, hclean, -⟩ := checker_whnf_ok hinv ho he hwh
+    have hmeta1 : ck.en.«meta».val = [] := by rw [hq1.meta]; exact hmeta
+    have hwf1 := hq1.outer.store.terms.nodesWF
+    have hloc : ck.en.locals = c.en.locals := by rw [hck]
+    obtain ⟨rv, hrv, hfv⟩ := QuotePost.scoped hq1 hclean hlt hFlt hLS hRS
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+    simp only [lift, bind_ok] at hs
+    obtain ⟨n, hn, hs⟩ := bind_eq_ok hs
+    have hcell := arena_index_cell hwf1 hn
+    rw [cast_usize_val] at hcell
+    have hraw := raw_inv hcell hrv
+    split at hs
+    · -- `Π a b`: the peeled local is the next one, scoped by its domain
+      rename_i a b
+      simp only [RawOfNode] at hraw
+      obtain ⟨ra, rb, rfl, hra, hrb⟩ := hraw
+      obtain ⟨⟨a1, ckg⟩, hun, hs⟩ := bind_eq_ok hs
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs
+      obtain ⟨g, rfl, -, -, hunr⟩ := unannotated_ok hwf1 hun
+      obtain ⟨A1, hA1, hUn⟩ := hunr ra hra
+      obtain ⟨⟨r1, ck2⟩, hcl, hs⟩ := bind_eq_ok hs
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs
+      cases r1 with
+      | Err _ =>
+        cases Result.ok_injective hs
+        simp only at h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        cases hro
+      | Ok val1 =>
+        obtain ⟨x, hxlen, hloc2, hok2, hx2, hsc2, hcellv, -, -, -, -, G2, hq2, hmeta2, -⟩ :=
+          checked_local_ok hF (ck := { ck with gadgets := some g }) hq1.inv hq1.outer hmeta1 hcl
+        obtain ⟨xs1, hpush, hs⟩ := bind_eq_ok hs
+        have hxs1 := Layered.Nbe.vec_push hpush
+        obtain ⟨⟨e2, t3⟩, hsub, hs⟩ := bind_eq_ok hs
+        simp only [Aeneas.Std.uncurry_apply_pair] at hs
+        cases Result.ok_injective hs
+        simp only [Aeneas.Std.uncurry_apply_pair] at h
+        obtain ⟨hso3, hok3, hx3, hsubraw⟩ := terms_subst_ok hok2 (hrb.mono hx2) (.free hcellv) hsub
+        have hu3 : t3.u = ck.en.t.u := by
+          rw [hso3]; change ck2.en.t.u = ck.en.t.u; rw [hsc2]
+        have hlw3 : LevelArenaWF t3.u.levels := by rw [hu3]; exact hq1.outer.levels
+        have hinst3 : InstOK t3 := (hq1.outer.inst.scope_grow hsc2 hx2).scope_grow hso3 hx3
+        have hx13 : ArenaExtends ck.en.t.scope.nodes t3.scope.nodes := hx2.trans hx3
+        have hinv3 : Inv (engineWorld ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en) G2 Δ
+              ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en ∧
+            OuterOK rows ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en := by
+          obtain ⟨hi, hoo, -⟩ := hq2.inv.term_step hF hq2.outer (t' := t3) (lv := ck2.en.locals)
+            (lb := ck2.en.local_binders) (xs := []) (by simp) hok3 hlw3 hinst3 hx3
+            (by rw [hso3]; exact ArenaExtends.refl _)
+            (fun k x hk => by
+              change ck2.en.«meta».val[k]? = some x at hk
+              rw [hmeta2] at hk
+              simp at hk)
+          exact ⟨hi, hoo⟩
+        have hlt3 : e2.val < arenaLen t3.scope.nodes := by
+          obtain ⟨_, hc⟩ := rawTermDenotes_cell hsubraw
+          exact arenaCell_some_lt hok3.terms.nodesWF hc
+        have hxv : x.val = c.en.locals.val.length := by rw [hxlen]; change ck.en.locals.val.length = _; rw [hloc]
+        -- the scoped locals after the peel
+        have hFlt1 : ∀ i, F i → i < ck.en.locals.val.length := by rw [hloc]; exact hFlt
+        have hA1s : RawScoped ck.en.t.scope.nodes a1 F :=
+          ⟨A1, hA1, fun i hi => hfv i (.inl (freeIn_unannotates hUn hi))⟩
+        have hLS2 := (hLS.grow hq1.xN hq1.locals hFlt).push hFlt1 hA1s
+        have hloc3 : ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en.locals.val =
+            ck.en.locals.val ++ [(a1, none)] := hloc2
+        have hLS3 : LocalsScoped t3.scope.nodes
+            ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en.locals.val
+            (fun i => F i ∨ i = c.en.locals.val.length) := by
+          rw [hloc3, ← show ck.en.locals.val.length = c.en.locals.val.length by rw [hloc]]
+          exact hLS2.grow hx13 ⟨[], by simp⟩ (fun i hi => by
+            rcases hi with hi | hi
+            · simp only [List.length_append, List.length_singleton]; have := hFlt1 i hi; omega
+            · simp only [List.length_append, List.length_singleton]; omega)
+        have hFlt3 : ∀ i, (F i ∨ i = c.en.locals.val.length) →
+            i < ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en.locals.val.length := by
+          intro i hi
+          rw [hloc3, List.length_append, List.length_singleton, hloc]
+          rcases hi with hi | hi
+          · have := hFlt i hi; omega
+          · omega
+        have hRS3 : RawScoped t3.scope.nodes e2 (fun i => F i ∨ i = c.en.locals.val.length) :=
+          ⟨_, hsubraw, fun i hi => by
+            rcases freeIn_substBlock hi with hi | ⟨a', ha', hi⟩
+            · exact .inl (hfv i (.inr hi))
+            · simp only [List.mem_singleton] at ha'
+              subst ha'
+              simp only [FreeIn] at hi
+              exact .inr (by rw [← hi, hxv])⟩
+        obtain ⟨ps', raw', htake, hvar, hden, hT, hR⟩ :=
+          ih _ _ _ _ _ _ _ h o hro G2 Δ hinv3.1 hinv3.2 hmeta2 hlt3 _ hFlt3 hLS3 hRS3 fam xs' hso
+        rw [hxs1] at htake hvar
+        have hdecomp : xs'.val = xs.val ++ ([val1] ++ xs'.val.drop (xs.val ++ [val1]).length) := by
+          conv_lhs => rw [← List.take_append_drop (xs.val ++ [val1]).length xs'.val]
+          rw [htake, List.append_assoc]
+        have hsplit : xs'.val.drop xs.val.length = val1 :: xs'.val.drop (xs.val ++ [val1]).length := by
+          conv_lhs => rw [hdecomp]
+          rw [List.drop_left]; rfl
+        obtain ⟨added, hadded⟩ := (hq2.trans (show QuotePost rows G2 Δ ck2.en
+          ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en G2 from
+            QuotePost.of_terms hinv3.1 hinv3.2 hx3 (by rw [hso3]; exact ArenaExtends.refl _)
+              (hq2.inv.term_step hF hq2.outer (t' := t3) (lv := ck2.en.locals) (lb := ck2.en.local_binders)
+                (xs := []) (by simp) hok3 hlw3 hinst3 hx3 (by rw [hso3]; exact ArenaExtends.refl _)
+                (fun k x hk => by
+                  change ck2.en.«meta».val[k]? = some x at hk
+                  rw [hmeta2] at hk
+                  simp at hk)).2.2)).locals
+        sorry
+    · -- any other head: no peel, the residual is the reduct
+      obtain ⟨⟨o2, ck3⟩, hia, hs⟩ := bind_eq_ok hs
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs
+      obtain ⟨o1, hmap, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      simp only at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases hro
+      have hck3 : ck3 = ck := ind_app_checker hia
+      subst hck3
+      cases o2 with
+      | none => cases Result.ok_injective hmap; cases hso
+      | some p =>
+        simp only [core.option.Option.map, bind_ok] at hmap
+        unfold inductive.recursive_argument.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32PairU32VecU32.call_once
+          at hmap
+        cases Result.ok_injective hmap
+        cases hso
+        exact ⟨[], rv, List.take_length, by simp, hrv, trivial, fun i hi => .inl (hfv i hi)⟩
+
 /-- `recursive_argument`'s residual stays among the opened locals and its peels: `Checker::whnf` keeps a term's
-frees (`checker_whnf_ok`'s clean conclusion) and each peel binds a fresh local. -/
+frees (`checker_whnf_ok`'s clean conclusion, `QuotePost.scoped`) and each peel binds the next local, scoped by its
+domain. The scope is read in `ck'`'s store, whose node cells later steps only extend. -/
 theorem recursive_argument_scope (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
     {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.Ind} {params levels : Slice U32}
     {r : core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic)}
@@ -210,8 +398,17 @@ theorem recursive_argument_scope (hF : NativeAuthorizedFrame) {rows : U32 → Op
     (h : inductive.recursive_argument ck e inds params levels = ok (r, ck')) (hro : r = .Ok o)
     {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hmeta : ck.en.«meta».val = []) (he : e.val < arenaLen ck.en.t.scope.nodes) {raw : RawTerm}
-    (hr : RawTermDenotes (arenaCell ck.en.t.scope.nodes) e raw) {qs : List (U32 × RawTerm)} :
-    ShapeScope ck' qs raw o := by
-  sorry
+    (hr : RawTermDenotes (arenaCell ck.en.t.scope.nodes) e raw) {vs : List U32} {qs : List (U32 × RawTerm)}
+    (hopen : OpenedRun ck.en.t.scope.nodes ck.en.locals vs qs) (hvf : ValueFree ck.en.locals qs) :
+    ShapeScope ck' qs raw o := fun hT hra fam xs' hpo => by
+  unfold inductive.recursive_argument at h
+  have hFlt : ∀ i, addQs (fun _ => False) qs i → i < ck.en.locals.val.length := fun i hi => by
+    rcases hi with hi | ⟨q, hq, rfl⟩
+    · exact hi.elim
+    · obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hq
+      exact hv.lt_len
+  obtain ⟨ps', raw', -, hvar, hden, hT', hR⟩ := recursive_argument_loop_scope hF rows inds params levels _ _ _ _ _ _ _
+    h o hro G Δ hinv ho hmeta he _ hFlt (localsScoped_of_opened hopen hvf hT) ⟨raw, hr, hra⟩ fam xs' hpo
+  exact ⟨ps', raw', by simpa using hvar, hden, hT', hR⟩
 
 end Layered.Check
