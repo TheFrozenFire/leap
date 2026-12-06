@@ -493,6 +493,36 @@ theorem ModuleInputAt.spelling_route_at_root {before after : parse.Input} {event
     (fun _ _ key _ => by rw [owners]; exact ownerLookup key) closure
   exact ⟨(congrArg (·.flat) nameMap).trans unpacked, route.of_frame rfl (fun _ _ => rfl)⟩
 
+/-- Opening a mark on the returned flush receiver freezes its arenas and
+keeps the physical rows and registry history. -/
+theorem ModuleInputAt.checkpoint_after_flush {before after : parse.Input} {event : Nat}
+    {owner : Option U64} {cp : parse.transaction.Checkpoint}
+    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw)
+    (call : parse.transaction.Input.checkpoint_after_flush before owner = Result.ok (.Ok cp, after)) :
+    ModuleInputAt after event := by
+  obtain ⟨_, freeze, began, _, views, _⟩ := checkpoint_after_flush_frame call
+  obtain ⟨owners, rowIndex, _, _, active, blocks, mask, registry⟩ := checkpoint_views_begin_frame views
+  obtain ⟨rows, table⟩ := entry.ready.rows
+  have kept := begin_env_rows arc table began
+  obtain ⟨agree, displays, keys⟩ := begin_env_agrees arc entry.ready.names.tables.1
+    entry.ready.names.tables.2.1 began
+  obtain ⟨store, levels, memo, nodesAt, _, levelsAt, _⟩ := terms_freeze_ok
+    entry.ready.store entry.ready.levels entry.ready.inst (fun _ _ _ h => arc _ _ _ h) freeze
+  have keepNodes : ArenaExtends before.t.scope.nodes after.t.scope.nodes := by
+    intro slot cell found
+    simpa only [nodesAt] using found
+  have keepLevels : ArenaExtends before.t.u.levels after.t.u.levels := by
+    intro slot cell found
+    simpa only [levelsAt] using found
+  have artifacts := entry.ready.artifacts.reads_frame table kept registry
+    (congrArg alloc.vec.Vec.val mask) (congrArg alloc.vec.Vec.val blocks)
+  have ready : WriterEntryReady after :=
+    ⟨⟨rows, kept⟩, entry.ready.names.agree agree displays keys, artifacts, store, levels, memo⟩
+  exact entry.reads_frame ready owners registry (congrArg alloc.vec.Vec.val mask) active
+    (congrArg alloc.vec.Vec.val blocks) rowIndex
+    (fun key row => (env_get_rows kept key row).trans (env_get_rows table key row).symm)
+    keepNodes keepLevels (Nat.le_refl _)
+
 /-- A successful checkpoint keeps every registered key, while the actual
 settlement can grow the level and term arenas. -/
 theorem ModuleInputAt.checkpoint {before after : parse.Input} {event : Nat} {cp : parse.transaction.Checkpoint}
@@ -639,6 +669,50 @@ theorem ModuleInputAt.flush {before after : parse.Input} {event : Nat}
   obtain ⟨ready, views, retained, nodes, levels⟩ := entry.ready.flush arc okFrame errFrame call
   exact entry.keep_rows ready (congrArg (fun v => (moduleViewFields v, decodeOwnerFields v)) views) retained nodes levels (Nat.le_succ _)
 
+private theorem checkpoint_after_flush_error_shape {before after : parse.Input}
+    {owner : Option U64} {refusal : error_ast.Error error.Diagnostic}
+    (call : parse.transaction.Input.checkpoint_after_flush before owner = Result.ok (.Err refusal, after)) :
+    after = before ∨ ∃ t, term.Terms.freeze before.t = Result.ok t ∧
+      after = { before with t, env := { before.env with checking_cache := none } } := by
+  unfold parse.transaction.Input.checkpoint_after_flush at call
+  obtain ⟨observed, _, call⟩ := bind_eq_ok call
+  cases observed with
+  | Err _ =>
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    exact .inl (Prod.mk.inj (Result.ok_injective call)).2.symm
+  | Ok _ =>
+    obtain ⟨t, frozen, call⟩ := bind_eq_ok call
+    obtain ⟨⟨started, _⟩, begin, call⟩ := bind_eq_ok call
+    cases started with
+    | Ok _ =>
+      unwind call
+      cases (Prod.mk.inj (Result.ok_injective call)).1
+    | Err _ =>
+      cases (Layered.Session.begin_transaction_err begin)
+      exact .inr ⟨t, frozen, (Prod.mk.inj (Result.ok_injective call)).2.symm⟩
+
+theorem ModuleInputAt.checkpoint_after_flush_error {before after : parse.Input} {event : Nat}
+    {owner : Option U64} {refusal : error_ast.Error error.Diagnostic}
+    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw)
+    (call : parse.transaction.Input.checkpoint_after_flush before owner = Result.ok (.Err refusal, after)) :
+    ModuleInputAt after event := by
+  rcases checkpoint_after_flush_error_shape call with rfl | ⟨t, frozen, rfl⟩
+  · exact entry
+  · obtain ⟨prior, rows⟩ := entry.ready.rows
+    have agree := Layered.Session.envAgrees_cache before.env
+    have kept := rows.agree agree (.inl rfl)
+    have names := entry.ready.names.agree agree entry.ready.names.tables.1 entry.ready.names.tables.2.1
+    obtain ⟨store, levels, inst, nodes, _, levelsAt, _⟩ := Layered.Check.terms_freeze_ok
+      entry.ready.store entry.ready.levels entry.ready.inst (fun _ _ _ h => arc _ _ _ h) frozen
+    refine entry.keep_rows
+      ⟨⟨prior, kept⟩, names, entry.ready.artifacts.rows_frame rows kept rfl, store, levels, inst⟩
+      rfl (fun key row => (env_get_rows kept key row).trans (env_get_rows rows key row).symm)
+      ?_ ?_ (Nat.le_refl _)
+    · intro slot value found
+      simpa only [nodes] using found
+    · intro slot value found
+      simpa only [levelsAt] using found
+
 /-- A refused checkpoint keeps the flush successor, possibly with frozen
 terms and a cleared environment cache. -/
 theorem ModuleInputAt.checkpoint_error {before after : parse.Input} {event : Nat}
@@ -660,37 +734,7 @@ theorem ModuleInputAt.checkpoint_error {before after : parse.Input} {event : Nat
   | Ok _ =>
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     obtain ⟨_, _, call⟩ := bind_eq_ok call
-    unfold parse.transaction.Input.checkpoint_after_flush at call
-    obtain ⟨owner, _, call⟩ := bind_eq_ok call
-    cases owner with
-    | Err _ =>
-      obtain ⟨_, _, call⟩ := bind_eq_ok call
-      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-      exact reached
-    | Ok val =>
-      obtain ⟨t, frozen, call⟩ := bind_eq_ok call
-      obtain ⟨⟨started, env⟩, begin, call⟩ := bind_eq_ok call
-      cases started with
-      | Ok _ =>
-        unwind call
-        cases (Prod.mk.inj (Result.ok_injective call)).1
-      | Err _ =>
-        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-        cases (Layered.Session.begin_transaction_err begin)
-        obtain ⟨prior, rows⟩ := reached.ready.rows
-        have agree := Layered.Session.envAgrees_cache flushed.env
-        have kept := rows.agree agree (.inl rfl)
-        have names := reached.ready.names.agree agree reached.ready.names.tables.1 reached.ready.names.tables.2.1
-        obtain ⟨store, levels, inst, nodes, _, levelsAt, _⟩ := Layered.Check.terms_freeze_ok
-          reached.ready.store reached.ready.levels reached.ready.inst (fun _ _ _ h => arc _ _ _ h) frozen
-        refine reached.keep_rows
-          ⟨⟨prior, kept⟩, names, reached.ready.artifacts.rows_frame rows kept rfl, store, levels, inst⟩
-          rfl (fun key row => (env_get_rows kept key row).trans (env_get_rows rows key row).symm)
-          ?_ ?_ (Nat.le_refl _)
-        · intro slot value found
-          simpa only [nodes] using found
-        · intro slot value found
-          simpa only [levelsAt] using found
+    exact reached.checkpoint_after_flush_error arc call
 
 /-- An ordinary checkpoint commit keeps the prefix on a refusal and on a
 success that leaves the view open. -/
@@ -1029,6 +1073,45 @@ theorem ModuleJournalsAt.checkpoint {before after : parse.Input} {stack : List M
   · simpa only [mark, List.reverse_cons, List.map_append, List.map_singleton] using modules
   · simpa only [mark, List.reverse_cons, List.map_append, List.map_singleton] using artifacts
   · exact ⟨transaction, parent.symm ▸ journals.transaction⟩
+
+/-- The draw's returned mark saves the actual settled environment and
+the extents recorded by its four journal begins. -/
+theorem ModuleJournalsAt.checkpoint_after_flush {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
+    {id : TokenId} {owner : Option U64} {cp : parse.transaction.Checkpoint}
+    (journals : ModuleJournalsAt before stack) (entry : ModuleInputAt before id.1) (arc : ArcGetMutLaw)
+    (call : parse.transaction.Input.checkpoint_after_flush before owner = Result.ok (.Ok cp, after)) :
+    ∃ mark, mark.id = id ∧ mark.checkpoint = cp ∧ mark.input = after ∧ ModuleJournalsAt after (mark :: stack) := by
+  obtain ⟨_, _, began, terms, views, parent, transaction, _⟩ := checkpoint_after_flush_frame call
+  have display := entry.ready.names.tables.1
+  obtain ⟨envAt, agrees, length, wf, _⟩ :=
+    env_begin_journaled arc journals.environment display entry.ready.names.tables.2.1 began
+  have size : arenaLen after.env.names = arenaLen before.env.names := by
+    rw [← arenaVals_length wf, agrees.2.2.2.2.2.2.1, arenaVals_length display]
+  obtain ⟨reads, row, _, ownerAt, current, blocks, _, _⟩ := checkpoint_views_begin_frame views
+  obtain ⟨owners, savedOwner, _⟩ := owner_journal_begin journals.owners ownerAt
+  obtain ⟨modules, artifacts, _, _⟩ := checkpoint_views_directory_journals views journals.modules journals.artifacts
+  obtain ⟨savedLen, savedCurrent, savedRow, savedBlocks⟩ := checkpoint_views_mark_extents views
+  let mark : ModuleSavedCheckpoint :=
+    ⟨id, cp, after, before.env, entry.checkpoint_after_flush arc call, agrees, terms, length.trans size.symm,
+      savedLen.trans (congrArg storage.Base.len reads.1).symm, savedCurrent.trans current.symm,
+      savedRow.trans row.symm, savedBlocks.trans (congrArg (fun v => v.val.length) blocks).symm⟩
+  refine ⟨mark, rfl, rfl, rfl, ?_⟩
+  constructor
+  · simpa only [mark, List.reverse_cons, List.map_append, List.map_singleton] using envAt
+  · simpa only [mark, List.reverse_cons, List.map_append, List.map_singleton] using savedOwner.symm ▸ owners
+  · simpa only [mark, List.reverse_cons, List.map_append, List.map_singleton] using modules
+  · simpa only [mark, List.reverse_cons, List.map_append, List.map_singleton] using artifacts
+  · exact ⟨transaction, parent.symm ▸ journals.transaction⟩
+
+theorem ModuleJournalsAt.checkpoint_after_flush_error {before after : parse.Input}
+    {stack : List ModuleSavedCheckpoint} {owner : Option U64} {refusal : error_ast.Error error.Diagnostic}
+    (journals : ModuleJournalsAt before stack)
+    (call : parse.transaction.Input.checkpoint_after_flush before owner = Result.ok (.Err refusal, after)) :
+    ModuleJournalsAt after stack := by
+  rcases checkpoint_after_flush_error_shape call with rfl | ⟨_, _, rfl⟩
+  · exact journals
+  · exact ⟨journals.environment.congr rfl rfl rfl rfl rfl, journals.owners, journals.modules,
+      journals.artifacts, journals.transaction⟩
 
 /-- Entering a view keeps the saved stack. Its module registration and
 mask write extend the live directories while journaling their old reads. -/
