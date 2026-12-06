@@ -8,6 +8,8 @@
 
 2026-12-05 — The input core bounds no name in a term cell and has no separate order or level-reference clause for term cells: the store and level-arena invariants give decoding, level references and universe order, and name evidence is taken at each tree from the route that read it.
 
+2026-12-06 — The views of an input that never entered a module mask no partial definition. A tagged store of the pool holds its values for the readers that can still select it, with keyed receipts for its positive verdicts on cells of the name arena. The Lean text of both is at `351856dfea` and their Rust pin is `1d988be105`.
+
 Source references for Lean are relative to `kernel/verification/refinement` at `835d327e5a`. Rust references are relative to `kernel/src` at `55f09f3508` unless another pin is given. The Rust pin for the full verdict key is `3cedaf4a3f`, and for the owner lookup `b7646a65be`. The query string guard, engine schema test for both string typing modes, validated-worker rewind, B5 owner map, checkpoint allocator seam, stateful native verifier with the full builtin resolution key, and diagnostic `map_err` linkage require the corresponding equations from the target extraction.
 
 ## Returned prefixes
@@ -127,12 +129,15 @@ structure ViewsIdle (inp : parse.Input) (k : Nat) : Prop where
   ownerStoredLen : inp.views.owners.len = 0#usize
   ownerLen : storage.packed.OwnerMap.impl.len inp.views.owners = ok 0#usize
   ownerGet : ∀ n, storage.packed.OwnerMap.lookup_entry inp.views.owners n = ok none
+  partialDefs : inp.views.partial_definitions.val = []
   ownerUndo : match inp.views.owners.undo with
     | none => k = 0
     | some u => 0 < k ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate k (0#usize, 0#usize)
 ```
 
 `mapLenU32`, `lookupU32Key`, `Journaled`, `mapSnap` are `layered/Layered/Check/M4Framing.lean:3346`, `src/LeapRefinement/EndStatement/Statement.lean:268`, `layered/Layered/Check/MapJournal.lean:448, 440`. At B5’s mapped owner table (edfe2089ac, storage/packed.rs:271–320,340–378), the stored `len` is zero throughout (`ownerStoredLen`): default initializes it, and `begin` pushes the pair of current undo length and stored length. Popping the last checkpoint drops the undo journal. The public `len` (`OwnerMap.impl.len`) reads the empty local map in this state.
+
+`partialDefs` says that no partial definition is masked by an axiom while no module is entered (`layered/Layered/Session/Core.lean:79` at `351856dfea`). At Rust `1d988be105` the list is filled only by `select_partial_axioms` inside `enter_module_view`, after `current` is set (`parse/views.rs:655–657`). A failed entry restores the definitions before it resets `current` (`:659–662`), a commit that closes the module restores them (`parse/transaction.rs:539–541`), and a rollback to outside the module clears the list (`parse/views.rs:164–168`). An import root's view lasts as long as its input and is outside `ViewsIdle`.
 
 ```lean
 structure InputCore (inp : parse.Input) (rows : U32 → Option env.Decl) (k : Nat) : Prop where
@@ -391,8 +396,37 @@ Notes on the fields.
 - `JobOf.spell` is the stored-context fact behind `Ready.spellName` and `Ready.spellAll` on the kernel's spellings. At a `declare` it comes from `Input::context` returning either a context built from `Input::spelling` at that state or the cached one under `CachedContextOK`, read before the job's row is inserted (`parse.rs:1363-1364`); `Input::spelling` requires a declared row (`parse/views.rs:797-801`), and on a ready input the declared rows are the rows of the cut and the queue. `CachedContextOK` is kept because an insertion of a row named by a kernel spelling changes `synthetic_installs`.
 - A failed input keeps `InputCore`, its frames and the journal's catalogue inclusion (`InputCoupled.catalogue`); its logical queue segments can be discarded. It keeps `finish` for the *physical* handles that a rollback may still wait on. If a failed declaration left a dispatch outstanding, take the previous or just-created batch’s historical `H₀,Q₀`, with its dispatch-time jobs and store facts. A builder on poison lifts only the owner prefix/rows/cells of this witness. If a failing automatic submit finished or retired the batch, take the idle alternative; the jobs still in `inp.jobs` need no certificate because rollback only clears them. There is no join of a physical handle without its snapshot. The saved frame’s proof supplies the restored input after rollback.
 - `quot` includes the type record: its evidence is `QuotEvidence … .type`. A member uses its own `quotKind`. The pure semantic dispatch selects the separate type arm. The safe block field stores the inductive milestone’s `BlockArm` at this precise record and predecessor.
-- `pool` and `checks` are written for the verifier image. `StorePoolEntryOK` (EPS:4152-4165) is used as it is there: its fresh-store alternative and the first conjunct of `checks` must then take `NativeOK` as a hypothesis as shown, because a released store and the package store keep their verdict maps (`nbe.rs:654-670`). At the earlier pin, where no map is kept, both reduce to the statements of `M1InputCoupled`.
+- `pool` and `checks` are written for the verifier image. The first conjunct of `checks` takes `NativeOK` as a hypothesis as shown, because a released store and the package store keep their verdict maps (`nbe.rs:654-670`). `StorePoolEntryOK` is stated under "Stores of the pool" below. At the earlier pin, where no map is kept, both reduce to the statements of `M1InputCoupled`.
 - `LiteralAdmission` records physical presence of the literal dependencies. The parser can skip its walk under a cached true `string_package`. A fresh input has an empty memo and a false flag. The only assignment of true follows successful lookups of every string support. Under catalogue extension the occupied rows, first text bindings and key cells persist. Checkpoint saves the flag and rollback restores it together with its original rows and memo (`parse/transaction.rs:513,575–585`). Apply the saved admission facts at those restored cells. The logical premise of string typing comes directly from the engine’s schema test in both modes.
+
+**Stores of the pool.** The Lean text is `layered/Layered/Check/StorePool.lean:17–39` at `351856dfea`; the Rust references of this paragraph are at `1d988be105`.
+
+```lean
+inductive PoolEligible (inp : parse.Input) : env.Environment → synthetic.Context → Prop
+  | captured : inp.context_reset = false → PoolEligible inp inp.env inp.context
+  | queued {job : parse.Job} : job ∈ inp.jobs.val → PoolEligible inp inp.env job.context
+  | batch {pb : parse.PendingBatch} {job : parse.Job} : inp.pending_batch = some pb → job ∈ pb.jobs.val →
+      PoolEligible inp pb.env job.context
+
+def StorePoolEntryOK (inp : parse.Input) (rows : U32 → Option env.Decl) (s : nbe.Store) : Prop :=
+  (s.generation = none ∧
+    ∀ W' ev', StoreInv W' Ghost.init s ev' ∧ ∀ lid, Ghost.init.locals s.context.val lid = none) ∨
+  (∃ (tag : synthetic.Context),
+    s.generation = some tag.generation ∧ tag.live = false ∧ tag.generation.val ≤ inp.generations.val ∧
+    HolderOK inp.t inp.env s.verdict_known s.native ∧
+    (∀ n, (n, true) ∈ s.native.contents.entries → n.val < arenaLen inp.env.names) ∧
+    ∀ reader ctx, PoolEligible inp reader ctx → tag.generation = ctx.generation →
+      tag = ctx ∧ ∃ (jobRows : U32 → Option env.Decl) (G : Ghost),
+        (reader = inp.env → jobRows = rows) ∧ KnownOK reader ctx ctx.known ∧
+        EnvOK inp.t reader ctx jobRows ∧ StoreInv (staticWorld inp.t reader ctx ctx.known) G s reader ∧
+        (∀ lid, G.locals s.context.val lid = none))
+```
+
+*The store without a generation.* It is a default store, or the store an empty pool seeds from the base's verdicts (`parse.rs:1893–1898`). `base` leaves that seed empty, so the store holds no verdict and its invariant takes no `NativeOK` hypothesis. An input whose base verdicts are not empty is outside this alternative and owes a premise of its own for the seed.
+
+*The tagged store.* `Store::for_context` sets the generation of the store it returns (`nbe.rs:708–715`), and `release_values` keeps it (`:652–660`). The values of a tagged store are owed only at the readers that can select it, those of `PoolEligible`: the captured context while no reset is pending, a queued job, and a job of the pending batch at the batch's environment. For such a reader of the tag's generation, the tag is the reader's context and the store invariant holds at the reader's environment over the owner's terms; a worker reads a fork with the same cells. A mask is why the clause is not owed at the current environment for every tag. It keeps the pool while it swaps partial definitions for axioms of their types, and it sets `context_reset` (`parse/transaction.rs:608–611`). The next capture then installs a context whose generation is above every tag, whatever the spellings resolve to (`parse/views.rs:805–820`), and `for_context` gives a job of another generation a default store that keeps only the verdict map and its key (`mask_reset_fields`, `capture_after_reset`, `for_context_after_reset`, `layered/Layered/Check/MaskStores.lean:9`, `:21`, `:41`). A mask is refused while a job is queued or a worker is pending (`parse/views.rs:649–651`), and a commit that closes a module flushes before it restores the definitions (`parse/transaction.rs:539–541`), so no eligible reader of an old tag sees the swapped environment.
+
+*What every tagged store keeps.* The receipts `HolderOK` at the current terms and environment: `pooled_verdicts` reads the map of every pooled store with a matching key, whatever its generation (`parse.rs:1900–1915`), and a mask keeps the rows that a receipt reads, since a partial definition is not unfolded. And the bound of its positive verdicts on the name arena: a verdict is recorded for a resolved constant, and the bound is what carries the store's world across a growth of the name arena, where a newly interned cell could otherwise make an entry one that the engine reads. An owned rollback clears the pool before any name or declaration is removed (`parse/transaction.rs:565–575`, `:599–603`).
 
 ## Physical inspections, view names and memory
 
