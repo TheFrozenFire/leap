@@ -43,8 +43,8 @@ theorem u32s_view {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.co
   obtain ⟨hge, -, hx'⟩ := writer_u32s hs hx h
   exact ⟨_, _, hx', openAt_length_ge, openAt_length hge, fun j => secView_put hge j⟩
 
-theorem vec_index_mut_spec {v : alloc.vec.Vec U32} {i : Usize} {x : U32} {back : U32 → alloc.vec.Vec U32}
-    (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) v i = Result.ok (x, back)) :
+theorem vec_index_mut_spec {T : Type} {v : alloc.vec.Vec T} {i : Usize} {x : T} {back : T → alloc.vec.Vec T}
+    (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice T) v i = Result.ok (x, back)) :
     i.val < v.val.length ∧ ∀ y, (back y).val = v.val.set i.val y := by
   unfold alloc.vec.Vec.index_mut at h
   obtain ⟨⟨o, bk⟩, ho, h⟩ := bind_eq_ok h

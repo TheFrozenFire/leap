@@ -97,7 +97,7 @@ theorem fileSink_follows : SinkFollows fileWrite fileSeek id where
         obtain ⟨hn, hw⟩ := this
         subst hn hw
         have hv : (UScalar.mk (BitVec.ofNat 64 m) : U64).val = m := by
-          show (BitVec.ofNat 64 m).toNat = m
+          change (BitVec.ofNat 64 m).toNat = m
           rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt hlt
         exact ⟨by rw [hv]; exact hm, by rw [hv]; rfl⟩
       · exact absurd h (by intro h'; simp at h')
@@ -111,7 +111,7 @@ theorem fileSink_follows : SinkFollows fileWrite fileSeek id where
       obtain ⟨hn, hw⟩ := this
       subst hn hw
       refine ⟨?_, rfl⟩
-      show (BitVec.ofNat 64 w.pos).toNat = w.pos
+      change (BitVec.ofNat 64 w.pos).toNat = w.pos
       rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt hlt
     · exact absurd h (by intro h'; simp at h')
 
@@ -223,7 +223,7 @@ theorem writer_new {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.c
     rfl
   · intro i hi
     have h17 : (17#usize : Usize).val = 17 := rfl
-    show ((Array.repeat 17#usize 0#u64).val.getD i 0#u64).val = lenOf List.nil List.nil i
+    change ((Array.repeat 17#usize 0#u64).val.getD i 0#u64).val = lenOf List.nil List.nil i
     rw [hrep, h17, List.getD_eq_getElem?_getD, List.getElem?_replicate]
     unfold lenOf
     simp [hi]
@@ -352,13 +352,13 @@ theorem writer_end_section {W : Type} {wi : Kernel.core.io.write.Write W}
       have ht := hs.write_all _ _ _ cw
       rw [hx.file, put_end (by rw [List.length_append, zeroHeader_length]), hslv] at ht
       refine ⟨?_, by simp; omega, fun _ => rfl, ?_, ?_, ?_⟩
-      · show (Usize.wrapping_add x.current 1#usize).val = (done ++ [cur]).length + 1
+      · change (Usize.wrapping_add x.current 1#usize).val = (done ++ [cur]).length + 1
         rw [wadd_one hc (by omega)]; simp
-      · show abs t = _
+      · change abs t = _
         rw [ht, writerBody_close]
         simp [List.append_assoc, Nat.add_assoc]
       · intro i hi'
-        show (x.lens.val.getD i 0#u64).val = _
+        change (x.lens.val.getD i 0#u64).val = _
         rw [hx.lens i hi', lenOf_close]
       · intro i hi'
         by_cases hd : i < done.length
@@ -423,7 +423,7 @@ theorem writer_put_loop {W : Type} {wi : Kernel.core.io.write.Write W}
     rw [Kernel.flat.writer.Writer.put_loop.eq_def] at h
     have hc := hx.current
     have hlt : x.current < id := by
-      show x.current.val < id.val; omega
+      change x.current.val < id.val; omega
     simp only [hlt, ↓reduceIte] at h
     obtain ⟨⟨r, x1⟩, c1, h⟩ := bind_eq_ok h
     rcases r with u | e <;> simp only [uncurry_apply_pair] at h
@@ -508,7 +508,7 @@ theorem writer_put {W : Type} {wi : Kernel.core.io.write.Write W}
   rw [hy.file, put_end (by rw [List.length_append, zeroHeader_length])] at ht
   have hclosed : done'.length ≠ 17 := by omega
   refine ⟨hyc, hy.le, fun h17 => absurd h17 hclosed, ?_, ?_, hy.integral⟩
-  · show abs t = _
+  · change abs t = _
     rw [ht]
     simp [writerBody, List.append_assoc, Nat.add_assoc]
   · intro i hi17
@@ -518,7 +518,7 @@ theorem writer_put {W : Type} {wi : Kernel.core.io.write.Write W}
     rw [ha] at ha'
     have hEq := Result.ok_injective ha'
     subst hEq
-    show ((a.val.getD i 0#u64)).val = _
+    change ((a.val.getD i 0#u64)).val = _
     rw [hav, Array.set_val_eq, List.getD_eq_getElem?_getD, List.getElem?_set, lenOf_append]
     by_cases hii : i = done'.length
     · subst hii
@@ -826,8 +826,8 @@ theorem headerBytes_length (fp : U64) (source : U64 × U64) (count : U64) (lens 
 theorem put_at_zero {a b s : List U8} (hs : s.length = a.length) (hne : s ≠ []) :
     (⟨a ++ b, 0⟩ : FileSink).put s = ⟨s ++ b, s.length⟩ := by
   unfold FileSink.put
-  rw [if_neg hne]
-  simp [hs, List.drop_left' hs.symm]
+  rw [ite_eq_right hne]
+  simp [hs]
 
 theorem writer_finish_header {W : Type} {wi : Kernel.core.io.write.Write W}
     {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
@@ -881,7 +881,7 @@ theorem writer_finish_header {W : Type} {wi : Kernel.core.io.write.Write W}
   have hH : h5.val = headerBytes fpb source (u64of count.val) (secLens secs) := by
     rw [e5, e4, e3, e2, e1, hev, hcnt, hsec, hlens]
     simp only [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, Array.val_to_slice, headerBytes,
-      List.nil_append, List.append_assoc]
+      List.append_assoc]
     rfl
   have hHl := headerBytes_length fpb source (u64of count.val) (secLens secs)
     (by simp [secLens, h17])
@@ -947,7 +947,7 @@ theorem writer_finish {W : Type} {wi : Kernel.core.io.write.Write W}
     have hlt : done.length < 17 := by omega
     rw [Kernel.flat.writer.Writer.finish_loop0.eq_def] at h
     have hle : x.current ≤ Kernel.flat.SECTIONS := by
-      show x.current.val ≤ (Kernel.flat.SECTIONS).val
+      change x.current.val ≤ (Kernel.flat.SECTIONS).val
       simp [Kernel.flat.SECTIONS]; omega
     simp only [hle, ↓reduceIte] at h
     obtain ⟨⟨r, x1⟩, c1, h⟩ := bind_eq_ok h
@@ -1020,7 +1020,7 @@ theorem bytesOfL_eq (l : List U8) (h : l.length ≤ Usize.max) : bytesOfL l = by
 theorem word_at (pre post : List U8) (w : U64) (hmax : (pre ++ (core.num.U64.to_le_bytes w).val ++ post).length ≤ Usize.max) :
     leNat (bytesOfL (pre ++ (core.num.U64.to_le_bytes w).val ++ post)) pre.length 8 = some w.val := by
   have hX : (core.num.U64.to_le_bytes w).val.length = 8 := (core.num.U64.to_le_bytes w).property
-  rw [bytesOfL_eq _ hmax, leNat_bytesOf, dif_pos (by simp only [Slice.from_val, List.length_append, hX]; omega)]
+  rw [bytesOfL_eq _ hmax, leNat_bytesOf, dite_eq_left (by simp only [Slice.from_val, List.length_append, hX]; omega)]
   refine congrArg some ?_
   rw [← le_bytes_value w, leValue_eight _ hX]
   simp only [Slice.from_val, List.append_assoc]
@@ -1094,7 +1094,7 @@ theorem natOff_zero (secs : List (List U8)) : natOff secs 0 = 632 := by simp [na
 
 theorem natOff_succ (secs : List (List U8)) (i : Nat) (h : i < secs.length) :
     natOff secs (i + 1) = natOff secs i + alignUp8 secs[i].length := by
-  simp only [natOff, List.take_succ, List.getElem?_eq_getElem h, Option.toList_some, List.map_append,
+  simp only [natOff, List.take_add_one, List.getElem?_eq_getElem h, Option.toList_some, List.map_append,
     List.flatten_append, List.length_append, List.map_cons, List.map_nil, List.flatten_cons,
     List.flatten_nil, List.append_nil, padTo8_length]
   omega
@@ -1150,8 +1150,8 @@ theorem offAt_val (secs : List (List U8)) (h17 : secs.length = 17) (hb : natOff 
     have hlen : (u64of secs[i].length).val = secs[i].length := by
       rw [u64of_val, Nat.mod_eq_of_lt]; simp only [alignUp8, alignDown8] at hle; omega
     have e : offAt (secLens secs) (u64of 632) (i + 1) = alignStep (offAt (secLens secs) (u64of 632) i) (u64of secs[i].length) := by
-      simp only [offAt, secLens, List.map_take]
-      rw [List.take_succ, List.getElem?_map, List.getElem?_eq_getElem hlt]
+      simp only [offAt, secLens]
+      rw [List.take_add_one, List.getElem?_map, List.getElem?_eq_getElem hlt]
       simp [List.foldl_append]
     have h8 := natOff_mod8 secs 17
     have hbd : (offAt (secLens secs) (u64of 632) i).val + (u64of secs[i].length).val + 7 < 2 ^ 64 := by
@@ -1295,7 +1295,7 @@ theorem readEntries_stream (f : ImageFormat) (fp : U64) (source : U64 × U64) (c
 
 theorem bytes_in (pre X post : List U8) (hmax : (pre ++ X ++ post).length ≤ Usize.max) :
     bytesAt (bytesOfL (pre ++ X ++ post)) pre.length X.length = some (u8s X) := by
-  rw [bytesOfL_eq _ hmax, bytesAt_bytesOf, Slice.from_val, if_pos (by simp)]
+  rw [bytesOfL_eq _ hmax, bytesAt_bytesOf, Slice.from_val, ite_eq_left (by simp)]
   simp [List.slice, u8s, List.append_assoc]
 
 /-- The directory of a finished stream: its declaration count, each section's record count and
