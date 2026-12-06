@@ -1,6 +1,7 @@
 import Layered.Check.StageLit
 import Layered.Check.StageNat
 import Layered.Check.LitScoping
+import Layered.Check.MetaStore
 
 /-!
 # The literal transport of the second stage, from the run
@@ -15,6 +16,9 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Terms
 open Leap.EndStatement (arenaCell lookupDeclInMap)
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical
+open Layered.Session (bv joinBytes fixed_plain display_denotes denotes_inj denotes_display bv_inj plainNameB
+  plainName_of PlainName)
+open Leap.EndStatement (fixedSpellings)
 
 namespace Layered.Check
 
@@ -267,5 +271,147 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
       simpa [gL, stageGate] using hgn
     rw [(hNat (hNatFam hne)).1] at hq
     cases hq
+
+/-- Two cells displaying the same fixed spelling are the same name. -/
+theorem fixed_display_unique {ev : env.Environment} (hnt : NameTablesOK ev) {sp : Lean.Name}
+    (hsp : sp ∈ fixedSpellings) {text : Str} (hb : bv text = joinBytes sp) {z z' : U32}
+    (hz : arenaCell ev.names z.val = some text) (hz' : arenaCell ev.names z'.val = some text) : z = z' := by
+  obtain ⟨hpl, hne⟩ := fixed_plain sp hsp
+  exact denotes_inj hnt (display_denotes hnt hpl hne hz hb) (display_denotes hnt hpl hne hz' hb)
+
+/-- The validated rows of a block's families: no family displays a reserved constructor name, and a family
+displaying `Nat` has no parameters and constructors displaying `Nat.zero` and `Nat.succ`. -/
+theorem block_families_validated {inds : List inductive.Ind} {ils : List U32} {dsMeta : List env.Decl}
+    {base : U32 → Option env.Decl} {ev : env.Environment} {recursive reflexive : Bool} {res : U32}
+    (hMeta : List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.zip ils) dsMeta)
+    (hils : ils.length = inds.length) (hw : InMemoryArenaWF ev.names)
+    (hval : ∀ n ∈ inds.map (·.d.name), ∃ d,
+      dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) base n =
+        some d ∧ ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
+    (∀ n ∈ inds.map (·.d.name), ∀ text, arenaCell ev.names n.val = some text → text ∉ reservedCtorTexts) ∧
+    (∀ n ∈ inds.map (·.d.name), arenaCell ev.names n.val = some (toStr "Nat") →
+      ∃ ind ∈ inds, ind.params = 0#usize ∧ ∃ z s, ind.ctors.val = [z, s] ∧
+        arenaCell ev.names z.val = some (toStr "Nat.zero") ∧ arenaCell ev.names s.val = some (toStr "Nat.succ")) := by
+  -- the row of each family is its metadata row
+  have hrow : ∀ n ∈ inds.map (·.d.name), ∃ ik ∈ inds.zip ils, ∃ ident d, ik.1.d.name = n ∧
+      d = { ik.1.d with
+        kind := (env.Kind.Inductive ik.1.params ik.1.indices ik.1.ctors recursive reflexive 0#usize ik.1.all res ik.2),
+        identity := some ident } ∧
+      ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t ev ctx d = Result.ok (.Ok (), t') := by
+    intro n hn
+    obtain ⟨d, hd, t, t', ctx, hv⟩ := hval n hn
+    obtain ⟨ind, hind, rfl⟩ := List.mem_map.mp hn
+    rcases foldl_update_mem_or (·.name) (fun x => x) dsMeta base _ d hd with ⟨x, hx, hxn, rfl⟩ | ⟨-, hne⟩
+    · obtain ⟨ik, hik, ident, rfl⟩ := forall₂_mem_right' hMeta hx
+      exact ⟨ik, hik, ident, _, hxn, rfl, t, t', ctx, hv⟩
+    · exfalso
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hind
+      have hj' : j < ils.length := by rw [hils]; exact hj
+      have hmem : (inds[j], ils[j]) ∈ inds.zip ils := by
+        have := List.getElem_mem (l := inds.zip ils) (n := j) (by simp only [List.length_zip]; omega)
+        simpa using this
+      obtain ⟨y, hy, ident, rfl⟩ := forall₂_mem_left_mem hMeta hmem
+      exact hne _ hy rfl
+  refine ⟨fun n hn text htx => ?_, fun n hn htx => ?_⟩
+  · obtain ⟨ik, -, ident, d, hikn, rfl, t, t', ctx, hv⟩ := hrow n hn
+    refine family_text_not_ctor (d := { ik.1.d with
+        kind := (env.Kind.Inductive ik.1.params ik.1.indices ik.1.ctors recursive reflexive 0#usize ik.1.all res ik.2),
+        identity := some ident })
+      (arena_index_of_cell hw (by rw [Layered.Terms.cast_usize_val]; simp only; rw [hikn]; exact htx)) hv
+      ⟨_, _, _, _, _, _, _, _, _, rfl⟩
+  · obtain ⟨ik, hik, ident, d, hikn, rfl, t, t', ctx, hv⟩ := hrow n hn
+    obtain ⟨cs, r1, r2, r3, all, r4, r5, hk, z, s, hzs, hz, hs⟩ :=
+      nat_family_shape (arena_index_of_cell hw (by rw [Layered.Terms.cast_usize_val]; simp only; rw [hikn]; exact htx)) hv
+    simp only [env.Kind.Inductive.injEq] at hk
+    obtain ⟨hp, -, hc, -⟩ := hk
+    refine ⟨ik.1, (List.of_mem_zip hik).1, hp, z, s, ?_, by have h := arena_index_cell hw hz; rwa [Layered.Terms.cast_usize_val] at h,
+      by have h := arena_index_cell hw hs; rwa [Layered.Terms.cast_usize_val] at h⟩
+    rw [hc]
+    simpa [alloc.vec.Vec.deref] using hzs
+
+theorem ascii_of {s : String} (h : s.toList.all (fun c => decide (c.toNat < 128)) = true) :
+    ∀ c ∈ s.toList, c.toNat < 128 := fun c hc => by
+  simpa using List.all_eq_true.mp h c hc
+
+theorem bv_lit {s : String} {nm : Lean.Name} (hl : s.length ≤ 1000) (ha : ∀ c ∈ s.toList, c.toNat < 128)
+    (hj : joinBytes nm = s.toList.map Char.toNat) : bv (toStr s) = joinBytes nm := by
+  rw [bv, toStr_ascii (lit_fits _ hl) ha, hj]
+
+/-- A spelled plain name is found under any text with its joined bytes, and has a declaration. -/
+theorem Spelled.nameGet_text {ev : env.Environment} (hnt : NameTablesOK ev) {nm : Lean.Name} (hpl : PlainName nm)
+    (hne : nm ≠ .anonymous) {text : Str} (hb : bv text = joinBytes nm) (h : Spelled ev nm) :
+    ∃ n d, nameGet ev text = Result.ok (some n) ∧ lookupDeclInMap ev.decls n = Result.ok (some d) := by
+  obtain ⟨n, d, hget, hden, hd⟩ := h
+  have hc := hnt.2.2.2.2.2.1 _ n hget
+  obtain ⟨q, hq, hbq⟩ := denotes_display hnt hden hpl hne
+  rw [hc] at hq
+  have htext : text = toStr nm.toString := bv_inj (hb.trans (by rw [Option.some.inj hq]; exact hbq.symm))
+  subst htext
+  exact ⟨n, d, hget, hd⟩
+
+/-- A known constant empty at an idle entry leaves its literal name unspelled in an environment with the entry's
+rows whose lookups of the known texts agree with the entry's. -/
+theorem slot_none_unspelled {inp : parse.Input} {rows : U32 → Option env.Decl} {ev0 : env.Environment}
+    {k : nbe.Known} (hr : EnvRows inp.env rows) (hr0 : EnvRows ev0 rows) (hnt0 : NameTablesOK ev0)
+    (idle : inp.views.current = none)
+    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize)
+    (hk : ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
+      (knownOptions k)[i]? = some o → parse.views.Input.spelling inp text = Result.ok o)
+    (hget : ∀ K ∈ knownTexts, nameGet ev0 (toStr K) = nameGet inp.env (toStr K))
+    (i : Nat) (s : String) (nm : Lean.Name) (hpn : plainNameB nm = true) (hl : s.length ≤ 1000)
+    (ha : ∀ c ∈ s.toList, c.toNat < 128) (hj : joinBytes nm = s.toList.map Char.toNat)
+    (hts : knownTexts[i]? = some s) (hi : (knownOptions k)[i]? = some none) : ¬ Spelled ev0 nm := by
+  intro hsp
+  obtain ⟨hpl, hne⟩ := plainName_of hpn
+  obtain ⟨n, d, hg, hd⟩ := Spelled.nameGet_text hnt0 hpl hne (bv_lit hl ha hj) hsp
+  have hrow : rows n = some d := by
+    have := hr0.map n
+    rw [hd] at this
+    exact (Result.ok_injective this).symm
+  have hK : s ∈ knownTexts := List.mem_of_getElem? hts
+  have hsp' := spelling_idle_rows hr idle localLen ((hget s hK).symm.trans hg)
+  have ht : (knownTexts.map toStr)[i]? = some (toStr s) := by simp [hts]
+  rw [hk i _ none ht hi] at hsp'
+  have := Result.ok_injective hsp'
+  simp [hrow] at this
+
+/-- A literal kind the gate opens has a support name that an environment with the first stage's rows and lookups
+does not spell. -/
+theorem gate_unspelled {inp : parse.Input} {rows : U32 → Option env.Decl} {ev0 : env.Environment}
+    {k1 k3 : nbe.Known} {added : List U32} {names : Nat → Option Str}
+    (hcls : ∀ (i : Nat) text o1 o3, (knownTexts.map toStr)[i]? = some text → (knownOptions k1)[i]? = some o1 →
+      (knownOptions k3)[i]? = some o3 →
+      o3 = o1 ∨ (o1 = none ∧ ∃ n ∈ added, o3 = some n ∧ names n.val = some text))
+    (hr : EnvRows inp.env rows) (hr0 : EnvRows ev0 rows) (hnt0 : NameTablesOK ev0)
+    (idle : inp.views.current = none)
+    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize)
+    (hk : ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
+      (knownOptions k1)[i]? = some o → parse.views.Input.spelling inp text = Result.ok o)
+    (hget : ∀ K ∈ knownTexts, nameGet ev0 (toStr K) = nameGet inp.env (toStr K)) :
+    ((stageGate k1 k3).nat = true → ∃ nm ∈ natLitNames, ¬ Spelled ev0 nm) ∧
+    ((stageGate k1 k3).str = true → ∃ nm ∈ strLitNames, ¬ Spelled ev0 nm) := by
+  have hU := slot_none_unspelled hr hr0 hnt0 idle localLen hk hget
+  obtain ⟨hgn, hgs⟩ := stageGate_empty hcls
+  refine ⟨fun h => ⟨`Nat, by simp [natLitNames],
+    hU 0 "Nat" `Nat rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, hgn h])⟩, fun h => ?_⟩
+  rcases hgs h with h | h | h | h | h | h | h | h
+  · exact ⟨`Nat, by simp [strLitNames, natLitNames],
+      hU 0 "Nat" `Nat rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, h])⟩
+  · exact ⟨`String, by simp [strLitNames],
+      hU 3 "String" `String rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, h])⟩
+  · exact ⟨`String.ofList, by simp [strLitNames],
+      hU 4 "String.ofList" `String.ofList rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, h])⟩
+  · exact ⟨`Char, by simp [strLitNames],
+      hU 5 "Char" `Char rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, h])⟩
+  · exact ⟨`Char.ofNat, by simp [strLitNames],
+      hU 6 "Char.ofNat" `Char.ofNat rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, h])⟩
+  · exact ⟨`List, by simp [strLitNames],
+      hU 7 "List" `List rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, h])⟩
+  · exact ⟨`List.nil, by simp [strLitNames],
+      hU 8 "List.nil" `List.nil rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, h])⟩
+  · exact ⟨`List.cons, by simp [strLitNames],
+      hU 9 "List.cons" `List.cons rfl (by decide) (ascii_of (by decide)) (by decide) rfl (by simp [knownOptions, h])⟩
 
 end Layered.Check

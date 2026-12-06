@@ -12,6 +12,7 @@ import Layered.Check.DeclareFrames
 import Layered.Check.InductiveObligations
 import Layered.Check.LitCerts
 import Layered.Check.InductiveFront
+import Layered.Check.StageTransport
 
 /-!
 # End-to-End Non-Nested Inductive Soundness (`InductiveEndToEnd`)
@@ -4155,7 +4156,7 @@ theorem inductive_add_typed_metalean_sound
     hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3, hinv5, hlw5, hX35, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7sc, ht7ip, hxL57,
     hinv7, hX57, ho7, hm7, ht7, hev7, hctx7, hbt7, hbf7, hp7, htys7, hcls7, hcrs7, hlen7, hkEq, hbt, hbf,
     hokO, hlwO, hinstO, hresO, hxNO, hxLO, hxN5O, hxL5O, hxN8O, hxL8O, hxL78, hnmO, hntO, hknO, hstO, hRowO, hkeepO,
-    hEO, hDeclRec, hDeclNames, hfromO, hkeysO, hOutEq, hRecsEx, -⟩ :=
+    hEO, hDeclRec, hDeclNames, hfromO, hkeysO, hOutEq, hRecsEx, -, hlitP, hKS, hnt3k, hX13k, hxNi1, hTP1, hvf1⟩ :=
     inductive_generate_inner_of_front (input := input) hauth hccr (fun _ _ _ _ _ _ _ _ _ => True) hnames hi0 hlenR ht3
       (by rw [← hev1]; exact hnx3) hE3 cached3 hrst3 hsrc3 hflat3 hcur3 hloc3 hbase3 hnt3 hrecR hlw3
       (hxN1.trans hxN3) (hxL1.trans hxL3) hgen hinp2 hxN2 hxL2 hok2 hlw2 hinst2 hhold2 ⟨G2', hst2⟩ hfs hcfs
@@ -4235,7 +4236,120 @@ theorem inductive_add_typed_metalean_sound
     hKLikeMatch hSingleSub hFormerMatch hFootFresh hAuthBack hCtorFoot hCtorClosed hCtorMatch ps₁ hnodup₁ u₁ p₁ B₁
     dec hdecSome hDecOnlyProp hext hdecInj hIndRows hCtorRowBind hRecrRows hOldResolve hResolveSafe hResolvesFoot
     hSpellings hKnown hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hNativeSplit hReflect hPropNew
-  sorry
+  -- the block's uniformity
+  have hi0Unif := hmeta i0 (List.mem_of_getElem? hi0)
+  have hi0Safe : i0.d.unsafe_ = false := by
+    obtain ⟨tyb, htyb, hif, _, _⟩ := hindsB i0 (List.mem_of_getElem? hi0)
+    exact hif.2.2.2.2.1.trans (hsafeB.1 tyb htyb)
+  have hIndUnif0 : ∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = i0.params ∧
+      i.d.params.val = i0.d.params.val ∧ i.all.val = inds.val.map (·.d.name) := fun i hi => by
+    obtain ⟨h1, h2, h3, h4⟩ := hmeta i hi
+    exact ⟨h1, h2.trans hi0Unif.2.1.symm, h3.trans hi0Unif.2.2.1.symm, h4.trans hnames⟩
+  have hCtorUnif0 : ∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = i0.d.params.val ∧
+      c.params = i0.params := fun c hc => by
+    obtain ⟨h1, h2, h3, -⟩ := hcp c hc
+    exact ⟨h1, h2.trans hi0Unif.2.2.1.symm, h3.trans hi0Unif.2.1.symm⟩
+  -- the second stage's literal transport
+  obtain ⟨hk1s, hcls, hslot3⟩ := hKS
+  have hE3t : EnvOK input3.t input3.env synthetic.Context.LIVE rows := by rw [ht3]; exact hE3
+  have hE2 : EnvOK inp2.t inp2.env synthetic.Context.LIVE rows := by
+    rw [he2]; exact hE3t.grow hxN2 hlw3.mem hlw2.mem hxL2
+  have hcur2 : inp2.views.current = none := by rw [hinp2]; exact hcur3
+  have hloc2 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp2.views.local = Result.ok 0#usize := by rw [hinp2]; exact hloc3
+  have hflat2 : inp2.env.name_map.flat = none := by rw [he2]; exact hflat3
+  have hdsIn : ∀ d ∈ ds, ∃ ik ∈ inds.val.zip ils.val, d.name = ik.1.d.name ∧ declRoots d = [ik.1.d.ty] :=
+    fun d hd => by
+      obtain ⟨ik, hik, nv, ident, -, rfl⟩ := forall₂_mem_right' hds1 hd
+      exact ⟨ik, hik, rfl, rfl⟩
+  have hdsNames : ∀ m ∈ ds.map (·.name), m ∈ inds.val.map (·.d.name) := fun m hm => by
+    obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hm
+    obtain ⟨ik, hik, hn, -⟩ := hdsIn d hd
+    rw [hn]; exact List.mem_map_of_mem (List.of_mem_zip hik).1
+  have hfreshI : ∀ m ∈ inds.val.map (·.d.name), rows m = none := fun m hm => by
+    have hin : m ∈ blockNames inds.val ctors.val ([]) := by
+      simp only [blockNames, List.mem_append]
+      exact .inl (.inl hm)
+    exact taken_false_rows (by rw [hev1]; exact hEI.table) (htk m hin)
+  have hgetU : ∀ K ∈ knownTexts, nameGet input1.env (toStr K) = nameGet inp2.env (toStr K) := by
+    obtain ⟨input1', -, hie, -, hrrn'⟩ := hrrn
+    intro K hK
+    rw [he2, ← hie]
+    exact (reserved_recursor_names_texts (by rw [hie, hev1]; exact hntI) hrrn' K hK).symm
+  have hntOut : NameTablesOK out.env := hntF hntO
+  have hcellO : ∀ {z : U32} {x : Str}, arenaCell inp2.env.names z.val = some x → arenaCell out.env.names z.val = some x :=
+    fun h => by rw [hnO]; exact hnmO _ _ h
+  have hfamV := block_families_validated hMeta hils1 hntOut.1 (fun n hn => by
+    obtain ⟨d, hd, -, hv⟩ := hvalF n (.inl (by simp only [blockNames, List.mem_append]; exact .inl (.inl hn)))
+    exact ⟨d, hd, hv⟩)
+  have hres : ∀ n ∈ ds.map (·.name), ∀ text, arenaCell inp2.env.names n.val = some text →
+      text ∉ reservedCtorTexts := fun n hn text htx => hfamV.1 n (hdsNames n hn) text (hcellO htx)
+  have hctorFresh : ∀ w ∈ ctors.val.map (·.d.name), rows w = none := fun w hw => by
+    have hin : w ∈ blockNames inds.val ctors.val ([]) := by
+      simp only [blockNames, List.mem_append]
+      exact .inl (.inr hw)
+    exact taken_false_rows (by rw [hev1]; exact hEI.table) (htk w hin)
+  have hNat : (∃ n ∈ ds.map (·.name), arenaCell inp2.env.names n.val = some (toStr "Nat")) →
+      pqs = [] ∧ ∀ z : U32, (arenaCell inp2.env.names z.val = some (toStr "Nat.zero") ∨
+        arenaCell inp2.env.names z.val = some (toStr "Nat.succ")) → rows z = none := by
+    rintro ⟨n, hn, htx⟩
+    obtain ⟨ind, hind, hp0, z0, s0, hcs, hz0, hs0⟩ := hfamV.2 n (hdsNames n hn) (hcellO htx)
+    have hnp0 : i0.params = 0#usize := (hIndUnif0 ind hind).2.1.symm.trans hp0
+    have hctorsInd : ∀ w ∈ ind.ctors.val, rows w = none := fun w hw => by
+      have hfilt := hCtorsFilt ind (by rw [List.take_of_length_le (by rw [hils1])]; exact hind)
+      rw [hfilt] at hw
+      obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hw
+      exact hctorFresh _ (List.mem_map_of_mem (List.mem_filter.mp hc).1)
+    refine ⟨List.eq_nil_of_length_eq_zero (by rw [← hrun1.1.length_eq, hplen1, hnp0]; rfl), fun z hz => ?_⟩
+    rcases hz with hz | hz
+    · have := fixed_display_unique hntOut (sp := `Nat.zero) (by decide) bv_natZero (hcellO hz) hz0
+      subst this
+      exact hctorsInd _ (by rw [hcs]; simp)
+    · have := fixed_display_unique hntOut (sp := `Nat.succ) (by decide) bv_natSucc (hcellO hz) hs0
+      subst this
+      exact hctorsInd _ (by rw [hcs]; simp)
+  have hST := stage2_transport (inp := inp2) (rows := rows) (ck1 := ck1) (ck3 := ck3) (ds := ds) (inds := inds.val)
+    (ctors := ctors.val) (pqs := pqs) (names := header.names) (levels := header.levels.val) (np := header.np.val)
+    (T1 := G1.locals) (Δ1 := Δ1) (t0 := input.t) (ev0 := input.env) (tU := input1.t) (evU := input1.env)
+    hE2 hcur2 hloc2 hflat2 hEI hclosed ((hxN1.trans hxN3).trans hxN2)
+    hk1s hcls hslot3 hck3.2.1.env hnt3k hevm.2 (by rw [hck3.2.2.2.2.1, hevm.1]) hxNi1 hxN13
+    (fun d hd => let ⟨ik, hik, _, hr⟩ := hdsIn d hd; ⟨ik.1, (List.of_mem_zip hik).1, hr⟩)
+    (fun ind hind => let ⟨τ, _, _, _, _, _, _, h, _⟩ := hall1 ind hind; ⟨τ, h⟩)
+    (fun ind hind => let ⟨raw, hr, hf⟩ := hcI ind hind; ⟨raw, hr.mono (hxN3.trans hxN2), hf⟩)
+    hlitP (fun m hm => hfreshI m (hdsNames m hm)) hres hNat
+    (((hxN3.trans hxN2).trans hxNi1).trans hxN13) hgetU (by rw [hev1]; exact unpacked)
+    (fun c hc => (hcp c hc).2.2.2) hcC (fun n hn => by rw [hnames]; exact hdsNames n hn)
+    (gate_unspelled hcls hE2.table hEI.table hntI hcur2 hloc2 hk1s (fun K hK => by rw [← hev1]; exact hgetU K hK))
+  obtain ⟨-, hA31, hA13, hLW3, hrcLit, hLitRawO, hpqLit0⟩ := hST
+  have hNK : ∀ m ∈ inds.val.map (·.d.name), ¬ KnownSlot (engineWorld ck1.en) m := fun m hm =>
+    not_knownSlot (families_not_known hE2.table hcur2 hloc2 hflat2 hk1s hfreshI m hm)
+  have hTr : KnownAgrees ck3.en.known ck1.en.known (stageGate ck1.en.known ck3.en.known) ∧
+      KnownAgrees ck1.en.known ck3.en.known (stageGate ck1.en.known ck3.en.known) ∧
+      LitWorld (engineWorld ck3.en) (stageGate ck1.en.known ck3.en.known) (fun _ => False) ∧
+      (∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc →
+        ¬ RawHasLit (stageGate ck1.en.known ck3.en.known) rc) ∧
+      ∀ k (hk : k < pqs.length), ¬ RawHasLit (stageGate ck1.en.known ck3.en.known) (pqs[k]'hk).2 ∧
+        (∀ i, RawFree (pqs[k]'hk).2 i → ∃ j, ∃ hj : j < k, (pqs[j]'(by omega)).1.val = i) ∧
+        ∃ ty, ck1.en.locals.val[(pqs[k]'hk).1.val]? = some (ty, none) := by
+    refine ⟨hA31, hA13, hLW3, hrcLit, fun k hk => ⟨hpqLit0 _ (List.getElem_mem hk), fun i hi => ?_, ?_⟩⟩
+    · exact (TeleScoped.frees hTP1 k hk i hi).resolve_left id
+    · obtain ⟨v, hv⟩ := forall₂_mem_right hrun1.1 (List.getElem_mem hk)
+      obtain ⟨tyq, valq, -, hlq, -⟩ := hv
+      exact ⟨tyq, by rw [hlq, hvf1 _ (List.getElem_mem hk) tyq valq hlq]⟩
+  have hxN3Out : ArenaExtends ck3.en.t.scope.nodes out.t.scope.nodes := hxN35.trans (hxN5O.trans hxNF)
+  have hxL3Out : ArenaExtends ck3.en.t.u.levels out.t.u.levels := hxL35.trans (hxL5O.trans hxLF)
+  exact inductive_generate_inner_to_metalean (gL := stageGate ck1.en.known ck3.en.known) hEI hi0 hIndUnif0 hCtorUnif0
+    hΔ1p (hΔ1u.trans hi0Safe) hinv1 hres1 hClean1 hNoFree1 hgI1 hds1 hils1 hCtorsFilt hcerts3
+    ⟨hck3.1, hck3.2.1, hck3.2.2.2.2.1, hck3.2.2.2.2.2⟩ hX13k hΔ3p (hΔ3u.trans hi0Safe) hrun1 hE1ck hlv1
+    (hnd.sublist ((List.sublist_append_left _ _).trans (List.sublist_append_left _ _))) hlw3' hlw5
+    hxN13 hxL13 hxL35 (hxN13.trans hxN3Out) (hxL13.trans hxL3Out) hxN3Out hxL3Out hb5 hsu hRecs.minLen hDeclOut
+    (hRecs.mono hxNF hxLF) hkEq hbt hbf hMeta hxNF hxLF hEF hL₀ hL₀nd hL₀src hnd0 (worldSubClosed_engine hE1ck) hkm1
+    hL_ck1 hBlockFoot (fun n row hr => by rw [engineWorld_decl_rows hE1ck.table, hr]; rfl)
+    I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch hSingleSub hFormerMatch hFootFresh
+    hAuthBack hCtorFoot hCtorClosed hNK (fun ct hct rc hrc nm hnm => hLitRawO ct hct rc hrc nm (by rw [hnm, hnames]))
+    hTr hCtorMatch ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome hDecOnlyProp hext hdecInj hIndRows hCtorRowBind hRecrRows
+    hOldResolve hResolveSafe hResolvesFoot hSpellings hKnown hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew
+    hNativeSplit hReflect hPropNew
 
 #print axioms denoteCoord_level_arity_unique
 #print axioms unary_gadget_exprDenotes
