@@ -6,6 +6,7 @@ import Layered.Check.WorkerRetry
 import Layered.Check.StageLit
 import Layered.Check.ValidateFrameProof
 import Layered.Nbe.Physical.EngineTermsFrame
+import Layered.Check.CallFacts
 
 /-!
 # Closed Declarations across `quotient::declare` (`quotient.rs:44-77`)
@@ -364,5 +365,53 @@ theorem quotient_declsClosed {inp out : parse.Input} {d : env.Decl} {kind : Str}
   unfold DepMarked at hu ⊢
   rw [hcP] at hu
   exact hu
+
+/-! ### The unpacked name map -/
+
+theorem env_str_name_flat {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
+    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) : ev'.name_map.flat = ev.name_map.flat := by
+  unfold env.Environment.str_name at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  exact (intern_name_callFrame hnt h).1
+
+theorem name_loop_flat (s : Str) (bytes : Slice U8) :
+    ∀ (ev : env.Environment) (n : U32) (start i : Usize) (out : U32 × env.Environment),
+      NameTablesOK ev → env.Environment.name_loop s ev bytes n start i = Result.ok out →
+      out.2.name_map.flat = ev.name_map.flat := by
+  partial_induct env.Environment.name_loop
+  intro loop ih ev n start i out hnt h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; rfl)
+    | exact ih _ _ _ _ _ hnt h
+    | exact (ih _ _ _ _ _ (NameStep.of_str hnt ‹env.Environment.str_name _ _ _ = Result.ok _›).2.2.1 h).trans
+        (env_str_name_flat hnt ‹env.Environment.str_name _ _ _ = Result.ok _›)
+
+theorem env_name_flat {ev ev' : env.Environment} {s : Str} {n : U32} (hnt : NameTablesOK ev)
+    (h : env.Environment.name ev s = Result.ok (n, ev')) : ev'.name_map.flat = ev.name_map.flat := by
+  unfold env.Environment.name at h
+  unwind h
+  · exact name_loop_flat s _ ev 0#u32 0#usize 0#usize (n, ev') hnt h
+  · cases Result.ok_injective h; rfl
+
+/-- `quotient::declare` on a session input keeps the name map's flat table: the prerequisites' names are interned
+into the local table, and the checks and the insertion leave the map. -/
+theorem quotient_nameMapFlat {inp out : parse.Input} {d : env.Decl} {kind : Str} (hnt : NameTablesOK inp.env)
+    (hroot : inp.root = false) (h : quotient.declare inp d kind = Result.ok (.Ok (), out)) :
+    out.env.name_map.flat = inp.env.name_map.flat := by
+  obtain ⟨spelling, quot, mk, eq, ctor, eA, eB, eC, checked, t, envOut, -, -, -, pick, foundMk, foundEq, -, -, -, -, -,
+    primitive, -, -, inserted, returned⟩ := quotient_declare_nonroot_calls hroot h
+  have stepA : NameStep inp.env eA ∧ eA.name_map.flat = inp.env.name_map.flat := by
+    rcases pick with ⟨-, -, rfl⟩ | ⟨-, found⟩
+    · exact ⟨NameStep.refl hnt, rfl⟩
+    · exact ⟨env_name_step hnt found, env_name_flat hnt found⟩
+  have fB := env_name_flat stepA.1.2.2.1 foundMk
+  have stepB := stepA.1.trans (env_name_step stepA.1.2.2.1 foundMk)
+  have fC := env_name_flat stepB.2.2.1 foundEq
+  have hcEnv : checked.env = eC := by rw [quotient_primitive_frame primitive]
+  rw [hcEnv] at inserted
+  have map : envOut.name_map = eC.name_map := insert_nameMap inserted
+  subst returned
+  rw [map, fC, fB, stepA.2]
 
 end Layered.Check
