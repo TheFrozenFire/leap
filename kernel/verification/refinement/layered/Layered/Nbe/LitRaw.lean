@@ -318,4 +318,59 @@ end
 
 end Off
 
+section OfNode
+variable {W₁ W₂ : World} {g : LitGate} {F : Nat → Prop}
+
+/-- The literal-free modes read a world only through its nodes. -/
+theorem TermHasLit.of_node (hn : W₂.node = W₁.node) {e : Std.U32} (h : TermHasLit W₂.node g e) :
+    TermHasLit W₁.node g e := hn ▸ h
+
+theorem TermFree.of_node (hn : W₂.node = W₁.node) {e : Std.U32} {i : Nat} (h : TermFree W₂.node e i) :
+    TermFree W₁.node e i := hn ▸ h
+
+theorem LitTerm.of_node (hn : W₂.node = W₁.node) {e : Std.U32} (h : LitTerm W₁ g F e) : LitTerm W₂ g F e :=
+  ⟨fun ht => h.1 (TermHasLit.of_node hn ht), fun i hi => h.2 i (TermFree.of_node hn hi)⟩
+
+mutual
+theorem LitHead.of_node (hn : W₂.node = W₁.node) : ∀ {h : CHead}, LitHead W₁ g F h → LitHead W₂ g F h
+  | .rigid _ ty, h => LitVal.of_node hn (v := ty) h
+  | .loc _ _ ty _, ⟨hi, hty, hv⟩ => ⟨hi, LitVal.of_node hn (v := ty) hty, fun e he => (hv e he).of_node hn⟩
+  | .const .., _ => trivial
+  | .proj _ _ recv, h => LitVal.of_node hn (v := recv) h
+
+theorem LitVal.of_node (hn : W₂.node = W₁.node) : ∀ {v : CVal}, LitVal W₁ g F v → LitVal W₂ g F v
+  | .neutral hd args, ⟨h1, h2⟩ => ⟨LitHead.of_node hn (h := hd) h1, LitSpine.of_node hn (xs := args) h2⟩
+  | .lam _ σ _, ⟨h1, h2, h3, h4⟩ =>
+    ⟨h1.of_node hn, h2.of_node hn, LitEnvFor.of_node hn (σ := σ) h3, LitEnvForBody.of_node hn (σ := σ) h4⟩
+  | .pi _ σ _, ⟨h1, h2, h3, h4⟩ =>
+    ⟨h1.of_node hn, h2.of_node hn, LitEnvFor.of_node hn (σ := σ) h3, LitEnvForBody.of_node hn (σ := σ) h4⟩
+  | .lamType d σ _, ⟨h1, h2, h3⟩ =>
+    ⟨LitVal.of_node hn (v := d) h1, h2.of_node hn, LitEnvForBody.of_node hn (σ := σ) h3⟩
+  | .sort _, h => h
+  | .nat _, h => h
+  | .str _, h => h
+  | .unused, h => h
+
+theorem LitSpine.of_node (hn : W₂.node = W₁.node) : ∀ {xs : List CVal}, LitSpine W₁ g F xs → LitSpine W₂ g F xs
+  | [], h => h
+  | a :: rest, ⟨h1, h2⟩ => ⟨LitVal.of_node hn (v := a) h1, LitSpine.of_node hn (xs := rest) h2⟩
+
+theorem LitCellsFor.of_node (hn : W₂.node = W₁.node) {P P' : Nat → Prop} (hP : ∀ i, P' i → P i) :
+    ∀ {k : Nat} {cs : List (Option CVal)}, LitCellsFor W₁ g F P k cs → LitCellsFor W₂ g F P' k cs
+  | _, [], h => h
+  | _, none :: cs, h => LitCellsFor.of_node hn hP (cs := cs) h
+  | _, some a :: cs, ⟨h1, h2⟩ =>
+    ⟨fun hp => LitVal.of_node hn (v := a) (h1 (hP _ hp)), LitCellsFor.of_node hn hP (cs := cs) h2⟩
+
+theorem LitEnvFor.of_node (hn : W₂.node = W₁.node) {e : Std.U32} :
+    ∀ {σ : CEnv}, LitEnvFor W₁ g F e σ → LitEnvFor W₂ g F e σ
+  | .mk _ cs, h => LitCellsFor.of_node hn (fun _ hi ha => hi ((avoids_world_eq_lit hn).mpr ha)) (cs := cs) h
+
+theorem LitEnvForBody.of_node (hn : W₂.node = W₁.node) {b : Std.U32} :
+    ∀ {σ : CEnv}, LitEnvForBody W₁ g F b σ → LitEnvForBody W₂ g F b σ
+  | .mk _ cs, h => LitCellsFor.of_node hn (fun _ hi ha => hi ((avoids_world_eq_lit hn).mpr ha)) (cs := cs) h
+end
+
+end OfNode
+
 end Layered.Nbe
