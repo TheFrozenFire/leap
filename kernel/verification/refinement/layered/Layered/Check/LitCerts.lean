@@ -19,9 +19,14 @@ open Layered.Terms Layered.Nbe Layered.Nbe.Physical
 namespace Layered.Check
 
 /-- What moves a certificate read in `W` with locals table `T` and frame `Δ` to the known table `k'`: the tables
-agree outside the gate, the rows and the frame's locals in `F` hold no gated literal, and `Δ` is current. -/
+agree outside the gate, and the rows and the frame's locals in `F` hold no gated literal. -/
 def LitFrame (W : World) (g : LitGate) (F : Nat → Prop) (k' : nbe.Known) (T : LocalTable) (Δ : Ctx) : Prop :=
-  KnownAgrees W.known k' g ∧ LitWorld W g F ∧ LitTable W g F T Δ.context ∧ OFrame T Δ (.dependent Δ.context) Δ
+  KnownAgrees W.known k' g ∧ LitWorld W g F ∧ LitTable W g F T Δ.context
+
+/-- The frame of `Δ`'s context with the table's locals is current. -/
+theorem oframe_current (T : LocalTable) (Δ : Ctx) :
+    OFrame T Δ (.dependent Δ.context) { Δ with locals := T Δ.context } :=
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 section
 variable {rows : U32 → Option env.Decl} {W : World} {g : LitGate} {F : Nat → Prop} {k' : nbe.Known}
@@ -29,13 +34,13 @@ variable {rows : U32 → Option env.Decl} {W : World} {g : LitGate} {F : Nat →
 
 theorem Replays.lit_form (hL : LitFrame W g F k' T Δ) {f : Form} (h : Replays W T Δ f)
     (hin : LitInputs W g F f) : Replays { W with known := k' } T Δ f ∧ LitOutputs W g F f :=
-  ⟨Replays.lit_transport hL.1 hL.2.1 hL.2.2.1 h hin, Replays.lit_outputs hL.1 hL.2.1 hL.2.2.1 h hin hL.2.2.2⟩
+  ⟨Replays.lit_transport hL.1 hL.2.1 hL.2.2 h hin, Replays.lit_outputs hL.1 hL.2.1 hL.2.2 h hin (oframe_current T Δ)⟩
 
 theorem ConvReplays.lit (hL : LitFrame W g F k' T Δ) {a b : CVal} (h : ConvReplays W T Δ a b)
     (ha : LitVal W g F a) (hb : LitVal W g F b) : ConvReplays { W with known := k' } T Δ a b := fun Δ' hf =>
-  (h Δ' hf).imp (fun d => (Derives.lit_transport_of hL.1 hL.2.1 d (hL.2.2.1.ctx hf)
+  (h Δ' hf).imp (fun d => (Derives.lit_transport_of hL.1 hL.2.1 d (hL.2.2.ctx hf)
       (show LitInputs W g F (.conv a b) from ⟨ha, hb⟩)).2)
-    (fun d => (Derives.lit_transport_of hL.1 hL.2.1 d (hL.2.2.1.ctx hf)
+    (fun d => (Derives.lit_transport_of hL.1 hL.2.1 d (hL.2.2.ctx hf)
       (show LitInputs W g F (.conv b a) from ⟨hb, ha⟩)).2)
 
 theorem ParamCert.lit (hL : LitFrame W g F k' T Δ) {en : nbe.Engine} {d p : U32} (h : ParamCert W T Δ en d p)
@@ -144,7 +149,6 @@ theorem litTable_of_run {W : World} {g : LitGate} {k' : nbe.Known} {T : LocalTab
     (hn : ∀ x, W.node x = arenaCell en.t.scope.nodes x.val)
     (hopen : ∀ lid l, T Δ.context lid = some l →
       ∃ tyE, en.locals.val[l.index]? = some (tyE, l.value) ∧ Replays W T Δ (.eval CEnv.empty tyE l.ty))
-    (hcur : OFrame T Δ (.dependent Δ.context) Δ)
     (hloc : ∀ q ∈ qs, ∃ ty, en.locals.val[q.1.val]? = some (ty, none) ∧
       RawTermDenotes (arenaCell en.t.scope.nodes) ty q.2)
     (hraw : ∀ k (hk : k < qs.length), ¬ RawHasLit g (qs[k]'hk).2 ∧
@@ -172,7 +176,8 @@ theorem litTable_of_run {W : World} {g : LitGate} {k' : nbe.Known} {T : LocalTab
       have hlt : LitTerm W g (Fk k) ty := RawTermDenotes.litTerm hn hraw' (hraw k hk).1 fun i hi => by
         obtain ⟨j, hj, hji⟩ := (hraw k hk).2 i hi
         exact ⟨j, hj, by omega, hji⟩
-      have hout := (Derives.lit_transport_of hK (LitWorld.mono (fun _ h => h.elim) hW) (hev Δ hcur) (hT.ctx hcur)
+      have hout := (Derives.lit_transport_of hK (LitWorld.mono (fun _ h => h.elim) hW) (hev _ (oframe_current T Δ))
+        (hT.ctx (oframe_current T Δ))
         (show LitInputs W g (Fk k) (.eval CEnv.empty ty l.ty) from ⟨litEnvFor_empty _ _ _ _, hlt⟩)).1
       exact ⟨hout, hval.symm⟩
   intro lid l hl hF
@@ -182,5 +187,9 @@ theorem litTable_of_run {W : World} {g : LitGate} {k' : nbe.Known} {T : LocalTab
   refine ⟨h1.mono fun i ⟨j, _, hjq, h'⟩ => ⟨_, List.getElem_mem hjq, h'⟩, fun e he => ?_⟩
   rw [h2] at he
   cases he
+
+/-- Replacing an engine's known constants changes only the known constants of its world. -/
+theorem engineWorld_with_known (en : nbe.Engine) (k : nbe.Known) :
+    engineWorld { en with known := k } = { engineWorld en with known := k } := rfl
 
 end Layered.Check

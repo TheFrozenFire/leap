@@ -50,9 +50,9 @@ theorem Replays.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
   (Derives.lit_transport_of hk hWorld (h Δ' hf) (hT.ctx hf) hin).2
 
 theorem Replays.lit_outputs {W : World} {g : LitGate} {F : Nat → Prop} {k' : nbe.Known}
-    (hk : KnownAgrees W.known k' g) (hWorld : LitWorld W g F) {T : LocalTable} {Δ : Ctx} {f : Form}
+    (hk : KnownAgrees W.known k' g) (hWorld : LitWorld W g F) {T : LocalTable} {Δ Δ' : Ctx} {f : Form}
     (hT : LitTable W g F T Δ.context) (h : Replays W T Δ f) (hin : LitInputs W g F f)
-    (hcur : OFrame T Δ (.dependent Δ.context) Δ) : LitOutputs W g F f :=
-  (Derives.lit_transport_of hk hWorld (h Δ hcur) (hT.ctx hcur) hin).1
+    (hcur : OFrame T Δ (.dependent Δ.context) Δ') : LitOutputs W g F f :=
+  (Derives.lit_transport_of hk hWorld (h Δ' hcur) (hT.ctx hcur) hin).1
 
 end Layered.Check
