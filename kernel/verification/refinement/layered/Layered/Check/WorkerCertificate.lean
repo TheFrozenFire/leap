@@ -1,5 +1,7 @@
 import Layered.Check.WorkerCalls
 import Layered.Check.CheckSoundness
+import Layered.Check.TermStep
+import Layered.Check.VerdictProvenance
 
 /-! # The declaration certificate of the final successful worker attempt -/
 
@@ -45,6 +47,44 @@ private theorem inv_on_demand {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engin
       trialEvals := hinv.trialEvals
       spinesPos := hinv.spinesPos
       extra := hinv.extra.mono hx (.refl _ _) }
+
+/-- The budgeted, on-demand engine of a worker attempt starts at the selected store's
+world, with its frozen overlays installed and no open locals. -/
+theorem worker_frozen_engine {t : term.Terms} {ev ctx rows} {s : nbe.Store} {G : Ghost}
+    {frozen bn bm ps unsafe_ partial_ en} (depth : U32) (budget : limits.Budget)
+    (store : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels) (inst : InstOK t)
+    (envOK : EnvOK t ev ctx rows) (known : nbe.Known.new ev ctx = Result.ok ctx.known)
+    (res : KnownOK ev ctx ctx.known)
+    (nat : ∀ n, (staticWorld t ev ctx ctx.known).authorized n → NatReservedOK (staticWorld t ev ctx ctx.known))
+    (values : StoreInv (staticWorld t ev ctx ctx.known) G s ev) (empty : ∀ lid, G.locals s.context.val lid = none)
+    (freeze : term.Terms.frozen t = Result.ok frozen) (nodes : term.Frozen.impl.nodes frozen = Result.ok bn)
+    (metas : term.Frozen.impl.meta frozen = Result.ok bm)
+    (new_ : nbe.Engine.new t (some bn) (some bm) ev ctx s ps unsafe_ partial_ = Result.ok en)
+    (holder : HolderOK t ev s.verdict_known s.native) :
+    let start := { { en with native := .OnDemand, depth_limit := depth } with budget }
+    ∃ G' Δ, Inv (engineWorld start) G' Δ start ∧ OuterOK rows start ∧
+      start.t = t ∧ start.env = ev ∧ start.context = ctx ∧ start.known = ctx.known ∧ start.locals.val = [] ∧
+      start.s.generation = s.generation ∧ start.s.verdict_known = ctx.known ∧
+      HolderOK t ev start.s.verdict_known start.s.native := by
+  obtain ⟨ht, he, hc, hk, hn, hm, locals, key, keep, clear⟩ := engine_new_frozen_fields freeze nodes metas new_
+  have hkn := Result.ok_injective (hk.symm.trans known)
+  have world := engineWorld_eq_staticWorld ht he hc hkn
+  have outer : OuterOK rows en :=
+    ⟨ht ▸ store, ht ▸ levels, ht ▸ inst, nodeOverlayOK_of_base (ht ▸ store.terms.nodesWF) (ht ▸ hn),
+      metaOverlayOK_of_base (ht ▸ store.terms.metasWF) (ht ▸ hm), ht ▸ he ▸ hc ▸ envOK,
+      he ▸ hc ▸ hkn ▸ res, world ▸ nat⟩
+  obtain ⟨G', inv, -⟩ := engine_new_of_store_inv values empty new_ (world ▸ outer.world)
+  have start := inv_on_demand inv depth budget
+  refine ⟨G', _, world ▸ start,
+    ⟨outer.store, outer.levels, outer.inst, outer.nodes, outer.metas, outer.env, outer.known, outer.nat⟩,
+    ht, he, hc, hkn, locals, engine_new_same_generation (en := en) new_, key.trans hkn,
+    ?_⟩
+  change HolderOK t ev en.s.verdict_known en.s.native
+  by_cases same : s.verdict_known = en.known
+  · rw [key, ← same, keep same]; exact holder
+  · intro _ _ n hit
+    rw [clear same] at hit
+    cases hit
 
 private theorem cloned_params {v v' : alloc.vec.Vec U32}
     (h : alloc.vec.CloneVec.clone core.clone.CloneU32 v = Result.ok v') : v'.val = v.val := by

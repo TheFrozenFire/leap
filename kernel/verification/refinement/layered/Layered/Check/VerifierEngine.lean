@@ -1,3 +1,4 @@
+import Layered.Check.KnownResolutions
 import Layered.Check.QuotientDeclare
 import Layered.Nbe.Physical.InitEngine
 import Layered.Check.WorldIn
@@ -10,25 +11,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
-
-theorem KnownResolutions.knownOK {ev : env.Environment} {ctx : synthetic.Context} {kn : nbe.Known}
-    (h : KnownResolutions ev ctx kn) : KnownOK ev ctx kn := by
-  intro o s mem
-  simp only [knownSlots, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at mem
-  rcases mem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
-    ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-  · exact h 0 _ _ rfl rfl
-  · exact h 1 _ _ rfl rfl
-  · exact h 2 _ _ rfl rfl
-  · exact h 3 _ _ rfl rfl
-  · exact h 4 _ _ rfl rfl
-  · exact h 5 _ _ rfl rfl
-  · exact h 6 _ _ rfl rfl
-  · exact h 7 _ _ rfl rfl
-  · exact h 8 _ _ rfl rfl
-  · exact h 9 _ _ rfl rfl
-  · exact h 10 _ _ rfl rfl
-  · exact h 11 _ _ rfl rfl
 
 theorem verifier_engine_inv {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {kn : nbe.Known} {hb : U64} {depth : U32} {en₀ : nbe.Engine} {rows : U32 → Option env.Decl}

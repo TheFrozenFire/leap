@@ -2,6 +2,7 @@ import Layered.Check.PoolReaders
 import Layered.Check.PoolRelease
 import Layered.Session.Alloc
 import Layered.Check.NestedRestore
+import Layered.Check.SpellingSearch
 import Layered.Check.PackageContext
 import Layered.Check.KnownResolutions
 import Layered.Check.CouplingRows
@@ -1520,73 +1521,6 @@ theorem effectiveCtx_staticWorld_unique {inp : parse.Input} {c₁ c₂ : synthet
     obtain ⟨hl₁, hl₂, _, _, hkEq⟩ := context_new_fields_det hnew₁ hnew₂
     exact staticWorld_eq_of_context_names_eq hl₁ hl₂ hnEq hkEq
 
-private theorem cmpByteList_eq_framing : ∀ (a b : List U8), StdModel.cmpByteList a b = .eq → a = b
-  | [], [], _ => rfl
-  | [], _ :: _, h => by simp [StdModel.cmpByteList] at h
-  | _ :: _, [], h => by simp [StdModel.cmpByteList] at h
-  | a :: xs, b :: ys, h => by
-    unfold StdModel.cmpByteList at h
-    split at h
-    · cases h
-    · split at h
-      · cases h
-      · have hab : a = b := UScalar.eq_of_val_eq (by omega)
-        rw [hab, cmpByteList_eq_framing xs ys h]
-
-private theorem binarySearchAux_ok_eq_framing {T : Type _} {cmp : T → T → Result Ordering}
-    (hEq : ∀ a b, cmp a b = Result.ok .eq → a = b) (xs : List T) (target : T) :
-    ∀ fuel lo hi idx, StdModel.binarySearchAux cmp xs target fuel lo hi = Result.ok (.Ok idx) →
-      xs[idx]? = some target
-  | 0, _, _, _, h => by simp [StdModel.binarySearchAux] at h
-  | fuel + 1, lo, hi, idx, h => by
-    unfold StdModel.binarySearchAux at h
-    split at h
-    · cases Result.ok_injective h
-    · dsimp only at h
-      cases hget : xs[lo + (hi - lo) / 2]? with
-      | none => rw [hget] at h; cases Result.ok_injective h
-      | some v =>
-        rw [hget] at h
-        obtain ⟨ord, hord, h⟩ := bind_eq_ok h
-        cases ord with
-        | eq =>
-          cases core.result.Result.Ok.inj (Result.ok_injective h)
-          rw [hget, hEq v target hord]
-        | lt => exact binarySearchAux_ok_eq_framing hEq xs target fuel _ hi idx h
-        | gt => exact binarySearchAux_ok_eq_framing hEq xs target fuel lo _ idx h
-
-theorem synthetic_position_some_framing {text : Str} {idx : Usize}
-    (h : synthetic.position text = Result.ok (some idx)) :
-    synthetic.SPELLINGS.val[idx.val]? = some text := by
-  unfold synthetic.position at h
-  simp only [lift, bind_ok] at h
-  obtain ⟨r, hr, h⟩ := bind_eq_ok h
-  unfold core.result.Result.ok at h
-  cases r with
-  | Err _ => cases Result.ok_injective h
-  | Ok idx0 =>
-    cases Option.some.inj (Result.ok_injective h)
-    unfold core.slice.Slice.binary_search at hr
-    obtain ⟨r0, hr0, hr⟩ := bind_eq_ok hr
-    cases r0 with
-    | Err _ =>
-      dsimp only at hr
-      split at hr
-      · cases Result.ok_injective hr
-      · simp at hr
-    | Ok k =>
-      dsimp only at hr
-      split at hr
-      · cases core.result.Result.Ok.inj (Result.ok_injective hr)
-        have hStrCmp : ∀ a b : Str,
-            (Shared0A.Insts.CoreCmpOrd Str.Insts.CoreCmpOrd).cmp a b = Result.ok .eq → a = b := by
-          intro a b hab
-          unfold Shared0A.Insts.CoreCmpOrd Str.Insts.CoreCmpOrd Str.Insts.CoreCmpOrd.cmp at hab
-          exact (Slice.eq_iff a b).mpr (cmpByteList_eq_framing a.val b.val (Result.ok_injective hab))
-        have h0 := binarySearchAux_ok_eq_framing hStrCmp _ text _ _ _ k hr0
-        simpa [Array.to_slice, UScalar.ofNatCore] using h0
-      · simp at hr
-
 theorem knownOK_of_context_new_framing {ev : env.Environment} {gen : U64}
     {names : Array (Option U32) spellingSlotCount} {c : synthetic.Context}
     (hc : synthetic.Context.new gen names = Result.ok c) :
@@ -2794,13 +2728,11 @@ theorem take_large_checking_release_coupled {inp inp' : parse.Input} {b : Bool} 
 
 /-! #### `parse.pages.trim_decoded_pages` on BOTH mapped and unpacked bases -/
 
-/-- In-house storage law for `storage.packed.Pages.trim` (to be discharged when `storage::packed`
-is un-opaqued in M4 Part II): trimming decoded page caches preserves every `Pages.get` lookup.
-Unpacked (`flat = none`) inputs do NOT use this law (`trim_decoded_pages_unpacked`). -/
+/-- Trimming a decoded page cache preserves every lookup. -/
 def PagesTrimLaw : Prop :=
-  ∀ {T : Type} (p p' : storage.packed.Pages T) (budget : Usize),
-    storage.packed.Pages.trim p budget = Result.ok p' →
-    ∀ i : Usize, storage.packed.Pages.get p' i = storage.packed.Pages.get p i
+  ∀ {T : Type} (p p' : storage.page_cache.Pages T) (budget : Usize),
+    storage.page_cache.Pages.trim p budget = Result.ok p' →
+    ∀ i : Usize, storage.page_cache.Pages.get p' i = storage.page_cache.Pages.get p i
 
 /-- Two `storage.Base T` values are identical except possibly for trimmed packed page caches that
 agree on every `Pages.get` lookup. -/
@@ -2811,7 +2743,7 @@ def BasePagesAgree {T : Type} (b b' : storage.Base T) : Prop :=
     b' = { b with flat := some fl' } ∧
     fl' = { fl with pages := fl'.pages } ∧
     (∃ p p', fl.pages = some p ∧ fl'.pages = some p' ∧
-      ∀ i : Usize, storage.packed.Pages.get p' i = storage.packed.Pages.get p i)
+      ∀ i : Usize, storage.page_cache.Pages.get p' i = storage.page_cache.Pages.get p i)
 
 theorem BasePagesAgree.refl {T : Type} (b : storage.Base T) : BasePagesAgree b b := .inl rfl
 
@@ -3033,12 +2965,12 @@ theorem ArenaPagesAgree.index_eq {T : Type} {a a' : verified_arena.Arena T}
   rw [htl, h.2.get_with_tail_eq i _]
 
 private theorem base_pages_mut_agree {T : Type} (hTrim : PagesTrimLaw)
-    {b : storage.Base T} {o : Option (storage.packed.Pages T)}
-    {back : Option (storage.packed.Pages T) → storage.Base T}
+    {b : storage.Base T} {o : Option (storage.page_cache.Pages T)}
+    {back : Option (storage.page_cache.Pages T) → storage.Base T}
     (h : storage.Base.Insts.Leap_kernelStoragePageCache.pages_mut b = Result.ok (o, back)) :
     (o = none → back none = b) ∧
     (∀ p, o = some p → back (some p) = b ∧
-      ∀ p' budget, storage.packed.Pages.trim p budget = Result.ok p' →
+      ∀ p' budget, storage.page_cache.Pages.trim p budget = Result.ok p' →
         BasePagesAgree b (back (some p'))) := by
   unfold storage.Base.Insts.Leap_kernelStoragePageCache.pages_mut at h
   cases hf : b.flat with
@@ -3067,12 +2999,12 @@ private theorem base_pages_mut_agree {T : Type} (hTrim : PagesTrimLaw)
           p0, p', hp, rfl, hTrim p0 p' budget htr⟩⟩
 
 private theorem map_pages_mut_agree {K V : Type} (hArc : ArcGetMutLaw) (hTrim : PagesTrimLaw)
-    {m : storage.Map K V} {o : Option (storage.packed.Pages (K × V))}
-    {back : Option (storage.packed.Pages (K × V)) → storage.Map K V}
+    {m : storage.Map K V} {o : Option (storage.page_cache.Pages (K × V))}
+    {back : Option (storage.page_cache.Pages (K × V)) → storage.Map K V}
     (h : storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut m = Result.ok (o, back)) :
     (o = none → back none = m) ∧
     (∀ p, o = some p → back (some p) = m ∧
-      ∀ p' budget, storage.packed.Pages.trim p budget = Result.ok p' →
+      ∀ p' budget, storage.page_cache.Pages.trim p budget = Result.ok p' →
         MapPagesAgree m (back (some p'))) := by
   unfold storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut at h
   cases hf : m.flat with
@@ -3320,10 +3252,7 @@ works for BOTH mapped (bootstrap/flat-backed) and unpacked inputs under `ArcGetM
 - On `.Ok ()`, releases values at each retained pool index (leaving `inp.checks` untouched), preserves every decoded
   arena cell (`nodes`, `meta`, `levels`, `names`, `name_keys`) and map lookup (`u.map`, `name_map`,
   `name_intern`, `decls`) via `InputPagesAgree`, and preserves `FingerprintsValidFor`.
-(Because `InMemoryArenaWF` / `NameTablesOK` currently cover unpacked `flat = none` bases,
-full `M4InputCoupled` / `WorldAgreesC` preservation is stated in `release_checking_memory_coupled`
-below for unpacked bases; mapped-base `M4InputCoupled` awaits un-opaquing `storage::packed` in
-M4 Part II.) -/
+`release_checking_memory_coupled` specializes this frame to unpacked bases. -/
 theorem release_checking_memory_coupled_mapped (hArc : ArcGetMutLaw) (hTrim : PagesTrimLaw)
     {inp inp' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
