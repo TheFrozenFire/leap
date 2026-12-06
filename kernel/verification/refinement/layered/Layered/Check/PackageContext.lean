@@ -295,7 +295,8 @@ theorem SpellingRouteTotal.of_owner_lookup {inp : parse.Input} (localMap : inp.v
 /-- The owner overlay can fall through to the mapped index. A decoded
 index with words supplies a return for every key, including a miss. -/
 theorem owner_lookup_total {owners : storage.packed.OwnerMap}
-    (index : ∀ base, owners.base = some base → (alloc.sync.Arc.deref base).declIndex.words.isSome)
+    (index : ∀ base, owners.base = some base →
+      ∃ slots, (alloc.sync.Arc.deref base).readDeclIndex () = ok slots)
     (key : U32) : ∃ entry, storage.packed.OwnerMap.lookup_entry owners key = ok entry := by
   unfold storage.packed.OwnerMap.lookup_entry
   rw [hashmap_get _ core.cmp.EqU32 U32.Insts.CoreHashHash (f := id) (fun _ => rfl)
@@ -307,16 +308,16 @@ theorem owner_lookup_total {owners : storage.packed.OwnerMap}
     cases baseAt : owners.base with
     | none => exact ⟨none, by simp [core.option.Option.as_ref, bind_ok]⟩
     | some base =>
-      obtain ⟨words, buffer⟩ := Option.isSome_iff_exists.mp (index base baseAt)
-      change base.declIndex.words = some words at buffer
+      obtain ⟨slots, read⟩ := index base baseAt
+      change base.readDeclIndex () = ok slots at read
       simp only [core.option.Option.as_ref, bind_ok, lift, alloc.sync.Arc.deref,
-        storage.packed.MappedOwnerBase.get, storage.packed.DenseIndex.as_slice]
-      rw [buffer, bind_ok]
+        storage.packed.MappedOwnerBase.get, read]
       exact ⟨_, rfl⟩
 
 theorem SpellingRouteTotal.of_owner_data {inp : parse.Input}
     (localMap : inp.views.local.flat = none)
-    (index : ∀ base, inp.views.owners.base = some base → (alloc.sync.Arc.deref base).declIndex.words.isSome)
+    (index : ∀ base, inp.views.owners.base = some base →
+      ∃ slots, (alloc.sync.Arc.deref base).readDeclIndex () = ok slots)
     (closure : ∀ current, inp.views.current = some current →
       ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index inp.views.closures
         (UScalar.cast .Usize current) = ok words) :
