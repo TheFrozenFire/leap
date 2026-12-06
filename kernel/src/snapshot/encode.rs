@@ -367,7 +367,7 @@ fn write_meta<W: Write + Seek>(out: &mut flat::Writer<W>, input: &Input, base_im
         if m.free == 0 && mask <= META_MASK_BITS as u64 && loose == (64 - mask.leading_zeros()) as u64 {
             out.u32s(META, &[(mask as u32) | ((m.polymorphic as u32) << 30)])?;
         } else {
-            assert!(meta_esc_count < META_ESC_BIT, "meta escape table overflow");
+            assert!(meta_esc_count < META_ESC_BIT - 1, "meta escape table overflow");
             out.u32s(META, &[META_ESC_BIT | meta_esc_count])?;
             meta_esc.extend_from_slice(&[loose, mask, m.free as u64 | (m.polymorphic as u64) << 32]);
             meta_esc_count += 1;
