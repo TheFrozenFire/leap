@@ -24,9 +24,17 @@ and a record refers only to indices defined on earlier lines, or to name `0` (th
 (zero). Indices need not be dense or in order. A binder or `let` name must be a defined name. An `mdata`
 expression denotes its `expr`, and its `data` is any object.
 
-**Deliberately narrower than the kernel's reader.** Files outside these are outside the premise: a record with
-members beyond those the document lists, an axiom without `isUnsafe`, and an inductive group whose rows do not
-agree on `isUnsafe` or that has no type.
+**Deliberately narrower than the kernel's reader.** Files outside these are outside the premise: every member the
+document lists must be present and of its documented type, whether or not it is kept (so an axiom needs
+`isUnsafe`, a binder its `binderInfo` string, a `let` its `nondep` boolean, a constructor its `cidx`, a recursor
+its counts, `k` and rules); no record has members beyond those listed; the header object has `meta` as its only
+member; and an inductive group's rows agree on `isUnsafe` and it has a type. A safe group's constructor lists and
+constructor records are matched by the names they denote, not by index.
+
+**Left to the reader.** A name or level record that defines index `0` is rejected here as the reader rejects it
+(its tables start with index `0`). Two declarations of one name, a `bvar` with no binder above it, and any other
+condition the kernel checks while installing are accepted by the grammar; a returning run has them settled by the
+reader, and the comparison with the source covers the rest.
 
 **What `decode` returns.** The declarations in file order, with names, levels and expressions as trees, carrying
 exactly what the trusted reader installs (`ExportDecl`). Index numbering and sharing, binder names, binder
@@ -473,11 +481,11 @@ def resolveGroup (T : Tables) (ts : List TypeRec) (cs : List CtorRec) (rs : List
     let recs ← rs.mapM fun r => resolveSig T r.sig
     pure (.unsafeGroup types ctors recs)
   else if flags.all (!·) then
-    let order : List Nat := ts.flatMap (·.ctors)
-    if ¬ order.Nodup ∨ order.length ≠ cs.length then none
-    let ordered ← order.mapM fun n => cs.find? (·.sig.name = n)
-    let types ← ts.mapM fun t => do pure ⟨← resolveSig T t.sig, ← t.ctors.mapM (find T.names)⟩
-    let ctors ← ordered.mapM fun c => resolveSig T c.sig
+    let types : List SafeType ← ts.mapM fun t => do pure ⟨← resolveSig T t.sig, ← t.ctors.mapM (find T.names)⟩
+    let sigs ← cs.mapM fun c => resolveSig T c.sig
+    let order : List EName := types.flatMap (·.ctors)
+    if ¬ order.Nodup ∨ order.length ≠ sigs.length then none
+    let ctors ← order.mapM fun n => sigs.find? (·.name = n)
     let recs ← rs.mapM fun r => do pure (← find T.names r.sig.name, ← r.sig.levelParams.mapM (find T.names))
     let _ ← rs.mapM fun r => find T.exprs r.sig.type
     pure (.safeGroup types ctors recs)
