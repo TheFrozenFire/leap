@@ -1756,7 +1756,13 @@ theorem inductive_add_typed_generate_inner
             ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
               = some d ∧ (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) ∧
-              ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = Result.ok (.Ok (), t')) := by
+              ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = Result.ok (.Ok (), t')) ∧
+      (∃ (used1 : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+          (input5 : parse.Input),
+        inductive.install_inductive_metadata out4 (alloc.vec.Vec.deref inds) recursive reflexive nested res
+          (alloc.vec.Vec.deref ils) = Result.ok input5 ∧
+        inductive.validate_all input5 used1 = Result.ok (.Ok (), out) ∧
+        ∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) → SetMem used1 n) := by
   obtain ⟨inds, -, ctors, header, input1, hindsB, hctorsB, hbh, -, hcb⟩ := add_typed_ok h
   obtain ⟨hnames, i0, hi0, hnp, -, hpl, hinp1⟩ := block_header_ok hbh
   obtain ⟨hsc, hok1, hlw1, hinst1, hxL⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
@@ -1770,7 +1776,7 @@ theorem inductive_add_typed_generate_inner
   obtain ⟨recorded, hrec, hre, hrn, hrl, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested,
     res, ils, i0', hi0', hcI, hcC, hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3, hrst3,
     hsrc3, hflat3, hcur3, hloc3, hhold3, hbase3, hnt3, hrecR, hd3, hok3, hlw3, hinst3, hxN3, hxL3,
-    ⟨input1', ⟨hie, hit, hic, -⟩, hrrn⟩, hgn, hnest, hflat, htail, -⟩ :=
+    ⟨input1', ⟨hie, hit, hic, -⟩, hrrn⟩, hgn, hnest, hflat, htail, hcalls⟩ :=
     check_block_generated_ok (input := input1) hNP hRA hbv vf hok1 hlw1 hinst1
       (by rw [he1]; exact hEI.grow hxN hlwI.mem hlw1.mem hxL) (by rw [he1]; exact hKI)
       (by rw [hinp1]; exact cached) (by rw [he1]; exact hclosed.of_cells (by rw [hsc]))
@@ -1786,7 +1792,7 @@ theorem inductive_add_typed_generate_inner
     nested, res, ils, i0', hcb, hindsB, hctorsB, by rw [hnames, vec_deref_val], hnp', by rw [hinp1], hxN, hxL, hrec,
     hre, hrn, hrl, hi0', hcI, hcC, hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3, hrst3,
     hsrc3, hflat3, hcur3, hloc3, hhold3, hbase3, hnt3, hrecR, hd3, hok3, hlw3, hinst3, hxN3, hxL3,
-    ⟨input1', hit, by rw [hie, hre], hic, hrrn⟩, hgn, hnest, hflat, htail⟩
+    ⟨input1', hit, by rw [hie, hre], hic, hrrn⟩, hgn, hnest, hflat, htail, hcalls⟩
 
 private theorem cast_ctx_teleWF {ζ : Sigs} {E : Env ζ} {ℓ₁ ℓ₂ n₁ n₂ m₁ m₂ : Nat}
     {P : Level ℓ₁ → Prop} {Q : Level ℓ₂ → Prop}
@@ -4120,7 +4126,7 @@ theorem inductive_add_typed_metalean_sound
   obtain ⟨inds, ctors, header, input1, recorded, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive,
     nested, res, ils, i0, hcb, hindsB, hctorsB, hnames, hnp, hinp1, hxN1, hxL1, hrec, hre, hrn, hrl, hi0, hcI, hcC,
     hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3, hrst3, hsrc3, hflat3, hcur3, hloc3, hhold3,
-    hbase3, hnt3, hrecR, hd3, hok3, hlw3, hinst3, hxN3, hxL3, hrrn, hgn, hnest, hflat, htail⟩ :=
+    hbase3, hnt3, hrecR, hd3, hok3, hlw3, hinst3, hxN3, hxL3, hrrn, hgn, hnest, hflat, htail, -⟩ :=
     inductive_add_typed_generate_inner hNP hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen
       checks base guard hntI h
   refine ⟨inds, ctors, header, input1, recorded, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive,
