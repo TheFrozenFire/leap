@@ -76,7 +76,7 @@ pub(crate) struct Image {
     pub count: usize,
     pub sections: Vec<Data>,
 }
-fn bad(message: &str) -> io::Error {
+pub(crate) fn bad(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 pub(crate) fn identity(path: &std::path::Path) -> io::Result<(u64, u64)> {
