@@ -471,14 +471,16 @@ theorem generate_inner_track {inp out : parse.Input} {inds : Slice inductive.Ind
   simp only [lift, alloc.sync.Arc.deref, bind_ok, core.slice.Slice.iter,
     core.iter.traits.iterator.Iterator.map.default, check.Checker.into_parts, nbe.Engine.into_parts] at run
   obtain ⟨table, -, run⟩ := bind_eq_ok run
-  obtain ⟨i, -, run⟩ := bind_eq_ok run
+  obtain ⟨i, firstInd, run⟩ := bind_eq_ok run
+  simp only [firstInd, bind_ok] at run
   obtain ⟨ps, -, run⟩ := bind_eq_ok run
   obtain ⟨⟨levels, t⟩, -, run⟩ := bind_eq_ok run
   obtain ⟨⟨ctx1, cap1⟩, capEq1, run⟩ := bind_eq_ok run
   obtain ⟨⟨store1, take1⟩, sel1, run⟩ := bind_eq_ok run
   have T1 := ((T.congr (inp' := { inp with t }) rfl rfl rfl rfl rfl rfl).capture capEq1).package sel1
   obtain ⟨⟨terms1, empty1⟩, -, run⟩ := bind_eq_ok run
-  obtain ⟨vp1, -, run⟩ := bind_eq_ok run
+  obtain ⟨vp1, copiedParams, run⟩ := bind_eq_ok run
+  simp only [copiedParams, bind_ok] at run
   obtain ⟨ck1, -, run⟩ := bind_eq_ok run
   obtain ⟨⟨r1, end1, params⟩, -, run⟩ := bind_eq_ok run
   obtain ⟨ls, -, run⟩ := bind_eq_ok run
