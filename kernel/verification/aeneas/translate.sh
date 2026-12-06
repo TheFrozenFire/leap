@@ -54,6 +54,7 @@ if [[ "$mode" == "whole" ]]; then
   artifact_exclusion=leap_kernel::parse::artifact::io::bootstrap
   packed=leap_kernel::storage::packed
   include=(
+    core::result::_::map_err
     leap_kernel::snapshot::decode
     leap_kernel::snapshot::encode
     leap_kernel::snapshot::thaw

@@ -1,3 +1,4 @@
+import Layered.Check.KnownResolutions
 import Layered.Check.StageTrack
 import Layered.Check.HolderTransport
 
@@ -17,24 +18,6 @@ namespace Layered.Check
 theorem known_new_nonlive {ev : env.Environment} {ctx : synthetic.Context} (hl : ctx.live = false) :
     nbe.Known.new ev ctx = ok ctx.known := by
   simp [nbe.Known.new, synthetic.known, hl]
-
-theorem KnownResolutions.knownOK {ev : env.Environment} {ctx : synthetic.Context} {k : nbe.Known}
-    (h : KnownResolutions ev ctx k) : KnownOK ev ctx k := by
-  intro slot text hm
-  simp only [knownSlots, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
-  rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-  · exact h 0 _ _ (by simp [knownTexts]) (by simp [knownOptions])
-  · exact h 1 _ _ (by simp [knownTexts]) (by simp [knownOptions])
-  · exact h 2 _ _ (by simp [knownTexts]) (by simp [knownOptions])
-  · exact h 3 _ _ (by simp [knownTexts]) (by simp [knownOptions])
-  · exact h 4 _ _ (by simp [knownTexts]) (by simp [knownOptions])
-  · exact h 5 _ _ (by simp [knownTexts]) (by simp [knownOptions])
-  · exact h 6 _ _ (by simp [knownTexts]) (by simp [knownOptions])
-  · exact h 7 _ _ (by simp [knownTexts]) (by simp [knownOptions])
-  · exact h 8 _ _ (by simp [knownTexts]) (by simp [knownOptions])
-  · exact h 9 _ _ (by simp [knownTexts]) (by simp [knownOptions])
-  · exact h 10 _ _ (by simp [knownTexts]) (by simp [knownOptions])
-  · exact h 11 _ _ (by simp [knownTexts]) (by simp [knownOptions])
 
 /-- Fixed spelling resolutions of a checker agree with the view it captured. -/
 def SpellingAgrees (inp : parse.Input) (ctx : synthetic.Context) : Prop :=

@@ -11,7 +11,9 @@ elab "#check_case_reference " doc:ident target:ident : command => do
   let mut seen : Std.HashSet Name := {}
   while let n :: rest := todo do
     todo := rest
-    if n == target.getId then return
+    if n == target.getId then
+      logInfo m!"LoaderCaseReference {doc.getId} {target.getId}"
+      return
     if seen.contains n then continue
     seen := seen.insert n
     if (env.getModuleIdxFor? n).isSome then continue
