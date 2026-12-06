@@ -1121,11 +1121,7 @@ impl<C: Core> Elab<C> {
                 Some(i) => decl_id(self, &commands[i]),
                 None => self.decl_refs.get(&c.name).cloned().unwrap_or_else(|| main_id.clone()),
             };
-            self.with_ref(&reference, |me| {
-                me.note_added(c.name);
-                Ok(())
-            })?;
-            self.publish_decl(c, e, replacement)?;
+            self.with_ref(&reference, |me| me.publish_decl(c, e, replacement))?;
         }
         // Attributes run on the main branch, without the realizations known only on the proof branch.
         self.branch_realized.retain(|n| !self.async_realized.contains(n));
@@ -2337,8 +2333,11 @@ impl<C: Core> Elab<C> {
         self.apply_decl_attrs_at(decl, attrs, true)
     }
 
-    /// Install a declaration after taking back any installation from a sibling environment.
+    /// Install a declaration after taking back any installation from a sibling environment, recording, as Lean's
+    /// `addDecl` logs its kernel error in its own context, where it was added and whether its command suppresses its
+    /// errors: where its kernel refusal is reported, and whether it is.
     pub(super) fn install_const(&mut self, c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
+        self.note_added(c.name);
         self.supersede_hidden_names(&[c.name])?;
         self.m.add_const(c, exported);
         Ok(())
@@ -2417,7 +2416,6 @@ impl<C: Core> Elab<C> {
             let kind = a.const_kind(value);
             let name = a.name;
             let c = crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ };
-            self.note_added(c.name);
             self.publish_decl(c, a.exported, a.kernel_replacement.map(|axiom| *axiom))?;
         }
         Ok(())
