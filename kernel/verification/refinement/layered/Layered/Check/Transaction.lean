@@ -30,7 +30,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
 namespace Layered.Check
 
 /-- A successful `Arena::drain_from` keeps the first `n` cells of an in-memory arena. -/
-theorem arena_drain_from_vals {α : Type} (hArc : ArcGetMutLaw) {a a' : verified_arena.Arena α} {n : Usize}
+theorem arena_drain_from_vals {α : Type} (hArc : ArcBaseGetMutLaw) {a a' : verified_arena.Arena α} {n : Usize}
     {rem : alloc.vec.Vec α} (hwf : InMemoryArenaWF a)
     (h : verified_arena.Arena.drain_from a n = Result.ok (some rem, a')) :
     InMemoryArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
@@ -124,7 +124,7 @@ theorem rewind_loop_frame : ∀ (rem : alloc.vec.Vec expr_ast.Node) (st st' : sc
 
 /-- `Storage::rewind` to `n` keeps the first `n` node and metadata cells, restricts the free-name
 cache to them and empties the other caches. -/
-theorem storage_rewind_vals (hArc : ArcGetMutLaw) {s s' : scope_backend.Storage} {n : Usize}
+theorem storage_rewind_vals (hArc : ArcBaseGetMutLaw) {s s' : scope_backend.Storage} {n : Usize}
     (hwn : InMemoryArenaWF s.nodes) (hwm : InMemoryArenaWF s.«meta»)
     (h : scope_backend.Storage.rewind s n = Result.ok (true, s')) :
     InMemoryArenaWF s'.nodes ∧ arenaVals s'.nodes = (arenaVals s.nodes).take n.val ∧
@@ -187,7 +187,7 @@ theorem storage_rewind_vals (hArc : ArcGetMutLaw) {s s' : scope_backend.Storage}
 
 /-- `Terms::rewind` to the mark of a `Terms` whose arenas are prefixes of the current ones restores
 its arenas and its term-store invariants, with emptied instantiation memos. -/
-theorem terms_rewind_restores (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {mark : Usize × Usize}
+theorem terms_rewind_restores (hArc : ArcBaseGetMutLaw) {t0 t t' : term.Terms} {mark : Usize × Usize}
     (hok0 : StoreOK t0.u.levels t0.scope) (hlw0 : LevelArenaWF t0.u.levels)
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels)
     (hpN : arenaVals t0.scope.nodes <+: arenaVals t.scope.nodes)
@@ -481,7 +481,7 @@ theorem input_rollback_restores (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw) {i
     have hvN := arenaVals_eq_of_cells hok.terms.nodesWF hokF.terms.nodesWF hcnF
     have hvM := arenaVals_eq_of_cells hok.terms.metasWF hokF.terms.metasWF hcmF
     have hvL := arenaVals_eq_of_cells hlw.mem hlwF.mem hclF
-    obtain ⟨hok', hlw', hinst', hN, hM, hL⟩ := terms_rewind_restores hArc hok0 hlw0 hokF hlwF
+    obtain ⟨hok', hlw', hinst', hN, hM, hL⟩ := terms_rewind_restores hArc.base hok0 hlw0 hokF hlwF
       (hvN ▸ hpN) (hvM ▸ hpM) (hvL ▸ hpL) hmN hmL hrw
     obtain ⟨hj', hag, hwN', hwK', hC⟩ := env_rollback_journaled hArc hj hwfN hwfK hn hnk he
     have hmv' : parse.views.ModuleViews.rollback inp.views t1 e cp.views = Result.ok mv := by
