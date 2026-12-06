@@ -122,7 +122,10 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
     (hEI : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (idle : inp.views.current = none)
     (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize)
-    (unpacked : inp.env.name_map.flat = none) (hDC : DeclsClosed inp.t inp.env)
+    (unpacked : inp.env.name_map.flat = none)
+    -- an earlier input with the entry's rows whose declarations are closed
+    {t0 : term.Terms} {ev0 : env.Environment} (hE0 : EnvOK t0 ev0 synthetic.Context.LIVE rows)
+    (hDC : DeclsClosed t0 ev0) (hx0 : ArenaExtends t0.scope.nodes inp.t.scope.nodes)
     -- the run
     (hk1 : ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions ck1.en.known)[i]? = some o → parse.views.Input.spelling inp text = Result.ok o)
@@ -159,8 +162,8 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
           Result.ok false) 0 raw)
     (hctcl : ∀ c ∈ ctors, TermClosed inp.t c.d.ty) (hnames : ∀ n ∈ ds.map (·.name), n ∈ names.val)
     -- the literal names an opened gate leaves unspelled at the entry
-    (hgateU : ((stageGate ck1.en.known ck3.en.known).nat = true → ∃ nm ∈ natLitNames, ¬ Spelled inp.env nm) ∧
-      ((stageGate ck1.en.known ck3.en.known).str = true → ∃ nm ∈ strLitNames, ¬ Spelled inp.env nm)) :
+    (hgateU : ((stageGate ck1.en.known ck3.en.known).nat = true → ∃ nm ∈ natLitNames, ¬ Spelled ev0 nm) ∧
+      ((stageGate ck1.en.known ck3.en.known).str = true → ∃ nm ∈ strLitNames, ¬ Spelled ev0 nm)) :
     let gL := stageGate ck1.en.known ck3.en.known
     (∀ m ∈ ds.map (·.name), ∀ i : Nat, (knownOptions ck1.en.known)[i]? ≠ some (some m)) ∧
     KnownAgrees ck3.en.known ck1.en.known gL ∧ KnownAgrees ck1.en.known ck3.en.known gL ∧
@@ -213,8 +216,12 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
   -- the entry's rows hold no gated literal
   have hrowsLit : ∀ {g : LitGate}, (g.nat = true → gL.nat = true) → (g.str = true → gL.str = true) →
       ∀ n d, rows n = some d → ∀ root ∈ declRoots d, ∀ raw,
-        RawTermDenotes (arenaCell inp.t.scope.nodes) root raw → ¬ RawHasLit g raw := fun hgn hgs =>
-    rows_lit_of_declsClosed hDC hEI.table (fun h => hgateU.1 (hgn h)) (fun h => hgateU.2 (hgs h))
+        RawTermDenotes (arenaCell inp.t.scope.nodes) root raw → ¬ RawHasLit g raw := fun hgn hgs n d hd root hroot
+      raw hraw => by
+    obtain ⟨raw0, hraw0⟩ := hE0.root_decodes hd hroot
+    rw [RawTermDenotes.functional hraw (hraw0.mono hx0)]
+    exact rows_lit_of_declsClosed hDC hE0.table (fun h => hgateU.1 (hgn h)) (fun h => hgateU.2 (hgs h)) n d hd root
+      hroot raw0 hraw0
   have hrows3 : ∀ n d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
       Function.update r d.name (some d)) rows) n = some d → ∀ root ∈ declRoots d, ∀ raw,
         RawTermDenotes (arenaCell ck3.en.t.scope.nodes) root raw → ¬ RawHasLit gL raw := by
