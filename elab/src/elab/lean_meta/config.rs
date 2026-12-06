@@ -32,13 +32,13 @@ fn key_in(c: Ref<MetaConfig>) -> u64 {
 
 lean_rt::prim! {
     /// `Config.toKey (c : @&)`.
-    fn key[C: Core](rt: MetaHost<C>, c: Ref<MetaConfig>) -> u64 {
+    fn key[C: Core](rt: MetaHost<C>) for lean_rt::overrides::BasicConfigToKey => (c) -> u64 {
         Ok(key_in(c))
     }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
-    rt.over_typed("_private.Lean.Meta.Basic.0.Lean.Meta.Config.toKey", key::<C>());
+    rt.over_sig(key::<C>());
 }
 
 #[cfg(test)]

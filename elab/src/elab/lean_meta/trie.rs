@@ -155,10 +155,10 @@ lean_rt::prim! {
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_sig::<lean_rt::overrides::TrieFind>(find::<C>);
-    rt.over_sig::<lean_rt::overrides::TrieFindRedArg>(find_red_arg::<C>);
-    rt.over_sig::<lean_rt::overrides::TrieUpsert>(upsert::<C>);
-    rt.over_sig::<lean_rt::overrides::TrieUpsertRedArg>(upsert_red_arg::<C>);
+    rt.over_sig(find::<C>());
+    rt.over_sig(find_red_arg::<C>());
+    rt.over_sig(upsert::<C>());
+    rt.over_sig(upsert_red_arg::<C>());
 }
 
 #[cfg(test)]

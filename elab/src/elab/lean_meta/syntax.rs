@@ -25,7 +25,7 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
-    rt.over_sig::<lean_rt::overrides::FileMapOfString>(file_map::<C>);
+    rt.over_sig(file_map::<C>());
 }
 
 /// The `FileMap` of `source`. Lean strings contain UTF-8: every newline byte is a complete character, and its

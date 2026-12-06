@@ -1,4 +1,5 @@
 //! Grind's nested-subsingleton traversal, with Lean's pointer map and binder/preprocessing helpers.
+#![forbid(unsafe_code)]
 use super::*;
 use super::super::metam::{MetaArgs, meta_call};
 use super::sharing::PointerMap;
@@ -132,9 +133,7 @@ fn traverse<C: Core>(rt: &mut Rt<H<C>>, e: E, ctx: Context<'_>) -> R<Obj<IoResul
 }
 
 lean_rt::prim! {
-    fn visit[C: Core](rt: H<C>, e: Obj<lean::Expr>, map: Ref<StRef<Map>>, methods: Ref, grind_ctx: Ref,
-        grind_state: Ref<StRef<Any>>, sym_ctx: Ref, sym_state: Ref<StRef<Any>>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>,
-        cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, _w: Erased) -> Obj<IoResult<lean::Expr>> {
+    fn visit[C: Core](rt: H<C>) for lean_rt::overrides::TacticGrindMarkNestedSubsingletonsGrindMarkNestedSubsingleto => (e, map, methods, grind_ctx, grind_state, sym_ctx, sym_state, mctx, ms, cctx, cs, _w) -> Obj<IoResult<lean::Expr>> {
         traverse(rt, e.borrow(), Context {
             map, methods, grind_ctx, grind_state, sym_ctx, sym_state,
             meta: MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs },
@@ -143,5 +142,5 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_typed(&format!("{VISIT}.visit"), visit::<C>());
+    rt.over_sig(visit::<C>());
 }

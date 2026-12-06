@@ -1437,12 +1437,12 @@ pub(super) fn is_fvar_only_mvar(k: Ref<'_, lean_rt::views::Name>) -> bool {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_sig::<lean_rt::overrides::LeapFreezeExpr>(freeze_expr::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapInstantiateInContext>(instantiate_in_context::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapFreezeFVarId>(freeze_fvar::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapFreezeMVarId>(freeze_mvar::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapFrozenMCtx>(frozen_mctx::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapFreezeLCtx>(freeze_lctx::<C>);
+    rt.over_sig(freeze_expr::<C>());
+    rt.over_sig(instantiate_in_context::<C>());
+    rt.over_sig(freeze_fvar::<C>());
+    rt.over_sig(freeze_mvar::<C>());
+    rt.over_sig(frozen_mctx::<C>());
+    rt.over_sig(freeze_lctx::<C>());
     rt.over_typed("Leap.freezeObject", freeze_object::<C>());
 }
 
