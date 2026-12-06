@@ -3,6 +3,7 @@ import Layered.Check.AddTyped
 import Layered.Check.AddTypedFlat
 import Layered.Check.ArenaShrink
 import Layered.Check.BuiltinsValidateFrame
+import Layered.Check.CachedSteps
 import Layered.Check.CheckBlockBasics
 import Layered.Check.ValidateFrameProof
 import Layered.Check.CheckBlock
@@ -51,6 +52,7 @@ import Layered.Check.InternName
 import Layered.Check.M2EnvJournaled
 import Layered.Check.MapJournal
 import Layered.Check.MinorPremise
+import Layered.Check.MutualDecls
 import Layered.Check.NameScoping
 import Layered.Check.NativeAuthorization
 import Layered.Check.NativeFrame
@@ -62,6 +64,7 @@ import Layered.Check.NdjsonDeps
 import Layered.Check.NdjsonEntry
 import Layered.Check.NdjsonExport
 import Layered.Check.NdjsonExportStep
+import Layered.Check.NdjsonFacts
 import Layered.Check.NdjsonFastLine
 import Layered.Check.NdjsonFootprint
 import Layered.Check.NdjsonInductive

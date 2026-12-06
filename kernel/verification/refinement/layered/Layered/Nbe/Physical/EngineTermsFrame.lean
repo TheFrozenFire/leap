@@ -144,6 +144,7 @@ private def mkFrameAdm (getter : Name) : TermElabM (Expr × Expr) := do
 
 -- Assemble admissibility from every component of the generated tuple.
 set_option maxHeartbeats 6000000 in
+-- one elaboration checks the admissibility of every component of the evaluator block
 run_cmd do
   liftTermElabM do
     let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) ``Kernel.nbe.reduction.Engine.scoped_whnf
@@ -494,8 +495,13 @@ open Layered.Check
 
 
 
+/-- Elaborate a generated command with a heartbeat budget of `n` thousand. -/
+def elabWithHeartbeats (n : Nat) (cmd : Syntax) : CommandElabM Unit :=
+  withScope (fun sc => { sc with opts := maxHeartbeats.set sc.opts n }) (elabCommand cmd)
+
 /-- Prove the term-field frame of a non-mutual evaluator helper. A recursive
-helper uses its generated partial fixpoint induction. -/
+helper uses its generated partial fixpoint induction. Each frame unwinds one
+extracted body, beyond the default heartbeat budget. -/
 elab "derive_terms_frame " fn:ident : command => do
   let declName ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo fn)
   let frameType := mkIdent (declName ++ `TermsFrame)
@@ -505,8 +511,7 @@ elab "derive_terms_frame " fn:ident : command => do
     pure (PartialFixpoint.eqnInfoExt.find? env declName).isSome
   elabCommand (← `(command| helper_frame_type $fn))
   if recursive then
-    elabCommand (← `(command|
-      set_option maxHeartbeats 250000 in
+    elabWithHeartbeats 250000 (← `(command|
       theorem $theoremName:ident : $frameType := by
         unfold $frameType
         intro_fixed_frame $fn
@@ -517,8 +522,7 @@ elab "derive_terms_frame " fn:ident : command => do
         unwind call
         all_goals finish_loop_frame call loop ih))
   else
-    elabCommand (← `(command|
-      set_option maxHeartbeats 250000 in
+    elabWithHeartbeats 250000 (← `(command|
       theorem $theoremName:ident : $frameType := by
         unfold $frameType
         intros
@@ -626,7 +630,10 @@ private theorem under_keeps_terms {α β : Type}
 end Layered.Check
 
 /- Read the flattened evaluator bodies from the same fixpoint metadata as
-the induction principle, keeping each recursive call opaque. -/
+the induction principle, keeping each recursive call opaque. Each step unwinds
+a whole component body, beyond the default heartbeat budget. -/
+-- the generated names extend the extracted closures' names, which repeat `closure`
+set_option linter.dupNamespace false in
 run_cmd do
   let components ← liftTermElabM do return ← evaluatorComponents
   for component in components do
@@ -638,8 +645,7 @@ run_cmd do
     let eqBody := mkIdent (component ++ `eq_body)
     let frame := mkIdent (component ++ `terms_frame)
     let step := mkIdent (component ++ `terms_step)
-    elabCommand (← `(command|
-      set_option maxHeartbeats 15000000 in
+    elabWithHeartbeats 15000000 (← `(command|
       theorem $step:ident {fs : Proof.Core.Functions} (frames : CoreTermFrames fs) :
           $frame (Proof.Core.body fs) := by
         unfold $frame
@@ -662,6 +668,7 @@ namespace Layered.Check
 
 -- The induction hypothesis and conclusion are both the full component tuple.
 set_option maxHeartbeats 8000000 in
+-- the induction carries the full component tuple through every component's step
 private theorem evaluator_keeps_terms : CoreTermFrames Proof.Core.functions := by
   apply Proof.Core.induct CoreTermFrames CoreTermFrames.admissible
   intro fs frames

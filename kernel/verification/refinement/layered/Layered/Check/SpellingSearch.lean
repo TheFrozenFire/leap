@@ -15,7 +15,8 @@ private theorem searchTotal {T : Type _} {cmp : T → T → Result Ordering}
       (∀ i, r = .Ok i → i < xs.length) ∧ (∀ i, r = .Err i → i ≤ xs.length) := by
   rw [StdModel.binarySearchAux]
   split
-  · refine ⟨_, rfl, ?_, ?_⟩ <;> intro i h <;> cases h <;> omega
+  · refine ⟨_, rfl, ?_, ?_⟩ <;> intro i h <;> cases h
+    omega
   split
   · dsimp only
     obtain ⟨ord, hOrd⟩ := total _ target
@@ -46,6 +47,7 @@ termination_by size
 decreasing_by omega
 
 set_option maxHeartbeats 6000000 in
+-- the search is evaluated over the whole sorted table of 25 spellings
 theorem spelling_search_indexed (i : Fin 25) :
     StdModel.binarySearchAux (Shared0A.Insts.CoreCmpOrd Str.Insts.CoreCmpOrd).cmp
       synthetic.SPELLINGS.val (synthetic.SPELLINGS.val[i.val]'(by simp [synthetic.SPELLINGS.property]))
