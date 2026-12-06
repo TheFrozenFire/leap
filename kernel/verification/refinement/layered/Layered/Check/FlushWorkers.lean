@@ -148,6 +148,7 @@ private theorem DeclsClosed.snapshot {a b : term.Terms} {owner reader : env.Envi
     fun m d hit root mem i k below read nm hm => spells (nat m d (decls ▸ hit) root mem i k below read nm hm),
     fun m d hit root mem i k below read nm hm => spells (str m d (decls ▸ hit) root mem i k below read nm hm)⟩
 
+-- Elaborating the dependent submit and settle frame tuples needs the larger heartbeat budget.
 set_option maxHeartbeats 1500000 in
 /-- A successful flush preserves the pool and certifies its jobs whenever the worker epilogue keeps successful stores at the worker checkpoint. -/
 theorem flush_workers_of_checkpoint
