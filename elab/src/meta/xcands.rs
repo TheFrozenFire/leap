@@ -23,7 +23,7 @@ use std::rc::Rc;
 /// The most tokens a goal's key has. A larger goal's candidates are retrieved again, which costs what the instance
 /// tree reads of it, usually a short prefix; its key would cost its whole size to write and keep, at every subgoal of
 /// a search whose goals grow (a typeclass loop that nests a type deeper at each step).
-const MAX_CANDIDATE_KEY_TOKENS: usize = 1024;
+const MAX_CANDIDATE_KEY_TOKENS: usize = 256;
 
 #[derive(Default)]
 pub struct XCands {
