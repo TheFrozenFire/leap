@@ -1,4 +1,5 @@
 import Layered.Session.ValidateMap
+import Layered.Session.CheckerRun
 import Layered.Check.TermsPrivExt
 import Layered.Check.BuiltinsValidateFrame
 
@@ -301,5 +302,14 @@ theorem validate_growth {t t' : term.Terms} {ev : env.Environment} {ctx : synthe
     | unwind_step h terms_succ_growth term_level_arena_growth check_signature_growth checker_new_terms
         into_parts_terms mem_take_terms)
   all_goals (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); growth_chain)
+
+/-- `builtins.validate` is a checker run on every verdict. -/
+theorem TermsRun.validate (hArc : ArcGetMutLaw) {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {d : env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
+    (h : builtins.validate t ev ctx d = Result.ok (r, t')) : TermsRun t t' := by
+  have hx := builtins_validate_priv_ext hok hlw hinst h
+  exact ⟨hx.1, hx.2.1, hx.2.2.1, hx.nodesExt, hx.levelsExt, validate_mapKeep hArc h,
+    (validate_growth h).metas.cells hok.terms.metasWF hx.1.terms.metasWF⟩
 
 end Layered.Session
