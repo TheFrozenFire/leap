@@ -1,5 +1,6 @@
 import Layered.Check.ValidateTrack
 import Layered.Check.StageObligations
+import Layered.Check.CallDecls
 
 /-!
 # The literal support's spellings across an inductive block
@@ -44,5 +45,34 @@ theorem Spelled.of_spellings {ev ev' : env.Environment} {nm : Lean.Name} (hnm : 
     | str hk hu _ ih => exact .str (keys _ _ hk) hu ih
     | num hk _ ih => exact .num (keys _ _ hk) ih
   exact ⟨n, d', (hnames _ (strLit_spellingText hnm)).trans get, den', row'⟩
+
+/-- `inductive::reserved_recursor_names`' loop (`inductive.rs:957-963`) interns each `X.rec`: a name step. -/
+theorem reserved_recursor_names_loop_step :
+    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
+      (out : alloc.vec.Vec U32 × parse.Input),
+      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env →
+      NameStep inp.env out.2.env := by
+  partial_induct inductive.reserved_recursor_names_loop
+  intro loop ih iter inp recnames out h hnt
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact NameStep.refl hnt
+  | some n =>
+    obtain ⟨⟨i, e⟩, hs, h⟩ := bind_eq_ok h
+    obtain ⟨recnames1, -, h⟩ := bind_eq_ok h
+    unfold env.Environment.str_name at hs
+    obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+    have st := NameStep.of_intern hnt hs
+    exact st.trans (ih _ _ _ _ h st.2.2.1)
+
+/-- `inductive::reserved_recursor_names` is a name step. -/
+theorem reserved_recursor_names_step {inp out : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
+    (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, out)) :
+    NameStep inp.env out.env := by
+  unfold inductive.reserved_recursor_names at h
+  obtain ⟨iter, -, h⟩ := bind_eq_ok h
+  exact reserved_recursor_names_loop_step _ _ _ _ h hnt
 
 end Layered.Check
