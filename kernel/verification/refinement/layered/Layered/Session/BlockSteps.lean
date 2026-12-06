@@ -265,7 +265,7 @@ theorem reserved_recursor_names_typed {inp inp' : parse.Input} {names : Slice U3
     dsimp only at hout hdecls hco hnp hjo
     have hb : inp' = { inp with env := inp'.env } := hout
     refine ⟨⟨rows, hco⟩, by rw [hb]; exact InputOuterEq.refl inp, by rw [hb], by rw [hb]; exact ContextProgress.refl inp,
-      fun hcached => (reserved_recursor_names_cached hcached hc.keys.tables hc.views.localMap.1 h).1,
+      fun hcached => (reserved_recursor_names_cached hcached hc.keys.tables h).1,
       by rw [hb]; exact TermsPrefix.refl _, hnp, fun m d hd _ => ?_, hjo, fun _ s hs => ?_⟩
     · show lookupDeclInMap inp'.env.decls m = _
       rw [hdecls]; exact hd

@@ -138,7 +138,7 @@ theorem holds_refusal_frame {v w : native.Verifier} {ctx : Slice (U32 × U32)} {
         (ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat) := by
     rintro G' e p rfl
     exact ⟨ext.trans p.grow.1, metaGrowth.trans p.grow.2,
-      fun hArc => (p.map hArc).trans (congrArg (fun u => u.map.base.flat) sameU)⟩
+      fun hArc => Eq.trans (p.map hArc) (congrArg (fun u : term.Universes => u.map.base.flat) sameU)⟩
   have done : ∀ {e : nbe.Engine}, Result.ok ((none : Option Unit), { built with en := e }) = Result.ok (none, w) →
       w = { built with en := e } := fun h => (Prod.mk.inj (Result.ok_injective h)).2.symm
   obtain ⟨⟨r1, e⟩, h1, call⟩ := bind_eq_ok call
