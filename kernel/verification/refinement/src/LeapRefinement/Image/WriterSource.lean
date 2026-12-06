@@ -84,31 +84,35 @@ structure WriterInputOK (input : Kernel.parse.Input) : Prop where
       (image : alloc.sync.Arc Kernel.flat.Image) (len : Usize),
       MapProvAt dec image len input.env.decls ∧ DeclRowsLookup dec image input.env.decls
 
-/-- The given cache families of the five arenas the fresh branch reads through `with_uncached`:
-nodes, metadata and levels through the generic reading, name keys and names through the
-specialisations whose closures extend the pool the declaration records point into. -/
+/-- The given cache families of the five arenas the fresh branch reads through `with_uncached`, each
+over its own image: nodes, metadata and levels through the generic reading, name keys and names
+through the specialisations whose closures extend the pool the declaration records point into. -/
 structure ArenaFamilies (input : Kernel.parse.Input) where
-  image : alloc.sync.Arc Kernel.flat.Image
   ND : Type
   nodeDec : Kernel.storage.Decoder ND Kernel.expr_ast.Node
+  nodeImage : alloc.sync.Arc Kernel.flat.Image
   nodeLen : Usize
-  nodes : ProvAt nodeDec image nodeLen input.t.scope.nodes.base
+  nodes : ProvAt nodeDec nodeImage nodeLen input.t.scope.nodes.base
   MD : Type
   metaDec : Kernel.storage.Decoder MD Kernel.scope_backend.Meta
+  metaImage : alloc.sync.Arc Kernel.flat.Image
   metaLen : Usize
-  metas : ProvAt metaDec image metaLen input.t.scope.«meta».base
+  metas : ProvAt metaDec metaImage metaLen input.t.scope.«meta».base
   LD : Type
   levelDec : Kernel.storage.Decoder LD Kernel.level_ast.Univ
+  levelImage : alloc.sync.Arc Kernel.flat.Image
   levelLen : Usize
-  levels : ProvAt levelDec image levelLen input.t.u.levels.base
+  levels : ProvAt levelDec levelImage levelLen input.t.u.levels.base
   KD : Type
   keyDec : Kernel.storage.Decoder KD Kernel.env.NameKey
+  keyImage : alloc.sync.Arc Kernel.flat.Image
   keyLen : Usize
-  keys : ProvAt keyDec image keyLen input.env.name_keys.base
+  keys : ProvAt keyDec keyImage keyLen input.env.name_keys.base
   SD : Type
   nameDec : Kernel.storage.Decoder SD (alloc.sync.Arc Str)
+  nameImage : alloc.sync.Arc Kernel.flat.Image
   nameLen : Usize
-  names : ProvAt nameDec image nameLen input.env.names.base
+  names : ProvAt nameDec nameImage nameLen input.env.names.base
 
 /-- The fresh branch of `encode` with an empty bootstrap registry, as `snapshot::write` calls it
 (`snapshot.rs:104`): the catalogue of the stream it writes is the input's. Its scope is an input
