@@ -421,13 +421,6 @@ theorem inductive_declare_entry_sound
                              litC (L₀.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
                              litC (L₀.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
                              ((L₀.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧ ((L₀.E.snoc (.inductive I))[.nil] ⊢ bf : boolT)) →
-                         (∀ ofL : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                           litC (L₀.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
-                           (∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
-                             ofL = ofL₀.map (.step .refl)) ∨
-                           ∃ strT A : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                             litC (L₀.E.snoc (.inductive I)) B₁ `String List.nil = some strT ∧
-                             ((L₀.E.snoc (.inductive I))[.nil] ⊢ ofL : .forallE A strT.wk)) →
                          (∀ cname op x y r occ rc,
                            (staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut).ClassIs cname .Definition →
                            (staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut).natOp cname = some op →
@@ -456,7 +449,7 @@ theorem inductive_declare_entry_sound
                              (((((L₀.E.snoc (.inductive I)).get (η₀.map (.step .refl))).block.ctors sSort c).ordinary j).level{ls}) (.inl j) →
                            GenericProjOK L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls
                              ((((L₀.E.get η₀).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-                         NewIndPropProjOblig (pre₀ := L₀.pre) I →
+                         NewIndPropProjOblig B₁ →
                          let W₀ := staticWorld inp.t inp.env synthetic.Context.LIVE kn
                          let W₁ := staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut
                          let L_ck1 : LogicalWorld :=
@@ -2436,13 +2429,6 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
                       litC (L₀.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
                       litC (L₀.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
                       ((L₀.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧ ((L₀.E.snoc (.inductive I))[.nil] ⊢ bf : boolT)) ∧
-                  (∀ ofL : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                    litC (L₀.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
-                    (∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
-                      ofL = ofL₀.map (.step .refl)) ∨
-                    ∃ strT A : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                      litC (L₀.E.snoc (.inductive I)) B₁ `String List.nil = some strT ∧
-                      ((L₀.E.snoc (.inductive I))[.nil] ⊢ ofL : .forallE A strT.wk)) ∧
                   (∀ cname op x y r occ rc,
                     (staticWorld inp1.t inp1.env synthetic.Context.LIVE knLive1).ClassIs cname .Definition →
                     (staticWorld inp1.t inp1.env synthetic.Context.LIVE knLive1).natOp cname = some op →
@@ -2472,7 +2458,7 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
                       (((((L₀.E.snoc (.inductive I)).get (η₀.map (.step .refl))).block.ctors sSort c).ordinary j).level{ls}) (.inl j) →
                     GenericProjOK L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls
                       ((((L₀.E.get η₀).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) ∧
-                  NewIndPropProjOblig (pre₀ := L₀.pre) I) :
+                  NewIndPropProjOblig B₁) :
       M1EntryStep (inp, T₀)
         (inp', ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩)
 

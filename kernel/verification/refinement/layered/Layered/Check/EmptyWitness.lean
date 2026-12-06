@@ -912,8 +912,7 @@ theorem m1_step_declare_empty
       | here => exact j.elim0
       | there η' => cases η'
     · -- no constructor
-      dsimp only [NewIndPropProjOblig]
-      intro sSort c
+      intro dec _ sSort c
       exact c.elim0
 
 #print axioms m1_step_declare_empty

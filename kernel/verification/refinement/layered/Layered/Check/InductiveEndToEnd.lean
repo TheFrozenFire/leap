@@ -1662,7 +1662,6 @@ end RecDeclCertsLemmas
 accepted `inductive.add_typed` run for a safe inductive block. -/
 theorem inductive_add_typed_generate_inner
     (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
-    (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {block : declaration.InductiveBlock}
     {kn : nbe.Known}
     (vf : VerifierFrame)
@@ -1677,8 +1676,6 @@ theorem inductive_add_typed_generate_inner
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
     (guard : ∀ W' ev', NativeOK W' ⟨input.checks, ev'⟩ → StoreInv W' Ghost.init input.checks ev')
     (hntI : NameTablesOK input.env)
-    (hsafeB : (∀ tyb ∈ block.types.val, tyb.unsafe_ = false) ∧
-      ∀ tyb ∈ block.types.val, ∀ cb ∈ tyb.constructors.val, cb.unsafe_ = false)
     (h : inductive.add_typed input block = Result.ok (.Ok (), out)) :
     ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
       (header : inductive.BlockHeader) (input1 recorded input3 : parse.Input)
@@ -2647,13 +2644,6 @@ theorem inductive_generate_inner_to_metalean_rows
         litC (L₀.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
         litC (L₀.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
         ((L₀.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧ ((L₀.E.snoc (.inductive I))[.nil] ⊢ bf : boolT))
-    (hStrNew : ∀ ofL : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-      litC (L₀.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
-      (∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
-        ofL = ofL₀.map (.step .refl)) ∨
-      ∃ strT A : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-        litC (L₀.E.snoc (.inductive I)) B₁ `String List.nil = some strT ∧
-        ((L₀.E.snoc (.inductive I))[.nil] ⊢ ofL : .forallE A strT.wk))
     (hNativeSplit : ∀ cname op x y r occ rc,
       W₁.ClassIs cname .Definition →
       W₁.natOp cname = some op →
@@ -2682,7 +2672,7 @@ theorem inductive_generate_inner_to_metalean_rows
         (((((L₀.E.snoc (.inductive I)).get (η₀.map (.step .refl))).block.ctors sSort c).ordinary j).level{ls}) (.inl j) →
       GenericProjOK L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls
         ((((L₀.E.get η₀).block.ctors sSort c).ordinary j).level{ls}) (.inl j))
-    (hPropNew : NewIndPropProjOblig (pre₀ := L₀.pre) I) :
+    (hPropNew : NewIndPropProjOblig B₁) :
     let W₀ := staticWorld input.t input.env synthetic.Context.LIVE kn
     let L_ck1 : LogicalWorld :=
       LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
@@ -3311,9 +3301,9 @@ theorem inductive_generate_inner_to_metalean_rows
       · obtain ⟨rc₀, _, _, _, hco0, _⟩ := hL₀.declSound n d occ hold.1 hold.2
         exact .inl ⟨hold.1, hold.2, rc₀, hco0⟩
       · exact .inr (hCtorNew n d occ η sSort c hd hres hco hold)
-    · intro ι' η sSort c hiEmpty ℓ ls fieldIdx hlv0 huniq
+    · intro ι' η dec' hdec'
       cases η with
-      | here => exact .inr (hPropNew sSort c hiEmpty ls fieldIdx hlv0 huniq)
+      | here => exact .inr (hPropNew dec' hdec')
       | there η₀ => exact .inl ⟨η₀, rfl⟩
   have hStepOK : Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported)
       (Env.Prefix.step Env.Prefix.refl : L₀.E.as ⟶ (L₀.E.snoc (.inductive I)).as) :=
@@ -3571,13 +3561,6 @@ theorem inductive_generate_inner_to_metalean
         litC (L₀.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
         litC (L₀.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
         ((L₀.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧ ((L₀.E.snoc (.inductive I))[.nil] ⊢ bf : boolT))
-    (hStrNew : ∀ ofL : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-      litC (L₀.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
-      (∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
-        ofL = ofL₀.map (.step .refl)) ∨
-      ∃ strT A : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-        litC (L₀.E.snoc (.inductive I)) B₁ `String List.nil = some strT ∧
-        ((L₀.E.snoc (.inductive I))[.nil] ⊢ ofL : .forallE A strT.wk))
     (hNativeSplit : ∀ cname op x y r occ rc,
       (staticWorld out.t out.env synthetic.Context.LIVE knOut).ClassIs cname .Definition →
       (staticWorld out.t out.env synthetic.Context.LIVE knOut).natOp cname = some op →
@@ -3606,7 +3589,7 @@ theorem inductive_generate_inner_to_metalean
         (((((L₀.E.snoc (.inductive I)).get (η₀.map (.step .refl))).block.ctors sSort c).ordinary j).level{ls}) (.inl j) →
       GenericProjOK L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls
         ((((L₀.E.get η₀).block.ctors sSort c).ordinary j).level{ls}) (.inl j))
-    (hPropNew : NewIndPropProjOblig (pre₀ := L₀.pre) I) :
+    (hPropNew : NewIndPropProjOblig B₁) :
     let W₀ := staticWorld input.t input.env synthetic.Context.LIVE kn
     let W₁ := staticWorld out.t out.env synthetic.Context.LIVE knOut
     let L_ck1 : LogicalWorld :=
@@ -4089,13 +4072,6 @@ theorem inductive_add_typed_metalean_sound
                           litC (L₀.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
                           litC (L₀.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
                           ((L₀.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧ ((L₀.E.snoc (.inductive I))[.nil] ⊢ bf : boolT)) →
-                      (∀ ofL : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                        litC (L₀.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
-                        (∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
-                          ofL = ofL₀.map (.step .refl)) ∨
-                        ∃ strT A : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                          litC (L₀.E.snoc (.inductive I)) B₁ `String List.nil = some strT ∧
-                          ((L₀.E.snoc (.inductive I))[.nil] ⊢ ofL : .forallE A strT.wk)) →
                       (∀ cname op x y r occ rc,
                         (staticWorld out.t out.env synthetic.Context.LIVE knOut).ClassIs cname .Definition →
                         (staticWorld out.t out.env synthetic.Context.LIVE knOut).natOp cname = some op →
@@ -4124,7 +4100,7 @@ theorem inductive_add_typed_metalean_sound
                           (((((L₀.E.snoc (.inductive I)).get (η₀.map (.step .refl))).block.ctors sSort c).ordinary j).level{ls}) (.inl j) →
                         GenericProjOK L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls
                           ((((L₀.E.get η₀).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-                      NewIndPropProjOblig (pre₀ := L₀.pre) I →
+                      NewIndPropProjOblig B₁ →
                       let W₀ := staticWorld input.t input.env synthetic.Context.LIVE kn
                       let W₁ := staticWorld out.t out.env synthetic.Context.LIVE knOut
                       let L_ck1 : LogicalWorld :=

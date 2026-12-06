@@ -684,13 +684,6 @@ theorem inductive_add_export_metalean_sound
                           litC (L₀.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
                           litC (L₀.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
                           ((L₀.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧ ((L₀.E.snoc (.inductive I))[.nil] ⊢ bf : boolT)) →
-                      (∀ ofL : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                        litC (L₀.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
-                        (∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
-                          ofL = ofL₀.map (.step .refl)) ∨
-                        ∃ strT A : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                          litC (L₀.E.snoc (.inductive I)) B₁ `String List.nil = some strT ∧
-                          ((L₀.E.snoc (.inductive I))[.nil] ⊢ ofL : .forallE A strT.wk)) →
                       (∀ cname op x y r occ rc,
                         (withRows (staticWorld out.t out.env synthetic.Context.LIVE knOut) (blockRows rows ds i0.params ctors.val decls.val dsMeta)).ClassIs cname .Definition →
                         (withRows (staticWorld out.t out.env synthetic.Context.LIVE knOut) (blockRows rows ds i0.params ctors.val decls.val dsMeta)).natOp cname = some op →
@@ -719,7 +712,7 @@ theorem inductive_add_export_metalean_sound
                           (((((L₀.E.snoc (.inductive I)).get (η₀.map (.step .refl))).block.ctors sSort c).ordinary j).level{ls}) (.inl j) →
                         GenericProjOK L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls
                           ((((L₀.E.get η₀).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-                      NewIndPropProjOblig (pre₀ := L₀.pre) I →
+                      NewIndPropProjOblig B₁ →
                       let W₀ := staticWorld input.t input.env synthetic.Context.LIVE kn
                       let W₁ := staticWorld out.t out.env synthetic.Context.LIVE knOut
                       let L_ck1 : LogicalWorld :=
@@ -782,7 +775,7 @@ theorem inductive_add_export_metalean_sound
   intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1 hBlockFoot ι I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch
     hSingleSub hFormerMatch hFootFresh hAuthBack hCtorFoot hCtorClosed hCtorMatch ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome
     hDecOnlyProp hext hdecInj hIndRows hCtorRowBind hRecrRows hOldResolve hBuiltin hResolveSafe hResolvesFoot
-    hSpellings hKnown hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hStrNew hNativeSplit hReflect hPropNew
+    hSpellings hKnown hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hNativeSplit hReflect hPropNew
   -- the generated block: the logical step of the block with generated recursors
   have hi0m : i0 ∈ inds.val := List.mem_of_getElem? hi0
   have hi0Unif := hIndU i0 hi0m
@@ -827,7 +820,7 @@ theorem inductive_add_export_metalean_sound
     I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch hSingleSub hFormerMatch hFootFresh hAuthBack hCtorFoot hCtorClosed hCtorMatch
     ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome hDecOnlyProp hext hdecInj
     hIndRows hCtorRowBind hRecrRows hOldResolve hResolveSafe hResolvesFoot hSpellings hKnown
-    hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hStrNew hNativeSplit hReflect hPropNew
+    hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hNativeSplit hReflect hPropNew
   -- the omitted recursors are fresh recursor names
   have hom : ∀ c ∈ omittedNames decls.val recs.val, c ∈ recnames.val := fun c hc => by
     obtain ⟨hc1, -⟩ := List.mem_filter.mp hc

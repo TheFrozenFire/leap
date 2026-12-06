@@ -231,36 +231,12 @@ def blockRows (rows : U32 → Option env.Decl) (ds : List env.Decl) (np : Usize)
           Function.update r c.d.name (some (ctorRow np c)))
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)))
 
-/-- Prop-projection motive obligation for the newly admitted inductive block `.here`
-(for `worldAgrees_extend_step_lifted`'s `hPropSplit`). -/
-def NewIndPropProjOblig {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as ⟶ E₀.as}
-    {ι : IndSig} (I : Inductive ζ₀ ι) : Prop :=
-  let E₁ := E₀.snoc (.inductive I)
-  let B := (E₁.get .here).block
-  ∀ (sSort : Fin ι.nsorts) (c : Fin (ι.nctors sSort))
-    (hi : IsEmpty (Fin (ι.nindices sSort))) {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ)
-    (fieldIdx : Fin (ι.ctors sSort c).nfields ⊕ Fin (ι.ctors sSort c).nrecFields),
-    B.level = .zero →
-    (∀ c' : Fin (ι.nctors sSort), c' = c) →
-    match fieldIdx with
-    | .inl f =>
-      (∀ (j : Fin (ι.ctors sSort c).nfields) (_ : j.val < f.val),
-        (((B.ctors sSort c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
-        GenericProjOK E₁ .here (Head.here.map (pre₀.step (entry := .inductive I)).sigs)
-          sSort c hi ls (((B.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-      E₁[B.params{ls}.snoc (.ind .here sSort ls Subst.id hi.elim)] ⊢
-        canonicalProjMotive E₁ .here (Head.here.map (pre₀.step (entry := .inductive I)).sigs)
-          sSort c hi ls Subst.id (.inl f) :
-        .sort (((B.ctors sSort c).ordinary f).level{ls})
-    | .inr r =>
-      (∀ (j : Fin (ι.ctors sSort c).nfields),
-        ((recFieldBaseType E₁ .here sSort c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
-        GenericProjOK E₁ .here (Head.here.map (pre₀.step (entry := .inductive I)).sigs)
-          sSort c hi ls (((B.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-      ∃ u_r : Level ℓ,
-        E₁[B.params{ls}.snoc (.ind .here sSort ls Subst.id hi.elim)] ⊢
-          canonicalProjMotive E₁ .here (Head.here.map (pre₀.step (entry := .inductive I)).sigs)
-            sSort c hi ls Subst.id (.inr r) : .sort u_r
+/-- Prop-projection motive obligation for the newly admitted inductive block `.here` under each of its decorations
+in `B₁` (for `worldAgrees_extend_step_lifted`'s `hPropSplit`). -/
+def NewIndPropProjOblig {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+    {pre₁ : punitEnv.as ⟶ (E₀.snoc (.inductive I)).as} (B₁ : BindingTable (E₀.snoc (.inductive I)) pre₁) : Prop :=
+  ∀ dec : IndBlockDecor (E₀.snoc (.inductive I)) .here, B₁.indDecor .here = some dec →
+    Leap.SessionTheory.PropProjMotiveOKForDecor (E₀.snoc (.inductive I)) pre₁ .here dec
 
 /-- The recursor declarations' certificates a block's recursor rows are read from: the parameter walk of the first
 former, each family's motive certificate and its `InfoIn` locals, the order of all the opened locals, the minor premise
@@ -861,13 +837,6 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                           litC (L₀.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
                           litC (L₀.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
                           ((L₀.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧ ((L₀.E.snoc (.inductive I))[.nil] ⊢ bf : boolT)) ∧
-                      (∀ ofL : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                        litC (L₀.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
-                        (∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
-                          ofL = ofL₀.map (.step .refl)) ∨
-                        ∃ strT A : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                          litC (L₀.E.snoc (.inductive I)) B₁ `String List.nil = some strT ∧
-                          ((L₀.E.snoc (.inductive I))[.nil] ⊢ ofL : .forallE A strT.wk)) ∧
                       (∀ cname op x y r occ rc,
                         (withRows (staticWorld out.t out.env synthetic.Context.LIVE knOut) (blockRows rows ds i0.params ctors.val decls.val dsMeta)).ClassIs cname .Definition →
                         (withRows (staticWorld out.t out.env synthetic.Context.LIVE knOut) (blockRows rows ds i0.params ctors.val decls.val dsMeta)).natOp cname = some op →
@@ -896,6 +865,6 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                           (((((L₀.E.snoc (.inductive I)).get (η₀.map (.step .refl))).block.ctors sSort c).ordinary j).level{ls}) (.inl j) →
                         GenericProjOK L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls
                           ((((L₀.E.get η₀).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) ∧
-                      NewIndPropProjOblig (pre₀ := L₀.pre) I)))))
+                      NewIndPropProjOblig B₁)))))
 
 end Layered.Check
