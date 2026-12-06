@@ -143,4 +143,81 @@ theorem recursor_family_loop_env (e : env.Environment) (n family : U32) (part : 
   · simp only [hb, ↓reduceIte] at h ⊢
     exact h
 
+private theorem bind_eq_of {α β : Type} {x : Result α} {f : α → Result β} {a : α} {b : β} (hx : x = Result.ok a)
+    (hf : f a = Result.ok b) : Aeneas.Std.bind x f = Result.ok b := by
+  rw [hx, bind_ok]
+  exact hf
+
+/-- `Environment::recursor_family` (`env.rs:574-604`) reads the name's key and the declarations: its result carries to an
+environment with the same declarations and the same key at the name. -/
+theorem recursor_family_env {ev ev' : env.Environment} {n : U32} {o : Option U32}
+    (hd : ev'.decls = ev.decls)
+    (hk : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev'.name_keys (UScalar.cast .Usize n) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.name_keys (UScalar.cast .Usize n))
+    (h : env.Environment.recursor_family ev n = Result.ok o) : env.Environment.recursor_family ev' n = Result.ok o := by
+  have hL : ∀ (family : U32) (part : alloc.sync.Arc Str) (bytes : Slice U8) (val bi : Usize) (i i1 i2 i3 i4 : U8)
+      (s : Str) r, env.Environment.recursor_family_loop ev n family part bytes val bi i i1 i2 i3 i4 s = Result.ok r →
+      env.Environment.recursor_family_loop ev' n family part bytes val bi i i1 i2 i3 i4 s = Result.ok r :=
+    fun family part bytes val bi i i1 i2 i3 i4 s r hr =>
+      recursor_family_loop_env ev n family part bytes i i1 i2 i3 i4 s val bi r hr ev'
+  unfold env.Environment.recursor_family at h ⊢
+  simp only [lift, bind_ok] at h ⊢
+  rw [hk]
+  obtain ⟨nk, hnk, h⟩ := bind_eq_ok h
+  rw [hnk, bind_ok]
+  cases nk with
+  | Root => exact h
+  | Num p k => exact h
+  | Str family part =>
+    dsimp only at h ⊢
+    obtain ⟨bytes, hb, h⟩ := bind_eq_ok h
+    rw [hb, bind_ok]
+    by_cases c3 : bytes.len < 3#usize
+    · simp only [c3, ↓reduceIte] at h ⊢
+      exact h
+    simp only [c3, ↓reduceIte] at h ⊢
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    rw [hi2, bind_ok]
+    by_cases c2 : (i2 != 114#u8) = true
+    · simp only [c2, ↓reduceIte] at h ⊢
+      exact h
+    simp only [c2] at h ⊢
+    obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
+    rw [hi3, bind_ok]
+    by_cases c1 : (i3 != 101#u8) = true
+    · simp only [c1, ↓reduceIte] at h ⊢
+      exact h
+    simp only [c1] at h ⊢
+    obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
+    rw [hi4, bind_ok]
+    by_cases c0 : (i4 != 99#u8) = true
+    · simp only [c0, ↓reduceIte] at h ⊢
+      exact h
+    simp only [c0] at h ⊢
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    refine bind_eq_of (a := s1) ?_ (by rw [hd]; exact h)
+    by_cases c4 : bytes.len = 3#usize
+    · simp only [c4, ↓reduceIte] at hs1 ⊢
+      exact hs1
+    simp only [c4, ↓reduceIte] at hs1 ⊢
+    obtain ⟨i6, hi6, hs1⟩ := bind_eq_ok hs1
+    rw [hi6, bind_ok]
+    by_cases c6 : (i6 != 95#u8) = true
+    · simp only [c6, ↓reduceIte] at hs1 ⊢
+      exact hs1
+    simp only [c6] at hs1 ⊢
+    by_cases c5 : bytes.len = 4#usize
+    · simp only [c5, ↓reduceIte] at hs1 ⊢
+      exact hs1
+    simp only [c5, ↓reduceIte] at hs1 ⊢
+    obtain ⟨i8, hi8, hs1⟩ := bind_eq_ok hs1
+    rw [hi8, bind_ok]
+    by_cases c8 : i8 = 48#u8
+    · simp only [c8, ↓reduceIte] at hs1 ⊢
+      exact hs1
+    simp only [c8, ↓reduceIte] at hs1 ⊢
+    obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+    rw [hL _ _ _ _ _ _ _ _ _ _ _ _ hs2, bind_ok]
+    exact hs1
+
 end Layered.Check
