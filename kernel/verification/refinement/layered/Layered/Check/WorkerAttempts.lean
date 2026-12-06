@@ -52,7 +52,7 @@ theorem WorkerAttempt.retry_state {ev ctx d value th lim t s nextTerms saved r o
   rw [he'] at hclosed receipt values
   rw [world] at values
   have env' : EnvOK checked.t ev ctx rows := he' ▸ hc' ▸ post.outer.env
-  have nat' := post.outer.nat
+  have nat' := post.outer.toOuter.nat
   rw [world] at nat'
   obtain ⟨hs', hl', hi', nvals, mvals, lvals, nf, mf, lf, envR, closedR, sameWorld, gen, _, holdR, invR, locR⟩ :=
     worker_retry_writeback vf post.outer.store post.outer.levels post.outer.inst env' dead known res hclosed

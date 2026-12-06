@@ -1,7 +1,6 @@
 import Layered.Session.FailureOK
 import Layered.Check.Ctors
 import Layered.Check.Bind
-import Layered.Check.QuoteSound
 import Layered.Check.SubstMeta
 
 /-!
@@ -26,7 +25,7 @@ open Leap.EndStatement (arenaLen arenaCell)
 
 namespace Layered.Session
 
-variable {rows : U32 → Option env.Decl}
+variable {rows : U32 → Option env.Decl} {A : Bool}
 
 theorem slice_to_vec_u32 {s : Slice U32} {v : alloc.vec.Vec U32}
     (h : alloc.slice.Slice.to_vec core.clone.CloneU32 s = Result.ok v) : v.val = s.val := by
@@ -102,57 +101,18 @@ theorem diag_levels_frame (i e len : U32) (vars : alloc.vec.Vec U32) (mentioned 
 
 /-! ### Term writes of the readback -/
 
-/-- What reading a refusal back keeps beyond a quoting step: the checker locals, and the private term arenas, with a
-metadata arena that only grows. -/
-structure ReadbackPost (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine) (G' : Ghost) :
-    Prop extends QuotePost rows G Δ en en' G' where
-  sameLocals : en'.locals = en.locals
-  grow : PrivGrow en.t en'.t
+/-- What reading a refusal back keeps, with native authorization. -/
+abbrev ReadbackPost (rows : U32 → Option env.Decl) := ReadbackPostIn true rows
 
-theorem ReadbackPost.refl {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (hinv : Inv (engineWorld en) G Δ en)
-    (ho : OuterOK rows en) : ReadbackPost rows G Δ en en G :=
-  ⟨QuotePost.refl hinv ho, rfl, PrivGrow.of_outer ho⟩
+theorem _root_.Layered.Check.OuterOKIn.atState {A : Bool} {en : nbe.Engine} (st : nbe.diagnostic.DiagnosticState)
+    (ho : OuterOKIn A rows en) : OuterOKIn A rows (ctl st en) :=
+  { ho with nat := by cases A <;> exact ho.nat }
 
-theorem ReadbackPost.trans {G G1 G2 : Ghost} {Δ : Ctx} {en en1 en2 : nbe.Engine}
-    (h1 : ReadbackPost rows G Δ en en1 G1) (h2 : ReadbackPost rows G1 Δ en1 en2 G2) : ReadbackPost rows G Δ en en2 G2 :=
-  ⟨h1.toQuotePost.trans h2.toQuotePost, h2.sameLocals.trans h1.sameLocals, h1.grow.trans h2.grow⟩
-
-/-- An engine call in the engine's world, as a readback step. -/
-theorem ReadbackPost.of_engine {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (ho : OuterOK rows en)
-    (hp : EnginePost (engineWorld en) G Δ en en' G') : ReadbackPost rows G Δ en en' G' :=
-  ⟨QuotePost.of_engine ho hp, hp.sameLocalsVec, PrivGrow.of_eq ho hp.sameT⟩
-
-/-- A term store write that keeps the private arenas and grows the metadata arena, as a readback step. The overlay
-reads in the grown metadata arena as it did before. -/
-theorem ReadbackPost.of_write {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
-    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hg : PrivGrow en.t t') :
-    ReadbackPost rows G Δ en { en with t := t' } G := by
-  obtain ⟨hinv', ho', hX⟩ := hinv.term_step nativeAuthorizedFrame ho (lv := en.locals) (lb := en.local_binders)
-    (xs := []) (by simp) hg.1.1 hg.1.2.1 hg.1.2.2.1 hg.1.nodesExt hg.1.levelsExt
-    (fun k y hk => hg.2 _ _ (ho.metas k y hk))
-  exact ⟨QuotePost.of_terms hinv' ho' hg.1.nodesExt hg.1.levelsExt hX, rfl, hg⟩
-
-/-- `Terms::node`, as a readback step. -/
-theorem ReadbackPost.node {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : expr_ast.Node} {i : U32} {t' : term.Terms}
-    {r : RawTerm} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
-    (hr : RawOfNode (arenaCell en.t.scope.nodes) n r) (hfree : ∀ v, n = .Free v → en.locals.val ≠ [])
-    (h : term.Terms.node en.t n = Result.ok (i, t')) :
-    ReadbackPost rows G Δ en { en with t := t' } G ∧ i.val < arenaLen t'.scope.nodes ∧ Found t'.scope.nodes n i := by
-  obtain ⟨hp, hlt, hfd⟩ := QuotePost.node nativeAuthorizedFrame hinv ho hr hfree h
-  exact ⟨⟨hp, rfl, node_privGrow ho hr h⟩, hlt, hfd⟩
-
-/-- Interning levels, as a readback step. -/
-theorem ReadbackPost.of_levels {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
-    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hls : LevelSteps en.t t') :
-    ReadbackPost rows G Δ en { en with t := t' } G := by
-  obtain ⟨hinv1, ho1, hX1, hsc, hxL⟩ := hinv.level_step nativeAuthorizedFrame ho hls
-  exact ⟨QuotePost.of_terms hinv1 ho1 (by rw [hsc]; exact ArenaExtends.refl _) hxL hX1, rfl,
-    hls.privGrow ho.store ho.levels ho.inst⟩
-
-theorem ReadbackPost.atState {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
-    (st : nbe.diagnostic.DiagnosticState) (h : ReadbackPost rows G Δ en en' G') :
-    ReadbackPost rows G Δ (ctl st en) (ctl st en') G' :=
-  ⟨QuotePost.atState st h.toQuotePost, h.sameLocals, h.grow⟩
+theorem _root_.Layered.Check.ReadbackPostIn.atState {A : Bool} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
+    (st : nbe.diagnostic.DiagnosticState) (h : ReadbackPostIn A rows G Δ en en' G') :
+    ReadbackPostIn A rows G Δ (ctl st en) (ctl st en') G' :=
+  ⟨Inv.atState st h.inv, h.outer.atState st, h.ext, h.ghost, h.xN, h.xL, h.env, h.context, h.known, h.sameLocals,
+    rfl, h.wx, h.meta, h.generation, h.native, h.verdictKnown, h.grow⟩
 
 /-- Growth of the term arenas between stores that keep their invariants, as private growth. -/
 theorem PrivGrow.of_growth {a b : term.Terms} (hg : TermArenaGrowth a b) (ha : StoreOK a.u.levels a.scope)
@@ -163,18 +123,16 @@ theorem PrivGrow.of_growth {a b : term.Terms} (hg : TermArenaGrowth a b) (ha : S
     hg.metas.cells ha.terms.wf.metaWF hb.terms.wf.metaWF⟩
 
 /-- `quote` on a value that reads in the current frame, as a readback step with its refusal receipt. -/
-theorem quote_readback {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
-    {r : core.result.Result U32 nbe.Failure} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
+theorem quote_readback {A : Bool} {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
+    {r : core.result.Result U32 nbe.Failure} (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
     (hr : ReadsVal (EngineRd en) v a) (hb : a.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
     (h : nbe.Engine.quote en v = Result.ok (r, en')) :
-    ∃ G', ReadbackPost rows G Δ en en' G' ∧ QuoteOut r en' ∧ QuoteClean en' G' Δ (fun W S F => CleanVal W S F a) r ∧
-      ∀ f, r = .Err f → FailureAt G' Δ en' f := by
-  obtain ⟨G', hp, hout, hcl, hfa, hg⟩ := quote_inv nativeAuthorizedFrame hinv ho hr hb ha h
-  obtain ⟨-, -, hloc, -⟩ := quote_sound nativeAuthorizedFrame hinv ho hr hb ha h
-  exact ⟨G', ⟨hp, hloc, hg⟩, hout, hcl, hfa⟩
+    ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ QuoteOut r en' ∧
+      QuoteCleanIn A en' G' Δ (fun W S F => CleanVal W S F a) r ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f :=
+  quote_invIn nativeAuthorizedFrame A hinv ho hr hb ha h
 
 /-- Terms read back below an engine's node arena decode there. -/
-theorem decode_all {en : nbe.Engine} (ho : OuterOK rows en) :
+theorem decode_all {en : nbe.Engine} (ho : OuterOKIn A rows en) :
     ∀ xs : List U32, (∀ x ∈ xs, x.val < arenaLen en.t.scope.nodes) →
       ∃ args, List.Forall₂ (RawTermDenotes (arenaCell en.t.scope.nodes)) xs args
   | [], _ => ⟨[], .nil⟩
@@ -185,14 +143,14 @@ theorem decode_all {en : nbe.Engine} (ho : OuterOK rows en) :
 
 /-- What a run of the readback loop returns, against the engine it started from: a term read back, or a refusal
 carrying its payload. -/
-def DiagOut (rows : U32 → Option env.Decl) (G0 : Ghost) (Δ : Ctx) (en0 : nbe.Engine) :
+def DiagOut (A : Bool) (rows : U32 → Option env.Decl) (G0 : Ghost) (Δ : Ctx) (en0 : nbe.Engine) :
     (U32 × nbe.Engine) ⊕ (core.result.Result U32 nbe.Failure × nbe.Engine) → Prop
-  | .inl (x, en') => ∃ G', ReadbackPost rows G0 Δ en0 en' G' ∧ x.val < arenaLen en'.t.scope.nodes
-  | .inr (r, en') => ∃ G', ReadbackPost rows G0 Δ en0 en' G' ∧
+  | .inl (x, en') => ∃ G', ReadbackPostIn A rows G0 Δ en0 en' G' ∧ x.val < arenaLen en'.t.scope.nodes
+  | .inr (r, en') => ∃ G', ReadbackPostIn A rows G0 Δ en0 en' G' ∧
       (∀ x, r = .Ok x → x.val < arenaLen en'.t.scope.nodes) ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f
 
-theorem DiagOut.pre {G0 G : Ghost} {Δ : Ctx} {en0 en : nbe.Engine} (hq : ReadbackPost rows G0 Δ en0 en G) :
-    ∀ {out}, DiagOut rows G Δ en out → DiagOut rows G0 Δ en0 out
+theorem DiagOut.pre {G0 G : Ghost} {Δ : Ctx} {en0 en : nbe.Engine} (hq : ReadbackPostIn A rows G0 Δ en0 en G) :
+    ∀ {out}, DiagOut A rows G Δ en out → DiagOut A rows G0 Δ en0 out
   | .inl _, ⟨G', h, hl⟩ => ⟨G', hq.trans h, hl⟩
   | .inr _, ⟨G', h, hl, hf⟩ => ⟨G', hq.trans h, hl, hf⟩
 
@@ -206,9 +164,9 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
     ∀ (iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)) (en : nbe.Engine) (mentioned : Usize)
       (values : alloc.vec.Vec U32) out,
       nbe.diagnostic.diagnostic_expr_loop0 iter en i e1 len vars mentioned values s s1 ev c = Result.ok out →
-      ∀ G, Inv (engineWorld en) G Δ en → OuterOK rows en → EnvAt G Δ (EngineRd en) en.d i →
+      ∀ G, Inv (worldIn A en) G Δ en → OuterOKIn A rows en → EnvAt G Δ (EngineRd en) en.d i →
         e1.val < arenaLen en.t.scope.nodes → (∀ x ∈ values.val, x.val < arenaLen en.t.scope.nodes) →
-        DiagOut rows G Δ en out := by
+        DiagOut A rows G Δ en out := by
   partial_induct nbe.diagnostic.diagnostic_expr_loop0
   intro loop ih iter en mentioned values out h G hinv ho henv he1 hvals
   obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
@@ -219,10 +177,10 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
     obtain ⟨⟨e3, e4⟩, hsub, h⟩ := bind_eq_ok h
     obtain ⟨⟨i2, t⟩, hsm, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    have key : ∃ G3, ReadbackPost rows G Δ en e3 G3 ∧ ∃ te, RawTermDenotes (arenaCell e3.t.scope.nodes) e4 te := by
+    have key : ∃ G3, ReadbackPostIn A rows G Δ en e3 G3 ∧ ∃ te, RawTermDenotes (arenaCell e3.t.scope.nodes) e4 te := by
       split at hsub
       · cases Result.ok_injective hsub
-        exact ⟨G, ReadbackPost.refl hinv ho, ho.decodes he1⟩
+        exact ⟨G, ReadbackPostIn.refl hinv ho, ho.decodes he1⟩
       · rename_i hne
         obtain ⟨σ, hrep, -, -⟩ := henv
         obtain ⟨n, hn, hso, -⟩ := hrep.nodeOpt
@@ -293,14 +251,14 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
             simpa using hfin j hj
           · have h1 : xs.length ≤ j := by omega
             rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none h1]
-        obtain ⟨hinv5, ho5, hX5, hsc5, hxL5⟩ := hinv.level_step nativeAuthorizedFrame ho hls5
-        have hq5 : ReadbackPost rows G Δ en { en with t := t' } G := ReadbackPost.of_levels hinv ho hls5
+        obtain ⟨hinv5, ho5, hX5, hsc5, hxL5⟩ := hinv.level_stepIn nativeAuthorizedFrame ho hls5
+        have hq5 : ReadbackPostIn A rows G Δ en { en with t := t' } G := ReadbackPostIn.of_levels nativeAuthorizedFrame hinv ho hls5
         obtain ⟨hxN6, hxL6, hok6, hlw6, hinst6, hraw6⟩ :=
           instantiate_levels_ok ho5.store ho5.levels (vals := us)
             (by
               have h' : ((⟨(back im).slice⟩ : alloc.vec.Vec U32) : List U32) = xs := hs6
               simpa [alloc.vec.Vec.deref, h'] using hxs) ho5.inst hins
-        have hq6 := ReadbackPost.of_write (en := { en with t := t' }) hinv5 ho5
+        have hq6 := ReadbackPostIn.of_write nativeAuthorizedFrame (en := { en with t := t' }) hinv5 ho5
           (PrivGrow.of_growth (terms_instantiate_levels_growth hins) ho5.store ho5.levels hok6 hlw6 hinst6)
         obtain ⟨te, hte⟩ := ho.decodes he1
         obtain ⟨raw', hraw'⟩ := hraw6 te (by simpa [hsc5] using hte)
@@ -310,7 +268,7 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
     obtain ⟨hso, hok', hx, hr⟩ := terms_subst_many_ok hq3.outer.store hte hargs hsm
     have hu : t.u = e3.t.u := by rw [hso]
     have hsg := terms_subst_many_growth hq3.outer.store hte hargs hsm
-    have hq4 := ReadbackPost.of_write hq3.inv hq3.outer
+    have hq4 := ReadbackPostIn.of_write nativeAuthorizedFrame hq3.inv hq3.outer
       (PrivGrow.of_growth ⟨hsg.1, hsg.2, by rw [hu]; exact ArenaGrowth.refl _⟩ hq3.outer.store hq3.outer.levels hok'
         (by rw [hu]; exact hq3.outer.levels) (hq3.outer.inst.scope_grow hso hx))
     obtain ⟨_, hc⟩ := rawTermDenotes_cell hr
@@ -319,9 +277,9 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
     obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
     obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
     have hc : (∃ r, s2 = Sum.inl r) ∨
-        (∃ engine m it v1 G1, s2 = Sum.inr (Sum.inl (engine, m, it, v1)) ∧ ReadbackPost rows G Δ en engine G1 ∧
+        (∃ engine m it v1 G1, s2 = Sum.inr (Sum.inl (engine, m, it, v1)) ∧ ReadbackPostIn A rows G Δ en engine G1 ∧
           v1.val < arenaLen engine.t.scope.nodes) ∨
-        (∃ p, s2 = Sum.inr (Sum.inr p) ∧ DiagOut rows G Δ en (Sum.inr p)) := by
+        (∃ p, s2 = Sum.inr (Sum.inr p) ∧ DiagOut A rows G Δ en (Sum.inr p)) := by
       split at hs2
       · obtain ⟨i2, -, hs2⟩ := bind_eq_ok hs2
         obtain ⟨i3, -, hs2⟩ := bind_eq_ok hs2
@@ -350,7 +308,7 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
           | Err e3 =>
             cases Result.ok_injective hs3'
             cases Result.ok_injective hs2
-            exact .inr (.inr ⟨(.Err e3, en), rfl, G, ReadbackPost.refl hinv ho, ⟨fun _ hx => (by cases hx),
+            exact .inr (.inr ⟨(.Err e3, en), rfl, G, ReadbackPostIn.refl hinv ho, ⟨fun _ hx => (by cases hx),
               fun f hf => (by cases hf; exact FailureOK.of_error (view_lookup_err hr))⟩⟩)
         · cases Result.ok_injective hs2
           exact .inl ⟨_, rfl⟩
@@ -368,7 +326,7 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
     rcases hc with ⟨r, rfl⟩ | ⟨engine, m, it, v1, G1, rfl, hp1, hv1⟩ | ⟨p, rfl, hp⟩
     · obtain ⟨⟨term1, t1⟩, hnode, hs3⟩ := bind_eq_ok hs3
       cases Result.ok_injective hs3
-      obtain ⟨hpn, hlt, -⟩ := ReadbackPost.node hinv ho (n := .«Sort» 0#u32) rfl
+      obtain ⟨hpn, hlt, -⟩ := ReadbackPostIn.node nativeAuthorizedFrame hinv ho (n := .«Sort» 0#u32) rfl
         (fun _ hv => by cases hv) hnode
       obtain ⟨values1, hpv, h⟩ := bind_eq_ok h
       exact DiagOut.pre hpn (ih _ _ _ _ out h G hpn.inv hpn.outer
@@ -387,16 +345,16 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
 depth. -/
 theorem diagnostic_expr_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     {env1 : nbe.EnvId} {e : U32} {r : core.result.Result U32 nbe.Failure}
-    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
+    (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
     (henv : EnvAt G Δ (EngineRd en) en.d env1) (he : e.val < arenaLen en.t.scope.nodes)
     (h : nbe.diagnostic.diagnostic_expr en env1 e = Result.ok (r, en')) :
-    ∃ G', ReadbackPost rows G Δ en en' G' ∧ (∀ x, r = .Ok x → x.val < arenaLen en'.t.scope.nodes) ∧
+    ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ (∀ x, r = .Ok x → x.val < arenaLen en'.t.scope.nodes) ∧
       ∀ f, r = .Err f → FailureAt G' Δ en' f := by
   unfold nbe.diagnostic.diagnostic_expr at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨engine1, hex, h⟩ := bind_eq_ok h
-  have hq1 : ReadbackPost rows G Δ en engine1 G := ReadbackPost.of_engine ho (exact_vars_spec hinv hex).1
+  have hq1 : ReadbackPostIn A rows G Δ en engine1 G := ReadbackPostIn.of_engine ho (exact_vars_spec hinv hex).1
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
@@ -421,7 +379,7 @@ theorem diagnostic_expr_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
 
 /-- The prefix walk of a mismatch (`diagnostic.rs:193-197`) stays among the terms' nodes: an application's
 function is a node of the terms, and any other node is kept. -/
-theorem build_loop_lt {en : nbe.Engine} (ho : OuterOK rows en) :
+theorem build_loop_lt {en : nbe.Engine} (ho : OuterOKIn A rows en) :
     ∀ (iter : core.ops.range.Range Usize) (p q : U32), nbe.diagnostic.build_diagnostic_loop iter en p = Result.ok q →
       p.val < arenaLen en.t.scope.nodes → q.val < arenaLen en.t.scope.nodes := by
   partial_induct nbe.diagnostic.build_diagnostic_loop
@@ -445,20 +403,20 @@ theorem build_loop_lt {en : nbe.Engine} (ho : OuterOK rows en) :
 /-! ### Building the message -/
 
 theorem valAt_post {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V}
-    (hp : ReadbackPost rows G Δ en en' G') (h : ValAt G Δ (EngineRd en) en.d v) : ValAt G' Δ (EngineRd en') en'.d v := by
+    (hp : ReadbackPostIn A rows G Δ en en' G') (h : ValAt G Δ (EngineRd en) en.d v) : ValAt G' Δ (EngineRd en') en'.d v := by
   rw [hp.d]; exact ValAt.mono hp.ext hp.ghost h
 
 theorem envAt_post {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {env1 : nbe.EnvId}
-    (hp : ReadbackPost rows G Δ en en' G') (h : EnvAt G Δ (EngineRd en) en.d env1) :
+    (hp : ReadbackPostIn A rows G Δ en en' G') (h : EnvAt G Δ (EngineRd en) en.d env1) :
     EnvAt G' Δ (EngineRd en') en'.d env1 := by
   rw [hp.d]; exact EnvAt.mono hp.ext hp.ghost h
 
 theorem tyAt_post {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {t : nbe.Ty}
-    (hp : ReadbackPost rows G Δ en en' G') (h : TyAt G Δ (EngineRd en) en.d t) : TyAt G' Δ (EngineRd en') en'.d t := by
+    (hp : ReadbackPostIn A rows G Δ en en' G') (h : TyAt G Δ (EngineRd en) en.d t) : TyAt G' Δ (EngineRd en') en'.d t := by
   rw [hp.d]; exact TyAt.mono hp.ext hp.ghost h
 
 theorem exprAt_post {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {x : nbe.diagnostic.DiagnosticExpr}
-    (hp : ReadbackPost rows G Δ en en' G') (ho : OuterOK rows en)
+    (hp : ReadbackPostIn A rows G Δ en en' G') (ho : OuterOKIn A rows en)
     (h : ExprAt G Δ (EngineRd en) (fun e => e.val < arenaLen en.t.scope.nodes) en.d x) :
     ExprAt G' Δ (EngineRd en') (fun e => e.val < arenaLen en'.t.scope.nodes) en'.d x := by
   rw [hp.d]; exact ExprAt.mono hp.ext hp.ghost (fun _ he => hp.lt ho he) h
@@ -470,19 +428,19 @@ theorem tyOrigin_allows {W : World} {Δ : Ctx} {H : Handles} {t : nbe.Ty} (h : t
   | Term env1 e => exact evalOrigin_allows_of_env h
 
 /-- Quoting a recorded value. -/
-theorem quote_val {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V}
-    {r : core.result.Result U32 nbe.Failure} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
+theorem quote_valIn {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V}
+    {r : core.result.Result U32 nbe.Failure} (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
     (hv : ValAt G Δ (EngineRd en) en.d v) (h : nbe.Engine.quote en v = Result.ok (r, en')) :
-    ∃ G', ReadbackPost rows G Δ en en' G' ∧ QuoteOut r en' ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f := by
+    ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ QuoteOut r en' ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f := by
   obtain ⟨a, hr, hb, ha⟩ := hv
   obtain ⟨G', hp, hout, -, hf⟩ := quote_readback hinv ho hr hb ha h
   exact ⟨G', hp, hout, hf⟩
 
 /-- Evaluating a recorded type. -/
 theorem ty_value_step {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {t : nbe.Ty}
-    {r : core.result.Result nbe.V nbe.Failure} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
+    {r : core.result.Result nbe.V nbe.Failure} (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
     (ht : TyAt G Δ (EngineRd en) en.d t) (h : nbe.Engine.ty_value en t = Result.ok (r, en')) :
-    ∃ G', ReadbackPost rows G Δ en en' G' ∧ (∀ v, r = .Ok v → ValAt G' Δ (EngineRd en') en'.d v) ∧
+    ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ (∀ v, r = .Ok v → ValAt G' Δ (EngineRd en') en'.d v) ∧
       ∀ f, r = .Err f → FailureAt G' Δ en' f := by
   have hrep : ∃ tc, TyRep (EngineRd en) t tc ∧ tc.Below en.d.val ∧ tyAllows G.handles Δ t := by
     cases t with
@@ -490,33 +448,30 @@ theorem ty_value_step {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {t : nbe.Ty}
     | Term env1 e => obtain ⟨σ, hr, hb, ha⟩ := ht; exact ⟨.term σ e, .term hr, hb, ha⟩
   obtain ⟨tc, hr, hb, ha⟩ := hrep
   obtain ⟨G', hp, hok, hf⟩ := ty_value_receipt hinv hr hb ha h
-  have hq := ReadbackPost.of_engine ho hp
-  refine ⟨G', hq, fun v hv => ?_, fun f hf' => FailureIn.arena hq.outer ?_⟩
-  · obtain ⟨b, hrb, hsc, hus⟩ := hok v hv
-    exact ⟨b, hrb, by rw [hp.sameD]; exact hsc _ hb, hus Δ (tyOrigin_allows ha)⟩
-  · rw [(ho.of_post hp).2]
-    exact hf f hf'
+  refine ⟨G', ReadbackPostIn.of_engine ho hp, fun v hv => ?_, fun f hf' => FailureAt.of_engineIn ho hp (hf f hf')⟩
+  obtain ⟨b, hrb, hsc, hus⟩ := hok v hv
+  exact ⟨b, hrb, by rw [hp.sameD]; exact hsc _ hb, hus Δ (tyOrigin_allows ha)⟩
 
 /-- `diagnostic_term` (`diagnostic.rs:168-182`) on a recorded expression. -/
 theorem diagnostic_term_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     {x : nbe.diagnostic.DiagnosticExpr} {r : core.result.Result U32 nbe.Failure}
-    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
+    (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
     (hx : ExprAt G Δ (EngineRd en) (fun e => e.val < arenaLen en.t.scope.nodes) en.d x)
     (h : nbe.diagnostic.diagnostic_term en x = Result.ok (r, en')) :
-    ∃ G', ReadbackPost rows G Δ en en' G' ∧ (∀ y, r = .Ok y → y.val < arenaLen en'.t.scope.nodes) ∧
+    ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ (∀ y, r = .Ok y → y.val < arenaLen en'.t.scope.nodes) ∧
       ∀ f, r = .Err f → FailureAt G' Δ en' f := by
   unfold nbe.diagnostic.diagnostic_term at h
   cases x with
-  | Value v => exact quote_val hinv ho hx h
+  | Value v => exact quote_valIn hinv ho hx h
   | Source env1 e => exact diagnostic_expr_frame hinv ho hx.1 hx.2 h
   | Application f a =>
     obtain ⟨⟨r1, engine1⟩, hq1, h⟩ := bind_eq_ok h
-    obtain ⟨G1, hp1, hout1, hf1⟩ := quote_val hinv ho hx.1 hq1
+    obtain ⟨G1, hp1, hout1, hf1⟩ := quote_valIn hinv ho hx.1 hq1
     cases r1 with
     | Err _ => cases Result.ok_injective h; exact ⟨G1, hp1, fun _ hy => (by cases hy), hf1⟩
     | Ok val =>
       obtain ⟨⟨r2, engine2⟩, hq2, h⟩ := bind_eq_ok h
-      obtain ⟨G2, hp2, hout2, hf2⟩ := quote_val hp1.inv hp1.outer (valAt_post hp1 hx.2) hq2
+      obtain ⟨G2, hp2, hout2, hf2⟩ := quote_valIn hp1.inv hp1.outer (valAt_post hp1 hx.2) hq2
       cases r2 with
       | Err _ => cases Result.ok_injective h; exact ⟨G2, hp1.trans hp2, fun _ hy => (by cases hy), hf2⟩
       | Ok val1 =>
@@ -525,41 +480,41 @@ theorem diagnostic_term_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
         unfold term.Terms.app at happ
         obtain ⟨rv, hrv⟩ := hp2.outer.decodes (hp2.lt hp1.outer (hout1 val rfl))
         obtain ⟨rv1, hrv1⟩ := hp2.outer.decodes (hout2 val1 rfl)
-        obtain ⟨hp3, hlt, -⟩ := ReadbackPost.node hp2.inv hp2.outer (n := .App val val1)
+        obtain ⟨hp3, hlt, -⟩ := ReadbackPostIn.node nativeAuthorizedFrame hp2.inv hp2.outer (n := .App val val1)
           ⟨rv, rv1, rfl, hrv, hrv1⟩ (fun _ hv => by cases hv) happ
         exact ⟨G2, (hp1.trans hp2).trans hp3, fun y hy => (by cases hy; exact hlt), fun _ hf => (by cases hf)⟩
   | Projection v n i =>
     obtain ⟨⟨r1, engine1⟩, hq1, h⟩ := bind_eq_ok h
-    obtain ⟨G1, hp1, hout1, hf1⟩ := quote_val hinv ho hx hq1
+    obtain ⟨G1, hp1, hout1, hf1⟩ := quote_valIn hinv ho hx hq1
     cases r1 with
     | Err _ => cases Result.ok_injective h; exact ⟨G1, hp1, fun _ hy => (by cases hy), hf1⟩
     | Ok val =>
       obtain ⟨⟨i', t⟩, hnode, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
       obtain ⟨rv, hrv⟩ := hp1.outer.decodes (hout1 val rfl)
-      obtain ⟨hp2, hlt, -⟩ := ReadbackPost.node hp1.inv hp1.outer (n := .Proj n i val)
+      obtain ⟨hp2, hlt, -⟩ := ReadbackPostIn.node nativeAuthorizedFrame hp1.inv hp1.outer (n := .Proj n i val)
         ⟨rv, rfl, hrv⟩ (fun _ hv => by cases hv) hnode
       exact ⟨G1, hp1.trans hp2, fun y hy => (by cases hy; exact hlt), fun _ hf => (by cases hf)⟩
 
 /-- `build_diagnostic` (`diagnostic.rs:184-282`) on a kind whose payload reads at the engine's state. -/
 theorem build_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     {kind : nbe.diagnostic.DiagnosticKind} {r : core.result.Result (error_ast.Error error.Diagnostic) nbe.Failure}
-    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
+    (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
     (hk : KindAt G Δ (EngineRd en) (fun e => e.val < arenaLen en.t.scope.nodes) en.d kind)
     (h : nbe.diagnostic.build_diagnostic en kind = Result.ok (r, en')) :
-    ∃ G', ReadbackPost rows G Δ en en' G' ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f := by
+    ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f := by
   unfold nbe.diagnostic.build_diagnostic at h
   obtain ⟨lctx, -, h⟩ := bind_eq_ok h
   cases kind with
   | Mismatch m =>
     obtain ⟨hdom, hat, hty, henv, he⟩ := hk
     obtain ⟨⟨r1, e1⟩, hq1, h⟩ := bind_eq_ok h
-    obtain ⟨G1, hp1, -, hf1⟩ := quote_val hinv ho hdom hq1
+    obtain ⟨G1, hp1, -, hf1⟩ := quote_valIn hinv ho hdom hq1
     cases r1 with
     | Err _ => cases Result.ok_injective h; exact ⟨G1, hp1, fun _ hf => (by cases hf; exact hf1 _ rfl)⟩
     | Ok val =>
       obtain ⟨⟨r2, e2⟩, hq2, h⟩ := bind_eq_ok h
-      obtain ⟨G2, hp2, -, hf2⟩ := quote_val hp1.inv hp1.outer (valAt_post hp1 hat) hq2
+      obtain ⟨G2, hp2, -, hf2⟩ := quote_valIn hp1.inv hp1.outer (valAt_post hp1 hat) hq2
       have hp12 := hp1.trans hp2
       cases r2 with
       | Err _ => cases Result.ok_injective h; exact ⟨G2, hp12, fun _ hf => (by cases hf; exact hf2 _ rfl)⟩
@@ -571,7 +526,7 @@ theorem build_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
         | Err _ => cases Result.ok_injective h; exact ⟨G3, hp13, fun _ hf => (by cases hf; exact hf3 _ rfl)⟩
         | Ok val2 =>
           obtain ⟨⟨r4, e4⟩, hq4, h⟩ := bind_eq_ok h
-          obtain ⟨G4, hp4, -, hf4⟩ := quote_val hp3.inv hp3.outer (hv3 val2 rfl) hq4
+          obtain ⟨G4, hp4, -, hf4⟩ := quote_valIn hp3.inv hp3.outer (hv3 val2 rfl) hq4
           have hp14 := hp13.trans hp4
           cases r4 with
           | Err _ => cases Result.ok_injective h; exact ⟨G4, hp14, fun _ hf => (by cases hf; exact hf4 _ rfl)⟩
@@ -599,12 +554,12 @@ theorem build_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
       exact ⟨G1, hp1, fun _ hf => (by cases hf)⟩
   | ExprTypeMismatch a b | LetTypeMismatch _ a b =>
     obtain ⟨⟨r1, engine1⟩, hq1, h⟩ := bind_eq_ok h
-    obtain ⟨G1, hp1, -, hf1⟩ := quote_val hinv ho hk.1 hq1
+    obtain ⟨G1, hp1, -, hf1⟩ := quote_valIn hinv ho hk.1 hq1
     cases r1 with
     | Err _ => cases Result.ok_injective h; exact ⟨G1, hp1, fun _ hf => (by cases hf; exact hf1 _ rfl)⟩
     | Ok val =>
       obtain ⟨⟨r2, engine2⟩, hq2, h⟩ := bind_eq_ok h
-      obtain ⟨G2, hp2, -, hf2⟩ := quote_val hp1.inv hp1.outer (valAt_post hp1 hk.2) hq2
+      obtain ⟨G2, hp2, -, hf2⟩ := quote_valIn hp1.inv hp1.outer (valAt_post hp1 hk.2) hq2
       cases r2 with
       | Err _ =>
         cases Result.ok_injective h
@@ -627,13 +582,13 @@ theorem build_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
       | Err _ => cases Result.ok_injective h; exact ⟨G2, hp12, fun _ hf => (by cases hf; exact hf2 _ rfl)⟩
       | Ok val1 =>
         obtain ⟨⟨r3, engine3⟩, hq3, h⟩ := bind_eq_ok h
-        obtain ⟨G3, hp3, -, hf3⟩ := quote_val hp2.inv hp2.outer (hv2 val1 rfl) hq3
+        obtain ⟨G3, hp3, -, hf3⟩ := quote_valIn hp2.inv hp2.outer (hv2 val1 rfl) hq3
         have hp13 := hp12.trans hp3
         cases r3 with
         | Err _ => cases Result.ok_injective h; exact ⟨G3, hp13, fun _ hf => (by cases hf; exact hf3 _ rfl)⟩
         | Ok val2 =>
           obtain ⟨⟨r4, engine4⟩, hq4, h⟩ := bind_eq_ok h
-          obtain ⟨G4, hp4, -, hf4⟩ := quote_val hp3.inv hp3.outer (valAt_post hp13 hv) hq4
+          obtain ⟨G4, hp4, -, hf4⟩ := quote_valIn hp3.inv hp3.outer (valAt_post hp13 hv) hq4
           cases r4 with
           | Err _ =>
             cases Result.ok_injective h
@@ -656,10 +611,10 @@ theorem exception_binders_frame {Δ : Ctx}
       (engine : nbe.Engine) (result : core.result.Result (error_ast.Error error.Diagnostic) nbe.Failure) out,
       nbe.diagnostic.exception_loop0_loop0 iter engine ds saved result e c sn sm e1 c1 sn2 sm2 e2 c2 =
         Result.ok out →
-      ∀ G0 G, ReadbackPost rows G0 Δ en (ctl (stateOf en) engine) G →
+      ∀ G0 G, ReadbackPostIn A rows G0 Δ en (ctl (stateOf en) engine) G →
         (∀ b ∈ iter.val, ValAt G Δ (EngineRd engine) b.1.d b.2.1) →
         (∀ f, result = .Err f → FailureAt G Δ engine f) →
-        ∃ G', ReadbackPost rows G0 Δ en (ctl (stateOf en) out.1) G' ∧
+        ∃ G', ReadbackPostIn A rows G0 Δ en (ctl (stateOf en) out.1) G' ∧
           ∀ f, out.2 = .Err f → FailureAt G' Δ out.1 f := by
   partial_induct nbe.diagnostic.exception_loop0_loop0
   intro loop ih iter engine result out h G0 G hqp hbs hres
@@ -672,14 +627,14 @@ theorem exception_binders_frame {Δ : Ctx}
     obtain ⟨engine1, hr1, h⟩ := bind_eq_ok h
     cases restore_eq hr1
     have hb0 : ValAt G Δ (EngineRd engine) st.d dom := hbs (st, dom, binder) (by rw [he]; exact .head _)
-    have hinvS : Inv (engineWorld (ctl st engine)) G Δ (ctl st engine) := by
+    have hinvS : Inv (worldIn A (ctl st engine)) G Δ (ctl st engine) := by
       have := Inv.atState (en := ctl (stateOf en) engine) st hqp.inv
       exact this
-    have hoS : OuterOK rows (ctl st engine) := by
-      have := OuterOK.atState (en := ctl (stateOf en) engine) st hqp.outer
+    have hoS : OuterOKIn A rows (ctl st engine) := by
+      have := OuterOKIn.atState (en := ctl (stateOf en) engine) st hqp.outer
       exact this
     obtain ⟨⟨e3, iter2, result1⟩, hstep, hrec⟩ := bind_eq_ok h
-    have key : ∃ G1, ReadbackPost rows G Δ (ctl st engine) e3 G1 ∧ iter2 = iter1 ∧
+    have key : ∃ G1, ReadbackPostIn A rows G Δ (ctl st engine) e3 G1 ∧ iter2 = iter1 ∧
         ∀ f, result1 = .Err f → FailureAt G1 Δ e3 f := by
       cases result with
       | Ok error1 =>
@@ -699,21 +654,21 @@ theorem exception_binders_frame {Δ : Ctx}
             cases Result.ok_injective hq
             exact ⟨G1, hp, rfl, fun f hf' => by cases hf'; exact hf _ rfl⟩
         · cases Result.ok_injective hq
-          exact ⟨G, ReadbackPost.refl hinvS hoS, rfl, fun f hf' => by cases hf'⟩
+          exact ⟨G, ReadbackPostIn.refl hinvS hoS, rfl, fun f hf' => by cases hf'⟩
       | Err failure =>
         obtain ⟨failure1, hbf, hstep⟩ := bind_eq_ok hstep
         have hf1 := binder_failure_failureOK (en := ctl st engine) (hres failure rfl) hb0 hbf
         cases binder with
         | none =>
           cases Result.ok_injective hstep
-          exact ⟨G, ReadbackPost.refl hinvS hoS, rfl, fun f hf' => by cases hf'; exact hf1⟩
+          exact ⟨G, ReadbackPostIn.refl hinvS hoS, rfl, fun f hf' => by cases hf'; exact hf1⟩
         | some binder1 =>
           obtain ⟨failure2, hsb, hstep⟩ := bind_eq_ok hstep
           cases Result.ok_injective hstep
-          exact ⟨G, ReadbackPost.refl hinvS hoS, rfl, fun f hf' => by cases hf'; exact source_binder_failureOK hf1 hsb⟩
+          exact ⟨G, ReadbackPostIn.refl hinvS hoS, rfl, fun f hf' => by cases hf'; exact source_binder_failureOK hf1 hsb⟩
     obtain ⟨G1, hp, rfl, hf1⟩ := key
-    have hqp1 : ReadbackPost rows G0 Δ en (ctl (stateOf en) e3) G1 := by
-      have := ReadbackPost.atState (en := ctl st engine) (stateOf en) hp
+    have hqp1 : ReadbackPostIn A rows G0 Δ en (ctl (stateOf en) e3) G1 := by
+      have := ReadbackPostIn.atState (en := ctl st engine) (stateOf en) hp
       exact hqp.trans this
     exact ih _ e3 result1 out hrec G0 G1 hqp1
       (fun b hb => ValAt.mono hp.ext hp.ghost (hbs b (by rw [he]; exact .tail _ hb))) hf1
@@ -724,8 +679,8 @@ replacement refusal. The engine it returns extends the one it was given. -/
 theorem exception_frame {Δ : Ctx} :
     ∀ (e : nbe.Engine) (f : nbe.Failure) (e1 : env.Environment) (c : synthetic.Context) out,
       nbe.diagnostic.exception_loop0 e f e1 c = Result.ok out →
-      ∀ G, Inv (engineWorld e) G Δ e → OuterOK rows e → FailureAt G Δ e f →
-        ∃ G', ReadbackPost rows G Δ e out.2 G' := by
+      ∀ G, Inv (worldIn A e) G Δ e → OuterOKIn A rows e → FailureAt G Δ e f →
+        ∃ G', ReadbackPostIn A rows G Δ e out.2 G' := by
   partial_induct nbe.diagnostic.exception_loop0
   intro loop ih e f e1 c out h G hinv ho hf
   obtain ⟨sres, hsres, h⟩ := bind_eq_ok h
@@ -741,7 +696,7 @@ theorem exception_frame {Δ : Ctx} :
     obtain ⟨engine, hre, hsres⟩ := bind_eq_ok hsres
     cases restore_eq hre
     obtain ⟨⟨result, engine1⟩, hb, hsres⟩ := bind_eq_ok hsres
-    obtain ⟨G1, hp1, hr1⟩ := build_frame (Inv.atState p.state hinv) (OuterOK.atState p.state ho) hf.1 hb
+    obtain ⟨G1, hp1, hr1⟩ := build_frame (Inv.atState p.state hinv) (OuterOKIn.atState p.state ho) hf.1 hb
     obtain ⟨iter, hit, hsres⟩ := bind_eq_ok hsres
     have hiv : iter.val = p.binders.val := by
       unfold alloc.vec.IntoIteratorVec.into_iter at hit
@@ -750,8 +705,8 @@ theorem exception_frame {Δ : Ctx} :
     obtain ⟨⟨e2, result1⟩, hloop, hsres⟩ := bind_eq_ok hsres
     obtain ⟨engine2, hre2, hsres⟩ := bind_eq_ok hsres
     cases restore_eq hre2
-    have hqp1 : ReadbackPost rows G Δ e (ctl (stateOf e) engine1) G1 := by
-      have := ReadbackPost.atState (en := ctl p.state e) (stateOf e) hp1
+    have hqp1 : ReadbackPostIn A rows G Δ e (ctl (stateOf e) engine1) G1 := by
+      have := ReadbackPostIn.atState (en := ctl p.state e) (stateOf e) hp1
       exact this
     obtain ⟨G2, hqp2, hf2⟩ := exception_binders_frame (en := e) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hloop G G1 hqp1
       (fun b hb => ValAt.mono hp1.ext hp1.ghost (hf.2 b (by rw [← hiv]; exact hb))) hr1
@@ -767,10 +722,10 @@ theorem exception_frame {Δ : Ctx} :
 
 /-- `verdict` (`diagnostic.rs`) on a refusal: with a native verdict already wanted it returns the engine as it is;
 otherwise it reads the refusal back. Either way the engine it returns extends the one it was given. -/
-theorem verdict_frame {G : Ghost} {Δ : Ctx}
+theorem verdict_frameIn {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {T : Type} {f : nbe.Failure} {r : core.result.Result T (error_ast.Error error.Diagnostic)}
-    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hf : FailureAt G Δ en f)
-    (h : nbe.diagnostic.verdict en (.Err f) = Result.ok (r, en')) : ∃ G', ReadbackPost rows G Δ en en' G' := by
+    (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en) (hf : FailureAt G Δ en f)
+    (h : nbe.diagnostic.verdict en (.Err f) = Result.ok (r, en')) : ∃ G', ReadbackPostIn A rows G Δ en en' G' := by
   unfold nbe.diagnostic.verdict at h
   obtain ⟨o, ho', h⟩ := bind_eq_ok h
   dsimp only at h
@@ -793,5 +748,18 @@ theorem verdict_frame {G : Ghost} {Δ : Ctx}
       cases Result.ok_injective h
       exact ⟨G', hp⟩
 
+/-- `quote` on a recorded value, with native authorization. -/
+theorem quote_val {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V}
+    {r : core.result.Result U32 nbe.Failure} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
+    (hv : ValAt G Δ (EngineRd en) en.d v) (h : nbe.Engine.quote en v = Result.ok (r, en')) :
+    ∃ G', ReadbackPost rows G Δ en en' G' ∧ QuoteOut r en' ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f :=
+  quote_valIn (A := true) hinv (ho.toIn true) hv h
+
+/-- `verdict` on a refusal, with native authorization. -/
+theorem verdict_frame {G : Ghost} {Δ : Ctx}
+    {en en' : nbe.Engine} {T : Type} {f : nbe.Failure} {r : core.result.Result T (error_ast.Error error.Diagnostic)}
+    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hf : FailureAt G Δ en f)
+    (h : nbe.diagnostic.verdict en (.Err f) = Result.ok (r, en')) : ∃ G', ReadbackPost rows G Δ en en' G' :=
+  verdict_frameIn (A := true) hinv (ho.toIn true) hf h
 
 end Layered.Session

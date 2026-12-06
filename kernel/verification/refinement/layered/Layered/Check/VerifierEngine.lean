@@ -1,6 +1,7 @@
 import Layered.Check.KnownResolutions
 import Layered.Check.QuotientDeclare
 import Layered.Nbe.Physical.InitEngine
+import Layered.Check.WorldIn
 
 /-! The default verifier engine starts in an empty frame in a world with native authorization disabled. -/
 
@@ -10,8 +11,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
-
-def natFree (W : World) : World := { W with authorized := fun _ => False }
 
 theorem verifier_engine_inv {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {kn : nbe.Known} {hb : U64} {depth : U32} {en₀ : nbe.Engine} {rows : U32 → Option env.Decl}
