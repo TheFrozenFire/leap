@@ -1,3 +1,4 @@
+import Layered.Check.VerifierFrameTheorem
 import Layered.Check.WorkerAttempts
 import Layered.Check.WorkerEpilogue
 import LeapRefinement.Host.DiagnosticMapErr
@@ -165,8 +166,7 @@ theorem flush_workers
       h.wait = Result.ok (.Ok r) → ∃ b, inst.call_once f () = Result.ok (r, b))
     (catchWorker : ∀ {S O A F : Type} (inst : core.ops.function.FnOnce F (S × O) (A × O)) (s : S) (o o' : O) (f : F) (a : A),
       parse.catch_worker inst s o f = Result.ok (.Ok a, o') → inst.call_once f (s, o) = Result.ok (a, o'))
-    (arc : ArcGetMutLaw)
-    (vf : VerifierFrame)
+    (arc : ArcBaseGetMutLaw)
     {a b : parse.Input} {rows ownerCtx} (hs : StoreOK a.t.u.levels a.t.scope) (hl : LevelArenaWF a.t.u.levels) (hi : InstOK a.t)
     (tables : FlushNameTablesOK a.env) (env : EnvOK a.t a.env ownerCtx rows) (batch : a.pending_batch = none)
     (entries : ∀ s ∈ a.stores.val, StorePoolEntryOK a rows s)
@@ -181,7 +181,7 @@ theorem flush_workers
     (∀ s ∈ b.stores.val, StorePoolEntryOK b rows s) ∧
       ∀ job ∈ a.jobs.val, DeclDerivesCert (staticWorld b.t b.env job.context job.context.known) job.decl job.value job.theorem := by
   have mapErr := fun r t out h => @settle_map_err r t out h
-  obtain ⟨_, _, emptyJobs, _, noBatch, frame⟩ := flush_owner_frame pool (fun _ _ _ => arc _ _ _) mapErr hs hl hi tables env run
+  obtain ⟨_, _, emptyJobs, _, noBatch, frame⟩ := flush_owner_frame pool arc mapErr hs hl hi tables env run
   have reset := (flush_verdict_fields mapErr run).1
   obtain ⟨_, _, _, _, _, _, _, _, first, second, before, mid, after⟩ := flush_ok (fun _ _ _ h => (mapErr _ _ _ h).1) run
   obtain ⟨_, firstEq⟩ := finish_without_batch_eq mapErr batch before
@@ -193,7 +193,7 @@ theorem flush_workers
   obtain ⟨pb, tBase, installed, _, sameJobs, pbD, pbM, pbN, pbK, pbEnv, _, _, _, _, _, _, secondTables,
     secondEnv, _, _, _, _, _, _, _, _, _, _, _, _, baseN, _, baseL, _, secondStore, secondLevels, secondInst,
     _, _, _, remaining, worker⟩ := submit_jobs_ok (inp := {a with transaction_failed := true})
-      (inp' := {second with transaction_failed := true}) pool (fun _ _ _ => arc _ _ _) (StorePoolEntryOK a rows)
+      (inp' := {second with transaction_failed := true}) pool arc (StorePoolEntryOK a rows)
       (fun _ _ clone seed => .inl (seed_pool_with_holder base clone seed)) entries hs hl hi tables submit
   have kept (s) (entry : StorePoolEntryOK a rows s) := frame.pool_entry hl reset emptyJobs noBatch entry
   have waited {d : parse.Dispatched} (hd : d ∈ second.pending.val) {s lr pan cov}
@@ -224,7 +224,7 @@ theorem flush_workers
       obtain ⟨_, denotes, _⟩ := closedTerm
       obtain ⟨_, cell, _⟩ := rawDenotes_children denotes
       exact arenaCell_some_lt sf.terms.nodesWF (hn _ _ cell)
-    obtain ⟨post, coverage⟩ := worker_entry_returns ri catchWorker vf saved sf lf if_ ⟨pn,pm,pl⟩ ⟨tn,tm,tl⟩
+    obtain ⟨post, coverage⟩ := worker_entry_returns ri catchWorker (verifierFrame_of_base arc) saved sf lf if_ ⟨pn,pm,pl⟩ ⟨tn,tm,tl⟩
       (closed.snapshot nc pbD pbM pbK) (fun j mem => by
         obtain ⟨_, kj, safe, dead, _, _, nat, ty, val⟩ := jobFacts j (sameJobs ▸ mem)
         refine ⟨(reader mem).1, fun i text o ht hv => (resolve_dead _ _ _ _ dead).trans (kj i text o ht hv), safe, dead,
