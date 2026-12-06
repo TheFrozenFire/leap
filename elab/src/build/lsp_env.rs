@@ -694,9 +694,20 @@ impl LspBase {
 }
 
 impl LspBase {
-    /// Ready the base for forking workers, as the build's zygote readies itself for its lanes: the memory its loading
-    /// freed returned, and its file mappings noted.
+    /// Ready the base for forking workers, as the build's zygote readies itself for its lanes: the images' import
+    /// caches built, every module's parser entries read, the info indices finished, so that the workers inherit them
+    /// instead of each building its own; then the clean pages of the images released, the memory the loading freed
+    /// returned, and the file mappings noted.
     pub(crate) fn prepare_forks(&mut self) {
+        let cx = &mut self.cx;
+        lean_meta::build_image_caches(&mut cx.e);
+        {
+            let mut src = Src::new(&mut cx.e, None);
+            cx.ps.compile_modules(&mut src, &cx.export);
+        }
+        cx.e.m.info.prepare_for_fork(&cx.e.m.st.names);
+        lean_meta::release_image_pages(&mut cx.e);
+        cx.e.m.st.ex.release_file_pages();
         lean_meta::note_file_mappings();
         crate::elab::return_freed_memory();
     }
