@@ -23,14 +23,14 @@ theorem u32s_frame (hs : SinkFollows wi si abs) {x x' : Kernel.flat.writer.Write
     SecFrame abs (· = id.val - 1) x x' := by
   intro d0 c0 hx
   obtain ⟨hge, -, hx'⟩ := writer_u32s hs hx h
-  exact ⟨_, _, hx', openAt_length_ge, fun j hj => by rw [secView_put hge, if_neg hj]⟩
+  exact ⟨_, _, hx', openAt_length_ge, fun j hj => by rw [secView_put hge, ite_eq_right hj]⟩
 
 theorem u64s_frame (hs : SinkFollows wi si abs) {x x' : Kernel.flat.writer.Writer W} {id : Usize}
     {words : Slice U64} (h : Kernel.flat.writer.Writer.u64s wi si x id words = Result.ok (.Ok (), x')) :
     SecFrame abs (· = id.val - 1) x x' := by
   intro d0 c0 hx
   obtain ⟨hge, -, hx'⟩ := writer_u64s hs hx h
-  exact ⟨_, _, hx', openAt_length_ge, fun j hj => by rw [secView_put hge, if_neg hj]⟩
+  exact ⟨_, _, hx', openAt_length_ge, fun j hj => by rw [secView_put hge, ite_eq_right hj]⟩
 
 theorem SecFrame.same {S : Nat → Prop} {x y z : Kernel.flat.writer.Writer W}
     (h : SecFrame abs S x y) (h' : SecFrame abs S y z) : SecFrame abs S x z :=
@@ -64,6 +64,108 @@ theorem levels_loop_frame (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input
       simp only [uncurry_apply_pair] at h
       cases u
       exact (u32s_frame hs hw).same (ih _ _ _ _ _ h)
+
+/-- `write_meta`'s loop over a fresh image writes only the metadata sections. -/
+theorem meta_loop_frame (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input} :
+    ∀ (out : Kernel.flat.writer.Writer W) (ms : Usize) (mec : U32) (me : alloc.vec.Vec U64)
+      (st : Kernel.scope_backend.Storage) (iter : core.ops.range.Range Usize) out',
+      Kernel.snapshot.encode.write_meta_loop wi si out inp none ms mec me st iter =
+        Result.ok (Sum.inr (.Ok (), out')) →
+      SecFrame abs (fun j => j = Kernel.flat.META.val - 1 ∨ j = Kernel.flat.META_ESC.val - 1) out out' := by
+  partial_induct Kernel.snapshot.encode.write_meta_loop
+  intro f ih out ms mec me st iter out' h
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  simp only [uncurry_apply_pair] at h
+  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    simp only [Std.bind_ok] at hs1
+    obtain ⟨⟨r, out2⟩, hw, hs1⟩ := bind_eq_ok hs1
+    simp only [uncurry_apply_pair] at hs1
+    cases Result.ok_injective hs1
+    simp only at h
+    have hh := Result.ok_injective h
+    simp only [Sum.inr.injEq, Prod.mk.injEq] at hh
+    obtain ⟨rfl, rfl⟩ := hh
+    exact (u64s_frame hs hw).mono fun j hj => Or.inr hj
+  | some i1 =>
+    obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨m, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨loose, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨mask, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨s4, hs4, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨s5, hs5, hs1⟩ := bind_eq_ok hs1
+    -- the fast path writes one `META` word and continues, or falls back to the escape
+    have h3 : (∃ out1 x, s3 = Sum.inr (Sum.inl (out1, x)) ∧
+        SecFrame abs (fun j => j = Kernel.flat.META.val - 1) out out1) ∨
+        (∃ it, s3 = Sum.inl it) ∨ (∃ r out1, s3 = Sum.inr (Sum.inr (r, out1)) ∧ r ≠ .Ok ()) := by
+      split at hs3
+      · obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        split at hs3
+        · obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+          split at hs3
+          · obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨⟨r, out1⟩, hw, hs3⟩ := bind_eq_ok hs3
+            simp only [uncurry_apply_pair] at hs3
+            cases r with
+            | Ok u =>
+              cases u
+              exact Or.inl ⟨out1, _, (Result.ok_injective hs3).symm, u32s_frame hs hw⟩
+            | Err e => exact Or.inr (Or.inr ⟨_, _, (Result.ok_injective hs3).symm, by simp⟩)
+          · exact Or.inr (Or.inl ⟨_, (Result.ok_injective hs3).symm⟩)
+        · exact Or.inr (Or.inl ⟨_, (Result.ok_injective hs3).symm⟩)
+      · exact Or.inr (Or.inl ⟨_, (Result.ok_injective hs3).symm⟩)
+    have h4 : (∃ out1 rest, s4 = Sum.inl (out1, rest) ∧
+        SecFrame abs (fun j => j = Kernel.flat.META.val - 1) out out1) ∨
+        (∃ r out1, s4 = Sum.inr (r, out1) ∧ r ≠ .Ok ()) := by
+      rcases h3 with ⟨out1, x, rfl, hf⟩ | ⟨it, rfl⟩ | ⟨r, out1, rfl, hr⟩
+      · simp only at hs4
+        exact Or.inl ⟨out1, _, (Result.ok_injective hs4).symm, hf⟩
+      · simp only at hs4
+        obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+        obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+        obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+        obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+        obtain ⟨⟨r1, out1⟩, hw, hs4⟩ := bind_eq_ok hs4
+        simp only [uncurry_apply_pair] at hs4
+        cases r1 with
+        | Ok u =>
+          simp only at hs4
+          obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+          obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+          obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+          obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+          obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+          obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+          obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+          cases u
+          exact Or.inl ⟨out1, _, (Result.ok_injective hs4).symm, u32s_frame hs hw⟩
+        | Err e =>
+          simp only at hs4
+          exact Or.inr ⟨_, _, (Result.ok_injective hs4).symm, by simp⟩
+      · simp only at hs4
+        exact Or.inr ⟨r, out1, (Result.ok_injective hs4).symm, hr⟩
+    rcases h4 with ⟨out1, rest, rfl, hf⟩ | ⟨r, out1, rfl, hr⟩
+    · simp only [uncurry_apply_pair] at hs5
+      cases Result.ok_injective hs5
+      simp only at hs1
+      cases Result.ok_injective hs1
+      simp only [uncurry_apply_pair] at h
+      exact (hf.mono fun j hj => Or.inl hj).same (ih _ _ _ _ _ _ _ h)
+    · simp only at hs5
+      cases Result.ok_injective hs5
+      simp only at hs1
+      cases Result.ok_injective hs1
+      simp only at h
+      exact absurd (Result.ok_injective h) (by simp)
 
 end frames
 
