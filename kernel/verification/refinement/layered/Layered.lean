@@ -117,6 +117,8 @@ import Layered.Nbe.Sound.WorldAgreesWitness
 import Layered.Terms.Import
 import ReleaseAudit.Claims
 import ReleaseAudit.Coverage
+import Layered.Check.LoadedHolder
+import Layered.Check.DeclsFrame
 
 /-!
 # Layered Verification Root Target
@@ -126,5 +128,3 @@ builds the entire layered kernel verification library in one target.
 -/
 
 #audit_library_axioms
-import Layered.Check.LoadedHolder
-import Layered.Check.DeclsFrame
