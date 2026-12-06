@@ -125,10 +125,9 @@ crate::prim! {
     /// `Lean.Json.compress.go (acc) (q)`: its work queue `{ kinds, values, keys }`.
     fn compress_go(rt, acc: Obj<Str>, q: Obj) -> Obj<Str> {
         let (acc, q) = (acc.borrow(), q.borrow());
-        let field = |i| q.field(i).downcast::<Array<Any>>().map_err(crate::interp::Trap);
-        let kinds = field(0)?.iter().map(|k| k.unbox()).collect();
+        let kinds = q.field(0).as_array().ok_or_else(|| crate::interp::Trap("a compress queue's kinds".into()))?.iter().map(|k| k.unbox()).collect();
         let values = q.field(1).check_shape::<Array<Json>>().map_err(crate::interp::Trap)?.iter().collect();
-        let keys = q.field(2).downcast::<Array<Str>>().map_err(crate::interp::Trap)?.iter().collect();
+        let keys = q.field(2).check_shape::<Array<Str>>().map_err(crate::interp::Trap)?.iter().collect();
         let queue = Queue { kinds, values, keys };
         Ok(Obj::string_of(&queue.render(acc.as_str().to_owned())))
     }

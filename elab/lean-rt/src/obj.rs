@@ -2844,9 +2844,17 @@ impl<'a> Ref<'a> {
     }
 }
 
+impl<'a> Ref<'a> {
+    /// The value as an array of erased elements, when it is an array.
+    #[inline(always)]
+    pub fn as_array(self) -> Option<Ref<'a, crate::view::Array<Any>>> {
+        (self.object_kind() == ObjKind::Array).then_some(Ref(self.0, std::marker::PhantomData))
+    }
+}
+
 impl Obj<crate::view::Array<Any>> {
-    /// The array as one of `T`s, each element checked to be one in its outermost object ([`Ref::downcast`]): for
-    /// elements whose contents are scalars (`ByteArray`, `Float`), the whole check.
+    /// The array as one of `T`s, each element checked to be one in its outermost object ([`Ref::downcast`]): the whole
+    /// check when `T`'s shape queues nothing (its contents are scalars: `ByteArray`, `Float`).
     pub fn downcast_elements<T: crate::verified::Shape>(self) -> Result<Obj<crate::view::Array<T>>, String> {
         for e in self.borrow().iter() {
             e.downcast::<T>()?;
