@@ -2,7 +2,7 @@
 # Dispositions: D=linked transparent def, H=host/runtime/opaque axiom or choice, I=in-house pool delivery/catch boundary, O=open (closure-reachable behind unproved dead guard), U=mechanically unreachable from M1-M3 roots (or proved unreachable)
 
 [generated_stamp]
-commit 75d8b1369138d79a8ed06f764bf8503541112db5
+commit 5a80ecacdbdb5713e94bf79c0b01fbf4731c97e1
 patches none
 mode whole
 sources fc45f7668154a77f7ba2deb1e449c30822fc26aefce9a7a23763e41a45862f66
@@ -45,7 +45,7 @@ closure.m1_m3_callbacks:
 c6f885ea7dd17fea8ef986226a166705f95e47291076b6e3fa6d9041717920fa  generated/Kernel/Funs.lean
 9cc9c1f9b6244a060f5ef66285a0163ab67392fdc4ab0a61fe39300d4905ce36  generated/Kernel/FunsExternal.lean
 2f293f94fa23adcffaeb44bc02ca5bc24adc1153029ea2d502895f4d6311750a  generated/Kernel/FunsExternal_Template.lean
-fa7118edfb0725c0f4f8a2f46e5bb7b26dc142a930d201a101408cf618d4e234  generated/Kernel/Generated.stamp
+fe6e155aa5d241388ecee0f95455751e3f6643f7849955e877cf4b34f8d7c782  generated/Kernel/Generated.stamp
 469cfaad001e3d70ba02fce93f46b5338646c5bd9e1050cfbae7cb9c66386da5  generated/Kernel/Monotonicity.lean
 95fa82e21e482a6aa7ff2f711b6310cce7feda71023b8475c3f678f41d202635  generated/Kernel/Types.lean
 c139858095f7360150166305a0b1befcbc2b8c5d2b7f6cecfd5526f9710e4f74  generated/Kernel/TypesExternal.lean
