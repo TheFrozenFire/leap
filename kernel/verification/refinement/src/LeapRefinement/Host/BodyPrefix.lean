@@ -14,8 +14,10 @@ inductive Next (Frame Output : Type) where
   | reduce (frame : Frame)
   | read (site : Generated.Site) (arg : Generated.Arg site) (resume : Generated.Reply site → Frame)
   | done (value : Output)
-  | unwind
-  | abort
+  | fail (error : Aeneas.Std.Error)
+  | diverge
+  | unwind (error : Aeneas.Std.Error)
+  | abort (error : Aeneas.Std.Error)
 
 /-- The transition function is fixed by the body, including the captures at entry. -/
 structure Body (Output : Type) where
@@ -60,8 +62,8 @@ def Body.finished {α} (b : Body α) (xs : List BindEvent) (value : α) : Prop :
 
 /-- The unwinding slice ends at its first actual unwind. The destructor and handler
 activations which follow have their own frames. -/
-def Body.unwound {α} (b : Body α) (xs : List BindEvent) : Prop :=
-  ∃ f, BodyPrefix b (.running b.entry) xs (.running f) ∧ b.next f = .unwind
+def Body.unwound {α} (b : Body α) (xs : List BindEvent) (error : Aeneas.Std.Error) : Prop :=
+  ∃ f, BodyPrefix b (.running b.entry) xs (.running f) ∧ b.next f = .unwind error
 
 theorem BodyPrefix.append {α} {b : Body α} {i j k first later}
     (h : BodyPrefix b i first j) (tail : BodyPrefix b j later k) :
@@ -97,7 +99,8 @@ noncomputable def Body.step {α} (b : Body α) (f : b.Frame) :
   | .reduce next => pureCore (.inr next)
   | .read site arg resume => bindCore (takeReply site arg) (fun v => pureCore (.inr (resume v)))
   | .done v => pureCore (.inl v)
-  | .unwind | .abort => fun _ => .fail .panic
+  | .fail error | .unwind error | .abort error => fun _ => .fail error
+  | .diverge => fun _ => .div
 
 noncomputable def Body.eval {α} (b : Body α) (f : b.Frame) := repeatCore b.step f
 
