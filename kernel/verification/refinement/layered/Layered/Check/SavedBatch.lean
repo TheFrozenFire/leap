@@ -1,3 +1,5 @@
+import Layered.Check.BuiltinsValidateFrame
+import Layered.Check.PoolRelease
 import Layered.Check.PoolReaders
 import Layered.Check.Transaction
 import Layered.Check.EnvOKSteps
@@ -236,6 +238,65 @@ private theorem extends_of_prefix {α : Type} {a b : verified_arena.Arena α}
   obtain ⟨suffix, eq⟩ := pre
   rw [arenaCell_eq_vals wb, ← eq, List.getElem?_append_left (List.getElem?_eq_some_iff.mp cell).1]
   exact cell
+
+private theorem init_verdict_known {s out : nbe.Store} (h : nbe.Store.init s = Result.ok out) :
+    out.verdict_known = s.verdict_known := by
+  unfold nbe.Store.init at h
+  iterate 7 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
+private theorem clear_verdict_known {s out : nbe.Store} (h : nbe.Store.clear s = Result.ok out) :
+    out.verdict_known = s.verdict_known := by
+  unfold nbe.Store.clear at h
+  iterate 45 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  iterate 6 (obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h; obtain ⟨_, _, h⟩ := bind_eq_ok h)
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  rcases hs : s.last_scope with ⟨_, _, _, _⟩
+  rw [hs] at h
+  have key := init_verdict_known h
+  exact key
+
+/-- After a successful job the store can be read by the jobs with the same captured context. -/
+theorem saved_store_of_tag {t : term.Terms} {pb : parse.PendingBatch} {s : nbe.Store} {tag : synthetic.Context} {G : Ghost}
+    (gen : s.generation = some tag.generation)
+    (unique : ∀ j ∈ pb.jobs.val, j.context.generation = tag.generation → j.context = tag)
+    (receipt : HolderOK t pb.env s.verdict_known s.native)
+    (inv : StoreInv (staticWorld t pb.env tag tag.known) G s pb.env)
+    (empty : ∀ lid, G.locals s.context.val lid = none) : SavedStore t pb s := by
+  refine ⟨receipt, fun job member selects => ?_⟩
+  rw [gen] at selects
+  rcases selects with impossible | matchGen
+  · cases impossible
+  · rw [unique job member (Option.some.inj matchGen).symm]
+    exact ⟨G, inv, empty⟩
+
+/-- Both budget trims preserve the verdict key. Their remaining signatures and native
+receipts hold in the batch's original arenas even if the worker grew its private fork. -/
+theorem saved_store_after_trim {parent child : term.Terms} {pb : parse.PendingBatch}
+    {tag : synthetic.Context} {G : Ghost} {rows} {s out : nbe.Store}
+    (store : StoreOK parent.u.levels parent.scope) (levels : LevelArenaWF parent.u.levels)
+    (envOK : EnvOK parent pb.env tag rows)
+    (nodes : ArenaExtends parent.scope.nodes child.scope.nodes) (univs : ArenaExtends parent.u.levels child.u.levels)
+    (gen : s.generation = some tag.generation) (key : s.verdict_known = tag.known)
+    (known : KnownResolutions pb.env tag tag.known)
+    (unique : ∀ j ∈ pb.jobs.val, j.context.generation = tag.generation → j.context = tag)
+    (receipts : VerdictsOK child pb.env tag s.native)
+    (inv : StoreInv (staticWorld child pb.env tag tag.known) G s pb.env)
+    (trim : nbe.Store.release_values s = Result.ok out ∨ nbe.Store.clear s = Result.ok out) :
+    SavedStore parent pb out := by
+  have receipts' : VerdictsOK parent pb.env tag s.native := fun n hn =>
+    .shrink store levels envOK nodes univs (receipts n hn)
+  have post : StoreInv (staticWorld parent pb.env tag tag.known) Ghost.init out pb.env ∧
+      out.native = s.native ∧ out.generation = s.generation ∧ out.verdict_known = s.verdict_known := by
+    rcases trim with release | clear
+    · obtain ⟨h, _, _, nat, g⟩ := store_release_values_restrict_arenas store levels envOK nodes univs inv release
+      exact ⟨h, nat, g, (release_values_fields release).2.2⟩
+    · obtain ⟨h, _, _, nat, g⟩ := store_clear_restrict_arenas store levels envOK nodes univs inv clear
+      exact ⟨h, nat, g, clear_verdict_known clear⟩
+  exact saved_store_of_tag (post.2.2.1.trans gen) unique
+    (by rw [post.2.2.2, key, post.2.1]; exact receipts'.holder known) post.1 (fun _ => rfl)
 
 /-- At detachment the stored receipt comes from the batch snapshot. Eligibility supplies the class-bearing store only on a matching generation. -/
 theorem saved_store_of_batch {H Q inp b mid rows s} (reach : Layered.Session.BatchReach H Q inp b mid)

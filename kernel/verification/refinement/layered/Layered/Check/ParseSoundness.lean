@@ -82,6 +82,41 @@ theorem check_job_ok {t t' : term.Terms} {env1 : env.Environment}
   obtain ⟨checked, hc, run⟩ := check_validated_ok hv
   exact ⟨selected, checked, hs, hc, run⟩
 
+/-- An accepted job keeps its result or trims its store and rewinds the terms to the worker's checkpoint. -/
+theorem check_one_budget {t t' : term.Terms} {env1 : env.Environment}
+    {store store' : nbe.Store} {job : parse.Job} {base : Usize × Usize}
+    {budget budget' : parse.CheckingBudget}
+    (h : parse.check_one t env1 store job base budget = Result.ok ((t', store', .Ok ()), budget')) :
+    ∃ t1 store1,
+      parse.check_job t env1 store job = Result.ok (t1, store1, .Ok ()) ∧
+      ((t' = t1 ∧ store' = store1) ∨
+        ((nbe.Store.release_values store1 = Result.ok store' ∨ nbe.Store.clear store1 = Result.ok store') ∧
+          term.Terms.rewind t1 base = Result.ok t')) := by
+  unfold parse.check_one at h
+  obtain ⟨⟨t1, store1, r⟩, hjob, h⟩ := bind_eq_ok h
+  obtain ⟨sz, _, h⟩ := bind_eq_ok h
+  obtain ⟨lim, _, h⟩ := bind_eq_ok h
+  cases r with
+  | Ok u =>
+    cases u
+    refine ⟨t1, store1, hjob, ?_⟩
+    dsimp only at h
+    split at h
+    · split at h
+      · obtain ⟨s2, release, h⟩ := bind_eq_ok h
+        obtain ⟨t2, rewind, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact .inr ⟨.inl release, rewind⟩
+      · obtain ⟨s2, clear, h⟩ := bind_eq_ok h
+        obtain ⟨t2, rewind, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact .inr ⟨.inr clear, rewind⟩
+    · cases Result.ok_injective h
+      exact .inl ⟨rfl, rfl⟩
+  | Err e =>
+    iterate 7 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+
 /-- `parse::check_one` (`parse.rs:2609-2636`) returns `.Ok ()` only when `parse::check_job`
 returns `.Ok ()` (the post-check memory-budget rewind/release cannot turn an `Err` into `Ok`). -/
 theorem check_one_ok {t t' : term.Terms} {env1 : env.Environment}
@@ -90,17 +125,8 @@ theorem check_one_ok {t t' : term.Terms} {env1 : env.Environment}
     (h : parse.check_one t env1 store job base budget = Result.ok ((t', store', .Ok ()), budget')) :
     ∃ t1 store1,
       parse.check_job t env1 store job = Result.ok (t1, store1, .Ok ()) := by
-  unfold parse.check_one at h
-  obtain ⟨⟨t1, store1, r⟩, hjob, h⟩ := bind_eq_ok h
-  obtain ⟨sz, _, h⟩ := bind_eq_ok h
-  obtain ⟨lim, _, h⟩ := bind_eq_ok h
-  cases r with
-  | Ok u =>
-    cases u
-    exact ⟨t1, store1, hjob⟩
-  | Err e =>
-    iterate 7 obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
+  obtain ⟨t1, store1, run, _⟩ := check_one_budget h
+  exact ⟨t1, store1, run⟩
 
 /-- A worker returns its threaded store on acceptance and the default store on refusal. -/
 def WorkerStorePost (accepted : Prop) (s : nbe.Store) {ε : Type} : core.result.Result Unit ε → Prop
