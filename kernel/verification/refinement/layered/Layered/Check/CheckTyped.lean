@@ -80,7 +80,7 @@ theorem check_typed_sound (W : World)
   obtain ⟨⟨r0, en1⟩, hdt, h⟩ := bind_eq_ok h
   unfold nbe.Engine.check_decl_type at hdt
   obtain ⟨⟨rt, ent⟩, htel, hdt⟩ := bind_eq_ok hdt
-  obtain ⟨G1, hp1, htelOut⟩ := check_telescope_sound W hinv htel
+  obtain ⟨G1, hp1, htelOut, -⟩ := check_telescope_sound W hinv htel
   obtain ⟨r1, hme, h⟩ := bind_eq_ok h
   cases rt with
   | Err f =>
@@ -150,7 +150,7 @@ theorem check_typed_sound (W : World)
         obtain ⟨⟨r2, en3⟩, hcdv, h⟩ := bind_eq_ok h
         unfold nbe.Engine.check_decl_value at hcdv
         obtain ⟨⟨rv, en3'⟩, hcv, hcdv⟩ := bind_eq_ok hcdv
-        obtain ⟨G3, hp3, hcvOut⟩ := check_value_sound W hp2.inv hcv
+        obtain ⟨G3, hp3, hcvOut, -⟩ := check_value_sound W hp2.inv hcv
         have hg13 : LocalTable.Grows G1.locals G3.locals := grows_trans hg12 (grows_post hp3)
         obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
         cases rv with

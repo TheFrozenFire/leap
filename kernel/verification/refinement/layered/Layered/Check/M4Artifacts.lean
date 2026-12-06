@@ -3127,7 +3127,7 @@ theorem m4_flush_idle_coupled (hMapErr : MapErrOkLaw)
     | Err _ => cases (Prod.mk.inj (Result.ok_injective hfl)).1
     | Ok _ => exact (transaction_ready_spec inp hrdy).2 rfl
   have hC' : M4InputCoupled inp' T := by
-    refine m4_coupled_reframe hC hrt ht he hctx hgen
+    refine m4_coupled_reframe hC hrt ht he hctx hgen (fun h => hcr ▸ h)
       (fun ctx0 hEff0 =>
         ⟨hEff0.1, by rw [hgen]; exact hEff0.2.1,
          fun h0 => (hEff0.2.2.1 (by rw [← hcr]; exact h0)).trans hctx.symm,
@@ -4171,7 +4171,7 @@ theorem m4_install_safe_in_view_step (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLa
                   let d1 : env.Decl := { d with kind := d.kind, identity := idOpt }
                   -- Couple `{ self2 with dep_graph := dg }` to `T`, then apply `m4_views_context_coupled`:
                   have hCDg : M4InputCoupled { self2 with dep_graph := dg } T :=
-                    m4_coupled_reframe hC0 hrt2 ht2 he2 hctx2 hgen2
+                    m4_coupled_reframe hC0 hrt2 ht2 he2 hctx2 hgen2 (fun h => hcr2 ▸ h)
                       (fun ctx0 hEff0 =>
                         ⟨hEff0.1, by rw [hgen2]; exact hEff0.2.1,
                          fun h0 => (hEff0.2.2.1 (by rw [← hcr2]; exact h0)).trans hctx2.symm,
@@ -4797,7 +4797,7 @@ theorem views_insert_artifact_coupled {inp : parse.Input} {T : M4Target}
      fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl rfl]; exact hd⟩
   refine ⟨by simpa [mapGetInstalled] using hLookup modIdx,
     fun k hne => by simpa [mapGetInstalled, hne] using hLookup k,
-    m4_coupled_reframe hC rfl rfl rfl rfl rfl
+    m4_coupled_reframe hC rfl rfl rfl rfl rfl id
       (fun _ hEff => ⟨hEff.1, hEff.2.1, hEff.2.2.1, fun hc =>
         let ⟨hsp, hnw⟩ := hEff.2.2.2 hc
         ⟨spellingNames_congr (fun _ => rfl) hsp, hnw⟩⟩)
@@ -4833,7 +4833,7 @@ theorem views_take_installed_blocks_coupled {inp : parse.Input} {T : M4Target}
   have hFpa : FingerprintsAgree inp { inp with views := { inp.views with installed_blocks := v } } :=
     ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
      fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl rfl]; exact hd⟩
-  refine ⟨m4_coupled_reframe hC rfl rfl rfl rfl rfl
+  refine ⟨m4_coupled_reframe hC rfl rfl rfl rfl rfl id
       (fun _ hEff => ⟨hEff.1, hEff.2.1, hEff.2.2.1, fun hc =>
         let ⟨hsp, hnw⟩ := hEff.2.2.2 hc
         ⟨spellingNames_congr (fun _ => rfl) hsp, hnw⟩⟩)

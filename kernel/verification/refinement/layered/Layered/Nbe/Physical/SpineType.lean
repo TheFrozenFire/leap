@@ -113,6 +113,7 @@ private theorem spine_prefix_neutral_err {W G Δ} {en en' : nbe.Engine}
     (hoA : o.Allows Δ)
     (hheadUs : UsableBy o (headOrigin G (EngineRd en) h))
     (hargUs : ∀ u ∈ vs, UsableBy o (G.handles.val u))
+    (hbel : (CVal.neutral ch args).Below en.d.val)
     (hcall : (do
       let i1 ← lift (Usize.wrapping_add i 1#usize)
       let s7 ← alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice nbe.V)
@@ -122,7 +123,7 @@ private theorem spine_prefix_neutral_err {W G Δ} {en en' : nbe.Engine}
       let s8 ← smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
         (ArrayT8.Insts.SmallvecArray nbe.V) prefix_args
       nbe.Engine.neutral_apply_slice en h 0#u32 s8) = ok (pref, en')) :
-    ∃ G', EnginePost W G Δ en en' G' := by
+    ∃ G', EnginePost W G Δ en en' G' ∧ ValAt G' Δ (EngineRd en') en'.d pref := by
   obtain ⟨i1, hi1, hcall⟩ := bind_eq_ok hcall
   obtain ⟨s7, hs7, hcall⟩ := bind_eq_ok hcall
   obtain ⟨pa, hpa, hcall⟩ := bind_eq_ok hcall
@@ -178,8 +179,17 @@ private theorem spine_prefix_neutral_err {W G Δ} {en en' : nbe.Engine}
     simp only [List.nil_append, List.map_nil, LocalOrigin.joinList, LocalOrigin.join_independent_right] at hu ⊢
     exact (joinList_usable_of_mem hallS8 u hu).trans
       (LocalOrigin.join_allows_refines (hheadUs Δ hoA) hjlA).2.2
-  obtain ⟨G', hp', _, _⟩ := Inv.of_neutral_apply_slice hinv hh hsp0 hbvs0 hextra hcls hcompat hnas
-  exact ⟨G', hp'⟩
+  obtain ⟨G', hp', hread', horig'⟩ := Inv.of_neutral_apply_slice hinv hh hsp0 hbvs0 hextra hcls hcompat hnas
+  refine ⟨G', hp', _, hread', ?_, ?_⟩
+  · rw [hp'.sameD]
+    cases hbel with
+    | neutral hhd hargs =>
+      exact .neutral hhd (fun x hx => hargs x (List.mem_of_mem_take (by simpa using hx)))
+  · rw [horig']
+    simp only [List.map_nil, LocalOrigin.joinList]
+    exact (LocalOrigin.join_allows_refines
+      (LocalOrigin.join_allows_refines (hheadUs Δ hoA) (by simp [LocalOrigin.Allows])).1
+      hjlA).1
 
 /-- Batch D step theorem for `nbe.Engine.spine_type_loop` on `Proof.Core`. -/
 theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
@@ -251,11 +261,11 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨⟨f1, self2⟩, hfail, hs2⟩ := bind_eq_ok hs2
       cases Result.ok_injective hs2
       cases Result.ok_injective hcall
-      have hpErr : ∃ G2, EnginePost W G1 Δ self1 self2 G2 := by
+      have hpErr : ∃ G2, EnginePost W G1 Δ self1 self2 G2 ∧ FailureIn W G2 Δ self2 f1 := by
         cases failure with
         | Diagnostic _ =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfail)
-          exact ⟨G1, EnginePost.refl hp1.inv⟩
+          exact ⟨G1, EnginePost.refl hp1.inv, by receipt⟩
         | Error error1 =>
           obtain ⟨ke, _, hfail⟩ := bind_eq_ok hfail
           obtain ⟨b, _, hfail⟩ := bind_eq_ok hfail
@@ -264,7 +274,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
             simp only [Bool.false_eq_true, ↓reduceIte] at hfail
             obtain ⟨_, _, hfail⟩ := bind_eq_ok hfail
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfail)
-            exact ⟨G1, EnginePost.refl hp1.inv⟩
+            exact ⟨G1, EnginePost.refl hp1.inv, by receipt⟩
           | true =>
             simp only [↓reduceIte] at hfail
             obtain ⟨i1, hi1, hfail⟩ := bind_eq_ok hfail
@@ -274,12 +284,14 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
             obtain ⟨pa, hpa, hfail⟩ := bind_eq_ok hfail
             obtain ⟨s4, hs4, hfail⟩ := bind_eq_ok hfail
             obtain ⟨⟨pref, self3⟩, hnas, hfail⟩ := bind_eq_ok hfail
-            obtain ⟨_, _, hfail⟩ := bind_eq_ok hfail
+            obtain ⟨_, hdiag, hfail⟩ := bind_eq_ok hfail
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfail)
-            exact spine_prefix_neutral_err (pref := pref) (en' := self3) hp1.inv hh1 hcls hsp1 hbvs1 hnd1 hstart
-              (by omega) hiVal hoA hheadUs1 hargUs1 (by simp only [hi2, hs3, hpa, hs4, hnas, bind_ok])
-      obtain ⟨G2, hp2⟩ := hpErr
-      exact ⟨G2, hp1.trans hp2, trivial⟩
+            obtain ⟨G3, hp3, hpv⟩ := spine_prefix_neutral_err (pref := pref) (en' := self3) hp1.inv hh1 hcls hsp1
+              hbvs1 hnd1 hstart (by omega) hiVal hoA hheadUs1 hargUs1 (hp1.sameD.symm ▸ hbel)
+              (by simp only [hi2, hs3, hpa, hs4, hnas, bind_ok])
+            exact ⟨G3, hp3, diagnostic_failureOK (by simp only [KindAt, ExprAt]; exact hpv) hdiag⟩
+      obtain ⟨G2, hp2, hf2⟩ := hpErr
+      exact ⟨G2, hp1.trans hp2, hf2⟩
     | Ok pi =>
       obtain ⟨T0, P, hpiR, hscP, htyEv0, hwh0⟩ := htypiOut
       have hpiR_o : PiRep W G1 (EngineRd self1) pi P o := by
@@ -318,7 +330,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
                 ScopedEvidence W G2 o Δ.scope (.vtype .full (args[iter.start.val]'hposArgs) ta) ∧
                 ConversionEvidence W G2.locals o D ta)) ∨
           (∃ G2 rErr self2, s3 = .inr (rErr, self2) ∧ EnginePost W G1 Δ self1 self2 G2 ∧
-            ∃ err, rErr = .Err err) := by
+            ∃ err, rErr = .Err err ∧ FailureIn W G2 Δ self2 err) := by
         cases check1 with
         | false =>
           simp only [Bool.false_eq_true, ↓reduceIte] at hs3
@@ -334,7 +346,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
           | Err e1 =>
             cases Result.ok_injective hs4
             cases Result.ok_injective hs3
-            exact .inr ⟨G2, .Err e1, self2, rfl, hp2, e1, rfl⟩
+            exact .inr ⟨G2, .Err e1, self2, rfl, hp2, e1, rfl, by receipt⟩
           | Ok valD =>
             obtain ⟨D, hDR, hscD, huD, hevD⟩ := hdomOut
             obtain ⟨⟨r2, self3⟩, hchk, hs4⟩ := bind_eq_ok hs4
@@ -349,7 +361,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
               cases Result.ok_injective hs5
               cases Result.ok_injective hs4
               cases Result.ok_injective hs3
-              exact .inr ⟨G3, .Err e2, self3, rfl, hp23, e2, rfl⟩
+              exact .inr ⟨G3, .Err e2, self3, rfl, hp23, e2, rfl, by receipt⟩
             | Ok valTa =>
               obtain ⟨ta, htaR, hscTa, huTa, hevTa⟩ := hchkOut
               obtain ⟨⟨r3, self4⟩, hconv, hs5⟩ := bind_eq_ok hs5
@@ -368,7 +380,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
                 cases Result.ok_injective hs5
                 cases Result.ok_injective hs4
                 cases Result.ok_injective hs3
-                exact .inr ⟨G4, .Err e3, self4, rfl, hp24, e3, rfl⟩
+                exact .inr ⟨G4, .Err e3, self4, rfl, hp24, e3, rfl, by receipt⟩
               | Ok eqB =>
                 cases eqB with
                 | true =>
@@ -395,7 +407,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
                   obtain ⟨pa, hpa, hs6⟩ := bind_eq_ok hs6
                   obtain ⟨s8, hs8, hs6⟩ := bind_eq_ok hs6
                   obtain ⟨⟨pref, self5⟩, hnas, hs6⟩ := bind_eq_ok hs6
-                  obtain ⟨f0, _, hs6⟩ := bind_eq_ok hs6
+                  obtain ⟨f0, hdiag, hs6⟩ := bind_eq_ok hs6
                   cases Result.ok_injective hs6
                   cases Result.ok_injective hs5
                   cases Result.ok_injective hs4
@@ -414,12 +426,18 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
                       forall₂_getElem hforAll k hk hkA
                     rw [hp14.ghost.valOrigin hru]
                     exact hargUs _ hu
-                  obtain ⟨G5, hp5⟩ := spine_prefix_neutral_err (pref := pref) (en' := self5) hp4.inv
+                  obtain ⟨G5, hp5, hpv⟩ := spine_prefix_neutral_err (pref := pref) (en' := self5) hp4.inv
                     (hh.mono hp14.ext) hcls (hsp.mono hp14.ext) (spineHandles_mono hp14.ext hbvs)
                     (hp14.ext.spines _ _ hnd) hstart (by omega) hiVal hoA hheadUs4 hargUs4
-                    (by simp only [hi2, hs7, hpa, hs8, hnas, bind_ok])
-                  exact .inr ⟨G5, .Err f0, self5, rfl, hp24.trans hp5, f0, rfl⟩
-      rcases hs3Spec with ⟨G2, self2, rfl, hp2, hchkEv⟩ | ⟨G2, rErr, self2, rfl, hp2, err, rfl⟩
+                    (hp14.sameD.symm ▸ hbel) (by simp only [hi2, hs7, hpa, hs8, hnas, bind_ok])
+                  have hty5 : TyAt G5 Δ (EngineRd self5) self5.d ty :=
+                    TyAt.post (hp14.trans hp5) (TyAt.of_rep htyR (htcBel en.d.val hbel) htyA)
+                  have hta5 : ValAt G5 Δ (EngineRd self5) self5.d valTa :=
+                    ValAt.post (hp4.trans hp5) ⟨ta, htaR, hp3.sameD ▸ hp2.sameD ▸ hp1.sameD ▸
+                      hscTa en.d.val (haBel en.d.val hbel), htaUs3 Δ hoA⟩
+                  exact .inr ⟨G5, .Err f0, self5, rfl, hp24.trans hp5, f0, rfl,
+                    diagnostic_failureOK (by simp only [KindAt, ExprAt]; exact ⟨hpv, hty5, hta5⟩) hdiag⟩
+      rcases hs3Spec with ⟨G2, self2, rfl, hp2, hchkEv⟩ | ⟨G2, rErr, self2, rfl, hp2, err, rfl, hf2⟩
       · have hp12 := hp1.trans hp2
         obtain ⟨⟨r1, self3⟩, hpia, hs2⟩ := bind_eq_ok hs2
         have hpiR2 : PiRep W G2 (EngineRd self2) pi P o := by
@@ -445,7 +463,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
         | Err e2 =>
           cases Result.ok_injective hs2
           cases Result.ok_injective hcall
-          exact ⟨G3, hp13, trivial⟩
+          exact ⟨G3, hp13, (by receipt)⟩
         | Ok tyNext =>
           cases Result.ok_injective hs2
           obtain ⟨tcNext, htcNextR, htcNextBel, htyNextUs, htyNextA, hinstBridge⟩ := hpiaOut
@@ -479,7 +497,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
           | inl p | inr p =>
             rcases p with ⟨rOut, enOut⟩
             cases rOut with
-            | Err _ => trivial
+            | Err _ => receipt
             | Ok outV =>
               obtain ⟨τ, T', houtR, hscτ, huτ, htyEv', hspEv⟩ := hrecOut
               have htyEv'_join : TyEvalEv W G4.locals (o.join (G2.handles.val a)) tcNext T' :=
@@ -530,7 +548,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
                     (hinstEv Δ' hcur hΔ') (hsnocEq.symm ▸ hderSp Δ' hcur hp' hsc' hu' hpa' hΔ')
       · cases Result.ok_injective hs2
         cases Result.ok_injective hcall
-        exact ⟨G2, hp1.trans hp2, trivial⟩
+        exact ⟨G2, hp1.trans hp2, (by receipt)⟩
   · have hge : iter.end.val ≤ iter.start.val := Nat.le_of_not_lt hlt
     have hnone := (hnextNone hge).1
     subst hnone
@@ -539,7 +557,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨G1, hp1, htyvOut⟩ := hc.ty_value hinv htyR (htcBel en.d.val hbel) htyA htyv
     refine ⟨G1, hp1, ?_⟩
     cases r1 with
-    | Err _ => trivial
+    | Err _ => receipt
     | Ok outV =>
       obtain ⟨b, hbR, hscB, huB, htyEv⟩ := htyvOut
       have hdropNil : args.drop iter.start.val = [] := List.drop_eq_nil_of_le (by omega)
@@ -573,7 +591,7 @@ theorem spine_type_step {W : World} {fs : Proof.Core.Functions}
         (if check1 then ScopedEvidence W G1 o Δ.scope (.headTy .full ch T_hd)
          else Evidence W G1.locals o (.headTy .io ch T_hd))) ∨
       (∃ G1 rErr self1, s0 = .inr (rErr, self1) ∧ EnginePost W G Δ en self1 G1 ∧
-        ∃ err, rErr = .Err err) := by
+        ∃ err, rErr = .Err err ∧ FailureIn W G1 Δ self1 err) := by
     cases check1 with
     | true =>
       simp only [↓reduceIte] at hs0
@@ -582,7 +600,7 @@ theorem spine_type_step {W : World} {fs : Proof.Core.Functions}
       cases r1 with
       | Err e1 =>
         cases Result.ok_injective hs0
-        exact .inr ⟨G1, .Err e1, self1, rfl, hp1, e1, rfl⟩
+        exact .inr ⟨G1, .Err e1, self1, rfl, hp1, e1, rfl, by receipt⟩
       | Ok t1 =>
         cases Result.ok_injective hs0
         obtain ⟨T_hd, ht1R, hscT, huT, hevT⟩ := hchtOut
@@ -598,7 +616,7 @@ theorem spine_type_step {W : World} {fs : Proof.Core.Functions}
       cases r1 with
       | Err e1 =>
         cases Result.ok_injective hs0
-        exact .inr ⟨G1, .Err e1, self1, rfl, hp1, e1, rfl⟩
+        exact .inr ⟨G1, .Err e1, self1, rfl, hp1, e1, rfl, by receipt⟩
       | Ok t1 =>
         cases Result.ok_injective hs0
         obtain ⟨T_hd, ht1R, hscT, huT, hevT⟩ := hhtOut
@@ -606,7 +624,7 @@ theorem spine_type_step {W : World} {fs : Proof.Core.Functions}
         simp only [Bool.false_eq_true, ↓reduceIte]
         exact fun Δ' hcur hΔ' => hevT Δ' hcur (hheadUs Δ' hΔ')
   rcases hs0Spec with ⟨G1, self1, t1, T_hd, rfl, hp1, ht1R, hscT, huT, hhdEv⟩ |
-      ⟨G1, rErr, self1, rfl, hp1, err, rfl⟩
+      ⟨G1, rErr, self1, rfl, hp1, err, rfl, hf1⟩
   · simp only [lift, bind_ok] at hcall
     obtain ⟨nd, hnd, hcall⟩ := bind_eq_ok hcall
     obtain ⟨s2, hloop, hcall⟩ := bind_eq_ok hcall
@@ -637,7 +655,7 @@ theorem spine_type_step {W : World} {fs : Proof.Core.Functions}
       hheadUs1 hargUs1 huT (huT Δ hoA) hloop
     have hrec' : ∃ G2, EnginePost W G1 Δ self1 en' G2 ∧
         match (generalizing := false) r with
-        | .Err _ => True
+        | .Err f => FailureIn W G2 Δ en' f
         | .Ok outV =>
           ∃ τ T0, ReadsVal (EngineRd en') outV τ ∧
             ScopedBy (CVal.neutral ch args).Below τ ∧
@@ -651,7 +669,7 @@ theorem spine_type_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨G2, hp2, hrecOut⟩ := hrec
         refine ⟨G2, hp2, ?_⟩
         cases r with
-        | Err _ => trivial
+        | Err _ => receipt
         | Ok outV =>
           obtain ⟨τ, T0, h1, h2, h3, h4, h5⟩ := hrecOut
           exact ⟨τ, T0, h1, h2, h3, h4, by simpa [UScalar.ofNatCore_val_eq] using h5⟩
@@ -660,14 +678,14 @@ theorem spine_type_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨G2, hp2, hrecOut⟩ := hrec
         refine ⟨G2, hp2, ?_⟩
         cases r with
-        | Err _ => trivial
+        | Err _ => receipt
         | Ok outV =>
           obtain ⟨τ, T0, h1, h2, h3, h4, h5⟩ := hrecOut
           exact ⟨τ, T0, h1, h2, h3, h4, by simpa [UScalar.ofNatCore_val_eq] using h5⟩
     obtain ⟨G2, hp2, hrecOut⟩ := hrec'
     refine ⟨G2, hp1.trans hp2, ?_⟩
     cases r with
-    | Err _ => trivial
+    | Err _ => receipt
     | Ok outV =>
       obtain ⟨τ, T0, houtR, hscτ, huτ, htyEv0, hspEv⟩ := hrecOut
       change T0 = T_hd at htyEv0
@@ -689,6 +707,6 @@ theorem spine_type_step {W : World} {fs : Proof.Core.Functions}
         exact .vNeutral (hder1 Δ' hcur hp' hsc' hu' hpa' hΔ')
           (by simpa [CHead.bare] using hder2 Δ' hcur hp' hsc' hu' hpa' hΔ')
   · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G1, hp1, trivial⟩
+    exact ⟨G1, hp1, (by receipt)⟩
 
 end Layered.Nbe.Physical

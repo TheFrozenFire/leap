@@ -80,7 +80,9 @@ theorem WorkerAttempt.derives_cert {G : Ghost}
     ∃ G', StoreInv W G' store' env1 ∧
       (∀ lid, G'.locals store'.context.val lid = none) ∧
       t' = t ∧ store'.context = store.context ∧
-      store'.generation = store.generation ∧
+      store'.generation = store.generation ∧ store'.verdict_known = kn ∧
+      (store.verdict_known = kn → store'.native = store.native) ∧
+      (store.verdict_known ≠ kn → store'.native.contents.entries = []) ∧
       DeclDerivesCert W d value thm := by
   obtain ⟨frozen, b1, b2, v, en, demand, depth, limited, b3, r, en2,
     hfrozen, hb1, hb2, hv, hnew, hdemand, _, hlim, _, hct, hfin, _, hparts⟩ := h
@@ -96,7 +98,7 @@ theorem WorkerAttempt.derives_cert {G : Ghost}
     · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
       cases Result.ok_injective hfin
   subst hr
-  obtain ⟨ht, henv, hctx, hkn', hnodes, hmeta, henLoc⟩ :=
+  obtain ⟨ht, henv, hctx, hkn', hnodes, hmeta, henLoc, key, keep, clear⟩ :=
     engine_new_frozen_fields hfrozen hb1 hb2 hnew
   have hknEq : en.known = kn := Result.ok_injective (hkn'.symm.trans hkn)
   have hWeq : engineWorld en = staticWorld t env1 context kn :=
@@ -135,6 +137,8 @@ theorem WorkerAttempt.derives_cert {G : Ghost}
   obtain ⟨τ, u, htyD, hthm, hvalD⟩ := hcert
   obtain ⟨hInf, hWhnf⟩ := htyD Δ' hSf
   refine ⟨G', hstore', hfresh', hp.sameT.trans ht, hctx', hgen',
+    hp.sameVerdictKnown.trans (key.trans hknEq), fun eq => hp.sameNative.trans (keep (eq.trans hknEq.symm)),
+    fun ne => by rw [hp.sameNative]; exact clear (fun eq => ne (eq.trans hknEq)),
     Δ', τ, u, hnl, by rw [hSf.2.2.2.2.1]; exact huns, by rw [hSf.2.2.1]; exact hvEq,
     hInf, hWhnf, hthm, fun val hvEq' => ?_⟩
   exact hvalD val hvEq' Δ' hSf

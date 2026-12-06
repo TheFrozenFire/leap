@@ -38,7 +38,7 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
       cases r0 with
       | Err e0 =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G1, hp1, trivial⟩
+        exact ⟨G1, hp1, (by receipt)⟩
       | Ok val =>
         obtain ⟨st, hstR, hscSt, huSt, hevSt⟩ := hctOut
         have hsOrig1 : G1.handles.val s = G.handles.val s := hp1.ghost.valOrigin hsR
@@ -49,7 +49,7 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
         have hp12 := hp1.trans hp2
         refine ⟨G2, hp12, ?_⟩
         cases r with
-        | Err _ => trivial
+        | Err _ => receipt
         | Ok t =>
           obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hptOut
           simp only [↓reduceIte] at hevτ
@@ -77,13 +77,13 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
       cases r0 with
       | Err e0 =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G, EnginePost.refl hinv, trivial⟩
+        exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
       | Ok u0 =>
         obtain ⟨d, hd, hlen, hsafe, hallows, _⟩ := hchkOk rfl
         obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv (.const hl) hbel hallow hcall
         refine ⟨G1, hp1, ?_⟩
         cases r with
-        | Err _ => trivial
+        | Err _ => receipt
         | Ok t =>
           obtain ⟨T, htR, hscT, huT, hevT⟩ := hhtOut
           refine ⟨T, htR, hscT, huT, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
@@ -97,7 +97,7 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv (.rigid htyR) hbel hallow hcall
       refine ⟨G1, hp1, ?_⟩
       cases r with
-      | Err _ => trivial
+      | Err _ => receipt
       | Ok t =>
         obtain ⟨T, htR, hscT, huT, hevT⟩ := hhtOut
         refine ⟨T, htR, hscT, huT, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
@@ -110,7 +110,7 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv (.loc hinfo htyR) hbel hallow hcall
       refine ⟨G1, hp1, ?_⟩
       cases r with
-      | Err _ => trivial
+      | Err _ => receipt
       | Ok t =>
         obtain ⟨T, htR, hscT, huT, hevT⟩ := hhtOut
         refine ⟨T, htR, hscT, huT, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
@@ -138,7 +138,7 @@ theorem checked_type_cc0_step {W : World} {fs : Proof.Core.Functions}
     (hp1.sameD ▸ CEnv.Below.push hσBel hxBel) hallowInner hcall
   refine ⟨G2, hp1.trans hp2, ?_⟩
   cases r with
-  | Err _ => trivial
+  | Err _ => receipt
   | Ok t =>
     obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hinfOut
     simp only [↓reduceIte] at hevτ
@@ -182,7 +182,7 @@ theorem checked_type_cc1_step {W : World} {fs : Proof.Core.Functions}
   cases r1 with
   | Err e1 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G2, hp12, trivial⟩
+    exact ⟨G2, hp12, (by receipt)⟩
   | Ok val =>
     obtain ⟨bt, hbtR, hscBt, huBt, hevBt⟩ := hinfOut
     simp only [↓reduceIte] at hevBt
@@ -198,10 +198,12 @@ theorem checked_type_cc1_step {W : World} {fs : Proof.Core.Functions}
       · exact huInnerO Δ' hΔ'
     have huValO : UsableBy o (G2.handles.val val) := huBt.trans hevOrigRef
     obtain ⟨G3, hp3, hsslOut⟩ := hc.source_sort_level hp2.inv hbtR
-      (hp12.sameD ▸ hscBt en.d.val (CEnv.Below.push hσBel hxBel)) (huValO Δ hoA) hcall
+      (hp12.sameD ▸ hscBt en.d.val (CEnv.Below.push hσBel hxBel)) (huValO Δ hoA)
+      (EnvAt.post hp2 ⟨_, hinnerR, hp1.sameD ▸ CEnv.Below.push hσBel hxBel, hallowInner⟩)
+      (infer_out_node (check := true) (hevOrigRef Δ hoA) hevBt) hcall
     refine ⟨G3, hp12.trans hp3, ?_⟩
     cases r with
-    | Err _ => trivial
+    | Err _ => receipt
     | Ok l =>
       obtain ⟨u, hl, hwh⟩ := hsslOut
       obtain ⟨info, hinfo, hderBt⟩ := hevBt.mono hp3.ghost.locals hp3.ghost.scopes
@@ -224,7 +226,7 @@ theorem checked_type_cc2_step {W : World} {fs : Proof.Core.Functions}
   cases r0 with
   | Err e0 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G1, hp1, trivial⟩
+    exact ⟨G1, hp1, (by receipt)⟩
   | Ok valB =>
     obtain ⟨B, hBR, hscB, huB, hevB⟩ := hinstOut
     have hjoinA : ((G.handles.val p).join (G.handles.val x)).Allows Δ :=
@@ -236,16 +238,17 @@ theorem checked_type_cc2_step {W : World} {fs : Proof.Core.Functions}
     cases r1 with
     | Err e1 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G2, hp12, trivial⟩
+      exact ⟨G2, hp12, (by receipt)⟩
     | Ok valBt =>
       obtain ⟨bt, hbtR, hscBt, huBt, hevBt⟩ := hctOut
       have huBtJoin : UsableBy ((G.handles.val p).join (G.handles.val x)) (G2.handles.val valBt) :=
         huBt.trans huB
       obtain ⟨G3, hp3, hvslOut⟩ := hc.value_sort_level hp2.inv hbtR
-        (hp12.sameD ▸ hscBt en.d.val (hscB en.d.val ⟨hpBel, hxBel⟩)) (huBtJoin Δ hjoinA) hcall
+        (hp12.sameD ▸ hscBt en.d.val (hscB en.d.val ⟨hpBel, hxBel⟩)) (huBtJoin Δ hjoinA)
+        (ValAt.post hp2 ⟨B, hBR, hp1.sameD ▸ hscB en.d.val ⟨hpBel, hxBel⟩, huB Δ hjoinA⟩) hcall
       refine ⟨G3, hp12.trans hp3, ?_⟩
       cases r with
-      | Err _ => trivial
+      | Err _ => receipt
       | Ok l =>
         obtain ⟨u, hl, hwh⟩ := hvslOut
         obtain ⟨info, hinfo, hderBt⟩ := hevBt.mono hp3.ghost.locals hp3.ghost.scopes
@@ -282,7 +285,7 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
         hsp hbvs hbel hallow hheadUs hargUs hcall
       refine ⟨G1, hp1, ?_⟩
       cases r with
-      | Err _ => trivial
+      | Err _ => receipt
       | Ok t =>
         obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hspOut
         simp only [↓reduceIte] at hevτ
@@ -312,19 +315,21 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
       cases r0 with
       | Err e0 =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G1, hp1, trivial⟩
+        exact ⟨G1, hp1, (by receipt)⟩
       | Ok valDt =>
         obtain ⟨dt, hdtR, hscDt, huDt, hevDt⟩ := hinfDOut
         simp only [↓reduceIte] at hevDt
         have huDtV : UsableBy (G.handles.val v) (G1.handles.val valDt) := huDt.trans hdomOrigRef
         obtain ⟨⟨r1, en2⟩, hssl, hcall⟩ := bind_eq_ok hcall
         obtain ⟨G2, hp2, hsslOut⟩ := hc.source_sort_level hp1.inv hdtR
-          (hp1.sameD ▸ hscDt en.d.val hσBel) (huDtV Δ hallow) hssl
+          (hp1.sameD ▸ hscDt en.d.val hσBel) (huDtV Δ hallow)
+          (EnvAt.post hp1 ⟨σ, hrep, hσBel, hEnvUs Δ hallow⟩)
+          (infer_out_node (check := true) (hdomOrigRef Δ hallow) hevDt) hssl
         have hp12 := hp1.trans hp2
         cases r1 with
         | Err e1 =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-          exact ⟨G2, hp12, trivial⟩
+          exact ⟨G2, hp12, (by receipt)⟩
         | Ok l1 =>
           obtain ⟨u1, _, hwhDt⟩ := hsslOut
           obtain ⟨⟨r2, en3⟩, hldom, hcall⟩ := bind_eq_ok hcall
@@ -335,11 +340,12 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
           cases r2 with
           | Err e2 =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-            exact ⟨G3, hp13, trivial⟩
+            exact ⟨G3, hp13, (by receipt)⟩
           | Ok valD =>
             obtain ⟨D, hDR, hscD, huD, hevD⟩ := hldomOut
             have huDV : UsableBy (G.handles.val v) (G3.handles.val valD) := hvOrig2 ▸ huD
             have hDBel3 : D.Below en3.d.val := hp13.sameD ▸ hscD en.d.val hbel
+            have hdomV : ValAt G3 Δ (EngineRd en3) en3.d valD := ⟨D, hDR, hDBel3, huDV Δ hallow⟩
             obtain ⟨⟨r3, en4⟩, hund, hcall⟩ := bind_eq_ok hcall
             obtain ⟨G4, en3', x, d1, r3', en4', hp4, hxR, hGx, hd1Val, hinvD1, hcc, hfin⟩ :=
               under_spec hp3.inv hDR hund
@@ -357,9 +363,9 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
             have hp15 := hp13.trans hpUnd
             cases r3' with
             | Err e3 =>
-              obtain ⟨e3', rfl⟩ := hr3Spec
+              obtain ⟨e3', rfl, hbf⟩ := hr3Spec
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-              exact ⟨G5, hp15, trivial⟩
+              exact ⟨G5, hp15, (by receipt)⟩
             | Ok valBt =>
               subst hr3Spec
               obtain ⟨bt, _, _, _, hevBt⟩ := hccOut
@@ -418,19 +424,21 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
       cases r0 with
       | Err e0 =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G1, hp1, trivial⟩
+        exact ⟨G1, hp1, (by receipt)⟩
       | Ok valDt =>
         obtain ⟨dt, hdtR, hscDt, huDt, hevDt⟩ := hinfDOut
         simp only [↓reduceIte] at hevDt
         have huDtV : UsableBy (G.handles.val v) (G1.handles.val valDt) := huDt.trans hdomOrigRef
         obtain ⟨⟨r1, en2⟩, hssl, hcall⟩ := bind_eq_ok hcall
         obtain ⟨G2, hp2, hsslOut⟩ := hc.source_sort_level hp1.inv hdtR
-          (hp1.sameD ▸ hscDt en.d.val hσBel) (huDtV Δ hallow) hssl
+          (hp1.sameD ▸ hscDt en.d.val hσBel) (huDtV Δ hallow)
+          (EnvAt.post hp1 ⟨σ, hrep, hσBel, hEnvUs Δ hallow⟩)
+          (infer_out_node (check := true) (hdomOrigRef Δ hallow) hevDt) hssl
         have hp12 := hp1.trans hp2
         cases r1 with
         | Err e1 =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-          exact ⟨G2, hp12, trivial⟩
+          exact ⟨G2, hp12, (by receipt)⟩
         | Ok l1 =>
           obtain ⟨u1, hl1, hwhDt⟩ := hsslOut
           obtain ⟨⟨r2, en3⟩, hldom, hcall⟩ := bind_eq_ok hcall
@@ -441,11 +449,12 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
           cases r2 with
           | Err e2 =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-            exact ⟨G3, hp13, trivial⟩
+            exact ⟨G3, hp13, (by receipt)⟩
           | Ok valD =>
             obtain ⟨D, hDR, hscD, huD, hevD⟩ := hldomOut
             have huDV : UsableBy (G.handles.val v) (G3.handles.val valD) := hvOrig2 ▸ huD
             have hDBel3 : D.Below en3.d.val := hp13.sameD ▸ hscD en.d.val hbel
+            have hdomV : ValAt G3 Δ (EngineRd en3) en3.d valD := ⟨D, hDR, hDBel3, huDV Δ hallow⟩
             obtain ⟨⟨r3, en4⟩, hund, hcall⟩ := bind_eq_ok hcall
             obtain ⟨G4, en3', x, d1, r3', en4', hp4, hxR, hGx, hd1Val, hinvD1, hcc, hfin⟩ :=
               under_spec hp3.inv hDR hund
@@ -463,9 +472,9 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
             have hp15 := hp13.trans hpUnd
             cases r3' with
             | Err e3 =>
-              obtain ⟨e3', rfl⟩ := hr3Spec
+              obtain ⟨e3', rfl, hbf⟩ := hr3Spec
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-              exact ⟨G5, hp15, trivial⟩
+              exact ⟨G5, hp15, (by receipt)⟩
             | Ok l2 =>
               subst hr3Spec
               obtain ⟨u2, bt, hl2, hevBt, hwhBt⟩ := hccOut
@@ -513,23 +522,26 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
       cases r0 with
       | Err e0 =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G1, hp1, trivial⟩
+        exact ⟨G1, hp1, (by receipt)⟩
       | Ok valDt =>
         obtain ⟨dt, hdtR, hscDt, huDt, hevDt⟩ := hctDOut
         have huDtV : UsableBy (G.handles.val v) (G1.handles.val valDt) := huDt.trans hDomUs
         obtain ⟨⟨r1, en2⟩, hvsl, hcall⟩ := bind_eq_ok hcall
         obtain ⟨G2, hp2, hvslOut⟩ := hc.value_sort_level hp1.inv hdtR
-          (hp1.sameD ▸ hscDt en.d.val hDBel) (huDtV Δ hallow) hvsl
+          (hp1.sameD ▸ hscDt en.d.val hDBel) (huDtV Δ hallow)
+          (ValAt.post hp1 ⟨D, hDR, hDBel, hDomUs Δ hallow⟩) hvsl
         have hp12 := hp1.trans hp2
         cases r1 with
         | Err e1 =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-          exact ⟨G2, hp12, trivial⟩
+          exact ⟨G2, hp12, (by receipt)⟩
         | Ok l1 =>
           obtain ⟨u1, hl1, hwhDt⟩ := hvslOut
           have hDomUs2 : UsableBy (G.handles.val v) (G2.handles.val dom) := by
             rw [hp12.ghost.valOrigin hDR]; exact hDomUs
           have hvOrig2 : G2.handles.val v = G.handles.val v := hp12.ghost.valOrigin (.lamType hsv hDR hrep)
+          have hdomV : ValAt G2 Δ (EngineRd en2) en2.d dom :=
+            ⟨D, hDR.mono hp12.ext, hp12.sameD ▸ hDBel, hDomUs2 Δ hallow⟩
           obtain ⟨⟨r2, en3⟩, hund, hcall⟩ := bind_eq_ok hcall
           obtain ⟨G3, en2', x, d1, r2', en3', hp3, hxR, hGx, hd1Val, hinvD1, hcc, hfin⟩ :=
             under_spec hp2.inv (hDR.mono hp12.ext) hund
@@ -548,9 +560,9 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
           have hp14 := hp12.trans hpUnd
           cases r2' with
           | Err e2 =>
-            obtain ⟨e2', rfl⟩ := hr2Spec
+            obtain ⟨e2', rfl, hbf⟩ := hr2Spec
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-            exact ⟨G4, hp14, trivial⟩
+            exact ⟨G4, hp14, (by receipt)⟩
           | Ok l2 =>
             subst hr2Spec
             obtain ⟨u2, B, bt, hl2, hevInst, hevBt, hwhBt⟩ := hccOut
@@ -598,14 +610,14 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
         obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G, EnginePost.refl hinv, trivial⟩
+        exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
       | true =>
         simp only [↓reduceIte] at hcall
         have hallowU := (Inv.of_level_allowed hinv hl hb).1
         obtain ⟨G1, hp1, hvtOut⟩ := hc.value_type hinv (.sort hsv hl) hbel hallow hcall
         refine ⟨G1, hp1, ?_⟩
         cases r with
-        | Err _ => trivial
+        | Err _ => receipt
         | Ok t =>
           obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hvtOut
           refine ⟨τ, htR, hscτ, huτ, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
@@ -621,7 +633,7 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨G1, hp1, hvtOut⟩ := hc.value_type hinv (.nat hsv hnat) hbel hallow hcall
       refine ⟨G1, hp1, ?_⟩
       cases r with
-      | Err _ => trivial
+      | Err _ => receipt
       | Ok t =>
         obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hvtOut
         refine ⟨τ, htR, hscτ, huτ, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
@@ -636,7 +648,7 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨G1, hp1, hstOut⟩ := string_type_step hinv hcall
       refine ⟨G1, hp1, ?_⟩
       cases r with
-      | Err _ => trivial
+      | Err _ => receipt
       | Ok t =>
         obtain ⟨n, τ, known, named, read, closed, origin, schema⟩ := hstOut
         obtain ⟨text, cell⟩ := hinv.extra.valsStr _ _ hsv
@@ -648,7 +660,7 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
   | Unused =>
     obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G, EnginePost.refl hinv, trivial⟩
+    exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
 
 /-- Batch D step theorem for `nbe.Engine.checked_type` on `Proof.Core`. -/
 theorem checked_type_step {W : World} {fs : Proof.Core.Functions}
@@ -685,7 +697,7 @@ theorem checked_type_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨⟨r0, self1⟩, hguard, hcall⟩ := bind_eq_ok hcall
     have hres : ∃ G1, EnginePost W G Δ en self1 G1 ∧
         match r0 with
-        | .Err _ => True
+        | .Err f => FailureIn W G1 Δ self1 f
         | .Ok val =>
           ∃ τ, ReadsVal (EngineRd self1) val τ ∧ ScopedBy a.Below τ ∧
             UsableBy (G.handles.val v) (G1.handles.val val) ∧
@@ -699,13 +711,13 @@ theorem checked_type_step {W : World} {fs : Proof.Core.Functions}
           hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
         refine ⟨G2, (hpA.trans hpB).trans hpC, ?_⟩
         cases r0 with
-        | Err _ => trivial
+        | Err _ => receipt
         | Ok val => exact hccOut
     obtain ⟨G1, hp1, hok1⟩ := hres
     cases r0 with
     | Err e0 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G1, hp1, trivial⟩
+      exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
       obtain ⟨key1, hpack1, hcall⟩ := bind_eq_ok hcall
       obtain ⟨t', ht', hcall⟩ := bind_eq_ok hcall
