@@ -196,6 +196,7 @@ import Layered.Session.ReachStep
 import Layered.Session.ReachGrow
 import Layered.Session.ReachBuilders
 import Layered.Session.ReachNames
+import Layered.Session.ReachNew
 import Layered.Session.DeclsCut
 import Layered.Session.ReadyRows
 import Layered.Session.ValidateMap
