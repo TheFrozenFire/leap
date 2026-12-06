@@ -25,11 +25,11 @@ theorem checkpointBody_return {input after : parse.Input}
     (run : (checkpointBody input).core q = Result.ok ((verdict, after), rest)) :
     (∃ error, verdict = .Err error ∧
         (flushCore input).core q = Result.ok ((.Err error, after), rest)) ∨
-    (∃ settled mid counter owner ticket,
+    (∃ settled mid counter owner ticket tail,
       (flushCore input).core q = Result.ok ((.Ok (), settled), mid) ∧
       parse.transaction.CHECKPOINTS = Result.ok counter ∧
-      mid = ⟨.draw_parse_transaction_Input_checkpoint, counter, owner, ticket⟩ :: rest ∧
-      parse.transaction.Input.checkpoint_after_flush settled owner = Result.ok (verdict, after)) := by
+      mid = ⟨.draw_parse_transaction_Input_checkpoint, counter, owner, ticket⟩ :: tail ∧
+      (afterFlushBody settled owner).implementation.core tail = Result.ok ((verdict, after), rest)) := by
   change Std.bind ((flushCore input).core q) _ = _ at run
   obtain ⟨⟨⟨flushVerdict, settled⟩, mid⟩, flushed, run⟩ := bind_eq_ok run
   cases flushVerdict with
@@ -50,9 +50,7 @@ theorem checkpointBody_return {input after : parse.Input}
     change Std.bind (takeReply (σ := signature) .draw_parse_transaction_Input_checkpoint counter mid) _ = _ at run
     obtain ⟨⟨owner, tail⟩, readOwner, returned⟩ := bind_eq_ok run
     obtain ⟨ticket, cursorAt⟩ := (takeReply_ok_iff ..).mp readOwner
-    obtain ⟨_, allocated, returned⟩ := bind_eq_ok returned
-    cases Result.ok_injective returned
-    exact .inr ⟨settled, mid, counter, owner, ticket, flushed, staticCounter, cursorAt, allocated⟩
+    exact .inr ⟨settled, mid, counter, owner, ticket, tail, flushed, staticCounter, cursorAt, returned⟩
 
 def rollbackModuleBody :
     host_impl% signature sourceCall for parse.artifact.Input.rollback_module_artifact := by
