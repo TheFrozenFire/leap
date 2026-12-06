@@ -1384,6 +1384,7 @@ private theorem nested_replace_outer_eq {ns ns' : inductive.Nested} {s s' : pars
       | inl self1 =>
         obtain ⟨_, _, h0⟩ := bind_eq_ok h0
         obtain ⟨_, _, h0⟩ := bind_eq_ok h0
+        obtain ⟨_, _, h0⟩ := bind_eq_ok h0
         obtain ⟨n3, _, h0⟩ := bind_eq_ok h0
         cases n3 with
         | App a b | Lam a b | Pi a b =>
