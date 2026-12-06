@@ -1,5 +1,6 @@
 import Layered.Check.InputBuilders
 import Layered.Check.HolderTransport
+import Layered.Check.NativeFrame
 
 /-!
 # Facts of Single Kernel Calls
@@ -70,5 +71,77 @@ theorem HolderOK.of_baseFrame {inp inp' : parse.Input}
     (hRows : RowsKept inp.env inp'.env) : HolderOK inp'.t inp'.env inp'.base_verdicts.1 inp'.base_verdicts.2 := by
   rw [hb]
   exact HolderOK.grow h hxN hxL hxK hxNm hRows
+
+/-! ### Interning a name -/
+
+/-- Interning a name keeps the rows and the name map's backing and extends the name arenas. -/
+theorem intern_name_callFrame {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
+    (h : env.Environment.intern_name ev key = Result.ok (n, ev')) :
+    ev'.name_map.flat = ev.name_map.flat ∧ ArenaExtends ev.name_keys ev'.name_keys ∧
+      ArenaExtends ev.names ev'.names ∧ RowsKept ev ev' := by
+  obtain ⟨-, -, -, hxk⟩ := intern_name_tables hnt h
+  obtain ⟨-, hxn, hkept⟩ := intern_name_facts hnt h
+  refine ⟨(intern_name_shape hnt h).2.2, hxk, hxn, fun m d hd => ⟨d, ?_, RowKept.refl d⟩⟩
+  unfold lookupDeclInMap at hd ⊢
+  rw [hkept.1]
+  exact hd
+
+/-- An input whose environment changes only by interning a name keeps the base verdicts' frame. -/
+theorem intern_input_baseFrame {inp : parse.Input} {ev' : env.Environment} {key : env.NameKey} {n : U32}
+    (hnt : NameTablesOK inp.env) (h : env.Environment.intern_name inp.env key = Result.ok (n, ev')) :
+    ({ inp with env := ev' } : parse.Input).base_verdicts = inp.base_verdicts ∧
+      ArenaExtends inp.t.scope.nodes inp.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp.t.u.levels ∧
+      IndexExtends inp.env.name_keys ev'.name_keys ∧ IndexExtends inp.env.names ev'.names ∧
+      RowsKept inp.env ev' := by
+  obtain ⟨-, hxk, hxn, hrows⟩ := intern_name_callFrame hnt h
+  exact ⟨rfl, ArenaExtends.refl _, ArenaExtends.refl _, IndexExtends.of_extends hxk, IndexExtends.of_extends hxn,
+    hrows⟩
+
+private theorem str_name_intern {inp inp' : parse.Input} {pre n : U32} {part : Str}
+    (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :
+    ∃ key ev', env.Environment.intern_name inp.env key = Result.ok (n, ev') ∧ inp' = { inp with env := ev' } := by
+  unfold parse.Input.str_name at h
+  obtain ⟨⟨i, e⟩, he, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold env.Environment.str_name at he
+  obtain ⟨_, _, he⟩ := bind_eq_ok he
+  exact ⟨_, _, he, rfl⟩
+
+private theorem num_name_intern {inp inp' : parse.Input} {pre n : U32} {part : num_bigint.biguint.BigUint}
+    (h : parse.Input.num_name inp pre part = Result.ok (n, inp')) :
+    ∃ key ev', env.Environment.intern_name inp.env key = Result.ok (n, ev') ∧ inp' = { inp with env := ev' } := by
+  unfold parse.Input.num_name at h
+  obtain ⟨⟨i, e⟩, he, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold env.Environment.num_name at he
+  exact ⟨_, _, he, rfl⟩
+
+theorem str_name_nameMapFlat {inp inp' : parse.Input} {pre n : U32} {part : Str} (hnt : NameTablesOK inp.env)
+    (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :
+    inp'.env.name_map.flat = inp.env.name_map.flat := by
+  obtain ⟨_, _, hi, rfl⟩ := str_name_intern h
+  exact (intern_name_callFrame hnt hi).1
+
+theorem num_name_nameMapFlat {inp inp' : parse.Input} {pre n : U32} {part : num_bigint.biguint.BigUint}
+    (hnt : NameTablesOK inp.env) (h : parse.Input.num_name inp pre part = Result.ok (n, inp')) :
+    inp'.env.name_map.flat = inp.env.name_map.flat := by
+  obtain ⟨_, _, hi, rfl⟩ := num_name_intern h
+  exact (intern_name_callFrame hnt hi).1
+
+theorem str_name_baseFrame {inp inp' : parse.Input} {pre n : U32} {part : Str} (hnt : NameTablesOK inp.env)
+    (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :
+    inp'.base_verdicts = inp.base_verdicts ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
+      ArenaExtends inp.t.u.levels inp'.t.u.levels ∧ IndexExtends inp.env.name_keys inp'.env.name_keys ∧
+      IndexExtends inp.env.names inp'.env.names ∧ RowsKept inp.env inp'.env := by
+  obtain ⟨_, _, hi, rfl⟩ := str_name_intern h
+  exact intern_input_baseFrame hnt hi
+
+theorem num_name_baseFrame {inp inp' : parse.Input} {pre n : U32} {part : num_bigint.biguint.BigUint}
+    (hnt : NameTablesOK inp.env) (h : parse.Input.num_name inp pre part = Result.ok (n, inp')) :
+    inp'.base_verdicts = inp.base_verdicts ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
+      ArenaExtends inp.t.u.levels inp'.t.u.levels ∧ IndexExtends inp.env.name_keys inp'.env.name_keys ∧
+      IndexExtends inp.env.names inp'.env.names ∧ RowsKept inp.env inp'.env := by
+  obtain ⟨_, _, hi, rfl⟩ := num_name_intern h
+  exact intern_input_baseFrame hnt hi
 
 end Layered.Check
