@@ -5,8 +5,9 @@ import Layered.Check.VerifierRewind
 /-!
 # The verifier frame
 
-A returning native authorization keeps the store's invariants and gives back the store it was given,
-on the same fork (`VerifierFrame`). The proof is an induction over the mutual fixed point of
+A returning native authorization returns a valid store (`StoreOK`, `LevelArenaWF`, `InstOK`) whose
+node, metadata and level arenas have the input's values, and whose arenas stay private with the same
+base wherever the input's are private (`TermsFrame`, the conclusion of `VerifierFrame`). The proof is an induction over the mutual fixed point of
 `authorized`, `verify` and `verify_loop`: dependency authorizations chain the frame, and the
 operation's verifier runs over a checkpoint that `rewind` restores. The verifier's methods keep the
 verifier state by `VF.op`, given the frame of a refused schema check (`HoldsRefusalFrame`).
