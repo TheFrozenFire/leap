@@ -55,7 +55,7 @@ continuing with `K`. -/
 theorem undo_mark_tail {α : Type} {deps after : node_memo.NodeMemo Bool} {c : U32} {b1 : Bool}
     (hm : node_memo.NodeMemo.replace core.marker.CopyBool Bool.Insts.CoreDefaultDefault
       deps (UScalar.cast .Usize c) true = Result.ok (b1, after))
-    {tr : Bool} (htr : tr = true) {undo : alloc.vec.Vec Usize} {todo : alloc.vec.Vec U32}
+    {tr : Bool} {undo : alloc.vec.Vec Usize} {todo : alloc.vec.Vec U32}
     {K : node_memo.NodeMemo Bool → alloc.vec.Vec Usize → alloc.vec.Vec U32 → Result α} {r : α}
     (h : (if b1 then K after undo todo else do
         let v3 ← if tr then do
@@ -64,60 +64,66 @@ theorem undo_mark_tail {α : Type} {deps after : node_memo.NodeMemo Bool} {c : U
           else Result.ok undo
         let todo4 ← alloc.vec.Vec.push todo c
         K after v3 todo4) = Result.ok r) :
-    ∃ v1 todo', (∀ s, UndoAgainst s deps undo → UndoAgainst s after v1) ∧ K after v1 todo' = Result.ok r := by
-  subst htr
+    ∃ v1 todo', (tr = true → ∀ s, UndoAgainst s deps undo → UndoAgainst s after v1) ∧ K after v1 todo' = Result.ok r := by
   cases b1 with
   | true =>
     simp only [↓reduceIte] at h
-    exact ⟨undo, todo, fun s hs => undo_mark hm (.inl ⟨rfl, rfl⟩) hs, h⟩
+    exact ⟨undo, todo, fun _ s hs => undo_mark hm (.inl ⟨rfl, rfl⟩) hs, h⟩
   | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
-    obtain ⟨v3, hp, h⟩ := bind_eq_ok h
-    obtain ⟨todo4, -, h⟩ := bind_eq_ok h
-    exact ⟨v3, todo4, fun s hs => undo_mark hm (.inr ⟨rfl, Layered.Nbe.vec_push hp⟩) hs, h⟩
+    cases tr with
+    | true =>
+      simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
+      obtain ⟨v3, hp, h⟩ := bind_eq_ok h
+      obtain ⟨todo4, -, h⟩ := bind_eq_ok h
+      exact ⟨v3, todo4, fun _ s hs => undo_mark hm (.inr ⟨rfl, Layered.Nbe.vec_push hp⟩) hs, h⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at h
+      obtain ⟨todo4, -, h⟩ := bind_eq_ok h
+      exact ⟨undo, todo4, fun hf => absurd hf Bool.false_ne_true, h⟩
 
-/-- `b` writes only `a`'s dependency marks, undo log, worklist and string-package flag, and every saved frame's undo
-invariant at `a` holds at `b`. -/
+/-- `b` writes only `a`'s dependency marks, undo log, worklist and string-package flag, and in a transaction every saved
+frame's undo invariant at `a` holds at `b`. -/
 def DepOnly (b a : parse.Input) : Prop :=
   ∃ (m : node_memo.NodeMemo Bool) (u : alloc.vec.Vec Usize) (todo : alloc.vec.Vec U32) (sp : Bool),
     b = { a with dependencies := m, dependency_undo := u, dep_todo := todo, string_package := sp }
 
 structure UndoStep (b a : parse.Input) : Prop where
   shape : DepOnly b a
-  undo : ∀ s, DepUndoOK a s → DepUndoOK b s
+  undo : core.option.Option.is_some a.transaction = true → ∀ s, DepUndoOK a s → DepUndoOK b s
 
 theorem UndoStep.transaction {a b : parse.Input} (h : UndoStep b a) : b.transaction = a.transaction := by
   obtain ⟨_, _, _, _, e⟩ := h.shape; rw [e]
 
-theorem UndoStep.refl (a : parse.Input) : UndoStep a a := ⟨⟨_, _, _, _, rfl⟩, fun _ h => h⟩
+theorem UndoStep.refl (a : parse.Input) : UndoStep a a := ⟨⟨_, _, _, _, rfl⟩, fun _ _ h => h⟩
 
 theorem UndoStep.trans {a b c : parse.Input} (h₁ : UndoStep b a) (h₂ : UndoStep c b) : UndoStep c a :=
   ⟨by obtain ⟨m, u, t, sp, e₂⟩ := h₂.shape; obtain ⟨m1, u1, t1, sp1, e₁⟩ := h₁.shape; exact ⟨m, u, t, sp, by rw [e₂, e₁]⟩,
-    fun s h => h₂.undo s (h₁.undo s h)⟩
+    fun ht s h => h₂.undo (by rw [h₁.transaction]; exact ht) s (h₁.undo ht s h)⟩
 
 theorem UndoStep.marks {self : parse.Input} {m : node_memo.NodeMemo Bool} {u : alloc.vec.Vec Usize}
-    (h : ∀ s, UndoAgainst s self.dependencies self.dependency_undo → UndoAgainst s m u) :
+    (h : core.option.Option.is_some self.transaction = true →
+      ∀ s, UndoAgainst s self.dependencies self.dependency_undo → UndoAgainst s m u) :
     UndoStep { self with dependencies := m, dependency_undo := u } self :=
-  ⟨⟨_, _, _, _, rfl⟩, fun s hs => h s hs⟩
+  ⟨⟨_, _, _, _, rfl⟩, fun ht s hs => h ht s hs⟩
 
 theorem UndoStep.todo (self : parse.Input) (v : alloc.vec.Vec U32) : UndoStep { self with dep_todo := v } self :=
-  ⟨⟨_, _, _, _, rfl⟩, fun _ hs => hs⟩
+  ⟨⟨_, _, _, _, rfl⟩, fun _ _ hs => hs⟩
 
 theorem string_literal_support_undo {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.string_literal_support self = Result.ok (r, self')) : UndoStep self' self := by
   unfold parse.Input.string_literal_support at h
   unwind h
-  all_goals (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨⟨_, _, _, _, rfl⟩, fun _ hs => hs⟩)
+  all_goals (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨⟨_, _, _, _, rfl⟩, fun _ _ hs => hs⟩)
 
-/-- The plain dependency walk's worklist loop (`parse.rs:1677-1721`) in a transaction keeps every saved frame's undo
-invariant, on every outcome. -/
+/-- The plain dependency walk's worklist loop (`parse.rs:1677-1721`) writes only the dependency fields, and in a
+transaction keeps every saved frame's undo invariant, on every outcome. -/
 theorem dep_loop_undo :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
       parse.Input.check_dependencies_loop_loop todo self = Result.ok out →
-      core.option.Option.is_some self.transaction = true → UndoStep out.2.1 self := by
+      UndoStep out.2.1 self := by
   partial_induct parse.Input.check_dependencies_loop_loop
-  intro loop ih todo self out h htr
+  intro loop ih todo self out h
   obtain ⟨⟨o, todo1⟩, -, h⟩ := bind_eq_ok h
   cases o with
   | none => cases Result.ok_injective h; exact UndoStep.refl _
@@ -143,14 +149,14 @@ theorem dep_loop_undo :
         cases Result.ok_injective hi1
         obtain ⟨⟨b1, back⟩, hmut, hs1⟩ := bind_eq_ok hs1
         obtain ⟨⟨v, v1, todo3⟩, hif, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨w1, t1, hu1, hk1⟩ := undo_mark_tail (K := fun a b c => Result.ok (a, b, c)) hmut htr hif
+        obtain ⟨w1, t1, hu1, hk1⟩ := undo_mark_tail (K := fun a b c => Result.ok (a, b, c)) hmut hif
         cases Result.ok_injective hk1
         obtain ⟨i2, hi2, hs1⟩ := bind_eq_ok hs1
         simp only [lift] at hi2
         cases Result.ok_injective hi2
         obtain ⟨⟨b4, back1⟩, hmut1, hs1⟩ := bind_eq_ok hs1
         obtain ⟨⟨v', v1', todo4⟩, hif1, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨w2, t2, hu2, hk2⟩ := undo_mark_tail (K := fun a b c => Result.ok (a, b, c)) hmut1 htr hif1
+        obtain ⟨w2, t2, hu2, hk2⟩ := undo_mark_tail (K := fun a b c => Result.ok (a, b, c)) hmut1 hif1
         cases Result.ok_injective hk2
         obtain ⟨i3, hi3, hs1⟩ := bind_eq_ok hs1
         simp only [lift] at hi3
@@ -158,15 +164,15 @@ theorem dep_loop_undo :
         obtain ⟨⟨b7, back2⟩, hmut2, hs1⟩ := bind_eq_ok hs1
         obtain ⟨w3, t3, hu3, hk3⟩ := undo_mark_tail
           (K := fun x y z => Result.ok (Sum.inr (Sum.inl (({ self with dependencies := x, dependency_undo := y } :
-            parse.Input), z)))) hmut2 htr hs1
-        exact .inr ⟨_, (Result.ok_injective hk3).symm, UndoStep.marks fun s hs => hu3 s (hu2 s (hu1 s hs))⟩
+            parse.Input), z)))) hmut2 hs1
+        exact .inr ⟨_, (Result.ok_injective hk3).symm, UndoStep.marks fun ht s hs => hu3 ht s (hu2 ht s (hu1 ht s hs))⟩
       | Proj n1 k a =>
         obtain ⟨i1, hi1, hs1⟩ := bind_eq_ok hs1
         simp only [lift] at hi1
         cases Result.ok_injective hi1
         obtain ⟨⟨b1, back⟩, hmut, hs1⟩ := bind_eq_ok hs1
         obtain ⟨⟨v, v1, todo3⟩, hif, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨w1, t1, hu1, hk1⟩ := undo_mark_tail (K := fun a b c => Result.ok (a, b, c)) hmut htr hif
+        obtain ⟨w1, t1, hu1, hk1⟩ := undo_mark_tail (K := fun a b c => Result.ok (a, b, c)) hmut hif
         cases Result.ok_injective hk1
         obtain ⟨r, -, hs1⟩ := bind_eq_ok hs1
         cases r with
@@ -193,7 +199,7 @@ theorem dep_loop_undo :
         cases Result.ok_injective hi1
         obtain ⟨⟨b1, back⟩, hmut, hs2⟩ := bind_eq_ok hs2
         obtain ⟨⟨v, v1, todo3⟩, hif, hs2⟩ := bind_eq_ok hs2
-        obtain ⟨w1, t1, hu1, hk1⟩ := undo_mark_tail (K := fun a b c => Result.ok (a, b, c)) hmut htr hif
+        obtain ⟨w1, t1, hu1, hk1⟩ := undo_mark_tail (K := fun a b c => Result.ok (a, b, c)) hmut hif
         cases Result.ok_injective hk1
         obtain ⟨i2, hi2, hs2⟩ := bind_eq_ok hs2
         simp only [lift] at hi2
@@ -201,19 +207,18 @@ theorem dep_loop_undo :
         obtain ⟨⟨b4, back1⟩, hmut1, hs2⟩ := bind_eq_ok hs2
         obtain ⟨w2, t2, hu2, hk2⟩ := undo_mark_tail
           (K := fun x y z => Result.ok (Sum.inl (({ self with dependencies := x, dependency_undo := y } :
-            parse.Input), z))) hmut1 htr hs2
-        exact ⟨_, (Result.ok_injective hk2).symm, UndoStep.marks fun s hs => hu2 s (hu1 s hs)⟩
+            parse.Input), z))) hmut1 hs2
+        exact ⟨_, (Result.ok_injective hk2).symm, UndoStep.marks fun ht s hs => hu2 ht s (hu1 ht s hs)⟩
       · exact ⟨x, (Result.ok_injective hs2).symm, st⟩
     obtain ⟨x, hx, st⟩ := hS2
     rw [← hx] at st
     cases s2 with
     | inl p =>
       rcases p with ⟨self1, todo2⟩
-      exact st.trans (ih todo2 self1 out h (by rw [st.transaction]; exact htr))
+      exact st.trans (ih todo2 self1 out h)
     | inr t => cases Result.ok_injective h; exact st
 
 theorem mark_dependency_undo {self self' : parse.Input} {e : U32} {b : Bool}
-    (htr : core.option.Option.is_some self.transaction = true)
     (h : parse.Input.mark_dependency self e = Result.ok (b, self')) : UndoStep self' self := by
   unfold parse.Input.mark_dependency at h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
@@ -224,25 +229,30 @@ theorem mark_dependency_undo {self self' : parse.Input} {e : U32} {b : Bool}
   | true =>
     simp only [↓reduceIte] at h
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact UndoStep.marks fun s hs => undo_mark hm (.inl ⟨rfl, rfl⟩) hs
+    exact UndoStep.marks fun _ s hs => undo_mark hm (.inl ⟨rfl, rfl⟩) hs
   | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte, htr, lift, bind_ok] at h
-    obtain ⟨v, hp, h⟩ := bind_eq_ok h
-    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact UndoStep.marks fun s hs => undo_mark hm (.inr ⟨rfl, Layered.Nbe.vec_push hp⟩) hs
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    split at h
+    · rename_i htr
+      simp only [lift, bind_ok] at h
+      obtain ⟨v, hp, h⟩ := bind_eq_ok h
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact UndoStep.marks fun _ s hs => undo_mark hm (.inr ⟨rfl, Layered.Nbe.vec_push hp⟩) hs
+    · rename_i htr
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact UndoStep.marks fun ht => absurd ht htr
 
 theorem check_dependencies_loop_undo {self : parse.Input} {todo : alloc.vec.Vec U32}
     {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
-    (h : parse.Input.check_dependencies_loop self todo = Result.ok out)
-    (htr : core.option.Option.is_some self.transaction = true) : UndoStep out.2.1 self := by
+    (h : parse.Input.check_dependencies_loop self todo = Result.ok out) : UndoStep out.2.1 self := by
   unfold parse.Input.check_dependencies_loop at h
-  exact dep_loop_undo _ _ _ h htr
+  exact dep_loop_undo _ _ _ h
 
-/-- `Input::check_dependencies` (`parse.rs:1719-1738`) outside recording, in a transaction, keeps every saved frame's
-undo invariant on every outcome. -/
+/-- `Input::check_dependencies` (`parse.rs:1719-1738`) outside recording writes only the dependency fields, and in a
+transaction keeps every saved frame's undo invariant, on every outcome. -/
 theorem check_dependencies_undo {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrec : self.recording_deps = false) (htr : core.option.Option.is_some self.transaction = true)
+    (hrec : self.recording_deps = false)
     (h : parse.Input.check_dependencies self e = Result.ok (r, self')) : UndoStep self' self := by
   unfold parse.Input.check_dependencies at h
   rw [if_neg (by simp [hrec])] at h
@@ -250,11 +260,10 @@ theorem check_dependencies_undo {self self' : parse.Input} {e : U32}
   obtain ⟨n, -, h⟩ := bind_eq_ok h
   obtain ⟨nm, hnm, h⟩ := bind_eq_ok h
   have hcov : UndoStep { self with dependencies := nm } self :=
-    UndoStep.marks (u := self.dependency_undo) fun s hs => ⟨hs.1, fun j => by rw [hs.2 j, memo_cover_flag hnm j]⟩
+    UndoStep.marks (u := self.dependency_undo) fun _ s hs => ⟨hs.1, fun j => by rw [hs.2 j, memo_cover_flag hnm j]⟩
   obtain ⟨⟨b, self1⟩, hmd, h⟩ := bind_eq_ok h
-  have hmk := mark_dependency_undo (by exact htr) hmd
+  have hmk := mark_dependency_undo hmd
   have h1 := hcov.trans hmk
-  have htr1 : core.option.Option.is_some self1.transaction = true := by rw [h1.transaction]; exact htr
   cases b with
   | true =>
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -266,7 +275,7 @@ theorem check_dependencies_undo {self self' : parse.Input} {e : U32}
     obtain ⟨⟨result, self2, todo3⟩, hl, h⟩ := bind_eq_ok h
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     have h2 : UndoStep { self1 with dep_todo := v1 } self1 := UndoStep.todo self1 v1
-    have h3 : UndoStep self2 { self1 with dep_todo := v1 } := check_dependencies_loop_undo hl htr1
+    have h3 : UndoStep self2 { self1 with dep_todo := v1 } := check_dependencies_loop_undo hl
     have h4 : UndoStep { self2 with dep_todo := todo3 } self2 := UndoStep.todo self2 todo3
     exact ((h1.trans h2).trans h3).trans h4
 
