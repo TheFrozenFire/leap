@@ -2640,7 +2640,7 @@ fn check_positions(
 }
 
 /// Check `job` on the term storage and store a worker owns, which it hands back with the verdict, clearing the store
-/// (and the terms added since `base`) when the check left it over its budget.
+/// (and the terms added since `base`) when the check left it over its budget or left terms above `base`.
 fn check_one(
     t: Terms,
     env: &Environment,
@@ -2659,7 +2659,9 @@ fn check_one(
         // The diagnostic owns its syntax. A failed check leaves no store to keep.
         return (t, Store::default(), Err(e.context(&env.names()[job.decl.name as usize])));
     }
-    if size > budget.bytes {
+    // A retried check can leave terms above the worker's base (a diagnostic read back before a missing verdict
+    // stopped the attempt). The store is kept only at the base's terms.
+    if size > budget.bytes || t.checkpoint() != base {
         if oversized {
             store.release_values();
         } else {
@@ -3177,6 +3179,46 @@ mod tests {
             PANICKED.lock().unwrap().push(std::thread::current().id());
             panic!("checking thread panic probe");
         }
+    }
+
+    /// An accepted check that leaves the worker's terms above its base keeps no store: `check_one` rewinds the terms to
+    /// the base and clears the store, within budget too, as after a retried check whose first attempt read back a
+    /// diagnostic. At the base the same check keeps its store.
+    #[test]
+    fn an_accepted_check_above_the_base_rewinds_the_terms_and_clears_the_store() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let value = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        let name = input.env.name("above_base");
+        input.declare(Declaration::Definition {
+            signature: Signature { name, params: vec![], ty: arrow }, value,
+            hints: Hints::Abbrev, safety: Safety::Safe,
+        }).unwrap();
+        input.t.freeze();
+        let job = &input.jobs[0];
+        let unlimited = || CheckingBudget { bytes: usize::MAX, large_release: false };
+        let (t, at_base) = input.t.fork_leased();
+        let base = t.checkpoint();
+        let (t, store, r) = check_one(t, &input.env, Store::default(), job, base, &mut unlimited());
+        r.unwrap();
+        assert_eq!(t.checkpoint(), base);
+        assert!(store.size() > 0, "an accepted check at the base keeps its store");
+        drop(t);
+        input.t.retire(at_base);
+        let (mut t, above_base) = input.t.fork_leased();
+        // Terms a read-back added during an earlier attempt of the check.
+        t.node(Node::Pi(arrow, arrow));
+        assert_ne!(t.checkpoint(), base);
+        let (t, store, r) = check_one(t, &input.env, store, job, base, &mut unlimited());
+        r.unwrap();
+        assert_eq!(t.checkpoint(), base);
+        assert_eq!(store.size(), Store::default().size());
+        drop(t);
+        input.t.retire(above_base);
     }
 
     /// Declare identity functions `names` on `Prop`, those marked `false` at
