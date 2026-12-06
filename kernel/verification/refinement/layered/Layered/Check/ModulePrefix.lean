@@ -599,6 +599,45 @@ theorem ModuleInputAt.checkpoint_error {before after : parse.Input} {event : Nat
         · intro slot value found
           simpa only [levelsAt] using found
 
+/-- An ordinary checkpoint commit keeps the prefix on a refusal and on a
+success that leaves the view open. -/
+theorem ModuleInputAt.commit_checkpoint {before after : parse.Input} {event : Nat} {cp : parse.transaction.Checkpoint}
+    {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    (call : parse.transaction.Input.commit_checkpoint before cp = Result.ok (status, after))
+    (keepView : status = .Ok () → cp.views.current.isSome ∨ before.views.current = none) :
+    ModuleInputAt after (event + 1) := by
+  cases status with
+  | Err _ =>
+    rcases checkpoint_commit_refusal call with rfl | flush
+    · exact entry.keep_rows entry.ready rfl (fun _ _ => Iff.rfl) (.refl _) (.refl _) (Nat.le_succ _)
+    · exact entry.flush arc okFrame errFrame flush
+  | Ok _ =>
+    obtain ⟨flushed, flush, terms, agree, displays, keys, cache, owners, registry, views, rowIndex⟩ :=
+      checkpoint_commit_retains_view arc call okSource (keepView rfl)
+    obtain ⟨physical, _, _, nodes, levels⟩ := entry.ready.flush arc okFrame errFrame flush
+    obtain ⟨prior, table⟩ := entry.ready.rows
+    have rows := (table.kept (flush_rows_views okSource flush).1).agree agree (.inr cache)
+    have names := physical.names.agree agree (displays.symm ▸ physical.names.tables.1)
+      (keys.symm ▸ physical.names.tables.2.1)
+    have mask : after.views.partial_definitions.val = before.views.partial_definitions.val :=
+      congrArg (fun fields => fields.1.val) views
+    have active : after.views.current = before.views.current := congrArg (fun fields => fields.2.1) views
+    have blocks : after.views.installed_blocks.val = before.views.installed_blocks.val :=
+      congrArg (fun fields => fields.2.2.2.val) views
+    have ready : WriterEntryReady after := ⟨⟨prior, rows⟩, names,
+      entry.ready.artifacts.reads_frame table rows registry mask blocks, terms.symm ▸ physical.store,
+      terms.symm ▸ physical.levels, terms.symm ▸ physical.inst⟩
+    exact entry.reads_frame ready owners registry mask active blocks rowIndex
+      (fun key row => (env_get_rows rows key row).trans (env_get_rows table key row).symm)
+      (terms.symm ▸ nodes) (terms.symm ▸ levels) (Nat.le_succ _)
+
 /-- An owned rollback restores the prefix at the mark recorded in the
 environment, owner and module journals. -/
 theorem ModuleInputAt.restore_checkpoint {before joined saved after : parse.Input}

@@ -471,7 +471,7 @@ private theorem artifact_commit_success {before after : parse.Input}
     obtain ⟨⟨rolled, _⟩, _, call⟩ := bind_eq_ok call
     cases rolled <;> cases Result.ok_injective call
 
-private theorem flush_rows_views
+theorem flush_rows_views
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {before after : parse.Input} (call : parse.Input.flush before = Result.ok (.Ok (), after)) :
@@ -993,6 +993,87 @@ private theorem checkpoint_commit_registry {before after : parse.Input} {cp : pa
   obtain ⟨preserved, owners, registry⟩ := views_commit_owner_registry committed
   rw [← keep]
   exact ⟨ownerFrame.1.trans preserved, ownerFrame.2 ▸ owners, artifactsAt ▸ registry⟩
+
+/-- A refused commit either keeps the entry or returns the actual failed
+flush state. Neither path commits a journal. -/
+theorem checkpoint_commit_refusal {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    {error : error_ast.Error error.Diagnostic}
+    (call : parse.transaction.Input.commit_checkpoint before cp = Result.ok (.Err error, after)) :
+    after = before ∨ parse.Input.flush before = Result.ok (.Err error, after) := by
+  unfold parse.transaction.Input.commit_checkpoint at call
+  obtain ⟨owner, _, call⟩ := bind_eq_ok call
+  cases owner with
+  | Err _ => exact .inl (Prod.mk.inj (Result.ok_injective call)).2.symm
+  | Ok _ =>
+    obtain ⟨closing, _, call⟩ := bind_eq_ok call
+    obtain ⟨path, selected, call⟩ := bind_eq_ok call
+    cases path with
+    | inr rejected =>
+      have unchanged : rejected.2 = before := by
+        split at selected
+        · obtain ⟨_, _, selected⟩ := bind_eq_ok selected
+          split at selected
+          · obtain ⟨_, _, selected⟩ := bind_eq_ok selected
+            cases Sum.inr.inj (Result.ok_injective selected)
+            rfl
+          · cases Result.ok_injective selected
+        · cases Result.ok_injective selected
+      rw [← unchanged]
+      exact .inl (congrArg Prod.snd (Result.ok_injective call)).symm
+    | inl _ =>
+      obtain ⟨⟨verdict, _⟩, flush, call⟩ := bind_eq_ok call
+      cases verdict with
+      | Err _ => cases Result.ok_injective call; exact .inr flush
+      | Ok _ =>
+        unwind call
+        all_goals cases (Prod.mk.inj (Result.ok_injective call)).1
+
+/-- An accepted commit that leaves the view open performs a successful
+flush and commits the two tables without changing their reads. -/
+theorem checkpoint_commit_retains_view {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    (arc : ArcGetMutLaw)
+    (call : parse.transaction.Input.commit_checkpoint before cp = Result.ok (.Ok (), after))
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (keepView : cp.views.current.isSome ∨ before.views.current = none) :
+    ∃ flushed,
+      parse.Input.flush before = Result.ok (.Ok (), flushed) ∧ after.t = flushed.t ∧
+      EnvAgrees after.env flushed.env ∧ after.env.names = flushed.env.names ∧
+      after.env.name_keys = flushed.env.name_keys ∧ after.env.checking_cache = flushed.env.checking_cache ∧
+      OwnerRegistryFrame before.views after.views ∧
+      (∀ key, moduleMapGet after.views.artifacts key = moduleMapGet before.views.artifacts key) ∧
+      moduleViewFields after.views = (before.views.partial_definitions, before.views.current,
+        after.views.artifacts, before.views.installed_blocks) ∧ after.views.next_row = before.views.next_row := by
+  obtain ⟨flushed, restored, closes, flush, closeAt, _, remains, envCommit, viewCommit, terms, _⟩ :=
+    input_commit_frame call
+  have views := (flush_rows_views mapErrOk flush).2.1
+  have noClose : closes = false := Bool.eq_false_iff.mpr (fun yes => by
+    obtain ⟨marked, active⟩ := closeAt.mp yes
+    rcases keepView with old | idle
+    · cases current : cp.views.current <;> simp [current, core.option.Option.is_none] at marked old
+    · rw [idle] at active
+      cases active)
+  cases remains noClose
+  obtain ⟨agree, displays, keys, cache⟩ := commit_env_agrees arc envCommit
+  obtain ⟨owners, _, registry⟩ := checkpoint_commit_registry call mapErrOk
+  have fields : moduleViewFields after.views = (before.views.partial_definitions, before.views.current,
+      after.views.artifacts, before.views.installed_blocks) ∧ after.views.next_row = before.views.next_row := by
+    rw [views] at viewCommit
+    unfold parse.views.ModuleViews.commit at viewCommit
+    iterate 6 obtain ⟨_, _, viewCommit⟩ := bind_eq_ok viewCommit
+    dsimp only at viewCommit
+    rcases keepView with marked | inactive
+    · cases current : cp.views.current with
+      | none => simp [current] at marked
+      | some _ =>
+        simp only [current, core.option.Option.is_none, Option.isNone, Bool.false_eq_true, ↓reduceIte] at viewCommit
+        rw [← Result.ok_injective viewCommit]
+        exact ⟨rfl, rfl⟩
+    · cases current : cp.views.current <;>
+      simp only [current, inactive, core.option.Option.is_none, core.option.Option.is_some, Option.isNone,
+        Option.isSome, Bool.false_eq_true, ↓reduceIte] at viewCommit <;>
+      rw [← Result.ok_injective viewCommit, inactive] <;> exact ⟨rfl, rfl⟩
+  exact ⟨flushed, flush, terms, agree, displays, keys, cache, owners, word_map_commit_get registry, fields⟩
 
 /-- Settlement retains occupied declaration keys. A close can restore the
 saved row at a masked key, so preservation is stated about occupancy. -/
