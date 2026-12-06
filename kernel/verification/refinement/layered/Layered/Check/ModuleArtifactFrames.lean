@@ -126,7 +126,7 @@ theorem enter_module_artifacts_ready (arc : ArcGetMutLaw)
     have read := (env_get_rows visible key row).mp found
     have outside : ∀ saved ∈ after.views.partial_definitions.val, saved.name ≠ key := by
       intro saved member same
-      obtain ⟨_, _, masked, effectiveAt, _, maskKind⟩ := mask.1 saved member
+      obtain ⟨_, _, masked, effectiveAt, _, maskKind, _⟩ := mask.1 saved member
       rw [same, read] at effectiveAt
       have eq := Option.some.inj effectiveAt
       rw [← eq, kind] at maskKind

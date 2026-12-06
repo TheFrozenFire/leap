@@ -20,7 +20,7 @@ keys outside the decoded block. -/
 def installedByKey (declarations : List env.Decl) (prior : U32 → Option env.Decl) : U32 → Option env.Decl :=
   fun key => (declarations.find? (fun row => row.name == key)).orElse (fun _ => prior key)
 
-private theorem installedByKey_append (first last : List env.Decl) (prior : U32 → Option env.Decl) :
+theorem installedByKey_append (first last : List env.Decl) (prior : U32 → Option env.Decl) :
     installedByKey (first ++ last) prior = installedByKey first (installedByKey last prior) := by
   funext key
   simp only [installedByKey, List.find?_append]
@@ -35,7 +35,7 @@ private theorem installedByKey_singleton (row : env.Decl) (prior : U32 → Optio
   · have different : row.name ≠ key := Ne.symm same
     simp [installedByKey, different, Function.update_of_ne same]
 
-private theorem installedByKey_reverse {declarations : List env.Decl} (prior : U32 → Option env.Decl)
+theorem installedByKey_reverse {declarations : List env.Decl} (prior : U32 → Option env.Decl)
     (distinct : (declarations.map (·.name)).Nodup) :
     installedByKey declarations.reverse prior = installedByKey declarations prior := by
   induction declarations generalizing prior with
@@ -487,7 +487,8 @@ private theorem replace_saved_row (arc : ArcGetMutLaw)
 effective rows cannot be selected as partial definitions again. -/
 def PartialMaskFrame (prior effective : U32 → Option env.Decl) (saved : List env.Decl) : Prop :=
   (∀ row ∈ saved, prior row.name = some row ∧ row.partial = true ∧
-    ∃ masked, effective row.name = some masked ∧ masked.partial = false ∧ masked.kind = .Axiom) ∧
+    ∃ masked, effective row.name = some masked ∧ masked.partial = false ∧ masked.kind = .Axiom ∧
+      masked.ty = row.ty) ∧
   (∀ key, (∀ row ∈ saved, row.name ≠ key) → effective key = prior key)
 
 theorem PartialMaskFrame.absent {prior effective : U32 → Option env.Decl} {saved : List env.Decl}
@@ -503,7 +504,8 @@ private theorem PartialMaskFrame.push {prior effective : U32 → Option env.Decl
     {saved : List env.Decl} {row masked : env.Decl}
     (frame : PartialMaskFrame prior effective saved)
     (selected : effective row.name = some row) (partialAt : row.partial = true)
-    (same : masked.name = row.name) (closed : masked.partial = false) (kind : masked.kind = .Axiom) :
+    (same : masked.name = row.name) (closed : masked.partial = false) (kind : masked.kind = .Axiom)
+    (type : masked.ty = row.ty) :
     PartialMaskFrame prior (Function.update effective masked.name (some masked)) (saved ++ [row]) := by
   have fresh : ∀ old ∈ saved, old.name ≠ row.name := by
     intro old found duplicate
@@ -514,12 +516,12 @@ private theorem PartialMaskFrame.push {prior effective : U32 → Option env.Decl
   refine ⟨?_, ?_⟩
   · intro old found
     rcases List.mem_append.mp found with before | last
-    · obtain ⟨original, oldPartial, existing, current, flag, maskKind⟩ := frame.1 old before
-      exact ⟨original, oldPartial, existing, by rwa [same, Function.update_of_ne (fresh old before)], flag, maskKind⟩
+    · obtain ⟨original, oldPartial, existing, current, flag, maskKind, maskType⟩ := frame.1 old before
+      exact ⟨original, oldPartial, existing, by rwa [same, Function.update_of_ne (fresh old before)], flag, maskKind, maskType⟩
     · simp only [List.mem_singleton] at last
       subst old
       exact ⟨(frame.2 row.name fresh).symm.trans selected, partialAt,
-        masked, by simp only [same, Function.update_self], closed, kind⟩
+        masked, by simp only [same, Function.update_self], closed, kind, type⟩
   · intro key outside
     have notNew := outside row (List.mem_append_right saved (by simp))
     rw [same, Function.update_of_ne (Ne.symm notNew)]
@@ -608,7 +610,7 @@ private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
                   «partial» := false
                   identity := none }
                 have selectedAt : effective row.name = some row := by simpa only [atName] using atKey
-                have extended := frame.push (masked := masked) selectedAt partialAt atName.symm rfl rfl
+                have extended := frame.push (masked := masked) selectedAt partialAt atName.symm rfl rfl rfl
                 exact ih remaining { views with partial_definitions := saved } next _ _ _ call
                   (replace_saved_row arc rows replaced).1
                   (by simpa only [Leap.Refinement.Models.vec_push_val pushed, alloc.sync.Arc.new, masked] using extended)
