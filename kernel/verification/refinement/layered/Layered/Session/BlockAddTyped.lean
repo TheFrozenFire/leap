@@ -153,7 +153,9 @@ theorem check_block_at_header (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen :
 
 /-- `Input::declare` on a fresh inductive block at a ready input coupled to its journal keeps the physical core over
 the same frames and returns the frame of `BlockCalls` on every outcome, failing the transaction on a refusal, given
-the verifier frame and `generate_nested`'s frame. -/
+the verifier frame and `generate_nested`'s frame. A refused input may hold rows the block installed before its
+validation refused them; it keeps the core, which has no reserved-name clause (`EnvOK`'s `reservedSafe`), and
+serves the rollback. -/
 theorem declare_block_phys (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen : GenerateNestedFrame)
     {fullInd : Bool} {p : RustPrefix} {owners : List Nat} {ij : InputJournal} {inp inp' : parse.Input}
     {d : ReachData} {blk : declaration.InductiveBlock}
