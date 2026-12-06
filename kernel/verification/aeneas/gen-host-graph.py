@@ -168,8 +168,8 @@ def counted_worker_loop(label, source, args, changing):
     inputs = " ".join(args)
     carried = " ".join(changing)
     print(f"""
-def {label} (checkOne : host_impl% signature sourceCall for parse.check_one) :
-    host_impl% signature sourceCall for {source} := by
+def {label} (checkOne : body_impl% for parse.check_one) :
+    body_impl% for {source} := by
   intro {inputs}
   generalize he : stop.val - pos.val = remaining
   induction remaining using Nat.strongRecOn generalizing pos {carried} with
@@ -362,17 +362,14 @@ theorem rangeRound_recovers {R : Type} (inst : parse.Ranges R) (jobs : Slice par
 
     print("""
 def rangeLoopBody {R : Type} (inst : parse.Ranges R)
-    (round : host_impl% signature sourceCall for (rangeRound inst)) :
-    host_impl% signature sourceCall for (parse.worker_loop_loop inst) := by
+    (round : body_impl% for (rangeRound inst)) :
+    body_impl% for (parse.worker_loop_loop inst) := by
   intro jobs order ranges terms env store base progress covered
   let body := round jobs order env base
   let state : RangeState R := (ranges, terms, store, progress, covered)
-  let core := repeatCore (fun st => (body st).core) state
-  have fact := repeat_factors (fun st => (body st).factors) state
-  refine ⟨core, ⟨fun out h => fact.replay out (rangeRound_returns inst jobs order env base _ _ _ _ _ _ h), ?_⟩⟩
-  intro q out rest h
-  obtain ⟨used, consumed, recover⟩ := fact.recover q out rest h
-  exact ⟨used, consumed, fun m => rangeRound_recovers inst jobs order env base state out (recover m)⟩
+  exact BodyImplementation.iterate body state (fun out =>
+    ⟨rangeRound_returns inst jobs order env base _ _ _ _ _ out,
+      rangeRound_recovers inst jobs order env base state out⟩)
 """.rstrip())
     for i, inst in enumerate(concrete_arguments(bodies, "parse.worker_entry")):
         name = inst.split(".")[1]
@@ -380,11 +377,10 @@ def rangeLoopBody {R : Type} (inst : parse.Ranges R)
             raise ValueError(f"unhandled worker range dictionary {inst}")
         rules = ["parse.check_positions := positionsBody (positionsLoop checkOne)"]
         if name == "Shared":
-            rules.append(f"{inst}.next_range := fun s => "
-                         "(⟨(nextRange s).core, nextRange_factors s⟩ : Implementation sourceCall _)")
+            rules.append(f"{inst}.next_range := nextRange")
         print(f"""
-def {name.lower()}Round (checkOne : host_impl% signature sourceCall for parse.check_one) :
-    host_impl% signature sourceCall for (rangeRound {inst}) := by
+def {name.lower()}Round (checkOne : body_impl% for parse.check_one) :
+    body_impl% for (rangeRound {inst}) := by
   intro jobs order env base state
   obtain ⟨ranges, t, store, progress, covered⟩ := state
   unfold rangeRound
@@ -399,8 +395,8 @@ def {name.lower()}Round (checkOne : host_impl% signature sourceCall for parse.ch
                                   (dictionary + ".call_once", "CatchClosure", "parse.worker_run")]:
             label = name.lower() + label
             print(f"""
-def {label} (checkOne : host_impl% signature sourceCall for parse.check_one) :
-    host_impl% signature sourceCall for ({src} {inst}) := by
+def {label} (checkOne : body_impl% for parse.check_one) :
+    body_impl% for ({src} {inst}) := by
   intros; unfold {src}
   derive_host_body [{parent} := {impl}]
 """.rstrip())
@@ -504,23 +500,11 @@ public meta import LeapRefinement.Host.Derive
 noncomputable section
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Host.Occurrence
 namespace Leap.Host.Generated""")
-    # Use the generated let binder, projections and return expression verbatim.
     caller = "parse.Shared.Insts.Leap_kernelParseRanges.next_range"
     tag, = [tag for tag, target, c in sites if c == caller and target == "parse.claim_range"]
-    source = bodies[caller]
-    head, body = source.split(":= do\n", 1)
-    head = head.replace("def " + caller, "def nextRange").replace("Result (", "Equation (σ := signature) sourceCall (", 1)
-    use = r"parse\.claim_range (\w+\.\w+) (\w+\.\w+)"
-    body, count = re.subn(use, rf"Equation.read (σ := signature) .{tag} (\1, \2)", body)
-    if count != 1:
-        raise ValueError("expected a single queue claim in shared next_range")
-    print("\n" + head + ":= do\n" + body)
-    print(f"""
-theorem nextRange_factors (s : parse.Shared) :
-    Factors (σ := signature) sourceCall ({caller} s) (nextRange s).core :=
-  (nextRange s).factors
-
-""".rstrip())
+    pointwise_body("nextRange", caller, [], [
+        f"parse.claim_range := fun queues worker => BodyImplementation.read .{tag} (queues, worker)"
+    ], program=True)
 
     checkpoint = "parse.transaction.Input.checkpoint"
     tag, = [tag for tag, target, c in sites if c == checkpoint and target == "parse.transaction.next_checkpoint"]
@@ -636,14 +620,14 @@ theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatch
                         "t store batch progress".split())
     pointwise_body("recheckRun", "parse.recheck_run", [
         ("parse.recheck_run_loop", "loop"),
-    ])
+    ], program=True)
     [(kind, recheck_inst)] = callback_instances("parse.catch_worker", "parse.Input.recheck",
                                                 bodies["parse.Input.recheck"], bodies)
     if kind != "catch":
         raise ValueError("unexpected recheck callback")
     pointwise_body("recheckCatchClosure", recheck_inst + ".call_once", [
         ("parse.recheck_run", "recheck"),
-    ])
+    ], program=True)
     retry_loop(bodies, query=False)
     retry_loop(bodies, query=True)
     pointwise_body("checkDeclarationBody", "check.check_declaration", [
@@ -672,9 +656,6 @@ def checkOneProgram :=
       (fun en d value thm => .lift (check.check_typed en d value thm))
       (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))))))
 
-def checkOneCore : host_impl% signature sourceCall for parse.check_one :=
-  fun t env store job base budget => (checkOneProgram t env store job base budget).implementation
-
 def queryLoopProgram := queryAttempts
   (fun ck query n => .lift (parse.query.answer ck query n))
   (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))
@@ -682,15 +663,15 @@ def queryLoopProgram := queryAttempts
 """.rstrip())
     pointwise_body("positionsBody", "parse.check_positions", [
         ("parse.check_positions_loop", "positions"),
-    ])
+    ], program=True)
     worker_round(bodies)
 
     print("""
-def sharedWorkerCallback := sharedCatchClosure checkOneCore
+def sharedWorkerCallback := sharedCatchClosure checkOneProgram
 
-def cursorWorkerCallback := cursorCatchClosure checkOneCore
+def cursorWorkerCallback := cursorCatchClosure checkOneProgram
 
-def recheckCallback := recheckCatchClosure (recheckRun (recheckLoop checkOneCore))
+def recheckCallback := recheckCatchClosure (recheckRun (recheckLoop checkOneProgram))
 """.rstrip())
 
     for target, leaf in [("parse.Input.recheck", "recheckBody"), ("parse.worker_entry", "workerBody")]:
@@ -808,8 +789,8 @@ def dispatch_{i} : body_impl% for ({dispatch} {once} {make}) := by
     ], program=True)
     install_tag, = [t for t, target, _ in sites if target == "limits.Limits.declaring"]
     pointwise_body("installBody", "parse.Input.install", [("parse.Input.submit", "submit")], [
-        f"limits.Limits.declaring := Implementation.read (σ := signature) (call := sourceCall) .{install_tag} ()"
-    ])
+        f"limits.Limits.declaring := BodyImplementation.read .{install_tag} ()"
+    ], program=True)
     print("""
 def finishProgram := finishBody settleBody
 
@@ -831,14 +812,7 @@ theorem checkpointCore_factors (i : parse.Input) :
     Factors (σ := signature) sourceCall (parse.transaction.Input.checkpoint i) (checkpointCore i).core :=
   checkpoint_factors _ _ i
 """.rstrip())
-    print("\ndef installCore := installBody submitCore")
-    direct = {
-        "parse.Input.install": "installCore",
-        "parse.Input.finish": "finishCore",
-        "parse.Input.flush": "flushCore",
-        "parse.Input.submit": "submitCore",
-        "parse.transaction.Input.checkpoint": "fun i => ⟨(checkpointCore i).core, checkpointCore_factors i⟩",
-    }
+    print("\ndef installProgram := installBody submitProgram")
     parents = [
         ("parse.Input.declaration", "declarationCore"),
         ("parse.Input.typed_theorem", "typedTheoremCore"),
@@ -855,35 +829,29 @@ theorem checkpointCore_factors (i : parse.Input) :
         ("parse.transaction.Input.rollback", "rollbackCore"),
     ]
     programs = {
+        "parse.Input.install": "installProgram",
         "parse.query.Input.query_loop": "queryLoopProgram",
         "parse.Input.flush": "flushProgram",
         "parse.Input.finish": "finishProgram",
+        "parse.Input.submit": "submitProgram",
+    }
+    exported = {
+        "declareCore": "i d", "commitCore": "i token", "rollbackCore": "i token",
+        "whnfCore": "i params e n", "inferCore": "i params e n",
+        "defEqCore": "i params a b n",
     }
     for callee, label in parents:
         references = set(re.findall(r"[\w.]+", bodies[callee].partition(":=")[2]))
-        typed = callee.startswith("parse.query.Input.") or callee in (
-            "parse.transaction.Input.rollback", "parse.transaction.Input.commit_checkpoint",
-        )
-        callees = programs if typed else direct
-        rules = [f"{dependency} := {impl}" for dependency, impl in callees.items() if dependency in references]
+        rules = [f"{dependency} := {impl}" for dependency, impl in programs.items() if dependency in references]
         if not rules:
             raise ValueError(f"{callee}: no affected callee in the stamped body")
-        if typed:
-            name = label.removesuffix("Core") + "Program"
-            pointwise_body(name, callee, [], rules, program=True)
-            programs[callee] = name
-            if callee == "parse.query.Input.query":
-                continue
-            args = {
-                "commitCore": "i token", "rollbackCore": "i token",
-                "whnfCore": "i params e n", "inferCore": "i params e n",
-                "defEqCore": "i params a b n",
-            }[label]
+        name = label.removesuffix("Core") + "Program"
+        pointwise_body(name, callee, [], rules, program=True)
+        programs[callee] = name
+        if label in exported:
+            args = exported[label]
             print(f"\ndef {label} : host_impl% signature sourceCall for {callee} :="
                   f"\n  fun {args} => ({name} {args}).implementation")
-        else:
-            pointwise_body(label, callee, [], rules)
-        direct[callee] = label
     for i, (once, _) in enumerate(dictionaries):
         entry = once + ".call_once"
         [ranges] = re.findall(r"parse\.worker_entry\s+([.\w]+)", bodies[entry])

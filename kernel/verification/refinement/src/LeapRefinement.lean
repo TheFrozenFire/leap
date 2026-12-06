@@ -20,6 +20,7 @@ public import LeapRefinement.Host.Checkpoint
 public import LeapRefinement.Host.CheckpointBody
 public import LeapRefinement.Host.PublicReplay
 public import LeapRefinement.Host.SessionABI
+public import LeapRefinement.Host.SessionProgram
 public import LeapRefinement.Host.ThreadEvents
 public import LeapRefinement.Host.WorkerEvents
 public import LeapRefinement.Host.WorkerProgram

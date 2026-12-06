@@ -12,15 +12,9 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Host.Occurren
 namespace Leap.Host.Generated
 
 def nextRange
-  (self : parse.Shared) :
-  Equation (σ := signature) sourceCall ((Option (Std.Usize × Std.Usize)) × parse.Shared)
-  := do
-  let o ← Equation.read (σ := signature) .claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range (self.queues, self.worker_id)
-  ok (o, self)
-
-theorem nextRange_factors (s : parse.Shared) :
-    Factors (σ := signature) sourceCall (parse.Shared.Insts.Leap_kernelParseRanges.next_range s) (nextRange s).core :=
-  (nextRange s).factors
+    : body_impl% for parse.Shared.Insts.Leap_kernelParseRanges.next_range := by
+  intros; unfold parse.Shared.Insts.Leap_kernelParseRanges.next_range
+  derive_host_body [parse.claim_range := fun queues worker => BodyImplementation.read .claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range (queues, worker)]
 
 def checkpointEquation
   (flush : ∀ i, Implementation (σ := signature) sourceCall (parse.Input.flush i))
@@ -162,8 +156,8 @@ def batchReceives : body_impl% for parse.Input.settle_batch_loop := by
         BodyImplementation.read .wait_parse_Input_settle_batch_loop h,
       parse.Input.settle_batch_loop := recur]
 
-def positionsLoop (checkOne : host_impl% signature sourceCall for parse.check_one) :
-    host_impl% signature sourceCall for parse.check_positions_loop := by
+def positionsLoop (checkOne : body_impl% for parse.check_one) :
+    body_impl% for parse.check_positions_loop := by
   intro jobs order t env store covered base budget stop pos
   generalize he : stop.val - pos.val = remaining
   induction remaining using Nat.strongRecOn generalizing pos t store covered budget with
@@ -180,8 +174,8 @@ def positionsLoop (checkOne : host_impl% signature sourceCall for parse.check_on
       derive_host_body [parse.check_one := checkOne, parse.check_positions_loop := recur]
     · exact .lift _
 
-def recheckLoop (checkOne : host_impl% signature sourceCall for parse.check_one) :
-    host_impl% signature sourceCall for parse.recheck_run_loop := by
+def recheckLoop (checkOne : body_impl% for parse.check_one) :
+    body_impl% for parse.recheck_run_loop := by
   intro state t store batch stop base progress pos
   generalize he : stop.val - pos.val = remaining
   induction remaining using Nat.strongRecOn generalizing pos t store batch progress with
@@ -199,14 +193,14 @@ def recheckLoop (checkOne : host_impl% signature sourceCall for parse.check_one)
     · exact .lift _
 
 def recheckRun
-    (loop : host_impl% signature sourceCall for parse.recheck_run_loop)
-    : host_impl% signature sourceCall for parse.recheck_run := by
+    (loop : body_impl% for parse.recheck_run_loop)
+    : body_impl% for parse.recheck_run := by
   intros; unfold parse.recheck_run
   derive_host_body [parse.recheck_run_loop := loop]
 
 def recheckCatchClosure
-    (recheck : host_impl% signature sourceCall for parse.recheck_run)
-    : host_impl% signature sourceCall for parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore.call_once := by
+    (recheck : body_impl% for parse.recheck_run)
+    : body_impl% for parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore.call_once := by
   intros; unfold parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore.call_once
   derive_host_body [parse.recheck_run := recheck]
 
@@ -429,16 +423,13 @@ def checkOneProgram :=
       (fun en d value thm => .lift (check.check_typed en d value thm))
       (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))))))
 
-def checkOneCore : host_impl% signature sourceCall for parse.check_one :=
-  fun t env store job base budget => (checkOneProgram t env store job base budget).implementation
-
 def queryLoopProgram := queryAttempts
   (fun ck query n => .lift (parse.query.answer ck query n))
   (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))
 
 def positionsBody
-    (positions : host_impl% signature sourceCall for parse.check_positions_loop)
-    : host_impl% signature sourceCall for parse.check_positions := by
+    (positions : body_impl% for parse.check_positions_loop)
+    : body_impl% for parse.check_positions := by
   intros; unfold parse.check_positions
   derive_host_body [parse.check_positions_loop := positions]
 
@@ -519,69 +510,66 @@ theorem rangeRound_recovers {R : Type} (inst : parse.Ranges R) (jobs : Slice par
       exact ih _ _ h
 
 def rangeLoopBody {R : Type} (inst : parse.Ranges R)
-    (round : host_impl% signature sourceCall for (rangeRound inst)) :
-    host_impl% signature sourceCall for (parse.worker_loop_loop inst) := by
+    (round : body_impl% for (rangeRound inst)) :
+    body_impl% for (parse.worker_loop_loop inst) := by
   intro jobs order ranges terms env store base progress covered
   let body := round jobs order env base
   let state : RangeState R := (ranges, terms, store, progress, covered)
-  let core := repeatCore (fun st => (body st).core) state
-  have fact := repeat_factors (fun st => (body st).factors) state
-  refine ⟨core, ⟨fun out h => fact.replay out (rangeRound_returns inst jobs order env base _ _ _ _ _ _ h), ?_⟩⟩
-  intro q out rest h
-  obtain ⟨used, consumed, recover⟩ := fact.recover q out rest h
-  exact ⟨used, consumed, fun m => rangeRound_recovers inst jobs order env base state out (recover m)⟩
+  exact BodyImplementation.iterate body state (fun out =>
+    ⟨rangeRound_returns inst jobs order env base _ _ _ _ _ out,
+      rangeRound_recovers inst jobs order env base state out⟩)
 
-def sharedRound (checkOne : host_impl% signature sourceCall for parse.check_one) :
-    host_impl% signature sourceCall for (rangeRound parse.Shared.Insts.Leap_kernelParseRanges) := by
+def sharedRound (checkOne : body_impl% for parse.check_one) :
+    body_impl% for (rangeRound parse.Shared.Insts.Leap_kernelParseRanges) := by
   intro jobs order env base state
   obtain ⟨ranges, t, store, progress, covered⟩ := state
   unfold rangeRound
   dsimp only [uncurry_apply_pair, parse.Shared.Insts.Leap_kernelParseRanges]
-  derive_host_body [parse.check_positions := positionsBody (positionsLoop checkOne), parse.Shared.Insts.Leap_kernelParseRanges.next_range := fun s => (⟨(nextRange s).core, nextRange_factors s⟩ : Implementation sourceCall _)]
+  derive_host_body [parse.check_positions := positionsBody (positionsLoop checkOne), parse.Shared.Insts.Leap_kernelParseRanges.next_range := nextRange]
 
-def sharedWorkerLoop (checkOne : host_impl% signature sourceCall for parse.check_one) :
-    host_impl% signature sourceCall for (parse.worker_loop parse.Shared.Insts.Leap_kernelParseRanges) := by
+def sharedWorkerLoop (checkOne : body_impl% for parse.check_one) :
+    body_impl% for (parse.worker_loop parse.Shared.Insts.Leap_kernelParseRanges) := by
   intros; unfold parse.worker_loop
   derive_host_body [parse.worker_loop_loop := rangeLoopBody parse.Shared.Insts.Leap_kernelParseRanges (sharedRound checkOne)]
 
-def sharedWorkerRun (checkOne : host_impl% signature sourceCall for parse.check_one) :
-    host_impl% signature sourceCall for (parse.worker_run parse.Shared.Insts.Leap_kernelParseRanges) := by
+def sharedWorkerRun (checkOne : body_impl% for parse.check_one) :
+    body_impl% for (parse.worker_run parse.Shared.Insts.Leap_kernelParseRanges) := by
   intros; unfold parse.worker_run
   derive_host_body [parse.worker_loop := sharedWorkerLoop checkOne]
 
-def sharedCatchClosure (checkOne : host_impl% signature sourceCall for parse.check_one) :
-    host_impl% signature sourceCall for (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize.call_once parse.Shared.Insts.Leap_kernelParseRanges) := by
+def sharedCatchClosure (checkOne : body_impl% for parse.check_one) :
+    body_impl% for (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize.call_once parse.Shared.Insts.Leap_kernelParseRanges) := by
   intros; unfold parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize.call_once
   derive_host_body [parse.worker_run := sharedWorkerRun checkOne]
 
-def cursorRound (checkOne : host_impl% signature sourceCall for parse.check_one) :
-    host_impl% signature sourceCall for (rangeRound parse.Cursor.Insts.Leap_kernelParseRanges) := by
+def cursorRound (checkOne : body_impl% for parse.check_one) :
+    body_impl% for (rangeRound parse.Cursor.Insts.Leap_kernelParseRanges) := by
   intro jobs order env base state
   obtain ⟨ranges, t, store, progress, covered⟩ := state
   unfold rangeRound
   dsimp only [uncurry_apply_pair, parse.Cursor.Insts.Leap_kernelParseRanges]
   derive_host_body [parse.check_positions := positionsBody (positionsLoop checkOne)]
 
-def cursorWorkerLoop (checkOne : host_impl% signature sourceCall for parse.check_one) :
-    host_impl% signature sourceCall for (parse.worker_loop parse.Cursor.Insts.Leap_kernelParseRanges) := by
+def cursorWorkerLoop (checkOne : body_impl% for parse.check_one) :
+    body_impl% for (parse.worker_loop parse.Cursor.Insts.Leap_kernelParseRanges) := by
   intros; unfold parse.worker_loop
   derive_host_body [parse.worker_loop_loop := rangeLoopBody parse.Cursor.Insts.Leap_kernelParseRanges (cursorRound checkOne)]
 
-def cursorWorkerRun (checkOne : host_impl% signature sourceCall for parse.check_one) :
-    host_impl% signature sourceCall for (parse.worker_run parse.Cursor.Insts.Leap_kernelParseRanges) := by
+def cursorWorkerRun (checkOne : body_impl% for parse.check_one) :
+    body_impl% for (parse.worker_run parse.Cursor.Insts.Leap_kernelParseRanges) := by
   intros; unfold parse.worker_run
   derive_host_body [parse.worker_loop := cursorWorkerLoop checkOne]
 
-def cursorCatchClosure (checkOne : host_impl% signature sourceCall for parse.check_one) :
-    host_impl% signature sourceCall for (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize.call_once parse.Cursor.Insts.Leap_kernelParseRanges) := by
+def cursorCatchClosure (checkOne : body_impl% for parse.check_one) :
+    body_impl% for (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize.call_once parse.Cursor.Insts.Leap_kernelParseRanges) := by
   intros; unfold parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize.call_once
   derive_host_body [parse.worker_run := cursorWorkerRun checkOne]
 
-def sharedWorkerCallback := sharedCatchClosure checkOneCore
+def sharedWorkerCallback := sharedCatchClosure checkOneProgram
 
-def cursorWorkerCallback := cursorCatchClosure checkOneCore
+def cursorWorkerCallback := cursorCatchClosure checkOneProgram
 
-def recheckCallback := recheckCatchClosure (recheckRun (recheckLoop checkOneCore))
+def recheckCallback := recheckCatchClosure (recheckRun (recheckLoop checkOneProgram))
 
 def recheckBody : body_impl% for parse.Input.recheck := by
   intros; unfold parse.Input.recheck
@@ -744,11 +732,11 @@ def submitJobsBody
     parse.Input.dispatch := dispatch_1]
 
 def installBody
-    (submit : host_impl% signature sourceCall for parse.Input.submit)
-    : host_impl% signature sourceCall for parse.Input.install := by
+    (submit : body_impl% for parse.Input.submit)
+    : body_impl% for parse.Input.install := by
   intros; unfold parse.Input.install
   derive_host_body [parse.Input.submit := submit,
-    limits.Limits.declaring := Implementation.read (σ := signature) (call := sourceCall) .declaring_parse_Input_install ()]
+    limits.Limits.declaring := BodyImplementation.read .declaring_parse_Input_install ()]
 
 def finishProgram := finishBody settleBody
 
@@ -770,38 +758,41 @@ theorem checkpointCore_factors (i : parse.Input) :
     Factors (σ := signature) sourceCall (parse.transaction.Input.checkpoint i) (checkpointCore i).core :=
   checkpoint_factors _ _ i
 
-def installCore := installBody submitCore
+def installProgram := installBody submitProgram
 
-def declarationCore
-    : host_impl% signature sourceCall for parse.Input.declaration := by
+def declarationProgram
+    : body_impl% for parse.Input.declaration := by
   intros; unfold parse.Input.declaration
-  derive_host_body [parse.Input.install := installCore]
+  derive_host_body [parse.Input.install := installProgram]
 
-def typedTheoremCore
-    : host_impl% signature sourceCall for parse.Input.typed_theorem := by
+def typedTheoremProgram
+    : body_impl% for parse.Input.typed_theorem := by
   intros; unfold parse.Input.typed_theorem
-  derive_host_body [parse.Input.install := installCore]
+  derive_host_body [parse.Input.install := installProgram]
 
-def declareInnerCore
-    : host_impl% signature sourceCall for declaration.Input.declare_inner := by
+def declareInnerProgram
+    : body_impl% for declaration.Input.declare_inner := by
   intros; unfold declaration.Input.declare_inner
-  derive_host_body [parse.Input.declaration := declarationCore,
-    parse.Input.typed_theorem := typedTheoremCore]
+  derive_host_body [parse.Input.declaration := declarationProgram,
+    parse.Input.typed_theorem := typedTheoremProgram]
 
-def declareCallbackCore
-    : host_impl% signature sourceCall for declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once := by
+def declareCallbackProgram
+    : body_impl% for declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once := by
   intros; unfold declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
-  derive_host_body [declaration.Input.declare_inner := declareInnerCore]
+  derive_host_body [declaration.Input.declare_inner := declareInnerProgram]
 
-def declareContinuationCore
-    : host_impl% signature sourceCall for core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 := by
+def declareContinuationProgram
+    : body_impl% for core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 := by
   intros; unfold core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1
-  derive_host_body [declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once := declareCallbackCore]
+  derive_host_body [declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once := declareCallbackProgram]
 
-def declareCore
-    : host_impl% signature sourceCall for declaration.Input.declare := by
+def declareProgram
+    : body_impl% for declaration.Input.declare := by
   intros; unfold declaration.Input.declare
-  derive_host_body [core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 := declareContinuationCore]
+  derive_host_body [core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 := declareContinuationProgram]
+
+def declareCore : host_impl% signature sourceCall for declaration.Input.declare :=
+  fun i d => (declareProgram i d).implementation
 
 def queryProgram
     : body_impl% for parse.query.Input.query := by
