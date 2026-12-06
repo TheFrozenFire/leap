@@ -54,8 +54,7 @@ def EncodeDirChecks : Prop :=
 
 variable {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink}
 
-theorem level_record_length (l : Kernel.level_ast.Univ) {a : Array U32 3#usize}
-    (h : Kernel.term.level_record l = Result.ok a) : (Array.to_slice a).val.length = 3 := by
+theorem array3_slice_length (a : Array U32 3#usize) : (Array.to_slice a).val.length = 3 := by
   simp [Array.to_slice]
 
 theorem levels_loop_count (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input} :
@@ -83,7 +82,7 @@ theorem levels_loop_count (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input
       by_contra hc; exact absurd (hge (by omega)).1 (by simp)
     obtain ⟨-, hst, hen⟩ := hlt hlt'
     obtain ⟨lvl, -, h⟩ := bind_eq_ok h
-    obtain ⟨a, ha, h⟩ := bind_eq_ok h
+    obtain ⟨a, -, h⟩ := bind_eq_ok h
     obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
     simp only [lift] at hsl
     cases Result.ok_injective hsl
@@ -101,7 +100,7 @@ theorem levels_loop_count (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input
       obtain ⟨d2, c2, hx2, hl2, ho2, hn2⟩ := ih _ _ _ _ _ _ _ hx1 h
       obtain ⟨-, hback⟩ := vec_index_mut_spec hix
       refine ⟨d2, c2, hx2, by rw [hl2, hback, List.length_set], fun j hj => by rw [ho2 j hj, hv1 j, ite_eq_right hj], ?_⟩
-      rw [hn2, hv1, ite_eq_left rfl, List.length_append, leBytes32_length, level_record_length _ ha, hst, hen]
+      rw [hn2, hv1, ite_eq_left rfl, List.length_append, leBytes32_length, array3_slice_length a, hst, hen]
       omega
 
 end Leap.Image

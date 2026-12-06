@@ -17,7 +17,7 @@ namespace Layered.Check
 
 theorem writerInputOK_of_rows {input : parse.Input} {rows : U32 → Option env.Decl}
     (hr : EnvRows input.env rows) (hf : input.env.decls.flat = none) : Leap.Image.WriterInputOK input :=
-  ⟨fun k d hk => hr.names k d (Option.some.inj ((Result.ok_injective ((hr.map k).symm.trans hk)))), .inl hf⟩
+  ⟨fun k d hk => hr.names k d (Result.ok_injective ((hr.map k).symm.trans hk)), .inl hf⟩
 
 /-- A base without a flat part reads through no cache: it is in every family. -/
 theorem provAt_of_none {D T : Type} (dec : storage.Decoder D T) (image : alloc.sync.Arc flat.Image) (len : Usize)
@@ -31,7 +31,7 @@ def failingDecoder (T : Type) : storage.Decoder Unit T :=
 /-- An image with no records and no sections. -/
 def emptyImage : alloc.sync.Arc flat.Image := ⟨0#usize, alloc.vec.Vec.new flat.Data⟩
 
-theorem arenaFamilies_of_mem {input : parse.Input} (hn : InMemoryArenaWF input.t.scope.nodes)
+def arenaFamilies_of_mem {input : parse.Input} (hn : InMemoryArenaWF input.t.scope.nodes)
     (hk : InMemoryArenaWF input.env.name_keys) (hs : InMemoryArenaWF input.env.names) :
     Leap.Image.ArenaFamilies input :=
   ⟨Unit, failingDecoder _, emptyImage, 0#usize, provAt_of_none _ _ _ hn.unpacked,

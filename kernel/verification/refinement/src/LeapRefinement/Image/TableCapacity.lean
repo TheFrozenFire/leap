@@ -26,10 +26,8 @@ theorem table_loop_length (cap : Usize) :
   | none => cases Result.ok_injective h; rfl
   | some p =>
     obtain ⟨i, hash⟩ := p
-    simp only at h
-    iterate 6 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    iterate 9 obtain ⟨_, -, h⟩ := bind_eq_ok h
     obtain ⟨⟨x, back⟩, hix, h⟩ := bind_eq_ok h
-    simp only [uncurry_apply_pair] at h
     obtain ⟨i5, -, h⟩ := bind_eq_ok h
     obtain ⟨-, hback⟩ := vec_index_mut_spec hix
     rw [ih _ _ _ h, hback, List.length_set]
@@ -55,12 +53,25 @@ theorem table_capacity {hashes : Slice U32} {v : alloc.vec.Vec U64} (h : Kernel.
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   have hl := table_loop_length _ _ _ _ h
-  have hsp := alloc.vec.from_elem_spec core.clone.CloneU64 0#u64 _ rfl
+  have hsp := alloc.vec.from_elem_spec core.clone.CloneU64 0#u64
+    (core.cmp.impls.OrdUsize.max (Usize.ofNatCore z.val.nextPowerOfTwo hp) 16#usize) rfl
   rw [hs, WP.spec_ok] at hsp
   rw [hl, hsp.1, List.length_replicate]
   have hpow := Nat.isPowerOfTwo_nextPowerOfTwo (z.val)
   have hge := Nat.le_nextPowerOfTwo (z.val)
-  simp only [Slice.len, hz] at *
-  sorry
+  have hn : hashes.val.length * 2 = z.val := by rw [hz]; simp [Slice.len]
+  have hm : (core.cmp.impls.OrdUsize.max (Usize.ofNatCore z.val.nextPowerOfTwo hp) 16#usize).val =
+      max z.val.nextPowerOfTwo 16 := by
+    rw [core.cmp.impls.OrdUsize.max_val]; rfl
+  rw [hm]
+  simp only [capacityOK, decide_eq_true_eq]
+  refine ⟨le_max_right _ _, ?_, ?_⟩
+  · rcases le_total z.val.nextPowerOfTwo 16 with hle | hle
+    · rw [max_eq_right hle]
+      exact Nat.isPowerOfTwo_mul_two_of_isPowerOfTwo (Nat.isPowerOfTwo_mul_two_of_isPowerOfTwo
+        (Nat.isPowerOfTwo_mul_two_of_isPowerOfTwo (Nat.isPowerOfTwo_mul_two_of_isPowerOfTwo Nat.isPowerOfTwo_one)))
+    · rw [max_eq_left hle]; exact hpow
+  · have : z.val.nextPowerOfTwo ≤ max z.val.nextPowerOfTwo 16 := le_max_left _ _
+    omega
 
 end Leap.Image
