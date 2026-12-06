@@ -85,7 +85,7 @@ theorem M1FlushStep.toDeclStepF {p₀ p₁ : parse.Input × M1Target} (step : M1
         M1InputCoupledF p₁.1 p₁.2 ∧ Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre) := by
   cases step with
   | empty hPool hCatch hArcGetMut hMapErrOk hEmpty hRust =>
-    exact ⟨hE₀, (flush_empty_stepF hPool hCatch hArcGetMut hMapErrOk hEmpty hRust hE₀ hC₀ hWA₀).2⟩
+    exact ⟨hE₀, (flush_empty_stepF hMapErrOk hEmpty hRust hE₀ hC₀ hWA₀).2⟩
   | batch hPool hCatch hArcGetMut hMapErrOk gOf hJobsKindOrName hJobsWorld hRust admit =>
     exact (flush_batch_stepF hPool hCatch hArcGetMut hMapErrOk gOf hJobsKindOrName hJobsWorld hRust admit hE₀ hC₀
       hWA₀).2

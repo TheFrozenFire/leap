@@ -385,7 +385,7 @@ set_option hygiene true
 namespace VF
 
 private theorem en_of {v w : native.Verifier} {t : term.Terms}
-    (h : w = {v with en := {v.en with t := t}}) : w.en = {v.en with t := w.en.t} := by
+    (h : w = { v with en := { v.en with t := t } }) : w.en = { v.en with t := w.en.t } := by
   subst h; rfl
 
 theorem c {rows Δ} {v w : native.Verifier} {n r : U32} (hv : VS rows Δ v)
@@ -416,7 +416,7 @@ theorem hole {rows Δ} {v w : native.Verifier} {r : U32 × U32} (hv : VS rows Δ
     (call : native.Verifier.hole v = ok (r, w)) : Step v w ∧ VS rows Δ w ∧ Live w r.2 := by
   obtain ⟨p, i⟩ := r
   obtain ⟨-, hen, b⟩ := verifier_hole_term hv.base call
-  have hen' : w.en = {v.en with t := w.en.t} := congrArg native.Verifier.en hen
+  have hen' : w.en = { v.en with t := w.en.t } := congrArg native.Verifier.en hen
   obtain ⟨g, s⟩ := built_frame hv hen' b.growth b.metas
   exact ⟨g, s, b.bound⟩
 
@@ -520,12 +520,12 @@ theorem holds {rows Δ} {v w : native.Verifier} {ctx : Slice (U32 × U32)} {ty l
 theorem lam_node {rows Δ} {v : native.Verifier} {d b i : U32} {t : term.Terms} (hv : VS rows Δ v)
     (call : term.Terms.node v.en.t (expr_ast.Node.Lam d b) = ok (i, t))
     (hd : Live v d := by vlive) (hb : Live v b := by vlive) :
-    Step v {v with en := {v.en with t}} ∧ VS rows Δ {v with en := {v.en with t}} ∧
-      Live {v with en := {v.en with t}} i := by
+    Step v {v with en := { v.en with t }} ∧ VS rows Δ {v with en := { v.en with t }} ∧
+      Live {v with en := { v.en with t }} i := by
   obtain ⟨rd, hrd⟩ := hd.raw hv.base
   obtain ⟨rb, hrb⟩ := hb.raw hv.base
   have bt := built_node hv.base call ⟨rd, rb, rfl, hrd, hrb⟩
-  obtain ⟨g, s⟩ := built_frame (w := {v with en := {v.en with t}}) hv rfl bt.growth bt.metas
+  obtain ⟨g, s⟩ := built_frame (w := {v with en := { v.en with t }}) hv rfl bt.growth bt.metas
   exact ⟨g, s, bt.bound⟩
 
 /-- The handles `fix_functional` reads from a declaration's value are live. -/

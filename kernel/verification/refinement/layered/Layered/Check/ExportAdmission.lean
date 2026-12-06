@@ -150,12 +150,6 @@ theorem withInduct_eq_recursor {k g : env.Kind} {np ni nm nmin : Usize} {rules :
     exact ⟨_, rfl⟩
   · exact ⟨_, h⟩
 
-theorem DepFields.marksBelow {a b : parse.Input} {N : Nat} (hd : DepFields a b) (h : MarksBelow b N) :
-    MarksBelow a N := fun u hu => h u (by
-  unfold DepMarked at hu ⊢
-  rw [hd.2.1, hd.2.2.1, hd.2.2.2] at hu
-  exact hu)
-
 /-- The tail of `check_block` with supplied recursors (`inductive.rs:593-602`), from the generation's
 output `out4`: `verify_recs` writes the certified supplied recursors over the generated ones and removes the
 omitted ones, the metadata rows replace the formers' and `validate_all` revisits the block. The output

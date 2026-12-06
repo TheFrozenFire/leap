@@ -29,7 +29,19 @@ def ArcGetMutLaw : Prop :=
     alloc.sync.Arc.get_mut alloc.alloc.Global x = ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y)
 
-theorem arc_exclusive_mut_ok (hArc : ArcGetMutLaw) {T : Type} {a : alloc.sync.Arc T} {t : T}
+/-- The `Arc::get_mut` contract at the arenas' bases, `storage.Base α`. -/
+def ArcBaseGetMutLaw : Prop :=
+  ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α)) (back : Option (storage.Base α) → storage.Base α),
+    alloc.sync.Arc.get_mut alloc.alloc.Global x = ok (o, back) →
+      (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y)
+
+theorem ArcGetMutLaw.base (h : ArcGetMutLaw) : ArcBaseGetMutLaw := fun x o back hg => h x o back hg
+
+theorem arc_exclusive_mut_ok {T : Type}
+    (hArc : ∀ (x : alloc.sync.Arc T) (o : Option T) (back : Option T → alloc.sync.Arc T),
+      alloc.sync.Arc.get_mut alloc.alloc.Global x = ok (o, back) →
+        (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
+    {a : alloc.sync.Arc T} {t : T}
     {back : T → alloc.sync.Arc T} (h : verified_exclusive.arc_exclusive_mut a = ok (t, back)) :
     t = a ∧ ∀ y, back y = y := by
   unfold verified_exclusive.arc_exclusive_mut at h
@@ -60,7 +72,7 @@ theorem arena_freeze_vals {α : Type} (hArc : ArcGetMutLaw) {a a' : verified_are
 
 /-- A successful `Arena::truncate` (`verified_arena.rs`) keeps the first `n` cells of an in-memory
 arena. -/
-theorem arena_truncate_vals {α : Type} (hArc : ArcGetMutLaw) {a a' : verified_arena.Arena α} {n : Usize}
+theorem arena_truncate_vals {α : Type} (hArc : ArcBaseGetMutLaw) {a a' : verified_arena.Arena α} {n : Usize}
     (hwf : InMemoryArenaWF a) (h : verified_arena.Arena.truncate a n = ok (true, a')) :
     InMemoryArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
   have hb := hwf.baseLen
@@ -325,8 +337,8 @@ theorem env_rollback_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environmen
   have hev := Result.ok_injective h
   obtain ⟨hwfA, hvA⟩ := arena_freeze_vals hArc hwfN hfr
   obtain ⟨hwfA1, hvA1⟩ := arena_freeze_vals hArc hwfK hfr1
-  obtain ⟨hwfA2, hvA2⟩ := arena_truncate_vals hArc hwfA htr
-  obtain ⟨hwfA3, hvA3⟩ := arena_truncate_vals hArc hwfA1 htr1
+  obtain ⟨hwfA2, hvA2⟩ := arena_truncate_vals hArc.base hwfA htr
+  obtain ⟨hwfA3, hvA3⟩ := arena_truncate_vals hArc.base hwfA1 htr1
   have hD : ev'.decls = md := by rw [← hev, hback]
   have hM : ev'.name_map = mn := by rw [← hev, hback1]
   have hI : ev'.name_intern = mi := by rw [← hev]

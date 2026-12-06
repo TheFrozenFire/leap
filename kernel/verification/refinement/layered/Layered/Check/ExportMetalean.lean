@@ -1,4 +1,5 @@
 import Layered.Check.DeclareFrames
+import Layered.Check.M1Coupling
 import Layered.Check.ExportWorld
 import Layered.Check.InductiveEndToEnd
 

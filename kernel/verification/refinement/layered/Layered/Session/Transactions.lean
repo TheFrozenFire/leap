@@ -210,7 +210,7 @@ theorem ViewsIdle.begin {inp : parse.Input} {k : Nat} {mark : parse.views.ViewsM
   obtain ⟨hof, u, v, hu, hvv, hnone, hsome⟩ := owner_begin_frame hom
   refine ⟨h.root, h.current, h.localMap, h.minted, h.copies.begin hm3, h.copyOf.begin hm4,
     by rw [hof]; exact h.ownerBase, by rw [hof]; exact h.ownerEntries, by rw [hof]; exact h.ownerStoredLen,
-    by rw [hof]; exact h.ownerLen, fun n => by rw [hof]; exact h.ownerGet n, ?_⟩
+    by rw [hof]; exact h.ownerLen, fun n => by rw [hof]; exact h.ownerGet n, h.partialDefs, ?_⟩
   change match om.undo with
     | none => k + 1 = 0
     | some u => 0 < k + 1 ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate (k + 1) (0#usize, 0#usize)
@@ -386,7 +386,7 @@ theorem ViewsIdle.commit {inp : parse.Input} {k : Nat} {mark : parse.views.Views
   obtain ⟨hof, u, hu, hcases⟩ := owner_commit_frame hom
   refine ⟨h.root, rfl, h.localMap, h.minted, h.copies.commit hm3, h.copyOf.commit hm4,
     by rw [hof]; exact h.ownerBase, by rw [hof]; exact h.ownerEntries, by rw [hof]; exact h.ownerStoredLen,
-    by rw [hof]; exact h.ownerLen, fun n => by rw [hof]; exact h.ownerGet n, ?_⟩
+    by rw [hof]; exact h.ownerLen, fun n => by rw [hof]; exact h.ownerGet n, h.partialDefs, ?_⟩
   change match om.undo with
     | none => k = 0
     | some u => 0 < k ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate k (0#usize, 0#usize)

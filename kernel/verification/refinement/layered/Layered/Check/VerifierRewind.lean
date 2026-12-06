@@ -119,7 +119,7 @@ theorem terms_rewind_keeps_bases {t out : term.Terms} {mark : Usize × Usize}
     exact ⟨nbase, npriv, mbase, mpriv, drain_keeps_base hl drain⟩
 
 /-- Rewinding an extended verifier store to its entry checkpoint restores values and keeps every fork field. -/
-theorem verifier_rewind_frame (arc : ArcGetMutLaw) {entry built out : term.Terms} {mark : Usize × Usize}
+theorem verifier_rewind_frame (arc : ArcBaseGetMutLaw) {entry built out : term.Terms} {mark : Usize × Usize}
     (store : StoreOK entry.u.levels entry.scope) (levels : LevelArenaWF entry.u.levels)
     (checkpoint : term.Terms.checkpoint entry = Result.ok mark) (ext : TermsPrivExt entry built)
     (metaExt : ArenaExtends entry.scope.«meta» built.scope.«meta»)

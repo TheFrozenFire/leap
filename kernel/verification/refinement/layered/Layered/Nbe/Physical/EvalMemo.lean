@@ -83,7 +83,7 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
           hp2.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp2.inv.trialEvals
         refine ⟨G2, (hp1.trans hp2).trans hp3, ?_⟩
         cases r with
-        | Err _ => trivial
+        | Err _ => receipt
         | Ok v => exact hres
     · -- `short_bound = 0`: `root_of` + `local_eval` cache
       rename_i hsb0
@@ -124,13 +124,13 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
               hp2.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp2.inv.trialEvals
             refine ⟨G2, (hp1.trans hp2).trans hp3, ?_⟩
             cases r1 with
-            | Err _ => trivial
+            | Err _ => receipt
             | Ok v => exact hres
         obtain ⟨G1, hp1, hok1⟩ := hres1
         cases r1 with
         | Err e0 =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact ⟨G1, hp1, trivial⟩
+          exact ⟨G1, hp1, (by receipt)⟩
         | Ok val =>
           obtain ⟨t', ht', h⟩ := bind_eq_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -155,7 +155,7 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
     cases r0 with
     | Err e1 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, trivial⟩
+      exact ⟨G1, hp1, (by receipt)⟩
     | Ok keyEnv =>
       obtain ⟨σ', hkeyRep, hAgree, hRestr, hBelow, hKeyUsable⟩ := hfkOut
       have hKeyAllow : (G1.handles.env keyEnv).Allows Δ := hKeyUsable Δ hallow
@@ -167,7 +167,7 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
           (hp1.sameD.symm ▸ hBelow _ hbel) hnf hKeyAllow h
         refine ⟨G2, hp1.trans hp2, ?_⟩
         cases r with
-        | Err _ => trivial
+        | Err _ => receipt
         | Ok v =>
           obtain ⟨a, hvr, hsc', hu', hev'⟩ := hscOut
           have hKeyOrigEq : G2.handles.env keyEnv = G1.handles.env keyEnv :=
@@ -212,13 +212,13 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
                 hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
               refine ⟨G2, (hpA.trans hpB).trans hpC, ?_⟩
               cases r1 with
-              | Err _ => trivial
+              | Err _ => receipt
               | Ok v => exact hres
           obtain ⟨G2, hp2, hok2⟩ := hres2
           cases r1 with
           | Err e0 =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G2, hp1.trans hp2, trivial⟩
+            exact ⟨G2, hp1.trans hp2, (by receipt)⟩
           | Ok val1 =>
             obtain ⟨t', ht', h⟩ := bind_eq_ok h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)

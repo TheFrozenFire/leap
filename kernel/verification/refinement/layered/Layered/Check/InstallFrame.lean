@@ -58,16 +58,17 @@ theorem ContextProgress.trans {a b c : parse.Input} (h1 : ContextProgress a b) (
 /-- Core fields of `parse.Input` untouched by dependency/scope/fingerprint passes inside `parse.Input.install`. -/
 def InputInstallCoreEq (a b : parse.Input) : Prop :=
   a.t = b.t ∧ a.env = b.env ∧ a.checks = b.checks ∧ a.defer_submit = b.defer_submit ∧
-    a.context = b.context ∧ a.generations = b.generations ∧ InputOuterEq a b
+    a.context = b.context ∧ a.generations = b.generations ∧ a.context_reset = b.context_reset ∧ InputOuterEq a b
 
 theorem InputInstallCoreEq.refl (a : parse.Input) : InputInstallCoreEq a a :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl a⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl a⟩
 
 theorem InputInstallCoreEq.trans {a b c : parse.Input}
     (h1 : InputInstallCoreEq a b) (h2 : InputInstallCoreEq b c) : InputInstallCoreEq a c := by
-  obtain ⟨a1, a2, a3, a4, a5, a6, a7⟩ := h1
-  obtain ⟨b1, b2, b3, b4, b5, b6, b7⟩ := h2
-  exact ⟨a1.trans b1, a2.trans b2, a3.trans b3, a4.trans b4, a5.trans b5, a6.trans b6, a7.trans b7⟩
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := h1
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8⟩ := h2
+  exact ⟨a1.trans b1, a2.trans b2, a3.trans b3, a4.trans b4, a5.trans b5, a6.trans b6, a7.trans b7,
+    a8.trans b8⟩
 
 /-- Capturing the context leaves every field but the cached context, its source and reset flag, and the generation
 counter, which make progress. -/

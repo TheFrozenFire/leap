@@ -241,7 +241,17 @@ theorem ViewsIdle.rollback {inp : parse.Input} {k : Nat} {t : term.Terms} {ev : 
   obtain ⟨_, _, hb⟩ := bind_eq_ok hb
   obtain ⟨_, _, hb⟩ := bind_eq_ok hb
   obtain ⟨_, _, hb⟩ := bind_eq_ok hb
-  obtain ⟨⟨v1, v2⟩, _, hb⟩ := bind_eq_ok hb
+  obtain ⟨⟨v1, v2⟩, hv12, hb⟩ := bind_eq_ok hb
+  have hpd : v2.val = [] := by
+    split at hv12
+    · obtain ⟨_, _, hv12⟩ := bind_eq_ok hv12
+      obtain ⟨v4, hv4, hv12⟩ := bind_eq_ok hv12
+      cases Result.ok_injective hv12
+      unfold alloc.vec.Vec.clear at hv4
+      cases Result.ok_injective hv4
+      rfl
+    · cases Result.ok_injective hv12
+      exact h.partialDefs
   obtain ⟨self1, hcv, hb⟩ := bind_eq_ok hb
   have hlocal : mapLen inp.views.«local» = Result.ok 0#usize := h.localMap.1
   have hminted : mapLen inp.views.minted = Result.ok 0#usize := h.minted.1
@@ -264,7 +274,7 @@ theorem ViewsIdle.rollback {inp : parse.Input} {k : Nat} {t : term.Terms} {ev : 
     exact ⟨h.root, rfl, ⟨hmdE.len, hmdE.get⟩, ⟨hmdE.len, hmdE.get⟩, h.copies.rollback hm3, h.copyOf.rollback hm4,
       by rw [hob]; exact h.ownerBase, by rw [hol]; exact h.ownerEntries, holen,
       owner_idle_len (by rw [hob]; exact h.ownerBase) (by rw [hol]; exact h.ownerEntries),
-      owner_idle_get (by rw [hob]; exact h.ownerBase) (by rw [hol]; exact h.ownerEntries), hundo⟩
+      owner_idle_get (by rw [hob]; exact h.ownerBase) (by rw [hol]; exact h.ownerEntries), hpd, hundo⟩
 
 /-! ### The restored input -/
 
@@ -295,7 +305,7 @@ theorem InputCore.restore (hArc : ArcGetMutLaw) {self1 inpC inp' : parse.Input} 
     arenaVals_eq_of_cells hc.levels.mem hlwT.mem hcLT
   obtain ⟨hmN, hmL⟩ := terms_checkpoint_spec hcC.store.terms.nodesWF hcC.levels.mem hcpT
   obtain ⟨hok1, hlw1, hinst1, hrN, -, hrL⟩ :=
-    terms_rewind_restores hArc hcC.store hcC.levels hokT hlwT (hvN ▸ hpN) (hvM ▸ hpM) (hvL ▸ hpL) hmN hmL hrw
+    terms_rewind_restores hArc.base hcC.store hcC.levels hokT hlwT (hvN ▸ hpN) (hvM ▸ hpM) (hvL ▸ hpL) hmN hmL hrw
   have hcN : ∀ i, arenaCell t1.scope.nodes i = arenaCell inpC.t.scope.nodes i := fun i => by
     rw [arenaCell_eq_vals hok1.terms.nodesWF, arenaCell_eq_vals hcC.store.terms.nodesWF, hrN]
   have hcL : ∀ i, arenaCell t1.u.levels i = arenaCell inpC.t.u.levels i := fun i => by
