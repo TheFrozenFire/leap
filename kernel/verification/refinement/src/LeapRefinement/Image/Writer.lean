@@ -1135,4 +1135,60 @@ theorem entry_word (fp : U64) (source : U64 × U64) (count : U64) (secs : List (
   rw [List.getElem?_eq_getElem hj] at hw
   cases hw; rfl
 
+
+theorem usize_max_lt : Usize.max < 2 ^ 64 := by
+  rcases System.Platform.numBits_eq with h | h <;> simp [Usize.max, Usize.numBits, h]
+
+theorem readEntry_stream (f : ImageFormat) (fp : U64) (source : U64 × U64) (count : U64)
+    (secs : List (List U8)) (h17 : secs.length = 17)
+    (hint : ∀ i (h : i < 17), secs[i].length % widths.getD i 0 = 0)
+    (hsz : (streamOf fp source count secs).length ≤ f.isizeMax) (hiu : f.isizeMax ≤ Usize.max)
+    (huu : f.isizeMax ≤ f.usizeMax) (i : Nat) (hi : i < 17) :
+    readEntry f (bytesOfL (streamOf fp source count secs)) i (natOff secs i) (88 + 32 * i) =
+      .ok ((secs[i].length / widths.getD i 0, natOff secs i, natOff secs (i + 1)), 88 + 32 * (i + 1)) := by
+  have hmax : (streamOf fp source count secs).length ≤ Usize.max := Nat.le_trans hsz hiu
+  have hlen := streamOf_length fp source count secs h17
+  have hb : natOff secs 17 < 2 ^ 64 := by have := usize_max_lt; omega
+  have hsi : i < secs.length := by omega
+  obtain ⟨h1, h2, h3, h4⟩ := dirWords_get (secLens secs) 0 (u64of 632) i (by simp [secLens, h17]; omega)
+  have w1 := entry_word fp source count secs h17 hmax i 0 hi (by decide) _ h1
+  have w2 := entry_word fp source count secs h17 hmax i 1 hi (by decide) _ h2
+  have w3 := entry_word fp source count secs h17 hmax i 2 hi (by decide) _ h3
+  have w4 := entry_word fp source count secs h17 hmax i 3 hi (by decide) _ h4
+  have hW := widths_pos i hi
+  have hWl := widths_le i hi
+  have hle := natOff_mono secs (show i + 1 ≤ 17 by omega)
+  rw [natOff_succ secs i hsi] at hle
+  have hsec : secs[i].length ≤ natOff secs 17 := by simp only [alignUp8, alignDown8] at hle; omega
+  have v1 : (u64of (0 + i + 1)).val = i + 1 := by
+    rw [u64of_val, Nat.zero_add]; exact Nat.mod_eq_of_lt (show i + 1 < 2 ^ 64 by omega)
+  have v2 : (u64of (widths.getD (0 + i) 0)).val = widths.getD i 0 := by
+    rw [u64of_val, Nat.zero_add]; exact Nat.mod_eq_of_lt (by omega)
+  have hli : ((secLens secs)[i]!).val = secs[i].length := by
+    simp only [secLens, List.getElem!_eq_getElem?_getD, List.getElem?_map, List.getElem?_eq_getElem hsi,
+      Option.map_some, Option.getD_some, u64of_val]
+    exact Nat.mod_eq_of_lt (by omega)
+  have v3 : (u64of ((secLens secs)[i]!.val / widths.getD (0 + i) 0)).val = secs[i].length / widths.getD i 0 := by
+    rw [u64of_val, hli, Nat.zero_add]; exact Nat.mod_eq_of_lt (by have := Nat.div_le_self secs[i].length (widths.getD i 0); omega)
+  have v4 := offAt_val secs h17 hb i (by omega)
+  rw [v1] at w1; rw [v2] at w2; rw [v3] at w3; rw [v4] at w4
+  simp only [Nat.mul_zero, Nat.add_zero, Nat.mul_one] at w1 w2 w3 w4
+  have hdiv : secs[i].length / widths.getD i 0 * widths.getD i 0 = secs[i].length :=
+    Nat.div_mul_cancel (Nat.dvd_of_mod_eq_zero (hint i hi))
+  rw [show 88 + 32 * i + 8 * 1 = 88 + 32 * i + 8 by ring] at w2
+  rw [show 88 + 32 * i + 8 * 2 = 88 + 32 * i + 8 + 8 by ring] at w3
+  rw [show 88 + 32 * i + 8 * 3 = 88 + 32 * i + 8 + 8 + 8 by ring] at w4
+  have h8 := natOff_mod8 secs i
+  have h8' := natOff_mod8 secs 17
+  have hnext : alignDown8 (natOff secs i + secs[i].length + 7) = natOff secs i + alignUp8 secs[i].length := by
+    simp only [alignUp8, alignDown8]; omega
+  simp only [readEntry, readWord, w1, w2, w3, w4, except_ok_bind, hdiv,
+    checkedU64_lt (show secs[i].length < 2 ^ 64 by omega),
+    checkedU64_lt (show natOff secs i + secs[i].length < 2 ^ 64 by simp only [alignUp8, alignDown8] at hle; omega),
+    checkedU64_lt (show natOff secs i + secs[i].length + 7 < 2 ^ 64 by simp only [alignUp8, alignDown8] at hle; omega),
+    hnext, ne_eq, not_true_eq_false, false_or, or_false, h8, bytesOfL_size, hlen]
+  have hdl := Nat.div_le_self secs[i].length (widths.getD i 0)
+  split_ifs <;> (try (exfalso; omega))
+  rw [natOff_succ secs i hsi, show 88 + 32 * i + 8 + 8 + 8 + 8 = 88 + 32 * (i + 1) by ring]
+
 end Leap.Image
