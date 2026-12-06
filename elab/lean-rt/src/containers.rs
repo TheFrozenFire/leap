@@ -685,13 +685,13 @@ macro_rules! plain_container {
     )*};
 }
 plain_container! {
-    [] Str, "a string", |o| o.object_kind() == ObjKind::String;
-    [] crate::view::Nat, "a natural number", |o| o.is_scalar() || o.object_kind() == ObjKind::BigNum;
-    [] Int, "an integer", |o| o.is_scalar() || o.object_kind() == ObjKind::BigNum;
-    [] Array<Any>, "an array", |o| o.object_kind() == ObjKind::Array;
+    [] Str, "a string", |o| !o.is_scalar() && o.tag() == STRING;
+    [] crate::view::Nat, "a natural number", |o| o.is_scalar() || o.tag() == MPZ;
+    [] Int, "an integer", |o| o.is_scalar() || o.tag() == MPZ;
+    [] Array<Any>, "an array", |o| !o.is_scalar() && o.tag() == ARRAY;
     [E: Elem] ScalarArray<E>, "a scalar array of its element size", |o| o.is_scalar_array_of(size_of::<E>());
     [T: ExternalKind] External<T>, "an external object of its kind", |o| o.external::<T>().is_some();
-    [] crate::view::Opt<Any>, "an option", |o| (o.is_scalar() && o.unbox() == 0) || (o.object_kind() == ObjKind::Ctor(1) && o.num_objs() == 1);
+    [] crate::view::Opt<Any>, "an option", |o| if o.is_scalar() { o.unbox() == 0 } else { o.tag() == 1 && o.num_objs() == 1 };
 }
 
 /// An external object that Lean code sees as a value of `For`: it reads its constructor and fields through the host's

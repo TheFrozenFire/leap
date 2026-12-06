@@ -915,7 +915,7 @@ pub fn new_promise<H: Host>(rt: &mut Rt<H>) -> Obj<Promise> {
 /// A promise argument of a plain primitive: a promise cell, which holds its result task.
 impl<'a> crate::typed::Plain for Ref<'a, Promise> {
     #[inline(always)]
-    fn decode(w: u64) -> R<Self> { crate::typed::lent_as(w, |o| o.object_kind() == ObjKind::Promise, "a promise") }
+    fn decode(w: u64) -> R<Self> { crate::typed::lent_as(w, |o| !o.is_scalar() && o.tag() == PROMISE, "a promise") }
 }
 
 impl<'a> Ref<'a, Promise> {
