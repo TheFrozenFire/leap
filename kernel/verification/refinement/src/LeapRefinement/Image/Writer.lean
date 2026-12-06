@@ -60,6 +60,61 @@ structure SinkFollows {W : Type} (wi : Kernel.core.io.write.Write W) (si : Kerne
   stream_position : ∀ w n w', si.stream_position w = Result.ok (.Ok n, w') →
     n.val = (abs w).pos ∧ abs w' = abs w
 
+/-- A positioned byte file as a sink: the writer's four calls act on it directly, and a seek to a
+position the file cannot have fails. -/
+def fileWrite : Kernel.core.io.write.Write FileSink where
+  write := fun f s => Result.ok (.Ok (Slice.len s), f.put s.val)
+  flush := fun f => Result.ok (.Ok (), f)
+  write_all := fun f s => Result.ok (.Ok (), f.put s.val)
+
+def fileSeek : Kernel.core.io.seek.Seek FileSink where
+  seek := fun f p => match f.seekPos p with
+    | some n => if n < 2 ^ 64 then Result.ok (.Ok ⟨BitVec.ofNat 64 n⟩, { f with pos := n }) else Result.fail .panic
+    | none => Result.fail .panic
+  stream_position := fun f =>
+    if f.pos < 2 ^ 64 then Result.ok (.Ok ⟨BitVec.ofNat 64 f.pos⟩, f) else Result.fail .panic
+
+/-- The four clauses of `SinkFollows` hold together: of the file sink itself. -/
+theorem fileSink_follows : SinkFollows fileWrite fileSeek id where
+  write_all := fun w s w' h => by
+    simp only [fileWrite] at h
+    have := Result.ok_injective h
+    simp only [Prod.mk.injEq] at this
+    exact this.2.symm
+  flush := fun w w' h => by
+    simp only [fileWrite] at h
+    have := Result.ok_injective h
+    simp only [Prod.mk.injEq] at this
+    exact this.2.symm
+  seek := fun w p n w' h => by
+    simp only [fileSeek] at h
+    split at h
+    · rename_i m hm
+      split at h
+      · rename_i hlt
+        have := Result.ok_injective h
+        simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at this
+        obtain ⟨hn, hw⟩ := this
+        subst hn hw
+        have hv : (UScalar.mk (BitVec.ofNat 64 m) : U64).val = m := by
+          show (BitVec.ofNat 64 m).toNat = m
+          rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt hlt
+        exact ⟨by rw [hv]; exact hm, by rw [hv]; rfl⟩
+      · exact absurd h (by intro h'; simp at h')
+    · exact absurd h (by intro h'; simp at h')
+  stream_position := fun w n w' h => by
+    simp only [fileSeek] at h
+    split at h
+    · rename_i hlt
+      have := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at this
+      obtain ⟨hn, hw⟩ := this
+      subst hn hw
+      refine ⟨?_, rfl⟩
+      show (BitVec.ofNat 64 w.pos).toNat = w.pos
+      rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt hlt
+    · exact absurd h (by intro h'; simp at h')
+
 /-- A section padded to eight bytes, as `end_section` closes it. -/
 def padTo8 (s : List U8) : List U8 := s ++ List.replicate ((8 - s.length % 8) % 8) 0#u8
 
@@ -778,8 +833,9 @@ theorem writer_finish_header {W : Type} {wi : Kernel.core.io.write.Write W}
     {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
     {x : Kernel.flat.writer.Writer W} {secs : List (List U8)} (hx : WriterAt abs x secs List.nil)
     (h17 : secs.length = 17) {count : Usize} {source : U64 × U64} {w : W}
+    {fp : U64} (hfp : _root_.flat.fingerprint = Result.ok fp)
     (h : Kernel.flat.writer.Writer.finish_loop0 wi si x count source = Result.ok (.Ok w)) :
-    abs w = ⟨headerBytes 0x3da3e0a326dbb57d#u64 source (u64of count.val) (secLens secs) ++
+    abs w = ⟨headerBytes fp source (u64of count.val) (secLens secs) ++
       writerBody secs List.nil, ((secLens secs).foldl alignStep (u64of 632)).val⟩ := by
   rw [Kernel.flat.writer.Writer.finish_loop0.eq_def] at h
   have hc := hx.current
@@ -800,8 +856,10 @@ theorem writer_finish_header {W : Type} {wi : Kernel.core.io.write.Write W}
   obtain ⟨h1, hh1, h⟩ := bind_eq_ok h
   obtain ⟨h2, hh2, h⟩ := bind_eq_ok h
   obtain ⟨h3, hh3, h⟩ := bind_eq_ok h
-  obtain ⟨fp, hfp, h⟩ := bind_eq_ok h
-  have hfpv : fp = 0x3da3e0a326dbb57d#u64 := (Result.ok_injective hfp).symm
+  obtain ⟨fpb, hfpb, h⟩ := bind_eq_ok h
+  have hfpv : fpb = fp := by
+    have := hfpb.symm.trans hfp
+    exact Result.ok_injective this
   subst hfpv
   try simp only [uncurry_apply_pair, lift, Std.bind_ok,
     Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter] at h
@@ -820,12 +878,12 @@ theorem writer_finish_header {W : Type} {wi : Kernel.core.io.write.Write W}
     apply u64_ext; rw [UScalar.cast_val_eq, u64of_val]; rfl
   have hsec : UScalar.cast UScalarTy.U64 Kernel.flat.SECTIONS = u64of 17 := by
     apply u64_ext; rw [UScalar.cast_val_eq, u64of_val]; simp [Kernel.flat.SECTIONS]
-  have hH : h5.val = headerBytes 0x3da3e0a326dbb57d#u64 source (u64of count.val) (secLens secs) := by
+  have hH : h5.val = headerBytes fpb source (u64of count.val) (secLens secs) := by
     rw [e5, e4, e3, e2, e1, hev, hcnt, hsec, hlens]
     simp only [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, Array.val_to_slice, headerBytes,
       List.nil_append, List.append_assoc]
     rfl
-  have hHl := headerBytes_length 0x3da3e0a326dbb57d#u64 source (u64of count.val) (secLens secs)
+  have hHl := headerBytes_length fpb source (u64of count.val) (secLens secs)
     (by simp [secLens, h17])
   obtain ⟨⟨r, t⟩, c1, h⟩ := bind_eq_ok h
   rcases r with n0 | e0 <;> simp only [uncurry_apply_pair] at h
@@ -850,7 +908,7 @@ theorem writer_finish_header {W : Type} {wi : Kernel.core.io.write.Write W}
   rw [s4, s3, s2, s1, hx.file]
   have hdv : (alloc.vec.Vec.deref h5).val = h5.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
   rw [hdv, hH]
-  have hne : headerBytes 0x3da3e0a326dbb57d#u64 source (u64of count.val) (secLens secs) ≠ [] := by
+  have hne : headerBytes fpb source (u64of count.val) (secLens secs) ≠ [] := by
     intro hn; rw [hn] at hHl; simp at hHl
   rw [← p1, show ((0#u64 : U64)).val = 0 from rfl,
     put_at_zero (by rw [hHl, zeroHeader_length]) hne, ← p3, hev, hlens]
@@ -862,11 +920,11 @@ def closedSecs (done : List (List U8)) (cur : List U8) : List (List U8) := (open
 
 theorem writer_finish {W : Type} {wi : Kernel.core.io.write.Write W}
     {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
-    {count : Usize} {source : U64 × U64} :
+    {count : Usize} {source : U64 × U64} {fp : U64} (hfp : _root_.flat.fingerprint = Result.ok fp) :
     ∀ (k : Nat) (x : Kernel.flat.writer.Writer W) (done : List (List U8)) (cur : List U8) (w : W),
       18 - x.current.val = k → WriterAt abs x done cur →
       Kernel.flat.writer.Writer.finish_loop0 wi si x count source = Result.ok (.Ok w) →
-      abs w = ⟨headerBytes 0x3da3e0a326dbb57d#u64 source (u64of count.val) (secLens (closedSecs done cur)) ++
+      abs w = ⟨headerBytes fp source (u64of count.val) (secLens (closedSecs done cur)) ++
         writerBody (closedSecs done cur) List.nil,
         ((secLens (closedSecs done cur)).foldl alignStep (u64of 632)).val⟩ ∧
       (closedSecs done cur).length = 17 ∧
@@ -882,7 +940,7 @@ theorem writer_finish {W : Type} {wi : Kernel.core.io.write.Write W}
     subst hcur
     unfold closedSecs
     rw [openAt_le (by omega)]
-    exact ⟨writer_finish_header hs hx h17 h, h17, hx.integral⟩
+    exact ⟨writer_finish_header hs hx h17 hfp h, h17, hx.integral⟩
   | succ k ih =>
     intro x done cur w hk hx h
     have hc := hx.current
@@ -906,14 +964,15 @@ theorem writer_finish_ok {W : Type} {wi : Kernel.core.io.write.Write W}
     {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
     {count : Usize} {source : U64 × U64} {x : Kernel.flat.writer.Writer W} {done : List (List U8)}
     {cur : List U8} {w : W} (hx : WriterAt abs x done cur)
+    {fp : U64} (hfp : _root_.flat.fingerprint = Result.ok fp)
     (h : Kernel.flat.writer.Writer.finish wi si x count source = Result.ok (.Ok w)) :
-    abs w = ⟨headerBytes 0x3da3e0a326dbb57d#u64 source (u64of count.val) (secLens (closedSecs done cur)) ++
+    abs w = ⟨headerBytes fp source (u64of count.val) (secLens (closedSecs done cur)) ++
         writerBody (closedSecs done cur) List.nil,
         ((secLens (closedSecs done cur)).foldl alignStep (u64of 632)).val⟩ ∧
       (closedSecs done cur).length = 17 ∧
       ∀ i (h : i < (closedSecs done cur).length),
         ((closedSecs done cur)[i].length % 2 ^ 64) % widths.getD i 0 = 0 :=
-  writer_finish hs _ x done cur w rfl hx h
+  writer_finish hs hfp _ x done cur w rfl hx h
 
 /-! ### Reading the stream back -/
 
@@ -1255,15 +1314,14 @@ def DirChecks (d : Directory) (b : ByteArray) : Prop :=
     capacityOK (d.countOf NAME_TABLE) (d.countOf NAMES) = true ∧
     capacityOK (d.countOf DISPLAY_TABLE) (d.countOf NAMES) = true
 
-theorem loadDirectory_stream (source : U64 × U64) (count : Usize) (secs : List (List U8))
+theorem loadDirectory_stream (fp : U64) (source : U64 × U64) (count : Usize) (secs : List (List U8))
     (h17 : secs.length = 17) (hint : ∀ i (h : i < 17), secs[i].length % widths.getD i 0 = 0)
-    (hsz : (streamOf 0x3da3e0a326dbb57d#u64 source (u64of count.val) secs).length ≤ Isize.max.toNat)
+    (hsz : (streamOf fp source (u64of count.val) secs).length ≤ Isize.max.toNat)
     (hchk : DirChecks (streamDir count.val secs)
-      (bytesOfL (streamOf 0x3da3e0a326dbb57d#u64 source (u64of count.val) secs))) :
-    loadDirectory (formatOf source 0x3da3e0a326dbb57d#u64)
-      (bytesOfL (streamOf 0x3da3e0a326dbb57d#u64 source (u64of count.val) secs)) =
+      (bytesOfL (streamOf fp source (u64of count.val) secs))) :
+    loadDirectory (formatOf source fp)
+      (bytesOfL (streamOf fp source (u64of count.val) secs)) =
       .ok (streamDir count.val secs) := by
-  set fp : U64 := 0x3da3e0a326dbb57d#u64
   set c64 := u64of count.val
   set S := streamOf fp source c64 secs with hSdef
   set six : List U64 := [fp, source.1, source.2, c64, u64of 17, (secLens secs).foldl alignStep (u64of 632)]
@@ -1348,18 +1406,19 @@ theorem writer_stream_loads {W : Type} {wi : Kernel.core.io.write.Write W}
     {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
     {count : Usize} {source : U64 × U64} {x : Kernel.flat.writer.Writer W} {done : List (List U8)}
     {cur : List U8} {w : W} (hx : WriterAt abs x done cur)
+    {fp : U64} (hfp : _root_.flat.fingerprint = Result.ok fp)
     (h : Kernel.flat.writer.Writer.finish wi si x count source = Result.ok (.Ok w))
     (hsz : (abs w).bytes.length ≤ Isize.max.toNat)
     (hchk : DirChecks (streamDir count.val (closedSecs done cur)) (bytesOfL (abs w).bytes)) :
-    (abs w).bytes = streamOf 0x3da3e0a326dbb57d#u64 source (u64of count.val) (closedSecs done cur) ∧
-      loadDirectory (formatOf source 0x3da3e0a326dbb57d#u64) (bytesOfL (abs w).bytes) =
+    (abs w).bytes = streamOf fp source (u64of count.val) (closedSecs done cur) ∧
+      loadDirectory (formatOf source fp) (bytesOfL (abs w).bytes) =
         .ok (streamDir count.val (closedSecs done cur)) := by
-  obtain ⟨hw, h17, hint⟩ := writer_finish_ok hs hx h
-  have hb : (abs w).bytes = streamOf 0x3da3e0a326dbb57d#u64 source (u64of count.val) (closedSecs done cur) := by
+  obtain ⟨hw, h17, hint⟩ := writer_finish_ok hs hx hfp h
+  have hb : (abs w).bytes = streamOf fp source (u64of count.val) (closedSecs done cur) := by
     rw [hw]; rfl
   refine ⟨hb, ?_⟩
   rw [hb] at hsz hchk ⊢
-  have hlen := streamOf_length 0x3da3e0a326dbb57d#u64 source (u64of count.val) _ h17
+  have hlen := streamOf_length fp source (u64of count.val) _ h17
   have hlt : ∀ i (hi : i < 17), ((closedSecs done cur)[i]'(by omega)).length < 2 ^ 64 := by
     intro i hi
     have hle := natOff_mono (closedSecs done cur) (show i + 1 ≤ 17 by omega)
@@ -1369,7 +1428,7 @@ theorem writer_stream_loads {W : Type} {wi : Kernel.core.io.write.Write W}
     simp only [alignUp8, alignDown8] at hle
     rw [← hlen] at hle
     omega
-  apply loadDirectory_stream source count _ h17 _ hsz hchk
+  apply loadDirectory_stream fp source count _ h17 _ hsz hchk
   intro i hi
   have := hint i (by omega)
   rwa [Nat.mod_eq_of_lt (hlt i hi)] at this
