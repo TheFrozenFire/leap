@@ -138,6 +138,18 @@ theorem RawHasLit.of_piPeel {g : LitGate} {a b : RawTerm} : ∀ {k : Nat} {r : R
   | _ + 1, .app .., h, _ | _ + 1, .lam .., h, _ | _ + 1, .letE .., h, _ | _ + 1, .proj .., h, _
   | _ + 1, .natLit _, h, _ | _ + 1, .strLit _, h, _ => by simp [rawPiPeel] at h
 
+/-- A free variable of a peeled binder domain is a free variable of the whole term. -/
+theorem RawFree.of_piPeel {a b : RawTerm} {i : Nat} : ∀ {k : Nat} {r : RawTerm},
+    rawPiPeel r k = some (.pi a b) → RawFree a i → RawFree r i
+  | 0, r, h, hf => by
+    simp only [rawPiPeel, Option.some.injEq] at h
+    subst h
+    exact .inl hf
+  | k + 1, .pi _ b', h, hf => .inr (RawFree.of_piPeel (k := k) (r := b') h hf)
+  | _ + 1, .bound _, h, _ | _ + 1, .free _, h, _ | _ + 1, .sort _, h, _ | _ + 1, .const .., h, _
+  | _ + 1, .app .., h, _ | _ + 1, .lam .., h, _ | _ + 1, .letE .., h, _ | _ + 1, .proj .., h, _
+  | _ + 1, .natLit _, h, _ | _ + 1, .strLit _, h, _ => by simp [rawPiPeel] at h
+
 /-- Free-variable arguments have no literal. -/
 theorem RawHasLit.not_free_map {α : Type} {g : LitGate} (f : α → U32) (l : List α) :
     ∀ x ∈ l.map (fun a => RawTerm.free (f a)), ¬ RawHasLit g x := fun x hx => by

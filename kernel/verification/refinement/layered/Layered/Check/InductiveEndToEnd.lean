@@ -10,6 +10,7 @@ import Layered.Check.GenerateInnerOk
 import Layered.Check.MetaStore
 import Layered.Check.DeclareFrames
 import Layered.Check.InductiveObligations
+import Layered.Check.LitCerts
 
 /-!
 # End-to-End Non-Nested Inductive Soundness (`InductiveEndToEnd`)
@@ -2101,6 +2102,73 @@ theorem forall₂_mem_exists_left {α β : Type _} {R : α → β → Prop} :
     · obtain ⟨a', ha', h'⟩ := forall₂_mem_exists_left hrest hb
       exact ⟨a', List.mem_cons_of_mem _ ha', h'⟩
 
+/-- A phase-2 constructor walk whose parameter binders are the block's phase-1 parameter locals moves to the
+phase-1 known constants when the parameter locals' types and the constructor type hold no gated literal. -/
+theorem ctorWalk_lit_params {rowsF : U32 → Option env.Decl} {ck1 ck3 : check.Checker} {G3 : Ghost} {Δ3 : Ctx}
+    {gL : LitGate} {np : Usize} {params : alloc.vec.Vec U32} {pqs : List (U32 × RawTerm)} {ul : Lvl}
+    {fs : inductive.Fields} {inds : Slice inductive.Ind} {lvls : Slice U32} {ty ef : U32} {xs : List U32}
+    {sF : CtorWalkState} {added : List (U32 × Option U32)}
+    (hK31 : KnownAgrees ck3.en.known ck1.en.known gL) (hLW3 : LitWorld (engineWorld ck3.en) gL (fun _ => False))
+    (hOpen3 : ∀ lid l, G3.locals Δ3.context lid = some l →
+      ∃ tyExpr, ck3.en.locals.val[l.index]? = some (tyExpr, l.value) ∧
+        Replays (engineWorld ck3.en) G3.locals Δ3 (.eval CEnv.empty tyExpr l.ty))
+    (hxN13 : ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes)
+    (hloc3 : ck3.en.locals.val = ck1.en.locals.val ++ added)
+    (hps : OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs)
+    (hpqLit : ∀ k (hk : k < pqs.length), ¬ RawHasLit gL (pqs[k]'hk).2 ∧
+        (∀ i, RawFree (pqs[k]'hk).2 i → ∃ j, ∃ hj : j < k, (pqs[j]'(by omega)).1.val = i) ∧
+        ∃ ty, ck1.en.locals.val[(pqs[k]'hk).1.val]? = some (ty, none))
+    (hct : CtorTele (arenaCell ck3.en.t.scope.nodes)
+      (CtorStep rowsF (engineWorld ck3.en) G3.locals Δ3 ck3 np (alloc.vec.Vec.deref params) ul fs inds lvls)
+      ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) ty xs sF ef)
+    (hOR : OpenedRun ck3.en.t.scope.nodes ck3.en.locals xs sF.1)
+    (hrcClosed : ∃ r, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ty r ∧ ¬ RawHasLit gL r ∧ ∀ i, ¬ RawFree r i) :
+    (∀ k (hkq : k < sF.1.length) (hkp : k < pqs.length), k < np.val → sF.1[k]'hkq = pqs[k]'hkp) ∧
+    LitFrame (engineWorld ck3.en) gL (fun i => ∃ q ∈ sF.1, q.1.val = i) ck1.en.known G3.locals Δ3 ∧
+    CtorTele (arenaCell ck3.en.t.scope.nodes)
+      (CtorStep rowsF (engineWorld { ck3.en with known := ck1.en.known }) G3.locals Δ3 ck3 np
+        (alloc.vec.Vec.deref params) ul fs inds lvls)
+      ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) ty xs sF ef ∧
+    ∀ lid l, G3.locals Δ3.context lid = some l → (∃ q ∈ sF.1, q.1.val = l.index) →
+      ∃ tyE, ck3.en.locals.val[l.index]? = some (tyE, l.value) ∧
+        Replays (engineWorld { ck3.en with known := ck1.en.known }) G3.locals Δ3 (.eval CEnv.empty tyE l.ty) := by
+  have hqp : ∀ k (hkq : k < sF.1.length) (hkp : k < pqs.length), k < np.val → sF.1[k]'hkq = pqs[k]'hkp := by
+    intro k hkq hkp hknp
+    have hkx : k < xs.length := by rw [hOR.1.length_eq]; exact hkq
+    have hph := CtorTele.param_handles hct k hkx (by simpa using hknp)
+    have hpk : params.val[k]? = some (xs[k]'hkx) := by simpa [alloc.vec.Vec.deref] using hph
+    obtain ⟨hkpar, hxk⟩ := List.getElem?_eq_some_iff.mp hpk
+    obtain ⟨ty3, v3, hc3, hl3, hr3⟩ := hOR.1.get hkx hkq
+    obtain ⟨ty1, v1, hc1, hl1, hr1⟩ := hps.1.get hkpar hkp
+    simp only [List.get_eq_getElem] at hc3 hl3 hr3 hc1 hl1 hr1
+    have hc1' := hxN13 _ _ hc1
+    rw [hxk, hc3] at hc1'
+    have h1 : (sF.1[k]'hkq).1 = (pqs[k]'hkp).1 := expr_ast.Node.Free.inj (Option.some.inj hc1')
+    have hl1' : ck3.en.locals.val[(pqs[k]'hkp).1.val]? = some (ty1, v1) := by
+      rw [hloc3, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hl1).1]
+      exact hl1
+    rw [h1, hl1'] at hl3
+    cases (Prod.mk.inj (Option.some.inj hl3)).1
+    exact Prod.ext h1 (RawTermDenotes.functional hr3 (hr1.mono hxN13))
+  have hparamsLit : ∀ k (hk : k < sF.1.length), k < np.val → ¬ RawHasLit gL (sF.1[k]'hk).2 ∧
+      (∀ i, RawFree (sF.1[k]'hk).2 i → ∃ j, ∃ hj : j < k, (sF.1[j]'(by omega)).1.val = i) ∧
+      ∃ ty, ck3.en.locals.val[(sF.1[k]'hk).1.val]? = some (ty, none) := by
+    intro k hk hknp
+    have hkx : k < xs.length := by rw [hOR.1.length_eq]; exact hk
+    have hph := CtorTele.param_handles hct k hkx (by simpa using hknp)
+    have hpk : params.val[k]? = some (xs[k]'hkx) := by simpa [alloc.vec.Vec.deref] using hph
+    have hkp : k < pqs.length := by rw [← hps.1.length_eq]; exact (List.getElem?_eq_some_iff.mp hpk).1
+    rw [hqp k hk hkp hknp]
+    obtain ⟨h1, h2, ty, h3⟩ := hpqLit k hkp
+    refine ⟨h1, fun i hi => ?_, ty, ?_⟩
+    · obtain ⟨j, hj, hji⟩ := h2 i hi
+      refine ⟨j, hj, ?_⟩
+      rw [hqp j (by omega) (by omega) (by omega)]
+      exact hji
+    · rw [hloc3, List.getElem?_append_left (List.getElem?_eq_some_iff.mp h3).1]
+      exact h3
+  exact ⟨hqp, ctorWalk_lit (k' := ck1.en.known) hK31 hLW3 (fun _ => rfl) hOpen3 hct hOR hrcClosed hparamsLit⟩
+
 /-- **Phase-2 ordinary fields:** the constructor certificates of phase 2, read in the phase-2 world with the
 names outside the settled footprint masked, type every logical constructor's ordinary fields that
 `CtorOrdMatch` binds to a physical constructor, at their bound levels. -/
@@ -2109,21 +2177,19 @@ theorem ordinaryFields_of_phase2
     {params levels : alloc.vec.Vec U32} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))} {ds : List env.Decl} {i0 : inductive.Ind}
     {pqs : List (U32 × RawTerm)} {g : GenContextC} {S : U32 → Bool} {L₀ : LogicalWorld}
-    {hnd0 : i0.d.params.val.Nodup}
+    {hnd0 : i0.d.params.val.Nodup} {gL : LitGate}
     (hi0 : inds.val[0]? = some i0)
     (hE1 : EnvOK ck1.en.t ck1.en.env ck1.en.context rows)
     (hck3 : Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
-        Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = synthetic.Context.LIVE ∧
-        ck3.en.known = ck1.en.known ∧ ck3.en.env.names = ck1.en.env.names ∧
+        Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.env.names = ck1.en.env.names ∧
         (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added))
-    (hX3 : WorldExtends (engineWorld ck1.en) (engineWorld ck3.en))
+    (hX3 : WorldExtends (engineWorld ck1.en) (engineWorld { ck3.en with known := ck1.en.known }))
     (hxN13 : ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes)
     (hxL13 : ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels)
     (hdsNames : ∀ d ∈ ds, d.name ∈ inds.val.map (·.d.name))
     (hΔ3p : Δ3.params = i0.d.params.val) (hΔ3u : Δ3.unsafe_ = false)
     (hps : OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs)
     (hcerts3 : List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck3.en.env ∧
-      ck0.en.context = synthetic.Context.LIVE ∧
       CtorCert (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
         (engineWorld ck3.en) G3.locals Δ3 ck0 ck3 x inds.slice
         (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul .Positive sh) ctors.val shapes.val)
@@ -2170,6 +2236,12 @@ theorem ordinaryFields_of_phase2
           (alloc.vec.Vec.deref nm) = Result.ok true → ¬ RawHasLit ⟨true, false⟩ rc) ∧
         (inductive.literal_has_occ ck3.en.env (Array.to_slice term.STRING_LITERAL_NAMES)
           (alloc.vec.Vec.deref nm) = Result.ok true → ¬ RawHasLit ⟨false, true⟩ rc))
+    (hTr : KnownAgrees ck3.en.known ck1.en.known gL ∧ KnownAgrees ck1.en.known ck3.en.known gL ∧
+      LitWorld (engineWorld ck3.en) gL (fun _ => False) ∧
+      (∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc → ¬ RawHasLit gL rc) ∧
+      ∀ k (hk : k < pqs.length), ¬ RawHasLit gL (pqs[k]'hk).2 ∧
+        (∀ i, RawFree (pqs[k]'hk).2 i → ∃ j, ∃ hj : j < k, (pqs[j]'(by omega)).1.val = i) ∧
+        ∃ ty, ck1.en.locals.val[(pqs[k]'hk).1.val]? = some (ty, none))
     (h0 : ι.nnested = 0)
     (hCtorMatch : CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnl i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) i0.params (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul inds.slice)
     (hlvls : List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val))
@@ -2200,7 +2272,8 @@ theorem ordinaryFields_of_phase2
             (ι.primarySort h0 ((ι.ctors s c).recursiveTarget f)) Level.param
             (fun p => .var ⟨p.val, by omega⟩) idx₀) := by
   intro s c
-  obtain ⟨hinv3, ho3, -, hkn3, hnm3, ⟨added, hloc3⟩⟩ := hck3
+  obtain ⟨hinv3, ho3, hnm3, ⟨added, hloc3⟩⟩ := hck3
+  obtain ⟨hK31, hK13, hLW3, hrcLit, hpqLit⟩ := hTr
   let L_ck1 : LogicalWorld := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
     (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
   let L3 : LogicalWorld := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
@@ -2211,13 +2284,15 @@ theorem ordinaryFields_of_phase2
     foldl_update_eq_of_forall_ne (fun d : env.Decl => d.name) (fun d => d) ds rows n
       (fun d hd heq => hn (heq ▸ hdsNames d hd))
   have hRes1 : ∀ c occ, L_ck1.B.resolve c = some occ → S c = false := hRes
-  obtain ⟨hSubW3, hKn3, hStr3, hkm3, hL3⟩ := ctorWorld_masked (L := L_ck1) hE1 hE3 hrows hkn3 hnm3 hxN13 hxL13
+  obtain ⟨hSubW3, hKn3, hStr3, hkm3, hL3⟩ := ctorWorld_masked (e₁ := { ck3.en with known := ck1.en.known }) (L := L_ck1) hE1 hE3 hrows rfl hnm3 hxN13 hxL13
     hFresh hClosed hKn hStr hkm (WorldAgreesC.mask hLS hRes1) rfl rfl hAuthBack
   have hRes3 : ∀ c occ, L3.B.resolve c = some occ → S c = false := hRes
-  have hnd3 : ∀ u : U32, (engineWorld ck3.en).node u = arenaCell ck3.en.t.scope.nodes u.val := fun _ => rfl
+  have hnd3 : ∀ u : U32, (engineWorld { ck3.en with known := ck1.en.known }).node u =
+      arenaCell ck3.en.t.scope.nodes u.val := fun _ => rfl
   have hGad3 : ∀ g', GadgetsOK ck3.en.t rowsC g' → GadgetsSound L3 g'.unary.val g'.binary.val := fun g' hOK =>
     gadgetsSound_of_gadgetsOK hL3 hOK (fun n d occ hr hres => by
-      rw [maskWorld_decl_clean_eq _ (hRes3 n occ hres), engineWorld_decl_rows hE3.table]
+      rw [maskWorld_decl_clean_eq _ (hRes3 n occ hres),
+        engineWorld_decl_rows (en := { ck3.en with known := ck1.en.known }) hE3.table]
       exact congrArg (Option.map declInfo) hr) rfl (fun _ => rfl)
   have hOpen3 : ∀ lid l, G3.locals Δ3.context lid = some l →
       ∃ tyExpr, ck3.en.locals.val[l.index]? = some (tyExpr, l.value) ∧
@@ -2232,7 +2307,7 @@ theorem ordinaryFields_of_phase2
       rw [← h']; exact hv)).1
   obtain ⟨j, hj, hjs, hM, -, hName, -, hMrec⟩ := hCtorMatch s c
   have hjmem : ctors.val[j]'hj ∈ ctors.val := List.getElem_mem hj
-  obtain ⟨ck0, -, -, hcert⟩ := hcerts3.get hj hjs
+  obtain ⟨ck0, -, hcert⟩ := hcerts3.get hj hjs
   obtain ⟨i0', xs, qsF, rfF, bodyF, rbF, hi0', -, hOR, -, hct, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hnpX,
     -, -⟩ := hcert
   have hi0eq : i0' = i0 := by
@@ -2255,8 +2330,32 @@ theorem ordinaryFields_of_phase2
     have hk' : k < pqs.length := by rw [← hps.1.length_eq]; exact hk
     obtain ⟨_, _, hc1, -, -⟩ := hps.1.get hk hk'
     exact ⟨hk', hc1, hxN13 _ _ hc1⟩
+  have hrcClosed : ∃ r, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) (ctors.val[j]'hj).d.ty r ∧
+      ¬ RawHasLit gL r ∧ ∀ i, ¬ RawFree r i :=
+    ⟨rc, hrc, hrcLit _ hjmem rc hrc, fun i hi => by
+      obtain ⟨u, -, hu⟩ := RawFree.freeIn hi
+      exact hrcF' u hu⟩
+  obtain ⟨hqp, hLF, hctW, hOpenW⟩ := ctorWalk_lit_params hK31 hLW3 hOpen3 hxN13 hloc3 hps hpqLit hct hOR hrcClosed
+  -- the obligation's field typings read at the predecessor's known constants
+  have hMatchW := fun p ra rb k hpeel hnpp hsh hcnt qs t hqs hlen hnd f hkf Γ φ hΓ hspec d hd =>
+    let hm := hM.2 rc hrc p ra rb k hpeel hnpp hsh hcnt qs t hqs hlen hnd f hkf Γ φ hΓ hspec d hd
+    (⟨hm.1, fun τ u hI hWh => by
+      have hdl : LitTerm (engineWorld ck3.en) gL (fun i => ∃ q ∈ qsF, q.1.val = i) d :=
+        RawTermDenotes.litTerm (fun _ => rfl) hd
+          (fun hl => (hrcLit _ hjmem rc hrc) (RawHasLit.of_piPeel hpeel
+            (RawHasLit.substBlock (RawHasLit.not_free_map (·.1) qs) hl)))
+          (fun i hi => by
+            rcases RawFree.substBlock hi with h' | ⟨y, hy, hfy⟩
+            · obtain ⟨u, -, hu⟩ := RawFree.freeIn (RawFree.of_piPeel hpeel h')
+              exact absurd hu (hrcF' u)
+            · obtain ⟨p', hp', rfl⟩ := List.mem_map.mp hy
+              simp only [RawFree] at hfy
+              have hqs' : qsF = qs ++ t := hqs
+              exact ⟨p', by rw [hqs']; exact List.mem_append_left _ hp', hfy⟩)
+      obtain ⟨hI', hWh'⟩ := replays_infer_sort_back hLF hK13 hdl hI hWh
+      exact hm.2 τ u hI' hWh'⟩ : _ ∧ _)
   have hfinal := ctorOrdinary_wf S hSubW3 hKn3 hStr3 hkm3 hΔ3u L3 hL3 hRes3 hΔ3p.symm rfl hnd3 rfl hGad3
-    hOpen3 hBelow3 hct hOR hrc hrcN hrcF' (Nat.le_of_eq hrcB) I s c hnl hnp hul Δ_params₀ hWFp₀ hΔpI
+    hBelow3 hctW hOR hOpenW hrc hrcN hrcF' (Nat.le_of_eq hrcB) I s c hnl hnp hul Δ_params₀ hWFp₀ hΔpI
     (fun f hf qs q t x ρ φ _ hqs hpx hcx hhist hspec _ hβ hPart hFree hCleanT hDom lid l hl hidx => by
       have hpx' : params.val[f]? = some x := by simpa [alloc.vec.Vec.deref] using hpx
       obtain ⟨hflt, hxeq⟩ := List.getElem?_eq_some_iff.mp hpx'
@@ -2311,7 +2410,10 @@ theorem ordinaryFields_of_phase2
           rw [hfvj, hφv] at hsp
           simp at hsp
       subst hφeq
-      obtain ⟨tyE, hget3, hev⟩ := hinv3.extra.openLocals lid l hl
+      have hfqF : f < qsF.length := by rw [← hOR.1.length_eq]; omega
+      have hqmem : ∃ q' ∈ qsF, q'.1.val = l.index := ⟨qsF[f]'hfqF, List.getElem_mem _, by
+        rw [hqp f hfqF hfq (by omega), hidx, hq]⟩
+      obtain ⟨tyE, hget3, hEval⟩ := hOpenW lid l hl hqmem
       rw [hidx] at hget3
       have hget3' : ck3.en.locals.val[q.1.val]? = some (pt, none) := by
         rw [hloc3, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hloc1).1]
@@ -2319,14 +2421,13 @@ theorem ordinaryFields_of_phase2
       rw [hget3'] at hget3
       have hpe : pt = tyE ∧ none = l.value := by simpa using hget3
       obtain ⟨rfl, hvn⟩ := hpe
-      have hEval : Replays (engineWorld ck3.en) G3.locals Δ3 (.eval CEnv.empty pt l.ty) := Evidence.replays hev rfl
       obtain ⟨hPreOK, -⟩ := teleWF_entry_ok hWFp₀ f hf
       obtain ⟨hCleanTy, T_slot, hRep, hEqT⟩ :=
         binderLocal_of_open_eval S hSubW3 hKn3 hStr3 hkm3 L3 hnd3 hPreOK hβ hPart hFree hCleanT hEval hL3 hRes3
           (fun i => (hav1 i).mono_world hX3) (exprDenotes_mono_arenas hxN13 hxL13 hden1)
           (exprProjTeleOK_mono_arenas hxN13 hpt1) hty1 heq1.symm
       exact ⟨hBelow3 lid l hl hvn.symm, hvn.symm, hCleanTy, T_slot, hRep, hEqT⟩)
-    (hM.2 rc hrc) (fun m hm => hFresh m hm) (hLitRaw _ hjmem rc hrc) hM.1
+    hMatchW (fun m hm => hFresh m hm) (hLitRaw _ hjmem rc hrc) hM.1
     (by rw [← hOR.1.length_eq]; exact hnpX)
   refine ⟨hfinal.1, fun fr => ?_⟩
   obtain ⟨f', Γ', ρ', φ', hk', hΓ', -, hPart', hFree', hClean', -, hspecF, hEqF, hseenF⟩ := hfinal.2
@@ -2347,7 +2448,7 @@ theorem ordinaryFields_of_phase2
   rw [hnmT] at hdI
   have hlvls3 : List.Forall₂ (LvlEval (arenaCell ck3.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) :=
     hlvls.imp fun _ _ h => LvlEval.mono hxL13 h
-  have hres := recField_read (W := engineWorld ck3.en) (T := G3.locals) (Δ := Δ3) S hSubW3 hKn3 hStr3 hkm3 hΔ3u L3 hL3
+  have hres := recField_read (W := engineWorld { ck3.en with known := ck1.en.known }) (T := G3.locals) (Δ := Δ3) S hSubW3 hKn3 hStr3 hkm3 hΔ3u L3 hL3
     hRes3 hΔ3p.symm rfl (fun _ => rfl) Γ' ρ' φ' hΓ' hPart' hFree' hClean' hdp
     (opened_domain_maxBound hrcB hpeelp (by simp; omega)) hfcp I hnl hk' (I.params ++ (I.ctors s c).ordinaryTele)
     hEqF ((I.ctors s c).recursive fr).tele (ι.primarySort h0 ((ι.ctors s c).recursiveTarget fr)) (by omega) idx₀
