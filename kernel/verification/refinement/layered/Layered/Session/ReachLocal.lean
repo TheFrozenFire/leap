@@ -252,4 +252,50 @@ theorem SessionReach.releaseMem (hArc : ArcGetMutLaw) {fullInd : Bool} {p : Rust
 
 end Stores
 
+section Naming
+
+open Layered.Check
+
+/-- On an input with idle module views, both naming calls return their input. -/
+theorem ViewCallOp.run_idle {inp inp' : parse.Input} {k : Nat} (hv : ViewsIdle inp k) {op : ViewCallOp} {r : U32}
+    (h : op.run inp = Result.ok (r, inp')) : inp' = inp := by
+  cases op with
+  | declarationName n =>
+    unfold ViewCallOp.run parse.views.Input.declaration_name parse.views.Input.view_declaration_name at h
+    simp only [hv.current, core.option.Option.is_none, ↓reduceIte] at h
+    exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+  | displayName n =>
+    unfold ViewCallOp.run parse.views.Input.display_name at h
+    have hc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+        inp.views.copy_of = Result.ok 0#usize := hv.copyOf.1
+    have hm : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+        inp.views.minted = Result.ok 0#usize := hv.minted.1
+    simp only [hc, hm, bind_ok, ↓reduceIte] at h
+    exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+
+theorem SessionReach.viewOp {fullInd : Bool} {p : RustPrefix} {iid : InputId} {op : ViewCallOp}
+    {pre post : HostState} {ret : U32} {obs : HostObs (.viewOp iid op)}
+    (hR : SessionReach fullInd p) (hstep : StepGraph (endState p) ⟨.viewOp iid op, pre, ret, post, obs⟩) :
+    SessionReach fullInd (p ++ [⟨.viewOp iid op, pre, ret, post, obs⟩]) := by
+  obtain ⟨hF, inp, inp', hpre, hcall, hU⟩ := hstep
+  obtain ⟨hHpre, hCpre⟩ := hR.inv.frame hF
+  obtain ⟨ij, hij, hijid, hc⟩ := hCpre.entry hpre
+  have hRpre := ReachAll.frame (fullInd := fullInd) hR.input hF
+  obtain ⟨d, hd⟩ := hRpre iid ij inp hij hpre
+  obtain rfl := ViewCallOp.run_idle hd.core.views hcall
+  have hpost : post.inputs iid = some inp' := by rw [hU.1]; simp
+  have hadv := advance_eq (journal p) ⟨.viewOp iid op, pre, ret, post, obs⟩
+  rw [journal_nextEvent] at hadv
+  simp only [advanceAt, hij, hpost] at hadv
+  refine ⟨SessionInv.of_step (hHpre.frameUpdate (by simp [hpre]) hU)
+    (by rw [hadv]; exact hCpre.frameUpdate hU hijid (hc.keep _ rfl (MapSame.refl _))), ?_⟩
+  have hall := ReachAll.frameUpdate hRpre hU
+    ((hd.append [⟨.viewOp iid op, pre, ret, post, obs⟩]).setJournal inp'.transaction_failed (captureArenas inp'))
+  intro j ij' inp'' hj hinp''
+  rw [journal_snoc, hadv] at hj
+  rw [endState_snoc] at hinp''
+  exact hall j ij' inp'' hj hinp''
+
+end Naming
+
 end Layered.Session
