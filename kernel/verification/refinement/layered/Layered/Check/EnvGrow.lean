@@ -107,4 +107,36 @@ theorem StoreInv.env_congr {W : World} {G : Ghost} {s : nbe.Store} {ev ev' : env
       rw [view_class_congr (vw := { vw with env := ev }) (by rw [hvw]; exact hc) (by rw [hvw]; exact hd)]
       exact hcls _ rfl)
 
+theorem resolve_name_map {ev ev' : env.Environment} (hm : ev'.name_map = ev.name_map) (ctx : synthetic.Context)
+    (text : Str) : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
+  unfold synthetic.resolve
+  simp only [env.Environment.impl.name_map, hm]
+
+/-- The environment invariant reads the environment only through its declarations, its checking cache,
+its names and its name map. -/
+theorem EnvOK.env_congr {t : term.Terms} {ev ev' : env.Environment} {ctx : synthetic.Context}
+    {rows : U32 → Option env.Decl} (h : EnvOK t ev ctx rows) (hd : ev'.decls = ev.decls)
+    (hc : ev'.checking_cache = ev.checking_cache) (hn : ev'.names = ev.names) (hm : ev'.name_map = ev.name_map) :
+    EnvOK t ev' ctx rows where
+  table :=
+    { map := fun n => by rw [hd]; exact h.table.map n
+      names := h.table.names
+      dense := fun c ds e => h.table.dense c ds (by rw [← hc]; exact e)
+      metaAbsent := fun c ms e => h.table.metaAbsent c ms (by rw [← hc]; exact e)
+      metaClass := fun c ms e => h.table.metaClass c ms (by rw [← hc]; exact e)
+      metaNonrec := fun c ms e => h.table.metaNonrec c ms (by rw [← hc]; exact e)
+      metaPresent := fun c ms e => h.table.metaPresent c ms (by rw [← hc]; exact e) }
+  tyClosed := h.tyClosed
+  valueClosed := h.valueClosed
+  rhsClosed := h.rhsClosed
+  resLevel := h.resLevel
+  ctorFields := h.ctorFields
+  reservedSafe n d text hd' hc' ht := h.reservedSafe n d text hd' (by rw [← hn]; exact hc') ht
+  reservedNamed text n ht hr := by
+    rw [hn]
+    exact h.reservedNamed text n ht (by rw [← resolve_name_map hm]; exact hr)
+  rowsNamed n d hd' := by rw [hn]; exact h.rowsNamed n d hd'
+  namesWF := by rw [hn]; exact h.namesWF
+  quotKind := h.quotKind
+
 end Layered.Check

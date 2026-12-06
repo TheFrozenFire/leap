@@ -115,18 +115,6 @@ structure Ready (h : Cut U32) (a : CapturedArenas) (Wp : Layered.Nbe.World) (g :
     ∃ n, g.resolve sp = some n ∧ decodeName index (av a) n = some sp
   known : GenKnownMatch Wp g
 
-/-! ### Literal admission -/
-
-def LiteralAt (nodes : Nat → Option expr_ast.Node) (root : U32) (nm : Lean.Name) : Prop :=
-  ∃ e, NodeBelow nodes root e ∧
-    (((∃ k, nodes e.val = some (.Nat k)) ∧ nm ∈ natLitNames) ∨
-     ((∃ x, nodes e.val = some (.Str x)) ∧ nm ∈ strLitNames))
-
-/-- The literal dependencies of the marked roots and the cached string flag are spelled. -/
-structure LiteralAdmission (inp : parse.Input) : Prop where
-  cached : inp.string_package = true → ∀ nm ∈ strLitNames, Spelled inp.env nm
-  memo : ∀ root nm, DepMarked inp root → LiteralAt (arenaCell inp.t.scope.nodes) root nm → Spelled inp.env nm
-
 /-! ### Cuts, frames and queues -/
 
 /-- The cut of an input whose catalogue is exactly its rows. -/

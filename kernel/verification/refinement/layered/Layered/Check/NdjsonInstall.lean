@@ -52,7 +52,8 @@ theorem MapsKeep.trans {a b c : parse.Input} (h1 : MapsKeep a b) (h2 : MapsKeep 
   ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h1.2.2.1.trans h2.2.2.1, h1.2.2.2.1.trans h2.2.2.2.1,
     h1.2.2.2.2.trans h2.2.2.2.2⟩
 
-theorem InputOuterEq.maps {a b : parse.Input} (h : InputOuterEq a b) : MapsKeep a b := h.2.2.2.2.2.2.2
+theorem InputOuterEq.maps {a b : parse.Input} (h : InputOuterEq a b) : MapsKeep a b :=
+  ⟨h.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.2.1⟩
 
 /-- `fingerprint_of` changes only its cache. -/
 theorem fingerprint_of_frame {self self' : parse.Input} {e : U32}

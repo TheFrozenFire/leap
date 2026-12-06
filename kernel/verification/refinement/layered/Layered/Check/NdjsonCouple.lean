@@ -594,13 +594,6 @@ theorem coupled_rewind {pre mid : parse.Input} {t : term.Terms} {T₀ T : M1Targ
 
 #print axioms coupled_rewind
 
-theorem log_writes_env {e e' : env.Environment} (h : env.Environment.log_writes e = Result.ok e') :
-    ∃ w, e' = { e with written := w } := by
-  unfold env.Environment.log_writes at h
-  obtain ⟨⟨o, o1⟩, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  exact ⟨o1, (Result.ok_injective h).symm⟩
-
 /-- The M1 coupling and world agreement read the environment only through its rows and name tables, so an
 environment differing from the input's only in its write log keeps them. -/
 theorem coupled_written {inp : parse.Input} {T : M1Target} {hE₀ : EnvWF T.E}
