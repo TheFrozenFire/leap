@@ -973,23 +973,67 @@ theorem ModuleJournalsAt.enter_root {before after : parse.Input} {stack : List M
   obtain ⟨environment, owners, modules, artifacts, transaction⟩ := journals.enter_module entry arc entered
   exact ⟨environment, owners, modules, artifacts, transaction⟩
 
-/-- An accepted ordinary commit of the top saved checkpoint pops that mark
-from the parent chain and from all four journals. -/
+/-- An accepted close pops the top mark from the parent chain and the
+four journals after settlement and any restoration of masked rows. -/
+private theorem ModuleJournalsAt.commit_checkpoint_of_flush {before after : parse.Input}
+    {mark : ModuleSavedCheckpoint} {stack : List ModuleSavedCheckpoint}
+    (journals : ModuleJournalsAt before (mark :: stack)) (arc : ArcGetMutLaw)
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (flushJournal : ∀ settled, parse.Input.flush before = Result.ok (.Ok (), settled) →
+      EnvJournaled settled.env ((mark :: stack).reverse.map (·.environment)))
+    (call : parse.transaction.Input.commit_checkpoint before mark.checkpoint = Result.ok (.Ok (), after)) :
+    ModuleJournalsAt after stack := by
+  obtain ⟨_, owners, modules, artifacts, transaction⟩ := journals
+  simp only [List.reverse_cons, List.map_append, List.map_singleton] at flushJournal owners modules artifacts
+  obtain ⟨envAt, ownerAt, moduleAt, artifactAt, parent⟩ :=
+    checkpoint_commit_saved_journals arc okSource flushJournal owners modules artifacts call
+  exact ⟨envAt, ownerAt, moduleAt, artifactAt, parent.symm ▸ transaction.2⟩
+
 theorem ModuleJournalsAt.commit_checkpoint {before after : parse.Input}
     {mark : ModuleSavedCheckpoint} {stack : List ModuleSavedCheckpoint} {event : Nat}
     (journals : ModuleJournalsAt before (mark :: stack)) (entry : ModuleInputAt before event)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
     (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
       Result.ok (.Ok (), t') → r = .Ok ())
-    (keepView : mark.checkpoint.views.current.isSome ∨ before.views.current = none)
     (call : parse.transaction.Input.commit_checkpoint before mark.checkpoint = Result.ok (.Ok (), after)) :
-    ModuleJournalsAt after stack := by
-  obtain ⟨environment, owners, modules, artifacts, transaction⟩ := journals
-  simp only [List.reverse_cons, List.map_append, List.map_singleton] at environment owners modules artifacts
-  obtain ⟨envAt, ownerAt, moduleAt, artifactAt, parent⟩ :=
-    ordinary_commit_saved_journals arc mapErr okSource entry.ready.store entry.ready.levels
-      entry.ready.inst entry.ready.names.tables.flush environment owners modules artifacts keepView call
-  exact ⟨envAt, ownerAt, moduleAt, artifactAt, parent.symm ▸ transaction.2⟩
+    ModuleJournalsAt after stack :=
+  journals.commit_checkpoint_of_flush arc okSource
+    (fun _ flush => (flush_environment_keeps_journal arc mapErr okSource entry.ready.store entry.ready.levels
+      entry.ready.inst entry.ready.names.tables.flush journals.environment flush).1) call
+
+/-- At successful publication both closes pop the actual marks. Taking the
+blocks keeps the journals, and installing the registry row records its write
+under the remaining publication mark. -/
+theorem ModuleJournalsAt.after_writer {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} {opening publication : ModuleSavedCheckpoint}
+    {stack : List ModuleSavedCheckpoint} {event : Nat}
+    (journals : ModuleJournalsAt before (opening :: publication :: stack))
+    (entry : ModuleInputAt before event) (call : WriterBinds inst hasher before after cp arg tag product)
+    (openMark : opening.checkpoint = cp.module) (pubMark : publication.checkpoint = cp.publication)
+    (inactiveMark : cp.module.views.current = none) (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ()) : ModuleJournalsAt after stack := by
+  let moved := {before with views := {before.views with installed_blocks := call.emptied}}
+  have movedJournals : ModuleJournalsAt moved (opening :: publication :: stack) :=
+    ⟨journals.environment, journals.owners, journals.modules, journals.artifacts, journals.transaction⟩
+  have closed : ModuleJournalsAt call.closed (publication :: stack) :=
+    movedJournals.commit_checkpoint_of_flush arc okSource
+      (fun _ flush => (flush_environment_keeps_journal (before := moved) arc mapErr okSource
+        entry.ready.store entry.ready.levels entry.ready.inst entry.ready.names.tables.flush
+        movedJournals.environment flush).1)
+      (by rw [openMark]; exact artifact_commit_success call.closeModule)
+  let publishing := {call.closed with views := {call.closed.views with artifacts := call.publish.registry}}
+  have inserted := (journaled_insert _ _ _ _ lawfulKey_u32 closed.artifacts call.publish.insert).1
+  have publishJournals : ModuleJournalsAt publishing (publication :: stack) :=
+    ⟨closed.environment, closed.owners, closed.modules, inserted, closed.transaction⟩
+  obtain ⟨jobs, pending, batch, _⟩ := call.inner_idle okSource inactiveMark
+  exact publishJournals.commit_checkpoint_of_flush arc okSource (fun _ flush => by
+    have envAt := (flush_idle mapErr okSource (inp := publishing) jobs pending batch flush).2.1
+    exact envAt.symm ▸ publishJournals.environment)
+    (by rw [pubMark]; exact artifact_commit_success call.publish.close)
 
 /-- The actual top checkpoint's saved input supplies the discharged
 allocation equalities on rollback. The returned stack is the older one. -/

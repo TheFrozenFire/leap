@@ -462,7 +462,7 @@ theorem rollback_artifact_views {before after saved : parse.views.ModuleViews}
   exact map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl)
     lawfulEq_u32 (congrArg Prod.fst overlay) (flat.trans backing) key
 
-private theorem artifact_commit_success {before after : parse.Input}
+theorem artifact_commit_success {before after : parse.Input}
     {cp : parse.transaction.Checkpoint}
     (call : parse.artifact.Input.commit_artifact_checkpoint before cp = Result.ok (.Ok (), after)) :
     parse.transaction.Input.commit_checkpoint before cp = Result.ok (.Ok (), after) := by
@@ -710,7 +710,7 @@ theorem finish_keeps_journal_maps {before after : parse.Input}
       intern.trans (congrArg env.Environment.name_intern shape.1), shape.2⟩
 
 /-- Successful settlement keeps the environment journal and live transaction. -/
-private theorem flush_environment_keeps_journal {before flushed : parse.Input}
+theorem flush_environment_keeps_journal {before flushed : parse.Input}
     {snaps : List env.Environment} (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
     (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
       Result.ok (.Ok (), t') → r = .Ok ())
@@ -1005,6 +1005,32 @@ private theorem restore_partial_name_fields :
     iterate 6 obtain ⟨_, _, replaced⟩ := bind_eq_ok replaced
     cases Result.ok_injective replaced
     exact later
+
+private theorem restore_partial_environment_journal (arc : ArcGetMutLaw)
+    (snaps : List env.Environment) : ∀ saved before after,
+    parse.views.ModuleViews.restore_partial_definitions_loop saved before = Result.ok after →
+      EnvJournaled before snaps → EnvJournaled after snaps := by
+  partial_induct parse.views.ModuleViews.restore_partial_definitions_loop
+  intro loop ih saved before after call journal
+  obtain ⟨⟨selected, rest⟩, _, call⟩ := bind_eq_ok call
+  cases selected with
+  | none => cases Result.ok_injective call; exact journal
+  | some _ =>
+    obtain ⟨next, replaced, returned⟩ := bind_eq_ok call
+    exact ih rest next after returned (replace_view_declaration_journaled arc journal replaced)
+
+private theorem restore_input_environment_journal (arc : ArcGetMutLaw)
+    {before after : parse.Input} {snaps : List env.Environment}
+    (call : parse.views.Input.restore_partial_definitions before = Result.ok after)
+    (journal : EnvJournaled before.env snaps) : EnvJournaled after.env snaps := by
+  rcases (restore_input_frame call).1 with ⟨rfl, _⟩ | restored
+  · exact journal
+  · unfold parse.views.ModuleViews.restore_partial_definitions at restored
+    obtain ⟨⟨saved, _⟩, _, restored⟩ := bind_eq_ok restored
+    obtain ⟨environment, replaced, returned⟩ := bind_eq_ok restored
+    have envAt := congrArg Prod.snd (Result.ok_injective returned)
+    change environment = after.env at envAt
+    exact envAt ▸ restore_partial_environment_journal arc snaps saved before.env environment replaced journal
 
 private theorem restore_input_names {before after : parse.Input}
     (call : parse.views.Input.restore_partial_definitions before = Result.ok after)
@@ -1340,37 +1366,34 @@ theorem checkpoint_commit_journals {before after : parse.Input} {cp : parse.tran
   obtain ⟨registryAt, _, registryBase⟩ := journaled_commit _ _ _ registry committedRegistry
   exact ⟨ownerAt, registryAt, ownerBase, registryBase⟩
 
-/-- An accepted ordinary commit drops each innermost saved snapshot and
-restores the parent transaction. The flush keeps the saved environment
-journal, and a commit retaining the view never runs mask restoration. -/
-theorem ordinary_commit_saved_journals {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+/-- An accepted checkpoint close drops each innermost snapshot. The
+environment journal follows the flush and the restoration of masked rows. -/
+theorem checkpoint_commit_saved_journals {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     {environments : List env.Environment} {envSaved : env.Environment}
     {owners : List OwnerSnapshot} {ownerSaved : OwnerSnapshot}
     {modules : List (MapSnap U32 U32)} {moduleSaved : MapSnap U32 U32}
     {registries : List (MapSnap U32 (alloc.sync.Arc parse.artifact.Installed))}
     {registrySaved : MapSnap U32 (alloc.sync.Arc parse.artifact.Installed)}
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
       Result.ok (.Ok (), t') → r = .Ok ())
-    (store : Layered.Terms.StoreOK before.t.u.levels before.t.scope)
-    (levels : Leap.Refinement.Levels.LevelArenaWF before.t.u.levels) (inst : InstOK before.t)
-    (names : FlushNameTablesOK before.env)
-    (envJournal : EnvJournaled before.env (environments ++ [envSaved]))
+    (flushJournal : ∀ settled, parse.Input.flush before = Result.ok (.Ok (), settled) →
+      EnvJournaled settled.env (environments ++ [envSaved]))
     (ownerJournal : OwnerJournaled before.views.owners (owners ++ [ownerSaved]))
     (moduleJournal : Journaled before.views.modules (modules ++ [moduleSaved]))
     (registryJournal : Journaled before.views.artifacts (registries ++ [registrySaved]))
-    (keepView : cp.views.current.isSome ∨ before.views.current = none)
     (call : parse.transaction.Input.commit_checkpoint before cp = Result.ok (.Ok (), after)) :
     EnvJournaled after.env environments ∧ OwnerJournaled after.views.owners owners ∧
       Journaled after.views.modules modules ∧ Journaled after.views.artifacts registries ∧
       after.transaction = cp.parent := by
-  obtain ⟨flushed, restored, closes, flush, closeAt, _, remains, envCommit, _, _, _, _, _, parent, _⟩ :=
+  obtain ⟨flushed, restored, closes, flush, _, restore, remains, envCommit, _, _, _, _, _, parent, _⟩ :=
     input_commit_frame call
-  have openView := checkpoint_commit_stays_open closeAt keepView
-  cases remains openView
-  obtain ⟨flushedJournal, _, _⟩ :=
-    flush_environment_keeps_journal arc mapErr okSource store levels inst names envJournal flush
-  obtain ⟨envAt, _⟩ := env_commit_journaled arc flushedJournal envCommit
+  have flushedJournal := flushJournal flushed flush
+  have restoredJournal : EnvJournaled restored.env (environments ++ [envSaved]) := by
+    cases closes
+    · rw [remains rfl]; exact flushedJournal
+    · exact restore_input_environment_journal arc (restore rfl) flushedJournal
+  obtain ⟨envAt, _⟩ := env_commit_journaled arc restoredJournal envCommit
   obtain ⟨_, ownerCommit, registryCommit, moduleCommit⟩ := checkpoint_commit_registry call okSource
   exact ⟨envAt, (owner_journal_commit ownerJournal ownerCommit).1,
     (journaled_commit _ _ _ moduleJournal moduleCommit).1,
