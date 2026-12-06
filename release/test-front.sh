@@ -36,7 +36,7 @@ if [ "$name" = leap ]; then
     esac
   done
 fi
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd -P)
 echo "$name ${root##*/} $*"
 STUB
   chmod 755 "$root/bin/leap"
