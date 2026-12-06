@@ -266,6 +266,31 @@ end
 
 end Mono
 
+section
+variable {nodes : Nat → Option expr_ast.Node}
+
+/-- A gated literal of a decoded term is a gated literal of the node DAG. -/
+theorem RawTermDenotes.termHasLit {g : LitGate} {e : Std.U32} {raw : RawTerm}
+    (h : RawTermDenotes nodes e raw) (hl : RawHasLit g raw) : TermHasLit (fun x => nodes x.val) g e := by
+  induction h with
+  | bound _ | free _ | sort _ | const _ => exact hl.elim
+  | natLit hn => exact .nat hl hn
+  | strLit hn => exact .str hl hn
+  | app hn _ _ ih1 ih2 => exact hl.elim (fun h => .appL hn (ih1 h)) (fun h => .appR hn (ih2 h))
+  | lam hn _ _ ih1 ih2 => exact hl.elim (fun h => .lamDom hn (ih1 h)) (fun h => .lamBody hn (ih2 h))
+  | pi hn _ _ ih1 ih2 => exact hl.elim (fun h => .piDom hn (ih1 h)) (fun h => .piBody hn (ih2 h))
+  | letE hn _ _ _ ih1 ih2 ih3 =>
+    exact hl.elim (fun h => .letTy hn (ih1 h)) (fun h => h.elim (fun h => .letVal hn (ih2 h)) (fun h => .letBody hn (ih3 h)))
+  | proj hn _ ih => exact .projRecv hn (ih hl)
+
+end
+
+theorem LitWorld.mono {W : World} {g : LitGate} {F F' : Nat → Prop} (hF : ∀ i, F i → F' i) (h : LitWorld W g F) :
+    LitWorld W g F' := fun n d hd =>
+  ⟨(h n d hd).1.mono hF, fun v hints hk => ((h n d hd).2.1 v hints hk).mono hF,
+    fun np ni nm nmin rules k ind hk r hr => ((h n d hd).2.2 np ni nm nmin rules k ind hk r hr).mono hF⟩
+
+
 section Off
 variable {W : World}
 

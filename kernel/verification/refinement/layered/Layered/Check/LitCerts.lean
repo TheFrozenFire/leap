@@ -154,11 +154,6 @@ theorem CtorTele.lit (hL : LitFrame W g F k' T Δ) {ckF : check.Checker} {np : U
 
 end
 
-theorem LitWorld.mono {W : World} {g : LitGate} {F F' : Nat → Prop} (hF : ∀ i, F i → F' i) (h : LitWorld W g F) :
-    LitWorld W g F' := fun n d hd =>
-  ⟨(h n d hd).1.mono hF, fun v hints hk => ((h n d hd).2.1 v hints hk).mono hF,
-    fun np ni nm nmin rules k ind hk r hr => ((h n d hd).2.2 np ni nm nmin rules k ind hk r hr).mono hF⟩
-
 /-- The locals of an ordered run whose type terms hold no gated literal and reach only earlier locals hold no
 gated literal in the table, as the evaluations of their type terms. -/
 theorem litTable_of_run {W : World} {g : LitGate} {k' : nbe.Known} {T : LocalTable} {Δ : Ctx}

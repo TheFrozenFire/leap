@@ -102,20 +102,6 @@ theorem litWorld_engine_of_rows {en : nbe.Engine} {ctx : synthetic.Context} {row
     exact hclosed n d r.rhs hd (by simp [declRoots, hk]; exact .inr ⟨r, hr, rfl⟩)
       (hE.rhsClosed n d np ni nm nmin rules k ind r hd hk hr)
 
-/-- A gated literal of a decoded term is a gated literal of the node DAG. -/
-theorem RawTermDenotes.termHasLit {nodes : Nat → Option expr_ast.Node} {g : LitGate} {e : U32} {raw : RawTerm}
-    (h : RawTermDenotes nodes e raw) (hl : RawHasLit g raw) : TermHasLit (fun x => nodes x.val) g e := by
-  induction h with
-  | bound _ | free _ | sort _ | const _ => exact hl.elim
-  | natLit hn => exact .nat hl hn
-  | strLit hn => exact .str hl hn
-  | app hn _ _ ih1 ih2 => exact hl.elim (fun h => .appL hn (ih1 h)) (fun h => .appR hn (ih2 h))
-  | lam hn _ _ ih1 ih2 => exact hl.elim (fun h => .lamDom hn (ih1 h)) (fun h => .lamBody hn (ih2 h))
-  | pi hn _ _ ih1 ih2 => exact hl.elim (fun h => .piDom hn (ih1 h)) (fun h => .piBody hn (ih2 h))
-  | letE hn _ _ _ ih1 ih2 ih3 =>
-    exact hl.elim (fun h => .letTy hn (ih1 h)) (fun h => h.elim (fun h => .letVal hn (ih2 h)) (fun h => .letBody hn (ih3 h)))
-  | proj hn _ ih => exact .projRecv hn (ih hl)
-
 /-- The string schema needs every one of its slots. -/
 theorem stringTypeSchema_slots {W : World} {e : U32} (h : W.StringTypeSchema e) :
     W.known.nat ≠ none ∧ W.known.string ≠ none ∧ W.known.string_of_list ≠ none ∧ W.known.char_ ≠ none ∧
@@ -166,7 +152,7 @@ theorem literal_has_occ_loop_total (names : Slice U32) {ev : env.Environment} (h
     | none => exact ⟨false, rfl⟩
     | some t =>
       have hk1 : (sliceRest iter1).length = k := by rw [hrest, List.length_tail, hk]; rfl
-      simp only [Aeneas.Std.uncurry_apply_pair, env.Environment.impl.name_map, bind_ok]
+      simp only [env.Environment.impl.name_map, bind_ok]
       obtain ⟨o1, ho1⟩ := nameGet_total hun t
       rw [show storage.Map.get _ _ _ _ _ _ _ _ _ = Result.ok o1 from ho1, bind_ok]
       cases o1 with
