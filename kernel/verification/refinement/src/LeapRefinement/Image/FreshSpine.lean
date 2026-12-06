@@ -276,6 +276,140 @@ theorem names_loop_frame (hs : SinkFollows wi si abs) (hlaw : UncachedReadLaw) {
       rw [← hr2] at hpool
       exact hpool.trans hp
 
+/-- The node closure of `write_nodes` only extends the pool it returns. -/
+theorem nodes_closure_pool {c : Kernel.snapshot.encode.write_nodes.closure W} {n : Kernel.expr_ast.Node} {r}
+    (h : Kernel.snapshot.encode.write_nodes.closure.Insts.CoreOpsFunctionFnOnceTupleShared4NodeTupleU32U32U32U32.call_once
+      wi si c n = Result.ok r) : PoolExt c.2.2.2 r.2.2.2.2.2 := by
+  obtain ⟨inp, i1, v, p⟩ := c
+  unfold Kernel.snapshot.encode.write_nodes.closure.Insts.CoreOpsFunctionFnOnceTupleShared4NodeTupleU32U32U32U32.call_once at h
+  cases n with
+  | Free a =>
+    simp only [lift, Std.bind_ok] at h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨_, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact PoolExt.refl _
+    · cases Result.ok_injective h
+      exact PoolExt.refl _
+  | Const a us =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    split at h
+    · cases Result.ok_injective h
+      exact PoolExt.refl _
+    · obtain ⟨⟨_, p1⟩, hw, h⟩ := bind_eq_ok h
+      simp only [uncurry_apply_pair] at h
+      cases Result.ok_injective h
+      exact words_ext hw
+  | Nat nn =>
+    simp only [lift, Std.bind_ok] at h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, p1⟩, hb, h⟩ := bind_eq_ok h
+    iterate 3 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact bytes_ext hb
+  | Str st =>
+    simp only [lift, Std.bind_ok] at h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, p1⟩, hb, h⟩ := bind_eq_ok h
+    iterate 3 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact bytes_ext hb
+  | _ =>
+    cases Result.ok_injective h
+    exact PoolExt.refl _
+
+/-- `write_nodes`'s loop over a fresh image writes only the node sections and extends the pool. -/
+theorem nodes_loop_frame (hs : SinkFollows wi si abs) (hlaw : UncachedReadLaw) {inp : Kernel.parse.Input}
+    {ND : Type} {nodeDec : Kernel.storage.Decoder ND Kernel.expr_ast.Node}
+    {nodeImage : alloc.sync.Arc Kernel.flat.Image} {nodeLen : Usize}
+    (hP : ProvAt nodeDec nodeImage nodeLen inp.t.scope.nodes.base) :
+    ∀ (out : Kernel.flat.writer.Writer W) (pool : Kernel.snapshot.encode.Pools) (fnm : alloc.vec.Vec U32)
+      (ns : Usize) (nec : U32) (ne : alloc.vec.Vec U32) (st : Kernel.scope_backend.Storage)
+      (iter : core.ops.range.Range Usize) v out' pool',
+      Kernel.snapshot.encode.write_nodes_loop1 wi si out inp none pool fnm ns nec ne st iter =
+        Result.ok (Sum.inr (v, out', pool')) →
+      SecFrame abs (fun j => j = Kernel.flat.NODES.val - 1 ∨ j = Kernel.flat.NODES_ESC.val - 1) out out' ∧
+        PoolExt pool pool' := by
+  partial_induct Kernel.snapshot.encode.write_nodes_loop1
+  intro f ih out pool fnm ns nec ne st iter v out' pool' h
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  simp only [uncurry_apply_pair] at h
+  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    simp only [Std.bind_ok] at hs1
+    obtain ⟨⟨r, out2⟩, hw, hs1⟩ := bind_eq_ok hs1
+    simp only [uncurry_apply_pair] at hs1
+    cases r with
+    | Err e =>
+      simp only at hs1
+      cases Result.ok_injective hs1
+      simp only at h
+      exact absurd (Result.ok_injective h) (by simp)
+    | Ok u =>
+      simp only at hs1
+      cases Result.ok_injective hs1
+      simp only at h
+      have hh := Result.ok_injective h
+      simp only [Sum.inr.injEq, Prod.mk.injEq] at hh
+      obtain ⟨-, rfl, rfl⟩ := hh
+      cases u
+      exact ⟨(u32s_frame hs hw).mono fun j hj => Or.inr hj, PoolExt.refl _⟩
+  | some i1 =>
+    obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+    cases Result.ok_injective hs2
+    obtain ⟨⟨⟨tag, a, b, c⟩, c1, c2⟩, hu, hs1⟩ := bind_eq_ok hs1
+    simp only [uncurry_apply_pair] at hs1
+    obtain ⟨vv, r', -, hcall, -, -, hr2⟩ := hlaw.2.1 nodeDec nodeImage nodeLen wi si _ _ _ _ hP hu
+    have hpool : PoolExt pool c2.2.2.2 := by
+      have := nodes_closure_pool hcall
+      simp only at hr2 this
+      rw [hr2]; exact this
+    obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+    have h3 : (∃ out1 rest, s3 = Sum.inl (out1, c2.2.2.2, rest) ∧
+        SecFrame abs (· = Kernel.flat.NODES.val - 1) out out1) ∨ (∃ t, s3 = Sum.inr t) := by
+      split at hs3
+      · obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨⟨r, out1⟩, hw, hs3⟩ := bind_eq_ok hs3
+        simp only [uncurry_apply_pair] at hs3
+        cases r with
+        | Ok u =>
+          simp only [uncurry_apply_pair] at hs3
+          cases u
+          exact Or.inl ⟨out1, _, (Result.ok_injective hs3).symm, u32s_frame hs hw⟩
+        | Err e =>
+          simp only [uncurry_apply_pair] at hs3
+          exact Or.inr ⟨_, (Result.ok_injective hs3).symm⟩
+      · iterate 7 obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨⟨r, out1⟩, hw, hs3⟩ := bind_eq_ok hs3
+        simp only [uncurry_apply_pair] at hs3
+        cases r with
+        | Ok u =>
+          simp only [uncurry_apply_pair] at hs3
+          cases u
+          exact Or.inl ⟨out1, _, (Result.ok_injective hs3).symm, u32s_frame hs hw⟩
+        | Err e =>
+          simp only [uncurry_apply_pair] at hs3
+          exact Or.inr ⟨_, (Result.ok_injective hs3).symm⟩
+    obtain ⟨s4, hs4, hs1⟩ := bind_eq_ok hs1
+    rcases h3 with ⟨out1, rest, rfl, hf⟩ | ⟨t, rfl⟩
+    · simp only [uncurry_apply_pair] at hs4
+      cases Result.ok_injective hs4
+      simp only at hs1
+      cases Result.ok_injective hs1
+      simp only [uncurry_apply_pair] at h
+      obtain ⟨hf', hp'⟩ := ih _ _ _ _ _ _ _ _ _ _ _ h
+      exact ⟨(hf.mono fun j hj => Or.inl hj).same hf', hpool.trans hp'⟩
+    · simp only at hs4
+      cases Result.ok_injective hs4
+      simp only at hs1
+      cases Result.ok_injective hs1
+      simp only at h
+      exact absurd (Result.ok_injective h) (by simp)
+
 end frames
 
 end Leap.Image
