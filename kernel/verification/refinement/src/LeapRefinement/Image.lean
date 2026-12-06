@@ -23,6 +23,7 @@ public import LeapRefinement.Image.Writer
 public import LeapRefinement.Image.WriterFrame
 public import LeapRefinement.Image.DeclRecord
 public import LeapRefinement.Image.StreamRead
+public import LeapRefinement.Image.VisitWrite
 public import LeapRefinement.Image.LoadedSeed
 public import LeapRefinement.Image.WriterHost
 public import LeapRefinement.Image.Overlay
