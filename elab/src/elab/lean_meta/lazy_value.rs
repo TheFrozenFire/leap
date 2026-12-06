@@ -1,6 +1,7 @@
-//! Lazy value roots. An imported definition's, opaque's or theorem's `ConstantInfo`, built before the constant is
-//! decoded, holds in its real `DefinitionVal`, `OpaqueVal` or `TheoremVal` a persistent external object (`K_LAZY_EXPR`)
-//! standing for the value's `Expr`: the artifact node it decodes from. It keeps no state of a runtime, so any runtime
+//! Lazy value roots. An imported theorem's `ConstantInfo`, built before the constant is decoded, holds in its real
+//! `TheoremVal` a persistent external object (`K_LAZY_EXPR`) standing for the proof's `Expr`: the artifact node it
+//! decodes from. (A definition's or opaque's value is decoded with its `ConstantInfo`: Lean code that unfolds it reads
+//! the engine's terms.) It keeps no state of a runtime, so any runtime
 //! may read it:
 //! - the native engine's use of it ([`term`]: `to_expr` and the term walks) decodes the node into the shared persisted
 //!   store, once per process by the module's decode memo;
