@@ -161,4 +161,106 @@ theorem declaration_m1Facts (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d
   obtain ⟨hjO, -⟩ := install_any_jobsReady hok hnt hE hc.2.1 hknOK hc.1 hNoLoc hKind hj hdead h
   exact ⟨hcache, hdcO, by rw [install_nameMap h]; exact hfl, by rw [install_base h]; exact hb, hdepO, hlitO, hjO⟩
 
+/-- With submission deferred, an accepted `install` leaves the term store: the checks it runs read the store, and the
+row's checking waits in the queue. -/
+theorem install_deferred_terms {inp out : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}
+    {rows : U32 → Option env.Decl} (hok : StoreOK inp.t.u.levels inp.t.scope) (hnt : NameTablesOK inp.env)
+    (hE : EnvOK inp.t inp.env inp.context rows) (hlive : inp.context.live = false)
+    (hknOK : KnownOK inp.env inp.context inp.context.known)
+    (hNoLoc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.«local» = Result.ok 0#usize)
+    (hKind : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
+    (hdefer : inp.defer_submit = true)
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), out)) : out.t = inp.t := by
+  have flagged : d.unsafe_ = true ∨ d.«partial» = true → out.t = inp.t := fun hu => by
+    obtain ⟨self2, self3, ctx, d', t1, e, c, hout, hcore, hctx, -, -, -, -, -, -, hdu, hdp, hval, -⟩ :=
+      install_uninterpreted_eq hu h
+    have ht1 : t1 = self3.t := validate_flagged_terms (by rw [hdu, hdp]; exact hu) hval
+    rw [hout]
+    exact ht1.trans ((views_context_frame hctx).1.trans hcore.1)
+  cases hu : d.unsafe_
+  · cases hp : d.«partial»
+    · obtain ⟨-, -, -, d1, inpMid, lim, -, -, -, -, -, -, htM, -, -, -, -, -, -, -, hdM, -, -, -, -, -, -, -, -, -, -, -, -,
+        hout⟩ := input_install_safe_ok hok hnt hE hlive hknOK hNoLoc ⟨hu, hp⟩ hKind (install_named hnt h rfl) h
+      rcases hout with hout | ⟨hdf, -⟩
+      · rw [hout]
+        exact htM
+      · rw [hdM, hdefer] at hdf
+        cases hdf
+    · exact flagged (.inr hp)
+  · exact flagged (.inl hu)
+
+/-- A constant record line (`commit_inner` of a constant, `parse.rs:681-693`) keeps the entry facts, given the cached
+context at its output: with the write log open, `record` installs the constant without touching the term store
+(submission is deferred), and the rewind restores the checkpoint's cells, which are the input's, and closes the
+log. -/
+theorem const_record_m1Facts (hArcB : ArcBaseGetMutLaw) (hArc : ArcGetMutLaw) {pre post mid : parse.Input}
+    {v : json.Value} {e : env.Environment} {d : env.Decl} {value : Option U32} {thm : Bool}
+    {rows : U32 → Option env.Decl}
+    (hnt : NameTablesOK pre.env) (hok : StoreOK pre.t.u.levels pre.t.scope) (hlw : LevelArenaWF pre.t.u.levels)
+    (hinst : InstOK pre.t) (hE : EnvOK pre.t pre.env pre.context rows)
+    (hknOK : KnownOK pre.env pre.context pre.context.known)
+    (hNoLoc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash pre.views.«local» = Result.ok 0#usize)
+    (hdefer : pre.defer_submit = true)
+    (hKind : d.kind = .Axiom ∨ (∃ x hints, d.kind = .Definition x hints ∧ value = some x) ∨ d.kind = .Opaque)
+    (hdead : ∀ j ∈ pre.jobs.val, j.context.live = false) (hF : M1InputFacts pre) (hcache : CachedContextOK post)
+    (hc : parse.Input.commit_inner pre (.Other v) = Result.ok (.Ok (), post))
+    (hlog : env.Environment.log_writes pre.env = Result.ok e)
+    (hrec : parse.Input.record { pre with env := e } v = Result.ok (.Ok (), mid))
+    (hdecl : parse.Input.declaration { pre with env := e } d value thm = Result.ok (.Ok (), mid)) :
+    M1InputFacts post := by
+  obtain ⟨wl, rfl⟩ := log_writes_env hlog
+  rcases commit_inner_frame hc with hct | ⟨v', self1, nodes, lv, e', self2, written, e1, t, hct, hck, hlw', hrec', htw,
+    hrw, -, rfl⟩
+  · unfold parse.Input.commit_term at hct; cases (Prod.mk.inj (Result.ok_injective hct)).1
+  unfold parse.Input.commit_term at hct
+  obtain ⟨hv, rfl⟩ := Prod.mk.inj (Result.ok_injective hct)
+  cases hv
+  rw [hlw'] at hlog
+  cases Result.ok_injective hlog
+  rw [hrec] at hrec'
+  cases (Prod.mk.inj (Result.ok_injective hrec')).2
+  have he1 := take_writes_env htw
+  subst he1
+  obtain ⟨hc0, hdc, hfl, hb, hdep, hlit, hj⟩ := hF
+  -- the input with the write log open
+  have hntA : NameTablesOK { pre.env with written := wl } := hnt.congr_get rfl rfl rfl (fun _ => rfl)
+  have hEA : EnvOK pre.t { pre.env with written := wl } pre.context rows := hE.env_congr rfl rfl rfl rfl
+  have hknA : KnownOK { pre.env with written := wl } pre.context pre.context.known := fun slot text hs => by
+    rw [resolve_dead pre.env _ pre.context text hc0.2.1]
+    exact hknOK slot text hs
+  have hdcA : DeclsClosed pre.t { pre.env with written := wl } :=
+    hdc.intern hnt hntA rfl (ArenaExtends.refl _) (ArenaExtends.refl _) ⟨le_rfl, fun _ _ => .inl rfl⟩
+  have hlitA : LiteralAdmission ({ pre with env := { pre.env with written := wl } } : parse.Input) :=
+    ⟨fun hf nm m => hlit.cached hf nm m, fun root nm hm hl => hlit.memo root nm hm hl⟩
+  have hjA : JobsReady ({ pre with env := { pre.env with written := wl } } : parse.Input) :=
+    hj.transport rfl (ArenaExtends.refl _) hdead
+  unfold parse.Input.declaration at hdecl
+  obtain ⟨hdcM, hdepM, hlitM⟩ := install_declsClosed (inp := { pre with env := { pre.env with written := wl } })
+    hArcB hntA hok hlw hinst hEA hdcA hdep hlitA hKind hdecl
+  obtain ⟨hjM, hdeadM⟩ := install_any_jobsReady (inp := { pre with env := { pre.env with written := wl } })
+    hok hntA hEA hc0.2.1 hknA (hc0.1.dead hc0.2.1) hNoLoc hKind hjA hdead hdecl
+  have hmidT : mid.t = pre.t := install_deferred_terms (inp := { pre with env := { pre.env with written := wl } })
+    hok hntA hEA hc0.2.1 hknA hNoLoc hKind hdefer hdecl
+  -- the rewind restores the input's cells
+  have hn := checkpoint_nodes hok.terms.nodesWF hck
+  obtain ⟨-, -, -, hcells⟩ := terms_rewind_nodes_ok hArc hok (by rw [hmidT]; exact hok)
+    (by rw [hmidT]; exact ArenaExtends.refl _) hn hrw
+  have hcM : ∀ k, arenaCell t.scope.nodes k = arenaCell mid.t.scope.nodes k := fun k => by rw [hcells, hmidT]
+  have hxP : ArenaExtends mid.t.scope.nodes t.scope.nodes := fun i x h => by rw [hcM]; exact h
+  have hokM : StoreOK mid.t.u.levels mid.t.scope := by rw [hmidT]; exact hok
+  refine ⟨hcache, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · have h1 : DeclsClosed t mid.env := hdcM.of_cells (funext hcM)
+    exact ⟨h1.partialShape, h1.consts, h1.blockMeta, h1.nat, h1.str⟩
+  · show mid.env.name_map.flat = none
+    rw [install_nameMap hdecl]
+    exact hfl
+  · show mid.base_verdicts.2.contents.entries = []
+    rw [install_base hdecl]
+    exact hb
+  · exact DepClosed.grow hdepM hokM hxP (fun n h => h) rfl rfl rfl
+  · exact LiteralAdmission.grow_cells hokM hdepM hlitM hxP (fun u h => h) rfl (fun nm _ sp => sp)
+  · exact hjM.transport rfl hxP hdeadM
+
 end Layered.Check
