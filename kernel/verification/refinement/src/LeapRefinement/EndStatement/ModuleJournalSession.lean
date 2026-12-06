@@ -27,6 +27,9 @@ theorem advance_frames {s : Journal} {ev : CallEvent} {i : InputId} {ij' : Input
   unfold advance advanceAt at h
   cases call <;> simp only at h <;> (repeat' split at h) <;>
     simp_all [Journal.setInput, eraseDropped] <;> (repeat' split at h) <;> simp_all [Journal.setInput, eraseDropped]
+  all_goals (try subst h)
+  all_goals (try simp_all)
+  all_goals (rcases hfr with rfl | hfr <;> simp_all)
 
 
 end Leap.EndStatement

@@ -16,6 +16,7 @@ Fields of `OpenObligations` (`Obligations.lean`, `SemanticObligations.lean`, `Se
 | trusted reader has no module view | `snapshot::create` calls `read_trusted` on `Input::new` (`snapshot.rs:84`, kernel pin `f7b82d7bdb`) | `views.current = none` at that call, from `Input::new`, so the in-module branches of the trusted reader are not reached (`Export/Format.lean`, the trusted export premise) | W5 | 1 |
 | module journal marks | `ModuleJournal` (`EndStatement/ModuleJournal.lean`) | that every frame on a reachable input's stack has a recorded `SavedMark` (so `lift` and `survivors` never take their discrepancy branch), and that a restoration across an import leaves a registry that no longer lists the dropped segments' modules | W5 | 2 |
 | restored view data | `views.rollback` in `Input::rollback` (`parse/transaction.rs:590`, kernel pin `f7b82d7bdb`) | that the view data the module journal restores from a rolled-back mark equals the post-state's registry, owners and view (amendment A5) | W5 | 2 |
+| manifest dependencies at return | `manifestDependencies` (`EndStatement/ModulePlans.lean`), `WriterBinds`/`ReaderBinds` (W2) | that on every returning commit and import, `Product.depAddresses`/`Acq.depAddresses` (the decoded manifest's direct then sparse identities, qualified by its toolchain) equal the event-resolved qualified dependency identities (amendment A2) | W2 | 2 |
 
 ## Physical fields (20)
 

@@ -257,11 +257,11 @@ def OpeningSettlement {b : BuildIdentity} (I : ArtifactInterpretation b) (input 
   Opens I input raw importing ∧ (succeeded = true ∨ drained after)
 
 /-- The arenas at a begin's or import's opening (`openingArenas e`): those of the receiver after the first
-checkpoint, which `open_module_artifact` takes on the receiver as the call received it, every earlier test being
-a read (`artifact/mod.rs:192-213`, `:309-322`). -/
+checkpoint the call takes, whether it succeeds or fails after its flush. `open_module_artifact` takes it on the
+receiver as the call received it, every earlier test being a read (`artifact/mod.rs:192-213`, `:309-322`). -/
 noncomputable def openingArenas (input : parse.Input) : Option CapturedArenas := by
   classical
-  exact if h : ∃ cp mid, parse.transaction.Input.checkpoint input = .ok (.Ok cp, mid) then
+  exact if h : ∃ verdict mid, parse.transaction.Input.checkpoint input = .ok (verdict, mid) then
     some (captureArenas (Classical.choose (Classical.choose_spec h)))
   else none
 
