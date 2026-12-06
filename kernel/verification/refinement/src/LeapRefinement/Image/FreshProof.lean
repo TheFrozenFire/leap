@@ -101,7 +101,7 @@ theorem frame_step {S : Nat → Prop} {x x' : Kernel.flat.writer.Writer W} (hf :
 premises `UncachedReadLaw` and `DeclVisitLaw`, with the input invariants (`WriterInputOK`,
 `ArenaFamilies`, the size and directory checks) as hypotheses whose producers are separate. -/
 theorem fresh_writer : FreshWriter := by
-  intro W wi si abs input source w0 w fp hs hlaw hvl hfp hok hfam hbase h hsz hchk
+  intro W wi si abs input source w0 w fp hs hlaw hvl hfp hok hfam hbase h hchk
   unfold Kernel.snapshot.encode.encode at h
   obtain ⟨r0, hr0, h⟩ := bind_eq_ok h
   cases r0 with
@@ -272,7 +272,7 @@ theorem fresh_writer : FreshWriter := by
     rw [hvF 14 (by simp [sec_BOOTSTRAP_val]), hv13 14 (by simp [sec_FREE_NAMES_val]), hv12 14, hv11 14 (by simp [sec_DISPLAY_TABLE_val]), hv10 14 (by simp [sec_NAME_TABLE_val]), hv9 14 (by simp [sec_LEVEL_TABLE_val]), hv8 14 (by simp [sec_HINTS_val, sec_HINT_TABLE_val]), hv7 14, hv6 14, hv5 14, hv4 14 (by simp [sec_NAMES_val]), hv3 14 (by simp [sec_LEVELS_val]), hv2 14 (by simp [sec_META_val, sec_META_ESC_val]), hv1 14 (by simp [sec_NODES_val, sec_NODES_ESC_val]), secView_nil]
     simp [sec_DECLS_val, sec_WORDS_val, sec_BYTES_val, sec_DECL_INDEX_val, alloc.vec.Vec.deref, Slice.from_val]
   -- the stream and its directory
-  obtain ⟨hw, h17, -⟩ := writer_finish_ok hs hxF hfp hfin
+  obtain ⟨hw, h17, -, hm⟩ := writer_finish_ok hs hxF hfp hfin
   have hb : (abs w).bytes = streamOf fp source (u64of input.count.val) (closedSecs dF cF) := by
     rw [hw]; rfl
   have hcv : (u64of input.count.val).val = input.count.val := by
@@ -281,14 +281,14 @@ theorem fresh_writer : FreshWriter := by
       rcases System.Platform.numBits_eq with h | h <;> simp [h])))
   have hchk' := hchk (u64of input.count.val) (closedSecs dF cF) h17 hb
   rw [hcv] at hchk'
-  obtain ⟨-, hload⟩ := writer_stream_loads hs hxF hfp hfin hsz hchk'
+  obtain ⟨-, hload⟩ := writer_stream_loads hs hxF hfp hfin hchk'
   refine ⟨_, hload, ?_⟩
   -- the catalogue at every key
   rw [hb]
   have hmax : (streamOf fp source (u64of input.count.val) (closedSecs dF cF)).length ≤ Usize.max := by
     have hiu : Isize.max.toNat ≤ Usize.max := by
       rcases System.Platform.numBits_eq with h | h <;> simp [Isize.max, Usize.max, Isize.numBits, Usize.numBits, h]
-    rw [← hb]; exact hsz.trans hiu
+    rw [streamOf_length _ _ _ _ h17]; exact hm.trans hiu
   have hsec : ∀ j, j < 17 → (closedSecs dF cF).getD j List.nil = secView dF cF j :=
     fun j hj => closedSecs_getD hxF.le hj
   have hs6 : (closedSecs dF cF).getD (DECLS - 1) List.nil = leBytes32 recs.flatten := by

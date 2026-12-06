@@ -10,13 +10,12 @@ public import LeapRefinement.Image.WriterSource
 
 `EncodeDirChecks` is the statement that the fresh branch's stream passes the loader's directory
 checks (`FreshWriter`'s `hchk`), for an input whose four counted arenas have lengths within `usize`.
-Two of its premises hold only at this pin: the metadata arena without a flat part and the bound
-`hesc` on its escaping records. `write_meta` checks each escape index before emitting it and then
-increments the count (`snapshot/encode.rs:370`), so a successful run can leave a count the loader
-refuses (`flat.rs:222`); a writer refusing that count removes both.
 
 Each loop of the fresh branch appends a fixed number of bytes per record to its section and
-leaves the others: the level loop twelve per level (`levels_loop_count`).
+leaves the others: twelve per level (`levels_loop_count`), thirty-two per name (`names_loop_count`),
+twelve per node with three words per escaping node at the end (`nodes_loop_count`), and one word
+per hint key with the final offset at the end (`hint_table_loop_count`). A table over `n` hashes has
+at least sixteen slots, a power of two, at most half full (`table_capacity`).
 -/
 
 @[expose] public section
@@ -25,13 +24,6 @@ namespace Leap.Image
 
 open Aeneas Aeneas.Std Result Leap.Refinement.Fixpoint
 
-/-- `write_meta`'s test for a record it writes inline (`snapshot/encode.rs:367`). -/
-def MetaInline (m : Kernel.scope_backend.Meta) : Prop :=
-  m.free = 0#u32 ∧ ∃ bits loose mask, Kernel.snapshot.decode.META_MASK_BITS = Result.ok bits ∧
-    Kernel.scope_backend.Meta.loose m = Result.ok loose ∧ Kernel.scope_backend.Meta.mask m = Result.ok mask ∧
-    mask.val ≤ bits.val ∧ loose.val = 64 - (core.num.U64.leading_zeros mask).val
-
-open Classical in
 def EncodeDirChecks : Prop :=
   ∀ {W : Type} (wi : Kernel.core.io.write.Write W) (si : Kernel.core.io.seek.Seek W) (abs : W → FileSink)
     (input : Kernel.parse.Input) (source : U64 × U64) (w0 w : W) {fp : U64},
@@ -39,16 +31,12 @@ def EncodeDirChecks : Prop :=
     _root_.flat.fingerprint = Result.ok fp → WriterInputOK input → ArenaFamilies input →
     Kernel.snapshot.encode.shared_base_image input = Result.ok none →
     Kernel.snapshot.encode.encode wi si input (Slice.from [] (by simp)) source w0 = Result.ok (.Ok w) →
-    (abs w).bytes.length ≤ Isize.max.toNat →
     Leap.EndStatement.arenaLen input.t.scope.nodes ≤ Usize.max →
     Leap.EndStatement.arenaLen input.t.scope.meta ≤ Usize.max →
     Leap.EndStatement.arenaLen input.t.u.levels ≤ Usize.max →
     Leap.EndStatement.arenaLen input.env.names ≤ Usize.max →
     Leap.EndStatement.arenaLen input.t.scope.meta = Leap.EndStatement.arenaLen input.t.scope.nodes →
     0 < Leap.EndStatement.arenaLen input.t.u.levels → 0 < Leap.EndStatement.arenaLen input.env.names →
-    input.t.scope.meta.base.flat = none →
-    ((List.range (Leap.EndStatement.arenaLen input.t.scope.meta)).filter fun i =>
-        decide (∃ m, Leap.EndStatement.arenaCell input.t.scope.meta i = some m ∧ ¬ MetaInline m)).length < 2 ^ 31 →
     ∀ (c : U64) secs, secs.length = 17 → (abs w).bytes = streamOf fp source c secs →
       DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)
 

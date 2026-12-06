@@ -150,10 +150,7 @@ theorem meta_loop_frame (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input} 
       · simp only at hs4
         exact Or.inl ⟨out1, _, (Result.ok_injective hs4).symm, hf⟩
       · simp only at hs4
-        obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
-        obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
-        obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
-        obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+        iterate 5 obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
         obtain ⟨⟨r1, out1⟩, hw, hs4⟩ := bind_eq_ok hs4
         simp only [uncurry_apply_pair] at hs4
         cases r1 with

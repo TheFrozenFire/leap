@@ -99464,28 +99464,9 @@ def flat.MAGIC : Array Std.U8 8#usize :=
     ]
 
 /-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::finish]: loop 1:
-    Source: 'src/flat/writer.rs', lines 62:8-64:9 -/
-@[rust_loop]
-def flat.writer.Writer.finish_loop0_loop0
-  (iter : core.array.iter.IntoIter Std.U64 17#usize) («end» : Std.U64) :
-  Result Std.U64
-  := do
-  let (o, iter1) ←
-    core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next iter
-  match o with
-  | none => ok «end»
-  | some len =>
-    let i ← lift (Std.U64.wrapping_add «end» len)
-    let i1 ← lift (Std.U64.wrapping_add i 7#u64)
-    let i2 ← lift (~~~ 7#u64)
-    let end1 ← lift (i1 &&& i2)
-    flat.writer.Writer.finish_loop0_loop0 iter1 end1
-partial_fixpoint
-
-/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::finish]: loop 2:
     Source: 'src/flat/writer.rs', lines 68:8-70:9 -/
 @[rust_loop]
-def flat.writer.Writer.finish_loop0_loop1
+def flat.writer.Writer.finish_loop0_loop0
   (iter : core.array.iter.IntoIter Std.U64 6#usize)
   (header : alloc.vec.Vec Std.U8) :
   Result (alloc.vec.Vec Std.U8)
@@ -99498,13 +99479,13 @@ def flat.writer.Writer.finish_loop0_loop1
     let a ← lift (core.num.U64.to_le_bytes n)
     let s ← lift (Array.to_slice a)
     let header1 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 header s
-    flat.writer.Writer.finish_loop0_loop1 iter1 header1
+    flat.writer.Writer.finish_loop0_loop0 iter1 header1
 partial_fixpoint
 
-/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::finish]: loop 4:
+/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::finish]: loop 3:
     Source: 'src/flat/writer.rs', lines 73:12-75:13 -/
 @[rust_loop]
-def flat.writer.Writer.finish_loop0_loop2_loop0
+def flat.writer.Writer.finish_loop0_loop1_loop0
   (iter : core.array.iter.IntoIter Std.U64 4#usize)
   (header : alloc.vec.Vec Std.U8) :
   Result (alloc.vec.Vec Std.U8)
@@ -99517,13 +99498,13 @@ def flat.writer.Writer.finish_loop0_loop2_loop0
     let a ← lift (core.num.U64.to_le_bytes n)
     let s ← lift (Array.to_slice a)
     let header1 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 header s
-    flat.writer.Writer.finish_loop0_loop2_loop0 iter1 header1
+    flat.writer.Writer.finish_loop0_loop1_loop0 iter1 header1
 partial_fixpoint
 
-/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::finish]: loop 3:
+/-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::finish]: loop 2:
     Source: 'src/flat/writer.rs', lines 72:8-77:9 -/
 @[rust_loop]
-def flat.writer.Writer.finish_loop0_loop2
+def flat.writer.Writer.finish_loop0_loop1
   (iter : core.iter.adapters.enumerate.Enumerate (core.array.iter.IntoIter
   Std.U64 17#usize)) (header : alloc.vec.Vec Std.U8) (offset : Std.U64) :
   Result (alloc.vec.Vec Std.U8)
@@ -99543,12 +99524,12 @@ def flat.writer.Writer.finish_loop0_loop2
     let iter2 ←
       Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
         (Array.make 4#usize [ i2, i3, i4, offset ])
-    let header1 ← flat.writer.Writer.finish_loop0_loop2_loop0 iter2 header
+    let header1 ← flat.writer.Writer.finish_loop0_loop1_loop0 iter2 header
     let i5 ← lift (Std.U64.wrapping_add offset len)
     let i6 ← lift (Std.U64.wrapping_add i5 7#u64)
     let i7 ← lift (~~~ 7#u64)
     let offset1 ← lift (i6 &&& i7)
-    flat.writer.Writer.finish_loop0_loop2 iter1 header1 offset1
+    flat.writer.Writer.finish_loop0_loop1 iter1 header1 offset1
 partial_fixpoint
 
 /-- [leap_kernel::flat::writer::{leap_kernel::flat::writer::Writer<W>}::finish]: loop 0:
@@ -99571,54 +99552,63 @@ def flat.writer.Writer.finish_loop0
         self1 count source
     | core.result.Result.Err e => ok (core.result.Result.Err e)
   else
-    let i ← flat.HEADER
-    let i1 ← lift (UScalar.cast .Usize i)
-    let header := alloc.vec.Vec.with_capacity Std.U8 i1
-    let iter ←
-      Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
-        self.lens
-    let «end» ← flat.writer.Writer.finish_loop0_loop0 iter i
-    let s ← lift (Array.to_slice flat.MAGIC)
-    let header1 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 header s
-    let a ← lift (core.num.U64.to_le_bytes flat.VERSION)
-    let s1 ← lift (Array.to_slice a)
-    let header2 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 header1 s1
-    let s2 ← lift (Array.to_slice flat.HASH)
-    let header3 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 header2 s2
-    let i2 ← flat.fingerprint
-    let (i3, i4) := source
-    let i5 ← lift (UScalar.cast .U64 count)
-    let i6 ← lift (UScalar.cast .U64 flat.SECTIONS)
-    let iter1 ←
-      Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
-        (Array.make 6#usize [ i2, i3, i4, i5, i6, «end» ])
-    let header4 ← flat.writer.Writer.finish_loop0_loop1 iter1 header3
-    let ii ←
-      Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
-        self.lens
-    let iter2 ←
-      core.iter.traits.iterator.Iterator.enumerate.trait_default
-        (core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.U64
-        17#usize) ii
-    let header5 ← flat.writer.Writer.finish_loop0_loop2 iter2 header4 i
-    let (r, t) ←
-      coreioseekSeekInst.seek self.w (core.io.seek.SeekFrom.Start 0#u64)
+    let (r, t) ← coreioseekSeekInst.stream_position self.w
     match r with
-    | core.result.Result.Ok _ =>
-      let s3 := alloc.vec.Vec.deref header5
-      let (r1, t1) ← coreiowriteWriteInst.write_all t s3
-      match r1 with
-      | core.result.Result.Ok _ =>
-        let (r2, t2) ←
-          coreioseekSeekInst.seek t1 (core.io.seek.SeekFrom.Start «end»)
-        match r2 with
+    | core.result.Result.Ok val =>
+      let i ← lift (IScalar.hcast .U64 core.num.Isize.MAX)
+      if val > i
+      then
+        let e ← flat.bad (toStr "kernel base too large")
+        ok (core.result.Result.Err e)
+      else
+        let i1 ← flat.HEADER
+        let i2 ← lift (UScalar.cast .Usize i1)
+        let header := alloc.vec.Vec.with_capacity Std.U8 i2
+        let s ← lift (Array.to_slice flat.MAGIC)
+        let header1 ←
+          alloc.vec.Vec.extend_from_slice core.clone.CloneU8 header s
+        let a ← lift (core.num.U64.to_le_bytes flat.VERSION)
+        let s1 ← lift (Array.to_slice a)
+        let header2 ←
+          alloc.vec.Vec.extend_from_slice core.clone.CloneU8 header1 s1
+        let s2 ← lift (Array.to_slice flat.HASH)
+        let header3 ←
+          alloc.vec.Vec.extend_from_slice core.clone.CloneU8 header2 s2
+        let i3 ← flat.fingerprint
+        let (i4, i5) := source
+        let i6 ← lift (UScalar.cast .U64 count)
+        let i7 ← lift (UScalar.cast .U64 flat.SECTIONS)
+        let iter ←
+          Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
+            (Array.make 6#usize [ i3, i4, i5, i6, i7, val ])
+        let header4 ← flat.writer.Writer.finish_loop0_loop0 iter header3
+        let ii ←
+          Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
+            self.lens
+        let iter1 ←
+          core.iter.traits.iterator.Iterator.enumerate.trait_default
+            (core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator
+            Std.U64 17#usize) ii
+        let header5 ← flat.writer.Writer.finish_loop0_loop1 iter1 header4 i1
+        let (r1, t1) ←
+          coreioseekSeekInst.seek t (core.io.seek.SeekFrom.Start 0#u64)
+        match r1 with
         | core.result.Result.Ok _ =>
-          let (r3, t3) ← coreiowriteWriteInst.flush t2
-          match r3 with
-          | core.result.Result.Ok _ => ok (core.result.Result.Ok t3)
+          let s3 := alloc.vec.Vec.deref header5
+          let (r2, t2) ← coreiowriteWriteInst.write_all t1 s3
+          match r2 with
+          | core.result.Result.Ok _ =>
+            let (r3, t3) ←
+              coreioseekSeekInst.seek t2 (core.io.seek.SeekFrom.Start val)
+            match r3 with
+            | core.result.Result.Ok _ =>
+              let (r4, t4) ← coreiowriteWriteInst.flush t3
+              match r4 with
+              | core.result.Result.Ok _ => ok (core.result.Result.Ok t4)
+              | core.result.Result.Err e => ok (core.result.Result.Err e)
+            | core.result.Result.Err e => ok (core.result.Result.Err e)
           | core.result.Result.Err e => ok (core.result.Result.Err e)
         | core.result.Result.Err e => ok (core.result.Result.Err e)
-      | core.result.Result.Err e => ok (core.result.Result.Err e)
     | core.result.Result.Err e => ok (core.result.Result.Err e)
 partial_fixpoint
 
@@ -115529,20 +115519,21 @@ def snapshot.encode.write_meta_loop
         | Sum.inl r =>
           do
           let i2 ← snapshot.decode.META_ESC_BIT
-          massert (meta_esc_count < i2)
-          let i3 ← lift (i2 ||| meta_esc_count)
-          let s5 ← lift (Array.to_slice (Array.make 1#usize [ i3 ]))
+          let i3 ← lift (Std.U32.wrapping_sub i2 1#u32)
+          massert (meta_esc_count < i3)
+          let i4 ← lift (i2 ||| meta_esc_count)
+          let s5 ← lift (Array.to_slice (Array.make 1#usize [ i4 ]))
           let (r1, out1) ←
             flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
               flat.META s5
           match r1 with
           | core.result.Result.Ok _ =>
-            let i4 ← lift (UScalar.cast .U64 m.free)
-            let i5 ← lift (UScalar.cast_fromBool .U64 m.polymorphic)
-            let i6 ← lift (Std.UScalar.wrapping_shl_IScalar i5 32#i32)
-            let i7 ← lift (i4 ||| i6)
+            let i5 ← lift (UScalar.cast .U64 m.free)
+            let i6 ← lift (UScalar.cast_fromBool .U64 m.polymorphic)
+            let i7 ← lift (Std.UScalar.wrapping_shl_IScalar i6 32#i32)
+            let i8 ← lift (i5 ||| i7)
             let s6 ←
-              lift (Array.to_slice (Array.make 3#usize [ loose, mask, i7 ]))
+              lift (Array.to_slice (Array.make 3#usize [ loose, mask, i8 ]))
             let meta_esc1 ←
               alloc.vec.Vec.extend_from_slice core.clone.CloneU64 meta_esc s6
             let meta_esc_count1 ←
