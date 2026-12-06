@@ -1540,13 +1540,16 @@ impl std::borrow::Borrow<O> for Root {
 
 impl Root {
     /// The object, borrowed while the root holds it.
+    #[inline]
     pub fn ref_handle(&self) -> Ref<'_> {
         // SAFETY: the root owns a reference to its object.
         unsafe { Ref::from_raw(self.0) }
     }
     /// A root of another reference to `o` (borrowed).
+    #[inline]
     pub fn retain(o: O) -> Self { inc(o); Self(o) }
     /// A root of another reference to `o`.
+    #[inline]
     pub fn of(o: Ref<'_>) -> Self { Self(o.to_owned().into_raw()) }
     /// The value of the reference cell `reference` (borrowed), another reference to it.
     pub fn reference_value(reference: O) -> Self {
@@ -1562,8 +1565,10 @@ impl Root {
         self.0 as u64
     }
     /// The root's reference, handed over.
+    #[inline]
     pub fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
     /// The root's reference as an [`Obj`].
+    #[inline]
     pub fn into_obj(self) -> Obj {
         // SAFETY: the root's own reference, handed over.
         unsafe { Obj::from_raw(self.into_object()) }
@@ -1579,10 +1584,12 @@ impl From<Obj> for Root {
 }
 
 impl Clone for Root {
+    #[inline]
     fn clone(&self) -> Self { inc(self.0); Self(self.0) }
 }
 
 impl Drop for Root {
+    #[inline]
     fn drop(&mut self) { dec(self.0); }
 }
 
@@ -1655,15 +1662,21 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn field(self, i: usize) -> Ref<'a> {
-        if self.ctor_layout().is_none_or(|(objs, _)| i >= objs) { misuse("reading a field", self.0); }
-        Ref(unsafe { ctor_get(self.0, i) }, std::marker::PhantomData)
+        // SAFETY: the header of an object, and field `i` of a constructor of more object fields.
+        unsafe {
+            if is_scalar(self.0) || tag(self.0) > MAX_CTOR_TAG || i >= ctor_num_objs(self.0) { misuse("reading a field", self.0); }
+            Ref(ctor_get(self.0, i), std::marker::PhantomData)
+        }
     }
     /// Element `i` of an array.
     #[inline(always)]
     #[track_caller]
     pub fn array_get(self, i: usize) -> Ref<'a> {
-        if self.array_len().is_none_or(|n| i >= n) { misuse("reading an element", self.0); }
-        Ref(unsafe { array_get(self.0, i) }, std::marker::PhantomData)
+        // SAFETY: the header of an object, and element `i` of an array of more elements.
+        unsafe {
+            if is_scalar(self.0) || tag(self.0) != ARRAY || i >= array_size(self.0) { misuse("reading an element", self.0); }
+            Ref(array_get(self.0, i), std::marker::PhantomData)
+        }
     }
     /// The size of an array.
     #[inline(always)]
@@ -1692,10 +1705,9 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn num_objs(self) -> usize {
-        match self.ctor_layout() {
-            Some((objs, _)) => objs,
-            None => misuse("counting the fields", self.0),
-        }
+        if !self.is_ctor() { misuse("counting the fields", self.0); }
+        // SAFETY: the header of a constructor.
+        unsafe { ctor_num_objs(self.0) }
     }
     /// The scalar at byte `off` past the first `n` words of a constructor (the IR's `sproj[n, off]`).
     #[inline(always)]
@@ -1714,13 +1726,19 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub(crate) fn ctor_layout(self) -> Option<(usize, usize)> {
         // SAFETY: the header of a constructor.
-        matches!(self.object_kind(), ObjKind::Ctor(_)).then(|| unsafe { (ctor_num_objs(self.0), (*self.0).cs_sz as usize) })
+        self.is_ctor().then(|| unsafe { (ctor_num_objs(self.0), (*self.0).cs_sz as usize) })
+    }
+    /// Whether the value is a constructor object.
+    #[inline(always)]
+    fn is_ctor(self) -> bool {
+        // SAFETY: the header of an object.
+        !is_scalar(self.0) && unsafe { tag(self.0) } <= MAX_CTOR_TAG
     }
     /// The size of an array; none for another value.
     #[inline(always)]
     pub(crate) fn array_len(self) -> Option<usize> {
-        // SAFETY: the size word of an array.
-        (self.object_kind() == ObjKind::Array).then(|| unsafe { array_size(self.0) })
+        // SAFETY: the header of an object, and the size word of an array.
+        unsafe { (!is_scalar(self.0) && tag(self.0) == ARRAY).then(|| array_size(self.0)) }
     }
     /// Borrow the value of a cell that the runtime can keep unchanged.
     #[inline(always)]
