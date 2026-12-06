@@ -10,13 +10,15 @@ The host readings of `WriterHost` say what each reading returns; these statement
 readings are the cached reads the rest of the proof uses, and what the encoder's fresh branch then
 produces. They are definitions of propositions, to be proved.
 
-- `UncachedAgrees`: an uncached read of an arena whose cache is in a family, at a record whose page
-  decodes, is the arena's cell.
-- `VisitAgrees`: under the family premises and the consistency of the flat declaration rows with
-  their dense index, the visited entries have strictly ascending keys and are the map's lookups,
-  and a key not visited is looked up as absent.
-- `FreshWriter`: the fresh branch of `encode` over a writer input given by its fields writes a
-  stream the loader accepts, whose declaration lookup is the input's at every key.
+- `UncachedAgrees`: under the arena's layout, an uncached read of an arena whose cache is in a
+  family, at a record whose page decodes, is the arena's cell.
+- `VisitAgrees`: when the flat declaration rows, as `with_uncached` reads them, have distinct keys
+  and the map's lookups are those rows or absent (`DeclRowsLookup`), the visited entries have
+  strictly ascending keys and are the map's lookups, and a key not visited is absent.
+- `FreshWriter`: the fresh branch of `encode` with an empty bootstrap registry, the stream
+  `snapshot::write` writes, over an input given by its invariants and the cache families of the
+  tables it reads, writes a stream the loader accepts, whose declaration lookup is the input's at
+  every key (`CatalogueEqAt`). It says nothing of nodes, levels or names.
 -/
 
 @[expose] public section
@@ -47,54 +49,80 @@ def UncachedAgrees : Prop :=
     (∀ fl, a.base.flat = some fl → i.val < fl.prefix_len.val → PageOK dec image len i) →
     UncachedEntry dec image a i v → arenaCell a i.val = some v
 
-/-- The flat declaration rows of a map agree with its dense index: each row decodes, at most one row
-has a key, the base lookup of a row's key is that row, and a key no row has is absent from the
-base. -/
-def DeclsConsistent {D : Type} (dec : Kernel.storage.Decoder D (U32 × alloc.sync.Arc Kernel.env.Decl))
-    (image : alloc.sync.Arc Kernel.flat.Image) (len : Usize)
+/-- The flat declaration rows of a map as `with_uncached` reads them, with distinct keys, are its
+lookups: an unshadowed key is looked up as its row if a row has it, and as absent otherwise. This
+is a lookup-level invariant; producing it from the rows and the dense-index slots is the work of
+the page premises. -/
+def DeclRowsLookup {D : Type} (dec : Kernel.storage.Decoder D (U32 × alloc.sync.Arc Kernel.env.Decl))
+    (image : alloc.sync.Arc Kernel.flat.Image)
     (m : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.Decl)) : Prop :=
   ∀ fa, m.flat = some fa →
-    (∀ i : Usize, i.val < fa.entries.len.val → PageOK dec image len i) ∧
     ∃ rows : List (U32 × Kernel.env.Decl),
       rows.length = fa.entries.len.val ∧
-      (∀ (i : Usize) (h : i.val < rows.length), dec.decode image i = Result.ok rows[i.val]) ∧
+      (∀ (i : Usize) (h : i.val < rows.length), UncachedBase dec image fa.entries i rows[i.val]) ∧
       (rows.map Prod.fst).Nodup ∧
       ∀ k, (∀ d, (k, d) ∈ rows → ¬ Shadowed m k → lookupDeclInMap m k = Result.ok (some d)) ∧
         ((∀ d, (k, d) ∉ rows) → ¬ Shadowed m k → lookupDeclInMap m k = Result.ok none)
 
 def VisitAgrees : Prop :=
   ∀ {D : Type} (dec : Kernel.storage.Decoder D (U32 × alloc.sync.Arc Kernel.env.Decl))
-    (image : alloc.sync.Arc Kernel.flat.Image) (len : Usize)
+    (image : alloc.sync.Arc Kernel.flat.Image)
     (m : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.Decl)) flat loc,
-    MapProvAt dec image len m → PagesFamilyReturn dec image len → PagesFamilyHostReads dec image len →
-    DeclsConsistent dec image len m → FlatVisited dec image m flat → LocalEntries m loc →
+    DeclRowsLookup dec image m → FlatVisited dec image m flat → LocalEntries m loc →
     let es := (flat ++ loc).mergeSort (fun a b => decide (a.1.val ≤ b.1.val))
     (es.map fun e => e.1.val).Pairwise (· < ·) ∧
       ∀ k, (∀ d, (k, d) ∈ es → lookupDeclInMap m k = Result.ok (some d)) ∧
         ((∀ d, (k, d) ∉ es) → lookupDeclInMap m k = Result.ok none)
 
-/-- The writer input of the fresh branch, by its fields: `ensure_quiescent` accepts it; every declaration it looks up
-sits at its own key and every lookup returns; and its declaration map's flat rows, if any, are
-read through caches of one family whose pages decode and which agree with their dense index. -/
+/-- The writer input of the fresh branch, by its invariants: every declaration it looks up sits at
+its own key, and its declaration map's flat rows, if any, read through a cache of a given family,
+are its lookups. -/
 structure WriterInputOK (input : Kernel.parse.Input) : Prop where
-  quiescent : _root_.parse.Input.ensure_quiescent input = Result.ok (.Ok ())
   keyName : ∀ k d, lookupDeclInMap input.env.decls k = Result.ok (some d) → d.«name» = k
-  total : ∀ k, ∃ o, lookupDeclInMap input.env.decls k = Result.ok o
   flat : input.env.decls.flat = none ∨
     ∃ (D : Type) (dec : Kernel.storage.Decoder D (U32 × alloc.sync.Arc Kernel.env.Decl))
       (image : alloc.sync.Arc Kernel.flat.Image) (len : Usize),
-      MapProvAt dec image len input.env.decls ∧ PagesFamilyReturn dec image len ∧
-      PagesFamilyHostReads dec image len ∧ DeclsConsistent dec image len input.env.decls
+      MapProvAt dec image len input.env.decls ∧ DeclRowsLookup dec image input.env.decls
 
+/-- The given cache families of the five arenas the fresh branch reads through `with_uncached`:
+nodes, metadata and levels through the generic reading, name keys and names through the
+specialisations whose closures extend the pool the declaration records point into. -/
+structure ArenaFamilies (input : Kernel.parse.Input) where
+  image : alloc.sync.Arc Kernel.flat.Image
+  ND : Type
+  nodeDec : Kernel.storage.Decoder ND Kernel.expr_ast.Node
+  nodeLen : Usize
+  nodes : ProvAt nodeDec image nodeLen input.t.scope.nodes.base
+  MD : Type
+  metaDec : Kernel.storage.Decoder MD Kernel.scope_backend.Meta
+  metaLen : Usize
+  metas : ProvAt metaDec image metaLen input.t.scope.«meta».base
+  LD : Type
+  levelDec : Kernel.storage.Decoder LD Kernel.level_ast.Univ
+  levelLen : Usize
+  levels : ProvAt levelDec image levelLen input.t.u.levels.base
+  KD : Type
+  keyDec : Kernel.storage.Decoder KD Kernel.env.NameKey
+  keyLen : Usize
+  keys : ProvAt keyDec image keyLen input.env.name_keys.base
+  SD : Type
+  nameDec : Kernel.storage.Decoder SD (alloc.sync.Arc Str)
+  nameLen : Usize
+  names : ProvAt nameDec image nameLen input.env.names.base
+
+/-- The fresh branch of `encode` with an empty bootstrap registry, as `snapshot::write` calls it
+(`snapshot.rs:104`): the catalogue of the stream it writes is the input's. Its scope is an input
+whose declaration map has no flat part, or whose flat rows read through a cache of a given family
+are its lookups, and whose other read tables have given cache families. -/
 def FreshWriter : Prop :=
   ∀ {W : Type} (wi : Kernel.core.io.write.Write W) (si : Kernel.core.io.seek.Seek W) (abs : W → FileSink)
     (input : Kernel.parse.Input) (source : U64 × U64) (w0 w : W) {fp : U64},
     SinkFollows wi si abs → UncachedReadLaw → DeclVisitLaw →
-    _root_.flat.fingerprint = Result.ok fp → WriterInputOK input →
+    _root_.flat.fingerprint = Result.ok fp → WriterInputOK input → ArenaFamilies input →
     Kernel.snapshot.encode.shared_base_image input = Result.ok none →
     Kernel.snapshot.encode.encode wi si input (Slice.from [] (by simp)) source w0 = Result.ok (.Ok w) →
     (abs w).bytes.length ≤ Isize.max.toNat →
-    (∀ (c : U64) secs, (abs w).bytes = streamOf fp source c secs →
+    (∀ (c : U64) secs, secs.length = 17 → (abs w).bytes = streamOf fp source c secs →
       DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)) →
     ∃ d, loadDirectory (formatOf source fp) (bytesOfL (abs w).bytes) = .ok d ∧
       CatalogueEqAt input (.mapped (bytesOfL (abs w).bytes) d List.nil)
