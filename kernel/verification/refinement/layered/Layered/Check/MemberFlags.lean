@@ -377,8 +377,9 @@ theorem generate_inner_flags {inp out : parse.Input} {inds : Slice inductive.Ind
     (hw3.trans ((WritesU.of_decls (by rw [hk4.1.1, e3])).trans ((WritesU.of_decls (by rw [ed, e4'])).trans
     (hw5.trans ((WritesU.of_decls (by rw [ec])).trans hw6))))))), fun hw => ?_⟩
   have n3 : before3.env.names = inp.env.names := by
-    rw [hn3, show p2.taken.env.names = before2.env.names by rw [e2], hn2,
-      show p1.taken.env.names = inp.env.names by rw [e1]]
+    have a : before3.env.names = p2.taken.env.names := hn3
+    have b : before2.env.names = p1.taken.env.names := hn2
+    rw [a, e2, b, e1]
   obtain ⟨hw4, hx4⟩ := hk4.2 (by rw [e3, n3]; exact hw)
   have n6 : out.env.names = e4.names := by
     rw [hn6, ec, hn5, ed, e4']
