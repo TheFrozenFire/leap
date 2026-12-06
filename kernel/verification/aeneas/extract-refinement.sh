@@ -125,6 +125,9 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/leap-extract-target}"
 out="$work/out"
 llbc="$CARGO_TARGET_DIR/kernel-${mode}.llbc"
 
+# Required two-read control: confirm repeated calls (direct opaque and through a transparent wrapper) are preserved.
+"$here/check-two-read-control.sh"
+
 KERNEL_DIR="$work/kernel" DEST="$out" LLBC="$llbc" \
   "$here/translate.sh" --mode="$mode" --fix-codegen --keep-templates
 
