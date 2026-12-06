@@ -1221,11 +1221,6 @@ structure storage.StableHash (Self : Type _) where
   stable_hash : Self → Result Std.U32
   dense_id : Self → Result (Option Std.Usize)
 
-/-- [leap_kernel::parse::keep_earliest::{closure}]
-    Source: 'src/parse.rs', lines 2443:32-2443:61 -/
-@[reducible]
-def parse.keep_earliest.closure := Std.Usize
-
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert::{closure}]
     Source: 'src/storage.rs', lines 609:46-609:61 -/
 @[reducible]
@@ -1272,8 +1267,63 @@ structure bytemuck.anybitpattern.AnyBitPattern (Self : Type _) where
   zeroableZeroableInst : bytemuck.zeroable.Zeroable Self
   coremarkerCopyInst : core.marker.Copy Self
 
+/-- [leap_kernel::hint_index::{leap_kernel::hint_index::HintIndex}::candidates::{closure#4}]
+    Source: 'src/hint_index.rs', lines 81:81-81:89 -/
+@[reducible]
+def hint_index.HintIndex.candidates.closure_4 := Unit
+
+/-- [leap_kernel::hint_index::{leap_kernel::hint_index::HintIndex}::candidates::{closure#3}]
+    Source: 'src/hint_index.rs', lines 81:55-81:75 -/
+@[reducible]
+def hint_index.HintIndex.candidates.closure_3 := Std.U32
+
+/-- [leap_kernel::hint_index::{leap_kernel::hint_index::HintIndex}::candidates::{closure#2}]
+    Source: 'src/hint_index.rs', lines 78:29-78:64 -/
+@[reducible]
+def hint_index.HintIndex.candidates.closure_2 := Slice Std.U32
+
+/-- [leap_kernel::hint_index::{leap_kernel::hint_index::HintIndex}::candidates::{closure#1}]
+    Source: 'src/hint_index.rs', lines 77:20-77:67 -/
+@[reducible]
+def hint_index.HintIndex.candidates.closure_1 := Slice Std.U32
+
+/-- [leap_kernel::hint_index::{leap_kernel::hint_index::HintIndex}::candidates::{closure}]
+    Source: 'src/hint_index.rs', lines 73:22-76:13 -/
+@[reducible]
+def hint_index.HintIndex.candidates.closure := hint_index.HintIndex
+
+/-- [leap_kernel::hint_index::key::{closure}]
+    Source: 'src/hint_index.rs', lines 20:16-20:49 -/
+@[reducible]
+def hint_index.key.closure := Std.U32
+
+/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::meta_of::{closure}]
+    Source: 'src/scope_backend.rs', lines 369:16-369:48 -/
+@[reducible]
+def scope_backend.Storage.meta_of.closure := scope_backend.Storage
+
+/-- [leap_kernel::scope_backend::next_index::{closure}]
+    Source: 'src/scope_backend.rs', lines 24:35-24:61 -/
+@[reducible]
+def scope_backend.next_index.closure := Unit
+
+/-- [leap_kernel::error::Importer]
+    Source: 'src/error.rs', lines 454:0-459:1 -/
+structure error.Importer where
+  source : term.Terms
+  target : term.Terms
+  exprs : std.collections.hash.map.HashMap Std.U32 Std.U32
+    rustc_hash.FxBuildHasher alloc.alloc.Global
+  levels : std.collections.hash.map.HashMap Std.U32 Std.U32
+    rustc_hash.FxBuildHasher alloc.alloc.Global
+
+/-- [leap_kernel::parse::keep_earliest::{closure}]
+    Source: 'src/parse.rs', lines 2443:32-2443:61 -/
+@[reducible]
+def parse.keep_earliest.closure := Std.Usize
+
 /-- [leap_kernel::parse::RecheckState]
-    Source: 'src/parse.rs', lines 2688:0-2695:1 -/
+    Source: 'src/parse.rs', lines 2690:0-2697:1 -/
 structure parse.RecheckState where
   terms : term.Terms
   store : nbe.Store
@@ -1411,46 +1461,6 @@ inductive builtins.Shape where
 | Inductive : Std.Usize → Std.Usize → builtins.Ctors → builtins.Shape
 | Constructor : Str → Std.Usize → Std.Usize → builtins.Shape
 | Axiom : builtins.Shape
-
-/-- [leap_kernel::hint_index::{leap_kernel::hint_index::HintIndex}::candidates::{closure#4}]
-    Source: 'src/hint_index.rs', lines 81:81-81:89 -/
-@[reducible]
-def hint_index.HintIndex.candidates.closure_4 := Unit
-
-/-- [leap_kernel::hint_index::{leap_kernel::hint_index::HintIndex}::candidates::{closure#3}]
-    Source: 'src/hint_index.rs', lines 81:55-81:75 -/
-@[reducible]
-def hint_index.HintIndex.candidates.closure_3 := Std.U32
-
-/-- [leap_kernel::hint_index::{leap_kernel::hint_index::HintIndex}::candidates::{closure#2}]
-    Source: 'src/hint_index.rs', lines 78:29-78:64 -/
-@[reducible]
-def hint_index.HintIndex.candidates.closure_2 := Slice Std.U32
-
-/-- [leap_kernel::hint_index::{leap_kernel::hint_index::HintIndex}::candidates::{closure#1}]
-    Source: 'src/hint_index.rs', lines 77:20-77:67 -/
-@[reducible]
-def hint_index.HintIndex.candidates.closure_1 := Slice Std.U32
-
-/-- [leap_kernel::hint_index::{leap_kernel::hint_index::HintIndex}::candidates::{closure}]
-    Source: 'src/hint_index.rs', lines 73:22-76:13 -/
-@[reducible]
-def hint_index.HintIndex.candidates.closure := hint_index.HintIndex
-
-/-- [leap_kernel::hint_index::key::{closure}]
-    Source: 'src/hint_index.rs', lines 20:16-20:49 -/
-@[reducible]
-def hint_index.key.closure := Std.U32
-
-/-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::meta_of::{closure}]
-    Source: 'src/scope_backend.rs', lines 369:16-369:48 -/
-@[reducible]
-def scope_backend.Storage.meta_of.closure := scope_backend.Storage
-
-/-- [leap_kernel::scope_backend::next_index::{closure}]
-    Source: 'src/scope_backend.rs', lines 24:35-24:61 -/
-@[reducible]
-def scope_backend.next_index.closure := Unit
 
 /-- [leap_kernel::synthetic::require::{closure}]
     Source: 'src/synthetic.rs', lines 121:43-124:5 -/
@@ -2277,16 +2287,6 @@ def nbe.diagnostic.diagnostic_expr.closure := Std.U32
     Source: 'src/nbe/diagnostic.rs', lines 59:56-69:9 -/
 @[reducible]
 def nbe.diagnostic.Engine.diagnostic_context.closure := nbe.Engine
-
-/-- [leap_kernel::error::Importer]
-    Source: 'src/error.rs', lines 454:0-459:1 -/
-structure error.Importer where
-  source : term.Terms
-  target : term.Terms
-  exprs : std.collections.hash.map.HashMap Std.U32 Std.U32
-    rustc_hash.FxBuildHasher alloc.alloc.Global
-  levels : std.collections.hash.map.HashMap Std.U32 Std.U32
-    rustc_hash.FxBuildHasher alloc.alloc.Global
 
 /-- [leap_kernel::error::{leap_kernel::error::Diagnostic}::attach::{closure}]
     Source: 'src/error.rs', lines 293:46-293:72 -/
