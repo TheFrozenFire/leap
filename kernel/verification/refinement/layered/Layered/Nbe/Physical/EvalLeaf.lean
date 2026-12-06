@@ -79,7 +79,7 @@ theorem eval_leaf_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨G', hpost, hloc⟩ := hc.local_ hinv h
     refine ⟨G', hpost, ?_⟩
     cases r with
-    | Err _ => trivial
+    | Err _ => receipt
     | Ok v =>
       obtain ⟨lid, l, hGl, hidx, hread, hcl, hGv⟩ := hloc
       have hhf : HasFree W e := .free hndW

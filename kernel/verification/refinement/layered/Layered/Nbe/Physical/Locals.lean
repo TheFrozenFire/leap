@@ -474,7 +474,7 @@ theorem make_local_step {W : World} {fs : Proof.Core.Functions}
     cases Result.ok_injective hr0
     obtain ⟨e1, _, hcall⟩ := bind_eq_ok hcall
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G, EnginePost.refl hinv, trivial⟩
+    exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
   | some p =>
     obtain ⟨ty, value⟩ := p
     unfold core.option.Option.ok_or_else at hr0
@@ -504,7 +504,7 @@ theorem make_local_step {W : World} {fs : Proof.Core.Functions}
       cases r1 with
       | Err e =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G1, hp1, trivial⟩
+        exact ⟨G1, hp1, (by receipt)⟩
       | Ok val1 =>
         obtain ⟨a, haR, haSc, haUs, haEv⟩ := hevOut
         obtain ⟨id, hid, hcall⟩ := bind_eq_ok hcall
@@ -618,7 +618,7 @@ theorem local_step {W : World} {fs : Proof.Core.Functions}
     cases r1 with
     | Err e =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G1, hp1, trivial⟩
+      exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
       obtain ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩ := hmlPost
       have hcall' : (if self1.local_values.len ≤ UScalar.cast .Usize i then do

@@ -223,6 +223,19 @@ theorem owner_idle_get {o : storage.packed.OwnerMap} (hb : o.base = none)
   rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) _ lawfulEq_u32]
   simp [he, hb, core.option.Option.as_ref]
 
+/-- Default module views mask no partial definition. -/
+theorem views_default_partial {mv : parse.views.ModuleViews}
+    (h : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = Result.ok mv) :
+    mv.partial_definitions.val = [] := by
+  unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at h
+  iterate 14 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at hv2
+  cases Result.ok_injective hv2
+  rfl
+
 theorem views_default_idle {mv : parse.views.ModuleViews}
     (h : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = Result.ok mv) :
     mv.current = none ∧ MapEmpty mv.«local» ∧ MapEmpty mv.minted ∧
@@ -306,6 +319,7 @@ theorem input_new_core (hArc : ArcGetMutLaw)
           ownerStoredLen := hon
           ownerLen := owner_idle_len hob hol
           ownerGet := owner_idle_get hob hol
+          partialDefs := views_default_partial hmv
           ownerUndo := by simp only [hou] }
       fingerprints := FingerprintsValidFor.empty hf }
   · have hm := (hELive.table.map n).symm.trans hd

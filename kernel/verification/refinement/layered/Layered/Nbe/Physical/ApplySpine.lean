@@ -318,7 +318,7 @@ private def ApplyManyResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Eng
     (r : core.result.Result nbe.V nbe.Failure) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok out =>
       ∃ vr, ReadsVal (EngineRd en') out vr ∧
         ScopedBy (fun k => vf.Below k ∧ ∀ a ∈ argCodes.drop i.val, a.Below k) vr ∧
@@ -520,7 +520,7 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
                         (by rw [hGf1]; trivial) hdrop1Allow h
                       refine ⟨G2, hp1.trans hp2, ?_⟩
                       cases r with
-                      | Err _ => trivial
+                      | Err _ => receipt
                       | Ok out =>
                         obtain ⟨vr, hvr, hsc2, hu2, hev2⟩ := hrecOut
                         have href2 : ((G1.handles.val f1).join
@@ -597,7 +597,7 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
         | Err e0 =>
           cases Result.ok_injective hs
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact ⟨G2, hp12, trivial⟩
+          exact ⟨G2, hp12, (by receipt)⟩
         | Ok val =>
           cases Result.ok_injective hs
           obtain ⟨vVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
@@ -622,7 +622,7 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
             (huValO Δ hoAllow) hdrop2Allow h
           refine ⟨G3, hp12.trans hp3, ?_⟩
           cases r with
-          | Err _ => trivial
+          | Err _ => receipt
           | Ok out =>
             obtain ⟨vr, hvr, hsc3, hu3, hev3⟩ := hrecOut
             have href3 : ((G2.handles.val val).join
@@ -666,7 +666,7 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
       | Err e0 =>
         cases Result.ok_injective hs
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G1, hp1, trivial⟩
+        exact ⟨G1, hp1, (by receipt)⟩
       | Ok val =>
         obtain ⟨i2, hi2, hs⟩ := bind_eq_ok hs
         cases Result.ok_injective hs
@@ -692,7 +692,7 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
           (huValO Δ hoAllow) hdrop1Allow h
         refine ⟨G2, hp1.trans hp2, ?_⟩
         cases r with
-        | Err _ => trivial
+        | Err _ => receipt
         | Ok out =>
           obtain ⟨vr, hvr, hsc2, hu2, hev2⟩ := hrecOut
           have href2 : ((G1.handles.val val).join

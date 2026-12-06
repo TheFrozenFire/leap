@@ -269,7 +269,7 @@ theorem eval_lam_args_loop_step {W : World} {fs : Proof.Core.Functions}
       cases r0 with
       | Err e0 =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G1, hp1, trivial⟩
+        exact ⟨G1, hp1, (by receipt)⟩
       | Ok val =>
         obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
         have hlenvOrig1 : G1.handles.env lenv = G.handles.env lenv := hp1.ghost.envOrigin hrepL
@@ -298,7 +298,7 @@ theorem eval_lam_args_loop_step {W : World} {fs : Proof.Core.Functions}
           (by omega) hoAllow (henv1Orig2.symm ▸ huA) huLenv1O hfreeArgs1 h
         refine ⟨G3, hp12.trans hp3, ?_⟩
         cases r with
-        | Err _ => trivial
+        | Err _ => receipt
         | Ok res =>
           obtain ⟨lenv', body', next⟩ := res
           obtain ⟨hnextLe, σ_lam', restVals, hrep', hu', hbel', hconsB, hfree', hforRest, hder'⟩ := hrecOut
@@ -476,7 +476,7 @@ private theorem evalAppNeutralPost_step {W G G1 Δ} {en self1 en' : nbe.Engine}
   obtain ⟨G2, hp2, hres2⟩ := hpost
   refine ⟨G2, hp1.trans hp2, ?_⟩
   cases r with
-  | Err _ => trivial
+  | Err _ => receipt
   | Ok out =>
     obtain ⟨remVals, hread, hsc, hu, hforRem, hspEv⟩ := hres2
     have henv1Orig : G1.handles.env env1 = G.handles.env env1 := hp1.ghost.envOrigin hrep
@@ -546,7 +546,7 @@ private theorem eval_app_inner0_generic {W : World} {fs : Proof.Core.Functions}
     | Err e0 =>
       cases Result.ok_injective hs4
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, trivial⟩
+      exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
       obtain ⟨vals1, hpush, hs4⟩ := bind_eq_ok hs4
       cases Result.ok_injective hs4
@@ -621,7 +621,7 @@ private theorem eval_app_inner1_generic {W : World} {fs : Proof.Core.Functions}
     | Err e0 =>
       cases Result.ok_injective hs2
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, trivial⟩
+      exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
       obtain ⟨a, ha, hs2⟩ := bind_eq_ok hs2
       obtain ⟨k1, hk1, hs2⟩ := bind_eq_ok hs2
@@ -696,7 +696,7 @@ private theorem eval_app_inner2_generic {W : World} {fs : Proof.Core.Functions}
     | Err e0 =>
       cases Result.ok_injective hs2
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, trivial⟩
+      exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
       obtain ⟨vals1, hpush, hs2⟩ := bind_eq_ok hs2
       cases Result.ok_injective hs2
@@ -770,7 +770,7 @@ theorem eval_app_loop4_step {W : World} {fs : Proof.Core.Functions}
     | Err e0 =>
       cases Result.ok_injective hs4
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, trivial⟩
+      exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
       obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
       rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hrep)] at huVal hevVal
@@ -789,7 +789,7 @@ theorem eval_app_loop4_step {W : World} {fs : Proof.Core.Functions}
       | Err e0 =>
         cases Result.ok_injective hs4
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G2, hp12, trivial⟩
+        exact ⟨G2, hp12, (by receipt)⟩
       | Ok val1 =>
         cases Result.ok_injective hs4
         obtain ⟨vf1, hval1R, hsc1, hu1, happEv⟩ := happOut
@@ -811,7 +811,7 @@ theorem eval_app_loop4_step {W : World} {fs : Proof.Core.Functions}
           (hevOrig2.symm ▸ hu1.trans hjoinRef) hfreeArgs2 h
         refine ⟨G3, hp12.trans hp3, ?_⟩
         cases r with
-        | Err _ => trivial
+        | Err _ => receipt
         | Ok out =>
           obtain ⟨remVals, vr, hvr, hscR, huR, hforRem, hspRem⟩ := hrecOut
           rw [hevOrig2] at huR hforRem hspRem
@@ -936,7 +936,7 @@ private theorem eval_app_loop_inner1_finish {W G Δ} {en e2 : nbe.Engine}
   obtain ⟨G', hp, hres⟩ := hrun hki16 hpre
   refine ⟨G', hp, ?_⟩
   cases r0 with
-  | Err _ => trivial
+  | Err _ => receipt
   | Ok outV =>
     obtain ⟨remVals, hread, hsc, hu, hforRem, hspEv⟩ := hres
     simp only [List.nil_append, List.append_nil] at hread hsc hspEv
@@ -976,7 +976,7 @@ private theorem eval_app_loop_inner2_finish {W G Δ} {en e2 : nbe.Engine}
   obtain ⟨G', hp, hres⟩ := hrun hpre
   refine ⟨G', hp, ?_⟩
   cases r0 with
-  | Err _ => trivial
+  | Err _ => receipt
   | Ok outV =>
     obtain ⟨remVals, hread, hsc, hu, hforRem, hspEv⟩ := hres
     simp only [List.nil_append, List.append_nil] at hread hsc hspEv
@@ -1051,7 +1051,7 @@ private theorem eval_app_loop_succ_none_finish {W G G1 Δ} {en self1 e2 : nbe.En
     (hfreeArgs i2 hi2Mem) hp1 hevVal (hrun hpre1)
   refine ⟨G2, hp2, ?_⟩
   cases r1 with
-  | Err _ => trivial
+  | Err _ => receipt
   | Ok outV =>
     obtain ⟨remVals, hread, hsc, hu, hforRem, hspEv⟩ := hres2
     simp only [List.nil_append] at hread hsc hspEv
@@ -1115,7 +1115,7 @@ private theorem eval_app_loop_succ_some_finish {W G G1 Δ} {en self1 self2 : nbe
     intro r' en' ⟨G3, hp3, hres3⟩
     refine ⟨G3, hp12.trans hp3, ?_⟩
     cases r' with
-    | Err _ => trivial
+    | Err _ => receipt
     | Ok outV =>
       obtain ⟨remVals, vr, hvr, hscR, huR, hforRem, hspRem⟩ := hres3
       rw [hevOrig2] at huR hforRem hspRem
@@ -1181,7 +1181,7 @@ private theorem eval_app_loop_lam_err1 {W : World} {fs : Proof.Core.Functions}
   obtain ⟨G3, hp3, _⟩ := hc.eval_lam_args hp2.inv (hrep.mono hp12.ext) hrepL1
     (hp12.sameD.symm ▸ hbel) hbelL1
     (by omega) hoAllow huEnv1O huLenv1O hfreeArgs1 hlamA
-  exact ⟨G3, hp12.trans hp3, trivial⟩
+  exact ⟨G3, hp12.trans hp3, (by receipt)⟩
 
 private theorem eval_app_loop_lam_err2 {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs)
@@ -1237,7 +1237,7 @@ private theorem eval_app_loop_lam_err2 {W : World} {fs : Proof.Core.Functions}
   obtain ⟨_, _, _, hrep2, hu2, hbel2, _, _, _, _⟩ := hlamOut
   have hbelL2 : _ := hp3.sameD.symm ▸ hbel2 _ hbelL1 (hp12.sameD.symm ▸ hbel)
   obtain ⟨G4, hp4, _⟩ := hc.eval hp3.inv hrep2 hbelL2 (hu2 Δ hoAllow) hevB
-  exact ⟨G4, (hp12.trans hp3).trans hp4, trivial⟩
+  exact ⟨G4, (hp12.trans hp3).trans hp4, (by receipt)⟩
 
 private theorem eval_app_loop_lam_ok {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs)
@@ -1335,7 +1335,7 @@ private theorem eval_app_loop_lam_ok {W : World} {fs : Proof.Core.Functions}
     intro r' en' ⟨G5, hp5, hres5⟩
     refine ⟨G5, hp14.trans hp5, ?_⟩
     cases r' with
-    | Err _ => trivial
+    | Err _ => receipt
     | Ok outV =>
       obtain ⟨tailVals, vr, hvr, hscR, huR, hforTail, hspTail⟩ := hres5
       rw [hevOrig4] at huR hforTail hspTail
@@ -1384,7 +1384,7 @@ private theorem eval_app_loop_other_err {W : World} {fs : Proof.Core.Functions}
   obtain ⟨G2, hp2, _⟩ := hc.apply hp1.inv (hreadF.mono hp1.ext) hvalR
     (hp1.sameD.symm ▸ hscF _ hbel) (hp1.sameD.symm ▸ hscVal _ hbel)
     (hfOrig1.symm ▸ huF Δ hoAllow) (huValE Δ hoAllow) happ
-  exact ⟨G2, hp1.trans hp2, trivial⟩
+  exact ⟨G2, hp1.trans hp2, (by receipt)⟩
 
 private theorem eval_app_loop_other_ok {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs)
@@ -1443,7 +1443,7 @@ private theorem eval_app_loop_other_ok {W : World} {fs : Proof.Core.Functions}
     intro r' en' ⟨G3, hp3, hres3⟩
     refine ⟨G3, hp12.trans hp3, ?_⟩
     cases r' with
-    | Err _ => trivial
+    | Err _ => receipt
     | Ok outV =>
       obtain ⟨remVals, vr, hvr, hscR, huR, hforRem, hspRem⟩ := hres3
       rw [hevOrig2] at huR hforRem hspRem
@@ -1537,7 +1537,7 @@ local macro "prove_eval_app_loop" wId:ident bodyDef:ident hcTerm:ident hself:ter
                     cases Result.ok_injective hs2a; cases Result.ok_injective hs2
                     cases Result.ok_injective hs; cases Result.ok_injective hs1'
                     cases Result.ok_injective h
-                    exact ⟨G1, hp1, trivial⟩
+                    exact ⟨G1, hp1, by receipt⟩
                   | Ok val =>
                     obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
                     obtain ⟨v2, hv2, hs4⟩ := bind_eq_ok hs4
@@ -1614,7 +1614,7 @@ local macro "prove_eval_app_loop" wId:ident bodyDef:ident hcTerm:ident hself:ter
         | Err e0 =>
           cases Result.ok_injective hs1; cases Result.ok_injective hsMatch
           cases Result.ok_injective hs1'; cases Result.ok_injective h
-          exact ⟨G1, hp1, trivial⟩
+          exact ⟨G1, hp1, by receipt⟩
         | Ok val =>
           obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hev0Out
           obtain ⟨⟨lenv1, self2⟩, hext, hs1⟩ := bind_eq_ok hs1
@@ -1659,7 +1659,7 @@ local macro "prove_eval_app_loop" wId:ident bodyDef:ident hcTerm:ident hself:ter
       | Err e0 =>
         cases Result.ok_injective hs1; cases Result.ok_injective hsMatch
         cases Result.ok_injective hs1'; cases Result.ok_injective h
-        exact ⟨G1, hp1, trivial⟩
+        exact ⟨G1, hp1, by receipt⟩
       | Ok val =>
         obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hev0Out
         obtain ⟨⟨r1, self2⟩, happ, hs1⟩ := bind_eq_ok hs1
@@ -2042,7 +2042,7 @@ private theorem eval_app_general_branch {W : World} {fs : Proof.Core.Functions}
   | Err e0 =>
     cases Result.ok_injective hs
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G1, hp1, trivial⟩
+    exact ⟨G1, hp1, (by receipt)⟩
   | Ok val =>
     obtain ⟨vf, hvalR, hscF, huF, hevF⟩ := hevHOut
     obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
@@ -2062,7 +2062,7 @@ private theorem eval_app_general_branch {W : World} {fs : Proof.Core.Functions}
       intro r' ⟨G2, hp2, hres2⟩
       refine ⟨G2, hp1.trans hp2, ?_⟩
       cases r' with
-      | Err _ => trivial
+      | Err _ => receipt
       | Ok outV =>
         obtain ⟨argVals, vr, hvr, hscR, huR, hforArgs, hspEv⟩ := hres2
         have hevOrig2 : evalOrigin W Δ G2.handles env1 e = evalOrigin W Δ G.handles env1 e :=
@@ -2202,7 +2202,7 @@ theorem eval_app_step {W : World} {fs : Proof.Core.Functions}
       fun _ => .const hndHead hls hfit rfl
     have hconstFinish : ∀ {G2} {r' enFinal} (hp2 : EnginePost W G Δ self1 enFinal G2),
         (match r' with
-          | .Err _ => True
+          | .Err f => FailureIn W G2 Δ enFinal f
           | .Ok outV =>
             ∃ remVals,
               ReadsVal (EngineRd enFinal) outV (.neutral (.const n1 (ls.map (·.under σ)) cls) ([] ++ [] ++ remVals)) ∧
@@ -2217,7 +2217,7 @@ theorem eval_app_step {W : World} {fs : Proof.Core.Functions}
       intro G2 r' enFinal hp2 hres
       refine ⟨G2, hp1.trans hp2, ?_⟩
       cases r' with
-      | Err _ => trivial
+      | Err _ => receipt
       | Ok outV =>
         obtain ⟨remVals, hread, hsc, hu, hforRem, hspEv⟩ := hres
         have hevOrig2 : evalOrigin W Δ G2.handles env1 e = evalOrigin W Δ G.handles env1 e :=
@@ -2305,7 +2305,7 @@ theorem eval_app_step {W : World} {fs : Proof.Core.Functions}
             cases Result.ok_injective hs2
             cases Result.ok_injective hs
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G2, hp12, trivial⟩
+            exact ⟨G2, hp12, (by receipt)⟩
           | Ok val =>
             obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hev0Out
             rw [evalOrigin_eq_of_envOrigin (hp12.ghost.envOrigin hrep)] at huVal hevVal
@@ -2386,7 +2386,7 @@ theorem eval_app_step {W : World} {fs : Proof.Core.Functions}
                 (by rw [hGf1]; exact LocalOrigin.Refines.independent _) hfree1 hcall
               refine ⟨G4, hp13.trans hp4, ?_⟩
               cases r1 with
-              | Err _ => trivial
+              | Err _ => receipt
               | Ok outV =>
                 obtain ⟨remVals, vr, hvr, hscR, huR, hforRem, hspRem⟩ := hres4
                 have hevOrig4 : evalOrigin W Δ G4.handles env1 e = evalOrigin W Δ G.handles env1 e :=

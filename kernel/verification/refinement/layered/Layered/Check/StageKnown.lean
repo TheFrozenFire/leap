@@ -95,9 +95,9 @@ theorem unspelled_of_slot_none {E1 : parse.Input} {ev0 : env.Environment} {rows0
     {k1 : nbe.Known} {i : Nat} {nm : Lean.Name}
     (hk1 : ∀ (i : Nat) text o, (knownTexts.map toStr)[i]? = some text → (knownOptions k1)[i]? = some o →
       parse.views.Input.spelling E1 text = ok o)
-    (hi : (knownOptions k1)[i]? = some none) (ht : (knownTexts.map toStr)[i]? = some (toStr nm.toString))
+    (hi : (knownOptions k1)[i]? = some none) (ht : (knownTexts.map toStr)[i]? = some (toStr (nm.toStringWithSep "." false)))
     (hr0 : EnvRows ev0 rows0) (hr1 : EnvRows E1.env rows1) (hsub : ∀ n, (rows0 n).isSome → (rows1 n).isSome)
-    (hget : nameGet E1.env (toStr nm.toString) = nameGet ev0 (toStr nm.toString))
+    (hget : nameGet E1.env (toStr (nm.toStringWithSep "." false)) = nameGet ev0 (toStr (nm.toStringWithSep "." false)))
     (idle1 : E1.views.current = none)
     (localLen1 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash E1.views.local = ok 0#usize) :

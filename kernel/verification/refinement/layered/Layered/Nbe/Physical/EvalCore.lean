@@ -133,7 +133,7 @@ theorem scoped_eval_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨⟨r1, self1⟩, hguard, h⟩ := bind_eq_ok h
     have hres1 : EvalResult W G Δ en self1 env1 e σ r1 := by
       rcases guarded_spec hinv hguard with ⟨e0, rfl, hp⟩ | ⟨d1, d2, en2, hcall, rfl, hinv1⟩
-      · exact ⟨G, hp, trivial⟩
+      · exact ⟨G, hp, (by receipt)⟩
       · have hpA : EnginePost W G Δ en { en with depth := d1 } G :=
           hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
         obtain ⟨G2, hpB, hres⟩ := hc.scoped_eval_c hinv1 hrep hbel hallow hcall
@@ -141,13 +141,13 @@ theorem scoped_eval_step {W : World} {fs : Proof.Core.Functions}
           hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
         refine ⟨G2, (hpA.trans hpB).trans hpC, ?_⟩
         cases r1 with
-        | Err _ => trivial
+        | Err _ => receipt
         | Ok v => exact hres
     obtain ⟨G1, hp1, hok1⟩ := hres1
     cases r1 with
     | Err e0 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, trivial⟩
+      exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
       obtain ⟨⟨_, back⟩, hidx, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -186,7 +186,7 @@ theorem eval_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     refine ⟨G, EnginePost.refl hinv, ?_⟩
     cases r0 with
-    | Err _ => trivial
+    | Err _ => receipt
     | Ok v =>
       obtain ⟨hcell, a, hcellA, hreadA⟩ := view_lookup_spec hvw hinv.cache.envChain hrep hr0
       have hnf : ¬ HasFree W e := not_hasFree_bound hndW
@@ -236,7 +236,7 @@ theorem eval_compound_step {W : World} {fs : Proof.Core.Functions}
     cases r1 with
     | Err e0 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, trivial⟩
+      exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
       obtain ⟨vs, hvalR, hscS, huS, hevS⟩ := hevOut
       have hevOrigS1 : evalOrigin W Δ G1.handles env1 s = evalOrigin W Δ G.handles env1 s := by
@@ -252,7 +252,7 @@ theorem eval_compound_step {W : World} {fs : Proof.Core.Functions}
       have hp12 := hp1.trans hp2
       refine ⟨G2, hp12, ?_⟩
       cases r with
-      | Err _ => trivial
+      | Err _ => receipt
       | Ok out =>
         obtain ⟨vr, hvr, hscP, huP, hprojEv⟩ := hprojOut
         have hevOrigE2 : evalOrigin W Δ G2.handles env1 e = evalOrigin W Δ G.handles env1 e := by
@@ -276,7 +276,7 @@ theorem eval_let_loop_step {W : World} {fs : Proof.Core.Functions}
   cases r1 with
   | Err e0 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G1, hp1, trivial⟩
+    exact ⟨G1, hp1, (by receipt)⟩
   | Ok v =>
     obtain ⟨aVal, hvR, hscV, huV, hevV⟩ := hev1Out
     have henvOrig1 : G1.handles.env env1 = G.handles.env env1 := hp1.ghost.envOrigin hrep
@@ -324,7 +324,7 @@ theorem eval_let_loop_step {W : World} {fs : Proof.Core.Functions}
     have hp13 := hp12.trans hp3
     refine ⟨G3, hp13, ?_⟩
     cases r with
-    | Err _ => trivial
+    | Err _ => receipt
     | Ok out =>
       obtain ⟨vr, hvr, hscB, huB, hevB⟩ := hbodyOut
       have hevOrigB3 : evalOrigin W Δ G3.handles env2 body = evalOrigin W Δ G2.handles env2 body := by

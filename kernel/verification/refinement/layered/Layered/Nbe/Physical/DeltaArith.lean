@@ -227,7 +227,7 @@ theorem definition_step {W : World} {fs : Proof.Core.Functions}
     cases rd with
     | Err e =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G, EnginePost.refl hinv, trivial⟩
+      exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
     | Ok val =>
       dsimp only at hcall
       obtain ⟨di, hdi, hdiP, _, hdiK, hdiU, hdiPa⟩ := hinv.world.decl vw n val hvw hrd
@@ -274,7 +274,7 @@ theorem definition_step {W : World} {fs : Proof.Core.Functions}
               cases r1 with
               | Err e =>
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                exact ⟨G1, hp1, trivial⟩
+                exact ⟨G1, hp1, (by receipt)⟩
               | Ok val1 =>
                 obtain ⟨σ, hrep1, hroot1, hOrig1⟩ := hsrOut
                 have hσBelAll : ∀ k, σ.Below k := by
@@ -290,7 +290,7 @@ theorem definition_step {W : World} {fs : Proof.Core.Functions}
                 cases r2 with
                 | Err e =>
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                  exact ⟨G2, hp02, trivial⟩
+                  exact ⟨G2, hp02, (by receipt)⟩
                 | Ok val2 =>
                   obtain ⟨a, haR, haSc, haU, haEv⟩ := hevOut
                   have hNoFree : ¬ HasFree W value := (hinv.world.declNoFree n di hdi).2.1 value hints hkind
@@ -317,7 +317,7 @@ private def UnfoldBodyPost (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engi
     (r : core.result.Result (Option nbe.V) nbe.Failure) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok none => True
     | .Ok (some out) =>
       ∃ b, ReadsVal (EngineRd en') out b ∧
@@ -355,7 +355,7 @@ private theorem unfold_body_common {W G Δ} {fs : Proof.Core.Functions}
   cases r0 with
   | Err e =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G1, hp1, trivial⟩
+    exact ⟨G1, hp1, (by receipt)⟩
   | Ok opt =>
     cases opt with
     | none =>
@@ -381,7 +381,7 @@ private theorem unfold_body_common {W G Δ} {fs : Proof.Core.Functions}
       | Err e =>
         unfold core.result.Result.map at hr2
         cases Result.ok_injective hr2
-        exact ⟨G2, hp02, trivial⟩
+        exact ⟨G2, hp02, (by receipt)⟩
       | Ok out =>
         unfold core.result.Result.map
           core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
@@ -474,7 +474,7 @@ theorem delta_step_step {W : World} {fs : Proof.Core.Functions}
                         (hp02.sameD.symm ▸ hbel) hallow hst
                       refine .inr ⟨(r0, self3), rfl, G3, hp02.trans hp3, ?_⟩
                       cases r0 with
-                      | Err _ => trivial
+                      | Err _ => receipt
                       | Ok opt => exact hstPost
                 rcases hs2Case with ⟨self2, rfl, hp02⟩ | ⟨p, rfl, hstepRes⟩
                 · obtain ⟨⟨r0, self3⟩, hcp, hcall⟩ := bind_eq_ok hcall
@@ -483,10 +483,10 @@ theorem delta_step_step {W : World} {fs : Proof.Core.Functions}
                   cases r0 with
                   | Err e =>
                     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                    exact ⟨G, hp03, trivial⟩
+                    exact ⟨G, hp03, (by receipt)⟩
                   | Ok _ =>
                     rcases guarded_spec hp23.inv hcall with ⟨_, rfl, hpG⟩ | ⟨d1, d2, en2, hclCall, rfl, hinv1⟩
-                    · exact ⟨G, hp03.trans hpG, trivial⟩
+                    · exact ⟨G, hp03.trans hpG, (by receipt)⟩
                     · cases hread with
                       | neutral hv hh hspR =>
                         rw [hsv] at hv; cases hv
@@ -508,7 +508,7 @@ theorem delta_step_step {W : World} {fs : Proof.Core.Functions}
                           have hpAll := (hp0A.trans hpB).trans hpC
                           refine ⟨G2, hpAll, ?_⟩
                           cases r with
-                          | Err _ => trivial
+                          | Err _ => receipt
                           | Ok opt =>
                             cases opt with
                             | none => trivial
@@ -571,7 +571,7 @@ theorem increment_operand_loop_step {W : World} {fs : Proof.Core.Functions}
           Evidence W G1.locals (G1.handles.val root1) (.whnf aRoot1 aCur1) ∧
           PendingChain W G1 en1 add one vOne origRoot aOrig root1 aRoot1 pending1.val.reverse) ∨
       (∃ err self1 G1, s = .inr (.inr (.Err err, self1)) ∧
-        EnginePost W G Δ en self1 G1) := by
+        EnginePost W G Δ en self1 G1 ∧ FailureIn W G1 Δ self1 err) := by
     cases v1 with
     | Neutral head sp =>
       simp only [lift, bind_ok] at hs
@@ -772,7 +772,7 @@ theorem increment_operand_loop_step {W : World} {fs : Proof.Core.Functions}
           | Err err =>
             cases Result.ok_injective hs1
             cases Result.ok_injective hs
-            exact .inr (.inr ⟨err, self1, G1, rfl, hp1⟩)
+            exact .inr (.inr ⟨err, self1, G1, rfl, hp1, by receipt⟩)
           | Ok opt =>
             cases opt with
             | none =>
@@ -812,7 +812,7 @@ theorem increment_operand_loop_step {W : World} {fs : Proof.Core.Functions}
   -- Now process `s1` and the final match / recursive call
   obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
   rcases hsCase with ⟨self1, cur1, G1, aCur1, rfl, hp01, hCur1R, hScRC1, hURC1, hWhnfRC1⟩ |
-      ⟨t, rfl, G1, aRoot1, aCur1, ht⟩ | ⟨err, self1, G1, rfl, hp01⟩
+      ⟨t, rfl, G1, aRoot1, aCur1, ht⟩ | ⟨err, self1, G1, rfl, hp01, hf01⟩
   · -- `s = .inl (self1, cur1)`: optional `stamp_root`, then `nat_from_whnf`
     obtain ⟨⟨s2, cur2⟩, hs2, hs1'⟩ := bind_eq_ok hs1
     have hStamp : cur2 = cur1 ∧ EnginePost W G1 Δ self1 { self1 with s := s2 } G1 := by
@@ -849,7 +849,7 @@ theorem increment_operand_loop_step {W : World} {fs : Proof.Core.Functions}
       cases Result.ok_injective hs3
       cases Result.ok_injective hs1'''
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G2, hp03, trivial⟩
+      exact ⟨G2, hp03, (by receipt)⟩
     | Ok opt =>
       cases opt with
       | some number =>
@@ -939,7 +939,7 @@ theorem increment_operand_loop_step {W : World} {fs : Proof.Core.Functions}
               cases Result.ok_injective hs3
               cases Result.ok_injective hs1'''
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-              exact ⟨G3, hp04, trivial⟩
+              exact ⟨G3, hp04, (by receipt)⟩
             | Ok val1 =>
               obtain ⟨i1, hi1, hs3⟩ := bind_eq_ok hs3
               simp only [lift, bind_ok] at hs3
@@ -1034,7 +1034,7 @@ theorem increment_operand_loop_step {W : World} {fs : Proof.Core.Functions}
                 hCur3R hCur3Bel hCur3Allow hScOp3 hUOp3 hWhnfOp3 hRest5 hcall
               refine ⟨G4, hp05.trans hp56, ?_⟩
               cases r with
-              | Err _ => trivial
+              | Err _ => receipt
               | Ok opt =>
                 cases opt with
                 | none => trivial
@@ -1054,7 +1054,7 @@ theorem increment_operand_loop_step {W : World} {fs : Proof.Core.Functions}
       hRootNeu1 hRoot1R hRoot1Bel hRoot1Allow hCur1R hCur1Bel hCur1Allow hSc1 hU1 hWhnf1 hChain1 hcall
     refine ⟨G2, hp01.trans hp12, ?_⟩
     cases r with
-    | Err _ => trivial
+    | Err _ => receipt
     | Ok opt =>
       cases opt with
       | none => trivial
@@ -1062,7 +1062,7 @@ theorem increment_operand_loop_step {W : World} {fs : Proof.Core.Functions}
   · -- `s = .inr (.inr (.Err err, self1))`
     cases Result.ok_injective hs1
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G1, hp01, trivial⟩
+    exact ⟨G1, hp01, (by receipt)⟩
 
 theorem increment_operand_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -1087,7 +1087,7 @@ private def NativeArithPost (W : World) (G0 : Ghost) (Δ : Ctx) (en en' : nbe.En
     (r : core.result.Result (Option nbe.V) nbe.Failure) : Prop :=
   ∃ G', EnginePost W G0 Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok none => True
     | .Ok (some out) =>
       ∃ b, ReadsVal (EngineRd en') out b ∧ Closed b ∧
@@ -1157,7 +1157,7 @@ private theorem native_finish_bool {W G0 G2 Δ} {en en2 en' : nbe.Engine}
     cases r1 with
     | Err e =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G2, hp02, trivial⟩
+      exact ⟨G2, hp02, (by receipt)⟩
     | Ok val1 =>
       simp only [lift, bind_ok] at hcall
       obtain ⟨⟨v3, self3⟩, hnm, hcall⟩ := bind_eq_ok hcall
@@ -1182,7 +1182,7 @@ private theorem native_finish_bool {W G0 G2 Δ} {en en2 en' : nbe.Engine}
     cases r1 with
     | Err e =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G2, hp02, trivial⟩
+      exact ⟨G2, hp02, (by receipt)⟩
     | Ok val1 =>
       simp only [lift, bind_ok] at hcall
       obtain ⟨⟨v3, self3⟩, hnm, hcall⟩ := bind_eq_ok hcall
@@ -1247,7 +1247,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
             hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
           have hn := hp.trans (Inv.of_heartbeat hp.inv hbeat)
           cases answer <;> obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall) <;>
-            exact ⟨G, hn, trivial⟩
+            exact ⟨G, hn, (by receipt)⟩
       | some authorized =>
         cases authorized
         case false =>
@@ -1286,7 +1286,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
               cases r1 with
               | Err e =>
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                exact ⟨G1, hp01, trivial⟩
+                exact ⟨G1, hp01, (by receipt)⟩
               | Ok opt1 =>
                 cases opt1 with
                 | none =>
@@ -1300,7 +1300,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                   have hs1Case :
                       (s1 = .inl self1) ∨
                       (∃ err self2 G2, s1 = .inr (.inl (.Err err, self2)) ∧
-                        EnginePost W G1 Δ self1 self2 G2) ∨
+                        EnginePost W G1 Δ self1 self2 G2 ∧ FailureIn W G2 Δ self2 err) ∨
                       (∃ self2 valLeft G2, s1 = .inr (.inr (self2, valLeft)) ∧
                         EnginePost W G1 Δ self1 self2 G2 ∧
                         ∀ a, valLeft = some a →
@@ -1354,7 +1354,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                               cases rInc with
                               | Err err =>
                                 cases Result.ok_injective hs1
-                                exact .inr (.inl ⟨err, self2, G2, rfl, hp12⟩)
+                                exact .inr (.inl ⟨err, self2, G2, rfl, hp12, by receipt⟩)
                               | Ok valLeft =>
                                 cases Result.ok_injective hs1
                                 refine .inr (.inr ⟨self2, valLeft, G2, rfl, hp12, fun a ha => ?_⟩)
@@ -1366,14 +1366,14 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                   obtain ⟨s2, hs2, hcall⟩ := bind_eq_ok hcall
                   have hs2Case :
                       (∃ err self2 G2, s2 = .inr (.Err err, self2) ∧
-                        EnginePost W G Δ en self2 G2) ∨
+                        EnginePost W G Δ en self2 G2 ∧ FailureIn W G2 Δ self2 err) ∨
                       (∃ self2 left G2, s2 = .inl (self2, left) ∧
                         EnginePost W G Δ en self2 G2 ∧
                         Evidence W G2.locals ((G.handles.val arg0).join (G.handles.val arg1)) (.asNat a1 b.val) ∧
                         ∀ a, left = some a →
                           Evidence W G2.locals ((G.handles.val arg0).join (G.handles.val arg1))
                             (.asNat a0 a.val)) := by
-                    rcases hs1Case with rfl | ⟨err, self2, G2, rfl, hp12⟩ | ⟨self2, valLeft, G2, rfl, hp12, hLeftEv⟩
+                    rcases hs1Case with rfl | ⟨err, self2, G2, rfl, hp12, hf12⟩ | ⟨self2, valLeft, G2, rfl, hp12, hLeftEv⟩
                     · obtain ⟨⟨rLeft, self2⟩, has0, hs2⟩ := bind_eq_ok hs2
                       obtain ⟨G2, hp12, has0Post⟩ := hc.as_nat hp01.inv hNatRes
                         (hArg0R.mono hp01.ext) (hp01.sameD.symm ▸ hA0Bel) (hA0O1 ▸ hA0Allow) has0
@@ -1381,7 +1381,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                       cases rLeft with
                       | Err err =>
                         cases Result.ok_injective hs2
-                        exact .inl ⟨err, self2, G2, rfl, hp02⟩
+                        exact .inl ⟨err, self2, G2, rfl, hp02, by receipt⟩
                       | Ok left =>
                         cases Result.ok_injective hs2
                         refine .inr ⟨self2, left, G2, rfl, hp02,
@@ -1392,15 +1392,15 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                         rw [hA0O1] at has0Post
                         exact fun Δ' hL hO => has0Post Δ' hL (origin_join_refines_left _ _ Δ' hO)
                     · cases Result.ok_injective hs2
-                      exact .inl ⟨err, self2, G2, rfl, hp01.trans hp12⟩
+                      exact .inl ⟨err, self2, G2, rfl, hp01.trans hp12, by receipt⟩
                     · cases Result.ok_injective hs2
                       exact .inr ⟨self2, valLeft, G2, rfl, hp01.trans hp12,
                         fun Δ' hL hO => Evidence.mono_locals hp12.ghost.locals has1Post Δ' hL
                           (origin_join_refines_right_of_allows hA0Allow hA1Allow Δ' hO),
                         hLeftEv⟩
-                  rcases hs2Case with ⟨err, self2, G2, rfl, hp02⟩ | ⟨self2, left, G2, rfl, hp02, hEv1, hEv0Opt⟩
+                  rcases hs2Case with ⟨err, self2, G2, rfl, hp02, hf02⟩ | ⟨self2, left, G2, rfl, hp02, hEv1, hEv0Opt⟩
                   · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                    exact ⟨G2, hp02, trivial⟩
+                    exact ⟨G2, hp02, (by receipt)⟩
                   · cases left with
                     | none =>
                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
@@ -1446,7 +1446,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                         cases rPow with
                         | Err e =>
                           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                          exact ⟨G2, hp02, trivial⟩
+                          exact ⟨G2, hp02, (by receipt)⟩
                         | Ok val1 =>
                           have hval1Eq : val1.val = b.val := native_count_spec hrPow
                           obtain ⟨bu, _, hcall⟩ := bind_eq_ok hcall
@@ -1477,7 +1477,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                               · obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
                                 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
                                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                                exact ⟨G2, hp02, trivial⟩
+                                exact ⟨G2, hp02, (by receipt)⟩
                               · exact hPowFinish hcall
                             · exact hPowFinish hcall
                       | Div =>
@@ -1593,7 +1593,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                           cases rShl with
                           | Err e =>
                             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                            exact ⟨G2, hp02, trivial⟩
+                            exact ⟨G2, hp02, (by receipt)⟩
                           | Ok val1 =>
                             have hval1Eq : val1.val = b.val := native_count_spec hrShl
                             obtain ⟨i1, _, hcall⟩ := bind_eq_ok hcall
@@ -1604,7 +1604,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                             · obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
                               obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
                               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                              exact ⟨G2, hp02, trivial⟩
+                              exact ⟨G2, hp02, (by receipt)⟩
                             · obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
                               simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitShlU32BigUint.shl_spec,
                                 Result.ok.injEq] at hres
@@ -1628,7 +1628,7 @@ theorem unfold_step {W : World} {fs : Proof.Core.Functions}
   cases r0 with
   | Err e =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G1, hp1, trivial⟩
+    exact ⟨G1, hp1, (by receipt)⟩
   | Ok opt =>
     cases opt with
     | some out =>
@@ -1647,7 +1647,7 @@ theorem unfold_step {W : World} {fs : Proof.Core.Functions}
         (fun u hu => by rw [forall₂_valOrigin_eq hp1.ghost hfor u hu]; exact hvsAllow u hu) hcall
       refine ⟨G2, hp1.trans hp2, ?_⟩
       cases r with
-      | Err _ => trivial
+      | Err _ => receipt
       | Ok opt2 =>
         cases opt2 with
         | none => trivial

@@ -97,6 +97,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       d.unsafe_ = false ∧ d.«partial» = false ∧
       EnvOK inp.t inp'.env synthetic.Context.LIVE (Function.update rows d.name (some d)) ∧
       rows d.name = none ∧ inp'.env.names = e3.names ∧ inp'.env.name_map = e3.name_map ∧
+        inp'.env.name_keys = e3.name_keys ∧
         DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
         EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
         nbe.Known.new e3 synthetic.Context.LIVE = ok ck6.en.known ∧
@@ -453,7 +454,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       rw [cast_usize_val] at hnmCell; exact hnx3 _ _ hnmCell
     have hsafe := validate_quotient_safe (arena_index_of_cell hnw3 (by rw [cast_usize_val]; exact hnmCell3))
       hq (reserved_shape_quot hexp4) hk hval
-    obtain ⟨hrn, -, hnames4, hmap4, -, -⟩ := env_insert_rows hE3.table hins
+    obtain ⟨hrn, -, hnames4, hmap4, hkeys4, -⟩ := env_insert_rows hE3.table hins
     have hE4 := hE3.insert_quot hins hk ⟨T, hT, hT0⟩ ⟨hsafe.1, hsafe.2.1⟩ (arenaCell_some_lt hnw3 hnmCell3) hks
     obtain ⟨t6', lv, lb, xs, hck6, _⟩ := hg6
     subst hck6
@@ -505,7 +506,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       hlen, hcellU, hcellV, hTsig ▸ hT, hdepQ, hdepM,
       ⟨val, val1, i7, eu, TC, hrow hr2, ⟨i3, i4, ctors, rec, refl, nst, all, res, idx, hvk, hnp, hni, hctors⟩,
         hvlen, hrow hr4, hcellE, hTIeq ▸ hTI0, hTC0, hmap'⟩,
-      hsafe.1, hsafe.2.1, hE4, hrn, hnames4, hmap4,
+      hsafe.1, hsafe.2.1, hE4, hrn, hnames4, hmap4, hkeys4,
       (eaDecls.trans (name_kept hmk)).trans (name_kept heq),
       (eaGrow.trans (name_grow hmk)).trans (name_grow heq), hK3,
       hE3.grow hNodes hlw.mem hw6.mem hLev, hckk, hckkn, hcke, hckc, hok6, hw6, hnb, hmb, hne6, hNodes, hLev, ?_⟩

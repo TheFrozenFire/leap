@@ -21,21 +21,21 @@ theorem bits_function_schemas {rows Δ} {self out : native.Verifier} {b : native
 
 theorem decides_bool {rows Δ} {self out : native.Verifier} {l : native.Logic} {eq : Std.U32} {dec_eq_bool : Std.U32} {res : Option Unit}
     (hv : VS rows Δ self) (call : native.Verifier.decides_bool self l eq dec_eq_bool = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
+    (hF : HoldsRefusalFrame rows := by assumption) :
     Step self out ∧ (res = some () → VS rows Δ out) := by
   vstart native.Verifier.decides_bool
   vrun
 
 theorem dite_schemas {rows Δ} {self out : native.Verifier} {l : native.Logic} {res : Option Unit}
     (hv : VS rows Δ self) (call : native.Verifier.dite_schemas self l = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
+    (hF : HoldsRefusalFrame rows := by assumption) :
     Step self out ∧ (res = some () → VS rows Δ out) := by
   vstart native.Verifier.dite_schemas
   vrun
 
 theorem fix_common {rows Δ} {self out : native.Verifier} {c : native.Closure} {res : Option (native.Logic × native.Fuel × native.Fix)}
     (hv : VS rows Δ self) (call : native.Verifier.fix_common self c = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
+    (hF : HoldsRefusalFrame rows := by assumption) :
     Step self out ∧ (∀ x, res = some x → VS rows Δ out) := by
   vstart native.Verifier.fix_common
   vrun
@@ -56,21 +56,21 @@ theorem gcd {rows Δ} {self out : native.Verifier} {op : Std.U32} {env1 : env.En
 
 theorem decides_le {rows Δ} {self out : native.Verifier} {l : native.Logic} {f : native.Fuel} {c : native.Closure} {res : Option Unit}
     (hv : VS rows Δ self) (call : native.Verifier.decides_le self l f c = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
+    (hF : HoldsRefusalFrame rows := by assumption) :
     Step self out ∧ (res = some () → VS rows Δ out) := by
   vstart native.Verifier.decides_le
   vrun
 
 theorem fuel_recursion {rows Δ} {self out : native.Verifier} {c : native.Closure} {r : native.Recursion} {res : Option Unit}
     (hv : VS rows Δ self) (call : native.Verifier.fuel_recursion self c r = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
+    (hF : HoldsRefusalFrame rows := by assumption) :
     Step self out ∧ (res = some () → VS rows Δ out) := by
   vstart native.Verifier.fuel_recursion
   vrun
 
 theorem modulo {rows Δ} {self out : native.Verifier} {op : Std.U32} {c : native.Closure} {res : Option Unit}
     (hv : VS rows Δ self) (call : native.Verifier.modulo self op c = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
+    (hF : HoldsRefusalFrame rows := by assumption) :
     Step self out ∧ (res = some () → VS rows Δ out) := by
   vstart native.Verifier.modulo
   vrun

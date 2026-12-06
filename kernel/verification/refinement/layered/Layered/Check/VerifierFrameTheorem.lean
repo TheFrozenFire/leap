@@ -1,6 +1,7 @@
 import Layered.Check.VerifierFrameOperations
 import Layered.Check.VerifierCalls
 import Layered.Check.VerifierRewind
+import Layered.Check.HoldsRefusal
 
 /-!
 # The verifier frame
@@ -55,7 +56,7 @@ theorem FrameIn.frame {rows ev ctx} {t t' : term.Terms} (h : FrameIn rows ev ctx
     (arenaLen_agree h.levels.mem f.2.1.mem f.2.2.2.2.2.1) (EnvAgrees.refl ev) (Or.inr rfl) h.envOK.namesWF⟩
 
 /-- The operation's verifier, run over a checkpoint of the terms its dependencies returned. -/
-theorem op_step_frame (arc : ArcGetMutLaw) {rows : U32 → Option env.Decl} (hF : HoldsRefusalFrame rows)
+theorem op_step_frame (arc : ArcBaseGetMutLaw) {rows : U32 → Option env.Decl} (hF : HoldsRefusalFrame rows)
     {ev : env.Environment} {ctx : synthetic.Context} {kn0 : nbe.Known}
     (hkn0 : nbe.Known.new ev ctx = Result.ok kn0) (hres : KnownResolutions ev ctx kn0)
     {t out : term.Terms} {vs after : NativeVerdicts} {declName : U32} {op : native.Op}
@@ -143,7 +144,7 @@ elab "frun" : tactic => frun
 
 end
 
-theorem authorized_frame (arc : ArcGetMutLaw) {rows : U32 → Option env.Decl} (hF : HoldsRefusalFrame rows)
+theorem authorized_frame (arc : ArcBaseGetMutLaw) {rows : U32 → Option env.Decl} (hF : HoldsRefusalFrame rows)
     {ev : env.Environment} {ctx : synthetic.Context} {kn0 : nbe.Known}
     (hkn0 : nbe.Known.new ev ctx = Result.ok kn0) (hres : KnownResolutions ev ctx kn0) :
     AuthorizedFrame rows ev ctx (fun t => native.authorized t ev ctx) := by
@@ -191,8 +192,17 @@ theorem authorized_frame (arc : ArcGetMutLaw) {rows : U32 → Option env.Decl} (
         exact op_step_frame arc hF hkn0 hres hin done_ call
 
 /-- `VerifierFrame`, given the frame of a refused schema check. -/
-theorem verifierFrame (arc : ArcGetMutLaw) (hF : ∀ rows, HoldsRefusalFrame rows) : VerifierFrame := by
+theorem verifierFrame (arc : ArcBaseGetMutLaw) (hF : ∀ rows, HoldsRefusalFrame rows) : VerifierFrame := by
   intro t ev ctx rows kn vs n b t' vs' store levels inst envOK known resolutions _ _ call
   exact authorized_frame arc (hF rows) known resolutions t vs n b t' vs' call ⟨store, levels, inst, envOK⟩
 
+/-- The verifier frame from the `Arc::get_mut` contract at `storage.Base` alone: a refusing schema check
+keeps the frame (`holds_refusal_frame`). -/
+theorem verifierFrame_of_base (arc : ArcBaseGetMutLaw) : VerifierFrame :=
+  verifierFrame arc fun _ => by
+    intro _ _ _ _ _ _ _ _ state ht hl hr hctx call
+    exact holds_refusal_frame state ht hl hr hctx call
+
 end Layered.Check
+
+#print axioms Layered.Check.verifierFrame_of_base
