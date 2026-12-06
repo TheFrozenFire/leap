@@ -32,6 +32,11 @@ def DeclaringReply {p : Nat} (tls : ThreadLocal p) (reply : Kernel.limits.Limits
   reply.heartbeats = tls.limits.heartbeats ∧ reply.max_rec_depth = tls.limits.depth ∧
     AtomicExecution.TokenAt tls.limits.cancel reply.cancel
 
+/-- The selected pass token names an existing flag, or the immutable never location. -/
+noncomputable def passLocation {p : Nat} (h : WorkerHeap p) : KernelModel.PollToken → Option Unit
+  | .never => some ()
+  | .atLoc loc _ _ => h.requireFlag (.allocated ⟨loc⟩)
+
 /-- Replay the named heap cells. Invocation brackets and checkpoint events leave
 these cells alone; the draw and activation components check them separately. -/
 noncomputable def heapEffect {A p} (h : WorkerHeap p) (l : Label A p) (pos : Nat) :
@@ -66,9 +71,7 @@ noncomputable def heapEffect {A p} (h : WorkerHeap p) (l : Label A p) (pos : Nat
       return (h, [])
     | .returnSite ⟨.pass_check_check_declaration_loop, captured, token, _⟩ =>
       guard (captured.StartsAt token)
-      match token with
-      | KernelModel.PollToken.never => pure ()
-      | KernelModel.PollToken.atLoc loc _ _ => h.requireFlag (.allocated ⟨loc⟩)
+      passLocation h token
       return (h, [])
     | .poll .never .. | .dropPublic .. | .enterABI .. | .leaveABI .. | .beginSite ..
       | .returnSite .. | .draw .. => return (h, [])
@@ -99,15 +102,24 @@ theorem CellStep.declaring_return {A p atom pos s t} {owner : Activation p} {v t
   obtain ⟨tls, present, valid, _, _⟩ := heapEffect_declaring_iff.mp effect
   exact ⟨tls, present, valid⟩
 
+theorem heapEffect_pass_iff {A p pos h after predecessors} {owner : Activation p} {captured token ticket} :
+    heapEffect h (⟨owner, .returnSite ⟨.pass_check_check_declaration_loop, captured, token, ticket⟩⟩ :
+        Label A p) pos = some (after, predecessors) ↔
+      (∃ tls, h.read ⟨.lane, owner.lane, .threadLocal⟩ = some tls) ∧ captured.StartsAt token ∧
+        passLocation h token = some () ∧ h = after ∧ predecessors = [] := by
+  classical
+  cases lookup : h.read ⟨.lane, owner.lane, .threadLocal⟩ with
+  | none => simp [heapEffect, lookup, Option.bind]
+  | some tls =>
+    by_cases valid : captured.StartsAt token <;> cases live : passLocation h token <;>
+      simp [heapEffect, lookup, Option.bind, guard, valid, live, eq_comm]
+
 theorem CellStep.pass_return {A p atom pos s t} {owner : Activation p} {captured token ticket}
     (h : CellStep (A := A) atom pos s
       ⟨owner, .returnSite ⟨.pass_check_check_declaration_loop, captured, token, ticket⟩⟩ t) :
     captured.StartsAt token := by
   obtain ⟨_, effect, _⟩ := h.heapAndAtomic
-  unfold heapEffect at effect
-  obtain ⟨_, _, effect⟩ := Option.bind_eq_some_iff.mp effect
-  by_contra invalid
-  simp [guard, invalid] at effect
+  exact (heapEffect_pass_iff.mp effect).2.1
 
 inductive CellReplay {A p} (atom : AtomicExecution p) :
     Nat → CellState p → List (Label A p) → CellState p → Prop where

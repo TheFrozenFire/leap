@@ -20,6 +20,26 @@ theorem drawEntry_consumes {A p} (arg : Generated.Arg DrawSite) (ticket : Resour
       (.running (some (answer.map (fun x => ⟨x.toBitVec⟩)))) :=
   .enter rfl (.leave rfl (.stop _))
 
+/-- Even if the prefix stops immediately after the physical update, the saved frame
+contains its exact result, including a returned none at exhaustion. -/
+theorem drawEntry_frames {A p} (arg : Generated.Arg DrawSite) (ticket : ResourceId p .invocation)
+    (answer : Option UInt64) {before after}
+    (read : BodyPrefix (drawEntryCode (A := A) arg).body before (drawInputs ticket arg answer) after) :
+    before = .running none ∧ after = .running (some (answer.map (fun x => ⟨x.toBitVec⟩))) := by
+  cases read with
+  | @reduce f _ _ _ step _ => cases f <;> cases step
+  | @enter f _ _ resume _ _ _ step rest =>
+    cases f with
+    | some _ => cases step
+    | none =>
+      refine ⟨rfl, ?_⟩
+      cases rest with
+      | leave received exits =>
+        cases received
+        cases exits with
+        | stop => rfl
+        | reduce next _ => cases next
+
 private def UnissuedFrom {p} (draws : DrawState p) (next : Nat) : Prop :=
   ∀ t : ResourceId p .invocation, next ≤ t.serial → draws.issued t = none
 

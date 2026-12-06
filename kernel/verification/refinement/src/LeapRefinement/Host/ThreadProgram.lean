@@ -32,4 +32,29 @@ theorem BoundaryStep.declaring_result {A p} {code : CodeTable A} {ops : PublicOp
       (history ++ [⟨owner, .returnSite ⟨DeclaringSite, (), v, ticket⟩⟩]) :=
   ⟨head.cells.declaring_return, head.stack.finished_site prev⟩
 
+abbrev PassSite := Generated.Site.pass_check_check_declaration_loop
+
+def passEntryCode {A : ABI} (captured : Generated.Arg PassSite) :
+    EntryCode (Entry.site (A := A) PassSite captured) :=
+  ⟨_, Body.read PassSite captured, id⟩
+
+theorem passEntry_returns {A : ABI} (ticket : Nat) (captured token : KernelModel.PollToken) :
+    FinishedFrom (passEntryCode (A := A) captured).body (.running none)
+      (returnInputs ⟨PassSite, captured, token, ticket⟩) token :=
+  ⟨some token, .enter rfl (.leave rfl (.stop _)), rfl⟩
+
+/-- At the start of an attempt, the returned token carries the captured location and
+starts at offset zero. -/
+theorem BoundaryStep.pass_start {A p} {code : CodeTable A} {ops : PublicOps A p}
+    {atom history s t} {owner : Activation p} {ticket captured token}
+    (head : BoundaryStep (code := code) ops atom history s
+      ⟨owner, .returnSite ⟨PassSite, captured, token, ticket⟩⟩ t)
+    (prev : ActivationHistory history s.activations) :
+    captured.StartsAt token ∧ passLocation s.cells.heap token = some () ∧
+    FinishedAt code ⟨owner.lane, ⟨ticket⟩⟩ (.site PassSite captured) token
+      (history ++ [⟨owner, .returnSite ⟨PassSite, captured, token, ticket⟩⟩]) := by
+  obtain ⟨_, effect, _⟩ := head.cells.heapAndAtomic
+  obtain ⟨_, start, live, _, _⟩ := heapEffect_pass_iff.mp effect
+  exact ⟨start, live, head.stack.finished_site prev⟩
+
 end Leap.Host.Occurrence

@@ -55,18 +55,19 @@ def drawInputs {p} (t : ResourceId p .invocation) (arg : Generated.Arg DrawSite)
   [.enter t.serial DrawSite arg, .leave ⟨DrawSite, arg, answer.map (fun x => ⟨x.toBitVec⟩), t.serial⟩]
 
 def isResourceSite : Generated.Site → Bool
-  | .draw_parse_transaction_Input_checkpoint | .declaring_parse_Input_install => true
+  | .draw_parse_transaction_Input_checkpoint | .declaring_parse_Input_install
+  | .pass_check_check_declaration_loop => true
   | _ => false
 
 def Entry.resourceLeaf {A} : Entry A → Bool
   | .site k _ => isResourceSite k
   | _ => false
 
-/-- Declaring reads the lane's limits at its returning boundary. The draw uses the
-earlier counter event, whose stored answer already resides in the child frame. -/
+/-- At their return, declaring reads the lane's limits and pass selects the initial
+token for an attempt. A draw has already consumed its counter observation. -/
 def returnInputs (r : ReplyAt Generated.signature) : List BindEvent :=
   match r.site with
-  | .declaring_parse_Input_install => [.enter r.ticket r.site r.arg, .leave r]
+  | .declaring_parse_Input_install | .pass_check_check_declaration_loop => [.enter r.ticket r.site r.arg, .leave r]
   | _ => []
 
 def bracketInputs {A p} (leaf : Bool) (who emitter : Activation p) : Option (Bracket A p) → List BindEvent
