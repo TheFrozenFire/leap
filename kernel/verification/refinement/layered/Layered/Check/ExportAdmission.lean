@@ -609,6 +609,14 @@ theorem inductive_add_export_generate_inner
 
 #print axioms inductive_add_export_generate_inner
 
+/-- Outer framing of an accepted `inductive.add`: the record leaves the outer fields of the input unchanged. -/
+theorem inductive_add_outer_eq {input out : parse.Input} {v : json.Value}
+    (h : inductive.add input v = ok (.Ok (), out)) : InputOuterEq out input := by
+  obtain ⟨-, -, -, -, -, input1, -, -, -, hbh, -, hcb⟩ := add_export_ok h
+  exact (check_block_outer_eq hcb).trans (block_header_outer_eq hbh)
+
+#print axioms inductive_add_outer_eq
+
 /-- A term decoded in a node arena whose nodes mention only levels satisfying `P` has only such levels. -/
 theorem rawTermDenotes_levelsOK {nodes : Nat → Option expr_ast.Node} {P : U32 → Prop}
     (hlv : ∀ i x, nodes i = some x → NodeLevelsOK P x) {e : U32} {raw : RawTerm}

@@ -353,7 +353,7 @@ theorem inductive_add_export_metalean_sound
       (∀ r ∈ recs.val, r.d.«partial» = false ∧ r.d.params.val.Nodup) ∧
       header.names.val = inds.val.map (·.d.name) ∧
       header.np.val < 2 ^ 32 ∧
-      input1 = { input with t := input1.t } ∧
+      input1 = { input with t := input1.t } ∧ input1.t.scope = input.t.scope ∧
       ArenaExtends input.t.scope.nodes input1.t.scope.nodes ∧
       ArenaExtends input.t.u.levels input1.t.u.levels ∧
       parse.Input.record_package_verdicts input1 = Result.ok recorded ∧ recorded.env = input1.env ∧
@@ -834,7 +834,7 @@ theorem inductive_add_export_metalean_sound
     inductive_add_export_generate_inner hNP hRA vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen
       checks base guard hntI hT hV h
   refine ⟨inds, ctors, header, recs, input1, recorded, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive,
-    nested, res, ils, i0, ⟨hcb, hfsI, hcfsI, hrfsI, hrnd, hnames, hnp, hinp1, hxN1, hxL1, hrec, hre, hrn, hrl, hi0, hcI,
+    nested, res, ils, i0, ⟨hcb, hfsI, hcfsI, hrfsI, hrnd, hnames, hnp, hinp1, hsc1, hxN1, hxL1, hrec, hre, hrn, hrl, hi0, hcI,
     hcC, hcR, hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3, hrst3, hsrc3, hflat3, hcur3, hloc3,
     hhold3, hbase3, hnt3, hrecR, hok3, hlw3, hinst3, hxN3, hxL3, hrrn, hgn, hnest⟩, fun hsI hsC hsR hmap => ?_⟩
   obtain ⟨hnest0, hgen, hinp2, hxN2, hxL2, hok2, hlw2, hinst2, hhold2, G2', hst2⟩ := hflat hmap
