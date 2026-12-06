@@ -60,14 +60,14 @@ theorem map_clone_eq {K V : Type} (ck : core.clone.Clone K) (cv : core.clone.Clo
     cases m.flat with
     | none => rfl
     | some x =>
-      simp [core.option.Option.Insts.CoreCloneClone.clone, core.clone.CloneArc, alloc.sync.Arc.clone]
+      simp [core.option.Option.Insts.CoreCloneClone.clone, alloc.sync.Arc.clone]
   have hundo : core.option.Option.Insts.CoreCloneClone.clone
       (Kernel.storage.MapUndo.Insts.CoreCloneClone ck cv) m.undo = Result.ok m.undo := by
     cases m.undo with
     | none => rfl
     | some u =>
       simp only [core.option.Option.Insts.CoreCloneClone.clone,
-        Kernel.storage.MapUndo.Insts.CoreCloneClone, Kernel.storage.MapUndo.Insts.CoreCloneClone.clone,
+        Kernel.storage.MapUndo.Insts.CoreCloneClone.clone,
         lift, core.clone.impls.CloneUsize.clone, Std.bind_ok, vec_clone_builtin]
   rw [hflat, Std.bind_ok, hashMap_clone_eq _ _ _ _ hck hcv, Std.bind_ok,
     hashSet_clone_eq _ _ _ hck, Std.bind_ok, hundo, Std.bind_ok]
@@ -342,12 +342,12 @@ theorem base_get_packed {T : Type} {b : Kernel.storage.Base T} {n : Usize}
   unfold Kernel.storage.Base.get Kernel.storage.Base.get_packed
   rw [hv, hf]
   simp only [slice_get_new, Std.bind_ok, core.option.Option.is_none, Option.isNone_some,
-    Bool.false_eq_true, if_false, core.option.Option.as_ref, hpre, hseal, htail, hpg]
+    Bool.false_eq_true, ite_false, core.option.Option.as_ref, hpre, hseal, htail, hpg]
   by_cases hi : i.val < n.val
-  · rw [if_neg (by simp only [ge_iff_le, UScalar.le_equiv]; omega),
-      if_pos (by simp only [UScalar.lt_equiv]; omega), if_pos hi]
-  · rw [if_pos (by simp only [ge_iff_le, UScalar.le_equiv]; omega), if_neg hi]
-    simp [lift, Std.bind_ok, slice_get_new]
+  · rw [ite_eq_right (by simp only [ge_iff_le, UScalar.le_equiv]; omega),
+      ite_eq_left (by simp only [UScalar.lt_equiv]; omega), ite_eq_left hi]
+  · rw [ite_eq_left (by simp only [ge_iff_le, UScalar.le_equiv]; omega), ite_eq_right hi]
+    simp [lift, Std.bind_ok]
 
 theorem data_clone_eq (x : Kernel.flat.Data) :
     Kernel.flat.Data.Insts.CoreCloneClone.clone x = Result.ok x := by
@@ -479,7 +479,7 @@ theorem dense_lookup_congr (m : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.en
   cases o with
   | some v => exact OkEq.refl _
   | none =>
-    simp only [hfa, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, if_false]
+    simp only [hfa, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ite_false]
     apply OkEq.bind_right
     intro b1
     split

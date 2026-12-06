@@ -242,21 +242,41 @@ private theorem privApp_mapHead (f : Hd → He) (privAt : Nat → Hd) (privAt' :
   simp only [privApp, DExpr.mapHead_foldl_app, DExpr.mapHead, privateEq, List.map_append,
     List.map_ofFn, Function.comp_def]
 
+/-- The immediate children on which a missed discovery test can recurse. -/
+def discoveryChildren : DExpr Hd → List (DExpr Hd)
+  | .app f a | .lam f a | .pi f a => f :: a :: List.nil
+  | .letE t v b => t :: v :: b :: List.nil
+  | .proj _ _ x => x :: List.nil
+  | _ => List.nil
+
+/-- A tested tree is below an initial seed or a constructor body allocated
+into the run's registry. -/
+inductive DiscoveryTree (seeds : List (List (DExpr Hd))) (registry : List (AuxEntryAt Hd Placement)) :
+    DExpr Hd → Prop where
+  | seed {xs e} : xs ∈ seeds → e ∈ xs → DiscoveryTree seeds registry e
+  | allocated {ent e} : ent ∈ registry → e ∈ ent.specializedCtorBodies → DiscoveryTree seeds registry e
+  | child {e x} : DiscoveryTree seeds registry e → x ∈ discoveryChildren e → DiscoveryTree seeds registry x
+
+private def ScopedQueue (seeds : List (List (DExpr Hd))) (registry : List (AuxEntryAt Hd Placement))
+    (queue : List (List (DExpr Hd))) : Prop :=
+  ∀ xs ∈ queue, ∀ e ∈ xs, DiscoveryTree seeds registry e
+
 /-- Correspondence for the tests performed by replacement. Hit and miss use
 the catalogue and guard observations. Equality of registry keys is reflected
 on the tested keys. -/
 structure ReplacementTests (φ : Placement → Placement) (f : Hd → He)
     (containers : Hd → Option (ContainerAt Hd Placement)) (containers' : He → Option (ContainerAt He Placement))
     (primary : List Hd) (primary' : List He)
-    (privAt : Nat → Hd) (privAt' : Nat → He) (lit : Bool → Hd → Prop) (lit' : Bool → He → Prop) (np : Nat) : Prop where
+    (privAt : Nat → Hd) (privAt' : Nat → He) (lit : Bool → Hd → Prop) (lit' : Bool → He → Prop) (np : Nat)
+    (seeds : List (List (DExpr Hd))) (registry : List (AuxEntryAt Hd Placement)) : Prop where
   privateEq : ∀ a, f (privAt a) = privAt' a
-  hit : ∀ {reg e hd ls args ci}, ContainerHit containers primary privAt lit reg e hd ls args ci →
+  hit : ∀ {reg e hd ls args ci}, reg <+: registry → DiscoveryTree seeds registry e → ContainerHit containers primary privAt lit reg e hd ls args ci →
     ContainerHit containers' primary' privAt' lit' (reg.map (AuxEntryAt.mapHead φ f))
       (e.mapHead f) (f hd) ls (args.map (DExpr.mapHead f)) (ci.mapHead φ f)
-  miss : ∀ {reg e}, (¬ ∃ hd ls args ci, ContainerHit containers primary privAt lit reg e hd ls args ci) →
+  miss : ∀ {reg e}, reg <+: registry → DiscoveryTree seeds registry e → (¬ ∃ hd ls args ci, ContainerHit containers primary privAt lit reg e hd ls args ci) →
     ¬ ∃ hd ls args ci, ContainerHit containers' primary' privAt' lit' (reg.map (AuxEntryAt.mapHead φ f))
       (e.mapHead f) hd ls args ci
-  fresh : ∀ {reg e hd ls args ci ds cb}, ContainerHit containers primary privAt lit reg e hd ls args ci →
+  fresh : ∀ {reg e hd ls args ci ds cb}, reg <+: registry → DiscoveryTree seeds registry e → ContainerHit containers primary privAt lit reg e hd ls args ci →
     (args.take ci.nparams).mapM (DExpr.abstractParam np cb 0) = some ds →
     ∀ ent ∈ reg, ent.key ≠ ⟨ci.occ, ci.sortIdx, ls, ds⟩ →
       ent.key.mapHead φ f ≠ (⟨ci.occ, ci.sortIdx, ls, ds⟩ : AuxKeyAt Hd Placement).mapHead φ f
@@ -269,13 +289,38 @@ variable {φ : Placement → Placement} {f : Hd → He}
   {primary : List Hd} {primary' : List He} {privAt : Nat → Hd} {privAt' : Nat → He}
   {lit : Bool → Hd → Prop} {lit' : Bool → He → Prop} {np : Nat} {lsB : List RawUniv}
 
-/-- Relocate replacement of a single constructor tree, retaining the exact
+private theorem body_reg_prefix {cb e σ out τ}
+    (source : ReplaceBodyAt containers primary privAt lit np lsB cb e σ out τ) : σ.1 <+: τ.1 := by
+  induction source with
+  | existing => exact List.prefix_refl _
+  | allocate => exact List.prefix_append _ _
+  | app _ _ _ a b | pi _ _ a b | lam _ _ a b => exact a.trans b
+  | letE _ _ _ a b c => exact a.trans (b.trans c)
+  | proj _ h => exact h
+  | leaf => exact List.prefix_refl _
+
+private theorem ctors_reg_prefix {cs σ outs τ}
+    (source : ReplaceCtorsAt containers primary privAt lit np lsB cs σ outs τ) : σ.1 <+: τ.1 := by
+  induction source with
+  | nil => exact List.prefix_refl _
+  | cons h _ ih => exact (body_reg_prefix h).trans ih
+
+private theorem queue_reg_prefix {reg queue outss regF}
+    (source : ReplaceQueueAt containers primary privAt lit np lsB reg queue outss regF) : reg <+: regF := by
+  induction source with
+  | done => exact List.prefix_refl _
+  | step h _ ih => exact (ctors_reg_prefix h).trans ih
+
+/-- Relocate replacement of one constructor tree, retaining the exact
 registry index on a hit and the exact sibling insertion on allocation. -/
-theorem replaceBody_mapHead (tests : ReplacementTests φ f containers containers' primary primary'
-    privAt privAt' lit lit' np) {cb e σ out τ}
-    (source : ReplaceBodyAt containers primary privAt lit np lsB cb e σ out τ) :
+private theorem replaceBody_mapHead {seeds registry}
+    (tests : ReplacementTests φ f containers containers' primary primary'
+      privAt privAt' lit lit' np seeds registry) {cb e σ out τ}
+    (source : ReplaceBodyAt containers primary privAt lit np lsB cb e σ out τ)
+    (inTree : DiscoveryTree seeds registry e) (bound : τ.1 <+: registry)
+    (covered : ScopedQueue seeds registry σ.2) :
     ReplaceBodyAt containers' primary' privAt' lit' np lsB cb (e.mapHead f) (placeRunState φ f σ)
-      (out.mapHead f) (placeRunState φ f τ) := by
+      (out.mapHead f) (placeRunState φ f τ) ∧ ScopedQueue seeds registry τ.2 := by
   have moveAbstract {args : List (DExpr Hd)} {n cb : Nat} {ds : List (DExpr Hd)}
       (h : (args.take n).mapM (DExpr.abstractParam np cb 0) = some ds) :
       ((args.map (DExpr.mapHead f)).take n).mapM (DExpr.abstractParam np cb 0) =
@@ -287,7 +332,7 @@ theorem replaceBody_mapHead (tests : ReplacementTests φ f containers containers
     let slot : Fin ((placeRunState φ f σ).1.length) :=
       ⟨ordinal.val, by simpa only [placeRunState, List.length_map] using ordinal.isLt⟩
     rw [privApp_mapHead f privAt privAt' tests.privateEq, List.map_drop]
-    refine ReplaceBodyAt.existing (lsB := lsB) (tests.hit hit) (moveAbstract abstracted) slot ?_
+    refine ⟨ReplaceBodyAt.existing (lsB := lsB) (tests.hit bound inTree hit) (moveAbstract abstracted) slot ?_, covered⟩
     have bound : ordinal.val < (σ.1.map (AuxEntryAt.mapHead φ f)).length := by
       simpa only [List.length_map] using ordinal.isLt
     change ((σ.1.map (AuxEntryAt.mapHead φ f))[ordinal.val]'bound).key = _
@@ -295,42 +340,82 @@ theorem replaceBody_mapHead (tests : ReplacementTests φ f containers containers
     change (σ.1[ordinal.val]).key.mapHead φ f = _
     exact congrArg (AuxKeyAt.mapHead φ f) key
   | @allocate cb e hd ls args ci ds σ entries hit abstracted fresh siblings valid =>
+    have priorBound := (List.prefix_append σ.1 entries).trans bound
     have absent : ∀ ent ∈ (placeRunState φ f σ).1, ent.key ≠
         ⟨(ci.mapHead φ f).occ, (ci.mapHead φ f).sortIdx, ls, ds.map (DExpr.mapHead f)⟩ := by
       rintro ent mem
       obtain ⟨old, inReg, rfl⟩ := List.mem_map.mp mem
-      exact tests.fresh hit abstracted old inReg (fresh old inReg)
-    have h := ReplaceBodyAt.allocate (lsB := lsB) (tests.hit hit) (moveAbstract abstracted) absent
+      exact tests.fresh priorBound inTree hit abstracted old inReg (fresh old inReg)
+    have h := ReplaceBodyAt.allocate (lsB := lsB) (tests.hit priorBound inTree hit) (moveAbstract abstracted) absent
       (siblings_mapHead φ f siblings) (by simpa only [ContainerAt.mapHead, List.length_map] using valid)
     rw [privApp_mapHead f privAt privAt' tests.privateEq, List.map_drop]
-    simpa only [placeRunState, List.map_append, List.map_map, List.length_map,
-      ContainerAt.mapHead, AuxEntryAt.mapHead, Function.comp_def] using h
-  | app miss _ _ ihf iha => exact .app (tests.miss miss) ihf iha
-  | pi _ _ iht ihb => exact .pi iht ihb
-  | lam _ _ iht ihb => exact .lam iht ihb
-  | letE _ _ _ iht ihv ihb => exact .letE iht ihv ihb
-  | proj _ ih => exact .proj ih
-  | @leaf _ e _ leaf => exact .leaf (by cases e <;> exact leaf)
+    refine ⟨?_, ?_⟩
+    · simpa only [placeRunState, List.map_append, List.map_map, List.length_map,
+        ContainerAt.mapHead, AuxEntryAt.mapHead, Function.comp_def] using h
+    · intro xs member e atTree
+      rcases List.mem_append.mp member with old | new
+      · exact covered xs old e atTree
+      · obtain ⟨ent, entered, rfl⟩ := List.mem_map.mp new
+        exact .allocated (bound.subset (List.mem_append_right _ entered)) atTree
+  | app miss hf ha ihf iha =>
+    obtain ⟨fn, afterFn⟩ := ihf (inTree.child (by simp [discoveryChildren]))
+      ((body_reg_prefix ha).trans bound) covered
+    obtain ⟨arg, afterArg⟩ := iha (inTree.child (by simp [discoveryChildren])) bound afterFn
+    exact ⟨.app (tests.miss ((body_reg_prefix hf).trans ((body_reg_prefix ha).trans bound)) inTree miss) fn arg,
+      afterArg⟩
+  | pi _ hb iht ihb =>
+    obtain ⟨ty, afterTy⟩ := iht (inTree.child (by simp [discoveryChildren]))
+      ((body_reg_prefix hb).trans bound) covered
+    obtain ⟨body, afterBody⟩ := ihb (inTree.child (by simp [discoveryChildren])) bound afterTy
+    exact ⟨.pi ty body, afterBody⟩
+  | lam _ hb iht ihb =>
+    obtain ⟨ty, afterTy⟩ := iht (inTree.child (by simp [discoveryChildren]))
+      ((body_reg_prefix hb).trans bound) covered
+    obtain ⟨body, afterBody⟩ := ihb (inTree.child (by simp [discoveryChildren])) bound afterTy
+    exact ⟨.lam ty body, afterBody⟩
+  | letE _ hv hb iht ihv ihb =>
+    have beforeBody := (body_reg_prefix hb).trans bound
+    obtain ⟨ty, afterTy⟩ := iht (inTree.child (by simp [discoveryChildren]))
+      ((body_reg_prefix hv).trans beforeBody) covered
+    obtain ⟨value, afterVal⟩ := ihv (inTree.child (by simp [discoveryChildren])) beforeBody afterTy
+    obtain ⟨body, afterBody⟩ := ihb (inTree.child (by simp [discoveryChildren])) bound afterVal
+    exact ⟨.letE ty value body, afterBody⟩
+  | proj _ ih =>
+    obtain ⟨arg, afterArg⟩ := ih (inTree.child (by simp [discoveryChildren])) bound covered
+    exact ⟨.proj arg, afterArg⟩
+  | @leaf _ e _ leaf => exact ⟨.leaf (by cases e <;> exact leaf), covered⟩
 
-private theorem replaceCtors_mapHead (tests : ReplacementTests φ f containers containers' primary primary'
-    privAt privAt' lit lit' np) {cs σ outs τ}
-    (source : ReplaceCtorsAt containers primary privAt lit np lsB cs σ outs τ) :
+private theorem replaceCtors_mapHead {seeds registry}
+    (tests : ReplacementTests φ f containers containers' primary primary' privAt privAt' lit lit' np seeds registry)
+    {cs σ outs τ} (source : ReplaceCtorsAt containers primary privAt lit np lsB cs σ outs τ)
+    (inTrees : ∀ e ∈ cs, DiscoveryTree seeds registry e) (bound : τ.1 <+: registry)
+    (covered : ScopedQueue seeds registry σ.2) :
     ReplaceCtorsAt containers' primary' privAt' lit' np lsB (cs.map (DExpr.mapHead f)) (placeRunState φ f σ)
-      (outs.map (DExpr.mapHead f)) (placeRunState φ f τ) := by
+      (outs.map (DExpr.mapHead f)) (placeRunState φ f τ) ∧ ScopedQueue seeds registry τ.2 := by
   induction source with
-  | nil => exact .nil
-  | cons h _ ih => exact .cons (replaceBody_mapHead tests h) ih
+  | nil => exact ⟨.nil, covered⟩
+  | cons h tail ih =>
+    obtain ⟨head, queued⟩ := replaceBody_mapHead tests h
+      (inTrees _ (List.mem_cons_self ..)) ((ctors_reg_prefix tail).trans bound) covered
+    obtain ⟨rest, final⟩ := ih (fun e mem => inTrees e (List.mem_cons_of_mem _ mem)) bound queued
+    exact ⟨.cons head rest, final⟩
 
 /-- A placed discovery run processes the same FIFO work items and produces
 the relocated expanded bodies and final registry in their original orders. -/
-theorem replaceQueue_mapHead (tests : ReplacementTests φ f containers containers' primary primary'
-    privAt privAt' lit lit' np) {reg queue outss regF}
-    (source : ReplaceQueueAt containers primary privAt lit np lsB reg queue outss regF) :
+theorem replaceQueue_mapHead {seeds registry reg queue outss regF}
+    (tests : ReplacementTests φ f containers containers' primary primary' privAt privAt' lit lit' np seeds registry)
+    (source : ReplaceQueueAt containers primary privAt lit np lsB reg queue outss regF)
+    (bound : regF <+: registry)
+    (covered : ∀ xs ∈ queue, ∀ e ∈ xs, DiscoveryTree seeds registry e) :
     ReplaceQueueAt containers' primary' privAt' lit' np lsB (reg.map (AuxEntryAt.mapHead φ f))
       (queue.map (List.map (DExpr.mapHead f))) (outss.map (List.map (DExpr.mapHead f)))
       (regF.map (AuxEntryAt.mapHead φ f)) := by
   induction source with
   | done => exact .done
-  | step h _ ih => exact .step (replaceCtors_mapHead tests h) ih
+  | step h rest ih =>
+    obtain ⟨step, queued⟩ := replaceCtors_mapHead tests h
+      (covered _ (List.mem_cons_self ..)) ((queue_reg_prefix rest).trans bound)
+      (fun xs member => covered xs (List.mem_cons_of_mem _ member))
+    exact .step step (ih bound queued)
 
 end Leap.ModuleTheory

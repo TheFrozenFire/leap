@@ -1,0 +1,127 @@
+module
+
+public import LeapRefinement.Host.Generated
+public import LeapRefinement.EndStatement.ModuleCalls
+public meta import LeapRefinement.Host.Derive
+
+/-! The wrapper cores consume the replies of their actual embedded checkpoint,
+flush and rollback calls. -/
+
+@[expose] public section
+noncomputable section
+
+namespace Leap.EndStatement
+
+open Aeneas Aeneas.Std Kernel
+open Leap.Host Leap.Host.Generated Leap.Refinement.Fixpoint
+
+abbrev checkpointBody (input : parse.Input) :
+    Implementation (σ := signature) sourceCall (parse.transaction.Input.checkpoint input) :=
+  ⟨(checkpointCore input).core, checkpointCore_factors input⟩
+
+theorem checkpointBody_return {input after : parse.Input}
+    {verdict : core.result.Result parse.transaction.Checkpoint KernelError}
+    {q rest : Cursor signature}
+    (run : (checkpointBody input).core q = Result.ok ((verdict, after), rest)) :
+    (∃ error, verdict = .Err error ∧
+        (flushCore input).core q = Result.ok ((.Err error, after), rest)) ∨
+    (∃ settled mid counter owner ticket,
+      (flushCore input).core q = Result.ok ((.Ok (), settled), mid) ∧
+      parse.transaction.CHECKPOINTS = Result.ok counter ∧
+      mid = ⟨.draw_parse_transaction_Input_checkpoint, counter, owner, ticket⟩ :: rest ∧
+      parse.transaction.Input.checkpoint_after_flush settled owner = Result.ok (verdict, after)) := by
+  change Std.bind ((flushCore input).core q) _ = _ at run
+  obtain ⟨⟨⟨flushVerdict, settled⟩, mid⟩, flushed, run⟩ := bind_eq_ok run
+  cases flushVerdict with
+  | Err error =>
+    dsimp only at run
+    change (liftCore (Result.ok ((.Err error : core.result.Result parse.transaction.Checkpoint KernelError), settled)) mid) =
+      Result.ok ((verdict, after), rest) at run
+    simp only [liftCore, bind_ok] at run
+    cases Result.ok_injective run
+    exact .inl ⟨error, rfl, flushed⟩
+  | Ok accepted =>
+    cases accepted
+    dsimp only at run
+    change Std.bind (liftCore parse.transaction.CHECKPOINTS mid) _ = _ at run
+    obtain ⟨⟨counter, next⟩, readCounter, run⟩ := bind_eq_ok run
+    obtain ⟨_, staticCounter, readCounter⟩ := bind_eq_ok readCounter
+    cases Result.ok_injective readCounter
+    change Std.bind (takeReply (σ := signature) .draw_parse_transaction_Input_checkpoint counter mid) _ = _ at run
+    obtain ⟨⟨owner, tail⟩, readOwner, returned⟩ := bind_eq_ok run
+    obtain ⟨ticket, cursorAt⟩ := (takeReply_ok_iff ..).mp readOwner
+    obtain ⟨_, allocated, returned⟩ := bind_eq_ok returned
+    cases Result.ok_injective returned
+    exact .inr ⟨settled, mid, counter, owner, ticket, flushed, staticCounter, cursorAt, allocated⟩
+
+def rollbackModuleBody :
+    host_impl% signature sourceCall for parse.artifact.Input.rollback_module_artifact := by
+  intros
+  unfold parse.artifact.Input.rollback_module_artifact
+  derive_host_body [parse.transaction.Input.rollback := rollbackCore]
+
+def commitArtifactCheckpointBody :
+    host_impl% signature sourceCall for parse.artifact.Input.commit_artifact_checkpoint := by
+  intros
+  unfold parse.artifact.Input.commit_artifact_checkpoint
+  derive_host_body [parse.transaction.Input.commit_checkpoint := commitCore,
+    parse.transaction.Input.rollback := rollbackCore]
+
+def openArtifactBody :
+    host_impl% signature sourceCall for parse.artifact.Input.open_module_artifact := by
+  intros
+  unfold parse.artifact.Input.open_module_artifact
+  derive_host_body [parse.transaction.Input.checkpoint := checkpointBody,
+    parse.transaction.Input.rollback := rollbackCore,
+    parse.artifact.Input.rollback_module_artifact := rollbackModuleBody]
+
+def beginArtifactBody :
+    host_impl% signature sourceCall for parse.artifact.Input.begin_module_artifact := by
+  intros
+  unfold parse.artifact.Input.begin_module_artifact
+  derive_host_body [parse.artifact.Input.open_module_artifact := openArtifactBody]
+
+def commitHashedBody (H : Type) (dict : parse.artifact.SectionHasher H) :
+    host_impl% signature sourceCall for (parse.artifact.Input.commit_hashed_artifact dict) := by
+  intros
+  unfold parse.artifact.Input.commit_hashed_artifact
+  derive_host_body [parse.artifact.Input.rollback_module_artifact := rollbackModuleBody,
+    parse.artifact.Input.commit_artifact_checkpoint := commitArtifactCheckpointBody,
+    parse.transaction.Input.rollback := rollbackCore]
+
+def importHashedBody (H : Type) (dict : parse.artifact.SectionHasher H) :
+    host_impl% signature sourceCall for (parse.artifact.Input.import_hashed_artifact dict) := by
+  intros
+  unfold parse.artifact.Input.import_hashed_artifact
+  derive_host_body [parse.artifact.Input.open_module_artifact := openArtifactBody,
+    parse.artifact.Input.commit_artifact_checkpoint := commitArtifactCheckpointBody,
+    parse.artifact.Input.rollback_module_artifact := rollbackModuleBody,
+    parse.transaction.Input.rollback := rollbackCore]
+
+def commitModuleBody {b : BuildIdentity} (I : ArtifactInterpretation b)
+    (input : parse.Input) (pair : parse.artifact.ModuleCheckpoint) (arg : parse.artifact.Module)
+    (tag : parse.artifact.manifest.Provenance) :
+    Implementation (σ := signature) sourceCall (I.commit input pair arg tag) := by
+  unfold ArtifactInterpretation.commit
+  derive_host_body [parse.artifact.Input.commit_hashed_artifact := commitHashedBody I.Hasher I.dictionary]
+
+def importModuleBody {b : BuildIdentity} (I : ArtifactInterpretation b)
+    (input : parse.Input) (arg : parse.artifact.Module) (bytes : Slice U8) (hash : Array U8 32#usize) :
+    Implementation (σ := signature) sourceCall (I.importSection input arg bytes hash) :=
+  importHashedBody I.Hasher I.dictionary input arg bytes hash I.hasher
+
+def publicCommitModuleBody :
+    host_impl% signature sourceCall for parse.artifact.io.Input.commit_module_artifact := by
+  intros
+  unfold parse.artifact.io.Input.commit_module_artifact
+  derive_host_body [parse.artifact.Input.commit_hashed_artifact :=
+    commitHashedBody parse.artifact.io.Blake3 parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher]
+
+def publicImportModuleBody :
+    host_impl% signature sourceCall for parse.artifact.io.Input.import_module_artifact := by
+  intros
+  unfold parse.artifact.io.Input.import_module_artifact
+  derive_host_body [parse.artifact.Input.import_hashed_artifact :=
+    importHashedBody parse.artifact.io.Blake3 parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher]
+
+end Leap.EndStatement

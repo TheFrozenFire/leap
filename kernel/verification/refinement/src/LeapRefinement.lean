@@ -27,3 +27,4 @@ public import LeapRefinement.Host.ThreadProgram
 public import LeapRefinement.Host.WorkerEvents
 public import LeapRefinement.Host.WorkerProgram
 public import LeapRefinement.EndStatement.ModuleCalls
+public import LeapRefinement.EndStatement.ModulePinned

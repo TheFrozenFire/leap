@@ -1,6 +1,7 @@
 import Layered.Check.ModuleBinds
 import Layered.Check.EnvInsert
 import Layered.Check.MapJournal
+import Layered.Check.ModuleArtifactReady
 
 /-! # Ordered section assembly from the writer's successful calls -/
 
@@ -190,6 +191,7 @@ theorem write_block_header {input : parse.Input} {names : Slice U32}
       (earlier : std.collections.hash.map.HashMap U32 Usize rustc_hash.FxBuildHasher alloc.alloc.Global),
       Slice.index_usize names 0#usize = ok first ∧
       env.Environment.get input.env first = ok (.Ok row) ∧
+      pendingGroup row = ok group ∧
       IScalar.hcast .U8 (parse.artifact.decls.Group.read_discriminant group) = tag ∧
       directory.byte tag = ok tagEnd ∧
       tagEnd.count (Slice.len names) = ok (.Ok (), countEnd) ∧
@@ -209,10 +211,32 @@ theorem write_block_header {input : parse.Input} {names : Slice U32}
   | Err err => cases Result.ok_injective call
   | Ok row =>
     try dsimp! only at call
-    obtain ⟨⟨kind, _⟩, _, call⟩ := bind_eq_ok call
+    obtain ⟨⟨kind, flag⟩, kindAt, call⟩ := bind_eq_ok call
     try dsimp! only at call
-    obtain ⟨_, _, call⟩ := bind_eq_ok call
-    obtain ⟨group, _, call⟩ := bind_eq_ok call
+    obtain ⟨selection, bootstrapAt, call⟩ := bind_eq_ok call
+    obtain ⟨group, groupAt, call⟩ := bind_eq_ok call
+    have kindEq : kind = row.kind := by
+      cases physical : row.kind <;>
+        simp only [physical] at kindAt <;>
+        exact (Prod.mk.inj (Result.ok_injective kindAt)).1.symm
+    have selectionAt : pendingSelection row = ok selection := by
+      cases physical : row.kind <;>
+        simp only [physical] at kindAt <;>
+        have flagEq := (Prod.mk.inj (Result.ok_injective kindAt)).2.symm <;>
+        rw [flagEq] at bootstrapAt <;>
+        first
+        | simpa [pendingSelection, physical] using bootstrapAt
+        | simp only [Bool.true_eq, ↓reduceIte] at bootstrapAt
+          obtain ⟨identity, selectedAt, returned⟩ := bind_eq_ok bootstrapAt
+          unfold pendingSelection
+          rw [physical, selectedAt, bind_ok]
+          cases identity with
+          | none => exact returned
+          | some identity => cases identity <;> exact returned
+    have pending : pendingGroup row = ok group := by
+      unfold pendingGroup
+      rw [selectionAt, bind_ok]
+      cases selection <;> simpa only [kindEq] using groupAt
     simp only [lift, bind_ok] at call
     obtain ⟨tagEnd, wroteTag, call⟩ := bind_eq_ok call
     obtain ⟨⟨countStatus, countEnd⟩, wroteCount, call⟩ := bind_eq_ok call
@@ -222,7 +246,7 @@ theorem write_block_header {input : parse.Input} {names : Slice U32}
       obtain ⟨header, appended, call⟩ := bind_eq_ok call
       obtain ⟨earlier, initialized, call⟩ := bind_eq_ok call
       obtain ⟨result, loop, recorded⟩ := bind_eq_ok call
-      exact ⟨first, row, kind, group, _, tagEnd, countEnd, header, earlier, selected, fetched, rfl,
+      exact ⟨first, row, kind, group, _, tagEnd, countEnd, header, earlier, selected, fetched, pending, rfl,
         wroteTag, wroteCount, by simpa only [Array.to_slice, Slice.from_val] using append_bytes appended,
         initialized, result, loop, recorded⟩
 

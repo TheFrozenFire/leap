@@ -1047,31 +1047,6 @@ private theorem peel_apps_loop0_loop0_spec {W : World} {self : nbe.View}
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨[], by simp, .nil⟩
 
-private theorem vec_extend_from_slice_u32_val {v v' : alloc.vec.Vec U32} {s : Slice U32}
-    (h : alloc.vec.Vec.extend_from_slice core.clone.CloneU32 v s = ok v') :
-    v'.val = v.val ++ s.val := by
-  unfold alloc.vec.Vec.extend_from_slice at h
-  split at h
-  · obtain ⟨s', hs', h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    have hsEq : s'.val = s.val := by
-      have haux : ∀ (xs : List U32) (ys : { l : List U32 // l.length = xs.length }),
-          List.clone core.clone.CloneU32.clone xs = ok ys → ys.val = xs := by
-        intro xs
-        induction xs with
-        | nil => intro ys h0; unfold List.clone at h0; cases Result.ok_injective h0; rfl
-        | cons x xs ih =>
-          intro ys h0
-          unfold List.clone at h0
-          obtain ⟨⟨l, hl⟩, htl, h0⟩ := bind_eq_ok h0
-          obtain ⟨a', ha', h0⟩ := bind_eq_ok h0
-          cases Result.ok_injective ha'
-          cases Result.ok_injective h0
-          exact congrArg (x :: ·) (ih ⟨l, hl⟩ htl)
-      exact haux s.val s' hs'
-    rw [alloc.vec.Vec.from_val, hsEq]
-  · simp at h
-
 private theorem peel_apps_loop0_spec {W : World} {self : nbe.View}
     {t : term.Terms} {s : nbe.Store} {e1 : env.Environment} {c : synthetic.Context} {k : nbe.Known}
     {spill : alloc.vec.Vec U32}
@@ -1100,7 +1075,7 @@ private theorem peel_apps_loop0_spec {W : World} {self : nbe.View}
       obtain ⟨rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       obtain ⟨added, hsp2, hchain⟩ := peel_apps_loop0_loop0_spec hnode hinner
       have hsp1Val : spill1.val = buf.val := by
-        simpa [hspNil, Array.to_slice] using vec_extend_from_slice_u32_val hext
+        simpa [hspNil, Array.to_slice] using Leap.Refinement.Models.vec_extend_from_slice_u32_val hext
       have htake : buf.val.take n.val = buf.val := by
         have hn16 : n.val = 16 := by rw [hfull, hsp16]
         rw [hn16, List.take_of_length_le (by omega)]

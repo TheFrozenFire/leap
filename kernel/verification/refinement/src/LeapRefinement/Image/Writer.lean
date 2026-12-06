@@ -97,7 +97,7 @@ theorem fileSink_follows : SinkFollows fileWrite fileSeek id where
         obtain ⟨hn, hw⟩ := this
         subst hn hw
         have hv : (UScalar.mk (BitVec.ofNat 64 m) : U64).val = m := by
-          show (BitVec.ofNat 64 m).toNat = m
+          change (BitVec.ofNat 64 m).toNat = m
           rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt hlt
         exact ⟨by rw [hv]; exact hm, by rw [hv]; rfl⟩
       · exact absurd h (by intro h'; simp at h')
@@ -111,7 +111,7 @@ theorem fileSink_follows : SinkFollows fileWrite fileSeek id where
       obtain ⟨hn, hw⟩ := this
       subst hn hw
       refine ⟨?_, rfl⟩
-      show (BitVec.ofNat 64 w.pos).toNat = w.pos
+      change (BitVec.ofNat 64 w.pos).toNat = w.pos
       rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt hlt
     · exact absurd h (by intro h'; simp at h')
 
@@ -223,7 +223,7 @@ theorem writer_new {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.c
     rfl
   · intro i hi
     have h17 : (17#usize : Usize).val = 17 := rfl
-    show ((Array.repeat 17#usize 0#u64).val.getD i 0#u64).val = lenOf List.nil List.nil i
+    change ((Array.repeat 17#usize 0#u64).val.getD i 0#u64).val = lenOf List.nil List.nil i
     rw [hrep, h17, List.getD_eq_getElem?_getD, List.getElem?_replicate]
     unfold lenOf
     simp [hi]
@@ -352,13 +352,13 @@ theorem writer_end_section {W : Type} {wi : Kernel.core.io.write.Write W}
       have ht := hs.write_all _ _ _ cw
       rw [hx.file, put_end (by rw [List.length_append, zeroHeader_length]), hslv] at ht
       refine ⟨?_, by simp; omega, fun _ => rfl, ?_, ?_, ?_⟩
-      · show (Usize.wrapping_add x.current 1#usize).val = (done ++ [cur]).length + 1
+      · change (Usize.wrapping_add x.current 1#usize).val = (done ++ [cur]).length + 1
         rw [wadd_one hc (by omega)]; simp
-      · show abs t = _
+      · change abs t = _
         rw [ht, writerBody_close]
         simp [List.append_assoc, Nat.add_assoc]
       · intro i hi'
-        show (x.lens.val.getD i 0#u64).val = _
+        change (x.lens.val.getD i 0#u64).val = _
         rw [hx.lens i hi', lenOf_close]
       · intro i hi'
         by_cases hd : i < done.length
@@ -423,7 +423,7 @@ theorem writer_put_loop {W : Type} {wi : Kernel.core.io.write.Write W}
     rw [Kernel.flat.writer.Writer.put_loop.eq_def] at h
     have hc := hx.current
     have hlt : x.current < id := by
-      show x.current.val < id.val; omega
+      change x.current.val < id.val; omega
     simp only [hlt, ↓reduceIte] at h
     obtain ⟨⟨r, x1⟩, c1, h⟩ := bind_eq_ok h
     rcases r with u | e <;> simp only [uncurry_apply_pair] at h
@@ -508,7 +508,7 @@ theorem writer_put {W : Type} {wi : Kernel.core.io.write.Write W}
   rw [hy.file, put_end (by rw [List.length_append, zeroHeader_length])] at ht
   have hclosed : done'.length ≠ 17 := by omega
   refine ⟨hyc, hy.le, fun h17 => absurd h17 hclosed, ?_, ?_, hy.integral⟩
-  · show abs t = _
+  · change abs t = _
     rw [ht]
     simp [writerBody, List.append_assoc, Nat.add_assoc]
   · intro i hi17
@@ -518,7 +518,7 @@ theorem writer_put {W : Type} {wi : Kernel.core.io.write.Write W}
     rw [ha] at ha'
     have hEq := Result.ok_injective ha'
     subst hEq
-    show ((a.val.getD i 0#u64)).val = _
+    change ((a.val.getD i 0#u64)).val = _
     rw [hav, Array.set_val_eq, List.getD_eq_getElem?_getD, List.getElem?_set, lenOf_append]
     by_cases hii : i = done'.length
     · subst hii
@@ -616,38 +616,21 @@ theorem extend_val {v v' : alloc.vec.Vec U8} {s : Slice U8}
     simp [p.1]
   · exact absurd h fail_ne_ok
 
-theorem finish_end_loop :
-    ∀ (l : List U64) (e r : U64),
-      Kernel.flat.writer.Writer.finish_loop0_loop0 (⟨l⟩ : core.array.iter.IntoIter U64 17#usize) e = Result.ok r →
-      r = l.foldl alignStep e := by
-  intro l
-  induction l with
-  | nil =>
-    intro e r h
-    rw [Kernel.flat.writer.Writer.finish_loop0_loop0.eq_def, arr_next_nil] at h
-    simp only [Std.bind_ok] at h
-    exact (Result.ok_injective h).symm
-  | cons x xs ih =>
-    intro e r h
-    rw [Kernel.flat.writer.Writer.finish_loop0_loop0.eq_def, arr_next_cons] at h
-    simp only [Std.bind_ok, lift] at h
-    exact ih _ _ h
-
 theorem finish_words_loop :
     ∀ (l : List U64) (hd r : alloc.vec.Vec U8),
-      Kernel.flat.writer.Writer.finish_loop0_loop1 (⟨l⟩ : core.array.iter.IntoIter U64 6#usize) hd = Result.ok r →
+      Kernel.flat.writer.Writer.finish_loop0_loop0 (⟨l⟩ : core.array.iter.IntoIter U64 6#usize) hd = Result.ok r →
       r.val = hd.val ++ leBytes64 l := by
   intro l
   induction l with
   | nil =>
     intro hd r h
-    rw [Kernel.flat.writer.Writer.finish_loop0_loop1.eq_def, arr_next_nil] at h
+    rw [Kernel.flat.writer.Writer.finish_loop0_loop0.eq_def, arr_next_nil] at h
     simp only [Std.bind_ok] at h
     cases Result.ok_injective h
     simp [leBytes64]
   | cons x xs ih =>
     intro hd r h
-    rw [Kernel.flat.writer.Writer.finish_loop0_loop1.eq_def, arr_next_cons] at h
+    rw [Kernel.flat.writer.Writer.finish_loop0_loop0.eq_def, arr_next_cons] at h
     simp only [Std.bind_ok, lift] at h
     obtain ⟨hd1, h1, h⟩ := bind_eq_ok h
     rw [ih _ _ h, extend_val h1, Array.val_to_slice]
@@ -673,20 +656,20 @@ def dirWords : List U64 → Nat → U64 → List U64
 
 theorem finish_entry_words :
     ∀ (l : List U64) (hd r : alloc.vec.Vec U8),
-      Kernel.flat.writer.Writer.finish_loop0_loop2_loop0 (⟨l⟩ : core.array.iter.IntoIter U64 4#usize) hd =
+      Kernel.flat.writer.Writer.finish_loop0_loop1_loop0 (⟨l⟩ : core.array.iter.IntoIter U64 4#usize) hd =
         Result.ok r →
       r.val = hd.val ++ leBytes64 l := by
   intro l
   induction l with
   | nil =>
     intro hd r h
-    rw [Kernel.flat.writer.Writer.finish_loop0_loop2_loop0.eq_def, arr_next_nil] at h
+    rw [Kernel.flat.writer.Writer.finish_loop0_loop1_loop0.eq_def, arr_next_nil] at h
     simp only [Std.bind_ok] at h
     cases Result.ok_injective h
     simp [leBytes64]
   | cons x xs ih =>
     intro hd r h
-    rw [Kernel.flat.writer.Writer.finish_loop0_loop2_loop0.eq_def, arr_next_cons] at h
+    rw [Kernel.flat.writer.Writer.finish_loop0_loop1_loop0.eq_def, arr_next_cons] at h
     simp only [Std.bind_ok, lift] at h
     obtain ⟨hd1, h1, h⟩ := bind_eq_ok h
     rw [ih _ _ h, extend_val h1, Array.val_to_slice]
@@ -733,19 +716,19 @@ theorem enum_next_cons (x : U64) (xs : List U64) (cnt : Usize) :
 theorem finish_entries_loop :
     ∀ (l : List U64) (cnt : Usize) (hd r : alloc.vec.Vec U8) (off : U64),
       cnt.val + l.length ≤ 17 →
-      Kernel.flat.writer.Writer.finish_loop0_loop2
+      Kernel.flat.writer.Writer.finish_loop0_loop1
         ⟨(⟨l⟩ : core.array.iter.IntoIter U64 17#usize), cnt⟩ hd off = Result.ok r →
       r.val = hd.val ++ leBytes64 (dirWords l cnt.val off) := by
   intro l
   induction l with
   | nil =>
     intro cnt hd r off _ h
-    rw [Kernel.flat.writer.Writer.finish_loop0_loop2.eq_def, enum_next_nil, Std.bind_ok] at h
+    rw [Kernel.flat.writer.Writer.finish_loop0_loop1.eq_def, enum_next_nil, Std.bind_ok] at h
     cases Result.ok_injective h
     simp [dirWords, leBytes64]
   | cons x xs ih =>
     intro cnt hd r off hlen h
-    rw [Kernel.flat.writer.Writer.finish_loop0_loop2.eq_def, enum_next_cons] at h
+    rw [Kernel.flat.writer.Writer.finish_loop0_loop1.eq_def, enum_next_cons] at h
     have hcnt : cnt.val < 17 := by simp at hlen; omega
     obtain ⟨⟨o, it1⟩, hn, h⟩ := bind_eq_ok h
     obtain ⟨c, hc, hn⟩ := bind_eq_ok hn
@@ -826,153 +809,8 @@ theorem headerBytes_length (fp : U64) (source : U64 × U64) (count : U64) (lens 
 theorem put_at_zero {a b s : List U8} (hs : s.length = a.length) (hne : s ≠ []) :
     (⟨a ++ b, 0⟩ : FileSink).put s = ⟨s ++ b, s.length⟩ := by
   unfold FileSink.put
-  rw [if_neg hne]
-  simp [hs, List.drop_left' hs.symm]
-
-theorem writer_finish_header {W : Type} {wi : Kernel.core.io.write.Write W}
-    {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
-    {x : Kernel.flat.writer.Writer W} {secs : List (List U8)} (hx : WriterAt abs x secs List.nil)
-    (h17 : secs.length = 17) {count : Usize} {source : U64 × U64} {w : W}
-    {fp : U64} (hfp : _root_.flat.fingerprint = Result.ok fp)
-    (h : Kernel.flat.writer.Writer.finish_loop0 wi si x count source = Result.ok (.Ok w)) :
-    abs w = ⟨headerBytes fp source (u64of count.val) (secLens secs) ++
-      writerBody secs List.nil, ((secLens secs).foldl alignStep (u64of 632)).val⟩ := by
-  rw [Kernel.flat.writer.Writer.finish_loop0.eq_def] at h
-  have hc := hx.current
-  have hnot : ¬ x.current ≤ Kernel.flat.SECTIONS := by
-    intro hle; have : x.current.val ≤ (Kernel.flat.SECTIONS).val := hle
-    simp [Kernel.flat.SECTIONS] at this; omega
-  simp only [hnot, ↓reduceIte] at h
-  obtain ⟨i, hi, h⟩ := bind_eq_ok h
-  have hiv : i = u64of 632 := by
-    obtain ⟨i', hi', p⟩ := spec_eq_ok header_spec
-    rw [hi] at hi'; cases Result.ok_injective hi'
-    apply u64_ext; rw [p, u64of_val]; rfl
-  subst hiv
-  simp only [lift, Std.bind_ok, Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter] at h
-  have hlens := lens_list hx h17
-  obtain ⟨e, he, h⟩ := bind_eq_ok h
-  have hev := finish_end_loop _ _ _ he
-  obtain ⟨h1, hh1, h⟩ := bind_eq_ok h
-  obtain ⟨h2, hh2, h⟩ := bind_eq_ok h
-  obtain ⟨h3, hh3, h⟩ := bind_eq_ok h
-  obtain ⟨fpb, hfpb, h⟩ := bind_eq_ok h
-  have hfpv : fpb = fp := by
-    have := hfpb.symm.trans hfp
-    exact Result.ok_injective this
-  subst hfpv
-  try simp only [uncurry_apply_pair, lift, Std.bind_ok,
-    Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter] at h
-  obtain ⟨h4, hh4, h⟩ := bind_eq_ok h
-  obtain ⟨it2, hit2, h⟩ := bind_eq_ok h
-  have hit2v : it2 = ⟨⟨x.lens.val⟩, 0#usize⟩ := (Result.ok_injective hit2).symm
-  subst hit2v
-  obtain ⟨h5, hh5, h⟩ := bind_eq_ok h
-  have e1 := extend_val hh1
-  have e2 := extend_val hh2
-  have e3 := extend_val hh3
-  have e4 := finish_words_loop _ _ _ hh4
-  rw [Array.make_val] at e4
-  have e5 := finish_entries_loop _ _ _ _ _ (by rw [hlens]; simp [secLens, h17]) hh5
-  have hcnt : UScalar.cast UScalarTy.U64 count = u64of count.val := by
-    apply u64_ext; rw [UScalar.cast_val_eq, u64of_val]; rfl
-  have hsec : UScalar.cast UScalarTy.U64 Kernel.flat.SECTIONS = u64of 17 := by
-    apply u64_ext; rw [UScalar.cast_val_eq, u64of_val]; simp [Kernel.flat.SECTIONS]
-  have hH : h5.val = headerBytes fpb source (u64of count.val) (secLens secs) := by
-    rw [e5, e4, e3, e2, e1, hev, hcnt, hsec, hlens]
-    simp only [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, Array.val_to_slice, headerBytes,
-      List.nil_append, List.append_assoc]
-    rfl
-  have hHl := headerBytes_length fpb source (u64of count.val) (secLens secs)
-    (by simp [secLens, h17])
-  obtain ⟨⟨r, t⟩, c1, h⟩ := bind_eq_ok h
-  rcases r with n0 | e0 <;> simp only [uncurry_apply_pair] at h
-  swap; · exact absurd h err_ne_ok
-  obtain ⟨⟨r, t1⟩, c2, h⟩ := bind_eq_ok h
-  rcases r with u1 | e1 <;> simp only [uncurry_apply_pair] at h
-  swap; · exact absurd h err_ne_ok
-  obtain ⟨⟨r, t2⟩, c3, h⟩ := bind_eq_ok h
-  rcases r with n2 | e2 <;> simp only [uncurry_apply_pair] at h
-  swap; · exact absurd h err_ne_ok
-  obtain ⟨⟨r, t3⟩, c4, h⟩ := bind_eq_ok h
-  rcases r with u3 | e3 <;> simp only [uncurry_apply_pair] at h
-  swap; · exact absurd h err_ne_ok
-  have hw := Result.ok_injective h
-  simp only [core.result.Result.Ok.injEq] at hw
-  subst hw
-  obtain ⟨p1, s1⟩ := hs.seek _ _ _ _ c1
-  have s2 := hs.write_all _ _ _ c2
-  obtain ⟨p3, s3⟩ := hs.seek _ _ _ _ c3
-  have s4 := hs.flush _ _ c4
-  simp only [FileSink.seekPos, Option.some.injEq] at p1 p3
-  rw [s4, s3, s2, s1, hx.file]
-  have hdv : (alloc.vec.Vec.deref h5).val = h5.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
-  rw [hdv, hH]
-  have hne : headerBytes fpb source (u64of count.val) (secLens secs) ≠ [] := by
-    intro hn; rw [hn] at hHl; simp at hHl
-  rw [← p1, show ((0#u64 : U64)).val = 0 from rfl,
-    put_at_zero (by rw [hHl, zeroHeader_length]) hne, ← p3, hev, hlens]
-
-
-/-- The sections a finished writer holds: the ended ones, the open one, and empty ones up to
-seventeen. -/
-def closedSecs (done : List (List U8)) (cur : List U8) : List (List U8) := (openAt done cur 18).1
-
-theorem writer_finish {W : Type} {wi : Kernel.core.io.write.Write W}
-    {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
-    {count : Usize} {source : U64 × U64} {fp : U64} (hfp : _root_.flat.fingerprint = Result.ok fp) :
-    ∀ (k : Nat) (x : Kernel.flat.writer.Writer W) (done : List (List U8)) (cur : List U8) (w : W),
-      18 - x.current.val = k → WriterAt abs x done cur →
-      Kernel.flat.writer.Writer.finish_loop0 wi si x count source = Result.ok (.Ok w) →
-      abs w = ⟨headerBytes fp source (u64of count.val) (secLens (closedSecs done cur)) ++
-        writerBody (closedSecs done cur) List.nil,
-        ((secLens (closedSecs done cur)).foldl alignStep (u64of 632)).val⟩ ∧
-      (closedSecs done cur).length = 17 ∧
-      ∀ i (h : i < (closedSecs done cur).length),
-        ((closedSecs done cur)[i].length % 2 ^ 64) % widths.getD i 0 = 0 := by
-  intro k
-  induction k with
-  | zero =>
-    intro x done cur w hk hx h
-    have hc := hx.current
-    have h17 : done.length = 17 := by have := hx.le; omega
-    have hcur := hx.closed h17
-    subst hcur
-    unfold closedSecs
-    rw [openAt_le (by omega)]
-    exact ⟨writer_finish_header hs hx h17 hfp h, h17, hx.integral⟩
-  | succ k ih =>
-    intro x done cur w hk hx h
-    have hc := hx.current
-    have hlt : done.length < 17 := by omega
-    rw [Kernel.flat.writer.Writer.finish_loop0.eq_def] at h
-    have hle : x.current ≤ Kernel.flat.SECTIONS := by
-      show x.current.val ≤ (Kernel.flat.SECTIONS).val
-      simp [Kernel.flat.SECTIONS]; omega
-    simp only [hle, ↓reduceIte] at h
-    obtain ⟨⟨r, x1⟩, c1, h⟩ := bind_eq_ok h
-    rcases r with u | e <;> simp only [uncurry_apply_pair] at h
-    swap; · exact absurd h err_ne_ok
-    have hx1 := writer_end_section hs hx hlt c1
-    have := ih x1 (done ++ [cur]) List.nil w (by rw [hx1.current]; simp; omega) hx1 h
-    unfold closedSecs at this ⊢
-    rwa [openAt_step (by omega)] at this
-
-/-- What a finished writer leaves on its sink: the header and the padded sections, seventeen of
-them, each of whole records. -/
-theorem writer_finish_ok {W : Type} {wi : Kernel.core.io.write.Write W}
-    {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
-    {count : Usize} {source : U64 × U64} {x : Kernel.flat.writer.Writer W} {done : List (List U8)}
-    {cur : List U8} {w : W} (hx : WriterAt abs x done cur)
-    {fp : U64} (hfp : _root_.flat.fingerprint = Result.ok fp)
-    (h : Kernel.flat.writer.Writer.finish wi si x count source = Result.ok (.Ok w)) :
-    abs w = ⟨headerBytes fp source (u64of count.val) (secLens (closedSecs done cur)) ++
-        writerBody (closedSecs done cur) List.nil,
-        ((secLens (closedSecs done cur)).foldl alignStep (u64of 632)).val⟩ ∧
-      (closedSecs done cur).length = 17 ∧
-      ∀ i (h : i < (closedSecs done cur).length),
-        ((closedSecs done cur)[i].length % 2 ^ 64) % widths.getD i 0 = 0 :=
-  writer_finish hs hfp _ x done cur w rfl hx h
+  rw [ite_eq_right hne]
+  simp [hs]
 
 /-! ### Reading the stream back -/
 
@@ -1020,7 +858,7 @@ theorem bytesOfL_eq (l : List U8) (h : l.length ≤ Usize.max) : bytesOfL l = by
 theorem word_at (pre post : List U8) (w : U64) (hmax : (pre ++ (core.num.U64.to_le_bytes w).val ++ post).length ≤ Usize.max) :
     leNat (bytesOfL (pre ++ (core.num.U64.to_le_bytes w).val ++ post)) pre.length 8 = some w.val := by
   have hX : (core.num.U64.to_le_bytes w).val.length = 8 := (core.num.U64.to_le_bytes w).property
-  rw [bytesOfL_eq _ hmax, leNat_bytesOf, dif_pos (by simp only [Slice.from_val, List.length_append, hX]; omega)]
+  rw [bytesOfL_eq _ hmax, leNat_bytesOf, dite_eq_left (by simp only [Slice.from_val, List.length_append, hX]; omega)]
   refine congrArg some ?_
   rw [← le_bytes_value w, leValue_eight _ hX]
   simp only [Slice.from_val, List.append_assoc]
@@ -1094,7 +932,7 @@ theorem natOff_zero (secs : List (List U8)) : natOff secs 0 = 632 := by simp [na
 
 theorem natOff_succ (secs : List (List U8)) (i : Nat) (h : i < secs.length) :
     natOff secs (i + 1) = natOff secs i + alignUp8 secs[i].length := by
-  simp only [natOff, List.take_succ, List.getElem?_eq_getElem h, Option.toList_some, List.map_append,
+  simp only [natOff, List.take_add_one, List.getElem?_eq_getElem h, Option.toList_some, List.map_append,
     List.flatten_append, List.length_append, List.map_cons, List.map_nil, List.flatten_cons,
     List.flatten_nil, List.append_nil, padTo8_length]
   omega
@@ -1150,8 +988,8 @@ theorem offAt_val (secs : List (List U8)) (h17 : secs.length = 17) (hb : natOff 
     have hlen : (u64of secs[i].length).val = secs[i].length := by
       rw [u64of_val, Nat.mod_eq_of_lt]; simp only [alignUp8, alignDown8] at hle; omega
     have e : offAt (secLens secs) (u64of 632) (i + 1) = alignStep (offAt (secLens secs) (u64of 632) i) (u64of secs[i].length) := by
-      simp only [offAt, secLens, List.map_take]
-      rw [List.take_succ, List.getElem?_map, List.getElem?_eq_getElem hlt]
+      simp only [offAt, secLens]
+      rw [List.take_add_one, List.getElem?_map, List.getElem?_eq_getElem hlt]
       simp [List.foldl_append]
     have h8 := natOff_mod8 secs 17
     have hbd : (offAt (secLens secs) (u64of 632) i).val + (u64of secs[i].length).val + 7 < 2 ^ 64 := by
@@ -1161,6 +999,182 @@ theorem offAt_val (secs : List (List U8)) (h17 : secs.length = 17) (hb : natOff 
     simp only [alignUp8, alignDown8]
     omega
 
+
+theorem writer_finish_header {W : Type} {wi : Kernel.core.io.write.Write W}
+    {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
+    {x : Kernel.flat.writer.Writer W} {secs : List (List U8)} (hx : WriterAt abs x secs List.nil)
+    (h17 : secs.length = 17) {count : Usize} {source : U64 × U64} {w : W}
+    {fp : U64} (hfp : _root_.flat.fingerprint = Result.ok fp)
+    (h : Kernel.flat.writer.Writer.finish_loop0 wi si x count source = Result.ok (.Ok w)) :
+    abs w = ⟨headerBytes fp source (u64of count.val) (secLens secs) ++
+      writerBody secs List.nil, ((secLens secs).foldl alignStep (u64of 632)).val⟩ ∧
+      natOff secs 17 ≤ Isize.max.toNat := by
+  rw [Kernel.flat.writer.Writer.finish_loop0.eq_def] at h
+  have hc := hx.current
+  have hnot : ¬ x.current ≤ Kernel.flat.SECTIONS := by
+    intro hle; have : x.current.val ≤ (Kernel.flat.SECTIONS).val := hle
+    simp [Kernel.flat.SECTIONS] at this; omega
+  simp only [hnot, ↓reduceIte] at h
+  -- the measured end
+  obtain ⟨⟨r0, t0⟩, c0, h⟩ := bind_eq_ok h
+  rcases r0 with val | e0 <;> simp only [uncurry_apply_pair] at h
+  swap; · exact absurd h err_ne_ok
+  obtain ⟨hpv, ht0⟩ := hs.stream_position _ _ _ c0
+  rw [hx.file] at hpv
+  simp only at hpv
+  have hval : val.val = natOff secs 17 := by rw [hpv, natOff_all secs h17]
+  simp only [lift, Std.bind_ok] at h
+  split at h
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    exact absurd h err_ne_ok
+  rename_i hle
+  have hmax : natOff secs 17 ≤ Isize.max.toNat := by
+    rw [← hval]
+    have hle' : ¬ val.val > (IScalar.hcast UScalarTy.U64 core.num.Isize.MAX).val := by
+      simpa [UScalar.lt_equiv] using hle
+    have hcast : (IScalar.hcast UScalarTy.U64 core.num.Isize.MAX).val = Isize.max.toNat := by
+      rw [IScalar.hcast_val_eq]
+      rcases System.Platform.numBits_eq with hn | hn <;>
+        simp [core.num.Isize.MAX, Isize.max, Isize.numBits, hn, UScalarTy.U64_numBits_eq]
+    omega
+  have hb : natOff secs 17 < 2 ^ 64 := by rw [← hval]; exact val.hBounds
+  have hev : val = (secLens secs).foldl alignStep (u64of 632) := by
+    apply u64_ext
+    have := offAt_val secs h17 hb 17 (Nat.le_refl _)
+    simp only [offAt, List.take_of_length_le (show (secLens secs).length ≤ 17 by simp [secLens, h17])] at this
+    rw [this, hval]
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  have hiv : i = u64of 632 := by
+    obtain ⟨i', hi', p⟩ := spec_eq_ok header_spec
+    rw [hi] at hi'; cases Result.ok_injective hi'
+    apply u64_ext; rw [p, u64of_val]; rfl
+  subst hiv
+  simp only [Std.bind_ok, Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter] at h
+  have hlens := lens_list hx h17
+  obtain ⟨h1, hh1, h⟩ := bind_eq_ok h
+  obtain ⟨h2, hh2, h⟩ := bind_eq_ok h
+  obtain ⟨h3, hh3, h⟩ := bind_eq_ok h
+  obtain ⟨fpb, hfpb, h⟩ := bind_eq_ok h
+  have hfpv : fpb = fp := by
+    have := hfpb.symm.trans hfp
+    exact Result.ok_injective this
+  subst hfpv
+  try simp only [uncurry_apply_pair, lift, Std.bind_ok,
+    Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter] at h
+  obtain ⟨h4, hh4, h⟩ := bind_eq_ok h
+  obtain ⟨it2, hit2, h⟩ := bind_eq_ok h
+  have hit2v : it2 = ⟨⟨x.lens.val⟩, 0#usize⟩ := (Result.ok_injective hit2).symm
+  subst hit2v
+  obtain ⟨h5, hh5, h⟩ := bind_eq_ok h
+  have e1 := extend_val hh1
+  have e2 := extend_val hh2
+  have e3 := extend_val hh3
+  have e4 := finish_words_loop _ _ _ hh4
+  rw [Array.make_val] at e4
+  have e5 := finish_entries_loop _ _ _ _ _ (by rw [hlens]; simp [secLens, h17]) hh5
+  have hcnt : UScalar.cast UScalarTy.U64 count = u64of count.val := by
+    apply u64_ext; rw [UScalar.cast_val_eq, u64of_val]; rfl
+  have hsec : UScalar.cast UScalarTy.U64 Kernel.flat.SECTIONS = u64of 17 := by
+    apply u64_ext; rw [UScalar.cast_val_eq, u64of_val]; simp [Kernel.flat.SECTIONS]
+  have hH : h5.val = headerBytes fpb source (u64of count.val) (secLens secs) := by
+    rw [e5, e4, e3, e2, e1, hev, hcnt, hsec, hlens]
+    simp only [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, Array.val_to_slice, headerBytes,
+      List.append_assoc]
+    rfl
+  have hHl := headerBytes_length fpb source (u64of count.val) (secLens secs)
+    (by simp [secLens, h17])
+  obtain ⟨⟨r, t⟩, c1, h⟩ := bind_eq_ok h
+  rcases r with n0 | e0 <;> simp only [uncurry_apply_pair] at h
+  swap; · exact absurd h err_ne_ok
+  obtain ⟨⟨r, t1⟩, c2, h⟩ := bind_eq_ok h
+  rcases r with u1 | e1 <;> simp only [uncurry_apply_pair] at h
+  swap; · exact absurd h err_ne_ok
+  obtain ⟨⟨r, t2⟩, c3, h⟩ := bind_eq_ok h
+  rcases r with n2 | e2 <;> simp only [uncurry_apply_pair] at h
+  swap; · exact absurd h err_ne_ok
+  obtain ⟨⟨r, t3⟩, c4, h⟩ := bind_eq_ok h
+  rcases r with u3 | e3 <;> simp only [uncurry_apply_pair] at h
+  swap; · exact absurd h err_ne_ok
+  have hw := Result.ok_injective h
+  simp only [core.result.Result.Ok.injEq] at hw
+  subst hw
+  obtain ⟨p1, s1⟩ := hs.seek _ _ _ _ c1
+  have s2 := hs.write_all _ _ _ c2
+  obtain ⟨p3, s3⟩ := hs.seek _ _ _ _ c3
+  have s4 := hs.flush _ _ c4
+  simp only [FileSink.seekPos, Option.some.injEq] at p1 p3
+  refine ⟨?_, hmax⟩
+  rw [s4, s3, s2, s1, ht0, hx.file]
+  have hdv : (alloc.vec.Vec.deref h5).val = h5.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
+  rw [hdv, hH]
+  have hne : headerBytes fpb source (u64of count.val) (secLens secs) ≠ [] := by
+    intro hn; rw [hn] at hHl; simp at hHl
+  rw [← p1, show ((0#u64 : U64)).val = 0 from rfl,
+    put_at_zero (by rw [hHl, zeroHeader_length]) hne, ← p3, hev]
+
+
+/-- The sections a finished writer holds: the ended ones, the open one, and empty ones up to
+seventeen. -/
+def closedSecs (done : List (List U8)) (cur : List U8) : List (List U8) := (openAt done cur 18).1
+
+theorem writer_finish {W : Type} {wi : Kernel.core.io.write.Write W}
+    {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
+    {count : Usize} {source : U64 × U64} {fp : U64} (hfp : _root_.flat.fingerprint = Result.ok fp) :
+    ∀ (k : Nat) (x : Kernel.flat.writer.Writer W) (done : List (List U8)) (cur : List U8) (w : W),
+      18 - x.current.val = k → WriterAt abs x done cur →
+      Kernel.flat.writer.Writer.finish_loop0 wi si x count source = Result.ok (.Ok w) →
+      abs w = ⟨headerBytes fp source (u64of count.val) (secLens (closedSecs done cur)) ++
+        writerBody (closedSecs done cur) List.nil,
+        ((secLens (closedSecs done cur)).foldl alignStep (u64of 632)).val⟩ ∧
+      (closedSecs done cur).length = 17 ∧
+      (∀ i (h : i < (closedSecs done cur).length),
+        ((closedSecs done cur)[i].length % 2 ^ 64) % widths.getD i 0 = 0) ∧
+      natOff (closedSecs done cur) 17 ≤ Isize.max.toNat := by
+  intro k
+  induction k with
+  | zero =>
+    intro x done cur w hk hx h
+    have hc := hx.current
+    have h17 : done.length = 17 := by have := hx.le; omega
+    have hcur := hx.closed h17
+    subst hcur
+    unfold closedSecs
+    rw [openAt_le (by omega)]
+    obtain ⟨hw, hm⟩ := writer_finish_header hs hx h17 hfp h
+    exact ⟨hw, h17, hx.integral, hm⟩
+  | succ k ih =>
+    intro x done cur w hk hx h
+    have hc := hx.current
+    have hlt : done.length < 17 := by omega
+    rw [Kernel.flat.writer.Writer.finish_loop0.eq_def] at h
+    have hle : x.current ≤ Kernel.flat.SECTIONS := by
+      change x.current.val ≤ (Kernel.flat.SECTIONS).val
+      simp [Kernel.flat.SECTIONS]; omega
+    simp only [hle, ↓reduceIte] at h
+    obtain ⟨⟨r, x1⟩, c1, h⟩ := bind_eq_ok h
+    rcases r with u | e <;> simp only [uncurry_apply_pair] at h
+    swap; · exact absurd h err_ne_ok
+    have hx1 := writer_end_section hs hx hlt c1
+    have := ih x1 (done ++ [cur]) List.nil w (by rw [hx1.current]; simp; omega) hx1 h
+    unfold closedSecs at this ⊢
+    rwa [openAt_step (by omega)] at this
+
+/-- What a finished writer leaves on its sink: the header and the padded sections, seventeen of
+them, each of whole records. -/
+theorem writer_finish_ok {W : Type} {wi : Kernel.core.io.write.Write W}
+    {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
+    {count : Usize} {source : U64 × U64} {x : Kernel.flat.writer.Writer W} {done : List (List U8)}
+    {cur : List U8} {w : W} (hx : WriterAt abs x done cur)
+    {fp : U64} (hfp : _root_.flat.fingerprint = Result.ok fp)
+    (h : Kernel.flat.writer.Writer.finish wi si x count source = Result.ok (.Ok w)) :
+    abs w = ⟨headerBytes fp source (u64of count.val) (secLens (closedSecs done cur)) ++
+        writerBody (closedSecs done cur) List.nil,
+        ((secLens (closedSecs done cur)).foldl alignStep (u64of 632)).val⟩ ∧
+      (closedSecs done cur).length = 17 ∧
+      (∀ i (h : i < (closedSecs done cur).length),
+        ((closedSecs done cur)[i].length % 2 ^ 64) % widths.getD i 0 = 0) ∧
+      natOff (closedSecs done cur) 17 ≤ Isize.max.toNat :=
+  writer_finish hs hfp _ x done cur w rfl hx h
 
 /-- The stream a finished writer leaves: the header, then the padded sections. -/
 def streamOf (fp : U64) (source : U64 × U64) (count : U64) (secs : List (List U8)) : List U8 :=
@@ -1295,7 +1309,7 @@ theorem readEntries_stream (f : ImageFormat) (fp : U64) (source : U64 × U64) (c
 
 theorem bytes_in (pre X post : List U8) (hmax : (pre ++ X ++ post).length ≤ Usize.max) :
     bytesAt (bytesOfL (pre ++ X ++ post)) pre.length X.length = some (u8s X) := by
-  rw [bytesOfL_eq _ hmax, bytesAt_bytesOf, Slice.from_val, if_pos (by simp)]
+  rw [bytesOfL_eq _ hmax, bytesAt_bytesOf, Slice.from_val, ite_eq_left (by simp)]
   simp [List.slice, u8s, List.append_assoc]
 
 /-- The directory of a finished stream: its declaration count, each section's record count and
@@ -1408,17 +1422,18 @@ theorem writer_stream_loads {W : Type} {wi : Kernel.core.io.write.Write W}
     {cur : List U8} {w : W} (hx : WriterAt abs x done cur)
     {fp : U64} (hfp : _root_.flat.fingerprint = Result.ok fp)
     (h : Kernel.flat.writer.Writer.finish wi si x count source = Result.ok (.Ok w))
-    (hsz : (abs w).bytes.length ≤ Isize.max.toNat)
     (hchk : DirChecks (streamDir count.val (closedSecs done cur)) (bytesOfL (abs w).bytes)) :
     (abs w).bytes = streamOf fp source (u64of count.val) (closedSecs done cur) ∧
       loadDirectory (formatOf source fp) (bytesOfL (abs w).bytes) =
         .ok (streamDir count.val (closedSecs done cur)) := by
-  obtain ⟨hw, h17, hint⟩ := writer_finish_ok hs hx hfp h
+  obtain ⟨hw, h17, hint, hm⟩ := writer_finish_ok hs hx hfp h
   have hb : (abs w).bytes = streamOf fp source (u64of count.val) (closedSecs done cur) := by
     rw [hw]; rfl
   refine ⟨hb, ?_⟩
-  rw [hb] at hsz hchk ⊢
+  rw [hb] at hchk ⊢
   have hlen := streamOf_length fp source (u64of count.val) _ h17
+  have hsz : (streamOf fp source (u64of count.val) (closedSecs done cur)).length ≤ Isize.max.toNat := by
+    rw [hlen]; exact hm
   have hlt : ∀ i (hi : i < 17), ((closedSecs done cur)[i]'(by omega)).length < 2 ^ 64 := by
     intro i hi
     have hle := natOff_mono (closedSecs done cur) (show i + 1 ≤ 17 by omega)

@@ -281,9 +281,7 @@ theorem check_block_recorded {inp out : parse.Input} {inds ctors header recs row
     (vf : VerifierFrame) (hs : StoreOK inp.t.u.levels inp.t.scope) (hl : LevelArenaWF inp.t.u.levels)
     (hi : InstOK inp.t) (live : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
     (cached : CachedContextOK inp) (closed : DeclsClosed inp.t inp.env)
-    (unpacked : inp.env.name_map.flat = none) (idle : inp.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
+    (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp)
     (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (h : inductive.check_block inp inds ctors header recs = ok (.Ok (), out)) :
@@ -310,7 +308,7 @@ theorem check_block_recorded {inp out : parse.Input} {inds ctors header recs row
   obtain ⟨_, same, _, generations, choice⟩ := input_context_fields cached.1 capture
   obtain ⟨_, _, clean⟩ := input_context_cached cached capture
   obtain ⟨hs', hl', hi', he', hn, hlev, hv, holder⟩ := continuation
-    (input_context_envOK live cached unpacked (SpellingRouteTotal.idle idle localLen) capture)
+    (input_context_envOK live cached unpacked route capture)
   obtain ⟨r, checked, h⟩ := bind_eq_ok h
   cases r with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1

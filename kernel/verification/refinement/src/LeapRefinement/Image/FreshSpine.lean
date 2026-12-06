@@ -16,6 +16,24 @@ namespace Leap.Image
 open Aeneas Aeneas.Std Result Leap.Refinement.Fixpoint
 
 section frames
+theorem sec_NODES_val : Kernel.flat.NODES.val = 1 := by unfold Kernel.flat.NODES; rfl
+theorem sec_NODES_ESC_val : Kernel.flat.NODES_ESC.val = 2 := by unfold Kernel.flat.NODES_ESC; rfl
+theorem sec_META_val : Kernel.flat.META.val = 3 := by unfold Kernel.flat.META; rfl
+theorem sec_META_ESC_val : Kernel.flat.META_ESC.val = 4 := by unfold Kernel.flat.META_ESC; rfl
+theorem sec_LEVELS_val : Kernel.flat.LEVELS.val = 5 := by unfold Kernel.flat.LEVELS; rfl
+theorem sec_NAMES_val : Kernel.flat.NAMES.val = 6 := by unfold Kernel.flat.NAMES; rfl
+theorem sec_DECLS_val : Kernel.flat.DECLS.val = 7 := by unfold Kernel.flat.DECLS; rfl
+theorem sec_WORDS_val : Kernel.flat.WORDS.val = 8 := by unfold Kernel.flat.WORDS; rfl
+theorem sec_BYTES_val : Kernel.flat.BYTES.val = 9 := by unfold Kernel.flat.BYTES; rfl
+theorem sec_HINTS_val : Kernel.flat.HINTS.val = 10 := by unfold Kernel.flat.HINTS; rfl
+theorem sec_HINT_TABLE_val : Kernel.flat.HINT_TABLE.val = 11 := by unfold Kernel.flat.HINT_TABLE; rfl
+theorem sec_LEVEL_TABLE_val : Kernel.flat.LEVEL_TABLE.val = 12 := by unfold Kernel.flat.LEVEL_TABLE; rfl
+theorem sec_NAME_TABLE_val : Kernel.flat.NAME_TABLE.val = 13 := by unfold Kernel.flat.NAME_TABLE; rfl
+theorem sec_DISPLAY_TABLE_val : Kernel.flat.DISPLAY_TABLE.val = 14 := by unfold Kernel.flat.DISPLAY_TABLE; rfl
+theorem sec_DECL_INDEX_val : Kernel.flat.DECL_INDEX.val = 15 := by unfold Kernel.flat.DECL_INDEX; rfl
+theorem sec_FREE_NAMES_val : Kernel.flat.FREE_NAMES.val = 16 := by unfold Kernel.flat.FREE_NAMES; rfl
+theorem sec_BOOTSTRAP_val : Kernel.flat.BOOTSTRAP.val = 17 := by unfold Kernel.flat.BOOTSTRAP; rfl
+
 variable {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink}
 
 theorem u32s_frame (hs : SinkFollows wi si abs) {x x' : Kernel.flat.writer.Writer W} {id : Usize}
@@ -132,10 +150,7 @@ theorem meta_loop_frame (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input} 
       · simp only at hs4
         exact Or.inl ⟨out1, _, (Result.ok_injective hs4).symm, hf⟩
       · simp only at hs4
-        obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
-        obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
-        obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
-        obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+        iterate 5 obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
         obtain ⟨⟨r1, out1⟩, hw, hs4⟩ := bind_eq_ok hs4
         simp only [uncurry_apply_pair] at hs4
         cases r1 with

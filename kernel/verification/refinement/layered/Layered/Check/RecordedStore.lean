@@ -37,9 +37,7 @@ theorem storeInv_of_guard {s : nbe.Store} {ev : env.Environment}
 theorem record_package_store_inv (vf : VerifierFrame) {inp recorded : parse.Input} {rows : U32 → Option env.Decl}
     (hs : StoreOK inp.t.u.levels inp.t.scope) (hl : LevelArenaWF inp.t.u.levels) (hi : InstOK inp.t)
     (live : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (cached : CachedContextOK inp)
-    (closed : DeclsClosed inp.t inp.env) (unpacked : inp.env.name_map.flat = none) (idle : inp.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
+    (closed : DeclsClosed inp.t inp.env) (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp)
     (guard : ∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev')
     (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
@@ -50,7 +48,7 @@ theorem record_package_store_inv (vf : VerifierFrame) {inp recorded : parse.Inpu
         inp.env := by
   obtain ⟨ctx, u, store, taken, ops, capture, select, -, -, shape, cont⟩ :=
     record_package_verdicts_frame (rows := rows) vf hs hl hi cached.1 closed checks base h
-  have hE := input_context_envOK live cached unpacked (SpellingRouteTotal.idle idle localLen) capture
+  have hE := input_context_envOK live cached unpacked route capture
   obtain ⟨-, -, -, hER, hcells, hlev, hv, -⟩ := cont hE
   obtain ⟨ushape, hctx, -⟩ := input_context_progress capture
   have hrctx : recorded.context = ctx := by rw [shape]; exact hctx.symm

@@ -1,9 +1,13 @@
 import Layered.Check.ModuleReader
+import Layered.Terms.Poly
+import LeapRefinement.Levels.Store
+import Layered.Check.Instantiate
 
 /-! # Name and universe table reads in section order -/
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Leap.Refinement.Models (usize_wrapping_succ_val vec_push_val)
+open Leap.Refinement.Models (usize_wrapping_succ_val vec_push_val slice_get_usize_spec)
+open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
 
 namespace Layered.Check.ModuleCodec
 
@@ -503,6 +507,14 @@ theorem NameRowReads.handles {imported input reader rows names final tail result
   | cons _ _ pushed _ ih =>
     simp only [ih, vec_push_val pushed, List.append_assoc, List.singleton_append]
 
+/-- Name decoding leaves the term store and both level columns intact. -/
+theorem NameRowReads.level_frame {imported input reader rows names final tail result}
+    (read : NameRowReads imported input reader rows names final tail result) :
+    final.t = input.t ∧ result.levels = rows.levels ∧ result.level_parameters = rows.level_parameters := by
+  induction read with
+  | nil => exact ⟨rfl, rfl, rfl⟩
+  | cons _ fields _ _ ih => cases fields <;> exact ih
+
 /-- Universe IDs and parameter flags are parallel projections of the decoded rows. -/
 theorem LevelRowReads.handles {imported input reader rows entries final tail result}
     (read : LevelRowReads imported input reader rows entries final tail result) :
@@ -514,5 +526,117 @@ theorem LevelRowReads.handles {imported input reader rows entries final tail res
     obtain ⟨levels, flags⟩ := ih
     simp only [levels, flags, vec_push_val levelPushed, vec_push_val flagPushed, List.map_cons,
       List.append_assoc, List.singleton_append, and_self]
+
+/-- The parameter flag on a universe row certifies closedness when it is false. -/
+def UniverseRowOK (arena : verified_arena.Arena level_ast.Univ) (key : U32) (parameters : Bool) : Prop :=
+  key.val < arenaLen arena ∧ (parameters = false → LevelClosedA (arenaCell arena) key)
+
+theorem UniverseRowOK.mono {before after : verified_arena.Arena level_ast.Univ} {key : U32} {flag : Bool}
+    (row : UniverseRowOK before key flag) (grows : ArenaExtends before after)
+    (beforeWF : LevelArenaWF before) (afterWF : LevelArenaWF after) : UniverseRowOK after key flag :=
+  ⟨row.1.trans_le (arenaLen_le_of_extends beforeWF.mem afterWF.mem grows), fun closed => (row.2 closed).mono grows⟩
+
+/-- Universe operands carry the live level and the parameter flag of their exact column. -/
+def UniverseOperandsOK (arena : verified_arena.Arena level_ast.Univ) (rows : parse.artifact.arena.Rows)
+    (imports : Slice parse.artifact.InstalledRows) : Prop :=
+  ∀ reference key params, LevelRowAt rows imports reference key params → UniverseRowOK arena key params
+
+def LocalUniversesOK (arena : verified_arena.Arena level_ast.Univ) (rows : parse.artifact.arena.Rows) : Prop :=
+  rows.levels.val.length = rows.level_parameters.val.length ∧
+  ∀ (i : Nat) key flag, rows.levels.val[i]? = some key → rows.level_parameters.val[i]? = some flag → UniverseRowOK arena key flag
+
+theorem LocalUniversesOK.append {arena : verified_arena.Arena level_ast.Univ} {rows : parse.artifact.arena.Rows}
+    {levelRows : alloc.vec.Vec U32} {flagRows : alloc.vec.Vec Bool} {level : U32} {flag : Bool}
+    (localOK : LocalUniversesOK arena rows) (levelOrder : levelRows.val = rows.levels.val ++ [level])
+    (flagOrder : flagRows.val = rows.level_parameters.val ++ [flag]) (new : UniverseRowOK arena level flag) :
+    LocalUniversesOK arena { rows with levels := levelRows, level_parameters := flagRows } := by
+  refine ⟨by simp [levelOrder, flagOrder, localOK.1], ?_⟩
+  intro i key param atKey atFlag
+  simp only [levelOrder, flagOrder] at atKey atFlag
+  by_cases earlier : i < rows.levels.val.length
+  · rw [List.getElem?_append_left earlier] at atKey
+    rw [List.getElem?_append_left (by rwa [← localOK.1])] at atFlag
+    exact localOK.2 _ _ _ atKey atFlag
+  · rw [List.getElem?_append_right (Nat.le_of_not_gt earlier)] at atKey
+    rw [List.getElem?_append_right (by rw [← localOK.1]; exact Nat.le_of_not_gt earlier)] at atFlag
+    rw [← localOK.1] at atFlag
+    generalize i - rows.levels.val.length = offset at atKey atFlag
+    cases offset with
+    | zero =>
+      cases Option.some.inj atKey
+      cases Option.some.inj atFlag
+      exact new
+    | succ _ => simp at atKey
+
+def ImportedUniversesOK (arena : verified_arena.Arena level_ast.Univ) (imports : Slice parse.artifact.InstalledRows) : Prop :=
+  ∀ (slot : Nat) (entry : parse.artifact.InstalledRows) (index : Usize) key flag, imports.val[slot]? = some entry →
+    entry.level index = ok (some (key, flag)) → UniverseRowOK arena key flag
+
+theorem UniverseOperandsOK.of_columns {arena : verified_arena.Arena level_ast.Univ}
+    {rows : parse.artifact.arena.Rows} {imports : Slice parse.artifact.InstalledRows}
+    (localOK : LocalUniversesOK arena rows) (imported : ImportedUniversesOK arena imports) :
+    UniverseOperandsOK arena rows imports := by
+  intro reference key flag found
+  unfold LevelRowAt at found
+  split at found
+  · unfold parse.artifact.arena.Rows.level at found
+    simp only [slice_get_usize_spec, bind_ok, alloc.vec.Vec.deref, Slice.from_val] at found
+    split at found
+    · rename_i selected keyAt
+      split at found
+      · rename_i isFlag flagAt
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective found))
+        exact localOK.2 _ _ _ keyAt flagAt
+      · cases Result.ok_injective found
+    · cases Result.ok_injective found
+  · obtain ⟨entry, present, picked⟩ := found
+    exact imported reference.slot.val entry _ key flag present picked
+
+private theorem ReadLevelFields.closed {rows : parse.artifact.arena.Rows}
+    {imports : Slice parse.artifact.InstalledRows} {tag : U8} {start tail : parse.artifact.wire.Reader}
+    {node : level_ast.Univ} {flag : Bool} (read : ReadLevelFields rows imports tag start node flag tail)
+    {arena arena' : verified_arena.Arena level_ast.Univ} (operands : UniverseOperandsOK arena rows imports)
+    (grows : ArenaExtends arena arena') {key : U32} (cell : arenaCell arena' key.val = some node)
+    (closed : flag = false) : LevelClosedA (arenaCell arena') key := by
+  cases read with
+  | zero => exact .zero cell
+  | param _ _ => cases closed
+  | succ read =>
+    obtain ⟨reference, _, found⟩ := reader_level_fields read
+    exact .succ cell ((operands _ _ _ found).2 closed |>.mono grows)
+  | binary tagValid left right =>
+    obtain ⟨leftRef, _, leftAt⟩ := reader_level_fields left
+    obtain ⟨rightRef, _, rightAt⟩ := reader_level_fields right
+    obtain ⟨leftFlag, rightFlag⟩ := Bool.or_eq_false_iff.mp closed
+    have lhs := ((operands leftRef _ _ leftAt).2 leftFlag).mono grows
+    have rhs := ((operands rightRef _ _ rightAt).2 rightFlag).mono grows
+    split at cell
+    · exact .max cell lhs rhs
+    · exact .imax cell lhs rhs
+
+/-- Reading universes preserves the arena and establishes both physical columns
+needed by the subsequent term reader. -/
+theorem LevelRowReads.universe_store {imports input reader rows entries output tail result}
+    (read : LevelRowReads imports input reader rows entries output tail result)
+    (wellFormed : LevelArenaWF input.t.u.levels) (localOK : LocalUniversesOK input.t.u.levels rows)
+    (imported : ImportedUniversesOK input.t.u.levels imports) :
+    LevelArenaWF output.t.u.levels ∧ ArenaExtends input.t.u.levels output.t.u.levels ∧
+      LocalUniversesOK output.t.u.levels result ∧ ImportedUniversesOK output.t.u.levels imports ∧
+      output.t = { input.t with u := output.t.u } := by
+  induction read with
+  | nil => exact ⟨wellFormed, ArenaExtends.refl _, localOK, imported, rfl⟩
+  | @cons input reader rows entries final tail result tag start node flag after level arena map
+      levelRows flagRows _ fields intern levelPushed flagPushed _ ih =>
+    obtain ⟨arenaWF, grows, cell⟩ := intern_spec wellFormed intern
+    have transport {key flag} (entry : UniverseRowOK input.t.u.levels key flag) : UniverseRowOK arena key flag :=
+      entry.mono grows wellFormed arenaWF
+    have new : UniverseRowOK arena level flag :=
+      ⟨arenaCell_some_lt arenaWF.mem cell, fields.closed (.of_columns localOK imported) grows cell⟩
+    have prior : LocalUniversesOK arena rows :=
+      ⟨localOK.1, fun i key flag found parameter => transport (localOK.2 i key flag found parameter)⟩
+    have localNext := prior.append (vec_push_val levelPushed) (vec_push_val flagPushed) new
+    obtain ⟨final, growth, localFinal, importsFinal, terms⟩ :=
+      ih arenaWF localNext (fun slot entry index key flag found selected => transport (imported slot entry index key flag found selected))
+    exact ⟨final, grows.trans growth, localFinal, importsFinal, terms⟩
 
 end Layered.Check.ModuleCodec
