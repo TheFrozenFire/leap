@@ -155,8 +155,9 @@ theorem intern_name_lookup {ev ev' : env.Environment} {key : env.NameKey} {n : U
 /-- Interning a name keeps the cache: the declarations, the install counter, the context and the views stay,
 and a text that changes its lookup was unbound and is now bound to a fresh name without a declaration. -/
 theorem cached_intern {inp : parse.Input} {ev' : env.Environment} {key : env.NameKey} {n : U32}
-    {rows : U32 → Option env.Decl} (h : CachedContextOK inp) (hnt : NameTablesOK inp.env)
-    (hflat : inp.env.name_map.flat = none) (hE : EnvOK inp.t inp.env inp.context rows)
+    {rows : U32 → Option env.Decl} {ctx : synthetic.Context} (h : CachedContextOK inp)
+    (hnt : NameTablesOK inp.env)
+    (hflat : inp.env.name_map.flat = none) (hE : EnvOK inp.t inp.env ctx rows)
     (hloc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash inp.views.«local» = Result.ok 0#usize)
     (hrun : env.Environment.intern_name inp.env key = Result.ok (n, ev')) :
@@ -183,8 +184,9 @@ theorem cached_intern {inp : parse.Input} {ev' : env.Environment} {key : env.Nam
 
 /-- `parse.Input.str_name` keeps the cache. -/
 theorem cached_str_name {inp inp' : parse.Input} {pre n : U32} {part : Str} {rows : U32 → Option env.Decl}
+    {ctx : synthetic.Context}
     (h : CachedContextOK inp) (hnt : NameTablesOK inp.env) (hflat : inp.env.name_map.flat = none)
-    (hE : EnvOK inp.t inp.env inp.context rows)
+    (hE : EnvOK inp.t inp.env ctx rows)
     (hloc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash inp.views.«local» = Result.ok 0#usize)
     (hrun : parse.Input.str_name inp pre part = Result.ok (n, inp')) : CachedContextOK inp' := by
@@ -197,9 +199,9 @@ theorem cached_str_name {inp inp' : parse.Input} {pre n : U32} {part : Str} {row
 
 /-- `parse.Input.num_name` keeps the cache. -/
 theorem cached_num_name {inp inp' : parse.Input} {pre n : U32} {part : num_bigint.biguint.BigUint}
-    {rows : U32 → Option env.Decl}
+    {rows : U32 → Option env.Decl} {ctx : synthetic.Context}
     (h : CachedContextOK inp) (hnt : NameTablesOK inp.env) (hflat : inp.env.name_map.flat = none)
-    (hE : EnvOK inp.t inp.env inp.context rows)
+    (hE : EnvOK inp.t inp.env ctx rows)
     (hloc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash inp.views.«local» = Result.ok 0#usize)
     (hrun : parse.Input.num_name inp pre part = Result.ok (n, inp')) : CachedContextOK inp' := by
