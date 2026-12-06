@@ -207,6 +207,8 @@ structure JobOf (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.Input) 
   dead : s.job.context.live = false ∧ s.job.context.generation.val ≤ inp.generations.val
   known : KnownResolutions inp.env s.job.context s.job.context.known
   env : EnvOK inp.t inp.env s.job.context rows
+  /-- The job's type and submitted value are closed terms of the input, theorem and opaque bodies included. -/
+  closed : TermClosed inp.t s.job.decl.ty ∧ ∀ e ∈ s.job.value.toList, TermClosed inp.t e
   dependencies : ∀ e ∈ s.job.decl.ty :: s.job.value.toList, ∀ n,
     (∃ x, Below index (av s.q.captured.preArenas) e x ∧
       ((∃ ls, (av s.q.captured.preArenas).node (index x) = some (.const n ls)) ∨
