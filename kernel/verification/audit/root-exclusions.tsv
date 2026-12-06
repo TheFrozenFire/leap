@@ -1,0 +1,16 @@
+module	reason	build_or_check
+Kernel.FunsExternal_Template	Extractor template for external function signatures.	check_external_templates.py checks linked names and digests. Its emitted Lean checks verify signatures when elaborated.
+Kernel.TypesExternal_Template	Extractor template for external type signatures.	check_external_templates.py checks linked names and digests. Its emitted Lean checks verify signatures when elaborated.
+Layered.Check.M4Artifacts	Versioned module artifact statements with archived journal and coupling interfaces.	The signed source is preserved at 114f87a9f1. The current proof build does not elaborate this module.
+Layered.Check.M4Framing	Frame lemmas for the versioned M4 module artifact interface.	Explicit Layered.Check.M4Views build on the checkpoint image.
+Layered.Check.M4Views	View frames for the versioned M4 module artifact interface.	Explicit Layered.Check.M4Views build on the checkpoint image.
+Probe.Assembly	Exploratory conditional evaluator assembly for supplied checker runs.	Manual targets in probe/README.md. No release lane checks its proof.
+Probe.Contracts	Exploratory operation contracts for the evaluator slice.	Manual targets in probe/README.md. No release lane checks its proof.
+Probe.Decode	Exploratory evaluator representation and shared postconditions.	Manual targets in probe/README.md. No release lane checks its proof.
+Probe.DecodeLemmas	Representation lemmas for the exploratory evaluator slice.	Imported by the manual targets in probe/README.md. No release lane checks its proof.
+Probe.DomainTactics	Domain tactics for the exploratory evaluator slice.	Outside the documented manual targets. No release lane checks its proof.
+Probe.Mutual	Exploratory fixed-point equations for the evaluator slice.	Manual targets in probe/README.md. No release lane checks its proof.
+Probe.OutsideSpecs	Exploratory specifications for evaluator calls.	Outside the documented manual targets. No release lane checks its proof.
+Probe.StaticStore	Exploratory static-store lemmas.	Outside the documented manual targets. No release lane checks its proof.
+Probe.Tactics	Automation for the exploratory evaluator slice.	Manual targets in probe/README.md. No release lane checks its proof.
+Probe.Witnesses	Exploratory witnesses for evaluator operations.	Outside the documented manual targets. No release lane checks its proof.
