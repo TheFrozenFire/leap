@@ -2112,7 +2112,6 @@ private theorem verify_rec_loop0_loop0_outer_eq (v us : alloc.vec.Vec U32) :
   intro loop ih iter i rhss p h
   unwind h
   all_goals first
-    | (cases h; done)
     | (simp at h; done)
     | (cases Result.ok_injective h; exact InputOuterEq.refl _)
     | (have h1 := ih _ _ _ _ h; clear_steps; simp_all only [InputOuterEq, and_self])
@@ -2134,7 +2133,6 @@ private theorem verify_rec_loop0_loop1_outer_eq (i : parse.Input) (i1 : U32) (v 
   intro loop ih iter seen r h
   unwind h
   all_goals first
-    | (cases h; done)
     | (simp at h; done)
     | (cases Result.ok_injective h; exact rfl)
     | exact ih _ _ _ h
@@ -2156,7 +2154,6 @@ private theorem verify_rec_loop0_outer_eq :
   intro loop ih iter input i v i1 ap ai am an rules ak i2 b b1 o v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 o1 s s1 r h
   unwind h using [verify_rec_loop0_loop0_outer_eq', verify_rec_loop0_loop1_outer_eq']
   all_goals first
-    | (cases h; done)
     | (simp at h; done)
     | (cases Result.ok_injective h; exact InputOuterEq.refl _)
     | (apply ih; exact h)
@@ -2175,7 +2172,6 @@ private theorem verify_rec_outer_eq {input : parse.Input} {actual : inductive.Re
   unfold inductive.verify_rec at h
   unwind h using [verify_rec_loop0_outer_eq']
   all_goals first
-    | (cases h; done)
     | (simp at h; done)
     | (cases Result.ok_injective h; exact InputOuterEq.refl _)
     | (cases Result.ok_injective h; clear_steps; simp_all only [InputOuterEq, Sum.elim_inl, Sum.elim_inr, id_eq, and_self])
@@ -2187,11 +2183,10 @@ private theorem verify_recs_loop0_outer_eq (generated : Slice env.Decl) (names :
   intro loop ih iter input r h
   unwind h using [verify_rec_outer_eq]
   all_goals first
-    | (cases h; done)
     | (simp at h; done)
     | (cases Result.ok_injective h; exact InputOuterEq.refl _)
-    | (have h1 := ih _ _ _ h; clear_steps; simp_all only [InputOuterEq, Sum.elim_inl, Sum.elim_inr, id_eq, and_self])
-    | (cases Result.ok_injective h; clear_steps; simp_all only [InputOuterEq, Sum.elim_inl, Sum.elim_inr, id_eq, and_self])
+    | (have h1 := ih _ _ _ h; clear_steps; simp_all only [InputOuterEq, and_self])
+    | (cases Result.ok_injective h; clear_steps; simp_all only [InputOuterEq, Sum.elim_inr, and_self])
 
 private theorem verify_recs_loop0_outer_eq' {generated names iter input r}
     (h : inductive.verify_recs_loop0 generated names iter input = Result.ok r) :
@@ -2205,7 +2200,6 @@ private theorem declare_supplied_loop_outer_eq (generated : Slice env.Decl) :
   intro loop ih iter input out h
   unwind h using [inductive_replace_outer_eq]
   all_goals first
-    | (cases h; done)
     | (simp at h; done)
     | (cases Result.ok_injective h; exact InputOuterEq.refl _)
     | (have h1 := ih _ _ _ h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
@@ -2224,7 +2218,6 @@ theorem verify_recs_outer_eq {input : parse.Input} {recs : Slice inductive.Rec} 
   unfold inductive.verify_recs at h
   unwind h using [verify_recs_loop0_outer_eq', declare_supplied_outer_eq]
   all_goals first
-    | (cases h; done)
     | (simp at h; done)
     | (cases Result.ok_injective h; exact InputOuterEq.refl _)
     | (cases Result.ok_injective h; clear_steps; simp_all only [InputOuterEq, Sum.elim_inl, Sum.elim_inr, id_eq, and_self])
