@@ -868,7 +868,10 @@ theorem writer_finish {W : Type} {wi : Kernel.core.io.write.Write W}
       Kernel.flat.writer.Writer.finish_loop0 wi si x count source = Result.ok (.Ok w) →
       abs w = ⟨headerBytes 0x3da3e0a326dbb57d#u64 source (u64of count.val) (secLens (closedSecs done cur)) ++
         writerBody (closedSecs done cur) List.nil,
-        ((secLens (closedSecs done cur)).foldl alignStep (u64of 632)).val⟩ := by
+        ((secLens (closedSecs done cur)).foldl alignStep (u64of 632)).val⟩ ∧
+      (closedSecs done cur).length = 17 ∧
+      ∀ i (h : i < (closedSecs done cur).length),
+        ((closedSecs done cur)[i].length % 2 ^ 64) % widths.getD i 0 = 0 := by
   intro k
   induction k with
   | zero =>
@@ -879,7 +882,7 @@ theorem writer_finish {W : Type} {wi : Kernel.core.io.write.Write W}
     subst hcur
     unfold closedSecs
     rw [openAt_le (by omega)]
-    exact writer_finish_header hs hx h17 h
+    exact ⟨writer_finish_header hs hx h17 h, h17, hx.integral⟩
   | succ k ih =>
     intro x done cur w hk hx h
     have hc := hx.current
@@ -897,6 +900,8 @@ theorem writer_finish {W : Type} {wi : Kernel.core.io.write.Write W}
     unfold closedSecs at this ⊢
     rwa [openAt_step (by omega)] at this
 
+/-- What a finished writer leaves on its sink: the header and the padded sections, seventeen of
+them, each of whole records. -/
 theorem writer_finish_ok {W : Type} {wi : Kernel.core.io.write.Write W}
     {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
     {count : Usize} {source : U64 × U64} {x : Kernel.flat.writer.Writer W} {done : List (List U8)}
@@ -904,9 +909,11 @@ theorem writer_finish_ok {W : Type} {wi : Kernel.core.io.write.Write W}
     (h : Kernel.flat.writer.Writer.finish wi si x count source = Result.ok (.Ok w)) :
     abs w = ⟨headerBytes 0x3da3e0a326dbb57d#u64 source (u64of count.val) (secLens (closedSecs done cur)) ++
         writerBody (closedSecs done cur) List.nil,
-        ((secLens (closedSecs done cur)).foldl alignStep (u64of 632)).val⟩ :=
+        ((secLens (closedSecs done cur)).foldl alignStep (u64of 632)).val⟩ ∧
+      (closedSecs done cur).length = 17 ∧
+      ∀ i (h : i < (closedSecs done cur).length),
+        ((closedSecs done cur)[i].length % 2 ^ 64) % widths.getD i 0 = 0 :=
   writer_finish hs _ x done cur w rfl hx h
-
 
 /-! ### Reading the stream back -/
 
