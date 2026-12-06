@@ -295,7 +295,7 @@ theorem InputCore.restore (hArc : ArcGetMutLaw) {self1 inpC inp' : parse.Input} 
     arenaVals_eq_of_cells hc.levels.mem hlwT.mem hcLT
   obtain ⟨hmN, hmL⟩ := terms_checkpoint_spec hcC.store.terms.nodesWF hcC.levels.mem hcpT
   obtain ⟨hok1, hlw1, hinst1, hrN, -, hrL⟩ :=
-    terms_rewind_restores hArc hcC.store hcC.levels hokT hlwT (hvN ▸ hpN) (hvM ▸ hpM) (hvL ▸ hpL) hmN hmL hrw
+    terms_rewind_restores hArc.base hcC.store hcC.levels hokT hlwT (hvN ▸ hpN) (hvM ▸ hpM) (hvL ▸ hpL) hmN hmL hrw
   have hcN : ∀ i, arenaCell t1.scope.nodes i = arenaCell inpC.t.scope.nodes i := fun i => by
     rw [arenaCell_eq_vals hok1.terms.nodesWF, arenaCell_eq_vals hcC.store.terms.nodesWF, hrN]
   have hcL : ∀ i, arenaCell t1.u.levels i = arenaCell inpC.t.u.levels i := fun i => by
