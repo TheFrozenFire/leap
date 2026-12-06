@@ -1,7 +1,7 @@
 import Layered.Check.KnownResolutions
 import Layered.Check.Iter
 import Layered.Check.EnvOKSteps
-import Layered.Check.EnvNames
+import Layered.Check.ViewRoutes
 
 /-! # The spelling cache at a package context capture -/
 
@@ -294,52 +294,186 @@ private theorem reserved_spelling {text : Str} (member : text ∈ reservedTexts)
   · refine ⟨3, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
   · refine ⟨2, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
 
-/-- On an idle view the spelling lookup filters the name map by presence of a declaration. -/
-private theorem idle_spelling {inp : parse.Input} {text : Str} {rows : U32 → Option env.Decl}
-    (envRows : EnvRows inp.env rows) (unpacked : inp.env.name_map.flat = none)
-    (idle : inp.views.current = none)
+theorem nameGet_total {ev : env.Environment} (unpacked : ev.name_map.flat = none) (text : Str) :
+    ∃ o, nameGet ev text = ok o := by
+  unfold nameGet storage.Map.get
+  simp only [alloc.sync.Arc.deref]
+  rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str _ text, bind_ok]
+  cases ((ev.name_map.local.contents.entries.find? (fun p => decide (id p.1 = text))).map Prod.snd) with
+  | none => exact ⟨none, by simp [unpacked, core.option.Option.is_none]⟩
+  | some v => exact ⟨some v, rfl⟩
+
+/-- All fixed raw spelling keys have a returning view route. Requiring
+visibility even for an absent identity-routed key makes this fact
+independent of the row table while provisional declarations are added. -/
+def SpellingRouteTotal (inp : parse.Input) : Prop :=
+  ∀ text, SpellingText text → ∀ key, nameGet inp.env text = ok (some key) →
+    ∃ routed, parse.views.Input.visible_constant inp key = ok routed ∧
+      (routed = key → ∃ visible, parse.views.ModuleViews.visible inp.views key = ok visible)
+
+theorem SpellingRouteTotal.idle {inp : parse.Input} (idle : inp.views.current = none)
     (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize) :
-    ∃ o, parse.views.Input.spelling inp text = ok o ∧
-      (∀ n, o = some n → nameGet inp.env text = ok (some n)) := by
-  classical
-  have total : ∃ o, nameGet inp.env text = ok o := by
-    unfold nameGet storage.Map.get
-    simp only [alloc.sync.Arc.deref]
-    rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str _ text, bind_ok]
-    cases ((inp.env.name_map.local.contents.entries.find? (fun p => decide (id p.1 = text))).map Prod.snd) with
-    | none => exact ⟨none, by simp [unpacked, core.option.Option.is_none]⟩
-    | some v => exact ⟨some v, rfl⟩
-  obtain ⟨o, lookup⟩ := total
+    SpellingRouteTotal inp := by
+  intro _ _ key _
+  exact ⟨key, by simp [parse.views.Input.visible_constant, localLen, bind_ok],
+    fun _ => ⟨true, by simp [parse.views.ModuleViews.visible, idle]⟩⟩
+
+/-- The active view's route is total when the local routing map is unpacked
+and the owner lookup and occupied closure read return at each needed key. -/
+theorem SpellingRouteTotal.of_owner_lookup {inp : parse.Input} (localMap : inp.views.local.flat = none)
+    (ownerLookup : ∀ text, SpellingText text → ∀ key, nameGet inp.env text = ok (some key) →
+      ∃ entry, storage.packed.OwnerMap.lookup_entry inp.views.owners key = ok entry)
+    (closure : ∀ current, inp.views.current = some current →
+      ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index inp.views.closures
+        (UScalar.cast .Usize current) = ok words) :
+    SpellingRouteTotal inp := by
+  intro text fixed key raw
+  obtain ⟨routed, read⟩ := visible_constant_total localMap key
+  exact ⟨routed, read, fun _ => visible_total (ownerLookup text fixed key raw) closure⟩
+
+/-- The owner overlay can fall through to the mapped index. A decoded
+index with words supplies a return for every key, including a miss. -/
+theorem owner_lookup_total {owners : storage.packed.OwnerMap}
+    (index : ∀ base, owners.base = some base → ∃ words, (alloc.sync.Arc.deref base).readDeclIndex () = ok words)
+    (key : U32) : ∃ entry, storage.packed.OwnerMap.lookup_entry owners key = ok entry := by
+  unfold storage.packed.OwnerMap.lookup_entry
+  rw [hashmap_get _ core.cmp.EqU32 U32.Insts.CoreHashHash (f := id) (fun _ => rfl)
+    U32.Insts.CoreHashHash lawfulEq_u32 owners.local key, bind_ok]
+  simp only [id_eq]
+  cases ((owners.local.contents.entries.find? fun p => decide (p.1 = key)).map Prod.snd) with
+  | some entry => exact ⟨some entry, rfl⟩
+  | none =>
+    cases baseAt : owners.base with
+    | none => exact ⟨none, by simp [core.option.Option.as_ref, bind_ok]⟩
+    | some base =>
+      obtain ⟨words, buffer⟩ := index base baseAt
+      change base.readDeclIndex () = ok words at buffer
+      simp only [core.option.Option.as_ref, bind_ok, lift, alloc.sync.Arc.deref,
+        storage.packed.MappedOwnerBase.get]
+      rw [buffer, bind_ok]
+      exact ⟨_, rfl⟩
+
+theorem SpellingRouteTotal.of_owner_data {inp : parse.Input}
+    (localMap : inp.views.local.flat = none)
+    (index : ∀ base, inp.views.owners.base = some base →
+      ∃ words, (alloc.sync.Arc.deref base).readDeclIndex () = ok words)
+    (closure : ∀ current, inp.views.current = some current →
+      ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index inp.views.closures
+        (UScalar.cast .Usize current) = ok words) :
+    SpellingRouteTotal inp :=
+  .of_owner_lookup localMap (fun _ _ key _ => owner_lookup_total index key) closure
+
+theorem SpellingRouteTotal.of_frame {before after : parse.Input} (route : SpellingRouteTotal before)
+    (views : after.views = before.views)
+    (lookupFrame : ∀ text, SpellingText text → nameGet after.env text = nameGet before.env text) :
+    SpellingRouteTotal after := by
+  intro text fixed key lookup
+  obtain ⟨routed, atRoute, atVisibility⟩ := route text fixed key (by rw [← lookupFrame text fixed]; exact lookup)
+  refine ⟨routed, ?_, fun same => views.symm ▸ atVisibility same⟩
+  unfold parse.views.Input.visible_constant at atRoute ⊢
+  rwa [views]
+
+/-- Resolve a raw spelling key in the actual view and declaration table. -/
+noncomputable def spellingWithRows (inp : parse.Input) (rows : U32 → Option env.Decl) :
+    Option U32 → Result (Option U32)
+  | none => ok none
+  | some key => do
+    let routed ← parse.views.Input.visible_constant inp key
+    if routed = key then
+      if (rows key).isSome then
+        let visible ← parse.views.ModuleViews.visible inp.views key
+        core.bool.Bool.then_some visible key
+      else ok none
+    else ok none
+
+/-- Spelling returns the exact raw key when the view routes it to itself
+and the declaration exists and is visible. -/
+theorem spelling_rows {inp : parse.Input} {text : Str} {rows : U32 → Option env.Decl} {raw : Option U32}
+    (table : EnvRows inp.env rows) (lookup : nameGet inp.env text = ok raw) :
+    parse.views.Input.spelling inp text = spellingWithRows inp rows raw := by
   unfold parse.views.Input.spelling
   simp only [env.Environment.impl.name_map, bind_ok]
-  rw [show storage.Map.get _ _ _ _ _ _ _ _ _ = ok o from lookup, bind_ok]
-  cases o with
-  | none => exact ⟨none, rfl, by simp⟩
-  | some val =>
-    simp only [parse.views.Input.visible_constant, localLen, bind_ok, ↓reduceIte,
-      env.Environment.impl.decls, storage.Map.contains_key, alloc.sync.Arc.deref]
-    have row := envRows.map val
-    unfold lookupDeclInMap at row
-    rw [row, bind_ok]
-    cases rows val <;> simp [parse.views.ModuleViews.visible, idle, core.bool.Bool.then_some, lookup]
+  rw [show storage.Map.get _ _ _ _ _ _ _ _ _ = ok raw from lookup, bind_ok]
+  cases raw with
+  | none => rfl
+  | some key =>
+    have present : storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+        (alloc.sync.Arc.deref inp.env.decls) key = ok (rows key).isSome := by
+      unfold storage.Map.contains_key
+      have read := table.map key
+      unfold lookupDeclInMap at read
+      simp only [alloc.sync.Arc.deref]
+      rw [read, bind_ok]
+      cases rows key <;> rfl
+    simp only [env.Environment.impl.decls, bind_ok, present, core.bool.Bool.then_some]
+    rfl
+
+theorem spelling_positive {inp : parse.Input} {text : Str} {rows : U32 → Option env.Decl} {key : U32}
+    (table : EnvRows inp.env rows) (read : parse.views.Input.spelling inp text = ok (some key)) :
+    nameGet inp.env text = ok (some key) ∧ (rows key).isSome ∧
+      parse.views.Input.visible_constant inp key = ok key ∧ parse.views.ModuleViews.visible inp.views key = ok true := by
+  have observed := read
+  unfold parse.views.Input.spelling at observed
+  simp only [env.Environment.impl.name_map, bind_ok] at observed
+  obtain ⟨raw, atRaw, _⟩ := bind_eq_ok observed
+  change nameGet inp.env text = ok raw at atRaw
+  rw [spelling_rows table atRaw] at read
+  cases raw with
+  | none => cases Result.ok_injective read
+  | some n =>
+    unfold spellingWithRows at read
+    obtain ⟨routed, route, read⟩ := bind_eq_ok read
+    split at read
+    · rename_i same
+      subst routed
+      split at read
+      · rename_i present
+        obtain ⟨visible, atVisible, read⟩ := bind_eq_ok read
+        cases visible
+        · cases Result.ok_injective read
+        · cases Option.some.inj (Result.ok_injective read)
+          exact ⟨atRaw, present, route, atVisible⟩
+      · cases Result.ok_injective read
+    · cases Result.ok_injective read
+
+theorem spelling_returns {inp : parse.Input} {rows : U32 → Option env.Decl}
+    (table : EnvRows inp.env rows) (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp)
+    {text : Str} (fixed : SpellingText text) :
+    ∃ result, parse.views.Input.spelling inp text = ok result := by
+  obtain ⟨raw, lookup⟩ := nameGet_total unpacked text
+  rw [spelling_rows table lookup]
+  cases raw with
+  | none => exact ⟨none, rfl⟩
+  | some key =>
+    obtain ⟨routed, atRoute, atVisibility⟩ := route text fixed key lookup
+    simp only [spellingWithRows, atRoute, bind_ok]
+    split
+    · rename_i same
+      split
+      · obtain ⟨visible, atVisible⟩ := atVisibility same
+        simp only [atVisible, bind_ok, core.bool.Bool.then_some]
+        exact ⟨_, rfl⟩
+      · exact ⟨none, rfl⟩
+    · exact ⟨none, rfl⟩
 
 /-- At the returned capture, positive reserved slots have the same names as in the live environment. -/
 theorem input_context_envOK {inp out : parse.Input} {ctx : synthetic.Context} {t : term.Terms} {rows}
     (live : EnvOK t inp.env synthetic.Context.LIVE rows) (cache : CachedContextOK inp)
-    (unpacked : inp.env.name_map.flat = none) (idle : inp.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
+    (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp)
     (capture : parse.views.Input.context inp = ok (ctx, out)) : EnvOK t inp.env ctx rows := by
   obtain ⟨shape, same, _⟩ := input_context_fields cache.1 capture
   obtain ⟨reset, source, cached⟩ := input_context_cached cache capture
   refine { live with reservedNamed := ?_ }
   intro text n member resolves
-  obtain ⟨o, spelling, lookup⟩ := idle_spelling (text := text) live.table unpacked idle localLen
+  obtain ⟨o, spelling⟩ := spelling_returns live.table unpacked route (reserved_spelling member)
   have sp : parse.views.Input.spelling out text = ok o := by rw [shape]; exact spelling
   have h := cached.2.2.2 reset source text (reserved_spelling member) o sp
   rw [← same, show out.env = inp.env by rw [shape], resolves] at h
-  have nameSlot := lookup n (Result.ok_injective h).symm
+  rw [← Result.ok_injective h] at spelling
+  have nameSlot := (spelling_positive live.table spelling).1
   apply live.reservedNamed text n member
   rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE]), nameSlot, bind_ok]
 
