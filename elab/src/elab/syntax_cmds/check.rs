@@ -104,9 +104,16 @@ impl Host for Checker<'_> {
         self.fresh += 1;
         hygienic(&mut self.e.m.st.names, base, self.e.module, self.fresh)
     }
+    fn quoted_name(&mut self, base: &str) -> Name {
+        hygienic(&mut self.e.m.st.names, base, self.e.module, self.fresh)
+    }
     fn take_macro_scopes(&mut self, n: usize) {
         self.fresh += n as u64;
     }
+    fn take_section_variable_scopes(&mut self) {}
+    type DeclContext = ();
+    fn enter_decl_context(&mut self, _: Name) {}
+    fn leave_decl_context(&mut self, (): ()) {}
     fn hygiene(&self) -> bool {
         self.e.m.opts.hygiene
     }

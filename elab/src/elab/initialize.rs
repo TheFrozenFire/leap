@@ -54,13 +54,15 @@ impl<C: Core> Elab<C> {
             let opaque_decl = Syntax(opaque_decl.0, reference);
             let name = self.file_decl_name(&opaque_decl)?;
             self.add_builtin_declaration_ranges(name, &opaque_decl);
+            // `elabCommand` on the sequence of the two.
+            self.take_macro_scopes(1);
             self.elab_nested_command(&init_def.to_stx())?;
             self.elab_nested_command(&opaque_decl.to_stx())
         } else {
             let mut attrs = vec![self.attr_simple("no_expose", None)];
             attrs.extend(user_attrs);
             attrs.push(self.attr_simple(attr, None));
-            let unit = self.quoted_global("Unit");
+            let unit = self.quoted_const("Unit");
             let def_mods = self.modifiers(mods.arg(0), attrs, true, &meta, &unsafe_);
             let io = self.io(unit);
             let block = self.do_block(&seq);
@@ -230,8 +232,16 @@ impl<C: Core> Elab<C> {
         Syntax::node(k, args)
     }
 
+    /// The identifier of the constant `n` as the command's quotation writes it: `n` with the command's macro scope,
+    /// preresolved to `n`.
+    fn quoted_const(&mut self, n: &str) -> Syntax {
+        let c = self.m.n(n);
+        let scoped = self.add_scope(c, self.command_scope);
+        Syntax::of_node(Node::Ident(scoped, vec![Pre::Decl(c, Vec::new())]))
+    }
+
     fn io(&mut self, ty: Syntax) -> Syntax {
-        let io = self.quoted_global("IO");
+        let io = self.quoted_const("IO");
         self.syn("Lean.Parser.Term.app", vec![io, Syntax::node(Name::ANON, vec![ty])])
     }
 
