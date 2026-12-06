@@ -119,6 +119,7 @@ partial def tyMarker (known : Known) (params : Std.HashMap FVarId String) (ty : 
     | ``Prod, #[a, b] => return s!"Prod<{← tyMarker known params a}, {← tyMarker known params b}>"
     | ``Nat, _ => return "Nat"
     | ``String, _ => return "Str"
+    | ``ByteArray, _ => return "crate::containers::ByteArray"
     | _, _ =>
       if let some t ← hasTrivialImpureStructure? n then
         let .ctorInfo ci ← getConstInfo t.ctorName | return "Any"
@@ -435,6 +436,11 @@ def dropArrows : Nat → Expr → Expr
   | n + 1, .forallE _ _ b _ => dropArrows n b
   | _, ty => ty
 
+/-- `name` if it is a constant, else the nearest of its prefixes that is one. -/
+def sourceOf (env : Environment) : Name → Option Name
+  | .anonymous => none
+  | n@(.str p _) | n@(.num p _) => if env.contains n then some n else sourceOf env p
+
 /-- The parameters (name and Rust type) and result type of `name`'s IR declaration, each at its LCNF type's marker,
 and the doc line naming its Lean type. -/
 def declTypes (known : Known) (name : Name) : MetaM (Array (String × String) × String × String) := do
@@ -446,8 +452,10 @@ def declTypes (known : Known) (name : Name) : MetaM (Array (String × String) ×
   let (ps, ret) := (ir.params, ir.resultType)
   unless mono.params.size == ps.size do
     throwError "{name}: {mono.params.size} LCNF parameters, {ps.size} in its IR"
-  -- A compiler variant (`f._redArg`) has no constant: the doc shows the type of the function it reduces.
-  let source := if env.contains name then name else name.getPrefix
+  -- A compiler variant (`f._redArg`, `f._override`, a specialization `f._at_.g.spec_0`) has no constant: the doc
+  -- shows the type of the function it comes from, the nearest prefix of its name that is a constant (the components
+  -- of a specialization after `_at_` name none).
+  let some source := sourceOf env name | throwError "{name} comes from no constant"
   -- The parameters' Lean types, the monads unfolded, when they are the IR's: where the LCNF type erases a parameter's
   -- (an `ST.Ref` is an opaque pointer there), its Lean type gives the marker.
   let typed := source == name || boxed

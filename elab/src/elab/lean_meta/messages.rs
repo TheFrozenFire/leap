@@ -974,7 +974,7 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Leap.commitSnapshotTasks (initial final) : BaseIO Unit`.
-    pub(super) fn commit_snapshot_tasks_prim[C: Core](rt: MetaHost<C>, initial: Obj<Tasks>, last: Obj<Tasks>, _w: lean_rt::typed::Erased) -> Obj {
+    pub(super) fn commit_snapshot_tasks_prim[C: Core](rt: MetaHost<C>) for lean_rt::overrides::LeapCommitSnapshotTasks => (initial, last, _w) -> Obj {
         if !initial.borrow().same(last.borrow()) {
             rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(last));
         }
@@ -984,7 +984,7 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Leap.commitMessages (initial final) : BaseIO Unit`.
-    pub(super) fn commit_prim[C: Core](rt: MetaHost<C>, initial: Obj<lean::MessageLog>, last: Obj<lean::MessageLog>, _w: lean_rt::typed::Erased) -> Obj {
+    pub(super) fn commit_prim[C: Core](rt: MetaHost<C>) for lean_rt::overrides::LeapCommitMessages => (initial, last, _w) -> Obj {
         // Governs only the cost of importing a new immutable value. Equal contents at two addresses
         // take the same path as a changed log and produce the same messages.
         if !initial.borrow().same(last.borrow()) {

@@ -167,7 +167,7 @@ pub struct MetaHost<C: Core> {
     pub(in crate::elab) deprecated_args: FxHashMap<crate::name::Name, Vec<(crate::name::Name, Option<crate::name::Name>)>>,
     /// The Lean terms info tree conversions made of the module's lasting terms (`Store::is_lasting`: stable, without
     /// variables), each holding one reference, for the conversions of later commands.
-    pub(in crate::elab) info_lasting_exprs: FxHashMap<u32, Obj>,
+    pub(in crate::elab) info_lasting_exprs: FxHashMap<u32, Obj<lean_rt::views::Expr>>,
     /// The module's linter step so far (`lean_meta_frontend_linters`): instructions converting its info trees, and
     /// running Lean's linters on them.
     pub(in crate::elab) linter_instructions: [u64; 2],
@@ -1748,7 +1748,7 @@ impl<C: Core> Meta<C> {
         let methods = [("expandMacro?", 3), ("getCurrNamespace", 2), ("hasDecl", 3), ("resolveNamespace", 3), ("resolveGlobalName", 3)]
             .map(|(m, arity)| closure_of(rt.fun_id(mk_name(&format!("leap.macro.{m}"))), arity, Vec::new()));
         let methods = Obj::ctor(0, methods, 0);
-        mark_persistent(methods.borrow().raw());
+        methods.mark_persistent();
         rt.host.macro_methods = methods;
         let ectors = ["bvar", "fvar", "mvar", "sort", "const", "app", "lam", "forallE", "letE", "lit", "mdata", "proj"];
         for (i, c) in ectors.iter().enumerate() {
@@ -2287,7 +2287,7 @@ impl<C: Core> Meta<C> {
             Some(t) => Obj::some(boundary::lean_expr(&mut rt.host, t)),
         };
         let elab_fn = closure(rt, f).map_err(tr)?;
-        let env0 = env::State::retain(spec.borrow().env().raw());
+        let env0 = env::State(spec.borrow().env().to_owned().into_raw());
         let roots = rt.host.term_states.roots();
         let r = lean_rt::calls::run_term(rt, spec, elab_fn, stx, expected, lean_rt::typed::Erased);
         boundary::end_term_state_roots(rt, roots);
@@ -2328,7 +2328,7 @@ impl<C: Core> Meta<C> {
         if let Some(p) = &mut rt.profile {
             p.reset();
         }
-        let env0 = env::State::retain(spec.borrow().env().raw());
+        let env0 = env::State(spec.borrow().env().to_owned().into_raw());
         let roots = rt.host.term_states.roots();
         let recover = rt.elab().tactic_recover;
         let r = lean_rt::calls::run_tactic(rt, spec, tac, elaborator, stx, gl, recover, lean_rt::typed::Erased);
@@ -3599,9 +3599,7 @@ pub fn native_env(args: &[String]) {
     let dir = lib.parent().unwrap();
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     let lock = std::fs::File::create(lib.with_extension("lock")).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-    if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) } != 0 {
-        panic!("locking {}: {}", dir.display(), std::io::Error::last_os_error());
-    }
+    lock.lock().unwrap_or_else(|e| panic!("locking {}: {e}", dir.display()));
     if !lean_native::used(&lib) {
         let names: Vec<String> = toolchain_images(&path).into_iter().map(|(name, _)| name).collect();
         // The functions the runtime does not run from their IR: those the meta layer registers, over every toolchain module.
@@ -4593,7 +4591,7 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn lean_meta_lsp_msg_to_interactive_diag(
         &mut self,
-        file_map: O,
+        file_map: Ref<'_>,
         msg: &crate::elab::log::Message,
         start_byte: usize,
         end_byte: Option<usize>,
@@ -4603,7 +4601,7 @@ impl<C: Core> Elab<C> {
             return Err("meta layer unavailable".into());
         };
         if let Some(lm) = &msg.lean {
-            return lsp_server::msg_to_interactive_diag(&mut meta.rt, file_map, lm.message().raw(), has_widgets);
+            return lsp_server::msg_to_interactive_diag(&mut meta.rt, file_map, lm.message(), has_widgets);
         }
         // Materialize a `Lean.Message` for native-only diagnostics (parse errors, kernel refusals, etc.).
         let rt = &mut meta.rt;
@@ -4617,14 +4615,14 @@ impl<C: Core> Elab<C> {
             m.set_is_silent(true);
         }
         let m = m.into_obj();
-        lsp_server::msg_to_interactive_diag(rt, file_map, m.borrow().raw(), has_widgets)
+        lsp_server::msg_to_interactive_diag(rt, file_map, m.borrow(), has_widgets)
     }
 
     pub(crate) fn lean_meta_lsp_mk_snap_input(
         &mut self,
-        stx: O,
+        stx: Ref<'_>,
         end_pos: usize,
-        env_obj: O,
+        env_obj: Ref<'_>,
         trees: &[crate::elab::info_tree::LeanTree],
     ) -> Result<lean_rt::obj::Obj, String> {
         let Some(mut meta) = Meta::enter(self) else {
@@ -4635,7 +4633,7 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn lean_meta_lsp_mk_sticky_diag(
         &mut self,
-        file_map: O,
+        file_map: Ref<'_>,
         msg: &str,
     ) -> Result<lean_rt::obj::Obj, String> {
         let Some(mut meta) = Meta::enter(self) else {
@@ -4650,11 +4648,11 @@ impl<C: Core> Elab<C> {
         uri: &str,
         mod_name: &str,
         version: i64,
-        file_map: O,
-        header: O,
-        snaps: &[O],
-        diags: &[O],
-        sticky_diags: &[O],
+        file_map: Ref<'_>,
+        header: Ref<'_>,
+        snaps: &[Ref<'_>],
+        diags: &[Ref<'_>],
+        sticky_diags: &[Ref<'_>],
     ) -> Result<lean_rt::obj::Obj, String> {
         let Some(mut meta) = Meta::enter(self) else {
             return Err("meta layer unavailable".into());
@@ -4672,7 +4670,7 @@ impl<C: Core> Elab<C> {
         )
     }
 
-    pub(crate) fn lean_meta_lsp_rpc_connect(&mut self, session_id: u64, init_params: O) -> Result<String, String> {
+    pub(crate) fn lean_meta_lsp_rpc_connect(&mut self, session_id: u64, init_params: Ref<'_>) -> Result<String, String> {
         let Some(mut meta) = Meta::enter(self) else {
             return Err("meta layer unavailable".into());
         };
@@ -4693,7 +4691,7 @@ impl<C: Core> Elab<C> {
         lsp_server::rpc_release(&mut meta.rt, params_json)
     }
 
-    pub(crate) fn lean_meta_lsp_hover(&mut self, doc: O, init_params: O, params_json: &str) -> Result<String, String> {
+    pub(crate) fn lean_meta_lsp_hover(&mut self, doc: Ref<'_>, init_params: Ref<'_>, params_json: &str) -> Result<String, String> {
         let Some(mut meta) = Meta::enter(self) else {
             return Err("meta layer unavailable".into());
         };
@@ -4702,8 +4700,8 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn lean_meta_lsp_definition(
         &mut self,
-        doc: O,
-        init_params: O,
+        doc: Ref<'_>,
+        init_params: Ref<'_>,
         kind: usize,
         params_json: &str,
     ) -> Result<String, String> {
@@ -4713,7 +4711,7 @@ impl<C: Core> Elab<C> {
         lsp_server::handle_definition(&mut meta.rt, doc, init_params, kind, params_json)
     }
 
-    pub(crate) fn lean_meta_lsp_plain_goal(&mut self, doc: O, init_params: O, params_json: &str) -> Result<String, String> {
+    pub(crate) fn lean_meta_lsp_plain_goal(&mut self, doc: Ref<'_>, init_params: Ref<'_>, params_json: &str) -> Result<String, String> {
         let Some(mut meta) = Meta::enter(self) else {
             return Err("meta layer unavailable".into());
         };
@@ -4722,8 +4720,8 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn lean_meta_lsp_plain_term_goal(
         &mut self,
-        doc: O,
-        init_params: O,
+        doc: Ref<'_>,
+        init_params: Ref<'_>,
         params_json: &str,
     ) -> Result<String, String> {
         let Some(mut meta) = Meta::enter(self) else {
@@ -4732,7 +4730,7 @@ impl<C: Core> Elab<C> {
         lsp_server::handle_plain_term_goal(&mut meta.rt, doc, init_params, params_json)
     }
 
-    pub(crate) fn lean_meta_lsp_rpc_call(&mut self, doc: O, init_params: O, params_json: &str) -> Result<String, String> {
+    pub(crate) fn lean_meta_lsp_rpc_call(&mut self, doc: Ref<'_>, init_params: Ref<'_>, params_json: &str) -> Result<String, String> {
         let Some(mut meta) = Meta::enter(self) else {
             return Err("meta layer unavailable".into());
         };
@@ -4742,8 +4740,8 @@ impl<C: Core> Elab<C> {
     pub(crate) fn lean_meta_lsp_request(
         &mut self,
         fn_name: &str,
-        doc: O,
-        init_params: O,
+        doc: Ref<'_>,
+        init_params: Ref<'_>,
         params_json: &str,
     ) -> Result<String, String> {
         let Some(mut meta) = Meta::enter(self) else {
@@ -4752,7 +4750,7 @@ impl<C: Core> Elab<C> {
         lsp_server::handle_json_request(&mut meta.rt, fn_name, doc, init_params, params_json)
     }
 
-    pub(crate) fn lean_meta_lsp_collect_module_refs(&mut self, doc: O) -> Result<String, String> {
+    pub(crate) fn lean_meta_lsp_collect_module_refs(&mut self, doc: Ref<'_>) -> Result<String, String> {
         let Some(mut meta) = Meta::enter(self) else {
             return Err("meta layer unavailable".into());
         };
@@ -5112,8 +5110,7 @@ impl<C: Core> Elab<C> {
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("exponent warnings require the Lean meta layer"))?;
         let rt = &mut meta.rt;
         let result = refused.into_iter().try_for_each(|n| {
-            // SAFETY: `mk_nat` gives a `Nat`, owned.
-            let n = unsafe { Obj::from_raw(lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(n))).cast() };
+            let n = Obj::<lean_rt::view::Nat>::of_big(num_bigint::BigInt::from(n));
             messages::run_frame(rt, &reference, lctx, &[], |rt, spec| lean_rt::calls::native_exponent_warning(rt, spec, n, lean_rt::typed::Erased)).map(drop)
         });
         drop(meta);
@@ -6629,9 +6626,9 @@ impl<C: Core> Elab<C> {
 }
 
 /// The scope's `open`s as Lean's `List OpenDecl` (`simple ns except`, `explicit id declName`), the latest first.
-fn open_decls<C: Core>(h: &mut MetaHost<C>) -> O {
+fn open_decls<C: Core>(h: &mut MetaHost<C>) -> Obj<lean_rt::view::List<lean_rt::views::OpenDecl>> {
     let opens = h.elab_held().scope.opens.clone();
-    scopes::open_decls(h, &opens).into_raw()
+    scopes::open_decls(h, &opens)
 }
 
 /// A macro's failure: a trap of the meta layer, or the `Macro.Exception.error ref msg` it throws.

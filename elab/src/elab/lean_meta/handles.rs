@@ -1025,12 +1025,12 @@ pub fn mvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj<lean_rt::views::Na
     unsafe { Ref::from_raw(name).cast() }.to_owned()
 }
 /// The Lean name of the engine's universe metavariable `i`, as [`fvar_name`].
-pub fn lmvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
+pub fn lmvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj<lean_rt::views::Name> {
     if h.hs.named_levels.seen.insert(i) {
         h.hs.named_levels.log.push(i);
     }
     let name = var_name(&mut h.hs.lmvar_name, &mut h.hs.metavariable_names.levels, &mut h.hs.generated_names[2], &mut h.hs.generated_prefixes[2], "_leap_lmvar", i);
-    unsafe { Ref::from_raw(name) }.to_owned()
+    unsafe { Ref::from_raw(name).cast() }.to_owned()
 }
 
 pub(super) fn bi_byte(b: BI) -> u64 {
@@ -1198,7 +1198,7 @@ fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<Obj> 
                 (LNode::Succ(u), 0) | (LNode::Max(u, _), 0) | (LNode::IMax(u, _), 0) => level(h, u).erase(),
                 (LNode::Max(_, v), 1) | (LNode::IMax(_, v), 1) => level(h, v).erase(),
                 (LNode::Param(n), 0) => name_obj(h, n),
-                (LNode::MVar(m), 0) => lmvar_name(h, m),
+                (LNode::MVar(m), 0) => lmvar_name(h, m).erase(),
                 (n, _) => return trap(format!("field {i} of level {n:?}")),
             })
         }
