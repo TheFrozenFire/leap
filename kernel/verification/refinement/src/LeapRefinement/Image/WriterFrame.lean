@@ -41,15 +41,15 @@ theorem secView_put {done : List (List U8)} {cur bytes : List U8} {id : Nat}
         simp
       · by_cases hj3 : j < done.length + 1 + (id - done.length - 2)
         · have : j ≠ id - 1 := by omega
-          simp only [hj3, ↓reduceDIte, hj1, hj2, this, ↓reduceIte, _root_.dite_false]
+          simp only [hj3, ↓reduceDIte, hj1, hj2, this, ↓reduceIte]
           rw [List.getElem_append_right (by simp; omega)]
           simp
-        · simp only [hj3, ↓reduceDIte, hj1, hj2, _root_.dite_false, ↓reduceIte]
+        · simp only [hj3, ↓reduceDIte, hj1, hj2, ↓reduceIte]
           by_cases hj4 : j = done.length + 1 + (id - done.length - 2)
           · have : j = id - 1 := by omega
-            simp only [List.length_append, List.length_singleton, List.length_replicate, Nat.lt_irrefl,
-              ↓reduceDIte, ↓reduceIte, List.nil_append]
-            split_ifs <;> first | rfl | omega | simp_all
+            simp only [List.nil_append]
+            split_ifs
+            rfl
           · have : j ≠ id - 1 := by omega
             simp [hj4, this]
   · simp only [h1, ↓reduceIte]
@@ -61,7 +61,7 @@ theorem secView_put {done : List (List U8)} {cur bytes : List U8} {id : Nat}
     · by_cases hj2 : j = done.length
       · subst hj2; simp
       · have : j ≠ done.length + 1 - 1 := by omega
-        simp [hj1, hj2, this]
+        simp [hj1, hj2]
 
 
 /-- A writer step that changes only the sections in `S`: from any state of `x0`, `x` has a state
@@ -103,7 +103,7 @@ theorem put_frame {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.co
   intro d0 c0 hx
   obtain ⟨hge, -, hx'⟩ := writer_put hs hx h
   refine ⟨_, _, hx', openAt_length_ge, fun j hj => ?_⟩
-  rw [secView_put hge, if_neg hj]
+  rw [secView_put hge, ite_eq_right hj]
 
 theorem put_view {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.core.io.seek.Seek W}
     {abs : W → FileSink} (hs : SinkFollows wi si abs) {x x' : Kernel.flat.writer.Writer W} {id : Usize}

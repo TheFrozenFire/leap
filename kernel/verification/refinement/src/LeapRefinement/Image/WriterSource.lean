@@ -8,7 +8,7 @@ public import LeapRefinement.Image.MappedLookup
 
 The host readings of `WriterHost` say what each reading returns; these statements say when those
 readings are the cached reads the rest of the proof uses, and what the encoder's fresh branch then
-produces. They are definitions of propositions, to be proved.
+produces. `uncached_agrees`, `visit_agrees` and `fresh_writer` prove them.
 
 - `UncachedAgrees`: under the arena's layout, an uncached read of an arena whose cache is in a
   family, at a record whose page decodes, is the arena's cell.

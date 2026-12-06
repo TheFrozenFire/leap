@@ -397,22 +397,22 @@ theorem nodes_loop_frame (hs : SinkFollows wi si abs) (hlaw : UncachedReadLaw) {
         simp only [uncurry_apply_pair] at hs3
         cases r with
         | Ok u =>
-          simp only [uncurry_apply_pair] at hs3
+          simp only at hs3
           cases u
           exact Or.inl ⟨out1, _, (Result.ok_injective hs3).symm, u32s_frame hs hw⟩
         | Err e =>
-          simp only [uncurry_apply_pair] at hs3
+          simp only at hs3
           exact Or.inr ⟨_, _, (Result.ok_injective hs3).symm⟩
       · iterate 7 obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
         obtain ⟨⟨r, out1⟩, hw, hs3⟩ := bind_eq_ok hs3
         simp only [uncurry_apply_pair] at hs3
         cases r with
         | Ok u =>
-          simp only [uncurry_apply_pair] at hs3
+          simp only at hs3
           cases u
           exact Or.inl ⟨out1, _, (Result.ok_injective hs3).symm, u32s_frame hs hw⟩
         | Err e =>
-          simp only [uncurry_apply_pair] at hs3
+          simp only at hs3
           exact Or.inr ⟨_, _, (Result.ok_injective hs3).symm⟩
     obtain ⟨s4, hs4, hs1⟩ := bind_eq_ok hs1
     rcases h3 with ⟨out1, rest, rfl, hf⟩ | ⟨e, rest, rfl⟩
@@ -444,7 +444,7 @@ theorem table_loop_frame (hs : SinkFollows wi si abs) {wi1 : Kernel.core.io.writ
       SecFrame abs (· = Kernel.flat.HINT_TABLE.val - 1) out out' := by
   partial_induct Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop
   intro f ih back out bl buf offset iter val out' x h
-  simp only [uncurry_apply_pair] at h
+  simp only at h
   obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
   simp only [uncurry_apply_pair] at h
   cases o with
@@ -736,7 +736,7 @@ theorem decls_fresh (hvl : DeclVisitLaw) {inp : Kernel.parse.Input} {D : Type}
   cases r with
   | Err e => simp only at h; exact absurd (Result.ok_injective h) (by simp)
   | Ok u =>
-    simp only [uncurry_apply_pair] at h
+    simp only at h
     have hh := Result.ok_injective h
     simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hh
     obtain ⟨rfl, rfl, rfl⟩ := hh
@@ -745,7 +745,7 @@ theorem decls_fresh (hvl : DeclVisitLaw) {inp : Kernel.parse.Input} {D : Type}
 
 /-- Section `j` of a finished writer's stream is its view of section `j`. -/
 theorem closedSecs_getD {done : List (List U8)} {cur : List U8} (hle : done.length ≤ 17)
-    (hcl : done.length = 17 → cur = []) {j : Nat} (hj : j < 17) :
+    {j : Nat} (hj : j < 17) :
     (closedSecs done cur).getD j List.nil = secView done cur j := by
   unfold closedSecs openAt secView
   by_cases h1 : done.length + 1 < 18
