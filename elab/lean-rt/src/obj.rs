@@ -1789,7 +1789,7 @@ impl<'a, T> Ref<'a, T> {
     }
     /// The value as a `U`, checked to be one in its outermost object: what it holds keeps its types unchecked.
     pub fn downcast<U: crate::verified::Shape>(self) -> Result<Ref<'a, U>, String> {
-        U::shape(self.0, &mut crate::verified::Shapes::default())?;
+        U::shape(self.0, &mut crate::verified::Shapes::shallow())?;
         Ok(Ref(self.0, std::marker::PhantomData))
     }
     /// The value as a `U`, checked to be one with all it holds, as far as their types are known: for values leap did
