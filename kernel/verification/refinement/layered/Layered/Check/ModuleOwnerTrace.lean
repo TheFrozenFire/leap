@@ -335,14 +335,31 @@ theorem register_installed_native {before after : parse.Input} {names types : Sl
       after.views = { registered with installed_blocks := after.views.installed_blocks } ∧
       after.views.installed_blocks.val = registered.installed_blocks.val ++ [installed] ∧
       Layered.Check.DeclsKept before.env after.env ∧
-      DecoderNameSteps before.env after.env ∧ after.t = before.t := by
+      DecoderNameSteps before.env after.env ∧ after.t = before.t ∧
+      (types.val = [] → installed.val = names.val) := by
   unfold parse.views.Input.register_installed at call
-  obtain ⟨initial, _, call⟩ := bind_eq_ok call
+  obtain ⟨initial, copied, call⟩ := bind_eq_ok call
   obtain ⟨⟨primary, primaryKeys, endIdx⟩, primaries, call⟩ := bind_eq_ok call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨first, firstAt, call⟩ := bind_eq_ok call
   obtain ⟨⟨prepared, installed⟩, auxiliaries, call⟩ := bind_eq_ok call
   obtain ⟨registered, rows, call⟩ := bind_eq_ok call
-  obtain ⟨_, _, _, primaryTrace⟩ := Layered.Check.register_primary_recursors _ _ _ _ _ _ _ primaries
+  obtain ⟨generated, primaryVector, _, primaryTrace⟩ :=
+    Layered.Check.register_primary_recursors _ _ _ _ _ _ _ primaries
+  have nonInductive (noTypes : types.val = []) : installed.val = names.val := by
+    have noFirst : core.slice.Slice.first types = Result.ok none := by
+      unfold core.slice.Slice.first
+      simp only [noTypes]
+      rfl
+    have noFirstAt := Result.ok_injective (firstAt.symm.trans noFirst)
+    rw [noFirstAt] at auxiliaries
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective auxiliaries)
+    have noGenerated : generated = [] := by
+      rw [noTypes, List.drop_nil] at primaryTrace
+      cases primaryTrace
+      rfl
+    have cloneSpec := alloc.slice.Slice.to_vec_spec core.clone.CloneU32 names (fun _ _ => rfl)
+    rw [copied, WP.spec_ok] at cloneSpec
+    simpa only [primaryVector, noGenerated, List.append_nil] using! congrArg Slice.val cloneSpec.symm
   have preparedAt : prepared.views = before.views ∧ RegistrationFrame before prepared := by
     split at auxiliaries
     · cases Result.ok_injective auxiliaries
@@ -386,7 +403,7 @@ theorem register_installed_native {before after : parse.Input} {names types : Sl
   simp only [↓reduceIte] at call
   obtain ⟨blocks, appended, call⟩ := bind_eq_ok call
   cases Result.ok_injective call
-  exact ⟨installed, registered.views, trace, rfl, vec_push_val appended, physical⟩
+  exact ⟨installed, registered.views, trace, rfl, vec_push_val appended, physical.1, physical.2.1, physical.2.2, nonInductive⟩
 
 /-- The active writer's flattened block vector determines its numbered rows. -/
 def PendingOwnerRows (views : parse.views.ModuleViews) : Prop :=

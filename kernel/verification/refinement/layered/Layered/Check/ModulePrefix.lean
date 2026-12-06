@@ -635,7 +635,8 @@ theorem declare_native_registration {before after : parse.Input} {decl : declara
         after.views = { registered with installed_blocks := after.views.installed_blocks } ∧
         after.views.installed_blocks.val = registered.installed_blocks.val ++ [installed] ∧
         DeclsKept checked.env after.env ∧
-        DecoderNameSteps checked.env after.env ∧ after.t = checked.t) := by
+        DecoderNameSteps checked.env after.env ∧ after.t = checked.t ∧
+        (types.val = [] → installed.val = names.val)) := by
   obtain ⟨checked, _, admitted, returned | ⟨names, types, declared, _, registration⟩⟩ := declare_success_calls call
   · exact ⟨checked, admitted, (declare_inner_views_frame okSource admitted).1, .inl returned⟩
   · have views := (declare_inner_views_frame okSource admitted).1
@@ -644,8 +645,9 @@ theorem declare_native_registration {before after : parse.Input} {decl : declara
         (UScalar.cast .Usize current) = Result.ok (some identity) := by rwa [views]
     obtain ⟨installed, registered, trace, frame, vector, tables⟩ :=
       register_installed_native activeAt nativeAt registration
-    exact ⟨checked, admitted, views, .inr ⟨names, types, installed, registered, declared,
-      registration, views ▸ trace, frame, vector, tables⟩⟩
+    refine ⟨checked, admitted, views, .inr ⟨names, types, installed, registered, declared,
+      registration, views ▸ trace, frame, vector, tables.1, tables.2.1, tables.2.2.1, ?_⟩⟩
+    simpa only [alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using tables.2.2.2
 
 /-- The append to the native writing vector preserves the checked physical
 rows and assigns the new occurrences at the declaration event. -/
@@ -769,61 +771,43 @@ private theorem ModuleInputAt.after_native_registration {checked after : parse.I
     obtain ⟨row, live⟩ := entry.registryRows i e slot key ((registry i) ▸ found) selected
     exact ⟨row, (readEq key row).mpr live⟩
 
-/-- The non-queued constant arm extends the physical checker input by its
-validated row. Pending and published occurrences keep their old rows. -/
-theorem ModuleInputAt.install_uninterpreted {input checked : parse.Input}
-    {event : Nat} (entry : ModuleInputAt input event) {decl : env.Decl} {value : Option U32}
-    {theoremBody fingerprinted : Bool}
-    (uninterpreted : decl.unsafe_ = true ∨ decl.«partial» = true)
-    (plain : plainKind decl.kind)
-    (partialKind : decl.«partial» = true → ∃ value hints, decl.kind = .Definition value hints)
-    (unowned : storage.packed.OwnerMap.lookup_entry input.views.owners decl.name = Result.ok none)
-    (call : parse.Input.install input decl value theoremBody fingerprinted = Result.ok (.Ok (), checked)) :
-    ∃ row, row.name = decl.name ∧ env.Environment.get checked.env decl.name = Result.ok (.Ok row) ∧
-      ModuleInputAt checked event := by
-  obtain ⟨mid, captured, ctx, row, terms, environment, _, returned, frame, context, closed, _,
-    nameAt, _, typeAt, kindAt, _, partialAt, validate, insert⟩ := install_uninterpreted_eq uninterpreted call
-  obtain ⟨termsBefore, envBefore, _, _, outer, _⟩ := input_context_frame context
-  rw [termsBefore, frame.1, envBefore, frame.2.1] at validate
-  rw [envBefore, frame.2.1] at insert
+private theorem ModuleInputAt.insert_constant {input checked : parse.Input}
+    {event : Nat} (entry : ModuleInputAt input event) {row : env.Decl}
+    (insert : env.Environment.insert input.env row = Result.ok (.Ok (), checked.env))
+    (view : checked.views = input.views) (grow : TermsGrow input.t checked.t)
+    (closed : TermClosed input.t row.ty) (plain : plainKind row.kind)
+    (partialKind : row.«partial» = true → ∃ value hints, row.kind = .Definition value hints)
+    (unowned : storage.packed.OwnerMap.lookup_entry input.views.owners row.name = Result.ok none) :
+    env.Environment.get checked.env row.name = Result.ok (.Ok row) ∧ ModuleInputAt checked event := by
   obtain ⟨rows, table⟩ := entry.ready.rows
   obtain ⟨absent, inserted, names, nameMap, keys, interning⟩ := env_insert_rows table insert
-  rw [nameAt] at absent inserted
-  have kept : EnvRows checked.env (Function.update rows decl.name (some row)) := by rwa [returned]
-  have view : checked.views = input.views := by
-    rw [returned]
-    exact outer.2.2.2.2.1.trans frame.2.2.2.2.2.2.2.2.2.2.2.1
-  obtain ⟨store, levels, inst, nodes, growL⟩ := builtinsValidateFrame _ _ _ _ _ _ validate
-    entry.ready.store entry.ready.levels entry.ready.inst
-  have growN : ArenaExtends input.t.scope.nodes checked.t.scope.nodes := by rwa [returned]
-  have levelGrow : ArenaExtends input.t.u.levels checked.t.u.levels := by rwa [returned]
-  have freshType : TermClosed checked.t row.ty := by
-    rw [typeAt]
-    exact closed_at_growing_nodes (check_closed_ok entry.ready.store closed) growN
+  have kept := inserted
+  obtain ⟨store, levels, inst, growN, levelGrow⟩ := grow entry.ready.store entry.ready.levels entry.ready.inst
+  have freshType := closed_at_growing_nodes closed growN
   have retain key old (read : env.Environment.get input.env key = Result.ok (.Ok old)) :
       env.Environment.get checked.env key = Result.ok (.Ok old) := by
     have oldAt := (env_get_rows table key old).mp read
-    have different : key ≠ decl.name := by
+    have different : key ≠ row.name := by
       intro same
       rw [same, absent] at oldAt
       cases oldAt
     exact (env_get_rows kept key old).mpr (by rw [Function.update_of_ne different, oldAt])
   have source key current (read : env.Environment.get checked.env key = Result.ok (.Ok current)) :
-      (key = decl.name ∧ current = row) ∨ env.Environment.get input.env key = Result.ok (.Ok current) := by
+      (key = row.name ∧ current = row) ∨ env.Environment.get input.env key = Result.ok (.Ok current) := by
     have currentAt := (env_get_rows kept key current).mp read
-    by_cases same : key = decl.name
+    by_cases same : key = row.name
     · subst key
       rw [Function.update_self] at currentAt
       exact .inl ⟨rfl, (Option.some.inj currentAt).symm⟩
     · rw [Function.update_of_ne same] at currentAt
       exact .inr ((env_get_rows table key current).mpr currentAt)
-  have oldPending : decl.name ∉ input.views.installed_blocks.val.flatMap (·.val) := by
+  have oldPending : row.name ∉ input.views.installed_blocks.val.flatMap (·.val) := by
     intro member
     cases current : input.views.current with
     | none => simp [(entry.idle current).2.1] at member
     | some ordinal =>
       obtain ⟨index, selected⟩ := List.mem_iff_getElem?.mp member
-      obtain ⟨_, read, _, _⟩ := entry.pendingOwners.2 ordinal current index decl.name selected
+      obtain ⟨_, read, _, _⟩ := entry.pendingOwners.2 ordinal current index row.name selected
       rw [unowned] at read
       have impossible := Result.ok_injective read
       cases impossible
@@ -832,31 +816,29 @@ theorem ModuleInputAt.install_uninterpreted {input checked : parse.Input}
       by rw [view]; exact entry.ready.artifacts.savedDefinitions, ?_⟩
     · intro key new kind text found tag display
       rcases source key new found with ⟨_, rfl⟩ | prior
-      · rw [← kindAt, tag] at plain
+      · rw [tag] at plain
         cases plain
       · exact entry.ready.artifacts.quotients key new kind text prior tag display
     · intro block present key first
       have here : block ∈ input.views.installed_blocks.val := by rwa [view] at present
       obtain ⟨mask, group⟩ := entry.ready.artifacts.groups block here key first
-      have different : key ≠ decl.name := fun same =>
+      have different : key ≠ row.name := fun same =>
         oldPending (same ▸ List.mem_flatMap.mpr ⟨block, here, List.mem_of_getElem? first⟩)
       exact ⟨by rw [view]; exact mask, fun current tag found =>
         group current tag ((source key current found).resolve_left (fun h => different h.1))⟩
   have ready : WriterEntryReady checked := ⟨⟨_, kept⟩,
-    entry.ready.names.congr_names (by rwa [returned]) (by rwa [returned]) (by rwa [returned]) (by rwa [returned]),
-    artifacts, by rwa [returned], by rwa [returned], by rwa [returned]⟩
+    entry.ready.names.congr_names names nameMap keys interning, artifacts, store, levels, inst⟩
   have registry i : moduleMapGet checked.views.artifacts i = moduleMapGet input.views.artifacts i := by rw [view]
   obtain ⟨history, pending, live⟩ := entry.history
   obtain ⟨next, coordinate⟩ := history.transport (Nat.le_refl event) registry
-  refine ⟨row, nameAt, (env_get_rows kept _ _).mpr (by rw [Function.update_self]), ?_⟩
+  refine ⟨(env_get_rows kept _ _).mpr (by rw [Function.update_self]), ?_⟩
   refine ⟨ready, ?_, ?_, entry.universes.frame registry levelGrow entry.ready.levels ready.levels,
     entry.ownership.of_frame (view.symm ▸ ⟨rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl⟩) registry,
     view.symm ▸ entry.closureOrder, ⟨next, ?_, ?_⟩, view.symm ▸ entry.idle, view.symm ▸ entry.ordinals,
     view.symm ▸ entry.identities, view.symm ▸ entry.identityLength, view.symm ▸ entry.pendingOwners, ?_, ?_⟩
   · intro key new found flag
     rcases source key new found with ⟨_, rfl⟩ | prior
-    · obtain ⟨body, hints, shape⟩ := partialKind (partialAt.symm ▸ flag)
-      exact ⟨body, hints, kindAt.trans shape⟩
+    · exact partialKind flag
     · exact entry.partials key new prior flag
   · intro key new found
     rcases source key new found with ⟨_, rfl⟩ | prior
@@ -878,6 +860,88 @@ theorem ModuleInputAt.install_uninterpreted {input checked : parse.Input}
   · intro i e slot key found selected
     obtain ⟨old, read⟩ := entry.registryRows i e slot key ((registry i) ▸ found) selected
     exact ⟨old, retain key old read⟩
+
+/-- The non-queued constant arm extends the physical checker input by its
+validated row. Pending and published occurrences keep their old rows. -/
+theorem ModuleInputAt.install_uninterpreted {input checked : parse.Input}
+    {event : Nat} (entry : ModuleInputAt input event) {decl : env.Decl} {value : Option U32}
+    {theoremBody fingerprinted : Bool}
+    (uninterpreted : decl.unsafe_ = true ∨ decl.«partial» = true)
+    (plain : plainKind decl.kind)
+    (partialKind : decl.«partial» = true → ∃ value hints, decl.kind = .Definition value hints)
+    (unowned : storage.packed.OwnerMap.lookup_entry input.views.owners decl.name = Result.ok none)
+    (call : parse.Input.install input decl value theoremBody fingerprinted = Result.ok (.Ok (), checked)) :
+    ∃ row, row.name = decl.name ∧ row.kind = decl.kind ∧
+      env.Environment.get checked.env decl.name = Result.ok (.Ok row) ∧
+      ModuleInputAt checked event := by
+  obtain ⟨mid, captured, ctx, row, terms, environment, _, returned, frame, context, closed, _,
+    nameAt, _, typeAt, kindAt, _, partialAt, validate, insert⟩ := install_uninterpreted_eq uninterpreted call
+  obtain ⟨termsBefore, envBefore, _, _, outer, _⟩ := input_context_frame context
+  rw [termsBefore, frame.1, envBefore, frame.2.1] at validate
+  rw [envBefore, frame.2.1] at insert
+  have result : env.Environment.insert input.env row = Result.ok (.Ok (), checked.env) := by
+    rwa [returned]
+  have view : checked.views = input.views := by
+    rw [returned]
+    exact outer.2.2.2.2.1.trans frame.2.2.2.2.2.2.2.2.2.2.2.1
+  have grows : TermsGrow input.t checked.t := by
+    rw [returned]
+    exact builtinsValidateFrame _ _ _ _ _ _ validate
+  have type : TermClosed input.t row.ty := typeAt.symm ▸ check_closed_ok entry.ready.store closed
+  have part (flag : row.«partial» = true) : ∃ value hints, row.kind = .Definition value hints := by
+    rw [kindAt]
+    exact partialKind (partialAt.symm ▸ flag)
+  obtain ⟨read, reached⟩ := entry.insert_constant result view grows type (kindAt.symm ▸ plain) part
+    (nameAt.symm ▸ unowned)
+  exact ⟨row, nameAt, kindAt, nameAt ▸ read, reached⟩
+
+/-- A safe constant captures its context before inserting its row and
+queuing its job. A subsequent submission preserves that row. -/
+theorem ModuleInputAt.install_safe {input checked : parse.Input}
+    {event : Nat} (entry : ModuleInputAt input event) {decl : env.Decl} {value : Option U32}
+    {theoremBody fingerprinted : Bool}
+    (safe : decl.unsafe_ = false ∧ decl.«partial» = false)
+    (kind : decl.kind = .Axiom ∨ (∃ v hints, decl.kind = .Definition v hints ∧ value = some v) ∨ decl.kind = .Opaque)
+    (unowned : storage.packed.OwnerMap.lookup_entry input.views.owners decl.name = Result.ok none)
+    (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
+    (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    (call : parse.Input.install input decl value theoremBody fingerprinted = Result.ok (.Ok (), checked)) :
+    ∃ row, row.name = decl.name ∧ row.kind = decl.kind ∧
+      env.Environment.get checked.env decl.name = Result.ok (.Ok row) ∧
+      ModuleInputAt checked event := by
+  obtain ⟨closed, _, mid, dg, ctx, captured, identity, environment, limits, jobs, physical, context, inserted, _, finish⟩ :=
+    input_install_safe_calls entry.ready.store safe kind call
+  obtain ⟨tAt, eAt, _, _, outer, _⟩ := input_context_frame context
+  let row : env.Decl := { decl with kind := decl.kind, identity }
+  let pending : parse.Input := { captured with env := environment, jobs }
+  have view : pending.views = input.views := outer.2.2.2.2.1.trans physical.vtf.1
+  have terms : pending.t = input.t := tAt.trans physical.1
+  have insert : env.Environment.insert input.env row = Result.ok (.Ok (), pending.env) := by
+    rw [← physical.2.1, ← eAt]
+    unfold env.Environment.insert
+    simpa only [lift, alloc.sync.Arc.new, bind_ok] using inserted
+  have plain : plainKind row.kind := by
+    rcases kind with h | ⟨_, _, h, _⟩ | h <;> simp [row, h, plainKind]
+  have nonpartial (flag : row.«partial» = true) : ∃ value hints, row.kind = .Definition value hints := by
+    have impossible := safe.2.symm.trans flag
+    cases impossible
+  obtain ⟨present, reached⟩ := entry.insert_constant insert view (terms.symm ▸ TermsGrow.refl _)
+    closed plain nonpartial unowned
+  rcases finish with queued | ⟨_, _, budget, settled, submitted, returned⟩
+  · have reads : env.Environment.get checked.env decl.name = Result.ok (.Ok row) := by rwa [queued]
+    exact ⟨row, rfl, rfl, reads, reached.reframe (by rw [queued]) (by rw [queued]) (by rw [queued]) (Nat.le_refl _)⟩
+  · have pre : parse.Input.submit pending budget = Result.ok (.Ok (), settled) := submitted
+    obtain ⟨ready, view, retained, nodes, levels⟩ :=
+      reached.ready.submit arc okFrame errFrame pre
+    have result := reached.keep_rows ready (congrArg (fun v => (moduleViewFields v, decodeOwnerFields v)) view)
+      retained nodes levels (Nat.le_refl _)
+    have reads : env.Environment.get checked.env decl.name = Result.ok (.Ok row) := by
+      rw [returned]
+      exact (retained decl.name row).mpr present
+    exact ⟨row, rfl, rfl, reads, result.reframe (by rw [returned]) (by rw [returned]) (by rw [returned]) (Nat.le_refl _)⟩
 
 /-- At allocation the saved input and the actual journal entries agree.
 The checkpoint's extents are those of this returned input. -/
