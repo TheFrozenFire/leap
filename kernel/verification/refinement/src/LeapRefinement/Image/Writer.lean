@@ -474,4 +474,59 @@ theorem writer_put {W : Type} {wi : Kernel.core.io.write.Write W}
       rw [← List.getD_eq_getElem?_getD]
       exact hy.lens i hi17
 
+
+/-- The little-endian bytes of a word sequence, as `bytemuck::cast_slice` lays them out. -/
+def leBytes32 (ws : List U32) : List U8 := ws.flatMap fun w => (core.num.U32.to_le_bytes w).val
+def leBytes64 (ws : List U64) : List U8 := ws.flatMap fun w => (core.num.U64.to_le_bytes w).val
+
+theorem cast32_val {words : Slice U32} {s : Slice U8}
+    (h : bytemuck.cast_slice (Kernel.bytemuck.no_uninit.NoUninit.Blanket Kernel.U32.Insts.BytemuckPodPod)
+      (Kernel.bytemuck.anybitpattern.AnyBitPattern.Blanket Kernel.U8.Insts.BytemuckPodPod) words = Result.ok s) :
+    s.val = leBytes32 words.val := by
+  simp only [bytemuck.cast_slice, KernelModel.FlatCast.u32ToBytes, KernelModel.FlatCast.encode,
+    KernelModel.FlatCast.bounded] at h
+  split at h
+  · rename_i xs hxs
+    split at hxs
+    · cases hxs; cases Result.ok_injective h; rw [Slice.from_val]; rfl
+    · cases hxs
+  · exact absurd h fail_ne_ok
+
+theorem cast64_val {words : Slice U64} {s : Slice U8}
+    (h : bytemuck.cast_slice (Kernel.bytemuck.no_uninit.NoUninit.Blanket Kernel.U64.Insts.BytemuckPodPod)
+      (Kernel.bytemuck.anybitpattern.AnyBitPattern.Blanket Kernel.U8.Insts.BytemuckPodPod) words = Result.ok s) :
+    s.val = leBytes64 words.val := by
+  simp only [bytemuck.cast_slice, KernelModel.FlatCast.u64ToBytes, KernelModel.FlatCast.encode,
+    KernelModel.FlatCast.bounded] at h
+  split at h
+  · rename_i xs hxs
+    split at hxs
+    · cases hxs; cases Result.ok_injective h; rw [Slice.from_val]; rfl
+    · cases hxs
+  · exact absurd h fail_ne_ok
+
+theorem writer_u32s {W : Type} {wi : Kernel.core.io.write.Write W}
+    {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
+    {x x' : Kernel.flat.writer.Writer W} {done : List (List U8)} {cur : List U8} {id : Usize}
+    {words : Slice U32} (hx : WriterAt abs x done cur)
+    (h : Kernel.flat.writer.Writer.u32s wi si x id words = Result.ok (.Ok (), x')) :
+    done.length + 1 ≤ id.val ∧ id.val ≤ 17 ∧
+      WriterAt abs x' (openAt done cur id.val).1 ((openAt done cur id.val).2 ++ leBytes32 words.val) := by
+  unfold Kernel.flat.writer.Writer.u32s at h
+  obtain ⟨sb, hsb, h⟩ := bind_eq_ok h
+  rw [← cast32_val hsb]
+  exact writer_put hs hx h
+
+theorem writer_u64s {W : Type} {wi : Kernel.core.io.write.Write W}
+    {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
+    {x x' : Kernel.flat.writer.Writer W} {done : List (List U8)} {cur : List U8} {id : Usize}
+    {words : Slice U64} (hx : WriterAt abs x done cur)
+    (h : Kernel.flat.writer.Writer.u64s wi si x id words = Result.ok (.Ok (), x')) :
+    done.length + 1 ≤ id.val ∧ id.val ≤ 17 ∧
+      WriterAt abs x' (openAt done cur id.val).1 ((openAt done cur id.val).2 ++ leBytes64 words.val) := by
+  unfold Kernel.flat.writer.Writer.u64s at h
+  obtain ⟨sb, hsb, h⟩ := bind_eq_ok h
+  rw [← cast64_val hsb]
+  exact writer_put hs hx h
+
 end Leap.Image
