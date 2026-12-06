@@ -152,7 +152,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// `C.inj`, and the macro scopes Lean's proof of it and of `C.injEq` take after its statement's: one for each
-    /// equated field, and one more when a field's type depends on an earlier field.
+    /// equated field, one more when a field's type depends on an earlier field, and one for each further equated field
+    /// a later field's type depends on.
     fn mk_injective_theorem(&mut self, c: Name) -> R<Option<(Const, usize)>> {
         let saved = self.m.lctx();
         let r = (|| {
@@ -161,14 +162,22 @@ impl<C: Core> Elab<C> {
             let conj = self.mk_and(&s.eqs);
             // `mkArrow`, its binder named by `mkFreshUserName`: the statement's scope, the first.
             let xn = self.fresh_size_of_name("x");
+            // One more when a field's type depends on an earlier field, and one for each further equated field a
+            // later field's type depends on: `introSubstEq` reverts more than that field and falls back to `intro1`
+            // and `substEq`.
+            let types = s.args1.iter().map(|&a| self.m.infer(a)).collect::<R<Vec<_>>>()?;
             let mut dependent = false;
-            for (j, &a) in s.args1.iter().enumerate() {
-                let t = self.m.infer(a)?;
-                if s.args1[..j].iter().any(|&b| self.occurs_or_in_type(b, t)) {
-                    dependent = true;
+            let mut depended = 0usize;
+            for (i, (&a1, &a2)) in s.args1.iter().zip(&s.args2).enumerate() {
+                if !types[i + 1..].iter().any(|&t| self.occurs_or_in_type(a1, t)) {
+                    continue;
+                }
+                dependent = true;
+                if a1 != a2 && !self.m.is_prop(types[i])? {
+                    depended += 1;
                 }
             }
-            let scopes = s.eqs.len() + usize::from(dependent);
+            let scopes = s.eqs.len() + usize::from(dependent) + depended.saturating_sub(1);
             let hn = self.m.n("h");
             let h = self.m.push_local(hn, eq, None, BI::Default, false);
             let proof = self.inj_proof(c, &s, conj, h)?;

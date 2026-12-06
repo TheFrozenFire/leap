@@ -5811,7 +5811,6 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn publish_lean_const(&mut self, c: crate::env::Const, export: crate::modules::Exported) -> R<()> {
         let name = c.name;
-        self.note_added(name);
         // The kernel's `alreadyDeclared`: a constant of the name this module sees, as the caller's environment has
         // the module's constants.
         if self.m.sees_name_in_view(name) {

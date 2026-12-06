@@ -57,11 +57,11 @@ impl<W: Write + Seek> Writer<W> {
         while self.current <= SECTIONS {
             self.end_section()?;
         }
-        let mut header = Vec::with_capacity(HEADER as usize);
-        let mut end = HEADER;
-        for len in self.lens {
-            end = (end + len + 7) & !7;
+        let end = self.w.stream_position()?;
+        if end > isize::MAX as u64 {
+            return Err(bad("kernel base too large"));
         }
+        let mut header = Vec::with_capacity(HEADER as usize);
         header.extend_from_slice(MAGIC);
         header.extend_from_slice(&VERSION.to_le_bytes());
         header.extend_from_slice(HASH);

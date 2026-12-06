@@ -600,19 +600,23 @@ fn constructor_app_lets_runtime_exceptions_through() {
 /// Hygienic names are stock's exactly: derived instances' names (`mkInstName` elaborates their binders and type),
 /// an inductive type's constructions and default header, compilation in the declaration's quotation context (and
 /// under `Elab.async` in its task), an anonymous instance's name taking no scopes, `c₁ in c₂` as its expansion,
-/// `DecidableEq`'s field names, and a `syntax` command's parser definition. The fixture prints its macro-scoped
-/// constants; stock's `lean` prints this line.
+/// `DecidableEq`'s field names, a `syntax` command's parser definition and section variables, rules commands'
+/// definitions in their own quotation contexts, an unnamed initializer, and the injectivity proof of a structure whose
+/// field depends on two earlier fields. The fixture prints its macro-scoped constants; stock's `lean` prints this line.
 #[test]
 fn hygienic_names_take_stocks_scopes() {
     let project = check_project(&[("Aeneas", include_str!("../fixtures/macro_scope_parity.lean"))]);
     let messages = std::fs::read_to_string(project.0.join("out/Aeneas.messages")).unwrap();
     let stock = "hygienic: #[Shape.sides._@.Aeneas.3548809076._hygCtx._hyg.9, \
         Shape.sides.match_1._@.Aeneas.3548809076._hygCtx._hyg.9, \
+        _private.Aeneas.0.initFn._@.Aeneas.1612109336._hygCtx._hyg.47, \
         _private.Aeneas.0.initFn._@.Aeneas.2067713595._hygCtx._hyg.29, \
-        _private.Aeneas.0.initFn._@.Aeneas.2067713595._hygCtx._hyg.5, inst._@.Aeneas.2856133654._hygCtx._hyg.16, \
-        inst._@.Aeneas.3280892102._hygCtx._hyg.24, inst._@.Aeneas.3548809076._hygCtx._hyg.25, \
-        inst._@.Aeneas.3683263797._hygCtx._hyg.47, instImpl._@.Aeneas.2856133654._hygCtx._hyg.16, \
-        instImpl._@.Aeneas.3280892102._hygCtx._hyg.24, instImpl._@.Aeneas.3548809076._hygCtx._hyg.25, \
-        instImpl._@.Aeneas.3683263797._hygCtx._hyg.47]";
+        _private.Aeneas.0.initFn._@.Aeneas.2067713595._hygCtx._hyg.5, inst._@.Aeneas.1612109336._hygCtx._hyg.52, \
+        inst._@.Aeneas.2856133654._hygCtx._hyg.16, inst._@.Aeneas.3280892102._hygCtx._hyg.24, \
+        inst._@.Aeneas.3548809076._hygCtx._hyg.25, inst._@.Aeneas.3683263797._hygCtx._hyg.47, \
+        inst._@.Aeneas.968124086._hygCtx._hyg.21, instImpl._@.Aeneas.1612109336._hygCtx._hyg.52, \
+        instImpl._@.Aeneas.2856133654._hygCtx._hyg.16, instImpl._@.Aeneas.3280892102._hygCtx._hyg.24, \
+        instImpl._@.Aeneas.3548809076._hygCtx._hyg.25, instImpl._@.Aeneas.3683263797._hygCtx._hyg.47, \
+        instImpl._@.Aeneas.968124086._hygCtx._hyg.21]";
     assert!(messages.contains(stock), "{messages}");
 }

@@ -303,7 +303,7 @@ for n in os.listdir(S):
 if os.path.isdir(f'{H}/validate'):
     for n in os.listdir(f'{H}/validate'):
         p = f'{H}/validate/{n}'
-        if p not in worktrees and n not in ('validate-part.sh', 'validate-builds.sh'):
+        if p not in worktrees and n not in ('validate-part.sh', 'validate-builds.sh', 'project-set.sh', 'leap-toolchain.sh'):
             cands.append((newest(p), p))
 # This user's files in /tmp unused for six hours (a job's work directories there may be in use until then).
 for n in os.listdir('/tmp'):
