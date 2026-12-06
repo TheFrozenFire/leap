@@ -60,6 +60,25 @@ macro "register_simp_set" ext:ident extProc:ident id:ident : command => do
 
 register_simp_set paritySimpExt paritySimprocExt parity_simp
 
+-- Rules commands elaborate their definitions in their own quotation contexts, after the commands Lean elaborates for
+-- them; a parser's definition takes the section variables' scopes; an unnamed initializer quotes `IO Unit`; then a
+-- handler in the same expansion.
+inductive Shade where
+  | light | dark
+
+section
+variable (n : Nat)
+macro "rules_support" : command => `(
+  syntax "parity_sq " term:max : term
+  macro_rules | `(parity_sq $$x) => `($$x * $$x)
+  notation "parity⟪" x "⟫" => Nat.succ x
+  infixl:65 " +⁺ " => Nat.add
+  macro "parity_twice " x:term:max : term => `($$x + $$x)
+  initialize pure ()
+  deriving instance TypeName for Shade)
+rules_support
+end
+
 open Lean in
 #eval show CoreM Unit from do
   let names := (← getEnv).constants.map₂.toList.map (·.1) |>.filter (·.hasMacroScopes)
