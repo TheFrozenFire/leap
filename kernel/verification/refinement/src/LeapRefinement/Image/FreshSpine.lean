@@ -702,6 +702,47 @@ theorem hints_frame (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input} {nc 
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   exact hints_loop_frame hs _ _ _ _ h
 
+/-- `write_decls` over a fresh image: the visit `DeclVisitLaw` gives, run on a declaration index of
+`tn` zeros from the pool and writer it is handed. -/
+theorem decls_fresh (hvl : DeclVisitLaw) {inp : Kernel.parse.Input} {D : Type}
+    {dec : Kernel.storage.Decoder D (U32 × alloc.sync.Arc Kernel.env.Decl)} {image : alloc.sync.Arc Kernel.flat.Image}
+    {len : Usize} (hprov : MapProvAt dec image len inp.env.decls)
+    {out out' : Kernel.flat.writer.Writer W} {pool pool' : Kernel.snapshot.encode.Pools} {tn : Usize} {idx}
+    (h : Kernel.snapshot.encode.write_decls wi si out inp none pool tn = Result.ok (.Ok idx, out', pool')) :
+    ∃ (flat loc : List (U32 × alloc.sync.Arc Kernel.env.Decl)) (idx0 : alloc.vec.Vec U32)
+      (cf : Kernel.snapshot.encode.write_decls.closure W),
+      FlatVisited dec image inp.env.decls flat ∧ LocalEntries inp.env.decls loc ∧
+      idx0.val = List.replicate tn.val 0#u32 ∧
+      visitFold wi si ((flat ++ loc).mergeSort (fun a b => decide (a.1.val ≤ b.1.val)))
+        (pool, 0#usize, idx0, out) = Result.ok (.Ok (), cf) ∧
+      pool' = cf.1 ∧ out' = cf.2.2.2 ∧ idx = cf.2.2.1 := by
+  unfold Kernel.snapshot.encode.write_decls at h
+  obtain ⟨idx0, hidx0, h⟩ := bind_eq_ok h
+  simp only at h
+  obtain ⟨m, hm, h⟩ := bind_eq_ok h
+  cases Result.ok_injective hm
+  obtain ⟨⟨r, c, c0, c1, c2⟩, hv, h⟩ := bind_eq_ok h
+  simp only [uncurry_apply_pair] at h
+  obtain ⟨flat, loc, cf, hfl, hloc, hfold, hp, hw, hi⟩ := hvl dec image len wi si _ _ _ _ _ _ _ hprov hv
+  have hidx : idx0.val = List.replicate tn.val 0#u32 := by
+    unfold alloc.vec.from_elem at hidx0
+    obtain ⟨l, hl, hidx0⟩ := bind_eq_ok hidx0
+    obtain ⟨l2, hl2, pl⟩ := spec_eq_ok (List.clone_spec (l := List.replicate tn.val 0#u32)
+      (clone := core.clone.CloneU32.clone) (fun _ _ => rfl))
+    rw [hl] at hl2
+    cases Result.ok_injective hl2
+    cases Result.ok_injective hidx0
+    simp [pl.1]
+  cases r with
+  | Err e => simp only at h; exact absurd (Result.ok_injective h) (by simp)
+  | Ok u =>
+    simp only [uncurry_apply_pair] at h
+    have hh := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hh
+    obtain ⟨rfl, rfl, rfl⟩ := hh
+    cases u
+    exact ⟨flat, loc, idx0, cf, hfl, hloc, hidx, hfold, hp, hw, hi rfl⟩
+
 end frames
 
 end Leap.Image
