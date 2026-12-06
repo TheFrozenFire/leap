@@ -49,7 +49,7 @@ theorem recursive_argument_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → 
   partial_induct inductive.recursive_argument_loop
   intro loop ih c e xs e1 c1 r ck' h o hro G Δ hinv ho hmeta he
   obtain ⟨⟨r0, ck⟩, hwh, h⟩ := bind_eq_ok h
-  dsimp only at h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases r0 with
   | Err _ =>
     try simp only [bind_ok] at h
@@ -125,7 +125,7 @@ theorem recursive_argument_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → 
           obtain ⟨added, hadded⟩ := hqR.locals
           refine ⟨added, ?_⟩
           rw [hadded]; change ck2.en.locals.val ++ _ = _; rw [hloc2]; simp
-        have hxv : x.val = ck.en.locals.val.length := by rw [hxlen]; rfl
+        have hxv : x.val = ck.en.locals.val.length := by rw [hxlen]; try rfl
         have hl3 : (({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en.locals.val.length) =
             ck.en.locals.val.length + 1 := by
           change ck2.en.locals.val.length = _; rw [hloc2]; simp
@@ -174,9 +174,7 @@ theorem recursive_argument_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → 
       cases o2 with
       | none => cases Result.ok_injective hmap; cases hs'
       | some p =>
-        simp only [core.option.Option.map] at hmap
-        dsimp only at hmap
-        try simp only [bind_ok] at hmap
+        simp only [core.option.Option.map, Aeneas.Std.uncurry_apply_pair, bind_ok] at hmap
         cases Result.ok_injective hmap
         cases hs'
         exact ⟨⟨rv, hrv⟩, List.take_length, by simp⟩
@@ -262,7 +260,7 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
   partial_induct inductive.recursive_argument_loop
   intro loop ih c e xs e1 c1 r ck' h o hro G Δ hinv ho hmeta he F hFlt hLS hRS
   obtain ⟨⟨r0, ck⟩, hwh, h⟩ := bind_eq_ok h
-  dsimp only at h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases r0 with
   | Err _ =>
     try simp only [bind_ok] at h
@@ -329,7 +327,7 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
         have hlt3 : e2.val < arenaLen t3.scope.nodes := by
           obtain ⟨_, hc⟩ := rawTermDenotes_cell hsubraw
           exact arenaCell_some_lt hok3.terms.nodesWF hc
-        have hxv : x.val = ck.en.locals.val.length := by rw [hxlen]; rfl
+        have hxv : x.val = ck.en.locals.val.length := by rw [hxlen]; try rfl
         -- the scoped locals after the peel
         have hFlt1 : ∀ i, F i → i < ck.en.locals.val.length := fun i hi => by have := hFlt i hi; omega
         have hA1s : RawScoped ck.en.t.scope.nodes a1 F :=
@@ -403,9 +401,7 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
       cases o2 with
       | none => cases Result.ok_injective hmap; cases hso
       | some p =>
-        simp only [core.option.Option.map] at hmap
-        dsimp only at hmap
-        try simp only [bind_ok] at hmap
+        simp only [core.option.Option.map, Aeneas.Std.uncurry_apply_pair, bind_ok] at hmap
         cases Result.ok_injective hmap
         cases hso
         exact ⟨[], rv, List.take_length, by simp, hrv, trivial, fun i hi => .inl (hfv i hi)⟩
