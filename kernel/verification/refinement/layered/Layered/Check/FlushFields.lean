@@ -115,7 +115,8 @@ private theorem dispatch_success_fields {W Work : Type}
       exact ih iter' { a with t := t', stores := rest.stores } b work' pending' done_ run
 
 private def flushReaderFields (inp : parse.Input) :=
-  (inp.context_reset, inp.base_verdicts, inp.recording_deps, inp.dependencies, inp.string_package)
+  (inp.context_reset, inp.base_verdicts, inp.recording_deps, inp.dependencies, inp.string_package,
+    (inp.dependency_undo, inp.defer_submit, inp.names, inp.levels, inp.exprs, inp.root, inp.clique))
 
 private theorem submit_jobs_reader_fields {a b : parse.Input} {budget}
     (run : a.submit_jobs budget = Result.ok (.Ok (), b)) :
@@ -181,6 +182,19 @@ theorem flush_literal_fields
     {a b : parse.Input} (run : a.flush = Result.ok (.Ok (), b)) :
     b.recording_deps = a.recording_deps ∧ b.dependencies = a.dependencies ∧ b.string_package = a.string_package := by
   have eq := flush_reader_fields mapErr run
-  exact ⟨congrArg (fun x => x.2.2.1) eq, congrArg (fun x => x.2.2.2.1) eq, congrArg (fun x => x.2.2.2.2) eq⟩
+  exact ⟨congrArg (fun x => x.2.2.1) eq, congrArg (fun x => x.2.2.2.1) eq, congrArg (fun x => x.2.2.2.2.1) eq⟩
+
+/-- Flush keeps the dependency undo log, the submission mode, the ingest index maps, the root flag and the open mutual
+block. -/
+theorem flush_kept_fields
+    (mapErr : ∀ r t t',
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
+    {a b : parse.Input} (run : a.flush = Result.ok (.Ok (), b)) :
+    b.dependency_undo = a.dependency_undo ∧ b.defer_submit = a.defer_submit ∧
+      b.names = a.names ∧ b.levels = a.levels ∧ b.exprs = a.exprs ∧ b.root = a.root ∧ b.clique = a.clique := by
+  have eq := congrArg (fun x => x.2.2.2.2.2) (flush_reader_fields mapErr run)
+  simp only [flushReaderFields, Prod.mk.injEq] at eq
+  exact eq
 
 end Layered.Check
