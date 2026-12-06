@@ -391,7 +391,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
       List.Forall₂ (InfoIn ck'.en.t.scope.nodes ck'.en.locals) infos Is ∧ (∀ iq ∈ Is, InfoOrd iq) ∧
       qsM = Is.flatMap (fun iq => iq.1 ++ [iq.2.1, iq.2.2]) ∧
       self.minors.val = ms ∧ List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) ms Miv ∧
-      Miv.length = ctors.val.length ∧ 0 < n0 ∧
+      Miv.length = ctors.val.length ∧ Miv.length < 2 ^ 32 ∧ 0 < n0 ∧
       List.Forall₂ (fun cr x => MinorCert ck'.en.t.scope.nodes ck'.en.locals ck'.gadgets n0 self.params.val.length inds.val
         levels.val pqs (Is.map (·.2.2)) cr x.1 x.2.1 x.2.2) crs (ms.zip (cas.zip opens)) ∧
       List.Forall₂ (RuleIn self ck'.en.t.scope.nodes ck'.en.locals) (ctors.val.zip cas) Rs ∧
@@ -589,7 +589,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
       obtain ⟨n, -, hc⟩ := hc
       exact ⟨n, hc.mono hq3'.wx hq3'.ghost.locals hq3'.xN hq3'.locals hst24⟩,
     hIs.imp fun _ _ hI => hI.grow hq3'.xN hq3'.locals, fun iq hiq => (hord iq hiq).1, hqsM,
-    by rw [← hself]; simp [alloc.vec.Vec.deref], hMq.imp fun _ _ hv => hv.grow hq4'.xN hq4'.locals, hlens, hn2,
+    by rw [← hself]; simp [alloc.vec.Vec.deref], hMq.imp fun _ _ hv => hv.grow hq4'.xN hq4'.locals, hlens, hsMi, hn2,
     by rw [← hself]; simpa [alloc.vec.Vec.deref] using
       hcertsMin.imp fun _ _ hc => hc.mono hq4'.xN hq4'.locals (le_refl _) hst34,
     by rw [hL]; exact hR.imp fun _ _ hr => hr.mono hq4'.xN, hpw, hdecls, hTP⟩

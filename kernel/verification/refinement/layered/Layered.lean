@@ -85,6 +85,7 @@ import Layered.Check.QueryReclose
 import Layered.Check.QuoteMotive
 import Layered.Check.QuoteSound
 import Layered.Check.RecursorClosed
+import Layered.Check.RecursorCounts
 import Layered.Check.RecursorDeclarations
 import Layered.Check.RecursorRule
 import Layered.Check.RecursorBridge
