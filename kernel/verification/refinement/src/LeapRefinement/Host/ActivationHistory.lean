@@ -120,10 +120,6 @@ private theorem current_history {A p} {code : CodeTable A} {history n stack op n
         simpa [bracketEvents] using previous.append resume
   | draw => exact frames.skip fun a _ _ => by rw [singletonEvents, br]; simp [bracketEvents]
 
-private theorem BracketStep.monotone {A p} {code : CodeTable A} {owner : Activation p}
-    {n stack op next after} (step : BracketStep code owner n stack op next after) : n ≤ next := by
-  cases step <;> omega
-
 private theorem future_silent {A p} {code : CodeTable A} {history n stack op next after}
     (l : Label A p) (br : l.bracket = op)
     (step : BracketStep code l.activation n stack op next after)

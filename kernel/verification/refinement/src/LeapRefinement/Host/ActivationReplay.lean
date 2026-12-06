@@ -62,6 +62,10 @@ inductive BracketStep {A p} (code : CodeTable A) (owner : Activation p) :
       BracketStep code owner n (⟨⟨owner.lane,t⟩, some owner, .site DrawSite a, f⟩ :: stack)
         (some (.draw t a)) n (⟨⟨owner.lane,t⟩, some owner, .site DrawSite a, f⟩ :: stack)
 
+theorem BracketStep.monotone {A p} {code : CodeTable A} {owner : Activation p}
+    {n stack op next after} (step : BracketStep code owner n stack op next after) : n ≤ next := by
+  cases step <;> omega
+
 structure Activations {A : ABI} (code : CodeTable A) (p : Nat) where
   stack : ResourceId p .lane → List (Saved code p)
   nextTicket : Nat
