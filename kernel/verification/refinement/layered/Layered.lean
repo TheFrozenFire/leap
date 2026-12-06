@@ -125,6 +125,11 @@ import Layered.Nbe.LitInfer
 import Layered.Terms.Import
 import ReleaseAudit.Claims
 import ReleaseAudit.Coverage
+import Layered.Check.LitOcc
+import Layered.Check.StageKnown
+import Layered.Check.ValidateShape
+import Layered.Check.LitCerts
+import Layered.Check.StageGate
 
 /-!
 # Layered Verification Root Target
@@ -134,8 +139,3 @@ builds the entire layered kernel verification library in one target.
 -/
 
 #audit_library_axioms
-import Layered.Check.LitOcc
-import Layered.Check.StageKnown
-import Layered.Check.ValidateShape
-import Layered.Check.LitCerts
-import Layered.Check.StageGate
