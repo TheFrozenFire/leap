@@ -132,7 +132,7 @@ private theorem includes_total {views : parse.views.ModuleViews} {cur owner : U3
     exact ⟨_, rfl⟩
 
 theorem visible_total {views : parse.views.ModuleViews}
-    (hOwners : views.owners.base = none)
+    (ownerLookup : ∀ n, ∃ entry, storage.packed.OwnerMap.lookup_entry views.owners n = ok entry)
     (hClosure : ∀ cur, views.current = some cur →
       ∃ closure, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index views.closures
         (UScalar.cast .Usize cur) = ok closure) (n : U32) :
@@ -140,8 +140,7 @@ theorem visible_total {views : parse.views.ModuleViews}
   cases hCurrent : views.current with
   | none => exact ⟨true, by simp [parse.views.ModuleViews.visible, hCurrent]⟩
   | some cur =>
-    generalize hFind : ((views.owners.local.contents.entries.find? fun p => decide (p.1 = n)).map Prod.snd) = entry
-    have hOwner := (owner_lookup_local hOwners n).trans (congrArg ok hFind)
+    obtain ⟨entry, hOwner⟩ := ownerLookup n
     cases entry with
     | none =>
       exact ⟨true, by
@@ -240,6 +239,30 @@ theorem literal_dependencies_spellings {inp : parse.Input} {names : Slice Str}
     simp [sliceRest]
   simpa only [hRest] using literal_dependencies_loop_spellings inp iter h
 
+/-- The unpacked local map supplies a returning route for any raw key,
+including one whose declaration is still absent. -/
+theorem visible_constant_total {inp : parse.Input} (hLocal : inp.views.local.flat = none) (n : U32) :
+    ∃ dst, parse.views.Input.visible_constant inp n = ok dst := by
+  unfold parse.views.Input.visible_constant
+  have hLen : ∃ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok len := by
+    simp only [storage.Map.impl.len, hLocal, core.option.Option.is_none, Option.isNone,
+      ↓reduceIte, std.collections.hash.map.HashMap.len]
+    exact ⟨_, rfl⟩
+  obtain ⟨_, hLen⟩ := hLen
+  rw [hLen, bind_ok]
+  split
+  · exact ⟨n, rfl⟩
+  · unfold storage.Map.get
+    rw [hashmap_get _ core.cmp.EqU32 U32.Insts.CoreHashHash (f := id) (fun _ => rfl)
+      U32.Insts.CoreHashHash lawfulEq_u32 inp.views.local.local n, bind_ok]
+    cases ((inp.views.local.local.contents.entries.find? fun p => decide (id p.1 = n)).map Prod.snd) with
+    | none =>
+      exact ⟨n, by simp [hLocal, core.option.Option.is_none, core.option.OptionShared0T.copied,
+        core.option.Option.unwrap_or]⟩
+    | some dst =>
+      exact ⟨dst, by simp [core.option.OptionShared0T.copied, core.option.Option.unwrap_or]⟩
+
 theorem spelling_total {inp : parse.Input} {rows : U32 → Option env.Decl}
     (hRows : EnvRows inp.env rows)
     (hLocal : inp.views.local.flat = none) (hNames : inp.env.name_map.flat = none)
@@ -262,27 +285,7 @@ theorem spelling_total {inp : parse.Input} {rows : U32 → Option env.Decl}
   cases o with
   | none => exact ⟨none, rfl⟩
   | some n =>
-    have hRoute : ∃ dst, parse.views.Input.visible_constant inp n = ok dst := by
-      unfold parse.views.Input.visible_constant
-      have hLen : ∃ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok len := by
-        simp only [storage.Map.impl.len, hLocal, core.option.Option.is_none, Option.isNone,
-          ↓reduceIte, std.collections.hash.map.HashMap.len]
-        exact ⟨_, rfl⟩
-      obtain ⟨_, hLen⟩ := hLen
-      rw [hLen, bind_ok]
-      split
-      · exact ⟨n, rfl⟩
-      · unfold storage.Map.get
-        rw [hashmap_get _ core.cmp.EqU32 U32.Insts.CoreHashHash (f := id) (fun _ => rfl)
-          U32.Insts.CoreHashHash lawfulEq_u32 inp.views.local.local n, bind_ok]
-        cases ((inp.views.local.local.contents.entries.find? fun p => decide (id p.1 = n)).map Prod.snd) with
-        | none =>
-          exact ⟨n, by simp [hLocal, core.option.Option.is_none, core.option.OptionShared0T.copied,
-            core.option.Option.unwrap_or]⟩
-        | some dst =>
-          exact ⟨dst, by simp [core.option.OptionShared0T.copied, core.option.Option.unwrap_or]⟩
-    obtain ⟨dst, hDst⟩ := hRoute
+    obtain ⟨dst, hDst⟩ := visible_constant_total hLocal n
     dsimp only
     rw [hDst, bind_ok]
     by_cases hEq : dst = n
@@ -292,7 +295,7 @@ theorem spelling_total {inp : parse.Input} {rows : U32 → Option env.Decl}
       have hRow := hRows.map n
       unfold lookupDeclInMap at hRow
       rw [hRow, bind_ok]
-      obtain ⟨_, hVisible⟩ := visible_total hOwner hClosure n
+      obtain ⟨_, hVisible⟩ := visible_total (fun key => ⟨_, owner_lookup_local hOwner key⟩) hClosure n
       cases rows n <;> simp [hVisible, bind_ok, core.bool.Bool.then_some]
     · exact ⟨none, by simp [hEq, core.bool.Bool.then_some]⟩
 
