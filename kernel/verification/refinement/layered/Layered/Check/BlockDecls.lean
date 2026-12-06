@@ -129,7 +129,7 @@ theorem DeclsClosed.of_rows {t0 t : term.Terms} {ev0 ev : env.Environment} {ctx 
     · exact hspell nm hm (hg.str m d (old hr) root mem e s below cell nm hm)
     · exact ((hnew m d hR hr).2.2 root mem).2 nm ⟨e, below, .inr ⟨⟨s, cell⟩, hm⟩⟩
 
-/-- What `generate_nested` (`inductive.rs:2886-2934`) writes on the generated route, for members that the front of
+/-- What `generate_nested` (`inductive.rs:3069-3119`) writes on the generated route, for members that the front of
 `check_block` has checked: every row it adds is a member or a generated declaration, is neither partial nor a
 definition, and its metadata names members or generated declarations. A named obligation, taken as a hypothesis. -/
 def GenerateNestedRows : Prop :=
