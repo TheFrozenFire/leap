@@ -4304,7 +4304,8 @@ theorem inductive_add_typed_metalean_sound
     · have := fixed_display_unique hntOut (sp := `Nat.succ) (by decide) bv_natSucc (hcellO hz) hs0
       subst this
       exact hctorsInd _ (by rw [hcs]; simp)
-  have hslot1 i m (found : (knownOptions ck1.en.known)[i]? = some (some m)) : (rows m).isSome := by
+  have hslot1 (i : Nat) (m : U32) (found : (knownOptions ck1.en.known)[i]? = some (some m)) :
+      (rows m).isSome := by
     obtain ⟨text, named⟩ := knownTexts_lookup found
     exact (slot_of_spelling hE2.table hk1s i text m named found).2
   have hnew m (member : m ∈ ds.map (·.name)) : rows m = none := hfreshI m (hdsNames m member)
