@@ -16,6 +16,16 @@ open Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
 
+theorem freeIn_foldl_app {i : U32} : ∀ {xs : List RawTerm} {f : RawTerm}, FreeIn i (xs.foldl .app f) →
+    FreeIn i f ∨ ∃ x ∈ xs, FreeIn i x
+  | [], _, h => .inl h
+  | x :: xs, f, h => by
+    rcases freeIn_foldl_app (xs := xs) h with h | ⟨y, hy, h⟩
+    · rcases h with h | h
+      · exact .inl h
+      · exact .inr ⟨x, List.mem_cons_self, h⟩
+    · exact .inr ⟨y, List.mem_cons_of_mem _ hy, h⟩
+
 theorem freeIn_spine_head {i : U32} : ∀ {r : RawTerm}, FreeIn i (RawTerm.spine r).1 → FreeIn i r
   | .app f a, h => by
     simp only [RawTerm.spine] at h

@@ -18,16 +18,6 @@ namespace Layered.Check
 
 /-! ### Free locals of raw terms -/
 
-theorem freeIn_foldl_app {i : U32} : ∀ {xs : List RawTerm} {f : RawTerm}, FreeIn i (xs.foldl .app f) →
-    FreeIn i f ∨ ∃ x ∈ xs, FreeIn i x
-  | [], _, h => .inl h
-  | x :: xs, f, h => by
-    rcases freeIn_foldl_app (xs := xs) h with h | ⟨y, hy, h⟩
-    · rcases h with h | h
-      · exact .inl h
-      · exact .inr ⟨x, List.mem_cons_self, h⟩
-    · exact .inr ⟨y, List.mem_cons_of_mem _ hy, h⟩
-
 theorem freeIn_frees {i : U32} {qs : List (U32 × RawTerm)} {x : RawTerm}
     (hx : x ∈ qs.map fun q => RawTerm.free q.1) (h : FreeIn i x) : ∃ q ∈ qs, q.1 = i := by
   obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
