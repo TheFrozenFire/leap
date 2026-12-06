@@ -166,5 +166,5 @@ for name in ("TypesExternal.lean", "FunsExternal.lean"):
 PY
 
 if [[ "$mode" == whole && "$apply_probe_patches" -eq 0 ]]; then
-  python3 "$refinement/scripts/check_loader_values.py"
+  python3 "$refinement/scripts/check_external_values.py" "$refinement/.lake/build/external-values"
 fi

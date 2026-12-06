@@ -20,8 +20,8 @@ storage.page_cache.Pages.get	storage/page_cache.rs	self.cache[super_idx].get_or_
 storage.page_cache.Pages.get	storage/page_cache.rs	sub[sub_idx].get_or_init	decoded page
 
 [counts]
-template.types=47  template.funs=557  template.closure_mono=0  model.internal_axioms=2  model.internal_opaques=3  m1_m3.callsites=3686  unclassified=0
-callsites.m1_m3: total=3686  D=3403  H=245  I=17  O=21  U=0
+template.types=47  template.funs=557  template.closure_mono=0  model.internal_axioms=2  model.internal_opaques=3  m1_m3.callsites=3692  unclassified=0
+callsites.m1_m3: total=3692  D=3409  H=245  I=17  O=21  U=0
 closure.m1_public:
   type          reachable= 25  D= 21  H=  1  I=  1  O=  2  U=  0
   fun           reachable=274  D=244  H= 19  I=  4  O=  7  U=  0
@@ -50,7 +50,7 @@ fe6e155aa5d241388ecee0f95455751e3f6643f7849955e877cf4b34f8d7c782  generated/Kern
 95fa82e21e482a6aa7ff2f711b6310cce7feda71023b8475c3f678f41d202635  generated/Kernel/Types.lean
 c139858095f7360150166305a0b1befcbc2b8c5d2b7f6cecfd5526f9710e4f74  generated/Kernel/TypesExternal.lean
 39e1fe0efdeb3090d9ab499ab332820a22bbd21e2cebb7fa70e644fd89b40425  generated/Kernel/TypesExternal_Template.lean
-0922adcf094d2325b28dfaa98611591b4fcb2875db39d67a2f05cc2f9148f730  inventory/m1-callsites.tsv
+a0df1f594855754366d49e46476a45284c648769cf169b986e7932185f5db6e3  inventory/m1-callsites.tsv
 475cd5a24438d78e00899dbb766deb9874c72402e1cc80008018acc2b31d56da  inventory/m1-closure.tsv
 e3351cf4496ea718f62955f0392477a96291f76fc0eb6dd5139341f9c748a7d3  models/KernelModel/BigUint.lean
 129662aa592dddef1709a9f78ae56fc1a1811826b4c1394c47dd7c4ff8fda90b  models/KernelModel/BigUintTypes.lean
@@ -62,7 +62,7 @@ ea14c2e6ef96e129e6fd5d1e0461fdcfc2835344704609f99e48e8ac5d038708  models/KernelM
 70d5450579809f92577507b16bd0b522bf5dfa1bc600b2b6b924159143d43d50  models/KernelModel/Packed.lean
 32f7bc0ff6ab2f05ba97938b8b5c3a7d1eb0c030cd4ba7962936d19a522b97ad  models/KernelModel/PackedTypes.lean
 62078b4578ded8829b213bafb980fdf1110e183e073e556dd1eb6738ee29b0f9  models/KernelModel/PollToken.lean
-24fa2c783aa4fb33ebf4e32c2e822b507f811371b8ce2d9f94a4ead528410560  models/KernelModel/Std.lean
-e051e23991b838e5e66a221ab8dc07ae4129285ff6bcb98a6a4c54c3aac33073  models/KernelModel/StdExtra.lean
+11661c7dcb984838e0e2500cbec0da049d3d7d204f578bae935557429ca30ebd  models/KernelModel/Std.lean
+c07d85af7d267e37585fef1f8becd3afc8fb56f9e7494ca457df60d1b31c9485  models/KernelModel/StdExtra.lean
 ce9c902520efd6cd4e71a1312610993caf8af95d833f1c008ab196fbe2382d01  models/KernelModel/StdTypes.lean
 ac096dce6f78bdd95f3b0294f712da8a5b436625ecb69331ee7af9820a166939  models/KernelModel.lean
