@@ -102,23 +102,26 @@ theorem views_clear_view_spec {v v' : parse.views.ModuleViews}
   split at h
   · obtain ⟨_, -, h1⟩ := bind_eq_ok h
     obtain ⟨m, hm, h2⟩ := bind_eq_ok h1
+    obtain ⟨_, mintedAt, h2⟩ := bind_eq_ok h2
     cases Result.ok_injective h2
     exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
       map_default_len_zero hm, map_default_get_none hm, map_default_flat_none hm,
-      map_default_len_zero hm, map_default_get_none hm⟩
+      map_default_len_zero mintedAt, map_default_get_none mintedAt⟩
   · obtain ⟨_, -, h1⟩ := bind_eq_ok h
     split at h1
     · obtain ⟨_, -, h2⟩ := bind_eq_ok h1
       obtain ⟨m, hm, h3⟩ := bind_eq_ok h2
+      obtain ⟨_, mintedAt, h3⟩ := bind_eq_ok h3
       cases Result.ok_injective h3
       exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
         map_default_len_zero hm, map_default_get_none hm, map_default_flat_none hm,
-        map_default_len_zero hm, map_default_get_none hm⟩
+        map_default_len_zero mintedAt, map_default_get_none mintedAt⟩
     · obtain ⟨m, hm, h2⟩ := bind_eq_ok h1
+      obtain ⟨_, mintedAt, h2⟩ := bind_eq_ok h2
       cases Result.ok_injective h2
       exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
         map_default_len_zero hm, map_default_get_none hm, map_default_flat_none hm,
-        map_default_len_zero hm, map_default_get_none hm⟩
+        map_default_len_zero mintedAt, map_default_get_none mintedAt⟩
 
 /-- Lookup in a `storage.Map U32 (U32 × U32)` (e.g., `ModuleViews.declaration_rows`). -/
 noncomputable abbrev mapGetU32Pair (m : storage.Map U32 (U32 × U32)) (k : U32) : Result (Option (U32 × U32)) :=

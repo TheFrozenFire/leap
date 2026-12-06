@@ -524,15 +524,18 @@ theorem clear_view_current {v v' : parse.views.ModuleViews}
   split at h
   · obtain ⟨_, -, h1⟩ := bind_eq_ok h
     obtain ⟨_, -, h2⟩ := bind_eq_ok h1
+    obtain ⟨_, -, h2⟩ := bind_eq_ok h2
     cases Result.ok_injective h2
     rfl
   · obtain ⟨_, -, h1⟩ := bind_eq_ok h
     split at h1
     · obtain ⟨_, -, h2⟩ := bind_eq_ok h1
       obtain ⟨_, -, h3⟩ := bind_eq_ok h2
+      obtain ⟨_, -, h3⟩ := bind_eq_ok h3
       cases Result.ok_injective h3
       rfl
     · obtain ⟨_, -, h2⟩ := bind_eq_ok h1
+      obtain ⟨_, -, h2⟩ := bind_eq_ok h2
       cases Result.ok_injective h2
       rfl
 
