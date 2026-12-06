@@ -1,5 +1,5 @@
 //! Memoized Meta.transform on the expression cache shared with Lean's binder visitors.
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 use super::*;
 use super::super::fun;
 use lean_rt::typed::Erased;

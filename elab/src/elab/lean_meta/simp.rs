@@ -1304,7 +1304,7 @@ fn callback_thms_closure<C: Core>(rt: &mut Rt<H<C>>, fixed: [Obj; 5]) -> R<Obj> 
     let f = rt.find_str("Leap.callbackSimpTheorems").expect("Leap.callbackSimpTheorems");
     let f = super::boxed_function(rt, f)?;
     let arity = rt.arity(f).expect("IR of Leap.callbackSimpTheorems");
-    Ok(super::closure_of(f, arity, fixed.into()))
+    Ok(lean_rt::obj::Obj::closure_of(f, arity, fixed.into()))
 }
 
 /// Call `h` on `root` with its `SimpM` context, a Lean function giving a `T`.

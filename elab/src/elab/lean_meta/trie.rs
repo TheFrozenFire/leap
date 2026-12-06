@@ -1,5 +1,5 @@
 //! Lean.Data.Trie's UTF-8 byte traversal and path copying, in Lean's child order.
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 use super::MetaHost;
 use crate::core::Core;
 use lean_rt::containers::ByteArray;
@@ -204,7 +204,7 @@ mod tests {
             rt.fns[callback as usize].head = Some(DeclHead::new(rt.fns[callback as usize].name,
                 vec![Param { x: 0, borrow: true, ty: Ty::Object }], Ty::Object, None).into());
             rt.fns[callback as usize].kind = Kind::Prim(update::<Native>().imp, Own::Borrow);
-            let callback = super::super::closure_of(callback, 1, Vec::new());
+            let callback = lean_rt::obj::Obj::closure_of(callback, 1, Vec::new());
             let mut actual = Obj::<Trie>::leaf(Obj::none());
             let mut expected = actual.clone();
             let mut keys = vec!["".to_owned(), "a".into(), "ab".into(), "abc".into(), "αβ".into(), "\0".into()];

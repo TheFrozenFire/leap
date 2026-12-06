@@ -346,7 +346,7 @@ crate::prim! {
     }
 }
 crate::prim! {
-    pub(crate) fn name_eq(rt, a: Ref<crate::views::Name>, b: Ref<crate::views::Name>) -> bool {
+    pub(crate) fn name_eq(rt) for crate::overrides::NameBeq => (a, b) -> bool {
         Ok(crate::name::eq(a, b))
     }
 }
