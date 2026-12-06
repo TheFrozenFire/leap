@@ -1213,8 +1213,10 @@ theorem checker_whnf_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U
     (he : e.val < arenaLen ck.en.t.scope.nodes) (h : check.Checker.whnf ck e = ok (.Ok w, ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
       w.val < arenaLen ck'.en.t.scope.nodes ∧ (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) ∧
-      ∀ W T S F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
-        CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w := by
+      (∀ W T S F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
+        CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w) ∧
+      ∀ W T F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
+        LitWorld W strGate F → LitTable W strGate F T Δ.context → LitTerm W strGate F e → LitTerm W strGate F w := by
   unfold check.Checker.whnf at h
   obtain ⟨⟨r0, ck1⟩, hred, h⟩ := bind_eq_ok h
   cases r0 with
@@ -1222,7 +1224,7 @@ theorem checker_whnf_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U
     have := (Prod.mk.inj (Result.ok_injective h)).1
     cases this
   | Ok val =>
-    obtain ⟨G1, hq1, hck1, hlt1, hcl1, -⟩ := reduce_ok hF hinv ho he hred
+    obtain ⟨G1, hq1, hck1, hlt1, hcl1, hli1⟩ := reduce_ok hF hinv ho he hred
     obtain ⟨⟨r1, ck2⟩, hcert, h⟩ := bind_eq_ok h
     cases r1 with
     | Err _ =>
@@ -1233,40 +1235,11 @@ theorem checker_whnf_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U
       cases hr
       obtain ⟨G2, hq2, hck2, hc⟩ := certify_ok hF hq1.inv hq1.outer hcert
       exact ⟨G2, hq1.trans hq2, by rw [hck2, hck1], hq2.lt hq1.outer hlt1, hc, fun W T S F hX hT hW hce =>
-        hcl1 W T S F (hq2.later hX hT).1 (hq2.later hX hT).2 hW hce⟩
+        hcl1 W T S F (hq2.later hX hT).1 (hq2.later hX hT).2 hW hce, fun W T F hX hT hW hL hle =>
+        hli1 W T F (hq2.later hX hT).1 (hq2.later hX hT).2 hW hL hle⟩
 
 #print axioms checker_whnf_ok
 
-include hF in
-/-- `Checker::whnf` (`check.rs:377-381`) keeps string literals out of the weak head normal form of a string-free
-term, in every later world whose rows and locals hold none. -/
-theorem checker_whnf_lit {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (he : e.val < arenaLen ck.en.t.scope.nodes) (h : check.Checker.whnf ck e = ok (.Ok w, ck')) :
-    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
-      ∀ W T F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
-        LitWorld W strGate F → LitTable W strGate F T Δ.context → LitTerm W strGate F e → LitTerm W strGate F w := by
-  unfold check.Checker.whnf at h
-  obtain ⟨⟨r0, ck1⟩, hred, h⟩ := bind_eq_ok h
-  cases r0 with
-  | Err _ =>
-    have := (Prod.mk.inj (Result.ok_injective h)).1
-    cases this
-  | Ok val =>
-    obtain ⟨G1, hq1, hck1, -, -, hli1⟩ := reduce_ok hF hinv ho he hred
-    obtain ⟨⟨r1, ck2⟩, hcert, h⟩ := bind_eq_ok h
-    cases r1 with
-    | Err _ =>
-      have := (Prod.mk.inj (Result.ok_injective h)).1
-      cases this
-    | Ok u =>
-      obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      cases hr
-      obtain ⟨G2, hq2, hck2, -⟩ := certify_ok hF hq1.inv hq1.outer hcert
-      exact ⟨G2, hq1.trans hq2, by rw [hck2, hck1], fun W T F hX hT hW hL hle =>
-        hli1 W T F (hq2.later hX hT).1 (hq2.later hX hT).2 hW hL hle⟩
-
-#print axioms checker_whnf_lit
 
 /-- A checker step whose result is clean wherever its input is keeps the scoping of raw terms. -/
 theorem QuotePost.scoped {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (hq : QuotePost rows G Δ en en' G')

@@ -35,7 +35,7 @@ theorem checker_pi_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w a b :
   cases r0 with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok w0 =>
-    obtain ⟨G1, hq, hck, hlt, hc, hcl⟩ := checker_whnf_ok hF hinv ho he hw
+    obtain ⟨G1, hq, hck, hlt, hc, hcl, -⟩ := checker_whnf_ok hF hinv ho he hw
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
     obtain ⟨i, hi, h⟩ := bind_eq_ok h
     obtain ⟨n, hn, h⟩ := bind_eq_ok h
@@ -491,7 +491,7 @@ theorem index_locals_loop_ok :
     cases Result.ok_injective hs
     cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok w =>
-    obtain ⟨G1, hq1, hck, hwlt, hwc, hclw⟩ := checker_whnf_ok hF hinv ho hty hw
+    obtain ⟨G1, hq1, hck, hwlt, hwc, hclw, -⟩ := checker_whnf_ok hF hinv ho hty hw
     have hgI1 : GadgetsInv ck.en.t rows ck.gadgets := hgI.of_eq (by rw [hck]) hq1.xN hq1.xL
     have hsc1 := fun F hF hL hR => hq1.scoped (e := ty) hclw hwlt (F := F) hF hL hR
     have hm1 : ck.en.«meta».val = [] := by rw [hq1.meta]; exact hmeta

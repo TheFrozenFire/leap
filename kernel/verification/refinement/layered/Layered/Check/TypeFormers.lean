@@ -271,7 +271,7 @@ theorem ensure_sort_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U3
     have := (Prod.mk.inj (Result.ok_injective h)).1
     cases this
   | Ok w =>
-    obtain ⟨G1, hq, hck, hlt, hc, hclw⟩ := checker_whnf_ok hF hinv ho he hw
+    obtain ⟨G1, hq, hck, hlt, hc, hclw, -⟩ := checker_whnf_ok hF hinv ho he hw
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
     obtain ⟨i, hi, h⟩ := bind_eq_ok h
     obtain ⟨n, hn, h⟩ := bind_eq_ok h
@@ -983,7 +983,7 @@ theorem former_tele_loop_ok :
         have hty2 : ty2.val < arenaLen t1.scope.nodes := by
           obtain ⟨n0, hc0⟩ := rtd_cell hr2
           exact arenaCell_some_lt hq2.outer.store.terms.nodesWF hc0
-        obtain ⟨G2, hq3, hck2, hlt2, hcert, hclw⟩ := checker_whnf_ok hF hq2.inv hq2.outer hty2 hwh
+        obtain ⟨G2, hq3, hck2, hlt2, hcert, hclw, -⟩ := checker_whnf_ok hF hq2.inv hq2.outer hty2 hwh
         have hgad2 : ck2.gadgets = ck1.gadgets := (congrArg check.Checker.gadgets hck2).trans rfl
         have hq13 := (hq1.trans hq2).trans hq3
         have hroom : count.val < ck1.en.locals.val.length := by
@@ -1310,7 +1310,7 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
     have := (Prod.mk.inj (Result.ok_injective hA)).1
     cases this
   | Ok w =>
-    obtain ⟨G1, hq1, hck1, hlt, hc, hclw⟩ := checker_whnf_ok hF hinv ho hty hw
+    obtain ⟨G1, hq1, hck1, hlt, hc, hclw, -⟩ := checker_whnf_ok hF hinv ho hty hw
     have hg1 : ck1.gadgets = ck.gadgets := (congrArg check.Checker.gadgets hck1).trans rfl
     obtain ⟨s, hs, hB⟩ := bind_eq_ok hA
     have hrec := former_tele_loop_ok hF ck1 ty np first params w 0#usize none s hs G1 Δ hq1.inv hq1.outer
