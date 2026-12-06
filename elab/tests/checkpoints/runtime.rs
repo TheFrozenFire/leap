@@ -309,3 +309,13 @@ fn a_lane_build_s_prepared_code_reaches_the_store() {
         .map(|f| f.unwrap().metadata().unwrap().len()).sum();
     assert!(bytes > 0, "an empty prepared-code store\n{stderr}");
 }
+
+/// Imported definition and theorem lazy value roots keep their pointer identity across `Expr.app`, `getAppFn`,
+/// `find?`, and `grind`'s alpha-sharing pass.
+#[test]
+fn lazy_value_roots_preserve_identity_across_app_spine_and_grind() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/lazy_value_identity_producer.lean")),
+        ("CompPoly", include_str!("../fixtures/lazy_value_identity_consumer.lean")),
+    ]);
+}

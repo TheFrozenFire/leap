@@ -4180,3 +4180,133 @@ impl Signature for LcnfFixedParamsEvalAppLoop {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), ) }
 }
 
+/// `Array.mk : {α : Type u} → List α → Array α`
+pub enum ArrayMk {}
+
+impl ParamAt<1> for ArrayMk { type T = List<Any>; }
+impl Signature for ArrayMk {
+    const NAME: &'static str = "Array.mk";
+    const SIG: &'static Sig = &Sig { params: &[<Erased as Param>::PASS, <Obj<List<Any>> as Param>::PASS], result: <Obj<Array<Any>> as Give>::PASS };
+    type Params<'a> = (Erased, Obj<List<Any>>, );
+    type Result = Obj<Array<Any>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `String.mk : List Char → String`
+pub enum StringMk {}
+
+impl ParamAt<0> for StringMk { type T = List<Any>; }
+impl Signature for StringMk {
+    const NAME: &'static str = "String.mk";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<List<Any>> as Param>::PASS], result: <Obj<Str> as Give>::PASS };
+    type Params<'a> = (Obj<List<Any>>, );
+    type Result = Obj<Str>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `String.ofList : List Char → String`
+pub enum StringOfList {}
+
+impl ParamAt<0> for StringOfList { type T = List<Any>; }
+impl Signature for StringOfList {
+    const NAME: &'static str = "String.ofList";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<List<Any>> as Param>::PASS], result: <Obj<Str> as Give>::PASS };
+    type Params<'a> = (Obj<List<Any>>, );
+    type Result = Obj<Str>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `Lean.Name.beq : Lean.Name → Lean.Name → Bool`
+pub enum NameBeq {}
+
+impl ParamAt<0> for NameBeq { type T = Name; }
+impl ParamAt<1> for NameBeq { type T = Name; }
+impl Signature for NameBeq {
+    const NAME: &'static str = "Lean.Name.beq";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <bool as Give>::PASS };
+    type Params<'a> = (Ref<'a, Name>, Ref<'a, Name>, );
+    type Result = bool;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Json.compress : Lean.Json → String`
+pub enum JsonCompress {}
+
+impl ParamAt<0> for JsonCompress { type T = Json; }
+impl Signature for JsonCompress {
+    const NAME: &'static str = "Lean.Json.compress";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Json> as Param>::PASS], result: <Obj<Str> as Give>::PASS };
+    type Params<'a> = (Obj<Json>, );
+    type Result = Obj<Str>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `Leap.realizeValueIsolated : (Lean.Environment → Lean.Options → BaseIO Dynamic) → Lean.Environment → Lean.Options → BaseIO Dynamic`
+pub enum LeapRealizeValueIsolated {}
+
+impl ParamAt<0> for LeapRealizeValueIsolated { type T = Any; }
+impl ParamAt<1> for LeapRealizeValueIsolated { type T = Any; }
+impl ParamAt<2> for LeapRealizeValueIsolated { type T = Options; }
+impl Signature for LeapRealizeValueIsolated {
+    const NAME: &'static str = "Leap.realizeValueIsolated";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Options> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Any> as Give>::PASS };
+    type Params<'a> = (Obj<Any>, Obj<Any>, Obj<Options>, Erased, );
+    type Result = Obj<Any>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
+}
+
+/// `_private.Lean.Environment.0.Lean.Environment.evalConstCore : (α : Type u_1) → Lean.Environment → Lean.Options → Lean.Name → Except String α`
+pub enum EnvironmentEvalConstCore {}
+
+impl ParamAt<1> for EnvironmentEvalConstCore { type T = Any; }
+impl ParamAt<2> for EnvironmentEvalConstCore { type T = Options; }
+impl ParamAt<3> for EnvironmentEvalConstCore { type T = Name; }
+impl Signature for EnvironmentEvalConstCore {
+    const NAME: &'static str = "_private.Lean.Environment.0.Lean.Environment.evalConstCore";
+    const SIG: &'static Sig = &Sig { params: &[<Erased as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Options> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <Obj<Except<Str, Any>> as Give>::PASS };
+    type Params<'a> = (Erased, Ref<'a, Any>, Ref<'a, Options>, Ref<'a, Name>, );
+    type Result = Obj<Except<Str, Any>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
+}
+
+/// `Lean.addDecl : Lean.Declaration → optParam Bool Bool.false → Lean.Core.CoreM Unit`
+pub enum AddDecl {}
+
+impl ParamAt<0> for AddDecl { type T = Any; }
+impl ParamAt<2> for AddDecl { type T = CoreContext; }
+impl ParamAt<3> for AddDecl { type T = StRef<CoreState>; }
+impl Signature for AddDecl {
+    const NAME: &'static str = "Lean.addDecl";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Any> as Param>::PASS, <bool as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    type Params<'a> = (Obj<Any>, bool, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
+    type Result = Obj<EstOut<Any, Any, Any>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), ) }
+}
+
+/// `Lean.Meta.realizeConst : Lean.Name → Lean.Name → Lean.Meta.MetaM Unit → Lean.Meta.MetaM Unit`
+pub enum MetaRealizeConst {}
+
+impl ParamAt<0> for MetaRealizeConst { type T = Name; }
+impl ParamAt<1> for MetaRealizeConst { type T = Name; }
+impl ParamAt<2> for MetaRealizeConst { type T = Any; }
+impl ParamAt<3> for MetaRealizeConst { type T = MetaContext; }
+impl ParamAt<4> for MetaRealizeConst { type T = StRef<MetaState>; }
+impl ParamAt<5> for MetaRealizeConst { type T = CoreContext; }
+impl ParamAt<6> for MetaRealizeConst { type T = StRef<CoreState>; }
+impl Signature for MetaRealizeConst {
+    const NAME: &'static str = "Lean.Meta.realizeConst";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Any> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    type Params<'a> = (Obj<Name>, Obj<Name>, Obj<Any>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
+    type Result = Obj<EstOut<Any, Any, Any>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), ) }
+}
+

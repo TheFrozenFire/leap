@@ -106,9 +106,56 @@ pub unsafe fn take(args: &[u64], i: usize) -> Obj {
     unsafe { Obj::from_raw(args[i] as O) }
 }
 
+/// A parameter type of a plain primitive (`prim!` without a signature): decoding an argument checks that it is one, so
+/// that no primitive reads an argument as what it is not, whatever the argument's Lean type. An erased object, a scalar,
+/// or a runtime container whose kind the decoding checks and whose contents are erased or scalars; a typed view comes
+/// from a generated signature.
+pub trait Plain: Param {
+    /// The argument word `w`, as the IR passes it: a trap when it is not one.
+    fn decode(w: u64) -> crate::interp::R<Self>;
+}
+
+/// The object word `w` a call lends, as a `T` when `is` holds of it, else a trap naming `what`.
+#[inline(always)]
+pub(crate) fn lent_as<'a, T>(w: u64, is: impl FnOnce(Ref<'a>) -> bool, what: &'static str) -> crate::interp::R<Ref<'a, T>> {
+    // SAFETY: the word of an object the call lends for its duration, used as a `T` only once `is` checked it is one.
+    let o = unsafe { <Ref<'a, T> as Param>::take(w) };
+    if is(o.erase()) { Ok(o) } else { not_a(what) }
+}
+
+/// The trap of a plain primitive's argument that is not `what`.
+#[cold]
+#[inline(never)]
+fn not_a<T>(what: &'static str) -> crate::interp::R<T> {
+    crate::interp::trap(format!("a primitive's argument is not {what}"))
+}
+
+/// The object word `w` a call gives, as a `T` when `is` holds of it, else a trap naming `what` (releasing it).
+#[inline(always)]
+pub(crate) fn given_as<T>(w: u64, is: impl FnOnce(Ref<'_>) -> bool, what: &'static str) -> crate::interp::R<Obj<T>> {
+    // SAFETY: the word of an object the call gives, used as a `T` only once `is` checked it is one.
+    let o = unsafe { <Obj<T> as Param>::take(w) };
+    if is(o.borrow().erase()) { Ok(o) } else { not_a(what) }
+}
+
+impl<'a> Plain for Ref<'a> {
+    #[inline(always)]
+    fn decode(w: u64) -> crate::interp::R<Self> { lent_as(w, |_| true, "an object") }
+}
+
+impl Plain for Obj {
+    #[inline(always)]
+    fn decode(w: u64) -> crate::interp::R<Self> { given_as(w, |_| true, "an object") }
+}
+
 /// An erased parameter (a type or a proof), which the IR passes as a boxed zero.
 #[derive(Clone, Copy)]
 pub struct Erased;
+
+impl Plain for Erased {
+    #[inline(always)]
+    fn decode(_: u64) -> crate::interp::R<Self> { Ok(Erased) }
+}
 
 impl Param for Erased {
     const PASS: Pass = Pass::Scalar(Ty::Erased);
@@ -133,6 +180,10 @@ macro_rules! scalar {
             fn give(self) -> u64 {
                 self as u64
             }
+        }
+        impl Plain for $t {
+            #[inline(always)]
+            fn decode(w: u64) -> crate::interp::R<Self> { Ok(w as $t) }
         }
     )*};
 }
@@ -243,6 +294,21 @@ impl Give for bool {
     fn give(self) -> u64 {
         self as u64
     }
+}
+
+impl Plain for f64 {
+    #[inline(always)]
+    fn decode(w: u64) -> crate::interp::R<Self> { Ok(f64::from_bits(w)) }
+}
+
+impl Plain for f32 {
+    #[inline(always)]
+    fn decode(w: u64) -> crate::interp::R<Self> { Ok(f32::from_bits(w as u32)) }
+}
+
+impl Plain for bool {
+    #[inline(always)]
+    fn decode(w: u64) -> crate::interp::R<Self> { Ok(w as u8 != 0) }
 }
 
 /// `Bool` (`UInt8` in the IR).
@@ -645,7 +711,8 @@ impl<H: Host> crate::interp::Rt<H> {
 /// { … } }` defines `name::<H>()`, which [`Rt::over_sig`] registers for `F`'s function, its parameters `x`, `y` at the
 /// signature's types and its result the signature's.
 ///
-/// Declare a primitive with typed parameters: `prim! { fn name(rt, x: Ref, y: Obj, n: usize) -> Obj { … } }` defines
+/// Declare a primitive with plain parameters ([`Plain`], each checked as it is decoded): `prim! { fn name(rt, x: Ref, y: Obj,
+/// n: usize) -> Obj { … } }` defines
 /// `name::<H>()`, the primitive's raw entry with its signature ([`Typed`]). The body runs with `rt: &mut Rt<H>`.
 ///
 /// A primitive of one host type takes its generic parameters in brackets and names the host type:
@@ -695,11 +762,10 @@ macro_rules! prim {
         $(#[$m])*
         $vis fn $name<$($gen)*>() -> $crate::typed::Typed<$host> {
             #[allow(unused_variables, unused_mut, unused_assignments)]
-            // The arguments arrive as words of the types the signature gives.
-            #[allow(unsafe_code)]
+            // The arguments arrive as words of the types the signature gives, each checked to be one.
             let raw: $crate::interp::Prim<$host> = |__rt: &mut $crate::interp::Rt<$host>, __args: &[u64]| -> $crate::interp::R<u64> {
                 let mut __i = 0usize;
-                $(let $p: $t = unsafe { <$t as $crate::typed::Param>::take(__args[{ __i += 1; __i - 1 }]) };)*
+                $(let $p: $t = <$t as $crate::typed::Plain>::decode(__args[{ __i += 1; __i - 1 }])?;)*
                 let __r = { let $rt = &mut *__rt; let mut typed = move || -> $crate::interp::R<$ret> { $body }; typed()? };
                 #[allow(unused_imports)]
                 use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
@@ -718,11 +784,10 @@ macro_rules! prim {
             #[allow(unused_variables)]
             #[inline(always)]
             fn typed<H: $crate::interp::Host>($rt: &mut $crate::interp::Rt<H> $(, $p: $t)*) -> $crate::interp::R<$ret> $body
-            // The arguments arrive as words of the types the signature gives.
-            #[allow(unsafe_code)]
+            // The arguments arrive as words of the types the signature gives, each checked to be one.
             fn raw<H: $crate::interp::Host>(__rt: &mut $crate::interp::Rt<H>, __args: &[u64]) -> $crate::interp::R<u64> {
                 let mut __i = 0usize;
-                $(let $p: $t = unsafe { <$t as $crate::typed::Param>::take(__args[{ __i += 1; __i - 1 }]) };)*
+                $(let $p: $t = <$t as $crate::typed::Plain>::decode(__args[{ __i += 1; __i - 1 }])?;)*
                 let __r = typed(__rt $(, $p)*)?;
                 #[allow(unused_imports)]
                 use $crate::typed::{ReturnedEst as _, ReturnedOther as _};

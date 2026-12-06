@@ -7549,8 +7549,8 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `evalConstCore (α) (env : @&) (opts : @&) (constName : @&)`: `Except String α`, the value of a nullary
     /// declaration or the closure of a function, from its IR.
-    pub(super) fn eval_const[C: Core](rt: H<C>, _alpha: Erased, env: Ref, _opts: Ref, name: Ref<lean::Name>) -> Obj {
-        eval_const_at(rt, env, name)
+    pub(super) fn eval_const[C: Core](rt: H<C>) for lean_rt::overrides::EnvironmentEvalConstCore => (_alpha, env, _opts, name) -> Obj<lean::Except<lean_rt::view::Str, Any>> {
+        result_as(eval_const_at(rt, env, name)?)
     }
 }
 
@@ -8131,10 +8131,9 @@ lean_rt::prim! {
 // `addDecl (decl) (forceExpose)` in the caller's Core context and state. Commands publish directly into their
 // environment. Native term elaboration stages auxiliary declarations until its command publishes them.
 lean_rt::prim! {
-    fn add_decl[C: Core](rt: H<C>, decl: Obj, force_expose: u8, core_context: Ref<lean::CoreContext>,
-        core_state: Ref<lean_rt::view::StRef<lean::CoreState>>, _w: Erased) -> Obj {
-        let call = AddDecl { decl: decl.borrow(), force_expose: force_expose & 1 != 0, ctx: core_context, state: core_state };
-        owned(add_decl_in(rt, call))
+    fn add_decl[C: Core](rt: H<C>) for lean_rt::overrides::AddDecl => (decl, force_expose, core_context, core_state, _w) -> Obj<lean::EstOut<Any, Any, Any>> {
+        let call = AddDecl { decl: decl.borrow(), force_expose, ctx: core_context, state: core_state };
+        result_as(owned(add_decl_in(rt, call))?)
     }
 }
 
@@ -8591,14 +8590,18 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
 lean_rt::prim! {
     /// `realizeConst (forConst) (constName) (realize : MetaM Unit)` and the Meta and Core contexts and state
     /// references.
-    fn realize_const[C: Core](rt: H<C>, for_const: Obj, const_name: Obj, realize: Obj, meta_context: Ref<lean::MetaContext>,
-        meta_state: Ref<lean_rt::view::StRef<lean::MetaState>>, core_context: Ref<lean::CoreContext>,
-        core_state: Ref<lean_rt::view::StRef<lean::CoreState>>, _w: Erased) -> Obj
+    fn realize_const[C: Core](rt: H<C>) for lean_rt::overrides::MetaRealizeConst => (for_const, const_name, realize, meta_context,
+        meta_state, core_context, core_state, _w) -> Obj<lean::EstOut<Any, Any, Any>>
     {
-        let call = RealizeConst { for_const: for_const.borrow(), const_name: const_name.borrow(), meta_state, core_context, core_state };
+        let call = RealizeConst { for_const: for_const.borrow().erase(), const_name: const_name.borrow().erase(), meta_state, core_context, core_state };
         let _ = meta_context;
-        owned(realize_const_in(rt, call, realize))
+        result_as(owned(realize_const_in(rt, call, realize))?)
     }
+}
+
+/// A primitive's result `o`, checked to be a `T` in its outermost object.
+fn result_as<T: lean_rt::verified::Shape>(o: Obj) -> R<Obj<T>> {
+    Ok(o.borrow().downcast::<T>().map_err(Trap)?.to_owned())
 }
 
 /// `realizeConst (forConst) (constName) (realize)`'s arguments but `realize`, in `MetaM`: borrowed.
@@ -8950,10 +8953,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Kernel.isDiagnosticsEnabled", kernel_diag::<C>()),
         ("Lean.Environment.areRealizationsEnabledForConst", realize::enabled::<C>()),
         ("Lean.Environment.enableRealizationsForConst", realize::enable::<C>()),
-        ("Leap.realizeValueIsolated", realize::isolated::<C>()),
         ("Lean.Environment.replayConsts", replay_consts::<C>()),
-        ("Lean.addDecl", add_decl::<C>()),
-        ("Lean.Meta.realizeConst", realize_const::<C>()),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl", get_state_impl::<C>()),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateUnsafe", get_state_unsafe::<C>()),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateUnsafe._redArg", get_state_unsafe_red_arg::<C>()),
@@ -8971,6 +8971,9 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     for &(n, f) in ps {
         rt.over_typed(n, f);
     }
+    rt.over_sig(realize::isolated::<C>());
+    rt.over_sig(add_decl::<C>());
+    rt.over_sig(realize_const::<C>());
     // Their bodies serve each arity they are called at.
     rt.over("Std.DHashMap.Internal.Raw₀.contains", realize::modules_contains, Own::Borrow);
     rt.over("Lean.compileDecls", compile_decls, Own::Borrow);

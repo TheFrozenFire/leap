@@ -1022,7 +1022,7 @@ pub(super) fn value<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 lean_rt::prim! {
     /// `Leap.realizeValueIsolated (action) (env) (opts) (world)`.
-    pub(super) fn isolated[C: Core](rt: H<C>, action: Obj, env: Obj, opts: Obj<lean_rt::views::Options>, _w: Erased) -> Obj {
+    pub(super) fn isolated[C: Core](rt: H<C>) for lean_rt::overrides::LeapRealizeValueIsolated => (action, env, opts, _w) -> Obj {
         super::super::owned(isolated_in(rt, action.borrow().raw(), env.borrow(), opts))
     }
 }

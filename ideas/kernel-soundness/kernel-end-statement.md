@@ -1,5 +1,7 @@
 # End statement for the verified Rust kernel (`leap-kernel`)
 
+2026-12-06 — Amended: the trusted export format's decoder, its plan and its trust table.
+
 ## Goals
 
 For every finite returned execution of leap-kernel’s incremental Rust API, derive each **settled fresh safe** submission’s type and supplied body at its declaring predecessor. Identify the public rows and computations the caller acquired, conditional on the external bytes supporting that observation. The consistency corollary concerns that same environment. `kernel/verification/README.md:3-16`
@@ -459,6 +461,40 @@ ReplayEq D h b hh := let V := D[h,D.closed _ hh]; let W := D[imported h b,hh]; l
   U.Nonempty ∧ W.seed = V.seed ∧ ∀ n ∈ U, nodeMatchesAcquisition(n,b) ∧
     exactPlacement(b,nodeSource(D,n),W,replay V) ∧ W.aboveSeed = V.aboveSeed ≫ actualDeltaExtension(b,V,W)
 ```
+
+For the trusted export format `decode` is the grammar of `kernel/verification/refinement/src/LeapRefinement/Export/Json.lean` and `Export/Format.lean`, written against the lean4export format document for version 3.1.0 (`format_ndjson.md` and `Export.lean` at `leanprover/lean4export@5a9a355dc6c5fd82b69058d433e2ae2e8dfbf8fe`). Its authority is that document, not the kernel's reader; the kernel's reader is compared with it as a proof obligation. Where the grammar accepts more than the producer writes (any RFC 8259 whitespace and member order, a missing final line feed, sparse index numbering, any `3.1.<digits>` version), the proof shows the reader reads it the same way. Where it accepts less than the reader, those files are outside the premise by choice: every member the document lists must be present and of its documented type, whether or not it is kept; no record has members beyond those listed; the header object has `meta` as its only member; every index a record mentions is defined on an earlier line, kept or not; the file has a header line; and an inductive group's rows agree on `isUnsafe` and it has at least one type. The limits of the reading target (nesting depth, line length, 32-bit counts) and repeated universe parameters are left to the reader.
+
+`decode` returns the declarations in file order as trees, with exactly what the trusted reader installs: a declaration's name, universe parameters and type; the value of definitions, theorems and opaques; a definition's hints and safety; `isUnsafe` of axioms and opaques; a quotient's kind; for a safe inductive group its types with their parameter counts and constructor lists, its constructors in that order, and the names and universe parameters of the recursors present; for an unsafe group every member the reader installs (types with parameter, index and nested counts, constructor and `all` lists and recursion flags; constructors with their inductive and parameter and field counts; recursors' signatures). Everything a safe group's validator recomputes and compares stays out. Because types and values are trees, the catalogue this premise pins is the rows up to the handles the reader chooses, unlike the flat premise, which pins the handle arrays themselves.
+
+A safe inductive group may omit recursors; the kernel then removes the generated ones, so the catalogue holds the inductive type without them. This is a property of the format.
+
+The trusted reader runs only from `snapshot::create`, on a fresh `Input::new` with no module view (`snapshot.rs:84`, at kernel pin `f7b82d7bdb`); its in-module branches (`trusted_inductive_record`, the quotient registration, `trusted_mutual_member`, the clique) are not covered by the premise. That `views.current = none` at that call, from `Input::new`, is a lemma of the image refinement.
+
+The trust assumption is the installed rows of axioms, definitions, theorems, opaques and unsafe inductive groups, and which recursors a safe group keeps with their names and universe parameters; safe inductive groups and quotients are checked in trusted mode too.
+
+Trust table, at kernel pin `f7b82d7bdb` (I: installed as given, in `r`; C: compared, with what; –: not stored):
+
+| Record | Field | Disposition | Compared against / site |
+| --- | --- | --- | --- |
+| axiom, def, thm, opaque | name, levelParams, type, value | I | `base_decl` `parse.rs:517`, `trusted.rs:127-197` |
+| def | hints, safety | I | `trusted.rs:154`, `:190` |
+| axiom, opaque | isUnsafe | I | `parse.rs:522` |
+| def, thm, opaque | all | – (scan scope of an unsafe or partial def only) | `trusted.rs:181` |
+| quot | name, levelParams, kind | I | `quotient.rs:44-70` |
+| quot | type | C | the type `check_quotient_type` builds from kind, levelParams and the earlier rows `Quot`, `Quot.mk`, `Eq`, `quotient.rs:287-340` |
+| safe group type | name, levelParams, type, order, ctors list, numParams | I | `inductive.rs:634-641`, `:659` |
+| safe group type | all | C | the types' names, `:915` |
+| safe group type | numIndices | C | Π-arity of the type minus numParams, `:1337` |
+| safe group type | levelParams of later types, isUnsafe | C | the first type's, `:912-915` |
+| safe group type | numNested, isRec, isReflexive | C | computed by the validator, `:3082`, `:750` |
+| safe group ctor | name, levelParams, type | I | `:634-641` |
+| safe group ctor | induct, cidx, numFields | C | the type its result applies, its position in that type's list, Π-arity minus numParams, `:1541-1544` |
+| safe group ctor | numParams, isUnsafe | C | numParams, the group's safety, `:933-936` |
+| safe group rec | presence, name, levelParams | I | `verify_recs` `:2051-2070`, `declare_supplied` |
+| safe group rec | type, rules rhs | C | the generated ones under the parameter renaming, `same_term`, `:2178-2190` |
+| safe group rec | all, counts, k, rule ctor and nfields, isUnsafe | C | the generated recursor's, `:2108-2162` |
+| unsafe group | every member except cidx and the recursors' all, counts, k and rules | I | `trusted.rs:228-262` |
+| expressions | binder and let names, binderInfo, nondep, mdata | – | `parse.rs:893-920` |
 
 For a byte acquisition `f = b.format`, and `W.seed` abbreviates the dependent tuple of seed signature, environment and arrow from the private seed. The leaf index in `roots[b]` carries its membership proof from the selected plan. For sections `declaredClosureAddresses` is obtained recursively through the pinned direct dependency identities and their checked source records; record address spaces are qualified by their owning product. A self-contained base has no outside section dependency unless its format names one. `selectedNodes(D,b)` is the list of nodes for this physical acquisition in the *given* plans defining the cut. `nodeMatchesAcquisition` checks the acquiring call and fresh epoch in both cases. At a file node it matches address, format, bytes, checking identity and dependency references to the selected writer or outside acquisition. At a thaw node it requires the borrowed live frozen handle and its exact producing freeze event and allocation incarnation. `frozenBindingsAtIdentity` compares the entire frozen base’s handle-indexed arenas, unowned and module-owned rows, roles and all named module identities at the producer cut, using the same handles in the new epoch and an empty independent mutable suffix. The producer’s own selected leaves and model obligations follow its history through this edge. `receiverPlacementMap` is determined by the actual load/replay directory and the installed dependency registry; coalesce repeated references to the same qualified source address before testing injectivity. The effective receiver form applies exactly the recorded partial-axiom mask; compare the underlying definition and retained identity at its unmasked origin. Logical roles are optional on flagged rows. `placeOrderedSteps` starts from the base’s private seed or the replay predecessor, and transports the actual source steps and all their public bindings and rules in order; where writer and receiver install independent dependencies in different orders, use the signature-preserving head renaming (`HeadRen` with `Env.get` lookup naturality, `RecAllowed`, constructor/recursor/nested-auxiliary, and rule-permission preservation — not required to be order-preserving on the dependency slice) induced by `φ` on the selected dependency slice, while keeping order-preserving thinning (`SigsEmb`) for extracting the writer's slice from the writer's full history. At every address the transported decoded row and permitted logical roles/operations equal the actual receiver row and roles, under §2 structural reading and §3 typing. Require the transported source axiom ledger as well. For a base, these rows account for the entire public receiver catalogue and the source environment up to its representation-preserving reindexing; for replay, preserve the predecessor and append exactly the source delta’s logical steps in source block order. The mapped `aboveSeed` arrows and comparison of dependent types use the same embedding. **Open** (M4): give the per-format byte grammars, source projection and address maps for flat, bootstrap, sparse section and trusted-export input, their exact domains, and the induced typed embedding on heads, roles, dependencies and private seed. All are fixed by format and actual addresses, independent of any prover-chosen interpretation.
 

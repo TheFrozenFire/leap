@@ -1062,9 +1062,10 @@ fn live(o: Ref) -> R<(usize, usize)> {
 
 /// Construct an application directly in the term store when both children are native views. The returned
 /// handle shares the store's immutable term and its cached fields, including unchanged application spines.
+/// Non-handle external views (lazy value roots) stay verbatim in the Lean `Expr.app` object so `(Expr.app f a)` keeps
+/// `f` and `a`'s pointer identity.
 #[inline]
 pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
-    let (f, a) = (super::lazy_value::resolve_owned(rt, f)?, super::lazy_value::resolve_owned(rt, a)?);
     if f.borrow().is_external() && a.borrow().is_external() {
         let (fk, _) = live(f.borrow())?;
         let (ak, _) = live(a.borrow())?;
@@ -1265,6 +1266,24 @@ pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, _n: usize, off: usize) -
         (super::env::K_CONSTS, 0) => Ok(0),
         (super::env::K_MODULE_DATA, 0) => Ok(super::env::module_data_is_module(rt, o)),
         _ => trap(format!("scalar projection at {off} of an external object of kind {k}")),
+    }
+}
+
+/// The application head of an external expression, optionally looking through metadata: for a term handle, the handle
+/// of the store spine's head (matching its `proj` chain); for a lazy value root, by walking its projections so a
+/// non-application keeps `o`'s own identity and an application returns its projected head.
+pub fn app_fn<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, mdata: bool) -> R<Obj> {
+    if matches!(kind_of(o), Some((K_EXPR, _))) {
+        let (head, n) = app_spine(rt, o, mdata)?;
+        return Ok(if n == 0 && !mdata { o.to_owned() } else { expr(&mut rt.host, head) });
+    }
+    let mut cur = o;
+    loop {
+        match case_tag(rt, cur)? {
+            tags::APP => cur = proj(rt, cur, 0)?,
+            tags::MDATA if mdata => cur = proj(rt, cur, 1)?,
+            _ => return Ok(cur.to_owned()),
+        }
     }
 }
 

@@ -30,6 +30,14 @@ struct Quot {
     realizing: bool,
 }
 
+/// The quotation context, counter and scope a declaration's context was entered from.
+pub(crate) struct DeclQuotOuter {
+    idx: Option<u32>,
+    next: u64,
+    handlers: Option<Rc<Cell<u64>>>,
+    scope: u64,
+}
+
 /// The quotation context and macro scope in which a declaration queued a handler.
 #[derive(Clone)]
 pub(super) struct HandlerQuotation {
@@ -146,8 +154,25 @@ impl<C: Core> Elab<C> {
     /// `f` in a declaration's quotation context, `hint` the hash of its names; the enclosing context and counter
     /// after (`withInitQuotContext`'s `finally`).
     pub(super) fn with_decl_quot_context<T>(&mut self, hint: u64, f: impl FnOnce(&mut Self) -> T) -> T {
-        let (idx, next, handlers, scope) = self.enter_quot_context(hint);
+        let outer = self.enter_decl_quot_context(hint);
         let r = f(self);
+        self.leave_decl_quot_context(outer);
+        r
+    }
+
+    /// Enter a declaration's quotation context (`with_decl_quot_context`'s first half): the enclosing one, for
+    /// `leave_decl_quot_context`.
+    pub(crate) fn enter_decl_quot_context(&mut self, hint: u64) -> DeclQuotOuter {
+        let (idx, next, handlers, scope) = self.enter_quot_context(hint);
+        // The command's quotations, expanded before it, are elaborated in its declaration's context.
+        let quotations = std::mem::take(&mut self.quotation_scopes);
+        self.take_macro_scopes(quotations);
+        DeclQuotOuter { idx, next, handlers, scope }
+    }
+
+    /// Leave a declaration's quotation context for the enclosing one `outer`.
+    pub(crate) fn leave_decl_quot_context(&mut self, outer: DeclQuotOuter) {
+        let DeclQuotOuter { idx, next, handlers, scope } = outer;
         let inner_scope = std::mem::replace(&mut self.command_scope, scope);
         self.decl_quotation = Some(QUOT.with(|q| {
             let mut q = q.borrow_mut();
@@ -159,7 +184,6 @@ impl<C: Core> Elab<C> {
             (q.idx, q.next, q.handlers) = (idx, next, handlers);
             ended
         }));
-        r
     }
 
     pub(super) fn handler_quotation(&self) -> HandlerQuotation {
@@ -224,6 +248,32 @@ impl<C: Core> Elab<C> {
             q.next = k + 1;
             k
         })
+    }
+
+    /// `f` with the fresh scopes it takes given back after, and their number.
+    pub(super) fn with_scopes_given_back<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> (T, usize) {
+        let next = QUOT.with(|q| q.borrow().next);
+        let r = f(self);
+        let used = QUOT.with(|q| {
+            let mut q = q.borrow_mut();
+            let used = q.next.saturating_sub(next);
+            q.next = next;
+            used
+        });
+        (r, used as usize)
+    }
+
+    /// The syntax of a command that declares, its quotations expanded: the scopes they take are taken where Lean
+    /// elaborates them, in the declaration's quotation context (`quotation_scopes`, which the next one entered takes),
+    /// or after `elaborate` when it entered none.
+    pub(super) fn with_declaration_syntax<T>(&mut self, stx: &crate::parse::stx::Stx, elaborate: impl FnOnce(&mut Self, &crate::syntax::Syntax) -> crate::meta::R<T>) -> crate::meta::R<T> {
+        let (c, quotations) = self.with_scopes_given_back(|me| me.command_syntax(stx));
+        let c = c?;
+        let outer = std::mem::replace(&mut self.quotation_scopes, quotations);
+        let r = elaborate(self, &c);
+        let unused = std::mem::replace(&mut self.quotation_scopes, outer);
+        self.take_macro_scopes(unused);
+        r
     }
 
     /// `f` with the fresh scopes it takes given back after: a `set savedState` of the command state.

@@ -101,51 +101,60 @@ pub(crate) fn write(input: &Input, export: &Path) -> io::Result<()> {
     input.ensure_quiescent()?;
     let source = flat::identity(export)?;
     let destination = path(export);
-    write_image(&destination, |w| encode(input, &[], source, w), || {
-        if flat::identity(export)? != source {
-            return Err(io::Error::other("export changed while snapshotting"));
-        }
-        Ok(())
-    })?;
+    write_staged(&destination, input, &[], source)?.rename_unchanged(&destination, export, source)?;
     prune_bases(export)
 }
 
-fn write_image(
-    destination: &Path,
-    encode: impl FnOnce(BufWriter<File>) -> io::Result<BufWriter<File>>,
-    before_rename: impl FnOnce() -> io::Result<()>,
-) -> io::Result<()> {
-    let mut temp = destination.as_os_str().to_os_string();
-    temp.push(format!(".{}.tmp", std::process::id()));
-    let temp = PathBuf::from(temp);
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)?;
-    let mut staged = Staged { path: &temp, renamed: false };
-    let result = (|| {
-        encode(BufWriter::with_capacity(1 << 22, file))?
-            .into_inner()
-            .map_err(|e| e.into_error())?
-            .sync_all()?;
-        before_rename()?;
-        fs::rename(&temp, destination)
-    })();
-    staged.renamed = result.is_ok();
-    result
+/// Encode `input` into a fresh temporary file beside `destination`, synced to disk and not yet renamed into place.
+fn write_staged(destination: &Path, input: &Input, bootstrap: &[u8], source: (u64, u64)) -> io::Result<Staged> {
+    let (staged, file) = Staged::create(destination)?;
+    let writer = encode(input, bootstrap, source, BufWriter::with_capacity(1 << 22, file))?;
+    let file = match writer.into_inner() {
+        Ok(file) => file,
+        Err(error) => return Err(error.into_error()),
+    };
+    file.sync_all()?;
+    Ok(staged)
 }
 
 /// The temporary file of a base being written, removed unless it was renamed into place: on an error and on a panic
 /// inside the encoder alike.
-struct Staged<'a> {
-    path: &'a Path,
+struct Staged {
+    path: PathBuf,
     renamed: bool,
 }
 
-impl Drop for Staged<'_> {
+impl Staged {
+    /// A new temporary file beside `destination`, named for this process.
+    fn create(destination: &Path) -> io::Result<(Staged, File)> {
+        let mut temp = destination.as_os_str().to_os_string();
+        temp.push(format!(".{}.tmp", std::process::id()));
+        let path = PathBuf::from(temp);
+        let file = OpenOptions::new().write(true).create_new(true).open(&path)?;
+        Ok((Staged { path, renamed: false }, file))
+    }
+
+    /// Rename the temporary file into place at `destination`.
+    fn rename(mut self, destination: &Path) -> io::Result<()> {
+        fs::rename(&self.path, destination)?;
+        self.renamed = true;
+        Ok(())
+    }
+
+    /// Rename the temporary file into place at `destination` when `export` still has the identity `source` the base
+    /// was encoded from.
+    fn rename_unchanged(self, destination: &Path, export: &Path, source: (u64, u64)) -> io::Result<()> {
+        if flat::identity(export)? != source {
+            return Err(flat::bad("export changed while snapshotting"));
+        }
+        self.rename(destination)
+    }
+}
+
+impl Drop for Staged {
     fn drop(&mut self) {
         if !self.renamed {
-            let _ = fs::remove_file(self.path);
+            let _ = fs::remove_file(&self.path);
         }
     }
 }
@@ -191,7 +200,7 @@ pub fn write_bootstrap(
     input.ensure_quiescent()?;
     let registry = encode_bootstrap_registry(input, sections, toolchain)
         .map_err(|error| io::Error::other(error.to_string()))?;
-    write_image(destination, |w| encode(input, &registry, BOOTSTRAP_SOURCE, w), || Ok(()))
+    write_staged(destination, input, &registry, BOOTSTRAP_SOURCE)?.rename(destination)
 }
 
 /// Load a recorded dependency replay from its immutable mapping and check its
@@ -376,7 +385,7 @@ mod tests {
         assert_eq!(encode(&loaded, &registry, (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner(), bytes);
     }
 
-    /// A base written into a sink that fails part way, or by an encoder that panics, leaves neither its temporary file
+    /// A staged base dropped before its rename, after a partial write or a panic, leaves neither its temporary file
     /// nor anything under its name.
     #[test]
     fn a_failed_write_leaves_no_file() {
@@ -384,13 +393,16 @@ mod tests {
         let dir = f.0.parent().unwrap();
         let destination = dir.join("base");
         let temp = dir.join(format!("base.{}.tmp", std::process::id()));
-        let failed = write_image(&destination, |mut w| {
-            w.write_all(&[0; 4096])?;
-            Err(io::Error::other("the sink failed"))
-        }, || Ok(()));
-        assert!(failed.is_err());
+        {
+            let (_staged, mut file) = Staged::create(&destination).unwrap();
+            file.write_all(&[0; 4096]).unwrap();
+            assert!(temp.exists());
+        }
         assert!(!destination.exists() && !temp.exists());
-        let panicked = std::panic::catch_unwind(|| write_image(&destination, |_| panic!("the encoder panicked"), || Ok(())));
+        let panicked = std::panic::catch_unwind(|| {
+            let (_staged, _file) = Staged::create(&destination).unwrap();
+            panic!("the encoder panicked")
+        });
         assert!(panicked.is_err());
         assert!(!destination.exists() && !temp.exists());
     }

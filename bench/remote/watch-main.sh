@@ -102,12 +102,14 @@ leap_set() {
 # leap_core: when the published artifact toolchain set origin/main's head reads lacks the Lean core the head builds (its
 # core-key differs from the head's, leapmeta-key.py core), the dependency validation at the head (user service
 # validate-deps: deps-run.sh then runs the core, lean and leap parts and the sets over them, and publishes them
-# together), once per head (R/leap-core-head) and one run at a time.
+# together), once per head (R/leap-core-head), one run at a time and at most one start every four hours (a run takes
+# about 75 minutes on the deps xlarge; the one after catches up to main's head then).
 leap_core() {
   local repo=$HOME/code/leap s=$HOME/code/leap-scratch head dir
   systemctl --user is-active -q validate-deps.service && return 0
   head=$(git -C "$repo" rev-parse origin/main)
   [ "$(cat "$R/leap-core-head" 2> /dev/null)" != "$head" ] || return 0
+  [ -z "$(find "$R/leap-core-head" -mmin -240 2> /dev/null)" ] || return 0
   dir=$(python3 -B "$repo/bench/remote/leapmeta-key.py" dir "$head") && [[ $dir =~ ^[0-9a-f]{64}$ ]] || return 0
   [ -s "$s/deps/leap/$dir/format" ] || return 0
   [ "$(cat "$s/deps/leap/$dir/core-key" 2> /dev/null)" != "$(python3 -B "$repo/bench/remote/leapmeta-key.py" core "$head")" ] || return 0

@@ -1324,7 +1324,7 @@ impl Obj {
     }
     /// A closure of function `fun` of `arity` parameters, none of them applied.
     pub fn closure(fun: u32, arity: u16) -> Obj {
-        unsafe { Obj::from_raw(alloc_closure(fun as usize, arity, 0)) }
+        Obj::closure_of(fun, arity as usize, Vec::new())
     }
     /// The closure of function `f` of `arity` parameters applied to `fixed`, fewer than `arity`, which it takes over.
     pub fn closure_of(f: u32, arity: usize, fixed: Vec<Obj>) -> Obj {
@@ -1553,13 +1553,16 @@ impl std::borrow::Borrow<O> for Root {
 
 impl Root {
     /// The object, borrowed while the root holds it.
+    #[inline]
     pub fn ref_handle(&self) -> Ref<'_> {
         // SAFETY: the root owns a reference to its object.
         unsafe { Ref::from_raw(self.0) }
     }
     /// A root of another reference to `o` (borrowed).
+    #[inline]
     pub fn retain(o: O) -> Self { inc(o); Self(o) }
     /// A root of another reference to `o`.
+    #[inline]
     pub fn of(o: Ref<'_>) -> Self { Self(o.to_owned().into_raw()) }
     /// The value of the reference cell `reference` (borrowed), another reference to it.
     pub fn reference_value(reference: O) -> Self {
@@ -1575,8 +1578,10 @@ impl Root {
         self.0 as u64
     }
     /// The root's reference, handed over.
+    #[inline]
     pub fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
     /// The root's reference as an [`Obj`].
+    #[inline]
     pub fn into_obj(self) -> Obj {
         // SAFETY: the root's own reference, handed over.
         unsafe { Obj::from_raw(self.into_object()) }
@@ -1592,10 +1597,12 @@ impl From<Obj> for Root {
 }
 
 impl Clone for Root {
+    #[inline]
     fn clone(&self) -> Self { inc(self.0); Self(self.0) }
 }
 
 impl Drop for Root {
+    #[inline]
     fn drop(&mut self) { dec(self.0); }
 }
 
@@ -1771,15 +1778,21 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn field(self, i: usize) -> Ref<'a> {
-        if self.ctor_layout().is_none_or(|(objs, _)| i >= objs) { misuse("reading a field", self.0); }
-        Ref(unsafe { ctor_get(self.0, i) }, std::marker::PhantomData)
+        // SAFETY: the header of an object, and field `i` of a constructor of more object fields.
+        unsafe {
+            if is_scalar(self.0) || tag(self.0) > MAX_CTOR_TAG || i >= ctor_num_objs(self.0) { misuse("reading a field", self.0); }
+            Ref(ctor_get(self.0, i), std::marker::PhantomData)
+        }
     }
     /// Element `i` of an array.
     #[inline(always)]
     #[track_caller]
     pub fn array_get(self, i: usize) -> Ref<'a> {
-        if self.array_len().is_none_or(|n| i >= n) { misuse("reading an element", self.0); }
-        Ref(unsafe { array_get(self.0, i) }, std::marker::PhantomData)
+        // SAFETY: the header of an object, and element `i` of an array of more elements.
+        unsafe {
+            if is_scalar(self.0) || tag(self.0) != ARRAY || i >= array_size(self.0) { misuse("reading an element", self.0); }
+            Ref(array_get(self.0, i), std::marker::PhantomData)
+        }
     }
     /// The size of an array.
     #[inline(always)]
@@ -1808,10 +1821,9 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn num_objs(self) -> usize {
-        match self.ctor_layout() {
-            Some((objs, _)) => objs,
-            None => misuse("counting the fields", self.0),
-        }
+        if !self.is_ctor() { misuse("counting the fields", self.0); }
+        // SAFETY: the header of a constructor.
+        unsafe { ctor_num_objs(self.0) }
     }
     /// The scalar at byte `off` past the first `n` words of a constructor (the IR's `sproj[n, off]`).
     #[inline(always)]
@@ -1847,13 +1859,19 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub(crate) fn ctor_layout(self) -> Option<(usize, usize)> {
         // SAFETY: the header of a constructor.
-        matches!(self.object_kind(), ObjKind::Ctor(_)).then(|| unsafe { (ctor_num_objs(self.0), (*self.0).cs_sz as usize) })
+        self.is_ctor().then(|| unsafe { (ctor_num_objs(self.0), (*self.0).cs_sz as usize) })
+    }
+    /// Whether the value is a constructor object.
+    #[inline(always)]
+    fn is_ctor(self) -> bool {
+        // SAFETY: the header of an object.
+        !is_scalar(self.0) && unsafe { tag(self.0) } <= MAX_CTOR_TAG
     }
     /// The size of an array; none for another value.
     #[inline(always)]
     pub(crate) fn array_len(self) -> Option<usize> {
-        // SAFETY: the size word of an array.
-        (self.object_kind() == ObjKind::Array).then(|| unsafe { array_size(self.0) })
+        // SAFETY: the header of an object, and the size word of an array.
+        unsafe { (!is_scalar(self.0) && tag(self.0) == ARRAY).then(|| array_size(self.0)) }
     }
     /// Borrow the value of a cell that the runtime can keep unchanged.
     #[inline(always)]
@@ -3042,5 +3060,34 @@ mod tests {
         mark_mt(unmapped);
         unregister_immutable_range(base, 4096);
         assert!(!is_in_immutable_range(base + 0x100));
+    }
+}
+
+impl<'a> Ref<'a> {
+    /// Whether the value is a scalar array of `elem`-byte elements.
+    #[inline(always)]
+    pub fn is_scalar_array_of(self, elem: usize) -> bool {
+        // SAFETY: a heap object's header gives its kind, and a scalar array's its element size.
+        !is_scalar(self.0) && unsafe { tag(self.0) == SCALAR_ARRAY && sarray_elem(self.0) == elem }
+    }
+}
+
+impl<'a> Ref<'a> {
+    /// The value as an array of erased elements, when it is an array.
+    #[inline(always)]
+    pub fn as_array(self) -> Option<Ref<'a, crate::view::Array<Any>>> {
+        (self.object_kind() == ObjKind::Array).then_some(Ref(self.0, std::marker::PhantomData))
+    }
+}
+
+impl Obj<crate::view::Array<Any>> {
+    /// The array as one of `T`s, each element checked to be one in its outermost object ([`Ref::downcast`]): the whole
+    /// check when `T`'s shape queues nothing (its contents are scalars: `ByteArray`, `Float`).
+    pub fn downcast_elements<T: crate::verified::Shape>(self) -> Result<Obj<crate::view::Array<T>>, String> {
+        for e in self.borrow().iter() {
+            e.downcast::<T>()?;
+        }
+        let o = std::mem::ManuallyDrop::new(self);
+        Ok(Obj(o.0, std::marker::PhantomData))
     }
 }
