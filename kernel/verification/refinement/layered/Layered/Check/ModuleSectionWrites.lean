@@ -6,7 +6,7 @@ import Layered.Check.ModuleManifestWrites
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Leap.EndStatement.ModuleWire
+open Leap.EndStatement.ModuleWire Leap.Refinement.Levels
 
 namespace Layered.Check.ModuleCodec
 
@@ -51,9 +51,9 @@ private theorem encoder_initial_tables {input : parse.Input} {refs : ReferenceMa
       encoder.rows.names.val = [] ∧ writerBytes encoder.names = [] ∧
       encoder.rows.levels.val = [] ∧ encoder.rows.level_parameters.val = [] ∧
       writerBytes encoder.levels = [] ∧
-      encoder.rows.terms.val = [] ∧ writerBytes encoder.terms = [] ∧ encoder.imported.val = [] := by
+      encoder.rows.terms.val = [] ∧ writerBytes encoder.terms = [] ∧ encoder.imported.val = [] ∧ LevelMemoSound encoder := by
   unfold parse.artifact.arena.Encoder.new at call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨allocated, memo, call⟩ := bind_eq_ok call
   obtain ⟨rows, init, call⟩ := bind_eq_ok call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨header, empty, call⟩ := bind_eq_ok call
@@ -61,7 +61,35 @@ private theorem encoder_initial_tables {input : parse.Input} {refs : ReferenceMa
   simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at init
   cases Result.ok_injective init
   cases Result.ok_injective call
-  exact ⟨rfl, rfl, rfl, writer_empty empty, rfl, rfl, writer_empty empty, rfl, writer_empty empty, rfl⟩
+  refine ⟨rfl, rfl, rfl, writer_empty empty, rfl, rfl, writer_empty empty, rfl, writer_empty empty, rfl, rfl, ?_⟩
+  intro key slot found
+  obtain ⟨_, emptyMemo, noEntries, _⟩ :=
+    Leap.Refinement.Models.hashMap_default_spec (K := U32) (V := U32)
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault (by rfl)
+  change Layered.Check.fmLook allocated.contents key = some slot at found
+  rw [Result.ok_injective (memo.symm.trans emptyMemo), noEntries] at found
+  simp [Layered.Check.fmLook, KernelModel.FiniteMap.empty] at found
+
+/-- The levels published by the section encoder refer to the closed input,
+with the flags written from the same level trees. -/
+theorem SectionAssembly.universe_store {H : Type} {inst : parse.artifact.SectionHasher H}
+    {input : parse.Input} {module : parse.artifact.Module} {toolchain : Array U8 32#usize}
+    {tag : parse.artifact.manifest.Provenance} {imports : parse.artifact.ResolvedImports} {hasher : H}
+    {blocks : Slice (alloc.vec.Vec U32)} {built : parse.artifact.Section}
+    {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec BlockAddress}
+    (assembly : SectionAssembly inst input module toolchain tag imports hasher blocks built rows addresses)
+    (text : ∀ encoder : Encoder, encoder.input = input → EncoderTextsDecode encoder)
+    (canonical : CanonicalQuotPayloads input) (wf : LevelArenaWF input.t.u.levels) :
+    LocalUniversesOK input.t.u.levels rows := by
+  obtain ⟨_, initial, encoder, _, _, _, _, _, _, started, _, _, writes, _, buffers⟩ := assembly
+  obtain ⟨atInput, mode, _, _, noLevels, noFlags, _, _, _, _, memo⟩ := encoder_initial_tables started
+  have empty : LocalUniversesOK initial.input.t.u.levels initial.rows := by
+    simp [LocalUniversesOK, noLevels, noFlags]
+  have growth := writes.table_growth canonical mode (text initial atInput)
+  obtain ⟨_, valid⟩ := growth.universe_store (atInput.symm ▸ wf) memo empty
+  obtain ⟨_, _, _, _, result, _⟩ := buffers
+  simpa only [LocalUniversesOK, growth.1, atInput, congrArg (·.levels) result,
+    congrArg (·.level_parameters) result] using valid
 
 private def countedBytes (word : U32) (buffer : Writer) : WireBytes :=
   (core.num.U32.to_le_bytes word).val.map (fun b => UInt8.ofNat b.val) ++ writerBytes buffer
@@ -168,9 +196,9 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
   obtain ⟨_, initial, encoder, header, directoryStart, directory, payload, _, _, started, empty,
     counted, writes, _, buffers⟩ := assembly
   have headerEmpty := writer_empty empty
-  obtain ⟨inputAt, mode, emptyNames, nameBuffer, emptyLevels, emptyFlags, levelBuffer, emptyTerms, termBuffer, emptyImports⟩ :=
+  obtain ⟨inputAt, mode, emptyNames, nameBuffer, emptyLevels, emptyFlags, levelBuffer, emptyTerms, termBuffer, emptyImports, _⟩ :=
     encoder_initial_tables started
-  obtain ⟨_, _, ⟨nameKeys, nameOrder, nameOutput⟩, ⟨levelPairs, levelOrder, flagOrder, levelOutput⟩,
+  obtain ⟨_, _, ⟨nameKeys, nameOrder, nameOutput⟩, ⟨_, levelPairs, levelOrder, flagOrder, levelOutput⟩,
     ⟨termKeys, terms, termBytes, termOrder, termAt, termWidth, termSources, termOutput⟩, sparseEntries⟩ :=
     writes.table_growth canonical mode (text initial inputAt)
   obtain ⟨fields, fieldCount, directoryAddresses, directoryOutput, directoryFields⟩ := writes.counted_directory counted guards

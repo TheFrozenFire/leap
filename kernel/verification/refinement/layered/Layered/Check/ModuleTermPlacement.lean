@@ -270,7 +270,7 @@ theorem TermRowsRead.member_at {imports input reader rows needs literals records
   induction read generalizing i with
   | nil => simp at selected
   | @cons input reader rows needs literals literals' after need poly node head scope id termRows nextNeeds
-      rest out endReader outRows outNeeds outLiterals wire operands intern assign needAt restRead ih =>
+      rest out endReader outRows outNeeds outLiterals wire operands _ intern assign needAt restRead ih =>
     cases i with
     | zero =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj selected)

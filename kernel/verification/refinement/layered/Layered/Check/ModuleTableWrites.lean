@@ -6,7 +6,7 @@ import Layered.Check.ModuleEncoder
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel
-open Leap.EndStatement.ModuleWire
+open Leap.EndStatement.ModuleWire Leap.Refinement.Levels
 
 namespace Layered.Check.ModuleCodec
 
@@ -161,26 +161,40 @@ def LevelSourceAt (input : parse.Input) (source : U32 × Bool) (row : LevelRec) 
     LevelFieldWrites before node written ∧ LevelRecordWritten before node row ∧
       levelFlag written node = ok source.2
 
-private def LevelGrowth (before after : Encoder) : Prop :=
+private def LevelOutput (before after : Encoder) : Prop :=
   ∃ sources : List (U32 × Bool),
     after.rows.levels.val = before.rows.levels.val ++ sources.map Prod.fst ∧
     after.rows.level_parameters.val = before.rows.level_parameters.val ++ sources.map Prod.snd ∧
     TableOutput readLevel (LevelSourceAt before.input) sources before.levels after.levels
 
+private def LevelGrowth (before after : Encoder) : Prop :=
+  (LevelArenaWF before.input.t.u.levels → LevelMemoSound before →
+    LocalUniversesOK before.input.t.u.levels before.rows →
+    LevelMemoSound after ∧ LocalUniversesOK after.input.t.u.levels after.rows) ∧
+  LevelOutput before after
+
 private theorem LevelGrowth.of_eq {before after : Encoder}
+    (input : after.input = before.input)
     (rows : after.rows.levels.val = before.rows.levels.val)
     (flags : after.rows.level_parameters.val = before.rows.level_parameters.val)
-    (bytes : after.levels = before.levels) : LevelGrowth before after :=
-  ⟨[], by simp [rows], by simp [flags], bytes.symm ▸ TableOutput.empty _ _ _⟩
+    (memo : after.level_ids = before.level_ids)
+    (bytes : after.levels = before.levels) : LevelGrowth before after := by
+  refine ⟨?_, [], by simp [rows], by simp [flags], bytes.symm ▸ TableOutput.empty _ _ _⟩
+  intro _ sound localOK
+  exact ⟨by simpa only [LevelMemoSound, rows, flags, memo] using sound,
+    by simpa only [LocalUniversesOK, rows, flags, input] using localOK⟩
 
 private theorem LevelGrowth.trans {before middle after : Encoder}
     (first : LevelGrowth before middle) (rest : LevelGrowth middle after)
     (same : middle.input = before.input) : LevelGrowth before after := by
-  obtain ⟨xs, start, startFlags, emitted⟩ := first
-  obtain ⟨ys, finish, finishFlags, remaining⟩ := rest
+  obtain ⟨firstOK, xs, start, startFlags, emitted⟩ := first
+  obtain ⟨restOK, ys, finish, finishFlags, remaining⟩ := rest
   rw [same] at remaining
-  exact ⟨xs ++ ys, by rw [finish, start, List.map_append, List.append_assoc],
+  refine ⟨?_, xs ++ ys, by rw [finish, start, List.map_append, List.append_assoc],
     by rw [finishFlags, startFlags, List.map_append, List.append_assoc], emitted.append remaining⟩
+  intro wf memo localOK
+  obtain ⟨memoAt, localAt⟩ := firstOK wf memo localOK
+  exact restOK (same.symm ▸ wf) memoAt localAt
 
 theorem LevelFieldWrites.decoded {before after : Encoder} {node : Universe}
     (fields : LevelFieldWrites before node after) :
@@ -232,11 +246,10 @@ private theorem LevelFieldWrites.level_frame {before after : Encoder} {u : Unive
     exact ⟨names.term_frame.1, names.level_frame.1, names.level_frame.2.1⟩
   | zero _ | succ _ _ | max _ _ _ _ _ | imax _ _ _ _ _ => exact ⟨rfl, rfl, rfl⟩
 
-/-- The writer decodes the level suffix in the same order as both level vectors. -/
-theorem LevelWriteSteps.decoded {before after : Encoder} (writes : LevelWriteSteps before after) :
-    LevelGrowth before after := by
+private theorem LevelWriteSteps.output {before after : Encoder} (writes : LevelWriteSteps before after) :
+    LevelOutput before after := by
   induction writes with
-  | nil => exact .of_eq rfl rfl rfl
+  | nil => exact ⟨[], by simp, by simp, TableOutput.empty _ _ _⟩
   | @cons before written final source node id flag levels parameters previous memo
     _ sourceAt fields _ appended param flags _ _ ih =>
     obtain ⟨row, matched, decoded⟩ := fields.decoded
@@ -247,6 +260,12 @@ theorem LevelWriteSteps.decoded {before after : Encoder} (writes : LevelWriteSte
         (by simpa only [same] using rest)⟩
     · rw [order, appended, levelAt, List.append_assoc, List.singleton_append, List.map_cons]
     · rw [flagOrder, flags, flagsAt, List.append_assoc, List.singleton_append, List.map_cons]
+
+/-- The level write emits both columns in order and preserves the physical
+meaning of each parameter flag. -/
+theorem LevelWriteSteps.decoded {before after : Encoder} (writes : LevelWriteSteps before after) :
+    LevelGrowth before after :=
+  ⟨writes.universe_store, writes.output⟩
 
 private theorem ArgumentWrites.decoded {before after : Encoder} {args : List U32} {refs : List Row}
     (writes : ArgumentWrites before args refs after) :
@@ -568,7 +587,7 @@ private theorem ArgumentWrites.name_level_growth {before after : Encoder} {args 
     (writes : ArgumentWrites before args refs after) (utf8 : NameTextsDecode before.input.env) :
     NameGrowth before after ∧ LevelGrowth before after := by
   induction writes with
-  | nil => exact ⟨NameGrowth.of_eq rfl rfl, LevelGrowth.of_eq rfl rfl rfl⟩
+  | nil => exact ⟨NameGrowth.of_eq rfl rfl, LevelGrowth.of_eq rfl rfl rfl rfl rfl⟩
   | cons level _ _ ih =>
     obtain ⟨levels, _, _⟩ := level_write_steps level
     obtain ⟨restNames, restLevels⟩ := ih (by rwa [levels.term_frame.1])
@@ -580,7 +599,7 @@ private theorem TermFieldWrites.name_level_growth {before after : Encoder} {node
     (utf8 : NameTextsDecode before.input.env) : NameGrowth before after ∧ LevelGrowth before after := by
   cases writes with
   | bound _ _ | app _ _ _ | lam _ _ _ | pi _ _ _ | letE _ _ _ _ =>
-    exact ⟨NameGrowth.of_eq rfl rfl, LevelGrowth.of_eq rfl rfl rfl⟩
+    exact ⟨NameGrowth.of_eq rfl rfl, LevelGrowth.of_eq rfl rfl rfl rfl rfl⟩
   | sort called _ _ =>
     obtain ⟨levels, _, _⟩ := level_write_steps called
     exact ⟨levels.name_growth utf8, levels.decoded⟩
@@ -590,26 +609,26 @@ private theorem TermFieldWrites.name_level_growth {before after : Encoder} {node
     have same := congrArg (·.input) frame
     obtain ⟨names, levels⟩ := wrote.name_level_growth (by rwa [same])
     exact ⟨(NameGrowth.of_eq (congrArg (·.rows.names.val) frame) (congrArg (·.names) frame)).trans names same,
-      (LevelGrowth.of_eq (congrArg (·.rows.levels.val) frame)
-        (congrArg (·.rows.level_parameters.val) frame) (congrArg (·.levels) frame)).trans levels same⟩
+      (LevelGrowth.of_eq (congrArg (·.input) frame) (congrArg (·.rows.levels.val) frame)
+        (congrArg (·.rows.level_parameters.val) frame) (congrArg (·.level_ids) frame) (congrArg (·.levels) frame)).trans levels same⟩
   | proj source _ _ _ _ =>
     have frame := encoder_section_declaration_frame mode source
     exact ⟨NameGrowth.of_eq (congrArg (·.rows.names.val) frame) (congrArg (·.names) frame),
-      LevelGrowth.of_eq (congrArg (·.rows.levels.val) frame)
-        (congrArg (·.rows.level_parameters.val) frame) (congrArg (·.levels) frame)⟩
+      LevelGrowth.of_eq (congrArg (·.input) frame) (congrArg (·.rows.levels.val) frame)
+        (congrArg (·.rows.level_parameters.val) frame) (congrArg (·.level_ids) frame) (congrArg (·.levels) frame)⟩
   | nat source _ _ =>
     cases literal_support_section mode source
-    exact ⟨NameGrowth.of_eq rfl rfl, LevelGrowth.of_eq rfl rfl rfl⟩
+    exact ⟨NameGrowth.of_eq rfl rfl, LevelGrowth.of_eq rfl rfl rfl rfl rfl⟩
   | str source _ _ _ _ =>
     cases literal_support_section mode source
-    exact ⟨NameGrowth.of_eq rfl rfl, LevelGrowth.of_eq rfl rfl rfl⟩
+    exact ⟨NameGrowth.of_eq rfl rfl, LevelGrowth.of_eq rfl rfl rfl rfl rfl⟩
 
 private theorem TermKeySteps.name_level_growth {before after : Encoder}
     (writes : TermKeySteps before after) (mode : before.addresses = none)
     (utf8 : NameTextsDecode before.input.env) :
     NameGrowth before after ∧ LevelGrowth before after ∧ after.input = before.input ∧ after.addresses = none := by
   induction writes with
-  | nil => exact ⟨NameGrowth.of_eq rfl rfl, LevelGrowth.of_eq rfl rfl rfl, rfl, mode⟩
+  | nil => exact ⟨NameGrowth.of_eq rfl rfl, LevelGrowth.of_eq rfl rfl rfl rfl rfl, rfl, mode⟩
   | cons _ _ _ recorded _ _ ih =>
     cases recorded with
     | reused _ => exact ih mode utf8
@@ -696,7 +715,7 @@ def EncoderTableGrowth (before after : Encoder) : Prop :=
 
 theorem EncoderTableGrowth.refl {encoder : Encoder} (mode : encoder.addresses = none) :
     EncoderTableGrowth encoder encoder :=
-  ⟨rfl, mode, NameGrowth.of_eq rfl rfl, LevelGrowth.of_eq rfl rfl rfl, TermTableGrowth.of_eq rfl rfl,
+  ⟨rfl, mode, NameGrowth.of_eq rfl rfl, LevelGrowth.of_eq rfl rfl rfl rfl rfl, TermTableGrowth.of_eq rfl rfl,
     SparseGrowth.of_eq rfl⟩
 
 theorem EncoderTableGrowth.trans {before middle after : Encoder}
@@ -705,6 +724,12 @@ theorem EncoderTableGrowth.trans {before middle after : Encoder}
   ⟨rest.1.trans first.1, rest.2.1, first.2.2.1.trans rest.2.2.1 first.1,
     first.2.2.2.1.trans rest.2.2.2.1 first.1, first.2.2.2.2.1.trans rest.2.2.2.2.1 first.1,
     first.2.2.2.2.2.trans rest.2.2.2.2.2 first.1⟩
+
+theorem EncoderTableGrowth.universe_store {before after : Encoder}
+    (growth : EncoderTableGrowth before after) (wf : LevelArenaWF before.input.t.u.levels)
+    (memo : LevelMemoSound before) (localOK : LocalUniversesOK before.input.t.u.levels before.rows) :
+    LevelMemoSound after ∧ LocalUniversesOK after.input.t.u.levels after.rows :=
+  growth.2.2.2.1.1 wf memo localOK
 
 def EncoderTextsDecode (encoder : Encoder) : Prop :=
   NameTextsDecode encoder.input.env ∧ TermTextsDecode encoder
@@ -720,8 +745,8 @@ theorem name_table_growth {before after : Encoder} {source : U32} {row : Row}
   obtain ⟨steps, _, _⟩ := name_write_steps call
   obtain ⟨input, terms, termRows, _, _, levels, address⟩ := steps.term_frame
   exact ⟨input, address.trans mode, steps.decoded utf8.1,
-    LevelGrowth.of_eq (congrArg alloc.vec.Vec.val steps.level_frame.1)
-      (congrArg alloc.vec.Vec.val steps.level_frame.2.1) levels,
+    LevelGrowth.of_eq input (congrArg alloc.vec.Vec.val steps.level_frame.1)
+      (congrArg alloc.vec.Vec.val steps.level_frame.2.1) steps.level_frame.2.2 levels,
     TermTableGrowth.of_eq (congrArg alloc.vec.Vec.val termRows) terms,
     SparseGrowth.of_eq steps.imported_frame⟩
 
@@ -747,8 +772,8 @@ theorem declaration_table_growth {before after : Encoder} {source : U32} {row : 
   have frame := encoder_section_declaration_frame mode call
   exact ⟨congrArg (·.input) frame, (congrArg (·.addresses) frame).trans mode,
     NameGrowth.of_eq (congrArg (·.rows.names.val) frame) (congrArg (·.names) frame),
-    LevelGrowth.of_eq (congrArg (·.rows.levels.val) frame)
-        (congrArg (·.rows.level_parameters.val) frame) (congrArg (·.levels) frame),
+    LevelGrowth.of_eq (congrArg (·.input) frame) (congrArg (·.rows.levels.val) frame)
+        (congrArg (·.rows.level_parameters.val) frame) (congrArg (·.level_ids) frame) (congrArg (·.levels) frame),
     TermTableGrowth.of_eq (congrArg (·.rows.terms.val) frame) (congrArg (·.terms) frame),
     encoder_section_sparse_entries mode call⟩
 
