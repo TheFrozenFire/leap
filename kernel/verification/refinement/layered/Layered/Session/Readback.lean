@@ -273,7 +273,7 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
             obtain ⟨⟨r1, engine⟩, hquote, hs3'⟩ := bind_eq_ok hs3'
             obtain ⟨σ, hrep, hσB, hσA⟩ := henv
             obtain ⟨hcell, a, hca, hra⟩ := view_lookup_spec hvw hinv.cache.envChain hrep hr
-            obtain ⟨G1, hp1, hout1, -, hf1⟩ := quote_inv nativeAuthorizedFrame hinv ho hra (CEnv.Below.cell hσB hca)
+            obtain ⟨G1, hp1, hout1, -, hf1, -⟩ := quote_inv nativeAuthorizedFrame hinv ho hra (CEnv.Below.cell hσB hca)
               (hinv.envOrigin i σ i1.val val hrep hcell Δ hσA) hquote
             cases r1 with
             | Ok val1 =>
@@ -413,7 +413,7 @@ theorem quote_val {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V}
     (hv : ValAt G Δ (EngineRd en) en.d v) (h : nbe.Engine.quote en v = Result.ok (r, en')) :
     ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f := by
   obtain ⟨a, hr, hb, ha⟩ := hv
-  obtain ⟨G', hp, hout, -, hf⟩ := quote_inv nativeAuthorizedFrame hinv ho hr hb ha h
+  obtain ⟨G', hp, hout, -, hf, -⟩ := quote_inv nativeAuthorizedFrame hinv ho hr hb ha h
   exact ⟨G', hp, hout, hf⟩
 
 /-- Evaluating a recorded type. -/
@@ -628,7 +628,7 @@ theorem exception_binders_frame {Δ : Ctx}
         split at hq
         · obtain ⟨⟨r1, engine3⟩, hquote, hq⟩ := bind_eq_ok hq
           obtain ⟨a, hra, hba, hal⟩ := hb0
-          obtain ⟨G1, hp, -, -, hf⟩ := quote_inv nativeAuthorizedFrame hinvS hoS hra hba hal hquote
+          obtain ⟨G1, hp, -, -, hf, -⟩ := quote_inv nativeAuthorizedFrame hinvS hoS hra hba hal hquote
           cases r1 with
           | Ok ty =>
             iterate 3 obtain ⟨_, _, hq⟩ := bind_eq_ok hq
