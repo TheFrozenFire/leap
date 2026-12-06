@@ -87,6 +87,7 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::limits::_::poll
     "leap_kernel::limits::{core::clone::Clone<leap_kernel::limits::CancelToken>}::_"
     leap_kernel::parse::artifact::io::section_hash
+    leap_kernel::snapshot::pages
     leap_kernel::snapshot::KEPT_BASES
     leap_kernel::snapshot::path
     leap_kernel::snapshot::prune_bases
