@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Each identity field must agree independently with the committed stamp."""
 from pathlib import Path
+import re
 import runpy
 
 audit = Path(__file__).resolve().parents[1]
@@ -11,7 +12,7 @@ calls = (refinement / "src/LeapRefinement/EndStatement/Calls.lean").read_text()
 check = checker["check"]
 repo = audit.parents[2]
 digest = checker["generated_digest"](lambda path: (repo / path).read_bytes())
-check(stamp, calls, digest)
+commit = check(stamp, calls, digest)
 
 
 def reject(stamp_text, generated, reason):
@@ -36,3 +37,17 @@ for name in ("Types.lean", "Funs.lean"):
         return content + b"\n" if path.endswith("/" + name) else content
 
     reject(stamp, checker["generated_digest"](changed), "differs from the committed")
+
+linked = (refinement / "generated/Kernel/FunsExternal.lean").read_text()
+checker["check_fingerprint"](commit, linked)
+mutant, count = re.subn(r"(?m)^(def flat\.fingerprint .*?0x)([0-9a-f]{16})(#u64)$",
+                        lambda m: f"{m[1]}{int(m[2], 16) ^ 1:016x}{m[3]}", linked)
+assert count == 1
+try:
+    checker["check_fingerprint"](commit, mutant)
+except ValueError as error:
+    if "flat.fingerprint mismatch" not in str(error):
+        raise
+    print(error)
+else:
+    raise SystemExit("accepted a changed ABI fingerprint")

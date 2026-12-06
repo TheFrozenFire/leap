@@ -115,7 +115,6 @@ def FreshWriter : Prop :=
     _root_.flat.fingerprint = Result.ok fp → WriterInputOK input → ArenaFamilies input →
     Kernel.snapshot.encode.shared_base_image input = Result.ok none →
     Kernel.snapshot.encode.encode wi si input (Slice.from [] (by simp)) source w0 = Result.ok (.Ok w) →
-    (abs w).bytes.length ≤ Isize.max.toNat →
     (∀ (c : U64) secs, secs.length = 17 → (abs w).bytes = streamOf fp source c secs →
       DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)) →
     ∃ d, loadDirectory (formatOf source fp) (bytesOfL (abs w).bytes) = .ok d ∧

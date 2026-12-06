@@ -172,14 +172,14 @@ theorem words_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d :
   split
   · rename_i hc
     simp only [UScalar.le_equiv, hoff, hend, hlen'] at hc
-    rw [if_pos (by omega), mapM_some_map _ (fun k => (ws.val[off.val + k]!).val) _
+    rw [ite_eq_left (by omega), mapM_some_map _ (fun k => (ws.val[off.val + k]!).val) _
       (fun k hk => by rw [List.mem_range] at hk; exact hwv _ (by omega))]
     apply Matches.pure
     simp only [Slice.from_val, hoff, hend, slice_range ws.val off.val len.val (by omega), List.map_map]
     rfl
   · rename_i hc
     simp only [UScalar.le_equiv, hoff, hend, hlen'] at hc
-    rw [if_neg (by omega)]
+    rw [ite_eq_right (by omega)]
     exact Matches.fail
 
 /-- `decode::record`: the reading's `record`, failing exactly where the offset overflows or the
@@ -208,7 +208,7 @@ theorem record_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d 
   rcases hm : i.checked_mul width with _ | z
   · rw [hm] at hmul
     simp only [lift, Std.bind_ok, core.option.Option.expect, ofOption, Std.bind_fail]
-    rw [if_neg (by omega)]
+    rw [ite_eq_right (by omega)]
     exact Matches.fail
   rw [hm] at hmul
   obtain ⟨-, hz, -⟩ := hmul
@@ -227,7 +227,7 @@ theorem record_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d 
       rw [Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)] at hc
       omega
     rw [Nat.mod_eq_of_lt hno] at hc
-    rw [if_pos (by omega), mapM_some_map _ (fun k => (ws.val[i.val * width.val + k]!).val) _
+    rw [ite_eq_left (by omega), mapM_some_map _ (fun k => (ws.val[i.val * width.val + k]!).val) _
       (fun k hk => by rw [List.mem_range] at hk; exact hwv _ (by omega))]
     apply Matches.pure
     simp only [Slice.from_val, hz, hend, Nat.mod_eq_of_lt hno,
@@ -235,7 +235,7 @@ theorem record_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d 
     rfl
   · rename_i hc
     simp only [UScalar.le_equiv, hend, hz, hlen'] at hc
-    rw [if_neg (by
+    rw [ite_eq_right (by
       intro hr
       apply hc
       rw [Nat.mod_eq_of_lt (by omega)]
@@ -304,7 +304,7 @@ theorem bytes_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d :
     rw [UScalar.val_or, hlov, shl32_val, ← Nat.shiftLeft_eq, or_shl_add _ _ _ hlo, Nat.shiftLeft_eq]
   obtain ⟨r, hr, hrv⟩ := spec_eq_ok (try_from_usize_spec
     (UScalar.cast .U64 lo ||| Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U64 hi) 32#i32))
-  rw [if_pos (by rw [hoffv, hmaxv]; omega)] at hrv
+  rw [ite_eq_left (by rw [hoffv, hmaxv]; omega)] at hrv
   obtain ⟨off, rfl, hoff⟩ := hrv
   rw [hoffv] at hoff
   have hlenv := u32_usize_cast_val w64 len
@@ -312,12 +312,12 @@ theorem bytes_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d :
   unfold Kernel.snapshot.decode.bytes
   simp only [lift, Std.bind_ok, hr, core.result.Result.expect, hbytes, hsb]
   unfold poolBytes
-  simp only [bytesAt_bytesOf, bytesOf_size]
+  simp only [bytesAt_bytesOf]
   have hadd := Usize.checked_add_bv_spec off (UScalar.cast .Usize len)
   rcases ha : off.checked_add (UScalar.cast .Usize len) with _ | z
   · rw [ha] at hadd
     simp only [core.option.Option.expect, ofOption, Std.bind_fail]
-    rw [if_neg (by rw [hoff, hlenv] at hadd; omega)]
+    rw [ite_eq_right (by rw [hoff, hlenv] at hadd; omega)]
     exact Matches.fail
   rw [ha] at hadd
   obtain ⟨-, hz, -⟩ := hadd
@@ -330,13 +330,13 @@ theorem bytes_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d :
   split
   · rename_i hc
     simp only [UScalar.le_equiv, hoff, hz, hsbl, hsbl'] at hc
-    rw [if_pos (by omega), if_pos (by omega)]
+    rw [ite_eq_left (by omega), ite_eq_left (by omega)]
     apply Matches.pure
     simp only [Slice.from_val, hoff, hz, hsbv]
     rw [slice_slice _ _ _ _ _ (by omega)]
   · rename_i hc
     simp only [UScalar.le_equiv, hoff, hz, hsbl, hsbl'] at hc
-    rw [if_neg (by omega)]
+    rw [ite_eq_right (by omega)]
     exact Matches.fail
 
 theorem mapM_option_length {α β : Type} (f : α → Option β) :
@@ -371,8 +371,8 @@ theorem index_usize_eq {α : Type} (s : Slice α) (k : Usize) :
   unfold Slice.index_usize
   rw [Slice.getElem?_Usize_eq]
   by_cases hk : k.val < s.val.length
-  · rw [dif_pos hk, List.getElem?_eq_getElem hk]
-  · rw [dif_neg hk, List.getElem?_eq_none (by omega)]
+  · rw [dite_eq_left hk, List.getElem?_eq_getElem hk]
+  · rw [dite_eq_right hk, List.getElem?_eq_none (by omega)]
 
 theorem idx_map_eq (s : Slice U32) (k : Nat) :
     idx (s.val.map (·.val)) k = if h : k < s.val.length then some (s.val[k]).val else none := by
@@ -383,15 +383,12 @@ theorem idx_map_eq (s : Slice U32) (k : Nat) :
   · rename_i h; rw [List.getElem?_eq_none (by omega)]; rfl
 
 theorem usize_lit_val (n : Nat) (h : n ≤ UScalar.cMax UScalarTy.Usize) : (Usize.ofNat n h).val = n := by
-  first
-  | rfl
-  | simp [Usize.ofNat]
-  | exact Usize.ofNatCore_val_eq _
+  rfl
 
 theorem u32_val_some (x : U32) : u32? x.val = some x := by
   have hx : x.val < 2 ^ 32 := by have := x.hBounds; simpa [UScalarTy.numBits] using this
   unfold u32?
-  rw [dif_pos hx]
+  rw [dite_eq_left hx]
   exact congrArg some (UScalar.eq_of_val_eq (by simp))
 
 theorem usize_cast_some (w64 : System.Platform.numBits = 64) (x : U32) :
@@ -399,7 +396,7 @@ theorem usize_cast_some (w64 : System.Platform.numBits = 64) (x : U32) :
   have hx : x.val < 2 ^ 32 := by have := x.hBounds; simpa [UScalarTy.numBits] using this
   have hb : x.val < 2 ^ UScalarTy.Usize.numBits := by simp only [UScalarTy.numBits, w64]; omega
   unfold usize?
-  rw [dif_pos hb]
+  rw [dite_eq_left hb]
   exact congrArg some (UScalar.eq_of_val_eq (by simp [u32_usize_cast_val w64 x]))
 
 theorem bne_zero (x : U32) : (x != 0#u32) = decide (x.val ≠ 0) := by
@@ -422,9 +419,9 @@ theorem to_vec_u32 (s : Slice U32) :
   subst hs
   unfold u32Vec?
   rw [mapM_u32]
-  show vec? v.slice.val = some v
+  change vec? v.slice.val = some v
   unfold vec?
-  rw [dif_pos (by have := v.slice.property; simpa using this)]
+  rw [dite_eq_left (by simp)]
   cases v
   simp [alloc.vec.Vec.from, Slice.val_from]
 
@@ -440,11 +437,11 @@ def ruleOf (c : List U32) : Kernel.env.Rule :=
 theorem chunks3 {α : Type} : ∀ (n : Nat) (l : List α), l.length = 3 * n →
     List.toChunksExact 3 (by decide) l = ((List.range n).map (fun k => l.slice (3 * k) (3 * k + 3)), [])
   | 0, l, h => by
-    rw [List.toChunksExact, dif_pos (by omega)]
+    rw [List.toChunksExact, dite_eq_left (by omega)]
     have : l = [] := List.eq_nil_of_length_eq_zero (by omega)
     subst this; rfl
   | n + 1, l, h => by
-    rw [List.toChunksExact, dif_neg (by omega)]
+    rw [List.toChunksExact, dite_eq_right (by omega)]
     rw [chunks3 n (l.drop 3) (by simp; omega)]
     simp only [List.range_succ_eq_map, List.map_cons, List.map_map, Prod.mk.injEq, and_true]
     congr 1
@@ -464,7 +461,7 @@ theorem decl_loop (image : Kernel.flat.Image) (i : Usize) (r p s : Slice U32) (s
   | [], rem, rules, _, _ => by
     refine ⟨rules, ?_, by simp⟩
     rw [Kernel.snapshot.decode.decode_decl_entry_loop]
-    simp only [core.slice.iter.IteratorChunksExact.next, bind_tc_ok, Std.bind_ok, uncurry_apply_pair]
+    simp only [core.slice.iter.IteratorChunksExact.next, Std.bind_ok, uncurry_apply_pair]
   | c :: cs, rem, rules, hc, hlen => by
     have h3 := hc c (by simp)
     obtain ⟨v1, hv1, hv1v⟩ := spec_eq_ok (alloc.vec.Vec.push_spec rules
@@ -475,7 +472,7 @@ theorem decl_loop (image : Kernel.flat.Image) (i : Usize) (r p s : Slice U32) (s
       (fun c' hc' => hc c' (by simp [hc'])) (by rw [hv1v]; simp at hlen ⊢; omega)
     refine ⟨v, ?_, ?_⟩
     · rw [Kernel.snapshot.decode.decode_decl_entry_loop]
-      simp (config := {decide := true}) only [core.slice.iter.IteratorChunksExact.next, bind_tc_ok,
+      simp (config := {decide := true}) only [core.slice.iter.IteratorChunksExact.next,
         Std.bind_ok, uncurry_apply_pair, index_usize_eq, h3, usize_lit_val, lift, _root_.dite_true]
       rw [hv1, Std.bind_ok]
       exact hv
@@ -500,7 +497,7 @@ theorem decl_loop_eq (image : Kernel.flat.Image) (i : Usize) (r p s : Slice U32)
   have e : ∀ (a b : List Kernel.env.Rule) (ha : a.length ≤ Usize.max) (hb : b.length ≤ Usize.max),
       a = b → Slice.from a ha = Slice.from b hb := by
     intro a b ha hb h; subst h; rfl
-  show (⟨sl⟩ : alloc.vec.Vec Kernel.env.Rule) = ⟨Slice.from _ _⟩
+  change (⟨sl⟩ : alloc.vec.Vec Kernel.env.Rule) = ⟨Slice.from _ _⟩
   congr 1
   exact (Slice.val_from sl sl.property).symm.trans (e _ _ _ _ hsl)
 
@@ -509,7 +506,7 @@ theorem chunks_exact3 (sw : Slice U32) (n : Nat) (hlen : sw.val.length = 3 * n) 
     ∃ cs rem, core.slice.Slice.chunks_exact sw 3#usize = Result.ok { chunks := cs, remainder := rem } ∧
       cs.map (·.val) = (List.range n).map (fun k => sw.val.slice (3 * k) (3 * k + 3)) := by
   unfold core.slice.Slice.chunks_exact
-  rw [dif_pos (by rw [usize_lit_val]; decide)]
+  rw [dite_eq_left (by rw [usize_lit_val]; decide)]
   refine ⟨_, _, rfl, ?_⟩
   have key : ∀ (L : List (List U32)) (f : {x // x ∈ L} → Slice U32), (∀ x, (f x).val = x.1) →
       (L.attach.map f).map (·.val) = L := by
@@ -520,7 +517,7 @@ theorem chunks_exact3 (sw : Slice U32) (n : Nat) (hlen : sw.val.length = 3 * n) 
     funext x
     exact hf x
   rw [key _ _ (fun x => by obtain ⟨x, hx⟩ := x; exact Slice.from_val _ _)]
-  show (List.toChunksExact 3 (by decide) sw.val).1 = _
+  change (List.toChunksExact 3 (by decide) sw.val).1 = _
   rw [chunks3 n sw.val hlen]
 
 theorem usize_max_64 (w64 : System.Platform.numBits = 64) : Usize.max = 2 ^ 64 - 1 := by
@@ -554,7 +551,7 @@ theorem utf8Error_char (c : Char) (l1 l2 : List U8)
     have ha := u8_ofNat_eq (by omega) h
     rw [List.cons_append, List.nil_append, StdModel.utf8Error.eq_def]
     try simp only
-    rw [if_pos (by omega)]
+    rw [ite_eq_left (by omega)]
     rfl
   split at h
   · rcases l1 with _ | ⟨a, _ | ⟨b, _ | ⟨x, rest⟩⟩⟩ <;>
@@ -564,9 +561,9 @@ theorem utf8Error_char (c : Char) (l1 l2 : List U8)
     have hb := u8_ofNat_eq (by omega) h2
     rw [List.cons_append, List.cons_append, List.nil_append, StdModel.utf8Error.eq_def]
     try simp only
-    rw [if_neg (by omega), if_pos (by omega)]
+    rw [ite_eq_right (by omega), ite_eq_left (by omega)]
     try simp only
-    rw [if_pos (by omega)]
+    rw [ite_eq_left (by omega)]
     rfl
   split at h
   · rcases l1 with _ | ⟨a, _ | ⟨b, _ | ⟨e, _ | ⟨x, rest⟩⟩⟩⟩ <;>
@@ -578,11 +575,11 @@ theorem utf8Error_char (c : Char) (l1 l2 : List U8)
     rw [List.cons_append, List.cons_append, List.cons_append, List.nil_append,
       StdModel.utf8Error.eq_def]
     try simp only
-    rw [if_neg (by omega), if_neg (by omega), if_pos (by omega)]
+    rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left (by omega)]
     try simp only
-    rw [if_pos (by split_ifs <;> omega)]
+    rw [ite_eq_left (by split_ifs <;> omega)]
     try simp only
-    rw [if_pos (by omega)]
+    rw [ite_eq_left (by omega)]
     rfl
   · rcases l1 with _ | ⟨a, _ | ⟨b, _ | ⟨e, _ | ⟨f, _ | ⟨x, rest⟩⟩⟩⟩⟩ <;>
       simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true, reduceCtorEq, and_false] at h
@@ -594,13 +591,13 @@ theorem utf8Error_char (c : Char) (l1 l2 : List U8)
     rw [List.cons_append, List.cons_append, List.cons_append, List.cons_append, List.nil_append,
       StdModel.utf8Error.eq_def]
     try simp only
-    rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_pos (by omega)]
+    rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left (by omega)]
     try simp only
-    rw [if_pos (by split_ifs <;> omega)]
+    rw [ite_eq_left (by split_ifs <;> omega)]
     try simp only
-    rw [if_pos (by omega)]
+    rw [ite_eq_left (by omega)]
     try simp only
-    rw [if_pos (by omega)]
+    rw [ite_eq_left (by omega)]
     rfl
 
 theorem utf8Error_of_encode : ∀ (m : List Char) (l : List U8) (off : Nat),
@@ -829,14 +826,14 @@ theorem kind_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
     rcases hm : n.checked_mul 3#u32 with _ | m
     · rw [hm, u32max_eq, h3] at hmul
       simp only [core.option.Option.expect, ofOption, Std.bind_fail]
-      rw [if_pos (by omega)]
+      rw [ite_eq_left (by omega)]
       exact Matches.fail
     rw [hm] at hmul
     obtain ⟨-, hmv, -⟩ := hmul
     rw [h3] at hmv
     have hmb : m.val < 2 ^ 32 := by have := m.hBounds; simpa [UScalarTy.numBits] using this
     simp only [core.option.Option.expect, ofOption, Std.bind_ok]
-    rw [if_neg (by omega), ← hmv]
+    rw [ite_eq_right (by omega), ← hmv]
     apply Matches.bind (words_matches w64 hL off m); intro sw ws hws hsw; subst hsw
     have hswl : sw.val.length = 3 * n.val := by
       have := mapM_option_length _ _ _ (by
@@ -863,9 +860,9 @@ theorem kind_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
     rw [mapM_some_map _ (fun k => (⟨(sw.val[3 * k]!).val, (sw.val[3 * k + 1]!).val,
         (sw.val[3 * k + 2]!).val⟩ : SessionTheory.RuleView Nat)) _ (fun k hk => by
       rw [List.mem_range] at hk
-      simp only [idx_map_eq, dif_pos (show 3 * k < sw.val.length by omega),
-        dif_pos (show 3 * k + 1 < sw.val.length by omega),
-        dif_pos (show 3 * k + 2 < sw.val.length by omega)]
+      simp only [idx_map_eq, dite_eq_left (show 3 * k < sw.val.length by omega),
+        dite_eq_left (show 3 * k + 1 < sw.val.length by omega),
+        dite_eq_left (show 3 * k + 2 < sw.val.length by omega)]
       simp [List.getElem!_eq_getElem?_getD, List.getElem?_eq_getElem (show 3 * k < sw.val.length by omega),
         List.getElem?_eq_getElem (show 3 * k + 1 < sw.val.length by omega),
         List.getElem?_eq_getElem (show 3 * k + 2 < sw.val.length by omega)])]
@@ -902,7 +899,7 @@ theorem kind_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
         (sw.val[3 * k + 2]?).getD default⟩ : Kernel.env.Rule)) _
       (fun k _ => by simp [u32_val_some, usize_cast_some w64])]
     simp only [Option.bind_some]
-    rw [dif_pos (by simp; rw [usize_max_64 w64]; omega)]
+    rw [dite_eq_left (by simp; rw [usize_max_64 w64]; omega)]
     rfl
   · -- quotient
     simp only [uscalar_mk_val, show (6#32 : BitVec 32).toNat = 6 from rfl]
@@ -929,7 +926,7 @@ theorem kind_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
 theorem u128_val_some (x : U128) : u128? x.val = some x := by
   have hx : x.val < 2 ^ 128 := by have := x.hBounds; simpa [UScalarTy.numBits] using this
   unfold u128?
-  rw [dif_pos hx]
+  rw [dite_eq_left hx]
   exact congrArg some (UScalar.eq_of_val_eq (by simp))
 
 /-- One step of the theorem-hash fold: `f << 32 | w`. -/
@@ -1075,7 +1072,7 @@ theorem identity_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {
     have h5 : (5#usize : Usize).val = 5 := rfl
     have hlen' : identity.length = identity.val.length := rfl
     by_cases hl : 5 ≤ identity.val.length
-    · rw [if_pos (by simp only [UScalar.le_equiv, h1, h5, hlen']; omega)]
+    · rw [ite_eq_left (by simp only [UScalar.le_equiv, h1, h5, hlen']; omega)]
       simp only [Std.bind_ok, core.slice.Slice.iter,
         core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.fold, List.drop_zero,
         Slice.from_val, h1, h5]
@@ -1084,7 +1081,7 @@ theorem identity_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {
       simp only [Std.bind_ok, lift, alloc.sync.Arc.new, uncurry_apply_pair]
       rw [mapM_some_map _ (fun k => (identity.val[k + 1]!).val) _ (fun k hk => by
         rw [List.mem_range] at hk
-        rw [idx_map_eq, dif_pos (by omega)]
+        rw [idx_map_eq, dite_eq_left (by omega)]
         simp [List.getElem!_eq_getElem?_getD, List.getElem?_eq_getElem (show k + 1 < identity.val.length by omega)])]
       apply Matches.pure
       simp only [identityK?, identityK]
@@ -1096,8 +1093,8 @@ theorem identity_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {
         congr 1
       rw [hf, u128_val_some]
       rfl
-    · rw [if_neg (by simp only [UScalar.le_equiv, h1, h5, hlen']; omega), Std.bind_fail,
-        mapM_none_of_mem _ (x := 3) (by rw [idx_map_eq, dif_neg (by omega)]) _ (by simp)]
+    · rw [ite_eq_right (by simp only [UScalar.le_equiv, h1, h5, hlen']; omega), Std.bind_fail,
+        mapM_none_of_mem _ (x := 3) (by rw [idx_map_eq, dite_eq_right (by omega)]) _ (by simp)]
       exact Matches.fail
   · simp only [uscalar_mk_val, show (3#32 : BitVec 32).toNat = 3 from rfl, lift, Std.bind_ok,
       alloc.sync.Arc.new]
@@ -1118,7 +1115,7 @@ theorem identity_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {
     simp only [hv2, Std.bind_ok]
     apply Matches.bind (index_lit_matches identity 10#usize 10 rfl); intro a10 _ _ h; subst h
     exact Matches.pure (by
-      simp [identityK?, identityK, u32_val_some, usize_cast_some w64, bne_zero, hk1, hk2])
+      simp [identityK?, identityK, usize_cast_some w64, bne_zero, hk1, hk2])
   · simp only [uscalar_mk_val, show (4#32 : BitVec 32).toNat = 4 from rfl, lift, Std.bind_ok,
       alloc.sync.Arc.new]
     apply Matches.bind (index_lit_matches identity 1#usize 1 rfl); intro a1 _ _ h; subst h
@@ -1240,10 +1237,10 @@ theorem decl_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
   simp only [core.slice.index.Slice.index, core.slice.index.SliceIndexRangeFromUsizeSlice.index]
   have hplen : p.length = p.val.length := rfl
   by_cases hc : identityPrefix i3.val > (p.val.map (·.val)).length
-  · rw [if_pos hc, if_neg (by rw [List.length_map] at hc; omega)]
+  · rw [ite_eq_left hc, ite_eq_right (by rw [List.length_map] at hc; omega)]
     simp only [Std.bind_fail]
     exact Matches.fail
-  rw [if_neg hc, if_pos (by rw [List.length_map] at hc; omega), Std.bind_ok]
+  rw [ite_eq_right hc, ite_eq_left (by rw [List.length_map] at hc; omega), Std.bind_ok]
   rw [show List.drop (identityPrefix i3.val) (p.val.map (·.val)) = (p.drop pre).val.map (·.val) by
     rw [Slice.getElem!_val_drop, List.map_drop, hpre]]
   simp only [bind_assoc]
@@ -1264,9 +1261,9 @@ theorem decl_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
       rw [h0]; omega
   by_cases hf : i5.val / 4 = 0
   swap
-  · rw [if_neg (fun h => hf (hmask.mp h)), Std.bind_fail, if_pos (by omega)]
+  · rw [ite_eq_right (fun h => hf (hmask.mp h)), Std.bind_fail, ite_eq_left (by omega)]
     exact Matches.fail
-  rw [if_pos (hmask.mpr hf), Std.bind_ok, if_neg (by omega)]
+  rw [ite_eq_left (hmask.mpr hf), Std.bind_ok, ite_eq_right (by omega)]
   simp only [bind_assoc, pure_bind]
   apply Matches.bind (index_lit_matches r 0#usize 0 rfl); intro i8 _ _ h; subst h
   apply Matches.bind (index_lit_matches r 1#usize 1 rfl); intro i9 _ _ h; subst h

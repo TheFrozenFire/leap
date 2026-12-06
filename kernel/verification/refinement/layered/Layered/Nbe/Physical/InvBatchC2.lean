@@ -209,32 +209,6 @@ theorem Inv.setRules {W G Δ} {en : nbe.Engine}
 
 /-! ### 2. `Range`, `Enumerate`, `Slice`, `SmallVec`, and `Iter.find` Helpers -/
 
-theorem range_next_usize_spec {iter iter' : core.ops.range.Range Usize} {o : Option Usize}
-    (h : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter = ok (o, iter')) :
-    (iter.start.val < iter.end.val →
-      o = some iter.start ∧ iter'.start.val = iter.start.val + 1 ∧ iter'.end = iter.end) ∧
-    (iter.end.val ≤ iter.start.val → o = none ∧ iter' = iter) := by
-  have hsp := core.iter.range.IteratorRange.next_UScalar_spec
-    (ty := .Usize)
-    (cloneInst := core.clone.CloneUsize)
-    (partialOrdInst := core.cmp.PartialOrdUsize)
-    (fun _ => rfl)
-    (fun _ _ => rfl)
-    iter
-  change core.iter.range.IteratorRange.next core.iter.range.StepUsize iter ⦃ _ ⦄ at hsp
-  rw [h, WP.spec_ok] at hsp
-  obtain ⟨hcond, hend⟩ := hsp
-  constructor
-  · intro hlt
-    rw [ite_eq_left hlt] at hcond
-    exact ⟨hcond.1, hcond.2, hend⟩
-  · intro hge
-    have hnot : ¬ (iter.start.val < iter.end.val) := by omega
-    rw [ite_eq_right hnot] at hcond
-    refine ⟨hcond.1, ?_⟩
-    cases iter; cases iter'; simp only at hcond hend
-    have h1 := hcond.2; subst h1; subst hend; rfl
-
 theorem enumerate_slice_next_spec {α : Type}
     {iter iter' : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter α)}
     {o : Option (Usize × α)}
@@ -472,7 +446,7 @@ private theorem levels_eq_loop_spec {W Δ a b slA slB usA usB}
   intro loop ih iter en res G hinv hend hle hslA hforA hslB hforB h
   dsimp only at h
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  have hnx := range_next_usize_spec hnext
+  have hnx := Leap.Refinement.Models.range_next_usize_spec hnext
   by_cases hlt : iter.start.val < iter.end.val
   · obtain ⟨rfl, hst1, hend1⟩ := hnx.1 hlt
     obtain ⟨vw, hvw, h⟩ := bind_eq_ok h

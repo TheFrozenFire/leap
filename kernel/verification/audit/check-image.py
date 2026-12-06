@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Compare the end statement's kernel identity with the extraction at one Git revision."""
 import hashlib
+import io
 import json
 import re
 import subprocess
 import sys
+import tarfile
 
 ROOT = "kernel/verification/refinement"
 STAMP = ROOT + "/generated/Kernel/Generated.stamp"
@@ -21,6 +23,26 @@ def generated_digest(read):
         digest = hashlib.sha256(read(ROOT + "/generated/Kernel/" + name)).hexdigest()
         manifest.update(f"{digest}  {name}\n".encode())
     return manifest.hexdigest()
+
+
+def check_fingerprint(commit, source):
+    """Match the linked ABI tag to the sorted directory walk in the stamped kernel/build.rs."""
+    if not re.fullmatch(r"[a-f0-9]{40}", commit):
+        raise ValueError("expected a full Rust commit for the linked fingerprint")
+    data = subprocess.check_output(["git", "archive", commit, "kernel/src"])
+    fingerprint = 0xcbf29ce484222325
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        files = sorted((entry for entry in archive if not entry.isdir()),
+                       key=lambda entry: entry.name.split("/"))
+        for entry in files:
+            if not entry.isfile():
+                raise ValueError(f"unsupported ABI input in kernel/src: {entry.name}")
+            if entry.name.endswith((".rs", ".ndjson")):
+                for byte in archive.extractfile(entry).read():
+                    fingerprint = ((fingerprint ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+    expected = f"def flat.fingerprint : Result Std.U64 := ok 0x{fingerprint:016x}#u64"
+    if re.findall(r"^def flat\.fingerprint\b.*$", source, re.M) != [expected]:
+        raise ValueError(f"flat.fingerprint mismatch: expected 0x{fingerprint:016x} for {commit}")
 
 
 def check(stamp, source, digest):
@@ -45,6 +67,7 @@ def check(stamp, source, digest):
         raise ValueError("unexpected extractedImage body")
     if values["generated"] != digest:
         raise ValueError("Generated.stamp differs from the committed Types.lean and Funs.lean")
+    return values["commit"]
 
 
 if __name__ == "__main__":
@@ -54,7 +77,8 @@ if __name__ == "__main__":
         return subprocess.check_output(["git", "show", f"{revision}:{path}"])
 
     try:
-        check(read(STAMP).decode(), read(CALLS).decode(), generated_digest(read))
+        commit = check(read(STAMP).decode(), read(CALLS).decode(), generated_digest(read))
+        check_fingerprint(commit, read(ROOT + "/generated/Kernel/FunsExternal.lean").decode())
     except (KeyError, ValueError) as error:
         sys.exit(str(error))
-    print("End-statement kernel identity matches Generated.stamp")
+    print("End-statement identity, generated files and linked ABI fingerprint match the stamped kernel")
