@@ -2794,13 +2794,11 @@ theorem take_large_checking_release_coupled {inp inp' : parse.Input} {b : Bool} 
 
 /-! #### `parse.pages.trim_decoded_pages` on BOTH mapped and unpacked bases -/
 
-/-- In-house storage law for `storage.packed.Pages.trim` (to be discharged when `storage::packed`
-is un-opaqued in M4 Part II): trimming decoded page caches preserves every `Pages.get` lookup.
-Unpacked (`flat = none`) inputs do NOT use this law (`trim_decoded_pages_unpacked`). -/
+/-- Trimming a decoded page cache preserves every lookup. -/
 def PagesTrimLaw : Prop :=
-  ∀ {T : Type} (p p' : storage.packed.Pages T) (budget : Usize),
-    storage.packed.Pages.trim p budget = Result.ok p' →
-    ∀ i : Usize, storage.packed.Pages.get p' i = storage.packed.Pages.get p i
+  ∀ {T : Type} (p p' : storage.page_cache.Pages T) (budget : Usize),
+    storage.page_cache.Pages.trim p budget = Result.ok p' →
+    ∀ i : Usize, storage.page_cache.Pages.get p' i = storage.page_cache.Pages.get p i
 
 /-- Two `storage.Base T` values are identical except possibly for trimmed packed page caches that
 agree on every `Pages.get` lookup. -/
@@ -2811,7 +2809,7 @@ def BasePagesAgree {T : Type} (b b' : storage.Base T) : Prop :=
     b' = { b with flat := some fl' } ∧
     fl' = { fl with pages := fl'.pages } ∧
     (∃ p p', fl.pages = some p ∧ fl'.pages = some p' ∧
-      ∀ i : Usize, storage.packed.Pages.get p' i = storage.packed.Pages.get p i)
+      ∀ i : Usize, storage.page_cache.Pages.get p' i = storage.page_cache.Pages.get p i)
 
 theorem BasePagesAgree.refl {T : Type} (b : storage.Base T) : BasePagesAgree b b := .inl rfl
 
@@ -3033,12 +3031,12 @@ theorem ArenaPagesAgree.index_eq {T : Type} {a a' : verified_arena.Arena T}
   rw [htl, h.2.get_with_tail_eq i _]
 
 private theorem base_pages_mut_agree {T : Type} (hTrim : PagesTrimLaw)
-    {b : storage.Base T} {o : Option (storage.packed.Pages T)}
-    {back : Option (storage.packed.Pages T) → storage.Base T}
+    {b : storage.Base T} {o : Option (storage.page_cache.Pages T)}
+    {back : Option (storage.page_cache.Pages T) → storage.Base T}
     (h : storage.Base.Insts.Leap_kernelStoragePageCache.pages_mut b = Result.ok (o, back)) :
     (o = none → back none = b) ∧
     (∀ p, o = some p → back (some p) = b ∧
-      ∀ p' budget, storage.packed.Pages.trim p budget = Result.ok p' →
+      ∀ p' budget, storage.page_cache.Pages.trim p budget = Result.ok p' →
         BasePagesAgree b (back (some p'))) := by
   unfold storage.Base.Insts.Leap_kernelStoragePageCache.pages_mut at h
   cases hf : b.flat with
@@ -3067,12 +3065,12 @@ private theorem base_pages_mut_agree {T : Type} (hTrim : PagesTrimLaw)
           p0, p', hp, rfl, hTrim p0 p' budget htr⟩⟩
 
 private theorem map_pages_mut_agree {K V : Type} (hArc : ArcGetMutLaw) (hTrim : PagesTrimLaw)
-    {m : storage.Map K V} {o : Option (storage.packed.Pages (K × V))}
-    {back : Option (storage.packed.Pages (K × V)) → storage.Map K V}
+    {m : storage.Map K V} {o : Option (storage.page_cache.Pages (K × V))}
+    {back : Option (storage.page_cache.Pages (K × V)) → storage.Map K V}
     (h : storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut m = Result.ok (o, back)) :
     (o = none → back none = m) ∧
     (∀ p, o = some p → back (some p) = m ∧
-      ∀ p' budget, storage.packed.Pages.trim p budget = Result.ok p' →
+      ∀ p' budget, storage.page_cache.Pages.trim p budget = Result.ok p' →
         MapPagesAgree m (back (some p'))) := by
   unfold storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut at h
   cases hf : m.flat with
@@ -3320,10 +3318,7 @@ works for BOTH mapped (bootstrap/flat-backed) and unpacked inputs under `ArcGetM
 - On `.Ok ()`, releases values at each retained pool index (leaving `inp.checks` untouched), preserves every decoded
   arena cell (`nodes`, `meta`, `levels`, `names`, `name_keys`) and map lookup (`u.map`, `name_map`,
   `name_intern`, `decls`) via `InputPagesAgree`, and preserves `FingerprintsValidFor`.
-(Because `InMemoryArenaWF` / `NameTablesOK` currently cover unpacked `flat = none` bases,
-full `M4InputCoupled` / `WorldAgreesC` preservation is stated in `release_checking_memory_coupled`
-below for unpacked bases; mapped-base `M4InputCoupled` awaits un-opaquing `storage::packed` in
-M4 Part II.) -/
+`release_checking_memory_coupled` specializes this frame to unpacked bases. -/
 theorem release_checking_memory_coupled_mapped (hArc : ArcGetMutLaw) (hTrim : PagesTrimLaw)
     {inp inp' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
