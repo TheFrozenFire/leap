@@ -11,6 +11,10 @@ zero padding to a word, the name-ordered `(ordinal, row)` owner table, then per 
 direct imports, the byte ranges of its three packed tables and its 44-byte declaration rows, and
 nothing after. The loader's checks against the expected sections, the declaration index and the
 owner table are separate predicates on this projection.
+
+This file defines the format that the end statement's external-bytes premise reads (`decode` of
+`ideas/kernel-end-statement.md` §4.1 for this format). It is statement text: a change to it is an interface
+change and needs both reviewers' signatures.
 -/
 
 @[expose] public section

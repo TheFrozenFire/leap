@@ -12,6 +12,10 @@ A decoder returns `none` exactly where `snapshot.rs`'s decoder panics: an index 
 section, a bad tag, an invalid escape or flag word, or bytes that are not UTF-8. A decoder returns
 the values `snapshot/decode.rs` (at `6a38713182`) returns; the former arms of `decodeKind` and
 `decodeIdentity` and the recursor arm of `decodeKind` read their fields in that file's order.
+
+This file defines the format that the end statement's external-bytes premise reads (`decode` of
+`ideas/kernel-end-statement.md` §4.1 for this format). It is statement text: a change to it is an interface
+change and needs both reviewers' signatures.
 -/
 
 @[expose] public section

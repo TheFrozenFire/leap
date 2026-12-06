@@ -7,6 +7,18 @@ An independent reading of a flat image's header and section directory (format v9
 sections), with bounds checked in natural numbers and an explicit check at each Rust width. It
 returns the declaration count and each section's record count and byte range, or the error branch
 `flat.rs::Image::load` takes.
+
+Checks that are properties of the format: the magic, version and hash id; the ABI fingerprint and the source
+identity; the section count and the file length; each directory entry's id, width, offset (contiguous after the
+previous section, a multiple of eight) and its end within the file; the last section ending at the file length;
+the count relations of `countsOK`; the hint table's length and its final word; and the table capacities of
+`capacityOK`. Checks that are resource bounds of the reading target, not of the format: a record count at most
+`usize::MAX` (`countRange`), a section's byte length at most `isize::MAX` (`bounds`), and the `u64` overflow
+checks of `checkedU64` (`overflow`).
+
+This file defines the format that the end statement's external-bytes premise reads (`decode` of
+`ideas/kernel-end-statement.md` §4.1 for this format). It is statement text: a change to it is an interface
+change and needs both reviewers' signatures.
 -/
 
 @[expose] public section
