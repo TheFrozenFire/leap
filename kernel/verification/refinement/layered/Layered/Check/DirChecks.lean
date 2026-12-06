@@ -154,4 +154,32 @@ theorem hints_loop_count (hs : SinkFollows wi si abs) (total : U32) (entries : a
       rw [hn2, hl2]
       omega
 
+/-- The fresh hint writer: eight bytes per hint entry to the hints section, and a hint table of one
+offset per key and the final offset, which is the number of entries. -/
+theorem hints_fresh_count (hs : SinkFollows wi si abs) {inp : parse.Input} {nc nn tk : U32}
+    {out out' : flat.writer.Writer W} {done : List (List U8)} {cur : List U8} (hx : WriterAt abs out done cur)
+    (h : snapshot.encode.write_hints_fresh wi si out inp nc nn tk = Result.ok (.Ok (), out')) :
+    ∃ done' cur' ws val, WriterAt abs out' done' cur' ∧
+      (∀ j, j ≠ flat.HINTS.val - 1 → j ≠ flat.HINT_TABLE.val - 1 → secView done' cur' j = secView done cur j) ∧
+      (secView done' cur' (flat.HINTS.val - 1)).length = (secView done cur (flat.HINTS.val - 1)).length + 8 * val.val ∧
+      secView done' cur' (flat.HINT_TABLE.val - 1) =
+        secView done cur (flat.HINT_TABLE.val - 1) ++ leBytes32 (ws ++ [val]) ∧
+      ws.length = tk.val := by
+  unfold snapshot.encode.write_hints_fresh at h
+  iterate 9 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨s1, back⟩, -, h⟩ := bind_eq_ok h
+  simp only [uncurry_apply_pair] at h
+  obtain ⟨s2, -, h⟩ := bind_eq_ok h
+  obtain ⟨iter1, hit, h⟩ := bind_eq_ok h
+  have hrest : sliceRest iter1 = (back s2).val := by
+    simp only [SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter] at hit
+    unfold core.slice.Slice.iter at hit
+    cases Result.ok_injective hit
+    simp [sliceRest]
+    rfl
+  obtain ⟨d1, c1, ws, val, hx1, ho1, hn1, hv1, hlw, hval⟩ := hints_loop_count hs _ _ _ _ _ _ _ _ hx h
+  refine ⟨d1, c1, ws, val, hx1, ho1, ?_, hv1, hlw⟩
+  rw [hn1, hrest, ← hval]
+  simp [alloc.vec.Vec.with_capacity]
+
 end Layered.Check
