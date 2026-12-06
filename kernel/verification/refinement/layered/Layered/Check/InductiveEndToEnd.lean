@@ -2127,7 +2127,7 @@ theorem inductive_generate_inner_of_front
     hPhase45
   have hshEq : (alloc.vec.Vec.deref shapes).val = shapes.val := Slice.from_val shapes.val shapes.property
   obtain ⟨_, selfRec, i0R, Pv, infos, Is, qsM, _, ms, cas, opens, Miv, Rs,
-    hq8, _, hgI8, _, hsn, hsu, hsk, hi0R, _, hPvLen, hVarP, hPeel, _, hMC, hII, _, hqsM, hminEq, hMivVar, hMivLen, _,
+    hq8, _, hgI8, _, hsn, hsu, hsk, hi0R, _, hPvLen, hVarP, hPeel, _, hMC, hII, _, hqsM, hminEq, hMivVar, hMivLen, _, _,
     hMinC, hRuleIn, hpw, hDeclOut, _⟩ :=
     recursor_declarations_ok hF hrd hinv7 ho7 hmeta7 htys7
       (by rw [hshEq]; exact hcrs) (by rw [hshEq]; exact hlen7) hrlen2 hcls7
