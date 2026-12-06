@@ -1,6 +1,7 @@
 import Layered.Check.Ctors
 import Layered.Check.LitReplays
 import Layered.Check.LitOcc
+import Layered.Check.CtorFieldsWF
 
 /-!
 # Constructor certificates under another known table
@@ -191,5 +192,57 @@ theorem litTable_of_run {W : World} {g : LitGate} {k' : nbe.Known} {T : LocalTab
 /-- Replacing an engine's known constants changes only the known constants of its world. -/
 theorem engineWorld_with_known (en : nbe.Engine) (k : nbe.Known) :
     engineWorld { en with known := k } = { engineWorld en with known := k } := rfl
+
+theorem Unannotates.lit {unary binary : List (Option U32)} {r r' : RawTerm} (h : Unannotates unary binary r r')
+    {g : LitGate} : (RawHasLit g r' → RawHasLit g r) ∧ ∀ i, RawFree r' i → RawFree r i := by
+  induction h with
+  | refl => exact ⟨id, fun _ h => h⟩
+  | unary _ _ ih => exact ⟨fun h => .inr (ih.1 h), fun i h => .inr (ih.2 i h)⟩
+  | binary _ _ ih => exact ⟨fun h => .inl (.inr (ih.1 h)), fun i h => .inl (.inr (ih.2 i h))⟩
+
+/-- The field locals a constructor walk binds over a closed, literal-free type hold literal-free types that reach
+only earlier binders' locals. -/
+theorem CtorTele.fieldRaws {rows : U32 → Option env.Decl} {W : World} {T : LocalTable} {Δ : Ctx}
+    {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl} {f : inductive.Fields}
+    {inds : Slice inductive.Ind} {lvls : Slice U32} {g : LitGate}
+    {s s'' : List (U32 × RawTerm) × alloc.vec.Vec U32 × alloc.vec.Vec (Option (U32 × Usize))} {e ef : U32}
+    {xs : List U32}
+    (h : CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δ ckF np ps ul f inds lvls) s e xs s'' ef) :
+    (∃ r, RawTermDenotes (arenaCell ckF.en.t.scope.nodes) e r ∧ ¬ RawHasLit g r ∧ ∀ i, ¬ RawFree r i) →
+    ∀ k (hk : k < s''.1.length), s.1.length ≤ k → np.val ≤ k →
+      ¬ RawHasLit g (s''.1[k]'hk).2 ∧
+        ∀ i, RawFree (s''.1[k]'hk).2 i → ∃ j, ∃ hj : j < k, (s''.1[j]'(by omega)).1.val = i := by
+  induction h with
+  | stop _ _ => intro _ k hk hle _; omega
+  | @pi s0 s1 s2 e0 a b x xs0 ef0 hc hp hrest ih =>
+    intro hr k hk hle hnp
+    obtain ⟨re, hre, hl, hfr⟩ := hr
+    obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hc hre
+    obtain ⟨ck0, q, ra', d, hs1, -, -, -, -, hra', hd, harg⟩ := hp
+    cases RawTermDenotes.functional hra' hra
+    have hstates : ∀ s a' x' s', CtorStep rows W T Δ ckF np ps ul f inds lvls s a' x' s' → ∃ q, s'.1 = s.1 ++ [q] :=
+      fun _ _ _ _ hs => by obtain ⟨_, q', _, _, hq, -⟩ := hs; exact ⟨q', hq⟩
+    obtain ⟨t, ht, -⟩ := ctorTele_states_append hstates hrest
+    by_cases hk1 : k = s0.1.length
+    · subst hk1
+      have hkq : (s2.1[s0.1.length]'hk) = q := by
+        simp only [ht, hs1, List.getElem_append_left (by simp : s0.1.length < (s0.1 ++ [q]).length)]
+        simp
+      rw [hkq]
+      obtain ⟨-, -, -, ⟨g', -, hUn⟩, -⟩ := harg.2 hnp
+      have hU := hUn.lit (g := g)
+      have hargs : ∀ y ∈ s0.1.map (fun q => RawTerm.free q.1), ¬ RawHasLit g y := RawHasLit.not_free_map (·.1) s0.1
+      refine ⟨fun h' => hl (.inl (RawHasLit.substBlock hargs (hU.1 h'))), fun i hi => ?_⟩
+      rcases RawFree.substBlock (hU.2 i hi) with h' | ⟨y, hy, hfy⟩
+      · exact absurd h' (fun h'' => hfr i (.inl h''))
+      · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hy
+        simp only [RawFree] at hfy
+        obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hp
+        refine ⟨j, hj, ?_⟩
+        simp only [ht, hs1, List.append_assoc]
+        rw [List.getElem_append_left hj]
+        exact hfy
+    · have hle' : s1.1.length ≤ k := by rw [hs1]; simp; omega
+      exact ih ⟨rb, hrb, fun h' => hl (.inr h'), fun i hi => hfr i (.inr hi)⟩ k hk hle' hnp
 
 end Layered.Check
