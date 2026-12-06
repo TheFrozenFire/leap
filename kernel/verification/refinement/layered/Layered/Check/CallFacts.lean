@@ -3,6 +3,7 @@ import Layered.Check.HolderTransport
 import Layered.Check.NativeFrame
 import Layered.Check.FlushFrames
 import Layered.Check.PackageContext
+import Layered.Check.DeclareFrames
 
 /-!
 # Facts of Single Kernel Calls
@@ -437,5 +438,145 @@ theorem flush_base {inp : parse.Input} {p}
   obtain ⟨verdict, out⟩ := p
   exact input_flush_preserves (fun x => x.base_verdicts = inp.base_verdicts)
     (fun ha hf => (finish_base hf).trans ha) (fun ha hs => (submit_base hs).trans ha) (fun ha _ => ha) rfl h
+
+theorem InputOuterEq.base {a b : parse.Input} (h : InputOuterEq a b) : a.base_verdicts = b.base_verdicts :=
+  h.2.2.2.2.2.2.2.2.2.2.2.2
+
+theorem InputInstallCoreEq.base {a b : parse.Input} (h : InputInstallCoreEq a b) :
+    a.base_verdicts = b.base_verdicts :=
+  h.2.2.2.2.2.2.2.base
+
+theorem check_dependencies_base {inp : parse.Input} {e : U32} {p}
+    (h : parse.Input.check_dependencies inp e = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
+  obtain ⟨_, _⟩ := p
+  exact (check_dependencies_install_core h).base
+
+theorem check_uninterpreted_expr_base {inp : parse.Input} {root : U32} {params : Slice U32}
+    {scope : Slice (U32 × Usize)} {rejects : Bool} {p}
+    (h : parse.Input.check_uninterpreted_expr inp root params scope rejects = Result.ok p) :
+    p.2.base_verdicts = inp.base_verdicts := by
+  obtain ⟨_, _⟩ := p
+  exact (check_uninterpreted_expr_install_core h).base
+
+theorem check_universe_scope_base {inp : parse.Input} {root : U32} {params : Slice U32} {nm : U32} {p}
+    (h : parse.Input.check_universe_scope inp root params nm = Result.ok p) :
+    p.2.base_verdicts = inp.base_verdicts := by
+  obtain ⟨_, _⟩ := p
+  exact (check_universe_scope_install_core h).base
+
+theorem input_context_base {inp : parse.Input} {p : alloc.sync.Arc synthetic.Context × parse.Input}
+    (h : parse.views.Input.context inp = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
+  obtain ⟨_, _⟩ := p
+  exact (input_context_genFrame h).1.base
+
+theorem install_base {inp : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool} {r inp'}
+    (h : parse.Input.install inp d value thm fp = Result.ok (r, inp')) : inp'.base_verdicts = inp.base_verdicts := by
+  unfold parse.Input.install at h
+  obtain ⟨r0, _, h⟩ := bind_eq_ok h
+  cases r0 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
+  | Ok _ =>
+    obtain ⟨b0, _, h⟩ := bind_eq_ok h
+    cases b0 with
+    | true =>
+      simp only [↓reduceIte] at h
+      unwind h
+      all_goals (cases (Prod.mk.inj (Result.ok_injective h)).2; rfl)
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨b1, _, h⟩ := bind_eq_ok h
+      cases b1 with
+      | true =>
+        simp only [↓reduceIte] at h
+        unwind h
+        all_goals (cases (Prod.mk.inj (Result.ok_injective h)).2; rfl)
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨r1, _, h⟩ := bind_eq_ok h
+        cases r1 with
+        | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
+        | Ok _ =>
+          obtain ⟨sVal, hsVal, h⟩ := bind_eq_ok h
+          cases sVal with
+          | inr p =>
+            cases (Prod.mk.inj (Result.ok_injective h)).2
+            cases value with
+            | none => cases Result.ok_injective hsVal
+            | some v =>
+              obtain ⟨r2, _, hsVal⟩ := bind_eq_ok hsVal
+              cases r2 with
+              | Ok _ => cases Result.ok_injective hsVal
+              | Err e => cases Sum.inr.inj (Result.ok_injective hsVal); rfl
+          | inl value1 =>
+            obtain ⟨unint, _, h⟩ := bind_eq_ok h
+            obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+            cases s1 with
+            | inr p =>
+              cases (Prod.mk.inj (Result.ok_injective h)).2
+              cases unint <;> (
+                simp only [↓reduceIte, Bool.false_eq_true] at hs1
+                unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_for_install_core,
+                  check_dependencies_install_core, check_universe_scope_install_core]
+                all_goals first
+                  | contradiction
+                  | (simp at hs1; done)
+                  | (have h0 := Sum.inr.inj (Result.ok_injective hs1)
+                     subst h0
+                     clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq]))
+            | inl tup =>
+              rcases tup with ⟨self1, k1, value2⟩
+              have hCore1 : InputInstallCoreEq self1 inp := by
+                cases unint <;> (
+                  simp only [↓reduceIte, Bool.false_eq_true] at hs1
+                  unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_for_install_core,
+                    check_dependencies_install_core, check_universe_scope_install_core]
+                  all_goals first
+                    | (simp at hs1; done)
+                    | (cases Result.ok_injective hs1; done)
+                    | (have h0 := Sum.inl.inj (Result.ok_injective hs1)
+                       obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj h0
+                       clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true]))
+              obtain ⟨b2, _, h⟩ := bind_eq_ok h
+              obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+              cases s2 with
+              | inr p =>
+                cases (Prod.mk.inj (Result.ok_injective h)).2
+                unwind hs2 using [fingerprint_of_install_core]
+                all_goals first
+                  | (simp at hs2; done)
+                  | (have h0 := Sum.inr.inj (Result.ok_injective hs2)
+                     subst h0
+                     clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq])
+              | inl tup2 =>
+                rcases tup2 with ⟨self2, idOpt⟩
+                have hCore2 : InputInstallCoreEq self2 self1 := by
+                  unwind hs2 using [fingerprint_of_install_core]
+                  all_goals first
+                    | (simp at hs2; done)
+                    | (cases Result.ok_injective hs2; exact InputInstallCoreEq.refl _)
+                    | (have h0 := Sum.inl.inj (Result.ok_injective hs2)
+                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj h0
+                       clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
+                have hb2 : self2.base_verdicts = inp.base_verdicts := (hCore2.trans hCore1).base
+                cases unint with
+                | true =>
+                  simp only [↓reduceIte, lift, bind_ok] at h
+                  obtain ⟨⟨ctx3, self3⟩, hctx3, h⟩ := bind_eq_ok h
+                  have hb3 : self3.base_verdicts = inp.base_verdicts := (input_context_base hctx3).trans hb2
+                  unwind h
+                  all_goals first
+                    | (cases (Prod.mk.inj (Result.ok_injective h)).2; exact hb3)
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
+                  obtain ⟨_, -, h⟩ := bind_eq_ok h
+                  obtain ⟨dg, _, h⟩ := bind_eq_ok h
+                  simp only [alloc.sync.Arc.new] at h
+                  obtain ⟨⟨ctx3, self3⟩, hctx3, h⟩ := bind_eq_ok h
+                  have hb3 : self3.base_verdicts = inp.base_verdicts := (input_context_base hctx3).trans hb2
+                  simp only [alloc.sync.Arc.clone] at h
+                  unwind h using [submit_base]
+                  all_goals first
+                    | (cases (Prod.mk.inj (Result.ok_injective h)).2; exact hb3)
+                    | (cases (Prod.mk.inj (Result.ok_injective h)).2; clear_steps; simp_all only [])
 
 end Layered.Check
