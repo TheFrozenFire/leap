@@ -199,9 +199,15 @@ theorem flush_nameMapFlat
 
 /-! ### The fresh input -/
 
+/-- The queued jobs' readiness, as `flush_workers` reads it at the flushed input: every queued job's context resolves
+the known names, and its type and value are closed terms of the store. -/
+def JobsReady (inp : parse.Input) : Prop :=
+  ∀ j ∈ inp.jobs.val, KnownResolutions inp.env j.context j.context.known ∧ TermClosed inp.t j.decl.ty ∧
+    ∀ v ∈ j.value.toList, TermClosed inp.t v
+
 /-- What the declaration entries read of an input beside `M1InputCoupled`: the cached context, closed
 declarations, the unpacked name map, an empty base verdict map, the dependency marks closed over declared
-constants and the literal support of the marked roots and the cached string flag spelled.
+constants, the literal support of the marked roots and the cached string flag spelled, and the queued jobs ready.
 
 The base verdicts are written only by `Input::new`, with an empty map, and by `thaw`; the M1 and NDJSON streams
 start at `Input.new` and never thaw, so the map stays empty. An input that came from `thaw` does not satisfy this
@@ -210,10 +216,22 @@ predicate.
 The dependency marks hold of unfailed inputs only: a refused walk leaves marks whose descendants it never
 checked, and the refused declaration fails the input until a rollback restores the marks. `M1InputCoupled`
 requires `transaction_failed = false`. A spelled name stays spelled because the environment only grows and the
-idle view of `M1InputCoupled` masks nothing. -/
+idle view of `M1InputCoupled` masks nothing.
+
+A job is queued by a safe `install` (`parse.rs:1209`) with the context it has just captured, which is dead; a
+rollback clears the queue (`transaction.rs:568`) and a flush drains it (`parse.rs:1996`). A dead context's
+resolutions do not read the environment, and a closed term stays closed as the store grows. -/
 def M1InputFacts (inp : parse.Input) : Prop :=
   CachedContextOK inp ∧ DeclsClosed inp.t inp.env ∧ inp.env.name_map.flat = none ∧
-    inp.base_verdicts.2.contents.entries = [] ∧ DepClosed inp ∧ Layered.Session.LiteralAdmission inp
+    inp.base_verdicts.2.contents.entries = [] ∧ DepClosed inp ∧ Layered.Session.LiteralAdmission inp ∧ JobsReady inp
+
+theorem M1InputFacts.declsClosed {inp : parse.Input} (h : M1InputFacts inp) : DeclsClosed inp.t inp.env :=
+  h.2.1
+
+theorem M1InputFacts.jobs {inp : parse.Input} (h : M1InputFacts inp) :
+    ∀ j ∈ inp.jobs.val, KnownResolutions inp.env j.context j.context.known ∧ TermClosed inp.t j.decl.ty ∧
+      ∀ v ∈ j.value.toList, TermClosed inp.t v :=
+  h.2.2.2.2.2.2
 
 /-- An empty base verdict map has a holder at every term arena and environment. -/
 theorem M1InputFacts.baseHolder {inp : parse.Input} (h : M1InputFacts inp) :
@@ -258,7 +276,7 @@ private theorem input_new_parts {threads : core.num.nonzero.NonZero Usize core.n
       env.Environment.new = Result.ok ev ∧ synthetic.Context.new gen names = Result.ok c ∧
       inp.env = ev ∧ inp.context = c ∧ inp.context_reset = true ∧
       inp.base_verdicts.2.contents.entries = [] ∧ inp.recording_deps = false ∧ inp.string_package = false ∧
-      ∀ u, memoFlag inp.dependencies u = false := by
+      (∀ u, memoFlag inp.dependencies u = false) ∧ inp.jobs.val = [] := by
   unfold parse.Input.new at hnew
   obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨ev, he, hnew⟩ := bind_eq_ok hnew
@@ -271,12 +289,12 @@ private theorem input_new_parts {threads : core.num.nonzero.NonZero Usize core.n
   unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
   obtain ⟨_, -, hhm⟩ := bind_eq_ok hhm
   cases Result.ok_injective hhm
-  exact ⟨ev, c, _, _, he, hc, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl⟩
+  exact ⟨ev, c, _, _, he, hc, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, rfl⟩
 
 /-- `parse.Input.new` starts with the facts the declaration entries read. -/
 theorem input_new_facts {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {inp : parse.Input} (hnew : parse.Input.new threads = Result.ok inp) : M1InputFacts inp := by
-  obtain ⟨ev, c, gen, names, he, hc, hev, hctx, hreset, hbase, hrec, hstr, hmemo⟩ := input_new_parts hnew
+  obtain ⟨ev, c, gen, names, he, hc, hev, hctx, hreset, hbase, hrec, hstr, hmemo, hjobs⟩ := input_new_parts hnew
   have hkn : nbe.Known.new inp.env inp.context = Result.ok inp.context.known := by
     have hcl := (knownOK_of_context_new (ev := ev) hc).1
     rw [hctx]
@@ -288,7 +306,8 @@ theorem input_new_facts {threads : core.num.nonzero.NonZero Usize core.num.niche
     rw [hECtx.table.map m] at hd
     cases Result.ok_injective hd
   refine ⟨⟨by rw [hctx]; exact knownResolutions_of_context_new hc, hlive, by rw [hgen0, hcgen0],
-    fun h => by rw [hreset] at h; cases h⟩, ?_, by rw [hev]; exact env_new_nameMapFlat he, hbase, ?_, ?_⟩
+    fun h => by rw [hreset] at h; cases h⟩, ?_, by rw [hev]; exact env_new_nameMapFlat he, hbase, ?_, ?_,
+    fun j hj => (by rw [hjobs] at hj; cases hj)⟩
   · exact ⟨fun m d hd _ => (hnone m d hd).elim, fun m d hd => (hnone m d hd).elim,
       fun m d hd => (hnone m d hd).elim, fun m d hd => (hnone m d hd).elim, fun m d hd => (hnone m d hd).elim⟩
   · unfold DepClosed

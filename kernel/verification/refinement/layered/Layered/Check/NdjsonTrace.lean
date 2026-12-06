@@ -92,7 +92,7 @@ theorem readInv_fast_line {pre post : parse.Input} {T : M1Target} {hE₀ : EnvWF
     (hA : AuthPremises pre post) : ReadInv post T hE₀ := by
   have hI0 := hI
   obtain ⟨⟨rows, hok, hlw, hinst, hnt, hE, -⟩, -, hT, -⟩ := hI0
-  obtain ⟨⟨tt, ev, nm, xm, b, -, heq⟩, hok', hlw', hinst', hnt', -, hT', hxN, hxL, -, hNK⟩ :=
+  obtain ⟨⟨tt, ev, nm, xm, b, -, heq⟩, hok', hlw', hinst', hnt', -, hT', hxN, hxL, -, hNK, -, -, -⟩ :=
     fast_line_sound hok hlw hinst hnt hE hT h
   refine readInv_builder hI (by subst heq; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩) hok' hlw' hinst' hnt'
     (fun rows' hE1 => (fast_line_sound hok hlw hinst hnt hE1 hT h).2.2.2.2.2.1) hxN hxL

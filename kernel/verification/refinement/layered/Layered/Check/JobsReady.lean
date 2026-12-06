@@ -17,11 +17,6 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Session 
 
 namespace Layered.Check
 
-/-- The queued jobs' readiness, as `flush_workers` reads it at the flushed input. -/
-def JobsReady (inp : parse.Input) : Prop :=
-  ∀ j ∈ inp.jobs.val, KnownResolutions inp.env j.context j.context.known ∧ TermClosed inp.t j.decl.ty ∧
-    ∀ v ∈ j.value.toList, TermClosed inp.t v
-
 theorem KnownResolutions.dead {ev ev' : env.Environment} {ctx : synthetic.Context} {k : nbe.Known}
     (h : KnownResolutions ev ctx k) (hl : ctx.live = false) : KnownResolutions ev' ctx k :=
   fun i text o ht ho => (resolve_dead ev ev' ctx text hl).trans (h i text o ht ho)
