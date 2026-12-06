@@ -631,17 +631,141 @@ theorem declare_native_registration {before after : parse.Input} {decl : declara
         parse.views.Input.register_installed checked names.deref types.deref = Result.ok after ∧
         OwnerRegistrations installed.val before.views registered ∧
         after.views = { registered with installed_blocks := after.views.installed_blocks } ∧
-        after.views.installed_blocks.val = registered.installed_blocks.val ++ [installed]) := by
+        after.views.installed_blocks.val = registered.installed_blocks.val ++ [installed] ∧
+        DeclsKept checked.env after.env ∧
+        DecoderNameSteps checked.env after.env ∧ after.t = checked.t) := by
   obtain ⟨checked, _, admitted, returned | ⟨names, types, declared, _, registration⟩⟩ := declare_success_calls call
   · exact ⟨checked, admitted, (declare_inner_views_frame okSource admitted).1, .inl returned⟩
   · have views := (declare_inner_views_frame okSource admitted).1
     have activeAt : checked.views.current = some current := by rwa [views]
     have nativeAt : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index checked.views.identities
         (UScalar.cast .Usize current) = Result.ok (some identity) := by rwa [views]
-    obtain ⟨installed, registered, trace, frame, vector⟩ :=
+    obtain ⟨installed, registered, trace, frame, vector, tables⟩ :=
       register_installed_native activeAt nativeAt registration
     exact ⟨checked, admitted, views, .inr ⟨names, types, installed, registered, declared,
-      registration, views ▸ trace, frame, vector⟩⟩
+      registration, views ▸ trace, frame, vector, tables⟩⟩
+
+/-- The append to the native writing vector preserves the checked physical
+rows and assigns the new occurrences at the declaration event. -/
+private theorem ModuleInputAt.after_native_registration {checked after : parse.Input}
+    {event epoch : Nat} (entry : ModuleInputAt checked event)
+    {installed : alloc.vec.Vec U32} {registered : parse.views.ModuleViews}
+    (trace : OwnerRegistrations installed.val checked.views registered)
+    (output : after.views = { registered with installed_blocks := after.views.installed_blocks })
+    (vector : after.views.installed_blocks.val = registered.installed_blocks.val ++ [installed])
+    (physical : DeclsKept checked.env after.env)
+    (names : DecoderNameSteps checked.env after.env) (terms : after.t = checked.t)
+    {ordinal : U32} {identity : alloc.sync.Arc Str} (active : checked.views.current = some ordinal)
+    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index checked.views.identities
+      (UScalar.cast .Usize ordinal) = Result.ok (some identity))
+    (distinct : installed.val.Nodup)
+    (installedRows : ∀ key ∈ installed.val, ∃ row, env.Environment.get checked.env key = Result.ok (.Ok row))
+    (fresh : ∀ key ∈ installed.val, storage.packed.OwnerMap.lookup_entry checked.views.owners key = Result.ok none)
+    (groups : ∀ key, installed.val[0]? = some key →
+      (∀ saved ∈ checked.views.partial_definitions.val, saved.name ≠ key) ∧
+      ∀ row group, env.Environment.get checked.env key = Result.ok (.Ok row) → pendingGroup row = Result.ok group →
+        (group = .Single → installed.val.length = 1) ∧ group ≠ .BootstrapInductive)
+    (prior : RegistryHistoryAt checked event)
+    (recorded : ∀ key ∈ checked.views.installed_blocks.val.flatMap (·.val),
+      PendingRowAt checked key → ∃ occ, prior.byKey key = some occ)
+    (live : ∀ key occ, prior.byKey key = some occ →
+      ∃ row, env.Environment.get checked.env key = Result.ok (.Ok row))
+    (freshHistory : ∀ key ∈ installed.val, prior.byKey key = none) :
+    ModuleInputAt after (event + 1) := by
+  obtain ⟨rows, table⟩ := entry.ready.rows
+  have kept := table.kept physical
+  have readEq key row : env.Environment.get after.env key = Result.ok (.Ok row) ↔
+      env.Environment.get checked.env key = Result.ok (.Ok row) :=
+    (env_get_rows kept key row).trans (env_get_rows table key row).symm
+  have viewFields := trace.viewFields.1
+  have idFields := trace.moduleIdentity
+  have registry i : moduleMapGet after.views.artifacts i = moduleMapGet checked.views.artifacts i := by
+    rw [output]
+    exact congrArg (fun f => moduleMapGet f.2.2.1 i) viewFields
+  have mask : after.views.partial_definitions = checked.views.partial_definitions := by
+    rw [output]
+    exact congrArg Prod.fst viewFields
+  have blocks : after.views.installed_blocks.val = checked.views.installed_blocks.val ++ [installed] :=
+    vector.trans (congrArg (fun f => f.2.2.2.val ++ [installed]) viewFields)
+  have current : after.views.current = some ordinal := by
+    rw [output]
+    exact (congrArg (fun f => f.2.1) viewFields).trans active
+  have idAt : after.views.identities = checked.views.identities := by
+    rw [output]
+    exact (trace.native_rows distinct active native).2.1
+  have closures : after.views.closures = checked.views.closures := by
+    rw [output]
+    exact congrArg Prod.fst idFields
+  have modulesAt : after.views.modules = checked.views.modules := by
+    rw [output]
+    exact congrArg (fun f => f.2.1) idFields
+  have apart : ∀ key ∈ checked.views.installed_blocks.val.flatMap (·.val), key ∉ installed.val := by
+    intro key earlier repeated
+    obtain ⟨idx, found⟩ := List.mem_iff_getElem?.mp earlier
+    obtain ⟨slot, reads, _, _⟩ := entry.pendingOwners.2 ordinal active idx key found
+    rw [fresh key repeated] at reads
+    have impossible := Result.ok_injective reads
+    cases impossible
+  have ownership := entry.ownership.after_native_registration trace output active native distinct
+    (fun i e slot key found selected included => by
+      obtain ⟨_, _, _, read, _⟩ := entry.ownership.owner i e slot key found selected
+      rw [fresh key included] at read
+      have impossible := Result.ok_injective read
+      cases impossible)
+  have artifacts : ArtifactsReady after := by
+    refine ⟨fun i e found => entry.ready.artifacts.registry i e ((registry i) ▸ found),
+      fun k r q text found => entry.ready.artifacts.quotients k r q text ((readEq k r).mp found),
+      by rw [mask]; exact entry.ready.artifacts.savedDefinitions, ?_⟩
+    intro block member key first
+    rw [blocks, List.mem_append, List.mem_singleton] at member
+    have old := entry.ready.artifacts.groups
+    rcases member with member | rfl
+    · obtain ⟨unmasked, classified⟩ := old block member key first
+      exact ⟨by simpa only [mask] using unmasked,
+        fun row group found => classified row group ((readEq key row).mp found)⟩
+    · obtain ⟨unmasked, classified⟩ := groups key first
+      exact ⟨by simpa only [mask] using unmasked,
+        fun row group found => classified row group ((readEq key row).mp found)⟩
+  have ready : WriterEntryReady after := ⟨⟨rows, kept⟩, names.name_keys entry.ready.names, artifacts,
+    terms.symm ▸ entry.ready.store, terms.symm ▸ entry.ready.levels, terms.symm ▸ entry.ready.inst⟩
+  obtain ⟨next, coordinate⟩ := prior.after_native_registration (epoch := epoch) trace output freshHistory
+  refine ⟨ready, fun key row found => entry.partials key row ((readEq key row).mp found),
+    fun key row found => terms.symm ▸ entry.types key row ((readEq key row).mp found),
+    entry.universes.frame registry (terms.symm ▸ .refl _) entry.ready.levels ready.levels,
+    ownership, entry.closureOrder.of_closures_eq closures, ⟨next, ?_, ?_⟩, ?_,
+    entry.ordinals.congr (congrArg storage.Base.len closures) (fun key => by rw [modulesAt]),
+    idAt.symm ▸ entry.identities, by rw [idAt, closures]; exact entry.identityLength,
+    entry.pendingOwners.append_installed trace output vector active native distinct apart, ?_, ?_⟩
+  · intro key member ⟨row, found⟩
+    rw [coordinate]
+    cases atIndex : installed.val.idxOf? key with
+    | some i => exact ⟨_, rfl⟩
+    | none =>
+      rw [blocks, List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.append_nil, List.mem_append] at member
+      rcases member with earlier | added
+      · rcases found with read | ⟨saved, same⟩
+        · exact recorded key earlier ⟨row, .inl ((readEq key row).mp read)⟩
+        · exact recorded key earlier ⟨row, .inr ⟨mask ▸ saved, same⟩⟩
+      · exact ((List.idxOf?_eq_none_iff.mp atIndex) added).elim
+  · intro key occ found
+    rw [coordinate] at found
+    cases atIndex : installed.val.idxOf? key with
+    | none =>
+      rw [atIndex] at found
+      obtain ⟨row, reads⟩ := live key occ found
+      exact ⟨row, (readEq key row).mpr reads⟩
+    | some i =>
+      obtain ⟨bound, named, _⟩ := List.idxOf?_eq_some_iff.mp atIndex
+      obtain ⟨row, reads⟩ := installedRows key (named ▸ List.getElem_mem (h := bound))
+      exact ⟨row, (readEq key row).mpr reads⟩
+  · intro inactive
+    rw [current] at inactive
+    cases inactive
+  · intro row member
+    exact terms.symm ▸ entry.savedTypes row (mask ▸ member)
+  · intro i e slot key found selected
+    obtain ⟨row, live⟩ := entry.registryRows i e slot key ((registry i) ▸ found) selected
+    exact ⟨row, (readEq key row).mpr live⟩
 
 /-- At allocation the saved input and the actual journal entries agree.
 The checkpoint's extents are those of this returned input. -/
