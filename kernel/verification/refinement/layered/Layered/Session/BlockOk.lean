@@ -65,7 +65,7 @@ theorem add_typed_phys_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     add_typed_flat_ok hNP hRA hbv hauth hccr vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks
       base guard hntI h
   by_cases hm : nst1.mapping.val = []
-  · obtain ⟨a, b, c, d, e, f, g, k, st, hold, R, hE, -, dep⟩ := hflat hm
+  · obtain ⟨a, b, c, d, e, f, g, k, st, hold, -, R, hE, -, dep⟩ := hflat hm
     exact ⟨a, b, c, d, e, f, g, k, st, hold, dep, R, hE⟩
   · exact hNested inds ctors header input1 recorded input3 recnames nst nst1 inp1' inp2 hbh hcb hrec hres hnew hrep hm
 
