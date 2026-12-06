@@ -23,3 +23,4 @@ public import LeapRefinement.Image.Writer
 public import LeapRefinement.Image.LoadedSeed
 public import LeapRefinement.Image.WriterHost
 public import LeapRefinement.Image.Overlay
+public import LeapRefinement.Image.Install
