@@ -921,6 +921,71 @@ theorem WriterBinds.blocks_at {H : Type} {inst : parse.artifact.SectionHasher H}
   obtain ⟨_, _, returns⟩ := bind_eq_ok taken
   exact (Prod.mk.inj (Result.ok_injective returns)).1.symm
 
+private theorem current_module_at {input : parse.Input} {key : U32}
+    (call : parse.views.Input.current_module_is input key = Result.ok true) :
+    ∃ ordinal, input.views.current = some ordinal ∧ moduleMapGet input.views.modules key = Result.ok (some ordinal) := by
+  unfold parse.views.Input.current_module_is at call
+  cases current : input.views.current with
+  | none => simp [current, core.option.Option.is_some_and] at call
+  | some ordinal =>
+    simp only [current, core.option.Option.is_some_and,
+      parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at call
+    obtain ⟨selected, found, result⟩ := bind_eq_ok call
+    cases selected with
+    | none => simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq] at result
+    | some val =>
+      have same : val = ordinal := by
+        simpa [core.option.Option.Insts.CoreCmpPartialEqOption.eq, core.cmp.impls.PartialEqShared.eq,
+          core.cmp.impls.PartialEqU32.eq, liftFun2] using result
+      subst val
+      exact ⟨ordinal, rfl, found⟩
+
+/-- The writer runs in the named view whose ordinal numbers its block vector. -/
+theorem WriterBinds.entry_module {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product) :
+    ∃ ordinal, before.views.current = some ordinal ∧
+      moduleMapGet before.views.modules arg.index = Result.ok (some ordinal) ∧
+      parse.views.Input.native_module_name before arg.index = Result.ok (some arg.name) := by
+  have loaded := call.resolve
+  unfold parse.artifact.Input.artifact_commit_imports at loaded
+  obtain ⟨current, currentAt, loaded⟩ := bind_eq_ok loaded
+  cases current with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at loaded
+    obtain ⟨_, _, loaded⟩ := bind_eq_ok loaded
+    cases Result.ok_injective loaded
+  | true =>
+    simp only [↓reduceIte] at loaded
+    obtain ⟨text, textAt, loaded⟩ := bind_eq_ok loaded
+    obtain ⟨differs, check, loaded⟩ := bind_eq_ok loaded
+    cases differs with
+    | true =>
+      simp only [↓reduceIte] at loaded
+      obtain ⟨_, _, loaded⟩ := bind_eq_ok loaded
+      cases Result.ok_injective loaded
+    | false =>
+      obtain ⟨ordinal, active, entered⟩ := current_module_at currentAt
+      rw [registered_name check] at textAt
+      exact ⟨ordinal, active, entered, textAt⟩
+
+/-- Taking the writing vector, restoring the mask and closing the two marks
+leave the input's numbered owner lookups unchanged. -/
+theorem WriterBinds.owner_registry {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ()) : OwnerRegistryFrame before.views after.views := by
+  obtain ⟨innerClosures, innerIdentity, innerNames, innerKeys, innerModules, innerOwners⟩ :=
+    artifact_commit_owner_registry call.closeModule mapErrOk
+  obtain ⟨outerClosures, outerIdentity, outerNames, outerKeys, outerModules, outerOwners⟩ :=
+    artifact_commit_owner_registry call.publish.close mapErrOk
+  exact ⟨outerClosures.trans innerClosures, outerIdentity.trans innerIdentity,
+    outerNames.trans innerNames, outerKeys.trans innerKeys,
+    fun key => (outerModules key).trans (innerModules key), fun key => (outerOwners key).trans (innerOwners key)⟩
+
 /-- Only keys in the active mask can change before encoding. A row selected
 after the inner close is either the entry row or one from the saved mask. -/
 theorem WriterBinds.inner_rows {H : Type} {inst : parse.artifact.SectionHasher H}
@@ -1029,6 +1094,24 @@ theorem WriterBinds.tables_at {H : Type} {inst : parse.artifact.SectionHasher H}
     InstalledTablesAt after arg.index call.rows call.addresses := by
   obtain ⟨jobs, pending, batch, inactive⟩ := call.inner_idle mapErrOk mark
   exact call.publish.tables_at arc mapErr mapErrOk jobs pending batch inactive
+
+theorem WriterBinds.registry_lookup {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (mark : cp.module.views.current = none) (key : U32) :
+    moduleMapGet after.views.artifacts key = if key = arg.index then
+      Result.ok (some (alloc.sync.Arc.new ⟨call.publish.moduleName, product.hash, arg.toolchain,
+        tag, call.imports.direct, call.publish.packed⟩)) else moduleMapGet before.views.artifacts key := by
+  obtain ⟨jobs, pending, batch, inactive⟩ := call.inner_idle mapErrOk mark
+  have update : moduleMapGet after.views.artifacts key = if key = arg.index then
+      Result.ok (some (alloc.sync.Arc.new ⟨call.publish.moduleName, product.hash, arg.toolchain,
+        tag, call.imports.direct, call.publish.packed⟩)) else moduleMapGet call.closed.views.artifacts key :=
+    (call.publish.committed arc mapErr mapErrOk jobs pending batch inactive).1 key
+  rw [update, call.inner_registry mapErrOk key]
 
 /-- After both checkpoints close, the declaration delta is still the exact
 payload and the registry points to its packed tables. -/

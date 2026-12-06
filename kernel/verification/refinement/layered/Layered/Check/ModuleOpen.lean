@@ -26,7 +26,7 @@ structure OpenBinds (before after : parse.Input) (arg : parse.artifact.Module)
     arg.partial_axioms = ok (.Ok (), after)
   toolchain : pair.toolchain = arg.toolchain
 
-private theorem registered_name {arg : parse.artifact.Module} {found : Option Str}
+theorem registered_name {arg : parse.artifact.Module} {found : Option Str}
     (h : core.cmp.PartialEq.ne.trait_default
       (core.option.Option.Insts.CoreCmpPartialEqOption
         (core.cmp.PartialEqShared Str.Insts.CoreCmpPartialEqStr)) found (some arg.name) = ok false) :

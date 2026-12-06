@@ -360,4 +360,56 @@ theorem register_installed_native {before after : parse.Input} {names types : Sl
   cases Result.ok_injective call
   exact ⟨installed, registered.views, trace, rfl, vec_push_val appended⟩
 
+/-- The active writer's flattened block vector determines its numbered rows. -/
+def PendingOwnerRows (views : parse.views.ModuleViews) : Prop :=
+  let keys := views.installed_blocks.val.flatMap (·.val)
+  views.next_row.val = keys.length ∧
+  ∀ ordinal, views.current = some ordinal → ∀ i key, keys[i]? = some key →
+    ∃ slot : U32, storage.packed.OwnerMap.lookup_entry views.owners key = Result.ok (some (ordinal, slot)) ∧
+      slot.val = i ∧ slot.val < U32.max
+
+theorem PendingOwnerRows.empty {views : parse.views.ModuleViews} (zero : views.next_row.val = 0)
+    (blocks : views.installed_blocks.val = []) : PendingOwnerRows views := by
+  simp [PendingOwnerRows, zero, blocks]
+
+/-- Appending a typed block keeps all prior numbered rows and increases the
+counter by the length of the actual appended vector. -/
+theorem PendingOwnerRows.append_installed {before after : parse.views.ModuleViews}
+    {installed : alloc.vec.Vec U32} {registered : parse.views.ModuleViews}
+    (prior : PendingOwnerRows before) (trace : OwnerRegistrations installed.val before registered)
+    (output : after = { registered with installed_blocks := after.installed_blocks })
+    (vector : after.installed_blocks.val = registered.installed_blocks.val ++ [installed])
+    {ordinal : U32} {identity : alloc.sync.Arc Str} (active : before.current = some ordinal)
+    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index before.identities
+      (UScalar.cast .Usize ordinal) = Result.ok (some identity))
+    (distinct : installed.val.Nodup)
+    (fresh : ∀ key ∈ before.installed_blocks.val.flatMap (·.val), key ∉ installed.val) : PendingOwnerRows after := by
+  obtain ⟨current, _, count, unchanged, assigned, untouched⟩ := trace.native_rows distinct active native
+  let keys := before.installed_blocks.val.flatMap (·.val)
+  have content : after.installed_blocks.val.flatMap (·.val) = keys ++ installed.val := by
+    simp [vector, unchanged, keys]
+  have nextRow : after.next_row = registered.next_row := by rw [output]
+  have activeAfter : after.current = some ordinal := by rw [output, current, active]
+  have owners : after.owners = registered.owners := by rw [output]
+  unfold PendingOwnerRows
+  rw [content, nextRow, count, prior.1]
+  dsimp only
+  refine ⟨by rw [List.length_append], ?_⟩
+  intro cur curAt i key found
+  have same := Option.some.inj (curAt.symm.trans activeAfter)
+  subst cur
+  by_cases earlier : i < keys.length
+  · rw [List.getElem?_append_left earlier] at found
+    have contained : key ∈ keys := List.mem_of_getElem? found
+    obtain ⟨slot, reads, index, room⟩ := prior.2 ordinal active i key found
+    rw [owners, untouched key (fresh key contained)]
+    exact ⟨slot, reads, index, room⟩
+  · rw [List.getElem?_append_right (Nat.le_of_not_gt earlier)] at found
+    obtain ⟨slot, reads, index, room⟩ := assigned (i - keys.length) key found
+    rw [owners]
+    refine ⟨slot, reads, ?_, room⟩
+    change slot.val = before.next_row.val + (i - keys.length) at index
+    have offset : before.next_row.val = keys.length := prior.1
+    omega
+
 end Layered.Check.ModuleCodec

@@ -343,6 +343,65 @@ theorem RegistryOwnership.after_import {LaterOp : Type → Type} {b : BuildIdent
       refine ⟨owner, row, ?_, (untouched key outside).trans oldOwner, number⟩
       rw [modules, ite_eq_right same, oldModule]
 
+/-- The writer's installed directory projects the physical owner rows of its
+pending declaration blocks. Previously published directories retain their owners. -/
+theorem RegistryOwnership.after_writer {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (mark : cp.module.views.current = none) (prior : RegistryOwnership before)
+    (pending : PendingOwnerRows before.views) : RegistryOwnership after := by
+  obtain ⟨ordinal, active, entered, namedAt⟩ := call.entry_module
+  obtain ⟨_, _, namesAt, indicesAt, modules, owners⟩ := call.owner_registry mapErrOk
+  have nativeName (i : U32) : parse.views.Input.native_module_name after i =
+      parse.views.Input.native_module_name before i := by
+    rw [native_name_get, native_name_get, namesAt]
+  have nativeIndex (text : Str) : parse.views.Input.native_module_index after text =
+      parse.views.Input.native_module_index before text := by
+    rw [native_index_get, native_index_get]
+    unfold nativeIndexGet
+    rw [indicesAt]
+  have publishedName : alloc.sync.Arc.as_ref call.publish.moduleName = arg.name := by
+    have read := call.publish.ownName
+    unfold alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from at read
+    exact congrArg alloc.sync.Arc.as_ref (Result.ok_injective read).symm
+  have registry := call.registry_lookup arc mapErr mapErrOk mark
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro i text registered
+    rw [nativeIndex]
+    exact prior.nativeInverse i text ((nativeName i).symm ▸ registered)
+  · intro i entry found
+    rw [nativeIndex]
+    by_cases same : i = arg.index
+    · subst i
+      have entryAt := registry arg.index
+      simp only [eq_self, ↓reduceIte] at entryAt
+      have entryEq := Option.some.inj (Result.ok_injective (found.symm.trans entryAt))
+      rw [entryEq]
+      simpa only [alloc.sync.Arc.deref, alloc.sync.Arc.new, publishedName] using prior.nativeInverse _ _ namedAt
+    · rw [registry, ite_eq_right same] at found
+      exact prior.nameAt i entry found
+  · intro i j owner left right
+    rw [modules] at left right
+    exact prior.ordinalInj left right
+  · intro i entry slot key found selected
+    by_cases same : i = arg.index
+    · subst i
+      obtain ⟨published, registered, packed⟩ := call.tables_at arc mapErr mapErrOk mark
+      have entryEq := Option.some.inj (Result.ok_injective (found.symm.trans registered))
+      subst entry
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, keys, _, _⟩ := packed
+      have keyAt := Result.ok_injective ((keys slot).symm.trans selected)
+      rw [call.section_assembly.1, call.blocks_at] at keyAt
+      obtain ⟨row, owner, number, _⟩ := pending.2 ordinal active slot.val key keyAt
+      exact ⟨ordinal, row, (modules _).trans entered, (owners key).trans owner, number⟩
+    · rw [registry, ite_eq_right same] at found
+      obtain ⟨o, row, oldModule, oldOwner, number⟩ := prior.owner i entry slot key found selected
+      exact ⟨o, row, (modules i).trans oldModule, (owners key).trans oldOwner, number⟩
+
 /-- The physical history associates each earlier installed row key with
 its occurrence, independently of whether a later section mentions it. -/
 structure RegistryHistoryAt (before : parse.Input) (event : Nat) where
@@ -582,6 +641,35 @@ theorem RegistryHistoryAt.after_import {LaterOp : Type → Type} {b : BuildIdent
     · obtain ⟨o, earlier, time⟩ := h.placed i entry slot key
         ((l.priorRegistry i sameIndex).symm.trans found) selected
       exact ⟨o, oldRead earlier, time.trans (Nat.lt_succ_self _)⟩
+
+/-- A writer publication preserves the original occurrences of the declarations
+in its section, including when a later acquisition places them elsewhere. -/
+theorem RegistryHistoryAt.after_writer {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance} {event : Nat}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (mark : cp.module.views.current = none) (prior : RegistryHistoryAt before event)
+    (recorded : ∀ key ∈ before.views.installed_blocks.val.flatMap (·.val), ∃ o, prior.byKey key = some o) :
+    ∃ next : RegistryHistoryAt after (event + 1), next.byKey = prior.byKey := by
+  have registry := call.registry_lookup arc mapErr mapErrOk mark
+  refine ⟨⟨prior.byKey, prior.injective, fun read => (prior.earlier read).trans (Nat.lt_succ_self _), ?_⟩, rfl⟩
+  intro i entry slot key found selected
+  by_cases same : i = arg.index
+  · subst i
+    obtain ⟨published, registered, packed⟩ := call.tables_at arc mapErr mapErrOk mark
+    have entryEq := Option.some.inj (Result.ok_injective (found.symm.trans registered))
+    subst entry
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, keys, _, _⟩ := packed
+    have keyAt := Result.ok_injective ((keys slot).symm.trans selected)
+    rw [call.section_assembly.1, call.blocks_at] at keyAt
+    obtain ⟨o, oAt⟩ := recorded key (List.mem_of_getElem? keyAt)
+    exact ⟨o, oAt, (prior.earlier oAt).trans (Nat.lt_succ_self _)⟩
+  · rw [registry, ite_eq_right same] at found
+    obtain ⟨o, oAt, bound⟩ := prior.placed i entry slot key found selected
+    exact ⟨o, oAt, bound.trans (Nat.lt_succ_self _)⟩
 
 /-- Build the receiver witness using recorded registry entries and row
 occurrences, deriving the qualified address lookup and its exact domain. -/

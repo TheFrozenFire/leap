@@ -122,22 +122,39 @@ theorem InputCore.intern {inp : parse.Input} {rows : U32 → Option env.Decl} {k
       views := hc.views.congr rfl rfl
       fingerprints := hc.fingerprintsTo hcells rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys'.tables.2.1 }
 
-theorem InputCore.strName {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {pre n : U32}
-    {part : Str} (hc : InputCore inp rows k) (hpre : pre.val < arenaLen inp.env.name_keys)
-    (hutf : ∃ str, strToUTF8? part = some str) (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :
-    InputCore inp' rows k := by
+theorem input_str_name_call {inp inp' : parse.Input} {pre n : U32} {part : Str}
+    (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :
+    env.Environment.intern_name inp.env (.Str pre part) = Result.ok (n, inp'.env) ∧
+      inp' = { inp with env := inp'.env } := by
   unfold parse.Input.str_name env.Environment.str_name at h
   simp only [core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at h
   obtain ⟨⟨n', ev'⟩, hs, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  exact hc.intern (key := .Str pre part) ⟨hpre, hutf⟩ hs
+  exact ⟨hs, rfl⟩
 
-theorem InputCore.numName {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {pre n : U32}
-    {num : num_bigint.biguint.BigUint} (hc : InputCore inp rows k) (hpre : pre.val < arenaLen inp.env.name_keys)
-    (h : parse.Input.num_name inp pre num = Result.ok (n, inp')) : InputCore inp' rows k := by
+theorem input_num_name_call {inp inp' : parse.Input} {pre n : U32} {num : num_bigint.biguint.BigUint}
+    (h : parse.Input.num_name inp pre num = Result.ok (n, inp')) :
+    env.Environment.intern_name inp.env (.Num pre num) = Result.ok (n, inp'.env) ∧
+      inp' = { inp with env := inp'.env } := by
   unfold parse.Input.num_name env.Environment.num_name at h
   obtain ⟨⟨n', ev'⟩, hs, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  exact hc.intern (key := .Num pre num) hpre hs
+  exact ⟨hs, rfl⟩
+
+theorem InputCore.strName {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {pre n : U32}
+    {part : Str} (hc : InputCore inp rows k) (hpre : pre.val < arenaLen inp.env.name_keys)
+    (hutf : ∃ str, strToUTF8? part = some str) (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :
+    InputCore inp' rows k := by
+  obtain ⟨intern, returnAt⟩ := input_str_name_call h
+  rw [returnAt]
+  exact hc.intern (key := .Str pre part) ⟨hpre, hutf⟩ intern
+
+theorem InputCore.numName {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {pre n : U32}
+    {num : num_bigint.biguint.BigUint} (hc : InputCore inp rows k) (hpre : pre.val < arenaLen inp.env.name_keys)
+    (h : parse.Input.num_name inp pre num = Result.ok (n, inp')) :
+    InputCore inp' rows k := by
+  obtain ⟨intern, returnAt⟩ := input_num_name_call h
+  rw [returnAt]
+  exact hc.intern (key := .Num pre num) hpre intern
 
 end Layered.Session

@@ -4,6 +4,7 @@ import Layered.Check.ModuleDirectImports
 import Layered.Check.ModuleSectionWrites
 import Layered.Session.Spelling
 import Layered.Session.Flush
+import Layered.Session.TermBuilders
 
 /-! # Artifact bind and decoder witnesses at returned calls -/
 
@@ -533,6 +534,82 @@ structure WriterEntryReady (input : parse.Input) : Prop where
   store : StoreOK input.t.u.levels input.t.scope
   levels : LevelArenaWF input.t.u.levels
   inst : InstOK input.t
+
+theorem ArtifactsReady.rows_frame {before after : parse.Input} {rows : U32 → Option env.Decl}
+    (ready : ArtifactsReady before) (entry : EnvRows before.env rows) (exit : EnvRows after.env rows)
+    (views : after.views = before.views) : ArtifactsReady after := by
+  have same {key : U32} {row : env.Decl} (found : env.Environment.get after.env key = Result.ok (.Ok row)) :
+      env.Environment.get before.env key = Result.ok (.Ok row) :=
+    (env_get_rows entry key row).mpr ((env_get_rows exit key row).mp found)
+  refine ⟨?_, fun _ _ _ _ found => ready.quotients _ _ _ _ (same found), ?_, ?_⟩
+  · simpa only [RegistryNamesDecode, views] using ready.registry
+  · simpa only [views] using ready.savedDefinitions
+  · intro block present key keyAt
+    have original : block ∈ before.views.installed_blocks.val := by rwa [views] at present
+    obtain ⟨outside, group⟩ := ready.groups block original key keyAt
+    exact ⟨by simpa only [views] using outside, fun row tag found => group row tag (same found)⟩
+
+private theorem WriterEntryReady.intern {before after : parse.Input} {key : env.NameKey} {nameKey : U32}
+    (ready : WriterEntryReady before) (main : KeyLive before.env key)
+    (intern : env.Environment.intern_name before.env key = Result.ok (nameKey, after.env))
+    (returned : after = { before with env := after.env }) : WriterEntryReady after := by
+  obtain ⟨rows, table⟩ := ready.rows
+  have kept := table.of_declsKept (intern_name_facts ready.names.tables intern).2.2
+  have views : after.views = before.views := by rw [returned]
+  have terms : after.t = before.t := by rw [returned]
+  exact ⟨⟨rows, kept⟩, ready.names.intern main intern, ready.artifacts.rows_frame table kept views,
+    terms.symm ▸ ready.store, terms.symm ▸ ready.levels, terms.symm ▸ ready.inst⟩
+
+/-- The name builders retain physical readiness through active and inactive views. -/
+theorem WriterEntryReady.str_name {before after : parse.Input} {pre key : U32} {text : Str}
+    (ready : WriterEntryReady before) (parent : pre.val < arenaLen before.env.name_keys)
+    (utf8 : ∃ spelling, strToUTF8? text = some spelling)
+    (call : parse.Input.str_name before pre text = Result.ok (key, after)) :
+    WriterEntryReady after ∧ after.views = before.views := by
+  obtain ⟨intern, returned⟩ := input_str_name_call call
+  exact ⟨ready.intern (key := .Str pre text) ⟨parent, utf8⟩ intern returned, by rw [returned]⟩
+
+theorem WriterEntryReady.num_name {before after : parse.Input} {pre key : U32} {number : num_bigint.biguint.BigUint}
+    (ready : WriterEntryReady before) (parent : pre.val < arenaLen before.env.name_keys)
+    (call : parse.Input.num_name before pre number = Result.ok (key, after)) :
+    WriterEntryReady after ∧ after.views = before.views := by
+  obtain ⟨intern, returned⟩ := input_num_name_call call
+  exact ⟨ready.intern (key := .Num pre number) parent intern returned, by rw [returned]⟩
+
+private theorem WriterEntryReady.terms {before after : parse.Input} (ready : WriterEntryReady before)
+    (returned : after = { before with t := after.t }) (store : StoreOK after.t.u.levels after.t.scope)
+    (levels : LevelArenaWF after.t.u.levels) (inst : InstOK after.t) :
+    WriterEntryReady after ∧ after.views = before.views := by
+  obtain ⟨rows, table⟩ := ready.rows
+  have environment : after.env = before.env := by rw [returned]
+  have afterRows : EnvRows after.env rows := environment.symm ▸ table
+  have views : after.views = before.views := by rw [returned]
+  exact ⟨⟨⟨rows, afterRows⟩, environment.symm ▸ ready.names,
+    ready.artifacts.rows_frame table afterRows views, store, levels, inst⟩, views⟩
+
+/-- The term builders grow the input arenas without changing the owner tables or masks. -/
+theorem WriterEntryReady.level {before after : parse.Input} {level : level_ast.Univ} {key : U32}
+    (ready : WriterEntryReady before) (call : parse.Input.level before level = Result.ok (key, after)) :
+    WriterEntryReady after ∧ after.views = before.views := by
+  obtain ⟨step, returned⟩ := input_level_call call
+  obtain ⟨_, store, levels, inst, _, _⟩ := terms_level_ok ready.store ready.levels ready.inst step
+  exact ready.terms returned store levels inst
+
+theorem WriterEntryReady.node {before after : parse.Input} {node : expr_ast.Node} {key : U32}
+    (ready : WriterEntryReady before) (live : NodeHandlesLive (arenaLen before.env.name_keys)
+      (arenaLen before.t.u.levels) (arenaLen before.t.scope.nodes) node)
+    (call : parse.Input.node before node = Result.ok (key, after)) :
+    WriterEntryReady after ∧ after.views = before.views := by
+  obtain ⟨step, returned⟩ := input_node_call call
+  obtain ⟨raw, decoded⟩ := rawOfNode_live ready.store live
+  obtain ⟨store, grows, u, _⟩ := terms_node_store_ok ready.store decoded step
+  have scope := terms_node_scope step
+  obtain ⟨values, same, memo⟩ := ready.inst
+  have inst : InstOK after.t := by
+    refine ⟨values, ?_, ?_⟩
+    · rw [scope]; exact same
+    · rw [scope]; exact memo.mono grows (ArenaExtends.refl _)
+  exact ready.terms returned store (u.symm ▸ ready.levels) inst
 
 theorem writer_at_return_of_ready {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
