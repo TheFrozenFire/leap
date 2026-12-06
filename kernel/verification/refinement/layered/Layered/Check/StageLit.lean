@@ -132,4 +132,61 @@ theorem Replays.inferFull_noLit {W : World} {T : LocalTable} {Δ : Ctx} {e : U32
     cases hn.1
   · exact hstr hg e' hs
 
+theorem slice_next_total {α : Type} (it : core.slice.iter.Iter α) :
+    ∃ r, core.slice.iter.IteratorSliceIter.next it = Result.ok r := by
+  unfold core.slice.iter.IteratorSliceIter.next
+  split <;> exact ⟨_, rfl⟩
+
+/-- The literal check answers over an unpacked name map. -/
+theorem literal_has_occ_loop_total (names : Slice U32) {ev : env.Environment} (hun : ev.name_map.flat = none) :
+    ∀ (k : Nat) (iter : core.slice.iter.Iter Str), (sliceRest iter).length = k →
+      ∃ b, inductive.literal_has_occ_loop names iter ev = Result.ok b := by
+  intro k
+  induction k with
+  | zero =>
+    intro iter hk
+    obtain ⟨⟨o, iter1⟩, hr⟩ := slice_next_total iter
+    obtain ⟨ho, -⟩ := slice_next_rest hr
+    rw [List.length_eq_zero_iff.mp hk] at ho
+    subst ho
+    unfold inductive.literal_has_occ_loop
+    rw [hr]
+    simp only [bind_ok, List.head?_nil]
+    exact ⟨false, rfl⟩
+  | succ k ih =>
+    intro iter hk
+    obtain ⟨⟨o, iter1⟩, hr⟩ := slice_next_total iter
+    obtain ⟨ho, hrest⟩ := slice_next_rest hr
+    unfold inductive.literal_has_occ_loop
+    rw [hr]
+    simp only [bind_ok, Aeneas.Std.uncurry_apply_pair]
+    cases o with
+    | none => exact ⟨false, rfl⟩
+    | some t =>
+      have hk1 : (sliceRest iter1).length = k := by rw [hrest, List.length_tail, hk]; rfl
+      simp only [Aeneas.Std.uncurry_apply_pair, env.Environment.impl.name_map, bind_ok]
+      obtain ⟨o1, ho1⟩ := nameGet_total hun t
+      rw [show storage.Map.get _ _ _ _ _ _ _ _ _ = Result.ok o1 from ho1, bind_ok]
+      cases o1 with
+      | none => exact ih iter1 hk1
+      | some n =>
+        dsimp only
+        rw [Leap.Refinement.Levels.slice_contains_u32_spec, bind_ok]
+        split
+        · exact ⟨true, rfl⟩
+        · exact ih iter1 hk1
+
+/-- The literal check finds a literal name that resolves to one of the names. -/
+theorem literal_has_occ_true {ev : env.Environment} {lits : Slice Str} {names : Slice U32}
+    (hun : ev.name_map.flat = none)
+    (hmem : ∃ t ∈ lits.val, ∃ n, nameGet ev t = Result.ok (some n) ∧ n ∈ names.val) :
+    inductive.literal_has_occ ev lits names = Result.ok true := by
+  unfold inductive.literal_has_occ SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+  simp only [bind_ok]
+  obtain ⟨b, hb⟩ := literal_has_occ_loop_total names hun _ _ rfl
+  rw [hb]
+  have hspec := literal_has_occ_loop_spec names ev _ b hb
+  simp only [sliceRest, List.drop_zero] at hspec
+  rw [hspec.mpr hmem]
+
 end Layered.Check
