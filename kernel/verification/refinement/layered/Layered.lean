@@ -193,6 +193,7 @@ import Layered.Session.FlushJoin
 import Layered.Session.FlushReady
 import Layered.Session.FingerprintBridge
 import Layered.Session.ReachStep
+import Layered.Session.ReachGrow
 import Layered.Session.DeclsCut
 import Layered.Session.ReadyRows
 import Layered.Session.ValidateMap
