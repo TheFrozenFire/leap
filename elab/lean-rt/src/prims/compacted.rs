@@ -5,7 +5,6 @@
 //! the mapping's start. A `Compactor` is an external object of kind [`K_COMPACTOR`] owning a [`Compactor`].
 #![forbid(unsafe_code)]
 use super::io::{ok, unit, user_fail};
-use crate::interp::R;
 use crate::obj::*;
 use crate::region::{CompactedMapping, Compactor, Region};
 use crate::containers::{External, ExternalKind};

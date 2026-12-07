@@ -494,8 +494,7 @@ impl<H: Host> Rt<H> {
 
     /// The function named `name` (borrowed, in memory that may be unmapped later), registered under a lasting copy of
     /// the name if it is new.
-    pub(crate) fn fun_of_name_in_region(&mut self, name: O) -> u32 {
-        let name = crate::interp::name_of(name);
+    pub(crate) fn fun_of_name_in_region(&mut self, name: Ref<'_, crate::views::Name>) -> u32 {
         match self.find_name(name) {
             Some(f) => f,
             None => self.fun_id_of(decode_name(&encode_name(name))),
