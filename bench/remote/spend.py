@@ -151,4 +151,7 @@ data = {'day': str(day), 'hours': round(span, 2), 'total': round(total, 2), 'wal
 if day == now.date():
     (SITE / 'spend.md').write_text(text)
     (SITE / 'spend.json').write_text(json.dumps(data) + '\n')
+    # The day's spend over time (Unix seconds, dollars), which watch-main.sh's projection reads.
+    with open(OUT / f'{day}.samples', 'a') as samples:
+        samples.write(f"{data['time']} {data['total']}\n")
 print(text, end='')
