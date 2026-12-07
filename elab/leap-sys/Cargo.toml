@@ -7,3 +7,4 @@ license = "Apache-2.0"
 description = "The audited unsafe of leap's elaborator that is not about Lean objects; part of leap"
 
 [dependencies]
+libc = "0.2"

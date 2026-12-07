@@ -194,20 +194,26 @@ pub extern "C" fn lean_big_int64_to_int(n: i64) -> O {
     num::mk_int(BigInt::from(n))
 }
 
+/// The big `Nat` a C caller lends.
+fn lent_nat<'a>(o: O) -> Ref<'a> {
+    // SAFETY: the C caller lends a `Nat` for the call.
+    unsafe { Ref::from_raw(o) }
+}
+
 /// The low bits of a big `Nat`, borrowed, as `lean_usize_of_nat` takes them.
 #[unsafe(no_mangle)]
 pub extern "C" fn lean_usize_of_big_nat(o: O) -> usize {
-    num::nat_u64(o) as usize
+    num::nat_u64(lent_nat(o)) as usize
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn lean_uint64_of_big_nat(o: O) -> u64 {
-    num::nat_u64(o)
+    num::nat_u64(lent_nat(o))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn lean_uint32_of_big_nat(o: O) -> u32 {
-    num::nat_u64(o) as u32
+    num::nat_u64(lent_nat(o)) as u32
 }
 
 /// The runtime that called the C code running on this thread, for the Lean functions it applies and the `@[export]`

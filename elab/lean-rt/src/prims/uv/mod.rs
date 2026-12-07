@@ -70,7 +70,7 @@ pub(crate) fn uv_error(code: i32) -> Obj {
 }
 /// `EST.Out.error` of libuv error `code`.
 pub(crate) fn uv_fail(code: i32) -> R<crate::obj::Obj> {
-    super::io::fail(uv_error(code).into_raw())
+    super::io::fail(uv_error(code))
 }
 /// `0` as success (`Unit`), otherwise the error of libuv error `code`.
 pub(crate) fn uv_status(code: i32) -> R<crate::obj::Obj> {

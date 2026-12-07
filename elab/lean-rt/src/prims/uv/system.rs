@@ -112,7 +112,7 @@ crate::prim! {
     pub(crate) fn chdir(rt, path: Ref, _w: Erased) -> Obj {
         let p = c_str!(path);
         let r = ffi::chdir(&p);
-        if r < 0 { crate::prims::io::fail(crate::prims::io::uv_error(r, -r, Some(path)).into_raw()) } else { unit() }
+        if r < 0 { crate::prims::io::fail(crate::prims::io::uv_error(r, -r, Some(path))) } else { unit() }
     }
 }
 crate::prim! {

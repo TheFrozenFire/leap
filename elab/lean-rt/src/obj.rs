@@ -2958,3 +2958,12 @@ impl Obj<crate::view::Array<Any>> {
         Ok(Obj(o.0, std::marker::PhantomData))
     }
 }
+
+impl<'a> Ref<'a> {
+    /// The value of a big number object (a `Nat` or `Int` too large for a scalar), `None` for another value.
+    pub fn big_number(self) -> Option<BigInt> {
+        if is_scalar(self.0) { return None; }
+        // SAFETY: a heap object's header gives its kind; a big number object holds its value in either layout.
+        unsafe { (tag(self.0) == MPZ).then(|| mpz_value(self.0)) }
+    }
+}
