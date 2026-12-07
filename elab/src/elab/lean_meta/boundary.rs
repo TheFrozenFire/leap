@@ -949,10 +949,107 @@ fn fvar_type_of<C: Core>(rt: &mut Rt<H<C>>, id: Ref<'_, lean::Name>, mctx: Ref<'
     lean_rt::calls::throw_unknown_fvar_id(rt, id.to_owned(), cctx, csref, Erased).map(Obj::rethrow)
 }
 
+/// Head constant name of `e` when `e` is a `Const` or an `App` spine headed by a `Const` (with no `MData` along the
+/// spine). Walks `K_EXPR` handles directly in the native store without projecting intermediate handles.
+fn head_const_name<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>) -> R<Option<Obj<lean::Name>>> {
+    if let Some(native) = handles::expr_handle(&rt.host, e.erase())? {
+        let head = {
+            let st = rt.elab().m.st_ref();
+            st.get(st.app_fn(native))
+        };
+        return Ok(match head {
+            E::Const(c, _) => Some(super::syntax::lean_name_owned(&mut rt.host, c)),
+            _ => None,
+        });
+    }
+    let mut head = e;
+    while let ExprView::App(app) = head.view(rt)? {
+        head = app.fn_(rt)?;
+    }
+    Ok(match head.view(rt)? {
+        ExprView::Const(c) => Some(c.decl_name(rt)?.to_owned()),
+        _ => None,
+    })
+}
+
+/// Whether `whnfCore e` is guaranteed to return `e` unchanged without side effects or importing the caller's context.
+fn whnf_core_unchanged<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<bool> {
+    match e.view(rt)? {
+        ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_) | ExprView::Const(_) => Ok(true),
+        ExprView::App(_) if !m.cctx.diag() => {
+            let Some(name) = head_const_name(rt, e)? else { return Ok(false) };
+            let info = { let core = m.csref.get_owned(); super::env::lookup_constant_info(rt, core.borrow().env(), name.borrow())? };
+            let Some(info) = info else { return Ok(false) };
+            use lean::ConstantInfoView as V;
+            match info.borrow().view() {
+                V::InductInfo(_) | V::CtorInfo(_) | V::ThmInfo(_) | V::OpaqueInfo(_) | V::AxiomInfo(_) => Ok(true),
+                V::DefnInfo(_) => {
+                    let native = super::syntax::native_name_ref(&mut rt.host, name.borrow());
+                    let meta = &rt.elab().m;
+                    let imported = meta.env().index_of(native).is_some_and(|i| i < meta.env().imported_len());
+                    Ok(imported && !meta.info().matchers.contains_key(&native) && !meta.info().aux_recursors.contains(&native))
+                }
+                V::RecInfo(_) | V::QuotInfo(_) => Ok(false),
+            }
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Whether `whnfCore e` returns `e` unchanged and `unfoldDefinition? e (ignoreTransparency := false)` returns `none`,
+/// without importing the caller's local context.
+pub(super) fn discr_step_unchanged<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: super::metam::MetaArgs<'_>) -> R<bool> {
+    match e.view(rt)? {
+        ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_) => Ok(true),
+        ExprView::Const(_) | ExprView::App(_) if !m.core_ctx.diag() => {
+            let Some(name) = head_const_name(rt, e)? else { return Ok(false) };
+            let (env, info) = {
+                let core = m.core_state.get_owned();
+                let env = core.borrow().env().to_owned();
+                let info = super::env::lookup_constant_info(rt, env.borrow(), name.borrow())?;
+                (env, info)
+            };
+            let Some(info) = info else { return Ok(false) };
+            use lean::ConstantInfoView as V;
+            match info.borrow().view() {
+                V::InductInfo(_) | V::CtorInfo(_) | V::ThmInfo(_) | V::OpaqueInfo(_) | V::AxiomInfo(_) => Ok(true),
+                V::DefnInfo(_) => {
+                    if m.ctx.custom_can_unfold_predicate().get().is_some() {
+                        return Ok(false);
+                    }
+                    let mode = m.ctx.keyed_config().config().transparency();
+                    if !matches!(mode, 1 | 2 | 4) {
+                        return Ok(false);
+                    }
+                    let native = super::syntax::native_name_ref(&mut rt.host, name.borrow());
+                    let meta = &rt.elab().m;
+                    let imported = meta.env().index_of(native).is_some_and(|i| i < meta.env().imported_len());
+                    if !imported || meta.info().matchers.contains_key(&native) || meta.info().aux_recursors.contains(&native) {
+                        return Ok(false);
+                    }
+                    if mode == 4 {
+                        return Ok(true);
+                    }
+                    let status = lean_rt::calls::get_reducibility_status_core(rt, env, name)?;
+                    Ok(match mode {
+                        2 => status != 0,
+                        1 => status == 2,
+                        _ => false,
+                    })
+                }
+                V::RecInfo(_) | V::QuotInfo(_) => Ok(false),
+            }
+        }
+        _ => Ok(false),
+    }
+}
+
 /// `whnfCore (e)` and the Meta and Core contexts and states: the engine's, in the caller's settings.
 /// `whnfCore e` in the caller's `MetaM` (`m`).
 fn whnf_core_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
-    if let Some(value) = whnf_value(rt, e)? { return Ok(value); }
+    if whnf_core_unchanged(rt, e, m)? {
+        return Ok(Obj::<IoResult<lean::Expr>>::ok(e.to_owned()));
+    }
     let old = m.enter(rt)?;
     let x = entered_try!(rt, old, to_expr(&mut rt.host, e.erase()));
     let r = rt.elab().m.whnf_core(x);
