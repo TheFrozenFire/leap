@@ -344,7 +344,7 @@ impl Meta {
                 let mut lvars = k.lvars.clone();
                 let (n, ln) = (vars.len(), lvars.len());
                 // An answer mentioning variables the key does not determine is not reused.
-                if self.ser(c.expr, &mut toks, &mut vars, &mut lvars).is_none() || vars.len() > n || lvars.len() > ln {
+                if self.ser(c.expr, &mut toks, &mut vars, &mut lvars, MAX_KEY_TOKENS).is_none() || vars.len() > n || lvars.len() > ln {
                     return;
                 }
                 Some(XAnswer { expr: toks, num_mvars: c.num_mvars, lparams: c.lparams.clone() })
@@ -513,11 +513,11 @@ impl Meta {
     /// `e` as tokens, with variables numbered by first occurrence in `vars`, and terms made before the
     /// declarations by their ids; `None` for universe metavariables, and strings and large literals of the
     /// declaration.
-    pub(super) fn ser(&mut self, e: Expr, out: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>) -> Option<()> {
+    pub(super) fn ser(&mut self, e: Expr, out: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>, max: usize) -> Option<()> {
         // A key written as a tree can be exponentially larger than its term (shared subterms, such as the let values
-        // of a well-founded definition's unfolding, are written each time): past this size the problem is not
+        // of a well-founded definition's unfolding, are written each time): past `max` tokens the problem is not
         // shared.
-        if out.len() > MAX_KEY_TOKENS {
+        if out.len() > max {
             return None;
         }
         let var = |fv: bool, i: u32, vars: &mut Vec<(bool, u32)>| match vars.iter().position(|&v| v == (fv, i)) {
@@ -558,24 +558,24 @@ impl Meta {
             }
             E::App(f, a) => {
                 out.push(5);
-                self.ser(f, out, vars, lvars)?;
-                self.ser(a, out, vars, lvars)?;
+                self.ser(f, out, vars, lvars, max)?;
+                self.ser(a, out, vars, lvars, max)?;
             }
             E::Lam(x, bi, t, b) | E::Pi(x, bi, t, b) => {
                 out.extend([if matches!(self.st.get(e), E::Lam(..)) { 6 } else { 7 }, x.0, bi_code(bi)]);
-                self.ser(t, out, vars, lvars)?;
-                self.ser(b, out, vars, lvars)?;
+                self.ser(t, out, vars, lvars, max)?;
+                self.ser(b, out, vars, lvars, max)?;
             }
             E::Let(x, t, v, b, nd) => {
                 out.extend([8, x.0, nd as u32]);
-                self.ser(t, out, vars, lvars)?;
-                self.ser(v, out, vars, lvars)?;
-                self.ser(b, out, vars, lvars)?;
+                self.ser(t, out, vars, lvars, max)?;
+                self.ser(v, out, vars, lvars, max)?;
+                self.ser(b, out, vars, lvars, max)?;
             }
             E::Nat(k) => out.extend([9, k as u32, (k >> 32) as u32]),
             E::Proj(s, i, x) => {
                 out.extend([12, s.0, i.small()?]);
-                self.ser(x, out, vars, lvars)?;
+                self.ser(x, out, vars, lvars, max)?;
             }
             E::BigNat(_) | E::Str(_) | E::MData(..) => return None,
         }
@@ -883,7 +883,7 @@ mod tests {
                 let mut keys = Vec::new();
                 for &e in &terms {
                     let (mut t, mut vs, mut ls) = (vec![7], vars0.to_vec(), lvars0.to_vec());
-                    m.ser(e, &mut t, &mut vs, &mut ls).unwrap();
+                    m.ser(e, &mut t, &mut vs, &mut ls, MAX_KEY_TOKENS).unwrap();
                     let (mut k, mut kvs, mut kls, mut extra) = (vec![7], vars0.to_vec(), lvars0.to_vec(), 0);
                     m.ser_key(e, &mut k, &mut kvs, &mut kls, &mut extra).unwrap();
                     assert_eq!((&vs, &ls), (&kvs, &kls));

@@ -2,6 +2,8 @@
 
 2026-12-06 — Amended: the trusted export format's decoder, its plan and its trust table.
 
+2026-12-07 — Amended: the public prefix predicate `ExecPinned b p` denotes the concurrent `ExecPinned b p := ∃ σ, ExecToConcurrent b p σ` of [`host-interface.md`](host-interface.md#overlapping-public-spans-on-distinct-receivers), where `p` is the return-ordered projection of one process log in which public calls may overlap under Rust's aliasing rule; the serial inductive `ExecPinnedSerial b p` implies `ExecPinned b p` via `ExecTo.toConcurrent`, and the inductive displayed in §1.1 is that serial form.
+
 ## Goals
 
 For every finite returned execution of leap-kernel’s incremental Rust API, derive each **settled fresh safe** submission’s type and supplied body at its declaring predecessor. Identify the public rows and computations the caller acquired, conditional on the external bytes supporting that observation. The consistency corollary concerns that same environment. `kernel/verification/README.md:3-16`
