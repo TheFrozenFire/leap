@@ -858,13 +858,6 @@ impl InstTrie {
         Ok(flushed)
     }
 
-    /// Release clean mapped flat-trie pages from this process's page tables (`MADV_DONTNEED`).
-    pub fn release_mapped_pages(&self) {
-        if let Some(base) = &self.base {
-            let _ = crate::expr::release_mmap_pages(&base.backing);
-        }
-    }
-
     /// Values at the 1-key path `[key]` (for tests).
     #[cfg(test)]
     pub(crate) fn child_vals(&self, key: Key) -> Vec<u32> {

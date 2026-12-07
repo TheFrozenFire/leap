@@ -413,13 +413,12 @@ impl<'a> Zygote<'a> {
     }
 
     /// Build shared image entry tables before forking multiple lanes, then release clean dependency
-    /// `Section::Ir`, `Section::Entries`, `Section::Constants`, and flat-table pages so only pages lanes actually touch stay mapped.
+    /// `Section::Ir`, `Section::Entries`, and `Section::Constants` pages so only pages lanes actually touch stay mapped.
     pub(super) fn build_image_caches(&mut self) {
         crate::elab::lean_meta::build_image_caches(&mut self.cx.e);
         crate::elab::lean_meta::assert_initializers_pending(&mut self.cx.e);
         crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
         self.cx.e.m.env.release_mapped_pages();
-        self.cx.e.m.info.release_mapped_pages();
     }
 
     /// Append any newly published module status rows to `out/progress.jsonl` so `leap build` streams progress live.
@@ -558,13 +557,12 @@ impl<'a> Zygote<'a> {
             self.absorb_parser_reports();
         }
         self.cx.e.m.info.prepare_for_fork(&self.cx.e.m.st.names);
-        if installed && self.installed_count / 64 > installed_before / 64 {
+        if installed && self.installed_count / 200 > installed_before / 200 {
             crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
             self.cx.e.m.env.release_mapped_pages();
-            self.cx.e.m.info.release_mapped_pages();
-        }
-        if installed && self.installed_count / 200 > installed_before / 200 && !restaged_heap {
-            crate::elab::return_freed_memory();
+            if !restaged_heap {
+                crate::elab::return_freed_memory();
+            }
         }
         if installed && std::env::var_os("LEAP_ZYGOTE_MEM_STATS").is_some()
             && self.installed_count / 100 > installed_before / 100
@@ -703,7 +701,6 @@ impl<'a> Zygote<'a> {
         let (added, prepared, resolved) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &learned, &slots);
         if prepared > 0 {
             crate::elab::lean_meta::release_ir_pages(&mut self.cx.e);
-            self.cx.e.m.env.release_mapped_pages();
         }
         let unit = serde_json::json!({"unit": format!("learned-{}", self.learned.len()), "module": null, "stage": "restore",
             "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,

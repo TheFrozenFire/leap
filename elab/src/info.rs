@@ -2166,14 +2166,6 @@ impl Info {
         self.inst_trie.restage(path)
     }
 
-    /// Release clean mapped `simp` and `inst` flat-file pages from this process's page tables (`MADV_DONTNEED`).
-    pub fn release_mapped_pages(&self) {
-        if let Some(backing) = &self.simp_sets.backing {
-            let _ = crate::expr::release_mmap_pages(backing);
-        }
-        self.inst_trie.release_mapped_pages();
-    }
-
     /// The structure census's entries modules added, and the bytes of one.
     pub fn census_added(&self) -> (usize, usize) { (self.added.len(), std::mem::size_of::<(u32, Added)>()) }
 
