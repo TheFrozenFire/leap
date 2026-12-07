@@ -153,7 +153,7 @@ def Inst {ζ : Sigs} (E : Env ζ) {k : Nat}
 
 ### 1.3 Abstract row-list judgment (`Pred`, `ReservedNatBool`, `native_row_sound`)
 
-Milestone 1b shares the exact 1a interface objects used by [stateful-layer-m1c.md](stateful-layer-m1c.md) §1 (`Term`, `Row`, `Roles ζ`, `Reads E ρ Γ t e`, `RowsDenote E ρ rows`, packaged into `Pred`), together with the 1a head-denotation function `roleHead : (E : Env ζ) → Roles ζ → Row → List (Level 0) → Option (Expr ζ 0 0)` that projects a row's role in `ρ` to its closed head expression in `E` at closed universe levels `ls` (the tree-level counterpart of `denoteCoord E B rc ls`, `EndStatement/Syntax.lean:487`).
+Milestone 1b shares the exact 1a interface objects used by [stateful-layer-m1a.md](stateful-layer-m1a.md) §§1, 3–4 and [stateful-layer-m1c.md](stateful-layer-m1c.md) §1 (`Term`, `Row`, `Roles E pre`, `Reads E R ρ`, `RowsDenote E ρ rows`, packaged into `Pred` with `pre` and `supported`), together with the 1a head-denotation function `roleHead P.E P.ρ r ls := P.ρ.head r.name ls` that projects a row's role in `ρ` to its closed head expression in `E` at closed universe levels `ls` (the tree-level counterpart of `denoteCoord E B rc ls`, `EndStatement/Syntax.lean:487`).
 
 ```lean
 /-- Shared 1a predecessor interface (identical to `stateful-layer-m1c.md` §1). -/

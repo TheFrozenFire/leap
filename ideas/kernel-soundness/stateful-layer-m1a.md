@@ -4,7 +4,7 @@ This file is the paper plan of milestone 1a of the [stateful layer plan](statefu
 
 The text has not been compiled. Lean references are to the proof trunk `4a07cef17c`: `M/` is `kernel/verification/metalean/Metalean/`, `E/` is `kernel/verification/refinement/src/LeapRefinement/EndStatement/`, `T/` is `kernel/verification/refinement/theory/SessionTheory/`. Rust references are to `kernel/src` at `f7b82d7bdb` and are evidence for what the model must say; the kernel is being reworked, and sections 5 and 6 are to be read again against it. No theorem here takes a hypothesis about the kernel's runs.
 
-Sections 1 to 5, 6.1 and 7 are by the first reviewer; sections 6.2 to 6.6 are by the second.
+**Status: co-signed by Fable and Astra.** Sections 1 to 5, 6.1 and 7 are by Fable; sections 6.2 to 6.6 are by Astra; each cross-checked the other's sections. Scope: the Lean text of sections 1 to 5 and of `RowsOf`, `CheckEv` and the extension lemma for every kind; `RowsDenote` given as a substitution into the session theory's definitions, not written out; `BlockLayout` and `BlockEv` by reference to 1c; and sections 5 and 6 to be read again against the reworked kernel.
 
 ## 1. Syntax
 
@@ -308,7 +308,7 @@ def FreshName (before : List Entry) (n : Name) : Prop :=
 
 For a safe constant `d` with signature `sig` and optional value `val`, `RowsOf before d rs` holds when:
 - `sig.params.Nodup`, `FreshName before sig.name`, and `rs = [r]` where `r = ⟨sig.name, sig.params, sig.type, k, false, false⟩` with `k = .axiom` (for `.axiom sig false`), `k = .definition v hints` (for `.definition sig v hints .safe`), or `k = .opaque` (for `.theorem sig v` and `.opaque sig v false`);
-- `ReservedOK (allRows before) r` holds (§6.5: refuses any reserved inductive, constructor, or quotient name, and enforces the canonical signature for the four reserved axioms `propext`, `Classical.choice`, `Quot.sound`, `Lean.trustCompiler`).
+- `ReservedOK (allRows before) r` holds (§6.5: refuses any reserved inductive, constructor, or quotient name, and enforces the canonical signature for the four reserved axioms `propext`, `Classical.choice`, `Quot.sound`, `Lean.trustCompiler`). **Kernel dependency (`[S5]`):** at `f7b82d7bdb`, `builtins::validate` for a safe deferred constant runs on the worker at `flush` (`parse.rs:2739`) rather than at `install` (`:1197-1215`), so keeping `ReservedOK` inside `RowsOf` for a deferred constant holds only once S5 lands (validation at install); against a kernel without S5, `ReservedOK` moves from `RowsOf` to `CheckEv` for deferred constants.
 
 `CheckEv P d rs` (`PLift`-wrapped into `Type`, mirroring `ConstEvidence`, `T/Interface.lean:82-92`) is:
 
@@ -488,22 +488,21 @@ inductive QueryAnswer
 
 The answer is part of what the call returned: `Step.query` has the outcome `.answer a` (section 5).
 
-Define the tree-level peeling and scoping helpers as direct simplifications of `T/Query.lean:42-159` (with arena cells removed):
+Define the tree-level peeling helpers as direct simplifications of `T/Query.lean:42-159` (with arena cells removed):
 - `peelBinders : Nat → Term → Option (List (Term ⊕ (Term × Term)) × Term)` peels `n` leading `.lam`/`.letE` binders; `peelPis` and `peelLams` peel `n` leading `.pi`/`.lam` binders.
-- `SafeScopedTerm (rows : List Row) (ps : List Name) (depth : Nat) (t : Term) : Prop` requires every `.bound i` to satisfy `i < depth`, no `.free`, every universe parameter to lie in `ps`, every `.const c` / `.proj c` to name a row in `rows`, and any `.natLit`/`.strLit` to have its required literal-support names in `rows` (`T/Query.lean:84-121`).
 - `PeelTeleReads P ps hnd bs Ξ` reads each peeled binder in `bs` sequentially into `Ξ : LocalTele P.ζ ps.length n m` via `Reads P.E .all P.ρ ps hnd`; `LocalTeleWF P.E Ξ` requires at each prefix `A[σ] typ` and (for `snocLet`) `v[σ] : A[σ]` with `σ = Ξ.letSubst`.
 - `ReturnedDomainsMatch P ps hnd Ξ doms` requires each returned domain `d ∈ doms` to have a `TypedReads` reading `D` at some `.sort u` convertible to the corresponding binder domain `A` of `Ξ` under `Ξ.letSubst` (`T/Query.lean:140-158`).
 
 ```lean
 /-- What a successful query `(q, ans)` establishes after entries `es` (all checked in `Step.query`):
-in every well-formed environment `P` denoted by `logical es`, for every safe-scoped input and
-well-formed reading `Ξ` of its first `n` binders, the answer is a derivable `Metalean` judgment. -/
+in every well-formed environment `P` denoted by `logical es`, under any well-formed reading `Ξ`
+of the first `n` binders (and, for `whnf`/`defEq`, for well-typed input term(s)), the answer is
+a derivable `Metalean` judgment. `SafeScopedTerm` is not a hypothesis: for `whnf` and `defEq` it
+is already implied by `Reads`, and for `infer` it is established as a conclusion of `TypedReads`. -/
 def Answers (es : List Entry) (q : Query) (ans : QueryAnswer) : Prop :=
   ∀ (P : Pred), P.rows = logical es →
     let ps := q.params; let n := q.n
-    ∀ (hnd : ps.Nodup),
-      SafeScopedTerm P.rows ps 0 q.arg1 →
-      (∀ b, q.arg2? = some b → SafeScopedTerm P.rows ps 0 b) →
+    ∃ hnd : ps.Nodup,
       ∀ bs₁ body₁, peelBinders n q.arg1 = some (bs₁, body₁) →
       ∀ m (Ξ : LocalTele P.ζ ps.length n m),
         PeelTeleReads P ps hnd bs₁ Ξ → LocalTeleWF P.E Ξ →
@@ -536,6 +535,12 @@ def Answers (es : List Entry) (q : Query) (ans : QueryAnswer) : Prop :=
         | .defEq _ _ _ _, .flag false => True
         | _, _ => False
 ```
+
+**Why `SafeScopedTerm` is dropped, and two 1-line checks owed by `parse/query.rs`.** For `whnf` and `defEq`, `Reads P.E .all P.ρ ps hnd Ξ (fun _ => none) body e` already forces every bound variable `< n`, no `.free`, every universe parameter in `ps`, every `.const`/`.proj` in `P.rows`, and all literal support in `P.rows`. For `infer`, `nbe::Engine::infer(true, …)` (`nbe.rs:4385-4439`) checks every constant declared and safe (`check_constant`, `:4099-4121`), every universe level allowed (`:4110-4119, 4403-4405`), every bound index in scope (`:4386`), every projection (`:4090-4093`), `Nat` (which is reserved so `Nat.zero`/`Nat.succ` are present), and `check_string_literals` (`parse/query.rs:58`) checks string literals. However, at `f7b82d7bdb`, `parse/query.rs:55-135` omits two 1-line checks:
+1. **`meta.free == 0` on the input term(s):** `open` (`parse/query.rs:105-135`) allocates locals `Node::Free(0..n)` and substitutes them into `body` without rejecting a raw `Node::Free(i)` already inside the caller's `e`; if a caller passes `n = 1` and `e = Lam(Nat, Free(0))`, `nbe.rs:4396` silently aliases the caller's raw `Free(0)` to local `0`.
+2. **`!has_duplicates(&params)`:** `parse/query.rs:55-68` passes `params` straight to `Checker::new` without rejecting duplicate universe parameter names.
+
+Both are O(1)/trivial checks to add at the entry of `Input::query` (so `inferUnder` returning `Ok` establishes `ps.Nodup` and `TypedReads` of `body₁` with no term-scoping hypothesis on the caller, matching `kernel-end-statement-leap.md` §1.4 clause 3). Signed `QueryPost` (`T/Query.lean:162-209`) carried `SafeScopedExpr` and `params.Nodup` as hypotheses uniformly for all three queries because those two checks were absent at `f7b82d7bdb`.
 
 Combining `K_sound` (`Sound k.flushed`) with `Answers k.flushed.entries q ans` immediately yields the derivable `Metalean` judgment in the environment `P.E` denoted by `k.flushed`'s safe rows — matching `QueryPostWith` (`T/Query.lean:162-209`) with zero reference to handles, cells, or `BindingTable`.
 
