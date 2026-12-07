@@ -137,7 +137,7 @@ structure Row where            -- one installed row
   name : Name;  params : List Name;  type : Term;  kind : Kind;  unsafeFlag partialFlag : Bool
 
 structure K where
-  entries : List (Decl × List Row × Bool)  -- each accepted declaration, the rows it installed, whether it is settled
+  entries : List (Decl × List Row × Bool)  -- each accepted declaration, the rows it installed, whether its checks are established
   marks   : List Nat                        -- open checkpoints, innermost first: lengths of `entries`
   failed  : Bool                            -- set by any refused mutating call, cleared only by rollback
 ```
@@ -147,7 +147,7 @@ structure K where
 **The model has two kinds of content, and the split is the main design decision.**
 
 1. **What a call computes is fixed by the model.** `RowsOf : K → Decl → List Row → Prop` says which rows a declaration installs. For a constant, a flagged declaration, a mutual definition block and a quotient member it is a function of the declaration and the entries present: one row each, with the quotient's four members staged over four calls. The same holds for the test for an identical redeclaration, the test of a reserved name's shape and safety, and what checkpoint, commit and rollback do to `entries` and `marks`. For an inductive block the layout is a function (which rows, in which order, with which names, arities, flags, owners and rule schemas: the formers, the constructors, the auxiliary types of nested occurrences, the recursors), but the kernel runs its engine while it generates: it peels parameter and index telescopes up to conversion, decides elimination into `Prop`-only or all sorts, and unfolds definitions to find nested occurrences (`inductive.rs:1164-1240`, `3076-3079`, *read* by the second reviewer). The Rust may pick any representative the engine returns. So each such component of a generated row is fixed by a judgment (it is a reduct of, or convertible to, the term the layout names) and not by a syntactic normal form. `entries` holds flagged rows as well as safe ones, since duplicate tests and unsafe declarations see them. All of this is new Lean, written from the Rust stage by stage; it is where the model is the kernel stated cleanly, and it is what makes the model cover every declaration the Rust accepts by construction.
-2. **What a call checks is a judgment.** `Checks : K → Decl → Prop` is the conjunction of the typing and conversion facts the kernel establishes with its engine before it accepts: that an axiom's type is a type, that a definition's value has its type, the per-stage checks of a block (formers, constructors with positivity and universe conditions, the nested occurrences, the restored recursors, the computation rules). Each conjunct is a judgment of the typing calculus over the environment the settled and earlier rows denote. The model does not contain an evaluator.
+2. **What a call checks is a judgment.** `Checks : K → Decl → Prop` is the conjunction of the typing and conversion facts the kernel establishes with its engine before it accepts: that an axiom's type is a type, that a definition's value has its type, the per-stage checks of a block (formers, constructors with positivity and universe conditions, the nested occurrences, the restored recursors, the computation rules). Each conjunct is a judgment of the typing calculus, stated for every well-formed environment that the entries before the declaration denote. It is stated that way because the kernel checks a block or a quotient member at once while safe constants before it may still be waiting for their own check (`declaration.rs:293-296`, *read* by the second reviewer: no flush precedes the block's check), and because a deferred constant is checked after later rows are installed. The model does not contain an evaluator.
 
 **Why judgments and not an evaluator.** If the model ran its own evaluation and the Rust had to be shown to reach the model's answers, every place where the Rust engine answers from a recorded result would need a proof that a fresh evaluation reaches the same answer: conversions concluded from an earlier one (`record_congruence`, `nbe.rs:741-748`, *read*) and memoized weak head normal forms (`Layered/Nbe/Physical/CacheOK.lean:837-839`, *read*). That is a completeness property of the model's evaluator, and nothing existing proves it; the engine refinement proves that every engine result is sound. With judgments, that refinement is the simulation of each check as it stands, and the model still covers all the Rust accepts, because a judgment asks only that the fact holds. This is the one place where the reading of "the Rust simulates the model" matters, and it is listed for confirmation in 3.6.
 
@@ -158,15 +158,15 @@ structure K where
 | new input | No entries, no marks, not failed. |
 | builders, inspections | The state is unchanged. The model has no arenas: a builder's result is a handle, and what it denotes is part of the simulation relation. An inspection returns the projection of `entries`. |
 | declare, identical redeclaration | The state is unchanged, when the model's comparison of the declaration with the installed rows succeeds. |
-| declare, checked at once (flagged declarations, quotient members, inductive blocks, mutual definitions) | `RowsOf k d rs`, `Checks k d` holds where the kernel checks that kind (a flagged declaration installs rows and adds nothing to the logical environment), and `(d, rs, true)` is appended. |
+| declare, checked at once (flagged declarations, quotient members, inductive blocks, mutual definitions) | `RowsOf k d rs`, `Checks k d` holds where the kernel checks that kind (a flagged declaration installs rows and adds nothing to the logical environment), and `(d, rs, true)` is appended. Entries before it may still be unchecked. |
 | declare, deferred (safe constants) | `RowsOf k d rs` and `(d, rs, false)` is appended. |
-| flush | Every unsettled entry is marked settled, and `Checks` holds for each at its own position, that is, over the entries before it. |
-| query | Flush, then the answer is one the calculus admits over the settled environment (the type, the normal form or the conversion reported). |
+| flush | Every unchecked entry is marked checked, and `Checks` holds for each at its own position, that is, over the entries before it. |
+| query | Flush, then the answer is one the calculus admits over the environment the entries denote (the type, the normal form or the conversion reported). |
 | checkpoint | Flush, then push the length of `entries`. |
 | commit | Flush, then pop the mark. |
 | rollback | Truncate `entries` to the top mark, pop it, clear `failed`. Allowed in a failed state. |
 
-**Soundness of the model.** `Sound k`: the settled entries, read in order, denote an environment of the calculus that is well formed, whose axioms are exactly the safe axioms among them, and in which every native operation the entries verify satisfies its defining equations. The theorem is that every step preserves `Sound`. Its content is exactly the theory the kernel rests on, and nothing about the Rust:
+**Soundness of the model.** `Sound k`: the longest prefix of `entries` whose members are all checked denotes an environment of the calculus that is well formed, whose axioms are exactly the safe axioms among them, and in which every native operation the entries verify satisfies its defining equations. After a flush that prefix is the whole list, by induction along it: each entry's `Checks` is applied to the environment of the entries before it. The theorem is that every step preserves `Sound`. Its content is exactly the theory the kernel rests on, and nothing about the Rust:
 - for a constant, that `Checks` is the entry's well-formedness;
 - for a quotient, the four members' rows against the quotient entry;
 - for an inductive block, that rows satisfying `RowsOf`, under the block's `Checks`, are a well-formed inductive entry with its recursor rules: the inductive metatheory, including nested blocks in every universe the kernel accepts;
@@ -266,13 +266,13 @@ def KernelSoundK (b : BuildIdentity) (A : Call → Prop) : Prop :=
     ∃ r : K.Run, r.Follows p ∧ ∀ k ∈ r.states, K.Sound k
 ```
 
-`r.Follows p` says that the run makes the calls of `p` in order, per input, with the same outcomes, and that every value the Rust returned to its caller (an inspected row, a query's answer, a handle) denotes the model's value at that point. `K.Sound k` is the invariant of 3.2: the settled entries denote a well-formed environment with exactly their safe axioms.
+`r.Follows p` says that the run makes the calls of `p` in order, per input, with the same outcomes, and that every value the Rust returned to its caller (an inspected row, a query's answer, a handle) denotes the model's value at that point. `K.Sound k` is the invariant of 3.2: the checked prefix of the entries denotes a well-formed environment with exactly its safe axioms.
 
 | | Signed text | Restated over the model |
 |---|---|---|
 | What a reader must trust to understand it | The definitions of `PhysicalAt`, `Selection`, `WorldFamily` and `FamilyOK` (the journal, captured arenas, cuts, the catalogue and semantic clauses). | The model (3.2) and the denotation of returned values. |
 | What it says about rows | Each installed row is described exactly and physically, per declaration kind. | The rows are the model's, by `Follows`; their physical form is not in the statement. |
-| What it says about meaning | For every selection, a family of worlds over the cuts of the journal. | One environment per model state. Selections and families of worlds return only with import. |
+| What it says about meaning | For every selection of observations, a coherent family of worlds over the cuts of the journal that explains them, also across rollbacks and dropped inputs. | One environment per model state along the run, so every observation is explained at its own state. Families of worlds over cuts are not in the statement; the module theory may need them again at import. |
 | Proof cost under this route | Milestone 5 recovers it from the model: the physical description of rows and the journal's cuts are rebuilt from `Follows`. | `Follows` is the simulation theorems of 3.4 composed along the prefix; `Sound` is milestone 1. No separate milestone. |
 | Status | Signed, with its amendments. | New text; signing it changes what the theorem says. |
 
