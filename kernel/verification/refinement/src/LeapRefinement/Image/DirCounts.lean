@@ -645,6 +645,7 @@ theorem names_fresh_count (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input
   obtain ⟨s, hs0, h⟩ := bind_eq_ok h
   simp only at hs0
   obtain ⟨v, hv, hs0⟩ := bind_eq_ok hs0
+  obtain ⟨v1, hv1, hs0⟩ := bind_eq_ok hs0
   cases Result.ok_injective hs0
   simp only [uncurry_apply_pair] at h
   obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
@@ -661,9 +662,11 @@ theorem names_fresh_count (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input
   obtain ⟨d1, c1, hx1, hl1, hl2, ho1, hn1⟩ := names_loop_count hs _ _ _ _ _ _ _ _ _ _ _ hx _ hs1 hsel
   have hsp := alloc.vec.from_elem_spec core.clone.CloneU32 0#u32 tn rfl
   rw [hv, WP.spec_ok] at hsp
+  have hsp1 := alloc.vec.from_elem_spec core.clone.CloneU32 0#u32 tn rfl
+  rw [hv1, WP.spec_ok] at hsp1
   refine ⟨d1, c1, hx1, ho1, ?_, ?_, ?_⟩
   · rw [hn1]; simp
   · rw [hl1, hsp.1, List.length_replicate]
-  · rw [hl2, hsp.1, List.length_replicate]
+  · rw [hl2, hsp1.1, List.length_replicate]
 
 end Leap.Image
