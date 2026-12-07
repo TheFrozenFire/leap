@@ -30,7 +30,7 @@ Your own stream (from the orchestrator) says which of these you're driving. Spee
 ## Landing
 
 - Land with `~/code/leap/bench/remote/land submit` when your work is ready. It merges main, compile-checks, runs the CI gate and pushes. Merge, never rebase or force-push; never `git stash` (the stash list is shared across worktrees).
-- Test what you changed before landing: its unit tests and the modules or corpus lines it touches. Don't run full boards yourself; validation and the nightly run them centrally.
+- Test what you changed before landing on the modules or corpus lines it touches. Don't run full boards yourself; validation and the nightly run them centrally.
 - When a change is meant to move speed or memory, show it with a same-VM A/B of base and candidate, alternated over at least two rounds. Wall time and memory are the measures; instruction counts are diagnostics.
 - The nightly and validation bisect regressions to their commit and send them to its author: fix forward first. Revert only a change that is fundamentally wrong. If the extra cost is what stock itself pays, say so with numbers in a `Stock-Cost:` trailer.
 - Land when ready; whoever lands second merges. Don't hold or narrow your work to avoid merge conflicts; wait on another branch only for a real code dependency.
