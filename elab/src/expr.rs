@@ -1182,6 +1182,24 @@ impl Exprs {
         }
     }
 
+    /// Look up a free variable node without interning it (free variables are always local).
+    #[inline]
+    pub fn find_fvar(&self, id: u32) -> Option<Expr> {
+        let n = Node::of(E::FVar(id));
+        let h = hash_node(&n);
+        let f = self.front[(h >> self.front_shift) as usize].get();
+        if f != 0 && self.same_term(Expr(f - 1), &n) {
+            return Some(Expr(f - 1));
+        }
+        self.local.find(h, &n, self.nodes.local()).ok().map(|idx| Expr(self.base_len + idx))
+    }
+
+    /// The id the next local node would receive.
+    #[inline]
+    pub fn next_local_id(&self) -> u32 {
+        self.base_len + self.nodes.len() as u32
+    }
+
     #[inline]
     pub fn intern(&mut self, lv: &LevelStore, n: Node) -> Expr {
         crate::units::unit(crate::units::Path::Store);

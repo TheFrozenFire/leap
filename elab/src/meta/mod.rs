@@ -1515,6 +1515,10 @@ pub struct Meta {
     ctx_membership: ctx::Membership,
     /// Free variable translations by term and immutable receiving context.
     ctx_remaps: Option<Box<crate::env::TCache>>,
+    /// Distinct aliased-root mappings seen in local contexts, mapped to compact cache IDs for `ctx_remaps`.
+    ctx_remap_keys: FxHashMap<Vec<(u32, u32)>, (u32, u32)>,
+    /// Per-context cached `(alias_count, remap_key_id, lower_bound)` for `fvars_in_context`; `remap_key_id == 0` means no aliased roots in `ctx`.
+    ctx_remap_ids: FxHashMap<u32, (usize, u32, u32)>,
     ctx_names: FxHashMap<u32, im::HashMap<Name, u32>>,
     /// Binder infos a context node gives its variable other than its declaration's (Lean's `LocalDecl.binderInfo`,
     /// which Lean code changes per context, `setBinderInfosD`), by node.
@@ -1797,6 +1801,8 @@ impl Meta {
             ctx_nodes: vec![CtxNode { fvar: 0, name: Name::ANON, prev: Ctx(0), len: 0, last_inst: Ctx(0), run: Ctx(0), jump: Ctx(0) }],
             ctx_membership: Default::default(),
             ctx_remaps: None,
+            ctx_remap_keys: FxHashMap::default(),
+            ctx_remap_ids: FxHashMap::default(),
             ctx_names: Default::default(),
             ctx_bis: Default::default(),
             lctx: Ctx(0),
@@ -1925,7 +1931,7 @@ impl Meta {
         self.opts = self.project_opts;
         self.fvars.truncate(1);
         if self.fvars.capacity() > 1 << 16 { self.fvars.shrink_to_fit(); }
-        crate::shared::clear_map(&mut self.st.fvar_alias);
+        self.st.clear_fvar_aliases();
         self.ctx_nodes.truncate(1);
         if self.ctx_nodes.capacity() > 1 << 16 { self.ctx_nodes.shrink_to_fit(); }
         self.clear_ctx_membership();
@@ -2298,7 +2304,7 @@ impl Meta {
         let alias = self.push_local_kind(name, ty, val, bi, nondep, d.kind);
         let root = self.st.fvar_root(x);
         let id = self.fvar_id(alias);
-        self.st.fvar_alias.insert(id, root);
+        self.st.add_fvar_alias(id, root);
         alias
     }
     /// A term binder's local kind comes from the first name component, including for macro-scoped names.
@@ -2415,6 +2421,8 @@ impl Meta {
         if let Some(cache) = self.ctx_remaps.take() {
             self.st.pool.give(cache);
         }
+        crate::shared::clear_map(&mut self.ctx_remap_keys);
+        crate::shared::clear_map(&mut self.ctx_remap_ids);
     }
 
     fn ctx_contains_uncached(&self, c: Ctx, x: u32) -> bool {
@@ -2469,19 +2477,56 @@ impl Meta {
         if self.st.fvar_alias.is_empty() || !self.st.has_fvar(e) || ctx == UNDECLARED || ctx.0 == 0 {
             return e;
         }
-        if let Some(result) = self.ctx_remaps.as_ref().and_then(|cache| cache.get(e, ctx.0)) {
+        let alias_count = self.st.fvar_alias.len();
+        let mut locals_opt: Option<FxHashMap<u32, u32>> = None;
+        let (key_id, lower_bound) = if let Some(&(ac, kid, lo)) = self.ctx_remap_ids.get(&ctx.0) && ac == alias_count {
+            (kid, lo)
+        } else {
+            let mut locals = FxHashMap::default();
+            let mut c = ctx;
+            while c.0 != 0 {
+                let node = self.ctx_nodes[c.0 as usize];
+                let root = self.st.fvar_root(node.fvar);
+                if self.st.aliased_roots.contains_key(&root) {
+                    locals.entry(root).or_insert(node.fvar);
+                }
+                c = node.prev;
+            }
+            if locals.is_empty() {
+                self.ctx_remap_ids.insert(ctx.0, (alias_count, 0, u32::MAX));
+                return e;
+            }
+            let mut pairs: Vec<(u32, u32)> = locals.iter().map(|(&r, &f)| (r, f)).collect();
+            pairs.sort_unstable_by_key(|&(r, _)| r);
+            let lo = pairs.iter().filter_map(|&(r, _)| self.st.aliased_roots.get(&r).copied()).min().unwrap_or(u32::MAX);
+            let next_id = self.ctx_remap_keys.len() as u32 + 1;
+            let (kid, _) = *self.ctx_remap_keys.entry(pairs).or_insert((next_id, lo));
+            self.ctx_remap_ids.insert(ctx.0, (alias_count, kid, lo));
+            locals_opt = Some(locals);
+            (kid, lo)
+        };
+        if key_id == 0 || e.0 < lower_bound {
+            return e;
+        }
+        if let Some(result) = self.ctx_remaps.as_ref().and_then(|cache| cache.get(e, key_id)) {
             return result;
         }
-        let mut locals = FxHashMap::default();
-        let mut c = ctx;
-        while c.0 != 0 {
-            let node = self.ctx_nodes[c.0 as usize];
-            locals.entry(self.st.fvar_root(node.fvar)).or_insert(node.fvar);
-            c = node.prev;
-        }
+        let locals = locals_opt.unwrap_or_else(|| {
+            let mut locals = FxHashMap::default();
+            let mut c = ctx;
+            while c.0 != 0 {
+                let node = self.ctx_nodes[c.0 as usize];
+                let root = self.st.fvar_root(node.fvar);
+                if self.st.aliased_roots.contains_key(&root) {
+                    locals.entry(root).or_insert(node.fvar);
+                }
+                c = node.prev;
+            }
+            locals
+        });
         // A new declaration for an existing FVarId extends the alias map without changing earlier contexts or terms.
         let cache = self.ctx_remaps.get_or_insert_with(|| self.st.pool.take());
-        self.st.remap_fvars_in(e, &locals, ctx.0, cache)
+        self.st.remap_fvars_in(e, &locals, key_id, lower_bound, cache)
     }
 
     /// Lean's `instantiateLCtxMVars`. Share the original prefix and retain each Lean FVarId,
@@ -2540,7 +2585,7 @@ impl Meta {
                 prefix = self.push_node(prefix, local);
                 self.fvars[local as usize].home = prefix;
                 let root = self.st.fvar_root(node.fvar);
-                self.st.fvar_alias.insert(local, root);
+                self.st.add_fvar_alias(local, root);
                 changed.insert(root, local);
             }
         }

@@ -440,12 +440,17 @@ impl<C: Core> Elab<C> {
             let mut proof = value;
             while let E::Lam(n, bi, d, b) = self.m.st_ref().get(proof) {
                 let E::Pi(_, _, _, tb) = self.m.st_ref().get(body) else { return err("equation proof has too many binders") };
+                let d = self.m.st().instantiate_rev(d, &xs);
                 let n = self.unused_name(n, &names);
                 names.push(n);
                 let x = self.m.push_local(n, d, None, bi, false);
                 xs.push(x);
-                body = self.m.st().instantiate1(tb, x);
-                proof = self.m.st().instantiate1(b, x);
+                body = tb;
+                proof = b;
+            }
+            if !xs.is_empty() {
+                body = self.m.st().instantiate_rev(body, &xs);
+                proof = self.m.st().instantiate_rev(proof, &xs);
             }
             let mut used = self.fvars_of(body);
             used.extend(self.fvars_of(proof));

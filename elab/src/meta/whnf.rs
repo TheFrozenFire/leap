@@ -827,27 +827,35 @@ impl Meta {
         let (rf, rargs) = self.st.app_args(r);
         let Some(j) = hs.iter().position(|&h| rf == h) else { return Ok(Err(Some(r))) };
         let first = self.fvar_id(hs[0]);
-        let local = self.mentions_fvar_from(&rargs, first);
+        let local = self.mentions_fvar_from(&rargs, first, hs[0].0);
         Ok(Ok((j, rargs, local)))
     }
 
     /// Whether the arguments mention a free variable numbered `first` or later, sharing one traversal memo.
-    fn mentions_fvar_from(&mut self, args: &[Expr], first: u32) -> bool {
+    fn mentions_fvar_from(&mut self, args: &[Expr], first: u32, lower_bound: u32) -> bool {
+        if !args.iter().any(|&e| e.0 >= lower_bound && self.st.has_fvar(e)) {
+            return false;
+        }
         let mut seen = self.st.pool.take();
-        let r = args.iter().any(|&e| self.mff_go(e, first, &mut seen));
+        let r = args.iter().any(|&e| self.mff_go(e, first, lower_bound, &mut seen));
         self.st.pool.give(seen);
         r
     }
-    fn mff_go(&self, e: Expr, first: u32, seen: &mut crate::env::TCache) -> bool {
-        if !self.st.has_fvar(e) || seen.get(e, 0).is_some() {
+    fn mff_go(&self, e: Expr, first: u32, lower_bound: u32, seen: &mut crate::env::TCache) -> bool {
+        if e.0 < lower_bound || !self.st.has_fvar(e) {
+            return false;
+        }
+        if let E::FVar(x) = self.st.get(e) {
+            return x >= first;
+        }
+        if seen.get(e, 0).is_some() {
             return false;
         }
         let r = match self.st.get(e) {
-            E::FVar(x) => x >= first,
-            E::App(f, a) => self.mff_go(f, first, seen) || self.mff_go(a, first, seen),
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.mff_go(t, first, seen) || self.mff_go(b, first, seen),
-            E::Let(_, t, v, b, _) => self.mff_go(t, first, seen) || self.mff_go(v, first, seen) || self.mff_go(b, first, seen),
-            E::Proj(_, _, x) | E::MData(_, x) => self.mff_go(x, first, seen),
+            E::App(f, a) => self.mff_go(f, first, lower_bound, seen) || self.mff_go(a, first, lower_bound, seen),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.mff_go(t, first, lower_bound, seen) || self.mff_go(b, first, lower_bound, seen),
+            E::Let(_, t, v, b, _) => self.mff_go(t, first, lower_bound, seen) || self.mff_go(v, first, lower_bound, seen) || self.mff_go(b, first, lower_bound, seen),
+            E::Proj(_, _, x) | E::MData(_, x) => self.mff_go(x, first, lower_bound, seen),
             _ => false,
         };
         if !r {

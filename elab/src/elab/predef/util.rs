@@ -83,23 +83,29 @@ impl<C: Core> Elab<C> {
     fn forall_bounded_core_named(&mut self, t: Expr, n: usize, clean: bool, names: &[Name]) -> R<(Vec<Expr>, Expr)> {
         let mut xs: Vec<Expr> = Vec::new();
         let mut t = t;
+        let mut start = 0;
         while xs.len() < n {
-            let tt = match self.m.st_ref().get(t) {
-                E::Pi(..) => t,
-                _ => {
-                    let w = self.m.whnf(t)?;
-                    if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
-                        break;
-                    }
-                    w
+            if let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
+                let d = self.m.st().instantiate_rev(d, &xs[start..]);
+                let d = if clean { self.cleanup_annotations(d) } else { d };
+                let x = names.get(xs.len()).copied().unwrap_or(x);
+                let x = self.m.push_local(x, d, None, bi, false);
+                xs.push(x);
+                t = b;
+            } else {
+                if start < xs.len() {
+                    t = self.m.st().instantiate_rev(t, &xs[start..]);
+                    start = xs.len();
                 }
-            };
-            let E::Pi(x, bi, d, b) = self.m.st_ref().get(tt) else { unreachable!() };
-            let d = if clean { self.cleanup_annotations(d) } else { d };
-            let x = names.get(xs.len()).copied().unwrap_or(x);
-            let x = self.m.push_local(x, d, None, bi, false);
-            xs.push(x);
-            t = self.m.st().instantiate1(b, x);
+                let w = self.m.whnf(t)?;
+                if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
+                    break;
+                }
+                t = w;
+            }
+        }
+        if start < xs.len() {
+            t = self.m.st().instantiate_rev(t, &xs[start..]);
         }
         Ok((xs, t))
     }
@@ -107,13 +113,20 @@ impl<C: Core> Elab<C> {
     /// Lean's `instantiateForall`: the body of `t`'s binders instantiated with `args`.
     pub(in crate::elab) fn instantiate_forall(&mut self, t: Expr, args: &[Expr]) -> R<Expr> {
         let mut t = t;
-        for &a in args {
-            if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                t = self.m.whnf(t)?;
+        let mut i = 0;
+        while i < args.len() {
+            let start = i;
+            while i < args.len() && let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
+                t = b;
+                i += 1;
             }
-            match self.m.st_ref().get(t) {
-                E::Pi(_, _, _, b) => t = self.m.st().instantiate1(b, a),
-                _ => return err("invalid instantiateForall, too many arguments"),
+            if i > start {
+                t = self.m.st().instantiate_rev(t, &args[start..i]);
+            } else {
+                t = self.m.whnf(t)?;
+                if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
+                    return err("invalid instantiateForall, too many arguments");
+                }
             }
         }
         Ok(t)
@@ -122,13 +135,20 @@ impl<C: Core> Elab<C> {
     /// Lean's `instantiateLambda`: `whnf` where `e` is not a lambda.
     pub(super) fn instantiate_lambda(&mut self, e: Expr, args: &[Expr]) -> R<Expr> {
         let mut e = e;
-        for &a in args {
-            if !matches!(self.m.st_ref().get(e), E::Lam(..)) {
-                e = self.m.whnf(e)?;
+        let mut i = 0;
+        while i < args.len() {
+            let start = i;
+            while i < args.len() && let E::Lam(_, _, _, b) = self.m.st_ref().get(e) {
+                e = b;
+                i += 1;
             }
-            match self.m.st_ref().get(e) {
-                E::Lam(_, _, _, b) => e = self.m.st().instantiate1(b, a),
-                _ => return err("invalid instantiateLambda, too many arguments"),
+            if i > start {
+                e = self.m.st().instantiate_rev(e, &args[start..i]);
+            } else {
+                e = self.m.whnf(e)?;
+                if !matches!(self.m.st_ref().get(e), E::Lam(..)) {
+                    return err("invalid instantiateLambda, too many arguments");
+                }
             }
         }
         Ok(e)

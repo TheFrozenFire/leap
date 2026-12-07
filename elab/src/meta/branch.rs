@@ -79,6 +79,7 @@ pub(crate) struct BranchContext {
     lmvars: Vec<(u32, u32, u32)>,
     lassign: Vec<Option<u32>>,
     fvar_alias: FxHashMap<u32, u32>,
+    aliased_roots: FxHashMap<u32, u32>,
 }
 
 impl BranchContext {
@@ -188,6 +189,7 @@ impl BranchContext {
             lmvars,
             lassign,
             fvar_alias: m.st.fvar_alias.clone(),
+            aliased_roots: m.st.aliased_roots.clone(),
         }
     }
 
@@ -292,6 +294,7 @@ impl BranchContext {
             .map(|l| l.map(|i| levels[i as usize]))
             .collect();
         m.st.fvar_alias = self.fvar_alias;
+        m.st.aliased_roots = self.aliased_roots;
         TermRoots {
             names: roots.names.into_iter().take(self.body_names).collect(),
             levels: roots.levels.into_iter().take(self.body_levels).collect(),

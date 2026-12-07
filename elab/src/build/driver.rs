@@ -3101,7 +3101,7 @@ mod tests {
 
     fn store() -> Store {
         let mut st = Store { names: Names::new(), lv: LevelStore::new(), ex: Exprs::new(Base::default(), Vec::new(), Vec::new(), Vec::new()),
-            pool: MapPool::default(), fvar_alias: Default::default() };
+            pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default() };
         st.set_checkpoint();
         st
     }

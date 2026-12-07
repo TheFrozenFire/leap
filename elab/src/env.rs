@@ -219,6 +219,9 @@ pub struct Store {
     /// Free variables that stand for an older one (the root): Lean declared the same ID again with another type
     /// (`replaceLocalDeclDefEq`), so abstracting either abstracts both.
     pub fvar_alias: rustc_hash::FxHashMap<u32, u32>,
+    /// Roots that currently have at least one alias, mapped to a lower bound on `Expr.0` for any node containing
+    /// that root or any of its aliases.
+    pub aliased_roots: rustc_hash::FxHashMap<u32, u32>,
 }
 
 impl Store {
@@ -241,6 +244,32 @@ impl Store {
         x == y || !self.fvar_alias.is_empty() && self.fvar_root(x) == self.fvar_root(y)
     }
 
+    /// Record that `alias` stands for `root` and maintain `aliased_roots`.
+    pub fn add_fvar_alias(&mut self, alias: u32, root: u32) {
+        self.fvar_alias.insert(alias, root);
+        let next = self.ex.next_local_id();
+        let e_root = self.ex.find_fvar(root).map_or(next, |e| e.0);
+        let e_alias = self.ex.find_fvar(alias).map_or(next, |e| e.0);
+        let lo = e_root.min(e_alias);
+        self.aliased_roots.entry(root).and_modify(|m| *m = (*m).min(lo)).or_insert(lo);
+    }
+    /// Clear all free-variable aliases and their root bounds.
+    pub fn clear_fvar_aliases(&mut self) {
+        crate::shared::clear_map(&mut self.fvar_alias);
+        crate::shared::clear_map(&mut self.aliased_roots);
+    }
+    /// A lower bound on `Expr.0` for any node structurally containing `x` or an alias of `x`.
+    /// Returns `u32::MAX` when no existing node can contain `x` (or any alias of it).
+    #[inline]
+    pub fn fvar_lower_bound(&self, x: u32) -> u32 {
+        if !self.fvar_alias.is_empty() {
+            let root = self.fvar_root(x);
+            if let Some(&lo) = self.aliased_roots.get(&root) {
+                return lo;
+            }
+        }
+        self.ex.find_fvar(x).map_or(u32::MAX, |e| e.0)
+    }
     /// The position in `xs` of the last free variable `x` is or stands for.
     #[inline]
     pub fn fvar_pos(&self, xs: &[u32], x: u32) -> Option<usize> {
@@ -253,7 +282,7 @@ impl Store {
     /// A store with no names, levels or terms beyond the ones every store has.
     pub fn empty() -> Store {
         let ex = crate::expr::Exprs::new(crate::expr::Base::default(), Vec::new(), Vec::new(), Vec::new());
-        Store { names: crate::name::Names::new(), lv: crate::level::LevelStore::new(), ex, pool: Default::default(), fvar_alias: Default::default() }
+        Store { names: crate::name::Names::new(), lv: crate::level::LevelStore::new(), ex, pool: Default::default(), fvar_alias: Default::default(), aliased_roots: Default::default() }
     }
 }
 
@@ -1832,7 +1861,7 @@ pub fn load_prefix(dir: &Path, bounds: &[u32; 8]) -> (Store, Vec<Const>) {
     ex.base_limits = [names as u32, levels as u32, lists as u32, nbig as u32, nstr as u32];
     let mut r = R(const_records(dir), 0);
     let consts = (0..nconsts).map(|_| read_const::<true>(&mut r)).collect();
-    (Store { names: Names::map_prefix(dir, names, syms), lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, consts)
+    (Store { names: Names::map_prefix(dir, names, syms), lv, ex, pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default() }, consts)
 }
 
 /// The term table of the snapshot in `dir` as it was after its first `nodes` terms: its table, from which the later
@@ -2233,7 +2262,7 @@ pub fn load_in(dir: &Path, artifacts_dir: Option<&Path>) -> (Store, Env, u64) {
         structural: read_structural(dir).expect("structural.bin").into(), wf_lazy,
         structural_lazy, lane_decoded: None, lane_wf: None, lane_structural: None, revisions: MapVec::default(),
         revision: 0, last_walk: None, repeated: Default::default(), kernel_only: Default::default() };
-    (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
+    (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default() }, env, stamp)
 }
 
 /// Recompute the hashes of a snapshot's nodes and its index (after a change of `hash_node`).

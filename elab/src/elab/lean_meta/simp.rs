@@ -304,6 +304,19 @@ fn bases<C: Core, A, B, S>(rt: &mut Rt<H<C>>, map: ExtensionMapRef<A, B, S>, env
     Ok(v)
 }
 
+/// The built states of all simp sets exported to native indices (`Leap.simpSets`), including `grind` and `norm_cast`.
+fn simp_bases<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Bases<lean::MetaSimpTheorems>> {
+    let sets = lean_rt::calls::simp_sets(rt, Erased)?;
+    let sets = super::io_value(rt, sets, "Leap.simpSets")?;
+    let mut v = Vec::new();
+    for pair in sets.borrow().iter() {
+        if let Some(s) = scoped_state(rt, pair.snd(), env)? {
+            v.push((pair.fst().to_owned(), s));
+        }
+    }
+    Ok(v)
+}
+
 /// A set Lean builds from an extension's state: its names and erased names, keyed by `K`.
 trait ErasingSet: Sized {
     type K;
@@ -566,8 +579,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     // Simp sets: the base set, theorems added (to the first set only, as the native simp has them) and erased,
     // declarations to unfold.
     let thms = sctx.simp_theorems();
-    let map = lean_rt::calls::simp_extension_map_ref(rt).map_err(tr)?;
-    let simp_bases = bases(rt, map, env).map_err(tr)?;
+    let simp_bases = simp_bases(rt, env).map_err(tr)?;
     let (mut entries, mut erased_ids) = (Vec::new(), Vec::new());
     let mut decls = rustc_hash::FxHashSet::default();
     let mut term_origins = HeldOrigins(Vec::new());

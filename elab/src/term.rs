@@ -43,19 +43,25 @@ impl Store {
     /// Whether `e` structurally contains the free variable `x`, without following metavariable assignments.
     pub fn contains_fvar(&mut self, e: Expr, x: u32) -> bool {
         if !self.ex.has_fvar(e) { return false; }
-        let target = self.fvar(x);
-        let lower_bound = if self.fvar_alias.is_empty() { target.0 } else { 0 };
+        let lower_bound = self.fvar_lower_bound(x);
         // Free variables cannot be persisted. A local node precedes every local node containing it.
         if e.0 < lower_bound { return false; }
+        let target = self.ex.find_fvar(x);
+        if target == Some(e) { return true; }
         let mut seen = self.pool.take();
         let mut todo = vec![e];
         let mut found = false;
         while let Some(e) = todo.pop() {
-            if e.0 < lower_bound || !self.ex.has_fvar(e) || seen.get(e, 0).is_some() { continue; }
-            if e == target { found = true; break; }
+            if e.0 < lower_bound || !self.ex.has_fvar(e) { continue; }
+            if target == Some(e) { found = true; break; }
+            let node = self.ex.node(e);
+            if node.tag == T_FVAR {
+                if self.same_fvar(x, node.a) { found = true; break; }
+                continue;
+            }
+            if seen.get(e, 0).is_some() { continue; }
             seen.put(e, 0, e);
             match self.get(e) {
-                E::FVar(y) if self.same_fvar(x, y) => { found = true; break; }
                 E::App(f, a) => todo.extend([a, f]),
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
                 E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
@@ -649,50 +655,57 @@ impl Store {
         if xs.is_empty() || !self.ex.has_fvar(e) {
             return e;
         }
+        let lower_bound = xs.iter().map(|&x| self.fvar_lower_bound(x)).min().unwrap_or(u32::MAX);
+        if e.0 < lower_bound {
+            return e;
+        }
         let mut cache = self.pool.take();
-        let r = self.abs_go(e, 0, xs, &mut cache);
+        let r = self.abs_go(e, 0, xs, lower_bound, &mut cache);
         self.pool.give(cache);
         r
     }
-    fn abs_go(&mut self, e: Expr, off: u32, xs: &[u32], cache: &mut TCache) -> Expr {
-        if !self.ex.has_fvar(e) {
+    fn abs_go(&mut self, e: Expr, off: u32, xs: &[u32], lower_bound: u32, cache: &mut TCache) -> Expr {
+        if e.0 < lower_bound || !self.ex.has_fvar(e) {
             return e;
+        }
+        let node = self.ex.node(e);
+        if node.tag == T_FVAR {
+            return match self.fvar_pos(xs, node.a) {
+                Some(j) => self.bvar(off + (xs.len() - 1 - j) as u32),
+                None => e,
+            };
         }
         if let Some(r) = cache.get(e, off) {
             return r;
         }
         let r = match self.get(e) {
-            E::FVar(x) => match self.fvar_pos(xs, x) {
-                Some(j) => self.bvar(off + (xs.len() - 1 - j) as u32),
-                None => e,
-            },
             E::App(f, a) => {
-                let f2 = self.abs_go(f, off, xs, cache);
-                let a2 = self.abs_go(a, off, xs, cache);
+                let f2 = self.abs_go(f, off, xs, lower_bound, cache);
+                let a2 = self.abs_go(a, off, xs, lower_bound, cache);
                 if f2 == f && a2 == a { e } else { self.app(f2, a2) }
             }
             E::Lam(x, bi, t, b) => {
-                let t2 = self.abs_go(t, off, xs, cache);
-                let b2 = self.abs_go(b, off + 1, xs, cache);
+                let t2 = self.abs_go(t, off, xs, lower_bound, cache);
+                let b2 = self.abs_go(b, off + 1, xs, lower_bound, cache);
                 if t2 == t && b2 == b { e } else { self.lam(x, bi, t2, b2) }
             }
             E::Pi(x, bi, t, b) => {
-                let t2 = self.abs_go(t, off, xs, cache);
-                let b2 = self.abs_go(b, off + 1, xs, cache);
+                let t2 = self.abs_go(t, off, xs, lower_bound, cache);
+                let b2 = self.abs_go(b, off + 1, xs, lower_bound, cache);
                 if t2 == t && b2 == b { e } else { self.pi(x, bi, t2, b2) }
             }
             E::Let(x, t, v, b, nd) => {
-                let t2 = self.abs_go(t, off, xs, cache);
-                let v2 = self.abs_go(v, off, xs, cache);
-                let b2 = self.abs_go(b, off + 1, xs, cache);
+                let t2 = self.abs_go(t, off, xs, lower_bound, cache);
+                let v2 = self.abs_go(v, off, xs, lower_bound, cache);
+                let b2 = self.abs_go(b, off + 1, xs, lower_bound, cache);
                 if t2 == t && v2 == v && b2 == b { e } else { self.mk(E::Let(x, t2, v2, b2, nd)) }
             }
             E::Proj(n, i, x) => {
-                let x2 = self.abs_go(x, off, xs, cache);
+                let x2 = self.abs_go(x, off, xs, lower_bound, cache);
                 if x2 == x { e } else { self.mk(E::Proj(n, i, x2)) }
             }
             E::MData(kv, x) => {
-                let x2 = self.abs_go(x, off, xs, cache);
+                let x2 = self.abs_go(x, off, xs, lower_bound, cache);
                 if x2 == x { e } else { self.mk(E::MData(kv, x2)) }
             }
             _ => e,
@@ -712,29 +725,42 @@ impl Store {
         if locals.is_empty() || !self.has_fvar(e) {
             return e;
         }
+        let lower_bound = locals.keys().map(|&r| self.fvar_lower_bound(r)).min().unwrap_or(u32::MAX);
+        if e.0 < lower_bound {
+            return e;
+        }
         let mut cache = self.pool.take();
-        let result = self.remap_fvars_in(e, locals, 0, &mut cache);
+        let result = self.remap_fvars_in(e, locals, 0, lower_bound, &mut cache);
         self.pool.give(cache);
         result
     }
 
     #[inline(always)]
-    pub(crate) fn remap_fvars_in(&mut self, e: Expr, locals: &FxHashMap<u32, u32>, context: u32, cache: &mut TCache) -> Expr {
-        if !self.ex.has_fvar(e) {
+    pub(crate) fn remap_fvars_in(&mut self, e: Expr, locals: &FxHashMap<u32, u32>, context: u32, lower_bound: u32, cache: &mut TCache) -> Expr {
+        if e.0 < lower_bound || !self.ex.has_fvar(e) {
             return e;
         }
-        self.remap_fvars_open(e, locals, context, cache)
+        self.remap_fvars_open(e, locals, context, lower_bound, cache)
     }
 
-    fn remap_fvars_open(&mut self, e: Expr, locals: &FxHashMap<u32, u32>, context: u32, cache: &mut TCache) -> Expr {
+    fn remap_fvars_open(&mut self, e: Expr, locals: &FxHashMap<u32, u32>, context: u32, lower_bound: u32, cache: &mut TCache) -> Expr {
+        let node = self.ex.node(e);
+        if node.tag == T_FVAR {
+            let mapped = locals.get(&self.fvar_root(node.a)).copied().unwrap_or(node.a);
+            return if mapped == node.a {
+                e
+            } else {
+                let mut updated = node;
+                updated.a = mapped;
+                self.ex.intern(&self.lv, updated)
+            };
+        }
         if let Some(result) = cache.get(e, context) {
             return result;
         }
-        let node = self.ex.node(e);
         let mut updated = node;
-        let mut visit = |child| self.remap_fvars_in(Expr(child), locals, context, cache).0;
+        let mut visit = |child| self.remap_fvars_in(Expr(child), locals, context, lower_bound, cache).0;
         match node.tag & 0xff {
-            T_FVAR => updated.a = locals.get(&self.fvar_root(node.a)).copied().unwrap_or(node.a),
             T_APP => {
                 updated.a = visit(node.a);
                 updated.b = visit(node.b);
@@ -1097,7 +1123,7 @@ mod tests {
 
     fn store() -> Store {
         let base = Base::default();
-        let mut st = Store { names: Names::new(), lv: LevelStore::new(), ex: Exprs::new(base, Vec::new(), Vec::new(), Vec::new()), pool: MapPool::default(), fvar_alias: Default::default() };
+        let mut st = Store { names: Names::new(), lv: LevelStore::new(), ex: Exprs::new(base, Vec::new(), Vec::new(), Vec::new()), pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default() };
         st.set_checkpoint();
         st
     }
