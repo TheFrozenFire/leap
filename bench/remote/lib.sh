@@ -514,7 +514,7 @@ VMS=$R/vms.tsv
 # with the VM's slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a file with two hard links,
 # /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
 stop_idle() {
-  local id lock last event fd fds status quiet resumed role
+  local id lock last event fd fds status quiet resumed floor role
   mkdir -p "$R/stopped" "$R/idle-check"
   for id in $( { awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"; cat "$IDLE_STOP"; worker_vms; } | awk '!seen[$0]++'); do
     [ ! -e "$R/stopped/$id" ] || continue
@@ -528,17 +528,14 @@ stop_idle() {
     # Until $R/idle-short-until (Unix seconds, for a day's spend), every VM it stops stops after 2 minutes idle: the
     # pool's, the kernel team's and the workers' own (a job resumes its VM in minutes, on the same machine).
     [ "$(date +%s)" -ge "$(cat "$R/idle-short-until" 2>/dev/null || echo 0)" ] || quiet=120
-    # A gate VM stops after 15 minutes idle, whatever the day's spend: the CI's next run starts within 10 minutes of a
-    # run's end five times in six, and a shard on a VM that resumes waits for its disk's restore (paid) and builds cold:
-    # runs took 18-25 minutes warm and 34-38 cold.
-    [ "$role" != gate ] || quiet=900
     # A VM outside the pool (a worker's own, the kernel team's) stops for no less idle time than four times its last
-    # resume took (vm_resume's R/resume-seconds/ID): the restore of a disk of many files runs (and is paid) for longer
-    # than the idle time a stop would save, and its owner's next job, often minutes after the last, waits for it. A pool
-    # VM's lease waits out its restore.
+    # resume took (vm_resume's R/resume-seconds/ID), up to an hour: the restore of a disk of many files runs (and is
+    # paid) for longer than the idle time a stop would save, and its owner's next job, often minutes after the last,
+    # waits for it. A pool VM's lease waits out its restore.
     if [ -z "$role" ]; then
       resumed=$(cat "$R/resume-seconds/$id" 2> /dev/null || echo 0)
-      [ "$quiet" -ge $((4 * resumed)) ] || quiet=$((4 * resumed))
+      floor=$((4 * resumed > 3600 ? 3600 : 4 * resumed))
+      [ "$quiet" -ge "$floor" ] || quiet=$floor
     fi
     [ $(( $(date +%s) - last )) -ge "$quiet" ] || continue
     [ -z "$(find "$R/idle-check/$id" -mmin -$((quiet < 600 ? quiet / 60 : 10)) 2>/dev/null)" ] || continue
