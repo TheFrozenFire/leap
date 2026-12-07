@@ -46,6 +46,16 @@ impl Artifacts {
             dep_artifacts, direct, rank, present: vec![None; n], kernel: vec![None; n], partial_axioms }
     }
 
+    /// Drop the per-module graph tables (`names`, `direct`, `rank`, `dep_artifacts`) in a template before forking:
+    /// every forked worker rebuilds them from its extended layout in [`Artifacts::extended`], so keeping them in the
+    /// template only holds dead memory and causes workers to free inherited pages on replace.
+    pub(super) fn trim_for_template(&mut self) {
+        self.names = Vec::new();
+        self.direct = Vec::new();
+        self.rank = Vec::new();
+        self.dep_artifacts = Vec::new();
+    }
+
     /// The artifacts over `layout`, which extends the layout these are over by modules after the same dependencies,
     /// with the dependencies' environment and kernel entries these hold.
     pub(super) fn extended(&self, set: &super::deps::DependencySet, layout: &Layout) -> Self {

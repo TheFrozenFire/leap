@@ -471,7 +471,7 @@ fn with_in_server_setting(settings: Option<&str>) -> String {
 /// ([`LspSession::enter`]).
 pub(crate) struct LspBase {
     cx: Cx,
-    base: DependencySet,
+    base_key: Hash,
     of: BaseOf,
     /// The base's working directory (the snapshot's link).
     work_dir: WorkDir,
@@ -691,7 +691,9 @@ impl LspBase {
             install_dependencies(&mut cx, kernel_lease.as_ref().expect("kernel image"));
         }
         lsp_phase("open: kernel dependencies");
-        Ok(LspBase { cx, base, of, work_dir: WorkDir(work_dir), deps_lease, kernel_lease })
+        let base_key = base.key();
+        drop(base);
+        Ok(LspBase { cx, base_key, of, work_dir: WorkDir(work_dir), deps_lease, kernel_lease })
     }
 }
 
@@ -705,17 +707,47 @@ impl LspBase {
         lean_meta::build_image_caches(&mut cx.e);
         cx.e.m.info.prepare_for_fork(&cx.e.m.st.names);
         lean_meta::note_file_mappings();
-        let key = crate::artifact::hex(&self.base.key());
-        let persisted = lean_meta::load_persisted_learned(&key);
-        if !persisted.is_empty() {
-            let (_, prepared, _) = lean_meta::absorb_learned(&mut cx.e, &persisted, &[]);
-            if prepared > 0 {
-                lsp_phase("template: absorbed persisted learned");
+        {
+            let key = crate::artifact::hex(&self.base_key);
+            let persisted = lean_meta::load_persisted_learned(&key);
+            if !persisted.is_empty() {
+                let (_, prepared, _) = lean_meta::absorb_learned(&mut cx.e, &persisted, &[]);
+                if prepared > 0 {
+                    lsp_phase("template: absorbed persisted learned");
+                }
             }
         }
+        if let Some(m) = cx.e.m.modules.as_mut() {
+            m.clear_closures();
+        }
+        // Clear the snapshot active view before forking: every forked worker immediately
+        // replaces these fields via `Info::module_view` -> `restore_view`, so keeping them
+        // in the template leaves ~13 MiB of unused `im::HashMap` nodes resident in the
+        // template after every worker frees them.
+        {
+            let info = &mut cx.e.m.info;
+            info.red = Default::default();
+            info.default_instances = Default::default();
+            info.custom_eliminators = Default::default();
+            info.ext_theorems = Default::default();
+            info.congr_thms = Default::default();
+            info.refl_lemmas = Default::default();
+            info.monotone_lemmas = Default::default();
+            info.unification_hints = Default::default();
+            info.match_patterns = Default::default();
+            info.coes = Default::default();
+            info.aliases = Default::default();
+            info.namespaces = Default::default();
+            info.eqns = Default::default();
+            info.scoped_instances = Default::default();
+            info.inst_view = Default::default();
+            info.entry_rank = Default::default();
+        }
+        cx.artifacts.trim_for_template();
         lean_meta::release_image_pages(&mut cx.e);
         cx.e.m.env.release_mapped_pages();
         cx.e.m.st.ex.release_file_pages();
+        lean_rt::obj::release_unused_small_objects();
         crate::elab::return_freed_memory();
         lsp_phase("template: prepared");
     }
@@ -729,6 +761,7 @@ impl LspBase {
             let mut src = Src::new(&mut cx.e, None);
             cx.ps.compile_modules(&mut src, &cx.export);
         }
+        lean_rt::obj::release_unused_small_objects();
         crate::elab::return_freed_memory();
         lsp_phase("template: parser entries");
     }
@@ -756,11 +789,13 @@ impl LspBase {
         let persisted: Vec<(Vec<u8>, bool)> = learned.iter().map(|(n, _, c)| (n.clone(), *c)).collect();
         let (_, prepared, _) = lean_meta::absorb_learned(&mut self.cx.e, &learned, &slots);
         if !persisted.is_empty() {
-            lean_meta::merge_persisted_learned(&crate::artifact::hex(&self.base.key()), &persisted);
+            lean_meta::merge_persisted_learned(&crate::artifact::hex(&self.base_key), &persisted);
         }
+        drop((learned, slots, persisted));
         if prepared > 0 {
             lean_meta::release_ir_pages(&mut self.cx.e);
         }
+        lean_rt::obj::release_unused_small_objects();
         crate::elab::return_freed_memory();
     }
 
@@ -778,6 +813,7 @@ impl LspBase {
     pub(crate) fn after_fork(&mut self, kernel: &str) -> Result<(), String> {
         crate::instr::after_fork();
         lean_rt::obj::after_fork();
+        crate::elab::allocator_after_fork();
         let cx = &mut self.cx;
         cx.e.m.info.layer_for_lane();
         cx.e.m.xcache.freeze_for_lane();
@@ -862,9 +898,9 @@ impl LspSession {
         let header_key = ParsedHeaderKey::from_imports(is_module, &direct_imports);
         lsp_phase("open: begin");
         let set = DependencySet::load(&config.set_dir);
-        let (_, of, extra, _) = partition_dependency_set(set, &config.module_name, &direct_imports).map_err(unknown_imports)?;
+        let (base_deps, of, extra, _) = partition_dependency_set(set, &config.module_name, &direct_imports).map_err(unknown_imports)?;
         let learned_dir = base.learned_dir();
-        let LspBase { mut cx, base, of: base_of, work_dir, deps_lease, kernel_lease } = base;
+        let LspBase { mut cx, base_key: _, of: base_of, work_dir, deps_lease, kernel_lease } = base;
         std::mem::forget((work_dir, deps_lease, kernel_lease));
         if of != base_of {
             return Err((0, format!("{}: the dependency set changed while the file opened", config.set_dir.display())));
@@ -885,7 +921,7 @@ impl LspSession {
 
         lsp_phase("open: dependency set partition");
         let layout = build_session_layout(
-            &base,
+            &base_deps,
             &extra,
             &extra_is_module,
             &config.module_name,
@@ -894,7 +930,9 @@ impl LspSession {
             &direct_imports,
         )
         .map_err(|e| (0usize, e))?;
-        cx.artifacts = cx.artifacts.extended(&base, &layout);
+        let extended = cx.artifacts.extended(&base_deps, &layout);
+        let old_artifacts = std::mem::replace(&mut cx.artifacts, extended);
+        std::mem::forget(old_artifacts);
         let work_dir = std::env::temp_dir().join(format!("leap-lsp-worker-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work_dir);
         std::fs::create_dir_all(&work_dir).map_err(|e| (0, format!("create worker dir: {e}")))?;

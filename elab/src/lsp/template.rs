@@ -110,6 +110,7 @@ pub fn serve() -> i32 {
             return 1;
         }
     };
+    drop(input);
     let Ok(listener) = UnixListener::bind_addr(&address(&template.socket())) else { return 0 };
     let mut base = match LspBase::load(template.spec, &mut |_| {}) {
         Ok(base) => base,

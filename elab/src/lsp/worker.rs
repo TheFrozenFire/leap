@@ -853,6 +853,8 @@ fn serve(l: Loop, mut session: Option<LspSession>) -> i32 {
                     if was_initial {
                         crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
                     }
+                    lean_rt::obj::release_unused_small_objects();
+                    crate::elab::return_freed_memory();
                 }
                 ElaborateOutcome::FatalHeader => {
                     let _ = io_out.emit_module_refs_failure(version, &module_name);
