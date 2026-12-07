@@ -21,7 +21,7 @@ elab/lean-rt/src/prims/sharecommon.rs	17	36
 elab/lean-rt/src/prims/sys.rs	26	21
 elab/lean-rt/src/prims/uv/ffi.rs	90	4
 elab/lean-rt/src/prog.rs	16	52
-elab/lean-rt/src/region.rs	26	31
+elab/lean-rt/src/region.rs	28	36
 elab/lean-rt/src/segv.rs	11	0
 elab/lean-rt/src/tasks/blocking.rs	1	2
 elab/lean-rt/src/tasks/fiber.rs	9	0
