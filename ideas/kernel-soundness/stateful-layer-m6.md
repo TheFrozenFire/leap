@@ -4,7 +4,7 @@ This file is the reconciled paper plan of milestone 6 of the [stateful layer pla
 
 Rust references are to `kernel/src` at `origin/main` `0bb74479c8` (all files under `kernel/src/artifact/*`, `kernel/src/snapshot.rs`, `kernel/src/snapshot/*`, `kernel/src/parse/views.rs`, `kernel/src/parse/views/bootstrap.rs`, `kernel/src/flat.rs`, `kernel/src/flat/writer.rs`, `kernel/src/storage/{packed,page_cache}.rs`, `kernel/src/quotient.rs`, `kernel/src/synthetic.rs`, `kernel/src/builtins.rs`, `elab/src/kernel.rs`, `elab/src/kernel/worker.rs` — *read*; `a80e85b8a3..0bb74479c8` landed S5 and touched nothing under `artifact/`, `snapshot*`, or `parse/views.rs`). Lean references and reuse counts are *measured* on `4a07cef17c` / `origin/kernel-module-theorem` (`b886f5659c`, 0 `sorry` across all module/image files). The Lean text in §§2–4 has not been compiled.
 
-**Status: co-signed by Astra and Fable, except the refused module steps of 2.3, the marks of 2.1 and the definitions of 4.1, which Fable typed after both derived them and which await Astra's re-derivation of the text.** Text still owed before milestone 6d starts: `RunsM6` (the step graph of the 12 calls 4.1 adds and the file external) and `InventoryModeledM6` as Lean text.
+**Status: co-signed by Astra and Fable.** Each derived the refused module steps of 2.3, the marks of 2.1 and the definitions of 4.1; Fable typed them and Astra re-derived the text. Text still owed before milestone 6d starts: `RunsM6` (the step graph of the 12 calls 4.1 adds and the file external) and `InventoryModeledM6` as Lean text.
 
 ---
 
@@ -442,10 +442,11 @@ def cpStep (iid : InputId) (ev : EventM6) (s : List OpenCp) : List OpenCp :=
       match s with
       | .modInner a :: .modOuter b :: rest => if a = cp ∧ b = cp then rest else s
       | _ => s
+  | .thaw _ _, _ | .loadBootstrapMapped .., .Ok _ | .loadBootstrapMappedRoot .., .Ok _ => []
   | _, _ => s
 
-/-- The open checkpoints of `iid` after the first `i` events. A created, thawed or loaded input
-starts with none: `iid` has no event before the one that creates it. -/
+/-- The open checkpoints of `iid` after the first `i` events. A thawed or loaded input starts with
+none; so does a created one in a run, where `iid` has no event before the one that creates it. -/
 def cpStackAt (tr : TranscriptM6) (i : Nat) (iid : InputId) : List OpenCp :=
   (tr.take i).foldl (fun s ev => cpStep iid ev s) []
 
@@ -543,8 +544,8 @@ def HasBlake3Collision (b : BuildIdentity) (F : List TranscriptM6) : Prop :=
 structure ReadableDag (F : List TranscriptM6) (W : DagWiring F)
     (ms : Nat → Nat → InputId → Meaning) : Prop where
   perRun   : ∀ k tr_k, F[k]? = some tr_k → ReadableM6 tr_k (ms k)
-  thawed   : ∀ k tr_k i ev fid threads iid' j ev_j iid_f,
-    F[k]? = some tr_k → tr_k[i]? = some ev → ev.call = .thaw fid threads → ev.ret = .Ok iid' →
+  thawed   : ∀ k tr_k i fid threads iid' j ev_j iid_f,
+    F[k]? = some tr_k → tr_k[i]? = some ⟨.thaw fid threads, iid'⟩ →
     j < i → tr_k[j]? = some ev_j → ev_j.call = .freeze iid_f → ev_j.ret = .Ok fid →
     ms k (i + 1) iid' = ms k j iid_f
   loaded   : ∀ k tr_k i ev bytes secs tc threads iid' t tr_j ev_j iid_w path_j,
@@ -648,15 +649,15 @@ def acceptedDagState (F : List TranscriptM6) (W : DagWiring F)
       | .thaw fid _, _ =>
           match (F[k]?).bind (freezeSite · i fid) with
           | some (j, iidF) => (acceptedDagState F W ms importRen k j iidF).inherit
-          | none => st
+          | none => ⟨[], []⟩
       | .loadBootstrapMapped .., .Ok _ | .loadBootstrapMappedRoot .., .Ok _ =>
           match W.snapshotSrc ⟨k, i⟩ with
           | some t =>
               match (F[t.run]?).bind (·[t.ev]?) with
               | some ⟨.writeBootstrap iidW _ _ _, .Ok _⟩ =>
                   (acceptedDagState F W ms importRen t.run t.ev iidW).inherit
-              | _ => st
-          | none => st
+              | _ => ⟨[], []⟩
+          | none => ⟨[], []⟩
       | .importModuleArtifact _ _ _ _, .Ok _ =>
           match W.importSrc ⟨k, i⟩ with
           | some t =>
@@ -675,6 +676,8 @@ termination_by k i => (k, i)
 def acceptedDag F W ms importRen k i iid : List Decl :=
   ((acceptedDagState F W ms importRen k i iid).decls.filter (·.2)).map (·.1)
 
+/-- Holds of every transcript: a thawed or loaded input starts with no open checkpoint on both
+sides, also where its source is not found. -/
 theorem acceptedDagState_saved (F W ms importRen k i iid) (tr) (h : F[k]? = some tr) :
     (acceptedDagState F W ms importRen k i iid).saved.map (·.1) = cpStackAt tr i iid
 
