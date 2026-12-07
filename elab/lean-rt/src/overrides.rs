@@ -4261,3 +4261,36 @@ impl Signature for LeapRealizeValueIsolated {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
 }
 
+/// `Lean.Meta.LibrarySearch.libSearchFindDecls : Lean.Expr → Lean.Meta.MetaM (Array (Prod Lean.Name Lean.Meta.LibrarySearch.DeclMod))`
+pub enum LibrarySearchFindDecls {}
+
+impl ParamAt<0> for LibrarySearchFindDecls { type T = Expr; }
+impl ParamAt<1> for LibrarySearchFindDecls { type T = MetaContext; }
+impl ParamAt<2> for LibrarySearchFindDecls { type T = StRef<MetaState>; }
+impl ParamAt<3> for LibrarySearchFindDecls { type T = CoreContext; }
+impl ParamAt<4> for LibrarySearchFindDecls { type T = StRef<CoreState>; }
+impl Signature for LibrarySearchFindDecls {
+    const NAME: &'static str = "Lean.Meta.LibrarySearch.libSearchFindDecls";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Name, Any>>>> as Give>::PASS };
+    type Params<'a> = (Obj<Expr>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
+    type Result = Obj<EstOut<Any, Any, Array<Prod<Name, Any>>>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
+}
+
+/// `Lean.Meta.LibrarySearch.getStarLemmas : Lean.Meta.MetaM (Array (Prod Lean.Name Lean.Meta.LibrarySearch.DeclMod))`
+pub enum LibrarySearchGetStarLemmas {}
+
+impl ParamAt<0> for LibrarySearchGetStarLemmas { type T = MetaContext; }
+impl ParamAt<1> for LibrarySearchGetStarLemmas { type T = StRef<MetaState>; }
+impl ParamAt<2> for LibrarySearchGetStarLemmas { type T = CoreContext; }
+impl ParamAt<3> for LibrarySearchGetStarLemmas { type T = StRef<CoreState>; }
+impl Signature for LibrarySearchGetStarLemmas {
+    const NAME: &'static str = "Lean.Meta.LibrarySearch.getStarLemmas";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Name, Any>>>> as Give>::PASS };
+    type Params<'a> = (Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
+    type Result = Obj<EstOut<Any, Any, Array<Prod<Name, Any>>>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), ) }
+}
+

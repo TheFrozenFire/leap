@@ -1127,6 +1127,64 @@ impl<'a> ConstSection<'a> {
         (self.record_head(idx).flags & 0xff) as u8
     }
 
+    /// Constant `idx`'s undecoded type node id and flags word, without decoding its names or terms.
+    pub(crate) fn const_type_and_flags(&self, idx: usize) -> (u32, u32) {
+        let head = self.record_head(idx);
+        (head.ty, head.flags)
+    }
+
+    /// View expression node `id` in place without decoding into a [`Store`].
+    #[inline]
+    pub(crate) fn expr_view(&self, id: u32) -> E {
+        self.expr_node(id).view()
+    }
+
+    /// Whether level node `id` might evaluate to `Level.zero` (`0`, `Max`, or `IMax`).
+    #[inline]
+    pub(crate) fn level_maybe_zero(&self, id: u32) -> bool {
+        id == 0 || matches!(self.level_node(id).tag, 2 | 3)
+    }
+
+    /// Look up already-interned name node `id` in `names` without mutating `names`.
+    pub(crate) fn find_name(&self, id: u32, names: &crate::name::Names) -> Option<Name> {
+        if id == 0 { return Some(Name::ANON); }
+        let mut chain = [0u32; 32];
+        let mut len = 0usize;
+        let mut cur = id;
+        while cur != 0 {
+            if len == chain.len() {
+                let mut vec = chain.to_vec();
+                while cur != 0 {
+                    vec.push(cur);
+                    cur = self.name_node(cur).pre;
+                }
+                let mut pre = Name::ANON;
+                for c in vec.into_iter().rev() {
+                    let ln = self.name_node(c);
+                    pre = if ln.num == 0 {
+                        names.find_str(pre, self.sym_str(ln.val as u32))?
+                    } else {
+                        names.find(pre, crate::name::Part::Num(ln.val))?
+                    };
+                }
+                return Some(pre);
+            }
+            chain[len] = cur;
+            len += 1;
+            cur = self.name_node(cur).pre;
+        }
+        let mut pre = Name::ANON;
+        for &c in chain[..len].iter().rev() {
+            let ln = self.name_node(c);
+            pre = if ln.num == 0 {
+                names.find_str(pre, self.sym_str(ln.val as u32))?
+            } else {
+                names.find(pre, crate::name::Part::Num(ln.val))?
+            };
+        }
+        Some(pre)
+    }
+
     /// Constant `idx`'s record up to its kind's fields: its name's id, a cursor at its universe parameters' ids (a
     /// count, then the ids), its type's node and its flags word (kind in the low byte), and a cursor after them.
     fn record_head(&self, idx: usize) -> RecordHead<'_> {
