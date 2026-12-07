@@ -207,7 +207,6 @@ fn build_with(
         tail.extend(only.iter().cloned());
         (head, tail)
     }) };
-    eprintln!("dispatch startup begin {:.6}", recovery::mono());
     let mut startup = crate::instr::count_with_workers();
     let mut startup_cycles = crate::instr::cycles_with_workers();
     // The lanes' parent starts no thread, kernel worker or memory sampler: each lane starts its own after the fork.
@@ -223,7 +222,6 @@ fn build_with(
     let dependency_start = crate::instr::count_with_workers();
     let mut kernel_setup = dependency_start - kernel_start;
     eprintln!("kernel base loaded: {:.3} G instructions (setup)", kernel_setup as f64 / 1e9);
-    eprintln!("dispatch startup kernel-started {:.6}", recovery::mono());
     let mut phase = crate::instr::raw();
     // A probe builds its module from source, over the set below it.
     let (mut set, mut layout) = match inputs {
@@ -367,7 +365,6 @@ fn build_with(
     }
     crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images, parser_bootstrap.is_some() || toolchain);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
-    eprintln!("dispatch startup snapshot-prepared {:.6}", recovery::mono());
     let i0 = crate::instr::raw();
     phase = i0;
     let mut m = crate::load_with_artifacts(snap.to_str().expect("a path in UTF-8"), &set.dir.join("artifacts"));
@@ -554,7 +551,6 @@ fn build_with(
     startup_phase("parser binding", &mut phase);
     let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
-    eprintln!("dispatch startup loaded {:.6}", recovery::mono());
     // Held to the end of the build, as the dependency snapshot's lease is.
     let bootstrap_lease = kernel_worker.is_ok().then(|| prepare_dependencies(&mut cx, &set, cache_source));
     startup_phase("dependencies' kernel image", &mut phase);
@@ -627,12 +623,9 @@ fn build_with(
             recovery::Fork::Lane(index) => index,
         };
         // Before anything maps an image of the lane's own.
-        let tm0 = recovery::mono();
         crate::elab::lean_meta::note_inherited_images();
-        let tl0 = recovery::mono();
         save_lane_learning = zygote.remaining_unpublished() > 1;
         zygote.forget_in_lane();
-        let tl1 = recovery::mono();
         // The lane: its own counters, persisted terms, recovery state, sampler and kernel worker, and its plan.
         crate::instr::after_fork();
         // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
@@ -646,16 +639,13 @@ fn build_with(
         if save_lane_learning {
             crate::elab::lean_meta::begin_learning();
         }
-        let tl2 = recovery::mono();
         startup = crate::instr::count_with_workers();
         startup_cycles = crate::instr::cycles_with_workers();
         lane_out = lanes.root.join(index.to_string());
         std::fs::create_dir_all(&lane_out).expect("create the lane's output directory");
         cx.out = lane_out.clone();
         recovery = Recovery::start();
-        let tl3 = recovery::mono();
         memory = Some(super::memory::Tracker::start_after_fork(&lane_out));
-        let tl4 = recovery::mono();
         // The zygote's kernel worker stays the zygote's: the lane takes the one it forked for this process.
         if let Some(zygote_kernel) = cx.e.m.kernel.take() {
             std::mem::forget(zygote_kernel);
@@ -667,12 +657,9 @@ fn build_with(
             }
             kernel_setup = crate::instr::count_with_workers() - kernel_start;
         }
-        let tl5 = recovery::mono();
         stripe = Stripe::from_env();
         let module = std::env::var("LEAP_BUILD_MODULE").expect("the lane's module").parse().expect("a module index");
         lane = Some(stripe.as_ref().expect("a lane's stripe").forked(&layout, module, &held.present));
-        eprintln!("dispatch lanesetup maps {:.6} forget {:.6} layers {:.6} dirs {:.6} tracker {:.6} kernel {:.6} plan {:.6}",
-            tl0 - tm0, tl1 - tl0, tl2 - tl1, tl3 - tl2, tl4 - tl3, tl5 - tl4, recovery::mono() - tl5);
         &lane_out
     } else if *startup_only {
         return Some(0);
@@ -726,7 +713,6 @@ fn build_with(
             }
         }
         if profiling { profile_module(m, true); }
-        if recovery::in_lane() { eprintln!("dispatch module start lane {} {m} {:.6}", recovery::lane_index(), recovery::mono()); }
         if stripe.is_some() && built_module.is_none() && !recovery::in_lane() {
             crate::elab::lean_meta::plan_imports(&cx.e, [k as u32]);
         }
@@ -1011,20 +997,16 @@ fn build_with(
         }
         recovery.leave();
         if profiling { profile_module(m, false); }
-        if recovery::in_lane() { eprintln!("dispatch module end lane {} {m} {:.6}", recovery::lane_index(), recovery::mono()); }
         // `LEAP_PROFILE_META`'s profile of the module's interpreted Lean code.
         crate::elab::lean_meta::report_profile::<crate::meta::Meta>();
     }
-    let te0 = recovery::mono();
     status.flush().expect("write status");
     drop(status);
     if save_lane_learning && recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
         crate::elab::lean_meta::save_learned(&stripe.learned_dir(), m);
         super::checkpoint::save_parser_report(&stripe.learned_dir(), m, &cx.ps.report(&cx.e.m.st.names));
     }
-    let te1 = recovery::mono();
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
-    let te2 = recovery::mono();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
     let mut externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
     // A lane's processes report the externs their modules reached: the lane's are their union.
@@ -1037,7 +1019,6 @@ fn build_with(
     }
     eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
     std::fs::write(out.join("externs.json"), format!("{externs}\n")).expect("write externs.json");
-    let te3 = recovery::mono();
     let teardown = crate::instr::count_with_workers();
     if recovery::in_lane() && let (Some(path), Some(m)) = (super::census::file(), &built_module) {
         super::census::append(&path, &cx.e.m, &cx.ps, "lane", m);
@@ -1050,11 +1031,8 @@ fn build_with(
     } else {
         drop(cx);
     }
-    let te4 = recovery::mono();
     drop(memory);
     if recovery::in_lane() {
-        eprintln!("dispatch laneend learned {:.6} finish {:.6} externs {:.6} teardown {:.6} memory {:.6}",
-            te1 - te0, te2 - te1, te3 - te2, te4 - te3, recovery::mono() - te4);
     }
     eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_workers() - teardown) as f64 / 1e9);
     let build_instructions = crate::instr::count_with_workers() - startup - kernel_setup;

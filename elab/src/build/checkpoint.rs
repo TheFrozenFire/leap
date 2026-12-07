@@ -527,7 +527,6 @@ impl<'a> Zygote<'a> {
         let stamp = (self.lane.changes, self.uncached_count);
         if stamp == self.install_stamp { return; }
         self.install_stamp = stamp;
-        let ti0 = super::recovery::mono();
         let remaining = self.remaining_unpublished();
         if remaining == 0 {
             return;
@@ -542,7 +541,6 @@ impl<'a> Zygote<'a> {
                 for &j in &self.lane.imports[d] { needed[j] = true; }
             }
         }
-        let ti1 = super::recovery::mono();
         let installed_before = self.installed_count;
         let mut installed = false;
         for k in self.layout.deps..n {
@@ -578,23 +576,16 @@ impl<'a> Zygote<'a> {
             }
         }
         // The restored terms stay in the file the lanes map; their pages are the page cache's.
-        let ti2 = super::recovery::mono();
         let mut restaged_heap = false;
-        let (mut ti3, mut ti4) = (ti2, ti2);
         if installed {
             self.cx.e.m.st.ex.release_file_pages();
-            ti3 = super::recovery::mono();
             if remaining > 1 {
-                ti4 = super::recovery::mono();
                 self.restage_kernel();
                 restaged_heap |= self.restage_simp();
                 restaged_heap |= self.restage_inst();
             }
         }
-        let ti5 = super::recovery::mono();
         self.cx.e.m.info.prepare_for_fork(&self.cx.e.m.st.names);
-        eprintln!("dispatch install scan {:.6} restore {:.6} modules {} release {:.6} mappings {:.6} restage {:.6} prepare {:.6}",
-            ti1 - ti0, ti2 - ti1, self.installed_count - installed_before, ti3 - ti2, ti4 - ti3, ti5 - ti4, super::recovery::mono() - ti5);
         if installed && self.installed_count / 200 > installed_before / 200 {
             crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
             self.cx.e.m.env.release_mapped_pages();

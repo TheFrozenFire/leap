@@ -341,25 +341,12 @@ pub(super) const NEXT_MODULE: i32 = 75;
 /// `std::process::exit` runs, which would free the state the process shares with its zygote and so copy its pages.
 pub(super) fn end_lane(code: i32) -> ! {
     use std::io::Write;
-    eprintln!("dispatch exit lane {} {:.6}", lane_index(), mono());
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
     // Done with its module: the lanes' parent forks the next process while this one's memory is unmapped.
     if code == NEXT_MODULE && let Some(mut done) = LANE_DONE.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = done.write_all(b"1");
     }
     unsafe { libc::_exit(code) }
-}
-
-/// CLOCK_MONOTONIC seconds, for the dispatch timing lines (`dispatch …`) of the lanes' parent and its lanes.
-pub(super) fn mono() -> f64 {
-    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
-    t.tv_sec as f64 + t.tv_nsec as f64 * 1e-9
-}
-
-/// This lane's index, from its stripe, for the dispatch timing lines.
-pub(super) fn lane_index() -> String {
-    std::env::var("LEAP_BUILD_STRIPE").ok().and_then(|s| s.split('/').next().map(str::to_owned)).unwrap_or_default()
 }
 
 pub(super) enum Fork {
@@ -436,9 +423,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         fs::write(work.join("skips.json"), serde_json::to_vec(failures).expect("serialize skips")).expect("write a lane's skips");
         *watch = Watch { oom_before: oom_kills(), kernel: kernel.as_ref().map(|k| k.1), ..Watch::default() };
         let (done_read, done_write) = std::io::pipe().expect("a lane's pipe");
-        let t_collapse = mono();
         super::memory::collapse_heap();
-        let t_fork = mono();
         match unsafe { libc::fork() } {
             -1 => panic!("fork a lane: {}", std::io::Error::last_os_error()),
             0 => {
@@ -456,7 +441,6 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 if unsafe { libc::dup2(std::os::fd::AsRawFd::as_raw_fd(&log), libc::STDERR_FILENO) } < 0 {
                     panic!("redirect a lane's log: {}", std::io::Error::last_os_error());
                 }
-                eprintln!("dispatch forked lane {i} collapse {:.6} fork {:.6} child {:.6}", t_collapse, t_fork, mono());
                 // SAFETY: the lane is single-threaded.
                 unsafe {
                     std::env::set_var("LEAP_BUILD_STRIPE", format!("{i}/{}", lanes.count));
@@ -473,7 +457,6 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 drop(done_write);
                 running.insert(pid, LaneProcess { lane: i, pidfd: unsafe { std::os::fd::FromRawFd::from_raw_fd(fd as i32) },
                     done: Some(done_read) });
-                eprintln!("dispatch fork lane {i} collapse {:.6} fork {:.6} parent {:.6}", t_collapse, t_fork, mono());
                 None
             }
         }
@@ -481,19 +464,14 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
     let mut held_back = false;
     let mut next_sample = std::time::Instant::now();
     let (census, mut installs) = (super::census::file(), 0usize);
-    let mut t_wait = (mono(), 0.0);
     loop {
         // Between processes: take what the ended lanes learned and fork a lane for each ready module the memory admits
         // whose imports are installed; then install what the lanes published, and fork for the modules that readies.
-        let t0 = mono();
         zygote.drain();
         zygote.emit_progress();
         zygote.absorb();
-        let t1 = mono();
-        let mut t2 = t1;
         for round in 0..2 {
             if round == 1 {
-                t2 = mono();
                 zygote.install();
                 if let Some(path) = &census {
                     if installs % 1000 == 0 { zygote.census(path, installs); }
@@ -504,8 +482,6 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                     zygote.emit_progress();
                     zygote.install();
                 }
-                eprintln!("dispatch pass waited {:.6} {:.6} drain {:.6} install {:.6} cached {:.6} idle {} running {}",
-                    t_wait.0, t_wait.1, t1 - t0, mono() - t2, 0.0, idle.len(), running.len());
             }
             while let Some(&i) = idle.first() {
                 if !super::checkpoint::admits_another(running.len()) {
@@ -514,16 +490,12 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                     break;
                 }
                 held_back = false;
-                let tc = mono();
-                if !zygote.claim(i) { eprintln!("dispatch noclaim lane {i} {:.6}", mono() - tc); break; }
+                if !zygote.claim(i) { break; }
                 idle.remove(&i);
-                let tk = mono();
                 let kernel = zygote.fork_kernel(i);
-                eprintln!("dispatch claim lane {i} at {:.6} claim {:.6} kernel {:.6}", tc, tk - tc, mono() - tk);
                 if let Some(i) = fork(i, zygote.module_of(i), kernel, &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); }
             }
         }
-        let _ = t2;
         // Every lane between processes with none ready, or ended for good: what is left unpublished, no lane can build.
         // The processes that said they are done are reaped first.
         if running.is_empty() && leaving.is_empty() {
@@ -562,9 +534,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
             .chain(running.values().chain(leaving.values()).map(|p| p.pidfd.as_raw_fd()))
             .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
         let timeout = next_sample.saturating_duration_since(std::time::Instant::now()).as_millis() as libc::c_int;
-        let tp = mono();
         let polled = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
-        t_wait = (tp, mono() - tp);
         if polled < 0 {
             let err = std::io::Error::last_os_error();
             assert_eq!(err.kind(), std::io::ErrorKind::Interrupted, "wait for the lanes: {err}");
@@ -578,7 +548,6 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
             let n = std::io::Read::read(&mut process.done.take().expect("a done pipe"), &mut byte).unwrap_or(0);
             if n == 1 {
                 let i = process.lane;
-                eprintln!("dispatch done lane {i} {:.6}", mono());
                 zygote.lane_ended(i);
                 zygote.lane_free(i);
                 // Its kernel session's memory goes with it, before another process takes the lane.
@@ -600,14 +569,12 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         }).collect();
         for (pid, status) in ended {
             if let Some(process) = leaving.remove(&pid) {
-                eprintln!("dispatch reaped lane {} {:.6}", process.lane, mono());
                 if !(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == NEXT_MODULE) {
                     eprintln!("lane {}'s process ended after its module with status {status:#x}", process.lane);
                 }
                 continue;
             }
             let i = running.remove(&pid).expect("a lane process").lane;
-            eprintln!("dispatch reaped lane {i} {:.6}", mono());
             zygote.lane_ended(i);
             watch[i].kill_kernel();
             let result = <ExitStatus as ExitStatusExt>::from_raw(status);
