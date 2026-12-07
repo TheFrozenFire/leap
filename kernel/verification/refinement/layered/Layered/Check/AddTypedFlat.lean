@@ -126,7 +126,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
           (input.recording_deps = false → out.dep_graph.owner = input.dep_graph.owner))) := by
   obtain ⟨recorded, hrec, hrecE, -, -, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested, res, ils,
     i0, hi0, hcI, hcC, hnd, htk, hfI, hfC, hlenR, hrnF, ht3, -, hnx3, hE3, hK3, hcache3, hrst3, hsrc3, hflat3, hcur3,
-    hloc3, -, hbase3, hnt3, hrecR, hd3, hok3, hlw3, -, hxN3, hxL3, hres, hgn, hnest, hP, htail, hcalls⟩ :=
+    hloc3, -, hbase3, hnt3, hrecR, hd3, hok3, hlw3, -, hxN3, hxL3, hres, hgn, hnest, hP, htail, hcalls, -⟩ :=
     check_block_generated_ok hNP hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks
       base guard hntI hnp h
   refine ⟨recorded, input3, recnames, nst1, inp2, hrec, hres, hnest, fun hmap => ?_⟩
