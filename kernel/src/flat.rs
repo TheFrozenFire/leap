@@ -1,7 +1,7 @@
 //! Position-independent trusted image. Loading validates its envelope; individual
 //! records are decoded with checked indexing when touched by storage operations.
 use std::{
-    io::{self, Seek, SeekFrom, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     sync::Arc,
 };
 

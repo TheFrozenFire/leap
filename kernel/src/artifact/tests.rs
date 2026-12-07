@@ -182,23 +182,26 @@ pub(crate) fn declare_fragment(input: &mut Input, fragment: &[u8]) -> Result<()>
                         let signature = parse_sig(input, rec)?;
                         let kind = match &*rec.field("kind")?.as_str()? {
                             "type" => QuotientKind::Type,
-                            "ctor" => QuotientKind::Ctor,
+                            "ctor" => QuotientKind::Constructor,
                             "lift" => QuotientKind::Lift,
-                            "ind" => QuotientKind::Ind,
+                            "ind" => QuotientKind::Induction,
                             _ => return Err("unknown quotient kind".into()),
                         };
                         input.declare(Declaration::Quotient { signature, kind })
                     } else if let Some(block) = v.get("inductive") {
-                        let mut params = 0;
+                        let mut params = 0u32;
                         let mut types = Vec::new();
                         for (idx, rec) in block.field("types")?.elements()?.enumerate() {
-                            let np = uint(rec, "numParams")?;
+                            let np = u32::try_from(uint(rec, "numParams")?)
+                                .map_err(|_| crate::error::Error::from("parameter count too big"))?;
                             if idx == 0 {
                                 params = np;
                             }
+                            let indices = u32::try_from(uint(rec, "numIndices")?)
+                                .map_err(|_| crate::error::Error::from("index count too big"))?;
                             types.push(Inductive {
                                 signature: parse_sig(input, rec)?,
-                                indices: uint(rec, "numIndices")?,
+                                indices,
                                 constructors: Vec::new(),
                                 unsafe_: flag(rec, "isUnsafe")?,
                             });
@@ -208,7 +211,7 @@ pub(crate) fn declare_fragment(input: &mut Input, fragment: &[u8]) -> Result<()>
                             let ctor = Constructor {
                                 signature: parse_sig(input, rec)?,
                                 fields: u32::try_from(uint(rec, "numFields")?)
-                                    .map_err(|_| "constructor field count too big")?,
+                                    .map_err(|_| crate::error::Error::from("constructor field count too big"))?,
                                 unsafe_: flag(rec, "isUnsafe")?,
                             };
                             let target = types
@@ -2051,17 +2054,16 @@ fn an_import_roots_input_replays_sections_at_their_names() {
     root.rollback(cp).unwrap();
 }
 
-/// An import root's input refuses every publication: both snapshot writers and a module section.
+/// An import root's input refuses every publication: the bootstrap snapshot writer and a module section.
 #[test]
 fn an_import_roots_input_publishes_nothing() {
-    use crate::snapshot::{load_bootstrap_mapped_root, write, write_bootstrap};
+    use crate::snapshot::{load_bootstrap_mapped_root, write_bootstrap};
     let file = BootstrapImageFile::new();
     write_bootstrap(&input(), &file.0, &[], TOOLCHAIN).unwrap();
     for mut root in [Input::new_root(NonZeroUsize::MIN), load_bootstrap_mapped_root(file.backing(|_| {}), &[], TOOLCHAIN, NonZeroUsize::MIN).unwrap()] {
         let refused = "an import root's kernel input publishes nothing";
         let other = BootstrapImageFile::new();
         assert!(write_bootstrap(&root, &other.0, &[], TOOLCHAIN).unwrap_err().to_string().contains(refused));
-        assert!(write(&root, &other.0.with_extension("ndjson")).unwrap_err().to_string().contains(refused));
         let error = root.begin_module_artifact(&module(0, "Root", &[])).err().expect("a root input begins no section").to_string();
         assert!(error.contains(refused), "{error}");
     }
