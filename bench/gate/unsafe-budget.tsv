@@ -17,6 +17,7 @@ elab/lean-rt/src/prims/array.rs	1	1
 elab/lean-rt/src/prims/sharecommon.rs	17	36
 elab/lean-rt/src/prims/sys.rs	26	21
 elab/lean-rt/src/prims/uv/ffi.rs	90	4
+elab/lean-rt/src/prims/uv/handles.rs	2	3
 elab/lean-rt/src/prog.rs	16	52
 elab/lean-rt/src/region.rs	28	36
 elab/lean-rt/src/segv.rs	11	0
@@ -33,6 +34,7 @@ elab/leap-sys/src/libm.rs	1	0
 elab/leap-sys/src/perf.rs	3	0
 elab/leap-sys/src/process.rs	13	0
 elab/leap-sys/src/stdio.rs	15	0
+elab/leap-sys/src/uv.rs	87	1
 elab/src/artifact.rs	3	0
 elab/src/build/cache.rs	1	0
 elab/src/build/checkpoint.rs	5	0
