@@ -282,20 +282,25 @@ struct DepGraph {
     /// `CHECKED_UNOWNED` is a compound node verified by a non-job; `u32::MAX` is unvisited.
     owner: Vec<u32>,
     name_to_job: Vec<u32>,
-    stamp: Vec<u32>,
+    /// Per-job `(last_user_stamp, out_deg)` packed together so `record_edge` touches one cache line.
+    stamp_out: Vec<(u32, u32)>,
     in_deg: Vec<u32>,
-    out_deg: Vec<u32>,
     edges: Vec<(u32, u32)>,
+    /// Flat per-expression universe-parameter mask id during whole-stream import (dropped before checking).
+    param_ok: Vec<u8>,
 }
 
 impl DepGraph {
     #[inline]
     fn record_edge(&mut self, dep: u32, user: u32) {
-        if dep < user && self.stamp[dep as usize] != user {
-            self.stamp[dep as usize] = user;
-            self.edges.push((dep, user));
-            self.in_deg[user as usize] += 1;
-            self.out_deg[dep as usize] += 1;
+        if dep < user {
+            let slot = &mut self.stamp_out[dep as usize];
+            if slot.0 != user {
+                slot.0 = user;
+                slot.1 += 1;
+                self.edges.push((dep, user));
+                self.in_deg[user as usize] += 1;
+            }
         }
     }
 }
@@ -630,17 +635,21 @@ impl Input {
             // Real exports spend ~54–56 bytes per expression record (Init 54.1, Mathlib 55.3).
             let nodes = usize::try_from(size / 54).unwrap_or(usize::MAX);
             self.t.reserve(nodes);
-            self.env.reserve_for_export(nodes);
+            self.env.reserve_for_export(nodes, !drop_ingest);
         }
         let mut lines = 0u64;
         let mut doc = crate::json::Document::default();
+        let mut name_buf = String::with_capacity(128);
         // In one-shot CLI mode (`drop_ingest`), `release_ingest_tables` drops all term
         // hints before checking workers start, so skipping leaf hint hashing/insertion
         // during fast-path import saves the table's build and rehash work. Checks that
         // run on the commit thread while reading (inductive blocks, quotients, flagged
         // declarations) also see imported leaves unhinted and construct their own nodes
         // as needed, matching how compound nodes are already imported unshared.
+        // Likewise, `name_map` only tracks strings the kernel resolves by spelling
+        // (`synthetic::is_tracked_display`), avoiding a ~256 MiB display-string map.
         let use_hints = !drop_ingest;
+        let track_all_displays = !drop_ingest;
         self.recording_deps = self.transaction.is_none() && self.jobs.is_empty() && self.dependencies.is_empty();
         let read_result = crate::ingest::blocks(input, |bytes| {
             let mut rest = bytes;
@@ -655,7 +664,7 @@ impl Input {
                 rest = &rest[len + 1..];
             }
             loop {
-                if self.fast_lines_block(&mut rest, &mut lines, use_hints) {
+                if self.fast_lines_block(&mut rest, &mut lines, use_hints, track_all_displays, &mut name_buf) {
                     return Ok(());
                 }
                 lines += 1;
@@ -728,7 +737,7 @@ impl Input {
         self.dep_todo = Vec::new();
         self.dep_graph.owner = Vec::new();
         self.dep_graph.name_to_job = Vec::new();
-        self.dep_graph.stamp = Vec::new();
+        self.dep_graph.param_ok = Vec::new();
         if drop_ingest {
             self.release_ingest_tables();
         }
@@ -787,7 +796,14 @@ impl Input {
     /// exhausted, or `false` with `rest` at the first line left to
     /// `fast_declaration` or `general_line`.
     #[inline(never)]
-    fn fast_lines_block(&mut self, rest: &mut &[u8], line_no: &mut u64, use_hints: bool) -> bool {
+    fn fast_lines_block(
+        &mut self,
+        rest: &mut &[u8],
+        line_no: &mut u64,
+        use_hints: bool,
+        track_all_displays: bool,
+        name_buf: &mut String,
+    ) -> bool {
         let mut bytes = *rest;
         loop {
             let mut c = Exact::new(bytes);
@@ -801,7 +817,7 @@ impl Input {
                     }
                 }
                 FastStep::TryOther => {
-                    if let Some((next, more)) = self.fast_line_other(bytes, use_hints) {
+                    if let Some((next, more)) = self.fast_line_other(bytes, use_hints, track_all_displays, name_buf) {
                         *line_no += 1;
                         bytes = next;
                         if !more {
@@ -827,7 +843,8 @@ impl Input {
         match self.fast_compound(&mut c) {
             FastStep::Committed(more) => Some(rest.len() - c.remaining().len() - usize::from(more)),
             FastStep::TryOther => {
-                let (next, more) = self.fast_line_other(rest, true)?;
+                let mut name_buf = String::new();
+                let (next, more) = self.fast_line_other(rest, true, true, &mut name_buf)?;
                 Some(rest.len() - next.len() - usize::from(more))
             }
             FastStep::Reject => None,
@@ -917,7 +934,13 @@ impl Input {
     /// `const`, `letE`, `il`, `proj`, `sort`, `bvar`), returning the remaining
     /// block slice and whether more lines follow.
     #[inline(never)]
-    fn fast_line_other<'a>(&mut self, rest: &'a [u8], use_hints: bool) -> Option<(&'a [u8], bool)> {
+    fn fast_line_other<'a>(
+        &mut self,
+        rest: &'a [u8],
+        use_hints: bool,
+        track_all_displays: bool,
+        name_buf: &mut String,
+    ) -> Option<(&'a [u8], bool)> {
         let mut c = Exact::new(rest);
         let more = match rest.get(2)? {
             b'i' if rest.get(3) == Some(&b'e') => {
@@ -1082,7 +1105,7 @@ impl Input {
                     let more = c.end_of_line()?;
                     self.names.fresh(id)?;
                     self.read_name_part(part);
-                    (self.env.str_name(pre, part), more)
+                    (self.env.str_name_in(pre, part, name_buf, track_all_displays), more)
                 } else {
                     c.literal(b",\"num\":{\"i\":")?;
                     let i = c.natural()?;
@@ -1091,7 +1114,7 @@ impl Input {
                     c.literal(b"}}")?;
                     let more = c.end_of_line()?;
                     self.names.fresh(id)?;
-                    (self.env.num_name(pre, BigUint::from(i)), more)
+                    (self.env.num_name_in(pre, BigUint::from(i), name_buf, track_all_displays), more)
                 };
                 self.names.push_fresh(n);
                 more
@@ -1454,8 +1477,7 @@ impl Input {
             let job_idx = self.next_job_index();
             if self.dep_graph.in_deg.len() <= job_idx as usize {
                 self.dep_graph.in_deg.resize(job_idx as usize + 1, 0);
-                self.dep_graph.out_deg.resize(job_idx as usize + 1, 0);
-                self.dep_graph.stamp.resize(job_idx as usize + 1, u32::MAX);
+                self.dep_graph.stamp_out.resize(job_idx as usize + 1, (u32::MAX, 0));
             }
             self.check_dependencies_for(d.ty, job_idx)?;
             self.check_universe_scope(d.ty, &d.params, d.name)?;
@@ -1570,10 +1592,22 @@ impl Input {
         } else {
             return crate::inductive::params_within(&self.t, root, params);
         };
-        self.expr_param_ok.cover(self.t.nodes.len());
-        let root_id = self.expr_param_ok.get(root as usize);
-        if root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0 {
-            return true;
+        let flat = self.recording_deps;
+        let nodes_len = self.t.nodes.len();
+        if flat {
+            if self.dep_graph.param_ok.len() < nodes_len {
+                self.dep_graph.param_ok.resize(nodes_len, 0);
+            }
+            let root_id = self.dep_graph.param_ok[root as usize];
+            if root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0 {
+                return true;
+            }
+        } else {
+            self.expr_param_ok.cover(nodes_len);
+            let root_id = self.expr_param_ok.get(root as usize);
+            if root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0 {
+                return true;
+            }
         }
         self.param_todo.clear();
         self.param_marked.clear();
@@ -1597,6 +1631,99 @@ impl Input {
         let t_meta = &self.t.meta;
         let nodes_slice = t_nodes.unfrozen_tail();
         let meta_slice = t_meta.unfrozen_tail();
+        let mask_table = &self.param_mask_table;
+        if flat {
+            let param_ok = &mut self.dep_graph.param_ok;
+            'walk: while let Some(mut e) = self.param_todo.pop() {
+                loop {
+                    let idx = e as usize;
+                    if !is_poly(meta_slice, t_meta, e) {
+                        break;
+                    }
+                    let prev = param_ok[idx];
+                    if prev != 0 && (mask_table[prev as usize] & !decl_mask) == 0 {
+                        break;
+                    }
+                    param_ok[idx] = mask_id;
+                    self.param_marked.push((e, prev));
+                    let node = if idx < nodes_slice.len() {
+                        &nodes_slice[idx]
+                    } else {
+                        &t_nodes[idx]
+                    };
+                    match node {
+                        Node::Sort(l) => {
+                            let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, *l);
+                            if lm & (1u64 << 63) != 0 {
+                                overflow = true;
+                                break 'walk;
+                            }
+                            if lm & !decl_mask != 0 {
+                                ok = false;
+                                break 'walk;
+                            }
+                            break;
+                        }
+                        Node::Const(_, us) => {
+                            let (levels_ok, levels_overflow) = check_level_masks(us.as_slice(), &self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, decl_mask);
+                            if levels_overflow {
+                                overflow = true;
+                                break 'walk;
+                            }
+                            if !levels_ok {
+                                ok = false;
+                                break 'walk;
+                            }
+                            break;
+                        }
+                        Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
+                            let (a, b) = (*a, *b);
+                            let pa = is_poly(meta_slice, t_meta, a);
+                            let pb = is_poly(meta_slice, t_meta, b);
+                            if pa && pb {
+                                self.param_todo.push(a);
+                                e = b;
+                            } else if pb {
+                                e = b;
+                            } else if pa {
+                                e = a;
+                            } else {
+                                break;
+                            }
+                        }
+                        Node::Let(a, b, c) => {
+                            let (a, b, c) = (*a, *b, *c);
+                            if is_poly(meta_slice, t_meta, a) { self.param_todo.push(a); }
+                            if is_poly(meta_slice, t_meta, b) { self.param_todo.push(b); }
+                            if is_poly(meta_slice, t_meta, c) {
+                                e = c;
+                            } else {
+                                break;
+                            }
+                        }
+                        Node::Proj(_, _, a) => {
+                            let a = *a;
+                            if is_poly(meta_slice, t_meta, a) {
+                                e = a;
+                            } else {
+                                break;
+                            }
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            if !ok || overflow {
+                for &(e, prev) in self.param_marked.iter().rev() {
+                    self.dep_graph.param_ok[e as usize] = prev;
+                }
+                if overflow {
+                    return crate::inductive::params_within(&self.t, root, params);
+                }
+                return false;
+            }
+            return true;
+        }
         while let Some(e) = self.param_todo.pop() {
             let idx = e as usize;
             if !is_poly(meta_slice, t_meta, e) {
@@ -2018,6 +2145,24 @@ impl Input {
             Nat,
             Str,
         }
+        enum StepResult {
+            Next(usize, u32),
+            Pop,
+            Slow(SlowDep),
+        }
+        #[inline(always)]
+        fn tail_child(c: Expr, owner_id: u32, dep_graph: &mut DepGraph) -> StepResult {
+            let idx = c as usize;
+            let prev = dep_graph.owner[idx];
+            if prev == owner_id || prev == NO_DEPS_LEAF {
+                StepResult::Pop
+            } else if prev < NO_DEPS_LEAF {
+                dep_graph.record_edge(prev, owner_id);
+                StepResult::Pop
+            } else {
+                StepResult::Next(idx, prev)
+            }
+        }
         #[inline(always)]
         fn step(
             idx: usize,
@@ -2025,30 +2170,28 @@ impl Input {
             owner_id: u32,
             dep_graph: &mut DepGraph,
             todo: &mut Vec<Expr>,
-        ) -> Option<SlowDep> {
+        ) -> StepResult {
             match node {
                 Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
                     let (a, b) = (*a, *b);
                     dep_graph.owner[idx] = owner_id;
                     push_job_child(a, owner_id, dep_graph, todo);
-                    push_job_child(b, owner_id, dep_graph, todo);
-                    None
+                    tail_child(b, owner_id, dep_graph)
                 }
                 Node::Let(a, b, c) => {
                     let (a, b, c) = (*a, *b, *c);
                     dep_graph.owner[idx] = owner_id;
                     push_job_child(a, owner_id, dep_graph, todo);
                     push_job_child(b, owner_id, dep_graph, todo);
-                    push_job_child(c, owner_id, dep_graph, todo);
-                    None
+                    tail_child(c, owner_id, dep_graph)
                 }
-                Node::Const(n, _) => Some(SlowDep::Const(*n)),
-                Node::Proj(n, _, a) => Some(SlowDep::Proj(*n, *a)),
-                Node::Nat(_) => Some(SlowDep::Nat),
-                Node::Str(_) => Some(SlowDep::Str),
+                Node::Const(n, _) => StepResult::Slow(SlowDep::Const(*n)),
+                Node::Proj(n, _, a) => StepResult::Slow(SlowDep::Proj(*n, *a)),
+                Node::Nat(_) => StepResult::Slow(SlowDep::Nat),
+                Node::Str(_) => StepResult::Slow(SlowDep::Str),
                 _ => {
                     dep_graph.owner[idx] = NO_DEPS_LEAF;
-                    None
+                    StepResult::Pop
                 }
             }
         }
@@ -2057,9 +2200,9 @@ impl Input {
             let slow: Option<(usize, u32, SlowDep)> = if !nodes.is_empty() {
                 let dep_graph = &mut self.dep_graph;
                 let mut hit = None;
-                while let Some(e) = todo.pop() {
-                    let idx = e as usize;
-                    let prev = dep_graph.owner[idx];
+                'walk_fast: while let Some(e) = todo.pop() {
+                    let mut idx = e as usize;
+                    let mut prev = dep_graph.owner[idx];
                     if prev == owner_id || prev == NO_DEPS_LEAF {
                         continue;
                     }
@@ -2067,17 +2210,26 @@ impl Input {
                         dep_graph.record_edge(prev, owner_id);
                         continue;
                     }
-                    if let Some(kind) = step(idx, &nodes[idx], owner_id, dep_graph, todo) {
-                        hit = Some((idx, prev, kind));
-                        break;
+                    loop {
+                        match step(idx, &nodes[idx], owner_id, dep_graph, todo) {
+                            StepResult::Next(next_idx, next_prev) => {
+                                idx = next_idx;
+                                prev = next_prev;
+                            }
+                            StepResult::Pop => break,
+                            StepResult::Slow(kind) => {
+                                hit = Some((idx, prev, kind));
+                                break 'walk_fast;
+                            }
+                        }
                     }
                 }
                 hit
             } else {
                 let mut hit = None;
-                while let Some(e) = todo.pop() {
-                    let idx = e as usize;
-                    let prev = self.dep_graph.owner[idx];
+                'walk_slow: while let Some(e) = todo.pop() {
+                    let mut idx = e as usize;
+                    let mut prev = self.dep_graph.owner[idx];
                     if prev == owner_id || prev == NO_DEPS_LEAF {
                         continue;
                     }
@@ -2085,9 +2237,18 @@ impl Input {
                         self.dep_graph.record_edge(prev, owner_id);
                         continue;
                     }
-                    if let Some(kind) = step(idx, &self.t.nodes[idx], owner_id, &mut self.dep_graph, todo) {
-                        hit = Some((idx, prev, kind));
-                        break;
+                    loop {
+                        match step(idx, &self.t.nodes[idx], owner_id, &mut self.dep_graph, todo) {
+                            StepResult::Next(next_idx, next_prev) => {
+                                idx = next_idx;
+                                prev = next_prev;
+                            }
+                            StepResult::Pop => break,
+                            StepResult::Slow(kind) => {
+                                hit = Some((idx, prev, kind));
+                                break 'walk_slow;
+                            }
+                        }
                     }
                 }
                 hit
@@ -2404,8 +2565,13 @@ impl Input {
             let mut order = if graph.in_deg.len() == jobs.len() {
                 drop(graph.owner);
                 drop(graph.name_to_job);
-                drop(graph.stamp);
-                kahn_lifo_order(jobs.len(), graph.edges, graph.in_deg, graph.out_deg)
+                drop(graph.param_ok);
+                let mut offsets = vec![0usize; jobs.len() + 1];
+                for i in 0..jobs.len() {
+                    offsets[i + 1] = offsets[i] + graph.stamp_out[i].1 as usize;
+                }
+                drop(graph.stamp_out);
+                kahn_lifo_from_offsets(jobs.len(), graph.edges, graph.in_deg, offsets)
             } else {
                 drop(graph);
                 reorder_jobs(&jobs, &self.t)
@@ -2767,14 +2933,24 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
 fn kahn_lifo_order(
     n: usize,
     edges: Vec<(u32, u32)>,
-    mut in_deg: Vec<u32>,
+    in_deg: Vec<u32>,
     out_deg: Vec<u32>,
 ) -> Vec<usize> {
-    // Build CSR adjacency list of dependents.
     let mut offsets = vec![0usize; n + 1];
     for i in 0..n {
         offsets[i + 1] = offsets[i] + out_deg[i] as usize;
     }
+    drop(out_deg);
+    kahn_lifo_from_offsets(n, edges, in_deg, offsets)
+}
+
+fn kahn_lifo_from_offsets(
+    n: usize,
+    edges: Vec<(u32, u32)>,
+    mut in_deg: Vec<u32>,
+    offsets: Vec<usize>,
+) -> Vec<usize> {
+    // Build CSR adjacency list of dependents.
     let mut cursor = offsets[..n].to_vec();
     let mut targets = vec![0u32; edges.len()];
     for (dep, user) in edges {
@@ -2783,7 +2959,6 @@ fn kahn_lifo_order(
         targets[pos] = user;
     }
     drop(cursor);
-    drop(out_deg);
 
     // LIFO Kahn's topological sort: push in reverse order so earlier jobs pop first.
     let mut stack = Vec::with_capacity(n);
