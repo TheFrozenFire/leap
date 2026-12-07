@@ -16,8 +16,8 @@
 # lock (shared-write's) while it waits for a VM: what its candidate reads that main's generation does not have is made
 # first, without the lock, in ~/code/leap-scratch/land-stage/BRANCH (the complete artifact toolchain set its LeapMeta
 # reads, deps/leap/DIR by leapmeta-key.py, refreshed from main's by leap-refresh.sh; for a change of the module
-# exports' format the re-exported modules, metadata and snapshots, export-snapshots.sh stage, and the Lean tests'
-# exports; for a change of the snapshot's data types the four snapshots rebuilt, snap-rebuild.sh), then put in the
+# exports' format the re-exported modules, metadata and CompPoly's snapshot, export-snapshots.sh stage, and the Lean tests'
+# exports; for a change of the snapshot's data types the shared snapshot rebuilt, snap-rebuild.sh), then put in the
 # working copy under the lock: the toolchain set, keyed beside main's, is published at once, before the push, the rest
 # right after the push. A landing that changes the artifact format needs its toolchain set made by the artifacts worker
 # first. When it changes the module artifacts' format (artifact-format.py), it makes the projects' dependency sets with
@@ -275,18 +275,18 @@ fingerprint() {
 }
 stage=$s/land-stage/$name
 # stage: the shared data head reads where it differs from merged main's, made with head in STAGE without the write lock
-# (its jobs wait for VMs like any): the re-exported modules, metadata and snapshots with the Lean tests' exports
-# (stage/export, stage/tests) or the rebuilt snapshots (stage/snap).
+# (its jobs wait for VMs like any): the re-exported modules, metadata and CompPoly's snapshot with the Lean tests'
+# exports (stage/export, stage/tests) or the rebuilt snapshot (stage/snap-rebuild).
 stage() {
   rm -rf "$stage"
   mkdir -p "$stage"
   if [ "$(python3 -B "$remote/export-format.py" rev "$checked")" != "$(python3 -B "$remote/export-format.py" rev "$head")" ]; then
-    echo "land: ${head:0:12} changes the module exports' format; re-exporting them (the projects', with their snapshots, and the Lean test suite's) with it" >&2
+    echo "land: ${head:0:12} changes the module exports' format; re-exporting them (the projects', with CompPoly's snapshot, and the Lean test suite's) with it" >&2
     env -u REMOTE_VM REMOTE_COMMIT=$head REMOTE_TYPE=xlarge "$remote/remote-run" bash -euc 'mkdir -p "$1"; exec bash bench/remote/export-snapshots.sh stage "$1" comppoly compstark aeneas mathlib' _ "$stage/export" &&
       env -u REMOTE_VM REMOTE_COMMIT=$head "$remote/remote-run" python3 -B bench/lean-tests/run.py exports "$stage/tests" ||
       { echo "land: the re-export failed (above); run land again" >&2; exit 1; }
   elif [ "$(python3 -B "$remote/snap-schema.py" rev "$checked")" != "$(python3 -B "$remote/snap-schema.py" rev "$head")" ]; then
-    echo "land: ${head:0:12} changes the snapshots' data types; rebuilding the four shared snapshots with it" >&2
+    echo "land: ${head:0:12} changes the snapshot's data types; rebuilding the shared snapshot with it" >&2
     env -u REMOTE_VM "$remote/snap-rebuild.sh" "$head" "$stage/snap-rebuild" ||
       { echo "land: the snapshot rebuild failed (above); run land again" >&2; exit 1; }
   fi
@@ -306,12 +306,10 @@ install() {
   fi
   if [ -d "$stage/snap-rebuild/snap" ]; then
     late=1
-    for p in mathlib comppoly compstark aeneas; do
-      rm -rf "$s/snap/$p.old"
-      mv "$s/snap/$p" "$s/snap/$p.old"
-      mv "$stage/snap-rebuild/snap/$p" "$s/snap/$p"
-      rm -rf "$s/snap/$p.old"
-    done
+    rm -rf "$s/snap/comppoly.old"
+    mv "$s/snap/comppoly" "$s/snap/comppoly.old"
+    mv "$stage/snap-rebuild/snap/comppoly" "$s/snap/comppoly"
+    rm -rf "$s/snap/comppoly.old"
   fi
   if [ -n "$staged" ]; then
     late=1

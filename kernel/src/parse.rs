@@ -232,9 +232,9 @@ pub struct Input {
     large_checking_release: bool,
     /// Value stores kept from batch to batch, one per worker.
     stores: Vec<Store>,
-    /// The value store of the term-level checks of one inductive or
-    /// quotient declaration.
-    pub(crate) checks: Store,
+    /// The native verdicts kept across inductive packages, and the engine-known names they were checked with;
+    /// each package allocates and drops its own transient [`Store`] locally.
+    pub(crate) package_verdicts: (crate::nbe::Known, rustc_hash::FxHashMap<Name, bool>),
     /// The native verdicts of the operations of the frozen base this input was thawed from (`snapshot::thaw`), and
     /// the engine-known names they were checked with: no rollback reaches below the base, so they hold for the
     /// input's life wherever it resolves those names alike, and every store it makes starts with them.
@@ -375,7 +375,7 @@ impl Input {
             dep_graph: DepGraph::default(),
             large_checking_release: false,
             stores: Vec::new(),
-            checks: Store::default(),
+            package_verdicts: (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
             base_verdicts: (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
             context: std::sync::Arc::new(crate::synthetic::Context::new(0, [None; crate::synthetic::SPELLINGS.len()])),
             context_source: (0, None, 0),
@@ -959,7 +959,6 @@ impl Input {
         }
     }
     pub(crate) fn finish_package(&mut self, result: Result<()>) -> Result<()> {
-        self.checks.reset_keeping_verdicts();
         result?;
         self.count += 1;
         Ok(())
@@ -1888,12 +1887,12 @@ impl Input {
         }
         operations
     }
-    /// The store of inductive checks for a stage checked in `context`, the current view's (`context`): its values of
-    /// that context's generation only, and its own verdicts and the base's kept only when they were checked with the
-    /// same engine-known names (`Store::for_context`). A stage checks no schemas: an operation without a kept verdict
-    /// is not native in it.
-    pub(crate) fn package_store(&mut self, context: &crate::synthetic::Context) -> Store {
-        let mut store = std::mem::take(&mut self.checks).for_context(context);
+    /// Prepare a package-local store `checks` for a stage checked in `context`: its values of that context's
+    /// generation only, and its own verdicts and the base's kept only when they were checked with the same
+    /// engine-known names (`Store::for_context`). A stage checks no schemas: an operation without a kept verdict is
+    /// not native in it.
+    pub(crate) fn stage_store(&self, checks: &mut Store, context: &crate::synthetic::Context) -> Store {
+        let mut store = std::mem::take(checks).for_context(context);
         if context.known() == self.base_verdicts.0 {
             for (&n, &verdict) in &self.base_verdicts.1 {
                 store.verdicts().entry(n).or_insert(verdict);
@@ -1901,16 +1900,23 @@ impl Input {
         }
         store
     }
-    /// Record in the store of inductive checks, at the start of a package and so on the declarations installed before
-    /// it, the native verdict of each operation the current view resolves that has none (`package_store`), checked in
-    /// the current context (`native::record`), with the operations its schemas build on, found through its
-    /// definition closure.
-    pub(crate) fn record_package_verdicts(&mut self) {
+    /// Build a fresh package-local store at the start of an inductive package, seeded with `package_verdicts` and
+    /// `base_verdicts`, and record the native verdict of each visible operation that has none (`native::record`).
+    pub(crate) fn take_package_store(&mut self) -> Store {
         let context = self.context();
-        let mut store = self.package_store(&context);
+        let (known, verdicts) = std::mem::replace(
+            &mut self.package_verdicts,
+            (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
+        );
+        let mut store = Store::with_verdicts(known, verdicts);
+        store = self.stage_store(&mut store, &context);
         let operations = self.visible_operations();
         crate::native::record(&mut self.t, &self.env, &context, store.verdicts(), &operations);
-        self.checks = store;
+        store
+    }
+    /// Keep the native verdicts recorded by a package-local store, dropping all values and caches.
+    pub(crate) fn return_package_verdicts(&mut self, store: Store) {
+        self.package_verdicts = store.into_verdicts();
     }
     /// Finish all queued declaration checks, reporting the first failing
     /// declaration in submission order, then require every mutual definition
@@ -2960,8 +2966,8 @@ mod tests {
         let after = input.context();
         assert_eq!(after.known().eager_reduce, None);
         assert!(after.generation > saved.generation);
-        input.checks = Store::default().for_context(&saved);
-        let store = input.package_store(&after);
+        let mut checks = Store::default().for_context(&saved);
+        let store = input.stage_store(&mut checks, &after);
         assert_eq!(store.generation(), Some(after.generation));
         assert_eq!(store.verdict_known(), after.known());
     }
@@ -3009,9 +3015,9 @@ mod tests {
         assert!(input.pooled_store().for_context(&with_string).recorded_verdicts().is_empty());
         assert_eq!(input.pooled_store().for_context(&without_string).recorded_verdicts().get(&add), Some(&true));
         // The store of inductive checks, under the view's context (here resolving none of the names).
-        input.checks = recorded(&without_string);
+        let mut checks = recorded(&without_string);
         let context = input.context();
-        assert!(input.package_store(&context).recorded_verdicts().is_empty());
+        assert!(input.stage_store(&mut checks, &context).recorded_verdicts().is_empty());
     }
 
     /// A store serves the jobs of one context generation: a job of a later generation checks with a fresh store, which

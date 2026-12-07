@@ -436,7 +436,7 @@ mod tests {
             std::mem::take(&mut i.t), &i.env, &crate::synthetic::Context::LIVE, Store::default(), vec![],
         );
         checker.infer(nt, true).unwrap();
-        (i.t, i.checks) = checker.into_parts();
+        (i.t, _) = checker.into_parts();
         i.commit_checkpoint(&query).unwrap();
         assert!(i.env.get(n).is_ok() && i.env.get(ctor).is_ok());
         assert!(i.env.get(i.env.name_map()["N.rec"]).is_ok());
@@ -610,7 +610,7 @@ impl Input {
     /// Drop values and declaration caches tied to the current checking environment.
     pub(super) fn clear_checking_stores(&mut self) {
         self.stores.clear();
-        self.checks = Store::default();
+        self.package_verdicts = (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default());
         self.context_reset = true;
     }
 
@@ -618,7 +618,6 @@ impl Input {
     /// partial definitions, which no check unfolds, for axioms of their types. A job's store of an earlier generation
     /// gives the job a fresh store with its verdicts (`Store::for_context`).
     pub(super) fn clear_checking_stores_for_mask(&mut self) {
-        self.checks.reset_keeping_verdicts();
         self.context_reset = true;
     }
 }
