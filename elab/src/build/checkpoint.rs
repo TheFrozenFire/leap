@@ -505,9 +505,9 @@ impl<'a> Zygote<'a> {
     }
 
     /// Install the modules published since, in build order, that a module still unpublished imports, directly or not.
-    /// `yield_now` says whether a lane's process is done and waits for a fork: install stops after the module it
-    /// restored then, and the next pass goes on from there, so that no lane waits for a whole pass of restores.
-    pub(super) fn install(&mut self, yield_now: &dyn Fn() -> bool) {
+    /// Once a lane's module is published, its process is about to end and its lane to fork again: install stops after
+    /// the module it restored then, and the next pass goes on from there, so that no lane waits for a pass of restores.
+    pub(super) fn install(&mut self) {
         // Nothing turned published, unpublished or missing from the user's cache since the last pass: nothing new to install.
         let stamp = (self.lane.changes, self.uncached_count);
         if stamp == self.install_stamp { return; }
@@ -556,7 +556,7 @@ impl<'a> Zygote<'a> {
                 self.installed_count += 1;
             }
             self.settled[k] = true;
-            if install == Install::Installed && yield_now() {
+            if install == Install::Installed && self.a_lane_finished() {
                 // Unfinished: the next pass installs the rest.
                 self.install_stamp = (u64::MAX, 0);
                 break;
@@ -749,7 +749,13 @@ impl<'a> Zygote<'a> {
 
     /// Lane `lane`'s process ended: what it learned about its module, [`Zygote::absorb`] takes.
     pub(super) fn lane_ended(&mut self, lane: usize) {
-        if let Some(k) = self.lane_module[lane] { self.ended.push(k); }
+        if let Some(k) = self.lane_module[lane].take() { self.ended.push(k); }
+    }
+
+    /// Whether a lane's process published its module since: it is about to end.
+    fn a_lane_finished(&mut self) -> bool {
+        self.lane.drain(&self.stripe);
+        self.lane_module.iter().flatten().any(|&k| self.lane.is_published(k))
     }
 
     /// Claim for lane `lane` the ready module of highest priority whose imports are settled: false when there is none.
