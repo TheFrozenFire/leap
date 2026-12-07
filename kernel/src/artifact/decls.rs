@@ -5,7 +5,7 @@ use super::wire::{Reader, Row, SELF_SLOT, Writer, index32};
 use crate::check::Result;
 use crate::env::{Decl, Hints, Identity, Kind, NameKey, Rule};
 use crate::parse::Input;
-use crate::term::{Expr, NAT_LITERAL_NAMES, Name, Node, STRING_LITERAL_NAMES, Univ};
+use crate::term::{Expr, NAT_LITERAL_NAMES, Name, STRING_LITERAL_NAMES, Univ};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 

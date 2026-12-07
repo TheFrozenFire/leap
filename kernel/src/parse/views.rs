@@ -16,7 +16,6 @@
 use super::{DeclarationIdentity, Input, ModuleIdentity};
 use crate::check::Result;
 use crate::env::{Decl, Environment, Identity, Kind, NameKey};
-use crate::expr_ast::Node;
 use crate::storage::{Base, Map};
 use crate::term::{Expr, Name, Terms};
 use std::sync::Arc;

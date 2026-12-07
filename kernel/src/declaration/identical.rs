@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     env::{Environment, Identity, NameKey},
     parse::ModuleIdentity,
-    term::{Level, Node, Terms, Univ},
+    term::{Level, Terms, Univ},
 };
 use num_bigint::BigUint;
 use rustc_hash::{FxHashMap, FxHashSet};

@@ -128,7 +128,7 @@ fn open(ck: &mut Checker<'_>, es: &[Expr], n: usize) -> Result<(Vec<Expr>, Vec<E
                     }
                     b
                 }
-                Node::Let(ty, v, b) => {
+                crate::term::NodeView::Let(ty, v, b) => {
                     if q == 0 {
                         let ty = ck.en.t.subst_many(ty, &locals);
                         let v = ck.en.t.subst_many(v, &locals);
@@ -188,7 +188,10 @@ fn check_levels(ck: &Checker<'_>, root: Expr) -> Result<()> {
             crate::term::NodeView::Proj(_, _, s) => {
                 todo.push(s);
             }
-            Node::Bound(_) | Node::Free(_) | Node::Nat(_) | Node::Str(_) => {}
+            crate::term::NodeView::Bound(_)
+            | crate::term::NodeView::Free(_)
+            | crate::term::NodeView::Nat
+            | crate::term::NodeView::Str => {}
         }
     }
     Ok(())

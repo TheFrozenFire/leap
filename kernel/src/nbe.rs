@@ -1967,7 +1967,7 @@ impl<'a> Engine<'a> {
                         union_vars(&mut vars, v, 0);
                         union_vars(&mut vars, b, 1);
                     }
-                    Node::Proj(_, _, a) => {
+                    NodeView::Proj(_, _, a) => {
                         vars = self
                             .s
                             .exact_vars

@@ -546,8 +546,8 @@ impl Storage {
     pub(crate) fn base_view(&self) -> StorageView<'_> {
         StorageView {
             storage: self,
-            nodes: self.nodes.base_slice().contiguous(),
-            meta: self.meta.base_slice().contiguous(),
+            nodes: self.nodes.base().contiguous(),
+            meta: self.meta.base().contiguous(),
         }
     }
 
