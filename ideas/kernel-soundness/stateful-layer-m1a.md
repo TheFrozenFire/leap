@@ -184,8 +184,8 @@ structure Pred where
 | `dom` | `ρ.coord n` is defined exactly for the names of `rows` | `CatOK.dom`, `T/Interface.lean` |
 | `bound` | every public role of every head other than the seed is the role of a row, and every such inductive head has a decoration | `RolesBound`, `T/Interface.lean` |
 | `reads` | for each row `r`, `RowReadsT E ρ r`: its type has a typed reading at `.all`, its head term is typed at that reading, and by kind: a definition's value reads and is typed and convertible to the head term; a former, a constructor and a recursor are bound to the roles of one inductive head with the counts, the field exchanges, the level reading and, for each rule, the typed right-hand side and the computation equation; a quotient member is bound to its role | `RowReadsWith`, `T/Rows.lean:240-406` |
-| `ctorKind`, `quotName`, `quotOne`, `quotEq`, `canonicalEq`, `reserved`, `propProj` | as in `CutSem` (`T/Interface.lean:39-62`), with `reserved` extended to all seven reserved inductives (adding `iff` and `nonempty`), `canonicalEq` stating that any row `rEq ∈ rows` satisfying `HasCanonicalEqAt rEq.name rows` has an inductive head `ηEq : Head ζ (.inductive Eq.sig)` with `(E.get ηEq).block = Eq.block` (subsuming `reserved.eq` at `Eq`), and `quotName`/`quotOne`/`quotEq` in family form (§6.4): each `.quotient .type fam eqName` row binds `fam ↦ .quotTy ηQ` with `(E.get ηQ).eqHead = ηEq`, each `.ctor`/`.lift`/`.ind` row binds its name to the corresponding role of its family's `ηQ`, and each `ηQ` has at most one member of each kind | `CutSem`, `T/Interface.lean:39-62` |
-| `axioms` | every axiom head of `E` above the seed is the role of a row of kind `axiom` | the ledger, T14 |
+| `ctorKind`, `quotName`, `quotOne`, `quotEq`, `canonicalEq`, `reserved`, `propProj` | as in `CutSem` (`T/Interface.lean:39-62`), with `reserved` extended to all seven reserved inductives (adding `iff` and `nonempty`) plus `quot`/`quotMk` (binding `` `Quot `` to `.quotTy ηQ` and `` `Quot.mk `` to `.quotMk ηQ` of the same `ηQ`), `canonicalEq` stating that any row `rEq ∈ rows` satisfying `HasCanonicalEqAt rEq.name rows` has an inductive head `ηEq : Head ζ (.inductive Eq.sig)` with `(E.get ηEq).block = Eq.block` (subsuming `reserved.eq` at `Eq`), and `quotName`/`quotOne`/`quotEq` in family form (§6.4): each `.quotient .type fam eqName` row binds `fam ↦ .quotTy ηQ` with `(E.get ηQ).eqHead = ηEq`, each `.ctor`/`.lift`/`.ind` row binds its name to the corresponding role of its family's `ηQ`, and each `ηQ` has at most one member of each kind | `CutSem`, `T/Interface.lean:39-62` |
+| `axioms` | every axiom head `η : Head ζ (.const .axiom ℓ)` of `E` above the seed is the role of a row `r ∈ rows` of kind `axiom`, together with `r.params.Nodup`, `hlen : r.params.length = ℓ`, and a syntactic reading witness `Reads E .all ρ r.params hnd .nil (fun _ => none) r.type (hlen.symm ▸ (E.get η).constType)` | the ledger, T14 (strengthened for §7) |
 
 `reserved` gives, for rows named `Nat.zero`, `Nat.succ`, `Bool`, `Bool.true`, `Bool.false`, `Eq`, `Iff`, `Nonempty`, the typed heads and canonical blocks that milestone 1b's `reserved_nat_typed`, the quotient step, and section 7's axiom validity lemmas (`propext_valid`, `classicalChoice_valid`, `quotSound_valid`, `M/SetSemantics/Consistency/Axioms.lean:55, 95, 122`) use.
 
@@ -301,6 +301,16 @@ structure Inv (k : K) : Prop where
 /-- The checked prefix denotes a well-formed, supported environment. -/
 def Sound (k : K) : Prop := ∃ P : Pred, P.rows = logical (checkedPrefix k.entries)
 
+/-- The predecessor after `d`, built structurally from its rows layout and check evidence
+(exported for milestone 5's `trace_sim` and `realizes_step`). -/
+noncomputable def extendPred (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {d : Decl} {rs : List Row} (hrows : RowsOf before d rs) (ev : CheckEv P d rs) : Pred
+
+theorem extendPred_rows (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {d : Decl} {rs : List Row} {sp : List Name}
+    (hrows : RowsOf before d rs) (ev : CheckEv P d rs) :
+    (extendPred P hP hrows ev).rows = P.rows ++ logical [⟨d, rs, true, sp⟩]
+
 theorem inv_init : Inv K.init
 theorem inv_step : Inv k → Step k c o k' → Inv k'
 theorem sound_of_inv : Inv k → Sound k
@@ -308,18 +318,19 @@ theorem sound_of_inv : Inv k → Sound k
 
 **`inv_step`.** By cases on the step. A declare appends one entry whose `RowsOf` and, when checked, `Checks` are the step's premises at `k.entries = (k.entries ++ [e]).take k.entries.length`; earlier positions are unchanged because `take i` of the longer list is `take i` of the shorter for `i ≤ length`. A flush changes no declaration and no rows, so `rows` is kept and `checks` at an entry that was unchecked is `FlushOK`. A rollback truncates: for `i < m` the entry and `take i` are those of `k`. The other steps leave `entries` alone or are a flush followed by a change of `marks`.
 
-**`sound_of_inv`.** Let `es := checkedPrefix k.entries`; it is `k.entries.take j` for some `j`, and every entry of it is checked. By induction on `i ≤ j` there is `P_i : Pred` with `P_i.rows = logical (k.entries.take i)`.
+**`extendPred` and `sound_of_inv`.** `extendPred` is defined structurally (exposed, never `Classical.choose` over an existence theorem) by cases on `d`:
+
+| Kind of `d` | Definition of `extendPred P hP hrows ev` | Shape by `rfl` | Where |
+|---|---|---|---|
+| flagged declaration, flagged mutual block | `P` | `extendPred … = P` (`logical [e] = []`) | 6.3 |
+| safe axiom, definition, theorem, opaque | `extendAxiom`, `extendDef`, `extendOpaque` | `.ζ = P.ζ.snoc _`, `.E = P.E.snoc entry`, `.pre = P.pre.step`, `.ρ = P.ρ.snocConst entry sig.name _` | 6.2 |
+| quotient `.type` | `extendQuot` (`.type` arm) | `.ζ = P.ζ.snoc .quot`, `.E = P.E.snoc (.quot ηEq)`, `.pre = P.pre.step`, `.ρ = P.ρ.snocQuotTy ηEq sig.name _` | 6.4 |
+| quotient `.ctor`, `.lift`, `.ind` | `extendQuot` (member arms) | `.ζ = P.ζ`, `.E = P.E`, `.pre = P.pre`, `.ρ = P.ρ.addCoord sig.name rc _ _ _` | 6.4 |
+| inductive block | `extendBlock P (hP ▸ hrows) ev` | unexposed in 1a; replaced by `block_wf` + `block_supported` in 1c | 6.1, [stateful-layer-m1c.md](stateful-layer-m1c.md) |
+
+Each per-kind constructor builds all fields of `Pred` explicitly: `wf` by `EnvWF.snoc`, `denotes` at the longer list, and `supported` by `ForallEnv.step` with the new entry's `SetSupported`, which is `True` for every kind but a block (`Extension.lean:67-69`). `sound_of_inv` folds `extendPred` along `es := checkedPrefix k.entries` (`k.entries.take j` for some `j`, every entry checked):
 - `i = 0`: `Pred.seed`, the environment `punitEnv` with no row: `EnvWF punitEnv`, the empty `Roles`, `RowsDenote` at `[]` (every clause is empty; `bound` holds because the only head is the seed), `ForallEnv` at the reflexive prefix.
-- `i + 1`: the entry `e` at `i` is checked, so `Inv.checks` gives `Checks e.spelled (take i) e.decl e.rows`, and at `P_i` and `Renaming.id` it gives `CheckEv P_i e.decl e.rows`: `Hosts P_i .id (cone …)` because the cone is a sublist of `logical (take i) = P_i.rows` (`cone_sublist`) and `Row.rename .id` is the identity (`rename_id`), and `RecStable .id` holds by `rfl`. With `Inv.rows` the extension lemma of the entry's kind gives `P_{i+1}` with rows `P_i.rows ++ logical [e]`:
-
-| Kind of `e.decl` | Extension lemma | Where |
-|---|---|---|
-| flagged declaration, flagged mutual block | `logical [e] = []`; `P_{i+1} := P_i` | here: `RowsOf` gives flagged rows (6.3) |
-| axiom, definition, theorem, opaque | `extend_const` | 6.2 |
-| quotient member | `extend_quot` | 6.4 |
-| inductive block | `block_wf` and `block_supported` | 6.1, [stateful-layer-m1c.md](stateful-layer-m1c.md) |
-
-Each lemma must return all of `Pred`: `wf` by `EnvWF.snoc`, `denotes` at the longer list, and `supported` by `ForallEnv.step` with the new entry's `SetSupported`, which is `True` for every kind but a block (`Extension.lean:67-69`).
+- `i + 1`: the entry `e` at `i` is checked, so `Inv.checks` gives `Checks e.spelled (take i) e.decl e.rows`, and at `P_i` and `Renaming.id` it gives `CheckEv P_i e.decl e.rows`: `Hosts P_i .id (cone …)` because the cone is a sublist of `logical (take i) = P_i.rows` (`cone_sublist`) and `Row.rename .id` is the identity (`rename_id`), and `RecStable .id` holds by `rfl`. Then `P_{i+1} := extendPred P_i hP_i (Inv.rows …) ev`, and `extendPred_rows` gives `P_{i+1}.rows = P_i.rows ++ logical [e]`.
 
 **The native operations are not in `Sound`.** The model has no evaluator, so it never computes a native result. Where a kernel check used one, the simulation produces the judgment of `CheckEv` from the engine's soundness, and that proof calls milestone 1b's `native_row_sound` at the `Pred` of the check. This departs from the plan's 3.2, which listed the native equations as a clause of `Sound`; with judgments the clause has no reader in the model.
 
@@ -329,11 +340,28 @@ For each kind: `RowsOf before d rs` (syntax only), `CheckEv P d rs` (judgments a
 
 ### 6.1 Inductive block
 
-`RowsOf before (.inductive np types) rs` is `∃ reg, BlockLayout (logical before) (flaggedNames before) b reg rs` of [stateful-layer-m1c.md](stateful-layer-m1c.md), section 1, for the block `b` of the declaration: the registry of nested occurrences, the replacement, the field walks, the generated recursor rows compared up to levels, the uniform occurrences, the group order, the zero check, and the names, order and flags of the rows. `CheckEv P d rs` is `Σ reg, BlockLayout … reg rs × BlockEv P b reg`: the typed evidence of the signed inductive theory plan. The extension lemma is `block_wf` with `block_supported`. A block of unsafe types installs flagged rows and has `CheckEv := PUnit`; the kernel validates its structure only.
+To keep `Model.Step` invariant when milestone 1c lands, the inductive arm is encapsulated behind four unexposed definitions in `Model.Inductive` (no `@[expose]`):
 
-Each row of the block satisfies `ReservedOK` of 6.5, which is part of `BlockLayout`; for a block named as one of the reserved inductive types this is the reserved-shape evidence of the signed plan (IT 6.6), now for all seven reserved types.
+```lean
+public def BlockRows (rows₀ : List Row) (flagged : List Name) (b : BlockDecl) (rs : List Row) : Prop
+public def BlockCheckEv (P : Pred) (b : BlockDecl) (rs : List Row) : Type
+public noncomputable def extendBlock (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : List Row}
+    (hrows : BlockRows P.rows flagged b rs) (ev : BlockCheckEv P b rs) : Pred
+public theorem extendBlock_rows (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : List Row}
+    (hrows : BlockRows P.rows flagged b rs) (ev : BlockCheckEv P b rs) :
+    (extendBlock P hrows ev).rows = P.rows ++ rs.filter (fun r => !r.unsafeFlag && !r.partialFlag)
+```
 
-One change to m1c follows from section 4: `Pred` there is this file's `Pred` (it has `pre` and `supported`), and `block_wf` returns the whole extended `Pred`, with `supported` from `block_supported`.
+- `RowsOf before (.inductive np types) rs` is `BlockRows (logical before) (flaggedNames before) ⟨np, types⟩ rs`.
+- `CheckEv P (.inductive np types) rs` is `BlockCheckEv P ⟨np, types⟩ rs`.
+- `extendPred` on `.inductive np types` calls `extendBlock P (hP ▸ hrows) ev`.
+
+In milestone 1a, `BlockRows := False`, `BlockCheckEv := PEmpty`, and `extendBlock` eliminates `hrows` via `False.elim`. In milestone 1c ([stateful-layer-m1c.md](stateful-layer-m1c.md)), `Model.Inductive` is replaced in place without editing `Model.Step`:
+- `BlockRows rows₀ flagged b rs` is `∃ reg, BlockLayout rows₀ flagged b reg rs` (full syntactic layout including freshness against `rows₀` and `flagged`, `ReservedOK` for all seven reserved inductives, nested registry, replacement, field walks, generated recursor rows, uniform occurrences, group order, zero check, and flagged rows for unsafe blocks);
+- `BlockCheckEv P b rs` is `PUnit` for an unsafe block, and `Σ reg, PLift (BlockLayoutPos P.rows b reg rs) × BlockEv P b reg` for a safe block — strictly **positive** in `P.rows` (no freshness or other negative clauses on `P.rows`, since host-parametric `Checks` quantifies over every host `P` hosting the cone, which may already contain unrelated rows of the block's names; freshness stays in `BlockRows` / `RowsOf`, supplied to `extendBlock` via `hP ▸ hrows`);
+- `extendBlock` returns `P` for an unsafe block (whose rows are all flagged) and constructs the extended `Pred` from `block_wf` and `block_supported` for a safe block (with step-shape lemmas matching [stateful-layer-end.md](stateful-layer-end.md) §1.1).
+
+One change to m1c follows from section 4: `Pred` there is this file's `Pred` (it has `pre` and `supported`), and `extendBlock` returns the whole extended `Pred` directly.
 
 ### 6.2 Axiom, definition, theorem, opaque constant
 
@@ -374,14 +402,14 @@ structure ConstCheckEv (P : Pred) (sig : Signature) (val : Option Term) (isThm :
       TypedReads P.E .all P.ρ sig.params hnd .nil (fun _ => none) vTree v A
 ```
 
-**Extension lemma (`extend_const`).** Given `P : Pred` with `P.rows = logical before`, `RowsOf before d [r]`, and `ev : ConstCheckEv P sig val isThm`, there exists `P' : Pred` with `P'.rows = P.rows ++ [r]`.
-*Paper proof* (direct tree-level simplification of `arm_snoc_const`, `T/ArmConst.lean:102`, and `T/NewRows.lean:27-160`, *read*). Let `entry : Entry P.ζ (.const ck sig.params.length)` be `.axiom ev.A` (for `.axiom`), `.def ev.A v` (for `.definition`), or `.opaque ev.A` (for `.theorem` and `.opaque`, justified by `ev.valOk`).
+**Structural extension definitions (`extendAxiom`, `extendDef`, `extendOpaque`).** Given `P : Pred` with `hP : P.rows = logical before`, `hrows : RowsOfSafeConst before sig k rs`, and `ev : ConstCheckEv P sig val isThm`, define `@[expose] public noncomputable def`s `extendAxiom`, `extendDef`, `extendOpaque : Pred` structurally by writing out every field of `Pred` (using `Classical.choose` only for the inner value witness `v` of `ev.valOk` in `extendDef`, never `Classical.choose` over an existence theorem). Let `entry : Entry P.ζ (.const ck sig.params.length)` be `.axiom ev.A` (for `extendAxiom`), `.def ev.A (Classical.choose (ev.valOk vTree rfl))` (for `extendDef`), or `.opaque ev.A` (for `extendOpaque`, justified by `ev.valOk`).
 1. `EntryWF P.E entry` follows directly from `ev.tyOk` (and `ev.valOk` for `def`/`opaque`) by `EntryWF.axiom`/`def`/`opaque` (`M/Typing/Env/Defs.lean:22-34`), giving `EnvWF (P.E.snoc entry)` via `EnvWF.snoc P.wf`.
 2. `Entry.SetSupported P.E entry = True` (`M/SetSemantics/Consistency/Extension.lean:67-69`), giving `P'.supported := P.supported.step trivial`.
-3. Define `ρ'` by mapping `P.ρ.coord` and `P.ρ.indDecor` along `Env.Prefix.step .refl` and binding `sig.name ↦ .const ck sig.params.length .here`. `FreshName` ensures `sig.name ∉ P.rows.map (·.name)`, so `nodup`, `dom`, `coordInj`, `seedPriv`, and `bound` hold.
+3. Define `ρ' := P.ρ.snocConst entry sig.name hfresh` by mapping `P.ρ.coord` and `P.ρ.indDecor` along `Env.Prefix.step .refl` and binding `sig.name ↦ .const ck sig.params.length .here`. `FreshName` ensures `sig.name ∉ P.rows.map (·.name)`, so `nodup`, `dom`, `coordInj`, `seedPriv`, and `bound` hold.
 4. Old rows' `RowReadsT` lift along `Env.Prefix.step .refl` by `Defeq.map` / `Reads.map`; the new row's `RowReadsT` holds by `Defeq.constDF` (and `Defeq.deltaDF` for `.def`, `T/NewRows.lean`).
-5. `axioms`: for `.axiom`, `.here` is matched by `r`; for `.def`/`.opaque`, no new axiom head is added.
-6. `ctorKind`, `quotName`, `quotOne`, `quotEq`, `propProj`, and `reserved` lift immediately: `ReservedOK` prevents an ordinary constant from taking any of `Nat`, `Nat.zero`, `Nat.succ`, `Bool`, `Bool.false`, `Bool.true`, `Eq`, or the four quotient names. ∎
+5. `axioms`: for `.axiom`, `.here` is matched by `r` with reading witness `ev.tyOk.1`; for `.def`/`.opaque`, no new axiom head is added.
+6. `ctorKind`, `quotName`, `quotOne`, `quotEq`, `propProj`, and `reserved` (including `quot`/`quotMk`) lift immediately: `ReservedOK` prevents an ordinary constant from taking any of `Nat`, `Nat.zero`, `Nat.succ`, `Bool`, `Bool.false`, `Bool.true`, `Eq`, `Iff`, `Nonempty`, or the four quotient names.
+7. **Definitional (`rfl`) shape lemmas** exported for each of `extendAxiom`, `extendDef`, `extendOpaque`: `P'.ζ = P.ζ.snoc (.const ck sig.params.length)`, `P'.E = P.E.snoc entry`, `P'.pre = P.pre.step`, `P'.ρ = P.ρ.snocConst entry sig.name _`, and `P'.rows = P.rows ++ rs` all hold by `rfl`. ∎
 
 ### 6.3 Flagged declarations, duplicates and identical redeclaration
 
@@ -479,10 +507,9 @@ Here `expectedEqType eqName [u]` is `Π (α : Sort u), α → α → Prop` and `
   - `rs = [⟨sig.name, sig.params, sig.type, .quotient qk fam eqName, false, false⟩]`.
 - `CheckEv P (.quotient sig qk) rs`: `PLift`-wrapped `ConstCheckEv P sig none false` (matching `ck.infer_sort(d.ty, true)?` at `quotient.rs:345`).
 
-**Extension lemma (`extend_quot`).** Given `P : Pred` with `P.rows = logical before`, `RowsOf before (.quotient sig qk) [r]`, and `ev : CheckEv P (.quotient sig qk) [r]`, there exists `P' : Pred` with `P'.rows = P.rows ++ [r]`.
-*Paper proof* (direct family-form generalization of `arm_quot_type` and `arm_quot_member`, `T/ArmQuot.lean:100, 319`, using `Q1`–`Q4` of `T/QuotSig.lean:64-240`, *read*).
-- **Case `qk = .type`:** `r.kind = .quotient .type sig.name eqName`, and `HasCanonicalEqAt eqName P.rows` with `P.denotes.canonicalEq` yields `ηEq : Head P.ζ (.inductive Eq.sig)` with `P.ρ.coord eqName = some (.ind ηEq ⟨0, _⟩)` and `(P.E.get ηEq).block = Eq.block`. By `EntryWF.quot` (`M/Typing/Env/Defs.lean:36-38`), `P.E.snoc (.quot ηEq)` is well-formed (`EnvWF.snoc`) and `Entry.SetSupported P.E (.quot ηEq) = True` (`Extension.lean:67-69`). Define `ρ'` by mapping `P.ρ` along `.step .refl` and binding `sig.name ↦ .quotTy .here`. `FreshName` preserves `nodup`, `dom`, `coordInj`, `seedPriv`, and `bound`; `quotName` and `quotOne` hold because `.here` is a fresh `.quot` head with only `sig.name` mapped to `.quotTy .here` and no other member yet; `quotEq` holds for the new row by `((P.E.snoc (.quot ηEq)).get .here).eqHead = .there ηEq` and lifts along `.step .refl` for all earlier quotient families. `T/QuotSig.lean` Q1–Q4 reads `canonicalQuotTypeAt .type … [u]` uniquely and proves `quotHeadSpec` is typed at it.
-- **Case `qk ∈ {.ctor, .lift, .ind}`:** **The calculus environment does not grow (`ζ' = P.ζ`, `E' = P.E`, `pre' = P.pre`, `wf' = P.wf`, `supported' = P.supported`).** The prerequisite `.type` row `rQ ∈ P.rows` (`rQ.name = fam`, `rQ.kind = .quotient .type fam eqName`), together with `P.denotes.quotName` and `P.denotes.quotEq`, gives the unique `ηQ : Head P.ζ .quot` with `P.ρ.coord fam = some (.quotTy ηQ)` and `(P.E.get ηQ).eqHead = ηEq` (for `P.ρ.coord eqName = some (.ind ηEq ⟨0, _⟩)`). Because `RowsOf` forbids a prior row of kind `.quotient qk fam _`, `P.denotes.quotName` ensures no existing name maps to `.quotMk ηQ` / `.quotLift ηQ` / `.quotInd ηQ`. Extend `P.ρ` to `ρ'` by binding `sig.name` to that role of `ηQ`. `FreshName` and per-family uniqueness preserve `nodup`, `dom`, `coordInj`, `seedPriv`, `quotName`, `quotOne`, and `quotEq`; `T/QuotSig.lean` Q1–Q4 (parametric in `fam`, `mkName`, `eqName` via `P.ρ.coord`) reads `canonicalQuotTypeAt qk fam mkName eqName sig.params` uniquely and proves `quotHeadSpec` has that type (`quotHeadTy`, `T/ArmQuot.lean:31`). ∎
+**Structural extension definition (`extendQuot`).** Given `P : Pred` with `hP : P.rows = logical before`, `hrows : RowsOfQuot before sig qk rs`, and `ev : ConstCheckEv P sig none false`, define `@[expose] public noncomputable def extendQuot : Pred` structurally by cases on `qk`, writing out every field of `Pred` (using `Classical.choose` only for the inner existential witnesses `fam`, `mkName`, `eqName` from `hrows`, `ηEq` from `P.denotes.canonicalEq`, and `ηQ` from the prior `.type` row, never `Classical.choose` over an existence theorem; direct family-form generalization of `arm_quot_type` and `arm_quot_member`, `T/ArmQuot.lean:100, 319`, using `Q1`–`Q4` of `T/QuotSig.lean:64-240`, *read*).
+- **Case `qk = .type`:** `r.kind = .quotient .type sig.name eqName`, and `HasCanonicalEqAt eqName P.rows` with `P.denotes.canonicalEq` yields `ηEq : Head P.ζ (.inductive Eq.sig)` with `P.ρ.coord eqName = some (.ind ηEq ⟨0, _⟩)` and `(P.E.get ηEq).block = Eq.block`. By `EntryWF.quot` (`M/Typing/Env/Defs.lean:36-38`), `P.E.snoc (.quot ηEq)` is well-formed (`EnvWF.snoc`) and `Entry.SetSupported P.E (.quot ηEq) = True` (`Extension.lean:67-69`). Define `ρ' := P.ρ.snocQuotTy ηEq sig.name hfresh` by mapping `P.ρ` along `.step .refl` and binding `sig.name ↦ .quotTy .here`. `FreshName` preserves `nodup`, `dom`, `coordInj`, `seedPriv`, and `bound`; `quotName` and `quotOne` hold because `.here` is a fresh `.quot` head with only `sig.name` mapped to `.quotTy .here` and no other member yet; `quotEq` holds for the new row by `((P.E.snoc (.quot ηEq)).get .here).eqHead = .there ηEq` and lifts along `.step .refl` for all earlier quotient families; `reserved.quot` holds by the 4-name guard. `T/QuotSig.lean` Q1–Q4 reads `canonicalQuotTypeAt .type … [u]` uniquely and proves `quotHeadSpec` is typed at it. **Definitional (`rfl`) shape lemmas:** `P'.ζ = P.ζ.snoc .quot`, `P'.E = P.E.snoc (.quot ηEq)`, `P'.pre = P.pre.step`, `P'.ρ = P.ρ.snocQuotTy ηEq sig.name _`, and `P'.rows = P.rows ++ rs` all hold by `rfl`.
+- **Case `qk ∈ {.ctor, .lift, .ind}`:** **The calculus environment does not grow (`ζ' = P.ζ`, `E' = P.E`, `pre' = P.pre`, `wf' = P.wf`, `supported' = P.supported`).** The prerequisite `.type` row `rQ ∈ P.rows` (`rQ.name = fam`, `rQ.kind = .quotient .type fam eqName`), together with `P.denotes.quotName` and `P.denotes.quotEq`, gives the unique `ηQ : Head P.ζ .quot` with `P.ρ.coord fam = some (.quotTy ηQ)` and `(P.E.get ηQ).eqHead = ηEq` (for `P.ρ.coord eqName = some (.ind ηEq ⟨0, _⟩)`). Because `RowsOf` forbids a prior row of kind `.quotient qk fam _`, `P.denotes.quotName` ensures no existing name maps to `.quotMk ηQ` / `.quotLift ηQ` / `.quotInd ηQ`. Define `ρ' := P.ρ.addCoord sig.name rc …` binding `sig.name` to that role of `ηQ`. `FreshName` and per-family uniqueness preserve `nodup`, `dom`, `coordInj`, `seedPriv`, `quotName`, `quotOne`, `quotEq`, and `reserved.quotMk`; `T/QuotSig.lean` Q1–Q4 (parametric in `fam`, `mkName`, `eqName` via `P.ρ.coord`) reads `canonicalQuotTypeAt qk fam mkName eqName sig.params` uniquely and proves `quotHeadSpec` has that type (`quotHeadTy`, `T/ArmQuot.lean:31`). **Definitional (`rfl`) shape lemmas:** `P'.ζ = P.ζ`, `P'.E = P.E`, `P'.pre = P.pre`, `P'.ρ = P.ρ.addCoord sig.name rc _ _ _`, and `P'.rows = P.rows ++ rs` all hold by `rfl`. ∎
 
 ### 6.5 Reserved names and `reserved_nat_typed`
 
@@ -622,5 +649,6 @@ theorem K_consistent (h : Inv k) (P : Pred) (hP : P.rows = logical (checkedPrefi
 | Owed to | Item |
 |---|---|
 | 1b | `reserved_nat_typed`: from `RowsDenote.reserved` and `reads` at the rows named `Nat`, `Nat.zero`, `Nat.succ`, the typed numerals (6.5) |
-| 1c | `Pred` with `supported`; the container rows' field exchanges and projection certificates in `RowsDenote.reads` and `propProj` |
+| 1c | `Pred` with `supported`; the container rows' field exchanges and projection certificates in `RowsDenote.reads` and `propProj`; the encapsulated `Model.Inductive` boundary (`BlockRows`, `BlockCheckEv`, `extendBlock`, `extendBlock_rows`, 6.1) |
 | milestones 3, 4 | `Step` as the target of each call's simulation; `Checks` as the form in which an engine run's result is recorded |
+| milestone 5 | exposed structural `extendPred`, `extendPred_rows`, and the `rfl` step-shape lemmas for flagged, constant, and quotient declarations (5, 6.2, 6.4) |
