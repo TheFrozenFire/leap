@@ -3,8 +3,7 @@
 //! A `CompactedRegion` is { filePath, root; size, baseAddr, bufferOffset : USize; isMemoryMapped : Bool }: the file it
 //! was read from, its root object, the size of its mapping, the address its pointers assume and the root's offset from
 //! the mapping's start. A `Compactor` is an external object of kind [`K_COMPACTOR`] owning a [`Compactor`].
-use super::io::{ok, unit};
-use super::sys::io_error_msg;
+use super::io::{ok, unit, user_fail};
 use crate::interp::R;
 use crate::obj::*;
 use crate::region::{self, Compactor, Region};
@@ -16,9 +15,6 @@ use std::cell::RefCell;
 pub const K_COMPACTOR: usize = 205;
 const ALIGN: usize = 1 << 16;
 
-fn user_fail(msg: String) -> R<Obj> {
-    Ok(unsafe { Obj::from_raw(io_error_msg(&msg)) })
-}
 
 /// The regions of an `Array CompactedRegion`, as dependencies.
 fn regions(a: Ref) -> Vec<Region> {
@@ -40,14 +36,14 @@ crate::prim! {
     /// `CompactedRegion.save (fname key data : @&) (depRegions : @&) (prev : Option Compactor) (allowClosures)`: the
     /// next part of `prev`'s image, or the first of a new one at the address `key`'s hash gives; closures only with
     /// `allowClosures`.
-    pub(crate) fn save(rt, _t: Erased, fname: Ref, key: Ref, data: Ref, deps: Ref, prev: Obj<Opt<External<CompactorObj>>>, allow_closures: u8, _w: Erased) -> Obj {
+    pub(crate) fn save(rt, _t: Erased, fname: Ref, key: Ref, data: Ref, deps: Ref, prev: Obj<Opt<Any>>, allow_closures: u8, _w: Erased) -> Obj {
         let path = fname.str().to_string();
         let compactor: Obj<External<CompactorObj>> = match prev.borrow().get() {
             None => {
                 let base = ((name_hash_raw(key.raw()) as usize) % 0x7f00_0000_0000) & !(ALIGN - 1);
                 Obj::<External<CompactorObj>>::new(CompactorObj(RefCell::new(Compactor::new(base, regions(deps)))))
             }
-            Some(c) => c.to_owned(),
+            Some(c) => c.external::<CompactorObj>().ok_or_else(|| crate::interp::Trap("a compactor".into()))?.to_owned(),
         };
         drop(prev);
         let mut c = compactor.borrow().get().0.borrow_mut();
@@ -58,8 +54,8 @@ crate::prim! {
         let r = c.save(std::path::Path::new(&path), data.raw(), &mut |o| H::ext_value(rt, o).map_err(|crate::interp::Trap(t)| t), closures);
         drop(c);
         match r {
-            Ok(_) => ok(compactor.into_raw()),
-            Err(e) => user_fail(format!("failed to write '{path}': {e}")),
+            Ok(_) => ok(compactor.erase()),
+            Err(e) => user_fail(&format!("failed to write '{path}': {e}")),
         }
     }
 }
@@ -69,7 +65,7 @@ crate::prim! {
         let path = fname.str().to_string();
         let r = match region::read(std::path::Path::new(&path), &regions(deps)) {
             Ok(r) => r,
-            Err(e) => return user_fail(format!("failed to read '{path}': {e}")),
+            Err(e) => return user_fail(&format!("failed to read '{path}': {e}")),
         };
         // Each closure names its function: it calls this process's function of that name, registered under a copy of
         // the name when new (the region can be freed).
@@ -90,7 +86,7 @@ crate::prim! {
             let pair = alloc_ctor(0, 2, 0);
             ctor_set(pair, 0, r.root);
             ctor_set(pair, 1, cr);
-            ok(pair)
+            ok(Obj::from_raw(pair))
         }
     }
 }

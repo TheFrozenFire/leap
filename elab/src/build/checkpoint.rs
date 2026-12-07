@@ -182,7 +182,7 @@ pub(super) fn restore_artifact_from(
             structural_names.push((i as u32, name));
         }
     }
-    let mapped = crate::env::MappedModule::deferred(artifact.path.clone(), const_off, const_len);
+    let mapped = crate::env::MappedModule::deferred(artifact.path.clone(), const_off, const_len, artifact.hash);
     let mapped_mod = meta.env.add_mapped_module(mapped);
     for (wf_idx, name) in wf_names {
         meta.env.push_lazy_wf(name, mapped_mod, wf_idx, index);
@@ -1197,9 +1197,9 @@ pub(super) fn save_parser_report(dir: &Path, module: &str, report: &str) {
 
 /// The bytes of kernel sections a zygote's kernel worker replays before it restages ([`Zygote::restage_kernel`]):
 /// `LEAP_KERNEL_RESTAGE_BYTES`, which `bench/restage-check.sh` and the fixture build tests set small to restage every few
-/// modules, or by default 64 MiB.
+/// modules, or by default 32 MiB.
 fn restage_threshold() -> u64 {
-    std::env::var("LEAP_KERNEL_RESTAGE_BYTES").map_or(64 << 20, |v| v.parse().expect("LEAP_KERNEL_RESTAGE_BYTES is a number of bytes"))
+    std::env::var("LEAP_KERNEL_RESTAGE_BYTES").map_or(32 << 20, |v| v.parse().expect("LEAP_KERNEL_RESTAGE_BYTES is a number of bytes"))
 }
 
 /// The number of in-memory simp theorems the zygote accumulates before restaging them to a flat mapped file

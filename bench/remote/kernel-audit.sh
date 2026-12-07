@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# kernel-audit.sh tick | drain: the kernel proof's release audit, one run per pushed tip of origin/kernel-metatheory, in
-# push order, on the audit VM (remote/kernel-audit/vm, a kernel-role xlarge with the 30-minute idle stop).
+# kernel-audit.sh tick | drain | request SHA | rerun SHA: the kernel proof's release audit of the pushed tips of
+# origin/kernel-metatheory, on the audit VM (remote/kernel-audit/vm, a kernel-role xlarge with the 30-minute idle stop):
+# each drain audits the newest queued tip and records the older ones it supersedes as `superseded`, and a tip asked for
+# by name (request) is audited whatever comes after it.
 #
 # tick (watch-main.sh, every minute, after its fetch): each push to kernel-metatheory since the last one taken (GitHub's
 # repository activity, its pushes' ids, before and after; remote/kernel-audit/cursor the last push's id and after) joins
@@ -8,7 +10,10 @@
 # kernel-audit when it is not running. A push whose `before` is not the last one's `after` (a force push, or pushes the
 # activity no longer lists) sends a `gap` event to the infra thread; so does a queue whose oldest entry waits more than an
 # hour (`behind`, at most one an hour).
-# drain: the queued tips one at a time, each `kernel/verification/audit/run.sh OUT PREV` at that commit, from the
+# request SHA: queue SHA (fetched if need be) as asked for by name, so that no later push supersedes it, and start the
+# drain. rerun SHA (below): audit a tip with a verdict again.
+# drain: the queued tips one at a time, newest first among those not asked for by name (the others it supersedes get
+# index.tsv's exit `superseded` and a meta.json naming the tip that superseded them, and no event), each `kernel/verification/audit/run.sh OUT PREV` at that commit, from the
 # worktree ~/kp-wt/kernel-audit (a kernel checkout, so remote-run runs it on the audit VM, warm from tip to tip), with
 # OUT ~/code/leap-scratch/kernel-audit/SHA and PREV the OUT of the last audited tip that wrote both inventories (or nothing). A tip whose
 # audit inputs (the paths its kernel/verification/audit/inputs.txt lists, as git's tree entries) match an audited tip's
@@ -19,7 +24,8 @@
 # one whose worktree cannot be checked out at exactly that commit with `checkout-failed`, and the run itself checks that
 # the VM's tree is at it (exit 97 otherwise). A tip leaves the queue only once its verdict is recorded (drain).
 # Each tip's end is an event in the audit owner's thread (remote/kernel-audit/owner, a T3 thread id), and a failure
-# also in the infra thread's (remote/kernel-audit/infra), which routes it to the worker whose commit caused it.
+# also in the infra thread's (remote/kernel-audit/infra), which routes it to the worker whose commit caused it, unless
+# its failing Lake targets are those of the last failed audit before it (failing_targets): already routed.
 # OUT's build outputs (OUT/build) go after 7 days, but the last 10 tips' (prune, in drain).
 set -uo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
@@ -82,16 +88,34 @@ fingerprint() {
 # record SHA EXIT: the tip's line in index.tsv and its end event(s).
 # The verdict is durable once index.tsv (written beside and renamed) has the tip's line: record fails, and the tip stays
 # queued, when that write does not succeed.
-record() {
+# index SHA EXIT: the tip's line in index.tsv (its meta.json's reusedFrom beside the exit).
+index() {
   local sha=$1 exit=$2 json
   json=$(cat "$results/$sha/meta.json") || return 1
   # A tip audited again has one line, the last.
   { grep -v "^$sha"$'\t' "$results/index.tsv" 2> /dev/null || true
     printf '%s\t%s\t%s\t%s\n' "$sha" "$(date -u +%FT%TZ)" "$exit" "$(jq -r '.reusedFrom // ""' <<< "$json")"; } \
-    > "$results/index.tsv.tmp" && mv "$results/index.tsv.tmp" "$results/index.tsv" || return 1
+    > "$results/index.tsv.tmp" && mv "$results/index.tsv.tmp" "$results/index.tsv"
+}
+
+# failing_targets SHA: the Lake targets SHA's audit build logged failures for (build/lake.log's list), sorted.
+failing_targets() {
+  awk '/^Some required targets logged failures:/ {f = 1; next} f && /^- / {print $2; next} {f = 0}' \
+    "$results/$1/build/lake.log" 2> /dev/null | sort
+}
+
+record() {
+  local sha=$1 exit=$2 json
+  index "$sha" "$exit" || return 1
+  json=$(cat "$results/$sha/meta.json") || return 1
   ln -sfn "$sha" "$results/latest"
   event "$(cat "$A/owner")" "kernel-audit-${sha:0:12}" "$json"
-  [ "$exit" = 0 ] || [ "$exit" = no-runner ] || event "$(cat "$A/infra")" "kernel-audit-${sha:0:12}" "$json"
+  local last targets
+  last=$(awk -F'\t' -v sha="$sha" '$1 != sha && $3 == "1" {p = $1} END {print p}' "$results/index.tsv")
+  targets=$(failing_targets "$sha")
+  [ "$exit" = 0 ] || [ "$exit" = no-runner ] ||
+    { [ "$exit" = 1 ] && [ -n "$targets" ] && [ -n "$last" ] && [ "$targets" = "$(failing_targets "$last")" ]; } ||
+    event "$(cat "$A/infra")" "kernel-audit-${sha:0:12}" "$json"
 }
 
 # rediff PREV OUT SHA: OUT's contracts.diff and premises.diff against PREV's inventories (none for an empty PREV), as
@@ -168,6 +192,16 @@ audit() {
   if [ -n "$prev" ]; then
     vm_ssh "$vm" "mkdir -p '$prev'" && vm_rsync "$vm" -a --delete --exclude build "$prev/" "$vm:$prev/"
   fi
+  # The Rust commit the proof's extraction is stamped with (refinement/generated/Kernel/Generated.stamp's `commit`), which
+  # the run's identity controls read with git archive: in the VM's clone, beside SHA, though no ancestor of it.
+  local stamped
+  stamped=$(git -C "$repo" show "$sha:kernel/verification/refinement/generated/Kernel/Generated.stamp" 2> /dev/null | awk '$1 == "commit" {print $2; exit}')
+  if [ -n "$stamped" ]; then
+    { git -C "$repo" cat-file -e "$stamped^{commit}" 2> /dev/null || git -C "$repo" fetch -q origin "$stamped"; } &&
+      vm_ssh_config "$vm" > /dev/null &&
+      GIT_SSH_COMMAND="ssh -F $R/ssh/$vm" git -C "$repo" push -q -f "$vm:/home/agent/code/leap" "$stamped:refs/kernel-audit/stamped" ||
+      echo "kernel-audit: could not give the VM the stamped Rust commit $stamped" >> "$out/remote-run.log"
+  fi
   start=$SECONDS
   status=0
   # On the VM, the run starts only in a tree at SHA (exit 97 otherwise).
@@ -195,10 +229,23 @@ drain() {
   # restarted) leaves it first in the queue, and the next drain audits it again; one stopped after its verdict and
   # before it left the queue finds the verdict (its index.tsv line and its meta.json with an exit) and only dequeues it.
   # A verdict that cannot be recorded stops the drain with the tip still queued (the next tick starts it again).
+  local newest old
   while :; do
+    # The tips the newest one supersedes: every queued tip before it that was not asked for by name.
+    newest=$( (flock 9; awk 'END {print $1}' "$A/queue") 9>> "$A/queue.lock")
+    [ -n "$newest" ] || break
+    for old in $( (flock 9; awk -v n="$newest" '$1 != n && $3 != "requested" {print $1}' "$A/queue") 9>> "$A/queue.lock"); do
+      if ! grep -q "^$old"$'\t' "$results/index.tsv" 2> /dev/null; then
+        mkdir -p "$results/$old"
+        jq -nc --arg sha "$old" --arg by "$newest" '{sha: $sha, exit: "superseded", supersededBy: $by, end: (now | todate)}' \
+          > "$results/$old/meta.json"
+        index "$old" superseded || { echo "kernel-audit: $old could not be recorded as superseded; it stays queued" >&2; exit 1; }
+      fi
+      (flock 9; awk -v o="$old" '$1 != o' "$A/queue" > "$A/queue.tmp" && mv "$A/queue.tmp" "$A/queue") 9>> "$A/queue.lock"
+    done
     sha=$( (flock 9; awk 'NR == 1 {print $1}' "$A/queue") 9>> "$A/queue.lock")
     [ -n "$sha" ] || break
-    if ! { grep -q "^$sha"$'\t' "$results/index.tsv" 2> /dev/null && jq -e 'has("exit")' "$results/$sha/meta.json" > /dev/null 2>&1; }; then
+    if ! { grep -q "^$sha"$'\t' "$results/index.tsv" 2> /dev/null && jq -e 'has("exit") and .exit != "superseded"' "$results/$sha/meta.json" > /dev/null 2>&1; }; then
       audit "$sha" || { echo "kernel-audit: the verdict of $sha could not be recorded; it stays queued" >&2; exit 1; }
     fi
     (flock 9; [ "$(awk 'NR == 1 {print $1}' "$A/queue")" != "$sha" ] || sed -i 1d "$A/queue") 9>> "$A/queue.lock"
@@ -206,8 +253,32 @@ drain() {
   prune
 }
 
+request() {
+  local sha
+  sha=$(git -C "$repo" rev-parse --verify "$1^{commit}" 2> /dev/null) ||
+    { git -C "$repo" fetch -q origin "$1" && sha=$(git -C "$repo" rev-parse --verify "$1^{commit}"); } ||
+    { echo "kernel-audit.sh request: no commit $1" >&2; exit 2; }
+  (flock 9; echo "$sha $(date +%s) requested" >> "$A/queue") 9>> "$A/queue.lock"
+  systemctl --user is-active -q kernel-audit ||
+    systemd-run --user --unit=kernel-audit --collect -E PATH="$PATH" -E HOME="$HOME" "$REMOTE_DIR/kernel-audit.sh" drain > /dev/null
+  echo "queued $sha; its verdict: $results/$sha/meta.json"
+}
+
+# rerun SHA: audit SHA again, which has a verdict already (an input the run lacked is there now): its earlier result
+# stays as $results/SHA.earlier-END (END its end time), its line in index.tsv too, and SHA is queued as request queues it.
+rerun() {
+  local sha end
+  sha=$(git -C "$repo" rev-parse --verify "$1^{commit}") || { echo "kernel-audit.sh rerun: no commit $1" >&2; exit 2; }
+  [ -s "$results/$sha/meta.json" ] || { echo "kernel-audit.sh rerun: $sha has no result to rerun; request it" >&2; exit 2; }
+  end=$(jq -r '.end // "unended"' "$results/$sha/meta.json" | tr -d ':')
+  mv "$results/$sha" "$results/$sha.earlier-$end"
+  request "$sha"
+}
+
 case $1 in
   tick) tick ;;
   drain) drain ;;
-  *) echo "kernel-audit.sh tick | drain" >&2; exit 2 ;;
+  request) request "$2" ;;
+  rerun) rerun "$2" ;;
+  *) echo "kernel-audit.sh tick | drain | request SHA" >&2; exit 2 ;;
 esac

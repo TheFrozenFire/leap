@@ -53,7 +53,7 @@ up() {
   native_objects_get "$id" >> "$out/vm-$id.log" 2>&1 || return 1
   vm_ssh "$id" "touch /home/agent/validate/.native-marker" || return 1
   # The parts script and its memory sampler are the lane's, so any commit can be validated.
-  vm_rsync "$id" "$repo/bench/validate-part.sh" "$repo/bench/validate-builds.sh" "$repo/bench/cgroup-anon-peak.py" "$repo/bench/stock-wall.py" "$id:/home/agent/validate/" || return 1
+  vm_rsync "$id" "$repo/bench/validate-part.sh" "$repo/bench/validate-builds.sh" "$repo/bench/project-set.sh" "$repo/bench/leap-toolchain.sh" "$repo/bench/cgroup-anon-peak.py" "$repo/bench/stock-wall.py" "$id:/home/agent/validate/" || return 1
 }
 
 # Stock's wall time for a full build of each project, the baseline of the files parts' wall times, changes only with
@@ -269,6 +269,9 @@ repeat_build() {
     mv "$first" "$out/files/$project"
     mv "$out/files-repeat/$project.tmp" "$first"
   fi
+  # The VM's copy is the repeat's: gone, so that a later part's fetch_results on this VM does not copy it back over the
+  # build kept here.
+  vm_ssh "$id" "rm -rf $out/files/$project" || true
   echo "files-$project again on $id (its peak memory was above its last runs' median by more than the limit): peaks $(jq -r '.peakCgroup' "$first/memory.json") bytes set aside, $(jq -r '.peakCgroup' "$out/files/$project/memory.json") kept" >> "$out/timing.txt"
 }
 

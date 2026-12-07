@@ -1,4 +1,5 @@
 //! Lean core E-matching argument dispatch.
+#![forbid(unsafe_code)]
 use super::*;
 use super::super::metam::MetaArgs;
 use lean_rt::calls;
@@ -140,7 +141,7 @@ fn after_source<C: Core>(
 }
 
 lean_rt::prim! {
-    fn match_arg[C: Core](rt: H<C>, c: Obj<Choice>, p: Obj<lean::Expr>, e: Obj<lean::Expr>, goal: Ref<StRef<lean::GrindGoal>>, methods: Ref, grind_ctx: Ref, grind_state: Ref<StRef<Any>>, sym_ctx: Ref, sym_state: Ref<StRef<Any>>, ctx: Ref<lean::MetaContext>, state: Ref<StRef<lean::MetaState>>, core_ctx: Ref<lean::CoreContext>, core_state: Ref<StRef<lean::CoreState>>, _w: Erased) -> Obj<ResultChoice> {
+    fn match_arg[C: Core](rt: H<C>) for lean_rt::overrides::TacticGrindEMatchGrindEMatchMatchArg => (c, p, e, goal, methods, grind_ctx, grind_state, sym_ctx, sym_state, ctx, state, core_ctx, core_state, _w) -> Obj<ResultChoice> {
         match_arg_in(rt, c, p, e, GoalArgs { goal, methods, grind_ctx, grind_state, sym_ctx, sym_state, meta: MetaArgs { ctx, state, core_ctx, core_state } })
     }
 }
@@ -163,7 +164,7 @@ fn match_arg_in<C: Core>(
 }
 
 lean_rt::prim! {
-    fn match_args[C: Core](rt: H<C>, c: Obj<Choice>, p: Obj<lean::Expr>, e: Obj<lean::Expr>, goal: Ref<StRef<lean::GrindGoal>>, methods: Ref, grind_ctx: Ref, grind_state: Ref<StRef<Any>>, sym_ctx: Ref, sym_state: Ref<StRef<Any>>, ctx: Ref<lean::MetaContext>, state: Ref<StRef<lean::MetaState>>, core_ctx: Ref<lean::CoreContext>, core_state: Ref<StRef<lean::CoreState>>, _w: Erased) -> Obj<ResultChoice> {
+    fn match_args[C: Core](rt: H<C>) for lean_rt::overrides::TacticGrindEMatchGrindEMatchMatchArgs => (c, p, e, goal, methods, grind_ctx, grind_state, sym_ctx, sym_state, ctx, state, core_ctx, core_state, _w) -> Obj<ResultChoice> {
         match_args_in(rt, c, p, e, GoalArgs { goal, methods, grind_ctx, grind_state, sym_ctx, sym_state, meta: MetaArgs { ctx, state, core_ctx, core_state } })
     }
 }
@@ -196,12 +197,6 @@ fn match_args_in<C: Core>(
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_typed(
-        "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg?",
-        match_arg::<C>(),
-    );
-    rt.over_typed(
-        "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArgs?",
-        match_args::<C>(),
-    );
+    rt.over_sig(match_arg::<C>());
+    rt.over_sig(match_args::<C>());
 }

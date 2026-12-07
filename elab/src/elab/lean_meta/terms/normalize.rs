@@ -1,4 +1,5 @@
 //! Core expression transformations, using Lean's level normalizer, head beta reduction and system checks.
+#![forbid(unsafe_code)]
 use super::*;
 use super::super::metam::{CoreArgs, With};
 use lean_rt::typed::Erased;
@@ -145,19 +146,19 @@ fn transform<C: Core, const BETA: bool>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, c
 }
 
 lean_rt::prim! {
-    fn normalize[C: Core](rt: H<C>, e: Obj<lean::Expr>, ctx: Ref<lean::CoreContext>, state: Ref<StRef<lean::CoreState>>, _w: Erased) -> Obj<IoResult<lean::Expr>> {
+    fn normalize[C: Core](rt: H<C>) for lean_rt::overrides::SymNormalizeLevels => (e, ctx, state, _w) -> Obj<IoResult<lean::Expr>> {
         transform::<C, false>(rt, e, CoreArgs { ctx, state })
     }
 }
 lean_rt::prim! {
-    fn beta_reduce[C: Core](rt: H<C>, e: Obj<lean::Expr>, ctx: Ref<lean::CoreContext>, state: Ref<StRef<lean::CoreState>>, _w: Erased) -> Obj<IoResult<lean::Expr>> {
+    fn beta_reduce[C: Core](rt: H<C>) for lean_rt::overrides::CoreBetaReduce => (e, ctx, state, _w) -> Obj<IoResult<lean::Expr>> {
         transform::<C, true>(rt, e, CoreArgs { ctx, state })
     }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_typed("Lean.Meta.Sym.normalizeLevels", normalize::<C>());
-    rt.over_typed("Lean.Core.betaReduce", beta_reduce::<C>());
+    rt.over_sig(normalize::<C>());
+    rt.over_sig(beta_reduce::<C>());
 }
 
 #[cfg(test)]

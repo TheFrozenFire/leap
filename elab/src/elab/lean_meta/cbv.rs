@@ -1,4 +1,5 @@
 //! `cbv`'s simprocs of Lean code, which the native cbv calls as Lean's `cbvSimprocDispatch` does.
+#![forbid(unsafe_code)]
 use super::{Elab, handles, syntax};
 use crate::core::Core;
 use crate::expr::Expr;

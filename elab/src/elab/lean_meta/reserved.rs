@@ -220,7 +220,7 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `isEqnThm?._redArg (thmName : @&) (csref : @&)`.
     fn is_eqn_thm_opt_red[C: Core](rt: MetaHost<C>) for lean_rt::overrides::MetaIsEqnThmOptRedArg => (thm, csref, w) -> Obj<IoResult<Opt<LName>>> {
-        match eqn_thm_owner(rt, thm, super::boundary::io_ref(csref)) {
+        match eqn_thm_owner(rt, thm, csref) {
             Some(owner) => Ok(eqn_thm_opt(rt, owner)),
             None => rt.fallback_fn((thm, csref, w)),
         }
@@ -240,7 +240,7 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `isEqnThm._redArg (thmName : @&) (csref : @&)`.
     fn is_eqn_thm_bool_red[C: Core](rt: MetaHost<C>) for lean_rt::overrides::MetaIsEqnThmRedArg => (thm, csref, w) -> Obj<IoResult<Any>> {
-        match eqn_thm_owner(rt, thm, super::boundary::io_ref(csref)) {
+        match eqn_thm_owner(rt, thm, csref) {
             Some(owner) => Ok(Obj::<IoResult<_>>::ok(Obj::bool_of(owner.is_some()).erase())),
             None => rt.fallback_fn((thm, csref, w)),
         }
@@ -261,14 +261,14 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
-    rt.over_sig::<lean_rt::overrides::IsReservedName>(is_reserved_name::<C>);
-    rt.over_sig::<lean_rt::overrides::ExecuteReservedNameAction>(execute_reserved_name_action::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaGetConstUnfoldEqnFor>(get_const_unfold_eqn_for::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaGetUnfoldEqnFor>(get_unfold_eqn_for::<C>);
-    rt.over_sig::<lean_rt::overrides::EqnsGetEqnsFor>(generate_eqns::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaGetEqnsFor>(get_eqns_for::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaIsEqnThmOpt>(is_eqn_thm_opt::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaIsEqnThmOptRedArg>(is_eqn_thm_opt_red::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaIsEqnThm>(is_eqn_thm_bool::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaIsEqnThmRedArg>(is_eqn_thm_bool_red::<C>);
+    rt.over_sig(is_reserved_name::<C>());
+    rt.over_sig(execute_reserved_name_action::<C>());
+    rt.over_sig(get_const_unfold_eqn_for::<C>());
+    rt.over_sig(get_unfold_eqn_for::<C>());
+    rt.over_sig(generate_eqns::<C>());
+    rt.over_sig(get_eqns_for::<C>());
+    rt.over_sig(is_eqn_thm_opt::<C>());
+    rt.over_sig(is_eqn_thm_opt_red::<C>());
+    rt.over_sig(is_eqn_thm_bool::<C>());
+    rt.over_sig(is_eqn_thm_bool_red::<C>());
 }

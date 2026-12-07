@@ -395,7 +395,7 @@ fn origins_added<C: Core>(rt: &mut Rt<H<C>>, old: Ref<Trie>, new: Ref<Trie>, nam
 lean_rt::prim! {
     /// `Leap.simpTrieAdded (names₀) (t₀ t) (out)`: from the entries when `t` is a lazy subtree continuing `t₀`, else
     /// Lean's.
-    fn simp_trie_added[C: Core](rt: H<C>, names: Ref<lean::PersistentHashMap<lean::SimpOrigin, Any>>, old: Ref<Trie>, new: Ref<Trie>, out: Obj<Array<lean::MetaSimpTheorem>>) -> Obj<Array<lean::MetaSimpTheorem>> {
+    fn simp_trie_added[C: Core](rt: H<C>) for lean_rt::overrides::LeapSimpTrieAdded => (names, old, new, out) -> Obj<Array<lean::MetaSimpTheorem>> {
         let fast = origins_added(rt, old, new, names)?;
         let Some(added) = fast else { return rt.fallback_fn((names, old, new, out)) };
         if checking(rt) {
@@ -411,5 +411,5 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_typed("Leap.simpTrieAdded", simp_trie_added::<C>());
+    rt.over_sig(simp_trie_added::<C>());
 }

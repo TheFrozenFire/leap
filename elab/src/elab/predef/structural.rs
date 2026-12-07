@@ -8,7 +8,7 @@ use crate::core::Core;
 use crate::env::{Const, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
-use crate::meta::{Ex, MKind, R, err, msg_data::MsgData};
+use crate::meta::{MKind, R, err, msg_data::MsgData};
 use crate::name::Name;
 
 /// A mutually inductive group with its universe levels and parameters (Lean's `IndGroupInst`).
@@ -139,7 +139,7 @@ impl<C: Core> Elab<C> {
             let saved = self.m.lctx();
             let (xs, _) = self.m.forall_telescope_reducing(mt)?;
             let r = (|| {
-                let (last, init) = xs.split_last().ok_or_else(|| crate::meta::Ex::Error("nestedTypeFormers: motive without arguments".into()))?;
+                let (last, init) = xs.split_last().ok_or_else(|| crate::meta::Ex::error("nestedTypeFormers: motive without arguments"))?;
                 let t = self.m.infer(*last)?;
                 self.m.mk_forall(init, t)
             })();
@@ -341,10 +341,13 @@ impl<C: Core> Elab<C> {
                     let result = me.structural_arg(measure).and_then(|idx| me.rec_arg_info(fn_name, perm, &args, idx));
                     match result {
                         Ok(info) => Ok((vec![info], Vec::new())),
-                        Err(Ex::Error(message)) => me.throw_msg(crate::md!(
-                            "cannot use specified measure for structural recursion:",
-                            MsgData::indent_d(MsgData::Captured(message))
-                        )),
+                        Err(ex) if ex.is_error() => {
+                            let Ok(message) = ex.into_error() else { unreachable!("an error") };
+                            me.throw_msg(crate::md!(
+                                "cannot use specified measure for structural recursion:",
+                                MsgData::indent_d(MsgData::Captured(message))
+                            ))
+                        }
                         Err(ex) => Err(ex),
                     }
                 });
@@ -355,7 +358,8 @@ impl<C: Core> Elab<C> {
                 let state = self.m.save();
                 match self.rec_arg_info(fn_name, perm, &args, idx) {
                     Ok(info) => infos.push(info),
-                    Err(Ex::Error(message)) => {
+                    Err(ex) if ex.is_error() => {
+                        let Ok(message) = ex.into_error() else { unreachable!("an error") };
                         self.m.restore(state);
                         let param = self.pretty_rec_param(arg, idx);
                         report.push(crate::md!("Not considering parameter ", param, " of ", MsgData::Name(fn_name),
@@ -562,7 +566,8 @@ impl<C: Core> Elab<C> {
                 };
                 match result {
                     Ok(r) => return Ok(r),
-                    Err(Ex::Error(message)) => {
+                    Err(ex) if ex.is_error() => {
+                        let Ok(message) = ex.into_error() else { unreachable!("an error") };
                         self.restore_elab(&saved);
                         self.m.set_lctx(lctx);
                         let params = self.pretty_rec_params(&xs, &values, &comb);

@@ -2,6 +2,8 @@
 //! operations of Lean's `MetaM` (`whnf`, `inferType`, `isDefEq`, instance
 //! synthesis) on the store's terms.
 pub mod aux;
+mod ex;
+pub use ex::{catch, none_on_error, raise_pending, swap_pending, take_deferred, take_pending, take_swallowed, has_pending, Pending, Caught, Disarmed, Ex, Handled, Runtime, RuntimeLimit, RuntimeParts, R};
 pub mod binding;
 pub(crate) mod branch;
 pub mod realize;
@@ -437,7 +439,7 @@ impl ErrMsg {
     /// The exception Lean code threw at `reference` with message `data`, whose text is `text` when the boundary
     /// formatted it (a runtime error's, which native code tells by its text), else formatted when first read.
     pub(crate) fn thrown(reference: crate::syntax::Syntax, data: crate::elab::lean_meta::StructuredMessage, text: Option<String>) -> Self {
-        let body = ErrBody { reference: Some(reference), text: text.map(std::cell::OnceCell::from).unwrap_or_default(), structure: Some(data), deferred: None, kept_on_partial_syntax: false, macro_stack: false };
+        let body = ErrBody { reference: Some(reference), text: text.map(std::cell::OnceCell::from).unwrap_or_default(), structure: Some(data), deferred: None, kept_on_partial_syntax: false, macro_stack: false};
         ErrMsg(Box::new(body))
     }
     pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
@@ -454,7 +456,7 @@ impl ErrMsg {
     }
     /// The message `text` whose structure is the context-free throw `msg`, made when observed.
     pub(crate) fn deferred_throw(text: String, msg: Msg) -> Self {
-        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: Some(msg), kept_on_partial_syntax: false, macro_stack: false }))
+        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: Some(msg), kept_on_partial_syntax: false, macro_stack: false}))
     }
     pub(crate) fn deferred(&self) -> Option<&Msg> {
         self.0.deferred.as_ref()
@@ -489,7 +491,7 @@ impl ErrMsg {
 
 impl From<String> for ErrMsg {
     fn from(text: String) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: None, kept_on_partial_syntax: false, macro_stack: false }))
+        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: None, kept_on_partial_syntax: false, macro_stack: false}))
     }
 }
 
@@ -508,67 +510,12 @@ impl std::fmt::Debug for ErrMsg {
     }
 }
 
-impl Ex {
-    /// `Ex::Error` of a message's text, for `map_err`.
-    pub fn error(text: impl Into<ErrMsg>) -> Ex {
-        Ex::Error(text.into())
-    }
-
-    /// A failure of the Lean runtime as an error, for `map_err`.
-    pub fn trap(lean_rt::interp::Trap(text): lean_rt::interp::Trap) -> Ex {
-        Ex::error(text)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub enum Ex {
-    Error(ErrMsg),
-    /// Elaboration must wait for more information (Lean's `postpone`).
-    Postpone,
-    /// Unification is stuck on an unassigned metavariable (`isDefEqStuck`).
-    Stuck,
-    /// An unbound identifier to bind as an implicit argument (Lean's `autoBoundImplicitLocal`).
-    AutoBound(crate::name::Name),
-    /// The command stopped after logging its errors (Lean's `throwAbortCommand`), which fail it at its end.
-    Abort,
-    /// A term's elaboration stopped after logging its errors (Lean's `throwAbortTerm`): `sorry` under `errToSorry`.
-    AbortTerm,
-    /// Stop the current tactic sequence after logging errors (Lean’s `throwAbortTactic`).
-    AbortTactic,
-    /// No native elaborator of a term's kind applies (Lean's `throwUnsupportedSyntax` from its builtin
-    /// elaborators): the term goes on to its macros and Lean's elaborators, outside `errToSorry`.
-    UnsupportedSyntax,
-    Internal(crate::elab::lean_meta::InternalException),
-}
-
-pub type R<T> = Result<T, Ex>;
-
-impl Ex {
-    /// Lean's `Exception.isRuntime`: a heartbeat or recursion-depth error (the native stack guard's too), which
-    /// `try … catch` lets through.
-    pub fn is_runtime(&self) -> bool {
-        match self {
-            // A Lean exception's text is formatted at the boundary when it is a runtime error.
-            Ex::Error(m) => m.formatted().is_some_and(|m| m.starts_with("(deterministic) timeout") || m.contains("maximum recursion depth")) || crate::stack::exceeded(),
-            _ => false,
-        }
-    }
-}
-
-/// Lean's `try x catch _ => return none`: an error is none, and a runtime error goes through.
-pub fn none_on_error<T>(r: R<Option<T>>) -> R<Option<T>> {
-    match r {
-        Err(e) if !e.is_runtime() => Ok(None),
-        r => r,
-    }
-}
-
 /// Lean's `maxRecDepthErrorMessage`.
 pub const MAX_REC_DEPTH_MESSAGE: &str = "maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit\nuse `set_option diagnostics true` to get diagnostic information";
 
 pub fn err<T>(s: impl Into<String>) -> R<T> {
     let text: String = s.into();
-    Err(Ex::Error(text.into()))
+    Err(Ex::error(text))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1303,14 +1250,69 @@ impl Point {
     }
 }
 
-/// Ranges of metavariable IDs, disjoint and in order: those a restore undid.
+/// Ranges of metavariable IDs, disjoint and in order: those a restore undid. With the lowest ID whose status changed
+/// at each change (`low_since`), for numberings of the IDs in order that depend on which were undone.
 #[derive(Clone, Default, Debug)]
-pub struct Undone(Vec<(u32, u32)>);
+pub struct Undone(Vec<(u32, u32)>, UndoneChanges);
+
+/// The changes' lowest IDs by epoch, each lower than those of the later changes kept: a change dominates the earlier
+/// ones whose lowest ID is not below its own. `id` names this history: a copy starts one of its own, so an epoch read
+/// from one history is never compared with another's.
+#[derive(Debug)]
+struct UndoneChanges {
+    id: u64,
+    epoch: u64,
+    lows: Vec<(u64, u32)>,
+}
+
+fn undone_history() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Default for UndoneChanges {
+    fn default() -> Self {
+        UndoneChanges { id: undone_history(), epoch: 0, lows: Vec::new() }
+    }
+}
+
+impl Clone for UndoneChanges {
+    fn clone(&self) -> Self {
+        UndoneChanges { id: undone_history(), epoch: self.epoch, lows: self.lows.clone() }
+    }
+}
 
 impl Undone {
+    /// The epoch of the last change.
+    pub fn epoch(&self) -> u64 {
+        self.1.epoch
+    }
+    /// The history the epochs count: its own for each copy.
+    pub fn history(&self) -> u64 {
+        self.1.id
+    }
+    /// The lowest ID whose undone status changed after epoch `epoch` (made anew, undone, brought back): none when none
+    /// changed.
+    pub fn low_since(&self, epoch: u64) -> Option<u32> {
+        let lows = &self.1.lows;
+        lows.get(lows.partition_point(|&(e, _)| e <= epoch)).map(|&(_, low)| low)
+    }
+    /// The IDs from `low` on may have changed their status.
+    fn changed_from(&mut self, low: u32) {
+        let changes = &mut self.1;
+        changes.epoch += 1;
+        while changes.lows.last().is_some_and(|&(_, l)| l >= low) { changes.lows.pop(); }
+        changes.lows.push((changes.epoch, low));
+    }
+    /// No ID keeps its status: the metavariables are all dropped.
+    fn reset(&mut self) {
+        self.0.clear();
+        self.changed_from(0);
+    }
     /// The IDs from `from` to `to`, the newest ones, were undone.
     fn undo(&mut self, from: u32, to: u32) {
         if from >= to { return; }
+        self.changed_from(from);
         let mut start = from;
         while let Some(&(s, e)) = self.0.last() {
             if e < start { break; }
@@ -1321,6 +1323,7 @@ impl Undone {
     }
     /// The IDs from `from` on are made anew (the metavariables are dropped): none of them was undone.
     pub fn forget_from(&mut self, from: u32) {
+        self.changed_from(from);
         while let Some(last) = self.0.last_mut() {
             if last.1 <= from { break; }
             if last.0 < from { last.1 = from; break; }
@@ -1337,6 +1340,7 @@ impl Undone {
     fn set_span(&mut self, span: &UndoneSpan) {
         let (lo, hi) = (span.lo, span.hi);
         if lo >= hi { return; }
+        self.changed_from(lo);
         // The ranges that meet or touch `lo..hi`: their parts outside it stay, the span replaces the rest.
         let i = self.0.partition_point(|&(_, e)| e < lo);
         let j = i + self.0[i..].iter().take_while(|&&(s, _)| s <= hi).count();
@@ -1962,8 +1966,7 @@ impl Meta {
             realization_parent: None,
             data_names: 0,
         };
-        m.st.lv.checkpoint();
-        m.st.ex.set_checkpoint();
+        m.st.set_checkpoint();
         m
     }
 
@@ -1995,7 +1998,8 @@ impl Meta {
         self.state_ids.push(self.next_state_id);
         self.diagnostic_versions = Default::default();
         self.points.clear();
-        self.undone = Default::default();
+        self.undone.0.reset();
+        self.undone.1.reset();
         self.snap_path.1.clear();
         self.assign_epoch += 1;
         self.undo_epoch += 1;
@@ -2367,10 +2371,19 @@ impl Meta {
         let inst = Self::lean_local_instance(kind) && self.local_instance_class(ty);
         self.push_decl(name, ty, val, bi, nondep, kind, inst)
     }
-    /// Whether a local of type `ty` is a local instance: its type a class (`withNewFVar`'s `isClass?`). Binding
-    /// a local cannot fail here, so a type whose class `isClass?` cannot decide binds no local instance.
+    /// Whether a local of type `ty` is a local instance: its type a class (`withNewFVar`'s `isClass?`, whose
+    /// `catch _ => none` lets a runtime exception through). Binding a local cannot fail here, so a runtime exception is
+    /// left to the next limit check.
     fn local_instance_class(&mut self, ty: Expr) -> bool {
-        matches!(self.is_class(ty), Ok(Some(_)))
+        match self.is_class(ty) {
+            Ok(class) => class.is_some(),
+            Err(ex) => {
+                if let Err(runtime) = ex.into_caught() {
+                    runtime.defer();
+                }
+                false
+            }
+        }
     }
     /// Whether a local of kind `kind` Lean code declared can be a local instance (`push_lean_local`).
     fn lean_local_instance(kind: LocalKind) -> bool {
@@ -3146,7 +3159,8 @@ impl Meta {
         if self.snap_path.0 > s.trail {
             self.snap_path.1.clear();
         } else {
-            let keep = self.snap_path.1.iter().take_while(|(_, m)| *m <= s.trail).count();
+            // The path's trail positions increase along it.
+            let keep = self.snap_path.1.partition_point(|(_, m)| *m <= s.trail);
             self.snap_path.1.truncate(keep);
         }
         if self.trail.len() > s.trail {
@@ -3286,7 +3300,7 @@ impl Meta {
             mvars_to_abstract: Vec::new(),
             cfg: self.cfg,
             opts: self.opts,
-            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.local_len(), charged: 0, work: 0, nodes: 0 },
+            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.made_nodes(), charged: 0, work: 0, nodes: 0 },
             defeq_depth: self.defeq_depth,
             recursion_depth: self.recursion_depth,
             qdepth: self.qdepth,
