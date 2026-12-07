@@ -405,7 +405,7 @@ struct ScopedImports {
 #[derive(Clone)]
 struct CheckedEnvironment {
     object: State,
-    kernel: Obj<lean::KernelEnvironment>,
+    kernel: State,
     scope: usize,
     exporting: bool,
 }
@@ -2213,54 +2213,55 @@ fn encode_constant_terms<C: Core>(h: &mut H<C>, c: &Const, ty: Obj, value: Optio
 #[derive(Clone, Copy)]
 pub(super) struct Env<'a> {
     env: Ref<'a>,
-    kernel: Ref<'a, lean::KernelEnvironment>,
+    kernel: Ref<'a>,
     exporting: bool,
 }
 
 impl<'a> Env<'a> {
     /// `env`, checked to be an environment: a primitive that hands Lean code something else where it expects one (a
     /// `BaseIO` result wrapped in `EST.Out`, say) traps at the next lookup instead of corrupting later ones.
+    #[inline(always)]
     pub(super) fn of(env: Ref<'a>) -> R<Self> {
         let shaped = |o: Ref<'_>, n: usize| !o.is_scalar() && o.tag() == 0 && o.num_objs() == n;
         if shaped(env, 8) {
             let base = env.field(0);
-            if shaped(base, 2) && shaped(base.field(1), 6) && let Ok(private) = base.field(0).downcast::<lean::KernelEnvironment>() {
-                return Ok(Env { env, kernel: private, exporting: env.scalar_field::<u8>(8, 0) != 0 });
+            if shaped(base, 2) && shaped(base.field(1), 6) && shaped(base.field(0), 6) {
+                return Ok(Env { env, kernel: base.field(0), exporting: env.scalar_field::<u8>(8, 0) != 0 });
             }
-        } else if let Ok(kernel) = env.downcast::<lean::KernelEnvironment>() {
-            return Ok(Env { env, kernel, exporting: false });
+        } else if shaped(env, 6) {
+            return Ok(Env { env, kernel: env, exporting: false });
         }
         trap("an environment that is not an Environment object")
     }
     /// `env`, an environment where Lean code's types say it holds one, for a reader that cannot trap (a `with_value`
     /// closure): a misuse (a panic) otherwise, as reading a field it does not have is. Code that can trap uses [`Env::of`].
     #[track_caller]
+    #[inline(always)]
     pub(super) fn lean(env: Ref<'a>) -> Self {
         Env::of(env).unwrap_or_else(|_| panic!("an environment Lean code holds is not one"))
     }
     /// `env` when it is the environment `checked` holds, which [`Env::of`] checked: no check of its own.
-    #[inline]
+    #[inline(always)]
     fn of_checked(env: Ref<'a>, checked: &CheckedEnvironment) -> Option<Self> {
         if !checked.object.ref_handle().same(env) { return None; }
-        let kernel = checked.kernel.borrow();
-        let own = if env.same(kernel.erase()) { env } else { env.field(0).field(0) };
-        Some(Env { env, kernel: own.as_same(kernel)?, exporting: checked.exporting })
+        let kernel = if env.same(checked.kernel.ref_handle()) { env } else { env.field(0).field(0) };
+        Some(Env { env, kernel, exporting: checked.exporting })
     }
     /// The environment itself.
-    #[inline]
+    #[inline(always)]
     pub(super) fn get(self) -> Ref<'a> { self.env }
     /// Its kernel environment: itself for a `Kernel.Environment`, else its base's first.
-    #[inline]
-    pub(super) fn kernel(self) -> Ref<'a, lean::KernelEnvironment> { self.kernel }
+    #[inline(always)]
+    pub(super) fn kernel(self) -> Ref<'a> { self.kernel }
     /// Whether it is an `Environment`, not a bare `Kernel.Environment`.
-    #[inline]
-    pub(super) fn full(self) -> bool { !self.env.same(self.kernel.erase()) }
+    #[inline(always)]
+    pub(super) fn full(self) -> bool { !self.env.same(self.kernel) }
     /// Its constants: its kernel environment's.
-    #[inline]
-    pub(super) fn constants(self) -> Ref<'a> { self.kernel.constants().erase() }
+    #[inline(always)]
+    pub(super) fn constants(self) -> Ref<'a> { self.kernel.field(0) }
     /// Its extension states.
-    #[inline]
-    pub(super) fn exts(self) -> Ref<'a> { self.kernel.extensions().erase() }
+    #[inline(always)]
+    pub(super) fn exts(self) -> Ref<'a> { self.kernel.field(3) }
     /// Whether its constants use the engine's map.
     #[inline]
     pub(super) fn engine(self) -> bool { self.constants().external::<Constants>().is_some() }
@@ -3346,7 +3347,7 @@ fn memo_generation<C: Core>(h: &mut H<C>) -> u64 {
 
 /// A retained constant, after this environment's visibility and hidden-target checks.
 pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> R<Option<Constant>> {
-    Ok(lookup_entry(rt, Env::of(env.get())?, name)?.0)
+    Ok(lookup_entry(rt, env, name)?.0)
 }
 
 /// Look up a constant in the caller's environment, retaining its typed view.
@@ -3382,7 +3383,7 @@ fn environment_entry<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) ->
     if !env.engine() {
         let name = name.downcast::<lean::Name>().map_err(Trap)?.to_owned();
         let found = if !env.full() {
-            lean_rt::calls::kernel_environment_find(rt, env.kernel().to_owned(), name)?
+            lean_rt::calls::kernel_environment_find(rt, env.kernel().downcast::<lean::KernelEnvironment>().map_err(Trap)?.to_owned(), name)?
         } else {
             lean_rt::calls::environment_find(rt, env.get().to_owned(), name, false)?
         };
@@ -3451,7 +3452,7 @@ fn environment_entry<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) ->
 /// `FindMemo` entry, made first when missing.
 fn find_form<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, form: Form) -> R<Obj> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
-    let (Some(constant), slot) = lookup_entry(rt, Env::of(env.get())?, name)? else { return Ok(Obj::scalar(0)) };
+    let (Some(constant), slot) = lookup_entry(rt, env, name)? else { return Ok(Obj::scalar(0)) };
     if let Some(i) = slot && let Some(o) = rt.host.exts.find_memo.slots[i].as_ref().and_then(|e| e.forms[form as usize].clone()) {
         return Ok(o.into_obj());
     }
@@ -3982,7 +3983,7 @@ fn contains_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> R<u64
 fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> R<u64> {
     // Holding the checked object prevents its address from being reused and keeps its shape immutable.
     if rt.host.exts.checked_env.as_ref().is_none_or(|checked| !checked.object.ref_handle().same(env.get())) {
-        rt.host.exts.checked_env = Some(CheckedEnvironment { object: State::of(env.get()), kernel: env.kernel().to_owned(),
+        rt.host.exts.checked_env = Some(CheckedEnvironment { object: State::of(env.get()), kernel: State::of(env.kernel()),
             scope: env.scope(), exporting: env.exporting() });
     }
     let n = super::syntax::native_name_ref(&mut rt.host, name);

@@ -190,7 +190,9 @@ enum Out {
 /// can replace its contents during conversion, so its old children cannot serve as witnesses.
 fn previous_field(o: Ref<'_>, index: usize) -> Ref<'_> {
     match o.object_kind() {
-        ObjKind::Ctor(_) | ObjKind::Array | ObjKind::Closure => o.children().nth(index).unwrap_or(Ref::scalar(0)),
+        ObjKind::Ctor(_) if index < o.num_objs() => o.field(index),
+        ObjKind::Array if index < o.array_size() => o.array_get(index),
+        ObjKind::Closure => o.closure().and_then(|c| c.arg(index)).unwrap_or(Ref::scalar(0)),
         _ => Ref::scalar(0),
     }
 }
