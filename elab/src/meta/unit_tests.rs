@@ -383,3 +383,70 @@ fn state_units_grow_with_the_assignments_a_restore_undoes() {
         assert!(since(before, Path::State) >= n, "{n}: {}", since(before, Path::State));
     }
 }
+
+/// R1 of ideas/heartbeats.md, measured in isolation: each path's instructions per unit on its G4 case, at a size where
+/// the case's setup is small beside it. Prints a row per case: the instructions it retired, the units it counted on its
+/// own path and on all paths, and the ratios. Run with `--ignored --nocapture` on the fixed VM.
+#[test]
+#[ignore]
+fn r1_instructions_per_unit_by_path() {
+    // The cases recurse as deep as their terms.
+    std::thread::Builder::new().stack_size(1 << 30).spawn(r1_cases).unwrap().join().unwrap();
+}
+
+fn r1_cases() {
+    fn row(name: &str, path: Path, f: impl FnOnce()) {
+        let (i0, u0) = (crate::instr::count(), by_path());
+        f();
+        let instructions = crate::instr::count() - i0;
+        let own = since(u0, path);
+        let all: u64 = crate::units::PATHS.iter().map(|&p| since(u0, p)).sum();
+        println!("r1 {name:10} instructions {instructions:12} units {own:10} all-path units {all:10} per own unit {:9.1} per unit {:9.1}",
+            instructions as f64 / own.max(1) as f64, instructions as f64 / all.max(1) as f64);
+    }
+    // Store: making new nodes, then looking up the same nodes again.
+    let mut m = meta();
+    let x = m.st.nat_lit(0);
+    spine(&mut m, 10, x);
+    row("store-make", Path::Store, || { spine(&mut m, 200_000, x); });
+    row("store-hit", Path::Store, || { spine(&mut m, 200_000, x); });
+    // Traverse: instantiating a deep open term.
+    let mut m = meta();
+    let (v, bvar) = (m.st.nat_lit(5), m.st.bvar(0));
+    let open = spine(&mut m, 50_000, bvar);
+    row("traverse", Path::Traverse, || { m.st.instantiate1(open, v); });
+    // Whnf: a chain of reducible definitions.
+    let mut m = meta();
+    let top = definition_chain(&mut m, 20_000);
+    row("whnf", Path::Whnf, || { m.whnf(top).unwrap(); });
+    // Defeq: two spines equal only once a definition at the bottom unfolds.
+    let mut m = meta();
+    let unfolds = definition_chain(&mut m, 1);
+    let (a, zero) = (spine(&mut m, 5_000, unfolds), m.st.nat_lit(0));
+    let b = spine(&mut m, 5_000, zero);
+    row("defeq", Path::Defeq, || { assert!(m.is_def_eq(a, b).unwrap()); });
+    // Infer: a deep lambda telescope.
+    let mut m = meta();
+    let e = lambdas(&mut m, 5_000, "x");
+    row("infer", Path::Infer, || { m.infer(e).unwrap(); });
+    // Synth: a chain of local instances.
+    let mut m = meta();
+    let goal = instance_chain(&mut m, 300);
+    row("synth", Path::Synth, || { assert!(m.synth_instance(goal).unwrap().is_some()); });
+    // Discr: the key of a deep term, as an insertion computes it.
+    let mut m = meta();
+    let x = m.st.nat_lit(1);
+    let e = spine(&mut m, 5_000, x);
+    row("discr", Path::Discr, || { m.dt_path(e).unwrap(); });
+    // State: undoing assignments.
+    let mut m = meta();
+    let nat = m.st.cnst(m.k.nat, &[]);
+    let saved = m.save();
+    let zero = m.st.nat_lit(0);
+    for _ in 0..100_000 {
+        let x = m.new_mvar(nat, MKind::Natural);
+        let E::MVar(i) = m.st.get(x) else { unreachable!() };
+        m.assign(i, zero);
+    }
+    row("state", Path::State, || m.restore(saved));
+}
