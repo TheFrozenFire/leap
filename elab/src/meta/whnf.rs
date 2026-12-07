@@ -1972,7 +1972,9 @@ mod tests {
         lean_rt::obj::set_heartbeats(0);
         assert_eq!(m.hb.core_init, 0);
         assert!(m.hb.synth_init.is_none());
-        m.st.nat_lit(123);
+        for n in 0..10 {
+            m.st.nat_lit(n);
+        }
         assert!(m.heartbeats() > 0);
         m.leave_task_heartbeats(saved);
         lean_rt::obj::set_heartbeats(start);

@@ -56,9 +56,11 @@ thread_local! {
 }
 
 /// What a unit of each path costs, in thousandths of a counted Lean allocation, in [`PATHS`] order: each path's
-/// instructions per unit over Lean code's instructions per counted allocation, measured in isolation on the fixed VM
-/// (ideas/heartbeats.md, R1). Measured, never tuned: a command over stock under these costs is work to cut in leap.
-pub const PATH_COST: [u64; PATHS.len()] = [1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000];
+/// instructions per unit, measured in isolation by R1 (`r1_instructions_per_unit_by_path`), over the 532 instructions
+/// lean-rt spends per counted allocation running Lean code, both on bx_zaughzk4 with the release build
+/// (ideas/heartbeats.md, "The cost of a unit"). Measured, never tuned: a command over stock under these costs is work to
+/// cut in leap.
+pub const PATH_COST: [u64; PATHS.len()] = [432, 770, 1475, 7581, 2119, 23942, 10294, 2614, 67, 446];
 
 /// This thread's units so far, each at its path's cost, in thousandths of a counted Lean allocation.
 pub fn cost() -> u64 {
