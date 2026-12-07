@@ -72,10 +72,10 @@ impl BranchScopeOptions {
     pub(in crate::elab) fn capture<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Self> {
         let scope = rt.elab().scope.options.clone();
         let mut publish = |value: Ref<'_, lean::Options>| -> R<PublishedObj<lean_rt::views::Options>> {
-            let lasting = <MetaHost<C> as Host>::retain_cell_value(rt, value.raw(), bx(0))?;
+            let lasting = <MetaHost<C> as Host>::retain_cell_value(rt, value.erase(), bx(0) as usize)?;
             // Options contain DataValues, with no local handles or runtime-specific payloads. Conversion certifies
             // the object before shared reference counting is enabled.
-            let shared = unsafe { PublishedObj::new(Obj::from_raw(lasting).cast()) };
+            let shared = unsafe { PublishedObj::new(lasting.cast()) };
             Ok(shared)
         };
         let snapshot = scope.snapshot.as_ref().map(|(value, prefix, seq)| {

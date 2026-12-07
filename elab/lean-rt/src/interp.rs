@@ -596,11 +596,11 @@ pub trait Host: Sized {
     /// Native context in which newly allocated mutable cells may retain external handles: where the host keeps it, so
     /// that native code reads the current one ([`crate::native::NativeCtx::cell_context`]).
     fn cell_context(_: &Rt<Self>) -> &usize { &0 }
-    /// An owned value that can outlive the current native context, from a borrowed value about to replace `previous`:
-    /// the cell's value it retained before, or for a cell emptied by `ST.Ref.take` the value last taken from it, which
-    /// may since have been freed (a scalar when there is neither). A host reads `previous` only once it has certified
-    /// it itself: its identity alone vouches for nothing.
-    fn retain_cell_value(_: &mut Rt<Self>, value: O, _previous: O) -> R<O> { inc(value); Ok(value) }
+    /// An owned value that can outlive the current native context, from a borrowed value about to replace the value at
+    /// address `previous`: the cell's value it retained before, or for a cell emptied by `ST.Ref.take` the value last
+    /// taken from it, which may since have been freed (a scalar when there is neither). A host reads `previous` only
+    /// once it has certified it itself: its address alone vouches for nothing.
+    fn retain_cell_value(_: &mut Rt<Self>, value: Ref<'_>, _previous: usize) -> R<Obj> { Ok(value.to_owned()) }
     fn ext_tag(rt: &mut Rt<Self>, o: O) -> R<usize>;
     /// Field `i` of an external object, as a value the object keeps alive.
     fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> R<O>;
@@ -2071,10 +2071,11 @@ impl<H: Host> Rt<H> {
         if ret_obj {
             if self.host.can_hold_local_handles() && !is_scalar(v as O) && !(v as O).is_null()
                 && !unsafe { is_persistent(v as O) } {
-                let old = v as O;
-                let lasting = H::retain_cell_value(self, old, bx(0));
-                dec(old);
-                v = lasting? as u64;
+                // SAFETY: the constant's value, owned.
+                let old = unsafe { Obj::from_raw(v as O) };
+                let lasting = H::retain_cell_value(self, old.borrow(), bx(0) as usize);
+                drop(old);
+                v = lasting?.into_raw() as u64;
             }
             mark_persistent(v as O);
         }
@@ -3373,10 +3374,10 @@ mod tests {
             fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
             fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
             fn cell_context(_: &Rt<Self>) -> &usize { &7 }
-            fn retain_cell_value(rt: &mut Rt<Self>, value: O, _previous: O) -> R<O> {
+            fn retain_cell_value(rt: &mut Rt<Self>, value: Ref<'_>, _previous: usize) -> R<Obj> {
                 rt.host.calls += 1;
                 if rt.host.fail { return trap("retaining escaped value"); }
-                inc(value); Ok(value)
+                Ok(value.to_owned())
             }
         }
         for trace in [false, true] {

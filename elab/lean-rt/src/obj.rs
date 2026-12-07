@@ -1992,6 +1992,13 @@ impl<'a, T> Ref<'a, T> {
     pub fn is_external(self) -> bool {
         !is_scalar(self.0) && unsafe { tag(self.0) } == EXTERNAL
     }
+    /// The object's reference count: 0 for a persistent object, negative for a multi-threaded one's references.
+    #[inline(always)]
+    pub fn ref_count(self) -> i32 {
+        if self.is_scalar() { return 0; }
+        // SAFETY: the header of a live object, read atomically.
+        unsafe { ref_count(self.0) }
+    }
     /// More than one reference (persistent objects count as shared).
     #[inline(always)]
     pub fn is_shared(self) -> bool {

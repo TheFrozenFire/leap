@@ -56,9 +56,9 @@ pub(crate) fn stored<H: Host>(rt: &mut Rt<H>, target: O, value: O) -> R<O> {
 
 /// Convert an owned value for storage outside its current native context.
 fn retain_stored<H: Host>(rt: &mut Rt<H>, value: O, previous: O) -> R<O> {
-    let result = H::retain_cell_value(rt, value, previous);
-    dec(value);
-    result
+    // SAFETY: the value the cell is given, owned.
+    let value = unsafe { Obj::from_raw(value) };
+    H::retain_cell_value(rt, value.borrow(), previous as usize).map(Obj::into_raw)
 }
 
 // `ST.Ref`: `(σ α : erased) (r : @& Ref) ... (world)`.
