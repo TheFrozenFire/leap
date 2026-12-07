@@ -300,12 +300,12 @@ In the equational presentation (`Leap.Host.Occurrence` / `Leap.Host.Generated`),
 3. **Definitions, embedding, and concurrent adequacy.** Define `projectConcurrent b σ : RustPrefix` as the list of `CallEvent`s projected at each `leaveABI` in `σ.log` in chronological (`leaveABI`) order, where each call's `obs.limitsBefore` comes from its entering lane's TLS at `enterABI` and each call's `BodyEq` is evaluated on `cursorFor i σ.log` (a `CallEvent` carries no chosen file writer; writer selection is performed by `image-interface.md` over `σ.log`). Write `projectConcurrentLog b log` for the same projection on an operational `ConcurrentRun` log. The six helpers in `CompletedPublicEq` and `leave_at_endState` are:
    - `HasMatchedPublic log i c args ret`: `log` contains `enterABI i c args` followed by its matching `leaveABI i c ret` on the same lane.
    - `eventAtLeave b σ i`: the `CallEvent` projected for completed activation `i` at its `leaveABI` in `σ.log`.
-   - `preStateAtLeave b σ i`: the public state the replay holds just before `i`'s `leaveABI`; for any exclusive or shared `Input` receiver of `i`, that receiver's value in `preStateAtLeave b σ i` equals its value at `enterABI` because `DisjointLivePublic` prevents any other exclusive activation on that receiver while `i` is live.
+   - `preStateAtLeave b σ i`: the public state immediately after the last `leaveABI` preceding `i`'s `leaveABI` in `σ.log`, or `HostState.empty` when `i` is the first `leaveABI` — before applying the `dropPublic` labels in `σ.log` between that preceding `leaveABI` and `i`'s `leaveABI` (recorded in `ev.hostObs.droppedInputs` and `ev.hostObs.droppedTokens`) and `i`'s entering lane's TLS limits (`ev.hostObs.limitsBefore`), which `HostFrameBetween` applies to obtain `ev.pre`. For any exclusive or shared `Input` receiver of `i`, that receiver's value in `preStateAtLeave b σ i` (and in `ev.pre`) equals its value at `i`'s `enterABI`, because any exclusive call on that receiver that returned before `i` entered is at or before that preceding `leaveABI`, and while `i` is live no other exclusive activation on that receiver can enter or return (`DisjointLivePublic`) and no `dropPublic` can drop it (safe Rust forbids dropping a borrowed or moved `Input`).
    - `sliceFor i log`: the subsequence of direct recorded-site labels belonging to activation `i` on its lane between its `enterABI` and `leaveABI` (`cursorFor i log`).
    - `ProductsFromRenames σ.log i ev`: each successful `fs::rename` label executed by activation `i` in `σ.log` records a file product with its destination, renamed object, and bytes at that instant (retaining `i`'s projection and private journal cut).
    - `kthLeaveTicket log k`: the ticket of the `k`-th `leaveABI` label in `log`.
 
-   At a non-quiescent end of a concurrent log, `RelRuntime s σ` holds unconditionally, while `HostRepConcurrent b s st openPublic` restricts `HostRep`'s receiver equations to receivers without an open exclusive activation in `openPublic`: while an exclusive activation is mid-mutation, `endState p` retains that receiver's entry value, `HostRepConcurrent` omits equality on that mid-mutation receiver until its `leaveABI` restores it, and whenever `openPublic` has no exclusive activation `HostRepConcurrent b s st openPublic` reduces to full `HostRep b s st`.
+   At a non-quiescent end of a concurrent log, `RelRuntime s σ` holds unconditionally, while `HostRepConcurrent b s st openPublic` compares `s` against `st := applyTrailingDrops log (endState (projectConcurrentLog b log))` (which applies to `endState p` any `dropPublic` labels appearing after the last `leaveABI` in `log`, or anywhere in `log` when `log` has no `leaveABI`). `HostRepConcurrent` restricts `HostRep`'s receiver and token equations to handles not held by an open exclusive activation in `openPublic` (omitting equality on a mid-mutation exclusive receiver and any token moved into it until its `leaveABI` restores it) and omits the `limits` field (thread limits are per lane and related by `RelRuntime s σ`). When `log` has no label after its last `leaveABI` and `OpenPublic log` has no exclusive activation — in particular for every `Run.toConcurrent` — `applyTrailingDrops log (endState p) = endState p`, every receiver and token equation is retained, and together with `RelRuntime s σ` full `HostRep b s (endState p)` is recovered.
 
 ~~~lean
 def CompletedPublicEq (b : BuildIdentity) (σ : Runtime) : Prop :=
@@ -342,7 +342,9 @@ theorem returned_concurrent_adequate
     (h : ConcurrentRun b s₀ log s) :
     ∃ σ, ExecToConcurrent b (projectConcurrentLog b log) σ ∧
       RelRuntime s σ ∧
-      HostRepConcurrent b s (endState (projectConcurrentLog b log)) (OpenPublic log)
+      HostRepConcurrent b s
+        (applyTrailingDrops log (endState (projectConcurrentLog b log)))
+        (OpenPublic log)
 
 theorem linked_concurrent_lifts
     (pin : b.kernel = extractedImage) (h : ExecPinned b p) :
