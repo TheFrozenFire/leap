@@ -429,14 +429,14 @@ pub(super) fn extension_scope<C: Core>(rt: &Rt<H<C>>, version: usize) -> usize {
     else { rt.host.exts.version_scopes[version - 1] }
 }
 
-pub(super) fn version_state<C: Core>(rt: &Rt<H<C>>, v: usize, i: usize) -> Option<O> {
+pub(super) fn version_state<C: Core>(rt: &Rt<H<C>>, v: usize, i: usize) -> Option<State> {
     if v == 0 { return None; }
     if v & FROZEN != 0 {
         let id = v & !FROZEN;
-        if rt.host.exts.realizations.active == id { rt.host.exts.base.get(&i).map(|s| s.0) }
-        else { rt.host.exts.realizations.context(id).view.base.get(&i).map(|s| s.0) }
+        if rt.host.exts.realizations.active == id { rt.host.exts.base.get(&i).cloned() }
+        else { rt.host.exts.realizations.context(id).view.base.get(&i).cloned() }
     } else {
-        rt.host.exts.versions[v - 1].get(&i).map(|s| s.0)
+        rt.host.exts.versions[v - 1].get(&i).cloned()
     }
 }
 

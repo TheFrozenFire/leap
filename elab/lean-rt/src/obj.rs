@@ -691,8 +691,7 @@ pub unsafe fn ctor_scalar(o: O, n: usize, off: usize) -> *mut u8 {
 /// [`empty_array_literal`], borrowed for good.
 #[inline]
 pub fn empty_array() -> Ref<'static> {
-    // SAFETY: a static persistent array.
-    unsafe { Ref::from_raw(empty_array_literal()) }
+    Ref(empty_array_literal(), std::marker::PhantomData)
 }
 
 /// The closed Lean literal `#[]`. Like an array in a compacted image, it is shared and updates copy it.
@@ -1305,13 +1304,13 @@ impl Obj {
             for (i, v) in fields.enumerate() {
                 ctor_set(o, i, v.into_raw());
             }
-            Obj::from_raw(o)
+            Obj(o, std::marker::PhantomData)
         }
     }
     /// A string object for `s`.
     #[inline(always)]
     pub fn string(s: &str) -> Obj {
-        unsafe { Obj::from_raw(mk_string(s)) }
+        Obj(mk_string(s), std::marker::PhantomData)
     }
     /// An array of `items`, which it takes over.
     pub fn array(items: impl ExactSizeIterator<Item = Obj>) -> Obj {
@@ -1321,7 +1320,7 @@ impl Obj {
             for (i, v) in items.enumerate() {
                 *array_data(o).add(i) = v.into_raw();
             }
-            Obj::from_raw(o)
+            Obj(o, std::marker::PhantomData)
         }
     }
     /// The `List` of `items` in order (`nil` the scalar 0, `cons` constructor 1), which it takes over.
@@ -1332,18 +1331,18 @@ impl Obj {
     /// kind and word the host reads back ([`Ref::external_word`]).
     pub fn external_word(kind: usize, data: usize) -> Obj {
         // SAFETY: an external object owning nothing, so nothing to finalize.
-        unsafe { Obj::from_raw(alloc_external(kind, data)) }
+        Obj(unsafe { alloc_external(kind, data) }, std::marker::PhantomData)
     }
     /// An `EXTERNAL_FIELDS` external object of the host's kind `kind` and word `data`, standing for a constructor of tag
     /// `tag` whose fields it records ([`Ref::record_external_field`]).
     pub fn external_fields(kind: usize, data: usize, tag: usize) -> Obj {
         // SAFETY: an external object with no fields recorded yet.
-        unsafe { Obj::from_raw(alloc_external_fields(kind, data, tag)) }
+        Obj(unsafe { alloc_external_fields(kind, data, tag) }, std::marker::PhantomData)
     }
     /// A completed task of `value`, owned by the runtime `owner`.
     pub fn completed_task(value: Obj, owner: usize) -> Obj {
         // SAFETY: the task takes over the value's reference.
-        unsafe { Obj::from_raw(completed_task(value.into_raw(), owner)) }
+        Obj(unsafe { completed_task(value.into_raw(), owner) }, std::marker::PhantomData)
     }
     /// A closure of function `fun` of `arity` parameters, none of them applied.
     pub fn closure(fun: u32, arity: u16) -> Obj {
@@ -1358,20 +1357,20 @@ impl Obj {
             for (i, a) in fixed.into_iter().enumerate() {
                 *closure_args(c).add(i) = a.into_raw();
             }
-            Obj::from_raw(c)
+            Obj(c, std::marker::PhantomData)
         }
     }
     /// The constructor itself when exclusive, else a copy sharing its fields.
     #[inline]
     #[track_caller]
     pub fn unshared(self) -> Obj {
-        if is_scalar(self.0) || unsafe { tag(self.0) } > MAX_CTOR_TAG { misuse("making a constructor exclusive", self.0); }
+        if !self.borrow().is_ctor() { misuse("making a constructor exclusive", self.0); }
         if self.is_exclusive() {
             return self;
         }
         let copy = unsafe { copy_ctor(self.0) };
         drop(self);
-        unsafe { Obj::from_raw(copy) }
+        Obj(copy, std::marker::PhantomData)
     }
     /// Replace field `i` of an exclusive constructor by `v`, releasing the old value.
     #[inline(always)]
@@ -1388,7 +1387,7 @@ impl Obj {
         unsafe {
             let old = ctor_get(self.0, i);
             ctor_set(self.0, i, v.into_raw());
-            Obj::from_raw(old)
+            Obj(old, std::marker::PhantomData)
         }
     }
     /// Replace element `i` of an exclusive array by `v`, giving back the old value.
@@ -1397,7 +1396,7 @@ impl Obj {
     pub fn array_replace<F>(&mut self, i: usize, v: Obj<F>) -> Obj {
         if self.borrow().array_len().is_none_or(|n| i >= n) || !self.is_exclusive() { misuse("replacing an element", self.0); }
         // SAFETY: element `i` of an exclusive array.
-        unsafe { Obj::from_raw(std::mem::replace(&mut *array_data(self.0).add(i), v.into_raw())) }
+        Obj(unsafe { std::mem::replace(&mut *array_data(self.0).add(i), v.into_raw()) }, std::marker::PhantomData)
     }
     /// Replace element `i` of an exclusive array by `v`, releasing the old value.
     #[inline(always)]
@@ -1506,12 +1505,12 @@ impl<T> Obj<T> {
     }
     #[inline(always)]
     pub fn is_exclusive(&self) -> bool {
-        unsafe { is_exclusive(self.0) }
+        self.borrow().ref_count() == 1
     }
     /// The same reference, its Lean type forgotten.
     #[inline(always)]
     pub fn erase(self) -> Obj {
-        unsafe { Obj::from_raw(self.into_raw()) }
+        Obj(self.into_raw(), std::marker::PhantomData)
     }
     /// The same reference as a value of type `U`, which it is.
     #[inline(always)]
@@ -1578,36 +1577,18 @@ impl Root {
     /// The object, borrowed while the root holds it.
     #[inline]
     pub fn ref_handle(&self) -> Ref<'_> {
-        // SAFETY: the root owns a reference to its object.
-        unsafe { Ref::from_raw(self.0) }
+        Ref(self.0, std::marker::PhantomData)
     }
-    /// A root of another reference to `o` (borrowed).
-    #[inline]
-    pub fn retain(o: O) -> Self { inc(o); Self(o) }
     /// A root of another reference to `o`.
     #[inline]
     pub fn of(o: Ref<'_>) -> Self { Self(o.to_owned().into_raw()) }
-    /// The value of the reference cell `reference` (borrowed), another reference to it.
-    pub fn reference_value(reference: O) -> Self {
-        // SAFETY: the caller's cell, read without taking its value.
-        Self(unsafe { read_ref(reference, false) })
-    }
-    /// The root's object as argument `index` of a call of `f`, with the reference the declaration takes it with: one of
-    /// its own when it takes it owned.
-    pub fn argument<H: crate::interp::Host>(&self, rt: &crate::interp::Rt<H>, f: u32, index: usize) -> u64 {
-        let p = &rt.fns[f as usize].head.as_ref().expect("interpreted function signature").params[index];
-        assert!(p.ty.is_obj(), "an object argument");
-        if !p.borrow { inc(self.0); }
-        self.0 as u64
-    }
     /// The root's reference, handed over.
     #[inline]
     pub fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
     /// The root's reference as an [`Obj`].
     #[inline]
     pub fn into_obj(self) -> Obj {
-        // SAFETY: the root's own reference, handed over.
-        unsafe { Obj::from_raw(self.into_object()) }
+        Obj(self.into_object(), std::marker::PhantomData)
     }
 }
 
@@ -1644,8 +1625,7 @@ impl Persistent {
     /// # Safety
     /// `o` is an object of a mapped image, whose objects are persistent.
     pub(crate) unsafe fn image(o: O) -> Self {
-        // SAFETY: the caller's image object lives as long as the process.
-        Self(unsafe { Ref::from_raw(o) })
+        Self(Ref(o, std::marker::PhantomData))
     }
     /// The object.
     pub fn get(self) -> Ref<'static> { self.0 }
@@ -1690,9 +1670,7 @@ impl LastingArray {
                     o
                 }
             };
-            // SAFETY: the array's reference to the field: the one just taken, or none for a scalar or a persistent
-            // object.
-            unsafe { Obj::from_raw(o.0) }
+            Obj(o.0, std::marker::PhantomData)
         });
         let array = Obj::<crate::view::Array<Any>>::array_of(items).erase();
         Self { array: Root::from(array), counted }
@@ -1792,9 +1770,11 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn task_result(self) -> Option<Ref<'a>> {
-        if is_scalar(self.0) || unsafe { tag(self.0) } != TASK { misuse("reading a task", self.0); }
-        // SAFETY: a task's result slot, which once set stays.
-        let r = unsafe { task_result(self.0) };
+        // SAFETY: a task's header and result slot, which once set stays.
+        let r = unsafe {
+            if is_scalar(self.0) || tag(self.0) != TASK { misuse("reading a task", self.0); }
+            task_result(self.0)
+        };
         (!r.is_null()).then_some(Ref(r, std::marker::PhantomData))
     }
     /// Field `i` of a constructor.
@@ -1844,9 +1824,7 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn num_objs(self) -> usize {
-        if !self.is_ctor() { misuse("counting the fields", self.0); }
-        // SAFETY: the header of a constructor.
-        unsafe { ctor_num_objs(self.0) }
+        self.ctor_layout().unwrap_or_else(|| misuse("counting the fields", self.0)).0
     }
     /// The scalar at byte `off` past the first `n` words of a constructor (the IR's `sproj[n, off]`).
     #[inline(always)]
@@ -1881,20 +1859,18 @@ impl<'a> Ref<'a> {
     /// The object fields and byte size of a constructor; none for another value.
     #[inline(always)]
     pub(crate) fn ctor_layout(self) -> Option<(usize, usize)> {
-        // SAFETY: the header of a constructor.
-        self.is_ctor().then(|| unsafe { (ctor_num_objs(self.0), (*self.0).cs_sz as usize) })
+        // SAFETY: the header of an object, and a constructor's field count and size.
+        unsafe { (!is_scalar(self.0) && tag(self.0) <= MAX_CTOR_TAG).then(|| (ctor_num_objs(self.0), (*self.0).cs_sz as usize)) }
     }
     /// Whether the value is a constructor object.
     #[inline(always)]
     fn is_ctor(self) -> bool {
-        // SAFETY: the header of an object.
-        !is_scalar(self.0) && unsafe { tag(self.0) } <= MAX_CTOR_TAG
+        self.ctor_layout().is_some()
     }
     /// The size of an array; none for another value.
     #[inline(always)]
     pub(crate) fn array_len(self) -> Option<usize> {
-        // SAFETY: the header of an object, and the size word of an array.
-        unsafe { (!is_scalar(self.0) && tag(self.0) == ARRAY).then(|| array_size(self.0)) }
+        (self.object_kind() == ObjKind::Array).then(|| self.array_size())
     }
     /// Borrow the value of a cell that the runtime can keep unchanged.
     #[inline(always)]
@@ -2013,7 +1989,7 @@ impl<'a, T> Ref<'a, T> {
     /// Whether the value is an external object.
     #[inline(always)]
     pub fn is_external(self) -> bool {
-        !is_scalar(self.0) && unsafe { tag(self.0) } == EXTERNAL
+        self.object_kind() == ObjKind::External
     }
     /// The object's reference count: 0 for a persistent object, negative for a multi-threaded one's references.
     #[inline(always)]
@@ -2025,12 +2001,12 @@ impl<'a, T> Ref<'a, T> {
     /// More than one reference (persistent objects count as shared).
     #[inline(always)]
     pub fn is_shared(self) -> bool {
-        unsafe { is_shared(self.0) }
+        self.ref_count() != 1
     }
     /// Whether this heap object lives for the process lifetime.
     #[inline(always)]
     pub fn is_persistent(self) -> bool {
-        !self.is_scalar() && unsafe { is_persistent(self.0) }
+        !self.is_scalar() && self.ref_count() == 0
     }
     /// The object's address, which identifies it while it lives.
     #[inline(always)]
@@ -3469,7 +3445,9 @@ impl ExternalEntry {
     fn uncarry(&mut self) {
         let o = self.ptr();
         // SAFETY: the entry's object; one shared between threads carries nothing (`mark_mt`).
-        if self.carries() && !unsafe { is_mt(o) } { unsafe { clear_external_fields(o) } }
+        if self.carries() {
+            unsafe { if !is_mt(o) { clear_external_fields(o); } }
+        }
     }
 }
 

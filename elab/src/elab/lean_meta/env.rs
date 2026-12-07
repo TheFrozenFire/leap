@@ -425,10 +425,6 @@ struct PersistentRegistry {
 /// An owned extension-state root. Persistent map branches retain the versions they share.
 pub(in crate::elab) use lean_rt::obj::Root as State;
 
-pub(super) fn borrowed_argument<C: Core>(rt: &Rt<H<C>>, f: u32, index: usize, o: Ref<'_>) -> u64 {
-    State::of(o).argument(rt, f, index)
-}
-
 /// Extension roots owned by the module environment. A realization retains the same
 /// persistent map. Replacing one entry leaves the other roots and all older views shared.
 type ExtensionStates = im::HashMap<usize, State, rustc_hash::FxBuildHasher>;
@@ -4173,8 +4169,8 @@ pub(crate) fn ir_head<C: Core>(rt: &mut Rt<H<C>>, definer: Name, f: Name, via: b
     }
     let text = rt.elab().m.st_ref().names.display(definer).to_string();
     let Some(&i) = module_indices(rt).get(&text) else { return Ok(None) };
-    let root = State::retain(rt.host.im.modules()[i].ir.root);
-    let data = root.ref_handle().downcast::<lean_rt::views::ModuleData>().map_err(|e| Trap(format!("{text}'s IR: {e}")))?;
+    let root = rt.host.im.modules()[i].ir.root();
+    let data = root.downcast::<lean_rt::views::ModuleData>().map_err(|e| Trap(format!("{text}'s IR: {e}")))?;
     let head = super::stock::ir_heads_at(rt, data, &[f])?.pop().flatten();
     Ok(head.map(|(sig, v)| (sig, if via { v } else { None })))
 }
@@ -5077,7 +5073,7 @@ pub(super) fn built_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>
     }
     sync_version(rt, version)?;
     if version != 0 && let Some(s) = realize::version_state(rt, version, ext_idx(ext)) {
-        return Ok(Some(State::retain(s)));
+        return Ok(Some(s));
     }
     realize::with_environment(rt, env, |rt| built_state_active(rt, ext, env))
 }
@@ -5098,7 +5094,7 @@ fn built_state_active<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>) ->
     let i = ext_idx(ext);
     if let Some(s) = realize::version_state(rt, v, i)
     {
-        return Ok(Some(State::retain(s)));
+        return Ok(Some(s));
     }
     match rt.host.exts.base.get(&i).cloned() {
         Some(s) => {
@@ -5456,7 +5452,7 @@ fn state_of<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, version: usize) -> R<(Stat
     // Saved state roots are immutable and already own their handles. Reading one needs no fresh meta state.
     if version != 0 && (!frozen || rt.host.exts.realizations.active() != scope)
         && let Some(s) = realize::version_state(rt, version, ext_idx(ext)) {
-        return Ok((State::retain(s), true));
+        return Ok((s, true));
     }
     let i = ext_idx(ext);
     // A frozen version, or a version of another context without its own state of the extension: the context's.
@@ -6077,8 +6073,8 @@ pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, idxs: &[usize]) -> R<()> 
         return Ok(());
     }
     for &i in idxs {
-        let s = rt.host.exts.versions[v - 1][&i].0;
-        install_state(rt, i, State::retain(s), "carry")?;
+        let s = rt.host.exts.versions[v - 1][&i].clone();
+        install_state(rt, i, s, "carry")?;
         // The carried state has already taken the journal through this version's mark.
         let through = rt.host.exts.version_records[v - 1].of(i);
         if let Some((_, taken)) = rt.host.exts.applied.get_mut(&i) {
