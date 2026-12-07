@@ -480,9 +480,9 @@ theorem cached_flush
     (hMapErrOk : ∀ r t t',
       core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
-    {inp inp' : parse.Input} {rows : U32 → Option env.Decl} (h : CachedContextOK inp)
+    {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {ctx : synthetic.Context} (h : CachedContextOK inp)
     (hs : StoreOK inp.t.u.levels inp.t.scope) (hl : LevelArenaWF inp.t.u.levels) (hi : InstOK inp.t)
-    (hnt : NameTablesOK inp.env) (hE : EnvOK inp.t inp.env inp.context rows)
+    (hnt : NameTablesOK inp.env) (hE : EnvOK inp.t inp.env ctx rows)
     (run : inp.flush = Result.ok (.Ok (), inp')) : CachedContextOK inp' := by
   obtain ⟨-, -, -, -, -, F⟩ := flush_owner_frame hPool hArcGetMut hMapErrOk hs hl hi hnt.flush hE run
   have hreset := (flush_verdict_fields hMapErrOk run).1
