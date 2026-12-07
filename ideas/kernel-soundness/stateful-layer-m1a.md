@@ -4,7 +4,7 @@ This file is the paper plan of milestone 1a of the [stateful layer plan](statefu
 
 The text has not been compiled. Lean references are to the proof trunk `4a07cef17c`: `M/` is `kernel/verification/metalean/Metalean/`, `E/` is `kernel/verification/refinement/src/LeapRefinement/EndStatement/`, `T/` is `kernel/verification/refinement/theory/SessionTheory/`. Rust references are to `kernel/src` at `f7b82d7bdb` and are evidence for what the model must say; the kernel is being reworked, and sections 5 and 6 are to be read again against it. No theorem here takes a hypothesis about the kernel's runs.
 
-**Status: co-signed by Fable and Astra.** Sections 1 to 5, 6.1 and 7 are by Fable; sections 6.2 to 6.6 are by Astra; each cross-checked the other's sections. Scope: the Lean text of sections 1 to 5 and of `RowsOf`, `CheckEv` and the extension lemma for every kind; `RowsDenote` given as a substitution into the session theory's definitions, not written out; `BlockLayout` and `BlockEv` by reference to 1c; and sections 5 and 6 to be read again against the reworked kernel.
+**Status: co-signed by Fable and Astra.** Sections 1 to 5, 6.1 and 7 are by Fable; sections 6.2 to 6.6 are by Astra; each cross-checked the other's sections. Section 5's `Checks` is stated for every host (typed by Fable after both agreed on the form; `RecStable` awaits Astra's re-derivation). Scope: the Lean text of sections 1 to 5 and of `RowsOf`, `CheckEv` and the extension lemma for every kind; `RowsDenote` given as a substitution into the session theory's definitions, not written out; `BlockLayout` and `BlockEv` by reference to 1c; and sections 5 and 6 to be read again against the reworked kernel.
 
 ## 1. Syntax
 
@@ -191,10 +191,48 @@ structure Pred where
 ## 5. Steps, the invariant, and soundness
 
 ```lean
+/-- The names the kernel resolves by spelling: `synthetic::SPELLINGS` (`synthetic.rs:29-33`), 25 names. -/
+def spelledNames : List Name
+/-- The names an artifact may not relocate: `builtins::fixed_artifact_name` (`builtins.rs:55-60`): the 19
+reserved shapes and 4 quotient names of 6.5, the 10 literal-support names (`term.rs:70-73`),
+`eagerReduce` and the native operations (`nbe.rs:894-896`). -/
+def fixedNames : List Name
+
+/-- The names a row refers to: the constants and projection owners of its type and of the terms of its
+kind (a definition's value, a recursor's rule right-hand sides), and the names its kind lists
+(constructors, `all`, `induct`, rule constructors, `family`, `eqName`). -/
+def Row.refs (r : Row) : List Name
+/-- The rows `d` depends on: the least sublist of `logical before` that contains every row named in
+`d.mentions`, in `spelledNames` or in `rs.flatMap Row.refs`, and with a row every row it refers to
+and every row of its inductive block. -/
+def cone (before : List Entry) (d : Decl) (rs : List Row) : List Row
+
+/-- An injective renaming of constant names that fixes `fixedNames`. Universe parameter names are
+not renamed. -/
+structure Renaming where
+  f : Name → Name
+  inj : Function.Injective f
+  fixed : ∀ n ∈ fixedNames, f n = n
+def Renaming.id : Renaming
+def Term.rename (ν : Renaming) : Term → Term      -- `const` names and `proj` owners
+def Row.rename (ν : Renaming) : Row → Row         -- its name, its type, and every name and term of its kind
+def Decl.rename (ν : Renaming) : Decl → Decl      -- every signature name, type and value
+
+/-- The last component of a generated recursor name (6.3): `rec`, or `rec_k` for `1 ≤ k`. -/
+def RecSuffix (s : String) : Prop := s = "rec" ∨ ∃ k : Nat, 1 ≤ k ∧ s = s!"rec_{k}"
+/-- `ν` sends the generated recursor names of the types `d` declares to those of their images. -/
+def RecStable (ν : Renaming) (d : Decl) : Prop :=
+  ∀ n ∈ d.formerNames, ∀ s, RecSuffix s → ν.f (.str n s) = .str (ν.f n) s
+
+/-- `P` holds the rows `C` under `ν`. -/
+def Hosts (P : Pred) (ν : Renaming) (C : List Row) : Prop := ∀ r ∈ C, r.rename ν ∈ P.rows
+
 /-- What the kernel establishes before it accepts `d` with rows `rs` after the entries `before`:
-the evidence of its checks, in every well-formed environment the safe rows before it denote. -/
+the evidence of its checks, in every well-formed environment that holds the rows `d` depends on,
+under any renaming of them. -/
 def Checks (before : List Entry) (d : Decl) (rs : List Row) : Prop :=
-  ∀ P : Pred, P.rows = logical before → Nonempty (CheckEv P d rs)
+  ∀ (P : Pred) (ν : Renaming), Hosts P ν (cone before d rs) → RecStable ν d →
+    Nonempty (CheckEv P (d.rename ν) (rs.map (·.rename ν)))
 
 inductive Call
   | declare (d : Decl) | flush | query (q : Query) | checkpoint | commit | rollback
@@ -241,6 +279,13 @@ inductive Step : K → Call → Outcome → K → Prop
 
 `Immediate d` holds of an inductive block, a quotient member, a mutual definition block and a flagged declaration; a safe constant is deferred. `RowsOf`, `CheckEv`, `Identical` and `Answers` are section 6. A refused step claims nothing about why the kernel refused; it says only what the state is afterwards, which is what the simulation has to match (`parse/transaction.rs:478-491` for the two poisoning calls; the plan's 3.4 for the others).
 
+**Why `Checks` speaks of every host.** `d.formerNames` is the names of the types an inductive declaration declares, and empty for the other kinds; `Decl.mentions` is the constants and projection owners of a declaration's types and values. Three later steps use a declaration's checks in an environment other than the one its run had: the consistency of a dependency-closed part ([stateful-layer-end.md](stateful-layer-end.md) 2.5), where the host is the part's environment and `ν` is `Renaming.id`; the import of a module section (milestone 6), where the host is the importing input's environment and `ν` is the relocation of the section's names; and `sound_of_inv` below, where the host has exactly the rows before the declaration. The evidence `CheckEv` is a set of judgments about the trees of `d` and of the rows it depends on, and a row is found by its name only, so it holds wherever those rows are, whatever they are called there, as long as the names the kernel itself spells stay (`Renaming.fixed`) and a renamed block's recursors are still the generated ones (`RecStable`). `RecStable` is a condition on the declaration's own types and not a field of `Renaming`, because a relocation can move a name `T` and leave an unrelated constant named `T.rec` where it is. The kernel's side of this is milestones 3 and 4: the engine's soundness motives are stated for every logical world that agrees with the run on the judgment's footprint (`L/Nbe/Motives.lean`, `MotiveEval`, `MotiveConv`: `∀ L : LogicalWorld, WorldAgreesC W g (Form.inputNames …) L → …`; *read*), and a logical world holds no names, so the hosts differ only in the map from the kernel's ids to model names.
+
+```lean
+theorem rename_id : (r : Row).rename .id = r            -- and for `Term`, `Decl`
+theorem cone_sublist : (cone before d rs).Sublist (logical before)
+```
+
 ```lean
 /-- The invariant of reachable states. -/
 structure Inv (k : K) : Prop where
@@ -260,7 +305,7 @@ theorem sound_of_inv : Inv k → Sound k
 
 **`sound_of_inv`.** Let `es := checkedPrefix k.entries`; it is `k.entries.take j` for some `j`, and every entry of it is checked. By induction on `i ≤ j` there is `P_i : Pred` with `P_i.rows = logical (k.entries.take i)`.
 - `i = 0`: `Pred.seed`, the environment `punitEnv` with no row: `EnvWF punitEnv`, the empty `Roles`, `RowsDenote` at `[]` (every clause is empty; `bound` holds because the only head is the seed), `ForallEnv` at the reflexive prefix.
-- `i + 1`: the entry `e` at `i` is checked, so `Inv.checks` gives `Checks (take i) e.decl e.rows`, and at `P_i` it gives `CheckEv P_i e.decl e.rows`. With `Inv.rows` the extension lemma of the entry's kind gives `P_{i+1}` with rows `P_i.rows ++ logical [e]`:
+- `i + 1`: the entry `e` at `i` is checked, so `Inv.checks` gives `Checks (take i) e.decl e.rows`, and at `P_i` and `Renaming.id` it gives `CheckEv P_i e.decl e.rows`: `Hosts P_i .id (cone …)` because the cone is a sublist of `logical (take i) = P_i.rows` (`cone_sublist`) and `Row.rename .id` is the identity (`rename_id`), and `RecStable .id` holds by `rfl`. With `Inv.rows` the extension lemma of the entry's kind gives `P_{i+1}` with rows `P_i.rows ++ logical [e]`:
 
 | Kind of `e.decl` | Extension lemma | Where |
 |---|---|---|
