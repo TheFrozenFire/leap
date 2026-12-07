@@ -1031,6 +1031,8 @@ pub struct Exts {
     module_data_objects: FxHashMap<(usize, bool), O>,
     /// Lazy value roots made and read ([`super::lazy_value`]).
     pub(super) lazy_values: super::lazy_value::LazyValues,
+    /// Persistent lasting `K_EXPR` handles for lazy constant-type roots first resolved in another runtime.
+    pub(super) foreign_lazy_types: FxHashMap<usize, lean_rt::obj::Ref<'static>>,
     /// The simp theorem tries' lazy root subtrees (`K_LAZY_TRIE`).
     pub(in crate::elab::lean_meta) lazy_tries: super::simp::trie::lazy::LazyTries,
     /// The extensions in `base` that are not persistent (their state is their initial state).

@@ -1002,6 +1002,13 @@ pub(super) fn discr_step_unchanged<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::
     match e.view(rt)? {
         ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_) => Ok(true),
         ExprView::Const(_) | ExprView::App(_) if !m.core_ctx.diag() => {
+            if m.ctx.custom_can_unfold_predicate().get().is_some() {
+                return Ok(false);
+            }
+            let mode = m.ctx.keyed_config().config().transparency();
+            if !matches!(mode, 1 | 2 | 4) {
+                return Ok(false);
+            }
             let Some(name) = head_const_name(rt, e)? else { return Ok(false) };
             let (env, info) = {
                 let core = m.core_state.get_owned();
@@ -1014,13 +1021,6 @@ pub(super) fn discr_step_unchanged<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::
             match info.borrow().view() {
                 V::InductInfo(_) | V::CtorInfo(_) | V::ThmInfo(_) | V::OpaqueInfo(_) | V::AxiomInfo(_) => Ok(true),
                 V::DefnInfo(_) => {
-                    if m.ctx.custom_can_unfold_predicate().get().is_some() {
-                        return Ok(false);
-                    }
-                    let mode = m.ctx.keyed_config().config().transparency();
-                    if !matches!(mode, 1 | 2 | 4) {
-                        return Ok(false);
-                    }
                     let native = super::syntax::native_name_ref(&mut rt.host, name.borrow());
                     let meta = &rt.elab().m;
                     let imported = meta.env().index_of(native).is_some_and(|i| i < meta.env().imported_len());

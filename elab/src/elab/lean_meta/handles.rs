@@ -1116,23 +1116,14 @@ pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<usize> {
 #[inline]
 pub fn proj<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize) -> R<Ref<'a>> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
-    let _holder;
-    let (target, k, d) = if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
-        // `e` is persisted, so `term` retains it in `lasting_ex` for the lifetime of `Handles`.
-        _holder = term(&mut rt.host, e);
-        let (_, d) = live(_holder.borrow().erase())?;
-        (_holder.borrow().erase(), K_EXPR, d)
-    } else {
-        let o = super::lazy_value::resolve(rt, o)?;
-        if !o.is_external() { return Ok(o.field(i)); }
-        let (k, d) = live(o)?;
-        (o, k, d)
-    };
+    let o = super::lazy_value::resolve(rt, o)?;
+    if !o.is_external() { return Ok(o.field(i)); }
+    let (k, d) = live(o)?;
     if (k == K_EXPR || k == K_LEVEL) && i < 4 {
         let field = rt.host.hs.slot(d).fields[i];
         if field != 0 { return Ok(unsafe { Ref::from_raw(field as O) }); }
     }
-    proj_uncached(rt, target, i, k, d).map(|r| unsafe { Ref::from_raw(r) })
+    proj_uncached(rt, o, i, k, d).map(|r| unsafe { Ref::from_raw(r) })
 }
 
 /// Materialize a handle field, including the constants map's current-module projection.
@@ -1258,11 +1249,7 @@ pub(super) fn literal<C: Core>(h: &mut MetaHost<C>, e: Expr, n: E) -> Obj {
 
 /// `sproj[n, off]` on a handle: the cached `data` (offset 0), a binder's `BinderInfo` or a let's `nonDep`
 /// (offset 8).
-pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, n: usize, off: usize) -> R<u64> {
-    if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
-        let handle = term(&mut rt.host, e);
-        return sproj(rt, handle.borrow().erase(), n, off);
-    }
+pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, _n: usize, off: usize) -> R<u64> {
     let o = super::lazy_value::resolve(rt, o)?;
     if !o.is_external() {
         let n = o.num_objs();
@@ -1360,10 +1347,6 @@ pub fn expr_range<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u32> {
 
 /// Lean's `Expr.data` of a term, a handle or one of Lean's objects.
 pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
-    if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
-        let handle = term(&mut rt.host, e);
-        return expr_data(rt, handle.borrow().erase());
-    }
     let o = super::lazy_value::resolve(rt, o)?;
     if !o.is_external() {
         return Ok(o.scalar_field::<u64>(o.num_objs(), 0));
@@ -1406,10 +1389,6 @@ pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
 /// be handles still.
 pub fn native_term<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<Obj> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
-    if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
-        let handle = term(&mut rt.host, e);
-        return native_term(rt, handle.borrow().erase());
-    }
     let o = super::lazy_value::resolve(rt, o)?;
     if !o.is_external() { return Ok(o.to_owned()); }
     let (k, _) = live(o)?;
