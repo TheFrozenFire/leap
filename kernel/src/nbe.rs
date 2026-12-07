@@ -1199,14 +1199,8 @@ impl<'v, 'a> View<'v, 'a> {
     fn meta(self, e: Expr) -> Meta {
         match self.meta.get(e as usize) {
             Some(&m) => m,
-            None => self.meta_slow(e),
+            None => self.t.meta_at(e),
         }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn meta_slow(self, e: Expr) -> Meta {
-        self.t.meta_at(e)
     }
 
     /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
@@ -1219,14 +1213,8 @@ impl<'v, 'a> View<'v, 'a> {
     fn node_ref(self, e: Expr) -> &'v Node {
         match self.nodes.get(e as usize) {
             Some(n) => n,
-            None => self.node_ref_slow(e),
+            None => &self.t.nodes[e as usize],
         }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn node_ref_slow(self, e: Expr) -> &'v Node {
-        &self.t.nodes[e as usize]
     }
 
     #[inline(always)]
