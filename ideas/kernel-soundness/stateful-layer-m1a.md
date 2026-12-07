@@ -553,9 +553,9 @@ Combining `K_sound` (`Sound k.flushed`) with `Answers k.flushed.entries q ans` i
 theorem K_sound (h : Inv k) : ∃ P : Pred, P.rows = logical (checkedPrefix k.entries)
 
 /-- If every safe axiom row of the checked prefix is one of the three standard axioms at its
-canonical statement, the environment is consistent. -/
+canonical statement, no closed term of the environment has type `∀ P : Prop, P` (which implies `P.E.Con`). -/
 theorem K_consistent (h : Inv k) (P : Pred) (hP : P.rows = logical (checkedPrefix k.entries))
-    (hax : StandardAxioms P) : P.E.Con
+    (hax : StandardAxioms P) : ¬ ∃ e : Expr P.ζ 0 0, P.E[.nil] ⊢ e : .falseTy
 ```
 
 `StandardAxioms P` is a property of the rows, stated in the model: each row of kind `axiom` is named `propext`, `Quot.sound` or `Classical.choice`, and its type reads as the formula the validity lemmas are stated for (`quotSound_valid`, `propext_valid`, `classicalChoice_valid`, `M/SetSemantics/Consistency/Axioms.lean`), at the roles of `Eq`, `Iff`, `Nonempty` and the quotient. It is a hypothesis about what the user declared, not about the kernel. The proof is the model fold: `Env.Model.extend`-style induction along `P.pre` from the seed's model, using `P.supported` at each non-axiom entry (`Extend.setSupported`, `Extension.lean:152`) and the validity lemma at each axiom entry; then `E.Con` from the model (`M/SetSemantics/Soundness.lean`). It uses the metatheory's axiom of inaccessible cardinals and nothing else outside Lean's three.

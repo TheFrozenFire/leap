@@ -816,10 +816,9 @@ def Decl.mentions : Decl → List Name
       types.flatMap fun t => t.sig.type.mentions ++ t.ctors.flatMap (·.sig.type.mentions)
   | .mutualDefs defs _ => defs.flatMap fun m => m.sig.type.mentions ++ m.value.mentions
 
-/-- `d` declares `n`: a name it submits, or a recursor generated for an inductive declaration
-(`T.rec` for each type, `T₀.rec_k` under the first type for a block with nested occurrences). -/
-def Decl.declares (d : Decl) (n : Name) : Prop :=
-  n ∈ d.sigs.map (·.name) ∨
+/-- `d` can generate recursor name `n` (`T.rec` for a type `T` of `d`, or `T₀.rec_k` under the
+first type for a block with nested occurrences). -/
+def Decl.declaresRec (d : Decl) (n : Name) : Prop :=
   match d with
   | .inductive _ types =>
       (∃ t ∈ types, n = .str t.sig.name "rec") ∨
@@ -833,10 +832,15 @@ def spelledNames : List Name :=
    `Nat, `Nat.succ, `Nat.zero, `Nonempty, `Quot, `Quot.mk, `String, `String.ofList, `True, `autoParam,
    `eagerReduce, `optParam, `outParam, `semiOutParam]
 
-/-- `ds'` is a part of `ds` closed under dependency: every name a safe declaration of `ds'` mentions is
-declared in `ds'`, and `ds'` has every declaration of `ds` that declares a spelled name. -/
+/-- `ds'` is a part of `ds` closed under dependency: for every name `n` a safe declaration of `ds'`
+mentions, any declaration of `ds` that explicitly submits `n` is in `ds'` (ruling out omitting an
+explicit `Foo.rec_k` in favour of an unrelated inductive `Foo`), and `n` is either explicitly
+submitted or a generated recursor of an inductive block in `ds'`; and `ds'` has every declaration
+of `ds` that declares a spelled name. -/
 def DepClosed (ds ds' : List Decl) : Prop :=
-  (∀ d ∈ ds', d.safe = true → ∀ n ∈ d.mentions, ∃ d₀ ∈ ds', d₀.declares n) ∧
+  (∀ d ∈ ds', d.safe = true → ∀ n ∈ d.mentions,
+    (∀ d₀ ∈ ds, n ∈ d₀.sigs.map (·.name) → d₀ ∈ ds') ∧
+    ((∃ d₀ ∈ ds', n ∈ d₀.sigs.map (·.name)) ∨ ∃ d₀ ∈ ds', d₀.declaresRec n)) ∧
   (∀ d ∈ ds, (∃ n ∈ d.sigs.map (·.name), n ∈ spelledNames) → d ∈ ds')
 
 private def c (n : Name) (us : List ULevel) : Term := .const n us
@@ -874,8 +878,10 @@ def StandardAxioms (ds : List Decl) : Prop :=
     (∃ u, s.name = `Classical.choice ∧ s.params = [u] ∧ s.type = choiceType u) ∨
     (∃ u, s.name = `Quot.sound ∧ s.params = [u] ∧ s.type = quotSoundType u)
 
-/-- No closed term has type `∀ P : Prop, P` (`Env.Con`, `M/Typing/Env/Defs.lean:117`). -/
-def Consistent {ζ : Sigs} (E : Env ζ) : Prop := E.Con
+/-- No closed term has type `∀ P : Prop, P` (`Expr.falseTy`, `M/SetSemantics/Soundness.lean:242`,
+strictly stronger than `Env.Con` which only asks that some closed type be uninhabited). -/
+def Consistent {ζ : Sigs} (E : Env ζ) : Prop :=
+  ¬ ∃ e : Expr ζ 0 0, E[.nil] ⊢ e : .falseTy
 
 end Leap.Statement
 ```
@@ -906,7 +912,7 @@ Every element of the signed statement ([kernel-end-statement.md](kernel-end-stat
 | 13 | **Call alphabet, consumer coverage (`LeapAlphabet b`, `InventoryModeled b`), `M1`–`M4` slices, NDJSON reader** (§1.1, §6) | **(i) + (iii)** | **Gained in Part 1 (§1.1):** build-coverage check that every kernel ABI entry called by leap's elaborator and CLI belongs to `Call` (and the NDJSON reader joins `Call` when its alphabet is added). The four internal slices `M1 ⊆ M2 ⊆ M3 ⊆ M4` are proof staging and are not needed in the end statement itself. |
 | 14 | **Caller `Live p` premise and interim `InHouseShellOps`** (§1.1, §4.2, §5.2) | **(ii)** | Deliberately absent from Part 1 (§1.5): the theorem targets the final statement (no `InHouseShellOps`) and takes no `Live` premise on the caller (closed per [stateful-layer-premises.md](stateful-layer-premises.md) E2 by proving out-of-range handles do not return normally, adding bounds checks where missing). |
 | 15 | **Query local-context and operand-typing qualifiers** (§4.1 `QueryPost`) | **(i)** | **Gained in Part 1 (§1.4 item 3):** explicitly qualify the three queries by "under every well-formed reading of the first `n` binders" (since `parse/query.rs:3` does not type-check the local context) and, for `whnfUnder`/`defEqUnder`, well-typed input term(s) — without which item 3 would be false of the real kernel. |
-| 16 | **Consistency premises (`ModeledPrefix`, `S`, `ext`, `m₀`, axiom witnesses `hv`) and bidirectional `AxiomLedger`** (§3.3, §7) | **(ii)** | Part 1 eliminates every caller-supplied binder from signed §7 (`S`, `ext`, `m₀`, non-axiom support, `hv`): non-axiom support is proved internally (with the zero-capable nested check of `m1c`), the bidirectional axiom ledger is "every axiom of `E` is an axiom declaration of `ds`" (§1.4 item 2), and consistency is stated for `StandardAxioms` (`propext`, `Quot.sound`, `Classical.choice`). As §1.5 notes, clause 4 as stated is vacuous on builds that include Lean's prelude (`sorryAx`); per-cone clause 4′ (§1.5) is the version that covers real builds. |
+| 16 | **Consistency premises (`ModeledPrefix`, `S`, `ext`, `m₀`, axiom witnesses `hv`) and bidirectional `AxiomLedger`** (§3.3, §7) | **(ii)** | Part 1 eliminates every caller-supplied binder from signed §7 (`S`, `ext`, `m₀`, non-axiom support, `hv`): non-axiom support is proved internally (with the zero-capable nested check of `m1c`), the bidirectional axiom ledger is "every axiom of `E` is an axiom declaration of `ds`" (§1.4 item 2), and clause 4 states per-part consistency (`DepClosed` + `StandardAxioms` → `Consistent`, covering real builds that include Lean's prelude `sorryAx`, §1.5). |
 | 17 | **Internal physical & world-family machinery (`Journal`, `PhysicalAt`, `CutOK`, `WorldFamily`, `BindingTableAt`, captured arenas, `HostState`)** (§1.3, §2.1, §3.3, §4.1) | **(iii)** | These are internal proof structures (what `Model.K`, `Rep`, and `RepFailed` handle inside the proof). Every genuine soundness property they guarded — handle stability, no dropped/altered declarations, pre-rollback query anchoring, axiom accounting, recursor rule shape — is stated directly in leap's terms by `Readable`, `accepted`, `Realizes`, and `AnswerHolds`. |
 
 ## Part 3. Why the signed statement has the shape it has
