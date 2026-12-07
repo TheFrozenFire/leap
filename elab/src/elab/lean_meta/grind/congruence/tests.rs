@@ -1,6 +1,10 @@
 use super::*;
 use super::super::super as boundary;
-use boundary::frame::Owned;
+
+struct Owned(O);
+impl Drop for Owned {
+    fn drop(&mut self) { dec(self.0); }
+}
 
 type Native = crate::meta::Meta;
 use super::super::super::handles::tags::{APP, CONST, FORALL};

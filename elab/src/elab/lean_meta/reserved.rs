@@ -93,7 +93,9 @@ lean_rt::prim! {
     fn execute_reserved_name_action[C: Core](rt: MetaHost<C>) for lean_rt::overrides::ExecuteReservedNameAction => (lname, cctx, csref, w) -> Obj<IoResult<Any>> {
         let name = native_name_ref(&mut rt.host, lname.borrow());
         let core_env = super::boundary::state_env(csref);
-        if let Some(made) = rt.elab().realization_of(name) && super::env::hidden(rt, super::env::Env::of(super::boundary::lent(core_env))?, name) {
+        let checked_env = super::env::Env::of(core_env.borrow())?;
+        if let Some(made) = rt.elab().realization_of(name) && super::env::hidden(rt, checked_env, name) {
+            drop(core_env);
             super::layers::prepare_caller(rt, csref)?;
             super::env::replayed_constants(rt, &made, csref)?;
             publish_congr_kinds(rt, csref, name)?;
@@ -104,9 +106,11 @@ lean_rt::prim! {
             e.m.find(name).is_none() && e.reserved_name(name).is_some()
         };
         let parent = rt.elab().m.st_ref().names.prefix(name);
-        if !native || super::env::hidden(rt, super::env::Env::of(super::boundary::lent(core_env))?, parent) {
+        if !native || super::env::hidden(rt, checked_env, parent) {
+            drop(core_env);
             return rt.fallback_fn((lname, cctx, csref, w));
         }
+        drop(core_env);
         match realize(rt, cctx, csref, |e| e.realize_reserved(name))? {
             Ok(()) => {
                 publish_congr_kinds(rt, csref, name)?;
@@ -129,14 +133,15 @@ fn publish_congr_kinds<C: Core>(rt: &mut Rt<MetaHost<C>>, csref: CoreRef<'_>, na
 /// Whether a native unfolding query of `name` runs natively in the calling environment, including the declarations
 /// that the pointwise and constant equations realize on this branch.
 fn unfolds_natively<C: Core>(rt: &mut Rt<MetaHost<C>>, name: Name, csref: CoreRef<'_>) -> bool {
-    let core_env = super::boundary::state_env(csref);
-    rt.elab().m.find(name).is_some() && !super::env::hidden(rt, super::env::Env::lean(super::boundary::lent(core_env)), name)
+    rt.elab().m.find(name).is_some() && !csref.with_value(rt, |st| super::env::hidden(rt, super::env::Env::lean(st.env()), name))
 }
 
 /// Whether the engine answers an equation query of `name` in the caller's environment.
 fn eqns_natively<C: Core>(rt: &mut Rt<MetaHost<C>>, name: Name, csref: CoreRef<'_>) -> bool {
-    let env = super::boundary::state_env(csref);
-    super::file_build() && super::env::Env::lean(super::boundary::lent(env)).engine() && !super::env::hidden(rt, super::env::Env::lean(super::boundary::lent(env)), name)
+    super::file_build() && csref.with_value(rt, |st| {
+        let env = super::env::Env::lean(st.env());
+        env.engine() && !super::env::hidden(rt, env, name)
+    })
 }
 
 lean_rt::prim! {
@@ -192,8 +197,7 @@ lean_rt::prim! {
 /// (`eqnsExt`'s `mapInv`, the engine's registry), in an environment the engine's `getEqnsFor?` serves; `None` there
 /// for Lean's own reading.
 fn eqn_thm_owner<C: Core>(rt: &mut Rt<MetaHost<C>>, thm: Ref<'_, LName>, csref: CoreRef<'_>) -> Option<Option<Name>> {
-    let env = super::boundary::state_env(csref);
-    if !super::file_build() || !super::env::Env::lean(super::boundary::lent(env)).engine() {
+    if !super::file_build() || !csref.with_value(rt, |st| super::env::Env::lean(st.env()).engine()) {
         return None;
     }
     let thm = native_name_ref(&mut rt.host, thm);

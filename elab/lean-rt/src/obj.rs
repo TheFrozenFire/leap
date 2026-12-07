@@ -3150,6 +3150,19 @@ impl<'a> Ref<'a> {
     pub fn as_array(self) -> Option<Ref<'a, crate::view::Array<Any>>> {
         (self.object_kind() == ObjKind::Array).then_some(Ref(self.0, std::marker::PhantomData))
     }
+
+    /// The value as an `ST.Ref σ Any`, when it is a mutable cell.
+    #[inline(always)]
+    pub fn as_any_ref(self) -> Option<Ref<'a, crate::view::StRef<Any>>> {
+        (self.object_kind() == ObjKind::Ref).then_some(Ref(self.0, std::marker::PhantomData))
+    }
+
+    /// The value as an `ST.Ref σ T`, checking that it is a cell whose current value has shape `T`.
+    pub fn as_st_ref<T: crate::verified::Shape>(self) -> Result<Ref<'a, crate::view::StRef<T>>, String> {
+        let cell = self.as_any_ref().ok_or_else(|| format!("an ST.Ref: {:?}", self.object_kind()))?;
+        cell.get_owned().borrow().downcast::<T>()?;
+        Ok(Ref(self.0, std::marker::PhantomData))
+    }
 }
 
 impl Obj<crate::view::Array<Any>> {

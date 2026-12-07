@@ -31,11 +31,10 @@ fn encode<C: Core>(rt: &mut Rt<MetaHost<C>>, events: Reduction) -> lean_rt::inte
     Ok(Obj::<lean_rt::views::LeapNativeDiagnostics>::new(unfolded, axioms, heuristics, instances, Obj::array_of(pending.into_iter())))
 }
 
-pub(super) fn publish<C: Core>(rt: &mut Rt<MetaHost<C>>, cell: O, reduction: Reduction) -> lean_rt::interp::R<()> {
+pub(super) fn publish<C: Core>(rt: &mut Rt<MetaHost<C>>, cell: Ref<'_, lean_rt::view::StRef<lean_rt::views::MetaState>>, reduction: Reduction) -> lean_rt::interp::R<()> {
     if reduction.is_empty() { return Ok(()); }
     let events = encode(rt, reduction)?;
-    super::boundary::lent_cell::<lean_rt::views::MetaState>(cell)
-        .take_with(rt, |rt, st| Ok((lean_rt::calls::add_native_diagnostics(rt, st, events.borrow())?, ())))
+    cell.take_with(rt, |rt, st| Ok((lean_rt::calls::add_native_diagnostics(rt, st, events.borrow())?, ())))
 }
 
 /// A fresh interpreted frame carries its unreported events back to the enclosing native state.

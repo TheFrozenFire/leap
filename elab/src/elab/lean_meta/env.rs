@@ -1344,8 +1344,8 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
         return Ok(env);
     }
     // A frame entered for the Lean code the native elaborator runs for shares that code's constants.
-    let own = rt.host.core_state.get().map(|state| {
-        super::boundary::lent_cell::<lean_rt::views::CoreState>(state).with_value(rt, |st| Env::lean(st.env()).constants().to_owned())
+    let own = rt.host.core_state().map(|state| {
+        state.borrow().with_value(rt, |st| Env::lean(st.env()).constants().to_owned())
     });
     let consts = match own {
         Some(own) if constants_data(own.borrow()) == rt.host.exts.current_epoch => own,
@@ -1422,28 +1422,28 @@ impl BranchExtensionStates {
             let s = if pending_records(rt, i) { catch_up(rt, i, s).map_err(tr)? } else { s };
             scope_catch_up(rt, i, s).map_err(tr)?;
         }
-        let mut roots = Vec::new();
+        let mut roots: Vec<State> = Vec::new();
         let mut indices = FxHashMap::default();
-        let mut add = |o: O| *indices.entry(o as usize).or_insert_with(|| {
+        let mut add = |s: State| *indices.entry(s.0 as usize).or_insert_with(|| {
             let index = roots.len();
-            roots.push(o);
+            roots.push(s);
             index
         });
         let mut base = Vec::new();
         for i in carried {
-            if let Some(s) = rt.host.exts.base.get(&i) { base.push((i, add(s.0))); }
+            if let Some(s) = rt.host.exts.base.get(&i) { base.push((i, add(s.clone()))); }
         }
         let mut current_states = Vec::new();
-        for (i, s) in realize::version_states(rt, current) { current_states.push((i, add(s.0))); }
+        for (i, s) in realize::version_states(rt, current) { current_states.push((i, add(s))); }
         let checked_is_current = checked_version == current;
         let mut checked_states = Vec::new();
         if !checked_is_current {
-            for (i, s) in realize::version_states(rt, checked_version) { checked_states.push((i, add(s.0))); }
+            for (i, s) in realize::version_states(rt, checked_version) { checked_states.push((i, add(s))); }
         }
         let local_decls = rt.local_decls();
         let refused = local_decls.refused().iter().map(|&(id, _)| id).collect();
-        let roots: Vec<_> = roots.iter().map(|&o| super::boundary::lent(o)).collect();
-        let graph = super::proof_graph::BranchLeanGraph::capture(rt, &roots, &refused)?;
+        let root_refs: Vec<_> = roots.iter().map(|s| s.ref_handle()).collect();
+        let graph = super::proof_graph::BranchLeanGraph::capture(rt, &root_refs, &refused)?;
         Ok(Self { local_decls, graph, base, current: current_states, checked: checked_states,
             checked_is_current, checked_constants,
             scope_len: rt.host.exts.scope_log.len() })
@@ -2573,7 +2573,7 @@ fn state_epoch<C: Core, S: EnvState>(rt: &Rt<H<C>>, state: Ref<'_, lean_rt::view
 
 /// Whether `state` is the Core state the native elaborator runs in.
 fn is_running_state<C: Core>(rt: &Rt<H<C>>, state: CoreRef<'_>) -> bool {
-    rt.host.core_state.get().is_some_and(|s| s as usize == state.addr())
+    rt.host.core_state().is_some_and(|s| s.borrow().addr() == state.addr())
 }
 
 /// Lean code added the constants `names` (`addDecl`, `mkAuxTheorem`): a new constants epoch, the environment in the
@@ -2608,8 +2608,8 @@ pub fn replayed_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state: Cor
 /// elaborator works in: the Core state of the Lean code it runs for, else its current constants epoch, which a child
 /// epoch binding the ones it does not see extends, as `realizeConst`'s replay binds them in its caller's.
 pub(super) fn replayed_natively<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) -> R<()> {
-    if let Some(state) = rt.host.core_state.get() {
-        replayed_constants(rt, names, super::boundary::lent_cell(state))?;
+    if let Some(state) = rt.host.core_state() {
+        replayed_constants(rt, names, state.borrow())?;
         return Ok(());
     }
     let epoch = rt.host.exts.current_epoch;
@@ -2689,8 +2689,8 @@ pub(super) fn frame_ended<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>) -> R<()> {
     }
     // The Lean code the native elaborator runs the frame for shares its Core state: what the frame keeps is in that
     // state's environment from now on, which what the native elaborator adds next extends.
-    if let Some(state) = rt.host.core_state.get() {
-        adopt_constants(rt, super::boundary::lent_cell(state), checked)?;
+    if let Some(state) = rt.host.core_state() {
+        adopt_constants(rt, state.borrow(), checked)?;
     }
     Ok(())
 }
@@ -2946,9 +2946,8 @@ pub fn forwarded_effects<C: Core>(rt: &mut Rt<H<C>>, before: ForwardedStart, nam
 
 /// Use the caller's explicit extension states when a forwarded command runs Lean code.
 pub(super) fn with_forwarded_extensions<C: Core, T>(
-    rt: &mut Rt<H<C>>, env: Env<'_>, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
+    rt: &mut Rt<H<C>>, states: State, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
 ) -> R<(T, State)> {
-    let states = State::of(env.exts());
     let outer = rt.host.exts.forwarded_exts.replace(states);
     rt.host.exts.envs.clear();
     let result = f(rt);
@@ -2963,8 +2962,8 @@ pub(super) fn with_forwarded_extensions<C: Core, T>(
 pub(super) fn with_caller_extensions<C: Core, T>(
     rt: &mut Rt<H<C>>, state: CoreRef<'_>, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
 ) -> R<T> {
-    let env = state.get_owned().borrow().env().to_owned();
-    let (value, states) = with_forwarded_extensions(rt, Env::of(env.borrow())?, f)?;
+    let states = state.with_value(rt, |st| Env::of(st.env()).map(|e| State::of(e.exts())))?;
+    let (value, states) = with_forwarded_extensions(rt, states, f)?;
     let changed = state.with_value(rt, |st| Env::of(st.env()).map(|e| e.exts()).map(|exts| !exts.same(states.ref_handle())))?;
     if changed {
         let owner = rt.tasks.owner_id();
@@ -4879,8 +4878,8 @@ impl<C: Core> crate::elab::Elab<C> {
         let rt = &mut meta.rt;
         let result = (|| -> R<()> {
             let module = rt.elab().module;
-            let env = match rt.host.core_state.get() {
-                Some(cell) => super::boundary::lent_cell::<lean::CoreState>(cell).with_value(rt, |st| State::of(st.env())),
+            let env = match rt.host.core_state() {
+                Some(cell) => cell.borrow().with_value(rt, |st| State::of(st.env())),
                 None => environment(rt, module)?,
             };
             let idx = aux_lemmas_ext_index(rt)?;
@@ -5257,8 +5256,8 @@ fn holds_records<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, module: &str, since: 
 }
 
 /// A saved journal owns the Lean objects that cannot be reconstructed from a native record.
-pub(super) fn retain_record_entries<C: Core>(rt: &mut Rt<H<C>>, record: &super::Logged, entries: super::frame::Owned) -> R<()> {
-    let lasting = State::from(realize::owned(rt, super::boundary::lent(entries.0))?);
+pub(super) fn retain_record_entries<C: Core>(rt: &mut Rt<H<C>>, record: &super::Logged, entries: Obj<lean_rt::view::Array<Any>>) -> R<()> {
+    let lasting = State::from(realize::owned(rt, entries.borrow().erase())?);
     assert!(record.lean_entries.set(lasting).is_ok(), "a journal entry owns one Lean payload");
     Ok(())
 }
@@ -8010,7 +8009,7 @@ fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Option<InductDe
 /// `IO.CancelToken` is an optional token whose `setRef` Lean's `checkInterrupted` reads.
 fn cancel_token_set(cancel: Ref<'_>) -> bool {
     // The token's `IO.Ref Bool`.
-    !cancel.is_scalar() && super::boundary::io_ref::<Any>(cancel.field(0).field(1)).get_owned().borrow().unbox() != 0
+    !cancel.is_scalar() && cancel.field(0).field(1).as_any_ref().is_some_and(|c| c.get_owned().borrow().unbox() != 0)
 }
 
 lean_rt::prim! {
@@ -8797,7 +8796,6 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
                     .map(|pair| (pair.fst().as_str().to_owned(), pair.snd().to_owned())).collect();
                 drop(records);
                 for (record, entries) in pairs {
-                    let entries = super::frame::Owned(entries.into_raw());
                     let elab = rt.elab();
                     let record = crate::record::Record::from_json(&mut elab.m.st().names, &crate::json::J::parse(&record))
                         .map_err(|e| lean_rt::interp::Trap(format!("realization metadata: {e}")))?;
@@ -8844,7 +8842,7 @@ fn registry_array<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], source_name: &str) -> R
         rt.find_str(source_name).expect("attribute registry reference")
     };
     let reference = rt.call_objs(source, Vec::new())?;
-    let input = State::from(super::boundary::io_ref::<Any>(reference.borrow()).get_owned());
+    let input = State::from(reference.borrow().as_any_ref().ok_or_else(|| lean_rt::interp::Trap("registry ref".into()))?.get_owned());
     drop(reference);
     if let Some(cached) = rt.host.exts.registries.get(&f)
         && cached.input.0 == input.0
@@ -9401,7 +9399,7 @@ mod import_tests {
                 let f = rt.find_str(name).unwrap();
                 let source = rt.find_str(source).unwrap();
                 let reference = rt.call_objs(source, Vec::new()).unwrap();
-                let cell = crate::elab::lean_meta::boundary::io_ref::<Any>(reference.borrow());
+                let cell = reference.borrow().as_any_ref().unwrap();
                 let original = cell.get_owned();
                 for phase in 0..3 {
                     if phase == 1 {

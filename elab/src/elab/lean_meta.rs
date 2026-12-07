@@ -225,7 +225,7 @@ pub struct MetaHost<C: Core> {
     /// tactic the native elaborator runs in turn continues. A shared cell: the native elaborator reads it through the
     /// meta layer's own handle (`Meta::get`) while a primitive's `&mut Rt` is live, which a store through that
     /// reference does not reach.
-    core_state: std::rc::Rc<std::cell::Cell<Option<O>>>,
+    core_state: std::rc::Rc<std::cell::RefCell<Option<Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>>>>,
     /// What the latest environments of Lean code have beyond the module's (`overlay`).
     overlays: overlay::Cache,
     /// Realizations in progress (`realizeConst`): the older declaration being realized for, or None for
@@ -263,7 +263,7 @@ pub struct MetaHost<C: Core> {
     /// and the native message scope to resume when it returns.
     /// Per engine call from Lean code: the name generator mark, Core state, message scope and the engine's own
     /// recursion depth, restored on exit.
-    fresh_marks: Vec<(u64, O, messages::SavedScope, crate::core::RecursionDepth)>,
+    fresh_marks: Vec<(u64, Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>, messages::SavedScope, crate::core::RecursionDepth)>,
     message_scope: Option<messages::Caller>,
     formatting_message: bool,
     /// While native code logs a Lean exception's message: the live environment it was thrown in, which the logged
@@ -304,6 +304,19 @@ pub struct MetaHost<C: Core> {
     /// `Macro.State.expandedMacroDecls` of the running expansion: the macros the macro code expanded through
     /// `expandMacro?` (non-builtin ones), which `liftMacroM` records once the expansion succeeds.
     expanded_macro_decls: Vec<crate::name::Name>,
+}
+
+impl<C: Core> MetaHost<C> {
+    pub(super) fn core_state(&self) -> Option<Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>> {
+        self.core_state.borrow().clone()
+    }
+
+    pub(super) fn replace_core_state(
+        &self,
+        state: Option<Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>>,
+    ) -> Option<Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>> {
+        self.core_state.replace(state)
+    }
 }
 
 
@@ -365,7 +378,7 @@ struct TaskCalls<C: Core> {
     core_depth: u32,
     simp_runs: Vec<simp::ActiveRun>,
     parsing: parser::Parsing<C>,
-    core_state: Option<O>,
+    core_state: Option<Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>>,
     info_conv: Option<Box<info::Conv>>,
     realizing: Vec<Option<crate::name::Name>>,
     command: bool,
@@ -376,7 +389,7 @@ struct TaskCalls<C: Core> {
     eval_envs_held: Vec<Obj>,
     term_states: boundary::TermStates,
     unfold_failure: Option<String>,
-    fresh_marks: Vec<(u64, O, messages::SavedScope, crate::core::RecursionDepth)>,
+    fresh_marks: Vec<(u64, Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>, messages::SavedScope, crate::core::RecursionDepth)>,
     message_scope: Option<messages::Caller>,
     forward_depth: usize,
     forwarded_parser_entries: Vec<Obj<ForwardedParserEntry>>,
@@ -478,7 +491,7 @@ impl<C: Core> TaskContext<C> {
         fields!(tasks, core_depth, simp_runs, parsing, info_conv, realizing, command, command_aux, adds_native, eval_envs,
             eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth, forwarded_parser_entries);
         // Native code holds the cell; the task's Lean caller is its value.
-        c.core_state = h.core_state.replace(c.core_state);
+        c.core_state = h.replace_core_state(c.core_state.take());
         // The engine's view of the module's constants is the running native call's.
         h.elab_held().m.swap_branch_view(&mut c.branch_view);
         let e = &mut self.elaboration;
@@ -676,7 +689,7 @@ type Records = im::HashMap<String, RecordLog, rustc_hash::FxBuildHasher>;
 /// counters remain live when its environment is restored.
 pub(in crate::elab) struct EnvironmentCheckpoint {
     records: Records,
-    runtime: Option<(env::Checkpoint, Option<(O, env::State)>)>,
+    runtime: Option<(env::Checkpoint, Option<(usize, env::State)>)>,
 }
 
 /// What the module's environment objects read live at one point: they have the live extension view (version 0), whose
@@ -711,7 +724,10 @@ impl LiveEnvironment {
 pub(in crate::elab) fn environment_checkpoint<C: Core>() -> EnvironmentCheckpoint {
     let runtime = if !Meta::<C>::loaded() { None } else {
         let mut m = Meta::<C>::enter_alone().expect("a loaded meta layer");
-        let core_env = m.rt.host.core_state.get().map(|cell| (cell, env::State::retain(boundary::lent_cell::<lean_rt::views::CoreState>(cell).get(&m.rt).env().raw())));
+        let core_env = m.rt.host.core_state().map(|cell| {
+            let env = cell.borrow().with_value(&m.rt, |st| env::State::of(st.env()));
+            (cell.borrow().addr(), env)
+        });
         Some((env::checkpoint(&mut m.rt.host.exts), core_env))
     };
     EnvironmentCheckpoint { records: RECORDS.with(|r| r.borrow().clone()), runtime }
@@ -729,8 +745,9 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
             (Some(m), Some((view, core_env))) => {
                 env::checkpoint_is_current(&m.rt.host.exts, view) && match core_env {
                     None => true,
-                    Some((cell, env)) => m.rt.host.core_state.get() != Some(*cell)
-                        || boundary::lent_cell::<lean_rt::views::CoreState>(*cell).get(&m.rt).env().raw() == env.0,
+                    Some((addr, env)) => m.rt.host.core_state().is_none_or(|cell| {
+                        cell.borrow().addr() != *addr || cell.borrow().with_value(&m.rt, |st| st.env().same(env.ref_handle()))
+                    }),
                 }
             }
         };
@@ -751,11 +768,12 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
         env::rewind_versions(&mut m.rt.host.exts, first);
     }
     env::retire_rolled_back(&mut m.rt.host.exts, removed);
-    if let Some((_, Some((cell, env)))) = &saved.runtime
-        && m.rt.host.core_state.get() == Some(*cell)
+    if let Some((_, Some((addr, env)))) = &saved.runtime
+        && let Some(cell) = m.rt.host.core_state()
+        && cell.borrow().addr() == *addr
     {
         let env = env.ref_handle().to_owned();
-        boundary::lent_cell::<lean_rt::views::CoreState>(*cell).modify(&mut m.rt, |st| {
+        cell.borrow().modify(&mut m.rt, |st| {
             let mut st = st.into_mut();
             st.set_env(env);
             (st.into_obj(), ())
@@ -815,7 +833,7 @@ pub fn note_record(names: &crate::name::Names, r: &crate::record::Record) {
 /// (`LeapMeta.newRecords`).
 struct LeanRecord {
     record: String,
-    entries: frame::Owned,
+    entries: Obj<lean_rt::view::Array<Any>>,
 }
 
 /// Log a record the native elaborator made for module `module` of a file build (or stock's, for a module that
@@ -892,13 +910,12 @@ pub fn drop_records(module: &str) {
 /// Take up what Lean code changed in the extensions of the environment it ran in, from `env0_root` to `env1` (borrowed):
 /// the records of the extensions the engine takes up as records, its own from now on (`newRecords`, which reads the
 /// entries `env0_root` had), and the states of the others, carried as the module's (`env::carry`).
-fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: O) -> Result<Vec<LeanRecord>, String> {
-    let checked = env::Env::of(boundary::lent(env1)).map_err(|lean_rt::interp::Trap(t)| t)?;
-    let env1_held = env::State::retain(env1);
+fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: Ref<'_>) -> Result<Vec<LeanRecord>, String> {
+    let checked = env::Env::of(env1).map_err(|lean_rt::interp::Trap(t)| t)?;
+    let env1_held = env::State::of(env1);
     let tr = |Trap(t)| format!("meta layer: {t}");
-    let env0 = env0_root.0;
-    let changed = env::changed_extensions(rt, boundary::lent(env0), env::Env::lean(boundary::lent(env1))).map_err(tr)?;
-    let plain = env::changed_plain_extensions(rt, boundary::lent(env0), checked).map_err(tr)?;
+    let changed = env::changed_extensions(rt, env0_root.ref_handle(), checked).map_err(tr)?;
+    let plain = env::changed_plain_extensions(rt, env0_root.ref_handle(), checked).map_err(tr)?;
     if changed.is_empty() && plain.is_empty() {
         return Ok(Vec::new());
     }
@@ -929,14 +946,14 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
         Vec::new()
     };
     taken.extend(rest.iter().filter(|c| KEPT_RECORDED_EXTENSIONS.contains(&c.0.as_str())).cloned());
-    let out = new_records(rt, env0_root, boundary::lent(env1), &taken).map_err(tr)?;
+    let out = new_records(rt, env0_root, env1, &taken).map_err(tr)?;
     // A local attribute changes the scoped state without producing a persistent entry. No
     // record will replay that change. Keep the state until the corresponding scope pops.
     let mut registered_hints = 0;
     let mut registered_instances = 0;
     for record in out.borrow().iter() {
         for entry in record.snd().iter() {
-            let ext = name_string(entry.field(0).raw());
+            let ext = lean_rt::name::to_string(entry.field(0).downcast::<lean_rt::views::Name>().map_err(|e| format!("meta layer: {e}"))?);
             replayed.retain(|(name, _)| *name != ext);
             registered_hints += usize::from(ext == overlay::UNIFICATION_HINT_EXTENSION);
             registered_instances += usize::from(ext == instances::EXTENSION);
@@ -990,12 +1007,12 @@ fn extra_mod_uses_name<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::R<
 
 /// Dependency recording uses the same environment that Lean code would read at this point.
 fn extra_mod_uses_environment<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::R<env::State> {
-    let caller = match rt.host.message_scope {
-        Some(messages::Caller::Core(state)) => Some(state),
-        _ => rt.host.core_state.get(),
+    let caller = match &rt.host.message_scope {
+        Some(messages::Caller::Core(state)) => Some(state.clone()),
+        _ => rt.host.core_state(),
     };
     if let Some(state) = caller {
-        return Ok(env::State::retain(boundary::lent_cell::<lean_rt::views::CoreState>(state).get(rt).env().raw()));
+        return Ok(state.borrow().with_value(rt, |st| env::State::of(st.env())));
     }
     let module = rt.elab().module;
     env::environment(rt, module)
@@ -1017,12 +1034,12 @@ fn extra_mod_use_triples<C: Core>(rt: &mut Rt<MetaHost<C>>, out: Ref<'_, lean_rt
 /// The records (`Leap.newRecords`'s array, owned) of what Lean code changed from `env0_root` to `env1` (borrowed)
 /// in the extensions `taken`, besides those of the records logged since the command began.
 pub(super) fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: Ref<'_>, taken: &[(String, env::State, usize)]) -> lean_rt::interp::R<Obj<NewRecords>> {
-    // SAFETY: the taken extensions' names, which `changed` lists as `Name`s.
-    let names: Obj<lean_rt::view::Array<lean_rt::views::Name>> = Obj::array_of(taken.iter().map(|(_, o, _)| unsafe { o.clone().into_obj().cast() }).collect::<Vec<_>>().into_iter());
+    let names = taken.iter().map(|(_, o, _)| o.clone().into_obj().downcast::<lean_rt::views::Name>().map_err(Trap)).collect::<lean_rt::interp::R<Vec<_>>>()?;
+    let names: Obj<lean_rt::view::Array<lean_rt::views::Name>> = Obj::array_of(names.into_iter());
     let since = rt.elab().command_records;
     let (recent, held) = env::recent_entries(rt, since, env::Env::of(env1)?)?;
-    // SAFETY: `recent_entries` gives two arrays, owned.
-    let (recent, held) = unsafe { (recent.into_obj().cast(), held.into_obj().cast()) };
+    let recent = recent.into_obj().downcast().map_err(Trap)?;
+    let held = held.into_obj().downcast().map_err(Trap)?;
     let out = lean_rt::calls::new_records(rt, env0_root.clone().into_obj(), env1.to_owned(), names.borrow(), recent, held, lean_rt::typed::Erased)?;
     io_value(rt, out, "the records of Lean code's changes")
 }
@@ -1033,7 +1050,7 @@ type NewRecords = lean_rt::view::Array<lean_rt::view::Prod<lean_rt::view::Str, l
 /// The records of `newRecords`' array `arr`.
 fn lean_records(arr: &Obj<NewRecords>) -> Vec<LeanRecord> {
     arr.borrow().iter().map(|pair| {
-        LeanRecord { record: pair.fst().as_str().to_owned(), entries: frame::Owned(pair.snd().to_owned().into_raw()) }
+        LeanRecord { record: pair.fst().as_str().to_owned(), entries: pair.snd().to_owned() }
     }).collect()
 }
 
@@ -2061,10 +2078,10 @@ impl<C: Core> Meta<C> {
 
     /// Whether `kind` has an applicable macro that a dependency declares (not Lean's own).
     fn has_dependency_macro(&mut self, native_kind: crate::name::Name) -> bool {
-        if let Some(ext) = self.rt.host.macro_extension.as_ref().map(|ext| ext.0) {
+        if let Some(ext) = self.rt.host.macro_extension.clone() {
             let rt = &mut self.rt;
             let module = rt.elab().module;
-            let state = env::environment(rt, module).and_then(|e| env::built_state(rt, boundary::lent(ext), env::Env::of(e.ref_handle())?))
+            let state = env::environment(rt, module).and_then(|e| env::built_state(rt, ext.ref_handle(), env::Env::of(e.ref_handle())?))
                 .unwrap_or_else(|e| panic!("meta layer: macro attribute state: {e:?}"));
             if state.is_none() || state != rt.host.macro_state {
                 rt.host.core_macro_kinds.clear();
@@ -2191,8 +2208,8 @@ impl<C: Core> Meta<C> {
         // the commands it elaborated natively that it does not keep: the environment of a command that declines or
         // traps is discarded (the one it started from is kept), and the one a command leaves, with or without errors,
         // drops what it restored away (`withoutModifyingEnv`).
-        let drop = |rt: &mut Rt<MetaHost<C>>, env: O| -> Result<(), String> {
-            env::end_forwarded(rt, forwarded0, env::Env::of(boundary::lent(env)).map_err(|lean_rt::interp::Trap(t)| t)?);
+        let drop = |rt: &mut Rt<MetaHost<C>>, env: Ref<'_>| -> Result<(), String> {
+            env::end_forwarded(rt, forwarded0, env::Env::of(env).map_err(|lean_rt::interp::Trap(t)| t)?);
             forget_unseen(rt, epoch0, env)?;
             // The local entries the scope stack holds now are the engine's: those its Lean frames' environments
             // brought in force for them are gone with the frames.
@@ -2202,7 +2219,7 @@ impl<C: Core> Meta<C> {
         };
         let failed = |rt: &mut Rt<MetaHost<C>>, scope_frame: scopes::CommandFrame, error: String| -> Result<Option<Vec<LeanRecord>>, String> {
             scope_frame.restore(rt.elab());
-            drop(rt, env0)?;
+            drop(rt, env0_root.ref_handle())?;
             Err(error)
         };
         let r = match r {
@@ -2220,10 +2237,10 @@ impl<C: Core> Meta<C> {
         };
         let Some(t) = out.borrow().get() else {
             scope_frame.restore(rt.elab());
-            drop(rt, env0)?;
+            drop(rt, env0_root.ref_handle())?;
             return Ok(None);
         };
-        let (env1, tail) = (t.fst().raw(), t.snd());
+        let (env1, tail) = (t.fst(), t.snd());
         let Some(next) = tail.fst().small() else {
             return failed(rt, scope_frame, tr(Trap("macro scope out of range".into())));
         };
@@ -2248,10 +2265,9 @@ impl<C: Core> Meta<C> {
         let trees = info::lean_trees(trees);
         rt.elab().push_lean_info_trees(trees);
         drop(rt, env1)?;
-        let completed = env::State::from(env::completed_environment(rt, boundary::lent(env0), env::Env::of(boundary::lent(env1)).map_err(|lean_rt::interp::Trap(t)| t)?).map_err(tr)?);
-        let env1 = completed.0;
+        let completed = env::State::from(env::completed_environment(rt, env0_root.ref_handle(), env::Env::of(env1).map_err(|lean_rt::interp::Trap(t)| t)?).map_err(tr)?);
         crate::elab::hygiene::advance_next_scope(next as u64);
-        take_up_environment(rt, &env0_root, env1).map(Some)
+        take_up_environment(rt, &env0_root, completed.ref_handle()).map(Some)
     }
 
     /// Run the term elaborator `f` on `stx` (consumed) with the expected type `expected`, in the engine's local
@@ -2695,9 +2711,9 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
 /// does not see: Lean code went back to an environment before them (`withoutModifyingEnv`, as `#eval` does with its
 /// `_eval`), so they leave the module with their auxiliary declarations, and the records go with their layers
 /// (`layers`), as with the environment that had them.
-pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
+pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: Ref<'_>) -> Result<(), String> {
     forget_unseen_constants(rt, epoch0, env)?;
-    layers::select_environment(rt, env::Env::of(boundary::lent(env)).map_err(|lean_rt::interp::Trap(t)| t)?.epoch(), layers::Selection::After(epoch0))
+    layers::select_environment(rt, env::Env::of(env).map_err(|lean_rt::interp::Trap(t)| t)?.epoch(), layers::Selection::After(epoch0))
 }
 
 /// Native work for Lean code whose Core state reference is `state` (borrowed) begins: the engine sees the module's
@@ -2732,8 +2748,8 @@ pub(super) fn supersede_hidden<C: Core>(rt: &mut Rt<MetaHost<C>>, names: &[Name]
 }
 
 /// `forget_unseen`'s constants, with their auxiliary declarations.
-pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
-    let mut dropped = env::dropped_constants(rt, epoch0, env::Env::of(boundary::lent(env)).map_err(|lean_rt::interp::Trap(t)| t)?).map_err(|Trap(t)| t)?;
+pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: Ref<'_>) -> Result<(), String> {
+    let mut dropped = env::dropped_constants(rt, epoch0, env::Env::of(env).map_err(|lean_rt::interp::Trap(t)| t)?).map_err(|Trap(t)| t)?;
     // A realization lives in the context of the constant it was realized for (`realizeConst`'s `forConst`): those of
     // the constants that leave go with them, held or not, as Lean's environment drops them together.
     let left = rt.elab().realizations_leaving_with(&dropped.gone);
@@ -4210,8 +4226,8 @@ impl<C: Core> Meta<C> {
     fn lean_meta_term_run(&mut self, kind: &str, stx: &Stx, expected: Option<crate::expr::Expr>, fs: &[u32]) -> Option<R<crate::expr::Expr>> {
         // A term the native elaborator elaborates on behalf of Lean code: that run's metavariable contexts wait, and
         // this one takes macro scopes from where the Lean code is.
-        let core_state = self.rt.host.core_state.get();
-        if let Some(s) = core_state && let Err(Trap(message)) = frame::take_macro_scope(s) {
+        let core_state = self.rt.host.core_state();
+        if let Some(s) = &core_state && let Err(Trap(message)) = frame::take_macro_scope(s.borrow()) {
             return Some(Err(crate::meta::Ex::error(message)));
         }
         let outer = self.rt.host.sync.suspend();
@@ -4257,7 +4273,7 @@ impl<C: Core> Meta<C> {
         self.rt.elab().m.set_transparency(transparency);
         self.rt.host.sync.resume(outer);
         if let Some(s) = core_state
-            && let Err(t) = frame::give_macro_scope(&mut self.rt, s)
+            && let Err(t) = frame::give_macro_scope(&mut self.rt, s.borrow())
         {
             out = Some(Err(crate::meta::Ex::trap(t)));
         }
@@ -4332,8 +4348,8 @@ impl<C: Core> Elab<C> {
     pub(super) fn bind_native_realization(&mut self, made: &[Name]) {
         if made.is_empty() { return; }
         let Some(mut meta) = Meta::enter(self) else { return };
-        if let Some(state) = meta.rt.host.core_state.get() {
-            env::added_constants(&mut meta.rt, made, boundary::lent_cell(state)).expect("the running Core state takes the realization's constants");
+        if let Some(state) = meta.rt.host.core_state() {
+            env::added_constants(&mut meta.rt, made, state.borrow()).expect("the running Core state takes the realization's constants");
         }
     }
 
@@ -4929,8 +4945,8 @@ impl<C: Core> Elab<C> {
     /// Take up record `r` of Lean code with its `RecordEntry`s `entries`: in force natively, and logged for the module
     /// states of the extensions that take the module's records (`env::catch_up`). The caller retains the
     /// payload on the returned journal entry. Other entries are already in the carried Lean state.
-    pub(in crate::elab::lean_meta) fn take_lean_record(&mut self, r: crate::record::Record, entries: &frame::Owned) -> Option<std::rc::Rc<Logged>> {
-        let logged = (file_build() && unsafe { array_size(entries.0) } > 0)
+    pub(in crate::elab::lean_meta) fn take_lean_record(&mut self, r: crate::record::Record, entries: &Obj<lean_rt::view::Array<Any>>) -> Option<std::rc::Rc<Logged>> {
+        let logged = (file_build() && !entries.borrow().is_empty())
             .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &r, self.effects.entries.layer));
         self.m.add_held_entry(&r);
         // An `example` discards its environment, the entries its Lean code's realizations made with it.
@@ -5643,8 +5659,8 @@ impl<C: Core> Elab<C> {
         if !rt.host.realizing.is_empty() {
             return;
         }
-        if let Some(state) = rt.host.core_state.get() {
-            env::added_constants(rt, &[n], boundary::lent_cell(state)).expect("the running Core state takes the constant");
+        if let Some(state) = rt.host.core_state() {
+            env::added_constants(rt, &[n], state.borrow()).expect("the running Core state takes the constant");
         }
     }
 
@@ -6034,12 +6050,12 @@ impl<C: Core> Elab<C> {
             return Ok(true);
         }
         let Some(mut meta) = Meta::enter(self) else { return Ok(self.effects.entries.contains(&tag)) };
-        let Some(state) = meta.rt.host.core_state.get() else {
+        let Some(state) = meta.rt.host.core_state() else {
             drop(meta);
             return Ok(self.effects.entries.contains(&tag));
         };
         let rt = &mut meta.rt;
-        let env = boundary::lent_cell::<lean_rt::views::CoreState>(state).with_value(rt, |s| s.env().to_owned());
+        let env = state.borrow().with_value(rt, |s| s.env().to_owned());
         let name = syntax::lean_name_owned(&mut rt.host, name);
         lean_rt::calls::is_noncomputable_decl(rt, env, name)
             .map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))

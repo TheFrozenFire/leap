@@ -738,7 +738,7 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl
     let reducibility = std::mem::take(&mut rt.host.reducibility);
     let grind = std::mem::take(&mut rt.host.grind_simprocs);
     let command = std::mem::replace(&mut rt.host.command, false);
-    let core_state = rt.host.core_state.take();
+    let core_state = rt.host.replace_core_state(None);
     let realizing = std::mem::take(&mut rt.host.realizing);
     let adds_native = rt.host.adds_native.take();
     let result = super::super::state::initial(rt, &[]).and_then(|initial| {
@@ -748,7 +748,7 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl
     super::super::messages::freeze(rt);
     rt.host.adds_native = adds_native;
     rt.host.realizing = realizing;
-    rt.host.core_state.set(core_state);
+    rt.host.replace_core_state(core_state);
     rt.host.command = command;
     rt.host.grind_simprocs = grind;
     rt.host.reducibility = reducibility;
@@ -1148,7 +1148,7 @@ mod tests {
             let key = key_handle.borrow();
             let bootstrap_child = super::super::super::fun(rt, "Leap.RealizeTests.bootstrapChild");
             let reference = owned_word(rt.call(bootstrap_child, &[bx(0) as u64])).unwrap();
-            let cell = crate::elab::lean_meta::boundary::io_ref::<Any>(reference.borrow());
+            let cell = reference.borrow().as_any_ref().unwrap();
             drop(cell.swap(rt, key_handle.clone()).unwrap());
             // A nonpersistent child was written into a persistent reference during initialization.
             assert!(!cell.get_owned().borrow().same(key));

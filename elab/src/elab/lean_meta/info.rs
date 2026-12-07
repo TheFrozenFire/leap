@@ -1452,8 +1452,7 @@ pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: Ref<'_, lean_rt
 /// The trees in the info state of the command state `s_ref` (`Command.State` in a reference) of Lean code, which can
 /// hold the trees the native elaborator gave it live, frozen (`Leap.freezeInfoTree`) before a command the code has
 /// the native elaborator elaborate ends the declaration their terms are of.
-pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O) -> R<()> {
-    let cell = super::boundary::lent_cell::<lean_rt::views::CommandState>(s_ref);
+pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, cell: Ref<'_, lean_rt::view::StRef<lean_rt::views::CommandState>>) -> R<()> {
     let trees = cell.with_value(rt, |st| st.to_owned());
     let a = lean_rt::calls::command_info_trees(rt, trees.borrow())?;
     drop(trees);
@@ -1462,7 +1461,7 @@ pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O) -> R<()
         return Ok(());
     }
     let frozen = tree_array(&convert(rt, &ts, &InfoAssignment::default())?);
-    super::boundary::lent_cell::<lean_rt::views::CommandState>(s_ref).take_with(rt, |rt, st| Ok((lean_rt::calls::set_command_info_trees(rt, st, frozen.borrow())?, ())))
+    cell.take_with(rt, |rt, st| Ok((lean_rt::calls::set_command_info_trees(rt, st, frozen.borrow())?, ())))
 }
 
 #[cfg(test)]
