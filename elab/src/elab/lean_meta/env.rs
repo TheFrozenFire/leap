@@ -4120,6 +4120,22 @@ fn environment_contains_miss<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref
         contains_in(rt, env, name)
     })
 }
+
+#[cfg(test)]
+fn environment_contains<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, skip_realize: bool) -> R<u64> {
+    in_environments_view(rt, |rt| {
+        if let Some(checked) = &rt.host.exts.checked_env
+            && checked.object.ref_handle().same(env.get()) && !checked.exporting
+            && (checked.scope == 0 || checked.scope == rt.host.exts.realizations.active())
+            && (!skip_realize || rt.elab().async_realized.is_empty())
+            && !name.is_scalar()
+            && rt.host.exts.found.contains(name)
+        {
+            return Ok(1);
+        }
+        environment_contains_miss(rt, env, name, skip_realize)
+    })
+}
 /// Whether the current branch has constant `name` (borrowed): not one an earlier declaration's asynchronous proof
 /// realized and this branch did not realize again.
 fn contains_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> R<u64> {
