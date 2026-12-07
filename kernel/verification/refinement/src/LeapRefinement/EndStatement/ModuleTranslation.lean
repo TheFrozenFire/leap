@@ -4,6 +4,7 @@ public import LeapRefinement.EndStatement.ModuleJournal
 public import LeapRefinement.Decode
 public import LeapRefinement.EndStatement.Statement
 public import ModuleTheory.Cuts
+public import LeapRefinement.EndStatement.ModuleExact
 
 /-!
 # The module journal's histories as module cuts
@@ -254,5 +255,42 @@ theorem orderedRows_getElem? {views : ViewData} {index : U32} {rows : List (U32 
     | some k =>
       simp only [hk, Option.bind_some] at h1 h2
       exact ⟨e, k, rfl, hk, h1, h2⟩
+
+/-! ### The receiver of an import -/
+
+/-- The qualified section of a registry entry. -/
+noncomputable def entrySection (e : parse.artifact.Installed) : Option ModuleWire.SectionId :=
+  (strToUTF8? e.«name»).map fun n => ⟨n, digestAtReturn e.toolchain, digestAtReturn e.hash⟩
+
+/-- The installed key of a dependency declaration address in view data `views`: the key at the address's index of
+the registered module whose section is the address's. -/
+noncomputable def registryKey (views : ViewData) (x : ModuleWire.RowAddress) : Option U32 := by
+  classical
+  exact if h : ∃ (m : U32) (e : parse.artifact.Installed) (k : U32), registryEntry views m = some e ∧
+      entrySection e = some x.sectionId ∧ x.table = .decl ∧ registeredKey e x.index = some k
+    then some (Classical.choose (Classical.choose_spec (Classical.choose_spec h))) else none
+
+/-- The receiver of an import above `pred`, read off the journal: the acquisition's replay blocks; a local declaration
+address placed at its directory position at the import event, a dependency address at the placement of its
+registered key in the receiver's cut; the row of the receiver's cut at each placement; and as masked the dependency
+addresses whose module and display the import's partial axioms name (`select_partial_axioms`,
+`parse/views.rs:222-257`). -/
+noncomputable def receiverDeltaN (pred : Leap.EndStatement.ModuleHistory) (a : AcquisitionRecord) :
+    ReceiverDelta := by
+  classical
+  let cut := (moduleHistoryN (.imported pred a ([] : List SubmittedRecord))).cut
+  let byKey : Nat → Option Placement := fun k => ((cut.rows id).find? (·.row.name = k)).map (·.occ)
+  let depKey : ModuleWire.RowAddress → Option Nat := fun x => (registryKey a.views x).map (·.val)
+  exact
+  { blocks := (acquisitionN a).blocks
+    place := fun x =>
+      if x.sectionId = a.sectionId ∧ x.table = .decl ∧ x.index < a.orderedRows.length then
+        some ⟨a.input, a.event, x.index⟩
+      else (depKey x).bind byKey
+    byKey := byKey
+    depKey := depKey
+    rowAt := fun o => (cut.rows id).find? (·.occ = o)
+    masked := fun x => decide (∃ md ∈ a.arg.partialAxioms, ∃ e k, registryEntry a.views md.1 = some e ∧
+      entrySection e = some x.sectionId ∧ registryKey a.views x = some k ∧ displayN a.views k = md.2.val) }
 
 end Leap.EndStatement
