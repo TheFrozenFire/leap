@@ -4638,7 +4638,6 @@ mod tests {
     }
 }
 
-pub mod trusted;
 #[path = "parse/transaction.rs"]
 mod transaction;
 #[path = "artifact/mod.rs"]
