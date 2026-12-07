@@ -225,19 +225,10 @@ pub struct Input {
     pub(crate) count: usize,
     threads: NonZeroUsize,
     jobs: Vec<Job>,
-    /// When reading a whole export stream, defer checking until `flush()` so
-    /// the environment maps are never CoW-cloned mid-stream and all jobs can
-    /// be scheduled together in dependency order.
-    defer_submit: bool,
     /// Record job dependency edges during `check_dependencies` while reading a
     /// whole non-transactional export stream, avoiding a second 120M-node walk.
     recording_deps: bool,
     dep_graph: DepGraph,
-    /// The outcomes of the workers of the batch being checked.
-    pending: Vec<Dispatched>,
-    /// The in-flight batch: its jobs and schedule, from which the workers' coverage decides it, and what the cold
-    /// re-check of a failed reordered batch needs.
-    pending_batch: Option<PendingBatch>,
     large_checking_release: bool,
     /// Value stores kept from batch to batch, one per worker.
     stores: Vec<Store>,
@@ -315,20 +306,6 @@ pub(crate) fn flag(v: Value<'_>, k: &str) -> Result<bool> {
         .as_bool()
         .map_err(|_| format!("expected boolean {k}").into())
 }
-impl Drop for Input {
-    fn drop(&mut self) {
-        if !self.pending.is_empty() && !self.t.leased() {
-            // An unwind left a stand-in where the terms were moved out, so their leases are not this store's: the
-            // workers are joined and nothing is retired.
-            for dispatched in std::mem::take(&mut self.pending) {
-                let _ = dispatched.handle.wait();
-            }
-            self.pending_batch = None;
-            return;
-        }
-        let _ = self.finish();
-    }
-}
 impl Input {
     /// An import root's input without declarations (`root`), for a root of no imports.
     pub fn new_root(threads: NonZeroUsize) -> Self {
@@ -376,7 +353,7 @@ impl Input {
     /// outside a transaction, whose rejected declarations the reader still holds.
     pub(crate) fn ensure_quiescent(&self) -> std::io::Result<()> {
         self.ensure_publishes().map_err(|e| std::io::Error::other(e.to_string()))?;
-        if self.jobs.is_empty() && self.pending.is_empty() && self.transaction.is_none() && self.clique.is_none()
+        if self.jobs.is_empty() && self.transaction.is_none() && self.clique.is_none()
             && !self.transaction_failed
         {
             Ok(())
@@ -394,11 +371,8 @@ impl Input {
             count: 0,
             threads,
             jobs: Vec::new(),
-            defer_submit: false,
             recording_deps: false,
             dep_graph: DepGraph::default(),
-            pending: Vec::new(),
-            pending_batch: None,
             large_checking_release: false,
             stores: Vec::new(),
             package_verdicts: (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
@@ -549,7 +523,6 @@ impl Input {
     #[allow(dead_code)]
     pub(crate) fn read_and_check(mut self, input: impl Read + Send, size: Option<u64>) -> (Result<()>, usize) {
         assert!(self.transaction.is_none(), "read_and_check requires no active transaction");
-        assert!(self.pending.is_empty() && self.pending_batch.is_none(), "read_and_check requires no pending batch");
         let result = self.read_inner(input, size, true);
         (result, self.count)
     }
@@ -577,7 +550,6 @@ impl Input {
         }
         let mut lines = 0;
         let mut doc = crate::json::Document::default();
-        self.defer_submit = true;
         self.recording_deps = self.transaction.is_none() && self.jobs.is_empty() && self.dependencies.is_empty();
         let read_result = crate::ingest::lines(input, |line_no, rest| {
             lines = line_no;
@@ -600,16 +572,14 @@ impl Input {
                 .map(|()| len)
                 .map_err(|e| e.context(&format!("line {line_no}")))
         });
-        self.defer_submit = false;
         self.recording_deps = false;
         if let Err(late_err) = read_result {
             self.dep_graph = DepGraph::default();
-            if self.jobs.len() >= BATCH {
+            if !self.jobs.is_empty() {
                 if drop_ingest {
                     self.release_ingest_tables();
                 }
-                self.submit(STORE_BYTES)?;
-                self.finish()?;
+                self.check_queued(STORE_BYTES)?;
             }
             return Err(late_err);
         }
@@ -1205,9 +1175,6 @@ impl Input {
         let d = std::sync::Arc::new(d);
         self.env.insert_arc(std::sync::Arc::clone(&d))?;
         self.jobs.push(Job { decl: d, value, theorem, limits: crate::limits::Limits::declaring(), context });
-        if !self.defer_submit && self.jobs.len() >= BATCH {
-            self.submit(STORE_BYTES)?;
-        }
         self.count += 1;
         Ok(())
     }
@@ -1787,26 +1754,18 @@ impl Input {
         }
         Ok(())
     }
-    /// Settle the pending batch: `Ok` only when its workers checked and accepted every job. The input stands failed
-    /// while the batch is settled, so that an unwind out of it leaves the input failed, and a returned verdict restores
-    /// the state from before; a returned `Err` does not itself fail the input, the caller's `transaction_result` does.
-    fn finish(&mut self) -> Result<()> {
-        // The batch is taken before anything can unwind out of here; until a verdict is returned the input stands
-        // failed, so that an unwind leaves it failed.
-        let failed = std::mem::replace(&mut self.transaction_failed, true);
-        let r = self.settle_batch();
-        self.transaction_failed = failed;
-        r
-    }
-    /// Join the batch's workers and decide it: `Ok` only when every worker returned normally without a failure and
-    /// together covered every job. A panic or a dead worker is reported over any ordinary failure.
-    fn settle_batch(&mut self) -> Result<()> {
-        let batch = self.pending_batch.take();
+    /// Join a batch's workers and decide it: `Ok` only when every worker returned normally without a
+    /// failure and together covered every job exactly once. A panic or a dead worker is reported over
+    /// any ordinary failure.
+    fn settle_batch(&mut self, dispatched: Vec<Dispatched>, batch: Batch) -> Result<()> {
+        let job_count = batch.jobs.len();
         // The original indices some worker returned as checked.
-        let mut seen = vec![false; batch.as_ref().map_or(0, |b| b.jobs.len())];
+        let mut seen = vec![false; job_count];
+        let mut covered_count = 0usize;
+        let mut coverage_ok = true;
         let mut earliest: Option<(usize, crate::error::Error)> = None;
         let mut panic: Option<(usize, crate::error::Error)> = None;
-        for Dispatched { handle, lease } in std::mem::take(&mut self.pending) {
+        for Dispatched { handle, lease } in dispatched {
             let received = handle.wait().ok();
             // The worker's value or disconnect came: its fork is gone.
             self.t.retire(lease);
@@ -1818,26 +1777,30 @@ impl Input {
             if let Some(failure) = failure {
                 keep_earliest(if lost { &mut panic } else { &mut earliest }, failure);
             }
-            let order = &batch.as_ref().expect("a worker runs for a pending batch").order;
-            assert!(covered_indices(order, &covered, &mut seen), "a worker covered positions outside its schedule");
+            match covered_indices(&batch.order, &covered, &mut seen) {
+                Some(n) => covered_count += n,
+                None => coverage_ok = false,
+            }
         }
         let verdict = match (panic, earliest) {
             (Some((_, err)), _) => Err(err),
             (None, None) => {
-                assert!(seen.iter().all(|&s| s), "accepted batch with unverified declaration");
-                Ok(())
+                if coverage_ok && covered_count == job_count && seen.iter().all(|&s| s) {
+                    Ok(())
+                } else {
+                    Err("batch coverage mismatch: not every queued declaration was verified exactly once".into())
+                }
             }
-            (None, Some((err_idx, err))) => Err(match &batch {
+            (None, Some((err_idx, err))) => Err(if batch.reordered && err_idx > 0 {
                 // Cold path: re-check any unverified job preceding `err_idx` in original submission order so the
                 // reported error is independent of the reordered schedule and thread count.
-                Some(batch) if batch.reordered && err_idx > 0 => self.recheck(batch, &seen, err_idx).unwrap_or(err),
-                _ => err,
+                self.recheck(&batch, &seen, err_idx).unwrap_or(err)
+            } else {
+                err
             }),
         };
         // The one exit: the batch, with its checking environment, is gone on every verdict.
-        if let Some(batch) = batch {
-            self.release_batch(batch);
-        }
+        self.release_batch(batch);
         verdict.map_err(|mut err| {
             err.import(&mut self.t);
             err
@@ -1845,9 +1808,7 @@ impl Input {
     }
     /// The cold re-check of the jobs of `batch` before `before` that no worker covered, under [`catch_worker`]: the first
     /// failure it finds, a panic included.
-    fn recheck(&mut self, batch: &PendingBatch, seen: &[bool], before: usize) -> Option<crate::error::Error> {
-        // The parser may have built terms since the batch was submitted; its workers are joined, so they freeze.
-        self.t.freeze();
+    fn recheck(&mut self, batch: &Batch, seen: &[bool], before: usize) -> Option<crate::error::Error> {
         let (terms, lease) = self.t.fork_leased();
         let base = terms.checkpoint();
         let store = self.pooled_store();
@@ -1866,8 +1827,7 @@ impl Input {
         found
     }
     /// Return and clear the oversized-store release flag from joined checking
-    /// threads, including those that reported an error. Pending threads are
-    /// counted when they join.
+    /// threads, including those that reported an error.
     pub fn take_large_checking_release(&mut self) -> bool {
         std::mem::take(&mut self.large_checking_release)
     }
@@ -1876,7 +1836,7 @@ impl Input {
     /// and handles survive.
     pub fn release_checking_memory(&mut self) -> Result<()> {
         self.transaction_ready()?;
-        if !self.jobs.is_empty() || !self.pending.is_empty() {
+        if !self.jobs.is_empty() {
             return Err("flush before releasing checking memory".into());
         }
         let mut i = 0;
@@ -1964,7 +1924,7 @@ impl Input {
     /// the active checkpoint or discard the input.
     pub fn flush(&mut self) -> Result<()> {
         self.transaction_ready()?;
-        let result = self.submit(STORE_BYTES).and_then(|()| self.finish()).and_then(|()| self.clique_complete());
+        let result = self.check_queued(STORE_BYTES).and_then(|()| self.clique_complete());
         self.transaction_result(result)
     }
     /// Every mutual definition block that was begun has all its members.
@@ -1977,23 +1937,19 @@ impl Input {
             }
         }
     }
-    /// Settle the previous batch, then dispatch the queued jobs as the pending batch, one worker per checking thread.
-    /// The batch stands pending only once every worker was dispatched. When a checking thread cannot start, the
-    /// workers already dispatched are joined before the error returns, so their stores and large-release flag are
-    /// this input's from that return on, as a settled batch's are from its `finish`.
-    fn submit(&mut self, store_budget: usize) -> Result<()> {
-        self.finish()?;
+    /// Check all queued jobs synchronously using a stack-local batch: all workers are joined and
+    /// every term and environment lease is retired before returning.
+    fn check_queued(&mut self, store_budget: usize) -> Result<()> {
         if self.jobs.is_empty() {
             return Ok(());
         }
-        // From the first fork to the installed batch the input stands failed, so that only an unwind leaves it so.
-        let failed = std::mem::replace(&mut self.transaction_failed, true);
-        let r = self.submit_jobs(store_budget);
-        self.transaction_failed = failed;
-        r
+        self.guarded(|input| {
+            let (dispatched, batch) = input.dispatch_batch(store_budget)?;
+            input.settle_batch(dispatched, batch)
+        })
     }
-    /// Dispatch the queued jobs as the pending batch (`submit`).
-    fn submit_jobs(&mut self, store_budget: usize) -> Result<()> {
+    /// Dispatch the queued jobs as a stack-local batch (`check_queued`).
+    fn dispatch_batch(&mut self, store_budget: usize) -> Result<(Vec<Dispatched>, Batch)> {
         self.t.freeze();
         // Schedule declarations in LIFO topological dependency order so each
         // declaration runs close to the declarations and subterms it uses,
@@ -2021,7 +1977,7 @@ impl Input {
         });
         let (env, snapshot) = self.env.snapshot_for_checking();
         // The batch owns the one checking environment; the workers get clones of it, members of its family.
-        let batch = PendingBatch {
+        let batch = Batch {
             jobs: jobs.clone(),
             env,
             order: order.clone(),
@@ -2064,9 +2020,7 @@ impl Input {
                 return Err(e.into());
             }
         };
-        self.pending = dispatched;
-        self.pending_batch = Some(batch);
-        Ok(())
+        Ok((dispatched, batch))
     }
     /// Start `workers` checking threads, the `i`-th running `work(i, fork, store)` on a fork of the terms and a pooled
     /// store. When a thread cannot start, the pool has disposed of its work and the threads already started are joined
@@ -2096,8 +2050,8 @@ impl Input {
     }
     /// The end of a batch: its checking environment is dropped, the workers' clones of it being gone, and the
     /// snapshot's leases are retired.
-    fn release_batch(&mut self, batch: PendingBatch) {
-        let PendingBatch { env, snapshot, .. } = batch;
+    fn release_batch(&mut self, batch: Batch) {
+        let Batch { env, snapshot, .. } = batch;
         drop(env);
         self.env.retire_snapshot(snapshot);
     }
@@ -2142,10 +2096,6 @@ pub(crate) const STACK_BYTES: usize = 1 << 30;
 /// Size of the entries at which a worker starts its value store afresh: large
 /// enough that little is recomputed, small enough to bound each worker's memory.
 const STORE_BYTES: usize = 216 << 20;
-
-/// Declarations checked between two snapshots of the environment when using
-/// the incremental `declare()` API.
-const BATCH: usize = 32768;
 /// Minimum batch size to reorder by dependencies.
 const REORDER_MIN_JOBS: usize = 256;
 /// Chunk sizes for contiguous per-worker ranges and tail work-stealing.
@@ -2158,7 +2108,7 @@ struct Dispatched {
     lease: crate::term::TermsLease,
 }
 
-struct PendingBatch {
+struct Batch {
     /// The leases of `env`'s name arenas.
     snapshot: crate::env::SnapshotLease,
     jobs: std::sync::Arc<Vec<Job>>,
@@ -2677,25 +2627,32 @@ fn check_one(
     (t, store, Ok(()))
 }
 
-/// The original indices that workers' coverage `covered` of the schedule `order` checked, marked in `seen`: `seen[i]`
-/// for the index `i = order[p]` of each covered position `p`. False when an interval leaves the schedule.
-fn covered_indices(order: &[usize], covered: &[(usize, usize)], seen: &mut [bool]) -> bool {
+/// Mark the original indices covered by `covered` in `seen`, returning the number of newly
+/// marked unique jobs, or `None` if an interval leaves the schedule or covers a job twice.
+fn covered_indices(order: &[usize], covered: &[(usize, usize)], seen: &mut [bool]) -> Option<usize> {
+    let mut count = 0usize;
     for &(start, end) in covered {
         if start > end || end > order.len() {
-            return false;
+            return None;
         }
         for &orig_idx in &order[start..end] {
-            seen[orig_idx] = true;
+            let Some(slot) = seen.get_mut(orig_idx) else {
+                return None;
+            };
+            if std::mem::replace(slot, true) {
+                return None;
+            }
+            count += 1;
         }
     }
-    true
+    Some(count)
 }
 
 /// What the cold re-check owns: its term storage and store, and the batch it checks again.
 struct RecheckState<'a> {
     terms: Terms,
     store: Store,
-    batch: &'a PendingBatch,
+    batch: &'a Batch,
     seen: &'a [bool],
     before: usize,
     base: (usize, usize),
@@ -3372,12 +3329,13 @@ mod tests {
     fn coverage_marks_the_indices_at_its_positions() {
         let order = [2, 0, 1];
         let mut seen = [false; 3];
-        assert!(covered_indices(&order, &[(0, 1)], &mut seen));
+        assert_eq!(covered_indices(&order, &[(0, 1)], &mut seen), Some(1));
         assert_eq!(seen, [false, false, true]);
-        assert!(covered_indices(&order, &[(1, 3)], &mut seen));
+        assert_eq!(covered_indices(&order, &[(1, 3)], &mut seen), Some(2));
         assert_eq!(seen, [true, true, true]);
-        assert!(!covered_indices(&order, &[(2, 4)], &mut [false; 3]));
-        assert!(!covered_indices(&order, &[(2, 1)], &mut [false; 3]));
+        assert_eq!(covered_indices(&order, &[(0, 1)], &mut seen), None);
+        assert_eq!(covered_indices(&order, &[(2, 4)], &mut [false; 3]), None);
+        assert_eq!(covered_indices(&order, &[(2, 1)], &mut [false; 3]), None);
     }
 
     /// Queue identity checks of `names` on `input` without checking them.
@@ -3396,12 +3354,13 @@ mod tests {
         }
     }
 
-    /// `input`'s queued jobs as a pending batch whose only worker yields `outcome`, or dies when it is `None`.
-    fn pend(input: &mut Input, outcome: Option<Outcome>) {
+    /// Run `settle_batch` on `input`'s queued jobs using a single synthetic worker that yields
+    /// `outcome`, or panics when it is `None`, updating `transaction_failed` via `transaction_result`.
+    fn settle_synthetic(input: &mut Input, outcome: Option<Outcome>) -> Result<()> {
         let jobs = std::sync::Arc::new(std::mem::take(&mut input.jobs));
         let order = std::sync::Arc::new((0..jobs.len()).collect::<Vec<_>>());
         let (env, snapshot) = input.env.snapshot_for_checking();
-        input.pending_batch = Some(PendingBatch { snapshot, jobs, env, order, reordered: false, store_budget: STORE_BYTES });
+        let batch = Batch { snapshot, jobs, env, order, reordered: false, store_budget: STORE_BYTES };
         // The worker needs no terms: its fork's family is gone at once.
         input.t.freeze();
         let (fork, lease) = input.t.fork_leased();
@@ -3410,18 +3369,21 @@ mod tests {
             Some(outcome) => (outcome, true),
             None => panic!("a dead checking worker"),
         }).unwrap();
-        input.pending.push(Dispatched { handle, lease });
+        let r = input.settle_batch(vec![Dispatched { handle, lease }], batch);
+        input.transaction_result(r)
     }
 
-    /// A batch whose workers all return normally without a failure but leave a job uncovered is not accepted: the
-    /// check of the coverage panics, and the input stands failed after it.
+    /// A batch whose workers all return normally without a failure but leave a job uncovered is
+    /// rejected with an error, retires all leases, and leaves the input failed.
     #[test]
     fn a_batch_missing_a_position_leaves_the_input_failed() {
         let mut input = input_with(1);
         queue_identities(&mut input, &["first", "second"]);
-        pend(&mut input, Some((Ok(()), Store::default(), false, false, vec![(0, 1)])));
-        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| input.flush()));
-        assert!(unwound.is_err());
+        let err = settle_synthetic(&mut input, Some((Ok(()), Store::default(), false, false, vec![(0, 1)])))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("coverage mismatch"), "{err}");
+        assert!(!input.t.leased() && !input.env.held());
         assert!(input.flush().is_err());
     }
 
@@ -3430,9 +3392,9 @@ mod tests {
     fn a_dead_worker_fails_its_batch() {
         let mut input = input_with(1);
         queue_identities(&mut input, &["first", "second"]);
-        pend(&mut input, None);
-        let error = input.flush().unwrap_err().to_string();
+        let error = settle_synthetic(&mut input, None).unwrap_err().to_string();
         assert!(error.contains("worker panic"), "{error}");
+        assert!(!input.t.leased() && !input.env.held());
     }
 
     /// A panic in the cold re-check is caught and reported: the schedule checks `rc_first` and `rc_a` and fails on
@@ -3523,35 +3485,6 @@ mod tests {
         assert_eq!([checks_of("cov_first"), checks_of("cov_a"), checks_of("cov_late"), checks_of("cov_wrong")], [1, 1, 1, 1]);
     }
 
-    /// A reordered batch submitted while the stream goes on (`declare`'s submit at `BATCH` declarations) reports its
-    /// earliest failure through the cold re-check, though the parser built terms after the submit: `cov2_wrong`, which
-    /// the schedule never reaches.
-    #[test]
-    fn the_cold_recheck_follows_terms_built_after_the_submit() {
-        use crate::declaration::{Declaration, Safety, Signature};
-        use crate::env::Hints;
-        let mut input = input_with(1);
-        let prop = input.t.node(Node::Sort(0));
-        let bound = input.t.node(Node::Bound(0));
-        let identity = input.t.node(Node::Lam(prop, bound));
-        let arrow = input.t.node(Node::Pi(prop, prop));
-        let a = input.env.name("cov2_a");
-        let uses_a = input.t.constant(a, &[]);
-        let mut batch = vec![("cov2_first", arrow, identity), ("cov2_a", arrow, identity), ("cov2_wrong", prop, identity), ("cov2_late", prop, uses_a)];
-        let fillers: Vec<String> = (batch.len()..REORDER_MIN_JOBS).map(|i| format!("cov2_ok{i}")).collect();
-        batch.extend(fillers.iter().map(|n| (n.as_str(), arrow, identity)));
-        for (name, ty, value) in batch {
-            let name = input.env.name(name);
-            input.declare(Declaration::Definition {
-                signature: Signature { name, params: vec![], ty }, value, hints: Hints::Abbrev, safety: Safety::Safe,
-            }).unwrap();
-        }
-        input.submit(STORE_BYTES).unwrap();
-        input.t.node(Node::Pi(arrow, arrow));
-        let error = input.flush().unwrap_err().to_string();
-        assert!(error.contains("cov2_wrong"), "{error}");
-    }
-
     /// A reordered batch over context generations serves each check a store of its job's generation, in the worker
     /// and in the cold re-check. The worker walks `gens_x`, a theorem whose check records a native authorisation, to
     /// `gens_a_last` in its generation, crosses into the next at `gens_b0` (after `autoParam`) and the one after at
@@ -3620,7 +3553,7 @@ mod tests {
         input.t.freeze();
         let jobs = std::mem::take(&mut input.jobs);
         let (env, snapshot) = input.env.snapshot_for_checking();
-        let batch = PendingBatch {
+        let batch = Batch {
             snapshot,
             order: std::sync::Arc::new((0..jobs.len()).collect()),
             jobs: std::sync::Arc::new(jobs),
@@ -3664,7 +3597,7 @@ mod tests {
             let error = input.flush().unwrap_err().to_string();
             checkers::tests::end_plan();
             assert!(error.contains("refused by the test"), "{error}");
-            assert!(input.pending.is_empty() && input.pending_batch.is_none());
+            assert!(!input.t.leased() && !input.env.held());
             input.rollback(checkpoint).unwrap();
             input.checkpoint().unwrap();
         }
@@ -3684,20 +3617,19 @@ mod tests {
     }
 
     /// The large-release flag of the workers a failed dispatch joined is delivered once, at the spawn error's return,
-    /// as a settled batch's is once after its `finish`.
+    /// as a settled batch's is once after `check_queued`.
     #[test]
     fn the_large_release_flag_is_delivered_once() {
         let mut input = input_with(2);
         declare_identities(&mut input, "lr_", 8);
         checkers::tests::plan_starts(1);
-        assert!(input.submit(1).is_err());
+        assert!(input.check_queued(1).is_err());
         checkers::tests::end_plan();
         assert!(input.take_large_checking_release());
         assert!(!input.take_large_checking_release());
         let mut settled = input_with(2);
         declare_identities(&mut settled, "ls_", 8);
-        settled.submit(1).unwrap();
-        settled.finish().unwrap();
+        settled.check_queued(1).unwrap();
         assert!(settled.take_large_checking_release());
         assert!(!settled.take_large_checking_release());
     }
@@ -3712,18 +3644,18 @@ mod tests {
             ("env.rs", "begin_transaction", "arc_exclusive_mut", 2), ("env.rs", "commit_transaction", "arc_exclusive_mut", 2),
             ("env.rs", "replace_view_declaration", "arc_exclusive_mut", 1), ("env.rs", "retire_snapshot", "retire", 2),
             ("env.rs", "rollback_transaction", "arc_exclusive_mut", 2), ("env.rs", "snapshot_for_checking", "fork_leased", 2),
-            ("parse.rs", "dispatch", "fork_leased", 1), ("parse.rs", "dispatch", "retire", 1),
+            ("parse.rs", "dispatch", "fork_leased", 1),
+            ("parse.rs", "dispatch", "retire", 1), ("parse.rs", "dispatch_batch", "snapshot_for_checking", 1),
             ("parse.rs", "join_abandoned", "retire", 1), ("parse.rs", "recheck", "fork_leased", 1),
             ("parse.rs", "recheck", "retire", 1), ("parse.rs", "release_batch", "retire_snapshot", 1),
-            ("parse.rs", "settle_batch", "retire", 1), ("parse.rs", "submit_jobs", "snapshot_for_checking", 1),
-            ("parse.rs", "with_saved_decls", "discard_decls", 1), ("parse.rs", "with_saved_decls", "restore_decls", 1),
-            ("parse.rs", "with_saved_decls", "save_decls", 1), ("scope_backend.rs", "fork_leased", "fork_leased", 5),
-            ("scope_backend.rs", "retire", "retire", 5), ("term.rs", "fork_leased", "fork_leased", 4),
-            ("term.rs", "frozen", "shared_base", 2), ("term.rs", "retire", "retire", 4),
-            ("verified_arena.rs", "drain_from", "arc_exclusive_mut", 1), ("verified_arena.rs", "freeze", "arc_exclusive_mut", 1),
-            ("verified_arena.rs", "reserve", "arc_exclusive_mut", 1), ("verified_arena.rs", "truncate", "arc_exclusive_mut", 1),
+            ("parse.rs", "settle_batch", "retire", 1), ("parse.rs", "with_saved_decls", "discard_decls", 1),
+            ("parse.rs", "with_saved_decls", "restore_decls", 1), ("parse.rs", "with_saved_decls", "save_decls", 1),
+            ("scope_backend.rs", "fork_leased", "fork_leased", 5), ("scope_backend.rs", "retire", "retire", 5),
+            ("term.rs", "fork_leased", "fork_leased", 4), ("term.rs", "frozen", "shared_base", 2),
+            ("term.rs", "retire", "retire", 4), ("verified_arena.rs", "drain_from", "arc_exclusive_mut", 1),
+            ("verified_arena.rs", "freeze", "arc_exclusive_mut", 1), ("verified_arena.rs", "reserve", "arc_exclusive_mut", 1),
             // `snapshot::freeze` seals an unleased, unforked owner's base before sharing it: the sequence is unchanged.
-            ("verified_arena.rs", "seal_shared", "arc_exclusive_mut", 1),
+            ("verified_arena.rs", "seal_shared", "arc_exclusive_mut", 1), ("verified_arena.rs", "truncate", "arc_exclusive_mut", 1),
             ("verified_interner.rs", "freeze", "arc_exclusive_mut", 1), ("verified_interner.rs", "insert", "arc_exclusive_mut", 1),
             ("verified_interner.rs", "remove", "arc_exclusive_mut", 1), ("verified_interner.rs", "remove_exact", "arc_exclusive_mut", 1),
         ];
@@ -3784,21 +3716,18 @@ mod tests {
         let mut input = input_with(1);
         let checkpoint = input.checkpoint().unwrap();
         queue_identities(&mut input, &["dw_first", "dw_second"]);
-        pend(&mut input, None);
-        let error = input.flush().unwrap_err().to_string();
+        let error = settle_synthetic(&mut input, None).unwrap_err().to_string();
         assert!(error.contains("worker panic"), "{error}");
         input.rollback(checkpoint).unwrap();
         input.checkpoint().unwrap();
     }
 
-    /// The declarations saved for a nested generation, with a batch pending, come back on `Ok` under their own label,
-    /// and stay as the generation left them on `Err`; the batch then settles and a checkpoint opens.
+    /// The declarations saved for a nested generation come back on `Ok` under their own label,
+    /// and stay as the generation left them on `Err`; queued checks then flush and a checkpoint opens.
     #[test]
-    fn saved_declarations_return_on_ok_with_a_batch_pending() {
+    fn saved_declarations_return_on_ok_with_queued_jobs() {
         let mut input = input_with(1);
         declare_identities(&mut input, "sv_", 4);
-        input.submit(STORE_BYTES).unwrap();
-        assert!(input.pending_batch.is_some());
         let label = input.env.decls_label();
         let first = input.env.name_map()["fd_sv_0"];
         let template = (**input.env.decls().get(&first).unwrap()).clone();
@@ -3819,56 +3748,6 @@ mod tests {
         assert!(input.env.decls().get(&extra).is_some());
         input.flush().unwrap();
         input.checkpoint().unwrap();
-    }
-
-    /// An input dropped with its batch pending while its terms are a stand-in (an unwind between a take of the terms
-    /// and their return leaves one) joins its workers and retires nothing.
-    #[test]
-    fn an_input_with_a_stand_in_for_its_terms_drops_quietly() {
-        let mut input = input_with(1);
-        declare_identities(&mut input, "si_", 4);
-        input.submit(STORE_BYTES).unwrap();
-        let terms = std::mem::take(&mut input.t);
-        drop(input);
-        drop(terms);
-    }
-
-    /// The incremental path with real overlap, for measurement: the export at `LEAP_BENCH_EXPORT` read record by record
-    /// through the same per-line functions as `read`, without deferring submission, so a batch is dispatched at every
-    /// `BATCH` declarations while the parser goes on interning; `KERNEL_THREADS` workers. With the `diagnostic` feature
-    /// it reports two totals over all interners, sampled at each eligible insert into a leased one: those made while a
-    /// worker still held the base and those made after it had let go; and the total of tail entries freezes merged.
-    #[test]
-    #[ignore]
-    fn bench_incremental_overlap() {
-        let path = std::env::var("LEAP_BENCH_EXPORT").expect("LEAP_BENCH_EXPORT names an export");
-        let threads = std::env::var("KERNEL_THREADS").ok().and_then(|t| t.parse().ok()).unwrap_or(4);
-        let mut input = input_with(threads);
-        let file = std::fs::File::open(path).unwrap();
-        let mut doc = crate::json::Document::default();
-        input.recording_deps = true;
-        crate::ingest::lines(std::io::BufReader::with_capacity(1 << 22, file), |line_no, rest| {
-            if line_no > 1 {
-                if let Some(len) = input.fast_line(rest) {
-                    return Ok(len);
-                }
-                if input.clique.is_none() {
-                    if let Some((d, value, theorem, len)) = input.fast_declaration(rest) {
-                        return input.declaration(d, Some(value), theorem).map(|()| len);
-                    }
-                }
-            }
-            let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
-            input.general_line(&mut doc, line_no == 1, &rest[..len]).map(|()| len)
-        })
-        .unwrap();
-        input.flush().unwrap();
-        eprintln!("checked {} declarations", input.count);
-        #[cfg(feature = "diagnostic")]
-        {
-            let (held, released, merged) = crate::diagnostic::lease_counts();
-            eprintln!("leased inserts to the tail: {held} while held, {released} after release; merged entries {merged}");
-        }
     }
 
     /// A caught panic and a dead worker are failures that stand for a panic, an ordinary diagnostic is not, whatever
@@ -3970,9 +3849,9 @@ mod tests {
                 hints: Hints::Abbrev, safety: Safety::Safe,
             }).unwrap();
             // A budget the size of an empty store exercises a real release with a small declaration.
-            input.submit(Store::default().size()).unwrap();
-            assert!(!input.take_large_checking_release());
-            assert_eq!(input.flush().is_ok(), accepted);
+            let r = input.check_queued(Store::default().size());
+            let r = input.transaction_result(r);
+            assert_eq!(r.is_ok(), accepted);
             assert!(input.take_large_checking_release());
             assert!(!input.take_large_checking_release());
         }
@@ -4562,11 +4441,11 @@ mod tests {
         let mut prefix = String::from(
             "{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n{\"ie\":0,\"sort\":0}\n{\"il\":1,\"succ\":0}\n{\"ie\":1,\"sort\":1}\n",
         );
-        // Job 0 is ill-typed (`Sort 0 : Sort 0`), followed by BATCH valid definitions.
+        // Job 0 is ill-typed (`Sort 0 : Sort 0`), followed by valid definitions.
         prefix.push_str(
             "{\"in\":1,\"str\":{\"pre\":0,\"str\":\"Bad\"}}\n{\"def\":{\"name\":1,\"levelParams\":[],\"type\":0,\"value\":0,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[1]}}\n",
         );
-        for i in 2..=(BATCH + 1) {
+        for i in 2..=65 {
             prefix.push_str(&format!(
                 "{{\"in\":{i},\"str\":{{\"pre\":0,\"str\":\"D{i}\"}}}}\n{{\"def\":{{\"name\":{i},\"levelParams\":[],\"type\":1,\"value\":0,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[{i}]}}}}\n"
             ));
@@ -4626,7 +4505,7 @@ mod tests {
         with_decline.push_str(
             "{\"in\":1000002,\"str\":{\"pre\":0,\"str\":\"Bad\"}}\n{\"def\":{\"name\":1000002,\"levelParams\":[],\"type\":1000000,\"value\":1000000,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[1000002]}}\n",
         );
-        for i in 0..BATCH {
+        for i in 0..64 {
             let id = 1000003 + i;
             with_decline.push_str(&format!(
                 "{{\"in\":{id},\"str\":{{\"pre\":0,\"str\":\"D{id}\"}}}}\n{{\"def\":{{\"name\":{id},\"levelParams\":[],\"type\":1000001,\"value\":1000000,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[{id}]}}}}\n"
