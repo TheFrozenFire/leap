@@ -47,7 +47,7 @@ theorem input_new_entryPhys {threads : core.num.nonzero.NonZero Usize core.num.n
   have hlv : arenaCell t.u.levels (0#u32).val = some .Zero := (terms_new_invariants ht).2.2.2.2 0
   have hsingle (im : parse.IndexMap) (him : parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter
       (Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter (ingest.Index × U32) 1#usize)
-      (Array.make 1#usize [(ingest.Index.Small 0#u64, 0#u32)]) = Result.ok im) : ∀ {P : U32 → Prop}, P 0#u32 → IndexMapOK P im := by
+      (Array.make 1#usize ([(ingest.Index.Small 0#u64, 0#u32)])) = Result.ok im) : ∀ {P : U32 → Prop}, P 0#u32 → IndexMapOK P im := by
     intro P hP
     unfold parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter at him
     obtain ⟨m0, hm0, him⟩ := bind_eq_ok him
