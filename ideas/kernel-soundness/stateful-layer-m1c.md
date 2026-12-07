@@ -1138,9 +1138,344 @@ The pair "`Reads` and `ProjTeleOK`" is what 3.2 item 4 calls a certified reading
 
 *Equivariance is not needed.* `BlockEv` is never transported between hosts: `Checks` quantifies over hosts and M3 builds the evidence at each. Only `BlockLayoutPos` is transported (`blockLayoutPos_hosts`).
 
-#### 1.3.4 The block (`blockSig`, `blockOf`, `blockDecor`), the role map (`blockBind`, `Roles.snocInd`) and `GenRestoreOK`
+#### 1.3.4 Generation and restoration (`GenRestoreOK`)
 
-To be added by Fable in the next push of this section.
+The kernel generates the recursors of the expanded block, in which the auxiliary families, their constructors and their recursors are private, and then restores the private heads to their public forms. The layout says the same thing on trees over `GenHead`. Four trunk definitions are pure functions of trees and are ported word for word; what is new is that the restoration maps are functions of the registry, with private constructors and recursors as structural heads (`.privCtor a c`, `.privRec a`) where the trunk decodes spelled names (`RestoreMapsOK`, `T/Inductive/BlockSyntax.lean:270-300`).
+
+```lean
+def SessionHead.toGen : SessionHead → GenHead
+  | .name n => .name n
+  | .priv a => .privFam a
+
+abbrev GenTerm := OpenTermH GenHead
+def OpenTerm.toGen (t : OpenTerm) : GenTerm := t.mapHead SessionHead.toGen
+def OpenBinderT.toGen (x : OpenBinderT) : OpenBinderH GenHead := (x.1, x.2.toGen)
+
+/-- `some` exactly when every head is `.name _`: `.const (.name n) us ↦ .const n us`,
+`.proj (.name n) i s ↦ .proj n i s'`, the other constructors to those of `Term` of the same name. -/
+def GenTerm.toTerm? : GenTerm → Option Term
+
+/-- One generated recursor before restoration. -/
+structure GeneratedMemberG where
+  name : GenHead
+  universes : List Name
+  type : GenTerm
+  owner : GenHead
+  nparams : Nat
+  nindices : Nat
+  nmotives : Nat
+  nminors : Nat
+  k : Bool
+  rules : List (GenHead × Nat × GenTerm)
+
+def GeneratedMemberG.toMemberT? (m : GeneratedMemberG) : Option GeneratedMemberT   -- every head `.name _`; `rules` to `Rule`s
+```
+
+*Ports.* Each of the following is the trunk definition of the same name without the final `T`, in `T/Inductive/Generate.lean`, under one substitution: a handle used as a binder id becomes `Nat`; a handle used as a family, recursor or constructor head becomes `GenHead`; a level handle becomes `ULevel`; the list of recursor universe names becomes `List Name`; `BlockRaw H` becomes `GenTerm`; `GenSort`, `GenCtor`, `GenIH` become `GenSortT`, `GenCtorT`, `GenIHT`; and `apps`, `vars`, `spine`, `substOne`, `bindRaw` are those of 1.1.
+
+```lean
+def GenerateViewsT {k : Nat} (P : List (OpenBinderH GenHead)) (sorts : Fin k → GenSortT k)
+    (blockLevels recLevels : List ULevel) (recNames : List Name) (elim : ULevel) (kFlag : Bool) :
+    List GeneratedMemberG                                         -- `GenerateViews`, `:66-93`
+def ScopedG (xs : List Nat) (d : Nat) : GenTerm → Prop           -- `Scoped`, `:97-104`
+def BinderScopeG (xs : List Nat) : List (OpenBinderH GenHead) → Prop   -- `BinderScope`, `:107-109`
+def GenInputWFT {k : Nat} (P : List (OpenBinderH GenHead)) (s : Fin k → GenSortT k) (arity : Fin k → Nat)
+    (shape : (j : Fin k) → (c : Fin (s j).ctors.length) → Fin ((s j).ctors[c].fields.length) → Option Nat) :
+    Prop                                                          -- `GenInputWF`, `:119-137`
+def instLamsT : GenTerm → List GenTerm → Option GenTerm           -- `instLams`, `:157-160`
+def restoreExprT (P : List (OpenBinderH GenHead)) (template : GenHead → Option GenTerm)
+    (recName : GenHead → Option GenHead) : GenTerm → Option GenTerm    -- `restoreExpr`, `:166-196`
+def restoreBindersT …  : GenTerm → Option GenTerm                 -- `restoreBinders`, `:207-213`
+def RestoreViewsT (registryEmpty : Bool) (P : List (OpenBinderH GenHead)) (template : GenHead → Option GenTerm)
+    (recName ownerName ctorLabel : GenHead → Option GenHead) (G : List GeneratedMemberG) :
+    Option (List GeneratedMemberG)                                -- `RestoreViews`, `:217-226`
+```
+
+*The restoration maps.*
+
+```lean
+/-- Replace the loose bound index `xs.length - 1 - i` above the binders by the local `xs[i]`. -/
+def OpenTermH.openAt {Hd : Type} (xs : List Nat) (t : OpenTermH Hd) : OpenTermH Hd :=
+  t.mapVars (fun d i => if h : d ≤ i ∧ i - d < xs.length then .free (xs[xs.length - 1 - (i - d)]'(by omega)) else .bound i)
+    (fun _ x => .free x) 0
+
+/-- The saved application of the entry with key `key`, headed by `n` (its container, or one of that
+container's constructors), over the parameter locals of `P`. -/
+def auxTemplate (P : List (OpenBinderH GenHead)) (key : AuxKeyAt SessionHead Name) (n : Name) : GenTerm :=
+  (((key.abstractedParams.map OpenTerm.ofDExpr).foldl .app
+      (.const (.name n) (key.rawLevels.map ULevel.ofRaw))).toGen).openAt (P.map Prod.fst)
+
+structure RestoreMaps where
+  template : GenHead → Option GenTerm
+  recName : GenHead → Option GenHead
+  ownerName : GenHead → Option GenHead
+  ctorLabel : GenHead → Option GenHead
+
+def restoreMaps (b : BlockDecl) (syn : BlockSyn b)
+    (ctorNames : Fin syn.registry.length → List Name) : RestoreMaps where
+  template
+    | .privFam a => if h : a < syn.registry.length then
+        some (auxTemplate syn.genP syn.registry[a].key syn.registry[a].key.containerOcc) else none
+    | .privCtor a c => if h : a < syn.registry.length then
+        ((ctorNames ⟨a, h⟩)[c]?).map (auxTemplate syn.genP syn.registry[a].key) else none
+    | _ => none
+  recName
+    | .privRec a => (b.types[0]?).map fun t => .name (.str t.sig.name s!"rec_{a + 1}")
+    | _ => none
+  ownerName
+    | .privFam a => (syn.registry[a]?).map fun e => .name e.key.containerOcc
+    | _ => none
+  ctorLabel
+    | .privCtor a c => if h : a < syn.registry.length then ((ctorNames ⟨a, h⟩)[c]?).map .name else none
+    | _ => none
+```
+
+The abstracted parameters of a key are de Bruijn over the block parameters (`privApp`, `T/DiscoverRun.lean:257-259`); `openAt` puts the parameter locals back, which is the trunk's `OpenDecodes … ps 0 t (key.abstractedParams.foldl .app …)` read from right to left (`T/Inductive/BlockSyntax.lean:236-249, 282-284`).
+
+*The generator's input.*
+
+```lean
+def GenSortOfT (rows₀ : List Row) {k : Nat} (genP : List (OpenBinderH GenHead)) (former : OpenTerm)
+    (s : GenSortT k) : Prop :=
+  ∃ (P' idx : List OpenBinderT) (l : ULevel),
+    P'.map OpenBinderT.toGen = genP ∧ idx.map OpenBinderT.toGen = s.indices ∧
+    TeleOpensT rows₀ former (P' ++ idx) (.sort l)
+
+def recShapeT (P earlier args : List (OpenBinderH GenHead)) (head : GenTerm) (indices : List GenTerm) :
+    GenTerm :=
+  OpenTermH.bindRaw false (P ++ earlier ++ args) (head.apps (OpenTermH.vars P ++ indices))
+
+/-- `GenCtorOf` (`T/Inductive/BlockSyntax.lean:204-221`): the expanded root opened at the generator
+parameters, its written domains stripped of gadgets, its return indices, and one induction
+hypothesis per recursive exit, in written order, reopening that exit's recursive shape. -/
+def GenCtorOfT (unary binary : List Name) (genP : List (OpenBinderH GenHead)) (root : OpenTerm)
+    (memberHead : Nat → Option GenTerm) {p r k : Nat} (exits : List (FieldExitT p r))
+    (shapes : List (Option GenTerm)) (j : Nat) (gc : GenCtorT k) : Prop :=
+  (∃ (own written stripped : List OpenBinderT) (ret : OpenTerm),
+    own.map Prod.fst = genP.map Prod.fst ∧
+    root = OpenTermH.bindRaw false own (OpenTermH.bindRaw false written ret) ∧
+    List.Forall₂ (fun w f => w.1 = f.1 ∧ UnannotatesT unary binary w.2 f.2) written stripped ∧
+    stripped.map OpenBinderT.toGen = gc.fields ∧
+    ∃ hd, memberHead j = some hd ∧ ret.toGen.spine = (hd, OpenTermH.vars genP ++ gc.resultIndices)) ∧
+  exits.length = gc.fields.length ∧ shapes.length = gc.fields.length ∧
+  gc.ihs.map (fun ih => ih.field.val) = (List.range gc.fields.length).filter (fun g =>
+    match exits[g]? with
+    | some (.recursive _ _) => true
+    | _ => false) ∧
+  ∀ ih ∈ gc.ihs, ∃ t indices shape, exits[ih.field.val]? = some (.recursive t indices) ∧
+    ih.target.val = (match t with | .inl s => s.val | .inr a => p + a.val) ∧
+    shapes[ih.field.val]? = some (some shape) ∧
+    ∃ hd, memberHead ih.target.val = some hd ∧
+      OpenTermH.openPis shape (OpenTermH.vars genP ++ OpenTermH.vars (gc.fields.take ih.field.val)) =
+        some (OpenTermH.bindRaw false ih.args (hd.apps (OpenTermH.vars genP ++ ih.indices)))
+```
+
+*The installed recursor rows.*
+
+```lean
+/-- The rows after the formers and the public constructors are the restored package, in order.
+Trees are compared up to the value of their levels, as in the δ-step of 1.2. -/
+def InstalledPackageT (rs : List Row) (p totalCtors : Nat) (G : GeneratedPackageT) : Prop :=
+  rs.length = p + totalCtors + G.length ∧
+  ∀ j : Fin G.length, ∃ r, rs[p + totalCtors + j.val]? = some r ∧
+    r.name = G[j].name ∧ r.params = G[j].universes ∧ r.unsafeFlag = false ∧ r.partialFlag = false ∧
+    OpenTermH.LvlMapEq G[j].type.toOpen r.type.toOpen ∧
+    ∃ rules, r.kind = .recursor G[j].nparams G[j].nindices G[j].nmotives G[j].nminors rules G[j].k G[j].owner ∧
+      List.Forall₂ (fun (ri gi : Rule) => ri.ctor = gi.ctor ∧ ri.nfields = gi.nfields ∧
+        OpenTermH.LvlMapEq gi.rhs.toOpen ri.rhs.toOpen) rules G[j].rules
+```
+
+*The clause.* Write `p := b.types.length`, `r := syn.registry.length`, `k := memberCountT b syn.registry`, and for `j : Fin k`:
+
+```lean
+def famHead (b : BlockDecl) (syn : BlockSyn b) (j : Nat) : Option GenHead :=
+  (memberHeadT b syn.registry j).map SessionHead.toGen
+def recHead (b : BlockDecl) (syn : BlockSyn b) (j : Nat) : Option GenHead :=
+  if h : j < b.types.length then some (.name (.str (b.types[j]).sig.name "rec"))
+  else if j - b.types.length < syn.registry.length then some (.privRec (j - b.types.length)) else none
+def ctorHead (b : BlockDecl) (syn : BlockSyn b) (j c : Nat) : Option GenHead :=
+  if h : j < b.types.length then ((b.types[j]).ctors[c]?).map fun x => .name x.sig.name
+  else if j - b.types.length < syn.registry.length then some (.privCtor (j - b.types.length) c) else none
+
+def GenRestoreOK (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs : List Row) : Prop :=
+  let blockLevels := syn.universes.map ULevel.param
+  let recLevels := syn.recUniverses.map ULevel.param
+  let memberHead : Nat → Option GenTerm := fun t => (famHead b syn t).map (.const · blockLevels)
+  -- the constructor names of each entry's container, by a positive lookup
+  ∃ ctorNames : Fin syn.registry.length → List Name,
+    (∀ a, ∃ row ∈ rows₀, row.name = (syn.registry[a]).key.containerOcc ∧
+      ∃ np ni rec refl nst all res idx,
+        row.kind = .former np ni (ctorNames a) rec refl nst all res idx) ∧
+    -- the generator's input
+    (∀ j : Fin (memberCountT b syn.registry),
+      some (syn.genSorts j).family = famHead b syn j.val ∧
+      some (syn.genSorts j).recName = recHead b syn j.val ∧
+      GenSortOfT rows₀ syn.genP (syn.former j) (syn.genSorts j) ∧
+      (syn.genSorts j).ctors.length = ctorsOfT syn.outss j.val ∧
+      ∀ (c : Fin (ctorsOfT syn.outss j.val)) (gc : GenCtorT (memberCountT b syn.registry)),
+        (syn.genSorts j).ctors[c.val]? = some gc →
+        some gc.name = ctorHead b syn j.val c.val ∧
+        GenCtorOfT syn.unaryGadgets syn.binaryGadgets syn.genP (syn.expandedRoot j c) memberHead
+          (List.ofFn (syn.exits j c))
+          (List.ofFn fun g => match syn.exits j c g with
+            | .recursive t indices =>
+                (memberHead (match t with | .inl s => s.val | .inr a => b.types.length + a.val)).map fun hd =>
+                  recShapeT (syn.P.map OpenBinderT.toGen) (((syn.fields j c).take g.val).map OpenBinderT.toGen)
+                    ((syn.args j c g).map OpenBinderT.toGen) hd (indices.map OpenTerm.toGen)
+            | .ordinary => none)
+          j.val gc) ∧
+    GenInputWFT syn.genP syn.genSorts (fun j => syn.arity j.val) (fun j c g =>
+      if hc : c.val < ctorsOfT syn.outss j.val then
+        if hg : g.val < (syn.fields j ⟨c.val, hc⟩).length then
+          match syn.exits j ⟨c.val, hc⟩ ⟨g.val, hg⟩ with
+          | .recursive _ _ => some (syn.args j ⟨c.val, hc⟩ ⟨g.val, hg⟩).length
+          | .ordinary => none
+        else none
+      else none) ∧
+    -- generation, restoration, installation
+    let M := restoreMaps b syn ctorNames
+    ∃ pkg : List GeneratedMemberG,
+      RestoreViewsT syn.registry.isEmpty syn.genP M.template M.recName M.ownerName M.ctorLabel
+        (GenerateViewsT syn.genP syn.genSorts blockLevels recLevels syn.recUniverses syn.elim syn.kFlag) =
+          some pkg ∧
+      pkg.mapM GeneratedMemberG.toMemberT? = some syn.restored ∧
+      InstalledPackageT rs b.types.length (totalCtorsT b) syn.restored
+```
+
+This is `genSortsOK`, `genWF`, `restoreMaps`, `restoredEq` and `installed` of the trunk's `BlockSyntax` (`T/Inductive/BlockSyntax.lean:423-461`). The only reference to `rows₀` outside `GenSortOfT` (whose `TeleOpensT` is positive by 1.2) is the lookup of each container's former row, which is positive and inside the cone, so `GenRestoreOK` meets conditions (a) and (b) of `blockLayoutPos_hosts`. Under a renaming, `RecStable ν rs` is what makes the two recursor name forms commute with `ν` (`.str T "rec"` and `.str T₀ s!"rec_{a + 1}"`).
+
+Consequences the later sections use: the recursor rows of `rs` are `p + r` in number, named `.str (b.types[s]).sig.name "rec"` for `s < p` and `.str (b.types[0]).sig.name s!"rec_{a + 1}"` for `a < r`, which with the former rows' `nested = r` is exactly `IsGeneratedRecName` (`Model/Syntax.lean:170-174`); and `blockRowNames b syn` (1.3.3) is the former names, the constructor names, and these.
+
+#### 1.3.5 The block and the role map
+
+Nothing of this subsection exists as Lean on the trunk: there the block and its well-formedness are fields of the evidence a caller supplies (`T/Block.lean:419`). The construction is that of [inductive-theory.md](inductive-theory.md) sections 3, 5.2 and 7, here with its types. Fix `P`, `b`, `syn`, `bev : BlockEv P b syn`; write `p`, `r`, `ℓ₀ := syn.universes.length`, `X₀ := bev.fe.pubEnv`, `X := bev.fe.expEnv`, and for a member `j` and constructor `c` let `ev := bev.ctor j c`.
+
+**Instantiating the family axioms.** `AxInst`, `axInst`, `axInstCtx` and `axInst_sound` are as stated in inductive-theory.md section 3: `axInst` is `substFamAxM` (`L/Check/FamAxBridge.lean:276-312`, *read*) with `.there η₀` replaced by `η₀.map pre.sigs` and `M.term` by `T.term`. They are stated over `axEnv` only and go into the theory library next to `T/Inductive/FamAx.lean`. Two instances are data of the construction:
+
+```lean
+/-- Instance 2: every family to the constant function into `PUnit` at the block's level. -/
+def collapse (fe : FormerEv E₀ ℓ₀ k) : AxInst E₀ (fun j => (fe.params ++ fe.indices j).pi (.sort fe.level)) E₀ (𝟙 _) .all
+/-- The primary stage term of sort `s`, written without the block (inductive-theory.md 7.1). -/
+def primTerm (params : Ctx ζ₀ ℓ₀ 0 np) (indices : (s : Fin p) → Ctx ζ₀ ℓ₀ np (np + nidx s)) (ι : IndSig) …
+    (s : Fin p) {ℓ : Nat} (ls : Fin ℓ₀ → Level ℓ) : Expr (ζ₀.snoc (.inductive ι)) ℓ 0
+```
+
+**Collapse of a constructor context** (inductive-theory.md 5.2). For `m ≤ ev.nf`:
+
+```lean
+/-- The ordinary fields before `m`, in written order. -/
+def ordBefore (syn : BlockSyn b) (j c) (m : Nat) : List (Fin (syn.fields j c).length)
+/-- `σ m`: a parameter to itself, an ordinary field to its variable, a recursive field `g` to
+`(Δ' g).lam PUnit.unit` with `Δ' g := (axInstCtx collapse (Δ g)).subst (σ g)`. -/
+def collapseSubst (bev) (j c) : (m : Nat) → (hm : m ≤ ev.nf) → Subst P.ζ ℓ₀ (np + m) (np + (ordBefore syn j c m).length)
+/-- `e° := (axInst collapse e).subst (σ m)`. -/
+def collapseExpr (bev) (j c) (m) (hm) (e : Expr (famAxSigs P.ζ ℓ₀ (p + r)) ℓ₀ (np + m)) :
+    Expr P.ζ ℓ₀ (np + (ordBefore syn j c m).length)
+```
+
+**The signature.**
+
+```lean
+def blockSig (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) : IndSig where
+  nlevels := syn.universes.length
+  nparams := bev.fe.np
+  nsorts := b.types.length
+  nnested := syn.registry.length
+  nindices s := bev.fe.nidx (Fin.castAdd _ s)
+  nctors s := ctorsOfT syn.outss s.val
+  ctors s c :=                                   -- the stable partition of the written fields by exit
+    { nfields := number of `g` with `syn.exits _ c g = .ordinary`
+      nrecFields := number of `g` with a recursive exit
+      recursiveArity f := (syn.args _ c (the `f`-th recursive `g`)).length
+      recursiveTarget f := the target of that exit }
+  auxNindices a := bev.fe.nidx (Fin.natAdd _ a)
+  auxNctors a := ctorsOfT syn.outss (b.types.length + a.val)
+  auxCtors a c :=                                -- the container's field counts, the entry's own exits
+    { ctorNfields := ((bev.entry a).J.ctors (bev.entry a).sort c').nfields
+      ctorNrecFields := ((bev.entry a).J.ctors (bev.entry a).sort c').nrecFields
+      nIhs := number of `g` with a recursive exit in the expanded constructor of entry `a`
+      ihFieldPos f := the container's positional index of the written field `g` of slot `f`,
+                      through the container's `ctorPerm` at `P.ρ.indDecor (bev.entry a).η`
+      ihArity f := (syn.args _ c g).length
+      ihTarget f := the target of that exit }
+```
+
+`c'` is `c` cast along `(bev.entry a).J.nctors (bev.entry a).sort = ctorsOfT syn.outss (p + a)`; `blockSig` takes that equation, and `P.ρ.indDecor (bev.entry a).η = some _`, as it finds them: where the option is `none` or the counts differ it returns the identity position and `0`, and `block_wf` proves from `P.denotes` (the container's `RowReadsT`, `Model/Pred.lean:142-151`) and the catalogue clause of the layout that neither case occurs.
+
+**The block.**
+
+```lean
+def blockOf (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) :
+    Inductive P.ζ (blockSig P b syn bev) where
+  params := bev.fe.params
+  indices s := bev.fe.indices (Fin.castAdd _ s)
+  level := bev.fe.level
+  ctors s c :=
+    { ordinary f := ⟨collapseExpr … (O g), ev.u g⟩            -- `g` the `f`-th ordinary field, `O g` its exit presentation
+      recursive f := ⟨collapseCtx … (Δ g), fun i => (collapseExpr … (κ g i)).map (.step .refl), _⟩
+      targetIndices i := collapseExpr … ev.nf le_rfl (ev.is i) }
+  auxSorts a :=
+    { containerSig := (bev.entry a).J, head := (bev.entry a).η, sort := (bev.entry a).sort
+      levels := (bev.entry a).us
+      params q := primMap ((bev.entry a).d q)                 -- `axInst` at `primTerm`, with `.there` for older heads
+      ctors c := { ihTele f := toPos (extMap (Δ g)), ihIndices f i := toPos (extMap (κ g i)), .. }
+      .. }
+```
+
+`primMap` and `extMap` are `axInst` at instance 3 for `k = p` and `k = p + r`, written through `primTerm` so that they do not mention the block being defined (inductive-theory.md 7.1, `famIndTerm_eq_primTerm`); `toPos` is the substitution from the container constructor's public field order into its positional order at the entry's levels and parameters (7.3). The proof fields (`indices_noSelf`, `params_noSelf`, `ihTele_noSelf`, `ihIndices_noSelf`, `nindices_eq`, `nctors_eq`, `ctorArity_eq`) hold because every expression above is the image of a predecessor expression or of `primTerm`, and by the dimension equations of `bev` (`dims_idx`, `dims_ctor`) with `EntryEv.nidx_eq`.
+
+**The decoration.**
+
+```lean
+def blockDecor (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) :
+    IndBlockDecor (P.E.snoc (.inductive (blockOf P b syn bev))) .here where
+  ctorPerm
+    | .inl s, c => the stable partition of the written fields of constructor `c` by exit
+    | .inr a, c => the container's `ctorPerm` at `(bev.entry a).sort`, `c'`
+  srcFields
+    | .inl s, c => the written field telescope `ev.Φ` mapped by `primMap`
+    | .inr a, c => the container's `srcFields`, mapped along `.step .refl`, at `(bev.entry a).us` and `(blockOf …).auxSorts a |>.params`
+  onlyProp := syn.onlyProp
+```
+
+**The role map.**
+
+```lean
+/-- Extend `ρ` along `Env.Prefix.step .refl` for a new inductive entry whose rows `bind` names. -/
+def Roles.snocInd {ζ : Sigs} {E : Env ζ} {pre : Env.Prefix punitEnv E} (ρ : Roles E pre) {ι : IndSig}
+    (I : Inductive ζ ι) (decor : IndBlockDecor (E.snoc (.inductive I)) .here)
+    (bind : Name → Option (RoleCoord (ζ := ζ.snoc (.inductive ι))))
+    (hhere : ∀ n rc, bind n = some rc →
+      rc.entryIndex = (Head.here : Head (ζ.snoc (.inductive ι)) (.inductive ι)).position)
+    (hinj : ∀ n₁ n₂ rc, bind n₁ = some rc → bind n₂ = some rc → n₁ = n₂)
+    (hfresh : ∀ n, (bind n).isSome → ρ.coord n = none) :
+    Roles (E.snoc (.inductive I)) pre.step where
+  coord n := (bind n).orElse fun _ => (ρ.coord n).map (RoleCoord.map (.step .refl))
+  indDecor := fun η => match η with
+    | .here => some decor
+    | .there η₀ => (ρ.indDecor η₀).map (IndBlockDecor.map (.step .refl))
+  coordInj := …   -- two new names by `hinj`; a new and an old one differ in `entryIndex` (`hhere`, `roleCoord_entryIndex_map`); two old ones by `ρ.coordInj`
+  seedPriv := …   -- a new coordinate is at the last entry, which is not the seed; an old one by `ρ.seedPriv`
+
+theorem Roles.snocInd_extends … : Roles.Extends ρ (ρ.snocInd I decor bind hhere hinj hfresh) (Env.Prefix.step .refl)
+
+/-- Row `i` of `rs` in layout order: formers, constructors in family-major order, primary recursors,
+auxiliary recursors. -/
+def blockBind (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) (rs : List Row) :
+    Name → Option (RoleCoord (ζ := P.ζ.snoc (.inductive (blockSig P b syn bev))))
+  -- the former row of `s` ↦ `.ind .here s`; the row of constructor `c` of `s` ↦ `.ctor .here s c`;
+  -- the recursor row of `s` ↦ `.recr .here (.inl s)`; the recursor row of entry `a` ↦ `.recr .here (.inr a)`;
+  -- every other name ↦ `none`
+
+theorem blockBind_here … : ∀ n rc, blockBind P b syn bev rs n = some rc → rc.entryIndex = Head.here.position
+theorem blockBind_inj (P) (hfresh : BlockFresh P.rows flagged rs) (hpos : BlockLayoutPos P.rows b syn rs) (bev) :
+    ∀ n₁ n₂ rc, blockBind … n₁ = some rc → blockBind … n₂ = some rc → n₁ = n₂
+theorem blockBind_fresh (P) (hfresh) (hpos) (bev) : ∀ n, (blockBind … n).isSome → P.ρ.coord n = none
+```
+
+`blockBind_here` is by cases. `blockBind_inj` uses that the row names of `rs` are distinct (`hfresh.1`) and that distinct rows get distinct coordinates. `blockBind_fresh` is `hfresh` with `P.denotes.dom`. `Roles.snocInd_extends` is the proof of `Roles.snocConst_extends` (`Model/Const.lean:108-121`) with `hfresh` in place of its freshness premise.
+
+**What is exact here and what is not.** The signatures of `blockSig`, `blockOf`, `blockDecor`, `blockBind`, `Roles.snocInd` and of the maps they are built from are fixed by this section, and so is which component of the evidence each field comes from. The bodies marked in prose (the partition of the fields, the casts between `Fin` types, `collapseSubst`, `toPos`, `primMap`, `extMap`) are fixed by inductive-theory.md sections 3, 5.2, 7.1 and 7.3 and are not typed out as Lean here; the worker transcribes them from there and reports any place where the types force a choice that those sections do not make.
 
 ## 2. The block's checks as judgments
 
