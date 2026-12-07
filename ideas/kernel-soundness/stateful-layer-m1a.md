@@ -38,7 +38,7 @@ inductive Kind
       (all : List Name) (result index : ULevel)
   | ctor (induct : Name) (params fields : Nat)
   | recursor (params indices motives minors : Nat) (rules : List Rule) (k : Bool) (induct : Name)
-  | quotient (q : QuotKind)
+  | quotient (q : QuotKind) (family eqName : Name)
 
 /-- One installed row: the kernel's `env::Decl` (`env.rs:85-93`) without its identity field. -/
 structure Row where
@@ -183,7 +183,7 @@ structure Pred where
 | `dom` | `ρ.coord n` is defined exactly for the names of `rows` | `CatOK.dom`, `T/Interface.lean` |
 | `bound` | every public role of every head other than the seed is the role of a row, and every such inductive head has a decoration | `RolesBound`, `T/Interface.lean` |
 | `reads` | for each row `r`, `RowReadsT E ρ r`: its type has a typed reading at `.all`, its head term is typed at that reading, and by kind: a definition's value reads and is typed and convertible to the head term; a former, a constructor and a recursor are bound to the roles of one inductive head with the counts, the field exchanges, the level reading and, for each rule, the typed right-hand side and the computation equation; a quotient member is bound to its role | `RowReadsWith`, `T/Rows.lean:240-406` |
-| `ctorKind`, `quotName`, `quotOne`, `quotEq`, `reserved`, `propProj` | as stated, with `reserved` extended to all seven reserved inductives (adding `iff`: `(E.get ηIff).block = Iff.block` and `nonempty`: `(E.get ηNonempty).block = Nonempty.block`) | `CutSem`, `T/Interface.lean:39-62` |
+| `ctorKind`, `quotName`, `quotOne`, `quotEq`, `canonicalEq`, `reserved`, `propProj` | as in `CutSem` (`T/Interface.lean:39-62`), with `reserved` extended to all seven reserved inductives (adding `iff` and `nonempty`), `canonicalEq` stating that any row `rEq ∈ rows` satisfying `HasCanonicalEqAt rEq.name rows` has an inductive head `ηEq : Head ζ (.inductive Eq.sig)` with `(E.get ηEq).block = Eq.block` (subsuming `reserved.eq` at `Eq`), and `quotName`/`quotOne`/`quotEq` in family form (§6.4): each `.quotient .type fam eqName` row binds `fam ↦ .quotTy ηQ` with `(E.get ηQ).eqHead = ηEq`, each `.ctor`/`.lift`/`.ind` row binds its name to the corresponding role of its family's `ηQ`, and each `ηQ` has at most one member of each kind | `CutSem`, `T/Interface.lean:39-62` |
 | `axioms` | every axiom head of `E` above the seed is the role of a row of kind `axiom` | the ledger, T14 |
 
 `reserved` gives, for rows named `Nat.zero`, `Nat.succ`, `Bool`, `Bool.true`, `Bool.false`, `Eq`, `Iff`, `Nonempty`, the typed heads and canonical blocks that milestone 1b's `reserved_nat_typed`, the quotient step, and section 7's axiom validity lemmas (`propext_valid`, `classicalChoice_valid`, `quotSound_valid`, `M/SetSemantics/Consistency/Axioms.lean:55, 95, 122`) use.
@@ -357,13 +357,13 @@ def SingleIdentical (before : List Entry) (d : Decl) (r : Row) : Prop :=
       r.unsafeFlag = (s == .unsafe) ∧ r.partialFlag = (s == .partial)
   | .theorem sig v =>
       SigEq sig r ∧ r.kind = .opaque ∧ r.unsafeFlag = false ∧ r.partialFlag = false ∧
-      ∃ e ∈ before, e.decl = .theorem sig v ∨
-        (∃ v', e.decl = .theorem sig v' ∧ sameTheoremFingerprint before v v')
+      ∃ e ∈ before, ∃ v', e.decl = .theorem sig v'
   | .opaque sig v u =>
       SigEq sig r ∧ r.kind = .opaque ∧ r.unsafeFlag = u ∧ r.partialFlag = false ∧
       ∃ e ∈ before, e.decl = .opaque sig v u
   | .quotient sig qk =>
-      SigEq sig r ∧ r.kind = .quotient qk ∧ r.unsafeFlag = false ∧ r.partialFlag = false
+      SigEq sig r ∧ (∃ fam eqName, r.kind = .quotient qk fam eqName) ∧
+      r.unsafeFlag = false ∧ r.partialFlag = false
   | _ => False
 
 def Identical (before : List Entry) : Decl → Prop
@@ -386,18 +386,18 @@ def Identical (before : List Entry) : Decl → Prop
       ∃ n r, declName d = some n ∧ findRow before n = some r ∧ SingleIdentical before d r
 ```
 
-Here `sameTheoremFingerprint before v v'` is the kernel's 128-bit structural body fold (`declaration/identical.rs:105-145, 408-410`), included so `Identical` matches Rust's exact acceptance condition after a theorem's body is erased to its fingerprint. Because `Step.declareIdentical` is a no-op (`k' = k`), `inv_step` preserves `Inv` unconditionally — even a hypothetical fingerprint collision on a redeclared theorem leaves `k.entries` and `Sound k` untouched. Partial overlap (some submitted names present in `allRows before` and some absent) satisfies neither `FreshName` nor `Identical`, so only `Step.declareRefused` applies (`declaration/identical.rs:456-458, 499-501`).
+For a redeclared theorem, `SingleIdentical` checks the statement (`SigEq sig r`), `.opaque` kind, safety flags, and that an earlier `.theorem sig v'` entry exists, without duplicating the kernel's 128-bit structural body fold (`declaration/identical.rs:105-145, 408-410`): `Step.declareIdentical` is a no-op (`k' = k`), so `inv_step` preserves `Inv` and `Sound` unconditionally (and `identical_iff_all_present` in milestone 5 depends only on names), while avoiding a SplitMix64 simulation in milestone 3. Partial overlap (some submitted names present in `allRows before` and some absent) satisfies neither `FreshName` nor `Identical`, so only `Step.declareRefused` applies (`declaration/identical.rs:456-458, 499-501`).
 
-### 6.4 Quotient members
+### 6.4 Quotient members (family form)
 
-Quotient declarations (`declaration.rs:297-302`, `quotient.rs:17-347`, *read*) are immediate (`Immediate (.quotient _ _) = true`) and always safe. The four primitives have fixed names, universe arities, prerequisites, and canonical tree signatures (`quotient.rs:17-24, 165-242, 287-347`):
+Quotient declarations (`declaration.rs:297-302`, `quotient.rs:39-347`, *read* at `0bb74479c8`) are immediate (`Immediate (.quotient _ _) = true`) and always safe. Outside an import root they use the exact names `` `Quot ``, `` `Quot.mk ``, `` `Quot.lift ``, `` `Quot.ind `` over `` `Eq ``; inside an import root (`quotient.rs:44-70, 245-248`) they may be declared under copied names (e.g. `Quot._leap_copy.1` over `Eq._leap_copy.1`), forming one quotient family per `.type` row (`Entry.quot ηEq`), with at most one member of each other kind per family (`check_quotient_member`, `parse/views.rs:953-960`). Writing 6.4 directly in family form covers both sessions and import roots without reopening 1a in milestone 6.
 
-| `QuotKind` | Name | Universe params | Prerequisites in `logical before` | Canonical signature `canonicalQuotType qk ps` |
-|---|---|---|---|---|
-| `.type` | `` `Quot `` | `[u]` | `Eq` (canonical safe block) | `Π (α : Sort u) (r : α → α → Prop), Sort u` |
-| `.ctor` | `` `Quot.mk `` | `[u]` | `Eq`, `Quot` | `Π (α : Sort u) (r : α → α → Prop) (a : α), Quot.{u} α r` |
-| `.lift` | `` `Quot.lift `` | `[u, v]` | `Eq`, `Quot`, `Quot.mk` | `Π (α : Sort u) (r : α → α → Prop) (β : Sort v) (f : α → β), (∀ a b, r a b → Eq.{v} β (f a) (f b)) → Quot.{u} α r → β` |
-| `.ind` | `` `Quot.ind `` | `[u]` | `Eq`, `Quot`, `Quot.mk` | `Π (α : Sort u) (r : α → α → Prop) (β : Quot.{u} α r → Prop), (∀ a, β (Quot.mk.{u} α r a)) → ∀ q, β q` |
+| `QuotKind` | Universe params | Prerequisites in `logical before` | Canonical signature `canonicalQuotTypeAt qk fam mkName eqName ps` |
+|---|---|---|---|
+| `.type` | `[u]` | `HasCanonicalEqAt eqName` | `Π (α : Sort u) (r : α → α → Prop), Sort u` |
+| `.ctor` | `[u]` | `HasCanonicalEqAt eqName`, `.type` row `fam` (same `eqName`), no prior `.ctor` for `fam` | `Π (α : Sort u) (r : α → α → Prop) (a : α), fam.{u} α r` |
+| `.lift` | `[u, v]` | `HasCanonicalEqAt eqName`, `.type` row `fam` and `.ctor` row `mkName` (same `eqName`), no prior `.lift` for `fam` | `Π (α : Sort u) (r : α → α → Prop) (β : Sort v) (f : α → β), (∀ a b, r a b → eqName.{v} β (f a) (f b)) → fam.{u} α r → β` |
+| `.ind` | `[u]` | `HasCanonicalEqAt eqName`, `.type` row `fam` and `.ctor` row `mkName` (same `eqName`), no prior `.ind` for `fam` | `Π (α : Sort u) (r : α → α → Prop) (β : fam.{u} α r → Prop), (∀ a, β (mkName.{u} α r a)) → ∀ q, β q` |
 
 ```lean
 def quotName : QuotKind → Name
@@ -406,26 +406,33 @@ def quotName : QuotKind → Name
 def quotArity : QuotKind → Nat
   | .lift => 2 | _ => 1
 
-/-- Canonical `Eq` block prerequisite (`quotient.rs:193-231, 256-283`). -/
-def HasCanonicalEq (rows : List Row) : Prop :=
+/-- Canonical `Eq` block prerequisite at name `eqName` (`quotient.rs:193-231, 256-283`). -/
+def HasCanonicalEqAt (eqName : Name) (rows : List Row) : Prop :=
   ∃ rEq rRefl, rEq ∈ rows ∧ rRefl ∈ rows ∧
-    rEq.name = `Eq ∧ rEq.params.length = 1 ∧
-    (∃ rec refl res idx, rEq.kind = .former 2 1 [rRefl.name] rec refl 0 [`Eq] res idx) ∧
-    rRefl.name = `Eq.refl ∧ rRefl.params.length = 1 ∧ rRefl.kind = .ctor `Eq 2 0 ∧
-    rEq.type = expectedType `Eq rEq.params ∧ rRefl.type = expectedType `Eq.refl rRefl.params
+    rEq.name = eqName ∧ rEq.params.length = 1 ∧
+    (∃ rec refl res idx, rEq.kind = .former 2 1 [rRefl.name] rec refl 0 [eqName] res idx) ∧
+    rRefl.params.length = 1 ∧ rRefl.kind = .ctor eqName 2 0 ∧
+    rEq.type = expectedEqType eqName rEq.params ∧
+    rRefl.type = expectedEqReflType eqName rRefl.params
 ```
 
-- `RowsOf before (.quotient sig qk) rs`:
-  - `sig.name = quotName qk`, `sig.params.length = quotArity qk`, `sig.params.Nodup`, `FreshName before sig.name`;
-  - `HasCanonicalEq (logical before)`; if `qk ≠ .type` then `∃ r ∈ logical before, r.name = `Quot ∧ r.kind = .quotient .type`; if `qk ∈ {.lift, .ind}` then `∃ r ∈ logical before, r.name = `Quot.mk ∧ r.kind = .quotient .ctor`;
-  - `sig.type = canonicalQuotType qk sig.params`;
-  - `rs = [⟨sig.name, sig.params, sig.type, .quotient qk, false, false⟩]`.
+Here `expectedEqType eqName [u]` is `Π (α : Sort u), α → α → Prop` and `expectedEqReflType eqName [u]` is `Π (α : Sort u) (x : α), eqName.{u} α x x` (agreeing with `expectedType `Eq` and `expectedType `Eq.refl` when `eqName = `Eq`).
+
+- `RowsOf before (.quotient sig qk) rs` holds iff there exist `fam eqName : Name` and (for `qk ∈ {.lift, .ind}`) `mkName : Name` such that:
+  - `sig.params.length = quotArity qk`, `sig.params.Nodup`, `FreshName before sig.name`, and `ReservedOK (allRows before) r` (so `sig.name` cannot take any of the 19 non-quotient reserved names);
+  - `HasCanonicalEqAt eqName (logical before)`;
+  - `(sig.name = `Quot → eqName = `Eq)` (holds in every Rust run: non-root sessions always resolve exact `Eq`, modules never relocate `fixed_artifact_name`, and import roots mint a copy for `Quot`; ensures `Quot.sound` at exact `Quot` and `Eq` always share `ηEq`);
+  - for `qk = .type`: `fam = sig.name`;
+  - for `qk ≠ .type`: `∃ rQ ∈ logical before, rQ.name = fam ∧ rQ.kind = .quotient .type fam eqName`, and `¬ ∃ r' ∈ logical before, ∃ eq', r'.kind = .quotient qk fam eq'` (per-family uniqueness, `check_quotient_member`);
+  - for `qk ∈ {.lift, .ind}`: `∃ rMk ∈ logical before, rMk.name = mkName ∧ rMk.kind = .quotient .ctor fam eqName`;
+  - `sig.type = canonicalQuotTypeAt qk fam mkName eqName sig.params` (ignoring `mkName` for `.type`/`.ctor`);
+  - `rs = [⟨sig.name, sig.params, sig.type, .quotient qk fam eqName, false, false⟩]`.
 - `CheckEv P (.quotient sig qk) rs`: `PLift`-wrapped `ConstCheckEv P sig none false` (matching `ck.infer_sort(d.ty, true)?` at `quotient.rs:345`).
 
 **Extension lemma (`extend_quot`).** Given `P : Pred` with `P.rows = logical before`, `RowsOf before (.quotient sig qk) [r]`, and `ev : CheckEv P (.quotient sig qk) [r]`, there exists `P' : Pred` with `P'.rows = P.rows ++ [r]`.
-*Paper proof* (direct tree-level simplification of `arm_quot_type` and `arm_quot_member`, `T/ArmQuot.lean:100, 319`, using `Q1`–`Q4` of `T/QuotSig.lean:64-240`, *read*).
-- **Case `qk = .type` (`Quot`):** `HasCanonicalEq P.rows` and `P.denotes.reserved.eq` yield `ηEq : Head P.ζ (.inductive Eq.sig)` with `P.ρ.coord `Eq = some (.ind ηEq ⟨0, _⟩)` and `(P.E.get ηEq).block = Eq.block`. By `EntryWF.quot` (`M/Typing/Env/Defs.lean:36-38`), `P.E.snoc (.quot ηEq)` is well-formed (`EnvWF.snoc`) and `Entry.SetSupported P.E (.quot ηEq) = True` (`Extension.lean:67-69`). Define `ρ'` by mapping `P.ρ` along `.step .refl` and binding `` `Quot `` `↦ .quotTy .here`. Because `FreshName` rules out an earlier `` `Quot `` row and `P.denotes.bound` + `quotName` require every earlier `.quot` head to be bound at `` `Quot ``, `P.ζ` had no `.quot` head — establishing `quotOne` and `quotEq` directly. `T/QuotSig.lean` Q1–Q4 reads `canonicalQuotType .type [u]` uniquely and proves `quotHeadSpec` is typed at it.
-- **Case `qk ∈ {.ctor, .lift, .ind}`:** **The calculus environment does not grow (`ζ' = P.ζ`, `E' = P.E`, `pre' = P.pre`, `wf' = P.wf`, `supported' = P.supported`).** The prerequisite `` `Quot `` row in `P.rows`, together with `P.denotes.reads` and `quotName`, gives the unique `ηQ : Head P.ζ .quot` with `P.ρ.coord `Quot = some (.quotTy ηQ)` and `(P.E.get ηQ).eqHead = ηEq` (`quotEq`). Extend `P.ρ` to `ρ'` by binding `sig.name` to `.quotMk ηQ` / `.quotLift ηQ` / `.quotInd ηQ`. `FreshName` and `quotName` preserve `nodup`, `dom`, `coordInj`, `seedPriv`, and `quotName`; `T/QuotSig.lean` Q1–Q4 proves `canonicalQuotType qk sig.params` reads uniquely and `quotHeadSpec` has that type (`quotHeadTy`, `T/ArmQuot.lean:31`). ∎
+*Paper proof* (direct family-form generalization of `arm_quot_type` and `arm_quot_member`, `T/ArmQuot.lean:100, 319`, using `Q1`–`Q4` of `T/QuotSig.lean:64-240`, *read*).
+- **Case `qk = .type`:** `r.kind = .quotient .type sig.name eqName`, and `HasCanonicalEqAt eqName P.rows` with `P.denotes.canonicalEq` yields `ηEq : Head P.ζ (.inductive Eq.sig)` with `P.ρ.coord eqName = some (.ind ηEq ⟨0, _⟩)` and `(P.E.get ηEq).block = Eq.block`. By `EntryWF.quot` (`M/Typing/Env/Defs.lean:36-38`), `P.E.snoc (.quot ηEq)` is well-formed (`EnvWF.snoc`) and `Entry.SetSupported P.E (.quot ηEq) = True` (`Extension.lean:67-69`). Define `ρ'` by mapping `P.ρ` along `.step .refl` and binding `sig.name ↦ .quotTy .here`. `FreshName` preserves `nodup`, `dom`, `coordInj`, `seedPriv`, and `bound`; `quotName` and `quotOne` hold because `.here` is a fresh `.quot` head with only `sig.name` mapped to `.quotTy .here` and no other member yet; `quotEq` holds for the new row by `((P.E.snoc (.quot ηEq)).get .here).eqHead = .there ηEq` and lifts along `.step .refl` for all earlier quotient families. `T/QuotSig.lean` Q1–Q4 reads `canonicalQuotTypeAt .type … [u]` uniquely and proves `quotHeadSpec` is typed at it.
+- **Case `qk ∈ {.ctor, .lift, .ind}`:** **The calculus environment does not grow (`ζ' = P.ζ`, `E' = P.E`, `pre' = P.pre`, `wf' = P.wf`, `supported' = P.supported`).** The prerequisite `.type` row `rQ ∈ P.rows` (`rQ.name = fam`, `rQ.kind = .quotient .type fam eqName`), together with `P.denotes.quotName` and `P.denotes.quotEq`, gives the unique `ηQ : Head P.ζ .quot` with `P.ρ.coord fam = some (.quotTy ηQ)` and `(P.E.get ηQ).eqHead = ηEq` (for `P.ρ.coord eqName = some (.ind ηEq ⟨0, _⟩)`). Because `RowsOf` forbids a prior row of kind `.quotient qk fam _`, `P.denotes.quotName` ensures no existing name maps to `.quotMk ηQ` / `.quotLift ηQ` / `.quotInd ηQ`. Extend `P.ρ` to `ρ'` by binding `sig.name` to that role of `ηQ`. `FreshName` and per-family uniqueness preserve `nodup`, `dom`, `coordInj`, `seedPriv`, `quotName`, `quotOne`, and `quotEq`; `T/QuotSig.lean` Q1–Q4 (parametric in `fam`, `mkName`, `eqName` via `P.ρ.coord`) reads `canonicalQuotTypeAt qk fam mkName eqName sig.params` uniquely and proves `quotHeadSpec` has that type (`quotHeadTy`, `T/ArmQuot.lean:31`). ∎
 
 ### 6.5 Reserved names and `reserved_nat_typed`
 
@@ -447,7 +454,7 @@ The kernel reserves exactly 23 names (`builtins.rs:50-52, 164-276, 296-301`, *re
 
 `ReservedOK (rows : List Row) (r : Row) : Prop` holds when either `r.name` is not among these 23 names, or else:
 1. `r.unsafeFlag = false ∧ r.partialFlag = false` (enforcing Finding C: no reserved name may be declared unsafe or partial, so every installed reserved row belongs to `logical` and to `P.E`);
-2. for the 4 quotient names, `∃ qk, r.kind = .quotient qk`;
+2. for the 4 quotient names, `∃ qk fam eqName, r.kind = .quotient qk fam eqName`;
 3. for the other 19 names, `r.params.length` and `r.kind` match the shape table above (`all = [r.name]` and exact constructor list for inductives; exact parent, `params`, and `fields` for constructors; `.axiom` for the 4 axioms), every prerequisite name referenced by `expectedType r.name r.params` is in `rows` (or in the same inductive block), and `r.type = expectedType r.name r.params` as a `Term` tree (`builtins.rs:141-145, 188-276`).
 
 `ReservedOK` is enforced in `RowsOf` for every declaration kind (§6.1–§6.4). Consequently, `RowsDenote.reserved` (the tree-level counterpart of `Reserved`, `T/Interface.lean:26-37`) is maintained by every step: ordinary constants and quotients cannot introduce `Nat`, `Bool`, or `Eq`, and an inductive block introducing one of them has its exact canonical block shape and types, so `block_wf` (IT 11 item 5) gives the constructor head typing and `(E.get ηEq).block = Eq.block`.
@@ -469,7 +476,7 @@ theorem reserved_nat_typed (P : Pred)
 
 *Paper proof.* From `P.denotes.reserved` (and `P.denotes.reads` at `rNat`, `rZero`, `rSucc`), `P.ρ.head `Nat [] = some nat`, `P.ρ.head `Nat.zero [] = some zero`, and `P.ρ.head `Nat.succ [] = some succ`. Because `rZero.type = .const `Nat []` and `rSucc.type = .pi (.const `Nat []) (.const `Nat [])` (enforced by `ReservedOK` on the block that installed `Nat`), unique reading of projection-free trees (`T/QuotSig.lean:64`) identifies their readings as `nat` and `.forallE nat nat.wk`. The head-typing clause of `RowReadsT` (`T/Rows.lean:287-290`, proved via `Defeq.ctorDF` in IT 11 item 5) gives `P.E[.nil] ⊢ zero : nat` and `P.E[.nil] ⊢ succ : .forallE nat nat.wk`, discharging `ReservedNatBool.natTyped`. When `hBool = some ⟨(rB, rF, rT), …⟩`, `P.denotes.reads` at `rB`, `rF`, `rT` similarly gives `P.ρ.head` at `[]` for `Bool`, `Bool.false`, `Bool.true`, discharging `ReservedNatBool.boolHeads`. ∎
 
-*(Note on milestone 1b/1c interface alignment: `stateful-layer-m1b.md` §1.3 uses `roleHead P.E P.ρ r ls`; under §3–§4 of this file, `roleHead` is `P.ρ.head r.name ls` and `Pred` carries `pre` and `supported`.)*
+*(Note on milestone 1b/1c interface alignment: `ReservedNatBool` is defined in milestone 1a over §4's `Pred` (with `pre` and `supported`) and `roleHead P.E P.ρ r ls := P.ρ.head r.name ls`, so 1a exports `reserved_nat_typed` directly and 1b imports `ReservedNatBool` from 1a without circularity.)*
 
 ### 6.6 Queries
 
