@@ -3677,3 +3677,16 @@ impl Ref<'_> {
         unsafe { set_cell_context(self.0, context) };
     }
 }
+
+/// The types whose values include any external object: a host's handles stand for them ([`ExternalEntry::object_as`]).
+pub trait Hosted {}
+impl Hosted for crate::views::Expr {}
+impl Hosted for crate::views::Level {}
+
+impl ExternalEntry {
+    /// The entry's object as a `T`, which it is: an external object.
+    #[inline(always)]
+    pub fn object_as<T: Hosted>(&self) -> Ref<'_, T> {
+        Ref(self.ptr(), std::marker::PhantomData)
+    }
+}
