@@ -53,7 +53,7 @@ sha256sum "$work/bin/base" "$work/bin/cand" > "$out/binaries.sha256"
 # Resolve published CompPoly toolchain + dependency set (identical to bench/validate-builds.sh)
 tc_name=$(python3 -B "$tree/bench/remote/leapmeta-key.py" dir "$cand")
 [ -s "$s/deps/leap/$tc_name/format" ] || { echo "elab-ab: missing toolchain deps/leap/$tc_name" >&2; exit 1; }
-deps=$(SCRATCH=$s "$tree/bench/file-build/project-set.sh" "$tree" comppoly)
+deps=$(SCRATCH=$s "$tree/bench/project-set.sh" "$tree" comppoly)
 lean_path="$(cat "$s/verif-elab/comppoly-env/lean-path.txt"):$image"
 proj_checkout="$s/projects/CompPoly"
 sampler="$tree/bench/cgroup-anon-peak.py"
