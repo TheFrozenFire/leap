@@ -353,6 +353,8 @@ pub(super) struct Zygote<'a> {
     installed_count: usize,
     /// The modules whose processes' learned functions it took.
     learned: rustc_hash::FxHashSet<String>,
+    /// Process-independent `(encoded_name, computed)` union absorbed from lanes, persisted at build end.
+    persisted_learned: rustc_hash::FxHashMap<Vec<u8>, bool>,
     /// The modules whose processes' parser reports it read.
     parser_reports: rustc_hash::FxHashSet<String>,
     /// The user's cache, which a plan's build takes modules from ([`Zygote::publish_cached`]), the modules it looked up
@@ -385,7 +387,7 @@ impl<'a> Zygote<'a> {
         let needs_verify = (0..n).map(|k| lane.is_published(k)).collect();
         let mut zygote = Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, root: lanes.root.clone(), restages: 0,
             simp_restages: 0, last_simp_file: None, inst_restages: 0, last_inst_file: None, installed_count: 0,
-            learned: Default::default(), cache,
+            learned: Default::default(), persisted_learned: Default::default(), cache,
             uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), progress, reported: vec![false; n], needs_verify };
         zygote.restage_inst();
         zygote
@@ -396,7 +398,7 @@ impl<'a> Zygote<'a> {
     pub(super) fn forget_in_lane(self) {
         let Zygote {
             cx: _, layout: _, stripe, lane, held: _, settled, trace, kernels: _, root, restages: _,
-            simp_restages: _, last_simp_file, inst_restages: _, last_inst_file, installed_count: _, learned, parser_reports, cache: _,
+            simp_restages: _, last_simp_file, inst_restages: _, last_inst_file, installed_count: _, learned, persisted_learned, parser_reports, cache: _,
             uncached, published, progress, reported, needs_verify,
         } = self;
         drop(trace);
@@ -405,7 +407,7 @@ impl<'a> Zygote<'a> {
         drop(watch);
         std::mem::forget((
             stripe, selected, priority, owned, local, queue, imports, lp, claimed, gone,
-            settled, root, last_simp_file, last_inst_file, learned, parser_reports, uncached, published, reported, needs_verify,
+            settled, root, last_simp_file, last_inst_file, learned, persisted_learned, parser_reports, uncached, published, reported, needs_verify,
         ));
     }
 
@@ -702,6 +704,10 @@ impl<'a> Zygote<'a> {
         }
         if modules.is_empty() { return; }
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+        for (name, _, computed) in &learned {
+            let entry = self.persisted_learned.entry(name.clone()).or_insert(false);
+            *entry |= *computed;
+        }
         let (added, prepared, resolved) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &learned, &slots);
         if prepared > 0 {
             crate::elab::lean_meta::release_ir_pages(&mut self.cx.e);
@@ -711,6 +717,14 @@ impl<'a> Zygote<'a> {
             "after": modules.iter().map(|m| format!("{m}/write")).collect::<Vec<_>>(), "resource": "zygote"});
         std::io::Write::write_all(&mut self.trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
         eprintln!("[learned] {} modules' processes: {added} declarations, {prepared} functions prepared, {resolved} slots resolved", modules.len());
+    }
+
+    /// Persist the union of functions learned by this build's lanes for `set_key` so `lsp-template`
+    /// over the same dependency set pre-resolves them before its first fork.
+    pub(super) fn save_persisted_learned(&self, set_key: &str) {
+        if self.persisted_learned.is_empty() { return; }
+        let rows: Vec<(Vec<u8>, bool)> = self.persisted_learned.iter().map(|(n, &c)| (n.clone(), c)).collect();
+        crate::elab::lean_meta::merge_persisted_learned(set_key, &rows);
     }
 
     /// Claim for lane `lane` the ready module of highest priority whose imports are settled: false when there is none.

@@ -1,9 +1,10 @@
+#![forbid(unsafe_code)]
 //! The template of file workers over one dependency set (`leap-elab lsp-template`): a process that loads what every
 //! file over the set loads before its own modules ([`LspBase`]) once, then forks a worker for each file opened over
 //! it, which shares those pages with the template and its other workers copy-on-write, as the build's zygote forks
-//! its lanes. A file's `lsp-worker` resolves its workspace, then connects to the template of its base
-//! ([`connect`]), starting it when none runs, hands the session over to the worker forked for it and relays its
-//! protocol stream.
+//! its lanes. A file's `lsp-worker` resolves its workspace, ensures the template of its base is listening
+//! ([`ensure`]), hands the session metadata to the watchdog, and exits so the watchdog connects directly to the
+//! template without keeping a per-file relay process alive.
 use crate::build::lsp_env::{BaseSpec, LspBase};
 use std::io::{Read, Write};
 use std::os::linux::net::SocketAddrExt;
@@ -15,6 +16,10 @@ pub(crate) const WATCHDOG: &str = "LEAP_LSP_WATCHDOG";
 
 /// How long a template whose workers all ended waits for another before it ends.
 const IDLE: Duration = Duration::from_secs(60);
+
+/// Single-byte connection header: probe (confirm the listener is up, do not fork) vs fork a file worker.
+pub(crate) const CMD_PROBE: u8 = b'P';
+pub(crate) const CMD_FORK: u8 = b'F';
 
 /// What a template is started with: the base it loads, and the environment its workers elaborate in (the one the
 /// `lsp-worker` that starts it has, which the template inherits).
@@ -34,13 +39,20 @@ impl Template {
     }
 }
 
-fn address(name: &str) -> SocketAddr {
+pub(crate) fn address(name: &str) -> SocketAddr {
     SocketAddr::from_abstract_name(name).expect("an abstract socket name")
 }
 
-/// A connection to the template of the base `spec` in this process's environment, starting the template when none
-/// runs (`on_start` tells, before it loads): the stream of the worker it forks for the file.
-pub(crate) fn connect(spec: BaseSpec, on_start: &mut dyn FnMut()) -> Result<UnixStream, String> {
+/// Probe whether the template at abstract socket `name` is already bound and listening.
+fn probe(name: &str) -> bool {
+    let Ok(mut stream) = UnixStream::connect_addr(&address(name)) else { return false };
+    let _ = stream.write_all(&[CMD_PROBE]);
+    true
+}
+
+/// Ensure the template of the base `spec` in this process's environment is bound and listening, starting it when
+/// none runs (`on_start` tells, before it loads). Returns the abstract socket name for the watchdog to connect to.
+pub(crate) fn ensure(spec: BaseSpec, on_start: &mut dyn FnMut()) -> Result<String, String> {
     let watchdog: u32 = std::env::var(WATCHDOG).map_err(|_| format!("{WATCHDOG} is not set"))?.parse()
         .map_err(|e| format!("{WATCHDOG}: {e}"))?;
     let template = Template {
@@ -50,8 +62,8 @@ pub(crate) fn connect(spec: BaseSpec, on_start: &mut dyn FnMut()) -> Result<Unix
         watchdog,
     };
     let name = template.socket();
-    if let Ok(stream) = UnixStream::connect_addr(&address(&name)) {
-        return Ok(stream);
+    if probe(&name) {
+        return Ok(name);
     }
     on_start();
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -66,14 +78,16 @@ pub(crate) fn connect(spec: BaseSpec, on_start: &mut dyn FnMut()) -> Result<Unix
         .map_err(|e| format!("start the language server's template: {e}"))?;
     // The template listens before it loads; one that finds its socket taken leaves it to the template there.
     loop {
-        if let Ok(stream) = UnixStream::connect_addr(&address(&name)) {
+        if probe(&name) {
             // Reaped once it ends, by the process that inherits it.
             std::mem::forget(child);
-            return Ok(stream);
+            return Ok(name);
         }
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            return UnixStream::connect_addr(&address(&name))
-                .map_err(|_| format!("the language server's template ended ({status}) before it listened"));
+            if probe(&name) {
+                return Ok(name);
+            }
+            return Err(format!("the language server's template ended ({status}) before it listened"));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -113,7 +127,20 @@ pub fn serve() -> i32 {
     let mut read_parser_entries = false;
     loop {
         match listener.accept() {
-            Ok((stream, _)) => {
+            Ok((mut stream, _)) => {
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut cmd = [0u8; 1];
+                if stream.read_exact(&mut cmd).is_err() || cmd[0] != CMD_FORK {
+                    continue;
+                }
+                let _ = stream.set_read_timeout(None);
+                // Defer reading every module's parser entries until a second file opens: a single open file
+                // cannot share entries read after its own fork, so reading them right after fork 1 would double-pay.
+                if forks >= 1 && !read_parser_entries {
+                    base.read_parser_entries();
+                    read_parser_entries = true;
+                }
                 base.absorb_learned();
                 forks += 1;
                 let kernel = format!("leap-lsp-kernel-{}-{forks}", std::process::id());
@@ -135,10 +162,6 @@ pub fn serve() -> i32 {
                     }
                     crate::build::recovery::Forked::Parent(_, pidfd) => {
                         workers.push(pidfd);
-                        if !read_parser_entries {
-                            base.read_parser_entries();
-                            read_parser_entries = true;
-                        }
                     }
                 }
             }
@@ -153,6 +176,8 @@ pub fn serve() -> i32 {
             idle_since = Instant::now();
         }
         if !alive(watchdog) || idle_since.elapsed() > IDLE {
+            base.absorb_learned();
+            crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
             return 0;
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -173,13 +198,21 @@ fn fail_connections(listener: &UnixListener, error: &str) {
     let start = Instant::now();
     while start.elapsed() < IDLE {
         match listener.accept() {
-            Ok((stream, _)) => fail(stream, error),
+            Ok((mut stream, _)) => {
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut cmd = [0u8; 1];
+                if stream.read_exact(&mut cmd).is_ok() && cmd[0] == CMD_FORK {
+                    let _ = stream.set_read_timeout(None);
+                    fail(stream, error);
+                }
+            }
             Err(_) => std::thread::sleep(Duration::from_millis(20)),
         }
     }
 }
 
-/// Tell a worker's `lsp-worker` its session cannot open: `error`, as the first message of its stream.
+/// Tell the watchdog its session cannot open: `error`, as the first message of its stream.
 fn fail(mut stream: UnixStream, error: &str) {
     let _ = crate::lsp::jsonrpc::write_message(&mut stream, &super::jsonrpc::Message::notification(
         "$/leap/templateFailed",

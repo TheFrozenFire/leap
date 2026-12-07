@@ -701,11 +701,21 @@ impl LspBase {
     /// then the clean pages of the images released, the memory the loading freed returned, and the file mappings noted.
     pub(crate) fn prepare_forks(&mut self) {
         let cx = &mut self.cx;
+        lean_meta::freeze_import_layers();
         lean_meta::build_image_caches(&mut cx.e);
         cx.e.m.info.prepare_for_fork(&cx.e.m.st.names);
-        lean_meta::release_image_pages(&mut cx.e);
-        cx.e.m.st.ex.release_file_pages();
         lean_meta::note_file_mappings();
+        let key = crate::artifact::hex(&self.base.key());
+        let persisted = lean_meta::load_persisted_learned(&key);
+        if !persisted.is_empty() {
+            let (_, prepared, _) = lean_meta::absorb_learned(&mut cx.e, &persisted, &[]);
+            if prepared > 0 {
+                lsp_phase("template: absorbed persisted learned");
+            }
+        }
+        lean_meta::release_image_pages(&mut cx.e);
+        cx.e.m.env.release_mapped_pages();
+        cx.e.m.st.ex.release_file_pages();
         crate::elab::return_freed_memory();
         lsp_phase("template: prepared");
     }
@@ -743,7 +753,11 @@ impl LspBase {
             slots.extend(resolved);
         }
         if learned.is_empty() && slots.is_empty() { return; }
+        let persisted: Vec<(Vec<u8>, bool)> = learned.iter().map(|(n, _, c)| (n.clone(), *c)).collect();
         let (_, prepared, _) = lean_meta::absorb_learned(&mut self.cx.e, &learned, &slots);
+        if !persisted.is_empty() {
+            lean_meta::merge_persisted_learned(&crate::artifact::hex(&self.base.key()), &persisted);
+        }
         if prepared > 0 {
             lean_meta::release_ir_pages(&mut self.cx.e);
         }
@@ -880,7 +894,6 @@ impl LspSession {
             &direct_imports,
         )
         .map_err(|e| (0usize, e))?;
-        let order: Vec<usize> = (layout.deps..layout.names.len()).collect();
         cx.artifacts = cx.artifacts.extended(&base, &layout);
         let work_dir = std::env::temp_dir().join(format!("leap-lsp-worker-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work_dir);
@@ -900,11 +913,12 @@ impl LspSession {
                 modules.add_module(name, &imports, layout.module[k]);
             }
         }
+        let target_k = layout.names.len() - 1;
         cx.e.m.info.plan_views(
             cx.e.m.modules.as_ref().expect("session modules"),
-            order.iter().map(|&k| k as u32),
+            std::iter::once(target_k as u32),
         );
-        lean_meta::plan_imports(&cx.e, order.iter().map(|&k| k as u32));
+        lean_meta::plan_imports(&cx.e, std::iter::once(target_k as u32));
 
         if let Some(kernel) = &mut cx.e.m.kernel {
             for k in layout.deps..layout.names.len() {
@@ -932,9 +946,9 @@ impl LspSession {
         }
 
         lsp_phase("open: workspace imports");
+        cx.e.m.modules.as_mut().expect("session modules").clear_closures();
 
         // Enter the target module `M`.
-        let target_k = layout.names.len() - 1;
         let file_canon = config
             .file_path
             .canonicalize()

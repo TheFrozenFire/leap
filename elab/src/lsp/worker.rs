@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-enum WorkerEvent {
+pub(super) enum WorkerEvent {
     DidChange(DidChangeTextDocumentParams),
     WaitForDiagnostics { id: RequestId, version: i64 },
     StaleDependency,
@@ -274,32 +274,17 @@ impl WorkerIo {
 /// The worker's protocol output.
 type Out = Arc<Mutex<BufWriter<Box<dyn io::Write + Send>>>>;
 
-/// The stream of the worker a template forked for the file, once an `lsp-worker` handed its session over.
-type Relay = Arc<Mutex<Option<UnixStream>>>;
-
 /// Read the protocol `input`: answer what needs no session at once, track the newest document version and
-/// cancellation, and pass the rest to `tx`; once `relay` holds a stream, forward each message to it instead, and
-/// close it when the input ends.
+/// cancellation, and pass the rest to `tx`.
 fn read_events(
     mut input: Box<dyn io::BufRead + Send>,
     tx: mpsc::Sender<WorkerEvent>,
     reader_latest: Arc<AtomicI64>,
     reader_exiting: Arc<AtomicBool>,
     reader_out: Out,
-    relay: Relay,
 ) {
     loop {
         let read = jsonrpc::read_message(&mut input);
-        let mut relayed = relay.lock().expect("relay lock");
-        if let Some(to) = relayed.as_mut() {
-            if let Ok(Some(msg)) = &read
-                && jsonrpc::write_message(to, msg).is_ok()
-            {
-                continue;
-            }
-            let _ = to.shutdown(std::net::Shutdown::Write);
-            break;
-        }
         match read {
             Ok(Some(Message::Notification { method, params })) => match method.as_str() {
                 "exit" => {
@@ -404,16 +389,33 @@ fn read_events(
     }
 }
 
-/// What an `lsp-worker` hands the worker a template forked for its file: the session to open, the document at the
+/// What an `lsp-worker` hands the watchdog once its template is listening, before draining its stdin pipe and exiting.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct HandoffReady {
+    pub(super) socket: String,
+    pub(super) init: WorkerInitParams,
+    pub(super) config: SessionConfig,
+    pub(super) module_name: String,
+    pub(super) emitted_setup_progress: bool,
+}
+
+/// The final events `lsp-worker` drained from its stdin pipe after the watchdog closed it for handoff.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct HandoffDrain {
+    pub(super) latest_version: i64,
+    pub(super) pending: Vec<WorkerEvent>,
+}
+
+/// What the watchdog hands the worker a template forked for its file: the session to open, the document at the
 /// version it opens, and the events read meanwhile.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Handoff {
-    init: WorkerInitParams,
-    config: SessionConfig,
-    module_name: String,
-    latest_version: i64,
-    pending: Vec<WorkerEvent>,
-    emitted_setup_progress: bool,
+pub(super) struct Handoff {
+    pub(super) init: WorkerInitParams,
+    pub(super) config: SessionConfig,
+    pub(super) module_name: String,
+    pub(super) latest_version: i64,
+    pub(super) pending: Vec<WorkerEvent>,
+    pub(super) emitted_setup_progress: bool,
 }
 
 /// `lsp-worker`: the worker of a file. It resolves the file's workspace (and rebuilds stale dependencies when asked)
@@ -447,13 +449,11 @@ pub fn run(_args: &[String]) -> i32 {
     let latest_version = Arc::new(AtomicI64::new(init.version));
     let exiting = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel::<WorkerEvent>();
-    let relay: Relay = Arc::new(Mutex::new(None));
-
     // Dedicated stdin reader thread so `didChange` preempts in-flight elaboration immediately
     // and `textDocument/documentColor` never blocks on elaboration.
     {
-        let (latest, exiting, out, relay) = (latest_version.clone(), exiting.clone(), protocol_out.clone(), relay.clone());
-        thread::spawn(move || read_events(Box::new(stdin), tx, latest, exiting, out, relay));
+        let (latest, exiting, out) = (latest_version.clone(), exiting.clone(), protocol_out.clone());
+        thread::spawn(move || read_events(Box::new(stdin), tx, latest, exiting, out));
     }
 
     let io_out = WorkerIo {
@@ -550,59 +550,42 @@ pub fn run(_args: &[String]) -> i32 {
         init_params_json: init.init_params_json.clone(),
         has_widgets: init.has_widgets,
     };
-    let stream = LspSession::base_spec(&config, &init.text).and_then(|spec| {
-        super::template::connect(spec, &mut || {
+    let socket = LspSession::base_spec(&config, &init.text).and_then(|spec| {
+        super::template::ensure(spec, &mut || {
             emitted_setup_progress = true;
             let _ = io_out.emit_setup_progress(version, &file_map, "Loading the workspace's dependencies...");
         })
         .map_err(|e| (0, e))
     });
-    let stream = match stream {
-        Ok(stream) => stream,
+    let socket = match socket {
+        Ok(socket) => socket,
         Err((pos, err)) => return serve_failed(io_out, rx, pos, err),
     };
-    // The template's first message: the worker it forked, or why it could not.
-    let mut from_worker = BufReader::new(stream.try_clone().expect("the worker's stream"));
-    match jsonrpc::read_message(&mut from_worker) {
-        Ok(Some(Message::Notification { method, .. })) if method == "$/leap/forked" => {}
-        Ok(Some(Message::Notification { method, params })) if method == "$/leap/templateFailed" => {
-            let err = params.get("message").and_then(Value::as_str).unwrap_or("the language server's template failed").to_owned();
-            return serve_failed(io_out, rx, 0, err);
-        }
-        _ => return serve_failed(io_out, rx, 0, "the language server's template ended".into()),
+    // Tell the watchdog the template is listening so it can close our stdin pipe, receive any drained
+    // events, and connect directly to the template — letting this setup process exit immediately.
+    let ready = HandoffReady { socket, init, config, module_name, emitted_setup_progress };
+    if io_out.write_msg(&Message::notification(
+        "$/leap/handoffReady",
+        serde_json::to_value(ready).expect("serialize HandoffReady"),
+    )).is_err() {
+        return 1;
     }
-    // Hand the session over: the events read so far go with it, and the reader forwards the ones after them.
-    {
-        let mut relayed = relay.lock().expect("relay lock");
-        let handoff = Handoff {
-            init,
-            config,
-            module_name,
-            latest_version: latest_version.load(Ordering::Acquire),
-            pending: rx.try_iter().collect(),
-            emitted_setup_progress,
-        };
-        let mut to_worker = stream.try_clone().expect("the worker's stream");
-        let message = Message::notification("$/leap/handoff", serde_json::to_value(handoff).expect("serialize the handoff"));
-        if jsonrpc::write_message(&mut to_worker, &message).is_err() {
-            return 1;
+    let mut pending = Vec::new();
+    for event in rx {
+        if matches!(event, WorkerEvent::Exit) {
+            break;
         }
-        *relayed = Some(to_worker);
+        pending.push(event);
     }
-    crate::elab::return_freed_memory();
-    // Relay the worker's output until it ends.
-    let mut buf = vec![0u8; 1 << 16];
-    loop {
-        match io::Read::read(&mut from_worker, &mut buf) {
-            Ok(0) | Err(_) => return 0,
-            Ok(n) => {
-                let mut out = protocol_out.lock().expect("stdout lock");
-                if io::Write::write_all(&mut *out, &buf[..n]).and_then(|()| io::Write::flush(&mut *out)).is_err() {
-                    return 0;
-                }
-            }
-        }
-    }
+    let drain = HandoffDrain {
+        latest_version: latest_version.load(Ordering::Acquire),
+        pending,
+    };
+    let _ = io_out.write_msg(&Message::notification(
+        "$/leap/handoffDrain",
+        serde_json::to_value(drain).expect("serialize HandoffDrain"),
+    ));
+    0
 }
 
 /// The worker a template forked for a file over `base`, serving it on `stream` from its `lsp-worker`'s handoff.
@@ -632,7 +615,7 @@ pub(crate) fn run_forked(base: crate::build::lsp_env::LspBase, stream: UnixStrea
     }
     {
         let (latest, exiting, out) = (latest_version.clone(), exiting.clone(), protocol_out.clone());
-        thread::spawn(move || read_events(Box::new(input), tx, latest, exiting, out, Arc::new(Mutex::new(None))));
+        thread::spawn(move || read_events(Box::new(input), tx, latest, exiting, out));
     }
     let mut io_out = WorkerIo {
         out: protocol_out,
