@@ -704,10 +704,9 @@ pub(crate) fn write(st: &Store, cs: &[&Const], env: &Env) -> Vec<u8> {
     out
 }
 
-/// Zero-copy view over a mapped `Section::Constants` payload.
+/// Validated header offsets of a mapped `Section::Constants` payload, cached once per mapped module.
 #[derive(Clone, Copy)]
-pub(crate) struct ConstSection<'a> {
-    bytes: &'a [u8],
+pub(crate) struct ConstSectionLayout {
     num_consts: usize,
     num_wf: usize,
     num_structural: usize,
@@ -739,49 +738,8 @@ pub(crate) struct ConstSection<'a> {
     off_nodes: usize,
 }
 
-struct Cursor<'a>(&'a [u8], usize);
-
-/// A constant record's head ([`ConstSection::record_head`]).
-struct RecordHead<'a> {
-    name: u32,
-    lparams: Cursor<'a>,
-    ty: u32,
-    flags: u32,
-    rest: Cursor<'a>,
-}
-
-impl<'a> Cursor<'a> {
-    #[inline]
-    fn u32(&mut self) -> u32 {
-        let x = u32::from_le_bytes(self.0[self.1..self.1 + 4].try_into().unwrap());
-        self.1 += 4;
-        x
-    }
-    #[inline]
-    fn byte(&mut self) -> u8 {
-        let x = self.0[self.1];
-        self.1 += 1;
-        x
-    }
-    #[inline]
-    fn take(&mut self, n: usize) -> &'a [u8] {
-        let s = &self.0[self.1..self.1 + n];
-        self.1 += n;
-        s
-    }
-    fn u32s(&mut self) -> Vec<u32> {
-        let n = self.u32() as usize;
-        (0..n).map(|_| self.u32()).collect()
-    }
-    fn fixed_params(&mut self) -> (Vec<Vec<Option<u32>>>, Vec<Vec<Vec<u32>>>) {
-        let perms = (0..self.u32()).map(|_| (0..self.u32()).map(|_| self.u32().checked_sub(1)).collect()).collect();
-        let rev_deps = (0..self.u32()).map(|_| (0..self.u32()).map(|_| (0..self.u32()).map(|_| self.u32()).collect()).collect()).collect();
-        (perms, rev_deps)
-    }
-}
-
-impl<'a> ConstSection<'a> {
-    pub(crate) fn parse(bytes: &'a [u8]) -> Result<Self, String> {
+impl ConstSectionLayout {
+    pub(crate) fn parse(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() < HEADER_LEN || &bytes[..8] != MAGIC {
             return Err("not a random-access constants section".into());
         }
@@ -794,7 +752,6 @@ impl<'a> ConstSection<'a> {
             return Err(format!("constants section version {}, expected {VERSION}", w[0]));
         }
         let s = Self {
-            bytes,
             num_consts: w[1] as usize,
             num_wf: w[2] as usize,
             num_structural: w[3] as usize,
@@ -847,6 +804,73 @@ impl<'a> ConstSection<'a> {
             return Err("non_proof_nodes exceeds total_nodes".into());
         }
         Ok(s)
+    }
+}
+
+/// Zero-copy view over a mapped `Section::Constants` payload.
+#[derive(Clone, Copy)]
+pub(crate) struct ConstSection<'a> {
+    bytes: &'a [u8],
+    layout: ConstSectionLayout,
+}
+
+impl std::ops::Deref for ConstSection<'_> {
+    type Target = ConstSectionLayout;
+    #[inline]
+    fn deref(&self) -> &ConstSectionLayout {
+        &self.layout
+    }
+}
+
+struct Cursor<'a>(&'a [u8], usize);
+
+/// A constant record's head ([`ConstSection::record_head`]).
+struct RecordHead<'a> {
+    name: u32,
+    lparams: Cursor<'a>,
+    ty: u32,
+    flags: u32,
+    rest: Cursor<'a>,
+}
+
+impl<'a> Cursor<'a> {
+    #[inline]
+    fn u32(&mut self) -> u32 {
+        let x = u32::from_le_bytes(self.0[self.1..self.1 + 4].try_into().unwrap());
+        self.1 += 4;
+        x
+    }
+    #[inline]
+    fn byte(&mut self) -> u8 {
+        let x = self.0[self.1];
+        self.1 += 1;
+        x
+    }
+    #[inline]
+    fn take(&mut self, n: usize) -> &'a [u8] {
+        let s = &self.0[self.1..self.1 + n];
+        self.1 += n;
+        s
+    }
+    fn u32s(&mut self) -> Vec<u32> {
+        let n = self.u32() as usize;
+        (0..n).map(|_| self.u32()).collect()
+    }
+    fn fixed_params(&mut self) -> (Vec<Vec<Option<u32>>>, Vec<Vec<Vec<u32>>>) {
+        let perms = (0..self.u32()).map(|_| (0..self.u32()).map(|_| self.u32().checked_sub(1)).collect()).collect();
+        let rev_deps = (0..self.u32()).map(|_| (0..self.u32()).map(|_| (0..self.u32()).map(|_| self.u32()).collect()).collect()).collect();
+        (perms, rev_deps)
+    }
+}
+
+impl<'a> ConstSection<'a> {
+    pub(crate) fn parse(bytes: &'a [u8]) -> Result<Self, String> {
+        Ok(Self { bytes, layout: ConstSectionLayout::parse(bytes)? })
+    }
+
+    #[inline]
+    pub(crate) fn from_layout(bytes: &'a [u8], layout: ConstSectionLayout) -> Self {
+        Self { bytes, layout }
     }
 
     pub(crate) fn const_count(&self) -> usize { self.num_consts }
@@ -1120,7 +1144,7 @@ impl<'a> ConstSection<'a> {
     /// Decode constant `idx`. When `lazy_module` is `Some(mod_idx)`, a theorem's proof value is NOT decoded and is
     /// returned as `LazyExpr::lazy(mod_idx, proof_node_id)`.
     pub(crate) fn decode_const(&self, idx: usize, lazy_module: Option<u32>, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> Const {
-        self.decode_const_with(idx, lazy_module, true, None, sink, memo)
+        self.decode_const_with(idx, lazy_module, true, None, None, sink, memo)
     }
 
     /// [`ConstSection::decode_const`] with a definition's or opaque's value left to its node, which it gives, and, unless
@@ -1128,14 +1152,24 @@ impl<'a> ConstSection<'a> {
     /// lazy value root stands for the value).
     pub(crate) fn decode_const_shell(&self, idx: usize, lazy_module: Option<u32>, typed: bool, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> (Const, Option<u32>) {
         let mut value = None;
-        let c = self.decode_const_with(idx, lazy_module, typed, Some(&mut value), sink, memo);
+        let c = self.decode_const_with(idx, lazy_module, typed, None, Some(&mut value), sink, memo);
         (c, value)
     }
 
+    /// [`ConstSection::decode_const_shell`] with `typed = false`, also returning the constant type's artifact node id so
+    /// the caller can wrap it in a lazy root without decoding the type expression.
+    pub(crate) fn decode_lazy_shell(&self, idx: usize, lazy_module: Option<u32>, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> (Const, u32, Option<u32>) {
+        let mut ty_node = 0;
+        let mut value = None;
+        let c = self.decode_const_with(idx, lazy_module, false, Some(&mut ty_node), Some(&mut value), sink, memo);
+        (c, ty_node, value)
+    }
+
     /// `typed`: the type is decoded; `value_node`: a definition's or opaque's value is not decoded, its node given there.
-    fn decode_const_with(&self, idx: usize, lazy_module: Option<u32>, typed: bool, mut value_node: Option<&mut Option<u32>>,
+    fn decode_const_with(&self, idx: usize, lazy_module: Option<u32>, typed: bool, mut type_node: Option<&mut u32>, mut value_node: Option<&mut Option<u32>>,
                          sink: &mut impl InternSink, memo: &mut DecodeMemo) -> Const {
         let RecordHead { name, mut lparams, ty, flags, rest: mut c } = self.record_head(idx);
+        if let Some(slot) = type_node.as_deref_mut() { *slot = ty; }
         let name = self.decode_decl_name(name, sink, memo);
         let lparams: Vec<Name> = lparams.u32s().into_iter().map(|id| self.decode_name(id, sink, memo)).collect();
         let ty = if typed { self.decode_expr(ty, sink, memo) } else { UNDECODED_TYPE };
