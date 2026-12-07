@@ -239,13 +239,9 @@ pub struct Input {
     /// the engine-known names they were checked with: no rollback reaches below the base, so they hold for the
     /// input's life wherever it resolves those names alike, and every store it makes starts with them.
     pub(crate) base_verdicts: (crate::nbe::Known, rustc_hash::FxHashMap<Name, bool>),
-    /// The spelling context of what is declared now (`synthetic`), and what it was resolved from: the number of
-    /// spelling installations, the current module and the module view's resolution generation.
+    /// The spelling context of what is declared now (`synthetic`), kept current eagerly on every spelling, view,
+    /// mask or rollback change.
     context: std::sync::Arc<crate::synthetic::Context>,
-    context_source: (u64, Option<u32>, u64),
-    /// Whether the next context needs a new generation even if it resolves every spelling alike: a mask, an
-    /// ownership change or a rollback changed what an unchanged resolution names.
-    context_reset: bool,
     /// The last context generation given.
     generations: u64,
     /// Whether a node's constants were found declared in the current view.
@@ -377,10 +373,8 @@ impl Input {
             stores: Vec::new(),
             package_verdicts: (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
             base_verdicts: (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
-            context: std::sync::Arc::new(crate::synthetic::Context::new(0, [None; crate::synthetic::SPELLINGS.len()])),
-            context_source: (0, None, 0),
-            context_reset: true,
-            generations: 0,
+            context: std::sync::Arc::new(crate::synthetic::Context::new(1, [None; crate::synthetic::SPELLINGS.len()])),
+            generations: 1,
             dependencies: NodeMemo::default(),
             dep_todo: Vec::new(),
             level_param_ids: FxHashMap::default(),
@@ -1160,7 +1154,7 @@ impl Input {
         let context = self.context();
         validate_signature(&mut self.t, &self.env, &context, &d)?;
         if uninterpreted {
-            self.env.insert(d)?;
+            self.insert_decl(d)?;
             self.count += 1;
             return Ok(());
         }
@@ -1173,7 +1167,7 @@ impl Input {
             self.dep_graph.name_to_job[name_idx] = job_idx;
         }
         let d = std::sync::Arc::new(d);
-        self.env.insert_arc(std::sync::Arc::clone(&d))?;
+        self.insert_decl_arc(std::sync::Arc::clone(&d))?;
         self.jobs.push(Job { decl: d, value, theorem, limits: crate::limits::Limits::declaring(), context });
         self.count += 1;
         Ok(())
@@ -1203,7 +1197,7 @@ impl Input {
             crate::builtins::validate(&mut self.t, &self.env, &context, d)?;
         }
         for (d, _) in decls {
-            self.env.insert(d)?;
+            self.insert_decl(d)?;
             self.count += 1;
         }
         Ok(())
@@ -2055,6 +2049,19 @@ impl Input {
         drop(env);
         self.env.retire_snapshot(snapshot);
     }
+    /// Install `d` in the environment and refresh the spelling context if `d.name` is a spelling.
+    pub(crate) fn insert_decl(&mut self, d: Decl) -> Result<()> {
+        self.insert_decl_arc(std::sync::Arc::new(d))
+    }
+    /// Install `d` in the environment and refresh the spelling context if `d.name` is a spelling.
+    pub(crate) fn insert_decl_arc(&mut self, d: std::sync::Arc<Decl>) -> Result<()> {
+        let name = d.name;
+        self.env.insert_arc(d)?;
+        if crate::synthetic::is_spelling(&self.env, name) {
+            self.refresh_context(false);
+        }
+        Ok(())
+    }
     /// `f` on this input with its declarations saved: restored when `f` returns `Ok`, kept as `f` left them when it
     /// returns `Err`. The save is local to this call, out of `f`'s reach, and the input stands failed while `f` runs,
     /// so that only an unwind out of `f` leaves it failed.
@@ -2062,7 +2069,10 @@ impl Input {
         let saved = self.env.save_decls();
         let r = self.guarded(f);
         match r {
-            Ok(_) => self.env.restore_decls(saved),
+            Ok(_) => {
+                self.env.restore_decls(saved);
+                self.refresh_context(false);
+            }
             Err(_) => self.env.discard_decls(saved),
         }
         r
@@ -2956,7 +2966,7 @@ mod tests {
         let saved = input
             .with_saved_decls(|input| {
                 let d = Signature { name: eager, params: vec![], ty: prop }.into_decl(input, Kind::Axiom, false, false)?;
-                input.env.insert(d)?;
+                input.insert_decl(d)?;
                 Ok(input.context())
             })
             .unwrap();
