@@ -107,74 +107,87 @@ pub(in crate::elab::lean_meta) fn plan<C: Core>(rt: &mut Rt<H<C>>, e: &crate::el
     if rt.host.exts.import_plan.modules.len() > 1 { rt.host.exts.imported_paths = Some(Default::default()); }
 }
 
-/// The name of Lean's parser extension, whose imported state a zygote folds once for the prefix its lanes share
-/// ([`parser_prefix`]).
-pub(in crate::elab::lean_meta) const PARSER_EXTENSION: &str = "Lean.Parser.parserExtension";
+/// The hot scoped extensions whose common dependency-image prefix a zygote folds once for its lanes
+/// ([`scoped_prefixes`], [`warm_scoped_prefix`]).
+pub(in crate::elab::lean_meta) const WARMED_SCOPED_EXTENSIONS: &[&str] = &[
+    "Lean.Parser.parserExtension",
+    "Lean.Meta.simpExtension",
+    "Lean.Meta.instanceExtension",
+    "Lean.Elab.macroAttribute",
+    "Lean.Meta.Grind.grindExt",
+    "Lean.Elab.Command.commandElabAttribute",
+    "Lean.Elab.Tactic.tacticElabAttribute",
+    "Lean.Elab.Term.termElabAttribute",
+];
 
-/// The longest prefix of the parser extension's imported entries that every target's scoped chain starts with (the
-/// chain `ensure_import_layers` makes when the target is entered, as [`plan`] takes it, up to its first module of the
-/// build, whose entries exist only once it is built): the first target and its scoped layer through the prefix's last
-/// source with entries; `None` when the targets share no source with entries. Sources are compared by their entry
-/// arrays, which is how a fold's entry key identifies them (`entry_key`): an image's levels that export the same
-/// entries are one source.
-pub(in crate::elab::lean_meta) fn parser_prefix<C: Core>(rt: &mut Rt<H<C>>, e: &crate::elab::Elab<crate::meta::Meta>, targets: &[u32])
-    -> R<Option<(u32, usize)>>
+/// For each extension in [`WARMED_SCOPED_EXTENSIONS`], the longest prefix of its imported dependency-image entries
+/// that every target's scoped chain starts with: `(extension, first_target, scoped_layer)`. Sources are compared by
+/// their entry arrays, which is how a fold's entry key identifies them (`entry_key`).
+pub(in crate::elab::lean_meta) fn scoped_prefixes<C: Core>(rt: &mut Rt<H<C>>, e: &crate::elab::Elab<crate::meta::Meta>, targets: &[u32])
+    -> R<Vec<(&'static str, u32, usize)>>
 {
+    let Some(&first) = targets.first() else { return Ok(Vec::new()) };
     let names = &e.m.st.names;
     let images: FxHashMap<_, _> = module_indices(rt).iter().filter_map(|(text, &image)| {
         let mut native = Name::ANON;
         for component in text.split('.') { native = names.find_str(native, component)?; }
         Some((native, image))
     }).collect();
-    let table = image_entry_table(rt, PARSER_EXTENSION)?;
     let modules = e.m.modules.as_ref().expect("the build's modules");
-    let chain = |target: u32| -> Vec<(usize, bool)> {
+    let chains: Vec<Vec<(usize, bool)>> = targets.iter().map(|&target| {
         let visible = modules.visible(target);
         modules.import_order(target, &visible).into_iter().filter(|&(module, _)| module != modules.name(target))
             .map_while(|(module, private)| images.get(&module).map(|&image| (image, private))).collect()
-    };
-    let with_entries = |sources: &[(usize, bool)]| -> Vec<Ref<'static>> {
-        sources.iter().filter(|&&(m, private)| table.has_entries(m, private)).filter_map(|&(m, private)| table.get(m, private)).map(Persistent::get).collect()
-    };
-    let Some(&first) = targets.first() else { return Ok(None) };
-    let first_chain = chain(first);
-    let mut common = with_entries(&first_chain);
-    for &target in &targets[1..] {
-        let arrays = with_entries(&chain(target));
-        let shared = common.iter().zip(&arrays).take_while(|(a, b)| a.same(**b)).count();
-        common.truncate(shared);
-        if common.is_empty() { return Ok(None); }
-    }
-    // The first target's sources through the one holding the prefix's last entries.
-    let mut seen = 0;
-    let mut layer = 0;
-    for &(m, private) in &first_chain {
-        layer = rt.host.exts.imports.extend(layer, ImportSource::Image(m, private));
-        if table.has_entries(m, private) {
-            seen += 1;
-            if seen == common.len() { return Ok(Some((first, layer))); }
+    }).collect();
+    let first_chain = &chains[0];
+    let mut out = Vec::new();
+    for &ext_name in WARMED_SCOPED_EXTENSIONS {
+        let table = image_entry_table(rt, ext_name)?;
+        let with_entries = |sources: &[(usize, bool)]| -> Vec<Ref<'static>> {
+            sources.iter().filter(|&&(m, private)| table.has_entries(m, private)).filter_map(|&(m, private)| table.get(m, private)).map(Persistent::get).collect()
+        };
+        let mut common = with_entries(first_chain);
+        if common.is_empty() { continue; }
+        for chain in &chains[1..] {
+            let arrays = with_entries(chain);
+            let shared = common.iter().zip(&arrays).take_while(|(a, b)| a.same(**b)).count();
+            common.truncate(shared);
+            if common.is_empty() { break; }
+        }
+        if common.is_empty() { continue; }
+        // The first target's sources through the one holding the prefix's last entries.
+        let mut seen = 0;
+        let mut layer = 0;
+        for &(m, private) in first_chain {
+            layer = rt.host.exts.imports.extend(layer, ImportSource::Image(m, private));
+            if table.has_entries(m, private) {
+                seen += 1;
+                if seen == common.len() {
+                    out.push((ext_name, first, layer));
+                    break;
+                }
+            }
         }
     }
-    unreachable!("the prefix is the first target's")
+    Ok(out)
 }
 
-/// Fold the parser extension's imported state through scoped layer `layer` ([`parser_prefix`]), in the zygote before
-/// its lanes fork, in the view of a target whose chain it is. The fold is stock's (`scoped_state`), in the import context
-/// the target's own fold has: its environment and header options, which `mkParserOfConstant`'s evaluation of a parser
-/// declaration reads only for the interpreter's own settings. Its states are kept as the fold's checkpoints
+/// Fold scoped extension `ext_name`'s imported state through scoped layer `layer` ([`scoped_prefixes`]), in the zygote
+/// before its lanes fork, in the view of a target whose chain it is. Its states are kept as the fold's checkpoints
 /// (`ScopedImports`), made persistent and published, so that a lane continues from them without writing their counts
 /// and its publication stops at them.
-pub(in crate::elab::lean_meta) fn warm_parser_prefix<C: Core>(rt: &mut Rt<H<C>>, layer: usize) -> R<()> {
-    let i = extension_names(rt)?.into_iter().find_map(|(i, name)| (name == PARSER_EXTENSION).then_some(i))
-        .ok_or_else(|| Trap(format!("{PARSER_EXTENSION} is not registered")))?;
-    let p = persistent_ext(rt, i)?.expect("a registered extension");
-    let descr = scoped_descr(rt, i)?.ok_or_else(|| Trap(format!("{PARSER_EXTENSION} is not a scoped extension")))?;
+pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>, ext_name: &str, layer: usize) -> R<()> {
+    let Some(i) = extension_names(rt)?.into_iter().find_map(|(i, name)| (name == ext_name).then_some(i)) else {
+        return Ok(());
+    };
+    let Some(p) = persistent_ext(rt, i)? else { return Ok(()) };
+    let Some(descr) = scoped_descr(rt, i)? else { return Ok(()) };
     ensure_import_layers(rt);
     let module = rt.elab().module;
     let env = environment(rt, module)?;
     let opts = super::super::options::header(rt)?;
     let ctx = State::from(Obj::ctor(0, [env.into_obj(), opts.erase()], 0));
-    let table = image_entry_table(rt, PARSER_EXTENSION)?;
+    let table = image_entry_table(rt, ext_name)?;
     let state = import_work(rt, |rt| scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.ref_handle(), layer, |_, m, private| {
         Ok(table.get(m, private).unwrap_or_else(Persistent::empty_array).get())
     }))?;
@@ -187,6 +200,150 @@ pub(in crate::elab::lean_meta) fn warm_parser_prefix<C: Core>(rt: &mut Rt<H<C>>,
     for o in roots {
         drop(realize::imported_state(rt, o.ref_handle(), Ref::scalar(0))?);
     }
+    Ok(())
+}
+
+/// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries exported by restored build module `module`
+/// once in the zygote, marking each decoded `Entry` persistent and published so every forked lane reuses it
+/// directly without re-evaluating `mkParserOfConstant` (`evalConst` + `compileParserDescr`) per lane.
+pub(in crate::elab::lean_meta) fn warm_module_parser_decodes<C: Core>(
+    rt: &mut Rt<H<C>>, module: &str, has_parser_entries: bool,
+) -> R<()> {
+    const PARSER_EXT: &str = "Lean.Parser.parserExtension";
+    if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
+        return Ok(());
+    }
+    let Some(&id) = rt.host.exts.module_names.ids.get(module) else {
+        return Ok(());
+    };
+    if rt.host.exts.module_entries.get(&id).is_none() {
+        if !has_parser_entries {
+            return Ok(());
+        }
+        ensure_module_entries_by_id(rt, id);
+    }
+    let Some(ext_id) = rt.host.exts.ext_names.get(PARSER_EXT) else {
+        return Ok(());
+    };
+    let mut arrays: Vec<State> = Vec::new();
+    if let Some(parts) = rt.host.exts.module_entries.get(&id) {
+        for level in [0usize, 2usize] {
+            if let Some(arr) = lookup_entry_part(&parts[level], ext_id) {
+                let s = State::of(arr);
+                if s.ref_handle().array_size() > 0 && arrays.iter().all(|prev| !prev.ref_handle().same(s.ref_handle())) {
+                    arrays.push(s);
+                }
+            }
+        }
+    }
+    if arrays.is_empty() {
+        return Ok(());
+    }
+    let module_name = rt.elab().module;
+    let env = environment(rt, module_name)?;
+    let opts = super::super::options::header(rt)?;
+    let ctx = State::from(Obj::ctor(0, [env.into_obj(), opts.erase()], 0));
+    if rt.host.exts.zygote_parser_decode.is_none() {
+        let Some(i) = extension_names(rt)?.into_iter().find_map(|(i, name)| (name == PARSER_EXT).then_some(i)) else {
+            return Ok(());
+        };
+        let Some(descr) = scoped_descr(rt, i)? else { return Ok(()) };
+        let decode_fn = State::of(descr.ref_handle().field(2));
+        let add_fn = State::of(descr.ref_handle().field(4));
+        let mut pstate = if let Some(imports) = rt.host.exts.scoped_imports.get(&i)
+            && let Some((_, (s, _))) = imports.states.iter().max_by_key(|&(&k, _)| k)
+        {
+            s.clone()
+        } else {
+            let out = lean_rt::calls::scoped_env_extension_mk_initial(rt, lean_rt::typed::Erased, lean_rt::typed::Erased, lean_rt::typed::Erased, descr.clone().into_obj(), lean_rt::typed::Erased)?;
+            let template = State::from(est_value_obj(rt, out.erase(), "parser extension initial state")?);
+            State::of(template.ref_handle().field(0).field(0).field(0))
+        };
+        // Seed `pstate.categories` with every category declared in the dependency images so `compileParserDescr`
+        // recognizes categories from images beyond the common warmed prefix.
+        let table = image_entry_table(rt, PARSER_EXT)?;
+        for &m in table.present() {
+            for private in [false, true] {
+                let Some(arr) = table.get(m, private) else { continue };
+                let arr_ref = arr.get();
+                for k in 0..arr_ref.array_size() {
+                    let entry = arr_ref.array_get(k);
+                    let global = entry.obj_tag() == 0;
+                    let alpha = entry.field(if global { 0 } else { 1 });
+                    if alpha.obj_tag() == 2 {
+                        let out = rt.apply_obj(decode_fn.clone().into_obj(), [
+                            pstate.clone().into_obj(),
+                            alpha.to_owned(),
+                            ctx.clone().into_obj(),
+                            Obj::scalar(0),
+                        ]);
+                        if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote parser category") {
+                            if let Ok(next) = rt.apply_obj(add_fn.clone().into_obj(), [pstate.clone().into_obj(), beta]) {
+                                next.borrow().lasting();
+                                pstate = State::from(next);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        pstate.ref_handle().lasting();
+        rt.host.exts.zygote_parser_decode = Some((i, pstate, decode_fn, add_fn));
+    }
+    let (_, mut pstate, decode_fn, add_fn) = rt.host.exts.zygote_parser_decode.clone().expect("zygote parser decode");
+    for arr_s in arrays {
+        let arr_ref = arr_s.ref_handle();
+        for k in 0..arr_ref.array_size() {
+            let entry = arr_ref.array_get(k);
+            let global = entry.obj_tag() == 0;
+            let alpha = entry.field(if global { 0 } else { 1 });
+            let alpha_tag = alpha.obj_tag();
+            if alpha_tag == 2 {
+                // `OLeanEntry.category`: update `pstate.categories` so subsequent parsers see this category.
+                let out = rt.apply_obj(decode_fn.clone().into_obj(), [
+                    pstate.clone().into_obj(),
+                    alpha.to_owned(),
+                    ctx.clone().into_obj(),
+                    Obj::scalar(0),
+                ]);
+                if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote parser category") {
+                    if let Ok(next) = rt.apply_obj(add_fn.clone().into_obj(), [pstate.clone().into_obj(), beta]) {
+                        next.borrow().lasting();
+                        pstate = State::from(next);
+                    }
+                }
+            } else if alpha_tag == 3 {
+                // `OLeanEntry.parser`: decode once and cache persistent/published result by immutable entry address.
+                let key = alpha.addr();
+                if rt.host.exts.cached_parser_decodes.contains_key(&key) {
+                    continue;
+                }
+                let out = rt.apply_obj(decode_fn.clone().into_obj(), [
+                    pstate.clone().into_obj(),
+                    alpha.to_owned(),
+                    ctx.clone().into_obj(),
+                    Obj::scalar(0),
+                ]);
+                if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote parser decode") {
+                    beta.borrow().lasting();
+                    if let Ok(published) = realize::imported_state(rt, beta.borrow(), Ref::scalar(0)) {
+                        published.borrow().lasting();
+                        rt.host.exts.cached_parser_decodes.insert(key, State::from(published));
+                    }
+                }
+            }
+        }
+    }
+    if let Some((_, ref mut saved, _, _)) = rt.host.exts.zygote_parser_decode {
+        *saved = pstate;
+    }
+    // Leave no restored module's environment or header cached in the zygote across forks.
+    rt.host.exts.envs.clear();
+    rt.host.exts.headers.clear();
+    rt.host.exts.imported_states.clear();
+    rt.host.exts.ordered_entries.clear();
+    forget_states(rt);
+    rt.host.hs.collect_lasting();
     Ok(())
 }
 

@@ -2468,15 +2468,6 @@ pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)], or
     }
 }
 
-/// Make the Lean environment of `e`'s module, with its imported realization context, as stock's `finalizeImport`
-/// makes it when it imports the module's dependencies, before any of the module's declarations. An environment
-/// Lean code cannot have is left to the first frame, which reports why.
-pub fn prepare_environment<C: Core>(e: &mut Elab<C>) {
-    let module = e.module;
-    let Some(mut meta) = Meta::enter(e) else { return };
-    let _ = env::environment(&mut meta.rt, module);
-}
-
 /// Read an imported `partial_fixpoint` / `inductive_fixpoint` / `coinductive_fixpoint` clique's
 /// `EqnInfo` directly from `Lean.Elab.PartialFixpoint.eqnInfoExt`.
 pub fn partial_fixpoint_eqn_info<C: Core>(
@@ -2519,14 +2510,13 @@ pub fn partial_fixpoint_eqn_info<C: Core>(
     Some(EqnInfo { decl_names, non_rec, perms, types, fun_types, values, lparams })
 }
 
-/// The planned target and scoped layer through which a zygote folds the parser extension's imported state for its
-/// lanes ([`env::lifetimes::parser_prefix`]); `None` when the targets share no parser entries. Finding none leaves
-/// every lane its whole fold.
-pub fn parser_prefix(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Option<(u32, usize)> {
-    let mut meta = Meta::<crate::meta::Meta>::enter_alone()?;
-    env::lifetimes::parser_prefix(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {
-        eprintln!("the lanes' parser prefix: {t}");
-        None
+/// The planned target and scoped layer through which a zygote folds each hot scoped extension's imported state for its
+/// lanes ([`env::lifetimes::scoped_prefixes`]).
+pub fn scoped_prefixes(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Vec<(&'static str, u32, usize)> {
+    let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return Vec::new() };
+    env::lifetimes::scoped_prefixes(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {
+        eprintln!("the lanes' scoped prefixes: {t}");
+        Vec::new()
     })
 }
 
@@ -4132,37 +4122,6 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
     }
 }
 
-pub fn end_declaration<C: Core>() {
-    if let Some(mut m) = Meta::<C>::enter_alone() {
-        report_profile_of(&mut m);
-        m.rt.host.reducibility.clear();
-        if m.rt.host.exts.excluded > 0 {
-            eprintln!("meta layer: {} instructions building environment extension states, excluded from the declaration", m.rt.host.exts.excluded);
-            m.rt.host.exts.excluded = 0;
-        }
-        m.rt.host.hs.end_declaration();
-        m.rt.host.exts.found.clear();
-        m.rt.host.sync.end_declaration();
-        m.rt.host.term_states.clear();
-        m.rt.host.simp_state_caches = None;
-        m.rt.host.macro_stacks.clear();
-        m.rt.host.exts.end_declaration();
-        m.rt.tasks.end_declaration();
-        m.rt.io.end_declaration();
-        let c = std::mem::take(&mut m.rt.host.simp_counts);
-        if c.native.0 > 0 || !c.fallback.is_empty() {
-            let mut f: Vec<_> = c.fallback.into_iter().collect();
-            f.sort_by(|a, b| b.1.1.cmp(&a.1.1));
-            let f: Vec<String> = f.into_iter().map(|(w, (n, i))| format!("{n} {w} ({:.1} M)", i as f64 / 1e6)).collect();
-            eprintln!("meta layer: Simp.mainCore {} native ({:.1} M instructions, mapping {:.1} M; {} callbacks: {:.1} M before, {:.1} M in Lean, {:.1} M after), from IR: {}", c.native.0, c.native.1 as f64 / 1e6, c.mapping as f64 / 1e6, c.callbacks.0, c.callbacks.1 as f64 / 1e6, c.callbacks.2 as f64 / 1e6, c.callbacks.3 as f64 / 1e6, if f.is_empty() { "none".into() } else { f.join(", ") });
-        }
-        let (solver, runs) = m.rt.io.take_child_instructions();
-        if runs > 0 {
-            eprintln!("meta layer: {runs} SAT solver runs, {solver} instructions in the solver (outside the declaration's count)");
-        }
-    }
-}
-
 /// `Leap.compileDeclarations`' arguments: the `@[inline]`-family marks (declaration, kind, whether an attribute set it), the
 /// `implemented_by` pairs, and the groups to compile (their declarations, error mode, reference, and the declaration
 /// a realization compiles them for).
@@ -4765,14 +4724,21 @@ impl<C: Core> Elab<C> {
         Some(r)
     }
 
-    /// Fold the parser extension's imported state through `layer` in the zygote, in the view of the current module
-    /// ([`env::lifetimes::warm_parser_prefix`]). A warm-up that fails leaves the prefix to the lanes' own folds, which
+    /// Fold scoped extension `ext_name`'s imported state through `layer` in the zygote, in the view of the current module
+    /// ([`env::lifetimes::warm_scoped_prefix`]). A warm-up that fails leaves the prefix to the lanes' own folds, which
     /// meet its error where stock does.
-    pub(crate) fn lean_meta_warm_parser_prefix(&mut self, layer: usize) {
+    pub(crate) fn lean_meta_warm_scoped_prefix(&mut self, ext_name: &str, layer: usize) {
         let Some(mut meta) = Meta::enter(self) else { return };
-        let r = env::lifetimes::warm_parser_prefix(&mut meta.rt, layer);
+        let r = env::lifetimes::warm_scoped_prefix(&mut meta.rt, ext_name, layer);
         drop(meta);
-        if let Err(Trap(t)) = r { eprintln!("the lanes' parser prefix: {t}"); }
+        if let Err(Trap(t)) = r { eprintln!("the lanes' {ext_name} prefix: {t}"); }
+    }
+
+    /// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries of a restored build module once in the
+    /// zygote ([`env::lifetimes::warm_module_parser_decodes`]).
+    pub(crate) fn lean_meta_warm_module_parser_decodes(&mut self, module: &str, has_parser_entries: bool) {
+        let Some(mut meta) = Meta::enter(self) else { return };
+        let _ = env::lifetimes::warm_module_parser_decodes(&mut meta.rt, module, has_parser_entries);
     }
 
     /// Lean's parser extension takes up the parser entries a command registered (each global, scoped or local), as
