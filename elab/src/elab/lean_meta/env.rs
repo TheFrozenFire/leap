@@ -10935,7 +10935,7 @@ mod import_tests {
                     for &es in &arrays { inc(es); }
                     let expected_entries = lean_rt::prims::array::mk_array(&arrays);
                     rt.host.exts.dependency_layer = target;
-                    let got = scoped_state(rt, p, descr, ctx, target, |_, m, _| Ok(unsafe { array_get(dependency_entries, m) })).unwrap();
+                    let got = scoped_state(rt, p, descr, ctx, target, true, |_, m, _| Ok(unsafe { array_get(dependency_entries, m) })).unwrap();
                     if target == first { first_state = Some(got); }
                     if target == alternate { assert_eq!(Some(got), first_state); }
                     let add = unsafe { ctor_get(p, 2) };
@@ -10960,7 +10960,7 @@ mod import_tests {
                     if extra { arrays.push(a); }
                     for &es in &arrays { inc(es); }
                     let expected_entries = lean_rt::prims::array::mk_array(&arrays);
-                    let got = scoped_state(rt, p, descr, ctx, target, |_, m, _| Ok(unsafe { array_get(dependency_entries, m) })).unwrap();
+                    let got = scoped_state(rt, p, descr, ctx, target, true, |_, m, _| Ok(unsafe { array_get(dependency_entries, m) })).unwrap();
                     let add = unsafe { ctor_get(p, 2) };
                     for o in [add, ctx] { inc(o); }
                     let out = rt.apply(add, &[expected_entries, ctx, bx(0)]).unwrap();
@@ -10976,7 +10976,7 @@ mod import_tests {
                 rt.host.exts.module_entries.insert(module,
                     [Box::from([(ext_id, b)]), Box::from([]), Box::from([])]);
                 let project = rt.host.exts.imports.extend(second, ImportSource::Entries(module, false));
-                let got = scoped_state(rt, p, descr, ctx, project, |_, m, _| Ok(unsafe { array_get(dependency_entries, m) })).unwrap();
+                let got = scoped_state(rt, p, descr, ctx, project, true, |_, m, _| Ok(unsafe { array_get(dependency_entries, m) })).unwrap();
                 let dependency = rt.host.exts.dependency_states[&(second, i)];
                 for o in [a, b, b] { inc(o); }
                 let expected_entries = lean_rt::prims::array::mk_array(&[a, b, b]);
@@ -10988,7 +10988,7 @@ mod import_tests {
                 assert_eq!(rt.host.exts.dependency_states[&(second, i)], dependency);
                 assert!(!rt.host.exts.dependency_states.contains_key(&(project, i)));
                 assert!(same(got, expected));
-                let rebuilt = scoped_state(rt, p, descr, ctx, project, |_, m, _| Ok(unsafe { array_get(dependency_entries, m) })).unwrap();
+                let rebuilt = scoped_state(rt, p, descr, ctx, project, true, |_, m, _| Ok(unsafe { array_get(dependency_entries, m) })).unwrap();
                 assert!(same(rebuilt, expected));
                 for o in [got, rebuilt, expected] { dec(o); }
                 dec(dependency_entries);

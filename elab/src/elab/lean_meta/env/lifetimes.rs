@@ -985,7 +985,7 @@ mod tests {
                 for &(module, private) in order {
                     target = rt.host.exts.imports.extend(target, ImportSource::Image(rt.host.exts.module_indices[module], private));
                 }
-                let got = State(scoped_state(rt, p, descr, ctx.0, target, |_, m, private| {
+                let got = State(scoped_state(rt, p, descr, ctx.0, target, true, |_, m, private| {
                     Ok(table.get(m, private).expect("test entries"))
                 }).unwrap());
                 for &entries in arrays { inc(entries); }
