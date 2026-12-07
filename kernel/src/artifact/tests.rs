@@ -729,7 +729,7 @@ fn committed_sections_replay_over_relocated_imports() {
         panic!("lost constant reference")
     };
     assert_ne!(claim, other_claim);
-    assert_eq!(consumer.committed_display_name(*claim), other_claim);
+    assert_eq!(consumer.committed_display_name(claim), other_claim);
     let recursor = consumer.env.name("Witness.rec");
     assert!(
         matches!(&consumer.env.get(recursor).unwrap().kind, Kind::Recursor { rules, .. } if rules.len() == 1)
