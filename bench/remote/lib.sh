@@ -514,8 +514,18 @@ VMS=$R/vms.tsv
 # with the VM's slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a file with two hard links,
 # /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
 stop_idle() {
-  local id lock last event fd fds status quiet resumed floor role
+  local id lock last event fd fds status quiet resumed floor role running
   mkdir -p "$R/stopped" "$R/idle-check"
+  # A VM resumed other than through vm_resume (Boat, a worker's own `boat ssh`, a vm_resume stopped halfway) keeps its
+  # marker though it runs, its disk restored: the marker goes, with a resume line in leases.log, so that it is stopped
+  # again once idle for that long (a VM whose disk still restores is some vm_resume's, which removes the marker itself).
+  running=$(bo list | jq -r '.sandboxes[] | select((.state == "idle" or .state == "ready" or .state == "running") and .hydrated) | .id') || return 0
+  for id in $(ls "$R/stopped"); do
+    grep -qx "$id" <<< "$running" || continue
+    rm -f "$R/stopped/$id"
+    lease_log resume "$id"
+    say "$id runs though stopped while idle (resumed elsewhere): it is stopped again when idle"
+  done
   for id in $( { awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"; cat "$IDLE_STOP"; worker_vms; } | awk '!seen[$0]++'); do
     [ ! -e "$R/stopped/$id" ] || continue
     read -r last event < <(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1; e = $2} END {print t + 0, e}')
