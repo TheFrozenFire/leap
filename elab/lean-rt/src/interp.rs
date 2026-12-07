@@ -430,7 +430,7 @@ pub struct SharedFunctions<H: Host>(std::sync::Arc<ImportedFunctions<H>>);
 #[derive(Default)]
 pub struct LocalDecls {
     /// ID, name and declaration.
-    decls: Vec<(u32, Ref<'static, crate::views::Name>, O)>,
+    decls: Vec<(u32, Ref<'static, crate::views::Name>, Obj<crate::views::IrDecl>)>,
     /// ID and name of each registered function.
     registered: Vec<(u32, Ref<'static, crate::views::Name>)>,
     /// ID and name of each function with nothing to install.
@@ -439,12 +439,6 @@ pub struct LocalDecls {
 
 // SAFETY: every object it holds is shared between threads (or persistent), and it owns a reference to each.
 unsafe impl Send for LocalDecls {}
-
-impl Drop for LocalDecls {
-    fn drop(&mut self) {
-        for &(_, _, decl) in &self.decls { dec(decl); }
-    }
-}
 
 impl LocalDecls {
     /// The functions with nothing to install, by their ID and name in the runtime they come from.
@@ -627,14 +621,14 @@ pub trait Host: Sized {
     }
     /// Construct an application on owned expression arguments that include external views.
     fn ext_expr_app(rt: &mut Rt<Self>, f: Obj, a: Obj) -> R<Obj> {
-        rt.expr_app_object(f.into_raw(), a.into_raw()).map(|o| unsafe { Obj::from_raw(o) })
+        rt.expr_app_object(f, a)
     }
     /// An owned application head, optionally looking through metadata on its spine.
     fn ext_expr_app_fn(rt: &mut Rt<Self>, mut e: Ref<'_>, mdata: bool) -> R<Obj> {
         loop {
-            match rt.expr_tag_ref(e)? {
-                5 => e = rt.expr_field_ref(e, 0)?,
-                10 if mdata => e = rt.expr_field_ref(e, 1)?,
+            match rt.expr_tag(e)? {
+                5 => e = rt.expr_field(e, 0)?,
+                10 if mdata => e = rt.expr_field(e, 1)?,
                 _ => return Ok(e.to_owned()),
             }
         }
@@ -643,9 +637,9 @@ pub trait Host: Sized {
     fn ext_expr_app_num_args(rt: &mut Rt<Self>, mut e: Ref<'_>, mdata: bool) -> R<usize> {
         let mut n = 0;
         loop {
-            match rt.expr_tag_ref(e)? {
-                5 => { e = rt.expr_field_ref(e, 0)?; n += 1; }
-                10 if mdata => e = rt.expr_field_ref(e, 1)?,
+            match rt.expr_tag(e)? {
+                5 => { e = rt.expr_field(e, 0)?; n += 1; }
+                10 if mdata => e = rt.expr_field(e, 1)?,
                 _ => return Ok(n),
             }
         }
@@ -694,12 +688,6 @@ impl<H: Host> ByText<H> {
             })
             .map(|e| (e.1, e.2))
     }
-}
-
-/// Name `n`, which the caller lends.
-pub(crate) fn name_of<'a>(n: O) -> Ref<'a, crate::views::Name> {
-    // SAFETY: the callers pass the names of functions and declarations, which they borrow.
-    unsafe { Ref::from_raw(n).cast() }
 }
 
 /// The text of a name's last component as `name_string` prints it: a string's bytes, or a number in decimal (one too
@@ -755,17 +743,17 @@ fn component_hash(n: Ref<'_, crate::views::Name>) -> u64 {
 
 /// Hash each prefix in one forward pass. The scratch entries stay in deepest-first order so
 /// specialization resolution can prefer the nearest registered ancestor.
-fn text_hashes(n: Ref<'_, crate::views::Name>, prefixes: &mut Vec<(O, u64)>) -> u64 {
+fn text_hashes(n: Ref<'_, crate::views::Name>, prefixes: &mut Vec<(NameKey, u64)>) -> u64 {
     prefixes.clear();
     let mut at = n;
     while let Some(pre) = prefix(at.view()) {
-        prefixes.push((at.addr() as O, 0));
+        prefixes.push((NameKey::of(at), 0));
         at = pre;
     }
     let (mut h, mut digits) = (0xcbf29ce484222325u64, [0u8; 20]);
     for (i, (name, hash)) in prefixes.iter_mut().rev().enumerate() {
         if i != 0 { h = (h ^ b'.' as u64).wrapping_mul(0x100000001b3); }
-        for &b in component(name_of(*name).view(), &mut digits) {
+        for &b in component(name.name().view(), &mut digits) {
             h = (h ^ b as u64).wrapping_mul(0x100000001b3);
         }
         *hash = h;
@@ -858,7 +846,7 @@ pub struct Rt<H: Host> {
     /// pages.
     inherited_by_name: hashbrown::HashMap<NameKey, u32, rustc_hash::FxBuildHasher>,
     pub(crate) imported_names: crate::load::FunctionIndex,
-    name_prefixes: Vec<(O, u64)>,
+    name_prefixes: Vec<(NameKey, u64)>,
     /// The hashes (`hash_bytes`) of every dot-separated suffix of the registered primitives', overrides' and
     /// specialized overrides' names: a name whose last component's text is none of them is none of theirs, nor is a
     /// specialization of one unless the name before its `_at_`/`spec_` component ends in one.
@@ -968,9 +956,7 @@ impl<H: Host> Rt<H> {
                 Some(decl) => {
                     // Shared between threads before the reference the packet takes, so that its counts are atomic.
                     decl.mark_mt();
-                    let raw = decl.raw();
-                    inc(raw);
-                    local.decls.push((id as u32, f.name, raw));
+                    local.decls.push((id as u32, f.name, decl.to_owned()));
                 }
                 _ if matches!(f.kind, Kind::Prim(..)) => local.registered.push((id as u32, f.name)),
                 _ => local.refused.push((id as u32, f.name)),
@@ -985,9 +971,9 @@ impl<H: Host> Rt<H> {
     /// the next ID when a runtime first refers to its name.
     pub fn install_local_decls(&mut self, local: &LocalDecls) -> FxHashMap<u32, u32> {
         let mut ids = FxHashMap::default();
-        for &(id, name, decl) in &local.decls {
-            self.replace_decl(decl);
-            ids.insert(id, self.fun_id_of(name));
+        for (id, name, decl) in &local.decls {
+            self.replace_ir_decl(decl.borrow());
+            ids.insert(*id, self.fun_id_of(*name));
         }
         for &(id, name) in &local.registered {
             ids.insert(id, self.fun_id_of(name));
@@ -1037,13 +1023,13 @@ impl<H: Host> Rt<H> {
             let value = match *entry {
                 Entry::Const(value) => {
                     let head = self.fns[id].head.as_ref().expect("an initialized constant's declaration");
-                    if head.ret.is_obj() && !is_scalar(value as O) {
-                        assert!(unsafe { is_persistent(value as O) }, "an initialized constant must be persistent");
+                    if head.ret.is_obj() && value & 1 == 0 {
+                        assert!(unsafe { Ref::from_word(value) }.is_persistent(), "an initialized constant must be persistent");
                     }
                     InitializedValue::Persistent(value)
                 }
                 Entry::ConstShared(value) => {
-                    assert!(unsafe { is_mt(value as O) }, "a shared initialized constant must be thread-safe");
+                    assert!(unsafe { Ref::from_word(value) }.is_mt(), "a shared initialized constant must be thread-safe");
                     InitializedValue::Shared(value)
                 }
                 _ => return None,
@@ -1167,10 +1153,10 @@ impl<H: Host> Rt<H> {
         // A specialization can name several enclosing specializations. Prefer the narrowest
         // registered seam, including the owner just before its `spec_i` suffix.
         for (i, &(n, _)) in self.name_prefixes.iter().enumerate() {
-            if let Some((component, _)) = str_part(name_of(n)) && (component == b"_at_" || component.starts_with(b"spec_")) {
+            if let Some((component, _)) = str_part(n.name()) && (component == b"_at_" || component.starts_with(b"spec_")) {
                 let (parent, hash) = self.name_prefixes.get(i + 1).copied()
-                    .unwrap_or((bx(0), 0xcbf29ce484222325));
-                if let Some(o) = self.specialized.get(hash, name_of(parent)) { return Some(o); }
+                    .unwrap_or((NameKey::of(crate::name::anonymous()), 0xcbf29ce484222325));
+                if let Some(o) = self.specialized.get(hash, parent.name()) { return Some(o); }
             }
         }
         None
@@ -1273,39 +1259,38 @@ impl<H: Host> Rt<H> {
         }
     }
 
-    /// Add the persistent IR declaration `d`.
-    pub fn add_ir_decl(&mut self, d: Ref<'static, crate::views::IrDecl>) {
-        self.add_decl(d.raw());
-    }
-
-    /// Add an IR declaration (a `Lean.IR.Decl` object of a loaded image).
-    pub fn add_decl(&mut self, d: O) {
-        let name = unsafe { ctor_get(d, 0) };
-        let id = self.fun_id(name);
+    /// Add an IR declaration (a `Lean.IR.Decl` object).
+    pub fn add_ir_decl(&mut self, d: Ref<'_, crate::views::IrDecl>) {
+        let name = match d.view() {
+            crate::views::IrDeclView::Fdecl(x) => x.f(),
+            crate::views::IrDeclView::Extern(x) => x.f(),
+        };
+        let id = self.fun_id_of(name);
         if self.fns[id as usize].head.is_some() {
             return;
         }
         let f = &mut self.fns[id as usize];
-        // `fun_id` resolves the registered implementation even before a declaration is available.
+        // `fun_id_of` resolves the registered implementation even before a declaration is available.
         // Runtime primitives apply to externs; host replacements apply to both externs and IR.
-        if !f.host && unsafe { tag(d) } == 0 { f.kind = Kind::Ir; }
-        f.head = Some(unsafe {
-            let r: Ref<'static, crate::views::IrDecl> = Ref::from_raw(d).cast();
-            if is_persistent(d) { Head::from_image(r) } else { Head::new(r.to_owned()) }
-        });
+        if !f.host && d.erase().tag() == 0 { f.kind = Kind::Ir; }
+        f.head = Some(if d.erase().is_persistent() { Head::from_image(d.lasting()) } else { Head::new(d.to_owned()) });
         if let Kind::Prim(_, Own::Typed(sig)) = f.kind
             && let Err(e) = sig.check(f.head.as_ref().unwrap())
         {
-            self.signature_errors.push(format!("primitive {}: {e}", name_of(name).to_string()));
+            self.signature_errors.push(format!("primitive {}: {e}", name.to_string()));
         }
-        self.native_for_added(id, d);
-        self.learn_decl(id, d as usize);
+        self.native_for_added(id, d.addr());
+        self.learn_decl(id, d.addr());
     }
 
     /// Install `d` (a `Lean.IR.Decl`) in place of the declaration of the same name, its decoded code and constant
     /// value dropped: Lean code compiled another declaration under a name it reuses (`#eval`'s `_eval`).
-    pub fn replace_decl(&mut self, d: O) {
-        let id = self.fun_id(unsafe { ctor_get(d, 0) });
+    pub fn replace_ir_decl(&mut self, d: Ref<'_, crate::views::IrDecl>) {
+        let name = match d.view() {
+            crate::views::IrDeclView::Fdecl(x) => x.f(),
+            crate::views::IrDeclView::Extern(x) => x.f(),
+        };
+        let id = self.fun_id_of(name);
         let f = &mut self.fns[id as usize];
         f.head = None;
         f.code = None;
@@ -1313,7 +1298,7 @@ impl<H: Host> Rt<H> {
         self.entry[id as usize] = Entry::Slow;
         self.inline_bodies.remove(&id);
         self.primitive_builtins.borrow_mut().remove(&id);
-        self.add_decl(d);
+        self.add_ir_decl(d);
         self.refuse_signature_errors();
         if native { self.link_native(); }
     }
@@ -1389,11 +1374,6 @@ impl<H: Host> Rt<H> {
             std::ptr::copy_nonoverlapping(args.as_ptr(), closure_args(c).cast(), args.len());
             Ok(c as u64)
         }
-    }
-
-    /// [`Rt::fun_id_of`] of a raw name.
-    pub fn fun_id(&mut self, name: O) -> u32 {
-        self.fun_id_of(name_of(name))
     }
 
     /// The id of the function named `name`, registering the name if it is new: the runtime keeps it for good, so it
@@ -1478,11 +1458,6 @@ impl<H: Host> Rt<H> {
         } else {
             self.inherited_by_name.extend(own);
         }
-    }
-
-    /// [`Rt::find_name`] of a raw name.
-    pub fn find(&self, name: O) -> Option<u32> {
-        self.find_name(name_of(name))
     }
 
     /// The id of the function named `name`, if it has one.
@@ -2004,14 +1979,17 @@ impl<H: Host> Rt<H> {
         if self.inits.contains_key(&f) {
             return Ok(self.initialized_constant(f)?.map(|v| {
                 // The constant table keeps its own lifetime; initialization returns an owned token.
-                if self.fns[f as usize].head.as_ref().unwrap().ret.is_obj() { dec(v as O); }
+                if self.fns[f as usize].head.as_ref().unwrap().ret.is_obj() {
+                    // SAFETY: the initialized constant's owned return reference.
+                    drop(unsafe { Obj::from_word(v) });
+                }
             }));
         }
         self.initializing += 1;
         let r = self.call(f, &[bx(0) as u64]);
         self.initializing -= 1;
         // SAFETY: the initializer's owned result, `EST.Out.ok ()` or `EST.Out.error e`.
-        let out: Obj = unsafe { Obj::from_raw(r? as O) };
+        let out = unsafe { Obj::from_word(r?) };
         if out.borrow().obj_tag() == 0 {
             return Ok(Ok(()));
         }
@@ -2035,14 +2013,21 @@ impl<H: Host> Rt<H> {
 
     /// Release the use of constant `f`'s value `v` that [`Rt::constant`] gave.
     pub(crate) fn release_constant_use(&self, f: u32, v: u64) {
-        if matches!(self.entry[f as usize], Entry::ConstShared(_)) { dec(v as O); }
+        if matches!(self.entry[f as usize], Entry::ConstShared(_)) {
+            // SAFETY: the shared constant reference `Rt::constant` retained for the caller.
+            drop(unsafe { Obj::from_word(v) });
+        }
     }
 
     /// [`Rt::constant`], with the `IO.Error` its initializer threw, owned, as `Err`.
     fn initialized_constant(&mut self, f: u32) -> R<Result<u64, Obj>> {
         match self.entry[f as usize] {
             Entry::Const(v) => return Ok(Ok(v)),
-            Entry::ConstShared(v) => { inc(v as O); return Ok(Ok(v)); }
+            Entry::ConstShared(v) => {
+                // SAFETY: the permanent shared constant, retained for the caller.
+                let _ = unsafe { Ref::from_word(v) }.to_owned().into_raw();
+                return Ok(Ok(v));
+            }
             _ => {}
         }
         // Stock computes a module's constants when it initializes the module, at import: the computation is the
@@ -2063,7 +2048,7 @@ impl<H: Host> Rt<H> {
             let r = self.call(init, &[bx(0) as u64]);
             self.initializing -= 1;
             // SAFETY: the initializer's owned result, `EST.Out.ok a` or `EST.Out.error e`.
-            let out: Obj = unsafe { Obj::from_raw(r? as O) };
+            let out = unsafe { Obj::from_word(r?) };
             let (a, failed) = (out.borrow().field(0).to_owned(), out.borrow().obj_tag() != 0);
             drop(out);
             if failed {
@@ -2072,7 +2057,7 @@ impl<H: Host> Rt<H> {
             // The initializer's `IO α` boxes a scalar `α`; the declaration holds it unboxed, as EmitC's
             // initialization unboxes it.
             let ret = &self.fns[f as usize].head.as_ref().unwrap().ret;
-            if ret.is_obj() { a.into_raw() as u64 } else { unbox_scalar(ret, a.borrow().raw()) }
+            if ret.is_obj() { a.into_raw() as u64 } else { unbox_scalar_ref(ret, a.borrow()) }
         } else if let Some(n) = self.fns[f as usize].native && !self.trace {
             self.call_native(n, &[])?
         } else {
@@ -2080,22 +2065,23 @@ impl<H: Host> Rt<H> {
             self.enter(f, code, &[])?
         };
         let ret_obj = self.fns[f as usize].head.as_ref().unwrap().ret.is_obj();
-        if ret_obj {
-            if self.host.can_hold_local_handles() && !is_scalar(v as O) && !(v as O).is_null() {
-                // SAFETY: the constant's value, owned.
-                if let Some(old) = unsafe { (!is_persistent(v as O)).then(|| Obj::from_raw(v as O)) } {
-                    let lasting = H::retain_cell_value(self, old.borrow(), bx(0) as usize);
-                    drop(old);
-                    v = lasting?.into_raw() as u64;
-                }
+        let mut shared = false;
+        if ret_obj && v != 0 && v & 1 == 0 {
+            // SAFETY: the constant's non-scalar object value, owned until marked persistent below.
+            let r = unsafe { Ref::from_word(v) };
+            if self.host.can_hold_local_handles() && !r.is_persistent() {
+                let old = unsafe { Obj::from_word(v) };
+                let lasting = H::retain_cell_value(self, old.borrow(), bx(0) as usize);
+                drop(old);
+                v = lasting?.into_raw() as u64;
             }
-            mark_persistent(v as O);
+            if v != 0 && v & 1 == 0 {
+                let r = unsafe { Ref::from_word(v) };
+                r.mark_persistent();
+                shared = r.is_mt();
+            }
         }
-        self.entry[f as usize] = if ret_obj && !is_scalar(v as O) && !(v as O).is_null() && unsafe { is_mt(v as O) } {
-            Entry::ConstShared(v)
-        } else {
-            Entry::Const(v)
-        };
+        self.entry[f as usize] = if shared { Entry::ConstShared(v) } else { Entry::Const(v) };
         self.learn_constant(f);
         Ok(Ok(v))
     }
@@ -2155,101 +2141,68 @@ impl<H: Host> Rt<H> {
     }
 
     #[inline(always)]
-    fn expr_tag_ref(&mut self, e: Ref<'_>) -> R<usize> {
+    fn expr_tag(&mut self, e: Ref<'_>) -> R<usize> {
         if e.is_external() { H::ext_tag(self, e) } else { Ok(e.obj_tag()) }
     }
 
     #[inline(always)]
-    fn expr_field_ref<'a>(&mut self, e: Ref<'a>, i: usize) -> R<Ref<'a>> {
+    fn expr_field<'a>(&mut self, e: Ref<'a>, i: usize) -> R<Ref<'a>> {
         if e.is_external() { H::ext_proj(self, e, i) } else { Ok(e.field(i)) }
     }
 
-    #[inline(always)]
-    unsafe fn ext_tag_raw(&mut self, e: O) -> R<usize> {
-        H::ext_tag(self, unsafe { Ref::from_raw(e) })
-    }
-
-    #[inline(always)]
-    unsafe fn ext_proj_raw(&mut self, e: O, i: usize) -> R<O> {
-        H::ext_proj(self, unsafe { Ref::from_raw(e) }, i).map(Ref::raw)
-    }
-
-    #[inline(always)]
-    unsafe fn ext_sproj_raw(&mut self, e: O, n: usize, off: usize) -> R<u64> {
-        H::ext_sproj(self, unsafe { Ref::from_raw(e) }, n, off)
-    }
-
-    fn expr_tag(&mut self, e: O) -> R<usize> {
-        unsafe { if tag(e) == EXTERNAL { self.ext_tag_raw(e) } else { Ok(tag(e) as usize) } }
-    }
-
-    fn expr_field(&mut self, e: O, i: usize) -> R<O> {
-        unsafe { if tag(e) == EXTERNAL { self.ext_proj_raw(e, i) } else { Ok(ctor_get(e, i)) } }
-    }
-
-    fn expr_app_fn(&mut self, mut e: O, mdata: bool) -> R<O> {
+    fn expr_app_fn(&mut self, mut e: Ref<'_>, mdata: bool) -> R<Obj> {
         loop {
-            unsafe {
-                if tag(e) == EXTERNAL { return H::ext_expr_app_fn(self, Ref::from_raw(e), mdata).map(Obj::into_raw); }
-                match tag(e) {
-                    5 => e = self.expr_field(e, 0)?,
-                    10 if mdata => e = self.expr_field(e, 1)?,
-                    _ => { inc(e); return Ok(e); }
-                }
+            if e.is_external() { return H::ext_expr_app_fn(self, e, mdata); }
+            match e.tag() {
+                5 => e = self.expr_field(e, 0)?,
+                10 if mdata => e = self.expr_field(e, 1)?,
+                _ => return Ok(e.to_owned()),
             }
         }
     }
 
-    fn expr_is_app_of(&mut self, mut e: O, name: O) -> R<bool> {
+    fn expr_is_app_of(&mut self, mut e: Ref<'_>, name: Ref<'_, crate::views::Name>) -> R<bool> {
         while self.expr_tag(e)? == 5 { e = self.expr_field(e, 0)?; }
-        Ok(self.expr_tag(e)? == 4 && crate::name::eq(name_of(self.expr_field(e, 0)?), name_of(name)))
+        Ok(self.expr_tag(e)? == 4 && self.expr_field(e, 0)?.downcast::<crate::views::Name>().is_ok_and(|n| crate::name::eq(n, name)))
     }
 
-    fn expr_app_num_args(&mut self, mut e: O, mdata: bool) -> R<O> {
+    fn expr_app_num_args(&mut self, mut e: Ref<'_>, mdata: bool) -> R<usize> {
         let mut n = 0;
         loop {
-            unsafe {
-                if tag(e) == EXTERNAL { return Ok(bx(n + H::ext_expr_app_num_args(self, Ref::from_raw(e), mdata)?)); }
-                match tag(e) {
-                    5 => { e = self.expr_field(e, 0)?; n += 1; }
-                    10 if mdata => e = self.expr_field(e, 1)?,
-                    _ => return Ok(bx(n)),
-                }
+            if e.is_external() { return Ok(n + H::ext_expr_app_num_args(self, e, mdata)?); }
+            match e.tag() {
+                5 => { e = self.expr_field(e, 0)?; n += 1; }
+                10 if mdata => e = self.expr_field(e, 1)?,
+                _ => return Ok(n),
             }
         }
     }
 
-    fn expr_data(&mut self, e: O) -> R<u64> {
-        unsafe { if tag(e) == EXTERNAL { self.ext_sproj_raw(e, 0, 0) } else { Ok(*(ctor_scalar(e, ctor_num_objs(e), 0) as *const u64)) } }
+    fn expr_data(&mut self, e: Ref<'_>) -> R<u64> {
+        if e.is_external() { H::ext_sproj(self, e, 0, 0) } else { Ok(e.scalar_field(e.num_objs(), 0)) }
     }
 
-    fn expr_flags(&mut self, e: O) -> R<u64> {
-        unsafe { if tag(e) == EXTERNAL { H::ext_expr_flags(self, Ref::from_raw(e)) } else { self.expr_data(e) } }
+    fn expr_flags(&mut self, e: Ref<'_>) -> R<u64> {
+        if e.is_external() { H::ext_expr_flags(self, e) } else { self.expr_data(e) }
     }
 
     /// `Expr.app._override` on owned arguments, including the computed field in `Lean/Expr.lean`.
-    pub fn expr_app(&mut self, f: O, a: O) -> R<O> {
-        unsafe {
-            if tag(f) == EXTERNAL || tag(a) == EXTERNAL {
-                return H::ext_expr_app(self, Obj::from_raw(f), Obj::from_raw(a)).map(Obj::into_raw);
-            }
+    pub fn expr_app(&mut self, f: Obj, a: Obj) -> R<Obj> {
+        if f.borrow().is_external() || a.borrow().is_external() {
+            return H::ext_expr_app(self, f, a);
         }
         self.expr_app_object(f, a)
     }
 
-    pub fn expr_app_object(&mut self, f: O, a: O) -> R<O> {
-        let data = expr_app_data(self.expr_data(f)?, self.expr_data(a)?);
-        unsafe {
-            let r = alloc_ctor(5, 2, 8);
-            ctor_set(r, 0, f);
-            ctor_set(r, 1, a);
-            *(ctor_scalar(r, 2, 0) as *mut u64) = data;
-            Ok(r)
-        }
+    pub fn expr_app_object(&mut self, f: Obj, a: Obj) -> R<Obj> {
+        let data = expr_app_data(self.expr_data(f.borrow())?, self.expr_data(a.borrow())?);
+        let mut r = Obj::ctor(5, [f, a], 8);
+        r.set_scalar_field(2, 0, data);
+        Ok(r)
     }
 
     /// Lean's `consumeMData.consumeTypeAnnotations`, repeated until the expression is unchanged.
-    pub fn cleanup_annotations_borrowed(&mut self, root: O) -> R<O> {
+    pub fn cleanup_annotations_borrowed<'a>(&mut self, root: Ref<'a>) -> R<Ref<'a>> {
         let mut e = root;
         loop {
             match self.expr_tag(e)? {
@@ -2259,15 +2212,13 @@ impl<H: Host> Rt<H> {
                     let (head, n) = if self.expr_tag(f)? == 5 { (self.expr_field(f, 0)?, 2) } else { (f, 1) };
                     if self.expr_tag(head)? != 4 { break; }
                     let name = self.expr_field(head, 0)?;
-                    unsafe {
-                        if is_scalar(name) || tag(name) != 1 || ctor_get(name, 0) != bx(0) { break; }
-                        let s = str_bytes(ctor_get(name, 1));
-                        if n == 1 && matches!(s, b"outParam" | b"semiOutParam") {
-                            e = self.expr_field(e, 1)?;
-                        } else if n == 2 && matches!(s, b"optParam" | b"autoParam") {
-                            e = self.expr_field(f, 1)?;
-                        } else { break; }
-                    }
+                    if name.is_scalar() || name.tag() != 1 || !name.field(0).same(Ref::scalar(0)) { break; }
+                    let s = name.field(1).str().as_bytes();
+                    if n == 1 && matches!(s, b"outParam" | b"semiOutParam") {
+                        e = self.expr_field(e, 1)?;
+                    } else if n == 2 && matches!(s, b"optParam" | b"autoParam") {
+                        e = self.expr_field(f, 1)?;
+                    } else { break; }
                 }
                 _ => break,
             }
@@ -2275,10 +2226,9 @@ impl<H: Host> Rt<H> {
         Ok(e)
     }
 
-    fn cleanup_annotations(&mut self, root: O) -> R<O> {
-        let e = self.cleanup_annotations_borrowed(root)?;
-        if e != root { inc(e); dec(root); }
-        Ok(e)
+    fn cleanup_annotations(&mut self, root: Obj) -> R<Obj> {
+        let e = self.cleanup_annotations_borrowed(root.borrow())?;
+        Ok(if e.same(root.borrow()) { root } else { e.to_owned() })
     }
 
     /// Run body `p` in the frame at `fp`. Calls to functions that run from IR continue in this loop: the
@@ -2475,16 +2425,16 @@ impl<H: Host> Rt<H> {
                 }
                 Op::Proj { x, i, y } => {
                     let o = rd!(y);
-                    let v = unsafe { if tag(o) == EXTERNAL { self.ext_proj_raw(o, i as usize)? } else { ctor_get(o, i as usize) } };
-                    wr!(x, v as u64);
+                    let v = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr() as u64 } else { ctor_get(o, i as usize) as u64 } };
+                    wr!(x, v);
                 }
                 Op::ProjPair { first: [x, i, y], second: [next, j, z] } => {
                     let o = rd!(y);
-                    let value = unsafe { if tag(o) == EXTERNAL { self.ext_proj_raw(o, i as usize)? } else { ctor_get(o, i as usize) } };
-                    wr!(x, value as u64);
+                    let value = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr() as u64 } else { ctor_get(o, i as usize) as u64 } };
+                    wr!(x, value);
                     let o = rd!(z);
-                    let value = unsafe { if tag(o) == EXTERNAL { self.ext_proj_raw(o, j as usize)? } else { ctor_get(o, j as usize) } };
-                    wr!(next, value as u64);
+                    let value = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, Ref::from_word(o as u64), j as usize)?.addr() as u64 } else { ctor_get(o, j as usize) as u64 } };
+                    wr!(next, value);
                 }
                 Op::Inc { x, n } => inc_n(rd!(x), n),
                 Op::Dec { x } => dec(rd!(x)),
@@ -2500,7 +2450,7 @@ impl<H: Host> Rt<H> {
                 }
                 Op::ProjInc { x, i, y, n } => {
                     let o = rd!(y);
-                    let v = unsafe { if tag(o) == EXTERNAL { self.ext_proj_raw(o, i as usize)? } else { ctor_get(o, i as usize) } };
+                    let v = unsafe { if tag(o) == EXTERNAL { std::ptr::with_exposed_provenance_mut(H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr()) } else { ctor_get(o, i as usize) } };
                     inc_n(v, n);
                     wr!(x, v as u64);
                 }
@@ -2508,7 +2458,7 @@ impl<H: Host> Rt<H> {
                     let o = rd!(y);
                     let (external, v) = unsafe {
                         let external = tag(o) == EXTERNAL;
-                        let v = if external { self.ext_proj_raw(o, i as usize)? } else { ctor_get(o, i as usize) };
+                        let v = if external { std::ptr::with_exposed_provenance_mut(H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr()) } else { ctor_get(o, i as usize) };
                         (external, v)
                     };
                     if !external && unsafe { is_exclusive(o) } {
@@ -2526,7 +2476,7 @@ impl<H: Host> Rt<H> {
                     } else {
                         unsafe {
                             let tg = tag(o);
-                            if tg == EXTERNAL { self.ext_tag_raw(o)? } else { tg as usize }
+                            if tg == EXTERNAL { H::ext_tag(self, Ref::from_word(v))? } else { tg as usize }
                         }
                     };
                     let e = unsafe { if tg < len as usize { *tables.add(t as usize + tg) } else { *tables.add((t + len) as usize) } };
@@ -2634,15 +2584,15 @@ impl<H: Host> Rt<H> {
                     let _ = bi;
                     #[cfg(not(feature = "rc-check"))]
                     if inline && let Some(r) = match bi {
-                        Bi::ExprApp => Some(self.expr_app(rd!(y), rd!(z))? as u64),
-                        Bi::ExprCleanup => Some(self.cleanup_annotations(rd!(y))? as u64),
-                        Bi::ExprHash => Some(self.expr_data(rd!(y))? as u32 as u64),
-                        Bi::ExprHas { shift, width } => Some(u64::from((self.expr_flags(rd!(y))? >> shift) & ((1u64 << width) - 1) != 0)),
-                        Bi::ExprIs(tag) => Some(u64::from(self.expr_tag(rd!(y))? == tag as usize)),
-                        Bi::ExprIsAtomic => Some(u64::from(matches!(self.expr_tag(rd!(y))?, 0..=4 | 9))),
-                        Bi::ExprIsAppOf => Some(u64::from(self.expr_is_app_of(rd!(y), rd!(z))?)),
-                        Bi::ExprAppFn { mdata } => Some(self.expr_app_fn(rd!(y), mdata)? as u64),
-                        Bi::ExprAppNumArgs { mdata } => Some(self.expr_app_num_args(rd!(y), mdata)? as u64),
+                        Bi::ExprApp => Some(self.expr_app(unsafe { Obj::from_word(val(fp, y)) }, unsafe { Obj::from_word(val(fp, z)) })?.into_raw() as u64),
+                        Bi::ExprCleanup => Some(self.cleanup_annotations(unsafe { Obj::from_word(val(fp, y)) })?.into_raw() as u64),
+                        Bi::ExprHash => Some(self.expr_data(unsafe { Ref::from_word(val(fp, y)) })? as u32 as u64),
+                        Bi::ExprHas { shift, width } => Some(u64::from((self.expr_flags(unsafe { Ref::from_word(val(fp, y)) })? >> shift) & ((1u64 << width) - 1) != 0)),
+                        Bi::ExprIs(tag) => Some(u64::from(self.expr_tag(unsafe { Ref::from_word(val(fp, y)) })? == tag as usize)),
+                        Bi::ExprIsAtomic => Some(u64::from(matches!(self.expr_tag(unsafe { Ref::from_word(val(fp, y)) })?, 0..=4 | 9))),
+                        Bi::ExprIsAppOf => Some(u64::from(self.expr_is_app_of(unsafe { Ref::from_word(val(fp, y)) }, unsafe { Ref::from_word(val(fp, z)).cast() })?)),
+                        Bi::ExprAppFn { mdata } => Some(self.expr_app_fn(unsafe { Ref::from_word(val(fp, y)) }, mdata)?.into_raw() as u64),
+                        Bi::ExprAppNumArgs { mdata } => Some(bx(self.expr_app_num_args(unsafe { Ref::from_word(val(fp, y)) }, mdata)?) as u64),
                         _ => eval_bi(bi, unsafe { [val(fp, y), val(fp, z)] }),
                     } {
                         wr!(x, r);
@@ -2657,10 +2607,10 @@ impl<H: Host> Rt<H> {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
                         value = match bi {
-                            Bi::ExprHas { shift, width } => Some(u64::from((self.expr_flags(rd!(y))? >> shift) & ((1u64 << width) - 1) != 0)),
-                            Bi::ExprIs(tag) => Some(u64::from(self.expr_tag(rd!(y))? == tag as usize)),
-                            Bi::ExprIsAtomic => Some(u64::from(matches!(self.expr_tag(rd!(y))?, 0..=4 | 9))),
-                            Bi::ExprIsAppOf => Some(u64::from(self.expr_is_app_of(rd!(y), rd!(z))?)),
+                            Bi::ExprHas { shift, width } => Some(u64::from((self.expr_flags(unsafe { Ref::from_word(val(fp, y)) })? >> shift) & ((1u64 << width) - 1) != 0)),
+                            Bi::ExprIs(tag) => Some(u64::from(self.expr_tag(unsafe { Ref::from_word(val(fp, y)) })? == tag as usize)),
+                            Bi::ExprIsAtomic => Some(u64::from(matches!(self.expr_tag(unsafe { Ref::from_word(val(fp, y)) })?, 0..=4 | 9))),
+                            Bi::ExprIsAppOf => Some(u64::from(self.expr_is_app_of(unsafe { Ref::from_word(val(fp, y)) }, unsafe { Ref::from_word(val(fp, z)).cast() })?)),
                             _ => eval_bi(bi, unsafe { [val(fp, y), val(fp, z)] }),
                         };
                     }
@@ -2710,7 +2660,7 @@ impl<H: Host> Rt<H> {
                     let o = rd!(y);
                     let v = unsafe {
                         if tag(o) == EXTERNAL {
-                            self.ext_sproj_raw(o, n as usize, off as usize)?
+                            H::ext_sproj(self, Ref::from_word(o as u64), n as usize, off as usize)?
                         } else {
                             let q = ctor_scalar(o, n as usize, off as usize);
                             match sc {
@@ -2908,13 +2858,15 @@ pub fn unbox_sc(sc: Sc, o: O) -> u64 {
 }
 
 pub fn unbox_scalar(ty: &Ty, o: O) -> u64 {
-    unsafe {
-        match ty {
-            Ty::U8 | Ty::U16 | Ty::U32 => unbx(o) as u64,
-            Ty::U64 | Ty::USize | Ty::Float => *(ctor_scalar(o, 0, 0) as *const u64),
-            Ty::Float32 => *(ctor_scalar(o, 0, 0) as *const u32) as u64,
-            _ => o as u64,
-        }
+    unbox_scalar_ref(ty, unsafe { Ref::from_raw(o) })
+}
+
+pub fn unbox_scalar_ref(ty: &Ty, o: Ref<'_>) -> u64 {
+    match ty {
+        Ty::U8 | Ty::U16 | Ty::U32 => o.unbox() as u64,
+        Ty::U64 | Ty::USize | Ty::Float => o.scalar_field::<u64>(0, 0),
+        Ty::Float32 => o.scalar_field::<u32>(0, 0) as u64,
+        _ => o.addr() as u64,
     }
 }
 
@@ -2944,6 +2896,14 @@ mod tests {
         fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
         fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { unreachable!() }
         fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
+    }
+
+    fn obj_word(w: u64) -> Obj {
+        unsafe { Obj::from_word(w) }
+    }
+
+    fn ref_word<'a>(w: u64) -> Ref<'a> {
+        unsafe { Ref::from_word(w) }
     }
 
     /// A child process of [`segmentation_faults_other_than_stack_overflows_take_their_default_action`] runs the scenario
@@ -3061,7 +3021,7 @@ mod tests {
         thread_local! { static ORDER: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) }; }
 
         fn record(_: &mut Rt<TestHost>, args: &[u64]) -> R<u64> {
-            let id = unbx(args[0] as O);
+            let id = ref_word(args[0]).unbox();
             ORDER.with(|order| order.borrow_mut().push(id));
             Ok(bx(id) as u64)
         }
@@ -3071,12 +3031,8 @@ mod tests {
         let f = named(&mut rt, "record_task_order");
         rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, (0..2).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(), Ty::TObject, None).into());
         let tasks = [1, 8, 3, 8, 9].into_iter().enumerate().map(|(id, priority)| {
-            let closure = unsafe {
-                let closure = alloc_closure(f as usize, 2, 1);
-                *closure_args(closure) = bx(id);
-                closure
-            };
-            (io_as_task().imp)(&mut rt, &[0, closure as u64, bx(priority) as u64, 0]).unwrap()
+            let closure = Obj::closure_of(f, 2, vec![Obj::scalar(id)]);
+            (io_as_task().imp)(&mut rt, &[0, closure.into_raw() as u64, bx(priority) as u64, 0]).unwrap()
         }).collect::<Vec<_>>();
 
         // The dedicated action ran without a scheduling point in the creator.
@@ -3142,9 +3098,8 @@ mod tests {
         let text = Obj::string("worker input");
         // SAFETY: an ordinary Lean string has no host state.
         finish.send(unsafe { PublishedObj::new(text.clone()) }).unwrap();
-        let value = (crate::tasks::io_wait().imp)(&mut rt, &[0, task.into_raw() as u64, 0]).unwrap();
-        let value = unsafe { Obj::from_raw(value as O) };
-        assert_eq!(value.borrow().field(0).raw(), text.borrow().raw());
+        let value = obj_word((crate::tasks::io_wait().imp)(&mut rt, &[0, task.into_raw() as u64, 0]).unwrap());
+        assert!(value.borrow().field(0).same(text.borrow()));
         assert_eq!(value.borrow().field(1).unbox(), 41);
         drop(value);
         worker.join().unwrap();
@@ -3165,10 +3120,9 @@ mod tests {
             let mut foreign = Rt::new(TestHost);
             ready.send(()).unwrap();
             let task = task.into_obj();
-            let result = (crate::tasks::io_wait().imp)(&mut foreign, &[0, task.into_raw() as u64, 0]).unwrap() as O;
-            let value = unsafe { ctor_get(result, 0) };
-            assert_eq!(value, bx(41));
-            dec(result);
+            let result = obj_word((crate::tasks::io_wait().imp)(&mut foreign, &[0, task.into_raw() as u64, 0]).unwrap());
+            assert_eq!(result.borrow().field(0).unbox(), 41);
+            drop(result);
         });
         waiting.recv_timeout(Duration::from_secs(2)).unwrap();
         std::thread::sleep(Duration::from_millis(20));
@@ -3184,9 +3138,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
             crate::tasks::resolve(&mut foreign, promise.borrow(), Obj::scalar(42)).unwrap();
         });
-        let result = (crate::tasks::io_wait().imp)(&mut owner, &[0, task.into_raw() as u64, 0]).unwrap() as O;
-        assert_eq!(unsafe { ctor_get(result, 0) }, bx(42));
-        dec(result);
+        let result = obj_word((crate::tasks::io_wait().imp)(&mut owner, &[0, task.into_raw() as u64, 0]).unwrap());
+        assert_eq!(result.borrow().field(0).unbox(), 42);
+        drop(result);
         worker.join().unwrap();
     }
 
@@ -3232,13 +3186,13 @@ mod tests {
 
         extern "C" fn signal(handle: *mut uv_handle_t) {
             let handle = UvHandle::of_callback(handle);
-            let promise: Obj<crate::tasks::Promise> = unsafe { Obj::from_raw(handle.data().cast()).cast() };
+            let promise: Obj<crate::tasks::Promise> = unsafe { obj_word(handle.data() as u64).cast() };
             handle.close();
             uv::in_callback::<TestHost>(|rt| resolve(rt, promise.borrow(), Obj::scalar(41)));
         }
 
         fn delay(rt: &mut Rt<TestHost>, args: &[u64]) -> R<u64> {
-            let result = unsafe { Obj::from_raw(args[0] as O) };
+            let result = obj_word(args[0]);
             sleep(rt, 1)?;
             Ok(bx(result.borrow().field(0).unbox() + 1) as u64)
         }
@@ -3250,8 +3204,8 @@ mod tests {
         rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, (0..2).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(), Ty::TObject, None).into());
         let promise = new_promise(&mut rt).into_raw();
         let source = (promise_result_opt().imp)(&mut rt, &[0, promise as u64]).unwrap();
-        let closure = unsafe { alloc_closure(f as usize, 2, 0) };
-        let task = (io_map_task().imp)(&mut rt, &[0, 0, closure as u64, source, bx(0) as u64, 1, 0]).unwrap();
+        let closure = Obj::closure(f, 2);
+        let task = (io_map_task().imp)(&mut rt, &[0, 0, closure.into_raw() as u64, source, bx(0) as u64, 1, 0]).unwrap();
         let timer = UvHandle::timer().unwrap();
         timer.set_data(promise.cast());
         assert_eq!(timer.timer_start(signal, 1, 0), 0);
@@ -3332,7 +3286,7 @@ mod tests {
 
         fn evaluate(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> {
             if EVALUATIONS.fetch_add(1, Ordering::Relaxed) == 0 { return trap("thunk evaluation"); }
-            Ok(mk_string("evaluated") as u64)
+            Ok(Obj::string("evaluated").into_raw() as u64)
         }
         fn runtime() -> (Rt<TestHost>, u32) {
             let mut rt = Rt::new(TestHost);
@@ -3351,7 +3305,7 @@ mod tests {
                 let (mut rt, entry) = runtime();
                 assert_eq!(f, entry);
                 barrier.wait();
-                let t = unsafe { Ref::from_raw(address as O) };
+                let t = ref_word(address as u64);
                 crate::prims::sys::thunk_force(&mut rt, t)
                     .map(|value| value.borrow().str() == "evaluated")
             };
@@ -3390,16 +3344,16 @@ mod tests {
                 let value = Obj::string("cell value");
                 let value_addr = value.borrow().addr();
                 let cell = Obj::new_cell(value);
-                let result = rt.call(f, &[cell.borrow().addr() as u64]).unwrap() as O;
-                assert_eq!(result as usize, value_addr);
+                let result = obj_word(rt.call(f, &[cell.borrow().addr() as u64]).unwrap());
+                assert_eq!(result.borrow().addr(), value_addr);
                 assert_eq!(cell.borrow().cell_value_addr(), if take { 0 } else { value_addr });
-                assert_eq!(unsafe { ref_count(result) }, if take { 1 } else { 2 });
+                assert_eq!(result.borrow().ref_count(), if take { 1 } else { 2 });
                 if take {
                     let put = crate::prims::sys::ref_put::<TestHost>();
                     (put.imp)(&mut rt, &[0, 0, cell.borrow().addr() as u64, bx(41) as u64, 0]).unwrap();
                     assert_eq!(cell.borrow().cell_value_addr(), bx(41) as usize);
                 }
-                dec(result); drop(cell);
+                drop((result, cell));
             }
         }
     }
@@ -3457,7 +3411,7 @@ mod tests {
                     let (old, value) = (Obj::string("old"), Obj::string("new"));
                     let (old_addr, value_addr) = (old.borrow().addr(), value.borrow().addr());
                     let cell = Obj::new_cell_in(REF, old.clone(), Obj::scalar(0), context);
-                    let cell_raw = cell.borrow().raw();
+                    let cell_raw: O = std::ptr::with_exposed_provenance_mut(cell.borrow().addr());
                     if persistent {
                         unsafe { (*cell_raw).rc = 0; }
                         if !fail {
@@ -3552,18 +3506,16 @@ mod tests {
                             let head = rt.fns[f as usize].head.as_mut().unwrap();
                             head.ret = Ty::Object; head.params[0].ty = Ty::Object;
                         }
-                        let input = mk_string("shared child");
-                        let result = rt.call_borrowing(if nested { caller } else { leaf }, &[input as u64]).unwrap() as O;
-                        unsafe {
-                            assert_eq!(tag(result), 7);
-                            for i in 0..fields as usize { assert_eq!(ctor_get(result, i), input); }
-                            assert_eq!(ref_count(input), fields as i32 + 1);
-                        }
+                        let input = Obj::string("shared child");
+                        let result = obj_word(rt.call_borrowing(if nested { caller } else { leaf }, &[input.borrow().addr() as u64]).unwrap());
+                        assert_eq!(result.borrow().tag(), 7);
+                        for i in 0..fields as usize { assert!(result.borrow().field(i).same(input.borrow())); }
+                        assert_eq!(input.borrow().ref_count(), fields as i32 + 1);
                         assert!(rt.frames.is_empty());
                         assert_eq!(rt.stack.top, 0);
-                        dec(result);
-                        unsafe { assert_eq!(ref_count(input), 1); }
-                        dec(input);
+                        drop(result);
+                        assert_eq!(input.borrow().ref_count(), 1);
+                        drop(input);
                     }
                 }
             }
@@ -3591,11 +3543,11 @@ mod tests {
                     head.params[0].borrow = false;
                 }
                 for _ in 0..2 {
-                    let input = mk_string("tail result");
-                    let result = rt.call_borrowing(if nested { caller } else { tail }, &[input as u64]).unwrap() as O;
-                    assert_eq!(result, input);
-                    unsafe { assert_eq!(ref_count(input), 2); }
-                    dec(result); dec(input);
+                    let input = Obj::string("tail result");
+                    let result = obj_word(rt.call_borrowing(if nested { caller } else { tail }, &[input.borrow().addr() as u64]).unwrap());
+                    assert!(result.borrow().same(input.borrow()));
+                    assert_eq!(input.borrow().ref_count(), 2);
+                    drop((result, input));
                     assert!(rt.frames.is_empty());
                     assert_eq!(rt.stack.top, 0);
                 }
@@ -3630,7 +3582,7 @@ mod tests {
             let h = text_hashes(n.borrow(), &mut rt.name_prefixes);
             for &(prefix, hash) in &rt.name_prefixes {
                 let mut bytes = Vec::new();
-                rev_text(name_of(prefix), |b| bytes.push(b));
+                rev_text(prefix.name(), |b| bytes.push(b));
                 assert_eq!(hash, hash_bytes(bytes.into_iter().rev()));
             }
             let selected = rt.override_of(n.borrow(), h).map(|(f, _)| f(&mut rt, &[]).unwrap());
@@ -3642,10 +3594,9 @@ mod tests {
     fn colliding_image_names_keep_distinct_ids_after_linking_dynamic_functions() {
         use crate::views::Name;
         let a = Obj::<Name>::of_str("Cache.first").persist();
-        let b = Obj::<Name>::of_str("Cache.second");
-        // SAFETY: a name's cached hash, made to collide with `a`'s.
-        unsafe { *ctor_scalar(b.borrow().raw(), 2, 0).cast::<u64>() = crate::name::hash(a); }
-        let b = b.persist();
+        let mut b = Obj::<Name>::of_str("Cache.second").erase();
+        b.set_scalar_field(2, 0, crate::name::hash(a));
+        let b = b.downcast::<Name>().unwrap().persist();
         let mut rt = Rt::new(TestHost);
         let first = rt.fun_id_of(a);
         let second = rt.fun_id_of(b);
@@ -3692,34 +3643,35 @@ mod tests {
     #[test]
     fn local_decls_install_by_name_in_another_runtime() {
         // `Decl.extern name params type entries`, no parameters, an object result, no extern entries.
-        fn extern_decl(name: &str) -> O {
-            Obj::ctor(1, [Obj::<crate::views::Name>::of_str(name).erase(), Obj::array(std::iter::empty()), Obj::scalar(7), Obj::scalar(0)], 0).into_raw()
+        fn extern_decl(name: &str) -> Obj<crate::views::IrDecl> {
+            Obj::ctor(1, [Obj::<crate::views::Name>::of_str(name).erase(), Obj::array(std::iter::empty()), Obj::scalar(7), Obj::scalar(0)], 0)
+                .downcast().unwrap()
         }
-        let source = |rt: &Rt<TestHost>, f: u32| rt.fns[f as usize].head.as_ref().unwrap().source().unwrap().raw();
+        let source = |rt: &Rt<TestHost>, f: u32| rt.fns[f as usize].head.as_ref().unwrap().source().unwrap().addr();
         let mut owner = Rt::new(TestHost);
-        owner.add_decl(extern_decl("Local.imported"));
+        owner.add_ir_decl(extern_decl("Local.imported").borrow());
         owner.fns.finish_imports();
         let replacement = extern_decl("Local.imported");
-        owner.replace_decl(replacement);
+        owner.replace_ir_decl(replacement.borrow());
         let local = extern_decl("Local.f");
-        owner.add_decl(local);
+        owner.add_ir_decl(local.borrow());
         let referenced = owner.fun_id_of(Obj::<crate::views::Name>::of_str("Local.referenced").borrow());
         let decls = owner.local_decls();
         let (imported, f) = (owner.find_name(Obj::<crate::views::Name>::of_str("Local.imported").borrow()).unwrap(), owner.find_name(Obj::<crate::views::Name>::of_str("Local.f").borrow()).unwrap());
         // The owner replaces its declaration after the snapshot: the packet keeps the one it took alive.
-        owner.replace_decl(extern_decl("Local.f"));
-        unsafe { assert!(ref_count(local) < 0, "the packet's declaration is shared between threads"); }
+        owner.replace_ir_decl(extern_decl("Local.f").borrow());
+        assert!(local.borrow().ref_count() < 0, "the packet's declaration is shared between threads");
 
         let mut worker = Rt::new(TestHost);
-        worker.add_decl(extern_decl("Local.imported"));
+        worker.add_ir_decl(extern_decl("Local.imported").borrow());
         worker.fns.finish_imports();
         worker.fun_id_of(Obj::<crate::views::Name>::of_str("Worker.first").borrow());
         let ids = worker.install_local_decls(&decls);
         assert_eq!(ids[&imported], imported);
-        assert_eq!(source(&worker, imported), replacement);
+        assert_eq!(source(&worker, imported), replacement.borrow().addr());
         assert_eq!(ids[&f], worker.find_name(Obj::<crate::views::Name>::of_str("Local.f").borrow()).unwrap());
         assert_ne!(ids[&f], f, "the worker's own name took the next ID first");
-        assert_eq!(source(&worker, ids[&f]), local);
+        assert_eq!(source(&worker, ids[&f]), local.borrow().addr());
         assert_eq!(decls.refused().iter().map(|&(id, _)| id).collect::<Vec<_>>(), [referenced]);
         assert!(!ids.contains_key(&referenced));
     }
@@ -3784,15 +3736,15 @@ mod tests {
         rt.fns[full as usize].kind = Kind::Prim(fallback, Own::Borrow);
         rt.entry[full as usize] = Entry::Slow;
         rt.link_reduced();
-        let value = mk_string("retained");
+        let value = Obj::string("retained");
         for f in [full, red] {
-            let args = if f == full { vec![bx(0) as u64, value as u64] } else { vec![value as u64] };
-            let out = rt.call_borrowing(f, &args).unwrap() as O;
-            assert_eq!(out, value);
-            unsafe { assert_eq!(ref_count(value), 2); }
-            dec(out);
+            let args = if f == full { vec![bx(0) as u64, value.borrow().addr() as u64] } else { vec![value.borrow().addr() as u64] };
+            let out = obj_word(rt.call_borrowing(f, &args).unwrap());
+            assert!(out.borrow().same(value.borrow()));
+            assert_eq!(value.borrow().ref_count(), 2);
+            drop(out);
         }
-        dec(value);
+        drop(value);
     }
 
     #[test]
@@ -3809,21 +3761,18 @@ mod tests {
         head.ret = Ty::Object;
         rt.export(f, imp);
 
-        let value = mk_string("borrowed by the extern");
-        let result = rt.call_borrowing(f, &[value as u64]).unwrap() as O;
-        assert_eq!(result, value);
-        unsafe { assert_eq!(ref_count(value), 2); }
-        dec(result);
-        dec(value);
+        let value = Obj::string("borrowed by the extern");
+        let result = obj_word(rt.call_borrowing(f, &[value.borrow().addr() as u64]).unwrap());
+        assert!(result.borrow().same(value.borrow()));
+        assert_eq!(value.borrow().ref_count(), 2);
+        drop((result, value));
     }
 
     #[test]
     fn borrowed_native_calls_keep_arguments_results_and_error_frames_alive() {
         fn project(rt: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
             assert_eq!(rt.name_of(rt.current()), "borrowed_project");
-            let value = unsafe { ctor_get(a[0] as O, 0) };
-            inc(value);
-            Ok(value as u64)
+            Ok(ref_word(a[0]).field(0).to_owned().into_raw() as u64)
         }
         fn fail(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> { trap("borrowed failure") }
         fn clock() -> u64 { 0 }
@@ -3835,24 +3784,24 @@ mod tests {
             param.ty = Ty::Object; param.borrow = false;
             rt.fns[f as usize].kind = Kind::Prim(project, Own::Borrow);
             rt.fns[f as usize].host = true;
-            let child = mk_string("child");
-            let parent = unsafe { alloc_ctor(0, 1, 0) };
-            unsafe { ctor_set(parent, 0, child); }
+            let child = Obj::string("child");
+            let child_addr = child.borrow().addr();
+            let parent = Obj::ctor(0, [child], 0);
             for _ in 0..3 {
-                let out = rt.call_borrowing(f, &[parent as u64]).unwrap() as O;
-                assert_eq!(out, child);
-                unsafe { assert_eq!(ref_count(parent), 1); assert_eq!(ref_count(child), 2); }
-                dec(out);
+                let out = obj_word(rt.call_borrowing(f, &[parent.borrow().addr() as u64]).unwrap());
+                assert_eq!(out.borrow().addr(), child_addr);
+                assert_eq!(parent.borrow().ref_count(), 1);
+                assert_eq!(out.borrow().ref_count(), 2);
+                drop(out);
                 assert!(rt.frames.is_empty());
             }
             rt.fns[f as usize].kind = Kind::Prim(fail, Own::Borrow);
             rt.entry[f as usize] = Entry::Slow;
             for _ in 0..3 {
-                inc(parent);
-                assert_eq!(rt.call(f, &[parent as u64]).unwrap_err().0, "borrowed failure");
-                unsafe { assert_eq!(ref_count(parent), 1); }
+                assert_eq!(rt.call(f, &[parent.clone().into_raw() as u64]).unwrap_err().0, "borrowed failure");
+                assert_eq!(parent.borrow().ref_count(), 1);
             }
-            dec(parent);
+            drop(parent);
             assert!(rt.frames.is_empty());
             assert_eq!(rt.trapped_frames, [f]);
         }
@@ -3887,11 +3836,10 @@ mod tests {
                 ], vec![0]);
                 // The first call resolves the primitive; subsequent calls take its cached entry.
                 for f in [callee, caller, caller] {
-                    let value = mk_string("owned argument");
-                    inc(value);
-                    assert_eq!(rt.call(f, &[value as u64]).unwrap_err().0, "native failure");
-                    unsafe { assert_eq!(ref_count(value), 1); }
-                    dec(value);
+                    let value = Obj::string("owned argument");
+                    assert_eq!(rt.call(f, &[value.clone().into_raw() as u64]).unwrap_err().0, "native failure");
+                    assert_eq!(value.borrow().ref_count(), 1);
+                    drop(value);
                     assert!(rt.frames.is_empty());
                     assert!(rt.trap_frames().starts_with("failed_native"));
                     assert_eq!(rt.stack.top, 0);
@@ -3925,22 +3873,21 @@ mod tests {
                             rt.fns[f as usize].code = Some(p);
                             rt.entry[f as usize] = Entry::Ir(p);
                         }
-                        let value = mk_string("field");
-                        let parent = unsafe { alloc_ctor(0, 2, 0) };
+                        let value = Obj::string("field");
                         // Both fields alias `value`, whose caller also keeps a reference.
-                        inc(value); inc(value);
-                        unsafe { ctor_set(parent, 0, value); ctor_set(parent, 1, value); }
-                        if shared { inc(parent); }
-                        let result = rt.call(f, &[parent as u64]).unwrap() as O;
-                        assert_eq!(result, value);
-                        unsafe { assert_eq!(ref_count(value), 1 + count as i32 + if shared { 2 } else { 0 }); }
-                        if shared {
-                            unsafe { assert_eq!(ctor_get(parent, 0), value); assert_eq!(ctor_get(parent, 1), value); }
-                            dec(parent);
+                        let parent = Obj::ctor(0, [value.clone(), value.clone()], 0);
+                        let held = shared.then(|| parent.clone());
+                        let result = rt.call(f, &[parent.into_raw() as u64]).unwrap();
+                        assert_eq!(result as usize, value.borrow().addr());
+                        assert_eq!(value.borrow().ref_count(), 1 + count as i32 + if shared { 2 } else { 0 });
+                        if let Some(parent) = held {
+                            assert!(parent.borrow().field(0).same(value.borrow()));
+                            assert!(parent.borrow().field(1).same(value.borrow()));
+                            drop(parent);
                         }
-                        for _ in 0..count { dec(result); }
-                        unsafe { assert_eq!(ref_count(value), 1); }
-                        dec(value);
+                        for _ in 0..count { drop(obj_word(result)); }
+                        assert_eq!(value.borrow().ref_count(), 1);
+                        drop(value);
                     }
                 }
             }
@@ -3951,12 +3898,8 @@ mod tests {
     fn resolved_native_closures_release_owned_arguments_and_unwind_errors() {
         fn fields(rt: &mut Rt<TestHost>, args: &[u64]) -> R<u64> {
             assert_eq!(rt.name_of(rt.current()), "closure_fields");
-            let out = unsafe { alloc_ctor(0, args.len(), 0) };
-            for (i, &value) in args.iter().enumerate() {
-                inc(value as O);
-                unsafe { ctor_set(out, i, value as O); }
-            }
-            Ok(out as u64)
+            let out = Obj::ctor_of(0, args.iter().map(|&w| ref_word(w).to_owned()), 0);
+            Ok(out.into_raw() as u64)
         }
         fn fail(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> { trap("closure failure") }
         fn clock() -> u64 { 0 }
@@ -3972,35 +3915,24 @@ mod tests {
                     rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, (0..n as u32).map(|x| Param { x, borrow: false, ty: [Ty::Object, Ty::Struct, Ty::Union][x as usize % 3] }).collect(), Ty::Object, None).into());
                     // Exercise both initial resolution and the cached primitive entry.
                     for _ in 0..2 {
-                        let values: Vec<_> = (0..n).map(|i| mk_string(&format!("argument {i}"))).collect();
-                        let closure = unsafe { alloc_closure(f as usize, n as u16, fixed as u16) };
-                        for (i, &value) in values[..fixed].iter().enumerate() {
-                            inc(value);
-                            unsafe { *closure_args(closure).add(i) = value; }
-                        }
-                        if shared { inc(closure); }
-                        for &value in &values[fixed..] { inc(value); }
-                        let result = rt.apply(closure, &values[fixed..]).unwrap();
-                        unsafe { for (i, &value) in values.iter().enumerate() { assert_eq!(ctor_get(result, i), value); } }
-                        dec(result);
-                        if shared { dec(closure); }
-                        for value in values { unsafe { assert_eq!(ref_count(value), 1); } dec(value); }
+                        let values: Vec<_> = (0..n).map(|i| Obj::string(&format!("argument {i}"))).collect();
+                        let closure = Obj::closure_of(f, n, values[..fixed].to_vec());
+                        let held = shared.then(|| closure.clone());
+                        let result: Obj = rt.apply_obj(closure, values[fixed..].iter().cloned()).unwrap();
+                        for (i, value) in values.iter().enumerate() { assert!(result.borrow().field(i).same(value.borrow())); }
+                        drop((result, held));
+                        for value in values { assert_eq!(value.borrow().ref_count(), 1); }
                         assert!(rt.frames.is_empty());
                     }
                     let fail = named(&mut rt, "closure_failure");
                     rt.fns[fail as usize].head = Some(DeclHead::new(rt.fns[fail as usize].name, (0..n as u32).map(|x| Param { x, borrow: false, ty: [Ty::Object, Ty::Struct, Ty::Union][x as usize % 3] }).collect(), Ty::Object, None).into());
                     for _ in 0..2 {
-                        let values: Vec<_> = (0..n).map(|i| mk_string(&format!("failed argument {i}"))).collect();
-                        let closure = unsafe { alloc_closure(fail as usize, n as u16, fixed as u16) };
-                        for (i, &value) in values[..fixed].iter().enumerate() {
-                            inc(value);
-                            unsafe { *closure_args(closure).add(i) = value; }
-                        }
-                        if shared { inc(closure); }
-                        for &value in &values[fixed..] { inc(value); }
-                        assert_eq!(rt.apply(closure, &values[fixed..]).unwrap_err().0, "closure failure");
-                        if shared { dec(closure); }
-                        for value in values { unsafe { assert_eq!(ref_count(value), 1); } dec(value); }
+                        let values: Vec<_> = (0..n).map(|i| Obj::string(&format!("failed argument {i}"))).collect();
+                        let closure = Obj::closure_of(fail, n, values[..fixed].to_vec());
+                        let held = shared.then(|| closure.clone());
+                        assert_eq!(rt.apply_obj::<Obj>(closure, values[fixed..].iter().cloned()).unwrap_err().0, "closure failure");
+                        drop(held);
+                        for value in values { assert_eq!(value.borrow().ref_count(), 1); }
                         assert!(rt.frames.is_empty());
                         assert_eq!(rt.trap_frames(), "closure_failure");
                     }
@@ -4012,10 +3944,10 @@ mod tests {
     #[test]
     fn closure_application_transfers_unique_captures_and_keeps_shared_captures_alive() {
         fn capture(_: &mut Rt<TestHost>, args: &[u64]) -> R<u64> {
-            let value = args[0] as O;
-            assert_eq!(unsafe { is_exclusive(value) }, unbx(args[1] as O) == 1);
-            assert_eq!(unsafe { ctor_get(value, 0) }, bx(19));
-            Ok(value as u64)
+            let value = ref_word(args[0]);
+            assert_eq!(value.is_exclusive(), ref_word(args[1]).unbox() == 1);
+            assert_eq!(value.field(0).unbox(), 19);
+            Ok(args[0])
         }
         let mut rt = Rt::new(TestHost);
         rt.prim("capture", capture, Own::Decl);
@@ -4024,23 +3956,22 @@ mod tests {
         for fixed in 0..=1 {
             for shared in [false, true] {
                 for partial in [false, true] {
-                    unsafe {
-                        let value = alloc_ctor(0, 1, 0);
-                        ctor_set(value, 0, bx(19));
-                        let closure = alloc_closure(f as usize, 3, fixed);
-                        if fixed != 0 { *closure_args(closure) = value; }
-                        if shared { inc(closure); }
-                        let mut args = Vec::new();
-                        if fixed == 0 { args.push(value); }
-                        args.extend([bx(usize::from(!(shared && fixed != 0))), bx(0)]);
-                        let result = if partial {
-                            let next = rt.apply(closure, &args[..1]).unwrap();
-                            rt.apply(next, &args[1..]).unwrap()
-                        } else { rt.apply(closure, &args).unwrap() };
-                        assert_eq!(result, value);
-                        dec(result);
-                        if shared { dec(closure); }
-                    }
+                    let value = Obj::ctor(0, [Obj::scalar(19)], 0);
+                    let value_addr = value.borrow().addr();
+                    let (closure, mut args) = if fixed != 0 {
+                        (Obj::closure_of(f, 3, vec![value]), Vec::new())
+                    } else {
+                        (Obj::closure(f, 3), vec![value])
+                    };
+                    let held = shared.then(|| closure.clone());
+                    args.extend([Obj::scalar(usize::from(!(shared && fixed != 0))), Obj::scalar(0)]);
+                    let result: Obj = if partial {
+                        let rest = args.split_off(1);
+                        let next: Obj = rt.apply_obj(closure, args).unwrap();
+                        rt.apply_obj(next, rest).unwrap()
+                    } else { rt.apply_obj(closure, args).unwrap() };
+                    assert_eq!(result.borrow().addr(), value_addr);
+                    drop((result, held));
                 }
             }
         }
@@ -4050,7 +3981,7 @@ mod tests {
     fn literal_pairs_preserve_scalar_object_and_branch_values() {
         fn check(_: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
             assert_eq!(a[0], u64::MAX);
-            assert_eq!(unsafe { str_ref(a[1] as O) }, "literal pair");
+            assert_eq!(ref_word(a[1]).str(), "literal pair");
             assert_eq!(a[2], bx(7) as u64);
             Ok(a[3])
         }
@@ -4093,21 +4024,16 @@ mod tests {
             fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
             fn ext_proj<'a>(rt: &mut Rt<Self>, o: Ref<'a>, i: usize) -> R<Ref<'a>> {
                 rt.host.0.push(i);
-                let inner = o.external_word().expect("external").1 as O;
-                Ok(unsafe { Ref::from_raw(inner) }.field(i))
+                Ok(ref_word(o.external_word().expect("external").1 as u64).field(i))
             }
             fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
         }
         for dependent in [false, true] {
             for incremented in [false, true] {
                 let mut rt = Rt::new(ProjectionHost(Vec::new()));
-                let child = unsafe { alloc_ctor(0, 2, 0) };
-                let root = unsafe { alloc_ctor(0, 2, 0) };
-                unsafe {
-                    ctor_set(child, 0, bx(5)); ctor_set(child, 1, bx(7));
-                    ctor_set(root, 0, child); ctor_set(root, 1, bx(9));
-                }
-                let external = unsafe { alloc_external(73, root as usize) };
+                let child = Obj::ctor(0, [Obj::scalar(5), Obj::scalar(7)], 0);
+                let root = Obj::ctor(0, [child, Obj::scalar(9)], 0);
+                let external = Obj::external_word(73, root.borrow().addr());
                 let mut instrs = vec![
                     Instr::VDecl(1, Ty::TObject, Expr::Proj(0, 0)),
                     Instr::VDecl(2, Ty::TObject, Expr::Proj(1, if dependent { 1 } else { 0 })),
@@ -4133,15 +4059,16 @@ mod tests {
                     rt.fns[f as usize].kind = Kind::Ir;
                     rt.fns[f as usize].code = Some(p);
                     rt.entry[f as usize] = Entry::Ir(p);
-                    for input in [root, external] {
+                    for (is_ext, input) in [(false, root.borrow()), (true, external.borrow())] {
                         rt.host.0.clear();
-                        assert_eq!(rt.call_borrowing(f, &[input as u64]).unwrap(), if dependent { 7 } else { 9 });
-                        if input == external { assert_eq!(rt.host.0, if dependent { vec![0] } else { vec![0, 1] }); }
+                        assert_eq!(rt.call_borrowing(f, &[input.addr() as u64]).unwrap(), if dependent { 7 } else { 9 });
+                        if is_ext { assert_eq!(rt.host.0, if dependent { vec![0] } else { vec![0, 1] }); }
                         else { assert!(rt.host.0.is_empty()); }
-                        unsafe { assert_eq!(ref_count(root), 1); assert_eq!(ref_count(child), 1); }
+                        assert_eq!(root.borrow().ref_count(), 1);
+                        assert_eq!(root.borrow().field(0).ref_count(), 1);
                     }
                 }
-                dec(external); dec(root);
+                drop((external, root));
             }
         }
     }
@@ -4165,15 +4092,15 @@ mod tests {
                 assert!(matches!(p.ops[0], Op::SharedCase { .. }));
                 rt.fns[f as usize].code = Some(p);
                 rt.entry[f as usize] = Entry::Ir(p);
-                let value = mk_string("shared input");
+                let value = Obj::string("shared input");
                 for shared in [false, true] {
-                    if shared { inc(value); }
-                    let result = rt.call(f, &[value as u64]).unwrap();
+                    let held = shared.then(|| value.clone());
+                    let result = rt.call(f, &[value.borrow().addr() as u64]).unwrap();
                     assert_eq!(result, if !default_first && u32::from(shared) == explicit { u64::from(shared) } else { 17 });
-                    unsafe { assert_eq!(ref_count(value), if shared { 2 } else { 1 }); }
-                    if shared { dec(value); }
+                    assert_eq!(value.borrow().ref_count(), if shared { 2 } else { 1 });
+                    drop(held);
                 }
-                dec(value);
+                drop(value);
             }
         }
     }
@@ -4185,7 +4112,7 @@ mod tests {
         rt.prim("test_nat_lt", lt.imp, Own::Typed(lt.sig));
         let cmp = named(&mut rt, "test_nat_lt");
         rt.fns[cmp as usize].head = Some(DeclHead::new(rt.fns[cmp as usize].name, (0..2).map(|x| Param { x, borrow: true, ty: Ty::TObject }).collect(), Ty::U8, None).into());
-        let big = crate::prims::num::mk_nat_u64(u64::MAX);
+        let big = Obj::<crate::view::Nat>::of_u64(u64::MAX).erase();
         for explicit in 0..=1 {
             let f = named(&mut rt, &format!("branch{explicit}"));
             rt.fns[f as usize].kind = Kind::Ir;
@@ -4205,16 +4132,17 @@ mod tests {
             assert!(matches!(p.ops[0], Op::BiCase { .. }));
             rt.fns[f as usize].code = Some(p);
             rt.entry[f as usize] = Entry::Ir(p);
-            for a in [bx(0), bx(1), bx(2), big] {
-                for b in [bx(0), bx(1), bx(2), big] {
-                    let value = |o: O| if is_scalar(o) { unbx(o) as u64 } else { u64::MAX };
+            let inputs = [Ref::scalar(0), Ref::scalar(1), Ref::scalar(2), big.borrow()];
+            for a in inputs {
+                for b in inputs {
+                    let value = |r: Ref<'_>| if r.is_scalar() { r.unbox() as u64 } else { u64::MAX };
                     let less = value(a) < value(b);
-                    let expected = if u32::from(less) == explicit { u64::from(less) } else { a as u64 };
-                    assert_eq!(rt.call(f, &[a as u64, b as u64]).unwrap(), expected);
+                    let expected = if u32::from(less) == explicit { u64::from(less) } else { a.addr() as u64 };
+                    assert_eq!(rt.call(f, &[a.addr() as u64, b.addr() as u64]).unwrap(), expected);
                 }
             }
         }
-        dec(big);
+        drop(big);
     }
 
     #[test]
@@ -4283,16 +4211,15 @@ mod tests {
         rt.fns[work_id as usize].host = true;
         rt.categories = Some(CategoryProfile::new(clock));
         rt.meter = Some(RunMeter::new(clock));
-        let category = mk_string("compiler phase");
+        let category = Obj::string("compiler phase");
         for fail in [false, true] {
-            let action = unsafe { alloc_closure(work_id as usize, 2, 1) };
-            unsafe { *closure_args(action) = bx(usize::from(fail)); }
-            let result = rt.call(profile, &[bx(0) as u64, category as u64, bx(0) as u64, action as u64, bx(0) as u64]);
+            let action = Obj::closure_of(work_id, 2, vec![Obj::scalar(usize::from(fail))]);
+            let result = rt.call(profile, &[bx(0) as u64, category.borrow().addr() as u64, bx(0) as u64, action.into_raw() as u64, bx(0) as u64]);
             if fail { assert_eq!(result.unwrap_err().0, "profiled error"); }
             else { assert_eq!(result.unwrap(), bx(7) as u64); }
         }
         assert_eq!(rt.categories.as_ref().unwrap().totals["compiler phase"], [2, 400, 0, 400]);
-        dec(category);
+        drop(category);
     }
 
     #[test]
@@ -4322,15 +4249,18 @@ mod tests {
                     head.ret = Ty::Object;
                     for p in &mut head.params { p.ty = Ty::Object; p.borrow = false; }
                 }
-                let capture = mk_string("shared tail capture");
-                let closure = unsafe { alloc_closure(target as usize, 2, 1) };
-                unsafe { *closure_args(closure) = capture; }
-                if shared { inc(closure); }
-                let result = rt.call(parent, &[closure as u64, bx(0) as u64]).unwrap() as O;
-                assert_eq!(result, capture);
-                assert_eq!(unsafe { ref_count(capture) }, if shared { 2 } else { 1 });
-                if shared { assert_eq!(unsafe { *closure_args(closure) }, capture); dec(closure); }
-                dec(result);
+                let capture = Obj::string("shared tail capture");
+                let capture_addr = capture.borrow().addr();
+                let closure = Obj::closure_of(target, 2, vec![capture]);
+                let held = shared.then(|| closure.clone());
+                let result = obj_word(rt.call(parent, &[closure.into_raw() as u64, bx(0) as u64]).unwrap());
+                assert_eq!(result.borrow().addr(), capture_addr);
+                assert_eq!(result.borrow().ref_count(), if shared { 2 } else { 1 });
+                if let Some(closure) = held {
+                    assert_eq!(closure.borrow().closure().unwrap().arg(0).unwrap().addr(), capture_addr);
+                    drop(closure);
+                }
+                drop(result);
                 assert_eq!(rt.stack.top, 0);
                 assert!(rt.frames.is_empty());
             }
@@ -4342,8 +4272,9 @@ mod tests {
         fn check(rt: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
             #[cfg(not(feature = "rc-check"))]
             { assert!(rt.frames.len() <= 3); assert!(rt.stack.top <= 10); }
-            assert_eq!(unsafe { str_bytes(a[0] as O) }, b"tail capture");
-            assert!(unsafe { is_exclusive(a[0] as O) });
+            let r = ref_word(a[0]);
+            assert_eq!(r.str().as_bytes(), b"tail capture");
+            assert!(r.is_exclusive());
             Ok(a[0])
         }
         for nested in [false, true] {
@@ -4377,11 +4308,12 @@ mod tests {
                 for p in &mut head.params { p.ty = Ty::Object; p.borrow = false; }
             }
             let count = if cfg!(feature = "rc-check") { 10 } else { 100_000 };
-            let capture = mk_string("tail capture");
-            let result = rt.call(if nested { parent } else { f }, &[capture as u64, bx(count) as u64]).unwrap() as O;
-            assert_eq!(result, capture);
-            assert_eq!(unsafe { ref_count(capture) }, 1);
-            dec(result);
+            let capture = Obj::string("tail capture");
+            let capture_addr = capture.borrow().addr();
+            let result = obj_word(rt.call(if nested { parent } else { f }, &[capture.into_raw() as u64, bx(count) as u64]).unwrap());
+            assert_eq!(result.borrow().addr(), capture_addr);
+            assert_eq!(result.borrow().ref_count(), 1);
+            drop(result);
             assert_eq!(rt.stack.top, 0);
             assert!(rt.frames.is_empty());
         }
@@ -4390,11 +4322,10 @@ mod tests {
     #[test]
     fn native_closure_calls_transfer_shared_captures_and_frame_arguments_once() {
         fn collect(_: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
-            Ok(Obj::array(a.iter().map(|&w| unsafe { Obj::from_raw(w as O) })).into_raw() as u64)
+            Ok(Obj::array(a.iter().map(|&w| obj_word(w))).into_raw() as u64)
         }
-        fn collect_borrowed(rt: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
-            for &value in a { inc(value as O); }
-            collect(rt, a)
+        fn collect_borrowed(_: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
+            Ok(Obj::array(a.iter().map(|&w| ref_word(w).to_owned())).into_raw() as u64)
         }
         for fixed in [0, 1, 8, 13] {
             for count in [0, 1, 6, 13] {
@@ -4424,7 +4355,7 @@ mod tests {
                                 for (i, v) in values[..fixed as usize].iter().enumerate() {
                                     *closure_args(c).add(i) = v.clone().into_raw();
                                 }
-                                Obj::from_raw(c)
+                                Obj::from_word(c as u64)
                             }
                         } else {
                             Obj::closure_of(target, (fixed + count) as usize, values[..fixed as usize].to_vec())
@@ -4539,8 +4470,9 @@ mod tests {
         fn check(_: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
             assert_eq!(a[0], 17);
             assert_eq!(a[2], bx(0) as u64);
-            unsafe { assert_eq!(ctor_get(a[1] as O, 0), bx(42)); }
-            dec(a[1] as O);
+            let o = obj_word(a[1]);
+            assert_eq!(o.borrow().field(0).unbox(), 42);
+            drop(o);
             Ok(42)
         }
         let leaf = ir(&mut rt, "tail_owned_check", 3, vec![], vec![]);
@@ -4567,11 +4499,10 @@ mod tests {
             Op::Fap { x: 0, f: a, a: 0, n: 1 },
             Op::Ret { y: 0 },
         ], vec![0]);
-        let object = unsafe { let o = alloc_ctor(0, 1, 0); ctor_set(o, 0, bx(42)); o };
-        inc(object);
-        assert_eq!(rt.call(root, &[object as u64]).unwrap(), 42);
-        unsafe { assert!(is_exclusive(object)); }
-        dec(object);
+        let object = Obj::ctor(0, [Obj::scalar(42)], 0);
+        assert_eq!(rt.call(root, &[object.clone().into_raw() as u64]).unwrap(), 42);
+        assert!(object.is_exclusive());
+        drop(object);
         assert!(rt.frames.is_empty());
         assert_eq!(rt.stack.top, 0);
     }
@@ -4592,9 +4523,10 @@ mod tests {
     #[test]
     fn shared_constant_returns_an_owned_reference_on_every_call_path() {
         let mut rt = Rt::new(TestHost);
-        let value = unsafe { alloc_ctor(0, 0, 0) };
-        mark_mt(value);
-        let constant = ir(&mut rt, "shared_constant", 0, vec![Op::ValRet { v: value as u64 }], vec![]);
+        let value = Obj::ctor::<0>(0, [], 0);
+        value.mark_mt();
+        let value_addr = value.borrow().addr() as u64;
+        let constant = ir(&mut rt, "shared_constant", 0, vec![Op::ValRet { v: value.into_raw() as u64 }], vec![]);
         rt.fns[constant as usize].head.as_mut().unwrap().ret = Ty::Object;
         let via_constant = ir(&mut rt, "via_constant", 1, vec![
             Op::Constant { x: 1, f: constant }, Op::Ret { y: 1 },
@@ -4605,15 +4537,16 @@ mod tests {
         ], vec![]);
         rt.fns[via_call as usize].head.as_mut().unwrap().ret = Ty::Object;
 
-        assert_eq!(rt.call(constant, &[]).unwrap() as O, value);
-        dec(value);
-        assert_eq!(unsafe { ref_count(value) }, -1);
+        let first = obj_word(rt.call(constant, &[]).unwrap());
+        assert_eq!(first.borrow().addr() as u64, value_addr);
+        drop(first);
+        assert_eq!(ref_word(value_addr).ref_count(), -1);
         for _ in 0..3 {
             for f in [constant, via_constant, via_call] {
-                let result = rt.call(f, if f == constant { &[] } else { &[0] }).unwrap() as O;
-                assert_eq!(result, value);
-                dec(result);
-                assert_eq!(unsafe { ref_count(value) }, -1);
+                let result = obj_word(rt.call(f, if f == constant { &[] } else { &[0] }).unwrap());
+                assert_eq!(result.borrow().addr() as u64, value_addr);
+                drop(result);
+                assert_eq!(ref_word(value_addr).ref_count(), -1);
             }
         }
     }
@@ -4621,11 +4554,11 @@ mod tests {
     #[test]
     fn shared_initialized_constant_keeps_one_permanent_reference() {
         let mut rt = Rt::new(TestHost);
-        let value = unsafe { alloc_ctor(0, 0, 0) };
-        mark_mt(value);
-        let output = unsafe { alloc_ctor(0, 1, 0) };
-        unsafe { ctor_set(output, 0, value); }
-        let initializer = ir(&mut rt, "shared_initializer", 1, vec![Op::ValRet { v: output as u64 }], vec![]);
+        let value = Obj::ctor::<0>(0, [], 0);
+        value.mark_mt();
+        let value_addr = value.borrow().addr() as u64;
+        let output = Obj::ctor(0, [value], 0);
+        let initializer = ir(&mut rt, "shared_initializer", 1, vec![Op::ValRet { v: output.into_raw() as u64 }], vec![]);
         rt.fns[initializer as usize].head.as_mut().unwrap().ret = Ty::Object;
         let constant = ir(&mut rt, "initialized_shared_constant", 0, vec![Op::Unreachable], vec![]);
         rt.fns[constant as usize].head.as_mut().unwrap().ret = Ty::Object;
@@ -4634,11 +4567,11 @@ mod tests {
 
         assert!(rt.run_inits().is_empty());
         assert!(matches!(rt.entry[constant as usize], Entry::ConstShared(_)));
-        assert_eq!(unsafe { ref_count(value) }, -1);
-        let result = rt.call(constant, &[]).unwrap() as O;
-        assert_eq!(result, value);
-        dec(result);
-        assert_eq!(unsafe { ref_count(value) }, -1);
+        assert_eq!(ref_word(value_addr).ref_count(), -1);
+        let result = obj_word(rt.call(constant, &[]).unwrap());
+        assert_eq!(result.borrow().addr() as u64, value_addr);
+        drop(result);
+        assert_eq!(ref_word(value_addr).ref_count(), -1);
     }
 
     /// A constant's first evaluation is its module's initialization, which no command counts (ideas/heartbeats.md,
@@ -4653,9 +4586,9 @@ mod tests {
             Op::Ret { y: 2 }], vec![0, 1, 0]);
         rt.fns[initializer as usize].head.as_mut().unwrap().ret = Ty::Object;
         let start = heartbeats();
-        let out = rt.call(initializer, &[bx(0) as u64]).unwrap() as O;
+        let out = obj_word(rt.call(initializer, &[bx(0) as u64]).unwrap());
         assert_eq!(heartbeats() - start, 2, "the initializer allocates two constructors");
-        dec(out);
+        drop(out);
         let constant = ir(&mut rt, "allocated_constant", 0, vec![Op::Unreachable], vec![]);
         rt.fns[constant as usize].head.as_mut().unwrap().ret = Ty::Object;
         rt.inits.insert(constant, initializer);
@@ -4673,19 +4606,20 @@ mod tests {
     fn initializer_error_is_returned() {
         let mut rt = Rt::new(TestHost);
         let throwing = |rt: &mut Rt<TestHost>, name: &str| {
-            let e = unsafe { alloc_ctor(18, 0, 0) };
-            let out = unsafe { let o = alloc_ctor(1, 1, 0); ctor_set(o, 0, e); o };
-            let f = ir(rt, name, 1, vec![Op::ValRet { v: out as u64 }], vec![]);
+            let e = Obj::ctor::<0>(18, [], 0);
+            let e_addr = e.borrow().addr();
+            let out = Obj::ctor(1, [e], 0);
+            let f = ir(rt, name, 1, vec![Op::ValRet { v: out.into_raw() as u64 }], vec![]);
             rt.fns[f as usize].head.as_mut().unwrap().ret = Ty::Object;
-            (f, e)
+            (f, e_addr)
         };
         let (action, e) = throwing(&mut rt, "throwing_action");
-        assert_eq!(rt.run_init(action).unwrap().unwrap_err().borrow().addr(), e as usize);
+        assert_eq!(rt.run_init(action).unwrap().unwrap_err().borrow().addr(), e);
         let (initializer, e) = throwing(&mut rt, "throwing_initializer");
         let constant = ir(&mut rt, "thrown_constant", 0, vec![Op::Unreachable], vec![]);
         rt.fns[constant as usize].head.as_mut().unwrap().ret = Ty::Object;
         rt.inits.insert(constant, initializer);
-        assert_eq!(rt.run_init(constant).unwrap().unwrap_err().borrow().addr(), e as usize);
+        assert_eq!(rt.run_init(constant).unwrap().unwrap_err().borrow().addr(), e);
         assert!(!matches!(rt.entry[constant as usize], Entry::Const(_) | Entry::ConstShared(_)));
         assert!(rt.frames.is_empty());
         assert_eq!(rt.stack.top, 0);
@@ -4703,19 +4637,20 @@ mod tests {
         };
         let mut owner = Rt::new(TestHost);
         let f = declaration(&mut owner);
-        let value = unsafe { alloc_ctor(0, 0, 0) };
-        mark_mt(value);
-        owner.entry[f as usize] = Entry::ConstShared(value as u64);
+        let value = Obj::ctor::<0>(0, [], 0);
+        value.mark_mt();
+        let value_addr = value.into_raw() as u64;
+        owner.entry[f as usize] = Entry::ConstShared(value_addr);
         let initialized = owner.initialized_constants();
 
         let mut reader = Rt::new(TestHost);
         let g = declaration(&mut reader);
         reader.install_initialized_constants(initialized);
         assert!(matches!(reader.entry[g as usize], Entry::ConstShared(_)));
-        let result = reader.call(g, &[]).unwrap() as O;
-        assert_eq!(result, value);
-        dec(result);
-        assert_eq!(unsafe { ref_count(value) }, -1);
+        let result = obj_word(reader.call(g, &[]).unwrap());
+        assert_eq!(result.borrow().addr() as u64, value_addr);
+        drop(result);
+        assert_eq!(ref_word(value_addr).ref_count(), -1);
     }
 
     #[test]
@@ -4777,44 +4712,39 @@ mod tests {
         assert!(trace.contains("root"), "{trace}");
         assert!(rt.trap_frames().is_empty());
     }
-    unsafe fn node(t: u8, fields: &[O]) -> O {
-        unsafe {
-            let e = alloc_ctor(t, fields.len(), 8);
-            for (i, &f) in fields.iter().enumerate() { ctor_set(e, i, f); }
-            *(ctor_scalar(e, fields.len(), 0) as *mut u64) = 0;
-            e
-        }
+    fn node<const N: usize>(t: u8, fields: [Obj; N]) -> Obj {
+        Obj::ctor(t, fields, 8)
     }
 
-    unsafe fn constant(n: &str) -> O {
-        unsafe { node(4, &[Obj::<crate::views::Name>::of_str(n).into_raw(), bx(0)]) }
+    fn constant(n: &str) -> Obj {
+        node(4, [Obj::<crate::views::Name>::of_str(n).erase(), Obj::scalar(0)])
     }
 
     #[test]
     fn cleanup_strips_only_saturated_outer_annotations_and_preserves_shared_terms() {
         let mut rt = Rt::new(TestHost);
-        unsafe {
-            let ty = constant("Nat");
-            inc(ty);
-            let default = constant("Nat.zero");
-            let opt = node(5, &[node(5, &[constant("optParam"), ty]), default]);
-            let root = node(10, &[bx(0), node(5, &[constant("outParam"), opt])]);
-            inc(root);
-            let result = rt.cleanup_annotations(root).unwrap();
-            assert_eq!(result, ty);
-            assert_eq!(ref_count(root), 1);
-            dec(root);
-            assert_eq!(ref_count(ty), 2);
-            dec(result);
-            dec(ty);
+        let ty = constant("Nat");
+        let default = constant("Nat.zero");
+        let opt = node(5, [node(5, [constant("optParam"), ty.clone()]), default]);
+        let root = node(10, [Obj::scalar(0), node(5, [constant("outParam"), opt])]);
+        let held = root.clone();
+        let result = rt.cleanup_annotations(root).unwrap();
+        assert!(result.borrow().same(ty.borrow()));
+        assert_eq!(held.borrow().ref_count(), 1);
+        drop(held);
+        assert_eq!(ty.borrow().ref_count(), 2);
+        drop((result, ty));
 
-            // Partial applications and gadgets below a binder are retained.
-            let partial = node(5, &[constant("optParam"), constant("Nat")]);
-            assert_eq!(rt.cleanup_annotations(partial).unwrap(), partial);
-            let binder = node(7, &[bx(0), constant("Nat"), partial]);
-            assert_eq!(rt.cleanup_annotations(binder).unwrap(), binder);
-            dec(binder);
-        }
+        // Partial applications and gadgets below a binder are retained.
+        let partial = node(5, [constant("optParam"), constant("Nat")]);
+        let partial_addr = partial.borrow().addr();
+        let partial = rt.cleanup_annotations(partial).unwrap();
+        assert_eq!(partial.borrow().addr(), partial_addr);
+        let binder = node(7, [Obj::scalar(0), constant("Nat"), partial]);
+        let binder_addr = binder.borrow().addr();
+        let binder = rt.cleanup_annotations(binder).unwrap();
+        assert_eq!(binder.borrow().addr(), binder_addr);
+        drop(binder);
     }
 
     #[test]
@@ -4823,29 +4753,28 @@ mod tests {
         impl Host for ViewHost {
             fn can_hold_local_handles(&self) -> bool { false }
             fn ext_tag(_: &mut Rt<Self>, e: Ref<'_>) -> R<usize> {
-                let inner = e.external_word().expect("external").1 as O;
-                Ok(unsafe { Ref::from_raw(inner) }.obj_tag())
+                Ok(ref_word(e.external_word().expect("external").1 as u64).obj_tag())
             }
             fn ext_proj<'a>(_: &mut Rt<Self>, e: Ref<'a>, i: usize) -> R<Ref<'a>> {
-                let inner = e.external_word().expect("external").1 as O;
-                Ok(unsafe { Ref::from_raw(inner) }.field(i))
+                Ok(ref_word(e.external_word().expect("external").1 as u64).field(i))
             }
             fn ext_sproj(_: &mut Rt<Self>, e: Ref<'_>, _: usize, _: usize) -> R<u64> {
-                let inner = e.external_word().expect("external").1 as O;
-                let inner = unsafe { Ref::from_raw(inner) };
+                let inner = ref_word(e.external_word().expect("external").1 as u64);
                 Ok(inner.scalar_field(inner.num_objs(), 0))
             }
         }
         let mut rt = Rt::new(ViewHost);
-        let ty = unsafe { Obj::from_raw(constant("Nat")) };
-        let out_param = unsafe { Obj::from_raw(constant("outParam")) };
-        let gadget = unsafe { Obj::from_raw(node(5, &[out_param.into_raw(), ty.clone().into_raw()])) };
+        let ty = constant("Nat");
+        let out_param = constant("outParam");
+        let gadget = node(5, [out_param, ty.clone()]);
         let view = Obj::external_word(0, gadget.borrow().addr());
-        assert_eq!(rt.cleanup_annotations(view.borrow().raw()).unwrap(), ty.borrow().raw());
+        let cleaned = rt.cleanup_annotations(view.clone()).unwrap();
+        assert!(cleaned.borrow().same(ty.borrow()));
+        drop(cleaned);
         let handle = Obj::external_word(0, ty.borrow().addr());
-        let arg = unsafe { Obj::from_raw(constant("Nat.zero")) };
+        let arg = constant("Nat.zero");
         let before = heartbeats();
-        let app = unsafe { Obj::from_raw(rt.expr_app(handle.clone().into_raw(), arg.clone().into_raw()).unwrap()) };
+        let app = rt.expr_app(handle.clone(), arg.clone()).unwrap();
         assert_eq!(heartbeats() - before, 1);
         assert!(app.borrow().field(0).same(handle.borrow()));
         assert!(app.borrow().field(1).same(arg.borrow()));
@@ -4882,13 +4811,9 @@ mod tests {
             rt.fns[f as usize].head.as_mut().unwrap().params[0].borrow = false;
             assert_eq!(rt.builtin(f), None);
         }
-        unsafe {
-            let e = alloc_ctor(0, 1, 8);
-            ctor_set(e, 0, bx(0));
-            *(ctor_scalar(e, 1, 0) as *mut u64) = 0x12345678abcdef01;
-            assert_eq!(eval_bi(Bi::ExprHash, [e as u64, 0]), Some(0xabcdef01));
-            dec(e);
-        }
+        let mut e = Obj::ctor(0, [Obj::scalar(0)], 8);
+        e.set_scalar_field(1, 0, 0x12345678abcdef01u64);
+        assert_eq!(eval_bi(Bi::ExprHash, [e.borrow().addr() as u64, 0]), Some(0xabcdef01));
     }
 
     #[test]
@@ -4897,16 +4822,13 @@ mod tests {
         impl Host for ViewHost {
             fn can_hold_local_handles(&self) -> bool { false }
             fn ext_tag(_: &mut Rt<Self>, e: Ref<'_>) -> R<usize> {
-                let inner = e.external_word().expect("external").1 as O;
-                Ok(unsafe { Ref::from_raw(inner) }.obj_tag())
+                Ok(ref_word(e.external_word().expect("external").1 as u64).obj_tag())
             }
             fn ext_proj<'a>(_: &mut Rt<Self>, e: Ref<'a>, i: usize) -> R<Ref<'a>> {
-                let inner = e.external_word().expect("external").1 as O;
-                Ok(unsafe { Ref::from_raw(inner) }.field(i))
+                Ok(ref_word(e.external_word().expect("external").1 as u64).field(i))
             }
             fn ext_sproj(_: &mut Rt<Self>, e: Ref<'_>, _: usize, _: usize) -> R<u64> {
-                let inner = e.external_word().expect("external").1 as O;
-                let inner = unsafe { Ref::from_raw(inner) };
+                let inner = ref_word(e.external_word().expect("external").1 as u64);
                 Ok(inner.scalar_field(inner.num_objs(), 0))
             }
         }
@@ -4941,36 +4863,36 @@ mod tests {
         assert_eq!(rt.builtin(f), Some(Bi::ExprIsAppOf));
         rt.fns[f as usize].head.as_mut().unwrap().params[1].borrow = false;
         assert_eq!(rt.builtin(f), None);
-        unsafe {
-            let head = constant("f");
-            let metadata = node(10, &[bx(0), head]);
-            let app = node(5, &[metadata, constant("a")]);
-            let view = alloc_external(0, app as usize);
-            let app_view = alloc_external(0, head as usize);
-            let nested = node(5, &[app_view, constant("b")]);
-            inc(app); let across_metadata = node(10, &[bx(0), app]);
-            let outer = node(5, &[across_metadata, nested]);
-            assert_eq!(rt.expr_app_num_args(outer, false).unwrap(), bx(1));
-            assert_eq!(rt.expr_app_num_args(outer, true).unwrap(), bx(2));
-            assert_eq!(rt.expr_app_num_args(app_view, true).unwrap(), bx(0));
-            for input in [app, view] {
-                let result = rt.expr_app_fn(input, false).unwrap();
-                assert_eq!(result, metadata);
-                dec(result);
-                let result = rt.expr_app_fn(input, true).unwrap();
-                assert_eq!(result, head);
-                dec(result);
-            }
-            let name = Obj::<crate::views::Name>::of_str("f");
-            assert!(rt.expr_is_app_of(head, name.borrow().raw()).unwrap());
-            assert!(rt.expr_is_app_of(nested, name.borrow().raw()).unwrap());
-            assert!(!rt.expr_is_app_of(app, name.borrow().raw()).unwrap());
-            assert!(!rt.expr_is_app_of(view, name.borrow().raw()).unwrap());
-            drop(name);
-            assert_eq!(ref_count(metadata), 1);
-            assert_eq!(ref_count(head), 1);
-            dec(outer); dec(view); dec(app);
+        let head = constant("f");
+        let head_addr = head.borrow().addr();
+        let metadata = node(10, [Obj::scalar(0), head]);
+        let metadata_addr = metadata.borrow().addr();
+        let app = node(5, [metadata, constant("a")]);
+        let view = Obj::external_word(0, app.borrow().addr());
+        let app_view = Obj::external_word(0, head_addr);
+        let nested = node(5, [app_view.clone(), constant("b")]);
+        let across_metadata = node(10, [Obj::scalar(0), app.clone()]);
+        let outer = node(5, [across_metadata, nested.clone()]);
+        assert_eq!(rt.expr_app_num_args(outer.borrow(), false).unwrap(), 1);
+        assert_eq!(rt.expr_app_num_args(outer.borrow(), true).unwrap(), 2);
+        assert_eq!(rt.expr_app_num_args(app_view.borrow(), true).unwrap(), 0);
+        for input in [app.borrow(), view.borrow()] {
+            let result = rt.expr_app_fn(input, false).unwrap();
+            assert_eq!(result.borrow().addr(), metadata_addr);
+            drop(result);
+            let result = rt.expr_app_fn(input, true).unwrap();
+            assert_eq!(result.borrow().addr(), head_addr);
+            drop(result);
         }
+        let name = Obj::<crate::views::Name>::of_str("f");
+        assert!(rt.expr_is_app_of(ref_word(head_addr as u64), name.borrow()).unwrap());
+        assert!(rt.expr_is_app_of(nested.borrow(), name.borrow()).unwrap());
+        assert!(!rt.expr_is_app_of(app.borrow(), name.borrow()).unwrap());
+        assert!(!rt.expr_is_app_of(view.borrow(), name.borrow()).unwrap());
+        drop(name);
+        assert_eq!(ref_word(metadata_addr as u64).ref_count(), 1);
+        assert_eq!(ref_word(head_addr as u64).ref_count(), 1);
+        drop((outer, nested, app_view, view, app));
     }
 
     #[test]
@@ -5013,10 +4935,10 @@ mod tests {
                     let array = Obj::array([first.clone(), second.clone()].into_iter());
                     for i in 0..2 {
                         let index = if usize { i as u64 } else { bx(i) as u64 };
-                        let value = rt.call_borrowing(f, &[array.borrow().addr() as u64, index]).unwrap() as O;
-                        assert_eq!(value, [first.borrow().raw(), second.borrow().raw()][i]);
-                        assert_eq!(unsafe { ref_count(value) }, if owned { 3 } else { 2 });
-                        if owned { dec(value); }
+                        let value = rt.call_borrowing(f, &[array.borrow().addr() as u64, index]).unwrap();
+                        assert_eq!(value as usize, [first.borrow().addr(), second.borrow().addr()][i]);
+                        assert_eq!(ref_word(value).ref_count(), if owned { 3 } else { 2 });
+                        if owned { drop(obj_word(value)); }
                     }
                     drop(array);
                 }

@@ -672,14 +672,14 @@ impl<'a> Ref<'a, crate::views::Expr> {
     /// Remove type annotations by following fields of this expression. External projections are kept alive
     /// by their parent under `Host::ext_proj`'s contract, so the result remains borrowed from this root.
     pub fn cleanup_annotations<H: Host>(self, rt: &mut Rt<H>) -> R<Ref<'a, crate::views::Expr>> {
-        rt.cleanup_annotations_borrowed(self.raw()).map(|o| unsafe { Ref::from_raw(o).cast() })
+        rt.cleanup_annotations_borrowed(self.erase()).map(|r| unsafe { r.cast() })
     }
 }
 
 impl<H: Host> Rt<H> {
     /// `Expr.app f a`: a host handle when either is one (`Host::ext_expr_app`), else Lean's object.
     pub fn mk_app(&mut self, f: Obj<crate::views::Expr>, a: Obj<crate::views::Expr>) -> R<Obj<crate::views::Expr>> {
-        self.expr_app(f.into_raw(), a.into_raw()).map(|o| unsafe { Obj::from_raw(o).cast() })
+        self.expr_app(f.erase(), a.erase()).map(|o| unsafe { o.cast() })
     }
 }
 

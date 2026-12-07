@@ -207,8 +207,8 @@ mod tests {
     struct Names;
     impl Keys<lean::Name> for Names {
         type Error = std::convert::Infallible;
-        fn hash(&mut self, key: Ref<'_, lean::Name>) -> Result<u64, Self::Error> { Ok(name_hash(key.erase())) }
-        fn equal(&mut self, a: Ref<'_, lean::Name>, b: Ref<'_, lean::Name>) -> Result<bool, Self::Error> { Ok(name_eq(a.erase(), b.erase())) }
+        fn hash(&mut self, key: Ref<'_, lean::Name>) -> Result<u64, Self::Error> { Ok(name_hash(key)) }
+        fn equal(&mut self, a: Ref<'_, lean::Name>, b: Ref<'_, lean::Name>) -> Result<bool, Self::Error> { Ok(name_eq(a, b)) }
     }
 
     #[test]
@@ -303,7 +303,7 @@ mod tests {
             let names: Vec<Obj<lean::Name>> = (0..128).map(|i| Obj::<lean::Name>::of_str(&format!("keys.κ{i}"))).collect();
             let mut buckets: Vec<Obj<lean::AssocList<lean::Name, Any>>> = (0..16).map(|_| Obj::<lean::AssocList<_, _>>::nil()).collect();
             for (i, key) in names.iter().enumerate().take(96) {
-                let hash = name_hash(key.borrow().erase());
+                let hash = name_hash(key.borrow());
                 let fold = hash ^ (hash >> 32);
                 let index = ((fold ^ (fold >> 16)) as usize) & 15;
                 let tail = std::mem::replace(&mut buckets[index], Obj::<lean::AssocList<_, _>>::nil());
@@ -316,7 +316,7 @@ mod tests {
             let mut local = Obj::ctor(0, [Obj::array((0..32).map(|_| Obj::scalar(2)))], 0)
                 .downcast::<lean::PersistentHashMap<lean::Name, Any>>().unwrap();
             for (i, key) in names.iter().enumerate().take(112).skip(64) {
-                local = phm_insert(&mut Names, local, name_hash(key.borrow().erase()), 1, key.clone(), Obj::scalar(i + 200)).unwrap();
+                local = phm_insert(&mut Names, local, name_hash(key.borrow()), 1, key.clone(), Obj::scalar(i + 200)).unwrap();
             }
             for stage in [false, true] {
                 let map = Obj::<lean::SMap<lean::Name, Any>>::new(stage, imported.clone(), local.clone()).erase();

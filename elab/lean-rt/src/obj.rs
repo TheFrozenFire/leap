@@ -1970,6 +1970,11 @@ impl<'a, T> Ref<'a, T> {
         // SAFETY: the header of a live object, read atomically.
         unsafe { ref_count(self.0) }
     }
+    /// Whether this object is shared between threads (atomic negative reference count).
+    #[inline(always)]
+    pub fn is_mt(self) -> bool {
+        self.ref_count() < 0
+    }
     /// More than one reference (persistent objects count as shared).
     #[inline(always)]
     pub fn is_shared(self) -> bool {

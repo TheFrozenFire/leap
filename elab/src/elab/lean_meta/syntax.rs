@@ -94,7 +94,7 @@ pub(super) fn native_name_ref<C: Core, T>(h: &mut MetaHost<C>, name: Ref<'_, T>)
             return n;
         }
     }
-    let hash = lean_rt::name::hash(name);
+    let hash = if matches!(o.tag(), 1 | 2) { o.scalar_field::<u64>(2, 0) } else { 1723 };
     let slot = hash as usize & ((1 << NAME_MEMO_BITS) - 1);
     let (memo_hash, memo) = h.name_memo[slot];
     if memo_hash == hash && !memo.is_anon() && same_name(&h.elab_held().m.st_ref().names, memo, o) {

@@ -1282,12 +1282,11 @@ fn boxed_function<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp:
     if !needs_boxed {
         return Ok(f);
     }
-    let boxed = env::State(lean_rt::name::mk_str(rt.fns[f as usize].name.to_owned(), "_boxed").into_raw());
-    let g = match rt.find(boxed.0) {
+    let boxed = lean_rt::name::mk_str(rt.fns[f as usize].name.to_owned(), "_boxed");
+    let g = match rt.find_name(boxed.borrow()) {
         Some(g) if rt.fns[g as usize].head.is_some() => Some(g),
         _ => {
-            mark_persistent(boxed.0);
-            let g = rt.fun_id(boxed.0);
+            let g = rt.fun_id_of(boxed.borrow());
             <MetaHost<C> as Host>::resolve(rt, g)?.then_some(g)
         }
     };

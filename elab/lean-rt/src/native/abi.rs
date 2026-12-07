@@ -661,7 +661,7 @@ pub(super) unsafe extern "C" fn n_expr_app<H: Host>(ctx: *mut NativeCtx, f: Obj,
     // SAFETY: native code's context.
     let rt = unsafe { rt::<H>(ctx) };
     // Rt::expr_app takes both arguments over.
-    let r = rt.expr_app(f.into_raw(), a.into_raw()).map(|v| v as u64);
+    let r = rt.expr_app(f, a).map(|v| v.into_raw() as u64);
     ok(rt, ctx, r)
 }
 

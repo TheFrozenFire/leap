@@ -401,7 +401,7 @@ impl<H: Host> Rt<H> {
     }
 
     /// Install the native code of `f`, whose declaration `d` was just added, if a library has some for it.
-    pub(crate) fn native_for_added(&mut self, f: u32, d: O) {
+    pub(crate) fn native_for_added(&mut self, f: u32, d_addr: usize) {
         let Some(st) = self.native.as_mut() else { return };
         let fun = &self.fns[f as usize];
         if !matches!(fun.kind, Kind::Ir) || fun.host {
@@ -411,8 +411,8 @@ impl<H: Host> Rt<H> {
             self.set_native(f, n, params);
             return;
         }
-        let Some((n, params)) = st.pending.remove(&(d as usize)) else {
-            st.by_decl.insert(d as usize, f);
+        let Some((n, params)) = st.pending.remove(&d_addr) else {
+            st.by_decl.insert(d_addr, f);
             return;
         };
         // Slots resolved to `f` before keep calling it through their stubs, which reach its native code too.
