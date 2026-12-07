@@ -1098,12 +1098,17 @@ pub struct Exts {
     warmed_parser_images: rustc_hash::FxHashSet<usize>,
     /// Build-module import layers already warmed in the zygote for shared scoped-extension checkpoints.
     warmed_build_layers: rustc_hash::FxHashSet<usize>,
+    build_warm_triggers: FxHashMap<String, usize>,
     /// Cached initial payload states for `ignores_imported_entries` extensions in file builds.
     empty_import_states: FxHashMap<usize, State>,
     /// Cached extension index of `Lean.Parser.parserExtension` once seen.
     parser_ext_idx: Option<usize>,
     /// Cached record-target bucket (`records::ext_record_bucket`) per persistent extension index.
     ext_record_buckets: FxHashMap<usize, u8>,
+    /// Per-module cache of `(ext_idx, module_idx) -> entries array` for `declaration_entry`, avoiding
+    /// repeated string/table lookups on hot active-environment queries during compilation.
+    decl_entries_mod: Option<Name>,
+    decl_entries_cache: FxHashMap<(usize, usize), Option<State>>,
     /// The shared static closure `ofOLeanEntry := fun _ a => return a` of `registerSimpleScopedEnvExtension`,
     /// self-verified at registration time so `scoped_state` skips identity `rt.apply` round-trips.
     simple_scoped_decode: Option<usize>,
@@ -6562,6 +6567,8 @@ pub fn on_zygote_restore<C: Core>(rt: &mut Rt<H<C>>, module: &str, warmed_parser
     rt.host.exts.module_constant_map = None;
     rt.host.exts.async_cache = Default::default();
     rt.host.exts.imported_states.clear();
+    rt.host.exts.decl_entries_mod = None;
+    rt.host.exts.decl_entries_cache.clear();
     rt.host.exts.ir_states.clear();
     rt.host.exts.import_states.clear();
     rt.host.exts.server_states.clear();
@@ -6636,6 +6643,8 @@ fn enter_module_resolved<C: Core>(
     // Frozen realization environments and returned states own their references. Lookup tables for an
     // import view can be rebuilt from its immutable entries when that view is entered again.
     rt.host.exts.imported_states.clear();
+    rt.host.exts.decl_entries_mod = None;
+    rt.host.exts.decl_entries_cache.clear();
     rt.host.exts.ir_states.clear();
     rt.host.exts.import_states.clear();
     rt.host.exts.server_states.clear();
@@ -6694,6 +6703,8 @@ pub(super) fn forget_import_option_states<C: Core>(rt: &mut Rt<H<C>>) {
 
 fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.import_built = None;
+    rt.host.exts.decl_entries_mod = None;
+    rt.host.exts.decl_entries_cache.clear();
     rt.host.exts.retired.clear();
     rt.host.exts.retired_views.clear();
     rt.host.exts.discarded.clear();
@@ -8744,9 +8755,26 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, nam
     let exts = if level == 0 { env_exts(er)? } else { env.field(1).raw() };
     if level == 0 && !lean_states(exts) {
         let module = rt.elab().module;
-        match single_module_decl_entries(rt, module, ext_idx(ext.field(0).raw()), i)? {
-            SingleModule::Entries(None) => return Ok(Lookup::Imported(None)),
-            SingleModule::Entries(Some(arr)) => return Ok(search_declaration_entries(arr.ref_handle(), name, keys)),
+        let ei = ext_idx(ext.field(0).raw());
+        if rt.host.exts.decl_entries_mod != Some(module) {
+            rt.host.exts.decl_entries_cache.clear();
+            rt.host.exts.decl_entries_mod = Some(module);
+        }
+        if let Some(cached) = rt.host.exts.decl_entries_cache.get(&(ei, i)) {
+            return Ok(match cached {
+                None => Lookup::Imported(None),
+                Some(arr) => search_declaration_entries(arr.ref_handle(), name, keys),
+            });
+        }
+        match single_module_decl_entries(rt, module, ei, i)? {
+            SingleModule::Entries(opt) => {
+                let res = match &opt {
+                    None => Lookup::Imported(None),
+                    Some(arr) => search_declaration_entries(arr.ref_handle(), name, keys),
+                };
+                rt.host.exts.decl_entries_cache.insert((ei, i), opt);
+                return Ok(res);
+            }
             SingleModule::OutOfRange => return Ok(Lookup::Lean),
             SingleModule::Fallback => {}
         }

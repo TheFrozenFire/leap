@@ -2561,6 +2561,11 @@ pub fn partial_fixpoint_eqn_info<C: Core>(
 
 /// The planned target and scoped layer through which a zygote folds each hot scoped extension's imported state for its
 /// lanes ([`env::lifetimes::scoped_prefixes`]).
+pub fn plan_build_warm_layers(e: &Elab<crate::meta::Meta>, targets: &[u32]) {
+    let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return };
+    env::lifetimes::plan_build_warm_layers(&mut meta.rt, e, targets);
+}
+
 pub fn scoped_prefixes(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Vec<(&'static str, u32, usize)> {
     let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return Vec::new() };
     env::lifetimes::scoped_prefixes(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {
@@ -4841,7 +4846,7 @@ impl<C: Core> Elab<C> {
     /// meet its error where stock does.
     pub(crate) fn lean_meta_warm_scoped_prefix(&mut self, ext_name: &str, layer: usize) {
         let Some(mut meta) = Meta::enter(self) else { return };
-        let r = env::lifetimes::warm_scoped_prefix(&mut meta.rt, ext_name, layer);
+        let r = env::lifetimes::warm_scoped_prefix(&mut meta.rt, ext_name, layer, true);
         drop(meta);
         if let Err(Trap(t)) = r { eprintln!("the lanes' {ext_name} prefix: {t}"); }
     }
@@ -4877,7 +4882,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn lean_meta_warm_build_scoped_layer(&mut self, layer: usize) {
         let Some(mut meta) = Meta::enter(self) else { return };
         for &ext_name in env::lifetimes::WARMED_BUILD_EXTENSIONS {
-            let _ = env::lifetimes::warm_scoped_prefix(&mut meta.rt, ext_name, layer);
+            let _ = env::lifetimes::warm_scoped_prefix(&mut meta.rt, ext_name, layer, false);
         }
     }
 

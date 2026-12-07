@@ -506,7 +506,7 @@ fn build_with(
     startup_phase("Lean runtime load", &mut phase);
     // The import plan's readers are the modules a process builds: a sequential build's, in order; a lane's process
     // builds one module, and plans it before it does (below).
-    crate::elab::lean_meta::plan_imports(&e, planned_modules.iter().copied());
+    if lanes.is_none() { crate::elab::lean_meta::plan_imports(&e, planned_modules.iter().copied()); }
     let (parser_cache, restored, ps) = if let Some(ps) = shared_base_ps {
         drop(runtime);
         (None, false, ps)
@@ -590,6 +590,7 @@ fn build_with(
     let out: &Path = if let Some(lanes) = lanes {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
         // Hot scoped extensions' states for the dependency-image imports every lane's target starts with, folded once here.
+        crate::elab::lean_meta::plan_build_warm_layers(&cx.e, &planned_modules);
         let mut entered_target = None;
         for (ext_name, target, layer) in crate::elab::lean_meta::scoped_prefixes(&cx.e, &planned_modules) {
             if entered_target != Some(target) {

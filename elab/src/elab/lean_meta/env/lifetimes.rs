@@ -233,7 +233,7 @@ pub(in crate::elab::lean_meta) fn scoped_prefixes<C: Core>(rt: &mut Rt<H<C>>, e:
 /// before its lanes fork, in the view of a target whose chain it is. Its states are kept as the fold's checkpoints
 /// (`ScopedImports`), made persistent and published, so that a lane continues from them without writing their counts
 /// and its publication stops at them.
-pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>, ext_name: &str, layer: usize) -> R<()> {
+pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>, ext_name: &str, layer: usize, do_finalize: bool) -> R<()> {
     let Some(i) = extension_names(rt)?.into_iter().find_map(|(i, name)| (name == ext_name).then_some(i)) else {
         return Ok(());
     };
@@ -248,9 +248,10 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
     let before: FxHashSet<usize> = rt.host.exts.scoped_imports.get(&i)
         .map(|im| im.states.keys().copied().collect())
         .unwrap_or_default();
-    let _ = import_work(rt, |rt| scoped_state(rt, p, descr, ctx.0, layer, false, |_, m, private| {
+    let fin = import_work(rt, |rt| scoped_state(rt, p, descr, ctx.0, layer, do_finalize, |_, m, private| {
         Ok(table.get(m, private).unwrap_or_else(empty_array_literal))
     }))?;
+    let fin_state = do_finalize.then(|| State(fin));
     if let Some(last) = rt.host.exts.import_plan.last_reader(layer) {
         if let Some(imports) = rt.host.exts.scoped_imports.get_mut(&i) && imports.lifetime.planned {
             for &k in imports.states.keys() {
@@ -263,10 +264,14 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
     }
     // Mark and publish only the newly created checkpoint states so forked lanes share them without CoW.
     let imports = &rt.host.exts.scoped_imports[&i];
-    let roots: Vec<O> = imports.states.iter()
+    let mut roots: Vec<O> = imports.states.iter()
         .filter(|&(k, _)| !before.contains(k))
         .flat_map(|(_, &(s, scoped))| [s, scoped])
         .collect();
+    if let Some(ref fs) = fin_state {
+        roots.extend(imports.finalized.values().copied());
+        roots.push(fs.0);
+    }
     for &o in &roots { mark_persistent(o); }
     for o in roots {
         drop(State(realize::imported_state(rt, &State::retain(o), bx(0))?));
@@ -274,39 +279,111 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
     Ok(())
 }
 
-/// Decrement `remaining_readers` along `module`'s planned chain and return the deepest shared ancestor layer
-/// that still serves at least `min_readers` future targets and has not yet been warmed in the zygote.
+/// Select up to `MAX_BUILD_LAYERS` high-fanout shared build-module prefixes for lazy zygote warming using a
+/// temporary trie that is dropped immediately, avoiding `ImportPlan`/`ImportLayers` memory bloat in parallel builds.
+pub(in crate::elab::lean_meta) fn plan_build_warm_layers<C: Core>(
+    rt: &mut Rt<H<C>>, e: &crate::elab::Elab<crate::meta::Meta>, targets: &[u32],
+) {
+    const MAX_BUILD_LAYERS: usize = 4;
+    if targets.len() < 32 {
+        return;
+    }
+    let min_readers = (targets.len() / 48).clamp(20, 48);
+    let names = &e.m.st.names;
+    let images: FxHashMap<_, _> = module_indices(rt).iter().filter_map(|(text, &image)| {
+        let mut native = Name::ANON;
+        for component in text.split('.') { native = names.find_str(native, component)?; }
+        Some((native, image))
+    }).collect();
+    let modules = e.m.modules.as_ref().expect("the build's modules");
+    struct Node {
+        parent: usize,
+        source: Option<ImportSource>,
+        count: usize,
+        entries_depth: usize,
+        is_entry: bool,
+        children: FxHashMap<ImportSource, usize>,
+    }
+    let mut nodes = vec![Node {
+        parent: 0, source: None, count: 0, entries_depth: 0, is_entry: false, children: FxHashMap::default(),
+    }];
+    let mut target_nodes: Vec<(String, usize)> = Vec::with_capacity(targets.len());
+    for &target in targets {
+        let visible = modules.visible(target);
+        let tname = modules.name(target);
+        let mut cur = 0usize;
+        for (module, private) in modules.import_order(target, &visible) {
+            if module == tname { continue; }
+            let src = if let Some(&img) = images.get(&module) {
+                ImportSource::Image(img, private)
+            } else {
+                let id = rt.host.exts.intern_module(&names.display(module));
+                ImportSource::Entries(id, private)
+            };
+            let next = if let Some(&c) = nodes[cur].children.get(&src) {
+                c
+            } else {
+                let id = nodes.len();
+                let is_entry = matches!(src, ImportSource::Entries(..));
+                let entries_depth = nodes[cur].entries_depth + usize::from(is_entry);
+                nodes.push(Node {
+                    parent: cur, source: Some(src), count: 0, entries_depth, is_entry, children: FxHashMap::default(),
+                });
+                nodes[cur].children.insert(src, id);
+                id
+            };
+            nodes[next].count += 1;
+            cur = next;
+        }
+        target_nodes.push((names.display(tname), cur));
+    }
+    let mut candidates: Vec<(usize, usize)> = Vec::new();
+    for (id, node) in nodes.iter().enumerate().skip(1) {
+        if !node.is_entry || node.count < min_readers { continue; }
+        if node.children.values().any(|&c| nodes[c].count >= min_readers) { continue; }
+        candidates.push((node.count * node.entries_depth, id));
+    }
+    candidates.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    candidates.truncate(MAX_BUILD_LAYERS);
+    if candidates.is_empty() {
+        return;
+    }
+    let mut chosen: FxHashMap<usize, usize> = FxHashMap::default();
+    for (_, id) in candidates {
+        let mut path = Vec::new();
+        let mut cur = id;
+        while cur != 0 {
+            path.push(nodes[cur].source.expect("non-root trie node"));
+            cur = nodes[cur].parent;
+        }
+        let mut layer = 0usize;
+        for src in path.into_iter().rev() {
+            layer = rt.host.exts.imports.extend(layer, src);
+        }
+        chosen.insert(id, layer);
+    }
+    rt.host.exts.build_warm_triggers.clear();
+    for (name, mut cur) in target_nodes {
+        while cur != 0 {
+            if let Some(&layer) = chosen.get(&cur) {
+                rt.host.exts.build_warm_triggers.insert(name, layer);
+                break;
+            }
+            cur = nodes[cur].parent;
+        }
+    }
+}
+
+/// Return the planned shared build-module layer unlocked when `module` is claimed in the zygote, if not yet warmed.
 pub(in crate::elab::lean_meta) fn claim_warm_build_layer<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Option<usize> {
     if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
         return None;
     }
-    const MAX_BUILD_LAYERS: usize = 12;
-    let total_targets = rt.host.exts.import_plan.modules.len();
-    if total_targets < 32 {
+    let layer = rt.host.exts.build_warm_triggers.remove(module)?;
+    if !rt.host.exts.warmed_build_layers.insert(layer) {
         return None;
     }
-    let min_readers = (total_targets / 48).clamp(20, 48) as u32;
-    let Some(&start_layer) = rt.host.exts.import_plan.target_layers.get(module) else {
-        return None;
-    };
-    let mut best = 0usize;
-    let mut cur = start_layer;
-    while cur != 0 {
-        if let Some(rem) = rt.host.exts.import_plan.remaining_readers.get_mut(&cur) {
-            if best == 0 && *rem >= min_readers && matches!(rt.host.exts.imports.node(cur).1, ImportSource::Entries(..)) {
-                best = cur;
-            }
-            *rem = rem.saturating_sub(1);
-        }
-        cur = rt.host.exts.imports.node(cur).0;
-    }
-    if best == 0
-        || rt.host.exts.warmed_build_layers.len() >= MAX_BUILD_LAYERS
-        || !rt.host.exts.warmed_build_layers.insert(best)
-    {
-        return None;
-    }
-    Some(best)
+    Some(layer)
 }
 
 /// Fold hot `source_map` extensions over the current dependency-image layer once in the zygote so lanes inherit
@@ -411,7 +488,6 @@ pub(in crate::elab::lean_meta) fn warm_image_parser_decodes<C: Core>(rt: &mut Rt
                     ]);
                     if let Ok(out) = out && let Ok(beta) = est_value(rt, out, "zygote image parser category") {
                         if let Ok(next) = rt.apply(add_fn.clone().into_object(), &[pstate.clone().into_object(), beta]) {
-                            mark_persistent(next);
                             pstate = State(next);
                         }
                     }
@@ -466,7 +542,6 @@ fn ensure_zygote_parser_decode<C: Core>(rt: &mut Rt<H<C>>, ctx: &State) -> R<()>
                     ]);
                     if let Ok(out) = out && let Ok(beta) = est_value(rt, out, "zygote parser category") {
                         if let Ok(next) = rt.apply(add_fn.clone().into_object(), &[pstate.clone().into_object(), beta]) {
-                            mark_persistent(next);
                             pstate = State(next);
                         }
                     }
@@ -474,7 +549,6 @@ fn ensure_zygote_parser_decode<C: Core>(rt: &mut Rt<H<C>>, ctx: &State) -> R<()>
             }
         }
     }
-    mark_persistent(pstate.0);
     rt.host.exts.zygote_parser_decode = Some((i, pstate, decode_fn, add_fn));
     Ok(())
 }
@@ -540,12 +614,11 @@ pub(in crate::elab::lean_meta) fn warm_module_parser_decodes<C: Core>(
                 ]);
                 if let Ok(out) = out && let Ok(beta) = est_value(rt, out, "zygote parser category") {
                     if let Ok(next) = rt.apply(add_fn.clone().into_object(), &[pstate.clone().into_object(), beta]) {
-                        mark_persistent(next);
                         pstate = State(next);
                     }
                 }
             } else if alpha_tag == 3 {
-                // `OLeanEntry.parser`: decode once and cache persistent/published result by immutable entry address.
+                // `OLeanEntry.parser`: decode once and cache persistent result by immutable entry address.
                 let alpha_owned = State(alpha.to_owned().into_raw());
                 let key = alpha_owned.0 as usize;
                 if rt.host.exts.cached_parser_decodes.contains_key(&key) {
