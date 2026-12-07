@@ -605,7 +605,6 @@ fn build_with(
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached);
         zygote.publish_cached();
         if zygote.remaining_unpublished() > 1 {
-            crate::elab::lean_meta::note_file_mappings();
             zygote.build_image_caches();
             crate::elab::return_freed_memory();
         }
@@ -627,6 +626,8 @@ fn build_with(
             }
             recovery::Fork::Lane(index) => index,
         };
+        // Before anything maps an image of the lane's own.
+        crate::elab::lean_meta::note_inherited_images();
         save_lane_learning = zygote.remaining_unpublished() > 1;
         zygote.forget_in_lane();
         // The lane: its own counters, persisted terms, recovery state, sampler and kernel worker, and its plan.
@@ -661,7 +662,8 @@ fn build_with(
             kernel_setup = crate::instr::count_with_workers() - kernel_start;
         }
         stripe = Stripe::from_env();
-        lane = Some(stripe.as_ref().expect("a lane's stripe").plan(&layout, &selected, &held.present).1);
+        let module = std::env::var("LEAP_BUILD_MODULE").expect("the lane's module").parse().expect("a module index");
+        lane = Some(stripe.as_ref().expect("a lane's stripe").forked(&layout, module, &held.present));
         &lane_out
     } else if *startup_only {
         return Some(0);
@@ -1034,6 +1036,8 @@ fn build_with(
         drop(cx);
     }
     drop(memory);
+    if recovery::in_lane() {
+    }
     eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_workers() - teardown) as f64 / 1e9);
     let build_instructions = crate::instr::count_with_workers() - startup - kernel_setup;
     if let Some(stripe) = &stripe { stripe.report_restores(); }
