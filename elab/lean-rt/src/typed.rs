@@ -666,6 +666,22 @@ impl<H: Host> crate::interp::Rt<H> {
     /// object or a scalar) or the result is a scalar. Its result, owned (a nullary function's value, which the runtime
     /// holds, with a reference of its own).
     pub fn call_values(&mut self, f: u32, values: Vec<Value>) -> crate::interp::R<Obj> {
+        self.values_call(f, values, false)
+    }
+
+    /// [`Rt::call_values`] of `f`'s IR, not the host's replacement of it.
+    pub fn call_ir_values(&mut self, f: u32, values: Vec<Value>) -> crate::interp::R<Obj> {
+        self.values_call(f, values, true)
+    }
+
+    /// Lean's `Expr.app f a` object (never a host's handle), taking over `f` and `a`.
+    pub fn expr_app_obj(&mut self, f: Obj, a: Obj) -> crate::interp::R<Obj> {
+        let r = self.expr_app_object(f.into_raw(), a.into_raw())?;
+        // SAFETY: a new application object, owned.
+        Ok(unsafe { Obj::from_raw(r) })
+    }
+
+    fn values_call(&mut self, f: u32, values: Vec<Value>, ir: bool) -> crate::interp::R<Obj> {
         let Some(head) = self.fns[f as usize].head.as_ref() else {
             return crate::interp::trap(format!("{} has no declaration", self.name_of(f)));
         };
@@ -690,7 +706,7 @@ impl<H: Host> crate::interp::Rt<H> {
                 Value::Obj(v) => words.push(v.word()),
             }
         }
-        let r = self.call(f, &words)?;
+        let r = if ir { self.call_ir(f, &words)? } else { self.call(f, &words)? };
         drop(lent);
         let r = r as O;
         if nullary { inc(r); }

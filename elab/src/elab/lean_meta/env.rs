@@ -44,8 +44,6 @@ impl ImageEntryTable {
     }
 }
 
-// These submodules read Lean objects raw.
-#[allow(unsafe_code)]
 #[path = "env/realize.rs"]
 mod realize;
 
@@ -76,7 +74,6 @@ pub(super) fn swap_checkpoint_extensions(exts: &mut Exts, saved: &mut Checkpoint
 pub(super) fn checkpoint_extensions_current(exts: &Exts, saved: &Checkpoint) -> bool {
     saved.0.extensions_current(exts)
 }
-#[allow(unsafe_code)]
 mod async_consts;
 #[allow(unsafe_code)]
 mod compiler;
@@ -701,11 +698,13 @@ impl FindMemo {
     }
 }
 
-struct ExtraConst(O, std::rc::Rc<std::cell::RefCell<Vec<State>>>);
+struct ExtraConst(Option<Obj>, std::rc::Rc<std::cell::RefCell<Vec<State>>>);
 
 impl Drop for ExtraConst {
     fn drop(&mut self) {
-        self.1.borrow_mut().push(State(self.0));
+        if let Some(o) = self.0.take() {
+            self.1.borrow_mut().push(State::from(o));
+        }
     }
 }
 
@@ -717,14 +716,16 @@ struct Constants {
     /// Unchecked `ConstantInfo`s inserted directly into this `SMap` (`SMap.insert` / `Kernel.Environment.add`,
     /// e.g. `lakeAdd` loading a cached `lakefile.olean`), kept lazily without materializing `map₁`.
     extra: Option<ExtraConsts>,
-    /// `SMap.map₂`, once materialized, with the revision of the native constant index it was made at: the native
-    /// elaborator adds constants an environment sees without a new epoch.
-    materialized: std::cell::Cell<(usize, O)>,
-    /// `SMap.map₁`, once materialized (`imported_constant_map`).
-    imported: std::cell::Cell<O>,
-    /// The private and public collections of `Environment.asyncConstsMap` these constants make, once materialized, with
-    /// the revision of the native constant index each was made at.
-    async_consts: [std::cell::Cell<(usize, O)>; 2],
+    /// `SMap.map₂`, once materialized (in `cache`), with the revision of the native constant index it was made at: the
+    /// native elaborator adds constants an environment sees without a new epoch.
+    materialized: std::cell::Cell<(usize, usize)>,
+    /// `SMap.map₁`, once materialized (in `cache`, [`imported_constant_map`]).
+    imported: std::cell::Cell<usize>,
+    /// The private and public collections of `Environment.asyncConstsMap` these constants make, once materialized (in
+    /// `cache`), with the revision of the native constant index each was made at.
+    async_consts: [std::cell::Cell<(usize, usize)>; 2],
+    /// Materialized maps kept alive for the lifetime of this `Constants` so Lean code can borrow them without `unsafe`.
+    cache: lean_rt::obj::Holder,
     retired: std::rc::Rc<std::cell::RefCell<Vec<State>>>,
     /// The registry of the constants epochs of live constants objects (`Exts::live_epochs`), which counts this one.
     live: std::rc::Rc<std::cell::RefCell<FxHashMap<usize, usize>>>,
@@ -743,7 +744,7 @@ fn constants_ref(o: Ref<'_>) -> &Constants {
 
 #[inline]
 fn extra_constant(consts: Ref<'_>, n: Name) -> Option<State> {
-    constants_ref(consts).extra.as_ref()?.get(&n.0).map(|e| State::retain(e.0))
+    constants_ref(consts).extra.as_ref()?.get(&n.0).and_then(|e| e.0.as_ref()).map(|o| State::of(o.borrow()))
 }
 
 impl Drop for Constants {
@@ -755,10 +756,7 @@ impl Drop for Constants {
             *count -= 1;
             if *count == 0 { live.remove(&epoch); }
         }
-        let [private, public] = &self.async_consts;
-        for map in [self.materialized.get().1, self.imported.get(), private.get().1, public.get().1] {
-            if !map.is_null() { self.retired.borrow_mut().push(State(map)); }
-        }
+        self.retired.borrow_mut().extend(self.cache.drain_objects().map(State::from));
     }
 }
 
@@ -768,11 +766,18 @@ fn constants_object(exts: &Exts, epoch_scope: usize, bindings: &Bindings) -> Obj
 
 fn constants_object_with_extra(exts: &Exts, epoch_scope: usize, bindings: &Bindings, extra: Option<ExtraConsts>) -> Obj {
     let scope = epoch_scope >> 32;
-    let constants = Constants { bindings: bindings.clone(), epoch_scope, extra, materialized: std::cell::Cell::new((0, std::ptr::null_mut())),
-        imported: std::cell::Cell::new(std::ptr::null_mut()),
-        async_consts: std::array::from_fn(|_| std::cell::Cell::new((0, std::ptr::null_mut()))),
-        retired: exts.retired_objects.clone(), live: exts.live_epochs.clone(),
-        _scope: (scope != 0).then(|| exts.realizations.root(scope)) };
+    let constants = Constants {
+        bindings: bindings.clone(),
+        epoch_scope,
+        extra,
+        materialized: std::cell::Cell::new((0, 0)),
+        imported: std::cell::Cell::new(0),
+        async_consts: std::array::from_fn(|_| std::cell::Cell::new((0, 0))),
+        cache: lean_rt::obj::Holder::default(),
+        retired: exts.retired_objects.clone(),
+        live: exts.live_epochs.clone(),
+        _scope: (scope != 0).then(|| exts.realizations.root(scope)),
+    };
     *exts.live_epochs.borrow_mut().entry(realize::epoch(epoch_scope)).or_insert(0) += 1;
     Obj::<lean_rt::containers::External<Constants>>::new(constants).erase()
 }
@@ -781,8 +786,7 @@ fn constants_insert<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>, key: Ref<'_>, v
     let n = super::syntax::native_name_ref(&mut rt.host, key);
     let prev = constants_ref(consts);
     let mut extra = prev.extra.clone().unwrap_or_default();
-    let retained = State::of(value).into_object();
-    extra.insert(n.0, std::rc::Rc::new(ExtraConst(retained, prev.retired.clone())));
+    extra.insert(n.0, std::rc::Rc::new(ExtraConst(Some(value.to_owned()), prev.retired.clone())));
     constants_object_with_extra(&rt.host.exts, prev.epoch_scope, &prev.bindings, Some(extra))
 }
 
@@ -1515,7 +1519,8 @@ fn new_environment<C: Core>(rt: &mut Rt<H<C>>, consts: Obj, exts: Obj, header: O
     let diag = Obj::ctor(0, [empty_phm.erase()], 1);
     // `Kernel.Environment`: constants, diagnostics, const2ModIdx, extensions, irBaseExts, header; quotInit.
     let ir_exts = Obj::external_word(K_IR_EXTS, 0);
-    let mut kenv = Obj::ctor(0, [consts.clone(), diag, Obj::external_word(realize::K_MODULES, 0), exts, ir_exts, header], 1);
+    let modules = Obj::<lean_rt::containers::External<realize::Root>>::new(realize::Root::current(rt.host.exts.retired_objects.clone())).erase();
+    let mut kenv = Obj::ctor(0, [consts.clone(), diag, modules, exts, ir_exts, header], 1);
     kenv.set_scalar_field::<u8>(6, 0, 1);
     let kenv = kenv.borrow().downcast::<lean::KernelEnvironment>().map_err(Trap)?.to_owned();
     let mut env = lean_rt::calls::environment_of_kernel_env(rt, kenv)?;
@@ -3468,16 +3473,15 @@ fn find_form<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, form: Form
 /// `SMap.map₂` of the constants map at `epoch` (borrowed): the module's constants that Lean code at that epoch sees,
 /// in the constants' own context (an environment after import, or a program's import root, has its own module), a
 /// `PersistentHashMap` from name to `ConstantInfo`.
-pub(super) fn module_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>) -> R<O> {
+pub(super) fn module_constant_map<'a, C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'a>) -> R<Ref<'a>> {
     realize::with_constants(rt, consts, |rt| module_constant_map_in(rt, consts))
 }
 
-fn module_constant_map_in<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>) -> R<O> {
+fn module_constant_map_in<'a, C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'a>) -> R<Ref<'a>> {
     let constants = constants_ref(consts);
     let revision = rt.elab().m.env().revision();
-    let (made_at, existing) = constants.materialized.get();
-    if !existing.is_null() && made_at == revision { return Ok(existing); }
-    if !existing.is_null() { constants.retired.borrow_mut().push(State(existing)); }
+    let (made_at, addr) = constants.materialized.get();
+    if made_at == revision && let Some(existing) = constants.cache.get(addr) { return Ok(existing); }
     let epoch = constants.epoch_scope;
     // Captured readers can carry distinct bindings at the same epoch.
     let cacheable = constants.bindings.ptr_eq(&rt.host.exts.added_at);
@@ -3485,9 +3489,9 @@ fn module_constant_map_in<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>) -> R<O> {
     if cacheable && let Some((m, e, r, o)) = &rt.host.exts.module_constant_map
         && *m == module.0 && *e == epoch && *r == revision
     {
-        let o = o.clone().into_object();
-        constants.materialized.set((revision, o));
-        return Ok(o);
+        let kept = constants.cache.keep(o.clone().into_obj());
+        constants.materialized.set((revision, kept.addr()));
+        return Ok(kept);
     }
     let mut names = rt.elab().m.module_constants(module, true);
     // The native module index contains committed declarations. Lean's local map
@@ -3512,21 +3516,20 @@ fn module_constant_map_in<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>) -> R<O> {
         let key = super::syntax::lean_name_owned(&mut rt.host, n).erase();
         map = helper_obj(rt, insert, [beq.clone(), hashable.clone(), map, key, ci.into_obj()])?;
     }
-    let map = map.into_raw();
-    constants.materialized.set((revision, map));
     if cacheable {
-        rt.host.exts.module_constant_map = Some((module.0, epoch, revision, State::retain(map)));
+        rt.host.exts.module_constant_map = Some((module.0, epoch, revision, State::of(map.borrow())));
     }
-    Ok(map)
+    let kept = constants.cache.keep(map);
+    constants.materialized.set((revision, kept.addr()));
+    Ok(kept)
 }
 
 /// `SMap.map₁` of the constants map `consts` (borrowed; the map it returns is borrowed from it): the module's imported
 /// constants as Lean's `finalizeImport` maps them at the private level (`Leap.importedConstantMap` of its header's
 /// `moduleData`), which the engine's environments have for both levels, as they have one constants map.
-pub(super) fn imported_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>) -> R<O> {
+pub(super) fn imported_constant_map<'a, C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'a>) -> R<Ref<'a>> {
     let constants = constants_ref(consts);
-    let existing = constants.imported.get();
-    if !existing.is_null() { return Ok(existing); }
+    if let Some(existing) = constants.cache.get(constants.imported.get()) { return Ok(existing); }
     let module = rt.elab().module;
     let map = match &rt.host.exts.imported_constant_map {
         Some((m, map)) if *m == module.0 => map.clone(),
@@ -3542,9 +3545,9 @@ pub(super) fn imported_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>)
             map
         }
     };
-    let map = map.into_object();
-    constants.imported.set(map);
-    Ok(map)
+    let kept = constants.cache.keep(map.into_obj());
+    constants.imported.set(kept.addr());
+    Ok(kept)
 }
 
 /// Names `contains` found: persistent ones by address, those Lean code built by their structure (retained), and the
@@ -4378,24 +4381,14 @@ fn auxiliary_ir_names<'a, C: Core>(rt: &mut Rt<H<C>>, decls: Ref<'a>) -> Vec<Ref
 
 /// `Environment.const2ModIdx` of module `module`'s imports (owned by the cache), as Lean's `finalizeImport` builds it,
 /// for Lean code that reads the map itself rather than asking it about a name (`modules_contains`).
-pub(super) fn imported_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<O> {
+pub(super) fn imported_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
     let module = rt.elab().module;
     if let Some((m, map)) = &rt.host.exts.imported_const2modidx && *m == module.0 {
-        return Ok(map.0);
+        return Ok(map.clone());
     }
     let map = module_const2modidx(rt)?;
-    let o = map.0;
-    rt.host.exts.imported_const2modidx = Some((module.0, map));
-    Ok(o)
-}
-
-/// `Kernel.Environment.const2ModIdx` of the environment whose module handle is `modules` (borrowed, `K_MODULES`): an
-/// import root's from its context, which keeps it, wherever Lean code projects it; the build module's otherwise.
-pub(super) fn handle_const2modidx<C: Core>(rt: &mut Rt<H<C>>, modules: Ref<'_>) -> R<O> {
-    match realize::modules_scope(modules) {
-        0 => imported_const2modidx(rt),
-        id => realize::context_const2modidx(rt, id),
-    }
+    rt.host.exts.imported_const2modidx = Some((module.0, map.clone()));
+    Ok(map)
 }
 
 /// `Environment.const2ModIdx` of the current module's imports, as Lean's `finalizeImport` builds it.
@@ -8293,7 +8286,7 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Vec<crate::elab::de
         // A `mutualDefnDecl` lists `DefinitionVal`s, the others hold their value in field 0.
         let (t, v) = if mutual { (1, x.field(0)) } else { (d.obj_tag(), d.field(0)) };
         let cv = v.field(0);
-        let name = native_name(&mut rt.host, cv.field(0).raw());
+        let name = super::syntax::native_name_ref(&mut rt.host, cv.field(0));
         // SAFETY: a `ConstantVal`'s universe parameters, a `List Name`.
         let lparams = super::scopes::names_of(&mut rt.host, cv.field(1).downcast().map_err(Trap)?);
         let ty = super::handles::to_expr(&mut rt.host, cv.field(2))?;
@@ -9130,14 +9123,28 @@ mod import_tests {
     fn epoch_cache_eviction_keeps_borrowed_maps_until_their_environment_dies() {
         let mut exts = Exts::default();
         let version = exts.push_version(Default::default(), 0);
-        let map = Obj::ctor(0, [version.erase()], 0).into_raw();
-        let payload = Constants { bindings: Default::default(), epoch_scope: 7, extra: None, materialized: std::cell::Cell::new((0, map)), imported: std::cell::Cell::new(std::ptr::null_mut()), async_consts: std::array::from_fn(|_| std::cell::Cell::new((0, std::ptr::null_mut()))), retired: exts.retired_objects.clone(), live: exts.live_epochs.clone(), _scope: None };
+        let map = Obj::ctor(0, [version.erase()], 0);
+        let map_addr = map.borrow().addr();
+        let cache = lean_rt::obj::Holder::default();
+        cache.keep(map.clone());
+        let payload = Constants {
+            bindings: Default::default(),
+            epoch_scope: 7,
+            extra: None,
+            materialized: std::cell::Cell::new((0, map_addr)),
+            imported: std::cell::Cell::new(0),
+            async_consts: std::array::from_fn(|_| std::cell::Cell::new((0, 0))),
+            cache,
+            retired: exts.retired_objects.clone(),
+            live: exts.live_epochs.clone(),
+            _scope: None,
+        };
         *exts.live_epochs.borrow_mut().entry(realize::epoch(7)).or_insert(0) += 1;
         let consts = Obj::<lean_rt::containers::External<Constants>>::new(payload).erase();
         let consts_at = consts.borrow().addr();
         let saved = State::from(Obj::ctor(0, [consts], 0));
         exts.envs.insert(0, saved.clone());
-        exts.module_constant_map = Some((0, 7, 0, State::retain(map)));
+        exts.module_constant_map = Some((0, 7, 0, State::from(map)));
         exts.envs.clear();
         exts.module_constant_map = None;
         assert!(exts.retired_objects.borrow().is_empty());
@@ -9147,10 +9154,10 @@ mod import_tests {
         assert_eq!(constants_data(lean_map.borrow()), 0);
         drop(lean_map);
         assert_eq!(saved.ref_handle().field(0).addr(), consts_at);
-        assert_eq!(constants_ref(saved.ref_handle().field(0)).materialized.get().1, map);
+        assert_eq!(constants_ref(saved.ref_handle().field(0)).materialized.get().1, map_addr);
         drop(saved);
         assert!(exts.live_epochs.borrow().is_empty());
-        assert_eq!(exts.retired_objects.borrow().iter().map(|o| o.0).collect::<Vec<_>>(), [map]);
+        assert_eq!(exts.retired_objects.borrow().iter().map(|o| o.ref_handle().addr()).collect::<Vec<_>>(), [map_addr]);
         assert!(exts.free_versions.is_empty());
         exts.end_declaration();
         assert!(exts.retired_objects.borrow().is_empty());
@@ -9621,5 +9628,33 @@ mod import_tests {
         assert!(exts.module_cold_entries.get(&m1).is_none());
         exts.module_cold_entries.insert(m1, [Box::new([]), Box::new([]), Box::new([])]);
         assert!(exts.module_cold_entries.get(&m1).is_some());
+    }
+}
+
+/// Field `i` of the environment's external object `o` of kind `k`, materialized on first projection, which `o` keeps:
+/// borrowed as long as it.
+pub(super) fn handle_field<'a, C: Core>(rt: &mut Rt<H<C>>, o: Ref<'a>, i: usize, k: usize) -> R<Ref<'a>> {
+    match k {
+        // The constants map (`SMap`): `map₁`, the imported constants, and `map₂`, the current module's.
+        K_CONSTS if i == 0 => imported_constant_map(rt, o),
+        K_CONSTS if i == 1 => module_constant_map(rt, o),
+        // `Environment.const2ModIdx` (a `Std.HashMap`, its `Raw` at run time: `size` and `buckets`) of the handle's
+        // context.
+        K_MODULES => Ok(realize::handle_const2modidx(rt, o)?.field(i)),
+        // An artifact image's `ModuleData`.
+        K_MODULE_DATA => module_data_field(rt, o, i),
+        // A collection of `Environment.asyncConstsMap`.
+        K_ASYNC_CONSTS => async_consts_field(rt, o, i),
+        _ => trap(format!("projection of an external object of kind {k}")),
+    }
+}
+
+/// The scalar field at offset 0 of the environment's external object `o` of kind `k`, when it has one.
+pub(super) fn handle_scalar<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>, k: usize) -> Option<u64> {
+    match k {
+        // `SMap.stage₁`: false, as for every environment after its imports.
+        K_CONSTS => Some(0),
+        K_MODULE_DATA => Some(module_data_is_module(rt, o)),
+        _ => None,
     }
 }

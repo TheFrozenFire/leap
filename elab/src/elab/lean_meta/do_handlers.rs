@@ -269,8 +269,8 @@ fn decode_reader<C: Core>(rt: &mut Rt<MetaHost<C>>, reader: Ref) -> RuntimeResul
     let muts = reader.field(1).downcast::<lean_rt::view::Array<lean_rt::obj::Any>>().map_err(Trap)?.iter().map(|mv| {
         let ident = syntax::of_lean(&mut rt.host, mv.field(0))?;
         let name = ident.ident_name().ok_or_else(|| Trap("do mutable binding is missing its identifier".into()))?;
-        let base_id = mv.field(1);
-        let base = match rt.host.hs.fvar_of.get(&super::NameKey(base_id.raw())) {
+        let base_id = mv.field(1).downcast::<lean_rt::views::Name>().map_err(Trap)?;
+        let base = match rt.host.hs.fvar_of.get(&super::NameKey::of(base_id)) {
             Some(&id) => id,
             None => {
                 let e = handles::undeclared_fvar(&mut rt.host, base_id);

@@ -178,14 +178,15 @@ fn info_to_lean<C: Core>(h: &mut MetaHost<C>, i: Info) -> O {
     match i {
         Info::None => bx(NO_INFO),
         Info::Orig { .. } => super::parser::encode_info(h.source.borrow(), i).into_raw(),
-        Info::Synth { pos, end, canonical } => unsafe {
-            let o = alloc_ctor(1, 2, 1);
-            ctor_set(o, 0, synth_pos_to_lean(pos));
-            ctor_set(o, 1, synth_pos_to_lean(end));
-            *ctor_scalar(o, 2, 0) = canonical as u8;
-            o
-        },
+        Info::Synth { pos, end, canonical } => synthetic_info(pos, end, canonical).into_raw(),
     }
+}
+
+/// Lean's `SourceInfo.synthetic` of native positions `pos` and `end`.
+pub(super) fn synthetic_info(pos: u32, end: u32, canonical: bool) -> Obj {
+    let mut o = Obj::ctor(1, [synth_pos_to_lean(pos), synth_pos_to_lean(end)], 1);
+    o.set_scalar_field(2, 0, canonical as u8);
+    o
 }
 
 /// Synthetic positions from `LARGE_POSITIONS` on stand for Lean positions that large or larger: the delaborator's
@@ -195,7 +196,7 @@ pub(crate) const LARGE_POSITIONS: u32 = 0xF000_0000;
 
 #[derive(Default)]
 struct LargePositions {
-    values: Vec<O>,
+    values: Vec<Obj>,
     scalars: rustc_hash::FxHashMap<usize, u32>,
 }
 
@@ -204,36 +205,31 @@ thread_local! {
 }
 
 /// The native position of the position `p` (borrowed) of Lean's synthetic source information.
-pub(super) fn synth_pos_of_lean(p: O) -> R<u32> {
-    if is_scalar(p) && unbx(p) < LARGE_POSITIONS as usize {
-        return Ok(unbx(p) as u32);
+pub(super) fn synth_pos_of_lean(p: Ref<'_>) -> R<u32> {
+    if p.is_scalar() && p.unbox() < LARGE_POSITIONS as usize {
+        return Ok(p.unbox() as u32);
     }
     LARGE.with(|large| {
         let mut large = large.borrow_mut();
-        if is_scalar(p) && let Some(&i) = large.scalars.get(&unbx(p)) {
+        if p.is_scalar() && let Some(&i) = large.scalars.get(&p.unbox()) {
             return Ok(LARGE_POSITIONS + i);
         }
         let i = u32::try_from(large.values.len()).ok().filter(|&i| i < u32::MAX - LARGE_POSITIONS)
             .ok_or_else(|| lean_rt::interp::Trap("syntax position table full".into()))?;
-        inc(p);
-        large.values.push(p);
-        if is_scalar(p) {
-            large.scalars.insert(unbx(p), i);
+        large.values.push(p.to_owned());
+        if p.is_scalar() {
+            large.scalars.insert(p.unbox(), i);
         }
         Ok(LARGE_POSITIONS + i)
     })
 }
 
 /// Lean's position (owned) of the native position `p` of synthetic source information.
-pub(super) fn synth_pos_to_lean(p: u32) -> O {
+pub(super) fn synth_pos_to_lean(p: u32) -> Obj {
     if p < LARGE_POSITIONS {
-        return bx(p as usize);
+        return Obj::scalar(p as usize);
     }
-    LARGE.with(|large| {
-        let o = large.borrow().values[(p - LARGE_POSITIONS) as usize];
-        inc(o);
-        o
-    })
+    LARGE.with(|large| large.borrow().values[(p - LARGE_POSITIONS) as usize].clone())
 }
 
 /// The source information of a Lean `SourceInfo`.
@@ -242,7 +238,7 @@ pub(super) fn info_of(i: Ref<'_, lean::SourceInfo>) -> R<Info> {
     Ok(match i.view() {
         SourceInfoView::None => Info::None,
         SourceInfoView::Original(x) => Info::Orig { lead: at(x.leading().start_pos())?, pos: at(x.pos())?, trail: at(x.trailing().stop_pos())?, end: at(x.end_pos())? },
-        SourceInfoView::Synthetic(x) => Info::Synth { pos: synth_pos_of_lean(x.pos().raw())?, end: synth_pos_of_lean(x.end_pos().raw())?, canonical: x.canonical() != 0 },
+        SourceInfoView::Synthetic(x) => Info::Synth { pos: synth_pos_of_lean(x.pos().erase())?, end: synth_pos_of_lean(x.end_pos().erase())?, canonical: x.canonical() != 0 },
     })
 }
 

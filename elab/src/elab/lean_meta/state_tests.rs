@@ -352,8 +352,8 @@ fn declaration_indices_survive_partial_and_nested_projections() {
             let ctx = initial(rt, &[holes[index]]).unwrap();
             let c = ctx.borrow();
             let expr_decl = declaration(c);
-            // SAFETY: the Lean name the engine keeps for its universe metavariable.
-            let id: Ref<'_, lean::Name> = unsafe { Ref::from_raw(rt.host.hs.lmvar_name[&native_id]).cast() };
+            let key = rt.host.hs.lmvar_name[&native_id];
+            let id: Ref<'_, lean::Name> = key.name();
             let level_decl = super::super::phm::id_value(c.l_decls(), id).unwrap();
             let small = |n: Ref<'_, Nat>| n.small().unwrap();
             assert_eq!(meta_depth(c.depth()).unwrap(), 1);
@@ -534,7 +534,7 @@ fn undeclared_variables_translate_and_are_declared_in_place() {
             r => panic!("{r:?}"),
         }
         // It is Lean's variable back: its ID names it.
-        assert_eq!(rt.host.hs.fvar_name.get(&x).copied(), Some(id));
+        assert_eq!(rt.host.hs.fvar_name.get(&x).map(|name| name.name().addr()), Some(id as usize));
         // A context declaring it gives the same engine variable its declaration.
         let empty = call(rt, f.lctx_empty, &[]).unwrap();
         let user = lean_rt::images::mk_name("h");
@@ -942,7 +942,7 @@ fn a_redeclared_universe_name_keeps_its_engine_metavariable() {
         sync_to(rt, declared.borrow()).unwrap();
         let j = rt.host.hs.lmvar_bindings()[&NameKey(name)];
         sync_to(rt, base.borrow()).unwrap();
-        assert_eq!(rt.host.hs.retired_lmvar(name), Some(j), "going back to the base retires the name's binding");
+        assert_eq!(rt.host.hs.retired_lmvar(NameKey(name)), Some(j), "going back to the base retires the name's binding");
         // The engine goes on making universe metavariables, so a fresh one for the name would not take its index.
         elab.m.new_lmvar();
         let zero = super::super::handles::level(&mut rt.host, crate::level::Level(0));

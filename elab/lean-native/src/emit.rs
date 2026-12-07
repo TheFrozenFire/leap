@@ -392,7 +392,7 @@ impl Fun<'_> {
         self.live(o);
         self.line(&format!("call void @lean_inc(i64 {o}, i32 {n})"));
     }
-    fn dec(&mut self, o: &str) {
+    fn dec_obj(&mut self, o: &str) {
         self.live(o);
         self.line(&format!("call void @lean_dec(ptr %ctx, i64 {o})"));
     }
@@ -1143,7 +1143,7 @@ impl Fun<'_> {
                 self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
                 let old = self.t();
                 self.line(&format!("{old} = load i64, ptr {p}"));
-                self.dec(&old);
+                self.dec_obj(&old);
                 self.line(&format!("store i64 {}, ptr {p}", vs[3]));
                 vs[1].clone()
             }
@@ -1158,7 +1158,7 @@ impl Fun<'_> {
                 let (rel, after) = (self.l(), self.l());
                 self.line(&format!("br i1 {some}, label %{rel}, label %{after}"));
                 self.begin(&rel);
-                self.dec(&old);
+                self.dec_obj(&old);
                 self.line(&format!("br label %{after}"));
                 self.begin(&after);
                 "1".to_string()
@@ -1416,7 +1416,7 @@ impl Fun<'_> {
             }
             Instr::Dec(x, _, _) => {
                 let o = self.rd(*x);
-                self.dec(&o);
+                self.dec_obj(&o);
             }
             Instr::Del(x) => {
                 let o = self.rd(*x);
@@ -1461,12 +1461,12 @@ impl Fun<'_> {
                 self.begin(&excl);
                 for i in 0..*n {
                     let f = self.load("i64", &o, layout::ctor_word(i as u64));
-                    self.dec(&f);
+                    self.dec_obj(&f);
                 }
                 let excl_end = self.cur();
                 self.line(&format!("br label %{done}"));
                 self.begin(&shared);
-                self.dec(&o);
+                self.dec_obj(&o);
                 self.line(&format!("br label %{done}"));
                 self.begin(&done);
                 self.phi((&o, &excl_end), ("1", &shared))

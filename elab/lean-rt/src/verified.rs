@@ -298,32 +298,31 @@ pub trait Shape {
 /// one type, is checked once).
 #[derive(Default)]
 pub struct Shapes {
-    /// Checks only the outermost value ([`Ref::downcast`](crate::obj::Ref::downcast)): what it holds is not queued, so
-    /// the check allocates nothing.
-    shallow: bool,
     todo: Vec<(O, fn(O, &mut Shapes) -> Result<(), String>)>,
     seen: rustc_hash::FxHashSet<(usize, usize)>,
+    /// Checking the outermost object alone ([`Shapes::outermost`]): nothing held is queued.
+    outermost: bool,
 }
 
 impl Shapes {
-    /// A check of the outermost value alone.
-    pub(crate) fn shallow() -> Self {
-        Self { shallow: true, ..Self::default() }
-    }
-
     /// Queue object field `i` of the checked constructor `o` for a check as a `T`.
     #[inline]
     pub fn push<T: Shape>(&mut self, o: O, i: usize) {
-        if self.shallow { return; }
+        if self.outermost { return; }
         // SAFETY: `o` is a constructor checked to hold more than `i` object fields.
         let f = unsafe { crate::obj::ctor_get(o, i) };
         self.queue::<T>(f);
     }
 
     fn queue<T: Shape>(&mut self, f: O) {
-        if self.shallow { return; }
+        if self.outermost { return; }
         let check = T::shape as fn(O, &mut Shapes) -> Result<(), String>;
         if self.seen.insert((f as usize, check as usize)) { self.todo.push((f, check)); }
+    }
+
+    /// Check that the value `o` is a `T` in its outermost object, what it holds unchecked.
+    pub(crate) fn outermost<T: Shape>(o: O) -> Result<(), String> {
+        T::shape(o, &mut Shapes { outermost: true, ..Shapes::default() })
     }
 
     /// Check that the value `o` of a verified image is a `T`, and so are the values it holds, as far as their types are
@@ -344,6 +343,7 @@ impl Shape for crate::obj::Any {
 impl<T: Shape> Shape for crate::view::Array<T> {
     fn shape(o: O, todo: &mut Shapes) -> Result<(), String> {
         if !matches!(Ctor::of(o), Ctor::Other(ARRAY)) { return Err(format!("an array: {}", Ctor::of(o))); }
+        if todo.outermost { return Ok(()); }
         // SAFETY: a verified array's elements are within it.
         for i in 0..unsafe { crate::obj::array_size(o) } { todo.queue::<T>(unsafe { crate::obj::array_get(o, i) }); }
         Ok(())

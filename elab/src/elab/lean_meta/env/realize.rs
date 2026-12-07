@@ -1,4 +1,5 @@
 //! Declaration-time environments for Lean's generic realization cache.
+#![forbid(unsafe_code)]
 use super::*;
 use std::rc::{Rc, Weak};
 use lean_rt::typed::Arg as _;
@@ -87,14 +88,27 @@ impl Drop for ContextSlot {
 /// Native-backed environment fields retain their declaration-time context. Finalizers enqueue their roots;
 /// releasing the context's Lean values runs outside the runtime's external-object finalization walk.
 pub(super) struct Root {
-    id: usize,
+    pub(super) id: usize,
     context: Option<Rc<Context>>,
-    retired: Rc<std::cell::RefCell<Vec<Rc<Context>>>>,
+    const2modidx: std::cell::OnceCell<State>,
+    retired: Option<Rc<std::cell::RefCell<Vec<Rc<Context>>>>>,
+    retired_objects: Option<Rc<std::cell::RefCell<Vec<State>>>>,
+}
+
+impl Root {
+    pub(super) fn current(retired_objects: Rc<std::cell::RefCell<Vec<State>>>) -> Self {
+        Self { id: 0, context: None, const2modidx: std::cell::OnceCell::new(), retired: None, retired_objects: Some(retired_objects) }
+    }
 }
 
 impl Drop for Root {
     fn drop(&mut self) {
-        self.retired.borrow_mut().push(self.context.take().expect("a live context root"));
+        if let (Some(ctx), Some(retired)) = (self.context.take(), self.retired.as_ref()) {
+            retired.borrow_mut().push(ctx);
+        }
+        if let (Some(map), Some(retired)) = (self.const2modidx.take(), self.retired_objects.as_ref()) {
+            retired.borrow_mut().push(map);
+        }
     }
 }
 
@@ -264,12 +278,11 @@ pub(in crate::elab::lean_meta) fn retain_cell_value<C: Core>(rt: &mut Rt<H<C>>, 
 
 /// `o` (borrowed) made lasting with its immutable compound values published, so that later values sharing them
 /// convert only what they add.
-pub(in crate::elab::lean_meta) fn published<C: Core, T>(rt: &mut Rt<H<C>>, o: Ref<'_, T>) -> R<Obj<T>> {
+pub(in crate::elab::lean_meta) fn published<C: Core, T: lean_rt::verified::Shape>(rt: &mut Rt<H<C>>, o: Ref<'_, T>) -> R<Obj<T>> {
     let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
     let r = objects.copy_published(rt, o.erase());
     rt.host.exts.realizations.objects = objects;
-    // SAFETY: the copy of a `T` is one.
-    r.map(|value| unsafe { value.cast() })
+    r?.downcast::<T>().map_err(Trap)
 }
 
 /// State `o` (owned) that replaces one of extension version `v`'s: lasting when the declaration made the version's
@@ -282,9 +295,8 @@ pub(super) fn version_state_value<C: Core>(rt: &mut Rt<H<C>>, v: usize, o: Obj) 
 }
 
 /// Make a borrowed value lasting, preserving immutable or persistent objects and copying shared mutable objects.
-pub(in crate::elab::lean_meta) fn owned<C: Core, T>(rt: &mut Rt<H<C>>, value: Ref<'_, T>) -> R<Obj<T>> {
-    // SAFETY: the copy of a `T` is one.
-    owned_state(rt, value.erase()).map(|(value, _)| unsafe { value.cast() })
+pub(in crate::elab::lean_meta) fn owned<C: Core, T: lean_rt::verified::Shape>(rt: &mut Rt<H<C>>, value: Ref<'_, T>) -> R<Obj<T>> {
+    owned_state(rt, value.erase())?.0.downcast::<T>().map_err(Trap)
 }
 
 fn owned_state<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>) -> R<(Obj, bool)> {
@@ -363,13 +375,15 @@ impl Scopes {
         self.queries.insert(key, answer);
     }
     pub(super) fn root(&self, id: usize) -> Root {
-        Root { id, context: Some(self.context(id)), retired: self.retired.clone() }
+        Root { id, context: Some(self.context(id)), const2modidx: std::cell::OnceCell::new(), retired: Some(self.retired.clone()), retired_objects: None }
     }
     fn context(&self, id: usize) -> Rc<Context> {
         self.contexts[id - 1].upgrade().expect("a referenced realization context")
     }
-    fn modules(&self, id: usize) -> Obj {
-        if id == 0 { return Obj::external_word(K_MODULES, 0); }
+    fn modules(&self, id: usize, retired_objects: &Rc<std::cell::RefCell<Vec<State>>>) -> Obj {
+        if id == 0 {
+            return Obj::<lean_rt::containers::External<Root>>::new(Root::current(retired_objects.clone())).erase();
+        }
         Obj::<lean_rt::containers::External<Root>>::new(self.root(id)).erase()
     }
 }
@@ -657,7 +671,7 @@ fn frozen_kernel<C: Core>(rt: &mut Rt<H<C>>, id: usize, kenv: Ref<'_>, epoch: us
     assert!(epoch <= EPOCH_MASK && id < 1 << 31);
     let mut kcopy = kenv.copy_ctor();
     kcopy.set(0, constants_object(&rt.host.exts, id << SCOPE_BITS | epoch, &rt.host.exts.realizations.context(id).view.added_at));
-    kcopy.set(2, rt.host.exts.realizations.modules(id));
+    kcopy.set(2, rt.host.exts.realizations.modules(id, &rt.host.exts.retired_objects));
     kcopy.set(3, rt.host.exts.version_object(FROZEN | id));
     kcopy.set(4, Obj::external_word(K_IR_EXTS, id));
     kcopy
@@ -875,28 +889,31 @@ pub(super) fn modules_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
     let n = a.len();
     if n < 2 { return rt.fallback(a); }
     let (Some(map), Some(name)) = (rt.object_arg(a, n - 2), rt.object_arg(a, n - 1)) else { return rt.fallback(a) };
-    if map.external_word().is_none_or(|(kind, _)| kind != K_MODULES) {
+    let Some(root) = map.external::<Root>() else {
         return rt.fallback(a);
-    }
-    with_scope(rt, modules_scope(map), |rt| Ok(lean_module_idx(rt, name)?.is_some() as u64))
+    };
+    with_scope(rt, root.get().id, |rt| Ok(lean_module_idx(rt, name)?.is_some() as u64))
 }
 
-/// The `const2ModIdx` of context `id`'s module (borrowed from the context), materialized in that context.
-pub(super) fn context_const2modidx<C: Core>(rt: &mut Rt<H<C>>, id: usize) -> R<O> {
-    let context = rt.host.exts.realizations.context(id);
-    if let Some(map) = context.const2modidx.get() { return Ok(map.0); }
-    let map = with_scope(rt, id, super::module_const2modidx)?;
-    let o = map.0;
+/// The `const2ModIdx` of module handle `modules` (borrowed as long as `modules`), materialized in its context.
+pub(super) fn handle_const2modidx<'a, C: Core>(rt: &mut Rt<H<C>>, modules: Ref<'a>) -> R<Ref<'a>> {
+    let root = modules.external::<Root>().expect("a module handle").get();
+    if root.id == 0 {
+        if let Some(map) = root.const2modidx.get() { return Ok(map.ref_handle()); }
+        let map = super::imported_const2modidx(rt)?;
+        let _ = root.const2modidx.set(map);
+        return Ok(root.const2modidx.get().expect("materialized const2ModIdx").ref_handle());
+    }
+    let context = root.context.as_ref().expect("a live context root");
+    if let Some(map) = context.const2modidx.get() { return Ok(map.ref_handle()); }
+    let map = with_scope(rt, root.id, super::module_const2modidx)?;
     if context.const2modidx.set(map).is_err() { unreachable!("a context's const2ModIdx materialized twice"); }
-    Ok(o)
+    Ok(context.const2modidx.get().expect("materialized const2ModIdx").ref_handle())
 }
 
 /// The context of module handle `map` (borrowed, `K_MODULES`): its root's, or 0 for the build module's own.
 pub(super) fn modules_scope(map: Ref<'_>) -> usize {
-    match map.external_word() {
-        Some((_, 0)) => 0,
-        _ => map.external::<Root>().expect("a module handle").get().id,
-    }
+    map.external::<Root>().expect("a module handle").get().id
 }
 
 /// Whether `enableRealizationsForConst` made a realization context for the module's constant `name`.

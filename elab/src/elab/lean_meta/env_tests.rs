@@ -748,25 +748,26 @@ fn stage_two_order_is_the_trie_fold() {
 #[test]
 fn constants_extra_overlay_is_persistent_and_retires_on_drop() {
     let exts = Exts::default();
-    let base = State(constants_object(&exts, 0, &exts.added_at).into_raw());
-    let v1 = mk(0, &[], 0);
-    let v2 = mk(1, &[], 0);
+    let base = State::from(constants_object(&exts, 0, &exts.added_at));
+    let v1 = Obj::ctor(0, [], 0);
+    let v2 = Obj::ctor(1, [], 0);
+    let (a1, a2) = (v1.borrow().addr(), v2.borrow().addr());
     let mut map1 = ExtraConsts::default();
-    map1.insert(10, std::rc::Rc::new(ExtraConst(v1, exts.retired_objects.clone())));
-    let c1 = State(constants_object_with_extra(&exts, 0, &exts.added_at, Some(map1.clone())).into_raw());
+    map1.insert(10, std::rc::Rc::new(ExtraConst(Some(v1), exts.retired_objects.clone())));
+    let c1 = State::from(constants_object_with_extra(&exts, 0, &exts.added_at, Some(map1.clone())));
     let mut map2 = map1;
-    map2.insert(20, std::rc::Rc::new(ExtraConst(v2, exts.retired_objects.clone())));
-    let c2 = State(constants_object_with_extra(&exts, 0, &exts.added_at, Some(map2)).into_raw());
-    assert_eq!(extra_constant(base.ref_handle(), Name(10)).map(|s| s.0), None);
-    assert_eq!(extra_constant(c1.ref_handle(), Name(10)).map(|s| s.0), Some(v1));
-    assert_eq!(extra_constant(c1.ref_handle(), Name(20)).map(|s| s.0), None);
-    assert_eq!(extra_constant(c2.ref_handle(), Name(10)).map(|s| s.0), Some(v1));
-    assert_eq!(extra_constant(c2.ref_handle(), Name(20)).map(|s| s.0), Some(v2));
+    map2.insert(20, std::rc::Rc::new(ExtraConst(Some(v2), exts.retired_objects.clone())));
+    let c2 = State::from(constants_object_with_extra(&exts, 0, &exts.added_at, Some(map2)));
+    assert_eq!(extra_constant(base.ref_handle(), Name(10)).map(|s| s.ref_handle().addr()), None);
+    assert_eq!(extra_constant(c1.ref_handle(), Name(10)).map(|s| s.ref_handle().addr()), Some(a1));
+    assert_eq!(extra_constant(c1.ref_handle(), Name(20)).map(|s| s.ref_handle().addr()), None);
+    assert_eq!(extra_constant(c2.ref_handle(), Name(10)).map(|s| s.ref_handle().addr()), Some(a1));
+    assert_eq!(extra_constant(c2.ref_handle(), Name(20)).map(|s| s.ref_handle().addr()), Some(a2));
     assert!(exts.retired_objects.borrow().is_empty());
     drop(c2);
-    assert_eq!(exts.retired_objects.borrow().iter().map(|o| o.0).collect::<Vec<_>>(), [v2]);
+    assert_eq!(exts.retired_objects.borrow().iter().map(|o| o.ref_handle().addr()).collect::<Vec<_>>(), [a2]);
     drop(c1);
-    assert_eq!(exts.retired_objects.borrow().iter().map(|o| o.0).collect::<Vec<_>>(), [v2, v1]);
+    assert_eq!(exts.retired_objects.borrow().iter().map(|o| o.ref_handle().addr()).collect::<Vec<_>>(), [a2, a1]);
     drop(base);
     drop(exts);
 }
