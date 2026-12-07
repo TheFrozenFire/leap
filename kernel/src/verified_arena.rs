@@ -61,6 +61,16 @@ impl<T> Arena<T> {
         base.seal();
         Some(base.share())
     }
+    /// Direct read slice when the frozen prefix is empty (e.g. whole-stream ingest before `freeze`).
+    #[inline(always)]
+    pub(crate) fn unfrozen_tail(&self) -> Option<&[T]> {
+        self.base.is_empty().then_some(self.tail.as_slice())
+    }
+    /// Inline push to the private suffix (equivalent to `Arena::push`).
+    #[inline(always)]
+    pub(crate) fn push_inline(&mut self, value: T) {
+        self.tail.push(value);
+    }
     /// Make room for `n` more elements in an unshared arena; the contents do
     /// not change. When the frozen prefix is still empty, reserve `tail` so
     /// subsequent pushes write directly into it and the first `freeze()` swaps
