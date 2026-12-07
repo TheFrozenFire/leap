@@ -4,7 +4,7 @@ This file is the paper plan of milestone 1c of the [stateful layer plan](statefu
 
 The text has not been compiled. Lean references are to the proof trunk `4a07cef17c`: `M/` is `kernel/verification/metalean/Metalean/`, `L/` is `kernel/verification/refinement/layered/Layered/`, `T/` is `kernel/verification/refinement/theory/SessionTheory/`. Rust references are to `kernel/src` at `f7b82d7bdb` unless a line says otherwise. "IT n" is section n of the signed [inductive theory plan](inductive-theory.md), whose Rust references are at `574a24aeff`. Each claim is marked *read* (file and line read for this plan), *measured* (a command), *signed* (taken from the signed plan without re-reading its sources) or *inferred*. The statements are over the calculus and abstract rows and do not depend on a kernel revision. The Rust lines are evidence for what the block's checks are; the three that the support half rests on (`group_order`, `has_own_prefix`, `replace_uncached`) are to be read again at whatever kernel the proof is finally stamped against.
 
-**Status: co-signed by Fable and Astra** (through `78198a4111`: original plan through `b772d6d0cc`, Gregor's decision (a) N7a/N7b through `372abfb2ba`, and §0.4 `Metalean` `NestedCtorValid`/`StateEqNoRec` relaxation + `axEnv`/`famAxTarget_to_noRec` closure + full-depth N4/N5 through `78198a4111`, all re-derived and co-signed by both). Fable authored the original plan. Astra read the file in full against `M/Typing/NestedSupported.lean`, the zero-level model and checker files, `L/Check/NestedSetSupported.lean`, and `inductive.rs` (including `group_order` at `:2375-2470`), supplied parts 1 and 2 of 0.3 and the location of the uniform-occurrence test, and checked the revised 0.3, `block_supported`, the zero-check row, `N5′`, and `N7`. The generalisation of the zero check to nested containers (R1 to R4, N7b, N8) was checked by Astra at `ee9b2b00f3`, with four points folded in here. **Gregor decided in favour of option (a)**: keep the existing `group_order` + `has_own_prefix` path (with no new check) when all containers are ordinary (N7a), and confine the R1–R4 kernel check to zero-capable nested blocks that have at least one nested container (N7b, N8); option (b) stays noted in 0.5 as a possible later replacement. The `Node::Proj` counterexample to syntactic `=` in `Metalean`'s `NestedCtorValid`/`NestedRecTargetMatches` was found by Astra and independently confirmed by Fable; §0.4 specifies the pure-`Metalean` relaxation and the `axEnv` + `famAxTarget_to_noRec` route (re-derived and co-signed by Fable), and §5 brings N4 and N5 to full transcription depth. The confined R1–R4 check in the kernel is assigned to the kernel lead and waits on implementation and our review of the diff.
+**Status: co-signed by Fable and Astra through `78198a4111`; §1 boundary and bodies under active co-sign** (original plan through `b772d6d0cc`, Gregor's decision (a) N7a/N7b through `372abfb2ba`, and §0.4 `Metalean` `NestedCtorValid`/`StateEqNoRec` relaxation + `axEnv`/`famAxTarget_to_noRec` closure + full-depth N4/N5 through `78198a4111`, all re-derived and co-signed by both; §1.1–1.2 exact Lean syntax/layout drafted by Astra on top of the reconciled boundary, awaiting Fable's §1.3 evidence/generation text and mutual re-derivation/co-sign — **note: the Lean text in §1 has not been compiled**). Fable authored the original plan. Astra read the file in full against `M/Typing/NestedSupported.lean`, the zero-level model and checker files, `L/Check/NestedSetSupported.lean`, and `inductive.rs` (including `group_order` at `:2375-2470`), supplied parts 1 and 2 of 0.3 and the location of the uniform-occurrence test, and checked the revised 0.3, `block_supported`, the zero-check row, `N5′`, and `N7`. The generalisation of the zero check to nested containers (R1 to R4, N7b, N8) was checked by Astra at `ee9b2b00f3`, with four points folded in here. **Gregor decided in favour of option (a)**: keep the existing `group_order` + `has_own_prefix` path (with no new check) when all containers are ordinary (N7a), and confine the R1–R4 kernel check to zero-capable nested blocks that have at least one nested container (N7b, N8); option (b) stays noted in 0.5 as a possible later replacement. The `Node::Proj` counterexample to syntactic `=` in `Metalean`'s `NestedCtorValid`/`NestedRecTargetMatches` was found by Astra and independently confirmed by Fable; §0.4 specifies the pure-`Metalean` relaxation and the `axEnv` + `famAxTarget_to_noRec` route (re-derived and co-signed by Fable), and §5 brings N4 and N5 to full transcription depth. The confined R1–R4 check in the kernel is assigned to the kernel lead and waits on implementation and our review of the diff.
 
 ## 0. What is settled and what is not
 
@@ -47,7 +47,7 @@ None of R1 to R4 is in the kernel at `f7b82d7bdb`; `group_order` already handles
 
 **The two facts the proof of the rank uses**, both settled:
 1. *The table of states is not the registry.* The kernel compares universe levels in an occurrence by their structure, so `max u v` and `max v u` give two registry entries (`same_level`, `nested_key.rs:5-21`; test `nested_keys_compare_levels_by_structure`, `inductive.rs:4339-4352`; *read*), while the calculus's levels are a quotient and the two entries are one state. The certificate does not ask the map from auxiliary sorts to states to be injective (`graph`, `M/Typing/NestedSupported.lean:692-697`; *read*), and the slot clause compares states through that map (`NestedIhChild`, `:573-576`; *read*). So the table is the list of distinct states (N3), and it is injective by construction. Found by the second reviewer.
-2. *A child's target is mentioned.* A child of a state is a recursive exit of the expanded auxiliary constructor, and the exit's target is a private family that no declaration of the predecessor mentions. The walk reaches it from the written field by head exposure (β, ζ, δ at predecessor definitions; IT, "Scope"), and none of these steps creates a constant that is in neither the term nor a predecessor definition. So the target's auxiliary occurs in the replaced field (N5′). The argument is on the walk, which is syntax in `BlockLayout`, and not on the conversion judgment.
+2. *A child's target is mentioned.* A child of a state is a recursive exit of the expanded auxiliary constructor, and the exit's target is a private family that no declaration of the predecessor mentions. The walk reaches it from the written field by head exposure (β, ζ, δ at predecessor definitions; IT, "Scope"), and none of these steps creates a constant that is in neither the term nor a predecessor definition. So the target's auxiliary occurs in the replaced field (N5′). The argument is on the walk, which is syntax in `BlockLayoutPos`, and not on the conversion judgment.
 
 ### 0.5 Why all-ordinary needs no check, and option (b) as a possible later replacement
 
@@ -102,28 +102,333 @@ With this relaxation in `Metalean` and the `axEnv` + `famAxTarget_to_noRec` rout
 
 ## 1. The interface: behind `Model.Inductive`
 
-Milestone 1a (`6204f4b7d8`, [stateful-layer-m1a.md](stateful-layer-m1a.md) §6.1) encapsulates the inductive arm behind `Model.Inductive` with four declarations (`BlockRows`, `BlockCheckEv`, `extendBlock`, `extendBlock_rows`) over `Model.Pred`, `Model.BlockDecl`, `Model.Row`, `Model.Roles`, `Model.Reads`, `Model.RowsDenote`, and `Model.ReservedOK`, so replacing `Model/Inductive.lean` in milestone 1c requires zero edits to `Model/Step.lean`.
+Milestone 1a (`6204f4b7d8`, [stateful-layer-m1a.md](stateful-layer-m1a.md) §6.1) encapsulates the inductive arm behind `Model.Inductive` with four declarations (`BlockRows`, `BlockCheckEv`, `extendBlock`, `extendBlock_rows`) over `Model.Pred`, `Model.BlockDecl`, `Model.Row`, `Model.Roles`, `Model.Reads`, `Model.RowsDenote`, and `Model.ReservedOK`, so replacing `Model/Inductive.lean` in milestone 1c requires zero edits to `Model/Step.lean`. **Note:** the Lean text in §1.1–1.3 below is the paper interface specification and has not been compiled.
 
-| From 1a (`6204f4b7d8`) | What 1c uses of it |
+| From 1a (`6204f4b7d8`) & `SessionTheory` | What 1c uses of it |
 |---|---|
-| `Term`, `Row`, `IndDecl`, `BlockDecl` | Abstract trees over structural names; rows (name, universe parameters, type, kind, flags); a submitted block (`params : Nat`, `types : List IndDecl`). |
-| `Roles E pre`, `Reads E R ρ`, `ProjTeleOK` | Role map from row names to `RoleCoord` and inductive decorations; tree readings and projection certificates. |
-| `RowsDenote E ρ rows`, `Pred` | Well-formed environment `E` over `pre : Env.Prefix punitEnv E` with `wf : EnvWF E`, `denotes : RowsDenote E ρ rows` (including `nodup`, `canonicalEq`, `reserved` with `quot`/`quotMk`, `propProj`, `axioms` with `Reads` witness), and `supported : ForallEnv SetSupported pre`. |
-| `ReservedOK`, `IsGeneratedRecName`, `FreshName` | Reserved-name shape validation (`Model/Reserved.lean`), generated recursor name predicate, and freshness (`Model/Syntax.lean`). |
-| `cone`, `Renaming`, `RecStable`, `Hosts` | Host-parametric `Checks` (`Model/Host.lean`, `Model/Step.lean`). |
+| `Term`, `ULevel`, `Row`, `IndDecl`, `BlockDecl` (`Model.Syntax`) | Abstract trees over structural names; rows (name, universe parameters, type, kind, flags); a submitted block (`params : Nat`, `types : List IndDecl`). |
+| `Roles E pre`, `Reads E R ρ`, `ProjTeleOK` (`Model.Reads`) | Role map from row names to `RoleCoord` and inductive decorations; tree readings and projection certificates. |
+| `RowsDenote E ρ rows`, `Pred` (`Model.Pred`) | Well-formed environment `E` over `pre : Env.Prefix punitEnv E` with `wf : EnvWF E`, `denotes : RowsDenote E ρ rows` (including `nodup`, `canonicalEq`, `reserved` with `quot`/`quotMk`, `propProj`, `axioms` with `Reads` witness), and `supported : ForallEnv SetSupported pre`. |
+| `ReservedOK`, `IsGeneratedRecName`, `FreshName` (`Model.Reserved`, `Model.Syntax`) | Reserved-name shape validation, generated recursor name predicate, and freshness. |
+| `cone`, `Renaming`, `RecStable`, `Hosts` (`Model.Host`, `Model.Step`) | Host-parametric `Checks`. |
+| `SessionTheory.DiscoverRun` (6 transitive modules, 0 `Cells`/`Cut`/`Layered`) | `RawUniv`, `SessionHead`, `DExpr`, `ContainerAt`, `AuxKeyAt`, `AuxEntryAt`, `ReplaceBodyAt`, `ReplaceCtorsAt`, `ReplaceQueueAt` instantiated at `Hd := SessionHead`, `Pl := Name`. |
+| `SessionTheory.Inductive.{Evidence,FamAx,Slots*,Stage*,Transfer,Tele*,Head*}` (~4,900 lines, 0 `Cells`/`Cut`/`Layered`) | Pure-`Metalean` typed evidence (`FormerEv`, `EntryEv`, `ExitEv`, `CtorEv`, `PubCtorEv`, `SupportTyped`) and inductive-block / slot / stage / transfer machinery. |
 
-### 1.1 Safety switch, freshness (`BlockFresh`), and layouts (`BlockLayoutPos`, `BlockUnsafeLayout`, `BlockRows`)
+### 1.1 Safety switch, open trees (`OpenTerm`), `Registry`, `BlockSyn`, and renamings
 
-At `origin/main` `c7dcbc5f0e`, `inductive.rs` sets `unsafe_ = inds[0].d.unsafe_` (`:752`, *read*) and rejects any former (`check_ind_metadata`, `:923-927`, *read*) or constructor (`check_ctor_params`, `:945`, *read*) whose safety flag disagrees. Define:
+At `origin/main` `c7dcbc5f0e`, `inductive.rs` sets `unsafe_ = inds[0].d.unsafe_` (`:752`, *read*) and rejects any former (`check_ind_metadata`, `:923-927`, *read*) or constructor (`check_ctor_params`, `:945`, *read*) whose safety flag disagrees. Both mixed-safety cases are refused by `BlockRows` below.
 
 ```lean
+open Leap.SessionTheory (RawUniv SessionHead DExpr ContainerAt AuxKeyAt AuxEntryAt
+  ReplaceBodyAt ReplaceCtorsAt ReplaceQueueAt sessionLitSupport)
+
 def BlockDecl.isUnsafe (b : BlockDecl) : Bool :=
   b.types.any (·.unsafeFlag)
+
+def BlockDecl.rename (ν : Renaming) (b : BlockDecl) : BlockDecl :=
+  ⟨b.params, b.types.map (·.rename ν)⟩
+
+/-- `Model/Host.lean:152-163` (`rfl` and `simp` over `IndDecl.rename`). -/
+theorem Decl.rename_inductive (ν : Renaming) (b : BlockDecl) :
+    (Decl.inductive b.params b.types).rename ν =
+      .inductive (b.rename ν).params (b.rename ν).types := rfl
+
+theorem BlockDecl.isUnsafe_rename (ν : Renaming) (b : BlockDecl) :
+    (b.rename ν).isUnsafe = b.isUnsafe := by
+  simp [BlockDecl.isUnsafe, BlockDecl.rename, IndDecl.rename]
+
+/-- Structural injection `Model.ULevel → SessionTheory.RawUniv` (with inverse `ofRaw`). -/
+def ULevel.toRaw : ULevel → RawUniv
+  | .zero => .zero
+  | .succ l => .succ l.toRaw
+  | .max a b => .max a.toRaw b.toRaw
+  | .imax a b => .imax a.toRaw b.toRaw
+  | .param n => .param n
+
+def ULevel.ofRaw : RawUniv → ULevel
+  | .zero => .zero
+  | .succ l => .succ (ofRaw l)
+  | .max a b => .max (ofRaw a) (ofRaw b)
+  | .imax a b => .imax (ofRaw a) (ofRaw b)
+  | .param n => .param n
+
+/-- Syntactic universe substitution used by δ-exposure on `OpenTerm`. -/
+def ULevel.subst (ps : List Name) (us : List ULevel) : ULevel → ULevel
+  | .zero => .zero
+  | .succ l => .succ (l.subst ps us)
+  | .max a b => .max (a.subst ps us) (b.subst ps us)
+  | .imax a b => .imax (a.subst ps us) (b.subst ps us)
+  | .param n => match ps.idxOf? n with
+    | some i => us[i]?.getD (.param n)
+    | none => .param n
+
+/-- Kernel positivity check on a level tree (`inductive.rs` / `level_ast.rs`). -/
+def ULevel.isPositive : ULevel → Bool
+  | .succ _ => true
+  | .max a b => a.isPositive || b.isPositive
+  | .imax _ b => b.isPositive
+  | .zero | .param _ => false
 ```
 
-Both mixed-safety cases (disagreeing formers, or safe formers with an unsafe constructor) are refused by `BlockRows` below.
+To avoid the negative `priv_fresh` lookup (`priv a ∉ rows₀`) of `BlockSyntaxCore`, opened and expanded trees in the syntactic layout use `SessionHead` (`.name n` | `.priv a`), so private auxiliary families `.priv a` are structurally disjoint from every host row name in every host `P`.
 
-To keep host-parametric `Checks` satisfiable at every host `P` (which may hold unrelated rows of the block's names), the syntactic layout splits into a **negative** freshness part (`BlockFresh`, living in `BlockRows` only) and a **positive** host-transportable part (`BlockLayoutPos`, living in both `BlockRows` and `BlockCheckEv`):
+```lean
+/-- Open tree over `SessionHead`: same constructors as `Model.Term`, with `SessionHead` at
+`.const` and `.proj` so `.priv a` never collides with any host row name. -/
+inductive OpenTerm where
+  | bound (i : Nat)
+  | free (id : Nat)
+  | sort (l : ULevel)
+  | const (hd : SessionHead) (us : List ULevel)
+  | app (f a : OpenTerm)
+  | lam (dom body : OpenTerm)
+  | pi (dom body : OpenTerm)
+  | letE (ty val body : OpenTerm)
+  | proj (owner : SessionHead) (idx : Nat) (subject : OpenTerm)
+  | natLit (k : Nat)
+  | strLit (s : String)
+  deriving DecidableEq, Repr
+
+abbrev OpenBinderT := Nat × OpenTerm
+
+def Term.toOpen : Term → OpenTerm
+  | .bound i => .bound i
+  | .free i => .free i
+  | .sort l => .sort l
+  | .const n us => .const (.name n) us
+  | .app f a => .app f.toOpen a.toOpen
+  | .lam d b => .lam d.toOpen b.toOpen
+  | .pi d b => .pi d.toOpen b.toOpen
+  | .letE t v b => .letE t.toOpen v.toOpen b.toOpen
+  | .proj o i s => .proj (.name o) i s.toOpen
+  | .natLit k => .natLit k
+  | .strLit s => .strLit s
+
+def OpenTerm.toClosedDExpr : OpenTerm → Option (DExpr SessionHead)
+  | .bound i => some (.bound i)
+  | .free _ => none
+  | .sort l => some (.sort l.toRaw)
+  | .const hd us => some (.const hd (us.map ULevel.toRaw))
+  | .app f a => return .app (← f.toClosedDExpr) (← a.toClosedDExpr)
+  | .lam d b => return .lam (← d.toClosedDExpr) (← b.toClosedDExpr)
+  | .pi d b => return .pi (← d.toClosedDExpr) (← b.toClosedDExpr)
+  | .letE t v b => return .letE (← t.toClosedDExpr) (← v.toClosedDExpr) (← b.toClosedDExpr)
+  | .proj o i s => return .proj o i (← s.toClosedDExpr)
+  | .natLit k => some (.natLit k)
+  | .strLit s => some (.strLit s)
+
+def OpenTerm.ofDExpr : DExpr SessionHead → OpenTerm
+  | .bound i => .bound i
+  | .sort u => .sort (ULevel.ofRaw u)
+  | .const hd us => .const hd (us.map ULevel.ofRaw)
+  | .app f a => .app (ofDExpr f) (ofDExpr a)
+  | .lam d b => .lam (ofDExpr d) (ofDExpr b)
+  | .pi d b => .pi (ofDExpr d) (ofDExpr b)
+  | .letE t v b => .letE (ofDExpr t) (ofDExpr v) (ofDExpr b)
+  | .proj o i s => .proj o i (ofDExpr s)
+  | .natLit k => .natLit k
+  | .strLit s => .strLit s
+
+def OpenTerm.spine : OpenTerm → OpenTerm × List OpenTerm
+  | .app f a => let (h, xs) := f.spine; (h, xs ++ [a])
+  | e => (e, [])
+
+def OpenTerm.apps (f : OpenTerm) (xs : List OpenTerm) : OpenTerm :=
+  xs.foldl .app f
+
+def OpenTerm.vars (bs : List OpenBinderT) : List OpenTerm :=
+  bs.map fun b => .free b.1
+
+def OpenTerm.substOne (val : OpenTerm) : Nat → OpenTerm → OpenTerm
+  | d, .bound i => if i = d then val else if d < i then .bound (i - 1) else .bound i
+  | _, .free x => .free x
+  | _, .sort l => .sort l
+  | _, .const hd us => .const hd us
+  | d, .app f a => .app (substOne val d f) (substOne val d a)
+  | d, .lam t b => .lam (substOne val d t) (substOne val (d + 1) b)
+  | d, .pi t b => .pi (substOne val d t) (substOne val (d + 1) b)
+  | d, .letE t v b => .letE (substOne val d t) (substOne val d v) (substOne val (d + 1) b)
+  | d, .proj o i s => .proj o i (substOne val d s)
+  | _, .natLit k => .natLit k
+  | _, .strLit s => .strLit s
+
+def OpenTerm.abstractFree (x : Nat) : Nat → OpenTerm → OpenTerm
+  | d, .free y => if y = x then .bound d else .free y
+  | d, .bound i => if d ≤ i then .bound (i + 1) else .bound i
+  | _, .sort l => .sort l
+  | _, .const hd us => .const hd us
+  | d, .app f a => .app (abstractFree x d f) (abstractFree x d a)
+  | d, .lam t b => .lam (abstractFree x d t) (abstractFree x (d + 1) b)
+  | d, .pi t b => .pi (abstractFree x d t) (abstractFree x (d + 1) b)
+  | d, .letE t v b => .letE (abstractFree x d t) (abstractFree x d v) (abstractFree x (d + 1) b)
+  | d, .proj o i s => .proj o i (abstractFree x d s)
+  | _, .natLit k => .natLit k
+  | _, .strLit s => .strLit s
+
+def OpenTerm.bindRaw (isLam : Bool) : List OpenBinderT → OpenTerm → OpenTerm
+  | [], body => body
+  | (x, dom) :: bs, body =>
+      let b' := (bindRaw isLam bs body).abstractFree x 0
+      if isLam then .lam dom b' else .pi dom b'
+
+def OpenTerm.substLevels (ps : List Name) (us : List ULevel) : OpenTerm → OpenTerm
+  | .bound i => .bound i
+  | .free x => .free x
+  | .sort l => .sort (l.subst ps us)
+  | .const hd ls => .const hd (ls.map (ULevel.subst ps us))
+  | .app f a => .app (substLevels ps us f) (substLevels ps us a)
+  | .lam t b => .lam (substLevels ps us t) (substLevels ps us b)
+  | .pi t b => .pi (substLevels ps us t) (substLevels ps us b)
+  | .letE t v b => .letE (substLevels ps us t) (substLevels ps us v) (substLevels ps us b)
+  | .proj o i s => .proj o i (substLevels ps us s)
+  | .natLit k => .natLit k
+  | .strLit s => .strLit s
+
+def OpenTerm.freeIn (x : Nat) : OpenTerm → Bool
+  | .free y => y == x
+  | .app f a => f.freeIn x || a.freeIn x
+  | .lam t b | .pi t b => t.freeIn x || b.freeIn x
+  | .letE t v b => t.freeIn x || v.freeIn x || b.freeIn x
+  | .proj _ _ s => s.freeIn x
+  | _ => false
+
+def OpenTerm.mentions (active : List SessionHead) : OpenTerm → Bool
+  | .const hd _ => active.contains hd
+  | .proj o _ s => active.contains o || s.mentions active
+  | .natLit _ => natLiteralNames.any fun n => active.contains (.name n)
+  | .strLit _ => stringLiteralNames.any fun n => active.contains (.name n)
+  | .app f a => f.mentions active || a.mentions active
+  | .lam t b | .pi t b => t.mentions active || b.mentions active
+  | .letE t v b => t.mentions active || v.mentions active || b.mentions active
+  | _ => false
+
+/-- One-step outer annotation gadget strip parameterized by the active unary/binary gadget names. -/
+def OpenTerm.gadgetArg (unary binary : List Name) (e : OpenTerm) : Option OpenTerm :=
+  match e.spine with
+  | (.const (.name n) [_], [a]) => if unary.contains n then some a else none
+  | (.const (.name n) [_], [a, _]) => if binary.contains n then some a else none
+  | _ => none
+
+inductive UnannotatesT (unary binary : List Name) : OpenTerm → OpenTerm → Prop where
+  | done {x} : x.gadgetArg unary binary = none → UnannotatesT unary binary x x
+  | strip {x y z} : x.gadgetArg unary binary = some y →
+      UnannotatesT unary binary y z → UnannotatesT unary binary x z
+
+/-- Recursive/ordinary field exit over `p` primary and `r` auxiliary members. -/
+inductive FieldExitT (p r : Nat) where
+  | ordinary
+  | recursive (target : Fin p ⊕ Fin r) (indices : List OpenTerm)
+  deriving DecidableEq, Repr
+
+/-- The nested-discovery registry, reusing `SessionTheory.DiscoverRun` directly. -/
+abbrev Registry := List (AuxEntryAt SessionHead Name)
+
+abbrev memberCountT (b : BlockDecl) (reg : Registry) : Nat :=
+  b.types.length + reg.length
+
+abbrev ctorsOfT (outss : List (List (DExpr SessionHead))) (j : Nat) : Nat :=
+  (outss[j]?.getD []).length
+
+/-- Heads used inside `GenerateViewsT` before `RestoreViewsT` (§1.3) eliminates private heads. -/
+inductive GenHead where
+  | name (n : Name)
+  | privFam (a : Nat)
+  | privCtor (a c : Nat)
+  | privRec (a : Nat)
+  deriving DecidableEq, Repr
+
+structure GenIHT (k nf : Nat) where
+  field : Fin nf
+  target : Fin k
+  args : List OpenBinderT
+  indices : List OpenTerm
+  ihId : Nat
+
+structure GenCtorT (k : Nat) where
+  name : GenHead
+  fields : List OpenBinderT
+  resultIndices : List OpenTerm
+  ihs : List (GenIHT k fields.length)
+  minorId : Nat
+
+structure GenSortT (k : Nat) where
+  family : GenHead
+  recName : GenHead
+  indices : List OpenBinderT
+  majorId : Nat
+  motiveId : Nat
+  ctors : List (GenCtorT k)
+
+structure GeneratedMemberT where
+  name : Name
+  universes : List Name
+  type : Term
+  owner : Name
+  nparams : Nat
+  nindices : Nat
+  nmotives : Nat
+  nminors : Nat
+  k : Bool
+  rules : List Rule
+  deriving DecidableEq, Repr
+
+abbrev GeneratedPackageT := List GeneratedMemberT
+```
+
+The syntactic data of a safe block (no row lookups, keeping trunk's field names from `BlockSyntaxCore` and `BlockSyntax` at `T/Inductive/BlockSyntax.lean:38-87, 344-460`) is indexed by `b : BlockDecl` so both `BlockLayoutPos` and `BlockEv` see the opened trees and exits directly:
+
+```lean
+/-- Pure syntactic data of a checked safe inductive block (zero row lookups).
+`containers` is a finite association list so `BlockSyn.rename` needs no inverse of `ν.f`. -/
+structure BlockSyn (b : BlockDecl) : Type where
+  universes : List Name
+  onlyProp : Bool
+  recUniverses : List Name
+  elim : ULevel
+  kFlag : Bool
+  recursive : Bool
+  reflexive : Bool
+  resultLevel : ULevel
+  indexLevels : List ULevel
+  unaryGadgets : List Name
+  binaryGadgets : List Name
+  containers : List (Name × ContainerAt SessionHead Name)
+  seeds : List (List (DExpr SessionHead))
+  registry : Registry
+  outss : List (List (DExpr SessionHead))
+  arity : Nat → Nat
+  former : Fin (memberCountT b registry) → OpenTerm
+  pubRoot : (s : Fin b.types.length) → Fin (b.types[s]).ctors.length → Term
+  expandedRoot : (j : Fin (memberCountT b registry)) → Fin (ctorsOfT outss j.val) → OpenTerm
+  P : List OpenBinderT
+  pubParams : (s : Fin b.types.length) → Fin (b.types[s]).ctors.length → List OpenBinderT
+  pubFields : (s : Fin b.types.length) → Fin (b.types[s]).ctors.length → List OpenBinderT
+  pubRet : (s : Fin b.types.length) → Fin (b.types[s]).ctors.length → OpenTerm
+  ctorParams : (j : Fin (memberCountT b registry)) → Fin (ctorsOfT outss j.val) → List OpenBinderT
+  fields : (j : Fin (memberCountT b registry)) → Fin (ctorsOfT outss j.val) → List OpenBinderT
+  unannotated : (j : Fin (memberCountT b registry)) → Fin (ctorsOfT outss j.val) → List OpenTerm
+  ret : (j : Fin (memberCountT b registry)) → Fin (ctorsOfT outss j.val) → OpenTerm
+  exits : (j : Fin (memberCountT b registry)) → (c : Fin (ctorsOfT outss j.val)) →
+    Fin (fields j c).length → FieldExitT b.types.length registry.length
+  args : (j : Fin (memberCountT b registry)) → (c : Fin (ctorsOfT outss j.val)) →
+    Fin (fields j c).length → List OpenBinderT
+  tails : (j : Fin (memberCountT b registry)) → (c : Fin (ctorsOfT outss j.val)) →
+    Fin (fields j c).length → OpenTerm
+  genP : List OpenBinderT
+  genSorts : Fin (memberCountT b registry) → GenSortT (memberCountT b registry)
+  restored : GeneratedPackageT
+
+def BlockSyn.containerFn {b : BlockDecl} (syn : BlockSyn b) :
+    SessionHead → Option (ContainerAt SessionHead Name)
+  | .name n => (syn.containers.find? (·.1 == n)).map Prod.snd
+  | .priv _ => none
+```
+
+**Renaming (`BlockSyn.rename`).** Because `SessionHead.rename ν` fixes `.priv a`, `GenHead.rename ν` fixes `.privFam`/`.privCtor`/`.privRec`, `DExpr.rename ν` / `ContainerAt.rename ν` / `AuxEntryAt.rename ν` / `OpenTerm.rename ν` / `FieldExitT.rename ν` / `GenSortT.rename ν` / `GeneratedMemberT.rename ν` map only `.name n ↦ .name (ν.f n)` and preserve all list lengths and free-variable `Nat` ids, `BlockSyn.rename (ν : Renaming) (syn : BlockSyn b) : BlockSyn (b.rename ν)` is a total structural map (`(syn.rename ν).registry = syn.registry.rename ν`, `(syn.rename ν).containers = syn.containers.map fun (n, ci) => (ν.f n, ci.rename ν)`, `(syn.rename ν).unaryGadgets = syn.unaryGadgets.map ν.f`, `(syn.rename ν).binaryGadgets = syn.binaryGadgets.map ν.f`, with every `Fin` dimension equal by `List.length_map`).
+
+### 1.2 Freshness (`BlockFresh`), positive layout (`BlockLayoutPos`), support checks, and `extendBlock`
+
+To keep host-parametric `Checks` satisfiable at every host `P` (which may hold unrelated rows of the block's names), the syntactic layout splits into a **negative** freshness part (`BlockFresh`, living in `BlockRows` only) and a **strictly positive** host-transportable part (`BlockLayoutPos`, living in both `BlockRows` and `BlockCheckEv`):
 
 ```lean
 /-- Negative / freshness conditions on `rows₀` and `flagged` (in `BlockRows` only, never in
@@ -143,7 +448,7 @@ theorem blockFresh_of_freshName {before : List Entry} {rs : List Row}
     BlockFresh (logical before) (flaggedNames before) rs
 
 /-- For an inductive former, constructor, or recursor row, `ReservedOK` is independent of `rows`
-(`Model/Reserved.lean:153-168`: every arm mentioning `rows` requires `Kind.axiom`). -/
+(`Model/Reserved.lean:150-170`: every arm mentioning `rows` requires `Kind.axiom`). -/
 theorem reservedOK_inductive_rows_indep {rows₁ rows₂ : List Row} {r : Row}
     (hk : (∃ np ni cs rec refl nst all res idx, r.kind = .former np ni cs rec refl nst all res idx) ∨
           (∃ ind np nf, r.kind = .ctor ind np nf) ∨
@@ -151,90 +456,494 @@ theorem reservedOK_inductive_rows_indep {rows₁ rows₂ : List Row} {r : Row}
     ReservedOK rows₁ r ↔ ReservedOK rows₂ r
 ```
 
-- **`BlockLayoutPos (rows₀ : List Row) (b : BlockDecl) (reg : Registry) (rs : List Row) : Prop`** is the safe block's syntactic data on abstract trees:
-  1. *Safe header and row layout (agreeing with `Identical`, `Model/Syntax.lean:227-238`, *read*):* `b.types ≠ []`, every `i ∈ b.types` and `c ∈ i.ctors` has `unsafeFlag = false`, shared universe parameters `ps` with `ps.Nodup`, `(rs.map (·.name)).Nodup`; `rs` consists of (all with `unsafeFlag = false, partialFlag = false`) one former row per `i ∈ b.types` (`SigEq i.sig r`, `r.kind = .former b.params i.indices (i.ctors.map (·.sig.name)) rec refl reg.length (b.types.map (·.sig.name)) res idx`), one constructor row per `c ∈ i.ctors` (`SigEq c.sig rc`, `rc.kind = .ctor i.sig.name b.params c.fields`), one primary recursor row named `.str i.sig.name "rec"` per `i ∈ b.types`, and one auxiliary recursor row named `.str b.types[0].sig.name s!"rec_{a + 1}"` per `a < reg.length`.
-  2. *Discovery, replacement, field walks, generation, and support checks:* `AuxDiscoverySpec` (IT 8: container former & constructor rows, level copy, occurrence guards), replacement between original and expanded constructor trees, field walks with exits, `GenerateViews` (`T/Inductive/Generate.lean:66`) output compared up to `TreesAtLevelsEq`, elimination / `onlyProp` / `k`-like, `uniform`, `group_order` + `has_own_prefix`, and confined zero check R1–R4 (when `¬ positive result ∧ ∃ a ∈ reg, container(a).nested > 0`).
-  3. *Two design invariants guaranteeing host transport:* **(a)** every clause referencing `rows₀` is a **positive** existential lookup `∃ r ∈ rows₀, r.name = n ∧ …` (including "the head's row is found and its kind is not a former", never "no such row"); **(b)** every row looked up lies in `cone sp before (.inductive b.params b.types) rs` (checked at `Model/Host.lean:71-96` at `6204f4b7d8`, *read*: `cone` closes under `Row.refs` and `indBlockSiblings`, so every container's mutual formers, constructors, and unfolded definitions are in). Uniqueness of the host's row at each name follows from `P.denotes.nodup`.
+Every helper predicate inside `BlockLayoutPos` obeys two design invariants guaranteeing host transport: **(a)** every reference to `rows₀` is a **strictly positive** existential `∃ r ∈ rows₀, r.name = n ∧ …` (never "no row named `n`"); **(b)** every row looked up lies in `cone sp before (.inductive b.params b.types) rs` (`Model/Host.lean:71-96` at `6204f4b7d8`, *read*: `cone` closes under `Row.refs` and `indBlockSiblings`). Note in particular that `GadgetsOK` does not hardcode `` `outParam ``/`` `optParam `` (which are in `spelledNames`, not `fixedNames`, so `Renaming` may move them); `GadgetsOK` checks only the positive definition shape in `rows₀`, which transports directly under `ν.f`.
 
 ```lean
+def Kind.isFormer : Kind → Bool
+  | .former _ _ _ _ _ _ _ _ _ => true
+  | _ => false
+
+/-- All `.name n` constant heads occurring in a `DExpr SessionHead`. -/
+def DExpr.constNames : DExpr SessionHead → List Name
+  | .const (.name n) _ => [n]
+  | .app f a => f.constNames ++ a.constNames
+  | .lam t b | .pi t b => t.constNames ++ b.constNames
+  | .letE t v b => t.constNames ++ v.constNames ++ b.constNames
+  | .proj _ _ s => s.constNames
+  | _ => []
+
+/-- Strictly positive gadget-shape witness in `rows₀` (transportable even if `ν` renames
+`outParam`/`semiOutParam`/`optParam`/`autoParam`, which are not in `fixedNames`). -/
+def GadgetsOK (rows₀ : List Row) (unary binary : List Name) : Prop :=
+  (∀ n ∈ unary, ∃ r ∈ rows₀, r.name = n ∧ r.unsafeFlag = false ∧ r.partialFlag = false ∧
+    ∃ p h, r.params = [p] ∧ r.kind = .definition (.lam (.sort (.param p)) (.bound 0)) h) ∧
+  (∀ n ∈ binary, ∃ r ∈ rows₀, r.name = n ∧ r.unsafeFlag = false ∧ r.partialFlag = false ∧
+    ∃ p A h, r.params = [p] ∧ r.kind = .definition (.lam (.sort (.param p)) (.lam A (.bound 1))) h)
+
+/-- Strictly positive container catalogue in `rows₀` for `ReplaceQueueAt`:
+- every `(n, ci) ∈ containers` matches a safe former row, its sibling formers, and all their
+  constructor rows in `rows₀` (all inside `cone` via `Row.refs` + `indBlockSiblings`);
+- every non-primary `.const (.name n)` queried in `seeds` or any `ci.siblingCtors` that is
+  absent from `containers` has a POSITIVE witness in `rows₀` that its kind is not `.former`. -/
+def ContainerCatalogueT (rows₀ : List Row) (primaryNames : List Name)
+    (containers : List (Name × ContainerAt SessionHead Name))
+    (seeds : List (List (DExpr SessionHead))) : Prop :=
+  (containers.map Prod.fst).Nodup ∧
+  (∀ n ∈ primaryNames, n ∉ containers.map Prod.fst) ∧
+  (∀ nc ∈ containers,
+    let (n, ci) := nc
+    ci.occ = n ∧ ci.siblingOccs.length = ci.nsorts ∧ ci.siblingCtors.length = ci.nsorts ∧
+    ci.levelParams.length = ci.nlevels ∧ ci.sortIdx < ci.nsorts ∧
+    ci.siblingOccs[ci.sortIdx]? = some n ∧
+    (∃ r ∈ rows₀, r.name = n ∧ r.params = ci.levelParams ∧
+      r.unsafeFlag = false ∧ r.partialFlag = false ∧
+      ∃ ni cs rec refl nst res idx,
+        r.kind = .former ci.nparams ni cs rec refl nst ci.siblingOccs res idx) ∧
+    ∀ j : Fin ci.nsorts,
+      let sibName := ci.siblingOccs[j.val]'(by omega)
+      let ctTrees := ci.siblingCtors[j.val]'(by omega)
+      ∃ rsib ∈ rows₀, rsib.name = sibName ∧ rsib.params = ci.levelParams ∧
+        rsib.unsafeFlag = false ∧ rsib.partialFlag = false ∧
+        ∃ ni cs rec refl nst res idx,
+          rsib.kind = .former ci.nparams ni cs rec refl nst ci.siblingOccs res idx ∧
+          cs.length = ctTrees.length ∧
+          ∀ k : Fin cs.length,
+            ∃ rc ∈ rows₀, rc.name = cs[k.val] ∧ rc.params = ci.levelParams ∧
+              rc.unsafeFlag = false ∧ rc.partialFlag = false ∧
+              ∃ nf, rc.kind = .ctor sibName ci.nparams nf ∧
+                rc.type.toOpen.toClosedDExpr = some (ctTrees[k.val]'(by omega))) ∧
+  let queried := (seeds.flatten ++ containers.flatMap fun (_, ci) => ci.siblingCtors.flatten).flatMap
+    DExpr.constNames
+  ∀ n ∈ queried, n ∉ primaryNames → n ∉ containers.map Prod.fst →
+    ∃ r ∈ rows₀, r.name = n ∧ r.kind.isFormer = false
+
+/-- One head-exposure step (β, ζ, or strictly positive δ at a safe total definition in `rows₀`). -/
+def ExposeStepT (rows₀ : List Row) (x y : OpenTerm) : Prop :=
+  (∃ A b v rest, x.spine = (.lam A b, v :: rest) ∧ y = (b.substOne v 0).apps rest) ∨
+  (∃ A v b rest, x.spine = (.letE A v b, rest) ∧ y = (b.substOne v 0).apps rest) ∨
+  (∃ n us rest r v h, x.spine = (.const (.name n) us, rest) ∧
+    r ∈ rows₀ ∧ r.name = n ∧ r.kind = .definition v h ∧
+    r.unsafeFlag = false ∧ r.partialFlag = false ∧ us.length = r.params.length ∧
+    y = (v.toOpen.substLevels r.params us).apps rest)
+
+/-- Opening a former type's telescope by head exposures and Π-peeling. -/
+inductive TeleOpensT (rows₀ : List Row) : OpenTerm → List OpenBinderT → OpenTerm → Prop where
+  | done {x} : TeleOpensT rows₀ x [] x
+  | expose {x y bs z} : ExposeStepT rows₀ x y → TeleOpensT rows₀ y bs z → TeleOpensT rows₀ x bs z
+  | peel {A B i bs z} : TeleOpensT rows₀ (B.substOne (.free i) 0) bs z →
+      TeleOpensT rows₀ (.pi A B) ((i, A) :: bs) z
+
+/-- Field walk from a written field domain to its ordinary or recursive exit. -/
+inductive FieldWalkT (rows₀ : List Row) (Avoid Indep : OpenTerm → Prop)
+    (unary binary : List Name) : OpenTerm → List OpenBinderT → OpenTerm → Prop where
+  | done {x} : FieldWalkT rows₀ Avoid Indep unary binary x [] x
+  | expose {x y bs z} : ExposeStepT rows₀ x y →
+      FieldWalkT rows₀ Avoid Indep unary binary y bs z →
+      FieldWalkT rows₀ Avoid Indep unary binary x bs z
+  | peel {A A' B i bs z} : UnannotatesT unary binary A A' →
+      Avoid A' → Indep A' →
+      FieldWalkT rows₀ Avoid Indep unary binary (B.substOne (.free i) 0) bs z →
+      FieldWalkT rows₀ Avoid Indep unary binary (.pi A B) ((i, A') :: bs) z
+
+/-- All free locals occurring in `e` lie in `xs`. -/
+def ScopedT (xs : List Nat) : OpenTerm → Prop
+  | .free y => y ∈ xs
+  | .app f a => ScopedT xs f ∧ ScopedT xs a
+  | .lam t b | .pi t b => ScopedT xs t ∧ ScopedT xs b
+  | .letE t v b => ScopedT xs t ∧ ScopedT xs v ∧ ScopedT xs b
+  | .proj _ _ s => ScopedT xs s
+  | _ => True
+
+def BinderScopeT (xs : List Nat) : List OpenBinderT → Prop
+  | [] => True
+  | (i, dom) :: bs => ScopedT xs dom ∧ BinderScopeT (xs ++ [i]) bs
+
+def memberHeadT (b : BlockDecl) (reg : Registry) (t : Nat) : Option SessionHead :=
+  if ht : t < b.types.length then some (.name (b.types[t]).sig.name)
+  else if t - b.types.length < reg.length then some (.priv (t - b.types.length))
+  else none
+
+def ExitAtT (b : BlockDecl) (reg : Registry) (levels : List ULevel) (P : List OpenBinderT)
+    (arity : Nat → Nat) (Clean : OpenTerm → Prop) :
+    FieldExitT b.types.length reg.length → OpenTerm → Prop
+  | .ordinary, z => Clean z
+  | .recursive t indices, z =>
+      let tn := match t with | .inl s => s.val | .inr a => b.types.length + a.val
+      ∃ hd, memberHeadT b reg tn = some hd ∧
+        z.spine = (.const hd levels, OpenTerm.vars P ++ indices) ∧
+        indices.length = arity tn ∧ ∀ i ∈ indices, Clean i
+
+def recIdsBeforeT {p r : Nat} (fields : List OpenBinderT) (exits : Fin fields.length → FieldExitT p r)
+    (g : Nat) : List Nat :=
+  (List.finRange fields.length).filterMap fun i =>
+    if i.val < g then
+      match exits i with
+      | .recursive _ _ => some (fields[i]).1
+      | .ordinary => none
+    else none
+
+def OpenedCtorT (unary binary : List Name) (root : OpenTerm) (P params : List OpenBinderT)
+    (fields : List OpenBinderT) (unannotated : List OpenTerm) (ret : OpenTerm) : Prop :=
+  params.map Prod.fst = P.map Prod.fst ∧
+  root = OpenTerm.bindRaw false params (OpenTerm.bindRaw false fields ret) ∧
+  unannotated.length = fields.length ∧
+  ∀ (g : Fin fields.length) (hu : g.val < unannotated.length),
+    UnannotatesT unary binary (fields[g]).2 unannotated[g.val]
+
+def FieldWalkAtT (rows₀ : List Row) (unary binary : List Name) (b : BlockDecl) (reg : Registry)
+    (levels : List ULevel) (P : List OpenBinderT) (arity : Nat → Nat)
+    (earlier recIds : List Nat) (dom : OpenTerm) (args : List OpenBinderT)
+    (z : OpenTerm) (exit : FieldExitT b.types.length reg.length) : Prop :=
+  let active : List SessionHead :=
+    (b.types.map fun t => SessionHead.name t.sig.name) ++
+    List.ofFn (fun a : Fin reg.length => SessionHead.priv a.val)
+  let Avoid := fun x : OpenTerm => x.mentions active = false
+  let Indep := fun x : OpenTerm => ∀ y ∈ recIds, x.freeIn y = false
+  FieldWalkT rows₀ Avoid Indep unary binary dom args z ∧
+  ExitAtT b reg levels P arity (fun x => Avoid x ∧ Indep x) exit z ∧
+  (P.map Prod.fst ++ earlier ++ args.map Prod.fst).Nodup ∧
+  BinderScopeT (P.map Prod.fst ++ earlier) args
+```
+
+The three syntactic support checks in `BlockLayoutPos` (§2, §5 N2/N7a/N7b/N8) are likewise strictly positive in `rows₀`:
+
+```lean
+/-- 1. Uniform occurrences (`inductive.rs:310-365`, N2): below the `np` parameter binders of every
+original constructor type, every occurrence of a primary family name is applied to the block's
+universe parameters and to the `np` parameter bound variables at the current binder depth `d`. -/
+def Term.UniformOccs (primaryNames : List Name) (ps : List Name) (np : Nat) : Nat → Term → Prop
+  | d, e =>
+      let lvls := ps.map ULevel.param
+      let pvars := List.ofFn fun q : Fin np => Term.bound (d + (np - 1 - q.val))
+      match e with
+      | .const n _ => n ∉ primaryNames
+      | .proj o _ s => o ∉ primaryNames ∧ s.UniformOccs primaryNames ps np d
+      | .app f a =>
+          match (Term.app f a).toOpen.spine with
+          | (.const (.name n) us, args) =>
+              if n ∈ primaryNames then
+                us = lvls ∧ args.take np = pvars.map Term.toOpen ∧
+                ∀ arg ∈ args.drop np, ∃ argT : Term, arg = argT.toOpen ∧
+                  argT.UniformOccs primaryNames ps np d
+              else f.UniformOccs primaryNames ps np d ∧ a.UniformOccs primaryNames ps np d
+          | _ => f.UniformOccs primaryNames ps np d ∧ a.UniformOccs primaryNames ps np d
+      | .lam t b | .pi t b =>
+          t.UniformOccs primaryNames ps np d ∧ b.UniformOccs primaryNames ps np (d + 1)
+      | .letE t v b =>
+          t.UniformOccs primaryNames ps np d ∧ v.UniformOccs primaryNames ps np d ∧
+          b.UniformOccs primaryNames ps np (d + 1)
+      | .bound _ | .free _ | .sort _ | .natLit _ | .strLit _ => True
+
+def UniformOccsOK (b : BlockDecl) (syn : BlockSyn b) : Prop :=
+  let primaryNames := b.types.map (·.sig.name)
+  ∀ (s : Fin b.types.length) (c : Fin (b.types[s]).ctors.length),
+    ∃ body : Term, ((b.types[s]).ctors[c]).sig.type.toOpen.toClosedDExpr.bind (·.peelPis b.params) =
+        body.toOpen.toClosedDExpr ∧
+      body.UniformOccs primaryNames syn.universes b.params 0
+
+/-- Partition of `reg` into contiguous allocation groups (each group shares one container block's
+sibling formers, levels, and abstracted parameters, and carries a positive former lookup in `rows₀`
+giving its container's `nested` count and sibling list `all`). -/
+structure GroupPartition (rows₀ : List Row) (reg : Registry) where
+  ngroups : Nat
+  groupOf : Fin reg.length → Fin ngroups
+  groupNested : Fin ngroups → Nat
+  groupSibs : Fin ngroups → List Name
+  groupLevels : Fin ngroups → List RawUniv
+  groupParams : Fin ngroups → List (DExpr SessionHead)
+  entriesOK : ∀ a : Fin reg.length,
+    let g := groupOf a
+    ∃ r ∈ rows₀, r.name = reg[a].key.containerOcc ∧ r.unsafeFlag = false ∧ r.partialFlag = false ∧
+      ∃ np ni cs rec refl res idx,
+        r.kind = .former np ni cs rec refl (groupNested g) (groupSibs g) res idx ∧
+        reg[a].key.rawLevels = groupLevels g ∧
+        reg[a].key.abstractedParams = groupParams g
+
+/-- Auxiliary `a'` occurs anywhere in the expanded constructors of entry `a`. -/
+def MentionsPriv (outss : List (List (DExpr SessionHead))) (p a a' : Nat) : Prop :=
+  ∃ ct ∈ outss[p + a]?.getD [], ct.Mentions (fun hd => hd = .priv a') (fun _ _ => False)
+
+/-- 2. Existing `group_order` + `has_own_prefix = false` (`inductive.rs:2352-2470`, N7a):
+for ordinary-container groups (`groupNested g = 0`), no parameter is headed by a member of the
+container's own sibling block (`has_own_prefix = false`), and there is a strict topological order
+`pos` over ordinary-container groups respecting inter-group `.priv` mentions. -/
+def GroupOrderOK (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) : Prop :=
+  ∃ (gp : GroupPartition rows₀ syn.registry) (pos : Fin gp.ngroups → Nat),
+    (∀ g : Fin gp.ngroups, gp.groupNested g = 0 →
+      ∀ param ∈ gp.groupParams g, ∀ sib ∈ gp.groupSibs g,
+        ∀ ls, param.spine.1 ≠ .const (.name sib) ls) ∧
+    (∀ (a₁ a₂ : Fin syn.registry.length),
+      gp.groupNested (gp.groupOf a₁) = 0 → gp.groupNested (gp.groupOf a₂) = 0 →
+      gp.groupOf a₁ ≠ gp.groupOf a₂ →
+      MentionsPriv syn.outss b.types.length a₁.val a₂.val →
+      pos (gp.groupOf a₂) < pos (gp.groupOf a₁))
+
+/-- Peel leading Π binders syntactically and take the head constant of the spine (R3). -/
+def DExpr.peeledHead : DExpr SessionHead → Option SessionHead
+  | .pi _ b => b.peeledHead
+  | e => match e.spine.1 with
+    | .const hd _ => some hd
+    | _ => none
+
+/-- 3. Confined zero check R1–R4 (§0.3, N7b, N8): vacuous unless the block is nested, its result
+level is not syntactically positive, and at least one registry container is itself nested. When
+triggered, every group `g` has a template discovery run (R1, excluding its own container block's
+members as containers), every template auxiliary instantiates to an entry of `syn.registry` (R2,
+forming `g`'s family), and a global rank `pos : Fin gp.ngroups → Nat` strictly decreases on every
+mention of `.priv a'` in any family member's expanded constructor field other than the single
+R3-matched peeled head (including no self-edge `g' = g`, R4). -/
+def ZeroCheckNestedOK (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) : Prop :=
+  (syn.registry ≠ [] ∧ syn.resultLevel.isPositive = false ∧
+    ∃ a : Fin syn.registry.length, ∃ r ∈ rows₀, r.name = syn.registry[a].key.containerOcc ∧
+      ∃ np ni cs rec refl nst all res idx,
+        r.kind = .former np ni cs rec refl nst all res idx ∧ nst > 0) →
+  ∃ (gp : GroupPartition rows₀ syn.registry) (pos : Fin gp.ngroups → Nat),
+    ∀ g : Fin gp.ngroups,
+      -- R1: container block's template run (stored ctors if `groupNested g = 0`, else `ReplaceQueueAt`
+      -- on its stored ctors with its own sibling names excluded from the container map)
+      ∃ (tContainers : List (Name × ContainerAt SessionHead Name))
+        (tSeeds tOutss : List (List (DExpr SessionHead)))
+        (tReg : Registry) (tParams : Nat) (tLevels : List Name),
+        ContainerCatalogueT rows₀ (gp.groupSibs g) tContainers tSeeds ∧
+        (if gp.groupNested g = 0 then tReg = [] ∧ tOutss = tSeeds
+         else ReplaceQueueAt
+           (fun | .name n => (tContainers.find? (·.1 == n)).map Prod.snd | .priv _ => none)
+           ((gp.groupSibs g).map .name) SessionHead.priv sessionLitSupport
+           tParams (tLevels.map .param) [] tSeeds tOutss tReg) ∧
+        -- R2: each template auxiliary instantiates to an entry `famAux τ` of `syn.registry`
+        ∃ (famAux : Fin tReg.length → Fin syn.registry.length),
+          (∀ τ : Fin tReg.length,
+            let tk := tReg[τ].key
+            let ek := syn.registry[famAux τ].key
+            ek.containerOcc = tk.containerOcc ∧ ek.containerSort = tk.containerSort ∧
+            (∃ ls', tk.rawLevels.mapM (fun u => (DExpr.univCopy tLevels (gp.groupLevels g) u).map (·.1)) = some ls' ∧
+              ek.rawLevels = ls') ∧
+            (∃ ps', tk.abstractedParams.mapM (fun p =>
+                (DExpr.copyLevels tLevels (gp.groupLevels g) p).map (DExpr.instTerms (gp.groupParams g) 0)) = some ps' ∧
+              ek.abstractedParams = ps')) ∧
+          -- R3 & R4: for every family member (own group member or `famAux τ`), every constructor field:
+          -- every `.priv a'` occurrence other than an R3-matched peeled head forces `pos (groupOf a') < pos g`.
+          ∀ (mem : Fin (gp.groupSibs g).length ⊕ Fin tReg.length)
+            (e : Fin syn.registry.length),
+            (match mem with
+             | .inl s => gp.groupOf e = g ∧ syn.registry[e].key.containerSort = s.val
+             | .inr τ => e = famAux τ) →
+            let tIdx := match mem with | .inl s => s.val | .inr τ => (gp.groupSibs g).length + τ.val
+            ∀ (c : Nat) (tCt bCt : DExpr SessionHead),
+              (tOutss[tIdx]?.bind (·[c]?)) = some tCt →
+              (syn.outss[b.types.length + e.val]?.bind (·[c]?)) = some bCt →
+              ∀ (k : Nat) (tDom bDom : DExpr SessionHead),
+                tCt.piDomainAt k = some tDom → bCt.piDomainAt k = some bDom →
+                let matchedHead : Option SessionHead :=
+                  match tDom.peeledHead, bDom.peeledHead with
+                  | some (.name sib), some (.priv a') =>
+                      if ∃ (ha' : a' < syn.registry.length),
+                          sib ∈ gp.groupSibs g ∧ gp.groupOf ⟨a', ha'⟩ = g
+                      then some (.priv a') else none
+                  | some (.priv τ), some (.priv a') =>
+                      if ∃ hτ : τ < tReg.length, (famAux ⟨τ, hτ⟩).val = a'
+                      then some (.priv a') else none
+                  | _, _ => none
+                -- Every `.priv a'` occurring in `bDom` outside that single matched peeled head satisfies `pos < pos g`:
+                ∀ a' : Fin syn.registry.length,
+                  bDom.MentionsOutsidePeeledHead matchedHead (.priv a'.val) →
+                  pos (gp.groupOf a') < pos g
+```
+
+(In the transcription, `DExpr.MentionsOutsidePeeledHead` peels the leading Πs, checks all Π domains and all spine arguments of the peeled target, and checks the peeled head itself unless it equals `matchedHead` — matching R3's "the domains of the peeled products and the arguments of the head are still searched for other auxiliaries".)
+
+Putting the clauses together gives `BlockLayoutPos`, `BlockUnsafeLayout`, and `BlockRows`:
+
+```lean
+def totalCtorsT (b : BlockDecl) : Nat :=
+  b.types.foldl (fun acc t => acc + t.ctors.length) 0
+
+/-- Strictly positive syntactic layout of a safe inductive block, parameterized by `syn : BlockSyn b`.
+`GenRestoreOK` (generation, restoration, and installed recursor tail) is defined in §1.3. -/
+def BlockLayoutPos (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs : List Row) : Prop :=
+  -- 1. Safe header, universe parameters, elimination / kFlag / recursive flags
+  b.types ≠ [] ∧
+  (∀ i ∈ b.types, i.unsafeFlag = false ∧ i.sig.params = syn.universes ∧
+    ∀ c ∈ i.ctors, c.unsafeFlag = false ∧ c.sig.params = syn.universes) ∧
+  syn.universes.Nodup ∧
+  (if syn.onlyProp then syn.recUniverses = syn.universes ∧ syn.elim = .zero
+   else ∃ u, syn.recUniverses = u :: syn.universes ∧ u ∉ syn.universes ∧ syn.elim = .param u) ∧
+  syn.indexLevels.length = b.types.length ∧
+  (syn.recursive = false → syn.registry = [] ∧ ∀ j c g, syn.exits j c g = .ordinary) ∧
+  (syn.kFlag = true ↔ memberCountT b syn.registry = 1 ∧
+    (∀ φ, syn.resultLevel.eval φ = 0) ∧
+    ∃ j c, ctorsOfT syn.outss j.val = 1 ∧ syn.fields j c = []) ∧
+  -- 2. Installed former & constructor rows (recursor tail checked by `GenRestoreOK` in §1.3)
+  (rs.map (·.name)).Nodup ∧
+  (∀ r ∈ rs, r.unsafeFlag = false ∧ r.partialFlag = false) ∧
+  rs.length = b.types.length + totalCtorsT b + memberCountT b syn.registry ∧
+  (∀ s : Fin b.types.length,
+    ∃ r, rs[s.val]? = some r ∧ SigEq (b.types[s]).sig r ∧
+      ∃ idxL, syn.indexLevels[s.val]? = some idxL ∧
+      r.kind = .former b.params (b.types[s]).indices ((b.types[s]).ctors.map (·.sig.name))
+        syn.recursive syn.reflexive syn.registry.length (b.types.map (·.sig.name))
+        syn.resultLevel idxL) ∧
+  (List.Forall₂ (fun (ic : IndDecl × CtorDecl) (r : Row) =>
+      SigEq ic.2.sig r ∧ r.kind = .ctor ic.1.sig.name b.params ic.2.fields)
+    (b.types.flatMap fun i => i.ctors.map (i, ·))
+    ((rs.drop b.types.length).take (totalCtorsT b))) ∧
+  -- 3. Positive gadget shapes & nested discovery (`SessionTheory.DiscoverRun`)
+  GadgetsOK rows₀ syn.unaryGadgets syn.binaryGadgets ∧
+  ContainerCatalogueT rows₀ (b.types.map (·.sig.name)) syn.containers syn.seeds ∧
+  List.Forall₂ (fun (i : IndDecl) (ss : List (DExpr SessionHead)) =>
+    List.Forall₂ (fun (c : CtorDecl) (seed : DExpr SessionHead) =>
+      c.sig.type.toOpen.toClosedDExpr.bind (·.peelPis b.params) = some seed)
+      i.ctors ss) b.types syn.seeds ∧
+  ReplaceQueueAt syn.containerFn ((b.types.map (·.sig.name)).map .name) SessionHead.priv
+    sessionLitSupport b.params (syn.universes.map RawUniv.param) [] syn.seeds syn.outss syn.registry ∧
+  syn.outss.length = memberCountT b syn.registry ∧
+  -- 4. Member arities, formers, roots, opened constructors, field walks, and return spines
+  (∀ s : Fin b.types.length,
+    syn.arity s.val = (b.types[s]).indices ∧
+    syn.former (Fin.castAdd syn.registry.length s) = (b.types[s]).sig.type.toOpen) ∧
+  (∀ a : Fin syn.registry.length,
+    ∃ r ∈ rows₀, r.name = syn.registry[a].key.containerOcc ∧
+      ∃ np ni cs rec refl nst all res idx,
+        r.kind = .former np ni cs rec refl nst all res idx ∧
+        syn.arity (b.types.length + a.val) = ni) ∧
+  (∀ s c, syn.pubRoot s c = ((b.types[s]).ctors[c]).sig.type) ∧
+  (∀ j c,
+    (syn.registry = [] →
+      ((b.types[j.val]?).bind (·.ctors[c.val]?)).map (·.sig.type.toOpen) =
+        some (syn.expandedRoot j c)) ∧
+    (syn.registry ≠ [] → ∃ r body,
+      (syn.expandedRoot j c).toClosedDExpr = some r ∧
+      r.peelPis b.params = some body ∧
+      (syn.outss[j.val]?).bind (·[c.val]?) = some body)) ∧
+  syn.P.length = b.params ∧ (syn.P.map Prod.fst).Nodup ∧
+  (∀ s c, (syn.pubParams s c).map Prod.fst = syn.P.map Prod.fst ∧
+    (syn.pubRoot s c).toOpen =
+      OpenTerm.bindRaw false (syn.pubParams s c) (OpenTerm.bindRaw false (syn.pubFields s c) (syn.pubRet s c)) ∧
+    (syn.P.map Prod.fst ++ (syn.pubFields s c).map Prod.fst).Nodup) ∧
+  (∀ j c, OpenedCtorT syn.unaryGadgets syn.binaryGadgets (syn.expandedRoot j c)
+    syn.P (syn.ctorParams j c) (syn.fields j c) (syn.unannotated j c) (syn.ret j c)) ∧
+  (∀ j c g,
+    FieldWalkAtT rows₀ syn.unaryGadgets syn.binaryGadgets b syn.registry
+      (syn.universes.map ULevel.param) syn.P syn.arity
+      (((syn.fields j c).take g.val).map Prod.fst)
+      (recIdsBeforeT (syn.fields j c) (syn.exits j c) g.val)
+      ((syn.fields j c)[g]).2 (syn.args j c g) (syn.tails j c g) (syn.exits j c g)) ∧
+  (∀ j c,
+    let active : List SessionHead :=
+      (b.types.map fun t => SessionHead.name t.sig.name) ++
+      List.ofFn (fun a : Fin syn.registry.length => SessionHead.priv a.val)
+    ∃ hd idx, memberHeadT b syn.registry j.val = some hd ∧
+      (syn.ret j c).spine = (.const hd (syn.universes.map ULevel.param), OpenTerm.vars syn.P ++ idx) ∧
+      idx.length = syn.arity j.val ∧
+      ∀ i ∈ idx, i.mentions active = false ∧
+        ∀ y ∈ recIdsBeforeT (syn.fields j c) (syn.exits j c) (syn.fields j c).length,
+          i.freeIn y = false) ∧
+  -- 5. Generation, restoration, and installed recursor rows (§1.3)
+  GenRestoreOK rows₀ b syn rs ∧
+  -- 6. Support checks (§2, §5 N2/N7a/N7b/N8)
+  UniformOccsOK b syn ∧
+  GroupOrderOK rows₀ b syn ∧
+  ZeroCheckNestedOK rows₀ b syn
+
 /-- Host-transport lemma for M3 (`Checks` on an inductive block) and M6 (`rowsOf_rename`). -/
 theorem blockLayoutPos_hosts {sp : List Name} {before : List Entry} {b : BlockDecl}
-    {reg : Registry} {rs : List Row}
-    (hpos : BlockLayoutPos (logical before) b reg rs) :
+    {syn : BlockSyn b} {rs : List Row}
+    (hpos : BlockLayoutPos (logical before) b syn rs) :
     ∀ (P : Pred) (ν : Renaming),
       Hosts P ν (cone sp before (.inductive b.params b.types) rs) →
       RecStable ν rs →
-      BlockLayoutPos P.rows (b.rename ν) (reg.rename ν) (rs.map (·.rename ν))
-```
+      BlockLayoutPos P.rows (b.rename ν) (syn.rename ν) (rs.map (·.rename ν))
 
-- **`BlockUnsafeLayout (b : BlockDecl) (rs : List Row) : Prop`** cannot look up predecessor rows in `rows₀ = logical before`, because an unsafe block may nest through unsafe containers absent from `logical before`: `b.types ≠ []`, every `i ∈ b.types` and `c ∈ i.ctors` has `unsafeFlag = true`, shared `ps` with `ps.Nodup`, and there exists `nst : Nat` such that `rs` consists (all with `unsafeFlag = true, partialFlag = false`) of former rows (`SigEq i.sig r`, `r.kind = .former b.params i.indices (i.ctors.map (·.sig.name)) rec refl nst (b.types.map (·.sig.name)) res idx`, matching `Identical` at `Model/Syntax.lean:227-238`), constructor rows (`SigEq c.sig rc`, `rc.kind = .ctor i.sig.name b.params c.fields`), primary recursor rows named `.str i.sig.name "rec"`, and auxiliary recursor rows named `.str b.types[0].sig.name s!"rec_{k}"` for `1 ≤ k ≤ nst`.
+/-- Unsafe block layout (zero lookups into `rows₀`, since unsafe blocks may nest through unsafe
+containers absent from `logical before`; agrees with `Identical` at `Model/Syntax.lean:227-238`). -/
+def BlockUnsafeLayout (b : BlockDecl) (rs : List Row) : Prop :=
+  ∃ (ps : List Name) (nst : Nat) (rec refl : Bool) (res : ULevel) (idxLs : List ULevel),
+    b.types ≠ [] ∧ ps.Nodup ∧ idxLs.length = b.types.length ∧
+    (∀ i ∈ b.types, i.unsafeFlag = true ∧ i.sig.params = ps ∧
+      ∀ c ∈ i.ctors, c.unsafeFlag = true ∧ c.sig.params = ps) ∧
+    (rs.map (·.name)).Nodup ∧
+    (∀ r ∈ rs, r.unsafeFlag = true ∧ r.partialFlag = false) ∧
+    rs.length = b.types.length + totalCtorsT b + (b.types.length + nst) ∧
+    (∀ s : Fin b.types.length,
+      ∃ r idxL, rs[s.val]? = some r ∧ idxLs[s.val]? = some idxL ∧ SigEq (b.types[s]).sig r ∧
+        r.kind = .former b.params (b.types[s]).indices ((b.types[s]).ctors.map (·.sig.name))
+          rec refl nst (b.types.map (·.sig.name)) res idxL) ∧
+    (List.Forall₂ (fun (ic : IndDecl × CtorDecl) (r : Row) =>
+        SigEq ic.2.sig r ∧ r.kind = .ctor ic.1.sig.name b.params ic.2.fields)
+      (b.types.flatMap fun i => i.ctors.map (i, ·))
+      ((rs.drop b.types.length).take (totalCtorsT b))) ∧
+    (∀ s : Fin b.types.length,
+      ∃ r, rs[b.types.length + totalCtorsT b + s.val]? = some r ∧
+        r.name = .str (b.types[s]).sig.name "rec" ∧
+        ∃ np ni nm nmin rules k, r.kind = .recursor np ni nm nmin rules k (b.types[s]).sig.name) ∧
+    (∀ a : Fin nst,
+      ∃ r b0, b.types[0]? = some b0 ∧
+        rs[b.types.length + totalCtorsT b + b.types.length + a.val]? = some r ∧
+        r.name = .str b0.sig.name s!"rec_{a.val + 1}" ∧
+        ∃ np ni nm nmin rules k ind, r.kind = .recursor np ni nm nmin rules k ind)
 
-```lean
-/-- Full syntactic layout behind `Model.Step.RowsOf` for `.inductive`. -/
+/-- Full syntactic layout behind `Model.Step.RowsOf` for `.inductive` (matches `Model/Inductive.lean`). -/
 def BlockRows (rows₀ : List Row) (flagged : List Name) (b : BlockDecl) (rs : List Row) : Prop :=
   BlockFresh rows₀ flagged rs ∧
   (∀ r ∈ rs, ReservedOK rows₀ r) ∧
   if b.isUnsafe then
     BlockUnsafeLayout b rs
   else
-    ∃ reg : Registry, BlockLayoutPos rows₀ b reg rs
+    ∃ syn : BlockSyn b, BlockLayoutPos rows₀ b syn rs
 ```
 
 (For an unsafe block, `ReservedOK rows₀ r` rejects every reserved name because `r.unsafeFlag = true`; for a safe block, it enforces the canonical shapes of all 7 reserved inductives and 8 constructors and refuses the 4 reserved axioms and 4 quotient names.)
 
-### 1.2 Host-parametric `BlockCheckEv`, `block_wf`, `block_supported`, and structural `extendBlock`
-
-**`BlockEv (P : Pred) (b : BlockDecl) (reg : Registry) : Type`** is the typed evidence of IT 12 (`FormerEv`, `EntryEv`, `ExitEv`, `CtorEv`, `PubCtorEv`, `T/Inductive/Evidence.lean:25-140`; *read* as declarations), each expression tied to its tree by `Reads` and `ProjTeleOK`. Note that "a safe block mentions no flagged name" needs no separate clause: it follows from `Reads` in `BlockEv`, since flagged rows have no role in `P.ρ`.
-
-To avoid dependent-match casts in `extendBlock`, `BlockCheckEv` is defined as a function type over `b.isUnsafe = false`:
+**Host-parametric `BlockCheckEv`, `block_wf`, `block_supported`, and structural `extendBlock`.** `BlockEv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) : Type`, `Roles.snocInd`, `blockSig`, `blockOf`, `blockDecor`, and `blockBind` (with `blockBind_here`, `blockBind_inj`, `blockBind_fresh`) are defined in full in §1.3 below. To avoid dependent-match casts in `extendBlock`, `BlockCheckEv` is a function type over `b.isUnsafe = false`:
 
 ```lean
 /-- Host-parametric check evidence behind `Model.Step.CheckEv` for `.inductive`.
-Vacuous (`b.isUnsafe = false → …`, trivially inhabited by `fun h => absurd hu h`) when `b.isUnsafe = true`;
-strictly positive in `P.rows` when `b.isUnsafe = false`. -/
+Vacuous when `b.isUnsafe = true` or when a host row already uses one of `rs`'s names (the
+freshness antecedent lets §1.3 build `axRoles` by plain iterated `Roles.snocConst` without
+shadowing, while `extendBlock` discharges it from `BlockFresh`); strictly positive in `P.rows`
+otherwise. -/
 def BlockCheckEv (P : Pred) (b : BlockDecl) (rs : List Row) : Type :=
-  b.isUnsafe = false →
-    Σ reg : Registry, PLift (BlockLayoutPos P.rows b reg rs) × BlockEv P b reg
-```
+  b.isUnsafe = false → (∀ r ∈ rs, r.name ∉ P.rows.map (·.name)) →
+    Σ syn : BlockSyn b, PLift (BlockLayoutPos P.rows b syn rs) × BlockEv P b syn
 
-From safe evidence `(reg, hpos, bev)`, deterministic `Type`-valued constructions of IT 7.1 and IT 11 give `blockSig P b reg bev : IndSig`, `blockOf P b reg bev : Inductive P.ζ (blockSig P b reg bev)`, `blockDecor P b reg bev : IndBlockDecor (P.E.snoc (.inductive (blockOf P b reg bev))) .here`, and `Roles.snocInd` (mapping old `P.ρ.coord` and `P.ρ.indDecor` along `.step .refl`, setting `indDecor .here := some (blockDecor …)`, and binding each new row name in `rs` to its exact `RoleCoord` at `Head.here`: formers `.ind .here s`, constructors `.ctor .here s c`, primary recursors `.recr .here (.inl s)`, auxiliary recursors `.recr .here (.inr a)`), with `Roles.snocInd_extends : Roles.Extends P.ρ (P.ρ.snocInd …) (.step .refl)`.
-
-The two main theorems of 1c discharge the `wf`, `denotes`, and `supported` fields of `blockPred` directly:
-
-```lean
-theorem block_wf (P : Pred) {flagged : List Name} {b : BlockDecl} {reg : Registry} {rs : List Row}
+theorem block_wf (P : Pred) {flagged : List Name} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hfresh : BlockFresh P.rows flagged rs) (hres : ∀ r ∈ rs, ReservedOK P.rows r)
-    (hpos : BlockLayoutPos P.rows b reg rs) (bev : BlockEv P b reg) :
-    let I := blockOf P b reg bev
+    (hpos : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) :
+    let I := blockOf P b syn bev
+    let ρ' := P.ρ.snocInd I (blockDecor P b syn bev) (blockBind P b syn bev rs)
+      (blockBind_here P b syn bev rs) (blockBind_inj P hfresh hpos bev)
+      (blockBind_fresh P hfresh hpos bev)
     InductiveBlockWF P.E I ∧
-    RowsDenote (P.E.snoc (.inductive I)) (P.ρ.snocInd I (blockDecor P b reg bev) …) (P.rows ++ rs)
+    RowsDenote (P.E.snoc (.inductive I)) ρ' (P.rows ++ rs)
 
-theorem block_supported (P : Pred) {b : BlockDecl} {reg : Registry} {rs : List Row}
-    (hpos : BlockLayoutPos P.rows b reg rs) (bev : BlockEv P b reg) :
-    Entry.SetSupported P.E (.inductive (blockOf P b reg bev))
+theorem block_supported (P : Pred) {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
+    (hpos : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) :
+    Entry.SetSupported P.E (.inductive (blockOf P b syn bev))
 
 /-- Structural `Pred` for a safe inductive block: every field (`ζ`, `E`, `pre`, `ρ`, `rows`)
 holds definitionally by `rfl` with no `Classical.choose`. -/
 noncomputable def blockPred (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : List Row}
     (hfresh : BlockFresh P.rows flagged rs) (hres : ∀ r ∈ rs, ReservedOK P.rows r)
-    (reg : Registry) (hpos : BlockLayoutPos P.rows b reg rs) (bev : BlockEv P b reg) : Pred where
-  ζ         := P.ζ.snoc (.inductive (blockSig P b reg bev))
-  E         := P.E.snoc (.inductive (blockOf P b reg bev))
+    (syn : BlockSyn b) (hpos : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) : Pred where
+  ζ         := P.ζ.snoc (.inductive (blockSig P b syn bev))
+  E         := P.E.snoc (.inductive (blockOf P b syn bev))
   pre       := P.pre.step
   wf        := EnvWF.snoc P.wf (EntryWF.inductive (block_wf P hfresh hres hpos bev).1)
   rows      := P.rows ++ rs
-  ρ         := P.ρ.snocInd (blockOf P b reg bev) (blockDecor P b reg bev) …
+  ρ         := P.ρ.snocInd (blockOf P b syn bev) (blockDecor P b syn bev)
+                 (blockBind P b syn bev rs) (blockBind_here P b syn bev rs)
+                 (blockBind_inj P hfresh hpos bev) (blockBind_fresh P hfresh hpos bev)
   denotes   := (block_wf P hfresh hres hpos bev).2
   supported := P.supported.step (block_supported P hpos bev)
 
 /-- Discharging `Model.Inductive.extendBlock` without changing `Model.Step`: takes only
-`BlockFresh` and `ReservedOK` from `hrows` (never needing the two `reg`s to agree), and takes
-`(reg, hpos, bev)` directly from `ev`. -/
+`BlockFresh` and `ReservedOK` from `hrows` (never needing the two `syn`s to agree), discharges the
+freshness antecedent of `ev` from `hrows.1`, and takes `(syn, hpos, bev)` directly from `ev`. -/
 noncomputable def extendBlock (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : List Row}
     (hrows : BlockRows P.rows flagged b rs) (ev : BlockCheckEv P b rs) : Pred :=
   if hs : b.isUnsafe = false then
-    let ⟨reg, ⟨hpos⟩, bev⟩ := ev hs
-    blockPred P hrows.1 hrows.2.1 reg hpos bev
+    let ⟨syn, ⟨hpos⟩, bev⟩ := ev hs (fun r hr => (hrows.1.2 r hr).2.1)
+    blockPred P hrows.1 hrows.2.1 syn hpos bev
   else
     P
 
@@ -246,7 +955,8 @@ theorem extendBlock_unsafe (P : Pred) {flagged : List Name} {b : BlockDecl} {rs 
 theorem extendBlock_safe (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : List Row}
     (hrows : BlockRows P.rows flagged b rs) (ev : BlockCheckEv P b rs)
     (hs : b.isUnsafe = false) :
-    extendBlock P hrows ev = blockPred P hrows.1 hrows.2.1 (ev hs).1 (ev hs).2.1.down (ev hs).2.2
+    let res := ev hs (fun r hr => (hrows.1.2 r hr).2.1)
+    extendBlock P hrows ev = blockPred P hrows.1 hrows.2.1 res.1 res.2.1.down res.2.2
 
 theorem extendBlock_rows (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : List Row}
     (hrows : BlockRows P.rows flagged b rs) (ev : BlockCheckEv P b rs) :
@@ -254,6 +964,10 @@ theorem extendBlock_rows (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : 
 ```
 
 `extendBlock_rows` splits on `b.isUnsafe`: when `true`, `BlockUnsafeLayout` sets `unsafeFlag = true` on every `r ∈ rs` so `rs.filter … = []`; when `false`, `BlockLayoutPos` sets `unsafeFlag = false ∧ partialFlag = false` on every `r ∈ rs` so `rs.filter … = rs`. Together with `extendBlock_unsafe`, `extendBlock_safe`, `Roles.snocInd_extends`, and the `rfl` field equations on `blockPred`, this supplies the exact inductive step shape assumed by milestone 5 ([stateful-layer-end.md](stateful-layer-end.md) §1.1).
+
+### 1.3 Typed evidence (`BlockEv`), generation/restoration (`GenRestoreOK`), and `Roles.snocInd`
+
+*(Fable's section: `OpenTerm.close`, `axRoles`, `exists_fresh_names`, `GenSortOfT`, `GenCtorOfT`, `GenInputWFT`, `GenerateViewsT`, `RestoreViewsT`, `InstalledPackageT`, `GenRestoreOK`, `BlockEv` with its reading ties, `blockSig`, `blockOf`, `blockDecor`, `Roles.snocInd`, and `blockBind` + `blockBind_{here,inj,fresh}`.)*
 
 ## 2. The block's checks as judgments
 
@@ -301,7 +1015,7 @@ On the trunk the block's well-formedness is a field of the evidence a caller sup
 ### 3.2 What changes against the signed plan
 
 1. **Readings are of trees, not of cells.** `Reads` replaces `ExprDenotes` under the views. The lemmas whose only job was to move a reading between arenas are not needed: the session theory's T4 (cells only grow) and `exprDenotes_rawTerm_eq` in S1 of IT 7.3. `reads_map` (a reading maps along an environment prefix) stays. Uniqueness of readings up to conversion (`exprDenotes_unique_defeq_gen`) and its stage form L8 stay as they are; they are statements about `ExprDenotes` and are restated for `Reads` with the same proof.
-2. **The conclusion is `RowsDenote`, not the arm of a cut.** The catalogue equation, the ledger and the coupling at the new cut (T13, T14, T10 of IT 11) become the clauses of `block_wf` over `Roles.snocInd`: `Roles.snocInd_extends` is T13 (a), (b); `RowsDenote.axioms` lifts via `Reads.map` along `.step .refl` (since `.inductive` adds no `.const .axiom` head, T14); `ReservedRows.quot` and `quotMk` lift immediately because `ReservedOK` prevents any block row from taking `` `Quot `` or `` `Quot.mk ``; and the remaining clauses of `RowsDenote` at `P.rows ++ rs` are T10 items 1 to 6, with item 0 and item 3 true by construction of `Roles.snocInd`. In addition, because 1a §4 generalizes `reserved.eq` to `canonicalEq` (covering any block satisfying `HasCanonicalEqAt`, under any name, for import-root quotient copies), `block_wf` establishes `canonicalEq` whenever the new block satisfies `HasCanonicalEqAt` by unique reading of the two projection-free canonical types (the same argument as IT 11 item 5 for `Eq`, which does not depend on the block's name).
+2. **The conclusion is `RowsDenote`, not the arm of a cut.** The catalogue equation, the ledger and the coupling at the new cut (T13, T14, T10 of IT 11) become the clauses of `block_wf` over `Roles.snocInd`: `Roles.snocInd_extends` is T13 (a), (b); `RowsDenote.axioms` lifts via `Reads.map` along `.step .refl` (since `.inductive` adds no `.const .axiom` head, T14); `ReservedRows.quot` and `quotMk` lift immediately because `ReservedOK` prevents any block row from taking `` `Quot `` or `` `Quot.mk ``; and the remaining clauses of `RowsDenote` at `P.rows ++ rs` are T10 items 1 to 6, with item 0 and item 3 true by construction of `Roles.snocInd`. In addition, because 1a §4 generalizes `reserved.eq` to `canonicalEq` (`Model/Pred.lean:315-317`, covering any block satisfying `HasCanonicalEqAt`, under any name, for import-root quotient copies), `block_wf` establishes `canonicalEq` whenever both rows lie in `rs` by unique reading of the two projection-free canonical types (the same argument as IT 11 item 5 for `Eq`, which does not depend on the block's name), while both mixed cases are impossible: `rEq ∈ P.rows, rRefl ∈ rs` is ruled out because the old former's `RowReadsT` (`Model/Pred.lean:149-151`) binds every constructor name to a coordinate so `P.denotes.dom` places it in `P.rows`, contradicting `BlockFresh`; `rEq ∈ rs, rRefl ∈ P.rows` is ruled out because `BlockLayoutPos` places the constructor row named `rRefl.name` in `rs`, contradicting `Nodup` of `(P.rows ++ rs).map (·.name)`.
 3. **One statement in place of two.** The signed plan proves the arm for both values of `fullInd`. `block_wf` is the full form; the positional form's rule clause is a conjunct of it (IT, "Scope").
 4. **Certified readings.** `StepBlockC` (IT 11) keeps a projection certificate in each stage reading because the module theory transports it. That requirement is unchanged and belongs to milestone 6; `RowsDenote` is stated with certified readings so that nothing has to be recovered later.
 5. **The predecessor is any denoting host `P`.** The signed plan's evidence is "for every coupled `W₀`". Here `Checks` asks for `BlockCheckEv P (b.rename ν) (rs.map (·.rename ν))` at every `P : Pred` hosting the cone under `ν` (`blockLayoutPos_hosts`), and `extendBlock` instantiates at `P` with `BlockFresh` and `ReservedOK` from `hrows`. The proof uses `P` only through `EnvWF`, `RowsDenote` at the rows the block mentions, and the container rows' field exchanges; this is the same use.
@@ -365,14 +1079,14 @@ The goal is `I.NestedSupported₀ E₀` (`M/Typing/NestedSupported.lean:681-697`
 - `injective`: by the construction of `S` in N3. Two entries with one state specialize the same container constructors at the same parameters and levels, so their slots' telescopes and indices agree up to family-only conversion, which is what `ihChild` compares.
 - `rank`: **N7a** when every container in `reg` is ordinary (`∀ a ∈ reg, container(a).nested = 0`); **N7b** when at least one container in `reg` is nested (`∃ a ∈ reg, container(a).nested > 0`).
 
-**N7a (`rank_of_group_order_ordinary`).** Let the block have nested occurrences, a level the kernel did not find positive, and **all containers ordinary** (`∀ a ∈ reg, container(a).nested = 0`), so `BlockLayout` carries the existing `group_order` position `pos` on all groups of `reg` and `has_own_prefix = false` for every group (`inductive.rs:2352-2470`; *read*). No new kernel check is required. Define `rank k` as the least `pos g` over the groups `g` that contain an entry of state `S k`. Then `rank` satisfies `NestedZeroGraph.rank`. *Proof.* Fix a state `k₀` and let `g*` be a group of least position among those containing an entry of state `S k₀`, so `rank k₀ = pos g*`. Let `K` be `g*`'s container block. Because `K` is ordinary (`K.nested = 0`), `S k₀` has no auxiliary family members, so the auxiliary-member clause of `NestedZeroGraph.rank` is vacuous. For a primary member `S k` of `S k₀`'s family, `g*` holds an entry `e` of state `S k`. Let an ordinary positional field `fd` of a constructor `c` of `S k` be a child with target state `k'`. By N4 the corresponding written field `φ` of `e`'s expanded constructor has a recursive exit targeting the auxiliary `aux(e')` of an entry `e'` of state `S k'`, and by N5′ `aux(e')` occurs in `φ`. Let `g' = group(e')`.
+**N7a (`rank_of_group_order_ordinary`).** Let the block have nested occurrences, a level the kernel did not find positive, and **all containers ordinary** (`∀ a ∈ reg, container(a).nested = 0`), so `BlockLayoutPos` carries the existing `group_order` position `pos` on all groups of `reg` and `has_own_prefix = false` for every group (`inductive.rs:2352-2470`; *read*). No new kernel check is required. Define `rank k` as the least `pos g` over the groups `g` that contain an entry of state `S k`. Then `rank` satisfies `NestedZeroGraph.rank`. *Proof.* Fix a state `k₀` and let `g*` be a group of least position among those containing an entry of state `S k₀`, so `rank k₀ = pos g*`. Let `K` be `g*`'s container block. Because `K` is ordinary (`K.nested = 0`), `S k₀` has no auxiliary family members, so the auxiliary-member clause of `NestedZeroGraph.rank` is vacuous. For a primary member `S k` of `S k₀`'s family, `g*` holds an entry `e` of state `S k`. Let an ordinary positional field `fd` of a constructor `c` of `S k` be a child with target state `k'`. By N4 the corresponding written field `φ` of `e`'s expanded constructor has a recursive exit targeting the auxiliary `aux(e')` of an entry `e'` of state `S k'`, and by N5′ `aux(e')` occurs in `φ`. Let `g' = group(e')`.
 - *Inter-group (`g' ≠ g*`):* both `g*` and `g'` are ordinary, so `group_order` recorded the edge `g' → g*` (`inductive.rs:2418-2424`), giving `rank k' ≤ pos g' < pos g* = rank k₀`.
 - *Intra-group (`g' = g*`), impossible by `Mask`:* let `Bad := { aux(e₁) | e₁ ∈ g* }`, let `(ls, p̄)` be `g*`'s levels and parameter spine, and let `τ` be the corresponding written field of `K`'s stored constructor `c` (with `K`'s parameter locals `x̄` and universe parameters `us`), so `φ = replace(τ[ls/us, p̄/x̄])`. Define the syntactic relation `Mask g* t u` inductively by three clauses: (1) if `u` contains no constant in `Bad` and neither `t` nor `u` has a loose bound variable, and `t` is either a parameter spine `x_r a₁ … a_k` (`k ≥ 0`) or an application `C @ ws a₁ … a_k` of an inductive former `C ∉ K`, then `Mask g* t u`; (2) if `t = K_j @ us' q̄` (`K_j ∈ K`, `|q̄| = K.params`) with no loose bound variable and `u = aux(e₁) @ ls_block p̄_block` (`e₁ ∈ g*`, which likewise has no loose bound variable), then `Mask g* t u`; (3) structural congruence on all term constructors (`App`, `Pi`, `Lam`, `Let`, `Proj`, `Const`, `Sort`, `BVar`, `FVar`, `Lit`, mapping levels by `ls`).
   1. *Initial:* `Mask g* τ φ` holds by structural induction on `τ`: `replace(p_r)` is `Bad`-free by AST size (strict subterm of `K_j @ ls p̄`) and closed with respect to loose bound variables (`inductive.rs:2677`); any straddle `x_r a₁ … a_k` (`k ≥ 1`) producing a key of `g*` is excluded by `has_own_prefix = false` (`inductive.rs:2352-2369`); any `replace` hit at a container outside `g*` has `aux ∉ Bad` and no loose bound variable on either side (`inductive.rs:2677`, *read*), matching clause (1); any `replace` hit in `g*` must therefore have a literal head `K_j ∈ K`, matching clause (2).
   2. *Step preservation:* no head-exposure redex of `K`'s walk (Π-peeling, β, ζ, δ at predecessor definitions before `K`) can fire at a clause-(1) or clause-(2) root (free variables and inductive formers are neutral), and loose-`BVar`-closedness of both sides of clauses (1)–(2) makes `BVar`-substitution preserve `Mask g*` (a β/ζ substitution `b'[a'/0]` leaves closed `u₁` unchanged and never substitutes a `Bad`-containing `a'` into `u₁`). Hence every Π-peeling and head-exposure step of `K`'s walk on `τ` is matched identically on `φ` (or `φ` stops clean earlier), preserving `Mask g*`.
   3. *Cleanliness kills `Bad`:* since `fd` is an ordinary positional field of `K`, `K`'s walk on `τ` terminates at a clean term `t₀` containing no member of `K`. By (2), `e`'s walk reaches a term `u₀` with `Mask g* t₀ u₀`. Structural induction on `Mask g*` shows that no member of `K` in `t₀` rules out clause (2), so `u₀` contains no constant in `Bad`. By N5′'s constant-reachability argument, no subsequent step of `e`'s walk from `u₀` can introduce a constant in `Bad`, contradicting that `e`'s walk exits recursively at `aux(e') ∈ Bad`. ∎
 
-**N7b (`rank_of_zero_check_nested`).** Let the block have nested occurrences, a level the kernel did not find positive, and **at least one nested container** (`∃ a ∈ reg, container(a).nested > 0`), so that `BlockLayout` holds the templates, families and matched mentions of the confined check R1 to R3 and a position `pos` on all groups of `reg` that respects every constraint of R4. Define `rank k` as the least `pos g` over the groups `g` that contain an entry whose state is `S k`. Then `rank` satisfies `NestedZeroGraph.rank`. *Proof.* Fix a state `k₀`, and let `g*` be a group of least position among those containing an entry of state `S k₀`, so `rank k₀ = pos g*`. Let `K` be its container block. A group holds an auxiliary for every member of `K` at the same levels and parameters (`replace_uncached`, `inductive.rs:2690-2702`; *read*).
+**N7b (`rank_of_zero_check_nested`).** Let the block have nested occurrences, a level the kernel did not find positive, and **at least one nested container** (`∃ a ∈ reg, container(a).nested > 0`), so that `BlockLayoutPos` holds the templates, families and matched mentions of the confined check R1 to R3 and a position `pos` on all groups of `reg` that respects every constraint of R4. Define `rank k` as the least `pos g` over the groups `g` that contain an entry whose state is `S k`. Then `rank` satisfies `NestedZeroGraph.rank`. *Proof.* Fix a state `k₀`, and let `g*` be a group of least position among those containing an entry of state `S k₀`, so `rank k₀ = pos g*`. Let `K` be its container block. A group holds an auxiliary for every member of `K` at the same levels and parameters (`replace_uncached`, `inductive.rs:2690-2702`; *read*).
 - *Primary members.* Let `S k` be the member `s₁` of the family of `S k₀`; `g*` has an entry `e` of that state. Let an ordinary positional field `fd` of a constructor of that member be a child with target a state `k'`. By N4 the written field of `e`'s expanded constructor that corresponds to `fd` has a recursive exit, whose target is the auxiliary of an entry `e'` of state `S k'`; by N5′ that auxiliary occurs in the replaced field. The mention is not matched: if it were, R3 says the same field of `K`'s template constructor literally ends in a member of `K`'s block or in one of `K`'s own auxiliaries, so `K`'s own walk exits recursively on it and it is a recursive positional field of `K` (IT 7.1, the partition of the written fields by exit), against `fd` being ordinary. So R4 has the constraint, `pos (group e') < pos g*`, and `rank k' ≤ pos (group e') < rank k₀`.
 - *Auxiliary members.* Let `S k` be the member of the family of `S k₀` at `K`'s auxiliary sort `a₁`. `K`'s auxiliary sorts are the auxiliaries of its template, since the template is the run that installed `K` (N8), and the instance `e` that R2 found for `a₁`'s template auxiliary has state `S k` (N8). Take an edge out of `e` at a constructor and field, an ordinary child or a native recursive field of the auxiliary's container, to a state `k'`. By N4 (the field exchange and `recTarget`) the edge is a recursive exit of the corresponding written field of `e`'s expanded constructor, whose target is the auxiliary of an entry `e'` of state `S k'`, and that auxiliary occurs in the field (N5′). If the mention is matched, the template field ends literally in a member or auxiliary `τ` of `K`, so it is a recursive exit of `K`'s expanded auxiliary constructor and therefore one of `K`'s induction-hypothesis slots at that position, with target `τ` (IT 7.1); `e'` is the instance of `τ`, and the slot's telescope and indices and the edge's are the specializations at the state's levels and parameters of the same telescope and indices of `K` (S1 of IT 7.3). That is `NestedOrdEdgeBacked`, respectively `NestedRecEdgeBacked`. If it is not matched, R4 gives `rank k' ≤ pos (group e') < rank k₀`. ∎
 
