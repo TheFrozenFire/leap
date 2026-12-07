@@ -495,7 +495,14 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         for round in 0..2 {
             if round == 1 {
                 t2 = mono();
-                zygote.install();
+                // A lane done meanwhile: its fork goes before the rest of the restores.
+                let dones: Vec<libc::pollfd> = running.values().filter_map(|p| p.done.as_ref())
+                    .map(|fd| libc::pollfd { fd: std::os::fd::AsRawFd::as_raw_fd(fd), events: libc::POLLIN, revents: 0 }).collect();
+                let yield_now = || {
+                    let mut fds = dones.clone();
+                    !fds.is_empty() && unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, 0) } > 0
+                };
+                zygote.install(&yield_now);
                 if let Some(path) = &census {
                     if installs % 1000 == 0 { zygote.census(path, installs); }
                     installs += 1;
@@ -503,7 +510,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 // The modules the user's cache has, the zygote publishes itself: only the modules to build fork a lane.
                 while zygote.publish_cached() {
                     zygote.emit_progress();
-                    zygote.install();
+                    zygote.install(&yield_now);
                 }
                 eprintln!("dispatch pass waited {:.6} {:.6} drain {:.6} install {:.6} cached {:.6} idle {} running {}",
                     t_wait.0, t_wait.1, t1 - t0, mono() - t2, 0.0, idle.len(), running.len());

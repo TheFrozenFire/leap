@@ -505,7 +505,9 @@ impl<'a> Zygote<'a> {
     }
 
     /// Install the modules published since, in build order, that a module still unpublished imports, directly or not.
-    pub(super) fn install(&mut self) {
+    /// `yield_now` says whether a lane's process is done and waits for a fork: install stops after the module it
+    /// restored then, and the next pass goes on from there, so that no lane waits for a whole pass of restores.
+    pub(super) fn install(&mut self, yield_now: &dyn Fn() -> bool) {
         // Nothing turned published, unpublished or missing from the user's cache since the last pass: nothing new to install.
         let stamp = (self.lane.changes, self.uncached_count);
         if stamp == self.install_stamp { return; }
@@ -554,6 +556,11 @@ impl<'a> Zygote<'a> {
                 self.installed_count += 1;
             }
             self.settled[k] = true;
+            if install == Install::Installed && yield_now() {
+                // Unfinished: the next pass installs the rest.
+                self.install_stamp = (u64::MAX, 0);
+                break;
+            }
         }
         // The restored terms stay in the file the lanes map; their pages are the page cache's.
         let ti2 = super::recovery::mono();
