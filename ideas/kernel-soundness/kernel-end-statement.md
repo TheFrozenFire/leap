@@ -2,6 +2,8 @@
 
 2026-12-06 — Amended: the trusted export format's decoder, its plan and its trust table.
 
+2026-12-07 — Amended: the prefix hypothesis of `KernelSound` (and its unfolded M1 specialization) is `ExecPinnedConcurrent b p` of [`host-interface.md`](host-interface.md#overlapping-public-spans-on-distinct-receivers), where `p` is the return-ordered projection of one process log in which public calls may overlap under Rust's aliasing rule; serial `ExecPinned b p` implies `ExecPinnedConcurrent b p` via `ExecTo.toConcurrent`.
+
 ## Goals
 
 For every finite returned execution of leap-kernel’s incremental Rust API, derive each **settled fresh safe** submission’s type and supplied body at its declaring predecessor. Identify the public rows and computations the caller acquired, conditional on the external bytes supporting that observation. The consistency corollary concerns that same environment. `kernel/verification/README.md:3-16`
@@ -556,7 +558,7 @@ def FamilyOK {p : RustPrefix} {J : Selection p} {plans : Plans p J}
   ∀ j (hj : j ∈ J), ExactAt D (observations p)[j]
 
 def KernelSound (b : BuildIdentity) (A : Call → Prop) : Prop :=
-  M1Witnesses b ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinned b p → Live p →
+  M1Witnesses b ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinnedConcurrent b p → Live p →
     (∀ o ∈ observations p, PhysicalAt p o) ∧
     ∀ (J : Selection p) (plans : Plans p J) (roots : RootAssignment (unionLeaves J plans)),
       RootPremises (unionLeaves J plans) roots →
@@ -614,7 +616,7 @@ When `kernel-metatheory` moves to `main`, the release description names each com
 Apply `KernelSound (Allowed 1)` to all observations of the prefix together. With only `new`, builders, `declare` and `flush`, every evidence plan is empty and the empty assignment satisfies `RootPremises`. The witness gives one chain of worlds from `punitEnv` per input, shared across its returned calls.
 
 ```text
-∀ p, (∀ ev ∈ p, Allowed 1 ev.call) → ExecPinned p → Live p →
+∀ p, (∀ ev ∈ p, Allowed 1 ev.call) → ExecPinnedConcurrent p → Live p →
   (∀ o ∈ observations p, PhysicalAt p o) ∧
   ∃ D, at every returned call and each settled cut h (with hh : D.diagram.inDom h) of its input:
     D.diagram[h,hh].seedEnv = punitEnv, D.diagram[h,hh].aboveSeed : Env.Prefix punitEnv D.diagram[h,hh].E, and EnvWF D.diagram[h,hh].E;
