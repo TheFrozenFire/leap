@@ -36,7 +36,7 @@ def RowsOf (before : List Entry) (d : Decl) (rs : List Row) : Prop :=
   | .opaque sig _ true => RowsOfSingleFlagged before sig .opaque true false rs
   | .quotient sig qk => RowsOfQuot before sig qk rs
   | .inductive np types =>
-      ∃ reg, BlockLayout (logical before) (flaggedNames before) ⟨np, types⟩ reg rs
+      BlockRows (logical before) (flaggedNames before) ⟨np, types⟩ rs
   | .mutualDefs defs sf => RowsOfMutualFlagged before defs sf rs
 
 /-- Typed check evidence for declaration `d` with rows `rs` over predecessor `P`. -/
@@ -52,9 +52,7 @@ def CheckEv (P : Pred) (d : Decl) (rs : List Row) : Type :=
   | .opaque _ _ true => PUnit
   | .quotient sig _ => ConstCheckEv P sig none false
   | .inductive np types =>
-      Σ reg : Registry,
-        PLift (∃ flagged, BlockLayout P.rows flagged ⟨np, types⟩ reg rs) ×
-        BlockEv P ⟨np, types⟩ reg
+      BlockCheckEv P ⟨np, types⟩ rs
   | .mutualDefs _ _ => PUnit
 
 /-- Host-parametric check obligation: the evidence holds in every well-formed environment hosting
@@ -397,7 +395,7 @@ theorem inv_step {k c o k'} (h : Inv k) (hs : Step k c o k') : Inv k' := by
       rw [List.length_take, Nat.min_eq_left hmLe]
       exact hge m' hm'
 
-/-! ### `sound_of_inv` and `K_sound` -/
+/-! ### `extendPred`, `extendPred_rows`, `sound_of_inv`, and `K_sound` -/
 
 private theorem takeWhile_eq_take {α : Type*} (p : α → Bool) :
     ∀ (xs : List α), xs.takeWhile p = xs.take (xs.takeWhile p).length ∧
@@ -433,6 +431,100 @@ private theorem logical_quot_singleton {before : List Entry} {d : Decl} {sig : S
     logical ([⟨d, rs, true, sp⟩]) = rs := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := h
   simp [logical]
+
+/-- The predecessor after `d`, built structurally from its rows layout and check evidence
+(exported for milestone 5's `trace_sim` and `realizes_step`). -/
+noncomputable def extendPred (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {d : Decl} {rs : List Row} (hrows : RowsOf before d rs) (ev : CheckEv P d rs) : Pred :=
+  match d with
+  | .axiom _ false => extendAxiom P hP hrows ev
+  | .axiom _ true => P
+  | .definition _ _ _ .safe => extendDef P hP hrows ev
+  | .definition _ _ _ .«unsafe» => P
+  | .definition _ _ _ .«partial» => P
+  | .theorem _ _ => extendOpaque P hP hrows ev
+  | .opaque _ _ false => extendOpaque P hP hrows ev
+  | .opaque _ _ true => P
+  | .quotient _ _ => extendQuot P hP hrows ev
+  | .inductive np types =>
+      extendBlock P (Eq.mp (congrArg (fun x => BlockRows x (flaggedNames before) ⟨np, types⟩ rs) hP.symm) hrows) ev
+  | .mutualDefs _ _ => P
+
+theorem extendPred_axiom_unsafe (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {rs : List Row}
+    (hrows : RowsOf before (.axiom sig true) rs) (ev : CheckEv P (.axiom sig true) rs) :
+    extendPred P hP hrows ev = P := rfl
+
+theorem extendPred_def_unsafe (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {v : Term} {h : Hints} {rs : List Row}
+    (hrows : RowsOf before (.definition sig v h .«unsafe») rs)
+    (ev : CheckEv P (.definition sig v h .«unsafe») rs) :
+    extendPred P hP hrows ev = P := rfl
+
+theorem extendPred_def_partial (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {v : Term} {h : Hints} {rs : List Row}
+    (hrows : RowsOf before (.definition sig v h .«partial») rs)
+    (ev : CheckEv P (.definition sig v h .«partial») rs) :
+    extendPred P hP hrows ev = P := rfl
+
+theorem extendPred_opaque_unsafe (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {v : Term} {rs : List Row}
+    (hrows : RowsOf before (.opaque sig v true) rs) (ev : CheckEv P (.opaque sig v true) rs) :
+    extendPred P hP hrows ev = P := rfl
+
+theorem extendPred_mutualDefs (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {defs : List MutualDef} {sf : Safety} {rs : List Row}
+    (hrows : RowsOf before (.mutualDefs defs sf) rs) (ev : CheckEv P (.mutualDefs defs sf) rs) :
+    extendPred P hP hrows ev = P := rfl
+
+theorem extendPred_rows (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {d : Decl} {rs : List Row} {sp : List Name}
+    (hrows : RowsOf before d rs) (ev : CheckEv P d rs) :
+    (extendPred P hP hrows ev).rows = P.rows ++ logical ([⟨d, rs, true, sp⟩]) := by
+  cases d with
+  | «axiom» sig u =>
+    cases u with
+    | false =>
+      rw [logical_safe_singleton hrows]
+      rfl
+    | true =>
+      rw [logical_single_flagged hrows, List.append_nil]
+      rfl
+  | definition sig v hints sf =>
+    cases sf with
+    | safe =>
+      rw [logical_safe_singleton hrows]
+      rfl
+    | «unsafe» =>
+      rw [logical_single_flagged hrows, List.append_nil]
+      rfl
+    | «partial» =>
+      rw [logical_single_flagged hrows, List.append_nil]
+      rfl
+  | «theorem» sig v =>
+    rw [logical_safe_singleton hrows]
+    rfl
+  | «opaque» sig v u =>
+    cases u with
+    | false =>
+      rw [logical_safe_singleton hrows]
+      rfl
+    | true =>
+      rw [logical_single_flagged hrows, List.append_nil]
+      rfl
+  | quotient sig qk =>
+    rw [logical_quot_singleton hrows]
+    exact extendQuot_rows P hP hrows ev
+  | «inductive» np types =>
+    have hlog : logical ([⟨.inductive np types, rs, true, sp⟩]) =
+        rs.filter (fun r => !r.unsafeFlag && !r.partialFlag) := by
+      simp [logical]
+    rw [hlog]
+    exact extendBlock_rows P
+      (Eq.mp (congrArg (fun x => BlockRows x (flaggedNames before) ⟨np, types⟩ rs) hP.symm) hrows) ev
+  | mutualDefs defs sf =>
+    rw [logical_mutual_flagged hrows, List.append_nil]
+    rfl
 
 theorem sound_of_inv {k : K} (h : Inv k) : Sound k := by
   obtain ⟨htake, hchkAll⟩ := takeWhile_eq_take (·.checked) k.entries
@@ -470,57 +562,12 @@ theorem sound_of_inv {k : K} (h : Inv k) : Sound k := by
       exact ev'
     have htakeSucc : k.entries.take (i + 1) = k.entries.take i ++ ([e]) := by
       simp [List.take_add_one, he]
+    refine ⟨extendPred P hP hrows ev, ?_⟩
     rw [htakeSucc, logical_append, ← hP]
-    rcases e with ⟨ed, ers, ec, esp⟩
-    dsimp only at hck hrows ev ⊢
-    subst hck
-    cases hd : ed with
-    | «axiom» sig u =>
-      rw [hd] at hrows ev
-      cases u with
-      | false =>
-        rw [logical_safe_singleton hrows]
-        exact extend_axiom P hP hrows ev
-      | true =>
-        rw [logical_single_flagged hrows, List.append_nil]; exact ⟨P, rfl⟩
-    | definition sig v hints sf =>
-      rw [hd] at hrows ev
-      cases sf with
-      | safe =>
-        rw [logical_safe_singleton hrows]
-        exact extend_def P hP hrows ev
-      | «unsafe» =>
-        rw [logical_single_flagged hrows, List.append_nil]; exact ⟨P, rfl⟩
-      | «partial» =>
-        rw [logical_single_flagged hrows, List.append_nil]; exact ⟨P, rfl⟩
-    | «theorem» sig v =>
-      rw [hd] at hrows ev
-      rw [logical_safe_singleton hrows]
-      exact extend_opaque P hP hrows ev
-    | «opaque» sig v u =>
-      rw [hd] at hrows ev
-      cases u with
-      | false =>
-        rw [logical_safe_singleton hrows]
-        exact extend_opaque P hP hrows ev
-      | true =>
-        rw [logical_single_flagged hrows, List.append_nil]; exact ⟨P, rfl⟩
-    | quotient sig qk =>
-      rw [hd] at hrows ev
-      rw [logical_quot_singleton hrows]
-      exact extend_quot P hP hrows ev
-    | «inductive» np types =>
-      rw [hd] at ev
-      obtain ⟨reg, ⟨⟨flagged, hlay⟩, hbev⟩⟩ := ev
-      have _ := block_supported P hlay hbev
-      have hlog : logical ([⟨.inductive np types, ers, true, esp⟩]) =
-          ers.filter (fun r => !r.unsafeFlag && !r.partialFlag) := by
-        simp [logical]
-      rw [hlog]
-      exact block_wf P hlay hbev
-    | mutualDefs defs sf =>
-      rw [hd] at hrows
-      rw [logical_mutual_flagged hrows, List.append_nil]; exact ⟨P, rfl⟩
+    have hlogE : logical ([e]) = logical ([⟨e.decl, e.rows, true, e.spelled⟩]) := by
+      cases e; rfl
+    rw [hlogE]
+    exact extendPred_rows P hP hrows ev
 
 /-- Whatever the kernel accepted is derivable in the calculus from the declared safe axioms. -/
 theorem K_sound {k : K} (h : Inv k) :

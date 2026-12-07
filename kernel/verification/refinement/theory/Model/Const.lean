@@ -4,10 +4,10 @@ public import Model.Reserved
 public import SessionTheory.Prefixes
 
 /-!
-# Constant declarations, flagged declarations, and `extend_const`
+# Constant declarations, flagged declarations, and `extendAxiom`/`extendDef`/`extendOpaque`
 
-Milestone 1a §§6.2–6.3: `ConstCheckEv`, `RowsOfConst`, `RowsOfFlagged`, `extend_const`, and
-flagged-row preservation.
+Milestone 1a §§6.2–6.3: `ConstCheckEv`, `RowsOfSafeConst`, `RowsOfSingleFlagged`,
+`RowsOfMutualFlagged`, `extendAxiom`, `extendDef`, `extendOpaque`, and flagged-row preservation.
 -/
 
 @[expose] public section
@@ -143,11 +143,22 @@ theorem propProj_snocConst {ζ : Sigs} {E : Env ζ} {pre : Env.Prefix punitEnv E
     have hmap := decor_map_mapHead (E₂ := E₂) (Env.Prefix.step (E₁ := E) (entry := entry) .refl) r d₀
     exact hmap.symm ▸ h0
 
-/-! ### Extension lemma for safe constants (`extend_const`) -/
+/-! ### Structural extension definitions for safe constants (`extendAxiom`, `extendDef`, `extendOpaque`) -/
 
-private theorem extend_const_aux (P : Pred) {before : List Entry} (hP : P.rows = logical before)
-    {sig : Signature} {ck : ConstKind} {k : Kind}
-    (hrows : RowsOfSafeConst before sig k ([⟨sig.name, sig.params, sig.type, k, false, false⟩]))
+theorem fresh_of_rowsOfSafeConst (P : Pred) {before : List Entry}
+    (hP : P.rows = logical before) {sig : Signature} {k : Kind} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig k rs) :
+    P.ρ.coord sig.name = none := by
+  have hnotMem : sig.name ∉ P.rows.map (·.name) := by
+    rw [hP]; exact hrows.2.1.not_mem_logical
+  cases h : P.ρ.coord sig.name with
+  | none => rfl
+  | some rc => exact absurd ((P.denotes.dom sig.name).mp ⟨rc, h⟩) hnotMem
+
+/-- Structural `Pred` extension helper for a single safe constant declaration. -/
+noncomputable def extendConstAux (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {ck : ConstKind} {k : Kind} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig k rs)
     (entry : Metalean.Entry P.ζ (.const ck sig.params.length))
     (hentWF : EntryWF P.E entry)
     (hckAx : ∀ ℓ (η : Head (P.ζ.snoc (.const ck sig.params.length)) (.const .axiom ℓ)),
@@ -162,30 +173,26 @@ private theorem extend_const_aux (P : Pred) {before : List Entry} (hP : P.rows =
       ∀ hfresh : P.ρ.coord sig.name = none,
         RowReadsT (P.E.snoc entry) (P.ρ.snocConst entry sig.name hfresh)
           ⟨sig.name, sig.params, sig.type, k, false, false⟩) :
-    ∃ P' : Pred, P'.rows = P.rows ++ ([⟨sig.name, sig.params, sig.type, k, false, false⟩]) := by
-  let r : Row := ⟨sig.name, sig.params, sig.type, k, false, false⟩
-  obtain ⟨_, hfreshName, hresOK, _⟩ := hrows
-  have hnotMem : sig.name ∉ P.rows.map (·.name) := by
-    rw [hP]; exact hfreshName.not_mem_logical
-  have hfresh : P.ρ.coord sig.name = none := by
-    cases h : P.ρ.coord sig.name with
-    | none => rfl
-    | some rc => exact absurd ((P.denotes.dom sig.name).mp ⟨rc, h⟩) hnotMem
-  let ρ' := P.ρ.snocConst entry sig.name hfresh
-  have hext : Roles.Extends P.ρ ρ' (Env.Prefix.step .refl) :=
-    P.ρ.snocConst_extends entry sig.name hfresh
-  have hnotRes := ReservedOK.const_not_reserved_ind_or_quot hresOK hkConst
-  have hE' : EnvWF (P.E.snoc entry) := EnvWF.snoc P.wf hentWF
-  have hsupp' : Env.Prefix.ForallEnv (fun E e => e.SetSupported E) (Env.Prefix.step (entry := entry) P.pre) :=
-    P.supported.step (by cases entry <;> exact True.intro)
-  refine ⟨{
-    ζ := P.ζ.snoc (.const ck sig.params.length)
-    E := P.E.snoc entry
-    pre := Env.Prefix.step P.pre
-    wf := hE'
-    rows := P.rows ++ ([r])
-    ρ := ρ'
-    denotes := {
+    Pred where
+  ζ := P.ζ.snoc (.const ck sig.params.length)
+  E := P.E.snoc entry
+  pre := P.pre.step
+  wf := EnvWF.snoc P.wf hentWF
+  rows := P.rows ++ rs
+  ρ := P.ρ.snocConst entry sig.name (fresh_of_rowsOfSafeConst P hP hrows)
+  denotes := by
+    let r : Row := ⟨sig.name, sig.params, sig.type, k, false, false⟩
+    have hfresh : P.ρ.coord sig.name = none := fresh_of_rowsOfSafeConst P hP hrows
+    obtain ⟨_, hfreshName, hresOK, hrs⟩ := hrows
+    subst hrs
+    have hnotMem : sig.name ∉ P.rows.map (·.name) := by
+      rw [hP]; exact hfreshName.not_mem_logical
+    let ρ' := P.ρ.snocConst entry sig.name hfresh
+    have hext : Roles.Extends P.ρ ρ' (Env.Prefix.step .refl) :=
+      P.ρ.snocConst_extends entry sig.name hfresh
+    have hnotRes := ReservedOK.const_not_reserved_ind_or_quot hresOK hkConst
+    change RowsDenote (P.E.snoc entry) ρ' (P.rows ++ ([r]))
+    exact {
       nodup := by
         rw [List.map_append, List.nodup_append]
         refine ⟨P.denotes.nodup, List.nodup_singleton _, fun n hn m hm heq => ?_⟩
@@ -441,11 +448,10 @@ private theorem extend_const_aux (P : Pred) {before : List Entry} (hP : P.rows =
             rw [hget]
             exact Reads.map hext hreadAx
     }
-    supported := hsupp'
-  }, rfl⟩
+  supported := P.supported.step (by cases entry <;> exact True.intro)
 
 /-- Helper: build `RowReadsT` for a newly added `.axiom` row. -/
-private theorem rowReadsT_new_axiom (P : Pred) {sig : Signature} {hfresh : P.ρ.coord sig.name = none}
+theorem rowReadsT_new_axiom (P : Pred) {sig : Signature} {hfresh : P.ρ.coord sig.name = none}
     (ev : ConstCheckEv P sig none false) :
     let entry : Metalean.Entry P.ζ (.const .axiom sig.params.length) := .axiom ev.A
     RowReadsT (P.E.snoc entry) (P.ρ.snocConst entry sig.name hfresh)
@@ -478,7 +484,7 @@ private theorem rowReadsT_new_axiom (P : Pred) {sig : Signature} {hfresh : P.ρ.
   · intro _ _ _ hk; cases hk
 
 /-- Helper: build `RowReadsT` for a newly added `.opaque` (or `.theorem`) row. -/
-private theorem rowReadsT_new_opaque (P : Pred) {sig : Signature} {vTree : Term} {isThm : Bool}
+theorem rowReadsT_new_opaque (P : Pred) {sig : Signature} {vTree : Term} {isThm : Bool}
     {hfresh : P.ρ.coord sig.name = none}
     (ev : ConstCheckEv P sig (some vTree) isThm) :
     let entry : Metalean.Entry P.ζ (.const .opaque sig.params.length) := .opaque ev.A
@@ -512,7 +518,7 @@ private theorem rowReadsT_new_opaque (P : Pred) {sig : Signature} {vTree : Term}
   · intro _ _ _ hk; cases hk
 
 /-- Helper: build `RowReadsT` for a newly added `.definition` row. -/
-private theorem rowReadsT_new_def (P : Pred) {sig : Signature} {vTree : Term} {hints : Hints}
+theorem rowReadsT_new_def (P : Pred) {sig : Signature} {vTree : Term} {hints : Hints}
     {hfresh : P.ρ.coord sig.name = none}
     (ev : ConstCheckEv P sig (some vTree) false)
     {v : Expr P.ζ sig.params.length 0}
@@ -567,16 +573,14 @@ private theorem rowReadsT_new_def (P : Pred) {sig : Signature} {vTree : Term} {h
   · intro _ _ _ _ _ _ _ hk; cases hk
   · intro _ _ _ hk; cases hk
 
-/-- Extension lemma for safe axioms. -/
-theorem extend_axiom (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+/-- Structural predecessor extension for safe axioms. -/
+noncomputable def extendAxiom (P : Pred) {before : List Entry} (hP : P.rows = logical before)
     {sig : Signature} {rs : List Row}
     (hrows : RowsOfSafeConst before sig .axiom rs)
-    (ev : ConstCheckEv P sig none false) :
-    ∃ P' : Pred, P'.rows = P.rows ++ rs := by
-  obtain ⟨h1, h2, h3, rfl⟩ := hrows
-  exact extend_const_aux P hP ⟨h1, h2, h3, rfl⟩ (.axiom ev.A)
+    (ev : ConstCheckEv P sig none false) : Pred :=
+  extendConstAux P hP hrows (.axiom ev.A)
     (EntryWF.axiom ⟨ev.u, ev.tyOk.typing_nil⟩)
-    (fun ℓ η => by
+    (fun _ η => by
       cases η with
       | here => exact .inr ⟨rfl, rfl, rfl, rfl⟩
       | there η₀ => exact .inl ⟨η₀, rfl⟩)
@@ -584,35 +588,122 @@ theorem extend_axiom (P : Pred) {before : List Entry} (hP : P.rows = logical bef
     (.inl rfl)
     (fun _ => rowReadsT_new_axiom P ev)
 
-/-- Extension lemma for safe definitions. -/
-theorem extend_def (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+theorem extendAxiom_ζ (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig .axiom rs) (ev : ConstCheckEv P sig none false) :
+    (extendAxiom P hP hrows ev).ζ = P.ζ.snoc (.const .axiom sig.params.length) := rfl
+
+theorem extendAxiom_E (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig .axiom rs) (ev : ConstCheckEv P sig none false) :
+    (extendAxiom P hP hrows ev).E = P.E.snoc (.axiom ev.A) := rfl
+
+theorem extendAxiom_pre (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig .axiom rs) (ev : ConstCheckEv P sig none false) :
+    (extendAxiom P hP hrows ev).pre = P.pre.step := rfl
+
+theorem extendAxiom_ρ (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig .axiom rs) (ev : ConstCheckEv P sig none false) :
+    (extendAxiom P hP hrows ev).ρ =
+      P.ρ.snocConst (.axiom ev.A) sig.name (fresh_of_rowsOfSafeConst P hP hrows) := rfl
+
+theorem extendAxiom_rows (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig .axiom rs) (ev : ConstCheckEv P sig none false) :
+    (extendAxiom P hP hrows ev).rows = P.rows ++ rs := rfl
+
+/-- Structural predecessor extension for safe definitions. -/
+noncomputable def extendDef (P : Pred) {before : List Entry} (hP : P.rows = logical before)
     {sig : Signature} {vTree : Term} {hints : Hints} {rs : List Row}
     (hrows : RowsOfSafeConst before sig (.definition vTree hints) rs)
-    (ev : ConstCheckEv P sig (some vTree) false) :
-    ∃ P' : Pred, P'.rows = P.rows ++ rs := by
-  obtain ⟨h1, h2, h3, rfl⟩ := hrows
-  obtain ⟨v, hv⟩ := ev.valOk vTree rfl
-  exact extend_const_aux P hP ⟨h1, h2, h3, rfl⟩ (.def ev.A v)
+    (ev : ConstCheckEv P sig (some vTree) false) : Pred :=
+  let v := Classical.choose (ev.valOk vTree rfl)
+  let hv := Classical.choose_spec (ev.valOk vTree rfl)
+  extendConstAux P hP hrows (.def ev.A v)
     (EntryWF.def ⟨ev.u, ev.tyOk.typing_nil⟩ hv.typing_nil)
-    (fun ℓ η => by cases η with | there η₀ => exact .inl ⟨η₀, rfl⟩)
+    (fun _ η => by cases η with | there η₀ => exact .inl ⟨η₀, rfl⟩)
     (fun h => by cases h)
     (.inr (.inl ⟨vTree, hints, rfl⟩))
     (fun _ => rowReadsT_new_def P ev hv)
 
-/-- Extension lemma for safe theorems and safe opaque constants. -/
-theorem extend_opaque (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+theorem extendDef_ζ (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {vTree : Term} {hints : Hints} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig (.definition vTree hints) rs)
+    (ev : ConstCheckEv P sig (some vTree) false) :
+    (extendDef P hP hrows ev).ζ = P.ζ.snoc (.const .def sig.params.length) := rfl
+
+theorem extendDef_E (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {vTree : Term} {hints : Hints} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig (.definition vTree hints) rs)
+    (ev : ConstCheckEv P sig (some vTree) false) :
+    (extendDef P hP hrows ev).E = P.E.snoc (.def ev.A (Classical.choose (ev.valOk vTree rfl))) := rfl
+
+theorem extendDef_pre (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {vTree : Term} {hints : Hints} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig (.definition vTree hints) rs)
+    (ev : ConstCheckEv P sig (some vTree) false) :
+    (extendDef P hP hrows ev).pre = P.pre.step := rfl
+
+theorem extendDef_ρ (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {vTree : Term} {hints : Hints} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig (.definition vTree hints) rs)
+    (ev : ConstCheckEv P sig (some vTree) false) :
+    (extendDef P hP hrows ev).ρ =
+      P.ρ.snocConst (.def ev.A (Classical.choose (ev.valOk vTree rfl))) sig.name
+        (fresh_of_rowsOfSafeConst P hP hrows) := rfl
+
+theorem extendDef_rows (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {vTree : Term} {hints : Hints} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig (.definition vTree hints) rs)
+    (ev : ConstCheckEv P sig (some vTree) false) :
+    (extendDef P hP hrows ev).rows = P.rows ++ rs := rfl
+
+/-- Structural predecessor extension for safe theorems and safe opaque constants. -/
+noncomputable def extendOpaque (P : Pred) {before : List Entry} (hP : P.rows = logical before)
     {sig : Signature} {vTree : Term} {isThm : Bool} {rs : List Row}
     (hrows : RowsOfSafeConst before sig .opaque rs)
-    (ev : ConstCheckEv P sig (some vTree) isThm) :
-    ∃ P' : Pred, P'.rows = P.rows ++ rs := by
-  obtain ⟨h1, h2, h3, rfl⟩ := hrows
-  obtain ⟨v, hv⟩ := ev.valOk vTree rfl
-  exact extend_const_aux P hP ⟨h1, h2, h3, rfl⟩ (.opaque ev.A)
-    (EntryWF.opaque hv.typing_nil ⟨ev.u, ev.tyOk.typing_nil⟩)
-    (fun ℓ η => by cases η with | there η₀ => exact .inl ⟨η₀, rfl⟩)
+    (ev : ConstCheckEv P sig (some vTree) isThm) : Pred :=
+  extendConstAux P hP hrows (.opaque ev.A)
+    (by
+      obtain ⟨v, hv⟩ := ev.valOk vTree rfl
+      exact EntryWF.opaque hv.typing_nil ⟨ev.u, ev.tyOk.typing_nil⟩)
+    (fun _ η => by cases η with | there η₀ => exact .inl ⟨η₀, rfl⟩)
     (fun h => by cases h)
     (.inr (.inr rfl))
     (fun _ => rowReadsT_new_opaque P ev)
+
+theorem extendOpaque_ζ (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {vTree : Term} {isThm : Bool} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig .opaque rs)
+    (ev : ConstCheckEv P sig (some vTree) isThm) :
+    (extendOpaque P hP hrows ev).ζ = P.ζ.snoc (.const .opaque sig.params.length) := rfl
+
+theorem extendOpaque_E (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {vTree : Term} {isThm : Bool} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig .opaque rs)
+    (ev : ConstCheckEv P sig (some vTree) isThm) :
+    (extendOpaque P hP hrows ev).E = P.E.snoc (.opaque ev.A) := rfl
+
+theorem extendOpaque_pre (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {vTree : Term} {isThm : Bool} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig .opaque rs)
+    (ev : ConstCheckEv P sig (some vTree) isThm) :
+    (extendOpaque P hP hrows ev).pre = P.pre.step := rfl
+
+theorem extendOpaque_ρ (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {vTree : Term} {isThm : Bool} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig .opaque rs)
+    (ev : ConstCheckEv P sig (some vTree) isThm) :
+    (extendOpaque P hP hrows ev).ρ =
+      P.ρ.snocConst (.opaque ev.A) sig.name (fresh_of_rowsOfSafeConst P hP hrows) := rfl
+
+theorem extendOpaque_rows (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {sig : Signature} {vTree : Term} {isThm : Bool} {rs : List Row}
+    (hrows : RowsOfSafeConst before sig .opaque rs)
+    (ev : ConstCheckEv P sig (some vTree) isThm) :
+    (extendOpaque P hP hrows ev).rows = P.rows ++ rs := rfl
 
 /-- Flagged single declarations contribute no logical rows. -/
 theorem logical_single_flagged {before : List Entry} {d : Decl} {sig : Signature} {k : Kind}
