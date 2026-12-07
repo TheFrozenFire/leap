@@ -220,12 +220,12 @@ A `Checkpoint` is held by the caller, not by the input, and is consumed by rollb
 
 | Field | Set at `Cp` to | Read at `Cm` | Read at `Rb` | Clause of `Rep` |
 |---|---|---|---|---|
-| `owner` | a fresh identity from the process-wide counter `CHECKPOINTS` (`:8-14`, `:498`) | compared with `Input.transaction` (`owns_checkpoint`, `:522-528`) | same | The open tokens' owners are distinct, and the innermost one's is `Input.transaction`. |
+| `owner` | a fresh identity from the process-wide counter `CHECKPOINTS` (`:8-14`, `:497`) | compared with `Input.transaction` (`owns_checkpoint`, `:522-528`) | same | The open tokens' owners are distinct, and the innermost one's is `Input.transaction`. |
 | `parent` | the previous `Input.transaction` (`:508`) | becomes `Input.transaction` (`:551`) | same (`:593`) | The tokens form a chain by `parent`, in the order of the model's marks. |
-| `terms`, `names` | the arenas' counts after the freeze (`:511-512`) | – | the rewind targets (`:573,575`) | The arenas at these counts are the arenas at the mark; they are prefixes of the current ones. |
-| `dependencies`, `dependency_undo` | the lengths of the mark memo and of the undo list (`:513-514`) | – | bound the undo and the truncation (`:579-585`) | The undo list above this length records exactly the marks set since. |
-| `count`, `string_package` | the input's values (`:515-516`) | – | restored (`:588-589`) | Equal to the values at the mark. |
-| `views` | the views' mark (`:507,517`) | closes a module when its `current` is none (`:535,548`) | restored (`:590`) | Idle for the session milestones. |
+| `terms`, `names` | the arenas' counts after the freeze (`:512-513`) | – | the rewind targets (`:573,575`) | The arenas at these counts are the arenas at the mark; they are prefixes of the current ones. |
+| `dependencies`, `dependency_undo` | the lengths of the mark memo and of the undo list (`:514-515`) | – | bound the undo and the truncation (`:579-585`) | The undo list above this length records exactly the marks set since. |
+| `count`, `string_package` | the input's values (`:516-517`) | – | restored (`:588-589`) | Equal to the values at the mark. |
+| `views` | the views' mark (`:507,518`) | closes a module when its `current` is none (`:535,548`) | restored (`:590`) | Idle for the session milestones. |
 
 `CHECKPOINTS` is the one piece of state shared between inputs in scope. Its only clause is that it never returns an identity twice (`next_checkpoint`, `:11-14`), which the simulation of checkpoint uses for the distinctness above.
 
