@@ -464,7 +464,7 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
             let value = value.borrow().get().expect("an assignment");
             match kind {
                 0 => assert_eq!(to_expr(&mut rt.host, value).unwrap(), prop),
-                1 => assert!(lean_rt::name::name_eq(value.field(1), mvar_name(&mut rt.host, ids[2]).borrow().erase())),
+                1 => assert!(lean_rt::name::eq(value.field(1).downcast().unwrap(), mvar_name(&mut rt.host, ids[2]).borrow())),
                 _ => assert_eq!(super::super::handles::to_level(&mut rt.host, value).unwrap(), crate::level::Level(0)),
             }
         }

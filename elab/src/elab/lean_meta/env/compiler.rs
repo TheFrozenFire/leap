@@ -86,8 +86,9 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
         }
         let state = state(rt, env_ext, version)?;
         let local = state.ref_handle().field(1).downcast().map_err(Trap)?;
-        let entry = super::super::phm::phm_find::<Any, Any, _>(local, lean_rt::name::name_hash(name), |other| {
-            Ok::<_, lean_rt::interp::Trap>(lean_rt::name::name_eq(name, other))
+        let name_typed = name.downcast::<lean::Name>().map_err(Trap)?;
+        let entry = super::super::phm::phm_find::<Any, Any, _>(local, lean_rt::name::hash(name_typed), |other| {
+            Ok::<_, lean_rt::interp::Trap>(other.downcast::<lean::Name>().is_ok_and(|o| lean_rt::name::eq(name_typed, o)))
         })?;
         Ok(match entry {
             Some((_, value)) => some_obj(value.to_owned()),
@@ -264,10 +265,13 @@ mod tests {
                 struct Names;
                 impl super::super::super::phm::Keys<Any> for Names {
                     type Error = lean_rt::interp::Trap;
-                    fn hash(&mut self, n: Ref) -> R<u64> { Ok(lean_rt::name::name_hash(n)) }
-                    fn equal(&mut self, a: Ref, b: Ref) -> R<bool> { Ok(lean_rt::name::name_eq(a, b)) }
+                    fn hash(&mut self, n: Ref) -> R<u64> { Ok(lean_rt::name::hash(n.downcast().map_err(Trap)?)) }
+                    fn equal(&mut self, a: Ref, b: Ref) -> R<bool> {
+                        Ok(lean_rt::name::eq(a.downcast().map_err(Trap)?, b.downcast().map_err(Trap)?))
+                    }
                 }
-                let map = super::super::super::phm::phm_insert::<Any, Any, _>(&mut Names, local_state, lean_rt::name::name_hash(local.borrow()), 1, local.clone(), entry).unwrap().erase();
+                let local_hash = lean_rt::name::hash(local.borrow().downcast::<lean::Name>().unwrap());
+                let map = super::super::super::phm::phm_insert::<Any, Any, _>(&mut Names, local_state, local_hash, 1, local.clone(), entry).unwrap().erase();
                 let next = Obj::ctor(0, [exported.ref_handle().field(0).to_owned(), map], 0);
                 let version = set_version(rt, exts_ref, envext, next).unwrap();
                 let mut kernel = env.borrow().field(0).field(0).copy_ctor();

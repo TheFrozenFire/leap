@@ -1722,7 +1722,7 @@ pub(super) fn import_obj(module: Obj, all: bool, exported: bool, meta: bool) -> 
 fn module_indices<C: Core>(rt: &mut Rt<H<C>>) -> &FxHashMap<String, usize> {
     if rt.host.exts.module_indices.is_empty() {
         rt.host.exts.module_indices = rt.host.im.modules().iter().enumerate()
-            .map(|(i, m)| (lean_rt::name::name_string(m.name), i))
+            .map(|(i, m)| (lean_rt::name::to_string(m.name), i))
             .filter(|(n, _)| !super::is_build_module(n))
             .collect();
     }
@@ -5325,8 +5325,9 @@ fn name_text(n: Ref<'_>) -> String {
 /// The entries (borrowed) of the extension named `name` (borrowed) among the `RecordEntry`s `es` (borrowed; an
 /// extension's name and its entry), as the extension's state adds them.
 fn entries_of<'a>(es: Ref<'a>, name: Ref<'_>) -> Vec<Ref<'a>> {
+    let Ok(name) = name.downcast::<lean::Name>() else { return Vec::new(); };
     (0..es.array_size()).map(|k| es.array_get(k))
-        .filter(|r| lean_rt::name::name_eq(r.field(0), name))
+        .filter(|r| r.field(0).downcast::<lean::Name>().is_ok_and(|n| lean_rt::name::eq(n, name)))
         .map(|r| r.field(1))
         .collect()
 }
@@ -7568,7 +7569,7 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, nam
     if matches!(keys, DeclarationKeys::OrderedPairs) {
         for j in 0..n {
             let entry = entries.array_get(j);
-            if lean_rt::name::name_eq(entry.field(0), name) {
+            if lean_rt::name::name_quick_cmp(entry.field(0), name).is_eq() {
                 return Ok(Lookup::Imported(Some(Constant::of(entry))));
             }
         }
@@ -9696,7 +9697,7 @@ mod import_tests {
                         assert_eq!(x.array_size(), y.array_size());
                         for j in 0..x.array_size() {
                             let (a, b) = (x.array_get(j), y.array_get(j));
-                            assert!(lean_rt::name::name_eq(a.field(0), b.field(0)));
+                            assert!(lean_rt::name::eq(a.field(0).downcast().unwrap(), b.field(0).downcast().unwrap()));
                             assert!(a.field(1).same(b.field(1)));
                         }
                         assert!(rt.host.exts.registries[&f].input.ref_handle().same(cell.get_owned().borrow()));

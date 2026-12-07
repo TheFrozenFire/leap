@@ -67,10 +67,8 @@ pub fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
 #[cfg(test)]
 mod tests {
     use lean_rt::externs::Model;
-    use lean_rt::images::{Images, mk_name};
+    use lean_rt::images::Images;
     use lean_rt::interp::Own;
-    use lean_rt::name::name_string;
-    use lean_rt::obj::*;
     use lean_rt::region::module_data;
     use rustc_hash::{FxHashMap, FxHashSet};
 

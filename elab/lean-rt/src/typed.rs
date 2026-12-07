@@ -80,7 +80,7 @@ impl<T> Param for Ref<'_, T> {
     const PASS: Pass = Pass::Borrowed;
     #[inline(always)]
     unsafe fn take(x: u64) -> Self {
-        unsafe { Ref::from_raw(x as O).cast() }
+        unsafe { Ref::from_word(x).cast() }
     }
 }
 
@@ -88,22 +88,8 @@ impl<T> Param for Obj<T> {
     const PASS: Pass = Pass::Owned;
     #[inline(always)]
     unsafe fn take(x: u64) -> Self {
-        unsafe { Obj::from_raw(x as O).cast() }
+        unsafe { Obj::from_word(x).cast() }
     }
-}
-
-/// Argument `i` of a raw primitive's argument words `args`, borrowed while they are. The caller asserts that it is an
-/// object the call lends: a borrowed parameter, or an owned one the interpreter releases after the call.
-#[inline(always)]
-pub unsafe fn arg(args: &[u64], i: usize) -> Ref<'_> {
-    unsafe { Ref::from_raw(args[i] as O) }
-}
-
-/// Argument `i` of a raw primitive's argument words `args`, taken over. The caller asserts that it is an object the call
-/// passes owned and that it takes it once.
-#[inline(always)]
-pub unsafe fn take(args: &[u64], i: usize) -> Obj {
-    unsafe { Obj::from_raw(args[i] as O) }
 }
 
 /// A parameter type of a plain primitive (`prim!` without a signature): decoding an argument checks that it is one, so
@@ -245,12 +231,12 @@ impl<T> Give for Obj<T> {
 }
 
 /// A borrowed result (the runtime's `_borrowed` accessors): a value its caller borrows from an argument it lends.
-pub struct Lent(O);
+pub struct Lent(usize);
 
 impl Lent {
     #[inline(always)]
     pub fn of<T>(r: Ref<'_, T>) -> Lent {
-        Lent(r.raw())
+        Lent(r.addr())
     }
 }
 
@@ -329,7 +315,7 @@ pub trait Arg: Param {
 impl<T> Arg for Ref<'_, T> {
     #[inline(always)]
     fn word(self) -> u64 {
-        self.raw() as u64
+        self.addr() as u64
     }
 }
 
@@ -757,10 +743,9 @@ impl<H: Host> crate::interp::Rt<H> {
         }
         let r = if ir { self.call_ir(f, &words)? } else { self.call(f, &words)? };
         drop(lent);
-        let r = r as O;
-        if nullary { inc(r); }
-        // SAFETY: `f`'s result, an object (its declaration says), owned.
-        Ok(unsafe { Obj::from_raw(r) })
+        let p = std::ptr::with_exposed_provenance_mut(r as usize);
+        // SAFETY: `f`'s result, an object (its declaration says); nullary functions lend their cached constant.
+        Ok(if nullary { unsafe { Ref::from_raw(p) }.to_owned() } else { unsafe { Obj::from_raw(p) } })
     }
 
     /// [`Rt::call_fn`] of `f`'s IR, not the host's replacement of it: a replacement's path for the cases it leaves to

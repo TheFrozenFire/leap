@@ -158,44 +158,34 @@ impl<T> Obj<Array<T>> {
     #[inline(always)]
     pub fn empty() -> Obj<Array<T>> {
         // SAFETY: the literal is persistent, so the handle owns no count, and an empty array is an `Array T`.
-        unsafe { Obj::from_raw(empty_array_literal()).cast() }
+        unsafe { Persistent::empty_array().get().to_owned().cast() }
     }
     /// Replace element `i` of the array, made exclusive, by `v`, giving back the old value.
     #[inline]
     pub fn replace(&mut self, i: usize, v: Obj<T>) -> Obj<T> {
-        self.swap_at(i, v.erase())
+        std::mem::replace(&mut self.make_mut()[i], v)
     }
     /// Run `f` on element `i` of the array, made exclusive, and store what it gives.
     #[inline]
     pub fn update(&mut self, i: usize, f: impl FnOnce(Obj<T>) -> Obj<T>) {
-        let old = self.swap_at(i, Obj::scalar(0));
-        // The element holds no value of its type while `f` runs: unwinding out of it would leave the hole behind.
+        let slot = &mut self.make_mut()[i];
+        // SAFETY: scalar 0 holds the slot unread while `f` runs; unwinding aborts so no hole escapes.
+        let old = std::mem::replace(slot, unsafe { Obj::scalar(0).cast() });
         let guard = crate::obj::AbortOnUnwind;
         let new = f(old);
         std::mem::forget(guard);
-        drop(self.swap_at(i, new.erase()));
+        drop(std::mem::replace(slot, new));
     }
     /// Element `i` of the array, made exclusive, given to `f`, which gives the new value or an error, which drops the
     /// whole array.
     #[inline]
     pub fn try_update<E>(mut self, i: usize, f: impl FnOnce(Obj<T>) -> Result<Obj<T>, E>) -> Result<Self, E> {
-        let new = f(self.swap_at(i, Obj::scalar(0)))?;
-        drop(self.swap_at(i, new.erase()));
+        let slot = &mut self.make_mut()[i];
+        // SAFETY: scalar 0 holds the slot unread while `f` runs; on `Err`, `self` is dropped whole.
+        let old = std::mem::replace(slot, unsafe { Obj::scalar(0).cast() });
+        let new = f(old)?;
+        drop(std::mem::replace(&mut self.make_mut()[i], new));
         Ok(self)
-    }
-    /// Element `i` of the array, made exclusive, at its type, `v` (which need not have it) in its place.
-    #[inline]
-    fn swap_at(&mut self, i: usize, v: Obj) -> Obj<T> {
-        assert!(i < self.borrow().len(), "an element of the array");
-        let a = std::mem::replace(self.untyped(), Obj::scalar(0)).into_raw();
-        // SAFETY: `exclusive` gives the array, or its copy, exclusive and with its elements, `i` among them; the old
-        // element is an `Array T`'s.
-        unsafe {
-            let a = crate::containers::exclusive_array(a, 0);
-            let old = std::mem::replace(&mut *array_data(a).add(i), v.into_raw());
-            *self.untyped() = Obj::from_raw(a);
-            Obj::from_raw(old).cast()
-        }
     }
     /// Replace element `i` of the array, made exclusive, releasing the old value.
     pub fn put(&mut self, i: usize, v: Obj<T>) {
@@ -207,17 +197,16 @@ impl<'a, T: 'a> Ref<'a, Array<T>> {
     /// The elements, borrowed as long as the array is.
     #[inline(always)]
     pub fn as_slice(self) -> &'a [Ref<'a, T>] {
-        // SAFETY: the array's elements, each a `T` it holds while borrowed; `Ref` is a transparent object pointer.
-        unsafe { std::slice::from_raw_parts(array_data(self.raw()) as *const Ref<'a, T>, self.len()) }
+        let slice = self.erase().children_slice();
+        // SAFETY: `Ref<'a, T>` is `#[repr(transparent)]` over `Ref<'a>`, and each element of `Array<T>` is a `T`.
+        unsafe { std::mem::transmute::<&'a [Ref<'a>], &'a [Ref<'a, T>]>(slice) }
     }
 }
 
 impl<'a, T> Ref<'a, Array<T>> {
     #[inline(always)]
     pub fn len(self) -> usize {
-        #[cfg(feature = "rc-check")]
-        assert!(!is_scalar(self.raw()) && unsafe { tag(self.raw()) } == ARRAY, "an array view of another value");
-        unsafe { array_size(self.raw()) }
+        self.erase().array_size()
     }
     #[inline(always)]
     pub fn is_empty(self) -> bool {
@@ -235,7 +224,7 @@ impl<'a, T> Ref<'a, Array<T>> {
     #[inline(always)]
     fn at(self, i: usize) -> Ref<'a, T> {
         // SAFETY: an element of the array, a `T` it holds while borrowed.
-        unsafe { Ref::from_raw(*array_data(self.raw()).add(i)).cast() }
+        unsafe { self.erase().array_get(i).cast() }
     }
     /// `Array.binSearchAux`: an element between `lo` and `hi` (inclusive, `hi` below the size) that `compare` finds
     /// equal, halving the range by `compare`'s order.
@@ -305,8 +294,7 @@ impl<'a> ClosureView<'a> {
     }
     /// Its `i`th held argument, borrowed with the closure.
     pub fn arg(self, i: usize) -> Option<Ref<'a>> {
-        // SAFETY: one of the closure's held arguments, which the closure keeps.
-        (i < self.fixed()).then(|| unsafe { Ref::from_raw(*closure_args(self.0.raw()).add(i)) })
+        self.0.children_slice().get(i).copied()
     }
 }
 
@@ -332,7 +320,7 @@ impl<'a> Ref<'a, Nat> {
     /// The number when it is small (a boxed scalar).
     #[inline(always)]
     pub fn small(self) -> Option<usize> {
-        self.is_scalar().then(|| unbx(self.raw()))
+        self.is_scalar().then(|| self.erase().unbox())
     }
 
     /// The number modulo 2^64, as `UInt64.ofNat` and `USize.ofNat` (on 64-bit targets) take it; narrower wrapping
@@ -405,16 +393,12 @@ mod nat_tests {
 impl<'a> Ref<'a, Str> {
     #[inline(always)]
     pub fn as_str(self) -> &'a str {
-        #[cfg(feature = "rc-check")]
-        assert!(!is_scalar(self.raw()) && unsafe { tag(self.raw()) } == STRING, "a string view of another value");
-        unsafe { str_ref(self.raw()) }
+        self.erase().str()
     }
     /// The string's bytes, without the terminator.
     #[inline(always)]
     pub fn bytes(self) -> &'a [u8] {
-        #[cfg(feature = "rc-check")]
-        assert!(!is_scalar(self.raw()) && unsafe { tag(self.raw()) } == STRING, "a string view of another value");
-        unsafe { str_bytes(self.raw()) }
+        self.erase().str().as_bytes()
     }
 }
 
@@ -674,7 +658,7 @@ impl Obj<Bool> {
 impl<'a> Ref<'a, Bool> {
     #[inline(always)]
     pub fn get(self) -> bool {
-        unbx(self.raw()) != 0
+        self.erase().unbox() != 0
     }
 }
 
@@ -743,19 +727,19 @@ mod tests {
     #[test]
     fn io_result_moves_exclusive_fields_and_copies_shared_fields() {
         let child = Obj::ctor::<0>(0, [], 0);
-        let raw = child.borrow().raw();
-        let count = || unsafe { (*raw).rc };
+        let addr = child.borrow().addr();
+        let count = || child.borrow().ref_count();
         let exclusive = Obj::<IoResult<Any>>::ok(child.clone());
         assert_eq!(count(), 2);
         let value = exclusive.into_result().unwrap_or_else(|_| panic!("ok"));
-        assert_eq!(value.borrow().raw(), raw);
+        assert_eq!(value.borrow().addr(), addr);
         assert_eq!(count(), 2);
         drop(value);
 
         let shared = Obj::<IoResult<Any>>::ok(child.clone());
         let holder = shared.clone();
         let value = shared.into_result().unwrap_or_else(|_| panic!("ok"));
-        assert_eq!(holder.borrow().ok().expect("ok").raw(), raw);
+        assert_eq!(holder.borrow().ok().expect("ok").addr(), addr);
         assert_eq!(count(), 3);
         drop(value);
         drop(holder);
@@ -763,7 +747,7 @@ mod tests {
         let error = Obj::<IoResult<Any>>::error(child.clone().erase());
         let holder = error.clone();
         let value = match error.into_result() { Err(e) => e, Ok(_) => panic!("error") };
-        assert_eq!(holder.borrow().error().expect("error").raw(), raw);
+        assert_eq!(holder.borrow().error().expect("error").addr(), addr);
         assert_eq!(count(), 3);
         drop(value);
         drop(holder);
@@ -773,17 +757,17 @@ mod tests {
     #[test]
     fn array_extend_from_preserves_aliases_capacity_and_element_counts() {
         let child = Obj::ctor::<0>(0, [], 0);
-        let item = child.borrow().raw();
-        let count = || unsafe { (*item).rc };
+        let item = child.borrow().addr();
+        let count = || child.borrow().ref_count();
 
         let array = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
         let source = array.clone();
-        let original = source.borrow().raw();
+        let original = source.borrow().addr();
         let appended = array.extend_from(source.borrow());
-        assert_ne!(appended.borrow().raw(), original);
+        assert_ne!(appended.borrow().addr(), original);
         assert_eq!(source.borrow().len(), 1);
         assert_eq!(appended.borrow().len(), 2);
-        assert!(appended.borrow().iter().all(|value| value.raw() == item));
+        assert!(appended.borrow().iter().all(|value| value.addr() == item));
         assert_eq!(count(), 4);
         drop(source);
         drop(appended);
@@ -793,7 +777,7 @@ mod tests {
         let held = array.clone();
         let source = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
         let appended = array.extend_from(source.borrow());
-        assert_ne!(appended.borrow().raw(), held.borrow().raw());
+        assert_ne!(appended.borrow().addr(), held.borrow().addr());
         assert_eq!(held.borrow().len(), 1);
         assert_eq!(appended.borrow().len(), 2);
         assert_eq!(count(), 5);
@@ -803,10 +787,10 @@ mod tests {
         assert_eq!(count(), 1);
 
         let array = Obj::<Array<Any>>::array_of([child.clone()].into_iter()).push(child.clone());
-        let original = array.borrow().raw();
+        let original = array.borrow().addr();
         let source = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
         let appended = array.extend_from(source.borrow());
-        assert_eq!(appended.borrow().raw(), original);
+        assert_eq!(appended.borrow().addr(), original);
         assert_eq!(appended.borrow().len(), 3);
         assert_eq!(count(), 5);
         drop(source);
@@ -815,9 +799,9 @@ mod tests {
 
         let array = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
         let empty = Obj::<Array<Any>>::array_of(std::iter::empty());
-        let original = array.borrow().raw();
+        let original = array.borrow().addr();
         let unchanged = array.extend_from(empty.borrow());
-        assert_eq!(unchanged.borrow().raw(), original);
+        assert_eq!(unchanged.borrow().addr(), original);
         drop(unchanged);
         assert_eq!(count(), 1);
     }

@@ -1029,8 +1029,8 @@ impl Handles {
     }
 
     /// Whether `name` is the name the engine gave its metavariable `i`.
-    pub fn generated_mvar_name(&self, i: u32, name: Ref) -> bool {
-        self.generated_names[1].get(&i).is_some_and(|&o| lean_rt::name::name_eq(o.erase(), name))
+    pub fn generated_mvar_name(&self, i: u32, name: Ref<'_, lean_rt::views::Name>) -> bool {
+        self.generated_names[1].get(&i).is_some_and(|&o| lean_rt::name::eq(o, name))
     }
 
     /// Name a metavariable created by Lean's `MkBinding` from its caller's name generator.

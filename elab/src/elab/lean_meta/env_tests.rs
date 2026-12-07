@@ -379,7 +379,7 @@ fn parametric_attribute_queries_match_lean_for_both_export_orders() {
                         let actual = rt.call_values(f, mk_args()).unwrap();
                         assert_eq!(actual.borrow().is_scalar(), expected.borrow().is_scalar(), "{attr_name}");
                         if !actual.borrow().is_scalar() {
-                            assert!(lean_rt::name::name_eq(actual.borrow().field(0), expected.borrow().field(0)));
+                            assert!(lean_rt::name::eq(actual.borrow().field(0).downcast().unwrap(), expected.borrow().field(0).downcast().unwrap()));
                         }
                     }
                 }

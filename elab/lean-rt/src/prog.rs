@@ -234,8 +234,7 @@ fn small_nat(r: u64) -> Option<u64> {
 pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
     let mask = |bits: u8, x: u64| if bits == 64 { x } else { x & ((1u64 << bits) - 1) };
     let nat2 = |a: [u64; 2]| {
-        let (x, y) = (a[0] as O, a[1] as O);
-        if is_scalar(x) && is_scalar(y) { Some((unbx(x) as u64, unbx(y) as u64)) } else { None }
+        if a[0] & 1 == 1 && a[1] & 1 == 1 { Some((a[0] >> 1, a[1] >> 1)) } else { None }
     };
     match bi {
         Bi::NatAdd => nat2(a).and_then(|(x, y)| x.checked_add(y)).and_then(small_nat),
@@ -244,14 +243,13 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         Bi::NatDiv => nat2(a).and_then(|(x, y)| small_nat(if y == 0 { 0 } else { x / y })),
         Bi::NatMod => nat2(a).and_then(|(x, y)| small_nat(if y == 0 { x } else { x % y })),
         Bi::NatEq => {
-            let (x, y) = (a[0] as O, a[1] as O);
-            if is_scalar(x) || is_scalar(y) { Some((x == y) as u64) } else { None }
+            if a[0] & 1 == 1 || a[1] & 1 == 1 { Some((a[0] == a[1]) as u64) } else { None }
         }
         Bi::NatLt => nat2(a).map(|(x, y)| (x < y) as u64),
         Bi::NatLe => nat2(a).map(|(x, y)| (x <= y) as u64),
         Bi::NameEq | Bi::NameLt | Bi::NameCmp | Bi::NameLexLt | Bi::NameLexCmp => {
             // SAFETY: a name builtin's arguments are two names, borrowed for the call.
-            let (x, y): (Ref<'_, crate::views::Name>, Ref<'_, crate::views::Name>) = unsafe { (Ref::from_raw(a[0] as O).cast(), Ref::from_raw(a[1] as O).cast()) };
+            let (x, y): (Ref<'_, crate::views::Name>, Ref<'_, crate::views::Name>) = unsafe { (Ref::from_word(a[0]).cast(), Ref::from_word(a[1]).cast()) };
             let code = |o: std::cmp::Ordering| match o {
                 std::cmp::Ordering::Less => 0,
                 std::cmp::Ordering::Equal => 1,
@@ -267,13 +265,16 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         }
         Bi::JsonString => {
             // SAFETY: the builtin's arguments, its accumulator and input, given owned.
-            let (acc, input) = unsafe { (Obj::from_raw(a[0] as O), Obj::from_raw(a[1] as O)) };
+            let (acc, input) = unsafe { (Obj::from_word(a[0]), Obj::from_word(a[1])) };
             Some(crate::prims::json::string_body(acc, input).into_raw() as u64)
         }
         Bi::NameStr | Bi::NameNum => {
             // SAFETY: the builtin hands over a `Name` and a `Str` or `Nat`.
-            let (p, c) = unsafe { (Obj::from_raw(a[0] as O).cast(), Obj::from_raw(a[1] as O)) };
-            Some(unsafe { if bi == Bi::NameStr { crate::name::str_node(p, c.cast()) } else { crate::name::num_node(p, c.cast()) } }.into_raw() as u64)
+            Some(unsafe {
+                let p = Obj::from_word(a[0]).cast();
+                let c = Obj::from_word(a[1]);
+                if bi == Bi::NameStr { crate::name::str_node(p, c.cast()) } else { crate::name::num_node(p, c.cast()) }
+            }.into_raw() as u64)
         }
         Bi::Add(b) => Some(mask(b, a[0].wrapping_add(a[1]))),
         Bi::Sub(b) => Some(mask(b, a[0].wrapping_sub(a[1]))),
@@ -291,15 +292,17 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         Bi::MixHash => Some(crate::name::mix_hash(a[0], a[1])),
         Bi::PtrAddr => Some(a[1]),
         Bi::ExprData | Bi::ExprHash => {
-            let o = a[0] as O;
-            if unsafe { tag(o) } != EXTERNAL {
-                let data = unsafe { *(ctor_scalar(o, ctor_num_objs(o), 0) as *const u64) };
+            let r = unsafe { Ref::from_word(a[0]) };
+            if !r.is_external() {
+                let data = r.scalar_field::<u64>(r.num_objs(), 0);
                 Some(if bi == Bi::ExprHash { data as u32 as u64 } else { data })
             } else { None }
         }
         Bi::ExprMkAppData => Some(expr_app_data(a[0], a[1])),
-        Bi::ArraySize => Some(bx(unsafe { array_size(a[1] as O) }) as u64),
-        Bi::ArrayUSize => Some(unsafe { array_size(a[1] as O) } as u64),
+        Bi::ArraySize | Bi::ArrayUSize => {
+            let n = unsafe { Ref::from_word(a[1]) }.array_size();
+            Some(if bi == Bi::ArraySize { bx(n) as u64 } else { n as u64 })
+        }
         _ => unreachable!("{bi:?} is not a scalar inline form"),
     }
 }
@@ -310,70 +313,52 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
 pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
     match bi {
         Bi::Get { owned, usize } => {
-            let i = if usize { a[2] as usize } else { unbx(a[2] as O) };
-            let x = unsafe { array_get(a[1] as O, i) };
-            if owned {
-                inc(x);
-            }
-            Some(x as u64)
+            let i = if usize { a[2] as usize } else { (a[2] >> 1) as usize };
+            let x = unsafe { Ref::from_word(a[1]) }.array_get(i);
+            Some(if owned { x.to_owned().into_raw() as u64 } else { x.addr() as u64 })
         }
         Bi::GetD { owned } => {
-            let (d, arr, i) = (a[1] as O, a[2] as O, a[3] as O);
-            let i = if is_scalar(i) { unbx(i) } else { usize::MAX };
-            if i < unsafe { array_size(arr) } {
-                let x = unsafe { array_get(arr, i) };
-                if owned {
-                    inc(x);
-                }
-                Some(x as u64)
+            let i = if a[3] & 1 == 1 { (a[3] >> 1) as usize } else { usize::MAX };
+            let arr = unsafe { Ref::from_word(a[2]) };
+            if i < arr.array_size() {
+                let x = arr.array_get(i);
+                Some(if owned { x.to_owned().into_raw() as u64 } else { x.addr() as u64 })
             } else if owned {
                 // `Array.get!Internal` reports the panic: the primitive's path.
                 None
             } else {
-                Some(d as u64)
+                Some(a[1])
             }
         }
-        Bi::Push => unsafe {
-            let r = crate::containers::exclusive_array(a[1] as O, 1);
-            let n = array_size(r);
-            *array_data(r).add(n) = a[2] as O;
-            set_array_size(r, n + 1);
-            Some(r as u64)
-        },
-        Bi::Set { usize } => unsafe {
-            let (arr, v) = (a[1] as O, a[3] as O);
-            let i = if usize { a[2] as usize } else if is_scalar(a[2] as O) { unbx(a[2] as O) } else { usize::MAX };
-            if i >= array_size(arr) {
-                dec(v);
-                return Some(arr as u64);
-            }
-            let r = crate::containers::exclusive_array(arr, 0);
-            let p = array_data(r).add(i);
-            dec(*p);
-            *p = v;
-            Some(r as u64)
-        },
+        Bi::Push => {
+            let (arr, v): (Obj<crate::view::Array<Any>>, Obj) = unsafe { (Obj::from_word(a[1]).cast(), Obj::from_word(a[2])) };
+            Some(arr.push(v).into_raw() as u64)
+        }
+        Bi::Set { usize } => {
+            let i = if usize { a[2] as usize } else if a[2] & 1 == 1 { (a[2] >> 1) as usize } else { usize::MAX };
+            let (arr, v): (Obj<crate::view::Array<Any>>, Obj) = unsafe { (Obj::from_word(a[1]).cast(), Obj::from_word(a[3])) };
+            Some(arr.set(i, v).into_raw() as u64)
+        }
         Bi::Swap => {
-            let (i, j) = (a[2] as O, a[3] as O);
-            if !is_scalar(i) || !is_scalar(j) {
+            if a[2] & 1 == 0 || a[3] & 1 == 0 {
                 return None;
             }
-            Some(crate::containers::swap_core(a[1] as O, unbx(i), unbx(j)) as u64)
+            let arr: Obj<crate::view::Array<Any>> = unsafe { Obj::from_word(a[1]).cast() };
+            Some(arr.swap((a[2] >> 1) as usize, (a[3] >> 1) as usize).into_raw() as u64)
         }
-        Bi::ArrayInsert => unsafe {
-            let (i, arr, j) = (a[0] as O, a[1] as O, a[2] as O);
-            if !is_scalar(i) || !is_scalar(j) { return None; }
-            let (i, j) = (unbx(i), unbx(j));
-            if i >= j { return Some(arr as u64); }
-            if j >= array_size(arr) { return None; }
-            let r = crate::containers::exclusive_array(arr, 0);
-            let data = array_data(r);
-            let value = *data.add(j);
-            std::ptr::copy(data.add(i), data.add(i + 1), j - i);
-            *data.add(i) = value;
-            Some(r as u64)
-        },
-        Bi::RefGet | Bi::RefTake => Some(unsafe { read_ref(a[2] as O, bi == Bi::RefTake) } as u64),
+        Bi::ArrayInsert => {
+            if a[0] & 1 == 0 || a[2] & 1 == 0 { return None; }
+            let (i, j) = ((a[0] >> 1) as usize, (a[2] >> 1) as usize);
+            if i >= j { return Some(a[1]); }
+            // SAFETY: `a[1]` is an owned array; if `j` is out of bounds we hand it back untouched via `into_raw`.
+            let arr: Obj<crate::view::Array<Any>> = unsafe { Obj::from_word(a[1]).cast() };
+            if j >= arr.borrow().len() {
+                let _ = arr.into_raw();
+                return None;
+            }
+            Some(arr.rotate_insert(i, j).into_raw() as u64)
+        }
+        Bi::RefGet | Bi::RefTake => Some(unsafe { Ref::from_word(a[2]) }.read_ref_cell(bi == Bi::RefTake).into_raw() as u64),
         Bi::RefPut => None,
         _ => unreachable!("{bi:?} is a scalar inline form"),
     }
@@ -580,8 +565,8 @@ impl Fl<'_> {
                 Instr::SSet(x, nn, off, y, ty) => {
                     self.op(Op::SSet { x: *x, n: *nn, off: *off, y: *y, sc: sc(ty) });
                 }
-                Instr::Inc(x, k, _) => self.inc(start, *x, *k),
-                Instr::Dec(x, _, _) => self.dec(start, *x),
+                Instr::Inc(x, k, _) => self.emit_inc(start, *x, *k),
+                Instr::Dec(x, _, _) => self.emit_dec(start, *x),
                 Instr::Del(x) => {
                     self.op(Op::Del { x: *x });
                 }
@@ -692,7 +677,7 @@ impl Fl<'_> {
     }
 
     /// `inc x k`, fused with the operation before it: the projection defining `x`, or other increments.
-    fn inc(&mut self, start: u32, x: u32, k: u32) {
+    fn emit_inc(&mut self, start: u32, x: u32, k: u32) {
         let end = self.p.args.len() as u32;
         match self.last(start) {
             Some(Op::Proj { x: px, i, y }) if px == x => self.replace_last(Op::ProjInc { x, i, y, n: k }),
@@ -711,7 +696,7 @@ impl Fl<'_> {
     }
 
     /// `dec x`, fused with decrements before it.
-    fn dec(&mut self, start: u32, x: u32) {
+    fn emit_dec(&mut self, start: u32, x: u32) {
         let end = self.p.args.len() as u32;
         match self.last(start) {
             Some(Op::ProjInc { x: result, i, y, n }) if x == y && result != y && n > 0 => {
@@ -969,7 +954,7 @@ mod tests {
                     let initial: Vec<_> = (0..n).map(Obj::scalar).collect();
                     let original = Obj::array(initial.iter().cloned());
                     let held = original.clone();
-                    let actual = unsafe { Obj::from_raw(eval_bi_obj(Bi::ArrayInsert, &[bx(i) as u64, original.into_raw() as u64, bx(j) as u64]).unwrap() as O) };
+                    let actual = unsafe { Obj::from_word(eval_bi_obj(Bi::ArrayInsert, &[bx(i) as u64, original.into_raw() as u64, bx(j) as u64]).unwrap()) };
                     let mut expected: Vec<_> = (0..n).collect();
                     if i < j { let v = expected.remove(j); expected.insert(i, v); }
                     assert_eq!(actual.borrow().array_size(), n);
@@ -988,7 +973,7 @@ mod tests {
         let b = Obj::string("b");
         let original = Obj::array([a.clone(), b.clone(), a.clone()].into_iter());
         let held = original.clone();
-        let actual = unsafe { Obj::from_raw(eval_bi_obj(Bi::ArrayInsert, &[bx(0) as u64, original.into_raw() as u64, bx(2) as u64]).unwrap() as O) };
+        let actual = unsafe { Obj::from_word(eval_bi_obj(Bi::ArrayInsert, &[bx(0) as u64, original.into_raw() as u64, bx(2) as u64]).unwrap()) };
         assert_eq!([actual.borrow().array_get(0).addr(), actual.borrow().array_get(1).addr(), actual.borrow().array_get(2).addr()], [a.borrow().addr(), a.borrow().addr(), b.borrow().addr()]);
         assert_eq!([held.borrow().array_get(0).addr(), held.borrow().array_get(1).addr(), held.borrow().array_get(2).addr()], [a.borrow().addr(), b.borrow().addr(), a.borrow().addr()]);
         assert_eq!(a.borrow().ref_count(), 5);

@@ -1018,7 +1018,7 @@ fn in_zeta_delta_set<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetaContext
         return Ok(false);
     }
     let ids = lean_rt::calls::zeta_delta_fvars(rt, mctx.to_owned())?;
-    Ok(ids.borrow().iter().any(|x| lean_rt::name::name_eq(x.erase(), id.erase())))
+    Ok(ids.borrow().iter().any(|x| lean_rt::name::eq(x, id)))
 }
 
 /// `Meta.State.zetaDeltaFVarIds` of the state `sref` extended by `ids` (`Leap.addZetaDeltaFVarIds`).
@@ -3706,7 +3706,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 mod expression_tests {
     use super::*;
     use super::handles::tags;
-    use lean_rt::typed::arg;
     use crate::meta::Transparency;
 
     #[test]

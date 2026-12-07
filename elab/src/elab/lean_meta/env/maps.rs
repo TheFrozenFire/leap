@@ -1,7 +1,7 @@
 //! Name-keyed staged maps: imported hash buckets and a persistent map of local entries.
 #![forbid(unsafe_code)]
 use super::*;
-use lean_rt::name::{name_eq, name_hash};
+use lean_rt::name::{eq as name_eq, hash as name_hash};
 
 const CONTAINS: &str = "Lean.SMap.contains._at_.Lean.isClass.spec_0";
 const FIND: [&str; 2] = [
@@ -16,7 +16,7 @@ fn imported<'a>(map: Ref<'a, lean::HashMapRaw<lean::Name, Any>>, key: Ref<'_, le
     let index = ((fold ^ (fold >> 16)) as usize) & (buckets.len() - 1);
     let Some(mut list) = buckets.get(index) else { return None };
     while let lean::AssocListView::Cons(c) = list.view() {
-        if name_eq(c.key().erase(), key.erase()) { return Some(c.value()); }
+        if name_eq(c.key(), key) { return Some(c.value()); }
         list = c.tail();
     }
     None
@@ -24,13 +24,13 @@ fn imported<'a>(map: Ref<'a, lean::HashMapRaw<lean::Name, Any>>, key: Ref<'_, le
 
 #[inline]
 fn local<'a>(map: Ref<'a, lean::PersistentHashMap<lean::Name, Any>>, key: Ref<'_, lean::Name>, hash: u64) -> Option<Ref<'a>> {
-    super::super::phm::phm_find(map, hash, |other| Ok::<_, std::convert::Infallible>(name_eq(key.erase(), other.erase())))
+    super::super::phm::phm_find(map, hash, |other| Ok::<_, std::convert::Infallible>(name_eq(key, other)))
         .unwrap().map(|(_, value)| value)
 }
 
 #[inline]
 fn lookup<'a>(map: Ref<'a, lean::SMap<lean::Name, Any>>, key: Ref<'_, lean::Name>) -> Option<Ref<'a>> {
-    let hash = name_hash(key.erase());
+    let hash = name_hash(key);
     if map.field0() {
         imported(map.field1(), key, hash)
     } else {
@@ -147,7 +147,7 @@ fn contains<C: Core, const BOXED: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
     };
     let map = map.downcast::<lean::SMap<lean::Name, Any>>().map_err(Trap)?;
     let key = key.downcast::<lean::Name>().map_err(Trap)?;
-    let hash = name_hash(key.erase());
+    let hash = name_hash(key);
     let found = imported(map.field1(), key, hash).is_some()
         || (!map.field0() && local(map.field2(), key, hash).is_some());
     Ok(if BOXED { Obj::scalar(found as usize).into_raw() as u64 } else { found as u64 })

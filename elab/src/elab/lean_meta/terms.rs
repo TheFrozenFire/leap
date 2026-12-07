@@ -261,7 +261,7 @@ pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: E, xs: &[E]) -> R<Obj<lean::Expr
         }
         if let Some((t, id)) = variable(rt, m)? {
             for i in (0..n).rev() {
-                if keys[i].is_some_and(|(k, x)| k == t && lean_rt::name::name_eq(x.erase(), id.erase())) {
+                if keys[i].is_some_and(|(k, x)| k == t && lean_rt::name::eq(x, id)) {
                     return Ok(Some(mk_bvar(rt, off as usize + n - i - 1)?));
                 }
             }
@@ -298,7 +298,7 @@ pub fn level_eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref<lean::Level>, b: Ref<lean::Le
         return Ok(false);
     }
     match (fa, fb) {
-        (LevelFields::Name(x), LevelFields::Name(y)) => Ok(lean_rt::name::name_eq(x.erase(), y.erase())),
+        (LevelFields::Name(x), LevelFields::Name(y)) => Ok(lean_rt::name::eq(x, y)),
         (LevelFields::Levels(xs), LevelFields::Levels(ys)) => {
             for (x, y) in xs.into_iter().zip(ys) {
                 if !level_eq(rt, x, y)? {
@@ -326,7 +326,7 @@ fn levels_eq<C: Core>(rt: &mut Rt<H<C>>, mut a: Ref<List<lean::Level>>, mut b: R
 }
 
 fn name_eq(x: Ref<lean::Name>, y: Ref<lean::Name>) -> bool {
-    lean_rt::name::name_eq(x.erase(), y.erase())
+    lean_rt::name::eq(x, y)
 }
 
 /// Structural equality of terms on Lean objects: `Expr.equal` with `binders`, `Expr.eqv` (binder names and
@@ -1074,7 +1074,7 @@ mod tests {
 
     fn setup(target: Ref<lean::Expr>) -> (Rt<FindHost>, Obj) {
         let mut rt = Rt::new(FindHost { target: target.addr(), skip: 0, extended: false, visited: Vec::new() });
-        let f = rt.fun_id(lean_rt::name::mk_name_str(bx(0), "findPredicate"));
+        let f = rt.fun_id_of(Obj::<lean::Name>::of_str("findPredicate").borrow());
         let typed = predicate();
         rt.fns[f as usize].kind = Kind::Prim(typed.imp, Own::Decl);
         let p = Obj::closure(f, 1);

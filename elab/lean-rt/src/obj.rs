@@ -1184,6 +1184,11 @@ impl Obj {
     pub unsafe fn from_raw(o: O) -> Obj {
         Obj(o, std::marker::PhantomData)
     }
+    /// Take over an owned reference encoded as a machine word.
+    #[inline(always)]
+    pub unsafe fn from_word(w: u64) -> Obj {
+        Obj(std::ptr::with_exposed_provenance_mut(w as usize), std::marker::PhantomData)
+    }
     /// The scalar `n`, boxed.
     #[inline(always)]
     pub fn scalar(n: usize) -> Obj {
@@ -1688,6 +1693,11 @@ impl<'a> Ref<'a> {
     pub unsafe fn from_raw(o: O) -> Ref<'a> {
         Ref(o, std::marker::PhantomData)
     }
+    /// Borrow a reference encoded as a machine word for `'a`, during which its owner keeps it.
+    #[inline(always)]
+    pub unsafe fn from_word(w: u64) -> Ref<'a> {
+        Ref(std::ptr::with_exposed_provenance_mut(w as usize), std::marker::PhantomData)
+    }
     /// The boxed scalar `n`, which no owner keeps.
     #[inline(always)]
     pub fn scalar(n: usize) -> Ref<'static> {
@@ -1887,6 +1897,10 @@ impl<'a, T> Ref<'a, T> {
     /// Make the counts of the object and of every object it reaches atomic, for references on other threads.
     pub fn mark_mt(self) {
         mark_mt(self.0)
+    }
+    /// [`mark_persistent`] this value and everything it reaches.
+    pub fn mark_persistent(self) {
+        mark_persistent(self.0)
     }
     /// The header tag of an object.
     #[inline(always)]
