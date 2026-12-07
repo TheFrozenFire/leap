@@ -3964,11 +3964,6 @@ fn advance_macro_scope(next: Ref<'_, lean_rt::view::Nat>) -> lean_rt::interp::R<
     Ok(())
 }
 
-/// A raw result word the caller owns, as an owned value.
-fn owned(r: lean_rt::interp::R<u64>) -> lean_rt::interp::R<Obj> {
-    r.map(|o| unsafe { Obj::from_raw(o as O) })
-}
-
 /// Content identities of the resolved runtime images, including their region dependencies.
 pub fn cache_inputs<C: Core>() -> Vec<[u8; 32]> {
     let Some(mut m) = Meta::<C>::enter_alone() else { return Vec::new() };

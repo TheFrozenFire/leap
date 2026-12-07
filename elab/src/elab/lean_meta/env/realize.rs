@@ -810,18 +810,18 @@ pub(super) fn with_core_environment<C: Core>(rt: &mut Rt<H<C>>, state: super::Co
 /// Lean code's `addDecl` on the value `env` (borrowed) of a saved environment (`Environment.importEnv?`, the
 /// environment after import, or a realization's): Lean's environments are values, so `add` adds to that
 /// environment's declaration-time context, and the environment it returns (`Except.ok`) is a branch of its own.
-pub(super) fn add_to_saved<C: Core>(rt: &mut Rt<H<C>>, env: super::Env<'_>, add: impl FnOnce(&mut Rt<H<C>>) -> R<u64>) -> R<u64> {
+pub(super) fn add_to_saved<C: Core>(rt: &mut Rt<H<C>>, env: super::Env<'_>, add: impl FnOnce(&mut Rt<H<C>>) -> R<Obj>) -> R<Obj> {
     let id = env.scope();
     if id == 0 || rt.host.exts.realizations.active == id { return add(rt); }
     let template = rt.host.exts.realizations.context(id).template.clone();
     isolated_scope(rt, id, false, |rt| {
-        let r = super::super::owned(add(rt))?;
-        if r.borrow().obj_tag() != 1 { return Ok(r.into_raw() as u64); }
+        let r = add(rt)?;
+        if r.borrow().obj_tag() != 1 { return Ok(r); }
         let out = r.borrow().field(0);
         let branch = if out.num_objs() == 6 { freeze_kernel(rt, out, template)? } else { freeze(rt, super::Env::of(out)?, false)? };
         let mut copy = r.unshared();
         copy.set(0, branch);
-        Ok(copy.into_raw() as u64)
+        Ok(copy)
     })
 }
 
@@ -860,8 +860,12 @@ lean_rt::prim! {
     pub(super) fn enable[C: Core](rt: H<C>, env_arg: Obj, opts: Obj, name_arg: Obj, _w: Erased) -> Obj {
         // Lean checks the declaration and async branch, and constructs the context and its map reference.
         let f = rt.host.fns.realization_helpers[2];
-        let args = [env_arg.clone().into_raw() as u64, opts.into_raw() as u64, name_arg.clone().into_raw() as u64, bx(0) as u64];
-        let result = super::super::owned(rt.call_ir(f, &args))?;
+        let result = rt.call_ir_values(f, vec![
+            lean_rt::typed::Value::Obj(env_arg.clone()),
+            lean_rt::typed::Value::Obj(opts),
+            lean_rt::typed::Value::Obj(name_arg.clone()),
+            lean_rt::typed::Value::Obj(Obj::scalar(0)),
+        ])?;
         enable_after(rt, env_arg.borrow(), name_arg.borrow(), result)
     }
 }

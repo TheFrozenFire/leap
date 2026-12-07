@@ -4536,7 +4536,7 @@ lean_rt::prim! {
     /// Lean's `Kernel.whnf (env) (lctx) (e)` (`lean_kernel_whnf`): the kernel's weak head normal form of `e` in the
     /// local context `lctx`, or its exception.
     pub(super) fn kernel_whnf[C: Core](rt: H<C>) for lean_rt::overrides::KernelWhnf => (env, lctx, e) -> Obj<lean::Except<Any, lean::Expr>> {
-        result_as(owned(kernel_query(rt, Env::of(env.borrow())?, lctx.borrow(), &[e.borrow().erase()], crate::kernel::Op::Whnf))?)
+        result_as(kernel_query(rt, Env::of(env.borrow())?, lctx.borrow(), &[e.borrow().erase()], crate::kernel::Op::Whnf)?)
     }
 }
 
@@ -4544,7 +4544,7 @@ lean_rt::prim! {
     /// Lean's `Kernel.isDefEq (env) (lctx) (a) (b)` (`lean_kernel_is_def_eq`): whether the kernel finds `a` and `b`
     /// definitionally equal in the local context `lctx`, or its exception.
     pub(super) fn kernel_is_def_eq[C: Core](rt: H<C>) for lean_rt::overrides::KernelIsDefEq => (env, lctx, a, b) -> Obj<lean::Except<Any, Any>> {
-        result_as(owned(kernel_query(rt, Env::of(env.borrow())?, lctx.borrow(), &[a.borrow().erase(), b.borrow().erase()], crate::kernel::Op::IsDefEq))?)
+        result_as(kernel_query(rt, Env::of(env.borrow())?, lctx.borrow(), &[a.borrow().erase(), b.borrow().erase()], crate::kernel::Op::IsDefEq)?)
     }
 }
 
@@ -4553,7 +4553,7 @@ enum KernelRefusal {
     WideProjection(crate::expr::Expr),
 }
 
-fn kernel_refusal<C: Core>(rt: &mut Rt<H<C>>, lctx: Ref<'_, lean::LocalContext>, refusal: KernelRefusal) -> R<u64> {
+fn kernel_refusal<C: Core>(rt: &mut Rt<H<C>>, lctx: Ref<'_, lean::LocalContext>, refusal: KernelRefusal) -> R<Obj> {
     let ex = match refusal {
         KernelRefusal::Engine(e) => {
             let text = super::messages::ex_text(rt, &e);
@@ -4565,7 +4565,7 @@ fn kernel_refusal<C: Core>(rt: &mut Rt<H<C>>, lctx: Ref<'_, lean::LocalContext>,
             super::kernel_exception::invalid_projection(rt, lctx, projection)?
         }
     };
-    Ok(Obj::ctor(0, [ex], 0).into_raw() as u64)
+    Ok(Obj::ctor(0, [ex], 0))
 }
 
 /// Expose a projection under head beta/zeta and annotations without evaluating its operand.
@@ -4623,7 +4623,7 @@ fn query_projection<C: Core>(m: &mut C, terms: &mut [crate::expr::Expr], op: cra
     })
 }
 
-fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean::LocalContext>, args: &[Ref<'_>], op: crate::kernel::Op) -> R<u64> {
+fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean::LocalContext>, args: &[Ref<'_>], op: crate::kernel::Op) -> R<Obj> {
     drop(rt.elab().m.take_kernel_report());
     let saved = rt.elab().m.lctx();
     let result = (|| {
@@ -4638,8 +4638,8 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean::Lo
     })();
     rt.elab().m.set_lctx(saved);
     Ok(match result? {
-        Ok(crate::kernel::Answer::Whnf(e)) => Obj::ctor(1, [expr(&mut rt.host, e).erase()], 0).into_raw() as u64,
-        Ok(crate::kernel::Answer::IsDefEq(b)) => Obj::ctor(1, [Obj::scalar(usize::from(b))], 0).into_raw() as u64,
+        Ok(crate::kernel::Answer::Whnf(e)) => Obj::ctor(1, [expr(&mut rt.host, e).erase()], 0),
+        Ok(crate::kernel::Answer::IsDefEq(b)) => Obj::ctor(1, [Obj::scalar(usize::from(b))], 0),
         Ok(crate::kernel::Answer::Checked) => return trap("kernel query: `Kernel.check` is `kernel_check`"),
         Err(e) => return kernel_refusal(rt, lctx, e),
     })
@@ -4649,11 +4649,11 @@ lean_rt::prim! {
     /// `Kernel.check (env) (lctx) (e)`: the kernel's full check of `e`, with its type or the kernel's exception as a pure
     /// `Except` result.
     pub(super) fn kernel_check[C: Core](rt: H<C>) for lean_rt::overrides::KernelCheck => (env, lctx, e) -> Obj<lean::Except<Any, lean::Expr>> {
-        result_as(owned(kernel_check_in(rt, Env::of(env.borrow())?, lctx.borrow(), e.borrow().erase()))?)
+        result_as(kernel_check_in(rt, Env::of(env.borrow())?, lctx.borrow(), e.borrow().erase())?)
     }
 }
 
-fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean::LocalContext>, term: Ref<'_>) -> R<u64> {
+fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean::LocalContext>, term: Ref<'_>) -> R<Obj> {
     drop(rt.elab().m.take_kernel_report());
     let saved = rt.elab().m.lctx();
     let result = (|| {
@@ -4690,7 +4690,7 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean:
         eprintln!("[kernel] check {}", if result.is_ok() { "passed" } else { "rejected" });
     }
     Ok(match result? {
-        Ok(ty) => Obj::ctor(1, [expr(&mut rt.host, ty).erase()], 0).into_raw() as u64,
+        Ok(ty) => Obj::ctor(1, [expr(&mut rt.host, ty).erase()], 0),
         Err(e) => return kernel_refusal(rt, lctx, e),
     })
 }
@@ -6679,13 +6679,6 @@ pub fn add_stand_in_entries<C: Core>(
     index_module_entries(rt, module, root, pending_cold, has_cold_split, pending_ir);
 }
 
-/// Run the Lean function `f` of an `IO` (`EStateM`) type on `args`: its value (owned), or its `IO.Error` as a trap
-/// naming `what`. Host code reads a Lean IO function's result only through this, never the result's fields.
-pub(super) fn call_io<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64], what: &str) -> R<Obj> {
-    let out = owned(rt.call(f, args))?;
-    est_value_obj(rt, out, what)
-}
-
 /// The value of an `IO` result (consumed), or a trap with its error.
 pub(super) fn est_value<C: Core>(rt: &mut Rt<H<C>>, out: O, what: &str) -> R<O> {
     est_value_obj(rt, State(out).into_obj(), what).map(Obj::into_raw)
@@ -7566,15 +7559,22 @@ fn parametric_attribute_get<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let preserve_order = a[i + 1] != 0;
     let keys = if preserve_order { DeclarationKeys::OrderedPairs } else { DeclarationKeys::SortedPairs };
     let checked_env = Env::of(env)?;
+    let fallback_obj = |rt: &mut Rt<H<C>>| -> R<Obj> {
+        let values: Vec<lean_rt::typed::Value> = a.iter().enumerate().map(|(k, &w)| match rt.object_arg(a, k) {
+            Some(o) => lean_rt::typed::Value::Obj(o.to_owned()),
+            None => lean_rt::typed::Value::Scalar(w),
+        }).collect();
+        rt.call_ir_values(rt.current(), values)
+    };
     kept_query(rt, checked_env, 4, ext, name, preserve_order as u64, 0, |rt| imported_value(rt, ext, checked_env, name, 0, keys), |rt| {
         match declaration_entry(rt, ext, checked_env, name, 0, keys)? {
             Lookup::Imported(Some(entry)) => Ok(entry_value(&entry)),
             Lookup::Imported(None) => Ok(Obj::scalar(0)),
             // The state is `(declarations, values)`.
             Lookup::Local => match local_find(rt, ext, checked_env, name, default_async_mode(ext), |s| s.field(1))? {
-                Some(r) => Ok(r), None => owned(rt.fallback(a)),
+                Some(r) => Ok(r), None => fallback_obj(rt),
             },
-            Lookup::Lean => owned(rt.fallback(a)),
+            Lookup::Lean => fallback_obj(rt),
         }
     }).map(Obj::into_raw).map(|o| o as u64)
 }
@@ -7940,11 +7940,11 @@ lean_rt::prim! {
     /// `runInit (env) (opts) (decl initDecl)`: run `initDecl`, an `IO` action, its IR from `env`, and keep its value
     /// as `decl`'s.
     pub(super) fn run_init[C: Core](rt: H<C>) for lean_rt::overrides::RunInit => (env, _opts, decl, init, _w) -> Obj<lean::EstOut<Any, Any, Any>> {
-        result_as(owned(run_init_in(rt, env, decl, init))?)
+        run_init_in(rt, env, decl, init)
     }
 }
 
-fn run_init_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, decl: Ref<'_, lean::Name>, init: Ref<'_, lean::Name>) -> R<u64> {
+fn run_init_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, decl: Ref<'_, lean::Name>, init: Ref<'_, lean::Name>) -> R<Obj<lean::EstOut<Any, Any, Any>>> {
     rt.host.eval_envs.push(State::of(env));
     let r = (|| {
         let mut fs = [0; 2];
@@ -7965,9 +7965,9 @@ fn run_init_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, decl: Ref<'_, lean::Nam
     })();
     rt.host.eval_envs.pop();
     Ok(match r? {
-        Ok(()) => lean_rt::prims::sys::io_ok(bx(0)),
-        Err(m) => lean_rt::prims::sys::io_error_msg(&m),
-    } as u64)
+        Ok(()) => Obj::ok(Obj::scalar(0)),
+        Err(m) => Obj::error(lean_rt::calls::io_user_error(rt, Obj::string_of(&m))?),
+    })
 }
 
 /// `addDecl` of an `inductDecl lparams nparams types isUnsafe` (`a` as `add_decl` takes them) from a command
@@ -8018,7 +8018,7 @@ lean_rt::prim! {
     pub(super) fn add_decl_check[C: Core](rt: H<C>, env: Obj, max_heartbeats: usize, max_rec_depth: usize, decl: Ref, cancel: Ref) -> Obj {
         let cancelled = || cancel_token_set(cancel);
         let limits = crate::kernel::worker::Limits { heartbeats: max_heartbeats as u64, max_rec_depth: u32::try_from(max_rec_depth).unwrap_or(u32::MAX), cancelled: &cancelled };
-        owned(add_decl_to(rt, Env::of(env.borrow())?, decl, true, &limits))
+        add_decl_to(rt, Env::of(env.borrow())?, decl, true, &limits)
     }
 }
 
@@ -8028,21 +8028,21 @@ lean_rt::prim! {
     pub(super) fn kernel_add_decl[C: Core](rt: H<C>, env: Obj, max_heartbeats: usize, max_rec_depth: usize, decl: Ref, cancel: Ref) -> Obj {
         let cancelled = || cancel_token_set(cancel);
         let limits = crate::kernel::worker::Limits { heartbeats: max_heartbeats as u64, max_rec_depth: u32::try_from(max_rec_depth).unwrap_or(u32::MAX), cancelled: &cancelled };
-        owned(add_decl_to(rt, Env::of(env.borrow())?, decl, true, &limits))
+        add_decl_to(rt, Env::of(env.borrow())?, decl, true, &limits)
     }
 }
 
 lean_rt::prim! {
     /// Lean's `Kernel.Environment.addDeclWithoutChecking (env) (decl : @&)` (`lean_add_decl_without_checking`).
     pub(super) fn kernel_add_decl_without_checking[C: Core](rt: H<C>, env: Obj, decl: Ref) -> Obj {
-        owned(add_decl_to(rt, Env::of(env.borrow())?, decl, false, &crate::kernel::worker::Limits::NONE))
+        add_decl_to(rt, Env::of(env.borrow())?, decl, false, &crate::kernel::worker::Limits::NONE)
     }
 }
 
 lean_rt::prim! {
     /// Lean's `Environment.addDeclWithoutChecking (env) (decl : @&)` (`lean_elab_add_decl_without_checking`).
     pub(super) fn add_decl_without_checking[C: Core](rt: H<C>, env: Obj, decl: Ref) -> Obj {
-        owned(add_decl_to(rt, Env::of(env.borrow())?, decl, false, &crate::kernel::worker::Limits::NONE))
+        add_decl_to(rt, Env::of(env.borrow())?, decl, false, &crate::kernel::worker::Limits::NONE)
     }
 }
 
@@ -8052,24 +8052,24 @@ lean_rt::prim! {
 /// published at a new constants epoch and the environment at that epoch is returned (one that drops it gives them up,
 /// `forget_unseen`); refused, the kernel's exception. A saved environment's value (`importEnv?`'s) takes the
 /// declaration in its own context (`realize::add_to_saved`).
-fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bool, limits: &crate::kernel::worker::Limits) -> R<u64> {
+fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bool, limits: &crate::kernel::worker::Limits) -> R<Obj> {
     let checked = env;
     realize::add_to_saved(rt, checked, |rt| add_decl_here(rt, checked, d, check, limits))
 }
 
-fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bool, limits: &crate::kernel::worker::Limits) -> R<u64> {
+fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bool, limits: &crate::kernel::worker::Limits) -> R<Obj> {
     let added: crate::meta::R<Vec<Name>> = match if d.is_scalar() { 4 } else { d.obj_tag() } {
         0..=3 | 5 => {
             let aux = decode_decls(rt, d)?;
             let mutual = d.obj_tag() == 5;
             if mutual && let Some(report) = mutual_header_error(rt.elab(), &aux) {
                 let ex = super::kernel_exception::exception_object(rt, Some(&report), "")?;
-                return Ok(Obj::ctor(0, [ex], 0).into_raw() as u64);
+                return Ok(Obj::ctor(0, [ex], 0));
             }
             // The kernel's check of the declarations' terms.
             if let Some((name, kind, e)) = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e))) {
                 let ex = super::kernel_exception::decl_term_exception(rt, kind, name, e)?;
-                return Ok(Obj::ctor(0, [ex], 0).into_raw() as u64);
+                return Ok(Obj::ctor(0, [ex], 0));
             }
             // A kernel environment (`Kernel.Environment`, six fields) has no exported view.
             let exporting = env.exporting();
@@ -8125,18 +8125,18 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bo
             if env.full() {
                 out.set(3, env.get().field(3).to_owned());
             }
-            Ok(Obj::ctor(1, [out], 0).into_raw() as u64)
+            Ok(Obj::ctor(1, [out], 0))
         }
         Err(e) => {
             let text = super::messages::ex_text(rt, &e);
             let report = rt.elab().m.take_kernel_report();
             let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
-            Ok(Obj::ctor(0, [ex], 0).into_raw() as u64)
+            Ok(Obj::ctor(0, [ex], 0))
         }
     }
 }
 
-fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, nested_frontend: bool) -> R<u64> {
+fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, nested_frontend: bool) -> R<Obj> {
     if !(rt.host.command && rt.host.realizing.is_empty() || nested_frontend) {
         return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type outside a command elaborator");
     }
@@ -8150,7 +8150,7 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, nested_fron
     match rt.elab().add_lean_inductive(lparams, nparams, types, unsafe_) {
         Ok(names) => {
             added_constants(rt, &names, call.state)?;
-            Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
+            Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase())
         }
         Err(e) => {
             let Some(report) = rt.elab().m.take_kernel_report() else {
@@ -8204,7 +8204,7 @@ lean_rt::prim! {
 lean_rt::prim! {
     fn add_decl[C: Core](rt: H<C>) for lean_rt::overrides::AddDecl => (decl, force_expose, core_context, core_state, _w) -> Obj<lean::EstOut<Any, Any, Any>> {
         let call = AddDecl { decl: decl.borrow(), force_expose, ctx: core_context, state: core_state };
-        result_as(owned(add_decl_in(rt, call))?)
+        result_as(add_decl_in(rt, call)?)
     }
 }
 
@@ -8220,14 +8220,14 @@ struct AddDecl<'a> {
 /// Lean's `warnIfUsesSorry (decl)` of `addDecl (decl) (forceExpose)` in the caller's Core context and state (`a`,
 /// borrowed), in a snapshot task where `addDecl` checks in a task (`Leap.addDeclWarnIfUsesSorry`): the exception's
 /// result when it throws.
-fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>) -> R<Option<u64>> {
+fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>) -> R<Option<Obj>> {
     let r = lean_rt::calls::add_decl_warn_if_uses_sorry(rt, call.decl.to_owned(), call.ctx, call.state, Erased)?;
-    Ok((r.borrow().obj_tag() != 0).then(|| r.into_raw() as u64))
+    Ok((r.borrow().obj_tag() != 0).then(|| r.erase()))
 }
 
 /// `addDecl`, its arguments `a` borrowed. With `Elab.async`, Lean checks a definition, theorem, opaque or axiom in a
 /// task (`Core.wrapAsyncAsSnapshot`), whose `mkChild` moves the caller's declaration name generator past a child.
-fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>) -> R<u64> {
+fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>) -> R<Obj> {
     let opts = lean_rt::calls::core_options(rt, call.ctx)?;
     let d = call.decl;
     let can_fork = !d.is_scalar() && match d.tag() {
@@ -8373,7 +8373,7 @@ enum StagedRefusal {
 /// owned by that term, but the kernel's refusal is returned before the caller continues.
 fn check_staged_add_decl<C: Core>(
     rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, lean::Options>, aux: &mut Vec<crate::elab::decl::AuxDecl>, mutual: bool,
-) -> R<Option<u64>> {
+) -> R<Option<Obj>> {
     use crate::elab::decl::{AuxDecl, AuxKind};
     let elab = rt.elab();
     let names: Vec<_> = aux.iter().map(|x| x.name).collect();
@@ -8449,7 +8449,7 @@ fn check_staged_add_decl<C: Core>(
     Ok(Some(error))
 }
 
-fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, lean::Options>, async_check: bool, nested_frontend: bool) -> R<u64> {
+fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, lean::Options>, async_check: bool, nested_frontend: bool) -> R<Obj> {
     let d = call.decl;
     match if d.is_scalar() { 4 } else { d.obj_tag() } {
         0..=3 | 5 => {}
@@ -8462,14 +8462,14 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
         // `quotDecl`: Lean's `addDecl` adds it to the environment (`Environment.addDecl`) and sets that.
         4 => {
             let env = call.state.get_owned().borrow().env().to_owned();
-            let r = owned(add_decl_to(rt, Env::of(env.borrow())?, d, true, &crate::kernel::worker::Limits::NONE))?;
+            let r = add_decl_to(rt, Env::of(env.borrow())?, d, true, &crate::kernel::worker::Limits::NONE)?;
             let value = r.borrow().field(0).to_owned();
             if r.borrow().obj_tag() == 0 {
                 let e = lean_rt::calls::kernel_error(rt, value, opts.to_owned())?;
-                return Ok(Obj::ctor(1, [e], 0).into_raw() as u64);
+                return Ok(Obj::ctor(1, [e], 0));
             }
             update_state_environment(rt, call.state, |_, _| value)?;
-            return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+            return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
         }
         _ => return super::boundary::meta_error(rt, "addDecl from Lean code: an unknown kind of declaration"),
     }
@@ -8559,7 +8559,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             }
             rt.elab().m.kernel_refuse(name, text, fallback, replacement);
             added_constants(rt, &[name], state)?;
-            return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+            return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
         }
         let elab = rt.elab();
         // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.
@@ -8606,7 +8606,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             rt.elab().m.limit_pending_declarations(&names, heartbeats, max_rec_depth);
         }
         added_constants(rt, &names, state)?;
-        return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+        return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
     }
     let staged_sync = rt.host.realizing.is_empty() && !async_check;
     if staged_sync {
@@ -8648,7 +8648,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
         bindings.push((name, owns_installation));
     }
     bind_constants(rt, bindings.into_iter(), call.state)?;
-    Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
+    Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase())
 }
 
 // `Meta.realizeConst (forConst) (constName) (realize)` and the Meta and Core contexts and states: a memoized
@@ -8666,7 +8666,7 @@ lean_rt::prim! {
     {
         let call = RealizeConst { for_const: for_const.borrow().erase(), const_name: const_name.borrow().erase(), meta_state, core_context, core_state };
         let _ = meta_context;
-        result_as(owned(realize_const_in(rt, call, realize))?)
+        result_as(realize_const_in(rt, call, realize)?)
     }
 }
 
@@ -8697,7 +8697,7 @@ lean_rt::prim! {
 }
 
 /// `realizeConst` of `call` and `realize`.
-fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realize: Obj) -> R<u64> {
+fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realize: Obj) -> R<Obj> {
     super::layers::prepare_caller(rt, call.core_state)?;
     let view = super::enter_caller(rt, call.core_state);
     let r = realize_const_body(rt, call, realize);
@@ -8705,12 +8705,12 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realize:
     r
 }
 
-fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realize: Obj) -> R<u64> {
+fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realize: Obj) -> R<Obj> {
     let n = super::syntax::native_name_ref(&mut rt.host, call.const_name);
     let core_state = call.core_state;
     // On the caller's branch already (Lean's `containsOnBranch`): nothing to realize or report.
     if !rt.elab().realizes(n) && !core_state.with_value(rt, |st| hidden(rt, Env::lean(st.env()), n)) {
-        return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+        return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
     }
     // The memoized realization, replayed into the caller's environment: its constants and records are the ones the
     // first request made, whichever branch asks.
@@ -8723,10 +8723,10 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
         }
         // An enclosing realization's constants include them.
         rt.elab().replayed.extend(made.iter().copied());
-        return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+        return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
     }
     if !rt.elab().realizes(n) {
-        return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+        return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
     }
     let for_const = super::syntax::native_name_ref(&mut rt.host, call.for_const);
     if let Err(error) = rt.elab().check_realization_owner(for_const) {
@@ -8776,7 +8776,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
         advanced?;
         let r = r?;
         if r.borrow().obj_tag() != 0 {
-            return Ok(r.into_raw() as u64);
+            return Ok(r);
         }
         drop(r);
         if rt.elab().m.find(n).is_none() {
@@ -8806,7 +8806,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
                 }
             }
         }
-        Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
+        Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase())
     })();
     super::layers::leave_into(rt, layer, core_state)?;
     drop(env0);
@@ -8834,7 +8834,7 @@ fn advance_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, state: Ref<'_, lean_rt::view::S
 
 /// Attribute registration changes an IO reference. Retaining its value makes identity an exact key even
 /// for the reference's copy-on-write maps; the sorted arrays depend only on that map and immutable globals.
-fn registry_array<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], source_name: &str) -> R<u64> {
+fn registry_array<C: Core>(rt: &mut Rt<H<C>>, source_name: &str) -> R<Obj> {
     let f = rt.current();
     let source = if let Some(cached) = rt.host.exts.registries.get(&f) {
         cached.source
@@ -8847,26 +8847,26 @@ fn registry_array<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], source_name: &str) -> R
     if let Some(cached) = rt.host.exts.registries.get(&f)
         && cached.input.0 == input.0
     {
-        return Ok(lean_rt::prims::sys::io_ok(cached.output.clone().into_object()) as u64);
+        return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(cached.output.clone().into_obj()).erase());
     }
     // `EIO`'s result, owned.
-    let result = State::from(owned(rt.call_ir(f, a))?);
-    if result.ref_handle().obj_tag() == 0 {
-        let output = State::of(result.ref_handle().field(0));
+    let result = rt.call_ir_values(f, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))])?;
+    if result.borrow().obj_tag() == 0 {
+        let output = State::of(result.borrow().field(0));
         rt.host.exts.registries.insert(f, RegistryArray { source, input, output });
     }
-    Ok(result.into_object() as u64)
+    Ok(result)
 }
 
 lean_rt::prim! {
     fn simp_sets[C: Core](rt: H<C>, _w: Erased) -> Obj {
-        owned(registry_array(rt, &[bx(0) as u64], "Lean.Meta.simpExtensionMapRef"))
+        registry_array(rt, "Lean.Meta.simpExtensionMapRef")
     }
 }
 
 lean_rt::prim! {
     fn grind_extensions[C: Core](rt: H<C>, _w: Erased) -> Obj {
-        owned(registry_array(rt, &[bx(0) as u64], "Lean.Meta.Grind.extensionMapRef"))
+        registry_array(rt, "Lean.Meta.Grind.extensionMapRef")
     }
 }
 
@@ -9225,21 +9225,31 @@ mod import_tests {
                     let f = rt.find_str(query).unwrap();
                     for name in ["Prod.fst", "Prod.snd", "Lean.Environment.base", "Nat.noConfusion", "Nat.casesOn", "Nat.add", "Nat.rec", "DeclarationExtensionTest.absent"] {
                         let name = Obj::<lean::Name>::of_str(name);
-                        let words = [ext.borrow().word(), env.word(), name.borrow().word()];
+                        let mk_args = |level: u64| {
+                            use lean_rt::typed::Value;
+                            let (e0, e1, e2) = (Value::Obj(ext.clone()), Value::Obj(env.to_owned()), Value::Obj(name.clone().erase()));
+                            let z = Value::Obj(Obj::scalar(0));
+                            if !pair { vec![e0, e1, e2, z] }
+                            else if boolean { vec![z, e0, e1, e2] }
+                            else { vec![z.clone(), e0, e1, e2, z, Value::Scalar(level)] }
+                        };
                         for level in 0..3 {
-                            let args = if !pair { vec![words[0], words[1], words[2], bx(0) as u64] }
-                                else if boolean { vec![bx(0) as u64, words[0], words[1], words[2]] }
-                                else { vec![bx(0) as u64, words[0], words[1], words[2], bx(0) as u64, level] };
-                            assert_eq!(rt.arity(f), Some(args.len()));
-                            rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
-                            rt.fns[f as usize].host = false;
-                            let expected = rt.call_borrowing(f, &args);
-                            rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native.imp, Own::Typed(native.sig));
-                            rt.fns[f as usize].host = true;
-                            let actual = rt.call_borrowing(f, &args);
-                            if boolean { assert_eq!(actual.unwrap(), expected.unwrap(), "{ext_name} {query}"); }
-                            else {
-                                let (actual, expected) = (owned(actual).unwrap(), owned(expected).unwrap());
+                            assert_eq!(rt.arity(f), Some(mk_args(level).len()));
+                            if boolean {
+                                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                                rt.fns[f as usize].host = false;
+                                let expected = rt.call_values_scalar(f, mk_args(level)).unwrap();
+                                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native.imp, Own::Typed(native.sig));
+                                rt.fns[f as usize].host = true;
+                                let actual = rt.call_values_scalar(f, mk_args(level)).unwrap();
+                                assert_eq!(actual, expected, "{ext_name} {query}");
+                            } else {
+                                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                                rt.fns[f as usize].host = false;
+                                let expected = rt.call_values(f, mk_args(level)).unwrap();
+                                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native.imp, Own::Typed(native.sig));
+                                rt.fns[f as usize].host = true;
+                                let actual = rt.call_values(f, mk_args(level)).unwrap();
                                 assert!(same(actual.borrow(), expected.borrow()), "{ext_name} {query}");
                             }
                         }
@@ -9413,10 +9423,10 @@ mod import_tests {
                         let original = original.clone();
                         cell.update_in_place(rt, |_, _| Ok((original, ()))).unwrap();
                     }
-                    let expected = owned(rt.call_ir(f, &[bx(0) as u64])).unwrap();
+                    let expected = rt.call_ir_values(f, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
                     let expected = est_value_obj(rt, expected, "sorted registry").unwrap();
                     for _ in 0..2 {
-                        let actual = owned(rt.call(f, &[bx(0) as u64])).unwrap();
+                        let actual = rt.call_values(f, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
                         let actual = est_value_obj(rt, actual, "cached sorted registry").unwrap();
                         let (x, y) = (expected.borrow(), actual.borrow());
                         assert_eq!(x.array_size(), y.array_size());

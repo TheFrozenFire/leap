@@ -236,17 +236,15 @@ fn check_attribute_declarations() {
     // A realization for a declaration the current command hides is the native elaborator's.
     for context in [vec![None], vec![Some(parent), None]] {
         rt.host.realizing = context;
-        let result = add_decl_in(rt, args).unwrap() as O;
-        assert_eq!(unsafe { tag(result) }, 1);
-        dec(result);
+        let result = add_decl_in(rt, args).unwrap();
+        assert_eq!(result.borrow().tag(), 1);
         assert!(elab.m.find(theorem).is_none());
         assert!(elab.effects.consts.is_empty());
         assert_eq!(rt.host.exts.newest_epoch(), 0);
     }
     rt.host.realizing = vec![Some(parent)];
-    let result = add_decl_in(rt, args).unwrap() as O;
-    assert_eq!(unsafe { tag(result) }, 0);
-    dec(result);
+    let result = add_decl_in(rt, args).unwrap();
+    assert_eq!(result.borrow().tag(), 0);
     assert!(matches!(elab.m.find(theorem).unwrap().kind, Kind::Thm { value: ref v, .. } if v.get_ready() == Some(value)));
     assert_eq!(elab.effects.consts.len(), 1);
     assert_eq!(elab.effects.consts[0].name, theorem);
