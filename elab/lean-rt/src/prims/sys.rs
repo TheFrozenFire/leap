@@ -320,23 +320,23 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn share_common_quick(rt, _t: Erased, a: Ref) -> Obj {
-        sharecommon::quick(a.raw())
+        sharecommon::quick(a)
     }
 }
 crate::prim! {
     /// `ShareCommon.State.shareCommon (factory : @&) (s) (a)`.
     pub(crate) fn share_common_state(rt, _t: Erased, factory: Ref, s: Obj, a: Obj) -> Obj {
-        sharecommon::state(rt, factory.raw(), s, a)
+        sharecommon::state(rt, factory, s, a)
     }
 }
 crate::prim! {
     pub(crate) fn share_common_eq(rt, a: Ref, b: Ref) -> bool {
-        Ok(sharecommon::equal(a.raw(), b.raw()))
+        Ok(a.share_eq(b))
     }
 }
 crate::prim! {
     pub(crate) fn share_common_hash(rt, a: Ref) -> u64 {
-        Ok(sharecommon::hash(a.raw()))
+        Ok(a.share_hash())
     }
 }
 crate::prim! {
