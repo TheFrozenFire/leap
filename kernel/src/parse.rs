@@ -705,18 +705,19 @@ impl Input {
                 self.exprs.len(),
                 self.exprs.sparse.len()
             );
+            let (packed_alloc, side_alloc) = self.t.allocation_counts();
             eprintln!(
-                "interned objects: nodes {}, levels {}, names {}, declarations {}; node bytes {}",
-                self.t.nodes.len(),
+                "interned objects: nodes {}, levels {}, names {}, declarations {}; packed bytes {}",
+                self.t.node_len(),
                 self.t.u.levels.len(),
                 self.env.names().len(),
                 self.env.decls().len(),
-                std::mem::size_of::<Node>()
+                std::mem::size_of::<crate::term::PackedNode>()
             );
             eprintln!(
-                "arena capacities (base / private): nodes {:?}, metadata {:?}; mutable hint heads / collision links (base len/cap, private len/cap) {:?} / {:?}",
-                self.t.nodes.allocation_counts(),
-                self.t.meta.allocation_counts(),
+                "arena capacities (base / private): packed {:?}, side {:?}; mutable hint heads / collision links (base len/cap, private len/cap) {:?} / {:?}",
+                packed_alloc,
+                side_alloc,
                 self.t.hints.heads.allocation_counts(),
                 self.t.hints.previous.allocation_counts()
             );
@@ -760,13 +761,13 @@ impl Input {
         if let Some(v) = self.commit_term(record)? {
             // The record's scratch expressions go and its levels stay: the rows it installs keep levels it interned
             // (an inductive's result and index levels), and terms of the export's own records.
-            let (nodes, _) = self.t.checkpoint();
+            let cp = self.t.checkpoint();
             self.env.log_writes();
             let r = self.record(v);
             let written = self.env.take_writes();
             r?;
-            self.t.rewind_nodes(nodes);
-            self.check_kept_handles(&written, nodes);
+            self.t.rewind_nodes(cp.storage);
+            self.check_kept_handles(&written, cp.storage.packed);
         }
         Ok(())
     }
@@ -3460,7 +3461,7 @@ mod tests {
         assert_eq!(store.recorded_verdicts().get(&add), Some(&true));
         // An engine.
         let env = Environment::new();
-        let engine = crate::nbe::Engine::new(Terms::new(), None, None, &env, &with_string, recorded(&without_string), vec![], false, false);
+        let engine = crate::nbe::Engine::new(Terms::new(), None, &env, &with_string, recorded(&without_string), vec![], false, false);
         let (_, store) = engine.into_parts();
         assert!(store.recorded_verdicts().is_empty());
         // The pooled stores and the base.
@@ -4108,8 +4109,8 @@ mod tests {
             ("parse.rs", "recheck", "retire", 1), ("parse.rs", "release_batch", "retire_snapshot", 1),
             ("parse.rs", "settle_batch", "retire", 1), ("parse.rs", "with_saved_decls", "discard_decls", 1),
             ("parse.rs", "with_saved_decls", "restore_decls", 1), ("parse.rs", "with_saved_decls", "save_decls", 1),
-            ("scope_backend.rs", "fork_leased", "fork_leased", 5), ("scope_backend.rs", "retire", "retire", 5),
-            ("term.rs", "fork_leased", "fork_leased", 4), ("term.rs", "frozen", "shared_base", 2),
+            ("scope_backend.rs", "fork_leased", "fork_leased", 10), ("scope_backend.rs", "retire", "retire", 10),
+            ("term.rs", "fork_leased", "fork_leased", 4), ("term.rs", "frozen", "shared_base", 1),
             ("term.rs", "retire", "retire", 4), ("verified_arena.rs", "drain_from", "arc_exclusive_mut", 1),
             ("verified_arena.rs", "freeze", "arc_exclusive_mut", 1), ("verified_arena.rs", "reserve", "arc_exclusive_mut", 1),
             // `snapshot::freeze` seals an unleased, unforked owner's base before sharing it: the sequence is unchanged.
@@ -4339,7 +4340,7 @@ mod tests {
         let frozen = fork.frozen();
         let store = input.stores.pop().unwrap();
         let mut worker = crate::nbe::Engine::new(
-            fork, Some(frozen.nodes()), Some(frozen.meta()),
+            fork, Some(frozen.packed()),
             &input.env, &crate::synthetic::Context::LIVE, store, vec![], false, false,
         );
         // Diagnostic read-back creates scratch terms without caching their ids.

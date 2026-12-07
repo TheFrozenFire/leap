@@ -6,10 +6,11 @@ use crate::{
     env::{Decl, Environment, NameKey},
     flat::{Image, *},
     parse::Input,
-    scope_backend::{Meta, Storage, TermHints},
+    scope_backend::{PackedNode, Storage, TermHints},
     storage::{Base, Decoder, Map},
-    term::{Node, Terms, Univ, Universes},
+    term::{Terms, Univ, Universes},
 };
+use num_bigint::BigUint;
 use std::{io, num::NonZeroUsize, sync::Arc};
 
 /// A quiescent input's snapshot projection kept in memory: the declarations, names, terms, levels, module registry
@@ -19,8 +20,13 @@ use std::{io, num::NonZeroUsize, sync::Arc};
 /// an image's records through one decode cache, the values written since as sealed chunks, and a copy of each map's
 /// entries since the image.
 pub struct Frozen {
-    pub(super) nodes: Base<Node>,
-    pub(super) meta: Base<Meta>,
+    pub(super) packed: Base<PackedNode>,
+    pub(super) extra: Base<[u32; 2]>,
+    pub(super) level_args: Base<u32>,
+    pub(super) wide_masks: Base<u64>,
+    pub(super) nats: Base<Arc<BigUint>>,
+    pub(super) strs: Base<Arc<String>>,
+    pub(super) free_bounds: Map<u32, u32>,
     pub(super) hints: Option<Arc<crate::hint_index::HintIndex>>,
     pub(super) free_names: crate::verified_cache::Cache,
     pub(super) levels: Base<Univ>,
@@ -54,7 +60,7 @@ pub(super) fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Froze
     }
     // Every refusal before anything is sealed: a refused input keeps its rewind floor.
     let t = &input.t;
-    if t.scope.nodes.leased() || t.scope.meta.leased() || t.u.levels.leased() || t.u.map.leased() || input.env.held() {
+    if t.scope.leased() || t.u.levels.leased() || t.u.map.leased() || input.env.held() {
         return Err((held(), input));
     }
     // The native verdicts of the operations the view resolves, those the input's stores hold and the rest checked
@@ -64,8 +70,13 @@ pub(super) fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Froze
     let mut verdicts = input.pooled_verdicts(known);
     let operations = input.visible_operations();
     crate::native::record(&mut input.t, &input.env, &context, &mut verdicts, &operations);
-    let Some(nodes) = input.t.scope.nodes.seal_shared() else { return Err((held(), input)) };
-    let Some(meta) = input.t.scope.meta.seal_shared() else { return Err((held(), input)) };
+    let Some(packed) = input.t.scope.packed.seal_shared() else { return Err((held(), input)) };
+    let Some(extra) = input.t.scope.extra.seal_shared() else { return Err((held(), input)) };
+    let Some(level_args) = input.t.scope.level_args.seal_shared() else { return Err((held(), input)) };
+    let Some(wide_masks) = input.t.scope.wide_masks.seal_shared() else { return Err((held(), input)) };
+    let Some(nats) = input.t.scope.nats.seal_shared() else { return Err((held(), input)) };
+    let Some(strs) = input.t.scope.strs.seal_shared() else { return Err((held(), input)) };
+    let Some(free_bounds) = input.t.scope.free_bounds.frozen_map() else { return Err((held(), input)) };
     let Some(levels) = input.t.u.levels.seal_shared() else { return Err((held(), input)) };
     let Some(level_map) = input.t.u.map.frozen_map() else { return Err((held(), input)) };
     let Some((names, name_keys, name_map, name_intern, decls)) = input.env.freeze_tables() else {
@@ -73,8 +84,13 @@ pub(super) fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Froze
     };
     let views = input.freeze_views();
     let mut frozen = Frozen {
-        nodes,
-        meta,
+        packed,
+        extra,
+        level_args,
+        wide_masks,
+        nats,
+        strs,
+        free_bounds,
         hints: input.t.scope.hints.packed.clone(),
         free_names: input.t.scope.free_names.fork(),
         levels,
@@ -111,8 +127,12 @@ fn held() -> io::Error {
 impl Frozen {
     /// The bytes decoded in this base's image caches that other inputs read through too.
     fn shared_page_bytes(&self) -> usize {
-        self.nodes.shared_page_bytes()
-            + self.meta.shared_page_bytes()
+        self.packed.shared_page_bytes()
+            + self.extra.shared_page_bytes()
+            + self.level_args.shared_page_bytes()
+            + self.wide_masks.shared_page_bytes()
+            + self.nats.shared_page_bytes()
+            + self.strs.shared_page_bytes()
             + self.levels.shared_page_bytes()
             + self.names.shared_page_bytes()
             + self.name_keys.shared_page_bytes()
@@ -122,8 +142,12 @@ impl Frozen {
             + self.decls.shared_page_bytes()
     }
     fn renew_pages(&mut self) {
-        self.nodes.renew_pages();
-        self.meta.renew_pages();
+        self.packed.renew_pages();
+        self.extra.renew_pages();
+        self.level_args.renew_pages();
+        self.wide_masks.renew_pages();
+        self.nats.renew_pages();
+        self.strs.renew_pages();
         self.levels.renew_pages();
         self.names.renew_pages();
         self.name_keys.renew_pages();
@@ -140,8 +164,13 @@ impl Frozen {
 pub fn thaw(base: &Arc<Frozen>, threads: NonZeroUsize) -> Input {
     let mut terms = Terms::new();
     terms.scope = Storage {
-        nodes: Arena::from_base(base.nodes.share()),
-        meta: Arena::from_base(base.meta.share()),
+        packed: Arena::from_base(base.packed.share()),
+        extra: Arena::from_base(base.extra.share()),
+        level_args: Arena::from_base(base.level_args.share()),
+        wide_masks: Arena::from_base(base.wide_masks.share()),
+        nats: Arena::from_base(base.nats.share()),
+        strs: Arena::from_base(base.strs.share()),
+        free_bounds: Interner::from_base(base.free_bounds.clone()),
         hints: TermHints { packed: base.hints.clone(), ..TermHints::default() },
         free_names: base.free_names.fork(),
         ..Storage::default()
@@ -165,8 +194,12 @@ pub fn thaw(base: &Arc<Frozen>, threads: NonZeroUsize) -> Input {
 
 /// The input over a loaded image: its records read through the image's pages, its maps over the image's tables.
 pub(super) fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
-    let nodes = Arena::from_base(base::<_, Nodes>(image.clone(), image.records(NODES)));
-    let meta = Arena::from_base(base::<_, Metas>(image.clone(), image.records(META)));
+    let packed = Arena::from_base(base::<_, PackedNodes>(image.clone(), image.records(PACKED_NODES)));
+    let extra = Arena::from_base(base::<_, Extras>(image.clone(), image.records(EXTRA)));
+    let level_args = Arena::from_base(base::<_, LevelArgs>(image.clone(), image.records(LEVEL_ARGS)));
+    let wide_masks = Arena::from_base(base::<_, WideMasks>(image.clone(), image.records(WIDE_MASKS)));
+    let nats = Arena::from_base(base::<_, Nats>(image.clone(), image.records(NATS)));
+    let strs = Arena::from_base(base::<_, Strs>(image.clone(), image.records(STRS)));
     let hints = crate::hint_index::HintIndex::new(image.clone());
     let levels = Arena::from_base(base::<_, Levels>(image.clone(), image.records(LEVELS)));
     let level_map = Map::from_mapped_hash(
@@ -175,8 +208,12 @@ pub(super) fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result
     );
     let mut terms = Terms::new();
     terms.scope = Storage {
-        nodes,
-        meta,
+        packed,
+        extra,
+        level_args,
+        wide_masks,
+        nats,
+        strs,
         hints: TermHints::from_packed(hints),
         ..Storage::default()
     };
@@ -185,6 +222,12 @@ pub(super) fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result
     while i + 1 < pairs.len() {
         terms.scope.free_names.insert((pairs[i], 0, 0), pairs[i + 1]);
         i += 2;
+    }
+    let bounds = image.u32s(FREE_BOUNDS);
+    let mut j = 0;
+    while j + 1 < bounds.len() {
+        terms.scope.free_bounds.insert(bounds[j], bounds[j + 1]);
+        j += 2;
     }
     terms.u = Universes {
         levels,

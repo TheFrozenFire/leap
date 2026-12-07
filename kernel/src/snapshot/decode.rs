@@ -1,6 +1,9 @@
 //! The record decoders of a loaded base: each reads record `i` of its section from the image, and panics on a
 //! malformed record in range.
 use super::*;
+use crate::scope_backend::{
+    ConstLevelsTag, FLAG_RESERVED_MASK, MaskTag, PackedKind, PackedNode, U_ALL, WIDE_BIT,
+};
 
 /// One page-cache decoder per base `from_image` makes: `Site` decodes records of type `T` with `decode` and
 /// charges their footprint.
@@ -18,8 +21,12 @@ macro_rules! decoders {
     )*};
 }
 decoders! {
-    Nodes: Node = decode_node;
-    Metas: Meta = decode_meta;
+    PackedNodes: PackedNode = decode_packed_node;
+    Extras: [u32; 2] = decode_extra;
+    LevelArgs: u32 = decode_level_arg;
+    WideMasks: u64 = decode_wide_mask;
+    Nats: Arc<BigUint> = decode_nat;
+    Strs: Arc<String> = decode_str;
     Levels: Univ = decode_level;
     LevelEntries: (Univ, u32) = decode_level_entry;
     Displays: Arc<str> = decode_display;
@@ -43,50 +50,77 @@ fn bytes(image: &Image, lo: u32, hi: u32, len: u32) -> &[u8] {
 fn words(image: &Image, offset: u32, len: u32) -> &[u32] {
     &image.u32s(WORDS)[offset as usize..offset as usize + len as usize]
 }
-pub(super) const NODE_ESC_BIT: u32 = 1 << 31;
-pub(super) const META_ESC_BIT: u32 = 1 << 31;
-pub(super) const META_POLY_BIT: u32 = 1 << 30;
-pub(super) const META_MASK_BITS: u32 = (1 << 30) - 1;
-
-pub(super) fn decode_node(image: &Image, i: usize) -> Node {
-    let r = record(image, NODES, 3, i);
-    let (tag, a, b, c) = if r[0] & NODE_ESC_BIT == 0 {
-        (r[0], r[1], r[2], 0)
-    } else {
-        assert_eq!(r[2], 0, "invalid escaped base node padding");
-        let e = record(image, NODES_ESC, 3, r[1] as usize);
-        (r[0] & !NODE_ESC_BIT, e[0], e[1], e[2])
-    };
-    match tag {
-        0 => Node::Bound(a),
-        1 => Node::Free(a),
-        2 => Node::Sort(a),
-        3 => Node::Const(a, crate::term::universe_args(words(image, b, c))),
-        4 => Node::App(a, b),
-        5 => Node::Lam(a, b),
-        6 => Node::Pi(a, b),
-        7 => Node::Let(a, b, c),
-        8 => Node::Proj(a, b, c),
-        9 => Node::Nat(Arc::new(BigUint::from_bytes_le(bytes(image, a, b, c)))),
-        10 => Node::Str(Arc::new(
-            String::from_utf8(bytes(image, a, b, c).to_vec()).expect("base literal UTF-8"),
-        )),
-        _ => panic!("invalid base node tag"),
+pub(super) fn decode_packed_node(image: &Image, i: usize) -> PackedNode {
+    let r = record(image, PACKED_NODES, 4, i);
+    let (a, b, u, meta_word) = (r[0], r[1], r[2], r[3]);
+    let kind = PackedKind::from_u8((meta_word & 0xFF) as u8).expect("invalid packed node kind");
+    let flags = ((meta_word >> 8) & 0xFF) as u8;
+    assert_eq!(flags & FLAG_RESERVED_MASK, 0, "invalid packed node flags");
+    let rng = (meta_word >> 16) as u16;
+    let node = PackedNode { a, b, u, kind, flags, rng };
+    match node.decode_meta_tag() {
+        MaskTag::Inline(_) | MaskTag::AllShort => {}
+        MaskTag::WideMask(idx) => {
+            assert!(idx < image.records(WIDE_MASKS), "wide mask index out of bounds");
+        }
+        MaskTag::WideBound(idx) => {
+            assert!((u & WIDE_BIT) != 0 && u != U_ALL, "invalid wide bound tag");
+            assert!(idx < image.records(WIDE_MASKS), "wide bound index out of bounds");
+        }
     }
+    match kind {
+        PackedKind::Bound | PackedKind::Free | PackedKind::Sort => {
+            assert_eq!(b, 0, "invalid unary packed node padding");
+        }
+        PackedKind::App | PackedKind::Lam | PackedKind::Pi => {}
+        PackedKind::Let | PackedKind::Proj => {
+            assert!((b as usize) < image.records(EXTRA), "extra payload index out of bounds");
+        }
+        PackedKind::Const => match node.decode_const_levels() {
+            ConstLevelsTag::Empty | ConstLevelsTag::Single(_) => {}
+            ConstLevelsTag::Pooled(off) => {
+                let args = image.u32s(LEVEL_ARGS);
+                let len = *args.get(off).expect("level_args offset out of bounds") as usize;
+                let end = off
+                    .checked_add(1)
+                    .and_then(|s| s.checked_add(len))
+                    .expect("level_args range overflow");
+                assert!(end <= args.len(), "level_args range out of bounds");
+            }
+        },
+        PackedKind::Nat => {
+            assert_eq!(b, 0, "invalid nat packed node padding");
+            assert!((a as usize) < image.records(NATS), "nat literal index out of bounds");
+        }
+        PackedKind::Str => {
+            assert_eq!(b, 0, "invalid str packed node padding");
+            assert!((a as usize) < image.records(STRS), "str literal index out of bounds");
+        }
+    }
+    node
 }
-pub(super) fn decode_meta(image: &Image, i: usize) -> Meta {
-    let w = image.u32s(META)[i];
-    if w & META_ESC_BIT == 0 {
-        let mask = (w & META_MASK_BITS) as u64;
-        let loose = (64 - mask.leading_zeros()) as u64;
-        Meta::new(loose, mask, 0, w & META_POLY_BIT != 0)
-    } else {
-        let idx = (w & !META_ESC_BIT) as usize;
-        let start = idx.checked_mul(3).expect("meta escape offset overflow");
-        let m = &image.u64s(META_ESC)[start..start + 3];
-        assert!(m[2] >> 33 == 0, "invalid metadata flags");
-        Meta::new(m[0], m[1], m[2] as u32, m[2] >> 32 != 0)
-    }
+
+pub(super) fn decode_extra(image: &Image, i: usize) -> [u32; 2] {
+    let r = record(image, EXTRA, 2, i);
+    [r[0], r[1]]
+}
+
+pub(super) fn decode_level_arg(image: &Image, i: usize) -> u32 {
+    image.u32s(LEVEL_ARGS)[i]
+}
+
+pub(super) fn decode_wide_mask(image: &Image, i: usize) -> u64 {
+    image.u64s(WIDE_MASKS)[i]
+}
+
+pub(super) fn decode_nat(image: &Image, i: usize) -> Arc<BigUint> {
+    let r = record(image, NATS, 3, i);
+    Arc::new(BigUint::from_bytes_le(bytes(image, r[0], r[1], r[2])))
+}
+
+pub(super) fn decode_str(image: &Image, i: usize) -> Arc<String> {
+    let r = record(image, STRS, 3, i);
+    Arc::new(String::from_utf8(bytes(image, r[0], r[1], r[2]).to_vec()).expect("base literal UTF-8"))
 }
 pub(super) fn decode_level(image: &Image, i: usize) -> Univ {
     let r = record(image, LEVELS, 3, i);

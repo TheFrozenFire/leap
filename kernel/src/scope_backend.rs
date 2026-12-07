@@ -1,20 +1,41 @@
-//! Owned scope storage: hash-consed nodes, each with the metadata the
-//! checker reads without walking it, and the scope engine's caches.
-//! Interning hits are validated against the actual nodes.
+//! Owned scope storage: hash-consed 16-byte packed nodes with inline metadata
+//! and cold side arenas for 3-child nodes, multi-level universe lists, wide
+//! bound/mask words, literals, and saturated free-variable bounds.
+//! Interning hits are validated against the decoded nodes.
 use crate::{
     arena::Arena,
-    expr_ast::Node,
+    expr_ast::{Node, UniverseArgs},
     scope_store::{Shape, Store, StoreView},
-    storage::Map,
     verified_cache::Cache,
     verified_interner::Interner,
     verified_metadata::max_free,
     verified_scope,
 };
+use num_bigint::BigUint;
+use smallvec::SmallVec;
 use std::sync::Arc;
 
 /// The loose bound variables of every index from 64 on, as a bit set.
 pub(crate) const ALL_VARIABLES: u64 = u64::MAX;
+
+/// High-bit tag used in `PackedNode::b` (inline single-level `Const`) and
+/// `PackedNode::u` (escaped `wide_masks` index).
+pub(crate) const WIDE_BIT: u32 = 1 << 31;
+
+/// Sentinel value of `PackedNode::u` for `rng < u16::MAX` when `mask == ALL_VARIABLES`.
+pub(crate) const U_ALL: u32 = u32::MAX;
+
+/// Bit 0 of `PackedNode::flags`: whether any sort or constant in the subtree is polymorphic.
+pub(crate) const FLAG_POLY: u8 = 1 << 0;
+
+/// Bit shift of the 6-bit saturated `free` bound in `PackedNode::flags` (bits 1..7).
+pub(crate) const FREE_SHIFT: u8 = 1;
+
+/// Saturated inline `free` value (`63`). Values `>= 63` are stored in `Storage::free_bounds`.
+pub(crate) const FREE_SAT: u8 = 63;
+
+/// Reserved top bit of `PackedNode::flags`; must always be zero.
+pub(crate) const FLAG_RESERVED_MASK: u8 = 1 << 7;
 
 /// The index the next stored node gets, if the store has room. `u32::MAX` is
 /// never a node index: the engine's tables key on pairs packed with
@@ -36,7 +57,7 @@ pub(crate) enum KeySupport {
 
 impl KeySupport {
     #[inline(always)]
-    fn classify(bound: u16, mask: u64) -> Self {
+    pub(crate) fn classify(bound: u16, mask: u64) -> Self {
         if bound == 0 {
             Self::Closed
         } else if mask == ALL_VARIABLES {
@@ -136,9 +157,143 @@ impl Meta {
     }
 }
 
+/// Discriminant of a [`PackedNode`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum PackedKind {
+    Bound = 0,
+    Free = 1,
+    Sort = 2,
+    Const = 3,
+    App = 4,
+    Lam = 5,
+    Pi = 6,
+    Let = 7,
+    Proj = 8,
+    Nat = 9,
+    Str = 10,
+}
+
+impl PackedKind {
+    #[inline(always)]
+    pub(crate) fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Bound),
+            1 => Some(Self::Free),
+            2 => Some(Self::Sort),
+            3 => Some(Self::Const),
+            4 => Some(Self::App),
+            5 => Some(Self::Lam),
+            6 => Some(Self::Pi),
+            7 => Some(Self::Let),
+            8 => Some(Self::Proj),
+            9 => Some(Self::Nat),
+            10 => Some(Self::Str),
+            _ => None,
+        }
+    }
+}
+
+/// Decoded universe-argument encoding of `PackedNode::b` for `PackedKind::Const`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConstLevelsTag {
+    Empty,
+    Single(u32),
+    /// Start offset into `Storage::level_args` where `level_args[off]` is the length
+    /// and `level_args[off + 1 .. off + 1 + len]` are the levels.
+    Pooled(usize),
+}
+
+/// Decoded `(u, rng)` metadata regime of a [`PackedNode`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MaskTag {
+    /// `rng < u16::MAX`, exact 31-bit mask `u as u64`, `loose = rng as u64`.
+    Inline(u32),
+    /// `rng < u16::MAX`, `mask = ALL_VARIABLES`, `loose = rng as u64`.
+    AllShort,
+    /// `rng < u16::MAX`, `mask = wide_masks[idx]`, `loose = rng as u64`.
+    WideMask(usize),
+    /// `rng == u16::MAX`, `mask = ALL_VARIABLES`, `loose = wide_masks[idx]`.
+    WideBound(usize),
+}
+
+/// 16-byte packed expression node + inline metadata.
+///
+/// Payload layout by `kind`:
+/// - `Bound(i)` / `Free(i)` / `Sort(l)`: `a = i/l`, `b = 0`
+/// - `Const(n, us)`: `a = n`, `b` decoded via [`Self::decode_const_levels`]
+/// - `App(f, x)` / `Lam(d, b)` / `Pi(d, b)`: `a = f/d`, `b = x/b`
+/// - `Let(t, v, b)`: `a = t`, `b = extra_idx` where `extra[b] = [v, b]`
+/// - `Proj(n, i, s)`: `a = s`, `b = extra_idx` where `extra[b] = [n, i]`
+/// - `Nat(idx)` / `Str(idx)`: `a = idx` into `nats`/`strs`, `b = 0`
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PackedNode {
+    pub(crate) a: u32,
+    pub(crate) b: u32,
+    pub(crate) u: u32,
+    pub(crate) kind: PackedKind,
+    pub(crate) flags: u8,
+    pub(crate) rng: u16,
+}
+
+impl PackedNode {
+    #[inline(always)]
+    pub(crate) fn pack_flags(polymorphic: bool, free: u32) -> u8 {
+        let f = if free >= u32::from(FREE_SAT) {
+            FREE_SAT
+        } else {
+            free as u8
+        };
+        (f << FREE_SHIFT) | u8::from(polymorphic)
+    }
+
+    #[inline(always)]
+    pub(crate) fn polymorphic(self) -> bool {
+        (self.flags & FLAG_POLY) != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn inline_free(self) -> u8 {
+        (self.flags >> FREE_SHIFT) & FREE_SAT
+    }
+
+    #[inline(always)]
+    pub(crate) fn has_free(self) -> bool {
+        (self.flags >> FREE_SHIFT) != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn decode_const_levels(self) -> ConstLevelsTag {
+        if self.b == 0 {
+            ConstLevelsTag::Empty
+        } else if (self.b & WIDE_BIT) != 0 {
+            ConstLevelsTag::Single(self.b & !WIDE_BIT)
+        } else {
+            ConstLevelsTag::Pooled((self.b - 1) as usize)
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn decode_meta_tag(self) -> MaskTag {
+        if self.rng == u16::MAX {
+            MaskTag::WideBound((self.u & !WIDE_BIT) as usize)
+        } else if self.u == U_ALL {
+            MaskTag::AllShort
+        } else if (self.u & WIDE_BIT) == 0 {
+            MaskTag::Inline(self.u)
+        } else {
+            MaskTag::WideMask((self.u & !WIDE_BIT) as usize)
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn to_raw_words(self) -> [u32; 4] {
+        let meta_word = (self.kind as u32) | ((self.flags as u32) << 8) | ((self.rng as u32) << 16);
+        [self.a, self.b, self.u, meta_word]
+    }
+}
+
 /// Allocation-free copy projection of a stored expression node.
-/// Avoids cloning `UniverseArgs`, `BigUint`, or `String` on hot traversal paths
-/// while staying independent of how nodes are packed in `Storage`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NodeView {
     Bound(u32),
@@ -155,51 +310,31 @@ pub(crate) enum NodeView {
     Str,
 }
 
-impl NodeView {
-    #[inline(always)]
-    pub(crate) fn from_node(node: &Node) -> Self {
-        match node {
-            Node::Bound(i) => Self::Bound(*i),
-            Node::Free(i) => Self::Free(*i),
-            Node::Sort(l) => Self::Sort(*l),
-            Node::Const(n, us) => Self::Const(*n, us.is_empty()),
-            Node::App(f, a) => Self::App(*f, *a),
-            Node::Lam(d, b) => Self::Lam(*d, *b),
-            Node::Pi(d, b) => Self::Pi(*d, *b),
-            Node::Let(t, v, b) => Self::Let(*t, *v, *b),
-            Node::Proj(n, i, s) => Self::Proj(*n, *i, *s),
-            Node::Nat(_) => Self::Nat,
-            Node::Str(_) => Self::Str,
-        }
-    }
-}
-
 /// Fast read-only slice view over `Storage` for hot traversals.
 /// Reads directly from a contiguous frozen base or unfrozen tail slice when in bounds
 /// and falls back to `Storage` otherwise.
 #[derive(Clone, Copy)]
 pub(crate) struct StorageView<'a> {
     storage: &'a Storage,
-    nodes: &'a [Node],
-    meta: &'a [Meta],
+    packed: &'a [PackedNode],
 }
 
 impl<'a> StorageView<'a> {
     #[inline(always)]
     pub(crate) fn is_unfrozen_contiguous(self) -> bool {
-        !self.nodes.is_empty()
+        !self.packed.is_empty()
     }
 
     #[inline(always)]
     pub(crate) fn view_node_fast(self, e: u32) -> NodeView {
-        NodeView::from_node(&self.nodes[e as usize])
+        self.storage.view_packed(self.packed[e as usize])
     }
 
     #[inline(always)]
     pub(crate) fn view_node(self, e: u32) -> NodeView {
         let idx = e as usize;
-        if idx < self.nodes.len() {
-            NodeView::from_node(&self.nodes[idx])
+        if idx < self.packed.len() {
+            self.storage.view_packed(self.packed[idx])
         } else {
             self.storage.view_node(e)
         }
@@ -208,8 +343,8 @@ impl<'a> StorageView<'a> {
     #[inline(always)]
     pub(crate) fn polymorphic_at(self, e: u32) -> bool {
         let idx = e as usize;
-        if idx < self.meta.len() {
-            self.meta[idx].polymorphic
+        if idx < self.packed.len() {
+            self.packed[idx].polymorphic()
         } else {
             self.storage.polymorphic_at(e)
         }
@@ -218,21 +353,35 @@ impl<'a> StorageView<'a> {
     #[inline(always)]
     pub(crate) fn with_const_universe_args<R>(self, e: u32, f: impl FnOnce(&[u32]) -> R) -> R {
         let idx = e as usize;
-        let node = if idx < self.nodes.len() {
-            &self.nodes[idx]
+        let p = if idx < self.packed.len() {
+            self.packed[idx]
         } else {
-            &self.storage.nodes[idx]
+            self.storage.packed[idx]
         };
-        let Node::Const(_, us) = node else {
-            unreachable!("universe arguments of a non-constant")
-        };
-        f(us.as_slice())
+        self.storage.with_const_universe_args_from_packed(p, f)
     }
 }
 
+/// Checkpoint recording lengths of `packed` and all 5 side arenas for atomic rewind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StorageCheckpoint {
+    pub(crate) packed: usize,
+    pub(crate) extra: usize,
+    pub(crate) level_args: usize,
+    pub(crate) wide_masks: usize,
+    pub(crate) nats: usize,
+    pub(crate) strs: usize,
+}
+
 pub(crate) struct Storage {
-    pub nodes: Arena<Node>,
-    pub meta: Arena<Meta>,
+    pub packed: Arena<PackedNode>,
+    pub extra: Arena<[u32; 2]>,
+    pub level_args: Arena<u32>,
+    pub wide_masks: Arena<u64>,
+    pub nats: Arena<Arc<BigUint>>,
+    pub strs: Arena<Arc<String>>,
+    /// Exact free-variable bounds for the rare nodes where `free >= FREE_SAT` (`63`).
+    pub free_bounds: Interner<u32>,
     pub hints: TermHints,
     pub free_names: Cache,
     pub subst_cache: Cache,
@@ -305,11 +454,16 @@ struct HintsLease {
     previous: crate::verified_interner::InternerLease,
 }
 
-/// The leases of a fork of a storage's four bases, which the storage counts until they are retired.
+/// The leases of a fork of a storage's bases, which the storage counts until they are retired.
 #[must_use]
 pub(crate) struct StorageLease {
-    nodes: crate::verified_arena::ArenaLease,
-    meta: crate::verified_arena::ArenaLease,
+    packed: crate::verified_arena::ArenaLease,
+    extra: crate::verified_arena::ArenaLease,
+    level_args: crate::verified_arena::ArenaLease,
+    wide_masks: crate::verified_arena::ArenaLease,
+    nats: crate::verified_arena::ArenaLease,
+    strs: crate::verified_arena::ArenaLease,
+    free_bounds: crate::verified_interner::InternerLease,
     hints: HintsLease,
 }
 
@@ -354,10 +508,30 @@ pub(crate) fn make_node(shape: Shape) -> Option<Node> {
 
 impl Store for Storage {
     fn shape(&self, e: u32) -> Shape {
-        crate::verified_metadata::shape(&self.nodes[e as usize], e)
+        let p = self.packed[e as usize];
+        match p.kind {
+            PackedKind::Bound => Shape::Bound(p.a),
+            PackedKind::App => Shape::App(p.a, p.b),
+            PackedKind::Lam => Shape::Bind(true, p.a, p.b),
+            PackedKind::Pi => Shape::Bind(false, p.a, p.b),
+            PackedKind::Let => {
+                let [v, b] = self.extra[p.b as usize];
+                Shape::Let(p.a, v, b)
+            }
+            PackedKind::Proj => {
+                let [n, i] = self.extra[p.b as usize];
+                Shape::Proj(n, i, p.a)
+            }
+            _ => Shape::Rigid(e),
+        }
     }
     fn bound(&self, e: u32) -> u64 {
-        self.meta[e as usize].loose()
+        let p = self.packed[e as usize];
+        if p.rng == u16::MAX {
+            self.wide_masks[(p.u & !WIDE_BIT) as usize]
+        } else {
+            u64::from(p.rng)
+        }
     }
     fn argument_count(&self) -> usize {
         self.values.len()
@@ -366,50 +540,45 @@ impl Store for Storage {
         self.values[index]
     }
     fn may_contain_atom(&self, e: u32, target: u32) -> bool {
-        match self.nodes.try_get(target as usize) {
-            Some(Node::Free(var)) => self.meta[e as usize].free > *var,
+        match self.packed.try_get(target as usize) {
+            Some(p) if p.kind == PackedKind::Free => self.free_at(e) > p.a,
             _ => true,
         }
     }
-    fn cached_subst(&self, e: u32, value: u32, depth: u32) -> Option<u32> {
+    fn lookup_subst(&self, e: u32, value: u32, depth: u32) -> Option<u32> {
         self.subst_cache.get(&(e, value, depth))
     }
-    fn save_subst(&mut self, e: u32, value: u32, depth: u32, result: u32) {
-        if self.subst_cache.len() > 1_000_000 {
-            self.subst_cache.clear();
-        }
+    fn record_subst(&mut self, e: u32, value: u32, depth: u32, result: u32) {
         self.subst_cache.insert((e, value, depth), result);
     }
-    fn cached_abstract(&self, e: u32, target: u32, depth: u32) -> Option<u32> {
+    fn lookup_close(&self, e: u32, target: u32, depth: u32) -> Option<u32> {
         self.abstract_cache.get(&(e, target, depth))
     }
-    fn save_abstract(&mut self, e: u32, target: u32, depth: u32, result: u32) {
+    fn record_close(&mut self, e: u32, target: u32, depth: u32, result: u32) {
         self.abstract_cache.insert((e, target, depth), result);
     }
-    fn cached_block(&self, e: u32, depth: u32) -> Option<u32> {
-        self.block_cache.get(&(e, 0, depth))
+    fn lookup_block(&self, e: u32, depth: u32) -> Option<u32> {
+        self.block_cache.get(&(e, depth, 0))
     }
-    fn save_block(&mut self, e: u32, depth: u32, result: u32) {
-        self.block_cache.insert((e, 0, depth), result);
+    fn record_block(&mut self, e: u32, depth: u32, result: u32) {
+        self.block_cache.insert((e, depth, 0), result);
     }
-    fn intern(&mut self, shape: Shape) -> Option<u32> {
-        if let Shape::Rigid(key) = shape {
-            return match self.nodes.try_get(key as usize) {
-                Some(node) if is_rigid(node) => Some(key),
-                _ => None,
-            };
-        }
-        let candidate = make_node(shape)?;
-        // Non-rigid nodes inherit the disjunction of their child flags.
-        self.node(candidate, false, true)
+    fn rebuild(&mut self, shape: Shape) -> Option<u32> {
+        let node = make_node(shape)?;
+        self.node(node, false, true)
     }
 }
 
 impl Default for Storage {
     fn default() -> Self {
         Self {
-            nodes: Arena::default(),
-            meta: Arena::default(),
+            packed: Arena::default(),
+            extra: Arena::default(),
+            level_args: Arena::default(),
+            wide_masks: Arena::default(),
+            nats: Arena::default(),
+            strs: Arena::default(),
+            free_bounds: Interner::default(),
             hints: TermHints::default(),
             free_names: Cache::default(),
             subst_cache: Cache::default(),
@@ -422,123 +591,445 @@ impl Default for Storage {
 }
 
 impl Storage {
+    #[inline(always)]
+    pub(crate) fn checkpoint(&self) -> StorageCheckpoint {
+        StorageCheckpoint {
+            packed: self.packed.len(),
+            extra: self.extra.len(),
+            level_args: self.level_args.len(),
+            wide_masks: self.wide_masks.len(),
+            nats: self.nats.len(),
+            strs: self.strs.len(),
+        }
+    }
+
+    pub(crate) fn leased(&self) -> bool {
+        self.packed.leased()
+            || self.extra.leased()
+            || self.level_args.leased()
+            || self.wide_masks.leased()
+            || self.nats.leased()
+            || self.strs.leased()
+            || self.free_bounds.leased()
+    }
+
+    pub(crate) fn allocation_counts(&self) -> ((usize, usize), (usize, usize)) {
+        let p = self.packed.allocation_counts();
+        let e = self.extra.allocation_counts();
+        let l = self.level_args.allocation_counts();
+        let w = self.wide_masks.allocation_counts();
+        let n = self.nats.allocation_counts();
+        let s = self.strs.allocation_counts();
+        (p, (e.0 + l.0 + w.0 + n.0 + s.0, e.1 + l.1 + w.1 + n.1 + s.1))
+    }
+
+    pub(crate) fn trim_pass(&mut self, budget: &mut crate::parse::pages::Budget) {
+        budget.visit(&mut self.packed);
+        budget.visit(&mut self.extra);
+        budget.visit(&mut self.level_args);
+        budget.visit(&mut self.wide_masks);
+        budget.visit(&mut self.nats);
+        budget.visit(&mut self.strs);
+    }
+
+    #[inline(always)]
+    pub(crate) fn packed_at(&self, e: u32) -> PackedNode {
+        self.packed[e as usize]
+    }
+
+    #[inline(always)]
+    pub(crate) fn extra_at(&self, idx: u32) -> [u32; 2] {
+        self.extra[idx as usize]
+    }
+
+    #[inline(always)]
+    pub(crate) fn nat_literal_at(&self, idx: u32) -> &BigUint {
+        &self.nats[idx as usize]
+    }
+
+    #[inline(always)]
+    pub(crate) fn str_literal_at(&self, idx: u32) -> &str {
+        &self.strs[idx as usize]
+    }
+
+    /// Decode `PackedNode` into a `NodeView`.
+    #[inline(always)]
+    pub(crate) fn view_packed(&self, p: PackedNode) -> NodeView {
+        match p.kind {
+            PackedKind::Bound => NodeView::Bound(p.a),
+            PackedKind::Free => NodeView::Free(p.a),
+            PackedKind::Sort => NodeView::Sort(p.a),
+            PackedKind::Const => NodeView::Const(p.a, p.b == 0),
+            PackedKind::App => NodeView::App(p.a, p.b),
+            PackedKind::Lam => NodeView::Lam(p.a, p.b),
+            PackedKind::Pi => NodeView::Pi(p.a, p.b),
+            PackedKind::Let => {
+                let [v, b] = self.extra[p.b as usize];
+                NodeView::Let(p.a, v, b)
+            }
+            PackedKind::Proj => {
+                let [n, i] = self.extra[p.b as usize];
+                NodeView::Proj(n, i, p.a)
+            }
+            PackedKind::Nat => NodeView::Nat,
+            PackedKind::Str => NodeView::Str,
+        }
+    }
+
+    /// Element-wise decode of pooled universe arguments at `off`.
+    pub(crate) fn level_args_at(&self, off: usize) -> SmallVec<[u32; 4]> {
+        let len = self.level_args[off] as usize;
+        let mut out = SmallVec::with_capacity(len);
+        let mut i = 0;
+        while i < len {
+            out.push(self.level_args[off + 1 + i]);
+            i += 1;
+        }
+        out
+    }
+
+    #[inline]
+    pub(crate) fn const_universe_args_from_packed(&self, p: PackedNode) -> SmallVec<[u32; 4]> {
+        debug_assert_eq!(p.kind, PackedKind::Const);
+        match p.decode_const_levels() {
+            ConstLevelsTag::Empty => SmallVec::new(),
+            ConstLevelsTag::Single(l) => {
+                let mut out = SmallVec::new();
+                out.push(l);
+                out
+            }
+            ConstLevelsTag::Pooled(off) => self.level_args_at(off),
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn with_const_universe_args_from_packed<R>(
+        &self,
+        p: PackedNode,
+        f: impl FnOnce(&[u32]) -> R,
+    ) -> R {
+        debug_assert_eq!(p.kind, PackedKind::Const);
+        match p.decode_const_levels() {
+            ConstLevelsTag::Empty => f(&[]),
+            ConstLevelsTag::Single(l) => f(&[l]),
+            ConstLevelsTag::Pooled(off) => {
+                let out = self.level_args_at(off);
+                f(&out)
+            }
+        }
+    }
+
+    /// Decode a `PackedNode` into an owned `Node`.
+    #[inline]
+    pub(crate) fn unpack_packed(&self, p: PackedNode) -> Node {
+        match p.kind {
+            PackedKind::Bound => Node::Bound(p.a),
+            PackedKind::Free => Node::Free(p.a),
+            PackedKind::Sort => Node::Sort(p.a),
+            PackedKind::Const => {
+                let us = self.const_universe_args_from_packed(p);
+                Node::Const(p.a, UniverseArgs::new(us.into_vec()))
+            }
+            PackedKind::App => Node::App(p.a, p.b),
+            PackedKind::Lam => Node::Lam(p.a, p.b),
+            PackedKind::Pi => Node::Pi(p.a, p.b),
+            PackedKind::Let => {
+                let [v, b] = self.extra[p.b as usize];
+                Node::Let(p.a, v, b)
+            }
+            PackedKind::Proj => {
+                let [n, i] = self.extra[p.b as usize];
+                Node::Proj(n, i, p.a)
+            }
+            PackedKind::Nat => Node::Nat(self.nats[p.a as usize].clone()),
+            PackedKind::Str => Node::Str(self.strs[p.a as usize].clone()),
+        }
+    }
+
     /// Total node read decoding the stored entry at `e` into a `Node`.
     #[inline]
     pub(crate) fn unpack(&self, e: u32) -> Node {
-        self.nodes[e as usize].clone()
+        self.unpack_packed(self.packed[e as usize])
     }
 
     /// Checked total node read returning `None` when `e` is out of bounds.
     #[inline]
     pub(crate) fn try_unpack(&self, e: u32) -> Option<Node> {
-        self.nodes.try_get(e as usize).cloned()
+        self.packed.try_get(e as usize).copied().map(|p| self.unpack_packed(p))
+    }
+
+    /// Uncached total node read for snapshot encoding without populating decoded page caches.
+    pub(crate) fn unpack_uncached(&self, e: u32) -> Node {
+        let p = self.packed.with_uncached(e as usize, |p| *p);
+        match p.kind {
+            PackedKind::Bound => Node::Bound(p.a),
+            PackedKind::Free => Node::Free(p.a),
+            PackedKind::Sort => Node::Sort(p.a),
+            PackedKind::Const => {
+                let us = match p.decode_const_levels() {
+                    ConstLevelsTag::Empty => Vec::new(),
+                    ConstLevelsTag::Single(l) => vec![l],
+                    ConstLevelsTag::Pooled(off) => {
+                        let len = self.level_args.with_uncached(off, |&n| n) as usize;
+                        let mut out = Vec::with_capacity(len);
+                        let mut i = 0;
+                        while i < len {
+                            out.push(self.level_args.with_uncached(off + 1 + i, |&l| l));
+                            i += 1;
+                        }
+                        out
+                    }
+                };
+                Node::Const(p.a, UniverseArgs::new(us))
+            }
+            PackedKind::App => Node::App(p.a, p.b),
+            PackedKind::Lam => Node::Lam(p.a, p.b),
+            PackedKind::Pi => Node::Pi(p.a, p.b),
+            PackedKind::Let => {
+                let [v, b] = self.extra.with_uncached(p.b as usize, |&x| x);
+                Node::Let(p.a, v, b)
+            }
+            PackedKind::Proj => {
+                let [n, i] = self.extra.with_uncached(p.b as usize, |&x| x);
+                Node::Proj(n, i, p.a)
+            }
+            PackedKind::Nat => Node::Nat(self.nats.with_uncached(p.a as usize, Arc::clone)),
+            PackedKind::Str => Node::Str(self.strs.with_uncached(p.a as usize, Arc::clone)),
+        }
     }
 
     /// Allocation-free copy projection of the stored entry at `e`.
     #[inline(always)]
     pub(crate) fn view_node(&self, e: u32) -> NodeView {
-        NodeView::from_node(&self.nodes[e as usize])
+        self.view_packed(self.packed[e as usize])
     }
 
     /// Checked allocation-free projection of the stored entry at `e`.
     #[inline]
     pub(crate) fn try_view_node(&self, e: u32) -> Option<NodeView> {
-        self.nodes.try_get(e as usize).map(NodeView::from_node)
+        self.packed.try_get(e as usize).copied().map(|p| self.view_packed(p))
     }
 
     /// Universe arguments of `Node::Const` at `e`.
     #[inline]
-    pub(crate) fn const_universe_args(&self, e: u32) -> smallvec::SmallVec<[u32; 4]> {
-        let Node::Const(_, us) = &self.nodes[e as usize] else {
-            unreachable!("universe arguments of a non-constant")
-        };
-        smallvec::SmallVec::from_slice(us)
+    pub(crate) fn const_universe_args(&self, e: u32) -> SmallVec<[u32; 4]> {
+        self.const_universe_args_from_packed(self.packed[e as usize])
     }
 
     /// Natural literal value of `Node::Nat` at `e`.
     #[inline]
-    pub(crate) fn nat_literal(&self, e: u32) -> &num_bigint::BigUint {
-        let Node::Nat(n) = &self.nodes[e as usize] else {
-            unreachable!("nat literal of a non-nat")
-        };
-        n
+    pub(crate) fn nat_literal(&self, e: u32) -> &BigUint {
+        let p = self.packed[e as usize];
+        debug_assert_eq!(p.kind, PackedKind::Nat);
+        &self.nats[p.a as usize]
     }
 
     /// String literal value of `Node::Str` at `e`.
     #[inline]
     pub(crate) fn str_literal(&self, e: u32) -> &str {
-        let Node::Str(s) = &self.nodes[e as usize] else {
-            unreachable!("string literal of a non-string")
+        let p = self.packed[e as usize];
+        debug_assert_eq!(p.kind, PackedKind::Str);
+        &self.strs[p.a as usize]
+    }
+
+    /// Cold path for `meta_from_packed` when `rng == u16::MAX`, `u` is escaped/`U_ALL`, or `free >= FREE_SAT`.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn meta_slow(&self, e: u32, p: PackedNode) -> Meta {
+        let free_inline = p.inline_free();
+        let free = if free_inline < FREE_SAT {
+            u32::from(free_inline)
+        } else {
+            *self.free_bounds.get(&e).expect("missing saturated free bound")
         };
-        s
+        let poly = p.polymorphic();
+        match p.decode_meta_tag() {
+            MaskTag::Inline(u) => Meta::new(u64::from(p.rng), u64::from(u), free, poly),
+            MaskTag::AllShort => Meta::new(u64::from(p.rng), ALL_VARIABLES, free, poly),
+            MaskTag::WideMask(idx) => Meta::new(u64::from(p.rng), self.wide_masks[idx], free, poly),
+            MaskTag::WideBound(idx) => Meta::new(self.wide_masks[idx], ALL_VARIABLES, free, poly),
+        }
+    }
+
+    /// Decode `Meta` from an already-fetched `PackedNode`.
+    #[inline(always)]
+    pub(crate) fn meta_from_packed(&self, e: u32, p: PackedNode) -> Meta {
+        let free_inline = p.inline_free();
+        if p.rng < u16::MAX && (p.u & WIDE_BIT) == 0 && free_inline < FREE_SAT {
+            let mask = u64::from(p.u);
+            return Meta {
+                support_or_bound: mask,
+                short_bound: p.rng,
+                key_support: KeySupport::classify(p.rng, mask),
+                free: u32::from(free_inline),
+                polymorphic: p.polymorphic(),
+            };
+        }
+        self.meta_slow(e, p)
     }
 
     /// Total metadata read at `e`.
     #[inline(always)]
     pub(crate) fn meta_at(&self, e: u32) -> Meta {
-        self.meta[e as usize]
+        self.meta_from_packed(e, self.packed[e as usize])
     }
 
     /// Checked metadata read returning `None` when `e` is out of bounds.
     #[inline]
     pub(crate) fn try_meta_at(&self, e: u32) -> Option<Meta> {
-        self.meta.try_get(e as usize).copied()
+        self.packed.try_get(e as usize).copied().map(|p| self.meta_from_packed(e, p))
     }
 
     #[inline(always)]
     pub(crate) fn node_len(&self) -> usize {
-        self.nodes.len()
+        self.packed.len()
     }
 
     #[inline(always)]
     pub(crate) fn base_node_len(&self) -> usize {
-        self.nodes.base_len()
+        self.packed.base_len()
     }
 
     #[inline(always)]
     pub(crate) fn has_free_at(&self, e: u32) -> bool {
-        self.meta[e as usize].free != 0
+        self.packed[e as usize].has_free()
+    }
+
+    #[inline(always)]
+    pub(crate) fn free_from_packed(&self, e: u32, p: PackedNode) -> u32 {
+        let f = p.inline_free();
+        if f < FREE_SAT {
+            u32::from(f)
+        } else {
+            self.free_slow(e)
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn free_slow(&self, e: u32) -> u32 {
+        *self.free_bounds.get(&e).expect("missing saturated free bound")
     }
 
     #[inline(always)]
     pub(crate) fn free_at(&self, e: u32) -> u32 {
-        self.meta[e as usize].free
+        self.free_from_packed(e, self.packed[e as usize])
     }
 
     #[inline(always)]
     pub(crate) fn polymorphic_at(&self, e: u32) -> bool {
-        self.meta[e as usize].polymorphic
+        self.packed[e as usize].polymorphic()
     }
 
     #[inline(always)]
     pub(crate) fn short_bound_at(&self, e: u32) -> u16 {
-        self.meta[e as usize].short_bound()
+        self.packed[e as usize].rng
     }
 
     #[inline(always)]
     pub(crate) fn with_const_universe_args<R>(&self, e: u32, f: impl FnOnce(&[u32]) -> R) -> R {
-        let Node::Const(_, us) = &self.nodes[e as usize] else {
-            unreachable!("universe arguments of a non-constant")
-        };
-        f(us.as_slice())
+        self.with_const_universe_args_from_packed(self.packed[e as usize], f)
     }
 
-    #[inline(always)]
+    /// Compare stored node `e` against `other` by decoded content without cloning.
+    #[inline]
     pub(crate) fn same_node(&self, e: u32, other: &Node) -> bool {
-        crate::verified_node_eq::same(&self.nodes[e as usize], other)
+        let p = self.packed[e as usize];
+        match (p.kind, other) {
+            (PackedKind::Bound, Node::Bound(i))
+            | (PackedKind::Free, Node::Free(i))
+            | (PackedKind::Sort, Node::Sort(i)) => p.a == *i,
+            (PackedKind::App, Node::App(a, b))
+            | (PackedKind::Lam, Node::Lam(a, b))
+            | (PackedKind::Pi, Node::Pi(a, b)) => p.a == *a && p.b == *b,
+            (PackedKind::Let, Node::Let(t, v, b)) => {
+                p.a == *t && self.extra[p.b as usize] == [*v, *b]
+            }
+            (PackedKind::Proj, Node::Proj(n, i, s)) => {
+                p.a == *s && self.extra[p.b as usize] == [*n, *i]
+            }
+            (PackedKind::Const, Node::Const(n, us)) => {
+                if p.a != *n {
+                    return false;
+                }
+                let slice = us.as_slice();
+                match p.decode_const_levels() {
+                    ConstLevelsTag::Empty => slice.is_empty(),
+                    ConstLevelsTag::Single(l) => slice.len() == 1 && slice[0] == l,
+                    ConstLevelsTag::Pooled(off) => {
+                        let len = self.level_args[off] as usize;
+                        if len != slice.len() {
+                            return false;
+                        }
+                        let mut i = 0;
+                        while i < len {
+                            if self.level_args[off + 1 + i] != slice[i] {
+                                return false;
+                            }
+                            i += 1;
+                        }
+                        true
+                    }
+                }
+            }
+            (PackedKind::Nat, Node::Nat(n)) => *self.nats[p.a as usize] == **n,
+            (PackedKind::Str, Node::Str(s)) => *self.strs[p.a as usize] == **s,
+            _ => false,
+        }
     }
 
-    #[inline(always)]
+    /// Compare two stored nodes `a` and `b` by decoded content.
+    #[inline]
     pub(crate) fn nodes_equal(&self, a: u32, b: u32) -> bool {
-        crate::verified_node_eq::same(&self.nodes[a as usize], &self.nodes[b as usize])
+        if a == b {
+            return true;
+        }
+        let pa = self.packed[a as usize];
+        let pb = self.packed[b as usize];
+        if pa.kind != pb.kind {
+            return false;
+        }
+        match pa.kind {
+            PackedKind::Bound | PackedKind::Free | PackedKind::Sort => pa.a == pb.a,
+            PackedKind::App | PackedKind::Lam | PackedKind::Pi => pa.a == pb.a && pa.b == pb.b,
+            PackedKind::Let | PackedKind::Proj => {
+                pa.a == pb.a && self.extra[pa.b as usize] == self.extra[pb.b as usize]
+            }
+            PackedKind::Const => {
+                if pa.a != pb.a {
+                    return false;
+                }
+                match (pa.decode_const_levels(), pb.decode_const_levels()) {
+                    (ConstLevelsTag::Empty, ConstLevelsTag::Empty) => true,
+                    (ConstLevelsTag::Single(x), ConstLevelsTag::Single(y)) => x == y,
+                    (ConstLevelsTag::Pooled(oa), ConstLevelsTag::Pooled(ob)) => {
+                        let la = self.level_args[oa] as usize;
+                        let lb = self.level_args[ob] as usize;
+                        if la != lb {
+                            return false;
+                        }
+                        let mut i = 0;
+                        while i < la {
+                            if self.level_args[oa + 1 + i] != self.level_args[ob + 1 + i] {
+                                return false;
+                            }
+                            i += 1;
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            PackedKind::Nat => self.nats[pa.a as usize] == self.nats[pb.a as usize],
+            PackedKind::Str => self.strs[pa.a as usize] == self.strs[pb.a as usize],
+        }
     }
 
     #[inline(always)]
     pub(crate) fn unfrozen_view(&self) -> StorageView<'_> {
         StorageView {
             storage: self,
-            nodes: self.nodes.unfrozen_tail(),
-            meta: self.meta.unfrozen_tail(),
+            packed: self.packed.unfrozen_tail(),
         }
     }
 
@@ -546,35 +1037,160 @@ impl Storage {
     pub(crate) fn base_view(&self) -> StorageView<'_> {
         StorageView {
             storage: self,
-            nodes: self.nodes.base().contiguous(),
-            meta: self.meta.base().contiguous(),
+            packed: self.packed.base().contiguous(),
         }
+    }
+
+    /// Atomically pack and append `(node, meta)` into `self`, returning its index.
+    /// Checks all capacity bounds before mutating any arena so `None` leaves zero
+    /// orphan side-pool entries.
+    pub(crate) fn pack_and_push(&mut self, node: Node, meta: Meta) -> Option<u32> {
+        let index = next_index(self.packed.len())?;
+
+        // Check side-pool capacities before pushing anything.
+        let (kind, a, b, push_extra, push_levels, push_nat, push_str): (
+            PackedKind,
+            u32,
+            u32,
+            Option<[u32; 2]>,
+            Option<UniverseArgs>,
+            Option<Arc<BigUint>>,
+            Option<Arc<String>>,
+        ) = match node {
+            Node::Bound(i) => (PackedKind::Bound, i, 0, None, None, None, None),
+            Node::Free(i) => (PackedKind::Free, i, 0, None, None, None, None),
+            Node::Sort(l) => (PackedKind::Sort, l, 0, None, None, None, None),
+            Node::App(f, x) => (PackedKind::App, f, x, None, None, None, None),
+            Node::Lam(d, body) => (PackedKind::Lam, d, body, None, None, None, None),
+            Node::Pi(d, body) => (PackedKind::Pi, d, body, None, None, None, None),
+            Node::Let(t, v, body) => {
+                let idx = u32::try_from(self.extra.len()).ok()?;
+                (PackedKind::Let, t, idx, Some([v, body]), None, None, None)
+            }
+            Node::Proj(n, i, s) => {
+                let idx = u32::try_from(self.extra.len()).ok()?;
+                (PackedKind::Proj, s, idx, Some([n, i]), None, None, None)
+            }
+            Node::Const(n, us) => {
+                let slice = us.as_slice();
+                if slice.is_empty() {
+                    (PackedKind::Const, n, 0, None, None, None, None)
+                } else if slice.len() == 1 && slice[0] < WIDE_BIT {
+                    (PackedKind::Const, n, WIDE_BIT | slice[0], None, None, None, None)
+                } else {
+                    let _len_u32 = u32::try_from(slice.len()).ok()?;
+                    let off = self.level_args.len();
+                    let end = off.checked_add(1)?.checked_add(slice.len())?;
+                    if end > (WIDE_BIT as usize - 1) {
+                        return None;
+                    }
+                    let b = u32::try_from(off + 1).ok()?;
+                    (PackedKind::Const, n, b, None, Some(us), None, None)
+                }
+            }
+            Node::Nat(v) => {
+                let idx = u32::try_from(self.nats.len()).ok()?;
+                (PackedKind::Nat, idx, 0, None, None, Some(v), None)
+            }
+            Node::Str(v) => {
+                let idx = u32::try_from(self.strs.len()).ok()?;
+                (PackedKind::Str, idx, 0, None, None, None, Some(v))
+            }
+        };
+
+        let rng = meta.short_bound();
+        let (u, push_wide): (u32, Option<u64>) = if rng == u16::MAX {
+            let wide_idx = u32::try_from(self.wide_masks.len()).ok()?;
+            if wide_idx >= WIDE_BIT - 1 {
+                return None;
+            }
+            (WIDE_BIT | wide_idx, Some(meta.loose()))
+        } else {
+            let mask = meta.mask();
+            if mask == ALL_VARIABLES {
+                (U_ALL, None)
+            } else if mask < u64::from(WIDE_BIT) {
+                (mask as u32, None)
+            } else {
+                let wide_idx = u32::try_from(self.wide_masks.len()).ok()?;
+                if wide_idx >= WIDE_BIT - 1 {
+                    return None;
+                }
+                (WIDE_BIT | wide_idx, Some(mask))
+            }
+        };
+
+        // All bounds verified — commit pushes atomically.
+        if let Some(pair) = push_extra {
+            self.extra.push(pair);
+        }
+        if let Some(us) = push_levels {
+            let slice = us.as_slice();
+            self.level_args.push(slice.len() as u32);
+            let mut i = 0;
+            while i < slice.len() {
+                self.level_args.push(slice[i]);
+                i += 1;
+            }
+        }
+        if let Some(v) = push_nat {
+            self.nats.push(v);
+        }
+        if let Some(v) = push_str {
+            self.strs.push(v);
+        }
+        if let Some(w) = push_wide {
+            self.wide_masks.push(w);
+        }
+        let flags = PackedNode::pack_flags(meta.polymorphic, meta.free);
+        self.packed.push(PackedNode { a, b, u, kind, flags, rng });
+        if meta.free >= u32::from(FREE_SAT) {
+            self.free_bounds.insert(index, meta.free);
+        }
+        Some(index)
     }
 
     /// Append an imported application or binder whose children are stored,
     /// with the metadata `import` computes for it.
     #[inline(always)]
     pub(crate) fn import_compound(&mut self, n: Node) -> u32 {
-        let (a, b, binder) = match n {
-            Node::App(a, b) => (a, b, false),
-            Node::Lam(a, b) | Node::Pi(a, b) => (a, b, true),
+        let (kind, a, b, binder) = match n {
+            Node::App(a, b) => (PackedKind::App, a, b, false),
+            Node::Lam(a, b) => (PackedKind::Lam, a, b, true),
+            Node::Pi(a, b) => (PackedKind::Pi, a, b, true),
             _ => unreachable!("import_compound of a leaf"),
         };
-        let tail = self.meta.unfrozen_tail();
-        let (a, b) = if !tail.is_empty() {
+        let tail = self.packed.unfrozen_tail();
+        let (pa, pb) = if !tail.is_empty() {
             (tail[a as usize], tail[b as usize])
         } else {
-            (self.meta[a as usize], self.meta[b as usize])
+            (self.packed[a as usize], self.packed[b as usize])
         };
-        // Exports have no locals.
-        let meta = a.combine(b, binder, 0);
-        self.append(n, meta)
+        // Fast path: both children have inline short bounds and 31-bit masks (exports have no locals).
+        if pa.rng < u16::MAX
+            && pb.rng < u16::MAX
+            && (pa.u & WIDE_BIT) == 0
+            && (pb.u & WIDE_BIT) == 0
+        {
+            let right_mask = if binder { pb.u >> 1 } else { pb.u };
+            let right_bound = pb.rng.saturating_sub(u16::from(binder));
+            let rng = pa.rng.max(right_bound);
+            let u = pa.u | right_mask;
+            let flags = u8::from(pa.polymorphic() | pb.polymorphic());
+            let index = next_index(self.packed.len()).expect("expression store exhausted");
+            self.packed.push(PackedNode { a, b, u, kind, flags, rng });
+            return index;
+        }
+        let meta = self
+            .meta_from_packed(a, pa)
+            .combine(self.meta_from_packed(b, pb), binder, 0);
+        self.pack_and_push(n, meta)
+            .expect("expression store exhausted")
     }
 
     /// Make room for `n` more nodes.
     pub(crate) fn reserve(&mut self, n: usize) {
-        self.nodes.reserve(n);
-        self.meta.reserve(n);
+        self.packed.reserve(n);
     }
 
     pub(crate) fn set_arguments(&mut self, values: Vec<u32>) {
@@ -588,10 +1204,10 @@ impl Storage {
         crate::verified_scope_engine::subst(self, e, value, depth)
     }
     pub(crate) fn many(&mut self, e: u32, values: Vec<u32>) -> Option<u32> {
-        if values.is_empty() || self.meta[e as usize].short_bound() == 0 {
+        if values.is_empty() || self.short_bound_at(e) == 0 {
             return Some(e);
         }
-        if self.meta[e as usize].short_bound() == 1 {
+        if self.short_bound_at(e) == 1 {
             let value = values[values.len() - 1];
             return self.single(e, value, 0);
         }
@@ -603,22 +1219,21 @@ impl Storage {
     }
     pub(crate) fn free_variable(&mut self, var: u32) -> Option<u32> {
         if let Some(index) = self.free_names.get(&(var, 0, 0))
-            && let Some(Node::Free(found)) = self.nodes.try_get(index as usize)
-            && *found == var
+            && let Some(p) = self.packed.try_get(index as usize)
+            && p.kind == PackedKind::Free
+            && p.a == var
         {
             return Some(index);
         }
         let free = var.checked_add(1)?;
-        let index = next_index(self.nodes.len())?;
-        self.nodes.push(Node::Free(var));
-        self.meta.push(Meta { free, ..Meta::default() });
+        let index = self.pack_and_push(Node::Free(var), Meta { free, ..Meta::default() })?;
         self.free_names.insert((var, 0, 0), index);
         Some(index)
     }
     /// The metadata of a node with these children; `leaf` is whether a sort
     /// or constant mentions universe parameters.
     fn meta_of(&self, node: &Node, leaf: bool) -> Option<Meta> {
-        let m = |e: &u32| self.meta[*e as usize];
+        let m = |e: &u32| self.meta_at(*e);
         Some(match node {
             Node::Bound(i) => Meta::new(
                 verified_scope::variable_bound(*i),
@@ -653,10 +1268,10 @@ impl Storage {
         })
     }
     fn matches_hint(&self, id: u32, node: &Node, leaf: bool) -> bool {
-        let Some(old) = self.nodes.try_get(id as usize) else {
+        let Some(p) = self.packed.try_get(id as usize) else {
             return false;
         };
-        crate::verified_node_eq::same(old, node) && (!leaf || self.meta[id as usize].polymorphic)
+        self.same_node(id, node) && (!leaf || p.polymorphic())
     }
 
     fn find_hinted(&self, hash: u64, include_base: bool, node: &Node, leaf: bool) -> Option<u32> {
@@ -678,8 +1293,12 @@ impl Storage {
         // The index's candidates of another whole fingerprint cannot equal the node: keeping only those of
         // `hash` tries the nodes a fingerprint-keyed table would, in its order.
         for id in self.hints.packed.as_ref()?.candidates(node, hash) {
-            let Some(old) = self.nodes.try_get(id as usize) else { continue };
-            if crate::verified_node_eq::fingerprint(old) == hash && self.matches_hint(id, node, leaf) {
+            if self.packed.try_get(id as usize).is_none() {
+                continue;
+            }
+            if crate::verified_node_eq::fingerprint(&self.unpack(id)) == hash
+                && self.matches_hint(id, node, leaf)
+            {
                 return Some(id);
             }
         }
@@ -691,7 +1310,7 @@ impl Storage {
         if let Node::Free(var) = &node {
             return self.free_variable(*var);
         }
-        if !crate::verified_node_eq::children_before(&node, self.nodes.len()) {
+        if !crate::verified_node_eq::children_before(&node, self.packed.len()) {
             return None;
         }
         let hash = if use_hints {
@@ -706,23 +1325,12 @@ impl Storage {
                 return Some(index);
             }
         }
-        let index = next_index(self.nodes.len())?;
         let meta = self.meta_of(&node, leaf)?;
-        self.nodes.push(node);
-        self.meta.push(meta);
+        let index = self.pack_and_push(node, meta)?;
         if use_hints {
             self.hints.insert(hash as u32, index);
         }
         Some(index)
-    }
-    /// Append an imported compound node of stored children, with no lookup
-    /// for an equal one.
-    #[inline(always)]
-    pub(crate) fn append(&mut self, node: Node, meta: Meta) -> u32 {
-        let index = next_index(self.nodes.len()).expect("expression store exhausted");
-        self.nodes.push(node);
-        self.meta.push(meta);
-        index
     }
     pub(crate) fn construct(&mut self, node: Node, levels: &Arena<crate::level_ast::Univ>) -> Option<u32> {
         if !crate::verified_leaf_scope::levels_before(&node, levels.len()) {
@@ -748,84 +1356,148 @@ impl Storage {
         self.node(node, leaf, hints)
     }
     pub(crate) fn freeze(&mut self) -> bool {
-        self.nodes.freeze()
-            && self.meta.freeze()
+        self.packed.freeze()
+            && self.extra.freeze()
+            && self.level_args.freeze()
+            && self.wide_masks.freeze()
+            && self.nats.freeze()
+            && self.strs.freeze()
+            && self.free_bounds.freeze()
             && self.hints.heads.freeze()
             && self.hints.previous.freeze()
     }
     /// A private fork of this owner's frozen storage, which it counts until `retire` takes the lease back.
     pub(crate) fn fork_leased(&mut self) -> (Self, StorageLease) {
-        let (nodes, nodes_lease) = self.nodes.fork_leased();
-        let (meta, meta_lease) = self.meta.fork_leased();
+        let (packed, packed_lease) = self.packed.fork_leased();
+        let (extra, extra_lease) = self.extra.fork_leased();
+        let (level_args, level_args_lease) = self.level_args.fork_leased();
+        let (wide_masks, wide_masks_lease) = self.wide_masks.fork_leased();
+        let (nats, nats_lease) = self.nats.fork_leased();
+        let (strs, strs_lease) = self.strs.fork_leased();
+        let (free_bounds, free_bounds_lease) = self.free_bounds.fork_leased();
         let (hints, hints_lease) = self.hints.fork_leased();
         let fork = Self {
-            nodes,
-            meta,
+            packed,
+            extra,
+            level_args,
+            wide_masks,
+            nats,
+            strs,
+            free_bounds,
             hints,
             free_names: self.free_names.fork(),
             subst_cache: Cache::default(),
             abstract_cache: Cache::default(),
             block_cache: Cache::default(),
             values: Vec::new(),
-            base_len: self.nodes.len(),
+            base_len: self.packed.len(),
         };
-        (fork, StorageLease { nodes: nodes_lease, meta: meta_lease, hints: hints_lease })
+        (
+            fork,
+            StorageLease {
+                packed: packed_lease,
+                extra: extra_lease,
+                level_args: level_args_lease,
+                wide_masks: wide_masks_lease,
+                nats: nats_lease,
+                strs: strs_lease,
+                free_bounds: free_bounds_lease,
+                hints: hints_lease,
+            },
+        )
     }
     /// Retire a fork whose family is gone.
     pub(crate) fn retire(&mut self, lease: StorageLease) {
-        self.nodes.retire(lease.nodes);
-        self.meta.retire(lease.meta);
+        self.packed.retire(lease.packed);
+        self.extra.retire(lease.extra);
+        self.level_args.retire(lease.level_args);
+        self.wide_masks.retire(lease.wide_masks);
+        self.nats.retire(lease.nats);
+        self.strs.retire(lease.strs);
+        self.free_bounds.retire(lease.free_bounds);
         self.hints.retire(lease.hints);
     }
     /// A private fork of a private fork: a member of its family.
     pub fn fork(&self) -> Self {
         Self {
-            nodes: self.nodes.fork(),
-            meta: self.meta.fork(),
+            packed: self.packed.fork(),
+            extra: self.extra.fork(),
+            level_args: self.level_args.fork(),
+            wide_masks: self.wide_masks.fork(),
+            nats: self.nats.fork(),
+            strs: self.strs.fork(),
+            free_bounds: self.free_bounds.fork(),
             hints: self.hints.fork(),
             free_names: self.free_names.fork(),
             subst_cache: Cache::default(),
             abstract_cache: Cache::default(),
             block_cache: Cache::default(),
             values: Vec::new(),
-            base_len: self.nodes.len(),
+            base_len: self.packed.len(),
         }
     }
-    pub(crate) fn rewind(&mut self, length: usize) -> bool {
+    pub(crate) fn rewind(&mut self, cp: StorageCheckpoint) -> bool {
         self.subst_cache.release();
         self.abstract_cache.release();
         self.block_cache.release();
         self.values.clear();
-        if self.base_len > 0 && length == self.base_len {
-            if !self.nodes.truncate(length) || !self.meta.truncate(length) {
-                return false;
-            }
+        if !self.packed.can_truncate(cp.packed)
+            || !self.extra.can_truncate(cp.extra)
+            || !self.level_args.can_truncate(cp.level_args)
+            || !self.wide_masks.can_truncate(cp.wide_masks)
+            || !self.nats.can_truncate(cp.nats)
+            || !self.strs.can_truncate(cp.strs)
+        {
+            return false;
+        }
+        if self.base_len > 0 && cp.packed == self.base_len {
+            let ok = self.packed.truncate(cp.packed)
+                && self.extra.truncate(cp.extra)
+                && self.level_args.truncate(cp.level_args)
+                && self.wide_masks.truncate(cp.wide_masks)
+                && self.nats.truncate(cp.nats)
+                && self.strs.truncate(cp.strs);
+            debug_assert!(ok);
             self.hints.heads.clear_local();
             self.hints.previous.clear_local();
-            self.free_names.retain_below(length);
-            return true;
+            self.free_bounds.clear_local();
+            self.free_names.retain_below(cp.packed);
+            return ok;
         }
-        let Some(mut removed) = self.nodes.drain_from(length) else {
-            return false;
-        };
-        if !self.meta.truncate(length) {
-            return false;
-        }
-        self.free_names.retain_below(length);
-        while let Some(node) = removed.pop() {
+        // Unlink hints and saturated free bounds newest-first BEFORE truncating
+        // side arenas so `unpack(id)` still sees valid side-pool entries.
+        let mut id = self.packed.len();
+        while id > cp.packed {
+            id -= 1;
+            let node = self.unpack(id as u32);
             let hash = crate::verified_node_eq::fingerprint(&node);
-            let id = (length + removed.len()) as u32;
-            if !self.hints.pop(hash as u32, id) {
+            if !self.hints.pop(hash as u32, id as u32) {
+                return false;
+            }
+            if self.packed[id].inline_free() == FREE_SAT && !self.free_bounds.remove_exact(&(id as u32)) {
                 return false;
             }
         }
-        true
+        let ok = self.packed.truncate(cp.packed)
+            && self.extra.truncate(cp.extra)
+            && self.level_args.truncate(cp.level_args)
+            && self.wide_masks.truncate(cp.wide_masks)
+            && self.nats.truncate(cp.nats)
+            && self.strs.truncate(cp.strs);
+        debug_assert!(ok);
+        self.free_names.retain_below(cp.packed);
+        ok
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_node_is_sixteen_bytes() {
+        assert_eq!(std::mem::size_of::<PackedNode>(), 16);
+    }
 
     #[test]
     fn rewind_hint_removal_rejects_an_exposed_base_entry() {
@@ -915,7 +1587,7 @@ mod tests {
     fn same_node_with_different_parameter_flags_keeps_newest_eligible_id() {
         let mut store = Storage::default();
         let first = store.node(Node::Sort(0), false, true).unwrap();
-        let checkpoint = store.nodes.len();
+        let checkpoint = store.checkpoint();
         let second = store.node(Node::Sort(0), true, true).unwrap();
         assert_ne!(first, second);
         assert_eq!(store.node(Node::Sort(0), false, true), Some(second));
@@ -923,5 +1595,96 @@ mod tests {
         assert!(store.rewind(checkpoint));
         assert_eq!(store.node(Node::Sort(0), false, true), Some(first));
         assert_eq!(store.node(Node::Sort(0), true, true), Some(second));
+    }
+
+    #[test]
+    fn packed_roundtrip_covers_all_meta_regimes_const_levels_and_free_boundaries() {
+        let mut store = Storage::default();
+        let base = store.pack_and_push(Node::Sort(0), Meta::default()).unwrap();
+
+        let nodes = vec![
+            Node::Bound(0),
+            Node::Bound(63),
+            Node::Bound(u32::MAX),
+            Node::Free(0),
+            Node::Free(61),
+            Node::Free(62),
+            Node::Free(63),
+            Node::Free(1000),
+            Node::Sort(0),
+            Node::Sort(u32::MAX),
+            Node::Const(7, UniverseArgs::new(vec![])),
+            Node::Const(7, UniverseArgs::new(vec![0])),
+            Node::Const(7, UniverseArgs::new(vec![WIDE_BIT - 1])),
+            Node::Const(7, UniverseArgs::new(vec![WIDE_BIT])),
+            Node::Const(7, UniverseArgs::new(vec![1, 2, 3, 4, 5])),
+            Node::App(base, base),
+            Node::Lam(base, base),
+            Node::Pi(base, base),
+            Node::Let(base, base, base),
+            Node::Proj(42, 3, base),
+            Node::Nat(Arc::new(BigUint::from(0u32))),
+            Node::Nat(Arc::new(BigUint::from(1u32) << 128)),
+            Node::Str(Arc::new(String::new())),
+            Node::Str(Arc::new("packed-utf8-λ".into())),
+        ];
+        for n in &nodes {
+            let id = store.pack_and_push(n.clone(), Meta::default()).unwrap();
+            assert_eq!(store.unpack(id), *n);
+            assert_eq!(store.unpack_uncached(id), *n);
+            assert!(store.same_node(id, n));
+        }
+
+        // All 4 Meta regimes + free boundary values (0, 1, 62, 63, 64, u32::MAX).
+        let metas = [
+            Meta::new(0, 0, 0, false),
+            Meta::new(0, ALL_VARIABLES, 0, true), // rng == 0 && mask == ALL_VARIABLES
+            Meta::new(1, 1, 1, false),
+            Meta::new(31, 1 << 30, 62, true),
+            Meta::new(32, 1u64 << 31, 63, false), // wide mask + first saturated free
+            Meta::new(64, (1u64 << 0) | (1u64 << 63), 64, true),
+            Meta::new(100, ALL_VARIABLES, 1000, false),
+            Meta::new(u64::from(u16::MAX) - 1, ALL_VARIABLES, u32::MAX, true),
+            Meta::new(u64::from(u16::MAX), ALL_VARIABLES, 0, false),
+            Meta::new(u64::from(u32::MAX) + 1, ALL_VARIABLES, 63, true),
+        ];
+        for m in metas {
+            let id = store.pack_and_push(Node::Sort(0), m).unwrap();
+            let got = store.meta_at(id);
+            assert_eq!(got, m);
+            assert_eq!(got.key_support(), m.key_support());
+            assert_eq!(got.loose(), m.loose());
+            assert_eq!(got.mask(), m.mask());
+            assert_eq!(store.free_at(id), m.free);
+            assert_eq!(store.has_free_at(id), m.free != 0);
+            assert_eq!(store.polymorphic_at(id), m.polymorphic);
+            assert_eq!(store.short_bound_at(id), m.short_bound());
+        }
+
+        // Rewind removes side-arena entries and saturated free_bounds cleanly; reuse at same id works.
+        let cp = store.checkpoint();
+        let sat = store.pack_and_push(
+            Node::Let(base, base, base),
+            Meta::new(u64::from(u16::MAX) + 5, ALL_VARIABLES, 500, true),
+        ).unwrap();
+        let _multi = store.pack_and_push(
+            Node::Const(9, UniverseArgs::new(vec![10, 20, 30])),
+            Meta::new(40, 1u64 << 35, 63, false),
+        ).unwrap();
+        let _nat = store.pack_and_push(Node::Nat(Arc::new(BigUint::from(99u32))), Meta::default()).unwrap();
+        let _str = store.pack_and_push(Node::Str(Arc::new("tmp".into())), Meta::default()).unwrap();
+        assert!(store.rewind(cp));
+        assert_eq!(store.checkpoint(), cp);
+        assert!(store.free_bounds.get(&sat).is_none());
+
+        // Reuse `sat` slot with a different saturated free value and with free == 0.
+        let reused_sat = store.pack_and_push(Node::Sort(1), Meta::new(0, 0, 777, false)).unwrap();
+        assert_eq!(reused_sat, sat);
+        assert_eq!(store.free_at(reused_sat), 777);
+        assert!(store.rewind(cp));
+        let reused_zero = store.pack_and_push(Node::Sort(2), Meta::default()).unwrap();
+        assert_eq!(reused_zero, sat);
+        assert_eq!(store.free_at(reused_zero), 0);
+        assert!(!store.has_free_at(reused_zero));
     }
 }

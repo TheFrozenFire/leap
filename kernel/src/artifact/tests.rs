@@ -2989,10 +2989,10 @@ fn thawed_inputs_are_independent() {
     let checked = module(4, "Checked", &over_e);
     let mut one = thaw(&frozen, NonZeroUsize::MIN);
     let mut other = thaw(&frozen, NonZeroUsize::MIN);
-    let (count, nodes, names) = (other.count, other.t.nodes.len(), other.env.names().len());
+    let (count, nodes, names) = (other.count, other.t.node_len(), other.env.names().len());
     holds_alias(&mut one, &checked, "OnlyInOne");
     assert_eq!(one.count, count + 1);
-    assert_eq!((other.count, other.t.nodes.len(), other.env.names().len()), (count, nodes, names));
+    assert_eq!((other.count, other.t.node_len(), other.env.names().len()), (count, nodes, names));
     assert!(other.env.name_map().get("OnlyInOne").is_none());
     holds_alias(&mut other, &checked, "OnlyInOther");
     assert!(one.env.name_map().get("OnlyInOther").is_none());
