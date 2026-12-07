@@ -196,11 +196,6 @@ pub fn encode_name(n: Ref<'_, crate::views::Name>) -> Vec<u8> {
     encode_components(crate::name::name_components(n))
 }
 
-/// [`encode_name`] of a raw name.
-pub fn encode_raw_name(n: O) -> Vec<u8> {
-    encode_name(crate::interp::name_of(n))
-}
-
 fn encode_components(cs: Vec<crate::name::Comp<'_>>) -> Vec<u8> {
     let mut v = Vec::new();
     put_uleb(&mut v, cs.len() as u64);
@@ -261,11 +256,6 @@ pub fn encoded_components(bytes: &[u8]) -> (smallvec::SmallVec<[Comp<'_>; 8]>, u
 /// A call slot's callee name, as native code passes it on the slot's first use: `1`, the name's Lean hash
 /// (little-endian) and [`encode_name`]'s bytes, so that the runtime finds the callee without hashing its components;
 /// or, for a name in the IR image a module is compiled from, [`encode_image_slot_name`].
-pub fn encode_slot_name(n: O) -> Vec<u8> {
-    encode_slot_name_of(crate::interp::name_of(n))
-}
-
-/// [`encode_slot_name`] of a name.
 pub fn encode_slot_name_of(name: Ref<'_, Name>) -> Vec<u8> {
     let mut v = vec![1];
     v.extend(crate::name::hash(name).to_le_bytes());

@@ -120,11 +120,11 @@ unsafe fn with_closure_args<T>(c: O, append: impl FnOnce(*mut u64), k: impl FnOn
         let unique = is_exclusive(c);
         for i in 0..fixed {
             let value = *closure_args(c).add(i);
-            if !unique { inc(value); }
+            if !unique { inc_n(value, 1); }
             values.add(i).write(std::mem::MaybeUninit::new(value as u64));
         }
         append(values.add(fixed).cast());
-        if unique { free_cell(c); } else { dec(c); }
+        if unique { free_cell(c); } else { drop(Obj::from_word(c as u64)); }
         k(std::slice::from_raw_parts(values.cast::<u64>(), arity))
     }
 }
@@ -175,7 +175,7 @@ unsafe fn copy_fields(o: O, fp: *mut u64, a: &[u32]) {
     unsafe { copy_args(ctor_objs(o).cast(), fp, a); }
     #[cfg(feature = "rc-check")]
     for (i, &x) in a.iter().enumerate() {
-        unsafe { ctor_set(o, i, val(fp, x) as O); }
+        unsafe { ctor_set(o, i, std::ptr::with_exposed_provenance_mut(val(fp, x) as usize)); }
     }
 }
 
@@ -1190,7 +1190,7 @@ impl<H: Host> Rt<H> {
         if let Some(h) = &self.fns[f as usize].head {
             for (p, &a) in h.params.iter().zip(args) {
                 if !p.borrow && p.ty.is_obj() {
-                    dec(a as O);
+                    drop(unsafe { Obj::from_word(a) });
                 }
             }
         }
@@ -1225,7 +1225,7 @@ impl<H: Host> Rt<H> {
         if !given && let Some(h) = &self.fns[f as usize].head {
             for (p, &a) in h.params.iter().zip(args) {
                 if p.ty.is_obj() && !p.borrow {
-                    inc(a as O);
+                    inc_n(std::ptr::with_exposed_provenance_mut(a as usize), 1);
                 }
             }
         }
@@ -1328,7 +1328,7 @@ impl<H: Host> Rt<H> {
                 self.call_metered_native_primitive(f, pf, args)
             };
             while owned != 0 {
-                dec(args[owned.trailing_zeros() as usize] as O);
+                drop(unsafe { Obj::from_word(args[owned.trailing_zeros() as usize]) });
                 owned &= owned - 1;
             }
             let r = result?;
@@ -1704,7 +1704,7 @@ impl<H: Host> Rt<H> {
         if let Some(h) = self.fns[f as usize].head.as_ref() {
             for (p, &a) in h.params.iter().zip(args) {
                 if p.ty.is_obj() && !p.borrow {
-                    inc(a as O);
+                    inc_n(std::ptr::with_exposed_provenance_mut(a as usize), 1);
                 }
             }
         }
@@ -1739,10 +1739,11 @@ impl<H: Host> Rt<H> {
         if let Some(h) = &self.fns[f as usize].head {
             for (p, &a) in h.params.iter().zip(args) {
                 if p.borrow && p.ty.is_obj() {
-                    if is_freed(a as O) {
+                    let o: O = std::ptr::with_exposed_provenance_mut(a as usize);
+                    if is_freed(o) {
                         eprintln!("rc-check: {what} of {}", self.name_of(f));
                     }
-                    check_live(a as O, what);
+                    check_live(o, what);
                 }
             }
         }
@@ -1802,7 +1803,7 @@ impl<H: Host> Rt<H> {
                     if let Entry::Prim(_, mut owned) = self.entry[f as usize] {
                         while owned != 0 {
                             let i = owned.trailing_zeros() as usize;
-                            if let Some(&a) = args.get(i) { dec(a as O); }
+                            if let Some(&a) = args.get(i) { drop(unsafe { Obj::from_word(a) }); }
                             owned &= owned - 1;
                         }
                     } else {
@@ -1830,7 +1831,7 @@ impl<H: Host> Rt<H> {
                         for ((pe, &a), pi) in relevant.zip(&i.params) {
                             if pe.ty.is_obj() {
                                 if pe.borrow && !pi.borrow {
-                                    inc(a as O);
+                                    inc_n(std::ptr::with_exposed_provenance_mut(a as usize), 1);
                                 } else if !pe.borrow && pi.borrow {
                                     after.push(a);
                                 }
@@ -1842,7 +1843,7 @@ impl<H: Host> Rt<H> {
                 }
                 let r = self.call(imp, &passed);
                 for a in after {
-                    dec(a as O);
+                    drop(unsafe { Obj::from_word(a) });
                 }
                 r
             }
@@ -1859,7 +1860,7 @@ impl<H: Host> Rt<H> {
                     let Some((rp, &a)) = it.next() else { return trap("reduced-arity variant with more arguments") };
                     if rp.ty.is_obj() {
                         if rp.borrow && !p.borrow {
-                            inc(a as O);
+                            inc_n(std::ptr::with_exposed_provenance_mut(a as usize), 1);
                         } else if !rp.borrow && p.borrow {
                             after.push(a);
                         }
@@ -1868,7 +1869,7 @@ impl<H: Host> Rt<H> {
                 }
                 let r = self.call(full, &all);
                 for a in after {
-                    dec(a as O);
+                    drop(unsafe { Obj::from_word(a) });
                 }
                 r
             }
@@ -2123,7 +2124,7 @@ impl<H: Host> Rt<H> {
                         self.meter_switch(metered);
                         let mut m = owned;
                         while m != 0 {
-                            dec(vs[m.trailing_zeros() as usize] as O);
+                            drop(Obj::from_word(vs[m.trailing_zeros() as usize]));
                             m &= m - 1;
                         }
                         let r = result?;
@@ -2250,7 +2251,7 @@ impl<H: Host> Rt<H> {
         macro_rules! rd {
             ($x:expr) => {{
                 #[allow(unused_unsafe)]
-                let o = unsafe { *fp.add($x as usize) as O };
+                let o: O = unsafe { std::ptr::with_exposed_provenance_mut(*fp.add($x as usize) as usize) };
                 o
             }};
         }
@@ -2313,14 +2314,14 @@ impl<H: Host> Rt<H> {
                                 for i in 0..fixed {
                                     let v = *closure_args(cl).add(i);
                                     if !unique {
-                                        inc(v);
+                                        inc_n(v, 1);
                                     }
                                     *nfp.add(i) = v as u64;
                                 }
                                 if unique {
                                     free_cell(cl);
                                 } else {
-                                    dec(cl);
+                                    drop(Obj::from_word(cl as u64));
                                 }
                                 if !tail {
                                     for (i, &y) in sl!(a, n).iter().enumerate() {
@@ -2409,7 +2410,7 @@ impl<H: Host> Rt<H> {
                     }
                     match unsafe { *self.entry.get_unchecked(g as usize) } {
                         Entry::Const(v) => { wr!(x, v); continue; }
-                        Entry::ConstShared(v) => { inc(v as O); wr!(x, v); continue; }
+                        Entry::ConstShared(v) => { inc_n(std::ptr::with_exposed_provenance_mut(v as usize), 1); wr!(x, v); continue; }
                         _ => {}
                     }
                     let v = self.invoke(g, fp, sl!(a, n))?;
@@ -2418,26 +2419,26 @@ impl<H: Host> Rt<H> {
                 Op::Constant { x, f: g } => {
                     let value = match unsafe { *self.entry.get_unchecked(g as usize) } {
                         Entry::Const(value) => value,
-                        Entry::ConstShared(value) => { inc(value as O); value },
+                        Entry::ConstShared(value) => { inc_n(std::ptr::with_exposed_provenance_mut(value as usize), 1); value },
                         _ => self.invoke(g, fp, &[])?,
                     };
                     wr!(x, value);
                 }
                 Op::Proj { x, i, y } => {
                     let o = rd!(y);
-                    let v = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr() as u64 } else { ctor_get(o, i as usize) as u64 } };
+                    let v = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr() as u64 } else { *ctor_objs(o).add(i as usize) as u64 } };
                     wr!(x, v);
                 }
                 Op::ProjPair { first: [x, i, y], second: [next, j, z] } => {
                     let o = rd!(y);
-                    let value = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr() as u64 } else { ctor_get(o, i as usize) as u64 } };
+                    let value = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr() as u64 } else { *ctor_objs(o).add(i as usize) as u64 } };
                     wr!(x, value);
                     let o = rd!(z);
-                    let value = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, Ref::from_word(o as u64), j as usize)?.addr() as u64 } else { ctor_get(o, j as usize) as u64 } };
+                    let value = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, Ref::from_word(o as u64), j as usize)?.addr() as u64 } else { *ctor_objs(o).add(j as usize) as u64 } };
                     wr!(next, value);
                 }
                 Op::Inc { x, n } => inc_n(rd!(x), n),
-                Op::Dec { x } => dec(rd!(x)),
+                Op::Dec { x } => drop(unsafe { Obj::from_word(val(fp, x)) }),
                 Op::Incs { a, n } => {
                     for p in sl!(a, 2 * n).chunks_exact(2) {
                         inc_n(rd!(p[0]), p[1]);
@@ -2445,12 +2446,12 @@ impl<H: Host> Rt<H> {
                 }
                 Op::Decs { a, n } => {
                     for &y in sl!(a, n) {
-                        dec(rd!(y));
+                        drop(unsafe { Obj::from_word(val(fp, y)) });
                     }
                 }
                 Op::ProjInc { x, i, y, n } => {
                     let o = rd!(y);
-                    let v = unsafe { if tag(o) == EXTERNAL { std::ptr::with_exposed_provenance_mut(H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr()) } else { ctor_get(o, i as usize) } };
+                    let v = unsafe { if tag(o) == EXTERNAL { std::ptr::with_exposed_provenance_mut(H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr()) } else { *ctor_objs(o).add(i as usize) } };
                     inc_n(v, n);
                     wr!(x, v as u64);
                 }
@@ -2458,7 +2459,7 @@ impl<H: Host> Rt<H> {
                     let o = rd!(y);
                     let (external, v) = unsafe {
                         let external = tag(o) == EXTERNAL;
-                        let v = if external { std::ptr::with_exposed_provenance_mut(H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr()) } else { ctor_get(o, i as usize) };
+                        let v = if external { std::ptr::with_exposed_provenance_mut(H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr()) } else { *ctor_objs(o).add(i as usize) };
                         (external, v)
                     };
                     if !external && unsafe { is_exclusive(o) } {
@@ -2466,11 +2467,11 @@ impl<H: Host> Rt<H> {
                         inc_n(v, n - 1);
                     } else { inc_n(v, n); }
                     wr!(x, v as u64);
-                    dec(o);
+                    drop(unsafe { Obj::from_word(o as u64) });
                 }
                 Op::Case { y, t, len } => {
                     let v = unsafe { *fp.add(y as usize) };
-                    let o = v as O;
+                    let o: O = std::ptr::with_exposed_provenance_mut(v as usize);
                     let tg = if is_scalar(o) {
                         unbx(o)
                     } else {
@@ -2536,7 +2537,7 @@ impl<H: Host> Rt<H> {
                 Op::RefWrite { x, reference, value, a, f: g } => {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
-                        let (r, v) = unsafe { (Ref::from_raw(rd!(reference)), Obj::from_raw(rd!(value))) };
+                        let (r, v) = unsafe { (Ref::from_word(val(fp, reference)), Obj::from_word(val(fp, value))) };
                         crate::prims::sys::ref_set(self, r, v)?;
                         wr!(x, bx(0) as u64);
                         continue;
@@ -2550,9 +2551,9 @@ impl<H: Host> Rt<H> {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
                         let index = unsafe { val(fp, index) };
-                        let index = if usize { index as usize } else { unbx(index as O) };
+                        let index = if usize { index as usize } else { (index >> 1) as usize };
                         let value = unsafe { array_get(rd!(array), index) };
-                        if owned { inc(value); }
+                        if owned { inc_n(value, 1); }
                         wr!(x, value as u64);
                         continue;
                     }
@@ -2636,12 +2637,13 @@ impl<H: Host> Rt<H> {
                     let o = rd!(y);
                     watch(o, "reset");
                     if is_exclusive(o) {
+                        let fields = ctor_objs(o);
                         for i in 0..n as usize {
-                            dec(ctor_get(o, i));
+                            drop(Obj::from_word(*fields.add(i) as u64));
                         }
                         wr!(x, o as u64);
                     } else {
-                        dec(o);
+                        drop(Obj::from_word(o as u64));
                         wr!(x, bx(0) as u64);
                     }
                 },
@@ -2701,7 +2703,7 @@ impl<H: Host> Rt<H> {
                     if next == 0 { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
                     pc = next as *const Op;
                 }
-                Op::Set { x, i, y } => unsafe { ctor_set(rd!(x), i as usize, val(fp, y) as O) },
+                Op::Set { x, i, y } => unsafe { ctor_set(rd!(x), i as usize, std::ptr::with_exposed_provenance_mut(val(fp, y) as usize)) },
                 Op::SetTag { x, c } => unsafe { (*rd!(x)).tag = c as u8 },
                 Op::USet { x, i, y } => unsafe {
                     *((rd!(x) as *mut u8).add(8 + 8 * i as usize) as *mut u64) = *fp.add(y as usize);
@@ -2748,7 +2750,7 @@ impl<H: Host> Rt<H> {
                     self.meter_switch(metered);
                     self.unwind_frames(base, result.is_err());
                     while owned != 0 {
-                        dec(args[owned.trailing_zeros() as usize] as O);
+                        drop(unsafe { Obj::from_word(args[owned.trailing_zeros() as usize]) });
                         owned &= owned - 1;
                     }
                     return result;
@@ -2765,7 +2767,7 @@ impl<H: Host> Rt<H> {
     pub fn apply(&mut self, c: O, args: &[O]) -> R<O> {
         unsafe {
             if is_scalar(c) {
-                for &a in args { dec(a); }
+                for &a in args { drop(Obj::from_word(a as u64)); }
                 return Ok(c);
             }
             if tag(c) != CLOSURE {
@@ -2780,25 +2782,25 @@ impl<H: Host> Rt<H> {
                 let r = alloc_closure(fun as usize, arity as u16, (fixed + n) as u16);
                 for i in 0..fixed {
                     let a = *closure_args(c).add(i);
-                    if !unique { inc(a); }
+                    if !unique { inc_n(a, 1); }
                     *closure_args(r).add(i) = a;
                 }
                 for (i, a) in args.iter().enumerate() {
                     *closure_args(r).add(fixed + i) = *a;
                 }
-                if unique { free_cell(c); } else { dec(c); }
+                if unique { free_cell(c); } else { drop(Obj::from_word(c as u64)); }
                 return Ok(r);
             }
             let take = arity - fixed;
             if fixed == 0 {
-                dec(c);
+                drop(Obj::from_word(c as u64));
                 let values = std::slice::from_raw_parts(args.as_ptr() as *const u64, take);
-                let r = self.call_applied(fun, values)? as O;
+                let r: O = std::ptr::with_exposed_provenance_mut(self.call_applied(fun, values)? as usize);
                 return if take < n { self.apply(r, &args[take..]) } else { Ok(r) };
             }
-            let r = with_closure_args(c,
+            let r: O = std::ptr::with_exposed_provenance_mut(with_closure_args(c,
                 |values| std::ptr::copy_nonoverlapping(args.as_ptr().cast::<u64>(), values, take),
-                |values| self.call_applied(fun, values))? as O;
+                |values| self.call_applied(fun, values))? as usize);
             if take < n { self.apply(r, &args[take..]) } else { Ok(r) }
         }
     }
@@ -2818,7 +2820,7 @@ pub fn box_scalar(ty: &Ty, v: u64) -> O {
                 *(ctor_scalar(o, 0, 0) as *mut u32) = v as u32;
                 o
             }
-            _ => v as O,
+            _ => std::ptr::with_exposed_provenance_mut(v as usize),
         }
     }
 }
@@ -2839,7 +2841,7 @@ pub fn box_sc(sc: Sc, v: u64) -> O {
                 *(ctor_scalar(o, 0, 0) as *mut u32) = v as u32;
                 o
             }
-            Sc::Obj => v as O,
+            Sc::Obj => std::ptr::with_exposed_provenance_mut(v as usize),
         }
     }
 }
@@ -2855,10 +2857,6 @@ pub fn unbox_sc(sc: Sc, o: O) -> u64 {
             Sc::Obj => o as u64,
         }
     }
-}
-
-pub fn unbox_scalar(ty: &Ty, o: O) -> u64 {
-    unbox_scalar_ref(ty, unsafe { Ref::from_raw(o) })
 }
 
 pub fn unbox_scalar_ref(ty: &Ty, o: Ref<'_>) -> u64 {
@@ -3930,7 +3928,7 @@ mod tests {
                         let values: Vec<_> = (0..n).map(|i| Obj::string(&format!("failed argument {i}"))).collect();
                         let closure = Obj::closure_of(fail, n, values[..fixed].to_vec());
                         let held = shared.then(|| closure.clone());
-                        assert_eq!(rt.apply_obj::<Obj>(closure, values[fixed..].iter().cloned()).unwrap_err().0, "closure failure");
+                        assert_eq!(rt.apply_obj::<Obj>(closure, values[fixed..].iter().cloned()).err().unwrap().0, "closure failure");
                         drop(held);
                         for value in values { assert_eq!(value.borrow().ref_count(), 1); }
                         assert!(rt.frames.is_empty());
@@ -3945,7 +3943,7 @@ mod tests {
     fn closure_application_transfers_unique_captures_and_keeps_shared_captures_alive() {
         fn capture(_: &mut Rt<TestHost>, args: &[u64]) -> R<u64> {
             let value = ref_word(args[0]);
-            assert_eq!(value.is_exclusive(), ref_word(args[1]).unbox() == 1);
+            assert_eq!(value.is_sole_reference(), ref_word(args[1]).unbox() == 1);
             assert_eq!(value.field(0).unbox(), 19);
             Ok(args[0])
         }
@@ -4274,7 +4272,7 @@ mod tests {
             { assert!(rt.frames.len() <= 3); assert!(rt.stack.top <= 10); }
             let r = ref_word(a[0]);
             assert_eq!(r.str().as_bytes(), b"tail capture");
-            assert!(r.is_exclusive());
+            assert!(r.is_sole_reference());
             Ok(a[0])
         }
         for nested in [false, true] {

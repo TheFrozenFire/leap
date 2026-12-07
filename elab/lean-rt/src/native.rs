@@ -429,15 +429,15 @@ impl<H: Host> Rt<H> {
     }
 
     /// Whether the runtime runs the function named `name` from its IR declaration (see [`Rt::not_from_ir`]).
-    pub fn runs_from_ir(&mut self, name: O) -> bool {
-        match self.find(name) {
+    pub fn runs_from_ir(&mut self, name: Ref<'_, crate::views::Name>) -> bool {
+        match self.find_name(name) {
             Some(f) => {
                 let f = &self.fns[f as usize];
                 !f.host && matches!(f.kind, Kind::Ir)
             }
             // Not registered yet: as it would be once its declaration is added.
             None => {
-                let (kind, host) = self.registered_kind(crate::interp::name_of(name));
+                let (kind, host) = self.registered_kind(name);
                 !host && !matches!(kind, Kind::Prim(..))
             }
         }
