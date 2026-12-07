@@ -27,7 +27,7 @@ elab/lean-rt/src/tasks/mod.rs	47	58
 elab/lean-rt/src/tasks/sync.rs	3	5
 elab/lean-rt/src/typed.rs	21	13
 elab/lean-rt/src/verified.rs	8	5
-elab/lean-rt/src/view.rs	79	71
+elab/lean-rt/src/view.rs	79	73
 elab/leap-sys/src/fs.rs	4	2
 elab/leap-sys/src/lent.rs	5	0
 elab/leap-sys/src/libm.rs	1	0
