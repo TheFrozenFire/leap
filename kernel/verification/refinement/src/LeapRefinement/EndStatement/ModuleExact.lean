@@ -31,13 +31,16 @@ open ModuleWire
 
 /-! ### Sources -/
 
-/-- A section source: its completed world over the private seed, its cells, its local and dependency declaration
+/-- A section source: its completed world over the private seed, its cells with the slot of every qualified name,
+level, term and declaration row and the address bound at each declaration slot, its local and dependency declaration
 addresses with their source placements and rows, its ordered local blocks with their prefix worlds, its qualified
 dependencies, its axiom ledger, its format projection, and the cut of its dependency items with its local items,
 one per local block. -/
 structure SectionSource where
   world : TWorld
   cells : Cells Nat
+  slot : RowAddress → Option Nat
+  boundAddress : Nat → Option RowAddress
   localDomain : Finset RowAddress
   depDomain : Finset RowAddress
   sourcePlacement : RowAddress → Option Placement
@@ -74,24 +77,58 @@ def SourceRealizesRow (S : SectionSource) (x : RowAddress) : Prop :=
       (S.prefixes.atPrefix k.succ).coord o =
         ((S.prefixes.atPrefix k.castSucc).coord o).map (·.map (S.prefixes.extension k).sigs)
 
-/-- `EncodesSection sid bytes S`: the bytes decode to the source's format projection; its local addresses are the
-section's declaration records and its dependency addresses are declarations of the sections the manifest names; and
-every local address carries the decoded record as its row, in the source's cells, with a role exactly when the row
-is safe (`ExternalBytesEq` of the plan, for any section's bytes). -/
+/-- The qualified address a wire reference names: the section's own row at the self slot, else the row of the
+dependency at that slot (`resolveRef`). -/
+def wireAddress (sid : SectionId) (deps : List SectionId) (table : TableKind) (w : WireRow) : Option RowAddress :=
+  if w.slot = 0xffffffff then some ⟨sid, table, w.index.toNat⟩
+  else (deps[w.slot.toNat]?).map fun d => ⟨d, table, w.index.toNat⟩
+
+/-- A name record as the key view it encodes. -/
+def wireKeyView (rN : WireRow → Nat) : NameRec → KeyView Nat
+  | .root => .root
+  | .str p c => .str (rN p) c
+  | .num p limbs => .num (rN p) (wireNatVal limbs)
+
+/-- The declaration addresses of a directory, block by block in order, members at consecutive indices. -/
+def directoryAddresses (sid : SectionId) : Nat → List DirBlock → List (List RowAddress)
+  | _, [] => []
+  | start, b :: bs =>
+    ((List.range b.members.length).map fun m => (⟨sid, .decl, start + m⟩ : RowAddress)) ::
+      directoryAddresses sid (start + b.members.length) bs
+
+/-- `EncodesSection sid bytes S` (`ExternalBytesEq` of the plan, for any section's bytes; amended 2026-12-07): the
+bytes decode to the source's format projection; every wire reference of a table stands for the source slot of the
+address it names; the section's own names, levels and terms are the source's cells at their slots; each local
+declaration address has a slot bound to it, whose key is its directory display's; the local blocks are the
+directory's, in order; the dependencies are the manifest's; a dependency address is a declaration of one of them;
+and each local address carries its decoded record as its row, in the source's cells, with the role a safe row's
+block adds and no role on an unsafe row. Equality of the dependency addresses with the direct closure's
+declarations is `Placed.domain` at the receiver. -/
 def EncodesSection (sid : SectionId) (bytes : WireBytes) (S : SectionSource) : Prop :=
   ∃ (recs : SectionRecords) (srcN srcD srcL srcT : WireRow → Nat),
     decodeSection bytes = some recs ∧ S.formatFields = recs ∧
+    (∀ w x, wireAddress sid S.dependencies .name w = some x → S.slot x = some (srcN w)) ∧
+    (∀ w x, wireAddress sid S.dependencies .decl w = some x → S.slot x = some (srcD w)) ∧
+    (∀ w x, wireAddress sid S.dependencies .level w = some x → S.slot x = some (srcL w)) ∧
+    (∀ w x, wireAddress sid S.dependencies .term w = some x → S.slot x = some (srcT w)) ∧
+    (∀ (i : Nat) (rec : NameRec), recs.names[i]? = some rec →
+      ∃ n, S.slot ⟨sid, .name, i⟩ = some n ∧ S.cells.key n = some (wireKeyView srcN rec)) ∧
+    (∀ (i : Nat) (rec : LevelRec), recs.levels[i]? = some rec →
+      ∃ n, S.slot ⟨sid, .level, i⟩ = some n ∧ S.cells.level n = some (wireLevelView srcN srcL rec)) ∧
+    (∀ (i : Nat) (rec : TermRec), recs.terms[i]? = some rec →
+      ∃ n, S.slot ⟨sid, .term, i⟩ = some n ∧ S.cells.node n = some (wireNodeView srcD srcL srcT rec)) ∧
+    S.localBlocks = directoryAddresses sid 0 recs.directory ∧
     S.localDomain = localDeclAddresses sid recs ∧
-    (∀ x ∈ S.depDomain, x.sectionId ∈ S.dependencies ∧ x.table = .decl) ∧
-    (∃ direct sparse, manifestDependencies bytes = some (direct, sparse) ∧ S.dependencies = direct ++ sparse) ∧
     S.localBlocks.flatten.toFinset = S.localDomain ∧
-    (∀ (w : WireRow) (rec : LevelRec), w.slot.toNat = Kernel.parse.artifact.wire.SELF_SLOT.val →
-      recs.levels[w.index.toNat]? = some rec → S.cells.level (srcL w) = some (wireLevelView srcN srcL rec)) ∧
-    (∀ (w : WireRow) (rec : TermRec), w.slot.toNat = Kernel.parse.artifact.wire.SELF_SLOT.val →
-      recs.terms[w.index.toNat]? = some rec → S.cells.node (srcT w) = some (wireNodeView srcD srcL srcT rec)) ∧
-    ∀ x ∈ S.localDomain, ∃ (rec : PayloadRec) (sr : PlacedRow Nat) (srcName : Nat),
-      recs.payload[x.index]? = some rec ∧ S.atRow x = some sr ∧ S.sourcePlacement x = some sr.occ ∧
-      sr.cells = S.cells ∧ sr.row = wireRowView srcName srcN srcD srcL srcT rec ∧
+    (∀ (b : Nat) (blk : DirBlock) (m : Nat) (mem : DirMember) (x : RowAddress),
+      recs.directory[b]? = some blk → blk.members[m]? = some mem →
+      (directoryAddresses sid 0 recs.directory)[b]? >>= (·[m]?) = some x →
+      ∃ n, S.slot x = some n ∧ S.boundAddress n = some x ∧ S.cells.key n = S.cells.key (srcN mem.display)) ∧
+    (∃ direct sparse, manifestDependencies bytes = some (direct, sparse) ∧ S.dependencies = direct ++ sparse) ∧
+    (∀ x ∈ S.depDomain, x.sectionId ∈ S.dependencies ∧ x.table = .decl) ∧
+    ∀ x ∈ S.localDomain, ∃ (rec : PayloadRec) (sr : PlacedRow Nat) (n : Nat),
+      recs.payload[x.index]? = some rec ∧ S.slot x = some n ∧ S.atRow x = some sr ∧
+      S.sourcePlacement x = some sr.occ ∧ sr.cells = S.cells ∧ sr.row = wireRowView n srcN srcD srcL srcT rec ∧
       sr.safeRecord = decide sr.row.Safe ∧
       (if sr.row.Safe then SourceRealizesRow S x else S.role x = none)
 
