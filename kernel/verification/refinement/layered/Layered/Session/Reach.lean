@@ -241,6 +241,30 @@ structure DispatchGhost where
   budget : Usize
   pb : parse.PendingBatch
 
+/-- A store a worker of the dispatched batch returns, read at the input after the dispatch: the store the worker was
+handed (a pooled store of the dispatch input or a fresh seed of its base verdicts, both eligible there), or a store a
+job of the batch left, holding keyed receipts and the values of that job's static world. -/
+def ReturnedStore (b : DispatchGhost) (rows₀ : U32 → Option env.Decl) (s : nbe.Store) : Prop :=
+  StorePoolEntryOK b.pre rows₀ s ∨
+  ∃ job ∈ b.pb.jobs.val, s.generation = some job.context.generation ∧ s.verdict_known = job.context.known ∧
+    HolderOK b.post.t b.pb.env s.verdict_known s.native ∧
+    ∃ G, StoreInv (staticWorld b.post.t b.pb.env job.context job.context.known) G s b.pb.env ∧
+      ∀ lid, G.locals s.context.val lid = none
+
+/-- What each worker of the dispatched batch returns when its handle is joined successfully: an eligible store, and a
+certificate at the input after the dispatch for every job the worker covered. This is a statement about the value
+`Handle::wait` yields, which rests on the host law that a joined handle returns its closure's result (the pool law of
+the returned workers, `ReturnedWorkersAt`), the same law `flush_workers` uses. The batch's environment `b.pb.env`, over
+which a returned store is read, and the input's after the dispatch, over which the certificates are read, agree on the
+declaration map, the name map and the name cells (`submit_jobs_ok`), so at a job's dead context their static worlds
+coincide (`staticWorld_congr_env_cells`). -/
+def DispatchResults (b : DispatchGhost) (rows₀ : U32 → Option env.Decl) : Prop :=
+  ∀ d ∈ b.post.pending.val, ∀ s lr pan cov,
+    d.handle.wait = Result.ok (.Ok (.Ok (), s, lr, pan, cov)) →
+    ReturnedStore b rows₀ s ∧ ∀ r ∈ cov.val, ∀ p : Nat, r.1.val ≤ p → p < r.2.val →
+      ∃ idx job, b.pb.order.val[p]? = some idx ∧ b.pb.jobs.val[idx.val]? = some job ∧
+        DeclDerivesCert (staticWorld b.post.t b.post.env job.context job.context.known) job.decl job.value job.theorem
+
 structure BatchReach (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.Input) (b : DispatchGhost)
     (mid : List JobSlot) : Prop where
   call : parse.Input.submit_jobs b.pre b.budget = Result.ok (.Ok (), b.post)
@@ -251,7 +275,8 @@ structure BatchReach (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.In
   entry : ∃ rows₀ k₀, InputCore b.pre rows₀ k₀ ∧
     (∀ s ∈ mid, JobOf H Q b.pre rows₀ s) ∧
     (∀ st ∈ b.pre.stores.val, StorePoolEntryOK b.pre rows₀ st) ∧
-    (∀ st ∈ inp.stores.val, StorePoolEntryOK b.pre rows₀ st)
+    (∀ st ∈ inp.stores.val, StorePoolEntryOK b.pre rows₀ st) ∧
+    DispatchResults b rows₀
   /-- Since the dispatch the input only grew. -/
   terms : TermsPrefix b.post.t inp.t
   names : NamesPrefix b.post.env inp.env
