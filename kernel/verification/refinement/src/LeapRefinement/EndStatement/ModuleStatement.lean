@@ -39,19 +39,19 @@ def recordRows (r : SubmittedRecord) : List NamedRow :=
 theorem cutNamedRows_snoc (h : HistoryCut) (r : SubmittedRecord) :
     cutNamedRows (h.snoc r) = cutNamedRows h ++ recordRows r := rfl
 
-/-- The rows an import's replay installed, at the import event, numbered as M1 numbers a block's rows. -/
-def acquisitionRows (a : AcquisitionRecord) : List NamedRow :=
-  (a.delta.rows.zipIdx).map fun ((k, d), pos) =>
+/-- The rows an import's replay installed, at the import event, numbered by their directory position. -/
+noncomputable def acquisitionRows (a : AcquisitionRecord) : List NamedRow :=
+  (a.orderedRows.zipIdx).map fun ((k, d), pos) =>
     (k, { epoch := a.input, eventIdx := a.event, rowInBlock := pos }, d, a.delta.postArenas)
 
 /-- The installed rows of a module history: M1's along a session history, the replay's rows at an import, and M1's
 step for each submission settled after it. -/
-def moduleCutNamedRows : ModuleHistory → List NamedRow
+noncomputable def moduleCutNamedRows : ModuleHistory → List NamedRow
   | .base h => cutNamedRows h
   | .imported pred a suffix => moduleCutNamedRows pred ++ acquisitionRows a ++ suffix.flatMap recordRows
 
 /-- The settled installed entries of a module history. -/
-def moduleCutEntries (H : ModuleHistory) : List InstalledEntry :=
+noncomputable def moduleCutEntries (H : ModuleHistory) : List InstalledEntry :=
   (moduleCutNamedRows H).map fun (k, o, d, _) => { key := k, occ := o, settled := true, decl := d }
 
 theorem moduleCutEntries_base (h : HistoryCut) : moduleCutEntries (.base h) = cutInstalledEntries h := rfl
@@ -302,9 +302,10 @@ def ModuleBoundaryEffects {LaterOp : Type → Type} : EndEvent LaterOp → Prop
     ∃ inp, post.inputs i = some inp ∧ drained inp ∧ post.pairs pair = none
   | ⟨_, .moduleOp (.rollbackArtifact i pair), _, .Err _, post, _⟩ =>
     ∃ inp, post.inputs i = some inp ∧ post.pairs pair = none
-  | ⟨_, .moduleOp (.importArtifact i _ bytes _), _, .Ok tag, post, obs⟩ =>
+  | ⟨_, .moduleOp (.importArtifact i arg bytes _), _, .Ok tag, post, obs⟩ =>
     ∃ inp, post.inputs i = some inp ∧ drained inp ∧ maskOf inp = [] ∧ obs.removedKeys = [] ∧
       (∀ r ∈ obs.installedDelta, lookupDeclInMap inp.env.decls r.1 = Result.ok (some r.2)) ∧
+      obs.installedDelta.Perm (orderedRows inp.views arg.index obs.installedDelta) ∧
       ∃ recs, decodeSection bytes = some recs ∧ recs.manifest.tag = tag
   | ⟨_, .moduleOp (.importArtifact i _ _ _), _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp
   | ⟨_, .session _, _, _, _, _⟩ | ⟨_, .later _, _, _, _, _⟩ => False
