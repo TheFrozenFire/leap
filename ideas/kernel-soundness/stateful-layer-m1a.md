@@ -281,23 +281,257 @@ One change to m1c follows from section 4: `Pred` there is this file's `Pred` (it
 
 ### 6.2 Axiom, definition, theorem, opaque constant
 
-(second reviewer)
+Safe ordinary declarations (`declaration.rs:260-292`, `parse.rs:1121-1215`, `check.rs:84-105`) are deferred (`Immediate d = false`) and install one safe row each. A fresh name must be non-anonymous, absent from all previously installed rows (safe and flagged alike), and not a generated recursor name of any installed inductive block (`Environment::taken`, `env.rs:574-609`):
+
+```lean
+def allRows (es : List Entry) : List Row := es.flatMap (·.rows)
+
+/-- `n` is a generated recursor name (`T.rec` or `T₀.rec_k` for `1 ≤ k ≤ nested`) of an installed
+inductive row (`Environment::recursor_family`, `env.rs:574-604`). -/
+def IsGeneratedRecName (rows : List Row) (n : Name) : Prop :=
+  ∃ r ∈ rows, ∃ np ni ctors rec refl nst all res idx,
+    r.kind = .former np ni ctors rec refl nst all res idx ∧
+    (n = .str r.name "rec" ∨
+      (all.head? = some r.name ∧ ∃ k : Nat, 1 ≤ k ∧ k ≤ nst ∧ n = .str r.name s!"rec_{k}"))
+
+def FreshName (before : List Entry) (n : Name) : Prop :=
+  n ≠ .anonymous ∧
+  n ∉ (allRows before).map (·.name) ∧
+  ¬ IsGeneratedRecName (allRows before) n
+```
+
+For a safe constant `d` with signature `sig` and optional value `val`, `RowsOf before d rs` holds when:
+- `sig.params.Nodup`, `FreshName before sig.name`, and `rs = [r]` where `r = ⟨sig.name, sig.params, sig.type, k, false, false⟩` with `k = .axiom` (for `.axiom sig false`), `k = .definition v hints` (for `.definition sig v hints .safe`), or `k = .opaque` (for `.theorem sig v` and `.opaque sig v false`);
+- `ReservedOK (allRows before) r` holds (§6.5: refuses any reserved inductive, constructor, or quotient name, and enforces the canonical signature for the four reserved axioms `propext`, `Classical.choice`, `Quot.sound`, `Lean.trustCompiler`).
+
+`CheckEv P d rs` (`PLift`-wrapped into `Type`, mirroring `ConstEvidence`, `T/Interface.lean:82-92`) is:
+
+```lean
+structure ConstCheckEv (P : Pred) (sig : Signature) (val : Option Term) (isThm : Bool) : Prop where
+  hnd  : sig.params.Nodup
+  A    : Expr P.ζ sig.params.length 0
+  u    : Level sig.params.length
+  tyOk : TypedReads P.E .all P.ρ sig.params hnd .nil (fun _ => none) sig.type A (.sort u)
+  prop : isThm = true → u = .zero
+  valOk : ∀ vTree, val = some vTree →
+    ∃ v : Expr P.ζ sig.params.length 0,
+      TypedReads P.E .all P.ρ sig.params hnd .nil (fun _ => none) vTree v A
+```
+
+**Extension lemma (`extend_const`).** Given `P : Pred` with `P.rows = logical before`, `RowsOf before d [r]`, and `ev : ConstCheckEv P sig val isThm`, there exists `P' : Pred` with `P'.rows = P.rows ++ [r]`.
+*Paper proof* (direct tree-level simplification of `arm_snoc_const`, `T/ArmConst.lean:102`, and `T/NewRows.lean:27-160`, *read*). Let `entry : Entry P.ζ (.const ck sig.params.length)` be `.axiom ev.A` (for `.axiom`), `.def ev.A v` (for `.definition`), or `.opaque ev.A` (for `.theorem` and `.opaque`, justified by `ev.valOk`).
+1. `EntryWF P.E entry` follows directly from `ev.tyOk` (and `ev.valOk` for `def`/`opaque`) by `EntryWF.axiom`/`def`/`opaque` (`M/Typing/Env/Defs.lean:22-34`), giving `EnvWF (P.E.snoc entry)` via `EnvWF.snoc P.wf`.
+2. `Entry.SetSupported P.E entry = True` (`M/SetSemantics/Consistency/Extension.lean:67-69`), giving `P'.supported := P.supported.step trivial`.
+3. Define `ρ'` by mapping `P.ρ.coord` and `P.ρ.indDecor` along `Env.Prefix.step .refl` and binding `sig.name ↦ .const ck sig.params.length .here`. `FreshName` ensures `sig.name ∉ P.rows.map (·.name)`, so `nodup`, `dom`, `coordInj`, `seedPriv`, and `bound` hold.
+4. Old rows' `RowReadsT` lift along `Env.Prefix.step .refl` by `Defeq.map` / `Reads.map`; the new row's `RowReadsT` holds by `Defeq.constDF` (and `Defeq.deltaDF` for `.def`, `T/NewRows.lean`).
+5. `axioms`: for `.axiom`, `.here` is matched by `r`; for `.def`/`.opaque`, no new axiom head is added.
+6. `ctorKind`, `quotName`, `quotOne`, `quotEq`, `propProj`, and `reserved` lift immediately: `ReservedOK` prevents an ordinary constant from taking any of `Nat`, `Nat.zero`, `Nat.succ`, `Bool`, `Bool.false`, `Bool.true`, `Eq`, or the four quotient names. ∎
 
 ### 6.3 Flagged declarations, duplicates and identical redeclaration
 
-(second reviewer)
+**Flagged declarations** (`declaration.rs:260-338`, `parse.rs:1190-1245`). The flagged cases of `Decl` are `.axiom sig true`, `.definition sig v hints s` with `s ∈ {.unsafe, .partial}`, `.opaque sig v true`, and `.mutualDefs defs s` with `defs ≠ [] ∧ s ∈ {.unsafe, .partial}` (`.mutualDefs _ .safe` is always refused, `declaration.rs:319-321`). All of them are immediate (`Immediate d = true`).
+- `RowsOf before d rs`:
+  - For a single flagged declaration: `sig.params.Nodup`, `FreshName before sig.name`, `ReservedOK (allRows before) r` (which is **false** for every reserved name because `builtins::validate` rejects any reserved name with `unsafe_ || partial`, `builtins.rs:75-77`), and `rs = [r]` with `r.unsafeFlag = true ∨ r.partialFlag = true`.
+  - For `.mutualDefs defs s`: `defs ≠ []`, `s ∈ {.unsafe, .partial}`, `(defs.map (·.sig.name)).Nodup`, and for every `m ∈ defs`, `m.sig.params.Nodup`, `FreshName before m.sig.name`, and `ReservedOK (allRows before) r_m` where `r_m = ⟨m.sig.name, m.sig.params, m.sig.type, .definition m.value m.hints, s = .unsafe, s = .partial⟩`; `rs` is the list of those rows in submitted order.
+- `CheckEv P d rs := PUnit`: the kernel validates closedness, universe scope, and visibility structurally (`parse.rs:1190-1196, 1226-1239`) and runs no typing check.
+- **Extension lemma:** Every row in `rs` has `unsafeFlag = true ∨ partialFlag = true`, so `logical [⟨d, rs, true⟩] = []` and `P' := P` unchanged.
+
+**Duplicates and identical redeclaration (`Identical before d`).** Matches `declaration/identical.rs:353-586` (*read*; cf. `kernel-end-statement.md` §3.1). Write `findRow before n` for the unique row of name `n` in `allRows before`, and `origEntry before n` for the entry in `before` that installed it.
+
+```lean
+def SigEq (s : Signature) (r : Row) : Prop :=
+  s.name = r.name ∧ s.params = r.params ∧ s.type = r.type
+
+def SingleIdentical (before : List Entry) (d : Decl) (r : Row) : Prop :=
+  match d with
+  | .axiom sig u =>
+      SigEq sig r ∧ r.kind = .axiom ∧ r.unsafeFlag = u ∧ r.partialFlag = false
+  | .definition sig v h s =>
+      SigEq sig r ∧ r.kind = .definition v h ∧
+      r.unsafeFlag = (s == .unsafe) ∧ r.partialFlag = (s == .partial)
+  | .theorem sig v =>
+      SigEq sig r ∧ r.kind = .opaque ∧ r.unsafeFlag = false ∧ r.partialFlag = false ∧
+      ∃ e ∈ before, e.decl = .theorem sig v ∨
+        (∃ v', e.decl = .theorem sig v' ∧ sameTheoremFingerprint before v v')
+  | .opaque sig v u =>
+      SigEq sig r ∧ r.kind = .opaque ∧ r.unsafeFlag = u ∧ r.partialFlag = false ∧
+      ∃ e ∈ before, e.decl = .opaque sig v u
+  | .quotient sig qk =>
+      SigEq sig r ∧ r.kind = .quotient qk ∧ r.unsafeFlag = false ∧ r.partialFlag = false
+  | _ => False
+
+def Identical (before : List Entry) : Decl → Prop
+  | .mutualDefs defs s =>
+      defs ≠ [] ∧ (defs.map (·.sig.name)).Nodup ∧
+      ∀ m ∈ defs, ∃ r, findRow before m.sig.name = some r ∧
+        SingleIdentical before (.definition m.sig m.value m.hints s) r
+  | .inductive np types =>
+      let names := types.map (·.sig.name)
+      let allSubmitted := types.flatMap fun i => i.sig.name :: i.ctors.map (·.sig.name)
+      allSubmitted ≠ [] ∧ allSubmitted.Nodup ∧
+      ∀ i ∈ types, ∃ r, findRow before i.sig.name = some r ∧
+        SigEq i.sig r ∧ r.partialFlag = false ∧ r.unsafeFlag = i.unsafeFlag ∧
+        (∃ rec refl nst res idx,
+          r.kind = .former np i.indices (i.ctors.map (·.sig.name)) rec refl nst names res idx) ∧
+        ∀ c ∈ i.ctors, ∃ rc, findRow before c.sig.name = some rc ∧
+          SigEq c.sig rc ∧ rc.partialFlag = false ∧ rc.unsafeFlag = c.unsafeFlag ∧
+          rc.kind = .ctor i.sig.name np c.fields
+  | d =>
+      ∃ n r, declName d = some n ∧ findRow before n = some r ∧ SingleIdentical before d r
+```
+
+Here `sameTheoremFingerprint before v v'` is the kernel's 128-bit structural body fold (`declaration/identical.rs:105-145, 408-410`), included so `Identical` matches Rust's exact acceptance condition after a theorem's body is erased to its fingerprint. Because `Step.declareIdentical` is a no-op (`k' = k`), `inv_step` preserves `Inv` unconditionally — even a hypothetical fingerprint collision on a redeclared theorem leaves `k.entries` and `Sound k` untouched. Partial overlap (some submitted names present in `allRows before` and some absent) satisfies neither `FreshName` nor `Identical`, so only `Step.declareRefused` applies (`declaration/identical.rs:456-458, 499-501`).
 
 ### 6.4 Quotient members
 
-(second reviewer)
+Quotient declarations (`declaration.rs:297-302`, `quotient.rs:17-347`, *read*) are immediate (`Immediate (.quotient _ _) = true`) and always safe. The four primitives have fixed names, universe arities, prerequisites, and canonical tree signatures (`quotient.rs:17-24, 165-242, 287-347`):
 
-### 6.5 Reserved names
+| `QuotKind` | Name | Universe params | Prerequisites in `logical before` | Canonical signature `canonicalQuotType qk ps` |
+|---|---|---|---|---|
+| `.type` | `` `Quot `` | `[u]` | `Eq` (canonical safe block) | `Π (α : Sort u) (r : α → α → Prop), Sort u` |
+| `.ctor` | `` `Quot.mk `` | `[u]` | `Eq`, `Quot` | `Π (α : Sort u) (r : α → α → Prop) (a : α), Quot.{u} α r` |
+| `.lift` | `` `Quot.lift `` | `[u, v]` | `Eq`, `Quot`, `Quot.mk` | `Π (α : Sort u) (r : α → α → Prop) (β : Sort v) (f : α → β), (∀ a b, r a b → Eq.{v} β (f a) (f b)) → Quot.{u} α r → β` |
+| `.ind` | `` `Quot.ind `` | `[u]` | `Eq`, `Quot`, `Quot.mk` | `Π (α : Sort u) (r : α → α → Prop) (β : Quot.{u} α r → Prop), (∀ a, β (Quot.mk.{u} α r a)) → ∀ q, β q` |
 
-(second reviewer)
+```lean
+def quotName : QuotKind → Name
+  | .type => `Quot | .ctor => `Quot.mk | .lift => `Quot.lift | .ind => `Quot.ind
+
+def quotArity : QuotKind → Nat
+  | .lift => 2 | _ => 1
+
+/-- Canonical `Eq` block prerequisite (`quotient.rs:193-231, 256-283`). -/
+def HasCanonicalEq (rows : List Row) : Prop :=
+  ∃ rEq rRefl, rEq ∈ rows ∧ rRefl ∈ rows ∧
+    rEq.name = `Eq ∧ rEq.params.length = 1 ∧
+    (∃ rec refl res idx, rEq.kind = .former 2 1 [rRefl.name] rec refl 0 [`Eq] res idx) ∧
+    rRefl.name = `Eq.refl ∧ rRefl.params.length = 1 ∧ rRefl.kind = .ctor `Eq 2 0 ∧
+    rEq.type = expectedType `Eq rEq.params ∧ rRefl.type = expectedType `Eq.refl rRefl.params
+```
+
+- `RowsOf before (.quotient sig qk) rs`:
+  - `sig.name = quotName qk`, `sig.params.length = quotArity qk`, `sig.params.Nodup`, `FreshName before sig.name`;
+  - `HasCanonicalEq (logical before)`; if `qk ≠ .type` then `∃ r ∈ logical before, r.name = `Quot ∧ r.kind = .quotient .type`; if `qk ∈ {.lift, .ind}` then `∃ r ∈ logical before, r.name = `Quot.mk ∧ r.kind = .quotient .ctor`;
+  - `sig.type = canonicalQuotType qk sig.params`;
+  - `rs = [⟨sig.name, sig.params, sig.type, .quotient qk, false, false⟩]`.
+- `CheckEv P (.quotient sig qk) rs`: `PLift`-wrapped `ConstCheckEv P sig none false` (matching `ck.infer_sort(d.ty, true)?` at `quotient.rs:345`).
+
+**Extension lemma (`extend_quot`).** Given `P : Pred` with `P.rows = logical before`, `RowsOf before (.quotient sig qk) [r]`, and `ev : CheckEv P (.quotient sig qk) [r]`, there exists `P' : Pred` with `P'.rows = P.rows ++ [r]`.
+*Paper proof* (direct tree-level simplification of `arm_quot_type` and `arm_quot_member`, `T/ArmQuot.lean:100, 319`, using `Q1`–`Q4` of `T/QuotSig.lean:64-240`, *read*).
+- **Case `qk = .type` (`Quot`):** `HasCanonicalEq P.rows` and `P.denotes.reserved.eq` yield `ηEq : Head P.ζ (.inductive Eq.sig)` with `P.ρ.coord `Eq = some (.ind ηEq ⟨0, _⟩)` and `(P.E.get ηEq).block = Eq.block`. By `EntryWF.quot` (`M/Typing/Env/Defs.lean:36-38`), `P.E.snoc (.quot ηEq)` is well-formed (`EnvWF.snoc`) and `Entry.SetSupported P.E (.quot ηEq) = True` (`Extension.lean:67-69`). Define `ρ'` by mapping `P.ρ` along `.step .refl` and binding `` `Quot `` `↦ .quotTy .here`. Because `FreshName` rules out an earlier `` `Quot `` row and `P.denotes.bound` + `quotName` require every earlier `.quot` head to be bound at `` `Quot ``, `P.ζ` had no `.quot` head — establishing `quotOne` and `quotEq` directly. `T/QuotSig.lean` Q1–Q4 reads `canonicalQuotType .type [u]` uniquely and proves `quotHeadSpec` is typed at it.
+- **Case `qk ∈ {.ctor, .lift, .ind}`:** **The calculus environment does not grow (`ζ' = P.ζ`, `E' = P.E`, `pre' = P.pre`, `wf' = P.wf`, `supported' = P.supported`).** The prerequisite `` `Quot `` row in `P.rows`, together with `P.denotes.reads` and `quotName`, gives the unique `ηQ : Head P.ζ .quot` with `P.ρ.coord `Quot = some (.quotTy ηQ)` and `(P.E.get ηQ).eqHead = ηEq` (`quotEq`). Extend `P.ρ` to `ρ'` by binding `sig.name` to `.quotMk ηQ` / `.quotLift ηQ` / `.quotInd ηQ`. `FreshName` and `quotName` preserve `nodup`, `dom`, `coordInj`, `seedPriv`, and `quotName`; `T/QuotSig.lean` Q1–Q4 proves `canonicalQuotType qk sig.params` reads uniquely and `quotHeadSpec` has that type (`quotHeadTy`, `T/ArmQuot.lean:31`). ∎
+
+### 6.5 Reserved names and `reserved_nat_typed`
+
+The kernel reserves exactly 23 names (`builtins.rs:50-52, 164-276, 296-301`, *read*):
+- **4 quotient names:** `Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind` (must be safe, `Kind.quotient _`).
+- **7 reserved inductives and their 8 constructors:**
+  - `False` (`0` univ, `0` params, `0` indices, `[]`, `: Prop`);
+  - `True` (`0`, `0`, `0`, `[True.intro]`, `: Prop`), `True.intro` (`: True`);
+  - `Eq` (`1` univ `[u]`, `2` params, `1` index, `[Eq.refl]`, `: Π (α : Sort u), α → α → Prop`), `Eq.refl` (`: Π (α : Sort u) (x : α), Eq.{u} α x x`);
+  - `Nat` (`0`, `0`, `0`, `[Nat.zero, Nat.succ]`, `: Type 0`), `Nat.zero` (`: Nat`), `Nat.succ` (`: Nat → Nat`);
+  - `Bool` (`0`, `0`, `0`, `[Bool.false, Bool.true]`, `: Type 0`), `Bool.false` (`: Bool`), `Bool.true` (`: Bool`);
+  - `Nonempty` (`1` univ `[u]`, `1` param, `0` indices, `[Nonempty.intro]`, `: Π (α : Sort u), Prop`), `Nonempty.intro` (`: Π (α : Sort u), α → Nonempty.{u} α`);
+  - `Iff` (`0`, `2` params, `0` indices, `[Iff.intro]`, `: Prop → Prop → Prop`), `Iff.intro` (`: Π (a b : Prop), (a → b) → (b → a) → Iff a b`).
+- **4 reserved axioms:**
+  - `propext` (`0` univ, `: Π (a b : Prop), Iff a b → Eq.{1} Prop a b`);
+  - `Classical.choice` (`1` univ `[u]`, `: Π (α : Sort u), Nonempty.{u} α → α`);
+  - `Quot.sound` (`1` univ `[u]`, `: Π (α : Sort u) (r : α → α → Prop) (x y : α), r x y → Eq.{u} (Quot.{u} α r) (Quot.mk.{u} α r x) (Quot.mk.{u} α r y)`);
+  - `Lean.trustCompiler` (`0` univ, `: True`).
+
+`ReservedOK (rows : List Row) (r : Row) : Prop` holds when either `r.name` is not among these 23 names, or else:
+1. `r.unsafeFlag = false ∧ r.partialFlag = false` (enforcing Finding C: no reserved name may be declared unsafe or partial, so every installed reserved row belongs to `logical` and to `P.E`);
+2. for the 4 quotient names, `∃ qk, r.kind = .quotient qk`;
+3. for the other 19 names, `r.params.length` and `r.kind` match the shape table above (`all = [r.name]` and exact constructor list for inductives; exact parent, `params`, and `fields` for constructors; `.axiom` for the 4 axioms), every prerequisite name referenced by `expectedType r.name r.params` is in `rows` (or in the same inductive block), and `r.type = expectedType r.name r.params` as a `Term` tree (`builtins.rs:141-145, 188-276`).
+
+`ReservedOK` is enforced in `RowsOf` for every declaration kind (§6.1–§6.4). Consequently, `RowsDenote.reserved` (the tree-level counterpart of `Reserved`, `T/Interface.lean:26-37`) is maintained by every step: ordinary constants and quotients cannot introduce `Nat`, `Bool`, or `Eq`, and an inductive block introducing one of them has its exact canonical block shape and types, so `block_wf` (IT 11 item 5) gives the constructor head typing and `(E.get ηEq).block = Eq.block`.
+
+**Lemma `reserved_nat_typed` (owed to milestone 1b, `stateful-layer-m1b.md` §1.3).**
+
+```lean
+theorem reserved_nat_typed (P : Pred)
+    {rNat rZero rSucc : Row}
+    (hNat  : rNat ∈ P.rows ∧ rNat.name = `Nat)
+    (hZero : rZero ∈ P.rows ∧ rZero.name = `Nat.zero)
+    (hSucc : rSucc ∈ P.rows ∧ rSucc.name = `Nat.succ)
+    (hBool : Option { p : Row × Row × Row //
+      p.1 ∈ P.rows ∧ p.1.name = `Bool ∧
+      p.2.1 ∈ P.rows ∧ p.2.1.name = `Bool.false ∧
+      p.2.2 ∈ P.rows ∧ p.2.2.name = `Bool.true }) :
+    Model.Native.ReservedNatBool P
+```
+
+*Paper proof.* From `P.denotes.reserved` (and `P.denotes.reads` at `rNat`, `rZero`, `rSucc`), `P.ρ.head `Nat [] = some nat`, `P.ρ.head `Nat.zero [] = some zero`, and `P.ρ.head `Nat.succ [] = some succ`. Because `rZero.type = .const `Nat []` and `rSucc.type = .pi (.const `Nat []) (.const `Nat [])` (enforced by `ReservedOK` on the block that installed `Nat`), unique reading of projection-free trees (`T/QuotSig.lean:64`) identifies their readings as `nat` and `.forallE nat nat.wk`. The head-typing clause of `RowReadsT` (`T/Rows.lean:287-290`, proved via `Defeq.ctorDF` in IT 11 item 5) gives `P.E[.nil] ⊢ zero : nat` and `P.E[.nil] ⊢ succ : .forallE nat nat.wk`, discharging `ReservedNatBool.natTyped`. When `hBool = some ⟨(rB, rF, rT), …⟩`, `P.denotes.reads` at `rB`, `rF`, `rT` similarly gives `P.ρ.head` at `[]` for `Bool`, `Bool.false`, `Bool.true`, discharging `ReservedNatBool.boolHeads`. ∎
+
+*(Note on milestone 1b/1c interface alignment: `stateful-layer-m1b.md` §1.3 uses `roleHead P.E P.ρ r ls`; under §3–§4 of this file, `roleHead` is `P.ρ.head r.name ls` and `Pred` carries `pre` and `supported`.)*
 
 ### 6.6 Queries
 
-(second reviewer)
+Queries (`parse/query.rs:14-160`, *read*; `T/Query.lean:20-213`, *read*) flush first, then answer a reduction, type inference, or definitional equality question under the first `n` leading `lam`/`letE` binders of the input term(s). As in stock Lean, the kernel does not type-check the caller's local context (`parse/query.rs:3`); the judgment holds for every well-formed reading of that local telescope.
+
+```lean
+inductive Query
+  | whnf  (params : List Name) (e : Term) (n : Nat)
+  | infer (params : List Name) (e : Term) (n : Nat)
+  | defEq (params : List Name) (a b : Term) (n : Nat)
+
+inductive QueryAnswer
+  | term (t : Term)
+  | flag (eq : Bool)
+```
+
+*(Note on §5 line 200, 223: `Call.query` carries `(q : Query) (a : QueryAnswer)` so the returned answer is fixed by the step label, just as `ok : Bool` fixes success vs refusal.)*
+
+Define the tree-level peeling and scoping helpers as direct simplifications of `T/Query.lean:42-159` (with arena cells removed):
+- `peelBinders : Nat → Term → Option (List (Term ⊕ (Term × Term)) × Term)` peels `n` leading `.lam`/`.letE` binders; `peelPis` and `peelLams` peel `n` leading `.pi`/`.lam` binders.
+- `SafeScopedTerm (rows : List Row) (ps : List Name) (depth : Nat) (t : Term) : Prop` requires every `.bound i` to satisfy `i < depth`, no `.free`, every universe parameter to lie in `ps`, every `.const c` / `.proj c` to name a row in `rows`, and any `.natLit`/`.strLit` to have its required literal-support names in `rows` (`T/Query.lean:84-121`).
+- `PeelTeleReads P ps hnd bs Ξ` reads each peeled binder in `bs` sequentially into `Ξ : LocalTele P.ζ ps.length n m` via `Reads P.E .all P.ρ ps hnd`; `LocalTeleWF P.E Ξ` requires at each prefix `A[σ] typ` and (for `snocLet`) `v[σ] : A[σ]` with `σ = Ξ.letSubst`.
+- `ReturnedDomainsMatch P ps hnd Ξ doms` requires each returned domain `d ∈ doms` to have a `TypedReads` reading `D` at some `.sort u` convertible to the corresponding binder domain `A` of `Ξ` under `Ξ.letSubst` (`T/Query.lean:140-158`).
+
+```lean
+/-- What a successful query `(q, ans)` establishes after entries `es` (all checked in `Step.query`):
+in every well-formed environment `P` denoted by `logical es`, for every safe-scoped input and
+well-formed reading `Ξ` of its first `n` binders, the answer is a derivable `Metalean` judgment. -/
+def Answers (es : List Entry) (q : Query) (ans : QueryAnswer) : Prop :=
+  ∀ (P : Pred), P.rows = logical es →
+    let ps := q.params; let n := q.n
+    ∀ (hnd : ps.Nodup),
+      SafeScopedTerm P.rows ps 0 q.arg1 →
+      (∀ b, q.arg2? = some b → SafeScopedTerm P.rows ps 0 b) →
+      ∀ bs₁ body₁, peelBinders n q.arg1 = some (bs₁, body₁) →
+      ∀ m (Ξ : LocalTele P.ζ ps.length n m),
+        PeelTeleReads P ps hnd bs₁ Ξ → LocalTeleWF P.E Ξ →
+        match q, ans with
+        | .infer _ _ _, .term res =>
+            ∃ piDoms resBody (e T : Expr P.ζ ps.length n) (uT : Level ps.length),
+              peelPis n res = some (piDoms, resBody) ∧
+              ReturnedDomainsMatch P ps hnd Ξ piDoms ∧
+              TypedReads P.E .all P.ρ ps hnd Ξ (fun _ => none) resBody T (.sort uT) ∧
+              TypedReads P.E .all P.ρ ps hnd Ξ (fun _ => none) body₁ e (T.subst Ξ.letSubst) ∧
+              (P.E[Ξ.toCtx] ⊢ T.subst Ξ.letSubst : .sort uT) ∧
+              (P.E[Ξ.toCtx] ⊢ e.subst Ξ.letSubst : T.subst Ξ.letSubst)
+        | .whnf _ _ _, .term res =>
+            ∀ (e : Expr P.ζ ps.length n) (T : Expr P.ζ ps.length m),
+              Reads P.E .all P.ρ ps hnd Ξ (fun _ => none) body₁ e →
+              (P.E[Ξ.toCtx] ⊢ e.subst Ξ.letSubst : T) →
+              ∃ lamDoms resBody (w : Expr P.ζ ps.length n),
+                peelLams n res = some (lamDoms, resBody) ∧
+                ReturnedDomainsMatch P ps hnd Ξ lamDoms ∧
+                TypedReads P.E .all P.ρ ps hnd Ξ (fun _ => none) resBody w T ∧
+                (P.E[Ξ.toCtx] ⊢ e.subst Ξ.letSubst ≡ w.subst Ξ.letSubst : T)
+        | .defEq _ _ b _, .flag true =>
+            ∀ bs₂ body₂, peelBinders n b = some (bs₂, body₂) →
+            ∀ (e₁ e₂ : Expr P.ζ ps.length n) (T : Expr P.ζ ps.length m),
+              Reads P.E .all P.ρ ps hnd Ξ (fun _ => none) body₁ e₁ →
+              Reads P.E .all P.ρ ps hnd Ξ (fun _ => none) body₂ e₂ →
+              (P.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) →
+              (P.E[Ξ.toCtx] ⊢ e₂.subst Ξ.letSubst : T) →
+              (P.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T)
+        | .defEq _ _ _ _, .flag false => True
+        | _, _ => False
+```
+
+Combining `K_sound` (`Sound k.flushed`) with `Answers k.flushed.entries q ans` immediately yields the derivable `Metalean` judgment in the environment `P.E` denoted by `k.flushed`'s safe rows — matching `QueryPostWith` (`T/Query.lean:162-209`) with zero reference to handles, cells, or `BindingTable`.
 
 ## 7. Consistency
 
