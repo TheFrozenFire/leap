@@ -1071,50 +1071,48 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let imm_path = dir.join("imm.olean");
         let mut_path = dir.join("mut.olean");
+        let pair = Obj::ctor(0, [Obj::string("hello packed"), Obj::string("world")], 0);
+        Compactor::new(0x5a5b_1000_0000, Vec::new())
+            .save(&imm_path, pair.borrow(), &mut |_| unreachable!(), None).unwrap();
+        drop(pair);
+
+        let mut_ref = unsafe { Obj::<Any>::from_raw(alloc_cell(REF, mk_string("mutable"), bx(0))) };
+        Compactor::new(0x5a5b_2000_0000, Vec::new())
+            .save(&mut_path, mut_ref.borrow(), &mut |_| unreachable!(), None).unwrap();
+        drop(mut_ref);
+
+        // Test prepare_packed_section + map_pack_readonly + packed_region
+        let mut imm_bytes = std::fs::read(&imm_path).unwrap();
+        let target_base = 0x5a5c_0000_0000usize;
+        let (root_rel, _parts) = prepare_packed_section(&mut imm_bytes, target_base).unwrap().expect("immutable section");
+        let pack_file_path = dir.join("single.pack");
+        std::fs::write(&pack_file_path, &imm_bytes).unwrap();
+        let pack_file = std::fs::File::open(&pack_file_path).unwrap();
+        let mapped_base = map_pack_readonly(&pack_file, target_base, imm_bytes.len()).unwrap();
+        assert_eq!(mapped_base, target_base);
+        let reg = packed_region(mapped_base, imm_bytes.len(), root_rel, &[1u8; 32]).unwrap();
+        assert_eq!(reg.root().field(0).str(), "hello packed");
+        assert_eq!(reg.root().field(1).str(), "world");
         unsafe {
-            let s1 = mk_string("hello packed");
-            let s2 = mk_string("world");
-            let pair = alloc_ctor(0, 2, 0);
-            ctor_set(pair, 0, s1);
-            ctor_set(pair, 1, s2);
-            Compactor::new(0x5a5b_1000_0000, Vec::new())
-                .save(&imm_path, Ref::from_raw(pair), &mut |_| unreachable!(), None).unwrap();
-            dec(pair);
-
-            let mut_ref = alloc_cell(REF, mk_string("mutable"), bx(0));
-            Compactor::new(0x5a5b_2000_0000, Vec::new())
-                .save(&mut_path, Ref::from_raw(mut_ref), &mut |_| unreachable!(), None).unwrap();
-            dec(mut_ref);
-
-            // Test prepare_packed_section + map_pack_readonly + packed_region
-            let mut imm_bytes = std::fs::read(&imm_path).unwrap();
-            let target_base = 0x5a5c_0000_0000usize;
-            let (root_rel, _parts) = prepare_packed_section(&mut imm_bytes, target_base).unwrap().expect("immutable section");
-            let pack_file_path = dir.join("single.pack");
-            std::fs::write(&pack_file_path, &imm_bytes).unwrap();
-            let pack_file = std::fs::File::open(&pack_file_path).unwrap();
-            let mapped_base = map_pack_readonly(&pack_file, target_base, imm_bytes.len()).unwrap();
-            assert_eq!(mapped_base, target_base);
-            let reg = packed_region(mapped_base, imm_bytes.len(), root_rel, &[1u8; 32]).unwrap();
-            assert_eq!(str_ref(*ctor_objs(reg.root)), "hello packed");
-            assert_eq!(str_ref(*ctor_objs(reg.root).add(1)), "world");
             crate::obj::unregister_immutable_range(mapped_base, imm_bytes.len());
             libc::munmap(mapped_base as *mut libc::c_void, imm_bytes.len());
+        }
 
-            // Mutable cell sections must be rejected by prepare_packed_section.
-            let mut mut_bytes = std::fs::read(&mut_path).unwrap();
-            assert!(prepare_packed_section(&mut mut_bytes, 0x5a5d_0000_0000).unwrap().is_none());
+        // Mutable cell sections must be rejected by prepare_packed_section.
+        let mut mut_bytes = std::fs::read(&mut_path).unwrap();
+        assert!(prepare_packed_section(&mut mut_bytes, 0x5a5d_0000_0000).unwrap().is_none());
 
-            // Test RegionArena append_section for both immutable and mutable sections.
-            let mut arena = RegionArena::open(&dir, 0x5a5e_0000_0000, 1 << 24).unwrap();
-            let imm_f = std::fs::File::open(&imm_path).unwrap();
-            let imm_len = imm_f.metadata().unwrap().len() as usize;
-            let a_reg = arena.append_section(&imm_f, 0, imm_len, &[2u8; 32]).unwrap().expect("arena immutable");
-            assert_eq!(str_ref(*ctor_objs(a_reg.root)), "hello packed");
-            assert_eq!(str_ref(*ctor_objs(a_reg.root).add(1)), "world");
-            let mut_f = std::fs::File::open(&mut_path).unwrap();
-            let mut_len = mut_f.metadata().unwrap().len() as usize;
-            assert!(arena.append_section(&mut_f, 0, mut_len, &[3u8; 32]).unwrap().is_none());
+        // Test RegionArena append_section for both immutable and mutable sections.
+        let mut arena = RegionArena::open(&dir, 0x5a5e_0000_0000, 1 << 24).unwrap();
+        let imm_f = std::fs::File::open(&imm_path).unwrap();
+        let imm_len = imm_f.metadata().unwrap().len() as usize;
+        let a_reg = arena.append_section(&imm_f, 0, imm_len, &[2u8; 32]).unwrap().expect("arena immutable");
+        assert_eq!(a_reg.root().field(0).str(), "hello packed");
+        assert_eq!(a_reg.root().field(1).str(), "world");
+        let mut_f = std::fs::File::open(&mut_path).unwrap();
+        let mut_len = mut_f.metadata().unwrap().len() as usize;
+        assert!(arena.append_section(&mut_f, 0, mut_len, &[3u8; 32]).unwrap().is_none());
+        unsafe {
             crate::obj::unregister_immutable_range(0x5a5e_0000_0000, 1 << 24);
             libc::munmap(0x5a5e_0000_0000 as *mut libc::c_void, 1 << 24);
         }
