@@ -241,4 +241,82 @@ theorem declK_injective {r r' : RowView Nat} {d : Kernel.env.Decl} (e : declK r 
     r = r' :=
   (declK_some e).symm.trans (declK_some e')
 
+theorem find?_name_of_mem : ∀ {l : List (RowView Nat)} {x : RowView Nat}, l.Pairwise (·.name < ·.name) → x ∈ l →
+    l.find? (·.name = x.name) = some x
+  | a :: l, x, hs, hx => by
+    rw [List.pairwise_cons] at hs
+    rcases List.mem_cons.mp hx with rfl | hx
+    · simp
+    · have hne : a.name ≠ x.name := Nat.ne_of_lt (hs.1 x hx)
+      simp [hne, find?_name_of_mem hs.2 hx]
+
+/-- Two lists of rows with strictly increasing names and the same members are equal. -/
+theorem rows_ext : ∀ {l l' : List (RowView Nat)}, l.Pairwise (·.name < ·.name) → l'.Pairwise (·.name < ·.name) →
+    (∀ x, x ∈ l ↔ x ∈ l') → l = l'
+  | [], [], _, _, _ => rfl
+  | [], b :: _, _, _, hm => absurd ((hm b).mpr (List.mem_cons_self ..)) (List.not_mem_nil)
+  | a :: _, [], _, _, hm => absurd ((hm a).mp (List.mem_cons_self ..)) (List.not_mem_nil)
+  | a :: t, b :: u, hs, hs', hm => by
+    rw [List.pairwise_cons] at hs hs'
+    have hab : a = b := by
+      rcases List.mem_cons.mp ((hm a).mp (List.mem_cons_self ..)) with h | ha
+      · exact h
+      rcases List.mem_cons.mp ((hm b).mpr (List.mem_cons_self ..)) with h | hb
+      · exact h.symm
+      exact absurd (Nat.lt_trans (hs.1 b hb) (hs'.1 a ha)) (Nat.lt_irrefl _)
+    subst hab
+    have : t = u := rows_ext hs.2 hs'.2 fun x => by
+      constructor
+      · intro hx
+        rcases List.mem_cons.mp ((hm x).mp (List.mem_cons_of_mem _ hx)) with rfl | hu
+        · exact absurd (hs.1 _ hx) (Nat.lt_irrefl _)
+        · exact hu
+      · intro hx
+        rcases List.mem_cons.mp ((hm x).mpr (List.mem_cons_of_mem _ hx)) with rfl | ht
+        · exact absurd (hs'.1 _ hx) (Nat.lt_irrefl _)
+        · exact ht
+    rw [this]
+
+/-- `WriterRows` determines the rows a decode can return: two rows with strictly increasing declaration names (as
+`IndexIntegrity` has them) whose declarations each have a 32-bit name and denote a kernel declaration are equal. -/
+theorem writerRows_unique {input : Kernel.parse.Input} {r r' : ImageRows} (h : WriterRows input r)
+    (h' : WriterRows input r') (hs : r.decls.toList.Pairwise (·.name < ·.name))
+    (hs' : r'.decls.toList.Pairwise (·.name < ·.name))
+    (hk : ∀ row ∈ r.decls.toList, (u32? row.name).isSome ∧ (declK row).isSome)
+    (hk' : ∀ row ∈ r'.decls.toList, (u32? row.name).isSome ∧ (declK row).isSome) : r = r' := by
+  have lift : ∀ {α : Type} {a b : Array α}, a.toList.map some = b.toList.map some → a = b := fun e =>
+    Array.ext' (List.map_injective_iff.mpr (fun _ _ h => Option.some.inj h) e)
+  have hdecls : r.decls = r'.decls := by
+    -- each row of one side is a row of the other, read through the lookup at its key
+    have side : ∀ {r r' : ImageRows}, WriterRows input r → WriterRows input r' →
+        r.decls.toList.Pairwise (·.name < ·.name) →
+        (∀ row ∈ r.decls.toList, (u32? row.name).isSome ∧ (declK row).isSome) →
+        ∀ x ∈ r.decls.toList, x ∈ r'.decls.toList := by
+      intro r r' h h' hs hk x hx
+      obtain ⟨hn, hd⟩ := hk x hx
+      obtain ⟨k, hkx⟩ := Option.isSome_iff_exists.mp hn
+      obtain ⟨d, hdx⟩ := Option.isSome_iff_exists.mp hd
+      have hkv : k.val = x.name := u32?_some hkx
+      have e := (h.decls k).symm.trans (h'.decls k)
+      have hf : r.decls.find? (·.name = k.val) = some x := by
+        rw [← Array.find?_toList, hkv]; exact find?_name_of_mem hs hx
+      rw [hf] at e
+      simp only [hdx] at e
+      split at e
+      · rename_i y hy
+        split at e
+        · rename_i d' hd'
+          cases e
+          rw [declK_injective hdx hd']
+          rw [← Array.find?_toList] at hy
+          exact List.mem_of_find?_eq_some hy
+        · cases e
+      · cases e
+    exact Array.ext' (rows_ext hs hs' fun x => ⟨side h h' hs hk x, side h' h hs' hk' x⟩)
+  cases r; cases r'
+  simp only [ImageRows.mk.injEq]
+  exact ⟨lift (h.keys.symm.trans h'.keys), lift (h.display.symm.trans h'.display),
+    lift (h.levels.symm.trans h'.levels), lift (h.nodes.symm.trans h'.nodes), hdecls,
+    h.count.trans h'.count.symm, h.registry.trans h'.registry.symm⟩
+
 end Leap.Image
