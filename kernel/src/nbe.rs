@@ -1003,18 +1003,18 @@ impl<'v, 'a> View<'v, 'a> {
     fn quot_family(self, n: Name, binders: usize, domain: bool) -> Option<Name> {
         let mut e = self.decl(n).ok()?.ty;
         for _ in 0..binders {
-            let Node::Pi(_, body) = self.node(e) else { return None };
-            e = *body;
+            let NodeView::Pi(_, body) = self.view_node(e) else { return None };
+            e = body;
         }
         if domain {
-            let Node::Pi(dom, _) = self.node(e) else { return None };
-            e = *dom;
+            let NodeView::Pi(dom, _) = self.view_node(e) else { return None };
+            e = dom;
         }
-        while let Node::App(f, _) = self.node(e) {
-            e = *f;
+        while let NodeView::App(f, _) = self.view_node(e) {
+            e = f;
         }
-        match self.node(e) {
-            Node::Const(c, _) => Some(*c),
+        match self.view_node(e) {
+            NodeView::Const(c, _) => Some(c),
             _ => None,
         }
     }
@@ -1199,7 +1199,7 @@ impl<'v, 'a> View<'v, 'a> {
     fn meta(self, e: Expr) -> Meta {
         match self.meta.get(e as usize) {
             Some(&m) => m,
-            None => self.t.meta[e as usize],
+            None => self.t.meta_at(e),
         }
     }
 
@@ -1210,19 +1210,36 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     #[inline(always)]
-    fn node(self, e: Expr) -> &'v Node {
+    fn view_node(self, e: Expr) -> NodeView {
         match self.nodes.get(e as usize) {
-            Some(n) => n,
-            None => &self.t.nodes[e as usize],
+            Some(n) => NodeView::from_node(n),
+            None => self.t.view_node(e),
         }
     }
 
     /// The universe arguments of constant `e`.
     fn universe_args(self, e: Expr) -> SmallVec<[Level; 4]> {
-        let Node::Const(_, us) = self.node(e) else {
-            unreachable!("universe arguments of a non-constant")
-        };
-        SmallVec::from_slice(us)
+        match self.nodes.get(e as usize) {
+            Some(Node::Const(_, us)) => SmallVec::from_slice(us),
+            Some(_) => unreachable!("universe arguments of a non-constant"),
+            None => self.t.const_universe_args(e),
+        }
+    }
+
+    fn nat_literal(self, e: Expr) -> &'v BigUint {
+        match self.nodes.get(e as usize) {
+            Some(Node::Nat(n)) => n,
+            Some(_) => unreachable!("nat literal of a non-nat"),
+            None => self.t.nat_literal(e),
+        }
+    }
+
+    fn str_literal(self, e: Expr) -> &'v str {
+        match self.nodes.get(e as usize) {
+            Some(Node::Str(s)) => s,
+            Some(_) => unreachable!("string literal of a non-string"),
+            None => self.t.str_literal(e),
+        }
     }
 
     /// Whether `e` mentions a local.
@@ -1251,10 +1268,10 @@ impl<'v, 'a> View<'v, 'a> {
         spill: &'b mut Vec<Expr>,
     ) -> (Expr, &'b [Expr]) {
         let mut n = 0;
-        while let Node::App(f, a) = *self.node(e) {
+        while let NodeView::App(f, a) = self.view_node(e) {
             if n == SPINE {
                 spill.extend_from_slice(buf);
-                while let Node::App(f, a) = *self.node(e) {
+                while let NodeView::App(f, a) = self.view_node(e) {
                     spill.push(a);
                     e = f;
                 }
@@ -1412,13 +1429,13 @@ impl<'v, 'a> View<'v, 'a> {
 
     /// Whether `a` is `eagerReduce _ x`.
     fn is_eager_argument(self, a: Expr) -> bool {
-        let Node::App(f, _) = *self.node(a) else {
+        let NodeView::App(f, _) = self.view_node(a) else {
             return false;
         };
-        let Node::App(head, _) = *self.node(f) else {
+        let NodeView::App(head, _) = self.view_node(f) else {
             return false;
         };
-        matches!(*self.node(head), Node::Const(n, _) if Some(n) == self.known.eager_reduce)
+        matches!(self.view_node(head), NodeView::Const(n, _) if Some(n) == self.known.eager_reduce)
     }
 
     /// Whether `v` is a nonzero literal or `Nat.succ` applied to one argument.
@@ -1913,36 +1930,36 @@ impl<'a> Engine<'a> {
                 }
             } else if !ready {
                 todo.push((e, true));
-                match *self.view().node(e) {
-                    Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                match self.view().view_node(e) {
+                    NodeView::App(a, b) | NodeView::Lam(a, b) | NodeView::Pi(a, b) => {
                         todo.push((b, false));
                         todo.push((a, false));
                     }
-                    Node::Let(a, v, b) => {
+                    NodeView::Let(a, v, b) => {
                         todo.push((b, false));
                         todo.push((v, false));
                         todo.push((a, false));
                     }
-                    Node::Proj(_, _, a) => todo.push((a, false)),
+                    NodeView::Proj(_, _, a) => todo.push((a, false)),
                     _ => {}
                 }
                 continue;
             } else {
-                match *self.view().node(e) {
-                    Node::Bound(i) => vars.push(i),
-                    Node::App(a, b) => {
+                match self.view().view_node(e) {
+                    NodeView::Bound(i) => vars.push(i),
+                    NodeView::App(a, b) => {
                         let a = self.s.exact_vars.get(&a).expect("cached variable set");
                         let b = self.s.exact_vars.get(&b).expect("cached variable set");
                         vars = a.clone();
                         union_vars(&mut vars, b, 0);
                     }
-                    Node::Lam(a, b) | Node::Pi(a, b) => {
+                    NodeView::Lam(a, b) | NodeView::Pi(a, b) => {
                         let a = self.s.exact_vars.get(&a).expect("cached variable set");
                         let b = self.s.exact_vars.get(&b).expect("cached variable set");
                         vars = a.clone();
                         union_vars(&mut vars, b, 1);
                     }
-                    Node::Let(a, v, b) => {
+                    NodeView::Let(a, v, b) => {
                         let a = self.s.exact_vars.get(&a).expect("cached variable set");
                         let v = self.s.exact_vars.get(&v).expect("cached variable set");
                         let b = self.s.exact_vars.get(&b).expect("cached variable set");
@@ -2394,7 +2411,7 @@ impl<'a> Engine<'a> {
             levels.push(self.import_level(l));
         }
         let l = self.list(&levels);
-        if (e as usize) < self.t.nodes.base_len() {
+        if (e as usize) < self.t.base_node_len() {
             self.s.const_lists.insert(key, l);
         }
         l
@@ -2404,20 +2421,22 @@ impl<'a> Engine<'a> {
 
     #[inline(always)]
     fn eval(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        match *self.view().node(e) {
-            Node::Bound(i) => self.view().lookup(env, i),
-            Node::App(..) | Node::Lam(..) | Node::Pi(..) | Node::Let(..) | Node::Proj(..) => {
-                self.eval_memo(env, e)
-            }
+        match self.view().view_node(e) {
+            NodeView::Bound(i) => self.view().lookup(env, i),
+            NodeView::App(..)
+            | NodeView::Lam(..)
+            | NodeView::Pi(..)
+            | NodeView::Let(..)
+            | NodeView::Proj(..) => self.eval_memo(env, e),
             _ => self.eval_leaf(env, e),
         }
     }
 
     #[inline(never)]
     fn eval_leaf(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        match *self.view().node(e) {
-            Node::Free(i) => self.local(i),
-            Node::Sort(0) => {
+        match self.view().view_node(e) {
+            NodeView::Free(i) => self.local(i),
+            NodeView::Sort(0) => {
                 if self.s.prop_val != UNUSED {
                     return Ok(self.s.prop_val);
                 }
@@ -2425,7 +2444,7 @@ impl<'a> Engine<'a> {
                 self.s.prop_val = v;
                 Ok(v)
             }
-            Node::Sort(l) => {
+            NodeView::Sort(l) => {
                 let key = pack(self.s.envs[env.0 as usize].subst, e);
                 if let Some(v) = self.s.consts.get(key) {
                     return Ok(v);
@@ -2433,13 +2452,13 @@ impl<'a> Engine<'a> {
                 let l = self.import_level(l);
                 let l = self.subst_level(env, l);
                 let v = self.sort(l);
-                if (e as usize) < self.t.nodes.base_len() {
+                if (e as usize) < self.t.base_node_len() {
                     self.s.consts.insert(key, v);
                 }
                 Ok(v)
             }
-            Node::Const(n, ref us) => {
-                if us.is_empty() {
+            NodeView::Const(n, empty) => {
+                if empty {
                     return Ok(self.constant(n, List(0)));
                 }
                 let key = pack(self.s.envs[env.0 as usize].subst, e);
@@ -2451,12 +2470,12 @@ impl<'a> Engine<'a> {
                 let v = self.constant(n, levels);
                 // Like `constant`, only declared constants of frozen terms
                 // keep their value.
-                if (e as usize) < self.t.nodes.base_len() && self.env.contains_decl(n) {
+                if (e as usize) < self.t.base_node_len() && self.env.contains_decl(n) {
                     self.s.consts.insert(key, v);
                 }
                 Ok(v)
             }
-            Node::Nat(_) | Node::Str(_) => Ok(self.literal(e)),
+            NodeView::Nat | NodeView::Str => Ok(self.literal(e)),
             _ => unreachable!("eval_leaf of a compound term"),
         }
     }
@@ -2493,7 +2512,7 @@ impl<'a> Engine<'a> {
                     });
                 if !complete
                     || (node.len <= 128
-                        && matches!(*self.view().node(e), Node::Lam(..) | Node::Pi(..)))
+                        && matches!(self.view().view_node(e), NodeView::Lam(..) | NodeView::Pi(..)))
                 {
                     self.sparse_key(env, e)
                 } else {
@@ -2538,9 +2557,9 @@ impl<'a> Engine<'a> {
         if let Some(&v) = self.s.literals.get(&e) {
             return v;
         }
-        let v = match self.view().node(e) {
-            Node::Nat(n) => {
-                let n = (**n).clone();
+        let v = match self.view().view_node(e) {
+            NodeView::Nat => {
+                let n = self.view().nat_literal(e).clone();
                 self.nat(n)
             }
             _ => self.push(Val::Str(e)),
@@ -2585,12 +2604,12 @@ impl<'a> Engine<'a> {
     }
 
     fn eval_compound(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        match *self.view().node(e) {
-            Node::App(..) => self.eval_app(env, e),
-            Node::Lam(d, b) => Ok(self.push(Val::Lam(d, env, b))),
-            Node::Pi(d, b) => Ok(self.push(Val::Pi(d, env, b))),
-            Node::Let(_, value, body) => self.eval_let(env, value, body),
-            Node::Proj(n, i, s) => {
+        match self.view().view_node(e) {
+            NodeView::App(..) => self.eval_app(env, e),
+            NodeView::Lam(d, b) => Ok(self.push(Val::Lam(d, env, b))),
+            NodeView::Pi(d, b) => Ok(self.push(Val::Pi(d, env, b))),
+            NodeView::Let(_, value, body) => self.eval_let(env, value, body),
+            NodeView::Proj(n, i, s) => {
                 let s = self.eval(env, s)?;
                 self.project(s, n, i)
             }
@@ -2622,8 +2641,8 @@ impl<'a> Engine<'a> {
     fn eval_app(&mut self, env: EnvId, e: Expr) -> Result<V> {
         let (mut buf, mut spill) = ([0; SPINE], Vec::new());
         let (head, args) = self.view().peel_apps(e, &mut buf, &mut spill);
-        if let Node::Const(n, ref us) = *self.view().node(head) {
-            let levels = if us.is_empty() {
+        if let NodeView::Const(n, empty) = self.view().view_node(head) {
+            let levels = if empty {
                 List(0)
             } else {
                 let s = self.s.envs[env.0 as usize].subst;
@@ -2636,7 +2655,7 @@ impl<'a> Engine<'a> {
                     } else {
                         let base = self.const_levels(head);
                         let l = self.subst_list(env, base);
-                        if (head as usize) < self.t.nodes.base_len() {
+                        if (head as usize) < self.t.base_node_len() {
                             self.s.const_subst_lists.insert(key, l);
                         }
                         l
@@ -2757,7 +2776,7 @@ impl<'a> Engine<'a> {
         mut body: Expr,
     ) -> Result<(EnvId, Expr, usize)> {
         while i > 0
-            && let Node::Lam(_, b) = *self.view().node(body)
+            && let NodeView::Lam(_, b) = self.view().view_node(body)
         {
             i -= 1;
             let a = self.eval(env, args[i])?;
@@ -2772,8 +2791,8 @@ impl<'a> Engine<'a> {
         loop {
             let v = self.eval(env, value)?;
             env = self.extend(env, v);
-            match *self.view().node(body) {
-                Node::Let(_, v, b) => (value, body) = (v, b),
+            match self.view().view_node(body) {
+                NodeView::Let(_, v, b) => (value, body) = (v, b),
                 _ => return self.eval(env, body),
             }
         }
@@ -2830,7 +2849,7 @@ impl<'a> Engine<'a> {
         let mut env = self.extend(env, args[i]);
         i += 1;
         while i < args.len()
-            && let Node::Lam(_, b) = *self.view().node(body)
+            && let NodeView::Lam(_, b) = self.view().view_node(body)
         {
             env = self.extend(env, args[i]);
             body = b;
@@ -2906,7 +2925,7 @@ impl<'a> Engine<'a> {
     /// term, otherwise its weak head normal form.
     fn ty_pi(&mut self, t: Ty) -> Result<Pi> {
         if let Ty::Term(env, e) = t
-            && let Node::Pi(d, b) = *self.view().node(e)
+            && let NodeView::Pi(d, b) = self.view().view_node(e)
         {
             return Ok(Pi::Term(env, d, b));
         }
@@ -2980,9 +2999,7 @@ impl<'a> Engine<'a> {
         let Val::Str(e) = self.view().val(s) else {
             unreachable!("string_list of a non-string")
         };
-        let Node::Str(text) = self.view().node(e).clone() else {
-            unreachable!("string literal term")
-        };
+        let text = self.view().str_literal(e).to_owned();
         let (char_, nil, cons, of_nat, _) = self.string_parts()?;
         let char_ty = self.named(char_, &[]);
         let nil = self.named(nil, &[0]);
@@ -4338,8 +4355,8 @@ impl<'a> Engine<'a> {
     fn infer(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
         #[cfg(debug_assertions)]
         debug_assert!((e as usize) < self.frozen_len);
-        match *self.view().node(e) {
-            Node::Bound(i) => {
+        match self.view().view_node(e) {
+            NodeView::Bound(i) => {
                 let v = self.view().lookup(env, i)?;
                 if check {
                     if let Val::Neutral(Head::Var(_, ty), 0) = self.view().val(v) {
@@ -4350,11 +4367,11 @@ impl<'a> Engine<'a> {
                     self.value_type(v)
                 }
             }
-            Node::Free(i) => {
+            NodeView::Free(i) => {
                 let v = self.local(i)?;
                 self.value_type(v)
             }
-            Node::Sort(l) => {
+            NodeView::Sort(l) => {
                 let l = self.import_level(l);
                 let l = self.subst_level(env, l);
                 if check && !self.s.u.level_allowed(l, &self.params) {
@@ -4363,8 +4380,7 @@ impl<'a> Engine<'a> {
                 let l = self.s.u.succ(l);
                 Ok(self.sort(l))
             }
-            Node::Const(n, ref us) => {
-                let mono = us.is_empty();
+            NodeView::Const(n, mono) => {
                 let key = pack(if mono { NONE } else { self.s.envs[env.0 as usize].subst }, e);
                 if let Some((t, levels, checked)) = self.s.const_infer.get(key) {
                     if check && checked != self.scope {
@@ -4383,17 +4399,17 @@ impl<'a> Engine<'a> {
                     self.check_constant(n, levels)?;
                 }
                 let t = self.const_type(n, levels)?;
-                if (e as usize) < self.t.nodes.base_len() {
+                if (e as usize) < self.t.base_node_len() {
                     let checked = if check { self.scope } else { 0 };
                     self.s.const_infer.insert(key, (t, levels, checked));
                 }
                 Ok(t)
             }
-            Node::Nat(_) => {
+            NodeView::Nat => {
                 let nat = self.view().known(self.known.nat, "Nat")?;
                 Ok(self.named(nat, &[]))
             }
-            Node::Str(_) => self.string_type(),
+            NodeView::Str => self.string_type(),
             _ => {
                 self.heartbeat()?;
                 let meta = self.view().meta(e);
@@ -4435,8 +4451,8 @@ impl<'a> Engine<'a> {
     }
 
     fn infer_compound(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
-        match *self.view().node(e) {
-            Node::App(..) => {
+        match self.view().view_node(e) {
+            NodeView::App(..) => {
                 let (mut buf, mut spill) = ([0; SPINE], Vec::new());
                 let (mut head, mut args) = self.view().peel_apps(e, &mut buf, &mut spill);
                 // Lean's type checker descends through the function of each application. The
@@ -4451,7 +4467,7 @@ impl<'a> Engine<'a> {
                 let mut args_len = args.len();
                 if !check {
                     loop {
-                        let Node::Lam(dom, body) = *self.view().node(head) else {
+                        let NodeView::Lam(dom, body) = self.view().view_node(head) else {
                             break;
                         };
                         if args_len == 0 {
@@ -4473,7 +4489,7 @@ impl<'a> Engine<'a> {
                         return self.infer(false, head_env, head);
                     }
                 } else if args.len() == 1
-                    && let Node::Lam(dom, body) = *self.view().node(head)
+                    && let NodeView::Lam(dom, body) = self.view().view_node(head)
                 {
                     // Direct checking of a single beta-redex `(fun x : dom => body) arg`:
                     // checks `dom`, checks `body` under fresh `x : dom`, and checks `arg : dom`.
@@ -4528,7 +4544,7 @@ impl<'a> Engine<'a> {
                         {
                             let mut function = e;
                             for _ in 0..args.len() - position - 1 {
-                                if let Node::App(f, _) = *self.view().node(function) {
+                                if let NodeView::App(f, _) = self.view().view_node(function) {
                                     function = f;
                                 }
                             }
@@ -4552,7 +4568,7 @@ impl<'a> Engine<'a> {
                 }
                 self.ty_value(t)
             }
-            Node::Lam(dom, body) => {
+            NodeView::Lam(dom, body) => {
                 if check {
                     let dt = self.infer(true, env, dom)?;
                     self.source_sort_level(dt, env, dom)?;
@@ -4567,7 +4583,7 @@ impl<'a> Engine<'a> {
                 }
                 Ok(self.push(Val::LamType(dv, env, body)))
             }
-            Node::Pi(dom, body) => {
+            NodeView::Pi(dom, body) => {
                 let dt = self.infer(check, env, dom)?;
                 let l1 = self.source_sort_level(dt, env, dom)?;
                 let dv = self.eval(env, dom)?;
@@ -4580,7 +4596,7 @@ impl<'a> Engine<'a> {
                 let l = self.s.u.imax(l1, l2);
                 Ok(self.sort(l))
             }
-            Node::Let(ty, value, body) => {
+            NodeView::Let(ty, value, body) => {
                 if check {
                     let tt = self.infer(true, env, ty)?;
                     self.source_sort_level(tt, env, ty)?;
@@ -4598,7 +4614,7 @@ impl<'a> Engine<'a> {
                 let inner = self.extend(env, v);
                 self.infer(check, inner, body)
             }
-            Node::Proj(n, i, s) => {
+            NodeView::Proj(n, i, s) => {
                 let st = self.infer(check, env, s)?;
                 let sv = self.eval(env, s)?;
                 match self.projection_type(sv, st, n, i, check) {
@@ -4736,7 +4752,9 @@ impl<'a> Engine<'a> {
                 ));
             }
             (Val::Str(a), Val::Str(b)) => {
-                return Ok(Step::Done(*self.view().node(a) == *self.view().node(b)));
+                return Ok(Step::Done(
+                    self.view().str_literal(a) == self.view().str_literal(b),
+                ));
             }
             (Val::Lam(..), Val::Lam(..)) => return self.conv_lambdas(x, y).map(Step::Done),
             _ => {}
@@ -5237,7 +5255,7 @@ impl<'a> Engine<'a> {
         }
         let (mut body, mut arity) = (value, 0);
         while arity < 64
-            && let Node::Lam(_, b) = *self.view().node(body)
+            && let NodeView::Lam(_, b) = self.view().view_node(body)
         {
             body = b;
             arity += 1;
@@ -5248,7 +5266,7 @@ impl<'a> Engine<'a> {
         }
         let (mut ty, mut absent) = (d.ty, 0);
         for i in 0..arity {
-            let Node::Pi(_, rest) = *self.view().node(ty) else {
+            let NodeView::Pi(_, rest) = self.view().view_node(ty) else {
                 break;
             };
             if used >> (arity - 1 - i) & 1 == 0 && self.view().mask(rest) & 1 == 0 {
@@ -5557,7 +5575,7 @@ impl<'a> Engine<'a> {
     fn check_telescope_inner(&mut self, mut e: Expr, saved_d: u32) -> Result<Level> {
         let mut env = ROOT;
         let mut sorts = SmallVec::<[Level; 8]>::new();
-        while let Node::Pi(dom, body) = *self.view().node(e) {
+        while let NodeView::Pi(dom, body) = self.view().view_node(e) {
             if self.depth + (self.d - saved_d) >= self.depth_limit {
                 return Err(Error::Unsupported(crate::error::Diagnostic::resource(
                     KernelException::DeepRecursion,
@@ -5583,7 +5601,7 @@ impl<'a> Engine<'a> {
     }
 
     fn check_telescope(&mut self, ty: Expr) -> Result<Level> {
-        if !matches!(*self.view().node(ty), Node::Pi(..)) || self.view().has_free(ty) {
+        if !matches!(self.view().view_node(ty), NodeView::Pi(..)) || self.view().has_free(ty) {
             let tt = self.infer(true, ROOT, ty)?;
             return self.sort_level(tt);
         }
@@ -5627,8 +5645,8 @@ impl<'a> Engine<'a> {
 
     fn check_value(&mut self, value: Expr, ty: Expr) -> Result<bool> {
         if !matches!(
-            (self.view().node(value), self.view().node(ty)),
-            (Node::Lam(..), Node::Pi(..))
+            (self.view().view_node(value), self.view().view_node(ty)),
+            (NodeView::Lam(..), NodeView::Pi(..))
         ) {
             let vt = self.infer(true, ROOT, value)?;
             let tv = self.eval(ROOT, ty)?;
@@ -5641,8 +5659,8 @@ impl<'a> Engine<'a> {
         let mut all_same = true;
         let mut doms = SmallVec::<[(V, EnvId, Expr); 8]>::new();
         let res = (|| -> Result<bool> {
-            while let (&Node::Lam(a, body), &Node::Pi(b, tb)) =
-                (self.view().node(v), self.view().node(t))
+            while let (NodeView::Lam(a, body), NodeView::Pi(b, tb)) =
+                (self.view().view_node(v), self.view().view_node(t))
             {
                 if self.depth + (self.d - saved_d) >= self.depth_limit {
                     return Err(Error::Unsupported(crate::error::Diagnostic::resource(
@@ -5900,7 +5918,7 @@ mod tests {
         env.decls_mut().insert(string, Arc::new(d));
         let of_list = env.name("String.ofList");
         let mut d = env.get(of_list).unwrap().clone();
-        let Node::Pi(list, _) = t.nodes[d.ty as usize] else { unreachable!() };
+        let NodeView::Pi(list, _) = t.view_node(d.ty) else { unreachable!() };
         let mut body = t.constant(ctor, &[]);
         if ctor_params != 0 { body = t.app(body, char_); }
         let value = t.node(Node::Lam(list, body));
@@ -6139,12 +6157,12 @@ mod tests {
         let KernelException::FunExpected { expr, .. } = error.exception() else {
             panic!("{error:?}");
         };
-        let Node::App(function, arg) = engine.t.nodes[*expr as usize] else {
+        let NodeView::App(function, arg) = engine.t.view_node(*expr) else {
             panic!("application payload");
         };
-        assert_eq!(engine.t.nodes[function as usize], Node::Sort(0));
+        assert_eq!(engine.t.unpack(function), Node::Sort(0));
         assert_eq!(function, arg);
-        assert!(engine.t.nodes.len() > lengths.0);
+        assert!(engine.t.node_len() > lengths.0);
     }
 
     #[test]
@@ -6246,7 +6264,7 @@ mod tests {
         let outer = engine.t.node(Node::Bound(1));
         let source = engine.t.app(prop, outer);
         let read = diagnostic::diagnostic_expr(&mut engine, env, source).ok().expect("unmentioned unused cell");
-        assert_eq!(engine.t.nodes[read as usize], Node::App(prop, prop));
+        assert_eq!(engine.t.unpack(read), Node::App(prop, prop));
         let absent = engine.t.node(Node::Bound(0));
         assert!(diagnostic::diagnostic_expr(&mut engine, env, absent).is_err(), "a mentioned unused cell is an actual failure");
     }

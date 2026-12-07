@@ -510,8 +510,8 @@ impl Input {
         self.t.u.levels[level as usize]
     }
     #[inline]
-    pub fn get_node(&self, expr: Expr) -> &Node {
-        &self.t.nodes[expr as usize]
+    pub fn get_node(&self, expr: Expr) -> Node {
+        self.t.unpack(expr)
     }
     /// The number of interned expressions and universe levels.
     #[inline]
@@ -1539,7 +1539,7 @@ impl Input {
     /// declaration's own universe parameters. The structural scanner, run only
     /// on rejection, supplies the error.
     fn check_universe_scope(&mut self, root: Expr, params: &[Name], name: Name) -> Result<()> {
-        if !self.t.meta[root as usize].polymorphic || self.params_within_fast(root, params) {
+        if !self.t.polymorphic_at(root) || self.params_within_fast(root, params) {
             return Ok(());
         }
         match self.check_uninterpreted_expr(root, params, &[], false) {
@@ -1570,7 +1570,7 @@ impl Input {
         } else {
             return crate::inductive::params_within(&self.t, root, params);
         };
-        self.expr_param_ok.cover(self.t.nodes.len());
+        self.expr_param_ok.cover(self.t.node_len());
         let root_id = self.expr_param_ok.get(root as usize);
         if root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0 {
             return true;
@@ -1578,28 +1578,12 @@ impl Input {
         self.param_todo.clear();
         self.param_marked.clear();
         self.param_todo.push(root);
-        #[inline(always)]
-        fn is_poly(
-            meta_slice: &[crate::scope_backend::Meta],
-            t_meta: &crate::verified_arena::Arena<crate::scope_backend::Meta>,
-            e: Expr,
-        ) -> bool {
-            let idx = e as usize;
-            if idx < meta_slice.len() {
-                meta_slice[idx].polymorphic
-            } else {
-                t_meta[idx].polymorphic
-            }
-        }
         let mut ok = true;
         let mut overflow = false;
-        let t_nodes = &self.t.nodes;
-        let t_meta = &self.t.meta;
-        let nodes_slice = t_nodes.unfrozen_tail();
-        let meta_slice = t_meta.unfrozen_tail();
+        let view = self.t.unfrozen_view();
         while let Some(e) = self.param_todo.pop() {
             let idx = e as usize;
-            if !is_poly(meta_slice, t_meta, e) {
+            if !view.polymorphic_at(e) {
                 continue;
             }
             let prev = self.expr_param_ok.get(idx);
@@ -1608,14 +1592,9 @@ impl Input {
             }
             self.expr_param_ok.replace(idx, mask_id);
             self.param_marked.push((e, prev));
-            let node = if idx < nodes_slice.len() {
-                &nodes_slice[idx]
-            } else {
-                &t_nodes[idx]
-            };
-            match node {
-                Node::Sort(l) => {
-                    let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, *l);
+            match view.view_node(e) {
+                crate::term::NodeView::Sort(l) => {
+                    let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, l);
                     if lm & (1u64 << 63) != 0 {
                         overflow = true;
                         break;
@@ -1625,28 +1604,34 @@ impl Input {
                         break;
                     }
                 }
-                Node::Const(_, us) => {
-                    let (levels_ok, levels_overflow) = check_level_masks(us.as_slice(), &self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, decl_mask);
-                    if levels_overflow {
-                        overflow = true;
-                        break;
+                crate::term::NodeView::Const(_, empty) => {
+                    if !empty {
+                        let (levels_ok, levels_overflow) = view.with_const_universe_args(e, |us| {
+                            check_level_masks(us, &self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, decl_mask)
+                        });
+                        if levels_overflow {
+                            overflow = true;
+                            break;
+                        }
+                        if !levels_ok {
+                            ok = false;
+                            break;
+                        }
                     }
-                    if !levels_ok {
-                        ok = false;
-                        break;
-                    }
                 }
-                Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
-                    if is_poly(meta_slice, t_meta, *a) { self.param_todo.push(*a); }
-                    if is_poly(meta_slice, t_meta, *b) { self.param_todo.push(*b); }
+                crate::term::NodeView::App(a, b)
+                | crate::term::NodeView::Pi(a, b)
+                | crate::term::NodeView::Lam(a, b) => {
+                    if view.polymorphic_at(a) { self.param_todo.push(a); }
+                    if view.polymorphic_at(b) { self.param_todo.push(b); }
                 }
-                Node::Let(a, b, c) => {
-                    if is_poly(meta_slice, t_meta, *a) { self.param_todo.push(*a); }
-                    if is_poly(meta_slice, t_meta, *b) { self.param_todo.push(*b); }
-                    if is_poly(meta_slice, t_meta, *c) { self.param_todo.push(*c); }
+                crate::term::NodeView::Let(a, b, c) => {
+                    if view.polymorphic_at(a) { self.param_todo.push(a); }
+                    if view.polymorphic_at(b) { self.param_todo.push(b); }
+                    if view.polymorphic_at(c) { self.param_todo.push(c); }
                 }
-                Node::Proj(_, _, a) => {
-                    if is_poly(meta_slice, t_meta, *a) { self.param_todo.push(*a); }
+                crate::term::NodeView::Proj(_, _, a) => {
+                    if view.polymorphic_at(a) { self.param_todo.push(a); }
                 }
                 _ => {}
             }
@@ -1667,7 +1652,7 @@ impl Input {
     /// `add_decl` requires: a free local in a type or value is rejected before
     /// any other check can introduce locals of the same index.
     pub(crate) fn check_closed(&self, name: Name, root: Expr) -> Result<()> {
-        if self.t.meta[root as usize].free == 0 {
+        if !self.t.has_free_at(root) {
             return Ok(());
         }
         Err(crate::error::Error::structured(
@@ -1677,7 +1662,7 @@ impl Input {
     }
 
     fn declaration_scope_error(&self, error: crate::error::Error, name: Name, expr: Expr) -> crate::error::Error {
-        if self.t.meta[expr as usize].free != 0 {
+        if self.t.has_free_at(expr) {
             error.replace_exception(crate::error::KernelException::DeclHasFVars { name, expr })
         } else { error }
     }
@@ -1695,7 +1680,7 @@ impl Input {
         scope: &[(Name, usize)],
         rejects_unsafe: bool,
     ) -> Result<()> {
-        let meta = self.t.meta[root as usize];
+        let meta = self.t.meta_at(root);
         if meta.short_bound() != 0 {
             return Err("type checker does not support loose bound variables, replace them with free variables before invoking it".into());
         }
@@ -1708,32 +1693,37 @@ impl Input {
             if !seen.insert(expr) {
                 continue;
             }
-            match &self.t.nodes[expr as usize] {
-                Node::Sort(level) => {
-                    if !self.t.u.level_allowed(*level, params) {
-                        return Err(crate::error::undefined_universe(&self.env, &self.t.u.levels, *level, params));
+            match self.t.view_node(expr) {
+                crate::term::NodeView::Sort(level) => {
+                    if !self.t.u.level_allowed(level, params) {
+                        return Err(crate::error::undefined_universe(&self.env, &self.t.u.levels, level, params));
                     }
                 }
-                Node::Const(name, levels) => {
-                    if self.env.names().try_get(*name as usize).is_none() {
+                crate::term::NodeView::Const(name, empty) => {
+                    if self.env.names().try_get(name as usize).is_none() {
                         return Err("unknown name handle".into());
                     }
-                    let arity = match scope.iter().find(|(n, _)| n == name) {
+                    let arity = match scope.iter().find(|(n, _)| *n == name) {
                         Some(&(_, arity)) => arity,
                         None => {
-                            let declaration = self.get_dependency(*name)?;
+                            let declaration = self.get_dependency(name)?;
                             if rejects_unsafe && declaration.unsafe_ {
                                 return Err(format!(
                                     "invalid declaration, it uses unsafe declaration '{}'",
-                                    self.env.names()[*name as usize]
+                                    self.env.names()[name as usize]
                                 )
                                 .into());
                             }
                             declaration.params.len()
                         }
                     };
+                    let levels = if empty {
+                        smallvec::SmallVec::new()
+                    } else {
+                        self.t.const_universe_args(expr)
+                    };
                     if arity != levels.len() {
-                        return Err(crate::error::universe_arity(&self.env, *name, arity, levels.len()));
+                        return Err(crate::error::universe_arity(&self.env, name, arity, levels.len()));
                     }
                     for level in levels.iter() {
                         if !self.t.u.level_allowed(*level, params) {
@@ -1741,32 +1731,34 @@ impl Input {
                         }
                     }
                 }
-                Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
-                    todo.push(*a);
-                    todo.push(*b);
+                crate::term::NodeView::Pi(a, b)
+                | crate::term::NodeView::Lam(a, b)
+                | crate::term::NodeView::App(a, b) => {
+                    todo.push(a);
+                    todo.push(b);
                 }
-                Node::Let(a, b, c) => {
-                    todo.push(*a);
-                    todo.push(*b);
-                    todo.push(*c);
+                crate::term::NodeView::Let(a, b, c) => {
+                    todo.push(a);
+                    todo.push(b);
+                    todo.push(c);
                 }
-                Node::Proj(name, _, argument) => {
-                    if self.env.names().try_get(*name as usize).is_none() {
+                crate::term::NodeView::Proj(name, _, argument) => {
+                    if self.env.names().try_get(name as usize).is_none() {
                         return Err("unknown name handle".into());
                     }
-                    let owner = self.get_dependency(*name)?;
+                    let owner = self.get_dependency(name)?;
                     if rejects_unsafe && owner.unsafe_ {
                         return Err(format!(
                             "invalid declaration, it uses unsafe declaration '{}'",
-                            self.env.names()[*name as usize]
+                            self.env.names()[name as usize]
                         )
                         .into());
                     }
-                    todo.push(*argument);
+                    todo.push(argument);
                 }
-                Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
-                Node::Str(_) => self.string_literal_support()?,
-                Node::Bound(_) | Node::Free(_) => {}
+                crate::term::NodeView::Nat => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
+                crate::term::NodeView::Str => self.string_literal_support()?,
+                crate::term::NodeView::Bound(_) | crate::term::NodeView::Free(_) => {}
             }
         }
         Ok(())
@@ -1860,7 +1852,7 @@ impl Input {
         if self.recording_deps {
             return self.check_dependencies_for(e, NON_JOB_OWNER);
         }
-        self.dependencies.cover(self.t.nodes.len());
+        self.dependencies.cover(self.t.node_len());
         // An expression is marked when it is first reached: a missing
         // constant rejects the export or the enclosing module transaction.
         if self.mark_dependency(e) {
@@ -1881,7 +1873,7 @@ impl Input {
     /// Check dependencies while recording job ownership and dependency edges
     /// in a single pass during whole-stream import.
     fn check_dependencies_for(&mut self, root: Expr, owner_id: u32) -> Result<()> {
-        let nodes = self.t.nodes.len();
+        let nodes = self.t.node_len();
         if self.dep_graph.owner.len() < nodes {
             self.dep_graph.owner.resize(nodes, u32::MAX);
         }
@@ -1912,8 +1904,10 @@ impl Input {
     fn check_dependencies_loop(&mut self, todo: &mut Vec<Expr>) -> Result<()> {
         while let Some(e) = todo.pop() {
             let transactional = self.transaction.is_some();
-            match self.t.nodes[e as usize] {
-                Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
+            match self.t.view_node(e) {
+                crate::term::NodeView::Pi(a, b)
+                | crate::term::NodeView::Lam(a, b)
+                | crate::term::NodeView::App(a, b) => {
                     if !self.dependencies.replace(a as usize, true) {
                         if transactional { self.dependency_undo.push(a as usize); }
                         todo.push(a);
@@ -1923,7 +1917,7 @@ impl Input {
                         todo.push(b);
                     }
                 }
-                Node::Let(a, b, c) => {
+                crate::term::NodeView::Let(a, b, c) => {
                     if !self.dependencies.replace(a as usize, true) {
                         if transactional { self.dependency_undo.push(a as usize); }
                         todo.push(a);
@@ -1937,18 +1931,18 @@ impl Input {
                         todo.push(c);
                     }
                 }
-                Node::Proj(n, _, a) => {
+                crate::term::NodeView::Proj(n, _, a) => {
                     if !self.dependencies.replace(a as usize, true) {
                         if transactional { self.dependency_undo.push(a as usize); }
                         todo.push(a);
                     }
                     self.get_dependency(n)?;
                 }
-                Node::Const(n, _) => {
+                crate::term::NodeView::Const(n, _) => {
                     self.get_dependency(n)?;
                 }
-                Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
-                Node::Str(_) => self.string_literal_support()?,
+                crate::term::NodeView::Nat => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
+                crate::term::NodeView::Str => self.string_literal_support()?,
                 _ => {}
             }
         }
@@ -1961,20 +1955,22 @@ impl Input {
             if self.dep_graph.owner[idx] != u32::MAX {
                 continue;
             }
-            match self.t.nodes[idx] {
-                Node::Const(n, _) => {
+            match self.t.view_node(e) {
+                crate::term::NodeView::Const(n, _) => {
                     self.get_dependency(n)?;
                     let dep = self.dep_graph.name_to_job.get(n as usize).copied().unwrap_or(u32::MAX);
                     self.dep_graph.owner[idx] = if dep < NO_DEPS_LEAF { dep } else { NO_DEPS_LEAF };
                 }
-                Node::Proj(n, _, a) => {
+                crate::term::NodeView::Proj(n, _, a) => {
                     self.get_dependency(n)?;
                     self.dep_graph.owner[idx] = CHECKED_UNOWNED;
                     if self.dep_graph.owner[a as usize] == u32::MAX {
                         todo.push(a);
                     }
                 }
-                Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                crate::term::NodeView::App(a, b)
+                | crate::term::NodeView::Lam(a, b)
+                | crate::term::NodeView::Pi(a, b) => {
                     self.dep_graph.owner[idx] = CHECKED_UNOWNED;
                     if self.dep_graph.owner[a as usize] == u32::MAX {
                         todo.push(a);
@@ -1983,7 +1979,7 @@ impl Input {
                         todo.push(b);
                     }
                 }
-                Node::Let(a, b, c) => {
+                crate::term::NodeView::Let(a, b, c) => {
                     self.dep_graph.owner[idx] = CHECKED_UNOWNED;
                     if self.dep_graph.owner[a as usize] == u32::MAX {
                         todo.push(a);
@@ -1995,11 +1991,11 @@ impl Input {
                         todo.push(c);
                     }
                 }
-                Node::Nat(_) => {
+                crate::term::NodeView::Nat => {
                     self.literal_dependencies(&NAT_LITERAL_NAMES)?;
                     self.dep_graph.owner[idx] = NO_DEPS_LEAF;
                 }
-                Node::Str(_) => {
+                crate::term::NodeView::Str => {
                     self.string_literal_support()?;
                     self.dep_graph.owner[idx] = NO_DEPS_LEAF;
                 }
@@ -2021,31 +2017,31 @@ impl Input {
         #[inline(always)]
         fn step(
             idx: usize,
-            node: &Node,
+            node: crate::term::NodeView,
             owner_id: u32,
             dep_graph: &mut DepGraph,
             todo: &mut Vec<Expr>,
         ) -> Option<SlowDep> {
             match node {
-                Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                    let (a, b) = (*a, *b);
+                crate::term::NodeView::App(a, b)
+                | crate::term::NodeView::Lam(a, b)
+                | crate::term::NodeView::Pi(a, b) => {
                     dep_graph.owner[idx] = owner_id;
                     push_job_child(a, owner_id, dep_graph, todo);
                     push_job_child(b, owner_id, dep_graph, todo);
                     None
                 }
-                Node::Let(a, b, c) => {
-                    let (a, b, c) = (*a, *b, *c);
+                crate::term::NodeView::Let(a, b, c) => {
                     dep_graph.owner[idx] = owner_id;
                     push_job_child(a, owner_id, dep_graph, todo);
                     push_job_child(b, owner_id, dep_graph, todo);
                     push_job_child(c, owner_id, dep_graph, todo);
                     None
                 }
-                Node::Const(n, _) => Some(SlowDep::Const(*n)),
-                Node::Proj(n, _, a) => Some(SlowDep::Proj(*n, *a)),
-                Node::Nat(_) => Some(SlowDep::Nat),
-                Node::Str(_) => Some(SlowDep::Str),
+                crate::term::NodeView::Const(n, _) => Some(SlowDep::Const(n)),
+                crate::term::NodeView::Proj(n, _, a) => Some(SlowDep::Proj(n, a)),
+                crate::term::NodeView::Nat => Some(SlowDep::Nat),
+                crate::term::NodeView::Str => Some(SlowDep::Str),
                 _ => {
                     dep_graph.owner[idx] = NO_DEPS_LEAF;
                     None
@@ -2053,8 +2049,8 @@ impl Input {
             }
         }
         loop {
-            let nodes = self.t.nodes.unfrozen_tail();
-            let slow: Option<(usize, u32, SlowDep)> = if !nodes.is_empty() {
+            let view = self.t.unfrozen_view();
+            let slow: Option<(usize, u32, SlowDep)> = if view.is_unfrozen_contiguous() {
                 let dep_graph = &mut self.dep_graph;
                 let mut hit = None;
                 while let Some(e) = todo.pop() {
@@ -2067,7 +2063,7 @@ impl Input {
                         dep_graph.record_edge(prev, owner_id);
                         continue;
                     }
-                    if let Some(kind) = step(idx, &nodes[idx], owner_id, dep_graph, todo) {
+                    if let Some(kind) = step(idx, view.view_node_fast(e), owner_id, dep_graph, todo) {
                         hit = Some((idx, prev, kind));
                         break;
                     }
@@ -2085,7 +2081,7 @@ impl Input {
                         self.dep_graph.record_edge(prev, owner_id);
                         continue;
                     }
-                    if let Some(kind) = step(idx, &self.t.nodes[idx], owner_id, &mut self.dep_graph, todo) {
+                    if let Some(kind) = step(idx, self.t.view_node(e), owner_id, &mut self.dep_graph, todo) {
                         hit = Some((idx, prev, kind));
                         break;
                     }
@@ -2180,18 +2176,20 @@ impl Input {
             if !seen.insert(e) {
                 continue;
             }
-            match self.t.nodes[e as usize] {
-                Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
+            match self.t.view_node(e) {
+                crate::term::NodeView::Pi(a, b)
+                | crate::term::NodeView::Lam(a, b)
+                | crate::term::NodeView::App(a, b) => {
                     todo.push(a);
                     todo.push(b);
                 }
-                Node::Let(a, b, c) => {
+                crate::term::NodeView::Let(a, b, c) => {
                     todo.push(a);
                     todo.push(b);
                     todo.push(c);
                 }
-                Node::Proj(_, _, a) => todo.push(a),
-                Node::Str(_) => return self.string_literal_support(),
+                crate::term::NodeView::Proj(_, _, a) => todo.push(a),
+                crate::term::NodeView::Str => return self.string_literal_support(),
                 _ => {}
             }
         }
@@ -2668,10 +2666,10 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
     for (i, job) in jobs.iter().enumerate() {
         name_to_job.insert(job.decl.name, i as u32);
     }
-    let contiguous = t.base_nodes().contiguous();
+    let view = t.base_view();
     // The job that reached each node first, plus one: 0 for none.
     let mut owner: NodeMemo<u32> = NodeMemo::default();
-    owner.cover(t.nodes.len());
+    owner.cover(t.node_len());
     let mut dep_stamp = vec![u32::MAX; n];
     let mut in_deg = vec![0u32; n];
     let mut out_deg = vec![0u32; n];
@@ -2691,11 +2689,10 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
             if prev == iu {
                 continue;
             }
-            let node = if idx < contiguous.len() { &contiguous[idx] } else { &t.nodes[idx] };
-            match node {
-                Node::Const(name, _) => {
+            match view.view_node(e) {
+                crate::term::NodeView::Const(name, _) => {
                     owner.replace(idx, iu + 1);
-                    let dep = name_to_job.get(name).copied().unwrap_or(u32::MAX);
+                    let dep = name_to_job.get(&name).copied().unwrap_or(u32::MAX);
                     if dep < iu && dep_stamp[dep as usize] != iu {
                         dep_stamp[dep as usize] = iu;
                         edges.push((dep, iu));
@@ -2703,7 +2700,7 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
                         out_deg[dep as usize] += 1;
                     }
                 }
-                Node::Proj(name, _, s) => {
+                crate::term::NodeView::Proj(name, _, s) => {
                     if prev != u32::MAX {
                         if prev < iu && dep_stamp[prev as usize] != iu {
                             dep_stamp[prev as usize] = iu;
@@ -2714,16 +2711,18 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
                         continue;
                     }
                     owner.replace(idx, iu + 1);
-                    let dep = name_to_job.get(name).copied().unwrap_or(u32::MAX);
+                    let dep = name_to_job.get(&name).copied().unwrap_or(u32::MAX);
                     if dep < iu && dep_stamp[dep as usize] != iu {
                         dep_stamp[dep as usize] = iu;
                         edges.push((dep, iu));
                         in_deg[i] += 1;
                         out_deg[dep as usize] += 1;
                     }
-                    todo.push(*s);
+                    todo.push(s);
                 }
-                Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                crate::term::NodeView::App(a, b)
+                | crate::term::NodeView::Lam(a, b)
+                | crate::term::NodeView::Pi(a, b) => {
                     if prev != u32::MAX {
                         if prev < iu && dep_stamp[prev as usize] != iu {
                             dep_stamp[prev as usize] = iu;
@@ -2734,10 +2733,10 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
                         continue;
                     }
                     owner.replace(idx, iu + 1);
-                    todo.push(*a);
-                    todo.push(*b);
+                    todo.push(a);
+                    todo.push(b);
                 }
-                Node::Let(a, v, b) => {
+                crate::term::NodeView::Let(a, v, b) => {
                     if prev != u32::MAX {
                         if prev < iu && dep_stamp[prev as usize] != iu {
                             dep_stamp[prev as usize] = iu;
@@ -2748,9 +2747,9 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
                         continue;
                     }
                     owner.replace(idx, iu + 1);
-                    todo.push(*a);
-                    todo.push(*v);
-                    todo.push(*b);
+                    todo.push(a);
+                    todo.push(v);
+                    todo.push(b);
                 }
                 _ => {}
             }
@@ -3229,7 +3228,7 @@ mod tests {
         let checkpoint = input.checkpoint().unwrap();
         axiom_named(&mut input, "a", arrow);
         assert!(input.dependencies.get(arrow as usize));
-        assert_eq!(input.dependencies.len(), input.t.nodes.len());
+        assert_eq!(input.dependencies.len(), input.t.node_len());
         assert_eq!(input.dependencies.pages_held(), 1);
         let twice = input.t.node(Node::Pi(arrow, arrow));
         axiom_named(&mut input, "b", twice);
@@ -4335,7 +4334,7 @@ mod tests {
         }).unwrap();
         input.flush().unwrap();
         assert_eq!(input.stores.len(), 1);
-        let frozen_len = input.t.nodes.len();
+        let frozen_len = input.t.node_len();
         let (fork, lease) = input.t.fork_leased();
         let frozen = fork.frozen();
         let store = input.stores.pop().unwrap();
@@ -4347,7 +4346,7 @@ mod tests {
         let evaluated = worker.eval_term(value).unwrap();
         let scratch = worker.read_back(evaluated).unwrap();
         assert_eq!(scratch as usize, frozen_len);
-        assert!(matches!(worker.t.nodes[scratch as usize], Node::Lam(d, b)
+        assert!(matches!(worker.t.view_node(scratch), crate::term::NodeView::Lam(d, b)
             if d == prop && b == bound));
         let (_, store) = worker.into_parts();
         input.stores.push(store);
@@ -4585,11 +4584,11 @@ mod tests {
         }
         assert_eq!(fast_lines, lines.len());
         let (f, g) = (&mut fast.t, &mut general.t);
-        let n = g.nodes.len();
-        assert_eq!(f.nodes.len(), n);
-        for e in 0..n {
-            assert_eq!(f.nodes[e], g.nodes[e]);
-            assert_eq!(f.meta[e], g.meta[e]);
+        let n = g.node_len();
+        assert_eq!(f.node_len(), n);
+        for e in 0..n as u32 {
+            assert_eq!(f.unpack(e), g.unpack(e));
+            assert_eq!(f.meta_at(e), g.meta_at(e));
         }
         let nl = g.u.levels.len();
         assert_eq!(f.u.levels.len(), nl);
@@ -4619,7 +4618,7 @@ mod tests {
         ] {
             assert!(fast.fast_line(other.as_bytes()).is_none(), "{other}");
         }
-        assert_eq!(fast.t.nodes.len(), n);
+        assert_eq!(fast.t.node_len(), n);
         assert_eq!(fast.t.u.levels.len(), nl);
     }
 
