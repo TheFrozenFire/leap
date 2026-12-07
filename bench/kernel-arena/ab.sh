@@ -63,7 +63,12 @@ build_pgo() {
     rm -f "$profile"/*.profraw
     gzip -dc pgo/init-prelude.ndjson.gz > "$pwork/init-prelude.ndjson"
     KERNEL_THREADS=1 "$target/pgo-generate/release/leap-kernel" < "$pwork/init-prelude.ndjson" >/dev/null
-    "$profdata" merge -o "$pwork/merged.profdata" "$profile"
+    "$profdata" merge --text -o "$pwork/merged.txt" "$profile"
+    # Work around an LLVM 23 IR-PGO counter corruption bug (trillion-scale ASLR-dependent
+    # block counts in a single function that skew the profile summary and mark hot code cold).
+    awk 'BEGIN{RS=""; FS="\n"; ORS="\n\n"} /^#/ {print; next} {vals=0; bad=0; for (i=1; i<=NF; i++) {if ($i == "# Counter Values:") {vals=1; continue} if (vals && $i ~ /^[0-9]+$/ && $i+0 > 1000000000) {bad=1; break}} if (!bad) print}' \
+      "$pwork/merged.txt" > "$pwork/clean.txt"
+    "$profdata" merge -o "$pwork/merged.profdata" "$pwork/clean.txt"
     RUSTFLAGS="-Ctarget-cpu=native -Cprofile-use=$pwork/merged.profdata" cargo build --release --locked --target-dir "$target"
     cp "$target/release/leap-kernel" "$dest"
   ) > "$log" 2>&1 || return 1
