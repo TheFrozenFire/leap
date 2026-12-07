@@ -1424,7 +1424,7 @@ impl Meta {
                 }
                 Ok((Key::Const(c, args.len() as u32), rev))
             }
-            E::FVar(x) => Ok((Key::FVar(x, args.len() as u32), rev)),
+            E::FVar(x) => Ok((Key::FVar(self.st.fvar_root(x), args.len() as u32), rev)),
             E::MVar(m) => {
                 if is_match {
                     return Ok((Key::Other, Vec::new()));
@@ -2190,6 +2190,37 @@ mod tests {
         assert_eq!(std::fs::read(&p_save).unwrap(), expected_file);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn fvar_key_uses_canonical_fvar_root_for_aliased_locals() {
+        let st = crate::env::Store::empty();
+        let mut m = Meta::new(st, crate::env::Env::new(Vec::new()), crate::info::Info::default());
+        let u1 = m.st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = m.st.sort(u1);
+        let a_name = m.st.names.of("A");
+        let a_ty = m.push_local(a_name, type0, None, crate::expr::BI::Default, false);
+        let x_name = m.st.names.of("x");
+        let root_e = m.push_local(x_name, a_ty, None, crate::expr::BI::Default, false);
+        let root_id = m.fvar_id(root_e);
+        let alias_e = m.push_local(x_name, a_ty, None, crate::expr::BI::Default, false);
+        let alias_id = m.fvar_id(alias_e);
+        m.st.fvar_alias.insert(alias_id, root_id);
+
+        let f_name = m.st.names.of("f");
+        let f_ty = m.st.pi(x_name, crate::expr::BI::Default, a_ty, a_ty);
+        let f_e = m.push_local(f_name, f_ty, None, crate::expr::BI::Default, false);
+        let root_app = m.st.app(f_e, root_e);
+        let alias_app = m.st.app(f_e, alias_e);
+
+        let mut trie = Trie::new();
+        let root_keys = m.dt_path(root_app).unwrap();
+        let alias_keys = m.dt_path(alias_app).unwrap();
+        assert_eq!(root_keys, alias_keys);
+        assert!(root_keys.contains(&Key::FVar(root_id, 0)));
+
+        trie.insert(&root_keys, 7);
+        assert_eq!(m.dt_get_match(&trie, alias_app).unwrap(), vec![7]);
+        assert_eq!(m.dt_get_match(&trie, root_app).unwrap(), vec![7]);
     }
 }
 

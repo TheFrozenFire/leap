@@ -706,6 +706,8 @@ impl Handles {
             self.lasting_lv.insert(id, slot);
         }
     }
+    #[cfg(test)]
+    pub(super) fn local_count(&self) -> usize { self.local_slots.len() }
     fn slot(&mut self, d: usize) -> &mut Slot {
         if d & LOCAL != 0 { &mut self.local_slots[d & !LOCAL] } else { &mut self.slots[d] }
     }
@@ -1182,6 +1184,9 @@ pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<usize> {
         return Ok(rt.host.hs.slot(d).tag as usize);
     }
     if k == super::lazy_value::K_LAZY_EXPR {
+        if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
+            return Ok(expr_tag(rt.elab().m.st_ref().get(e)));
+        }
         return Ok(super::lazy_value::resolve(rt, o)?.tag() as usize);
     }
     if k == K_DEAD {
@@ -1205,7 +1210,14 @@ pub fn proj<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize) -> R<Re
         return handle_field(rt, o, i, k, d);
     }
     if k == super::lazy_value::K_LAZY_EXPR {
-        return Ok(super::lazy_value::resolve(rt, o)?.field(i));
+        let resolved = super::lazy_value::resolve(rt, o)?;
+        let Some((rk_full, rd)) = resolved.external_word() else { return Ok(resolved.field(i)) };
+        let rk = rk_full & 0xff;
+        if rk == K_EXPR || rk == K_LEVEL {
+            if let Some(field) = rt.host.hs.entry(rd).field_of(resolved, i) { return Ok(field); }
+            return handle_field(rt, resolved, i, rk, rd);
+        }
+        return trap(format!("projection of an external object of kind {rk}"));
     }
     if k == K_DEAD {
         return trap("use of an engine term from an earlier declaration");
@@ -1338,7 +1350,7 @@ pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, _n: usize, off: usize) -
 /// of the store spine's head (matching its `proj` chain); for a lazy value root, by walking its projections so a
 /// non-application keeps `o`'s own identity and an application returns its projected head.
 pub fn app_fn<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, mdata: bool) -> R<Obj> {
-    if matches!(kind_of(o), Some((K_EXPR, _))) {
+    if matches!(kind_of(o), Some((K_EXPR, _))) || super::lazy_value::is_type(o) {
         let (head, n) = app_spine(rt, o, mdata)?;
         return Ok(if n == 0 && !mdata { o.to_owned() } else { expr(&mut rt.host, head) });
     }
@@ -1375,6 +1387,10 @@ pub fn app_spine<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, mdata: bool) -> R<(E
 
 /// Variable flags and the loose bound variable range in Lean's `Expr.data` layout, without its hash.
 pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
+    if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
+        let info = rt.elab().m.st_ref().ex.properties(e);
+        return Ok(((info.flags() & 15) as u64) << 40 | (info.lbr() as u64) << 44);
+    }
     let o = super::lazy_value::resolve(rt, o)?;
     if !o.is_external() {
         return Ok(o.scalar_field::<u64>(o.num_objs(), 0) & (u64::MAX << 40));
@@ -1388,6 +1404,9 @@ pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
 
 /// The loose bound variable range, read from the representation that already holds the expression.
 pub fn expr_range<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u32> {
+    if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
+        return Ok(rt.elab().m.st_ref().ex.properties(e).lbr());
+    }
     let o = super::lazy_value::resolve(rt, o)?;
     if !o.is_external() {
         return Ok((o.scalar_field::<u64>(o.num_objs(), 0) >> 44) as u32);
@@ -1689,6 +1708,17 @@ fn remap_external_level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Level {
     let r = remap_level(&mut h.elab_held().m.st().lv, l, &aliases);
     scope(h).levels.insert(l, r);
     r
+}
+
+/// The store term of `o` if `o` is a live `K_EXPR` handle or lazy expression root, without interning plain Lean `Expr`s.
+#[inline]
+pub fn expr_handle<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Option<Expr>> {
+    if !o.is_external() { return Ok(None); }
+    if let Some(e) = super::lazy_value::term(h, o) { return Ok(Some(e)); }
+    let (k, d) = live(o)?;
+    if k != K_EXPR { return Ok(None); }
+    let e = Expr(h.hs.slot(d).id);
+    Ok(Some(remap_external_expr(h, e)))
 }
 
 /// The store term of `o` when the engine has a variable for each it mentions; `None` for a term of Lean code's own

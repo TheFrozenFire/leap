@@ -548,11 +548,41 @@ enum MappedBacking {
     },
 }
 
+/// Process-wide table interning artifact hashes to compact `u32` ids for [`MappedModule`] and lazy expression roots.
+struct ArtifactTable {
+    hashes: Vec<crate::artifact::Hash>,
+    by_hash: rustc_hash::FxHashMap<crate::artifact::Hash, u32>,
+}
+
+fn artifact_table() -> &'static std::sync::Mutex<ArtifactTable> {
+    static TABLE: OnceLock<std::sync::Mutex<ArtifactTable>> = OnceLock::new();
+    TABLE.get_or_init(|| std::sync::Mutex::new(ArtifactTable { hashes: Vec::new(), by_hash: Default::default() }))
+}
+
+fn intern_artifact(hash: crate::artifact::Hash) -> u32 {
+    let mut t = artifact_table().lock().expect("artifact table");
+    if let Some(&id) = t.by_hash.get(&hash) {
+        return id;
+    }
+    let id = u32::try_from(t.hashes.len()).expect("artifact table overflow");
+    t.hashes.push(hash);
+    t.by_hash.insert(hash, id);
+    id
+}
+
+pub(crate) fn artifact_hash(id: u32) -> crate::artifact::Hash {
+    artifact_table().lock().expect("artifact table").hashes[id as usize]
+}
+
 /// A mapped artifact's `Section::Constants`, held for on-demand constant, `wf`, `structural`, and proof decoding.
 pub struct MappedModule {
     backing: MappedBacking,
     /// The hash naming the artifact the section is part of.
     artifact: crate::artifact::Hash,
+    /// Compact process-wide id for `artifact` (shared with lazy expression roots).
+    artifact_id: u32,
+    /// Validated `ConstSection` header offsets, parsed once on first access.
+    layout: OnceLock<crate::build::const_section::ConstSectionLayout>,
     /// Per-module decode memo in this process (lane), allocated on first constant decode.
     memo: std::cell::RefCell<Option<Box<crate::build::const_section::DecodeMemo>>>,
 }
@@ -561,7 +591,13 @@ impl MappedModule {
     /// Map `Section::Constants` (`offset..offset+len`) from `file` with `MADV_RANDOM` so sparse lookups do not
     /// trigger sequential readahead of unused constants or theorem proofs.
     pub fn open(file: &std::fs::File, offset: usize, len: usize, artifact: crate::artifact::Hash) -> std::io::Result<Self> {
-        Ok(Self { backing: MappedBacking::Eager(map_const_slice(file, offset, len)?), artifact, memo: std::cell::RefCell::new(None) })
+        Ok(Self {
+            backing: MappedBacking::Eager(map_const_slice(file, offset, len)?),
+            artifact,
+            artifact_id: intern_artifact(artifact),
+            layout: OnceLock::new(),
+            memo: std::cell::RefCell::new(None),
+        })
     }
 
     /// Defer opening and mapping `Section::Constants` at `path[offset..offset+len]` until the first constant, proof,
@@ -570,6 +606,8 @@ impl MappedModule {
         Self {
             backing: MappedBacking::Deferred { path, offset, len, slice: OnceLock::new() },
             artifact,
+            artifact_id: intern_artifact(artifact),
+            layout: OnceLock::new(),
             memo: std::cell::RefCell::new(None),
         }
     }
@@ -598,7 +636,11 @@ impl MappedModule {
     }
 
     pub(crate) fn section(&self) -> crate::build::const_section::ConstSection<'_> {
-        crate::build::const_section::ConstSection::parse(self.data()).expect("mapped constants section")
+        let data = self.data();
+        let layout = *self.layout.get_or_init(|| {
+            crate::build::const_section::ConstSectionLayout::parse(data).expect("mapped constants section")
+        });
+        crate::build::const_section::ConstSection::from_layout(data, layout)
     }
 
     fn kind_tag(&self, const_idx: u32) -> u8 {
@@ -610,6 +652,12 @@ impl MappedModule {
         &self.artifact
     }
 
+    /// Compact process-wide id for [`MappedModule::artifact`].
+    #[inline]
+    pub fn artifact_id(&self) -> u32 {
+        self.artifact_id
+    }
+
     /// Constant `const_idx` with its definition's or opaque's value left to its node, and unless `typed` its type too
     /// ([`crate::build::const_section::ConstSection::decode_const_shell`]): nothing of it is kept here.
     fn decode_const_shell(&self, mod_idx: u32, const_idx: u32, typed: bool, st: &Store) -> (Const, Option<u32>) {
@@ -618,6 +666,15 @@ impl MappedModule {
         let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
         let mut sink = crate::build::const_section::SharedStoreSink { st };
         sec.decode_const_shell(const_idx as usize, Some(mod_idx), typed, &mut sink, memo)
+    }
+
+    /// Constant `const_idx` without decoding its type or definition/opaque value, returning their artifact node ids.
+    fn decode_lazy_shell(&self, mod_idx: u32, const_idx: u32, st: &Store) -> (Const, u32, Option<u32>) {
+        let sec = self.section();
+        let mut guard = self.memo.borrow_mut();
+        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
+        let mut sink = crate::build::const_section::SharedStoreSink { st };
+        sec.decode_lazy_shell(const_idx as usize, Some(mod_idx), &mut sink, memo)
     }
 
     fn decode_const(&self, mod_idx: u32, const_idx: u32, st: &Store) -> Const {
@@ -1472,7 +1529,12 @@ impl Env {
     pub(crate) fn decode_shell(&self, st: &Store, (m, row): (u32, u32)) -> (Const, Option<u32>) {
         self.mapped[m as usize].decode_const_shell(m, row, false, st)
     }
+    /// [`Env::decode_shell`] returning both the undecoded type's artifact node and the optional value node.
+    pub(crate) fn decode_lazy_shell(&self, st: &Store, (m, row): (u32, u32)) -> (Const, u32, Option<u32>) {
+        self.mapped[m as usize].decode_lazy_shell(m, row, st)
+    }
     /// [`Env::decode_shell`] with the type decoded (into `st`'s persistent segment): only the value left to its node.
+    #[allow(dead_code)]
     pub(crate) fn decode_typed_shell(&self, st: &Store, (m, row): (u32, u32)) -> (Const, Option<u32>) {
         self.mapped[m as usize].decode_const_shell(m, row, true, st)
     }
