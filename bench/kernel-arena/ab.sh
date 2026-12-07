@@ -17,7 +17,7 @@
 #   whose hypervisor steal exceeds STEAL_MAX% (default 15) is retried up to STEAL_RETRIES times (default 2), keeping the
 #   lowest-steal attempt;
 # - the Lean Kernel Arena's test archive with both binaries, every good/ test to be accepted and every bad/ test
-#   rejected: OUT/{base,cand}-tests.tsv (expected, exit, verdict, seconds, test) and OUT/tests.sha256;
+#   rejected: OUT/{base,cand}-tests.tsv (expected, exit, verdict, seconds, test, instructions:u) and OUT/tests.sha256;
 # - the candidate's unit tests (`cargo test --release`) and the regression oracle (tests/regress.py) on both binaries:
 #   OUT/test.txt, OUT/{base,cand}-regress.log, OUT/regress.txt;
 # - OUT/summary.json and OUT/summary.txt (plus OUT/lscpu.txt and OUT/binaries.sha256): per side the median instructions,
@@ -25,7 +25,8 @@
 #   changes in each, the test counts, every test whose verdict differs between the sides, and the verdict (exits 0 on
 #   pass, 1 on fail): pass when the candidate accepted Mathlib in every round, its unit tests passed, the regression
 #   oracle has no new or changed failures over base, the arena test list is non-empty and matches base with no wrong or
-#   worsened tests, user instructions rose at most 0.1% (primary gate) and median peak RSS at most 3%. CPU time
+#   worsened tests, user instructions rose at most 0.1% (primary gate), no arena test with >= 50M base user instructions
+#   rose more than 2%, and median peak RSS at most 3%. CPU time
 #   (task-clock), steal % and wall time are recorded next to each round and in the summary, not gated.
 #
 # Measurement policy:
@@ -184,15 +185,19 @@ for side in base cand; do
   : > "$out/$side-tests.tsv"
   (cd "$tests" && find good bad -name '*.ndjson' | sort) | while read -r f; do
     start=$(date +%s.%N)
-    KERNEL_THREADS=4 timeout 600 "$bin/$side" < "$tests/$f" > /dev/null 2>&1
+    KERNEL_THREADS=4 perf stat -x, -e instructions:u -o "$out/test.perf" -- \
+      timeout 600 "$bin/$side" < "$tests/$f" > /dev/null 2>&1
     code=$?
     secs=$(echo "$(date +%s.%N) - $start" | bc)
+    insns=$(awk -F, '$3 == "instructions:u" && $1 ~ /^[0-9]+$/ { print $1; exit }' "$out/test.perf" 2>/dev/null || true)
+    [ -n "$insns" ] || insns=0
     expect=${f%%/*}
     case $code in 0) got=good ;; 1) got=bad ;; 2) got=declined ;; 124) got=timeout ;; *) got=error ;; esac
     if [ "$got" = "$expect" ]; then v=correct; elif [ "$got" = declined ]; then v=declined; else v=wrong; fi
-    printf '%s\t%s\t%s\t%.2f\t%s\n' "$expect" "$code" "$v" "$secs" "$f" >> "$out/$side-tests.tsv"
+    printf '%s\t%s\t%s\t%.2f\t%s\t%s\n' "$expect" "$code" "$v" "$secs" "$f" "$insns" >> "$out/$side-tests.tsv"
   done
 done
+rm -f "$out/test.perf"
 
 (cd "$tree/kernel" && cargo test --release 2>&1 | grep -E 'test result|FAILED|panicked|^error' | sort | uniq -c) \
   > "$out/test.txt"
@@ -234,6 +239,11 @@ def regress_fails(side):
         fails[m.group(1)] = f'expected {m.group(2)}, got {m.group(3)}'
     done = bool(re.search(r'^\d+/\d+ as expected$', text, re.M))
     return done, fails
+def test_insns(row):
+    try:
+        return float(row[5]) if len(row) > 5 else 0.0
+    except ValueError:
+        return 0.0
 s = {}
 for side in ('base', 'cand'):
     runs = [counters(side, r) for r in range(1, rounds + 1)]
@@ -248,7 +258,9 @@ for side in ('base', 'cand'):
                'steal_max': max(r['steal_pct'] for r in runs),
                'rss_kib': statistics.median(r['rss_kib'] for r in runs),
                'accepted': all(r['exit'] == 0 for r in runs),
-               'tests': {v: verdicts.count(v) for v in sorted(set(verdicts))}, 'test_seconds': sum(float(r[3]) for r in t.values())}
+               'tests': {v: verdicts.count(v) for v in sorted(set(verdicts))},
+               'test_seconds': sum(float(r[3]) for r in t.values()),
+               'test_instructions:u': sum(test_insns(r) for r in t.values())}
 bt, ct = tests('base'), tests('cand')
 rank = {'correct': 2, 'declined': 1, 'wrong': 0}
 changed = [f'{k}: {bt[k][2]} -> {ct[k][2]}' for k in sorted(ct) if k in bt and bt[k][2] != ct[k][2]]
@@ -256,6 +268,10 @@ worse = [f'{k}: {bt[k][2]} -> {ct[k][2]}' for k in sorted(ct)
          if k in bt and rank.get(ct[k][2], 0) < rank.get(bt[k][2], 0)]
 slower = [f'{k}: {bt[k][3]} s -> {ct[k][3]} s' for k in sorted(ct)
           if k in bt and float(ct[k][3]) > 1 and float(ct[k][3]) > 2 * float(bt[k][3])]
+# Gate single arena tests >= 50M base user instructions (above ~3ms startup noise) at +2%.
+more_insns = [f'{k}: {test_insns(bt[k])/1e6:.1f} M -> {test_insns(ct[k])/1e6:.1f} M ({test_insns(ct[k])/test_insns(bt[k]) - 1:+.2%})'
+              for k in sorted(ct)
+              if k in bt and test_insns(bt[k]) >= 50_000_000 and test_insns(ct[k]) / test_insns(bt[k]) - 1 > 0.02]
 delta = {k: s['cand'][k] / s['base'][k] - 1 for k in ('instructions:u', 'instructions', 'cpu', 'rss_kib', 'wall', 'wall_min')}
 delta['wall_paired'] = statistics.median(
     c['wall'] / b['wall'] - 1 for b, c in zip(s['base']['runs'], s['cand']['runs'])
@@ -279,9 +295,11 @@ elif set(ct) != set(bt): failures.append(f"arena test list mismatch (base {len(b
 if s['cand']['tests'].get('wrong'): failures.append(f"{s['cand']['tests']['wrong']} wrong arena tests")
 if worse: failures.append(f"{len(worse)} worse arena tests: {', '.join(worse[:5])}")
 if delta['instructions:u'] > 0.001: failures.append(f"instructions:u {delta['instructions:u']:+.3%}")
+if more_insns: failures.append(f"{len(more_insns)} arena test(s) >+2% instructions:u: {', '.join(more_insns[:5])}")
 if delta['rss_kib'] > 0.03: failures.append(f"peak RSS {delta['rss_kib']:+.2%}")
 summary = {'base': open(f'{out}/base').read().strip(), 'cand': open(f'{out}/cand').read().strip(), 'rounds': rounds,
            'sides': s, 'delta': delta, 'verdict_changes': changed, 'worse_verdicts': worse, 'much_slower_tests': slower,
+           'more_instructions_tests': more_insns,
            'regress': {'base_fails': base_reg_fails, 'cand_fails': cand_reg_fails, 'regressed': new_or_changed_reg},
            'verdict': 'pass' if not failures else 'fail', 'failures': failures}
 json.dump(summary, open(f'{out}/summary.json', 'w'), indent=1)
@@ -294,7 +312,7 @@ for side in ('base', 'cand'):
 lines.append('delta: ' + '  '.join(f'{k} {v:+.2%}' for k, v in delta.items()))
 if new_or_changed_reg:
     lines.append(f"regress regressed: {', '.join(new_or_changed_reg)}")
-lines += [f'verdict change: {c}' for c in changed] + [f'much slower: {c}' for c in slower]
+lines += [f'verdict change: {c}' for c in changed] + [f'much slower: {c}' for c in slower] + [f'more instructions: {c}' for c in more_insns]
 lines.append(f"verdict: {summary['verdict']}" + (f" ({'; '.join(failures)})" if failures else ''))
 open(f'{out}/summary.txt', 'w').write('\n'.join(lines) + '\n')
 print('\n'.join(lines))
