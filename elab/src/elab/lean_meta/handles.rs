@@ -190,8 +190,8 @@ pub struct Handles {
     /// Transient objects visited by the current retention traversal.
     local_durable: rustc_hash::FxHashSet<usize>,
     images: ImageRanges,
-    /// Recent applications of two engine terms. Results borrow their canonical handle from the
-    /// local or lasting table. Clear these rows before removing or replacing those handles.
+    /// Recent applications of two engine terms, each with the slot of its result's handle in the local or lasting
+    /// table. Clear these rows before removing or replacing those handles.
     applications: Option<Box<[Application; 256]>>,
     /// The slots of handles by store id: lasting terms', the declaration's terms' (with [`LOCAL`] set). A lasting id
     /// whose term two handles persisted to has the newer one's.
@@ -261,12 +261,12 @@ pub struct Handles {
     pub level_data_fn: u32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Application {
     fun: u32,
     arg: u32,
     persisted: usize,
-    result: Option<Obj>,
+    result: Option<usize>,
 }
 
 #[derive(Clone, Default)]
@@ -880,14 +880,20 @@ pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj {
 /// The handle of store term `e`, a Lean `Expr`.
 #[inline]
 pub fn term<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj<lean_rt::views::Expr> {
+    let d = term_slot(h, e);
+    h.hs.handle(d).downcast::<lean_rt::views::Expr>().expect("a term handle").to_owned()
+}
+
+/// The slot of the handle of store term `e`.
+#[inline]
+fn term_slot<C: Core>(h: &mut MetaHost<C>, e: Expr) -> usize {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     let lasting = h.elab_held().m.st_ref().ex.is_lasting(e);
     let map = if lasting { &h.hs.lasting } else { &h.hs.local };
-    let d = match map.get(&e.0) {
+    match map.get(&e.0) {
         Some(&d) => d,
         None => expr_uncached(h, e, lasting),
-    };
-    h.hs.handle(d).downcast::<lean_rt::views::Expr>().expect("a term handle").to_owned()
+    }
 }
 
 /// Make the objects that present the engine's terms to Lean code (handles, level lists, literals, metadata) without
@@ -1084,17 +1090,18 @@ pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
             let i = (f_id.wrapping_mul(31) ^ a_id) as usize & 255;
             // Persisting a local application can change the result of interning the same pair.
             let persisted = rt.elab().m.st_ref().ex.persisted_len();
-            let out = if let Some(row) = rt.host.hs.applications.as_ref().map(|rows| &rows[i])
-                && let Some(result) = &row.result && (row.fun, row.arg, row.persisted) == (f_id, a_id, persisted)
+            let d = if let Some(row) = rt.host.hs.applications.as_ref().map(|rows| rows[i])
+                && let Some(d) = row.result && (row.fun, row.arg, row.persisted) == (f_id, a_id, persisted)
             {
-                result.clone()
+                d
             } else {
                 let value = rt.elab().m.st().app(Expr(f_id), Expr(a_id));
-                let out = expr(&mut rt.host, value);
-                let rows = rt.host.hs.applications.get_or_insert_with(|| Box::new(std::array::from_fn(|_| Application::default())));
-                rows[i] = Application { fun: f_id, arg: a_id, persisted, result: Some(out.clone()) };
-                out
+                let d = term_slot(&mut rt.host, value);
+                let rows = rt.host.hs.applications.get_or_insert_with(|| Box::new([Application::default(); 256]));
+                rows[i] = Application { fun: f_id, arg: a_id, persisted, result: Some(d) };
+                d
             };
+            let out = rt.host.hs.handle(d).to_owned();
             drop((f, a));
             return Ok(out);
         }
