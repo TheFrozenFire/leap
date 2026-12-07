@@ -1392,12 +1392,23 @@ vm_thread_note() {
 # job_wake THREAD: wake the thread THREAD through its webhook (~/.config/leap-jobs/hooks/THREAD), in up to three tries
 # a minute apart; each try is a line of $R/jobs/wake.log (when, the thread's id, the HTTP status, and the relay's
 # delivery or curl's error), and an accepted one (2xx) marks the thread's inbox (.woken). Fails when no try is accepted
-# or the thread has no webhook. A woken thread whose events stay unread is woken again (remote-job wake).
+# or the thread has no webhook. A woken thread whose events stay unread is woken again (remote-job wake). A thread with
+# a turn already queued is not woken again: that turn reads the whole inbox, and T3 would queue each wake as a turn.
 job_wake() {
   local hook=$HOME/.config/leap-jobs/hooks/$1 try code body
   if [ ! -s "$hook" ]; then
     echo "$(date -u +%FT%TZ) $1 no webhook" >> "$R/jobs/wake.log"
     return 1
+  fi
+  if "$HOME/.n/bin/node" -e '
+    const db = new (require("node:sqlite").DatabaseSync)(process.env.HOME + "/.t3/userdata/statev2.sqlite", { readOnly: true });
+    db.exec("pragma busy_timeout = 10000");
+    process.exit(db.prepare("select 1 from orchestration_v2_projection_runs where thread_id = ? and status = ? limit 1").get(process.argv[1], "queued") ? 0 : 1);
+  ' "$1"; then
+    echo "$(date -u +%FT%TZ) $1 a turn is already queued" >> "$R/jobs/wake.log"
+    mkdir -p "$R/jobs/inbox/$1"
+    touch "$R/jobs/inbox/$1/.woken"
+    return 0
   fi
   body=$(mktemp)
   for try in 1 2 3; do
