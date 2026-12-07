@@ -3,6 +3,53 @@
 #![forbid(unsafe_code)]
 use super::*;
 use super::super::env::State;
+use std::hash::BuildHasher as _;
+
+/// Address-keyed set of owned Lean objects backed by `hashbrown::HashTable<Obj>` (8 B/bucket, matching
+/// `FxHashSet<State>` without `unsafe`).
+#[derive(Default)]
+struct ObjSet(hashbrown::HashTable<Obj>);
+
+#[inline(always)]
+fn addr_hash(addr: usize) -> u64 {
+    rustc_hash::FxBuildHasher.hash_one(addr)
+}
+
+impl ObjSet {
+    #[inline(always)]
+    fn len(&self) -> usize { self.0.len() }
+    #[inline(always)]
+    fn is_empty(&self) -> bool { self.0.is_empty() }
+    #[inline(always)]
+    fn clear(&mut self) { self.0.clear(); }
+    #[inline(always)]
+    fn contains_addr(&self, addr: usize) -> bool {
+        self.0.find(addr_hash(addr), |o| o.borrow().addr() == addr).is_some()
+    }
+    #[inline(always)]
+    fn get(&self, addr: usize) -> Option<&Obj> {
+        self.0.find(addr_hash(addr), |o| o.borrow().addr() == addr)
+    }
+    #[inline(always)]
+    fn insert(&mut self, o: Ref<'_>) {
+        let addr = o.addr();
+        let h = addr_hash(addr);
+        if self.0.find(h, |x| x.borrow().addr() == addr).is_none() {
+            self.0.insert_unique(h, o.to_owned(), |x| addr_hash(x.borrow().addr()));
+        }
+    }
+    #[inline(always)]
+    fn remove_addr(&mut self, addr: usize) -> Option<Obj> {
+        match self.0.find_entry(addr_hash(addr), |x| x.borrow().addr() == addr) {
+            Ok(entry) => Some(entry.remove().0),
+            Err(_) => None,
+        }
+    }
+    #[inline(always)]
+    fn retain(&mut self, f: impl FnMut(&mut Obj) -> bool) {
+        self.0.retain(f);
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Objects {
@@ -12,7 +59,7 @@ pub(crate) struct Objects {
     persistent: super::persistent::Persistent,
     published: Published,
     /// Indexed immutable subgraphs whose values contain no runtime-specific handle or closure, by address.
-    handoff_pure: FxHashMap<usize, Obj>,
+    handoff_pure: ObjSet,
     pub(crate) versions: rustc_hash::FxHashSet<usize>,
     /// The extension versions whose states the declaration has made lasting, and those states' addresses. Each entry
     /// holds its version's object: a version's states change in place only while that object is exclusive, and the
@@ -29,8 +76,8 @@ impl Drop for Objects {
 /// an owning reference, preventing pointer recycling and exclusive updates while it is recognized.
 #[derive(Default)]
 struct Published {
-    zygote_nodes: FxHashMap<usize, Obj>,
-    nodes: FxHashMap<usize, Obj>,
+    zygote_nodes: ObjSet,
+    nodes: ObjSet,
     live_after_sweep: usize,
 }
 
@@ -53,16 +100,17 @@ impl Published {
 
     #[inline]
     fn contains(&self, o: Ref<'_>) -> bool {
-        self.nodes.contains_key(&o.addr()) || self.zygote_nodes.contains_key(&o.addr())
+        let addr = o.addr();
+        self.nodes.contains_addr(addr) || self.zygote_nodes.contains_addr(addr)
     }
 
     #[inline]
     fn get(&self, addr: usize) -> Option<Obj> {
-        self.nodes.get(&addr).or_else(|| self.zygote_nodes.get(&addr)).cloned()
+        self.nodes.get(addr).or_else(|| self.zygote_nodes.get(addr)).cloned()
     }
 
     fn retain(&mut self, o: Ref<'_>) {
-        if !self.contains(o) { self.nodes.insert(o.addr(), o.to_owned()); }
+        if !self.contains(o) { self.nodes.insert(o); }
     }
 
     /// Certify the root and shared subtrees. A compound with only one owner is reached by only one
@@ -84,7 +132,7 @@ impl Published {
                     if o.is_persistent() {
                         persistent.insert(o.addr());
                     } else {
-                        self.nodes.entry(o.addr()).or_insert_with(|| o.to_owned());
+                        self.nodes.insert(o);
                     }
                 } else {
                     mark_failed(&mut open, &mut root_ok);
@@ -142,22 +190,23 @@ impl Published {
     /// reads each node's header once.
     fn collect(&mut self, persistent: &mut super::persistent::Persistent) {
         let mut dead = Vec::new();
-        self.nodes.retain(|&address, node| {
-            if node.borrow().is_persistent() {
-                persistent.insert(address);
+        self.nodes.retain(|node| {
+            let b = node.borrow();
+            if b.is_persistent() {
+                persistent.insert(b.addr());
                 return false;
             }
-            if node.borrow().is_sole_reference() { dead.push(address); }
+            if b.is_sole_reference() { dead.push(b.addr()); }
             true
         });
         let mut children = Vec::new();
         while let Some(address) = dead.pop() {
-            if let Some(root) = self.nodes.remove(&address) {
+            if let Some(root) = self.nodes.remove_addr(address) {
                 // Only indexed children remain alive after the parent is dropped.
                 children.clear();
-                children.extend(root.borrow().children_slice().iter().filter(|c| !c.is_scalar()).map(|c| c.addr()).filter(|a| self.nodes.contains_key(a)));
+                children.extend(root.borrow().children_slice().iter().filter(|c| !c.is_scalar()).map(|c| c.addr()).filter(|&a| self.nodes.contains_addr(a)));
                 drop(root);
-                dead.extend(children.iter().copied().filter(|a| self.nodes[a].borrow().is_sole_reference()));
+                dead.extend(children.iter().copied().filter(|&a| self.nodes.get(a).is_some_and(|n| n.borrow().is_sole_reference())));
             }
         }
         self.live_after_sweep = self.nodes.len();
@@ -208,7 +257,7 @@ impl Objects {
         self.owned_versions.clear();
         self.clear_memo();
         if self.published.nodes.len() >= self.published.live_after_sweep.saturating_mul(2).max(4096) {
-            self.handoff_pure.retain(|_, o| {
+            self.handoff_pure.retain(|o| {
                 let rc = o.borrow().ref_count();
                 rc == 0 || !matches!(rc, 2 | -2)
             });
@@ -224,12 +273,12 @@ impl Objects {
         self.published.collect(&mut self.persistent);
     }
 
-    pub(crate) fn handoff_is_pure(&self, o: Ref<'_>) -> bool { self.handoff_pure.contains_key(&o.addr()) }
+    pub(crate) fn handoff_is_pure(&self, o: Ref<'_>) -> bool { self.handoff_pure.contains_addr(o.addr()) }
 
     /// A published node's reference in the index certifies its lifetime and immutable edges.
     pub(crate) fn handoff_remember_pure(&mut self, o: Ref<'_>) {
         if o.ref_count() == 0 || self.published.contains(o) {
-            self.handoff_pure.entry(o.addr()).or_insert_with(|| o.to_owned());
+            self.handoff_pure.insert(o);
         }
     }
 
@@ -529,9 +578,9 @@ mod tests {
         let root = Obj::ctor(0, [shared.clone()], 0);
 
         assert!(published.immutable::<false>(root.borrow(), Ref::scalar(0), &mut images, &mut persistent));
-        assert!(published.nodes.contains_key(&root.borrow().addr()));
-        assert!(published.nodes.contains_key(&shared.borrow().addr()));
-        assert!(!published.nodes.contains_key(&unique_at));
+        assert!(published.nodes.contains_addr(root.borrow().addr()));
+        assert!(published.nodes.contains_addr(shared.borrow().addr()));
+        assert!(!published.nodes.contains_addr(unique_at));
         assert_eq!(shared.borrow().field(0).ref_count(), 1);
 
         let with_cell = Obj::ctor(0, [Obj::new_cell(Obj::scalar(7))], 0);
@@ -544,8 +593,8 @@ mod tests {
         let sibling_at = sibling.borrow().addr();
         let mutable = Obj::ctor(0, [Obj::new_cell(Obj::scalar(0)), sibling], 0);
         assert!(!published.immutable::<false>(mutable.borrow(), Ref::scalar(0), &mut images, &mut persistent));
-        assert!(!published.nodes.contains_key(&mutable.borrow().addr()));
-        assert!(published.nodes.contains_key(&sibling_at));
+        assert!(!published.nodes.contains_addr(mutable.borrow().addr()));
+        assert!(published.nodes.contains_addr(sibling_at));
         drop((mutable, root, shared));
         published.collect(&mut persistent);
         assert!(published.nodes.is_empty());
@@ -561,14 +610,14 @@ mod tests {
         first.mark_mt();
         assert!(sub.borrow().ref_count() < 0);
         assert!(published.immutable::<false>(first.borrow(), Ref::scalar(0), &mut images, &mut persistent));
-        assert!(published.nodes.contains_key(&sub.borrow().addr()));
+        assert!(published.nodes.contains_addr(sub.borrow().addr()));
         drop(sub);
         // A later root sharing a certified subtree does not walk it again: this one holds a declaration's handle,
         // which would make the root mutable were it walked.
         let handle = lean_rt::obj::ExternalEntry::new(K_EXPR, LOCAL, 0);
         let indexed = Obj::ctor(0, [handle.object().to_owned()], 0);
         indexed.mark_mt();
-        published.nodes.insert(indexed.borrow().addr(), indexed.clone());
+        published.nodes.insert(indexed.borrow());
         let second = Obj::ctor(0, [indexed], 0);
         second.mark_mt();
         assert!(published.immutable::<false>(second.borrow(), Ref::scalar(0), &mut images, &mut persistent));
@@ -589,8 +638,8 @@ mod tests {
         assert!(published.immutable::<false>(prior.borrow(), Ref::scalar(0), &mut images, &mut persistent));
         let next = Obj::ctor(0, [prior.borrow().field(0).to_owned(), Obj::scalar(1)], 0);
         assert!(published.immutable::<true>(next.borrow(), prior.borrow(), &mut images, &mut persistent));
-        assert!(!published.nodes.contains_key(&address));
-        assert!(published.nodes.contains_key(&next.borrow().addr()));
+        assert!(!published.nodes.contains_addr(address));
+        assert!(published.nodes.contains_addr(next.borrow().addr()));
     }
 
     #[test]
