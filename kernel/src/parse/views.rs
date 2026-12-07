@@ -417,8 +417,8 @@ impl ModuleViews {
         Some(first)
     }
     /// Record `n`, just installed, as the current module's, and as a copy of its display name `display`.
-    fn register(&mut self, n: Name, display: Name, env: &Environment) {
-        let Some(current) = self.current else { return };
+    fn register(&mut self, n: Name, display: Name, env: &Environment) -> bool {
+        let Some(current) = self.current else { return false };
         let row = if self.identities[current as usize].is_some() {
             let row = self.next_row;
             assert!(row != crate::storage::packed::NO_DECLARATION_ROW, "module declaration row overflow");
@@ -436,7 +436,7 @@ impl ModuleViews {
                     self.copies.insert(display, copies);
                 }
             }
-            return;
+            return false;
         }
         let mut copies = match self.copies.get(&display) {
             Some(copies) => copies.clone(),
@@ -451,7 +451,9 @@ impl ModuleViews {
         if self.local.get(&display) != Some(&n) {
             self.local.insert(display, n);
             self.generation = self.generation.checked_add(1).expect("view generation overflow");
+            return true;
         }
+        false
     }
 }
 
@@ -995,7 +997,9 @@ impl Input {
         Ok(())
     }
     pub(super) fn register_artifact_declaration(&mut self, name: Name, display: Name) {
-        self.views.register(name, display, &self.env);
+        if self.views.register(name, display, &self.env) {
+            self.refresh_context(false);
+        }
     }
     /// Resolve an already elaborated declaration identity in the current view.
     pub(crate) fn get_dependency(&self, name: Name) -> Result<&Decl> {
@@ -1030,12 +1034,16 @@ impl Input {
                 installed.push(self.env.str_name(first, &suffix));
             }
         }
+        let mut changed = false;
         let mut i = 0;
         while i < installed.len() {
             let n = installed[i];
             i += 1;
             let display = self.display_name(n);
-            self.views.register(n, display, &self.env);
+            changed |= self.views.register(n, display, &self.env);
+        }
+        if changed {
+            self.refresh_context(false);
         }
         if self.views.current.is_some_and(|module| self.views.identities[module as usize].is_some()) {
             self.views.installed_blocks.push(installed);
