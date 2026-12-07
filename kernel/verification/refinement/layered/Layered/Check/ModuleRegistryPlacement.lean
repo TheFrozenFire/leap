@@ -689,12 +689,11 @@ private theorem fresh_artifact_facts {input : parse.Input}
     (envAt : env.Environment.new = .ok input.env) : FreshArtifactFacts input := by
   unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at views
   obtain ⟨modules, modulesAt, views⟩ := bind_eq_ok views
-  obtain ⟨nativeIdx, nativeIdxAt, views⟩ := bind_eq_ok views
-  iterate 2 obtain ⟨_, _, views⟩ := bind_eq_ok views
+  iterate 3 obtain ⟨_, _, views⟩ := bind_eq_ok views
   obtain ⟨closures, closureAt, views⟩ := bind_eq_ok views
   obtain ⟨_, _, views⟩ := bind_eq_ok views
   obtain ⟨native, nativeAt, views⟩ := bind_eq_ok views
-  obtain ⟨_, _, views⟩ := bind_eq_ok views
+  obtain ⟨nativeIdx, nativeIdxAt, views⟩ := bind_eq_ok views
   obtain ⟨artifacts, artifactsAt, views⟩ := bind_eq_ok views
   obtain ⟨identities, identitiesAt, views⟩ := bind_eq_ok views
   obtain ⟨_, _, views⟩ := bind_eq_ok views

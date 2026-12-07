@@ -348,12 +348,13 @@ private theorem env_new_decls_empty {environment : env.Environment}
   obtain ⟨base, baseAt, call⟩ := bind_eq_ok call
   iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨⟨map, setMap⟩, mapAt, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨updated, _, call⟩ := bind_eq_ok call
   cases Result.ok_injective call
   rw [name_map_mut_decls mapAt updated]
   unfold env.Environment.Insts.CoreDefaultDefault.default at baseAt
   obtain ⟨decls, declsAt, baseAt⟩ := bind_eq_ok baseAt
-  iterate 7 obtain ⟨_, _, baseAt⟩ := bind_eq_ok baseAt
+  iterate 8 obtain ⟨_, _, baseAt⟩ := bind_eq_ok baseAt
   cases Result.ok_injective baseAt
   unfold alloc.sync.Arc.default at declsAt
   exact (mapEmpty_default declsAt).1
@@ -366,7 +367,7 @@ private theorem input_new_quiet {threads : NonZeroUsize} {input : parse.Input}
   unfold parse.Input.new at call
   iterate 8 obtain ⟨_, _, call⟩ := bind_eq_ok call
   simp only [lift, alloc.sync.Arc.new, node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at call
-  iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨views, viewAt, call⟩ := bind_eq_ok call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   cases Result.ok_injective call
@@ -1947,8 +1948,7 @@ theorem ModuleInputAt.after_import {LaterOp : Type → Type} {b : BuildIdentity}
     have absent : key ∉ l.bind.rows.declarations.val := fun included => read (fresh key included)
     have noMatch : l.declarations.flatten.find? (fun row => row.name == key) = none := by
       apply List.find?_eq_none.mpr
-      intro row member
-      intro same
+      intro row member same
       exact absent (by rw [← l.declarationKeys, ← beq_iff_eq.mp same]; exact List.mem_map_of_mem member)
     cases old : l.prior key with
     | none => exact (read old).elim

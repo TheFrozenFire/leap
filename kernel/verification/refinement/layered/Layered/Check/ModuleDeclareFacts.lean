@@ -1422,8 +1422,7 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
     ((kind = toStr "lift" ∨ kind = toStr "ind") → ∃ dm, env.Environment.get input.env mk = Result.ok (.Ok dm)) ∧
     (∃ eqi, env.Environment.get input.env eq = Result.ok (.Ok eqi)) := by
   unfold quotient.check_primitive at run
-  obtain ⟨b2, hb2, run⟩ := bind_eq_ok run
-  have kb2 := str_eq_ok hb2
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
   obtain ⟨count, _, run⟩ := bind_eq_ok run
   by_cases wrong : (alloc.vec.Vec.len d.params != count) = true
   · rw [ite_eq_left_of_eq_true _ _ (eq_true wrong)] at run
@@ -1461,6 +1460,8 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
     cases r1 with
     | Err _ => cases Result.ok_injective guardQ
     | Ok dq => exact ⟨dq, hr1⟩
+  obtain ⟨bLift, hbLift, run⟩ := bind_eq_ok run
+  have kbLift := str_eq_ok hbLift
   obtain ⟨b4, hb4, run⟩ := bind_eq_ok run
   obtain ⟨second, guardMk, run⟩ := bind_eq_ok run
   cases second with
@@ -1475,7 +1476,7 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
       split at hb4
       · exact (Result.ok_injective hb4).symm
       · rename_i hb2f
-        have hnl : kind ≠ toStr "lift" := fun h' => hb2f (kb2 ▸ decide_eq_true h')
+        have hnl : kind ≠ toStr "lift" := fun h' => hb2f (kbLift ▸ decide_eq_true h')
         have hind : kind = toStr "ind" := hli.resolve_left hnl
         obtain ⟨b6, hb6, hb4⟩ := bind_eq_ok hb4
         have k6 := str_eq_ok hb6
