@@ -2316,6 +2316,8 @@ impl Nested {
     /// Template discovery run for a nested container block (R1): excludes the
     /// container's own members as containers and allocates local, non-interned
     /// auxiliary names.
+    #[cold]
+    #[inline(never)]
     fn new_template(
         input: &mut Input,
         checks: &mut Store,
@@ -2425,6 +2427,8 @@ impl Nested {
     /// Extended rank check (R1–R4) for a zero-capable nested block that has at
     /// least one nested container. Blocks at a positive level need no zero
     /// rank; all-ordinary blocks are already ordered by `group_order`.
+    #[cold]
+    #[inline(never)]
     fn check_zero_rank(&self, input: &mut Input, result: Level) -> Result<()> {
         if input.t.positive(result) {
             return Ok(());
@@ -2454,6 +2458,8 @@ impl Nested {
         debug_assert_eq!(input.env.names().len(), names_before);
         res
     }
+    #[cold]
+    #[inline(never)]
     fn check_zero_rank_inner(&self, input: &mut Input) -> Result<()> {
         let ngroups = self.groups.len();
         let mut group_of: FxHashMap<Name, usize> = FxHashMap::default();
