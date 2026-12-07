@@ -5063,6 +5063,10 @@ mod tests {
     fn fallback_and_call_ir_lazily_resolve_missing_head() {
         struct LazyHost { resolved: usize }
         impl Host for LazyHost {
+            fn can_hold_local_handles(&self) -> bool { false }
+            fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
+            fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
+            fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
             fn resolve(rt: &mut Rt<Self>, f: u32) -> R<bool> {
                 rt.host.resolved += 1;
                 rt.fns[f as usize].head = Some(DeclHead::new(
@@ -5086,7 +5090,7 @@ mod tests {
             rt.fallback(a)
         }
         let mut rt = Rt::new(LazyHost { resolved: 0 });
-        rt.prim("Lazy.spec", delegating_prim);
+        rt.prim("Lazy.spec", delegating_prim, Own::Borrow);
         let f = rt.find_str("Lazy.spec").unwrap();
         assert!(rt.fns[f as usize].head.is_none());
         assert_eq!(rt.call(f, &[99]).unwrap(), 99);

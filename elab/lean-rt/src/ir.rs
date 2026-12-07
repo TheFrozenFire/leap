@@ -755,8 +755,8 @@ mod tests {
     fn decl_head_reads_sorry_dep_from_fdecl_info() {
         let name = Obj::<lean::Name>::of_str("Test.foo");
         let params = Obj::<Array<lean::IrParam>>::empty();
-        let ret = Obj::<lean::IrType>::object_impl();
-        let body = Obj::<lean::IrFnBody>::unreachable_impl();
+        let ret = Obj::<lean::IrType>::object();
+        let body = Obj::<lean::IrFnBody>::unreachable();
         let clean = Obj::<lean::IrDecl>::fdecl(
             name.clone(), params.clone(), ret.clone(), body.clone(), Obj::<lean::IrDeclInfo>::none(),
         );
