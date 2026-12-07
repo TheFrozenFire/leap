@@ -3412,7 +3412,6 @@ fn generate_nested(
     // The declarations are saved while the auxiliary block is generated and restored once its recursors are; on an
     // error they stay as generation left them, as the error reports.
     let (recursive, reflexive, result, index_levels, restored) =
-    let (recursive, reflexive, result, index_levels, restored) =
         input.with_saved_decls(|input| generate_auxiliary(input, checks, &nested, inds, ctors, &auxrecnames, &recmap))?;
     nested.check_zero_rank(input, result)?;
     // Check the original constructors, including their nested parameters,
