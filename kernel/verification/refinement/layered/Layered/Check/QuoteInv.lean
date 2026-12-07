@@ -4,6 +4,7 @@ import Layered.MutualFixpoint
 import Layered.Nbe.Physical.Failure
 import Layered.Check.TermsPrivExt
 import Layered.Check.WorldIn
+import Layered.Check.MapFlat
 
 /-!
 # Quoting under the Engine Invariant (`nbe.rs`: `quote`, `quote_body`)
@@ -450,6 +451,7 @@ structure ReadbackPostIn (A : Bool) (rows : U32 → Option env.Decl) (G : Ghost)
   native : en'.s.native = en.s.native
   verdictKnown : en'.s.verdict_known = en.s.verdict_known
   grow : PrivGrow en.t en'.t
+  map : ArcGetMutLaw → Layered.Session.MapKeep en.t en'.t
 
 namespace ReadbackPostIn
 
@@ -458,14 +460,16 @@ variable {A : Bool}
 theorem refl {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en) :
     ReadbackPostIn A rows G Δ en en G :=
   ⟨hinv, ho, .refl _, .refl _ _, ArenaExtends.refl _, ArenaExtends.refl _, rfl, rfl, rfl, rfl, rfl,
-    WorldExtends.refl _, rfl, rfl, rfl, rfl, ⟨TermsPrivExt.of_base ho.store ho.levels ho.inst, ArenaExtends.refl _⟩⟩
+    WorldExtends.refl _, rfl, rfl, rfl, rfl, ⟨TermsPrivExt.of_base ho.store ho.levels ho.inst, ArenaExtends.refl _⟩,
+    fun _ => Layered.Session.MapKeep.refl _⟩
 
 theorem trans {G G1 G2 : Ghost} {Δ : Ctx} {en en1 en2 : nbe.Engine} (h1 : ReadbackPostIn A rows G Δ en en1 G1)
     (h2 : ReadbackPostIn A rows G1 Δ en1 en2 G2) : ReadbackPostIn A rows G Δ en en2 G2 :=
   ⟨h2.inv, h2.outer, h1.ext.trans h2.ext, h1.ghost.trans h2.ghost h1.ext, h1.xN.trans h2.xN, h1.xL.trans h2.xL,
     h2.env.trans h1.env, h2.context.trans h1.context, h2.known.trans h1.known, h2.sameLocals.trans h1.sameLocals,
     h2.d.trans h1.d, h1.wx.trans h2.wx, h2.meta.trans h1.meta, h2.generation.trans h1.generation,
-    h2.native.trans h1.native, h2.verdictKnown.trans h1.verdictKnown, h1.grow.trans h2.grow⟩
+    h2.native.trans h1.native, h2.verdictKnown.trans h1.verdictKnown, h1.grow.trans h2.grow,
+    fun hA => (h1.map hA).trans (h2.map hA)⟩
 
 /-- An engine call in the engine's world under the mode. -/
 theorem of_engine {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (ho : OuterOKIn A rows en)
@@ -475,19 +479,21 @@ theorem of_engine {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (ho : OuterOKI
     rw [hp.sameT]; exact ⟨TermsPrivExt.of_base ho.store ho.levels ho.inst, ArenaExtends.refl _⟩
   refine ⟨hW ▸ hp.inv, ho', hp.ext, hp.ghost, ?_, ?_, hp.sameEnv, hp.sameSynContext, hp.sameKnown,
     hp.sameLocalsVec, hp.sameD, by rw [hW]; exact WorldExtends.refl _, hp.sameMeta, hp.sameGeneration,
-    hp.sameNative, hp.sameVerdictKnown, hg⟩ <;>
-    rw [hp.sameT] <;>
-    exact ArenaExtends.refl _
+    hp.sameNative, hp.sameVerdictKnown, hg, fun _ => ?_⟩
+  · rw [hp.sameT]; exact ArenaExtends.refl _
+  · rw [hp.sameT]; exact ArenaExtends.refl _
+  · unfold Layered.Session.MapKeep; rw [hp.sameT]
 
 /-- A term store write that keeps the private arenas and grows the metadata arena. The metadata overlay reads in
 the grown arena as it did before. -/
 theorem of_write (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
-    (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en) (hg : PrivGrow en.t t') :
+    (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en) (hg : PrivGrow en.t t')
+    (hm : ArcGetMutLaw → Layered.Session.MapKeep en.t t') :
     ReadbackPostIn A rows G Δ en { en with t := t' } G := by
   obtain ⟨hinv', ho', hX⟩ := hinv.term_stepIn hF ho (lv := en.locals) (lb := en.local_binders) (xs := []) (by simp)
     hg.1.1 hg.1.2.1 hg.1.2.2.1 hg.1.nodesExt hg.1.levelsExt (fun k y hk => hg.2 _ _ (ho.metas k y hk))
   exact ⟨hinv', ho', .refl _, .refl _ _, hg.1.nodesExt, hg.1.levelsExt, rfl, rfl, rfl, rfl, rfl, hX, rfl, rfl, rfl,
-    rfl, hg⟩
+    rfl, hg, hm⟩
 
 /-- `Terms::node`. -/
 theorem node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : expr_ast.Node} {i : U32}
@@ -499,7 +505,7 @@ theorem node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engin
   obtain ⟨-, -, -, hfd, hxM, -⟩ := terms_node_spec ho.store.terms.wf h
   have hg : PrivGrow en.t t' :=
     ⟨(terms_node_priv_ext (TermsPrivExt.of_base ho.store ho.levels ho.inst) h hr).1, hxM⟩
-  have hp := of_write hF hinv ho hg
+  have hp := of_write hF hinv ho hg fun _ => Layered.Session.terms_node_mapKeep h
   obtain ⟨hok', -, -, hraw⟩ := terms_node_store_ok ho.store hr h
   refine ⟨hp, ?_, hfd⟩
   obtain ⟨n0, hc⟩ : ∃ n0, arenaCell t'.scope.nodes i.val = some n0 := by cases hraw <;> exact ⟨_, ‹_›⟩
@@ -509,7 +515,7 @@ theorem node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engin
 theorem of_levels (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
     (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en) (hls : LevelSteps en.t t') :
     ReadbackPostIn A rows G Δ en { en with t := t' } G :=
-  of_write hF hinv ho (hls.privGrow ho.store ho.levels ho.inst)
+  of_write hF hinv ho (hls.privGrow ho.store ho.levels ho.inst) fun hA => Layered.Session.LevelSteps.mapKeep hA hls
 
 /-- A run on an engine whose binder and recursion depths were set, followed by setting them again. -/
 theorem redepth {G G' : Ghost} {Δ : Ctx} {en e0 en' : nbe.Engine} {x y z w : U32}
@@ -517,7 +523,7 @@ theorem redepth {G G' : Ghost} {Δ : Ctx} {en e0 en' : nbe.Engine} {x y z w : U3
     ReadbackPostIn A rows G Δ en { en' with d := w, depth := z } G' := by
   subst h0 hw
   exact ⟨h.inv.with_depths en.d z, h.outer.with_depths en.d z, h.ext, h.ghost, h.xN, h.xL, h.env,
-    h.context, h.known, h.sameLocals, rfl, h.wx, h.meta, h.generation, h.native, h.verdictKnown, h.grow⟩
+    h.context, h.known, h.sameLocals, rfl, h.wx, h.meta, h.generation, h.native, h.verdictKnown, h.grow, h.map⟩
 
 theorem lt {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : ReadbackPostIn A rows G Δ en en' G')
     (ho : OuterOKIn A rows en) {e : U32} (he : e.val < arenaLen en.t.scope.nodes) :
@@ -995,6 +1001,7 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A row
             exact lit_foundIn hfd hX (by exact hli1 W T F hX1 hT1 hW hL hP val rfl)
       | Const n l c1 =>
         dsimp only at hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
         obtain ⟨s1, _, hs⟩ := bind_eq_ok hs
         obtain ⟨levels, _, hs⟩ := bind_eq_ok hs
         obtain ⟨⟨e, levels1⟩, hl0, hs⟩ := bind_eq_ok hs

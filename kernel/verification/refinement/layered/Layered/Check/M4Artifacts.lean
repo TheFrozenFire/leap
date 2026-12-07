@@ -102,23 +102,26 @@ theorem views_clear_view_spec {v v' : parse.views.ModuleViews}
   split at h
   · obtain ⟨_, -, h1⟩ := bind_eq_ok h
     obtain ⟨m, hm, h2⟩ := bind_eq_ok h1
+    obtain ⟨_, mintedAt, h2⟩ := bind_eq_ok h2
     cases Result.ok_injective h2
     exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
       map_default_len_zero hm, map_default_get_none hm, map_default_flat_none hm,
-      map_default_len_zero hm, map_default_get_none hm⟩
+      map_default_len_zero mintedAt, map_default_get_none mintedAt⟩
   · obtain ⟨_, -, h1⟩ := bind_eq_ok h
     split at h1
     · obtain ⟨_, -, h2⟩ := bind_eq_ok h1
       obtain ⟨m, hm, h3⟩ := bind_eq_ok h2
+      obtain ⟨_, mintedAt, h3⟩ := bind_eq_ok h3
       cases Result.ok_injective h3
       exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
         map_default_len_zero hm, map_default_get_none hm, map_default_flat_none hm,
-        map_default_len_zero hm, map_default_get_none hm⟩
+        map_default_len_zero mintedAt, map_default_get_none mintedAt⟩
     · obtain ⟨m, hm, h2⟩ := bind_eq_ok h1
+      obtain ⟨_, mintedAt, h2⟩ := bind_eq_ok h2
       cases Result.ok_injective h2
       exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
         map_default_len_zero hm, map_default_get_none hm, map_default_flat_none hm,
-        map_default_len_zero hm, map_default_get_none hm⟩
+        map_default_len_zero mintedAt, map_default_get_none mintedAt⟩
 
 /-- Lookup in a `storage.Map U32 (U32 × U32)` (e.g., `ModuleViews.declaration_rows`). -/
 noncomputable abbrev mapGetU32Pair (m : storage.Map U32 (U32 × U32)) (k : U32) : Result (Option (U32 × U32)) :=
@@ -2440,11 +2443,6 @@ theorem m4_flush_nonempty_coupled
     (hC : M4InputCoupled inp T)
     (hWA : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
       (T.toLogicalWorld inp hE₀))
-    (hJobsKindOrName : ∀ job ∈ inp.jobs.val,
-      (∃ v h, job.decl.kind = .Definition v h) ∨ job.decl.kind = .Opaque ∨
-      (job.decl.kind = .Axiom ∧ ∀ s, arenaCell inp.env.names job.decl.name.val = some s →
-        s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
-        s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))
     (hJobsWorld : ∀ job ∈ inp.jobs.val,
       (∀ n, (staticWorld inp.t inp.env job.context job.context.known).authorized n →
         (∀ z, (staticWorld inp.t inp.env job.context job.context.known).known.nat_zero = some z →
@@ -2486,7 +2484,6 @@ theorem m4_flush_nonempty_coupled
   have hFlush := flush_metalean_sound hPool hCatch (fun x o back hg => hArc x o back hg) hMapErrOk
     hok hlw hinst hnt.flush hE hNoPb (hStores htfInp)
     (fun job hj => (hJobsInv job hj).1)
-    hJobsKindOrName
     (fun job hj => ⟨(hJobsInv job hj).2.2.2.1, (hJobsInv job hj).2.2.2.2.1, (hJobsInv job hj).2.2.2.2.2.1⟩)
     (fun job hj => (hJobsInv job hj).2.2.2.2.2.2.1)
     (fun job hj => (hJobsInv job hj).2.2.2.2.2.2.2)
@@ -6162,11 +6159,6 @@ theorem m4_commit_checkpoint_nonempty_coupled
     (hC : M4InputCoupled inp T)
     (hWA : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
       (T.toLogicalWorld inp hE₀))
-    (hJobsKindOrName : ∀ job ∈ inp.jobs.val,
-      (∃ v h, job.decl.kind = .Definition v h) ∨ job.decl.kind = .Opaque ∨
-      (job.decl.kind = .Axiom ∧ ∀ s, arenaCell inp.env.names job.decl.name.val = some s →
-        s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
-        s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))
     (hJobsWorld : ∀ job ∈ inp.jobs.val,
       (∀ n, (staticWorld inp.t inp.env job.context job.context.known).authorized n →
         (∀ z, (staticWorld inp.t inp.env job.context job.context.known).known.nat_zero = some z →
@@ -6197,7 +6189,7 @@ theorem m4_commit_checkpoint_nonempty_coupled
     input_commit_frame h
   obtain ⟨hE₁, _, htf1, hjb1, hp1, hpb1, hv1, _, hrt1, hctx1, hcr1, hgen1, _, hC1, hWA1, hJ1, _, _, _⟩ :=
     m4_flush_nonempty_coupled hPool hCatch hArc hMapErrOk hNoPb hNoReset hC hWA
-      hJobsKindOrName hJobsWorld (hAdmit inp1 hfl) hfl
+      hJobsWorld (hAdmit inp1 hfl) hfl
   obtain ⟨hC', _, hrtF, hctxF, hgenF, hpF, hpbF, hjbF, htxF, htfF, hArtF, hNoneF, hSomeF,
     hJF, hVJF, hWAF⟩ := m4_commit_after_flush_coupled hArc h hfl hcl hclT hclF hcmE hcmV
     ht' hp' hpb' hjb' htx' htf' htf1 hp1 hpb1 hjb1 hv1 hC1
@@ -6324,11 +6316,6 @@ theorem commit_artifact_checkpoint_nonempty_coupled
     (hC : M4InputCoupled inp T)
     (hWA : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
       (T.toLogicalWorld inp hE₀))
-    (hJobsKindOrName : ∀ job ∈ inp.jobs.val,
-      (∃ v h, job.decl.kind = .Definition v h) ∨ job.decl.kind = .Opaque ∨
-      (job.decl.kind = .Axiom ∧ ∀ s, arenaCell inp.env.names job.decl.name.val = some s →
-        s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
-        s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))
     (hJobsWorld : ∀ job ∈ inp.jobs.val,
       (∀ n, (staticWorld inp.t inp.env job.context job.context.known).authorized n →
         (∀ z, (staticWorld inp.t inp.env job.context job.context.known).known.nat_zero = some z →
@@ -6360,7 +6347,7 @@ theorem commit_artifact_checkpoint_nonempty_coupled
   | Ok _ =>
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact m4_commit_checkpoint_nonempty_coupled hPool hCatch hArc hMapErrOk hNoPb hNoReset hC hWA
-      hJobsKindOrName hJobsWorld hAdmit hcc
+      hJobsWorld hAdmit hcc
   | Err e1 =>
     obtain ⟨⟨r1, _⟩, _, h⟩ := bind_eq_ok h
     cases r1 with
@@ -7710,11 +7697,6 @@ theorem commit_hashed_artifact_nonempty_coupled
     (hC : M4InputCoupled inp T)
     (hWA : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
       (T.toLogicalWorld inp hE₀))
-    (hJobsKindOrName : ∀ job ∈ inp.jobs.val,
-      (∃ v h, job.decl.kind = .Definition v h) ∨ job.decl.kind = .Opaque ∨
-      (job.decl.kind = .Axiom ∧ ∀ s, arenaCell inp.env.names job.decl.name.val = some s →
-        s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
-        s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))
     (hJobsWorld : ∀ job ∈ inp.jobs.val,
       (∀ n, (staticWorld inp.t inp.env job.context job.context.known).authorized n →
         (∀ z, (staticWorld inp.t inp.env job.context job.context.known).known.nat_zero = some z →
@@ -7757,7 +7739,7 @@ theorem commit_hashed_artifact_nonempty_coupled
     commit_artifact_checkpoint_nonempty_coupled
       (inp := { inp with views := { inp.views with installed_blocks := v } })
       hPool hCatch hArc hMapErrOk hNoPb hNoReset hCTake (hWATake hWA)
-      hJobsKindOrName hJobsWorld (hAdmit v) hcmMod
+      hJobsWorld (hAdmit v) hcmMod
   obtain ⟨_, _, hCIns, hWAIns, hJIns, hVJIns⟩ := views_insert_artifact_coupled hins hC1
   obtain ⟨hC2, _, _, _, _, _, _, _, _, _, _, hCur2, _, hJ2, hVJ2, hWA2⟩ :=
     (commit_artifact_checkpoint_coupled (inp := { self1 with views := { self1.views with artifacts := m } })
@@ -7820,11 +7802,6 @@ theorem m4_nonempty_in_view_declare_flush_commit_chain
     (hNoPb2 : inp2.pending_batch = none) (hNoReset2 : inp2.context_reset = false)
     (hWA2 : WorldAgreesC (staticWorld inp2.t inp2.env inp2.context inp2.context.known) T.base.g T.base.K
       (T.toLogicalWorld inp2 hE₀))
-    (hJobsKindOrName : ∀ job ∈ inp2.jobs.val,
-      (∃ v h, job.decl.kind = .Definition v h) ∨ job.decl.kind = .Opaque ∨
-      (job.decl.kind = .Axiom ∧ ∀ s, arenaCell inp2.env.names job.decl.name.val = some s →
-        s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
-        s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))
     (hJobsWorld : ∀ job ∈ inp2.jobs.val,
       (∀ n, (staticWorld inp2.t inp2.env job.context job.context.known).authorized n →
         (∀ z, (staticWorld inp2.t inp2.env job.context job.context.known).known.nat_zero = some z →
@@ -7871,7 +7848,7 @@ theorem m4_nonempty_in_view_declare_flush_commit_chain
       hMint1 (fun _ => hFreshId1) (.inr (.inr ⟨hp1, hpb1⟩)) hC1 hDecl
   obtain ⟨hE₁, _, htf3, hjb3, hp3, hpb3, hvw3, _, _, _, hcr3, _, _, hC3, hWA3, hJ3, hVJ3, _, _⟩ :=
     m4_flush_nonempty_coupled hPool hCatch hArc hMapErrOk hNoPb2 hNoReset2 hC2 hWA2
-      hJobsKindOrName hJobsWorld hAdmit hFlush
+      hJobsWorld hAdmit hFlush
   obtain ⟨imports, _, _, rows, addresses, nameArc, hC4, _, _, htx4, htf4, hCur4,
     _, hArt4, hJ4, hVJ4, hWA4⟩ :=
     (commit_hashed_artifact_coupled hArc hMapErr hMapErrOk1 inst hjb3 hp3 hpb3 hC3 hCommit).2 sec rfl
@@ -8272,8 +8249,7 @@ private theorem write_block_installed {input : parse.Input} {names : Slice U32}
 
 private theorem encode_loop0_loop0_spec {H : Type} (inst : parse.artifact.SectionHasher H)
     (module : parse.artifact.Module) (blocks : Slice (alloc.vec.Vec U32))
-    (directory : parse.artifact.wire.Writer) :
-    ∀ (input : parse.Input) (i : U32)
+    : ∀ (input : parse.Input) (i : U32)
       (a : Array U8 32#usize) (prov : parse.artifact.manifest.Provenance)
       (imports : parse.artifact.ResolvedImports) (hasher : H)
       (known : std.collections.hash.map.HashMap U32 ((Array U8 32#usize) × U32) rustc_hash.FxBuildHasher alloc.alloc.Global)
@@ -8282,7 +8258,7 @@ private theorem encode_loop0_loop0_spec {H : Type} (inst : parse.artifact.Sectio
       (addrs : alloc.vec.Vec ((Array U8 32#usize) × U32)) (i2 : parse.Input)
       (sec : parse.artifact.Section) (rows : parse.artifact.arena.Rows)
       (addrsOut : alloc.vec.Vec ((Array U8 32#usize) × U32)),
-      parse.artifact.encode_loop0_loop0 inst module blocks directory input i a prov imports hasher
+      parse.artifact.encode_loop0_loop0 inst module blocks input i a prov imports hasher
         known names i1 enc dir1 pay addrs i2 = Result.ok (.inr (sec, rows, addrsOut)) →
       rows.declarations = names ∧
       addrsOut.val.length = addrs.val.length + ((blocks.val.drop i1.val).map (·.val)).flatten.length ∧
@@ -8343,6 +8319,7 @@ private theorem encode_loop0_loop0_spec {H : Type} (inst : parse.artifact.Sectio
               · exact hInstRest nm (by rw [hi4Val]; exact h2)
   · have hgeU : ¬ (i1 < Slice.len blocks) := hlt
     simp only [hgeU, ↓reduceIte] at h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
     obtain ⟨⟨r0, w0⟩, -, h⟩ := bind_eq_ok h
     cases r0 with
     | Err _ => cases Result.ok_injective h
@@ -8417,6 +8394,7 @@ private theorem encode_loop0_spec {H : Type} (inst : parse.artifact.SectionHashe
     simp only [hgeU, ↓reduceIte] at h
     obtain ⟨enc, -, h⟩ := bind_eq_ok h
     obtain ⟨dir, -, h⟩ := bind_eq_ok h
+    obtain ⟨payload, -, h⟩ := bind_eq_ok h
     obtain ⟨⟨r, dir1⟩, -, h⟩ := bind_eq_ok h
     cases r with
     | Err _ => cases Result.ok_injective h
@@ -8431,7 +8409,7 @@ private theorem encode_loop0_spec {H : Type} (inst : parse.artifact.SectionHashe
             (names' : alloc.vec.Vec U32) (i1' : Usize) (enc' : parse.artifact.arena.Encoder)
             (dir1' pay' : parse.artifact.wire.Writer)
             (addrs' : alloc.vec.Vec ((Array U8 32#usize) × U32)) (i2' : parse.Input) (res : _),
-            parse.artifact.encode_loop0_loop0 inst module blocks dir input' i' a' prov' imports' hasher'
+            parse.artifact.encode_loop0_loop0 inst module blocks input' i' a' prov' imports' hasher'
               known' names' i1' enc' dir1' pay' addrs' i2' = Result.ok (.inl (.Ok res)) → False := by
           partial_induct parse.artifact.encode_loop0_loop0
           intro loop2 ih2 input' i' a' prov' imports' hasher' known' names' i1' enc' dir1' pay' addrs' i2' res h2
@@ -8468,7 +8446,8 @@ private theorem encode_loop0_spec {H : Type} (inst : parse.artifact.SectionHashe
                     obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
                     cases Sum.inr.inj (Result.ok_injective hs2)
                     exact ih2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ res h2
-          · obtain ⟨⟨r0, _⟩, -, h2⟩ := bind_eq_ok h2
+          · obtain ⟨_, -, h2⟩ := bind_eq_ok h2
+            obtain ⟨⟨r0, _⟩, -, h2⟩ := bind_eq_ok h2
             cases r0 with
             | Err _ => cases Sum.inl.inj (Result.ok_injective h2)
             | Ok _ =>
@@ -8484,11 +8463,11 @@ private theorem encode_loop0_spec {H : Type} (inst : parse.artifact.SectionHashe
                   iterate 2 obtain ⟨_, -, h2⟩ := bind_eq_ok h2
                   cases Result.ok_injective h2
         cases Result.ok_injective h
-        exact (hNoInlOk input i a prov imports hasher known names 0#usize enc dir1 dir (alloc.vec.Vec.new _) enc.input (sec, rows, addrsOut) hs).elim
+        exact (hNoInlOk input i a prov imports hasher known names 0#usize enc dir1 payload (alloc.vec.Vec.new _) enc.input (sec, rows, addrsOut) hs).elim
       | inr t =>
         cases core.result.Result.Ok.inj (Result.ok_injective h)
-        obtain ⟨hDec, hLen, hHash, hInst⟩ := encode_loop0_loop0_spec inst module blocks dir input i a prov
-          imports hasher known names 0#usize enc dir1 dir (alloc.vec.Vec.new _) enc.input sec rows addrsOut hs
+        obtain ⟨hDec, hLen, hHash, hInst⟩ := encode_loop0_loop0_spec inst module blocks input i a prov
+          imports hasher known names 0#usize enc dir1 payload (alloc.vec.Vec.new _) enc.input sec rows addrsOut hs
         have hd : blocks.val.drop i1.val = [] := List.drop_eq_nil_iff.mpr (Nat.le_of_not_lt hlt)
         refine ⟨by rw [hDec, hd]; simp, ?_, hHash, by simpa using hInst⟩
         simpa [alloc.vec.Vec.new] using hLen

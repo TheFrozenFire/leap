@@ -29,7 +29,8 @@ def check_fingerprint(commit, source):
     """Match the linked ABI tag to the sorted directory walk in the stamped kernel/build.rs."""
     if not re.fullmatch(r"[a-f0-9]{40}", commit):
         raise ValueError("expected a full Rust commit for the linked fingerprint")
-    data = subprocess.check_output(["git", "archive", commit, "kernel/src"])
+    top = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
+    data = subprocess.check_output(["git", "-C", top, "archive", commit, "kernel/src"])
     fingerprint = 0xcbf29ce484222325
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         files = sorted((entry for entry in archive if not entry.isdir()),

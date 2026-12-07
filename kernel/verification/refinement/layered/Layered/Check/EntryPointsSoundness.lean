@@ -1,5 +1,6 @@
 import Layered.Check.PoolGrowth
 import Layered.Check.FlushBatchAdmit
+import Layered.Check.FlushBatchPrep
 
 /-!
 # The M1 entry steps
@@ -645,10 +646,9 @@ Explicit remaining side-conditions and scope limits:
   batch, and the admission premise `hIndAdmit` of `declareInductive` (with all intermediate Rust states
   deterministically pinned to the actual execution).
 - Scope: covers `str_name`, `num_name`, `level`, `node`, identical redeclaration, safe constant
-  queueing (`defer_submit` or `< BATCH`), `flush` (empty & non-empty non-reserved-axiom batches),
-  safe quotients, and safe non-nested inductives; excludes auto-submit inside `declare`, reserved
-  axioms (`propext`/`Classical.choice`/`Quot.sound`/`Lean.trustCompiler`), unsafe/partial decls,
-  and mutual definition blocks. -/
+  queueing (`defer_submit` or `< BATCH`), `flush` (empty & non-empty batches), safe quotients, and
+  safe non-nested inductives; excludes auto-submit inside `declare`, unsafe/partial decls, and mutual
+  definition blocks. -/
 inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) → Type 1 where
   | strName {inp inp' : parse.Input} {pre n : U32} {part : Str} {T : M1Target}
       (hRust : parse.Input.str_name inp pre part = Result.ok (n, inp'))
@@ -775,11 +775,6 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
           Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
       (gOf : synthetic.Context → GenContextC)
-      (hJobsKindOrName : ∀ job ∈ inp.jobs.val,
-        (∃ v h, job.decl.kind = .Definition v h) ∨ job.decl.kind = .Opaque ∨
-        (job.decl.kind = .Axiom ∧ ∀ s, arenaCell inp.env.names job.decl.name.val = some s →
-          s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
-          s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))
       (hJobsWorld : ∀ job ∈ inp.jobs.val,
         (∀ n, (staticWorld inp.t inp.env job.context job.context.known).authorized n →
           (∀ z, (staticWorld inp.t inp.env job.context job.context.known).known.nat_zero = some z →
@@ -2147,11 +2142,6 @@ theorem flush_batch_stepF {inp inp' : parse.Input} {T₀ T₁ : M1Target}
       core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     (gOf : synthetic.Context → GenContextC)
-    (hJobsKindOrName : ∀ job ∈ inp.jobs.val,
-      (∃ v h, job.decl.kind = .Definition v h) ∨ job.decl.kind = .Opaque ∨
-      (job.decl.kind = .Axiom ∧ ∀ s, arenaCell inp.env.names job.decl.name.val = some s →
-        s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
-        s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))
     (hJobsWorld : ∀ job ∈ inp.jobs.val,
       (∀ n, (staticWorld inp.t inp.env job.context job.context.known).authorized n →
         (∀ z, (staticWorld inp.t inp.env job.context job.context.known).known.nat_zero = some z →
@@ -2161,6 +2151,10 @@ theorem flush_batch_stepF {inp inp' : parse.Input} {T₀ T₁ : M1Target}
           (staticWorld inp.t inp.env job.context job.context.known).ReservedSafe
             (staticWorld inp.t inp.env job.context job.context.known).known.nat_succ s)) ∧
       GenKnownMatch (staticWorld inp.t inp.env job.context job.context.known) (gOf job.context))
+    (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
+    (closed : DeclsClosed inp.t inp.env)
+    (jobs : ∀ j ∈ inp.jobs.val, KnownResolutions inp.env j.context j.context.known ∧
+      TermClosed inp.t j.decl.ty ∧ ∀ v ∈ j.value.toList, TermClosed inp.t v)
     (hRust : parse.Input.flush inp = Result.ok (.Ok (), inp'))
     (admit : FlushBatchAdmit inp' gOf inp.jobs.val T₀ T₁)
     (hE₀ : EnvWF T₀.E) (hC₀ : M1InputCoupledF inp T₀)
@@ -2171,75 +2165,8 @@ theorem flush_batch_stepF {inp inp' : parse.Input} {T₀ T₁ : M1Target}
     ∃ (hE₁ : EnvWF T₁.E),
       Nonempty (Σ' (st : DeclStreamStep (T₀.toCheckedWorld inp hE₀) (T₁.toCheckedWorld inp' hE₁)),
         M1InputCoupledF inp' T₁ ∧ Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre) := by
-  have hFlushPrep :
-      (staticWorld inp'.t inp'.env inp'.context inp'.context.known =
-        staticWorld inp.t inp.env inp.context inp.context.known) ∧
-      (T₀.toLogicalWorld inp' hE₀ = T₀.toLogicalWorld inp hE₀) ∧
-      (∀ job ∈ inp.jobs.val,
-        GenKnownMatch (staticWorld inp'.t inp'.env job.context job.context.known) (gOf job.context)) ∧
-      (∀ job ∈ inp.jobs.val,
-        DeclMetaleanSound (staticWorld inp'.t inp'.env job.context job.context.known)
-          (gOf job.context) job.decl job.value job.«theorem») ∧
-      ((∀ n occ, T₀.B.resolve n = some occ → T₁.B.resolve n = some occ) →
-        (∀ j ∈ inp.jobs.val, ∃ occ, T₁.B.resolve j.decl.name = some occ) →
-        M1InputCoupledF inp' T₁) ∧
-      (inp'.env.name_intern = inp.env.name_intern ∧
-        ∀ k, arenaCell inp'.env.name_keys k = arenaCell inp.env.name_keys k) := by
-    obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
-      htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
-    obtain ⟨_, htf', hjb', _, hpb', hvw', _, hctx', hgen', hchk', hok', hlw', hinst',
-      hcn', _, hcl', _, _, hni', _, hcnE', hckE', hntF', hE', hStores', hJobsSoundIdx⟩ :=
-      flush_metalean_sound (gOf := gOf) hPool hCatch hArcGetMut hMapErrOk
-        hok hlw hinst hnt hE hNoPb hStores
-        (fun j hj => (hJobsInv j hj).1)
-        hJobsKindOrName
-        (fun j hj => ⟨(hJobsInv j hj).2.2.2.1, (hJobsInv j hj).2.2.2.2.1, (hJobsInv j hj).2.2.2.2.2.1⟩)
-        (fun j hj => (hJobsInv j hj).2.2.2.2.2.2.1)
-        (fun j hj => (hJobsInv j hj).2.2.2.2.2.2.2)
-        hJobsGenUniq hJobsWorld hRust
-    have hWEq : staticWorld inp'.t inp'.env inp'.context inp'.context.known =
-        staticWorld inp.t inp.env inp.context inp.context.known := by
-      rw [hctx']
-      exact staticWorld_congr_env_cells hlive hE (by rw [← hctx']; exact hE') hcn' hcl' hcnE' hckE'
-    have hL₀Eq : T₀.toLogicalWorld inp' hE₀ = T₀.toLogicalWorld inp hE₀ := by
-      unfold M1Target.toLogicalWorld
-      congr 1
-      · funext k; exact hcn' k
-      · funext k; exact hcl' k
-    have hJobsGkm' : ∀ job ∈ inp.jobs.val,
-        GenKnownMatch (staticWorld inp'.t inp'.env job.context job.context.known) (gOf job.context) := by
-      intro job hj
-      have hEj0 := (hJobsInv job hj).2.2.2.2.2.2.2
-      have hEj' : EnvOK inp'.t inp'.env job.context rows :=
-        envOK_change_ctx hE' (fun text n hrt hres => by
-          have hres0 : synthetic.resolve inp.env job.context text = Result.ok (some n) := by
-            unfold synthetic.resolve at hres ⊢
-            simp only [(hJobsInv job hj).2.2.2.1, Bool.false_eq_true, ↓reduceIte] at hres ⊢; exact hres
-          rw [hcnE']; exact hEj0.reservedNamed text n hrt hres0)
-      rw [staticWorld_congr_env_cells (hJobsInv job hj).2.2.2.1 hEj0 hEj' hcn' hcl' hcnE' hckE']
-      exact (hJobsWorld job hj).2
-    have hJobsSoundMem : ∀ job ∈ inp.jobs.val,
-        DeclMetaleanSound (staticWorld inp'.t inp'.env job.context job.context.known)
-          (gOf job.context) job.decl job.value job.«theorem» := by
-      intro job hj
-      obtain ⟨idx, hidx, rfl⟩ := List.getElem_of_mem hj
-      exact hJobsSoundIdx idx hidx
-    have hknOK' : KnownOK inp'.env inp'.context inp'.context.known := by
-      intro slot text hsm
-      rw [hctx'] at hsm ⊢
-      have h0 := hknOK slot text hsm
-      unfold synthetic.resolve at h0 ⊢
-      simp only [hlive, Bool.false_eq_true, ↓reduceIte] at h0 ⊢; exact h0
-    refine ⟨hWEq, hL₀Eq, hJobsGkm', hJobsSoundMem, fun hResMono hCovBatch => ?_, hni', hckE'⟩
-    refine ⟨rows, hok', hlw', hinst', hntF', hE', (by rw [hctx']; exact hlive),
-      (by rw [hctx', hgen']; exact hgenLe), hknOK', (by rw [hvw']; exact hvwCur),
-      (by rw [hvw']; exact hvwLoc), htf', hpb', hStores', (by rw [hchk']; exact hChkInv),
-      (fun j hj => by rw [hjb'] at hj; cases hj),
-      (fun j1 hj1 => by rw [hjb'] at hj1; cases hj1),
-      (fun n d hr hu hp => ?_)⟩
-    rcases hCov n d hr hu hp with ⟨occ, hocc⟩ | ⟨j, hj, hjn⟩
-    · exact Or.inl ⟨occ, hResMono n occ hocc⟩
-    · subst hjn; exact Or.inl (hCovBatch j hj)
+  have hFlushPrep := flush_batch_prep (T₁ := T₁) hPool hCatch hArcGetMut hMapErrOk gOf hJobsWorld base closed jobs
+    hRust hE₀ hC₀
   have hWA0' : WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
       T₀.g T₀.K (T₀.toLogicalWorld inp' hE₀) := by
     rw [hFlushPrep.1, hFlushPrep.2.1]; exact hWA₀
@@ -2258,7 +2185,7 @@ theorem flush_batch_stepF {inp inp' : parse.Input} {T₀ T₁ : M1Target}
 
 /-- **Compilation of every `M1EntryStep` into `EnvWF` + `DeclStreamStep` + `M1InputCoupled`
 + `ForallEnv (StepOK Entry.SetSupported)`:** calls §2 (`input_str_name_sound`, `input_num_name_sound`,
-`input_level_sound`, `input_node_sound`, `worldAgreesC_of_builder_step`), §3 (`flush_metalean_sound`,
+`input_level_sound`, `input_node_sound`, `worldAgreesC_of_builder_step`), §3 (`flush_batch_prep`,
 `FlushBatchAdmit.run`), and §4 (`declare_ok_dispatch`, `input_install_safe_ok`,
 `quotient_declare_entry_sound`, `inductive_declare_entry_sound`) directly, deriving `EnvWF`,
 `DeclStreamStep`, `WorldAgreesC`, and `M1InputCoupled` from the entry-point calls and the explicit
@@ -2796,12 +2723,12 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
     obtain ⟨⟨hi, hk⟩, ⟨⟨st, hCF, hst⟩⟩⟩ :=
       flush_empty_stepF hMapErrOk hEmpty hRust hE₀ hC₀.toF hWA₀
     exact ⟨hE₀, ⟨⟨st, hCF.toFull hnt hi hk, hst⟩⟩⟩
-  | @flushBatch inp inp' T₀ T₁ hPool hCatch hArcGetMut hMapErrOk gOf
-      hJobsKindOrName hJobsWorld hRust admit =>
+  | @flushBatch inp inp' T₀ T₁ hPool hCatch hArcGetMut hMapErrOk gOf hJobsWorld hRust admit =>
     dsimp only at hE₀ hC₀ hWA₀ ⊢
     have hnt : NameTablesOK inp.env := by obtain ⟨_, _, _, _, h, _⟩ := hC₀; exact h
     obtain ⟨⟨hi, hk⟩, hE₁, ⟨⟨st, hCF, hst⟩⟩⟩ :=
-      flush_batch_stepF hPool hCatch hArcGetMut hMapErrOk gOf hJobsKindOrName hJobsWorld hRust admit hE₀ hC₀.toF hWA₀
+      flush_batch_stepF hPool hCatch hArcGetMut hMapErrOk gOf hJobsWorld hF₀.baseHolder hF₀.declsClosed hF₀.jobs
+        hRust admit hE₀ hC₀.toF hWA₀
     exact ⟨hE₁, ⟨⟨st, hCF.toFull hnt hi hk, hst⟩⟩⟩
   | @declareQuotType inp inp' sig T₀ hroot hFresh hRust hStoreAuth ηeq hEqBlock
       hndNew occNew ty₀ htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁ hext hdecInj
@@ -3102,6 +3029,7 @@ private theorem input_new_native_empty
   obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
+  obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨s, hs, hnew⟩ := bind_eq_ok hnew
   obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
@@ -3126,6 +3054,7 @@ theorem input_new_coupled_init
       unfold parse.Input.new at hnew
       obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
       obtain ⟨ev, _, hnew⟩ := bind_eq_ok hnew
+      obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
       obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
       obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
       obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
@@ -3230,7 +3159,7 @@ private theorem input_new_nameGet_empty
   unfold parse.Input.new at hnew
   obtain ⟨t, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨ev, hev, hnew⟩ := bind_eq_ok hnew
-  iterate 15 obtain ⟨_, -, hnew⟩ := bind_eq_ok hnew
+  iterate 16 obtain ⟨_, -, hnew⟩ := bind_eq_ok hnew
   cases Result.ok_injective hnew
   exact (env_new_invariants (t := t) hev).2.2
 
@@ -3641,7 +3570,6 @@ theorem m1_chain_new_level_node_declare_flush
   let T₇ : M1Target := ⟨emptyGen, fun _ => False, _, E₇, pre₇, B₇, [], .nil, false, false⟩
   let s7 : M1EntryStep (inp₆, T₀) (inp₇, T₇) :=
     .flushBatch hPool hCatch hArcGetMut hMapErrOk (fun _ => emptyGen)
-      (fun j hj => by rw [hjb6, List.mem_singleton] at hj; subst hj; exact .inl ⟨valIdx, hints, hd1k⟩)
       (fun j hj => by
         rw [hjb6, List.mem_singleton] at hj; subst hj
         exact ⟨fun m hm => (hNoAuth6 m hm).elim, hKnown6⟩)

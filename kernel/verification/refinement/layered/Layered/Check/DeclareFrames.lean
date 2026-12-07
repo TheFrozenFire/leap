@@ -870,7 +870,7 @@ theorem input_install_safe_ok
                           rw [he4NM]; exact hand3,
                     hknOK4, hknNew4, hE4, hvJobsVal, fun hr => ?_, ?_⟩
                   · have h1 := capture_after_reset (i := { self2 with dep_graph := dg })
-                      (by change self2.context_reset = true; rw [hCore20.2.2.2.2.2.2.1]; exact hr) hctx3
+                      (by change self2.context_reset = true; rw [show self2.context_reset = inp.context_reset from congrArg Prod.fst hCore20.2.2.2.2.2.2.1]; exact hr) hctx3
                     change inp.generations.val < self3.context.generation.val
                     rw [← hctxEq3, h1]
                     change inp.generations.val < self2.generations.val + 1
@@ -954,7 +954,7 @@ private theorem display_outer_tables (inp : parse.Input) :
         unfold env.Environment.num_name at hnn
         exact ⟨hO1, hD1, fun hnt => (intern_name_tables (hnt1 hnt) hnn).1⟩
 
-private theorem display_name_outer_tables {inp inp' : parse.Input} {n d : U32}
+theorem display_name_outer_tables {inp inp' : parse.Input} {n d : U32}
     (h : parse.views.Input.display_name inp n = Result.ok (d, inp')) :
     InputOuterCtxEq inp' inp ∧ DepKeep inp' inp ∧ (NameTablesOK inp.env → NameTablesOK inp'.env) := by
   unfold parse.views.Input.display_name at h
@@ -1158,13 +1158,13 @@ theorem GenFrame.trans {a b c : parse.Input} (h1 : GenFrame a b) (h2 : GenFrame 
 theorem input_context_genFrame {inp out : parse.Input} {ctx : synthetic.Context}
     (h : parse.views.Input.context inp = Result.ok (ctx, out)) : GenFrame out inp := by
   rw [input_context_shape h]
-  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
+  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
 
 /-- Selecting a stage's package store keeps the outer fields and the dependency tables. -/
 theorem package_store_genFrame {inp taken : parse.Input} {ctx : synthetic.Context} {store : nbe.Store}
     (h : parse.Input.package_store inp ctx = Result.ok (store, taken)) : GenFrame taken inp := by
   obtain ⟨_, _, _, rfl, _⟩ := package_store_fields h
-  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
+  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
 
 private theorem validate_all_rules_outer_eq (n0 : U32)
     (iter1 : std.collections.hash.set.IntoIter U32 alloc.alloc.Global)
@@ -1382,6 +1382,7 @@ private theorem nested_replace_outer_eq {ns ns' : inductive.Nested} {s s' : pars
           | inr _ => cases Result.ok_injective hs2
           | inl p => cases Sum.inr.inj (Result.ok_injective hs2); exact hs1O
       | inl self1 =>
+        obtain ⟨_, _, h0⟩ := bind_eq_ok h0
         obtain ⟨_, _, h0⟩ := bind_eq_ok h0
         obtain ⟨_, _, h0⟩ := bind_eq_ok h0
         obtain ⟨n3, _, h0⟩ := bind_eq_ok h0
@@ -1620,8 +1621,9 @@ theorem generate_inner_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
     (hg : inductive.generate_inner s is0 cs0 rn = Result.ok (r0, s')) :
     GenFrame s' s := by
   unfold inductive.generate_inner at hg
-  iterate 5 obtain ⟨_, _, hg⟩ := bind_eq_ok hg
+  iterate 6 obtain ⟨_, _, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨_, _⟩, _, hg⟩ := bind_eq_ok hg
+  obtain ⟨_, _, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨_, input1⟩, hc1, hg⟩ := bind_eq_ok hg
   obtain ⟨_, _, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨_, input2⟩, hs1, hg⟩ := bind_eq_ok hg
@@ -1646,7 +1648,7 @@ theorem generate_inner_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
   obtain ⟨_, _, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨_, input5⟩, hs2, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨_, _⟩, _, hg⟩ := bind_eq_ok hg
-  iterate 2 obtain ⟨_, _, hg⟩ := bind_eq_ok hg
+  iterate 3 obtain ⟨_, _, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨checked, _⟩, _, hg⟩ := bind_eq_ok hg
   iterate 3 obtain ⟨_, _, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨_, _⟩, _, hg⟩ := bind_eq_ok hg
@@ -1665,7 +1667,7 @@ theorem generate_inner_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
   obtain ⟨_, _, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨_, input8⟩, hs3, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨_, _⟩, _, hg⟩ := bind_eq_ok hg
-  iterate 2 obtain ⟨_, _, hg⟩ := bind_eq_ok hg
+  iterate 3 obtain ⟨_, _, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨only_prop, _⟩, _, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨_, _⟩, _, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨_, _⟩, _, hg⟩ := bind_eq_ok hg
@@ -1674,6 +1676,7 @@ theorem generate_inner_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
   cases only_prop with
   | Err _ => cases Result.ok_injective hg; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self]
   | Ok _ =>
+  obtain ⟨_, _, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨_, _, _, _⟩, _, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨_, input9⟩, hc4, hg⟩ := bind_eq_ok hg
   obtain ⟨_, _, hg⟩ := bind_eq_ok hg
@@ -2477,7 +2480,7 @@ theorem declare_inner_arms {inp checked : parse.Input} {d : declaration.Declarat
           exact ⟨kindStr, s, decl, inp1, hks, hs, hr1, hqd, hfp⟩
       | MutualDefinitions defs safety => exact hdi
 
-private theorem declare_ok_dispatch_with {inp inp' : parse.Input} {d : declaration.Declaration}
+theorem declare_ok_dispatch_with {inp inp' : parse.Input} {d : declaration.Declaration}
     (hInnerFrame : ∀ inp1, declaration.Input.declare_inner inp d = Result.ok (.Ok (), inp1) →
       inp1.views.current = none ∧ inp1.transaction_failed = inp.transaction_failed)
     (h : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) :
