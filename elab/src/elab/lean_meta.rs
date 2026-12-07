@@ -4815,20 +4815,6 @@ impl<C: Core> Elab<C> {
         let _ = env::lifetimes::warm_source_map_base(&mut meta.rt);
     }
 
-    /// Check whether claiming `module` in the zygote unlocks a shared build-module scoped layer to warm.
-    pub(crate) fn lean_meta_claim_warm_build_layer(&mut self, module: &str) -> Option<usize> {
-        let Some(mut meta) = Meta::enter(self) else { return None };
-        env::lifetimes::claim_warm_build_layer(&mut meta.rt, module)
-    }
-
-    /// Fold all hot build-module scoped extensions through shared layer `layer` in the zygote.
-    pub(crate) fn lean_meta_warm_build_scoped_layer(&mut self, layer: usize) {
-        let Some(mut meta) = Meta::enter(self) else { return };
-        for &ext_name in env::lifetimes::WARMED_BUILD_EXTENSIONS {
-            let _ = env::lifetimes::warm_scoped_prefix(&mut meta.rt, ext_name, layer);
-        }
-    }
-
     /// Lean's parser extension takes up the parser entries a command registered (each global, scoped or local), as
     /// Lean's syntax commands add them (`Leap.parserEntriesCommand`).
     pub(crate) fn lean_meta_parser_entries(&mut self, entries: &[(crate::parse::state::Entry, crate::parse::module::Kind)]) -> R<()> {

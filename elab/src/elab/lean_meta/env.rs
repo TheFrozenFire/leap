@@ -1097,7 +1097,6 @@ pub struct Exts {
     /// Dependency images whose `OLeanEntry.parser` entries were already pre-decoded in the zygote.
     warmed_parser_images: rustc_hash::FxHashSet<usize>,
     /// Build-module import layers already warmed in the zygote for shared scoped-extension checkpoints.
-    warmed_build_layers: rustc_hash::FxHashSet<usize>,
     /// Cached initial payload states for `ignores_imported_entries` extensions in file builds.
     empty_import_states: FxHashMap<usize, State>,
     /// Cached extension index of `Lean.Parser.parserExtension` once seen.

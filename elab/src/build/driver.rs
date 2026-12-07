@@ -506,7 +506,7 @@ fn build_with(
     startup_phase("Lean runtime load", &mut phase);
     // The import plan's readers are the modules a process builds: a sequential build's, in order; a lane's process
     // builds one module, and plans it before it does (below).
-    crate::elab::lean_meta::plan_imports(&e, planned_modules.iter().copied());
+    if lanes.is_none() { crate::elab::lean_meta::plan_imports(&e, planned_modules.iter().copied()); }
     let (parser_cache, restored, ps) = if let Some(ps) = shared_base_ps {
         drop(runtime);
         (None, false, ps)
