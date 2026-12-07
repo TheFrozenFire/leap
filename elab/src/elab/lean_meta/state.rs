@@ -9,7 +9,7 @@
 //! from the frame's base to the current one, and the others Lean code still holds, which it can restore at any time.
 //! What the engine adds during a call is written back as Lean's `MetavarContext` updates would make it
 //! ([`write_back`]).
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::MetaHost;
 use super::handles::{expr, fvar_name, mvar_name, to_expr};
@@ -2380,7 +2380,6 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
 
 
 #[cfg(test)]
-#[allow(unsafe_code)]
 #[path = "state_tests.rs"]
 mod tests;
 

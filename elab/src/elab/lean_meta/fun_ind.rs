@@ -1,4 +1,5 @@
 //! Re-entry for source-defined functional principles. Imported recursion metadata stays in Lean's extension states.
+#![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env};
 use super::syntax::{lean_name_owned, native_name_ref};

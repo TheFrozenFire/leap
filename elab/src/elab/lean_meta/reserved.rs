@@ -1,5 +1,6 @@
 //! Re-entry for the declarations Lean realizes on demand (reserved names and unfolding equations): the native
 //! elaborator holds the recursion metadata of the build's own modules, which Lean's extension states lack.
+#![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::MetaHost;
 use super::syntax::{lean_name_owned, native_name_ref};

@@ -1,4 +1,5 @@
 //! Decode the IR that Lean emits for a closed Name literal.
+#![forbid(unsafe_code)]
 use super::{Sym, Symbols};
 use lean_rt::{ir::Ty, obj::*, view::Nat, views::{IrType, Name as LeanName}};
 use lean_rt::view::Str;

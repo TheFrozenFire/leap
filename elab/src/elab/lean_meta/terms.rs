@@ -2,6 +2,7 @@
 //! mention free variables or metavariables Lean code made and the engine does not know yet. Nodes are rebuilt
 //! with Lean's constructors (`Lean.Expr.app._override`, ...), so their `data` is Lean's; subterms may be
 //! handles, read through the same views as the interpreter's `case` and `proj`.
+#![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::MetaHost;
 use super::handles::term as expr;

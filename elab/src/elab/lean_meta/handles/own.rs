@@ -1,5 +1,6 @@
 //! Lean objects that can outlive a native context. Lasting native handles remain shared; handles for local
 //! variables become ordinary Lean constructors, preserving their Lean names after the native context is gone.
+#![forbid(unsafe_code)]
 use super::*;
 use super::super::env::State;
 

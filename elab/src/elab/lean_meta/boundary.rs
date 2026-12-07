@@ -5,6 +5,7 @@
 //! the `Core.State` reference and the world, and returns `EST.Out`. Before an engine call the engine takes the
 //! local context and transparency of `Meta.Context` and the metavariable context of `Meta.State`
 //! ([`state::sync`]); after it, what the engine added is written back into `Meta.State`.
+#![forbid(unsafe_code)]
 use crate::elab::Elab;
 use crate::elab::lean_meta::lend::Lend as _;
 use super::handles::{self, expr, level, to_expr, to_level};
@@ -490,13 +491,6 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
 pub(super) fn core_recursion_depth(ctx: Ref<'_, lean::CoreContext>) -> crate::core::RecursionDepth {
     let nat = |n: Ref<'_, Nat>| n.to_machine().unwrap_or(u32::MAX);
     crate::core::RecursionDepth { current: nat(ctx.curr_rec_depth()), limit: Some(nat(ctx.to_cold().max_rec_depth())) }
-}
-
-/// The `Core.Context` `ctx` a Lean call lends.
-#[cfg(test)]
-pub(super) fn lent_core_context<'a>(ctx: O) -> Ref<'a, lean::CoreContext> {
-    // SAFETY: a `Core.Context` Lean code passed, alive for the call.
-    unsafe { Ref::from_raw(ctx).cast() }
 }
 
 /// The heartbeat budget of a Lean call (`Core.Context.Cold.initHeartbeats` and `maxHeartbeats`), which
@@ -1386,18 +1380,6 @@ pub(super) fn decl_ngen_to_core<C: Core>(rt: &mut Rt<H<C>>, state: Ref<'_, StRef
 /// The environment of the Core state `csref` holds, owned.
 pub(super) fn state_env(csref: Ref<'_, StRef<lean::CoreState>>) -> Obj {
     csref.get_owned().borrow().env().to_owned()
-}
-/// The object `o` Lean code lends for a call, borrowed while it does.
-#[cfg(test)]
-pub(super) fn lent<'a>(o: O) -> Ref<'a> {
-    // SAFETY: an object Lean code passed, alive for the call.
-    unsafe { Ref::from_raw(o) }
-}
-/// The state reference `cell` Lean code lends for a call, borrowed while it does.
-#[cfg(test)]
-pub(super) fn lent_cell<'a, T>(cell: O) -> Ref<'a, lean_rt::view::StRef<T>> {
-    // SAFETY: an `ST.Ref` Lean code passed, alive for the call.
-    unsafe { Ref::from_raw(cell).cast() }
 }
 /// The `MetaM` reader and state references a call from Lean code passes (`Meta.Context`, its `Meta.State` reference,
 /// `Core.Context`, its `Core.State` reference), borrowed for the call.

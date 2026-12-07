@@ -1,4 +1,5 @@
 //! Syntax-valued expression annotations keep the substrings which Lean code can inspect after the source file changes.
+#![forbid(unsafe_code)]
 use super::*;
 use crate::expr::syntax_value::{
     Resolved, Source, Substring, SyntaxName, SyntaxValue, Tree, intern_source,

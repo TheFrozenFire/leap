@@ -1653,16 +1653,16 @@ impl Persistent {
 
 /// A field of a [`LastingArray`].
 #[derive(Clone, Copy)]
-pub enum LastingField {
+pub enum LastingField<'a> {
     /// Taken without reading its header.
     Persistent(Persistent),
     /// Counted by the array unless it is a scalar or persistent.
-    Lasting(Ref<'static>),
+    Lasting(Ref<'a>),
 }
 
-impl LastingField {
+impl<'a> LastingField<'a> {
     /// The object.
-    pub fn get(self) -> Ref<'static> {
+    pub fn get(self) -> Ref<'a> {
         match self { Self::Persistent(p) => p.get(), Self::Lasting(o) => o }
     }
 }
@@ -1673,11 +1673,11 @@ impl LastingField {
 #[derive(Clone)]
 pub struct LastingArray {
     array: Root,
-    counted: Vec<Ref<'static>>,
+    counted: Vec<O>,
 }
 
 impl LastingArray {
-    pub fn new(fields: impl ExactSizeIterator<Item = LastingField>) -> Self {
+    pub fn new<'a>(fields: impl ExactSizeIterator<Item = LastingField<'a>>) -> Self {
         let mut counted = Vec::new();
         let items = fields.map(|field| {
             let o = match field {
@@ -1685,7 +1685,7 @@ impl LastingArray {
                 LastingField::Lasting(o) => {
                     if !o.is_scalar() && !o.is_persistent() {
                         inc(o.0);
-                        counted.push(o);
+                        counted.push(o.0);
                     }
                     o
                 }
@@ -1709,7 +1709,7 @@ impl Drop for LastingArray {
         let o = self.array.0;
         // SAFETY: the root's array, emptied as its only reference before the root releases it.
         if unsafe { is_exclusive(o) && { set_array_size(o, 0); true } } {
-            for field in &self.counted { dec(field.0); }
+            for &field in &self.counted { dec(field); }
         }
     }
 }

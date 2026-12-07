@@ -2,7 +2,7 @@
 //! values and whose constant map and extension states are the engine's. Constants are looked up through the
 //! engine (so the hidden target stays hidden from meta code) and become Lean `ConstantInfo`s; extension states
 //! live in [`Exts`], versioned so that an environment Lean modifies keeps its own.
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::MetaHost;
 use super::handles::expr;
@@ -1914,7 +1914,7 @@ impl ImportState {
 }
 
 impl OrderedEntries {
-    fn in_view(fields: Vec<LastingField>, immutable: bool, empty: &mut Option<LastingArray>) -> Self {
+    fn in_view(fields: Vec<LastingField<'_>>, immutable: bool, empty: &mut Option<LastingArray>) -> Self {
         let literal = Persistent::empty_array().get();
         if !fields.iter().all(|field| field.get().same(literal)) {
             return Self::new(fields, immutable);
@@ -1928,7 +1928,7 @@ impl OrderedEntries {
         entries
     }
 
-    fn new(fields: Vec<LastingField>, immutable: bool) -> Self {
+    fn new(fields: Vec<LastingField<'_>>, immutable: bool) -> Self {
         Self { array: LastingArray::new(fields.into_iter()), immutable }
     }
 }
@@ -9063,7 +9063,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 }
 
 #[cfg(test)]
-#[allow(unsafe_code)]
 #[path = "env_tests.rs"]
 mod tests;
 

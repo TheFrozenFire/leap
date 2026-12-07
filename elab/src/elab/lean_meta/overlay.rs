@@ -2,6 +2,7 @@
 //! (`evalTactic`, `elabTerm`, `synthInstance`, …): the entries Lean code added to the extensions, global, scoped or
 //! local, and the instance view (`Leap.envOverlay`, `instances::view_change`). The native elaborator's
 //! records and scope come back when the run returns, whatever it returns.
+#![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::{env::State, MetaHost};
 use crate::core::{Core, EntriesSaved};

@@ -5,6 +5,7 @@
 //! selects a saved environment, its epoch selects the layers in the module's records, the extension states and the
 //! native registrations. A layer with an epoch the selected environment does not see stays available to the
 //! environments that saw it.
+#![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env};
 use crate::core::Core;
