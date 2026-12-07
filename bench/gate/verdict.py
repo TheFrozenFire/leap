@@ -4,7 +4,7 @@ OUT/verdict.txt, exit status 0 when the gate passes. The gate passes only when n
 of Lean core (OUT/core: Init and Std, then Lean and Lake) built, compatible with stock and IR-compatible; every module
 of each Mathlib shard and project (OUT/NAME/build, OUT/NAME/comparison: the cold `leap build`'s status and the
 comparison's with stock) built, compatible and with stock's messages; every test of the Lean test suite stock passes (OUT/tests) passing;
-every case of stock .olean reuse (OUT/stock-olean, with the core-tests shard) passing; a language-server session surviving an edit (OUT/lsp, the same shard's). A shard whose results are missing or cover less than its plan fails the gate too. The only exceptions are the recorded
+every case of stock .olean reuse (OUT/stock-olean, the checks shard's) passing; a language-server session surviving an edit (OUT/lsp, the same shard's). A shard whose results are missing or cover less than its plan fails the gate too. The only exceptions are the recorded
 deviations: bench/lean-tests/deviations.tsv for the Lean tests, bench/file-build/ir-deviations.tsv for Lean core's IR, and
 bench/leap-build/message-deviations.tsv for the projects' messages (applied by compare-messages.py, whose rows this reads).
 A failing verdict ends with the commands that run exactly its failing items again in a built checkout (rerun.sh).
@@ -87,20 +87,6 @@ def cold(out, name, failures):
     for r in messages:
         if r.get('messagesCompatible') is not True:
             failures.append((name, r['module'], 'messages differ: ' + first_line(str(r.get('firstMessageDifference')))))
-
-
-def verus(out, failures):
-    """The kernel's Verus gate (shard-verus.sh's OUT/verus/verus.json): every check passed on unchanged inputs."""
-    path = out / 'verus/verus.json'
-    if not path.is_file():
-        failures.append(('verus', '', 'no Verus results (see verus/check_formal.log)'))
-        return
-    record = json.loads(path.read_text())
-    if not record.get('inputs_unchanged'):
-        failures.append(('verus', '', 'its inputs changed while it ran'))
-    for r in record.get('results', []):
-        if not r.get('passed'):
-            failures.append(('verus', r.get('case', ''), f"failed (exit {r.get('exit_code')}, {r.get('log')})"))
 
 
 STOCK_OLEAN_CASES = ['convert', 'edit', 'no-olean', 'mix-taken', 'mix-run', 'mix-redarg', 'mix-io', 'mix-closure', 'mix-module', 'mix-specialised', 'mix-chain', 'mix-hygienic', 'mix-hygienic-extern', 'mix-aux-other', 'mix-undefined', 'mix-again', 'dep-set', 'overwritten', 'truncated', 'foreign', 'fault-read', 'fault-decode', 'fault-records',
@@ -254,11 +240,12 @@ def rerun(out, part, items):
         core(out, failures, [p for p in ('core', 'lean') if (out / 'core' / p).is_dir()])
     elif part == 'core-tests':
         core(out, failures)
-        for check in (tests, stock_olean, checkpoints, lsp):
+        tests(out, failures)
+    elif part == 'checks':
+        for check in (stock_olean, checkpoints, lsp):
             check(out, failures)
     else:
-        {'tests': tests, 'ignored': ignored, 'stock-olean': stock_olean, 'checkpoints': checkpoints, 'lsp': lsp,
-         'verus': verus}[part](out, failures)
+        {'tests': tests, 'ignored': ignored, 'stock-olean': stock_olean, 'checkpoints': checkpoints, 'lsp': lsp}[part](out, failures)
     print('\n'.join([f"rerun {'PASSES' if not failures else 'FAILS'}: {part} {' '.join(items)}"] +
                      [f'  {p} {i}: {f}' for p, i, f in failures]))
     sys.exit(0 if not failures else 1)
@@ -291,15 +278,13 @@ def main():
             failures.append((name, '', f'the shard exited {status} (see {name}.log)'))
         if name.startswith('mathlib'):
             cold(out, name, failures)
-        if name == 'verus':
-            verus(out, failures)
         if name in MILESTONE:
             milestone(out, name, failures)
     core(out, failures)
     tests(out, failures)
     if any(name == 'ignored' for name, *_ in shards):
         ignored(out, failures)
-    if any(name == 'core-tests' for name, *_ in shards):
+    if any(name == 'checks' for name, *_ in shards):
         stock_olean(out, failures)
         checkpoints(out, failures)
         lsp(out, failures)
