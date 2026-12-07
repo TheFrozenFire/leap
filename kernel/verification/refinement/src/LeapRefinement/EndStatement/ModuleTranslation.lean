@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.EndStatement.ModuleJournal
 public import LeapRefinement.Decode
+public import LeapRefinement.EndStatement.Statement
 public import ModuleTheory.Cuts
 
 /-!
@@ -141,5 +142,72 @@ def recordN (q : SubmittedRecord) : RecordView Nat where
 def historyN : HistoryCut → Leap.ModuleTheory.ModuleHistory Nat
   | .fresh e => .fresh e
   | .snoc h q => .submitted (historyN h) (recordN q)
+
+/-! ### Acquisitions -/
+
+open ModuleWire in
+/-- A directory block's group as the replay block's tag. -/
+def groupTagN : BlockGroup → Fin 5
+  | .single => 0
+  | .«inductive» => 1
+  | .«unsafe» => 2
+  | .«partial» => 3
+  | .bootstrapInductive => 4
+
+/-- The display of an installed key in view data `views`: its copy's display, else the key itself
+(`committed_display_name`, `parse/views.rs:921-923`). The replay registers each member's directory display there
+(`artifact/decls.rs:713,740`, `parse/views.rs:420-455`). -/
+noncomputable def displayN (views : ViewData) (key : U32) : Nat := by
+  classical
+  exact if h : ∃ d, lookupU32Key views.copy_of key = Result.ok (some d) then (Classical.choose h).val else key.val
+
+/-- The qualified section of an acquisition. -/
+def AcquisitionRecord.sectionId (a : AcquisitionRecord) : ModuleWire.SectionId :=
+  ⟨a.arg.«name», a.arg.toolchain, a.digest⟩
+
+open ModuleWire in
+/-- The replay blocks of an acquisition from its decoded directory: block `bi` of the directory, its members at
+consecutive declaration addresses from `start`, each with the installed row in directory order at that position,
+its receiver placement at the import event, its key, its display and the cells after the import. -/
+noncomputable def replayBlocksN (a : AcquisitionRecord) (rows : List (U32 × env.Decl)) :
+    Nat → Nat → List DirBlock → List (ReplayBlock Nat)
+  | _, _, [] => []
+  | bi, start, blk :: bs =>
+    { epoch := a.input
+      importEvent := a.event
+      sectionId := a.sectionId
+      blockIndex := bi
+      groupTag := groupTagN blk.group
+      rows := (List.range blk.members.length).filterMap fun m => (rows[start + m]?).map fun r =>
+        { address := ⟨a.sectionId, .decl, start + m⟩
+          blockIndex := bi
+          memberIndex := m
+          addressMember := ⟨blk.digest, m.toUInt32⟩
+          atReceiver := ⟨a.input, a.event, start + m⟩
+          display := displayN a.views r.1
+          key := r.1.val
+          installed := rowN r.2
+          cells := cellsN a.delta.postArenas } } ::
+      replayBlocksN a rows (bi + 1) (start + blk.members.length) bs
+
+/-- An acquisition as the module theory's: its event, receiver epoch, module, section, bytes, tag and the replay
+blocks of its decoded directory over its rows in directory order. -/
+noncomputable def acquisitionN (a : AcquisitionRecord) : Acquisition Nat where
+  epoch := a.input
+  event := a.event
+  moduleIndex := a.arg.index.val
+  sectionId := a.sectionId
+  bytes := a.bytes
+  returnedTag := a.tag
+  blocks := match ModuleWire.decodeSection a.bytes with
+    | some recs => replayBlocksN a a.orderedRows 0 0 recs.directory
+    | none => []
+
+/-- A module history as the module theory's: a session history's records, an import's acquisition, and the
+submissions settled after it. -/
+noncomputable def moduleHistoryN : Leap.EndStatement.ModuleHistory → Leap.ModuleTheory.ModuleHistory Nat
+  | .base h => historyN h
+  | .imported pred a suffix =>
+    suffix.foldl (fun h q => .submitted h (recordN q)) (.imported (moduleHistoryN pred) (acquisitionN a))
 
 end Leap.EndStatement

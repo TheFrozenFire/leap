@@ -52,7 +52,7 @@ structure AcquisitionRecord where
   delta : RowDelta
   views : ViewData
 
-/-- The registry entry of module `index` in the view data `views` (`views.artifacts`, `artifact/mod.rs:330`). -/
+/-- The registry entry of module `index` in the view data `views` (`views.artifacts`, which a commit and an import insert at `module.index`, `artifact/mod.rs:281,336`). -/
 noncomputable def registryEntry (views : ViewData) (index : U32) : Option parse.artifact.Installed := by
   classical
   exact if h : ∃ e, storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
