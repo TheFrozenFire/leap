@@ -9,8 +9,8 @@
 # needs building once per main head (the full suites: all of Mathlib and Lean core, every Lean test, the elaborator's
 # unit tests) comes from the central lanes, the nightly and validation of each main head, not from a landing: validation runs the fixture suite
 # (elab/tests/checkpoints.rs) and the unit tests on each validated head. If main moves, merges again and repeats the
-# compile check (every target, the tests included) when the new commits change source or build files; the first merge
-# gets it too. Speed and memory are not landing checks: validation
+# compile check (every target, the tests included) when the new commits change source or build files, while the CI
+# runs too, so that a passing CI pushes at once; the first merge gets it too. Speed and memory are not landing checks: validation
 # measures each batch of landings, and its bisector names the commit behind a regression.
 # Main never expects shared data that no published generation has, and a landing never holds the shared data's write
 # lock (shared-write's) while it waits for a VM: what its candidate reads that main's generation does not have is made
@@ -39,20 +39,6 @@
 set -euo pipefail
 # A caller's temporary directory may be gone or not ours (an agent harness's, removed on its restart): /tmp then.
 [ -d "${TMPDIR:-/tmp}" ] && [ -w "${TMPDIR:-/tmp}" ] || export TMPDIR=/tmp
-# `land warm` resumes the stopped gate VMs in the background and returns at once, so that a landing submitted within
-# the next 30 minutes (stop_idle's gate window) finds them up: a worker runs it when it starts its last test before
-# landing. Within 20 minutes of another warm it does nothing.
-if [ "${1:-}" = warm ]; then
-  . "$(dirname "$(readlink -f "$0")")/lib.sh"
-  if [ -n "$(find "$R/gate-warm" -mmin -20 2> /dev/null)" ]; then echo "land warm: gate VMs warmed in the last 20 minutes"; exit 0; fi
-  touch "$R/gate-warm"
-  for id in $(awk '$2 == "gate" {print $1}' "$R/pool.tsv"); do
-    [ -e "$R/stopped/$id" ] || continue
-    echo "land warm: resuming $id"
-    (vm_resume "$id" > /dev/null 2>&1 &)
-  done
-  exit 0
-fi
 case ${1:-} in submit|status|logs|wait|cancel) exec "$(dirname "$(readlink -f "$0")")/remote-job" "${1/#submit/submit-land}" "${@:2}" ;; esac
 [ -n "${REMOTE_VM:-}" ] ||
   { echo "land runs on your own VM: REMOTE_VM=<your VM> bench/remote/land (~/code/leap-scratch/remote/vms.tsv lists it)" >&2; exit 2; }
@@ -219,7 +205,7 @@ enter() { local now; now=$(date +%s); timings+=("$step=$((now - step_since))"); 
 regenerated= published= late= pushed=
 # kill_tree PID: stop process PID and its descendants (a staging's remote-runs, which stop their jobs on the VMs).
 kill_tree() { local c; for c in $(ps -o pid= --ppid "$1"); do kill_tree "$c"; done; kill "$1" 2> /dev/null || true; }
-trap 'status=$?; rm -f "$err"; [ -z "${staging:-}" ] || kill_tree "$staging"; timings+=("$step=$(( $(date +%s) - step_since ))"); if [ -n "$regenerated" ] && [ -z "$published" ]; then if [ -n "$pushed" ]; then echo "land: main has the push, but its shared data generation is not published (above): publish it with (source bench/remote/lib.sh && shared_commit \"land ${head:0:12}\")" >&2; else echo "land: putting the shared data back to its published generation" >&2; (source "$remote/lib.sh" && shared_restore && shared_discard); fi; fi
+trap 'status=$?; rm -f "$err" ${kept:+"$kept" "$kept.log"}; [ -z "${staging:-}" ] || kill_tree "$staging"; [ -z "${keeping:-}" ] || kill_tree "$keeping"; timings+=("$step=$(( $(date +%s) - step_since ))"); if [ -n "$regenerated" ] && [ -z "$published" ]; then if [ -n "$pushed" ]; then echo "land: main has the push, but its shared data generation is not published (above): publish it with (source bench/remote/lib.sh && shared_commit \"land ${head:0:12}\")" >&2; else echo "land: putting the shared data back to its published generation" >&2; (source "$remote/lib.sh" && shared_restore && shared_discard); fi; fi
   jq -nc --argjson start "$started" --argjson end "$(date +%s)" --argjson status "$status" --arg candidate "$candidate" \
     --arg branch "$branch" --arg vm "$REMOTE_VM" --arg landed "$landed" --arg step "$step" --arg ci "$ci" --arg timings "${timings[*]}" \
     "{start: \$start, end: \$end, status: \$status, candidate: \$candidate, branch: \$branch, vm: \$vm, landed: \$landed, step: \$step, ci: \$ci, steps: (\$timings | split(\" \") | map(select(length > 0) | split(\"=\")) | reduce .[] as \$t ({}; .[\$t[0]] += (\$t[1] | tonumber)))}" \
@@ -324,8 +310,32 @@ if [ "$(fingerprint "$head")" != "$(fingerprint "$checked")" ]; then
   stage &
   staging=$!
 fi
+# While the CI runs, the candidate keeps up with main (keep_up, in the background): each main that moved is merged into
+# it and, when its new commits change sources, compile-checked on the VM, so that a passing CI pushes the newest such
+# merge at once ($kept: its head and the main it merged; keep_up's log in $kept.log).
+kept=$(mktemp)
+keep_up() {
+  local before
+  while sleep 60; do
+    git fetch -q origin
+    [ "$(git rev-parse origin/main)" != "$checked" ] || continue
+    before=$checked
+    merge
+    ! git diff --name-only "$before" "$checked" | grep -qE "$sources" || check
+    printf '%s %s\n' "$head" "$checked" > "$kept"
+  done
+}
+keep_up 2> "$kept.log" &
+keeping=$!
 guard
 ci=passed
+kill_tree "$keeping"
+keeping=
+if [ -s "$kept" ]; then
+  read -r head checked < "$kept"
+  echo "land: kept up with main during the CI: ${head:0:10}, merged with main at ${checked:0:10}" >&2
+fi
+rm -f "$kept" "$kept.log"
 if [ -n "$staging" ]; then
   enter shared
   wait "$staging" || exit 1
