@@ -9,11 +9,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::io::Read;
 use std::num::NonZeroUsize;
 
-/// Exporters normally number records consecutively from zero. Store that
-/// prefix directly; arbitrary sparse and unbounded indices keep their exact
-/// original keys in the fallback map. No input index controls an allocation.
+/// Exporters normally number records consecutively from zero, and almost every
+/// export index maps to the identical internal handle. Keep that identity
+/// prefix implicitly, any non-identity dense suffix in `dense`, and arbitrary
+/// sparse/unbounded keys in `sparse`. No input index controls an allocation.
 #[derive(Default)]
 struct IndexMap {
+    identity: usize,
     dense: Vec<u32>,
     sparse: FxHashMap<Index, u32>,
     undo: Option<IndexUndo>,
@@ -26,35 +28,74 @@ struct IndexUndo {
     checkpoints: Vec<(usize, usize, usize)>,
 }
 impl IndexMap {
-    fn get(&self, index: &Index) -> Option<&u32> {
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.identity + self.dense.len()
+    }
+    #[cold]
+    fn materialize_identity(&mut self) {
+        if self.identity == 0 {
+            return;
+        }
+        let mut dense = Vec::with_capacity(self.identity + self.dense.len());
+        let mut i = 0usize;
+        while i < self.identity {
+            dense.push(i as u32);
+            i += 1;
+        }
+        dense.extend_from_slice(&self.dense);
+        self.dense = dense;
+        self.identity = 0;
+    }
+    fn get(&self, index: &Index) -> Option<u32> {
         if let Index::Small(n) = index
             && let Ok(n) = usize::try_from(*n)
-            && let Some(value) = self.dense.get(n)
         {
-            return Some(value);
+            if n < self.identity {
+                return Some(n as u32);
+            }
+            if let Some(&value) = self.dense.get(n - self.identity) {
+                return Some(value);
+            }
         }
-        self.sparse.get(index)
+        self.sparse.get(index).copied()
     }
     fn contains_key(&self, index: &Index) -> bool {
         self.get(index).is_some()
+    }
+    #[inline(always)]
+    fn push_fresh(&mut self, value: u32) {
+        if self.dense.is_empty() && value as usize == self.identity {
+            self.identity += 1;
+        } else {
+            self.dense.push(value);
+        }
     }
     fn insert(&mut self, index: Index, value: u32) {
         if let Index::Small(n) = &index
             && let Ok(n) = usize::try_from(*n)
         {
-            if n < self.dense.len() {
-                if let Some(undo) = &mut self.undo {
-                    if n < undo.dense { undo.replacements.push((n, self.dense[n])); }
+            let len = self.len();
+            if n < len {
+                if n < self.identity {
+                    if value as usize == n {
+                        return;
+                    }
+                    self.materialize_identity();
                 }
-                self.dense[n] = value;
+                let off = n - self.identity;
+                if let Some(undo) = &mut self.undo {
+                    if n < undo.dense { undo.replacements.push((n, self.dense[off])); }
+                }
+                self.dense[off] = value;
                 return;
             }
-            if n == self.dense.len() {
+            if n == len {
                 let old = self.sparse.remove(&index);
                 if let Some(undo) = &mut self.undo {
                     if old.is_some() { undo.sparse.push((index, old)); }
                 }
-                self.dense.push(value);
+                self.push_fresh(value);
                 return;
             }
         }
@@ -65,11 +106,12 @@ impl IndexMap {
         }
     }
     fn begin(&mut self) {
+        let len = self.len();
         if let Some(undo) = &mut self.undo {
             undo.checkpoints.push((undo.dense, undo.replacements.len(), undo.sparse.len()));
-            undo.dense = self.dense.len();
+            undo.dense = len;
         } else {
-            self.undo = Some(IndexUndo { dense: self.dense.len(), ..IndexUndo::default() });
+            self.undo = Some(IndexUndo { dense: len, ..IndexUndo::default() });
         }
     }
     fn commit(&mut self) {
@@ -87,9 +129,14 @@ impl IndexMap {
         let (parent_dense, replacements, sparse) = checkpoint.unwrap_or((0, 0, 0));
         while undo.replacements.len() > replacements {
             let (n, value) = undo.replacements.pop().unwrap();
-            self.dense[n] = value;
+            self.dense[n - self.identity] = value;
         }
-        self.dense.truncate(dense);
+        if dense <= self.identity {
+            self.dense.clear();
+            self.identity = dense;
+        } else {
+            self.dense.truncate(dense - self.identity);
+        }
         while undo.sparse.len() > sparse {
             let (key, old) = undo.sparse.pop().unwrap();
             match old {
@@ -103,18 +150,34 @@ impl IndexMap {
             self.undo = None;
         }
     }
+    #[cfg(test)]
+    fn dense_values(&self) -> Vec<u32> {
+        let mut out = Vec::with_capacity(self.len());
+        let mut i = 0usize;
+        while i < self.identity {
+            out.push(i as u32);
+            i += 1;
+        }
+        out.extend_from_slice(&self.dense);
+        out
+    }
 }
 impl IndexMap {
     /// The value of an index numbered in the dense prefix.
-    #[inline]
+    #[inline(always)]
     fn next(&self, n: u64) -> Option<u32> {
-        self.dense.get(usize::try_from(n).ok()?).copied()
+        let n = usize::try_from(n).ok()?;
+        if n < self.identity {
+            Some(n as u32)
+        } else {
+            self.dense.get(n - self.identity).copied()
+        }
     }
     /// Whether `n` is the next index of the dense prefix and no other index
     /// is mapped.
-    #[inline]
+    #[inline(always)]
     fn fresh(&self, n: u64) -> Option<()> {
-        (self.sparse.is_empty() && usize::try_from(n).ok()? == self.dense.len()).then_some(())
+        (self.sparse.is_empty() && usize::try_from(n).ok()? == self.len()).then_some(())
     }
 }
 impl FromIterator<(Index, u32)> for IndexMap {
@@ -188,14 +251,35 @@ pub(crate) struct DeclarationIdentity<'a> {
     pub row: u32,
 }
 
+/// Sentinel passed to `check_dependencies_for` to select the non-job walk (not stored in `DepGraph::owner`).
 const NON_JOB_OWNER: u32 = u32::MAX - 1;
 /// Marker in `DepGraph::owner` for an expression whose dependencies were
 /// checked by a non-job declaration (inductive/quotient) but not yet claimed
 /// by any queued checking job.
 const CHECKED_UNOWNED: u32 = u32::MAX - 2;
+/// Marker in `DepGraph::owner` for a leaf expression (`Bound`, `Sort`, `Local`,
+/// checked `Nat`/`Str`, or a `Const` referring to a non-job declaration)
+/// whose dependencies are verified and which contributes no job edges.
+const NO_DEPS_LEAF: u32 = u32::MAX - 3;
+
+#[inline(always)]
+fn push_job_child(c: Expr, owner_id: u32, dep_graph: &mut DepGraph, todo: &mut Vec<Expr>) {
+    let prev = dep_graph.owner[c as usize];
+    if prev == owner_id || prev == NO_DEPS_LEAF {
+        return;
+    }
+    if prev < NO_DEPS_LEAF {
+        dep_graph.record_edge(prev, owner_id);
+        return;
+    }
+    todo.push(c);
+}
 
 #[derive(Default)]
 struct DepGraph {
+    /// Per-expression mark: `< NO_DEPS_LEAF` is a job index (claiming job for compound nodes,
+    /// declaring job for `Node::Const`); `NO_DEPS_LEAF` is a verified leaf with no job edges;
+    /// `CHECKED_UNOWNED` is a compound node verified by a non-job; `u32::MAX` is unvisited.
     owner: Vec<u32>,
     name_to_job: Vec<u32>,
     stamp: Vec<u32>,
@@ -225,36 +309,23 @@ pub struct Input {
     pub(crate) count: usize,
     threads: NonZeroUsize,
     jobs: Vec<Job>,
-    /// When reading a whole export stream, defer checking until `flush()` so
-    /// the environment maps are never CoW-cloned mid-stream and all jobs can
-    /// be scheduled together in dependency order.
-    defer_submit: bool,
     /// Record job dependency edges during `check_dependencies` while reading a
     /// whole non-transactional export stream, avoiding a second 120M-node walk.
     recording_deps: bool,
     dep_graph: DepGraph,
-    /// The outcomes of the workers of the batch being checked.
-    pending: Vec<Dispatched>,
-    /// The in-flight batch: its jobs and schedule, from which the workers' coverage decides it, and what the cold
-    /// re-check of a failed reordered batch needs.
-    pending_batch: Option<PendingBatch>,
     large_checking_release: bool,
     /// Value stores kept from batch to batch, one per worker.
     stores: Vec<Store>,
-    /// The value store of the term-level checks of one inductive or
-    /// quotient declaration.
-    pub(crate) checks: Store,
+    /// The native verdicts kept across inductive packages, and the engine-known names they were checked with;
+    /// each package allocates and drops its own transient [`Store`] locally.
+    pub(crate) package_verdicts: (crate::nbe::Known, rustc_hash::FxHashMap<Name, bool>),
     /// The native verdicts of the operations of the frozen base this input was thawed from (`snapshot::thaw`), and
     /// the engine-known names they were checked with: no rollback reaches below the base, so they hold for the
     /// input's life wherever it resolves those names alike, and every store it makes starts with them.
     pub(crate) base_verdicts: (crate::nbe::Known, rustc_hash::FxHashMap<Name, bool>),
-    /// The spelling context of what is declared now (`synthetic`), and what it was resolved from: the number of
-    /// spelling installations, the current module and the module view's resolution generation.
+    /// The spelling context of what is declared now (`synthetic`), kept current eagerly on every spelling, view,
+    /// mask or rollback change.
     context: std::sync::Arc<crate::synthetic::Context>,
-    context_source: (u64, Option<u32>, u64),
-    /// Whether the next context needs a new generation even if it resolves every spelling alike: a mask, an
-    /// ownership change or a rollback changed what an unchanged resolution names.
-    context_reset: bool,
     /// The last context generation given.
     generations: u64,
     /// Whether a node's constants were found declared in the current view.
@@ -315,20 +386,16 @@ pub(crate) fn flag(v: Value<'_>, k: &str) -> Result<bool> {
         .as_bool()
         .map_err(|_| format!("expected boolean {k}").into())
 }
-impl Drop for Input {
-    fn drop(&mut self) {
-        if !self.pending.is_empty() && !self.t.leased() {
-            // An unwind left a stand-in where the terms were moved out, so their leases are not this store's: the
-            // workers are joined and nothing is retired.
-            for dispatched in std::mem::take(&mut self.pending) {
-                let _ = dispatched.handle.wait();
-            }
-            self.pending_batch = None;
-            return;
-        }
-        let _ = self.finish();
-    }
+/// Outcome of trying the inline hot compound-expression path on one line.
+enum FastStep {
+    /// Line committed; `bool` is true when more lines follow in the block.
+    Committed(bool),
+    /// Not one of the inline compound tags; try `fast_line_other`.
+    TryOther,
+    /// Matched a compound tag but failed exact parsing; hand to `general_line`.
+    Reject,
 }
+
 impl Input {
     /// An import root's input without declarations (`root`), for a root of no imports.
     pub fn new_root(threads: NonZeroUsize) -> Self {
@@ -376,7 +443,7 @@ impl Input {
     /// outside a transaction, whose rejected declarations the reader still holds.
     pub(crate) fn ensure_quiescent(&self) -> std::io::Result<()> {
         self.ensure_publishes().map_err(|e| std::io::Error::other(e.to_string()))?;
-        if self.jobs.is_empty() && self.pending.is_empty() && self.transaction.is_none() && self.clique.is_none()
+        if self.jobs.is_empty() && self.transaction.is_none() && self.clique.is_none()
             && !self.transaction_failed
         {
             Ok(())
@@ -394,19 +461,14 @@ impl Input {
             count: 0,
             threads,
             jobs: Vec::new(),
-            defer_submit: false,
             recording_deps: false,
             dep_graph: DepGraph::default(),
-            pending: Vec::new(),
-            pending_batch: None,
             large_checking_release: false,
             stores: Vec::new(),
-            checks: Store::default(),
+            package_verdicts: (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
             base_verdicts: (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
-            context: std::sync::Arc::new(crate::synthetic::Context::new(0, [None; crate::synthetic::SPELLINGS.len()])),
-            context_source: (0, None, 0),
-            context_reset: true,
-            generations: 0,
+            context: std::sync::Arc::new(crate::synthetic::Context::new(1, [None; crate::synthetic::SPELLINGS.len()])),
+            generations: 1,
             dependencies: NodeMemo::default(),
             dep_todo: Vec::new(),
             level_param_ids: FxHashMap::default(),
@@ -486,7 +548,6 @@ impl Input {
     pub(crate) fn name(&self, v: Value<'_>) -> Result<Name> {
         self.names
             .get(&index(v)?)
-            .copied()
             .ok_or_else(|| "unknown name index".into())
     }
     pub(crate) fn constant_name(&self, v: Value<'_>) -> Result<Name> {
@@ -504,7 +565,6 @@ impl Input {
     pub(crate) fn expr(&self, v: Value<'_>) -> Result<Expr> {
         self.exprs
             .get(&index(v)?)
-            .copied()
             .ok_or_else(|| "unknown expression index".into())
     }
     pub(crate) fn names(&self, v: Value<'_>) -> Result<Vec<Name>> {
@@ -549,7 +609,6 @@ impl Input {
     #[allow(dead_code)]
     pub(crate) fn read_and_check(mut self, input: impl Read + Send, size: Option<u64>) -> (Result<()>, usize) {
         assert!(self.transaction.is_none(), "read_and_check requires no active transaction");
-        assert!(self.pending.is_empty() && self.pending_batch.is_none(), "read_and_check requires no pending batch");
         let result = self.read_inner(input, size, true);
         (result, self.count)
     }
@@ -571,45 +630,65 @@ impl Input {
             // Real exports spend ~54–56 bytes per expression record (Init 54.1, Mathlib 55.3).
             let nodes = usize::try_from(size / 54).unwrap_or(usize::MAX);
             self.t.reserve(nodes);
-            self.exprs.dense.reserve(nodes);
-            self.names.dense.reserve((nodes / 64).max(64));
             self.env.reserve_for_export(nodes);
         }
-        let mut lines = 0;
+        let mut lines = 0u64;
         let mut doc = crate::json::Document::default();
-        self.defer_submit = true;
+        // In one-shot CLI mode (`drop_ingest`), `release_ingest_tables` drops all term
+        // hints before checking workers start, so skipping leaf hint hashing/insertion
+        // during fast-path import saves the table's build and rehash work. Checks that
+        // run on the commit thread while reading (inductive blocks, quotients, flagged
+        // declarations) also see imported leaves unhinted and construct their own nodes
+        // as needed, matching how compound nodes are already imported unshared.
+        let use_hints = !drop_ingest;
         self.recording_deps = self.transaction.is_none() && self.jobs.is_empty() && self.dependencies.is_empty();
-        let read_result = crate::ingest::lines(input, |line_no, rest| {
-            lines = line_no;
-            if line_no > 1 {
-                if let Some(len) = self.fast_line(rest) {
-                    return Ok(len);
+        let read_result = crate::ingest::blocks(input, |bytes| {
+            let mut rest = bytes;
+            if lines == 0 {
+                lines = 1;
+                let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
+                self.general_line(&mut doc, true, &rest[..len])
+                    .map_err(|e| e.context("line 1"))?;
+                if len >= rest.len() {
+                    return Ok(());
                 }
+                rest = &rest[len + 1..];
+            }
+            loop {
+                if self.fast_lines_block(&mut rest, &mut lines, use_hints) {
+                    return Ok(());
+                }
+                lines += 1;
+                let line_no = lines;
                 // Within a mutual block, the general reader checks the next member.
                 if self.clique.is_none() {
                     if let Some((d, value, theorem, len)) = self.fast_declaration(rest) {
-                        return self
-                            .declaration(d, Some(value), theorem)
-                            .map(|()| len)
-                            .map_err(|e| e.context(&format!("line {line_no}")));
+                        self.declaration(d, Some(value), theorem)
+                            .map_err(|e| e.context(&format!("line {line_no}")))?;
+                        if len >= rest.len() {
+                            return Ok(());
+                        }
+                        rest = &rest[len + 1..];
+                        continue;
                     }
                 }
+                let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
+                self.general_line(&mut doc, false, &rest[..len])
+                    .map_err(|e| e.context(&format!("line {line_no}")))?;
+                if len >= rest.len() {
+                    return Ok(());
+                }
+                rest = &rest[len + 1..];
             }
-            let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
-            self.general_line(&mut doc, line_no == 1, &rest[..len])
-                .map(|()| len)
-                .map_err(|e| e.context(&format!("line {line_no}")))
         });
-        self.defer_submit = false;
         self.recording_deps = false;
         if let Err(late_err) = read_result {
             self.dep_graph = DepGraph::default();
-            if self.jobs.len() >= BATCH {
+            if !self.jobs.is_empty() {
                 if drop_ingest {
                     self.release_ingest_tables();
                 }
-                self.submit(STORE_BYTES)?;
-                self.finish()?;
+                self.check_queued(STORE_BYTES)?;
             }
             return Err(late_err);
         }
@@ -619,11 +698,11 @@ impl Input {
         if std::env::var_os("KERNEL_INDEX_STATS").is_some() {
             eprintln!(
                 "export index counts (dense / sparse): names {} / {}, levels {} / {}, expressions {} / {}",
-                self.names.dense.len(),
+                self.names.len(),
                 self.names.sparse.len(),
-                self.levels.dense.len(),
+                self.levels.len(),
                 self.levels.sparse.len(),
-                self.exprs.dense.len(),
+                self.exprs.len(),
                 self.exprs.sparse.len()
             );
             eprintln!(
@@ -671,6 +750,7 @@ impl Input {
             self.commit(record)
         }
     }
+    #[inline(never)]
     pub(crate) fn commit(&mut self, record: Record<'_>) -> Result<()> {
         self.transaction_ready()?;
         let result = self.commit_inner(record);
@@ -701,62 +781,230 @@ impl Input {
         }
         Ok(None)
     }
-    /// Commit the line at the start of `rest` if it has one of the layouts
-    /// that make up nearly all of an export (applications, binders,
-    /// constants and names, each new and numbered next), without an
-    /// intermediate record: the length of the line. Any other line is left to
-    /// the general reader: `None`, with nothing committed.
+    /// Consume consecutive fast lines (`app`, `forallE`, `lam` inline; rare
+    /// fast records via `fast_line_other`) from `rest`, advancing `rest` and
+    /// `line_no` past each committed line. Returns `true` when the block is
+    /// exhausted, or `false` with `rest` at the first line left to
+    /// `fast_declaration` or `general_line`.
+    #[inline(never)]
+    fn fast_lines_block(&mut self, rest: &mut &[u8], line_no: &mut u64, use_hints: bool) -> bool {
+        let mut bytes = *rest;
+        loop {
+            let mut c = Exact::new(bytes);
+            match self.fast_compound(&mut c) {
+                FastStep::Committed(more) => {
+                    *line_no += 1;
+                    bytes = c.remaining();
+                    if !more {
+                        *rest = bytes;
+                        return true;
+                    }
+                }
+                FastStep::TryOther => {
+                    if let Some((next, more)) = self.fast_line_other(bytes, use_hints) {
+                        *line_no += 1;
+                        bytes = next;
+                        if !more {
+                            *rest = bytes;
+                            return true;
+                        }
+                    } else {
+                        *rest = bytes;
+                        return false;
+                    }
+                }
+                FastStep::Reject => {
+                    *rest = bytes;
+                    return false;
+                }
+            }
+        }
+    }
+    /// Commit a single line if it matches the fast reader (used by unit tests).
+    #[cfg(test)]
     fn fast_line(&mut self, rest: &[u8]) -> Option<usize> {
         let mut c = Exact::new(rest);
-        let len = match rest.get(2)? {
-            b'a' => {
-                c.literal(b"{\"app\":{\"arg\":")?;
-                let a = self.exprs.next(c.natural()?)?;
-                c.literal(b",\"fn\":")?;
-                let f = self.exprs.next(c.natural()?)?;
-                c.literal(b"},\"ie\":")?;
-                let id = c.natural()?;
-                c.literal(b"}")?;
-                let len = c.line_end()?;
-                self.exprs.fresh(id)?;
+        match self.fast_compound(&mut c) {
+            FastStep::Committed(more) => Some(rest.len() - c.remaining().len() - usize::from(more)),
+            FastStep::TryOther => {
+                let (next, more) = self.fast_line_other(rest, true)?;
+                Some(rest.len() - next.len() - usize::from(more))
+            }
+            FastStep::Reject => None,
+        }
+    }
+    /// Hot-path compound expression records (`app`, `forallE`, `lam`), which
+    /// make up ~94% of an export. Kept free of stack arrays and rare arms so
+    /// the block loop runs without spills.
+    #[inline(always)]
+    fn fast_compound(&mut self, c: &mut Exact<'_>) -> FastStep {
+        match c.peek(2) {
+            Some(b'a') => {
+                if c.literal(b"{\"app\":{\"arg\":").is_none() {
+                    return FastStep::Reject;
+                }
+                let Some(raw_a) = c.natural() else { return FastStep::Reject; };
+                if c.literal(b",\"fn\":").is_none() {
+                    return FastStep::Reject;
+                }
+                let Some(raw_f) = c.natural() else { return FastStep::Reject; };
+                if c.literal(b"},\"ie\":").is_none() {
+                    return FastStep::Reject;
+                }
+                let Some(id) = c.natural() else { return FastStep::Reject; };
+                if c.literal(b"}").is_none() {
+                    return FastStep::Reject;
+                }
+                let Some(more) = c.end_of_line() else { return FastStep::Reject; };
+                let Some(a) = self.exprs.next(raw_a) else { return FastStep::Reject; };
+                let Some(f) = self.exprs.next(raw_f) else { return FastStep::Reject; };
+                if self.exprs.fresh(id).is_none() {
+                    return FastStep::Reject;
+                }
                 let e = self.t.import_compound(Node::App(f, a));
-                self.exprs.dense.push(e);
-                len
+                self.exprs.push_fresh(e);
+                FastStep::Committed(more)
             }
-            b'f' => {
-                c.literal(b"{\"forallE\":{\"binderInfo\":")?;
-                c.binder_info()?;
-                let (d, b) = self.binder_fields(&mut c)?;
-                c.literal(b",\"ie\":")?;
-                let id = c.natural()?;
-                c.literal(b"}")?;
-                let len = c.line_end()?;
-                self.exprs.fresh(id)?;
+            Some(b'f') => {
+                if c.literal(b"{\"forallE\":{\"binderInfo\":").is_none()
+                    || c.binder_info().is_none()
+                {
+                    return FastStep::Reject;
+                }
+                let Some((d, b)) = self.binder_fields(c) else { return FastStep::Reject; };
+                if c.literal(b",\"ie\":").is_none() {
+                    return FastStep::Reject;
+                }
+                let Some(id) = c.natural() else { return FastStep::Reject; };
+                if c.literal(b"}").is_none() {
+                    return FastStep::Reject;
+                }
+                let Some(more) = c.end_of_line() else { return FastStep::Reject; };
+                if self.exprs.fresh(id).is_none() {
+                    return FastStep::Reject;
+                }
                 let e = self.t.import_compound(Node::Pi(d, b));
-                self.exprs.dense.push(e);
-                len
+                self.exprs.push_fresh(e);
+                FastStep::Committed(more)
             }
+            Some(b'i') if c.peek(3) == Some(b'e') => {
+                if c.literal(b"{\"ie\":").is_none() {
+                    return FastStep::TryOther;
+                }
+                let Some(id) = c.natural() else { return FastStep::Reject; };
+                if c.peek(2) != Some(b'l') || c.peek(3) != Some(b'a') {
+                    return FastStep::TryOther;
+                }
+                if c.literal(b",\"lam\":{\"binderInfo\":").is_none() || c.binder_info().is_none() {
+                    return FastStep::Reject;
+                }
+                let Some((d, b)) = self.binder_fields(c) else { return FastStep::Reject; };
+                if c.literal(b"}").is_none() {
+                    return FastStep::Reject;
+                }
+                let Some(more) = c.end_of_line() else { return FastStep::Reject; };
+                if self.exprs.fresh(id).is_none() {
+                    return FastStep::Reject;
+                }
+                let e = self.t.import_compound(Node::Lam(d, b));
+                self.exprs.push_fresh(e);
+                FastStep::Committed(more)
+            }
+            _ => FastStep::TryOther,
+        }
+    }
+    /// Outlined fast path for the remaining ~5.5% of export lines (`in`,
+    /// `const`, `letE`, `il`, `proj`, `sort`, `bvar`), returning the remaining
+    /// block slice and whether more lines follow.
+    #[inline(never)]
+    fn fast_line_other<'a>(&mut self, rest: &'a [u8], use_hints: bool) -> Option<(&'a [u8], bool)> {
+        let mut c = Exact::new(rest);
+        let more = match rest.get(2)? {
             b'i' if rest.get(3) == Some(&b'e') => {
                 c.literal(b"{\"ie\":")?;
                 let id = c.natural()?;
-                c.literal(b",\"lam\":{\"binderInfo\":")?;
-                c.binder_info()?;
-                let (d, b) = self.binder_fields(&mut c)?;
+                match c.peek(2)? {
+                    b'l' => {
+                        c.literal(b",\"letE\":{\"body\":")?;
+                        let b = self.exprs.next(c.natural()?)?;
+                        c.literal(b",\"name\":")?;
+                        self.names.next(c.natural()?)?;
+                        c.literal(b",\"nondep\":")?;
+                        if c.literal(b"false").is_none() {
+                            c.literal(b"true")?;
+                        }
+                        c.literal(b",\"type\":")?;
+                        let ty = self.exprs.next(c.natural()?)?;
+                        c.literal(b",\"value\":")?;
+                        let val = self.exprs.next(c.natural()?)?;
+                        c.literal(b"}}")?;
+                        let more = c.end_of_line()?;
+                        self.exprs.fresh(id)?;
+                        let e = self.t.import_node_with_hints(Node::Let(ty, val, b), use_hints);
+                        self.exprs.push_fresh(e);
+                        more
+                    }
+                    b'p' => {
+                        c.literal(b",\"proj\":{\"idx\":")?;
+                        let idx = u32::try_from(c.natural()?).ok()?;
+                        c.literal(b",\"struct\":")?;
+                        let s = self.exprs.next(c.natural()?)?;
+                        c.literal(b",\"typeName\":")?;
+                        let n = self.names.next(c.natural()?)?;
+                        c.literal(b"}}")?;
+                        let more = c.end_of_line()?;
+                        self.exprs.fresh(id)?;
+                        let n = self.visible_constant(n);
+                        let e = self.t.import_node_with_hints(Node::Proj(n, idx, s), use_hints);
+                        self.exprs.push_fresh(e);
+                        more
+                    }
+                    b's' if c.peek(3) == Some(b'o') => {
+                        c.literal(b",\"sort\":")?;
+                        let l = self.levels.next(c.natural()?)?;
+                        c.literal(b"}")?;
+                        let more = c.end_of_line()?;
+                        self.exprs.fresh(id)?;
+                        let e = self.t.import_node_with_hints(Node::Sort(l), use_hints);
+                        self.exprs.push_fresh(e);
+                        more
+                    }
+                    _ => return None,
+                }
+            }
+            b'b' => {
+                c.literal(b"{\"bvar\":")?;
+                let i = u32::try_from(c.natural()?).ok()?;
+                c.literal(b",\"ie\":")?;
+                let id = c.natural()?;
                 c.literal(b"}")?;
-                let len = c.line_end()?;
+                let more = c.end_of_line()?;
                 self.exprs.fresh(id)?;
-                let e = self.t.import_compound(Node::Lam(d, b));
-                self.exprs.dense.push(e);
-                len
+                let e = self.t.import_node_with_hints(Node::Bound(i), use_hints);
+                self.exprs.push_fresh(e);
+                more
             }
             b'c' => {
                 c.literal(b"{\"const\":{\"name\":")?;
                 let n = self.names.next(c.natural()?)?;
                 c.literal(b",\"us\":[")?;
-                let mut us = Vec::new();
+                let mut stack = [0u32; 8];
+                let mut count = 0usize;
+                let mut heap: Option<Vec<Level>> = None;
                 if c.literal(b"]").is_none() {
                     loop {
-                        us.push(self.levels.next(c.natural()?)?);
+                        let lvl = self.levels.next(c.natural()?)?;
+                        if let Some(v) = &mut heap {
+                            v.push(lvl);
+                        } else if count < stack.len() {
+                            stack[count] = lvl;
+                            count += 1;
+                        } else {
+                            let mut v = Vec::with_capacity(16);
+                            v.extend_from_slice(&stack);
+                            v.push(lvl);
+                            heap = Some(v);
+                        }
                         if c.literal(b"]").is_some() {
                             break;
                         }
@@ -766,44 +1014,95 @@ impl Input {
                 c.literal(b"},\"ie\":")?;
                 let id = c.natural()?;
                 c.literal(b"}")?;
-                let len = c.line_end()?;
+                let more = c.end_of_line()?;
                 self.exprs.fresh(id)?;
                 let n = self.visible_constant(n);
-                let e = self.t.import_node(Node::Const(n, us.into()));
-                self.exprs.dense.push(e);
-                len
+                let us = match heap {
+                    Some(v) => v.into(),
+                    None if count == 0 => crate::expr_ast::UniverseArgs::new(Vec::new()),
+                    None => stack[..count].to_vec().into(),
+                };
+                let e = self.t.import_node_with_hints(Node::Const(n, us), use_hints);
+                self.exprs.push_fresh(e);
+                more
+            }
+            b'i' if rest.get(3) == Some(&b'l') => {
+                c.literal(b"{\"il\":")?;
+                let id = c.natural()?;
+                let (l, more) = match c.peek(2)? {
+                    b's' => {
+                        c.literal(b",\"succ\":")?;
+                        let a = self.levels.next(c.natural()?)?;
+                        c.literal(b"}")?;
+                        let more = c.end_of_line()?;
+                        self.levels.fresh(id)?;
+                        (self.t.succ(a), more)
+                    }
+                    b'p' => {
+                        c.literal(b",\"param\":")?;
+                        let a = self.names.next(c.natural()?)?;
+                        c.literal(b"}")?;
+                        let more = c.end_of_line()?;
+                        self.levels.fresh(id)?;
+                        (self.t.level(Univ::Param(a)), more)
+                    }
+                    b'm' => {
+                        c.literal(b",\"max\":[")?;
+                        let x = self.levels.next(c.natural()?)?;
+                        c.literal(b",")?;
+                        let y = self.levels.next(c.natural()?)?;
+                        c.literal(b"]}")?;
+                        let more = c.end_of_line()?;
+                        self.levels.fresh(id)?;
+                        (self.t.level(Univ::Max(x, y)), more)
+                    }
+                    b'i' => {
+                        c.literal(b",\"imax\":[")?;
+                        let x = self.levels.next(c.natural()?)?;
+                        c.literal(b",")?;
+                        let y = self.levels.next(c.natural()?)?;
+                        c.literal(b"]}")?;
+                        let more = c.end_of_line()?;
+                        self.levels.fresh(id)?;
+                        (self.t.level(Univ::IMax(x, y)), more)
+                    }
+                    _ => return None,
+                };
+                self.levels.push_fresh(l);
+                more
             }
             b'i' if rest.get(3) == Some(&b'n') => {
                 c.literal(b"{\"in\":")?;
                 let id = c.natural()?;
-                let (n, len) = if c.literal(b",\"str\":{\"pre\":").is_some() {
+                let (n, more) = if c.literal(b",\"str\":{\"pre\":").is_some() {
                     let pre = self.names.next(c.natural()?)?;
                     c.literal(b",\"str\":")?;
                     let part = c.plain_string()?;
                     c.literal(b"}}")?;
-                    let len = c.line_end()?;
+                    let more = c.end_of_line()?;
                     self.names.fresh(id)?;
                     self.read_name_part(part);
-                    (self.env.str_name(pre, part), len)
+                    (self.env.str_name(pre, part), more)
                 } else {
                     c.literal(b",\"num\":{\"i\":")?;
                     let i = c.natural()?;
                     c.literal(b",\"pre\":")?;
                     let pre = self.names.next(c.natural()?)?;
                     c.literal(b"}}")?;
-                    let len = c.line_end()?;
+                    let more = c.end_of_line()?;
                     self.names.fresh(id)?;
-                    (self.env.num_name(pre, BigUint::from(i)), len)
+                    (self.env.num_name(pre, BigUint::from(i)), more)
                 };
-                self.names.dense.push(n);
-                len
+                self.names.push_fresh(n);
+                more
             }
             _ => return None,
         };
-        Some(len)
+        Some((c.remaining(), more))
     }
     /// The `,"body":…,"name":…,"type":…}` tail of a binder: its domain and
     /// body.
+    #[inline(always)]
     fn binder_fields(&self, c: &mut Exact<'_>) -> Option<(Expr, Expr)> {
         c.literal(b",\"body\":")?;
         let b = self.exprs.next(c.natural()?)?;
@@ -817,19 +1116,16 @@ impl Input {
     fn name_index(&self, i: &Index) -> Result<Name> {
         self.names
             .get(i)
-            .copied()
             .ok_or_else(|| "unknown name index".into())
     }
     fn level_index(&self, i: &Index) -> Result<Level> {
         self.levels
             .get(i)
-            .copied()
             .ok_or_else(|| "unknown universe index".into())
     }
     fn expr_index(&self, i: &Index) -> Result<Expr> {
         self.exprs
             .get(i)
-            .copied()
             .ok_or_else(|| "unknown expression index".into())
     }
     fn name_record(&mut self, id: Index, prefix: Index, part: NamePart) -> Result<()> {
@@ -925,6 +1221,7 @@ impl Input {
     }
     /// Add a declaration record (anything but a name, universe or
     /// expression record).
+    #[inline(never)]
     pub(crate) fn record(&mut self, v: Value<'_>) -> Result<()> {
         self.ensure_reads()?;
         if !v.is_object() {
@@ -989,7 +1286,6 @@ impl Input {
         }
     }
     pub(crate) fn finish_package(&mut self, result: Result<()>) -> Result<()> {
-        self.checks.reset_keeping_verdicts();
         result?;
         self.count += 1;
         Ok(())
@@ -1187,10 +1483,11 @@ impl Input {
                 crate::env::Identity::Body { value, theorem }
             }));
         }
+        // The reference checks a declaration before adding it, so its check resolves spellings without it.
+        let context = self.context();
+        validate_signature(&mut self.t, &self.env, &context, &d)?;
         if uninterpreted {
-            let context = self.context();
-            crate::builtins::validate(&mut self.t, &self.env, &context, &d)?;
-            self.env.insert(d)?;
+            self.insert_decl(d)?;
             self.count += 1;
             return Ok(());
         }
@@ -1203,13 +1500,8 @@ impl Input {
             self.dep_graph.name_to_job[name_idx] = job_idx;
         }
         let d = std::sync::Arc::new(d);
-        // The reference checks a safe declaration before adding it, so its check resolves spellings without it.
-        let context = self.context();
-        self.env.insert_arc(std::sync::Arc::clone(&d))?;
+        self.insert_decl_arc(std::sync::Arc::clone(&d))?;
         self.jobs.push(Job { decl: d, value, theorem, limits: crate::limits::Limits::declaring(), context });
-        if !self.defer_submit && self.jobs.len() >= BATCH {
-            self.submit(STORE_BYTES)?;
-        }
         self.count += 1;
         Ok(())
     }
@@ -1238,7 +1530,7 @@ impl Input {
             crate::builtins::validate(&mut self.t, &self.env, &context, d)?;
         }
         for (d, _) in decls {
-            self.env.insert(d)?;
+            self.insert_decl(d)?;
             self.count += 1;
         }
         Ok(())
@@ -1286,11 +1578,28 @@ impl Input {
         self.param_todo.clear();
         self.param_marked.clear();
         self.param_todo.push(root);
+        #[inline(always)]
+        fn is_poly(
+            meta_slice: &[crate::scope_backend::Meta],
+            t_meta: &crate::verified_arena::Arena<crate::scope_backend::Meta>,
+            e: Expr,
+        ) -> bool {
+            let idx = e as usize;
+            if idx < meta_slice.len() {
+                meta_slice[idx].polymorphic
+            } else {
+                t_meta[idx].polymorphic
+            }
+        }
         let mut ok = true;
         let mut overflow = false;
+        let t_nodes = &self.t.nodes;
+        let t_meta = &self.t.meta;
+        let nodes_slice = t_nodes.unfrozen_tail();
+        let meta_slice = t_meta.unfrozen_tail();
         while let Some(e) = self.param_todo.pop() {
             let idx = e as usize;
-            if !self.t.meta[idx].polymorphic {
+            if !is_poly(meta_slice, t_meta, e) {
                 continue;
             }
             let prev = self.expr_param_ok.get(idx);
@@ -1299,7 +1608,12 @@ impl Input {
             }
             self.expr_param_ok.replace(idx, mask_id);
             self.param_marked.push((e, prev));
-            match &self.t.nodes[idx] {
+            let node = if idx < nodes_slice.len() {
+                &nodes_slice[idx]
+            } else {
+                &t_nodes[idx]
+            };
+            match node {
                 Node::Sort(l) => {
                     let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, *l);
                     if lm & (1u64 << 63) != 0 {
@@ -1323,15 +1637,17 @@ impl Input {
                     }
                 }
                 Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
-                    self.param_todo.push(*a);
-                    self.param_todo.push(*b);
+                    if is_poly(meta_slice, t_meta, *a) { self.param_todo.push(*a); }
+                    if is_poly(meta_slice, t_meta, *b) { self.param_todo.push(*b); }
                 }
                 Node::Let(a, b, c) => {
-                    self.param_todo.push(*a);
-                    self.param_todo.push(*b);
-                    self.param_todo.push(*c);
+                    if is_poly(meta_slice, t_meta, *a) { self.param_todo.push(*a); }
+                    if is_poly(meta_slice, t_meta, *b) { self.param_todo.push(*b); }
+                    if is_poly(meta_slice, t_meta, *c) { self.param_todo.push(*c); }
                 }
-                Node::Proj(_, _, a) => self.param_todo.push(*a),
+                Node::Proj(_, _, a) => {
+                    if is_poly(meta_slice, t_meta, *a) { self.param_todo.push(*a); }
+                }
                 _ => {}
             }
         }
@@ -1458,13 +1774,14 @@ impl Input {
     /// Read the theorem or safe definition at the start of `rest`, if its
     /// line has the layout of nearly all of them: the declaration and the
     /// length of the line. Any other line is left to the general reader.
+    #[inline(never)]
     fn fast_declaration(&self, rest: &[u8]) -> Option<(Decl, Expr, bool, usize)> {
         let mut c = Exact::new(rest);
         let theorem = c.literal(b"{\"thm\":{\"all\":[").is_some();
         if !theorem {
             c.literal(b"{\"def\":{\"all\":[")?;
         }
-        self.name_list(&mut c)?;
+        self.skip_name_list(&mut c)?;
         let hints = if theorem {
             None
         } else {
@@ -1495,7 +1812,7 @@ impl Input {
         c.literal(b",\"value\":")?;
         let value = self.exprs.next(c.natural()?)?;
         c.literal(b"}}")?;
-        let len = c.line_end()?;
+        let len = c.line_end(rest.len())?;
         let kind = match hints {
             None => Kind::Opaque,
             Some(hints) => Kind::Definition { value, hints },
@@ -1510,6 +1827,19 @@ impl Input {
             identity: if theorem { Some(std::sync::Arc::new(crate::env::Identity::Body { value, theorem })) } else { None },
         };
         Some((d, value, theorem, len))
+    }
+    /// Validate a list of dense name indices up to its closing `]` without allocating.
+    fn skip_name_list(&self, c: &mut Exact<'_>) -> Option<()> {
+        if c.literal(b"]").is_some() {
+            return Some(());
+        }
+        loop {
+            self.names.next(c.natural()?)?;
+            if c.literal(b"]").is_some() {
+                return Some(());
+            }
+            c.literal(b",")?;
+        }
     }
     /// The names of a list of dense name indices, up to its closing `]`.
     fn name_list(&self, c: &mut Exact<'_>) -> Option<Vec<Name>> {
@@ -1543,9 +1873,9 @@ impl Input {
         self.dep_todo = todo;
         result
     }
-    /// The index the next queued job takes, below the owner markers `CHECKED_UNOWNED` and `NON_JOB_OWNER`.
+    /// The index the next queued job takes, below the owner markers `NO_DEPS_LEAF`, `CHECKED_UNOWNED` and `NON_JOB_OWNER`.
     fn next_job_index(&self) -> u32 {
-        assert!(self.jobs.len() < CHECKED_UNOWNED as usize, "too many queued jobs");
+        assert!(self.jobs.len() < NO_DEPS_LEAF as usize, "too many queued jobs");
         self.jobs.len() as u32
     }
     /// Check dependencies while recording job ownership and dependency edges
@@ -1561,16 +1891,20 @@ impl Input {
             if root_prev != u32::MAX {
                 return Ok(());
             }
-        } else if root_prev == owner_id {
+        } else if root_prev == owner_id || root_prev == NO_DEPS_LEAF {
             return Ok(());
-        } else if root_prev < CHECKED_UNOWNED && !matches!(self.t.nodes[root as usize], Node::Const(..)) {
+        } else if root_prev < NO_DEPS_LEAF {
             self.dep_graph.record_edge(root_prev, owner_id);
             return Ok(());
         }
         let mut todo = std::mem::take(&mut self.dep_todo);
         todo.clear();
         todo.push(root);
-        let result = self.check_dependencies_for_loop(&mut todo, owner_id, is_job);
+        let result = if is_job {
+            self.check_dependencies_job(&mut todo, owner_id)
+        } else {
+            self.check_dependencies_non_job(&mut todo)
+        };
         self.dep_todo = todo;
         result
     }
@@ -1620,110 +1954,184 @@ impl Input {
         }
         Ok(())
     }
-    /// `check_dependencies_for` on its worklist `todo`.
-    fn check_dependencies_for_loop(&mut self, todo: &mut Vec<Expr>, owner_id: u32, is_job: bool) -> Result<()> {
+    /// `check_dependencies_for` on its worklist `todo` for a non-job declaration.
+    fn check_dependencies_non_job(&mut self, todo: &mut Vec<Expr>) -> Result<()> {
         while let Some(e) = todo.pop() {
             let idx = e as usize;
-            let prev = self.dep_graph.owner[idx];
-            if !is_job {
-                if prev != u32::MAX {
-                    continue;
-                }
-                match self.t.nodes[idx] {
-                    Node::Const(n, _) => {
-                        self.get_dependency(n)?;
-                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                    }
-                    Node::Proj(n, _, a) => {
-                        self.get_dependency(n)?;
-                        self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                        todo.push(a);
-                    }
-                    Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                        self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                        todo.push(a);
-                        todo.push(b);
-                    }
-                    Node::Let(a, b, c) => {
-                        self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                        todo.push(a);
-                        todo.push(b);
-                        todo.push(c);
-                    }
-                    Node::Nat(_) => {
-                        self.literal_dependencies(&NAT_LITERAL_NAMES)?;
-                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                    }
-                    Node::Str(_) => {
-                        self.string_literal_support()?;
-                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                    }
-                    _ => {}
-                }
-                continue;
-            }
-            if prev == owner_id {
+            if self.dep_graph.owner[idx] != u32::MAX {
                 continue;
             }
             match self.t.nodes[idx] {
                 Node::Const(n, _) => {
-                    if prev == u32::MAX {
-                        self.get_dependency(n)?;
-                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                    }
-                    if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
-                        self.dep_graph.record_edge(dep, owner_id);
-                    }
+                    self.get_dependency(n)?;
+                    let dep = self.dep_graph.name_to_job.get(n as usize).copied().unwrap_or(u32::MAX);
+                    self.dep_graph.owner[idx] = if dep < NO_DEPS_LEAF { dep } else { NO_DEPS_LEAF };
                 }
                 Node::Proj(n, _, a) => {
-                    if prev < CHECKED_UNOWNED {
-                        self.dep_graph.record_edge(prev, owner_id);
-                        continue;
+                    self.get_dependency(n)?;
+                    self.dep_graph.owner[idx] = CHECKED_UNOWNED;
+                    if self.dep_graph.owner[a as usize] == u32::MAX {
+                        todo.push(a);
                     }
-                    if prev == u32::MAX {
-                        self.get_dependency(n)?;
-                    }
-                    self.dep_graph.owner[idx] = owner_id;
-                    if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
-                        self.dep_graph.record_edge(dep, owner_id);
-                    }
-                    todo.push(a);
                 }
                 Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                    if prev < CHECKED_UNOWNED {
-                        self.dep_graph.record_edge(prev, owner_id);
-                        continue;
+                    self.dep_graph.owner[idx] = CHECKED_UNOWNED;
+                    if self.dep_graph.owner[a as usize] == u32::MAX {
+                        todo.push(a);
                     }
-                    self.dep_graph.owner[idx] = owner_id;
-                    todo.push(a);
-                    todo.push(b);
+                    if self.dep_graph.owner[b as usize] == u32::MAX {
+                        todo.push(b);
+                    }
                 }
                 Node::Let(a, b, c) => {
-                    if prev < CHECKED_UNOWNED {
-                        self.dep_graph.record_edge(prev, owner_id);
-                        continue;
+                    self.dep_graph.owner[idx] = CHECKED_UNOWNED;
+                    if self.dep_graph.owner[a as usize] == u32::MAX {
+                        todo.push(a);
                     }
-                    self.dep_graph.owner[idx] = owner_id;
-                    todo.push(a);
-                    todo.push(b);
-                    todo.push(c);
+                    if self.dep_graph.owner[b as usize] == u32::MAX {
+                        todo.push(b);
+                    }
+                    if self.dep_graph.owner[c as usize] == u32::MAX {
+                        todo.push(c);
+                    }
                 }
                 Node::Nat(_) => {
-                    if prev == u32::MAX {
-                        self.literal_dependencies(&NAT_LITERAL_NAMES)?;
-                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                    }
+                    self.literal_dependencies(&NAT_LITERAL_NAMES)?;
+                    self.dep_graph.owner[idx] = NO_DEPS_LEAF;
                 }
                 Node::Str(_) => {
-                    if prev == u32::MAX {
-                        self.string_literal_support()?;
-                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                    }
+                    self.string_literal_support()?;
+                    self.dep_graph.owner[idx] = NO_DEPS_LEAF;
                 }
-                _ => {}
+                _ => {
+                    self.dep_graph.owner[idx] = NO_DEPS_LEAF;
+                }
             }
         }
         Ok(())
+    }
+    /// `check_dependencies_for` on its worklist `todo` for a queued job `owner_id`.
+    fn check_dependencies_job(&mut self, todo: &mut Vec<Expr>, owner_id: u32) -> Result<()> {
+        enum SlowDep {
+            Const(Name),
+            Proj(Name, Expr),
+            Nat,
+            Str,
+        }
+        #[inline(always)]
+        fn step(
+            idx: usize,
+            node: &Node,
+            owner_id: u32,
+            dep_graph: &mut DepGraph,
+            todo: &mut Vec<Expr>,
+        ) -> Option<SlowDep> {
+            match node {
+                Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                    let (a, b) = (*a, *b);
+                    dep_graph.owner[idx] = owner_id;
+                    push_job_child(a, owner_id, dep_graph, todo);
+                    push_job_child(b, owner_id, dep_graph, todo);
+                    None
+                }
+                Node::Let(a, b, c) => {
+                    let (a, b, c) = (*a, *b, *c);
+                    dep_graph.owner[idx] = owner_id;
+                    push_job_child(a, owner_id, dep_graph, todo);
+                    push_job_child(b, owner_id, dep_graph, todo);
+                    push_job_child(c, owner_id, dep_graph, todo);
+                    None
+                }
+                Node::Const(n, _) => Some(SlowDep::Const(*n)),
+                Node::Proj(n, _, a) => Some(SlowDep::Proj(*n, *a)),
+                Node::Nat(_) => Some(SlowDep::Nat),
+                Node::Str(_) => Some(SlowDep::Str),
+                _ => {
+                    dep_graph.owner[idx] = NO_DEPS_LEAF;
+                    None
+                }
+            }
+        }
+        loop {
+            let nodes = self.t.nodes.unfrozen_tail();
+            let slow: Option<(usize, u32, SlowDep)> = if !nodes.is_empty() {
+                let dep_graph = &mut self.dep_graph;
+                let mut hit = None;
+                while let Some(e) = todo.pop() {
+                    let idx = e as usize;
+                    let prev = dep_graph.owner[idx];
+                    if prev == owner_id || prev == NO_DEPS_LEAF {
+                        continue;
+                    }
+                    if prev < NO_DEPS_LEAF {
+                        dep_graph.record_edge(prev, owner_id);
+                        continue;
+                    }
+                    if let Some(kind) = step(idx, &nodes[idx], owner_id, dep_graph, todo) {
+                        hit = Some((idx, prev, kind));
+                        break;
+                    }
+                }
+                hit
+            } else {
+                let mut hit = None;
+                while let Some(e) = todo.pop() {
+                    let idx = e as usize;
+                    let prev = self.dep_graph.owner[idx];
+                    if prev == owner_id || prev == NO_DEPS_LEAF {
+                        continue;
+                    }
+                    if prev < NO_DEPS_LEAF {
+                        self.dep_graph.record_edge(prev, owner_id);
+                        continue;
+                    }
+                    if let Some(kind) = step(idx, &self.t.nodes[idx], owner_id, &mut self.dep_graph, todo) {
+                        hit = Some((idx, prev, kind));
+                        break;
+                    }
+                }
+                hit
+            };
+            let Some((idx, prev, kind)) = slow else {
+                return Ok(());
+            };
+            match kind {
+                SlowDep::Const(n) => {
+                    if prev == u32::MAX {
+                        self.get_dependency(n)?;
+                    }
+                    let dep = self.dep_graph.name_to_job.get(n as usize).copied().unwrap_or(u32::MAX);
+                    if dep < NO_DEPS_LEAF {
+                        self.dep_graph.owner[idx] = dep;
+                        self.dep_graph.record_edge(dep, owner_id);
+                    } else {
+                        self.dep_graph.owner[idx] = NO_DEPS_LEAF;
+                    }
+                }
+                SlowDep::Proj(n, a) => {
+                    if prev == u32::MAX {
+                        self.get_dependency(n)?;
+                    }
+                    self.dep_graph.owner[idx] = owner_id;
+                    if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
+                        self.dep_graph.record_edge(dep, owner_id);
+                    }
+                    push_job_child(a, owner_id, &mut self.dep_graph, todo);
+                }
+                SlowDep::Nat => {
+                    if prev == u32::MAX {
+                        self.literal_dependencies(&NAT_LITERAL_NAMES)?;
+                    }
+                    self.dep_graph.owner[idx] = NO_DEPS_LEAF;
+                }
+                SlowDep::Str => {
+                    if prev == u32::MAX {
+                        self.string_literal_support()?;
+                    }
+                    self.dep_graph.owner[idx] = NO_DEPS_LEAF;
+                }
+            }
+        }
     }
     fn mark_dependency(&mut self, e: Expr) -> bool {
         let old = self.dependencies.replace(e as usize, true);
@@ -1789,26 +2197,18 @@ impl Input {
         }
         Ok(())
     }
-    /// Settle the pending batch: `Ok` only when its workers checked and accepted every job. The input stands failed
-    /// while the batch is settled, so that an unwind out of it leaves the input failed, and a returned verdict restores
-    /// the state from before; a returned `Err` does not itself fail the input, the caller's `transaction_result` does.
-    fn finish(&mut self) -> Result<()> {
-        // The batch is taken before anything can unwind out of here; until a verdict is returned the input stands
-        // failed, so that an unwind leaves it failed.
-        let failed = std::mem::replace(&mut self.transaction_failed, true);
-        let r = self.settle_batch();
-        self.transaction_failed = failed;
-        r
-    }
-    /// Join the batch's workers and decide it: `Ok` only when every worker returned normally without a failure and
-    /// together covered every job. A panic or a dead worker is reported over any ordinary failure.
-    fn settle_batch(&mut self) -> Result<()> {
-        let batch = self.pending_batch.take();
+    /// Join a batch's workers and decide it: `Ok` only when every worker returned normally without a
+    /// failure and together covered every job exactly once. A panic or a dead worker is reported over
+    /// any ordinary failure.
+    fn settle_batch(&mut self, dispatched: Vec<Dispatched>, batch: Batch) -> Result<()> {
+        let job_count = batch.jobs.len();
         // The original indices some worker returned as checked.
-        let mut seen = vec![false; batch.as_ref().map_or(0, |b| b.jobs.len())];
+        let mut seen = vec![false; job_count];
+        let mut covered_count = 0usize;
+        let mut coverage_ok = true;
         let mut earliest: Option<(usize, crate::error::Error)> = None;
         let mut panic: Option<(usize, crate::error::Error)> = None;
-        for Dispatched { handle, lease } in std::mem::take(&mut self.pending) {
+        for Dispatched { handle, lease } in dispatched {
             let received = handle.wait().ok();
             // The worker's value or disconnect came: its fork is gone.
             self.t.retire(lease);
@@ -1820,26 +2220,30 @@ impl Input {
             if let Some(failure) = failure {
                 keep_earliest(if lost { &mut panic } else { &mut earliest }, failure);
             }
-            let order = &batch.as_ref().expect("a worker runs for a pending batch").order;
-            assert!(covered_indices(order, &covered, &mut seen), "a worker covered positions outside its schedule");
+            match covered_indices(&batch.order, &covered, &mut seen) {
+                Some(n) => covered_count += n,
+                None => coverage_ok = false,
+            }
         }
         let verdict = match (panic, earliest) {
             (Some((_, err)), _) => Err(err),
             (None, None) => {
-                assert!(seen.iter().all(|&s| s), "accepted batch with unverified declaration");
-                Ok(())
+                if coverage_ok && covered_count == job_count && seen.iter().all(|&s| s) {
+                    Ok(())
+                } else {
+                    Err("batch coverage mismatch: not every queued declaration was verified exactly once".into())
+                }
             }
-            (None, Some((err_idx, err))) => Err(match &batch {
+            (None, Some((err_idx, err))) => Err(if batch.reordered && err_idx > 0 {
                 // Cold path: re-check any unverified job preceding `err_idx` in original submission order so the
                 // reported error is independent of the reordered schedule and thread count.
-                Some(batch) if batch.reordered && err_idx > 0 => self.recheck(batch, &seen, err_idx).unwrap_or(err),
-                _ => err,
+                self.recheck(&batch, &seen, err_idx).unwrap_or(err)
+            } else {
+                err
             }),
         };
         // The one exit: the batch, with its checking environment, is gone on every verdict.
-        if let Some(batch) = batch {
-            self.release_batch(batch);
-        }
+        self.release_batch(batch);
         verdict.map_err(|mut err| {
             err.import(&mut self.t);
             err
@@ -1847,9 +2251,7 @@ impl Input {
     }
     /// The cold re-check of the jobs of `batch` before `before` that no worker covered, under [`catch_worker`]: the first
     /// failure it finds, a panic included.
-    fn recheck(&mut self, batch: &PendingBatch, seen: &[bool], before: usize) -> Option<crate::error::Error> {
-        // The parser may have built terms since the batch was submitted; its workers are joined, so they freeze.
-        self.t.freeze();
+    fn recheck(&mut self, batch: &Batch, seen: &[bool], before: usize) -> Option<crate::error::Error> {
         let (terms, lease) = self.t.fork_leased();
         let base = terms.checkpoint();
         let store = self.pooled_store();
@@ -1868,8 +2270,7 @@ impl Input {
         found
     }
     /// Return and clear the oversized-store release flag from joined checking
-    /// threads, including those that reported an error. Pending threads are
-    /// counted when they join.
+    /// threads, including those that reported an error.
     pub fn take_large_checking_release(&mut self) -> bool {
         std::mem::take(&mut self.large_checking_release)
     }
@@ -1878,7 +2279,7 @@ impl Input {
     /// and handles survive.
     pub fn release_checking_memory(&mut self) -> Result<()> {
         self.transaction_ready()?;
-        if !self.jobs.is_empty() || !self.pending.is_empty() {
+        if !self.jobs.is_empty() {
             return Err("flush before releasing checking memory".into());
         }
         let mut i = 0;
@@ -1929,12 +2330,12 @@ impl Input {
         }
         operations
     }
-    /// The store of inductive checks for a stage checked in `context`, the current view's (`context`): its values of
-    /// that context's generation only, and its own verdicts and the base's kept only when they were checked with the
-    /// same engine-known names (`Store::for_context`). A stage checks no schemas: an operation without a kept verdict
-    /// is not native in it.
-    pub(crate) fn package_store(&mut self, context: &crate::synthetic::Context) -> Store {
-        let mut store = std::mem::take(&mut self.checks).for_context(context);
+    /// Prepare a package-local store `checks` for a stage checked in `context`: its values of that context's
+    /// generation only, and its own verdicts and the base's kept only when they were checked with the same
+    /// engine-known names (`Store::for_context`). A stage checks no schemas: an operation without a kept verdict is
+    /// not native in it.
+    pub(crate) fn stage_store(&self, checks: &mut Store, context: &crate::synthetic::Context) -> Store {
+        let mut store = std::mem::take(checks).for_context(context);
         if context.known() == self.base_verdicts.0 {
             for (&n, &verdict) in &self.base_verdicts.1 {
                 store.verdicts().entry(n).or_insert(verdict);
@@ -1942,16 +2343,23 @@ impl Input {
         }
         store
     }
-    /// Record in the store of inductive checks, at the start of a package and so on the declarations installed before
-    /// it, the native verdict of each operation the current view resolves that has none (`package_store`), checked in
-    /// the current context (`native::record`), with the operations its schemas build on, found through its
-    /// definition closure.
-    pub(crate) fn record_package_verdicts(&mut self) {
+    /// Build a fresh package-local store at the start of an inductive package, seeded with `package_verdicts` and
+    /// `base_verdicts`, and record the native verdict of each visible operation that has none (`native::record`).
+    pub(crate) fn take_package_store(&mut self) -> Store {
         let context = self.context();
-        let mut store = self.package_store(&context);
+        let (known, verdicts) = std::mem::replace(
+            &mut self.package_verdicts,
+            (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
+        );
+        let mut store = Store::with_verdicts(known, verdicts);
+        store = self.stage_store(&mut store, &context);
         let operations = self.visible_operations();
         crate::native::record(&mut self.t, &self.env, &context, store.verdicts(), &operations);
-        self.checks = store;
+        store
+    }
+    /// Keep the native verdicts recorded by a package-local store, dropping all values and caches.
+    pub(crate) fn return_package_verdicts(&mut self, store: Store) {
+        self.package_verdicts = store.into_verdicts();
     }
     /// Finish all queued declaration checks, reporting the first failing
     /// declaration in submission order, then require every mutual definition
@@ -1959,7 +2367,7 @@ impl Input {
     /// the active checkpoint or discard the input.
     pub fn flush(&mut self) -> Result<()> {
         self.transaction_ready()?;
-        let result = self.submit(STORE_BYTES).and_then(|()| self.finish()).and_then(|()| self.clique_complete());
+        let result = self.check_queued(STORE_BYTES).and_then(|()| self.clique_complete());
         self.transaction_result(result)
     }
     /// Every mutual definition block that was begun has all its members.
@@ -1972,23 +2380,19 @@ impl Input {
             }
         }
     }
-    /// Settle the previous batch, then dispatch the queued jobs as the pending batch, one worker per checking thread.
-    /// The batch stands pending only once every worker was dispatched. When a checking thread cannot start, the
-    /// workers already dispatched are joined before the error returns, so their stores and large-release flag are
-    /// this input's from that return on, as a settled batch's are from its `finish`.
-    fn submit(&mut self, store_budget: usize) -> Result<()> {
-        self.finish()?;
+    /// Check all queued jobs synchronously using a stack-local batch: all workers are joined and
+    /// every term and environment lease is retired before returning.
+    fn check_queued(&mut self, store_budget: usize) -> Result<()> {
         if self.jobs.is_empty() {
             return Ok(());
         }
-        // From the first fork to the installed batch the input stands failed, so that only an unwind leaves it so.
-        let failed = std::mem::replace(&mut self.transaction_failed, true);
-        let r = self.submit_jobs(store_budget);
-        self.transaction_failed = failed;
-        r
+        self.guarded(|input| {
+            let (dispatched, batch) = input.dispatch_batch(store_budget)?;
+            input.settle_batch(dispatched, batch)
+        })
     }
-    /// Dispatch the queued jobs as the pending batch (`submit`).
-    fn submit_jobs(&mut self, store_budget: usize) -> Result<()> {
+    /// Dispatch the queued jobs as a stack-local batch (`check_queued`).
+    fn dispatch_batch(&mut self, store_budget: usize) -> Result<(Vec<Dispatched>, Batch)> {
         self.t.freeze();
         // Schedule declarations in LIFO topological dependency order so each
         // declaration runs close to the declarations and subterms it uses,
@@ -2016,7 +2420,7 @@ impl Input {
         });
         let (env, snapshot) = self.env.snapshot_for_checking();
         // The batch owns the one checking environment; the workers get clones of it, members of its family.
-        let batch = PendingBatch {
+        let batch = Batch {
             jobs: jobs.clone(),
             env,
             order: order.clone(),
@@ -2059,9 +2463,7 @@ impl Input {
                 return Err(e.into());
             }
         };
-        self.pending = dispatched;
-        self.pending_batch = Some(batch);
-        Ok(())
+        Ok((dispatched, batch))
     }
     /// Start `workers` checking threads, the `i`-th running `work(i, fork, store)` on a fork of the terms and a pooled
     /// store. When a thread cannot start, the pool has disposed of its work and the threads already started are joined
@@ -2091,10 +2493,23 @@ impl Input {
     }
     /// The end of a batch: its checking environment is dropped, the workers' clones of it being gone, and the
     /// snapshot's leases are retired.
-    fn release_batch(&mut self, batch: PendingBatch) {
-        let PendingBatch { env, snapshot, .. } = batch;
+    fn release_batch(&mut self, batch: Batch) {
+        let Batch { env, snapshot, .. } = batch;
         drop(env);
         self.env.retire_snapshot(snapshot);
+    }
+    /// Install `d` in the environment and refresh the spelling context if `d.name` is a spelling.
+    pub(crate) fn insert_decl(&mut self, d: Decl) -> Result<()> {
+        self.insert_decl_arc(std::sync::Arc::new(d))
+    }
+    /// Install `d` in the environment and refresh the spelling context if `d.name` is a spelling.
+    pub(crate) fn insert_decl_arc(&mut self, d: std::sync::Arc<Decl>) -> Result<()> {
+        let name = d.name;
+        self.env.insert_arc(d)?;
+        if crate::synthetic::is_spelling(&self.env, name) {
+            self.refresh_context(false);
+        }
+        Ok(())
     }
     /// `f` on this input with its declarations saved: restored when `f` returns `Ok`, kept as `f` left them when it
     /// returns `Err`. The save is local to this call, out of `f`'s reach, and the input stands failed while `f` runs,
@@ -2103,7 +2518,10 @@ impl Input {
         let saved = self.env.save_decls();
         let r = self.guarded(f);
         match r {
-            Ok(_) => self.env.restore_decls(saved),
+            Ok(_) => {
+                self.env.restore_decls(saved);
+                self.refresh_context(false);
+            }
             Err(_) => self.env.discard_decls(saved),
         }
         r
@@ -2137,10 +2555,6 @@ pub(crate) const STACK_BYTES: usize = 1 << 30;
 /// Size of the entries at which a worker starts its value store afresh: large
 /// enough that little is recomputed, small enough to bound each worker's memory.
 const STORE_BYTES: usize = 216 << 20;
-
-/// Declarations checked between two snapshots of the environment when using
-/// the incremental `declare()` API.
-const BATCH: usize = 32768;
 /// Minimum batch size to reorder by dependencies.
 const REORDER_MIN_JOBS: usize = 256;
 /// Chunk sizes for contiguous per-worker ranges and tail work-stealing.
@@ -2153,7 +2567,7 @@ struct Dispatched {
     lease: crate::term::TermsLease,
 }
 
-struct PendingBatch {
+struct Batch {
     /// The leases of `env`'s name arenas.
     snapshot: crate::env::SnapshotLease,
     jobs: std::sync::Arc<Vec<Job>>,
@@ -2672,25 +3086,32 @@ fn check_one(
     (t, store, Ok(()))
 }
 
-/// The original indices that workers' coverage `covered` of the schedule `order` checked, marked in `seen`: `seen[i]`
-/// for the index `i = order[p]` of each covered position `p`. False when an interval leaves the schedule.
-fn covered_indices(order: &[usize], covered: &[(usize, usize)], seen: &mut [bool]) -> bool {
+/// Mark the original indices covered by `covered` in `seen`, returning the number of newly
+/// marked unique jobs, or `None` if an interval leaves the schedule or covers a job twice.
+fn covered_indices(order: &[usize], covered: &[(usize, usize)], seen: &mut [bool]) -> Option<usize> {
+    let mut count = 0usize;
     for &(start, end) in covered {
         if start > end || end > order.len() {
-            return false;
+            return None;
         }
         for &orig_idx in &order[start..end] {
-            seen[orig_idx] = true;
+            let Some(slot) = seen.get_mut(orig_idx) else {
+                return None;
+            };
+            if std::mem::replace(slot, true) {
+                return None;
+            }
+            count += 1;
         }
     }
-    true
+    Some(count)
 }
 
 /// What the cold re-check owns: its term storage and store, and the batch it checks again.
 struct RecheckState<'a> {
     terms: Terms,
     store: Store,
-    batch: &'a PendingBatch,
+    batch: &'a Batch,
     seen: &'a [bool],
     before: usize,
     base: (usize, usize),
@@ -2730,25 +3151,17 @@ fn check_job(
     let store = store.for_context(&job.context);
     #[cfg(test)]
     tests::store_probe(env, job, before, &store);
-    check_validated(t, env, store, job)
+    crate::check::check_declaration(t, env, &job.context, store, &job.decl, job.value, job.theorem, job.limits)
 }
 
-/// The expected signature is temporary. Its nodes and levels must not become the base of a cached worker result.
-fn validate_worker_signature(t: &mut Terms, env: &Environment, context: &crate::synthetic::Context, decl: &Decl) -> Result<()> {
+/// Validate a reserved declaration's signature without keeping the expected signature's temporary nodes or levels.
+fn validate_signature(t: &mut Terms, env: &Environment, context: &crate::synthetic::Context, decl: &Decl) -> Result<()> {
     let base = t.checkpoint();
     let result = crate::builtins::validate(t, env, context, decl);
     if t.checkpoint() != base {
         t.rewind(base);
     }
     result
-}
-
-/// The job's check, its spellings resolved in its context.
-fn check_validated(mut t: Terms, env: &Environment, store: Store, job: &Job) -> (Terms, Store, Result<()>) {
-    if let Err(e) = validate_worker_signature(&mut t, env, &job.context, &job.decl) {
-        return (t, store, Err(e));
-    }
-    crate::check::check_declaration(t, env, &job.context, store, &job.decl, job.value, job.theorem, job.limits)
 }
 
 #[cfg(test)]
@@ -2881,23 +3294,19 @@ mod tests {
     }
 
     #[test]
-    fn validating_a_reserved_axiom_preserves_the_worker_term_arenas() {
+    fn validating_a_reserved_axiom_preserves_the_term_arenas() {
         let mut input = input_with(1);
         input.read(include_bytes!("../tests/reserved/prelude.ndjson").as_slice(), None).unwrap();
         let context = input.context();
         let prop = input.t.node(Node::Sort(0));
         let mut decl = input.env.get(input.env.name_map()["propext"]).unwrap().clone();
-        input.t.freeze();
-        let (mut worker, lease) = input.t.fork_leased();
-        let base = worker.checkpoint();
-        validate_worker_signature(&mut worker, &input.env, &context, &decl).unwrap();
-        assert_eq!(worker.checkpoint(), base);
+        let base = input.t.checkpoint();
+        validate_signature(&mut input.t, &input.env, &context, &decl).unwrap();
+        assert_eq!(input.t.checkpoint(), base);
         decl.ty = prop;
-        let err = validate_worker_signature(&mut worker, &input.env, &context, &decl).unwrap_err();
+        let err = validate_signature(&mut input.t, &input.env, &context, &decl).unwrap_err();
         assert!(err.to_string().contains("reserved declaration signature mismatch: propext"), "{err}");
-        assert_eq!(worker.checkpoint(), base);
-        drop(worker);
-        input.t.retire(lease);
+        assert_eq!(input.t.checkpoint(), base);
     }
 
     /// The queued job of declaration `name`.
@@ -3006,7 +3415,7 @@ mod tests {
         let saved = input
             .with_saved_decls(|input| {
                 let d = Signature { name: eager, params: vec![], ty: prop }.into_decl(input, Kind::Axiom, false, false)?;
-                input.env.insert(d)?;
+                input.insert_decl(d)?;
                 Ok(input.context())
             })
             .unwrap();
@@ -3016,8 +3425,8 @@ mod tests {
         let after = input.context();
         assert_eq!(after.known().eager_reduce, None);
         assert!(after.generation > saved.generation);
-        input.checks = Store::default().for_context(&saved);
-        let store = input.package_store(&after);
+        let mut checks = Store::default().for_context(&saved);
+        let store = input.stage_store(&mut checks, &after);
         assert_eq!(store.generation(), Some(after.generation));
         assert_eq!(store.verdict_known(), after.known());
     }
@@ -3065,9 +3474,9 @@ mod tests {
         assert!(input.pooled_store().for_context(&with_string).recorded_verdicts().is_empty());
         assert_eq!(input.pooled_store().for_context(&without_string).recorded_verdicts().get(&add), Some(&true));
         // The store of inductive checks, under the view's context (here resolving none of the names).
-        input.checks = recorded(&without_string);
+        let mut checks = recorded(&without_string);
         let context = input.context();
-        assert!(input.package_store(&context).recorded_verdicts().is_empty());
+        assert!(input.stage_store(&mut checks, &context).recorded_verdicts().is_empty());
     }
 
     /// A store serves the jobs of one context generation: a job of a later generation checks with a fresh store, which
@@ -3379,12 +3788,13 @@ mod tests {
     fn coverage_marks_the_indices_at_its_positions() {
         let order = [2, 0, 1];
         let mut seen = [false; 3];
-        assert!(covered_indices(&order, &[(0, 1)], &mut seen));
+        assert_eq!(covered_indices(&order, &[(0, 1)], &mut seen), Some(1));
         assert_eq!(seen, [false, false, true]);
-        assert!(covered_indices(&order, &[(1, 3)], &mut seen));
+        assert_eq!(covered_indices(&order, &[(1, 3)], &mut seen), Some(2));
         assert_eq!(seen, [true, true, true]);
-        assert!(!covered_indices(&order, &[(2, 4)], &mut [false; 3]));
-        assert!(!covered_indices(&order, &[(2, 1)], &mut [false; 3]));
+        assert_eq!(covered_indices(&order, &[(0, 1)], &mut seen), None);
+        assert_eq!(covered_indices(&order, &[(2, 4)], &mut [false; 3]), None);
+        assert_eq!(covered_indices(&order, &[(2, 1)], &mut [false; 3]), None);
     }
 
     /// Queue identity checks of `names` on `input` without checking them.
@@ -3403,12 +3813,13 @@ mod tests {
         }
     }
 
-    /// `input`'s queued jobs as a pending batch whose only worker yields `outcome`, or dies when it is `None`.
-    fn pend(input: &mut Input, outcome: Option<Outcome>) {
+    /// Run `settle_batch` on `input`'s queued jobs using a single synthetic worker that yields
+    /// `outcome`, or panics when it is `None`, updating `transaction_failed` via `transaction_result`.
+    fn settle_synthetic(input: &mut Input, outcome: Option<Outcome>) -> Result<()> {
         let jobs = std::sync::Arc::new(std::mem::take(&mut input.jobs));
         let order = std::sync::Arc::new((0..jobs.len()).collect::<Vec<_>>());
         let (env, snapshot) = input.env.snapshot_for_checking();
-        input.pending_batch = Some(PendingBatch { snapshot, jobs, env, order, reordered: false, store_budget: STORE_BYTES });
+        let batch = Batch { snapshot, jobs, env, order, reordered: false, store_budget: STORE_BYTES };
         // The worker needs no terms: its fork's family is gone at once.
         input.t.freeze();
         let (fork, lease) = input.t.fork_leased();
@@ -3417,18 +3828,21 @@ mod tests {
             Some(outcome) => (outcome, true),
             None => panic!("a dead checking worker"),
         }).unwrap();
-        input.pending.push(Dispatched { handle, lease });
+        let r = input.settle_batch(vec![Dispatched { handle, lease }], batch);
+        input.transaction_result(r)
     }
 
-    /// A batch whose workers all return normally without a failure but leave a job uncovered is not accepted: the
-    /// check of the coverage panics, and the input stands failed after it.
+    /// A batch whose workers all return normally without a failure but leave a job uncovered is
+    /// rejected with an error, retires all leases, and leaves the input failed.
     #[test]
     fn a_batch_missing_a_position_leaves_the_input_failed() {
         let mut input = input_with(1);
         queue_identities(&mut input, &["first", "second"]);
-        pend(&mut input, Some((Ok(()), Store::default(), false, false, vec![(0, 1)])));
-        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| input.flush()));
-        assert!(unwound.is_err());
+        let err = settle_synthetic(&mut input, Some((Ok(()), Store::default(), false, false, vec![(0, 1)])))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("coverage mismatch"), "{err}");
+        assert!(!input.t.leased() && !input.env.held());
         assert!(input.flush().is_err());
     }
 
@@ -3437,9 +3851,9 @@ mod tests {
     fn a_dead_worker_fails_its_batch() {
         let mut input = input_with(1);
         queue_identities(&mut input, &["first", "second"]);
-        pend(&mut input, None);
-        let error = input.flush().unwrap_err().to_string();
+        let error = settle_synthetic(&mut input, None).unwrap_err().to_string();
         assert!(error.contains("worker panic"), "{error}");
+        assert!(!input.t.leased() && !input.env.held());
     }
 
     /// A panic in the cold re-check is caught and reported: the schedule checks `rc_first` and `rc_a` and fails on
@@ -3530,35 +3944,6 @@ mod tests {
         assert_eq!([checks_of("cov_first"), checks_of("cov_a"), checks_of("cov_late"), checks_of("cov_wrong")], [1, 1, 1, 1]);
     }
 
-    /// A reordered batch submitted while the stream goes on (`declare`'s submit at `BATCH` declarations) reports its
-    /// earliest failure through the cold re-check, though the parser built terms after the submit: `cov2_wrong`, which
-    /// the schedule never reaches.
-    #[test]
-    fn the_cold_recheck_follows_terms_built_after_the_submit() {
-        use crate::declaration::{Declaration, Safety, Signature};
-        use crate::env::Hints;
-        let mut input = input_with(1);
-        let prop = input.t.node(Node::Sort(0));
-        let bound = input.t.node(Node::Bound(0));
-        let identity = input.t.node(Node::Lam(prop, bound));
-        let arrow = input.t.node(Node::Pi(prop, prop));
-        let a = input.env.name("cov2_a");
-        let uses_a = input.t.constant(a, &[]);
-        let mut batch = vec![("cov2_first", arrow, identity), ("cov2_a", arrow, identity), ("cov2_wrong", prop, identity), ("cov2_late", prop, uses_a)];
-        let fillers: Vec<String> = (batch.len()..REORDER_MIN_JOBS).map(|i| format!("cov2_ok{i}")).collect();
-        batch.extend(fillers.iter().map(|n| (n.as_str(), arrow, identity)));
-        for (name, ty, value) in batch {
-            let name = input.env.name(name);
-            input.declare(Declaration::Definition {
-                signature: Signature { name, params: vec![], ty }, value, hints: Hints::Abbrev, safety: Safety::Safe,
-            }).unwrap();
-        }
-        input.submit(STORE_BYTES).unwrap();
-        input.t.node(Node::Pi(arrow, arrow));
-        let error = input.flush().unwrap_err().to_string();
-        assert!(error.contains("cov2_wrong"), "{error}");
-    }
-
     /// A reordered batch over context generations serves each check a store of its job's generation, in the worker
     /// and in the cold re-check. The worker walks `gens_x`, a theorem whose check records a native authorisation, to
     /// `gens_a_last` in its generation, crosses into the next at `gens_b0` (after `autoParam`) and the one after at
@@ -3627,7 +4012,7 @@ mod tests {
         input.t.freeze();
         let jobs = std::mem::take(&mut input.jobs);
         let (env, snapshot) = input.env.snapshot_for_checking();
-        let batch = PendingBatch {
+        let batch = Batch {
             snapshot,
             order: std::sync::Arc::new((0..jobs.len()).collect()),
             jobs: std::sync::Arc::new(jobs),
@@ -3671,7 +4056,7 @@ mod tests {
             let error = input.flush().unwrap_err().to_string();
             checkers::tests::end_plan();
             assert!(error.contains("refused by the test"), "{error}");
-            assert!(input.pending.is_empty() && input.pending_batch.is_none());
+            assert!(!input.t.leased() && !input.env.held());
             input.rollback(checkpoint).unwrap();
             input.checkpoint().unwrap();
         }
@@ -3691,20 +4076,19 @@ mod tests {
     }
 
     /// The large-release flag of the workers a failed dispatch joined is delivered once, at the spawn error's return,
-    /// as a settled batch's is once after its `finish`.
+    /// as a settled batch's is once after `check_queued`.
     #[test]
     fn the_large_release_flag_is_delivered_once() {
         let mut input = input_with(2);
         declare_identities(&mut input, "lr_", 8);
         checkers::tests::plan_starts(1);
-        assert!(input.submit(1).is_err());
+        assert!(input.check_queued(1).is_err());
         checkers::tests::end_plan();
         assert!(input.take_large_checking_release());
         assert!(!input.take_large_checking_release());
         let mut settled = input_with(2);
         declare_identities(&mut settled, "ls_", 8);
-        settled.submit(1).unwrap();
-        settled.finish().unwrap();
+        settled.check_queued(1).unwrap();
         assert!(settled.take_large_checking_release());
         assert!(!settled.take_large_checking_release());
     }
@@ -3719,18 +4103,18 @@ mod tests {
             ("env.rs", "begin_transaction", "arc_exclusive_mut", 2), ("env.rs", "commit_transaction", "arc_exclusive_mut", 2),
             ("env.rs", "replace_view_declaration", "arc_exclusive_mut", 1), ("env.rs", "retire_snapshot", "retire", 2),
             ("env.rs", "rollback_transaction", "arc_exclusive_mut", 2), ("env.rs", "snapshot_for_checking", "fork_leased", 2),
-            ("parse.rs", "dispatch", "fork_leased", 1), ("parse.rs", "dispatch", "retire", 1),
+            ("parse.rs", "dispatch", "fork_leased", 1),
+            ("parse.rs", "dispatch", "retire", 1), ("parse.rs", "dispatch_batch", "snapshot_for_checking", 1),
             ("parse.rs", "join_abandoned", "retire", 1), ("parse.rs", "recheck", "fork_leased", 1),
             ("parse.rs", "recheck", "retire", 1), ("parse.rs", "release_batch", "retire_snapshot", 1),
-            ("parse.rs", "settle_batch", "retire", 1), ("parse.rs", "submit_jobs", "snapshot_for_checking", 1),
-            ("parse.rs", "with_saved_decls", "discard_decls", 1), ("parse.rs", "with_saved_decls", "restore_decls", 1),
-            ("parse.rs", "with_saved_decls", "save_decls", 1), ("scope_backend.rs", "fork_leased", "fork_leased", 5),
-            ("scope_backend.rs", "retire", "retire", 5), ("term.rs", "fork_leased", "fork_leased", 4),
-            ("term.rs", "frozen", "shared_base", 2), ("term.rs", "retire", "retire", 4),
-            ("verified_arena.rs", "drain_from", "arc_exclusive_mut", 1), ("verified_arena.rs", "freeze", "arc_exclusive_mut", 1),
-            ("verified_arena.rs", "reserve", "arc_exclusive_mut", 1), ("verified_arena.rs", "truncate", "arc_exclusive_mut", 1),
+            ("parse.rs", "settle_batch", "retire", 1), ("parse.rs", "with_saved_decls", "discard_decls", 1),
+            ("parse.rs", "with_saved_decls", "restore_decls", 1), ("parse.rs", "with_saved_decls", "save_decls", 1),
+            ("scope_backend.rs", "fork_leased", "fork_leased", 5), ("scope_backend.rs", "retire", "retire", 5),
+            ("term.rs", "fork_leased", "fork_leased", 4), ("term.rs", "frozen", "shared_base", 2),
+            ("term.rs", "retire", "retire", 4), ("verified_arena.rs", "drain_from", "arc_exclusive_mut", 1),
+            ("verified_arena.rs", "freeze", "arc_exclusive_mut", 1), ("verified_arena.rs", "reserve", "arc_exclusive_mut", 1),
             // `snapshot::freeze` seals an unleased, unforked owner's base before sharing it: the sequence is unchanged.
-            ("verified_arena.rs", "seal_shared", "arc_exclusive_mut", 1),
+            ("verified_arena.rs", "seal_shared", "arc_exclusive_mut", 1), ("verified_arena.rs", "truncate", "arc_exclusive_mut", 1),
             ("verified_interner.rs", "freeze", "arc_exclusive_mut", 1), ("verified_interner.rs", "insert", "arc_exclusive_mut", 1),
             ("verified_interner.rs", "remove", "arc_exclusive_mut", 1), ("verified_interner.rs", "remove_exact", "arc_exclusive_mut", 1),
         ];
@@ -3791,21 +4175,18 @@ mod tests {
         let mut input = input_with(1);
         let checkpoint = input.checkpoint().unwrap();
         queue_identities(&mut input, &["dw_first", "dw_second"]);
-        pend(&mut input, None);
-        let error = input.flush().unwrap_err().to_string();
+        let error = settle_synthetic(&mut input, None).unwrap_err().to_string();
         assert!(error.contains("worker panic"), "{error}");
         input.rollback(checkpoint).unwrap();
         input.checkpoint().unwrap();
     }
 
-    /// The declarations saved for a nested generation, with a batch pending, come back on `Ok` under their own label,
-    /// and stay as the generation left them on `Err`; the batch then settles and a checkpoint opens.
+    /// The declarations saved for a nested generation come back on `Ok` under their own label,
+    /// and stay as the generation left them on `Err`; queued checks then flush and a checkpoint opens.
     #[test]
-    fn saved_declarations_return_on_ok_with_a_batch_pending() {
+    fn saved_declarations_return_on_ok_with_queued_jobs() {
         let mut input = input_with(1);
         declare_identities(&mut input, "sv_", 4);
-        input.submit(STORE_BYTES).unwrap();
-        assert!(input.pending_batch.is_some());
         let label = input.env.decls_label();
         let first = input.env.name_map()["fd_sv_0"];
         let template = (**input.env.decls().get(&first).unwrap()).clone();
@@ -3826,56 +4207,6 @@ mod tests {
         assert!(input.env.decls().get(&extra).is_some());
         input.flush().unwrap();
         input.checkpoint().unwrap();
-    }
-
-    /// An input dropped with its batch pending while its terms are a stand-in (an unwind between a take of the terms
-    /// and their return leaves one) joins its workers and retires nothing.
-    #[test]
-    fn an_input_with_a_stand_in_for_its_terms_drops_quietly() {
-        let mut input = input_with(1);
-        declare_identities(&mut input, "si_", 4);
-        input.submit(STORE_BYTES).unwrap();
-        let terms = std::mem::take(&mut input.t);
-        drop(input);
-        drop(terms);
-    }
-
-    /// The incremental path with real overlap, for measurement: the export at `LEAP_BENCH_EXPORT` read record by record
-    /// through the same per-line functions as `read`, without deferring submission, so a batch is dispatched at every
-    /// `BATCH` declarations while the parser goes on interning; `KERNEL_THREADS` workers. With the `diagnostic` feature
-    /// it reports two totals over all interners, sampled at each eligible insert into a leased one: those made while a
-    /// worker still held the base and those made after it had let go; and the total of tail entries freezes merged.
-    #[test]
-    #[ignore]
-    fn bench_incremental_overlap() {
-        let path = std::env::var("LEAP_BENCH_EXPORT").expect("LEAP_BENCH_EXPORT names an export");
-        let threads = std::env::var("KERNEL_THREADS").ok().and_then(|t| t.parse().ok()).unwrap_or(4);
-        let mut input = input_with(threads);
-        let file = std::fs::File::open(path).unwrap();
-        let mut doc = crate::json::Document::default();
-        input.recording_deps = true;
-        crate::ingest::lines(std::io::BufReader::with_capacity(1 << 22, file), |line_no, rest| {
-            if line_no > 1 {
-                if let Some(len) = input.fast_line(rest) {
-                    return Ok(len);
-                }
-                if input.clique.is_none() {
-                    if let Some((d, value, theorem, len)) = input.fast_declaration(rest) {
-                        return input.declaration(d, Some(value), theorem).map(|()| len);
-                    }
-                }
-            }
-            let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
-            input.general_line(&mut doc, line_no == 1, &rest[..len]).map(|()| len)
-        })
-        .unwrap();
-        input.flush().unwrap();
-        eprintln!("checked {} declarations", input.count);
-        #[cfg(feature = "diagnostic")]
-        {
-            let (held, released, merged) = crate::diagnostic::lease_counts();
-            eprintln!("leased inserts to the tail: {held} while held, {released} after release; merged entries {merged}");
-        }
     }
 
     /// A caught panic and a dead worker are failures that stand for a panic, an ordinary diagnostic is not, whatever
@@ -3977,9 +4308,9 @@ mod tests {
                 hints: Hints::Abbrev, safety: Safety::Safe,
             }).unwrap();
             // A budget the size of an empty store exercises a real release with a small declaration.
-            input.submit(Store::default().size()).unwrap();
-            assert!(!input.take_large_checking_release());
-            assert_eq!(input.flush().is_ok(), accepted);
+            let r = input.check_queued(Store::default().size());
+            let r = input.transaction_result(r);
+            assert_eq!(r.is_ok(), accepted);
             assert!(input.take_large_checking_release());
             assert!(!input.take_large_checking_release());
         }
@@ -4075,10 +4406,139 @@ mod tests {
             reference.insert(key.clone(), value);
             table.insert(key, value);
             for key in &keys {
-                assert_eq!(table.get(key), reference.get(key));
+                assert_eq!(table.get(key), reference.get(key).copied());
                 assert_eq!(table.contains_key(key), reference.contains_key(key));
             }
         }
+    }
+
+    #[test]
+    fn index_map_identity_prefix_materialization_and_rollback() {
+        let mut map = IndexMap::default();
+        for i in 0..4u32 {
+            assert!(map.fresh(u64::from(i)).is_some());
+            map.push_fresh(i);
+        }
+        assert_eq!(map.identity, 4);
+        assert!(map.dense.is_empty());
+        assert_eq!(map.dense_values(), vec![0, 1, 2, 3]);
+        assert_eq!(map.next(2), Some(2));
+        assert_eq!(map.next(4), None);
+
+        // Diverging entry appends to dense without materializing identity prefix.
+        map.begin();
+        map.push_fresh(99);
+        assert_eq!(map.identity, 4);
+        assert_eq!(map.dense, vec![99]);
+        assert_eq!(map.next(4), Some(99));
+        // Overwriting inside identity prefix materializes and still rolls back.
+        map.begin();
+        map.insert(Index::Small(1), 77);
+        assert_eq!(map.identity, 0);
+        assert_eq!(map.get(&Index::Small(1)), Some(77));
+        map.rollback();
+        assert_eq!(map.dense_values(), vec![0, 1, 2, 3, 99]);
+        map.rollback();
+        assert_eq!(map.dense_values(), vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn index_map_identity_prefix_matches_reference_with_nested_rollbacks() {
+        let mut table = IndexMap::default();
+        let mut reference: FxHashMap<Index, u32> = FxHashMap::default();
+        let mut stack: Vec<FxHashMap<Index, u32>> = Vec::new();
+        let mut keys = (0..64u64).map(Index::Small).collect::<Vec<_>>();
+        keys.push(Index::Small(u64::MAX));
+        keys.push(Index::Big(Box::new(BigUint::from(1u32) << 100usize)));
+        let mut state = 0xd1b54a32d192ed03u64;
+        let mut next_rand = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut saw_identity = false;
+        let mut saw_materialized = false;
+        for _ in 0..4000 {
+            let r = next_rand();
+            match r % 10 {
+                // Begin nested transaction (up to depth 5).
+                0 if stack.len() < 5 => {
+                    stack.push(reference.clone());
+                    table.begin();
+                }
+                // Commit innermost transaction.
+                1 if !stack.is_empty() => {
+                    stack.pop();
+                    table.commit();
+                }
+                // Rollback innermost transaction.
+                2 if !stack.is_empty() => {
+                    reference = stack.pop().unwrap();
+                    table.rollback();
+                }
+                // Sequential dense append via fresh/push_fresh, mostly identity values.
+                3..=6 => {
+                    let next_k = (table.identity + table.dense.len()) as u64;
+                    if next_k < 64 && table.fresh(next_k).is_some() {
+                        let value = if (r >> 8) % 5 != 0 {
+                            next_k as u32
+                        } else if (r >> 12) % 7 == 0 {
+                            u32::MAX
+                        } else {
+                            (r >> 16) as u32
+                        };
+                        reference.insert(Index::Small(next_k), value);
+                        table.push_fresh(value);
+                    }
+                }
+                // Arbitrary key insert (in-range, identity-prefix overwrite, gap, or sparse).
+                _ => {
+                    let k_idx = (r >> 8) as usize % keys.len();
+                    let key = keys[k_idx].clone();
+                    let value = match &key {
+                        Index::Small(k) if *k < 64 && (r >> 16) % 3 != 0 => *k as u32,
+                        _ if (r >> 16) % 7 == 0 => u32::MAX,
+                        _ => (r >> 24) as u32,
+                    };
+                    reference.insert(key.clone(), value);
+                    table.insert(key, value);
+                }
+            }
+            if table.identity > 0 {
+                saw_identity = true;
+            }
+            if table.identity == 0 && !table.dense.is_empty() {
+                saw_materialized = true;
+            }
+            for key in &keys {
+                assert_eq!(table.get(key), reference.get(key).copied());
+                assert_eq!(table.contains_key(key), reference.contains_key(key));
+                if let Index::Small(k) = *key {
+                    let expected = if (k as usize) < table.len() {
+                        reference.get(key).copied()
+                    } else {
+                        None
+                    };
+                    assert_eq!(table.next(k), expected);
+                }
+            }
+            // Check dense_values agrees with the dense prefix of the reference map.
+            let dense_vals = table.dense_values();
+            assert_eq!(dense_vals.len(), table.identity + table.dense.len());
+            for (i, &v) in dense_vals.iter().enumerate() {
+                assert_eq!(reference.get(&Index::Small(i as u64)).copied(), Some(v));
+            }
+        }
+        while let Some(saved) = stack.pop() {
+            reference = saved;
+            table.rollback();
+            for key in &keys {
+                assert_eq!(table.get(key), reference.get(key).copied());
+                assert_eq!(table.contains_key(key), reference.contains_key(key));
+            }
+        }
+        assert!(saw_identity && saw_materialized);
     }
 
     #[test]
@@ -4088,6 +4548,9 @@ mod tests {
             r#"{"in":2,"str":{"pre":1,"str":"Linear é"}}"#,
             r#"{"in":3,"num":{"i":9999999999999999999,"pre":2}}"#,
             r#"{"il":1,"param":1}"#,
+            r#"{"il":2,"succ":1}"#,
+            r#"{"il":3,"max":[1,2]}"#,
+            r#"{"il":4,"imax":[2,3]}"#,
             r#"{"ie":0,"sort":1}"#,
             r#"{"bvar":0,"ie":1}"#,
             r#"{"const":{"name":1,"us":[]},"ie":2}"#,
@@ -4097,6 +4560,11 @@ mod tests {
             r#"{"ie":6,"lam":{"binderInfo":"default","body":1,"name":2,"type":5}}"#,
             r#"{"ie":7,"lam":{"binderInfo":"strictImplicit","body":6,"name":1,"type":2}}"#,
             r#"{"app":{"arg":7,"fn":6},"ie":8}"#,
+            r#"{"ie":9,"letE":{"body":8,"name":1,"nondep":false,"type":0,"value":7}}"#,
+            r#"{"ie":10,"letE":{"body":9,"name":2,"nondep":true,"type":5,"value":6}}"#,
+            r#"{"ie":11,"proj":{"idx":0,"struct":10,"typeName":1}}"#,
+            r#"{"const":{"name":1,"us":[0,1,2,3,4,1,2,3]},"ie":12}"#,
+            r#"{"const":{"name":2,"us":[0,1,2,3,4,1,2,3,4]},"ie":13}"#,
         ];
         let (mut fast, mut general) = (input_with(1), input_with(1));
         let mut doc = crate::json::Document::default();
@@ -4115,7 +4583,7 @@ mod tests {
                 .commit(crate::ingest::decode(&mut doc, line).unwrap())
                 .unwrap();
         }
-        assert_eq!(fast_lines, lines.len() - 3);
+        assert_eq!(fast_lines, lines.len());
         let (f, g) = (&mut fast.t, &mut general.t);
         let n = g.nodes.len();
         assert_eq!(f.nodes.len(), n);
@@ -4123,8 +4591,14 @@ mod tests {
             assert_eq!(f.nodes[e], g.nodes[e]);
             assert_eq!(f.meta[e], g.meta[e]);
         }
-        assert_eq!(fast.exprs.dense, general.exprs.dense);
-        assert_eq!(fast.names.dense, general.names.dense);
+        let nl = g.u.levels.len();
+        assert_eq!(f.u.levels.len(), nl);
+        for l in 0..nl {
+            assert_eq!(f.u.levels[l], g.u.levels[l]);
+        }
+        assert_eq!(fast.exprs.dense_values(), general.exprs.dense_values());
+        assert_eq!(fast.levels.dense_values(), general.levels.dense_values());
+        assert_eq!(fast.names.dense_values(), general.names.dense_values());
         let names = |i: &Input| {
             (0..i.env.names().len())
                 .map(|k| i.env.names()[k].clone())
@@ -4132,17 +4606,21 @@ mod tests {
         };
         assert_eq!(names(&fast), names(&general));
         for other in [
-            r#"{"app":{"arg":1, "fn":3},"ie":9}"#,
-            r#"{"app":{"arg":1,"fn":3},"ie":10}"#,
-            r#"{"app":{"arg":1,"fn":3},"ie":8}"#,
-            r#"{"app":{"arg":01,"fn":3},"ie":9}"#,
-            r#"{"app":{"arg":99,"fn":3},"ie":9}"#,
+            r#"{"app":{"arg":1, "fn":3},"ie":14}"#,
+            r#"{"app":{"arg":1,"fn":3},"ie":15}"#,
+            r#"{"app":{"arg":1,"fn":3},"ie":13}"#,
+            r#"{"app":{"arg":01,"fn":3},"ie":14}"#,
+            r#"{"app":{"arg":99,"fn":3},"ie":14}"#,
             r#"{"in":4,"str":{"pre":1,"str":"a\"b"}}"#,
-            r#"{"forallE":{"binderInfo":"other","body":4,"name":3,"type":0},"ie":9}"#,
+            r#"{"forallE":{"binderInfo":"other","body":4,"name":3,"type":0},"ie":14}"#,
+            r#"{"ie":14,"letE":{"body":8,"name":1,"nondep":maybe,"type":0,"value":7}}"#,
+            r#"{"ie":14,"proj":{"idx":0,"struct":99,"typeName":1}}"#,
+            r#"{"il":5,"succ":99}"#,
         ] {
             assert!(fast.fast_line(other.as_bytes()).is_none(), "{other}");
         }
         assert_eq!(fast.t.nodes.len(), n);
+        assert_eq!(fast.t.u.levels.len(), nl);
     }
 
     #[test]
@@ -4293,7 +4771,24 @@ mod tests {
                 .read(source.as_bytes(), None)
                 .unwrap_err();
             assert!(
-                error.to_string().contains("missing literal support: Nat"),
+                error.to_string().contains("reserved declaration kind mismatch: Nat"),
+                "{error}"
+            );
+        }
+        // Without a fake `Nat` axiom, `String` + `List` + `Char` axioms still fail for missing `Nat` literal support.
+        let without_nat = source.replace(
+            "{\"axiom\":{\"name\":1,\"levelParams\":[],\"type\":0,\"isUnsafe\":false}}\n",
+            "",
+        ).replace(
+            "{\"ie\":4,\"forallE\":{\"name\":0,\"type\":1,\"body\":2,\"binderInfo\":\"default\"}}\n",
+            "{\"ie\":4,\"forallE\":{\"name\":0,\"type\":2,\"body\":2,\"binderInfo\":\"default\"}}\n",
+        );
+        for threads in [1, 2, 4] {
+            let error = input_with(threads)
+                .read(without_nat.as_bytes(), None)
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("unknown constant Nat"),
                 "{error}"
             );
         }
@@ -4552,11 +5047,11 @@ mod tests {
         let mut prefix = String::from(
             "{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n{\"ie\":0,\"sort\":0}\n{\"il\":1,\"succ\":0}\n{\"ie\":1,\"sort\":1}\n",
         );
-        // Job 0 is ill-typed (`Sort 0 : Sort 0`), followed by BATCH valid definitions.
+        // Job 0 is ill-typed (`Sort 0 : Sort 0`), followed by valid definitions.
         prefix.push_str(
             "{\"in\":1,\"str\":{\"pre\":0,\"str\":\"Bad\"}}\n{\"def\":{\"name\":1,\"levelParams\":[],\"type\":0,\"value\":0,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[1]}}\n",
         );
-        for i in 2..=(BATCH + 1) {
+        for i in 2..=65 {
             prefix.push_str(&format!(
                 "{{\"in\":{i},\"str\":{{\"pre\":0,\"str\":\"D{i}\"}}}}\n{{\"def\":{{\"name\":{i},\"levelParams\":[],\"type\":1,\"value\":0,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[{i}]}}}}\n"
             ));
@@ -4616,7 +5111,7 @@ mod tests {
         with_decline.push_str(
             "{\"in\":1000002,\"str\":{\"pre\":0,\"str\":\"Bad\"}}\n{\"def\":{\"name\":1000002,\"levelParams\":[],\"type\":1000000,\"value\":1000000,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[1000002]}}\n",
         );
-        for i in 0..BATCH {
+        for i in 0..64 {
             let id = 1000003 + i;
             with_decline.push_str(&format!(
                 "{{\"in\":{id},\"str\":{{\"pre\":0,\"str\":\"D{id}\"}}}}\n{{\"def\":{{\"name\":{id},\"levelParams\":[],\"type\":1000001,\"value\":1000000,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[{id}]}}}}\n"
@@ -4634,7 +5129,6 @@ mod tests {
     }
 }
 
-pub mod trusted;
 #[path = "parse/transaction.rs"]
 mod transaction;
 #[path = "artifact/mod.rs"]
