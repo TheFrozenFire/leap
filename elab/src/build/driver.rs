@@ -1422,7 +1422,7 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
     let mut lease = super::cache::Lease::acquire(source, &key);
     lease.prepare_snapshot(|staging| {
         let modules = cx.e.m.modules.as_ref().expect("the build's modules");
-        let sections = placed.iter().enumerate().map(|(k, at)| (cx.artifacts.native(k, modules), at.clone())).collect();
+        let sections = cx.artifacts.bootstrap_sections(&placed, modules);
         let section_bytes = encode_kernel_sections(&placed);
         let base = find_base_kernel_image(set, source, &abi, &section_bytes);
         if std::env::var_os("LEAP_LOG_STARTUP").is_some() {

@@ -1300,7 +1300,19 @@ impl Obj {
     }
     /// A closure of function `fun` of `arity` parameters, none of them applied.
     pub fn closure(fun: u32, arity: u16) -> Obj {
-        unsafe { Obj::from_raw(alloc_closure(fun as usize, arity, 0)) }
+        Obj::closure_of(fun, arity as usize, Vec::new())
+    }
+    /// The closure of function `f` of `arity` parameters applied to `fixed`, fewer than `arity`, which it takes over.
+    pub fn closure_of(f: u32, arity: usize, fixed: Vec<Obj>) -> Obj {
+        assert!(fixed.len() < arity && arity <= u16::MAX as usize, "a closure holds fewer arguments than its function takes");
+        // SAFETY: a fresh closure of `f` with room for its fixed arguments, which it takes.
+        unsafe {
+            let c = alloc_closure(f as usize, arity as u16, fixed.len() as u16);
+            for (i, a) in fixed.into_iter().enumerate() {
+                *closure_args(c).add(i) = a.into_raw();
+            }
+            Obj::from_raw(c)
+        }
     }
     /// The constructor itself when exclusive, else a copy sharing its fields.
     #[inline]
@@ -1463,6 +1475,10 @@ impl<T> Obj<T> {
     pub fn mark_persistent(&self) {
         mark_persistent(self.0)
     }
+    /// Make the counts of the object and of every object it reaches atomic, for references on other threads.
+    pub fn mark_mt(&self) {
+        mark_mt(self.0)
+    }
 }
 
 impl<T> Drop for Obj<T> {
@@ -1516,6 +1532,28 @@ impl<T> Clone for Ref<'_, T> {
 impl<T> Copy for Ref<'_, T> {}
 
 impl<'a> Ref<'a> {
+    /// The kind and word of an external object, `None` for another value.
+    #[inline(always)]
+    pub fn external_word(self) -> Option<(usize, usize)> {
+        // SAFETY: an external object's kind and data words.
+        self.is_external().then(|| unsafe { (external_kind(self.0), external_data(self.0)) })
+    }
+    /// The values an immutable compound holds, in order: a constructor's object fields, an array's elements and a
+    /// closure's held arguments; none for another value.
+    pub fn children(self) -> impl DoubleEndedIterator<Item = Ref<'a>> + ExactSizeIterator {
+        let kind = self.object_kind();
+        let n = match kind {
+            ObjKind::Ctor(_) => self.num_objs(),
+            ObjKind::Array => self.array_size(),
+            ObjKind::Closure => self.closure().map_or(0, |c| c.fixed()),
+            _ => 0,
+        };
+        (0..n).map(move |i| match kind {
+            ObjKind::Ctor(_) => self.field(i),
+            ObjKind::Array => self.array_get(i),
+            _ => self.closure().and_then(|c| c.arg(i)).expect("a closure's held argument"),
+        })
+    }
     /// Borrow `o` for `'a`, during which its owner keeps it.
     #[inline(always)]
     pub unsafe fn from_raw(o: O) -> Ref<'a> {
@@ -2794,5 +2832,193 @@ mod tests {
         mark_mt(unmapped);
         unregister_immutable_range(base, 4096);
         assert!(!is_in_immutable_range(base + 0x100));
+    }
+}
+
+impl<'a> Ref<'a> {
+    /// Whether the value is a scalar array of `elem`-byte elements.
+    #[inline(always)]
+    pub fn is_scalar_array_of(self, elem: usize) -> bool {
+        // SAFETY: a heap object's header gives its kind, and a scalar array's its element size.
+        !is_scalar(self.0) && unsafe { tag(self.0) == SCALAR_ARRAY && sarray_elem(self.0) == elem }
+    }
+}
+
+impl<'a> Ref<'a> {
+    /// The value as an array of erased elements, when it is an array.
+    #[inline(always)]
+    pub fn as_array(self) -> Option<Ref<'a, crate::view::Array<Any>>> {
+        (self.object_kind() == ObjKind::Array).then_some(Ref(self.0, std::marker::PhantomData))
+    }
+}
+
+impl Obj<crate::view::Array<Any>> {
+    /// The array as one of `T`s, each element checked to be one in its outermost object ([`Ref::downcast`]): the whole
+    /// check when `T`'s shape queues nothing (its contents are scalars: `ByteArray`, `Float`).
+    pub fn downcast_elements<T: crate::verified::Shape>(self) -> Result<Obj<crate::view::Array<T>>, String> {
+        for e in self.borrow().iter() {
+            e.downcast::<T>()?;
+        }
+        let o = std::mem::ManuallyDrop::new(self);
+        Ok(Obj(o.0, std::marker::PhantomData))
+    }
+}
+
+impl<'a> Ref<'a> {
+    /// The value of a big number object (a `Nat` or `Int` too large for a scalar), `None` for another value.
+    pub fn big_number(self) -> Option<BigInt> {
+        if is_scalar(self.0) { return None; }
+        // SAFETY: a heap object's header gives its kind; a big number object holds its value in either layout.
+        unsafe { (tag(self.0) == MPZ).then(|| mpz_value(self.0)) }
+    }
+}
+
+// Lean's sharing (`ShareCommon`): an object's value as its salient bytes, which sharing compares and hashes.
+
+/// The part of an object's storage that contributes to its value, excluding unused capacity.
+unsafe fn salient_size(o: O) -> usize {
+    unsafe {
+        match tag(o) {
+            t if t <= MAX_CTOR_TAG => (*o).cs_sz as usize,
+            ARRAY => 24 + 8 * array_size(o),
+            SCALAR_ARRAY => 24 + sarray_elem(o) * array_size(o),
+            STRING => 32 + str_size(o),
+            CLOSURE => 24 + 8 * closure_fixed(o),
+            REF | PROMISE => 16,
+            THUNK | TASK | EXTERNAL => 24,
+            _ => (*o).cs_sz as usize,
+        }
+    }
+}
+
+unsafe fn salient_body<'a>(o: O) -> &'a [u8] {
+    unsafe { std::slice::from_raw_parts(o.cast::<u8>().add(8), salient_size(o) - 8) }
+}
+
+/// Equality of the salient bytes of a non-scalar object. Child objects compare by pointer.
+fn share_equal(a: O, b: O) -> bool {
+    if a == b {
+        return true;
+    }
+    if is_scalar(a) || is_scalar(b) {
+        return false;
+    }
+    unsafe {
+        let t = tag(a);
+        if t != tag(b) {
+            return false;
+        }
+        if t == MPZ {
+            return mpz_value(a) == mpz_value(b);
+        }
+        if t == CLOSURE {
+            let n = closure_fixed(a);
+            return other(a) == other(b)
+                && closure_fun(a) == closure_fun(b)
+                && closure_arity(a) == closure_arity(b)
+                && n == closure_fixed(b)
+                && (0..n).all(|i| *closure_args(a).add(i) == *closure_args(b).add(i));
+        }
+        other(a) == other(b)
+            && salient_size(a) == salient_size(b)
+            && salient_body(a) == salient_body(b)
+    }
+}
+
+fn combine_hash(mut h: u64, mut k: u64) -> u64 {
+    const M: u64 = 0xc6a4_a793_5bd1_e995;
+    k = k.wrapping_mul(M);
+    k ^= k >> 47;
+    k ^= M;
+    h ^= k;
+    h.wrapping_mul(M)
+}
+
+fn hash_bytes(bytes: &[u8], seed: u64) -> u64 {
+    const M: u64 = 0xc6a4_a793_5bd1_e995;
+    let mut h = seed ^ (bytes.len() as u64).wrapping_mul(M);
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        let mut k = u64::from_le_bytes(chunk.try_into().expect("eight bytes"));
+        k = k.wrapping_mul(M);
+        k ^= k >> 47;
+        k = k.wrapping_mul(M);
+        h ^= k;
+        h = h.wrapping_mul(M);
+    }
+    let rest = chunks.remainder();
+    if !rest.is_empty() {
+        for (i, &byte) in rest.iter().enumerate() {
+            h ^= (byte as u64) << (8 * i);
+        }
+        h = h.wrapping_mul(M);
+    }
+    h ^= h >> 47;
+    h = h.wrapping_mul(M);
+    h ^ (h >> 47)
+}
+
+/// Lean's object hash over the salient body; big integers use their numeric low word.
+fn share_hash(o: O) -> u64 {
+    if is_scalar(o) {
+        return o as u64;
+    }
+    unsafe {
+        let t = tag(o);
+        if t == MPZ {
+            let (sign, digits) = mpz_value(o).to_u32_digits();
+            let low = digits.first().copied().unwrap_or(0);
+            let low = if sign == num_bigint::Sign::Minus {
+                low.wrapping_neg()
+            } else {
+                low
+            };
+            return combine_hash(t as u64, low as u64);
+        }
+        let seed = combine_hash(t as u64, other(o) as u64) as u32 as u64;
+        if t == CLOSURE {
+            let mut bytes = Vec::with_capacity(16 + 8 * closure_fixed(o));
+            bytes.extend_from_slice(&closure_fun(o).to_le_bytes());
+            bytes.extend_from_slice(&(closure_arity(o) as u16).to_le_bytes());
+            bytes.extend_from_slice(&(closure_fixed(o) as u16).to_le_bytes());
+            bytes.extend_from_slice(&[0; 4]);
+            for i in 0..closure_fixed(o) {
+                bytes.extend_from_slice(&(*closure_args(o).add(i) as usize).to_le_bytes());
+            }
+            return hash_bytes(&bytes, seed);
+        }
+        hash_bytes(salient_body(o), seed)
+    }
+}
+
+impl<'a> Ref<'a> {
+    /// Whether the value equals `other` as Lean's sharing compares objects (`lean_sharecommon_eq`): the same scalar or
+    /// object, or objects of the same kind and salient bytes (object fields by pointer), big numbers by value.
+    pub fn share_eq(self, other: Ref<'_>) -> bool {
+        share_equal(self.0, other.0)
+    }
+    /// The value's hash as Lean's sharing computes it (`lean_sharecommon_hash`), over its salient bytes.
+    pub fn share_hash(self) -> u64 {
+        share_hash(self.0)
+    }
+    /// An exclusive copy of a string, scalar array or big number, with the same salient bytes; a panic for another
+    /// value.
+    pub fn fresh_copy(self) -> Obj {
+        let o = self.0;
+        // SAFETY: a heap object of the kind checked, copied into a fresh object of its size and contents.
+        let copy = unsafe {
+            match (!is_scalar(o)).then(|| tag(o)) {
+                Some(SCALAR_ARRAY) => {
+                    let (n, elem) = (array_size(o), sarray_elem(o));
+                    let copy = alloc_sarray(elem, n, n);
+                    std::ptr::copy_nonoverlapping(sarray_data(o), sarray_data(copy), elem * n);
+                    copy
+                }
+                Some(STRING) => alloc_string_cap(str_bytes(o), str_size(o), str_len(o)),
+                Some(MPZ) => alloc_mpz(mpz_value(o)),
+                _ => misuse("copying a value that is not a string, scalar array or big number", o),
+            }
+        };
+        Obj(copy, std::marker::PhantomData)
     }
 }

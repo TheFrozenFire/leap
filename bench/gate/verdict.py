@@ -127,6 +127,17 @@ def checkpoints(out, failures):
         failures.append(('checkpoints', '', first_line(r.get('detail')) or 'did not complete'))
 
 
+def ignored(out, failures):
+    """The elaborator's ignored tests (bench/gate/shard-ignored.sh's OUT/ignored/ignored.jsonl): some ran, and each passed."""
+    path = out / 'ignored/ignored.jsonl'
+    rows = [json.loads(l) for l in path.read_text().splitlines()] if path.is_file() else []
+    if not rows:
+        failures.append(('ignored', '', 'no tests ran (see ignored.log and ignored/ignored-build.log)'))
+    for r in rows:
+        if not r['pass']:
+            failures.append(('ignored', r['test'], 'failed (see ignored/ignored/' + r['test'] + '.log)'))
+
+
 def lsp(out, failures):
     """The language-server session (bench/lsp/session.py's OUT/lsp/lsp.json): present and passing."""
     path = out / 'lsp/lsp.json'
@@ -164,7 +175,9 @@ def tests(out, failures):
 MEASUREMENTS = {'memory-milestone', 'memory-milestone-user', 'heartbeat-lanes'}
 # The memory milestone's shards (bench/memory-milestone/run.sh leap, OUT/NAME/result.json), each measure's name and the
 # increase over the previous night's that fails the nightly, in percent: the peak's anonymous memory and the process
-# tree's Pss at it by 5%, the cold build's wall time by 10% (VM to VM it varies more).
+# tree's Pss at it by 5%, the cold build's wall time by 10%, in units of the VM's speed at the time (run.sh's
+# calibrationSeconds, their mean): a slower VM or a busier host is not a slower build. A wall time is judged only
+# against a night that has a calibration too.
 MILESTONE = ('memory-milestone', 'memory-milestone-user')
 MILESTONE_LIMITS = {'peakCgroup': ('anon', 5), 'peakPss': ('pss', 5), 'wallSeconds': ('wall', 10)}
 
@@ -175,9 +188,17 @@ def milestone_regressions(before, after):
     found = {}
     for key, (label, percent) in MILESTONE_LIMITS.items():
         a, b = before.get(key), after.get(key)
-        if a and b and 100 * (b - a) > percent * a:
-            unit = (lambda v: f'{v / 2**30:.2f} GiB') if key != 'wallSeconds' else (lambda v: f'{v} s')
-            found[label] = f'{label} {unit(a)} -> {unit(b)} (+{100 * (b - a) / a:.0f}%, over its {percent}%)'
+        if not (a and b):
+            continue
+        if key == 'wallSeconds':
+            ca, cb = (sum(r['calibrationSeconds']) / 2 if r.get('calibrationSeconds') else None for r in (before, after))
+            if not (ca and cb):
+                continue
+            if 100 * (b / cb - a / ca) > percent * (a / ca):
+                found[label] = (f'{label} {a} s -> {b} s, at the VM\'s speed (calibration {ca:.2f} s -> {cb:.2f} s, steal '
+                                f'{after.get("stealPercent")}%) +{100 * (b / cb - a / ca) / (a / ca):.0f}%, over its {percent}%')
+        elif 100 * (b - a) > percent * a:
+            found[label] = f'{label} {a / 2**30:.2f} GiB -> {b / 2**30:.2f} GiB (+{100 * (b - a) / a:.0f}%, over its {percent}%)'
     return found
 
 
@@ -232,6 +253,8 @@ def main():
             milestone(out, name, failures)
     core(out, failures)
     tests(out, failures)
+    if any(name == 'ignored' for name, *_ in shards):
+        ignored(out, failures)
     if any(name == 'core-tests' for name, *_ in shards):
         stock_olean(out, failures)
         checkpoints(out, failures)

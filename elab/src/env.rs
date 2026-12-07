@@ -648,6 +648,17 @@ impl MappedModule {
         }
     }
 
+    /// Release clean mapped `Section::Constants` pages from this process's page tables (`MADV_DONTNEED`).
+    pub(crate) fn release_pages(&self) {
+        let slice = match &self.backing {
+            MappedBacking::Eager(s) => Some(s),
+            MappedBacking::Deferred { slice, .. } => slice.get(),
+        };
+        if let Some(s) = slice {
+            let _ = crate::expr::release_mmap_pages(&s._mmap);
+        }
+    }
+
     pub(crate) fn section(&self) -> crate::build::const_section::ConstSection<'_> {
         crate::build::const_section::ConstSection::parse(self.data()).expect("mapped constants section")
     }
@@ -1520,6 +1531,12 @@ impl Env {
     /// The number of mapped modules.
     pub(crate) fn mapped_len(&self) -> usize {
         self.mapped.len()
+    }
+    /// Release clean file-backed `Section::Constants` pages across all mapped modules from this process's page tables.
+    pub(crate) fn release_mapped_pages(&self) {
+        for m in &self.mapped {
+            m.release_pages();
+        }
     }
     /// The constant at mapped `(module, row)` without its type or value, with its value's node, decoded for one read and
     /// kept nowhere ([`crate::build::const_section::ConstSection::decode_const_shell`]).

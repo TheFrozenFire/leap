@@ -105,6 +105,27 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn fresh_name(&mut self, base: &str) -> Name {
         self.e.macro_scoped(base)
     }
+    fn quoted_name(&mut self, base: &str) -> Name {
+        let b = self.e.m.st().names.of(base);
+        self.e.add_scope(b, self.e.command_scope)
+    }
+    fn take_macro_scopes(&mut self, n: usize) {
+        self.e.take_macro_scopes(n);
+    }
+    fn take_section_variable_scopes(&mut self) {
+        self.e.take_section_variable_scopes();
+    }
+    type DeclContext = crate::elab::hygiene::DeclQuotOuter;
+    fn enter_decl_context(&mut self, decl: Name) -> Self::DeclContext {
+        let names = &mut self.e.m.st().names;
+        let last = names.last_str(decl).expect("an auxiliary definition's name").to_string();
+        let id = names.str(Name::ANON, &last);
+        let hint = crate::elab::hygiene::names_hash(names, &[id]);
+        self.e.enter_decl_quot_context(hint)
+    }
+    fn leave_decl_context(&mut self, outer: Self::DeclContext) {
+        self.e.leave_decl_quot_context(outer);
+    }
     fn hygiene(&self) -> bool {
         self.e.m.opts().hygiene
     }
@@ -154,6 +175,26 @@ impl<C: Core> Host for ElabHost<'_, C> {
 }
 
 impl<C: Core> Elab<C> {
+    /// `runTermElabM`'s elaboration of the section variables, the elaboration's state left as it was: only the scopes
+    /// it takes stay taken.
+    fn take_section_variable_scopes(&mut self) {
+        if self.scope.vars.is_empty() {
+            return;
+        }
+        let saved = self.save_elab();
+        let lctx = self.m.lctx();
+        let errors = std::mem::take(&mut self.errors);
+        let univs = std::mem::replace(&mut self.level_names, self.scope.univs.clone());
+        let vars = self.scope.vars.clone();
+        let messages = self.messages.clone();
+        let _ = self.elab_section_vars(&vars, vars.len());
+        self.messages = messages;
+        self.restore_elab(&saved);
+        self.m.set_lctx(lctx);
+        self.errors = errors;
+        self.level_names = univs;
+    }
+
     /// The definition `decl : ty := value` as `meta def` elaborates it: the auxiliary declarations the elaboration
     /// makes (matchers), then the definition, metavariables instantiated, with the regular hints Lean gives it.
     /// Term macros expand after quotation compilation, as in an ordinary definition. The elaboration's terms

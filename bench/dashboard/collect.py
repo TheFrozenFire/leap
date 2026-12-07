@@ -426,16 +426,16 @@ def milestone(d, run):
 
 
 def deps_milestone(d):
-    """The dependency lane's all-of-Mathlib part (validate-deps/RUN's mathlib-all, D the run): its build cgroup's anon
-    peak and its process tree's Pss (deps-part.sh's memory.json) and its wall (timing.txt), against stock's runs of
+    """The dependency lane's all-of-Mathlib part (validate-deps/RUN's mathlib-all, D the run): its leap-elab build's
+    cgroup anon peak, its process tree's Pss and its wall time, measured alone (deps-part.sh's memory.json: peakCgroup,
+    peakTreePss, buildSeconds), against stock's runs of
     Mathlib as the workspace at the pin it built (the lane builds Mathlib's own modules, not a project over them). Its
     method and shape are `deps`: a different pipeline (dependencies.py over a dependency set), shown apart."""
     m = json.loads(text(d / 'mathlib-all/memory.json'))
     revision = text(d / 'revision').strip()
-    wall = next(int(l.split()[-2]) for l in text(d / 'timing.txt').splitlines() if l.startswith('mathlib-all:'))
     return {'source': 'milestone', 'run': f'{d.name}/mathlib-all', 'time': iso(d / 'mathlib-all.ended'), 'revision': revision,
             'main': revision, 'commitTime': commit_time(revision), 'mathlib': m['mathlib'], 'method': 'deps', 'shape': 'deps',
-            'note': '', 'leap': {'exit': 0, 'wallSeconds': wall, 'peakCgroup': m['peakCgroup'], 'peakPss': m['peakTreePss']},
+            'note': '', 'leap': {'exit': 0, 'wallSeconds': m['buildSeconds'], 'peakCgroup': m['peakCgroup'], 'peakPss': m['peakTreePss']},
             'stock': stock_milestone({'mathlib': m['mathlib'], 'shape': 'root'})}
 
 
@@ -451,7 +451,8 @@ def milestone_runs():
             if (d / shard / 'result.json').is_file():
                 yield milestone(d / shard, f'{d.name}/{shard}')
     for d in sorted((SCRATCH / 'validate-deps').iterdir()):
-        if 'mathlib-all: exit 0,' in text(d / 'timing.txt') and 'mathlib' in json.loads(text(d / 'mathlib-all/memory.json') or '{}'):
+        # Only runs whose build was measured alone (buildSeconds): earlier ones counted stock's parser export too.
+        if 'mathlib-all: exit 0,' in text(d / 'timing.txt') and 'buildSeconds' in json.loads(text(d / 'mathlib-all/memory.json') or '{}'):
             yield deps_milestone(d)
 
 

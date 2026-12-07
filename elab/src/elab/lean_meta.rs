@@ -640,8 +640,7 @@ impl<C: Core> Host for MetaHost<C> {
         handles::app(rt, unsafe { Obj::from_raw(f) }, unsafe { Obj::from_raw(a) }).map(Obj::into_raw)
     }
     fn ext_expr_app_fn(rt: &mut Rt<Self>, o: O, mdata: bool) -> lean_rt::interp::R<O> {
-        let (head, _) = handles::app_spine(rt, unsafe { Ref::from_raw(o) }, mdata)?;
-        Ok(handles::expr(&mut rt.host, head).into_raw())
+        handles::app_fn(rt, unsafe { Ref::from_raw(o) }, mdata).map(Obj::into_raw)
     }
     fn ext_expr_app_num_args(rt: &mut Rt<Self>, o: O, mdata: bool) -> lean_rt::interp::R<usize> {
         handles::app_spine(rt, unsafe { Ref::from_raw(o) }, mdata).map(|(_, n)| n)
@@ -1090,19 +1089,7 @@ type TermRenderer<C> = fn(&mut Rt<MetaHost<C>>, Obj<lean_rt::views::FrameSpec>, 
 /// The closure of runtime function `f` applied to `fixed`, owned.
 fn partial<C: Core>(rt: &Rt<MetaHost<C>>, f: u32, fixed: Vec<Obj>) -> Obj {
     let arity = rt.arity(f).unwrap_or_else(|| panic!("{} has a declaration", rt.name_of(f)));
-    closure_of(f, arity, fixed)
-}
-
-/// The closure of runtime function `f` of `arity` parameters applied to `fixed`, owned.
-fn closure_of(f: u32, arity: usize, fixed: Vec<Obj>) -> Obj {
-    // SAFETY: a fresh closure of `f` with room for its fixed arguments, which it takes.
-    unsafe {
-        let c = alloc_closure(f as usize, arity as u16, fixed.len() as u16);
-        for (i, a) in fixed.into_iter().enumerate() {
-            *closure_args(c).add(i) = a.into_raw();
-        }
-        Obj::from_raw(c)
-    }
+    Obj::closure_of(f, arity, fixed)
 }
 
 /// The value of `IO` result `out`, or a trap with its error, which building `what` threw.
@@ -1489,7 +1476,7 @@ fn prefault_artifact_headers(roots: &[String]) {
 fn load_images(path: &str, mut names: Vec<String>) -> Images {
     names.push("LeapMeta".to_string());
     prefault_artifact_headers(&names);
-    let roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
+    let roots: Vec<_> = names.iter().map(|n| Obj::<lean_rt::views::Name>::of_str(n).persist()).collect();
     let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots, &mut artifact_image);
     save_region_headers();
     images
@@ -1746,7 +1733,7 @@ impl<C: Core> Meta<C> {
         rt.host.im = im;
         // `getCurrNamespace` takes the context and state, the others an argument too.
         let methods = [("expandMacro?", 3), ("getCurrNamespace", 2), ("hasDecl", 3), ("resolveNamespace", 3), ("resolveGlobalName", 3)]
-            .map(|(m, arity)| closure_of(rt.fun_id(mk_name(&format!("leap.macro.{m}"))), arity, Vec::new()));
+            .map(|(m, arity)| Obj::closure_of(rt.fun_id(mk_name(&format!("leap.macro.{m}"))), arity, Vec::new()));
         let methods = Obj::ctor(0, methods, 0);
         methods.mark_persistent();
         rt.host.macro_methods = methods;
@@ -2601,14 +2588,16 @@ pub fn build_image_caches<C: Core>(e: &mut Elab<C>) {
 pub fn release_ir_pages<C: Core>(e: &mut Elab<C>) {
     let Some(meta) = Meta::enter(e) else { return };
     image_index::release_ir_pages(&meta.rt.host.im);
+    image_index::release_ranges(meta.rt.host.exts.mapped_build_regions());
 }
 
-/// Release clean `Section::Ir` and `Section::Entries` pages of imported dependency images from the
+/// Release clean `Section::Ir`, `Section::Entries`, and built-module image pages from the
 /// zygote's page tables (`MADV_DONTNEED`) so unused pages are not kept resident or inherited by lanes.
 pub fn release_image_pages<C: Core>(e: &mut Elab<C>) {
     let Some(meta) = Meta::enter(e) else { return };
     image_index::release_ir_pages(&meta.rt.host.im);
     image_index::release_entries_pages(&meta.rt.host.im);
+    image_index::release_ranges(meta.rt.host.exts.mapped_build_regions());
 }
 
 /// A process forked from the build's zygote: record what it learns about the runtime's functions (`lean_rt::learned`).
@@ -3606,7 +3595,7 @@ pub fn native_env(args: &[String]) {
         let (rt, _) = load_rt::<crate::meta::Meta>(load_images(&path, names.clone()), None);
         let indirect = rt.not_from_ir().into_iter().collect();
         drop(rt);
-        let roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
+        let roots: Vec<_> = names.iter().map(|n| Obj::<lean_rt::views::Name>::of_str(n).persist()).collect();
         let images = Images::imported(path.split(':').map(Into::into).collect(), &roots, &mut artifact_image).unwrap_or_else(|e| panic!("loading the toolchain's images: {e}"));
         // An artifact's image is named by its artifact's hash, as the runtime names it.
         let image_hash = |name: &str, p: &std::path::Path| artifact_ir_hash(name).map_or_else(|| lean_rt::native::image_hash(p).map_err(|e| e.to_string()), Ok);
@@ -3879,7 +3868,7 @@ fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
     let mut modules: Vec<&str> = pairs.iter().map(|(m, _, _)| m.as_str()).collect();
     modules.sort_unstable();
     modules.dedup();
-    let roots: Vec<O> = modules.iter().map(|m| mk_name(m)).collect();
+    let roots: Vec<_> = modules.iter().map(|m| Obj::<lean_rt::views::Name>::of_str(m).persist()).collect();
     let stock_images = Images::imported(vec![stock.into()], &roots, &mut |_| None).unwrap_or_else(|e| panic!("stock's toolchain IR: {e}"));
     let mut heads: FxHashMap<String, (Vec<(lean_rt::ir::Ty, bool)>, lean_rt::ir::Ty)> = FxHashMap::default();
     for m in stock_images.modules() {
@@ -4390,9 +4379,10 @@ impl<C: Core> Elab<C> {
     fn compile_batch(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
         let start = crate::instr::raw();
         let before = run_instructions::<C>();
-        // Under `Elab.async`, `compileDecls` compiles in a snapshot task: its messages come after the command's own.
+        // Under `Elab.async`, `compileDecls` compiles in a snapshot task: its messages come after the command's own, and
+        // the macro scopes it takes are the task's state (`wrapAsyncAsSnapshot`), not the command's.
         let r = if self.m.opts().elab_async {
-            self.in_task_log(|me| me.lean_meta_compile_go(groups, inlines, impls, recovering))
+            self.with_scopes_restored(|me| me.in_task_log(|me| me.lean_meta_compile_go(groups, inlines, impls, recovering)))
         } else {
             self.lean_meta_compile_go(groups, inlines, impls, recovering)
         };
@@ -5822,7 +5812,6 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn publish_lean_const(&mut self, c: crate::env::Const, export: crate::modules::Exported) -> R<()> {
         let name = c.name;
-        self.note_added(name);
         // The kernel's `alreadyDeclared`: a constant of the name this module sees, as the caller's environment has
         // the module's constants.
         if self.m.sees_name_in_view(name) {

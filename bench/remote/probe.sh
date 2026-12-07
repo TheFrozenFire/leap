@@ -6,7 +6,8 @@
 # layout (passes.py reads them) and build.log, and OUT/lost-parts.txt the parts whose run lost its connection or timed
 # out (their items are unknown, not failing); exits 3 when SHA does not build, 4 when the pinned generation of the
 # shared data has another export format than SHA's exporter writes (lib.sh's shared_format_check; nothing runs). The term part runs on a snapshot built
-# by SHA's elaborator (build-meta) when the shared one has other data types.
+# by SHA's elaborator (build-meta) when the shared one has other data types; another part that stops on the shared
+# snapshots' other data types (info.rs's schema assertion) observed nothing, and is listed in lost-parts.txt.
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 repo=$(cd "$REMOTE_DIR/../.." && pwd)
@@ -40,7 +41,11 @@ fi
 # A bisection's probes run several at once, on the workers' VMs, ahead of waiting jobs (a regression on main): the
 # validation VMs are mostly the next validation's. Each position in a round (PROBE_SLOT) has a lease key of its own,
 # whose home VM keeps the probes' builds, caches and kernel bases warm from round to round.
-REMOTE_PRIORITY=1 lease_up worker "probe-${PROBE_SLOT:?}" >> "$out/vm.log" 2>&1
+# A probe of the term part reads the term-elab corpus and the Mathlib snapshot, which the large worker VM does not carry
+# (R/shared-roots): it takes a worker-xl VM.
+role=worker
+for spec in "$@"; do [ "${spec%%:*}" != term ] || role=worker-xl; done
+REMOTE_PRIORITY=1 lease_up "$role" "probe-${PROBE_SLOT:?}" >> "$out/vm.log" 2>&1
 id=$LEASED
 trap 'vm_release "$id"; shared_unpin' EXIT
 tree=/home/agent/validate/probe vout=/home/agent/validate/probe-out snaps=/home/agent/validate/probe-snap
@@ -51,7 +56,7 @@ native_objects_get "$id" >> "$out/vm.log" 2>&1
 vm_ssh "$id" "touch /home/agent/validate/.native-marker-probe"
 echo "shared data generation $SHARED_PINNED" >> "$out/vm.log"
 # The part script with the files it runs beside it, as validation's (validate.sh): the memory sampler, the stock wall.
-vm_rsync "$id" "$repo/bench/validate-part.sh" "$repo/bench/validate-builds.sh" "$repo/bench/cgroup-anon-peak.py" "$repo/bench/stock-wall.py" "$id:/home/agent/validate/"
+vm_rsync "$id" "$repo/bench/validate-part.sh" "$repo/bench/validate-builds.sh" "$repo/bench/project-set.sh" "$repo/bench/leap-toolchain.sh" "$repo/bench/cgroup-anon-peak.py" "$repo/bench/stock-wall.py" "$id:/home/agent/validate/"
 vm_ssh "$id" "rm -rf $vout && mkdir -p $vout"
 # run_on SECONDS ARG...: the script on stdin with ARGs on the VM, given at most SECONDS.
 run_on() {
@@ -159,8 +164,9 @@ if [ "$part" = term ] && grep -q 'rebuild it with build-meta' "$out/term.log"; t
   rm -rf "$out/term"
   ENV=$snap "$partsh" "$tree" "$out" term
 fi
+[ "$part" = term ] || ! grep -rqs 'written by an elaborator with other data types' "$out/$part.log" "$out/$part" || exit 125
 EOF
-  case $rc in 124 | 255) echo "$part" >> "$out/lost-parts.txt" ;; esac
+  case $rc in 124 | 125 | 255) echo "$part" >> "$out/lost-parts.txt" ;; esac
 done
 if [ -n "$performance_base" ] && [ "$performance_base" = "$sha" ]; then
   for part in ${measurements//,/ }; do

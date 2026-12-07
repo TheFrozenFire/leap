@@ -592,6 +592,12 @@ pub struct Elab<C: Core> {
     after_compile: Vec<AfterCompilation>,
     /// Definition ranges to publish after the declaration's compilation and attributes.
     after_compile_ranges: smallvec::SmallVec<[(Name, Syntax); 1]>,
+    /// The quotation context of the command's last declaration as it ended (`withInitQuotContext`'s), in which its
+    /// compilation and `afterCompilation` attributes run.
+    decl_quotation: Option<hygiene::HandlerQuotation>,
+    /// The scopes the declaring command's quotations took when its syntax was made, which the declaration's quotation
+    /// context takes on entry (`with_declaration_syntax`).
+    quotation_scopes: usize,
     /// Declarations whose class reducibility is checked after compilation-time attributes.
     class_def_checks: Vec<(Name, Syntax)>,
     /// The options each of the module's declarations was made under, native and Lean's: its realizations run under
@@ -955,6 +961,8 @@ impl<C: Core> Elab<C> {
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
             after_compile_ranges: Default::default(),
+            decl_quotation: None,
+            quotation_scopes: 0,
             class_def_checks: Vec::new(),
             declaration_options: Default::default(),
             inline_marks: Vec::new(),

@@ -4,8 +4,10 @@
 //! may read it:
 //! - the native engine's use of it ([`term`]: `to_expr` and the term walks) decodes the node into the shared persisted
 //!   store, once per process by the module's decode memo;
-//! - Lean code's observation of it ([`resolve`]: `case`, `proj`, `sproj`, `Expr.data`, `app`, compaction) reads Lean's
-//!   own `Expr` of the value, built once with Lean's constructors and persistent, kept by the root.
+//! - Lean code's observation of it ([`resolve`]: `case`, `proj`, `sproj`, `Expr.data`, compaction) reads Lean's own
+//!   `Expr` of the value, built once with Lean's constructors and persistent, kept by the root; constructors such as
+//!   `Expr.app` keep the root itself so its pointer identity (`ptrEq`, alpha-sharing, grind's E-graph) matches every
+//!   reference to it.
 //! A fold that never reads a value decodes none.
 #![forbid(unsafe_code)]
 type H<C> = super::MetaHost<C>;
@@ -104,14 +106,6 @@ fn decode<C: Core>(h: &mut H<C>, l: &LazyValue) -> Expr {
 pub(in crate::elab::lean_meta) fn resolve<'a, C: Core>(rt: &mut Rt<H<C>>, o: Ref<'a>) -> R<Ref<'a>> {
     match o.external::<LazyValue>() {
         Some(l) => built(rt, l.get()),
-        None => Ok(o),
-    }
-}
-
-/// [`resolve`] of an owned object.
-pub(in crate::elab::lean_meta) fn resolve_owned<C: Core>(rt: &mut Rt<H<C>>, o: Obj) -> R<Obj> {
-    match o.borrow().external::<LazyValue>() {
-        Some(l) => Ok(built(rt, l.get())?.to_owned()),
         None => Ok(o),
     }
 }

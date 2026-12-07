@@ -1,6 +1,6 @@
 //! Rust <-> `LeapServer.lean` bridge for LSP interactive requests (hover, go-to-definition,
 //! plainGoal / plainTermGoal, completion, and `$/lean/rpc/*`).
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 use super::lend::Lend as _;
 use super::{MetaHost, env, fun, syntax};
 use crate::core::Core;

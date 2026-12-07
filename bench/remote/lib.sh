@@ -511,12 +511,13 @@ IDLE_STOP=$R/idle-stop.txt
 # with the VM's slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a file with two hard links,
 # /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
 stop_idle() {
-  local id lock last event fd fds status quiet
+  local id lock last event fd fds status quiet resumed role
   mkdir -p "$R/stopped" "$R/idle-check"
   for id in $( { awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"; cat "$IDLE_STOP"; worker_vms; } | awk '!seen[$0]++'); do
     [ ! -e "$R/stopped/$id" ] || continue
     read -r last event < <(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1; e = $2} END {print t + 0, e}')
-    case $(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv") in
+    role=$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")
+    case $role in
       '') quiet=1800 ;;
       *) quiet=120 ;;
     esac
@@ -524,6 +525,13 @@ stop_idle() {
     # Until $R/idle-short-until (Unix seconds, for a day's spend), every VM it stops stops after 2 minutes idle: the
     # pool's, the kernel team's and the workers' own (a job resumes its VM in minutes, on the same machine).
     [ "$(date +%s)" -ge "$(cat "$R/idle-short-until" 2>/dev/null || echo 0)" ] || quiet=120
+    # A VM outside the pool (a worker's own, the kernel team's) stops for no less idle time than twice its last resume
+    # took (vm_resume's R/resume-seconds/ID): the restore of a disk of many files runs (and is paid) for longer than the
+    # idle time a stop would save, and its owner's next job waits for it. A pool VM's lease waits out its restore.
+    if [ -z "$role" ]; then
+      resumed=$(cat "$R/resume-seconds/$id" 2> /dev/null || echo 0)
+      [ "$quiet" -ge $((2 * resumed)) ] || quiet=$((2 * resumed))
+    fi
     [ $(( $(date +%s) - last )) -ge "$quiet" ] || continue
     [ -z "$(find "$R/idle-check/$id" -mmin -$((quiet < 600 ? quiet / 60 : 10)) 2>/dev/null)" ] || continue
     fds=()
@@ -575,13 +583,15 @@ busy_sample() {
   wait
 }
 
-# vm_resume ID: resume VM ID, stopped while idle, and wait (20 minutes at most) until it runs with its disk local and
-# restored (no lazily restored mount still live, which vm_up's seed check would refuse). When
+# vm_resume ID: resume VM ID, stopped while idle, and wait until it runs with its disk local and restored (no lazily
+# restored mount still live, which vm_up's seed check would refuse): 20 minutes at most, and on while Boat's restore of
+# its disk advances (a disk of many files takes longer), until 10 minutes pass without progress. How long the resume
+# took goes to R/resume-seconds/ID, for stop_idle. When
 # the restored disk lost hard links (/home/agent/.link-probe has one link), it drops the VM's Lake artifact cache
 # (rk-lake), whose hard links into the builds a restore without them would turn into stale copies. Its resume line in
 # leases.log gives the VM 30 minutes before stop_idle may stop it again.
 vm_resume() {
-  local id=$1 i=0 status end=$((SECONDS + 1200))
+  local id=$1 i=0 status start=$SECONDS end=$((SECONDS + 1200)) restored last=
   say "resuming $id, stopped while idle"
   bo resume "$id" --ttl 2592000 > /dev/null 2>&1 || true
   while [ "$SECONDS" -lt "$end" ]; do
@@ -607,13 +617,20 @@ vm_resume() {
           { say "$id: checking its restored clone failed"; return 1; }
         [ "${emptied:-0}" = 0 ] || say "$id: its restored clone had $emptied empty ref or object files; removed them"
         rm -f "$R/stopped/$id"
+        mkdir -p "$R/resume-seconds"
+        echo $((SECONDS - start)) > "$R/resume-seconds/$id"
         lease_log resume "$id"
         return 0
       fi ;;
     esac
+    restored=$(bo info "$id" 2> /dev/null | jq -r '.sandbox.hydration.entriesDone // empty')
+    if [ -n "$restored" ] && [ "$restored" != "$last" ]; then
+      last=$restored
+      [ "$end" -ge $((SECONDS + 600)) ] || end=$((SECONDS + 600))
+    fi
     sleep 20
   done
-  say "$id did not come back within 20 minutes"
+  say "$id did not come back: its disk's restore stopped advancing for 10 minutes (after $(( (SECONDS - start) / 60 )) minutes)"
   return 1
 }
 

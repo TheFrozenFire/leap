@@ -289,9 +289,9 @@ impl Handles {
         self.images.insert_export(region.begin, region.size);
     }
 
-    pub(super) fn immutable_image_contains(&mut self, images: &lean_rt::images::Images, object: O) -> bool {
+    pub(super) fn immutable_image_contains(&mut self, images: &lean_rt::images::Images, address: usize) -> bool {
         self.images.update(images);
-        self.images.contains(object as usize)
+        self.images.contains(address)
     }
 
     pub(super) fn memory_counts(&self) -> serde_json::Value {
@@ -1062,9 +1062,10 @@ fn live(o: Ref) -> R<(usize, usize)> {
 
 /// Construct an application directly in the term store when both children are native views. The returned
 /// handle shares the store's immutable term and its cached fields, including unchanged application spines.
+/// Non-handle external views (lazy value roots) stay verbatim in the Lean `Expr.app` object so `(Expr.app f a)` keeps
+/// `f` and `a`'s pointer identity.
 #[inline]
 pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
-    let (f, a) = (super::lazy_value::resolve_owned(rt, f)?, super::lazy_value::resolve_owned(rt, a)?);
     if f.borrow().is_external() && a.borrow().is_external() {
         let (fk, _) = live(f.borrow())?;
         let (ak, _) = live(a.borrow())?;
@@ -1265,6 +1266,24 @@ pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, _n: usize, off: usize) -
         (super::env::K_CONSTS, 0) => Ok(0),
         (super::env::K_MODULE_DATA, 0) => Ok(super::env::module_data_is_module(rt, o.raw())),
         _ => trap(format!("scalar projection at {off} of an external object of kind {k}")),
+    }
+}
+
+/// The application head of an external expression, optionally looking through metadata: for a term handle, the handle
+/// of the store spine's head (matching its `proj` chain); for a lazy value root, by walking its projections so a
+/// non-application keeps `o`'s own identity and an application returns its projected head.
+pub fn app_fn<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, mdata: bool) -> R<Obj> {
+    if matches!(kind_of(o), Some((K_EXPR, _))) {
+        let (head, n) = app_spine(rt, o, mdata)?;
+        return Ok(if n == 0 && !mdata { o.to_owned() } else { expr(&mut rt.host, head) });
+    }
+    let mut cur = o;
+    loop {
+        match case_tag(rt, cur)? {
+            tags::APP => cur = proj(rt, cur, 0)?,
+            tags::MDATA if mdata => cur = proj(rt, cur, 1)?,
+            _ => return Ok(cur.to_owned()),
+        }
     }
 }
 
@@ -1702,7 +1721,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
             let l = f(0);
             let v = l.field(0);
             if l.tag() == 0 {
-                let n = lean_rt::prims::num::big(v.raw());
+                let n = lean_rt::prims::num::big(v);
                 let n = n.to_biguint().unwrap();
                 h.elab_held().m.mk_nat_big(n)
             } else {
@@ -1724,7 +1743,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
             let st = h.elab_held().m.st();
             let index = match index.to_machine::<u32>() {
                 Some(i) => ProjIndex::Small(i),
-                None => st.ex.proj_index(lean_rt::prims::num::big(index.raw()).to_biguint().unwrap()),
+                None => st.ex.proj_index(lean_rt::prims::num::big(index.erase()).to_biguint().unwrap()),
             };
             st.mk(E::Proj(s, index, y))
         }
@@ -1749,8 +1768,8 @@ fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: Ref) -> R<KV> {
             0 => KVal::Str(v.field(0).str().into()),
             1 => KVal::Bool(v.scalar_field::<u8>(0, 0) != 0),
             2 => KVal::Name(native_name(h, v.field(0).raw())),
-            3 => KVal::Nat(lean_rt::prims::num::big(v.field(0).raw()).to_biguint().unwrap()),
-            4 => KVal::Int(lean_rt::prims::num::int_big(v.field(0).raw())),
+            3 => KVal::Nat(lean_rt::prims::num::big(v.field(0)).to_biguint().unwrap()),
+            4 => KVal::Int(lean_rt::prims::num::int_big(v.field(0))),
             5 => KVal::Syntax(super::syntax::metadata_syntax(h, v.field(0))?.into()),
             t => return trap(format!("unknown DataValue tag {t}")),
         };

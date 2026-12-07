@@ -1,8 +1,8 @@
 //! `Std.Internal.UV.DNS`: Lean's `runtime/uv/dns.cpp`, name resolution on libuv's thread pool, each answer resolving
 //! the promise its query returned.
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 use super::addr::{ip_addr, to_sockaddr};
-use super::ffi::{Req, UV_GETADDRINFO, UV_GETNAMEINFO, callback_text, take_addrinfo, uv_req_t};
+use leap_sys::uv::{Req, UV_GETADDRINFO, UV_GETNAMEINFO, callback_text, take_addrinfo, uv_req_t};
 use super::{except_ok, in_callback, ok_value, resolve_with_code, uv_fail};
 use crate::interp::Host;
 use crate::obj::*;

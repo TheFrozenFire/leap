@@ -413,11 +413,12 @@ impl<'a> Zygote<'a> {
     }
 
     /// Build shared image entry tables before forking multiple lanes, then release clean dependency
-    /// `Section::Ir` and `Section::Entries` pages so only pages lanes actually touch stay mapped.
+    /// `Section::Ir`, `Section::Entries`, and `Section::Constants` pages so only pages lanes actually touch stay mapped.
     pub(super) fn build_image_caches(&mut self) {
         crate::elab::lean_meta::build_image_caches(&mut self.cx.e);
         crate::elab::lean_meta::assert_initializers_pending(&mut self.cx.e);
         crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
+        self.cx.e.m.env.release_mapped_pages();
     }
 
     /// Append any newly published module status rows to `out/progress.jsonl` so `leap build` streams progress live.
@@ -558,6 +559,7 @@ impl<'a> Zygote<'a> {
         self.cx.e.m.info.prepare_for_fork(&self.cx.e.m.st.names);
         if installed && self.installed_count / 200 > installed_before / 200 {
             crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
+            self.cx.e.m.env.release_mapped_pages();
             if !restaged_heap {
                 crate::elab::return_freed_memory();
             }
@@ -1197,9 +1199,9 @@ pub(super) fn save_parser_report(dir: &Path, module: &str, report: &str) {
 
 /// The bytes of kernel sections a zygote's kernel worker replays before it restages ([`Zygote::restage_kernel`]):
 /// `LEAP_KERNEL_RESTAGE_BYTES`, which `bench/restage-check.sh` and the fixture build tests set small to restage every few
-/// modules, or by default 64 MiB.
+/// modules, or by default 32 MiB.
 fn restage_threshold() -> u64 {
-    std::env::var("LEAP_KERNEL_RESTAGE_BYTES").map_or(64 << 20, |v| v.parse().expect("LEAP_KERNEL_RESTAGE_BYTES is a number of bytes"))
+    std::env::var("LEAP_KERNEL_RESTAGE_BYTES").map_or(32 << 20, |v| v.parse().expect("LEAP_KERNEL_RESTAGE_BYTES is a number of bytes"))
 }
 
 /// The number of in-memory simp theorems the zygote accumulates before restaging them to a flat mapped file
