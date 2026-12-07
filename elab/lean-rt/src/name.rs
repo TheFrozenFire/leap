@@ -303,6 +303,12 @@ impl NameKey {
     pub fn of(n: Ref<'_, Name>) -> NameKey {
         NameKey(n.raw())
     }
+    /// The name, borrowed as long as the key: whoever keeps the key keeps the name alive.
+    #[inline(always)]
+    pub fn name(&self) -> Ref<'_, Name> {
+        // SAFETY: a key holds a name its owner keeps alive.
+        unsafe { named(self.0) }
+    }
 }
 
 
@@ -388,6 +394,20 @@ pub fn mk_cached_name_str(p: O, s: &str) -> O {
         *(ctor_scalar(o, 2, 0) as *mut u64) = h;
         o
     }
+}
+
+/// `Name.str .anonymous s` in immutable-cache storage.
+pub fn cached_root_name(s: &str) -> Ref<'static, Name> {
+    let o = mk_cached_name_str(bx(0), s);
+    // SAFETY: a name in permanent storage, never freed.
+    unsafe { named(o) }
+}
+
+/// `Name.num p k` in immutable-cache storage.
+pub fn cached_name_num(p: Ref<'static, Name>, k: usize) -> Ref<'static, Name> {
+    let o = mk_cached_name_num(p.to_owned().into_raw(), k);
+    // SAFETY: a name in permanent storage, never freed.
+    unsafe { named(o) }
 }
 
 /// `Name.num` in immutable-cache storage, consuming its prefix.

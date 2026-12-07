@@ -955,7 +955,7 @@ fn name_alternatives<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) {
             let here: FxHashSet<u32> = have.iter().copied().collect();
             let mut ids = FxHashSet::default();
             have.iter().filter_map(|x| {
-                let id = NameKey(*rt.host.hs.fvar_name.get(x)?);
+                let id = *rt.host.hs.fvar_name.get(x)?;
                 let y = *alts.get(&id)?.iter().find(|y| here.contains(y))?;
                 ids.insert(id).then_some((id, y))
             }).collect()
@@ -1073,7 +1073,7 @@ fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
         let fv = rt.elab().m.push_lean_local(un, ty, val, bi, nondep, kind);
         let x = rt.elab().m.fvar_id(fv);
         rt.host.hs.retain_variable_name(id.erase());
-        rt.host.hs.fvar_name.insert(x, key.0);
+        rt.host.hs.fvar_name.insert(x, key);
         // Lean replaced the declaration of a known ID (`replaceLocalDeclDefEq`): both stay, each in its contexts.
         if let Some(old) = rt.host.hs.map_fvar(key, x) {
             rt.host.hs.add_fvar_alt(key, old, x);
@@ -1968,8 +1968,8 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         eprintln!("[sync] base {i} of {top}: {} decls, {} assignments, {} universe decls, {} universe assignments, depth {depth}", expr_decls.len(), assigns.len(), level_decls.len(), lassigns.len());
     }
     for (key, index, lean_depth) in level_decls {
-        let k = key.raw();
-        if let Some(&j) = rt.host.hs.lmvar_bindings().get(&NameKey(k)) {
+        let k = NameKey::of(key);
+        if let Some(&j) = rt.host.hs.lmvar_bindings().get(&k) {
             let engine = &mut rt.elab().m;
             if engine.lmvar_depth(j) == lean_depth || engine.lassignment(j).is_none() {
                 if engine.lmvar_depth(j) != lean_depth {
@@ -2001,7 +2001,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             lopen.insert(j);
             continue;
         }
-        let lean_name = super::syntax::native_name(&mut rt.host, k);
+        let lean_name = super::syntax::native_name_ref(&mut rt.host, key);
         let order = super::handles::lmvar_order(&mut rt.host, lean_name);
         set_depth(rt, lean_depth as usize);
         let l = rt.elab().m.new_lean_lmvar(order);
@@ -2031,8 +2031,8 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     // Engine metavariables of names declared anew, and theirs now.
     let mut moved: FxHashMap<Expr, Expr> = FxHashMap::default();
     for (key, d, old, lean_index, mdepth) in expr_decls {
-        let k = key.raw();
-        let before = rt.host.hs.mvar_bindings().get(&NameKey(k)).copied();
+        let k = NameKey::of(key);
+        let before = rt.host.hs.mvar_bindings().get(&k).copied();
         let undeclared = before.is_some_and(|j| !rt.elab().m.mdecl(j).declared());
         if let Some(j) = before
             && let Some(old) = old
@@ -2129,8 +2129,8 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         rt.host.hs.release_conversions();
     }
     for (key, v, _) in assigns {
-        let k = key.raw();
-        let Some(&j) = rt.host.hs.mvar_bindings().get(&NameKey(k)) else {
+        let k = NameKey::of(key);
+        let Some(&j) = rt.host.hs.mvar_bindings().get(&k) else {
             if super::info::is_fvar_only_mvar(key) {
                 continue;
             }
