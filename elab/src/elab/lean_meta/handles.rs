@@ -900,7 +900,7 @@ pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj {
 #[inline]
 pub fn term<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj<lean_rt::views::Expr> {
     let d = term_slot(h, e);
-    h.hs.handle(d).downcast::<lean_rt::views::Expr>().expect("a term handle").to_owned()
+    h.hs.entry(d).object_as::<lean_rt::views::Expr>().to_owned()
 }
 
 /// The slot of the handle of store term `e`.
@@ -953,7 +953,7 @@ pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Obj<lean_rt::views::Leve
         Some(&d) => d,
         None => level_uncached(h, l, lasting),
     };
-    h.hs.handle(d).downcast::<lean_rt::views::Level>().expect("a level handle").to_owned()
+    h.hs.entry(d).object_as::<lean_rt::views::Level>().to_owned()
 }
 
 #[cold]
