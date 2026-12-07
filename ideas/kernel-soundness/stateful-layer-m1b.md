@@ -1,6 +1,6 @@
 # Stateful layer, Milestone 1b: native arithmetic from verified schemas
 
-Draft by the Astra reviewer (pending cross-check by the Fable reviewer). Rust references are to `kernel/src` at `f7b82d7bdb` (byte-for-byte identical to `574a24aeff` on `kernel/src/native.rs`, *measured* via `git diff 574a24aeff f7b82d7bdb -- kernel/src/native.rs`). Lean references are to the proof trunk `4a07cef17c` (`origin/kernel-metatheory`), where `Metalean/` is under `kernel/verification/metalean/` and `Layered/` is under `kernel/verification/refinement/layered/`. `FA` abbreviates `Metalean/Checker/Fast/Acceleration`. Claims are marked *read*, *measured*, or *inferred*.
+Draft by the Astra reviewer (pending co-signature by the Fable reviewer). Rust references are to `kernel/src` at `f7b82d7bdb` (byte-for-byte identical to `574a24aeff` on `kernel/src/native.rs`, *measured* via `git diff 574a24aeff f7b82d7bdb -- kernel/src/native.rs`); those Rust lines are evidence for what schemas the verifier checks, while the statements themselves are over `Metalean` and abstract rows so they stand across the kernel rework unless a schema changes. Lean references are to the proof trunk `4a07cef17c` (`origin/kernel-metatheory`), where `Metalean/` is under `kernel/verification/metalean/` and `Layered/` is under `kernel/verification/refinement/layered/`. `FA` abbreviates `Metalean/Checker/Fast/Acceleration`. Claims are marked *read*, *measured*, or *inferred*.
 
 This file is the complete paper plan for Milestone 1b of [stateful-layer-plan.md](stateful-layer-plan.md) §4: proving in `Metalean` that the equation schemas checked by `kernel/src/native.rs` entail the defining equations on numerals for all 14 binary `Nat` operations (`add`, `sub`, `mul`, `pow`, `div`, `mod`, `gcd`, `beq`, `ble`, `land`, `lor`, `xor`, `shiftLeft`, `shiftRight`). It refines [host-theory.md](host-theory.md) in three ways:
 
@@ -153,7 +153,7 @@ def Inst {ζ : Sigs} (E : Env ζ) {k : Nat}
 
 ### 1.3 Abstract row-list judgment (`Pred`, `ReservedNatBool`, `native_row_sound`)
 
-Milestone 1b shares the exact four 1a interface objects used by [stateful-layer-m1c.md](stateful-layer-m1c.md) §1 (`Term`, `Row`, `Roles ζ`, `Reads E ρ Γ t e`, `RowsDenote E ρ rows`, packaged into `Pred`):
+Milestone 1b shares the exact 1a interface objects used by [stateful-layer-m1c.md](stateful-layer-m1c.md) §1 (`Term`, `Row`, `Roles ζ`, `Reads E ρ Γ t e`, `RowsDenote E ρ rows`, packaged into `Pred`), together with the 1a head-denotation function `roleHead : (E : Env ζ) → Roles ζ → Row → List (Level 0) → Option (Expr ζ 0 0)` that projects a row's role in `ρ` to its closed head expression in `E` at closed universe levels `ls` (the tree-level counterpart of `denoteCoord E B rc ls`, `EndStatement/Syntax.lean:487`).
 
 ```lean
 /-- Shared 1a predecessor interface (identical to `stateful-layer-m1c.md` §1). -/
@@ -165,41 +165,42 @@ structure Pred where
   ρ       : Roles ζ
   denotes : RowsDenote E ρ rows
 
-/-- Reserved `Nat` and `Bool` rows present in `P.rows`, together with the head projection
-induced by `P.ρ` (`headOf P.E P.ρ r ls : Option (Expr P.ζ 0 0)`, i.e. `Reads` of the row's
-head constant at closed levels `ls`). `natTyped` follows from `P.denotes` on the reserved
-`Nat`/`Nat.zero`/`Nat.succ` rows validated by `builtins::validate` (`builtins.rs:171-175, 195-203`). -/
+/-- Reserved `Nat` and `Bool` rows present in `P.rows`, using 1a's fixed `roleHead P.E P.ρ`
+(not a free map). -/
 structure ReservedNatBool (P : Pred) where
-  headOf    : Row → List (Level 0) → Option (Expr P.ζ 0 0)
   natRows   : Row × Row × Row
   natMem    : natRows.1 ∈ P.rows ∧ natRows.2.1 ∈ P.rows ∧ natRows.2.2 ∈ P.rows
   natTyped  : ∃ nat zero succ,
-    headOf natRows.1 [] = some nat ∧
-    headOf natRows.2.1 [] = some zero ∧
-    headOf natRows.2.2 [] = some succ ∧
+    roleHead P.E P.ρ natRows.1 [] = some nat ∧
+    roleHead P.E P.ρ natRows.2.1 [] = some zero ∧
+    roleHead P.E P.ρ natRows.2.2 [] = some succ ∧
     (P.E ⊢₀ zero : nat) ∧ (P.E ⊢₀ succ : .forallE nat nat.wk)
   boolRows  : Option (Row × Row × Row)
   boolMem   : ∀ rB rF rT, boolRows = some (rB, rF, rT) → rB ∈ P.rows ∧ rF ∈ P.rows ∧ rT ∈ P.rows
   boolHeads : ∀ rB rF rT, boolRows = some (rB, rF, rT) →
-    ∃ bool ff tt, headOf rB [] = some bool ∧ headOf rF [] = some ff ∧ headOf rT [] = some tt
+    ∃ bool ff tt,
+      roleHead P.E P.ρ rB [] = some bool ∧
+      roleHead P.E P.ρ rF [] = some ff ∧
+      roleHead P.E P.ρ rT [] = some tt
 ```
 
 From `R : ReservedNatBool P`:
 - `R.peano` constructs `Peano P.E` via `peano_of_typing P.wf` (§2.4), with `nat`, `zero`, `succ` from `R.natTyped`.
+- **Who discharges `natTyped` (and `ReservedNatBool P`):** Milestone 1a, via a lemma `reserved_nat_typed` from `P.denotes` (`RowsDenote`) at the rows named `Nat`, `Nat.zero`, `Nat.succ` (and `Bool`, `Bool.false`, `Bool.true` when present). The model's reserved-name check (`builtins::validate`, `builtins.rs:171–175, 195–203`) enforces that reserved rows have their canonical shapes and are safe (depending on reserved rows being safe, the kernel option decided for finding C, so they live in the logical environment `P.E`), from which the two constructors' head terms are typed by `Defeq.ctorDF` (the exact step of [inductive-theory.md](inductive-theory.md) §11 item 5, "Nat").
 - `R.bools : Option (Bools P.E)` is `some ⟨bool, ff, tt⟩` when `R.boolRows = some (rB, rF, rT)` and `none` otherwise.
 
-Given a row `rOp ∈ P.rows` with `R.headOf rOp [] = some hOp`, **a verified schema certificate over `P`** is `VerifiedClosed R.peano R.bools op hOp` (defined identically to `Verified` in §5.5, with `ClosedCheck` in place of `Inst`, or directly `Verified` via `inst_of_closed`, §2.3). The top-level theorem of Milestone 1b is:
+Given a row `rOp ∈ P.rows` with `roleHead P.E P.ρ rOp [] = some hOp`, **a verified schema certificate over `P`** is `VerifiedClosed R.peano R.bools op hOp` (defined identically to `Verified` in §5.5, with `ClosedCheck` in place of `Inst`, or directly `Verified` via `inst_of_closed`, §2.3). The top-level theorem of Milestone 1b is:
 
 ```lean
 /-- **Milestone 1b headline theorem (abstract row-list interface).**
 For any predecessor `P : Pred` (an abstract row list `P.rows` denoting a well-formed `Metalean`
 environment `P.E`), reserved `Nat`/`Bool` rows `R : ReservedNatBool P`, and any row `rOp ∈ P.rows`
-denoting `hOp` whose `native.rs` schemas hold as closed `Metalean` checks (together with those of
-its `NatBinOp.deps`), `hOp` satisfies the defining equation of `op` on every pair of Peano
-numerals, at every universe level `ℓ` and every local context `Γ`. -/
+whose role head in `P.ρ` is `hOp` and whose `native.rs` schemas hold as closed `Metalean` checks
+(together with those of its `NatBinOp.deps`), `hOp` satisfies the defining equation of `op` on
+every pair of Peano numerals, at every universe level `ℓ` and every local context `Γ`. -/
 theorem native_row_sound (P : Pred) (R : ReservedNatBool P)
     {rOp : Row} {op : NatBinOp} {hOp : Expr P.ζ 0 0}
-    (hMem : rOp ∈ P.rows) (hHead : R.headOf rOp [] = some hOp)
+    (hMem : rOp ∈ P.rows) (hHead : roleHead P.E P.ρ rOp [] = some hOp)
     (hVer : VerifiedClosed R.peano R.bools op hOp) :
     OpEq R.peano R.bools op hOp ∧
     (∀ f, op.natFn = some f →
@@ -217,9 +218,9 @@ theorem native_row_sound (P : Pred) (R : ReservedNatBool P)
 
 ### 1.4 Fitting both §3.6 decision-1 options and `WorldAgreesC.nativeSound`
 
-- **If `K` states checks as calculus judgments (§3.6 decision 1, recommended):** `K.Sound` supplies `P : Pred` for the rows before each check. Whenever a check or query uses a native `Nat` operation at row `rOp`, Milestone 3's simulation of `native::authorized` (using the `Layered/Check/Verifier*.lean` files already on trunk `4a07cef17c`, see §6.3) produces `R : ReservedNatBool P` and `VerifiedClosed R.peano R.bools op hOp` directly from the returned `Verifier::holds` calls; `native_row_sound` yields `OpEq` and its lifted `Defeq` in any context `Γ`.
-- **If `K` ran an evaluator:** `K`'s evaluator invokes native arithmetic only after checking the same schemas; soundness of `K`'s native evaluation step calls `native_row_sound` on the exact same `Pred` and `ReservedNatBool P`.
-- **Specialization to `WorldAgreesC.nativeSound` (`NativeField W E B` in [host-theory.md](host-theory.md) §2, §4.4):** instantiate `Row := U32`, `P.rows` := the domain of safe rows of `W`, `headOf n ls := B.resolve n >>= B.coord >>= (denoteCoord E B · ls)`. The `natTyped` fields come from the reserved-`Nat` clause of `reservedBuiltins` (`Layered/Nbe/Motives.lean:890–893`, *read*), and `litN E B k = some (R.peano.lit k)` by induction on `k` from `litC E B \`Nat.zero [] = some R.peano.zero` and `litC E B \`Nat.succ [] = some R.peano.succ` (`EndStatement/Syntax.lean:524–530`). Then `nativeField_of_row_sound` is a 15-line case split on `NativeResult W op x y r` (`Layered/Nbe/Judgments.lean:323–342`), exactly as in [host-theory.md](host-theory.md) §4.4.
+- **If `K` states checks as calculus judgments (§3.6 decision 1, recommended):** `K.Sound` supplies `P : Pred` for the rows before each check, and Milestone 1a's `reserved_nat_typed` supplies `R : ReservedNatBool P` from `P.denotes` whenever `Nat` is installed. Whenever a check or query uses a native `Nat` operation at row `rOp`, Milestone 3's simulation of `native::authorized` (using the `Layered/Check/Verifier*.lean` files already on trunk `4a07cef17c`, see §6.3) produces `VerifiedClosed R.peano R.bools op hOp` directly from the returned `Verifier::holds` calls; `native_row_sound` yields `OpEq` and its lifted `Defeq` in any context `Γ`.
+- **If `K` ran an evaluator:** `K`'s evaluator invokes native arithmetic only after checking the same schemas; soundness of `K`'s native evaluation step calls `native_row_sound` on the exact same `Pred` and `ReservedNatBool P` (from 1a).
+- **Specialization to `WorldAgreesC.nativeSound` (`NativeField W E B` in [host-theory.md](host-theory.md) §2, §4.4):** instantiate `Row := U32`, `P.rows` := the domain of safe rows of `W`, `roleHead E B n ls := B.resolve n >>= B.coord >>= (denoteCoord E B · ls)`. The `natTyped` fields come from the reserved-`Nat` clause of `reservedBuiltins` (`Layered/Nbe/Motives.lean:890–893`, *read*), and `litN E B k = some (R.peano.lit k)` by induction on `k` from `litC E B \`Nat.zero [] = some R.peano.zero` and `litC E B \`Nat.succ [] = some R.peano.succ` (`EndStatement/Syntax.lean:524–530`). Then `nativeField_of_row_sound` is a 15-line case split on `NativeResult W op x y r` (`Layered/Nbe/Judgments.lean:323–342`), exactly as in [host-theory.md](host-theory.md) §4.4.
 
 ---
 
@@ -1212,4 +1213,6 @@ Trunk `4a07cef17c` already holds most of the Rust-to-`ClosedCheck` bridge needed
 - `Layered/Check/VerifierRowInterpretation.lean` (`bitwise_function_reading`, `fix_functional_reading`, `fix_functional_wrapped_reading`),
 - `Layered/Check/VerifierFrameTheorem.lean` (`op_step_frame`, `TermsFrame`).
 
-Milestone 3's remaining native-arithmetic obligation is only to connect `holds_telescope_certificate` (`SchemaCert`) through `declCertificate_metalean_sound` + `derives_sound` to `ClosedCheck` (V4–V6 of [host-native-refinement.md](host-native-refinement.md)), unfold `Verifier.op` per family (V9), and induct on `NatBinOp.rank` (V10) to produce `VerifiedClosed` and invoke `native_row_sound`.
+Milestone 3's remaining native-arithmetic obligation is only to:
+1. **Read `Node::Nat` literals as unary numerals `P.lit k` (`L k`).** In Rust, `Verifier::zero` builds the constant `Nat.zero` (`native.rs:468`), whereas `Verifier::lit k` builds a literal node `Node::Nat(k)` (`:476`) for `1`, `2`, and the base values `0`/`1` of `mul`/`pow`/`gcd`/`bitwise`, on an engine with native arithmetic off. In §§4–5, `L k` is the unary numeral `w (P.lit k) = w (numeral P.zero P.succ k)`. Identifying `Node::Nat(k)` with `P.lit k` is the literal-reading rule of `ExprDenotes` (`litN`, `EndStatement/Syntax.lean:524–530, 613–668`) together with the engine's soundness on literal nodes (`derives_sound`), owed by Milestone 3 when turning a returned `Verifier::holds` into a `ClosedCheck`.
+2. Connect `holds_telescope_certificate` (`SchemaCert`) through `declCertificate_metalean_sound` + `derives_sound` to `ClosedCheck` (V4–V6 of [host-native-refinement.md](host-native-refinement.md)), unfold `Verifier.op` per family (V9), and induct on `NatBinOp.rank` (V10) to produce `VerifiedClosed` and invoke `native_row_sound` (with `ReservedNatBool P` supplied by Milestone 1a's `reserved_nat_typed`).
