@@ -224,11 +224,18 @@ pub(super) fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result
         i += 2;
     }
     let bounds = image.u32s(FREE_BOUNDS);
+    let packed_len = image.records(PACKED_NODES);
     let mut j = 0;
     while j + 1 < bounds.len() {
-        terms.scope.free_bounds.insert(bounds[j], bounds[j + 1]);
+        let id = bounds[j];
+        let bound = bounds[j + 1];
+        if (id as usize) >= packed_len || bound < u32::from(crate::scope_backend::FREE_SAT) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid free_bounds entry"));
+        }
+        terms.scope.free_bounds.insert(id, bound);
         j += 2;
     }
+    terms.scope.free_bounds.freeze();
     terms.u = Universes {
         levels,
         map: Interner::from_base(level_map),

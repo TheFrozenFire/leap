@@ -66,6 +66,10 @@ pub(super) fn decode_packed_node(image: &Image, i: usize) -> PackedNode {
         MaskTag::WideBound(idx) => {
             assert!((u & WIDE_BIT) != 0 && u != U_ALL, "invalid wide bound tag");
             assert!(idx < image.records(WIDE_MASKS), "wide bound index out of bounds");
+            assert!(
+                image.u64s(WIDE_MASKS)[idx] >= u64::from(u16::MAX),
+                "wide bound value below u16::MAX"
+            );
         }
     }
     match kind {

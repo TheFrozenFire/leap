@@ -330,35 +330,35 @@ impl<'a> StorageView<'a> {
         self.storage.view_packed(self.packed[e as usize])
     }
 
+    #[cold]
+    #[inline(never)]
+    fn packed_slow(self, e: u32) -> PackedNode {
+        self.storage.packed[e as usize]
+    }
+
     #[inline(always)]
-    pub(crate) fn view_node(self, e: u32) -> NodeView {
+    fn packed_at(self, e: u32) -> PackedNode {
         let idx = e as usize;
         if idx < self.packed.len() {
-            self.storage.view_packed(self.packed[idx])
+            self.packed[idx]
         } else {
-            self.storage.view_node(e)
+            self.packed_slow(e)
         }
+    }
+
+    #[inline(always)]
+    pub(crate) fn view_node(self, e: u32) -> NodeView {
+        self.storage.view_packed(self.packed_at(e))
     }
 
     #[inline(always)]
     pub(crate) fn polymorphic_at(self, e: u32) -> bool {
-        let idx = e as usize;
-        if idx < self.packed.len() {
-            self.packed[idx].polymorphic()
-        } else {
-            self.storage.polymorphic_at(e)
-        }
+        self.packed_at(e).polymorphic()
     }
 
     #[inline(always)]
     pub(crate) fn with_const_universe_args<R>(self, e: u32, f: impl FnOnce(&[u32]) -> R) -> R {
-        let idx = e as usize;
-        let p = if idx < self.packed.len() {
-            self.packed[idx]
-        } else {
-            self.storage.packed[idx]
-        };
-        self.storage.with_const_universe_args_from_packed(p, f)
+        self.storage.with_const_universe_args_from_packed(self.packed_at(e), f)
     }
 }
 
@@ -1450,7 +1450,7 @@ impl Storage {
         {
             return false;
         }
-        if self.base_len > 0 && cp.packed == self.base_len {
+        if self.base_len > 0 && cp.packed == self.base_len && self.packed.base_len() == self.base_len {
             let ok = self.packed.truncate(cp.packed)
                 && self.extra.truncate(cp.extra)
                 && self.level_args.truncate(cp.level_args)
