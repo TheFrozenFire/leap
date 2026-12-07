@@ -9,6 +9,8 @@ This file is the second half of the Milestone 2 paper plan of the [stateful laye
 
 Existing Lean definitions and theorems are cited with their file and line on proof trunk `4a07cef17c` under `kernel/verification/refinement/`. Rust references are to `kernel/src` at `f7b82d7bdb`.
 
+**Status: co-signed by Astra and Fable** (Astra authored; Fable read sections 0, 2 and 3 against the Rust and against the signatures of the cited trunk lemmas, and section 1 as text. Not re-derived by the second reader: the line numbers of the `builtins.rs`, `inductive.rs` and `quotient.rs` call sites in section 2, the origin of the name at each caller of `Engine::constant`, and that every engine call of the `Verifier` is one of the entry points of 3.1.)
+
 ---
 
 ## 0. Findings (where handle checks stop, and the exact minimal premises)
@@ -321,20 +323,29 @@ def ErrorPhysOK (err : error_ast.Error error.Diagnostic)
   ∀ st, (match err with | .Invalid d | .Unsupported d => d.0.storage) = some st →
     TermsPhysOK st.terms ∧ TermNamesIn st.terms names
 
-/-- Every `Name` inside a `PendingDiagnostic` is interned in `names`, and every `Source`/`Mismatch`
-expression handle is `< arenaLen nodes`. -/
+/-- An error no `attach` has run on. -/
+def ErrorNoStorage (err : error_ast.Error error.Diagnostic) : Prop :=
+  (match err with | .Invalid d | .Unsupported d => d.0.storage) = none
+
+/-- The handles of a diagnostic expression are in range. -/
+def DiagExprIn (de : nbe.diagnostic.DiagnosticExpr) (nodes : verified_arena.Arena expr_ast.Node)
+    (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop :=
+  match de with
+  | .Source _ e => e.val < arenaLen nodes
+  | .Projection _ n _ => n.val < arenaLen names
+  | _ => True
+
+/-- Every `Name` inside a `PendingDiagnostic` is interned in `names`, every `Source`/`Mismatch`
+expression handle is `< arenaLen nodes`, and every error the failure carries has no storage yet. -/
 def FailurePhysOK (f : nbe.Failure) (nodes : verified_arena.Arena expr_ast.Node)
     (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop :=
   match f with
-  | .Error _ => True
+  | .Error err => ErrorNoStorage err
   | .Diagnostic pd =>
       match pd.kind with
       | .Mismatch m => m.e.val < arenaLen nodes ∧ m.a.val < arenaLen nodes
-      | .FunExpected de _ | .TypeExpected de | .InvalidProj de _ | .AppTypeMismatch de _ _ =>
-          match de with
-          | .Source _ e => e.val < arenaLen nodes
-          | .Projection _ n _ => n.val < arenaLen names
-          | _ => True
+      | .FunExpected de err | .InvalidProj de err => DiagExprIn de nodes names ∧ ErrorNoStorage err
+      | .TypeExpected de | .AppTypeMismatch de _ _ => DiagExprIn de nodes names
       | .LetTypeMismatch binder _ _ => binder.val < arenaLen nodes
       | .ExprTypeMismatch _ _ => True
 ```
@@ -378,6 +389,7 @@ where `ArgsIn en args` says only that any `Expr` argument (`ty`, `value`, `e`) h
   - `Head::Const(n, ..)` is pushed only via `en.constant(n, ..)` (`nbe.rs:1705, 2655, 3824`), where `n` comes from `Node::Const(n, _)` in `en.t.nodes` (`TermNamesIn.nodes`), a row returned by `en.view().decl(m)` (`EnvRows.{map, dense}` + `EnvNamesIn`), `en.known` (`KnownNamesIn`), or `synthetic::require` → `en.view().decl(n)` (`NameKeysOK` / `ContextNamesIn` + `EnvRows.names` + `EnvNamesIn`).
   - `Head::Proj(n, ..)` is pushed only via `en.neutral_proj` (`nbe.rs:1777`), where `n` comes from `Node::Proj(n, ..)` in `en.t.nodes` (`TermNamesIn.nodes`) or an existing `Head::Proj` (`StorePhysOK.valNames`).
   - `Failure::Diagnostic` payloads (`DiagnosticExpr::Source(_, e)`, `DiagnosticExpr::Projection(_, n, _)`, `Mismatch`, `LetTypeMismatch`) store only `Expr` handles read from `en.t.nodes` / input args (in range) and `Name` handles read from `Node::Proj` in `en.t.nodes` (`TermNamesIn.nodes`), giving `FailurePhysOK`.
+  - Every error the core constructs has no storage: storage is set only by `Diagnostic::attach` (`error.rs:291`), which is called at `nbe/diagnostic.rs:349`, at `check.rs:60` and inside `error.rs` (`:314, 320, 348`), never by a function of `Proof.Core`. So a `Failure::Error` payload and the error a `FunExpected` or `InvalidProj` kind carries satisfy `ErrorNoStorage`.
 
 #### Step 2 — `Engine::export_level` (`nbe.rs:2377-2386`)
 - **`export_level_phys_frame`** (extends `export_level_frame`, `Layered/Check/Checker.lean:65`): by `partial_induct nbe.Engine.export_level`:
@@ -412,7 +424,7 @@ where `ArgsIn en args` says only that any `Expr` argument (`ty`, `value`, `e`) h
 - **`exception_phys_frame`** (`:285-334`): by `partial_induct` on the outer `loop`:
   - `Failure::Error`: returns immediately (`en` unchanged).
   - `Failure::Diagnostic`: `restore_diagnostic_state` writes only `d`, `depth`, `eager`, `probe`, `aborted` (never `t`, `s`, `env`, `locals`); `build_diagnostic_phys_frame` + inner `pending.binders` loop calling `quote_phys_frame` on each `domain` preserves `EnginePhysOK ∧ TermsPrefix ∧ FailurePhysOK` on every iteration and exit.
-- **`error_attach_phys_ok`** (`error.rs:240-298, 347`): `Diagnostic::attach` takes `&Terms` immutably (leaving `engine.t` unchanged) and runs `Importer` from `engine.t` into a fresh `Terms::new()` (`TermsPhysOK.of_new`), calling `target.u.level` (`error.rs:486`), `target.constant` (`:523`), and `target.node` (`:534`). Given `TermsPhysOK terms ∧ TermNamesIn terms env.names`, post-order traversal guarantees every imported child is in range, establishing `ErrorPhysOK err env.names` (`TermsPhysOK st.terms ∧ TermNamesIn st.terms env.names`).
+- **`error_attach_phys_ok`** (`error.rs:240-298, 347`): `Diagnostic::attach` returns at once when the error already has storage (`error.rs:241-243`), so the lemma takes `ErrorNoStorage err`. `exception` supplies it: it returns a `Failure::Error` payload (`FailurePhysOK`), or what `build_diagnostic` built, which is a fresh `Error::structured` or `Error::with_presentation`, or `replace_exception` of a carried error, which clears its storage (`error.rs:353-357`). Otherwise `Diagnostic::attach` takes `&Terms` immutably (leaving `engine.t` unchanged) and runs `Importer` from `engine.t` into a fresh `Terms::new()` (`TermsPhysOK.of_new`), calling `target.u.level` (`error.rs:486`), `target.constant` (`:523`), and `target.node` (`:534`). Given `TermsPhysOK terms ∧ TermNamesIn terms env.names`, post-order traversal guarantees every imported child is in range, establishing `ErrorPhysOK err env.names` (`TermsPhysOK st.terms ∧ TermNamesIn st.terms env.names`).
 - **`verdict_phys_frame`** (`:336-352`):
   - `Ok value` → `en` unchanged.
   - `Err failure` with `engine.wanted().is_some()` → `en` unchanged (`storage = none`, so `ErrorPhysOK` holds vacuously).
