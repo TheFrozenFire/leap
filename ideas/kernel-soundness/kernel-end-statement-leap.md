@@ -92,7 +92,9 @@ theorem kernel_sound (b : BuildIdentity) :
           Realizes (E i hi iid) (ρ i hi iid) (accepted (tr.take i) ms iid) ∧      -- 2. accepted declarations
           (∀ j ev, j < i → tr[j]? = some ev → ev.input = iid → ev.SinceLastRollback tr j i →
               AnswerHolds (E i hi iid) (ρ i hi iid) (accepted (tr.take i) ms iid) (ms (j + 1) iid) ev) ∧ -- 3. queries and inspections
-          (StandardAxioms (accepted (tr.take i) ms iid) → Consistent (E i hi iid))) ∧ -- 4. consistency
+          (∀ ds', ds'.Sublist (accepted (tr.take i) ms iid) →                       -- 4. consistency, per part
+              DepClosed (accepted (tr.take i) ms iid) ds' → StandardAxioms ds' →
+              ∃ (ζ' : Sigs) (E' : Env ζ') (ρ' : Roles E'), EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
         -- Stability: between rollbacks on `iid`, later environments extend earlier ones.
         (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid, i₀ ≤ i → NoRollbackBetween tr iid i₀ i →
           EnvExtends (E i₀ hi₀ iid) (ρ i₀ hi₀ iid) (E i hi iid) (ρ i hi iid))
@@ -114,7 +116,7 @@ theorem kernel_sound (b : BuildIdentity) :
 - `defEqUnder a b n` returning `true`: under those `n` binders the two bodies are convertible in `E`. Returning `false` claims nothing.
 - an inspection of a declared name returning a row: when that name is a settled safe declaration (or one of its generated recursors), the row is what the rules define for that name — its type reads as the type of the name's term in `E`, a constructor row is a constructor of its inductive type with the stated field count, and a recursor row is the recursor of its inductive type whose type reads as the calculus's recursor type, whose rules cover every constructor in order, and whose each rule's right-hand side is that constructor's minor applied to its fields and induction hypotheses (so it satisfies the calculus's computation rule without being a trivial self-redex). For a settled flagged declaration, the returned row carries `unsafeFlag ∨ partialFlag = true`. For an unsettled (pending) declaration, the clause claims nothing until a later flush settles it.
 
-**4. Consistency.** `StandardAxioms ds` holds when every safe axiom declaration of `ds` is `propext`, `Quot.sound` or `Classical.choice` at its standard statement. `Consistent E` is that no closed term of `E` has type `False` (`∀ P : Prop, P`).
+**4. Consistency.** For every part `ds'` of the accepted declarations that is closed under what it mentions (`DepClosed`) and whose safe axioms are `propext`, `Quot.sound` or `Classical.choice` at their standard statements (`StandardAxioms`), there is a well-formed environment of exactly `ds'`, and it is consistent: no closed term of it has type `False` (`∀ P : Prop, P`). This is the form a theorem's user reads: a declaration whose dependencies use only the standard axioms lies in a consistent environment, whatever else the input has declared. The three definitions are section 1.11.
 
 ### 1.5 What the theorem assumes
 
@@ -122,15 +124,7 @@ Nothing about the kernel's behaviour and nothing about how leap calls it. It res
 
 Two conditions do appear, and both are about what is asked, not about the kernel. Every query answer is claimed for a well-formed local context (the first `n` binders of the input), and a `whnfUnder` or `defEqUnder` answer for input that is well typed under it, because the kernel, like Lean's, does not check a query's local context (`parse/query.rs:1-4`). And consistency is claimed for the standard axioms; for any other axiom leap declares, clauses 1 to 3 still hold and clause 4 claims nothing.
 
-**What clause 4 reaches, and an open item.** Lean's prelude declares the axiom `sorryAx : (α : Sort u) → Bool → α` (`Init/Prelude.lean`), which is not a standard axiom and has no model. So for every input that has declared the prelude, `StandardAxioms` fails and clause 4 claims nothing; such an environment is in fact inconsistent (`sorryAx False false`), whether or not any theorem uses the axiom. Clauses 1 to 3 hold regardless. What a user of a real build wants from consistency is per theorem: a declaration whose dependencies use only the standard axioms lies in a consistent environment. In this statement's terms that is clause 4 for every sublist of the accepted declarations that is closed under what its safe declarations mention:
-
-```lean
--- 4′, proposed in place of 4; taking `ds' = accepted …` gives 4
-∀ ds', ds'.Sublist (accepted (tr.take i) ms iid) → DepClosed ds' → StandardAxioms ds' →
-  ∃ (ζ' : Sigs) (E' : Env ζ') (ρ' : Roles E'), EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E'
-```
-
-`DepClosed ds'` says every name a safe declaration of `ds'` mentions in a type or value is declared by a declaration of `ds'` (a generated recursor counts as declared by its block), and that the declarations of the names the kernel reads by spelling (the literal and native-operation names) are in `ds'` when they are in the list. Clause 4′ is not proved by the plans as they stand: the model gives a well-formed environment for the whole accepted list, and a judgment there is not yet a judgment in the smaller environment. Two proofs are possible, neither a premise. (a) State what a check establishes for every dependency-closed sub-list of the rows before it that contains what the declaration mentions, and carry that through the simulation: each rule the engine applies reads only rows the term reaches. (b) Prove strengthening in the calculus: a judgment whose terms mention only a dependency-closed part of a well-formed environment is derivable in that part. Metalean has no such theorem, and with conversion as a judgment and no normalization it is not routine. The signed statement had the same gap as an open item (`kernel-end-statement.md` §7, "consistency of a dependency-closed library fragment"). Until one of the two is planned, clause 4 stands as written and is vacuous on builds that include the prelude.
+**Why clause 4 is stated per part.** Lean's prelude declares the axiom `sorryAx : (α : Sort u) → Bool → α` (`Init/Prelude.lean`), which is not a standard axiom and has no model. An environment that contains it is inconsistent (`sorryAx False false`), whether or not any theorem uses it, so a clause about the whole accepted list would claim nothing on any build that has declared the prelude. Clause 4 therefore speaks of each dependency-closed part with standard axioms; the whole list is one such part when its axioms are standard. Clauses 1 to 3 hold regardless of the axioms. The proof states what each kernel check establishes for every dependency-closed part of the rows before it and carries that through the simulation ([stateful-layer-end.md](stateful-layer-end.md), section 2.5); it takes no premise.
 
 Clause 3 for `inferUnder` is true of the kernel only once `Input::query` refuses a term that contains a free-variable node and a parameter list with a duplicate; it does neither at `f7b82d7bdb` ([stateful-layer-premises.md](stateful-layer-premises.md), row E2′). These are checks the kernel gains, not conditions on leap.
 
@@ -798,6 +792,95 @@ end Leap.Statement
 ```
 
 *(Note on `AnswerHolds` in `kernel_sound` §1.4: pass `accepted (tr.take i) ms iid` as the `ds` argument and `j` to `ev.SinceLastRollback tr j i`. Because `getDecl` can succeed on a pending declaration before `flush` or on a flagged declaration outside `E`, `RowMatchesE` is guarded by `ρ.coord nm = some rc` — i.e., settled safe names and their generated recursors — while settled flagged names are required to report `unsafeFlag ∨ partialFlag = true`.)*
+
+### 1.11 `DepClosed`, `StandardAxioms` and `Consistent` in full
+
+```lean
+namespace Leap.Statement
+
+/-- The names a tree mentions: its constants and the structures it projects from. -/
+def Term.mentions : Term → List Name
+  | .const n _ => [n]
+  | .proj owner _ s => owner :: s.mentions
+  | .app f a => f.mentions ++ a.mentions
+  | .lam d b | .pi d b => d.mentions ++ b.mentions
+  | .letE t v b => t.mentions ++ v.mentions ++ b.mentions
+  | .bound _ | .free _ | .sort _ | .natLit _ | .strLit _ => []
+
+/-- The names a declaration mentions, in its types and its values. A theorem's proof counts: a
+theorem proved from an axiom depends on it. -/
+def Decl.mentions : Decl → List Name
+  | .axiom s _ | .quotient s _ => s.type.mentions
+  | .definition s v _ _ | .theorem s v | .opaque s v _ => s.type.mentions ++ v.mentions
+  | .inductive _ types =>
+      types.flatMap fun t => t.sig.type.mentions ++ t.ctors.flatMap (·.sig.type.mentions)
+  | .mutualDefs defs _ => defs.flatMap fun m => m.sig.type.mentions ++ m.value.mentions
+
+/-- `d` declares `n`: a name it submits, or a recursor generated for an inductive declaration
+(`T.rec` for each type, `T₀.rec_k` under the first type for a block with nested occurrences). -/
+def Decl.declares (d : Decl) (n : Name) : Prop :=
+  n ∈ d.sigs.map (·.name) ∨
+  match d with
+  | .inductive _ types =>
+      (∃ t ∈ types, n = .str t.sig.name "rec") ∨
+      (∃ t₀ k, types.head? = some t₀ ∧ 1 ≤ k ∧ n = .str t₀.sig.name s!"rec_{k}")
+  | _ => False
+
+/-- The names the kernel reads by spelling, without a mention in the term: the types behind numeric and
+string literals and the names its conversion treats specially (`synthetic::SPELLINGS`). -/
+def spelledNames : List Name :=
+  [`And, `Bool, `Bool.false, `Bool.true, `Char, `Char.ofNat, `Eq, `Iff, `List, `List.cons, `List.nil,
+   `Nat, `Nat.succ, `Nat.zero, `Nonempty, `Quot, `Quot.mk, `String, `String.ofList, `True, `autoParam,
+   `eagerReduce, `optParam, `outParam, `semiOutParam]
+
+/-- `ds'` is a part of `ds` closed under dependency: every name a safe declaration of `ds'` mentions is
+declared in `ds'`, and `ds'` has every declaration of `ds` that declares a spelled name. -/
+def DepClosed (ds ds' : List Decl) : Prop :=
+  (∀ d ∈ ds', d.safe = true → ∀ n ∈ d.mentions, ∃ d₀ ∈ ds', d₀.declares n) ∧
+  (∀ d ∈ ds, (∃ n ∈ d.sigs.map (·.name), n ∈ spelledNames) → d ∈ ds')
+
+private def c (n : Name) (us : List ULevel) : Term := .const n us
+private def app2 (f a b : Term) : Term := .app (.app f a) b
+private def app3 (f a b d : Term) : Term := .app (app2 f a b) d
+private def prop : Term := .sort .zero
+
+/-- `propext : Π (a b : Prop), Iff a b → Eq.{1} Prop a b`. -/
+def propextType : Term :=
+  .pi prop (.pi prop (.pi (app2 (c `Iff []) (.bound 1) (.bound 0))
+    (app3 (c `Eq [.succ .zero]) prop (.bound 2) (.bound 1))))
+
+/-- `Classical.choice.{u} : Π (α : Sort u), Nonempty.{u} α → α`. -/
+def choiceType (u : Name) : Term :=
+  .pi (.sort (.param u)) (.pi (.app (c `Nonempty [.param u]) (.bound 0)) (.bound 1))
+
+/-- `Quot.sound.{u} : Π (α : Sort u) (r : α → α → Prop) (x y : α), r x y →
+Eq.{u} (Quot.{u} α r) (Quot.mk.{u} α r x) (Quot.mk.{u} α r y)`. -/
+def quotSoundType (u : Name) : Term :=
+  let U := [ULevel.param u]
+  .pi (.sort (.param u))                                    -- α
+    (.pi (.pi (.bound 0) (.pi (.bound 1) prop))             -- r : α → α → Prop
+      (.pi (.bound 1)                                       -- x : α
+        (.pi (.bound 2)                                     -- y : α
+          (.pi (app2 (.bound 2) (.bound 1) (.bound 0))      -- r x y
+            (app3 (c `Eq U)
+              (app2 (c `Quot U) (.bound 4) (.bound 3))
+              (app3 (c `Quot.mk U) (.bound 4) (.bound 3) (.bound 2))
+              (app3 (c `Quot.mk U) (.bound 4) (.bound 3) (.bound 1)))))))
+
+/-- Every safe axiom is one of the three standard ones, at its standard statement. -/
+def StandardAxioms (ds : List Decl) : Prop :=
+  ∀ s, Decl.axiom s false ∈ ds →
+    (s.name = `propext ∧ s.params = [] ∧ s.type = propextType) ∨
+    (∃ u, s.name = `Classical.choice ∧ s.params = [u] ∧ s.type = choiceType u) ∨
+    (∃ u, s.name = `Quot.sound ∧ s.params = [u] ∧ s.type = quotSoundType u)
+
+/-- No closed term has type `∀ P : Prop, P` (`Env.Con`, `M/Typing/Env/Defs.lean:117`). -/
+def Consistent {ζ : Sigs} (E : Env ζ) : Prop := E.Con
+
+end Leap.Statement
+```
+
+The three trees are the ones the kernel's reserved-name check builds for these names (`builtins.rs:216-272` at `f7b82d7bdb`), so a declaration of one of the three names that the kernel accepted has exactly this type; the condition on the type in `StandardAxioms` then only excludes other axioms. `spelledNames` is the kernel's list at that commit (`synthetic.rs:29-33`) and follows it. A part that omits a spelled declaration is outside the clause: the entry for `Quot`, for example, needs `Eq`, which the type of `Quot` does not mention.
 
 ## Part 2. The signed statement, element by element
 
