@@ -646,6 +646,8 @@ fn build_with(
         if save_lane_learning {
             crate::elab::lean_meta::begin_learning();
         }
+        // The lane's batch: this process builds one of its modules.
+        let (module, lane_kernel) = recovery::batch_module();
         let tl2 = recovery::mono();
         startup = crate::instr::count_with_workers();
         startup_cycles = crate::instr::cycles_with_workers();
@@ -660,16 +662,16 @@ fn build_with(
         if let Some(zygote_kernel) = cx.e.m.kernel.take() {
             std::mem::forget(zygote_kernel);
             let kernel_start = crate::instr::count_with_workers();
-            let name = std::env::var("LEAP_BUILD_KERNEL").expect("the lane's kernel worker");
-            match crate::kernel::worker::BuildKernel::connect(&name) {
-                Ok(kernel) => cx.e.m.kernel = Some(kernel),
-                Err(reason) => panic!("{}: {reason}", crate::kernel::worker::LOST_IDLE),
-            }
+            cx.e.m.kernel = Some(match lane_kernel {
+                recovery::LaneKernel::Connected(kernel) => kernel,
+                recovery::LaneKernel::At(name) => crate::kernel::worker::BuildKernel::connect(&name)
+                    .unwrap_or_else(|reason| panic!("{}: {reason}", crate::kernel::worker::LOST_IDLE)),
+                recovery::LaneKernel::None => panic!("{}: the lane has no kernel session", crate::kernel::worker::LOST_IDLE),
+            });
             kernel_setup = crate::instr::count_with_workers() - kernel_start;
         }
         let tl5 = recovery::mono();
         stripe = Stripe::from_env();
-        let module = std::env::var("LEAP_BUILD_MODULE").expect("the lane's module").parse().expect("a module index");
         lane = Some(stripe.as_ref().expect("a lane's stripe").forked(&layout, module, &held.present));
         eprintln!("dispatch lanesetup maps {:.6} forget {:.6} layers {:.6} dirs {:.6} tracker {:.6} kernel {:.6} plan {:.6}",
             tl0 - tm0, tl1 - tl0, tl2 - tl1, tl3 - tl2, tl4 - tl3, tl5 - tl4, recovery::mono() - tl5);

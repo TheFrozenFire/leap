@@ -47,15 +47,16 @@ impl Stripe {
 
     fn published(&self, k: usize) -> bool { published(&self.dir, k) }
 
-    /// The plan of a process the build's zygote forked to build module `k`, whose imports it installed: `k` alone, none
-    /// restored, and no other lane's state read from the checkpoint directory.
+    /// The plan of a process the build's zygote forked to build module `k` (of its lane's batch,
+    /// [`super::recovery::batch_module`]), whose imports it installed: `k` alone, none restored, and no other lane's state
+    /// read from the checkpoint directory.
     pub(super) fn forked(&self, layout: &Layout, k: usize, held: &[bool]) -> Lane {
         let n = layout.names.len();
         let mut owned = vec![false; n];
         owned[k] = true;
         let mut local = held.to_vec();
         local[k] = true;
-        Lane { selected: vec![false; n], priority: vec![0; n], importers: vec![Vec::new(); n], unpublished_imports: vec![0; n],
+        Lane { selected: vec![false; n], priority: vec![0; n], size: vec![0; n], importers: vec![Vec::new(); n], unpublished_imports: vec![0; n],
             newly_published: Vec::new(), newly_ready: Vec::new(), changes: 0, owned, local, queue: [k].into(), deps: layout.deps,
             imports: vec![Vec::new(); n], published: vec![false; n], claimed: vec![false; n], watch: Watch::new(&self.dir),
             gone: vec![false; self.count], released: false, held: false, starved: None }
@@ -367,7 +368,7 @@ pub(super) struct Zygote<'a> {
     parser_reports: rustc_hash::FxHashSet<String>,
     /// The module each lane's process builds, the modules whose processes ended since [`Zygote::absorb`] took what
     /// they learned, and whether it took the whole learned directory yet.
-    lane_module: Vec<Option<usize>>,
+    lane_batch: Vec<Vec<usize>>,
     ended: Vec<usize>,
     absorbed_directory: bool,
     /// The modules the user's cache lacks, counted, and the lane's changes and that count at the last install.
@@ -404,7 +405,7 @@ impl<'a> Zygote<'a> {
         let mut zygote = Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, root: lanes.root.clone(), restages: 0,
             simp_restages: 0, last_simp_file: None, inst_restages: 0, last_inst_file: None, installed_count: 0,
             learned: Default::default(), cache,
-            uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), lane_module: vec![None; lanes.count],
+            uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), lane_batch: vec![Vec::new(); lanes.count],
             ended: Vec::new(), absorbed_directory: false, uncached_count: 0, install_stamp: (u64::MAX, 0), progress, reported: vec![false; n], needs_verify };
         zygote.restage_inst();
         zygote
@@ -416,16 +417,16 @@ impl<'a> Zygote<'a> {
         let Zygote {
             cx: _, layout: _, stripe, lane, held: _, settled, trace, kernels: _, root, restages: _,
             simp_restages: _, last_simp_file, inst_restages: _, last_inst_file, installed_count: _, learned, parser_reports, cache: _,
-            lane_module, ended, absorbed_directory: _, uncached_count: _, install_stamp: _, uncached, published, progress, reported, needs_verify,
+            lane_batch, ended, absorbed_directory: _, uncached_count: _, install_stamp: _, uncached, published, progress, reported, needs_verify,
         } = self;
         drop(trace);
         drop(progress);
-        let Lane { selected, priority, importers, unpublished_imports, newly_published, newly_ready, changes: _, owned, local, queue, deps: _, imports,
+        let Lane { selected, priority, size, importers, unpublished_imports, newly_published, newly_ready, changes: _, owned, local, queue, deps: _, imports,
             published: lp, claimed, watch, gone, released: _, held: _, starved: _ } = lane;
         drop(watch);
         std::mem::forget((
-            stripe, selected, priority, importers, unpublished_imports, newly_published, newly_ready, owned, local, queue, imports, lp, claimed, gone,
-            settled, root, last_simp_file, last_inst_file, learned, parser_reports, lane_module, ended, uncached, published, reported, needs_verify,
+            stripe, selected, priority, size, importers, unpublished_imports, newly_published, newly_ready, owned, local, queue, imports, lp, claimed, gone,
+            settled, root, last_simp_file, last_inst_file, learned, parser_reports, lane_batch, ended, uncached, published, reported, needs_verify,
         ));
     }
 
@@ -763,39 +764,34 @@ impl<'a> Zygote<'a> {
         self.cx.e.m.info.prepare_for_fork(&self.cx.e.m.st.names);
     }
 
-    /// Lane `lane`'s process ended: what it learned about its module, [`Zygote::absorb`] takes.
+    /// Lane `lane`'s process ended: what it learned about its batch's modules, [`Zygote::absorb`] takes.
     pub(super) fn lane_ended(&mut self, lane: usize) {
-        if let Some(k) = self.lane_module[lane] { self.ended.push(k); }
+        self.ended.extend_from_slice(&self.lane_batch[lane]);
     }
 
-    /// Lane `lane` builds no module now: it is free for the next claim.
+    /// Lane `lane` builds no batch now: it is free for the next claim.
     pub(super) fn lane_free(&mut self, lane: usize) {
-        self.lane_module[lane] = None;
+        self.lane_batch[lane].clear();
     }
 
-    /// The module lane `lane` was claimed for, which its process builds.
-    pub(super) fn module_of(&self, lane: usize) -> usize {
-        self.lane_module[lane].expect("a lane's module")
+    /// The modules of lane `lane`'s batch still unpublished, which its next process builds.
+    pub(super) fn batch_of(&self, lane: usize) -> Vec<usize> {
+        self.lane_batch[lane].iter().copied().filter(|&k| !self.lane.is_published(k)).collect()
     }
 
-    /// Whether a lane's process published its module since: it is about to end.
+    /// Whether a lane's process published its batch's last module since: it is about to end.
     fn a_lane_finished(&mut self) -> bool {
         self.lane.drain(&self.stripe);
-        self.lane_module.iter().flatten().any(|&k| self.lane.is_published(k))
+        self.lane_batch.iter().filter_map(|b| b.last()).any(|&k| self.lane.is_published(k))
     }
 
-    /// Claim for lane `lane` the ready module of highest priority whose imports are settled: false when there is none.
+    /// Claim a batch for lane `lane` ([`Lane::claim_batch`]): false when no module is ready.
     pub(super) fn claim(&mut self, lane: usize) -> bool {
-        loop {
-            let settled = &self.settled;
-            let Some(k) = self.lane.best(&self.stripe, |j| settled[j]).0 else { return false };
-            // Claimed either way: by `lane`, or by another lane first.
-            self.lane.claimed[k] = true;
-            if self.stripe.claim_for(k, lane) {
-                self.lane_module[lane] = Some(k);
-                return true;
-            }
-        }
+        let settled = &self.settled;
+        let batch = self.lane.claim_batch(&self.stripe, lane, |j| settled[j]);
+        if batch.is_empty() { return false; }
+        self.lane_batch[lane] = batch;
+        true
     }
 
     /// Open a session of the zygote's kernel, which holds the dependencies and the modules it installed, for lane
@@ -949,6 +945,8 @@ pub(super) struct Lane {
     selected: Vec<bool>,
     /// Each module's source size plus its heaviest chain of importers'.
     priority: Vec<u64>,
+    /// Each module's source size, which decides whether it builds in a batch ([`Lane::claim_batch`]).
+    size: Vec<u64>,
     /// Each module's selected importers, and how many of each module's imports are unpublished.
     importers: Vec<Vec<usize>>,
     unpublished_imports: Vec<u32>,
@@ -1037,14 +1035,14 @@ impl Lane {
         for k in layout.deps..n {
             if selected[k] { for &j in &imports[k] { importers[j].push(k); } }
         }
-        let mut priority = vec![0u64; n];
+        let (mut priority, mut size) = (vec![0u64; n], vec![0u64; n]);
         for k in (layout.deps..n).rev() {
             if !selected[k] { continue; }
-            let weight = fs::metadata(&layout.files[k]).map_or(1, |m| m.len().max(1));
-            priority[k] = weight + importers[k].iter().map(|&d| priority[d]).max().unwrap_or(0);
+            size[k] = fs::metadata(&layout.files[k]).map_or(1, |m| m.len().max(1));
+            priority[k] = size[k] + importers[k].iter().map(|&d| priority[d]).max().unwrap_or(0);
         }
         let unpublished_imports = imports.iter().map(|is| is.len() as u32).collect();
-        let mut lane = Lane { selected: selected.to_vec(), priority, importers, unpublished_imports, newly_published: Vec::new(),
+        let mut lane = Lane { selected: selected.to_vec(), priority, size, importers, unpublished_imports, newly_published: Vec::new(),
             newly_ready: Vec::new(), changes: 0, owned: vec![false; n], local: held.to_vec(),
             queue: Default::default(), deps: layout.deps, imports, published: vec![false; n], claimed: vec![false; n],
             watch: Watch::new(&stripe.dir), gone: vec![false; stripe.count], released: false, held: false, starved: None };
@@ -1098,6 +1096,39 @@ impl Lane {
                 (None, false) => return None,
             }
         }
+    }
+
+    /// Claim for lane `lane` the ready module of highest priority (as [`Lane::best`] has it) and, when its source is under
+    /// [`BATCH_MODULE_BYTES`], further ready modules under it in priority order while the batch's sources stay within
+    /// [`BATCH_BYTES`], at most [`BATCH_MODULES`]: the lane builds them one after another, at the cost of one fork from
+    /// the zygote. Modules ready together import none of each other.
+    fn claim_batch(&mut self, stripe: &Stripe, lane: usize, settled: impl Fn(usize) -> bool) -> Vec<usize> {
+        if self.released {
+            self.released = false;
+            self.claimed.fill(false);
+            self.scan(stripe);
+            self.newly_ready.extend((self.deps..self.selected.len()).filter(|&k| self.unpublished_imports[k] == 0));
+        }
+        let mut ready: Vec<usize> = (self.deps..self.selected.len()).filter(|&k| {
+            self.selected[k] && !self.local[k] && !self.is_published(k) && !self.is_claimed(k)
+                && self.imports[k].iter().all(|&j| self.is_published(j) && settled(j))
+        }).collect();
+        ready.sort_by_key(|&k| std::cmp::Reverse(self.priority[k]));
+        let (mut batch, mut bytes) = (Vec::new(), 0);
+        for k in ready {
+            if let Some(&first) = batch.first()
+                && (self.size[first] >= BATCH_MODULE_BYTES || self.size[k] >= BATCH_MODULE_BYTES || bytes + self.size[k] > BATCH_BYTES)
+            {
+                continue;
+            }
+            // Claimed either way: by `lane`, or by another lane first.
+            self.claimed[k] = true;
+            if !stripe.claim_for(k, lane) { continue; }
+            bytes += self.size[k];
+            batch.push(k);
+            if self.size[batch[0]] >= BATCH_MODULE_BYTES || batch.len() == BATCH_MODULES { break; }
+        }
+        batch
     }
 
     /// The ready module of highest priority: selected, neither held, published nor claimed, with its imports published and
@@ -1307,6 +1338,14 @@ pub(super) fn save_parser_report(dir: &Path, module: &str, report: &str) {
     let (path, tmp) = (dir.join(format!("{module}.parsers")), dir.join(format!("{module}.parsers.tmp")));
     fs::write(&tmp, report).and_then(|_| fs::rename(&tmp, &path)).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 }
+
+/// A module whose source is under this many bytes builds in a batch with other such modules ([`Lane::claim_batch`]):
+/// below it a module's build is short against the cost of a lane's process (median 0.5 s under 2 kB, 1.3 s at 5–10 kB).
+const BATCH_MODULE_BYTES: u64 = 10_000;
+/// A batch's sources, at most.
+const BATCH_BYTES: u64 = 12_000;
+/// A batch's modules, at most.
+const BATCH_MODULES: usize = 4;
 
 /// The bytes of kernel sections a zygote's kernel worker replays before it restages ([`Zygote::restage_kernel`]):
 /// `LEAP_KERNEL_RESTAGE_BYTES`, which `bench/restage-check.sh` and the fixture build tests set small to restage every few

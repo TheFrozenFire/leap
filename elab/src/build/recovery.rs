@@ -362,6 +362,91 @@ pub(super) fn lane_index() -> String {
     std::env::var("LEAP_BUILD_STRIPE").ok().and_then(|s| s.split('/').next().map(str::to_owned)).unwrap_or_default()
 }
 
+/// A lane's process whose batch module's process ended otherwise than with [`NEXT_MODULE`] exits with this, leaving that
+/// process's wait status in its recovery directory ([`CHILD_STATUS`]): its parent supervises the lane as having ended so.
+const CHILD_ENDED: i32 = 76;
+const CHILD_STATUS: &str = "child-status";
+
+/// Fork this single-threaded process into a child that dies with it: the child's pid here, none in the child.
+fn fork_child(parent: libc::pid_t) -> Option<libc::pid_t> {
+    match unsafe { libc::fork() } {
+        -1 => panic!("fork: {}", std::io::Error::last_os_error()),
+        0 => {
+            // A child must not outlive its parent.
+            if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 || unsafe { libc::getppid() } != parent {
+                unsafe { libc::_exit(1) };
+            }
+            None
+        }
+        pid => Some(pid),
+    }
+}
+
+/// Child `pid`'s wait status once it ended, waiting for it with `block`; none while it runs.
+fn reap(pid: libc::pid_t, block: bool) -> Option<libc::c_int> {
+    let mut status = 0;
+    match unsafe { libc::waitpid(pid, &mut status, if block { 0 } else { libc::WNOHANG }) } {
+        0 => None,
+        p if p < 0 => panic!("wait for process {pid}: {}", std::io::Error::last_os_error()),
+        _ => Some(status),
+    }
+}
+
+/// The kernel session of the module a lane's process builds ([`batch_module`]).
+pub(super) enum LaneKernel {
+    /// The lane's own session, connected already.
+    Connected(crate::kernel::worker::BuildKernel),
+    /// A session to connect to at this abstract socket.
+    At(String),
+    /// None: the build has no kernel.
+    None,
+}
+
+/// In a lane's process the zygote forked for a batch of modules (`LEAP_BUILD_MODULE`: their indices, joined by commas):
+/// each module but the last builds in a process forked from this one, with a kernel session forked from the lane's, so
+/// that each starts from the state the lane forked with, as if the zygote had forked it; the last builds here. Returns
+/// the module this process builds and its kernel session.
+pub(super) fn batch_module() -> (usize, LaneKernel) {
+    let batch: Vec<usize> = std::env::var("LEAP_BUILD_MODULE").expect("the lane's batch").split(',')
+        .map(|k| k.parse().expect("a module index")).collect();
+    let (&last, rest) = batch.split_last().expect("a lane's batch");
+    let name = std::env::var("LEAP_BUILD_KERNEL").ok();
+    if rest.is_empty() {
+        return (last, name.map_or(LaneKernel::None, LaneKernel::At));
+    }
+    let connect = |name: &str| crate::kernel::worker::BuildKernel::connect(name)
+        .unwrap_or_else(|reason| panic!("{}: {reason}", crate::kernel::worker::LOST_IDLE));
+    let mut kernel = name.as_deref().map(connect);
+    let me = std::process::id() as libc::pid_t;
+    for (n, &k) in rest.iter().enumerate() {
+        let session = kernel.as_mut().map(|kernel| {
+            let at = format!("{}-{n}", name.as_deref().expect("the lane's kernel session"));
+            let endpoint = kernel.fork(&at).unwrap_or_else(|reason| panic!("{}: {reason}", crate::kernel::worker::LOST_IDLE));
+            (at, endpoint)
+        });
+        match fork_child(me) {
+            None => {
+                // The lane says it is done once its batch is, not this process.
+                drop(LANE_DONE.lock().unwrap_or_else(|e| e.into_inner()).take());
+                std::mem::forget(kernel);
+                crate::instr::after_fork();
+                lean_rt::obj::after_fork();
+                return (k, session.map_or(LaneKernel::None, |(at, _)| LaneKernel::At(at)));
+            }
+            Some(pid) => {
+                let status = reap(pid, true).expect("a batch module's process");
+                if let Some((_, endpoint)) = session { endpoint.cancel(); }
+                if !(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == NEXT_MODULE) {
+                    let dir = std::env::var_os(RECOVERY).expect("the lane's recovery directory");
+                    fs::write(Path::new(&dir).join(CHILD_STATUS), status.to_string()).expect("write a batch module's status");
+                    end_lane(CHILD_ENDED);
+                }
+            }
+        }
+    }
+    (last, kernel.map_or(LaneKernel::None, LaneKernel::Connected))
+}
+
 pub(super) enum Fork {
     /// The lanes' parent, once every lane ended: the build's exit code.
     Parent(i32),
@@ -422,7 +507,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
     // The lanes between two processes, lowest index first.
     let mut idle: std::collections::BTreeSet<usize> = (0..lanes.count).collect();
     // In the lane: its index; in the parent: none, with the lane running.
-    let fork = |i: usize, module: usize, kernel: Option<(String, crate::kernel::worker::EndpointId)>, failures: &Failures,
+    let fork = |i: usize, batch: Vec<usize>, kernel: Option<(String, crate::kernel::worker::EndpointId)>, failures: &Failures,
                 running: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, watch: &mut Watch| -> Option<usize> {
         // fork() copies only the calling thread, so no other may run: the process's main thread waits for this one (the
         // stack thread, `crate::stack::run`) to end and holds no lock meanwhile, and the event loop of Lean's tasks,
@@ -432,20 +517,15 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         assert!(threads.iter().all(|&t| t == me || t == main), "threads besides the main one when forking a lane: {threads:?}");
         assert!(!lean_rt::prims::uv::used(), "the event loop exists when forking a lane");
         let work = &works[i];
-        for f in ["active.json", "panic.txt"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
+        for f in ["active.json", "panic.txt", CHILD_STATUS] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
         fs::write(work.join("skips.json"), serde_json::to_vec(failures).expect("serialize skips")).expect("write a lane's skips");
         *watch = Watch { oom_before: oom_kills(), kernel: kernel.as_ref().map(|k| k.1), ..Watch::default() };
         let (done_read, done_write) = std::io::pipe().expect("a lane's pipe");
         let t_collapse = mono();
         super::memory::collapse_heap();
         let t_fork = mono();
-        match unsafe { libc::fork() } {
-            -1 => panic!("fork a lane: {}", std::io::Error::last_os_error()),
-            0 => {
-                // A lane must not outlive the build.
-                if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 || unsafe { libc::getppid() } != main {
-                    unsafe { libc::_exit(1) };
-                }
+        match fork_child(main) {
+            None => {
                 IN_LANE.store(true, std::sync::atomic::Ordering::Relaxed);
                 drop(done_read);
                 *LANE_DONE.lock().unwrap_or_else(|e| e.into_inner()) = Some(done_write);
@@ -463,11 +543,11 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                     std::env::set_var("LEAP_BUILD_CHECKPOINTS", &lanes.checkpoints);
                     std::env::set_var(RECOVERY, work);
                     if let Some((name, _)) = &kernel { std::env::set_var("LEAP_BUILD_KERNEL", name); }
-                    std::env::set_var("LEAP_BUILD_MODULE", module.to_string());
+                    std::env::set_var("LEAP_BUILD_MODULE", batch.iter().map(usize::to_string).collect::<Vec<_>>().join(","));
                 }
                 Some(i)
             }
-            pid => {
+            Some(pid) => {
                 let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
                 assert!(fd >= 0, "pidfd_open: {}", std::io::Error::last_os_error());
                 drop(done_write);
@@ -520,7 +600,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 let tk = mono();
                 let kernel = zygote.fork_kernel(i);
                 eprintln!("dispatch claim lane {i} at {:.6} claim {:.6} kernel {:.6}", tc, tk - tc, mono() - tk);
-                if let Some(i) = fork(i, zygote.module_of(i), kernel, &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); }
+                if let Some(i) = fork(i, zygote.batch_of(i), kernel, &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); }
             }
         }
         let _ = t2;
@@ -590,14 +670,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
             }
         }
         // Each lane by its pid: the zygote's other children (kernel workers it replaced) are their owner's to reap.
-        let ended: Vec<(libc::pid_t, libc::c_int)> = running.keys().chain(leaving.keys()).filter_map(|&pid| {
-            let mut status = 0;
-            match unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } {
-                0 => None,
-                p if p < 0 => panic!("wait for lane {pid}: {}", std::io::Error::last_os_error()),
-                _ => Some((pid, status)),
-            }
-        }).collect();
+        let ended: Vec<(libc::pid_t, libc::c_int)> = running.keys().chain(leaving.keys())
+            .filter_map(|&pid| reap(pid, false).map(|status| (pid, status))).collect();
         for (pid, status) in ended {
             if let Some(process) = leaving.remove(&pid) {
                 eprintln!("dispatch reaped lane {} {:.6}", process.lane, mono());
@@ -610,6 +684,10 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
             eprintln!("dispatch reaped lane {i} {:.6}", mono());
             zygote.lane_ended(i);
             watch[i].kill_kernel();
+            // A batch module's process that ended otherwise: its status is the lane's.
+            let status = if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == CHILD_ENDED {
+                fs::read_to_string(works[i].join(CHILD_STATUS)).expect("a batch module's process's status").trim().parse().expect("a wait status")
+            } else { status };
             let result = <ExitStatus as ExitStatusExt>::from_raw(status);
             let replay = replay_after(result, watch[i].stopped, watch[i].oom_before, &works[i].join("panic.txt"), &works[i].join("active.json"),
                 &mut failures[i], &lanes.root.join(i.to_string())).expect("supervise a lane");
@@ -623,8 +701,16 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                     }
                     codes[i] = Some(code);
                 }
-                // The lane replays the module it claimed, without what it faulted in.
-                None => if let Some(i) = fork(i, zygote.module_of(i), zygote.fork_kernel(i), &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); },
+                // The lane replays its batch's modules still unpublished, without what it faulted in.
+                None => {
+                    let batch = zygote.batch_of(i);
+                    if batch.is_empty() {
+                        zygote.lane_free(i);
+                        idle.insert(i);
+                    } else if let Some(i) = fork(i, batch, zygote.fork_kernel(i), &failures[i], &mut running, &mut watch[i]) {
+                        return Fork::Lane(i);
+                    }
+                }
             }
         }
     }
