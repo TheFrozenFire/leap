@@ -1521,7 +1521,7 @@ impl<'a> TermRefs<'a> {
 }
 
 /// Whether the environment of the Core state `csref` holds is one the engine elaborates in.
-fn elaborates_in<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, lean_rt::view::StRef<lean::CoreState>>) -> bool {
+pub(super) fn elaborates_in<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, lean_rt::view::StRef<lean::CoreState>>) -> bool {
     csref.with_value(rt, |st| super::env::elaborates_natively(rt, super::env::Env::lean(st.env())))
 }
 /// Whether the environment of the Command state `csref` elaborates natively.

@@ -480,3 +480,16 @@ Lean.Elab.PartialFixpoint.eqnInfoExt as partial_fixpoint_eqn_info_ext
 Lean.attributeExtension as attribute_extension
 Lean.Name.instBEq as name_inst_beq
 Lean.instHashableName as inst_hashable_name
+Lean.Environment.header as env_header
+Lean.NameGenerator.mkChild as ngen_mk_child
+Lean.AsyncConstantInfo.ofConstantInfo as async_constant_info_of
+Lean.Meta.LazyDiscrTree.MatchClone.getKeyArgs as lazy_discr_get_key_args
+Lean.Meta.LazyDiscrTree.createTreeCtx as lazy_discr_create_tree_ctx
+Lean.Meta.LazyDiscrTree.addConstImportData as lazy_discr_add_const_import_data
+Lean.Meta.LazyDiscrTree.PreDiscrTree.toLazy as lazy_discr_pre_to_lazy
+Lean.Meta.LazyDiscrTree.extractKeys as lazy_discr_extract_keys
+Lean.Meta.LazyDiscrTree.getMatch as lazy_discr_get_match
+Lean.Meta.LazyDiscrTree.createModuleDiscrTree as lazy_discr_create_module_tree
+Lean.Meta.LazyDiscrTree.Cache.empty as lazy_discr_cache_empty
+Lean.Meta.LazyDiscrTree.instInhabitedPreDiscrTree as lazy_discr_pre_empty
+Lean.Meta.LibrarySearch.droppedKeys as library_search_dropped_keys
