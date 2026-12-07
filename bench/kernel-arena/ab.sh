@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # kernel-arena/ab.sh OUT [ROUNDS]: the speed A/B every kernel change lands with, run on one VM from the candidate's
 # checkout as `REMOTE_VM=ID bench/remote/remote-run bench/kernel-arena/ab.sh OUT`. The base is main where the candidate
-# last merged it (`git merge-base HEAD origin/main`), the candidate the checkout as synced. Both are built in the same
-# fixed directories (`/var/tmp/kernel-ab/work`, `/var/tmp/kernel-ab/pgo`, outside /home/agent, so nothing of it is
-# copied back and RUSTFLAGS stay identical across builds) with the arena's PGO recipe (`-Ctarget-cpu=native`, Init
-# prelude profile), trained single-threaded (`KERNEL_THREADS=1`) for deterministic profiles. The cached base binary is
-# keyed by both the base SHA and this script's hash. Then:
+# last merged it (`git merge-base HEAD origin/main`, using the synced checkout's `origin/main`), the candidate the
+# checkout as synced. Both are built from scratch in the same fixed directories (`/var/tmp/kernel-ab/work`,
+# `/var/tmp/kernel-ab/pgo`, `/var/tmp/kernel-ab/target`, outside /home/agent, so nothing of it is copied back and
+# RUSTFLAGS stay identical across builds) with the arena's PGO recipe (`-Ctarget-cpu=native`, Init prelude profile),
+# trained single-threaded (`KERNEL_THREADS=1`) for repeatable profiles. The cached base binary is stored at
+# `/var/tmp/kernel-ab/base-$base-$recipe`, keyed by both the base SHA and this script's hash. Then:
 # - ROUNDS (3 by default) rounds of the arena's Mathlib test (run.sh's export, KERNEL_THREADS=4), base then candidate in
 #   each, under perf stat (instructions:u, instructions, task-clock, wall) and GNU time (peak RSS):
 #   OUT/{base,cand}-R.{perf,time,log};
@@ -13,10 +14,11 @@
 #   rejected: OUT/{base,cand}-tests.tsv (expected, exit, verdict, seconds, test) and OUT/tests.sha256;
 # - the candidate's unit tests (`cargo test --release`) and the regression oracle (tests/regress.py) on both binaries:
 #   OUT/test.txt, OUT/{base,cand}-regress.log, OUT/regress.txt;
-# - OUT/summary.json and OUT/summary.txt: per side the median instructions, the fastest wall time and the largest peak
-#   RSS, the candidate's changes in each, the test counts, every test whose verdict differs between the sides, and the
-#   verdict: pass when the candidate accepted Mathlib in every round, its unit tests passed, the regression oracle has no
-#   new or changed failures over base, no arena test is wrong or worse than base, user instructions rose at most 0.1%,
+# - OUT/summary.json and OUT/summary.txt (plus OUT/lscpu.txt and OUT/binaries.sha256): per side the median instructions,
+#   the fastest wall time and the largest peak RSS, the candidate's changes in each, the test counts, every test whose
+#   verdict differs between the sides, and the verdict (exits 0 on pass, 1 on fail): pass when the candidate accepted
+#   Mathlib in every round, its unit tests passed, the regression oracle has no new or changed failures over base, the
+#   arena test list is non-empty and matches base with no wrong or worsened tests, user instructions rose at most 0.1%,
 #   the fastest wall time at most 4% and peak RSS at most 2%.
 set -uo pipefail
 mkdir -p "$1"
@@ -30,8 +32,8 @@ digest() { [ -s "$in" ] && sha256sum "$in" | cut -d' ' -f1; }
 [ "$(digest)" = "$want" ] || "$tree/bench/kernel-arena/export.sh" "$cache" > "$out/export.log" 2>&1
 [ "$(digest)" = "$want" ] || { echo "ab: the Mathlib export's sha256 is not $want (see $out/export.log)" >&2; exit 1; }
 sudo sysctl -q kernel.perf_event_paranoid=1
+lscpu > "$out/lscpu.txt" 2>&1 || true
 
-git -C "$tree" fetch -q origin
 base=$(git -C "$tree" merge-base HEAD origin/main)
 echo "$base" > "$out/base"
 git -C "$tree" rev-parse HEAD > "$out/cand"
@@ -51,18 +53,23 @@ build_pgo() {
   (
     set -euo pipefail
     cd "$src"
-    rm -rf "$pwork"
+    rm -rf "$pwork" "$target"
     mkdir -p "$pwork/profile"
     trap 'rm -rf "$pwork"' EXIT
     local profile=$pwork/profile
-    cargo clean --release --package leap-kernel --target-dir "$target"
     RUSTFLAGS="-Ctarget-cpu=native -Cprofile-generate=$profile" cargo build --release --locked --target-dir "$target/pgo-generate"
     gzip -dc pgo/init-prelude.ndjson.gz > "$pwork/init-prelude.ndjson"
     KERNEL_THREADS=1 "$target/pgo-generate/release/leap-kernel" < "$pwork/init-prelude.ndjson" >/dev/null
     "$profdata" merge -o "$pwork/merged.profdata" "$profile"
     RUSTFLAGS="-Ctarget-cpu=native -Cprofile-use=$pwork/merged.profdata" cargo build --release --locked --target-dir "$target"
     cp "$target/release/leap-kernel" "$dest"
-  ) > "$log" 2>&1
+  ) > "$log" 2>&1 || return 1
+  local compiles
+  compiles=$(grep -c 'Compiling leap-kernel ' "$log" || true)
+  if [ "$compiles" -ne 2 ]; then
+    echo "ab: expected 2 'Compiling leap-kernel' builds in $log, found $compiles" >&2
+    return 1
+  fi
 }
 
 b=/var/tmp/kernel-ab/base-$base-$recipe
@@ -91,13 +98,18 @@ for r in $(seq 1 "$rounds"); do
 done
 
 tests=$cache/tests
-curl -sSfL -o "$cache/tests.tar.gz.tmp" https://arena.lean-lang.org/lean-arena-tests.tar.gz
+curl -sSfL -o "$cache/tests.tar.gz.tmp" https://arena.lean-lang.org/lean-arena-tests.tar.gz \
+  || { rm -f "$cache/tests.tar.gz.tmp"; echo "ab: failed to download arena tests" >&2; exit 1; }
 sha=$(sha256sum "$cache/tests.tar.gz.tmp" | cut -d' ' -f1)
+[ -n "$sha" ] || { rm -f "$cache/tests.tar.gz.tmp"; echo "ab: empty sha256 for arena tests" >&2; exit 1; }
 if [ "$(cat "$tests/sha256" 2>/dev/null)" != "$sha" ]; then
+  rm -rf "$tests.tmp"
+  mkdir -p "$tests.tmp"
+  tar -xzf "$cache/tests.tar.gz.tmp" -C "$tests.tmp" \
+    || { rm -rf "$tests.tmp" "$cache/tests.tar.gz.tmp"; echo "ab: failed to extract arena tests" >&2; exit 1; }
+  echo "$sha" > "$tests.tmp/sha256"
   rm -rf "$tests"
-  mkdir -p "$tests"
-  tar -xzf "$cache/tests.tar.gz.tmp" -C "$tests"
-  echo "$sha" > "$tests/sha256"
+  mv "$tests.tmp" "$tests"
 fi
 rm -f "$cache/tests.tar.gz.tmp"
 echo "$sha" > "$out/tests.sha256"
@@ -178,6 +190,8 @@ if not s['cand']['accepted']: failures.append('the candidate did not accept Math
 if 'FAILED' in test_txt or 'panicked' in test_txt or 'error' in test_txt or 'test result' not in test_txt: failures.append('unit tests')
 if not cand_reg_ok or new_or_changed_reg:
     failures.append('regression oracle' + (f" ({len(new_or_changed_reg)} regressed: {', '.join(new_or_changed_reg[:5])})" if new_or_changed_reg else ' (did not complete)'))
+if not ct: failures.append('no arena tests ran')
+elif set(ct) != set(bt): failures.append(f"arena test list mismatch (base {len(bt)}, cand {len(ct)})")
 if s['cand']['tests'].get('wrong'): failures.append(f"{s['cand']['tests']['wrong']} wrong arena tests")
 if worse: failures.append(f"{len(worse)} worse arena tests: {', '.join(worse[:5])}")
 if delta['instructions:u'] > 0.001: failures.append(f"instructions:u {delta['instructions:u']:+.3%}")
@@ -200,4 +214,5 @@ lines += [f'verdict change: {c}' for c in changed] + [f'much slower: {c}' for c 
 lines.append(f"verdict: {summary['verdict']}" + (f" ({'; '.join(failures)})" if failures else ''))
 open(f'{out}/summary.txt', 'w').write('\n'.join(lines) + '\n')
 print('\n'.join(lines))
+sys.exit(0 if not failures else 1)
 PY
