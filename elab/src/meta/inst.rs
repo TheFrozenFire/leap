@@ -130,10 +130,10 @@ impl Meta {
             return r;
         }
         let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
-        if self.imv_done[slot] == (e.0, self.assign_epoch) {
+        if self.imv_done[slot] == super::ImvDoneSlot(e.0, self.assign_epoch) {
             return e;
         }
-        let (k, v, ep, uep) = self.imv_memo[slot];
+        let super::ImvMemoSlot(k, v, ep, uep) = self.imv_memo[slot];
         // A new assignment can expose a lambda at a substitution boundary. Restart from the original
         // expression: instantiating an earlier result may contract a redex that Lean retains.
         if k == e.0 && uep == self.undo_epoch && (ep == self.assign_epoch || !self.st.ex.has_any_mvar(Expr(v))) {
@@ -178,12 +178,12 @@ impl Meta {
             return r;
         }
         let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
-        if self.imv_done[slot] == (e.0, self.assign_epoch) {
+        if self.imv_done[slot] == super::ImvDoneSlot(e.0, self.assign_epoch) {
             cache.put(e, 0, e);
             return e;
         }
         // A shared subterm may already be instantiated by a different traversal in this epoch.
-        let (k, v, epoch, undo) = self.imv_memo[slot];
+        let super::ImvMemoSlot(k, v, epoch, undo) = self.imv_memo[slot];
         if k == e.0 && epoch == self.assign_epoch && undo == self.undo_epoch {
             let r = Expr(v);
             cache.put(e, 0, r);
@@ -292,9 +292,9 @@ impl Meta {
             }
             _ => e,
         };
-        self.imv_memo[slot] = (e.0, r.0, self.assign_epoch, self.undo_epoch);
+        self.imv_memo[slot] = super::ImvMemoSlot(e.0, r.0, self.assign_epoch, self.undo_epoch);
         // `r` is instantiated as of this epoch, and so is every subterm of it later put to `instantiate_mvars`.
-        self.imv_done[(r.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize] = (r.0, self.assign_epoch);
+        self.imv_done[(r.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize] = super::ImvDoneSlot(r.0, self.assign_epoch);
         r
     }
 

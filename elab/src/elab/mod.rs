@@ -1,4 +1,5 @@
 //! The term elaborator: Lean's `TermElabM` on the engine.
+#![deny(unsafe_code)]
 pub mod ac;
 pub mod app;
 mod app_builder;
@@ -55,6 +56,7 @@ pub mod native_macros;
 pub mod norm_cast;
 pub mod norm_cast_attr;
 pub mod kinds;
+#[allow(unsafe_code)]
 pub mod lean_meta;
 pub(crate) mod log;
 pub mod let_rec;
@@ -3220,7 +3222,5 @@ impl<C: Core> Elab<C> {
 /// segments threads that ended left behind included: freed memory otherwise stays committed until the allocator next
 /// works on its pages, which a process that then mostly waits does not.
 pub(crate) fn return_freed_memory() {
-    unsafe extern "C" { fn mi_collect(force: bool); }
-    // SAFETY: `mi_collect` takes no pointers and only releases memory no live allocation holds.
-    unsafe { mi_collect(true); }
+    crate::kernel::worker::collect_pages();
 }

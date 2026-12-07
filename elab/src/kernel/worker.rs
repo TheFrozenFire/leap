@@ -2527,8 +2527,7 @@ fn map_image(path: &std::path::Path) -> Result<std::sync::Arc<memmap2::Mmap>, St
 
 fn map_image_with(path: &std::path::Path, advice: memmap2::Advice) -> Result<std::sync::Arc<memmap2::Mmap>, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    // SAFETY: cache entries are replaced only by rename, never written in place.
-    let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| format!("{}: {e}", path.display()))?;
+    let map = crate::artifact::map_immutable(&file).map_err(|e| format!("{}: {e}", path.display()))?;
     map.advise(advice).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(std::sync::Arc::new(map))
 }
@@ -2571,10 +2570,10 @@ fn release_checking_memory(kernel: &mut Kernel) -> Result<(), String> {
     Ok(())
 }
 
-/// Return freed allocator pages after the checking thread has joined.
-fn collect_pages() {
-    unsafe extern "C" { fn mi_collect(force: bool); }
-    unsafe { mi_collect(true); }
+/// Return freed allocator pages to the system (mimalloc's `mi_collect(true)`).
+pub(crate) fn collect_pages() {
+    // SAFETY: `mi_collect` takes no pointers and only releases memory no live allocation holds.
+    unsafe { libmimalloc_sys::mi_collect(true); }
 }
 
 fn reset_request_terms(kernel: &mut Kernel, store: &mut Store) {

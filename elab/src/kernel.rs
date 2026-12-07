@@ -5,6 +5,7 @@
 //! and at each part of a gate block ([`ToKernel::part`]). The kernel's terms leave out binder names and kinds and
 //! `let`'s non-dependence flag; metadata, free and meta variables never reach it. Lasting entries are logged, so
 //! that a rollback of the kernel's input to a checkpoint drops the ones made after it, whose handles it voids.
+#![deny(unsafe_code)]
 use crate::env::{Const, Hints, Block, Kind, Store};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
@@ -15,6 +16,7 @@ use leap_kernel::term::{self as kt, Node, Univ};
 use rustc_hash::FxHashMap;
 
 pub mod report;
+#[allow(unsafe_code)]
 pub mod worker;
 
 /// A lasting memo entry, logged for rollback.
@@ -896,8 +898,7 @@ impl Kernel {
         }
         let load = || {
             let file = std::fs::File::open(leap_kernel::snapshot::path(path))?;
-            // Snapshot writers replace the file by rename, keeping this mapping's inode immutable.
-            let map = unsafe { memmap2::Mmap::map(&file)? };
+            let map = crate::artifact::map_immutable(&file)?;
             map.advise(memmap2::Advice::Random)?;
             leap_kernel::snapshot::load_mapped(path, std::sync::Arc::new(map), threads)
         };
@@ -906,9 +907,7 @@ impl Kernel {
         let input = load()
             .or_else(|_| {
                 let lock = std::fs::File::create(format!("{}.lock", leap_kernel::snapshot::path(path).display()))?;
-                if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) } != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
+                lock.lock()?;
                 load().or_else(|e| {
                     eprintln!("kernel base of {}: {e}; making it", path.display());
                     leap_kernel::snapshot::create(path)?;
