@@ -123,7 +123,6 @@ theorem check_block_literals_loop1_flag :
   unwind h
   all_goals first
     | (cases Result.ok_injective h; exact FlagKept.refl _)
-    | exact ih _ _ _ _ h
     | (cases Result.ok_injective h; exact check_string_literals_flag ‹_›)
     | exact (check_string_literals_flag ‹_›).trans (ih _ _ _ _ h)
     | (cases Result.ok_injective h; exact (check_string_literals_flag ‹_›).trans
@@ -161,7 +160,7 @@ structure LitInv (a : parse.Input) : Prop where
 declared name, and spellings kept. -/
 theorem LitInv.grow {a b : parse.Input} (h : LitInv a) (store : StoreOK b.t.u.levels b.t.scope)
     (levels : LevelArenaWF b.t.u.levels) (inst : InstOK b.t) (tables : NameTablesOK b.env) (rows : ∃ R, EnvRows b.env R)
-    (nodes : ArenaExtends a.t.scope.nodes b.t.scope.nodes) (views : b.views = a.views)
+    (nodes : ArenaExtends a.t.scope.nodes b.t.scope.nodes)
     (rec : b.recording_deps = a.recording_deps) (owner : b.dep_graph.owner = a.dep_graph.owner)
     (deps : b.dependencies = a.dependencies) (flag : b.string_package = a.string_package)
     (declared : ∀ n, Declared a n → Declared b n)
@@ -200,9 +199,8 @@ theorem LitInv.literals {a b : parse.Input} (h : LitInv a) (frame : InputFrame a
   rw [he]
   exact h.lit.memo root nm (hmark root hm) (by rw [ht] at hl; exact hl)
 
-/-- Replacing a present row keeps the receipts. -/
+/-- Replacing a row keeps the receipts. -/
 theorem LitInv.replace {a b : parse.Input} {d : env.Decl} (h : LitInv a)
-    (present : ∃ x, lookupDeclInMap a.env.decls d.name = Result.ok (some x))
     (call : inductive.replace a d = Result.ok b) : LitInv b := by
   obtain ⟨R, hR⟩ := h.rows
   unfold inductive.replace at call
@@ -215,24 +213,23 @@ theorem LitInv.replace {a b : parse.Input} {d : env.Decl} (h : LitInv a)
     · subst eq; simp
     · rw [Function.update_of_ne eq]; exact hs
   refine h.grow (b := { a with env := e }) h.store h.levels h.inst (h.tables.congr hn hm hk hi) ⟨_, hR'⟩ (ArenaExtends.refl _)
-    rfl rfl rfl rfl rfl (declared_of_rows_kept hR hR' rfl keep) fun nm _ sp => ?_
+    rfl rfl rfl rfl (declared_of_rows_kept hR hR' rfl keep) fun nm _ sp => ?_
   obtain ⟨n, x, get, den, row⟩ := sp
   obtain ⟨y, hy⟩ := env_put_present hR hpu ⟨x, row⟩
   refine ⟨n, y, ?_, by rw [hk]; exact den, hy⟩
   unfold nameGet; rw [hm]; exact get
 
-/-- `install_inductive_metadata` writes over present rows, keeping the receipts. -/
+/-- `install_inductive_metadata` writes over rows, keeping the receipts. -/
 theorem install_metadata_loop_lit (recursive reflexive : Bool) (nested : Usize) (result : U32) :
     ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
       (inp res : parse.Input),
       inductive.install_inductive_metadata_loop iter inp recursive reflexive nested result = Result.ok res →
-      LitInv inp → (∀ i ∈ sliceRest iter.fst, ∃ x, lookupDeclInMap inp.env.decls i.d.name = Result.ok (some x)) →
-      LitInv res := by
+      LitInv inp → LitInv res := by
   partial_induct inductive.install_inductive_metadata_loop
-  intro loop ih iter inp res h hl hpres
+  intro loop ih iter inp res h hl
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
   try simp only [Aeneas.Std.uncurry_apply_pair] at h1
-  rcases zip_slice_next hnext with ⟨rfl, -⟩ | ⟨i1, index, rfl, hfst, -⟩
+  rcases zip_slice_next hnext with ⟨rfl, -⟩ | ⟨i1, index, rfl, -, -⟩
   · simp only at h1
     cases Result.ok_injective h1
     exact hl
@@ -242,16 +239,7 @@ theorem install_metadata_loop_lit (recursive reflexive : Bool) (nested : Usize) 
     obtain ⟨inp1, hrep, h6⟩ := bind_eq_ok h2
     have hdd := decl_clone_eq hd
     subst d
-    rw [hfst] at hpres
-    have hl1 : LitInv inp1 := LitInv.replace hl (by exact hpres i1 List.mem_cons_self) hrep
-    refine ih iter1 inp1 res h6 hl1 fun i hi => ?_
-    obtain ⟨x, hx⟩ := hpres i (List.mem_cons_of_mem _ hi)
-    unfold inductive.replace at hrep
-    simp only [lift, alloc.sync.Arc.new, bind_ok] at hrep
-    obtain ⟨e, hpu, hrep⟩ := bind_eq_ok hrep
-    cases Result.ok_injective hrep
-    obtain ⟨R, hR⟩ := hl.rows
-    exact env_put_present hR hpu ⟨x, hx⟩
+    exact ih iter1 inp1 res h6 (LitInv.replace hl hrep)
 
 /-- A dependency check that accepts keeps the receipts (`plain_dependencies_literals`). -/
 theorem LitInv.dep {a b : parse.Input} {root : U32} (h : LitInv a)
@@ -360,7 +348,7 @@ theorem reserved_recursor_names_lit {inp out : parse.Input} {names : Slice U32} 
   have hR' : EnvRows out.env R := hR.of_declsKept hk
   have hv : out.views = inp.views := by rw [hout]
   exact hl.grow (by rw [hout]; exact hl.store) (by rw [hout]; exact hl.levels) (by rw [hout]; exact hl.inst) hnt'
-    ⟨R, hR'⟩ (by rw [hout]; exact ArenaExtends.refl _) hv (by rw [hout]) (by rw [hout]) (by rw [hout]) (by rw [hout])
+    ⟨R, hR'⟩ (by rw [hout]; exact ArenaExtends.refl _) (by rw [hout]) (by rw [hout]) (by rw [hout]) (by rw [hout])
     (declared_of_rows_kept hR hR' hv fun _ hs => hs)
     fun nm hm sp => Spelled.intern hl.tables hnt' hk.1 (hkeep hl.tables.1).2 hxk hgrow (strLit_fixed nm hm) sp
 
@@ -369,8 +357,7 @@ theorem install_metadata_lit {inp inp' : parse.Input} {inds : Slice inductive.In
     {recursive reflexive : Bool} {nested : Usize} {result : U32} {index_levels : Slice U32}
     (hl : LitInv inp)
     (h : inductive.install_inductive_metadata inp inds recursive reflexive nested result index_levels =
-      Result.ok inp')
-    (hpres : ∀ i ∈ inds.val, ∃ x, lookupDeclInMap inp.env.decls i.d.name = Result.ok (some x)) : LitInv inp' := by
+      Result.ok inp') : LitInv inp' := by
   unfold inductive.install_inductive_metadata at h
   obtain ⟨i, hi, h1⟩ := bind_eq_ok h
   unfold core.slice.Slice.iter at hi
@@ -379,8 +366,7 @@ theorem install_metadata_lit {inp inp' : parse.Input} {inds : Slice inductive.In
   simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at hiter
   cases Result.ok_injective hiter
-  exact install_metadata_loop_lit recursive reflexive nested result _ inp inp' h2 hl fun i hi =>
-    hpres i (by simpa [sliceRest] using hi)
+  exact install_metadata_loop_lit recursive reflexive nested result _ inp inp' h2 hl
 
 /-- `Input::record_package_verdicts` keeps the receipts: the verifier returns the input's cells, and the capture and
 the checking store write no field the receipts read. -/
@@ -400,7 +386,7 @@ theorem record_lit (vf : VerifierFrame) {s o : parse.Input} {R : U32 → Option 
   have he : o.env = s.env := by rw [shape, shape0]
   have hv : o.views = s.views := by rw [shape, shape0]
   exact hl.grow hs' hl' hi' (by rw [he]; exact hl.tables) (by rw [he]; exact hl.rows)
-    (fun i x hx => by rw [hn]; exact hx) hv (by rw [shape, shape0]) (by rw [shape, shape0]) (by rw [shape, shape0])
+    (fun i x hx => by rw [hn]; exact hx) (by rw [shape, shape0]) (by rw [shape, shape0]) (by rw [shape, shape0])
     (by rw [shape, shape0]) (fun _ hn' => (declared_congr hv he).mpr hn') fun _ _ sp => by rw [he]; exact sp
 
 /-- `generate_nested`'s receipts on acceptance: the obligation the literal walk takes. -/
@@ -410,7 +396,7 @@ def GenerateNestedLit : Prop :=
       Result.ok (.Ok v, o) → LitInv i4 → LitInv o
 
 /-- `inductive::check_block` on generated recursors keeps the receipts on acceptance. -/
-theorem check_block_lit (hArc : ArcGetMutLaw) (hGen : GenerateNestedFrame) (hGenL : GenerateNestedLit)
+theorem check_block_lit (hArc : ArcGetMutLaw) (hGenL : GenerateNestedLit)
     {s out : parse.Input} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader}
     (hRec : ∀ o, parse.Input.record_package_verdicts s = Result.ok o → LitInv o)
@@ -460,14 +446,13 @@ theorem check_block_lit (hArc : ArcGetMutLaw) (hGen : GenerateNestedFrame) (hGen
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok v =>
   have L5 := hGenL inds ctors _ _ _ v hgen L4
-  obtain ⟨-, hrows5⟩ := hGen inds ctors _ _ _ _ hgen
   obtain ⟨iter, -, h⟩ := bind_eq_ok h
   obtain ⟨used1, -, h⟩ := bind_eq_ok h
   obtain ⟨input6, hmeta, h⟩ := bind_eq_ok h
   obtain ⟨⟨r9, input8⟩, hval, h⟩ := bind_eq_ok h
   obtain ⟨r10, hr10, h⟩ := bind_eq_ok h
   obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  have L6 := install_metadata_lit L5 hmeta fun i hi => hrows5 v rfl i (by simpa [alloc.vec.Vec.deref] using hi)
+  have L6 := install_metadata_lit L5 hmeta
   cases r9 with
   | Ok u => cases u; exact validate_all_lit hArc L6 hval
   | Err e =>
@@ -489,13 +474,13 @@ theorem block_header_lit {s s' : parse.Input} {inds : Slice inductive.Ind}
   · unwind h
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     obtain ⟨hsc, hok1, hlw1, hinst1, -⟩ := (terms_param_levels_steps ‹_›).ok hl.store hl.levels hl.inst
-    exact hl.grow hok1 hlw1 hinst1 hl.tables hl.rows (by rw [hsc]; exact ArenaExtends.refl _) rfl rfl rfl rfl rfl
+    exact hl.grow hok1 hlw1 hinst1 hl.tables hl.rows (by rw [hsc]; exact ArenaExtends.refl _) rfl rfl rfl rfl
       (fun _ hn => (declared_congr rfl rfl).mpr hn) fun _ _ sp => sp
 
 /-- `inductive::add_typed` (`inductive.rs:518-557`) keeps the receipts on acceptance, from the facts a ready input
 gives the verifier at the recording input. -/
-theorem add_typed_lit (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen : GenerateNestedFrame)
-    (hGenL : GenerateNestedLit) {inp out : parse.Input} {blk : declaration.InductiveBlock}
+theorem add_typed_lit (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGenL : GenerateNestedLit)
+    {inp out : parse.Input} {blk : declaration.InductiveBlock}
     {rows R : U32 → Option env.Decl} {k : Nat} (hc : InputCore inp rows k)
     (live : EnvOK inp.t inp.env synthetic.Context.LIVE R) (cache : CachedContextOK inp)
     (closed : DeclsClosed inp.t inp.env) (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
@@ -512,7 +497,7 @@ theorem add_typed_lit (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen : Generat
     obtain ⟨hsc, -, hlw1, -, hxL⟩ := (terms_param_levels_steps hpl).ok hc.store hc.levels hc.inst
     have hxN : ArenaExtends inp.t.scope.nodes s.t.scope.nodes := by rw [hsc]; exact ArenaExtends.refl _
     have he : s.env = inp.env := by rw [hs]
-    refine check_block_lit hArc hGen hGenL (fun o hr => ?_) hcb
+    refine check_block_lit hArc hGenL (fun o hr => ?_) hcb
     exact record_lit vf (by rw [he]; exact live.grow hxN hc.levels.mem hlw1.mem hxL) (by rw [hs]; exact cache)
       (by rw [he]; exact closed.of_cells (by rw [hsc]))
       (by
@@ -526,8 +511,8 @@ theorem add_typed_lit (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen : Generat
 
 /-- `Input::declare` accepting a fresh inductive block at a ready input coupled to its journal returns an input with
 the literal receipts: `add_typed` keeps them and `finish_package` writes only the checking store and the count. -/
-theorem declare_block_lit (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen : GenerateNestedFrame)
-    (hGenL : GenerateNestedLit) {fullInd : Bool} {p : RustPrefix} {owners : List Nat} {ij : InputJournal}
+theorem declare_block_lit (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGenL : GenerateNestedLit)
+    {fullInd : Bool} {p : RustPrefix} {owners : List Nat} {ij : InputJournal}
     {inp inp' : parse.Input} {d : ReachData} {blk : declaration.InductiveBlock}
     (hR : InputReach fullInd p ij inp d) (hcpl : InputCoupled p owners ij inp)
     (htf : inp.transaction_failed = false)
@@ -540,7 +525,7 @@ theorem declare_block_lit (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen : Gen
   · obtain ⟨rfl, s, c, -, rfl⟩ := finish_package_shape hfin
     have hl : LitInv inp := ⟨hr.literals, hr.phys.1.2.1, hr.phys.1.2.2.2, hR.core.keys.tables, hR.core.store,
       hR.core.levels, hR.core.inst, ⟨_, hR.core.rows⟩⟩
-    have L : LitInv temp := add_typed_lit hArc vf hGen hGenL hR.core hr.live hr.cached (hR.declsClosed hcpl htf)
+    have L : LitInv temp := add_typed_lit hArc vf hGenL hR.core hr.live hr.cached (hR.declsClosed hcpl htf)
       hr.checks.2 hr.baseHolder hl ha
     have L2 : LitInv { temp with checks := s, count := c } := LitInv.congr L rfl rfl rfl rfl rfl rfl rfl
     exact L2.lit
