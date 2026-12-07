@@ -169,12 +169,12 @@ mod tests {
             let set = rt.call_values(insert, vec![Value::Obj(s.ref_handle().field(1).to_owned()), Value::Obj(tagged)]).unwrap();
             let next = Obj::ctor(0, [s.ref_handle().field(0).to_owned(), set], 0);
             let version = set_version(rt, exts_ref, ext, next).unwrap();
-            let mut kernel = env.borrow().field(0).field(0).fresh_copy();
+            let mut kernel = env.borrow().field(0).field(0).copy_ctor();
             kernel.set(3, version);
             let checked = Obj::completed_task(kernel.clone(), rt.tasks.owner_id());
-            let mut base = env.borrow().field(0).fresh_copy();
+            let mut base = env.borrow().field(0).copy_ctor();
             base.set(0, kernel);
-            let mut branch = env.borrow().fresh_copy();
+            let mut branch = env.borrow().copy_ctor();
             branch.set(0, base);
             branch.set(2, checked);
             let visit = super::super::super::fun(rt, "_private.Lean.Compiler.NeverExtractAttr.0.Lean.hasNeverExtractAttribute.visit");
@@ -252,7 +252,7 @@ mod tests {
                 for (name, _) in &names { check(rt, &env, name); }
                 // A successful imported lookup does not need the checked task to be resolved.
                 let pending = lean_rt::tasks::new_promise(rt);
-                let mut with_pending = env.borrow().fresh_copy();
+                let mut with_pending = env.borrow().copy_ctor();
                 with_pending.set(2, pending.borrow().task().to_owned());
                 let ready = rt.call_values(f, vec![Value::Obj(with_pending), Value::Obj(ext.clone()), Value::Obj(names[0].0.clone())]).unwrap();
                 assert!(!ready.borrow().is_scalar());
@@ -270,12 +270,12 @@ mod tests {
                 let map = super::super::super::phm::phm_insert::<Any, Any, _>(&mut Names, local_state, lean_rt::name::name_hash(local.borrow()), 1, local.clone(), entry).unwrap().erase();
                 let next = Obj::ctor(0, [exported.ref_handle().field(0).to_owned(), map], 0);
                 let version = set_version(rt, exts_ref, envext, next).unwrap();
-                let mut kernel = env.borrow().field(0).field(0).fresh_copy();
+                let mut kernel = env.borrow().field(0).field(0).copy_ctor();
                 kernel.set(3, version);
                 let checked = Obj::completed_task(kernel.clone(), rt.tasks.owner_id());
-                let mut base = env.borrow().field(0).fresh_copy();
+                let mut base = env.borrow().field(0).copy_ctor();
                 base.set(0, kernel);
-                let mut branch = env.borrow().fresh_copy();
+                let mut branch = env.borrow().copy_ctor();
                 branch.set(0, base);
                 branch.set(2, checked);
                 check(rt, &branch, &local);

@@ -146,7 +146,9 @@ fn completed_simprocs_match_lean_and_follow_environment_inputs() {
                 2 => {
                     let helper = super::super::fun(rt, "Lean.Meta.Simp.builtinSimprocDeclsRef");
                     let cell = rt.call_objs(helper, Vec::new()).unwrap();
-                    cell.borrow().as_any_ref().unwrap().update_in_place(rt, |_, old| Ok((old.borrow().copy_ctor(), ()))).unwrap();
+                    let cell_ref = cell.borrow().as_any_ref().unwrap();
+                    let copy = cell_ref.get_owned().borrow().copy_ctor();
+                    drop(cell_ref.swap(rt, copy).unwrap());
                 }
                 _ => {
                     let old = rt.host.grind_simprocs.last.as_ref().unwrap().declarations.clone();

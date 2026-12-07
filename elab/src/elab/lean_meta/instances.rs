@@ -148,7 +148,7 @@ mod tests {
                     let frame = Obj::ctor(0, [instances, empty.clone().erase()], 1);
                     stack = Obj::ctor(1, [frame, stack], 0);
                 }
-                let mut payload = state.borrow().fresh_copy();
+                let mut payload = state.borrow().copy_ctor();
                 payload.set(0, stack);
                 rt.call_values(set_state, vec![Value::Obj(persistent.to_owned()), Value::Obj(env.clone()), Value::Obj(payload)]).unwrap()
             };

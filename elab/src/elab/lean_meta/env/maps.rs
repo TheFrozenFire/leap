@@ -244,10 +244,10 @@ mod tests {
                 let mut states = ExtensionStates::default();
                 states.insert(super::super::ext_idx(ext), updated);
                 let version = rt.host.exts.push_version(states, 0);
-                let mut kernel = initial.borrow().field(0).field(0).fresh_copy();
+                let mut kernel = initial.borrow().field(0).field(0).copy_ctor();
                 kernel.set(3, version);
                 let checked = Obj::completed_task(kernel.clone(), rt.tasks.owner_id());
-                let mut env = initial.borrow().fresh_copy();
+                let mut env = initial.borrow().copy_ctor();
                 env.set(0, Obj::ctor(0, [kernel.clone(), kernel], 0));
                 env.set(2, checked);
                 branches.push(env);

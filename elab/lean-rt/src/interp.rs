@@ -4416,7 +4416,7 @@ mod tests {
                     rt.entry[caller as usize] = Entry::Ir(code);
                     for _ in 0..2 {
                         let values: Vec<Obj> = (0..fixed + count).map(|i| Obj::string(&format!("value {i}"))).collect();
-                        let closure = Obj::closure_of(target, (fixed + count) as u16, values[..fixed as usize].to_vec());
+                        let closure = Obj::closure_of(target, (fixed + count) as usize, values[..fixed as usize].to_vec());
                         let held = shared.then(|| closure.clone());
                         let mut args = vec![crate::typed::Value::Obj(closure)];
                         args.extend(values[fixed as usize..].iter().map(|value| crate::typed::Value::Obj(value.clone())));

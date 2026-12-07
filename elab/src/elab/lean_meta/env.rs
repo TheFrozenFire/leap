@@ -9417,10 +9417,9 @@ mod import_tests {
                         empty.set(0, Obj::scalar(0));
                         let n = original.borrow().field(1).array_size();
                         empty.set(1, Obj::array((0..n).map(|_| Obj::scalar(0))));
-                        cell.update_in_place(rt, |_, _| Ok((empty, ()))).unwrap();
+                        drop(cell.swap(rt, empty).unwrap());
                     } else if phase == 2 {
-                        let original = original.clone();
-                        cell.update_in_place(rt, |_, _| Ok((original, ()))).unwrap();
+                        drop(cell.swap(rt, original.clone()).unwrap());
                     }
                     let expected = rt.call_ir_values(f, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
                     let expected = est_value_obj(rt, expected, "sorted registry").unwrap();
