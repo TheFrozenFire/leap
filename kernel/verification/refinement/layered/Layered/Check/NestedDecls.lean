@@ -329,4 +329,62 @@ theorem nested_recursor_names_decls {ns : inductive.Nested} {s s' : parse.Input}
   exact hLoop _ s _ _ (r0, s') hr
 
 
+
+/-! ### The checker steps of the nested tail
+
+`check_original_ctors`, `check_occurrences` and `check_all_restored` run checkers over the input's environment and put
+back only the terms and the checking store. -/
+
+theorem check_original_ctors_env {nst : inductive.Nested} {inp out : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {result : U32} {r}
+    (h : inductive.Nested.check_original_ctors nst inp inds ctors result = Result.ok (r, out)) :
+    out.env = inp.env := by
+  unfold inductive.Nested.check_original_ctors at h
+  unwind h using [input_context_env, package_store_env]
+  all_goals (cases Result.ok_injective h; clear_steps; simp_all)
+
+theorem check_occurrences_loop_input :
+    ∀ (n : inductive.Nested) (i : parse.Input) (context : alloc.sync.Arc synthetic.Context) (ck : check.Checker)
+      (iter : core.slice.iter.Iter (U32 × U32)) (c : synthetic.Context) (s : Slice expr_ast.Node)
+      (s1 : Slice scope_backend.Meta) (e : env.Environment) (c1 : synthetic.Context) (s2 : Slice expr_ast.Node)
+      (s3 : Slice scope_backend.Meta) (e1 : env.Environment) (c2 : synthetic.Context) out,
+      inductive.Nested.check_occurrences_loop n i context ck iter c s s1 e c1 s2 s3 e1 c2 = Result.ok out →
+      out.1 = i := by
+  partial_induct inductive.Nested.check_occurrences_loop
+  intro loop ih n i context ck iter c s s1 e c1 s2 s3 e1 c2 out h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; rfl)
+    | exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
+
+theorem check_occurrences_env {nst : inductive.Nested} {inp out : parse.Input} {r}
+    (h : inductive.Nested.check_occurrences nst inp = Result.ok (r, out)) : out.env = inp.env := by
+  unfold inductive.Nested.check_occurrences at h
+  unwind h using [input_context_env, package_store_env]
+  all_goals
+    have h1 := check_occurrences_loop_input _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ‹_›
+    cases Result.ok_injective h
+    clear_steps
+    simp_all
+
+theorem check_restored_env {inp out : parse.Input} {d : env.Decl} {r}
+    (h : inductive.check_restored inp d = Result.ok (r, out)) : out.env = inp.env := by
+  unfold inductive.check_restored at h
+  unwind h using [input_context_env, package_store_env]
+  all_goals (cases Result.ok_injective h; clear_steps; simp_all)
+
+theorem check_all_restored_env {inp out : parse.Input} {restored : Slice env.Decl} {r}
+    (h : inductive.check_all_restored inp restored = Result.ok (r, out)) : out.env = inp.env := by
+  have hLoop : ∀ (iter : core.slice.iter.Iter env.Decl) (input : parse.Input) out,
+      inductive.check_all_restored_loop iter input = Result.ok out → out.2.env = input.env := by
+    partial_induct inductive.check_all_restored_loop
+    intro loop ih iter input out hl
+    unwind hl using [check_restored_env]
+    all_goals first
+      | (cases Result.ok_injective hl; clear_steps; simp_all)
+      | (have h1 := ih _ _ _ hl; clear_steps; simp_all)
+  unfold inductive.check_all_restored at h
+  unwind h
+  exact hLoop _ _ (r, out) h
+
 end Layered.Check
