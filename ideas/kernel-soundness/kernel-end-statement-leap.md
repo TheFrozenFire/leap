@@ -85,8 +85,8 @@ theorem kernel_sound (b : BuildIdentity) :
         (∀ i (hi : i ≤ tr.length) iid,
           EnvWF (E i hi iid) ∧                                                    -- metalean's typing rules
           Realizes (E i hi iid) (ρ i hi iid) (accepted (tr.take i) ms iid) ∧      -- 2. accepted declarations
-          (∀ j ev, j < i → tr[j]? = some ev → ev.input = iid → ev.SinceLastRollback tr i →
-              AnswerHolds (E i hi iid) (ρ i hi iid) (ms (j + 1) iid) ev) ∧        -- 3. queries and inspections
+          (∀ j ev, j < i → tr[j]? = some ev → ev.input = iid → ev.SinceLastRollback tr j i →
+              AnswerHolds (E i hi iid) (ρ i hi iid) (accepted (tr.take i) ms iid) (ms (j + 1) iid) ev) ∧ -- 3. queries and inspections
           (StandardAxioms (accepted (tr.take i) ms iid) → Consistent (E i hi iid))) ∧ -- 4. consistency
         -- Stability: between rollbacks on `iid`, later environments extend earlier ones.
         (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid, i₀ ≤ i → NoRollbackBetween tr iid i₀ i →
@@ -107,7 +107,7 @@ theorem kernel_sound (b : BuildIdentity) :
 - `whnfUnder e n` returning `r`: under those `n` binders, the body of what `r` stands for is convertible in `E` to the body of what `e` stands for, at the input's type.
 - `inferUnder e n` returning `r`: under those `n` binders, the body of `e` has the type that the body of `r` stands for.
 - `defEqUnder a b n` returning `true`: under those `n` binders the two bodies are convertible in `E`. Returning `false` claims nothing.
-- an inspection of a declared name returning a row: the row is what the rules define for that name. Its type reads as the type of the name's term in `E`. A constructor row is a constructor of its inductive type with the stated field count. A recursor row is the recursor of its inductive type: its type reads as the calculus's recursor type, its rules cover every constructor in order, and each rule's right-hand side is that constructor's minor applied to its fields and induction hypotheses (so it satisfies the calculus's computation rule without being a trivial self-redex).
+- an inspection of a declared name returning a row: when that name is a settled safe declaration (or one of its generated recursors), the row is what the rules define for that name — its type reads as the type of the name's term in `E`, a constructor row is a constructor of its inductive type with the stated field count, and a recursor row is the recursor of its inductive type whose type reads as the calculus's recursor type, whose rules cover every constructor in order, and whose each rule's right-hand side is that constructor's minor applied to its fields and induction hypotheses (so it satisfies the calculus's computation rule without being a trivial self-redex). For a settled flagged declaration, the returned row carries `unsafeFlag ∨ partialFlag = true`. For an unsettled (pending) declaration, the clause claims nothing until a later flush settles it.
 
 **4. Consistency.** `StandardAxioms ds` holds when every safe axiom declaration of `ds` is `propext`, `Quot.sound` or `Classical.choice` at its standard statement. `Consistent E` is that no closed term of `E` has type `False` (`∀ P : Prop, P`).
 
@@ -392,7 +392,408 @@ What each clause rests on in the model (m1a):
 | `axioms` | `RowsDenote.axioms` |
 | `outside` | `RowsDenote.dom` with the uniqueness of names over all rows, flagged ones included (`FreshName`, m1a 6.2) |
 
-Three points are owed to the reworked kernel and to 1c before this text is final, and are marked here so that they are checked and not assumed: that a block's flags are uniform over its types and constructors (`inductive.rs:739-741, 910-912` at `f7b82d7bdb` for the types; the constructors read only as far as the call); that the `k`-th auxiliary recursor name is bound to the `k`-th auxiliary sort of the block (1c's `BlockLayout`); and that `allCtorArity` at a primary constructor is the submitted field count.
+Three points are owed to the reworked kernel and to 1c before this text is final, and are marked here so that they are checked and not assumed: that a block's flags are uniform over its types and constructors (`inductive.rs:739-741, 910-913, 932-933` at `f7b82d7bdb`, verified for both types and constructors); that the `k`-th auxiliary recursor name is bound to the `k`-th auxiliary sort of the block (1c's `BlockLayout`); and that `allCtorArity` at a primary constructor is the submitted field count.
+
+### 1.9 `accepted` and transcript helpers in full
+
+```lean
+namespace Leap.Statement
+
+/-- The input targeted by a call (`none` for `newInput`, whose created `InputId` is its return). -/
+def Call.targetInput : Call → Option InputId
+  | .newInput _ => none
+  | .strName iid _ _ | .numName iid _ _ | .level iid _ | .node iid _
+  | .declare iid _ | .flush iid
+  | .checkpoint iid | .commitCp iid _ | .rollbackCp iid _
+  | .whnfUnder iid _ _ _ | .inferUnder iid _ _ _ | .defEqUnder iid _ _ _ _
+  | .getDecl iid _ | .nameKey iid _ | .getLevel iid _ | .getNode iid _
+  | .declared iid _ | .declCount iid
+  | .visibleConstant iid _ | .declarationName iid _
+  | .releaseCheckingMemory iid | .takeLargeCheckingRelease iid => some iid
+
+def Event.input (ev : Event) : InputId :=
+  match ev.call, ev.ret with
+  | .newInput _, iid => iid
+  | c, _ => (c.targetInput).getD 0
+
+def Event.IsOkRollback (ev : Event) : Prop :=
+  ∃ iid tid, ev.call = .rollbackCp iid tid ∧ ev.ret = .Ok ()
+
+/-- Event `ev` rolls back its input to the checkpoint created at index `j` of `tr`. -/
+def Event.RollsBackTo (ev : Event) (tr : Transcript) (j : Nat) : Prop :=
+  ∃ iid tid evCp,
+    ev.call = .rollbackCp iid tid ∧ ev.ret = .Ok () ∧
+    tr[j]? = some evCp ∧ evCp.call = .checkpoint iid ∧ evCp.ret = .Ok tid
+
+/-- No `Ok` rollback on input `iid` occurred in `tr` at any index `k` with `i₀ ≤ k < i`. -/
+def NoRollbackBetween (tr : Transcript) (iid : InputId) (i₀ i : Nat) : Prop :=
+  ∀ k ev, i₀ ≤ k → k < i → tr[k]? = some ev → ev.input = iid → ¬ ev.IsOkRollback
+
+/-- Event at index `j` has not been followed by an `Ok` rollback on its input before index `i`. -/
+def Event.SinceLastRollback (ev : Event) (tr : Transcript) (j i : Nat) : Prop :=
+  NoRollbackBetween tr ev.input (j + 1) i
+
+/-! ### Decoding raw ABI handle structures in a `Meaning` -/
+
+def Meaning.readSig (m : Meaning) (s : Kernel.declaration.Signature) : Option Signature := do
+  let name ← m.name s.«name»
+  let params ← s.params.val.mapM m.name
+  let type ← m.term s.ty
+  pure { name, params, type }
+
+def Meaning.readHints : Kernel.env.Hints → Hints
+  | .Opaque => .opaque | .Abbrev => .abbrev | .Regular h => .regular h.val
+
+def Meaning.readSafety : Kernel.declaration.Safety → Safety
+  | .Safe => .safe | .Unsafe => .unsafe | .Partial => .partial
+
+def Meaning.readQuotKind : Kernel.declaration.QuotientKind → QuotKind
+  | .Type => .type | .Constructor => .ctor | .Lift => .lift | .Induction => .ind
+
+def Meaning.readCtorDecl (m : Meaning) (c : Kernel.declaration.Constructor) : Option CtorDecl := do
+  let sig ← m.readSig c.signature
+  pure { sig, fields := c.fields.val, unsafeFlag := c.unsafe_ }
+
+def Meaning.readIndDecl (m : Meaning) (ind : Kernel.declaration.Inductive) : Option IndDecl := do
+  let sig ← m.readSig ind.signature
+  let ctors ← ind.constructors.val.mapM m.readCtorDecl
+  pure { sig, indices := ind.indices.val, ctors, unsafeFlag := ind.unsafe_ }
+
+def Meaning.readMutualDef (m : Meaning) (md : Kernel.declaration.MutualDefinition) : Option MutualDef := do
+  let sig ← m.readSig md.signature
+  let value ← m.term md.value
+  pure { sig, value, hints := Meaning.readHints md.hints }
+
+def Meaning.readDecl (m : Meaning) : Kernel.declaration.Declaration → Option Decl
+  | .Axiom s u => do pure (.axiom (← m.readSig s) u)
+  | .Definition s v h sf => do
+      pure (.definition (← m.readSig s) (← m.term v) (Meaning.readHints h) (Meaning.readSafety sf))
+  | .Theorem s v => do pure (.theorem (← m.readSig s) (← m.term v))
+  | .Opaque s v u => do pure (.opaque (← m.readSig s) (← m.term v) u)
+  | .Inductive blk => do
+      let types ← blk.types.val.mapM m.readIndDecl
+      pure (.inductive blk.params.val types)
+  | .Quotient s qk => do pure (.quotient (← m.readSig s) (Meaning.readQuotKind qk))
+  | .MutualDefinitions defs sf => do
+      let ds ← defs.val.mapM m.readMutualDef
+      pure (.mutualDefs ds (Meaning.readSafety sf))
+
+def Meaning.readRule (m : Meaning) (r : Kernel.env.Rule) : Option Rule := do
+  pure { ctor := ← m.name r.ctor, nfields := r.nfields.val, rhs := ← m.term r.rhs }
+
+def Meaning.readQuotStr (s : String) : Option QuotKind :=
+  match s with
+  | "type" => some .type | "ctor" => some .ctor | "lift" => some .lift | "ind" => some .ind
+  | _ => none
+
+def Meaning.readKind (m : Meaning) : Kernel.env.Kind → Option Kind
+  | .Axiom => some .axiom
+  | .Definition v h => do pure (.definition (← m.term v) (Meaning.readHints h))
+  | .Opaque => some .opaque
+  | .Inductive np ni ctors rec refl nst all res idx => do
+      pure (.former np.val ni.val (← ctors.val.mapM m.name) rec refl nst.val
+        (← all.val.mapM m.name) (← m.level res) (← m.level idx))
+  | .Constructor ind np nf => do pure (.ctor (← m.name ind) np.val nf.val)
+  | .Recursor np ni nMot nMin rules kFlag ind => do
+      pure (.recursor np.val ni.val nMot.val nMin.val (← rules.val.mapM m.readRule) kFlag (← m.name ind))
+  | .Quot s => do pure (.quotient (← Meaning.readQuotStr s))
+
+def Meaning.readRow (m : Meaning) (d : Kernel.env.Decl) : Option Row := do
+  pure {
+    name := ← m.name d.«name»
+    params := ← d.params.val.mapM m.name
+    type := ← m.term d.ty
+    kind := ← m.readKind d.kind
+    unsafeFlag := d.unsafe_
+    partialFlag := d.«partial»
+  }
+
+/-! ### The settled declaration pass (`accepted`) -/
+
+/-- State of the transcript pass for one input: declarations seen so far (each paired with whether
+a settling call has succeeded after it), plus the LIFO stack of checkpoint snapshots. -/
+structure AcceptedState where
+  decls : List (Decl × Bool)
+  saved : List (TokenId × List (Decl × Bool))
+
+def AcceptedState.empty : AcceptedState := ⟨[], []⟩
+
+/-- All primary names submitted by a declaration (`Declaration::names`, `declaration.rs:138-163`). -/
+def Decl.primaryNames (d : Decl) : List Name := d.sigs.map (·.name)
+
+/-- One step of the transcript pass on event `i` for input `iid`. -/
+def stepAccepted (ms : Nat → InputId → Meaning) (iid : InputId)
+    (i : Nat) (ev : Event) (st : AcceptedState) : AcceptedState :=
+  if ev.call.targetInput ≠ some iid then st
+  else match ev.call, ev.ret with
+  | .declare _ raw, .Ok () =>
+      match (ms i iid).readDecl raw with
+      | none => st
+      | some d =>
+          let existing := st.decls.flatMap fun (d', _) => d'.primaryNames
+          if d.primaryNames.all (· ∈ existing) then st
+          else { st with decls := st.decls ++ [(d, false)] }
+  | .flush _, .Ok ()
+  | .whnfUnder _ _ _ _, .Ok _
+  | .inferUnder _ _ _ _, .Ok _
+  | .defEqUnder _ _ _ _ _, .Ok _ =>
+      { st with decls := st.decls.map fun (d, _) => (d, true) }
+  | .checkpoint _, .Ok tid =>
+      let settled := st.decls.map fun (d, _) => (d, true)
+      { decls := settled, saved := (tid, settled) :: st.saved }
+  | .commitCp _ tid, .Ok () =>
+      let settled := st.decls.map fun (d, _) => (d, true)
+      match st.saved with
+      | (tid', _) :: rest => if tid' = tid then { decls := settled, saved := rest } else st
+      | [] => st
+  | .rollbackCp _ tid, .Ok () =>
+      match st.saved with
+      | (tid', snap) :: rest => if tid' = tid then { decls := snap, saved := rest } else st
+      | [] => st
+  | _, _ => st
+
+def acceptedState (tr : Transcript) (ms : Nat → InputId → Meaning) (iid : InputId) : AcceptedState :=
+  (tr.zipIdx).foldl (fun st (ev, i) => stepAccepted ms iid i ev st) AcceptedState.empty
+
+/-- The settled declarations of input `iid` after the transcript `tr`, in order, read in `ms`. -/
+def accepted (tr : Transcript) (ms : Nat → InputId → Meaning) (iid : InputId) : List Decl :=
+  ((acceptedState tr ms iid).decls.filter (·.2)).map (·.1)
+
+end Leap.Statement
+```
+
+### 1.10 `AnswerHolds` in full
+
+The query clause uses the tree-level peeling helpers of [stateful-layer-m1a.md](stateful-layer-m1a.md) §6.6 over §1.7's `Reads` and `TypedReads`. The recursor-row inspection clause states the pre-conversion oriented RHS check directly on `Term` trees (no arena cells), matching `EndStatement/Realizes.lean:1149-1219` so that a recursor rule cannot be a trivial self-redex (`λ P M m => T.rec P M m T.mk`).
+
+```lean
+namespace Leap.Statement
+open Metalean Metalean.Checker.Value
+
+/-! ### Tree-level peeling and local-context helpers -/
+
+/-- Peel `n` leading `lam` or `letE` binders (the local context of a query). -/
+def peelBinders : Nat → Term → Option (List (Term ⊕ (Term × Term)) × Term)
+  | 0,     t             => some ([], t)
+  | n + 1, .lam d b      => (peelBinders n b).map fun (bs, body) => (.inl d :: bs, body)
+  | n + 1, .letE ty v b  => (peelBinders n b).map fun (bs, body) => (.inr (ty, v) :: bs, body)
+  | _ + 1, _             => none
+
+def peelPis : Nat → Term → Option (List Term × Term)
+  | 0,     t        => some ([], t)
+  | n + 1, .pi d b  => (peelPis n b).map fun (ds, body) => (d :: ds, body)
+  | _ + 1, _        => none
+
+def peelLams : Nat → Term → Option (List Term × Term)
+  | 0,     t         => some ([], t)
+  | n + 1, .lam d b  => (peelLams n b).map fun (ds, body) => (d :: ds, body)
+  | _ + 1, _         => none
+
+def Term.appSpine : Term → Term × List Term
+  | .app f a => let (hd, args) := f.appSpine; (hd, args ++ [a])
+  | t        => (t, [])
+
+/-- Sequential reading of `n` peeled `lam`/`letE` binders into `Ξ : LocalTele ζ ps.length n m`. -/
+inductive PeelTeleReads {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name) :
+    {n m : Nat} → List (Term ⊕ (Term × Term)) → LocalTele ζ ps.length n m → Prop
+  | nil : PeelTeleReads E ρ ps [] .nil
+  | snocVar {n m bs Ξ d d'} :
+      PeelTeleReads E ρ ps bs Ξ →
+      Reads E ρ ps Ξ d d' →
+      PeelTeleReads E ρ ps (bs ++ [.inl d]) (Ξ.snocVar (n := n) (m := m) d')
+  | snocLet {n m bs Ξ ty ty' v v'} :
+      PeelTeleReads E ρ ps bs Ξ →
+      Reads E ρ ps Ξ ty ty' →
+      Reads E ρ ps Ξ v v' →
+      PeelTeleReads E ρ ps (bs ++ [.inr (ty, v)]) (Ξ.snocLet (n := n) (m := m) ty' v')
+
+/-- Every binder of `Ξ` is well formed in `E` under `Ξ.letSubst`. -/
+inductive LocalTeleWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} : {n m : Nat} → LocalTele ζ ℓ n m → Prop
+  | nil : LocalTeleWF E .nil
+  | snocVar {n m} {Ξ : LocalTele ζ ℓ n m} {d u} :
+      LocalTeleWF E Ξ → (E[Ξ.toCtx] ⊢ d.subst Ξ.letSubst : .sort u) → LocalTeleWF E (Ξ.snocVar d)
+  | snocLet {n m} {Ξ : LocalTele ζ ℓ n m} {ty v u} :
+      LocalTeleWF E Ξ → (E[Ξ.toCtx] ⊢ ty.subst Ξ.letSubst : .sort u) →
+      (E[Ξ.toCtx] ⊢ v.subst Ξ.letSubst : ty.subst Ξ.letSubst) → LocalTeleWF E (Ξ.snocLet ty v)
+
+/-- The `n` outer binder domains returned by `inferUnder`/`whnfUnder` read as types convertible
+to the domains of `Ξ`. -/
+inductive ReturnedDomainsMatch {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name) :
+    {n m : Nat} → LocalTele ζ ps.length n m → List Term → Prop
+  | nil : ReturnedDomainsMatch E ρ ps .nil []
+  | snocVar {n m} {Ξ : LocalTele ζ ps.length n m} {d doms dom D u} :
+      ReturnedDomainsMatch E ρ ps Ξ doms →
+      TypedReads E ρ ps Ξ dom D (.sort u) →
+      (E[Ξ.toCtx] ⊢ D.subst Ξ.letSubst ≡ d.subst Ξ.letSubst : .sort u) →
+      ReturnedDomainsMatch E ρ ps (Ξ.snocVar d) (doms ++ [dom])
+  | snocLet {n m} {Ξ : LocalTele ζ ps.length n m} {ty v doms dom D u} :
+      ReturnedDomainsMatch E ρ ps Ξ doms →
+      TypedReads E ρ ps Ξ dom D (.sort u) →
+      (E[Ξ.toCtx] ⊢ D.subst Ξ.letSubst ≡ ty.subst Ξ.letSubst : .sort u) →
+      ReturnedDomainsMatch E ρ ps (Ξ.snocLet ty v) (doms ++ [dom])
+
+/-! ### Oriented recursor rule RHS and row-inspection specification -/
+
+/-- Global 0-based minor index of constructor `(idx, c)` across primary then auxiliary sorts. -/
+def globalMinorIdx {ι : IndSig} (idx : ι.SortIdx) (c : Fin (ι.allNctors idx)) : Nat :=
+  match idx with
+  | .inl s => (Fin.encodeSigma ι.nctors ⟨s, c⟩).val
+  | .inr a => Fin.sum ι.nctors + (Fin.encodeSigma ι.auxNctors ⟨a, c⟩).val
+
+/-- Pre-conversion oriented recursor rule RHS on `Term` trees:
+`λ P M m f, m_{mi} f (λ x : Δ_1, r_{t_1}.{psRec} P M m k_1(x) (f_{h_1} x)) …`
+Defeats a self-redex rule (`λ P M m => T.rec P M m T.mk`) directly on syntax. -/
+def OrientedRuleRhs {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ι : IndSig}
+    (η : Head ζ (.inductive ι)) (decor : IndBlockDecor E η)
+    (psRec : List Name) (idx : ι.SortIdx) (c : Fin (ι.allNctors idx)) (rhs : Term) : Prop :=
+  let nMotives := ι.nsorts + ι.nnested
+  let nMinors := Fin.sum ι.nctors + Fin.sum ι.auxNctors
+  let arity := ι.allCtorArity idx c
+  let nIhs := ι.allCtorNIhs idx c
+  let nBinders := ι.nparams + nMotives + nMinors + arity
+  let minorDeBruijn := arity + (nMinors - 1 - globalMinorIdx idx c)
+  ∃ outerDoms body,
+    peelLams nBinders rhs = some (outerDoms, body) ∧
+    let (hd, args) := body.appSpine
+    hd = .bound minorDeBruijn ∧
+    args.length = arity + nIhs ∧
+    (∀ k : Fin arity, args[k.val]? = some (.bound (arity - 1 - k.val))) ∧
+    (∀ q : Fin nIhs,
+      let coreIdx := publicIhCoreIdx decor idx c q
+      let ihArity := ι.allCtorIhArity idx c coreIdx
+      let target := ι.allCtorIhTarget idx c coreIdx
+      let pubFieldIdx := ((decor.ctorPerm idx c).toLean (ι.allCtorIhFieldPos idx c coreIdx)).val
+      ∃ ihNode ihDoms ihBody recName,
+        args[arity + q.val]? = some ihNode ∧
+        peelLams ihArity ihNode = some (ihDoms, ihBody) ∧
+        ρ.coord recName = some (.recr η target) ∧
+        let (rHd, rArgs) := ihBody.appSpine
+        rHd = .const recName (psRec.map .param) ∧
+        rArgs.length = ι.nparams + nMotives + nMinors + ι.allNindices target + 1 ∧
+        (∀ b : Fin (ι.nparams + nMotives + nMinors),
+          rArgs[b.val]? = some (.bound (ihArity + arity + (ι.nparams + nMotives + nMinors - 1 - b.val)))) ∧
+        ∃ majNode,
+          rArgs[ι.nparams + nMotives + nMinors + ι.allNindices target]? = some majNode ∧
+          majNode.appSpine =
+            (.bound (ihArity + (arity - 1 - pubFieldIdx)),
+             (List.finRange ihArity).map fun x => .bound (ihArity - 1 - x.val)))
+
+/-- An inspected safe row `row` matches what the calculus defines for its role `rc` in `E`. -/
+def RowMatchesE {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (row : Row) (rc : RoleCoord (ζ := ζ)) : Prop :=
+  row.unsafeFlag = false ∧ row.partialFlag = false ∧
+  ∃ (_ : row.params.Nodup) (A h : Expr ζ row.params.length 0) (u : Level row.params.length),
+    TypedReads E ρ row.params .nil row.type A (.sort u) ∧
+    ρ.head row.name (ownLevels row.params.length) = some h ∧
+    (E[.nil] ⊢ h : A) ∧
+    match row.kind with
+    | .axiom => ∃ η, rc = .const .axiom row.params.length η
+    | .definition val _ =>
+        ∃ η v, rc = .const .def row.params.length η ∧
+          TypedReads E ρ row.params .nil val v A ∧ (E[.nil] ⊢ h ≡ v : A)
+    | .opaque =>
+        ∃ η, rc = .const .opaque row.params.length η
+    | .former np ni ctors _ _ nst all _ _ =>
+        ∃ ι (η : Head ζ (.inductive ι)) s,
+          rc = .ind η s ∧ row.params.length = ι.nlevels ∧
+          np = ι.nparams ∧ ni = ι.nindices s ∧ nst = ι.nnested ∧
+          ∃ hc : ctors.length = ι.nctors s,
+            (∀ c : Fin ctors.length, ρ.coord ctors[c] = some (.ctor η s (c.cast hc))) ∧
+          ∃ ha : all.length = ι.nsorts,
+            (∀ s' : Fin all.length, ρ.coord all[s'] = some (.ind η (s'.cast ha)))
+    | .ctor indName np nf =>
+        ∃ ι (η : Head ζ (.inductive ι)) s c,
+          rc = .ctor η s c ∧ ρ.coord indName = some (.ind η s) ∧
+          row.params.length = ι.nlevels ∧ np = ι.nparams ∧ nf = ι.allCtorArity (.inl s) c
+    | .recursor np ni nMot nMin rules _ _ =>
+        ∃ ι (η : Head ζ (.inductive ι)) (idx : ι.SortIdx) (decor : IndBlockDecor E η)
+          (hps : row.params.length = if decor.onlyProp then ι.nlevels else ι.nlevels + 1),
+          rc = .recr η idx ∧ ρ.indDecor η = some decor ∧
+          np = ι.nparams ∧ ni = ι.allNindices idx ∧
+          nMot = ι.nsorts + ι.nnested ∧
+          nMin = Fin.sum ι.nctors + Fin.sum ι.auxNctors ∧
+          let ls : Fin ι.nlevels → Level row.params.length := fun j =>
+            if hop : decor.onlyProp then .param ⟨j.val, by omega⟩
+            else .param ⟨j.val + 1, by omega⟩
+          let l : Level row.params.length :=
+            if hop : decor.onlyProp then .zero else .param ⟨0, by omega⟩
+          (E[.nil] ⊢ A ≡ (recrHeadSpecWithPerm E η idx ls l decor).type : .sort u) ∧
+          ∃ hr : rules.length = ι.allNctors idx,
+            ∀ c : Fin rules.length,
+              let rule := rules[c]
+              let c' : Fin (ι.allNctors idx) := c.cast hr
+              rule.nfields = ι.allCtorArity idx c' ∧
+              (match idx with
+               | .inl s => ρ.coord rule.ctor = some (.ctor η s c')
+               | .inr a =>
+                   let aux := (E.get η).block.auxSorts a
+                   ρ.coord rule.ctor = some (.ctor aux.head aux.sort (c'.cast aux.nctors_eq.symm))) ∧
+              OrientedRuleRhs ρ η decor row.params idx c' rule.rhs ∧
+              ∃ rhsExpr,
+                TypedReads E ρ row.params .nil rule.rhs rhsExpr
+                  (publicRuleRedexPiType E η decor ls l idx c') ∧
+                (E[.nil] ⊢ rhsExpr ≡ publicRuleSaturatedRedex E η decor ls l idx c' :
+                  publicRuleRedexPiType E η decor ls l idx c')
+    | .quotient qk => ∃ η, rc = quotRole η qk
+
+/-- What a normally returning query or row inspection establishes in `(E, ρ)` at handle meaning `m`
+(and settled declarations `ds` for flagging inspections of unsafe/partial rows). -/
+def AnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
+    (m : Meaning) (ev : Event) : Prop :=
+  match ev.call, ev.ret with
+  | .inferUnder _ rawPs e n, .Ok res =>
+      ∃ ps eTree resTree,
+        rawPs.mapM m.name = some ps ∧ m.term e = some eTree ∧ m.term res = some resTree ∧
+        ps.Nodup ∧
+        ∀ bs body, peelBinders n.val eTree = some (bs, body) →
+        ∀ mCtx (Ξ : LocalTele ζ ps.length n.val mCtx),
+          PeelTeleReads E ρ ps bs Ξ → LocalTeleWF E Ξ →
+          ∃ piDoms resBody (e' T : Expr ζ ps.length n.val) (uT : Level ps.length),
+            peelPis n.val resTree = some (piDoms, resBody) ∧
+            ReturnedDomainsMatch E ρ ps Ξ piDoms ∧
+            TypedReads E ρ ps Ξ resBody T (.sort uT) ∧
+            TypedReads E ρ ps Ξ body e' (T.subst Ξ.letSubst) ∧
+            (E[Ξ.toCtx] ⊢ T.subst Ξ.letSubst : .sort uT) ∧
+            (E[Ξ.toCtx] ⊢ e'.subst Ξ.letSubst : T.subst Ξ.letSubst)
+  | .whnfUnder _ rawPs e n, .Ok res =>
+      ∃ ps eTree resTree,
+        rawPs.mapM m.name = some ps ∧ m.term e = some eTree ∧ m.term res = some resTree ∧
+        ps.Nodup ∧
+        ∀ bs body, peelBinders n.val eTree = some (bs, body) →
+        ∀ mCtx (Ξ : LocalTele ζ ps.length n.val mCtx),
+          PeelTeleReads E ρ ps bs Ξ → LocalTeleWF E Ξ →
+          ∀ (e' : Expr ζ ps.length n.val) (T : Expr ζ ps.length mCtx),
+            Reads E ρ ps Ξ body e' → (E[Ξ.toCtx] ⊢ e'.subst Ξ.letSubst : T) →
+            ∃ lamDoms resBody (w : Expr ζ ps.length n.val),
+              peelLams n.val resTree = some (lamDoms, resBody) ∧
+              ReturnedDomainsMatch E ρ ps Ξ lamDoms ∧
+              TypedReads E ρ ps Ξ resBody w T ∧
+              (E[Ξ.toCtx] ⊢ e'.subst Ξ.letSubst ≡ w.subst Ξ.letSubst : T)
+  | .defEqUnder _ rawPs a b n, .Ok true =>
+      ∃ ps aTree bTree,
+        rawPs.mapM m.name = some ps ∧ m.term a = some aTree ∧ m.term b = some bTree ∧
+        ps.Nodup ∧
+        ∀ bs₁ body₁ bs₂ body₂,
+          peelBinders n.val aTree = some (bs₁, body₁) →
+          peelBinders n.val bTree = some (bs₂, body₂) →
+          ∀ mCtx (Ξ : LocalTele ζ ps.length n.val mCtx),
+            PeelTeleReads E ρ ps bs₁ Ξ → LocalTeleWF E Ξ →
+            ∀ (e₁ e₂ : Expr ζ ps.length n.val) (T : Expr ζ ps.length mCtx),
+              Reads E ρ ps Ξ body₁ e₁ → Reads E ρ ps Ξ body₂ e₂ →
+              (E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) →
+              (E[Ξ.toCtx] ⊢ e₂.subst Ξ.letSubst : T) →
+              (E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T)
+  | .getDecl _ rawName, .Ok rawRow =>
+      ∃ nm row,
+        m.name rawName = some nm ∧ m.readRow rawRow = some row ∧ row.name = nm ∧
+        (∀ rc, ρ.coord nm = some rc → RowMatchesE E ρ row rc) ∧
+        ((∃ d ∈ ds, d.safe = false ∧ nm ∈ d.primaryNames) →
+          row.unsafeFlag = true ∨ row.partialFlag = true)
+  | _, _ => True
+
+end Leap.Statement
+```
+
+*(Note on `AnswerHolds` in `kernel_sound` §1.4: pass `accepted (tr.take i) ms iid` as the `ds` argument and `j` to `ev.SinceLastRollback tr j i`. Because `getDecl` can succeed on a pending declaration before `flush` or on a flagged declaration outside `E`, `RowMatchesE` is guarded by `ρ.coord nm = some rc` — i.e., settled safe names and their generated recursors — while settled flagged names are required to report `unsafeFlag ∨ partialFlag = true`.)*
 
 ## Part 2. The signed statement, element by element
 

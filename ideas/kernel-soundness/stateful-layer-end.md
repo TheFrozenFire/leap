@@ -13,7 +13,11 @@ The text has not been compiled. Lean references are to the proof trunk `4a07cef1
 1. **Model soundness (milestones 1a, 1b, 1c; [stateful-layer-m1a.md](stateful-layer-m1a.md) §§5–7):**
    - `inv_init : Inv K.init`
    - `inv_step : Inv k → Step k c o k' → Inv k'`
-   - **Deterministic step extension `extendPred`:** for any `P : Pred` with `P.rows = logical before`, `RowsOf before d rs`, and `CheckEv P d rs`, an extended predecessor `P' : Pred` with `P'.rows = P.rows ++ logical [⟨d, rs, true⟩]` and a prefix morphism `EnvExtends P.E P.ρ P'.E P'.ρ` (from `extend_const`, `extend_quot`, `block_wf` + `block_supported`, or `P' := P` for flagged declarations). Composing `extendPred` along any prefix of `checkedPrefix k.entries` yields `sound_of_inv` with **prefix monotonicity**: if `es₁ <+: es₂ <+: checkedPrefix k.entries`, then the environment for `es₁` extends into the environment for `es₂`.
+   - **Deterministic step extension `extendPred` with exact step shape:** for any `P : Pred` with `P.rows = logical before`, `RowsOf before d rs`, and `CheckEv P d rs`, an extended predecessor `P' : Pred` with `P'.rows = P.rows ++ logical [⟨d, rs, true⟩]`, `EnvExtends P.E P.ρ P'.E P'.ρ`, and the exact step shape by declaration kind:
+     - flagged declaration or mutual block: `P' = P` (no entry added, no role bound);
+     - later quotient member (`.ctor`/`.lift`/`.ind`): `P'.E = P.E` (no entry added), old roles kept, new name bound to the matching quotient coordinate of its existing `.quot` head;
+     - entry-adding safe declaration (safe constant, `.quotient _ .type`, or safe inductive block): `P'.E = P.E.snoc entry` with the entry kind matching `d`, old roles mapped along `.step .refl`, and every new name bound at `Head.here` to its exact `RoleCoord` (for an inductive block, formers, constructors, and `T.rec`/`T₀.rec_k` recursors).
+     *(Note: 1c's `block_wf` already returns `RolesExtend`; this strengthens the statements of 1a's `extend_const` and `extend_quot` to export the step shape their proofs already construct — approved by both reviewers.)*
    - `K_consistent : Inv k → P.rows = logical (checkedPrefix k.entries) → StandardAxioms P → P.E.Con`
 2. **Per-call simulation (milestones 2, 3, 4; [stateful-layer-plan.md](stateful-layer-plan.md) §3.4):**
    - For every public call `c ∈ Call` returning normally on live input `iid` from `Rep s k` (or `RepFailed s k` for rollback and non-`transaction_ready` calls), a step `Step k (modelCall m c) (modelOutcome m' r) k'` preserving `Rep` / `RepFailed` (with `Rep` after `Ok` rollback), together with:
@@ -22,7 +26,7 @@ The text has not been compiled. Lean references are to the proof trunk `4a07cef1
      - **Rollback rewind:** `rollbackCp` returning `Ok ()` restores `s.t` and `s.env.names` to the exact checkpoint counts (`TermsPrefix` / `NamesPrefix`), restoring handle denotation identically to the checkpoint state.
      - **Non-vacuity witnesses:** concrete executions in `Runs b` of the two 4-call transcripts of `NonVacuous b` (building `D : Type := Prop` accepted on flush; building `D : Prop := Prop` refused on flush), analogous to `E/Witnesses.lean`.
 3. **Host adequacy (`Runs b tr` and `InventoryModeled b`):**
-   - `Runs b tr` unwinds to a concurrent execution log whose normally returning public calls project to `tr` in return order (`ExecToConcurrent` / `returned_concurrent_adequate`, [host-interface.md](host-interface.md)), giving at each index `i ≤ tr.length` a host state `σ_i` with per-input Rust states `σ_i.inputs iid : Option Input` where calls on `ev.input ≠ iid` leave `σ_i.inputs iid` unchanged and `InputId`s are allocated monotonically (never reused after drop).
+   - `Runs b tr` unwinds to a concurrent execution log whose normally returning public calls project to `tr` in return order (`ExecToConcurrent` / `returned_concurrent_adequate`, [host-interface.md](host-interface.md)). At each prefix index `i ≤ tr.length`, define `σ_i.inputs iid : Option Input` as the state of `iid` after `iid`'s **last returned call at or before index `i`** (since calls on other inputs may be in flight concurrently). Calls with `ev.input ≠ iid` leave `σ_i.inputs iid` unchanged, and `InputId`s are allocated monotonically (never reused after drop).
    - `InventoryModeled b` (`E/Calls.lean:831`): every kernel entry leap's elaborator and CLI invoke belongs to `Call`.
 
 ### 1.2 Target theorem
@@ -61,34 +65,36 @@ Because `InputId`s are never reused after drop and no call can target a dropped 
 
 A second subtle point arises between `Model.K` and `accepted`: in `Model.K`, an immediate declaration (inductive, quotient, flagged, mutual) enters `k.entries` with `checked = true` immediately on `declare`, whereas `accepted` ([kernel-end-statement-leap.md](kernel-end-statement-leap.md) §1.3) marks **every** `Ok` `declare` pending until a subsequent `Ok` `flush`, query, `checkpoint`, or `commit` settles it. Consequently `accepted (tr.take i) ms iid` is not always equal to `(checkedPrefix (k_i iid).entries).map (·.decl)`; instead it is always a **prefix** of it, and becomes equal on every settling call and on every `Ok` rollback.
 
-**Invariant `TraceInv i`.** For every `iid`, maintain a model state `k i iid : K` (frozen at its last value if `iid` has been dropped), an explicit monotone chain of `Pred`s `chain i iid : List Pred` of length `1 + (checkedPrefix (k i iid).entries).length` whose `r`-th element denotes `logical ((k i iid).entries.take r)` and satisfies `EnvExtends` from `r` to `r + 1`, and the lockstep relation with `acceptedState (tr.take i) ms iid`:
+**Invariant `TraceInv i`.** For every `iid`, maintain a model state `k i iid : K` (frozen at its last value if `iid` has been dropped), an explicit monotone chain of `Pred`s `chain i iid : List Pred` of length `1 + (checkedPrefix (k i iid).entries).length` whose `r`-th element `P_r` denotes `logical ((k i iid).entries.take r)`, satisfies `Realizes P_r.E P_r.ρ (((k i iid).entries.take r).map (·.decl))`, and satisfies `EnvExtends` from `r` to `r + 1`, and the lockstep relation with `acceptedState (tr.take i) ms iid`:
 1. `Inv (k i iid)` and (when `σ_i.inputs iid = some inp`) `if (k i iid).failed then RepFailed inp (k i iid) else Rep inp (k i iid)`.
-2. `st.decls.map (·.1) = (k i iid).entries.map (·.decl)` (same submitted declarations in order; identical redeclarations change neither).
+2. `st.decls.map (·.1) = (k i iid).entries.map (·.decl)` (same submitted declarations in order). At the `declare` step, this rests on **lemma `identical_iff_all_present`**: on an `Ok` `declare d`, the model step took `Step.declareIdentical` iff every name in `d.primaryNames` is already present in `k.entries`, because `RowsOf` requires `FreshName` for every submitted name while `Identical` requires every submitted name present, and partial overlap is refused (`m1a` §6.3).
 3. **Settled-prefix lockstep:** every settled entry of `st.decls` precedes every unsettled entry, `m := (st.decls.filter (·.2)).length ≤ (checkedPrefix (k i iid).entries).length`, and `accepted (tr.take i) ms iid = ((k i iid).entries.take m).map (·.decl)`.
-4. **Saved checkpoint lockstep:** every `(tid, snap)` in `st.saved` corresponds to the matching open mark `n ∈ (k i iid).marks` with `snap` all-settled and `snap.map (·.1) = ((k i iid).entries.take n).map (·.decl)` (because `checkpoint` flushes first, so `m = n = k.entries.length` at checkpoint time), and `chain` at index `n` is the exact chain saved at that checkpoint.
+4. **Saved checkpoint lockstep:** `st.saved` is in 1-to-1 order with `(k i iid).marks` (innermost first, matching `RepTokens`); each `(tid, snap)` matches open mark `n` with `snap` all-settled, `snap.map (·.1) = ((k i iid).entries.take n).map (·.decl)`, and `chain` at index `n` equal to the chain saved at that checkpoint. Because `owns_checkpoint` (`parse/transaction.rs:522-528`) refuses any token other than the innermost active one, an `Ok` `commitCp` or `rollbackCp` always names the head of `st.saved`, matching `Step.commit` and `Step.rollback` directly.
 5. **No-rollback monotonicity:** if `i₀ ≤ i` and `NoRollbackBetween tr iid i₀ i`, then `(k i₀ iid).entries.take m₀` is a prefix of `(k i iid).entries.take m` AND `(chain i₀ iid)[m₀]` is identical to `(chain i iid)[m₀]` (hence extends into `(chain i iid)[m]` by transitivity of `EnvExtends`).
 
-**Lemma `trace_sim`.** By induction on `i ≤ tr.length`, using the per-call simulation theorems of milestones 3–4, `inv_step`, and `extendPred`:
-- `i = 0`: `k 0 iid = K.init`, `chain 0 iid = [Pred.seed]`, `st = AcceptedState.empty`.
+**Lemma `trace_sim`.** By induction on `i ≤ tr.length`, using the per-call simulation theorems of milestones 3–4, `inv_step`, `identical_iff_all_present`, and `extendPred` paired with `realizes_step` (§2.3):
+- `i = 0`: `k 0 iid = K.init`, `chain 0 iid = [Pred.seed]` (`Realizes` holds vacuously on `[]` at `punitEnv`), `st = AcceptedState.empty`.
 - `i → i + 1` on `ev = tr[i]` targeting `iid` (all other inputs unchanged):
-  - `declare` (`Ok`, identical): neither `k`, `chain`, nor `st` changes.
+  - `declare` (`Ok`, identical): by `identical_iff_all_present`, neither `k`, `chain`, nor `st` changes.
   - `declare` (`Ok`, fresh deferred): `k.entries` appends `⟨d, rs, false⟩`; `checkedPrefix` and `chain` unchanged; `st.decls` appends `(d, false)`, so `m` is unchanged.
-  - `declare` (`Ok`, fresh immediate): `k.entries` appends `⟨d, rs, true⟩`; `chain` extends by one `extendPred` step if `checkedPrefix` grew; `st.decls` appends `(d, false)`, so `m` is unchanged (still `≤ checkedPrefix.length`).
-  - `flush`, `query`, `checkpoint`, `commit` (`Ok`): `k` becomes `k.flushed`; `chain` extends via `extendPred` across every previously unchecked entry in order (preserving all earlier `chain[r]` for `r ≤ old checkedPrefix.length`, hence preserving `NoRollbackBetween` monotonicity!); `st.decls` marks all entries settled, giving `m = k.entries.length = checkedPrefix.length`. `checkpoint` pushes `(tid, st.decls)` matching `k.marks`; `commit` pops `tid`.
-  - `rollback` (`Ok` to `tid`): `k` truncates to `n`, `chain` truncates to `n + 1` (matching checkpoint `j`'s exact `chain`), `st` restores `snap` (all settled, length `n`).
+  - `declare` (`Ok`, fresh immediate): `k.entries` appends `⟨d, rs, true⟩`; `chain` extends by one `extendPred` + `realizes_step` if `checkedPrefix` grew; `st.decls` appends `(d, false)`, so `m` is unchanged (still `≤ checkedPrefix.length`).
+  - `flush`, `query`, `checkpoint`, `commit` (`Ok`): `k` becomes `k.flushed`; `chain` extends via `extendPred` + `realizes_step` across every previously unchecked entry in order (preserving all earlier `chain[r]` for `r ≤ old checkedPrefix.length`, hence preserving `NoRollbackBetween` monotonicity!); `st.decls` marks all entries settled, giving `m = k.entries.length = checkedPrefix.length`. `checkpoint` pushes `(tid, st.decls)` matching `k.marks`; `commit` pops the head `tid`.
+  - `rollback` (`Ok` to head `tid`): `k` truncates to `n`, `chain` truncates to `n + 1` (matching checkpoint `j`'s exact `chain`), `st` restores `snap` (all settled, length `n`).
   - `Err` (poisoning or non-poisoning, including `refusedAfter` where `k` flushed before refusing): `st` is unchanged (`m` unchanged), `chain` only extends (never mutates its prefix up to `m`), and `Rep` / `RepFailed` is preserved by §3.4.
 
-Setting `P_i := (chain i iid)[m_i]` defines `envAt i hi iid := ⟨P_i.ζ, P_i.E, P_i.ρ⟩`. Clause 2 (`EnvExtends` between non-rollback indices `i₀ ≤ i`) is immediate from `TraceInv` item 5. ∎
+Setting `P_i := (chain i iid)[m_i]` defines `envAt i hi iid := ⟨P_i.ζ, P_i.E, P_i.ρ⟩`. `EnvWF`, `Realizes`, and `EnvExtends` (between non-rollback indices `i₀ ≤ i`) are all immediate from `TraceInv`. ∎
 
-### 2.3 `RowsDenote` + `RowsOf` → `Realizes` (`realizes_of_pred`)
+### 2.3 Extending `Realizes` along the chain (`realizes_step`)
 
-**Lemma `realizes_of_pred`.** Fix `i ≤ tr.length` and `iid`, with `es := (k i iid).entries.take m_i` (`es.map (·.decl) = accepted (tr.take i) ms iid`) and `P_i` denoting `logical es`. Then `Realizes P_i.E P_i.ρ (es.map (·.decl))`:
-- **Safe declarations in order:** by induction along `es` using `Inv.rows` (`RowsOf` for each entry in `es`):
-  - safe constants (§6.2 of `m1a`): one row `[r]` installed, `P_i.denotes.reads` gives `RowReadsT` — typed type reading, head typing, definition convertibility to value reading, and theorem/opaque value typing (`ConstCheckEv` retained in `RowsDenote.reads` / `EnvWF`).
-  - safe inductive blocks (§6.1 / `m1c`): `BlockLayout` installs formers, constructors, and recursors; `P_i.denotes.reads` gives each former and constructor its submitted type reading and head typing.
-  - quotient members (§6.4): `.type` installs the quotient entry; `.ctor`/`.lift`/`.ind` bind to its remaining three roles without adding a new entry to `P_i.E`.
-  - flagged declarations & mutual blocks (§6.3): `RowsOf` produces flagged rows (`unsafeFlag || partialFlag = true`), so `logical [e] = []`; they add no entry to `P_i.E`, have no `P_i.ρ.coord` binding, and no safe declaration's `Reads` can reference them because `Reads.const`/`Reads.proj` look up `P_i.ρ.coord`.
-- **Exact entry correspondence and axiom ledger:** `P_i.denotes.bound` ensures every head of `P_i.E` above `punitEnv` is the role of some row in `logical es`, and `P_i.denotes.axioms` ensures every axiom head of `P_i.E` above `punitEnv` comes from a safe `.axiom` row in `logical es` (which by `RowsOf` comes only from a safe `.axiom` declaration in `es`). ∎
+Because `Realizes` ([kernel-end-statement-leap.md](kernel-end-statement-leap.md) §1.8) asserts exact entry `count`, entry `position`, and declaration `kinds`, it is maintained inductively along `chain` rather than reconstructed from `P_i.denotes` alone.
+
+**Lemma `realizes_step`.** Given `Realizes P.E P.ρ ds`, `P.rows = logical es` with `es.map (·.decl) = ds`, `RowsOf es d rs`, and `P' := extendPred P d rs ev`, we have `Realizes P'.E P'.ρ (ds ++ [d])`:
+- **Earlier clauses transported:** for every `d₀ ∈ ds`, `Declared`, `KindOK`, `position`, `named`, `axioms`, and `outside` move from `(P.E, P.ρ)` to `(P'.E, P'.ρ)` along the prefix morphism of `extendPred` using Metalean weakening (`HasType.map`, `Defeq.map`, `Reads.map`, `TypedReads.map`) and `RolesExtend` (old names keep their `entryIndex`, and `FreshName` keeps flagged names unbound).
+- **New entry `d` by kind:**
+  - *Flagged declaration or mutual block:* `d.safe = false`, `d.addsEntry = false`, `P' = P`; `outside` holds because `FreshName` ensures its submitted names are absent from `P.ρ.coord`; `count`, `position`, `named`, `axioms` unchanged.
+  - *Safe constant (`.axiom`, `.definition`, `.theorem`, `.opaque`):* `P'.E = P.E.snoc (.const …)`, `count` increments by 1, `Head.here` has `entryIndex = P.ζ.length = 1 + (ds.filter Decl.addsEntry).length`, `extend_const` gives `KindOK`, `Declared` (via `P'.denotes.reads` / `ConstCheckEv`), `named`, and `axioms` (for `.axiom`).
+  - *Quotient member:* `.type` adds `.quot` at `Head.here` (`addsEntry = true`, incrementing `count` and setting `position`); `.ctor`/`.lift`/`.ind` add no entry (`addsEntry = false`, `P'.E = P.E`) and bind `quotRole η k`, with `Declared` from `P'.denotes.reads`.
+  - *Safe inductive block:* `P'.E = P.E.snoc (.inductive I)`, incrementing `count` by 1 and binding every former, constructor, and `T.rec`/`T₀.rec_k` recursor at `Head.here` (`BlockOK` and `position` from `block_wf` + `RolesExtend`; `Declared` for every former and constructor from `P'.denotes.reads`; `named` from `RowsDenote.dom`; no new axiom from `block_wf.NoNewAxiom`). ∎
 
 ### 2.4 `Answers` + weakening + `getDecl` → `AnswerHolds` (`answer_holds_of_sim`)
 
@@ -98,24 +104,32 @@ Fix `j < i ≤ tr.length` with `tr[j]? = some ev`, `ev.input = some iid`, and `e
 - **Row inspection (`getDecl` returning `Ok rawRow`):** at step `j`, the simulation theorem for `getDecl` says `Row.read (ms (j + 1) iid) rawRow = some row` where `row` is the unique row with `row.name` in `allRows (k (j + 1) iid).entries` (from some entry `e` at index `r < (k (j + 1) iid).entries.length`). Because `NoRollbackBetween tr iid (j + 1) i`, entry `e` is still at index `r` in `(k i iid).entries`:
   - If `P_i.ρ.coord row.name = some rc` (i.e., `row` is in `logical ((k i iid).entries.take m_i)`): `P_i.denotes.safe` gives `row.unsafeFlag = false ∧ row.partialFlag = false`, `P_i.denotes.reads` gives `RowReadsT P_i.E P_i.ρ row` (covering type, head typing, definition unfolding, former/ctor metadata, quotient role, and recursor type + rule typing/computation equation), and for a recursor row, `Inv.rows` at `e` supplies `BlockLayout` whose `GenerateViews` output gives the pre-conversion `OrientedRuleRhsTree` directly.
   - If `row.name` is declared by a settled flagged entry in `accepted (tr.take i) ms iid`, `Inv.rows` at `e` gives `row.unsafeFlag = true ∨ row.partialFlag = true`.
+  - If `row.name` is still pending (unsettled at `i`), `P_i.ρ.coord row.name = none` and it is not a settled flagged entry, so `AnswerHolds` claims nothing about it at `i` (and will certify it at any later `i'` after a flush settles it).
 - **All other calls and `Err` returns:** `AnswerHolds` is `True`. ∎
 
-### 2.5 Consistency, `NonVacuous b`, and assembly (`kernel_sound`)
+### 2.5 Consistency (clause 4 and per-cone clause 4′), `NonVacuous b`, and assembly (`kernel_sound`)
 
-- **Consistency:** if `StandardAxioms (accepted (tr.take i) ms iid)`, then by `Inv.rows` (`RowsOf` for safe axioms) every `.axiom` row in `P_i.rows` is one of `propext`, `Quot.sound`, or `Classical.choice` at its canonical type, so `StandardAxioms P_i` holds; `K_consistent` ([stateful-layer-m1a.md](stateful-layer-m1a.md) §7) yields `P_i.E.Con`, i.e., `Consistent P_i.E`.
+- **Tree-to-reading bridge (`standardAxioms_to_pred`):** if `StandardAxioms (accepted (tr.take i) ms iid)` holds on submitted `Term` trees, then by `Inv.rows` (`RowsOf` and `ReservedOK` for `Eq`, `Iff`, `Nonempty`, `Quot`, `Quot.mk`, `m1a` §6.5) and unique reading of projection-free trees (`T/QuotSig.lean:64`), every `.axiom` row in `P_i.rows` reads as the exact formula expected by `propext_valid`, `quotSound_valid`, or `classicalChoice_valid` at the bound roles of those reserved names. That yields `StandardAxioms P_i`, and `K_consistent` ([stateful-layer-m1a.md](stateful-layer-m1a.md) §7) yields `P_i.E.Con`, i.e., `Consistent P_i.E`.
+- **Per-cone consistency (clause 4′ for builds containing `sorryAx`; route (a) recommended):** as [kernel-end-statement-leap.md](kernel-end-statement-leap.md) §1.5 notes, clause 4 is vacuous whenever Lean's prelude declares `sorryAx`. Under **route (a)** (preferred over Metalean syntactic strengthening because conversion has no normalization proof):
+  1. Generalize `Checks before d rs` in `m1a` §5 (and `Answers` in §6.6) to quantify over every dependency-closed sublist `sub` of `before` containing all names mentioned by `d` plus the active spelling rows. Theory milestones 1a, 1b, 1c need **zero extra proofs** (`extendPred` and `sound_of_inv` are unchanged).
+  2. In milestones 2–4 (simulation), `StorePoolEntryOK` indexes `StoreInv` over each dependency-closed sublist `sub` restricted to cache entries whose constants lie in `sub` — preserved by every `nbe::Engine` step because evaluating a `sub`-term reaches only `sub`-rows, active spellings, and `sub`-cache entries.
+  3. Here in milestone 5, given any `ds'.Sublist (accepted (tr.take i) ms iid)` with `DepClosed ds'` and `StandardAxioms ds'`, take the matching entry sublist `es'` of `(k i iid).entries.take m_i`, fold `extendPred` + `realizes_step` along `es'` (using `Inv.checks` instantiated at each `es'.take r`) to obtain `P'` with `EnvWF P'.E` and `Realizes P'.E P'.ρ ds'`, and apply `standardAxioms_to_pred` + `K_consistent` to `P'`.
 - **`NonVacuous b` and `InventoryModeled b`:** the two concrete 4-call transcripts from milestone 3's witness executions plus `InventoryModeled b` (`E/Calls.lean:831`).
-- **`kernel_sound b`:** pairs `NonVacuous b` with the function taking `tr` and `Runs b tr` to `ms := meaningAt σ`, `meaning_readable`, `envAt`, and per-index `P_i.wf`, `realizes_of_pred`, `answer_holds_of_sim`, `K_consistent`, and `TraceInv` item 5. ∎
+- **`kernel_sound b`:** pairs `NonVacuous b` with the function taking `tr` and `Runs b tr` to `ms := meaningAt σ`, `meaning_readable`, `envAt`, and per-index `P_i.wf`, `TraceInv` (`Realizes` + `EnvExtends`), `answer_holds_of_sim`, and consistency (clause 4 or 4′). ∎
 
 ## 3. Size estimate
 
 | Component | Lines of Lean | Basis |
 |---|---|---|
 | `meaningOf`, `meaningAt` (freeze-on-drop), `meaning_readable` | 300–500 | Direct projection from milestone 2's `TermsGrow`/`NamesGrow`/`Rollback` lemmas; no captured-arena `PhysicalAt` records |
-| `trace_sim` (`TraceInv`, monotone `Pred` chain, `accepted` lockstep, `EnvExtends`) | 400–700 | Induction over `tr.length` dispatching on the 13 `Step` constructors and `stepAccepted` |
-| `realizes_of_pred` (`RowsDenote` + `RowsOf` → `Realizes`) | 350–600 | One short case per `Decl` kind (7 kinds) + 1-to-1 entry/axiom correspondence |
-| `answer_holds_of_sim` (`Answers` weakening + `getDecl` + `OrientedRuleRhsTree`) | 350–600 | Weakening lemmas (`Reads.map`, `TypedReads.map`, `LocalTeleWF.map`) + projecting `RowReadsT`/`BlockLayout` to `RowMatchesE` |
+| `trace_sim` (`TraceInv`, `identical_iff_all_present`, monotone `Pred` chain, `accepted` lockstep, `EnvExtends`) | 400–700 | Induction over `tr.length` dispatching on the 13 `Step` constructors and `stepAccepted` |
+| `realizes_step` (inductive step on `Realizes` along `chain` from `extendPred` step shape) | 350–600 | One case per `Decl` kind (7 kinds) + weakening of prior clauses along `.step .refl` |
+| `answer_holds_of_sim` (`Answers` weakening + `getDecl` + `OrientedRuleRhs`) | 350–600 | Weakening lemmas (`Reads.map`, `TypedReads.map`, `LocalTeleWF.map`) + projecting `RowReadsT`/`BlockLayout` to `RowMatchesE` |
+| `standardAxioms_to_pred` (tree-to-reading bridge for `propext`/`Quot.sound`/`Classical.choice` via `ReservedOK`) | 150–250 | Unique reading of projection-free trees (`T/QuotSig.lean:64`) for the three canonical formulas |
 | `K_consistent` bridge, `NonVacuous b`, `InventoryModeled b`, top-level `kernel_sound` | 250–400 | Reuses `E/Witnesses.lean` (~200 lines) and `E/Calls.lean:831` (~50 lines) |
-| **Total (milestone 5)** | **1,650–2,800** | Compare to **4,000–7,500** for recovering retired signed `KernelSound` (and deletes the 11,747-line `EndStatement/` machinery once landed) |
+| **Subtotal (clause 4)** | **1,800–3,050** | Compare to **4,000–7,500** for recovering retired signed `KernelSound` (and deletes the 11,747-line `EndStatement/` machinery once landed) |
+| Per-cone clause 4′ via route (a) (entry sublist extraction + folding `extendPred`/`realizes_step`/`K_consistent` over `es'`) | +200–350 | Reuses `extendPred`, `realizes_step`, `standardAxioms_to_pred`, `K_consistent` directly (plus sublist-indexed `StoreInv` in M2–M4) |
+| **Total (with clause 4′)** | **2,000–3,400** | Non-vacuous per-theorem consistency on every build that includes Lean's prelude (`sorryAx`) |
 
 ## 4. Extension to milestone 6 (multi-process DAG companion theorem)
 
