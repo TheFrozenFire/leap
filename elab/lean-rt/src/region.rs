@@ -808,10 +808,10 @@ mod tests {
         let path = dir.join("entries.olean");
         let s = Obj::string("entry");
         let big = Obj::<crate::containers::Int>::of_int(num_bigint::BigInt::from(-1) << 100).erase();
-        let ext = unsafe { Obj::from_raw(alloc_external(7, 3)) };
+        let ext = Obj::external_word(7, 3);
         let arr = Obj::array([s.clone(), big, ext, Obj::scalar(5)].into_iter());
         let root = Obj::ctor(1, [arr, s], 0);
-        let entries = compact(root.borrow(), 0x5a5a_0000_0000, &mut |o| Ok(if o.external_kind() == Some(7) { Obj::string("handle") } else { Obj::scalar(0) })).unwrap();
+        let entries = compact(root.borrow(), 0x5a5a_0000_0000, &mut |o| Ok(if o.external_word().map(|(k, _)| k) == Some(7) { Obj::string("handle") } else { Obj::scalar(0) })).unwrap();
         // The region at a page boundary inside a larger file, as module artifacts hold it.
         let mut file = vec![9u8; 8192];
         file.extend_from_slice(&entries.bytes);
