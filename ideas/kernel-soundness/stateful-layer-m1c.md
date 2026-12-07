@@ -788,7 +788,8 @@ def ZeroCheckNestedOK (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) : 
                   match tDom.peeledHead, bDom.peeledHead with
                   | some (.name sib), some (.priv a') =>
                       if ∃ (ha' : a' < syn.registry.length),
-                          sib ∈ gp.groupSibs g ∧ gp.groupOf ⟨a', ha'⟩ = g
+                          gp.groupOf ⟨a', ha'⟩ = g ∧
+                          (gp.groupSibs g)[(syn.registry[a']).key.containerSort]? = some sib
                       then some (.priv a') else none
                   | some (.priv τ), some (.priv a') =>
                       if ∃ hτ : τ < tReg.length, (famAux ⟨τ, hτ⟩).val = a'
