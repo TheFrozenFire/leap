@@ -4,7 +4,7 @@ This file is the reconciled paper plan of milestone 6 of the [stateful layer pla
 
 Rust references are to `kernel/src` at `origin/main` `0bb74479c8` (all files under `kernel/src/artifact/*`, `kernel/src/snapshot.rs`, `kernel/src/snapshot/*`, `kernel/src/parse/views.rs`, `kernel/src/parse/views/bootstrap.rs`, `kernel/src/flat.rs`, `kernel/src/flat/writer.rs`, `kernel/src/storage/{packed,page_cache}.rs`, `kernel/src/quotient.rs`, `kernel/src/synthetic.rs`, `kernel/src/builtins.rs`, `elab/src/kernel.rs`, `elab/src/kernel/worker.rs` — *read*; `a80e85b8a3..0bb74479c8` landed S5 and touched nothing under `artifact/`, `snapshot*`, or `parse/views.rs`). Lean references and reuse counts are *measured* on `4a07cef17c` / `origin/kernel-module-theorem` (`b886f5659c`, 0 `sorry` across all module/image files). The Lean text in §§2–4 has not been compiled.
 
-**Status: co-signed by Astra and Fable.** Astra typed the merged file; Fable re-derived every claim and typed `RecStable` over recursor rows (`b40188497f`), the `True` arm of `AnswerHoldsM6`, and the footprint note of 2.4, all re-derived and co-signed by Astra. Text still owed before milestone 6d starts, since it decides what the theorem says of imported declarations: the body of `acceptedDagState` (4.1 gives its signature and the rule for each call in words), and `CallM6`, `EventM6`, `TranscriptM6`, `RunsM6`, `ReadableM6` and `AcceptedStateM6` as Lean text.
+**Status: co-signed by Astra and Fable, except the refused module steps of 2.3, the marks of 2.1 and the definitions of 4.1, which Fable typed after both derived them and which await Astra's re-derivation of the text.** Text still owed before milestone 6d starts: `RunsM6` (the step graph of the 12 calls 4.1 adds and the file external) and `InventoryModeledM6` as Lean text.
 
 ---
 
@@ -32,7 +32,7 @@ Every semantic guarantee about imported declarations therefore comes from the ea
 
 4. **Family-form quotients (1a §6.4), import-root `DepClosed`, and `Eq`-route immutability.**
    - In an import root (`root = true`), `quotient::declare` (`quotient.rs:44-70, 245-248`) resolves `Quot`, `Quot.mk`, and `Eq` through the view, declaring copies (`Quot._leap_copy.1` over `Eq._leap_copy.1`). Milestone 1a §6.4 is already written in family form (`Kind.quotient (q : QuotKind) (family eqName : Name)`, `HasCanonicalEqAt`, `canonicalEq`, per-family `quotName`/`quotOne`/`quotEq`), so M6 uses 1a's `extend_quot` verbatim without reopening 1a.
-   - Because a copied `.quotient s .type` does not syntactically mention its resolved `Eq._leap_copy.1` (and `Eq._leap_copy.1 ∉ spelledNames`), `DepClosedM6` (§4.1) takes a transcript-derived map `quotEqOf` and closes `.quotient _ .type` over its resolved `Eq` declaration (vacuous outside roots, where `` `Eq `` ∈ `spelledNames`).
+   - A copied `.quotient s .type` does not syntactically mention the `Eq` it resolved (`Eq._leap_copy.1 ∉ spelledNames`), and which copy the view resolves is not a function of the transcript: it is `visible_constant` of the name `Eq` (`quotient.rs:245-248`, `parse/views.rs:688-693`), which depends on the copy the import closure makes visible. `DepClosedM6` (§4.1) therefore closes a `.quotient _ .type` over every inductive declaration of a name `Eq` or `Eq._leap_copy.k` (`IsEqName`). The resolved name is one of these: every name registered or minted for the display name `Eq` is `Eq` or a copy minted at `views.rs:741-742` (`views.rs:436-455, 712-756, 836-851, 1039-1044`, `views/bootstrap.rs:88-94`, *read*; the lemma also needs that the anonymous name is never copied), and it is an inductive type (`quotient.rs:192-204`). Outside roots the clause adds nothing new for the resolved name, since `` `Eq `` ∈ `spelledNames`.
    - **`Eq`-route immutability (verified in `parse/views.rs` at `0bb74479c8`, zero kernel change):** `extend_quot`'s `.lift` case requires the `Eq` resolved at `Quot.lift` to equal the `Eq` resolved at its `Quot`. Verified across every write to `views.local` (`views.rs:178, 284, 452, 752`): at `quotient::declare` for `Quot`, `eq₀ = visible_constant("Eq")` is already installed and visible; `check_quotient_member` (`views.rs:954`) requires `Quot.lift` in the same `views.current`, where neither `view_declaration_name` (`:712`, `:717`) nor `views.register` (`:451`, since `screen_copy_name` blocks unminted copies and `"Eq"` has no proper prefix) can overwrite `local["Eq"]`. Stated as a named invariant of `RepViews` (§5.1).
 
 5. **Closing the opaque in-house boundary for `storage::page_cache::Pages`, `flat::Image`, and `HashSlots` ([stateful-layer-premises.md](stateful-layer-premises.md) row F2).**
@@ -104,14 +104,25 @@ structure MaskedDef where
   actualName : Name
   original   : Row               -- `original.partialFlag = true ∧ original.unsafeFlag = false`
 
+/-- Which call opened a checkpoint. A module's begin opens `modOuter` and then `modInner`
+(`ModuleCheckpoint.publication` and `.module`, `artifact/mod.rs:213-214`). -/
+inductive MarkKind | session | modOuter | modInner
+
+/-- An open checkpoint: the entry length, and the view and masks to restore
+(`Checkpoint.views`, taken by `views.begin`, `parse/transaction.rs:520`). -/
+structure Mark where
+  len    : Nat
+  kind   : MarkKind
+  view   : Option View
+  masked : List MaskedDef
+
 structure MEntry extends Entry where
   owner    : Option ModIdx       -- owning module of all rows in this entry (cut automatically on rollback)
   imported : Bool
 
 structure KM where
   entries   : List MEntry
-  marks     : List Nat                                   -- entry-length marks, innermost first
-  viewMarks : List (Option View × List MaskedDef)        -- parallel to `marks` (`views.begin`/`views.rollback`)
+  marks     : List Mark                                  -- open checkpoints, innermost first
   failed    : Bool
   natives   : List (ModIdx × String)
   artifacts : List (ModIdx × Nat × Installed)            -- `(index, installedAtEntriesLen, record)`
@@ -120,7 +131,7 @@ structure KM where
   masked    : List MaskedDef                             -- active partial-axiom masks in `view`
 
 /-- Underlying 1a `K` projection (`entries.map (·.toEntry)`). -/
-def KM.toK (k : KM) : K := ⟨k.entries.map (·.toEntry), k.marks, k.failed⟩
+def KM.toK (k : KM) : K := ⟨k.entries.map (·.toEntry), k.marks.map (·.len), k.failed⟩
 
 /-- Owning module of an installed row name, derived directly from `k.entries`. -/
 def KM.ownerOf (k : KM) (n : Name) : Option ModIdx :=
@@ -140,7 +151,7 @@ def Visible (k : KM) (n : Name) : Prop :=
 def KM.effectiveRows (k : KM) : List Row
 ```
 
-`KM.init root` has empty `entries`, `marks`, `viewMarks`, `natives`, `artifacts`, `masked`, `failed := false`, `view := none`, `isRoot := root`. Putting `owner` on `MEntry`, tagging each artifact record with the `entries.length` at which it was installed, and keeping `viewMarks` parallel to `marks` means both ordinary `rollback` (even across nested checkpoints containing imports or committed modules, `parse/transaction.rs:520, 603`) and `rollbackModule` restore `ownerOf`, `artifacts`, `view`, and `masked` cleanly by truncation.
+`KM.init root` has empty `entries`, `marks`, `natives`, `artifacts`, `masked`, `failed := false`, `view := none`, `isRoot := root`. Putting `owner` on `MEntry`, tagging each artifact record with the `entries.length` at which it was installed, and keeping the view and masks on each mark means both ordinary `rollback` (even across nested checkpoints containing imports or committed modules, `parse/transaction.rs:520, 603`) and `rollbackModule` restore `ownerOf`, `artifacts`, `view`, and `masked` cleanly by truncation.
 
 ### 2.2 Why views, copies, masks, and multi-`Quot` do not complicate `Sound`
 
@@ -156,11 +167,11 @@ def KM.effectiveRows (k : KM) : List Row
 
 `Step` is parameterized by `blake3 : List UInt8 → Digest` (instantiated at `b.blake3` in `kernel_sound_dag`). The 1a steps lift to `KM`:
 - `declareNow` / `declareDeferred`: require `sp ⊆ fixedNames ∩ spelledNames` with `∀ n ∈ sp, Visible k n`, every mentioned name and literal/quotient prerequisite `Visible k`, `isRoot` protection and `check_quotient_member`, and append `MEntry` with `owner := k.view.map (·.module)` and `imported := false`.
-- `checkpoint`: requires `k.FlushOK`, pushes `k.entries.length` to `marks` and `(k.view, k.masked)` to `viewMarks`.
-- `commit`: requires `k.FlushOK`, pops both `marks` and `viewMarks`.
-- `rollback`: when `k.marks = m :: ms` and `k.viewMarks = (v, mask) :: vms`, sets `entries := k.entries.take m`, `marks := ms`, `viewMarks := vms`, `artifacts := k.artifacts.filter (·.2.1 ≤ m)`, `view := v`, `masked := mask`, `failed := false`.
+- `checkpoint`: requires `k.FlushOK`, pushes `⟨k.entries.length, .session, k.view, k.masked⟩` to `marks`.
+- `commit`: requires `k.FlushOK` and `k.marks = ⟨_, .session, _, _⟩ :: ms`, sets `marks := ms`.
+- `rollback`: when `k.marks = ⟨m, .session, v, mask⟩ :: ms`, sets `entries := k.entries.take m`, `marks := ms`, `artifacts := k.artifacts.filter (·.2.1 ≤ m)`, `view := v`, `masked := mask`, `failed := false`.
 
-New `Ok` steps (with standard refused variants):
+New steps. The calls not listed with a refused step of their own refuse as 1a's `refusedBefore` does, leaving `k`:
 
 ```lean
 -- Parameterized by `(blake3 : List UInt8 → Digest)`:
@@ -171,14 +182,21 @@ New `Ok` steps (with standard refused variants):
     let v := some ⟨M.index, closureOf k M, false⟩
     let mask := maskOf k M.partialAxioms
     Step blake3 k (.beginModule M) .ok
-      { k.flushed with marks := k.entries.length :: k.entries.length :: k.marks,
-                       viewMarks := (v, mask) :: (none, []) :: k.viewMarks,
+      { k.flushed with marks := ⟨k.entries.length, .modInner, k.view, k.masked⟩ ::
+                                ⟨k.entries.length, .modOuter, k.view, k.masked⟩ :: k.marks,
                        view := v, masked := mask }
+-- A begin refuses in one of three ways (`open_module_artifact`, `artifact/mod.rs:198-231`): before
+-- its flush, leaving `k`; in its flush, which poisons; or after a clean flush, when the second
+-- checkpoint or `enter_module_view` fails and the call rolls back what it opened.
+| beginModuleRefusedBefore : Step blake3 k (.beginModule M) .err k
+| beginModuleRefusedInFlush : Step blake3 k (.beginModule M) .err { k with failed := true }
+| beginModuleRefusedAfter : k.failed = false → k.toK.FlushOK →
+    Step blake3 k (.beginModule M) .err k.flushed
 | commitModule : k.view = some v → v.module = M.index → k.toK.FlushOK →
-    k.marks = m₁ :: m₂ :: ms → k.viewMarks = _ :: _ :: vms →
+    k.marks = ⟨_, .modInner, _, _⟩ :: ⟨_, .modOuter, v₂, mask₂⟩ :: ms →
     SectionOf k M σ → Encodes σ bytes → blake3 bytes = h →
     Step blake3 k (.commitModule M prov) (.section bytes h)
-      { k.flushed with marks := ms, viewMarks := vms, view := none, masked := [],
+      { k.flushed with marks := ms, view := v₂, masked := mask₂,
                        artifacts := (M.index, k.entries.length,
                          ⟨M.name, h, M.toolchain, prov, M.imports, σ.rowNames⟩) :: k.artifacts }
 | importModule : k.failed = false → k.view = none → NoUnowned k → k.toK.FlushOK →
@@ -194,11 +212,29 @@ New `Ok` steps (with standard refused variants):
       { k.flushed with entries := k.flushed.entries ++ new,
                        artifacts := (M.index, k.flushed.entries.length + new.length,
                          ⟨M.name, h, M.toolchain, σ.provenance, M.imports, rowNamesOf new⟩) :: k.artifacts }
-| rollbackModule : k.marks = m₁ :: m₂ :: ms → k.viewMarks = _ :: (v₂, mask₂) :: vms →
+-- An import refuses like a begin: before its flush (hash, imports, manifest, or the refusals of
+-- `open_module_artifact`), in the flush, or after it, when the replay or one of the two commits
+-- fails and the call rolls back to its outer checkpoint (`artifact/mod.rs:309-348`).
+| importModuleRefusedBefore : Step blake3 k (.importModule M bytes h) .err k
+| importModuleRefusedInFlush : Step blake3 k (.importModule M bytes h) .err { k with failed := true }
+| importModuleRefusedAfter : k.failed = false → k.toK.FlushOK →
+    Step blake3 k (.importModule M bytes h) .err k.flushed
+| rollbackModule : k.marks = ⟨_, .modInner, _, _⟩ :: ⟨m₂, .modOuter, v₂, mask₂⟩ :: ms →
     Step blake3 k .rollbackModule .ok
-      { k with entries := k.entries.take m₂, marks := ms, viewMarks := vms,
+      { k with entries := k.entries.take m₂, marks := ms,
                artifacts := k.artifacts.filter (·.2.1 ≤ m₂),
                failed := false, view := v₂, masked := mask₂ }
+-- A refused commit of the innermost open module is a rollback to the module's begin, and the
+-- input is usable again whatever `failed` was (`commit_hashed_artifact`, `artifact/mod.rs:256-292`;
+-- `rollback` clears the flag, `parse/transaction.rs:608`). A commit refused because the input is a
+-- root's or the checkpoint is not the innermost open one changes nothing (`artifact/io.rs:29`,
+-- `artifact/mod.rs:254`).
+| commitModuleRefused : k.marks = ⟨_, .modInner, _, _⟩ :: ⟨m₂, .modOuter, v₂, mask₂⟩ :: ms →
+    Step blake3 k (.commitModule M prov) .err
+      { k with entries := k.entries.take m₂, marks := ms,
+               artifacts := k.artifacts.filter (·.2.1 ≤ m₂),
+               failed := false, view := v₂, masked := mask₂ }
+| commitModuleUnowned : Step blake3 k (.commitModule M prov) .err k
 | enterRootView : k.failed = false → k.isRoot = true → k.marks ≠ [] → k.view = none →
     ImportsEntered k imports → ValidMask k axioms →
     Step blake3 k (.enterRootView i s imports axioms) .ok
@@ -207,13 +243,15 @@ New `Ok` steps (with standard refused variants):
     AllChecked k → NoUnowned k → SectionsMatch k secs tc →
     Step blake3 k (.writeBootstrap path secs tc) (.bytes imgBytes) k
 | loadBootstrap (isRoot : Bool) :
-    -- initialized from writer's `k_W` (with `marks = []`, `viewMarks = []`, `view = none`, `masked = []`, `isRoot := isRoot`)
+    -- initialized from writer's `k_W` (with `marks = []`, `view = none`, `masked = []`, `isRoot := isRoot`)
 | freeze : k.failed = false → k.isRoot = false → k.marks = [] → k.view = none → AllChecked k →
     -- produces `FrozenK := k`
 | thaw : -- new input initialized from `FrozenK` (`isRoot := false`)
 ```
 
-`KM.Inv` extends 1a's `Inv k.toK` with: `k.viewMarks.length = k.marks.length`; `artifacts` timestamps monotone and `≤ k.entries.length`; every installed artifact's `rows` are installed rows owned by its module in order; `ArtifactsClosed` (every import named by an installed artifact is installed); `FixedNamesUnrelocated` (in native modules, every `fixedNames` row keeps its exact name); `QuotUnique` (per-family uniqueness and same-module ownership); `spelledVisible` (`∀ e ∈ k.entries, e.spelled ⊆ fixedNames ∩ spelledNames ∧ ∀ n ∈ e.spelled, VisibleAt e.owner n`); and `masked` contains only installed partial rows.
+The model's call does not carry the checkpoint, so both refused commits are steps wherever their premises hold; the simulation takes `commitModuleRefused` exactly when the kernel's `owns_checkpoint` succeeds.
+
+`KM.Inv` extends 1a's `Inv k.toK` with: a `modInner` mark sits directly on a `modOuter` mark of the same length, view and masks, and a `modOuter` mark directly under a `modInner` one; a root has no module marks; `artifacts` timestamps monotone and `≤ k.entries.length`; every installed artifact's `rows` are installed rows owned by its module in order; `ArtifactsClosed` (every import named by an installed artifact is installed); `FixedNamesUnrelocated` (in native modules, every `fixedNames` row keeps its exact name); `QuotUnique` (per-family uniqueness and same-module ownership); `spelledVisible` (`∀ e ∈ k.entries, e.spelled ⊆ fixedNames ∩ spelledNames ∧ ∀ n ∈ e.spelled, VisibleAt e.owner n`); and `masked` contains only installed partial rows.
 
 ### 2.4 Host-parametric `Checks`, Lemmas M2 and M3, and per-judgment store invariant
 
@@ -303,10 +341,161 @@ Every fact relied on at `import_module_artifact` is closed either by a reader ch
 
 ### 4.1 Extended calls, transcript predicates, and statement (unconditional disjunctive form)
 
-`CallM6` extends `Call` (`EndStatement/Calls.lean:98-120`) with the 18 calls of §1 (`newRoot`, `nameNativeModule`, `enterRootView`, `visibleConstant`, `declarationName`, `declared`, `displayName`, `repeated`, `viewGeneration`, `beginModuleArtifact`, `commitModuleArtifact`, `rollbackModuleArtifact`, `importModuleArtifact`, `writeBootstrap`, `loadBootstrapMapped`, `loadBootstrapMappedRoot`, `freeze`, `thaw`). Under the `Staged` OS file-I/O host external (`snapshot.rs:109-160`), `CallReturnM6 (.writeBootstrap iid path secs tc)` records `Result (List UInt8)` (`.Ok bytes`, the exact byte sequence written to `BufWriter<File>` before `Staged::rename` publishes it to `path`); `CallReturnM6 (.commitModuleArtifact iid cp arg prov)` records `Result (List UInt8 × Digest)` (`.Ok (bytes, hash)`). `InventoryModeledM6 b` asserts that every `leap-kernel` entry point called by `elab/src/kernel/worker.rs` and non-benchmark `elab/src/kernel.rs` belongs to `CallM6` (excluding benchmark-only `snapshot::{create,load_mapped,path}`).
+`CallM6` is `Call` (`EndStatement/Calls.lean:98-120`) and the 12 calls of §1 that `Call` lacks. The six view calls of §1 are already session calls: `inspect` with `visibleConstant`, `declared`, `repeated`, `viewGeneration`, and `viewOp` with `declarationName`, `displayName` (`Calls.lean:46-57, 84-86, 113-114`). Under the `Staged` OS file-I/O host external (`snapshot.rs:109-160`), the return of `writeBootstrap` records the exact byte sequence written to `BufWriter<File>` before `Staged::rename` publishes it to `path`. A module checkpoint and a frozen base are named by identifiers the run assigns, as `TokenId` names a checkpoint: `ModuleCheckpoint` has private fields and only `begin_module_artifact` makes one (`artifact/mod.rs:52-56`), and only `freeze` makes a `Frozen`. `freeze` takes its input by value: an `Ok` ends that input, and a refused one comes back unchanged (`snapshot/thaw.rs:40-46`). `InventoryModeledM6 b` asserts that every `leap-kernel` entry point called by `elab/src/kernel/worker.rs` and non-benchmark `elab/src/kernel.rs` belongs to `CallM6` (excluding benchmark-only `snapshot::{create,load_mapped,path}`).
 
 ```lean
 namespace Leap.Statement
+
+/-- A module as leap passes it (`artifact/mod.rs:29-37`). -/
+structure ModuleArg where
+  index : U32
+  name : String
+  toolchain : Digest
+  imports : List (U32 × Digest)
+  partialAxioms : List (U32 × U32)
+
+abbrev ModuleTokenId := Nat
+abbrev FrozenId := Nat
+
+inductive CallM6 where
+  | session (c : Call)
+  | newRoot (threads : NonZeroUsize)
+  | nameNativeModule (iid : InputId) (index : U32) (name : String)
+  | enterRootView (iid : InputId) (index : U32) (name : String)
+      (imports : List U32) (partialAxioms : List (U32 × U32))
+  | beginModuleArtifact (iid : InputId) (M : ModuleArg)
+  | commitModuleArtifact (iid : InputId) (cp : ModuleTokenId) (M : ModuleArg) (prov : Model.Provenance)
+  | rollbackModuleArtifact (iid : InputId) (cp : ModuleTokenId)
+  | importModuleArtifact (iid : InputId) (M : ModuleArg) (bytes : List UInt8) (hash : Digest)
+  | writeBootstrap (iid : InputId) (path : String) (secs : List (U32 × Digest)) (tc : Digest)
+  | loadBootstrapMapped (bytes : List UInt8) (secs : List (U32 × Digest)) (tc : Digest)
+      (threads : NonZeroUsize)
+  | loadBootstrapMappedRoot (bytes : List UInt8) (secs : List (U32 × Digest)) (tc : Digest)
+      (threads : NonZeroUsize)
+  | freeze (iid : InputId)
+  | thaw (fid : FrozenId) (threads : NonZeroUsize)
+
+abbrev CallReturnM6 : CallM6 → Type
+  | .session c => CallReturn c
+  | .newRoot _ => InputId
+  | .nameNativeModule .. => core.result.Result Unit KernelError
+  | .enterRootView .. => core.result.Result Unit KernelError
+  | .beginModuleArtifact .. => core.result.Result ModuleTokenId KernelError
+  | .commitModuleArtifact .. => core.result.Result (List UInt8 × Digest) KernelError
+  | .rollbackModuleArtifact .. => core.result.Result Unit KernelError
+  | .importModuleArtifact .. => core.result.Result Model.Provenance KernelError
+  | .writeBootstrap .. => core.result.Result (List UInt8) IoError
+  | .loadBootstrapMapped .. => core.result.Result InputId IoError
+  | .loadBootstrapMappedRoot .. => core.result.Result InputId IoError
+  | .freeze _ => core.result.Result FrozenId IoError
+  | .thaw .. => InputId
+
+structure EventM6 where
+  call : CallM6
+  ret : CallReturnM6 call
+
+abbrev TranscriptM6 := List EventM6
+
+/-- `tr` is what some run of build `b` showed, as `Runs` of §1.1 over the larger alphabet. -/
+def RunsM6 (b : BuildIdentity) (tr : TranscriptM6) : Prop
+
+def CallM6.targetInput : CallM6 → Option InputId
+  | .session c => c.targetInput
+  | .newRoot _ | .loadBootstrapMapped .. | .loadBootstrapMappedRoot .. | .thaw .. => none
+  | .nameNativeModule iid .. | .enterRootView iid .. | .beginModuleArtifact iid _
+  | .commitModuleArtifact iid .. | .rollbackModuleArtifact iid _ | .importModuleArtifact iid ..
+  | .writeBootstrap iid .. | .freeze iid => some iid
+
+/-- The input an event is about: its target, or the input it created. A refused load has none. -/
+def EventM6.input? (ev : EventM6) : Option InputId :=
+  match ev.call, ev.ret with
+  | .session (.newInput _), iid => some iid
+  | .newRoot _, iid => some iid
+  | .thaw _ _, iid => some iid
+  | .loadBootstrapMapped .., .Ok iid => some iid
+  | .loadBootstrapMappedRoot .., .Ok iid => some iid
+  | c, _ => c.targetInput
+
+/-! ### Open checkpoints and rollbacks, from one run's transcript alone -/
+
+inductive OpenCp where
+  | session (tid : TokenId)
+  | modOuter (cp : ModuleTokenId)
+  | modInner (cp : ModuleTokenId)
+  deriving DecidableEq
+
+/-- The effect of one event on the open checkpoints of `iid`, innermost first. It follows the
+kernel's `transaction` field: `checkpoint` pushes; `commit_checkpoint` pops on `Ok` and keeps on
+`Err`; `rollback` pops; a begin pushes two; a commit of the innermost open module pops two
+whether it returns `Ok` or `Err`; an import opens and closes its two inside the call
+(`parse/transaction.rs:508-611`, `artifact/mod.rs:198-294`). -/
+def cpStep (iid : InputId) (ev : EventM6) (s : List OpenCp) : List OpenCp :=
+  if ev.input? ≠ some iid then s else
+  match ev.call, ev.ret with
+  | .session (.checkpoint _), .Ok tid => .session tid :: s
+  | .session (.commitCp _ tid), .Ok () | .session (.rollbackCp _ tid), .Ok () =>
+      match s with
+      | .session t :: rest => if t = tid then rest else s
+      | _ => s
+  | .beginModuleArtifact _ _, .Ok cp => .modInner cp :: .modOuter cp :: s
+  | .commitModuleArtifact _ cp _ _, _ | .rollbackModuleArtifact _ cp, .Ok () =>
+      match s with
+      | .modInner a :: .modOuter b :: rest => if a = cp ∧ b = cp then rest else s
+      | _ => s
+  | _, _ => s
+
+/-- The open checkpoints of `iid` after the first `i` events. A created, thawed or loaded input
+starts with none: `iid` has no event before the one that creates it. -/
+def cpStackAt (tr : TranscriptM6) (i : Nat) (iid : InputId) : List OpenCp :=
+  (tr.take i).foldl (fun s ev => cpStep iid ev s) []
+
+/-- Before event `i`, `cp` is the innermost open checkpoint of `iid` (`owns_checkpoint` of its
+inner checkpoint, `parse/transaction.rs:535-541`). -/
+def OwnsModule (tr : TranscriptM6) (i : Nat) (iid : InputId) (cp : ModuleTokenId) : Prop :=
+  ∃ rest, cpStackAt tr i iid = .modInner cp :: .modOuter cp :: rest
+
+/-- Event `i` discards declarations and handles of its input: an `Ok` session rollback, an `Ok`
+module rollback, or a refused commit of the innermost open module. -/
+def IsRollbackAtM6 (tr : TranscriptM6) (i : Nat) : Prop :=
+  ∃ ev, tr[i]? = some ev ∧
+    ((∃ iid tid, ev.call = .session (.rollbackCp iid tid) ∧ ev.ret = .Ok ()) ∨
+     (∃ iid cp, ev.call = .rollbackModuleArtifact iid cp ∧ ev.ret = .Ok ()) ∨
+     (∃ iid cp M prov e, ev.call = .commitModuleArtifact iid cp M prov ∧ ev.ret = .Err e ∧
+        OwnsModule tr i iid cp))
+
+/-- Event `i` returns its input to the state before event `j`, which opened the checkpoint. -/
+def RollsBackToM6 (tr : TranscriptM6) (i j : Nat) : Prop :=
+  ∃ ev, tr[i]? = some ev ∧
+    ((∃ iid tid evCp, ev.call = .session (.rollbackCp iid tid) ∧ ev.ret = .Ok () ∧
+        tr[j]? = some evCp ∧ evCp.call = .session (.checkpoint iid) ∧ evCp.ret = .Ok tid) ∨
+     (∃ iid cp M evB,
+        ((ev.call = .rollbackModuleArtifact iid cp ∧ ev.ret = .Ok ()) ∨
+         (∃ M' prov e, ev.call = .commitModuleArtifact iid cp M' prov ∧ ev.ret = .Err e ∧
+            OwnsModule tr i iid cp)) ∧
+        tr[j]? = some evB ∧ evB.call = .beginModuleArtifact iid M ∧ evB.ret = .Ok cp))
+
+def NoRollbackBetweenM6 (tr : TranscriptM6) (iid : InputId) (i₀ i : Nat) : Prop :=
+  ∀ k ev, i₀ ≤ k → k < i → tr[k]? = some ev → ev.input? = some iid → ¬ IsRollbackAtM6 tr k
+
+def SinceLastRollbackM6 (tr : TranscriptM6) (iid : InputId) (j i : Nat) : Prop :=
+  NoRollbackBetweenM6 tr iid (j + 1) i
+
+/-- §1.2's `Readable` over `EventM6`, with the rollbacks above. -/
+structure ReadableM6 (tr : TranscriptM6) (ms : Nat → InputId → Meaning) : Prop where
+  base : ∀ i iid, (ms i iid).name 0 = some .anonymous ∧ (ms i iid).level 0 = some .zero
+  built : ∀ i c r, tr[i]? = some ⟨.session c, r⟩ → BuilderAgrees (ms i) ⟨c, r⟩ (ms (i + 1))
+  inspected : ∀ i c r, tr[i]? = some ⟨.session c, r⟩ → InspectionAgrees (ms (i + 1)) ⟨c, r⟩
+  /-- A naming call returns a name handle that reads. -/
+  named : ∀ i iid op n, tr[i]? = some ⟨.session (.viewOp iid op), n⟩ → ((ms (i + 1) iid).name n).isSome
+  kept : ∀ i ev iid, tr[i]? = some ev → (ev.input? ≠ some iid ∨ ¬ IsRollbackAtM6 tr i) →
+    ms i iid ≤ ms (i + 1) iid
+  otherInput : ∀ i ev iid, tr[i]? = some ev → ev.input? ≠ some iid → ms (i + 1) iid = ms i iid
+  restored : ∀ i j ev iid, tr[i]? = some ev → ev.input? = some iid → RollsBackToM6 tr i j →
+    ms (i + 1) iid = ms j iid
+  declared : ∀ i iid raw, tr[i]? = some ⟨.session (.declare iid raw), .Ok ()⟩ →
+    ((ms i iid).readDecl raw).isSome
+
+/-! ### The family -/
 
 structure Site where
   run : Nat
@@ -322,8 +511,9 @@ def emittedSections (F : List TranscriptM6) : List (List UInt8) :=
 
 /-- Causal wiring of a finite acyclic family of transcripts `F`:
     every `Ok` artifact import points to an earlier `Ok` commit emitting the exact same bytes;
-    every `Ok` bootstrap load points to an earlier `Ok` `writeBootstrap` emitting the exact same image bytes;
-    every `Ok` `thaw` borrows a `FrozenId` returned by an earlier `Ok` `freeze` in the same run. -/
+    every `Ok` bootstrap load points to an earlier `Ok` `writeBootstrap` emitting the exact same image bytes.
+    That a `thaw` borrows a `FrozenId` an earlier `Ok` `freeze` of the same run returned is not part of
+    the wiring: it is the lemma `thaw_in_run` from `RunsM6`. -/
 structure DagWiring (F : List TranscriptM6) where
   importSrc     : Site → Option Site
   snapshotSrc   : Site → Option Site
@@ -343,25 +533,16 @@ structure DagWiring (F : List TranscriptM6) where
                     ∃ t tr_j ev_j iid_j path_j,
                       snapshotSrc ⟨k, i⟩ = some t ∧ F[t.run]? = some tr_j ∧ tr_j[t.ev]? = some ev_j ∧
                       ev_j.call = .writeBootstrap iid_j path_j secs tc ∧ ev_j.ret = .Ok bytes
-  thawInRun     : ∀ k tr_k i ev fid threads iid',
-                    F[k]? = some tr_k → tr_k[i]? = some ev →
-                    ev.call = .thaw fid threads → ev.ret = .Ok iid' →
-                    ∃ j < i, ∃ ev_j iid_j, tr_k[j]? = some ev_j ∧
-                      ev_j.call = .freeze iid_j ∧ ev_j.ret = .Ok fid
 
 /-- Explicit BLAKE3 collision between two distinct module sections written by runs in `F`. -/
 def HasBlake3Collision (b : BuildIdentity) (F : List TranscriptM6) : Prop :=
   ∃ s₁ s₂, s₁ ∈ emittedSections F ∧ s₂ ∈ emittedSections F ∧ s₁ ≠ s₂ ∧ b.blake3 s₁ = b.blake3 s₂
 
-/-- Handle meanings across `F`: extends §1.2's `Readable` per run with rollback across
-    `rollbackModuleArtifact`, inheritance across `thaw` and `loadBootstrapMapped{,Root}`,
-    and readability of handles returned by `declarationName` / `displayName`. -/
+/-- Handle meanings across `F`: `ReadableM6` per run, and inheritance across `thaw` and
+    `loadBootstrapMapped{,Root}`. -/
 structure ReadableDag (F : List TranscriptM6) (W : DagWiring F)
     (ms : Nat → Nat → InputId → Meaning) : Prop where
   perRun   : ∀ k tr_k, F[k]? = some tr_k → ReadableM6 tr_k (ms k)
-    -- `ReadableM6` is §1.2's `Readable` with `kept`/`restored` treating `rollbackModuleArtifact`
-    -- as restoring `ms` to its matching `beginModuleArtifact`, and `declarationName`/`displayName`
-    -- returning a handle defined in `ms k (i + 1) iid`.
   thawed   : ∀ k tr_k i ev fid threads iid' j ev_j iid_f,
     F[k]? = some tr_k → tr_k[i]? = some ev → ev.call = .thaw fid threads → ev.ret = .Ok iid' →
     j < i → tr_k[j]? = some ev_j → ev_j.call = .freeze iid_f → ev_j.ret = .Ok fid →
@@ -374,38 +555,150 @@ structure ReadableDag (F : List TranscriptM6) (W : DagWiring F)
     ev_j.call = .writeBootstrap iid_w path_j secs tc → ev_j.ret = .Ok bytes →
     ms k (i + 1) iid' = ms t.run t.ev iid_w
 
-/-- Per-input accepted state tracked recursively along `W.acyclic`:
-    settled declarations, pending declarations, open module's committed declarations,
-    checkpoint stacks, and resolved `Eq` name for each `.quotient _ .type`.
-    On `importModuleArtifact` at `⟨k, i⟩`, `importRen ⟨k, i⟩` supplies the receiver's
-    injective renaming `σ` (existentially quantified alongside `ms`), appending the producer
-    `W.importSrc ⟨k, i⟩`'s committed `Decl` list (with theorem proof terms!) renamed by `σ`
-    and its renamed `quotEq` entries. On `loadBootstrapMapped{,Root}` and `thaw`, the new
-    input inherits the producer's `(settled, [], none, [], quotEq)` verbatim. -/
-def acceptedDagState (F : List TranscriptM6) (W : DagWiring F)
-    (ms : Nat → Nat → InputId → Meaning) (importRen : Site → Renaming)
-    (k i : Nat) (iid : InputId) : AcceptedStateM6
-def acceptedDag F W ms importRen k i iid : List Decl := (acceptedDagState F W ms importRen k i iid).settled
-def quotEqOf    F W ms importRen k i iid : Name → Option Name := (acceptedDagState F W ms importRen k i iid).quotEq
+/-- State of the transcript pass for one input, as §1.9's `AcceptedState` with the open
+checkpoints of `cpStep`. -/
+structure AcceptedStateM6 where
+  decls : List (Decl × Bool)
+  saved : List (OpenCp × List (Decl × Bool))
 
-/-- `DepClosed` extended with `quotEqOf`: for any `.quotient s .type` in `ds'`, the `Eq`
-    declaration resolved in its view (`quotEqOf s.name`) is also in `ds'` (vacuous outside
-    import roots, where `` `Eq `` ∈ `spelledNames`). -/
-def DepClosedM6 (quotEqOf : Name → Option Name) (ds ds' : List Decl) : Prop :=
+def AcceptedStateM6.settle (st : AcceptedStateM6) : AcceptedStateM6 :=
+  { st with decls := st.decls.map fun (d, _) => (d, true) }
+
+/-- What a thawed or loaded input starts with: the producer's declarations, all settled, and no
+open checkpoint. An `Ok` `writeBootstrap` or `freeze` means nothing was pending and no checkpoint
+was open (`ensure_quiescent`, `parse.rs:371-380`). -/
+def AcceptedStateM6.inherit (st : AcceptedStateM6) : AcceptedStateM6 :=
+  { st.settle with saved := [] }
+
+/-- The effect on `st` of an event of its own input that needs nothing of the family. `m` is the
+input's meaning before the event. An `Err` of a begin or an import leaves the declarations, and
+may have checked pending ones, which the pass leaves pending as §1.9 does at a refused `flush`. -/
+def stepOwn (m : Meaning) (ev : EventM6) (st : AcceptedStateM6) : AcceptedStateM6 :=
+  match ev.call, ev.ret with
+  | .session (.declare _ raw), .Ok () =>
+      match m.readDecl raw with
+      | none => st
+      | some d =>
+          let existing := st.decls.flatMap fun (d', _) => d'.primaryNames
+          if d.primaryNames.all (· ∈ existing) then st
+          else { st with decls := st.decls ++ [(d, false)] }
+  | .session (.flush _), .Ok ()
+  | .session (.whnfUnder _ _ _ _), .Ok _
+  | .session (.inferUnder _ _ _ _), .Ok _
+  | .session (.defEqUnder _ _ _ _ _), .Ok _
+  | .writeBootstrap _ _ _ _, .Ok _ => st.settle
+  | .session (.checkpoint _), .Ok tid =>
+      let s := st.settle
+      { s with saved := (.session tid, s.decls) :: s.saved }
+  | .session (.commitCp _ tid), .Ok () =>
+      match st.saved with
+      | (.session t, _) :: rest => if t = tid then { st.settle with saved := rest } else st
+      | _ => st
+  | .session (.rollbackCp _ tid), .Ok () =>
+      match st.saved with
+      | (.session t, snap) :: rest => if t = tid then ⟨snap, rest⟩ else st
+      | _ => st
+  | .beginModuleArtifact _ _, .Ok cp =>
+      let s := st.settle
+      { s with saved := (.modInner cp, s.decls) :: (.modOuter cp, s.decls) :: s.saved }
+  | .commitModuleArtifact _ cp _ _, .Ok _ =>
+      match st.saved with
+      | (.modInner a, _) :: (.modOuter b, _) :: rest =>
+          if a = cp ∧ b = cp then { st.settle with saved := rest } else st
+      | _ => st
+  | .commitModuleArtifact _ cp _ _, .Err _ | .rollbackModuleArtifact _ cp, .Ok () =>
+      match st.saved with
+      | (.modInner a, _) :: (.modOuter b, snap) :: rest =>
+          if a = cp ∧ b = cp then ⟨snap, rest⟩ else st
+      | _ => st
+  | _, _ => st
+
+/-- The declarations a module commit publishes, from its input's state before the commit event:
+those accepted since the module's begin. Inside a module the list only extends the begin's
+snapshot, since an inner rollback restores an inner snapshot, which extends it. -/
+def moduleDecls (stBefore : AcceptedStateM6) (cp : ModuleTokenId) : List Decl :=
+  match stBefore.saved with
+  | (.modInner a, _) :: (.modOuter b, snap) :: _ =>
+      if a = cp ∧ b = cp then (stBefore.decls.drop snap.length).map (·.1) else []
+  | _ => []
+
+/-- The `freeze` of `tr` before event `i` that returned `fid`: its index and its input. -/
+def freezeSite (tr : TranscriptM6) (i : Nat) (fid : FrozenId) : Option (Nat × InputId) :=
+  (List.range i).findSome? fun j =>
+    match tr[j]? with
+    | some ⟨.freeze iidF, .Ok f⟩ => if f = fid then some (j, iidF) else none
+    | _ => none
+
+/-- State of input `iid` of run `k` after the first `i` events of that run. An import settles
+what was pending (it takes a checkpoint first, `artifact/mod.rs:213`) and appends the producer's
+module declarations under the receiver's renaming, theorem proofs included, all settled; the
+reader refuses a section one of whose relocated names is already declared
+(`artifact/decls.rs:349-352`), so nothing is dropped as a redeclaration. -/
+def acceptedDagState (F : List TranscriptM6) (W : DagWiring F)
+    (ms : Nat → Nat → InputId → Meaning) (importRen : Site → Renaming) :
+    (k i : Nat) → InputId → AcceptedStateM6
+  | _, 0, _ => ⟨[], []⟩
+  | k, i + 1, iid =>
+    let st := acceptedDagState F W ms importRen k i iid
+    match (F[k]?).bind (·[i]?) with
+    | none => st
+    | some ev =>
+      if ev.input? ≠ some iid then st else
+      match ev.call, ev.ret with
+      | .thaw fid _, _ =>
+          match (F[k]?).bind (freezeSite · i fid) with
+          | some (j, iidF) => (acceptedDagState F W ms importRen k j iidF).inherit
+          | none => st
+      | .loadBootstrapMapped .., .Ok _ | .loadBootstrapMappedRoot .., .Ok _ =>
+          match W.snapshotSrc ⟨k, i⟩ with
+          | some t =>
+              match (F[t.run]?).bind (·[t.ev]?) with
+              | some ⟨.writeBootstrap iidW _ _ _, .Ok _⟩ =>
+                  (acceptedDagState F W ms importRen t.run t.ev iidW).inherit
+              | _ => st
+          | none => st
+      | .importModuleArtifact _ _ _ _, .Ok _ =>
+          match W.importSrc ⟨k, i⟩ with
+          | some t =>
+              match (F[t.run]?).bind (·[t.ev]?) with
+              | some ⟨.commitModuleArtifact iidW cp _ _, .Ok _⟩ =>
+                  let src := acceptedDagState F W ms importRen t.run t.ev iidW
+                  let new := (moduleDecls src cp).map fun d => (d.rename (importRen ⟨k, i⟩), true)
+                  { st.settle with decls := st.settle.decls ++ new }
+              | _ => st
+          | none => st
+      | _, _ => stepOwn (ms k i iid) ev st
+termination_by k i => (k, i)
+-- Decreasing: `(k, i)` is below `(k, i + 1)`; so is `(k, j)` for the `j < i` of `freezeSite`; the
+-- two cross-site calls are below by `W.acyclic ⟨k, i⟩ t` (`t.run < k`, or `t.run = k` and `t.ev < i`).
+
+def acceptedDag F W ms importRen k i iid : List Decl :=
+  ((acceptedDagState F W ms importRen k i iid).decls.filter (·.2)).map (·.1)
+
+theorem acceptedDagState_saved (F W ms importRen k i iid) (tr) (h : F[k]? = some tr) :
+    (acceptedDagState F W ms importRen k i iid).saved.map (·.1) = cpStackAt tr i iid
+
+/-- `Eq`, or a copy of it (`parse/views.rs:28, 741-742`). -/
+def IsEqName (n : Name) : Prop :=
+  n = `Eq ∨ ∃ k : Nat, n = .num (.str `Eq "_leap_copy") k
+
+/-- `DepClosed`, and a quotient type brings every inductive declaration of an `Eq` or a copy of
+`Eq`: the one its view resolved is among them (§0.2 item 4). -/
+def DepClosedM6 (ds ds' : List Decl) : Prop :=
   DepClosed ds ds' ∧
-  ∀ d ∈ ds', ∀ s, d = .quotient s .type →
-    ∀ eqNm, quotEqOf s.name = some eqNm →
-      ∀ d₀ ∈ ds, eqNm ∈ d₀.sigs.map (·.name) → d₀ ∈ ds'
+  ((∃ s, Decl.quotient s .type ∈ ds') →
+    ∀ d₀ ∈ ds, (∃ ps types t, d₀ = .inductive ps types ∧ t ∈ types ∧ IsEqName t.sig.name) →
+      d₀ ∈ ds')
 
 /-- `AnswerHoldsM6`: extends §1.10's `AnswerHolds` to M6 calls.
     - Queries (`whnfUnder`, `inferUnder`, `defEqUnder`) and `getDecl`: identical to §1.10
       (note: a masked partial row returns `unsafeFlag = true`, still satisfying `unsafeFlag ∨ partialFlag`).
     - `commitModuleArtifact` returning `Ok (bytes, hash)`: `hash = b.blake3 bytes`
       (wire-level semantic soundness is witnessed whenever any run imports `bytes`).
-    - Naming/view queries (`visibleConstant`, `declarationName`, `declared`, `displayName`,
-      `repeated`, `viewGeneration`) and lifecycle calls (`newRoot`, `nameNativeModule`,
-      `enterRootView`, `begin`/`rollback`/`importModuleArtifact`, `write`/`loadBootstrap`,
-      `freeze`/`thaw`): `True` (handle agreement is in `ReadableDag`, accepted declarations in `Realizes`). -/
+    - The six view calls are session calls (`inspect`, `viewOp`) and answer as §1.10 says.
+    - The other new calls (`newRoot`, `nameNativeModule`, `enterRootView`,
+      `begin`/`rollback`/`importModuleArtifact`, `write`/`loadBootstrap`, `freeze`/`thaw`): `True`
+      (handle agreement is in `ReadableDag`, accepted declarations in `Realizes`). -/
 def AnswerHoldsM6 (b : BuildIdentity) {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
     (m : Meaning) (ev : EventM6) : Prop :=
   match ev.call, ev.ret with
@@ -428,17 +721,16 @@ theorem kernel_sound_dag (b : BuildIdentity) :
           (∀ i (hi : i ≤ tr.length) iid,
             EnvWF (E i hi iid) ∧
             Realizes (E i hi iid) (ρ i hi iid) (acceptedDag F W ms importRen k i iid) ∧
-            (∀ j ev, j < i → tr[j]? = some ev → ev.input = iid → ev.SinceLastRollback tr j i →
+            (∀ j ev, j < i → tr[j]? = some ev → ev.input? = some iid → SinceLastRollbackM6 tr iid j i →
               AnswerHoldsM6 b (E i hi iid) (ρ i hi iid)
                 (acceptedDag F W ms importRen k i iid) (ms k (j + 1) iid) ev) ∧
             (∀ ds', ds'.Sublist (acceptedDag F W ms importRen k i iid) →
-              DepClosedM6 (quotEqOf F W ms importRen k i iid)
-                (acceptedDag F W ms importRen k i iid) ds' →
+              DepClosedM6 (acceptedDag F W ms importRen k i iid) ds' →
               StandardAxioms ds' →
               ∃ (ζ' : Sigs) (E' : Env ζ') (ρ' : Roles E'),
                 EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
           (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid,
-            i₀ ≤ i → NoRollbackBetween tr iid i₀ i →
+            i₀ ≤ i → NoRollbackBetweenM6 tr iid i₀ i →
             EnvExtends (E i₀ hi₀ iid) (ρ i₀ hi₀ iid) (E i hi iid) (ρ i hi iid))
 ```
 
