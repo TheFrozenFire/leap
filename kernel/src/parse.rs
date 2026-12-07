@@ -4297,7 +4297,7 @@ mod tests {
                 .read(without_nat.as_bytes(), None)
                 .unwrap_err();
             assert!(
-                error.to_string().contains("missing literal support: Nat"),
+                error.to_string().contains("unknown constant Nat"),
                 "{error}"
             );
         }
