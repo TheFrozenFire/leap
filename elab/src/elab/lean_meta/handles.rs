@@ -682,6 +682,8 @@ impl Handles {
             self.lasting_lv.insert(id, object);
         }
     }
+    #[cfg(test)]
+    pub(super) fn local_count(&self) -> usize { self.local_slots.len() }
     fn slot(&mut self, d: usize) -> &mut Slot {
         if d & LOCAL != 0 { &mut self.local_slots[d & !LOCAL] } else { &mut self.slots[d] }
     }
@@ -1590,6 +1592,14 @@ fn remap_external_level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Level {
     let r = remap_level(&mut h.elab_held().m.st().lv, l, &aliases);
     scope(h).levels.insert(l, r);
     r
+}
+
+/// The store term of `o` if `o` is already a live `K_EXPR` handle, without interning plain Lean `Expr`s.
+#[inline]
+pub fn expr_handle<C: Core>(h: &MetaHost<C>, o: Ref) -> R<Option<Expr>> {
+    if !o.is_external() { return Ok(None); }
+    let (k, d) = live(o)?;
+    Ok((k == K_EXPR).then(|| Expr(h.hs.slot(d).id)))
 }
 
 /// The store term of `o` when the engine has a variable for each it mentions; `None` for a term of Lean code's own

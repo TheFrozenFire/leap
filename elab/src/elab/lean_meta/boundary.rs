@@ -1510,8 +1510,16 @@ fn inst_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, subst: &[Ref<'_, 
     if subst.is_empty() || handles::expr_range(rt, e.erase())? == 0 {
         return Ok(e.to_owned());
     }
-    if let Some(native) = handles::known_expr(&mut rt.host, e.erase())?
-        && let Some(mut values) = known_terms(rt, subst)?
+    if let Some(native) = handles::expr_handle(&rt.host, e.erase())? {
+        if let Some(mut values) = known_terms(rt, subst)? {
+            if !rev { values.reverse(); }
+            let r = rt.elab().m.st().instantiate_rev(native, &values);
+            return Ok(lean_expr(&mut rt.host, r));
+        }
+        return terms::constructors::instantiate_native_expr(rt, native, 0, subst, rev);
+    }
+    if let Some(mut values) = known_terms(rt, subst)?
+        && let Some(native) = handles::known_expr(&mut rt.host, e.erase())?
     {
         if !rev { values.reverse(); }
         let r = rt.elab().m.st().instantiate_rev(native, &values);
