@@ -31,8 +31,8 @@
 #   (task-clock), steal % and wall time are recorded next to each round and in the summary, not gated.
 #
 # Measurement policy:
-# 1. Every kernel item runs this VM gate (instructions:u <= 0.1%, peak RSS <= 3%; task-clock, steal and wall
-#    recorded per round, not gated).
+# 1. Every kernel item runs this VM gate (instructions:u <= 0.1%, per-test >= 50M instructions:u <= 2%, peak RSS <= 3%;
+#    task-clock, steal and wall recorded per round, not gated).
 # 2. Host wall-time runs only where an item changes parallelism or I/O overlap (e.g. checking-while-reading) and for one
 #    final comparison before freeze: under a dedicated systemd user slice (`systemd-run --user --unit=kernel-ab-host
 #    --slice=kernel-ab.slice -p CPUWeight=1000 ...`), only when host load < 2 and outside the midnight CET nightly
@@ -186,6 +186,7 @@ for side in base cand; do
   : > "$out/$side-tests.tsv"
   (cd "$tests" && find good bad -name '*.ndjson' | sort) | while read -r f; do
     start=$(date +%s.%N)
+    rm -f "$out/test.perf"
     KERNEL_THREADS=4 perf stat -x, -e instructions:u -o "$out/test.perf" -- \
       timeout 600 "$bin/$side" < "$tests/$f" > /dev/null 2>&1
     code=$?
@@ -225,6 +226,7 @@ PY
   for r in 1 2 3; do
     if [ $((r % 2)) -eq 1 ]; then pair="base cand"; else pair="cand base"; fi
     for side in $pair; do
+      rm -f "$out/test.perf"
       KERNEL_THREADS=4 perf stat -x, -e instructions:u -o "$out/test.perf" -- \
         timeout 600 "$bin/$side" < "$tests/$f" > /dev/null 2>&1 || true
       insns=$(awk -F, '$3 == "instructions:u" && $1 ~ /^[0-9]+$/ { print $1; exit }' "$out/test.perf" 2>/dev/null || true)
