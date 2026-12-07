@@ -208,7 +208,8 @@ private theorem dispatch_success_fields {W Work : Type}
 
 private def flushReaderFields (inp : parse.Input) :=
   (inp.context_reset, inp.base_verdicts, inp.recording_deps, inp.dependencies, inp.string_package,
-    inp.context_source)
+    inp.context_source,
+    (inp.dependency_undo, inp.defer_submit, inp.names, inp.levels, inp.exprs, inp.root, inp.clique))
 
 private theorem submit_jobs_reader_fields {a b : parse.Input} {budget}
     (run : a.submit_jobs budget = Result.ok (.Ok (), b)) :
@@ -329,7 +330,7 @@ theorem flush_cache_fields
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {a b : parse.Input} (run : a.flush = Result.ok (.Ok (), b)) :
     b.context_source = a.context_source ∧ b.env.synthetic_installs = a.env.synthetic_installs := by
-  refine ⟨congrArg (fun x => x.2.2.2.2.2) (flush_reader_fields mapErr run), ?_⟩
+  refine ⟨congrArg (fun x => x.2.2.2.2.2.1) (flush_reader_fields mapErr run), ?_⟩
   obtain ⟨-, -, -, -, -, -, -, -, first, second, before, mid, after⟩ :=
     flush_ok (fun r t t' h => (mapErr r t t' h).1) run
   have f := finish_installs mapErr before
@@ -340,5 +341,18 @@ theorem flush_cache_fields
     · exact submit_jobs_installs (a := { first with transaction_failed := true })
         (b := { second with transaction_failed := true }) submit
   exact g.trans (kept.trans f)
+
+/-- Flush keeps the dependency undo log, the submission mode, the ingest index maps, the root flag and the open mutual
+block. -/
+theorem flush_kept_fields
+    (mapErr : ∀ r t t',
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
+    {a b : parse.Input} (run : a.flush = Result.ok (.Ok (), b)) :
+    b.dependency_undo = a.dependency_undo ∧ b.defer_submit = a.defer_submit ∧
+      b.names = a.names ∧ b.levels = a.levels ∧ b.exprs = a.exprs ∧ b.root = a.root ∧ b.clique = a.clique := by
+  have eq := congrArg (fun x => x.2.2.2.2.2.2) (flush_reader_fields mapErr run)
+  simp only [flushReaderFields, Prod.mk.injEq] at eq
+  exact eq
 
 end Layered.Check
