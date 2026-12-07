@@ -421,7 +421,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, le
     // before the work, which takes its records in a layer of its own; the engine does not see its constants
     // (`enter_caller`).
     let env = super::boundary::state_env(csref);
-    let engine = super::env::Env::lean(super::boundary::lent(env)).engine();
+    let engine = super::env::Env::of(super::boundary::lent(env))?.engine();
     if engine {
         super::layers::select_environment(rt, super::env::Env::of(super::boundary::lent(env))?.epoch(), super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
         super::take_up_before_native(rt, csref)?;

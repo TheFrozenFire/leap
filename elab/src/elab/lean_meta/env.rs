@@ -2308,8 +2308,8 @@ impl<'a> Env<'a> {
         }
         trap("an environment that is not an Environment object")
     }
-    /// `env`, an environment where Lean code's types say it holds one: a misuse (a panic) otherwise, as reading a field
-    /// it does not have is.
+    /// `env`, an environment where Lean code's types say it holds one, for a reader that cannot trap (a `with_value`
+    /// closure): a misuse (a panic) otherwise, as reading a field it does not have is. Code that can trap uses [`Env::of`].
     #[track_caller]
     pub(super) fn lean(env: Ref<'a>) -> Self {
         Env::of(env).unwrap_or_else(|_| panic!("an environment Lean code holds is not one"))
@@ -3888,7 +3888,7 @@ lean_rt::prim! {
     /// `getOriginalConstKind?`: source imports retain their original declarations in the engine, even when their
     /// visible form is an axiom. Other declarations use Lean's extension lookup and asynchronous-kind query.
     fn original_kind[C: Core](rt: H<C>, env: Obj, name: Obj) -> Obj {
-        if !Env::lean(env.borrow()).engine() {
+        if !Env::of(env.borrow())?.engine() {
             return owned(rt.fallback(&[env.borrow().raw() as u64, name.borrow().raw() as u64]));
         }
         let e = env.borrow().raw();
@@ -3995,7 +3995,7 @@ fn smap_insert<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn kernel_env_add<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
     let (env, cinfo) = (arg_obj(a[0]), arg_obj(a[1]));
-    if !Env::lean(super::boundary::lent(env)).engine() {
+    if !Env::of(super::boundary::lent(env))?.engine() {
         return rt.fallback(a);
     }
     let cv = constant_val(cinfo);
@@ -4026,7 +4026,7 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `contains (env) (n) (skipRealize)`: with `skipRealize`, a constant realized on another branch is not contained.
     fn contains[C: Core](rt: H<C>, env: Obj, name: Obj, skip_realize: u8) -> u8 {
-        if !Env::lean(env.borrow()).engine() {
+        if !Env::of(env.borrow())?.engine() {
             return Ok(rt.fallback(&[env.borrow().raw() as u64, name.borrow().raw() as u64, skip_realize as u64])? as u8);
         }
         Ok(environment_contains(rt, env.borrow(), name.borrow().raw(), skip_realize & 1 != 0)? as u8)
@@ -7546,7 +7546,7 @@ lean_rt::prim! {
 
 fn reverse_field_lookup_names<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, field: &str) -> R<Option<Vec<Name>>> {
     let env_raw = env.raw();
-    if !Env::lean(super::boundary::lent(env_raw)).engine() {
+    if !Env::of(super::boundary::lent(env_raw))?.engine() {
         return Ok(None);
     }
     if field.starts_with('_') {
@@ -8508,7 +8508,7 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bo
                 return Ok(mk(0, &[ex], 0) as u64);
             }
             // A kernel environment (`Kernel.Environment`, six fields) has no exported view.
-            let exporting = env.full() && env.get().scalar_field::<u8>(8, 0) != 0;
+            let exporting = env.exporting();
             let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
             let elab = rt.elab();
             (|| {

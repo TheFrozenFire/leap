@@ -893,7 +893,7 @@ pub fn drop_records(module: &str) {
 /// the records of the extensions the engine takes up as records, its own from now on (`newRecords`, which reads the
 /// entries `env0_root` had), and the states of the others, carried as the module's (`env::carry`).
 fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: O) -> Result<Vec<LeanRecord>, String> {
-    let checked = env::Env::lean(boundary::lent(env1));
+    let checked = env::Env::of(boundary::lent(env1)).map_err(|lean_rt::interp::Trap(t)| t)?;
     let env1_held = env::State::retain(env1);
     let tr = |Trap(t)| format!("meta layer: {t}");
     let env0 = env0_root.0;
@@ -1046,7 +1046,7 @@ pub(super) fn take_up_before_native<C: Core, S: env::EnvState>(rt: &mut Rt<MetaH
     if !file_build() || !rt.host.realizing.is_empty() { return Ok(()); }
     let env = S::env_of(state.get_owned().borrow()).to_owned();
     let env = env.borrow();
-    if !env::Env::lean(env).engine() { return Ok(()); }
+    if !env::Env::of(env)?.engine() { return Ok(()); }
     let module = rt.elab().module;
     let env0 = env::environment(rt, module)?;
     if env.same(env0.ref_handle()) { return Ok(()); }
@@ -2192,7 +2192,7 @@ impl<C: Core> Meta<C> {
         // traps is discarded (the one it started from is kept), and the one a command leaves, with or without errors,
         // drops what it restored away (`withoutModifyingEnv`).
         let drop = |rt: &mut Rt<MetaHost<C>>, env: O| -> Result<(), String> {
-            env::end_forwarded(rt, forwarded0, env::Env::lean(boundary::lent(env)));
+            env::end_forwarded(rt, forwarded0, env::Env::of(boundary::lent(env)).map_err(|lean_rt::interp::Trap(t)| t)?);
             forget_unseen(rt, epoch0, env)?;
             // The local entries the scope stack holds now are the engine's: those its Lean frames' environments
             // brought in force for them are gone with the frames.
@@ -2248,7 +2248,7 @@ impl<C: Core> Meta<C> {
         let trees = info::lean_trees(trees);
         rt.elab().push_lean_info_trees(trees);
         drop(rt, env1)?;
-        let completed = env::State::from(env::completed_environment(rt, boundary::lent(env0), env::Env::lean(boundary::lent(env1))).map_err(tr)?);
+        let completed = env::State::from(env::completed_environment(rt, boundary::lent(env0), env::Env::of(boundary::lent(env1)).map_err(|lean_rt::interp::Trap(t)| t)?).map_err(tr)?);
         let env1 = completed.0;
         crate::elab::hygiene::advance_next_scope(next as u64);
         take_up_environment(rt, &env0_root, env1).map(Some)
@@ -2695,7 +2695,7 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
 /// (`layers`), as with the environment that had them.
 pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
     forget_unseen_constants(rt, epoch0, env)?;
-    layers::select_environment(rt, env::Env::lean(boundary::lent(env)).epoch(), layers::Selection::After(epoch0))
+    layers::select_environment(rt, env::Env::of(boundary::lent(env)).map_err(|lean_rt::interp::Trap(t)| t)?.epoch(), layers::Selection::After(epoch0))
 }
 
 /// Native work for Lean code whose Core state reference is `state` (borrowed) begins: the engine sees the module's
@@ -2731,7 +2731,7 @@ pub(super) fn supersede_hidden<C: Core>(rt: &mut Rt<MetaHost<C>>, names: &[Name]
 
 /// `forget_unseen`'s constants, with their auxiliary declarations.
 pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
-    let mut dropped = env::dropped_constants(rt, epoch0, env::Env::lean(boundary::lent(env))).map_err(|Trap(t)| t)?;
+    let mut dropped = env::dropped_constants(rt, epoch0, env::Env::of(boundary::lent(env)).map_err(|lean_rt::interp::Trap(t)| t)?).map_err(|Trap(t)| t)?;
     // A realization lives in the context of the constant it was realized for (`realizeConst`'s `forConst`): those of
     // the constants that leave go with them, held or not, as Lean's environment drops them together.
     let left = rt.elab().realizations_leaving_with(&dropped.gone);

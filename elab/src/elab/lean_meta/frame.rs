@@ -280,7 +280,7 @@ pub(super) fn finish_environment<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::
     if rt.host.exts.newest_epoch() != epoch0 {
         super::forget_unseen(rt, epoch0, env).map_err(lean_rt::interp::Trap)?;
         let caller = rt.host.core_state.get().map_or(env, |state| super::boundary::lent_cell::<lean_rt::views::CoreState>(state).with_value(rt, |s| s.env().raw()));
-        if super::env::Env::lean(super::boundary::lent(caller)).engine() {
+        if super::env::Env::of(super::boundary::lent(caller))?.engine() {
             let view = super::env::hidden_constants(rt, super::env::Env::of(super::boundary::lent(caller))?.epoch());
             rt.elab().m.engine().refresh_branch_view(view);
         }
