@@ -28,7 +28,7 @@ impl Input {
         let actual = self.env.str_name(parent, &suffix);
         if self.views.local.get(&display) != Some(&actual) {
             self.views.local.insert(display, actual);
-            self.views.generation += 1;
+            self.views.generation = self.views.generation.checked_add(1).expect("view generation overflow");
         }
     }
 

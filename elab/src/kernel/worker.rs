@@ -1567,26 +1567,40 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
     listen_for_cancels()?;
     let mut endpoint = Endpoint::begin(EndpointId { pid: std::process::id(), slot: base.index, serial: 0 });
     // Every module the build imports arrives as a section, its dependencies' as their bootstrap sections. The process
-    // ends with the worker, so the kernel is never dropped: that would only take time.
-    let mut kernel = std::mem::ManuallyDrop::new(Kernel::empty(std::num::NonZeroUsize::MIN));
+    // ends with the worker on `Quit`/`Closed`, so the kernel is forgotten there; on `Retire` it is dropped before
+    // waiting for active sessions so the retiring host does not retain dead mutable state beside its replacement.
+    let mut kernel = Some(Kernel::empty(std::num::NonZeroUsize::MIN));
     // Retain declarations and handles beside the elaborator, without bootstrap value caches or freed pages.
-    kernel.input.flush().map_err(|e| e.to_string())?;
-    release_checking_memory(&mut kernel)?;
+    let k = kernel.as_mut().unwrap();
+    k.input.flush().map_err(|e| e.to_string())?;
+    release_checking_memory(k)?;
     // The base's input as the sessions start from it, frozen again once a request changed it.
     let mut frozen: Option<std::sync::Arc<leap_kernel::snapshot::Frozen>> = None;
     send(&mut output, &endpoint.response(Ok(endpoint.id.bytes()), None))?;
     loop {
-        match requests(&mut kernel, &mut input, &mut output, &mut endpoint)? {
+        match requests(kernel.as_mut().unwrap(), &mut input, &mut output, &mut endpoint)? {
             Stop::Fork(name) => {
-                let session = open_session(&mut kernel, &mut frozen, &mut endpoint.changed, &name);
+                let session = open_session(kernel.as_mut().unwrap(), &mut frozen, &mut endpoint.changed, &name);
                 send(&mut output, &endpoint.response(session.map(|id| id.bytes()), None))?;
             }
-            Stop::Quit => return send(&mut output, &endpoint.response(Ok(Vec::new()), None)),
+            Stop::Quit => {
+                std::mem::forget(kernel);
+                return send(&mut output, &endpoint.response(Ok(Vec::new()), None));
+            }
             Stop::Retire => {
+                drop(frozen);
+                drop(kernel);
+                if let Some(map) = endpoint.image.take() {
+                    let _ = crate::expr::release_mmap_pages(&map);
+                }
+                collect_pages();
                 wait_sessions();
                 return Ok(());
             }
-            Stop::Closed => return Ok(()),
+            Stop::Closed => {
+                std::mem::forget(kernel);
+                return Ok(());
+            }
         }
     }
 }
@@ -1869,11 +1883,23 @@ struct Endpoint {
     cpu: [u64; 2],
     /// The base's: whether a request changed its input since the last session's freeze.
     changed: bool,
+    /// The base worker's mapped bootstrap/restage image, retained for periodic and post-WriteImage `MADV_DONTNEED`.
+    image: Option<std::sync::Arc<memmap2::Mmap>>,
+    /// Base worker imports since the last `MADV_DONTNEED` pass on `image`.
+    imports_since_image_trim: u32,
 }
 
 impl Endpoint {
     fn begin(id: EndpointId) -> Self {
-        Self { id, instructions: crate::instr::count_with_threads(), cycles: crate::instr::cycles_with_threads(), cpu: id.cpu_times(), changed: true }
+        Self {
+            id,
+            instructions: crate::instr::count_with_threads(),
+            cycles: crate::instr::cycles_with_threads(),
+            cpu: id.cpu_times(),
+            changed: true,
+            image: None,
+            imports_since_image_trim: 0,
+        }
     }
 
     fn response(&self, result: Result<Vec<u8>, String>, report: Option<super::report::Report>) -> Response {
@@ -1904,6 +1930,10 @@ enum Stop {
     Closed,
 }
 
+/// Imports on the base kernel worker between periodic `MADV_DONTNEED` trims of its mapped `kernel-*.image`,
+/// dropping cold file-backed pages touched by finished sessions while leaving hot pages in the OS page cache.
+const IMAGE_TRIM_IMPORTS: u32 = 192;
+
 /// Serve requests until `Quit`, `Retire` (answered), clean EOF between requests (`Closed`), or a `Fork`, whose socket
 /// name it answers.
 fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write, endpoint: &mut Endpoint) -> Result<Stop, String> {
@@ -1929,22 +1959,44 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             Request::RegisterModule { index, name } => kernel.input.name_native_module(index, &name).map(|()| Vec::new()).map_err(|e| e.to_string()),
             Request::ImportSection(m, at) => import_section(kernel, &m, &at).and_then(|()| {
                 imports_since_trim += 1;
-                if !in_session()
-                    && module.0.is_none()
-                    && imports_since_trim >= 32
-                {
-                    imports_since_trim = 0;
-                    release_checking_memory(kernel)?;
+                if !in_session() && module.0.is_none() {
+                    if imports_since_trim >= 32 {
+                        imports_since_trim = 0;
+                        release_checking_memory(kernel)?;
+                    }
+                    endpoint.imports_since_image_trim += 1;
+                    if endpoint.imports_since_image_trim >= IMAGE_TRIM_IMPORTS {
+                        endpoint.imports_since_image_trim = 0;
+                        if let Some(map) = endpoint.image.as_deref() {
+                            let _ = crate::expr::release_mmap_pages(map);
+                        }
+                    }
                 }
                 Ok(Vec::new())
             }),
             Request::WriteBootstrapImage(path, set, base) => write_bootstrap_image(&path, &set, base.as_ref().map(|(p, n)| (p.as_path(), *n))).map(|()| Vec::new()),
             Request::LoadBootstrapImage(path, sections) => load_bootstrap_image(&path, &sections)
-                .map(|input| { imports_since_trim = 0; *kernel = Kernel { input, to: super::ToKernel::new() }; Vec::new() }),
+                .map(|(input, map)| {
+                    imports_since_trim = 0;
+                    endpoint.imports_since_image_trim = 0;
+                    let _ = crate::expr::release_mmap_pages(&map);
+                    endpoint.image = Some(map);
+                    *kernel = Kernel { input, to: super::ToKernel::new() };
+                    Vec::new()
+                }),
             Request::LoadRootImage(path, sections) => load_root_image(&path, &sections)
-                .map(|input| { imports_since_trim = 0; *kernel = Kernel { input, to: super::ToKernel::new() }; Vec::new() }),
+                .map(|(input, map)| {
+                    imports_since_trim = 0;
+                    endpoint.imports_since_image_trim = 0;
+                    let _ = crate::expr::release_mmap_pages(&map);
+                    endpoint.image = Some(map);
+                    *kernel = Kernel { input, to: super::ToKernel::new() };
+                    Vec::new()
+                }),
             Request::NewRoot => {
                 imports_since_trim = 0;
+                endpoint.imports_since_image_trim = 0;
+                endpoint.image = None;
                 *kernel = Kernel { input: leap_kernel::parse::Input::new_root(std::num::NonZeroUsize::MIN), to: super::ToKernel::new() };
                 Ok(Vec::new())
             }
@@ -2023,8 +2075,13 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             Request::WriteImage(path, sections) => if module.0.is_some() {
                 Err("restaging a kernel worker inside a module".into())
             } else {
-                leap_kernel::snapshot::write_bootstrap(&kernel.input, &path, &sections, crate::artifact::toolchain())
-                    .map(|()| Vec::new()).map_err(|e| format!("{}: {e}", path.display()))
+                let res = leap_kernel::snapshot::write_bootstrap(&kernel.input, &path, &sections, crate::artifact::toolchain())
+                    .map(|()| Vec::new()).map_err(|e| format!("{}: {e}", path.display()));
+                // `write_bootstrap` streams the entire mapped base image; drop its clean PTEs before the replacement worker starts.
+                if let Some(map) = endpoint.image.as_deref() {
+                    let _ = crate::expr::release_mmap_pages(map);
+                }
+                res
             },
             Request::Retire => { retiring = true; Ok(Vec::new()) }
             Request::Quit => return Ok(Stop::Quit),
@@ -2340,7 +2397,7 @@ fn write_bootstrap_image_bounded(
     // The encoder streams the mapped prefix into the next image.
     let load = |path: &std::path::Path, order: &[(u32, crate::artifact::Hash)]| {
         load_bootstrap_image_with(path, order, memmap2::Advice::Sequential)
-            .map(|input| Kernel { input, to: super::ToKernel::new() })
+            .map(|(input, _)| Kernel { input, to: super::ToKernel::new() })
     };
     let (mut kernel, mut start) = base.filter(|&(_, len)| 0 < len && len < sections.len())
         .and_then(|(path, len)| load(path, &order[..len]).ok().map(|kernel| (kernel, len)))
@@ -2439,7 +2496,7 @@ fn replay_bootstrap_sections(kernel: &mut Kernel, partial_axioms: &[(u32, WireNa
 }
 
 /// The dependencies' kernel image at `path`, mapped.
-fn load_bootstrap_image(path: &std::path::Path, sections: &[(u32, crate::artifact::Hash)]) -> Result<leap_kernel::parse::Input, String> {
+fn load_bootstrap_image(path: &std::path::Path, sections: &[(u32, crate::artifact::Hash)]) -> Result<(leap_kernel::parse::Input, std::sync::Arc<memmap2::Mmap>), String> {
     load_bootstrap_image_with(path, sections, memmap2::Advice::Random)
 }
 
@@ -2447,15 +2504,19 @@ fn load_bootstrap_image_with(
     path: &std::path::Path,
     sections: &[(u32, crate::artifact::Hash)],
     advice: memmap2::Advice,
-) -> Result<leap_kernel::parse::Input, String> {
-    leap_kernel::snapshot::load_bootstrap_mapped(map_image_with(path, advice)?, sections, crate::artifact::toolchain(), std::num::NonZeroUsize::MIN)
-        .map_err(|e| format!("{}: {e}", path.display()))
+) -> Result<(leap_kernel::parse::Input, std::sync::Arc<memmap2::Mmap>), String> {
+    let map = map_image_with(path, advice)?;
+    let input = leap_kernel::snapshot::load_bootstrap_mapped(map.clone(), sections, crate::artifact::toolchain(), std::num::NonZeroUsize::MIN)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((input, map))
 }
 
 /// The dependencies' kernel image at `path`, mapped, as an import root's kernel.
-fn load_root_image(path: &std::path::Path, sections: &[(u32, crate::artifact::Hash)]) -> Result<leap_kernel::parse::Input, String> {
-    leap_kernel::snapshot::load_bootstrap_mapped_root(map_image(path)?, sections, crate::artifact::toolchain(), std::num::NonZeroUsize::MIN)
-        .map_err(|e| format!("{}: {e}", path.display()))
+fn load_root_image(path: &std::path::Path, sections: &[(u32, crate::artifact::Hash)]) -> Result<(leap_kernel::parse::Input, std::sync::Arc<memmap2::Mmap>), String> {
+    let map = map_image(path)?;
+    let input = leap_kernel::snapshot::load_bootstrap_mapped_root(map.clone(), sections, crate::artifact::toolchain(), std::num::NonZeroUsize::MIN)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((input, map))
 }
 
 fn map_image(path: &std::path::Path) -> Result<std::sync::Arc<memmap2::Mmap>, String> {
@@ -3487,9 +3548,9 @@ mod tests {
 
         // Both images resolve declarations from the prefix and the later replay.
         let order: Vec<(u32, crate::artifact::Hash)> = all_sections.iter().map(|(m, a)| (m.index, a.hash)).collect();
-        for image in [img_full, img_bounded] {
+        for image in [&img_full, &img_bounded] {
             let mut verify = Vec::new();
-            for request in [Request::LoadBootstrapImage(image, order.clone()),
+            for request in [Request::LoadBootstrapImage(image.clone(), order.clone()),
                 Request::Declared(name(&st, a.name)), Request::Declared(name(&st, b.name)), Request::Quit] {
                 send(&mut verify, &request).unwrap();
             }
@@ -3503,7 +3564,29 @@ mod tests {
         // Also verify clean fallback when the base image path is missing.
         let img_fallback = dir.join("fallback.image");
         write_bootstrap_image(&img_fallback, &bootstrap(2), Some((&dir.join("missing.image"), 1))).unwrap();
-        load_bootstrap_image(&img_fallback, &order[..2]).unwrap();
+        let (_input, map) = load_bootstrap_image(&img_fallback, &order[..2]).unwrap();
+        crate::expr::release_mmap_pages(&map).unwrap();
+
+        // WriteImage + Retire release clean mapped image pages and still answer declarations cleanly.
+        let img_restaged = dir.join("restaged.image");
+        let mut reqs = Vec::new();
+        for request in [
+            Request::LoadBootstrapImage(img_full.clone(), order.clone()),
+            Request::WriteImage(img_restaged.clone(), order.clone()),
+            Request::Declared(name(&st, a.name)),
+            Request::Declared(name(&st, b.name)),
+            Request::Retire,
+        ] {
+            send(&mut reqs, &request).unwrap();
+        }
+        let outr = run(reqs);
+        let mut outr = outr.as_slice();
+        assert!(receive::<Response>(&mut outr).unwrap().result.unwrap().is_empty());
+        assert!(receive::<Response>(&mut outr).unwrap().result.unwrap().is_empty());
+        assert_eq!(receive::<Response>(&mut outr).unwrap().result.unwrap(), vec![1]);
+        assert_eq!(receive::<Response>(&mut outr).unwrap().result.unwrap(), vec![1]);
+        assert!(receive::<Response>(&mut outr).unwrap().result.unwrap().is_empty());
+        assert!(img_restaged.is_file());
 
         std::fs::remove_dir_all(dir).unwrap();
     }
