@@ -59,6 +59,12 @@ impl Region {
         // SAFETY: `(self.begin + offset)` is an aligned object inside permanent mapped region `self`.
         Some(unsafe { crate::obj::Ref::from_raw(std::ptr::with_exposed_provenance_mut(self.begin + offset)) })
     }
+    /// Resolve a cached byte `offset` inside this permanent mapped region as a [`Persistent`] handle.
+    pub fn persistent_at(&self, offset: usize, min_bytes: usize) -> Option<crate::obj::Persistent> {
+        let r = self.object_at(offset, min_bytes)?;
+        // SAFETY: `r` belongs to this permanent mapped image region.
+        Some(unsafe { crate::obj::Persistent::image_ref(r) })
+    }
 }
 
 /// A region `CompactedRegion.read` mapped, which `CompactedRegion.free` unmaps (Lean's contract: nothing points into it
@@ -872,19 +878,17 @@ mod tests {
         let initial = read(&path, &[]).unwrap();
         assert!(holds_mutable_cells(&initial));
         let updated = dir.join("updated.olean");
-        unsafe {
-            assert!(shared_ref(initial.root));
-            assert_eq!(read_ref(initial.root, true), bx(42));
-            put_shared_ref(initial.root, mk_string("replacement"));
-            Compactor::new(0x5a5a_2000_0000, Vec::new()).save(&updated, initial.root(), &mut |_| unreachable!(), None).unwrap();
-            dec(read_ref(initial.root, true));
-            crate::obj::unregister_immutable_range(initial.begin, initial.size);
-            libc::munmap(initial.begin as *mut libc::c_void, initial.size);
-            let image = read(&updated, &[]).unwrap();
-            assert_eq!(str_ref(read_ref(image.root, false)), "replacement");
-            crate::obj::unregister_immutable_range(image.begin, image.size);
-            libc::munmap(image.begin as *mut libc::c_void, image.size);
-        }
+        assert!(initial.root().is_shared_cell());
+        assert_eq!(initial.root().read_ref_cell(true).borrow().unbox(), 42);
+        initial.root().put_shared_ref(Obj::string("replacement"));
+        Compactor::new(0x5a5a_2000_0000, Vec::new()).save(&updated, initial.root(), &mut |_| unreachable!(), None).unwrap();
+        drop(initial.root().read_ref_cell(true));
+        crate::obj::unregister_immutable_range(initial.begin, initial.size);
+        unsafe { libc::munmap(initial.begin as *mut libc::c_void, initial.size); }
+        let image = read(&updated, &[]).unwrap();
+        assert_eq!(image.root().read_ref_cell(false).borrow().str(), "replacement");
+        crate::obj::unregister_immutable_range(image.begin, image.size);
+        unsafe { libc::munmap(image.begin as *mut libc::c_void, image.size); }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -893,31 +897,29 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("leap-region-closure-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("closure.olean");
+        let name = Obj::<crate::views::Name>::of_str("Test.addCaptured");
+        let closure = Obj::closure_of(7, 3, vec![Obj::string("captured"), Obj::scalar(5)]);
+        let refused = Compactor::new(0x5a5a_3000_0000, Vec::new()).save(&path, closure.borrow(), &mut |_| unreachable!(), None);
+        assert!(refused.is_err());
+        let mut name_of = |f: usize| { assert_eq!(f, 7); name.borrow().erase() };
+        // Mapped elsewhere than its base, so that the closure's fields are relocated too.
+        let blocker = unsafe { libc::mmap(0x5a5a_4000_0000 as *mut libc::c_void, 1 << 16, libc::PROT_NONE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE, -1, 0) };
+        Compactor::new(0x5a5a_4000_0000, Vec::new()).save(&path, closure.borrow(), &mut |_| unreachable!(), Some(&mut name_of)).unwrap();
+        drop(closure);
+        let image = read(&path, &[]).unwrap();
+        assert_ne!(image.begin, image.base);
+        assert_eq!(closures(&image), vec![image.root]);
+        let c = image.root().closure().expect("a closure");
+        assert_eq!((c.arity(), c.fixed()), (3, 2));
+        let fn_name = unsafe { Ref::from_raw(closure_fun(image.root) as O).downcast::<crate::views::Name>().unwrap() };
+        assert!(crate::name::eq(fn_name, name.borrow()));
+        assert_eq!(c.arg(0).unwrap().str(), "captured");
+        assert_eq!(c.arg(1).unwrap().unbox(), 5);
+        crate::obj::unregister_immutable_range(image.begin, image.size);
         unsafe {
-            let name = crate::images::mk_name("Test.addCaptured");
-            let closure = alloc_closure(7, 3, 2);
-            *closure_args(closure) = mk_string("captured");
-            *closure_args(closure).add(1) = bx(5);
-            let refused = Compactor::new(0x5a5a_3000_0000, Vec::new()).save(&path, Ref::from_raw(closure), &mut |_| unreachable!(), None);
-            assert!(refused.is_err());
-            let mut name_of = |f: usize| { assert_eq!(f, 7); Ref::from_raw(name) };
-            // Mapped elsewhere than its base, so that the closure's fields are relocated too.
-            let blocker = libc::mmap(0x5a5a_4000_0000 as *mut libc::c_void, 1 << 16, libc::PROT_NONE,
-                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE, -1, 0);
-            Compactor::new(0x5a5a_4000_0000, Vec::new()).save(&path, Ref::from_raw(closure), &mut |_| unreachable!(), Some(&mut name_of)).unwrap();
-            dec(closure);
-            let image = read(&path, &[]).unwrap();
-            assert_ne!(image.begin, image.base);
-            assert_eq!(closures(&image), vec![image.root]);
-            let c = image.root;
-            assert_eq!((closure_arity(c), closure_fixed(c)), (3, 2));
-            assert!(crate::name::name_eq(Ref::from_raw(closure_fun(c) as O), Ref::from_raw(name)));
-            assert_eq!(str_ref(*closure_args(c)), "captured");
-            assert_eq!(*closure_args(c).add(1), bx(5));
-            crate::obj::unregister_immutable_range(image.begin, image.size);
             libc::munmap(image.begin as *mut libc::c_void, image.size);
             libc::munmap(blocker, 1 << 16);
-            dec(name);
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -12,7 +12,7 @@ pub(super) const EXTENSION: &str = "Lean.Meta.instanceExtension";
 fn added_names(top: Ref<'_, PhmNode<Any, Any>>, below: Ref<'_, PhmNode<Any, Any>>) -> Obj<Array<Prod<Any, Any>>> {
     let mut changes = Vec::new();
     let mut removed = false;
-    super::phm::phm_diff::<Any, Any>(Some(below), top, &|a, b| lean_rt::name::name_eq(a, b), &mut changes, &mut removed);
+    super::phm::phm_diff::<Any, Any>(Some(below), top, &|a, b| lean_rt::name::eq(a.downcast().expect("instance name"), b.downcast().expect("instance name")), &mut changes, &mut removed);
     let pairs: Vec<_> = changes.into_iter().filter(|(_, _, old)| old.is_none())
         .map(|(name, entry, _)| Obj::pair(name.to_owned(), entry.field(2).to_owned())).collect();
     Obj::array_of(pairs.into_iter())
@@ -100,8 +100,8 @@ mod tests {
     struct NameKeys;
     impl super::super::phm::Keys<Any> for NameKeys {
         type Error = std::convert::Infallible;
-        fn hash(&mut self, key: Ref) -> Result<u64, Self::Error> { Ok(lean_rt::name::name_hash(key)) }
-        fn equal(&mut self, a: Ref, b: Ref) -> Result<bool, Self::Error> { Ok(lean_rt::name::name_eq(a, b)) }
+        fn hash(&mut self, key: Ref) -> Result<u64, Self::Error> { Ok(lean_rt::name::hash(key.downcast().expect("instance name"))) }
+        fn equal(&mut self, a: Ref, b: Ref) -> Result<bool, Self::Error> { Ok(lean_rt::name::eq(a.downcast().expect("instance name"), b.downcast().expect("instance name"))) }
     }
 
     fn insert(root: Obj<lean::PersistentHashMap<Any, Any>>, i: usize, kind: u8) -> Obj<lean::PersistentHashMap<Any, Any>> {
@@ -109,7 +109,7 @@ mod tests {
         let array = Obj::array(std::iter::empty());
         let mut entry = Obj::ctor(0, [array.clone(), Obj::scalar(0), Obj::scalar(i + 10), Obj::scalar(0), array], 1);
         entry.set_scalar_field::<u8>(5, 0, kind);
-        let hash = lean_rt::name::name_hash(name.borrow());
+        let hash = lean_rt::name::hash(name.borrow().downcast().expect("instance name"));
         super::super::phm::phm_insert::<Any, Any, _>(&mut NameKeys, root, hash, 1, name, entry).unwrap()
     }
 
@@ -164,7 +164,7 @@ mod tests {
                         assert_eq!(e.array_size(), a.array_size());
                         for i in 0..e.array_size() {
                             let (x, y) = (e.array_get(i), a.array_get(i));
-                            assert!(lean_rt::name::name_eq(x.field(0), y.field(0)));
+                            assert!(lean_rt::name::eq(x.field(0).downcast().expect("instance name"), y.field(0).downcast().expect("instance name")));
                             assert!(x.field(1).same(y.field(1)));
                         }
                     }

@@ -623,7 +623,11 @@ impl Obj<Nat> {
 impl Obj<crate::views::Name> {
     /// The name of the dotted string `s` (`String.toName`'s components, without escapes).
     pub fn of_str(s: &str) -> Self {
-        unsafe { Obj::from_raw(crate::images::mk_name(s)).cast() }
+        let mut n = Self::anonymous_impl();
+        for c in s.split('.') {
+            n = crate::name::mk_str(n, c);
+        }
+        n
     }
     /// `Name.str p s`, with its computed hash.
     pub fn str(p: Obj<crate::views::Name>, s: Obj<Str>) -> Self {
@@ -716,8 +720,8 @@ pub const CORE: &[Layout] = &[
 fn layouts() -> &'static rustc_hash::FxHashMap<u64, &'static Layout> {
     static TABLE: std::sync::OnceLock<rustc_hash::FxHashMap<u64, &'static Layout>> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| CORE.iter().chain(crate::views::LAYOUTS).map(|l| {
-        let name = unsafe { Obj::from_raw(crate::images::mk_name(l.name)) };
-        (crate::name::name_hash(name.borrow()), l)
+        let name = Obj::<crate::views::Name>::of_str(l.name);
+        (crate::name::hash(name.borrow()), l)
     }).collect())
 }
 

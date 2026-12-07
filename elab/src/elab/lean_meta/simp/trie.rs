@@ -5,7 +5,7 @@ use super::H;
 use crate::core::Core;
 use lean_rt::interp::{R, Rt};
 use lean_rt::obj::{Any, Identity, Obj, Ref};
-use lean_rt::name::name_quick_cmp;
+use lean_rt::name::quick_cmp as name_quick_cmp;
 use lean_rt::view::{Array, Nat, Opt, Prod};
 use lean_rt::views::{self as lean, DiscrKey, DiscrTrie};
 
@@ -79,15 +79,15 @@ pub(in crate::elab::lean_meta) fn key_lt_typed(a: Ref<lean_rt::views::DiscrKey>,
             (LiteralView::StrVal(_), LiteralView::NatVal(_)) => false,
         },
         (DiscrKeyView::Fvar(a), DiscrKeyView::Fvar(b)) => {
-            let cmp = name_quick_cmp(a.field0().erase(), b.field0().erase());
+            let cmp = name_quick_cmp(a.field0(), b.field0());
             if cmp.is_eq() { nat_cmp(a.field1(), b.field1()).is_lt() } else { cmp.is_lt() }
         }
         (DiscrKeyView::Const(a), DiscrKeyView::Const(b)) => {
-            let cmp = name_quick_cmp(a.field0().erase(), b.field0().erase());
+            let cmp = name_quick_cmp(a.field0(), b.field0());
             if cmp.is_eq() { nat_cmp(a.field1(), b.field1()).is_lt() } else { cmp.is_lt() }
         }
         (DiscrKeyView::Proj(a), DiscrKeyView::Proj(b)) => {
-            let cmp = name_quick_cmp(a.field0().erase(), b.field0().erase());
+            let cmp = name_quick_cmp(a.field0(), b.field0());
             if !cmp.is_eq() { return cmp.is_lt(); }
             let cmp = nat_cmp(a.field1(), b.field1());
             if cmp.is_eq() { nat_cmp(a.field2(), b.field2()).is_lt() } else { cmp.is_lt() }

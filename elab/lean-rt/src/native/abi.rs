@@ -679,9 +679,10 @@ pub(super) unsafe extern "C" fn n_trap<H: Host>(ctx: *mut NativeCtx, msg: *const
 }
 
 pub(super) unsafe extern "C" fn n_name_node(p: Obj, c: Obj, kind: u64) -> Obj {
-    // name_node takes the prefix and the component over.
-    // SAFETY: the name `name_node` makes, owned.
-    unsafe { Obj::from_raw(crate::name::name_node(p.into_raw(), c.into_raw(), kind as u8)) }
+    // SAFETY: native code hands over a `Name` and, for `kind == 1`, a `Str`, else a `Nat`.
+    unsafe {
+        if kind == 1 { crate::name::str_node(p.cast(), c.cast()) } else { crate::name::num_node(p.cast(), c.cast()) }.erase()
+    }
 }
 
 pub(super) unsafe extern "C" fn n_name_cmp(a: Ref<'_>, b: Ref<'_>) -> u64 {

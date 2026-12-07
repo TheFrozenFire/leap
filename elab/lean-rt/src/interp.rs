@@ -1404,7 +1404,7 @@ impl<H: Host> Rt<H> {
         let i = self.fns.len() as u32;
         let (kind, host) = self.registered_kind(name);
         self.install_head(name, None, kind, host);
-        self.by_name.insert(NameKey(name.raw()), i);
+        self.by_name.insert(NameKey::of(name), i);
         i
     }
 
@@ -1487,14 +1487,14 @@ impl<H: Host> Rt<H> {
 
     /// The id of the function named `name`, if it has one.
     pub fn find_name(&self, name: Ref<'_, crate::views::Name>) -> Option<u32> {
-        let key = NameKey(name.raw());
+        let key = NameKey::of(name);
         self.by_name.get(&key).or_else(|| self.inherited_by_name.get(&key)).copied().or_else(|| self.imported_names.find(name, &self.fns))
     }
 
     /// Find a function by its hashed name and a structural comparison against its stored name.
-    pub(crate) fn find_hashed(&self, hash: u64, mut matches: impl FnMut(Ref<'static, crate::views::Name>) -> bool) -> Option<u32> {
-        self.by_name.raw_entry().from_hash(hash, |key| matches(name_of(key.0)))
-            .or_else(|| self.inherited_by_name.raw_entry().from_hash(hash, |key| matches(name_of(key.0)))).map(|(_, id)| *id)
+    pub(crate) fn find_hashed(&self, hash: u64, mut matches: impl FnMut(Ref<'_, crate::views::Name>) -> bool) -> Option<u32> {
+        self.by_name.raw_entry().from_hash(hash, |key| matches(key.name()))
+            .or_else(|| self.inherited_by_name.raw_entry().from_hash(hash, |key| matches(key.name()))).map(|(_, id)| *id)
             .or_else(|| self.imported_names.find_hashed(hash, &self.fns, matches))
     }
 
@@ -3694,14 +3694,7 @@ mod tests {
         use crate::images::mk_name;
         // `Decl.extern name params type entries`, no parameters, an object result, no extern entries.
         fn extern_decl(name: &str) -> O {
-            unsafe {
-                let d = alloc_ctor(1, 4, 0);
-                ctor_set(d, 0, mk_name(name));
-                ctor_set(d, 1, Obj::array(std::iter::empty()).into_raw());
-                ctor_set(d, 2, bx(7));
-                ctor_set(d, 3, bx(0));
-                d
-            }
+            Obj::ctor(1, [Obj::<crate::views::Name>::of_str(name).erase(), Obj::array(std::iter::empty()), Obj::scalar(7), Obj::scalar(0)], 0).into_raw()
         }
         let source = |rt: &Rt<TestHost>, f: u32| rt.fns[f as usize].head.as_ref().unwrap().source().unwrap().raw();
         let mut owner = Rt::new(TestHost);
@@ -3711,9 +3704,9 @@ mod tests {
         owner.replace_decl(replacement);
         let local = extern_decl("Local.f");
         owner.add_decl(local);
-        let referenced = owner.fun_id(mk_name("Local.referenced"));
+        let referenced = owner.fun_id_of(Obj::<crate::views::Name>::of_str("Local.referenced").borrow());
         let decls = owner.local_decls();
-        let (imported, f) = (owner.find(mk_name("Local.imported")).unwrap(), owner.find(mk_name("Local.f")).unwrap());
+        let (imported, f) = (owner.find_name(Obj::<crate::views::Name>::of_str("Local.imported").borrow()).unwrap(), owner.find_name(Obj::<crate::views::Name>::of_str("Local.f").borrow()).unwrap());
         // The owner replaces its declaration after the snapshot: the packet keeps the one it took alive.
         owner.replace_decl(extern_decl("Local.f"));
         unsafe { assert!(ref_count(local) < 0, "the packet's declaration is shared between threads"); }
@@ -3721,11 +3714,11 @@ mod tests {
         let mut worker = Rt::new(TestHost);
         worker.add_decl(extern_decl("Local.imported"));
         worker.fns.finish_imports();
-        worker.fun_id(mk_name("Worker.first"));
+        worker.fun_id_of(Obj::<crate::views::Name>::of_str("Worker.first").borrow());
         let ids = worker.install_local_decls(&decls);
         assert_eq!(ids[&imported], imported);
         assert_eq!(source(&worker, imported), replacement);
-        assert_eq!(ids[&f], worker.find(mk_name("Local.f")).unwrap());
+        assert_eq!(ids[&f], worker.find_name(Obj::<crate::views::Name>::of_str("Local.f").borrow()).unwrap());
         assert_ne!(ids[&f], f, "the worker's own name took the next ID first");
         assert_eq!(source(&worker, ids[&f]), local);
         assert_eq!(decls.refused().iter().map(|&(id, _)| id).collect::<Vec<_>>(), [referenced]);
@@ -3738,10 +3731,10 @@ mod tests {
         let imported = Obj::<crate::views::Name>::of_str("Shared.imported").persist();
         owner.install_head(imported, None, Kind::Ir, false);
         owner.fns.finish_imports();
-        owner.by_name.insert(NameKey(imported.raw()), 0);
+        owner.by_name.insert(NameKey::of(imported), 0);
         let local = Obj::<crate::views::Name>::of_str("Shared.local").persist();
         owner.install_head(local, None, Kind::Ir, false);
-        owner.by_name.insert(NameKey(local.raw()), 1);
+        owner.by_name.insert(NameKey::of(local), 1);
         owner.inits.insert(0, 1);
         owner.reduced_original.insert(1, 0);
         let shared = owner.shared_imports();
@@ -3780,7 +3773,7 @@ mod tests {
         let full = ir(&mut rt, "fallback", 2, vec![Op::Fap { x: 0, f: red, a: 0, n: 1 }, Op::Ret { y: 0 }], vec![1]);
         let name = rt.fns[full as usize].name;
         rt.fns[red as usize].name = crate::name::mk_str(name.to_owned(), "_redArg").persist();
-        rt.by_name.insert(NameKey(rt.fns[red as usize].name.raw()), red);
+        rt.by_name.insert(NameKey::of(rt.fns[red as usize].name), red);
         for f in [red, full] {
             let name = rt.fns[f as usize].name;
             let h = rt.fns[f as usize].head.as_mut().unwrap();
@@ -4125,7 +4118,7 @@ mod tests {
                 let code = Code { params: vec![0], nvars: 4, jps: vec![],
                     body: Block { instrs, term: Box::new(Term::Ret(Arg::Var(3))) } };
                 for fused in [false, true] {
-                    let f = rt.fun_id(crate::images::mk_name(if fused { "paired" } else { "separate" }));
+                    let f = rt.fun_id_of(Obj::<crate::views::Name>::of_str(if fused { "paired" } else { "separate" }).borrow());
                     let mut p = flatten(f, code.clone(), &|_| None);
                     assert_eq!(matches!(p.ops[0], Op::ProjPair { .. }), !incremented);
                     if incremented { assert!(matches!(p.ops[1], Op::ProjInc { .. })); }
@@ -4795,7 +4788,7 @@ mod tests {
     }
 
     unsafe fn constant(n: &str) -> O {
-        unsafe { node(4, &[crate::images::mk_name(n), bx(0)]) }
+        unsafe { node(4, &[Obj::<crate::views::Name>::of_str(n).into_raw(), bx(0)]) }
     }
 
     #[test]
@@ -4969,12 +4962,12 @@ mod tests {
                 assert_eq!(result, head);
                 dec(result);
             }
-            let name = crate::images::mk_name("f");
-            assert!(rt.expr_is_app_of(head, name).unwrap());
-            assert!(rt.expr_is_app_of(nested, name).unwrap());
-            assert!(!rt.expr_is_app_of(app, name).unwrap());
-            assert!(!rt.expr_is_app_of(view, name).unwrap());
-            dec(name);
+            let name = Obj::<crate::views::Name>::of_str("f");
+            assert!(rt.expr_is_app_of(head, name.borrow().raw()).unwrap());
+            assert!(rt.expr_is_app_of(nested, name.borrow().raw()).unwrap());
+            assert!(!rt.expr_is_app_of(app, name.borrow().raw()).unwrap());
+            assert!(!rt.expr_is_app_of(view, name.borrow().raw()).unwrap());
+            drop(name);
             assert_eq!(ref_count(metadata), 1);
             assert_eq!(ref_count(head), 1);
             dec(outer); dec(view); dec(app);

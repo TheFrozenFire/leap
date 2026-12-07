@@ -138,7 +138,7 @@ impl ScopeOptions {
 fn find<'a, V>(mut tree: Ref<'a, lean::TreeImpl<lean::Name, V>>, key: Ref<'_, lean::Name>) -> Option<Ref<'a, V>> {
     loop {
         let lean::TreeImplView::Inner(node) = tree.view() else { return None };
-        match lean_rt::name::name_quick_cmp(key.erase(), node.k().erase()) {
+        match lean_rt::name::quick_cmp(key, node.k()) {
             std::cmp::Ordering::Less => tree = node.l(),
             std::cmp::Ordering::Greater => tree = node.r(),
             std::cmp::Ordering::Equal => return Some(node.v()),

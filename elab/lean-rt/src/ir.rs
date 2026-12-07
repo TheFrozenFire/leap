@@ -303,11 +303,39 @@ fn ty_of_code(c: u8) -> Ty {
     TYS[c as usize]
 }
 
+const MAX_PACKED_TABLES: usize = 64;
+static PACKED_TABLES: [std::sync::OnceLock<&'static [u8]>; MAX_PACKED_TABLES] = [const { std::sync::OnceLock::new() }; MAX_PACKED_TABLES];
+static PACKED_TABLE_LOCK: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+
+/// Register a mapped packed-signatures table for the rest of the process and return its handle.
+pub(crate) fn register_packed_signatures(bytes: &'static [u8]) -> u16 {
+    let mut count = PACKED_TABLE_LOCK.lock().unwrap();
+    for i in 0..*count {
+        if let Some(existing) = PACKED_TABLES[i].get()
+            && std::ptr::eq(existing.as_ptr(), bytes.as_ptr())
+            && existing.len() == bytes.len()
+        {
+            return i as u16;
+        }
+    }
+    let id = *count;
+    assert!(id < MAX_PACKED_TABLES, "too many packed signature tables");
+    PACKED_TABLES[id].set(bytes).expect("unused packed signature slot");
+    *count = id + 1;
+    id as u16
+}
+
+#[inline(always)]
+fn packed_slice(table: u16, offset: u32) -> &'static [u8] {
+    &PACKED_TABLES[table as usize].get().expect("packed signatures table")[offset as usize..]
+}
+
 #[derive(Clone)]
 enum HeadSource {
     Given,
     Held(Obj<lean::IrDecl>),
-    Image(Ref<'static, lean::IrDecl>, &'static [u8]),
+    Image(Ref<'static, lean::IrDecl>),
+    Packed { decl: Ref<'static, lean::IrDecl>, offset: u32, table: u16 },
 }
 
 /// A declaration signature decoded on first use. Imported declarations stay in their image;
@@ -325,13 +353,13 @@ impl Head {
 
     /// A validated declaration in a compacted image, which owns it for the process lifetime.
     pub(crate) fn from_image(source: Ref<'static, lean::IrDecl>) -> Self {
-        Self { source: HeadSource::Image(source, &[]), decoded: Default::default() }
+        Self { source: HeadSource::Image(source), decoded: Default::default() }
     }
 
-    /// [`Head::from_image`] with the declaration's signature packed at `packed` ([`DeclHead::unpack`]'s record), so
+    /// [`Head::from_image`] with the declaration's signature packed in `table` at `offset`, so
     /// that decoding it reads no page of the image.
-    pub(crate) fn from_image_packed(source: Ref<'static, lean::IrDecl>, packed: &'static [u8]) -> Self {
-        Self { source: HeadSource::Image(source, packed), decoded: Default::default() }
+    pub(crate) fn from_image_packed(source: Ref<'static, lean::IrDecl>, table: u16, offset: u32) -> Self {
+        Self { source: HeadSource::Packed { decl: source, offset, table }, decoded: Default::default() }
     }
 
     pub fn is_extern(&self) -> bool {
@@ -341,8 +369,8 @@ impl Head {
         match &self.source {
             HeadSource::Given => false,
             HeadSource::Held(d) => d.borrow().tag() != 0,
-            HeadSource::Image(_, packed) if !packed.is_empty() => packed[0] != 0,
-            HeadSource::Image(d, _) => d.tag() != 0,
+            HeadSource::Packed { table, offset, .. } => packed_slice(*table, *offset)[0] != 0,
+            HeadSource::Image(d) => d.tag() != 0,
         }
     }
 
@@ -351,7 +379,7 @@ impl Head {
         match &self.source {
             HeadSource::Given => None,
             HeadSource::Held(d) => Some(d.borrow()),
-            HeadSource::Image(d, _) => Some(*d),
+            HeadSource::Image(d) | HeadSource::Packed { decl: d, .. } => Some(*d),
         }
     }
 
@@ -369,7 +397,7 @@ impl Head {
                 decoded.name().mark_mt();
                 if let Some(body) = decoded.body() { body.mark_mt(); }
             }
-            HeadSource::Image(..) => {}
+            HeadSource::Image(_) | HeadSource::Packed { .. } => {}
         }
     }
 
@@ -380,8 +408,8 @@ impl Head {
     /// Decode the signature without storing it in `self.decoded`.
     fn decode_uncached(&self) -> DeclHead {
         match &self.source {
-            HeadSource::Image(d, packed) if !packed.is_empty() => DeclHead::unpack(packed, *d),
-            HeadSource::Image(d, _) => decode_lasting(*d),
+            HeadSource::Packed { decl, offset, table } => DeclHead::unpack(packed_slice(*table, *offset), *decl),
+            HeadSource::Image(d) => decode_lasting(*d),
             HeadSource::Held(d) => decode_head(d.borrow()),
             HeadSource::Given => unreachable!("a given head is always decoded"),
         }

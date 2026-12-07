@@ -55,11 +55,6 @@ impl Part {
     /// Whether an object starts at offset `off`.
     fn starts(&self, off: usize) -> bool { self.starts[off / 8 / 64] & (1 << (off / 8 % 64)) != 0 }
 
-    fn bytes(&self) -> &[u8] {
-        // SAFETY: `len` is at most the words' size in bytes, and any byte pattern is a valid `u8`.
-        unsafe { std::slice::from_raw_parts(self.words.as_ptr() as *const u8, self.len) }
-    }
-
     /// Where the part's bytes are.
     fn at(&self) -> usize { self.words.as_ptr() as usize }
 }

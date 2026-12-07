@@ -270,7 +270,11 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
             let (acc, input) = unsafe { (Obj::from_raw(a[0] as O), Obj::from_raw(a[1] as O)) };
             Some(crate::prims::json::string_body(acc, input).into_raw() as u64)
         }
-        Bi::NameStr | Bi::NameNum => Some(crate::name::name_node(a[0] as O, a[1] as O, if bi == Bi::NameStr { 1 } else { 2 }) as u64),
+        Bi::NameStr | Bi::NameNum => {
+            // SAFETY: the builtin hands over a `Name` and a `Str` or `Nat`.
+            let (p, c) = unsafe { (Obj::from_raw(a[0] as O).cast(), Obj::from_raw(a[1] as O)) };
+            Some(unsafe { if bi == Bi::NameStr { crate::name::str_node(p, c.cast()) } else { crate::name::num_node(p, c.cast()) } }.into_raw() as u64)
+        }
         Bi::Add(b) => Some(mask(b, a[0].wrapping_add(a[1]))),
         Bi::Sub(b) => Some(mask(b, a[0].wrapping_sub(a[1]))),
         Bi::Mul(b) => Some(mask(b, a[0].wrapping_mul(a[1]))),

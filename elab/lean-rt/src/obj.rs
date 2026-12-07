@@ -635,12 +635,21 @@ pub unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
     unsafe { let o = raw_alloc(sz); init_ctor(o, tag, num_objs, sz); o }
 }
 
-/// A persistent constructor for process-lifetime, context-independent caches. Fields consume their values as in `alloc_ctor`.
+/// A persistent 2-field constructor with one `u64` scalar for process-lifetime, context-independent caches.
 /// Not counted: whether a cache already holds an object depends on what the process did before, and the cache is the
 /// runtime's own, not an allocation of the Lean code it serves.
-pub unsafe fn alloc_cached_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
-    let sz = align8(8 + 8 * num_objs + scalar_sz);
-    unsafe { let o = permanent_alloc(sz); init_ctor(o, tag, num_objs, sz); (*o).rc = 0; o }
+pub fn cached_ctor_u64(tag: u8, a: Ref<'static>, b: Ref<'static>, scalar: u64) -> Ref<'static> {
+    let sz = align8(8 + 16 + 8);
+    let o = unsafe {
+        let o = permanent_alloc(sz);
+        init_ctor(o, tag, 2, sz);
+        (*o).rc = 0;
+        ctor_set(o, 0, a.0);
+        ctor_set(o, 1, b.0);
+        *(ctor_scalar(o, 2, 0) as *mut u64) = scalar;
+        o
+    };
+    Ref(o, std::marker::PhantomData)
 }
 
 #[inline(always)]
@@ -784,6 +793,11 @@ pub fn mk_cached_string(s: &str) -> O {
         (*o).rc = 0;
         o
     }
+}
+
+/// A persistent string in immutable-cache storage, borrowed for the rest of the process.
+pub fn cached_string(s: &str) -> Ref<'static> {
+    Ref(mk_cached_string(s), std::marker::PhantomData)
 }
 
 /// The bytes of a string object, without the terminator.
@@ -1540,6 +1554,11 @@ impl Drop for Root {
 #[derive(Clone, Copy)]
 pub struct Persistent(Ref<'static>);
 
+// SAFETY: a `Persistent` points into permanent immutable storage (a mapped image or static literal)
+// whose reference count is never mutated.
+unsafe impl Send for Persistent {}
+unsafe impl Sync for Persistent {}
+
 impl Persistent {
     /// `o` when it is persistent, which reads its header.
     pub fn of(o: Ref<'static>) -> Option<Self> { o.is_persistent().then_some(Self(o)) }
@@ -1549,8 +1568,8 @@ impl Persistent {
     ///
     /// # Safety
     /// `o` is an object of a mapped image, whose objects are persistent.
-    pub(crate) unsafe fn image(o: O) -> Self {
-        Self(Ref(o, std::marker::PhantomData))
+    pub(crate) unsafe fn image_ref(o: Ref<'static>) -> Self {
+        Self(o)
     }
     /// The object.
     pub fn get(self) -> Ref<'static> { self.0 }
@@ -2596,8 +2615,7 @@ mod tests {
     #[test]
     fn cached_names_preserve_layout_uncounted_while_scratch_chunks_are_reclaimed() {
         std::thread::spawn(|| {
-            use crate::name::{mk_cached_name_str, mk_cached_name_num, mk_name_str, mk_name_num, name_hash_raw};
-            use crate::interp::name_of;
+            use crate::name::{anonymous, cached_name_num, cached_name_str, eq, hash, mk_num, mk_str};
             assert_eq!(small_object_reserved(), 0);
             let mut saved = Vec::new();
             for i in 0..8192 {
@@ -2607,25 +2625,24 @@ mod tests {
                     _ => "long".repeat(160),
                 };
                 let start = heartbeats();
-                let cached = mk_cached_name_str(bx(0), &text);
+                let cached = cached_name_str(anonymous(), &text);
                 // The runtime's own cache is not counted.
                 assert_eq!(heartbeats() - start, 0);
-                let ordinary = mk_name_str(bx(0), &text);
-                unsafe {
-                    assert!(crate::name::eq(name_of(cached), name_of(ordinary)));
-                    assert_eq!(name_hash_raw(cached), name_hash_raw(ordinary));
-                    assert_eq!(ref_count(cached), 0);
-                    assert_eq!(ref_count(ctor_get(cached, 1)), 0);
-                    assert_eq!(str_bytes(ctor_get(cached, 1)), text.as_bytes());
-                    assert_eq!(tag(ctor_get(cached, 1)), STRING);
-                }
-                dec(ordinary);
+                let ordinary = mk_str(Obj::<crate::views::Name>::anonymous_impl(), &text);
+                assert!(eq(cached, ordinary.borrow()));
+                assert_eq!(hash(cached), hash(ordinary.borrow()));
+                assert_eq!(cached.ref_count(), 0);
+                let field = cached.erase().field(1);
+                assert_eq!(field.ref_count(), 0);
+                assert_eq!(field.str().as_bytes(), text.as_bytes());
+                assert_eq!(field.tag(), STRING);
+                drop(ordinary);
                 let start = heartbeats();
-                let cached_num = mk_cached_name_num(cached, i);
+                let cached_num = cached_name_num(cached, i);
                 assert_eq!(heartbeats() - start, 0);
-                let ordinary_num = mk_name_num(cached, i);
-                assert!(crate::name::eq(name_of(cached_num), name_of(ordinary_num)));
-                dec(ordinary_num);
+                let ordinary_num = mk_num(cached.to_owned(), i as u64);
+                assert!(eq(cached_num, ordinary_num.borrow()));
+                drop(ordinary_num);
                 saved.push(cached_num);
             }
             let released = FREE.with(|f| unsafe { release_empty_chunks(&mut *f.get()) });

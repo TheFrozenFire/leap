@@ -48,7 +48,7 @@ impl FunctionIndex {
     }
 
     #[inline]
-    pub(crate) fn find_hashed<H: Host>(&self, hash: u64, fns: &Functions<H>, mut matches: impl FnMut(Ref<'static, crate::views::Name>) -> bool) -> Option<u32> {
+    pub(crate) fn find_hashed<H: Host>(&self, hash: u64, fns: &Functions<H>, mut matches: impl FnMut(Ref<'_, crate::views::Name>) -> bool) -> Option<u32> {
         if self.slots.is_empty() { return None; }
         let mask = self.slots.len() - 1;
         let mut i = hash as usize & mask;
@@ -232,6 +232,7 @@ impl Cache {
             || dir.rows.iter().any(|r| r.signature as usize >= signatures.len())
         { return Ok(None); }
         // Keep the linked directory private until all its rows have been validated.
+        let sig_table = crate::ir::register_packed_signatures(signatures);
         let mut functions = Vec::with_capacity(n);
         let mut name_hashes = Vec::with_capacity(n);
         let mut row_sig_offsets = Vec::with_capacity(n);
@@ -249,8 +250,7 @@ impl Cache {
                 Binding::Alias(_) | Binding::Expand(_) => return Ok(None),
             };
             // These immutable mappings outlive the interpreter.
-            let packed = &signatures[signature as usize..];
-            functions.push(Fun::new(name, Some(Head::from_image_packed(source, packed)), kind, host));
+            functions.push(Fun::new(name, Some(Head::from_image_packed(source, sig_table, signature)), kind, host));
             name_hashes.push(name_hash);
             row_sig_offsets.push(signature);
         }

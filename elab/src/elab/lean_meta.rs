@@ -88,9 +88,9 @@ use crate::core::Core;
 use crate::meta::{R, err};
 use crate::name::Name;
 use crate::syntax::Syntax as Stx;
-use lean_rt::images::{Images, mk_name};
+use lean_rt::images::Images;
 use lean_rt::interp::{Host, Own, Rt, Trap};
-use lean_rt::name::{NameKey, name_string};
+use lean_rt::name::{NameKey, to_string as name_string};
 use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
 
@@ -1699,7 +1699,7 @@ impl<C: Core> Meta<C> {
         // Hashing an image is once per file on a machine (`image-hashes`), uncharged as compiling native code is.
         // An artifact image's IR is its artifact's, which its hash names.
         let hashed: Vec<[u8; 32]> = crate::instr::uncharged(|| im.modules().iter().map(|m| {
-            artifact_ir_hash(&lean_rt::name::name_string(m.name))
+            artifact_ir_hash(&name_string(m.name))
                 .unwrap_or_else(|| hashes.hash(&m.path).unwrap_or_else(|e| panic!("{}: {e}", m.path.display())))
         }).collect());
         hashes.save();
@@ -1714,7 +1714,7 @@ impl<C: Core> Meta<C> {
             let lib = crate::instr::uncharged(|| toolchain_library(path, &mut hashes, mode == NativeMode::Profile));
             hashes.save();
             let images: FxHashMap<NameKey, lean_rt::native::Image> = im.modules().iter().zip(&prepared).map(|(m, p)| {
-                (NameKey(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin })
+                (NameKey::of(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin })
             }).collect();
             let mut image = |n: Ref<lean_rt::views::Name>| images.get(&NameKey::of(n)).map(|p| lean_rt::native::ModuleSource::Image(lean_rt::native::Image { hash: p.hash, begin: p.begin }));
             let before = lean_rt::native::resident();
@@ -1753,13 +1753,13 @@ impl<C: Core> Meta<C> {
             .collect();
         TERM_ELAB_KINDS.with(|t| {
             let core = &rt.host.core_modules;
-            t.borrow_mut().extend(rt.host.terms.iter().filter(|(_, es)| es.iter().any(|e| e.2 != usize::MAX && !core.contains(&e.2))).map(|(k, _)| name_string(k.0)));
+            t.borrow_mut().extend(rt.host.terms.iter().filter(|(_, es)| es.iter().any(|e| e.2 != usize::MAX && !core.contains(&e.2))).map(|(k, _)| name_string(k.name())));
         });
         TERM_ELAB_KIND_CACHE.with(|c| c.borrow_mut().clear());
         rt.host.im = im;
         // `getCurrNamespace` takes the context and state, the others an argument too.
         let methods = [("expandMacro?", 3), ("getCurrNamespace", 2), ("hasDecl", 3), ("resolveNamespace", 3), ("resolveGlobalName", 3)]
-            .map(|(m, arity)| Obj::closure_of(rt.fun_id(mk_name(&format!("leap.macro.{m}"))), arity, Vec::new()));
+            .map(|(m, arity)| Obj::closure_of(rt.fun_id_of(Obj::<lean_rt::views::Name>::of_str(&format!("leap.macro.{m}")).borrow()), arity, Vec::new()));
         let methods = Obj::ctor(0, methods, 0);
         methods.mark_persistent();
         rt.host.macro_methods = methods;
@@ -1995,7 +1995,7 @@ impl<C: Core> Meta<C> {
             .collect();
         self.rt.host.macros = table;
         // Lean's own macros run interpreted are reported as its core tactics are.
-        let label = format!("macro {}", name_string(kind.0));
+        let label = format!("macro {}", name_string(kind.name()));
         for (f, core, builtin) in fns {
             if let Some(e) = self.core_run(core, &label, |me| me.expand_one(f, stx.clone()))? {
                 let decl = (!builtin).then(|| self.decl_name(f));
@@ -2020,7 +2020,7 @@ impl<C: Core> Meta<C> {
         let fs: Vec<u32> = self.applicable(table, &t, kind).into_iter().filter(|f| !lean.contains(f)).collect();
         for &f in &fs {
             if let Some(e) = t.get(&kind).and_then(|es| es.iter().find(|e| e.0 == f)) {
-                assert!(e.2 != usize::MAX && !self.rt.host.core_modules.contains(&e.2), "meta layer: a core elaborator of {} selected", name_string(kind.0));
+                assert!(e.2 != usize::MAX && !self.rt.host.core_modules.contains(&e.2), "meta layer: a core elaborator of {} selected", name_string(kind.name()));
             }
         }
         match table {
@@ -3886,20 +3886,20 @@ fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
         }
     }
     let mut differing = Vec::new();
-    fn name(v: &serde_json::Value) -> O {
-        v.as_array().expect("a name").iter().fold(lean_rt::obj::bx(0), |n, c| match c {
-            serde_json::Value::String(s) => lean_rt::name::mk_name_str(n, s),
-            c => lean_rt::name::mk_name_num(n, c.as_u64().expect("a name component") as usize),
+    fn name(v: &serde_json::Value) -> Obj<lean_rt::views::Name> {
+        v.as_array().expect("a name").iter().fold(Obj::<lean_rt::views::Name>::anonymous_impl(), |n, c| match c {
+            serde_json::Value::String(s) => lean_rt::name::mk_str(n, s),
+            c => lean_rt::name::mk_num(n, c.as_u64().expect("a name component")),
         })
     }
     for (_, stock, ours) in &pairs {
         let (s, o) = (name(stock), name(ours));
-        let Some(theirs) = heads.get(&name_string(s)) else { continue };
-        let (f, g) = (rt.fun_id(s), rt.fun_id(o));
+        let Some(theirs) = heads.get(&name_string(s.borrow())) else { continue };
+        let (f, g) = (rt.fun_id_of(s.borrow()), rt.fun_id_of(o.borrow()));
         let same = rt.fns[g as usize].head.as_ref().is_some_and(|h| {
             h.ret == theirs.1 && h.params.len() == theirs.0.len() && h.params.iter().zip(&theirs.0).all(|(p, (ty, borrow))| p.ty == *ty && p.borrow == *borrow)
         });
-        if same { rt.export(f, g); } else { differing.push(name_string(s)); }
+        if same { rt.export(f, g); } else { differing.push(name_string(s.borrow())); }
     }
     if !differing.is_empty()
         && (std::env::var_os("LEAP_TRACE_META").is_some() || std::env::var_os("LEAP_VERBOSE").is_some())

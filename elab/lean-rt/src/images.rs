@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use rustc_hash::FxHashMap;
 
 pub struct Module {
-    pub name: O,
+    pub name: Ref<'static, crate::views::Name>,
     pub ir: Region,
     pub ir_sig: Option<Region>,
     /// `.olean`, `.olean.server`, `.olean.private`, once loaded.
@@ -47,9 +47,6 @@ pub struct Provided {
 pub type ImageEntries = FxHashMap<Arc<str>, Vec<(usize, [Option<Persistent>; 2])>>;
 
 struct Directory(ImageEntries);
-// SAFETY: each non-null entry points into a permanent image mapping.
-unsafe impl Send for Directory {}
-unsafe impl Sync for Directory {}
 
 struct MappedImages {
     modules: Vec<Module>,
@@ -99,8 +96,7 @@ impl Images {
     pub fn modules(&self) -> &[Module] { &self.mapped.modules }
     /// The name of module `i`, an object of its image.
     pub fn module_name(&self, i: usize) -> Ref<'static, crate::views::Name> {
-        // SAFETY: a mapped image's objects are persistent, and a module's name is a `Name`.
-        unsafe { Ref::from_raw(self.mapped.modules[i].name).cast() }
+        self.mapped.modules[i].name
     }
 
     /// Changes when another immutable object region is mapped.
@@ -157,7 +153,7 @@ impl Images {
             let slot = &mut rows.last_mut().unwrap().1[side];
             if slot.is_none() {
                 // SAFETY: `pair.field(1)` belongs to the permanent mapped image `root`.
-                *slot = Some(unsafe { Persistent::image(pair.field(1).raw()) });
+                *slot = Some(unsafe { Persistent::image_ref(pair.field(1)) });
             }
         }
     }
@@ -290,9 +286,7 @@ impl Images {
     pub fn entry_at(r: &Region, offset: u64) -> Option<Persistent> {
         let offset = usize::try_from(offset).ok()?;
         // The first object follows the region header and root word. An array includes its two size words.
-        if offset < 96 || offset % 8 != 0 || offset.checked_add(24)? > r.size { return None; }
-        // SAFETY: `(r.begin + offset)` is an aligned object inside permanent mapped region `r`.
-        Some(unsafe { Persistent::image(std::ptr::with_exposed_provenance_mut(r.begin + offset)) })
+        r.persistent_at(offset, 24)
     }
 
     /// Install persistent entry arrays into the image directory before sharing images across threads.
@@ -372,7 +366,7 @@ impl Images {
                     Some((parts, cold, _)) => (OnceLock::from(parts), cold),
                     None => (OnceLock::new(), None),
                 };
-                modules.push(Module { name: n.raw(), ir, ir_sig, olean, cold_olean, path, ir_olean: OnceLock::new(), ir_provided });
+                modules.push(Module { name: n, ir, ir_sig, olean, cold_olean, path, ir_olean: OnceLock::new(), ir_provided });
             }
         }
         Ok(modules)
@@ -434,15 +428,6 @@ fn module_parts(path: &std::path::Path) -> Result<[Region; 3], region::Error> {
     let b = region::read(&path.with_extension("olean.server"), &[a])?;
     let c = region::read(&path.with_extension("olean.private"), &[a, b])?;
     Ok([a, b, c])
-}
-
-/// A name object built from a dotted string (components without dots).
-pub fn mk_name(s: &str) -> O {
-    let mut n = bx(0);
-    for c in s.split('.') {
-        n = crate::name::mk_name_str(n, c);
-    }
-    n
 }
 
 #[cfg(test)]

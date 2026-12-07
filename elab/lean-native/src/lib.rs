@@ -5,7 +5,6 @@
 pub mod emit;
 
 use lean_rt::images::Images;
-use lean_rt::name::name_string;
 use lean_rt::obj::*;
 use lean_rt::views::IrDecl;
 use std::path::{Path, PathBuf};
