@@ -3095,67 +3095,89 @@ impl Ref<'_> {
 /// the object ([`ExternalEntry::field_of`]): the entry lets its fields go only once it holds the object's last reference,
 /// or when the host retires the object ([`ExternalEntry::retire`]); dropping an entry whose object others hold leaks
 /// them. The host rewrites the object's kind and data words while other threads may hold it, with release stores that
-/// [`external_kind`] acquires.
+/// [`external_kind`] acquires. Five words: the object, its low bit set once the object no longer carries the entry's
+/// fields ([`ExternalEntry::move_to`], [`ExternalEntry::retire`]), and the fields, 0 for one not set (handle tables
+/// hold one entry per term).
 pub struct ExternalEntry {
-    object: Obj,
-    fields: [Option<Obj>; EXTERNAL_FIELD_COUNT],
-    /// Whether the object carries this entry's fields: until [`ExternalEntry::move_to`] gives it another entry or
-    /// [`ExternalEntry::retire`] retires it.
-    carries: bool,
+    object: std::ptr::NonNull<Header>,
+    fields: [O; EXTERNAL_FIELD_COUNT],
 }
+
+const MOVED: usize = 1;
+const _: () = assert!(std::mem::size_of::<Option<ExternalEntry>>() == 8 * (1 + EXTERNAL_FIELD_COUNT));
 
 impl ExternalEntry {
     /// A new object of kind word `kind` and data word `data`, standing for a constructor of tag `tag`, with no fields.
     pub fn new(kind: usize, data: usize, tag: usize) -> Self {
         // SAFETY: a fresh object, carrying no fields.
-        let object = unsafe { Obj::from_raw(alloc_external_fields(kind, data, tag)) };
-        Self { object, fields: Default::default(), carries: true }
+        let object = unsafe { alloc_external_fields(kind, data, tag) };
+        Self { object: std::ptr::NonNull::new(object).expect("an allocated object"), fields: [std::ptr::null_mut(); EXTERNAL_FIELD_COUNT] }
+    }
+    #[inline(always)]
+    fn ptr(&self) -> O {
+        self.object.as_ptr().map_addr(|a| a & !MOVED)
+    }
+    #[inline(always)]
+    fn carries(&self) -> bool {
+        self.object.as_ptr() as usize & MOVED == 0
+    }
+    fn set_moved(&mut self) {
+        let moved = self.object.as_ptr().map_addr(|a| a | MOVED);
+        self.object = std::ptr::NonNull::new(moved).expect("a tagged object");
     }
     #[inline(always)]
     pub fn object(&self) -> Ref<'_> {
-        self.object.borrow()
+        Ref(self.ptr(), std::marker::PhantomData)
     }
     /// Whether the entry holds the object's only reference.
     #[inline(always)]
     pub fn is_unused(&self) -> bool {
-        self.object.borrow().is_sole_reference()
+        self.object().is_sole_reference()
     }
     /// Field `i` of `object`, the entry's, once set: borrowed as long as the object.
     #[inline(always)]
     pub fn field_of<'a>(&self, object: Ref<'a>, i: usize) -> Option<Ref<'a>> {
-        assert!(object.same(self.object.borrow()), "a field of another entry's object");
-        let v = self.fields.get(i)?.as_ref()?;
+        assert!(object.0 == self.ptr(), "a field of another entry's object");
+        let v = *self.fields.get(i)?;
         // The entry keeps `v` while `object` lives (see the type).
-        Some(Ref(v.0, std::marker::PhantomData))
+        (!v.is_null()).then_some(Ref(v, std::marker::PhantomData))
     }
     /// Own `v` as field `i` (below `EXTERNAL_FIELD_COUNT`, not set yet), which the object carries from now on (unless
     /// it is shared between threads: `set_external_field`).
     pub fn set_field(&mut self, i: usize, v: Obj) {
-        assert!(self.fields[i].is_none(), "setting a field twice");
-        if self.carries {
+        assert!(self.fields[i].is_null(), "setting a field twice");
+        let v = v.into_raw();
+        if self.carries() {
             // SAFETY: the entry's object, which carries a field the entry owns.
-            unsafe { set_external_field(self.object.0, i, v.0) };
+            unsafe { set_external_field(self.ptr(), i, v) };
         }
-        self.fields[i] = Some(v);
+        self.fields[i] = v;
+    }
+    /// The entry's fields, which it no longer owns.
+    fn release_fields(&mut self) -> [Option<Obj>; EXTERNAL_FIELD_COUNT] {
+        let fields = std::mem::replace(&mut self.fields, [std::ptr::null_mut(); EXTERNAL_FIELD_COUNT]);
+        fields.map(|f| (!f.is_null()).then_some(Obj(f, std::marker::PhantomData)))
     }
     /// The fields of an unused entry ([`ExternalEntry::is_unused`]), which the object stops carrying.
     pub fn take_fields(&mut self) -> [Option<Obj>; EXTERNAL_FIELD_COUNT] {
         assert!(self.is_unused(), "taking the fields of an object others hold");
         self.uncarry();
-        std::mem::take(&mut self.fields)
+        self.release_fields()
     }
     /// Give the object to a new entry, without fields, its kind and data words `kind` and `data`. This entry keeps its
     /// fields, which the object no longer carries, and its reference.
     pub fn move_to(&mut self, kind: usize, data: usize) -> ExternalEntry {
-        assert!(self.carries, "moving an object this entry no longer has");
+        assert!(self.carries(), "moving an object this entry no longer has");
         self.uncarry();
-        self.carries = false;
+        self.set_moved();
+        let o = self.ptr();
+        inc(o);
         // SAFETY: an external object's words, which every reader loads atomically.
         unsafe {
-            external_word_at(self.object.0, layout::EXTERNAL_DATA).store(data, Ordering::Relaxed);
-            external_word_at(self.object.0, layout::EXTERNAL_KIND).store(kind, Ordering::Release);
+            external_word_at(o, layout::EXTERNAL_DATA).store(data, Ordering::Relaxed);
+            external_word_at(o, layout::EXTERNAL_KIND).store(kind, Ordering::Release);
         }
-        ExternalEntry { object: self.object.clone(), fields: Default::default(), carries: true }
+        ExternalEntry { object: std::ptr::NonNull::new(o).expect("the entry's object"), fields: [std::ptr::null_mut(); EXTERNAL_FIELD_COUNT] }
     }
     /// Retire the object, when it is still this entry's: it carries nothing from now on, its tag neither, and its kind
     /// word becomes `kind`. The fields, which the entry no longer owns.
@@ -3163,29 +3185,32 @@ impl ExternalEntry {
     /// # Safety
     /// No borrow of a field ([`ExternalEntry::field_of`]) outlives the call.
     pub unsafe fn retire(&mut self, kind: usize) -> [Option<Obj>; EXTERNAL_FIELD_COUNT] {
-        if self.carries {
+        if self.carries() {
+            let o = self.ptr();
             // SAFETY: the entry's object, whose words every reader loads atomically; one shared between threads
             // carries nothing (`mark_mt`).
             unsafe {
-                if !is_mt(self.object.0) { retire_external_fields(self.object.0); }
-                external_word_at(self.object.0, layout::EXTERNAL_KIND).store(kind, Ordering::Release);
+                if !is_mt(o) { retire_external_fields(o); }
+                external_word_at(o, layout::EXTERNAL_KIND).store(kind, Ordering::Release);
             }
-            self.carries = false;
+            self.set_moved();
         }
-        std::mem::take(&mut self.fields)
+        self.release_fields()
     }
     fn uncarry(&mut self) {
+        let o = self.ptr();
         // SAFETY: the entry's object; one shared between threads carries nothing (`mark_mt`).
-        if self.carries && !unsafe { is_mt(self.object.0) } { unsafe { clear_external_fields(self.object.0) } }
+        if self.carries() && !unsafe { is_mt(o) } { unsafe { clear_external_fields(o) } }
     }
 }
 
 impl Drop for ExternalEntry {
     fn drop(&mut self) {
         self.uncarry();
-        if !self.is_unused() {
-            // Borrows of the fields may last as long as the object, which others hold.
-            std::mem::forget(std::mem::take(&mut self.fields));
+        if self.is_unused() {
+            drop(self.release_fields());
         }
+        // Otherwise the fields stay: borrows of them may last as long as the object, which others hold.
+        dec(self.ptr());
     }
 }
