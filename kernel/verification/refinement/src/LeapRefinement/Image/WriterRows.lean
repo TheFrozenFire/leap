@@ -77,14 +77,20 @@ structure WriterRows (input : Kernel.parse.Input) (r : ImageRows) : Prop where
   count : r.count = input.count.val
   registry : r.registry = none
 
-/-- The fresh branch of `encode`, under the premises of `FreshWriter`, writes a stream that `decode` reads as the
-rows it encoded from its input. This is the writer's half of the flat external-bytes premise (`discharge.md`,
-"image `decode` on a written stream"). -/
+/-- Every name text of the input is UTF-8: each display string, and each string component of a name key. Rust
+guarantees it by the type `str`, which the extraction represents as bytes. -/
+def NamesUTF8 (input : Kernel.parse.Input) : Prop :=
+  (∀ i s, arenaCell input.env.names i = some s → (displayView s).isSome) ∧
+  (∀ i k, arenaCell input.env.name_keys i = some k → (keyView k).isSome)
+
+/-- The fresh branch of `encode` with an empty bootstrap registry, under the premises of `FreshWriter` other than its
+directory-checks hypothesis (which `encode_dir_checks` discharges) and with UTF-8 names, writes a stream that
+`decode` reads as the rows it encoded from its input. -/
 def WriterDecodes : Prop :=
   ∀ {W : Type} (wi : Kernel.core.io.write.Write W) (si : Kernel.core.io.seek.Seek W) (abs : W → FileSink)
     (input : Kernel.parse.Input) (source : U64 × U64) (w0 w : W) {fp : U64},
     SinkFollows wi si abs → UncachedReadLaw → DeclVisitLaw →
-    _root_.flat.fingerprint = Result.ok fp → WriterInputOK input → ArenaFamilies input →
+    _root_.flat.fingerprint = Result.ok fp → WriterInputOK input → ArenaFamilies input → NamesUTF8 input →
     Kernel.snapshot.encode.shared_base_image input = Result.ok none →
     Kernel.snapshot.encode.encode wi si input (Slice.from [] (by simp)) source w0 = Result.ok (.Ok w) →
     ∃ r, decode (formatOf source fp) (bytesOfL (abs w).bytes) = some r ∧ WriterRows input r
