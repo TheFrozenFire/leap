@@ -93,7 +93,7 @@ inductive T : Type
          (((E₀.snoc (.inductive I)).get (.there st₂.head)).block.paramType st₂.levels st₂.params q)
    ```
    together with `defeqNoRec_subst_congr` / `typeEqNoRec_subst_congr` (substituting `DefeqNoRec`-equal parameters into a well-typed predecessor expression/type gives `DefeqNoRec`/`TypeEqNoRec`-equal results) and `NestedStateValid₀.of_stateEqNoRec` (data-level transport on the shared `sig`/`sort`/`levels`).
-2. Relax `NestedCtorValid.{targetNoHere, recTeleNoHere, recIdxNoHere}` unconditionally (no `byDefeq : Bool` switch) from syntactic `=` to `DefeqNoRec` / `TypeEqNoRec` in the ordinary / recursive-prefix context (`targetNoHere` and `recIdxNoHere` with existential type `∃ ti₀ T, DefeqNoRec ...` / `∃ r₀ T, DefeqNoRec ...`, matching `ordNonChild`, `:319-324`; `recTeleNoHere` keeping its `avoidsVar` conjunct), and relax `NestedRecTargetMatches`, `NestedZeroGraph.{injective, rank}` (uniformly on **both** `.inl s₁` and `.inr a₁` container-family clauses), `NestedOrdEdgeBacked`, `NestedRecEdgeBacked`, `NestedIhChild`, and `haux` from `=` to `StateEqNoRec`. Keep `NestedSupported₀` free of `EnvWF E₀` via `StateEqNoRec.nctors_eq` cast-based indexing of `hvalid k` in `NestedZeroGraph.rank` and `NestedIhChild`. Only primary `NestedSupported₀.recIdxNoHere` (`:685-688`, for `I`'s own primary constructors) stays exact `=`. Move the three pure-`Metalean` lemmas `levelRel_of_eval_eq`, `levelOk_of_eval_eq`, and `nestedSupported₀_of_positive_states` (restated for the relaxed form) from `L/Check/NestedSetSupported.lean` into `M/Typing/NestedSupported.lean`.
+2. Relax `NestedCtorValid.{targetNoHere, recTeleNoHere, recIdxNoHere}` unconditionally from syntactic `=` to `DefeqNoRec` / `TypeEqNoRec` in the ordinary / recursive-prefix context (`targetNoHere` and `recIdxNoHere` with existential type `∃ ti₀ T, DefeqNoRec ...` / `∃ r₀ T, DefeqNoRec ...`, matching `ordNonChild`, `:319-324`; `recTeleNoHere` keeping its `avoidsVar` conjunct), and relax `NestedRecTargetMatches`, `NestedZeroGraph.{injective, rank}` (uniformly on **both** `.inl s₁` and `.inr a₁` container-family clauses), `NestedOrdEdgeBacked`, `NestedRecEdgeBacked`, `NestedIhChild`, and `haux` from `=` to `StateEqNoRec`. Keep `NestedSupported₀` free of `EnvWF E₀` via `StateEqNoRec.nctors_eq` cast-based indexing of `hvalid k` in `NestedZeroGraph.rank` and `NestedIhChild`. Only primary `NestedSupported₀.recIdxNoHere` (`:685-688`, for `I`'s own primary constructors) stays exact `=`. Move the three pure-`Metalean` lemmas `levelRel_of_eval_eq`, `levelOk_of_eval_eq`, and `nestedSupported₀_of_positive_states` (restated for the relaxed form) from `L/Check/NestedSetSupported.lean` into `M/Typing/NestedSupported.lean`.
 3. Update `M/SetSemantics/Consistency/NestedInductive.lean` (4 `choose_spec`/`obtain` rewrite sites `:1005, 1019, 1046, 2120`, `SemTele.mem_pi_of_proj_eq_reachable`, and reachable-prefix restructuring of `hrecTeleProj`/`hrecReachIff` at `:2113-2160`), `NestedZero.lean` (14 `NoHere` rewrite sites, `InstOf_eq_of_stateEqNoRec`, and the `hSk ▸` / `haux ▸` data-transport sites), and `NestedModel.lean` (1 `haux ▸` site). Both `NestedInductive.lean` and `NestedZero.lean` already have term-level `soundness_noRec` (`M/SetSemantics/Soundness/NoRec.lean:257`; *read*) alongside `typeEq_noRec_denote` (`:432`). Do **not** repair the unreachable Lean value kernel (`M/Checker/Value/NestedSound.lean` / `CheckSound.lean` / `RawSound.lean` / `Main.lean`): delete `verifyZeroRanks_sound` and follow the compiler upward through the broken value-kernel stream/nested-zero theorems (keeping `punitEnv` and general helpers untouched), delete part 3 of `L/Check/NestedSetSupported.lean` (`nestedStateValid₀_of_famAx`, `nested_block_admit_and_setSupported`, replaced by 1c; parts 1–2 stay as M3 quarry), keep & update `L/Check/ConcreteWitnesses.lean` (proof body only, preserving the concrete `Tree` inhabitant of `NestedSupported₀`), and record the signed contract-inventory change in `audit/contracts/PENDING.md`.
 
 **Why no new metatheory is needed to produce the `DefeqNoRec` conversions in N4, N5, and N8(b):** `exprDenotes_unique_defeq_gen` (`L/Nbe/Sound/SpinesAndCheckRules.lean:241-262`; *read*) is proved only for the full rule set `.all` (via `Defeq.uniqTy` and `Defeq.ind_inj`), not directly for `.noRec`. We do **not** apply it in `E₀.snoc (.inductive I)`! Instead, we apply it in the **public family-axiom world `axEnv E₀ I`** (IT 2), which is a full well-formed Metalean environment (`EnvWF (axEnv E₀ I)`) where `I`'s formers are axioms (no recursor for `I` exists!), so `.all` already applies and gives `axEnv E₀ I [Γ_fam] ⊢ lhs_fam ≡ rhs_fam : ty_fam`. Applying IT 3's already-proved **`famAxTarget_to_noRec`** (`L/Check/FamAxBridge.lean:1240-1246`; *read*, `axInst_sound`) to that derivation yields `DefeqNoRec E₀ I (substFamAxCtxM T.toFamMap Γ_fam) (primMap lhs_fam) (primMap rhs_fam) (primMap ty_fam)` in one step — zero new `.noRec` metatheory needed.
@@ -152,7 +152,7 @@ def ULevel.ofRaw : RawUniv → ULevel
   | .imax a b => .imax (ofRaw a) (ofRaw b)
   | .param n => .param n
 
-/-- Syntactic universe substitution used by δ-exposure on `OpenTerm`. -/
+/-- Syntactic universe substitution used as the baseline before `LvlMapEq` in δ-exposure. -/
 def ULevel.subst (ps : List Name) (us : List ULevel) : ULevel → ULevel
   | .zero => .zero
   | .succ l => .succ (l.subst ps us)
@@ -161,35 +161,42 @@ def ULevel.subst (ps : List Name) (us : List ULevel) : ULevel → ULevel
   | .param n => match ps.idxOf? n with
     | some i => us[i]?.getD (.param n)
     | none => .param n
-
-/-- Kernel positivity check on a level tree (`inductive.rs` / `level_ast.rs`). -/
-def ULevel.isPositive : ULevel → Bool
-  | .succ _ => true
-  | .max a b => a.isPositive || b.isPositive
-  | .imax _ b => b.isPositive
-  | .zero | .param _ => false
 ```
 
-To avoid the negative `priv_fresh` lookup (`priv a ∉ rows₀`) of `BlockSyntaxCore`, opened and expanded trees in the syntactic layout use `SessionHead` (`.name n` | `.priv a`), so private auxiliary families `.priv a` are structurally disjoint from every host row name in every host `P`.
+To avoid the negative `priv_fresh` lookup (`priv a ∉ rows₀`) of `BlockSyntaxCore`, opened and expanded trees are parameterized over an abstract head type `Hd` (`OpenTermH Hd`), instantiated at `SessionHead` (`.name n` | `.priv a`) for discovery/walks (`OpenTerm`) and at `GenHead` (adding private constructors and recursors) for generation/restoration (§1.3). Private auxiliary heads are structurally disjoint from every host row name in every host `P`. The variable operations (`mapVars`, `shift`, `substOne`, `abstractOne`, `bindRaw`, `openPis`) are ported verbatim from `T/Inductive/Syntax.lean:77-118`.
 
 ```lean
-/-- Open tree over `SessionHead`: same constructors as `Model.Term`, with `SessionHead` at
-`.const` and `.proj` so `.priv a` never collides with any host row name. -/
-inductive OpenTerm where
+/-- Open tree parameterized by its constant/projection head type `Hd`. -/
+inductive OpenTermH (Hd : Type) where
   | bound (i : Nat)
   | free (id : Nat)
   | sort (l : ULevel)
-  | const (hd : SessionHead) (us : List ULevel)
-  | app (f a : OpenTerm)
-  | lam (dom body : OpenTerm)
-  | pi (dom body : OpenTerm)
-  | letE (ty val body : OpenTerm)
-  | proj (owner : SessionHead) (idx : Nat) (subject : OpenTerm)
+  | const (hd : Hd) (us : List ULevel)
+  | app (f a : OpenTermH Hd)
+  | lam (dom body : OpenTermH Hd)
+  | pi (dom body : OpenTermH Hd)
+  | letE (ty val body : OpenTermH Hd)
+  | proj (owner : Hd) (idx : Nat) (subject : OpenTermH Hd)
   | natLit (k : Nat)
   | strLit (s : String)
   deriving DecidableEq, Repr
 
-abbrev OpenBinderT := Nat × OpenTerm
+abbrev OpenBinderH (Hd : Type) := Nat × OpenTermH Hd
+abbrev OpenTerm := OpenTermH SessionHead
+abbrev OpenBinderT := OpenBinderH SessionHead
+
+def OpenTermH.mapHead {Hd₁ Hd₂ : Type} (f : Hd₁ → Hd₂) : OpenTermH Hd₁ → OpenTermH Hd₂
+  | .bound i => .bound i
+  | .free x => .free x
+  | .sort l => .sort l
+  | .const hd us => .const (f hd) us
+  | .app fn a => .app (fn.mapHead f) (a.mapHead f)
+  | .lam t b => .lam (t.mapHead f) (b.mapHead f)
+  | .pi t b => .pi (t.mapHead f) (b.mapHead f)
+  | .letE t v b => .letE (t.mapHead f) (v.mapHead f) (b.mapHead f)
+  | .proj o i s => .proj (f o) i (s.mapHead f)
+  | .natLit k => .natLit k
+  | .strLit s => .strLit s
 
 def Term.toOpen : Term → OpenTerm
   | .bound i => .bound i
@@ -229,49 +236,56 @@ def OpenTerm.ofDExpr : DExpr SessionHead → OpenTerm
   | .natLit k => .natLit k
   | .strLit s => .strLit s
 
-def OpenTerm.spine : OpenTerm → OpenTerm × List OpenTerm
+section OpenTermOps
+variable {Hd : Type}
+
+def OpenTermH.spine : OpenTermH Hd → OpenTermH Hd × List (OpenTermH Hd)
   | .app f a => let (h, xs) := f.spine; (h, xs ++ [a])
   | e => (e, [])
 
-def OpenTerm.apps (f : OpenTerm) (xs : List OpenTerm) : OpenTerm :=
+def OpenTermH.apps (f : OpenTermH Hd) (xs : List (OpenTermH Hd)) : OpenTermH Hd :=
   xs.foldl .app f
 
-def OpenTerm.vars (bs : List OpenBinderT) : List OpenTerm :=
+def OpenTermH.vars (bs : List (OpenBinderH Hd)) : List (OpenTermH Hd) :=
   bs.map fun b => .free b.1
 
-def OpenTerm.substOne (val : OpenTerm) : Nat → OpenTerm → OpenTerm
-  | d, .bound i => if i = d then val else if d < i then .bound (i - 1) else .bound i
-  | _, .free x => .free x
+def OpenTermH.mapVars (onBound : Nat → Nat → OpenTermH Hd)
+    (onFree : Nat → Nat → OpenTermH Hd) : Nat → OpenTermH Hd → OpenTermH Hd
+  | d, .bound i => onBound d i
+  | d, .free x => onFree d x
   | _, .sort l => .sort l
   | _, .const hd us => .const hd us
-  | d, .app f a => .app (substOne val d f) (substOne val d a)
-  | d, .lam t b => .lam (substOne val d t) (substOne val (d + 1) b)
-  | d, .pi t b => .pi (substOne val d t) (substOne val (d + 1) b)
-  | d, .letE t v b => .letE (substOne val d t) (substOne val d v) (substOne val (d + 1) b)
-  | d, .proj o i s => .proj o i (substOne val d s)
+  | d, .app f a => .app (mapVars onBound onFree d f) (mapVars onBound onFree d a)
+  | d, .lam t b => .lam (mapVars onBound onFree d t) (mapVars onBound onFree (d + 1) b)
+  | d, .pi t b => .pi (mapVars onBound onFree d t) (mapVars onBound onFree (d + 1) b)
+  | d, .letE t v b =>
+      .letE (mapVars onBound onFree d t) (mapVars onBound onFree d v) (mapVars onBound onFree (d + 1) b)
+  | d, .proj o i s => .proj o i (mapVars onBound onFree d s)
   | _, .natLit k => .natLit k
   | _, .strLit s => .strLit s
 
-def OpenTerm.abstractFree (x : Nat) : Nat → OpenTerm → OpenTerm
-  | d, .free y => if y = x then .bound d else .free y
-  | d, .bound i => if d ≤ i then .bound (i + 1) else .bound i
-  | _, .sort l => .sort l
-  | _, .const hd us => .const hd us
-  | d, .app f a => .app (abstractFree x d f) (abstractFree x d a)
-  | d, .lam t b => .lam (abstractFree x d t) (abstractFree x (d + 1) b)
-  | d, .pi t b => .pi (abstractFree x d t) (abstractFree x (d + 1) b)
-  | d, .letE t v b => .letE (abstractFree x d t) (abstractFree x d v) (abstractFree x (d + 1) b)
-  | d, .proj o i s => .proj o i (abstractFree x d s)
-  | _, .natLit k => .natLit k
-  | _, .strLit s => .strLit s
+/-- Ported verbatim from `T/Inductive/Syntax.lean:94-114`. -/
+def OpenTermH.shift (v : OpenTermH Hd) (n : Nat) : OpenTermH Hd :=
+  v.mapVars (fun d i => .bound (if i < d then i else i + n)) (fun _ x => .free x) 0
 
-def OpenTerm.bindRaw (isLam : Bool) : List OpenBinderT → OpenTerm → OpenTerm
-  | [], body => body
-  | (x, dom) :: bs, body =>
-      let b' := (bindRaw isLam bs body).abstractFree x 0
-      if isLam then .lam dom b' else .pi dom b'
+def OpenTermH.substOne (body v : OpenTermH Hd) (depth : Nat) : OpenTermH Hd :=
+  body.mapVars
+    (fun d i => if i < d then .bound i else if i = d then v.shift d else .bound (i - 1))
+    (fun _ x => .free x) depth
 
-def OpenTerm.substLevels (ps : List Name) (us : List ULevel) : OpenTerm → OpenTerm
+def OpenTermH.abstractOne (x : Nat) (body : OpenTermH Hd) : OpenTermH Hd :=
+  body.mapVars (fun _ i => .bound i) (fun d j => if j = x then .bound d else .free j) 0
+
+def OpenTermH.bindRaw (isLam : Bool) (xs : List (OpenBinderH Hd)) (body : OpenTermH Hd) :
+    OpenTermH Hd :=
+  xs.foldr (fun b e => (if isLam then .lam else .pi) b.2 (e.abstractOne b.1)) body
+
+def OpenTermH.openPis : OpenTermH Hd → List (OpenTermH Hd) → Option (OpenTermH Hd)
+  | t, [] => some t
+  | .pi _ body, v :: vs => (body.substOne v 0).openPis vs
+  | _, _ :: _ => none
+
+def OpenTermH.substLevels (ps : List Name) (us : List ULevel) : OpenTermH Hd → OpenTermH Hd
   | .bound i => .bound i
   | .free x => .free x
   | .sort l => .sort (l.subst ps us)
@@ -284,13 +298,33 @@ def OpenTerm.substLevels (ps : List Name) (us : List ULevel) : OpenTerm → Open
   | .natLit k => .natLit k
   | .strLit s => .strLit s
 
-def OpenTerm.freeIn (x : Nat) : OpenTerm → Bool
+def OpenTermH.freeIn (x : Nat) : OpenTermH Hd → Bool
   | .free y => y == x
   | .app f a => f.freeIn x || a.freeIn x
   | .lam t b | .pi t b => t.freeIn x || b.freeIn x
   | .letE t v b => t.freeIn x || v.freeIn x || b.freeIn x
   | .proj _ _ s => s.freeIn x
   | _ => false
+
+/-- Structural tree equality up to semantic `ULevel.eval` equality (`T/Inductive/Syntax.lean:171-185`,
+needed because `subst_level` in `term.rs:478-482` / `verified_level_store.rs:86-115` simplifies
+`max`/`imax` when rebuilding levels). -/
+inductive OpenTermH.LvlMapEq : OpenTermH Hd → OpenTermH Hd → Prop where
+  | bound {i} : LvlMapEq (.bound i) (.bound i)
+  | free {x} : LvlMapEq (.free x) (.free x)
+  | sort {l l'} : (∀ φ, l.eval φ = l'.eval φ) → LvlMapEq (.sort l) (.sort l')
+  | const {hd ls ls'} : List.Forall₂ (fun l l' => ∀ φ, l.eval φ = l'.eval φ) ls ls' →
+      LvlMapEq (.const hd ls) (.const hd ls')
+  | app {f a f' a'} : LvlMapEq f f' → LvlMapEq a a' → LvlMapEq (.app f a) (.app f' a')
+  | lam {t b t' b'} : LvlMapEq t t' → LvlMapEq b b' → LvlMapEq (.lam t b) (.lam t' b')
+  | pi {t b t' b'} : LvlMapEq t t' → LvlMapEq b b' → LvlMapEq (.pi t b) (.pi t' b')
+  | letE {t v b t' v' b'} : LvlMapEq t t' → LvlMapEq v v' → LvlMapEq b b' →
+      LvlMapEq (.letE t v b) (.letE t' v' b')
+  | proj {o i s s'} : LvlMapEq s s' → LvlMapEq (.proj o i s) (.proj o i s')
+  | natLit {k} : LvlMapEq (.natLit k) (.natLit k)
+  | strLit {s} : LvlMapEq (.strLit s) (.strLit s)
+
+end OpenTermOps
 
 def OpenTerm.mentions (active : List SessionHead) : OpenTerm → Bool
   | .const hd _ => active.contains hd
@@ -340,21 +374,21 @@ inductive GenHead where
 structure GenIHT (k nf : Nat) where
   field : Fin nf
   target : Fin k
-  args : List OpenBinderT
-  indices : List OpenTerm
+  args : List (OpenBinderH GenHead)
+  indices : List (OpenTermH GenHead)
   ihId : Nat
 
 structure GenCtorT (k : Nat) where
   name : GenHead
-  fields : List OpenBinderT
-  resultIndices : List OpenTerm
+  fields : List (OpenBinderH GenHead)
+  resultIndices : List (OpenTermH GenHead)
   ihs : List (GenIHT k fields.length)
   minorId : Nat
 
 structure GenSortT (k : Nat) where
   family : GenHead
   recName : GenHead
-  indices : List OpenBinderT
+  indices : List (OpenBinderH GenHead)
   majorId : Nat
   motiveId : Nat
   ctors : List (GenCtorT k)
@@ -414,7 +448,7 @@ structure BlockSyn (b : BlockDecl) : Type where
     Fin (fields j c).length → List OpenBinderT
   tails : (j : Fin (memberCountT b registry)) → (c : Fin (ctorsOfT outss j.val)) →
     Fin (fields j c).length → OpenTerm
-  genP : List OpenBinderT
+  genP : List (OpenBinderH GenHead)
   genSorts : Fin (memberCountT b registry) → GenSortT (memberCountT b registry)
   restored : GeneratedPackageT
 
@@ -517,14 +551,17 @@ def ContainerCatalogueT (rows₀ : List Row) (primaryNames : List Name)
   ∀ n ∈ queried, n ∉ primaryNames → n ∉ containers.map Prod.fst →
     ∃ r ∈ rows₀, r.name = n ∧ r.kind.isFormer = false
 
-/-- One head-exposure step (β, ζ, or strictly positive δ at a safe total definition in `rows₀`). -/
+/-- One head-exposure step (β, ζ, or strictly positive δ at a safe total definition in `rows₀`,
+matching `DeltaCopy` up to semantic level equality `LvlMapEq` because `subst_level` simplifies
+`max`/`imax`). -/
 def ExposeStepT (rows₀ : List Row) (x y : OpenTerm) : Prop :=
   (∃ A b v rest, x.spine = (.lam A b, v :: rest) ∧ y = (b.substOne v 0).apps rest) ∨
   (∃ A v b rest, x.spine = (.letE A v b, rest) ∧ y = (b.substOne v 0).apps rest) ∨
-  (∃ n us rest r v h, x.spine = (.const (.name n) us, rest) ∧
+  (∃ n us rest r v h V', x.spine = (.const (.name n) us, rest) ∧
     r ∈ rows₀ ∧ r.name = n ∧ r.kind = .definition v h ∧
     r.unsafeFlag = false ∧ r.partialFlag = false ∧ us.length = r.params.length ∧
-    y = (v.toOpen.substLevels r.params us).apps rest)
+    OpenTermH.LvlMapEq (v.toOpen.substLevels r.params us) V' ∧
+    y = V'.apps rest)
 
 /-- Opening a former type's telescope by head exposures and Π-peeling. -/
 inductive TeleOpensT (rows₀ : List Row) : OpenTerm → List OpenBinderT → OpenTerm → Prop where
@@ -533,7 +570,10 @@ inductive TeleOpensT (rows₀ : List Row) : OpenTerm → List OpenBinderT → Op
   | peel {A B i bs z} : TeleOpensT rows₀ (B.substOne (.free i) 0) bs z →
       TeleOpensT rows₀ (.pi A B) ((i, A) :: bs) z
 
-/-- Field walk from a written field domain to its ordinary or recursive exit. -/
+/-- Field walk from a written field domain to its ordinary or recursive exit.
+Note: deliberately omits the trunk's `¬ (Avoid x ∧ Indep x)` guard and tests `Avoid`/`Indep` on
+the unannotated domain `A'` rather than `A`; both are weakenings implied by the kernel's walk and
+suffice for `block_wf`/`block_supported`. -/
 inductive FieldWalkT (rows₀ : List Row) (Avoid Indep : OpenTerm → Prop)
     (unary binary : List Name) : OpenTerm → List OpenBinderT → OpenTerm → Prop where
   | done {x} : FieldWalkT rows₀ Avoid Indep unary binary x [] x
@@ -570,7 +610,7 @@ def ExitAtT (b : BlockDecl) (reg : Registry) (levels : List ULevel) (P : List Op
   | .recursive t indices, z =>
       let tn := match t with | .inl s => s.val | .inr a => b.types.length + a.val
       ∃ hd, memberHeadT b reg tn = some hd ∧
-        z.spine = (.const hd levels, OpenTerm.vars P ++ indices) ∧
+        z.spine = (.const hd levels, OpenTermH.vars P ++ indices) ∧
         indices.length = arity tn ∧ ∀ i ∈ indices, Clean i
 
 def recIdsBeforeT {p r : Nat} (fields : List OpenBinderT) (exits : Fin fields.length → FieldExitT p r)
@@ -585,7 +625,7 @@ def recIdsBeforeT {p r : Nat} (fields : List OpenBinderT) (exits : Fin fields.le
 def OpenedCtorT (unary binary : List Name) (root : OpenTerm) (P params : List OpenBinderT)
     (fields : List OpenBinderT) (unannotated : List OpenTerm) (ret : OpenTerm) : Prop :=
   params.map Prod.fst = P.map Prod.fst ∧
-  root = OpenTerm.bindRaw false params (OpenTerm.bindRaw false fields ret) ∧
+  root = OpenTermH.bindRaw false params (OpenTermH.bindRaw false fields ret) ∧
   unannotated.length = fields.length ∧
   ∀ (g : Fin fields.length) (hu : g.val < unannotated.length),
     UnannotatesT unary binary (fields[g]).2 unannotated[g.val]
@@ -608,31 +648,35 @@ def FieldWalkAtT (rows₀ : List Row) (unary binary : List Name) (b : BlockDecl)
 The three syntactic support checks in `BlockLayoutPos` (§2, §5 N2/N7a/N7b/N8) are likewise strictly positive in `rows₀`:
 
 ```lean
-/-- 1. Uniform occurrences (`inductive.rs:310-365`, N2): below the `np` parameter binders of every
+/-- 1. Uniform occurrences (`inductive.rs:311-365`, N2): below the `np` parameter binders of every
 original constructor type, every occurrence of a primary family name is applied to the block's
-universe parameters and to the `np` parameter bound variables at the current binder depth `d`. -/
-def Term.UniformOccs (primaryNames : List Name) (ps : List Name) (np : Nat) : Nat → Term → Prop
-  | d, e =>
-      let lvls := ps.map ULevel.param
-      let pvars := List.ofFn fun q : Fin np => Term.bound (d + (np - 1 - q.val))
-      match e with
-      | .const n _ => n ∉ primaryNames
-      | .proj o _ s => o ∉ primaryNames ∧ s.UniformOccs primaryNames ps np d
-      | .app f a =>
-          match (Term.app f a).toOpen.spine with
-          | (.const (.name n) us, args) =>
-              if n ∈ primaryNames then
-                us = lvls ∧ args.take np = pvars.map Term.toOpen ∧
-                ∀ arg ∈ args.drop np, ∃ argT : Term, arg = argT.toOpen ∧
-                  argT.UniformOccs primaryNames ps np d
-              else f.UniformOccs primaryNames ps np d ∧ a.UniformOccs primaryNames ps np d
-          | _ => f.UniformOccs primaryNames ps np d ∧ a.UniformOccs primaryNames ps np d
-      | .lam t b | .pi t b =>
-          t.UniformOccs primaryNames ps np d ∧ b.UniformOccs primaryNames ps np (d + 1)
-      | .letE t v b =>
-          t.UniformOccs primaryNames ps np d ∧ v.UniformOccs primaryNames ps np d ∧
-          b.UniformOccs primaryNames ps np (d + 1)
-      | .bound _ | .free _ | .sort _ | .natLit _ | .strLit _ => True
+universe parameters and to the `np` parameter bound variables at the current binder depth `d`
+(handles `np = 0` via `occ` with `args = []`, and `> np` arguments by `app` peeling trailing
+arguments down to the `np`-arg `occ` prefix). -/
+def Term.apps (f : Term) (xs : List Term) : Term := xs.foldl .app f
+
+inductive Term.UniformOccs (primaryNames : List Name) (ps : List Name) (np : Nat) :
+    Nat → Term → Prop where
+  | occ {d n} : n ∈ primaryNames →
+      UniformOccs primaryNames ps np d
+        (Term.apps (.const n (ps.map ULevel.param))
+          (List.ofFn fun q : Fin np => Term.bound (d + (np - 1 - q.val))))
+  | const {d n us} : n ∉ primaryNames → UniformOccs primaryNames ps np d (.const n us)
+  | app {d f a} : UniformOccs primaryNames ps np d f → UniformOccs primaryNames ps np d a →
+      UniformOccs primaryNames ps np d (.app f a)
+  | lam {d t b} : UniformOccs primaryNames ps np d t → UniformOccs primaryNames ps np (d + 1) b →
+      UniformOccs primaryNames ps np d (.lam t b)
+  | pi {d t b} : UniformOccs primaryNames ps np d t → UniformOccs primaryNames ps np (d + 1) b →
+      UniformOccs primaryNames ps np d (.pi t b)
+  | letE {d t v b} : UniformOccs primaryNames ps np d t → UniformOccs primaryNames ps np d v →
+      UniformOccs primaryNames ps np (d + 1) b → UniformOccs primaryNames ps np d (.letE t v b)
+  | proj {d o i s} : o ∉ primaryNames → UniformOccs primaryNames ps np d s →
+      UniformOccs primaryNames ps np d (.proj o i s)
+  | bound {d i} : UniformOccs primaryNames ps np d (.bound i)
+  | free {d x} : UniformOccs primaryNames ps np d (.free x)
+  | sort {d l} : UniformOccs primaryNames ps np d (.sort l)
+  | natLit {d k} : UniformOccs primaryNames ps np d (.natLit k)
+  | strLit {d s} : UniformOccs primaryNames ps np d (.strLit s)
 
 def UniformOccsOK (b : BlockDecl) (syn : BlockSyn b) : Prop :=
   let primaryNames := b.types.map (·.sig.name)
@@ -663,15 +707,20 @@ structure GroupPartition (rows₀ : List Row) (reg : Registry) where
 def MentionsPriv (outss : List (List (DExpr SessionHead))) (p a a' : Nat) : Prop :=
   ∃ ct ∈ outss[p + a]?.getD [], ct.Mentions (fun hd => hd = .priv a') (fun _ _ => False)
 
-/-- 2. Existing `group_order` + `has_own_prefix = false` (`inductive.rs:2352-2470`, N7a):
-for ordinary-container groups (`groupNested g = 0`), no parameter is headed by a member of the
-container's own sibling block (`has_own_prefix = false`), and there is a strict topological order
-`pos` over ordinary-container groups respecting inter-group `.priv` mentions. -/
+/-- 2. Existing `group_order` + `has_own_prefix = false` (`inductive.rs:2367-2470`, N7a):
+for ordinary-container groups (`groupNested g = 0`), no parameter applies a member of the
+container's own sibling block to a strict structural prefix of `groupParams g`
+(`has_own_prefix = false`), and there is a strict topological order `pos` over ordinary-container
+groups respecting inter-group `.priv` mentions. -/
 def GroupOrderOK (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) : Prop :=
   ∃ (gp : GroupPartition rows₀ syn.registry) (pos : Fin gp.ngroups → Nat),
     (∀ g : Fin gp.ngroups, gp.groupNested g = 0 →
-      ∀ param ∈ gp.groupParams g, ∀ sib ∈ gp.groupSibs g,
-        ∀ ls, param.spine.1 ≠ .const (.name sib) ls) ∧
+      ∀ param ∈ gp.groupParams g,
+        match param.spine with
+        | (.const (.name sib) _, pfx) =>
+            sib ∈ gp.groupSibs g → pfx.length < (gp.groupParams g).length →
+            pfx ≠ (gp.groupParams g).take pfx.length
+        | _ => True) ∧
     (∀ (a₁ a₂ : Fin syn.registry.length),
       gp.groupNested (gp.groupOf a₁) = 0 → gp.groupNested (gp.groupOf a₂) = 0 →
       gp.groupOf a₁ ≠ gp.groupOf a₂ →
@@ -686,14 +735,15 @@ def DExpr.peeledHead : DExpr SessionHead → Option SessionHead
     | _ => none
 
 /-- 3. Confined zero check R1–R4 (§0.3, N7b, N8): vacuous unless the block is nested, its result
-level is not syntactically positive, and at least one registry container is itself nested. When
-triggered, every group `g` has a template discovery run (R1, excluding its own container block's
-members as containers), every template auxiliary instantiates to an entry of `syn.registry` (R2,
-forming `g`'s family), and a global rank `pos : Fin gp.ngroups → Nat` strictly decreases on every
-mention of `.priv a'` in any family member's expanded constructor field other than the single
-R3-matched peeled head (including no self-edge `g' = g`, R4). -/
+level can vanish at some valuation (`∃ φ, syn.resultLevel.eval φ = 0`, matching `NestedSupported₀`
+and implying the kernel's `definitely_positive` failed), and at least one registry container is
+itself nested. When triggered, every group `g` has a template discovery run (R1, excluding its own
+container block's members as containers), every template auxiliary instantiates to an entry of
+`syn.registry` (R2, forming `g`'s family), and a global rank `pos : Fin gp.ngroups → Nat` strictly
+decreases on every mention of `.priv a'` in any family member's expanded constructor field other
+than the single R3-matched peeled head (including no self-edge `g' = g`, R4). -/
 def ZeroCheckNestedOK (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) : Prop :=
-  (syn.registry ≠ [] ∧ syn.resultLevel.isPositive = false ∧
+  (syn.registry ≠ [] ∧ (∃ φ, syn.resultLevel.eval φ = 0) ∧
     ∃ a : Fin syn.registry.length, ∃ r ∈ rows₀, r.name = syn.registry[a].key.containerOcc ∧
       ∃ np ni cs rec refl nst all res idx,
         r.kind = .former np ni cs rec refl nst all res idx ∧ nst > 0) →
@@ -818,7 +868,8 @@ def BlockLayoutPos (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs :
   syn.P.length = b.params ∧ (syn.P.map Prod.fst).Nodup ∧
   (∀ s c, (syn.pubParams s c).map Prod.fst = syn.P.map Prod.fst ∧
     (syn.pubRoot s c).toOpen =
-      OpenTerm.bindRaw false (syn.pubParams s c) (OpenTerm.bindRaw false (syn.pubFields s c) (syn.pubRet s c)) ∧
+      OpenTermH.bindRaw false (syn.pubParams s c) (OpenTermH.bindRaw false (syn.pubFields s c) (syn.pubRet s c)) ∧
+    ((b.types[s]).ctors[c]).fields = (syn.pubFields s c).length ∧
     (syn.P.map Prod.fst ++ (syn.pubFields s c).map Prod.fst).Nodup) ∧
   (∀ j c, OpenedCtorT syn.unaryGadgets syn.binaryGadgets (syn.expandedRoot j c)
     syn.P (syn.ctorParams j c) (syn.fields j c) (syn.unannotated j c) (syn.ret j c)) ∧
@@ -833,7 +884,7 @@ def BlockLayoutPos (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs :
       (b.types.map fun t => SessionHead.name t.sig.name) ++
       List.ofFn (fun a : Fin syn.registry.length => SessionHead.priv a.val)
     ∃ hd idx, memberHeadT b syn.registry j.val = some hd ∧
-      (syn.ret j c).spine = (.const hd (syn.universes.map ULevel.param), OpenTerm.vars syn.P ++ idx) ∧
+      (syn.ret j c).spine = (.const hd (syn.universes.map ULevel.param), OpenTermH.vars syn.P ++ idx) ∧
       idx.length = syn.arity j.val ∧
       ∀ i ∈ idx, i.mentions active = false ∧
         ∀ y ∈ recIdsBeforeT (syn.fields j c) (syn.exits j c) (syn.fields j c).length,
