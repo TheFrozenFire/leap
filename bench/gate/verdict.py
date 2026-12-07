@@ -243,8 +243,7 @@ def rerun(out, part, items):
         for check in (tests, stock_olean, checkpoints, lsp):
             check(out, failures)
     else:
-        {'tests': tests, 'ignored': ignored, 'stock-olean': stock_olean, 'checkpoints': checkpoints, 'lsp': lsp,
-         'verus': verus}[part](out, failures)
+        {'tests': tests, 'ignored': ignored, 'stock-olean': stock_olean, 'checkpoints': checkpoints, 'lsp': lsp}[part](out, failures)
     print('\n'.join([f"rerun {'PASSES' if not failures else 'FAILS'}: {part} {' '.join(items)}"] +
                      [f'  {p} {i}: {f}' for p, i, f in failures]))
     sys.exit(0 if not failures else 1)
