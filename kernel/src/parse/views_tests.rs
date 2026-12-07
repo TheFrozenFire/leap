@@ -1267,6 +1267,37 @@ fn spelling_context_generations_do_not_wrap() {
     b.input.refresh_context(true);
 }
 
+#[test]
+fn registering_a_copy_of_a_spelling_refreshes_context() {
+    let mut b = base();
+    let prop = b.input.t.node(Node::Sort(0));
+    let out_param = b.input.env.name("outParam");
+    b.input.declare(Declaration::Axiom {
+        signature: Signature { name: out_param, params: vec![], ty: prop },
+        unsafe_: false,
+    }).unwrap();
+    b.input.flush().unwrap();
+    assert_eq!(crate::synthetic::resolve(&b.input.env, &b.input.context(), "outParam"), Some(out_param));
+    let copy = b.input.env.str_name(out_param, "_leap_copy.#1");
+    module(&mut b.input, 1, &[], |input| {
+        input.insert_decl(crate::env::Decl {
+            name: copy,
+            params: vec![],
+            ty: prop,
+            kind: crate::env::Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })?;
+        // Before `register_artifact_declaration`, `outParam` still resolves to the base declaration.
+        assert_eq!(crate::synthetic::resolve(&input.env, &input.context(), "outParam"), Some(out_param));
+        input.register_artifact_declaration(copy, out_param);
+        // Once `register` routes `outParam` to `copy`, the spelling context eagerly drops `outParam`.
+        assert_eq!(crate::synthetic::resolve(&input.env, &input.context(), "outParam"), None);
+        Ok(())
+    }).unwrap();
+}
+
 /// Jobs that reach the builtin `Nat` only through their spelling context, built past the installation walk with
 /// `context` as their own: `two_probe : Nat := 2`, and `succ_probe : Eq.{1} Nat (Nat.succ 3) 4 := Eq.refl.{1} Nat 4`,
 /// which holds only by the literal's `Nat.succ` reduction. Build them before any checkpoint a later rollback rewinds.

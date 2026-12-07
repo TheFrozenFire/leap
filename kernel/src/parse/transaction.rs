@@ -598,6 +598,7 @@ impl Input {
     }
 
     /// Drop values and declaration caches tied to the current checking environment.
+    /// Sole caller `rollback` calls `refresh_context(true)` after restoring `self.views`.
     pub(super) fn clear_checking_stores(&mut self) {
         self.stores.clear();
         self.checks = Store::default();
