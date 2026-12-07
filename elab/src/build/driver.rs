@@ -1015,13 +1015,16 @@ fn build_with(
         // `LEAP_PROFILE_META`'s profile of the module's interpreted Lean code.
         crate::elab::lean_meta::report_profile::<crate::meta::Meta>();
     }
+    let te0 = recovery::mono();
     status.flush().expect("write status");
     drop(status);
     if save_lane_learning && recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
         crate::elab::lean_meta::save_learned(&stripe.learned_dir(), m);
         super::checkpoint::save_parser_report(&stripe.learned_dir(), m, &cx.ps.report(&cx.e.m.st.names));
     }
+    let te1 = recovery::mono();
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
+    let te2 = recovery::mono();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
     let mut externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
     // A lane's processes report the externs their modules reached: the lane's are their union.
@@ -1034,6 +1037,7 @@ fn build_with(
     }
     eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
     std::fs::write(out.join("externs.json"), format!("{externs}\n")).expect("write externs.json");
+    let te3 = recovery::mono();
     let teardown = crate::instr::count_with_workers();
     if recovery::in_lane() && let (Some(path), Some(m)) = (super::census::file(), &built_module) {
         super::census::append(&path, &cx.e.m, &cx.ps, "lane", m);
@@ -1046,7 +1050,12 @@ fn build_with(
     } else {
         drop(cx);
     }
+    let te4 = recovery::mono();
     drop(memory);
+    if recovery::in_lane() {
+        eprintln!("dispatch laneend learned {:.6} finish {:.6} externs {:.6} teardown {:.6} memory {:.6}",
+            te1 - te0, te2 - te1, te3 - te2, te4 - te3, recovery::mono() - te4);
+    }
     eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_workers() - teardown) as f64 / 1e9);
     let build_instructions = crate::instr::count_with_workers() - startup - kernel_setup;
     if let Some(stripe) = &stripe { stripe.report_restores(); }
