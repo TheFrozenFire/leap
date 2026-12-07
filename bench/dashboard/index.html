@@ -701,21 +701,22 @@ function render() {
   more(ag, 'Landing, CI and regression times', vbox => {
   const vg = el('div', { class: 'grid' }, vbox);
   const minutes = v => fmt(v, 0) + ' min';
-  let c = card(vg, 'Landing wall time', 'bench/remote/land from start to push, per UTC day: the median and the 90th percentile.');
-  lineChart(c, V.landings.map(r => ({ t: Date.parse(r.time), title: r.day + ' UTC', values: { median: r.median / 60, p90: r.p90 / 60 },
-    note: { median: `${r.landings} landings` } })), [{ key: 'median', name: 'Median', color: '--s1' }, { key: 'p90', name: '90th percentile', color: '--s2' }],
-    { min: 0, value: minutes, tick: v => fmt(v) + ' min', label: 'Landing wall time per day' });
+  let c = card(vg, 'Landing wall time', 'Each landing, from its branch\'s first bench/remote/land since it last landed (refused attempts included) to its push on main; the line is each UTC day\'s median.');
+  const days = Object.fromEntries((V.landings || []).map(r => [r.day, r]));
+  lineChart(c, (V.lands || []).map(r => ({ t: Date.parse(r.time), title: `${r.branch} (${r.landed})`, values: { wall: r.wall / 60, median: days[r.time.slice(0, 10)]?.median / 60 },
+    note: { wall: r.lands > 1 ? `${r.lands} lands` : '' } })), [{ key: 'wall', name: 'Landing', color: '--s1', points: true }, { key: 'median', name: 'Day\'s median', color: '--s2' }],
+    { min: 0, value: minutes, tick: v => fmt(v) + ' min', label: 'Landing wall time' });
   c = card(vg, 'CI wall time', 'The landing gate (bench/gate/gate.sh) per UTC day, from its slot to its verdict, and the wait for a slot; the limit is 30 minutes.');
   lineChart(c, (V.gates || []).map(r => ({ t: Date.parse(r.time), title: r.day + ' UTC', values: { median: r.median / 60, p90: r.p90 / 60, wait: r.wait / 60, waitMax: r.waitMax / 60 },
     note: { median: `${r.passed}/${r.runs} passed, ${r.warm} started warm, ${r.cold} cold, ${r.covered}/${r.causes} causes covered` } })),
     [{ key: 'median', name: 'Median', color: '--s1' }, { key: 'p90', name: '90th percentile', color: '--s2' }, { key: 'wait', name: 'Slot wait', color: '--s3' }, { key: 'waitMax', name: 'Longest slot wait', color: '--s4' }],
     { min: 0, ref: { value: 30, label: '30 min' }, value: minutes, tick: v => fmt(v) + ' min', label: 'CI wall time per day' });
-  c = card(vg, 'Regressions, culprit push to fix push', `Each commit the closure check or a validation bisection pinned a regression on, by its push: hours until the push of the first run's revision that passes its items again; open ones by their age. ${open.length} open.`);
+  c = card(vg, 'Regressions, detection to fix', `Each commit a bisection pinned a regression on (the closure check, the dependency lane, a validation, the nightly), by when it was detected: hours until the push of the first run's revision that passes its items again; open ones by their age. ${open.length} open.`);
   lineChart(c, V.regressions.map(r => {
-    const t = Date.parse(r.pushed), hours = ((r.fixed ? Date.parse(r.fixed) : Date.now()) - t) / 36e5;
+    const t = Date.parse(r.detected), hours = Math.max(0, ((r.fixed ? Date.parse(r.fixed) : Date.now()) - t) / 36e5);
     return { t, title: `${r.commit.slice(0, 9)} ${r.subject} (${r.lane}, ${r.items} items)`, values: r.fixed ? { fixed: hours } : { open: hours }, note: {} };
   }), [{ key: 'fixed', name: 'Fixed', color: '--s1', points: true }, { key: 'open', name: 'Open', color: '--s2', points: true }],
-    { min: 0, value: v => fmt(v, 1) + ' h', tick: v => fmt(v) + ' h', label: 'Hours from a culprit\'s push to its fix\'s' });
+    { min: 0, value: v => fmt(v, 1) + ' h', tick: v => fmt(v) + ' h', label: 'Hours from a regression\'s detection to its fix\'s push' });
   });
 
   const spend = document.getElementById('spend-grid'); spend.replaceChildren();
