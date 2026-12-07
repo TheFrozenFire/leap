@@ -967,7 +967,128 @@ theorem extendBlock_rows (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : 
 
 ### 1.3 Typed evidence (`BlockEv`), generation/restoration (`GenRestoreOK`), and `Roles.snocInd`
 
-*(Fable's section: `OpenTerm.close`, `axRoles`, `exists_fresh_names`, `GenSortOfT`, `GenCtorOfT`, `GenInputWFT`, `GenerateViewsT`, `RestoreViewsT`, `InstalledPackageT`, `GenRestoreOK`, `BlockEv` with its reading ties, `blockSig`, `blockOf`, `blockDecor`, `Roles.snocInd`, and `blockBind` + `blockBind_{here,inj,fresh}`.)*
+Typed by Fable. Trunk references are to `origin/kernel-metatheory` `6204f4b7d8`, with `T/` for `kernel/verification/refinement/theory/SessionTheory/`; all are *read*. The Lean text of this section is not compiled.
+
+`BlockEv P b syn` is the trunk's `CheckedBlock syn W` (`T/Inductive/Checked.lean:271-300`) with the predecessor world replaced by the host `P` and every reading of a located cell tree replaced by a `Reads` of a closed tree. The typed part is reused as it is: `FormerEv`, `EntryEv`, `ExitEv`, `CtorEv`, `PubCtorEv`, `SupportEv`, `SupportTyped`, `Qualifies` (`T/Inductive/Evidence.lean:25-208`) and `axEnv`, `axEnvPrefix`, `famAxSigs`, `famAxPrefix`, `famAxHeadOf` (`T/Inductive/FamAx.lean:23-154`) mention only a `Metalean` environment and dimensions, so `Model/Inductive.lean` imports `SessionTheory.Inductive.Evidence`. Only what ties trees to those expressions is new.
+
+#### 1.3.1 Closing an open tree
+
+The layout keeps private families as `SessionHead.priv a`, so that no clause of `BlockLayoutPos` speaks of a name that the host must not have. A reading needs names, because `Reads` resolves a constant through `Roles.coord : Name → Option RoleCoord`. The evidence therefore carries its own choice of private names, fresh at its host.
+
+```lean
+def SessionHead.close (priv : Nat → Name) : SessionHead → Name
+  | .name n => n
+  | .priv a => priv a
+
+/-- Structural: `.const h us ↦ .const (h.close priv) us`, `.proj h i s ↦ .proj (h.close priv) i (s.close priv)`,
+every other constructor of `OpenTerm` to the constructor of `Term` of the same name. -/
+def OpenTerm.close (priv : Nat → Name) : OpenTerm → Term
+
+/-- `priv a := .num .anonymous (m + a)` with `m` above every `k` such that `.num .anonymous k ∈ avoid`. -/
+theorem exists_fresh_names (avoid : List Name) :
+    ∃ priv : Nat → Name, Function.Injective priv ∧ ∀ a, priv a ∉ avoid
+```
+
+A closed tree that has no private head closes to the same `Term` whatever `priv` is; for a tree of the submitted block that `Term` is the submitted one (`OpenTerm.close_toOpen : t.toOpen.close priv = t`, by induction).
+
+#### 1.3.2 Roles over a family-axiom world
+
+`axEnvAux E₀ A i hi` is `E₀` followed by `i` entries `.axiom _` (`T/Inductive/FamAx.lean:78-82`), so its role map is `i` applications of the landed `Roles.snocConst` (`Model/Const.lean:61-65`).
+
+```lean
+variable {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ k : Nat}
+
+def axPre (pre : Env.Prefix punitEnv E₀) (A : Fin k → Expr ζ₀ ℓ₀ 0) :
+    (i : Nat) → (hi : i ≤ k) → Env.Prefix punitEnv (axEnvAux E₀ A i hi)
+  | 0, _ => pre
+  | i + 1, hi => (axPre pre A i (Nat.le_of_succ_le hi)).step
+
+/-- `ρ` extended by `names j ↦ .const .axiom ℓ₀ (famAxHeadOf ζ₀ ℓ₀ i j)` for `j < i`. -/
+def axRoles {pre : Env.Prefix punitEnv E₀} (ρ : Roles E₀ pre) (A : Fin k → Expr ζ₀ ℓ₀ 0)
+    (names : Fin k → Name) (hinj : Function.Injective names) (hfresh : ∀ j, ρ.coord (names j) = none) :
+    (i : Nat) → (hi : i ≤ k) → Roles (axEnvAux E₀ A i hi) (axPre pre A i hi)
+  | 0, _ => ρ
+  | i + 1, hi =>
+      (axRoles ρ A names hinj hfresh i (Nat.le_of_succ_le hi)).snocConst
+        (.axiom ((A ⟨i, hi⟩).map (famAxPrefix ζ₀ ℓ₀ i))) (names ⟨i, hi⟩)
+        (axRoles_coord_none ρ A names hinj hfresh i _ (names ⟨i, hi⟩) (hfresh _) (fun j hj h => by
+          have := hinj h; omega))
+
+theorem axRoles_coord_none … (n : Name) (hn : ρ.coord n = none) (hne : ∀ j : Fin k, j.val < i → names j ≠ n) :
+    (axRoles ρ A names hinj hfresh i hi).coord n = none
+theorem axRoles_coord_fam … (j : Fin k) (hj : j.val < i) :
+    (axRoles ρ A names hinj hfresh i hi).coord (names j) = some (.const .axiom ℓ₀ (famAxHeadOf ζ₀ ℓ₀ i ⟨j.val, hj⟩))
+theorem axRoles_extends … :
+    Roles.Extends ρ (axRoles ρ A names hinj hfresh i hi) (axEnvPrefix E₀ A i hi)
+theorem Roles.Extends.trans : Roles.Extends ρ₀ ρ₁ e₁ → Roles.Extends ρ₁ ρ₂ e₂ → Roles.Extends ρ₀ ρ₂ (e₁ ≫ e₂)
+```
+
+*Proofs.* `axRoles_coord_none` and `axRoles_coord_fam` by induction on `i`, unfolding `Roles.snocConst` (its `coord` is `if n = name then some (.const ck nl .here) else (ρ.coord n).map (RoleCoord.map (.step .refl))`) and `famAxHeadOf` (`.here` at `j = i`, `.there` below). They are stated before `axRoles` in the file as one mutual recursion with it, or `axRoles` takes the freshness of step `i` as a `have` proved by well-founded recursion on `i`; either form is fine. `axRoles_extends` by induction with `Roles.snocConst_extends` (`Model/Const.lean:108-121`) and `Roles.Extends.trans`, whose three fields compose (`pre_sigs` by associativity of `Sigs.Prefix.trans`, `coord_mono` and `indDecor_mono` by `RoleCoord.map` and `IndBlockDecor.map` functoriality). ∎
+
+Why the names can be assumed unbound. `Checks` asks for the evidence at every host of the cone, and a host may hold an unrelated row under one of the block's names; there `snocConst` would shadow it and `Roles.Extends` would fail. `BlockCheckEv` (1.2) therefore has the antecedent `∀ r ∈ rs, r.name ∉ P.rows.map (·.name)`, under which every former name of the block is unbound in `P.ρ` by `P.denotes.dom` (`Model/Pred.lean:295`). The private names are unbound by the evidence's own `priv_fresh`.
+
+#### 1.3.3 The structure
+
+Fix `P : Pred`, a safe block `b`, and `syn : BlockSyn b`. Write `p := b.types.length`, `r := syn.registry.length`, `ℓ₀ := syn.universes.length`. `ctorsOfT` and `memberCountT` are those of 1.1; `pubToExp`, `supportFins`, `Fixed`, `EliminationEv` are the trunk definitions of those names read over `BlockSyn` (`T/Inductive/Checked.lean:27-48, 222-233`); none of them reads a cell.
+
+```lean
+structure BlockEv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) : Type where
+  universes_nodup : syn.universes.Nodup
+  /-- Names for the private families, fresh at this host. -/
+  priv : Nat → Name
+  priv_inj : Function.Injective priv
+  priv_fresh : ∀ a, priv a ∉ P.rows.map (·.name) ∧ priv a ∉ blockRowNames b syn
+  /-- The block's own names are unbound at this host (supplied by the antecedent of `BlockCheckEv`). -/
+  names_fresh : ∀ n ∈ blockRowNames b syn, n ∉ P.rows.map (·.name)
+  fe : FormerEv P.E syn.universes.length (b.types.length + syn.registry.length)
+  np_eq : fe.np = b.params
+  entry : (a : Fin syn.registry.length) → EntryEv fe a
+  ctor : (j : Fin (memberCountT b syn.registry)) → Fin (ctorsOfT syn.outss j.val) → CtorEv fe j
+  pubCtor : (s : Fin b.types.length) → Fin ((b.types[s]).ctors.length) → PubCtorEv fe s
+  dims_idx : ∀ j, fe.nidx j = syn.arity j.val
+  dims_ctor : ∀ j c, (ctor j c).nf = (syn.fields j c).length
+  dims_pub : ∀ s c, (pubCtor s c).nf = (syn.pubFields s c).length
+  nf_eq : ∀ s c, (pubCtor s c).nf = (ctor (Fin.castAdd _ s) (syn.pubToExp s c)).nf
+  support : ∀ s c, Qualifies fe (fun s => (b.types[s]).ctors.length) s →
+    ∀ g, SupportEv fe (ctor (Fin.castAdd _ s) (syn.pubToExp s c)) (pubCtor s c) (nf_eq s c)
+      (fun g => supportFins (syn.pubFields s c) g.val) g
+  inc : …            -- as `CheckedBlock.inc`, `T/Inductive/Checked.lean:286-289`
+  inc_eq : …         -- as `CheckedBlock.inc_eq`, `:290-294`
+  supported : ∀ s c hq g, SupportTyped fe (support s c hq) (inc s c hq) g
+  reads : RootReadsT P syn priv fe ctor pubCtor ∧ FieldReadsT P syn priv fe ctor dims_ctor ∧
+    ExitReadsT P syn priv fe ctor dims_ctor ∧ ReturnReadsT P syn priv fe ctor ∧
+    PublicReadsT P syn priv fe pubCtor ∧ EntryReadsT P syn priv fe entry ∧ FormerReadsT P syn fe
+  restrictedReads : SupportReadsT P syn priv fe ctor pubCtor nf_eq support inc
+  elimination : syn.EliminationEv fe ctor dims_ctor
+```
+
+`blockRowNames b syn` is the list of names the layout gives to the rows of `rs` (formers, constructors, primary and auxiliary recursors), a function of `b` and `syn.registry.length`; `names_fresh` is stored so that every later construction has it without a side argument. The field `catalogue` of `CheckedBlock` is not here: it is the positive catalogue clause of `BlockLayoutPos`.
+
+The eight reading predicates are `RootReadings`, `FieldReadings`, `ExitReadings`, `ReturnReadings`, `PublicReadings`, `EntryReadings`, `FormerReadings`, `SupportReadings` of `T/Inductive/Checked.lean:65-270`, clause for clause, under this table.
+
+| On trunk | Here |
+| --- | --- |
+| `W.E`, `W.pub index h q.after`, `W.pub index h q.before` | `P.E`, `P.ρ` |
+| public world `axWorld W A (primaryPlacements syn) p _` with table `axiomTable … A (primaryPlacements syn)`, `A s := fe.A (Fin.castAdd r s)` | `fe.pubEnv` with `ρpub := axRoles P.ρ A primNames _ _ p (Nat.le_refl p)`, `primNames s := (b.types[s]).sig.name` |
+| expanded world `axWorld W fe.A (memberPlacements syn) (p + r) _` with table `axiomTable … fe.A (memberPlacements syn)` | `fe.expEnv` with `ρexp := axRoles P.ρ fe.A (Fin.append primNames (fun a => priv a.val)) _ _ (p + r) (Nat.le_refl _)` |
+| `ExprDenotes index E .all B q.x.node q.x.level syn.universes syn.universes_nodup Ξ φ e X` at a located root `e` with tree `t` | `Reads E .all ρ syn.universes universes_nodup Ξ φ (t.close priv) X ∧ ProjTeleOK E ρ (t.close priv) X` |
+| `TreeReads (index := index) E B q.x syn.universes syn.universes_nodup Ξ φ t X` | the same pair |
+| `UnivDenotes index q.after.level syn.universes syn.universes_nodup l u` | `ULevel.Denotes syn.universes l u` |
+| `localMap xs n` over handles | `localMap xs n` over the `Nat` ids of the opened binders of `syn`, same definition (`T/Inductive/Checked.lean:90-93`) |
+| `(syn.former j).1`, `(syn.pubRoot s c).1`, `(syn.expandedRoot j c).1`, and the `.2.1` trees | the tree fields `syn.former j`, `syn.pubRoot s c`, `syn.expandedRoot j c` |
+| `W.coord (syn.registry[a]).key.containerOcc = some (.ind (entry a).η (entry a).sort)` | `P.ρ.coord (syn.registry[a]).key.containerOcc = some (.ind (entry a).η (entry a).sort)` |
+| `syn.template (syn.privFam a) = some t ∧ spine t = (.const n us, args)` (the saved container application of entry `a`), with `us` and `args` read | the key of the entry: `us := (syn.registry[a]).key.rawLevels.map ULevel.ofRaw` and `args := (syn.registry[a]).key.abstractedParams.map OpenTerm.ofDExpr`. The abstracted parameters are de Bruijn over the block parameters (`privApp`, `T/DiscoverRun.lean:257-259`), so each is read at the telescope `fe.paramsUp p` with the empty free map, where `Reads.bound` sends index `i` to variable `np - 1 - i` |
+| `HEq Γ …`, `HEq X …` between expressions over `V.1.ζ` and over `famAxSigs …` | plain equalities: `fe.pubEnv` and `fe.expEnv` are environments over `famAxSigs P.ζ ℓ₀ p` and `famAxSigs P.ζ ℓ₀ (p + r)` definitionally, so the existentials over `Γ` and `X` are eliminated and each clause states the reading at the evidence's own expression |
+
+The pair "`Reads` and `ProjTeleOK`" is what 3.2 item 4 calls a certified reading; the trunk's uncertified `ExprDenotes` in `CheckedBlock` is strengthened here because `RowsDenote` is stated with certified readings (`RowReadsT`, `Model/Pred.lean:126-127`) and nothing may have to be recovered later.
+
+*What a caller must supply, in words.* For every host: the formers' types read as `fe.A j` in `P.E`; each public constructor's type reads as `(pubCtor s c).ty` in the public world; each expanded constructor's type reads as `(ctor j c).ty` in the expanded world; each opened field domain, unannotated domain, exit tail, exit argument domain, exit index and return index reads as the corresponding component of `CtorEv` and `ExitEv` over the telescope of the parameters and the earlier fields; each registry entry's saved levels and parameters read as `(entry a).us` and `(entry a).d`; the generator's parameter and index binders read as types convertible to the entries of `fe.params` and `fe.indices j`; and for a qualifying constructor the support items read over their own support. These are the judgments and readings a successful `check_block` establishes (section 2), and M3 produces them at the names `priv` it picks with `exists_fresh_names (P.rows.map (·.name) ++ blockRowNames b syn)`.
+
+*Equivariance is not needed.* `BlockEv` is never transported between hosts: `Checks` quantifies over hosts and M3 builds the evidence at each. Only `BlockLayoutPos` is transported (`blockLayoutPos_hosts`).
+
+#### 1.3.4 The block (`blockSig`, `blockOf`, `blockDecor`), the role map (`blockBind`, `Roles.snocInd`) and `GenRestoreOK`
+
+To be added by Fable in the next push of this section.
 
 ## 2. The block's checks as judgments
 
