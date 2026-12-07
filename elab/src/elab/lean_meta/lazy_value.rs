@@ -88,14 +88,14 @@ fn module<C: Core>(h: &mut H<C>, l: &LazyValue) -> u32 {
 
 /// Whether `o` is a lazy constant-type root (`TYPE`), which resolves through the runtime's lasting `K_EXPR` handle
 /// rather than materializing a plain Lean `Expr` graph.
-#[inline]
+#[inline(always)]
 pub(in crate::elab::lean_meta) fn is_type(o: Ref) -> bool {
     o.external::<LazyValue>().is_some_and(|l| l.get().kind == TYPE as u8)
 }
 
 /// The store term of a lazy constant-type root `o`, decoded into the shared persisted store; `None` for any other
 /// object (including lazy value roots).
-#[inline]
+#[inline(always)]
 pub(in crate::elab::lean_meta) fn type_term<C: Core>(h: &mut H<C>, o: Ref) -> Option<Expr> {
     let l = o.external::<LazyValue>()?.get();
     (l.kind == TYPE as u8).then(|| decode(h, l))
@@ -103,12 +103,14 @@ pub(in crate::elab::lean_meta) fn type_term<C: Core>(h: &mut H<C>, o: Ref) -> Op
 
 /// The store term of the lazy expression root `o` stands for, decoded into the shared persisted store; `None` for
 /// another object.
-#[inline]
+#[inline(always)]
 pub(in crate::elab::lean_meta) fn term<C: Core>(h: &mut H<C>, o: Ref) -> Option<Expr> {
     let l = o.external::<LazyValue>()?;
     Some(decode(h, l.get()))
 }
 
+#[cold]
+#[inline(never)]
 fn decode<C: Core>(h: &mut H<C>, l: &LazyValue) -> Expr {
     let (m, node) = (module(h, l), l.source.1);
     let (e, rows, inside) = {
@@ -132,6 +134,7 @@ fn decode<C: Core>(h: &mut H<C>, l: &LazyValue) -> Expr {
 
 /// `o`, or for a lazy value root Lean's own persistent `Expr`, or for a lazy constant-type root a persistent lasting
 /// `K_EXPR` handle owned by this runtime (kept alive by the root so `collect_lasting` never sweeps its slot).
+#[inline(always)]
 pub(in crate::elab::lean_meta) fn resolve<'a, C: Core>(rt: &mut Rt<H<C>>, o: Ref<'a>) -> R<Ref<'a>> {
     match o.external::<LazyValue>() {
         Some(l) => built(rt, o.addr(), l.get()),
@@ -139,6 +142,7 @@ pub(in crate::elab::lean_meta) fn resolve<'a, C: Core>(rt: &mut Rt<H<C>>, o: Ref
     }
 }
 
+#[inline(never)]
 fn built<'a, C: Core>(rt: &mut Rt<H<C>>, addr: usize, l: &'a LazyValue) -> R<Ref<'a>> {
     if l.kind == TYPE as u8 {
         let owner = rt.tasks.owner_id();
