@@ -120,7 +120,7 @@ impl Input {
         }
         let context = self.context();
         crate::builtins::validate(&mut self.t, &self.env, &context, &d)?;
-        self.env.insert(d)?;
+        self.insert_decl(d)?;
         Ok(())
     }
 
