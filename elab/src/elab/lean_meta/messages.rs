@@ -1186,7 +1186,7 @@ mod tests {
             let cell = rt.new_ref(state);
             let caller = Caller::Core(cell.clone());
             let before = current(rt).unwrap();
-            let saved = enter(rt, caller);
+            let saved = enter(rt, Caller::Core(cell.clone()));
             assert!(current(rt).unwrap().borrow().same(before.borrow()));
             assert!(rt.elab().has_errors().unwrap());
             let rows = lean_rt::calls::message_log_to_array(rt, before.borrow()).unwrap();

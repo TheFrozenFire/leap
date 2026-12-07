@@ -35,7 +35,7 @@ fn entries() {
     let bytes = Obj::<lean_rt::containers::ByteArray>::of_slice(&[1u8, 2, 3]).erase();
     let mut fields = Obj::ctor(
         2,
-        [name.clone(), Obj::string("λ entry"), Obj::<lean_rt::view::Int>::of_big(num_bigint::BigInt::from(-3) << 90).erase()],
+        [name.clone(), Obj::string("λ entry"), Obj::<lean_rt::containers::Int>::of_int(num_bigint::BigInt::from(-3) << 90).erase()],
         12,
     );
     fields.set_scalar_field::<u64>(3, 0, 0x0123_4567_89ab_cdef);

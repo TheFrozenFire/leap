@@ -795,7 +795,7 @@ pub(super) fn with_environment<C: Core, T>(rt: &mut Rt<H<C>>, env: super::Env<'_
 }
 
 /// A write to a saved environment creates a new branch, leaving its declaration-time context intact.
-pub(super) fn with_core_environment<C: Core>(rt: &mut Rt<H<C>>, state: super::CoreRef<'_>, f: impl FnOnce(&mut Rt<H<C>>) -> R<u64>) -> R<u64> {
+pub(super) fn with_core_environment<C: Core>(rt: &mut Rt<H<C>>, state: super::CoreRef<'_>, f: impl FnOnce(&mut Rt<H<C>>) -> R<Obj>) -> R<Obj> {
     let id = state.with_value(rt, |st| super::Env::lean(st.env()).scope());
     if id == 0 || rt.host.exts.realizations.active == id { return f(rt); }
     isolated_scope(rt, id, false, |rt| {
@@ -1095,7 +1095,6 @@ mod tests {
     fn generic_realizations_keep_their_context_and_discard_computation_state() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
-            use super::super::super::owned as owned_word;
             super::super::super::set_imports(&["RealizeTests".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(vec![]), crate::info::Info::default()));
@@ -1141,7 +1140,7 @@ mod tests {
             assert_eq!(state.borrow().ref_count(), 1);
             drop(state);
             let tasks = rt.find_str("Leap.RealizeTests.tasks").unwrap();
-            let out = owned_word(rt.call_borrowing(tasks, &[bx(0) as u64])).unwrap();
+            let out = rt.call_objs(tasks, vec![Obj::scalar(0)]).unwrap();
             drop(est_value_obj(rt, out, "promise semantics").unwrap());
             let n = rt.elab().m.n("realizationFixture");
             let ty = rt.elab().m.st().prop();
@@ -1151,7 +1150,7 @@ mod tests {
             let key_handle = expr(&mut rt.host, key);
             let key = key_handle.borrow();
             let bootstrap_child = super::super::super::fun(rt, "Leap.RealizeTests.bootstrapChild");
-            let reference = owned_word(rt.call(bootstrap_child, &[bx(0) as u64])).unwrap();
+            let reference = rt.call_objs(bootstrap_child, vec![Obj::scalar(0)]).unwrap();
             let cell = reference.borrow().as_any_ref().unwrap();
             drop(cell.swap(rt, key_handle.clone()).unwrap());
             // A nonpersistent child was written into a persistent reference during initialization.
@@ -1297,21 +1296,20 @@ mod tests {
             assert!(!immutable);
             drop((copy, cell));
             let f = rt.find_str("Leap.RealizeTests.asyncExtensions").unwrap();
-            let branch = owned_word(rt.call_borrowing(f, &[env.word(), bx(0) as u64])).unwrap();
+            let branch = rt.call_objs(f, vec![env.to_owned(), Obj::scalar(0)]).unwrap();
             let completed = State::from(completed_environment(rt, env, super::Env::lean(branch.borrow())).unwrap());
             let indices = changed_plain_extensions(rt, env, super::Env::lean(completed.ref_handle())).unwrap();
             assert_eq!(indices.len(), 2);
             carry(rt, super::Env::lean(completed.ref_handle()), &indices).unwrap();
             let f = rt.find_str("Leap.RealizeTests.checkAsyncExtensions").unwrap();
-            let out = owned_word(rt.call_borrowing(f, &[env.word(), bx(0) as u64])).unwrap();
+            let out = rt.call_objs(f, vec![env.to_owned(), Obj::scalar(0)]).unwrap();
             drop(est_value_obj(rt, out, "completed command extensions").unwrap());
             drop((branch, completed));
             rt.host.exts.base.clear();
-            let name = super::super::super::syntax::lean_name_owned(&mut rt.host, n);
-            let name = name.borrow().word();
+            let name = super::super::super::syntax::lean_name_owned(&mut rt.host, n).erase();
             let first = rt.find_str("Leap.RealizeTests.first").unwrap();
-            let args = [env.word(), name, key.word(), bx(0) as u64];
-            let out = owned_word(rt.call_borrowing(first, &args)).unwrap_or_else(|e| panic!("{e:?}: {}", rt.trap_frames()));
+            let out = rt.call_objs(first, vec![env.to_owned(), name.clone(), key.to_owned(), Obj::scalar(0)])
+                .unwrap_or_else(|e| panic!("{e:?}: {}", rt.trap_frames()));
             let out = est_value_obj(rt, out, "realization first phase").unwrap();
             let retained = owned(rt, out.borrow()).unwrap();
             drop(out);
@@ -1320,15 +1318,14 @@ mod tests {
             rt.host.exts.end_declaration();
             rt.elab().m.reset();
             drop(super::super::super::state::initial(rt, &[]).unwrap());
-            let (env, key, result, level) = {
+            let (saved_env, saved_key, result, level) = {
                 let retained = retained.borrow();
                 let tail = retained.field(1);
                 let result = tail.field(1);
-                (retained.field(0).word(), tail.field(0).word(), result.field(0).word(), result.field(1).word())
+                (retained.field(0).to_owned(), tail.field(0).to_owned(), result.field(0).to_owned(), result.field(1).to_owned())
             };
             let second = rt.find_str("Leap.RealizeTests.second").unwrap();
-            let args = [env, name, key, result, level, bx(0) as u64];
-            let out = owned_word(rt.call_borrowing(second, &args)).unwrap();
+            let out = rt.call_objs(second, vec![saved_env.clone(), name.clone(), saved_key.clone(), result, level, Obj::scalar(0)]).unwrap();
             drop(est_value_obj(rt, out, "realization second phase").unwrap());
             rt.host.hs.end_declaration();
             rt.host.sync.end_declaration();
@@ -1336,7 +1333,7 @@ mod tests {
             rt.elab().m.reset();
             drop(super::super::super::state::initial(rt, &[]).unwrap());
             let third = rt.find_str("Leap.RealizeTests.third").unwrap();
-            let out = owned_word(rt.call_borrowing(third, &[env, name, key, bx(0) as u64])).unwrap();
+            let out = rt.call_objs(third, vec![saved_env, name.clone(), saved_key, Obj::scalar(0)]).unwrap();
             drop(est_value_obj(rt, out, "late mutable realization result").unwrap());
             drop(retained);
             let dir = std::env::temp_dir().join(format!("leap-realization-imports-{}", std::process::id()));
@@ -1357,12 +1354,14 @@ mod tests {
             let module = e.module;
             enter_module(rt, &[("RealizeTests".into(), true), ("Source".into(), true)], &[("RealizeTests".into(), true)], |_| true);
             let env_root = environment(rt, module).unwrap();
-            let env = env_root.ref_handle().word();
+            let env_obj = env_root.ref_handle().to_owned();
             let f = rt.find_str("Leap.RealizeTests.imported").unwrap();
-            let out = owned_word(rt.call_borrowing(f, &[env, name, bx(0) as u64])).unwrap_or_else(|e| panic!("{e:?}: {}", rt.trap_frames()));
+            let out = rt.call_objs(f, vec![env_obj.clone(), name, Obj::scalar(0)])
+                .unwrap_or_else(|e| panic!("{e:?}: {}", rt.trap_frames()));
             drop(est_value_obj(rt, out, "imported realizations").unwrap());
             let f = rt.find_str("Leap.RealizeTests.importedBranch").unwrap();
-            let out = owned_word(rt.call_borrowing(f, &[env, bx(0) as u64])).unwrap_or_else(|e| panic!("{e:?}: {}", rt.trap_frames()));
+            let out = rt.call_objs(f, vec![env_obj, Obj::scalar(0)])
+                .unwrap_or_else(|e| panic!("{e:?}: {}", rt.trap_frames()));
             drop(est_value_obj(rt, out, "imported environment branches").unwrap());
             std::fs::remove_dir_all(dir).unwrap();
             rt.host.set_test_elab(std::ptr::null_mut());

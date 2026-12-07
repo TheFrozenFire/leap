@@ -71,6 +71,8 @@ mod syntax;
 mod terms;
 mod trie;
 #[cfg(test)]
+mod test_util;
+#[cfg(test)]
 mod views_current;
 #[cfg(test)]
 mod registrations_bound;
@@ -2111,7 +2113,7 @@ impl<C: Core> Meta<C> {
         let (current, next) = scope.current_and_next();
         let ctx = self.macro_context(stx.clone(), current);
         let st = Obj::<lean_rt::views::MacroState>::new(Obj::<lean_rt::view::Nat>::small(next), Obj::list_of(std::iter::empty()), Obj::list_of(std::iter::empty()));
-        let r = self.rt.call_values(f, vec![Value::Obj(stx.erase()), Value::Obj(ctx.erase()), Value::Obj(st.erase())])
+        let r = self.rt.call_values(f, vec![Value::Obj(stx.clone().erase()), Value::Obj(ctx.erase()), Value::Obj(st.erase())])
             .map_err(|Trap(t)| MacroError { message: format!("meta layer: {t}"), at: None })?;
         let r: Obj<MacroResult> = r.downcast().map_err(|t| MacroError { message: format!("meta layer: {t}"), at: None })?;
         let (value, state) = match r.borrow().view() {

@@ -4,7 +4,7 @@
 //! live in [`Exts`], versioned so that an environment Lean modifies keeps its own.
 #![deny(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
-use super::{MetaHost, owned};
+use super::MetaHost;
 use super::handles::expr;
 use super::syntax::native_name_ref;
 use crate::core::Core;
@@ -7965,8 +7965,8 @@ fn run_init_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, decl: Ref<'_, lean::Nam
     })();
     rt.host.eval_envs.pop();
     Ok(match r? {
-        Ok(()) => Obj::ok(Obj::scalar(0)),
-        Err(m) => Obj::error(lean_rt::calls::io_user_error(rt, Obj::string_of(&m))?),
+        Ok(()) => Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)),
+        Err(m) => Obj::<lean_rt::view::IoResult<Any>>::error(lean_rt::calls::io_user_error(rt, Obj::string_of(&m))?),
     })
 }
 
@@ -9231,7 +9231,7 @@ mod import_tests {
                             let z = Value::Obj(Obj::scalar(0));
                             if !pair { vec![e0, e1, e2, z] }
                             else if boolean { vec![z, e0, e1, e2] }
-                            else { vec![z.clone(), e0, e1, e2, z, Value::Scalar(level)] }
+                            else { vec![Value::Obj(Obj::scalar(0)), e0, e1, e2, z, Value::Scalar(level)] }
                         };
                         for level in 0..3 {
                             assert_eq!(rt.arity(f), Some(mk_args(level).len()));

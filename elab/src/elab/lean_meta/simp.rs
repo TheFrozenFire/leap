@@ -3,7 +3,7 @@
 //! the sets' states (shared subtrees skipped by identity); the simprocs and the discharger of `Simp.mkMethods`
 //! that the native simp does not implement are Lean functions it calls back. A context that does not map (other
 //! methods, a configuration the native simp lacks) runs from IR, and the run log counts why.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::handles::{expr, to_expr};
 use super::syntax::native_name_ref;
@@ -26,6 +26,7 @@ use lean_rt::views::{self as lean, DiscrKeyView, DiscrTree, DiscrTrie, LiteralVi
 
 type H<C> = MetaHost<C>;
 
+#[allow(unsafe_code)]
 pub(super) mod trie;
 
 pub(crate) type CongrView = Rc<FxHashMap<Name, Rc<[crate::info::CongrThm]>>>;
@@ -702,7 +703,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
 /// The Lean simprocs of `simprocs` (a `SimprocsArray`, borrowed) that the native simp does not implement, into `ctx`,
 /// called back in the run's context (`SimpCtx::lean_env`): their erasures too, and the native ones on when the array
 /// has the default set.
-fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: Ref<'_, Array<lean::MetaSimpSimprocs>>, env: O) -> Result<(), String> {
+fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: Ref<'_, Array<lean::MetaSimpSimprocs>>, env: Obj) -> Result<(), String> {
     let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
     let map = lean_rt::calls::simproc_extension_map_ref(rt).map_err(tr)?;
     let sp_bases = bases(rt, map, env.borrow()).map_err(tr)?;
@@ -1195,7 +1196,7 @@ fn native_callback<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, ctx: &mut SimpCtx, ro
         let (cs_ref, t) = (t.fst(), t.snd());
         let env = SimpEnv {
             methods: methods.to_owned(), sctx: sctx.to_owned(),
-            sref: sref.as_st_ref::<lean::SimpState>().map_err(lean_rt::interp::Trap)?.to_owned(),
+            sref: sref.as_st_ref::<lean::MetaSimpState>().map_err(lean_rt::interp::Trap)?.to_owned(),
             meta_ctx: meta_ctx.to_owned(),
             ms_ref: ms_ref.as_st_ref::<lean::MetaState>().map_err(lean_rt::interp::Trap)?.to_owned(),
             core_ctx: core_ctx.to_owned(),

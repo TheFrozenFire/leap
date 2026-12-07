@@ -2270,12 +2270,12 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
     // The command's info trees are the Lean caller's (`elabCommand`'s `withInfoTreeContext` adds them to its state).
     let trees = rt.elab().info.trees.split_off(trees0);
     let holes = std::mem::take(&mut rt.elab().info.assignment);
-    super::info::push_command_trees(rt, lent_cell(s_ref), &trees, &holes)?;
+    super::info::push_command_trees(rt, csref, &trees, &holes)?;
     // What the command added is in the Lean caller's environment (`elabCommand` changes `Command.State.env`): Lean code
     // that goes back to an earlier environment drops it, as it drops what Lean code adds (`withoutModifyingEnv`, a
     // docstring's examples). Lean code's parser extension takes up the syntax it declared.
     let added: Vec<crate::name::Name> = rt.elab().effects.consts[consts0..].iter().map(|c| c.name).collect();
-    let epoch = super::env::forwarded_effects(rt, before, &added, states, lent_cell(s_ref))?;
+    let epoch = super::env::forwarded_effects(rt, before, &added, states, csref)?;
     if let Some(layer) = layer {
         super::env::bind_record_layer_at(rt, layer, epoch);
     }
@@ -3764,7 +3764,7 @@ mod expression_tests {
             nodes.push(lean_rt::calls::expr_fvar(rt, Obj::<lean::Name>::of_str("unknown")).unwrap());
             for (extended, handler) in [(false, predicate::<false>()), (true, predicate::<true>())] {
                 let f = rt.fun_id_of(Obj::<lean::Name>::of_str(if extended { "testFindExt" } else { "testFind" }).borrow());
-                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(handler.imp, Own::Typed(handler.sig));
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(handler.imp, lean_rt::interp::Own::Typed(handler.sig));
                 let p = lean_rt::obj::Obj::closure_of(f, 1, Vec::new());
                 for e in &nodes {
                     let expected = terms::find(rt, e.borrow(), p.borrow(), extended).unwrap();
@@ -3842,13 +3842,15 @@ mod expression_tests {
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             lean_rt::prim! {
-                fn yes(_rt: H<Native>, _arg: Obj) -> Obj { Ok(Obj::scalar(1)) }
+                fn yes(_rt, _arg: Obj) -> Obj { Ok(Obj::scalar(1)) }
             }
             lean_rt::prim! {
-                fn found(_rt: H<Native>, _arg: Obj) -> Obj { Ok(Obj::scalar(0)) }
+                fn found(_rt, _arg: Obj) -> Obj { Ok(Obj::scalar(0)) }
             }
-            rt.prim_sig("search_yes", yes());
-            rt.prim_sig("search_found", found());
+            for (name, handler) in [("search_yes", yes::<H<Native>>()), ("search_found", found::<H<Native>>())] {
+                let f = rt.fun_id_of(Obj::<lean::Name>::of_str(name).borrow());
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(handler.imp, lean_rt::interp::Own::Typed(handler.sig));
+            }
             let term = elab.m.st.prop();
             let input = handles::term(&mut rt.host, term);
             for (name, ext) in [("search_yes", false), ("search_found", true)] {
