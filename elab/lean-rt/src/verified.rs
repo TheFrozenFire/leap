@@ -312,7 +312,9 @@ impl Shapes {
     }
 
     /// Queue object field `i` of the checked constructor `o` for a check as a `T`.
+    #[inline]
     pub fn push<T: Shape>(&mut self, o: O, i: usize) {
+        if self.shallow { return; }
         // SAFETY: `o` is a constructor checked to hold more than `i` object fields.
         let f = unsafe { crate::obj::ctor_get(o, i) };
         self.queue::<T>(f);

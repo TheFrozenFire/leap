@@ -44,7 +44,8 @@ unsafe fn lookup(map: O, key: O) -> Option<O> {
 /// Lean's class queries read the state of this environment, including local extension versions: `f` of the entry for
 /// `name` in map `map` (0: classes, 1: out-level parameters) of the class extension's state in `env` (both borrowed).
 fn class_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, map: usize, f: impl FnOnce(Option<O>) -> u64) -> R<u64> {
-    if !super::Env::of(crate::elab::lean_meta::boundary::lent(env))?.engine() {
+    let checked = super::Env::of(crate::elab::lean_meta::boundary::lent(env))?;
+    if !checked.engine() {
         return rt.fallback(&[env as u64, name as u64]);
     }
     let p = if let Some(p) = rt.host.exts.class_extension { p } else {
@@ -54,7 +55,7 @@ fn class_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, map: usize, f: impl 
         p
     };
     let mode = unsafe { ctor_get(ctor_get(p, 0), 2) };
-    let s = State(super::simple_state_in(rt, &[bx(0) as u64, p as u64, env as u64, mode as u64, bx(0) as u64])? as O);
+    let s = State(super::simple_state_in(rt, &[bx(0) as u64, p as u64, env as u64, mode as u64, bx(0) as u64], checked)? as O);
     let value = unsafe { lookup(ctor_get(s.0, map), name) };
     Ok(f(value))
 }
