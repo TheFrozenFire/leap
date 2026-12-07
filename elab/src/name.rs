@@ -811,12 +811,12 @@ mod tests {
                 prefix = names.mk(prefix, Part::Str(sym));
                 object = mk_str(object, &text);
             }
-            assert_eq!(names.lean_hash(prefix), hash(object.as_ref()));
+            assert_eq!(names.lean_hash(prefix), hash(object.borrow()));
             assert_eq!(names.lean_hash(names.prefix(prefix)), prefix_hash);
-            assert_eq!(names.lean_hash(prefix), hash(object.as_ref()));
+            assert_eq!(names.lean_hash(prefix), hash(object.borrow()));
             let sibling = names.str(prefix, "sibling");
             let sibling_object = mk_str(object.clone(), "sibling");
-            assert_eq!(names.lean_hash(sibling), hash(sibling_object.as_ref()));
+            assert_eq!(names.lean_hash(sibling), hash(sibling_object.borrow()));
         }
         assert_eq!(names.lean_hash(Name::ANON), 1723);
     }

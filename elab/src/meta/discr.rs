@@ -801,8 +801,8 @@ impl InstTrie {
         for &k in keys {
             node = if k == Key::Star { flat.star(node)? } else { flat.child(node, k)? };
         }
-        let x = &base.nodes[node as usize];
-        Some(&base.vals[x.vals_start as usize..(x.vals_start + x.vals_len) as usize])
+        let x = &flat.nodes[node as usize];
+        Some(&flat.vals[x.vals_start as usize..(x.vals_start + x.vals_len) as usize])
     }
 
     pub(crate) fn edit_leaf<V>(&mut self, keys: &[Key], edit: impl FnOnce(&mut Vec<u32>) -> V) -> V {

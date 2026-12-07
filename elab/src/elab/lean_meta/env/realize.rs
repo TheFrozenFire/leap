@@ -1055,7 +1055,7 @@ mod tests {
         let checked = State::from(Obj::string("checked environment"));
         let kernel = Obj::ctor(0, std::array::from_fn::<Obj, 6, _>(|_| Obj::scalar(0)), 1);
         let kernel = kernel.borrow().downcast::<lean_rt::views::KernelEnvironment>().unwrap().to_owned();
-        exts.checked_env = Some(CheckedEnvironment { object: checked.clone(), kernel, scope: 0, exporting: false });
+        exts.checked_env = Some(CheckedEnvironment { object: checked.clone(), kernel: State::from(kernel.erase()), scope: 0, exporting: false });
         let dependency = exts.intern_module("Dependency");
         exts.order = vec![(dependency, true)].into();
         let captured = View::capture(&mut exts);
@@ -1195,7 +1195,7 @@ mod tests {
                 assert!(context.view.base.ptr_eq(&rt.host.exts.base));
                 install_state(rt, cached_index, State::from(Obj::string("later state")), "test").unwrap();
                 assert!(!context.view.base.ptr_eq(&rt.host.exts.base));
-                assert_eq!(version_state(rt, version, cached_index).map(|o| o as usize), Some(cached_at));
+                assert_eq!(version_state(rt, version, cached_index).map(|o| o.ref_handle().addr()), Some(cached_at));
             }
             assert_eq!(rt.host.exts.realizations.next_invocation, invocation);
             drop(ext);

@@ -2572,8 +2572,9 @@ fn release_checking_memory(kernel: &mut Kernel) -> Result<(), String> {
 
 /// Return freed allocator pages to the system (mimalloc's `mi_collect(true)`).
 pub(crate) fn collect_pages() {
+    unsafe extern "C" { fn mi_collect(force: bool); }
     // SAFETY: `mi_collect` takes no pointers and only releases memory no live allocation holds.
-    unsafe { libmimalloc_sys::mi_collect(true); }
+    unsafe { mi_collect(true); }
 }
 
 fn reset_request_terms(kernel: &mut Kernel, store: &mut Store) {

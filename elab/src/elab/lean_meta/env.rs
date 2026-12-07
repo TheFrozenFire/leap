@@ -2363,7 +2363,7 @@ pub(super) fn completed_environment<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, e
     let mut changed = false;
     for (i, s) in realize::version_states(rt, cv) {
         if rt.host.exts.checked_extensions.contains(&i) && states.get(&i) != Some(&s)
-            && realize::version_state(rt, cv0, i) != Some(s.0) {
+            && realize::version_state(rt, cv0, i).as_ref() != Some(&s) {
             states.insert(i, s);
             changed = true;
         }
@@ -4922,7 +4922,7 @@ pub(super) fn differing_extension_states<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'
     if !same_epoch || special(rt, v0) || special(rt, v) { return Ok(indices.to_vec()); }
     // A version holds the states set in it; one it does not hold, it reads from the module's live states (version 0).
     let at = |rt: &Rt<H<C>>, version: usize, index: usize| realize::version_state(rt, version, index)
-        .or_else(|| rt.host.exts.base.get(&index).map(|state| state.0));
+        .or_else(|| rt.host.exts.base.get(&index).cloned());
     Ok(indices.iter().copied().filter(|&i| at(rt, v, i) != at(rt, v0, i)).collect())
 }
 
@@ -4936,7 +4936,7 @@ pub(in crate::elab) fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<
 pub(super) fn changed_overlay_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Env<'_>) -> R<Vec<(String, State, usize)>> {
     changed_extensions_with(rt, env0, env, |rt, version, index| {
         if version == 0 {
-            rt.host.exts.base.get(&index).map(|state| state.0)
+            rt.host.exts.base.get(&index).cloned()
         } else {
             realize::version_state(rt, version, index)
         }
@@ -4944,7 +4944,7 @@ pub(super) fn changed_overlay_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'
 }
 
 fn changed_extensions_with<C: Core>(
-    rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Env<'_>, at: impl Fn(&Rt<H<C>>, usize, usize) -> Option<O>,
+    rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Env<'_>, at: impl Fn(&Rt<H<C>>, usize, usize) -> Option<State>,
 ) -> R<Vec<(String, State, usize)>> {
     let (v0, v) = (exts_version(Env::of(env0).map(|e| e.exts())?)?, exts_version(env.exts())?);
     if v == v0 || v == 0 || v & (1 << 63) != 0 {

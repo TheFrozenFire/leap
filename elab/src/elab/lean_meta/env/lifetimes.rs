@@ -279,6 +279,7 @@ pub(in crate::elab::lean_meta) fn warm_module_parser_decodes<C: Core>(
                         ]);
                         if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote parser category") {
                             if let Ok(next) = rt.apply_obj(add_fn.clone().into_obj(), [pstate.clone().into_obj(), beta]) {
+                                let next: Obj = next;
                                 next.borrow().lasting();
                                 pstate = State::from(next);
                             }
@@ -308,6 +309,7 @@ pub(in crate::elab::lean_meta) fn warm_module_parser_decodes<C: Core>(
                 ]);
                 if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote parser category") {
                     if let Ok(next) = rt.apply_obj(add_fn.clone().into_obj(), [pstate.clone().into_obj(), beta]) {
+                        let next: Obj = next;
                         next.borrow().lasting();
                         pstate = State::from(next);
                     }

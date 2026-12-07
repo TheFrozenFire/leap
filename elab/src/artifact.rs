@@ -325,14 +325,14 @@ impl<'a> R<'a> {
 
 /// Map an immutable file read-only: callers only pass files that are written atomically by rename and never mutated
 /// in place.
-pub(crate) fn map_immutable(file: &std::fs::File) -> io::Result<memmap2::Mmap> {
+pub fn map_immutable(file: &std::fs::File) -> io::Result<memmap2::Mmap> {
     // SAFETY: leap's artifacts, snapshots, exports, and caches are replaced only by atomic rename, never written in place.
     unsafe { memmap2::Mmap::map(file) }
 }
 
 /// Map a byte range of an immutable file read-only, page-aligning the mapping offset and returning `(mmap, prefix)`
 /// where `&mmap[prefix..prefix + len]` is the requested slice.
-pub(crate) fn map_immutable_range(file: &std::fs::File, offset: usize, len: usize) -> io::Result<(memmap2::Mmap, usize)> {
+pub fn map_immutable_range(file: &std::fs::File, offset: usize, len: usize) -> io::Result<(memmap2::Mmap, usize)> {
     let aligned = (offset / PAGE) * PAGE;
     let prefix = offset - aligned;
     // SAFETY: callers only pass immutable files replaced atomically by rename, never mutated in place.
