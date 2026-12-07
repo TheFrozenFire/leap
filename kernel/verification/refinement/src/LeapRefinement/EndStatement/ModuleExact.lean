@@ -62,11 +62,17 @@ def SectionSource.sourcePrefix (S : SectionSource) (j : Nat) : ModuleCut Nat :=
 def localDeclAddresses (sid : SectionId) (recs : SectionRecords) : Finset RowAddress :=
   ((List.range recs.payload.length).map fun i => (⟨sid, .decl, i⟩ : RowAddress)).toFinset
 
-/-- `SourceRealizesRow` (amended 2026-12-07): the safe row at `x` stands in local block `j`, and its source role is
-the role that block's step adds at its placement. -/
+/-- `SourceRealizesRow` (amended 2026-12-07): the safe row at `x` stands in local block `j`, its block adds a role at
+its placement, and every later block carries that coordinate along its arrow, up to the last prefix, which is the
+completed world (`PrefixFamily.last`). That the row is realized is the step's, at the prefix (`LeafPrefixesOK` for a
+leaf, `CutOKM` of the producing cut for a writer). -/
 def SourceRealizesRow (S : SectionSource) (x : RowAddress) : Prop :=
-  ∃ (j : Fin S.localBlocks.length) (o : Placement), x ∈ S.localBlocks[j] ∧ S.sourcePlacement x = some o ∧
-    (∃ rc, (o, rc) ∈ S.prefixes.addedRoles j) ∧ (S.world.coord o).isSome
+  ∃ (j : Fin S.localBlocks.length) (o : Placement) (rc : RoleCoord (ζ := (S.prefixes.atPrefix j.succ).ζ)),
+    x ∈ S.localBlocks[j] ∧ S.sourcePlacement x = some o ∧ (o, rc) ∈ S.prefixes.addedRoles j ∧
+    (S.prefixes.atPrefix j.succ).coord o = some rc ∧
+    ∀ k : Fin S.localBlocks.length, j < k →
+      (S.prefixes.atPrefix k.succ).coord o =
+        ((S.prefixes.atPrefix k.castSucc).coord o).map (·.map (S.prefixes.extension k).sigs)
 
 /-- `EncodesSection sid bytes S`: the bytes decode to the source's format projection; its local addresses are the
 section's declaration records and its dependency addresses are declarations of the sections the manifest names; and
@@ -163,8 +169,9 @@ structure PlacedDelta (S : SectionSource) (e : ReceiverDelta) (V W : TWorld) whe
       (receiverExtensions j) (mor j.succ)
   square : ∀ j : Fin S.localBlocks.length,
     StepSquare (mor j.castSucc) (mor j.succ) (S.prefixes.extension j) (receiverExtensions j)
-  rows : ∀ x o, e.place x = some o → ∀ sr, S.atRow x = some sr →
-    ∃ rr ρ, e.rowAt o = some rr ∧ RowPlaced sr.cells rr.cells ρ (effectivePlacedRow e x sr.row) rr.row
+  rows : ∀ x o, e.place x = some o →
+    ∃ sr rr ρ, S.atRow x = some sr ∧ e.rowAt o = some rr ∧
+      RowPlaced sr.cells rr.cells ρ (effectivePlacedRow e x sr.row) rr.row
   roles : ∀ x o, e.place x = some o →
     W.coord o = (S.role x).map (Layered.Check.roleCoordMapHead
       (cast (by rw [S.prefixes.last, last]) (mor (Fin.last S.localBlocks.length)) : WMor S.world W place).ρ)
