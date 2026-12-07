@@ -623,8 +623,10 @@ fn build_with(
             }
             recovery::Fork::Lane(index) => index,
         };
+        let tl0 = recovery::mono();
         save_lane_learning = zygote.remaining_unpublished() > 1;
         zygote.forget_in_lane();
+        let tl1 = recovery::mono();
         // The lane: its own counters, persisted terms, recovery state, sampler and kernel worker, and its plan.
         crate::instr::after_fork();
         // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
@@ -638,13 +640,16 @@ fn build_with(
         if save_lane_learning {
             crate::elab::lean_meta::begin_learning();
         }
+        let tl2 = recovery::mono();
         startup = crate::instr::count_with_workers();
         startup_cycles = crate::instr::cycles_with_workers();
         lane_out = lanes.root.join(index.to_string());
         std::fs::create_dir_all(&lane_out).expect("create the lane's output directory");
         cx.out = lane_out.clone();
         recovery = Recovery::start();
+        let tl3 = recovery::mono();
         memory = Some(super::memory::Tracker::start_after_fork(&lane_out));
+        let tl4 = recovery::mono();
         // The zygote's kernel worker stays the zygote's: the lane takes the one it forked for this process.
         if let Some(zygote_kernel) = cx.e.m.kernel.take() {
             std::mem::forget(zygote_kernel);
@@ -656,8 +661,11 @@ fn build_with(
             }
             kernel_setup = crate::instr::count_with_workers() - kernel_start;
         }
+        let tl5 = recovery::mono();
         stripe = Stripe::from_env();
         lane = Some(stripe.as_ref().expect("a lane's stripe").plan(&layout, &selected, &held.present).1);
+        eprintln!("dispatch lanesetup forget {:.6} layers {:.6} dirs {:.6} tracker {:.6} kernel {:.6} plan {:.6}",
+            tl1 - tl0, tl2 - tl1, tl3 - tl2, tl4 - tl3, tl5 - tl4, recovery::mono() - tl5);
         &lane_out
     } else if *startup_only {
         return Some(0);
