@@ -626,9 +626,9 @@ fn build_with(
             }
             recovery::Fork::Lane(index) => index,
         };
-        // Before anything maps a file of the lane's own.
+        // Before anything maps an image of the lane's own.
         let tm0 = recovery::mono();
-        crate::elab::lean_meta::note_inherited_mappings();
+        crate::elab::lean_meta::note_inherited_images();
         let tl0 = recovery::mono();
         save_lane_learning = zygote.remaining_unpublished() > 1;
         zygote.forget_in_lane();
