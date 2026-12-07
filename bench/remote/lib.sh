@@ -232,7 +232,8 @@ vm_prune_worktrees() {
 
 # vm_prune_synced ID: on a worker's own VM, remove the checkouts remote-run made there (worktrees of the clone with
 # remote-run's ref for their path, refs/remote-run/KEY) whose path no longer exists on the host, with their builds and
-# refs; the worker's own checkouts and everything else on the VM stay. Only while no other job uses the VM.
+# refs; the worker's own checkouts, the commit-mode tree /home/agent/land (REMOTE_COMMIT, never on the host) and
+# everything else on the VM stay. Only while no other job uses the VM.
 vm_prune_synced() {
   local id=$1 synced p gone=() refs=()
   ! vm_busy "$id" || return 0
@@ -240,7 +241,7 @@ vm_prune_synced() {
       ! git -C /home/agent/code/leap show-ref -q --verify "refs/remote-run/$(echo "$p" | sha256sum | cut -c1-16)" || echo "$p"; done') ||
     { say "$id: could not list its checkouts"; return 1; }
   for p in $synced; do
-    case $p in /home/agent/code/leap) ;; /home/agent/?*) [ -e "$p" ] || { gone+=("$p"); refs+=("refs/remote-run/$(echo "$p" | sha256sum | cut -c1-16)"); } ;; esac
+    case $p in /home/agent/code/leap | /home/agent/land) ;; /home/agent/?*) [ -e "$p" ] || { gone+=("$p"); refs+=("refs/remote-run/$(echo "$p" | sha256sum | cut -c1-16)"); } ;; esac
   done
   [ "${#gone[@]}" = 0 ] && return 0
   say "$id: removing remote-run's copies of $(printf '%s ' "${gone[@]}")(deleted on the host)"
