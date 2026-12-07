@@ -466,7 +466,7 @@ Here `expectedEqType eqName [u]` is `Π (α : Sort u), α → α → Prop` and `
 - `RowsOf before (.quotient sig qk) rs` holds iff there exist `fam eqName : Name` and (for `qk ∈ {.lift, .ind}`) `mkName : Name` such that:
   - `sig.params.length = quotArity qk`, `sig.params.Nodup`, `FreshName before sig.name`, and `ReservedOK (allRows before) r` (so `sig.name` cannot take any of the 19 non-quotient reserved names);
   - `HasCanonicalEqAt eqName (logical before)`;
-  - `(sig.name = `Quot → eqName = `Eq)` (holds in every Rust run: non-root sessions always resolve exact `Eq`, modules never relocate `fixed_artifact_name`, and import roots mint a copy for `Quot`; ensures `Quot.sound` at exact `Quot` and `Eq` always share `ηEq`);
+  - `(sig.name ∈ [`Quot, `Quot.mk, `Quot.lift, `Quot.ind] → sig.name = quotName qk ∧ fam = `Quot ∧ eqName = `Eq)` (holds in every Rust run: non-root sessions match exact `primitive_name(kind)` and exact `Quot`/`Eq`, modules never relocate `fixed_artifact_name`, and import roots mint copies for the four names; equivariant under `Renaming` since all five names are in `fixedNames`, ensuring `standardAxioms_to_pred` for `Quot.sound` sees `Quot`, `Quot.mk`, and `Eq` as one family);
   - for `qk = .type`: `fam = sig.name`;
   - for `qk ≠ .type`: `∃ rQ ∈ logical before, rQ.name = fam ∧ rQ.kind = .quotient .type fam eqName`, and `¬ ∃ r' ∈ logical before, ∃ eq', r'.kind = .quotient qk fam eq'` (per-family uniqueness, `check_quotient_member`);
   - for `qk ∈ {.lift, .ind}`: `∃ rMk ∈ logical before, rMk.name = mkName ∧ rMk.kind = .quotient .ctor fam eqName`;
