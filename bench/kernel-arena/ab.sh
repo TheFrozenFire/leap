@@ -15,8 +15,8 @@
 # - OUT/summary.json and OUT/summary.txt: per side the median instructions, the fastest wall time and the largest peak
 #   RSS, the candidate's changes in each, the test counts, every test whose verdict differs between the sides, and the
 #   verdict: pass when the candidate accepted Mathlib in every round, its unit tests passed, the regression oracle has no
-#   new failures over base, no arena test is wrong, user instructions rose at most 0.1%, the fastest wall time at most 3%
-#   and peak RSS at most 2%.
+#   new failures over base, no arena test is wrong, user instructions rose at most 0.8% (PGO build-to-build noise
+#   measured at ±0.67% across A/As), the fastest wall time at most 4% (A/A spread +1.70%/+2.65%) and peak RSS at most 2%.
 set -uo pipefail
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
@@ -164,8 +164,8 @@ if 'FAILED' in test_txt or 'panicked' in test_txt or 'error' in test_txt or 'tes
 if not cand_reg_ok or new_reg_fails:
     failures.append('regression oracle' + (f" ({len(new_reg_fails)} new: {', '.join(new_reg_fails[:5])})" if new_reg_fails else ' (did not complete)'))
 if s['cand']['tests'].get('wrong'): failures.append(f"{s['cand']['tests']['wrong']} wrong arena tests")
-if delta['instructions:u'] > 0.001: failures.append(f"instructions:u {delta['instructions:u']:+.3%}")
-if delta['wall'] > 0.03: failures.append(f"wall {delta['wall']:+.2%}")
+if delta['instructions:u'] > 0.008: failures.append(f"instructions:u {delta['instructions:u']:+.3%}")
+if delta['wall'] > 0.04: failures.append(f"wall {delta['wall']:+.2%}")
 if delta['rss_kib'] > 0.02: failures.append(f"peak RSS {delta['rss_kib']:+.2%}")
 summary = {'base': open(f'{out}/base').read().strip(), 'cand': open(f'{out}/cand').read().strip(), 'rounds': rounds,
            'sides': s, 'delta': delta, 'verdict_changes': changed, 'much_slower_tests': slower,
