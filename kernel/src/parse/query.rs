@@ -54,7 +54,7 @@ impl Input {
     /// query asked again.
     fn query(&mut self, params: Vec<Name>, query: Query, n: usize) -> Result<Answer> {
         self.flush()?;
-        if super::has_duplicates(&params) {
+        if params.len() > 1 && super::has_duplicates(&params) {
             return Err(crate::error::duplicate_universe(&self.env, &params));
         }
         match query {
