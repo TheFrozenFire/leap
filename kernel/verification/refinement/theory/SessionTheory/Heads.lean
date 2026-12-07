@@ -270,12 +270,10 @@ def recrHeadSpecWithPerm {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.
       (.var (IndSig.RecrBinder.major (s := s)).resolve)
     ret := ι.recrBody s }
 
-/-- Fixed domain of the 120 reserved structural spellings consulted by `BindingTable.support`
-(`ideas/kernel-end-statement.md` §2.1 line 199; `synthetic.rs` `FIXED` (25) ∪
-`native::GROUP_SPELLINGS` (105), 10 shared): the 14 `Known` slots, the 7 remaining
-reserved-signature/quotient prerequisites, the 4 binder annotation gadgets, and the
-independently looked-up members of the pinned native reference groups (including native result
-bindings). Independent of which names are installed. -/
+/-- The 25 reserved structural spellings consulted by `BindingTable.support`: the kernel's one spelling registry
+`synthetic::SPELLINGS` (`synthetic.rs:16-33` at `f7b82d7bdb`; `Layered.Check.fixedSpellings_registry`), the 14
+`nbe::Known` slots, the 7 remaining reserved-signature and quotient prerequisites and the 4 binder annotation
+gadgets. Independent of which names are installed. -/
 def fixedSpellings : List Lean.Name :=
   -- 14 `nbe::Known` slots:
   [ `Nat, `Nat.zero, `Nat.succ,
@@ -287,40 +285,7 @@ def fixedSpellings : List Lean.Name :=
   -- 7 remaining reserved-signature / quotient prerequisites (`synthetic.rs` `FIXED`):
     `True, `Bool, `Eq, `Nonempty, `Iff, `Quot, `Quot.mk,
   -- 4 binder annotation gadgets (`inductive::Gadgets`):
-    `outParam, `semiOutParam, `optParam, `autoParam,
-  -- 95 remaining members of `native::GROUP_SPELLINGS` (105 total minus 10 already above):
-    `Acc, `Acc.intro, `Acc.rec,
-    `Add, `Add.mk, `Add.rec,
-    `And.intro, `And.rec,
-    `BEq, `BEq.mk, `BEq.rec,
-    `Bool.rec,
-    `Decidable, `Decidable.intro, `Decidable.isFalse, `Decidable.isTrue, `Decidable.rec,
-    `Div, `Div.mk, `Div.rec,
-    `Eq.rec, `Eq.refl,
-    `Exists, `Exists.intro, `Exists.rec,
-    `False, `False.rec,
-    `HAdd, `HAdd.mk, `HAdd.rec,
-    `HDiv, `HDiv.mk, `HDiv.rec,
-    `HEq, `HEq.rec, `HEq.refl,
-    `HMod, `HMod.mk, `HMod.rec,
-    `HMul, `HMul.mk, `HMul.rec,
-    `HSub, `HSub.mk, `HSub.rec,
-    `Iff.intro, `Iff.rec,
-    `LE, `LE.mk, `LE.rec,
-    `LT, `LT.mk, `LT.rec,
-    `Mod, `Mod.mk, `Mod.rec,
-    `Mul, `Mul.mk, `Mul.rec,
-    `Nat.le, `Nat.le.below, `Nat.le.below.rec, `Nat.le.below.refl, `Nat.le.below.step,
-    `Nat.le.rec, `Nat.le.refl, `Nat.le.step, `Nat.rec,
-    `OfNat, `OfNat.mk, `OfNat.rec,
-    `Or, `Or.inl, `Or.inr, `Or.rec,
-    `PProd, `PProd.mk, `PProd.rec,
-    `PSigma, `PSigma.mk, `PSigma.rec,
-    `PUnit, `PUnit.rec, `PUnit.unit,
-    `Sub, `Sub.mk, `Sub.rec,
-    `True.intro, `True.rec,
-    `WellFounded, `WellFounded.intro, `WellFounded.rec,
-    `WellFoundedRelation, `WellFoundedRelation.mk, `WellFoundedRelation.rec ]
+    `outParam, `semiOutParam, `optParam, `autoParam ]
 
 /-- Public-order symbolic redex context `P, M, m, f` for recursor rule `(t, c)` (§3.2). -/
 def publicRuleRedexCtx {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
