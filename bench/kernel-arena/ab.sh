@@ -85,9 +85,8 @@ build_pgo() {
     gzip -dc pgo/init-prelude.ndjson.gz > "$pwork/init-prelude.ndjson"
     KERNEL_THREADS=1 "$target/pgo-generate/release/leap-kernel" < "$pwork/init-prelude.ndjson" >/dev/null
     "$profdata" merge --text -o "$pwork/merged.txt" "$profile"
-    # Work around an LLVM 23 IR-PGO counter corruption bug (trillion-scale ASLR-dependent
-    # block counts in a single function that skew the profile summary and mark hot code cold).
-    awk 'BEGIN{RS=""; FS="\n"; ORS="\n\n"} /^#/ {print; next} {vals=0; bad=0; for (i=1; i<=NF; i++) {if ($i == "# Counter Values:") {vals=1; continue} if (vals && $i ~ /^[0-9]+$/ && $i+0 > 1000000000) {bad=1; break}} if (!bad) print}' \
+    # Work around corrupted >1e9 IR-PGO counter blocks (log each dropped block and the max surviving counter).
+    awk 'BEGIN{RS=""; FS="\n"; ORS="\n\n"; kept_max=0; kept_str="0"; dropped=0} /^#/ {print; next} {vals=0; bad=0; bmax=0; bstr="0"; for (i=1; i<=NF; i++) {if ($i == "# Counter Values:") {vals=1; continue} if (vals && $i ~ /^[0-9]+$/) {v=$i+0; if (v > bmax) {bmax=v; bstr=$i} if (v > 1000000000) bad=1}} if (bad) {dropped++; printf "pgo-filter: dropped %s (max counter %s)\n", $1, bstr > "/dev/stderr"} else {if (bmax > kept_max) {kept_max=bmax; kept_str=bstr} print}} END{printf "pgo-filter: dropped %d block(s), max surviving counter %s\n", dropped, kept_str > "/dev/stderr"}' \
       "$pwork/merged.txt" > "$pwork/clean.txt"
     "$profdata" merge -o "$pwork/merged.profdata" "$pwork/clean.txt"
     RUSTFLAGS="-Ctarget-cpu=native -Cprofile-use=$pwork/merged.profdata" cargo build --release --locked --target-dir "$target"
@@ -141,7 +140,7 @@ run_one() {
       printf "%.2f", (tot>0 ? 100.0*st/tot : 0.0)
     }')
     is_better=$(awk -v s="$steal" -v b="$best_steal" 'BEGIN{print (s+0 < b+0) ? 1 : 0}')
-    if [ "$is_better" -eq 1 ]; then
+    if [ "$code" -ne 0 ] || [ "$is_better" -eq 1 ]; then
       best_steal=$steal
       mv "$out/$side-$r.perf.try" "$out/$side-$r.perf"
       mv "$out/$side-$r.time.try" "$out/$side-$r.time"
@@ -271,6 +270,7 @@ new_or_changed_reg = sorted(
     if base_reg_fails.get(k) != v
 )
 failures = []
+if not s['base']['accepted']: failures.append('the base did not accept Mathlib in every round')
 if not s['cand']['accepted']: failures.append('the candidate did not accept Mathlib in every round')
 if 'FAILED' in test_txt or 'panicked' in test_txt or 'error' in test_txt or 'test result' not in test_txt: failures.append('unit tests')
 if not cand_reg_ok or new_or_changed_reg:
