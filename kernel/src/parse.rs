@@ -4239,7 +4239,7 @@ mod tests {
                 .commit(crate::ingest::decode(&mut doc, line).unwrap())
                 .unwrap();
         }
-        assert_eq!(fast_lines, lines.len() - 3);
+        assert_eq!(fast_lines, lines.len());
         let (f, g) = (&mut fast.t, &mut general.t);
         let n = g.nodes.len();
         assert_eq!(f.nodes.len(), n);
