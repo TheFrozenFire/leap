@@ -14,9 +14,6 @@ elab/lean-rt/src/native/abi.rs	33	0
 elab/lean-rt/src/obj.rs	341	106
 elab/lean-rt/src/prepared.rs	2	1
 elab/lean-rt/src/prims/array.rs	1	1
-elab/lean-rt/src/prims/compacted.rs	5	11
-elab/lean-rt/src/prims/json.rs	6	23
-elab/lean-rt/src/prims/json/printer.rs	0	1
 elab/lean-rt/src/prims/sharecommon.rs	17	36
 elab/lean-rt/src/prims/sys.rs	26	21
 elab/lean-rt/src/prims/uv/ffi.rs	90	4
