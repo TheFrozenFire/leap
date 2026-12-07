@@ -9,7 +9,8 @@
 #![deny(unsafe_code)]
 pub mod addr;
 pub mod dns;
-pub mod ffi;
+mod handles;
+use leap_sys::uv as ffi;
 pub mod signal;
 pub mod system;
 pub mod tcp;
@@ -19,8 +20,9 @@ pub mod udp;
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
 use crate::tasks::Promise;
-pub(crate) use ffi::{Handle, UvHandle, UvState, handle_ref, in_callback, inside_run, new_handle};
-pub use ffi::{used, uv_loop};
+pub(crate) use handles::{Handle, UvState, handle_ref, in_callback, inside_run, new_handle};
+pub(crate) use leap_sys::uv::UvHandle;
+pub use leap_sys::uv::{used, uv_loop};
 
 /// Dispatch pending completions, or run the event loop once if it can make progress.
 pub fn run_once<H: Host>(rt: &mut Rt<H>) -> R<bool> {
@@ -34,7 +36,7 @@ pub fn run_once<H: Host>(rt: &mut Rt<H>) -> R<bool> {
     if !ffi::loop_alive() {
         return Ok(false);
     }
-    ffi::run(rt, ffi::UV_RUN_ONCE)?;
+    handles::run(rt, ffi::UV_RUN_ONCE)?;
     crate::tasks::run_event_completions(rt)?;
     Ok(true)
 }
@@ -46,7 +48,7 @@ pub(crate) fn poll_nowait<H: Host>(rt: &mut Rt<H>) -> R<()> {
     }
     crate::tasks::run_event_completions(rt)?;
     if ffi::loop_alive() {
-        ffi::run(rt, ffi::UV_RUN_NOWAIT)?;
+        handles::run(rt, ffi::UV_RUN_NOWAIT)?;
         crate::tasks::run_event_completions(rt)?;
     }
     Ok(())

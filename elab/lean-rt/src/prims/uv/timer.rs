@@ -1,7 +1,7 @@
 //! `Std.Internal.UV.Timer`: Lean's `runtime/uv/timer.cpp`. A timer fires once, or every period when repeating; `next`
 //! gives the promise its next firing resolves.
 #![forbid(unsafe_code)]
-use super::ffi::uv_handle_t;
+use leap_sys::uv::uv_handle_t;
 use super::{Handle, UvHandle, UvState, handle_ref, in_callback, new_handle, ok_value, uv_fail};
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;

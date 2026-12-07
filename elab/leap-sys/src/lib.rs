@@ -8,3 +8,4 @@ pub mod libm;
 pub mod perf;
 pub mod process;
 pub mod stdio;
+pub mod uv;

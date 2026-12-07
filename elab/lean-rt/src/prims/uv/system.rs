@@ -1,6 +1,6 @@
 //! `Std.Internal.UV.System`: Lean's `runtime/uv/system.cpp`, the process's and the machine's facts through libuv.
 #![forbid(unsafe_code)]
-use super::ffi::{self, Fills, Req, uv_req_t, uv_timeval_t};
+use leap_sys::uv::{self as ffi, Fills, Req, uv_req_t, uv_timeval_t};
 use super::{except_error, except_ok, in_callback, ok_value, uv_error, uv_fail, uv_status};
 use crate::containers::ByteArray;
 use crate::interp::{Host, R};
