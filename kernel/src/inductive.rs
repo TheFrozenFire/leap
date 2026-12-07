@@ -2371,11 +2371,16 @@ impl Nested {
             local_names,
         })
     }
-    fn fresh_local_name(&mut self) -> Option<Name> {
-        let next = self.local_names.as_mut()?;
+    fn fresh_local_name(&mut self, env_names_len: usize) -> Result<Option<Name>> {
+        let Some(next) = self.local_names.as_mut() else {
+            return Ok(None);
+        };
         let id = *next;
-        *next = next.checked_sub(1).expect("local template name exhausted");
-        Some(id)
+        if id == 0 || (id as usize) < env_names_len {
+            return Err("local template name exhausted".into());
+        }
+        *next = id - 1;
+        Ok(Some(id))
     }
     /// Replace the nested occurrences in the constructor types by
     /// auxiliaries, whose constructors are added and replaced in turn.
@@ -2424,21 +2429,24 @@ impl Nested {
         if input.t.positive(result) {
             return Ok(());
         }
-        let has_nested_container = self.groups.iter().any(|&start| {
-            let occ = self.mapping[start].1;
+        let mut has_nested_container = false;
+        let mut g = 0;
+        while g < self.groups.len() {
+            let occ = self.mapping[self.groups[g]].1;
             let (head, _) = input.t.spine(occ);
-            matches!(
-                input.t.nodes[head as usize],
-                Node::Const(c, _)
-                    if matches!(
-                        input.env.decls().get(&c).map(|d| &d.kind),
-                        Some(Kind::Inductive { nested, .. }) if *nested > 0
-                    )
-            )
-        });
+            if let Node::Const(c, _) = input.t.nodes[head as usize]
+                && let Some(d) = input.env.decls().get(&c)
+                && matches!(d.kind, Kind::Inductive { nested, .. } if nested > 0)
+            {
+                has_nested_container = true;
+                break;
+            }
+            g += 1;
+        }
         if !has_nested_container {
             return Ok(());
         }
+        // The template run may only write to `input.t` (rewound below) and stores it owns.
         let names_before = input.env.names().len();
         let t_cp = input.t.checkpoint();
         let res = self.check_zero_rank_inner(input);
@@ -2471,15 +2479,18 @@ impl Nested {
             if p_args.len() < k_np {
                 return Err("nested occurrence has fewer arguments than container parameters".into());
             }
-            let g_auxs: Vec<Name> = (0..k_all.len()).map(|pos| self.mapping[self.groups[g] + pos].0).collect();
+            let mut g_auxs: Vec<Name> = Vec::with_capacity(k_all.len());
             let mut target_map: FxHashMap<Name, Name> = FxHashMap::default();
-            for (pos, &j) in k_all.iter().enumerate() {
-                target_map.insert(j, g_auxs[pos]);
+            for pos in 0..k_all.len() {
+                let aux = self.mapping[self.groups[g] + pos].0;
+                g_auxs.push(aux);
+                target_map.insert(k_all[pos], aux);
             }
             // Family members: (tmpl_np, tmpl_ctor_tys, block_ctors).
             let mut family: Vec<(usize, Vec<Expr>, Vec<Ctor>)> = Vec::new();
             if k_nested == 0 {
-                for (pos, &j) in k_all.iter().enumerate() {
+                for pos in 0..k_all.len() {
+                    let j = k_all[pos];
                     let block_aux = g_auxs[pos];
                     let jd = input.env.get(j)?.clone();
                     let Kind::Inductive { ctors: cs, .. } = jd.kind else {
@@ -2489,7 +2500,12 @@ impl Nested {
                     for cn in cs {
                         tmpl_tys.push(input.env.get(cn)?.ty);
                     }
-                    let block_ctors: Vec<Ctor> = self.ctors.iter().filter(|c| c.induct == block_aux).cloned().collect();
+                    let mut block_ctors = Vec::new();
+                    for c in &self.ctors {
+                        if c.induct == block_aux {
+                            block_ctors.push(c.clone());
+                        }
+                    }
                     family.push((k_np, tmpl_tys, block_ctors));
                 }
             } else {
@@ -2501,7 +2517,8 @@ impl Nested {
                     let Kind::Inductive { params, indices, ctors: cs, .. } = jd.kind.clone() else {
                         return Err("nested mutual group is not inductive".into());
                     };
-                    for (cidx, &cn) in cs.iter().enumerate() {
+                    for cidx in 0..cs.len() {
+                        let cn = cs[cidx];
                         let cnd = input.env.get(cn)?.clone();
                         let Kind::Constructor { fields, .. } = cnd.kind else {
                             return Err("nested container member is not a constructor".into());
@@ -2534,25 +2551,49 @@ impl Nested {
                     let inst = copy_levels(&mut input.t, t_occ, &tmpl.ps, &us)?;
                     let closed = tmpl.bind(input, inst, false);
                     let inst_occ = self.instantiate_params(input, closed, &p_args[..k_np])?;
-                    let Some(&(b_aux, _)) = self
-                        .mapping
-                        .iter()
-                        .find(|(_, x)| input.t.same_nested_key(*x, inst_occ))
-                    else {
+                    let mut found_aux: Option<Name> = None;
+                    for &(cand_aux, cand_occ) in &self.mapping {
+                        if input.t.same_nested_key(cand_occ, inst_occ) {
+                            found_aux = Some(cand_aux);
+                            break;
+                        }
+                    }
+                    let Some(b_aux) = found_aux else {
                         return Err("zero-capable nested inductive block is missing a template auxiliary instance".into());
                     };
                     target_map.insert(t_aux, b_aux);
                     found_pairs.push((t_aux, b_aux));
                 }
-                for (pos, &j) in k_all.iter().enumerate() {
+                for pos in 0..k_all.len() {
+                    let j = k_all[pos];
                     let block_aux = g_auxs[pos];
-                    let tmpl_tys: Vec<Expr> = tmpl.ctors.iter().filter(|c| c.induct == j).map(|c| c.d.ty).collect();
-                    let block_ctors: Vec<Ctor> = self.ctors.iter().filter(|c| c.induct == block_aux).cloned().collect();
+                    let mut tmpl_tys = Vec::new();
+                    for c in &tmpl.ctors {
+                        if c.induct == j {
+                            tmpl_tys.push(c.d.ty);
+                        }
+                    }
+                    let mut block_ctors = Vec::new();
+                    for c in &self.ctors {
+                        if c.induct == block_aux {
+                            block_ctors.push(c.clone());
+                        }
+                    }
                     family.push((tmpl.np, tmpl_tys, block_ctors));
                 }
                 for &(t_aux, b_aux) in &found_pairs {
-                    let tmpl_tys: Vec<Expr> = tmpl.ctors.iter().filter(|c| c.induct == t_aux).map(|c| c.d.ty).collect();
-                    let block_ctors: Vec<Ctor> = self.ctors.iter().filter(|c| c.induct == b_aux).cloned().collect();
+                    let mut tmpl_tys = Vec::new();
+                    for c in &tmpl.ctors {
+                        if c.induct == t_aux {
+                            tmpl_tys.push(c.d.ty);
+                        }
+                    }
+                    let mut block_ctors = Vec::new();
+                    for c in &self.ctors {
+                        if c.induct == b_aux {
+                            block_ctors.push(c.clone());
+                        }
+                    }
                     family.push((tmpl.np, tmpl_tys, block_ctors));
                 }
             }
@@ -2561,7 +2602,8 @@ impl Nested {
                 if tmpl_tys.len() != block_ctors.len() {
                     return Err("zero-capable nested inductive template constructor count mismatch".into());
                 }
-                for (cidx, b_ctor) in block_ctors.iter().enumerate() {
+                for cidx in 0..block_ctors.len() {
+                    let b_ctor = &block_ctors[cidx];
                     let mut cur_t = tmpl_tys[cidx];
                     for _ in 0..*np_tmpl {
                         let Node::Pi(_, b) = input.t.nodes[cur_t as usize] else {
@@ -2592,7 +2634,9 @@ impl Nested {
                         b_domains.push(dom);
                         cur_b = b;
                     }
-                    for (&ti, &bi) in t_domains.iter().zip(&b_domains) {
+                    for fidx in 0..t_domains.len() {
+                        let ti = t_domains[fidx];
+                        let bi = b_domains[fidx];
                         let mut t_tail = ti;
                         while let Node::Pi(_, b) = input.t.nodes[t_tail as usize] {
                             t_tail = b;
@@ -3057,7 +3101,7 @@ impl Nested {
         else {
             return Err("nested mutual group is not inductive".into());
         };
-        let aux = self.auxiliary_name(input, j);
+        let aux = self.auxiliary_name(input, j)?;
         let jf = input.t.constant(j, us);
         let nested = input.t.apps(jf, params);
         self.mapping.push((aux, nested));
@@ -3119,9 +3163,9 @@ impl Nested {
         Ok(())
     }
     /// A fresh name for the auxiliary inductive type standing for `j`.
-    fn auxiliary_name(&mut self, input: &mut Input, j: Name) -> Name {
-        if let Some(aux) = self.fresh_local_name() {
-            return aux;
+    fn auxiliary_name(&mut self, input: &mut Input, j: Name) -> Result<Name> {
+        if let Some(aux) = self.fresh_local_name(input.env.names().len())? {
+            return Ok(aux);
         }
         loop {
             let prefix = input.env.name("_nested");
@@ -3131,7 +3175,7 @@ impl Nested {
             let aux = input.env.append_after(base, &suffix);
             self.next += 1;
             if !input.env.decls().contains_key(&aux) && !self.inds.iter().any(|i| i.d.name == aux) {
-                return aux;
+                return Ok(aux);
             }
         }
     }
@@ -3149,7 +3193,7 @@ impl Nested {
         params: &[Expr],
     ) -> Result<Name> {
         let cd = input.env.get(cn)?.clone();
-        let an = match self.fresh_local_name() {
+        let an = match self.fresh_local_name(input.env.names().len())? {
             Some(an) => an,
             None => input
                 .env
@@ -5218,6 +5262,9 @@ mod group_order_tests {
         rp
     }
 
+    // The two tests below cover acceptance (both ordinary and nested containers inside
+    // one triggered block) and refusal by a rank cycle. R2-miss and self-edge refusals
+    // are not exercised here because neither occurs for a well-typed block.
     #[test]
     fn zero_rank_accepts_nested_container_prop_blocks() {
         // Shape 1 (`nest_rose_prop`): `P : Prop | mk : RP P → P`, order `[0, 1]`.
