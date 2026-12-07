@@ -90,7 +90,7 @@ case ${1:-} in
     }
     # A landing's CI follows its merge and compile check within minutes: the stopped gate VMs resume meanwhile (land
     # warm), so that its shards wait out less of their disks' restore.
-    [ "$kind" != land ] || "$REMOTE_DIR/land" warm > /dev/null
+    [ "$kind" != land ] || "$REMOTE_DIR/land" warm > /dev/null || true
     echo "$id"
     ;;
   status)
