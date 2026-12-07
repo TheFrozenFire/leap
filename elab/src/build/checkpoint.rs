@@ -139,16 +139,20 @@ pub(super) fn restore_artifact_from(
     let artifact = Artifact::open(store, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
     if verify {
         artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
+        if artifact.header != cx.artifacts.header(k, artifact.header.origin)
+            || artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")) != cx.artifacts.manifest(k) { return None; }
     }
-    if artifact.header != cx.artifacts.header(k, artifact.header.origin)
-        || artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")) != cx.artifacts.manifest(k) { return None; }
     let section = |s| artifact.section(s).unwrap_or_else(|e| panic!("{module}: {e}"));
     let output: ModuleData = crate::json::from_slice_deep(section(Section::Module)).expect("module data");
     if output.visibility["unknown"].as_array().is_some_and(|names| !names.is_empty()) {
         return None;
     }
     let t0 = crate::instr::count_with_workers();
-    super::driver::enter_module(cx, module);
+    if !super::recovery::in_lane() {
+        super::driver::enter_module_restore(cx, module);
+    } else {
+        super::driver::enter_module(cx, module);
+    }
     if load_entries {
         crate::elab::lean_meta::install_module_entries(
             &mut cx.e, module, &artifact, output.entries_immutable,
@@ -196,6 +200,7 @@ pub(super) fn restore_artifact_from(
             forms.insert(crate::info::name(&mut meta.st.names, n), form);
         }
     }
+    let prev_partial_axioms = cx.artifacts.partial_axioms().len();
     cx.artifacts.record_partial_axioms_json(k, &mut meta.st.names, &output.partial_axioms);
     for (const_idx, name, lparams) in const_entries {
         let form = forms.get(&name).copied().unwrap_or(Exported::AsIs);
@@ -218,7 +223,11 @@ pub(super) fn restore_artifact_from(
     meta.with_live_kernel(|kernel| kernel.import_section(native.clone(), at.clone())).expect("checkpoint imports use the kernel")
         .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
     meta.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
-    meta.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
+    if meta.root_kernels.sources.partial_axioms.len() == prev_partial_axioms {
+        meta.root_kernels.sources.partial_axioms.extend_from_slice(&cx.artifacts.partial_axioms()[prev_partial_axioms..]);
+    } else {
+        meta.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
+    }
     cx.artifacts.set_kernel(k, kernel_hash);
     let meta = &mut cx.e.m;
     meta.kernel_pending.clear();
@@ -239,7 +248,12 @@ pub(super) fn restore_artifact_from(
     }).collect());
     cx.artifacts.set(k, *hash, artifact.header.origin);
     if load_entries && !super::recovery::in_lane() {
-        cx.e.lean_meta_warm_module_parser_decodes(module, has_parser_entries);
+        if has_parser_entries {
+            super::driver::enter_module_lean_meta(cx);
+            cx.e.lean_meta_warm_module_parser_decodes(module, true);
+            cx.e.m.root_kernels.close();
+        }
+        crate::elab::lean_meta::on_zygote_restore(&cx.e, module, has_parser_entries);
     }
     Some([t1 - t0, t2 - t1, crate::instr::count_with_workers() - t2])
 }
