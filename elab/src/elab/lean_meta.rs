@@ -665,7 +665,7 @@ pub(crate) struct Logged {
     layer: crate::record::RecordLayer,
     /// The constants epoch the meta layer was at when the record was taken (`env::Exts::set_epoch`).
     epoch: usize,
-    lean_entries: std::cell::OnceCell<env::State>,
+    pub(super) lean_entries: std::cell::OnceCell<env::State>,
 }
 /// A module's records in the order they were logged (by increasing id), with the id of the latest, or 0.
 #[derive(Clone, Default)]
@@ -2445,10 +2445,31 @@ pub fn goals_of<C: Core>(h: &mut MetaHost<C>, goals: Ref<'_, lean_rt::view::List
 /// `module_view`), each module's private ones only where the flag says its private part is visible; `order` is the
 /// view in the order of the module's imports (`module_import_order`).
 pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)], order: &[(crate::name::Name, bool)]) {
-    let names = |v: &[(crate::name::Name, bool)]| -> Vec<(String, bool)> { v.iter().map(|&(n, p)| (e.m.st_ref().names.display(n), p)).collect() };
-    let (view, order) = (names(view), names(order));
     if let Some(mut m) = Meta::<C>::enter_alone() {
-        env::enter_module(&mut m.rt, &view, &order, |module| e.m.loads_module(module));
+        env::enter_module_names(&mut m.rt, &e.m.st_ref().names, view, order, |module| e.m.loads_module(module));
+    }
+}
+
+/// Advance the meta layer's import-lifetime plan in the build zygote after restoring `module`,
+/// and clear transient per-module state left behind if parser entries were pre-decoded so forked
+/// lanes do not inherit and CoW-drop it.
+pub fn on_zygote_restore<C: Core>(e: &Elab<C>, module: &str, warmed_parser: bool) {
+    if let Some(mut m) = Meta::<C>::enter_alone() {
+        env::on_zygote_restore(&mut m.rt, module, warmed_parser);
+    }
+}
+
+pub fn finish_terminal_lane_write<C: Core>(e: &mut Elab<C>, module: &str) {
+    if let Some(mut m) = Meta::enter(e) {
+        env::finish_terminal_lane_write(&mut m.rt, module);
+    }
+}
+
+pub fn warm_unmodified_export_empty<C: Core>(e: &mut Elab<C>) {
+    if let Some(mut m) = Meta::enter(e) {
+        if let Err(Trap(t)) = env::warm_unmodified_export_empty(&mut m.rt) {
+            eprintln!("warming unmodified export table: {t}");
+        }
     }
 }
 
