@@ -210,4 +210,49 @@ noncomputable def moduleHistoryN : Leap.EndStatement.ModuleHistory → Leap.Modu
   | .imported pred a suffix =>
     suffix.foldl (fun h q => .submitted h (recordN q)) (.imported (moduleHistoryN pred) (acquisitionN a))
 
+/-! ### Directory positions -/
+
+/-- A `filterMap` over the first `n` positions that keeps `n` entries skips none: its `i`-th entry is the image of
+`i`. -/
+theorem filterMap_range_getElem? {α : Type} (f : Nat → Option α) :
+    ∀ n, ((List.range n).filterMap f).length = n → ∀ i < n, ((List.range n).filterMap f)[i]? = f i ∧ (f i).isSome
+  | 0, _, i, hi => absurd hi (Nat.not_lt_zero _)
+  | n + 1, hlen, i, hi => by
+    rw [List.range_succ, List.filterMap_append] at hlen ⊢
+    have hle := List.length_filterMap_le f (List.range n)
+    rw [List.length_range] at hle
+    cases hfn : f n with
+    | none =>
+      simp [hfn] at hlen
+      omega
+    | some y =>
+      simp only [List.filterMap_cons, hfn, List.filterMap_nil, List.length_append, List.length_cons,
+        List.length_nil] at hlen ⊢
+      have hn : ((List.range n).filterMap f).length = n := by omega
+      rcases Nat.lt_succ_iff_lt_or_eq.mp hi with hi | rfl
+      · obtain ⟨h1, h2⟩ := filterMap_range_getElem? f n hn i hi
+        rw [List.getElem?_append_left (by omega)]
+        exact ⟨h1, h2⟩
+      · rw [List.getElem?_append_right (by omega), hn, Nat.sub_self]
+        simp [hfn]
+
+/-- Under the import's rearrangement clause, the `i`-th row in directory order is the delta's row at the `i`-th
+registered key, for every position of the delta: `acquisitionRows` numbers the rows by their directory positions. -/
+theorem orderedRows_getElem? {views : ViewData} {index : U32} {rows : List (U32 × env.Decl)}
+    (perm : rows.Perm (orderedRows views index rows)) {i : Nat} (hi : i < rows.length) :
+    ∃ e k, registryEntry views index = some e ∧ registeredKey e i = some k ∧
+      (orderedRows views index rows)[i]? = rows.find? (·.1 = k) ∧ (rows.find? (·.1 = k)).isSome := by
+  have hlen := perm.length_eq
+  unfold orderedRows at hlen ⊢
+  cases he : registryEntry views index with
+  | none => simp only [he, List.length_nil] at hlen; omega
+  | some e =>
+    simp only [he] at hlen ⊢
+    obtain ⟨h1, h2⟩ := filterMap_range_getElem? _ rows.length hlen.symm i hi
+    cases hk : registeredKey e i with
+    | none => simp [hk] at h2
+    | some k =>
+      simp only [hk, Option.bind_some] at h1 h2
+      exact ⟨e, k, rfl, hk, h1, h2⟩
+
 end Leap.EndStatement
