@@ -25,6 +25,7 @@ pub mod synth_order;
 pub(crate) mod unification_hint;
 pub mod whnf;
 pub mod xcache;
+mod memo;
 pub mod xcands;
 pub mod lasting;
 pub mod localinst;
@@ -1098,7 +1099,6 @@ enum Undo {
     Zeta(u64, u32),
 }
 
-pub(crate) const IMV_MEMO_BITS: u32 = 14;
 
 /// The process's `LEAP_TRACE_TC`, `LEAP_TRACE_DEFEQ` and `LEAP_TC_STATS` switches.
 static TRACE_FLAGS: std::sync::LazyLock<(bool, bool, bool)> = std::sync::LazyLock::new(|| {
@@ -1106,61 +1106,20 @@ static TRACE_FLAGS: std::sync::LazyLock<(bool, bool, bool)> = std::sync::LazyLoc
     (on("LEAP_TRACE_TC"), on("LEAP_TRACE_DEFEQ"), on("LEAP_TC_STATS"))
 });
 
-/// Direct-mapped `whnf` memo with a per-buffer generation counter stored in each 24-byte slot's padding so
-/// clearing or recycling a buffer is O(1) without touching its 384 KiB backing slice.
-pub(super) struct WhnfMemo {
-    pub(super) slots: Box<[(u32, u32, u64, u32, Transparency)]>,
-    pub(super) generation: u32,
-}
+/// The `whnf` results of terms Lean's cache leaves out (free variables, metavariables), by term and transparency: the
+/// result and the metavariable state it holds in.
+pub(super) type WhnfMemo = memo::IdMemo<(u32, u64)>;
 
-/// Direct-mapped `infer` memo with a per-buffer generation counter stored in each 24-byte slot's padding.
-pub(super) struct InferMemo {
-    pub(super) slots: Box<[(u32, u32, u64, u32, bool)]>,
-    pub(super) generation: u32,
-}
-
-const _: () = assert!(
-    std::mem::size_of::<(u32, u32, u64, u32, Transparency)>() == 24
-        && std::mem::size_of::<(u32, u32, u64, u32, bool)>() == 24
-);
-
-impl WhnfMemo {
-    #[inline]
-    pub(super) fn clear(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
-        if self.generation == 0 {
-            self.slots.fill((0, 0, 0, 0, Transparency::Reducible));
-            self.generation = 1;
-        }
-    }
-}
-
-impl InferMemo {
-    #[inline]
-    pub(super) fn clear(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
-        if self.generation == 0 {
-            self.slots.fill((0, 0, 0, 0, false));
-            self.generation = 1;
-        }
-    }
-}
+/// The inferred types of terms the inference cache leaves out, by term and whether the transparency is `all`: the type
+/// and the metavariable state it holds in.
+pub(super) type InferMemo = memo::IdMemo<(u32, u64)>;
 
 fn empty_whnf_memo() -> WhnfMemo {
-    // Generation zero is invalid. Zero bytes also represent the valid Reducible discriminant; the other
-    // fields are integers, so the entire empty table can use the allocator's zeroed allocation.
-    WhnfMemo {
-        slots: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
-        generation: 1,
-    }
+    memo::IdMemo::new()
 }
 
 fn empty_infer_memo() -> InferMemo {
-    // Every field is an integer or a flag, and generation zero is invalid.
-    InferMemo {
-        slots: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
-        generation: 1,
-    }
+    memo::IdMemo::new()
 }
 
 type MVarNames = im::HashMap<Name, u32, rustc_hash::FxBuildHasher>;
@@ -1667,7 +1626,7 @@ pub struct Meta {
     state_ids: Vec<u64>,
     next_state_id: u64,
     /// Results of `instantiate_mvars` by term, with the assignment and undo epochs they were computed in.
-    imv_memo: Box<[(u32, u32, u64, u64)]>,
+    imv_memo: memo::IdMemo<(u32, u64, u64)>,
     /// Changes on every change of the assignments other than a new assignment: undoing, overwriting, or a
     /// change from outside. Between two values of `undo_epoch` assignments only grow.
     pub undo_epoch: u64,
@@ -1676,7 +1635,7 @@ pub struct Meta {
     /// length), the trail is as it was when the state was saved.
     undo_floors: Vec<(u64, usize)>,
     /// Terms that `instantiate_mvars` returned or built, which are instantiated as of their epoch.
-    imv_done: Box<[(u32, u64)]>,
+    imv_done: memo::IdMemo<u64>,
     /// Results of `whnf` of terms with metavariables by (term, transparency), valid in their epoch.
     whnf_memo: WhnfMemo,
     /// Results of `infer` for terms with free variables or metavariables, valid in their epoch.
@@ -1902,10 +1861,10 @@ impl Meta {
             state_ids: vec![1],
             next_state_id: 1,
             // These integer tables also use epoch zero for empty entries.
-            imv_memo: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
+            imv_memo: memo::IdMemo::new(),
             undo_epoch: 1,
             undo_floors: Vec::new(),
-            imv_done: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
+            imv_done: memo::IdMemo::new(),
             whnf_memo: empty_whnf_memo(),
             infer_memo: empty_infer_memo(),
             free_whnf_memos: Vec::new(),
@@ -2000,6 +1959,11 @@ impl Meta {
         crate::shared::clear_map(&mut self.dq.transient);
         crate::shared::clear_map(&mut self.dq.fun_info);
         self.caches.clear();
+        // The memos are by term, and the declaration's terms go.
+        self.whnf_memo.clear();
+        self.infer_memo.clear();
+        self.imv_memo.clear();
+        self.imv_done.clear();
         self.view_epoch += 1;
         self.stashed_views = [None, None, None];
         self.zeta_delta = true;

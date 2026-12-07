@@ -1330,7 +1330,7 @@ impl Meta {
             let config = crate::core::Core::meta_config_key(self) | ((!self.opts.reducible_class_field as u64) << 63);
             self.caches.diagnostic_whnf.key(&self.st, e, config)
         });
-        let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
+        let memo_key = e.0 as u64 | (self.transparency as u64) << 32;
         if use_cache {
             crate::units::unit(crate::units::Path::Whnf);
             let cached = match diagnostic {
@@ -1341,8 +1341,7 @@ impl Meta {
                 return Ok(r);
             }
         }
-        let (k, r, ep, generation, t) = self.whnf_memo.slots[slot];
-        if !variant && k == e.0 && generation == self.whnf_memo.generation && t == self.transparency && ep == self.state_id() {
+        if !variant && let Some((r, state)) = self.whnf_memo.get(memo_key) && state == self.state_id() {
             // A syntactically metavariable-free term reaches this memo through a let value. Its callers must
             // retain that dependency rather than putting their result in the permanent cache.
             self.whnf_let_mvar |= use_cache;
@@ -1364,7 +1363,7 @@ impl Meta {
                 self.caches.whnf.insert((e, self.transparency, bits), r);
             }
         } else if !variant {
-            self.whnf_memo.slots[slot] = (e.0, r.0, self.state_id(), self.whnf_memo.generation, self.transparency);
+            self.whnf_memo.put(memo_key, (r.0, self.state_id()));
         }
         Ok(r)
     }

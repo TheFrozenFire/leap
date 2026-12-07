@@ -121,7 +121,6 @@ impl Meta {
             _ => {
                 // A free variable can depend on assignments through its declaration.
                 let cache = !self.st.ex.has_any_mvar(e) && !self.st.ex.has_fvar(e);
-                let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
                 // Keyed by the configuration `withInferTypeConfig` puts in force, as Lean's `mkExprConfigCacheKey`:
                 // its transparency is at least `default`, so `all` is what tells the results apart.
                 let all = self.transparency == super::Transparency::All;
@@ -132,8 +131,7 @@ impl Meta {
                         return Ok(t);
                     }
                 } else {
-                    let (k, t, ep, generation, at_all) = self.infer_memo.slots[slot];
-                    if k == e.0 && generation == self.infer_memo.generation && ep == self.state_id() && at_all == all {
+                    if let Some((t, state)) = self.infer_memo.get(e.0 as u64 | (all as u64) << 32) && state == self.state_id() {
                         return Ok(Expr(t));
                     }
                 }
@@ -141,7 +139,7 @@ impl Meta {
                 if cache && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
                     self.caches.infer.insert((e, all), t);
                 } else if !cache {
-                    self.infer_memo.slots[slot] = (e.0, t.0, self.state_id(), self.infer_memo.generation, all);
+                    self.infer_memo.put(e.0 as u64 | (all as u64) << 32, (t.0, self.state_id()));
                 }
                 Ok(t)
             }

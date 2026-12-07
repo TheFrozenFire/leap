@@ -124,18 +124,18 @@ impl Meta {
         if let Some(r) = self.q_imv(e) {
             return r;
         }
-        let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
-        if self.imv_done[slot] == (e.0, self.assign_epoch) {
+        if self.imv_done.get(e.0 as u64) == Some(self.assign_epoch) {
             return e;
         }
-        let (k, v, ep, uep) = self.imv_memo[slot];
         // A new assignment can expose a lambda at a substitution boundary. Restart from the original
         // expression: instantiating an earlier result may contract a redex that Lean retains.
-        if k == e.0 && uep == self.undo_epoch && (ep == self.assign_epoch || !self.st.ex.has_any_mvar(Expr(v))) {
+        if let Some((v, ep, uep)) = self.imv_memo.get(e.0 as u64)
+            && uep == self.undo_epoch && (ep == self.assign_epoch || !self.st.ex.has_any_mvar(Expr(v)))
+        {
             return Expr(v);
         }
         let mut cache = self.st.pool.take();
-        let r = self.imv_uncached(e, &mut cache, slot);
+        let r = self.imv_uncached(e, &mut cache);
         self.st.pool.give(cache);
         r
     }
@@ -172,25 +172,25 @@ impl Meta {
         if let Some(r) = cache.get(e, 0) {
             return r;
         }
-        let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
-        if self.imv_done[slot] == (e.0, self.assign_epoch) {
+        if self.imv_done.get(e.0 as u64) == Some(self.assign_epoch) {
             cache.put(e, 0, e);
             return e;
         }
         // A shared subterm may already be instantiated by a different traversal in this epoch.
-        let (k, v, epoch, undo) = self.imv_memo[slot];
-        if k == e.0 && epoch == self.assign_epoch && undo == self.undo_epoch {
+        if let Some((v, epoch, undo)) = self.imv_memo.get(e.0 as u64)
+            && epoch == self.assign_epoch && undo == self.undo_epoch
+        {
             let r = Expr(v);
             cache.put(e, 0, r);
             return r;
         }
-        let r = self.imv_uncached(e, cache, slot);
+        let r = self.imv_uncached(e, cache);
         cache.put(e, 0, r);
         r
     }
     /// Visit an expression with metavariables after its epoch caches miss. Only recursive
     /// calls need the traversal-local cache, which starts empty at the root.
-    fn imv_uncached(&mut self, e: Expr, cache: &mut TCache, slot: usize) -> Expr {
+    fn imv_uncached(&mut self, e: Expr, cache: &mut TCache) -> Expr {
         let r = match self.st.get(e) {
             E::Sort(l) => {
                 let l2 = self.instantiate_level(l);
@@ -287,9 +287,9 @@ impl Meta {
             }
             _ => e,
         };
-        self.imv_memo[slot] = (e.0, r.0, self.assign_epoch, self.undo_epoch);
+        self.imv_memo.put(e.0 as u64, (r.0, self.assign_epoch, self.undo_epoch));
         // `r` is instantiated as of this epoch, and so is every subterm of it later put to `instantiate_mvars`.
-        self.imv_done[(r.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize] = (r.0, self.assign_epoch);
+        self.imv_done.put(r.0 as u64, self.assign_epoch);
         r
     }
 
