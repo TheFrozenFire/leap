@@ -461,7 +461,6 @@ for c in /home/agent/.remote-jobs/slot-*/current/claims; do
 done
 find /home/agent -mount \( -path /home/agent/.elan -o -path /home/agent/.cargo -o -path /home/agent/.rustup \
   -o -path /home/agent/.cache -o -path /home/agent/rk-lake -o -path /home/agent/.local -o -path /home/agent/.remote-jobs \
-  -o -path /home/agent/code/leap-scratch/env-cache \
   -o -path '/home/agent/code/leap-scratch/snap/*/term-index.bin' \
   -o -path /home/agent/validate \
   -o -name target -o -name .lake -o -name .git "${skip[@]}" \) -prune \

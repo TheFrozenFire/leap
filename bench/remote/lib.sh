@@ -140,8 +140,7 @@ seed_paths() {
     kernel) echo /home/agent/rk-lake/artifacts /home/agent/code/aeneas-pp/bin/aeneas /home/agent/code/aeneas-pp/charon/bin/charon \
       /home/agent/code/con-leche \
       /home/agent/code/leap-scratch/kernel-data/arena/_build/tests/mathlib.ndjson ;;
-    *) echo /home/agent/code/leap-scratch/term-elab/run2/corpus.jsonl /home/agent/code/leap-scratch/verif-elab/corpus.jsonl \
-      /home/agent/code/leap-scratch/snap/mathlib /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ;;
+    *) echo /home/agent/code/leap-scratch/snap/comppoly /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ;;
   esac
 }
 

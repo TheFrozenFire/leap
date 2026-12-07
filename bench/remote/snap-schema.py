@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """snap-schema.py files REV | rev REV | published SCRATCH: the elab.bin schema (info.rs's SCHEMA, a fingerprint of the sources
 of the snapshot's types) as hex. `files REV` lists the sources SCHEMA reads (paths in the repository); `rev REV`
-computes SCHEMA of revision REV; `published` reads it from the four shared snapshots' elab.bin and simp.bin
-(SCRATCH/snap/{mathlib,comppoly,compstark,aeneas}), printing `mixed` when they differ and `missing` when one
-is missing."""
+computes SCHEMA of revision REV; `published` reads it from the shared snapshot's elab.bin and simp.bin
+(SCRATCH/snap/comppoly, which the fixture suite's tests that need a snapshot read), printing `mixed` when they differ
+and `missing` when one is missing."""
 import re, struct, subprocess, sys
 from pathlib import Path
 
@@ -40,17 +40,16 @@ def schema(rev):
 
 def published(scratch):
     seen = set()
-    for p in ('mathlib', 'comppoly', 'compstark', 'aeneas'):
-        for f in ('elab.bin', 'simp.bin'):
-            path = scratch / 'snap' / p / f
-            try:
-                with path.open('rb') as stream:
-                    header = stream.read(16)
-            except FileNotFoundError:
-                return 'missing'
-            if len(header) != 16:
-                return 'missing'
-            seen.add(f'{struct.unpack("<QQ", header)[1]:016x}')
+    for f in ('elab.bin', 'simp.bin'):
+        path = scratch / 'snap/comppoly' / f
+        try:
+            with path.open('rb') as stream:
+                header = stream.read(16)
+        except FileNotFoundError:
+            return 'missing'
+        if len(header) != 16:
+            return 'missing'
+        seen.add(f'{struct.unpack("<QQ", header)[1]:016x}')
     return seen.pop() if len(seen) == 1 else 'mixed'
 
 
