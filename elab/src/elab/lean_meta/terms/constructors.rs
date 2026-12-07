@@ -796,13 +796,15 @@ mod tests {
             let binder = elab.m.st().names.of("x");
             // Under one binder: b0 stays bound, b1 -> subst[0], b2 -> subst[1], b3 -> bvar(1) lowered.
             let b3 = elab.m.st().bvar(3);
-            let inner = elab.m.st().app(elab.m.st().app(b0, b1), elab.m.st().app(b2, b3));
+            let lhs = elab.m.st().app(b0, b1);
+            let rhs = elab.m.st().app(b2, b3);
+            let inner = elab.m.st().app(lhs, rhs);
             let lam = elab.m.st().lam(binder, crate::expr::BI::Default, app1, inner);
             let root = elab.m.st().persist(lam).unwrap();
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let f0 = mk_fvar(Obj::<lean::Name>::str(Obj::anonymous(), Obj::<Str>::string_of("_f0")));
-            let f1 = mk_fvar(Obj::<lean::Name>::str(Obj::anonymous(), Obj::<Str>::string_of("_f1")));
+            let f0 = mk_fvar(Obj::<lean::Name>::str(Obj::anonymous_impl(), Obj::<Str>::string_of("_f0")));
+            let f1 = mk_fvar(Obj::<lean::Name>::str(Obj::anonymous_impl(), Obj::<Str>::string_of("_f1")));
             let handle = super::super::super::handles::term(&mut rt.host, root);
             let subst = [f0.borrow(), f1.borrow()];
             for rev in [false, true] {
