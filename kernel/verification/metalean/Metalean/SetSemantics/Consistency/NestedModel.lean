@@ -306,7 +306,7 @@ variable {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι
     (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity r),
     ((I.ctors s c).recursive r).indices i = e₀.map (.step .refl)}
   {auxIdx : Fin ι.nnested → Fin nStates}
-  {haux : ∀ a, S (auxIdx a) = NestedState.ofAux I a}
+  {haux : ∀ a, StateEqNoRec E₀ I (S (auxIdx a)) (NestedState.ofAux I a)}
 
 /-- Shifted universe level `I.level{ls} - 1` at ground valuation `ls`. -/
 def levelOf (I : Inductive ζ₀ ι) (ls : Fin ι.nlevels → Level 0) : Nat :=
@@ -656,27 +656,28 @@ theorem midAtoms_aux_posDecode
   · exact absurd (hpub.emptySort aux.sort h0 vps_a _ ▸ hv) (notMem_empty v)
   · have hpos : 0 < aux.containerSig.nctors aux.sort := Nat.pos_of_ne_zero h0
     have hnz : I_a.level{I.auxLevels a ls}.eval ![] ≠ 0 := by
-      have hgen : ∀ (st : NestedState E₀ I) (hst : st = NestedState.ofAux I a)
+      have hgen : ∀ (st : NestedState E₀ I) (hst : StateEqNoRec E₀ I st (NestedState.ofAux I a))
           (hval : NestedStateValid₀ S st),
           I_a.level{I.auxLevels a ls}.eval ![] ≠ 0 := by
         intro st hst hval
-        subst hst
+        obtain ⟨ps, rfl, _⟩ := hst
         exact hval.level_ne_zero_of_ne_zero hpos hposI
       exact hgen (S (auxIdx a)) (haux a) (hvalid (auxIdx a))
     have hvps_a : m.atoms[![]] ⊨ vps_a : I_a.params{I.auxLevels a ls} := by
-      have hgen : ∀ (st : NestedState E₀ I) (hst : st = NestedState.ofAux I a)
-          (hval : NestedStateValid₀ S st),
+      have hgen : ∀ (st : NestedState E₀ I) (hst : StateEqNoRec E₀ I st (NestedState.ofAux I a)),
           m.atoms[![]] ⊨ vps_a : I_a.params{I.auxLevels a ls} := by
-        intro st hst hval
-        subst hst
+        intro st hst
+        obtain ⟨ps, rfl, hps⟩ := hst
         have hps' : (midAtoms m hE₀ hB S hvalid (hrecIdxNoHere := hrecIdxNoHere) (auxIdx := auxIdx) (haux := haux))[![]] ⊨ vps : (I.params.map (.step .refl)){ls} := fun v => by
           rw [← Ctx.get_instL, Ctx.get_map, ← Expr.map_instL,
             Expr.denote_map (.step .refl) (midAtoms_map m hE₀ hB S hvalid), Ctx.get_instL]
           exact hvps v
         intro q
-        have hdq := (hval.paramsTyping q).instLevel ls
-        have hsem := (soundness_noRec m (midAtoms_map m hE₀ hB S hvalid)
-          (midAtoms_hself m hE₀ hB S hvalid) hdq vps hps').mem
+        have hdq := (hps q).instLevel ls
+        have hsr := soundness_noRec m (midAtoms_map m hE₀ hB S hvalid)
+          (midAtoms_hself m hE₀ hB S hvalid) hdq vps hps'
+        have hsem := hsr.mem
+        rw [hsr.eq] at hsem
         dsimp only [NestedState.ofAux] at hsem
         have hblk : ((E₀.snoc (.inductive I)).get (.there aux.head)).block =
             I_a.map (.step .refl) := Entry.block_map (E₀.get aux.head) (.step .refl)
@@ -689,7 +690,7 @@ theorem midAtoms_aux_posDecode
           Expr.denote_map (.step .refl) (midAtoms_map m hE₀ hB S hvalid)] at hsem
         rw [← Ctx.get_instL]
         exact hsem
-      exact hgen (S (auxIdx a)) (haux a) (hvalid (auxIdx a))
+      exact hgen (S (auxIdx a)) (haux a)
     obtain ⟨c', vfds', vrecFds', hctx', hrecs', htgt', hpack'⟩ :=
       hpub.posDecode aux.sort vps_a (fun i => vis (i.cast aux.nindices_eq)) v hnz hvps_a hv
     let c : Fin (ι.auxNctors a) := c'.cast aux.nctors_eq
@@ -1874,9 +1875,10 @@ theorem nestedRecFn_mem
           have hpub := m.sound.inductivePublic aux.head (I.auxLevels a ls)
           have hpos : 0 < aux.containerSig.nctors aux.sort := Nat.lt_of_le_of_lt (Nat.zero_le _) c'.isLt
           have hnz : I_a.level{I.auxLevels a ls}.eval ![] ≠ 0 := by
-            have hgen : ∀ (st : NestedState E₀ I) (hst : st = NestedState.ofAux I a)
+            have hgen : ∀ (st : NestedState E₀ I) (hst : StateEqNoRec E₀ I st (NestedState.ofAux I a))
                 (hval : NestedStateValid₀ S st), I_a.level{I.auxLevels a ls}.eval ![] ≠ 0 := by
-              intro st hst hval; subst hst
+              intro st hst hval
+              obtain ⟨ps, rfl, _⟩ := hst
               exact hval.level_ne_zero_of_ne_zero hpos hposI
             exact hgen (S (auxIdx a)) (haux a) (hvalid (auxIdx a))
           rw [hpub.ctorPack aux.sort c' _ _ _ hnz hctx hrecs]
@@ -2601,15 +2603,18 @@ theorem nestedAtoms_rulesSound_pos
         (by rw [Entry.block_map]; exact congrArg (Inductive.map pre.sigs) (Entry.block_map (E₀.get aux.head) (.step .refl)))
     -- Extract container ordinary & recursive field typing in `m.atoms`
     have hvps_a : m.atoms[![]] ⊨ vps_a : I_a.params{I.auxLevels a ls} := by
-      have hgen : ∀ (st : NestedState E₀ I) (hst : st = NestedState.ofAux I a)
-          (hval : NestedStateValid₀ S st), m.atoms[![]] ⊨ vps_a : I_a.params{I.auxLevels a ls} := by
-        intro st hst hval; subst hst
+      have hgen : ∀ (st : NestedState E₀ I) (hst : StateEqNoRec E₀ I st (NestedState.ofAux I a)),
+          m.atoms[![]] ⊨ vps_a : I_a.params{I.auxLevels a ls} := by
+        intro st hst
+        obtain ⟨ps', rfl, hps⟩ := hst
         have hps' : (midAtoms m hE₀ hB S hvalid (hrecIdxNoHere := hrecIdxNoHere) (auxIdx := auxIdx) (haux := haux))[![]] ⊨ (fun p => ε₂[γ]⟦ps p⟧) : (I.params.map (.step .refl)){ls} := fun x => by
           rw [← Ctx.get_instL, Ctx.get_map, ← Expr.map_instL, Expr.denote_map (.step .refl) hm_mid, Ctx.get_instL]
           exact hvps x
         intro q
-        have hdq := (hval.paramsTyping q).instLevel ls
-        have hsem := (soundness_noRec m hm_mid (midAtoms_hself m hE₀ hB S hvalid) hdq _ hps').mem
+        have hdq := (hps q).instLevel ls
+        have hsr := soundness_noRec m hm_mid (midAtoms_hself m hE₀ hB S hvalid) hdq _ hps'
+        have hsem := hsr.mem
+        rw [hsr.eq] at hsem
         dsimp only [NestedState.ofAux] at hsem
         have hblk1 : (E₁.get (.there aux.head)).block = I_a.map (.step .refl) := Entry.block_map (E₀.get aux.head) (.step .refl)
         change (midAtoms m hE₀ hB S hvalid (hrecIdxNoHere := hrecIdxNoHere) (auxIdx := auxIdx) (haux := haux))[fun p => ε₂[γ]⟦ps p⟧]⟦(aux.params q){ls}⟧ ∈
@@ -2618,7 +2623,7 @@ theorem nestedAtoms_rulesSound_pos
         dsimp only [Inductive.map] at hsem
         rw [Ctx.get_map, ← Expr.map_instL, Expr.denote_map (.step .refl) hm_mid] at hsem
         rw [← Ctx.get_instL]; exact hsem
-      exact hgen (S (auxIdx a)) (haux a) (hvalid (auxIdx a))
+      exact hgen (S (auxIdx a)) (haux a)
     have hctx_a : m.atoms[![]] ⊨ Fin.append vps_a (fun f => ε₂[γ]⟦fds (f.cast hAr.1)⟧) :
         (I_a.params ++ (I_a.ctors aux.sort c').ordinaryTele){I.auxLevels a ls} := by
       rw [Ctx.instL_append]
@@ -2736,9 +2741,10 @@ theorem nestedAtoms_rulesSound_pos
     have hpub := m.sound.inductivePublic aux.head (I.auxLevels a ls)
     have hpos : 0 < aux.containerSig.nctors aux.sort := Nat.lt_of_le_of_lt (Nat.zero_le _) c'.isLt
     have hnz : I_a.level{I.auxLevels a ls}.eval ![] ≠ 0 := by
-      have hgen : ∀ (st : NestedState E₀ I) (hst : st = NestedState.ofAux I a)
+      have hgen : ∀ (st : NestedState E₀ I) (hst : StateEqNoRec E₀ I st (NestedState.ofAux I a))
           (hval : NestedStateValid₀ S st), I_a.level{I.auxLevels a ls}.eval ![] ≠ 0 := by
-        intro st hst hval; subst hst
+        intro st hst hval
+        obtain ⟨ps, rfl, _⟩ := hst
         exact hval.level_ne_zero_of_ne_zero hpos hposI
       exact hgen (S (auxIdx a)) (haux a) (hvalid (auxIdx a))
     have hps_a_fun : (fun q => ε₂[γ]⟦(I₁.map pre.sigs).auxParams η₂ a ls ps q⟧) = vps_a := funext hps_a_eq
@@ -3099,7 +3105,7 @@ public noncomputable def Env.Model.addNestedInductive {ζ₀ : Sigs} {E₀ : Env
   let S : Fin nStates → NestedState E₀ I := hsupp.graph.choose_spec.choose
   let auxIdx : Fin ι.nnested → Fin nStates := hsupp.graph.choose_spec.choose_spec.choose
   let hvalid : ∀ k, NestedStateValid₀ S (S k) := hsupp.graph.choose_spec.choose_spec.choose_spec.choose
-  let haux : ∀ a, S (auxIdx a) = NestedState.ofAux I a :=
+  let haux : ∀ a, StateEqNoRec E₀ I (S (auxIdx a)) (NestedState.ofAux I a) :=
     hsupp.graph.choose_spec.choose_spec.choose_spec.choose_spec.choose
   let hzeroG : (∃ ls : Fin ι.nlevels → Level 0, I.level{ls}.eval ![] = 0) →
       NestedZeroGraph (E₀ := E₀) (I := I) S auxIdx hvalid haux :=

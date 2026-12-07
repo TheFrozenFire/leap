@@ -248,15 +248,18 @@ theorem treeBlock_nestedSupported :
       exact ⟨⟨funext fun x => Fin.elim0 x, fun p => Fin.elim0 p⟩, fun i => Fin.elim0 i⟩
   · let st0 : NestedState E₀ I := NestedState.ofAux I ⟨0, by decide⟩
     let S : Fin 1 → NestedState E₀ I := fun _ => st0
+    let hpt0 : ∀ q, DefeqNoRec E₀ I (I.params.map (.step .refl)) (st0.params q) (st0.params q)
+        (((E₀.snoc (.inductive I)).get (.there st0.head)).block.paramType st0.levels st0.params q) :=
+      fun ⟨q, hq⟩ => match q, hq with
+        | 0, _ => by
+          dsimp [st0, NestedState.ofAux, Inductive.paramType, Env.get, Entry.map, Entry.block,
+            Inductive.map, E₀, I, Metalean.NestedExamples.treeBlock, Metalean.NestedExamples.listBlock]
+          exact .indDF (fun p => Fin.elim0 p) (fun i => Fin.elim0 i) rfl
     refine ⟨1, S, fun _ => ⟨0, by decide⟩, fun ⟨k, hk⟩ => ?_, fun ⟨a, ha⟩ => ?_⟩
     · match k, hk with
       | 0, _ =>
         refine
-          { paramsTyping := fun ⟨q, hq⟩ => match q, hq with
-              | 0, _ => by
-                dsimp [st0, NestedState.ofAux, Inductive.paramType, Env.get, Entry.map, Entry.block,
-                  Inductive.map, E₀, I, Metalean.NestedExamples.treeBlock, Metalean.NestedExamples.listBlock]
-                exact .indDF (fun p => Fin.elim0 p) (fun i => Fin.elim0 i) rfl
+          { paramsTyping := hpt0
             levelPos := fun _ => le_rfl
             levelLe := fun _ => le_rfl
             ctors := fun ⟨c, hc⟩ => match c, hc with
@@ -301,8 +304,8 @@ theorem treeBlock_nestedSupported :
                   recTeleNoHere := fun ⟨r, hr⟩ j => match r, hr with | 0, _ => Fin.elim0 j
                   recIdxNoHere := fun ⟨r, hr⟩ i => match r, hr with | 0, _ => Fin.elim0 i
                   recTarget := fun ⟨r, hr⟩ => match r, hr with
-                    | 0, _ => ⟨⟨0, by decide⟩, rfl⟩ } }
-    · match a, ha with | 0, _ => rfl
+                    | 0, _ => ⟨⟨0, by decide⟩, StateEqNoRec.of_eq rfl hpt0⟩ } }
+    · match a, ha with | 0, _ => exact StateEqNoRec.of_eq rfl hpt0
 
 /-- Concrete nested `Tree : Type | node : List Tree → Tree` admission, `SetSupported`,
 and set-theoretic consistency (`treeEnv.Con ∧ ¬ ∃ e, treeEnv[.nil] ⊢ e : Expr.falseTy`). -/
