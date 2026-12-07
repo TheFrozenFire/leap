@@ -84,4 +84,161 @@ def NamesUTF8 (input : Kernel.parse.Input) : Prop :=
   (∀ i s, arenaCell input.env.names i = some s → (displayView s).isSome) ∧
   (∀ i k, arenaCell input.env.name_keys i = some k → (keyView k).isSome)
 
+/-- A kernel hint as its view. -/
+def hintsV : Kernel.env.Hints → Metalean.Export.Hints
+  | .Opaque => .opaque
+  | .Abbrev => .abbrev
+  | .Regular h => .regular h.val
+
+/-- A kernel kind as its view. -/
+def kindV : Kernel.env.Kind → KindView Nat
+  | .Axiom => .axiomRow
+  | .Definition v h => .definition v.val (hintsV h)
+  | .Opaque => .opaqueRow
+  | .Inductive np ni ctors rec refl nst all res idx =>
+    .former np.val ni.val (ctors.val.map (·.val)) rec refl nst.val (all.val.map (·.val)) res.val idx.val
+  | .Constructor p np nf => .ctor p.val np.val nf.val
+  | .Recursor np ni nm nmin rules k parent =>
+    .recursor np.val ni.val nm.val nmin.val (rules.val.map fun r => ⟨r.ctor.val, r.nfields.val, r.rhs.val⟩) k
+      parent.val
+  | .Quot tag => .quotient tag
+
+/-- A kernel identity as its view. -/
+def identityV : Kernel.env.Identity → IdentityView Nat
+  | .Body v th => .body v.val th
+  | .Theorem f => .theoremHash f.val
+  | .Inductive np ni ctors all nst rec refl uns =>
+    .former np.val ni.val (ctors.val.map (·.val)) (all.val.map (·.val)) nst.val rec refl uns
+  | .Constructor p np nf uns => .ctor p.val np.val nf.val uns
+
+/-- A kernel declaration as the row it is read from: the inverse of `declK` on its image. -/
+def declV (d : Kernel.env.Decl) : RowView Nat where
+  «name» := d.«name».val
+  params := d.params.val.map (·.val)
+  ty := d.ty.val
+  kind := kindV d.kind
+  unsafeFlag := d.unsafe_
+  partialFlag := d.«partial»
+  identity := d.identity.map identityV
+
+theorem u32?_some {n : Nat} {x : U32} (h : u32? n = some x) : x.val = n := by
+  unfold u32? at h
+  split at h
+  · cases h; rfl
+  · cases h
+
+theorem usize?_some {n : Nat} {x : Usize} (h : usize? n = some x) : x.val = n := by
+  unfold usize? at h
+  split at h
+  · cases h; rfl
+  · cases h
+
+theorem u128?_some {n : Nat} {x : U128} (h : u128? n = some x) : x.val = n := by
+  unfold u128? at h
+  split at h
+  · cases h; rfl
+  · cases h
+
+theorem vec?_some {α : Type} {xs : List α} {v : alloc.vec.Vec α} (h : vec? xs = some v) : v.val = xs := by
+  unfold vec? at h
+  split at h
+  · cases h; simp [alloc.vec.Vec.from_val]
+  · cases h
+
+theorem mapM_u32?_some : ∀ {xs : List Nat} {ys : List U32}, xs.mapM u32? = some ys → ys.map (·.val) = xs
+  | [], ys, h => by simp at h; subst h; rfl
+  | x :: xs, ys, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨y, hy, ys', hys, rfl⟩ := h
+    simp [u32?_some hy, mapM_u32?_some hys]
+
+theorem u32Vec?_some {xs : List Nat} {v : alloc.vec.Vec U32} (h : u32Vec? xs = some v) : v.val.map (·.val) = xs := by
+  unfold u32Vec? at h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨ys, hys, hv⟩ := h
+  rw [vec?_some hv]
+  exact mapM_u32?_some hys
+
+theorem hintsK_some {h : Metalean.Export.Hints} {k : Kernel.env.Hints} (e : hintsK h = some k) : hintsV k = h := by
+  cases h with
+  | «opaque» => cases e; rfl
+  | «abbrev» => cases e; rfl
+  | regular n =>
+    simp only [hintsK, Option.map_eq_some_iff] at e
+    obtain ⟨x, hx, rfl⟩ := e
+    simp [hintsV, u32?_some hx]
+
+theorem rules_some : ∀ {rs : List (RuleView Nat)} {ks : List Kernel.env.Rule},
+    rs.mapM (fun r => (u32? r.ctor).bind fun c => (usize? r.nfields).bind fun nf => (u32? r.rhs).bind fun rhs =>
+      some ({ ctor := c, nfields := nf, rhs := rhs } : Kernel.env.Rule)) = some ks →
+    ks.map (fun r => (⟨r.ctor.val, r.nfields.val, r.rhs.val⟩ : RuleView Nat)) = rs
+  | [], ks, h => by simp at h; subst h; rfl
+  | r :: rs, ks, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨k, ⟨c, hc, nf, hnf, rhs, hrhs, rfl⟩, ks', hks, rfl⟩ := h
+    simp only [List.map_cons, u32?_some hc, usize?_some hnf, u32?_some hrhs, rules_some hks]
+
+theorem kindK_some {r : KindView Nat} {k : Kernel.env.Kind} (e : kindK r = some k) : kindV k = r := by
+  cases r <;>
+    simp only [kindK, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at e
+  case axiomRow => subst e; rfl
+  case opaqueRow => subst e; rfl
+  case quotient => subst e; rfl
+  case definition =>
+    obtain ⟨a, ha, b, hb, rfl⟩ := e
+    simp only [kindV, u32?_some ha, hintsK_some hb]
+  case former =>
+    obtain ⟨a, ha, b, hb, c, hc, d, hd, f, hf, g, hg, i, hi, rfl⟩ := e
+    simp only [kindV, usize?_some ha, usize?_some hb, u32Vec?_some hc, usize?_some hd, u32Vec?_some hf,
+      u32?_some hg, u32?_some hi]
+  case ctor =>
+    obtain ⟨a, ha, b, hb, c, hc, rfl⟩ := e
+    simp only [kindV, u32?_some ha, usize?_some hb, usize?_some hc]
+  case recursor =>
+    obtain ⟨rs, hrs, a, ha, b, hb, c, hc, d, hd, v, hv, g, hg, rfl⟩ := e
+    simp only [kindV, usize?_some ha, usize?_some hb, usize?_some hc, usize?_some hd, u32?_some hg, vec?_some hv,
+      rules_some hrs]
+
+theorem identityK_some {r : IdentityView Nat} {k : Kernel.env.Identity} (e : identityK r = some k) :
+    identityV k = r := by
+  cases r <;>
+    simp only [identityK, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at e
+  case body =>
+    obtain ⟨a, ha, rfl⟩ := e
+    simp only [identityV, u32?_some ha]
+  case theoremHash =>
+    obtain ⟨a, ha, rfl⟩ := e
+    simp only [identityV, u128?_some ha]
+  case former =>
+    obtain ⟨a, ha, b, hb, c, hc, d, hd, f, hf, rfl⟩ := e
+    simp only [identityV, usize?_some ha, usize?_some hb, u32Vec?_some hc, u32Vec?_some hd, usize?_some hf]
+  case ctor =>
+    obtain ⟨a, ha, b, hb, c, hc, rfl⟩ := e
+    simp only [identityV, u32?_some ha, usize?_some hb, usize?_some hc]
+
+/-- `declV` inverts `declK` on its image. -/
+theorem declK_some {r : RowView Nat} {d : Kernel.env.Decl} (e : declK r = some d) : declV d = r := by
+  obtain ⟨⟨nm, params, ty⟩, kind, unsafeFlag, partialFlag, identity⟩ := r
+  unfold declK at e
+  cases identity with
+  | none =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at e
+    obtain ⟨_, rfl, a, ha, b, hb, c, hc, f, hf, rfl⟩ := e
+    simp only [declV, u32?_some ha, u32Vec?_some hb, u32?_some hc, kindK_some hf, Option.map_none]
+  | some i =>
+    cases hj : identityK i with
+    | none => simp [hj] at e
+    | some j =>
+      simp only [hj, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at e
+      obtain ⟨_, rfl, _, rfl, a, ha, b, hb, c, hc, f, hf, rfl⟩ := e
+      simp only [declV, u32?_some ha, u32Vec?_some hb, u32?_some hc, kindK_some hf, Option.map_some,
+        identityK_some hj]
+
+/-- Two rows that denote the same declaration are equal. -/
+theorem declK_injective {r r' : RowView Nat} {d : Kernel.env.Decl} (e : declK r = some d) (e' : declK r' = some d) :
+    r = r' :=
+  (declK_some e).symm.trans (declK_some e')
+
 end Leap.Image
