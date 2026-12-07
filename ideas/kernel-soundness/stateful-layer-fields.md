@@ -27,7 +27,7 @@ This is the table of milestone 2 of the [stateful layer plan](stateful-layer-pla
 | Rb | rollback | `parse/transaction.rs:565-596` |
 | Rl | releases | `release_checking_memory`, `parse.rs:1879-1890`; `take_large_checking_release`, `:1873-1875` |
 
-The export reader (`read`, `read_and_check`, `parse.rs:541-552`), the trusted reader and the module entry points are not columns. Fields that only they write are marked so; they join the table with import.
+The export reader (`read`, `read_and_check`, `parse.rs:541-552`) and the module entry points are not columns. Fields that only they write are marked so; they join the table with import.
 
 **Cells.** `–` the call does not write the field. `grows` an append that keeps every earlier element. `restored` set to the value at the mark. `cleared` emptied or invalidated. `set: …` any other write, with the clause of `Rep` it falls under. A trailing `r` means the call reads the field, which is what makes its clause necessary at entry. Where a refused call differs, the value after a slash is what `RepFailed` needs. `[S1]` to `[S5]` mark a cell that changes if that simplification of the plan's section 2 lands, with the value after the arrow.
 

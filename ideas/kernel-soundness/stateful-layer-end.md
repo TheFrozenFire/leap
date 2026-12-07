@@ -134,7 +134,6 @@ Fix `j < i ≤ tr.length` with `tr[j]? = some ev`, `ev.input = some iid`, and `e
 
 ## 4. Extension to milestone 6 (multi-process DAG companion theorem)
 
-When snapshot I/O, `freeze`/`thaw`, and module artifacts enter `Call` in milestone 6, the §1.6 companion theorem over an acyclic family `tr₁, …, trₙ` reuses the exact same five lemma groups with three localized additions (~800–1,500 lines on top of milestone 6's per-call simulation):
+When snapshot I/O, `freeze`/`thaw`, and module artifacts enter `Call` in milestone 6, the §1.6 companion theorem over an acyclic family `tr₁, …, trₙ` reuses the exact same five lemma groups with two localized additions (~800–1,500 lines on top of milestone 6's per-call simulation):
 1. `accepted` tracks view-routed and imported declarations (from loaded snapshots and replayed module sections) in installed order.
 2. `trace_sim` runs by induction on `k = 1, …, n` in topological order of the byte-dependency DAG: each snapshot-load or module-import call in `tr_k` reads the exact byte vector emitted by an earlier `write`/`commit_module_artifact` in some `tr_j` (`j < k`), whose already-established `TraceInv` and `WriterDecodes` supply `Inv` and `Pred` for the imported entries without any external-root premise.
-3. The unchecked trusted reader (`read_trusted` / `Kernel::load`) stays outside the theorem as the one-line benchmark-only boundary named in [kernel-end-statement-leap.md](kernel-end-statement-leap.md).
