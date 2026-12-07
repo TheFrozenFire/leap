@@ -257,6 +257,9 @@ import Layered.Check.ModuleTermReads
 import Layered.Check.ModuleTermWrites
 import Layered.Check.ModuleWireView
 import Layered.Check.ModuleImportBridge
+import Layered.Check.ModuleReplayEq
+import Layered.Check.ModuleEvidencePlans
+import Layered.Check.ModuleReturnsAssembly
 import Layered.Check.ModuleDeclareFacts
 import Layered.Check.ModuleUtf8
 import Layered.Check.ModuleWriterAssembly
