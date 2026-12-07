@@ -4736,7 +4736,7 @@ mod tests {
         let untracked = ["u", "_nested", "User.Module.Thm", "Mathlib.Algebra.Order.LongName"];
 
         // Build one valid NDJSON export containing all 50 protected names and untracked names.
-        let mut ndjson = String::from("{\"meta\":{\"formatVersion\":\"0.1.0\"}}\n");
+        let mut ndjson = String::from("{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n");
         let mut ids: FxHashMap<String, usize> = FxHashMap::default();
         let mut next_id = 1usize;
         let mut emit_name = |full: &str| {
