@@ -150,6 +150,7 @@ pub(super) fn restore_artifact_from(
     let t0 = crate::instr::count_with_workers();
     if !super::recovery::in_lane() {
         super::driver::enter_module_restore(cx, module);
+        super::driver::enter_module_lean_meta(cx);
     } else {
         super::driver::enter_module(cx, module);
     }
@@ -249,11 +250,10 @@ pub(super) fn restore_artifact_from(
     cx.artifacts.set(k, *hash, artifact.header.origin);
     if load_entries && !super::recovery::in_lane() {
         if has_parser_entries {
-            super::driver::enter_module_lean_meta(cx);
             cx.e.lean_meta_warm_module_parser_decodes(module, true);
             cx.e.m.root_kernels.close();
+            crate::elab::lean_meta::on_zygote_restore(&cx.e, module, true);
         }
-        crate::elab::lean_meta::on_zygote_restore(&cx.e, module, has_parser_entries);
     }
     Some([t1 - t0, t2 - t1, crate::instr::count_with_workers() - t2])
 }

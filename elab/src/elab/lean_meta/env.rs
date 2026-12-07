@@ -388,7 +388,7 @@ impl ImportLayers {
 
     fn extend(&mut self, parent: usize, source: ImportSource) -> usize {
         let edge = (parent, source);
-        if !self.frozen {
+        if !self.frozen || !crate::build::recovery::in_lane() {
             let next = self.nodes.len() + 1;
             let project = self.is_project(parent) || !matches!(source, ImportSource::Image(..));
             return *self.edges.entry(edge).or_insert_with(|| {
