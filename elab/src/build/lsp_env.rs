@@ -676,29 +676,6 @@ impl LspBase {
             cx.ps.import_aliases(aliases);
         }
 
-<<<<<<< HEAD
-        // Only after all `base_key`-shared `NameDelta` caches are loaded/saved may we intern
-        // per-file module names into `cx.e.m.st.names`.
-        {
-            let modules = cx.e.m.modules.as_mut().expect("session modules");
-            for k in layout.deps..layout.names.len() {
-                let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, &layout.names[k]);
-                let imports: Vec<(u32, bool, bool, bool)> = layout.imports[k]
-                    .iter()
-                    .map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m')))
-                    .collect();
-                modules.add_module(name, &imports, layout.module[k]);
-            }
-        }
-        let target_k = layout.names.len() - 1;
-        cx.e.m.info.plan_views(
-            cx.e.m.modules.as_ref().expect("session modules"),
-            std::iter::once(target_k as u32),
-        );
-        lean_meta::plan_imports(&cx.e, std::iter::once(target_k as u32));
-
-=======
->>>>>>> origin/main
         lsp_phase("open: elab setup");
         let kernel_lease = kernel_worker
             .is_ok()
@@ -1008,10 +985,7 @@ impl LspSession {
 
         lsp_phase("open: workspace imports");
         cx.e.m.modules.as_mut().expect("session modules").clear_closures();
-<<<<<<< HEAD
-=======
 
->>>>>>> origin/main
         // Enter the target module `M`.
         let file_canon = config
             .file_path
