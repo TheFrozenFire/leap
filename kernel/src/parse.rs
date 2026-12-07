@@ -1756,23 +1756,10 @@ impl Input {
         }
         Ok(())
     }
-    /// Join any running workers and retire all leases of a stack-local batch on unwind or abort.
-    fn abort_batch(&mut self, dispatched: Vec<Dispatched>, batch: Batch) {
-        for Dispatched { handle, lease } in dispatched {
-            let _ = handle.wait();
-            if self.t.leased() {
-                self.t.retire(lease);
-            }
-        }
-        self.release_batch(batch);
-    }
     /// Join a batch's workers and decide it: `Ok` only when every worker returned normally without a
     /// failure and together covered every job exactly once. A panic or a dead worker is reported over
     /// any ordinary failure.
-    fn settle_batch(&mut self, active: &mut Option<(Vec<Dispatched>, Batch)>) -> Result<()> {
-        let Some((dispatched, batch)) = active.as_mut() else {
-            return Ok(());
-        };
+    fn settle_batch(&mut self, dispatched: Vec<Dispatched>, batch: Batch) -> Result<()> {
         let job_count = batch.jobs.len();
         // The original indices some worker returned as checked.
         let mut seen = vec![false; job_count];
@@ -1780,8 +1767,7 @@ impl Input {
         let mut coverage_ok = true;
         let mut earliest: Option<(usize, crate::error::Error)> = None;
         let mut panic: Option<(usize, crate::error::Error)> = None;
-        while !dispatched.is_empty() {
-            let Dispatched { handle, lease } = dispatched.remove(0);
+        for Dispatched { handle, lease } in dispatched {
             let received = handle.wait().ok();
             // The worker's value or disconnect came: its fork is gone.
             self.t.retire(lease);
@@ -1810,13 +1796,12 @@ impl Input {
             (None, Some((err_idx, err))) => Err(if batch.reordered && err_idx > 0 {
                 // Cold path: re-check any unverified job preceding `err_idx` in original submission order so the
                 // reported error is independent of the reordered schedule and thread count.
-                self.recheck(batch, &seen, err_idx).unwrap_or(err)
+                self.recheck(&batch, &seen, err_idx).unwrap_or(err)
             } else {
                 err
             }),
         };
         // The one exit: the batch, with its checking environment, is gone on every verdict.
-        let (_, batch) = active.take().expect("active batch");
         self.release_batch(batch);
         verdict.map_err(|mut err| {
             err.import(&mut self.t);
@@ -1826,8 +1811,6 @@ impl Input {
     /// The cold re-check of the jobs of `batch` before `before` that no worker covered, under [`catch_worker`]: the first
     /// failure it finds, a panic included.
     fn recheck(&mut self, batch: &Batch, seen: &[bool], before: usize) -> Option<crate::error::Error> {
-        // The parser may have built terms since the batch was submitted; its workers are joined, so they freeze.
-        self.t.freeze();
         let (terms, lease) = self.t.fork_leased();
         let base = terms.checkpoint();
         let store = self.pooled_store();
@@ -1846,8 +1829,7 @@ impl Input {
         found
     }
     /// Return and clear the oversized-store release flag from joined checking
-    /// threads, including those that reported an error. Pending threads are
-    /// counted when they join.
+    /// threads, including those that reported an error.
     pub fn take_large_checking_release(&mut self) -> bool {
         std::mem::take(&mut self.large_checking_release)
     }
@@ -1951,31 +1933,15 @@ impl Input {
         }
     }
     /// Check all queued jobs synchronously using a stack-local batch: all workers are joined and
-    /// every term and environment lease is retired before returning (and on unwind).
+    /// every term and environment lease is retired before returning.
     fn check_queued(&mut self, store_budget: usize) -> Result<()> {
         if self.jobs.is_empty() {
             return Ok(());
         }
-        let failed = std::mem::replace(&mut self.transaction_failed, true);
-        let mut active: Option<(Vec<Dispatched>, Batch)> = None;
-        let result = guard_unwind(
-            self,
-            &mut active,
-            |input, active| {
-                *active = Some(input.dispatch_batch(store_budget)?);
-                input.settle_batch(active)
-            },
-            |input, active| {
-                if let Some((dispatched, batch)) = active.take() {
-                    input.abort_batch(dispatched, batch);
-                }
-            },
-        );
-        if let Some((dispatched, batch)) = active {
-            self.abort_batch(dispatched, batch);
-        }
-        self.transaction_failed = failed;
-        result
+        self.guarded(|input| {
+            let (dispatched, batch) = input.dispatch_batch(store_budget)?;
+            input.settle_batch(dispatched, batch)
+        })
     }
     /// Dispatch the queued jobs as a stack-local batch (`check_queued`).
     fn dispatch_batch(&mut self, store_budget: usize) -> Result<(Vec<Dispatched>, Batch)> {
@@ -2551,22 +2517,6 @@ struct WorkerState<'a, R> {
 /// `f(state, out)`, or `Err(())` when it panics; `out` keeps what `f` wrote to it before.
 fn catch_worker<S, O, R, F: FnOnce(S, &mut O) -> R>(state: S, out: &mut O, f: F) -> std::result::Result<R, ()> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || f(state, out))).map_err(|_| ())
-}
-
-/// Run `body(state, active)`; if it unwinds, run `cleanup(state, active)` and resume the unwind.
-fn guard_unwind<S, A, R>(
-    state: &mut S,
-    active: &mut A,
-    body: impl FnOnce(&mut S, &mut A) -> R,
-    cleanup: impl FnOnce(&mut S, &mut A),
-) -> R {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(state, active))) {
-        Ok(result) => result,
-        Err(payload) => {
-            cleanup(state, active);
-            std::panic::resume_unwind(payload);
-        }
-    }
 }
 
 /// A worker's checking, run under [`catch_worker`]: its verdict, its store and the schedule positions it checked.
@@ -3426,8 +3376,7 @@ mod tests {
             Some(outcome) => (outcome, true),
             None => panic!("a dead checking worker"),
         }).unwrap();
-        let mut active = Some((vec![Dispatched { handle, lease }], batch));
-        let r = input.settle_batch(&mut active);
+        let r = input.settle_batch(vec![Dispatched { handle, lease }], batch);
         input.transaction_result(r)
     }
 
@@ -3541,36 +3490,6 @@ mod tests {
         let error = input.flush().unwrap_err().to_string();
         assert!(error.contains("cov_wrong"), "{error}");
         assert_eq!([checks_of("cov_first"), checks_of("cov_a"), checks_of("cov_late"), checks_of("cov_wrong")], [1, 1, 1, 1]);
-    }
-
-    /// A reordered batch submitted while the stream goes on (`declare`'s submit at `BATCH` declarations) reports its
-    /// earliest failure through the cold re-check, though the parser built terms after the submit: `cov2_wrong`, which
-    /// the schedule never reaches.
-    #[test]
-    fn the_cold_recheck_follows_terms_built_after_the_submit() {
-        use crate::declaration::{Declaration, Safety, Signature};
-        use crate::env::Hints;
-        let mut input = input_with(1);
-        let prop = input.t.node(Node::Sort(0));
-        let bound = input.t.node(Node::Bound(0));
-        let identity = input.t.node(Node::Lam(prop, bound));
-        let arrow = input.t.node(Node::Pi(prop, prop));
-        let a = input.env.name("cov2_a");
-        let uses_a = input.t.constant(a, &[]);
-        let mut batch = vec![("cov2_first", arrow, identity), ("cov2_a", arrow, identity), ("cov2_wrong", prop, identity), ("cov2_late", prop, uses_a)];
-        let fillers: Vec<String> = (batch.len()..REORDER_MIN_JOBS).map(|i| format!("cov2_ok{i}")).collect();
-        batch.extend(fillers.iter().map(|n| (n.as_str(), arrow, identity)));
-        for (name, ty, value) in batch {
-            let name = input.env.name(name);
-            input.declare(Declaration::Definition {
-                signature: Signature { name, params: vec![], ty }, value, hints: Hints::Abbrev, safety: Safety::Safe,
-            }).unwrap();
-        }
-        let mut active = Some(input.dispatch_batch(STORE_BYTES).unwrap());
-        input.t.node(Node::Pi(arrow, arrow));
-        let error = input.settle_batch(&mut active).unwrap_err().to_string();
-        assert!(error.contains("cov2_wrong"), "{error}");
-        assert!(!input.t.leased() && !input.env.held());
     }
 
     /// A reordered batch over context generations serves each check a store of its job's generation, in the worker
@@ -3728,11 +3647,11 @@ mod tests {
     fn lease_operations_are_called_only_from_the_reviewed_owners() {
         const OPS: [&str; 9] = ["fork_leased", "retire", "retire_snapshot", "snapshot_for_checking", "save_decls",
             "restore_decls", "discard_decls", "shared_base", "arc_exclusive_mut"];
-        const REVIEWED: [(&str, &str, &str, usize); 32] = [
+        const REVIEWED: [(&str, &str, &str, usize); 31] = [
             ("env.rs", "begin_transaction", "arc_exclusive_mut", 2), ("env.rs", "commit_transaction", "arc_exclusive_mut", 2),
             ("env.rs", "replace_view_declaration", "arc_exclusive_mut", 1), ("env.rs", "retire_snapshot", "retire", 2),
             ("env.rs", "rollback_transaction", "arc_exclusive_mut", 2), ("env.rs", "snapshot_for_checking", "fork_leased", 2),
-            ("parse.rs", "abort_batch", "retire", 1), ("parse.rs", "dispatch", "fork_leased", 1),
+            ("parse.rs", "dispatch", "fork_leased", 1),
             ("parse.rs", "dispatch", "retire", 1), ("parse.rs", "dispatch_batch", "snapshot_for_checking", 1),
             ("parse.rs", "join_abandoned", "retire", 1), ("parse.rs", "recheck", "fork_leased", 1),
             ("parse.rs", "recheck", "retire", 1), ("parse.rs", "release_batch", "retire_snapshot", 1),
@@ -3836,32 +3755,6 @@ mod tests {
         assert!(input.env.decls().get(&extra).is_some());
         input.flush().unwrap();
         input.checkpoint().unwrap();
-    }
-
-    /// Aborting an in-flight batch while `input.t` is a stand-in joins its workers and retires
-    /// the environment snapshot cleanly without panicking.
-    #[test]
-    fn abort_batch_with_stand_in_terms_joins_quietly() {
-        let mut input = input_with(1);
-        declare_identities(&mut input, "si_", 4);
-        let (dispatched, batch) = input.dispatch_batch(STORE_BYTES).unwrap();
-        let terms = std::mem::take(&mut input.t);
-        input.abort_batch(dispatched, batch);
-        assert!(!input.env.held());
-        drop(input);
-        drop(terms);
-    }
-
-    #[test]
-    #[ignore]
-    fn bench_incremental_overlap() {
-        let path = std::env::var("LEAP_BENCH_EXPORT").expect("LEAP_BENCH_EXPORT names an export");
-        let threads = std::env::var("KERNEL_THREADS").ok().and_then(|t| t.parse().ok()).unwrap_or(4);
-        let mut input = input_with(threads);
-        let file = std::fs::File::open(path).unwrap();
-        let size = file.metadata().ok().map(|m| m.len());
-        input.read(std::io::BufReader::with_capacity(1 << 22, file), size).unwrap();
-        eprintln!("checked {} declarations", input.count);
     }
 
     /// A caught panic and a dead worker are failures that stand for a panic, an ordinary diagnostic is not, whatever
