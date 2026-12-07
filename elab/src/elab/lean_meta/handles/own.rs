@@ -167,7 +167,8 @@ enum Shape {
     Ctor,
     Array,
     Closure,
-    Cell,
+    /// A cell, with whether it has a value and a function.
+    Cell { value: bool, fun: bool },
     Task { convert: bool },
     Promise,
     Extensions,
@@ -388,7 +389,7 @@ impl Objects {
                             Shape::Closure
                         }
                         ObjKind::Promise => {
-                            children.push(holder.keep(o.promise_task()));
+                            children.extend(o.promise_task().map(|task| holder.keep(task)));
                             values.insert(key, (Out::Done(o.to_owned()), false));
                             Shape::Promise
                         }
@@ -413,11 +414,12 @@ impl Objects {
                         ObjKind::Ref | ObjKind::Thunk if o.ref_count() <= 0 => Shape::Plain,
                         ObjKind::Ref | ObjKind::Thunk => {
                             let (value, fun) = o.cell_contents().expect("an unshared cell");
-                            children.extend([holder.keep(value), holder.keep(fun)]);
+                            let shape = Shape::Cell { value: value.is_some(), fun: fun.is_some() };
+                            children.extend([value, fun].into_iter().flatten().map(|part| holder.keep(part)));
                             // Mutable cells keep their identity, including cycles through environments and
                             // promise maps. They and their ancestors are visited on every copy.
                             values.insert(key, (Out::Done(o.to_owned()), false));
-                            Shape::Cell
+                            shape
                         }
                         ObjKind::External if extensions(o) => Shape::Extensions,
                         _ => Shape::Plain,
@@ -439,13 +441,13 @@ impl Objects {
                 debug_assert_eq!(key, pending_key);
                 // Mutable cells already have their identity in the value table.
                 let mut shell = match &mut values.get_mut(&key).expect("a visited object").0 {
-                    out @ Out::Shell(_) if !matches!(node.shape, Shape::Cell) => match std::mem::replace(out, Out::Pending) {
+                    out @ Out::Shell(_) if !matches!(node.shape, Shape::Cell { .. }) => match std::mem::replace(out, Out::Pending) {
                         Out::Shell(shell) => Some(shell),
                         _ => unreachable!(),
                     },
                     _ => None,
                 };
-                let mut stable = !matches!(node.shape, Shape::Cell | Shape::Promise | Shape::Extensions);
+                let mut stable = !matches!(node.shape, Shape::Cell { .. } | Shape::Promise | Shape::Extensions);
                 let mut unchanged = true;
                 let mut children: smallvec::SmallVec<[Obj; 4]> = smallvec::SmallVec::new();
                 for &child in &node.children {
@@ -465,9 +467,10 @@ impl Objects {
                         let args = children.into_iter().map(Value::Obj).chain(scalar.map(Value::Scalar)).collect();
                         rt.call_ir_values(function, args)?
                     }
-                    Shape::Cell => {
+                    Shape::Cell { value, fun } => {
                         let mut parts = children.into_iter();
-                        let (value, fun) = (parts.next().expect("a cell's value"), parts.next().expect("a cell's function"));
+                        let value = value.then(|| parts.next().expect("a cell's value"));
+                        let fun = fun.then(|| parts.next().expect("a cell's function"));
                         o.escape_cell(value, fun);
                         o.to_owned()
                     }
@@ -615,7 +618,7 @@ mod tests {
             let third = objects.copy(rt, graph.borrow()).unwrap();
             assert!(third.borrow().same(graph.borrow()));
             assert_eq!(cell.borrow().cell_context(), ESCAPED_CONTEXT);
-            let (value, _) = cell.borrow().cell_contents().unwrap();
+            let value = cell.borrow().cell_contents().unwrap().0.unwrap();
             assert_eq!(kind_of(value.borrow()).map(|(k, _)| k), Some(K_EXPR));
             drop((value, third, second, first, graph, cell));
             rt.host.set_test_elab(std::ptr::null_mut());
@@ -704,7 +707,7 @@ mod tests {
             cell.borrow().set_cell(expr(&mut rt.host, term));
             let second = objects.copy(rt, first.borrow()).unwrap();
             assert_eq!(cell.borrow().cell_context(), ESCAPED_CONTEXT);
-            let (value, _) = second.borrow().field(1).cell_contents().unwrap();
+            let value = second.borrow().field(1).cell_contents().unwrap().0.unwrap();
             assert_eq!(value.borrow().tag(), tags::MVAR as u8);
 
             let recursive_cell = Obj::new_cell(Obj::scalar(0));
@@ -712,7 +715,7 @@ mod tests {
             recursive_cell.borrow().set_cell(recursive.clone());
             let copied = objects.copy(rt, recursive.borrow()).unwrap();
             assert!(!copied.borrow().same(recursive.borrow()));
-            assert!(recursive_cell.borrow().cell_contents().unwrap().0.borrow().same(copied.borrow()));
+            assert!(recursive_cell.borrow().cell_contents().unwrap().0.unwrap().borrow().same(copied.borrow()));
             assert!(copied.borrow().field(0).same(recursive_cell.borrow()));
             assert_eq!(copied.borrow().field(1).tag(), tags::MVAR as u8);
             recursive_cell.borrow().set_cell(Obj::scalar(0));

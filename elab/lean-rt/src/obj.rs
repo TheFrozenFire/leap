@@ -3495,37 +3495,35 @@ pub struct TaskState {
 }
 
 impl Ref<'_> {
-    /// A mutable cell's value and function (an `ST.Ref`'s or an unevaluated thunk's), owned, when no other thread
-    /// shares the cell; `None` for another value.
-    pub fn cell_contents(self) -> Option<(Obj, Obj)> {
+    /// A mutable cell's value and function (an `ST.Ref`'s or an unevaluated thunk's; either can be empty), owned, when
+    /// no other thread shares the cell; `None` for another value.
+    pub fn cell_contents(self) -> Option<(Option<Obj>, Option<Obj>)> {
         if !matches!(self.object_kind(), ObjKind::Ref | ObjKind::Thunk) || self.ref_count() <= 0 { return None; }
         // SAFETY: an unshared cell's two slots, read on its thread.
-        let (v, f) = unsafe { (*cell_val(self.0), *cell_fun(self.0)) };
-        inc(v);
-        inc(f);
-        Some((Obj(v, std::marker::PhantomData), Obj(f, std::marker::PhantomData)))
+        let parts = unsafe { [*cell_val(self.0), *cell_fun(self.0)] };
+        let [v, f] = parts.map(|p| (!p.is_null()).then(|| { inc(p); Obj(p, std::marker::PhantomData) }));
+        Some((v, f))
     }
     /// Let the unshared cell escape its context ([`ESCAPED_CONTEXT`]), its value and function `value` and `fun` from
-    /// now on.
-    pub fn escape_cell(self, value: Obj, fun: Obj) {
+    /// now on (an empty one stays empty).
+    pub fn escape_cell(self, value: Option<Obj>, fun: Option<Obj>) {
         assert!(matches!(self.object_kind(), ObjKind::Ref | ObjKind::Thunk) && self.ref_count() > 0, "an unshared cell");
         // SAFETY: an unshared cell, written on its thread; what it held was lent only as owned copies
         // ([`Ref::cell_contents`]).
         unsafe {
             set_cell_context(self.0, ESCAPED_CONTEXT);
             for (slot, new) in [cell_val(self.0), cell_fun(self.0)].into_iter().zip([value, fun]) {
-                let old = std::mem::replace(&mut *slot, new.into_raw());
-                dec(old);
+                let old = std::mem::replace(&mut *slot, new.map_or(std::ptr::null_mut(), Obj::into_raw));
+                if !old.is_null() { dec(old); }
             }
         }
     }
-    /// The task a promise resolves.
-    pub fn promise_task(self) -> Obj {
+    /// The task a promise resolves, owned, when it has one.
+    pub fn promise_task(self) -> Option<Obj> {
         assert!(matches!(self.object_kind(), ObjKind::Promise), "a promise");
-        // SAFETY: a promise's task slot, set for the promise's life.
+        // SAFETY: a promise's task slot.
         let t = unsafe { *cell_val(self.0) };
-        inc(t);
-        Obj(t, std::marker::PhantomData)
+        (!t.is_null()).then(|| { inc(t); Obj(t, std::marker::PhantomData) })
     }
     /// A task's state.
     pub fn task_state(self) -> TaskState {
@@ -3661,7 +3659,10 @@ impl Ref<'_> {
     pub fn set_cell(self, value: Obj) {
         assert!(matches!(self.object_kind(), ObjKind::Ref) && self.ref_count() > 0, "an unshared cell");
         // SAFETY: an unshared cell's value slot, written on its thread.
-        unsafe { dec(std::mem::replace(&mut *cell_val(self.0), value.into_raw())) };
+        unsafe {
+            let old = std::mem::replace(&mut *cell_val(self.0), value.into_raw());
+            if !old.is_null() { dec(old); }
+        }
     }
     /// A cell's context (`set_cell_context`).
     pub fn cell_context(self) -> usize {
