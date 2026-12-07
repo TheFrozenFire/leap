@@ -1081,7 +1081,7 @@ Why the names can be assumed unbound. `Checks` asks for the evidence at every ho
 
 #### 1.3.3 The structure
 
-Fix `P : Pred`, a safe block `b`, and `syn : BlockSyn b`. Write `p := b.types.length`, `r := syn.registry.length`, `ℓ₀ := syn.universes.length`. `ctorsOfT` and `memberCountT` are those of 1.1; `pubToExp`, `supportFins`, `Fixed`, `EliminationEv` are the trunk definitions of those names read over `BlockSyn` (`T/Inductive/Checked.lean:27-48, 222-233`); none of them reads a cell.
+Fix `P : Pred`, a safe block `b`, and `syn : BlockSyn b`. Write `p := b.types.length`, `r := syn.registry.length`, `ℓ₀ := syn.universes.length`. `ctorsOfT` and `memberCountT` are those of 1.1; `supportFins`, `Fixed`, `EliminationEv` are the trunk definitions of those names read over `BlockSyn` (`T/Inductive/Checked.lean:27-48, 222-224`); none of them reads a cell. Where the trunk writes `syn.pubToExp s c` for the expanded constructor of a public one, this section writes `c.cast (dims_prim_ctors s)`, the same index.
 
 ```lean
 structure BlockEv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) : Type where
