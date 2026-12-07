@@ -691,6 +691,15 @@ impl<H: Host> crate::interp::Rt<H> {
         Ok(unsafe { Obj::from_raw(r) })
     }
 
+    fn value_matches(ty: crate::ir::Ty, v: &Value) -> bool {
+        match ty {
+            crate::ir::Ty::Erased | crate::ir::Ty::Void => {
+                matches!(v, Value::Scalar(_)) || matches!(v, Value::Obj(o) if o.borrow().is_scalar())
+            }
+            _ => ty.is_obj() == matches!(v, Value::Obj(_)),
+        }
+    }
+
     fn values_call_scalar(&mut self, f: u32, values: Vec<Value>, ir: bool) -> crate::interp::R<u64> {
         let Some(head) = self.fns[f as usize].head.as_ref() else {
             return crate::interp::trap(format!("{} has no declaration", self.name_of(f)));
@@ -698,7 +707,7 @@ impl<H: Host> crate::interp::Rt<H> {
         if head.params.len() != values.len() {
             return crate::interp::trap(format!("{} takes {} parameters, not {}", self.name_of(f), head.params.len(), values.len()));
         }
-        let kinds_match = head.params.iter().zip(&values).all(|(p, v)| p.ty.is_obj() == matches!(v, Value::Obj(_)));
+        let kinds_match = head.params.iter().zip(&values).all(|(p, v)| Self::value_matches(p.ty, v));
         if head.ret.is_obj() || !kinds_match {
             return crate::interp::trap(format!("{} takes or gives a value of another kind than call_values_scalar passes", self.name_of(f)));
         }
@@ -727,7 +736,7 @@ impl<H: Host> crate::interp::Rt<H> {
         if head.params.len() != values.len() {
             return crate::interp::trap(format!("{} takes {} parameters, not {}", self.name_of(f), head.params.len(), values.len()));
         }
-        let kinds_match = head.params.iter().zip(&values).all(|(p, v)| p.ty.is_obj() == matches!(v, Value::Obj(_)));
+        let kinds_match = head.params.iter().zip(&values).all(|(p, v)| Self::value_matches(p.ty, v));
         if !head.ret.is_obj() || !kinds_match {
             return crate::interp::trap(format!("{} takes or gives a value of another kind than call_values passes", self.name_of(f)));
         }

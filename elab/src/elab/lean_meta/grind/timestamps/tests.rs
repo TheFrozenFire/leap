@@ -33,7 +33,10 @@ fn modification_times_match_ir_on_shared_cyclic_parent_lists() {
         let visit = boundary::fun(rt, "_private.Lean.Meta.Tactic.Grind.Core.0.Lean.Meta.Grind.updateMT");
         force_ir(rt, visit);
 
-        rt.over_typed("Lean.Meta.Grind.Goal.getENode", lookup::<Native>());
+        let get_node = boundary::fun(rt, "Lean.Meta.Grind.Goal.getENode");
+        let h = lookup::<Native>();
+        rt.fns[get_node as usize].kind = lean_rt::interp::Kind::Prim(h.imp, lean_rt::interp::Own::Typed(h.sig));
+        rt.fns[get_node as usize].host = true;
         let init_goal = boundary::fun(rt, "Lean.Meta.Grind.instInhabitedGoal");
         let init_node = boundary::fun(rt, "Lean.Meta.Grind.instInhabitedENode");
         let prototype = rt.call_objs(init_node, Vec::new()).unwrap();

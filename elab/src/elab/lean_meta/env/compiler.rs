@@ -120,7 +120,7 @@ mod tests {
             let ignore_fn = main.rt.find_str(ignore).unwrap();
             let ignore_ref = main.rt.call_values(ignore_fn, Vec::new()).unwrap();
             let ignore_ref_addr = ignore_ref.borrow().addr();
-            let ignore_value = ignore_ref.borrow().cell_contents().expect("ST.Ref").0.borrow().addr();
+            let ignore_value = ignore_ref.borrow().as_any_ref().expect("ST.Ref").get_owned().borrow().addr();
             assert!(!expected.is_empty());
             let modules = imports.modules().as_ptr() as usize;
             let worker = super::super::super::compiler_worker::CompilerWorker::start(&mut main.rt).unwrap();
@@ -132,7 +132,7 @@ mod tests {
                 let ignore_fn = rt.find_str(ignore).unwrap();
                 let worker_ref = rt.call_values(ignore_fn, Vec::new()).unwrap();
                 assert_eq!(worker_ref.borrow().addr(), ignore_ref_addr);
-                assert_eq!(worker_ref.borrow().cell_contents().expect("ST.Ref").0.borrow().addr(), ignore_value);
+                assert_eq!(worker_ref.borrow().as_any_ref().expect("ST.Ref").get_owned().borrow().addr(), ignore_value);
                 started.send(()).unwrap();
                 release.recv().unwrap();
                 extension_names(rt)
