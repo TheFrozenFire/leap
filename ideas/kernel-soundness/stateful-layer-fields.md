@@ -8,7 +8,7 @@ This is the table of milestone 2 of the [stateful layer plan](stateful-layer-pla
 
 | Column | Entry point | Rust |
 |---|---|---|
-| New | a fresh input | `Input::new`, `parse.rs:395-430` |
+| New | a fresh input | `Input::new`, `parse.rs:387-429` |
 | Bld | the builders | `str_name`, `num_name`, `level`, `node`, `parse.rs:465-485` |
 | Ins | inspections and view-naming queries | `get_decl`, `get_level`, `get_node`, `name_key`, `name_text`, `name_count`, `term_counts`, `count`; `display_name`, `declaration_name`, `visible_constant`, `declared`, `parse/views.rs` |
 | Dc | declare of a safe constant, deferred | `declare` → `declaration` → `install`, `declaration.rs:223-245`, `parse.rs:1121-1215` |
@@ -38,7 +38,7 @@ The export reader (`read`, `read_and_check`, `parse.rs:541-552`), the trusted re
 | `count` | set: 0 | – | r | set: +1 | set: +1 per row | set: +1 | set: +1 | – | – | – | – r | – | restored | – | `parse.rs:994,1194,1213,1242`; `parse/transaction.rs:588` |
 | `views` | set: no module | – | r; `declaration_name` may mint a copy inside a view | r; registers the names inside a module | same | same | same | r | – | – | set: journals opened | set: journals committed | restored | – | `declaration.rs:242`; `parse/views.rs`; `parse/transaction.rs:507,548,590` |
 | `clique` | set: none | – | – | – | – | – | – | – | r (`clique_complete`) | – | – | – | cleared | – | reader only: `parse.rs:1071,1105`; `parse/transaction.rs:592` |
-| `string_package` | set: false | – | – | set: true once the canonical String package is found, by the literal check r | same | – | same | – | – | – | – r | cleared when the commit closes a module | restored | – | `parse.rs:1737,1761`; `parse/transaction.rs:589` |
+| `string_package` | set: false | – | – | set: true once the canonical String package is found, by the literal check r | same | – | same | – | – | set: true, by the same check on the query's terms (`parse/query.rs:58-63`) r | – r | cleared when the commit closes a module | restored | – | `parse.rs:1737,1761`; `parse/transaction.rs:589` |
 | `root`, `root_view` | set at construction | – | r | r | r | r | r | – | – | – | – | r | – | – | `parse.rs:357`; `parse/views.rs:636` (entering a root view, not a column) |
 
 With no module open, `views` is idle and the `views` cells of the declare columns are `–`; that is the clause `ViewsIdle` of `Rep` for the session milestones.
@@ -61,7 +61,7 @@ No entry point in scope reads these maps. Their clause in `Rep` is that they are
 | `dep_graph` | set: empty | – | – | – (written only when `recording_deps`) | – | cleared: taken by `submit_jobs` | same | same | same | – | – | `parse.rs:606,1997`; reader for entries |
 | `pending`, `pending_batch` | set: empty, none | – | – | `[S1]` set: a batch in flight when the queue reaches `BATCH` → – | – | set by `submit_jobs`, cleared by `settle_batch` before return r | same (flush) | same | same | cleared: the batch is joined first (`finish`, `:567`) r | r | `parse.rs:1806,1811,2062-2063` |
 | `large_checking_release` | set: false | – | – | `[S1]` may be set when a batch settles → – | – | set: or-ed with the workers' flag | same | same | same | set: same, by the join | cleared: taken (`take_large_checking_release`) | `parse.rs:1816,1867,1874,2127` |
-| `stores` | set: empty | – | – | `[S1]` grows when a batch settles → – | – | set: stores popped for the workers and pushed back at settle; clause `StorePoolEntryOK` `[S4]` two branches → one r | same | same | same | cleared | set: values released, verdicts kept (`release_checking_memory`) | `parse.rs:1818,1860,1894,2129`; `parse/transaction.rs:600` |
+| `stores` | set: empty | – | – | `[S1]` grows when a batch settles → – | – | set: stores popped for the workers and pushed back at settle; clause `StorePoolEntryOK` `[S4]` two branches → one r | same (flush); then r: the verdicts of pooled stores under an equal key seed the query's own store, which is dropped at return (`parse.rs:1900-1913`, `parse/query.rs:64-78`) | same | same | cleared | set: values released, verdicts kept (`release_checking_memory`) | `parse.rs:1818,1860,1894,2129`; `parse/transaction.rs:600` |
 
 ### 1.4 Caches of the logical content
 
@@ -69,13 +69,13 @@ No entry point in scope reads these maps. Their clause in `Rep` is that they are
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `checks` | set: empty store | – | – | – | – | set: values of the member's check, reset at exit keeping the verdict map; clause: verdict receipts `[S3]` → the field holds verdicts only r | same, across the block's stages r / anything | – | – | – | – | – | cleared: a default store | – | `parse.rs:992,1937,1954`; `inductive.rs:1909,3099` and every `into_parts`; `parse/transaction.rs:601,609` |
 | `base_verdicts` | set: empty, or the frozen base's at thaw | – | – | – | – | r | r | – | r | r | – | – | – r | – | none after construction |
-| `context`, `generations` | set: a context of generation 0 | – | – | set by a capture when the spellings changed: new context, `generations + 1`; clause: the context resolves the spellings as the rows do `[S2]` → set eagerly at the seven invalidation sites r | same r | same r | same, once per stage r | – | r (each job carries its own context) | set: same r | – | – | – (the next capture renews it, see `context_reset`) | – | `parse/views.rs:813-814` |
-| `context_source` | set | – | – | set by a capture `[S2]` → field removed r | same | same | same | – | – | same | – | – | – | – | `parse/views.rs:816` |
-| `context_reset` | set: false | – | – | cleared by a capture `[S2]` → field removed r | same | same | same | – | – | same | – | – | set: true | – | `parse/views.rs:606,817`; `parse/transaction.rs:602,610` |
-| `dependencies`, `dependency_undo` | set: empty | – | – | grows: marks for the nodes of the type and value found declared; the undo list records each mark set inside a transaction; clause: a mark is the declared-ness of a node's constants r | same r | same r | same r | – | – | ? | – r (lengths saved) | cleared with `string_package` when the commit closes a module; the undo list is cleared when the outermost transaction closes | restored: marks set since the mark undone, then truncated | – | `parse.rs:1583-1608,1729-1730,1735`; `parse/transaction.rs:553,579-585` |
-| `dep_todo` | set: empty | – | – | scratch: empty at exit | same | same | same | – | – | ? | – | – | – | – | `parse.rs:1539,1543,1570,1574` |
-| `level_param_ids`, `param_mask_table`, `param_mask_ids`, `param_todo`, `param_marked` | set: empty | – | – | scratch of the universe-scope check: reset or emptied at each use | same | – | ? | – | – | ? | – | – | – | – | `parse.rs:1260,1275-1276,1286-1334` |
-| `level_masks`, `expr_param_ok` | set: empty | – | – | grows: memo of the universe-scope check for the current parameter list, reset when the list changes r | same r | – | ? | – | – | ? | – | – | cleared | – | `parse.rs:1300,1304,1315,1340`; `parse/transaction.rs:586-587` |
+| `context`, `generations` | set: a context of generation 0 | – | – | set by a capture when the spellings changed: new context, `generations + 1`; clause: the context resolves the spellings as the rows do `[S2]` → set eagerly at the seven invalidation sites r | same r | same r | same, once per stage r | – | r (each job carries its own context) | – (a query runs at the live context and captures nothing, `parse/query.rs:67`) | – | – | – (the next capture renews it, see `context_reset`) | – | `parse/views.rs:813-814` |
+| `context_source` | set | – | – | set by a capture `[S2]` → field removed r | same | same | same | – | – | – | – | – | – | – | `parse/views.rs:816` |
+| `context_reset` | set: false | – | – | cleared by a capture `[S2]` → field removed r | same | same | same | – | – | – | – | – | set: true | – | `parse/views.rs:606,817`; `parse/transaction.rs:602,610` |
+| `dependencies`, `dependency_undo` | set: empty | – | – | grows: marks for the nodes of the type and value found declared; the undo list records each mark set inside a transaction; clause: a mark is the declared-ness of a node's constants r | same r | – (a quotient member is tested for closedness only, `quotient.rs:45`) | same, at the final validation of every installed row (`inductive.rs:988-991`) r | – | – | grows only through the string-literal check (`parse.rs:1756`) r | – r (lengths saved) | cleared with `string_package` when the commit closes a module; the undo list is cleared when the outermost transaction closes | restored: marks set since the mark undone, then truncated | – | `parse.rs:1583-1608,1729-1730,1735`; `parse/transaction.rs:553,579-585` |
+| `dep_todo` | set: empty | – | – | scratch: empty at exit | same | – | same | – | – | scratch, as for `dependencies` | – | – | – | – | `parse.rs:1539,1543,1570,1574` |
+| `level_param_ids`, `param_mask_table`, `param_mask_ids`, `param_todo`, `param_marked` | set: empty | – | – | scratch of the universe-scope check: reset or emptied at each use | same | – | – (a block does not run the universe-scope check: no call in `inductive.rs`) | – | – | – | – | – | – | – | `parse.rs:1260,1275-1276,1286-1334` |
+| `level_masks`, `expr_param_ok` | set: empty | – | – | grows: memo of the universe-scope check for the current parameter list, reset when the list changes r | same r | – | – | – | – | – | – | – | cleared | – | `parse.rs:1300,1304,1315,1340`; `parse/transaction.rs:586-587` |
 | `fingerprints` | set: empty | – | – | grows: the fingerprint of a theorem's value; clause: an entry is the fingerprint of the value it is stored for r | – | – | – | grows r | – | – | – | – | cleared | – | `declaration/identical.rs:346` and the inserts of `fingerprint_of` |
 
 ### 1.5 Transaction bookkeeping
@@ -89,7 +89,7 @@ No entry point in scope reads these maps. Their clause in `Rep` is that they are
 
 ### 1.6 What section 1 still owes
 
-- The `?` cells: whether a query and an inductive block run the universe-scope check and the dependency marks. To be read in `parse/query.rs:56-78` and `inductive.rs:678-720`.
+- A query builds its own store from `base_verdicts` and the pooled stores' verdicts and runs at the live context (`parse/query.rs:64-67`). Verdicts it establishes are dropped with that store. So a query's clause on the caches is a read of the verdict receipts and nothing else.
 - The `Ins` column for `declaration_name` inside a view, which writes `views` (`parse/views.rs:694-760`); it is idle for the session milestones.
 - The `r` marks are complete only for the fields a clause of `Rep` already names. A second pass is to add the reads of every other field, since an unlisted read is a missing clause.
 - Sections 2 to 6 (the fields of `Environment`, `Terms` and its stores, `nbe::Store`, `ModuleViews`, and the job types) are the second reviewer's.
