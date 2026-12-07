@@ -1413,7 +1413,7 @@ fn declare_checked_inductives(
             result,
             index,
         };
-        input.env.insert(d)?;
+        input.insert_decl(d)?;
     }
     Ok(())
 }
@@ -3550,7 +3550,7 @@ fn declare_inductives(
             result,
             index,
         };
-        input.env.insert(d)?;
+        input.insert_decl(d)?;
     }
     Ok(())
 }
@@ -3562,13 +3562,13 @@ fn declare_constructors(input: &mut Input, ctors: &[Ctor], np: usize) -> Result<
             params: np,
             fields: c.fields,
         };
-        input.env.insert(d)?;
+        input.insert_decl(d)?;
     }
     Ok(())
 }
 fn declare(input: &mut Input, decls: &[Decl]) -> Result<()> {
     for d in decls {
-        input.env.insert(d.clone())?;
+        input.insert_decl(d.clone())?;
     }
     Ok(())
 }
