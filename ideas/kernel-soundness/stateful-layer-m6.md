@@ -4,7 +4,7 @@ This file is the reconciled paper plan of milestone 6 of the [stateful layer pla
 
 Rust references are to `kernel/src` at `origin/main` `0bb74479c8` (all files under `kernel/src/artifact/*`, `kernel/src/snapshot.rs`, `kernel/src/snapshot/*`, `kernel/src/parse/views.rs`, `kernel/src/parse/views/bootstrap.rs`, `kernel/src/flat.rs`, `kernel/src/flat/writer.rs`, `kernel/src/storage/{packed,page_cache}.rs`, `kernel/src/quotient.rs`, `kernel/src/synthetic.rs`, `kernel/src/builtins.rs`, `elab/src/kernel.rs`, `elab/src/kernel/worker.rs` — *read*; `a80e85b8a3..0bb74479c8` landed S5 and touched nothing under `artifact/`, `snapshot*`, or `parse/views.rs`). Lean references and reuse counts are *measured* on `4a07cef17c` / `origin/kernel-module-theorem` (`b886f5659c`, 0 `sorry` across all module/image files). The Lean text in §§2–4 has not been compiled. Section 1, item 4 of 0.2, the refused steps of 2.3 and section 4.1 cite `origin/main` `fb5da47742`.
 
-**Status: co-signed by Astra and Fable** (with `RunsM6` and `InventoryModeledM6` in §4.1 typed by Astra after independent derivation and reconciliation, awaiting Fable's re-derivation of the final commit). Each derived the refused module steps of 2.3, the marks of 2.1, the definitions of 4.1, and `RunsM6`/`InventoryModeledM6`. Still by reference in §4.1: `StepSessionM6`'s 14 non-checkpoint rows refer to `EndStatement/Calls.lean:407-448, 511-545`, and the concurrent host-log wrapper (`ExecToConcurrentM6`, `ReceiverAccess`, `returnedEvents`) refers to [host-interface.md](host-interface.md) (not yet transcribed to Lean; the serial `ExecPinnedM6` over `StepGraphM6` is typed in full). At the M6b re-pin, `write_bootstrap`, `load_bootstrap_mapped`, and `load_bootstrap_mapped_root` move from opaque `axiom`s (`FunsExternal.lean:1214-1227`) to transparent definitions over the seekable `ByteBuf` and immutable `Backing` externals.
+**Status: co-signed by Astra and Fable** (with `RunsM6` and `InventoryModeledM6` in §4.1 typed by Astra after independent derivation and reconciliation, and re-derived by Fable). Each derived the refused module steps of 2.3, the marks of 2.1, the definitions of 4.1, and `RunsM6`/`InventoryModeledM6`. Still by reference in §4.1: `StepSessionM6`'s 14 non-checkpoint rows refer to `EndStatement/Calls.lean:407-448, 511-545`; the equations of `beginModuleArtifact` and `importModuleArtifact` are read in the host interface's recorded-reply sense for their two draws, with the facts about the drawn owners stated in the rows; and the concurrent host-log wrapper (`ExecToConcurrentM6`, `ReceiverAccess`, `returnedEvents`) refers to [host-interface.md](host-interface.md) (not yet transcribed to Lean; the serial `ExecPinnedM6` over `StepGraphM6` is typed in full). At the M6b re-pin, `write_bootstrap`, `load_bootstrap_mapped`, and `load_bootstrap_mapped_root` move from opaque `axiom`s (`FunsExternal.lean:1214-1227`) to transparent definitions over the seekable `ByteBuf` and immutable `Backing` externals.
 
 ---
 
@@ -722,9 +722,14 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
         match rawRet with
         | .Ok rawCp =>
             ret = .Ok pre.nextModToken ∧
+            -- the outer checkpoint is drawn first, the inner one second (`artifact/mod.rs:213-214`)
+            pre.nextOwner.val < rawCp.publication.owner.val ∧
+            rawCp.publication.owner.val < rawCp.module.owner.val ∧
+            rawCp.module.owner.val ≤ nextOwner'.val ∧
             post = { (pre.updateInput iid inp').allocModToken rawCp with nextOwner := nextOwner' }
         | .Err e =>
             ret = .Err e ∧
+            pre.nextOwner.val ≤ nextOwner'.val ∧
             post = { pre.updateInput iid inp' with nextOwner := nextOwner' }
   | ⟨.commitModuleArtifact iid cp arg prov, pre, ret, post, _⟩ =>
       ∃ inp inp' rawCp rawArg rawRet,
@@ -752,6 +757,7 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
         arg.AtABI rawArg ∧
         Kernel.parse.artifact.io.Input.import_module_artifact
           inp rawArg (abiBytes bytes hb) (abiDigest hash) = .ok (rawRet, inp') ∧
+        pre.nextOwner.val ≤ nextOwner'.val ∧
         post = { pre.updateInput iid inp' with nextOwner := nextOwner' } ∧
         match rawRet with
         | .Ok p  => ret = .Ok (provenanceAtReturn p)
@@ -823,12 +829,29 @@ def RunsM6 (b : BuildIdentity) (tr : TranscriptM6) : Prop :=
   ∃ log, ExecToConcurrentM6 b log ∧
     tr = log.returnedEvents.map fun ev => ⟨ev.call, ev.ret⟩
 
-/-- Corollary of `RunsM6`: because every `DrawOwner` step strictly increments `nextOwner` across
-    the process, the `U64` owners of all open checkpoints (session and module alike) across all
-    live inputs in any reachable state of a run are pairwise distinct and `≤ nextOwner`. -/
-theorem open_owners_distinct {b tr} (hrun : RunsM6 b tr) :
-    ∀ st, ReachableM6 b tr st →
-      (openCheckpointOwners st).Nodup ∧ ∀ o ∈ openCheckpointOwners st, o.val ≤ st.nextOwner.val
+/-- The owners of the checkpoints the caller holds: a session token's, and a module token's
+    outer and inner one. A token stays held after a `commitCp` (it is borrowed), so this is a
+    superset of the open checkpoints' owners. -/
+def heldOwners (st : HostStateM6) (o : U64) : Prop :=
+  (∃ tid cp, st.tokens tid = some cp ∧ cp.owner = o) ∨
+  (∃ m mcp, st.modTokens m = some mcp ∧ (mcp.publication.owner = o ∨ mcp.module.owner = o))
+
+/-- Every owner a run hands out is a different draw: in the state after any prefix of a run, two
+    held checkpoints have different owners, a module token's two differ, every held owner is at
+    most `nextOwner`, and so is the innermost open owner of every input. It follows from the rows:
+    `DrawOwner` strictly increases `nextOwner`, a session `checkpoint` takes the draw as its owner,
+    and a begin's two owners lie strictly above the `nextOwner` before it. -/
+theorem held_owners_distinct {b p} (hrun : ExecPinnedM6 b p) :
+    let st := endStateM6 p
+    (∀ t₁ t₂ c₁ c₂, st.tokens t₁ = some c₁ → st.tokens t₂ = some c₂ → c₁.owner = c₂.owner → t₁ = t₂) ∧
+    (∀ m₁ m₂ c₁ c₂, st.modTokens m₁ = some c₁ → st.modTokens m₂ = some c₂ →
+       (c₁.publication.owner = c₂.publication.owner ∨ c₁.module.owner = c₂.module.owner ∨
+        c₁.publication.owner = c₂.module.owner) → m₁ = m₂) ∧
+    (∀ m c, st.modTokens m = some c → c.publication.owner ≠ c.module.owner) ∧
+    (∀ t c m mc, st.tokens t = some c → st.modTokens m = some mc →
+       c.owner ≠ mc.publication.owner ∧ c.owner ≠ mc.module.owner) ∧
+    (∀ o, heldOwners st o → o.val ≤ st.nextOwner.val) ∧
+    (∀ iid inp o, st.inputs iid = some inp → inp.transaction = some o → o.val ≤ st.nextOwner.val)
 
 /-- Corollary of `RunsM6`: `nextFrozenId` starts at `0`, only an `Ok` `freeze` allocates a
     `FrozenId`, and `thaw` requires `pre.frozens fid = some _`, so every `thaw` cites a unique
