@@ -2537,7 +2537,7 @@ pub fn key_to_string<H: Host>(rt: &mut Rt<H>, field0: Obj<DiscrKey>) -> R<Obj<St
 
 /// `Lean.Environment.ofKernelEnv : Lean.Kernel.Environment → Lean.Environment`
 #[inline(always)]
-pub fn environment_of_kernel_env<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<Any>> {
+pub fn environment_of_kernel_env<H: Host>(rt: &mut Rt<H>, env: Obj<KernelEnvironment>) -> R<Obj<Any>> {
     rt.call_stub(421, (env, ))
 }
 
@@ -2741,7 +2741,7 @@ pub fn task_get<H: Host>(rt: &mut Rt<H>, field0: Erased, self_: Obj<Any>) -> R<O
 
 /// `Lean.Kernel.Environment.find? : Lean.Kernel.Environment → Lean.Name → Option Lean.ConstantInfo`
 #[inline(always)]
-pub fn kernel_environment_find<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, n: Obj<Name>) -> R<Obj<Opt<ConstantInfo>>> {
+pub fn kernel_environment_find<H: Host>(rt: &mut Rt<H>, env: Obj<KernelEnvironment>, n: Obj<Name>) -> R<Obj<Opt<ConstantInfo>>> {
     rt.call_stub(455, (env, n, ))
 }
 
@@ -3324,7 +3324,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.addLocalExtEntry", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Any, Nat>>> as Param>::PASS }),
     ("Leap.addLocalReducibilityEntry", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Any, Nat>>> as Param>::PASS }),
     ("Leap.keyToString", Sig { params: &[<Obj<DiscrKey> as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
-    ("Lean.Environment.ofKernelEnv", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Lean.Environment.ofKernelEnv", Sig { params: &[<Obj<KernelEnvironment> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Lean.getRegularInitFnNameFor?", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<Name>> as Param>::PASS }),
     ("Lean.IR.declToString", Sig { params: &[<Obj<IrDecl> as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
     ("Lean.IR.getSorryDep", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<Name>> as Param>::PASS }),
@@ -3358,7 +3358,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("_private.Lean.ImportingFlag.0.Lean.importingRef", Sig { params: &[], result: <Obj<StRef<Any>> as Param>::PASS }),
     ("_private.Lean.ImportingFlag.0.Lean.runInitializersRef", Sig { params: &[], result: <Obj<StRef<Any>> as Param>::PASS }),
     ("Task.get", Sig { params: &[<Erased as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
-    ("Lean.Kernel.Environment.find?", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<ConstantInfo>> as Param>::PASS }),
+    ("Lean.Kernel.Environment.find?", Sig { params: &[<Obj<KernelEnvironment> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<ConstantInfo>> as Param>::PASS }),
     ("Lean.Environment.find?", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS], result: <Obj<Opt<ConstantInfo>> as Param>::PASS }),
     ("Leap.simpStateWith", Sig { params: &[<Obj<MetaSimpState> as Param>::PASS, <Ref<'static, Array<SimpOrigin>> as Param>::PASS, <Ref<'static, Array<Prod<SimpOrigin, Nat>>> as Param>::PASS, <Ref<'static, Array<Prod<SimpOrigin, Nat>>> as Param>::PASS, <Ref<'static, Array<Prod<Name, Nat>>> as Param>::PASS, <Ref<'static, Array<Prod<SimpOrigin, Prod<Array<DiscrKey>, Expr>>>> as Param>::PASS, <Obj<Nat> as Param>::PASS], result: <Obj<MetaSimpState> as Param>::PASS }),
     ("Leap.simpUsedCount", Sig { params: &[<Ref<'static, MetaSimpState> as Param>::PASS], result: <Obj<Nat> as Param>::PASS }),

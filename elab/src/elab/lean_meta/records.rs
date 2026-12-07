@@ -403,7 +403,7 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, r: &Record) -> R<
 fn carry_local<C: Core>(rt: &mut Rt<H<C>>, out: Obj<lean_rt::view::Prod<Any, Nat>>) -> R<()> {
     let out = out.borrow();
     let index = out.snd().small().ok_or_else(|| Trap("a local entry's extension index".into()))?;
-    super::env::carry(rt, out.fst(), &[index])
+    super::env::carry(rt, super::env::Env::of(out.fst())?, &[index])
 }
 
 /// Apply a native simp entry to Lean's local extension state without appending a module record.

@@ -382,7 +382,7 @@ const MCTX_LCTX: usize = 2;
 /// state references, all borrowed): `enter_elaborator`'s setup, in the view of the constants of the caller's
 /// environment (the exported one when it `isExporting`, as Lean's `Environment.find?` reads it).
 pub(super) fn enter<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<EnteredMeta<'a>> {
-    let exported = m.csref.with_value(rt, |st| super::env::exporting(st.env()));
+    let exported = m.csref.with_value(rt, |st| super::env::Env::lean(st.env()).exporting());
     enter_in_view(rt, m, exported)
 }
 
@@ -1065,7 +1065,7 @@ fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs
     let declared = match e.view(rt)? {
         ExprView::Const(v) => {
             let name = v.decl_name(rt)?;
-            let bound = { let core = m.csref.get_owned(); super::env::has_current_type_binding(rt, core.borrow().env(), name.erase()) };
+            let bound = { let core = m.csref.get_owned(); super::env::has_current_type_binding(rt, super::env::Env::of(core.borrow().env())?, name.erase()) };
             if !bound {
                 let levels = v.us(rt)?;
                 return infer_const_type_of(rt, name, levels, m);
@@ -1109,7 +1109,7 @@ fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs
 /// many as its parameters (`getConstVal`, `throwIncorrectNumberOfLevels`).
 fn infer_const_type_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, us: Ref<'_, List<lean::Level>>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
     // The state is read, not held: `coreTypeInst` writes its cache, which would copy it whole while a copy is alive.
-    let found = { let core = m.csref.get_owned(); super::env::find_const_val_in(rt, core.borrow().env(), name.erase())?.into_raw() };
+    let found = { let core = m.csref.get_owned(); super::env::find_const_val_in(rt, super::env::Env::of(core.borrow().env())?, name.erase())?.into_raw() };
     // SAFETY: `find_const_val_in` gives an `Option ConstantVal`, owned.
     let found: Obj<Opt<lean::ConstantVal>> = unsafe { Obj::from_raw(found).cast() };
     let Some(cv) = found.borrow().get() else {
@@ -1231,7 +1231,7 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: Met
     let env = state_env(m.csref);
     let r = traced_meta(rt, m.cctx, |rt| {
         super::overlay::with(rt, env, |rt| {
-            Ok(rt.elab().with_exporting(super::env::exporting(super::boundary::lent(env)), |elab| elab.m.synth_instance(ty)))
+            Ok(rt.elab().with_exporting(super::env::Env::of(super::boundary::lent(env))?.exporting(), |elab| elab.m.synth_instance(ty)))
         })
     });
     rt.elab().m.set_lctx(c);
@@ -1444,11 +1444,11 @@ impl<'a> TermRefs<'a> {
 
 /// Whether the environment of the Core state `csref` holds is one the engine elaborates in.
 fn elaborates_in<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, lean_rt::view::StRef<lean::CoreState>>) -> bool {
-    csref.with_value(rt, |st| super::env::elaborates_natively(rt, st.env()))
+    csref.with_value(rt, |st| super::env::elaborates_natively(rt, super::env::Env::lean(st.env())))
 }
 /// Whether the environment of the Command state `csref` elaborates natively.
 fn elaborates_command_in<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, StRef<lean::CommandState>>) -> bool {
-    csref.with_value(rt, |st| super::env::elaborates_natively(rt, st.env()))
+    csref.with_value(rt, |st| super::env::elaborates_natively(rt, super::env::Env::lean(st.env())))
 }
 /// `Leap.commandOptions`: the options of the innermost scope of the Command state `csref`.
 fn command_options<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, StRef<lean::CommandState>>) -> R<Obj<lean::Options>> {
@@ -2210,8 +2210,8 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
     // The command elaborates in the caller's environment: what Lean code added that it no longer sees is gone
     // (`#eval` runs its action after dropping its `_eval`; the engine does not see its constants, `enter_caller`), and
     // the command's epochs descend from that environment's, so that none of them brings it back.
-    super::env::select_constants_epoch(rt, super::boundary::lent(env));
-    super::layers::select_environment(rt, super::env::env_epoch(super::boundary::lent(env)), super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
+    super::env::select_constants_epoch(rt, super::env::Env::of(super::boundary::lent(env))?);
+    super::layers::select_environment(rt, super::env::Env::of(super::boundary::lent(env))?.epoch(), super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
     // In the caller's scopes (`Command.State.scopes`), which Lean code may have changed (`withWeakNamespace`,
     // `withScope`, `modifyScope`, the commands it ran).
     let outer_options = super::options::caller(rt)?;
@@ -2231,12 +2231,12 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
     let layer = super::layers::enter(rt);
     let r = super::env::with_forwarded_declarations(rt, consts0, |rt| {
         super::overlay::with(rt, env, |rt| {
-            super::env::with_forwarded_extensions(rt, super::boundary::lent(env), |rt| {
+            super::env::with_forwarded_extensions(rt, super::env::Env::of(super::boundary::lent(env))?, |rt| {
                 super::options::with_native_from(rt, outer_options, opts, |rt| {
                     let el = rt.elab();
                     // In the caller's environment's scope, public when it `isExporting` (`withExporting`).
                     let exporting = el.exporting();
-                    let outer = std::mem::replace(&mut el.command_exporting, super::env::exporting(super::boundary::lent(env)));
+                    let outer = std::mem::replace(&mut el.command_exporting, super::env::Env::lean(super::boundary::lent(env)).exporting());
                     // The forwarded command publishes its own namespaces to the caller's environment.
                     let mut outer_namespaces = std::mem::take(&mut el.new_namespaces);
                     let r = elaborate_forwarded(rt, cctx, csref, stx, entry).map_err(crate::meta::Ex::trap);
@@ -2842,7 +2842,7 @@ fn mk_aux_theorem_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, value:
     let (r, before) = entered_try!(rt, old, for_core_state(rt, m.csref, |rt| {
         let e = rt.elab();
         let before = e.aux_decls.len();
-        let exporting = e.replace_exporting(super::env::exporting(super::boundary::lent(env)));
+        let exporting = e.replace_exporting(super::env::Env::lean(super::boundary::lent(env)).exporting());
         let base = e.aux_name_base;
         let r = e.mk_aux_theorem_kind(ty, value, zeta, &kind, base, cache);
         e.set_exporting(exporting);

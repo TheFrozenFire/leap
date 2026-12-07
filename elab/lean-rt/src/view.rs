@@ -357,7 +357,7 @@ impl<'a> Ref<'a, Nat> {
 
     /// The number, small or big.
     pub fn big(self) -> num_bigint::BigInt {
-        crate::prims::num::big(self.raw())
+        crate::prims::num::big(self.erase())
     }
     /// `<` on natural numbers.
     pub fn lt(self, other: Ref<'_, Nat>) -> bool {

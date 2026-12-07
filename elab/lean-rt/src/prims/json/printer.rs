@@ -1,4 +1,5 @@
 //! Lean.Json.compress's work queue and string escaping.
+#![forbid(unsafe_code)]
 use super::*;
 use crate::interp::{Host, Rt};
 use crate::containers::Int;
@@ -169,8 +170,8 @@ mod tests {
     fn json_printer_matches_lean_ir_and_continuations() {
         let load = |register: fn(&mut Rt<super::super::tests::NoHost>)| {
             let search = std::env::var("LEAP_LEAN_PATH").unwrap().split(':').map(Into::into).collect();
-            let root = ["Lean", "Data", "Json", "Printer"].into_iter().fold(Obj::<Name>::anonymous_impl(), crate::name::mk_str);
-            crate::load::load(super::super::tests::NoHost, crate::images::Images::imported(search, &[root.borrow().raw()], &mut |_| None).unwrap(), &[], register).unwrap()
+            let root = Obj::<Name>::of_str("Lean.Data.Json.Printer").persist();
+            crate::load::load(super::super::tests::NoHost, crate::images::Images::imported(search, &[root], &mut |_| None).unwrap(), &[], register).unwrap()
         };
         // Stock's IR, and the runtime with the native printer.
         let (mut rt, _images) = load(|_| {});

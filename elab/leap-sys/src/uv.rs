@@ -1,8 +1,6 @@
 //! The part of libuv 1.48's interface the runtime uses. Handles and requests are opaque: their memory comes from
 //! `malloc` of `uv_handle_size`/`uv_req_size`, their user data through the `get_data`/`set_data` accessors.
 #![allow(non_camel_case_types)]
-// The audited layer: the rest of `uv` denies unsafe code and reaches libuv through the safe interface below.
-#![allow(unsafe_code)]
 use libc::{addrinfo, c_char, c_int, c_uint, c_void, size_t, sockaddr, sockaddr_in, sockaddr_in6, ssize_t};
 
 pub type uv_loop_t = c_void;
@@ -250,24 +248,17 @@ unsafe extern "C" {
     pub fn uv_os_uname(buffer: *mut uv_utsname_t) -> c_int;
 }
 
-// The safe interface: the rest of the runtime reaches libuv only through what follows, which keeps the invariants the
+// The safe interface: the runtime reaches libuv only through what follows, which keeps the invariants the
 // calls above need. A `UvHandle` or `Req` exists only as made here; a pointer a callback receives is taken as libuv's.
 
-use crate::containers::{External, ExternalKind};
-use crate::interp::{Host, R, Rt, Trap};
-use crate::obj::{O, Obj, Ref};
 use libc::{in6_addr, in_addr, sockaddr_storage, AF_INET, AF_INET6};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::ffi::{CStr, CString};
 use std::marker::PhantomData;
 
 thread_local! {
     /// The thread's event loop, once an operation of this module has used it (null before).
     static LOOP: Cell<*mut uv_loop_t> = const { Cell::new(std::ptr::null_mut()) };
-    /// The runtime running the loop, while it runs, for the callbacks.
-    static CURRENT: Cell<*mut c_void> = const { Cell::new(std::ptr::null_mut()) };
-    /// The first failure of a callback in the loop's current run.
-    static FAILURE: RefCell<Option<Trap>> = const { RefCell::new(None) };
 }
 
 /// Whether this thread's event loop exists: an operation of this module has used it.
@@ -290,13 +281,13 @@ pub fn uv_loop() -> *mut uv_loop_t {
 }
 
 /// Whether the thread's loop exists and has active handles or requests.
-pub(crate) fn loop_alive() -> bool {
+pub fn loop_alive() -> bool {
     // SAFETY: the thread's loop.
     used() && unsafe { uv_loop_alive(uv_loop()) } != 0
 }
 
 /// `uv_loop_configure` of the thread's loop: idle-time metrics, and blocking `SIGPROF`.
-pub(crate) fn loop_configure(accumulate_idle_time: bool, block_sigprof: bool) -> i32 {
+pub fn loop_configure(accumulate_idle_time: bool, block_sigprof: bool) -> i32 {
     // SAFETY: the thread's loop, with each option's arguments.
     unsafe {
         if accumulate_idle_time {
@@ -309,50 +300,31 @@ pub(crate) fn loop_configure(accumulate_idle_time: bool, block_sigprof: bool) ->
 
 /// Notify the async handle at `address` ([`UvHandle::addr`]), from any thread: its loop keeps the handle until it
 /// delivers the notification.
-pub(crate) fn async_send(address: usize) -> i32 {
+pub fn async_send(address: usize) -> i32 {
     // SAFETY: an async handle, live until its notification is delivered.
     unsafe { uv_async_send(address as *mut uv_handle_t) }
 }
 
 /// Update the thread's loop's clock.
-pub(crate) fn update_time() {
+pub fn update_time() {
     // SAFETY: the thread's loop.
     unsafe { uv_update_time(uv_loop()) }
 }
 
-/// Whether a callback of the thread's loop runs.
-pub(crate) fn inside_run() -> bool {
-    CURRENT.with(|c| !c.get().is_null())
-}
-
-/// Run the thread's loop once in `mode` (`UV_RUN_ONCE` or `UV_RUN_NOWAIT`) with `rt` as its callbacks' runtime: the first
-/// failure of a callback.
-pub(crate) fn run<H: Host>(rt: &mut Rt<H>, mode: c_int) -> Result<(), Trap> {
-    let previous = CURRENT.with(|c| c.replace(rt as *mut Rt<H> as *mut c_void));
-    // SAFETY: the thread's loop; its callbacks reach `rt` through `CURRENT` only while it runs.
+/// Run the thread's loop once in `mode` (`UV_RUN_ONCE` or `UV_RUN_NOWAIT`).
+pub fn run_loop(mode: c_int) {
+    // SAFETY: the thread's loop.
     unsafe { uv_run(uv_loop(), mode) };
-    CURRENT.with(|c| c.set(previous));
-    FAILURE.with(|f| f.borrow_mut().take()).map_or(Ok(()), Err)
-}
-
-/// Run `f` with the runtime running the loop, from a callback; its failure ends the run.
-pub(crate) fn in_callback<H: Host>(f: impl FnOnce(&mut Rt<H>) -> R<()>) {
-    let rt = CURRENT.with(|c| c.get()) as *mut Rt<H>;
-    assert!(!rt.is_null(), "a libuv callback outside the loop's run");
-    // SAFETY: `run` set it to the runtime running the loop, which nothing else uses while the callback runs.
-    if let Err(t) = f(unsafe { &mut *rt }) {
-        FAILURE.with(|f| { f.borrow_mut().get_or_insert(t); });
-    }
 }
 
 /// libuv's text for error `code`.
-pub(crate) fn strerror(code: i32) -> String {
+pub fn strerror(code: i32) -> String {
     // SAFETY: libuv's static NUL-terminated text.
     unsafe { CStr::from_ptr(uv_strerror(code)) }.to_string_lossy().into_owned()
 }
 
 /// libuv's version, `major << 16 | minor << 8 | patch`.
-pub(crate) fn version() -> u32 {
+pub fn version() -> u32 {
     // SAFETY: no arguments.
     unsafe { uv_version() }
 }
@@ -360,7 +332,7 @@ pub(crate) fn version() -> u32 {
 /// A libuv handle initialized on the thread's loop, closed (and its memory freed) by [`UvHandle::close`]. Its owner
 /// closes it once, after which no copy is used: a handle's state ([`UvState`]) closes its handle when released.
 #[derive(Clone, Copy)]
-pub(crate) struct UvHandle(*mut uv_handle_t);
+pub struct UvHandle(*mut uv_handle_t);
 
 impl UvHandle {
     /// A new handle of type `t` that `init` initializes on the thread's loop, or libuv's error.
@@ -376,14 +348,14 @@ impl UvHandle {
             Ok(UvHandle(h))
         }
     }
-    pub(crate) fn timer() -> Result<Self, i32> { Self::new(UV_TIMER, uv_timer_init) }
-    pub(crate) fn signal() -> Result<Self, i32> { Self::new(UV_SIGNAL, uv_signal_init) }
-    pub(crate) fn tcp() -> Result<Self, i32> { Self::new(UV_TCP, uv_tcp_init) }
-    pub(crate) fn udp() -> Result<Self, i32> { Self::new(UV_UDP, uv_udp_init) }
+    pub fn timer() -> Result<Self, i32> { Self::new(UV_TIMER, uv_timer_init) }
+    pub fn signal() -> Result<Self, i32> { Self::new(UV_SIGNAL, uv_signal_init) }
+    pub fn tcp() -> Result<Self, i32> { Self::new(UV_TCP, uv_tcp_init) }
+    pub fn udp() -> Result<Self, i32> { Self::new(UV_UDP, uv_udp_init) }
 
     /// An async handle on the thread's loop whose `cb` runs when another thread sends it a notification
     /// ([`async_send`]), or libuv's error.
-    pub(crate) fn async_handle(cb: uv_async_cb) -> Result<Self, i32> {
+    pub fn async_handle(cb: uv_async_cb) -> Result<Self, i32> {
         // SAFETY: memory of an async handle's size, which `uv_async_init` initializes, or which is freed when it fails.
         unsafe {
             let h = libc::malloc(uv_handle_size(UV_ASYNC));
@@ -397,24 +369,24 @@ impl UvHandle {
     }
 
     /// The handle libuv passes a callback of a handle made here.
-    pub(crate) fn of_callback(h: *mut uv_handle_t) -> Self { UvHandle(h) }
+    pub fn of_callback(h: *mut uv_handle_t) -> Self { UvHandle(h) }
 
     /// The handle's address, to send it a notification from another thread ([`async_send`]).
-    pub(crate) fn addr(self) -> usize { self.0 as usize }
+    pub fn addr(self) -> usize { self.0 as usize }
 
     /// Give the handle `data`, which its callbacks read back with [`UvHandle::data`].
-    pub(crate) fn set_data(self, data: *mut c_void) {
+    pub fn set_data(self, data: *mut c_void) {
         // SAFETY: a live handle.
         unsafe { uv_handle_set_data(self.0, data) }
     }
     /// The data the handle was given.
-    pub(crate) fn data(self) -> *mut c_void {
+    pub fn data(self) -> *mut c_void {
         // SAFETY: a live handle.
         unsafe { uv_handle_get_data(self.0) }
     }
 
     /// Close the handle, its memory freed once closed.
-    pub(crate) fn close(self) {
+    pub fn close(self) {
         extern "C" fn free(h: *mut uv_handle_t) {
             // SAFETY: a closed handle's memory, from `malloc`.
             unsafe { libc::free(h) }
@@ -424,97 +396,97 @@ impl UvHandle {
     }
 
     /// Start the timer against the current clock, including after time spent running Lean between polls.
-    pub(crate) fn timer_start(self, cb: uv_timer_cb, timeout: u64, repeat: u64) -> i32 {
+    pub fn timer_start(self, cb: uv_timer_cb, timeout: u64, repeat: u64) -> i32 {
         // SAFETY: the thread's loop and a timer handle.
         unsafe {
             uv_update_time(uv_loop());
             uv_timer_start(self.0, cb, timeout, repeat)
         }
     }
-    pub(crate) fn timer_stop(self) -> i32 {
+    pub fn timer_stop(self) -> i32 {
         // SAFETY: a timer handle.
         unsafe { uv_timer_stop(self.0) }
     }
-    pub(crate) fn signal_start(self, cb: uv_signal_cb, signum: i32, oneshot: bool) -> i32 {
+    pub fn signal_start(self, cb: uv_signal_cb, signum: i32, oneshot: bool) -> i32 {
         // SAFETY: a signal handle.
         unsafe { if oneshot { uv_signal_start_oneshot(self.0, cb, signum) } else { uv_signal_start(self.0, cb, signum) } }
     }
-    pub(crate) fn signal_stop(self) -> i32 {
+    pub fn signal_stop(self) -> i32 {
         // SAFETY: a signal handle.
         unsafe { uv_signal_stop(self.0) }
     }
 
-    pub(crate) fn read_start(self, alloc: uv_alloc_cb, read: uv_read_cb) -> i32 {
+    pub fn read_start(self, alloc: uv_alloc_cb, read: uv_read_cb) -> i32 {
         // SAFETY: a stream (TCP) handle.
         unsafe { uv_read_start(self.0, alloc, read) }
     }
-    pub(crate) fn read_stop(self) -> i32 {
+    pub fn read_stop(self) -> i32 {
         // SAFETY: a stream (TCP) handle.
         unsafe { uv_read_stop(self.0) }
     }
-    pub(crate) fn listen(self, backlog: i32, cb: uv_connection_cb) -> i32 {
+    pub fn listen(self, backlog: i32, cb: uv_connection_cb) -> i32 {
         // SAFETY: a stream (TCP) handle.
         unsafe { uv_listen(self.0, backlog, cb) }
     }
     /// Accept a connection of the listening handle into `client`, a fresh handle of the same type.
-    pub(crate) fn accept(self, client: UvHandle) -> i32 {
+    pub fn accept(self, client: UvHandle) -> i32 {
         // SAFETY: two stream (TCP) handles.
         unsafe { uv_accept(self.0, client.0) }
     }
-    pub(crate) fn tcp_bind(self, addr: &SockAddr) -> i32 {
+    pub fn tcp_bind(self, addr: &SockAddr) -> i32 {
         // SAFETY: a TCP handle and a socket address libuv reads.
         unsafe { uv_tcp_bind(self.0, addr.as_ptr(), 0) }
     }
-    pub(crate) fn tcp_nodelay(self, enable: bool) -> i32 {
+    pub fn tcp_nodelay(self, enable: bool) -> i32 {
         // SAFETY: a TCP handle.
         unsafe { uv_tcp_nodelay(self.0, enable as c_int) }
     }
-    pub(crate) fn tcp_keepalive(self, enable: i32, delay: u32) -> i32 {
+    pub fn tcp_keepalive(self, enable: i32, delay: u32) -> i32 {
         // SAFETY: a TCP handle.
         unsafe { uv_tcp_keepalive(self.0, enable, delay) }
     }
-    pub(crate) fn tcp_peername(self) -> Result<SockAddr, i32> { name(self.0, uv_tcp_getpeername) }
-    pub(crate) fn tcp_sockname(self) -> Result<SockAddr, i32> { name(self.0, uv_tcp_getsockname) }
+    pub fn tcp_peername(self) -> Result<SockAddr, i32> { name(self.0, uv_tcp_getpeername) }
+    pub fn tcp_sockname(self) -> Result<SockAddr, i32> { name(self.0, uv_tcp_getsockname) }
 
-    pub(crate) fn udp_bind(self, addr: &SockAddr, flags: u32) -> i32 {
+    pub fn udp_bind(self, addr: &SockAddr, flags: u32) -> i32 {
         // SAFETY: a UDP handle and a socket address libuv reads.
         unsafe { uv_udp_bind(self.0, addr.as_ptr(), flags) }
     }
-    pub(crate) fn udp_connect(self, addr: &SockAddr) -> i32 {
+    pub fn udp_connect(self, addr: &SockAddr) -> i32 {
         // SAFETY: a UDP handle and a socket address libuv reads.
         unsafe { uv_udp_connect(self.0, addr.as_ptr()) }
     }
-    pub(crate) fn udp_recv_start(self, alloc: uv_alloc_cb, recv: uv_udp_recv_cb) -> i32 {
+    pub fn udp_recv_start(self, alloc: uv_alloc_cb, recv: uv_udp_recv_cb) -> i32 {
         // SAFETY: a UDP handle.
         unsafe { uv_udp_recv_start(self.0, alloc, recv) }
     }
-    pub(crate) fn udp_recv_stop(self) -> i32 {
+    pub fn udp_recv_stop(self) -> i32 {
         // SAFETY: a UDP handle.
         unsafe { uv_udp_recv_stop(self.0) }
     }
-    pub(crate) fn udp_peername(self) -> Result<SockAddr, i32> { name(self.0, uv_udp_getpeername) }
-    pub(crate) fn udp_sockname(self) -> Result<SockAddr, i32> { name(self.0, uv_udp_getsockname) }
-    pub(crate) fn udp_set_broadcast(self, on: bool) -> i32 {
+    pub fn udp_peername(self) -> Result<SockAddr, i32> { name(self.0, uv_udp_getpeername) }
+    pub fn udp_sockname(self) -> Result<SockAddr, i32> { name(self.0, uv_udp_getsockname) }
+    pub fn udp_set_broadcast(self, on: bool) -> i32 {
         // SAFETY: a UDP handle.
         unsafe { uv_udp_set_broadcast(self.0, on as c_int) }
     }
-    pub(crate) fn udp_set_ttl(self, ttl: i32) -> i32 {
+    pub fn udp_set_ttl(self, ttl: i32) -> i32 {
         // SAFETY: a UDP handle.
         unsafe { uv_udp_set_ttl(self.0, ttl) }
     }
-    pub(crate) fn udp_set_multicast_loop(self, on: bool) -> i32 {
+    pub fn udp_set_multicast_loop(self, on: bool) -> i32 {
         // SAFETY: a UDP handle.
         unsafe { uv_udp_set_multicast_loop(self.0, on as c_int) }
     }
-    pub(crate) fn udp_set_multicast_ttl(self, ttl: i32) -> i32 {
+    pub fn udp_set_multicast_ttl(self, ttl: i32) -> i32 {
         // SAFETY: a UDP handle.
         unsafe { uv_udp_set_multicast_ttl(self.0, ttl) }
     }
-    pub(crate) fn udp_set_multicast_interface(self, interface: &CStr) -> i32 {
+    pub fn udp_set_multicast_interface(self, interface: &CStr) -> i32 {
         // SAFETY: a UDP handle and a NUL-terminated address text.
         unsafe { uv_udp_set_multicast_interface(self.0, interface.as_ptr()) }
     }
-    pub(crate) fn udp_set_membership(self, multicast: &CStr, interface: Option<&CStr>, membership: i32) -> i32 {
+    pub fn udp_set_membership(self, multicast: &CStr, interface: Option<&CStr>, membership: i32) -> i32 {
         // SAFETY: a UDP handle and NUL-terminated address texts.
         unsafe { uv_udp_set_membership(self.0, multicast.as_ptr(), interface.map_or(std::ptr::null(), CStr::as_ptr), membership) }
     }
@@ -532,54 +504,9 @@ fn name(h: *mut uv_handle_t, name: unsafe extern "C" fn(*const uv_handle_t, *mut
     }
 }
 
-/// A libuv handle's state, owned by its Lean object (an external object of kind `KIND`), which closes its handle
-/// when released. Its fields change through `Cell`s: Lean code and callbacks reach it through shared references.
-pub(crate) trait UvState: Sized + 'static {
-    const KIND: usize;
-    /// The libuv handle, closed when the state is released.
-    fn handle(&self) -> UvHandle;
-}
-
-/// A handle's state as its Lean object owns it: dropping it closes the libuv handle.
-pub(crate) struct Uv<T: UvState>(T);
-impl<T: UvState> Drop for Uv<T> {
-    fn drop(&mut self) {
-        self.0.handle().close();
-    }
-}
-impl<T: UvState> ExternalKind for Uv<T> {
-    const KIND: usize = T::KIND;
-}
-
-/// A Lean object owning a `T` ([`UvState`]).
-pub(crate) type Handle<T> = External<Uv<T>>;
-
-/// A new handle object owning `state`, which its libuv handle names as its data.
-pub(crate) fn new_handle<T: UvState>(state: T) -> Obj<Handle<T>> {
-    let uv = state.handle();
-    let obj = Obj::<Handle<T>>::new(Uv(state));
-    // SAFETY: the handle's data slot names its object, which owns the handle.
-    unsafe { uv_handle_set_data(uv.0, obj.borrow().raw() as *mut _) };
-    obj
-}
-
-impl<'a, T: UvState> Ref<'a, Handle<T>> {
-    /// The handle's state.
-    pub(crate) fn state(self) -> &'a T {
-        &self.get().0
-    }
-}
-
-/// The Lean object of handle `h`, which libuv passes a callback of a `T`'s handle, borrowed while the loop keeps it
-/// alive.
-pub(crate) fn handle_ref<'a, T: UvState>(h: *mut uv_handle_t) -> Ref<'a, Handle<T>> {
-    // SAFETY: `new_handle` set the handle's data to its object.
-    unsafe { Ref::from_raw(uv_handle_get_data(h) as O).cast() }
-}
-
 /// Point `buf`, the descriptor libuv passes an allocation callback, at `mem`, which stays where it is until the read
 /// completes.
-pub(crate) fn set_buf(buf: *mut uv_buf_t, mem: &mut [u8]) {
+pub fn set_buf(buf: *mut uv_buf_t, mem: &mut [u8]) {
     // SAFETY: libuv's buffer descriptor.
     unsafe {
         (*buf).base = mem.as_mut_ptr() as *mut c_char;
@@ -587,29 +514,21 @@ pub(crate) fn set_buf(buf: *mut uv_buf_t, mem: &mut [u8]) {
     }
 }
 
-/// The buffers of an `Array ByteArray`, valid while it lives.
-pub(crate) fn buffers(data: Ref<'_, crate::view::Array<crate::containers::ByteArray>>) -> Vec<uv_buf_t> {
-    data.iter().map(|b| {
-        let s = b.as_slice();
-        uv_buf_t { base: s.as_ptr() as *mut _, len: s.len() }
-    }).collect()
-}
-
 /// A request's data that holds the buffers the request writes, which stay where they are while it does.
-pub(crate) trait Writes {
+pub trait Writes {
     fn bufs(&self) -> &[uv_buf_t];
 }
 
 /// A libuv request of its data `T`: the request's memory and the data, which its completion callback takes back with
 /// [`Req::finish`]. A request libuv refuses releases both when dropped.
-pub(crate) struct Req<T> {
+pub struct Req<T> {
     req: *mut uv_req_t,
     data: PhantomData<T>,
 }
 
 impl<T> Req<T> {
     /// A request of type `t` holding `data`.
-    pub(crate) fn new(t: c_int, data: T) -> Self {
+    pub fn new(t: c_int, data: T) -> Self {
         // SAFETY: memory of the request type's size, its data slot given the boxed data.
         let req = unsafe {
             let req = libc::malloc(uv_req_size(t));
@@ -621,7 +540,7 @@ impl<T> Req<T> {
 
     /// The data of request `req`, which libuv passes the completion callback of a `Req<T>` it took, the request
     /// freed.
-    pub(crate) fn finish(req: *mut uv_req_t) -> T {
+    pub fn finish(req: *mut uv_req_t) -> T {
         std::mem::ManuallyDrop::new(Req::<T> { req, data: PhantomData }).release()
     }
 
@@ -648,15 +567,15 @@ impl<T> Req<T> {
         r
     }
 
-    pub(crate) fn tcp_connect(self, h: UvHandle, addr: &SockAddr, cb: uv_connect_cb) -> i32 {
+    pub fn tcp_connect(self, h: UvHandle, addr: &SockAddr, cb: uv_connect_cb) -> i32 {
         // SAFETY: a connect request, a TCP handle and a socket address libuv reads.
         self.start(|r| unsafe { uv_tcp_connect(r, h.0, addr.as_ptr(), cb) })
     }
-    pub(crate) fn shutdown(self, h: UvHandle, cb: uv_shutdown_cb) -> i32 {
+    pub fn shutdown(self, h: UvHandle, cb: uv_shutdown_cb) -> i32 {
         // SAFETY: a shutdown request and a stream (TCP) handle.
         self.start(|r| unsafe { uv_shutdown(r, h.0, cb) })
     }
-    pub(crate) fn getaddrinfo(self, node: &CStr, service: &CStr, family: c_int, cb: uv_getaddrinfo_cb) -> i32 {
+    pub fn getaddrinfo(self, node: &CStr, service: &CStr, family: c_int, cb: uv_getaddrinfo_cb) -> i32 {
         // SAFETY: an all-zero `addrinfo` is valid hints; a getaddrinfo request, the thread's loop and NUL-terminated
         // names libuv reads.
         self.start(|r| unsafe {
@@ -665,20 +584,20 @@ impl<T> Req<T> {
             uv_getaddrinfo(uv_loop(), r, cb, node.as_ptr(), service.as_ptr(), &hints)
         })
     }
-    pub(crate) fn getnameinfo(self, addr: &SockAddr, cb: uv_getnameinfo_cb) -> i32 {
+    pub fn getnameinfo(self, addr: &SockAddr, cb: uv_getnameinfo_cb) -> i32 {
         // SAFETY: a getnameinfo request, the thread's loop and a socket address libuv reads.
         self.start(|r| unsafe { uv_getnameinfo(uv_loop(), r, cb, addr.as_ptr(), 0) })
     }
 }
 
 impl<T: Writes> Req<T> {
-    pub(crate) fn write(mut self, h: UvHandle, cb: uv_write_cb) -> i32 {
+    pub fn write(mut self, h: UvHandle, cb: uv_write_cb) -> i32 {
         let bufs = self.data().bufs();
         let (base, n) = (bufs.as_ptr(), bufs.len() as c_uint);
         // SAFETY: a write request, a stream (TCP) handle and the buffers its data holds.
         self.start(|r| unsafe { uv_write(r, h.0, base, n, cb) })
     }
-    pub(crate) fn udp_send(mut self, h: UvHandle, addr: Option<&SockAddr>, cb: uv_udp_send_cb) -> i32 {
+    pub fn udp_send(mut self, h: UvHandle, addr: Option<&SockAddr>, cb: uv_udp_send_cb) -> i32 {
         let bufs = self.data().bufs();
         let (base, n) = (bufs.as_ptr(), bufs.len() as c_uint);
         // SAFETY: a send request, a UDP handle, the buffers its data holds and the optional destination.
@@ -687,13 +606,13 @@ impl<T: Writes> Req<T> {
 }
 
 /// A request's data that holds the buffer the request fills, which stays where it is while it does.
-pub(crate) trait Fills {
+pub trait Fills {
     fn buf(&mut self) -> &mut [u8];
 }
 
 impl<T: Fills> Req<T> {
     /// Fill the data's buffer with random bytes, `cb` called with the request when done.
-    pub(crate) fn random(mut self, cb: extern "C" fn(*mut uv_req_t, c_int, *mut c_void, usize)) -> i32 {
+    pub fn random(mut self, cb: extern "C" fn(*mut uv_req_t, c_int, *mut c_void, usize)) -> i32 {
         let bytes = self.data().buf();
         let (buf, len) = (bytes.as_mut_ptr(), bytes.len());
         // SAFETY: a random request, the thread's loop and the buffer its data holds.
@@ -709,27 +628,27 @@ impl<T> Drop for Req<T> {
 
 /// An IPv4 or IPv6 socket address.
 #[derive(Clone, Copy)]
-pub(crate) enum SockAddr {
+pub enum SockAddr {
     V4(sockaddr_in),
     V6(sockaddr_in6),
 }
 
 /// An IPv4 or IPv6 address.
 #[derive(Clone, Copy)]
-pub(crate) enum IpAddr {
+pub enum IpAddr {
     V4(in_addr),
     V6(in6_addr),
 }
 
 impl SockAddr {
-    pub(crate) fn v4(addr: in_addr, port: u16) -> Self {
+    pub fn v4(addr: in_addr, port: u16) -> Self {
         SockAddr::V4(sockaddr_in { sin_family: AF_INET as libc::sa_family_t, sin_port: port.to_be(), sin_addr: addr, sin_zero: [0; 8] })
     }
-    pub(crate) fn v6(addr: in6_addr, port: u16) -> Self {
+    pub fn v6(addr: in6_addr, port: u16) -> Self {
         SockAddr::V6(sockaddr_in6 { sin6_family: AF_INET6 as libc::sa_family_t, sin6_port: port.to_be(), sin6_flowinfo: 0, sin6_addr: addr, sin6_scope_id: 0 })
     }
     /// The address and its port.
-    pub(crate) fn parts(&self) -> (IpAddr, u16) {
+    pub fn parts(&self) -> (IpAddr, u16) {
         match self {
             SockAddr::V4(a) => (IpAddr::V4(a.sin_addr), u16::from_be(a.sin_port)),
             SockAddr::V6(a) => (IpAddr::V6(a.sin6_addr), u16::from_be(a.sin6_port)),
@@ -756,14 +675,14 @@ impl SockAddr {
         }
     }
     /// The socket address libuv passes a receive callback, if any.
-    pub(crate) fn of_callback(s: *const sockaddr) -> Option<Self> {
+    pub fn of_callback(s: *const sockaddr) -> Option<Self> {
         // SAFETY: libuv's sender address, of the family it names, or null.
         if s.is_null() { None } else { unsafe { Self::read(s) } }
     }
 }
 
 /// The addresses of the answers libuv passes a getaddrinfo callback, which are freed.
-pub(crate) fn take_addrinfo(res: *mut addrinfo) -> Vec<IpAddr> {
+pub fn take_addrinfo(res: *mut addrinfo) -> Vec<IpAddr> {
     let mut out = Vec::new();
     let mut ai = res;
     // SAFETY: libuv's list of answers, each with a socket address of the family it names, freed once.
@@ -778,13 +697,13 @@ pub(crate) fn take_addrinfo(res: *mut addrinfo) -> Vec<IpAddr> {
 }
 
 /// The NUL-terminated text libuv passes a callback.
-pub(crate) fn callback_text(p: *const c_char) -> String {
+pub fn callback_text(p: *const c_char) -> String {
     // SAFETY: libuv's NUL-terminated text.
     unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
 }
 
 /// The text form of `a`.
-pub(crate) fn ntop(a: IpAddr) -> CString {
+pub fn ntop(a: IpAddr) -> CString {
     let mut buf = [0 as c_char; 64];
     let (af, src) = match &a {
         IpAddr::V4(x) => (AF_INET, x as *const in_addr as *const c_void),
@@ -797,20 +716,20 @@ pub(crate) fn ntop(a: IpAddr) -> CString {
     }
 }
 /// The IPv4 address `text` names.
-pub(crate) fn pton_v4(text: &CStr) -> Option<in_addr> {
+pub fn pton_v4(text: &CStr) -> Option<in_addr> {
     let mut a = in_addr { s_addr: 0 };
     // SAFETY: a NUL-terminated text and an `in_addr` libuv writes.
     (unsafe { uv_inet_pton(AF_INET, text.as_ptr(), &mut a as *mut in_addr as *mut c_void) } == 0).then_some(a)
 }
 /// The IPv6 address `text` names.
-pub(crate) fn pton_v6(text: &CStr) -> Option<in6_addr> {
+pub fn pton_v6(text: &CStr) -> Option<in6_addr> {
     let mut a = in6_addr { s6_addr: [0; 16] };
     // SAFETY: a NUL-terminated text and an `in6_addr` libuv writes.
     (unsafe { uv_inet_pton(AF_INET6, text.as_ptr(), &mut a as *mut in6_addr as *mut c_void) } == 0).then_some(a)
 }
 
 /// A network interface's IPv4 or IPv6 address.
-pub(crate) struct InterfaceAddress {
+pub struct InterfaceAddress {
     pub name: Vec<u8>,
     pub phys_addr: [u8; 6],
     pub is_internal: bool,
@@ -819,7 +738,7 @@ pub(crate) struct InterfaceAddress {
 }
 
 /// The IPv4 and IPv6 addresses of the machine's interfaces.
-pub(crate) fn interface_addresses() -> Result<Vec<InterfaceAddress>, i32> {
+pub fn interface_addresses() -> Result<Vec<InterfaceAddress>, i32> {
     let mut info: *mut uv_interface_address_t = std::ptr::null_mut();
     let mut count = 0;
     // SAFETY: libuv fills `info` with `count` entries, each address union read as the family it names, freed once.
@@ -856,77 +775,77 @@ fn buffered(f: unsafe extern "C" fn(*mut c_char, *mut size_t) -> c_int, capacity
     let r = unsafe { f(buf.as_mut_ptr(), &mut size) };
     if r < 0 { Err(r) } else { Ok(until_nul(&buf)) }
 }
-pub(crate) fn cwd() -> Result<Vec<u8>, i32> { buffered(uv_cwd, libc::PATH_MAX as usize) }
-pub(crate) fn homedir() -> Result<Vec<u8>, i32> { buffered(uv_os_homedir, libc::PATH_MAX as usize) }
-pub(crate) fn tmpdir() -> Result<Vec<u8>, i32> { buffered(uv_os_tmpdir, libc::PATH_MAX as usize) }
-pub(crate) fn hostname() -> Result<Vec<u8>, i32> { buffered(uv_os_gethostname, 256) }
-pub(crate) fn exepath() -> Result<Vec<u8>, i32> { buffered(uv_exepath, libc::PATH_MAX as usize) }
-pub(crate) fn process_title() -> Result<Vec<u8>, i32> {
+pub fn cwd() -> Result<Vec<u8>, i32> { buffered(uv_cwd, libc::PATH_MAX as usize) }
+pub fn homedir() -> Result<Vec<u8>, i32> { buffered(uv_os_homedir, libc::PATH_MAX as usize) }
+pub fn tmpdir() -> Result<Vec<u8>, i32> { buffered(uv_os_tmpdir, libc::PATH_MAX as usize) }
+pub fn hostname() -> Result<Vec<u8>, i32> { buffered(uv_os_gethostname, 256) }
+pub fn exepath() -> Result<Vec<u8>, i32> { buffered(uv_exepath, libc::PATH_MAX as usize) }
+pub fn process_title() -> Result<Vec<u8>, i32> {
     let mut buf = [0 as c_char; 512];
     // SAFETY: a buffer of its length, which libuv writes a NUL-terminated text into.
     let r = unsafe { uv_get_process_title(buf.as_mut_ptr(), buf.len()) };
     if r < 0 { Err(r) } else { Ok(until_nul(&buf)) }
 }
-pub(crate) fn set_process_title(title: &CStr) -> i32 {
+pub fn set_process_title(title: &CStr) -> i32 {
     // SAFETY: a NUL-terminated text.
     unsafe { uv_set_process_title(title.as_ptr()) }
 }
-pub(crate) fn chdir(dir: &CStr) -> i32 {
+pub fn chdir(dir: &CStr) -> i32 {
     // SAFETY: a NUL-terminated path.
     unsafe { uv_chdir(dir.as_ptr()) }
 }
-pub(crate) fn uptime() -> Result<f64, i32> {
+pub fn uptime() -> Result<f64, i32> {
     let mut t = 0.0;
     // SAFETY: a `double` libuv writes.
     let r = unsafe { uv_uptime(&mut t) };
     if r < 0 { Err(r) } else { Ok(t) }
 }
-pub(crate) fn getpid() -> i32 {
+pub fn getpid() -> i32 {
     // SAFETY: no arguments.
     unsafe { uv_os_getpid() }
 }
-pub(crate) fn getppid() -> i32 {
+pub fn getppid() -> i32 {
     // SAFETY: no arguments.
     unsafe { uv_os_getppid() }
 }
-pub(crate) fn hrtime() -> u64 {
+pub fn hrtime() -> u64 {
     // SAFETY: no arguments.
     unsafe { uv_hrtime() }
 }
-pub(crate) fn free_memory() -> u64 {
+pub fn free_memory() -> u64 {
     // SAFETY: no arguments.
     unsafe { uv_get_free_memory() }
 }
-pub(crate) fn total_memory() -> u64 {
+pub fn total_memory() -> u64 {
     // SAFETY: no arguments.
     unsafe { uv_get_total_memory() }
 }
-pub(crate) fn constrained_memory() -> u64 {
+pub fn constrained_memory() -> u64 {
     // SAFETY: no arguments.
     unsafe { uv_get_constrained_memory() }
 }
-pub(crate) fn available_memory() -> u64 {
+pub fn available_memory() -> u64 {
     // SAFETY: no arguments.
     unsafe { uv_get_available_memory() }
 }
-pub(crate) fn getpriority(pid: i32) -> Result<i32, i32> {
+pub fn getpriority(pid: i32) -> Result<i32, i32> {
     let mut p = 0;
     // SAFETY: an `int` libuv writes.
     let r = unsafe { uv_os_getpriority(pid, &mut p) };
     if r < 0 { Err(r) } else { Ok(p) }
 }
-pub(crate) fn setpriority(pid: i32, priority: i32) -> i32 {
+pub fn setpriority(pid: i32, priority: i32) -> i32 {
     // SAFETY: plain arguments.
     unsafe { uv_os_setpriority(pid, priority) }
 }
 
 /// A CPU's model, speed and times (user, nice, sys, idle, irq).
-pub(crate) struct CpuInfo {
+pub struct CpuInfo {
     pub model: Vec<u8>,
     pub speed: i32,
     pub times: [u64; 5],
 }
-pub(crate) fn cpu_info() -> Result<Vec<CpuInfo>, i32> {
+pub fn cpu_info() -> Result<Vec<CpuInfo>, i32> {
     let mut infos: *mut uv_cpu_info_t = std::ptr::null_mut();
     let mut count = 0;
     // SAFETY: libuv fills `infos` with `count` entries, freed once.
@@ -944,13 +863,13 @@ pub(crate) fn cpu_info() -> Result<Vec<CpuInfo>, i32> {
 }
 
 /// The user's name, uid and gid (unknown on platforms without them), shell and home directory.
-pub(crate) struct Passwd {
+pub struct Passwd {
     pub username: Vec<u8>,
     pub ids: Option<(u64, u64)>,
     pub shell: Option<Vec<u8>>,
     pub homedir: Option<Vec<u8>>,
 }
-pub(crate) fn passwd() -> Result<Passwd, i32> {
+pub fn passwd() -> Result<Passwd, i32> {
     let text = |p: *const c_char| (!p.is_null()).then(|| callback_text_bytes(p));
     // SAFETY: an all-zero `uv_passwd_t` libuv fills, its texts NUL-terminated or null, freed once.
     unsafe {
@@ -965,12 +884,12 @@ pub(crate) fn passwd() -> Result<Passwd, i32> {
 }
 
 /// A group's name, members and gid.
-pub(crate) struct Group {
+pub struct Group {
     pub name: Vec<u8>,
     pub members: Vec<Vec<u8>>,
     pub gid: u64,
 }
-pub(crate) fn group(gid: u64) -> Result<Option<Group>, i32> {
+pub fn group(gid: u64) -> Result<Option<Group>, i32> {
     // SAFETY: an all-zero `uv_group_t` libuv fills, its member list null-terminated, freed once.
     unsafe {
         let mut g: uv_group_t = std::mem::zeroed();
@@ -996,7 +915,7 @@ fn callback_text_bytes(p: *const c_char) -> Vec<u8> {
 }
 
 /// The environment's (name, value) pairs.
-pub(crate) fn environ() -> Result<Vec<(Vec<u8>, Vec<u8>)>, i32> {
+pub fn environ() -> Result<Vec<(Vec<u8>, Vec<u8>)>, i32> {
     let mut env: *mut uv_env_item_t = std::ptr::null_mut();
     let mut count = 0;
     // SAFETY: libuv fills `env` with `count` entries of NUL-terminated texts, freed once.
@@ -1012,7 +931,7 @@ pub(crate) fn environ() -> Result<Vec<(Vec<u8>, Vec<u8>)>, i32> {
     }
 }
 /// The value of environment variable `name`, if set.
-pub(crate) fn getenv(name: &CStr) -> Result<Option<Vec<u8>>, i32> {
+pub fn getenv(name: &CStr) -> Result<Option<Vec<u8>>, i32> {
     let mut buf = vec![0 as c_char; 1024];
     let mut size = buf.len();
     // SAFETY: a NUL-terminated name and a buffer of `size` bytes libuv writes, given the size it asks for when short.
@@ -1025,23 +944,23 @@ pub(crate) fn getenv(name: &CStr) -> Result<Option<Vec<u8>>, i32> {
     if r == -libc::ENOENT { return Ok(None); }
     if r < 0 { Err(r) } else { Ok(Some(until_nul(&buf))) }
 }
-pub(crate) fn setenv(name: &CStr, value: &CStr) -> i32 {
+pub fn setenv(name: &CStr, value: &CStr) -> i32 {
     // SAFETY: NUL-terminated texts.
     unsafe { uv_os_setenv(name.as_ptr(), value.as_ptr()) }
 }
-pub(crate) fn unsetenv(name: &CStr) -> i32 {
+pub fn unsetenv(name: &CStr) -> i32 {
     // SAFETY: a NUL-terminated text.
     unsafe { uv_os_unsetenv(name.as_ptr()) }
 }
 /// The system's name, release, version and machine.
-pub(crate) fn uname() -> Result<[Vec<u8>; 4], i32> {
+pub fn uname() -> Result<[Vec<u8>; 4], i32> {
     // SAFETY: an all-zero `uv_utsname_t` libuv fills.
     let mut u: uv_utsname_t = unsafe { std::mem::zeroed() };
     // SAFETY: as above.
     let r = unsafe { uv_os_uname(&mut u) };
     if r < 0 { Err(r) } else { Ok([until_nul(&u.sysname), until_nul(&u.release), until_nul(&u.version), until_nul(&u.machine)]) }
 }
-pub(crate) fn getrusage() -> Result<uv_rusage_t, i32> {
+pub fn getrusage() -> Result<uv_rusage_t, i32> {
     // SAFETY: an all-zero `uv_rusage_t` libuv fills.
     let mut u: uv_rusage_t = unsafe { std::mem::zeroed() };
     // SAFETY: as above.

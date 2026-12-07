@@ -43,7 +43,7 @@ fn main() {
         let search = args[2].split(':').map(Into::into).collect();
         let rest = &args[3..];
         let split = rest.iter().position(|a| a == "--").unwrap();
-        let roots: Vec<O> = rest[..split].iter().map(|m| mk_name(m)).collect();
+        let roots: Vec<_> = rest[..split].iter().map(|m| Obj::<lean_rt::views::Name>::of_str(m).persist()).collect();
         let t = std::time::Instant::now();
         let images = lean_rt::images::Images::imported(search, &roots, &mut |_| None).unwrap_or_else(|e| panic!("{e}"));
         let (mut rt, _im) = lean_rt::load::load(NoHost, images, &[], |_| {}).unwrap_or_else(|e| panic!("{e}"));
@@ -78,7 +78,7 @@ fn main() {
     let search = args[2].split(':').map(Into::into).collect();
     let rest = &args[3..];
     let split = rest.iter().position(|a| a == "--").unwrap_or(rest.len());
-    let roots: Vec<O> = rest[..split].iter().map(|m| mk_name(m)).collect();
+    let roots: Vec<_> = rest[..split].iter().map(|m| Obj::<lean_rt::views::Name>::of_str(m).persist()).collect();
     let t = std::time::Instant::now();
     let im = Images::imported(search, &roots, &mut |_| None).unwrap_or_else(|e| panic!("{e}"));
     let mut decls = 0;

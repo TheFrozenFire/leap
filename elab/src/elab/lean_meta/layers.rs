@@ -23,7 +23,7 @@ pub(super) struct Entered {
 
 /// Select the record layers of the Lean caller's Core state.
 pub(super) fn prepare_caller<C: Core>(rt: &mut Rt<H<C>>, state: env::CoreRef<'_>) -> R<bool> {
-    let (engine, seen) = state.with_value(rt, |st| (env::engine_environment(st.env()), env::env_epoch(st.env())));
+    let (engine, seen) = state.with_value(rt, |st| (super::env::Env::lean(st.env()).engine(), super::env::Env::lean(st.env()).epoch()));
     if !engine {
         return Ok(false);
     }

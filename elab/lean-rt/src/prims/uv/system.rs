@@ -1,6 +1,6 @@
 //! `Std.Internal.UV.System`: Lean's `runtime/uv/system.cpp`, the process's and the machine's facts through libuv.
 #![forbid(unsafe_code)]
-use super::ffi::{self, Fills, Req, uv_req_t, uv_timeval_t};
+use leap_sys::uv::{self as ffi, Fills, Req, uv_req_t, uv_timeval_t};
 use super::{except_error, except_ok, in_callback, ok_value, uv_error, uv_fail, uv_status};
 use crate::containers::ByteArray;
 use crate::interp::{Host, R};
@@ -112,7 +112,7 @@ crate::prim! {
     pub(crate) fn chdir(rt, path: Ref, _w: Erased) -> Obj {
         let p = c_str!(path);
         let r = ffi::chdir(&p);
-        if r < 0 { crate::prims::io::fail(crate::prims::io::uv_error(r, -r, Some(path)).into_raw()) } else { unit() }
+        if r < 0 { crate::prims::io::fail(crate::prims::io::uv_error(r, -r, Some(path))) } else { unit() }
     }
 }
 crate::prim! {

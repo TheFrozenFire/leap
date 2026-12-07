@@ -279,7 +279,7 @@ pub(super) fn hashmap_entries<'a, K, V>(m: Ref<'a, lean::HashMapRaw<K, V>>) -> V
 /// `StateStack`, whose first `State` holds it.
 fn scoped_state<C: Core, A, B, S>(rt: &mut Rt<H<C>>, sext: Ref<'_, lean::ScopedEnvExtension<A, B, S>>, env: O) -> R<Option<Obj<S>>> {
     let ext = sext.ext().to_env_extension();
-    let Some(ps) = env::built_state(rt, ext.erase(), super::boundary::lent(env))? else { return Ok(None) };
+    let Some(ps) = env::built_state(rt, ext.erase(), super::env::Env::of(super::boundary::lent(env))?)? else { return Ok(None) };
     // SAFETY: the state of extension `ext` in `env`, of the type `ext`'s declaration gives it.
     let ps: Ref<'_, lean::PersistentEnvExtensionState<lean::ScopedEntry<A>, lean::ScopedStateStack<A, B, S>>> = unsafe { ps.ref_handle().cast() };
     Ok(ps.state().state_stack().uncons().map(|(top, _)| top.state().to_owned()))

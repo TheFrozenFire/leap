@@ -93,8 +93,8 @@ pub(super) fn template_async_consts_map(map: Ref<'_>) -> Obj {
 
 /// Whether the collection of `asyncConstsMap` environment `env` (borrowed) reads is one the engine makes, whose constants
 /// report no extension states (`AsyncConst.exts?`) and are not realized on another branch (`isRealized`).
-pub(super) fn reports_no_states(env: Ref<'_>) -> bool {
-    let level = (env.num_objs() == 8).then(|| env.field(3).field(usize::from(exporting(env))));
+pub(super) fn reports_no_states(env: super::Env<'_>) -> bool {
+    let level = (env.full()).then(|| env.get().field(3).field(usize::from(env.exporting())));
     level.and_then(|level| view_of(level.raw())).is_some_and(|view| view.base.is_null())
 }
 

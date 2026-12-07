@@ -93,7 +93,7 @@ lean_rt::prim! {
     fn execute_reserved_name_action[C: Core](rt: MetaHost<C>) for lean_rt::overrides::ExecuteReservedNameAction => (lname, cctx, csref, w) -> Obj<IoResult<Any>> {
         let name = native_name_ref(&mut rt.host, lname.borrow());
         let core_env = super::boundary::state_env(csref);
-        if let Some(made) = rt.elab().realization_of(name) && super::env::hidden(rt, super::boundary::lent(core_env), name) {
+        if let Some(made) = rt.elab().realization_of(name) && super::env::hidden(rt, super::env::Env::of(super::boundary::lent(core_env))?, name) {
             super::layers::prepare_caller(rt, csref)?;
             super::env::replayed_constants(rt, &made, csref)?;
             publish_congr_kinds(rt, csref, name)?;
@@ -104,7 +104,7 @@ lean_rt::prim! {
             e.m.find(name).is_none() && e.reserved_name(name).is_some()
         };
         let parent = rt.elab().m.st_ref().names.prefix(name);
-        if !native || super::env::hidden(rt, super::boundary::lent(core_env), parent) {
+        if !native || super::env::hidden(rt, super::env::Env::of(super::boundary::lent(core_env))?, parent) {
             return rt.fallback_fn((lname, cctx, csref, w));
         }
         match realize(rt, cctx, csref, |e| e.realize_reserved(name))? {
@@ -130,13 +130,13 @@ fn publish_congr_kinds<C: Core>(rt: &mut Rt<MetaHost<C>>, csref: CoreRef<'_>, na
 /// that the pointwise and constant equations realize on this branch.
 fn unfolds_natively<C: Core>(rt: &mut Rt<MetaHost<C>>, name: Name, csref: CoreRef<'_>) -> bool {
     let core_env = super::boundary::state_env(csref);
-    rt.elab().m.find(name).is_some() && !super::env::hidden(rt, super::boundary::lent(core_env), name)
+    rt.elab().m.find(name).is_some() && !super::env::hidden(rt, super::env::Env::lean(super::boundary::lent(core_env)), name)
 }
 
 /// Whether the engine answers an equation query of `name` in the caller's environment.
 fn eqns_natively<C: Core>(rt: &mut Rt<MetaHost<C>>, name: Name, csref: CoreRef<'_>) -> bool {
     let env = super::boundary::state_env(csref);
-    super::file_build() && super::env::engine_environment(super::boundary::lent(env)) && !super::env::hidden(rt, super::boundary::lent(env), name)
+    super::file_build() && super::env::Env::lean(super::boundary::lent(env)).engine() && !super::env::hidden(rt, super::env::Env::lean(super::boundary::lent(env)), name)
 }
 
 lean_rt::prim! {
@@ -193,7 +193,7 @@ lean_rt::prim! {
 /// for Lean's own reading.
 fn eqn_thm_owner<C: Core>(rt: &mut Rt<MetaHost<C>>, thm: Ref<'_, LName>, csref: CoreRef<'_>) -> Option<Option<Name>> {
     let env = super::boundary::state_env(csref);
-    if !super::file_build() || !super::env::engine_environment(super::boundary::lent(env)) {
+    if !super::file_build() || !super::env::Env::lean(super::boundary::lent(env)).engine() {
         return None;
     }
     let thm = native_name_ref(&mut rt.host, thm);
@@ -253,7 +253,7 @@ lean_rt::prim! {
     fn is_reserved_name[C: Core](rt: MetaHost<C>) for lean_rt::overrides::IsReservedName => (env, lname) -> bool {
         let name = native_name_ref(&mut rt.host, lname.borrow());
         let parent = rt.elab().m.st_ref().names.prefix(name);
-        if rt.elab().reserved_name(name).is_some() && !super::env::hidden(rt, env.borrow(), parent) {
+        if rt.elab().reserved_name(name).is_some() && !super::env::hidden(rt, super::env::Env::of(env.borrow())?, parent) {
             return Ok(true);
         }
         rt.fallback_fn((env, lname))

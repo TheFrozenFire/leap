@@ -449,7 +449,7 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
 
 /// Index the images' extension arrays and set up the runtime's function directory cache, both kept by the images'
 /// content in this machine's cache (`startup/`), so that every process loading the same images reads them.
-pub(super) fn imported(search: Vec<PathBuf>, roots: &[O], provided: &mut dyn FnMut(&str) -> Option<lean_rt::images::Provided>) -> Images {
+pub(super) fn imported(search: Vec<PathBuf>, roots: &[lean_rt::obj::Ref<'static, lean_rt::views::Name>], provided: &mut dyn FnMut(&str) -> Option<lean_rt::images::Provided>) -> Images {
     let mut images = Images::imported(search, roots, provided).unwrap_or_else(|e| panic!("loading imported Lean images: {e}"));
     populate(&mut images).expect("index imported Lean extension entries");
     images

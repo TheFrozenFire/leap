@@ -262,9 +262,9 @@ pub(super) fn apply_module<C: Core>(rt: &mut Rt<MetaHost<C>>, environment: &env:
 pub(super) fn install_package<C: Core>(rt: &mut Rt<MetaHost<C>>, environment: env::State) -> R<env::State> {
     let setup = rt.host.file_setup.as_ref().expect("prepared file setup").1.clone();
     let output = env::State::from(lean_rt::calls::install_module_package(rt, environment.ref_handle().to_owned(), setup)?.erase());
-    let changed = env::changed_extensions(rt, environment.ref_handle(), output.ref_handle())?;
+    let changed = env::changed_extensions(rt, environment.ref_handle(), super::env::Env::of(output.ref_handle())?)?;
     let indices: Vec<_> = changed.into_iter().map(|(_, _, index)| index).collect();
-    env::carry(rt, output.ref_handle(), &indices)?;
+    env::carry(rt, super::env::Env::of(output.ref_handle())?, &indices)?;
     Ok(output)
 }
 
@@ -421,9 +421,9 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, le
     // before the work, which takes its records in a layer of its own; the engine does not see its constants
     // (`enter_caller`).
     let env = super::boundary::state_env(csref);
-    let engine = env::engine_environment(super::boundary::lent(env));
+    let engine = super::env::Env::of(super::boundary::lent(env))?.engine();
     if engine {
-        super::layers::select_environment(rt, super::env::env_epoch(super::boundary::lent(env)), super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
+        super::layers::select_environment(rt, super::env::Env::of(super::boundary::lent(env))?.epoch(), super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
         super::take_up_before_native(rt, csref)?;
     }
     let opts = lean_rt::calls::core_options(rt, ctx)?;
@@ -434,9 +434,9 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, le
     // In the environment of the caller's Core state.
     let env = super::boundary::state_env(csref);
     if engine {
-        env::select_constants_epoch(rt, super::boundary::lent(env));
+        env::select_constants_epoch(rt, super::env::Env::of(super::boundary::lent(env))?);
     }
-    let exporting = rt.elab().replace_exporting(env::exporting(super::boundary::lent(env)));
+    let exporting = rt.elab().replace_exporting(super::env::Env::of(super::boundary::lent(env))?.exporting());
     let caller = super::messages::Caller::Core(state);
     let scope = (rt.host.message_scope != Some(caller)).then(|| super::messages::enter(rt, caller));
     let outer_frames = std::mem::take(&mut rt.host.exts.frames_epoch);

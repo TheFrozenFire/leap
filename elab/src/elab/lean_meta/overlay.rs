@@ -89,15 +89,15 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
     if let Some((_, a)) = cache.entries.iter().find(|(e, _)| e.0 == env) {
         return Ok(a.clone());
     }
-    let changed = super::env::changed_overlay_extensions(rt, env0.ref_handle(), super::boundary::lent(env))?;
+    let changed = super::env::changed_overlay_extensions(rt, env0.ref_handle(), super::env::Env::of(super::boundary::lent(env))?)?;
     // Only the simp sets whose states the two environments may read differently are compared: comparing builds them.
     let sets = simp_set_indices(rt)?;
-    let compare = super::env::differing_extension_states(rt, env0.ref_handle(), super::boundary::lent(env), &sets)?;
+    let compare = super::env::differing_extension_states(rt, env0.ref_handle(), super::env::Env::of(super::boundary::lent(env))?, &sets)?;
     let names = changed.iter().map(|(_, n, _)| n.ref_handle().downcast::<lean::Name>().map(|n| n.to_owned()).map_err(Trap))
         .collect::<R<Vec<_>>>()?;
     let names = Obj::array_of(names.into_iter());
     let since = rt.elab().command_records;
-    let (recent, held) = super::env::recent_entries(rt, since, super::boundary::lent(env))?;
+    let (recent, held) = super::env::recent_entries(rt, since, super::env::Env::of(super::boundary::lent(env))?)?;
     let compare = Obj::array_of(compare.iter().map(|&i| Obj::<Nat>::small(i)));
     let env = State::retain(env);
     let out = calls::env_overlay(rt, env0.ref_handle().to_owned(), env.ref_handle().to_owned(), names.borrow(),
@@ -172,7 +172,7 @@ pub(super) fn take_up_local_simp<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env:
     // Comparing a simp set's states would build them, from all the imports, in every module: only the sets the two
     // environments may read differently are compared.
     let sets = simp_set_indices(rt)?;
-    let compare = super::env::differing_extension_states(rt, env0, env, &sets)?;
+    let compare = super::env::differing_extension_states(rt, env0, super::env::Env::of(env)?, &sets)?;
     if compare.is_empty() { return Ok(()); }
     let compare = Obj::array_of(compare.iter().map(|&i| Obj::<Nat>::small(i)));
     let out = calls::local_simp_records(rt, env0.to_owned(), env.to_owned(), compare.borrow(), Erased)?;

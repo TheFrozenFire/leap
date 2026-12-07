@@ -524,7 +524,7 @@ impl<'a> Ref<'a, Int> {
     }
     /// The number, small or big.
     pub fn big(self) -> num_bigint::BigInt {
-        crate::prims::num::int_big(self.raw())
+        crate::prims::num::int_big(self.erase())
     }
 }
 

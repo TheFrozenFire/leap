@@ -3149,7 +3149,8 @@ mod tests {
 
     #[test]
     fn task_scheduler_polls_uv_during_blocking_io_with_no_other_fiber() {
-        use crate::prims::uv::{self, UvHandle, ffi::uv_handle_t};
+        use crate::prims::uv::{self, UvHandle};
+        use leap_sys::uv::uv_handle_t;
         use std::sync::mpsc::{Sender, channel};
         use std::time::Duration;
 
@@ -3173,7 +3174,8 @@ mod tests {
 
     #[test]
     fn task_scheduler_can_block_in_a_synchronous_timer_continuation() {
-        use crate::prims::uv::{self, UvHandle, ffi::uv_handle_t};
+        use crate::prims::uv::{self, UvHandle};
+        use leap_sys::uv::uv_handle_t;
         use crate::tasks::{io_map_task, io_wait, new_promise, promise_result_opt, resolve, sleep};
 
         extern "C" fn signal(handle: *mut uv_handle_t) {
@@ -3213,7 +3215,7 @@ mod tests {
         let _event_loop = TASK_UV_TEST.lock().unwrap();
         let mut rt = Rt::new(TestHost);
         // Leave the cached loop clock behind the current time before starting a new sleep.
-        uv::ffi::update_time();
+        leap_sys::uv::update_time();
         std::thread::sleep(Duration::from_millis(40));
         let start = Instant::now();
         crate::tasks::sleep(&mut rt, 25).unwrap();
@@ -4164,7 +4166,8 @@ mod tests {
             rt.entry[f as usize] = Entry::Ir(p);
             for a in [bx(0), bx(1), bx(2), big] {
                 for b in [bx(0), bx(1), bx(2), big] {
-                    let less = crate::prims::num::big(a) < crate::prims::num::big(b);
+                    let value = |o: O| if is_scalar(o) { unbx(o) as u64 } else { u64::MAX };
+                    let less = value(a) < value(b);
                     let expected = if u32::from(less) == explicit { u64::from(less) } else { a as u64 };
                     assert_eq!(rt.call(f, &[a as u64, b as u64]).unwrap(), expected);
                 }
