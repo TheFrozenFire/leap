@@ -1150,8 +1150,11 @@ pub fn proj<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize) -> R<Re
         if let Some(field) = rt.host.hs.entry(d).field_of(o, i) { return Ok(field); }
         return handle_field(rt, o, i, k, d);
     }
-    // SAFETY: the environment keeps the fields it materializes as long as their handle.
-    proj_uncached(rt, o, i, k).map(|r| unsafe { Ref::from_raw(r) })
+    // A lazy simp trie's fields are made on first projection.
+    if k == super::simp::trie::lazy::K_LAZY_TRIE {
+        return super::simp::trie::lazy::field(rt, o, i);
+    }
+    super::env::handle_field(rt, o, i, k)
 }
 
 /// Make a handle's field, which its slot owns from now on.
@@ -1166,36 +1169,6 @@ fn handle_field<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize, k: 
     Ok(entry.field_of(o, i).expect("the field just set"))
 }
 
-/// A field of an environment object, including the constants map's current-module projection.
-#[cold]
-fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, i: usize, k: usize) -> R<O> {
-    // The constants map (`SMap`): `map₁`, the imported constants, and `map₂`, the current module's, are materialized.
-    if k == super::env::K_CONSTS && i == 0 {
-        return super::env::imported_constant_map(rt, o.raw());
-    }
-    if k == super::env::K_CONSTS && i == 1 {
-        return super::env::module_constant_map(rt, o.raw());
-    }
-    // `Environment.const2ModIdx` (a `Std.HashMap`, its `Raw` at run time: `size` and `buckets`) of the handle's
-    // context, materialized.
-    if k == super::env::K_MODULES {
-        let map = super::env::handle_const2modidx(rt, o.raw())?;
-        let field = unsafe { ctor_get(map, i) };
-        return Ok(field);
-    }
-    // An artifact image's `ModuleData`, its fields made on first projection.
-    if k == super::simp::trie::lazy::K_LAZY_TRIE {
-        return super::simp::trie::lazy::field(rt, o, i).map(Ref::raw);
-    }
-    if k == super::env::K_MODULE_DATA {
-        return super::env::module_data_field(rt, o.raw(), i);
-    }
-    // A collection of `Environment.asyncConstsMap`, materialized.
-    if k == super::env::K_ASYNC_CONSTS {
-        return super::env::async_consts_field(rt, o.raw(), i);
-    }
-    trap(format!("projection of an external object of kind {k}"))
-}
 fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<Obj> {
     match k {
         K_EXPR => {
@@ -1295,9 +1268,8 @@ pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, _n: usize, off: usize) -
             n => return trap(format!("scalar field of {n:?}")),
         }),
         (K_LEVEL, 0) => level_data(rt, o),
-        // `SMap.stage₁`: false, as for every environment after its imports.
-        (super::env::K_CONSTS, 0) => Ok(0),
-        (super::env::K_MODULE_DATA, 0) => Ok(super::env::module_data_is_module(rt, o.raw())),
+        (_, 0) => super::env::handle_scalar(rt, o, k)
+            .map_or_else(|| trap(format!("scalar projection at {off} of an external object of kind {k}")), Ok),
         _ => trap(format!("scalar projection at {off} of an external object of kind {k}")),
     }
 }

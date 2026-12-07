@@ -10248,3 +10248,37 @@ mod import_tests {
         assert!(exts.module_cold_entries.get(&m1).is_some());
     }
 }
+
+/// Field `i` of the environment's external object `o` of kind `k`, materialized on first projection, which `o` keeps:
+/// borrowed as long as it.
+pub(super) fn handle_field<'a, C: Core>(rt: &mut Rt<H<C>>, o: Ref<'a>, i: usize, k: usize) -> R<Ref<'a>> {
+    let field = match k {
+        // The constants map (`SMap`): `map₁`, the imported constants, and `map₂`, the current module's.
+        K_CONSTS if i == 0 => imported_constant_map(rt, o.raw())?,
+        K_CONSTS if i == 1 => module_constant_map(rt, o.raw())?,
+        // `Environment.const2ModIdx` (a `Std.HashMap`, its `Raw` at run time: `size` and `buckets`) of the handle's
+        // context.
+        K_MODULES => {
+            let map = handle_const2modidx(rt, o.raw())?;
+            // SAFETY: the map's `Raw`, a structure of two fields.
+            unsafe { ctor_get(map, i) }
+        }
+        // An artifact image's `ModuleData`.
+        K_MODULE_DATA => module_data_field(rt, o.raw(), i)?,
+        // A collection of `Environment.asyncConstsMap`.
+        K_ASYNC_CONSTS => async_consts_field(rt, o.raw(), i)?,
+        _ => return trap(format!("projection of an external object of kind {k}")),
+    };
+    // SAFETY: each of these objects keeps the fields it materializes as long as it lives.
+    Ok(unsafe { Ref::from_raw(field) })
+}
+
+/// The scalar field at offset 0 of the environment's external object `o` of kind `k`, when it has one.
+pub(super) fn handle_scalar<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>, k: usize) -> Option<u64> {
+    match k {
+        // `SMap.stage₁`: false, as for every environment after its imports.
+        K_CONSTS => Some(0),
+        K_MODULE_DATA => Some(module_data_is_module(rt, o.raw())),
+        _ => None,
+    }
+}
