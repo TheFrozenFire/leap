@@ -1675,8 +1675,6 @@ pub struct Meta {
     /// only while no later one went lower. Below the first entry past a saved state's epoch (or its own trail
     /// length), the trail is as it was when the state was saved.
     undo_floors: Vec<(u64, usize)>,
-    /// Terms that `instantiate_mvars` returned or built, which are instantiated as of their epoch.
-    imv_done: Box<[(u32, u64)]>,
     /// Results of `whnf` of terms with metavariables by (term, transparency), valid in their epoch.
     whnf_memo: WhnfMemo,
     /// Results of `infer` for terms with free variables or metavariables, valid in their epoch.
@@ -1903,7 +1901,6 @@ impl Meta {
             imv_memo: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
             undo_epoch: 1,
             undo_floors: Vec::new(),
-            imv_done: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
             whnf_memo: empty_whnf_memo(),
             infer_memo: empty_infer_memo(),
             free_whnf_memos: Vec::new(),
