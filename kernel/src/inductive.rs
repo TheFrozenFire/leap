@@ -2423,9 +2423,11 @@ impl Nested {
             return Ok(());
         }
         let names_before = input.env.names().len();
+        let saved_checks = std::mem::take(&mut input.checks);
         let t_cp = input.t.checkpoint();
         let res = self.check_zero_rank_inner(input);
         input.t.rewind(t_cp);
+        input.checks = saved_checks;
         debug_assert_eq!(input.env.names().len(), names_before);
         res
     }
@@ -2486,13 +2488,15 @@ impl Nested {
                     };
                     for (cidx, &cn) in cs.iter().enumerate() {
                         let cnd = input.env.get(cn)?.clone();
-                        let arity = pi_arity(&input.t, cnd.ty);
+                        let Kind::Constructor { fields, .. } = cnd.kind else {
+                            return Err("nested container member is not a constructor".into());
+                        };
                         k_ctors.push(Ctor {
                             d: cnd,
                             induct: j,
                             index: cidx,
                             params,
-                            fields: arity.saturating_sub(params),
+                            fields,
                         });
                     }
                     k_inds.push(Ind {
