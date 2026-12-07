@@ -53,3 +53,4 @@ Priority switch (Gregor, 11-29): once peak memory is reliably below stock (the t
 - Milestone status (12-06): the user path is below stock on both anon (median 2.99 GiB over 2 runs on f797fcbe8c, stock 3.22) and Pss (5.38, stock 6.89). The root shape is below on anon (3.39, stock 3.52) but above on Pss (5.47, stock 5.06).
 - Models (Gregor, 12-06): a Codex thread that hits its usage limit moves to Gemini 4 Neon.
 - Models (Gregor, 12-06): Neon is back. The language-server worker moved from Claude Opus to Gemini 4 Neon for its hard optimization work (exact?).
+- Milestone status (12-07): the root shape is below stock on both measures with 07c5399376 (same-VM A/B: Pss 4.77 GiB vs stock 5.06, anon 3.23 vs 3.52, wall -2.4%); the user path already was, and the three projects are at 0.55-0.65x stock anon in validation. The milestone counts as met once the nightlies hold it; speed is then the first target.
