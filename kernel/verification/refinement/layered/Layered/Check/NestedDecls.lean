@@ -67,20 +67,15 @@ theorem append_after_decls {ev ev' : env.Environment} {n : U32} {suffix : Str} {
     | (cases Result.ok_injective h; exact (str_name_interns ‹_›).1)
     | (cases Result.ok_injective h; exact (str_name_interns ‹_›).1.trans (replace_prefix_decls' ‹_›))
 
-theorem env_name_decls_eq {ev ev' : env.Environment} {s : Str} {n : U32}
-    (h : env.Environment.name ev s = Result.ok (n, ev')) : ev'.decls = ev.decls := (env_name_decls h).1
+/-- The input `Nested::add_auxiliary`'s loop leaves. -/
+abbrev addAuxInput
+    (out : _root_.Sum (inductive.Nested × parse.Input × alloc.vec.Vec U32)
+      (core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input)) : parse.Input :=
+  match out with | .inl p => p.2.1 | .inr p => p.2.2
 
-theorem replace_prefix_decls_eq {ev ev' : env.Environment} {n old new : U32} {o : Option U32}
-    (h : env.Environment.replace_prefix ev n old new = Result.ok (o, ev')) : ev'.decls = ev.decls :=
-  (replace_prefix_decls' h).1
-
-theorem append_after_decls_eq {ev ev' : env.Environment} {n : U32} {suffix : Str} {out : U32}
-    (h : env.Environment.append_after ev n suffix = Result.ok (out, ev')) : ev'.decls = ev.decls :=
-  (append_after_decls h).1
-
-theorem str_name_decls_eq {ev ev' : env.Environment} {pre n : U32} {part : Str}
-    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) : ev'.decls = ev.decls :=
-  (str_name_interns h).1.1
+/-- Close a step's declaration frame from the frames of its sub-steps. -/
+macro "decls_close" : tactic =>
+  `(tactic| (clear_steps; (try simp only [DeclsKept, addAuxInput] at *); (try casesm* _ ∧ _); (try casesm* _ ∨ _) <;> simp_all))
 
 /-- A capture of the input's context keeps its environment. -/
 theorem input_context_env {inp out : parse.Input} {ctx : synthetic.Context}
@@ -95,56 +90,50 @@ theorem package_store_env {inp taken : parse.Input} {ctx : synthetic.Context} {s
 
 theorem nested_auxiliary_name_loop_decls (j : U32) :
     ∀ (self : inductive.Nested) (input : parse.Input) (out : U32 × inductive.Nested × parse.Input),
-      inductive.Nested.auxiliary_name_loop self input j = Result.ok out → out.2.2.env.decls = input.env.decls := by
+      inductive.Nested.auxiliary_name_loop self input j = Result.ok out → DeclsKept input.env out.2.2.env := by
   partial_induct inductive.Nested.auxiliary_name_loop
   intro loop ih self input out h
-  unwind h using [env_name_decls_eq, replace_prefix_decls_eq, append_after_decls_eq]
+  unwind h using [env_name_decls, replace_prefix_decls', append_after_decls]
   all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all)
-    | (have h1 := ih _ _ _ h; clear_steps; simp_all)
+    | (cases Result.ok_injective h; decls_close)
+    | (have h1 := ih _ _ _ h; decls_close)
 
 theorem nested_auxiliary_name_loop_decls' {self : inductive.Nested} {input : parse.Input}
     {j : U32} {out : U32 × inductive.Nested × parse.Input}
     (h : inductive.Nested.auxiliary_name_loop self input j = Result.ok out) :
-    out.2.2.env.decls = input.env.decls :=
+    DeclsKept input.env out.2.2.env :=
   nested_auxiliary_name_loop_decls j self input out h
 
 theorem nested_instantiate_params_decls {ns : inductive.Nested} {s s' : parse.Input}
     {e : U32} {ps : Slice U32} {r0}
     (hi : inductive.Nested.instantiate_params ns s e ps = Result.ok (r0, s')) :
-    s'.env.decls = s.env.decls := by
+    DeclsKept s.env s'.env := by
   have hLoop : ∀ (it : core.slice.iter.Iter U32) (s0 : parse.Input) (e0 : U32) (out),
-      inductive.Nested.instantiate_params_loop it s0 e0 = Result.ok out → out.2.env.decls = s0.env.decls := by
+      inductive.Nested.instantiate_params_loop it s0 e0 = Result.ok out → DeclsKept s0.env out.2.env := by
     partial_induct inductive.Nested.instantiate_params_loop
     intro loop ih it s0 e0 out hl
     unwind hl
     all_goals first
-      | (cases Result.ok_injective hl; rfl)
+      | (cases Result.ok_injective hl; exact DeclsKept.refl _)
       | (have h1 := ih _ _ _ _ hl; exact h1)
   unfold inductive.Nested.instantiate_params at hi
   unwind hi
   exact hLoop _ s e (r0, s') hi
 
 theorem nested_bind_decls {ns : inductive.Nested} {s s' : parse.Input} {e : U32} {b : Bool} {r0}
-    (hb : inductive.Nested.bind ns s e b = Result.ok (r0, s')) : s'.env.decls = s.env.decls := by
+    (hb : inductive.Nested.bind ns s e b = Result.ok (r0, s')) : DeclsKept s.env s'.env := by
   unfold inductive.Nested.bind at hb
   unwind hb using [input_context_env, package_store_env]
-  all_goals (cases Result.ok_injective hb; clear_steps; simp_all)
+  all_goals (cases Result.ok_injective hb; decls_close)
 
 theorem nested_add_auxiliary_ctor_decls {self : inductive.Nested} {input : parse.Input}
     {j aux : U32} {idx : Usize} {cn : U32} {us params : Slice U32}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input}
     (hc : inductive.Nested.add_auxiliary_ctor self input j aux idx cn us params = Result.ok out) :
-    out.2.2.env.decls = input.env.decls := by
+    DeclsKept input.env out.2.2.env := by
   unfold inductive.Nested.add_auxiliary_ctor at hc
-  unwind hc using [nested_instantiate_params_decls, nested_bind_decls, replace_prefix_decls_eq]
-  all_goals (cases Result.ok_injective hc; clear_steps; simp_all)
-
-/-- The input `Nested::add_auxiliary`'s loop leaves. -/
-abbrev addAuxInput
-    (out : _root_.Sum (inductive.Nested × parse.Input × alloc.vec.Vec U32)
-      (core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input)) : parse.Input :=
-  match out with | .inl p => p.2.1 | .inr p => p.2.2
+  unwind hc using [nested_instantiate_params_decls, nested_bind_decls, replace_prefix_decls']
+  all_goals (cases Result.ok_injective hc; decls_close)
 
 theorem nested_add_auxiliary_loop_decls (us params : Slice U32) (j aux : U32) :
     ∀ (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32))
@@ -152,13 +141,13 @@ theorem nested_add_auxiliary_loop_decls (us params : Slice U32) (j aux : U32) :
       (out : _root_.Sum (inductive.Nested × parse.Input × alloc.vec.Vec U32)
         (core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input)),
       inductive.Nested.add_auxiliary_loop us params iter self input j aux auxctors = Result.ok out →
-      (addAuxInput out).env.decls = input.env.decls := by
+      DeclsKept input.env (addAuxInput out).env := by
   partial_induct inductive.Nested.add_auxiliary_loop
   intro loop ih iter self input auxctors out hl
   unwind hl using [nested_add_auxiliary_ctor_decls]
   all_goals first
-    | (cases Result.ok_injective hl; clear_steps; simp_all [addAuxInput])
-    | (have h1 := ih _ _ _ _ _ hl; clear_steps; simp_all [addAuxInput])
+    | (cases Result.ok_injective hl; decls_close)
+    | (have h1 := ih _ _ _ _ _ hl; decls_close)
 
 theorem nested_add_auxiliary_loop_decls' {us params : Slice U32} {j aux : U32}
     {iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32)}
@@ -166,17 +155,17 @@ theorem nested_add_auxiliary_loop_decls' {us params : Slice U32} {j aux : U32}
     {out : _root_.Sum (inductive.Nested × parse.Input × alloc.vec.Vec U32)
       (core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input)}
     (hl : inductive.Nested.add_auxiliary_loop us params iter self input j aux auxctors = Result.ok out) :
-    (addAuxInput out).env.decls = input.env.decls :=
+    DeclsKept input.env (addAuxInput out).env :=
   nested_add_auxiliary_loop_decls us params j aux iter self input auxctors out hl
 
 theorem nested_add_auxiliary_decls {ns0 ns1 : inductive.Nested} {s0 s1 : parse.Input}
     {j : U32} {us params : Slice U32} {r0 : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (ha : inductive.Nested.add_auxiliary ns0 s0 j us params = Result.ok (r0, ns1, s1)) :
-    s1.env.decls = s0.env.decls := by
+    DeclsKept s0.env s1.env := by
   unfold inductive.Nested.add_auxiliary inductive.Nested.auxiliary_name at ha
   unwind ha using [nested_auxiliary_name_loop_decls', nested_add_auxiliary_loop_decls',
     nested_instantiate_params_decls, nested_bind_decls]
-  all_goals (cases Result.ok_injective ha; clear_steps; simp_all [addAuxInput])
+  all_goals (cases Result.ok_injective ha; decls_close)
 
 theorem replace_uncached_loop_decls (e f : U32) (args : small_args.Arguments)
     (n n1 : U32) (us : expr_ast.universe_args.UniverseArgs) (d : alloc.sync.Arc env.Decl)
@@ -188,13 +177,13 @@ theorem replace_uncached_loop_decls (e f : U32) (args : small_args.Arguments)
       (out : core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input),
       inductive.Nested.replace_uncached_loop self input e f args n n1 us d params i v b b1 i1
         all i2 i3 i4 v1 i5 b2 b3 o np names nested result «at» = Result.ok out →
-      out.2.2.env.decls = input.env.decls := by
+      DeclsKept input.env out.2.2.env := by
   partial_induct inductive.Nested.replace_uncached_loop
   intro loop ih self input result «at» out h
   unwind h using [nested_add_auxiliary_decls]
   all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all)
-    | (have h1 := ih _ _ _ _ _ h; clear_steps; simp_all)
+    | (cases Result.ok_injective h; decls_close)
+    | (have h1 := ih _ _ _ _ _ h; decls_close)
 
 theorem replace_uncached_loop_decls' {self : inductive.Nested} {input : parse.Input}
     {e f : U32} {args : small_args.Arguments} {n n1 : U32} {us : expr_ast.universe_args.UniverseArgs}
@@ -205,28 +194,28 @@ theorem replace_uncached_loop_decls' {self : inductive.Nested} {input : parse.In
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input}
     (h : inductive.Nested.replace_uncached_loop self input e f args n n1 us d params i v b b1 i1
         all i2 i3 i4 v1 i5 b2 b3 o np names nested result «at» = Result.ok out) :
-    out.2.2.env.decls = input.env.decls :=
+    DeclsKept input.env out.2.2.env :=
   replace_uncached_loop_decls e f args n n1 us d params i v b b1 i1 all i2 i3 i4 v1 i5
     b2 b3 o np names nested self input result «at» out h
 
 theorem nested_new_decls {s s' : parse.Input} {is0 : Slice inductive.Ind}
     {cs0 : Slice inductive.Ctor} {r0}
     (hn : inductive.Nested.new s is0 cs0 = Result.ok (r0, s')) :
-    s'.env.decls = s.env.decls := by
+    DeclsKept s.env s'.env := by
   unfold inductive.Nested.new at hn
   unwind hn using [input_context_env, package_store_env]
-  all_goals (cases Result.ok_injective hn; clear_steps; simp_all)
+  all_goals (cases Result.ok_injective hn; decls_close)
 
 theorem nested_replace_decls {ns ns' : inductive.Nested} {s s' : parse.Input}
     {e : U32} {r0}
     (hr : inductive.Nested.replace ns s e = Result.ok (r0, ns', s')) :
-    s'.env.decls = s.env.decls := by
+    DeclsKept s.env s'.env := by
   let P1 : (inductive.Nested → parse.Input → U32 →
       Result (core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input)) → Prop :=
-    fun f => ∀ ns s e r0 ns' s', f ns s e = Result.ok (r0, ns', s') → s'.env.decls = s.env.decls
+    fun f => ∀ ns s e r0 ns' s', f ns s e = Result.ok (r0, ns', s') → DeclsKept s.env s'.env
   let P2 : (inductive.Nested → parse.Input → U32 →
       Result (core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input)) → Prop :=
-    fun f => ∀ ns s e r0 ns' s', f ns s e = Result.ok (r0, ns', s') → s'.env.decls = s.env.decls
+    fun f => ∀ ns s e r0 ns' s', f ns s e = Result.ok (r0, ns', s') → DeclsKept s.env s'.env
   have hMain : P1 inductive.Nested.replace := by
     refine inductive.Nested.replace.fixpoint_induct P1 P2
       (by unfold P1; admissible_call_eq_ok) (by unfold P2; admissible_call_eq_ok) ?_ ?_
@@ -234,7 +223,7 @@ theorem nested_replace_decls {ns ns' : inductive.Nested} {s s' : parse.Input}
       dsimp only at h0
       unwind h0
       all_goals first
-        | (cases Result.ok_injective h0; rfl)
+        | (cases Result.ok_injective h0; exact DeclsKept.refl _)
         | (cases Result.ok_injective h0; exact ih2 _ _ _ _ _ _ ‹_›)
     · intro rep ih1 ns s e r0 ns' s' h0
       dsimp only at h0
@@ -246,10 +235,10 @@ theorem nested_replace_decls {ns ns' : inductive.Nested} {s s' : parse.Input}
       obtain ⟨s1, hs1, h0⟩ := bind_eq_ok h0
       obtain ⟨s2, hs2, h0⟩ := bind_eq_ok h0
       have hs1O : match s1 with
-          | Sum.inr (Sum.inl p) => p.2.2.env.decls = s.env.decls
+          | Sum.inr (Sum.inl p) => DeclsKept s.env p.2.2.env
           | _ => True := by
         unwind hs1 using [replace_uncached_loop_decls']
-        all_goals (cases Result.ok_injective hs1; trivial)
+        all_goals (cases Result.ok_injective hs1; first | trivial | decls_close)
       cases s2 with
       | inr t =>
         cases Result.ok_injective h0
@@ -272,7 +261,7 @@ theorem nested_replace_decls {ns ns' : inductive.Nested} {s s' : parse.Input}
           | Err _ => cases Result.ok_injective h0; exact hO1
           | Ok _ =>
             obtain ⟨⟨r2, self3, input2⟩, h2, h0⟩ := bind_eq_ok h0
-            have hO2 := (ih1 _ _ _ _ _ _ h2).trans hO1
+            have hO2 := hO1.trans (ih1 _ _ _ _ _ _ h2)
             cases r2 with
             | Err _ => cases Result.ok_injective h0; exact hO2
             | Ok _ =>
@@ -285,12 +274,12 @@ theorem nested_replace_decls {ns ns' : inductive.Nested} {s s' : parse.Input}
           | Err _ => cases Result.ok_injective h0; exact hO1
           | Ok _ =>
             obtain ⟨⟨r2, self3, input2⟩, h2, h0⟩ := bind_eq_ok h0
-            have hO2 := (ih1 _ _ _ _ _ _ h2).trans hO1
+            have hO2 := hO1.trans (ih1 _ _ _ _ _ _ h2)
             cases r2 with
             | Err _ => cases Result.ok_injective h0; exact hO2
             | Ok _ =>
               obtain ⟨⟨r3, self4, input3⟩, h3, h0⟩ := bind_eq_ok h0
-              have hO3 := (ih1 _ _ _ _ _ _ h3).trans hO2
+              have hO3 := hO2.trans (ih1 _ _ _ _ _ _ h3)
               cases r3 with
               | Err _ => cases Result.ok_injective h0; exact hO3
               | Ok _ =>
@@ -306,35 +295,35 @@ theorem nested_replace_decls {ns ns' : inductive.Nested} {s s' : parse.Input}
             cases Result.ok_injective h0; exact hO1
         | _ =>
           obtain ⟨⟨_, _⟩, _, h0⟩ := bind_eq_ok h0
-          cases Result.ok_injective h0; rfl
+          cases Result.ok_injective h0; exact DeclsKept.refl _
   exact hMain ns s e r0 ns' s' hr
 
 theorem nested_replace_ctors_decls {ns ns' : inductive.Nested} {s s' : parse.Input} {r0}
     (hr : inductive.Nested.replace_ctors ns s = Result.ok (r0, ns', s')) :
-    s'.env.decls = s.env.decls := by
+    DeclsKept s.env s'.env := by
   have hLoop : ∀ (ns : inductive.Nested) (s : parse.Input) (idx : Usize) (out),
-      inductive.Nested.replace_ctors_loop ns s idx = Result.ok out → out.2.2.env.decls = s.env.decls := by
+      inductive.Nested.replace_ctors_loop ns s idx = Result.ok out → DeclsKept s.env out.2.2.env := by
     partial_induct inductive.Nested.replace_ctors_loop
     intro loop ih ns s idx out hl
     unwind hl using [nested_instantiate_params_decls, nested_replace_decls, nested_bind_decls]
     all_goals first
-      | (cases Result.ok_injective hl; clear_steps; simp_all)
-      | (have h1 := ih _ _ _ _ hl; clear_steps; simp_all)
+      | (cases Result.ok_injective hl; decls_close)
+      | (have h1 := ih _ _ _ _ hl; decls_close)
   exact hLoop ns s 0#usize (r0, ns', s') hr
 
 theorem nested_recursor_names_decls {ns : inductive.Nested} {s s' : parse.Input}
     {is0 : Slice inductive.Ind} {rn : Slice U32} {r0}
     (hr : inductive.Nested.recursor_names ns s is0 rn = Result.ok (r0, s')) :
-    s'.env.decls = s.env.decls := by
+    DeclsKept s.env s'.env := by
   have hLoop : ∀ (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter inductive.Ind))
       (s : parse.Input) (v1 : alloc.vec.Vec U32) (v2 : alloc.vec.Vec (U32 × U32)) (out),
-      inductive.Nested.recursor_names_loop is0 it ns s v1 v2 = Result.ok out → out.2.env.decls = s.env.decls := by
+      inductive.Nested.recursor_names_loop is0 it ns s v1 v2 = Result.ok out → DeclsKept s.env out.2.env := by
     partial_induct inductive.Nested.recursor_names_loop
     intro loop ih it s v1 v2 out hl
-    unwind hl using [str_name_decls_eq]
+    unwind hl using [str_name_interns]
     all_goals first
-      | (cases Result.ok_injective hl; clear_steps; simp_all)
-      | (have h1 := ih _ _ _ _ _ hl; clear_steps; simp_all)
+      | (cases Result.ok_injective hl; decls_close)
+      | (have h1 := ih _ _ _ _ _ hl; decls_close)
   unfold inductive.Nested.recursor_names at hr
   unwind hr
   exact hLoop _ s _ _ (r0, s') hr
