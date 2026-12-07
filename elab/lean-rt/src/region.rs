@@ -751,7 +751,7 @@ mod tests {
             let first = crate::obj::Obj::external_word(7, 0);
             let second = crate::obj::Obj::external_word(7, 1);
             let mut fields = vec![first.clone(), first, second];
-            if failure == 1 { fields.insert(0, crate::obj::Obj::closure_of(0, 0, Vec::new())); }
+            if failure == 1 { fields.insert(0, crate::obj::Obj::closure_of(0, 1, Vec::new())); }
             let root = crate::obj::Obj::array(fields.into_iter());
             let path = if failure == 2 { dir.join("missing/entries") } else { dir.join("entries") };
             let mut calls = 0;
