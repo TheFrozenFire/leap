@@ -920,7 +920,7 @@ mod tests {
         assert_eq!(closures(&image), vec![image.root]);
         let c = image.root().closure().expect("a closure");
         assert_eq!((c.arity(), c.fixed()), (3, 2));
-        let fn_name = unsafe { Ref::from_word(c.fun_id() as u64).downcast::<crate::views::Name>().unwrap() };
+        let fn_name = unsafe { Ref::from_word(closure_fun(image.root) as u64).downcast::<crate::views::Name>().unwrap() };
         assert!(crate::name::eq(fn_name, name.borrow()));
         assert_eq!(c.arg(0).unwrap().str(), "captured");
         assert_eq!(c.arg(1).unwrap().unbox(), 5);
