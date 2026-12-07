@@ -95,7 +95,7 @@ impl Image {
         let root = self.parts[i].root;
         let p = self.parts.iter().find(|p| root >= p.base && root < p.base + p.len).expect("a verified root");
         // SAFETY: an object of the image's parts, which live as long as `self`.
-        unsafe { crate::obj::Ref::from_raw((p.at() + (root - p.base)) as O) }
+        unsafe { crate::obj::Ref::from_word((p.at() + (root - p.base)) as u64) }
     }
     /// The root of part `i`, the `ModuleData` an `.olean` part holds, checked with all it holds.
     pub fn module_data(&self, i: usize) -> Result<crate::obj::Ref<'_, crate::views::ModuleData>, String> {
@@ -305,7 +305,7 @@ impl Shapes {
     pub fn push<T: Shape>(&mut self, o: O, i: usize) {
         if self.outermost { return; }
         // SAFETY: `o` is a constructor checked to hold more than `i` object fields.
-        let f = unsafe { crate::obj::ctor_get(o, i) };
+        let f = unsafe { *crate::obj::ctor_objs(o).add(i) };
         self.queue::<T>(f);
     }
 

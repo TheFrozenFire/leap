@@ -741,9 +741,8 @@ impl<H: Host> crate::interp::Rt<H> {
         }
         let r = if ir { self.call_ir(f, &words)? } else { self.call(f, &words)? };
         drop(lent);
-        let p = std::ptr::with_exposed_provenance_mut(r as usize);
         // SAFETY: `f`'s result, an object (its declaration says); nullary functions lend their cached constant.
-        Ok(if nullary { unsafe { Ref::from_raw(p) }.to_owned() } else { unsafe { Obj::from_raw(p) } })
+        Ok(if nullary { unsafe { Ref::from_word(r) }.to_owned() } else { unsafe { Obj::from_word(r) } })
     }
 
     /// [`Rt::call_fn`] of `f`'s IR, not the host's replacement of it: a replacement's path for the cases it leaves to

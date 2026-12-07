@@ -118,7 +118,7 @@ impl<H: Host> Rt<H> {
         for (name, addr, computed) in learned {
             let f = if *addr != 0 && inherited(*addr)
                 // SAFETY: `inherited` guarantees `*addr` is in a permanent image mapped before fork.
-                && let Ok(decl) = unsafe { Ref::from_raw(std::ptr::with_exposed_provenance_mut(*addr)) }.downcast::<IrDecl>()
+                && let Ok(decl) = unsafe { Ref::from_word(*addr as u64) }.downcast::<IrDecl>()
                 && let decl_name = match decl.view() { IrDeclView::Fdecl(x) => x.f(), IrDeclView::Extern(x) => x.f() }
                 && crate::native::encoded_is(name, decl_name)
             {

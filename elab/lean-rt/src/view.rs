@@ -55,34 +55,34 @@ impl Scalar for f32 {
 
 /// The checks of the `rc-check` feature on a read of a constructor with tag `cidx` and `size` object fields.
 #[inline(always)]
-fn checked(o: O, cidx: u8, size: usize) {
+fn checked(r: Ref<'_>, cidx: u8, size: usize) {
     #[cfg(feature = "rc-check")]
     {
-        check_live(o, "view");
-        assert!(!is_scalar(o) && unsafe { tag(o) } == cidx && unsafe { ctor_num_objs(o) } == size,
-            "a view of constructor {cidx} with {size} object fields reads {}", if is_scalar(o) { "a scalar".to_string() } else { format!("tag {}", unsafe { tag(o) }) });
+        check_live(std::ptr::with_exposed_provenance_mut(r.addr()), "view");
+        assert!(!r.is_scalar() && r.tag() == cidx && r.num_objs() == size,
+            "a view of constructor {cidx} with {size} object fields reads {}", if r.is_scalar() { "a scalar".to_string() } else { format!("tag {}", r.tag()) });
     }
-    let _ = (o, cidx, size);
+    let _ = (r, cidx, size);
 }
 
 impl<'a, T> Ref<'a, T> {
     /// Object field `i` of a value built by constructor `cidx` of `size` object fields.
     #[inline(always)]
     pub(crate) unsafe fn obj_field<F>(self, cidx: u8, size: usize, i: usize) -> Ref<'a, F> {
-        checked(self.raw(), cidx, size);
-        unsafe { Ref::from_raw(ctor_get(self.raw(), i)).cast() }
+        checked(self.erase(), cidx, size);
+        unsafe { Ref::from_word(*ctor_objs(std::ptr::with_exposed_provenance_mut(self.addr())).add(i) as u64).cast() }
     }
     /// Word `i` (counting the object fields) of a value built by constructor `cidx`: a `USize` field.
     #[inline(always)]
     pub(crate) unsafe fn usize_field(self, cidx: u8, size: usize, i: usize) -> usize {
-        checked(self.raw(), cidx, size);
-        unsafe { *(ctor_objs(self.raw()).add(i) as *const usize) }
+        checked(self.erase(), cidx, size);
+        unsafe { *(ctor_objs(std::ptr::with_exposed_provenance_mut(self.addr())).add(i) as *const usize) }
     }
     /// The scalar at byte `off` past the first `n` words of a value built by constructor `cidx`.
     #[inline(always)]
     pub(crate) unsafe fn scalar_at<S: Copy>(self, cidx: u8, size: usize, n: usize, off: usize) -> S {
-        checked(self.raw(), cidx, size);
-        unsafe { (ctor_scalar(self.raw(), n, off) as *const S).read_unaligned() }
+        checked(self.erase(), cidx, size);
+        unsafe { (ctor_scalar(std::ptr::with_exposed_provenance_mut(self.addr()), n, off) as *const S).read_unaligned() }
     }
     /// The constructor index of a value of a hosted type (the interpreter's `case`).
     #[inline(always)]
@@ -280,17 +280,17 @@ impl<'a> ClosureView<'a> {
     /// The function's index in the runtime's function table.
     pub fn fun_id(self) -> u32 {
         // SAFETY: a closure's header.
-        unsafe { closure_fun(self.0.raw()) as u32 }
+        unsafe { closure_fun(std::ptr::with_exposed_provenance_mut(self.0.addr())) as u32 }
     }
     /// How many arguments the function takes.
     pub fn arity(self) -> usize {
         // SAFETY: a closure's header.
-        unsafe { closure_arity(self.0.raw()) }
+        unsafe { closure_arity(std::ptr::with_exposed_provenance_mut(self.0.addr())) }
     }
     /// How many of them the closure holds.
     pub fn fixed(self) -> usize {
         // SAFETY: a closure's header.
-        unsafe { closure_fixed(self.0.raw()) }
+        unsafe { closure_fixed(std::ptr::with_exposed_provenance_mut(self.0.addr())) }
     }
     /// Its `i`th held argument, borrowed with the closure.
     pub fn arg(self, i: usize) -> Option<Ref<'a>> {
@@ -329,7 +329,7 @@ impl<'a> Ref<'a, Nat> {
     pub fn to_u64_wrapping(self) -> u64 {
         match self.small() {
             Some(value) => value as u64,
-            None => unsafe { mpz_low_u64(self.raw()) },
+            None => unsafe { mpz_low_u64(std::ptr::with_exposed_provenance_mut(self.addr())) },
         }
     }
 
@@ -338,7 +338,7 @@ impl<'a> Ref<'a, Nat> {
     pub fn to_machine<T: TryFrom<u64>>(self) -> Option<T> {
         let value = match self.small() {
             Some(value) => value as u64,
-            None => unsafe { mpz_to_u64(self.raw()) }?,
+            None => unsafe { mpz_to_u64(std::ptr::with_exposed_provenance_mut(self.addr())) }?,
         };
         T::try_from(value).ok()
     }
@@ -597,10 +597,10 @@ impl Obj<Nat> {
     }
     /// A total `Nat` conversion; values above the scalar range use an mpz object.
     pub fn of_u64(n: u64) -> Self {
-        unsafe { Obj::from_raw(crate::prims::num::mk_nat_u64(n)).cast() }
+        unsafe { Obj::from_word(crate::prims::num::mk_nat_u64(n) as u64).cast() }
     }
     pub fn of_big(n: num_bigint::BigInt) -> Self {
-        unsafe { Obj::from_raw(crate::prims::num::mk_nat(n)).cast() }
+        unsafe { Obj::from_word(crate::prims::num::mk_nat(n) as u64).cast() }
     }
 }
 

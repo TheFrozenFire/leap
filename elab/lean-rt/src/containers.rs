@@ -34,7 +34,7 @@ impl<'a, C: Container> Ref<'a, C> {
     pub fn is_marked_linear(self) -> bool {
         checked(self.erase(), C::KIND);
         // SAFETY: the value is a heap object of `C`'s kind, whose `other` header byte holds the mark.
-        unsafe { is_marked_linear(self.raw()) }
+        unsafe { is_marked_linear(std::ptr::with_exposed_provenance_mut(self.addr())) }
     }
 }
 
@@ -43,7 +43,7 @@ impl<C: Container> Obj<C> {
     pub fn mark_linear(self) -> Self {
         let r = C::unshared(self);
         // SAFETY: `r` is exclusive and of `C`'s kind, whose `other` header byte holds the mark.
-        unsafe { set_linear_mark(r.borrow().raw()) };
+        unsafe { set_linear_mark(std::ptr::with_exposed_provenance_mut(r.borrow().addr())) };
         r
     }
     /// `propagateMark`: the value, marked linear when `src` is.
@@ -61,43 +61,40 @@ impl<T> Container for Array<T> {
     }
 }
 
-/// `a` (consumed) exclusive with room for `extra` more elements. A shared `a` is copied, which `markLinear`'s
-/// check reports.
-///
-/// # Safety
-/// `a` is an array the caller owns one reference to.
-pub unsafe fn exclusive_array(a: O, extra: usize) -> O {
-    #[cfg(feature = "rc-check")]
-    checked(unsafe { Ref::from_raw(a) }, ARRAY);
-    // SAFETY: `a` is an owned array. An exclusive one is moved into a larger cell (its elements' references move with
-    // them, and the old cell is freed with no elements); a shared one is copied, taking a reference to each element,
-    // and the caller's reference released.
-    unsafe {
-        let n = array_size(a);
-        if is_exclusive(a) {
-            if array_cap(a) >= n + extra {
-                return a;
-            }
-            let r = alloc_array(n, (n + extra).max(2 * n + 1));
-            carry_linear_mark(a, r);
-            ptr::copy_nonoverlapping(array_data(a), array_data(r), n);
-            set_array_size(a, 0);
-            free_cell(a);
-            return r;
-        }
-        check_linear(a, "array marked by `Array.markLinear`");
-        let r = copy_array(a, if extra == 0 { n } else { (n + extra).max(2 * n + 1) });
-        dec(a);
-        r
-    }
-}
-
 impl<T> Obj<Array<T>> {
-    /// The array, exclusive, with room for `extra` more elements.
+    /// The array, exclusive, with room for `extra` more elements. A shared array is copied, which `markLinear`'s
+    /// check reports.
     #[inline]
     pub fn reserve(self, extra: usize) -> Self {
-        // SAFETY: an owned array; `exclusive_array` gives one owned array back, with the same elements.
-        unsafe { Obj::from_raw(exclusive_array(self.into_raw(), extra)).cast() }
+        checked(self.borrow().erase(), ARRAY);
+        let n = self.borrow().len();
+        if self.is_exclusive() {
+            let a = self.into_raw();
+            // SAFETY: `a` is an exclusive owned array. If it needs more capacity, its elements' references move into a
+            // larger cell and the old cell is freed empty.
+            return unsafe {
+                let r = if array_cap(a) >= n + extra {
+                    a
+                } else {
+                    let r = alloc_array(n, (n + extra).max(2 * n + 1));
+                    carry_linear_mark(a, r);
+                    ptr::copy_nonoverlapping(array_data(a), array_data(r), n);
+                    set_array_size(a, 0);
+                    free_cell(a);
+                    r
+                };
+                Obj::from_word(r as u64).cast()
+            };
+        }
+        let a: O = std::ptr::with_exposed_provenance_mut(self.borrow().addr());
+        // SAFETY: `a` is a shared array owned by `self`, copied into a fresh exclusive array before `self` drops.
+        let r = unsafe {
+            check_linear(a, "array marked by `Array.markLinear`");
+            let r = copy_array(a, if extra == 0 { n } else { (n + extra).max(2 * n + 1) });
+            Obj::from_word(r as u64).cast()
+        };
+        drop(self);
+        r
     }
     /// The elements of the array, made exclusive, to update in place.
     #[inline]
@@ -105,14 +102,14 @@ impl<T> Obj<Array<T>> {
         // SAFETY: the boxed zero holds the place, unread, while the array is made exclusive (which cannot unwind).
         let a = std::mem::replace(self, unsafe { Obj::scalar(0).cast() }).reserve(0);
         *self = a;
-        let o = self.borrow().raw();
+        let o: O = std::ptr::with_exposed_provenance_mut(self.borrow().addr());
         // SAFETY: the array is exclusive and owned by `self`, and `Obj<T>` is `#[repr(transparent)]` over `O`.
         unsafe { std::slice::from_raw_parts_mut(array_data(o) as *mut Obj<T>, array_size(o)) }
     }
     /// `Array.push`: `v` appended, in place when exclusive.
     pub fn push(self, v: Obj<T>) -> Self {
         let mut a = self.reserve(1);
-        let r = a.borrow().raw();
+        let r: O = std::ptr::with_exposed_provenance_mut(a.borrow().addr());
         // SAFETY: `r` is exclusive with room for one more element, which takes over `v`'s reference.
         unsafe {
             let n = array_size(r);
@@ -143,13 +140,13 @@ impl<T> Obj<Array<T>> {
             return (self, None);
         }
         let mut a = self.reserve(0);
-        let r = a.borrow().raw();
+        let r: O = std::ptr::with_exposed_provenance_mut(a.borrow().addr());
         // SAFETY: `r` is exclusive and non-empty; its last element's ownership moves out as size shrinks.
         let value = unsafe {
             let n = array_size(r) - 1;
             let v = *array_data(r).add(n);
             set_array_size(r, n);
-            Obj::from_raw(v).cast()
+            Obj::from_word(v as u64).cast()
         };
         let _ = &mut a;
         (a, Some(value))
@@ -184,7 +181,7 @@ impl<T> Obj<Array<T>> {
     /// An empty array with room for `capacity` elements.
     pub fn empty_with_capacity(capacity: usize) -> Self {
         // SAFETY: a fresh array of no elements is an `Array T`.
-        unsafe { Obj::from_raw(alloc_array(0, capacity)).cast() }
+        unsafe { Obj::from_word(alloc_array(0, capacity) as u64).cast() }
     }
     /// `Array.replicate n v`.
     pub fn replicate(n: usize, v: Obj<T>) -> Self {
@@ -197,7 +194,7 @@ impl<T> Obj<Array<T>> {
             return self;
         }
         let mut a = self.reserve(n);
-        let r = a.borrow().raw();
+        let r: O = std::ptr::with_exposed_provenance_mut(a.borrow().addr());
         // SAFETY: `r` is exclusive with room for `n` more elements, and `values` is borrowed (so distinct from `r`).
         unsafe {
             let offset = array_size(r);
@@ -229,7 +226,7 @@ impl Container for Str {
         // SAFETY: `s` is an owned shared string, copied at its capacity; the copy takes over.
         unsafe {
             check_linear(s, "string marked by `String.markLinear`");
-            Obj::from_raw(copy_string(s, str_cap(s))).cast()
+            Obj::from_word(copy_string(s, str_cap(s)) as u64).cast()
         }
     }
 }
@@ -243,7 +240,7 @@ unsafe fn copy_string(s: O, capacity: usize) -> O {
     unsafe {
         let r = alloc_string_cap(str_bytes(s), capacity, str_len(s));
         carry_linear_mark(s, r);
-        dec(s);
+        drop(Obj::from_word(s as u64));
         r
     }
 }
@@ -256,7 +253,7 @@ unsafe fn copy_string(s: O, capacity: usize) -> O {
 /// `reserve` is at least its length.
 pub unsafe fn append_bytes(s: O, t: &[u8], n: usize, reserve: usize) -> O {
     #[cfg(feature = "rc-check")]
-    checked(unsafe { Ref::from_raw(s) }, STRING);
+    checked(unsafe { Ref::from_word(s as u64) }, STRING);
     // SAFETY: `r` is exclusive with room for `reserve` more bytes after its contents: `t` overwrites the terminator,
     // a new one follows, and the size and character count grow by `t`'s.
     unsafe {
@@ -285,7 +282,7 @@ impl<'a> Ref<'a, Str> {
     pub fn char_count(self) -> usize {
         checked(self.erase(), STRING);
         // SAFETY: a string records its character count in its header.
-        unsafe { str_len(self.raw()) }
+        unsafe { str_len(std::ptr::with_exposed_provenance_mut(self.addr())) }
     }
 }
 
@@ -294,7 +291,7 @@ impl Obj<Str> {
     fn append(self, t: &str, n: usize, reserve: usize) -> Self {
         // SAFETY: an owned string, and `t` is valid UTF-8 of `n` characters that the caller's borrow keeps outside the
         // owned string (a borrowed argument the IR also passes owned has a second reference, so it is copied first).
-        unsafe { Obj::from_raw(append_bytes(self.into_raw(), t.as_bytes(), n, reserve)).cast() }
+        unsafe { Obj::from_word(append_bytes(self.into_raw(), t.as_bytes(), n, reserve) as u64).cast() }
     }
     /// `String.append`: `t` appended.
     pub fn push_str(self, t: Ref<'_, Str>) -> Self {
@@ -318,15 +315,16 @@ impl Obj<Str> {
     /// reported, as a copy of it is.
     pub fn rebuilt(self, t: &str) -> Self {
         let r = Obj::<Str>::string_of(t);
-        let s = self.into_raw();
-        // SAFETY: `s` is an owned string; `r` is fresh, and takes its mark before the caller's reference is released.
+        let s: O = std::ptr::with_exposed_provenance_mut(self.borrow().addr());
+        let dst: O = std::ptr::with_exposed_provenance_mut(r.borrow().addr());
+        // SAFETY: `s` is an owned string; `r` is fresh, and takes its mark before `self` drops.
         unsafe {
-            if !is_exclusive(s) {
+            if !self.is_exclusive() {
                 check_linear(s, "string marked by `String.markLinear`");
             }
-            carry_linear_mark(s, r.borrow().raw());
-            dec(s);
+            carry_linear_mark(s, dst);
         }
+        drop(self);
         r
     }
 }
@@ -378,7 +376,7 @@ unsafe fn sarray_copy(o: O, cap: usize) -> O {
         let r = alloc_sarray(elem, n, cap.max(n));
         carry_linear_mark(o, r);
         ptr::copy_nonoverlapping(sarray_data(o), sarray_data(r), elem * n);
-        dec(o);
+        drop(Obj::from_word(o as u64));
         r
     }
 }
@@ -399,7 +397,7 @@ impl<'a, E: Elem> Ref<'a, ScalarArray<E>> {
     #[inline(always)]
     pub fn as_slice(self) -> &'a [E] {
         checked_elems::<E>(self.erase());
-        let o = self.raw();
+        let o: O = std::ptr::with_exposed_provenance_mut(self.addr());
         // SAFETY: a scalar array of `E`s holds its size in `E`s at its 8-aligned data, which lives while it is
         // borrowed and changes only through an exclusive owner.
         unsafe { std::slice::from_raw_parts(sarray_data(o) as *const E, array_size(o)) }
@@ -418,7 +416,7 @@ impl<E: Elem> Obj<ScalarArray<E>> {
     /// An empty array with room for `capacity` elements.
     pub fn empty_with_capacity(capacity: usize) -> Self {
         // SAFETY: a fresh scalar array of `E`s with no elements.
-        unsafe { Obj::from_raw(alloc_sarray(size_of::<E>(), 0, capacity)).cast() }
+        unsafe { Obj::from_word(alloc_sarray(size_of::<E>(), 0, capacity) as u64).cast() }
     }
     /// An array of `values`.
     pub fn of_slice(values: &[E]) -> Self {
@@ -426,7 +424,7 @@ impl<E: Elem> Obj<ScalarArray<E>> {
         unsafe {
             let r = alloc_sarray(size_of::<E>(), values.len(), values.len());
             ptr::copy_nonoverlapping(values.as_ptr(), sarray_data(r) as *mut E, values.len());
-            Obj::from_raw(r).cast()
+            Obj::from_word(r as u64).cast()
         }
     }
     /// The array, exclusive, with room for `extra` more elements: a copy grows to at least twice the capacity.
@@ -437,9 +435,9 @@ impl<E: Elem> Obj<ScalarArray<E>> {
         unsafe {
             let (n, cap) = (array_size(o), array_cap(o));
             if is_exclusive(o) && cap >= n + extra {
-                return Obj::from_raw(o).cast();
+                return Obj::from_word(o as u64).cast();
             }
-            Obj::from_raw(sarray_copy(o, if cap >= n + extra { cap } else { (n + extra).max(2 * cap).max(8) })).cast()
+            Obj::from_word(sarray_copy(o, if cap >= n + extra { cap } else { (n + extra).max(2 * cap).max(8) }) as u64).cast()
         }
     }
     /// The elements of the array, made exclusive, to update in place.
@@ -447,14 +445,14 @@ impl<E: Elem> Obj<ScalarArray<E>> {
         // SAFETY: the boxed zero holds the place, unread, while the array is made exclusive (which cannot unwind).
         let a = std::mem::replace(self, unsafe { Obj::scalar(0).cast() }).reserve(0);
         *self = a;
-        let o = self.borrow().raw();
+        let o: O = std::ptr::with_exposed_provenance_mut(self.borrow().addr());
         // SAFETY: the array is exclusive and owned by `self`, which the slice borrows mutably.
         unsafe { std::slice::from_raw_parts_mut(sarray_data(o) as *mut E, array_size(o)) }
     }
     /// `push`: `v` appended, in place when exclusive.
     pub fn push(self, v: E) -> Self {
         let mut a = self.reserve(1);
-        let r = a.borrow().raw();
+        let r: O = std::ptr::with_exposed_provenance_mut(a.borrow().addr());
         // SAFETY: `r` is exclusive with room for one more element.
         unsafe {
             let n = array_size(r);
@@ -483,13 +481,14 @@ impl<E: Elem> Obj<ScalarArray<E>> {
         let doff = dest_off.min(dsz);
         let n = dsz.max(doff + len);
         let d = self.into_raw();
+        let src_ptr: O = std::ptr::with_exposed_provenance_mut(src.addr());
         // SAFETY: `r` is exclusive with room for `n` elements; `src`'s elements are moved with `memmove`, as `src`
         // may be the destination itself, and the size grows to `n`.
         unsafe {
-            let r = if array_cap(d) < n { sarray_copy(d, if exact { n } else { 2 * n }) } else { Obj::from_raw(d).cast::<ScalarArray<E>>().reserve(0).into_raw() };
-            ptr::copy((sarray_data(src.raw()) as *const E).add(src_off), (sarray_data(r) as *mut E).add(doff), len);
+            let r = if array_cap(d) < n { sarray_copy(d, if exact { n } else { 2 * n }) } else { Obj::from_word(d as u64).cast::<ScalarArray<E>>().reserve(0).into_raw() };
+            ptr::copy((sarray_data(src_ptr) as *const E).add(src_off), (sarray_data(r) as *mut E).add(doff), len);
             set_array_size(r, n);
-            Obj::from_raw(r).cast()
+            Obj::from_word(r as u64).cast()
         }
     }
 }
@@ -524,7 +523,7 @@ impl Obj<Int> {
         match v.to_i32() {
             Some(x) => Self::of_i64(x as i64),
             // SAFETY: a big `Int` is a big-number object of its value.
-            None => unsafe { Obj::from_raw(alloc_mpz(v)).cast() },
+            None => unsafe { Obj::from_word(alloc_mpz(v) as u64).cast() },
         }
     }
 }
@@ -605,7 +604,7 @@ impl<T: ExternalKind> Obj<External<T>> {
             drop(unsafe { Box::from_raw(data as *mut T) });
         }
         // SAFETY: an external object of `T`'s kind owning the boxed value, which `finalize` drops.
-        unsafe { Obj::from_raw(alloc_external_owned(T::KIND, Box::into_raw(Box::new(value)) as usize, finalize::<T>)).cast() }
+        unsafe { Obj::from_word(alloc_external_owned(T::KIND, Box::into_raw(Box::new(value)) as usize, finalize::<T>) as u64).cast() }
     }
 }
 
