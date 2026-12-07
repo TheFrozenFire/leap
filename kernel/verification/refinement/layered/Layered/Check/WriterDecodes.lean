@@ -2,6 +2,7 @@ import Layered.Check.WriterInputs
 import Layered.Check.InternName
 import Layered.Terms.Store
 import LeapRefinement.Image.WriterRows
+import Layered.Session.Alloc
 
 /-!
 # The fresh writer's stream decodes to its rows
@@ -47,5 +48,12 @@ def WriterDecodes : Prop :=
     snapshot.encode.encode wi si input (Slice.from [] (by simp)) source w0 = Result.ok (.Ok w) →
     ∃ r, Leap.Image.decode (Leap.Image.formatOf source fp) (Leap.Image.bytesOfL (abs w).bytes) = some r ∧
       Leap.Image.WriterRows input r
+
+/-- The input `snapshot::create` reads the trusted export into (`snapshot.rs:87`) is in no module view: a new input's
+views are idle. -/
+theorem input_new_no_view (hArc : ArcGetMutLaw)
+    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner} {inp : parse.Input}
+    (hnew : parse.Input.new threads = Result.ok inp) : inp.views.current = none :=
+  (Layered.Session.input_new_core hArc hnew).views.current
 
 end Layered.Check
