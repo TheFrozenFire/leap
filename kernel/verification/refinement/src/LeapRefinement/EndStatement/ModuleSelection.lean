@@ -113,8 +113,9 @@ abbrev DependencyPackages : Type := List (ModuleWire.SectionId × SectionSource)
 
 /-- `realizesDependencyCut packages S` (L3): the source's dependency cut is a sequence of items pushed on a fresh
 root; its prefix worlds run from the common seed (`freshT`) to the source's first prefix world; each item is a
-retained step between consecutive worlds; and each replayed item has a morphism from the package of its section into
-the world after it, which takes the package's placement of each of the item's addresses to the item's row. -/
+retained step between consecutive worlds; each replayed item has a morphism from the package of its section into
+the world after it, which places every address of the item, at the item's row; and the dependency addresses are
+exactly the addresses of the items, each at its row's placement with its row. -/
 structure DependencyRealization (fullInd : Bool) (C : CaptureData Nat) (packages : DependencyPackages)
     (S : SectionSource) where
   epoch : Nat
@@ -128,7 +129,12 @@ structure DependencyRealization (fullInd : Bool) (C : CaptureData Nat) (packages
   packaged : ∀ (j : Fin items.length) (b : ReplayBlock Nat), items[j] = .replay b →
     ∃ (P : SectionSource) (φ : Placement → Placement), (b.sectionId, P) ∈ packages ∧
       Nonempty (WMor P.world (worlds j.succ) φ) ∧
-      ∀ r ∈ b.rows, ∀ o, P.sourcePlacement r.address = some o → φ o = r.atReceiver
+      ∀ r ∈ b.rows, ∃ o, P.sourcePlacement r.address = some o ∧ φ o = r.atReceiver
+  depRows : ∀ x, x ∈ S.depDomain ↔ ∃ (j : Fin items.length) (b : ReplayBlock Nat) (r : ReplayRow Nat),
+    items[j] = .replay b ∧ r ∈ b.rows ∧ r.address = x
+  depPlaced : ∀ (j : Fin items.length) (b : ReplayBlock Nat) (r : ReplayRow Nat), items[j] = .replay b →
+    r ∈ b.rows → S.sourcePlacement r.address = some r.atReceiver ∧
+      ∃ sr, S.atRow r.address = some sr ∧ sr.occ = r.atReceiver ∧ sr.row = r.installed
 
 /-- A source's own dependency packages: every package of the list, and the source itself, realizes its dependency
 cut from the list. -/
@@ -149,27 +155,28 @@ one qualified address with itself: addresses carry their section. Two nodes that
 installation; an acquisition and the writer its plan selects; a fixed source and its package of the address's
 section; a package and its package of the address's section. -/
 inductive ForcedEdge {LaterOp : Type → Type} {b : BuildIdentity} (I : ArtifactInterpretation b)
-    {p : EndPrefix LaterOp} {L : List (Acq p)} (selects : Acq p → Product p → Prop)
+    {p : EndPrefix LaterOp} {L : List (Acq p)} (selects : Acq p → Product p → Prop) (R : RootAssignment L)
     (packages : { x : Acq p // x ∈ L } → DependencyPackages) :
     AnchorNode L × ModuleWire.RowAddress → AnchorNode L × ModuleWire.RowAddress → Prop
   | acqs {a a' : Acq p} {x : ModuleWire.RowAddress} {o : Placement} :
-      acqPlacement I a x = some o → acqPlacement I a' x = some o → ForcedEdge I selects packages (.acq a, x) (.acq a', x)
+      acqPlacement I a x = some o → acqPlacement I a' x = some o → ForcedEdge I selects R packages (.acq a, x) (.acq a', x)
   | acqWriter {a : Acq p} {w : Product p} {x : ModuleWire.RowAddress} {o : Placement} :
       acqPlacement I a x = some o → writerPlacement I w x = some o →
-        ForcedEdge I selects packages (.acq a, x) (.writer w, x)
+        ForcedEdge I selects R packages (.acq a, x) (.writer w, x)
   | writers {w w' : Product p} {x : ModuleWire.RowAddress} {o : Placement} :
       writerPlacement I w x = some o → writerPlacement I w' x = some o →
-        ForcedEdge I selects packages (.writer w, x) (.writer w', x)
+        ForcedEdge I selects R packages (.writer w, x) (.writer w', x)
   | select {a : Acq p} {w : Product p} {x : ModuleWire.RowAddress} :
-      selects a w → ForcedEdge I selects packages (.acq a, x) (.writer w, x)
+      selects a w → (acqPlacement I a x).isSome → (writerPlacement I w x).isSome →
+        ForcedEdge I selects R packages (.acq a, x) (.writer w, x)
   | leafPackage {a : { x : Acq p // x ∈ L }} {k : Nat} {sid : ModuleWire.SectionId} {P : SectionSource}
       {x : ModuleWire.RowAddress} :
-      (packages a)[k]? = some (sid, P) → x.sectionId = sid →
-        ForcedEdge I selects packages (.acq a.val, x) (.package a k, x)
-  | packagePackage {a : { x : Acq p // x ∈ L }} {k k' : Nat} {sid : ModuleWire.SectionId} {P : SectionSource}
-      {x : ModuleWire.RowAddress} :
-      (packages a)[k']? = some (sid, P) → x.sectionId = sid →
-        ForcedEdge I selects packages (.package a k, x) (.package a k', x)
+      x ∈ (R a).depDomain → (packages a)[k]? = some (sid, P) → x.sectionId = sid →
+        ForcedEdge I selects R packages (.acq a.val, x) (.package a k, x)
+  | packagePackage {a : { x : Acq p // x ∈ L }} {k k' : Nat} {sidk sid : ModuleWire.SectionId}
+      {Pk P : SectionSource} {x : ModuleWire.RowAddress} :
+      (packages a)[k]? = some (sidk, Pk) → x ∈ Pk.depDomain → (packages a)[k']? = some (sid, P) → x.sectionId = sid →
+        ForcedEdge I selects R packages (.package a k, x) (.package a k', x)
 
 /-- The fixed source at a node, if it has one: an outside root's, or one of its packages. -/
 noncomputable def AnchorNode.source {LaterOp : Type → Type} {p : EndPrefix LaterOp} {L : List (Acq p)}
@@ -183,39 +190,26 @@ noncomputable def AnchorNode.source {LaterOp : Type → Type} {p : EndPrefix Lat
 def seedHead (W : TWorld) : Head W.ζ (.inductive PUnit.sig) :=
   (Head.here : Head punitSigs (.inductive PUnit.sig)).map W.pre.sigs
 
-/-- The entry and decoration of the head of a role of `A`, under the renaming `ρ`, as `B` has them at its image. -/
-def RoleEntryAgrees (A B : TWorld) (ρ : HeadRen A.ζ B.ζ) : RoleCoord (ζ := A.ζ) → Prop
-  | .const _ _ η => B.E.get (ρ.apply η) = Layered.Check.entryMapHead ρ (A.E.get η)
-  | .ind η _ | .ctor η _ _ | .recr η _ =>
-    B.E.get (ρ.apply η) = Layered.Check.entryMapHead ρ (A.E.get η) ∧
-      B.indDecor (ρ.apply η) = (A.indDecor η).map (Layered.Check.indBlockDecorMapHead ρ)
-  | .quotTy η | .quotMk η | .quotLift η | .quotInd η => B.E.get (ρ.apply η) = Layered.Check.entryMapHead ρ (A.E.get η)
-
-/-- The entry and decoration of the head of a role of `A` read the same under two renamings. -/
-def RoleEntryStable (A B : TWorld) (ρ ρ' : HeadRen A.ζ B.ζ) : RoleCoord (ζ := A.ζ) → Prop
-  | .const _ _ η => Layered.Check.entryMapHead ρ' (A.E.get η) = Layered.Check.entryMapHead ρ (A.E.get η)
-  | .ind η _ | .ctor η _ _ | .recr η _ =>
-    Layered.Check.entryMapHead ρ' (A.E.get η) = Layered.Check.entryMapHead ρ (A.E.get η) ∧
-      HEq ((A.indDecor η).map (Layered.Check.indBlockDecorMapHead (E₂ := B.E) ρ'))
-        ((A.indDecor η).map (Layered.Check.indBlockDecorMapHead (E₂ := B.E) ρ))
-  | .quotTy η | .quotMk η | .quotLift η | .quotInd η => Layered.Check.entryMapHead ρ' (A.E.get η) = Layered.Check.entryMapHead ρ (A.E.get η)
-
-/-- `agreesAt` (L3): two fixed sources agree at an anchored address `x`, against the addresses `D` their component
-forces between them: a renaming of the first world into the second fixes the seed, maps every role at an address of
-`D` to the second source's role there, and at `x` the two rows are one relocated row, and the entry, decoration,
-ledger role and the prerequisites the entry names agree under it. The renaming is exact on what the entry reads:
-every renaming that agrees with it on the seed and on the roles of `D` reads the entry and decoration at `x` alike. -/
+/-- `agreesAt` (L3): two fixed sources agree on the addresses `D` their component joins between them, at the anchor
+`x`. A common environment over the matched heads maps injectively into both worlds (`EnvMap`, with decorations), its seed to both
+seeds; every head of it is the seed or the head of a role at an address of `D`; at every address of `D` the two
+sources have a role or neither does, the two being the images of one common role; and at `x` the two rows are one
+relocated row. The entry of each matched head is so written over matched heads only, and the ledger and the
+prerequisites an entry names (the `Eq` of a quotient) are carried by the roles and `EnvMap`. -/
 def AgreesAt (A B : SectionSource) (D : ModuleWire.RowAddress → Prop) (x : ModuleWire.RowAddress) : Prop :=
-  ∃ ρ : HeadRen A.world.ζ B.world.ζ,
-    ρ.apply (seedHead A.world) = seedHead B.world ∧
-    (∀ y rc, D y → A.role y = some rc → B.role y = some (Layered.Check.roleCoordMapHead ρ rc)) ∧
-    (∀ ra rb, A.atRow x = some ra → B.atRow x = some rb → ∃ ρr, RowPlaced ra.cells rb.cells ρr ra.row rb.row) ∧
-    ∀ rc, A.role x = some rc →
-      RoleEntryAgrees A.world B.world ρ rc ∧
-      ∀ ρ' : HeadRen A.world.ζ B.world.ζ, ρ'.apply (seedHead A.world) = seedHead B.world →
-        (∀ y rc', D y → A.role y = some rc' →
-          Layered.Check.roleCoordMapHead ρ' rc' = Layered.Check.roleCoordMapHead ρ rc') →
-        RoleEntryStable A.world B.world ρ ρ' rc
+  ∃ (ζ₀ : Sigs) (E₀ : Env ζ₀) (decor₀ : ∀ {ι : IndSig} (η : Head ζ₀ (.inductive ι)), Option (IndBlockDecor E₀ η))
+    (i : HeadRen ζ₀ A.world.ζ) (ρ : HeadRen ζ₀ B.world.ζ) (s₀ : Head ζ₀ (.inductive PUnit.sig)),
+    i.Injective ∧ ρ.Injective ∧ Layered.Check.EnvMap E₀ A.world.E i ∧ Layered.Check.EnvMap E₀ B.world.E ρ ∧
+    (∀ {ι : IndSig} (η : Head ζ₀ (.inductive ι)),
+      A.world.indDecor (i.apply η) = (decor₀ η).map (Layered.Check.indBlockDecorMapHead i) ∧
+      B.world.indDecor (ρ.apply η) = (decor₀ η).map (Layered.Check.indBlockDecorMapHead ρ)) ∧
+    i.apply s₀ = seedHead A.world ∧ ρ.apply s₀ = seedHead B.world ∧
+    (∀ {sig : Sig} (η : Head ζ₀ sig), (i.apply η).position = (seedHead A.world).position ∨
+      ∃ y rc, D y ∧ A.role y = some rc ∧ rc.entryIndex = (i.apply η).position) ∧
+    (∀ y, D y → ((A.role y).isNone ↔ (B.role y).isNone) ∧
+      ∀ rc, A.role y = some rc → ∃ rc₀, rc = Layered.Check.roleCoordMapHead i rc₀ ∧
+        B.role y = some (Layered.Check.roleCoordMapHead ρ rc₀)) ∧
+    ∀ ra rb, A.atRow x = some ra → B.atRow x = some rb → ∃ ρr, RowPlaced ra.cells rb.cells ρr ra.row rb.row
 
 /-- The writers a plan selects for its acquisitions. -/
 def SectionPlan.Selects {LaterOp : Type → Type} {p : EndPrefix LaterOp} {NeedsAt : Product p → List (Acq p)} :
@@ -233,7 +227,7 @@ def SharedDependenciesAgree {LaterOp : Type → Type} {b : BuildIdentity} (I : A
   ∃ packages : { x : Acq p // x ∈ unionLeaves plans } → DependencyPackages,
     (∀ a, PackagesRealize fullInd C (packages a) (R a)) ∧
     let selects : Acq p → Product p → Prop := fun a w => ∃ a₀ h, (plans a₀ h).Selects a w
-    let joined := Relation.EqvGen (ForcedEdge I selects packages)
+    let joined := Relation.EqvGen (ForcedEdge I selects R packages)
     ∀ (n m : AnchorNode (unionLeaves plans)) (A B : SectionSource) (x : ModuleWire.RowAddress),
       n.source R packages = some A → m.source R packages = some B → joined (n, x) (m, x) →
       AgreesAt A B (fun y => joined (n, y) (m, y)) x

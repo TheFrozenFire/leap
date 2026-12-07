@@ -132,9 +132,14 @@ def EncodesSection (sid : SectionId) (bytes : WireBytes) (S : SectionSource) : P
       sr.safeRecord = decide sr.row.Safe ∧
       (if sr.row.Safe then SourceRealizesRow S x else S.role x = none)
 
+/-- The qualified section of an import: its module's name and toolchain and the digest it was given. An acquisition
+(`EndEvent.acquisition`, `ModuleGraph.lean:340`) and the journal's acquisition record both carry the event's digest
+argument. -/
+def importSectionId (arg : ModuleArg) (digest : Digest) : SectionId := ⟨arg.«name», arg.toolchain, digest⟩
+
 /-- The qualified section of an acquisition. -/
 def Acq.sectionId {LaterOp : Type → Type} {p : EndPrefix LaterOp} (a : Acq p) : SectionId :=
-  ⟨a.value.arg.«name», a.value.arg.toolchain, a.value.expected⟩
+  importSectionId a.value.arg a.value.expected
 
 /-- The qualified section of a product. -/
 def Product.sectionId {LaterOp : Type → Type} {p : EndPrefix LaterOp} (w : Product p) : SectionId :=

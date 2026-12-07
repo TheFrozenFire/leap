@@ -162,9 +162,8 @@ noncomputable def displayN (views : ViewData) (key : U32) : Nat := by
   classical
   exact if h : ∃ d, lookupU32Key views.copy_of key = Result.ok (some d) then (Classical.choose h).val else key.val
 
-/-- The qualified section of an acquisition. -/
-def AcquisitionRecord.sectionId (a : AcquisitionRecord) : ModuleWire.SectionId :=
-  ⟨a.arg.«name», a.arg.toolchain, a.digest⟩
+/-- The qualified section of an acquisition record. -/
+def AcquisitionRecord.sectionId (a : AcquisitionRecord) : ModuleWire.SectionId := importSectionId a.arg a.digest
 
 open ModuleWire in
 /-- The replay blocks of an acquisition from its decoded directory: block `bi` of the directory, its members at
@@ -263,7 +262,8 @@ noncomputable def entrySection (e : parse.artifact.Installed) : Option ModuleWir
   (strToUTF8? e.«name»).map fun n => ⟨n, digestAtReturn e.toolchain, digestAtReturn e.hash⟩
 
 /-- The installed key of a dependency declaration address in view data `views`: the key at the address's index of
-the registered module whose section is the address's. -/
+the registered module whose section is the address's. At most one registered module has a given section: a module
+of a name already entered is refused (`parse/views.rs:182-184`), and the section carries the name. -/
 noncomputable def registryKey (views : ViewData) (x : ModuleWire.RowAddress) : Option U32 := by
   classical
   exact if h : ∃ (m : U32) (e : parse.artifact.Installed) (k : U32), registryEntry views m = some e ∧
@@ -280,7 +280,11 @@ noncomputable def receiverDeltaN (pred : Leap.EndStatement.ModuleHistory) (a : A
   classical
   let cut := (moduleHistoryN (.imported pred a ([] : List SubmittedRecord))).cut
   let byKey : Nat → Option Placement := fun k => ((cut.rows id).find? (·.row.name = k)).map (·.occ)
-  let depKey : ModuleWire.RowAddress → Option Nat := fun x => (registryKey a.views x).map (·.val)
+  let deps : List ModuleWire.SectionId := match manifestDependencies a.bytes with
+    | some (direct, sparse) => direct ++ sparse
+    | none => []
+  let depKey : ModuleWire.RowAddress → Option Nat := fun x =>
+    if x.sectionId ∈ deps then (registryKey a.views x).map (·.val) else none
   exact
   { blocks := (acquisitionN a).blocks
     place := fun x =>
@@ -300,25 +304,37 @@ noncomputable def journalAfter {LaterOp : Type → Type} {b : BuildIdentity} (I 
     (p : EndPrefix LaterOp) (idx : Nat) : ModuleJournal :=
   (moduleScan I (p.take (idx + 1))).1
 
-/-- The physical placement of a declaration address at a cut whose view data is `views`: the cut's row at the key
-the registry gives the address. -/
-noncomputable def physicalPlacement (cut : ModuleCut Nat) (views : ViewData) (x : ModuleWire.RowAddress) :
-    Option Placement :=
-  (registryKey views x).bind fun k => ((cut.rows id).find? (·.row.name = k.val)).map (·.occ)
+/-- Section `sid` is registered in `views` as module `m` or one of its transitive direct imports. -/
+inductive InRegistryClosure (views : ViewData) : U32 → ModuleWire.SectionId → Prop
+  | self {m : U32} {e : parse.artifact.Installed} {sid : ModuleWire.SectionId} :
+      registryEntry views m = some e → entrySection e = some sid → InRegistryClosure views m sid
+  | dep {m d : U32} {e : parse.artifact.Installed} {sid : ModuleWire.SectionId} :
+      registryEntry views m = some e → d ∈ e.direct.val → InRegistryClosure views d sid →
+        InRegistryClosure views m sid
+
+/-- The physical placement of a declaration address at a cut whose view data is `views`, for module `m`: when the
+address is a declaration of `m`'s section or of a section in its transitive imports, the cut's row at the key the
+registry gives the address. -/
+noncomputable def physicalPlacement (cut : ModuleCut Nat) (views : ViewData) (m : U32) (x : ModuleWire.RowAddress) :
+    Option Placement := by
+  classical
+  exact if x.table = .decl ∧ InRegistryClosure views m x.sectionId then
+    (registryKey views x).bind fun k => ((cut.rows id).find? (·.row.name = k.val)).map (·.occ)
+  else none
 
 /-- The physical placement of an address at an acquisition's receiver, after the import. -/
 noncomputable def acqPlacement {LaterOp : Type → Type} {b : BuildIdentity} (I : ArtifactInterpretation b)
     {p : EndPrefix LaterOp} (a : Acq p) (x : ModuleWire.RowAddress) : Option Placement :=
   match ((journalAfter I p a.event).segments a.value.input).getLast? with
   | some seg => physicalPlacement (moduleHistoryN (.imported seg.pred seg.acquisition ([] : List SubmittedRecord))).cut
-      seg.acquisition.views x
+      seg.acquisition.views a.value.arg.index x
   | none => none
 
 /-- The physical placement of an address at a product's producing cut, after the commit. -/
 noncomputable def writerPlacement {LaterOp : Type → Type} {b : BuildIdentity} (I : ArtifactInterpretation b)
     {p : EndPrefix LaterOp} (w : Product p) (x : ModuleWire.RowAddress) : Option Placement :=
   match (journalAfter I p w.event).products w.event, p[w.event].post.inputs w.value.input with
-  | some (_, cut), some inp => physicalPlacement (moduleHistoryN cut).cut inp.views x
+  | some (_, cut), some inp => physicalPlacement (moduleHistoryN cut).cut inp.views w.value.arg.index x
   | _, _ => none
 
 end Leap.EndStatement
