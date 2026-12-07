@@ -207,6 +207,7 @@ fn build_with(
         tail.extend(only.iter().cloned());
         (head, tail)
     }) };
+    eprintln!("dispatch startup begin {:.6}", recovery::mono());
     let mut startup = crate::instr::count_with_workers();
     let mut startup_cycles = crate::instr::cycles_with_workers();
     // The lanes' parent starts no thread, kernel worker or memory sampler: each lane starts its own after the fork.
@@ -222,6 +223,7 @@ fn build_with(
     let dependency_start = crate::instr::count_with_workers();
     let mut kernel_setup = dependency_start - kernel_start;
     eprintln!("kernel base loaded: {:.3} G instructions (setup)", kernel_setup as f64 / 1e9);
+    eprintln!("dispatch startup kernel-started {:.6}", recovery::mono());
     let mut phase = crate::instr::raw();
     // A probe builds its module from source, over the set below it.
     let (mut set, mut layout) = match inputs {
@@ -365,6 +367,7 @@ fn build_with(
     }
     crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images, parser_bootstrap.is_some() || toolchain);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
+    eprintln!("dispatch startup snapshot-prepared {:.6}", recovery::mono());
     let i0 = crate::instr::raw();
     phase = i0;
     let mut m = crate::load_with_artifacts(snap.to_str().expect("a path in UTF-8"), &set.dir.join("artifacts"));
@@ -551,6 +554,7 @@ fn build_with(
     startup_phase("parser binding", &mut phase);
     let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
+    eprintln!("dispatch startup loaded {:.6}", recovery::mono());
     // Held to the end of the build, as the dependency snapshot's lease is.
     let bootstrap_lease = kernel_worker.is_ok().then(|| prepare_dependencies(&mut cx, &set, cache_source));
     startup_phase("dependencies' kernel image", &mut phase);
