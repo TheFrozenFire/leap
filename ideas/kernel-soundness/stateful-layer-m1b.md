@@ -5,7 +5,7 @@
 This file is the complete paper plan for Milestone 1b of [stateful-layer-plan.md](stateful-layer-plan.md) §4: proving in `Metalean` that the equation schemas checked by `kernel/src/native.rs` entail the defining equations on numerals for all 14 binary `Nat` operations (`add`, `sub`, `mul`, `pow`, `div`, `mod`, `gcd`, `beq`, `ble`, `land`, `lor`, `xor`, `shiftLeft`, `shiftRight`). It refines [host-theory.md](host-theory.md) in three ways:
 
 1. **Abstract row-list interface** (§1): stated as a judgment over an abstract row list `rs : List Row` and any well-formed `Metalean` environment `E : Env ζ` denoting `rs`, independent of `BindingTable`/`World` and independent of Gregor's §3.6 decision 1 (judgments vs evaluator in `K`). Specializing to `K.Sound` or to `WorldAgreesC.nativeSound` (`NativeField`) is a short wrapper (§1.4).
-2. **Complete term-by-term audit** (§0, §4–§6): all 18 schema families (127 schema instances across 19 rows in `native.rs`, including the 22 + 4 + 4 + 13 = 43 schemas of `fix`, `unfolds_to_fix`, `gcd`, and `bitwise` that [host-theory.md](host-theory.md):285 only checked by list) are compared term-by-term against `FA` and verified sufficient.
+2. **Complete term-by-term audit** (§0, §4–§6): all 17 `*Sch` schema structures (19 rows in §6.1, with `PowerSch` and `DecSch` instantiated twice each; 127 schema instances across `native.rs`, including the 22 + 4 + 4 + 13 = 43 schemas of `fix`, `unfolds_to_fix`, `gcd`, and `bitwise` that [host-theory.md](host-theory.md):285 only checked by list) are compared term-by-term against `FA` and verified sufficient.
 3. **Transcribable Lean text** (§1–§5): exact Lean definitions for all builders, telescopes, substitution lemmas, schema structures, and named evaluation lemmas, with paper proofs naming every `Metalean` rule used. The text has not been compiled.
 
 ---
@@ -185,9 +185,9 @@ structure ReservedNatBool (P : Pred) where
 ```
 
 From `R : ReservedNatBool P`:
-- `R.peano` constructs `Peano P.E` via `peano_of_typing P.wf` (§2.4), with `nat`, `zero`, `succ` from `R.natTyped`.
+- `R.peano` constructs `Peano P.E` via `peano_of_typing P.wf` (§2.4), with `nat`, `zero`, `succ` from `R.natTyped` (exported with `ReservedNatBool.peano_heads` stating that `R.peano.{nat,zero,succ}` are the `roleHead`s of `R.natRows`).
 - **Who discharges `natTyped` (and `ReservedNatBool P`):** Milestone 1a, via a lemma `reserved_nat_typed` from `P.denotes` (`RowsDenote`) at the rows named `Nat`, `Nat.zero`, `Nat.succ` (and `Bool`, `Bool.false`, `Bool.true` when present). The model's reserved-name check (`builtins::validate`, `builtins.rs:171–175, 195–203`) enforces that reserved rows have their canonical shapes and are safe (depending on reserved rows being safe, the kernel option decided for finding C, so they live in the logical environment `P.E`), from which the two constructors' head terms are typed by `Defeq.ctorDF` (the exact step of [inductive-theory.md](inductive-theory.md) §11 item 5, "Nat").
-- `R.bools : Option (Bools P.E)` is `some ⟨bool, ff, tt⟩` when `R.boolRows = some (rB, rF, rT)` and `none` otherwise.
+- `R.bools : Option (Bools P.E)` is `some ⟨bool, ff, tt⟩` when `R.boolRows = some (rB, rF, rT)` and `none` otherwise (exported with `ReservedNatBool.bools_heads` stating that those heads are the `roleHead`s of `rB`, `rF`, `rT`).
 
 Given a row `rOp ∈ P.rows` with `roleHead P.E P.ρ rOp [] = some hOp`, **a verified schema certificate over `P`** is `VerifiedClosed R.peano R.bools op hOp` (defined identically to `Verified` in §5.5, with `ClosedCheck` in place of `Inst`, or directly `Verified` via `inst_of_closed`, §2.3). The top-level theorem of Milestone 1b is:
 
@@ -220,7 +220,7 @@ theorem native_row_sound (P : Pred) (R : ReservedNatBool P)
 
 - **If `K` states checks as calculus judgments (§3.6 decision 1, recommended):** `K.Sound` supplies `P : Pred` for the rows before each check, and Milestone 1a's `reserved_nat_typed` supplies `R : ReservedNatBool P` from `P.denotes` whenever `Nat` is installed. Whenever a check or query uses a native `Nat` operation at row `rOp`, Milestone 3's simulation of `native::authorized` (using the `Layered/Check/Verifier*.lean` files already on trunk `4a07cef17c`, see §6.3) produces `VerifiedClosed R.peano R.bools op hOp` directly from the returned `Verifier::holds` calls; `native_row_sound` yields `OpEq` and its lifted `Defeq` in any context `Γ`.
 - **If `K` ran an evaluator:** `K`'s evaluator invokes native arithmetic only after checking the same schemas; soundness of `K`'s native evaluation step calls `native_row_sound` on the exact same `Pred` and `ReservedNatBool P` (from 1a).
-- **Specialization to `WorldAgreesC.nativeSound` (`NativeField W E B` in [host-theory.md](host-theory.md) §2, §4.4):** instantiate `Row := U32`, `P.rows` := the domain of safe rows of `W`, `roleHead E B n ls := B.resolve n >>= B.coord >>= (denoteCoord E B · ls)`. The `natTyped` fields come from the reserved-`Nat` clause of `reservedBuiltins` (`Layered/Nbe/Motives.lean:890–893`, *read*), and `litN E B k = some (R.peano.lit k)` by induction on `k` from `litC E B \`Nat.zero [] = some R.peano.zero` and `litC E B \`Nat.succ [] = some R.peano.succ` (`EndStatement/Syntax.lean:524–530`). Then `nativeField_of_row_sound` is a 15-line case split on `NativeResult W op x y r` (`Layered/Nbe/Judgments.lean:323–342`), exactly as in [host-theory.md](host-theory.md) §4.4.
+- **Specialization to `WorldAgreesC.nativeSound` (outside milestone 1b — belongs to the `Layered` / Milestone 3 bridge, since `Model` must not import `Layered`):** instantiate `Row := U32`, `P.rows` := the domain of safe rows of `W`, `roleHead E B n ls := B.resolve n >>= B.coord >>= (denoteCoord E B · ls)`. The `natTyped` fields come from the reserved-`Nat` clause of `reservedBuiltins` (`Layered/Nbe/Motives.lean:890–893`, *read*), and `litN E B k = some (R.peano.lit k)` by induction on `k` from `litC E B \`Nat.zero [] = some R.peano.zero` and `litC E B \`Nat.succ [] = some R.peano.succ` (`EndStatement/Syntax.lean:524–530`). Then `nativeField_of_row_sound` is a 15-line case split on `NativeResult W op x y r` (`Layered/Nbe/Judgments.lean:323–342`), exactly as in [host-theory.md](host-theory.md) §4.4.
 
 ---
 
@@ -1148,7 +1148,7 @@ inductive Verified {ζ : Sigs} {E : Env ζ} (P : Peano E) (Bl : Option (Bools E)
       BitsSch P B L F X Bh fn op.bitsTable → Verified P Bl op h
 ```
 
-`VerifiedClosed` is the identical inductive with `ClosedCheck`-valued copies of the 18 family structures (`AddSchC`, …, `BitsSchC`); `verified_of_closed (hE : EnvWF E) : VerifiedClosed P Bl op h → Verified P Bl op h` maps every schema field through `inst_of_closed hE` (§2.3) by structural induction on `VerifiedClosed`.
+`VerifiedClosed` is the identical inductive with `ClosedCheck`-valued copies of the 17 `*Sch` structures (`AddSchC`, …, `BitsSchC`, parameterized uniformly over `SchemaPred ζ`); `verified_of_closed (hE : EnvWF E) : VerifiedClosed P Bl op h → Verified P Bl op h` maps every schema field through `inst_of_closed hE` (§2.3) by structural induction on `VerifiedClosed`.
 
 **Theorem `verified_eq`:** `Verified P Bl op h → OpEq P Bl op h`.
 *Proof.* Structural induction on `Verified`, dispatching each of the 12 constructors to the corresponding named lemma of §§5.1–5.4 (`add_eval`, `sub_eval`, `mul_eval`, `pow_eval`, `shl_eval`, `shr_eval`, `beq_eval`, `ble_eval`, `div_eval`, `mod_eval`, `gcd_eval`, and `land_eval`/`lor_eval`/`xor_eval` by cases on `op = .land ∨ op = .lor ∨ op = .xor`). Note that `Bl = some B` uniquely extracts `B` from the `Option` in the recursive `OpEq` hypotheses for `.beq` and `.ble`. ∎
@@ -1159,7 +1159,7 @@ inductive Verified {ζ : Sigs} {E : Env ζ} (P : Peano E) (Bl : Option (Bools E)
 
 ## 6. Complete schema audit table, file layout, and size estimate
 
-### 6.1 Term-by-term inventory of all 18 schema families
+### 6.1 Term-by-term inventory of all 17 `*Sch` structures (19 table rows)
 
 Every row below was checked term-by-term against `f7b82d7bdb:kernel/src/native.rs` and `4a07cef17c:Metalean/Checker/Fast/Acceleration/` (*read*).
 
@@ -1185,7 +1185,7 @@ Every row below was checked term-by-term against `f7b82d7bdb:kernel/src/native.r
 | 18 | `EuclidSch` | 4 | `:1758–1800` | `Gcd.lean:83–109` | Exact match modulo black-box `prf` (all 4 used) |
 | 19 | `BitsSch` | 13 | `:1890–1975` | `Bitwise.lean:159–213`, `Structure.lean:337–342` | Exact match modulo black-box `proof` (all 13 used) |
 
-Total distinct schema definitions across the 19 rows (18 families, `PowerSch` instantiated twice and `DecSch` twice): **127** schema instances (counting `DiteSch`/`DecBoolSch`/`FuelSch`/`FixSch` once each). Zero mismatches, zero missing schemas.
+Total distinct schema definitions across the 19 rows (17 `*Sch` structures, with `PowerSch` instantiated twice and `DecSch` twice): **127** schema instances (counting `DiteSch`/`DecBoolSch`/`FuelSch`/`FixSch` once each). Zero mismatches, zero missing schemas.
 
 ### 6.2 Proposed Lean module layout and refined size estimate
 
@@ -1199,7 +1199,7 @@ Everything in Milestone 1b depends **only** on `Metalean` (zero dependency on Ae
 | `Native/PrimRec.lean` | `AddSch`, `SubSch`, `PowerSch`, `ShlSch`, `ShrSch`, `BeqSch`, `BleSch`, and `add_eval`..`ble_eval` (§5.1–§5.3) | ~220 |
 | `Native/FuelRec.lean` | `FuelHeads`, `RecHeads`, `FuelSch`, `RecSch`, `RecComputes`, `ModSch`, `fuel_go_eval`, `fuel_entry_eval`, `div_eval`, `mod_eval` (§4.2, §5.2) | ~320 |
 | `Native/NatFix.lean` | `FixHeads`, `FixSch`, `UnfoldSch`, `BodyEval`, `fix_cdite_reduce`..`fix_eval` (§4.3) | ~420 |
-| `Native/Ops.lean` | `EuclidHeads`, `EuclidSch`, `BitsHeads`, `BitsSch`, `euclid_body_eval`, `gcd_eval`, `bits_body_eval`, `land_eval`/`lor_eval`/`xor_eval`, `Verified`, `VerifiedClosed`, `verified_eq`, `native_row_sound`, `nativeField_of_row_sound` (§5.3–§5.5, §1.4) | ~400 |
+| `Native/Ops.lean` | `EuclidHeads`, `EuclidSch`, `BitsHeads`, `BitsSch`, `euclid_body_eval`, `gcd_eval`, `bits_body_eval`, `land_eval`/`lor_eval`/`xor_eval`, `Verified`, `VerifiedClosed`, `verified_eq`, `native_row_sound` (§5.3–§5.5, §1.3) | ~400 |
 | **Total** | **Complete Milestone 1b** | **~1,800–2,100 lines** |
 
 *(Refines [stateful-layer-plan.md](stateful-layer-plan.md) §4's Milestone 1b estimate: instead of 1,500–2,500 lines using `AccelVerify` + 7 new ops, the uniform schema approach covers all 14 ops cleanly in ~1,800–2,100 lines with direct mechanical transcription from `FA`.)*

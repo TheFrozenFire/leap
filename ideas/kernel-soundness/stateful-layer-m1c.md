@@ -100,49 +100,160 @@ inductive T : Type
 
 With this relaxation in `Metalean` and the `axEnv` + `famAxTarget_to_noRec` route, N4 and N5 are now argued step by step in section 5; no lemma of this plan remains stated only or open.
 
-## 1. The interface: a judgment over an abstract row list
+## 1. The interface: behind `Model.Inductive`
 
-The arm is stated against four objects that milestone 1a defines. It uses nothing else of `K`, so it is the same theorem whether the model's checks are judgments or the results of an evaluator.
+Milestone 1a (`6204f4b7d8`, [stateful-layer-m1a.md](stateful-layer-m1a.md) §6.1) encapsulates the inductive arm behind `Model.Inductive` with four declarations (`BlockRows`, `BlockCheckEv`, `extendBlock`, `extendBlock_rows`) over `Model.Pred`, `Model.BlockDecl`, `Model.Row`, `Model.Roles`, `Model.Reads`, `Model.RowsDenote`, and `Model.ReservedOK`, so replacing `Model/Inductive.lean` in milestone 1c requires zero edits to `Model/Step.lean`.
 
-| From 1a | What 1c uses of it |
+| From 1a (`6204f4b7d8`) | What 1c uses of it |
 |---|---|
-| `Term`, `Row`, `BlockDecl` | Abstract trees over structural names; a row (name, universe parameters, type, kind, flags); a block as submitted (universe parameters, parameter count, formers and constructors with their types, the safety flag). |
-| `Roles ζ` | A finite map from row names to the head and role the row has in an environment of signature `ζ` (a former, a constructor, a recursor of an inductive head; a constant; a quotient member). |
-| `Reads E ρ Γ t e` | The tree `t` reads as the expression `e` of `E` in context `Γ` through the roles `ρ`. It is `ExprDenotes` (`EndStatement/Syntax.lean:613-676`) with cells replaced by the tree itself. |
-| `RowsDenote E ρ rows` | Every row is bound by `ρ`, its type has a typed reading, and its head term is typed at that reading; a constructor row and a recursor row also carry the clauses of IT 11, items 1 and 6 (field exchange, rules, projection motives). |
+| `Term`, `Row`, `IndDecl`, `BlockDecl` | Abstract trees over structural names; rows (name, universe parameters, type, kind, flags); a submitted block (`params : Nat`, `types : List IndDecl`). |
+| `Roles E pre`, `Reads E R ρ`, `ProjTeleOK` | Role map from row names to `RoleCoord` and inductive decorations; tree readings and projection certificates. |
+| `RowsDenote E ρ rows`, `Pred` | Well-formed environment `E` over `pre : Env.Prefix punitEnv E` with `wf : EnvWF E`, `denotes : RowsDenote E ρ rows` (including `nodup`, `canonicalEq`, `reserved` with `quot`/`quotMk`, `propProj`, `axioms` with `Reads` witness), and `supported : ForallEnv SetSupported pre`. |
+| `ReservedOK`, `IsGeneratedRecName`, `FreshName` | Reserved-name shape validation (`Model/Reserved.lean`), generated recursor name predicate, and freshness (`Model/Syntax.lean`). |
+| `cone`, `Renaming`, `RecStable`, `Hosts` | Host-parametric `Checks` (`Model/Host.lean`, `Model/Step.lean`). |
+
+### 1.1 Safety switch, freshness (`BlockFresh`), and layouts (`BlockLayoutPos`, `BlockUnsafeLayout`, `BlockRows`)
+
+At `origin/main` `c7dcbc5f0e`, `inductive.rs` sets `unsafe_ = inds[0].d.unsafe_` (`:752`, *read*) and rejects any former (`check_ind_metadata`, `:923-927`, *read*) or constructor (`check_ctor_params`, `:945`, *read*) whose safety flag disagrees. Define:
 
 ```lean
-/-- A predecessor: a well-formed environment and the rows that denote it. -/
-structure Pred where
-  ζ : Sigs
-  E : Env ζ
-  wf : EnvWF E
-  rows : List Row
-  ρ : Roles ζ
-  denotes : RowsDenote E ρ rows
-
-/-- The layout of an accepted block: which rows it installs. Syntax only. -/
-def BlockLayout (rows₀ : List Row) (b : BlockDecl) (reg : Registry) (rs : List Row) : Prop
-
-/-- The block's checks, as judgments in the three worlds of IT 2 over one predecessor. -/
-structure BlockEv (P : Pred) (b : BlockDecl) (reg : Registry) : Type
-
-theorem block_wf (P : Pred) {b reg rs} (hlay : BlockLayout P.rows b reg rs) (ev : BlockEv P b reg) :
-    ∃ (ι : IndSig) (I : Inductive P.ζ ι) (ρ' : Roles (P.ζ.snoc (.inductive ι))),
-      InductiveBlockWF P.E I ∧
-      RolesExtend P.ρ ρ' rs ∧                                -- old names keep their roles, mapped; the new rows are bound at `.here`
-      RowsDenote (P.E.snoc (.inductive I)) ρ' (P.rows ++ rs) ∧
-      NoNewAxiom rs
-
-theorem block_supported (P : Pred) {b reg rs} (hlay : BlockLayout P.rows b reg rs) (ev : BlockEv P b reg) :
-    Entry.SetSupported P.E (.inductive (blockOf P b reg ev))
+def BlockDecl.isUnsafe (b : BlockDecl) : Bool :=
+  b.types.any (·.unsafeFlag)
 ```
 
-`blockOf` is the block of IT 7.1, a function of the evidence. `block_wf` is used at every denoting predecessor: the model's `Checks` for a block is `∀ P, P.rows = (the rows before the block) → Nonempty (BlockEv P b reg)`, which is the form "stated for every well-formed environment the entries before the declaration denote" of the plan's section 3.2.
+Both mixed-safety cases (disagreeing formers, or safe formers with an unsafe constructor) are refused by `BlockRows` below.
 
-**`BlockLayout`** is the inductive interface's syntactic data on abstract trees: the registry as a run of the discovery relation with its level copy and its occurrence guards (`AuxDiscoverySpec`, IT 8), the replacement relation between the original and the expanded constructor trees, the field walks with their exits, the output of `GenerateViews` (`T/Inductive/Generate.lean:66`) for the recursor types and rule right-hand sides compared up to `TreesAtLevelsEq`, the names and order of the rows (formers, constructors, recursors; auxiliary members are not rows), and the flags. It has no judgment in it.
+To keep host-parametric `Checks` satisfiable at every host `P` (which may hold unrelated rows of the block's names), the syntactic layout splits into a **negative** freshness part (`BlockFresh`, living in `BlockRows` only) and a **positive** host-transportable part (`BlockLayoutPos`, living in both `BlockRows` and `BlockCheckEv`):
 
-**`BlockEv`** is the typed evidence of IT 12, which is Metalean data and judgments only and exists on the trunk as structures (`FormerEv`, `EntryEv`, `ExitEv`, `CtorEv`, `PubCtorEv`, `T/Inductive/Evidence.lean:25-140`; *read* as declarations), each expression tied to the tree it reads by `Reads` in place of the session interface's cells. Section 2 lists its items.
+```lean
+/-- Negative / freshness conditions on `rows₀` and `flagged` (in `BlockRows` only, never in
+`BlockCheckEv`). Non-anonymity sits here because `Renaming` fixes `fixedNames`, not `.anonymous`. -/
+def BlockFresh (rows₀ : List Row) (flagged : List Name) (rs : List Row) : Prop :=
+  (rs.map (·.name)).Nodup ∧
+  ∀ r ∈ rs, r.name ≠ .anonymous ∧
+    r.name ∉ rows₀.map (·.name) ∧
+    r.name ∉ flagged ∧
+    ¬ IsGeneratedRecName rows₀ r.name
+
+/-- Bridge for M3 from the kernel's `taken` test (`inductive.rs:913` at `c7dcbc5f0e`, *read*)
+through `FreshName`: `not in allRows` implies not in `logical` and not in `flaggedNames`, and
+`IsGeneratedRecName` is monotone in `rows`. -/
+theorem blockFresh_of_freshName {before : List Entry} {rs : List Row}
+    (hnd : (rs.map (·.name)).Nodup) (hfr : ∀ r ∈ rs, FreshName before r.name) :
+    BlockFresh (logical before) (flaggedNames before) rs
+
+/-- For an inductive former, constructor, or recursor row, `ReservedOK` is independent of `rows`
+(`Model/Reserved.lean:153-168`: every arm mentioning `rows` requires `Kind.axiom`). -/
+theorem reservedOK_inductive_rows_indep {rows₁ rows₂ : List Row} {r : Row}
+    (hk : (∃ np ni cs rec refl nst all res idx, r.kind = .former np ni cs rec refl nst all res idx) ∨
+          (∃ ind np nf, r.kind = .ctor ind np nf) ∨
+          (∃ np ni nm nmin rules k ind, r.kind = .recursor np ni nm nmin rules k ind)) :
+    ReservedOK rows₁ r ↔ ReservedOK rows₂ r
+```
+
+- **`BlockLayoutPos (rows₀ : List Row) (b : BlockDecl) (reg : Registry) (rs : List Row) : Prop`** is the safe block's syntactic data on abstract trees:
+  1. *Safe header and row layout (agreeing with `Identical`, `Model/Syntax.lean:227-238`, *read*):* `b.types ≠ []`, every `i ∈ b.types` and `c ∈ i.ctors` has `unsafeFlag = false`, shared universe parameters `ps` with `ps.Nodup`, `(rs.map (·.name)).Nodup`; `rs` consists of (all with `unsafeFlag = false, partialFlag = false`) one former row per `i ∈ b.types` (`SigEq i.sig r`, `r.kind = .former b.params i.indices (i.ctors.map (·.sig.name)) rec refl reg.length (b.types.map (·.sig.name)) res idx`), one constructor row per `c ∈ i.ctors` (`SigEq c.sig rc`, `rc.kind = .ctor i.sig.name b.params c.fields`), one primary recursor row named `.str i.sig.name "rec"` per `i ∈ b.types`, and one auxiliary recursor row named `.str b.types[0].sig.name s!"rec_{a + 1}"` per `a < reg.length`.
+  2. *Discovery, replacement, field walks, generation, and support checks:* `AuxDiscoverySpec` (IT 8: container former & constructor rows, level copy, occurrence guards), replacement between original and expanded constructor trees, field walks with exits, `GenerateViews` (`T/Inductive/Generate.lean:66`) output compared up to `TreesAtLevelsEq`, elimination / `onlyProp` / `k`-like, `uniform`, `group_order` + `has_own_prefix`, and confined zero check R1–R4 (when `¬ positive result ∧ ∃ a ∈ reg, container(a).nested > 0`).
+  3. *Two design invariants guaranteeing host transport:* **(a)** every clause referencing `rows₀` is a **positive** existential lookup `∃ r ∈ rows₀, r.name = n ∧ …` (including "the head's row is found and its kind is not a former", never "no such row"); **(b)** every row looked up lies in `cone sp before (.inductive b.params b.types) rs` (checked at `Model/Host.lean:71-96` at `6204f4b7d8`, *read*: `cone` closes under `Row.refs` and `indBlockSiblings`, so every container's mutual formers, constructors, and unfolded definitions are in). Uniqueness of the host's row at each name follows from `P.denotes.nodup`.
+
+```lean
+/-- Host-transport lemma for M3 (`Checks` on an inductive block) and M6 (`rowsOf_rename`). -/
+theorem blockLayoutPos_hosts {sp : List Name} {before : List Entry} {b : BlockDecl}
+    {reg : Registry} {rs : List Row}
+    (hpos : BlockLayoutPos (logical before) b reg rs) :
+    ∀ (P : Pred) (ν : Renaming),
+      Hosts P ν (cone sp before (.inductive b.params b.types) rs) →
+      RecStable ν rs →
+      BlockLayoutPos P.rows (b.rename ν) (reg.rename ν) (rs.map (·.rename ν))
+```
+
+- **`BlockUnsafeLayout (b : BlockDecl) (rs : List Row) : Prop`** cannot look up predecessor rows in `rows₀ = logical before`, because an unsafe block may nest through unsafe containers absent from `logical before`: `b.types ≠ []`, every `i ∈ b.types` and `c ∈ i.ctors` has `unsafeFlag = true`, shared `ps` with `ps.Nodup`, and there exists `nst : Nat` such that `rs` consists (all with `unsafeFlag = true, partialFlag = false`) of former rows (`SigEq i.sig r`, `r.kind = .former b.params i.indices (i.ctors.map (·.sig.name)) rec refl nst (b.types.map (·.sig.name)) res idx`, matching `Identical` at `Model/Syntax.lean:227-238`), constructor rows (`SigEq c.sig rc`, `rc.kind = .ctor i.sig.name b.params c.fields`), primary recursor rows named `.str i.sig.name "rec"`, and auxiliary recursor rows named `.str b.types[0].sig.name s!"rec_{k}"` for `1 ≤ k ≤ nst`.
+
+```lean
+/-- Full syntactic layout behind `Model.Step.RowsOf` for `.inductive`. -/
+def BlockRows (rows₀ : List Row) (flagged : List Name) (b : BlockDecl) (rs : List Row) : Prop :=
+  BlockFresh rows₀ flagged rs ∧
+  (∀ r ∈ rs, ReservedOK rows₀ r) ∧
+  if b.isUnsafe then
+    BlockUnsafeLayout b rs
+  else
+    ∃ reg : Registry, BlockLayoutPos rows₀ b reg rs
+```
+
+(For an unsafe block, `ReservedOK rows₀ r` rejects every reserved name because `r.unsafeFlag = true`; for a safe block, it enforces the canonical shapes of all 7 reserved inductives and 8 constructors and refuses the 4 reserved axioms and 4 quotient names.)
+
+### 1.2 Host-parametric `BlockCheckEv`, `block_wf`, `block_supported`, and structural `extendBlock`
+
+**`BlockEv (P : Pred) (b : BlockDecl) (reg : Registry) : Type`** is the typed evidence of IT 12 (`FormerEv`, `EntryEv`, `ExitEv`, `CtorEv`, `PubCtorEv`, `T/Inductive/Evidence.lean:25-140`; *read* as declarations), each expression tied to its tree by `Reads` and `ProjTeleOK`. Note that "a safe block mentions no flagged name" needs no separate clause: it follows from `Reads` in `BlockEv`, since flagged rows have no role in `P.ρ`.
+
+To avoid dependent-match casts in `extendBlock`, `BlockCheckEv` is defined as a function type over `b.isUnsafe = false`:
+
+```lean
+/-- Host-parametric check evidence behind `Model.Step.CheckEv` for `.inductive`.
+Vacuous (`b.isUnsafe = false → …`, trivially inhabited by `fun h => absurd hu h`) when `b.isUnsafe = true`;
+strictly positive in `P.rows` when `b.isUnsafe = false`. -/
+def BlockCheckEv (P : Pred) (b : BlockDecl) (rs : List Row) : Type :=
+  b.isUnsafe = false →
+    Σ reg : Registry, PLift (BlockLayoutPos P.rows b reg rs) × BlockEv P b reg
+```
+
+From safe evidence `(reg, hpos, bev)`, deterministic `Type`-valued constructions of IT 7.1 and IT 11 give `blockSig P b reg bev : IndSig`, `blockOf P b reg bev : Inductive P.ζ (blockSig P b reg bev)`, `blockDecor P b reg bev : IndBlockDecor (P.E.snoc (.inductive (blockOf P b reg bev))) .here`, and `Roles.snocInd` (mapping old `P.ρ.coord` and `P.ρ.indDecor` along `.step .refl`, setting `indDecor .here := some (blockDecor …)`, and binding each new row name in `rs` to its exact `RoleCoord` at `Head.here`: formers `.ind .here s`, constructors `.ctor .here s c`, primary recursors `.recr .here (.inl s)`, auxiliary recursors `.recr .here (.inr a)`), with `Roles.snocInd_extends : Roles.Extends P.ρ (P.ρ.snocInd …) (.step .refl)`.
+
+The two main theorems of 1c discharge the `wf`, `denotes`, and `supported` fields of `blockPred` directly:
+
+```lean
+theorem block_wf (P : Pred) {flagged : List Name} {b : BlockDecl} {reg : Registry} {rs : List Row}
+    (hfresh : BlockFresh P.rows flagged rs) (hres : ∀ r ∈ rs, ReservedOK P.rows r)
+    (hpos : BlockLayoutPos P.rows b reg rs) (bev : BlockEv P b reg) :
+    let I := blockOf P b reg bev
+    InductiveBlockWF P.E I ∧
+    RowsDenote (P.E.snoc (.inductive I)) (P.ρ.snocInd I (blockDecor P b reg bev) …) (P.rows ++ rs)
+
+theorem block_supported (P : Pred) {b : BlockDecl} {reg : Registry} {rs : List Row}
+    (hpos : BlockLayoutPos P.rows b reg rs) (bev : BlockEv P b reg) :
+    Entry.SetSupported P.E (.inductive (blockOf P b reg bev))
+
+/-- Structural `Pred` for a safe inductive block: every field (`ζ`, `E`, `pre`, `ρ`, `rows`)
+holds definitionally by `rfl` with no `Classical.choose`. -/
+noncomputable def blockPred (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : List Row}
+    (hfresh : BlockFresh P.rows flagged rs) (hres : ∀ r ∈ rs, ReservedOK P.rows r)
+    (reg : Registry) (hpos : BlockLayoutPos P.rows b reg rs) (bev : BlockEv P b reg) : Pred where
+  ζ         := P.ζ.snoc (.inductive (blockSig P b reg bev))
+  E         := P.E.snoc (.inductive (blockOf P b reg bev))
+  pre       := P.pre.step
+  wf        := EnvWF.snoc P.wf (EntryWF.inductive (block_wf P hfresh hres hpos bev).1)
+  rows      := P.rows ++ rs
+  ρ         := P.ρ.snocInd (blockOf P b reg bev) (blockDecor P b reg bev) …
+  denotes   := (block_wf P hfresh hres hpos bev).2
+  supported := P.supported.step (block_supported P hpos bev)
+
+/-- Discharging `Model.Inductive.extendBlock` without changing `Model.Step`: takes only
+`BlockFresh` and `ReservedOK` from `hrows` (never needing the two `reg`s to agree), and takes
+`(reg, hpos, bev)` directly from `ev`. -/
+noncomputable def extendBlock (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : List Row}
+    (hrows : BlockRows P.rows flagged b rs) (ev : BlockCheckEv P b rs) : Pred :=
+  if hs : b.isUnsafe = false then
+    let ⟨reg, ⟨hpos⟩, bev⟩ := ev hs
+    blockPred P hrows.1 hrows.2.1 reg hpos bev
+  else
+    P
+
+theorem extendBlock_unsafe (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : List Row}
+    (hrows : BlockRows P.rows flagged b rs) (ev : BlockCheckEv P b rs)
+    (hu : b.isUnsafe = true) :
+    extendBlock P hrows ev = P
+
+theorem extendBlock_safe (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : List Row}
+    (hrows : BlockRows P.rows flagged b rs) (ev : BlockCheckEv P b rs)
+    (hs : b.isUnsafe = false) :
+    extendBlock P hrows ev = blockPred P hrows.1 hrows.2.1 (ev hs).1 (ev hs).2.1.down (ev hs).2.2
+
+theorem extendBlock_rows (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : List Row}
+    (hrows : BlockRows P.rows flagged b rs) (ev : BlockCheckEv P b rs) :
+    (extendBlock P hrows ev).rows = P.rows ++ rs.filter (fun r => !r.unsafeFlag && !r.partialFlag)
+```
+
+`extendBlock_rows` splits on `b.isUnsafe`: when `true`, `BlockUnsafeLayout` sets `unsafeFlag = true` on every `r ∈ rs` so `rs.filter … = []`; when `false`, `BlockLayoutPos` sets `unsafeFlag = false ∧ partialFlag = false` on every `r ∈ rs` so `rs.filter … = rs`. Together with `extendBlock_unsafe`, `extendBlock_safe`, `Roles.snocInd_extends`, and the `rfl` field equations on `blockPred`, this supplies the exact inductive step shape assumed by milestone 5 ([stateful-layer-end.md](stateful-layer-end.md) §1.1).
 
 ## 2. The block's checks as judgments
 
@@ -156,13 +267,13 @@ Each row is one item of `BlockEv`, with the stage of `check_block` that establis
 | Public constructors (`PubCtorEv`) | each original constructor type typed | public family-axiom world | `check_original_ctors` (`inductive.rs:3102`, *read* as call), IT 6.2 |
 | Expanded constructors (`CtorEv`, `ExitEv`) | per field: typed at a sort `u g` with `level = 0 ∨ u g ≤ level`; converted to a clean type (ordinary exit) or to `(Δ g).pi (F (t g) P (κ g))` with `TeleWF` of `Δ g` (recursive exit); the return application typed | expanded family-axiom world | constructor phase of the auxiliary block, IT 6.4 |
 | Elimination | the choice, with the per-field disjunction in the one-constructor case | syntactic | IT 6.5 |
-| Generation | installed recursor types and rules equal `GenerateViews`' output | syntactic, in `BlockLayout` | IT 6.5 |
-| Reserved names | the canonical shapes for a block named as one | syntactic | `builtins::validate`, IT 6.6 |
+| Generation | installed recursor types and rules equal `GenerateViews`' output | syntactic, in `BlockLayoutPos` | IT 6.5 |
+| Reserved names | the canonical shapes for a block named as one | syntactic, in `BlockRows` (`ReservedOK`) | `builtins::validate`, IT 6.6 |
 | Uniform occurrences | every occurrence of a member of the block in an original constructor type, parameters of nested occurrences included, is applied to the block's universe parameters and to its parameter variables | syntactic | `uniform` (`inductive.rs:310-365`, called on every constructor type at `:938`; *read*) |
 | Group order | a position on the groups of ordinary containers such that a group comes after every other such group its auxiliaries' constructors mention, and no own-prefix parameter (`has_own_prefix = false`); supplies the zero-level rank when all containers are ordinary (N7a) | syntactic | `group_order` (`inductive.rs:2375-2470`, *read*) |
 | Zero check | for a block with nested occurrences whose level is not found positive (`!positive`) **and** at least one of whose containers is itself nested (`∃ a ∈ reg, container(a).nested > 0`): the templates, families, matched mentions and group order of 0.3 (R1 to R4); supplies the zero-level rank in that case (N7b) | syntactic | confined check assigned to kernel lead (Gregor's decision (a), 0.3) |
 
-The last three rows are not in the signed plan. They are part of `BlockLayout` and are used only by the support half (section 5 and 0.3).
+The last three rows are not in the signed plan. They are part of `BlockLayoutPos` and are used only by the support half (section 5 and 0.3).
 
 ## 3. Well-formedness
 
@@ -190,10 +301,10 @@ On the trunk the block's well-formedness is a field of the evidence a caller sup
 ### 3.2 What changes against the signed plan
 
 1. **Readings are of trees, not of cells.** `Reads` replaces `ExprDenotes` under the views. The lemmas whose only job was to move a reading between arenas are not needed: the session theory's T4 (cells only grow) and `exprDenotes_rawTerm_eq` in S1 of IT 7.3. `reads_map` (a reading maps along an environment prefix) stays. Uniqueness of readings up to conversion (`exprDenotes_unique_defeq_gen`) and its stage form L8 stay as they are; they are statements about `ExprDenotes` and are restated for `Reads` with the same proof.
-2. **The conclusion is `RowsDenote`, not the arm of a cut.** The catalogue equation, the ledger and the coupling at the new cut (T13, T14, T10 of IT 11) become the three clauses of `block_wf`: `RolesExtend` is T13 (a), (b); `NoNewAxiom` is T14; `RowsDenote` at the extended list is T10 items 1 to 6, with item 0 and item 3 true by the construction of `ρ'`. In addition, because 1a §4 generalizes `reserved.eq` to `canonicalEq` (covering any block satisfying `HasCanonicalEqAt`, under any name, for import-root quotient copies), `block_wf` establishes `canonicalEq` whenever the new block satisfies `HasCanonicalEqAt` by unique reading of the two projection-free canonical types (the same argument as IT 11 item 5 for `Eq`, which does not depend on the block's name).
+2. **The conclusion is `RowsDenote`, not the arm of a cut.** The catalogue equation, the ledger and the coupling at the new cut (T13, T14, T10 of IT 11) become the clauses of `block_wf` over `Roles.snocInd`: `Roles.snocInd_extends` is T13 (a), (b); `RowsDenote.axioms` lifts via `Reads.map` along `.step .refl` (since `.inductive` adds no `.const .axiom` head, T14); `ReservedRows.quot` and `quotMk` lift immediately because `ReservedOK` prevents any block row from taking `` `Quot `` or `` `Quot.mk ``; and the remaining clauses of `RowsDenote` at `P.rows ++ rs` are T10 items 1 to 6, with item 0 and item 3 true by construction of `Roles.snocInd`. In addition, because 1a §4 generalizes `reserved.eq` to `canonicalEq` (covering any block satisfying `HasCanonicalEqAt`, under any name, for import-root quotient copies), `block_wf` establishes `canonicalEq` whenever the new block satisfies `HasCanonicalEqAt` by unique reading of the two projection-free canonical types (the same argument as IT 11 item 5 for `Eq`, which does not depend on the block's name).
 3. **One statement in place of two.** The signed plan proves the arm for both values of `fullInd`. `block_wf` is the full form; the positional form's rule clause is a conjunct of it (IT, "Scope").
 4. **Certified readings.** `StepBlockC` (IT 11) keeps a projection certificate in each stage reading because the module theory transports it. That requirement is unchanged and belongs to milestone 6; `RowsDenote` is stated with certified readings so that nothing has to be recovered later.
-5. **The predecessor is any denoting one.** The signed plan's evidence is "for every coupled `W₀`". Here it is "for every `P : Pred` with the given rows". The proof uses the predecessor only through `EnvWF`, `RowsDenote` at the rows the block mentions, and the container rows' field exchanges; this is the same use.
+5. **The predecessor is any denoting host `P`.** The signed plan's evidence is "for every coupled `W₀`". Here `Checks` asks for `BlockCheckEv P (b.rename ν) (rs.map (·.rename ν))` at every `P : Pred` hosting the cone under `ν` (`blockLayoutPos_hosts`), and `extendBlock` instantiates at `P` with `BlockFresh` and `ReservedOK` from `hrows`. The proof uses `P` only through `EnvWF`, `RowsDenote` at the rows the block mentions, and the container rows' field exchanges; this is the same use.
 
 ### 3.3 Universe coverage, checked clause by clause
 
