@@ -92,7 +92,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
     let changed = super::env::changed_overlay_extensions(rt, env0.ref_handle(), super::boundary::lent(env))?;
     // Only the simp sets whose states the two environments may read differently are compared: comparing builds them.
     let sets = simp_set_indices(rt)?;
-    let compare = super::env::differing_extension_states(rt, env0.ref_handle(), super::boundary::lent(env), &sets)?;
+    let compare = super::env::differing_extension_states(rt, env0.ref_handle(), super::env::Env::of(super::boundary::lent(env))?, &sets)?;
     let names = changed.iter().map(|(_, n, _)| n.ref_handle().downcast::<lean::Name>().map(|n| n.to_owned()).map_err(Trap))
         .collect::<R<Vec<_>>>()?;
     let names = Obj::array_of(names.into_iter());
@@ -172,7 +172,7 @@ pub(super) fn take_up_local_simp<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env:
     // Comparing a simp set's states would build them, from all the imports, in every module: only the sets the two
     // environments may read differently are compared.
     let sets = simp_set_indices(rt)?;
-    let compare = super::env::differing_extension_states(rt, env0, env, &sets)?;
+    let compare = super::env::differing_extension_states(rt, env0, super::env::Env::of(env)?, &sets)?;
     if compare.is_empty() { return Ok(()); }
     let compare = Obj::array_of(compare.iter().map(|&i| Obj::<Nat>::small(i)));
     let out = calls::local_simp_records(rt, env0.to_owned(), env.to_owned(), compare.borrow(), Erased)?;

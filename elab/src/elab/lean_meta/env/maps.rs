@@ -44,7 +44,7 @@ unsafe fn lookup(map: O, key: O) -> Option<O> {
 /// Lean's class queries read the state of this environment, including local extension versions: `f` of the entry for
 /// `name` in map `map` (0: classes, 1: out-level parameters) of the class extension's state in `env` (both borrowed).
 fn class_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, map: usize, f: impl FnOnce(Option<O>) -> u64) -> R<u64> {
-    if !engine_environment(crate::elab::lean_meta::boundary::lent(env)) {
+    if !super::Env::lean(crate::elab::lean_meta::boundary::lent(env)).engine() {
         return rt.fallback(&[env as u64, name as u64]);
     }
     let p = if let Some(p) = rt.host.exts.class_extension { p } else {

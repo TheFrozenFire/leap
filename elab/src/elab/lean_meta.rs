@@ -893,11 +893,12 @@ pub fn drop_records(module: &str) {
 /// the records of the extensions the engine takes up as records, its own from now on (`newRecords`, which reads the
 /// entries `env0_root` had), and the states of the others, carried as the module's (`env::carry`).
 fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: O) -> Result<Vec<LeanRecord>, String> {
+    let checked = env::Env::lean(boundary::lent(env1));
     let env1_held = env::State::retain(env1);
     let tr = |Trap(t)| format!("meta layer: {t}");
     let env0 = env0_root.0;
     let changed = env::changed_extensions(rt, boundary::lent(env0), boundary::lent(env1)).map_err(tr)?;
-    let plain = env::changed_plain_extensions(rt, boundary::lent(env0), boundary::lent(env1)).map_err(tr)?;
+    let plain = env::changed_plain_extensions(rt, boundary::lent(env0), checked).map_err(tr)?;
     if changed.is_empty() && plain.is_empty() {
         return Ok(Vec::new());
     }
@@ -979,7 +980,7 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
     // So does a local simp attribute: its entries are the native elaborator's local ones of the current scope.
     overlay::take_up_local_simp(rt, env0_root.ref_handle(), env1_held.ref_handle()).map_err(tr)?;
     carried.extend(replayed.into_iter().map(|(_, idx)| idx));
-    env::carry(rt, boundary::lent(env1), &carried).map_err(tr)?;
+    env::carry(rt, checked, &carried).map_err(tr)?;
     Ok(lean_records(&out))
 }
 
@@ -1045,7 +1046,7 @@ pub(super) fn take_up_before_native<C: Core, S: env::EnvState>(rt: &mut Rt<MetaH
     if !file_build() || !rt.host.realizing.is_empty() { return Ok(()); }
     let env = S::env_of(state.get_owned().borrow()).to_owned();
     let env = env.borrow();
-    if !env::engine_environment(env) { return Ok(()); }
+    if !env::Env::lean(env).engine() { return Ok(()); }
     let module = rt.elab().module;
     let env0 = env::environment(rt, module)?;
     if env.same(env0.ref_handle()) { return Ok(()); }
@@ -1054,7 +1055,7 @@ pub(super) fn take_up_before_native<C: Core, S: env::EnvState>(rt: &mut Rt<MetaH
         if record_extension(rt, &c.0)? || KEPT_RECORDED_EXTENSIONS.contains(&c.0.as_str()) { taken.push(c); }
     }
     if taken.is_empty() { return Ok(()); }
-    let versions = env::synced_versions(rt, env)?;
+    let versions = env::synced_versions(rt, env::Env::of(env)?)?;
     let out = new_records(rt, &env0, env, &taken)?;
     if out.borrow().is_empty() { return Ok(()); }
     let layer = layers::enter(rt);
@@ -2063,7 +2064,7 @@ impl<C: Core> Meta<C> {
         if let Some(ext) = self.rt.host.macro_extension.as_ref().map(|ext| ext.0) {
             let rt = &mut self.rt;
             let module = rt.elab().module;
-            let state = env::environment(rt, module).and_then(|e| env::built_state(rt, boundary::lent(ext), e.ref_handle()))
+            let state = env::environment(rt, module).and_then(|e| env::built_state(rt, boundary::lent(ext), env::Env::of(e.ref_handle())?))
                 .unwrap_or_else(|e| panic!("meta layer: macro attribute state: {e:?}"));
             if state.is_none() || state != rt.host.macro_state {
                 rt.host.core_macro_kinds.clear();
@@ -2191,7 +2192,7 @@ impl<C: Core> Meta<C> {
         // traps is discarded (the one it started from is kept), and the one a command leaves, with or without errors,
         // drops what it restored away (`withoutModifyingEnv`).
         let drop = |rt: &mut Rt<MetaHost<C>>, env: O| -> Result<(), String> {
-            env::end_forwarded(rt, forwarded0, boundary::lent(env));
+            env::end_forwarded(rt, forwarded0, env::Env::lean(boundary::lent(env)));
             forget_unseen(rt, epoch0, env)?;
             // The local entries the scope stack holds now are the engine's: those its Lean frames' environments
             // brought in force for them are gone with the frames.
@@ -2247,7 +2248,7 @@ impl<C: Core> Meta<C> {
         let trees = info::lean_trees(trees);
         rt.elab().push_lean_info_trees(trees);
         drop(rt, env1)?;
-        let completed = env::State::from(env::completed_environment(rt, boundary::lent(env0), boundary::lent(env1)).map_err(tr)?);
+        let completed = env::State::from(env::completed_environment(rt, boundary::lent(env0), env::Env::lean(boundary::lent(env1))).map_err(tr)?);
         let env1 = completed.0;
         crate::elab::hygiene::advance_next_scope(next as u64);
         take_up_environment(rt, &env0_root, env1).map(Some)
@@ -2694,7 +2695,7 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
 /// (`layers`), as with the environment that had them.
 pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
     forget_unseen_constants(rt, epoch0, env)?;
-    layers::select_environment(rt, env::env_epoch(boundary::lent(env)), layers::Selection::After(epoch0))
+    layers::select_environment(rt, env::Env::lean(boundary::lent(env)).epoch(), layers::Selection::After(epoch0))
 }
 
 /// Native work for Lean code whose Core state reference is `state` (borrowed) begins: the engine sees the module's
@@ -2703,7 +2704,7 @@ pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, en
 /// Lean code went back from is found again when Lean code returns to an environment that sees it. The view before,
 /// which `leave_caller` restores.
 pub(super) fn enter_caller<C: Core, S: env::EnvState>(rt: &mut Rt<MetaHost<C>>, state: Ref<'_, lean_rt::view::StRef<S>>) -> crate::meta::BranchState {
-    let (engine, seen) = state.with_value(rt, |st| (env::engine_environment(S::env_of(st)), env::env_epoch(S::env_of(st))));
+    let (engine, seen) = state.with_value(rt, |st| { let env = env::Env::lean(S::env_of(st)); (env.engine(), env.epoch()) });
     let hidden = if engine { env::hidden_constants(rt, seen) } else { rt.host.exts.none_hidden() };
     rt.elab().m.replace_branch_view(hidden)
 }
@@ -2730,7 +2731,7 @@ pub(super) fn supersede_hidden<C: Core>(rt: &mut Rt<MetaHost<C>>, names: &[Name]
 
 /// `forget_unseen`'s constants, with their auxiliary declarations.
 pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
-    let mut dropped = env::dropped_constants(rt, epoch0, boundary::lent(env)).map_err(|Trap(t)| t)?;
+    let mut dropped = env::dropped_constants(rt, epoch0, env::Env::lean(boundary::lent(env))).map_err(|Trap(t)| t)?;
     // A realization lives in the context of the constant it was realized for (`realizeConst`'s `forConst`): those of
     // the constants that leave go with them, held or not, as Lean's environment drops them together.
     let left = rt.elab().realizations_leaving_with(&dropped.gone);

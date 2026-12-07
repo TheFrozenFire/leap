@@ -18,7 +18,7 @@ fn get_fun_induct_in<C: Core>(
 ) -> R<Obj<IoResult<Opt<lean::Name>>>> {
     let native_name = native_name_ref(&mut rt.host, name.borrow());
     let state = csref.get_owned();
-    let hidden = env::hidden(rt, state.borrow().env(), native_name);
+    let hidden = env::hidden(rt, super::env::Env::of(state.borrow().env())?, native_name);
     drop(state);
     if hidden {
         return Ok(Obj::<IoResult<Opt<lean::Name>>>::ok(Obj::none()));

@@ -145,7 +145,7 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
             let init = super::super::fun(rt, attr);
             let attr = rt.call(init, &[]).unwrap() as O;
             let ext = unsafe { ctor_get(ctor_get(attr, 1), 0) };
-            let s = state(rt, crate::elab::lean_meta::boundary::lent(ext), exts_version(env_exts(crate::elab::lean_meta::boundary::lent(env)).unwrap()).unwrap()).unwrap();
+            let s = state(rt, crate::elab::lean_meta::boundary::lent(ext), exts_version(crate::elab::lean_meta::env::Env::of(crate::elab::lean_meta::boundary::lent(env)).map(|e| e.exts()).unwrap()).unwrap()).unwrap();
             let entries = unsafe { ctor_get(s.0, 0) };
             let mut names = vec![local];
             for (position, (src, _)) in srcs.iter().enumerate() {
@@ -353,7 +353,7 @@ fn parametric_attribute_queries_match_lean_for_both_export_orders() {
             let init = super::super::fun(rt, attr_name);
             let attr = rt.call(init, &[]).unwrap() as O;
             let ext = unsafe { ctor_get(attr, 1) };
-            let state = state(rt, unsafe { crate::elab::lean_meta::boundary::lent(ctor_get(ext, 0)) }, exts_version(env_exts(crate::elab::lean_meta::boundary::lent(env)).unwrap()).unwrap()).unwrap();
+            let state = state(rt, unsafe { crate::elab::lean_meta::boundary::lent(ctor_get(ext, 0)) }, exts_version(crate::elab::lean_meta::env::Env::of(crate::elab::lean_meta::boundary::lent(env)).map(|e| e.exts()).unwrap()).unwrap()).unwrap();
             let modules = unsafe { ctor_get(state.0, 0) };
             let mut names = vec![local, absent];
             rt.host.exts.extra_owners.insert(NameKey(absent), 0);

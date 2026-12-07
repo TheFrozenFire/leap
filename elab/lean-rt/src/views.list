@@ -183,3 +183,4 @@ Leap.StructureTracePart
 Leap.NativeTraceNode
 Leap.InstanceViewChange
 Lean.Data.Trie as DataTrie
+Lean.Kernel.Environment as KernelEnvironment
