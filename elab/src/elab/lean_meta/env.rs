@@ -1051,8 +1051,12 @@ pub struct Exts {
     module_data_objects: FxHashMap<(usize, bool), O>,
     /// Lazy value roots made and read ([`super::lazy_value`]).
     pub(super) lazy_values: super::lazy_value::LazyValues,
+    /// Persistent lasting `K_EXPR` handles for lazy constant-type roots first resolved in another runtime.
+    pub(super) foreign_lazy_types: FxHashMap<usize, lean_rt::obj::Ref<'static>>,
     /// The simp theorem tries' lazy root subtrees (`K_LAZY_TRIE`).
     pub(in crate::elab::lean_meta) lazy_tries: super::simp::trie::lazy::LazyTries,
+    /// Two-level lazy-bucket cache for `Lean.Meta.LibrarySearch`.
+    pub(super) library_search: Option<super::library_search::LibrarySearchCache>,
     /// The extensions in `base` that are not persistent (their state is their initial state).
     pub initial: Shared<rustc_hash::FxHashSet<usize>>,
     /// Extension states adjusted for the replay declaration's visibility, rebuilt between declarations.
@@ -1215,6 +1219,7 @@ impl Exts {
         self.module_ir_entries.layer_for_lane();
         self.pending_module_ir.layer_for_lane();
         self.realizations.objects_mut().layer_for_lane();
+        std::mem::forget(self.library_search.take());
     }
 
     fn has_unresolved_ir_unknown(&self) -> bool {
@@ -1395,6 +1400,9 @@ impl Exts {
         self.pinned_catch_ups.clear();
         self.checked_env = None;
         self.find_memo.clear();
+        if let Some(cache) = &mut self.library_search {
+            cache.clear_query_trees();
+        }
         for (_, (_, o)) in self.consts.drain() { dec(o); }
         // A view only the table holds is out of Lean code's reach.
         self.async_views.retain(|v| unsafe { ref_count(v.0) } > 1);
@@ -2357,12 +2365,12 @@ fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> O {
     }
     h.elab_held();
     let o = match h.elab_ref().m.env().unmaterialized_source(i) {
-        // Not decoded yet: the record with its type; a definition's or opaque's value a lazy root
-        // ([`super::lazy_value`]), an axiom form without its value.
+        // Not decoded yet: the record's header with both its type and any definition/opaque value as lazy roots
+        // ([`super::lazy_value`]), so scans that reject a constant never decode its type expression.
         Some(source) => {
-            let (c, node) = { let e = &h.elab_ref().m; e.env().decode_typed_shell(e.st_ref(), source) };
+            let (c, ty_node, node) = { let e = &h.elab_ref().m; e.env().decode_lazy_shell(e.st_ref(), source) };
             let c = if axiom { c.exported_axiom() } else { c };
-            let ty = expr(h, c.ty).into_raw();
+            let ty = super::lazy_value::make(h, (source.0, ty_node), super::lazy_value::TYPE).into_raw();
             let value = match node {
                 _ if axiom => None,
                 Some(node) => {
@@ -4675,6 +4683,22 @@ fn part_constant_infos<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool, names
     lean_rt::prims::array::mk_array(&objects)
 }
 
+/// If `mdata` is a `K_MODULE_DATA` external view, return its native module name and whether it is the private part.
+pub(super) fn module_data_info<C: Core>(rt: &mut Rt<H<C>>, mdata: Ref<'_, lean_rt::views::ModuleData>) -> Option<(Name, bool)> {
+    let (K_MODULE_DATA, k) = mdata.erase().external_word()? else { return None };
+    let ModuleDataView { source, private, .. } = rt.host.exts.module_data_views[k];
+    let module = match source {
+        ModuleDataSource::Image(i) => image_module(rt, i),
+        ModuleDataSource::Build(m) => m,
+    };
+    Some((module, private))
+}
+
+/// Owned `ConstantInfo` for imported constant index `i` (with lazy type/value roots if undecoded).
+pub(super) fn indexed_constant_obj<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> Obj<lean_rt::views::ConstantInfo> {
+    Constant::retain(indexed_info(h, i, axiom)).into_info()
+}
+
 /// `ModuleData.isModule` of the `ModuleData` external `o` (borrowed; [`artifact_module_data`]): its part's.
 pub(super) fn module_data_is_module<C: Core>(rt: &mut Rt<H<C>>, o: O) -> u64 {
     let k = unsafe { external_data(o) };
@@ -6556,6 +6580,7 @@ pub fn on_zygote_restore<C: Core>(rt: &mut Rt<H<C>>, module: &str, warmed_parser
     rt.host.exts.added_at.retain_modules(|_| false);
     rt.host.exts.preliminary_consts.clear();
     rt.host.exts.diagnostic_env = None;
+    rt.host.exts.library_search = None;
     rt.host.exts.module_error = None;
     rt.host.grind_simprocs.clear();
     if super::file_build() { rt.host.exts.realizations.forget_imported(); }
@@ -6612,6 +6637,7 @@ fn enter_module_resolved<C: Core>(
     rt.host.exts.added_at.retain_modules(loads);
     rt.host.exts.preliminary_consts.clear();
     rt.host.exts.diagnostic_env = None;
+    rt.host.exts.library_search = None;
     rt.host.exts.module_error = missing;
     let same_order = *rt.host.exts.order == compact_order;
     // A module's own states start afresh, also after a module with the same view (a sibling with the same imports). A
