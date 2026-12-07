@@ -241,9 +241,9 @@ pub struct Input {
     large_checking_release: bool,
     /// Value stores kept from batch to batch, one per worker.
     stores: Vec<Store>,
-    /// The value store of the term-level checks of one inductive or
-    /// quotient declaration.
-    pub(crate) checks: Store,
+    /// The native verdicts kept across inductive packages, and the engine-known names they were checked with;
+    /// each package allocates and drops its own transient [`Store`] locally.
+    pub(crate) package_verdicts: (crate::nbe::Known, rustc_hash::FxHashMap<Name, bool>),
     /// The native verdicts of the operations of the frozen base this input was thawed from (`snapshot::thaw`), and
     /// the engine-known names they were checked with: no rollback reaches below the base, so they hold for the
     /// input's life wherever it resolves those names alike, and every store it makes starts with them.
@@ -401,7 +401,7 @@ impl Input {
             pending_batch: None,
             large_checking_release: false,
             stores: Vec::new(),
-            checks: Store::default(),
+            package_verdicts: (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
             base_verdicts: (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
             context: std::sync::Arc::new(crate::synthetic::Context::new(0, [None; crate::synthetic::SPELLINGS.len()])),
             context_source: (0, None, 0),
@@ -989,7 +989,6 @@ impl Input {
         }
     }
     pub(crate) fn finish_package(&mut self, result: Result<()>) -> Result<()> {
-        self.checks.reset_keeping_verdicts();
         result?;
         self.count += 1;
         Ok(())
@@ -1187,9 +1186,10 @@ impl Input {
                 crate::env::Identity::Body { value, theorem }
             }));
         }
+        // The reference checks a declaration before adding it, so its check resolves spellings without it.
+        let context = self.context();
+        validate_signature(&mut self.t, &self.env, &context, &d)?;
         if uninterpreted {
-            let context = self.context();
-            crate::builtins::validate(&mut self.t, &self.env, &context, &d)?;
             self.env.insert(d)?;
             self.count += 1;
             return Ok(());
@@ -1203,8 +1203,6 @@ impl Input {
             self.dep_graph.name_to_job[name_idx] = job_idx;
         }
         let d = std::sync::Arc::new(d);
-        // The reference checks a safe declaration before adding it, so its check resolves spellings without it.
-        let context = self.context();
         self.env.insert_arc(std::sync::Arc::clone(&d))?;
         self.jobs.push(Job { decl: d, value, theorem, limits: crate::limits::Limits::declaring(), context });
         if !self.defer_submit && self.jobs.len() >= BATCH {
@@ -1929,12 +1927,12 @@ impl Input {
         }
         operations
     }
-    /// The store of inductive checks for a stage checked in `context`, the current view's (`context`): its values of
-    /// that context's generation only, and its own verdicts and the base's kept only when they were checked with the
-    /// same engine-known names (`Store::for_context`). A stage checks no schemas: an operation without a kept verdict
-    /// is not native in it.
-    pub(crate) fn package_store(&mut self, context: &crate::synthetic::Context) -> Store {
-        let mut store = std::mem::take(&mut self.checks).for_context(context);
+    /// Prepare a package-local store `checks` for a stage checked in `context`: its values of that context's
+    /// generation only, and its own verdicts and the base's kept only when they were checked with the same
+    /// engine-known names (`Store::for_context`). A stage checks no schemas: an operation without a kept verdict is
+    /// not native in it.
+    pub(crate) fn stage_store(&self, checks: &mut Store, context: &crate::synthetic::Context) -> Store {
+        let mut store = std::mem::take(checks).for_context(context);
         if context.known() == self.base_verdicts.0 {
             for (&n, &verdict) in &self.base_verdicts.1 {
                 store.verdicts().entry(n).or_insert(verdict);
@@ -1942,16 +1940,23 @@ impl Input {
         }
         store
     }
-    /// Record in the store of inductive checks, at the start of a package and so on the declarations installed before
-    /// it, the native verdict of each operation the current view resolves that has none (`package_store`), checked in
-    /// the current context (`native::record`), with the operations its schemas build on, found through its
-    /// definition closure.
-    pub(crate) fn record_package_verdicts(&mut self) {
+    /// Build a fresh package-local store at the start of an inductive package, seeded with `package_verdicts` and
+    /// `base_verdicts`, and record the native verdict of each visible operation that has none (`native::record`).
+    pub(crate) fn take_package_store(&mut self) -> Store {
         let context = self.context();
-        let mut store = self.package_store(&context);
+        let (known, verdicts) = std::mem::replace(
+            &mut self.package_verdicts,
+            (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
+        );
+        let mut store = Store::with_verdicts(known, verdicts);
+        store = self.stage_store(&mut store, &context);
         let operations = self.visible_operations();
         crate::native::record(&mut self.t, &self.env, &context, store.verdicts(), &operations);
-        self.checks = store;
+        store
+    }
+    /// Keep the native verdicts recorded by a package-local store, dropping all values and caches.
+    pub(crate) fn return_package_verdicts(&mut self, store: Store) {
+        self.package_verdicts = store.into_verdicts();
     }
     /// Finish all queued declaration checks, reporting the first failing
     /// declaration in submission order, then require every mutual definition
@@ -2730,25 +2735,17 @@ fn check_job(
     let store = store.for_context(&job.context);
     #[cfg(test)]
     tests::store_probe(env, job, before, &store);
-    check_validated(t, env, store, job)
+    crate::check::check_declaration(t, env, &job.context, store, &job.decl, job.value, job.theorem, job.limits)
 }
 
-/// The expected signature is temporary. Its nodes and levels must not become the base of a cached worker result.
-fn validate_worker_signature(t: &mut Terms, env: &Environment, context: &crate::synthetic::Context, decl: &Decl) -> Result<()> {
+/// Validate a reserved declaration's signature without keeping the expected signature's temporary nodes or levels.
+fn validate_signature(t: &mut Terms, env: &Environment, context: &crate::synthetic::Context, decl: &Decl) -> Result<()> {
     let base = t.checkpoint();
     let result = crate::builtins::validate(t, env, context, decl);
     if t.checkpoint() != base {
         t.rewind(base);
     }
     result
-}
-
-/// The job's check, its spellings resolved in its context.
-fn check_validated(mut t: Terms, env: &Environment, store: Store, job: &Job) -> (Terms, Store, Result<()>) {
-    if let Err(e) = validate_worker_signature(&mut t, env, &job.context, &job.decl) {
-        return (t, store, Err(e));
-    }
-    crate::check::check_declaration(t, env, &job.context, store, &job.decl, job.value, job.theorem, job.limits)
 }
 
 #[cfg(test)]
@@ -2881,23 +2878,19 @@ mod tests {
     }
 
     #[test]
-    fn validating_a_reserved_axiom_preserves_the_worker_term_arenas() {
+    fn validating_a_reserved_axiom_preserves_the_term_arenas() {
         let mut input = input_with(1);
         input.read(include_bytes!("../tests/reserved/prelude.ndjson").as_slice(), None).unwrap();
         let context = input.context();
         let prop = input.t.node(Node::Sort(0));
         let mut decl = input.env.get(input.env.name_map()["propext"]).unwrap().clone();
-        input.t.freeze();
-        let (mut worker, lease) = input.t.fork_leased();
-        let base = worker.checkpoint();
-        validate_worker_signature(&mut worker, &input.env, &context, &decl).unwrap();
-        assert_eq!(worker.checkpoint(), base);
+        let base = input.t.checkpoint();
+        validate_signature(&mut input.t, &input.env, &context, &decl).unwrap();
+        assert_eq!(input.t.checkpoint(), base);
         decl.ty = prop;
-        let err = validate_worker_signature(&mut worker, &input.env, &context, &decl).unwrap_err();
+        let err = validate_signature(&mut input.t, &input.env, &context, &decl).unwrap_err();
         assert!(err.to_string().contains("reserved declaration signature mismatch: propext"), "{err}");
-        assert_eq!(worker.checkpoint(), base);
-        drop(worker);
-        input.t.retire(lease);
+        assert_eq!(input.t.checkpoint(), base);
     }
 
     /// The queued job of declaration `name`.
@@ -3016,8 +3009,8 @@ mod tests {
         let after = input.context();
         assert_eq!(after.known().eager_reduce, None);
         assert!(after.generation > saved.generation);
-        input.checks = Store::default().for_context(&saved);
-        let store = input.package_store(&after);
+        let mut checks = Store::default().for_context(&saved);
+        let store = input.stage_store(&mut checks, &after);
         assert_eq!(store.generation(), Some(after.generation));
         assert_eq!(store.verdict_known(), after.known());
     }
@@ -3065,9 +3058,9 @@ mod tests {
         assert!(input.pooled_store().for_context(&with_string).recorded_verdicts().is_empty());
         assert_eq!(input.pooled_store().for_context(&without_string).recorded_verdicts().get(&add), Some(&true));
         // The store of inductive checks, under the view's context (here resolving none of the names).
-        input.checks = recorded(&without_string);
+        let mut checks = recorded(&without_string);
         let context = input.context();
-        assert!(input.package_store(&context).recorded_verdicts().is_empty());
+        assert!(input.stage_store(&mut checks, &context).recorded_verdicts().is_empty());
     }
 
     /// A store serves the jobs of one context generation: a job of a later generation checks with a fresh store, which
@@ -4293,7 +4286,24 @@ mod tests {
                 .read(source.as_bytes(), None)
                 .unwrap_err();
             assert!(
-                error.to_string().contains("missing literal support: Nat"),
+                error.to_string().contains("reserved declaration kind mismatch: Nat"),
+                "{error}"
+            );
+        }
+        // Without a fake `Nat` axiom, `String` + `List` + `Char` axioms still fail for missing `Nat` literal support.
+        let without_nat = source.replace(
+            "{\"axiom\":{\"name\":1,\"levelParams\":[],\"type\":0,\"isUnsafe\":false}}\n",
+            "",
+        ).replace(
+            "{\"ie\":4,\"forallE\":{\"name\":0,\"type\":1,\"body\":2,\"binderInfo\":\"default\"}}\n",
+            "{\"ie\":4,\"forallE\":{\"name\":0,\"type\":2,\"body\":2,\"binderInfo\":\"default\"}}\n",
+        );
+        for threads in [1, 2, 4] {
+            let error = input_with(threads)
+                .read(without_nat.as_bytes(), None)
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("unknown constant Nat"),
                 "{error}"
             );
         }

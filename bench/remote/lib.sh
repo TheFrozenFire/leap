@@ -132,16 +132,15 @@ seeded_paths() {
 
 # seed_paths ROLE: what a VM of ROLE must have on its disk: the leap clone and the toolchains, and the shared data
 # (with Mathlib's build) or, for the kernel role, kernel-vm.sh's seed (kernel-vm.sh itself brings a VM up as
-# `kernel-seed`). The regress suite's data (KERNEL_DATA) is not part of it: every kernel job syncs it first.
+# `kernel-seed`; a commit's compile check, role `commit`, needs the clone and the toolchains alone). The regress suite's data (KERNEL_DATA) is not part of it: every kernel job syncs it first.
 seed_paths() {
   echo /home/agent/code/leap/.git /home/agent/.elan/toolchains/$LEAN_ELAN /home/agent/.cargo/bin/cargo
   case $1 in
-    kernel-seed) ;;
+    kernel-seed | commit) ;;
     kernel) echo /home/agent/rk-lake/artifacts /home/agent/code/aeneas-pp/bin/aeneas /home/agent/code/aeneas-pp/charon/bin/charon \
       /home/agent/code/con-leche \
       /home/agent/code/leap-scratch/kernel-data/arena/_build/tests/mathlib.ndjson ;;
-    *) echo /home/agent/code/leap-scratch/term-elab/run2/corpus.jsonl /home/agent/code/leap-scratch/verif-elab/corpus.jsonl \
-      /home/agent/code/leap-scratch/snap/mathlib /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ;;
+    *) echo /home/agent/code/leap-scratch/snap/comppoly /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ;;
   esac
 }
 
@@ -149,7 +148,7 @@ seed_paths() {
 # build in the term-elab checkout and in each of the three projects.
 ready_paths() {
   case $1 in
-    kernel|kernel-seed) ;;
+    kernel | kernel-seed | commit) ;;
     *) local s=/home/agent/code/leap-scratch
       echo $s/ml-check/.lake/build/lib/lean/Mathlib.olean $s/projects/CompPoly/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean \
         $s/projects/CompStark/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean \
@@ -233,7 +232,8 @@ vm_prune_worktrees() {
 
 # vm_prune_synced ID: on a worker's own VM, remove the checkouts remote-run made there (worktrees of the clone with
 # remote-run's ref for their path, refs/remote-run/KEY) whose path no longer exists on the host, with their builds and
-# refs; the worker's own checkouts and everything else on the VM stay. Only while no other job uses the VM.
+# refs; the worker's own checkouts, the commit-mode tree /home/agent/land (REMOTE_COMMIT, never on the host) and
+# everything else on the VM stay. Only while no other job uses the VM.
 vm_prune_synced() {
   local id=$1 synced p gone=() refs=()
   ! vm_busy "$id" || return 0
@@ -241,7 +241,7 @@ vm_prune_synced() {
       ! git -C /home/agent/code/leap show-ref -q --verify "refs/remote-run/$(echo "$p" | sha256sum | cut -c1-16)" || echo "$p"; done') ||
     { say "$id: could not list its checkouts"; return 1; }
   for p in $synced; do
-    case $p in /home/agent/code/leap) ;; /home/agent/?*) [ -e "$p" ] || { gone+=("$p"); refs+=("refs/remote-run/$(echo "$p" | sha256sum | cut -c1-16)"); } ;; esac
+    case $p in /home/agent/code/leap | /home/agent/land) ;; /home/agent/?*) [ -e "$p" ] || { gone+=("$p"); refs+=("refs/remote-run/$(echo "$p" | sha256sum | cut -c1-16)"); } ;; esac
   done
   [ "${#gone[@]}" = 0 ] && return 0
   say "$id: removing remote-run's copies of $(printf '%s ' "${gone[@]}")(deleted on the host)"
@@ -499,6 +499,9 @@ pool_keepalive() {
 # The VMs outside the pool that stop_idle stops too: the kernel team's own VMs, one ID per line. Their workers wake one
 # with vm-wake before working on it over ssh; remote-run's REMOTE_VM jobs resume it themselves (vm_up).
 IDLE_STOP=$R/idle-stop.txt
+# The VMs outside the pool, a line each: the VM, its owner (a worker's name, or `kernel` for the kernel team's) and its
+# thread (the T3 thread that last ran remote-run with it as REMOTE_VM, vm_thread_note), tab-separated.
+VMS=$R/vms.tsv
 
 # stop_idle: stop each pool VM, each VM of $IDLE_STOP and each worker's own VM (worker_vms) that is idle, and record it
 # in $R/stopped/ID; a lease takes a stopped VM only when no running one is free, and vm_up resumes it (a worker wakes
@@ -511,7 +514,7 @@ IDLE_STOP=$R/idle-stop.txt
 # with the VM's slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a file with two hard links,
 # /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
 stop_idle() {
-  local id lock last event fd fds status quiet resumed role
+  local id lock last event fd fds status quiet resumed floor role
   mkdir -p "$R/stopped" "$R/idle-check"
   for id in $( { awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"; cat "$IDLE_STOP"; worker_vms; } | awk '!seen[$0]++'); do
     [ ! -e "$R/stopped/$id" ] || continue
@@ -525,17 +528,14 @@ stop_idle() {
     # Until $R/idle-short-until (Unix seconds, for a day's spend), every VM it stops stops after 2 minutes idle: the
     # pool's, the kernel team's and the workers' own (a job resumes its VM in minutes, on the same machine).
     [ "$(date +%s)" -ge "$(cat "$R/idle-short-until" 2>/dev/null || echo 0)" ] || quiet=120
-    # A gate VM stops after 15 minutes idle, whatever the day's spend: the CI's next run starts within 10 minutes of a
-    # run's end five times in six, and a shard on a VM that resumes waits for its disk's restore (paid) and builds cold:
-    # runs took 18-25 minutes warm and 34-38 cold.
-    [ "$role" != gate ] || quiet=900
     # A VM outside the pool (a worker's own, the kernel team's) stops for no less idle time than four times its last
-    # resume took (vm_resume's R/resume-seconds/ID): the restore of a disk of many files runs (and is paid) for longer
-    # than the idle time a stop would save, and its owner's next job, often minutes after the last, waits for it. A pool
-    # VM's lease waits out its restore.
+    # resume took (vm_resume's R/resume-seconds/ID), up to an hour: the restore of a disk of many files runs (and is
+    # paid) for longer than the idle time a stop would save, and its owner's next job, often minutes after the last,
+    # waits for it. A pool VM's lease waits out its restore.
     if [ -z "$role" ]; then
       resumed=$(cat "$R/resume-seconds/$id" 2> /dev/null || echo 0)
-      [ "$quiet" -ge $((4 * resumed)) ] || quiet=$((4 * resumed))
+      floor=$((4 * resumed > 3600 ? 3600 : 4 * resumed))
+      [ "$quiet" -ge "$floor" ] || quiet=$floor
     fi
     [ $(( $(date +%s) - last )) -ge "$quiet" ] || continue
     [ -z "$(find "$R/idle-check/$id" -mmin -$((quiet < 600 ? quiet / 60 : 10)) 2>/dev/null)" ] || continue
@@ -560,9 +560,9 @@ stop_idle() {
   done
 }
 
-# worker_vms: the workers' own VMs (WORKER-RULES.md's 'VMs:' line), one per line.
+# worker_vms: the workers' own VMs ($VMS's VMs of an owner other than the kernel team), one per line.
 worker_vms() {
-  grep -m1 '^VMs:' "$HOME/code/leap/agents/WORKER-RULES.md" | grep -o 'bx_[0-9a-z]*'
+  awk -F'\t' '$2 != "kernel" {print $1}' "$VMS"
 }
 
 # busy_sample: whether each worker VM and each VM of $IDLE_STOP is busy now (vm-busy.sh), one line of $R/busy.log
@@ -840,7 +840,7 @@ lease() {
     if [ -z "$home" ] || ! pool "$role" | grep -qx "$home"; then
       home=$(homes "$role" | grep -v '^host-' | head -1 || true)
       [ -n "$home" ] || home=$(pool "$role" | head -1)
-      [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv: the pool serves the lanes; run your jobs on your own VM with REMOTE_VM=ID (WORKER-RULES.md, 'Your VM')"; return 1; }
+      [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv: the pool serves the lanes; run your jobs on your own VM with REMOTE_VM=ID ($VMS lists it)"; return 1; }
       echo "$home" > "$R/affinity/$key"
     fi
     # The host's slots first (no VM to pay for or wait on), then the key's home VM, then the others.
@@ -1367,15 +1367,26 @@ SH
 # job_state STATE: a submitted job's state (remote-job), when this remote-run runs one (REMOTE_JOB).
 job_state() { [ -z "${REMOTE_JOB:-}" ] || echo "$1" > "$REMOTE_JOB/state"; }
 
-# job_event JOB NAME JSON: an event of the submitted job JOB, the JSON object JSON, to its thread's inbox as NAME.json,
-# and a wake-up of the thread (job_wake).
-job_event() {
-  local thread inbox
-  thread=$(cat "$1/thread")
-  inbox=$R/jobs/inbox/$thread
+# job_event JOB NAME JSON: an event of the submitted job JOB to its thread (thread_event).
+job_event() { thread_event "$(cat "$1/thread")" "$2" "$3"; }
+
+# thread_event THREAD NAME JSON: the event JSON (an object) to thread THREAD's inbox as NAME.json, and a wake-up of the
+# thread (job_wake).
+thread_event() {
+  local inbox=$R/jobs/inbox/$1
   mkdir -p "$inbox"
   printf '%s\n' "$3" > "$inbox/.$2.json" && mv "$inbox/.$2.json" "$inbox/$2.json"
-  job_wake "$thread" || true
+  job_wake "$1" || true
+}
+
+# vm_thread_note VM THREAD: record THREAD as the thread of VM ($VMS's third column: the thread a unit's end on the VM
+# wakes, unit-watch.sh), when VM is one of $VMS's and its thread is another.
+vm_thread_note() {
+  awk -F'\t' -v id="$1" -v t="$2" '$1 == id && $3 != t {f = 1} END {exit !f}' "$VMS" || return 0
+  (
+    flock 9
+    awk -F'\t' -v OFS='\t' -v id="$1" -v t="$2" '$1 == id {$3 = t} {print}' "$VMS" > "$VMS.tmp" && mv "$VMS.tmp" "$VMS"
+  ) 9>> "$R/lock/vms"
 }
 
 # job_wake THREAD: wake the thread THREAD through its webhook (~/.config/leap-jobs/hooks/THREAD), in up to three tries
