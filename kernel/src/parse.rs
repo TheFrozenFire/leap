@@ -4479,7 +4479,7 @@ mod tests {
                 }
                 // Sequential dense append via fresh/push_fresh, mostly identity values.
                 3..=6 => {
-                    let next_k = table.dense_len() as u64;
+                    let next_k = (table.identity + table.dense.len()) as u64;
                     if next_k < 64 && table.fresh(next_k).is_some() {
                         let value = if (r >> 8) % 5 != 0 {
                             next_k as u32
@@ -4520,7 +4520,7 @@ mod tests {
             }
             // Check dense_values agrees with the dense prefix of the reference map.
             let dense_vals = table.dense_values();
-            assert_eq!(dense_vals.len(), table.dense_len());
+            assert_eq!(dense_vals.len(), table.identity + table.dense.len());
             for (i, &v) in dense_vals.iter().enumerate() {
                 assert_eq!(reference.get(&Index::Small(i as u64)).copied(), Some(v));
             }
