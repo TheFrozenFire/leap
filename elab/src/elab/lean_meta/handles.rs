@@ -1610,7 +1610,9 @@ pub fn expr_handle<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Option<Expr>> {
     if !o.is_external() { return Ok(None); }
     if let Some(e) = super::lazy_value::term(h, o) { return Ok(Some(e)); }
     let (k, d) = live(o)?;
-    Ok((k == K_EXPR).then(|| Expr(h.hs.slot(d).id)))
+    if k != K_EXPR { return Ok(None); }
+    let e = Expr(h.hs.slot(d).id);
+    Ok(Some(remap_external_expr(h, e)))
 }
 
 /// The store term of `o` when the engine has a variable for each it mentions; `None` for a term of Lean code's own
