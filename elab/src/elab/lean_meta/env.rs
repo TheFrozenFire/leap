@@ -7385,6 +7385,25 @@ fn index_ir_decls_owners<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, part: &[(u16,
     rt.host.exts.owners_revision += 1;
 }
 
+const ZYGOTE_PACK_BASE: usize = 0x5800_0000_0000;
+const ZYGOTE_PACK_CAP: usize = 16 << 30;
+
+thread_local! {
+    static ZYGOTE_ARENA: std::cell::RefCell<Option<Result<lean_rt::region::RegionArena, ()>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn zygote_pack_append(file: &std::fs::File, offset: usize, len: usize, hash: &[u8; 32]) -> Option<lean_rt::region::Region> {
+    if std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return None; }
+    ZYGOTE_ARENA.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let arena = slot.get_or_insert_with(|| {
+            lean_rt::region::RegionArena::open(&super::cache_dir().join("region-packs"), ZYGOTE_PACK_BASE, ZYGOTE_PACK_CAP).map_err(|_| ())
+        });
+        let Ok(arena) = arena.as_mut() else { return None };
+        arena.append_section(file, offset, len, hash).ok().flatten()
+    })
+}
+
 /// Map module `id`'s deferred `Section::Ir` if it has not been mapped yet, without mutating inherited zygote maps.
 fn ensure_module_ir_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
     if rt.host.exts.module_ir_entries.get(&id).is_some() {
@@ -7393,9 +7412,17 @@ fn ensure_module_ir_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
     let Some(pending) = rt.host.exts.pending_module_ir.get(&id).cloned() else { return };
     let file = std::fs::File::open(&pending.path)
         .unwrap_or_else(|e| panic!("{}: {}: {e}", rt.host.exts.module_name(id), pending.path.display()));
-    let region = lean_rt::region::map_section(&pending.path, &file, pending.offset, pending.len, &pending.hash)
-        .unwrap_or_else(|e| panic!("{}: mapping its IR: {e}", rt.host.exts.module_name(id)));
-    let immutable = pending.immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
+    let (region, immutable) = if !rt.host.exts.lane_mode
+        && pending.immutable != Some(false)
+        && let Some(reg) = zygote_pack_append(&file, pending.offset, pending.len, &pending.hash)
+    {
+        (reg, true)
+    } else {
+        let region = lean_rt::region::map_section(&pending.path, &file, pending.offset, pending.len, &pending.hash)
+            .unwrap_or_else(|e| panic!("{}: mapping its IR: {e}", rt.host.exts.module_name(id)));
+        let immutable = pending.immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
+        (region, immutable)
+    };
     if immutable {
         rt.host.hs.register_export(region);
         if !rt.host.exts.lane_mode && region.begin == region.base {
@@ -7505,9 +7532,17 @@ fn ensure_module_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
     let Some(pending) = rt.host.exts.pending_module_entries.get(&id).cloned() else { return };
     let file = std::fs::File::open(&pending.path)
         .unwrap_or_else(|e| panic!("{}: {}: {e}", rt.host.exts.module_name(id), pending.path.display()));
-    let region = lean_rt::region::map_section(&pending.path, &file, pending.offset, pending.len, &pending.hash)
-        .unwrap_or_else(|e| panic!("{}: mapping its entries: {e}", rt.host.exts.module_name(id)));
-    let immutable = pending.immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
+    let (region, immutable) = if !rt.host.exts.lane_mode
+        && pending.immutable != Some(false)
+        && let Some(reg) = zygote_pack_append(&file, pending.offset, pending.len, &pending.hash)
+    {
+        (reg, true)
+    } else {
+        let region = lean_rt::region::map_section(&pending.path, &file, pending.offset, pending.len, &pending.hash)
+            .unwrap_or_else(|e| panic!("{}: mapping its entries: {e}", rt.host.exts.module_name(id)));
+        let immutable = pending.immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
+        (region, immutable)
+    };
     if immutable {
         rt.host.hs.register_export(region);
         if !rt.host.exts.lane_mode && region.begin == region.base {
@@ -7526,9 +7561,17 @@ fn ensure_module_cold_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
     let Some(pending) = rt.host.exts.pending_module_cold_entries.get(&id).cloned() else { return };
     let file = std::fs::File::open(&pending.path)
         .unwrap_or_else(|e| panic!("{}: {}: {e}", rt.host.exts.module_name(id), pending.path.display()));
-    let region = lean_rt::region::map_section(&pending.path, &file, pending.offset, pending.len, &pending.hash)
-        .unwrap_or_else(|e| panic!("{}: mapping its cold entries: {e}", rt.host.exts.module_name(id)));
-    let immutable = pending.immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
+    let (region, immutable) = if !rt.host.exts.lane_mode
+        && pending.immutable != Some(false)
+        && let Some(reg) = zygote_pack_append(&file, pending.offset, pending.len, &pending.hash)
+    {
+        (reg, true)
+    } else {
+        let region = lean_rt::region::map_section(&pending.path, &file, pending.offset, pending.len, &pending.hash)
+            .unwrap_or_else(|e| panic!("{}: mapping its cold entries: {e}", rt.host.exts.module_name(id)));
+        let immutable = pending.immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
+        (region, immutable)
+    };
     if immutable {
         rt.host.hs.register_export(region);
         if !rt.host.exts.lane_mode && region.begin == region.base {

@@ -55,10 +55,10 @@ impl Stripe {
         owned[k] = true;
         let mut local = held.to_vec();
         local[k] = true;
-        Lane { selected: vec![false; n], priority: vec![0; n], importers: vec![Vec::new(); n], unpublished_imports: vec![0; n],
+        Lane { selected: Vec::new(), priority: Vec::new(), importers: Vec::new(), unpublished_imports: Vec::new(),
             newly_published: Vec::new(), newly_ready: Vec::new(), changes: 0, owned, local, queue: [k].into(), deps: layout.deps,
-            imports: vec![Vec::new(); n], published: vec![false; n], claimed: vec![false; n], watch: Watch::new(&self.dir),
-            gone: vec![false; self.count], released: false, held: false, starved: None }
+            imports: Vec::new(), published: Vec::new(), claimed: Vec::new(), watch: None,
+            gone: Vec::new(), released: false, held: false, starved: None }
     }
 
     /// Claim module `k` for this lane: false when another lane has.
@@ -542,7 +542,7 @@ impl<'a> Zygote<'a> {
     /// Install the modules published since, in build order, that a module still unpublished imports, directly or not.
     /// Once a lane's module is published, its process is about to end and its lane to fork again: install stops after
     /// the module it restored then, and the next pass goes on from there, so that no lane waits for a pass of restores.
-    pub(super) fn install(&mut self) {
+    pub(super) fn install(&mut self, leaving_reaped: &mut dyn FnMut() -> bool) {
         // Nothing turned published, unpublished or missing from the user's cache since the last pass: nothing new to install.
         let stamp = (self.lane.changes, self.uncached_count);
         if stamp == self.install_stamp { return; }
@@ -589,7 +589,7 @@ impl<'a> Zygote<'a> {
                 self.installed_count += 1;
             }
             self.settled[k] = true;
-            if install == Install::Installed && self.a_lane_finished() {
+            if install == Install::Installed && (leaving_reaped() || self.a_lane_finished()) {
                 // Unfinished: the next pass installs the rest.
                 self.install_stamp = (u64::MAX, 0);
                 break;
@@ -933,7 +933,7 @@ impl<'a> Zygote<'a> {
     }
 
     /// The checkpoint directory's watch, readable when a lane claims or publishes a module; [`Zygote::drain`] discards its events.
-    pub(super) fn watch(&self) -> std::os::fd::RawFd { std::os::fd::AsRawFd::as_raw_fd(&self.lane.watch.0) }
+    pub(super) fn watch(&self) -> std::os::fd::RawFd { std::os::fd::AsRawFd::as_raw_fd(&self.lane.watch.as_ref().expect("zygote watch").0) }
 
     pub(super) fn drain(&mut self) { self.lane.drain(&self.stripe) }
 }
@@ -1089,7 +1089,7 @@ pub(super) struct Lane {
     published: Vec<bool>,
     claimed: Vec<bool>,
     /// Wakes the lane when another lane claims or publishes a module.
-    watch: Watch,
+    watch: Option<Watch>,
     /// The lanes known gone: those only ever become gone.
     gone: Vec<bool>,
     /// Whether a lane went since the claims were last read again.
@@ -1165,7 +1165,7 @@ impl Lane {
         let mut lane = Lane { selected: selected.to_vec(), priority, importers, unpublished_imports, newly_published: Vec::new(),
             newly_ready: Vec::new(), changes: 0, owned: vec![false; n], local: held.to_vec(),
             queue: Default::default(), deps: layout.deps, imports, published: vec![false; n], claimed: vec![false; n],
-            watch: Watch::new(&stripe.dir), gone: vec![false; stripe.count], released: false, held: false, starved: None };
+            watch: Some(Watch::new(&stripe.dir)), gone: vec![false; stripe.count], released: false, held: false, starved: None };
         lane.scan(stripe);
         lane.newly_ready = (layout.deps..n).filter(|&k| lane.unpublished_imports[k] == 0).collect();
         // A restarted lane takes back the modules it claimed and has not published.
@@ -1203,7 +1203,7 @@ impl Lane {
             match self.best(stripe, |_| true) {
                 (Some(k), _) => match self.admission(stripe) {
                     Admission::Start => if stripe.claim(k) { self.enqueue(k) } else { self.claimed[k] = true },
-                    Admission::Wait => self.watch.wait(Some(ADMISSION_POLL)),
+                    Admission::Wait => self.watch.as_ref().expect("lane watch").wait(Some(ADMISSION_POLL)),
                     // A lane holds no unpublished claim here: what it built, the others restore.
                     Admission::Retire => {
                         eprintln!("lane {} retires: the build's memory stayed short for {} s with at most one other lane building",
@@ -1212,7 +1212,7 @@ impl Lane {
                         return None;
                     }
                 },
-                (None, true) => self.watch.wait(None),
+                (None, true) => self.watch.as_ref().expect("lane watch").wait(None),
                 (None, false) => return None,
             }
         }
@@ -1296,7 +1296,7 @@ impl Lane {
     /// module's checkpoint would stat each unpublished module, as many times as modules are published.
     fn drain(&mut self, stripe: &Stripe) {
         let mut names = Vec::new();
-        if !self.watch.drain(|name| names.push(name.to_vec())) { return self.scan(stripe); }
+        if !self.watch.as_ref().expect("lane watch").drain(|name| names.push(name.to_vec())) { return self.scan(stripe); }
         for name in names { self.note(&name); }
     }
 
@@ -1421,6 +1421,7 @@ mod tests {
 
 /// Leave the parser report of the process that built `module` (`Parsers::report`) in `dir` for its zygote.
 pub(super) fn save_parser_report(dir: &Path, module: &str, report: &str) {
+    if report.is_empty() { return; }
     fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     let (path, tmp) = (dir.join(format!("{module}.parsers")), dir.join(format!("{module}.parsers.tmp")));
     fs::write(&tmp, report).and_then(|_| fs::rename(&tmp, &path)).unwrap_or_else(|e| panic!("{}: {e}", path.display()));

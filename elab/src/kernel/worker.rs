@@ -1595,16 +1595,16 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
     release_checking_memory(k)?;
     // The base's input as the sessions start from it, frozen again once a request changed it.
     let mut frozen: Option<std::sync::Arc<leap_kernel::snapshot::Frozen>> = None;
-    send(&mut output, &endpoint.response(Ok(endpoint.id.bytes()), None))?;
+    send(&mut output, &endpoint.response(Ok(endpoint.id.bytes()), None, false))?;
     loop {
         match requests(kernel.as_mut().unwrap(), &mut input, &mut output, &mut endpoint)? {
             Stop::Fork(name) => {
                 let session = open_session(kernel.as_mut().unwrap(), &mut frozen, &mut endpoint.changed, &name);
-                send(&mut output, &endpoint.response(session.map(|id| id.bytes()), None))?;
+                send(&mut output, &endpoint.response(session.map(|id| id.bytes()), None, false))?;
             }
             Stop::Quit => {
                 std::mem::forget(kernel);
-                return send(&mut output, &endpoint.response(Ok(Vec::new()), None));
+                return send(&mut output, &endpoint.response(Ok(Vec::new()), None, true));
             }
             Stop::Retire => {
                 drop(frozen);
@@ -1878,10 +1878,10 @@ fn serve_session(slot: &'static Slot, session: Session) -> Result<(), String> {
     let mut input = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
     let mut output = BufWriter::new(stream);
     let mut endpoint = Endpoint::begin(id);
-    send(&mut output, &endpoint.response(Ok(id.bytes()), None))?;
+    send(&mut output, &endpoint.response(Ok(id.bytes()), None, false))?;
     match requests(&mut kernel, &mut input, &mut output, &mut endpoint)? {
         Stop::Closed => Ok(()),
-        Stop::Quit => send(&mut output, &endpoint.response(Ok(Vec::new()), None)),
+        Stop::Quit => send(&mut output, &endpoint.response(Ok(Vec::new()), None, true)),
         Stop::Fork(_) | Stop::Retire => Err("a session opens no sessions and is not retired".into()),
     }
 }
@@ -1900,6 +1900,7 @@ struct Endpoint {
     instructions: u64,
     cycles: u64,
     cpu: [u64; 2],
+    last_cpu: [u64; 2],
     /// The base's: whether a request changed its input since the last session's freeze.
     changed: bool,
     /// The base worker's mapped bootstrap/restage image, retained for periodic and post-WriteImage `MADV_DONTNEED`.
@@ -1915,19 +1916,23 @@ impl Endpoint {
             instructions: crate::instr::count_with_threads(),
             cycles: crate::instr::cycles_with_threads(),
             cpu: id.cpu_times(),
+            last_cpu: [0; 2],
             changed: true,
             image: None,
             imports_since_image_trim: 0,
         }
     }
 
-    fn response(&self, result: Result<Vec<u8>, String>, report: Option<super::report::Report>) -> Response {
-        let cpu = self.id.cpu_times();
+    fn response(&mut self, result: Result<Vec<u8>, String>, report: Option<super::report::Report>, sample_cpu: bool) -> Response {
+        if sample_cpu {
+            let cpu = self.id.cpu_times();
+            self.last_cpu = [cpu[0].saturating_sub(self.cpu[0]), cpu[1].saturating_sub(self.cpu[1])];
+        }
         Response {
             result,
             report,
             instructions: crate::instr::count_with_threads() - self.instructions,
-            cpu: [cpu[0].saturating_sub(self.cpu[0]), cpu[1].saturating_sub(self.cpu[1])],
+            cpu: self.last_cpu,
             cycles: crate::instr::cycles_with_threads() - self.cycles,
         }
     }
@@ -1974,6 +1979,17 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
         cancel_flag().store(false, std::sync::atomic::Ordering::Relaxed);
         if settles(&request) { tentative.settle(kernel)?; }
         if !matches!(request, Request::Fork(_)) { endpoint.changed = true; }
+        let sample_cpu = matches!(
+            request,
+            Request::BeginModule(_)
+                | Request::CommitModule(_)
+                | Request::RollbackModule
+                | Request::LoadBootstrapImage(..)
+                | Request::LoadRootImage(..)
+                | Request::WriteBootstrapImage(..)
+                | Request::WriteImage(..)
+                | Request::Quit
+        );
         let result = match request {
             Request::RegisterModule { index, name } => kernel.input.name_native_module(index, &name).map(|()| Vec::new()).map_err(|e| e.to_string()),
             Request::ImportSection(m, at) => import_section(kernel, &m, &at).and_then(|()| {
@@ -2086,8 +2102,9 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             Request::Fork(name) => {
                 if module.0.is_some() { return Err("opening a kernel session inside a module".into()); }
                 if imports_since_trim > 0 {
-                    imports_since_trim = 0;
-                    release_checking_memory(kernel)?;
+                    // Trim decoded snapshot pages if over budget without forcing a global mimalloc purge on every fork;
+                    // `ImportSection` runs the full `release_checking_memory` (including `mi_collect(true)`) every 32 imports.
+                    kernel.input.release_checking_memory().map_err(|e| e.to_string())?;
                 }
                 return Ok(Stop::Fork(name));
             }
@@ -2110,7 +2127,7 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
         if kernel.input.take_large_checking_release() {
             collect_pages();
         }
-        send(output, &endpoint.response(result, report))?;
+        send(output, &endpoint.response(result, report, sample_cpu))?;
         cancel_flag().store(false, std::sync::atomic::Ordering::Relaxed);
         if retiring { return Ok(Stop::Retire); }
     }

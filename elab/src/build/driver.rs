@@ -643,6 +643,8 @@ fn build_with(
         crate::instr::after_fork();
         // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
         lean_rt::obj::after_fork();
+        // Isolate post-fork mimalloc allocations in a fresh arena so lanes do not CoW-dirty inherited zygote slabs.
+        crate::elab::allocator_after_fork();
         cx.e.m.info.layer_for_lane();
         cx.e.m.xcache.freeze_for_lane();
         cx.e.m.env.layer_for_lane();
@@ -658,7 +660,8 @@ fn build_with(
         std::fs::create_dir_all(&lane_out).expect("create the lane's output directory");
         cx.out = lane_out.clone();
         recovery = Recovery::start();
-        memory = Some(super::memory::Tracker::start_after_fork(&lane_out));
+        let track_lane_mem = std::env::var_os("LEAP_PROFILE_BUILD").is_some() || !matches!(inputs, super::Inputs::Plan { .. });
+        memory = track_lane_mem.then(|| super::memory::Tracker::start_after_fork(&lane_out));
         // The zygote's kernel worker stays the zygote's: the lane takes the one it forked for this process.
         if let Some(zygote_kernel) = cx.e.m.kernel.take() {
             std::mem::forget(zygote_kernel);
@@ -731,7 +734,7 @@ fn build_with(
         }
         built_module = Some(m.clone());
         let wall_start = std::time::Instant::now();
-        let memory_before = memory.as_ref().expect("the build's sampler").begin_module(m);
+        let memory_before = memory.as_ref().map(|tr| tr.begin_module(m));
         let meta_start = meta_instructions();
         let module_start = crate::instr::count_with_workers();
         let parts_start = InstructionParts::now();
@@ -922,16 +925,18 @@ fn build_with(
         if let Some(reference) = &mut cx.reference { reference.visibility.remove(&layout.stock[k]); }
         // Completed module outputs and extension entries own their persistent terms. Discard the final
         // command's scratch state before retaining the module or starting its successor.
-        let meta0 = meta_instructions();
-        let workers0 = (crate::instr::background(), crate::instr::tools());
-        let i0 = crate::instr::raw();
-        cx.e.reset();
-        // The module's discarded terms: their pages, reused by each declaration of the module, go back at its end.
-        cx.e.m.st.ex.release_unused_pages();
-        cx.e.m.st.ex.release_file_pages();
-        // Module exports own their live allocations; return the completed command's free pages.
-        crate::elab::return_freed_memory();
-        stages.elaborated(i0, meta0, workers0);
+        if !(recovery::in_lane() && memory.is_none()) {
+            let meta0 = meta_instructions();
+            let workers0 = (crate::instr::background(), crate::instr::tools());
+            let i0 = crate::instr::raw();
+            cx.e.reset();
+            // The module's discarded terms: their pages, reused by each declaration of the module, go back at its end.
+            cx.e.m.st.ex.release_unused_pages();
+            cx.e.m.st.ex.release_file_pages();
+            // Module exports own their live allocations; return the completed command's free pages.
+            crate::elab::return_freed_memory();
+            stages.elaborated(i0, meta0, workers0);
+        }
         if recovery.replaying() && !matches!(s, Status::Built { .. }) {
             recovery::remove_outputs(out, m).expect("remove incomplete module outputs");
         }
@@ -981,9 +986,11 @@ fn build_with(
             line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
             line["compileRuns"] = json!({"native": stages.compile_meta[0], "irRuntime": stages.compile_meta[1]});
         }
-        let (memory_after, peak_private) = memory.as_ref().expect("the build's sampler").end_module();
-        let growth = memory_after.total().zip(memory_before.total()).map(|(after, before)| after as i64 - before as i64);
-        line["memory"] = json!({"before": memory_before, "after": memory_after, "peakPrivate": peak_private, "growth": growth});
+        if let (Some(tr), Some(memory_before)) = (memory.as_ref(), memory_before) {
+            let (memory_after, peak_private) = tr.end_module();
+            let growth = memory_after.total().zip(memory_before.total()).map(|(after, before)| after as i64 - before as i64);
+            line["memory"] = json!({"before": memory_before, "after": memory_after, "peakPrivate": peak_private, "growth": growth});
+        }
         if profiling {
             line["memory"]["terms"] = json!({"total": cx.e.m.st.ex.len(), "persistent": cx.e.m.st.ex.persisted_len(), "local": cx.e.m.st.ex.local_len(), "constants": cx.e.m.env.len(), "names": cx.e.m.st.names.len()});
             line["memory"]["meta"] = crate::elab::lean_meta::memory_counts::<crate::meta::Meta>();
@@ -1022,21 +1029,28 @@ fn build_with(
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
     let mut externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
-    // A lane's processes report the externs their modules reached: the lane's are their union.
-    if stripe.is_some() && let Ok(text) = std::fs::read_to_string(out.join("externs.json")) {
-        let earlier: serde_json::Value = serde_json::from_str(&text).expect("a lane's externs.json");
-        let list = externs.as_array_mut().expect("the externs reached");
-        for e in earlier.as_array().expect("a lane's externs").iter() {
-            if !list.contains(e) { list.push(e.clone()); }
+    let externs_path = out.join("externs.json");
+    let skip_externs = stripe.is_some() && externs.as_array().is_some_and(|a| a.is_empty()) && externs_path.is_file();
+    if !skip_externs {
+        // A lane's processes report the externs their modules reached: the lane's are their union.
+        if stripe.is_some() && let Ok(text) = std::fs::read_to_string(&externs_path) {
+            let earlier: serde_json::Value = serde_json::from_str(&text).expect("a lane's externs.json");
+            let list = externs.as_array_mut().expect("the externs reached");
+            for e in earlier.as_array().expect("a lane's externs").iter() {
+                if !list.contains(e) { list.push(e.clone()); }
+            }
         }
+        eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
+        std::fs::write(&externs_path, format!("{externs}\n")).expect("write externs.json");
     }
-    eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
-    std::fs::write(out.join("externs.json"), format!("{externs}\n")).expect("write externs.json");
     let teardown = crate::instr::count_with_workers();
     if recovery::in_lane() && let (Some(path), Some(m)) = (super::census::file(), &built_module) {
         super::census::append(&path, &cx.e.m, &cx.ps, "lane", m);
     }
-    if recovery::in_lane() || !profiling {
+    if recovery::in_lane() {
+        // `_exit` closes the lane's kernel session socket and the zygote cancels it immediately: skip the synchronous `Quit` RPC.
+        std::mem::forget(cx);
+    } else if !profiling {
         // The process ends here and the OS reclaims its memory: only shut its kernel worker down rather than walk
         // and free the loaded environment.
         drop(cx.e.m.kernel.take());
