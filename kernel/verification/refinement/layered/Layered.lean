@@ -29,7 +29,7 @@ import Layered.Check.EnvTransaction
 import Layered.Check.ExportAdmission
 import Layered.Check.ExportMetalean
 import Layered.Check.ExportWorld
-import Layered.Check.FamAxBridge
+import SessionTheory.Inductive.FamAxBridge
 import Layered.Check.FootprintClosure
 import Layered.Check.FootprintConsistent
 import Layered.Check.FootprintRestrict
