@@ -6398,6 +6398,7 @@ pub fn on_zygote_restore<C: Core>(rt: &mut Rt<H<C>>, module: &str, warmed_parser
     rt.host.exts.added_at.retain_modules(|_| false);
     rt.host.exts.preliminary_consts.clear();
     rt.host.exts.diagnostic_env = None;
+    rt.host.exts.library_search = None;
     rt.host.exts.module_error = None;
     rt.host.grind_simprocs.clear();
     if super::file_build() { rt.host.exts.realizations.forget_imported(); }
@@ -6452,11 +6453,7 @@ fn enter_module_resolved<C: Core>(
     rt.host.exts.added_at.retain_modules(loads);
     rt.host.exts.preliminary_consts.clear();
     rt.host.exts.diagnostic_env = None;
-<<<<<<< HEAD
     rt.host.exts.library_search = None;
-    let (visible, project, missing) = view_modules(rt, view);
-=======
->>>>>>> origin/main
     rt.host.exts.module_error = missing;
     let same_order = *rt.host.exts.order == compact_order;
     // A module's own states start afresh, also after a module with the same view (a sibling with the same imports). A
