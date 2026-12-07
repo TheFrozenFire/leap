@@ -1264,8 +1264,7 @@ fn a_failed_transaction_enters_no_module() {
 fn spelling_context_generations_do_not_wrap() {
     let mut b = base();
     b.input.generations = u64::MAX;
-    b.input.context_reset = true;
-    b.input.context();
+    b.input.refresh_context(true);
 }
 
 /// Jobs that reach the builtin `Nat` only through their spelling context, built past the installation walk with

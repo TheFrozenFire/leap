@@ -547,6 +547,7 @@ impl Input {
         self.views.commit(&checkpoint.views);
         if closes_module {
             self.clear_dependencies();
+            self.refresh_context(false);
         }
         self.transaction = checkpoint.parent;
         if self.transaction.is_none() {
@@ -588,6 +589,7 @@ impl Input {
         self.count = checkpoint.count;
         self.string_package = checkpoint.string_package;
         self.views.rollback(&self.t, &self.env, checkpoint.views);
+        self.refresh_context(true);
         // A checkpoint is only taken outside a mutual definition block.
         self.clique = None;
         self.transaction = checkpoint.parent;
@@ -599,7 +601,6 @@ impl Input {
     pub(super) fn clear_checking_stores(&mut self) {
         self.stores.clear();
         self.checks = Store::default();
-        self.context_reset = true;
     }
 
     /// `clear_checking_stores` for a change of partial-axiom mask, which keeps the native verdicts: a mask swaps
@@ -607,6 +608,6 @@ impl Input {
     /// gives the job a fresh store with its verdicts (`Store::for_context`).
     pub(super) fn clear_checking_stores_for_mask(&mut self) {
         self.checks.reset_keeping_verdicts();
-        self.context_reset = true;
+        self.refresh_context(true);
     }
 }
