@@ -275,7 +275,8 @@ def ModuleSessionPhysicalAt {LaterOp : Type → Type} (p : EndPrefix LaterOp) : 
        (¬ saveEv.beginsArtifact ∧ ∃ inp, saveEv.post.inputs iid = some inp ∧ inp.views = views))
   | .moduleBoundary .. | .productObs .. => True
 
-/-- What a module call leaves at its boundary. On an error the receiver is still live. A new root is an empty,
+/-- What a module call leaves at its boundary. On an error the receiver is still live. A begin returns a pair it holds
+above its two marks; a commit or rollback consumes its pair on either verdict (`artifact/mod.rs:234,249`). A new root is an empty,
 drained root input outside any view. A root view records its module. A successful begin leaves the receiver drained
 (both opening checkpoints flush). A successful commit or import closes the module's checkpoint, which flushes and
 restores the partial definitions the view masked (`parse/transaction.rs:533–542`). A successful rollback restores
@@ -289,13 +290,18 @@ def ModuleBoundaryEffects {LaterOp : Type → Type} : EndEvent LaterOp → Prop
   | ⟨_, .moduleOp (.enterRootView i m _ _ _), _, .Ok (), post, _⟩ =>
     ∃ inp, post.inputs i = some inp ∧ inp.root_view = some m
   | ⟨_, .moduleOp (.enterRootView i _ _ _ _), _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp
-  | ⟨_, .moduleOp (.beginArtifact i _), _, .Ok _, post, _⟩ => ∃ inp, post.inputs i = some inp ∧ drained inp
+  | ⟨_, .moduleOp (.beginArtifact i _), _, .Ok tok, post, _⟩ =>
+    ∃ inp pair, post.inputs i = some inp ∧ drained inp ∧ post.pairs tok = some pair ∧
+      ((post.marks i).take 2).map (·.id) = [(tok.1, 1), tok]
   | ⟨_, .moduleOp (.beginArtifact i _), _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp
-  | ⟨_, .moduleOp (.commitArtifact i _ _ _), _, .Ok _, post, _⟩ =>
-    ∃ inp, post.inputs i = some inp ∧ drained inp ∧ maskOf inp = []
-  | ⟨_, .moduleOp (.commitArtifact i _ _ _), _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp
-  | ⟨_, .moduleOp (.rollbackArtifact i _), _, .Ok (), post, _⟩ => ∃ inp, post.inputs i = some inp ∧ drained inp
-  | ⟨_, .moduleOp (.rollbackArtifact i _), _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp
+  | ⟨_, .moduleOp (.commitArtifact i pair _ _), _, .Ok _, post, _⟩ =>
+    ∃ inp, post.inputs i = some inp ∧ drained inp ∧ maskOf inp = [] ∧ post.pairs pair = none
+  | ⟨_, .moduleOp (.commitArtifact i pair _ _), _, .Err _, post, _⟩ =>
+    ∃ inp, post.inputs i = some inp ∧ post.pairs pair = none
+  | ⟨_, .moduleOp (.rollbackArtifact i pair), _, .Ok (), post, _⟩ =>
+    ∃ inp, post.inputs i = some inp ∧ drained inp ∧ post.pairs pair = none
+  | ⟨_, .moduleOp (.rollbackArtifact i pair), _, .Err _, post, _⟩ =>
+    ∃ inp, post.inputs i = some inp ∧ post.pairs pair = none
   | ⟨_, .moduleOp (.importArtifact i _ bytes _), _, .Ok tag, post, obs⟩ =>
     ∃ inp, post.inputs i = some inp ∧ drained inp ∧ maskOf inp = [] ∧ obs.removedKeys = [] ∧
       (∀ r ∈ obs.installedDelta, lookupDeclInMap inp.env.decls r.1 = Result.ok (some r.2)) ∧
