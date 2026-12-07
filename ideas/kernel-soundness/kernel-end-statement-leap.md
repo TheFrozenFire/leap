@@ -52,6 +52,9 @@ structure Readable (tr : Transcript) (ms : Nat → InputId → Meaning) : Prop w
   otherInput : ∀ i ev iid, tr[i]? = some ev → ev.input ≠ iid → ms (i + 1) iid = ms i iid
   /-- An `Ok` rollback returns that input to the meaning at its checkpoint. -/
   restored : ∀ i j ev, tr[i]? = some ev → ev.RollsBackTo tr j → ms (i + 1) ev.input = ms j ev.input
+  /-- A declaration the kernel accepted can be read: its handles stand for trees at that point. -/
+  declared : ∀ i ev iid raw, tr[i]? = some ev → ev.call = .declare iid raw → ev.ret = .Ok () →
+    ((ms i iid).readDecl raw).isSome
 ```
 
 `BuilderAgrees m ev m'` is, for `strName prefix s` returning `n`: `m'.name n = (m.name prefix).map (·.str s)`; likewise a numeric component; for `level u` returning `l`: `m'.level l` is the tree of `u` with its child handles read in `m`; for `node x` returning `e`: `m'.term e` is the tree of `x` with its child handles read in `m`. Handle `0` is the anonymous name and the level zero. `InspectionAgrees` is the same equations read from the return of `nameKey`, `getLevel` and `getNode`. `≤` is extension of the three maps.
