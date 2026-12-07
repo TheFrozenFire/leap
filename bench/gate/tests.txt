@@ -671,3 +671,4 @@ elab/WindowsNewlines.lean
 elab_fail/kernelQuotNameCollision.lean
 elab/try_prelude.lean
 elab_fail/bootstrapSorry.lean
+elab/noConfusionCtorInjection.lean

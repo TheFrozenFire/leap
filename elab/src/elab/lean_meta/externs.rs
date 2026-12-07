@@ -102,7 +102,7 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("lean-meta");
         let out = std::process::Command::new("lean").arg("--print-prefix").current_dir(&dir).output().expect("running lean");
         let lib = std::path::PathBuf::from(String::from_utf8(out.stdout).expect("utf-8").trim()).join("lib/lean");
-        let im = Images::imported(vec![lib], &["Init", "Std", "Lean"].map(mk_name), &mut |_| None).expect("Lean's images");
+        let im = Images::imported(vec![lib], &["Init", "Std", "Lean"].map(|m| lean_rt::obj::Obj::<lean_rt::views::Name>::of_str(m).persist()), &mut |_| None).expect("Lean's images");
         // Each extern's symbols, each constant's `ConstantInfo` tag, and the symbols Lean code exports.
         let (mut externs, mut kinds, mut exported) = (FxHashMap::default(), FxHashMap::default(), FxHashSet::default());
         let mut heads = FxHashMap::default();

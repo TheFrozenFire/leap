@@ -1,7 +1,7 @@
 //! Completion of work on another thread is delivered by the owner's event loop.
 use super::{block, complete, pending_task, running, spawn};
 use crate::interp::{Host, R, Rt, trap};
-use crate::prims::uv::{UvHandle, ffi};
+use crate::prims::uv::UvHandle;
 use crate::obj::Obj;
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -29,7 +29,7 @@ impl<T> WorkSender<T> {
         let address = self.handle.take().expect("a work result is sent once");
         *self.outcome.lock().unwrap() = Some(outcome);
         // The receiver's loop keeps this handle until its notification is delivered.
-        ffi::async_send(address);
+        leap_sys::uv::async_send(address);
     }
 }
 
