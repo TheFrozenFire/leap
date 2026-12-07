@@ -250,20 +250,23 @@ impl<'a> Exact<'a> {
         self.at = end + 1;
         Some(s)
     }
+    #[inline(always)]
+    pub(crate) fn peek(&self, offset: usize) -> Option<u8> {
+        self.bytes.get(self.at + offset).copied()
+    }
+    #[inline]
     pub(crate) fn binder_info(&mut self) -> Option<()> {
-        let start = self.at;
-        for info in [
-            &b"\"default\""[..],
-            b"\"implicit\"",
-            b"\"instImplicit\"",
-            b"\"strictImplicit\"",
-        ] {
-            self.at = start;
-            if self.literal(info).is_some() {
-                return Some(());
-            }
-        }
-        None
+        let lit: &[u8] = match self.peek(1)? {
+            b'd' => b"\"default\"",
+            b's' => b"\"strictImplicit\"",
+            b'i' => match self.peek(2)? {
+                b'm' => b"\"implicit\"",
+                b'n' => b"\"instImplicit\"",
+                _ => return None,
+            },
+            _ => return None,
+        };
+        self.literal(lit)
     }
     /// The end of the line, if the cursor is there: the length of the line.
     pub(crate) fn line_end(&self) -> Option<usize> {
