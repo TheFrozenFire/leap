@@ -132,11 +132,11 @@ seeded_paths() {
 
 # seed_paths ROLE: what a VM of ROLE must have on its disk: the leap clone and the toolchains, and the shared data
 # (with Mathlib's build) or, for the kernel role, kernel-vm.sh's seed (kernel-vm.sh itself brings a VM up as
-# `kernel-seed`). The regress suite's data (KERNEL_DATA) is not part of it: every kernel job syncs it first.
+# `kernel-seed`; a commit's compile check, role `commit`, needs the clone and the toolchains alone). The regress suite's data (KERNEL_DATA) is not part of it: every kernel job syncs it first.
 seed_paths() {
   echo /home/agent/code/leap/.git /home/agent/.elan/toolchains/$LEAN_ELAN /home/agent/.cargo/bin/cargo
   case $1 in
-    kernel-seed) ;;
+    kernel-seed | commit) ;;
     kernel) echo /home/agent/rk-lake/artifacts /home/agent/code/aeneas-pp/bin/aeneas /home/agent/code/aeneas-pp/charon/bin/charon \
       /home/agent/code/con-leche \
       /home/agent/code/leap-scratch/kernel-data/arena/_build/tests/mathlib.ndjson ;;
@@ -149,7 +149,7 @@ seed_paths() {
 # build in the term-elab checkout and in each of the three projects.
 ready_paths() {
   case $1 in
-    kernel|kernel-seed) ;;
+    kernel | kernel-seed | commit) ;;
     *) local s=/home/agent/code/leap-scratch
       echo $s/ml-check/.lake/build/lib/lean/Mathlib.olean $s/projects/CompPoly/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean \
         $s/projects/CompStark/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean \
@@ -500,6 +500,9 @@ pool_keepalive() {
 # The VMs outside the pool that stop_idle stops too: the kernel team's own VMs, one ID per line. Their workers wake one
 # with vm-wake before working on it over ssh; remote-run's REMOTE_VM jobs resume it themselves (vm_up).
 IDLE_STOP=$R/idle-stop.txt
+# The VMs outside the pool and their owners: a VM and its owner (a worker's name, or `kernel` for the kernel team's), a
+# tab between, per line.
+VMS=$R/vms.tsv
 
 # stop_idle: stop each pool VM, each VM of $IDLE_STOP and each worker's own VM (worker_vms) that is idle, and record it
 # in $R/stopped/ID; a lease takes a stopped VM only when no running one is free, and vm_up resumes it (a worker wakes
@@ -561,9 +564,9 @@ stop_idle() {
   done
 }
 
-# worker_vms: the workers' own VMs (WORKER-RULES.md's 'VMs:' line), one per line.
+# worker_vms: the workers' own VMs ($VMS's VMs of an owner other than the kernel team), one per line.
 worker_vms() {
-  grep -m1 '^VMs:' "$HOME/code/leap/agents/WORKER-RULES.md" | grep -o 'bx_[0-9a-z]*'
+  awk -F'\t' '$2 != "kernel" {print $1}' "$VMS"
 }
 
 # busy_sample: whether each worker VM and each VM of $IDLE_STOP is busy now (vm-busy.sh), one line of $R/busy.log
@@ -841,7 +844,7 @@ lease() {
     if [ -z "$home" ] || ! pool "$role" | grep -qx "$home"; then
       home=$(homes "$role" | grep -v '^host-' | head -1 || true)
       [ -n "$home" ] || home=$(pool "$role" | head -1)
-      [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv: the pool serves the lanes; run your jobs on your own VM with REMOTE_VM=ID (WORKER-RULES.md, 'Your VM')"; return 1; }
+      [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv: the pool serves the lanes; run your jobs on your own VM with REMOTE_VM=ID ($VMS lists it)"; return 1; }
       echo "$home" > "$R/affinity/$key"
     fi
     # The host's slots first (no VM to pay for or wait on), then the key's home VM, then the others.

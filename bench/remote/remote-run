@@ -26,8 +26,9 @@ fi
 # elab/target/release), with REMOTE_BUILD=measure the build whose speed is measured (the `measure` profile, fat LTO,
 # at elab/target/measure), or with REMOTE_BUILD=check only the check that the tree compiles (cargo check of every
 # target, the tests included, and lean-meta's
-# lake build), which `land` runs, on a host slot (role `check`: it reads no shared data); a kernel session's checkout
-# (under ~/kp-wt/, whose builds run on Boat) checks on its VM instead.
+# lake build), on a host slot (role `check`: it reads no shared data); a kernel session's checkout (under ~/kp-wt/,
+# whose builds run on Boat) checks on its VM instead, and so does a commit's check (REMOTE_COMMIT, `land`'s: role
+# `commit`).
 case ${REMOTE_BUILD:-release} in
   release) cargo='cargo build --release -q' bin=target/release/leap-elab ;;
   measure) cargo='cargo build --profile measure -q' bin=target/measure/leap-elab ;;
@@ -61,8 +62,9 @@ fi
 if [ $# -ge 3 ] && [ "${1##*/}" = deps-part.sh ] && grep -qsx leap "$2/parts.txt"; then
   role=deps
 fi
-# A commit's compile check builds on the VM (there is no checkout here to check in place).
-[ -z "${REMOTE_COMMIT:-}" ] || [ "$role" != check ] || role=worker
+# A commit's compile check builds on the VM (there is no checkout here to check in place) from the repository and the
+# toolchains alone, whatever the VM: role `commit`, which takes no shared data and needs none of the seed's.
+[ -z "${REMOTE_COMMIT:-}" ] || [ "$role" != check ] || role=commit
 # The daily parts' long xlarge builds (lean, mathlib-all) take the VMs of role daily-xl (two of the gate VMs, which the
 # CI's two slots never use all of), so that they hold back neither validation, the mathlib part nor workers' jobs.
 if [ "$role" = worker-xl ] && [ $# -ge 3 ] && [ "${1##*/}" = deps-part.sh ] && { [ "$3" = lean ] || [ "$3" = mathlib-all ]; }; then
@@ -286,7 +288,7 @@ if [ "$role" = kernel ]; then
     esac
   done
 fi
-if [ "$role" != kernel ]; then
+if [ "$role" != kernel ] && [ "$role" != commit ]; then
   # The shared data: the generation this job pins (a regeneration's own jobs: the working copy).
   if [ -n "${REMOTE_SHARED_WRITER:-}" ]; then SHARED_PINNED=live; else shared_pin; fi
   # A shared VM's slots adopt and sync one at a time (two rsyncs of one file collide on its temporary copy), so that no
@@ -507,7 +509,7 @@ job_state collecting
 [ -z "${REMOTE_JOB:-}" ] || { cd / && job_tree "$REMOTE_JOB"; }
 outs=$(mktemp)
 tmps+=("$outs")
-[ "$role" = kernel ] || native_objects_put "$id" "$J/marker" || say "copying the job's native objects to the host failed"
+[ "$role" = kernel ] || [ "$role" = commit ] || native_objects_put "$id" "$J/marker" || say "copying the job's native objects to the host failed"
 for delay in 0 10 30 60 120; do
   sleep $delay
   # Checkouts' tracked files are the host's (a job never rewrites them): a newer copy on the VM is a job's sync of that
