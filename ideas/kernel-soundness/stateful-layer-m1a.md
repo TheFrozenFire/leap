@@ -183,10 +183,10 @@ structure Pred where
 | `dom` | `ρ.coord n` is defined exactly for the names of `rows` | `CatOK.dom`, `T/Interface.lean` |
 | `bound` | every public role of every head other than the seed is the role of a row, and every such inductive head has a decoration | `RolesBound`, `T/Interface.lean` |
 | `reads` | for each row `r`, `RowReadsT E ρ r`: its type has a typed reading at `.all`, its head term is typed at that reading, and by kind: a definition's value reads and is typed and convertible to the head term; a former, a constructor and a recursor are bound to the roles of one inductive head with the counts, the field exchanges, the level reading and, for each rule, the typed right-hand side and the computation equation; a quotient member is bound to its role | `RowReadsWith`, `T/Rows.lean:240-406` |
-| `ctorKind`, `quotName`, `quotOne`, `quotEq`, `reserved`, `propProj` | as stated | `CutSem`, `T/Interface.lean:39-62` |
+| `ctorKind`, `quotName`, `quotOne`, `quotEq`, `reserved`, `propProj` | as stated, with `reserved` extended to all seven reserved inductives (adding `iff`: `(E.get ηIff).block = Iff.block` and `nonempty`: `(E.get ηNonempty).block = Nonempty.block`) | `CutSem`, `T/Interface.lean:39-62` |
 | `axioms` | every axiom head of `E` above the seed is the role of a row of kind `axiom` | the ledger, T14 |
 
-`reserved` gives, for rows named `Nat.zero`, `Nat.succ`, `Bool`, `Bool.true`, `Bool.false`, `Eq`, the typed heads that milestone 1b's `reserved_nat_typed` and the quotient step use.
+`reserved` gives, for rows named `Nat.zero`, `Nat.succ`, `Bool`, `Bool.true`, `Bool.false`, `Eq`, `Iff`, `Nonempty`, the typed heads and canonical blocks that milestone 1b's `reserved_nat_typed`, the quotient step, and section 7's axiom validity lemmas (`propext_valid`, `classicalChoice_valid`, `quotSound_valid`, `M/SetSemantics/Consistency/Axioms.lean:55, 95, 122`) use.
 
 ## 5. Steps, the invariant, and soundness
 

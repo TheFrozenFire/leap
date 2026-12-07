@@ -262,6 +262,8 @@ structure RepJobsFailed (s : parse.Input) : Prop where
 
 **`[S1]`** Without the simplification, `RepJobsFailed.quiescent` is replaced by `FinishReady s` (`Session/Reach.lean:341` on the trunk): a batch may be in flight when a later call fails, and rollback joins it first (`parse/transaction.rs:567`).
 
+**`[S2]`** With eager `Input::context` refresh (S2, `rollback` calls `self.refresh_context(true)` after restoring `self.views` instead of setting `context_reset`), `rollback` rebuilds `s.context` fresh and bumps `s.generations`, so `RepCachesFailed.contextShape` drops out completely.
+
 ## 6. Placeholders that wait on the model's Lean text
 
 Three clauses name the model's types. Their content is fixed in prose here and becomes Lean text when `K`, `Row` and `Decl` are written.

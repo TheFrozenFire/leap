@@ -42,6 +42,8 @@ structure Meaning where
 
 /-- `ms i` is the meaning after the first `i` events. -/
 structure Readable (tr : Transcript) (ms : Nat → InputId → Meaning) : Prop where
+  /-- Handle `0` is always the anonymous name and the level zero. -/
+  base : ∀ i iid, (ms i iid).name 0 = some .anonymous ∧ (ms i iid).level 0 = some .zero
   /-- A builder's result stands for the node it was given, over what its arguments stand for. -/
   built : ∀ i ev, tr[i]? = some ev → BuilderAgrees (ms i) ev (ms (i + 1))
   /-- An inspection of a name, level or node returns what the handle stands for. -/
@@ -57,7 +59,7 @@ structure Readable (tr : Transcript) (ms : Nat → InputId → Meaning) : Prop w
     ((ms i iid).readDecl raw).isSome
 ```
 
-`BuilderAgrees m ev m'` is, for `strName prefix s` returning `n`: `m'.name n = (m.name prefix).map (·.str s)`; likewise a numeric component; for `level u` returning `l`: `m'.level l` is the tree of `u` with its child handles read in `m`; for `node x` returning `e`: `m'.term e` is the tree of `x` with its child handles read in `m`. Handle `0` is the anonymous name and the level zero. `InspectionAgrees` is the same equations read from the return of `nameKey`, `getLevel` and `getNode`. `≤` is extension of the three maps.
+`BuilderAgrees m ev m'` is, for `strName prefix s` returning `n`: `∃ p, m.name prefix = some p ∧ m'.name n = some (.str p s)` (never satisfied vacuously by `none = none`); likewise a numeric component; for `level u` returning `l`: each child handle reads in `m` and `m'.level l = some …` is the resulting level tree; for `node x` returning `e`: each child handle reads in `m` and `m'.term e = some …` is the resulting term tree. `InspectionAgrees` is the same existential equations read from the return of `nameKey`, `getLevel` and `getNode`. `≤` is extension of the three maps.
 
 ### 1.3 The declarations leap has been told are accepted
 
@@ -338,6 +340,7 @@ nested occurrences `T₀.rec_k` under the first type for the `k`-th auxiliary ty
 def BlockOK (E : Env ζ) (ρ : Roles E) (np : Nat) (types : List IndDecl) : Prop :=
   ∃ (ι : IndSig) (η : Head ζ (.inductive ι)) (hs : types.length = ι.nsorts),
     ι.nparams = np ∧
+    (∃ d, ρ.indDecor η = some d) ∧
     (∀ i : Fin types.length,
       let t := types[i]
       let s : Fin ι.nsorts := i.cast hs
@@ -409,10 +412,8 @@ def Call.targetInput : Call → Option InputId
   | .declare iid _ | .flush iid
   | .checkpoint iid | .commitCp iid _ | .rollbackCp iid _
   | .whnfUnder iid _ _ _ | .inferUnder iid _ _ _ | .defEqUnder iid _ _ _ _
-  | .getDecl iid _ | .nameKey iid _ | .getLevel iid _ | .getNode iid _
-  | .declared iid _ | .declCount iid
-  | .visibleConstant iid _ | .declarationName iid _
-  | .releaseCheckingMemory iid | .takeLargeCheckingRelease iid => some iid
+  | .inspect iid _ | .viewOp iid _
+  | .releaseMem iid | .takeRelease iid => some iid
 
 def Event.input (ev : Event) : InputId :=
   match ev.call, ev.ret with
@@ -785,7 +786,7 @@ def AnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
               (E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) →
               (E[Ξ.toCtx] ⊢ e₂.subst Ξ.letSubst : T) →
               (E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T)
-  | .getDecl _ rawName, .Ok rawRow =>
+  | .inspect _ (.getDecl rawName), .Ok rawRow =>
       ∃ nm row,
         m.name rawName = some nm ∧ m.readRow rawRow = some row ∧ row.name = nm ∧
         (∀ rc, ρ.coord nm = some rc → RowMatchesE E ρ row rc) ∧
