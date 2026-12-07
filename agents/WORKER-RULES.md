@@ -66,7 +66,7 @@ Message another worker with `t3_thread_send` to its thread below. Send with `mod
 - module artifacts and memory: thread:delegated-task:command%3Amcp%3Ab9099e6c-f58f-4296-9c82-5e65c6a4affa%3Adelegate-task%3A9fe577a1-5223-47fc-a672-f4c92cd5f98f
 - runtime safety: thread:delegated-task:command%3Amcp%3A09ada4f1-b73d-4c3c-a997-9304601cb402%3Adelegate-task%3A7771967a-fb8c-41b9-83b4-21ac2c5ffdb3
 - runtime safety, second worker: thread:delegated-task:command%3Amcp%3A72da7fc8-0ee7-4fad-8203-2f157f2074a4%3Adelegate-task%3A714d7c36-ecd5-4fd5-a9d6-129db70ad1a3
-- infra (VM pool, land, validation, nightly): thread:delegated-task:command%3Amcp%3Ab667ea6c-5a23-458e-903d-2170cc9f63cb%3Adelegate-task%3A8d8dfe71-881a-45f8-b5c5-64d5be98292b
+- infra (untangles failed CI batches): thread:delegated-task:command%3Amcp%3Ab667ea6c-5a23-458e-903d-2170cc9f63cb%3Adelegate-task%3A8d8dfe71-881a-45f8-b5c5-64d5be98292b
 
 ## Checked by land
 
