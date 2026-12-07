@@ -117,6 +117,8 @@ Nothing about the kernel's behaviour and nothing about how leap calls it. It res
 
 Two conditions do appear, and both are about what is asked, not about the kernel. Every query answer is claimed for a well-formed local context (the first `n` binders of the input), and a `whnfUnder` or `defEqUnder` answer for input that is well typed under it, because the kernel, like Lean's, does not check a query's local context (`parse/query.rs:1-4`). And consistency is claimed for the standard axioms; for any other axiom leap declares, clauses 1 to 3 still hold and clause 4 claims nothing.
 
+Clause 3 for `inferUnder` is true of the kernel only once `Input::query` refuses a term that contains a free-variable node and a parameter list with a duplicate; it does neither at `f7b82d7bdb` ([stateful-layer-premises.md](stateful-layer-premises.md), row E2′). These are checks the kernel gains, not conditions on leap.
+
 ### 1.6 Multi-process extension (snapshots, module artifacts, and views)
 
 When snapshot I/O, `freeze`/`thaw`, and module artifacts enter `Call` (milestone 6 / M4), cross-process transfer is stated as a companion theorem over a finite acyclic family of runs `tr₁, …, trₙ` (`∀ k, Runs b tr_k`) with **no external-root premise**: whenever run `tr_k` loads a snapshot or imports a module artifact byte vector, those bytes equal the exact bytes emitted by an earlier `write`/`commit_module_artifact` in some `tr_j` (`j < k`) — and every `thaw` borrows a `Frozen` value from an earlier `freeze` in the same run. Then every run `tr_k` satisfies the exact same four clauses (`Readable`, `EnvWF`/`Realizes` over the accepted declarations including loaded/imported ones in installed order, `AnswerHolds`, and `Consistent` under `StandardAxioms`).
