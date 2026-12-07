@@ -4,6 +4,7 @@ use crate::{
     error::Error,
     ingest::exactly,
     json::Value,
+    nbe::Store,
     parse::*,
     term::*,
 };
@@ -723,13 +724,25 @@ fn check_block(
     header: BlockHeader,
     recursors: BlockRecords,
 ) -> Result<()> {
+    let mut checks = input.take_package_store();
+    let result = check_block_with_store(input, &mut checks, inds, ctors, header, recursors);
+    input.return_package_verdicts(checks);
+    result
+}
+fn check_block_with_store(
+    input: &mut Input,
+    checks: &mut Store,
+    inds: Vec<Ind>,
+    ctors: Vec<Ctor>,
+    header: BlockHeader,
+    recursors: BlockRecords,
+) -> Result<()> {
     let BlockHeader {
         names,
         np,
         ps,
         levels,
     } = header;
-    input.record_package_verdicts();
     check_block_closed(input, &inds, &ctors, &recursors)?;
     check_block_literals(input, &inds, &ctors, &recursors)?;
     let mut used = match &recursors {
@@ -743,7 +756,7 @@ fn check_block(
     let recnames = reserved_recursor_names(input, &names);
     check_recursor_names(input, &recnames, &names, &ctors)?;
     let (generated, recursive, reflexive, nested, result, index_levels) =
-        generate_nested(input, &inds, &ctors, &recnames, &recursors)?;
+        generate_nested(input, checks, &inds, &ctors, &recnames, &recursors)?;
     match recursors {
         BlockRecords::Export(recs) => {
             if inds.iter().any(|i| i.recursive != recursive || i.reflexive != reflexive) {
@@ -1129,11 +1142,12 @@ fn package_error(input: &Input, inds: &[Ind], ctors: &[Ctor], generated: &[Decl]
 
 fn generate(
     input: &mut Input,
+    checks: &mut Store,
     inds: &[Ind],
     ctors: &[Ctor],
     recnames: &[Name],
 ) -> Result<(Vec<Decl>, bool, bool, Level, Vec<Level>)> {
-    generate_inner(input, inds, ctors, recnames)
+    generate_inner(input, checks, inds, ctors, recnames)
         .map_err(|error| generation_error(input, inds, ctors, recnames, error))
 }
 
@@ -1152,6 +1166,7 @@ fn check_formers_and_domains(
 
 fn generate_inner(
     input: &mut Input,
+    checks: &mut Store,
     inds: &[Ind],
     ctors: &[Ctor],
     recnames: &[Name],
@@ -1163,7 +1178,7 @@ fn generate_inner(
     let unsafe_ = inds[0].d.unsafe_;
     // Type formers are checked before putting any member of the group in scope.
     let context = input.context();
-    let store = input.package_store(&context);
+    let store = input.stage_store(checks, &context);
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
@@ -1176,12 +1191,12 @@ fn generate_inner(
     let result = check_formers_and_domains(&mut ck, inds, ctors, np, &mut params);
     let saved_locals = ck.en.locals().to_vec();
     let saved_binders = ck.en.local_binders.clone();
-    (input.t, input.checks) = ck.into_parts();
+    (input.t, *checks) = ck.into_parts();
     let (result, index_levels) = result?;
     let recursive = has_recursive_ctor(&input.t, &input.env, ctors, &names);
     declare_checked_inductives(input, inds, ctors, &names, recursive, result, &index_levels)?;
     let context = input.context();
-    let store = input.package_store(&context);
+    let store = input.stage_store(checks, &context);
     let mut ck = Checker::continuing(
         std::mem::take(&mut input.t),
         &input.env,
@@ -1195,11 +1210,11 @@ fn generate_inner(
     let checked = check_ctors(&mut ck, ctors, inds, &params, &levels, result, &names, Fields::Positive);
     let saved_locals = ck.en.locals().to_vec();
     let saved_binders = ck.en.local_binders.clone();
-    (input.t, input.checks) = ck.into_parts();
+    (input.t, *checks) = ck.into_parts();
     let (reflexive, shapes) = checked?;
     declare_constructors(input, ctors, np)?;
     let context = input.context();
-    let store = input.package_store(&context);
+    let store = input.stage_store(checks, &context);
     let mut ck = Checker::continuing(
         std::mem::take(&mut input.t),
         &input.env,
@@ -1213,7 +1228,7 @@ fn generate_inner(
     let only_prop = eliminates_only_into_prop(&mut ck, inds, ctors, &params, result);
     let k =
         inds.len() == 1 && ck.en.t.level_eq(result, 0) && ctors.len() == 1 && ctors[0].fields == 0;
-    (input.t, input.checks) = ck.into_parts();
+    (input.t, *checks) = ck.into_parts();
     let only_prop = only_prop?;
     let mut recps = ps.clone();
     let elim = if only_prop {
@@ -1224,7 +1239,7 @@ fn generate_inner(
         input.t.level(Univ::Param(n))
     };
     let context = input.context();
-    let store = input.package_store(&context);
+    let store = input.stage_store(checks, &context);
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
@@ -1235,13 +1250,13 @@ fn generate_inner(
     );
     let generated =
         recursor_declarations(&mut ck, inds, ctors, &shapes, recnames, &recps, &levels, k, elim);
-    (input.t, input.checks) = ck.into_parts();
+    (input.t, *checks) = ck.into_parts();
     let generated = generated?;
     let known = input.context().known();
     dependencies::check(input, known, inds, ctors, &generated)?;
     declare(input, &without_rules(&generated))?;
-    check_computation_rules(input, &generated)?;
-    install_rules(input, &generated);
+    check_computation_rules(input, checks, &generated)?;
+    install_rules(input, checks, &generated);
     Ok((generated, recursive, reflexive, result, index_levels))
 }
 /// Whether the block's recursor eliminates only into `Prop`, given the
@@ -1902,21 +1917,21 @@ fn without_rules(recs: &[Decl]) -> Vec<Decl> {
 }
 /// Replace the rule-free recursors by `recs`, whose rules are checked. The
 /// checks made so far saw the recursors stuck, so they are dropped.
-fn install_rules(input: &mut Input, recs: &[Decl]) {
+fn install_rules(input: &mut Input, checks: &mut Store, recs: &[Decl]) {
     for d in recs {
         replace(input, d.clone());
     }
-    input.checks.reset_keeping_verdicts();
+    checks.reset_keeping_verdicts();
 }
-fn check_computation_rules(input: &mut Input, recs: &[Decl]) -> Result<()> {
+fn check_computation_rules(input: &mut Input, checks: &mut Store, recs: &[Decl]) -> Result<()> {
     for d in recs {
-        check_recursor_rules(input, d)?;
+        check_recursor_rules(input, checks, d)?;
     }
     Ok(())
 }
-fn check_recursor_rules(input: &mut Input, d: &Decl) -> Result<()> {
+fn check_recursor_rules(input: &mut Input, checks: &mut Store, d: &Decl) -> Result<()> {
     let context = input.context();
-    let store = input.package_store(&context);
+    let store = input.stage_store(checks, &context);
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
@@ -1926,7 +1941,7 @@ fn check_recursor_rules(input: &mut Input, d: &Decl) -> Result<()> {
         d.unsafe_,
     );
     let r = recursor_rules_preserve_types(&mut ck, d);
-    (input.t, input.checks) = ck.into_parts();
+    (input.t, *checks) = ck.into_parts();
     r
 }
 fn recursor_rules_preserve_types(ck: &mut Checker<'_>, d: &Decl) -> Result<()> {
@@ -2295,22 +2310,24 @@ struct Nested {
 }
 impl Nested {
     /// The block's parameters as locals, with no auxiliaries yet.
-    fn new(input: &mut Input, inds: &[Ind], ctors: &[Ctor]) -> Result<Self> {
-        Self::new_inner(input, inds, ctors, Vec::new(), None)
+    fn new(input: &mut Input, checks: &mut Store, inds: &[Ind], ctors: &[Ctor]) -> Result<Self> {
+        Self::new_inner(input, checks, inds, ctors, Vec::new(), None)
     }
     /// Template discovery run for a nested container block (R1): excludes the
     /// container's own members as containers and allocates local, non-interned
     /// auxiliary names.
     fn new_template(
         input: &mut Input,
+        checks: &mut Store,
         inds: &[Ind],
         ctors: &[Ctor],
         skip_containers: Vec<Name>,
     ) -> Result<Self> {
-        Self::new_inner(input, inds, ctors, skip_containers, Some(u32::MAX))
+        Self::new_inner(input, checks, inds, ctors, skip_containers, Some(u32::MAX))
     }
     fn new_inner(
         input: &mut Input,
+        checks: &mut Store,
         inds: &[Ind],
         ctors: &[Ctor],
         skip_containers: Vec<Name>,
@@ -2321,7 +2338,7 @@ impl Nested {
         let levels = input.t.param_levels(&ps);
         let unsafe_ = inds[0].d.unsafe_;
         let context = input.context();
-        let store = input.package_store(&context);
+        let store = input.stage_store(checks, &context);
         let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
@@ -2333,7 +2350,7 @@ impl Nested {
         let params = param_locals(&mut ck, inds[0].d.ty, np);
         let locals = ck.en.locals().to_vec();
         let local_binders = ck.en.local_binders.clone();
-        (input.t, input.checks) = ck.into_parts();
+        (input.t, *checks) = ck.into_parts();
         let params = params?;
         Ok(Nested {
             params,
@@ -2423,11 +2440,9 @@ impl Nested {
             return Ok(());
         }
         let names_before = input.env.names().len();
-        let saved_checks = std::mem::take(&mut input.checks);
         let t_cp = input.t.checkpoint();
         let res = self.check_zero_rank_inner(input);
         input.t.rewind(t_cp);
-        input.checks = saved_checks;
         debug_assert_eq!(input.env.names().len(), names_before);
         res
     }
@@ -2510,7 +2525,8 @@ impl Nested {
                         all: k_all.clone(),
                     });
                 }
-                let mut tmpl = Nested::new_template(input, &k_inds, &k_ctors, k_all.clone())?;
+                let mut tmpl_checks = Store::default();
+                let mut tmpl = Nested::new_template(input, &mut tmpl_checks, &k_inds, &k_ctors, k_all.clone())?;
                 tmpl.replace_ctors(input)?;
                 // R2: instantiate each template auxiliary at G's levels and parameters and look it up.
                 let mut found_pairs: Vec<(Name, Name)> = Vec::with_capacity(tmpl.mapping.len());
@@ -2813,9 +2829,9 @@ impl Nested {
     /// Fully infer each nested occurrence at the block's parameters, with
     /// only the block's formers declared, so every occurrence is well typed
     /// on its own and not only as part of the constructor type it came from.
-    fn check_occurrences(&self, input: &mut Input) -> Result<()> {
+    fn check_occurrences(&self, input: &mut Input, checks: &mut Store) -> Result<()> {
         let context = input.context();
-        let store = input.package_store(&context);
+        let store = input.stage_store(checks, &context);
         let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
@@ -2833,15 +2849,15 @@ impl Nested {
                 break;
             }
         }
-        (input.t, input.checks) = ck.into_parts();
+        (input.t, *checks) = ck.into_parts();
         result
     }
     /// Check the original constructors `ctors` of the block `inds`, at the
     /// saved parameters, with every check of `check_ctor` but positivity.
-    fn check_original_ctors(&self, input: &mut Input, inds: &[Ind], ctors: &[Ctor], result: Level) -> Result<()> {
+    fn check_original_ctors(&self, input: &mut Input, checks: &mut Store, inds: &[Ind], ctors: &[Ctor], result: Level) -> Result<()> {
         let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
         let context = input.context();
-        let store = input.package_store(&context);
+        let store = input.stage_store(checks, &context);
         let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
@@ -2853,12 +2869,12 @@ impl Nested {
         let params = match param_locals(&mut ck, inds[0].d.ty, self.np) {
             Ok(params) => params,
             Err(error) => {
-                (input.t, input.checks) = ck.into_parts();
+                (input.t, *checks) = ck.into_parts();
                 return Err(error);
             }
         };
         let checked = check_ctors(&mut ck, ctors, inds, &params, &self.levels, result, &names, Fields::Restored);
-        (input.t, input.checks) = ck.into_parts();
+        (input.t, *checks) = ck.into_parts();
         match checked {
             Ok(_) => Ok(()),
             Err(error) => Err(error),
@@ -2866,18 +2882,17 @@ impl Nested {
     }
     fn bind(&self, input: &mut Input, e: Expr, lambda: bool) -> Expr {
         let context = input.context();
-        let store = input.package_store(&context);
         let mut ck = Checker::new(
             std::mem::take(&mut input.t),
             &input.env,
             &context,
-            store,
+            Store::default(),
             self.ps.clone(),
         );
         ck.en.initialize_locals(self.locals.clone());
         ck.en.local_binders = self.local_binders.clone();
         let e = ck.bind(&self.params, e, lambda);
-        (input.t, input.checks) = ck.into_parts();
+        (input.t, _) = ck.into_parts();
         e
     }
     fn instantiate_params(&self, input: &mut Input, mut e: Expr, params: &[Expr]) -> Result<Expr> {
@@ -3326,9 +3341,9 @@ impl Nested {
     }
 }
 /// Check the type and rule right-hand sides of a restored recursor.
-fn check_restored(input: &mut Input, d: &Decl) -> Result<()> {
+fn check_restored(input: &mut Input, checks: &mut Store, d: &Decl) -> Result<()> {
     let context = input.context();
-    let store = input.package_store(&context);
+    let store = input.stage_store(checks, &context);
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
@@ -3338,7 +3353,7 @@ fn check_restored(input: &mut Input, d: &Decl) -> Result<()> {
         d.unsafe_,
     );
     let r = restored_types(&mut ck, d);
-    (input.t, input.checks) = ck.into_parts();
+    (input.t, *checks) = ck.into_parts();
     r
 }
 fn restored_types(ck: &mut Checker<'_>, d: &Decl) -> Result<()> {
@@ -3354,6 +3369,7 @@ fn restored_types(ck: &mut Checker<'_>, d: &Decl) -> Result<()> {
 /// container levels checked, its recursors restored to the original block's names.
 fn generate_auxiliary(
     input: &mut Input,
+    checks: &mut Store,
     nested: &Nested,
     inds: &[Ind],
     ctors: &[Ctor],
@@ -3361,7 +3377,7 @@ fn generate_auxiliary(
     recmap: &[(Name, Name)],
 ) -> Result<(bool, bool, Level, Vec<Level>, Vec<Decl>)> {
     let (generated, recursive, reflexive, result, index_levels) =
-        generate(input, &nested.inds, &nested.ctors, auxrecnames)
+        generate(input, checks, &nested.inds, &nested.ctors, auxrecnames)
             .map_err(|error| nested.source_error(input, inds, ctors, error))?;
     nested.check_container_levels(input, result, &index_levels)?;
     let index_levels = index_levels[..inds.len()].to_vec();
@@ -3371,12 +3387,13 @@ fn generate_auxiliary(
 }
 fn generate_nested(
     input: &mut Input,
+    checks: &mut Store,
     inds: &[Ind],
     ctors: &[Ctor],
     recnames: &[Name],
     records: &BlockRecords,
 ) -> Result<(Vec<Decl>, bool, bool, usize, Level, Vec<Level>)> {
-    let mut nested = Nested::new(input, inds, ctors)?;
+    let mut nested = Nested::new(input, checks, inds, ctors)?;
     nested.replace_ctors(input)?;
     nested.group_order(input)?;
     let nnested = nested.mapping.len();
@@ -3387,7 +3404,7 @@ fn generate_nested(
     }
     if nnested == 0 {
         let (generated, recursive, reflexive, result, index_levels) =
-            generate(input, inds, ctors, recnames)?;
+            generate(input, checks, inds, ctors, recnames)?;
         return Ok((generated, recursive, reflexive, nnested, result, index_levels));
     }
     nested.set_nested_count(nnested);
@@ -3395,17 +3412,18 @@ fn generate_nested(
     // The declarations are saved while the auxiliary block is generated and restored once its recursors are; on an
     // error they stay as generation left them, as the error reports.
     let (recursive, reflexive, result, index_levels, restored) =
-        input.with_saved_decls(|input| generate_auxiliary(input, &nested, inds, ctors, &auxrecnames, &recmap))?;
+    let (recursive, reflexive, result, index_levels, restored) =
+        input.with_saved_decls(|input| generate_auxiliary(input, checks, &nested, inds, ctors, &auxrecnames, &recmap))?;
     nested.check_zero_rank(input, result)?;
     // Check the original constructors, including their nested parameters,
     // with only the group's formers declared, so they cannot mention the
     // group's constructors or recursors.
-    input.checks.reset_keeping_verdicts();
+    checks.reset_keeping_verdicts();
     declare_inductives(input, inds, recursive, result, &index_levels)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
-    nested.check_original_ctors(input, inds, ctors, result)
+    nested.check_original_ctors(input, checks, inds, ctors, result)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
-    nested.check_occurrences(input)
+    nested.check_occurrences(input, checks)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     declare_constructors(input, ctors, inds[0].params)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
@@ -3414,11 +3432,11 @@ fn generate_nested(
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     declare(input, &without_rules(&restored))
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
-    check_all_restored(input, &restored)
+    check_all_restored(input, checks, &restored)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
-    check_computation_rules(input, &restored)
+    check_computation_rules(input, checks, &restored)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
-    install_rules(input, &restored);
+    install_rules(input, checks, &restored);
     Ok((restored, recursive, reflexive, nnested, result, index_levels))
 }
 /// Publish the metadata derived from the checked constructor expansion.
@@ -3505,9 +3523,9 @@ fn declare(input: &mut Input, decls: &[Decl]) -> Result<()> {
     }
     Ok(())
 }
-fn check_all_restored(input: &mut Input, restored: &[Decl]) -> Result<()> {
+fn check_all_restored(input: &mut Input, checks: &mut Store, restored: &[Decl]) -> Result<()> {
     for d in restored {
-        check_restored(input, d)?;
+        check_restored(input, checks, d)?;
     }
     Ok(())
 }
@@ -3973,11 +3991,11 @@ mod tests {
         // The rewritten rule preserves types when its recursor reduces by
         // the block's rules, and not under the rule-free recursor.
         replace(&mut input, recs[0].clone());
-        input.checks = Store::default();
-        check_computation_rules(&mut input, &recs).unwrap();
+        let mut checks = Store::default();
+        check_computation_rules(&mut input, &mut checks, &recs).unwrap();
         replace(&mut input, without_rules(&recs).remove(0));
-        input.checks = Store::default();
-        let error = check_computation_rules(&mut input, &recs).unwrap_err().to_string();
+        checks = Store::default();
+        let error = check_computation_rules(&mut input, &mut checks, &recs).unwrap_err().to_string();
         assert!(error.contains("mismatch"), "{error}");
     }
 
@@ -4415,7 +4433,7 @@ mod tests {
                     ind_app(&mut ck, indexed, &[ind], &[], &[]).is_none(),
                     "{text}"
                 );
-                (input.t, input.checks) = ck.into_parts();
+                (input.t, _) = ck.into_parts();
             }
         }
     }
@@ -4811,7 +4829,8 @@ mod group_order_tests {
                 params: 0,
                 fields: c.fields as usize,
             };
-            let mut nested = Nested::new(input, &[ind], &[ctor]).unwrap();
+            let mut checks = Store::default();
+            let mut nested = Nested::new(input, &mut checks, &[ind], &[ctor]).unwrap();
             nested.replace_ctors(input).unwrap();
             let heads = nested
                 .groups
