@@ -111,12 +111,16 @@ def gates():
 
 def culprits(path):
     """(commit, subject, items) of each culprit a culprits.txt names: its line, then its items, indented two spaces (a
-    closure check's 'MODULE: status, reason'; a validation's passes.txt item)."""
-    found = []
+    closure check's 'MODULE: status, reason'; a validation's passes.txt item), up to the next unindented line."""
+    found, current = [], False
     for line in path.read_text().splitlines():
         if m := CULPRIT.match(line):
             found.append((m.group(1), m.group(2), []))
-        elif found and line.startswith('  ') and not line.startswith('   '):
+            current = True
+        elif not line.startswith(' '):
+            # Another section (unresolved, unreproduced, data): its items are no culprit's.
+            current = False
+        elif current and line.startswith('  ') and not line.startswith('   '):
             item = line[2:]
             found[-1][2].append(item.split(':', 1)[0] if path.parent.parent.name in ('mathlib-check', 'validate-deps') else item)
     return [c for c in found if c[2]]
