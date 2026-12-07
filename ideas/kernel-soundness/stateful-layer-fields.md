@@ -213,3 +213,23 @@ Targets of `Input.jobs`, `Input.pending`, `Input.pending_batch` (§1.3) and `Inp
 | `parse::PendingBatch` (`parse.rs:2156-2165`, 6 fields: `snapshot`, `jobs`, `env`, `order`, `reordered`, `store_budget`) | `Fl` (and `Dc` at `BATCH` without `[S1]`): `submit_jobs` (`parse.rs:2052-2063`) | `Fl`/`Qu`/`Cp`/`Cm`/`Rb`: `settle_batch` (`:1805-1845`) and `release_batch` (`:2092-2098`, retires `snapshot` via `env.retire_snapshot`) | `release_batch` (`:2092-2098`), always before `Fl`/`Qu`/`Cp`/`Cm`/`Rb` return | `[S1]` → never exists across any call boundary (purely intra-call inside `Fl`/`Qu`/`Cp`/`Cm`) |
 | `parse::Dispatched` (`parse.rs:2151-2154`, 2 fields: `handle`, `lease`) | `Fl` (and `Dc` at `BATCH` without `[S1]`): `dispatch` (`parse.rs:2076-2090`), pushed to `Input.pending` | `Fl`/`Qu`/`Cp`/`Cm`/`Rb`: `settle_batch` (`:1810-1820`) and `join_abandoned` (`:2120-2130`, joins `handle`, retires `lease` via `t.retire`) | `settle_batch` / `join_abandoned`, always before `Fl`/`Qu`/`Cp`/`Cm`/`Rb` return | `[S1]` → never exists across any call boundary |
 | `synthetic::Context` (`synthetic.rs:64-69`, 4 fields: `generation`, `names`, `known`, `live`) | `New` (`generation = 0`, `names = [None; _]`, `live = false`, `parse.rs:406`); `Dc`/`Df`/`Di` via `Input::context` (`parse/views.rs:814`); `Context::LIVE` (`live = true`, `synthetic.rs:73`) used directly by `Dq` and `Qu` | `Dc`/`Df`/`Di` (captured into `Job.context` or passed to `builtins::validate` / `inductive` stages / `package_store`); `Fl` (workers read `Job.context` for `for_context`, spelling resolution, `known`) | Replaced in `Input.context` on next capture whose spellings changed or when `context_reset` is true (`parse/views.rs:812-814`); job-held `Arc`s dropped with `Job` | `[S2]` → `Input.context` updated eagerly at the seven invalidation sites instead of lazily on `Input::context()` |
+
+## 7. The checkpoint token and the process counter (`parse/transaction.rs:8-27`)
+
+A `Checkpoint` is held by the caller, not by the input, and is consumed by rollback. It is state the simulation relation must cover: each open token corresponds to one mark of the model, innermost first.
+
+| Field | Set at `Cp` to | Read at `Cm` | Read at `Rb` | Clause of `Rep` |
+|---|---|---|---|---|
+| `owner` | a fresh identity from the process-wide counter `CHECKPOINTS` (`:8-14`, `:498`) | compared with `Input.transaction` (`owns_checkpoint`, `:522-528`) | same | The open tokens' owners are distinct, and the innermost one's is `Input.transaction`. |
+| `parent` | the previous `Input.transaction` (`:508`) | becomes `Input.transaction` (`:551`) | same (`:593`) | The tokens form a chain by `parent`, in the order of the model's marks. |
+| `terms`, `names` | the arenas' counts after the freeze (`:511-512`) | – | the rewind targets (`:573,575`) | The arenas at these counts are the arenas at the mark; they are prefixes of the current ones. |
+| `dependencies`, `dependency_undo` | the lengths of the mark memo and of the undo list (`:513-514`) | – | bound the undo and the truncation (`:579-585`) | The undo list above this length records exactly the marks set since. |
+| `count`, `string_package` | the input's values (`:515-516`) | – | restored (`:588-589`) | Equal to the values at the mark. |
+| `views` | the views' mark (`:507,517`) | closes a module when its `current` is none (`:535,548`) | restored (`:590`) | Idle for the session milestones. |
+
+`CHECKPOINTS` is the one piece of state shared between inputs in scope. Its only clause is that it never returns an identity twice (`next_checkpoint`, `:11-14`), which the simulation of checkpoint uses for the distinctness above.
+
+## 8. What the table counts, and what it treats as a leaf
+
+The table has a row or a row group for 46 fields of `Input` (section 1), 149 fields of the fifteen types they contain (sections 2 to 6), and 9 fields of the checkpoint token (section 7). Container types (`storage::Map`, `NodeMemo`, `IndexMap`, `DepGraph`, `Fingerprints`, the verified arenas and interners) are leaves: a row speaks of their abstract content (a finite map, a sequence, a set of journal frames), and their own representation invariants are the existing lemmas about each container, not rows here.
+
