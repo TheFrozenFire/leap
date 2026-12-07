@@ -26,6 +26,7 @@ On a prefix of session calls only, each clause is M1's clause at the session pro
 namespace Leap.EndStatement
 
 open Aeneas Aeneas.Std Kernel
+open ModuleWire (Digest Provenance WireBytes decodeSection)
 
 /-- One installed row with its occurrence and the arenas it was installed at. -/
 abbrev NamedRow := U32 × Occurrence × Kernel.env.Decl × CapturedArenas
@@ -273,5 +274,50 @@ def ModuleSessionPhysicalAt {LaterOp : Type → Type} (p : EndPrefix LaterOp) : 
       ((saveEv.beginsArtifact ∧ ∃ inp, saveEv.pre.inputs iid = some inp ∧ inp.views = views) ∨
        (¬ saveEv.beginsArtifact ∧ ∃ inp, saveEv.post.inputs iid = some inp ∧ inp.views = views))
   | .moduleBoundary .. | .productObs .. => True
+
+/-- What a module call leaves at its boundary. On an error the receiver is still live. A new root is an empty,
+drained root input outside any view. A root view records its module. A successful begin leaves the receiver drained
+(both opening checkpoints flush). A successful commit or import closes the module's checkpoint, which flushes and
+restores the partial definitions the view masked (`parse/transaction.rs:533–542`). A successful rollback restores
+a drained checkpoint. An import installs its delta, removes nothing, and its bytes are a section whose manifest
+carries the returned tag. -/
+def ModuleBoundaryEffects {LaterOp : Type → Type} : EndEvent LaterOp → Prop
+  | ⟨_, .moduleOp (.newRoot _), _, ret, post, _⟩ =>
+    ∃ inp, post.inputs ret = some inp ∧ inp.root = true ∧ drained inp ∧ maskOf inp = [] ∧
+      ∀ k, lookupDeclInMap inp.env.decls k = Result.ok none
+  | ⟨_, .moduleOp (.nameNative i _ _), _, _, post, _⟩ => ∃ inp, post.inputs i = some inp
+  | ⟨_, .moduleOp (.enterRootView i m _ _ _), _, .Ok (), post, _⟩ =>
+    ∃ inp, post.inputs i = some inp ∧ inp.root_view = some m
+  | ⟨_, .moduleOp (.enterRootView i _ _ _ _), _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp
+  | ⟨_, .moduleOp (.beginArtifact i _), _, .Ok _, post, _⟩ => ∃ inp, post.inputs i = some inp ∧ drained inp
+  | ⟨_, .moduleOp (.beginArtifact i _), _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp
+  | ⟨_, .moduleOp (.commitArtifact i _ _ _), _, .Ok _, post, _⟩ =>
+    ∃ inp, post.inputs i = some inp ∧ drained inp ∧ maskOf inp = []
+  | ⟨_, .moduleOp (.commitArtifact i _ _ _), _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp
+  | ⟨_, .moduleOp (.rollbackArtifact i _), _, .Ok (), post, _⟩ => ∃ inp, post.inputs i = some inp ∧ drained inp
+  | ⟨_, .moduleOp (.rollbackArtifact i _), _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp
+  | ⟨_, .moduleOp (.importArtifact i _ bytes _), _, .Ok tag, post, obs⟩ =>
+    ∃ inp, post.inputs i = some inp ∧ drained inp ∧ maskOf inp = [] ∧ obs.removedKeys = [] ∧
+      (∀ r ∈ obs.installedDelta, lookupDeclInMap inp.env.decls r.1 = Result.ok (some r.2)) ∧
+      ∃ recs, decodeSection bytes = some recs ∧ recs.manifest.tag = tag
+  | ⟨_, .moduleOp (.importArtifact i _ _ _), _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp
+  | ⟨_, .session _, _, _, _, _⟩ | ⟨_, .later _, _, _, _, _⟩ => False
+
+/-- The physical accounting of module observations: the session kinds by `ModuleSessionPhysicalAt`, a module
+boundary by its effects, and a product by the commit that returned it, whose producing cut is the receiver's
+catalogue after the commit. -/
+def ModulePhysicalAt {LaterOp : Type → Type} (p : EndPrefix LaterOp) : ModuleObs LaterOp → Prop
+  | .moduleBoundary idx ev => p[idx]? = some ev ∧ ModuleBoundaryEffects ev
+  | .productObs idx product cut =>
+    ∃ ev inp,
+      p[idx]? = some ev ∧
+      ev.call = .moduleOp (ModuleOp.commitArtifact product.input product.pair product.arg product.tag) ∧
+      HEq ev.ret (core.result.Result.Ok (product.bytes, product.digest) :
+        core.result.Result (WireBytes × Digest) KernelError) ∧
+      ev.post.products idx = some product ∧
+      ev.post.inputs product.input = some inp ∧
+      drained inp ∧
+      MaskedCatalogueEq inp (moduleCutEntries cut)
+  | o => ModuleSessionPhysicalAt p o
 
 end Leap.EndStatement
