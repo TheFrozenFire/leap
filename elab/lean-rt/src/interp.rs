@@ -921,7 +921,7 @@ pub struct Rt<H: Host> {
     pub(crate) prepared: Option<Box<crate::prepared::Store>>,
     /// The value last taken from each converted cell (an escaped or shared one, `ST.Ref.take`), unowned, by the cell's
     /// address: the cell's next write offers it to the host as the value it replaces ([`Host::retain_cell_value`]).
-    pub(crate) taken: rustc_hash::FxHashMap<usize, O>,
+    pub(crate) taken: rustc_hash::FxHashMap<usize, usize>,
     /// What this forked process learns for its parent ([`crate::learned`]).
     pub(crate) learning: Option<Box<crate::learned::Learning>>,
     /// The key of the function directory the imports were numbered by, when they come from or go to the directory
@@ -2586,7 +2586,8 @@ impl<H: Host> Rt<H> {
                 Op::RefWrite { x, reference, value, a, f: g } => {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
-                        crate::prims::sys::ref_set(self, rd!(reference), rd!(value))?;
+                        let (r, v) = unsafe { (Ref::from_raw(rd!(reference)), Obj::from_raw(rd!(value))) };
+                        crate::prims::sys::ref_set(self, r, v)?;
                         wr!(x, bx(0) as u64);
                         continue;
                     }
@@ -3341,17 +3342,18 @@ mod tests {
             (rt, f)
         }
         let (mut rt, f) = runtime();
-        let thunk = unsafe { alloc_cell(THUNK, std::ptr::null_mut(), alloc_closure(f as usize, 1, 0)) };
-        mark_mt(thunk);
-        let address = thunk as usize;
+        let thunk = Obj::new_thunk_in(Obj::closure(f, 1), 0);
+        thunk.mark_mt();
+        let address = thunk.borrow().addr();
         let barrier = Barrier::new(2);
         std::thread::scope(|scope| {
             let run = || {
                 let (mut rt, entry) = runtime();
                 assert_eq!(f, entry);
                 barrier.wait();
-                crate::prims::sys::thunk_force(&mut rt, address as O)
-                    .map(|value| unsafe { str_ref(value) == "evaluated" })
+                let t = unsafe { Ref::from_raw(address as O) };
+                crate::prims::sys::thunk_force(&mut rt, t)
+                    .map(|value| value.borrow().str() == "evaluated")
             };
             let first = scope.spawn(run);
             let second = scope.spawn(run);
@@ -3359,10 +3361,10 @@ mod tests {
             assert_eq!(results.iter().filter(|r| matches!(r, Ok(true))).count(), 1);
             assert_eq!(results.iter().filter_map(|r| r.as_ref().err()).next().unwrap().0, "thunk evaluation");
         });
-        let result = crate::prims::sys::thunk_force(&mut rt, thunk).unwrap();
-        assert_eq!(unsafe { str_ref(result) }, "evaluated");
+        let result = crate::prims::sys::thunk_force(&mut rt, thunk.borrow()).unwrap();
+        assert_eq!(result.borrow().str(), "evaluated");
         assert_eq!(EVALUATIONS.load(Ordering::Relaxed), 2);
-        dec(thunk);
+        drop(thunk);
     }
 
     #[test]
@@ -3700,7 +3702,7 @@ mod tests {
             unsafe {
                 let d = alloc_ctor(1, 4, 0);
                 ctor_set(d, 0, mk_name(name));
-                ctor_set(d, 1, crate::prims::array::mk_array(&[]));
+                ctor_set(d, 1, Obj::array(std::iter::empty()).into_raw());
                 ctor_set(d, 2, bx(7));
                 ctor_set(d, 3, bx(0));
                 d
@@ -4401,7 +4403,7 @@ mod tests {
     #[test]
     fn native_closure_calls_transfer_shared_captures_and_frame_arguments_once() {
         fn collect(_: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
-            Ok(crate::prims::array::mk_array(unsafe { std::slice::from_raw_parts(a.as_ptr().cast(), a.len()) }) as u64)
+            Ok(Obj::array(a.iter().map(|&w| unsafe { Obj::from_raw(w as O) })).into_raw() as u64)
         }
         fn collect_borrowed(rt: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
             for &value in a { inc(value as O); }
@@ -5019,17 +5021,17 @@ mod tests {
                             Param { x: 1, borrow: true, ty: if usize { Ty::USize } else { Ty::Object } }], Ty::Object, None).into());
                     rt.fns[f as usize].kind = Kind::Ir;
                     rt.fns[f as usize].code = Some(p);
-                    let first = mk_string("first");
-                    let second = mk_string("second");
-                    let array = crate::prims::array::mk_array(&[first, second]);
+                    let first = Obj::string("first");
+                    let second = Obj::string("second");
+                    let array = Obj::array([first.clone(), second.clone()].into_iter());
                     for i in 0..2 {
                         let index = if usize { i as u64 } else { bx(i) as u64 };
-                        let value = rt.call_borrowing(f, &[array as u64, index]).unwrap() as O;
-                        assert_eq!(value, [first, second][i]);
-                        unsafe { assert_eq!(ref_count(value), if owned { 2 } else { 1 }); }
+                        let value = rt.call_borrowing(f, &[array.borrow().addr() as u64, index]).unwrap() as O;
+                        assert_eq!(value, [first.borrow().raw(), second.borrow().raw()][i]);
+                        assert_eq!(unsafe { ref_count(value) }, if owned { 3 } else { 2 });
                         if owned { dec(value); }
                     }
-                    dec(array);
+                    drop(array);
                 }
             }
         }

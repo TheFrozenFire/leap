@@ -423,14 +423,12 @@ impl<'a, T> Ref<'a, StRef<T>> {
     /// owned snapshot, since another thread may replace its value while `f` runs.
     #[inline(always)]
     pub fn with_value<H: Host, U>(self, rt: &Rt<H>, f: impl for<'b> FnOnce(Ref<'b, T>) -> U) -> U {
-        let cell = self.raw();
-        assert!(!is_scalar(cell) && unsafe { tag(cell) } == REF, "a cell view of another value");
-        if unsafe { shared_ref(cell) } {
+        let cell = self.erase();
+        if cell.is_shared_cell() {
             let value = self.get_owned();
             f(value.borrow())
         } else {
             let value = self.get(rt);
-            debug_assert!(!value.raw().is_null(), "a local cell's value is present during a read");
             f(value)
         }
     }
@@ -438,20 +436,15 @@ impl<'a, T> Ref<'a, StRef<T>> {
     /// Read an owned value as `ST.Ref.get` does, including for a shared cell.
     #[inline(always)]
     pub fn get_owned(self) -> Obj<T> {
-        let cell = self.raw();
-        assert!(!is_scalar(cell) && unsafe { tag(cell) } == REF, "a cell view of another value");
-        unsafe { Obj::from_raw(read_ref(cell, false)).cast() }
+        // SAFETY: a `StRef<T>` cell holds values of type `T`.
+        unsafe { self.erase().read_ref_cell(false).cast() }
     }
 
     /// The value of a thread-local reference, borrowed while its runtime is.
     #[inline(always)]
     pub fn get<'r, H: Host>(self, _rt: &'r Rt<H>) -> Ref<'r, T> where 'a: 'r {
-        #[cfg(feature = "rc-check")]
-        assert!(!is_scalar(self.raw()) && unsafe { tag(self.raw()) } == REF, "a cell view of another value");
-        unsafe {
-            assert!(!shared_ref(self.raw()), "a shared reference requires an owning read");
-            Ref::from_raw(*cell_val(self.raw())).cast()
-        }
+        // SAFETY: a `StRef<T>` cell holds values of type `T`.
+        unsafe { self.erase().local_ref_borrow().cast() }
     }
 
     /// The native context the cell belongs to ([`crate::interp::Host::cell_context`]).
@@ -462,9 +455,7 @@ impl<'a, T> Ref<'a, StRef<T>> {
     /// Replace the cell's value, taking ownership of the reference the cell held.
     #[inline(always)]
     pub fn swap<H: Host>(self, rt: &mut Rt<H>, value: Obj<T>) -> R<Obj<T>> {
-        let cell = self.raw();
-        assert!(!is_scalar(cell) && unsafe { tag(cell) } == REF, "a cell view of another value");
-        crate::prims::sys::swap_ref(rt, cell, value.erase()).map(|v| unsafe { v.cast() })
+        crate::prims::sys::swap_ref(rt, self.erase(), value.erase()).map(|v| unsafe { v.cast() })
     }
 
     /// Move the value out of a local cell the host keeps its own state in, give it to `f`, and put back what `f` gives
@@ -472,15 +463,11 @@ impl<'a, T> Ref<'a, StRef<T>> {
     /// host's (a Core state its frames thread through). The cell is empty while `f` runs, which reads no Lean state
     /// through it; an error of `f` leaves it empty.
     pub fn update_in_place<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(&mut Rt<H>, Obj<T>) -> R<(Obj<T>, U)>) -> R<U> {
-        let cell = self.raw();
-        // SAFETY: a local cell's value, moved out.
-        let value = unsafe {
-            assert!(!is_scalar(cell) && tag(cell) == REF && !shared_ref(cell), "a local cell");
-            Obj::from_raw(std::mem::replace(&mut *cell_val(cell), std::ptr::null_mut())).cast()
-        };
+        let cell = self.erase();
+        // SAFETY: a local `StRef<T>` cell's value, moved out.
+        let value: Obj<T> = unsafe { cell.take_local_ref().cast() };
         let (value, result) = f(rt, value)?;
-        // SAFETY: the value put back in the cell emptied above.
-        unsafe { *cell_val(cell) = value.into_raw() };
+        cell.restore_local_ref(value.erase());
         Ok(result)
     }
 
@@ -494,23 +481,21 @@ impl<'a, T> Ref<'a, StRef<T>> {
     /// (it is empty meanwhile), and put back what `f` gives through `ST.Ref.set`: Lean's `ST.Ref.take` then `set`. An
     /// error of `f` leaves it empty.
     pub fn take_with<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(&mut Rt<H>, Obj<T>) -> R<(Obj<T>, U)>) -> R<U> {
-        let cell = self.raw();
-        assert!(!is_scalar(cell) && unsafe { tag(cell) } == REF, "a cell view of another value");
-        // SAFETY: a cell's value, moved out. As `ST.Ref.take` does, a converted cell remembers it, which the write
-        // that puts the new value back shares its conversion with.
-        let value = unsafe {
-            let value = read_ref(cell, true);
-            if shared_ref(cell) || cell_context(cell) == ESCAPED_CONTEXT { rt.taken.insert(cell as usize, value); }
-            Obj::from_raw(value).cast()
-        };
+        let cell = self.erase();
+        let value = cell.read_ref_cell(true);
+        if cell.is_shared_cell() || cell.cell_context() == ESCAPED_CONTEXT {
+            rt.taken.insert(cell.addr(), value.borrow().addr());
+        }
+        // SAFETY: a `StRef<T>` cell holds values of type `T`.
+        let value: Obj<T> = unsafe { value.cast() };
         let (value, result) = match f(rt, value) {
             Ok(r) => r,
             Err(e) => {
-                rt.taken.remove(&(cell as usize));
+                rt.taken.remove(&cell.addr());
                 return Err(e);
             }
         };
-        crate::prims::sys::ref_set(rt, cell, value.into_raw())?;
+        crate::prims::sys::ref_set(rt, cell, value.erase())?;
         Ok(result)
     }
 }
@@ -518,15 +503,16 @@ impl<'a, T> Ref<'a, StRef<T>> {
 impl<T> Obj<StRef<T>> {
     /// A new cell holding `v`, of no native context: the cells host code makes for Lean code's own state.
     pub fn unattached(v: Obj<T>) -> Self {
-        // SAFETY: a new cell, given `v`'s reference.
-        unsafe { Obj::from_raw(alloc_cell(REF, v.into_raw(), bx(0))).cast() }
+        // SAFETY: a new `REF` cell holding a `T`.
+        unsafe { Obj::new_cell(v.erase()).cast() }
     }
 }
 
 impl<H: Host> Rt<H> {
     /// A new cell holding `v`, in the host's current cell context (`ST.Ref.mk`).
     pub fn new_ref<T>(&mut self, v: Obj<T>) -> Obj<StRef<T>> {
-        unsafe { Obj::from_raw(crate::prims::sys::cell(self, REF, v.into_raw(), bx(0))).cast() }
+        // SAFETY: a new `REF` cell holding a `T`.
+        unsafe { crate::prims::sys::cell(self, REF, v.erase(), Obj::scalar(0)).cast() }
     }
 }
 

@@ -962,21 +962,17 @@ mod tests {
         for n in 1..16 {
             for j in 0..n {
                 for i in 0..=n {
-                    let initial: Vec<_> = (0..n).map(bx).collect();
-                    let original = crate::prims::array::mk_array(&initial);
-                    inc(original);
-                    let actual = eval_bi_obj(Bi::ArrayInsert, &[bx(i) as u64, original as u64, bx(j) as u64]).unwrap() as O;
-                    let mut expected = initial.clone();
+                    let initial: Vec<_> = (0..n).map(Obj::scalar).collect();
+                    let original = Obj::array(initial.iter().cloned());
+                    let held = original.clone();
+                    let actual = unsafe { Obj::from_raw(eval_bi_obj(Bi::ArrayInsert, &[bx(i) as u64, original.into_raw() as u64, bx(j) as u64]).unwrap() as O) };
+                    let mut expected: Vec<_> = (0..n).collect();
                     if i < j { let v = expected.remove(j); expected.insert(i, v); }
-                    unsafe {
-                        assert_eq!(array_size(actual), n);
-                        for k in 0..n {
-                            assert_eq!(array_get(actual, k), expected[k]);
-                            assert_eq!(array_get(original, k), initial[k]);
-                        }
+                    assert_eq!(actual.borrow().array_size(), n);
+                    for k in 0..n {
+                        assert_eq!(actual.borrow().array_get(k).unbox(), expected[k]);
+                        assert_eq!(held.borrow().array_get(k).unbox(), k);
                     }
-                    dec(actual);
-                    dec(original);
                 }
             }
         }
@@ -984,20 +980,18 @@ mod tests {
 
     #[test]
     fn array_insertion_moves_owned_references_without_releasing_them() {
-        let a = mk_string("a");
-        let b = mk_string("b");
-        inc(a);
-        let original = crate::prims::array::mk_array(&[a, b, a]);
-        inc(original);
-        let actual = eval_bi_obj(Bi::ArrayInsert, &[bx(0) as u64, original as u64, bx(2) as u64]).unwrap() as O;
-        unsafe {
-            assert_eq!([array_get(actual, 0), array_get(actual, 1), array_get(actual, 2)], [a, a, b]);
-            assert_eq!([array_get(original, 0), array_get(original, 1), array_get(original, 2)], [a, b, a]);
-            assert_eq!(ref_count(a), 4);
-            assert_eq!(ref_count(b), 2);
-        }
-        dec(actual);
-        unsafe { assert_eq!(ref_count(a), 2); assert_eq!(ref_count(b), 1); }
-        dec(original);
+        let a = Obj::string("a");
+        let b = Obj::string("b");
+        let original = Obj::array([a.clone(), b.clone(), a.clone()].into_iter());
+        let held = original.clone();
+        let actual = unsafe { Obj::from_raw(eval_bi_obj(Bi::ArrayInsert, &[bx(0) as u64, original.into_raw() as u64, bx(2) as u64]).unwrap() as O) };
+        assert_eq!([actual.borrow().array_get(0).addr(), actual.borrow().array_get(1).addr(), actual.borrow().array_get(2).addr()], [a.borrow().addr(), a.borrow().addr(), b.borrow().addr()]);
+        assert_eq!([held.borrow().array_get(0).addr(), held.borrow().array_get(1).addr(), held.borrow().array_get(2).addr()], [a.borrow().addr(), b.borrow().addr(), a.borrow().addr()]);
+        assert_eq!(a.borrow().ref_count(), 5);
+        assert_eq!(b.borrow().ref_count(), 3);
+        drop(actual);
+        assert_eq!(a.borrow().ref_count(), 3);
+        assert_eq!(b.borrow().ref_count(), 2);
+        drop(held);
     }
 }

@@ -197,7 +197,7 @@ fn main() {
                     if h.ext.is_none() {
                         struct R;
                         impl Resolve for R {
-                            fn fun(&mut self, _: O) -> u32 {
+                            fn fun(&mut self, _: Ref<'_, lean_rt::views::Name>) -> u32 {
                                 0
                             }
                         }
