@@ -123,7 +123,11 @@ pub(in crate::elab::lean_meta) const WARMED_BUILD_EXTENSIONS: &[&str] = &[
     "Lean.Meta.simpExtension",
     "Lean.Meta.instanceExtension",
     "Lean.Meta.Grind.grindExt",
-    "Lean.Elab.macroAttribute",
+];
+
+const WARMED_SOURCE_MAP_EXTENSIONS: &[&str] = &[
+    "Lean.classExtension",
+    "Lean.Meta.Match.Extension.extension",
 ];
 
 pub(in crate::elab::lean_meta) const WARMED_SCOPED_EXTENSIONS: &[&str] = &[
@@ -276,12 +280,12 @@ pub(in crate::elab::lean_meta) fn claim_warm_build_layer<C: Core>(rt: &mut Rt<H<
     if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
         return None;
     }
-    const MAX_BUILD_LAYERS: usize = 24;
+    const MAX_BUILD_LAYERS: usize = 48;
     let total_targets = rt.host.exts.import_plan.modules.len();
     if total_targets < 32 {
         return None;
     }
-    let min_readers = (total_targets / 64).clamp(16, 48) as u32;
+    let min_readers = (total_targets / 128).clamp(8, 32) as u32;
     let Some(&start_layer) = rt.host.exts.import_plan.target_layers.get(module) else {
         return None;
     };
@@ -303,6 +307,50 @@ pub(in crate::elab::lean_meta) fn claim_warm_build_layer<C: Core>(rt: &mut Rt<H<
         return None;
     }
     Some(best)
+}
+
+/// Fold hot `source_map` extensions over the current dependency-image layer once in the zygote so lanes inherit
+/// their published base state instead of re-folding all dependency images per lane.
+pub(in crate::elab::lean_meta) fn warm_source_map_base<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
+    if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
+        return Ok(());
+    }
+    ensure_import_layers(rt);
+    let dep_layer = rt.host.exts.dependency_layer;
+    let names = extension_names(rt)?;
+    let module = rt.elab().module;
+    let mut ctx: Option<State> = None;
+    for &ext_name in WARMED_SOURCE_MAP_EXTENSIONS {
+        let Some(i) = names.iter().find_map(|(idx, n)| (n == ext_name).then_some(*idx)) else { continue };
+        let key = (dep_layer, i);
+        if rt.host.exts.dependency_state_get(key).is_some() { continue; }
+        let Some(p) = persistent_ext(rt, i)? else { continue };
+        let table = image_entry_table(rt, ext_name)?;
+        let c = match &ctx {
+            Some(c) => c.clone(),
+            None => {
+                let env = environment(rt, module)?;
+                let opts = super::super::options::header(rt)?;
+                let created = State(mk(0, &[env.into_object(), opts.into_raw()], 0));
+                ctx = Some(created.clone());
+                created
+            }
+        };
+        let fields: Vec<_> = (0..rt.host.im.modules().len()).map(|m| {
+            visible_image_entries(rt, m, &table).unwrap_or_else(empty_array_literal)
+        }).collect();
+        let entries = OrderedEntries::new(&fields, Vec::new(), true);
+        let add = State::retain(p).ref_handle().field(2).to_owned();
+        let out = import_work(rt, |rt| {
+            rt.apply(add.into_raw(), &[entries.array.clone().into_object(), c.clone().into_object(), Obj::scalar(0).into_raw()])
+        })?;
+        let st = State(est_value(rt, out, ext_name)?);
+        mark_persistent(st.0);
+        let published = State(realize::imported_state(rt, &st, Obj::scalar(0).into_raw())?);
+        mark_persistent(published.0);
+        rt.host.exts.dependency_state_insert(key, published.into_object());
+    }
+    Ok(())
 }
 
 /// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries exported by dependency images visible in the

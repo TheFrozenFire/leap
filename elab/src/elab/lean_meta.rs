@@ -668,8 +668,35 @@ pub(crate) struct Logged {
     pub(super) lean_entries: std::cell::OnceCell<env::State>,
 }
 /// A module's records in the order they were logged (by increasing id), with the id of the latest, or 0.
-#[derive(Clone, Default)]
-struct RecordLog { key: RecordKey, last: usize, entries: im::Vector<std::rc::Rc<Logged>> }
+#[derive(Clone)]
+struct RecordLog {
+    key: RecordKey,
+    last: usize,
+    last_by_bucket: [usize; records::RECORD_BUCKET_COUNT],
+    entries: im::Vector<std::rc::Rc<Logged>>,
+}
+
+impl Default for RecordLog {
+    fn default() -> Self {
+        Self {
+            key: RecordKey::default(),
+            last: 0,
+            last_by_bucket: [0; records::RECORD_BUCKET_COUNT],
+            entries: im::Vector::new(),
+        }
+    }
+}
+
+impl RecordLog {
+    fn note_record(&mut self, rec: &crate::record::Record, id: usize) {
+        let mut m = records::record_bucket_mask(rec);
+        while m != 0 {
+            let b = m.trailing_zeros() as usize;
+            if id > self.last_by_bucket[b] { self.last_by_bucket[b] = id; }
+            m &= m - 1;
+        }
+    }
+}
 type Records = im::HashMap<String, RecordLog, rustc_hash::FxBuildHasher>;
 
 /// Persistent extension states and record logs at a native backtracking point. Runtime handles and fresh-name
@@ -840,6 +867,7 @@ fn push_record(module: String, rec: &crate::record::Record, layer: crate::record
         log.entries.push_back(entry.clone());
         log.key = RecordKey { count: log.entries.len(), revision };
         log.last = revision;
+        log.note_record(rec, revision);
         entry
     })
 }
@@ -854,7 +882,17 @@ fn drop_logged(module: &str, dropped: &impl Fn(crate::record::RecordLayer) -> bo
         let revision = RECORD_REVISION.get() + 1;
         RECORD_REVISION.set(revision);
         let last = kept.last().map_or(0, |l| l.id as usize);
-        *log = RecordLog { key: RecordKey { count: kept.len(), revision }, last, entries: kept };
+        let mut next = RecordLog { key: RecordKey { count: kept.len(), revision }, last, last_by_bucket: [0; records::RECORD_BUCKET_COUNT], entries: kept };
+        for l in &next.entries {
+            let mut m = records::record_bucket_mask(&l.record);
+            let id = l.id as usize;
+            while m != 0 {
+                let b = m.trailing_zeros() as usize;
+                if id > next.last_by_bucket[b] { next.last_by_bucket[b] = id; }
+                m &= m - 1;
+            }
+        }
+        *log = next;
         removed
     })
 }
@@ -868,6 +906,7 @@ fn resume_logged(module: &str, restored: &[std::rc::Rc<Logged>]) {
         for record in restored {
             if let Err(index) = log.entries.binary_search_by(|r| r.id.cmp(&record.id)) {
                 log.entries.insert(index, record.clone());
+                log.note_record(&record.record, record.id as usize);
             }
         }
         let revision = RECORD_REVISION.get() + 1;
@@ -884,7 +923,7 @@ pub fn drop_records(module: &str) {
         if let Some(log) = r.borrow_mut().get_mut(module) {
             let revision = RECORD_REVISION.get() + 1;
             RECORD_REVISION.set(revision);
-            *log = RecordLog { key: RecordKey { count: 0, revision }, last: 0, entries: im::Vector::new() };
+            *log = RecordLog { key: RecordKey { count: 0, revision }, last: 0, last_by_bucket: [0; records::RECORD_BUCKET_COUNT], entries: im::Vector::new() };
         }
     });
 }
@@ -1120,6 +1159,11 @@ pub(crate) fn record_revision() -> usize {
 /// The revision that logged the latest record `module`'s log holds, or 0.
 fn last_record(module: &str) -> usize {
     RECORDS.with(|r| r.borrow().get(module).map_or(0, |log| log.last))
+}
+
+/// The revision that logged the latest record in `module`'s log targeting bucket `bucket`, or 0.
+fn last_record_for_bucket(module: &str, bucket: u8) -> usize {
+    RECORDS.with(|r| r.borrow().get(module).map_or(0, |log| log.last_by_bucket[bucket as usize]))
 }
 
 /// The records of `module` logged after revision `revision` that its log still holds, in order: a slice sharing the
@@ -4766,6 +4810,13 @@ impl<C: Core> Elab<C> {
     pub(crate) fn lean_meta_warm_image_parser_decodes(&mut self) {
         let Some(mut meta) = Meta::enter(self) else { return };
         let _ = env::lifetimes::warm_image_parser_decodes(&mut meta.rt);
+    }
+
+    /// Fold hot `source_map` extensions (`Lean.classExtension`, `Lean.Meta.Match.Extension.extension`) over the
+    /// current dependency-image layer once in the zygote so lanes share them without CoW.
+    pub(crate) fn lean_meta_warm_source_map_base(&mut self) {
+        let Some(mut meta) = Meta::enter(self) else { return };
+        let _ = env::lifetimes::warm_source_map_base(&mut meta.rt);
     }
 
     /// Check whether claiming `module` in the zygote unlocks a shared build-module scoped layer to warm.

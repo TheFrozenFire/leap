@@ -1097,6 +1097,10 @@ pub struct Exts {
     warmed_build_layers: rustc_hash::FxHashSet<usize>,
     /// Cached initial payload states for `ignores_imported_entries` extensions in file builds.
     empty_import_states: FxHashMap<usize, State>,
+    /// Cached extension index of `Lean.Parser.parserExtension` once seen.
+    parser_ext_idx: Option<usize>,
+    /// Cached record-target bucket (`records::ext_record_bucket`) per persistent extension index.
+    ext_record_buckets: FxHashMap<usize, u8>,
     /// The shared static closure `ofOLeanEntry := fun _ a => return a` of `registerSimpleScopedEnvExtension`,
     /// self-verified at registration time so `scoped_state` skips identity `rt.apply` round-trips.
     simple_scoped_decode: Option<usize>,
@@ -5400,15 +5404,27 @@ fn built_state_active<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<O>
     }
 }
 
-/// Imported states need updating only when this module has appended source records.
+fn ext_record_bucket_for<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: O) -> u8 {
+    if let Some(&b) = rt.host.exts.ext_record_buckets.get(&i) {
+        return b;
+    }
+    let name = State::retain(p).ref_handle().field(1).downcast::<lean_rt::views::Name>()
+        .map(lean_rt::name::to_string).unwrap_or_default();
+    let b = super::records::ext_record_bucket(&name);
+    rt.host.exts.ext_record_buckets.insert(i, b);
+    b
+}
+
+/// Imported states need updating only when this module has appended source records targeting extension `i`.
 fn pending_records<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> bool {
-    let Some(&(_, taken)) = rt.host.exts.applied.get(&i) else { return false };
+    let Some(&(p, taken)) = rt.host.exts.applied.get(&i) else { return false };
+    let bucket = ext_record_bucket_for(rt, i, p);
     let module = rt.elab().module;
     if rt.host.exts.record_module.as_ref().is_none_or(|(name, _)| *name != module) {
         let name = rt.elab().m.st_ref().names.display(module);
         rt.host.exts.record_module = Some((module, name));
     }
-    super::last_record(&rt.host.exts.record_module.as_ref().expect("current module").1) > taken
+    super::last_record_for_bucket(&rt.host.exts.record_module.as_ref().expect("current module").1, bucket) > taken
 }
 
 /// Cross the declaration-lifetime boundary when a state enters the module map.
@@ -5429,6 +5445,7 @@ fn install_state<C: Core>(rt: &mut Rt<H<C>>, index: usize, input: State, path: &
 /// current module's record log.
 fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     let Some(&(p, taken)) = rt.host.exts.applied.get(&i) else { return Ok(s) };
+    let bucket_bit = 1u64 << ext_record_bucket_for(rt, i, p);
     let recs = super::records_after(&rt.host.exts.record_module.as_ref().expect("current module").1, taken);
     let Some(last) = recs.last().map(|r| r.id as usize) else { return Ok(s) };
     let module = rt.elab().module;
@@ -5436,7 +5453,7 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     let env = env_root.0;
     // The state before the first record of a layer Lean code can still drop.
     let settled = rt.host.exts.settled_record_layer;
-    if !rt.host.exts.layered_bases.contains_key(&i) && recs.iter().any(|r| r.layer > settled) {
+    if !rt.host.exts.layered_bases.contains_key(&i) && recs.iter().any(|r| r.layer > settled && (super::records::record_bucket_mask(&r.record) & bucket_bit) != 0) {
         let seen = rt.host.exts.scope_seen.get(&i).copied().unwrap_or(0);
         rt.host.exts.layered_bases.insert(i, (State::retain(s), taken, seen));
     }
@@ -5445,11 +5462,8 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     inc(st);
     let add = unsafe { ctor_get(p, 3) };
     let ext_name_obj = unsafe { ctor_get(p, 1) };
-    let ext_name = lean_rt::name::name_string(ext_name_obj);
     for rec in &recs {
-        if rec.lean_entries.get().is_none() && !rt.host.exts.record_entries.contains_key(&rec.id)
-            && !super::records::record_could_target(&rec.record, &ext_name)
-        {
+        if (super::records::record_bucket_mask(&rec.record) & bucket_bit) == 0 {
             continue;
         }
         let es = record_entries(rt, env, rec)?;
@@ -5523,16 +5537,24 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
         return Ok(());
     }
     let module = rt.elab().module;
+    let mod_name = rt.elab().m.st_ref().names.display(module);
+    let held_buckets: Vec<u8> = held.iter().map(|&(i, p, _)| ext_record_bucket_for(rt, i, p)).collect();
+    let any_pending = held.iter().zip(&held_buckets).any(|(&(_, _, through), &b)| {
+        super::last_record_for_bucket(&mod_name, b) > through
+    });
+    if !any_pending {
+        keep_scoped(rt, scoped);
+        undo.keep(&mut rt.host.exts);
+        return Ok(());
+    }
     let from = held.iter().map(|h| h.2).min().expect("an extension behind");
-    let recs = super::records_after(&rt.elab().m.st_ref().names.display(module), from);
+    let recs = super::records_after(&mod_name, from);
     let env_root = environment(rt, module)?;
-    let held_names: Vec<String> = held.iter().map(|&(_, p, _)| lean_rt::name::name_string(State::retain(p).ref_handle().field(1).raw())).collect();
     for rec in &recs {
-        if rec.lean_entries.get().is_none() && !rt.host.exts.record_entries.contains_key(&rec.id)
-            && !held.iter().zip(&held_names).any(|(&(_, _, through), name)| {
-                rec.id as usize > through && super::records::record_could_target(&rec.record, name)
-            })
-        {
+        let mask = super::records::record_bucket_mask(&rec.record);
+        if !held.iter().zip(&held_buckets).any(|(&(_, _, through), &b)| {
+            rec.id as usize > through && (mask & (1u64 << b)) != 0
+        }) {
             continue;
         }
         let es = State(record_entries(rt, env_root.0, rec)?);
@@ -5959,7 +5981,14 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
         }
     }
     let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
-    let mut is_parser = false;
+    let is_parser = if let Some(pi) = rt.host.exts.parser_ext_idx {
+        pi == i
+    } else {
+        let is_p = State::retain(p).ref_handle().field(1).downcast::<lean_rt::views::Name>()
+            .is_ok_and(|n| lean_rt::name::to_string(n) == "Lean.Parser.parserExtension");
+        if is_p { rt.host.exts.parser_ext_idx = Some(i); }
+        is_p
+    };
     // A module without entries of the extension leaves its state as it is: states are kept by the sequence of the
     // sources with entries (an entry key), which layer chains differing only in other modules share.
     let key = {
@@ -5978,7 +6007,6 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
                 ImportSource::Entries(m, private) => {
                     let (name, is_cold, ext_id, sparse) = ext_name_cache.get_or_insert_with(|| {
                         let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-                        is_parser = name == "Lean.Parser.parserExtension";
                         let is_cold = is_cold_entry_ext(&name);
                         let ext_id = rt.host.exts.ext_names.get(&name);
                         let sparse = if !is_cold && name != "Lean.IR.declMapExt" {
@@ -8767,22 +8795,16 @@ fn local_decl_state_empty<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>
         return Ok(false);
     }
     let i = ext_idx(env_ext);
-    if let Some((_, ext_name)) = record_taker(rt, i)? {
+    if let Some((p, _)) = record_taker(rt, i)? {
+        let bucket = ext_record_bucket_for(rt, i, p);
         let module = rt.elab().module;
         if rt.host.exts.record_module.as_ref().is_none_or(|(name, _)| *name != module) {
             let name = rt.elab().m.st_ref().names.display(module);
             rt.host.exts.record_module = Some((module, name));
         }
-        let mod_name = rt.host.exts.record_module.as_ref().expect("current module").1.clone();
-        if super::last_record(&mod_name) > 0 {
-            let any = super::records_after(&mod_name, 0).iter().any(|r| {
-                r.lean_entries.get().is_some()
-                    || rt.host.exts.record_entries.contains_key(&r.id)
-                    || super::records::record_could_target(&r.record, &ext_name)
-            });
-            if any {
-                return Ok(false);
-            }
+        let mod_name = &rt.host.exts.record_module.as_ref().expect("current module").1;
+        if super::last_record_for_bucket(mod_name, bucket) > 0 {
+            return Ok(false);
         }
     }
     Ok(true)

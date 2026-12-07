@@ -598,6 +598,7 @@ fn build_with(
                 enter_module(&mut cx, &name);
                 entered_target = Some(target);
                 cx.e.lean_meta_warm_image_parser_decodes();
+                cx.e.lean_meta_warm_source_map_base();
             }
             cx.e.lean_meta_warm_scoped_prefix(ext_name, layer);
         }
