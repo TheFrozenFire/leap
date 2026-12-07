@@ -249,11 +249,11 @@ pub(super) fn restore_artifact_from(
     }).collect());
     cx.artifacts.set(k, *hash, artifact.header.origin);
     if load_entries && !super::recovery::in_lane() {
-        if has_parser_entries {
-            cx.e.lean_meta_warm_module_parser_decodes(module, true);
+        let warmed = cx.e.lean_meta_warm_module_parser_decodes(module, has_parser_entries);
+        if warmed {
             cx.e.m.root_kernels.close();
         }
-        crate::elab::lean_meta::on_zygote_restore(&cx.e, module, has_parser_entries);
+        crate::elab::lean_meta::on_zygote_restore(&cx.e, module, warmed);
     }
     Some([t1 - t0, t2 - t1, crate::instr::count_with_workers() - t2])
 }
@@ -734,7 +734,17 @@ impl<'a> Zygote<'a> {
             let Some(k) = self.lane.best(&self.stripe, |j| settled[j]).0 else { return false };
             // Claimed either way: by `lane`, or by another lane first.
             self.lane.claimed[k] = true;
-            if self.stripe.claim_for(k, lane) { return true; }
+            if self.stripe.claim_for(k, lane) {
+                let m = &self.layout.names[k];
+                if let Some(layer) = self.cx.e.lean_meta_claim_warm_build_layer(m) {
+                    super::driver::enter_module_restore(self.cx, m);
+                    super::driver::enter_module_lean_meta(self.cx);
+                    self.cx.e.lean_meta_warm_build_scoped_layer(layer);
+                    self.cx.e.m.root_kernels.close();
+                    crate::elab::lean_meta::on_zygote_restore(&self.cx.e, "", true);
+                }
+                return true;
+            }
         }
     }
 

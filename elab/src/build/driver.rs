@@ -597,6 +597,7 @@ fn build_with(
                 let name = cx.e.m.st.names.display(modules.name(target)).to_string();
                 enter_module(&mut cx, &name);
                 entered_target = Some(target);
+                cx.e.lean_meta_warm_image_parser_decodes();
             }
             cx.e.lean_meta_warm_scoped_prefix(ext_name, layer);
         }
