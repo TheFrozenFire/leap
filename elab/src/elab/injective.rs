@@ -178,8 +178,8 @@ impl<C: Core> Elab<C> {
                 }
             }
             let scopes = s.eqs.len() + usize::from(dependent) + depended.saturating_sub(1);
-            let hn = self.m.n("h");
-            let h = self.m.push_local(hn, eq, None, BI::Default, false);
+            // The proof's hypothesis is the statement's binder, as Lean's `forallTelescopeReducing` over it makes it.
+            let h = self.m.push_local(xn, eq, None, BI::Default, false);
             let proof = self.inj_proof(c, &s, conj, h)?;
             let mut bs = s.params.clone();
             bs.extend(&s.args1);
