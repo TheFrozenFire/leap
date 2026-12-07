@@ -112,10 +112,12 @@ impl Images {
         self.generation()
     }
 
-    /// The images of `roots` and their imports, a module `provided` gives taken from it.
-    pub fn imported(search: Vec<PathBuf>, roots: &[O], provided: &mut dyn FnMut(&str) -> Option<Provided>) -> Result<Self, region::Error> {
+    /// The images of modules `roots` and their imports, a module `provided` gives taken from it. The images keep the
+    /// roots' names, which therefore live for the process.
+    pub fn imported(search: Vec<PathBuf>, roots: &[Ref<'static, crate::views::Name>], provided: &mut dyn FnMut(&str) -> Option<Provided>) -> Result<Self, region::Error> {
         let mut images = Self::new(search);
-        let modules = images.read_imports(roots, provided)?;
+        let roots: Vec<O> = roots.iter().map(|r| r.raw()).collect();
+        let modules = images.read_imports(&roots, provided)?;
         let mapped = Arc::get_mut(&mut images.mapped).expect("unpublished images");
         *mapped.generation.get_mut() += modules.len();
         mapped.modules = modules;
@@ -449,8 +451,8 @@ mod tests {
             let region = region::compact(root.borrow().raw(), 0x5a76_0000_0000 + i * 4096, &mut |_| unreachable!()).unwrap();
             std::fs::write(dir.join(format!("Fixture.{ext}")), region.bytes).unwrap();
         }
-        let module = Obj::<crate::views::Name>::of_str("Fixture");
-        let images = Images::imported(vec![dir.clone()], &[module.borrow().raw()], &mut |_| None).unwrap();
+        let module = Obj::<crate::views::Name>::of_str("Fixture").persist();
+        let images = Images::imported(vec![dir.clone()], &[module], &mut |_| None).unwrap();
         let initial = images.generation();
         let read = |images: &Images| {
             let rows = images.extension_entries("fixtureExt").unwrap();

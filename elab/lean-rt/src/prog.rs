@@ -265,7 +265,11 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
                 _ => code(crate::name::cmp(x, y)),
             })
         }
-        Bi::JsonString => Some(crate::prims::json::string_body(a[0] as O, a[1] as O) as u64),
+        Bi::JsonString => {
+            // SAFETY: the builtin's arguments, its accumulator and input, given owned.
+            let (acc, input) = unsafe { (Obj::from_raw(a[0] as O), Obj::from_raw(a[1] as O)) };
+            Some(crate::prims::json::string_body(acc, input).into_raw() as u64)
+        }
         Bi::NameStr | Bi::NameNum => Some(crate::name::name_node(a[0] as O, a[1] as O, if bi == Bi::NameStr { 1 } else { 2 }) as u64),
         Bi::Add(b) => Some(mask(b, a[0].wrapping_add(a[1]))),
         Bi::Sub(b) => Some(mask(b, a[0].wrapping_sub(a[1]))),

@@ -41,6 +41,59 @@ impl Region {
     }
 }
 
+/// A region `CompactedRegion.read` mapped, which `CompactedRegion.free` unmaps (Lean's contract: nothing points into it
+/// then). Its root is borrowed from this value, which a primitive makes only for the call that reads or frees the
+/// region, so no reference to the root outlives the call; an image [`Region`] is never unmapped and lends its root for
+/// the process.
+pub struct CompactedMapping(Region);
+
+impl CompactedMapping {
+    /// Map `path`, whose pointers may also point into `deps`, and resolve each closure's function: the image holds its
+    /// function's name, which `fun_of_name` resolves to this process's function.
+    pub fn read(path: &std::path::Path, deps: &[Region], mut fun_of_name: impl FnMut(O) -> usize) -> Result<CompactedMapping, Error> {
+        let r = read(path, deps)?;
+        for c in closures(&r) {
+            // SAFETY: a closure object of the region's private writable mapping, whose function field holds the
+            // address of its function's name.
+            unsafe {
+                let fun = (c as *mut u8).add(crate::layout::CLOSURE_FUN as usize) as *mut usize;
+                *fun = fun_of_name(*fun as O);
+            }
+        }
+        Ok(CompactedMapping(r))
+    }
+    /// The region a `CompactedRegion` object `o` describes ({ filePath, root; size, baseAddr, bufferOffset; … }).
+    pub fn of_object(o: crate::obj::Ref<'_>) -> CompactedMapping {
+        let root = o.field(1);
+        let (size, base, offset) = (o.scalar_field::<usize>(2, 0), o.scalar_field::<usize>(2, 8), o.scalar_field::<usize>(2, 16));
+        CompactedMapping(Region { base, begin: root.addr() - offset, size, root: root.addr() as O, fingerprint: [0; 32] })
+    }
+    /// The root object, borrowed while this value lives.
+    pub fn root(&self) -> crate::obj::Ref<'_> {
+        // SAFETY: the region's root, mapped until the region is freed, which consumes this value.
+        unsafe { crate::obj::Ref::from_raw(self.0.root) }
+    }
+    /// The mapping's size, the address its pointers assume, and the root's offset from its start.
+    pub fn layout(&self) -> (usize, usize, usize) {
+        (self.0.size, self.0.base, self.0.root as usize - self.0.begin)
+    }
+    /// The region as another's dependency: its addresses and identity, without its root.
+    pub fn dependency(&self) -> Region {
+        Region { root: bx(0), ..self.0 }
+    }
+    /// `CompactedRegion.free`: unmap the region, after clearing the root field of `object` (the `CompactedRegion` that
+    /// describes it), so that releasing the object reads no unmapped page.
+    pub fn free(self, object: crate::obj::Ref<'_>) {
+        assert!(object.field(1).addr() == self.0.root as usize, "the region of the object freed");
+        // SAFETY: the object's root field holds the region's root, which no Lean value points into once freed (Lean's
+        // contract) and no Rust reference outlives (this value is consumed); the mapping is this region's.
+        unsafe {
+            ctor_set(object.addr() as O, 1, bx(0));
+            libc::munmap(self.0.begin as *mut _, self.0.size);
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum Error {
     Io(std::io::Error),
@@ -374,9 +427,11 @@ impl Compactor {
     }
 
     /// Write the next part to `path` ([`Compactor::compact`]).
-    pub fn save(&mut self, path: &std::path::Path, root: O, external: &mut dyn FnMut(O) -> Result<O, String>,
-                closure_name: Option<&mut dyn FnMut(usize) -> O>) -> Result<(), Error> {
-        let part = self.compact(root, external, closure_name).map_err(|e| match e {
+    pub fn save<'n>(&mut self, path: &std::path::Path, root: crate::obj::Ref<'_>, external: &mut dyn FnMut(O) -> Result<O, String>,
+                closure_name: Option<&mut dyn FnMut(usize) -> crate::obj::Ref<'n>>) -> Result<(), Error> {
+        let mut names = closure_name.map(|f| move |i: usize| f(i).addr() as O);
+        let names = names.as_mut().map(|f| f as &mut dyn FnMut(usize) -> O);
+        let part = self.compact(root.addr() as O, external, names).map_err(|e| match e {
             Error::Format(e) => Error::Format(format!("{}: {e}", path.display())),
             e => e,
         })?;
@@ -692,7 +747,8 @@ mod tests {
             let root = crate::prims::array::mk_array(&fields);
             let path = if failure == 2 { dir.join("missing/entries") } else { dir.join("entries") };
             let mut calls = 0;
-            let result = Compactor::new(0x5a5a_0000_0000, Vec::new()).save(&path, root, &mut |_| {
+            // SAFETY: the array this test made and keeps until after the save.
+            let result = Compactor::new(0x5a5a_0000_0000, Vec::new()).save(&path, unsafe { Ref::from_raw(root) }, &mut |_| {
                 calls += 1;
                 if failure == 3 && calls == 2 { return Err("external conversion".into()); }
                 inc(value);
@@ -803,7 +859,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("ref.olean");
         let cell = unsafe { alloc_cell(REF, bx(42), bx(0)) };
-        Compactor::new(0x5a5a_1000_0000, Vec::new()).save(&path, cell, &mut |_| unreachable!(), None).unwrap();
+        // SAFETY: the cell this test made and keeps until after the save.
+        Compactor::new(0x5a5a_1000_0000, Vec::new()).save(&path, unsafe { Ref::from_raw(cell) }, &mut |_| unreachable!(), None).unwrap();
         dec(cell);
         let initial = read(&path, &[]).unwrap();
         assert!(holds_mutable_cells(&initial));
@@ -812,7 +869,7 @@ mod tests {
             assert!(shared_ref(initial.root));
             assert_eq!(read_ref(initial.root, true), bx(42));
             put_shared_ref(initial.root, mk_string("replacement"));
-            Compactor::new(0x5a5a_2000_0000, Vec::new()).save(&updated, initial.root, &mut |_| unreachable!(), None).unwrap();
+            Compactor::new(0x5a5a_2000_0000, Vec::new()).save(&updated, initial.root(), &mut |_| unreachable!(), None).unwrap();
             dec(read_ref(initial.root, true));
             crate::obj::unregister_immutable_range(initial.begin, initial.size);
             libc::munmap(initial.begin as *mut libc::c_void, initial.size);
@@ -834,13 +891,13 @@ mod tests {
             let closure = alloc_closure(7, 3, 2);
             *closure_args(closure) = mk_string("captured");
             *closure_args(closure).add(1) = bx(5);
-            let refused = Compactor::new(0x5a5a_3000_0000, Vec::new()).save(&path, closure, &mut |_| unreachable!(), None);
+            let refused = Compactor::new(0x5a5a_3000_0000, Vec::new()).save(&path, Ref::from_raw(closure), &mut |_| unreachable!(), None);
             assert!(refused.is_err());
-            let mut name_of = |f: usize| { assert_eq!(f, 7); name };
+            let mut name_of = |f: usize| { assert_eq!(f, 7); Ref::from_raw(name) };
             // Mapped elsewhere than its base, so that the closure's fields are relocated too.
             let blocker = libc::mmap(0x5a5a_4000_0000 as *mut libc::c_void, 1 << 16, libc::PROT_NONE,
                 libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE, -1, 0);
-            Compactor::new(0x5a5a_4000_0000, Vec::new()).save(&path, closure, &mut |_| unreachable!(), Some(&mut name_of)).unwrap();
+            Compactor::new(0x5a5a_4000_0000, Vec::new()).save(&path, Ref::from_raw(closure), &mut |_| unreachable!(), Some(&mut name_of)).unwrap();
             dec(closure);
             let image = read(&path, &[]).unwrap();
             assert_ne!(image.begin, image.base);

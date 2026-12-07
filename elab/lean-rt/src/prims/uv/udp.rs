@@ -1,7 +1,8 @@
 //! `Std.Internal.UV.UDP.Socket`: Lean's `runtime/uv/udp.cpp`.
 #![forbid(unsafe_code)]
 use super::addr::{ip_addr_ntop, of_sockaddr, to_sockaddr};
-use super::ffi::{Req, SockAddr, UV_ENOBUFS, UV_UDP_SEND, Writes, buffers, set_buf, uv_buf_t, uv_handle_t, uv_req_t};
+use super::handles::buffers;
+use leap_sys::uv::{Req, SockAddr, UV_ENOBUFS, UV_UDP_SEND, Writes, set_buf, uv_buf_t, uv_handle_t, uv_req_t};
 use super::tcp::name_of;
 use super::{Handle, UvHandle, UvState, except_error, except_ok, handle_ref, in_callback, new_handle, ok_value, resolve_with_code, uv_error, uv_fail,
     uv_status};

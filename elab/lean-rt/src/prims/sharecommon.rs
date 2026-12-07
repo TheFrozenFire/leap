@@ -1,313 +1,139 @@
 //! Pointer sharing for Lean runtime objects. The stateful variant uses the map and set operations
-//! supplied by `ShareCommon.StateFactory`; the one-call variant keeps them in Rust for its call.
+//! supplied by `ShareCommon.StateFactory`; the one-call variant keeps them in Rust for its call. Objects compare and
+//! hash as Lean's sharing does ([`Ref::share_eq`], [`Ref::share_hash`]).
+#![forbid(unsafe_code)]
 use super::*;
 use rustc_hash::FxHashMap;
-use std::ptr;
 
-fn ignored(o: O) -> bool {
-    if is_scalar(o) {
-        return true;
-    }
-    matches!(
-        unsafe { tag(o) },
-        CLOSURE | THUNK | TASK | PROMISE | REF | EXTERNAL
-    )
-}
-
-/// The part of an object's storage that contributes to its value, excluding unused capacity.
-unsafe fn salient_size(o: O) -> usize {
-    unsafe {
-        match tag(o) {
-            t if t <= MAX_CTOR_TAG => (*o).cs_sz as usize,
-            ARRAY => 24 + 8 * array_size(o),
-            SCALAR_ARRAY => 24 + sarray_elem(o) * array_size(o),
-            STRING => 32 + str_size(o),
-            CLOSURE => 24 + 8 * closure_fixed(o),
-            REF | PROMISE => 16,
-            THUNK | TASK | EXTERNAL => 24,
-            _ => (*o).cs_sz as usize,
-        }
-    }
-}
-
-unsafe fn salient_body<'a>(o: O) -> &'a [u8] {
-    unsafe { std::slice::from_raw_parts(o.cast::<u8>().add(8), salient_size(o) - 8) }
-}
-
-/// Equality of the salient bytes of a non-scalar object. Child objects compare by pointer.
-pub(super) fn equal(a: O, b: O) -> bool {
-    if a == b {
-        return true;
-    }
-    if is_scalar(a) || is_scalar(b) {
-        return false;
-    }
-    unsafe {
-        let t = tag(a);
-        if t != tag(b) {
-            return false;
-        }
-        if t == MPZ {
-            return mpz_value(a) == mpz_value(b);
-        }
-        if t == CLOSURE {
-            let n = closure_fixed(a);
-            return other(a) == other(b)
-                && closure_fun(a) == closure_fun(b)
-                && closure_arity(a) == closure_arity(b)
-                && n == closure_fixed(b)
-                && (0..n).all(|i| *closure_args(a).add(i) == *closure_args(b).add(i));
-        }
-        other(a) == other(b)
-            && salient_size(a) == salient_size(b)
-            && salient_body(a) == salient_body(b)
-    }
-}
-
-fn combine_hash(mut h: u64, mut k: u64) -> u64 {
-    const M: u64 = 0xc6a4_a793_5bd1_e995;
-    k = k.wrapping_mul(M);
-    k ^= k >> 47;
-    k ^= M;
-    h ^= k;
-    h.wrapping_mul(M)
-}
-
-fn hash_bytes(bytes: &[u8], seed: u64) -> u64 {
-    const M: u64 = 0xc6a4_a793_5bd1_e995;
-    let mut h = seed ^ (bytes.len() as u64).wrapping_mul(M);
-    let mut chunks = bytes.chunks_exact(8);
-    for chunk in &mut chunks {
-        let mut k = u64::from_le_bytes(chunk.try_into().expect("eight bytes"));
-        k = k.wrapping_mul(M);
-        k ^= k >> 47;
-        k = k.wrapping_mul(M);
-        h ^= k;
-        h = h.wrapping_mul(M);
-    }
-    let rest = chunks.remainder();
-    if !rest.is_empty() {
-        for (i, &byte) in rest.iter().enumerate() {
-            h ^= (byte as u64) << (8 * i);
-        }
-        h = h.wrapping_mul(M);
-    }
-    h ^= h >> 47;
-    h = h.wrapping_mul(M);
-    h ^ (h >> 47)
-}
-
-/// Lean's object hash over the salient body; big integers use their numeric low word.
-pub(super) fn hash(o: O) -> u64 {
-    if is_scalar(o) {
-        return o as u64;
-    }
-    unsafe {
-        let t = tag(o);
-        if t == MPZ {
-            let (sign, digits) = mpz_value(o).to_u32_digits();
-            let low = digits.first().copied().unwrap_or(0);
-            let low = if sign == num_bigint::Sign::Minus {
-                low.wrapping_neg()
-            } else {
-                low
-            };
-            return combine_hash(t as u64, low as u64);
-        }
-        let seed = combine_hash(t as u64, other(o) as u64) as u32 as u64;
-        if t == CLOSURE {
-            let mut bytes = Vec::with_capacity(16 + 8 * closure_fixed(o));
-            bytes.extend_from_slice(&closure_fun(o).to_le_bytes());
-            bytes.extend_from_slice(&(closure_arity(o) as u16).to_le_bytes());
-            bytes.extend_from_slice(&(closure_fixed(o) as u16).to_le_bytes());
-            bytes.extend_from_slice(&[0; 4]);
-            for i in 0..closure_fixed(o) {
-                bytes.extend_from_slice(&(*closure_args(o).add(i) as usize).to_le_bytes());
-            }
-            return hash_bytes(&bytes, seed);
-        }
-        hash_bytes(salient_body(o), seed)
-    }
+/// Whether sharing leaves `o` as it is: a scalar, or a closure, thunk, task, promise, reference or external object.
+fn ignored(o: Ref<'_>) -> bool {
+    o.is_scalar() || matches!(o.object_kind(), ObjKind::Closure | ObjKind::Thunk | ObjKind::Task | ObjKind::Promise | ObjKind::Ref | ObjKind::External)
 }
 
 struct Quick {
-    cache: FxHashMap<usize, O>,
-    set: FxHashMap<u64, Vec<O>>,
+    /// The shared form of each object visited, by its address in the input (which the call keeps alive).
+    cache: FxHashMap<usize, Obj>,
+    /// The shared objects by their hash.
+    set: FxHashMap<u64, Vec<Obj>>,
 }
 
 impl Quick {
-    fn intern(&mut self, a: O) -> O {
-        let key = hash(a);
-        let bucket = self.set.entry(key).or_default();
-        if let Some(&found) = bucket.iter().find(|&&o| equal(o, a)) {
-            dec(a);
-            inc(found);
-            found
-        } else {
-            bucket.push(a);
-            a
+    fn intern(&mut self, a: Obj) -> Obj {
+        let bucket = self.set.entry(a.borrow().share_hash()).or_default();
+        if let Some(found) = bucket.iter().find(|o| o.borrow().share_eq(a.borrow())) {
+            return found.clone();
         }
+        bucket.push(a.clone());
+        a
     }
 
-    fn visit(&mut self, a: O) -> O {
+    fn visit(&mut self, a: Ref<'_>) -> Obj {
         if ignored(a) {
-            inc(a);
-            return a;
+            return a.to_owned();
         }
-        if let Some(&found) = self.cache.get(&(a as usize)) {
-            inc(found);
-            return found;
+        if let Some(found) = self.cache.get(&a.addr()) {
+            return found.clone();
         }
-        let result = unsafe {
-            match tag(a) {
-                MPZ | SCALAR_ARRAY | STRING => {
-                    inc(a);
-                    self.intern(a)
-                }
-                ARRAY => {
-                    let n = array_size(a);
-                    let copy = alloc_array(n, n);
-                    for i in 0..n {
-                        *array_data(copy).add(i) = self.visit(array_get(a, i));
-                    }
-                    self.intern(copy)
-                }
-                _ => {
-                    let copy = copy_ctor(a);
-                    for i in 0..ctor_num_objs(a) {
-                        let old = ctor_get(copy, i);
-                        let child = self.visit(old);
-                        dec(old);
-                        ctor_set(copy, i, child);
-                    }
-                    self.intern(copy)
-                }
+        let result = match a.object_kind() {
+            ObjKind::Array => {
+                let children: Vec<Obj> = a.children().map(|c| self.visit(c)).collect();
+                self.intern(Obj::array(children.into_iter()))
             }
+            ObjKind::Ctor(_) => {
+                let mut copy = a.copy_ctor();
+                for (i, c) in a.children().enumerate() {
+                    copy.set(i, self.visit(c));
+                }
+                self.intern(copy)
+            }
+            _ => self.intern(a.to_owned()),
         };
-        self.cache.insert(a as usize, result);
+        self.cache.insert(a.addr(), result.clone());
         result
     }
 }
 
-pub(super) fn quick(a: O) -> R<Obj> {
-    let mut sharing = Quick {
-        cache: FxHashMap::default(),
-        set: FxHashMap::default(),
-    };
-    Ok(unsafe { Obj::from_raw(sharing.visit(a)) })
+pub(super) fn quick(a: Ref<'_>) -> R<Obj> {
+    let mut sharing = Quick { cache: FxHashMap::default(), set: FxHashMap::default() };
+    Ok(sharing.visit(a))
 }
 
 struct State {
-    factory: O,
+    factory: Obj,
     map: Obj,
     set: Obj,
 }
 
 impl State {
-    fn new(factory: O, state: Obj) -> Self {
+    fn new(factory: Ref<'_>, state: Obj) -> Self {
         let map = state.borrow().field(0).to_owned();
         let set = state.borrow().field(1).to_owned();
-        Self { factory, map, set }
+        Self { factory: factory.to_owned(), map, set }
     }
 
-    fn find<H: Host>(
-        &mut self,
-        rt: &mut Rt<H>,
-        operation: usize,
-        table: O,
-        key: O,
-    ) -> R<Option<Obj>> {
-        let f = unsafe { ctor_get(self.factory, operation) };
-        inc(f);
-        inc(table);
-        inc(key);
-        let result = unsafe { Obj::from_raw(rt.apply(f, &[table, key])?) };
-        if result.borrow().is_scalar() {
-            return Ok(None);
-        }
-        Ok(Some(result.borrow().field(0).to_owned()))
+    /// The factory's operation `operation` on `table` and `key`: the value it finds, if any.
+    fn find<H: Host>(&mut self, rt: &mut Rt<H>, operation: usize, table: Obj, key: Ref<'_>) -> R<Option<Obj>> {
+        let f = self.factory.borrow().field(operation).to_owned();
+        let result: Obj = rt.apply_obj(f, [table, key.to_owned()])?;
+        Ok((!result.borrow().is_scalar()).then(|| result.borrow().field(0).to_owned()))
     }
 
-    fn map_find<H: Host>(&mut self, rt: &mut Rt<H>, key: O) -> R<Option<Obj>> {
-        let map = self.map.borrow().raw();
+    fn map_find<H: Host>(&mut self, rt: &mut Rt<H>, key: Ref<'_>) -> R<Option<Obj>> {
+        let map = self.map.clone();
         self.find(rt, 1, map, key)
     }
 
-    fn set_find<H: Host>(&mut self, rt: &mut Rt<H>, key: O) -> R<Option<Obj>> {
-        let set = self.set.borrow().raw();
+    fn set_find<H: Host>(&mut self, rt: &mut Rt<H>, key: Ref<'_>) -> R<Option<Obj>> {
+        let set = self.set.clone();
         self.find(rt, 3, set, key)
     }
 
-    fn map_insert<H: Host>(&mut self, rt: &mut Rt<H>, key: O, value: O) -> R<()> {
-        let f = unsafe { ctor_get(self.factory, 2) };
-        inc(f);
-        inc(key);
-        inc(value);
+    fn map_insert<H: Host>(&mut self, rt: &mut Rt<H>, key: Ref<'_>, value: Ref<'_>) -> R<()> {
+        let f = self.factory.borrow().field(2).to_owned();
         let old = std::mem::replace(&mut self.map, Obj::scalar(0));
-        self.map = unsafe { Obj::from_raw(rt.apply(f, &[old.into_raw(), key, value])?) };
+        self.map = rt.apply_obj(f, [old, key.to_owned(), value.to_owned()])?;
         Ok(())
     }
 
-    fn set_insert<H: Host>(&mut self, rt: &mut Rt<H>, key: O) -> R<()> {
-        let f = unsafe { ctor_get(self.factory, 4) };
-        inc(f);
-        inc(key);
+    fn set_insert<H: Host>(&mut self, rt: &mut Rt<H>, key: Ref<'_>) -> R<()> {
+        let f = self.factory.borrow().field(4).to_owned();
         let old = std::mem::replace(&mut self.set, Obj::scalar(0));
-        self.set = unsafe { Obj::from_raw(rt.apply(f, &[old.into_raw(), key])?) };
+        self.set = rt.apply_obj(f, [old, key.to_owned()])?;
         Ok(())
     }
 
-    fn resolved<H: Host>(&mut self, rt: &mut Rt<H>, a: O) -> R<O> {
+    fn resolved<H: Host>(&mut self, rt: &mut Rt<H>, a: Ref<'_>) -> R<Obj> {
         if ignored(a) {
-            inc(a);
-            return Ok(a);
+            return Ok(a.to_owned());
         }
-        Ok(self.map_find(rt, a)?.expect("a shared child").into_raw())
+        Ok(self.map_find(rt, a)?.expect("a shared child"))
     }
 
-    fn clone_shared<H: Host>(&mut self, rt: &mut Rt<H>, a: O) -> R<Obj> {
-        unsafe {
-            let result = match tag(a) {
-                ARRAY => {
-                    let n = array_size(a);
-                    let copy = alloc_array(n, n);
-                    for i in 0..n {
-                        *array_data(copy).add(i) = self.resolved(rt, array_get(a, i))?;
-                    }
-                    copy
+    /// A copy of `a` whose children are their shared forms.
+    fn clone_shared<H: Host>(&mut self, rt: &mut Rt<H>, a: Ref<'_>) -> R<Obj> {
+        Ok(match a.object_kind() {
+            ObjKind::Array => {
+                let children = a.children().map(|c| self.resolved(rt, c)).collect::<R<Vec<Obj>>>()?;
+                Obj::array(children.into_iter())
+            }
+            ObjKind::ScalarArray | ObjKind::String | ObjKind::BigNum => a.fresh_copy(),
+            _ => {
+                let mut copy = a.copy_ctor();
+                for (i, c) in a.children().enumerate() {
+                    copy.set(i, self.resolved(rt, c)?);
                 }
-                SCALAR_ARRAY => {
-                    let n = array_size(a);
-                    let elem = sarray_elem(a);
-                    let copy = alloc_sarray(elem, n, n);
-                    ptr::copy_nonoverlapping(sarray_data(a), sarray_data(copy), elem * n);
-                    copy
-                }
-                STRING => alloc_string_cap(str_bytes(a), str_size(a), str_len(a)),
-                MPZ => alloc_mpz(mpz_value(a)),
-                _ => {
-                    let copy = copy_ctor(a);
-                    for i in 0..ctor_num_objs(a) {
-                        let old = ctor_get(copy, i);
-                        let child = self.resolved(rt, old)?;
-                        dec(old);
-                        ctor_set(copy, i, child);
-                    }
-                    copy
-                }
-            };
-            Ok(Obj::from_raw(result))
-        }
+                copy
+            }
+        })
     }
 
-    fn save<H: Host>(&mut self, rt: &mut Rt<H>, original: O, candidate: Obj) -> R<()> {
-        let found = self.set_find(rt, candidate.borrow().raw())?;
-        match found {
-            Some(found) => self.map_insert(rt, original, found.borrow().raw()),
+    fn save<H: Host>(&mut self, rt: &mut Rt<H>, original: Ref<'_>, candidate: Obj) -> R<()> {
+        match self.set_find(rt, candidate.borrow())? {
+            Some(found) => self.map_insert(rt, original, found.borrow()),
             None => {
-                self.set_insert(rt, candidate.borrow().raw())?;
-                self.map_insert(rt, original, candidate.borrow().raw())?;
-                self.map_insert(rt, candidate.borrow().raw(), candidate.borrow().raw())
+                self.set_insert(rt, candidate.borrow())?;
+                self.map_insert(rt, original, candidate.borrow())?;
+                self.map_insert(rt, candidate.borrow(), candidate.borrow())
             }
         }
     }
@@ -319,9 +145,9 @@ impl State {
     }
 }
 
-pub(super) fn state<H: Host>(rt: &mut Rt<H>, factory: O, s: Obj, a: Obj) -> R<Obj> {
+pub(super) fn state<H: Host>(rt: &mut Rt<H>, factory: Ref<'_>, s: Obj, a: Obj) -> R<Obj> {
     let mut state = State::new(factory, s);
-    let root = a.borrow().raw();
+    let root = a.borrow();
     if ignored(root) {
         return Ok(state.finish(a));
     }
@@ -332,20 +158,8 @@ pub(super) fn state<H: Host>(rt: &mut Rt<H>, factory: O, s: Obj, a: Obj) -> R<Ob
         }
         if !ready {
             todo.push((current, true));
-            unsafe {
-                match tag(current) {
-                    ARRAY => {
-                        for i in (0..array_size(current)).rev() {
-                            todo.push((array_get(current, i), false));
-                        }
-                    }
-                    t if t <= MAX_CTOR_TAG => {
-                        for i in (0..ctor_num_objs(current)).rev() {
-                            todo.push((ctor_get(current, i), false));
-                        }
-                    }
-                    _ => {}
-                }
+            if matches!(current.object_kind(), ObjKind::Array | ObjKind::Ctor(_)) {
+                todo.extend(current.children().rev().map(|c| (c, false)));
             }
         } else {
             let candidate = state.clone_shared(rt, current)?;

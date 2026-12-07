@@ -145,7 +145,12 @@ def prune_checkpoints(checkpoints, key):
     (checkpoints / 'key').write_text(key)
 
 
-def checkpointed_build(cmd, env, build, names, owners, first, deps):
+def measured(cmd, measure, attempt):
+    """cmd, alone in a measured cgroup (bench/measured.sh, into MEASURE-ATTEMPT.*) when the build is measured."""
+    return cmd if measure is None else [HERE.parent / 'measured.sh', f'{measure}-{attempt}', *cmd]
+
+
+def checkpointed_build(cmd, env, build, names, owners, first, deps, measure):
     """Run the native build against one module checkpoint store: in lanes, each module in a process of its own forked
     from the zygote, which holds the modules the lanes published. The build's modules have checkpoint indices from
     `first`, the number of its dependency set's modules it loads. A checkpoint is reused when the build's inputs are the
@@ -158,7 +163,7 @@ def checkpointed_build(cmd, env, build, names, owners, first, deps):
     start = time.monotonic()
     for attempt in range(2):
         print(f'Building {len(modules)} modules in lanes', flush=True)
-        job = subprocess.Popen(list(map(str, cmd)), env=env)
+        job = subprocess.Popen(list(map(str, measured(cmd, measure, attempt))), env=env)
         completed = -1
         while job.poll() is None:
             count = sum(entry.name.isdecimal() for entry in checkpoints.iterdir())
@@ -194,6 +199,10 @@ def main():
     parser.add_argument('--producer', type=Path, default=ROOT / 'elab/target/release/leap-elab',
                         help='the leap-elab that builds: a refresh of the toolchain set LEAP_TOOLCHAIN names runs the build of the '
                              'revision that set\'s LeapMeta is of, whose runtime calls that LeapMeta (deps/leap\'s leapmeta-revision)')
+    parser.add_argument('--measure', type=Path,
+                        help='measure the leap-elab build alone (bench/measured.sh), into PREFIX-K.{peak,pss,wall}, K each run '
+                             'of it (a build resumed from its checkpoints runs twice); the steps before it (stock\'s parser '
+                             'export) stay outside')
     args = parser.parse_intermixed_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -324,9 +333,9 @@ def main():
             # The build loads the set's modules its export lists (`DependencySet::within`), its first indices.
             listed = set((inputs / 'modules' / 'modules.txt').read_text().splitlines())
             loaded = [line.split(' ')[0] for line in (deps / 'modules.txt').read_text().splitlines()]
-            checkpointed_build(build_cmd, env, build, names, owners, sum(m in listed for m in loaded), deps)
+            checkpointed_build(build_cmd, env, build, names, owners, sum(m in listed for m in loaded), deps, args.measure)
         else:
-            run(build_cmd, env)
+            run(measured(build_cmd, args.measure, 0), env)
     finally:
         if (build / 'status.jsonl').exists():
             by_package = {}
