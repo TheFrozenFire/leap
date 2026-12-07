@@ -309,21 +309,26 @@ def ModuleBoundaryEffects {LaterOp : Type → Type} : EndEvent LaterOp → Prop
   | ⟨_, .moduleOp (.importArtifact i _ _ _), _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp
   | ⟨_, .session _, _, _, _, _⟩ | ⟨_, .later _, _, _, _, _⟩ => False
 
+/-- A product published at event `idx` with producing cut `cut`: the commit at `idx` returned its bytes and digest
+and recorded it, and its producing cut is the receiver's catalogue after the commit. -/
+def PhysicalProductAt {LaterOp : Type → Type} (p : EndPrefix LaterOp) (idx : Nat) (product : ProductReturn)
+    (cut : ModuleHistory) : Prop :=
+  ∃ ev inp,
+    p[idx]? = some ev ∧
+    ev.call = .moduleOp (ModuleOp.commitArtifact product.input product.pair product.arg product.tag) ∧
+    HEq ev.ret (core.result.Result.Ok (product.bytes, product.digest) :
+      core.result.Result (WireBytes × Digest) KernelError) ∧
+    ev.post.products idx = some product ∧
+    ev.post.inputs product.input = some inp ∧
+    drained inp ∧
+    MaskedCatalogueEq inp (moduleCutEntries cut)
+
 /-- The physical accounting of module observations: the session kinds by `ModuleSessionPhysicalAt`, a module
 boundary by its effects, and a product by the commit that returned it, whose producing cut is the receiver's
 catalogue after the commit. -/
 def ModulePhysicalAt {LaterOp : Type → Type} (p : EndPrefix LaterOp) : ModuleObs LaterOp → Prop
   | .moduleBoundary idx ev => p[idx]? = some ev ∧ ModuleBoundaryEffects ev
-  | .productObs idx product cut =>
-    ∃ ev inp,
-      p[idx]? = some ev ∧
-      ev.call = .moduleOp (ModuleOp.commitArtifact product.input product.pair product.arg product.tag) ∧
-      HEq ev.ret (core.result.Result.Ok (product.bytes, product.digest) :
-        core.result.Result (WireBytes × Digest) KernelError) ∧
-      ev.post.products idx = some product ∧
-      ev.post.inputs product.input = some inp ∧
-      drained inp ∧
-      MaskedCatalogueEq inp (moduleCutEntries cut)
+  | .productObs idx product cut => PhysicalProductAt p idx product cut
   | o => ModuleSessionPhysicalAt p o
 
 end Leap.EndStatement
