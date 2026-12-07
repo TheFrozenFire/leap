@@ -747,7 +747,8 @@ mod tests {
             let root = crate::prims::array::mk_array(&fields);
             let path = if failure == 2 { dir.join("missing/entries") } else { dir.join("entries") };
             let mut calls = 0;
-            let result = Compactor::new(0x5a5a_0000_0000, Vec::new()).save(&path, root, &mut |_| {
+            // SAFETY: the array this test made and keeps until after the save.
+            let result = Compactor::new(0x5a5a_0000_0000, Vec::new()).save(&path, unsafe { Ref::from_raw(root) }, &mut |_| {
                 calls += 1;
                 if failure == 3 && calls == 2 { return Err("external conversion".into()); }
                 inc(value);
@@ -858,7 +859,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("ref.olean");
         let cell = unsafe { alloc_cell(REF, bx(42), bx(0)) };
-        Compactor::new(0x5a5a_1000_0000, Vec::new()).save(&path, cell, &mut |_| unreachable!(), None).unwrap();
+        // SAFETY: the cell this test made and keeps until after the save.
+        Compactor::new(0x5a5a_1000_0000, Vec::new()).save(&path, unsafe { Ref::from_raw(cell) }, &mut |_| unreachable!(), None).unwrap();
         dec(cell);
         let initial = read(&path, &[]).unwrap();
         assert!(holds_mutable_cells(&initial));
@@ -867,7 +869,7 @@ mod tests {
             assert!(shared_ref(initial.root));
             assert_eq!(read_ref(initial.root, true), bx(42));
             put_shared_ref(initial.root, mk_string("replacement"));
-            Compactor::new(0x5a5a_2000_0000, Vec::new()).save(&updated, initial.root, &mut |_| unreachable!(), None).unwrap();
+            Compactor::new(0x5a5a_2000_0000, Vec::new()).save(&updated, initial.root(), &mut |_| unreachable!(), None).unwrap();
             dec(read_ref(initial.root, true));
             crate::obj::unregister_immutable_range(initial.begin, initial.size);
             libc::munmap(initial.begin as *mut libc::c_void, initial.size);
@@ -889,13 +891,13 @@ mod tests {
             let closure = alloc_closure(7, 3, 2);
             *closure_args(closure) = mk_string("captured");
             *closure_args(closure).add(1) = bx(5);
-            let refused = Compactor::new(0x5a5a_3000_0000, Vec::new()).save(&path, closure, &mut |_| unreachable!(), None);
+            let refused = Compactor::new(0x5a5a_3000_0000, Vec::new()).save(&path, Ref::from_raw(closure), &mut |_| unreachable!(), None);
             assert!(refused.is_err());
-            let mut name_of = |f: usize| { assert_eq!(f, 7); name };
+            let mut name_of = |f: usize| { assert_eq!(f, 7); Ref::from_raw(name) };
             // Mapped elsewhere than its base, so that the closure's fields are relocated too.
             let blocker = libc::mmap(0x5a5a_4000_0000 as *mut libc::c_void, 1 << 16, libc::PROT_NONE,
                 libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE, -1, 0);
-            Compactor::new(0x5a5a_4000_0000, Vec::new()).save(&path, closure, &mut |_| unreachable!(), Some(&mut name_of)).unwrap();
+            Compactor::new(0x5a5a_4000_0000, Vec::new()).save(&path, Ref::from_raw(closure), &mut |_| unreachable!(), Some(&mut name_of)).unwrap();
             dec(closure);
             let image = read(&path, &[]).unwrap();
             assert_ne!(image.begin, image.base);
