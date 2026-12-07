@@ -739,13 +739,75 @@ impl Input {
             b'i' if rest.get(3) == Some(&b'e') => {
                 c.literal(b"{\"ie\":")?;
                 let id = c.natural()?;
-                c.literal(b",\"lam\":{\"binderInfo\":")?;
-                c.binder_info()?;
-                let (d, b) = self.binder_fields(&mut c)?;
+                match c.peek(2)? {
+                    b'l' if c.peek(3) == Some(b'a') => {
+                        c.literal(b",\"lam\":{\"binderInfo\":")?;
+                        c.binder_info()?;
+                        let (d, b) = self.binder_fields(&mut c)?;
+                        c.literal(b"}")?;
+                        let len = c.line_end()?;
+                        self.exprs.fresh(id)?;
+                        let e = self.t.import_compound(Node::Lam(d, b));
+                        self.exprs.dense.push(e);
+                        len
+                    }
+                    b'l' => {
+                        c.literal(b",\"letE\":{\"body\":")?;
+                        let b = self.exprs.next(c.natural()?)?;
+                        c.literal(b",\"name\":")?;
+                        self.names.next(c.natural()?)?;
+                        c.literal(b",\"nondep\":")?;
+                        if c.literal(b"false").is_none() {
+                            c.literal(b"true")?;
+                        }
+                        c.literal(b",\"type\":")?;
+                        let ty = self.exprs.next(c.natural()?)?;
+                        c.literal(b",\"value\":")?;
+                        let val = self.exprs.next(c.natural()?)?;
+                        c.literal(b"}}")?;
+                        let len = c.line_end()?;
+                        self.exprs.fresh(id)?;
+                        let e = self.t.import_node(Node::Let(ty, val, b));
+                        self.exprs.dense.push(e);
+                        len
+                    }
+                    b'p' => {
+                        c.literal(b",\"proj\":{\"idx\":")?;
+                        let idx = u32::try_from(c.natural()?).ok()?;
+                        c.literal(b",\"struct\":")?;
+                        let s = self.exprs.next(c.natural()?)?;
+                        c.literal(b",\"typeName\":")?;
+                        let n = self.names.next(c.natural()?)?;
+                        c.literal(b"}}")?;
+                        let len = c.line_end()?;
+                        self.exprs.fresh(id)?;
+                        let n = self.visible_constant(n);
+                        let e = self.t.import_node(Node::Proj(n, idx, s));
+                        self.exprs.dense.push(e);
+                        len
+                    }
+                    b's' if c.peek(3) == Some(b'o') => {
+                        c.literal(b",\"sort\":")?;
+                        let l = self.levels.next(c.natural()?)?;
+                        c.literal(b"}")?;
+                        let len = c.line_end()?;
+                        self.exprs.fresh(id)?;
+                        let e = self.t.import_node(Node::Sort(l));
+                        self.exprs.dense.push(e);
+                        len
+                    }
+                    _ => return None,
+                }
+            }
+            b'b' => {
+                c.literal(b"{\"bvar\":")?;
+                let i = u32::try_from(c.natural()?).ok()?;
+                c.literal(b",\"ie\":")?;
+                let id = c.natural()?;
                 c.literal(b"}")?;
                 let len = c.line_end()?;
                 self.exprs.fresh(id)?;
-                let e = self.t.import_compound(Node::Lam(d, b));
+                let e = self.t.import_node(Node::Bound(i));
                 self.exprs.dense.push(e);
                 len
             }
@@ -753,10 +815,23 @@ impl Input {
                 c.literal(b"{\"const\":{\"name\":")?;
                 let n = self.names.next(c.natural()?)?;
                 c.literal(b",\"us\":[")?;
-                let mut us = Vec::new();
+                let mut stack = [0u32; 8];
+                let mut count = 0usize;
+                let mut heap: Option<Vec<Level>> = None;
                 if c.literal(b"]").is_none() {
                     loop {
-                        us.push(self.levels.next(c.natural()?)?);
+                        let lvl = self.levels.next(c.natural()?)?;
+                        if let Some(v) = &mut heap {
+                            v.push(lvl);
+                        } else if count < stack.len() {
+                            stack[count] = lvl;
+                            count += 1;
+                        } else {
+                            let mut v = Vec::with_capacity(16);
+                            v.extend_from_slice(&stack);
+                            v.push(lvl);
+                            heap = Some(v);
+                        }
                         if c.literal(b"]").is_some() {
                             break;
                         }
@@ -769,8 +844,57 @@ impl Input {
                 let len = c.line_end()?;
                 self.exprs.fresh(id)?;
                 let n = self.visible_constant(n);
-                let e = self.t.import_node(Node::Const(n, us.into()));
+                let us: Box<[Level]> = match heap {
+                    Some(v) => v.into_boxed_slice(),
+                    None => Box::from(&stack[..count]),
+                };
+                let e = self.t.import_node(Node::Const(n, us));
                 self.exprs.dense.push(e);
+                len
+            }
+            b'i' if rest.get(3) == Some(&b'l') => {
+                c.literal(b"{\"il\":")?;
+                let id = c.natural()?;
+                let (l, len) = match c.peek(2)? {
+                    b's' => {
+                        c.literal(b",\"succ\":")?;
+                        let a = self.levels.next(c.natural()?)?;
+                        c.literal(b"}")?;
+                        let len = c.line_end()?;
+                        self.levels.fresh(id)?;
+                        (self.t.succ(a), len)
+                    }
+                    b'p' => {
+                        c.literal(b",\"param\":")?;
+                        let a = self.names.next(c.natural()?)?;
+                        c.literal(b"}")?;
+                        let len = c.line_end()?;
+                        self.levels.fresh(id)?;
+                        (self.t.level(Univ::Param(a)), len)
+                    }
+                    b'm' => {
+                        c.literal(b",\"max\":[")?;
+                        let x = self.levels.next(c.natural()?)?;
+                        c.literal(b",")?;
+                        let y = self.levels.next(c.natural()?)?;
+                        c.literal(b"]}")?;
+                        let len = c.line_end()?;
+                        self.levels.fresh(id)?;
+                        (self.t.level(Univ::Max(x, y)), len)
+                    }
+                    b'i' => {
+                        c.literal(b",\"imax\":[")?;
+                        let x = self.levels.next(c.natural()?)?;
+                        c.literal(b",")?;
+                        let y = self.levels.next(c.natural()?)?;
+                        c.literal(b"]}")?;
+                        let len = c.line_end()?;
+                        self.levels.fresh(id)?;
+                        (self.t.level(Univ::IMax(x, y)), len)
+                    }
+                    _ => return None,
+                };
+                self.levels.dense.push(l);
                 len
             }
             b'i' if rest.get(3) == Some(&b'n') => {
