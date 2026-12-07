@@ -219,11 +219,11 @@ def Term.rename (ν : Renaming) : Term → Term      -- `const` names and `proj`
 def Row.rename (ν : Renaming) : Row → Row         -- its name, its type, and every name and term of its kind
 def Decl.rename (ν : Renaming) : Decl → Decl      -- every signature name, type and value
 
-/-- The last component of a generated recursor name (6.3): `rec`, or `rec_k` for `1 ≤ k`. -/
-def RecSuffix (s : String) : Prop := s = "rec" ∨ ∃ k : Nat, 1 ≤ k ∧ s = s!"rec_{k}"
-/-- `ν` sends the generated recursor names of the types `d` declares to those of their images. -/
-def RecStable (ν : Renaming) (d : Decl) : Prop :=
-  ∀ n ∈ d.formerNames, ∀ s, RecSuffix s → ν.f (.str n s) = .str (ν.f n) s
+/-- `ν` sends each recursor row of `rs` to the recursor name generated from its image: the rows of
+kind `recursor` are the generated ones, named `T.rec` and `T₀.rec_k` (6.3). -/
+def RecStable (ν : Renaming) (rs : List Row) : Prop :=
+  ∀ r ∈ rs, (∃ p i m mi rules k T, r.kind = .recursor p i m mi rules k T) →
+    ∀ base s, r.name = .str base s → ν.f r.name = .str (ν.f base) s
 
 /-- `P` holds the rows `C` under `ν`. -/
 def Hosts (P : Pred) (ν : Renaming) (C : List Row) : Prop := ∀ r ∈ C, r.rename ν ∈ P.rows
@@ -232,7 +232,7 @@ def Hosts (P : Pred) (ν : Renaming) (C : List Row) : Prop := ∀ r ∈ C, r.ren
 the evidence of its checks, in every well-formed environment that holds the rows `d` depends on,
 under any renaming of them. -/
 def Checks (spelled : List Name) (before : List Entry) (d : Decl) (rs : List Row) : Prop :=
-  ∀ (P : Pred) (ν : Renaming), Hosts P ν (cone spelled before d rs) → RecStable ν d →
+  ∀ (P : Pred) (ν : Renaming), Hosts P ν (cone spelled before d rs) → RecStable ν rs →
     Nonempty (CheckEv P (d.rename ν) (rs.map (·.rename ν)))
 
 inductive Call
@@ -283,7 +283,7 @@ inductive Step : K → Call → Outcome → K → Prop
 
 **The spelled names of an entry.** The kernel uses some rows without the declaration mentioning them: the numerals and strings of a literal, the results of a native operation, the heads its special reductions know. It finds them by spelling, and `e.spelled` is the spelled names the check of `e` resolved, fixed when the declaration is submitted (`Job.context`, `parse.rs`). In this milestone's model every row is visible and the simulation takes every spelled name that has a row. In milestone 6 a module's view hides the rows of modules it does not import, and a spelling resolves only to a visible row (`Input::spelling`, `parse/views.rs:799-802`; *read* at `0bb74479c8`), so the list is the visible ones; that keeps a declaration's cone inside its module's import closure, which the import of a section needs. A step may take any sublist of `spelledNames`: a smaller list gives a smaller cone and so a stronger `Checks`, and `sound_of_inv` needs only that the cone is a sublist of the rows before the entry.
 
-**Why `Checks` speaks of every host.** `d.formerNames` is the names of the types an inductive declaration declares, and empty for the other kinds; `Decl.mentions` is the constants and projection owners of a declaration's types and values. Three later steps use a declaration's checks in an environment other than the one its run had: the consistency of a dependency-closed part ([stateful-layer-end.md](stateful-layer-end.md) 2.5), where the host is the part's environment and `ν` is `Renaming.id`; the import of a module section (milestone 6), where the host is the importing input's environment and `ν` is the relocation of the section's names; and `sound_of_inv` below, where the host has exactly the rows before the declaration. The evidence `CheckEv` is a set of judgments about the trees of `d` and of the rows it depends on, and a row is found by its name only, so it holds wherever those rows are, whatever they are called there, as long as the names the kernel itself spells stay (`Renaming.fixed`) and a renamed block's recursors are still the generated ones (`RecStable`). `RecStable` is a condition on the declaration's own types and not a field of `Renaming`, because a relocation can move a name `T` and leave an unrelated constant named `T.rec` where it is. The kernel's side of this is milestones 3 and 4: the engine's soundness motives are stated for every logical world that agrees with the run on the judgment's footprint (`L/Nbe/Motives.lean`, `MotiveEval`, `MotiveConv`: `∀ L : LogicalWorld, WorldAgreesC W g (Form.inputNames …) L → …`; *read*), and a logical world holds no names, so the hosts differ only in the map from the kernel's ids to model names.
+**Why `Checks` speaks of every host.** `Decl.mentions` is the constants and projection owners of a declaration's types and values. Three later steps use a declaration's checks in an environment other than the one its run had: the consistency of a dependency-closed part ([stateful-layer-end.md](stateful-layer-end.md) 2.5), where the host is the part's environment and `ν` is `Renaming.id`; the import of a module section (milestone 6), where the host is the importing input's environment and `ν` is the relocation of the section's names; and `sound_of_inv` below, where the host has exactly the rows before the declaration. The evidence `CheckEv` is a set of judgments about the trees of `d` and of the rows it depends on, and a row is found by its name only, so it holds wherever those rows are, whatever they are called there, as long as the names the kernel itself spells stay (`Renaming.fixed`) and a renamed block's recursors are still the generated ones (`RecStable`). `RecStable` is a condition on the declaration's own recursor rows and not a field of `Renaming` or a condition on every name of the shape `T.rec_k`, because a relocation can move a name `T` and leave where it is an unrelated constant named `T.rec`, or `T.rec_5` when the block of `T` has fewer auxiliaries. The kernel's side of this is milestones 3 and 4: the engine's soundness motives are stated for every logical world that agrees with the run on the judgment's footprint (`L/Nbe/Motives.lean`, `MotiveEval`, `MotiveConv`: `∀ L : LogicalWorld, WorldAgreesC W g (Form.inputNames …) L → …`; *read*), and a logical world holds no names, so the hosts differ only in the map from the kernel's ids to model names.
 
 ```lean
 theorem rename_id : (r : Row).rename .id = r            -- and for `Term`, `Decl`
