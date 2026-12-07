@@ -13,7 +13,7 @@
 //! the store is prepared as before, and its entry is written by [`Rt::save_prepared`].
 use crate::interp::{Host, Kind, Rt};
 use crate::ir::*;
-use crate::native::{decode_name_temp, encode_name};
+use crate::native::{decode_name_obj, encode_name};
 use crate::obj::*;
 use crate::prog::*;
 use rustc_hash::FxHashMap;
@@ -384,13 +384,10 @@ impl<H: Host> Rt<H> {
 
     /// The function of an encoded name, registered if it is new.
     fn fun_by_encoded(&mut self, p: &[u8]) -> u32 {
-        let n = unsafe { decode_name_temp(p.as_ptr()) };
-        match self.find(n) {
-            Some(f) => {
-                dec(n);
-                f
-            }
-            None => self.fun_id(n),
+        let n = decode_name_obj(p);
+        match self.find_name(n.borrow()) {
+            Some(f) => f,
+            None => self.fun_id_of(n.borrow()),
         }
     }
 }

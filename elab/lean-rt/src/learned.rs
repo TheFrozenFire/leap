@@ -10,7 +10,7 @@
 //! processes forked after would resolve again, writing the tables they share. A learning process saves neither its
 //! prepared code nor its resolved slots for later runs: the zygote, which holds them all, saves them once.
 use crate::interp::{Host, Kind, Rt};
-use crate::native::{decode_name_temp, encode_name, encode_raw_name};
+use crate::native::{decode_name_obj, encode_name, encode_raw_name};
 use crate::obj::*;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -112,7 +112,7 @@ impl<H: Host> Rt<H> {
         let (mut added, mut prepared) = (0, 0);
         for (name, addr, computed) in learned {
             let d = *addr as O;
-            let f = if *addr != 0 && inherited(d) && unsafe { tag(d) <= 1 && crate::native::encoded_is(name.as_ptr(), crate::interp::name_of(ctor_get(d, 0))) } {
+            let f = if *addr != 0 && inherited(d) && unsafe { tag(d) <= 1 && crate::native::encoded_is(name, crate::interp::name_of(ctor_get(d, 0))) } {
                 let f = self.fun_id(unsafe { ctor_get(d, 0) });
                 if self.fns[f as usize].head.is_none() {
                     self.add_decl(d);
@@ -120,10 +120,7 @@ impl<H: Host> Rt<H> {
                 }
                 f
             } else {
-                let n = unsafe { decode_name_temp(name.as_ptr()) };
-                let f = self.find(n);
-                dec(n);
-                let Some(f) = f else { continue };
+                let Some(f) = self.find_name(decode_name_obj(name).borrow()) else { continue };
                 f
             };
             // Decode the signature (`Head`'s `Deref`) here, before the fork, rather than in each process.

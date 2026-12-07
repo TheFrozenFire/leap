@@ -971,7 +971,7 @@ fn var_name(map: &mut FxHashMap<u32, NameKey>, back: &mut FxHashMap<NameKey, u32
         return key;
     }
     let name = *generated.entry(i).or_insert_with(|| {
-        let prefix = *prefix_obj.get_or_insert_with(|| lean_rt::name::cached_root_name(prefix));
+        let prefix = *prefix_obj.get_or_insert_with(|| lean_rt::name::cached_name_str(lean_rt::name::anonymous(), prefix));
         lean_rt::name::cached_name_num(prefix, i as usize)
     });
     let key = NameKey::of(name);

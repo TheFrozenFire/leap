@@ -5064,12 +5064,11 @@ unsafe fn apply_from_c<H: Host>(rt: *mut (), c: O, args: &[O]) -> R<O> {
 /// definition passes the C caller's arguments as the declaration's parameters take them.
 unsafe fn call_export_from_c<H: Host>(rt: *mut (), name: *const u8, args: &[u64]) -> R<u64> {
     let rt = unsafe { &mut *(rt as *mut Rt<H>) };
-    let n = unsafe { crate::native::decode_name_temp(name) };
-    let Some(f) = rt.find(n) else {
-        let what = name_string(n);
-        dec(n);
+    // SAFETY: the caller's: C code passes the encoding of a name.
+    let n = crate::native::decode_name_obj(unsafe { crate::native::encoded_at(name) });
+    let Some(f) = rt.find_name(n.borrow()) else {
+        let what = crate::name::to_string(n.borrow());
         return trap(format!("C code called {what}, an `@[export]` declaration of no module this process imported"));
     };
-    dec(n);
     rt.call(f, args)
 }

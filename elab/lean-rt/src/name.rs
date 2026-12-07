@@ -396,9 +396,14 @@ pub fn mk_cached_name_str(p: O, s: &str) -> O {
     }
 }
 
-/// `Name.str .anonymous s` in immutable-cache storage.
-pub fn cached_root_name(s: &str) -> Ref<'static, Name> {
-    let o = mk_cached_name_str(bx(0), s);
+/// The anonymous name.
+pub fn anonymous() -> Ref<'static, Name> {
+    Ref::scalar(0).downcast().expect("the anonymous name")
+}
+
+/// `Name.str p s` in immutable-cache storage.
+pub fn cached_name_str(p: Ref<'static, Name>, s: &str) -> Ref<'static, Name> {
+    let o = mk_cached_name_str(p.to_owned().into_raw(), s);
     // SAFETY: a name in permanent storage, never freed.
     unsafe { named(o) }
 }
