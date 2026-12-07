@@ -627,6 +627,7 @@ fn build_with(
             recovery::Fork::Lane(index) => index,
         };
         // Before anything maps a file of the lane's own.
+        let tm0 = recovery::mono();
         crate::elab::lean_meta::note_inherited_mappings();
         let tl0 = recovery::mono();
         save_lane_learning = zygote.remaining_unpublished() > 1;
@@ -668,9 +669,10 @@ fn build_with(
         }
         let tl5 = recovery::mono();
         stripe = Stripe::from_env();
-        lane = Some(stripe.as_ref().expect("a lane's stripe").plan(&layout, &selected, &held.present).1);
-        eprintln!("dispatch lanesetup forget {:.6} layers {:.6} dirs {:.6} tracker {:.6} kernel {:.6} plan {:.6}",
-            tl1 - tl0, tl2 - tl1, tl3 - tl2, tl4 - tl3, tl5 - tl4, recovery::mono() - tl5);
+        let module = std::env::var("LEAP_BUILD_MODULE").expect("the lane's module").parse().expect("a module index");
+        lane = Some(stripe.as_ref().expect("a lane's stripe").forked(&layout, module, &held.present));
+        eprintln!("dispatch lanesetup maps {:.6} forget {:.6} layers {:.6} dirs {:.6} tracker {:.6} kernel {:.6} plan {:.6}",
+            tl0 - tm0, tl1 - tl0, tl2 - tl1, tl3 - tl2, tl4 - tl3, tl5 - tl4, recovery::mono() - tl5);
         &lane_out
     } else if *startup_only {
         return Some(0);

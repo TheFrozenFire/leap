@@ -47,6 +47,20 @@ impl Stripe {
 
     fn published(&self, k: usize) -> bool { published(&self.dir, k) }
 
+    /// The plan of a process the build's zygote forked to build module `k`, whose imports it installed: `k` alone, none
+    /// restored, and no other lane's state read from the checkpoint directory.
+    pub(super) fn forked(&self, layout: &Layout, k: usize, held: &[bool]) -> Lane {
+        let n = layout.names.len();
+        let mut owned = vec![false; n];
+        owned[k] = true;
+        let mut local = held.to_vec();
+        local[k] = true;
+        Lane { selected: vec![false; n], priority: vec![0; n], importers: vec![Vec::new(); n], unpublished_imports: vec![0; n],
+            newly_published: Vec::new(), newly_ready: Vec::new(), changes: 0, owned, local, queue: [k].into(), deps: layout.deps,
+            imports: vec![Vec::new(); n], published: vec![false; n], claimed: vec![false; n], watch: Watch::new(&self.dir),
+            gone: vec![false; self.count], released: false, held: false, starved: None }
+    }
+
     /// Claim module `k` for this lane: false when another lane has.
     fn claim(&self, k: usize) -> bool { self.claim_for(k, self.index) }
 
@@ -749,7 +763,17 @@ impl<'a> Zygote<'a> {
 
     /// Lane `lane`'s process ended: what it learned about its module, [`Zygote::absorb`] takes.
     pub(super) fn lane_ended(&mut self, lane: usize) {
-        if let Some(k) = self.lane_module[lane].take() { self.ended.push(k); }
+        if let Some(k) = self.lane_module[lane] { self.ended.push(k); }
+    }
+
+    /// Lane `lane` builds no module now: it is free for the next claim.
+    pub(super) fn lane_free(&mut self, lane: usize) {
+        self.lane_module[lane] = None;
+    }
+
+    /// The module lane `lane` was claimed for, which its process builds.
+    pub(super) fn module_of(&self, lane: usize) -> usize {
+        self.lane_module[lane].expect("a lane's module")
     }
 
     /// Whether a lane's process published its module since: it is about to end.

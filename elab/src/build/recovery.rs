@@ -15,7 +15,7 @@ const RECOVERY: &str = "LEAP_BUILD_RECOVERY";
 /// The environment variables that make a build process a lane of another build (its stripe, the shared checkpoint
 /// store, its recovery directory and its kernel worker), which a lane sets for itself and its Lean code reads, and a
 /// dependency run sets for its build (the checkpoint store).
-pub(crate) const LANE_VARIABLES: [&str; 4] = ["LEAP_BUILD_STRIPE", "LEAP_BUILD_CHECKPOINTS", RECOVERY, "LEAP_BUILD_KERNEL"];
+pub(crate) const LANE_VARIABLES: [&str; 5] = ["LEAP_BUILD_STRIPE", "LEAP_BUILD_CHECKPOINTS", RECOVERY, "LEAP_BUILD_KERNEL", "LEAP_BUILD_MODULE"];
 type Failures = BTreeMap<String, Failure>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -422,7 +422,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
     // The lanes between two processes, lowest index first.
     let mut idle: std::collections::BTreeSet<usize> = (0..lanes.count).collect();
     // In the lane: its index; in the parent: none, with the lane running.
-    let fork = |i: usize, kernel: Option<(String, crate::kernel::worker::EndpointId)>, failures: &Failures,
+    let fork = |i: usize, module: usize, kernel: Option<(String, crate::kernel::worker::EndpointId)>, failures: &Failures,
                 running: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, watch: &mut Watch| -> Option<usize> {
         // fork() copies only the calling thread, so no other may run: the process's main thread waits for this one (the
         // stack thread, `crate::stack::run`) to end and holds no lock meanwhile, and the event loop of Lean's tasks,
@@ -463,6 +463,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                     std::env::set_var("LEAP_BUILD_CHECKPOINTS", &lanes.checkpoints);
                     std::env::set_var(RECOVERY, work);
                     if let Some((name, _)) = &kernel { std::env::set_var("LEAP_BUILD_KERNEL", name); }
+                    std::env::set_var("LEAP_BUILD_MODULE", module.to_string());
                 }
                 Some(i)
             }
@@ -519,7 +520,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 let tk = mono();
                 let kernel = zygote.fork_kernel(i);
                 eprintln!("dispatch claim lane {i} at {:.6} claim {:.6} kernel {:.6}", tc, tk - tc, mono() - tk);
-                if let Some(i) = fork(i, kernel, &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); }
+                if let Some(i) = fork(i, zygote.module_of(i), kernel, &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); }
             }
         }
         let _ = t2;
@@ -579,6 +580,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 let i = process.lane;
                 eprintln!("dispatch done lane {i} {:.6}", mono());
                 zygote.lane_ended(i);
+                zygote.lane_free(i);
                 // Its kernel session's memory goes with it, before another process takes the lane.
                 std::mem::take(&mut watch[i]).kill_kernel();
                 leaving.insert(pid, process);
@@ -612,8 +614,9 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
             let replay = replay_after(result, watch[i].stopped, watch[i].oom_before, &works[i].join("panic.txt"), &works[i].join("active.json"),
                 &mut failures[i], &lanes.root.join(i.to_string())).expect("supervise a lane");
             match replay {
-                Some(NEXT_MODULE) => { idle.insert(i); }
+                Some(NEXT_MODULE) => { zygote.lane_free(i); idle.insert(i); }
                 Some(code) => {
+                    zygote.lane_free(i);
                     if code != 0 {
                         let stripe = super::checkpoint::Stripe::lane(lanes.checkpoints.clone(), i, lanes.count);
                         abandon_lane(&stripe, &lanes.names, &works[i].join("active.json"), code);
@@ -621,7 +624,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                     codes[i] = Some(code);
                 }
                 // The lane replays the module it claimed, without what it faulted in.
-                None => if let Some(i) = fork(i, zygote.fork_kernel(i), &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); },
+                None => if let Some(i) = fork(i, zygote.module_of(i), zygote.fork_kernel(i), &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); },
             }
         }
     }
