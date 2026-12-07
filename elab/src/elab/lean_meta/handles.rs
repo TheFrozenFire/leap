@@ -261,12 +261,18 @@ pub struct Handles {
     pub level_data_fn: u32,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Application {
     fun: u32,
     arg: u32,
     persisted: usize,
-    result: Option<usize>,
+    result: usize,
+}
+
+impl Default for Application {
+    fn default() -> Self {
+        Self { fun: 0, arg: 0, persisted: 0, result: usize::MAX }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -705,6 +711,7 @@ impl Handles {
     }
     /// The handle of live slot `d`.
     #[inline(always)]
+    #[inline(always)]
     fn handle(&self, d: usize) -> Ref<'_> {
         self.entry(d).object()
     }
@@ -1140,16 +1147,13 @@ pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
             let i = (f_id.wrapping_mul(31) ^ a_id) as usize & 255;
             // Persisting a local application can change the result of interning the same pair.
             let persisted = rt.elab().m.st_ref().ex.persisted_len();
-            let d = if let Some(row) = rt.host.hs.applications.as_ref().map(|rows| rows[i])
-                && let Some(d) = row.result && (row.fun, row.arg, row.persisted) == (f_id, a_id, persisted)
+            let d = if let Some(rows) = rt.host.hs.applications.as_deref()
+                && let row = rows[i]
+                && row.result != usize::MAX && (row.fun, row.arg, row.persisted) == (f_id, a_id, persisted)
             {
-                d
+                row.result
             } else {
-                let value = rt.elab().m.st().app(Expr(f_id), Expr(a_id));
-                let d = term_slot(&mut rt.host, value);
-                let rows = rt.host.hs.applications.get_or_insert_with(|| Box::new([Application::default(); 256]));
-                rows[i] = Application { fun: f_id, arg: a_id, persisted, result: Some(d) };
-                d
+                app_miss(rt, f_id, a_id, i, persisted)
             };
             let out = rt.host.hs.handle(d).to_owned();
             drop((f, a));
@@ -1159,14 +1163,31 @@ pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
     rt.expr_app_obj(f, a)
 }
 
+#[cold]
+#[inline(never)]
+fn app_miss<C: Core>(rt: &mut Rt<MetaHost<C>>, f_id: u32, a_id: u32, i: usize, persisted: usize) -> usize {
+    let value = rt.elab().m.st().app(Expr(f_id), Expr(a_id));
+    let d = term_slot(&mut rt.host, value);
+    let rows = rt.host.hs.applications.get_or_insert_with(|| Box::new([Application::default(); 256]));
+    rows[i] = Application { fun: f_id, arg: a_id, persisted, result: d };
+    d
+}
+
 /// `case` on a handle.
 #[inline]
 pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<usize> {
-    // A lazy value root: Lean's own `Expr` of its value.
-    let o = super::lazy_value::resolve(rt, o)?;
-    let Some((k, d, _)) = live_external(o)? else { return Ok(o.tag() as usize) };
+    let Some((k_full, d)) = o.external_word() else { return Ok(o.tag() as usize) };
+    let k = k_full & 0xff;
+    if k == K_EXPR || k == K_LEVEL {
+        return Ok(rt.host.hs.slot(d).tag as usize);
+    }
+    if k == super::lazy_value::K_LAZY_EXPR {
+        return Ok(super::lazy_value::resolve(rt, o)?.tag() as usize);
+    }
+    if k == K_DEAD {
+        return trap("use of an engine term from an earlier declaration");
+    }
     match k {
-        K_EXPR | K_LEVEL => Ok(rt.host.hs.slot(d).tag as usize),
         // `ModuleData`'s one constructor, and a lazy simp trie's.
         super::env::K_MODULE_DATA | super::simp::trie::lazy::K_LAZY_TRIE | super::simp::trie::lazy::K_LAZY_INST_TRIE => Ok(0),
         _ => trap(format!("case on an external object of kind {k}")),
@@ -1177,11 +1198,17 @@ pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<usize> {
 #[inline]
 pub fn proj<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize) -> R<Ref<'a>> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
-    let o = super::lazy_value::resolve(rt, o)?;
-    let Some((k, d, _)) = live_external(o)? else { return Ok(o.field(i)) };
+    let Some((k_full, d)) = o.external_word() else { return Ok(o.field(i)) };
+    let k = k_full & 0xff;
     if k == K_EXPR || k == K_LEVEL {
         if let Some(field) = rt.host.hs.entry(d).field_of(o, i) { return Ok(field); }
         return handle_field(rt, o, i, k, d);
+    }
+    if k == super::lazy_value::K_LAZY_EXPR {
+        return Ok(super::lazy_value::resolve(rt, o)?.field(i));
+    }
+    if k == K_DEAD {
+        return trap("use of an engine term from an earlier declaration");
     }
     // A lazy simp or instance trie's fields are made on first projection.
     if k == super::simp::trie::lazy::K_LAZY_TRIE || k == super::simp::trie::lazy::K_LAZY_INST_TRIE {
@@ -1719,9 +1746,18 @@ fn undeclared_mvar<C: Core>(h: &mut MetaHost<C>, id: Ref<lean_rt::views::Name>) 
 
 // The memo stays with its owned objects on Handles so rebinding during this walk also discards earlier conversions.
 fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
-    if let Some(e) = super::lazy_value::term(h, o) { return Ok(e); }
-    if let Some((k, _, id)) = live_external(o)? {
-        return if k == K_EXPR { Ok(remap_external_expr(h, Expr(id))) } else { trap(format!("an external object of kind {k} as a term")) };
+    if let Some((k_full, _)) = o.external_word() {
+        let k = k_full & 0xff;
+        if k == K_EXPR {
+            return Ok(remap_external_expr(h, Expr((k_full >> 32) as u32)));
+        }
+        if k == super::lazy_value::K_LAZY_EXPR {
+            return Ok(super::lazy_value::term(h, o).expect("lazy value"));
+        }
+        if k == K_DEAD {
+            return trap("use of an engine term from an earlier declaration");
+        }
+        return trap(format!("an external object of kind {k} as a term"));
     }
     // Only shared nodes need a DAG memo. Retaining a unique node would keep a temporary
     // expression alive and prevent Lean's interpreter from updating it in place.

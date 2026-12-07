@@ -3376,8 +3376,35 @@ impl From<State> for Constant {
 }
 
 /// The version removed from the native index while this constants map was still alive.
+/// Whether `consts` holds a retired or extra constant for `n` (without cloning its `State`).
+#[inline]
+fn has_retired_constant<C: Core>(rt: &Rt<H<C>>, consts: Ref<'_>, n: Name, public: bool) -> Option<bool> {
+    let map = constants_ref(consts);
+    if map.extra.is_none() && map.bindings.ptr_eq(&rt.host.exts.added_at) && rt.host.exts.discarded.is_empty() {
+        return None;
+    }
+    if let Some(ci) = map.extra.as_ref().and_then(|e| e.get(&n.0)) {
+        return Some(ci.0.is_some());
+    }
+    let seen = realize::epoch(map.epoch_scope);
+    if !map.bindings.ptr_eq(&rt.host.exts.added_at)
+        && let Some(binding) = map.bindings.get(&n.0).and_then(|b| b.seen_by(&rt.host.exts.epochs, seen))
+        && let Some(forms) = binding.retired.get()
+    {
+        let m = &rt.host.elab_ref().m;
+        if m.is_hidden(n) && m.find_kernel(n).is_none() { return Some(false); }
+        return Some(forms[public as usize].is_some());
+    }
+    let exts = &rt.host.exts;
+    let (_, forms) = exts.discarded.get(&n.0)?.iter().rev().find(|&&(e, _)| exts.sees_epoch(seen, e))?;
+    Some(forms[public as usize].is_some())
+}
+
 fn retired_constant<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>, n: Name, public: bool) -> Option<Option<State>> {
     let map = constants_ref(consts);
+    if map.extra.is_none() && map.bindings.ptr_eq(&rt.host.exts.added_at) && rt.host.exts.discarded.is_empty() {
+        return None;
+    }
     if let Some(ci) = map.extra.as_ref().and_then(|e| e.get(&n.0)) {
         return Some(ci.0.as_ref().map(|o| State::of(o.borrow())));
     }
@@ -4067,32 +4094,19 @@ lean_rt::prim! {
                 return Ok(1);
             }
             let checked_env = Env::of_checked(env_ref, checked).expect("checked environment");
-            return Ok(environment_contains(rt, checked_env, name_ref, skip)? as u8);
+            return Ok(in_environments_view(rt, |rt| environment_contains_miss(rt, checked_env, name_ref, skip))? as u8);
         }
         let checked = Env::of(env_ref)?;
         if !checked.engine() {
             return rt.fallback_fn((env, name, skip_realize));
         }
-        Ok(environment_contains(rt, checked, name_ref, skip)? as u8)
+        Ok(in_environments_view(rt, |rt| environment_contains_miss(rt, checked, name_ref, skip))? as u8)
     }
 }
 
-/// `Environment.contains` of `env` and `name` (both borrowed).
-fn environment_contains<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, skip_realize: bool) -> R<u64> {
-    in_environments_view(rt, |rt| environment_contains_in(rt, env, name, skip_realize))
-}
-
-fn environment_contains_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, skip_realize: bool) -> R<u64> {
-    let _meter = super::meters::enter(super::meters::Kind::Environment);
-    if let Some(checked) = &rt.host.exts.checked_env
-        && checked.object.ref_handle().same(env.get()) && !checked.exporting
-        && (checked.scope == 0 || checked.scope == rt.host.exts.realizations.active())
-        && (!skip_realize || rt.elab().async_realized.is_empty())
-        && !name.is_scalar()
-        && rt.host.exts.found.contains(name)
-    {
-        return Ok(1);
-    }
+/// `Environment.contains` of `env` and `name` (both borrowed), after the caller's fast check missed.
+#[inline]
+fn environment_contains_miss<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, skip_realize: bool) -> R<u64> {
     realize::with_environment(rt, env, |rt| {
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         if !skip_realize {
@@ -4130,8 +4144,8 @@ fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> R<u6
     if kernel_only_binding(rt, consts, n) {
         return Ok(0);
     }
-    if let Some(value) = retired_constant(rt, consts, n, env.exporting()) {
-        return Ok(value.is_some() as u64);
+    if let Some(present) = has_retired_constant(rt, consts, n, env.exporting()) {
+        return Ok(present as u64);
     }
     if env.exporting() {
         return Ok((!hidden(rt, env, n) && rt.elab().m.contains_public(n)) as u64);

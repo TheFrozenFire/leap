@@ -23,8 +23,12 @@ impl ObjSet {
     #[inline(always)]
     fn clear(&mut self) { self.0.clear(); }
     #[inline(always)]
+    fn contains_hashed(&self, h: u64, addr: usize) -> bool {
+        self.0.find(h, |o| o.borrow().addr() == addr).is_some()
+    }
+    #[inline(always)]
     fn contains_addr(&self, addr: usize) -> bool {
-        self.0.find(addr_hash(addr), |o| o.borrow().addr() == addr).is_some()
+        self.contains_hashed(addr_hash(addr), addr)
     }
     #[inline(always)]
     fn get(&self, addr: usize) -> Option<&Obj> {
@@ -102,10 +106,12 @@ impl Published {
         self.live_after_sweep = 0;
     }
 
-    #[inline]
+    #[inline(always)]
     fn contains(&self, o: Ref<'_>) -> bool {
         let addr = o.addr();
-        self.nodes.contains_addr(addr) || self.zygote_nodes.contains_addr(addr)
+        let h = addr_hash(addr);
+        self.nodes.contains_hashed(h, addr)
+            || (!self.zygote_nodes.is_empty() && self.zygote_nodes.contains_hashed(h, addr))
     }
 
     #[inline]
