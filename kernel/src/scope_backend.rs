@@ -196,13 +196,18 @@ impl<'a> StorageView<'a> {
     }
 
     #[inline(always)]
-    pub(crate) fn view_node(self, e: u32) -> NodeView {
+    fn node_ref(self, e: u32) -> &'a Node {
         let idx = e as usize;
         if idx < self.nodes.len() {
-            NodeView::from_node(&self.nodes[idx])
+            &self.nodes[idx]
         } else {
-            self.storage.view_node(e)
+            &self.storage.nodes[idx]
         }
+    }
+
+    #[inline(always)]
+    pub(crate) fn view_node(self, e: u32) -> NodeView {
+        NodeView::from_node(self.node_ref(e))
     }
 
     #[inline(always)]
@@ -217,13 +222,7 @@ impl<'a> StorageView<'a> {
 
     #[inline(always)]
     pub(crate) fn with_const_universe_args<R>(self, e: u32, f: impl FnOnce(&[u32]) -> R) -> R {
-        let idx = e as usize;
-        let node = if idx < self.nodes.len() {
-            &self.nodes[idx]
-        } else {
-            &self.storage.nodes[idx]
-        };
-        let Node::Const(_, us) = node else {
+        let Node::Const(_, us) = self.node_ref(e) else {
             unreachable!("universe arguments of a non-constant")
         };
         f(us.as_slice())

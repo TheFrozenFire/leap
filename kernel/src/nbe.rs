@@ -1199,8 +1199,14 @@ impl<'v, 'a> View<'v, 'a> {
     fn meta(self, e: Expr) -> Meta {
         match self.meta.get(e as usize) {
             Some(&m) => m,
-            None => self.t.meta_at(e),
+            None => self.meta_slow(e),
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn meta_slow(self, e: Expr) -> Meta {
+        self.t.meta_at(e)
     }
 
     /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
@@ -1210,36 +1216,44 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     #[inline(always)]
-    fn view_node(self, e: Expr) -> NodeView {
+    fn node_ref(self, e: Expr) -> &'v Node {
         match self.nodes.get(e as usize) {
-            Some(n) => NodeView::from_node(n),
-            None => self.t.view_node(e),
+            Some(n) => n,
+            None => self.node_ref_slow(e),
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn node_ref_slow(self, e: Expr) -> &'v Node {
+        &self.t.nodes[e as usize]
+    }
+
+    #[inline(always)]
+    fn view_node(self, e: Expr) -> NodeView {
+        NodeView::from_node(self.node_ref(e))
     }
 
     /// The universe arguments of constant `e`.
     fn universe_args(self, e: Expr) -> SmallVec<[Level; 4]> {
-        match self.nodes.get(e as usize) {
-            Some(Node::Const(_, us)) => SmallVec::from_slice(us),
-            Some(_) => unreachable!("universe arguments of a non-constant"),
-            None => self.t.const_universe_args(e),
-        }
+        let Node::Const(_, us) = self.node_ref(e) else {
+            unreachable!("universe arguments of a non-constant")
+        };
+        SmallVec::from_slice(us)
     }
 
     fn nat_literal(self, e: Expr) -> &'v BigUint {
-        match self.nodes.get(e as usize) {
-            Some(Node::Nat(n)) => n,
-            Some(_) => unreachable!("nat literal of a non-nat"),
-            None => self.t.nat_literal(e),
-        }
+        let Node::Nat(n) = self.node_ref(e) else {
+            unreachable!("nat literal of a non-nat")
+        };
+        n
     }
 
     fn str_literal(self, e: Expr) -> &'v str {
-        match self.nodes.get(e as usize) {
-            Some(Node::Str(s)) => s,
-            Some(_) => unreachable!("string literal of a non-string"),
-            None => self.t.str_literal(e),
-        }
+        let Node::Str(s) = self.node_ref(e) else {
+            unreachable!("string literal of a non-string")
+        };
+        s
     }
 
     /// Whether `e` mentions a local.
