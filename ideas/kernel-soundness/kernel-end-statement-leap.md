@@ -8,7 +8,7 @@ Part 1 is the statement. Part 2 compares it with the signed statement element by
 
 ### 1.1 What the reader is given
 
-**The calls.** `Call` and `CallReturn` are leap's calls and what each returns, as the signed statement lists them (`EndStatement/Calls.lean:98-138`): creating an input; the four builders for names, universe levels and term nodes; declare; flush; checkpoint, commit and rollback; the three queries; the inspections and the two naming calls; the two memory calls.
+**The calls.** `Call` and `CallReturn` are leap's calls and what each returns (`EndStatement/Calls.lean:98-138`; the two types and `InventoryModeled` move out of `EndStatement/` with this statement): creating an input; the four builders for names, universe levels and term nodes; declare; flush; checkpoint, commit and rollback; the three queries; the inspections and the two naming calls; the two memory calls.
 
 **A transcript** is what leap sees of a run: the calls made, in order, each with what it returned.
 

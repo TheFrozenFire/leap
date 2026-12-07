@@ -2,6 +2,8 @@
 
 The rule: no part of the correctness argument rests on an unproved premise. A fact about the kernel's own runs is closed by a proof, or by a check the kernel makes whose soundness is proved. This file lists every hypothesis that the plan's documents and the signed end statement still take, and how each one closes. An item is listed even when it is only a proof not yet written, so that nothing is carried silently.
 
+The signed end statement (`KernelSound`, `E/`) is superseded by `kernel_sound` in [kernel-end-statement-leap.md](kernel-end-statement-leap.md), which takes none of the hypotheses of rows E1 to E7; those rows stay as the record of how each one closed, and row E7's change of statement is that statement's clause 4, with its reach on real builds stated there (section 1.5).
+
 Lean references are to the proof trunk `4a07cef17c`; `E/` is `kernel/verification/refinement/src/LeapRefinement/EndStatement/`, `M/` is `kernel/verification/metalean/Metalean/`, `L/` is `kernel/verification/refinement/layered/Layered/`. Each row gives where the hypothesis is stated, what it assumes, and how it closes.
 
 ## 0. The base that is assumed and not proved
