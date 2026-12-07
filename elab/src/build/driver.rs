@@ -662,12 +662,9 @@ fn build_with(
         if let Some(zygote_kernel) = cx.e.m.kernel.take() {
             std::mem::forget(zygote_kernel);
             let kernel_start = crate::instr::count_with_workers();
-            cx.e.m.kernel = Some(match lane_kernel {
-                recovery::LaneKernel::Connected(kernel) => kernel,
-                recovery::LaneKernel::At(name) => crate::kernel::worker::BuildKernel::connect(&name)
-                    .unwrap_or_else(|reason| panic!("{}: {reason}", crate::kernel::worker::LOST_IDLE)),
-                recovery::LaneKernel::None => panic!("{}: the lane has no kernel session", crate::kernel::worker::LOST_IDLE),
-            });
+            let name = lane_kernel.expect("the lane's kernel session");
+            cx.e.m.kernel = Some(crate::kernel::worker::BuildKernel::connect(&name)
+                .unwrap_or_else(|reason| panic!("{}: {reason}", crate::kernel::worker::LOST_IDLE)));
             kernel_setup = crate::instr::count_with_workers() - kernel_start;
         }
         let tl5 = recovery::mono();

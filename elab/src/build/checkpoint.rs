@@ -794,10 +794,16 @@ impl<'a> Zygote<'a> {
         true
     }
 
+    /// Open `n` sessions of the zygote's kernel for lane `lane`'s next process, one for each module of its batch: none
+    /// when the build has no kernel.
+    pub(super) fn fork_kernels(&mut self, lane: usize, n: usize) -> Vec<(String, crate::kernel::worker::EndpointId)> {
+        (0..n).filter_map(|_| self.fork_kernel(lane)).collect()
+    }
+
     /// Open a session of the zygote's kernel, which holds the dependencies and the modules it installed, for lane
     /// `lane`'s next process: the abstract socket the session listens on and its endpoint; none when the build has no
     /// kernel.
-    pub(super) fn fork_kernel(&mut self, lane: usize) -> Option<(String, crate::kernel::worker::EndpointId)> {
+    fn fork_kernel(&mut self, lane: usize) -> Option<(String, crate::kernel::worker::EndpointId)> {
         self.kernels += 1;
         let name = format!("leap-kernel-{}-{lane}-{}", std::process::id(), self.kernels);
         let session = self.cx.e.m.with_live_kernel(|kernel| kernel.fork(&name))?
