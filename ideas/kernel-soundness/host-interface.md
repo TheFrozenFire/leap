@@ -172,7 +172,7 @@ The equational graph retains a chronological resource trace in `Runtime`, with p
 
 ### The resource log
 
-`ExecPinned` on consuming equations is normative for both witnesses, the two host suppliers and the public soundness statements. The second presentation supplies forward and reverse adequacy for reference executions. Implement it after the first presentation and its witnesses. The two presentations share the following resource transitions. The operational interpreter takes one instruction at a time; the equational checker verifies each lane's complete or suspended call against its body equation and its own projection of a common trace.
+`ExecPinned` on consuming equations (defined concurrently as `∃ σ, ExecToConcurrent b p σ` below, with serial `ExecPinnedSerial` embedding via `ExecTo.toConcurrent`) is normative for both witnesses, the two host suppliers and the public soundness statements. The second presentation supplies forward and reverse adequacy for reference executions. Implement it after the first presentation and its witnesses. The two presentations share the following resource transitions. The operational interpreter takes one instruction at a time; the equational checker verifies each lane's complete or suspended call against its body equation and its own projection of a common trace.
 
 Use nominal IDs (natural numbers indexed by process incarnation and kind) for lanes, channels, endpoints, allocations, output slots, invocation tickets, locks and scopes. A resource reference has a type tag from the finite generated signature. `Cell k` below has the type for that tag: for a channel of `T` it contains a FIFO of `T` and the live endpoints, for a mutex of `T` its holder, poison bit and `T`, and for an output slot of `T` the current `T`. `Local` holds the lane's scope stack, bound pool, stack of active invocation tickets and typed continuation at its current return or suspension point. `CellKey` includes the kind, incarnation and type. Fresh allocations consume a monotone per-kind ID even when later released. Store only the externally visible fields of a Rust object that survive the erasure in the host heap, keeping the value itself in the typed cell where needed. A hidden runtime at a public boundary is
 
@@ -275,15 +275,15 @@ inductive ExecTo (b : BuildIdentity) : RustPrefix → Runtime → Prop
   | nil : InitialRuntime b σ → ExecTo b [] σ
   | snoc : ExecTo b p σ → StepPinned b σ (endState p) ev σ' →
       ExecTo b (p ++ [ev]) σ'
-def ExecPinned (b : BuildIdentity) (p : RustPrefix) : Prop := ∃ σ, ExecTo b p σ
+def ExecPinnedSerial (b : BuildIdentity) (p : RustPrefix) : Prop := ∃ σ, ExecTo b p σ
 
 theorem returned_step_adequate (pin : b.kernel = extractedImage) (rep : HostRep b s st) (corr : RelRuntime s σ)
     (xb : ReturnedBoundary b s x) :
     ∃ σ', StepPinned b σ st (project x) σ' ∧ RelRuntime x.finish σ' ∧
       HostRep b x.finish (project x).post
 theorem returned_prefix_adequate (pin : b.kernel = extractedImage) (hi : InitialMachine b s₀) (h : Run b s₀ xs s) :
-    ExecPinned b (xs.map project) ∧ HostRep b s (endState (xs.map project))
-theorem linked_prefix_lifts (pin : b.kernel = extractedImage) (h : ExecPinned b p) :
+    ExecPinnedSerial b (xs.map project) ∧ HostRep b s (endState (xs.map project))
+theorem linked_prefix_lifts (pin : b.kernel = extractedImage) (h : ExecPinnedSerial b p) :
     ∃ s₀ xs s, InitialMachine b s₀ ∧ Run b s₀ xs s ∧ xs.map project = p
 ~~~
 
@@ -323,11 +323,18 @@ def ExecToConcurrent (b : BuildIdentity) (p : RustPrefix) (σ : Runtime) : Prop 
   DisjointLivePublic σ.log ∧ PublicWellBracketed σ.log ∧
   CompletedPublicEq b σ ∧ projectConcurrent b σ = p
 
-def ExecPinnedConcurrent (b : BuildIdentity) (p : RustPrefix) : Prop :=
+def ExecPinned (b : BuildIdentity) (p : RustPrefix) : Prop :=
   ∃ σ, ExecToConcurrent b p σ
 
 theorem ExecTo.toConcurrent {b : BuildIdentity} {p : RustPrefix} {σ : Runtime}
     (h : ExecTo b p σ) : ExecToConcurrent b p σ
+
+theorem ExecToConcurrent.leave_at_endState
+    {b : BuildIdentity} {p : RustPrefix} {σ : Runtime}
+    (h : ExecToConcurrent b p σ) {k : Nat} (hk : k < p.length) :
+    let i := kthLeaveTicket σ.log k
+    preStateAtLeave b σ i = endState (p.take k) ∧
+    eventAtLeave b σ i = p[k]
 
 theorem returned_concurrent_adequate
     (pin : b.kernel = extractedImage) (hi : InitialMachine b s₀)
@@ -337,12 +344,12 @@ theorem returned_concurrent_adequate
       HostRepConcurrent b s (endState (projectConcurrentLog b log)) (OpenPublic log)
 
 theorem linked_concurrent_lifts
-    (pin : b.kernel = extractedImage) (h : ExecPinnedConcurrent b p) :
+    (pin : b.kernel = extractedImage) (h : ExecPinned b p) :
     ∃ s₀ log s, InitialMachine b s₀ ∧ ConcurrentRun b s₀ log s ∧
       projectConcurrentLog b log = p
 ~~~
 
-The public soundness theorems `session_host_sound` and `module_host_sound` (via `SessionReturns` and `ModuleReturns`) take `ExecPinnedConcurrent b p` as their prefix hypothesis, with serial `ExecPinned b p` embedding directly via `ExecTo.toConcurrent`. For every completed public activation `i` in `σ.log`, `BodyEq` holds on `cursorFor i σ.log` and each receiver's session and module soundness conclusions (including `DrawReplay.ordered_return_owners_ne` on the common counter log) hold on `p`.
+The public predicate `ExecPinned b p` denotes `∃ σ, ExecToConcurrent b p σ` uniformly across `KernelSound`, `SessionReturns`, `ModuleReturns`, `ImageReturns`, and `ReturnedOwners`, with serial `ExecPinnedSerial b p` embedding directly via `ExecTo.toConcurrent`. Together with `CompletedPublicEq`, `ExecToConcurrent.leave_at_endState` supplies at every return index `k < p.length` the same per-event frame, body equation (`BodyEq` on `cursorFor i σ.log`), and state-transition facts from `endState (p.take k)` to `p[k]` that serial induction on `ExecTo.snoc` uses, while common-log facts (`ReturnedWorkersAt`, `DrawReplay.ordered_return_owners_ne`, rename-keyed file cuts) are read directly from `σ.log`. Every refinement proof that previously inducted on serial `ExecTo.snoc` therefore inducts on `p.length` with the same step facts.
 4. **Four-field outer-`Arc` exclusivity invariant.** `thaw` (`kernel/src/snapshot/thaw.rs:143–161`) shares several inner structures with `Frozen` and other thawed inputs — the flat backings and `Pages<T>` caches, the hint index (`:145`), the free-name cache fork (`:146`), the `Arc<Decl>`/`Arc<str>` elements inside the cloned maps (`:155–157`), the views (`:160`), and the verdicts (`:161`). What exclusivity needs is narrower and directly checkable: the targets of `arc_exclusive_mut` (`kernel/src/verified_exclusive.rs:8`, which unconditionally unwraps `Arc::get_mut`) are **exactly four fields**: `Arena.base` (`verified_arena.rs:60,74,137,165,188`), `Interner.base` (`verified_interner.rs:124,136,151,198`), `Environment.decls`, and `Environment.name_map` (`env.rs:240–259,696`). Each of these four outer `Arc`s is freshly allocated by `Arc::new` when its owning `Arena`, `Interner`, or `Environment` is constructed (`verified_arena.rs:31,119`, `verified_interner.rs:34`, `env.rs:325`); `Frozen` stores only `Base<T>` and `Map` values and holds none of these four `Arc`s (`thaw.rs:21–38`); and `freeze` refuses while any lease or checking-family hold is outstanding (`thaw.rs:56–59,67–73`). Consequently, `Resources` and `HostRep` maintain the invariant that these outer exclusive `Arc` allocations (`OpeningArc`, governed by `exclusiveBody`, with subsequent `Vec::capacity` reads on `ArenaVector` governed by `baseAppendBody`) are never aliased by any other input — clones exist only as forks of the same input tracked by its lease counts and ledgers — so concurrent thaws and drops on other threads never alias an `OpeningArc` and `arc_exclusive_mut` cannot panic under concurrency. Every `Arc` that is shared across inputs is accessed only through fallible or observational operations (`Arc::get_mut`, `Arc::make_mut`, `Arc::strong_count`, `Arc::ptr_eq`).
 
 **Shared process and OS state between distinct inputs.** Every piece of state shared across concurrent public spans in `kernel/src/` (at `f7b82d7bdb`, pass-off C5 extraction `aeneas-pp @ 2b74466`, landed at `d59a61f11e` / `1b7a95d6a4`) falls into one of the following eight categories:
@@ -362,7 +369,7 @@ The public soundness theorems `session_host_sound` and `module_host_sound` (via 
 
 ## Amendment of the session and module graphs
 
-The headline prefix predicate in `KernelSound`, `SessionReturns`, `ModuleReturns`, and `ReturnedOwners` is `ExecPinnedConcurrent b p` above (replacing `Calls.lean::StepPinned` / `ExecPinned.snoc` as the outer prefix hypothesis, with serial `ExecPinned b p` over `StepPinned` / `ExecTo.snoc` embedding into it via `ExecTo.toConcurrent`). Retain every existing handle, ownership, frame and observation constraint at its public boundary. The following table specifies the change in each arm's body premise; it applies also to the corresponding signed session/refinement inversion statements. A body with no executed seam lifts by `pureCore` and the original equation follows by projection.
+Replace `Calls.lean::StepPinned` and `ExecPinned.snoc` by the concurrent `ExecPinned b p := ∃ σ, ExecToConcurrent b p σ` above (retaining the public `ExecPinned b p` name across `KernelSound`, `SessionReturns`, `ModuleReturns`, `ImageReturns`, and `ReturnedOwners`, with serial `ExecPinnedSerial b p` over `StepPinned` / `ExecTo.snoc` embedding via `ExecTo.toConcurrent`). Retain every existing handle, ownership, frame and observation constraint at its public boundary. The following table specifies the change in each arm's body premise; it applies also to the corresponding signed session/refinement inversion statements. A body with no executed seam lifts by `pureCore` and the original equation follows by projection.
 
 | Arms | Body equation used by the successor case |
 | --- | --- |
@@ -385,7 +392,7 @@ def ReturnedWorkersAt (b : BuildIdentity) : Prop :=
     CallOnceAt log ticket f (s,o) (r,o'))
 ~~~
 
-`ValidLog` is the ordered log accepted by `CoreGraph` from an initial state, or a prefix of one ending at the two relevant labels, with their typed continuations. `MatchingSuccess` checks the successful run and wait labels on the same live receiver with the received value. Record a callback result as one of three cases indexed by the ticket and its captured output slot. A normal return carries the initial slot, the matching terminal `call_once` result and final slot. A caught unwind carries the initial slot, the entered callback’s steps through the first unwind and its destructor sequence, the final slot read by the handler and the catch error. A disconnected receive carries the last-sender drop on that channel and the empty buffer at receive. Only the normal case supplies `CallOnceAt`. A suspended callback carries its continuation, lane, slot and execution prefix in the next runtime state. An unwind at a process-aborting site has no matching handler return. Use the same chronology for `OwnersAt ev.pre`. `ReturnedOwners b A` retains its signed telescope with `Reachable` over `ExecPinnedConcurrent b` (with serial `ExecPinned b` embedding via `ExecTo.toConcurrent`). Each signed worker, block or query lemma above a coarse seam now takes that invocation's core equation and legal trace; its output carries the actual resulting fields and the same logical postcondition. Lemmas below a seam consume the instantiated generated equation at the actual arguments. In particular W3's `WorkerAttempt` and the returning signature-validation equations apply to the single pass's reified limits, and the induction for `WorkerAttempts` uses `checkLoopCore` for its recursive tail. This amendment covers the concrete premises of `BlockCalls`, `BlockCallsWith`, and their module uses wherever they contain an effected bind. The pure calculus judgments and external-source hypotheses retain their signed types.
+`ValidLog` is the ordered log accepted by `CoreGraph` from an initial state, or a prefix of one ending at the two relevant labels, with their typed continuations. `MatchingSuccess` checks the successful run and wait labels on the same live receiver with the received value. Record a callback result as one of three cases indexed by the ticket and its captured output slot. A normal return carries the initial slot, the matching terminal `call_once` result and final slot. A caught unwind carries the initial slot, the entered callback’s steps through the first unwind and its destructor sequence, the final slot read by the handler and the catch error. A disconnected receive carries the last-sender drop on that channel and the empty buffer at receive. Only the normal case supplies `CallOnceAt`. A suspended callback carries its continuation, lane, slot and execution prefix in the next runtime state. An unwind at a process-aborting site has no matching handler return. Use the same chronology for `OwnersAt ev.pre`. `ReturnedOwners b A` retains its signed telescope with `Reachable` over the redefined concurrent `ExecPinned b` (with serial `ExecPinnedSerial b` embedding via `ExecTo.toConcurrent`). Each signed worker, block or query lemma above a coarse seam now takes that invocation's core equation and legal trace; its output carries the actual resulting fields and the same logical postcondition. Lemmas below a seam consume the instantiated generated equation at the actual arguments. In particular W3's `WorkerAttempt` and the returning signature-validation equations apply to the single pass's reified limits, and the induction for `WorkerAttempts` uses `checkLoopCore` for its recursive tail. This amendment covers the concrete premises of `BlockCalls`, `BlockCallsWith`, and their module uses wherever they contain an effected bind. The pure calculus judgments and external-source hypotheses retain their signed types.
 
 Write `SessionScope b c := LeapAlphabet b c ∧ SessionCall c` and `ModuleScope b c := LeapAlphabet b c ∧ ModuleCall c`. In the theorem statements below `b` abbreviates the closed, supported build constant, separately for each deployed mode, with its proved image equality and inventory. Supply the following theorems; `BlockCalls` below denotes the amended telescope. The module theorem instantiates its local block supplier with the home/placed block arms built from the milestone-2 block evidence in the milestone-3 construction. It uses the signed module-arm and codec results, with the two source premises inside `ModuleReturns`. The two transcripts are over the common graph regardless of the restricted A. The reference interpretation and its proved fields are definitions of the instance, rather than new user-supplied operational laws.
 

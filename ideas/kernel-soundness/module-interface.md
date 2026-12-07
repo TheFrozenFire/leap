@@ -8,7 +8,7 @@
 
 2026-12-06 — Amended: the module types wrap the session types and the observations are a parallel type with a stated embedding; the projections `format`, `checkingIdentity` and `depAddresses`; a restoration restores the saved view data and can cross an import; and the journal as transcribed.
 
-2026-12-07 — Amended: the prefix hypothesis of `ModuleReturns` is `ExecPinnedConcurrent b p` of [`host-interface.md`](host-interface.md#overlapping-public-spans-on-distinct-receivers), where `p` is the return-ordered projection of one process log in which public calls may overlap under Rust's aliasing rule (serial `ExecPinned b p` implies `ExecPinnedConcurrent b p` via `ExecTo.toConcurrent`). Writer-selection termination uses the unified `σ.log` availability-label position (`leaveABI` for in-memory section products, coinciding with return-order index in `p`).
+2026-12-07 — Amended: the public prefix predicate `ExecPinned b p` in `ModuleReturns` denotes the concurrent `ExecPinned b p := ∃ σ, ExecToConcurrent b p σ` of [`host-interface.md`](host-interface.md#overlapping-public-spans-on-distinct-receivers), where `p` is the return-ordered projection of one process log in which public calls may overlap under Rust's aliasing rule (serial `ExecPinnedSerial b p` embeds via `ExecTo.toConcurrent`). Writer-selection termination uses the unified `σ.log` availability-label position (`leaveABI` for in-memory section products, coinciding with return-order index in `p`).
 
 This is the module and artifact restriction of the [kernel end statement](kernel-end-statement.md), §§1–4. A module publication returns a byte string to its caller. An import consumes the byte string in its argument. Both are kernel boundaries even when the caller uses no filesystem. Rust references are to `kernel/src` at `3cedaf4a3f`. The [session interface](session-interface.md) supplies cells, syntax readings, public roles, ledger and package judgments. Use the actual graph at the certified build for changed checkpoint and checker sites. The [inductive interface](inductive-interface.md) supplies local admission at a generated block.
 
@@ -20,7 +20,7 @@ Use the section cases of the predicate below. `ModuleCall` is the union above. `
 
 ```lean
 def ModuleReturns (b : BuildIdentity) : Prop :=
-  ∀ p : RustPrefix, (∀ ev ∈ p, ModuleCall ev.call) → ExecPinnedConcurrent b p → Live p →
+  ∀ p : RustPrefix, (∀ ev ∈ p, ModuleCall ev.call) → ExecPinned b p → Live p →
     (∀ o ∈ observations p, PhysicalAt p o) ∧
     ∀ (J : Selection p) (plans : Plans p J)
       (roots : RootAssignment (unionLeaves J plans)),
@@ -29,7 +29,7 @@ def ModuleReturns (b : BuildIdentity) : Prop :=
         ∃ D : WorldFamily p J plans roots, FamilyOK D
 ```
 
-Projecting the module alphabet back to session calls gives empty plans and the session returns proposition. The concrete host interpretation, build inventory and returning witnesses remain the extraction/host milestone’s inputs to the final conjunction. `ExecPinnedConcurrent` contains the calls actually executed (with serial `ExecPinned` embedding via `ExecTo.toConcurrent`). Physical conclusions precede root hypotheses even on an input that has successfully imported arbitrary, as yet uninterpreted bytes.
+Projecting the module alphabet back to session calls gives empty plans and the session returns proposition. The concrete host interpretation, build inventory and returning witnesses remain the extraction/host milestone’s inputs to the final conjunction. `ExecPinned` contains the calls actually executed (concurrent `∃ σ, ExecToConcurrent b p σ`, with serial `ExecPinnedSerial` embedding via `ExecTo.toConcurrent`). Physical conclusions precede root hypotheses even on an input that has successfully imported arbitrary, as yet uninterpreted bytes.
 
 The history of a live input has constructors for fresh allocation, settled submission, and successful import onto a predecessor. Retain the import event and the *entire* directory in the last constructor. Record it even for an empty section. A selected writer cut is a projection of the retained history onto the transitive closure of its ordered direct section dependencies and the ordered local blocks. On commit, the return event identifies the section and the registry update; the producer cut comes from the actual successful inner close. An explicit rollback, a compound error and a successful outer rollback can remove its registry entry. All prior product observations and caller-held bytes continue to refer to their original events.
 
