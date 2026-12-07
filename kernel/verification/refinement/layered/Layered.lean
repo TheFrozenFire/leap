@@ -42,6 +42,7 @@ import Layered.Check.GenerateInnerBasics
 import Layered.Check.GenerateStages
 import Layered.Check.GenerateInnerOk
 import Layered.Check.GenerateNested
+import Layered.Check.NestedDecls
 import Layered.Check.InductiveBridge
 import Layered.Check.InductiveClosed
 import Layered.Check.InductiveObligations
