@@ -436,6 +436,7 @@ struct ScopedImports {
 #[derive(Clone)]
 struct CheckedEnvironment {
     object: State,
+    kernel: Obj<lean::KernelEnvironment>,
     scope: usize,
     exporting: bool,
 }
@@ -2313,6 +2314,14 @@ impl<'a> Env<'a> {
     pub(super) fn lean(env: Ref<'a>) -> Self {
         Env::of(env).unwrap_or_else(|_| panic!("an environment Lean code holds is not one"))
     }
+    /// `env` when it is the environment `checked` holds, which [`Env::of`] checked: no check of its own.
+    #[inline]
+    fn of_checked(env: Ref<'a>, checked: &CheckedEnvironment) -> Option<Self> {
+        if !checked.object.ref_handle().same(env) { return None; }
+        let kernel = checked.kernel.borrow();
+        let own = if env.same(kernel.erase()) { env } else { env.field(0).field(0) };
+        Some(Env { env, kernel: own.as_same(kernel)?, exporting: checked.exporting })
+    }
     /// The environment itself.
     #[inline]
     pub(super) fn get(self) -> Ref<'a> { self.env }
@@ -4010,7 +4019,7 @@ lean_rt::prim! {
         if !checked.engine() {
             return Ok(rt.fallback(&[env.raw() as u64, name.raw() as u64])? as u8);
         }
-        realize::with_environment(rt, checked, |rt| Ok(contains_in(rt, env, name.raw())? as u8))
+        realize::with_environment(rt, checked, |rt| Ok(contains_in(rt, checked, name.raw())? as u8))
     }
 }
 
@@ -4026,24 +4035,30 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `contains (env) (n) (skipRealize)`: with `skipRealize`, a constant realized on another branch is not contained.
     fn contains[C: Core](rt: H<C>, env: Obj, name: Obj, skip_realize: u8) -> u8 {
-        if !Env::of(env.borrow())?.engine() {
-            return Ok(rt.fallback(&[env.borrow().raw() as u64, name.borrow().raw() as u64, skip_realize as u64])? as u8);
-        }
-        Ok(environment_contains(rt, env.borrow(), name.borrow().raw(), skip_realize & 1 != 0)? as u8)
+        // The environment the last lookups checked is an engine one (`contains_any`).
+        let checked = match rt.host.exts.checked_env.as_ref().and_then(|c| Env::of_checked(env.borrow(), c)) {
+            Some(checked) => checked,
+            None => {
+                let checked = Env::of(env.borrow())?;
+                if !checked.engine() {
+                    return Ok(rt.fallback(&[env.borrow().raw() as u64, name.borrow().raw() as u64, skip_realize as u64])? as u8);
+                }
+                checked
+            }
+        };
+        Ok(environment_contains(rt, checked, name.borrow().raw(), skip_realize & 1 != 0)? as u8)
     }
 }
 
 /// `Environment.contains` of `env` and `name` (both borrowed).
-fn environment_contains<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: O, skip_realize: bool) -> R<u64> {
+fn environment_contains<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: O, skip_realize: bool) -> R<u64> {
     in_environments_view(rt, |rt| environment_contains_in(rt, env, name, skip_realize))
 }
 
-fn environment_contains_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: O, skip_realize: bool) -> R<u64> {
-
-    let checked = Env::of(env)?;
+fn environment_contains_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: O, skip_realize: bool) -> R<u64> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
     if let Some(checked) = &rt.host.exts.checked_env
-        && checked.object.ref_handle().same(env) && !checked.exporting
+        && checked.object.ref_handle().same(env.get()) && !checked.exporting
         && (checked.scope == 0 || checked.scope == rt.host.exts.realizations.active())
         && (!skip_realize || rt.elab().async_realized.is_empty())
         && !is_scalar(name)
@@ -4051,10 +4066,10 @@ fn environment_contains_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: O, sk
     {
         return Ok(1);
     }
-    realize::with_environment(rt, checked, |rt| {
+    realize::with_environment(rt, env, |rt| {
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         if !skip_realize {
-            if contains_any(rt, checked, name)? == 1 { return Ok(1); }
+            if contains_any(rt, env, name)? == 1 { return Ok(1); }
             // `findAsyncConst?`'s `allRealizations`: a reserved name the module realized, on whichever branch and
             // whatever the environment exports, keyed on it or made by the realization of another key.
             let n = native_name(&mut rt.host, name);
@@ -4066,7 +4081,7 @@ fn environment_contains_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: O, sk
 }
 /// Whether the current branch has constant `name` (borrowed): not one an earlier declaration's asynchronous proof
 /// realized and this branch did not realize again.
-fn contains_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: O) -> R<u64> {
+fn contains_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: O) -> R<u64> {
     let e = rt.elab();
     if !e.async_realized.is_empty() {
         let n = native_name(&mut rt.host, name);
@@ -4075,12 +4090,12 @@ fn contains_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: O) -> R<u64> {
             return Ok(0);
         }
     }
-    contains_any(rt, Env::of(env)?, name)
+    contains_any(rt, env, name)
 }
 fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: O) -> R<u64> {
     // Holding the checked object prevents its address from being reused and keeps its shape immutable.
     if rt.host.exts.checked_env.as_ref().is_none_or(|checked| !checked.object.ref_handle().same(env.get())) {
-        rt.host.exts.checked_env = Some(CheckedEnvironment { object: State::of(env.get()),
+        rt.host.exts.checked_env = Some(CheckedEnvironment { object: State::of(env.get()), kernel: env.kernel().to_owned(),
             scope: env.scope(), exporting: env.exporting() });
     }
     let n = native_name(&mut rt.host, name);
@@ -9701,13 +9716,13 @@ mod import_tests {
             assert_eq!(unsafe { tag(full) }, 1);
             let env = environment(rt, Name::ANON).unwrap();
             let query = lean_name(&mut rt.host, name);
-            assert_eq!(environment_contains(rt, env.ref_handle(), query, false).unwrap(), 1);
-            assert_eq!(environment_contains(rt, env.ref_handle(), query, false).unwrap(), 1);
+            assert_eq!(environment_contains(rt, Env::lean(env.ref_handle()), query, false).unwrap(), 1);
+            assert_eq!(environment_contains(rt, Env::lean(env.ref_handle()), query, false).unwrap(), 1);
             e.async_realized.insert(name);
-            assert_eq!(environment_contains(rt, env.ref_handle(), query, true).unwrap(), 0);
-            assert_eq!(environment_contains(rt, env.ref_handle(), query, false).unwrap(), 1);
+            assert_eq!(environment_contains(rt, Env::lean(env.ref_handle()), query, true).unwrap(), 0);
+            assert_eq!(environment_contains(rt, Env::lean(env.ref_handle()), query, false).unwrap(), 1);
             e.branch_realized.insert(name);
-            assert_eq!(environment_contains(rt, env.ref_handle(), query, true).unwrap(), 1);
+            assert_eq!(environment_contains(rt, Env::lean(env.ref_handle()), query, true).unwrap(), 1);
             e.async_realized.clear();
             e.branch_realized.clear();
             e.m.aux.push(crate::env::Const { kind: Kind::Axiom, ..original }, crate::modules::Exported::AsIs);

@@ -1805,6 +1805,11 @@ impl<'a, T> Ref<'a, T> {
         if is_scalar(self.0) { misuse("reading a tag", self.0); }
         unsafe { tag(self.0) }
     }
+    /// The value as the `U` that `typed` is, when it is the same object: typed by identity, with no check of its own.
+    #[inline(always)]
+    pub fn as_same<U>(self, typed: Ref<'_, U>) -> Option<Ref<'a, U>> {
+        (self.0 == typed.0).then_some(Ref(self.0, std::marker::PhantomData))
+    }
     /// The value as a `U`, checked to be one in its outermost object: what it holds keeps its types unchecked.
     pub fn downcast<U: crate::verified::Shape>(self) -> Result<Ref<'a, U>, String> {
         U::shape(self.0, &mut crate::verified::Shapes::shallow())?;

@@ -1114,7 +1114,7 @@ mod tests {
         let found = lean_rt::name::mk_name_str(bx(0), "found");
         exts.found.insert(found);
         let checked = State(mk_string("checked environment"));
-        exts.checked_env = Some(CheckedEnvironment { object: checked.clone(), scope: 0, exporting: false });
+        exts.checked_env = Some(CheckedEnvironment { object: checked.clone(), kernel: super::Env::lean(checked.ref_handle()).kernel().to_owned(), scope: 0, exporting: false });
         let dependency = exts.intern_module("Dependency");
         exts.order = vec![(dependency, true)].into();
         let captured = View::capture(&mut exts);

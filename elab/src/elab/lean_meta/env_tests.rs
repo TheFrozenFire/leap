@@ -253,7 +253,7 @@ fn check_attribute_declarations() {
     assert_eq!(rt.host.exts.added_at.get(&theorem.0).map(|b| b.epoch), Some(1));
     let current = unsafe { ctor_get(*cell_val(state), 0) };
     let name = lean_name(&mut rt.host, theorem);
-    assert_eq!(environment_contains(rt, crate::elab::lean_meta::boundary::lent(current), name, false).unwrap(), 1);
+    assert_eq!(environment_contains(rt, crate::elab::lean_meta::env::Env::lean(crate::elab::lean_meta::boundary::lent(current)), name, false).unwrap(), 1);
     dec(state);
     dec(decl);
     rt.host.hs.end_declaration();
