@@ -115,7 +115,7 @@ theorem kernel_sound (b : BuildIdentity) :
 
 Nothing about the kernel's behaviour and nothing about how leap calls it. It rests on the base named in [stateful-layer-premises.md](stateful-layer-premises.md), section 0: the toolchain and the extraction, the laws of the Rust library code the kernel calls, the thread and atomic primitives, and the metatheory's axioms.
 
-Two conditions do appear, and both are about what is asked, not about the kernel. A `whnfUnder` or `defEqUnder` answer is claimed for input that is well typed under its binders, because the kernel, like Lean's, does not check a query's local context (`parse/query.rs:1-4`). And consistency is claimed for the standard axioms; for any other axiom leap declares, clauses 1 to 3 still hold and clause 4 claims nothing.
+Two conditions do appear, and both are about what is asked, not about the kernel. Every query answer is claimed for a well-formed local context (the first `n` binders of the input), and a `whnfUnder` or `defEqUnder` answer for input that is well typed under it, because the kernel, like Lean's, does not check a query's local context (`parse/query.rs:1-4`). And consistency is claimed for the standard axioms; for any other axiom leap declares, clauses 1 to 3 still hold and clause 4 claims nothing.
 
 ### 1.6 Multi-process extension (snapshots, module artifacts, and views)
 
@@ -152,7 +152,7 @@ Every element of the signed statement ([kernel-end-statement.md](kernel-end-stat
 
 ## Part 3. Why the signed statement has the shape it has
 
-Five pressures during the earlier review rounds produced the 703-line signed statement (`KernelSound`) instead of the draft above:
+Five pressures during the earlier review rounds, and one caveat about the comparison, produced the 703-line signed statement (`KernelSound`) instead of the draft above:
 
 1. **Adversarial spec-hardening aimed at the end statement instead of the proof.** Each review round asked what a buggy kernel or dishonest prover could sneak past the statement (a silently dropped declaration, a reused handle after rollback aliasing an old query, a recursor rule whose RHS is its own redex, a mismatched duplicate, a corrupt rolled-back import). Each hole was patched by adding a dedicated structural obligation directly into the headline theorem (`freshReceipt`, `duplicateReceipt`, `currentState`, `savedFrame`, `retainedPrefix`, `PhysicalAt`, `Selection`, `EvidencePlan`) rather than checking whether a simpler transcript-level invariant (`Readable` + `accepted` + `Realizes` + `AnswerHolds`) already blocked the real soundness bug.
 2. **Exposing the proof's internal vocabulary in the statement.** Because the proof was being built bottom-up over `SessionTheory` (`Cut`, `BindingTable`, `TWorld`, `TDiagram`, `RowReadsWith`) and Aeneas's concrete `HostState` (`env.decls`, `jobs`, `pending`, `transaction_failed`), the statement was written directly in those types so the last step from proof to statement would be thin. That forced any reader of the statement to learn captured arenas, journals, cuts, and world families instead of hiding them behind an existential handle meaning `ms` and a plain transcript.

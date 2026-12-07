@@ -206,33 +206,37 @@ def K.flushed (k : K) : K := { k with entries := k.entries.map (fun e => { e wit
 def K.FlushOK (k : K) : Prop :=
   ∀ i e, k.entries[i]? = some e → e.checked = false → Checks (k.entries.take i) e.decl e.rows
 
-/-- `Step k c ok k'`: the call `c` in state `k` may return `Ok` (`ok = true`) or `Err`, leaving `k'`. -/
-inductive Step : K → Call → Bool → K → Prop
-  | other : Step k .other ok k
+/-- What a call returned, as far as the model is concerned. -/
+inductive Outcome | ok | err | answer (a : QueryAnswer)
+
+/-- `Step k c o k'`: the call `c` in state `k` may return with outcome `o`, leaving `k'`. A query that
+succeeds returns `answer a`; every other success is `ok`. -/
+inductive Step : K → Call → Outcome → K → Prop
+  | other : Step k .other o k
   -- declare
-  | declareIdentical : k.failed = false → Identical k.entries d → Step k (.declare d) true k
+  | declareIdentical : k.failed = false → Identical k.entries d → Step k (.declare d) .ok k
   | declareNow : k.failed = false → Immediate d → RowsOf k.entries d rs → Checks k.entries d rs →
-      Step k (.declare d) true { k with entries := k.entries ++ [⟨d, rs, true⟩] }
+      Step k (.declare d) .ok { k with entries := k.entries ++ [⟨d, rs, true⟩] }
   | declareDeferred : k.failed = false → ¬ Immediate d → RowsOf k.entries d rs →
-      Step k (.declare d) true { k with entries := k.entries ++ [⟨d, rs, false⟩] }
-  | declareRefused : Step k (.declare d) false { k with failed := true }
+      Step k (.declare d) .ok { k with entries := k.entries ++ [⟨d, rs, false⟩] }
+  | declareRefused : Step k (.declare d) .err { k with failed := true }
   -- flush
-  | flush : k.failed = false → k.FlushOK → Step k .flush true k.flushed
-  | flushRefused : Step k .flush false { k with failed := true }
+  | flush : k.failed = false → k.FlushOK → Step k .flush .ok k.flushed
+  | flushRefused : Step k .flush .err { k with failed := true }
   -- the three calls that flush first and do not poison when they refuse afterwards
-  | query : k.failed = false → k.FlushOK → Answers k.flushed.entries q a → Step k (.query q) true k.flushed
+  | query : k.failed = false → k.FlushOK → Answers k.flushed.entries q a → Step k (.query q) (.answer a) k.flushed
   | checkpoint : k.failed = false → k.FlushOK →
-      Step k .checkpoint true { k.flushed with marks := k.entries.length :: k.marks }
+      Step k .checkpoint .ok { k.flushed with marks := k.entries.length :: k.marks }
   | commit : k.failed = false → k.FlushOK → k.marks = m :: ms →
-      Step k .commit true { k.flushed with marks := ms }
-  | refusedBefore (c) : c = .query q ∨ c = .checkpoint ∨ c = .commit → Step k c false k
+      Step k .commit .ok { k.flushed with marks := ms }
+  | refusedBefore (c) : c = .query q ∨ c = .checkpoint ∨ c = .commit → Step k c .err k
   | refusedInFlush (c) : c = .query q ∨ c = .checkpoint ∨ c = .commit →
-      Step k c false { k with failed := true }
+      Step k c .err { k with failed := true }
   | refusedAfter (c) : c = .query q ∨ c = .checkpoint → k.failed = false → k.FlushOK →
-      Step k c false k.flushed
+      Step k c .err k.flushed
   -- rollback
-  | rollback : k.marks = m :: ms → Step k .rollback true ⟨k.entries.take m, ms, false⟩
-  | rollbackRefused : Step k .rollback false k
+  | rollback : k.marks = m :: ms → Step k .rollback .ok ⟨k.entries.take m, ms, false⟩
+  | rollbackRefused : Step k .rollback .err k
 ```
 
 `Immediate d` holds of an inductive block, a quotient member, a mutual definition block and a flagged declaration; a safe constant is deferred. `RowsOf`, `CheckEv`, `Identical` and `Answers` are section 6. A refused step claims nothing about why the kernel refused; it says only what the state is afterwards, which is what the simulation has to match (`parse/transaction.rs:478-491` for the two poisoning calls; the plan's 3.4 for the others).
@@ -248,7 +252,7 @@ structure Inv (k : K) : Prop where
 def Sound (k : K) : Prop := ∃ P : Pred, P.rows = logical (checkedPrefix k.entries)
 
 theorem inv_init : Inv K.init
-theorem inv_step : Inv k → Step k c ok k' → Inv k'
+theorem inv_step : Inv k → Step k c o k' → Inv k'
 theorem sound_of_inv : Inv k → Sound k
 ```
 
@@ -276,6 +280,8 @@ For each kind: `RowsOf before d rs` (syntax only), `CheckEv P d rs` (judgments a
 ### 6.1 Inductive block
 
 `RowsOf before (.inductive np types) rs` is `∃ reg, BlockLayout (logical before) (flaggedNames before) b reg rs` of [stateful-layer-m1c.md](stateful-layer-m1c.md), section 1, for the block `b` of the declaration: the registry of nested occurrences, the replacement, the field walks, the generated recursor rows compared up to levels, the uniform occurrences, the group order, the zero check, and the names, order and flags of the rows. `CheckEv P d rs` is `Σ reg, BlockLayout … reg rs × BlockEv P b reg`: the typed evidence of the signed inductive theory plan. The extension lemma is `block_wf` with `block_supported`. A block of unsafe types installs flagged rows and has `CheckEv := PUnit`; the kernel validates its structure only.
+
+Each row of the block satisfies `ReservedOK` of 6.5, which is part of `BlockLayout`; for a block named as one of the reserved inductive types this is the reserved-shape evidence of the signed plan (IT 6.6), now for all seven reserved types.
 
 One change to m1c follows from section 4: `Pred` there is this file's `Pred` (it has `pre` and `supported`), and `block_wf` returns the whole extended `Pred`, with `supported` from `block_supported`.
 
@@ -480,7 +486,7 @@ inductive QueryAnswer
   | flag (eq : Bool)
 ```
 
-*(Note on §5 line 200, 223: `Call.query` carries `(q : Query) (a : QueryAnswer)` so the returned answer is fixed by the step label, just as `ok : Bool` fixes success vs refusal.)*
+The answer is part of what the call returned: `Step.query` has the outcome `.answer a` (section 5).
 
 Define the tree-level peeling and scoping helpers as direct simplifications of `T/Query.lean:42-159` (with arena cells removed):
 - `peelBinders : Nat → Term → Option (List (Term ⊕ (Term × Term)) × Term)` peels `n` leading `.lam`/`.letE` binders; `peelPis` and `peelLams` peel `n` leading `.pi`/`.lam` binders.
