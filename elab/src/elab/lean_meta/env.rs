@@ -4009,7 +4009,7 @@ lean_rt::prim! {
         {
             if !checked.exporting
                 && (checked.scope == 0 || checked.scope == rt.host.exts.realizations.active())
-                && (!skip || rt.elab().async_realized.is_empty())
+                && (!skip || rt.host.elab_ref().async_realized.is_empty())
                 && !name_ref.is_scalar()
                 && rt.host.exts.found.contains(name_ref)
             {
