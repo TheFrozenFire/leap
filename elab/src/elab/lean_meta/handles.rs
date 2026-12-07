@@ -217,6 +217,8 @@ pub struct Handles {
     /// The handles of ended declarations that Lean values still hold, with the fields they lent: released once their
     /// holders are ([`Handles::sweep_retired`]).
     retired: Vec<ExternalEntry>,
+    /// Retired handles still held after the last sweep; doubling bounds the cost of sweeping.
+    retired_live: usize,
     local_slots: Vec<Slot>,
     local_entries: Vec<Option<ExternalEntry>>,
     /// Reusable slots, whose cached handle has no references outside its table.
@@ -591,9 +593,16 @@ impl Handles {
         // Nonpersistent objects can reuse addresses after the cache releases them.
         self.local_durable.clear();
     }
-    /// Release the retired handles nothing holds any more. Releasing one can leave another so, for the next sweep.
+    /// Release the retired handles nothing holds any more, once their number has doubled since the last sweep.
+    /// Releasing one can leave another so, for the next sweep.
     fn sweep_retired(&mut self) {
+        if self.retired.len() < self.retired_live.saturating_mul(2).max(4096) { return; }
+        self.release_retired();
+    }
+    /// Release the retired handles nothing holds any more.
+    fn release_retired(&mut self) {
         self.retired.retain(|entry| !entry.is_unused());
+        self.retired_live = self.retired.len();
     }
     fn allocation(&mut self) {
         if self.until_collection == 0 {
@@ -1947,7 +1956,7 @@ mod tests {
         // The dead parent keeps the field it lent while the caller holds it.
         assert_eq!(child.borrow().ref_count(), 3);
         drop(parent);
-        h.end_declaration();
+        h.release_retired();
         // The caller's reference and the lasting slot's.
         assert_eq!(child.borrow().ref_count(), 2);
         assert!(h.retired.is_empty());
@@ -2341,7 +2350,7 @@ mod tests {
         // The caller's reference and the retired entry's, until the caller lets it go.
         assert_eq!(handle.borrow().ref_count(), 2);
         drop(handle);
-        h.end_declaration();
+        h.release_retired();
         assert!(h.retired.is_empty());
     }
 
