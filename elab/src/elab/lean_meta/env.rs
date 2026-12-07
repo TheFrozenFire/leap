@@ -8514,7 +8514,7 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
 /// in declaration order. The image counts as run from then on (`Leap.markModInitsRun`), as stock counts a module
 /// (`interpretedModInits`): an initializer the phases left out never runs, its declaration uninitialized. `Err`: the
 /// `IO.Error` the first failing one threw, which ends the import.
-fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: Ref<'_>, opts: Ref<'_, lean::Options>, import: Ref<'_>) -> R<Result<(), O>> {
+fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: Ref<'_>, opts: Ref<'_, lean::Options>, import: Ref<'_, lean::EffectiveImport>) -> R<Result<(), O>> {
     let Some(inits) = rt.host.pending_inits.remove(&image) else { return Ok(Ok(())) };
     let name = rt.host.im.module_name(image);
     let names = Obj::<lean_rt::view::Array<lean::Name>>::array_of(std::iter::once(name.to_owned()));
@@ -8554,7 +8554,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
     }
     let opts = super::options::header(rt)?;
     let opts = opts.borrow();
-    let modules = header.ref_handle().field(3);
+    let modules = header.ref_handle().downcast::<lean::EnvironmentHeader>().map_err(Trap)?.modules();
     let registered = registered_extensions(rt)?;
     rt.initializing += 1;
     let r = (|| {
@@ -8562,7 +8562,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
             if !waiting(rt, src) {
                 continue;
             }
-            let m = modules.array_get(k);
+            let m = modules.get(k).ok_or_else(|| Trap("missing effective import".into()))?;
             if let Src::Image(i) = src {
                 if let Err(e) = run_image_initializers(rt, *i as usize, env_root.ref_handle(), opts, m)? {
                     return Ok(Err(e));
