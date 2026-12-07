@@ -624,6 +624,9 @@ fn build_with(
             recovery::Fork::Parent(code) => {
                 // The lanes handed the zygote what they prepared and resolved: it keeps them for later runs.
                 zygote.save_persisted_learned(&crate::artifact::hex(&set.key()));
+                if code == 0 && matches!(inputs, super::Inputs::Plan { .. }) && !toolchain && parser_bootstrap.is_none() {
+                    zygote.save_dependency_kernel_image(&set, cache_source, layout.dep_end);
+                }
                 crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
                 drop(zygote);
                 drop(cx.e.m.kernel.take());
@@ -1334,16 +1337,56 @@ pub(crate) fn deps_snapshot_with_progress(
     lease
 }
 
-const KERNEL_SECTIONS_FILE: &str = "sections.bin";
+pub(super) const KERNEL_SECTIONS_FILE: &str = "sections.bin";
 
-/// Encode `(index: u32 LE, hash: [u8; 32])` for every module in replay order so later sets can detect prefix kernel images.
-fn encode_kernel_sections(placed: &[crate::kernel::worker::SectionAt]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(placed.len() * 36);
-    for (k, at) in placed.iter().enumerate() {
-        out.extend_from_slice(&(k as u32).to_le_bytes());
-        out.extend_from_slice(&at.hash);
+/// Encode `(index: u32 LE, hash: [u8; 32])` for every module in replay order so later sets can load or extend the image.
+pub(super) fn encode_kernel_sections_pairs(sections: &[(u32, crate::artifact::Hash)]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(sections.len() * 36);
+    for &(k, hash) in sections {
+        out.extend_from_slice(&k.to_le_bytes());
+        out.extend_from_slice(&hash);
     }
     out
+}
+
+/// Decode `sections.bin` into `(index, hash)` pairs in the image's recorded replay order.
+fn decode_kernel_sections(bytes: &[u8]) -> Option<Vec<(u32, crate::artifact::Hash)>> {
+    if bytes.len() % 36 != 0 { return None; }
+    let mut out = Vec::with_capacity(bytes.len() / 36);
+    for chunk in bytes.chunks_exact(36) {
+        let k = u32::from_le_bytes(chunk[..4].try_into().ok()?);
+        let hash: crate::artifact::Hash = chunk[4..36].try_into().ok()?;
+        out.push((k, hash));
+    }
+    Some(out)
+}
+
+/// Whether `recorded` is a bijection onto `(0..n)` matching `placed[k].hash` for every `k < n`.
+fn matches_kernel_prefix(recorded: &[(u32, crate::artifact::Hash)], placed: &[crate::kernel::worker::SectionAt], n: usize) -> bool {
+    if recorded.len() != n { return false; }
+    let mut seen = vec![false; n];
+    for &(k, hash) in recorded {
+        let idx = k as usize;
+        if idx >= n || std::mem::replace(&mut seen[idx], true) || placed[idx].hash != hash {
+            return false;
+        }
+    }
+    true
+}
+
+/// Read the recorded replay order of a published kernel image directory covering `placed[..n]`, falling back
+/// to sequential `0..n` when an older image has no `sections.bin`.
+fn read_kernel_sections(dir: &Path, placed: &[crate::kernel::worker::SectionAt], n: usize) -> Option<Vec<(u32, crate::artifact::Hash)>> {
+    match std::fs::read(dir.join(KERNEL_SECTIONS_FILE)) {
+        Ok(bytes) => {
+            let secs = decode_kernel_sections(&bytes)?;
+            matches_kernel_prefix(&secs, placed, n).then_some(secs)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Some((0..n).map(|k| (k as u32, placed[k].hash)).collect())
+        }
+        Err(_) => None,
+    }
 }
 
 /// Find the longest already-published prefix `kernel.image` covering `set.modules[..n]` (`0 < n < total`) in `source`'s
@@ -1353,18 +1396,20 @@ fn find_base_kernel_image(
     set: &super::deps::DependencySet,
     source: &Path,
     abi: &str,
-    expected_sections: &[u8],
-) -> Option<(std::path::PathBuf, usize, Option<std::fs::File>)> {
+    placed: &[crate::kernel::worker::SectionAt],
+) -> Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>, Option<std::fs::File>)> {
     let total = set.modules.len();
     if total <= 1 {
         return None;
     }
     let root = super::cache::cache_root(source);
     let suffix = format!("-image-{abi}");
-    let mut best: Option<(std::path::PathBuf, usize, Option<std::fs::File>)> = None;
-    let consider = |best: &mut Option<(std::path::PathBuf, usize, Option<std::fs::File>)>, path: std::path::PathBuf, n: usize, lease: Option<std::fs::File>| {
-        if n > 0 && n < total && path.is_file() && best.as_ref().is_none_or(|(_, bn, _)| n > *bn) {
-            *best = Some((path, n, lease));
+    let mut best: Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>, Option<std::fs::File>)> = None;
+    let consider = |best: &mut Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>, Option<std::fs::File>)>,
+                    path: std::path::PathBuf, secs: Vec<(u32, crate::artifact::Hash)>, lease: Option<std::fs::File>| {
+        let n = secs.len();
+        if n > 0 && n < total && path.is_file() && best.as_ref().is_none_or(|(_, b, _)| n > b.len()) {
+            *best = Some((path, secs, lease));
         }
     };
     if let Some(layers) = set.layers {
@@ -1378,15 +1423,19 @@ fn find_base_kernel_image(
                     set.modules[..layer_len].iter().map(|m| &m.hash),
                 )),
             );
-            if let Some((dir, lease)) = super::cache::try_lease_existing(&root, &layer_key) {
-                consider(&mut best, dir.join("kernel.image"), layer_len, Some(lease));
+            if let Some((dir, lease)) = super::cache::try_lease_existing(&root, &layer_key)
+                && let Some(secs) = read_kernel_sections(&dir, placed, layer_len)
+            {
+                consider(&mut best, dir.join("kernel.image"), secs, Some(lease));
             }
             if layer_len == layers.toolchain
                 && let Some(tc) = std::env::var_os("LEAP_TOOLCHAIN")
             {
                 let tc_dir = std::path::PathBuf::from(tc).join("snapshots").join(&layer_key);
-                if super::cache::snapshot_complete(&tc_dir, &layer_key) {
-                    consider(&mut best, tc_dir.join("kernel.image"), layer_len, None);
+                if super::cache::snapshot_complete(&tc_dir, &layer_key)
+                    && let Some(secs) = read_kernel_sections(&tc_dir, placed, layer_len)
+                {
+                    consider(&mut best, tc_dir.join("kernel.image"), secs, None);
                 }
             }
         }
@@ -1406,13 +1455,14 @@ fn find_base_kernel_image(
                 continue;
             }
             let n = byte_len / 36;
-            if n >= total || best.as_ref().is_some_and(|(_, bn, _)| n <= *bn) {
+            if n >= total || best.as_ref().is_some_and(|(_, b, _)| n <= b.len()) {
                 continue;
             }
             if let Ok(bytes) = std::fs::read(&sections_path)
-                && bytes.as_slice() == &expected_sections[..byte_len]
+                && let Some(secs) = decode_kernel_sections(&bytes)
+                && matches_kernel_prefix(&secs, placed, n)
             {
-                consider(&mut best, dir.join("kernel.image"), n, Some(lease));
+                consider(&mut best, dir.join("kernel.image"), secs, Some(lease));
             }
         }
     }
@@ -1438,27 +1488,33 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
     lease.prepare_snapshot(|staging| {
         let modules = cx.e.m.modules.as_ref().expect("the build's modules");
         let sections = cx.artifacts.bootstrap_sections(&placed, modules);
-        let section_bytes = encode_kernel_sections(&placed);
-        let base = find_base_kernel_image(set, source, &abi, &section_bytes);
+        let base = find_base_kernel_image(set, source, &abi, &placed);
         if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
-            let prefix = base.as_ref().map_or(0, |(_, n, _)| *n);
+            let prefix = base.as_ref().map_or(0, |(_, secs, _)| secs.len());
             eprintln!("  kernel.image: replaying {}/{} modules (prefix {prefix})", placed.len() - prefix, placed.len());
         }
         // Return freed startup allocations before the replay worker starts using memory.
         crate::elab::return_freed_memory();
         let mut kernel = crate::kernel::worker::BuildKernel::start()
             .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
+        let mut recorded_order: Vec<(u32, crate::artifact::Hash)> = placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect();
+        if let Some((_, ref base_secs, _)) = base {
+            recorded_order[..base_secs.len()].copy_from_slice(base_secs);
+        }
         kernel.write_bootstrap_image(
             &staging.join("kernel.image"),
             sections,
-            base.as_ref().map(|(p, n, _)| (p.clone(), *n)),
+            base.as_ref().map(|(p, secs, _)| (p.clone(), secs.clone())),
         ).unwrap_or_else(|e| panic!("writing the dependencies' kernel image: {e}"));
         drop(base);
+        let section_bytes = encode_kernel_sections_pairs(&recorded_order);
         std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)
             .unwrap_or_else(|e| panic!("writing the dependencies' kernel section index: {e}"));
     }).expect("prepare the dependencies' kernel image");
     lease.published();
-    DependencyImage { lease, sections: placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect() }
+    let sections = read_kernel_sections(&lease.path, &placed, placed.len())
+        .unwrap_or_else(|| placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
+    DependencyImage { lease, sections }
 }
 
 /// The dependencies' kernel image in the build cache and the kernel sections it replays.

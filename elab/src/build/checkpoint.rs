@@ -756,6 +756,101 @@ impl<'a> Zygote<'a> {
         eprintln!("[learned] {} modules' processes: {added} declarations, {prepared} functions prepared, {resolved} slots resolved", modules.len());
     }
 
+    /// When this build completed a contiguous canonical-order dependency set (`layout.deps..dep_end`),
+    /// finish installing any remaining leaf modules into the zygote's already-checked kernel and publish
+    /// its `kernel.image` + `sections.bin` under the resulting dependency set's cache key so the subsequent
+    /// project phase maps it directly instead of replaying every dependency section from scratch.
+    pub(super) fn save_dependency_kernel_image(&mut self, set: &super::deps::DependencySet, cache_source: &Path, dep_end: usize) {
+        if dep_end <= self.layout.deps || self.cx.e.m.kernel.is_none() { return; }
+        if !(self.layout.deps..dep_end).all(|k| self.lane.selected[k])
+            || !(dep_end..self.layout.names.len()).all(|k| !self.lane.selected[k])
+        {
+            return;
+        }
+        let mut dep_hashes = Vec::with_capacity(dep_end - self.layout.deps);
+        for k in self.layout.deps..dep_end {
+            if !self.lane.is_published(k) { return; }
+            let Some(hash) = self.published_artifact(k) else { return };
+            dep_hashes.push(hash);
+        }
+        let set_key = super::deps::DependencySet::key_of(
+            set.modules[..self.layout.deps].iter().map(|m| &m.hash).chain(dep_hashes.iter()),
+        );
+        let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
+        let key = format!("{}-image-{abi}", crate::artifact::hex(&set_key));
+        let mut lease = super::cache::Lease::acquire(cache_source, &key);
+        let store = self.stripe.artifacts();
+        let mut failed: Option<String> = None;
+        let res = lease.prepare_snapshot(|staging| {
+            let installed: rustc_hash::FxHashSet<u32> = self.cx.e.m.kernel.as_ref()
+                .expect("zygote kernel").installed_sections().iter().map(|&(k, _)| k).collect();
+            #[derive(serde::Deserialize)]
+            struct PartialAxiomsOnly {
+                #[serde(default)]
+                partial_axioms: Vec<serde_json::Value>,
+            }
+            for k in self.layout.deps..dep_end {
+                if installed.contains(&(k as u32)) { continue; }
+                let m = &self.layout.names[k];
+                let hash = &dep_hashes[k - self.layout.deps];
+                let artifact = match Artifact::open(&store, hash) {
+                    Ok(a) => a,
+                    Err(e) => { failed = Some(format!("{m}: {e}")); return; }
+                };
+                if self.cx.artifacts.kernel_hash(k).is_none() {
+                    let mod_sec = match artifact.section(Section::Module) {
+                        Ok(b) => b,
+                        Err(e) => { failed = Some(format!("{m}: {e}")); return; }
+                    };
+                    let pa: PartialAxiomsOnly = match crate::json::from_slice_deep(mod_sec) {
+                        Ok(pa) => pa,
+                        Err(e) => { failed = Some(format!("{m}: {e}")); return; }
+                    };
+                    self.cx.artifacts.record_partial_axioms_json(k, &mut self.cx.e.m.st.names, &pa.partial_axioms);
+                }
+                let (offset, len, kernel_hash) = match artifact.place(Section::Kernel) {
+                    Ok(p) => p,
+                    Err(e) => { failed = Some(format!("{m}: {e}")); return; }
+                };
+                let at = crate::kernel::worker::SectionAt {
+                    path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash,
+                };
+                let modules = self.cx.e.m.modules.as_ref().expect("the build's modules");
+                let native = self.cx.artifacts.native(k, modules);
+                if let Err(e) = self.cx.e.m.with_live_kernel(|kernel| kernel.import_section(native.clone(), at.clone()))
+                    .expect("zygote kernel")
+                {
+                    failed = Some(format!("{m}: {e}"));
+                    return;
+                }
+                self.cx.artifacts.set_kernel(k, kernel_hash);
+            }
+            let kernel = self.cx.e.m.kernel.as_mut().expect("zygote kernel");
+            if kernel.installed_sections().len() != dep_end {
+                failed = Some(format!("expected {dep_end} installed kernel sections, found {}", kernel.installed_sections().len()));
+                return;
+            }
+            let section_bytes = super::driver::encode_kernel_sections_pairs(kernel.installed_sections());
+            if let Err(e) = kernel.write_image(&staging.join("kernel.image")) {
+                failed = Some(e);
+                return;
+            }
+            if let Err(e) = fs::write(staging.join(super::driver::KERNEL_SECTIONS_FILE), &section_bytes) {
+                failed = Some(e.to_string());
+            }
+        });
+        if let Some(err) = failed {
+            let _ = fs::remove_dir_all(&lease.path);
+            eprintln!("dependency kernel image skipped: {err}");
+            return;
+        }
+        if let Err(e) = res {
+            eprintln!("dependency kernel image skipped: {e}");
+            return;
+        }
+        lease.published();
+    }
+
     /// Persist the union of functions learned by this build's lanes for `set_key` so `lsp-template`
     /// over the same dependency set pre-resolves them before its first fork.
     pub(super) fn save_persisted_learned(&self, set_key: &str) {
@@ -1273,7 +1368,7 @@ mod tests {
         let stripe = Stripe::lane(dir.clone(), 0, 1);
         let n = 3;
         let layout = Layout { names: (0..n).map(|k| format!("M{k}")).collect(), imports: vec![Vec::new(); n], stock: vec![usize::MAX; n],
-            files: vec![PathBuf::new(); n], module: vec![false; n], deps: 0, unbuildable: Default::default(), sourceless: vec![false; n], oleans: vec![None; n] };
+            files: vec![PathBuf::new(); n], module: vec![false; n], deps: 0, dep_end: 0, unbuildable: Default::default(), sourceless: vec![false; n], oleans: vec![None; n] };
         let mut lane = Lane::new(&stripe, &layout, &[true; 3], &[false; 3]);
         lane.publish(&stripe, 1, &serde_json::json!({"module": "M1"}));
         assert!(lane.is_published(1));
@@ -1309,7 +1404,7 @@ mod tests {
         let n = 2;
         let layout = Layout { names: (0..n).map(|k| format!("M{k}")).collect(), imports: vec![Vec::new(), vec![(0, String::new())]],
             stock: vec![usize::MAX; n], files: vec![PathBuf::new(); n], module: vec![false; n], deps: 0,
-            unbuildable: Default::default(), sourceless: vec![false; n], oleans: vec![None; n] };
+            unbuildable: Default::default(), sourceless: vec![false; n], oleans: vec![None; n], dep_end: 0 };
         let builder = Stripe::lane(dir.clone(), 0, 2);
         assert!(builder.claim(0));
         builder.publish(0, &serde_json::json!({"module": "M0"}));
