@@ -9,12 +9,15 @@
 //! The instructions of child processes (the SAT solver of `bv_decide`) are counted apart from the interpreter's (a
 //! counter that follows children, from spawn to exit), so that they can be reported beside the in-process count, as
 //! stock's baseline counts in-process only.
-use super::string::{mk_byte_array, mk_string_from_bytes};
-use super::sys::{io_error_msg, io_ok};
+#![forbid(unsafe_code)]
+use super::string::string_from_bytes;
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
 use crate::containers::{External, ExternalKind};
-use crate::typed::Erased;
+use crate::typed::{Erased, Value};
+use crate::view::IoResult;
+use leap_sys::perf::Counter;
+use leap_sys::stdio::{Stream, errno};
 use crate::view::Opt;
 use std::ffi::{CStr, CString};
 use std::io::Write;
@@ -27,128 +30,20 @@ enum Handle {
     /// The process's standard output or error (file descriptor 1 or 2), written through Rust's.
     Std(i32),
     /// A C stream: a file, a pipe to or from a child, or the process's standard input.
-    File(Arc<FileStream>),
-}
-
-/// Owned C stdio stream. libc serializes access to a FILE, and each I/O worker holds the stream
-/// alive until its call returns. Whether it is a regular file's opened by path, whose calls cannot block indefinitely
-/// ([`on_stream`]); the standard input and a child's pipes count as not.
-struct FileStream {
-    fp: *mut libc::FILE,
-    regular: bool,
-}
-
-unsafe impl Send for FileStream {}
-unsafe impl Sync for FileStream {}
-
-// SAFETY (each block of this impl): `fp` is an open stream this value owns (or the process's standard input, never
-// closed), and the buffers passed are as large as the lengths given with them.
-impl FileStream {
-    /// The file at `path`, opened with `open(2)` flags `flags` (close-on-exec), as a stream of mode `mode`; else
-    /// `errno`.
-    fn open(path: &CStr, flags: i32, mode: &CStr, regular: bool) -> Result<FileStream, i32> {
-        unsafe {
-            let fd = libc::open(path.as_ptr(), flags | libc::O_CLOEXEC, 0o666);
-            if fd == -1 {
-                return Err(errno());
-            }
-            let fp = libc::fdopen(fd, mode.as_ptr());
-            if fp.is_null() {
-                let error = errno();
-                libc::close(fd);
-                return Err(error);
-            }
-            Ok(FileStream { fp, regular })
-        }
-    }
-    /// The stream of descriptor `fd`, which it takes, in mode `mode`; not a regular file's.
-    fn of_fd(fd: i32, mode: &CStr) -> FileStream {
-        FileStream { fp: unsafe { libc::fdopen(fd, mode.as_ptr()) }, regular: false }
-    }
-    /// The process's standard input.
-    fn stdin() -> FileStream {
-        FileStream { fp: unsafe { stdin }, regular: false }
-    }
-    /// Write `b`: whether all of it was written, and `errno`.
-    fn write(&self, b: &[u8]) -> (bool, i32) {
-        let m = unsafe { libc::fwrite(b.as_ptr() as *const libc::c_void, 1, b.len(), self.fp) };
-        (m == b.len(), errno())
-    }
-    /// `fflush`: its result and `errno`.
-    fn flush(&self) -> (i32, i32) {
-        (unsafe { libc::fflush(self.fp) }, errno())
-    }
-    /// Read at most `n` bytes into `buf`: whether the stream is at its end (which is cleared), and `errno`.
-    fn read(&self, buf: &mut Vec<u8>, n: usize) -> (bool, i32) {
-        buf.resize(n, 0);
-        unsafe {
-            let m = libc::fread(buf.as_mut_ptr() as *mut libc::c_void, 1, n, self.fp);
-            buf.truncate(m);
-            let eof = m == 0 && libc::feof(self.fp) != 0;
-            if eof {
-                libc::clearerr(self.fp);
-            }
-            (eof, errno())
-        }
-    }
-    /// The next line with its newline, empty at the end (which is cleared), or `errno` of a failed read.
-    fn get_line(&self) -> (Vec<u8>, Option<i32>) {
-        unsafe {
-            let mut line: *mut libc::c_char = std::ptr::null_mut();
-            let mut cap = 0usize;
-            let n = libc::getline(&mut line, &mut cap, self.fp);
-            let bytes = if n > 0 { std::slice::from_raw_parts(line as *const u8, n as usize).to_vec() } else { Vec::new() };
-            libc::free(line as *mut libc::c_void);
-            let failed = (libc::ferror(self.fp) != 0).then(errno);
-            if failed.is_none() && libc::feof(self.fp) != 0 {
-                libc::clearerr(self.fp);
-            }
-            (bytes, failed)
-        }
-    }
-    /// The stream's file descriptor.
-    fn fileno(&self) -> i32 {
-        unsafe { libc::fileno(self.fp) }
-    }
-    /// Seek to the start: the result and `errno`.
-    fn rewind(&self) -> (i32, i32) {
-        (unsafe { libc::fseek(self.fp, 0, libc::SEEK_SET) }, errno())
-    }
-    /// Cut the file at the current position: the result and `errno`.
-    fn truncate(&self) -> (i32, i32) {
-        (unsafe { libc::ftruncate(libc::fileno(self.fp), libc::ftello(self.fp)) }, errno())
-    }
-    /// `flock` of the file with operation `op`: the result and `errno`.
-    fn flock(&self, op: i32) -> (i32, i32) {
-        (unsafe { libc::flock(libc::fileno(self.fp), op) }, errno())
-    }
+    File(Arc<Stream>),
 }
 
 /// Run `f`, a call on stream `fp`: on this thread for a regular file, which a call blocks only briefly (stock runs it on
 /// its task's thread), and for any other (a pipe, a terminal, a socket) on a worker while the other tasks run
 /// ([`crate::tasks::blocking`]): starting one costs far more than a regular file's call.
-fn on_stream<H: Host, T: Send + 'static>(rt: &mut Rt<H>, fp: &FileStream, f: impl FnOnce() -> T + Send + 'static) -> R<T> {
-    if fp.regular { Ok(f()) } else { crate::tasks::blocking(rt, f) }
+fn on_stream<H: Host, T: Send + 'static>(rt: &mut Rt<H>, fp: &Stream, f: impl FnOnce() -> T + Send + 'static) -> R<T> {
+    if fp.is_regular() { Ok(f()) } else { crate::tasks::blocking(rt, f) }
 }
 
-impl Drop for FileStream {
-    fn drop(&mut self) {
-        // SAFETY: the stream this value owns, closed once; the standard input stays open.
-        unsafe {
-            if !self.fp.is_null() && self.fp != stdin {
-                libc::fclose(self.fp);
-            }
-        }
-    }
-}
-
-fn file_handle(stream: FileStream) -> Handle {
+fn file_handle(stream: Stream) -> Handle {
     Handle::File(Arc::new(stream))
 }
 
-unsafe extern "C" {
-    static mut stdin: *mut libc::FILE;
-}
 
 #[derive(Default)]
 pub struct Io {
@@ -226,10 +121,7 @@ impl Io {
     /// End the processes a declaration started and did not wait for.
     pub fn end_declaration(&mut self) {
         for (pid, counter) in self.children.drain(..) {
-            unsafe {
-                libc::kill(pid as i32, libc::SIGKILL);
-                libc::waitpid(pid as i32, std::ptr::null_mut(), 0);
-            }
+            leap_sys::process::kill_and_reap(pid as i32);
             counter.close();
         }
     }
@@ -238,57 +130,6 @@ impl Io {
         self.child_instructions = 0;
         self.child_runs = 0;
         r
-    }
-}
-
-/// A user-mode instruction counter of this thread and the processes it spawns after opening it, with this
-/// thread's own count at the start, to tell the children's apart.
-pub struct Counter {
-    fd: i32,
-    own_start: u64,
-}
-
-fn perf_open(inherit: bool) -> i32 {
-    let mut attr = [0u8; 128];
-    attr[4..8].copy_from_slice(&128u32.to_ne_bytes());
-    attr[8..16].copy_from_slice(&1u64.to_ne_bytes()); // PERF_COUNT_HW_INSTRUCTIONS
-    // exclude_kernel, exclude_hv, and inherit.
-    let mut flags = (1u64 << 5) | (1u64 << 6);
-    if inherit {
-        flags |= 1 << 1;
-    }
-    attr[40..48].copy_from_slice(&flags.to_ne_bytes());
-    unsafe { libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), 0, -1, -1, 0) as i32 }
-}
-fn perf_read(fd: i32) -> u64 {
-    let mut v: u64 = 0;
-    if fd >= 0 {
-        unsafe { libc::read(fd, &mut v as *mut u64 as *mut libc::c_void, 8) };
-    }
-    v
-}
-thread_local! {
-    static OWN: i32 = perf_open(false);
-}
-fn own_count() -> u64 {
-    OWN.with(|fd| perf_read(*fd))
-}
-impl Counter {
-    fn start() -> Counter {
-        Counter { fd: perf_open(true), own_start: own_count() }
-    }
-    /// The children's instructions so far.
-    fn children(&self) -> u64 {
-        let all = perf_read(self.fd);
-        let own = own_count() - self.own_start;
-        all.saturating_sub(own)
-    }
-    fn close(self) -> u64 {
-        let n = self.children();
-        if self.fd >= 0 {
-            unsafe { libc::close(self.fd) };
-        }
-        n
     }
 }
 
@@ -385,43 +226,42 @@ pub fn uv_error(code: i32, posix: i32, file: Option<Ref>) -> Obj {
     e
 }
 
-/// `decode_io_error`: the `IO.Error` of `errno` value `e`.
-pub fn io_error(e: i32, file: Option<Ref>) -> O {
-    uv_error(crt_to_uv(e), e, file).into_raw()
+/// The string of UTF-8 `bytes`.
+fn string_bytes(bytes: &[u8]) -> Obj {
+    string_from_bytes(bytes).erase()
+}
+/// The `ByteArray` of `bytes`.
+fn byte_array(bytes: &[u8]) -> Obj {
+    Obj::<crate::containers::ByteArray>::of_slice(bytes).erase()
 }
 
-pub(crate) fn some(v: O) -> O {
-    unsafe {
-        let s = alloc_ctor(1, 1, 0);
-        ctor_set(s, 0, v);
-        s
-    }
+/// `decode_io_error`: the `IO.Error` of `errno` value `e`.
+pub fn io_error(e: i32, file: Option<Ref>) -> Obj {
+    uv_error(crt_to_uv(e), e, file)
 }
-fn errno() -> i32 {
-    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+
+/// `Option.some v`.
+pub(crate) fn some(v: Obj) -> Obj {
+    Obj::ctor(1, [v], 0)
 }
 /// `EST.Out.ok v`.
-pub(crate) fn ok(v: O) -> R<Obj> {
-    Ok(unsafe { Obj::from_raw(io_ok(v)) })
+pub(crate) fn ok(v: Obj) -> R<Obj> {
+    Ok(Obj::<IoResult<Any>>::ok(v).erase())
 }
 pub(crate) fn unit() -> R<Obj> {
-    ok(bx(0))
+    ok(Obj::scalar(0))
 }
 /// `EST.Out.error e`.
-pub(crate) fn fail(e: O) -> R<Obj> {
-    unsafe {
-        let r = alloc_ctor(1, 1, 0);
-        ctor_set(r, 0, e);
-        Ok(Obj::from_raw(r))
-    }
+pub(crate) fn fail(e: Obj) -> R<Obj> {
+    Ok(Obj::<IoResult<Any>>::error(e).erase())
 }
 /// The error of `errno` now, about file `file`.
 fn os_fail(file: Option<Ref>) -> R<Obj> {
     fail(io_error(errno(), file))
 }
-/// `EST.Out.error` of a user error with message `msg`.
-fn user_fail(msg: &str) -> R<Obj> {
-    Ok(unsafe { Obj::from_raw(io_error_msg(msg)) })
+/// `EST.Out.error` of a user error with message `msg`: `IO.Error.userError`, constructor 18.
+pub(crate) fn user_fail(msg: &str) -> R<Obj> {
+    fail(Obj::ctor(18, [Obj::string(msg)], 0))
 }
 
 /// `s` as a C string, or the error `mk_embedded_nul_error` gives when it has a NUL byte.
@@ -429,10 +269,10 @@ fn c_str(s: Ref) -> Result<CString, R<Obj>> {
     CString::new(s.str()).map_err(|_| fail(embedded_nul_error(s)))
 }
 /// `mk_embedded_nul_error`: the error of string `s`, which has a NUL byte, as a C string.
-pub(crate) fn embedded_nul_error(s: Ref) -> O {
+pub(crate) fn embedded_nul_error(s: Ref) -> Obj {
     let mut e = Obj::ctor(Kind::InvalidArgument as u8, [Obj::<Opt<Any>>::some(s.to_owned()).erase(), Obj::string("string contains NUL bytes")], 4);
     e.set_scalar_field(2, 0, libc::EINVAL as u32);
-    e.into_raw()
+    e
 }
 macro_rules! c_str {
     ($s:expr) => {
@@ -473,7 +313,7 @@ fn uv_status(r: std::io::Result<()>, file: Option<Ref>) -> R<Obj> {
         Ok(()) => unit(),
         Err(e) => {
             let e = os_code(&e);
-            fail(uv_error(-e, e, file).into_raw())
+            fail(uv_error(-e, e, file))
         }
     }
 }
@@ -493,7 +333,7 @@ fn handle<'a>(h: Ref<'a, HandleObj>) -> &'a Handle {
     h.get()
 }
 /// The C stream of handle `h`, or the error of a handle that has none (the standard output and error).
-fn stream(h: Ref<HandleObj>) -> Result<Arc<FileStream>, R<Obj>> {
+fn stream(h: Ref<HandleObj>) -> Result<Arc<Stream>, R<Obj>> {
     match handle(h) {
         Handle::File(fp) => Ok(Arc::clone(fp)),
         Handle::Std(_) => Err(fail(io_error(libc::EBADF, None))),
@@ -511,7 +351,7 @@ macro_rules! stream {
 crate::prim! {
     pub(crate) fn app_path(rt, _w: Erased) -> Obj {
         let p = rt.io.app_path.clone();
-        ok(mk_string(&p))
+        ok(Obj::string(&p))
     }
 }
 crate::prim! {
@@ -530,10 +370,10 @@ crate::prim! {
         }
         // Opening a regular file, or creating one, does not wait for another process (a FIFO's open does).
         let regular = std::fs::metadata(path.str()).map_or(true, |m| m.is_file());
-        let open = move || FileStream::open(&p, flags, fmode, regular);
+        let open = move || Stream::open(&p, flags, fmode, regular);
         let stream = if regular { open() } else { crate::tasks::blocking(rt, open)? };
         match stream {
-            Ok(stream) => ok(wrap(Handle::File(Arc::new(stream))).into_raw()),
+            Ok(stream) => ok(wrap(Handle::File(Arc::new(stream))).erase()),
             Err(error) => fail(io_error(error, Some(path))),
         }
     }
@@ -601,7 +441,7 @@ crate::prim! {
     pub(crate) fn read(rt, h: Ref<HandleObj>, n: usize, _w: Erased) -> Obj {
         let fp = stream!(h);
         if n == 0 {
-            return ok(mk_byte_array(&[]));
+            return ok(byte_array(&[]));
         }
         // A buffer of `n` bytes that cannot be had is an out-of-memory error, as stock's allocation reports it.
         let mut buf: Vec<u8> = Vec::new();
@@ -613,7 +453,7 @@ crate::prim! {
             (buf, eof, e)
         })?;
         if !buf.is_empty() || eof {
-            return ok(mk_byte_array(&buf));
+            return ok(byte_array(&buf));
         }
         fail(io_error(e, None))
     }
@@ -626,7 +466,7 @@ crate::prim! {
         if let Some(e) = failed {
             return fail(io_error(e, None));
         }
-        ok(mk_string_from_bytes(&bytes))
+        ok(string_bytes(&bytes))
     }
 }
 crate::prim! {
@@ -635,7 +475,7 @@ crate::prim! {
             Handle::Std(fd) => *fd,
             Handle::File(fp) => fp.fileno(),
         };
-        Ok(unsafe { libc::isatty(fd) } == 1)
+        Ok(leap_sys::process::isatty(fd))
     }
 }
 crate::prim! {
@@ -677,8 +517,8 @@ crate::prim! {
     /// `IO.FS.Handle.tryLock (h : @&) (exclusive)`: whether the lock was taken.
     pub(crate) fn handle_try_lock(rt, h: Ref<HandleObj>, exclusive: u8, _w: Erased) -> Obj {
         match flock(rt, h, (if exclusive != 0 { libc::LOCK_EX } else { libc::LOCK_SH }) | libc::LOCK_NB) {
-            Ok((0, _)) => ok(bx(1)),
-            Ok((_, e)) if e == libc::EWOULDBLOCK => ok(bx(0)),
+            Ok((0, _)) => ok(Obj::scalar(1)),
+            Ok((_, e)) if e == libc::EWOULDBLOCK => ok(Obj::scalar(0)),
             Ok((_, e)) => fail(io_error(e, None)),
             Err(e) => e,
         }
@@ -700,9 +540,9 @@ fn std_stream<H: Host>(rt: &mut Rt<H>, fd: i32) -> R<Obj> {
     if let Some(s) = &rt.io.streams[fd as usize] {
         return Ok(s.clone());
     }
-    let h = wrap(if fd == 0 { file_handle(FileStream::stdin()) } else { Handle::Std(fd) }).into_raw();
+    let h = wrap(if fd == 0 { file_handle(Stream::stdin()) } else { Handle::Std(fd) }).erase();
     let of_handle = rt.find_str("IO.FS.Stream.ofHandle").ok_or_else(|| crate::interp::Trap("IO.FS.Stream.ofHandle is not loaded".into()))?;
-    let s = unsafe { Obj::from_raw(rt.call(of_handle, &[h as u64])? as O) };
+    let s = rt.call_values(of_handle, vec![Value::Obj(h)])?;
     rt.io.streams[fd as usize] = Some(s.clone());
     Ok(s)
 }
@@ -772,9 +612,9 @@ crate::prim! {
         let Ok(r) = r else {
             let mut e = Obj::ctor(Kind::NoFileOrDirectory as u8, [path, Obj::string("")], 4);
             e.set_scalar_field(2, 0, libc::ENOENT as u32);
-            return fail(e.into_raw());
+            return fail(e);
         };
-        ok(mk_string_from_bytes(std::os::unix::ffi::OsStrExt::as_bytes(r.as_os_str())))
+        ok(string_bytes(std::os::unix::ffi::OsStrExt::as_bytes(r.as_os_str())))
     }
 }
 crate::prim! {
@@ -790,7 +630,7 @@ crate::prim! {
             let name = super::string::string_from_bytes(std::os::unix::ffi::OsStrExt::as_bytes(e.file_name().as_os_str()));
             Obj::ctor(0, [path.to_owned(), name.erase()], 0)
         }).collect::<Vec<_>>();
-        ok(Obj::<crate::view::Array<Any>>::array_of(entries.into_iter()).into_raw())
+        ok(Obj::<crate::view::Array<Any>>::array_of(entries.into_iter()).erase())
     }
 }
 /// `IO.FS.SystemTime` { sec : Int, nsec : UInt32 }.
@@ -808,7 +648,7 @@ fn metadata_of(path: Ref, follow: bool) -> R<Obj> {
         Ok(st) => st,
         Err(e) => {
             let e = os_code(&e);
-            return fail(uv_error(-e, e, Some(path)).into_raw());
+            return fail(uv_error(-e, e, Some(path)));
         }
     };
     let t = st.file_type();
@@ -818,7 +658,7 @@ fn metadata_of(path: Ref, follow: bool) -> R<Obj> {
     md.set_scalar_field(2, 0, st.size());
     md.set_scalar_field(2, 8, st.nlink());
     md.set_scalar_field(2, 16, ty);
-    ok(md.into_raw())
+    ok(md)
 }
 crate::prim! {
     /// `System.FilePath.metadata (path : @&)`.
@@ -880,28 +720,22 @@ fn temp_template() -> CString {
 crate::prim! {
     /// `IO.FS.createTempFile`: a new file, open for reading and writing, and its path.
     pub(crate) fn create_temp_file(rt, _w: Erased) -> Obj {
-        let t = temp_template().into_raw();
-        let fd = unsafe { libc::mkostemp(t, libc::O_CLOEXEC) };
-        let t = unsafe { CString::from_raw(t) };
-        if fd < 0 {
-            let e = errno();
-            return fail(uv_error(-e, e, None).into_raw());
-        }
-        let stream = FileStream::of_fd(fd, c"r+");
-        ok(Obj::ctor(0, [wrap(file_handle(stream)).erase(), crate::prims::string::string_from_bytes(t.as_bytes()).erase()], 0).into_raw())
+        let (fd, t) = match leap_sys::fs::temp_file(temp_template()) {
+            Ok(made) => made,
+            Err(e) => return fail(uv_error(-e, e, None)),
+        };
+        let stream = Stream::of_fd(fd, c"r+");
+        ok(Obj::ctor(0, [wrap(file_handle(stream)).erase(), crate::prims::string::string_from_bytes(t.as_bytes()).erase()], 0))
     }
 }
 crate::prim! {
     /// `IO.FS.createTempDir`: a new directory's path.
     pub(crate) fn create_temp_dir(rt, _w: Erased) -> Obj {
-        let t = temp_template().into_raw();
-        let r = unsafe { libc::mkdtemp(t) };
-        let t = unsafe { CString::from_raw(t) };
-        if r.is_null() {
-            let e = errno();
-            return fail(uv_error(-e, e, None).into_raw());
-        }
-        ok(mk_string_from_bytes(t.as_bytes()))
+        let t = match leap_sys::fs::temp_dir(temp_template()) {
+            Ok(t) => t,
+            Err(e) => return fail(uv_error(-e, e, None)),
+        };
+        ok(string_bytes(t.as_bytes()))
     }
 }
 /// The working directory, if it has one.
@@ -912,7 +746,7 @@ crate::prim! {
     /// `IO.currentDir`.
     pub(crate) fn current_dir(rt, _w: Erased) -> Obj {
         match cwd() {
-            Some(d) => ok(mk_string_from_bytes(&d)),
+            Some(d) => ok(string_bytes(&d)),
             None => user_fail("failed to retrieve current working directory"),
         }
     }
@@ -921,7 +755,7 @@ crate::prim! {
     /// `IO.Process.getCurrentDir`.
     pub(crate) fn process_current_dir(rt, _w: Erased) -> Obj {
         match cwd() {
-            Some(d) => ok(mk_string_from_bytes(&d)),
+            Some(d) => ok(string_bytes(&d)),
             None => os_fail(None),
         }
     }
@@ -962,18 +796,13 @@ crate::prim! {
 crate::prim! {
     /// `IO.Process.forceExit (code)`: the process ends at once.
     pub(crate) fn force_exit(rt, _t: Erased, code: u8, _w: Erased) -> Obj {
-        unsafe { libc::_exit(code as i32) }
+        leap_sys::process::exit_now(code as i32)
     }
 }
 
 /// How a child's standard stream is set up: `IO.Process.Stdio`.
-#[derive(Clone, Copy, PartialEq)]
-enum Stdio {
-    Piped = 0,
-    Inherit = 1,
-    Null = 2,
-}
-fn stdio(m: u8) -> Stdio {
+fn stdio(m: u8) -> leap_sys::process::Stdio {
+    use leap_sys::process::Stdio;
     match m {
         0 => Stdio::Piped,
         1 => Stdio::Inherit,
@@ -1022,32 +851,19 @@ fn exec_candidates(program: &CString, env: &[CString]) -> Vec<CString> {
         CString::new(c).unwrap()
     }).collect()
 }
-/// A pipe whose ends close on `exec`.
-fn pipe() -> Result<[i32; 2], i32> {
-    let mut fds = [0i32; 2];
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } == -1 { Err(errno()) } else { Ok(fds) }
-}
-/// Write `parts` to the standard error of a forked child, which must not allocate.
-unsafe fn child_message(parts: &[&[u8]]) {
-    for p in parts {
-        unsafe { libc::write(2, p.as_ptr() as *const libc::c_void, p.len()) };
-    }
-}
 crate::prim! {
     /// `IO.Process.spawn (args)`: `SpawnArgs` { stdio config; cmd, args, cwd, env; inheritEnv, setsid }.
     pub(crate) fn spawn(rt, spawn_args: Obj, _w: Erased) -> Obj {
         let sa = spawn_args.borrow();
         let cfg = sa.field(0);
         let modes = [0, 1, 2].map(|k| stdio(cfg.scalar_field::<u8>(0, k)));
-        if modes[0] == Stdio::Inherit {
+        if modes[0] == leap_sys::process::Stdio::Inherit {
             let _ = std::io::stdout().flush();
         }
         let program = c_text(sa.field(1));
         let args_arr = sa.field(2);
         let mut argv: Vec<CString> = vec![program.clone()];
         argv.extend((0..args_arr.array_size()).map(|i| c_text(args_arr.array_get(i))));
-        let mut argv_p: Vec<*const libc::c_char> = argv.iter().map(|a| a.as_ptr()).collect();
-        argv_p.push(std::ptr::null());
         let cwd = sa.field(3);
         let cwd = if cwd.is_scalar() { None } else { Some(c_text(cwd.field(0))) };
         let inherit_env = sa.scalar_field::<u8>(5, 0) != 0;
@@ -1069,73 +885,24 @@ crate::prim! {
             observe(rt, |o| o.spawned.push(spawn));
         }
         let env = child_env(inherit_env, sa.field(4));
-        let mut env_p: Vec<*const libc::c_char> = env.iter().map(|e| e.as_ptr()).collect();
-        env_p.push(std::ptr::null());
         let candidates = exec_candidates(&program, &env);
-        let mut pipes: [Option<[i32; 2]>; 3] = [None; 3];
-        // SAFETY: file descriptors this function made, and a fork whose child calls only async-signal-safe functions
-        // on C strings made before it.
-        let (pid, counter, ours) = unsafe {
-            for (i, m) in modes.iter().enumerate() {
-                if *m == Stdio::Piped {
-                    match pipe() {
-                        Ok(p) => pipes[i] = Some(p),
-                        Err(e) => {
-                            pipes.iter().flatten().for_each(|p| { libc::close(p[0]); libc::close(p[1]); });
-                            return fail(io_error(e, None));
-                        }
-                    }
-                }
-            }
-            let counter = Counter::start();
-            let pid = libc::fork();
-            if pid == 0 {
-                for (fd, m) in modes.iter().enumerate() {
-                    let fd = fd as i32;
-                    let ours_read = fd == 0;
-                    if let Some(p) = pipes[fd as usize] {
-                        libc::dup2(if ours_read { p[0] } else { p[1] }, fd);
-                    } else if *m == Stdio::Null {
-                        let n = libc::open(c"/dev/null".as_ptr(), if ours_read { libc::O_RDONLY } else { libc::O_WRONLY });
-                        libc::dup2(n, fd);
-                    }
-                }
-                if let Some(d) = &cwd {
-                    if libc::chdir(d.as_ptr()) < 0 {
-                        child_message(&[b"could not change directory to ", d.as_bytes(), b"\n"]);
-                        libc::_exit(255);
-                    }
-                }
-                if setsid {
-                    libc::setsid();
-                }
-                for c in &candidates {
-                    libc::execve(c.as_ptr(), argv_p.as_ptr(), env_p.as_ptr());
-                }
-                child_message(&[b"could not execute external process '", program.as_bytes(), b"'\n"]);
-                libc::_exit(255);
-            }
-            if pid == -1 {
-                let e = errno();
+        let counter = Counter::start();
+        let spawned = match leap_sys::process::spawn(&argv, &env, &candidates, cwd.as_deref(), setsid, modes) {
+            Ok(spawned) => spawned,
+            Err(e) => {
                 counter.close();
-                pipes.iter().flatten().for_each(|p| { libc::close(p[0]); libc::close(p[1]); });
                 return fail(io_error(e, None));
             }
-            let mut ours = [Obj::scalar(0), Obj::scalar(0), Obj::scalar(0)];
-            for (fd, p) in pipes.iter().enumerate() {
-                if let Some(p) = p {
-                    let (theirs, mine, mode) = if fd == 0 { (p[0], p[1], c"w") } else { (p[1], p[0], c"r") };
-                    libc::close(theirs);
-                    ours[fd] = wrap(file_handle(FileStream::of_fd(mine, mode))).erase();
-                }
-            }
-            (pid, counter, ours)
         };
+        let pid = spawned.pid;
+        let ours = [0, 1, 2].map(|fd| spawned.ours[fd].map_or_else(|| Obj::scalar(0), |mine| {
+            wrap(file_handle(Stream::of_fd(mine, if fd == 0 { c"w" } else { c"r" }))).erase()
+        }));
         rt.io.children.push((pid as u32, counter));
         let mut ch = Obj::ctor(0, ours, 5);
         ch.set_scalar_field(3, 0, pid as u32);
         ch.set_scalar_field(3, 4, setsid as u8);
-        ok(ch.into_raw())
+        ok(ch)
     }
 }
 fn child_pid(ch: Ref) -> u32 {
@@ -1161,29 +928,24 @@ crate::prim! {
     /// `Child.wait (cfg : @&) (child : @&)`.
     pub(crate) fn child_wait(rt, _cfg: Ref, child: Ref, _w: Erased) -> Obj {
         let pid = child_pid(child);
-        let (r, s, e) = crate::tasks::blocking(rt, move || {
-            let mut s = 0;
-            let r = unsafe { libc::waitpid(pid as i32, &mut s, 0) };
-            (r, s, errno())
-        })?;
-        if r == -1 {
-            return fail(io_error(e, None));
-        }
+        let s = match crate::tasks::blocking(rt, move || leap_sys::process::wait(pid as i32))? {
+            Ok(s) => s,
+            Err(e) => return fail(io_error(e, None)),
+        };
         reaped(rt, pid);
-        ok(bx(exit_code(s) as usize))
+        ok(Obj::scalar(exit_code(s) as usize))
     }
 }
 crate::prim! {
     /// `Child.tryWait (cfg : @&) (child : @&)`: `Option UInt32`.
     pub(crate) fn child_try_wait(rt, _cfg: Ref, child: Ref, _w: Erased) -> Obj {
         let pid = child_pid(child);
-        let mut s = 0;
-        match unsafe { libc::waitpid(pid as i32, &mut s, libc::WNOHANG) } {
-            -1 => os_fail(None),
-            0 => ok(bx(0)),
-            _ => {
+        match leap_sys::process::try_wait(pid as i32) {
+            Err(e) => fail(io_error(e, None)),
+            Ok(None) => ok(Obj::scalar(0)),
+            Ok(Some(s)) => {
                 reaped(rt, pid);
-                ok(some(bx(exit_code(s) as usize)))
+                ok(some(Obj::scalar(exit_code(s) as usize)))
             }
         }
     }
@@ -1193,8 +955,10 @@ crate::prim! {
     pub(crate) fn child_kill(rt, _cfg: Ref, child: Ref, _w: Erased) -> Obj {
         let pid = child_pid(child) as i32;
         let setsid = child_setsid(child) != 0;
-        let r = unsafe { if setsid { libc::killpg(pid, libc::SIGKILL) } else { libc::kill(pid, libc::SIGKILL) } };
-        if r == -1 { os_fail(None) } else { unit() }
+        match leap_sys::process::kill(pid, setsid) {
+            Ok(()) => unit(),
+            Err(e) => fail(io_error(e, None)),
+        }
     }
 }
 crate::prim! {
@@ -1210,7 +974,7 @@ crate::prim! {
         let mut rest = Obj::ctor(0, [Obj::scalar(0), c.field(1).to_owned(), c.field(2).to_owned()], 5);
         rest.set_scalar_field(3, 0, child_pid(c));
         rest.set_scalar_field(3, 4, child_setsid(c));
-        ok(Obj::ctor(0, [c.field(0).to_owned(), rest], 0).into_raw())
+        ok(Obj::ctor(0, [c.field(0).to_owned(), rest], 0))
     }
 }
 
@@ -1221,7 +985,7 @@ crate::prim! {
     pub(crate) fn current_time(rt, _w: Erased) -> Obj {
         let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         let int = |x: i64| Obj::<crate::containers::Int>::of_i64(x).erase();
-        ok(Obj::ctor(0, [int(d.as_secs() as i64), int(d.subsec_nanos() as i64)], 0).into_raw())
+        ok(Obj::ctor(0, [int(d.as_secs() as i64), int(d.subsec_nanos() as i64)], 0))
     }
 }
 crate::prim! {
@@ -1240,7 +1004,7 @@ crate::prim! {
 pub(crate) fn invalid_argument(details: &str) -> R<Obj> {
     let mut e = Obj::ctor(Kind::InvalidArgument as u8, [Obj::scalar(0), Obj::string(details)], 4);
     e.set_scalar_field(2, 0, libc::EINVAL as u32);
-    fail(e.into_raw())
+    fail(e)
 }
 /// `x` with three significant digits, as C++ streams print it with `setprecision(3)` (`%.3g`).
 fn three_digits(x: f64) -> String {

@@ -330,7 +330,7 @@ crate::prim! {
     pub(crate) fn tcp_shutdown(rt, sock: Ref<Handle<Socket>>, _w: Erased) -> Obj {
         let s = sock.state();
         if s.shutdown_requested.get() {
-            return fail(other_error(libc::EALREADY, "shutdown already requested").into_raw());
+            return fail(other_error(libc::EALREADY, "shutdown already requested"));
         }
         let promise = new_promise(rt);
         s.shutdown.set(Some(promise.clone()));

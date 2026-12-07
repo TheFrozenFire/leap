@@ -4150,7 +4150,8 @@ mod tests {
             rt.entry[f as usize] = Entry::Ir(p);
             for a in [bx(0), bx(1), bx(2), big] {
                 for b in [bx(0), bx(1), bx(2), big] {
-                    let less = crate::prims::num::big(a) < crate::prims::num::big(b);
+                    let value = |o: O| if is_scalar(o) { unbx(o) as u64 } else { u64::MAX };
+                    let less = value(a) < value(b);
                     let expected = if u32::from(less) == explicit { u64::from(less) } else { a as u64 };
                     assert_eq!(rt.call(f, &[a as u64, b as u64]).unwrap(), expected);
                 }
