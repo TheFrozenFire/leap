@@ -4409,6 +4409,9 @@ mod tests {
                     rt.fns[target as usize].kind = Kind::Prim(if borrowed { collect_borrowed } else { collect }, if borrowed { Own::Borrow } else { Own::Decl });
                     rt.entry[target as usize] = Entry::Slow;
                     let caller = ir(&mut rt, "apply_native_closure", count + 1, vec![], vec![]);
+                    let caller_head = rt.fns[caller as usize].head.as_mut().unwrap();
+                    caller_head.ret = Ty::Object;
+                    for param in &mut caller_head.params { param.ty = Ty::Object; param.borrow = false; }
                     let op = if tail { Op::TailAp { x: count + 1, c: 0, a: 0, n: count } }
                         else { Op::Ap { x: count + 1, c: 0, a: 0, n: count } };
                     let code = Box::leak(Box::new(Prog { ops: vec![op, Op::Ret { y: count + 1 }], args: (1..=count).collect(), tables: vec![], nvars: count + 2, np: count + 1, erased: false }));
