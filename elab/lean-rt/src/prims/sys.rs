@@ -33,7 +33,10 @@ pub fn io_error_msg(msg: &str) -> O {
 
 /// Allocate a cell owned by this native invocation. Images and escaped cells have no owner.
 pub(crate) fn cell<H: Host>(rt: &mut Rt<H>, tag: u8, value: O, function: O) -> O {
-    let context = *H::cell_context(rt);
+    cell_with_context(*H::cell_context(rt), tag, value, function)
+}
+
+fn cell_with_context(context: usize, tag: u8, value: O, function: O) -> O {
     unsafe {
         let result = alloc_cell(tag, value, function);
         set_cell_context(result, context);
@@ -41,12 +44,19 @@ pub(crate) fn cell<H: Host>(rt: &mut Rt<H>, tag: u8, value: O, function: O) -> O
     }
 }
 
+/// A forced `Thunk` holding `value`, in no native context.
+pub fn pure_thunk(value: Obj) -> Obj {
+    o(cell_with_context(0, THUNK, value.into_raw(), bx(0))).expect("a pure thunk")
+}
+
 /// Consume a value for storage in a cell that can outlive this native invocation.
 pub(crate) fn stored<H: Host>(rt: &mut Rt<H>, target: O, value: O) -> R<O> {
     if unsafe { tag(target) == TASK } { return retain_stored(rt, value, bx(0)); }
     // A cell reachable from a cached global constant outlives every native invocation.
-    if unsafe { !is_persistent(target) && cell_context(target) == *H::cell_context(rt) } { return Ok(value); }
-    let previous = unsafe { *cell_val(target) };
+    let previous = unsafe {
+        if !is_persistent(target) && cell_context(target) == *H::cell_context(rt) { return Ok(value); }
+        *cell_val(target)
+    };
     // An emptied cell (`ST.Ref.take`) replaces what was taken from it.
     let previous = if previous.is_null() { rt.taken.remove(&(target as usize)).unwrap_or(bx(0)) } else { previous };
     let result = retain_stored(rt, value, previous);

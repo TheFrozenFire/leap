@@ -1843,7 +1843,7 @@ pub fn exported(modules: &[(Vec<Ref<'_, IrDecl>>, (usize, usize))], indirect: &F
     declared.into_iter().filter(|(n, (count, _))| *count == 1 && !indirect.contains(n)).map(|(n, (_, arity))| (n, arity)).collect()
 }
 
-pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[Ref<'_, IrDecl>], symbol: &str, layout: &Layout) -> String {
+pub fn emit_module(name: Ref<'_, lean_rt::views::Name>, image_hash: &[u8; 32], source: Source, decls: &[Ref<'_, IrDecl>], symbol: &str, layout: &Layout) -> String {
     // A module compiled from its declarations has no image: every declaration given is the module's, and literals are
     // made from their bytes.
     let image = match source { Source::Image(begin, size) => (begin, size), Source::Declarations => (0, 0) };
@@ -2038,7 +2038,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[Ref<
     let cstr = |out: &mut String, id: &str, bytes: &[u8], section: &str| {
         let _ = writeln!(out, "@{id} = private unnamed_addr constant [{} x i8] c\"{}\", section \"{section}\", align 1", bytes.len(), bytes_lit(bytes));
     };
-    cstr(&mut out, "mod.name", &encode_raw_name(name), "lean_load");
+    cstr(&mut out, "mod.name", &encode_name(name), "lean_load");
     cstr(&mut out, "mod.hash", image_hash, "lean_load");
     for (k, s) in slots.slots.iter().enumerate() {
         // A name in the module's image is read there.
@@ -2114,7 +2114,7 @@ pub fn emit_index(symbols: &[String]) -> String {
 /// `decls`: a function of the symbol's name and the C type of each of its parameters (scalars as their fixed-width
 /// integers or floating-point types, all else `lean_object *`), as stock's `EmitC` defines it, that calls the declaration
 /// with them on the runtime whose call into C runs (`lean_rt::capi::leap_call_export`).
-pub fn emit_exports(decls: &[Ref<'_, IrDecl>], exports: &[(O, String)]) -> Result<String, String> {
+pub fn emit_exports(decls: &[Ref<'_, IrDecl>], exports: &[(Ref<'_, lean_rt::views::Name>, String)]) -> Result<String, String> {
     let heads: FxHashMap<NameKey, DeclHead> = decls.iter().map(|&d| {
         let h = decode_head(d);
         (NameKey(h.name()), h)
@@ -2126,11 +2126,11 @@ pub fn emit_exports(decls: &[Ref<'_, IrDecl>], exports: &[(O, String)]) -> Resul
     };
     let mut out = String::from("declare i64 @leap_call_export(ptr, ptr, i32)\n");
     for (i, (decl, sym)) in exports.iter().enumerate() {
-        let what = || format!("@[export {sym}] {}", name_string(*decl));
-        let head = heads.get(&NameKey(*decl)).ok_or_else(|| format!("{} has no IR declaration", what()))?;
+        let what = || format!("@[export {sym}] {}", lean_rt::name::to_string(*decl));
+        let head = heads.get(&NameKey::of(*decl)).ok_or_else(|| format!("{} has no IR declaration", what()))?;
         let ret = c_ty(head.ret).map_err(|t| format!("{} returns a {t}", what()))?;
         let params = head.params.iter().map(|p| c_ty(p.ty)).collect::<Result<Vec<_>, _>>().map_err(|t| format!("{} takes a {t}", what()))?;
-        let name = encode_raw_name(*decl);
+        let name = encode_name(*decl);
         let _ = writeln!(out, "@export.{i} = private unnamed_addr constant [{} x i8] c\"{}\"", name.len(), bytes_lit(&name));
         let ps: Vec<String> = params.iter().enumerate().map(|(j, t)| format!("{t} %a{j}")).collect();
         let _ = writeln!(out, "define {ret} @\"{}\"({}) {{", bytes_lit(sym.as_bytes()), ps.join(", "));

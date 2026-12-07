@@ -425,14 +425,11 @@ mod tests {
     /// An image as stock writes it: a constructor holding a string, an array of a boxed scalar and the string again,
     /// and a scalar array.
     fn image() -> Vec<u8> {
-        let s = mk_string("Nat.succ_le ∀");
-        inc(s);
-        let array = crate::prims::array::mk_array(&[bx(7), s]);
-        let bytes = crate::prims::string::mk_byte_array(&[1, 2, 3]);
-        let root = unsafe { alloc_ctor(1, 3, 0) };
-        unsafe { ctor_set(root, 0, s); ctor_set(root, 1, array); ctor_set(root, 2, bytes); }
-        let mut out = crate::region::compact(root, 0x7a00_0000_0000, &mut |_| Err("no externals".into())).unwrap().bytes;
-        dec(root);
+        let s = Obj::string("Nat.succ_le ∀");
+        let array = Obj::array([Obj::scalar(7), s.clone()].into_iter());
+        let bytes = Obj::<crate::containers::ByteArray>::of_slice(&[1, 2, 3]).erase();
+        let root = Obj::ctor(1, [s, array, bytes], 0);
+        let mut out = crate::region::compact(root.borrow(), 0x7a00_0000_0000, &mut |_| Err("no externals".into())).unwrap().bytes;
         out[6] = GMP;
         out[40..80].copy_from_slice(TOOLCHAIN.githash.as_bytes());
         out

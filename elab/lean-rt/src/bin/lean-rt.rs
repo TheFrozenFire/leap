@@ -11,13 +11,13 @@ use lean_rt::views::IrDeclView;
 struct NoHost;
 impl lean_rt::interp::Host for NoHost {
     fn can_hold_local_handles(&self) -> bool { false }
-    fn ext_tag(_: &mut lean_rt::interp::Rt<Self>, _: O) -> lean_rt::interp::R<usize> {
+    fn ext_tag(_: &mut lean_rt::interp::Rt<Self>, _: Ref<'_>) -> lean_rt::interp::R<usize> {
         lean_rt::interp::trap("external object")
     }
-    fn ext_proj(_: &mut lean_rt::interp::Rt<Self>, _: O, _: usize) -> lean_rt::interp::R<O> {
+    fn ext_proj<'a>(_: &mut lean_rt::interp::Rt<Self>, _: Ref<'a>, _: usize) -> lean_rt::interp::R<Ref<'a>> {
         lean_rt::interp::trap("external object")
     }
-    fn ext_sproj(_: &mut lean_rt::interp::Rt<Self>, _: O, _: usize, _: usize) -> lean_rt::interp::R<u64> {
+    fn ext_sproj(_: &mut lean_rt::interp::Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> lean_rt::interp::R<u64> {
         lean_rt::interp::trap("external object")
     }
 }

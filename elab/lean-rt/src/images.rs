@@ -462,7 +462,7 @@ mod tests {
         let entries = Obj::array([Obj::ctor(0, [extension, value], 0)].into_iter());
         let root = Obj::ctor(0, [empty(), empty(), empty(), empty(), entries], 1);
         for (i, ext) in ["ir.sig", "ir", "olean", "olean.server", "olean.private"].into_iter().enumerate() {
-            let region = region::compact(root.borrow().raw(), 0x5a76_0000_0000 + i * 4096, &mut |_| unreachable!()).unwrap();
+            let region = region::compact(root.borrow(), 0x5a76_0000_0000 + i * 4096, &mut |_| unreachable!()).unwrap();
             std::fs::write(dir.join(format!("Fixture.{ext}")), region.bytes).unwrap();
         }
         let module = Obj::<crate::views::Name>::of_str("Fixture").persist();

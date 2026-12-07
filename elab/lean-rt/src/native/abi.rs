@@ -632,14 +632,14 @@ pub(super) unsafe extern "C" fn n_free_cell(o: u64) {
 pub(super) unsafe extern "C" fn n_ext_tag<H: Host>(ctx: *mut NativeCtx, o: Ref<'_>) -> u64 {
     // SAFETY: native code's context.
     let rt = unsafe { rt::<H>(ctx) };
-    let r = H::ext_tag(rt, o.raw()).map(|t| t as u64);
+    let r = H::ext_tag(rt, o).map(|t| t as u64);
     ok(rt, ctx, r)
 }
 
 pub(super) unsafe extern "C" fn n_ext_proj<H: Host>(ctx: *mut NativeCtx, o: Ref<'_>, i: u64) -> u64 {
     // SAFETY: native code's context.
     let rt = unsafe { rt::<H>(ctx) };
-    let r = H::ext_proj(rt, o.raw(), i as usize).map(|v| v as u64);
+    let r = H::ext_proj(rt, o, i as usize).map(|v| v.addr() as u64);
     ok(rt, ctx, r)
 }
 
@@ -654,7 +654,7 @@ pub(super) unsafe extern "C" fn n_expr_app<H: Host>(ctx: *mut NativeCtx, f: Obj,
 pub(super) unsafe extern "C" fn n_ext_sproj<H: Host>(ctx: *mut NativeCtx, o: Ref<'_>, n: u64, off: u64) -> u64 {
     // SAFETY: native code's context.
     let rt = unsafe { rt::<H>(ctx) };
-    let r = H::ext_sproj(rt, o.raw(), n as usize, off as usize);
+    let r = H::ext_sproj(rt, o, n as usize, off as usize);
     ok(rt, ctx, r)
 }
 

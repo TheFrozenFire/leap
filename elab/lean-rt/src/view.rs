@@ -87,13 +87,13 @@ impl<'a, T> Ref<'a, T> {
     /// The constructor index of a value of a hosted type (the interpreter's `case`).
     #[inline(always)]
     pub(crate) fn hosted_tag<H: Host>(self, rt: &mut Rt<H>) -> R<usize> {
-        if self.is_external() { H::ext_tag(rt, self.raw()) } else { Ok(self.obj_tag()) }
+        if self.is_external() { H::ext_tag(rt, self.erase()) } else { Ok(self.obj_tag()) }
     }
     /// [`Ref::obj_field`] of a value of a hosted type.
     #[inline(always)]
     pub(crate) unsafe fn hosted_field<F, H: Host>(self, rt: &mut Rt<H>, cidx: u8, size: usize, i: usize) -> R<Ref<'a, F>> {
         if self.is_external() {
-            return H::ext_proj(rt, self.raw(), i).map(|f| unsafe { Ref::from_raw(f).cast() });
+            return H::ext_proj(rt, self.erase(), i).map(|f| unsafe { f.cast() });
         }
         Ok(unsafe { self.obj_field(cidx, size, i) })
     }
@@ -101,7 +101,7 @@ impl<'a, T> Ref<'a, T> {
     #[inline(always)]
     pub(crate) unsafe fn hosted_scalar<S: Scalar, H: Host>(self, rt: &mut Rt<H>, cidx: u8, size: usize, n: usize, off: usize) -> R<S> {
         if self.is_external() {
-            return H::ext_sproj(rt, self.raw(), n, off).map(S::from_word);
+            return H::ext_sproj(rt, self.erase(), n, off).map(S::from_word);
         }
         Ok(unsafe { self.scalar_at(cidx, size, n, off) })
     }
@@ -456,10 +456,7 @@ impl<'a, T> Ref<'a, StRef<T>> {
 
     /// The native context the cell belongs to ([`crate::interp::Host::cell_context`]).
     pub fn cell_context(self) -> usize {
-        let cell = self.raw();
-        assert!(!is_scalar(cell), "a cell view of another value");
-        // SAFETY: a cell's context word.
-        unsafe { cell_context(cell) }
+        self.erase().cell_context()
     }
 
     /// Replace the cell's value, taking ownership of the reference the cell held.

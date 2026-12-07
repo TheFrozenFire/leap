@@ -601,13 +601,13 @@ pub trait Host: Sized {
     /// taken from it, which may since have been freed (a scalar when there is neither). A host reads `previous` only
     /// once it has certified it itself: its address alone vouches for nothing.
     fn retain_cell_value(_: &mut Rt<Self>, value: Ref<'_>, _previous: usize) -> R<Obj> { Ok(value.to_owned()) }
-    fn ext_tag(rt: &mut Rt<Self>, o: O) -> R<usize>;
+    fn ext_tag(rt: &mut Rt<Self>, o: Ref<'_>) -> R<usize>;
     /// Field `i` of an external object, as a value the object keeps alive.
-    fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> R<O>;
+    fn ext_proj<'a>(rt: &mut Rt<Self>, o: Ref<'a>, i: usize) -> R<Ref<'a>>;
     /// The scalar at `sproj[n, off]` of an external object.
-    fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> R<u64>;
+    fn ext_sproj(rt: &mut Rt<Self>, o: Ref<'_>, n: usize, off: usize) -> R<u64>;
     /// The plain Lean value (owned) external object `o` stands for, as a compacted region stores it.
-    fn ext_value(_: &mut Rt<Self>, _o: O) -> R<O> { trap("an external object has no plain value") }
+    fn ext_value(_: &mut Rt<Self>, _o: Ref<'_>) -> R<Obj> { trap("an external object has no plain value") }
     /// The host's state of a task the running one creates now, which runs later on a fiber of its own and starts
     /// from this state ([`Host::switch_task`]'s `into` when it first runs), as its Lean closure starts from what its
     /// creator gave it.
@@ -622,28 +622,30 @@ pub trait Host: Sized {
         Ok(false)
     }
     /// Bits 40..64 of `Expr.data`, including variable flags and the loose bound variable range.
-    fn ext_expr_flags(rt: &mut Rt<Self>, o: O) -> R<u64> {
+    fn ext_expr_flags(rt: &mut Rt<Self>, o: Ref<'_>) -> R<u64> {
         Self::ext_sproj(rt, o, 0, 0).map(|data| data & (u64::MAX << 40))
     }
     /// Construct an application on owned expression arguments that include external views.
-    fn ext_expr_app(rt: &mut Rt<Self>, f: O, a: O) -> R<O> { rt.expr_app_object(f, a) }
+    fn ext_expr_app(rt: &mut Rt<Self>, f: Obj, a: Obj) -> R<Obj> {
+        rt.expr_app_object(f.into_raw(), a.into_raw()).map(|o| unsafe { Obj::from_raw(o) })
+    }
     /// An owned application head, optionally looking through metadata on its spine.
-    fn ext_expr_app_fn(rt: &mut Rt<Self>, mut e: O, mdata: bool) -> R<O> {
+    fn ext_expr_app_fn(rt: &mut Rt<Self>, mut e: Ref<'_>, mdata: bool) -> R<Obj> {
         loop {
-            match rt.expr_tag(e)? {
-                5 => e = rt.expr_field(e, 0)?,
-                10 if mdata => e = rt.expr_field(e, 1)?,
-                _ => { inc(e); return Ok(e); }
+            match rt.expr_tag_ref(e)? {
+                5 => e = rt.expr_field_ref(e, 0)?,
+                10 if mdata => e = rt.expr_field_ref(e, 1)?,
+                _ => return Ok(e.to_owned()),
             }
         }
     }
     /// The application spine's length, optionally looking through metadata.
-    fn ext_expr_app_num_args(rt: &mut Rt<Self>, mut e: O, mdata: bool) -> R<usize> {
+    fn ext_expr_app_num_args(rt: &mut Rt<Self>, mut e: Ref<'_>, mdata: bool) -> R<usize> {
         let mut n = 0;
         loop {
-            match rt.expr_tag(e)? {
-                5 => { e = rt.expr_field(e, 0)?; n += 1; }
-                10 if mdata => e = rt.expr_field(e, 1)?,
+            match rt.expr_tag_ref(e)? {
+                5 => { e = rt.expr_field_ref(e, 0)?; n += 1; }
+                10 if mdata => e = rt.expr_field_ref(e, 1)?,
                 _ => return Ok(n),
             }
         }
@@ -2069,13 +2071,13 @@ impl<H: Host> Rt<H> {
         };
         let ret_obj = self.fns[f as usize].head.as_ref().unwrap().ret.is_obj();
         if ret_obj {
-            if self.host.can_hold_local_handles() && !is_scalar(v as O) && !(v as O).is_null()
-                && !unsafe { is_persistent(v as O) } {
+            if self.host.can_hold_local_handles() && !is_scalar(v as O) && !(v as O).is_null() {
                 // SAFETY: the constant's value, owned.
-                let old = unsafe { Obj::from_raw(v as O) };
-                let lasting = H::retain_cell_value(self, old.borrow(), bx(0) as usize);
-                drop(old);
-                v = lasting?.into_raw() as u64;
+                if let Some(old) = unsafe { (!is_persistent(v as O)).then(|| Obj::from_raw(v as O)) } {
+                    let lasting = H::retain_cell_value(self, old.borrow(), bx(0) as usize);
+                    drop(old);
+                    v = lasting?.into_raw() as u64;
+                }
             }
             mark_persistent(v as O);
         }
@@ -2142,21 +2144,48 @@ impl<H: Host> Rt<H> {
         unsafe { with_vals(fp, a, |vs| self.call(g, vs)) }
     }
 
+    #[inline(always)]
+    fn expr_tag_ref(&mut self, e: Ref<'_>) -> R<usize> {
+        if e.is_external() { H::ext_tag(self, e) } else { Ok(e.obj_tag()) }
+    }
+
+    #[inline(always)]
+    fn expr_field_ref<'a>(&mut self, e: Ref<'a>, i: usize) -> R<Ref<'a>> {
+        if e.is_external() { H::ext_proj(self, e, i) } else { Ok(e.field(i)) }
+    }
+
+    #[inline(always)]
+    unsafe fn ext_tag_raw(&mut self, e: O) -> R<usize> {
+        H::ext_tag(self, unsafe { Ref::from_raw(e) })
+    }
+
+    #[inline(always)]
+    unsafe fn ext_proj_raw(&mut self, e: O, i: usize) -> R<O> {
+        H::ext_proj(self, unsafe { Ref::from_raw(e) }, i).map(Ref::raw)
+    }
+
+    #[inline(always)]
+    unsafe fn ext_sproj_raw(&mut self, e: O, n: usize, off: usize) -> R<u64> {
+        H::ext_sproj(self, unsafe { Ref::from_raw(e) }, n, off)
+    }
+
     fn expr_tag(&mut self, e: O) -> R<usize> {
-        if unsafe { tag(e) } == EXTERNAL { H::ext_tag(self, e) } else { Ok(unsafe { tag(e) } as usize) }
+        unsafe { if tag(e) == EXTERNAL { self.ext_tag_raw(e) } else { Ok(tag(e) as usize) } }
     }
 
     fn expr_field(&mut self, e: O, i: usize) -> R<O> {
-        if unsafe { tag(e) } == EXTERNAL { H::ext_proj(self, e, i) } else { Ok(unsafe { ctor_get(e, i) }) }
+        unsafe { if tag(e) == EXTERNAL { self.ext_proj_raw(e, i) } else { Ok(ctor_get(e, i)) } }
     }
 
     fn expr_app_fn(&mut self, mut e: O, mdata: bool) -> R<O> {
         loop {
-            if unsafe { tag(e) } == EXTERNAL { return H::ext_expr_app_fn(self, e, mdata); }
-            match unsafe { tag(e) } {
-                5 => e = self.expr_field(e, 0)?,
-                10 if mdata => e = self.expr_field(e, 1)?,
-                _ => { inc(e); return Ok(e); }
+            unsafe {
+                if tag(e) == EXTERNAL { return H::ext_expr_app_fn(self, Ref::from_raw(e), mdata).map(Obj::into_raw); }
+                match tag(e) {
+                    5 => e = self.expr_field(e, 0)?,
+                    10 if mdata => e = self.expr_field(e, 1)?,
+                    _ => { inc(e); return Ok(e); }
+                }
             }
         }
     }
@@ -2169,26 +2198,32 @@ impl<H: Host> Rt<H> {
     fn expr_app_num_args(&mut self, mut e: O, mdata: bool) -> R<O> {
         let mut n = 0;
         loop {
-            if unsafe { tag(e) } == EXTERNAL { return Ok(bx(n + H::ext_expr_app_num_args(self, e, mdata)?)); }
-            match unsafe { tag(e) } {
-                5 => { e = self.expr_field(e, 0)?; n += 1; }
-                10 if mdata => e = self.expr_field(e, 1)?,
-                _ => return Ok(bx(n)),
+            unsafe {
+                if tag(e) == EXTERNAL { return Ok(bx(n + H::ext_expr_app_num_args(self, Ref::from_raw(e), mdata)?)); }
+                match tag(e) {
+                    5 => { e = self.expr_field(e, 0)?; n += 1; }
+                    10 if mdata => e = self.expr_field(e, 1)?,
+                    _ => return Ok(bx(n)),
+                }
             }
         }
     }
 
     fn expr_data(&mut self, e: O) -> R<u64> {
-        if unsafe { tag(e) } == EXTERNAL { H::ext_sproj(self, e, 0, 0) } else { Ok(unsafe { *(ctor_scalar(e, ctor_num_objs(e), 0) as *const u64) }) }
+        unsafe { if tag(e) == EXTERNAL { self.ext_sproj_raw(e, 0, 0) } else { Ok(*(ctor_scalar(e, ctor_num_objs(e), 0) as *const u64)) } }
     }
 
     fn expr_flags(&mut self, e: O) -> R<u64> {
-        if unsafe { tag(e) } == EXTERNAL { H::ext_expr_flags(self, e) } else { self.expr_data(e) }
+        unsafe { if tag(e) == EXTERNAL { H::ext_expr_flags(self, Ref::from_raw(e)) } else { self.expr_data(e) } }
     }
 
     /// `Expr.app._override` on owned arguments, including the computed field in `Lean/Expr.lean`.
     pub fn expr_app(&mut self, f: O, a: O) -> R<O> {
-        if unsafe { tag(f) == EXTERNAL || tag(a) == EXTERNAL } { return H::ext_expr_app(self, f, a); }
+        unsafe {
+            if tag(f) == EXTERNAL || tag(a) == EXTERNAL {
+                return H::ext_expr_app(self, Obj::from_raw(f), Obj::from_raw(a)).map(Obj::into_raw);
+            }
+        }
         self.expr_app_object(f, a)
     }
 
@@ -2430,15 +2465,15 @@ impl<H: Host> Rt<H> {
                 }
                 Op::Proj { x, i, y } => {
                     let o = rd!(y);
-                    let v = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, o, i as usize)? } else { ctor_get(o, i as usize) } };
+                    let v = unsafe { if tag(o) == EXTERNAL { self.ext_proj_raw(o, i as usize)? } else { ctor_get(o, i as usize) } };
                     wr!(x, v as u64);
                 }
                 Op::ProjPair { first: [x, i, y], second: [next, j, z] } => {
                     let o = rd!(y);
-                    let value = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, o, i as usize)? } else { ctor_get(o, i as usize) } };
+                    let value = unsafe { if tag(o) == EXTERNAL { self.ext_proj_raw(o, i as usize)? } else { ctor_get(o, i as usize) } };
                     wr!(x, value as u64);
                     let o = rd!(z);
-                    let value = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, o, j as usize)? } else { ctor_get(o, j as usize) } };
+                    let value = unsafe { if tag(o) == EXTERNAL { self.ext_proj_raw(o, j as usize)? } else { ctor_get(o, j as usize) } };
                     wr!(next, value as u64);
                 }
                 Op::Inc { x, n } => inc_n(rd!(x), n),
@@ -2455,14 +2490,17 @@ impl<H: Host> Rt<H> {
                 }
                 Op::ProjInc { x, i, y, n } => {
                     let o = rd!(y);
-                    let v = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, o, i as usize)? } else { ctor_get(o, i as usize) } };
+                    let v = unsafe { if tag(o) == EXTERNAL { self.ext_proj_raw(o, i as usize)? } else { ctor_get(o, i as usize) } };
                     inc_n(v, n);
                     wr!(x, v as u64);
                 }
                 Op::TakeProj { x, i, y, n } => {
                     let o = rd!(y);
-                    let external = unsafe { tag(o) } == EXTERNAL;
-                    let v = if external { H::ext_proj(self, o, i as usize)? } else { unsafe { ctor_get(o, i as usize) } };
+                    let (external, v) = unsafe {
+                        let external = tag(o) == EXTERNAL;
+                        let v = if external { self.ext_proj_raw(o, i as usize)? } else { ctor_get(o, i as usize) };
+                        (external, v)
+                    };
                     if !external && unsafe { is_exclusive(o) } {
                         unsafe { ctor_set(o, i as usize, bx(0)); }
                         inc_n(v, n - 1);
@@ -2476,8 +2514,10 @@ impl<H: Host> Rt<H> {
                     let tg = if is_scalar(o) {
                         unbx(o)
                     } else {
-                        let tg = unsafe { tag(o) };
-                        if tg == EXTERNAL { H::ext_tag(self, o)? } else { tg as usize }
+                        unsafe {
+                            let tg = tag(o);
+                            if tg == EXTERNAL { self.ext_tag_raw(o)? } else { tg as usize }
+                        }
                     };
                     let e = unsafe { if tg < len as usize { *tables.add(t as usize + tg) } else { *tables.add((t + len) as usize) } };
                     if e == 0 {
@@ -2659,7 +2699,7 @@ impl<H: Host> Rt<H> {
                     let o = rd!(y);
                     let v = unsafe {
                         if tag(o) == EXTERNAL {
-                            H::ext_sproj(self, o, n as usize, off as usize)?
+                            self.ext_sproj_raw(o, n as usize, off as usize)?
                         } else {
                             let q = ctor_scalar(o, n as usize, off as usize);
                             match sc {
@@ -2890,9 +2930,9 @@ mod tests {
     struct TestHost;
     impl Host for TestHost {
         fn can_hold_local_handles(&self) -> bool { false }
-        fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
-        fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
-        fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
+        fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
+        fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { unreachable!() }
+        fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
     }
 
     /// A child process of [`segmentation_faults_other_than_stack_overflows_take_their_default_action`] runs the scenario
@@ -3370,9 +3410,9 @@ mod tests {
         struct Retaining { calls: usize, fail: bool }
         impl Host for Retaining {
             fn can_hold_local_handles(&self) -> bool { false }
-            fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
-            fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
-            fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
+            fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
+            fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { unreachable!() }
+            fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
             fn cell_context(_: &Rt<Self>) -> &usize { &7 }
             fn retain_cell_value(rt: &mut Rt<Self>, value: Ref<'_>, _previous: usize) -> R<Obj> {
                 rt.host.calls += 1;
@@ -4051,12 +4091,13 @@ mod tests {
         struct ProjectionHost(Vec<usize>);
         impl Host for ProjectionHost {
             fn can_hold_local_handles(&self) -> bool { false }
-            fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
-            fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> R<O> {
+            fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
+            fn ext_proj<'a>(rt: &mut Rt<Self>, o: Ref<'a>, i: usize) -> R<Ref<'a>> {
                 rt.host.0.push(i);
-                unsafe { Ok(ctor_get(external_data(o) as O, i)) }
+                let inner = o.external_word().expect("external").1 as O;
+                Ok(unsafe { Ref::from_raw(inner) }.field(i))
             }
-            fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
+            fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
         }
         for dependent in [false, true] {
             for incremented in [false, true] {
@@ -4775,34 +4816,34 @@ mod tests {
         struct ViewHost;
         impl Host for ViewHost {
             fn can_hold_local_handles(&self) -> bool { false }
-            fn ext_tag(_: &mut Rt<Self>, e: O) -> R<usize> {
-                Ok(unsafe { tag(external_data(e) as O) } as usize)
+            fn ext_tag(_: &mut Rt<Self>, e: Ref<'_>) -> R<usize> {
+                let inner = e.external_word().expect("external").1 as O;
+                Ok(unsafe { Ref::from_raw(inner) }.obj_tag())
             }
-            fn ext_proj(_: &mut Rt<Self>, e: O, i: usize) -> R<O> {
-                Ok(unsafe { ctor_get(external_data(e) as O, i) })
+            fn ext_proj<'a>(_: &mut Rt<Self>, e: Ref<'a>, i: usize) -> R<Ref<'a>> {
+                let inner = e.external_word().expect("external").1 as O;
+                Ok(unsafe { Ref::from_raw(inner) }.field(i))
             }
-            fn ext_sproj(_: &mut Rt<Self>, e: O, _: usize, _: usize) -> R<u64> {
-                let e = unsafe { external_data(e) } as O;
-                Ok(unsafe { *(ctor_scalar(e, ctor_num_objs(e), 0) as *const u64) })
+            fn ext_sproj(_: &mut Rt<Self>, e: Ref<'_>, _: usize, _: usize) -> R<u64> {
+                let inner = e.external_word().expect("external").1 as O;
+                let inner = unsafe { Ref::from_raw(inner) };
+                Ok(inner.scalar_field(inner.num_objs(), 0))
             }
         }
         let mut rt = Rt::new(ViewHost);
-        unsafe {
-            let ty = constant("Nat");
-            let gadget = node(5, &[constant("outParam"), ty]);
-            let view = alloc_external(0, gadget as usize);
-            assert_eq!(rt.cleanup_annotations(view).unwrap(), ty);
-            let handle = alloc_external(0, ty as usize);
-            let arg = constant("Nat.zero");
-            let before = heartbeats();
-            let app = rt.expr_app(handle, arg).unwrap();
-            assert_eq!(heartbeats() - before, 1);
-            assert_eq!(ctor_get(app, 0), handle);
-            assert_eq!(ctor_get(app, 1), arg);
-            dec(app);
-            dec(gadget);
-            dec(ty);
-        }
+        let ty = unsafe { Obj::from_raw(constant("Nat")) };
+        let out_param = unsafe { Obj::from_raw(constant("outParam")) };
+        let gadget = unsafe { Obj::from_raw(node(5, &[out_param.into_raw(), ty.clone().into_raw()])) };
+        let view = Obj::external_word(0, gadget.borrow().addr());
+        assert_eq!(rt.cleanup_annotations(view.borrow().raw()).unwrap(), ty.borrow().raw());
+        let handle = Obj::external_word(0, ty.borrow().addr());
+        let arg = unsafe { Obj::from_raw(constant("Nat.zero")) };
+        let before = heartbeats();
+        let app = unsafe { Obj::from_raw(rt.expr_app(handle.clone().into_raw(), arg.clone().into_raw()).unwrap()) };
+        assert_eq!(heartbeats() - before, 1);
+        assert!(app.borrow().field(0).same(handle.borrow()));
+        assert!(app.borrow().field(1).same(arg.borrow()));
+        drop((app, handle, arg, view, gadget, ty));
     }
 
     #[test]
@@ -4849,11 +4890,18 @@ mod tests {
         struct ViewHost;
         impl Host for ViewHost {
             fn can_hold_local_handles(&self) -> bool { false }
-            fn ext_tag(_: &mut Rt<Self>, e: O) -> R<usize> { Ok(unsafe { tag(external_data(e) as O) } as usize) }
-            fn ext_proj(_: &mut Rt<Self>, e: O, i: usize) -> R<O> { Ok(unsafe { ctor_get(external_data(e) as O, i) }) }
-            fn ext_sproj(_: &mut Rt<Self>, e: O, _: usize, _: usize) -> R<u64> {
-                let e = unsafe { external_data(e) } as O;
-                Ok(unsafe { *(ctor_scalar(e, ctor_num_objs(e), 0) as *const u64) })
+            fn ext_tag(_: &mut Rt<Self>, e: Ref<'_>) -> R<usize> {
+                let inner = e.external_word().expect("external").1 as O;
+                Ok(unsafe { Ref::from_raw(inner) }.obj_tag())
+            }
+            fn ext_proj<'a>(_: &mut Rt<Self>, e: Ref<'a>, i: usize) -> R<Ref<'a>> {
+                let inner = e.external_word().expect("external").1 as O;
+                Ok(unsafe { Ref::from_raw(inner) }.field(i))
+            }
+            fn ext_sproj(_: &mut Rt<Self>, e: Ref<'_>, _: usize, _: usize) -> R<u64> {
+                let inner = e.external_word().expect("external").1 as O;
+                let inner = unsafe { Ref::from_raw(inner) };
+                Ok(inner.scalar_field(inner.num_objs(), 0))
             }
         }
         let mut rt = Rt::new(ViewHost);
