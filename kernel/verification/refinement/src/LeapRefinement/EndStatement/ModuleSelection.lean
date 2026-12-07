@@ -111,29 +111,29 @@ def ExactProductAt {LaterOp : Type → Type} {p : EndPrefix LaterOp} (fullInd : 
 /-- A finite list of dependency packages, each a source for a qualified section. -/
 abbrev DependencyPackages : Type := List (ModuleWire.SectionId × SectionSource)
 
-/-- `realizesDependencyCut packages S` (L3): the source's dependency cut is a sequence of items pushed on a fresh
-root; its prefix worlds run from the common seed (`freshT`) to the source's first prefix world; each item is a
+/-- `realizesDependencyCut packages S` (L3): the source's dependency cut is a sequence of replay items pushed on a
+fresh root; its prefix worlds run from the common seed (`freshT`) to the source's first prefix world; each item is a
 retained step between consecutive worlds; each replayed item has a morphism from the package of its section into
 the world after it, which places every address of the item, at the item's row; and the dependency addresses are
 exactly the addresses of the items, each at its row's placement with its row. -/
 structure DependencyRealization (fullInd : Bool) (C : CaptureData Nat) (packages : DependencyPackages)
     (S : SectionSource) where
   epoch : Nat
-  items : List (ModuleItem Nat)
-  cut : S.dependencyCut = items.foldl ModuleCut.push (.fresh epoch)
+  items : List (ReplayBlock Nat)
+  cut : S.dependencyCut = items.foldl (fun h b => h.push (.replay b)) (.fresh epoch)
   worlds : Fin (items.length + 1) → TWorld
   first : worlds 0 = freshT
   last : worlds (Fin.last items.length) = S.prefixes.atPrefix 0
   steps : ∀ j : Fin items.length,
-    StepR fullInd C ((items.take j).foldl ModuleCut.push (.fresh epoch)) items[j] (worlds j.castSucc) (worlds j.succ)
-  packaged : ∀ (j : Fin items.length) (b : ReplayBlock Nat), items[j] = .replay b →
-    ∃ (P : SectionSource) (φ : Placement → Placement), (b.sectionId, P) ∈ packages ∧
+    StepR fullInd C ((items.take j).foldl (fun h b => h.push (.replay b)) (.fresh epoch)) (.replay items[j])
+      (worlds j.castSucc) (worlds j.succ)
+  packaged : ∀ j : Fin items.length,
+    ∃ (P : SectionSource) (φ : Placement → Placement), (items[j].sectionId, P) ∈ packages ∧
       Nonempty (WMor P.world (worlds j.succ) φ) ∧
-      ∀ r ∈ b.rows, ∃ o, P.sourcePlacement r.address = some o ∧ φ o = r.atReceiver
-  depRows : ∀ x, x ∈ S.depDomain ↔ ∃ (j : Fin items.length) (b : ReplayBlock Nat) (r : ReplayRow Nat),
-    items[j] = .replay b ∧ r ∈ b.rows ∧ r.address = x
-  depPlaced : ∀ (j : Fin items.length) (b : ReplayBlock Nat) (r : ReplayRow Nat), items[j] = .replay b →
-    r ∈ b.rows → S.sourcePlacement r.address = some r.atReceiver ∧
+      ∀ r ∈ items[j].rows, ∃ o, P.sourcePlacement r.address = some o ∧ φ o = r.atReceiver
+  depRows : ∀ x, x ∈ S.depDomain ↔ ∃ (j : Fin items.length) (r : ReplayRow Nat), r ∈ items[j].rows ∧ r.address = x
+  depPlaced : ∀ (j : Fin items.length) (r : ReplayRow Nat), r ∈ items[j].rows →
+    S.sourcePlacement r.address = some r.atReceiver ∧
       ∃ sr, S.atRow r.address = some sr ∧ sr.occ = r.atReceiver ∧ sr.row = r.installed
 
 /-- A source's own dependency packages: every package of the list, and the source itself, realizes its dependency
