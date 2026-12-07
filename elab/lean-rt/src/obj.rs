@@ -3221,3 +3221,188 @@ impl Drop for ExternalEntry {
         dec(self.ptr());
     }
 }
+
+/// The state of a task: whether it completed, and whether its result was converted ([`Ref::convert_task_result`]) and
+/// is stable.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TaskState {
+    pub completed: bool,
+    pub converted: bool,
+    pub stable: bool,
+    pub owner: usize,
+}
+
+impl Ref<'_> {
+    /// A mutable cell's value and function (an `ST.Ref`'s or an unevaluated thunk's), owned, when no other thread
+    /// shares the cell; `None` for another value.
+    pub fn cell_contents(self) -> Option<(Obj, Obj)> {
+        if !matches!(self.object_kind(), ObjKind::Ref | ObjKind::Thunk) || self.ref_count() <= 0 { return None; }
+        // SAFETY: an unshared cell's two slots, read on its thread.
+        let (v, f) = unsafe { (*cell_val(self.0), *cell_fun(self.0)) };
+        inc(v);
+        inc(f);
+        Some((Obj(v, std::marker::PhantomData), Obj(f, std::marker::PhantomData)))
+    }
+    /// Let the unshared cell escape its context ([`ESCAPED_CONTEXT`]), its value and function `value` and `fun` from
+    /// now on.
+    pub fn escape_cell(self, value: Obj, fun: Obj) {
+        assert!(matches!(self.object_kind(), ObjKind::Ref | ObjKind::Thunk) && self.ref_count() > 0, "an unshared cell");
+        // SAFETY: an unshared cell, written on its thread; what it held was lent only as owned copies
+        // ([`Ref::cell_contents`]).
+        unsafe {
+            set_cell_context(self.0, ESCAPED_CONTEXT);
+            for (slot, new) in [cell_val(self.0), cell_fun(self.0)].into_iter().zip([value, fun]) {
+                let old = std::mem::replace(&mut *slot, new.into_raw());
+                dec(old);
+            }
+        }
+    }
+    /// The task a promise resolves.
+    pub fn promise_task(self) -> Obj {
+        assert!(matches!(self.object_kind(), ObjKind::Promise), "a promise");
+        // SAFETY: a promise's task slot, set for the promise's life.
+        let t = unsafe { *cell_val(self.0) };
+        inc(t);
+        Obj(t, std::marker::PhantomData)
+    }
+    /// A task's state.
+    pub fn task_state(self) -> TaskState {
+        assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
+        // SAFETY: a task's result slot and flags, read atomically.
+        unsafe {
+            TaskState { completed: !task_result(self.0).is_null(), converted: task_result_converted(self.0),
+                stable: task_result_stable(self.0), owner: task_owner(self.0) }
+        }
+    }
+    /// A completed task's result, owned.
+    pub fn task_result_owned(self) -> Option<Obj> {
+        assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
+        // SAFETY: a task's result slot, read atomically; a completed task keeps its result until it is converted.
+        let r = unsafe { task_result(self.0) };
+        (!r.is_null()).then(|| { inc(r); Obj(r, std::marker::PhantomData) })
+    }
+    /// Replace the result of the completed, unconverted task of runtime `owner` (its only writer) with its conversion
+    /// `value`, stable or not: the result is lent only as owned copies ([`Ref::task_result_owned`]).
+    pub fn convert_task_result(self, owner: usize, value: Obj, stable: bool) {
+        assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
+        // SAFETY: a completed task this runtime owns, its result converted once (checked inside).
+        unsafe { task_convert_local_result(self.0, owner, value.borrow().0, stable) };
+    }
+}
+
+/// A new compound object of another's shape (a constructor's tag, size and scalars, an array's size, a closure's
+/// function and arity) whose object fields are set one by one ([`Shell::set`]), each a scalar until then: the shell can
+/// be shared while it is filled (a cycle through a mutable cell refers to it), and setting a field never releases an
+/// object another holder may be reading.
+pub struct Shell(Obj);
+
+impl Shell {
+    /// A shell of `r`'s shape, a constructor with object fields, an array or a closure.
+    pub fn of(r: Ref<'_>) -> Shell {
+        let o = r.0;
+        // SAFETY: a fresh object of `o`'s kind and size, its object fields scalars.
+        let copy = unsafe {
+            match r.object_kind() {
+                ObjKind::Ctor(_) => {
+                    let copy = copy_ctor(o);
+                    for i in 0..ctor_num_objs(copy) { dec(ctor_get(copy, i)); ctor_set(copy, i, bx(0)); }
+                    copy
+                }
+                ObjKind::Array => {
+                    let n = array_size(o);
+                    let copy = alloc_array(n, n);
+                    for i in 0..n { *array_data(copy).add(i) = bx(0); }
+                    copy
+                }
+                ObjKind::Closure => {
+                    let copy = alloc_closure(closure_fun(o), closure_arity(o) as u16, closure_fixed(o) as u16);
+                    for i in 0..closure_fixed(o) { *closure_args(copy).add(i) = bx(0); }
+                    copy
+                }
+                k => misuse(&format!("a shell of {k:?}"), o),
+            }
+        };
+        Shell(Obj(copy, std::marker::PhantomData))
+    }
+    /// A reference to the shell, for holders that refer to it while it is filled.
+    pub fn object(&self) -> Obj {
+        self.0.clone()
+    }
+    /// Set object field `i` (a constructor's, an array element, a closure's argument), a scalar until now, to `v`.
+    pub fn set(&mut self, i: usize, v: Obj) {
+        let o = self.0.0;
+        // SAFETY: field `i` of the shell, within its size, a scalar so far: no object is released.
+        unsafe {
+            let slot = match self.0.borrow().object_kind() {
+                ObjKind::Ctor(_) => { assert!(i < ctor_num_objs(o)); ctor_objs(o).add(i) }
+                ObjKind::Array => { assert!(i < array_size(o)); array_data(o).add(i) }
+                _ => { assert!(i < closure_fixed(o)); closure_args(o).add(i) }
+            };
+            assert!(is_scalar(*slot), "a shell's field is set once");
+            *slot = v.into_raw();
+        }
+    }
+    /// The filled object.
+    pub fn finish(self) -> Obj {
+        self.0
+    }
+}
+
+/// References kept until the holder is dropped: what it holds stays alive as long as it, and so does what that holds
+/// through immutable edges (a held object has an owner besides the holder, so no code updates it in place), so both
+/// are borrowed for the holder's lifetime. Each object is held once ([`Holder::hold`]).
+#[derive(Default)]
+pub struct Holder {
+    held: std::cell::RefCell<rustc_hash::FxHashMap<usize, Obj>>,
+}
+
+impl Holder {
+    /// `o`, held from now on (once, however often it is given).
+    pub fn hold<'s>(&'s self, o: Ref<'_>) -> Ref<'s> {
+        if !o.is_scalar() {
+            self.held.borrow_mut().entry(o.0 as usize).or_insert_with(|| o.to_owned());
+        }
+        Ref(o.0, std::marker::PhantomData)
+    }
+    /// `o`, which the holder takes over (or drops, when it holds the object already).
+    pub fn keep<'s>(&'s self, o: Obj) -> Ref<'s> {
+        let r = o.0;
+        if !is_scalar(r) {
+            self.held.borrow_mut().entry(r as usize).or_insert(o);
+        }
+        Ref(r, std::marker::PhantomData)
+    }
+    /// Whether the holder holds `o`.
+    pub fn holds(&self, o: Ref<'_>) -> bool {
+        self.held.borrow().contains_key(&(o.0 as usize))
+    }
+}
+
+impl Obj {
+    /// A new mutable cell (`ST.Ref`) of value `value`.
+    pub fn new_cell(value: Obj) -> Obj {
+        // SAFETY: a fresh cell, which takes the value over.
+        Obj(unsafe { alloc_cell(REF, value.into_raw(), bx(0)) }, std::marker::PhantomData)
+    }
+}
+
+impl Ref<'_> {
+    /// Set the unshared cell's value to `value` (`ST.Ref.set`); what it held was lent only as owned copies.
+    pub fn set_cell(self, value: Obj) {
+        assert!(matches!(self.object_kind(), ObjKind::Ref) && self.ref_count() > 0, "an unshared cell");
+        // SAFETY: an unshared cell's value slot, written on its thread.
+        unsafe { dec(std::mem::replace(&mut *cell_val(self.0), value.into_raw())) };
+    }
+    /// A cell's context (`set_cell_context`).
+    pub fn cell_context(self) -> usize {
+        assert!(matches!(self.object_kind(), ObjKind::Ref | ObjKind::Thunk | ObjKind::Promise | ObjKind::Task), "a cell");
+        // SAFETY: a cell's context word.
+        unsafe { cell_context(self.0) }
+    }
+    /// Set an unshared cell's context to `context`.
+    pub fn set_cell_context(self, context: usize) {
+        assert!(matches!(self.object_kind(), ObjKind::Ref | ObjKind::Thunk) && self.ref_count() > 0, "an unshared cell");
+        // SAFETY: an unshared cell's context word, written on its thread.
+        unsafe { set_cell_context(self.0, context) };
+    }
+}

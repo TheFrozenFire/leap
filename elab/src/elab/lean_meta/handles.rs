@@ -11,6 +11,7 @@
 //! Handles of persistent store terms are cached while referenced by Lean values. Declaration-local handles are reference counted;
 //! the cache owns one reference and releases unused handles and their projected fields during the declaration.
 //! Handles still referenced when the declaration ends are marked dead, so that a stale use traps.
+#![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::MetaHost;
 mod own;
@@ -36,12 +37,6 @@ pub const K_DEAD: usize = 99;
 /// stands for without the table that made it.
 fn handle_word(kind: usize, owner: u8, id: u32) -> usize {
     kind | (owner as usize) << 8 | (id as usize) << 32
-}
-
-/// The kind of external object `o`: a handle's without its owner and store id.
-#[inline]
-pub(super) unsafe fn handle_kind(o: O) -> usize {
-    unsafe { external_kind(o) & 0xff }
 }
 
 /// Where a handle's term lives: a slot of the current declaration's or a shared one.

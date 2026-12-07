@@ -7560,7 +7560,8 @@ lean_rt::prim! {
 }
 
 /// Materialize handles in an extension version retained by a realization result.
-pub(crate) fn own_extension_version<C: Core>(rt: &mut Rt<H<C>>, objects: &mut super::handles::Objects, ext: O) -> R<()> {
+pub(crate) fn own_extension_version<C: Core>(rt: &mut Rt<H<C>>, objects: &mut super::handles::Objects, ext: Ref<'_>) -> R<()> {
+    let ext = ext.raw();
     let version = exts_version(ext)?;
     if version == 0 || version & (1 << 63) != 0 || objects.owned_versions.contains_key(&version)
         || !objects.versions.insert(version) { return Ok(()); }
