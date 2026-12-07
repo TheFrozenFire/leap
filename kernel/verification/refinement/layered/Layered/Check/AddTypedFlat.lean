@@ -116,7 +116,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
       nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE ∧
       (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
       HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧
-      (DepClosed input → Layered.Session.LiteralAdmission out → GenerateNestedRows →
+      (DepClosed input → Layered.Session.LiteralAdmission out → GenerateNestedOK →
         (∀ c ∈ ctors.val, c.d.name ∈ inds.val.flatMap (·.ctors.val)) →
         (inds.val.flatMap (·.ctors.val)).length = ctors.val.length →
         (∀ c ∈ ctors.val, ∃ x ∈ inds.val, x.d.name = c.induct) → DeclsClosed out.t out.env) ∧
@@ -124,9 +124,10 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
         BlockRows rows R (blockNames inds.val ctors.val ([]) ++ recnames.val) ∧
         (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
           (input.recording_deps = false → out.dep_graph.owner = input.dep_graph.owner))) := by
-  obtain ⟨recorded, hrec, hrecE, -, -, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested, res, ils,
-    i0, hi0, hcI, hcC, hnd, htk, hfI, hfC, hlenR, hrnF, ht3, -, hnx3, hE3, hK3, hcache3, hrst3, hsrc3, hflat3, hcur3,
-    hloc3, -, hbase3, hnt3, hrecR, hd3, hok3, hlw3, -, hxN3, hxL3, hres, hgn, hnest, hP, htail, hcalls, -⟩ :=
+  obtain ⟨recorded, hrec, hrecE, hrecN, -, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested, res,
+    ils, i0, hi0, hcI, hcC, hnd, htk, hfI, hfC, hlenR, hrnF, ht3, -, hnx3, hE3, hK3, hcache3, hrst3, hsrc3, hflat3, hcur3,
+    hloc3, hhold3, hbase3, hnt3, hrecR, hd3, hok3, hlw3, hinst3, hxN3, hxL3, hres, hgn, hnest, hP, htail, hcalls,
+    G3, hstI3⟩ :=
     check_block_generated_ok hNP hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks
       base guard hntI hnp h
   refine ⟨recorded, input3, recnames, nst1, inp2, hrec, hres, hnest, fun hmap => ?_⟩
@@ -260,11 +261,11 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
     exact hkeepO n d hd
   -- the declarations stay closed: `validate_all` walks every name of the block, the generated rows name the block,
   -- and the literal support stays spelled
-  have hDC : DepClosed input → Layered.Session.LiteralAdmission out → GenerateNestedRows →
+  have hDC : DepClosed input → Layered.Session.LiteralAdmission out → GenerateNestedOK →
       (∀ c ∈ ctors.val, c.d.name ∈ inds.val.flatMap (·.ctors.val)) →
       (inds.val.flatMap (·.ctors.val)).length = ctors.val.length →
       (∀ c ∈ ctors.val, ∃ x ∈ inds.val, x.d.name = c.induct) → DeclsClosed out.t out.env := by
-    intro hdcI hlitOut hGNR hm hl hlink2
+    intro hdcI hlitOut hGNO hm hl hlink2
     have hlink1 := ordered_ctors_member_link hnd hm hl
     obtain ⟨input1', hfr, hrrn⟩ := hres
     have he1 : input1'.env = input.env := hfr.1.trans hrecE
@@ -281,15 +282,25 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
       intro n hn
       obtain ⟨k, hk⟩ := arenaCell_of_lt hntI.2.1 (by rw [← hntI.2.2.1]; exact hlt n hn)
       exact taken_env hst.1.1 (hst.key_index hntI hk) (htk n hn)
-    have hrecNot : ∀ rn ∈ (alloc.vec.Vec.deref recnames).val, rn ∉ blockNames inds.val ctors.val ([]) := by
+    have hrecNot : ∀ rn ∈ recnames.val, rn ∉ blockNames inds.val ctors.val ([]) := by
       intro rn hrn hb
-      obtain ⟨-, hnh, hnc⟩ := hrnF rn (dR hrn)
+      obtain ⟨-, hnh, hnc⟩ := hrnF rn hrn
       simp only [blockNames, List.map_nil, List.append_nil, List.mem_append, List.mem_map] at hb
       rcases hb with ⟨x, hx, rfl⟩ | ⟨c, hc, rfl⟩
       · exact hnh (by rw [hhdr]; exact List.mem_map_of_mem hx)
       · exact hnc c hc rfl
-    have hnew := hGNR inds ctors input3 out4 (alloc.vec.Vec.deref recnames) _ rows _ (fun x hx => (hfs x hx).1)
-      (fun c hc => (hcfs c hc).1) hlink1 hlink2 htk3 hrecNot hgn hE3.table hEO.table
+    -- the front facts at `input3`: the input's, across recording the package verdicts and reserving the recursor names
+    have hdc3 : DeclsClosed input3.t input3.env :=
+      (DeclsClosed.of_cells hclosed (by rw [ht3]; exact hrecN)).intern hntI hnt3 hst.1.1 hst.2.2.2.1 hst.2.2.2.2
+        hst.2.1
+    have hnew := (hGNO hNP hRA hbv hauth hccr vf inds ctors input3 out4 recnames _ rows kn G3 hok3 hlw3 hinst3 hE3t
+      hnt3 hK3 hcache3 hrst3 hsrc3 hflat3 hcur3 hloc3 hhold3 hbase3 hstI3 hdc3
+      (fun x hx => ⟨(hcI x hx).lt hxN3 hok3.terms.nodesWF, (hfs' x hx).grow hxN3 hntI.1 hnt3.1 hnx3⟩)
+      (fun c hc => ⟨(hcC c hc).lt hxN3 hok3.terms.nodesWF, (hcfs' c hc).1.grow hxN3 hntI.1 hnt3.1 hnx3,
+        (hcfs' c hc).2⟩)
+      (fun c hc x hx => (hfC c hc).1.trans (hfI x hx).1.symm) (fun he => by simp [he] at hi0)
+      (le_of_eq (by rw [hlenR, hhdr, List.length_map])) hrecR htk3 (fun rn hrn => ⟨(hrnF rn hrn).1, hrecNot rn hrn⟩)
+      (fun x hx => (hfs x hx).1) (fun c hc => (hcfs c hc).1) hlink1 hlink2 hgn).1 rows _ hE3.table hEO.table
     have hindMeta : ∀ x ∈ inds.val, x.d.«partial» = false ∧
         (∀ n ∈ x.ctors.val, n ∈ blockNames inds.val ctors.val ([])) ∧
         ∀ n ∈ x.all.val, n ∈ blockNames inds.val ctors.val ([]) := by
@@ -403,7 +414,7 @@ theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
         nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE ∧
         (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
         HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧
-        (DepClosed input → Layered.Session.LiteralAdmission out → GenerateNestedRows → DeclsClosed out.t out.env) ∧
+        (DepClosed input → Layered.Session.LiteralAdmission out → GenerateNestedOK → DeclsClosed out.t out.env) ∧
         ∃ R, EnvOK out.t out.env synthetic.Context.LIVE R ∧
           BlockRows rows R (blockNames inds.val ctors.val ([]) ++ recnames.val) ∧
           (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
@@ -446,7 +457,7 @@ theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
   have hdc1 : DepClosed input → DepClosed input1 := fun hdc =>
     DepClosed.grow hdc hokI hxN (fun n hn => by rw [hinp1]; exact hn) hd1.2.1 hd1.2.2.2 hd1.2.2.1
   refine ⟨hokO, hlwO, hinstO, hxN.trans hxNO, hxL.trans hxLO, hnmO, hntO, hknO, hstO, hholdO,
-    fun hdc hlit hGNR => hdcO' (hdc1 hdc) hlit hGNR hlink1 hlen1 hlink2, R, hEO, hrowsO, fun hdc => ?_⟩
+    fun hdc hlit hGNO => hdcO' (hdc1 hdc) hlit hGNO hlink1 hlen1 hlink2, R, hEO, hrowsO, fun hdc => ?_⟩
   obtain ⟨hdcO, hrO, hoO⟩ := hdepO (hdc1 hdc)
   exact ⟨hdcO, hrO.trans hd1.2.1, fun h0 => (hoO (hd1.2.1.trans h0)).trans hd1.2.2.2⟩
 
