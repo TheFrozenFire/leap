@@ -13,10 +13,11 @@ Existing Lean definitions and theorems are cited with their file and line on pro
 
 ## 0. Findings (where handle checks stop, and the exact minimal premises)
 
-1. **Finding F1 — Core evaluation already preserves `out.t = en.t` unconditionally; all `Engine` term-store writes live in `export_level`, `quote`/`read_back`, and `diagnostic::verdict` (the `Err` path).**
-   - Every function in the core NbE evaluator mutual fixpoint (`Proof.Core.functions`: `eval`, `whnf`, `infer`, `conv`, `apply`, `project`, `iota`, `unfold`, `value_type`, `is_prop_type`, `conv_types`, `sort_level`, `check_telescope`, `check_value`, etc.) never mutates `en.t`: `Layered/Nbe/Physical/EngineTermsFrame.lean:672-707` already proves `output.t = input.t` with **zero premises**.
+1. **Finding F1 — Core evaluation already preserves `out.t = en.t` unconditionally; all `Engine` term-store writes live in `export_level`, `quote`/`read_back`, `diagnostic::verdict` (the `Err` path), and `native::verify`.**
+   - Every function in the core NbE evaluator mutual fixpoint (`Proof.Core.functions`: `eval`, `whnf`, `infer`, `conv`, `apply`, `project`, `iota`, `unfold`, `value_type`, `is_prop_type`, `conv_types`, `sort_level`, `check_telescope`, `check_value`, etc.) never mutates `en.t`: `Layered/Nbe/Physical/EngineTermsFrame.lean:672-707` already proves `evaluator_keeps_terms` (`output.t = input.t` with **zero premises**). Because `evaluator_keeps_terms` is `private` with two public projections (`engine_infer_terms_frame`, `engine_whnf_terms_frame`, `:692-703`), Milestone 2 exposes one 3-line public projection via `terms_from_core` per core function used (`eval`, `conv_types`, `sort_level`, `lam_domain`, `apply`, `instantiate`, `ty_value`, `fresh`, `check_telescope`, `check_value`, `is_level_zero`).
    - The only term-store mutators in `nbe.rs` (outside `#[cfg(test)]`) are `Engine::export_level` (`nbe.rs:2377-2386`, calling `self.t.level`) and `Engine::quote` / `Engine::read_back` (`nbe.rs:5521-5589, 5783-5786`, calling `export_level`, `t.node`, `t.constant`, `t.app`).
-   - **Critical for the `Err` path:** every public/crate `Engine` entry point (`check_decl_type` `:5594`, `check_decl_value` `:5666`, `eval_term` `:5732`, `infer_term` `:5738`, `level_of_sort` `:5758`, `is_sort_zero` `:5764`, `weak_head` `:5771`, `types_agree` `:5777`, `read_back` `:5783`) ends with `diagnostic::verdict(self, r)` (`nbe/diagnostic.rs:336-352`). On `Err` (when `wanted` is `None`), `verdict` calls `exception` → `build_diagnostic` → `diagnostic_term` / `diagnostic_expr` (`nbe/diagnostic.rs:130-334`) and `engine.quote`, which additionally call `engine.t.instantiate_levels` (`:163`) and `engine.t.subst_many` (`:165`). By contrast, `error.attach(&engine.t, engine.env)` (`nbe/diagnostic.rs:349`, `error.rs:240-298, 347`) takes `&Terms` immutably and writes only into a fresh private `Terms::new()`, so `attach` leaves `engine.t` untouched.
+   - **Critical for the `Err` path:** every public/crate `Engine` entry point (`check_decl_type` `:5594`, `check_decl_value` `:5666`, `is_level_zero` `:5727`, `eval_term` `:5732`, `infer_term` `:5738`, `level_of_sort` `:5758`, `is_sort_zero` `:5764`, `weak_head` `:5771`, `types_agree` `:5777`, `read_back` `:5783`) ends with `diagnostic::verdict(self, r)` (`nbe/diagnostic.rs:336-352`, except `is_level_zero` which returns `bool` directly without touching `t`). On `Err` (when `wanted` is `None`), `verdict` calls `exception` → `build_diagnostic` → `diagnostic_term` / `diagnostic_expr` (`nbe/diagnostic.rs:130-334`) and `engine.quote`, which additionally call `engine.t.instantiate_levels` (`:163`) and `engine.t.subst_many` (`:165`). By contrast, `error.attach(&engine.t, engine.env)` (`nbe/diagnostic.rs:349`, `error.rs:240-298, 347`) takes `&Terms` immutably and writes only into a fresh private `Terms::new()`, so `attach` leaves `engine.t` untouched.
+   - **Native authorization (`native::authorized` / `verify`, `native.rs:165-207`):** called from `parse/query.rs:74`, `check.rs:51`, and `parse.rs:1953` (`record`), outside `Engine`/`Checker`. `verify` constructs `Engine::without_native` (`nbe.rs:1523`) on `std::mem::take(t)`, builds schema terms directly on `verifier.en.t` (`native.rs:201, 445-507, 1994`), and then calls `t.rewind(checkpoint)` (`:205`) to restore the original arena lengths — handled in Step 6 (`native_authorized_phys_frame`).
 
 2. **Finding F2 — `StoreOK ∧ LevelArenaWF ∧ InstOK` needs one 1-line syntactic store premise (`StoreStrIn`), not `StoreInv`.**
    - `Storage::construct` (`scope_backend.rs:438-480`) checks `children_before(&node, self.nodes.len())` (`:442`), `levels_before(&node, levels.len())` (`:475`), and indexes `self.meta[*e]` (`:369`, panicking on out-of-bounds). `verified_level_store::intern` (`verified_level_store.rs:26-61`) checks `fits(node, length)` (`:37`). Therefore `t.node`, `t.level`, `t.constant`, `t.app`, `t.apps`, `t.free_variable`, `t.abstract_free`, and `t.abstract_range` can never corrupt `StoreOK ∧ LevelArenaWF ∧ InstOK` on a bad handle: a bad handle returns `None`/panics (`Result.fail`) before mutation.
@@ -25,15 +26,16 @@ Existing Lean definitions and theorems are cited with their file and line on pro
    - **Unchecked boundary 2 (`Terms::instantiate_levels`):** `Terms::instantiate_levels(e, &params, &levels)` (`term.rs:331-397`) stores `levels` into `self.instance_levels` (`:391`) without checking unused elements of `levels`, while `InstOK` (`Layered/Check/InstantiationInvariant.lean:63-65`) requires `List.Forall₂ (LvlEval (arenaCell t.u.levels)) t.instance_levels.val vals`. In `diagnostic_expr` (`nbe/diagnostic.rs:160-163`), every element of `levels` is first returned by `engine.export_level(*level)`, which guarantees `l.val < arenaLen t.u.levels` and hence `LvlEval` under `LevelArenaWF` — so `diagnostic_expr` needs no extra premise. Direct callers of `instantiate_levels` (in `inductive.rs` and `quotient.rs`) pass handles already in `t.u.levels`, matching `instantiate_levels_ok` (`Layered/Check/Instantiate.lean:1080-1088`).
    - **Unchecked boundary 3 (`Checker` locals):** `Checker::bind` (`check.rs:289-316`) and `Checker::telescope` (`:331-338`) pass `self.en.locals[i].0` and `values` into `abstract_range`/`node`/`subst_many`, so `EnginePhysOK` includes `LocalsIn en.locals en.t.scope.nodes` (every local's type and optional value handle is `< arenaLen en.t.scope.nodes`).
 
-3. **Finding F3 — `TermNamesIn` is unchecked by internal builders (`t.node`, `t.level`), so preserving it requires a purely syntactic name-range invariant (`StoreNamesIn`, `EnvNamesIn`, `ContextNamesIn`, `ParamsNamesIn`), with zero `EnvOK`/`StoreInv` premises.**
+3. **Finding F3 — `TermNamesIn` is unchecked by internal builders (`t.node`, `t.level`), so preserving it requires purely syntactic name-range and physical-table invariants (`StoreNamesIn`, `EnvRows`, `EnvNamesIn`, `NameKeysOK`, `KnownNamesIn`, `ContextNamesIn`, `ParamsNamesIn`), with zero `EnvOK`/`StoreInv` premises.**
    - Only the public builders `Input::level` (`parse.rs:474-476`) and `Input::node` (`:481-483`) assert `(name as usize) < self.name_count()`. Internal calls to `t.level` (`Univ::Param(p)`), `t.node` (`Node::Const(n, _)`, `Node::Proj(n, _, _)`), and `t.constant` do **not** check `name < env.names.len()`.
-   - Every `Name` inserted into `en.t` by `Engine`, `nbe::diagnostic`, or `Checker` comes from one of four sources:
+   - Every `Name` inserted into `en.t` by `Engine`, `nbe::diagnostic`, `Checker`, or `native::Verifier` comes from one of five sources:
      1. `Engine::export_level` (`nbe.rs:2380`): `Univ::Param(p)` from `en.s.u.levels[l]`.
      2. `Engine::quote` (`nbe.rs:5561, 5568`): `Node::Proj(n, i, se)` and `Node::Const(n, &levels)` from `Head::Proj` / `Head::Const` in `en.s.vals`.
      3. `diagnostic_term` (`nbe/diagnostic.rs:179`): `Node::Proj(name, index, value)` from `DiagnosticExpr::Projection(_, name, _)`, which originated from a `Node::Proj` in `en.t.nodes`.
-     4. `Checker::named_const` (`check.rs:471-475`): `n` from `synthetic::require(env, context, name)` → `env.get(n)?`, hence a key of `env.decls`.
+     4. `Checker::named_const` (`check.rs:471-475`) and `Engine::known` / `Engine::new` (`nbe.rs:1027-1034, 1482`): `n` comes from `en.known` (initialized via `Known::new(env, context)`), `synthetic::require(env, context, text)` (which at `Context::LIVE` reads `env.name_map().get(text)`, `synthetic.rs:99-123`!), or `env.get(n)?` (which reads `checking_cache.dense_decls` when a worker snapshot has one, `env.rs:629-637`).
+     5. `native::Verifier` (`native.rs:194-203, 450-490, 1980-2000`): `n` comes from `Known::new(env, context)`, `env.decls()`, or `Closure::of(t, env, n)` (all keys/names of `env.decls` or `env.name_map`).
    - `subst_many`, `abstract_free`, `abstract_range`, and `instantiate_levels` only copy `Name` handles already present in `t.nodes` and `t.u.levels`.
-   - Therefore, preserving `TermNamesIn` across every `Engine` and `Checker` call requires **only** the pure syntactic name-bounds `StoreNamesIn`, `EnvNamesIn`, `ContextNamesIn`, and `ParamsNamesIn` (each a few lines of `n.val < arenaLen ev.names`), which hold trivially on `Store::default()`, on `Rep`, and on `RepFailed`.
+   - Therefore, preserving `TermNamesIn` across every `Engine`, `Checker`, and `native::authorized` call (including live-context queries/quotients and cached worker snapshots!) requires **only** the pure physical/syntactic invariants already in `RepPhysFailed` (`EnvRows en.env rows`, `EnvNamesIn rows (arenaLen en.env.names)`, `NameKeysOK en.env`) plus `StoreNamesIn`, `KnownNamesIn en.known`, `ContextNamesIn`, and `ParamsNamesIn` — with **zero `EnvOK`, zero `StoreInv`, and zero semantic `Context` resolution**.
 
 ---
 
@@ -92,9 +94,10 @@ def DeclNamesIn (nLen : Nat) (d : env.Decl) : Prop :=
       ind.val < nLen ∧ ∀ r ∈ rules.val, r.ctor.val < nLen
   | _ => True
 
-/-- Every `Name` handle in every installed row of `ev.decls` is interned in `ev.names`. -/
-def EnvNamesIn (ev : env.Environment) : Prop :=
-  ∀ n d, lookupDeclInMap ev.decls n = Result.ok (some d) → DeclNamesIn (arenaLen ev.names) d
+/-- Every `Name` handle in every installed row of `rows` is below `nLen` (paired with `EnvRows ev rows`
+so both `ev.decls` and any worker `checking_cache.dense_decls` are covered uniformly). -/
+def EnvNamesIn (rows : U32 → Option env.Decl) (nLen : Nat) : Prop :=
+  ∀ n d, rows n = some d → DeclNamesIn nLen d
 
 /-- No snapshot lease, save holder, or term-fork lease is active on `s` (field table §§2–3).
 Holds after every quiescent call; after a deferred declare (`Dc`), holds under `[S1]`. -/
@@ -118,7 +121,7 @@ structure RepPhysFailed (s : parse.Input) (rows : U32 → Option env.Decl) : Pro
   keys       : NameKeysOK s.env                   -- Session/Core.lean:21
   terms      : TermsPhysOK s.t
   termNames  : TermNamesIn s.t s.env.names
-  envNames   : EnvNamesIn s.env
+  envNames   : EnvNamesIn rows (arenaLen s.env.names)
   unpacked   : InputUnpacked s                    -- Check/InputShape.lean:19
   freshBase  : s.t.scope.hints.packed = none ∧ s.t.scope.base_len = 0#usize
   unleased   : Unleased s                         -- [S1]; without S1, omitted while batch in flight
@@ -233,21 +236,24 @@ def ArenasExtend (s₀ s : parse.Input) : Prop :=
 
 ---
 
-## 2. Exhaustive inventory of term-store operations called by `Engine`, `Checker`, and `Error::import`
+## 2. Exhaustive inventory of term-store operations called by `Engine`, `Checker`, `native::Verifier`, and `Error::import`
 
-Every mutating call to `term::Terms` reachable from `nbe.rs`, `nbe/diagnostic.rs`, `check.rs`, `parse/query.rs`, `builtins.rs`, `native.rs`, and `error.rs` at `f7b82d7bdb`:
+Every mutating call to `term::Terms` reachable from `nbe.rs`, `nbe/diagnostic.rs`, `check.rs`, `parse/query.rs`, `builtins.rs`, `native.rs`, `error.rs`, `parse.rs`, and `parse/transaction.rs` at `f7b82d7bdb`. Note that the trunk's `Layered/Terms` lemmas (`terms_node_store_ok`, `app_store_ok`, `apps_store_ok`, `terms_subst_many_ok`, `instantiate_levels_ok`) take child/argument denotation (`RawOfNode` / `RawTermDenotes` / `LvlEval`) as premises rather than deriving it from Rust's runtime bounds checks; each `*_phys_frame` wrapper below therefore takes **in-range child/argument handles** as an explicit premise and discharges `RawOfNode` / `RawTermDenotes` / `LvlEval` via `StoreOK.terms.decodes` (`Layered/Terms/Meta.lean:29`) and `LevelArenaWF` (`LeapRefinement/Levels/Store.lean:24`).
 
-| Operation | Call sites (`f7b82d7bdb`) | Arguments checked by Rust before mutation | Arguments **not** checked by Rust | Named Lean frame lemma (preserves `TermsPhysOK ∧ TermNamesIn ∧ TermsPrefix`) |
+| Operation | Call sites (`f7b82d7bdb`) | Arguments checked by Rust before mutation | Arguments **not** checked by Rust | Named Lean frame lemma (premises → preserves `TermsPhysOK ∧ TermNamesIn ∧ TermsPrefix`) |
 |---|---|---|---|---|
-| `Terms::level` (`term.rs:230, 444`) | `Engine::export_level` (`nbe.rs:2385`), `Importer::level` (`error.rs:486`), `builtins.rs` | `Succ`/`Max`/`IMax` children checked by `verified_level_store::fits` (`verified_level_store.rs:23, 37`). | `Univ::Param(p)`: `p < env.names.len()` not checked. | `terms_level_phys_frame`: wraps `universes_level_spec` (`LeapRefinement/Levels/Store.lean`), `InstOK` monotone under level extension, plus `UnivNamesIn nLen node → TermNamesIn`. |
-| `Terms::succ` / `max` / `imax` / `param_levels` / `subst_level` (`term.rs:233-245, 398, 449-483`) | `builtins.rs:189`, `inductive.rs`, `quotient.rs` | `fits` inside `intern` (`verified_level_store.rs:37`); `make_max`/`make_imax` index `source[a]`, `source[b]` (OOB panics). | `param_levels(ps)`: `p ∈ ps` not checked against `env.names.len()`. | `terms_level_ops_phys_frame`: wraps `make_max_spec`, `make_imax_spec`, `subst_level_spec` (`LeapRefinement/Levels/Store.lean`), plus `∀ p ∈ ps, p.val < nLen` for `param_levels`. |
-| `Terms::node` (`term.rs:186`, `scope_backend.rs:438-480`) | `Engine::quote` (`nbe.rs:5526-5561`), `diagnostic_expr` (`nbe/diagnostic.rs:147`), `diagnostic_term` (`:179`), `Checker::local` (`check.rs:253`), `Checker::bind` (`:297, 311`), `Importer::expr` (`error.rs:520`) | `Expr` children checked by `children_before` (`scope_backend.rs:442`) and `meta[*e]` (`:369`); `Level` children checked by `levels_before` (`:475`). `Node::Free(v)` routes to `free_variable` (`:439-440`). | `Node::Const(n, _)` and `Node::Proj(n, _, _)`: `n < env.names.len()` not checked. | `terms_node_phys_frame`: wraps `terms_node_store_ok` (`Layered/Terms/Abstract.lean:18`), `InstOK` monotone under node extension (keeps `u` and `instantiated`), plus `NodeNamesIn nLen node → TermNamesIn`. |
-| `Terms::constant` (`term.rs:261`) | `Engine::quote` (`nbe.rs:5568`), `Checker::named_const` (`check.rs:474`) | Calls `Terms::node(Node::Const(n, us))`: `us` levels checked by `levels_before` (`scope_backend.rs:475`). | `n < env.names.len()` not checked. | `terms_constant_phys_frame`: wraps `constant_store_ok` (`Layered/Terms/StoreBuilders.lean:73`) + `n.val < nLen → TermNamesIn`. |
-| `Terms::app`, `Terms::apps` (`term.rs:250-258`) | `Engine::quote` (`nbe.rs:5575`), `diagnostic_term` (`nbe/diagnostic.rs:175`), `builtins.rs`, `inductive.rs` | Calls `Terms::node(Node::App(..))`: `f`, `a` checked by `children_before`. | None (no new `Name` handles). | `terms_app_phys_frame`, `terms_apps_phys_frame`: wrap `app_store_ok`, `apps_store_ok` (`Layered/Terms/StoreBuilders.lean:17, 61`); `TermNamesIn` preserved unconditionally. |
-| `Terms::abstract_free` (`term.rs:281-283`) | `Checker::bind` (`check.rs:309`) | Indexes `self.meta[e]` (`term.rs:281`), then `Storage::close` (`scope_backend.rs:349`) calls `Storage::node` on existing subterms. | None (copies existing `Name` handles from `t.nodes`). | `terms_abstract_free_phys_frame`: wraps `abstract_free_ok` (`Layered/Terms/Abstract.lean:47`); `TermNamesIn` preserved unconditionally because `close` never invents `Const`/`Proj` names. |
-| `Terms::abstract_range` (`term.rs:287-330`) | `Checker::bind` (`check.rs:289, 293`) | Indexes `t.meta[e]` and `t.nodes[e]` (`:295, 301`); builds via `t.node`. | None (copies existing `Name` handles from `t.nodes`). | `terms_abstract_range_phys_frame`: wraps `abstract_range_ok` (`Layered/Terms/AbstractRange.lean:391`); `TermNamesIn` preserved unconditionally. |
-| `Terms::subst_at`, `Terms::subst_many` (`term.rs:272-277`, `scope_backend.rs:328-348`) | `diagnostic_expr` (`nbe/diagnostic.rs:165`), `Checker::telescope` (`check.rs:331, 338`), `parse/query.rs:115, 122-123, 132` | Indexes `meta[e]` (`scope_backend.rs:339`); `subst_at` / `single` checks via `Storage::node`. | **`values` in `subst_many`:** `set_arguments` (`:328-334`) copies `values` into `self.values` **without** checking that every `v ∈ values` is `< nodes.len()`. | `terms_subst_many_phys_frame`: wraps `terms_subst_many_ok` (`Layered/Terms/Substitute.lean:290`), taking `∀ v ∈ values, v.val < arenaLen t.scope.nodes` (gives `ValuesOK` and `List.Forall₂ RawTermDenotes` via `StoreOK.terms.decodes`); `TermNamesIn` preserved unconditionally. |
-| `Terms::instantiate_levels` (`term.rs:331-397`) | `diagnostic_expr` (`nbe/diagnostic.rs:163`), `inductive.rs`, `quotient.rs:278` | Indexes `self.meta[e]` (`:380`), `self.nodes[e]` (`:345`); checks `ps.len() == us.len()` in `subst_level` (`:480`). | **`us` in `instantiate_levels`:** stored into `self.instance_levels` (`:391`) without checking unused slots. | `terms_instantiate_levels_phys_frame`: wraps `instantiate_levels_ok` (`Layered/Check/Instantiate.lean:1080`), taking `∀ l ∈ us, l.val < arenaLen t.u.levels` (under `LevelArenaWF`, yields `vals` with `List.Forall₂ LvlEval`); `TermNamesIn` preserved unconditionally (copies existing `Name`s from `t.nodes` and `t.u.levels`). |
+| `Terms::level` (`term.rs:230, 444`) | `Engine::export_level` (`nbe.rs:2385`), `Importer::level` (`error.rs:486`, calling `target.u.level`), `builtins.rs` | `Succ`/`Max`/`IMax` children checked by `verified_level_store::fits` (`verified_level_store.rs:23, 37`). | `Univ::Param(p)`: `p < env.names.len()` not checked. | `terms_level_phys_frame`: takes children `< arenaLen t.u.levels` and `UnivNamesIn nLen node`; wraps `universes_level_spec` (`LeapRefinement/Levels/Store.lean`), `InstOK` monotone under level extension, plus `TermNamesIn`. |
+| `Terms::succ` / `max` / `imax` / `param_levels` / `subst_level` (`term.rs:233-245, 398, 449-483`) | `native::verify` (`native.rs:201` `succ`), `builtins.rs:189`, `inductive.rs`, `quotient.rs` | `fits` inside `intern` (`verified_level_store.rs:37`); `make_max`/`make_imax` index `source[a]`, `source[b]` (OOB panics). | `param_levels(ps)`: `p ∈ ps` not checked against `env.names.len()`. | `terms_level_ops_phys_frame`: takes level args `< arenaLen t.u.levels` (and `∀ p ∈ ps, p.val < nLen` for `param_levels`); wraps `make_max_spec`, `make_imax_spec`, `subst_level_spec` (`LeapRefinement/Levels/Store.lean`). |
+| `Terms::node` (`term.rs:186`, `scope_backend.rs:438-480`) | `Engine::quote` (`nbe.rs:5526-5561`), `diagnostic_expr` (`nbe/diagnostic.rs:147`), `diagnostic_term` (`:179`), `Checker::local` (`check.rs:253`), `Checker::bind` (`:297, 311`), `native::Verifier` (`native.rs:448, 476, 479, 493, 497, 1994`: `Free`/`Nat`/`Sort`/`Pi`/`Lam`), `Importer::expr` (`error.rs:534`) | `Expr` children checked by `children_before` (`scope_backend.rs:442`) and `meta[*e]` (`:369`); `Level` children checked by `levels_before` (`:475`). `Node::Free(v)` routes to `free_variable` (`:439-440`). | `Node::Const(n, _)` and `Node::Proj(n, _, _)`: `n < env.names.len()` not checked. | `terms_node_phys_frame`: takes `Expr` children `< arenaLen t.scope.nodes` (discharging `RawOfNode` via `StoreOK.terms.decodes`), `Level` children `< arenaLen t.u.levels`, and `NodeNamesIn nLen node`; wraps `terms_node_store_ok` (`Layered/Terms/Abstract.lean:18`), `InstOK` monotone under node extension, plus `TermNamesIn`. |
+| `Terms::constant` (`term.rs:261`) | `Engine::quote` (`nbe.rs:5568`), `Checker::named_const` (`check.rs:474`), `native::Verifier::c`/`c1` (`native.rs:451, 456`), `Importer::expr` (`error.rs:523`, `Node::Const` arm) | Calls `Terms::node(Node::Const(n, us))`: `us` levels checked by `levels_before` (`scope_backend.rs:475`). | `n < env.names.len()` not checked. | `terms_constant_phys_frame`: takes `∀ l ∈ us, l.val < arenaLen t.u.levels` and `n.val < nLen`; wraps `constant_store_ok` (`Layered/Terms/StoreBuilders.lean:73`) + `TermNamesIn`. |
+| `Terms::app`, `Terms::apps` (`term.rs:250-258`) | `Engine::quote` (`nbe.rs:5575`), `diagnostic_term` (`nbe/diagnostic.rs:175`), `native::Verifier::app` (`native.rs:459`), `builtins.rs`, `inductive.rs` | Calls `Terms::node(Node::App(..))`: `f`, `a` checked by `children_before`. | None (no new `Name` handles). | `terms_app_phys_frame`, `terms_apps_phys_frame`: take `f` and `args` `< arenaLen t.scope.nodes` (discharging `RawTermDenotes` via `decodes`); wrap `app_store_ok`, `apps_store_ok` (`Layered/Terms/StoreBuilders.lean:17, 61`); `TermNamesIn` preserved unconditionally. |
+| `Terms::abstract_free` (`term.rs:281-283`) | `Checker::bind` (`check.rs:309`), `native::Verifier` (`native.rs:503-507`) | Indexes `self.meta[e]` (`term.rs:281`), then `Storage::close` (`scope_backend.rs:349`) calls `Storage::node` on existing subterms. | None (copies existing `Name` handles from `t.nodes`). | `terms_abstract_free_phys_frame`: takes `e.val < arenaLen t.scope.nodes`; wraps `abstract_free_ok` (`Layered/Terms/Abstract.lean:47`); `TermNamesIn` preserved unconditionally. |
+| `Terms::abstract_range` (`term.rs:287-330`) | `Checker::bind` (`check.rs:289, 293`) | Indexes `t.meta[e]` and `t.nodes[e]` (`:295, 301`); builds via `t.node`. | None (copies existing `Name` handles from `t.nodes`). | `terms_abstract_range_phys_frame`: takes `e.val < arenaLen t.scope.nodes`; wraps `abstract_range_ok` (`Layered/Terms/AbstractRange.lean:391`); `TermNamesIn` preserved unconditionally. |
+| `Terms::subst_at`, `Terms::subst_many` (`term.rs:272-277`, `scope_backend.rs:328-348`) | `diagnostic_expr` (`nbe/diagnostic.rs:165`), `Checker::telescope` (`check.rs:331, 338`), `parse/query.rs:115, 122-123, 132` | Indexes `meta[e]` (`scope_backend.rs:339`); `subst_at` / `single` checks via `Storage::node`. | **`values` in `subst_many`:** `set_arguments` (`:328-334`) copies `values` into `self.values` **without** checking that every `v ∈ values` is `< nodes.len()`. | `terms_subst_many_phys_frame`: takes `e` and every `v ∈ values` `< arenaLen t.scope.nodes` (discharging `RawTermDenotes` / `ValuesOK` via `decodes`); wraps `terms_subst_many_ok` (`Layered/Terms/Substitute.lean:290`); `TermNamesIn` preserved unconditionally. |
+| `Terms::instantiate_levels` (`term.rs:331-397`) | `diagnostic_expr` (`nbe/diagnostic.rs:163`), `inductive.rs`, `quotient.rs:278` | Indexes `self.meta[e]` (`:380`), `self.nodes[e]` (`:345`); checks `ps.len() == us.len()` in `subst_level` (`:480`). | **`us` in `instantiate_levels`:** stored into `self.instance_levels` (`:391`) without checking unused slots. | `terms_instantiate_levels_phys_frame`: takes `e.val < arenaLen t.scope.nodes` and `∀ l ∈ us, l.val < arenaLen t.u.levels` (yielding `vals` with `List.Forall₂ LvlEval` under `LevelArenaWF`); wraps `instantiate_levels_ok` (`Layered/Check/Instantiate.lean:1080`); `TermNamesIn` preserved unconditionally. |
+| `Terms::freeze` (`term.rs:167-170`) | `parse.rs:1852, 1992`, `parse/transaction.rs:502, 572` | Asserts arenas/interners are unleased (`scope_backend.rs:496-501`, `term.rs:434-437`). | None. | `TermsPhysOK.of_freeze` (§1.4): keeps `arenaVals` and `arenaCell` identical, preserving `TermsPhysOK`, `TermNamesIn`, and `InputUnpacked`. |
+| `Terms::fork_leased`, `Terms::retire` (`term.rs:140-156`) | `parse.rs:1814, 1853, 1866, 2076, 2084, 2125` | `fork_leased` requires frozen arenas/interners; `retire` decrements lease counts (`scope_backend.rs:503-525`). | None. | `terms_fork_leased_phys_frame`, `terms_retire_phys_frame`: fork has identical `arenaVals`, cleared caches (`InstOK` trivial), `base_len = arenaLen nodes`, and inherits `TermsPhysOK ∧ TermNamesIn`; `retire` touches only `leases` counts on the owner. |
+| `Terms::rewind` (`term.rs:174-184`) | `native::verify` (`native.rs:205`), worker `check_one` (`parse.rs:2670`), `validate_worker_signature` (`parse.rs:2741`, removed under `[S5]`), `Input::rollback` (`parse/transaction.rs:573`) | Checks `drain_from`/`truncate`/`hints.pop` (`scope_backend.rs:540-569`, `verified_level_store.rs:65-82`). | Rewind is **not** monotone for external `StorePhysOK.strIn` (see §3.2 Step 6 & §4). | `TermsPhysOK.of_rewind` (§1.4): wraps `terms_rewind_restores` (`Layered/Check/Transaction.lean:190-201`, taking `ArcBaseGetMutLaw`), restoring `TermsPhysOK`, `TermNamesIn`, and exact `arenaVals` of the checkpointed `t₀`. |
 
 Notice that **every single term-store operation above already has its `StoreOK`/`LevelArenaWF`/`InstOK` preservation theorem proved on trunk `4a07cef17c`**. The only new lemmas needed at the `Terms` layer in Milestone 2 are the short `TermNamesIn` corollaries for each row above (~150–250 lines total).
 
@@ -272,30 +278,48 @@ structure StorePhysOK (s : nbe.Store) (nodes : verified_arena.Arena expr_ast.Nod
   -- covers neutral heads; `substs.params` are only read for parameter matching in `instantiate_levels`
   -- and never written into `Univ::Param`.)
 
-/-- Every resolved `Option Name` inside a `synthetic::Context` is interned in `names`. -/
+/-- Every resolved `Option Name` inside a `nbe::Known` (`nbe.rs:810-825`) is below `arenaLen names`. -/
+def KnownNamesIn (k : nbe.Known)
+    (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop :=
+  (∀ n, k.nat = some n → n.val < arenaLen names) ∧
+  (∀ n, k.nat_zero = some n → n.val < arenaLen names) ∧
+  -- ... and likewise for the other 12 `Option U32` fields of `k` (`nbe.rs:810-825`).
+
+/-- Every resolved `Option Name` inside a `synthetic::Context` is interned in `names`.
+(Vacuous at `Context::LIVE`, where `names = [None; 25]` and `known = Known::NONE`; at `Context::LIVE`,
+`NameKeysOK` bounds `env.name_map` lookups made by `Known::new` and `synthetic::resolve`/`require`.) -/
 def ContextNamesIn (ctx : synthetic.Context)
     (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop :=
   (∀ o ∈ ctx.names.val, ∀ n, o = some n → n.val < arenaLen names) ∧
-  (∀ n, ctx.known.nat = some n → n.val < arenaLen names) ∧
-  -- ... and likewise for the other 13 `Option U32` fields of `ctx.known` (`nbe.rs:810-825`).
+  KnownNamesIn ctx.known names
 
 /-- Every local declaration registered on `Engine.locals` holds in-range expression handles. -/
 def LocalsIn (locals : alloc.vec.Vec (U32 × Option U32))
     (nodes : verified_arena.Arena expr_ast.Node) : Prop :=
   ∀ p ∈ locals.val, p.1.val < arenaLen nodes ∧ ∀ v, p.2 = some v → v.val < arenaLen nodes
 
-/-- Pure physical invariant of an `nbe::Engine`.
-Takes NO premise on `EnvOK`, `StoreInv`, `CachedContextOK`, or `World`. -/
-structure EnginePhysOK (en : nbe.Engine) : Prop where
+/-- Pure physical invariant of an `nbe::Engine` over row table `rows`.
+Takes NO premise on `EnvOK`, `StoreInv`, `CachedContextOK`, or `World`. Works uniformly at both
+captured contexts and `Context::LIVE`, and on both live inputs and cached worker snapshots. -/
+structure EnginePhysOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop where
   terms    : TermsPhysOK en.t
   tNames   : TermNamesIn en.t en.env.names
   store    : StorePhysOK en.s en.t.scope.nodes en.env.names
-  envNames : EnvNamesIn en.env
+  envRows  : EnvRows en.env rows                         -- Check/EnvInvariant.lean:65
+  envNames : EnvNamesIn rows (arenaLen en.env.names)
+  keys     : NameKeysOK en.env                           -- Session/Core.lean:21 (bounds `name_map` at LIVE)
+  known    : KnownNamesIn en.known en.env.names          -- set by `Known::new` in `Engine::new` (`nbe.rs:1482`)
   ctxNames : ContextNamesIn en.context en.env.names
   params   : ∀ p ∈ en.params.val, p.val < arenaLen en.env.names
   locals   : LocalsIn en.locals en.t.scope.nodes
   frozen   : en.nodes.val <+: arenaVals en.t.scope.nodes ∧
              en.«meta».val <+: arenaVals en.t.scope.«meta»
+
+/-- Every error whose `Diagnostic.storage` was attached carries well-formed, name-bounded terms. -/
+def ErrorPhysOK (err : error_ast.Error error.Diagnostic)
+    (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop :=
+  ∀ st, (match err with | .Invalid d | .Unsupported d => d.0.storage) = some st →
+    TermsPhysOK st.terms ∧ TermNamesIn st.terms names
 
 /-- Every `Name` inside a `PendingDiagnostic` is interned in `names`, and every `Source`/`Mismatch`
 expression handle is `< arenaLen nodes`. -/
@@ -315,30 +339,43 @@ def FailurePhysOK (f : nbe.Failure) (nodes : verified_arena.Arena expr_ast.Node)
       | .ExprTypeMismatch _ _ => True
 ```
 
-**Main theorem (`engine_phys_frame`, stated for every `Engine` entry point and every outcome `r`):**
+**Main theorem (`engine_phys_frame`, stated for every `Engine` constructor/entry point and every outcome `r`):**
 
 ```lean
-/-- For every `op` among `check_decl_type`, `check_decl_value`, `eval_term`, `infer_term`,
-`level_of_sort`, `is_sort_zero`, `weak_head`, `types_agree`, `read_back`, and for EVERY
-panic-free outcome `r` (`Ok _` OR `Err _`): -/
-theorem engine_phys_frame {en en' : nbe.Engine} {r : core.result.Result α (error_ast.Error error.Diagnostic)}
-    (h : op en args = ok (r, en')) (hok : EnginePhysOK en) (hargs : ArgsIn en args) :
-    EnginePhysOK en' ∧ TermsPrefix en.t en'.t ∧
-    (∀ e, r = .Ok e → OutHandleIn en' e)
+/-- Constructors `Engine::new` (`nbe.rs:1452`) and `Engine::without_native` (`:1523`) establish
+`EnginePhysOK rows en` from `TermsPhysOK`, `TermNamesIn`, `StorePhysOK` (trivial for `without_native`),
+`EnvRows`, `EnvNamesIn`, `NameKeysOK`, `ContextNamesIn`, `params` in range, and frozen prefix.
+(`Known::new` at `nbe.rs:1482` gives `KnownNamesIn en.known` from `ContextNamesIn` when dead and
+from `NameKeysOK.tables` on `env.name_map` when `Context::LIVE`!) -/
+
+/-- `push_local` / `initialize_locals` (`nbe.rs:1556-1567`) preserve `EnginePhysOK rows` (with `t`
+unchanged) when the pushed `(ty, value)` handles satisfy `< arenaLen en.t.scope.nodes`;
+`into_parts` (`:1569`) projects out `TermsPhysOK en.t ∧ TermNamesIn en.t en.env.names ∧ StorePhysOK`. -/
+
+/-- For every `op` among `check_decl_type` (`:5594`), `check_decl_value` (`:5666`), `is_level_zero`
+(`:5727`, pure `bool`), `eval_term` (`:5732`), `infer_term` (`:5738`), `level_of_sort` (`:5758`),
+`is_sort_zero` (`:5764`), `weak_head` (`:5771`), `types_agree` (`:5777`), `read_back` (`:5783`),
+and for EVERY panic-free outcome `r` (`Ok _` OR `Err err`): -/
+theorem engine_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
+    {r : core.result.Result α (error_ast.Error error.Diagnostic)}
+    (h : op en args = ok (r, en')) (hok : EnginePhysOK rows en) (hargs : ArgsIn en args) :
+    EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
+    (∀ e, r = .Ok e → OutHandleIn en' e) ∧
+    (∀ err, r = .Err err → ErrorPhysOK err en'.env.names)
 ```
-where `ArgsIn en args` says only that any `Expr` argument (`ty`, `value`, `e`) has `e.val < arenaLen en.t.scope.nodes` (nothing about `V` handles, `EnvOK`, or `StoreInv`), and `OutHandleIn` says that `read_back` returning `Ok e` gives `e.val < arenaLen en'.t.scope.nodes` and `export_level` returning `l` gives `l.val < arenaLen en'.t.u.levels`.
+where `ArgsIn en args` says only that any `Expr` argument (`ty`, `value`, `e`) has `e.val < arenaLen en.t.scope.nodes` (and for `push_local`/`initialize_locals`, every pushed local's `ty` and optional `value` is `< arenaLen en.t.scope.nodes`; nothing about `V` handles, `EnvOK`, or `StoreInv`), and `OutHandleIn` says that `read_back` returning `Ok e` gives `e.val < arenaLen en'.t.scope.nodes` and `export_level` returning `l` gives `l.val < arenaLen en'.t.u.levels`.
 
-**Corollary for `Checker` (`checker_phys_frame`):** for every method of `check::Checker` (`new`, `with_safety`, `continuing`, `local`, `bind`, `telescope`, `infer_sort`, `ensure_sort`, `pi`, `is_prop`, `infer`, `whnf`, `reduce`, `certify`, `defeq`, `named_const`, `into_parts`) and every outcome (`Ok` or `Err`), `EnginePhysOK ck.en` is preserved together with `TermsPrefix ck.en.t ck'.en.t` (and `OutHandleIn` on `Ok`).
+**Corollary for `Checker` (`checker_phys_frame`):** for every method of `check::Checker` (`new`, `with_safety`, `continuing`, `local`, `bind`, `telescope`, `infer_sort`, `ensure_sort`, `pi`, `is_prop`, `infer`, `whnf`, `reduce`, `certify`, `defeq`, `named_const`, `into_parts`) and every outcome (`Ok` or `Err`), `EnginePhysOK rows ck.en` is preserved together with `TermsPrefix ck.en.t ck'.en.t` (plus `OutHandleIn` on `Ok` and `ErrorPhysOK` on `Err`).
 
-### 3.2 Proof structure (five sequential steps, down to named lemmas)
+### 3.2 Proof structure (six sequential steps, down to named lemmas)
 
 #### Step 1 — Core evaluator (`Proof.Core.functions`): `t` unchanged, `StorePhysOK` & `FailurePhysOK` preserved
-- **`evaluator_keeps_terms`** (`Layered/Nbe/Physical/EngineTermsFrame.lean:672`, *already proved on trunk `4a07cef17c`*): for every function in `Proof.Core.functions`, `out.t = en.t` unconditionally on both `Ok` and `Err`. Hence `TermsPhysOK`, `TermNamesIn`, `TermsPrefix`, `LocalsIn`, and `frozen` are preserved trivially with zero premises.
-- **`storePhysOK_of_default` & `storePhysOK_of_resets`:** `Store::default()` has `vals = [Unused]` and `u.levels = [Zero]`, so `StorePhysOK` holds trivially; `clear`, `release_values`, `reset_keeping_verdicts`, `with_verdicts`, and `for_context` either keep `vals`/`u.levels` or reset them to default, preserving `StorePhysOK`.
+- **`evaluator_keeps_terms`** (`Layered/Nbe/Physical/EngineTermsFrame.lean:672`, *already proved on trunk `4a07cef17c`*): for every function in `Proof.Core.functions`, `out.t = en.t` unconditionally on both `Ok` and `Err` (exposing one 3-line public projection via `terms_from_core` per core function used, as in `:692-703`). Hence `TermsPhysOK`, `TermNamesIn`, `TermsPrefix`, `LocalsIn`, and `frozen` are preserved trivially with zero premises.
+- **`storePhysOK_of_default`, `storePhysOK_of_resets`, `knownNamesIn_of_new`:** `Store::default()` has `vals = [Unused]` and `u.levels = [Zero]`, so `StorePhysOK` holds trivially; `clear`, `release_values`, `reset_keeping_verdicts`, `with_verdicts`, and `for_context` either keep `vals`/`u.levels` or reset them to default, preserving `StorePhysOK`. `Known::new(env, context)` (`nbe.rs:1482`, `synthetic.rs:99-114`) yields `KnownNamesIn` from `ContextNamesIn` when `context.live = false` and from `NameKeysOK.tables` (`nameGet ev q = ok (some n) → arenaCell ev.names n.val = some q`, `Check/InternName.lean:91`) when `Context::LIVE`.
 - **`evaluator_storePhysOK`:** by `Proof.Core.induct` (same mutual fixpoint induction as `EngineTermsFrame.lean:673`), every `Proof.Core` step preserves `StorePhysOK en.s en.t.scope.nodes en.env.names` and produces `FailurePhysOK` on `Err`:
-  - `Val::Str(e)` is pushed only at `nbe.rs:2554` when evaluating `Node::Str(_)` at `e`, where `e` was just indexed in `en.view().node(e)`, so `e.val < arenaLen en.t.scope.nodes`.
+  - `Val::Str(e)` is pushed only at `nbe.rs:2554` when evaluating `Node::Str(_)` at `e`, where `e` was just indexed in `en.view().node(e)` (`:2549`), so `e.val < arenaLen en.t.scope.nodes`.
   - `s.u.levels` is written only by `import_level` (`nbe.rs:2361-2368`, copying `Univ::Param(p)` from `en.t.u.levels`, in range by `TermNamesIn.levels`) and by `s.u.succ`/`max`/`imax`/`subst_level` (which copy `Univ::Param` from `s.u.levels`, in range by `StorePhysOK.lvlNames`).
-  - `Head::Const(n, ..)` is pushed only via `en.constant(n, ..)` (`nbe.rs:1705, 2655, 3824`), where `n` comes from either `Node::Const(n, _)` in `en.t.nodes` (`TermNamesIn.nodes`), a row of `en.env.decls` (`EnvNamesIn`, e.g., constructor/recursor/inductive names), `en.known` (`ContextNamesIn`), or `synthetic::require` → `en.env.decls` (`EnvNamesIn`).
+  - `Head::Const(n, ..)` is pushed only via `en.constant(n, ..)` (`nbe.rs:1705, 2655, 3824`), where `n` comes from `Node::Const(n, _)` in `en.t.nodes` (`TermNamesIn.nodes`), a row returned by `en.view().decl(m)` (`EnvRows.{map, dense}` + `EnvNamesIn`), `en.known` (`KnownNamesIn`), or `synthetic::require` → `en.view().decl(n)` (`NameKeysOK` / `ContextNamesIn` + `EnvRows.names` + `EnvNamesIn`).
   - `Head::Proj(n, ..)` is pushed only via `en.neutral_proj` (`nbe.rs:1777`), where `n` comes from `Node::Proj(n, ..)` in `en.t.nodes` (`TermNamesIn.nodes`) or an existing `Head::Proj` (`StorePhysOK.valNames`).
   - `Failure::Diagnostic` payloads (`DiagnosticExpr::Source(_, e)`, `DiagnosticExpr::Projection(_, n, _)`, `Mismatch`, `LetTypeMismatch`) store only `Expr` handles read from `en.t.nodes` / input args (in range) and `Name` handles read from `Node::Proj` in `en.t.nodes` (`TermNamesIn.nodes`), giving `FailurePhysOK`.
 
@@ -375,19 +412,46 @@ where `ArgsIn en args` says only that any `Expr` argument (`ty`, `value`, `e`) h
 - **`exception_phys_frame`** (`:285-334`): by `partial_induct` on the outer `loop`:
   - `Failure::Error`: returns immediately (`en` unchanged).
   - `Failure::Diagnostic`: `restore_diagnostic_state` writes only `d`, `depth`, `eager`, `probe`, `aborted` (never `t`, `s`, `env`, `locals`); `build_diagnostic_phys_frame` + inner `pending.binders` loop calling `quote_phys_frame` on each `domain` preserves `EnginePhysOK ∧ TermsPrefix ∧ FailurePhysOK` on every iteration and exit.
+- **`error_attach_phys_ok`** (`error.rs:240-298, 347`): `Diagnostic::attach` takes `&Terms` immutably (leaving `engine.t` unchanged) and runs `Importer` from `engine.t` into a fresh `Terms::new()` (`TermsPhysOK.of_new`), calling `target.u.level` (`error.rs:486`), `target.constant` (`:523`), and `target.node` (`:534`). Given `TermsPhysOK terms ∧ TermNamesIn terms env.names`, post-order traversal guarantees every imported child is in range, establishing `ErrorPhysOK err env.names` (`TermsPhysOK st.terms ∧ TermNamesIn st.terms env.names`).
 - **`verdict_phys_frame`** (`:336-352`):
   - `Ok value` → `en` unchanged.
-  - `Err failure` with `engine.wanted().is_some()` → `en` unchanged.
-  - Otherwise → `exception_phys_frame` followed by `error.attach(&engine.t, engine.env)` (`error.rs:240-298, 347`, which takes `&Terms` immutably and does not modify `engine.t`).
-  - Concludes `EnginePhysOK en' ∧ TermsPrefix en.t en'.t` on **every** outcome.
+  - `Err failure` with `engine.wanted().is_some()` → `en` unchanged (`storage = none`, so `ErrorPhysOK` holds vacuously).
+  - Otherwise → `exception_phys_frame` followed by `error_attach_phys_ok`.
+  - Concludes `EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t` (and `ErrorPhysOK err en'.env.names` on `Err`) on **every** outcome.
 
 #### Step 5 — Top-level `Engine`, `Checker`, and `Error::import` corollaries
-- **`engine_phys_frame`:** every entry point (`check_decl_type`, `check_decl_value`, `eval_term`, `infer_term`, `level_of_sort`, `is_sort_zero`, `weak_head`, `types_agree`, `read_back`) composes Step 1 (or Step 3 for `read_back`) with Step 4 (`verdict_phys_frame`).
-- **`checker_phys_frame`:** every `Checker` method composes `engine_phys_frame`, `export_level_phys_frame` (`infer_sort`, `check.rs:352`), and the §2 lemmas for `local` (`t.node(Free)`, updating `LocalsIn`), `bind` (`abstract_range`, `abstract_free`, `t.node(Lam/Pi)`), `telescope` (`subst_many` with `values` all `< arenaLen nodes`), and `named_const` (`synthetic::require` → `env.get(n)?` gives `n.val < arenaLen env.names` by `EnvNamesIn`, then `terms_constant_phys_frame`).
+- **`engine_phys_frame`:** every entry point (`check_decl_type`, `check_decl_value`, `is_level_zero`, `eval_term`, `infer_term`, `level_of_sort`, `is_sort_zero`, `weak_head`, `types_agree`, `read_back`) composes Step 1 (or Step 3 for `read_back`) with Step 4 (`verdict_phys_frame`).
+- **`checker_phys_frame`:** every `Checker` method composes `engine_phys_frame`, `export_level_phys_frame` (`infer_sort`, `check.rs:352`), and the §2 lemmas for `local` (`t.node(Free)`, updating `LocalsIn`), `bind` (`abstract_range`, `abstract_free`, `t.node(Lam/Pi)`), `telescope` (`subst_many` with `values` all `< arenaLen nodes`), and `named_const` (`synthetic::require` → `env.get(n)?` gives `n.val < arenaLen env.names` by `EnvRows.{map, dense, names}` + `EnvNamesIn`, then `terms_constant_phys_frame`).
+- **`error_import_phys_frame`** (`error.rs:366-386`, called at `parse.rs:1844` on a failing batch): `Importer::level` (`error.rs:461-490`) calls `target.u.level(node)` (`:486`), and `Importer::expr` (`:491-535`) calls `target.constant(n, &us)` on `Node::Const` (`:523`) and `target.node(node)` on all other nodes (`:534`). Given `ErrorPhysOK err s.env.names` (guaranteed for every worker-returned error by `engine_phys_frame` / `error_attach_phys_ok` — see §4), post-order traversal feeds in-range handles to `terms_level_phys_frame`, `terms_constant_phys_frame`, and `terms_node_phys_frame`, preserving `TermsPhysOK s.t ∧ TermNamesIn s.t s.env.names ∧ TermsPrefix`.
+
+#### Step 6 — `native::authorized` (`native.rs:165-207`) and `StorePhysOK.strIn` across every rewind
+- **`native_authorized_phys_frame`:**
+  ```lean
+  theorem native_authorized_phys_frame (arc : ArcBaseGetMutLaw)
+      {rows : U32 → Option env.Decl} {ev : env.Environment} {ctx : synthetic.Context}
+      {t t' : term.Terms} {vs vs' : NativeVerdicts} {n : U32} {answer : Bool}
+      (ht : TermsPhysOK t) (htn : TermNamesIn t ev.names)
+      (hrows : EnvRows ev rows) (hen : EnvNamesIn rows (arenaLen ev.names))
+      (hkeys : NameKeysOK ev) (hctx : ContextNamesIn ctx ev.names)
+      (h : native.authorized t ev ctx vs n = ok (answer, t', vs')) :
+      TermsFrame t t' ∧ TermNamesIn t' ev.names
+  ```
+  where `TermsFrame t t'` (`Check/VerifierFrameTheorem.lean:25-30`) gives `TermsPhysOK t'`, **exact arena equality** (`arenaVals t'.scope.nodes = arenaVals t.scope.nodes`, same for `meta` and `u.levels` — stronger than `TermsPrefix`!), `SameFork`, and `PackingKeep`.
+  - **What carries over from trunk `Check/VerifierFrameTheorem.lean` (`4a07cef17c`):** `TermsFrame` (`:25-30`), `SameFork`/`PackingKeep`, the mutual induction skeleton over `{authorized, verify, verify_loop}` (`:151-170`), `verify_loop_op_calls` (`VerifierCalls.lean`), and `verifier_rewind_frame` (`VerifierRewind.lean:122`) / `terms_rewind_restores` (`Check/Transaction.lean:190-201`, taking `ArcBaseGetMutLaw`).
+  - **What drops:** `FrameIn.envOK` (`:38`), `HoldsRefusalFrame rows` (`:60`), and `KnownResolutions` (`:62`). Inside `verify` (`native.rs:165-207`):
+    1. Recursive dependency calls (`:182-193`) chain by IH (`TermsFrame.trans`).
+    2. `Known::new(env, context)` (`:194`) and `boolean(env, &known)` (`:202`) return names `< arenaLen ev.names` by `knownNamesIn_of_new` + `EnvRows` + `EnvNamesIn`; `Closure::of` (`:177`) returns keys of `env.decls` (`EnvNamesIn`).
+    3. `Engine::without_native` (`:199`, `nbe.rs:1523`) starts with `Store::default()`, so `EnginePhysOK rows en` holds immediately (with zero `EnvOK`/`StoreInv`).
+    4. `verifier.en.t.succ(0)` (`:201`) and every `Verifier` builder (`native.rs:445-507, 1994`: `node` of `Free`/`Nat`/`Sort`/`Pi`/`Lam`, `constant`, `apps`, `abstract_free`) + every schema `Engine` check preserve `EnginePhysOK rows` and `TermsPrefix` on **both** `Some` and `None` outcomes via §2 + Step 5 (`engine_phys_frame`).
+    5. `t.rewind(checkpoint)` (`:205`) invokes `verifier_rewind_frame` / `terms_rewind_restores` to restore `TermsFrame t t'`; `TermNamesIn t' ev.names` follows immediately from `TermNamesIn t ev.names` because `arenaVals` are restored identically!
+- **Why `StorePhysOK.strIn` survives every `Terms::rewind` in the kernel** (even though `strIn` is not monotone under arena truncation):
+  1. `native::verify` (`native.rs:198-205`): `checkpoint = t.checkpoint()` is taken *after* the caller's store was filled (and `verify`'s private `Engine::without_native` store is dropped at `:204`), so rewinding restores `arenaLen t'.scope.nodes = arenaLen t.scope.nodes` — no handle held by the caller's store is removed.
+  2. `validate_worker_signature` (`parse.rs:2737-2744`, removed under `[S5]`): same — `base = t.checkpoint()` is taken before `builtins::validate`, so rewinding restores the exact `arenaLen` before the call.
+  3. Worker `check_one` (`parse.rs:2664-2671`): whenever it calls `t.rewind(base)` (`:2670`), it first empties the store via `store.release_values()` (`:2666`) or `store.clear()` (`:2668`), resetting `s.vals = [Unused]` (vacuously `StorePhysOK.strIn`); on `Err` (`:2660`), it returns `Store::default()`.
+  4. `Input::rollback` (`parse/transaction.rs:569, 573`): calls `clear_checking_stores()` (`:569`, emptying `self.stores` and resetting `self.checks = Store::default()`) *before* `self.t.rewind(checkpoint.terms)` (`:573`).
 - **Immediate Milestone 3 payoffs:**
-  1. *Non-poisoning refused `query` (`parse/query.rs:55-79`):* after `flush()` succeeds, `Checker::new` starts from `Store::with_verdicts` (which has default `vals`/`u.levels`, so `StorePhysOK` holds trivially!), `answer` runs `checker_phys_frame` + `terms_subst_many_phys_frame` + `terms_abstract_range_phys_frame`, `native::authorized` builds a fresh default-store `Engine` and calls `engine_phys_frame`, and `ck.into_parts()` returns `t'` satisfying `TermsPhysOK t' ∧ TermNamesIn t' s.env.names ∧ TermsPrefix s.t t'` on **both `Ok` and `Err`** — preserving full `Rep s' k` (including all term-store caches) after a refused query without rewinding!
-  2. *Poisoning refused `declare(Inductive)` / `declare(Quotient)` / Finding C:* on `Err`, `ck.into_parts()` yields `TermsPhysOK t' ∧ TermNamesIn t' s.env.names ∧ TermsPrefix s.t t'` directly, discharging `RepFailed` without any `Err`-path checker frame, `EnvOK`, or `StoreInv`.
-- **`error_import_phys_frame`** (`error.rs:366-386`, called at `parse.rs:1844` on a failing batch): `Importer::level` (`error.rs:461-490`) and `Importer::expr` (`:491-525`) traverse `storage.terms` (post-order) and call only `target.u.level` (`terms_level_phys_frame`) and `target.node` (`terms_node_phys_frame`). Given `TermNamesIn storage.terms s.env.names` (captured by `Error::attach` from a worker whose fork satisfied `EnginePhysOK` — see §4), `Error::import` preserves `TermsPhysOK s.t ∧ TermNamesIn s.t s.env.names ∧ TermsPrefix`.
+  1. *Non-poisoning refused `query` (`parse/query.rs:55-79`):* after `flush()` succeeds, `Checker::new` starts from `Store::with_verdicts` (default `vals`/`u.levels`, so `StorePhysOK` holds trivially), `answer` runs `checker_phys_frame` + `terms_subst_many_phys_frame` + `terms_abstract_range_phys_frame`, `native::authorized` (`:74`) runs `native_authorized_phys_frame` (Step 6, keeping `arenaVals` equal and preserving `StorePhysOK.strIn`), and `ck.into_parts()` returns `t'` satisfying `TermsPhysOK t' ∧ TermNamesIn t' s.env.names ∧ TermsPrefix s.t t'` on **both `Ok` and `Err`** — preserving full `Rep s' k` (all term-store caches included) after a refused query without rewinding!
+  2. *Poisoning refused `declare(Inductive)` / `declare(Quotient)` / Finding C:* on `Err`, `native::record` (`parse.rs:1953`) runs `native_authorized_phys_frame` and `ck.into_parts()` yields `TermsPhysOK t' ∧ TermNamesIn t' s.env.names ∧ TermsPrefix s.t t'` directly, discharging `RepFailed` without any `Err`-path checker frame, `EnvOK`, or `StoreInv`.
 
 ---
 
@@ -398,4 +462,4 @@ where `ArgsIn en args` says only that any `Expr` argument (`ty`, `value`, `e`) h
 - None of `StoreOK`, `LevelArenaWF`, `InstOK`, `TermNamesIn`, or any §2 frame lemma depends on `base_len = 0`: `Storage::node` (`scope_backend.rs:451-455`) uses `base_len` only to choose `include_base` in `find_hinted`, and every hint hit is still validated by `matches_hint` (`verified_node_eq::same`, `:403-408`). Likewise, `EnginePhysOK.frozen` (`en.nodes <+: arenaVals en.t.scope.nodes`) holds immediately on a worker's `Engine::new` because `Terms::freeze` precedes `fork_leased` (`parse.rs:1992, 2076`).
 - **Exact role of worker forks in Milestone 4:**
   - On an **accepted** batch, every worker's private `Terms` fork is dropped before `t.retire(lease)` (`parse.rs:1814`), so `Input.t` is untouched (only frozen and unleased).
-  - On a **refused** batch, the failing worker calls `Error::attach(&engine.t, engine.env)` (`nbe/diagnostic.rs:349`) on its private fork, and `settle_batch` imports that error's `storage.terms` into `Input.t` via `err.import(&mut self.t)` (`parse.rs:1844`). Running `engine_phys_frame` on the worker's fork gives `TermsPhysOK ∧ TermNamesIn` at `Error::attach`, which gives `TermNamesIn storage.terms env.names`, which feeds `error_import_phys_frame` (§3.2 Step 5) to establish `RepPhysFailed` on `Input.t` after `err.import`.
+  - On a **refused** batch, the failing worker calls `Error::attach(&engine.t, engine.env)` (`nbe/diagnostic.rs:349`) on its private fork, and `settle_batch` imports that error's `storage.terms` into `Input.t` via `err.import(&mut self.t)` (`parse.rs:1844`). Running `engine_phys_frame` + `native_authorized_phys_frame` on the worker's fork gives `ErrorPhysOK err env.names` (via `error_attach_phys_ok`), which feeds `error_import_phys_frame` (§3.2 Step 5) to establish `RepPhysFailed` on `Input.t` after `err.import`. (And whenever a worker rewinds via `check_one` at `parse.rs:2670` or `validate_worker_signature` at `:2741`, `StorePhysOK.strIn` survives by §3.2 Step 6.)

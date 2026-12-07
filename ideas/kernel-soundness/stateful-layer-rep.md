@@ -4,6 +4,8 @@ This file gives the Lean text of the simulation relation `Rep` and of the failed
 
 The text has not been compiled. Existing predicates are cited with their file and line on the proof trunk `4a07cef17c`, under `kernel/verification/refinement/layered/Layered/`. Rust references are to `kernel/src` at `f7b82d7bdb`. Each clause names the rows of the [field table](stateful-layer-fields.md) it covers. `[S1]` to `[S5]` mark a clause that changes if that simplification lands, with the text after the arrow.
 
+**Status: co-signed by Fable and Astra** (at `f7b82d7bdb` and trunk `4a07cef17c`: Fable authored, Astra cross-checked all clauses, `IndexIdle` against `parse.rs:45-106`, `checksShape` against `Check/PackageVerdicts.lean:366-370`, and all four departures including `nbe.rs:4110-4133, 4401-4404`).
+
 ## 1. Shape
 
 ```lean
