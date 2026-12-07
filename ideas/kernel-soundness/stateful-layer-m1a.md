@@ -4,7 +4,7 @@ This file is the paper plan of milestone 1a of the [stateful layer plan](statefu
 
 The text has not been compiled. Lean references are to the proof trunk `4a07cef17c`: `M/` is `kernel/verification/metalean/Metalean/`, `E/` is `kernel/verification/refinement/src/LeapRefinement/EndStatement/`, `T/` is `kernel/verification/refinement/theory/SessionTheory/`. Rust references are to `kernel/src` at `f7b82d7bdb` and are evidence for what the model must say; the kernel is being reworked, and sections 5 and 6 are to be read again against it. No theorem here takes a hypothesis about the kernel's runs.
 
-**Status: co-signed by Fable and Astra.** Sections 1 to 5, 6.1 and 7 are by Fable; sections 6.2 to 6.6 are by Astra; each cross-checked the other's sections. Section 5's `Checks` is stated for every host (typed by Fable after both agreed on the form; `RecStable` awaits Astra's re-derivation). Scope: the Lean text of sections 1 to 5 and of `RowsOf`, `CheckEv` and the extension lemma for every kind; `RowsDenote` given as a substitution into the session theory's definitions, not written out; `BlockLayout` and `BlockEv` by reference to 1c; and sections 5 and 6 to be read again against the reworked kernel.
+**Status: co-signed by Fable and Astra.** Sections 1 to 5, 6.1 and 7 are by Fable; sections 6.2 to 6.6 are by Astra; each cross-checked the other's sections. Section 5's `Checks` is stated for every host (typed by Fable; `RecStable` re-derived by Astra). An entry's `spelled` list and the `spelled` argument of `cone` and `Checks` are by Fable and await Astra's re-derivation. Scope: the Lean text of sections 1 to 5 and of `RowsOf`, `CheckEv` and the extension lemma for every kind; `RowsDenote` given as a substitution into the session theory's definitions, not written out; `BlockLayout` and `BlockEv` by reference to 1c; and sections 5 and 6 to be read again against the reworked kernel.
 
 ## 1. Syntax
 
@@ -73,6 +73,7 @@ structure Entry where
   decl : Decl
   rows : List Row
   checked : Bool
+  spelled : List Name       -- the spelled names its check resolved (section 5)
 
 structure K where
   entries : List Entry      -- in the order accepted
@@ -202,10 +203,10 @@ def fixedNames : List Name
 kind (a definition's value, a recursor's rule right-hand sides), and the names its kind lists
 (constructors, `all`, `induct`, rule constructors, `family`, `eqName`). -/
 def Row.refs (r : Row) : List Name
-/-- The rows `d` depends on: the least sublist of `logical before` that contains every row named in
-`d.mentions`, in `spelledNames` or in `rs.flatMap Row.refs`, and with a row every row it refers to
-and every row of its inductive block. -/
-def cone (before : List Entry) (d : Decl) (rs : List Row) : List Row
+/-- The rows `d` depends on, when its check resolved the spelled names `spelled`: the least sublist
+of `logical before` that contains every row named in `d.mentions`, in `spelled` or in
+`rs.flatMap Row.refs`, and with a row every row it refers to and every row of its inductive block. -/
+def cone (spelled : List Name) (before : List Entry) (d : Decl) (rs : List Row) : List Row
 
 /-- An injective renaming of constant names that fixes `fixedNames`. Universe parameter names are
 not renamed. -/
@@ -230,8 +231,8 @@ def Hosts (P : Pred) (ν : Renaming) (C : List Row) : Prop := ∀ r ∈ C, r.ren
 /-- What the kernel establishes before it accepts `d` with rows `rs` after the entries `before`:
 the evidence of its checks, in every well-formed environment that holds the rows `d` depends on,
 under any renaming of them. -/
-def Checks (before : List Entry) (d : Decl) (rs : List Row) : Prop :=
-  ∀ (P : Pred) (ν : Renaming), Hosts P ν (cone before d rs) → RecStable ν d →
+def Checks (spelled : List Name) (before : List Entry) (d : Decl) (rs : List Row) : Prop :=
+  ∀ (P : Pred) (ν : Renaming), Hosts P ν (cone spelled before d rs) → RecStable ν d →
     Nonempty (CheckEv P (d.rename ν) (rs.map (·.rename ν)))
 
 inductive Call
@@ -242,7 +243,7 @@ def K.flushed (k : K) : K := { k with entries := k.entries.map (fun e => { e wit
 
 /-- The unchecked entries pass their checks, each at its own position. -/
 def K.FlushOK (k : K) : Prop :=
-  ∀ i e, k.entries[i]? = some e → e.checked = false → Checks (k.entries.take i) e.decl e.rows
+  ∀ i e, k.entries[i]? = some e → e.checked = false → Checks e.spelled (k.entries.take i) e.decl e.rows
 
 /-- What a call returned, as far as the model is concerned. -/
 inductive Outcome | ok | err | answer (a : QueryAnswer)
@@ -253,10 +254,11 @@ inductive Step : K → Call → Outcome → K → Prop
   | other : Step k .other o k
   -- declare
   | declareIdentical : k.failed = false → Identical k.entries d → Step k (.declare d) .ok k
-  | declareNow : k.failed = false → Immediate d → RowsOf k.entries d rs → Checks k.entries d rs →
-      Step k (.declare d) .ok { k with entries := k.entries ++ [⟨d, rs, true⟩] }
-  | declareDeferred : k.failed = false → ¬ Immediate d → RowsOf k.entries d rs →
-      Step k (.declare d) .ok { k with entries := k.entries ++ [⟨d, rs, false⟩] }
+  | declareNow : k.failed = false → Immediate d → sp ⊆ spelledNames → RowsOf k.entries d rs →
+      Checks sp k.entries d rs →
+      Step k (.declare d) .ok { k with entries := k.entries ++ [⟨d, rs, true, sp⟩] }
+  | declareDeferred : k.failed = false → ¬ Immediate d → sp ⊆ spelledNames → RowsOf k.entries d rs →
+      Step k (.declare d) .ok { k with entries := k.entries ++ [⟨d, rs, false, sp⟩] }
   | declareRefused : Step k (.declare d) .err { k with failed := true }
   -- flush
   | flush : k.failed = false → k.FlushOK → Step k .flush .ok k.flushed
@@ -279,18 +281,20 @@ inductive Step : K → Call → Outcome → K → Prop
 
 `Immediate d` holds of an inductive block, a quotient member, a mutual definition block and a flagged declaration; a safe constant is deferred. `RowsOf`, `CheckEv`, `Identical` and `Answers` are section 6. A refused step claims nothing about why the kernel refused; it says only what the state is afterwards, which is what the simulation has to match (`parse/transaction.rs:478-491` for the two poisoning calls; the plan's 3.4 for the others).
 
+**The spelled names of an entry.** The kernel uses some rows without the declaration mentioning them: the numerals and strings of a literal, the results of a native operation, the heads its special reductions know. It finds them by spelling, and `e.spelled` is the spelled names the check of `e` resolved, fixed when the declaration is submitted (`Job.context`, `parse.rs`). In this milestone's model every row is visible and the simulation takes every spelled name that has a row. In milestone 6 a module's view hides the rows of modules it does not import, and a spelling resolves only to a visible row (`Input::spelling`, `parse/views.rs:799-802`; *read* at `0bb74479c8`), so the list is the visible ones; that keeps a declaration's cone inside its module's import closure, which the import of a section needs. A step may take any sublist of `spelledNames`: a smaller list gives a smaller cone and so a stronger `Checks`, and `sound_of_inv` needs only that the cone is a sublist of the rows before the entry.
+
 **Why `Checks` speaks of every host.** `d.formerNames` is the names of the types an inductive declaration declares, and empty for the other kinds; `Decl.mentions` is the constants and projection owners of a declaration's types and values. Three later steps use a declaration's checks in an environment other than the one its run had: the consistency of a dependency-closed part ([stateful-layer-end.md](stateful-layer-end.md) 2.5), where the host is the part's environment and `ν` is `Renaming.id`; the import of a module section (milestone 6), where the host is the importing input's environment and `ν` is the relocation of the section's names; and `sound_of_inv` below, where the host has exactly the rows before the declaration. The evidence `CheckEv` is a set of judgments about the trees of `d` and of the rows it depends on, and a row is found by its name only, so it holds wherever those rows are, whatever they are called there, as long as the names the kernel itself spells stay (`Renaming.fixed`) and a renamed block's recursors are still the generated ones (`RecStable`). `RecStable` is a condition on the declaration's own types and not a field of `Renaming`, because a relocation can move a name `T` and leave an unrelated constant named `T.rec` where it is. The kernel's side of this is milestones 3 and 4: the engine's soundness motives are stated for every logical world that agrees with the run on the judgment's footprint (`L/Nbe/Motives.lean`, `MotiveEval`, `MotiveConv`: `∀ L : LogicalWorld, WorldAgreesC W g (Form.inputNames …) L → …`; *read*), and a logical world holds no names, so the hosts differ only in the map from the kernel's ids to model names.
 
 ```lean
 theorem rename_id : (r : Row).rename .id = r            -- and for `Term`, `Decl`
-theorem cone_sublist : (cone before d rs).Sublist (logical before)
+theorem cone_sublist : (cone sp before d rs).Sublist (logical before)
 ```
 
 ```lean
 /-- The invariant of reachable states. -/
 structure Inv (k : K) : Prop where
   rows : ∀ i e, k.entries[i]? = some e → RowsOf (k.entries.take i) e.decl e.rows
-  checks : ∀ i e, k.entries[i]? = some e → e.checked = true → Checks (k.entries.take i) e.decl e.rows
+  checks : ∀ i e, k.entries[i]? = some e → e.checked = true → Checks e.spelled (k.entries.take i) e.decl e.rows
   marks : k.marks.Pairwise (· ≥ ·) ∧ ∀ m ∈ k.marks, m ≤ k.entries.length
 
 /-- The checked prefix denotes a well-formed, supported environment. -/
@@ -305,7 +309,7 @@ theorem sound_of_inv : Inv k → Sound k
 
 **`sound_of_inv`.** Let `es := checkedPrefix k.entries`; it is `k.entries.take j` for some `j`, and every entry of it is checked. By induction on `i ≤ j` there is `P_i : Pred` with `P_i.rows = logical (k.entries.take i)`.
 - `i = 0`: `Pred.seed`, the environment `punitEnv` with no row: `EnvWF punitEnv`, the empty `Roles`, `RowsDenote` at `[]` (every clause is empty; `bound` holds because the only head is the seed), `ForallEnv` at the reflexive prefix.
-- `i + 1`: the entry `e` at `i` is checked, so `Inv.checks` gives `Checks (take i) e.decl e.rows`, and at `P_i` and `Renaming.id` it gives `CheckEv P_i e.decl e.rows`: `Hosts P_i .id (cone …)` because the cone is a sublist of `logical (take i) = P_i.rows` (`cone_sublist`) and `Row.rename .id` is the identity (`rename_id`), and `RecStable .id` holds by `rfl`. With `Inv.rows` the extension lemma of the entry's kind gives `P_{i+1}` with rows `P_i.rows ++ logical [e]`:
+- `i + 1`: the entry `e` at `i` is checked, so `Inv.checks` gives `Checks e.spelled (take i) e.decl e.rows`, and at `P_i` and `Renaming.id` it gives `CheckEv P_i e.decl e.rows`: `Hosts P_i .id (cone …)` because the cone is a sublist of `logical (take i) = P_i.rows` (`cone_sublist`) and `Row.rename .id` is the identity (`rename_id`), and `RecStable .id` holds by `rfl`. With `Inv.rows` the extension lemma of the entry's kind gives `P_{i+1}` with rows `P_i.rows ++ logical [e]`:
 
 | Kind of `e.decl` | Extension lemma | Where |
 |---|---|---|
@@ -385,7 +389,7 @@ structure ConstCheckEv (P : Pred) (sig : Signature) (val : Option Term) (isThm :
   - For a single flagged declaration: `sig.params.Nodup`, `FreshName before sig.name`, `ReservedOK (allRows before) r` (which is **false** for every reserved name because `builtins::validate` rejects any reserved name with `unsafe_ || partial`, `builtins.rs:75-77`), and `rs = [r]` with `r.unsafeFlag = true ∨ r.partialFlag = true`.
   - For `.mutualDefs defs s`: `defs ≠ []`, `s ∈ {.unsafe, .partial}`, `(defs.map (·.sig.name)).Nodup`, and for every `m ∈ defs`, `m.sig.params.Nodup`, `FreshName before m.sig.name`, and `ReservedOK (allRows before) r_m` where `r_m = ⟨m.sig.name, m.sig.params, m.sig.type, .definition m.value m.hints, s = .unsafe, s = .partial⟩`; `rs` is the list of those rows in submitted order.
 - `CheckEv P d rs := PUnit`: the kernel validates closedness, universe scope, and visibility structurally (`parse.rs:1190-1196, 1226-1239`) and runs no typing check.
-- **Extension lemma:** Every row in `rs` has `unsafeFlag = true ∨ partialFlag = true`, so `logical [⟨d, rs, true⟩] = []` and `P' := P` unchanged.
+- **Extension lemma:** Every row in `rs` has `unsafeFlag = true ∨ partialFlag = true`, so `logical [⟨d, rs, true, sp⟩] = []` and `P' := P` unchanged.
 
 **Duplicates and identical redeclaration (`Identical before d`).** Matches `declaration/identical.rs:353-586` (*read*; cf. `kernel-end-statement.md` §3.1). Write `findRow before n` for the unique row of name `n` in `allRows before`, and `origEntry before n` for the entry in `before` that installed it.
 
