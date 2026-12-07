@@ -570,7 +570,6 @@ impl<'a> Zygote<'a> {
             self.cx.e.m.st.ex.release_file_pages();
             ti3 = super::recovery::mono();
             if remaining > 1 {
-                crate::elab::lean_meta::note_file_mappings();
                 ti4 = super::recovery::mono();
                 self.restage_kernel();
                 restaged_heap |= self.restage_simp();

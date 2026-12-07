@@ -2558,8 +2558,8 @@ fn file_mappings_are_the_listing_lines_with_a_path() {
 }
 
 thread_local! {
-    /// The file mappings the zygote listed last ([`note_file_mappings`]), which a process forked from it shares. One
-    /// it made since is missing, which only leaves the declarations in it to be found by name.
+    /// The file mappings this lane's process inherited from its zygote ([`note_inherited_mappings`]): a declaration in
+    /// one is the zygote's object at the same address.
     static INHERITED: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -2636,17 +2636,18 @@ pub type Learned = (Vec<lean_rt::learned::Learned>, Vec<(usize, u32)>);
 
 /// Take what the processes forked from this one learned (their [`save_learned`] rows): the declarations, prepared code
 /// and resolved slots the processes forked next inherit. Returns the declarations added, the functions prepared and the
-/// slots resolved.
+/// slots resolved. An address a process kept is in a file it inherited ([`note_inherited_mappings`]), which is mapped
+/// here at the same address: the zygote never unmaps a file a lane forked from it inherited, as images are only
+/// released with `MADV_DONTNEED` and native libraries stay loaded.
 pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Learned], slots: &[(usize, u32)]) -> (usize, usize, usize) {
     let Some(mut meta) = Meta::enter(e) else { return (0, 0, 0) };
-    // A declaration in a file this process mapped is the same object in every process forked from it.
-    let (added, prepared) = INHERITED.with(|files| meta.rt.absorb(learned, &mut |o| in_ranges(&files.borrow(), o as usize)));
+    let (added, prepared) = meta.rt.absorb(learned);
     (added, prepared, meta.rt.absorb_slots(slots))
 }
 
-/// List the file mappings of the build's zygote for the processes it forks next ([`absorb_learned`]'s, and theirs):
-/// before its first fork, and after it maps the artifacts of modules it installs.
-pub fn note_file_mappings() {
+/// List the file mappings a lane's process inherited from its zygote, for [`save_learned`]: its first step after the
+/// fork, before it maps anything of its own.
+pub fn note_inherited_mappings() {
     INHERITED.with(|m| *m.borrow_mut() = file_mappings());
 }
 

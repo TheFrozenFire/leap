@@ -601,7 +601,6 @@ fn build_with(
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached);
         zygote.publish_cached();
         if zygote.remaining_unpublished() > 1 {
-            crate::elab::lean_meta::note_file_mappings();
             zygote.build_image_caches();
             crate::elab::return_freed_memory();
         }
@@ -623,6 +622,8 @@ fn build_with(
             }
             recovery::Fork::Lane(index) => index,
         };
+        // Before anything maps a file of the lane's own.
+        crate::elab::lean_meta::note_inherited_mappings();
         let tl0 = recovery::mono();
         save_lane_learning = zygote.remaining_unpublished() > 1;
         zygote.forget_in_lane();
