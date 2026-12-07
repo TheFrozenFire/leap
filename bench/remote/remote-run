@@ -5,14 +5,23 @@
 # (a pull, a merge) then cannot change what a running copy executes next.
 {
 set -euo pipefail
+# A caller's temporary directory may be gone or not ours (an agent harness's, removed on its restart): /tmp then.
+[ -d "${TMPDIR:-/tmp}" ] && [ -w "${TMPDIR:-/tmp}" ] || export TMPDIR=/tmp
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 [ $# -gt 0 ] || { echo "usage: remote-run CMD... | submit CMD... | status|logs|wait|cancel ID | list" >&2; exit 2; }
 # The jobs the host owns (remote-job): submitted, they run as units of their own, over a snapshot of the checkout.
 case $1 in submit|status|logs|wait|cancel|list) exec "$REMOTE_DIR/remote-job" "$@" ;; esac
 args=("$@")
 
-cwd=$(pwd -P)
-top=$(git -C "$cwd" rev-parse --show-toplevel)
+# REMOTE_COMMIT=SHA: the job runs commit SHA of the shared checkout's repository (~/code/leap), with no checkout of it
+# here (land's steps on a branch pushed to origin): it is checked out on the VM at /home/agent/land, the job runs there,
+# its outputs are only the paths its arguments name, and a compile check (REMOTE_BUILD=check) builds on the VM too.
+if [ -n "${REMOTE_COMMIT:-}" ]; then
+  repo_top=$HOME/code/leap top=/home/agent/land cwd=/home/agent/land
+else
+  cwd=$(pwd -P)
+  top=$(git -C "$cwd" rev-parse --show-toplevel) repo_top=$top
+fi
 # The build before CMD: the release build CMD runs (default; elab/Cargo.toml's development profile, the binary at
 # elab/target/release), with REMOTE_BUILD=measure the build whose speed is measured (the `measure` profile, fat LTO,
 # at elab/target/measure), or with REMOTE_BUILD=check only the check that the tree compiles (cargo check of every
@@ -52,6 +61,11 @@ fi
 if [ $# -ge 3 ] && [ "${1##*/}" = deps-part.sh ] && grep -qsx leap "$2/parts.txt"; then
   role=deps
 fi
+# A commit's compile check builds on the VM (there is no checkout here to check in place): on a kernel team's VM
+# (kernel_vm) as a kernel job, on another as a worker's.
+if [ -n "${REMOTE_COMMIT:-}" ] && [ "$role" = check ]; then
+  if kernel_vm "${REMOTE_VM:-}"; then role=kernel; else role=worker; fi
+fi
 # The daily parts' long xlarge builds (lean, mathlib-all) take the VMs of role daily-xl (two of the gate VMs, which the
 # CI's two slots never use all of), so that they hold back neither validation, the mathlib part nor workers' jobs.
 if [ "$role" = worker-xl ] && [ $# -ge 3 ] && [ "${1##*/}" = deps-part.sh ] && { [ "$3" = lean ] || [ "$3" = mathlib-all ]; }; then
@@ -64,7 +78,13 @@ fi
 # The CI's shards (bench/gate/shard-*.sh, gate.sh's) take the gate VMs, each shard a whole one.
 case $role/${1##*/} in worker-xl/shard-*.sh) [ "${1%/*}" = bench/gate ] && role=gate ;; esac
 # A submitted job (REMOTE_JOB) runs its commit and snapshot, not the checkout as it is now.
-if [ -n "${REMOTE_JOB:-}" ]; then sha=$(cat "$REMOTE_JOB/sha"); else sha=$(git -C "$top" rev-parse HEAD); fi
+if [ -n "${REMOTE_JOB:-}" ]; then
+  sha=$(cat "$REMOTE_JOB/sha")
+elif [ -n "${REMOTE_COMMIT:-}" ]; then
+  sha=$(git -C "$repo_top" rev-parse --verify "$REMOTE_COMMIT^{commit}")
+else
+  sha=$(git -C "$top" rev-parse HEAD)
+fi
 key=$(echo "$top" | sha256sum | cut -c1-16)
 
 # Any failure before CMD runs (lease, resume, sync, build) exits nonzero, never with CMD's status.
@@ -216,7 +236,7 @@ fi
 # The checkout: the caller's commit pushed to the VM's clone at /home/agent/code/leap, checked out at the caller's
 # path (a worktree of that clone), then the caller's uncommitted changes and untracked files copied over it.
 ref=refs/remote-run/$key
-GIT_SSH_COMMAND="ssh -F $R/ssh/$id" git -C "$top" push -q -f "$id:/home/agent/code/leap" "$sha:$ref"
+GIT_SSH_COMMAND="ssh -F $R/ssh/$id" git -C "$repo_top" push -q -f "$id:/home/agent/code/leap" "$sha:$ref"
 vm_ssh "$id" bash -s -- "$top" "$ref" <<'EOF'
 set -euo pipefail
 top=$1 ref=$2
@@ -238,6 +258,9 @@ git -C "$top" clean -fdq
 EOF
 if [ -n "${REMOTE_JOB:-}" ]; then
   changed=$REMOTE_JOB/changed deleted=$REMOTE_JOB/deleted from=$REMOTE_JOB/snapshot
+elif [ -n "${REMOTE_COMMIT:-}" ]; then
+  # A commit is all there is: nothing beyond it to copy.
+  changed=/dev/null deleted=/dev/null from=
 else
   changed=$(mktemp); deleted=$(mktemp) from=$top
   tmps+=("$changed" "$deleted")
@@ -345,13 +368,13 @@ fi
 # lies in its checkout and its claims (J/keep), and for a shared-data regeneration's job the shared scratch directory.
 claims=$(for a in "$@"; do case $a in /home/agent/?*) printf '%s\n' "$a" ;; esac; done)
 printf '%s' "${claims:+$claims$'\n'}" | vm_ssh "$id" "cat > $J/claims"
-if [ -n "${REMOTE_VM:-}" ]; then
-  { printf '%s\n' "$top"; printf '%s' "${claims:+$claims$'\n'}"; [ -z "${REMOTE_SHARED_WRITER:-}" ] || echo /home/agent/code/leap-scratch; } |
+if [ -n "${REMOTE_VM:-}" ] || [ -n "${REMOTE_COMMIT:-}" ]; then
+  # A commit's job brings back only its claims: its tree on the VM has no checkout here.
+  { [ -n "${REMOTE_COMMIT:-}" ] || printf '%s\n' "$top"; printf '%s' "${claims:+$claims$'\n'}"; [ -z "${REMOTE_SHARED_WRITER:-}" ] || echo /home/agent/code/leap-scratch; } |
     vm_ssh "$id" "cat > $J/keep"
-else
-  # A pool VM's job keeps its scratch to itself (wrap.sh): the pool's VMs serve every worker in turn.
-  vm_ssh "$id" "touch $J/pool"
 fi
+# A pool VM's job keeps its scratch to itself (wrap.sh): the pool's VMs serve every worker in turn.
+[ -n "${REMOTE_VM:-}" ] || vm_ssh "$id" "touch $J/pool"
 # The directories the job reads besides its checkout and the shared data (REMOTE_INPUT, separated by colons: a
 # dependency set another job made, a guard's references), each at the same path on the VM; their files keep their
 # times, so copy-back leaves them alone.
@@ -469,10 +492,10 @@ python3 "$REMOTE_DIR/follow.py" "$R/ssh/$id" "$id" "$J" || status=$?
 [ "$status" != 255 ] || exit 255
 # The job's peak memory, and whether the VM's kernel killed a process of it for want of memory: best-effort, so that a
 # dropped connection or a Boat API error here does not skip the copy-back below.
-peak= oom=
-read -r peak oom < <(vm_ssh "$id" "echo \$(tail -1 $J/peak 2>/dev/null) \$([ -e $J/oom ] && echo oom)") || true
+peak= oom= free= used=
+read -r free used peak oom < <(vm_ssh "$id" "echo \$(df -BG --output=avail,used /home/agent | tail -1 | tr -d G) \$(tail -1 $J/peak 2>/dev/null) \$([ -e $J/oom ] && echo oom)") || true
 type=$(bo info "$id" | jq -r .sandbox.type) || type=unknown
-say "peak memory $(( ${peak:-0} / 1048576 )) GiB on $id ($type)"
+say "peak memory $(( ${peak:-0} / 1048576 )) GiB on $id ($type); its disk ${used:-?} GB used, ${free:-?} GB free"
 [ -z "$oom" ] || say "the job ran out of memory on $id ($type); run it again with REMOTE_EXCLUSIVE=1 for a whole 16 GB VM, or REMOTE_TYPE=xlarge for a whole 32 GB one"
 # A job that failed for want of disk failed through the VM: remote-run exits 255 as for a lost job, and the VM frees
 # its disk now (vm_setup) or records the failure.

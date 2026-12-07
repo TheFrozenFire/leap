@@ -25,7 +25,7 @@ mkdir -p "$R/disk-watch"
 vms_line=$(grep -m1 '^VMs:' "$HOME/code/leap/agents/WORKER-RULES.md")
 owner() {
   if awk -v id="$1" '$1 == id {f = 1} END {exit !f}' "$R/pool.tsv"; then echo pool
-  elif grep -qx "$1" "$IDLE_STOP" && ! grep -q "$1" <<< "$vms_line"; then echo kernel
+  elif kernel_vm "$1"; then echo kernel
   else sed -n "s/.*[:,;] *\([^,;:]*\) $1.*/\1/p" <<< "$vms_line" | sed 's/^ *//'
   fi
 }
