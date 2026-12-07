@@ -34,7 +34,9 @@ pub(super) struct ImportPlan {
     /// sources: their folds serve more than one reader.
     branches: FxHashSet<usize>,
     /// Each planned target's terminal scoped layer (images + build modules).
+    target_layers: FxHashMap<String, usize>,
     /// Remaining unbuilt planned targets whose scoped chain passes through each layer.
+    remaining_readers: FxHashMap<usize, u32>,
     /// Whether each planned reader (1-indexed) has been restored/finished, so parallel out-of-order
     /// finishes never evict checkpoints still needed by lower-indexed unbuilt readers.
     finished: Vec<bool>,
@@ -115,6 +117,14 @@ pub(in crate::elab::lean_meta) fn plan<C: Core>(rt: &mut Rt<H<C>>, e: &crate::el
 
 /// The hot scoped extensions whose common dependency-image prefix a zygote folds once for its lanes
 /// ([`scoped_prefixes`], [`warm_scoped_prefix`]).
+/// Hot scoped extensions checkpointed incrementally in the zygote across shared build-module prefixes.
+pub(in crate::elab::lean_meta) const WARMED_BUILD_EXTENSIONS: &[&str] = &[
+    "Lean.Parser.parserExtension",
+    "Lean.Meta.simpExtension",
+    "Lean.Meta.instanceExtension",
+    "Lean.Meta.Grind.grindExt",
+];
+
 const WARMED_SOURCE_MAP_EXTENSIONS: &[&str] = &[
     "Lean.classExtension",
     "Lean.Meta.Match.Extension.extension",
@@ -160,7 +170,7 @@ pub(in crate::elab::lean_meta) fn scoped_prefixes<C: Core>(rt: &mut Rt<H<C>>, e:
     // targets when fewer than `MIN_READERS`), so one small target (e.g. `Batteries.Init`) does not truncate
     // warming for hundreds of Mathlib modules that share `Init + Std + Lean`.
     const MIN_READERS: usize = 16;
-    const MAX_PREFIXES: usize = 8;
+    const MAX_PREFIXES: usize = 4;
     let min_readers = targets.len().min(MIN_READERS);
     struct Node {
         count: usize,
@@ -262,6 +272,41 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
         drop(State(realize::imported_state(rt, &State::retain(o), bx(0))?));
     }
     Ok(())
+}
+
+/// Decrement `remaining_readers` along `module`'s planned chain and return the deepest shared ancestor layer
+/// that still serves at least `min_readers` future targets and has not yet been warmed in the zygote.
+pub(in crate::elab::lean_meta) fn claim_warm_build_layer<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Option<usize> {
+    if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
+        return None;
+    }
+    const MAX_BUILD_LAYERS: usize = 12;
+    let total_targets = rt.host.exts.import_plan.modules.len();
+    if total_targets < 32 {
+        return None;
+    }
+    let min_readers = (total_targets / 48).clamp(20, 48) as u32;
+    let Some(&start_layer) = rt.host.exts.import_plan.target_layers.get(module) else {
+        return None;
+    };
+    let mut best = 0usize;
+    let mut cur = start_layer;
+    while cur != 0 {
+        if let Some(rem) = rt.host.exts.import_plan.remaining_readers.get_mut(&cur) {
+            if best == 0 && *rem >= min_readers && matches!(rt.host.exts.imports.node(cur).1, ImportSource::Entries(..)) {
+                best = cur;
+            }
+            *rem = rem.saturating_sub(1);
+        }
+        cur = rt.host.exts.imports.node(cur).0;
+    }
+    if best == 0
+        || rt.host.exts.warmed_build_layers.len() >= MAX_BUILD_LAYERS
+        || !rt.host.exts.warmed_build_layers.insert(best)
+    {
+        return None;
+    }
+    Some(best)
 }
 
 /// Fold hot `source_map` extensions over the current dependency-image layer once in the zygote so lanes inherit
@@ -557,8 +602,10 @@ fn plan_views(imports: &mut ImportLayers, views: impl IntoIterator<Item = (Strin
             let next = imports.extend(layer, source);
             if children.insert(layer, next).is_some_and(|previous| previous != next) { plan.branches.insert(layer); }
             plan.read(next, reader);
+            *plan.remaining_readers.entry(next).or_default() += 1;
             layer = next;
         }
+        plan.target_layers.insert(module, layer);
         plan.branches.insert(layer);
         boundaries.dedup();
         last_reader.insert((sources, boundaries), reader);

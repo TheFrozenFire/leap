@@ -1097,6 +1097,7 @@ pub struct Exts {
     /// Dependency images whose `OLeanEntry.parser` entries were already pre-decoded in the zygote.
     warmed_parser_images: rustc_hash::FxHashSet<usize>,
     /// Build-module import layers already warmed in the zygote for shared scoped-extension checkpoints.
+    warmed_build_layers: rustc_hash::FxHashSet<usize>,
     /// Cached initial payload states for `ignores_imported_entries` extensions in file builds.
     empty_import_states: FxHashMap<usize, State>,
     /// Cached extension index of `Lean.Parser.parserExtension` once seen.
@@ -8317,40 +8318,6 @@ fn single_module_decl_entries<C: Core>(
     Ok(SingleModule::Entries(arr.filter(|&a| non_empty_array(a)).map(State::retain)))
 }
 
-/// Resolve the IR-level imported entries of a single imported module `module_idx` for `ext`.
-fn single_module_ir_entries<C: Core>(
-    rt: &mut Rt<H<C>>, current_mod: Name, i: usize, module_idx: usize,
-) -> R<SingleModule> {
-    if !realize::extensions_loaded(rt) || !super::file_build() {
-        return Ok(SingleModule::Fallback);
-    }
-    let Some(name) = persistent_ext_name(rt, i)? else {
-        return Ok(SingleModule::Fallback);
-    };
-    let view = imported(rt, current_mod)?;
-    let Some(&(src, data)) = view.srcs.get(module_idx) else {
-        return Ok(SingleModule::OutOfRange);
-    };
-    let sources = ir_sources(rt, current_mod)?;
-    let arr = match src {
-        Src::Image(img) => {
-            let img = img as usize;
-            if data.is_none() || sources.ir_images.as_ref().is_none_or(|imgs| imgs.contains(&img)) {
-                ir_entries(rt, img, &name)
-            } else {
-                image_entry_table(rt, &name)?.get(img, false)
-            }
-        }
-        Src::Build(_, m) => match sources.build_map.get(&m) {
-            Some(BuildIr::Exported) => Some(module_entries(rt, m, false, &name)),
-            Some(BuildIr::Data) => Some(module_entries(rt, m, true, &name)),
-            Some(BuildIr::Ir) => module_ir_entries_by_id(rt, m, &name),
-            None => None,
-        },
-    };
-    Ok(SingleModule::Entries(arr.filter(|&a| non_empty_array(a)).map(State::retain)))
-}
-
 /// Whether `version` may hold local modifications for extension `ext` beyond the empty imported local map.
 /// Like [`may_have_local_ext_state`], but ignores read-only `base` entries so unmodified extensions that
 /// were merely read (never written via `carry` / records / version state) still count as unmodified.
@@ -8788,50 +8755,6 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, nam
     let modules = s.ref_handle().field(0);
     if i >= modules.array_size() { return Ok(Lookup::Lean); }
     Ok(search_declaration_entries(modules.array_get(i), name, keys))
-}
-
-fn get_module_entries_shared<C: Core>(
-    rt: &mut Rt<H<C>>, inst: Ref<'_>, ext: Ref<'_>, env: Ref<'_>, m: Ref<'_>, level: Option<u8>,
-) -> R<Obj> {
-    let (er, mr) = (env.raw(), m.raw());
-    let mut buf = [inst.raw() as u64, ext.raw() as u64, er as u64, mr as u64, level.unwrap_or(0) as u64];
-    let a = if level.is_some() { &buf[..5] } else { &buf[..4] };
-    if !m.is_scalar() || level.is_some_and(|l| l != 0) || !engine_environment(er) || !super::file_build()
-        || (level.is_some() && lean_states(env_exts(er)?))
-    {
-        return owned(rt.fallback(a));
-    }
-    let idx = unbx(mr);
-    let _meter = super::meters::enter(super::meters::Kind::Environment);
-    let ei = ext_idx(ext.field(0).raw());
-    owned(realize::with_environment(rt, er, |rt| {
-        check_env(er)?;
-        let module = rt.elab().module;
-        let res = if level.is_some() {
-            single_module_decl_entries(rt, module, ei, idx)?
-        } else {
-            single_module_ir_entries(rt, module, ei, idx)?
-        };
-        match res {
-            SingleModule::Entries(Some(arr)) => Ok(arr.into_object() as u64),
-            SingleModule::Entries(None) => Ok(State::retain(empty_array_literal()).into_object() as u64),
-            SingleModule::OutOfRange | SingleModule::Fallback => rt.fallback(a),
-        }
-    }))
-}
-
-lean_rt::prim! {
-    /// `PersistentEnvExtension.getModuleEntries._redArg (inst) (ext : @&) (env : @&) (m : @&) (level)`.
-    fn get_module_entries[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Ref, m: Ref, level: u8) -> Obj {
-        get_module_entries_shared(rt, inst.borrow(), ext, env, m, Some(level))
-    }
-}
-
-lean_rt::prim! {
-    /// `PersistentEnvExtension.getModuleIREntries._redArg (inst) (ext : @&) (env : @&) (m : @&)`.
-    fn get_module_ir_entries[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Ref, m: Ref) -> Obj {
-        get_module_entries_shared(rt, inst.borrow(), ext, env, m, None)
-    }
 }
 
 /// The state of the persistent extension `ext` (borrowed) in `env` (borrowed) read in `async_mode` (borrowed), as
@@ -10655,8 +10578,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("_private.Lean.Elab.App.0.Lean.Elab.Term.reverseFieldLookup", reverse_field_lookup::<C>()),
         ("Leap.throwDottedNoExpectedType", throw_dotted_no_expected_type::<C>()),
         ("Lean.PersistentEnvExtension.getState._redArg", persistent_state::<C>()),
-        ("Lean.PersistentEnvExtension.getModuleEntries._redArg", get_module_entries::<C>()),
-        ("Lean.PersistentEnvExtension.getModuleIREntries._redArg", get_module_ir_entries::<C>()),
         ("Lean.SimplePersistentEnvExtension.getState._redArg", simple_state::<C>()),
         ("Lean.MapDeclarationExtension.find?._redArg", map_declaration_find::<C>()),
         ("Lean.EnumAttributes.getValue._redArg", enum_attributes_get_value::<C>()),
