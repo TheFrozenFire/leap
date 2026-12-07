@@ -219,6 +219,9 @@ pub struct Handles {
     slots: Vec<Slot>,
     entries: Vec<Option<ExternalEntry>>,
     free_lasting_slots: Vec<usize>,
+    /// The handles of ended declarations that Lean values still hold, with the fields they lent: released once their
+    /// holders are ([`Handles::sweep_retired`]).
+    retired: Vec<ExternalEntry>,
     local_slots: Vec<Slot>,
     local_entries: Vec<Option<ExternalEntry>>,
     /// Reusable slots, whose cached handle has no references outside its table.
@@ -302,7 +305,7 @@ impl Handles {
         serde_json::json!({"lastingTerms": self.lasting.len(), "localTerms": self.local.len(),
             "lastingLevels": self.lasting_lv.len(), "localLevels": self.local_lv.len(),
             "lastingSlots": self.slots.len(), "freeLastingSlots": self.free_lasting_slots.len(),
-            "localSlots": self.local_slots.len(), "freeSlots": self.free_slots.len(),
+            "localSlots": self.local_slots.len(), "freeSlots": self.free_slots.len(), "retiredHandles": self.retired.len(),
             "converted": self.conv_held.len(), "reclaimedConversions": self.conv_reclaimed,
             "durable": self.durable.len(), "localDurable": self.local_durable.len(),
             "generatedNames": self.generated_names.iter().map(|names| names.len()).sum::<usize>(), "variableNames": self.variable_names.0.len(),
@@ -442,11 +445,12 @@ impl Handles {
         self.applications = None;
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         crate::shared::clear_set(&mut self.local_durable);
-        for entry in self.local_entries.iter_mut().flatten() {
-            // Its slot releases the fields: native code asks the host, which reports the handle dead.
-            // SAFETY: the declaration's code has returned, and with it every projection it borrowed from its handles.
-            drop(unsafe { entry.retire(K_DEAD) });
+        // A dead handle's fields go once nothing else holds it: native code asks the host, which reports it dead.
+        for mut entry in self.local_entries.drain(..).flatten() {
+            entry.retire(K_DEAD);
+            if !entry.is_unused() { self.retired.push(entry); }
         }
+        self.sweep_retired();
         crate::shared::clear_map(&mut self.local);
         crate::shared::clear_map(&mut self.local_lv);
         crate::shared::clear_vec(&mut self.local_slots);
@@ -564,7 +568,7 @@ impl Handles {
     fn collect_unused(&mut self) {
         self.applications = None;
         let _meter = super::meters::enter(super::meters::Kind::Terms);
-        let mut todo: Vec<usize> = self.local.values().chain(self.local_lv.values()).map(|&d| d & !LOCAL)
+        let mut todo: Vec<usize> = self.local.values().chain(self.local_lv.values()).filter(|&&d| d & LOCAL != 0).map(|&d| d & !LOCAL)
             .filter(|&i| self.local_handle(i).is_some_and(|(_, entry)| entry.is_unused())).collect();
         while let Some(i) = todo.pop() {
             // Slots may be queued by several shared fields; look up the owning table before reading the object.
@@ -588,8 +592,13 @@ impl Handles {
                 }
             }
         }
+        self.sweep_retired();
         // Nonpersistent objects can reuse addresses after the cache releases them.
         self.local_durable.clear();
+    }
+    /// Release the retired handles nothing holds any more. Releasing one can leave another so, for the next sweep.
+    fn sweep_retired(&mut self) {
+        self.retired.retain(|entry| !entry.is_unused());
     }
     fn allocation(&mut self) {
         if self.until_collection == 0 {
@@ -603,11 +612,14 @@ impl Handles {
     pub(super) fn collect_lasting(&mut self) {
         self.applications = None;
         let _meter = super::meters::enter(super::meters::Kind::Terms);
+        // The declaration's ids of terms made lasting (`make_lasting`) still find their handles.
+        let pinned: FxHashSet<usize> = self.local.values().chain(self.local_lv.values()).copied().filter(|&d| d & LOCAL == 0).collect();
         let unused = |entry: &Option<ExternalEntry>| entry.as_ref().is_some_and(ExternalEntry::is_unused);
         loop {
-            let mut todo: Vec<usize> = self.entries.iter().enumerate().filter_map(|(i, entry)| unused(entry).then_some(i)).collect();
+            let mut todo: Vec<usize> = self.entries.iter().enumerate()
+                .filter_map(|(i, entry)| (unused(entry) && !pinned.contains(&i)).then_some(i)).collect();
             while let Some(i) = todo.pop() {
-                if !unused(&self.entries[i]) { continue; }
+                if !unused(&self.entries[i]) || pinned.contains(&i) { continue; }
                 let id = self.slots[i].id;
                 let mut entry = self.entries[i].take().expect("an unused handle");
                 let expr = external_handle(entry.object()).is_some_and(|(k, _)| k == K_EXPR);
@@ -763,7 +775,8 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: Ref, previous: Ref) -> R
             continue;
         }
         let Some((k @ (K_EXPR | K_LEVEL), HandleSlot::Local(i))) = kind_of(o) else { continue; };
-        let (id, t) = (h.hs.local_slots[i].id, h.hs.local_slots[i].tag);
+        let (local_id, t) = (h.hs.local_slots[i].id, h.hs.local_slots[i].tag);
+        let id = local_id;
         let mut retained = FxHashMap::default();
         let id = if k == K_EXPR {
             let e = Expr(id);
@@ -778,10 +791,12 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: Ref, previous: Ref) -> R
             h.elab_held().m.st().lv.persist(l).expect("the persistent segment is full").0
         };
         h.hs.applications = None;
-        // The old slot keeps its fields; the new one has none yet.
+        // The handle's entry moves to a lasting slot, with the fields it lent; the local id finds it there.
         let word = handle_word(k, h.hs.owner, id);
         let slot = h.hs.new_slot(true, id, t as usize,
-            |hs, slot| hs.entry_mut(i | LOCAL).move_to(word, slot));
+            |hs, slot| hs.local_entries[i].take().expect("a live handle's slot").move_to(word, slot));
+        h.hs.free_slots.push(i);
+        if k == K_EXPR { h.hs.local.insert(local_id, slot); } else { h.hs.local_lv.insert(local_id, slot); }
         h.hs.cache_lasting(k, id, slot);
     }
     Ok(())
@@ -1817,8 +1832,7 @@ fn kvmap_go<C: Core>(h: &mut MetaHost<C>, kv: KV) -> Obj {
             KVal::Name(n) => Obj::ctor(2, [name_obj(h, n)], 0),
             KVal::Nat(n) => Obj::ctor(3, [Obj::<lean_rt::view::Nat>::of_big(n.into()).erase()], 0),
             KVal::Int(i) => Obj::ctor(4, [Obj::<lean_rt::containers::Int>::of_int(i).erase()], 0),
-            // SAFETY: a new syntax object, owned.
-            KVal::Syntax(s) => Obj::ctor(5, [unsafe { Obj::from_raw(super::syntax::lean_metadata_syntax(h, &s)) }], 0),
+            KVal::Syntax(s) => Obj::ctor(5, [super::syntax::lean_metadata_syntax(h, &s)], 0),
         };
         let p = Obj::ctor(0, [name_obj(h, k), dv], 0);
         l = Obj::ctor(1, [p, l], 0);
@@ -1963,8 +1977,13 @@ mod tests {
         assert!(h.entry(d).field_of(parent.borrow(), 1).is_some_and(|field| field.same(child.borrow())));
         h.end_declaration();
         assert_eq!(kind_of(parent.borrow()).map(|(k, _)| k), Some(K_DEAD));
+        // The dead parent keeps the field it lent while the caller holds it.
+        assert_eq!(child.borrow().ref_count(), 3);
+        drop(parent);
+        h.end_declaration();
         // The caller's reference and the lasting slot's.
         assert_eq!(child.borrow().ref_count(), 2);
+        assert!(h.retired.is_empty());
     }
 
     #[test]
@@ -2352,7 +2371,11 @@ mod tests {
         let handle = local(&mut h, K_EXPR, 1);
         h.end_declaration();
         assert!(live(handle.borrow()).is_err());
-        assert_eq!(handle.borrow().ref_count(), 1);
+        // The caller's reference and the retired entry's, until the caller lets it go.
+        assert_eq!(handle.borrow().ref_count(), 2);
+        drop(handle);
+        h.end_declaration();
+        assert!(h.retired.is_empty());
     }
 
     /// Lean's own object for `o`, its handles replaced by their constructors' objects, the same for the same object.
