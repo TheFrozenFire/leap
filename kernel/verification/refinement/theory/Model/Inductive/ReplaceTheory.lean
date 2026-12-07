@@ -1561,10 +1561,12 @@ theorem replaceBody_hit_restore_defeq {rs : List Row} (hlay : BlockLayoutPos P.r
             ((Expr.const (n := 0) (famAxHeadOf P.ζ ℓ₀ (p + r) (Fin.natAdd p a)) Level.param).wkClosed (n := m)) =
             (restoreTerm P b syn bev (Fin.natAdd p a) Level.param).wkClosed (n := m) := by
           rw [Expr.wkClosed_eq_rename, ← axMap_rename]
-          simp only [axMap, Expr.wkClosed_eq_rename, Expr.rename_rename]
-          have hren : Ren.comp (Fin.elim0 : Fin 0 → Fin m) (Fin.elim0 : Fin 0 → Fin 0) = Fin.elim0 :=
-            funext fun v => v.elim0
-          rw [hren]
+          change Expr.rename Fin.elim0
+              (axMap prePub (restoreTerm P b syn bev)
+                (Expr.const (n := 0) (famAxHeadOf P.ζ syn.universes.length (b.types.length + syn.registry.length) (Fin.natAdd p a)) Level.param)) =
+            (restoreTerm P b syn bev (Fin.natAdd p a) Level.param).wkClosed (n := m)
+          rw [axMap_const_fam, Expr.wkClosed_eq_rename, Expr.wkClosed_eq_rename, Expr.rename_rename]
+          exact congrArg (Expr.rename · _) (funext fun v => v.elim0)
         rw [hconstRest]
         congr 1; funext v
         cases v using Fin.addCases with
@@ -1603,8 +1605,8 @@ theorem replaceBody_hit_restore_defeq {rs : List Row} (hlay : BlockLayoutPos P.r
       have hRestTermTy : bev.fe.pubEnv[Ξ_pub.toCtx] ⊢
           (restoreTerm P b syn bev (Fin.natAdd p a) Level.param).wkClosed :
           ((Δ₁ ++ Δ₂).pi (.sort bev.fe.level)).wkClosed := by
-        have h1 := (restoreAxInst P b syn bev hlay).term_typed (Fin.natAdd p a) Level.param
-        have hpi : ((bev.fe.teleTypes (Fin.natAdd p a)).map prePubEnv.sigs){Level.param} =
+        have h1 := (restoreAxInst P b syn bev hlay).term_typed (Fin.natAdd p a) (Level.param (ℓ := ℓ₀))
+        have hpi : ((bev.fe.teleTypes (Fin.natAdd p a)).map prePubEnv.sigs){Level.param (ℓ := ℓ₀)} =
             (Δ₁ ++ Δ₂).pi (.sort bev.fe.level) := by
           rw [← hΔsplit]
           have hcastPi : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂)
@@ -1612,7 +1614,8 @@ theorem replaceBody_hit_restore_defeq {rs : List Row} (hlay : BlockLayoutPos P.r
               Ctx.pi (.sort u) (G.castEnd hn) = G.pi (.sort u) := by
             intro n₁ n₂ hn G u; subst hn; rfl
           rw [hcastPi hremEq.symm]
-          simp [FormerEv.teleTypes, hprePubSigs, Expr.instL_param, ← Ctx.map_pi]
+          simp only [FormerEv.teleTypes, hprePubSigs, Expr.instL_param]
+          rw [Ctx.map_pi]; rfl
         rw [hpi] at h1
         exact h1.wkClosed
       rw [tele_append_pi] at hRestTermTy
@@ -1625,9 +1628,9 @@ theorem replaceBody_hit_restore_defeq {rs : List Row} (hlay : BlockLayoutPos P.r
         have h1 : TeleWF bev.fe.pubEnv (fun _ => True) .nil ((B_pub.argTele ent.sort){ent.us}) := by
           have hp0 := hB.params.instLevel (Q := fun _ => True) ent.us fun _ => trivial
           have hi0 := hB.indices ent.sort |>.instLevel (Q := fun _ => True) ent.us fun _ => trivial
-          have hi1 : TeleWF bev.fe.pubEnv (fun _ => True) ((Ctx.nil : Ctx _ _ 0 0){ent.us} ++ B_pub.params{ent.us})
+          have hi1 : TeleWF bev.fe.pubEnv (fun _ => True)
+              ((Tele.nil : Ctx (famAxSigs P.ζ syn.universes.length b.types.length) syn.universes.length 0 0) ++ B_pub.params{ent.us})
               ((B_pub.indices ent.sort){ent.us}) := by
-            change TeleWF bev.fe.pubEnv (fun _ => True) (Tele.nil ++ B_pub.params{ent.us}) ((B_pub.indices ent.sort){ent.us})
             rw [Tele.nil_append]; exact hi0
           have h2 := hp0.append hi1
           rw [Inductive.argTele, Ctx.instL_append]; exact h2
@@ -1735,7 +1738,7 @@ theorem replaceBody_hit_restore_defeq {rs : List Row} (hlay : BlockLayoutPos P.r
             ((bev.fe.teleTypes (Fin.natAdd p a)).map prePubEnv.sigs){Level.param} :=
           (restoreAxInst P b syn bev hlay).term_typed (Fin.natAdd p a) Level.param
         rw [hRestTermEq] at h1
-        have hpi : ((bev.fe.teleTypes (Fin.natAdd p a)).map prePubEnv.sigs){Level.param} =
+        have hpi : ((bev.fe.teleTypes (Fin.natAdd p a)).map prePubEnv.sigs){Level.param (ℓ := syn.universes.length)} =
             (Δ₁ ++ Δ₂).pi (.sort bev.fe.level) := by
           rw [← hΔsplit]
           have hcastPi : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂)
@@ -1743,27 +1746,27 @@ theorem replaceBody_hit_restore_defeq {rs : List Row} (hlay : BlockLayoutPos P.r
               Ctx.pi (.sort u) (G.castEnd hn) = G.pi (.sort u) := by
             intro n₁ n₂ hn G u; subst hn; rfl
           rw [hcastPi hremEq.symm]
-          simp [FormerEv.teleTypes, hprePubSigs, Expr.instL_param, ← Ctx.map_pi]
+          simp only [FormerEv.teleTypes, hprePubSigs, Expr.instL_param]
+          rw [Ctx.map_pi]; rfl
         rw [hpi] at h1
         -- Peel `Δ₁ ++ Δ₂` using `lam_inv`!
-        have hpeel : ∀ {n : Nat} {Γ₀ : Ctx (famAxSigs P.ζ ℓ₀ p) ℓ₀ 0 n}
-            {k : Nat} (Θ : Ctx (famAxSigs P.ζ ℓ₀ p) ℓ₀ n (n + k))
-            (bd rt : Expr (famAxSigs P.ζ ℓ₀ p) ℓ₀ (n + k)),
+        have hpeel : ∀ {a b : Nat} {Γ₀ : Ctx (famAxSigs P.ζ ℓ₀ p) ℓ₀ 0 a}
+            (Θ : Ctx (famAxSigs P.ζ ℓ₀ p) ℓ₀ a b)
+            (bd rt : Expr (famAxSigs P.ζ ℓ₀ p) ℓ₀ b),
             (bev.fe.pubEnv[Γ₀ ++ Θ] ⊢ ok) → (bev.fe.pubEnv[Γ₀] ⊢ Θ.lam bd : Θ.pi rt) →
             bev.fe.pubEnv[Γ₀ ++ Θ] ⊢ bd : rt := by
-          intro n Γ₀ k Θ
-          induction Θ using Tele.addInduction generalizing Γ₀ with
+          intro a b Γ₀ Θ
+          induction Θ with
           | nil => intro _ _ _ h; exact h
-          | snoc k' Θ' A ih =>
+          | snoc Θ' A ih =>
             intro bd rt hwf h
             cases hwf with
             | snoc hmidWF _ =>
-              change bev.fe.pubEnv[Γ₀] ⊢ Θ'.lam (.lam A bd) : Θ'.pi (.forallE A rt) at h
               have hmid := ih (.lam A bd) (.forallE A rt) hmidWF h
-              obtain ⟨_, B', hbdTy, hconv⟩ := Defeq.lam_inv hmid hmidWF
+              obtain ⟨B', hbdTy, hconv⟩ := Defeq.lam_inv hmid hmidWF
               have ⟨_, hB'⟩ := TypeEq.forallE_inj hEnvPub hmidWF hconv
-              exact hB'.conv hbdTy
-        simpa [Tele.nil_append] using hpeel (Δ₁ ++ Δ₂) restBody (.sort bev.fe.level)
+              exact hB'.symm.conv hbdTy
+        simpa [Tele.nil_append] using hpeel (Γ₀ := .nil) (Δ₁ ++ Δ₂) restBody (.sort bev.fe.level)
           (by simpa [Tele.nil_append] using hΔwf) h1
       have hindBodyTy : bev.fe.pubEnv[BΔ₁ ++ BΔ₂] ⊢ indBody : .sort (B_pub.level{ent.us}) := by
         have ⟨_, hHb⟩ := indHeadSpec_wf (η := ent.η.map prePub) (s := ent.sort) (ls := ent.us) hEnvPub
@@ -1947,7 +1950,6 @@ theorem replaceBody_hit_restore_defeq {rs : List Row} (hlay : BlockLayoutPos P.r
           cases v using Fin.addCases with
           | left q =>
             rw [Fin.append_left]
-            change (Subst.liftN ent.d tail.length (q.castAdd tail.length)).subst (Fin.append pRest tailRest) = _
             have hca : ∀ (k : Nat) (q : Fin ent.J.nparams),
                 Subst.liftN ent.d k (q.castAdd k) = (ent.d q).rename (Fin.castAdd k) := by
               intro k; induction k with
@@ -2044,7 +2046,8 @@ theorem replaceBody_hit_restore_defeq {rs : List Row} (hlay : BlockLayoutPos P.r
               rwa [hget] at hi)
             have hClosed' : TeleWF bev.fe.pubEnv (fun _ => True) .nil (B_pub.params{ent.us} ++ Θ') := by
               have hp := hB.params.instLevel (Q := fun _ => True) ent.us fun _ => trivial
-              have h1 : TeleWF bev.fe.pubEnv (fun _ => True) ((Tele.nil : Ctx _ _ 0 0) ++ B_pub.params{ent.us}) Θ' := by
+              have h1 : TeleWF bev.fe.pubEnv (fun _ => True)
+                  ((Tele.nil : Ctx (famAxSigs P.ζ syn.universes.length b.types.length) syn.universes.length 0 0) ++ B_pub.params{ent.us}) Θ' := by
                 rw [Tele.nil_append]; exact hΘ'
               exact hp.append h1
             have hAconv := hClosed'.substitution_congr hprev hATy
@@ -3112,7 +3115,7 @@ theorem aux_container_ctor_spec {rs : List Row} (hlay : BlockLayoutPos P.rows b 
     let d₀ := bev.entryDecor a
     RowFieldExchange P.E e.η d₀ (.inl e.sort) c ∧
     ∃ (ci : ContainerAt SessionHead Name) (ctorTree peeled copied : DExpr SessionHead)
-      (rc : Row) (hrc : rc ∈ P.rows) (hnd : rc.params.Nodup)
+      (rc : Row) (_hrc : rc ∈ P.rows) (hnd : rc.params.Nodup)
       (ty₀ : Expr P.ζ rc.params.length 0) (u : Level rc.params.length)
       (hcSpec : c.val < (syn.registry[a]).specializedCtorBodies.length),
       rc.params = ci.levelParams ∧
@@ -3215,24 +3218,33 @@ theorem aux_container_ctor_spec {rs : List Row} (hlay : BlockLayoutPos P.rows b 
     obtain ⟨tCtor, hdenEq, htCtorTy⟩ := hdenC ls_param hlsLen
     have hltf : listToFinFun ls_param e.J.nlevels = some Level.param := by
       simp only [ls_param, listToFinFun_finRange_param]
-    have htCtorEq : tCtor = (ctorHeadSpec P.E e.η e.sort c Level.param (d₀.ctorPerm (.inl e.sort) c)
-        ((d₀.srcFields (.inl e.sort) c){Level.param})).term := by
-      have hdecA := bev.entryDecor_eq a
+    have htCtorEq : tCtor = (ctorHeadSpec P.E e.η e.sort c (Level.param (ℓ := e.J.nlevels)) (d₀.ctorPerm (.inl e.sort) c)
+        ((d₀.srcFields (.inl e.sort) c){Level.param (ℓ := e.J.nlevels)})).term := by
+      have hdecA : P.ρ.indDecor e.η = some d₀ := bev.entryDecor_eq a
       simp only [Roles.denote, Bind.bind, hdecA, Option.bind_some, hltf, pure, Option.some.injEq] at hdenEq
       exact hdenEq.symm
     subst htCtorEq
     -- Type `ctorHeadSpec.term` via `ctorHeadSpec_wf_of_subst` using `hrfe c`!
     have hRfe := hrfe c
-    have hPubWF : P.E[(P.E.get e.η).block.params{Level.param} ++ (d₀.srcFields (.inl e.sort) c){Level.param}] ⊢ ok := by
+    have hPubWF : P.E[(P.E.get e.η).block.params{Level.param (ℓ := e.J.nlevels)} ++ (d₀.srcFields (.inl e.sort) c){Level.param (ℓ := e.J.nlevels)}] ⊢ ok := by
       simpa [Ctx.instL_param] using hRfe.1
-    have hToPub : P.E[(P.E.get e.η).block.params{Level.param} ++ (d₀.srcFields (.inl e.sort) c){Level.param}] ⊢
+    have hToPub : P.E[(P.E.get e.η).block.params{Level.param (ℓ := e.J.nlevels)} ++ (d₀.srcFields (.inl e.sort) c){Level.param (ℓ := e.J.nlevels)}] ⊢
         (d₀.ctorPerm (.inl e.sort) c).toSubst ⊣
-        (P.E.get e.η).block.params{Level.param} ++
-          ((((P.E.get e.η).block.ctors e.sort c).fieldTele (P.E.get e.η).block e.η Level.param .var).castEnd (Nat.add_assoc ..)) := by
-      simpa [Ctx.instL_param, posFields, Leap.SessionTheory.posFields, Perm.toSubst] using hRfe.2.2.1
+        (P.E.get e.η).block.params{Level.param (ℓ := e.J.nlevels)} ++
+          ((((P.E.get e.η).block.ctors e.sort c).fieldTele (P.E.get e.η).block e.η (Level.param (ℓ := e.J.nlevels)) .var).castEnd (Nat.add_assoc ..)) := by
+      have hsubEq : (fun v : Var (e.J.nparams + e.J.allCtorArity (.inl e.sort) c) =>
+          (if h : v.val < e.J.nparams then Expr.var v
+           else Expr.var ⟨e.J.nparams + ((d₀.ctorPerm (.inl e.sort) c).toLean ⟨v.val - e.J.nparams, by have := v.isLt; dsimp only [e] at *; omega⟩).val,
+             by have hlt := ((d₀.ctorPerm (.inl e.sort) c).toLean ⟨v.val - e.J.nparams, by have := v.isLt; dsimp only [e] at *; omega⟩).isLt; dsimp only [e] at hlt ⊢; omega⟩ :
+            Expr P.ζ e.J.nlevels (e.J.nparams + e.J.allCtorArity (.inl e.sort) c))) =
+          (d₀.ctorPerm (.inl e.sort) c).toSubst := by
+        funext v; simp only [Perm.toSubst, Perm.toRen]; split <;> rfl
+      have h1 := hRfe.2.2.1
+      rw [hsubEq] at h1
+      simpa [Ctx.instL_param, posFields, Leap.SessionTheory.posFields] using h1
     have ⟨hHtele, hHbody⟩ := ctorHeadSpec_wf_of_subst P.wf hPubWF hToPub
-    have hTermTy := (ctorHeadSpec P.E e.η e.sort c Level.param (d₀.ctorPerm (.inl e.sort) c)
-      ((d₀.srcFields (.inl e.sort) c){Level.param})).term_hasType (Γ := .nil) hHtele hHbody
+    have hTermTy := (ctorHeadSpec P.E e.η e.sort c (Level.param (ℓ := e.J.nlevels)) (d₀.ctorPerm (.inl e.sort) c)
+      ((d₀.srcFields (.inl e.sort) c){Level.param (ℓ := e.J.nlevels)})).term_hasType (Γ := .nil) hHtele hHbody
     -- Match `ty₀{lsFun} = (hEqL ▸ ty₀)`!
     have htyEq : ty₀{fun i : Param rc.params.length => ls_param[i.val]'(by omega)} = (hEqL ▸ ty₀) := by
       have hgen : ∀ {ℓ₁ ℓ₂ : Nat} (h : ℓ₁ = ℓ₂) (e₀ : Expr P.ζ ℓ₂ 0),
@@ -3485,15 +3497,21 @@ theorem aux_restore_ctxEquiv {rs : List Row} (hlay : BlockLayoutPos P.rows b syn
         ((h ▸ B : Expr P.ζ ℓ₁ e.J.nparams).map prePubEnv.sigs){us} =
           (B.map prePubEnv.sigs){fun i : Fin ℓ₂ => us (i.cast h.symm)} := by
       intro _ _ h _ _ _; subst h; exact ⟨rfl, rfl⟩
-    rw [(htrC hEqL Δ_rc body_rc e.us).1, (htrC hEqL Δ_rc body_rc e.us).2, hprePubSigs] at h2
-    exact h2.substitution hδ_wf
+    rw [(htrC hEqL Δ_rc body_rc e.us).1, (htrC hEqL Δ_rc body_rc e.us).2] at h2
+    have h3 := h2.substitution hδ_wf
+    rw [hprePubSigs] at h3 ⊢
+    exact h3
   have hFullEq : bev.fe.pubEnv[bev.fe.paramsUp p] ⊢
       restoreMap P b syn bev (ev.Φ.pi evRet) ≡
       ((((d₀.srcFields (.inl e.sort) c).pi H.ret).map prePub){e.us}).subst e.d typ :=
     (hconv_pub.symm.trans (TypeEq.ofDefEq hS2)).trans hbodyRc_pub
   have hRhsPi : ((((d₀.srcFields (.inl e.sort) c).pi H.ret).map prePub){e.us}).subst e.d =
       specFields.pi specRet := by
-    rw [← Ctx.map_pi, Ctx.pi_instL, ctx_pi_subst]
+    let Δs : Ctx P.ζ e.J.nlevels e.J.nparams (e.J.nparams + e.J.allCtorArity (.inl e.sort) c) :=
+      d₀.srcFields (.inl e.sort) c
+    let rs : Expr P.ζ e.J.nlevels (e.J.nparams + e.J.allCtorArity (.inl e.sort) c) := H.ret
+    change (((Δs.pi rs).map prePub){e.us}).subst e.d = specFields.pi specRet
+    rw [Ctx.map_pi prePub rs Δs, Ctx.pi_instL, ctx_pi_subst]
     have hcastPi : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂)
         (G : Ctx (famAxSigs P.ζ ℓ₀ p) ℓ₀ bev.fe.np n₁) (B : Expr (famAxSigs P.ζ ℓ₀ p) ℓ₀ n₁),
         Ctx.pi (B.rename (Fin.cast hn)) (G.castEnd hn) = G.pi B := by
@@ -3660,7 +3678,7 @@ theorem aux_field_exchange_noRec {rs : List Row} (hlay : BlockLayoutPos P.rows b
           (Ctx.get q ((Ctx.map (famAxPrefix P.ζ syn.universes.length b.types.length) (P.E.get e.η).block.params){e.us})) =
         Ctx.get q ((Ctx.map stepSig (P.E.get e.η).block.params){e.us})
       rw [← Ctx.get_instL, ← Ctx.get_instL, Ctx.get_map, Ctx.get_map,
-        ← axMap_instL, axMap_of_prefix]
+        ← Expr.map_instL, axMap_of_prefix, Expr.map_instL]
     rw [hG, hT] at hq
     exact hq
   -- Map `hrfe` (`toPosSubst` and per-field `TypeEq`) into `E'` at `.noRec`, instantiate `e.us`, substitute `auxParams a`!
@@ -3672,64 +3690,103 @@ theorem aux_field_exchange_noRec {rs : List Row} (hlay : BlockLayoutPos P.rows b
     have h2 := (TeleWFR.map (K₂ := .noRec) preStep hMaps h1).instLevel (Q := fun _ => True) e.us fun _ => trivial
     simpa [preStep, Env.Prefix.sigs] using h2
   have hSubPos := SubstWFR.liftN hPosTele hauxP
-  have hToPos_mapped : E'[((P.E.get e.η).block.params.map (.step .refl)){e.us} ++
-        ((posFields P.E e.η (.inl e.sort) c).map (.step .refl)){e.us}] ⊢[.noRec]
+  have hToPos_mapped : E'[((P.E.get e.η).block.params.map stepSig){e.us} ++
+        ((posFields P.E e.η (.inl e.sort) c).map stepSig){e.us}] ⊢[.noRec]
       (fun v : Var (e.J.nparams + arity) => if h : v.val < e.J.nparams then .var v else
         .var ⟨e.J.nparams + (perm.toMeta ⟨v.val - e.J.nparams, by have := v.isLt; dsimp [arity, e] at *; omega⟩).val,
           by have hlt := (perm.toMeta ⟨v.val - e.J.nparams, by have := v.isLt; dsimp [arity, e] at *; omega⟩).isLt; dsimp [arity, e] at hlt ⊢; omega⟩) ⊣
-      (((P.E.get e.η).block.params.map (.step .refl)){e.us} ++
-        (((bev.entryDecor a).srcFields (.inl e.sort) c).map (.step .refl)){e.us}) := by
-    have h1 := (hrfe.2.2.2.1.map (K₂ := .noRec) preStep hMaps).instLevel e.us
-    simpa [preStep, Env.Prefix.sigs, Ctx.map_append, Ctx.instL_append, Expr.map, InstLevel.inst] using h1
-  -- Compose `hToPos_mapped` with `hSubPos`, then cast end by `(Nat.add_assoc _ _ _).symm`!
-  have hComp : E'[I.params.map (.step .refl) ++
-        Ctx.substN (auxParams P b syn bev a) arity
-          (((posFields P.E e.η (.inl e.sort) c).map (.step .refl)){e.us})] ⊢[.noRec]
-      (fun v : Var (bev.fe.np + arity) => .var (perm.invRen (a := bev.fe.np) v)) ⊣
-      (I.params.map (.step .refl) ++ (blockDecor P b syn bev).srcFields (.inr a) c) := by
-    have hIparamsWF : E'[I.params.map (.step .refl)] ⊢[.noRec] ok :=
-      ((TeleWFR.map (K₂ := .noRec) preStep hMaps bev.fe.params_wf).appendCtxWF .nil)
+      (((P.E.get e.η).block.params.map stepSig){e.us} ++
+        (((bev.entryDecor a).srcFields (.inl e.sort) c).map stepSig){e.us}) := by
     intro v
+    have h1 := (DefeqR.map preStep hMaps (hrfe.2.2.2.1 v)).instLevel e.us
+    have hps : preStep.sigs = stepSig := rfl
+    rw [hps, Ctx.map_append, Ctx.instL_append, Expr.map_subst, Expr.instL_subst] at h1
+    have hfn : InstLevel.inst e.us (Subst.map stepSig (fun w : Var (e.J.nparams + arity) =>
+        if h : w.val < e.J.nparams then (Expr.var w : Expr P.ζ e.J.nlevels (e.J.nparams + arity)) else
+          Expr.var ⟨e.J.nparams + (perm.toMeta ⟨w.val - e.J.nparams, by have := w.isLt; dsimp [arity, e] at *; omega⟩).val,
+            by have hlt := (perm.toMeta ⟨w.val - e.J.nparams, by have := w.isLt; dsimp [arity, e] at *; omega⟩).isLt; dsimp [arity, e] at hlt ⊢; omega⟩)) =
+        (fun w : Var (e.J.nparams + arity) => if h : w.val < e.J.nparams then Expr.var w else
+          Expr.var ⟨e.J.nparams + (perm.toMeta ⟨w.val - e.J.nparams, by have := w.isLt; dsimp [arity, e] at *; omega⟩).val,
+            by have hlt := (perm.toMeta ⟨w.val - e.J.nparams, by have := w.isLt; dsimp [arity, e] at *; omega⟩).isLt; dsimp [arity, e] at hlt ⊢; omega⟩) := by
+      funext w; dsimp only [InstLevel.inst, Subst.map]; split <;> rfl
+    have hfn1 : InstLevel.inst e.us
+        (Expr.map stepSig (if h : v.val < e.J.nparams then (Expr.var v : Expr P.ζ e.J.nlevels (e.J.nparams + arity)) else
+          Expr.var ⟨e.J.nparams + (perm.toMeta ⟨v.val - e.J.nparams, by have := v.isLt; dsimp [arity, e] at *; omega⟩).val,
+            by have hlt := (perm.toMeta ⟨v.val - e.J.nparams, by have := v.isLt; dsimp [arity, e] at *; omega⟩).isLt; dsimp [arity, e] at hlt ⊢; omega⟩)) =
+        (if h : v.val < e.J.nparams then Expr.var v else
+          Expr.var ⟨e.J.nparams + (perm.toMeta ⟨v.val - e.J.nparams, by have := v.isLt; dsimp [arity, e] at *; omega⟩).val,
+            by have hlt := (perm.toMeta ⟨v.val - e.J.nparams, by have := v.isLt; dsimp [arity, e] at *; omega⟩).isLt; dsimp [arity, e] at hlt ⊢; omega⟩) := by
+      split <;> rfl
+    have hget : InstLevel.inst e.us (Expr.map stepSig
+        (Ctx.get v ((P.E.get e.η).block.params ++ (bev.entryDecor a).srcFields (.inl e.sort) c))) =
+        Ctx.get v (((P.E.get e.η).block.params.map stepSig){e.us} ++
+          (((bev.entryDecor a).srcFields (.inl e.sort) c).map stepSig){e.us}) := by
+      rw [← Ctx.get_map, Ctx.get_instL, Ctx.map_append, Ctx.instL_append]
+    change DefeqR E' .noRec _ _ _ _ at h1 ⊢
+    rw [hfn1, hfn, hget] at h1
+    exact h1
+  -- Compose `hToPos_mapped` with `hSubPos`, then cast end by `(Nat.add_assoc _ _ _).symm`!
+  have hComp : E'[I.params.map stepSig ++
+        Ctx.substN (auxParams P b syn bev a) arity
+          (((posFields P.E e.η (.inl e.sort) c).map stepSig){e.us})] ⊢[.noRec]
+      (fun v : Var (bev.fe.np + arity) => .var (perm.invRen (a := bev.fe.np) v)) ⊣
+      (I.params.map stepSig ++ (blockDecor P b syn bev).srcFields (.inr a) c) := by
+    have hIparamsWF : E'[I.params.map stepSig] ⊢[.noRec] ok := by
+      have h1 := (TeleWFR.map (K₂ := .noRec) preStep hMaps bev.fe.params_wf).appendCtxWF .nil
+      have hps : preStep.sigs = stepSig := rfl
+      simpa [hps, Tele.nil_append, I, blockOf] using h1
+    intro v
+    dsimp only
     by_cases hv : v.val < bev.fe.np
     · -- Parameter variable `v < bev.fe.np`: `perm.invRen v = v`!
       have hinv : perm.invRen (a := bev.fe.np) v = v := by
         simp [Perm.invRen, hv]
       rw [hinv]
-      have hΓposWF : E'[I.params.map (.step .refl) ++
+      have hΓposWF : E'[I.params.map stepSig ++
           Ctx.substN (auxParams P b syn bev a) arity
-            (((posFields P.E e.η (.inl e.sort) c).map (.step .refl)){e.us})] ⊢[.noRec] ok :=
+            (((posFields P.E e.η (.inl e.sort) c).map stepSig){e.us})] ⊢[.noRec] ok :=
         (hPosTele.substitution hauxP).appendCtxWF hIparamsWF
-      have hvar : E'[I.params.map (.step .refl) ++
+      have hvar : E'[I.params.map stepSig ++
           Ctx.substN (auxParams P b syn bev a) arity
-            (((posFields P.E e.η (.inl e.sort) c).map (.step .refl)){e.us})] ⊢[.noRec]
-          .var v : (I.params.map (.step .refl) ++
+            (((posFields P.E e.η (.inl e.sort) c).map stepSig){e.us})] ⊢[.noRec]
+          .var v : (I.params.map stepSig ++
             Ctx.substN (auxParams P b syn bev a) arity
-              (((posFields P.E e.η (.inl e.sort) c).map (.step .refl)){e.us})).get v := by
-        simpa [Expr.subst_id] using SubstWFR.id hΓposWF v
-      have hgetL : (I.params.map (.step .refl) ++
+              (((posFields P.E e.η (.inl e.sort) c).map stepSig){e.us})).get v := by
+        have h1 := SubstWFR.id hΓposWF v
+        change DefeqR E' .noRec _ (.var v) (.var v) (Expr.subst Subst.id _) at h1
+        rwa [Expr.subst_id] at h1
+      have hgetL : (I.params.map stepSig ++
           Ctx.substN (auxParams P b syn bev a) arity
-            (((posFields P.E e.η (.inl e.sort) c).map (.step .refl)){e.us})).get v =
-          ((I.params.map (.step .refl)).get ⟨v.val, hv⟩).rename (Fin.castLE (Nat.le_add_right _ _)) := by
-        simpa using Ctx.get_append_wkLE (Nat.le_add_right bev.fe.np arity) _ ⟨v.val, hv⟩
-      have hgetR : (I.params.map (.step .refl) ++ (blockDecor P b syn bev).srcFields (.inr a) c).get v =
-          ((I.params.map (.step .refl)).get ⟨v.val, hv⟩).rename (Fin.castLE (Nat.le_add_right _ _)) := by
-        simpa using Ctx.get_append_wkLE (Nat.le_add_right bev.fe.np arity) _ ⟨v.val, hv⟩
+            (((posFields P.E e.η (.inl e.sort) c).map stepSig){e.us})).get v =
+          ((I.params.map stepSig).get ⟨v.val, hv⟩).rename (Fin.castLE (Nat.le_add_right _ _)) := by
+        exact Ctx.get_append_wkLE (Γ := I.params.map stepSig) (Nat.le_add_right bev.fe.np arity)
+          (Ctx.substN (auxParams P b syn bev a) arity
+            (((posFields P.E e.η (.inl e.sort) c).map stepSig){e.us})) ⟨v.val, hv⟩
+      have hgetR : (I.params.map stepSig ++ (blockDecor P b syn bev).srcFields (.inr a) c).get v =
+          ((I.params.map stepSig).get ⟨v.val, hv⟩).rename (Fin.castLE (Nat.le_add_right _ _)) := by
+        exact Ctx.get_append_wkLE (Γ := I.params.map stepSig) (Nat.le_add_right bev.fe.np arity)
+          ((blockDecor P b syn bev).srcFields (.inr a) c) ⟨v.val, hv⟩
       rw [hgetL] at hvar; rw [hgetR, Expr.rename_subst]
-      have hfn : Subst.precomp (fun w : Var (bev.fe.np + arity) => (.var (perm.invRen (a := bev.fe.np) w) : Expr _ _ _))
+      have hfn : Subst.precomp (fun w : Var (bev.fe.np + arity) =>
+            (Expr.var (perm.invRen (a := bev.fe.np) w) : Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length (bev.fe.np + arity)))
           (Fin.castLE (Nat.le_add_right bev.fe.np arity)) = fun w => .var (Fin.castLE (Nat.le_add_right bev.fe.np arity) w) := by
-        funext w; simp [Subst.precomp, Perm.invRen, w.isLt]
+        funext w; simp only [Subst.precomp, Perm.invRen, Fin.val_castLE, w.isLt, ↓reduceDIte]
+        exact congrArg Expr.var (Fin.ext rfl)
       rw [hfn]
-      simpa [← Expr.rename_eq_subst_var] using hvar
+      rw [← Expr.subst_id (((I.params.map stepSig).get ⟨v.val, hv⟩).rename (Fin.castLE (Nat.le_add_right _ _))),
+        Expr.rename_subst] at hvar
+      exact hvar
     · -- Field variable `bev.fe.np ≤ v.val`: comes from `hToPos_mapped` at `⟨e.J.nparams + (v.val - bev.fe.np), _⟩` substituted by `hSubPos`!
       have hv_ge : bev.fe.np ≤ v.val := Nat.le_of_not_lt hv
-      have hpubLt : v.val - bev.fe.np < arity := by omega
+      have hpubLt : v.val - bev.fe.np < arity := by
+        have := v.isLt; dsimp only [blockSig, IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields, arity, e] at *; omega
       let v₀ : Var (e.J.nparams + arity) := ⟨e.J.nparams + (v.val - bev.fe.np), by omega⟩
       have h1 := (hToPos_mapped v₀).substitution hSubPos
       have hnotLt : ¬ (v₀.val < e.J.nparams) := by simp [v₀]
       simp only [hnotLt, ↓reduceDIte] at h1
       -- Match LHS of `h1` with `.var (perm.invRen v)` and RHS with `(Γ_src.get v).subst (fun w => .var (perm.invRen w))`!
-      have hsubVar : (Expr.var ⟨e.J.nparams + (perm.toMeta ⟨v₀.val - e.J.nparams, by omega⟩).val, by
-          have := (perm.toMeta ⟨v₀.val - e.J.nparams, by omega⟩).isLt; omega⟩).subst
+      have hsubVar : (Expr.var ⟨e.J.nparams + (perm.toMeta ⟨v₀.val - e.J.nparams, by dsimp only [v₀, arity, e] at hpubLt ⊢; omega⟩).val, by
+          have hlt := (perm.toMeta ⟨v₀.val - e.J.nparams, by dsimp only [v₀, arity, e] at hpubLt ⊢; omega⟩).isLt; dsimp only [arity, e] at hlt ⊢; omega⟩).subst
           (Subst.liftN (auxParams P b syn bev a) arity) = .var (perm.invRen (a := bev.fe.np) v) := by
         have hna : ∀ (k : Nat) (j : Fin k),
             Subst.liftN (auxParams P b syn bev a) k (Fin.natAdd e.J.nparams j) = .var (Fin.natAdd bev.fe.np j) := by
@@ -3749,19 +3806,21 @@ theorem aux_field_exchange_noRec {rs : List Row} (hlay : BlockLayoutPos P.rows b
               exact congrArg Expr.var (Fin.ext (by simp))
         have h1' := hna arity (perm.toMeta ⟨v.val - bev.fe.np, hpubLt⟩)
         simpa [v₀, Perm.invRen, hv, Fin.natAdd] using h1'
-      have hgetSubst : ((((P.E.get e.η).block.params.map (.step .refl)){e.us} ++
-          (((bev.entryDecor a).srcFields (.inl e.sort) c).map (.step .refl)){e.us}).get v₀).subst
-          (Subst.comp (fun w => if h : w.val < e.J.nparams then .var w else
-            .var ⟨e.J.nparams + (perm.toMeta ⟨w.val - e.J.nparams, by omega⟩).val,
-              by have := (perm.toMeta ⟨w.val - e.J.nparams, by omega⟩).isLt; omega⟩)
+      have hgetSubst : ((((P.E.get e.η).block.params.map stepSig){e.us} ++
+          (((bev.entryDecor a).srcFields (.inl e.sort) c).map stepSig){e.us}).get v₀).subst
+          (Subst.comp (fun w : Var (e.J.nparams + arity) => if h : w.val < e.J.nparams then .var w else
+            .var ⟨e.J.nparams + (perm.toMeta ⟨w.val - e.J.nparams, by have := w.isLt; dsimp only [arity, e] at *; omega⟩).val,
+              by have hlt := (perm.toMeta ⟨w.val - e.J.nparams, by have := w.isLt; dsimp only [arity, e] at *; omega⟩).isLt; dsimp only [arity, e] at hlt ⊢; omega⟩)
             (Subst.liftN (auxParams P b syn bev a) arity)) =
-          ((I.params.map (.step .refl) ++ (blockDecor P b syn bev).srcFields (.inr a) c).get v).subst
+          ((I.params.map stepSig ++ (blockDecor P b syn bev).srcFields (.inr a) c).get v).subst
             (fun w => .var (perm.invRen (a := bev.fe.np) w)) := by
-        rw [blockDecor_srcFields_inr_eq, ← Ctx.map_instL]
-        have hgetS := ctx_get_substN_right (I.params.map (.step .refl))
-          ((((P.E.get e.η).block.params.map (.step .refl)){e.us}))
+        have hvEq : v = ⟨bev.fe.np + (v.val - bev.fe.np), by have := v.isLt; dsimp only [blockSig, IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields, arity, e] at *; omega⟩ :=
+          Fin.ext (by dsimp only; omega)
+        conv_rhs => rw [hvEq, blockDecor_srcFields_inr_eq, Ctx.map_instL]
+        have hgetS := ctx_get_substN_right (I.params.map stepSig)
+          ((((P.E.get e.η).block.params.map stepSig){e.us}))
           (auxParams P b syn bev a)
-          ((((bev.entryDecor a).srcFields (.inl e.sort) c).map (.step .refl)){e.us})
+          ((((bev.entryDecor a).srcFields (.inl e.sort) c).map stepSig){e.us})
           ⟨v.val - bev.fe.np, hpubLt⟩
         rw [hgetS, Expr.subst_subst]
         congr 1
@@ -3779,9 +3838,10 @@ theorem aux_field_exchange_noRec {rs : List Row} (hlay : BlockLayoutPos P.rows b
               simp only [Expr.wk, Expr.wkFrom, Expr.rename_rename]
               congr 1; funext u; ext; simp [Ren.comp, Ren.wkFrom, show u.val < bev.fe.np + k by omega]
           have hw1 : w = (⟨w.val, hw⟩ : Fin e.J.nparams).castAdd arity := Fin.ext rfl
-          rw [hw1, hca, Expr.rename_subst]
+          rw [hw1, hca arity ⟨w.val, hw⟩, Expr.rename_subst]
           rw [← Expr.subst_id ((auxParams P b syn bev a ⟨w.val, hw⟩).rename (Fin.castAdd arity)), Expr.rename_subst]
-          congr 1; funext u; simp [Subst.precomp, Perm.invRen, u.isLt]
+          congr 1; funext u; simp only [Subst.precomp, Perm.invRen, Subst.id, Fin.val_castAdd, u.isLt, ↓reduceDIte]
+          exact congrArg Expr.var (Fin.ext rfl)
         · simp only [Subst.comp, hw, ↓reduceDIte, Expr.subst]
           have hna : ∀ (k : Nat) (j : Fin k),
               Subst.liftN (auxParams P b syn bev a) k (Fin.natAdd e.J.nparams j) = .var (Fin.natAdd bev.fe.np j) := by
@@ -3799,17 +3859,23 @@ theorem aux_field_exchange_noRec {rs : List Row} (hlay : BlockLayoutPos P.rows b
                   Subst.lift_castSucc, ihk j]
                 simp only [Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom, (Fin.natAdd bev.fe.np j).isLt, ↓reduceDIte]
                 exact congrArg Expr.var (Fin.ext (by simp))
-          have h1' := hna arity ⟨w.val - e.J.nparams, by omega⟩
-          have h2' := hna arity (perm.toMeta ⟨w.val - e.J.nparams, by omega⟩)
-          have hw1 : w = Fin.natAdd e.J.nparams ⟨w.val - e.J.nparams, by omega⟩ := Fin.ext (by simp; omega)
-          rw [hw1, h1']; simp only [Expr.subst, Perm.invRen, show ¬ (bev.fe.np + (w.val - e.J.nparams) < bev.fe.np) by omega, ↓reduceDIte, Nat.add_sub_cancel_left]
-          simpa [Fin.natAdd] using h2'
+          have hwLt : w.val - e.J.nparams < arity := by have := w.isLt; dsimp only [arity, e] at *; omega
+          have h1' := hna arity ⟨w.val - e.J.nparams, hwLt⟩
+          have h2' := hna arity (perm.toMeta ⟨w.val - e.J.nparams, hwLt⟩)
+          have hw1 : w = Fin.natAdd e.J.nparams ⟨w.val - e.J.nparams, hwLt⟩ := Fin.ext (by simp; omega)
+          conv_rhs => rw [hw1]
+          change Subst.liftN (auxParams P b syn bev a) arity (Fin.natAdd e.J.nparams (perm.toMeta ⟨w.val - e.J.nparams, hwLt⟩)) =
+            Expr.subst (fun w => Expr.var (perm.invRen (a := bev.fe.np) w))
+              (Subst.liftN (auxParams P b syn bev a) arity (Fin.natAdd e.J.nparams ⟨w.val - e.J.nparams, hwLt⟩))
+          rw [h1', h2']
+          simp only [Expr.subst, Perm.invRen, Fin.natAdd, show ¬ (bev.fe.np + (w.val - e.J.nparams) < bev.fe.np) by omega,
+            ↓reduceDIte, Nat.add_sub_cancel_left]
       rw [Expr.subst_subst] at h1
       rwa [hsubVar, hgetSubst] at h1
   -- Transport `hComp` and per-field `TypeEq` along `aux_allFieldTele_eq_substN_posFields` (pure `castEnd`)!
-  have hΓF_eq : Γ_F = (I.params.map (.step .refl) ++
+  have hΓF_eq : Γ_F = (I.params.map stepSig ++
       Ctx.substN (auxParams P b syn bev a) arity
-        (((posFields P.E e.η (.inl e.sort) c).map (.step .refl)){e.us})).castEnd (Nat.add_assoc _ _ _).symm := by
+        (((posFields P.E e.η (.inl e.sort) c).map stepSig){e.us})).castEnd (Nat.add_assoc _ _ _).symm := by
     dsimp only [Γ_F]
     rw [aux_allFieldTele_eq_substN_posFields, Ctx.map_instL]
     have hcastApp : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂)
@@ -3824,50 +3890,99 @@ theorem aux_field_exchange_noRec {rs : List Row} (hlay : BlockLayoutPos P.rows b
         (σ : Subst (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length (bev.fe.np + arity) n₁),
         (E'[G] ⊢[.noRec] σ ⊣ Γ_src) →
         E'[G.castEnd hn] ⊢[.noRec] (fun w => (σ w).rename (Fin.cast hn)) ⊣ Γ_src := by
-      intro _ _ hn _ _ h; subst hn
-      simpa [show Fin.cast rfl = Ren.id from rfl, Expr.rename_id] using h
+      intro n₁ _ hn _ _ h; subst hn
+      have hfid : ∀ x : Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length n₁,
+          x.rename (Fin.cast (rfl : n₁ = n₁)) = x := fun x => Expr.rename_id x
+      simpa only [Tele.castEnd, cast_eq, hfid] using h
     have h1 := hcastSub (Nat.add_assoc _ _ _).symm _ _ hComp
-    simpa [ρ, auxToPosRen, Leap.SessionTheory.Ren.toSubst, Expr.rename] using h1
+    have hfn : (fun w : Var (bev.fe.np + arity) =>
+        ((Expr.var (perm.invRen (a := bev.fe.np) w) :
+          Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length (bev.fe.np + arity))).rename
+          (Fin.cast (Nat.add_assoc _ _ _).symm)) =
+        Leap.SessionTheory.Ren.toSubst ρ := by
+      funext w; rfl
+    rwa [hfn] at h1
   · intro f
     have hEq0 := (hrfe.2.2.2.2.2.2.1 f).2
-    have hEq1 := ((hEq0.map (K₂ := .noRec) preStep hMaps).instLevel e.us).substitution hSubPos
+    have hEq0_m : E'[((P.E.get e.η).block.params.map stepSig){e.us} ++
+          ((posFields P.E e.η (.inl e.sort) c).map stepSig){e.us}] ⊢[.noRec]
+        (Ctx.get ⟨e.J.nparams + f.val, by have := f.isLt; dsimp only [arity, e] at *; omega⟩
+          (((P.E.get e.η).block.params.map stepSig){e.us} ++
+            ((posFields P.E e.η (.inl e.sort) c).map stepSig){e.us})) ≡
+        ((Ctx.get ⟨e.J.nparams + (perm.toLean f).val, by have hlt := (perm.toLean f).isLt; dsimp only [arity, e] at hlt ⊢; omega⟩
+          (((P.E.get e.η).block.params.map stepSig){e.us} ++
+            (((bev.entryDecor a).srcFields (.inl e.sort) c).map stepSig){e.us})).subst
+          (fun w : Var (e.J.nparams + arity) => if h : w.val < e.J.nparams then .var w else
+            .var ⟨e.J.nparams + (perm.toMeta ⟨w.val - e.J.nparams, by have := w.isLt; dsimp only [arity, e] at *; omega⟩).val,
+              by have hlt := (perm.toMeta ⟨w.val - e.J.nparams, by have := w.isLt; dsimp only [arity, e] at *; omega⟩).isLt; dsimp only [arity, e] at hlt ⊢; omega⟩)) typ := by
+      have h1 := (hEq0.map (K₂ := .noRec) preStep hMaps).instLevel e.us
+      have hps : preStep.sigs = stepSig := rfl
+      rw [hps, Ctx.map_append, Ctx.instL_append, Expr.map_subst, Expr.instL_subst] at h1
+      have hfn : InstLevel.inst e.us (Subst.map stepSig (fun w : Var (e.J.nparams + arity) =>
+          if h : w.val < e.J.nparams then (Expr.var w : Expr P.ζ e.J.nlevels (e.J.nparams + arity)) else
+            Expr.var ⟨e.J.nparams + (perm.toMeta ⟨w.val - e.J.nparams, by have := w.isLt; dsimp [arity, e] at *; omega⟩).val,
+              by have hlt := (perm.toMeta ⟨w.val - e.J.nparams, by have := w.isLt; dsimp [arity, e] at *; omega⟩).isLt; dsimp [arity, e] at hlt ⊢; omega⟩)) =
+          (fun w : Var (e.J.nparams + arity) => if h : w.val < e.J.nparams then Expr.var w else
+            Expr.var ⟨e.J.nparams + (perm.toMeta ⟨w.val - e.J.nparams, by have := w.isLt; dsimp [arity, e] at *; omega⟩).val,
+              by have hlt := (perm.toMeta ⟨w.val - e.J.nparams, by have := w.isLt; dsimp [arity, e] at *; omega⟩).isLt; dsimp [arity, e] at hlt ⊢; omega⟩) := by
+        funext w; dsimp only [InstLevel.inst, Subst.map]; split <;> rfl
+      have hgetL : InstLevel.inst e.us (Expr.map stepSig
+          (Ctx.get ⟨e.J.nparams + f.val, by have := f.isLt; dsimp only [arity, e] at *; omega⟩
+            ((P.E.get e.η).block.params ++ posFields P.E e.η (.inl e.sort) c))) =
+          Ctx.get ⟨e.J.nparams + f.val, by have := f.isLt; dsimp only [arity, e] at *; omega⟩
+            (((P.E.get e.η).block.params.map stepSig){e.us} ++
+              ((posFields P.E e.η (.inl e.sort) c).map stepSig){e.us}) := by
+        rw [← Ctx.get_map, Ctx.get_instL, Ctx.map_append, Ctx.instL_append]
+      have hgetR : InstLevel.inst e.us (Expr.map stepSig
+          (Ctx.get ⟨e.J.nparams + (perm.toLean f).val, by have hlt := (perm.toLean f).isLt; dsimp only [arity, e] at hlt ⊢; omega⟩
+            ((P.E.get e.η).block.params ++ (bev.entryDecor a).srcFields (.inl e.sort) c))) =
+          Ctx.get ⟨e.J.nparams + (perm.toLean f).val, by have hlt := (perm.toLean f).isLt; dsimp only [arity, e] at hlt ⊢; omega⟩
+            (((P.E.get e.η).block.params.map stepSig){e.us} ++
+              (((bev.entryDecor a).srcFields (.inl e.sort) c).map stepSig){e.us}) := by
+        rw [← Ctx.get_map, Ctx.get_instL, Ctx.map_append, Ctx.instL_append]
+      change TypeEqR E' .noRec _ _ _ at h1 ⊢
+      rw [hfn, hgetL, hgetR] at h1
+      exact h1
+    have hEq1 := hEq0_m.substitution hSubPos
     rw [hΓF_eq]
     have hcastTEq : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂)
         (G : Ctx (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length 0 n₁)
         (A B : Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length n₁),
         TypeEqNoRec P.E I G A B →
         TypeEqNoRec P.E I (G.castEnd hn) (A.rename (Fin.cast hn)) (B.rename (Fin.cast hn)) := by
-      intro _ _ hn _ _ _ h; subst hn
-      simpa [show Fin.cast rfl = Ren.id from rfl, Expr.rename_id] using h
+      intro n₁ _ hn _ _ _ h; subst hn
+      have hfid : ∀ x : Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length n₁,
+          x.rename (Fin.cast (rfl : n₁ = n₁)) = x := fun x => Expr.rename_id x
+      simpa only [Tele.castEnd, cast_eq, hfid] using h
     -- Match LHS and RHS of `hEq1` with `(Γ_pos.get (bev.fe.np + f))` and `(Γ_src.get (bev.fe.np + perm.toLean f)).rename perm.invRen`!
-    have hL : ((((P.E.get e.η).block.params.map (.step .refl)){e.us} ++
-          ((posFields P.E e.η (.inl e.sort) c).map (.step .refl)){e.us}).get
+    have hL : ((((P.E.get e.η).block.params.map stepSig){e.us} ++
+          ((posFields P.E e.η (.inl e.sort) c).map stepSig){e.us}).get
           ⟨e.J.nparams + f.val, by have := f.isLt; omega⟩).subst
           (Subst.liftN (auxParams P b syn bev a) arity) =
-        (I.params.map (.step .refl) ++
+        (I.params.map stepSig ++
           Ctx.substN (auxParams P b syn bev a) arity
-            (((posFields P.E e.η (.inl e.sort) c).map (.step .refl)){e.us})).get
+            (((posFields P.E e.η (.inl e.sort) c).map stepSig){e.us})).get
           ⟨bev.fe.np + f.val, by have := f.isLt; omega⟩ := by
-      exact (ctx_get_substN_right (I.params.map (.step .refl))
-        (((P.E.get e.η).block.params.map (.step .refl)){e.us})
+      exact (ctx_get_substN_right (I.params.map stepSig)
+        (((P.E.get e.η).block.params.map stepSig){e.us})
         (auxParams P b syn bev a)
-        (((posFields P.E e.η (.inl e.sort) c).map (.step .refl)){e.us}) f).symm
-    have hR : ((((((P.E.get e.η).block.params.map (.step .refl)){e.us} ++
-          (((bev.entryDecor a).srcFields (.inl e.sort) c).map (.step .refl)){e.us}).get
-          ⟨e.J.nparams + (perm.toLean f).val, by have := (perm.toLean f).isLt; omega⟩).subst
-          (fun w => if h : w.val < e.J.nparams then .var w else
-            .var ⟨e.J.nparams + (perm.toMeta ⟨w.val - e.J.nparams, by omega⟩).val,
-              by have := (perm.toMeta ⟨w.val - e.J.nparams, by omega⟩).isLt; omega⟩)).subst
+        (((posFields P.E e.η (.inl e.sort) c).map stepSig){e.us}) f).symm
+    have hR : ((((((P.E.get e.η).block.params.map stepSig){e.us} ++
+          (((bev.entryDecor a).srcFields (.inl e.sort) c).map stepSig){e.us}).get
+          ⟨e.J.nparams + (perm.toLean f).val, by have hlt := (perm.toLean f).isLt; dsimp only [arity, e] at hlt ⊢; omega⟩).subst
+          (fun w : Var (e.J.nparams + arity) => if h : w.val < e.J.nparams then .var w else
+            .var ⟨e.J.nparams + (perm.toMeta ⟨w.val - e.J.nparams, by have := w.isLt; dsimp only [arity, e] at *; omega⟩).val,
+              by have hlt := (perm.toMeta ⟨w.val - e.J.nparams, by have := w.isLt; dsimp only [arity, e] at *; omega⟩).isLt; dsimp only [arity, e] at hlt ⊢; omega⟩)).subst
           (Subst.liftN (auxParams P b syn bev a) arity)) =
-        (Γ_src.get ⟨bev.fe.np + (perm.toLean f).val, by have := (perm.toLean f).isLt; omega⟩).rename
+        (Γ_src.get ⟨bev.fe.np + (perm.toLean f).val, by have hlt := (perm.toLean f).isLt; dsimp only [blockSig, IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields, arity, e] at hlt ⊢; omega⟩).rename
           (perm.invRen (a := bev.fe.np)) := by
       rw [Expr.subst_subst]
       dsimp only [Γ_src]
-      rw [blockDecor_srcFields_inr_eq, ← Ctx.map_instL]
-      have hgetS := ctx_get_substN_right (I.params.map (.step .refl))
-        (((P.E.get e.η).block.params.map (.step .refl)){e.us})
+      conv_rhs => rw [blockDecor_srcFields_inr_eq, Ctx.map_instL]
+      have hgetS := ctx_get_substN_right (I.params.map stepSig)
+        (((P.E.get e.η).block.params.map stepSig){e.us})
         (auxParams P b syn bev a)
-        ((((bev.entryDecor a).srcFields (.inl e.sort) c).map (.step .refl)){e.us})
+        ((((bev.entryDecor a).srcFields (.inl e.sort) c).map stepSig){e.us})
         (perm.toLean f)
       rw [hgetS, Expr.subst_rename]
       congr 1; funext w
@@ -3884,8 +3999,12 @@ theorem aux_field_exchange_noRec {rs : List Row} (hlay : BlockLayoutPos P.rows b
             simp only [Expr.wk, Expr.wkFrom, Expr.rename_rename]
             congr 1; funext u; ext; simp [Ren.comp, Ren.wkFrom, show u.val < bev.fe.np + k by omega]
         have hw1 : w = (⟨w.val, hw⟩ : Fin e.J.nparams).castAdd arity := Fin.ext rfl
-        rw [hw1, hca, Subst.rename, Expr.rename_rename]
-        congr 1; funext u; simp [Ren.comp, Perm.invRen, u.isLt]
+        conv_lhs => rw [hw1]
+        conv_rhs => rw [hw1]
+        change Subst.liftN (auxParams P b syn bev a) arity ((⟨w.val, hw⟩ : Fin e.J.nparams).castAdd arity) =
+          (Subst.liftN (auxParams P b syn bev a) arity ((⟨w.val, hw⟩ : Fin e.J.nparams).castAdd arity)).rename (perm.invRen (a := bev.fe.np))
+        rw [hca arity ⟨w.val, hw⟩, Expr.rename_rename]
+        congr 1; funext u; ext; simp [Ren.comp, Perm.invRen, u.isLt]
       · simp only [Subst.comp, hw, ↓reduceDIte, Expr.subst]
         have hna : ∀ (k : Nat) (j : Fin k),
             Subst.liftN (auxParams P b syn bev a) k (Fin.natAdd e.J.nparams j) = .var (Fin.natAdd bev.fe.np j) := by
@@ -3903,26 +4022,32 @@ theorem aux_field_exchange_noRec {rs : List Row} (hlay : BlockLayoutPos P.rows b
                 Subst.lift_castSucc, ihk j]
               simp only [Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom, (Fin.natAdd bev.fe.np j).isLt, ↓reduceDIte]
               exact congrArg Expr.var (Fin.ext (by simp))
-        have hw1 : w = Fin.natAdd e.J.nparams ⟨w.val - e.J.nparams, by omega⟩ := Fin.ext (by simp; omega)
-        rw [hw1, Subst.rename, hna, hna]
+        have hwLt : w.val - e.J.nparams < arity := by have := w.isLt; dsimp only [arity, e] at *; omega
+        have hw1 : w = Fin.natAdd e.J.nparams ⟨w.val - e.J.nparams, hwLt⟩ := Fin.ext (by simp; omega)
+        conv_rhs => rw [hw1]
+        change Subst.liftN (auxParams P b syn bev a) arity (Fin.natAdd e.J.nparams (perm.toMeta ⟨w.val - e.J.nparams, hwLt⟩)) =
+          (Subst.liftN (auxParams P b syn bev a) arity (Fin.natAdd e.J.nparams ⟨w.val - e.J.nparams, hwLt⟩)).rename
+            (perm.invRen (a := bev.fe.np))
+        rw [hna arity, hna arity]
         simp [Expr.rename, Perm.invRen, Fin.natAdd]
     have hEq2 : TypeEqNoRec P.E I
-        (I.params.map (.step .refl) ++
+        (I.params.map stepSig ++
           Ctx.substN (auxParams P b syn bev a) arity
-            (((posFields P.E e.η (.inl e.sort) c).map (.step .refl)){e.us}))
-        ((I.params.map (.step .refl) ++
+            (((posFields P.E e.η (.inl e.sort) c).map stepSig){e.us}))
+        ((I.params.map stepSig ++
           Ctx.substN (auxParams P b syn bev a) arity
-            (((posFields P.E e.η (.inl e.sort) c).map (.step .refl)){e.us})).get ⟨bev.fe.np + f.val, by have := f.isLt; omega⟩)
-        ((Γ_src.get ⟨bev.fe.np + (perm.toLean f).val, by have := (perm.toLean f).isLt; omega⟩).rename
+            (((posFields P.E e.η (.inl e.sort) c).map stepSig){e.us})).get ⟨bev.fe.np + f.val, by have := f.isLt; omega⟩)
+        ((Γ_src.get ⟨bev.fe.np + (perm.toLean f).val, by have hlt := (perm.toLean f).isLt; dsimp only [blockSig, IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields, arity, e] at hlt ⊢; omega⟩).rename
           (perm.invRen (a := bev.fe.np))) := by
-      simpa [preStep, Env.Prefix.sigs, Ctx.map_append, Ctx.instL_append, Ctx.get_map, Ctx.get_instL,
-        Expr.map_subst, Expr.instL_subst, hL, hR] using hEq1
+      rw [hL, hR] at hEq1; exact hEq1
     have hEq3 := hcastTEq (Nat.add_assoc _ _ _).symm _ _ _ hEq2
     have hgetCast : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂)
         (G : Ctx (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length 0 n₁)
         (v : Var n₁),
-        (G.get v).rename (Fin.cast hn) = (G.castEnd hn).get (v.cast hn) := by
-      intro _ _ hn _ _; subst hn; rw [show Fin.cast rfl = Ren.id from rfl, Expr.rename_id]; rfl
+        (G.get v).rename (Fin.cast hn) = Ctx.get (v.cast hn) (G.castEnd hn) := by
+      intro n₁ _ hn _ _; subst hn
+      have hfid : Fin.cast (rfl : n₁ = n₁) = Ren.id := rfl
+      rw [hfid, Expr.rename_id]; rfl
     rw [hgetCast, Expr.rename_rename] at hEq3
     exact hEq3
 

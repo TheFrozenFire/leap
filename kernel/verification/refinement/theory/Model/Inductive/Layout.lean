@@ -179,8 +179,9 @@ def OpenedCtorT (unary binary : List Name) (root : OpenTerm) (P params : List Op
   params.map Prod.fst = P.map Prod.fst ∧
   root = OpenTermH.bindRaw false params (OpenTermH.bindRaw false fields ret) ∧
   unannotated.length = fields.length ∧
-  ∀ (g : Fin fields.length) (hu : g.val < unannotated.length),
-    UnannotatesT unary binary (fields[g]).2 unannotated[g.val]
+  (∀ (g : Fin fields.length) (hu : g.val < unannotated.length),
+    UnannotatesT unary binary (fields[g]).2 unannotated[g.val]) ∧
+  (P.map Prod.fst ++ fields.map Prod.fst).Nodup
 
 def FieldWalkAtT (rows₀ : List Row) (unary binary : List Name) (b : BlockDecl) (reg : Registry)
     (levels : List ULevel) (P : List OpenBinderT) (arity : Nat → Nat)

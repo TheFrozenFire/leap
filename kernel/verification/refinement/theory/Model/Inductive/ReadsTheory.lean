@@ -2503,7 +2503,7 @@ theorem reads_collapse_gen (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀
       ((axEnv P.E fe.A)[Ξ₁.toCtx] ⊢ ok) →
       (P.E[Ξ₂.toCtx] ⊢ τ ⊣ mapC Ξ₁.toCtx) →
       (∀ v : Var n₁, (mapE (Ξ₁.letSubst v)).subst τ = (σ v).subst Ξ₂.letSubst) →
-      (∀ i (hi : i < d) (hi1 : i < n₁), ∃ hi2 : i < n₂,
+      (∀ i (_hi : i < d) (hi1 : i < n₁), ∃ hi2 : i < n₂,
         σ ⟨n₁ - 1 - i, by omega⟩ = .var ⟨n₂ - 1 - i, by omega⟩) →
       t.ClosedAt d →
       t.FreeOK (fun x => ∀ v₁, φ₁ x = some v₁ → ∃ v₂, φ₂ x = some v₂ ∧ σ v₁ = .var v₂) →
