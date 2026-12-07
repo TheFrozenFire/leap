@@ -189,6 +189,7 @@ impl Watchdog {
         let parent = unsafe { libc::getpid() };
         let mut cmd = Command::new(exe);
         cmd.arg("lsp-worker")
+            .env(super::template::WATCHDOG, std::process::id().to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());

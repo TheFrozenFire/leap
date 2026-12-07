@@ -3908,6 +3908,11 @@ fn artifact_ir_hash(module: &str) -> Option<[u8; 32]> {
     DEPENDENCY_IMAGES.with(|d| d.borrow().get(module).map(|d| d.hash))
 }
 
+/// Count `name` among the build's modules ([`set_build_imports`]).
+pub fn add_build_module(name: &str) {
+    BUILD_MODULES.with(|b| b.borrow_mut().insert(name.to_owned()));
+}
+
 pub(self) fn is_build_module(name: &str) -> bool {
     BUILD_MODULES.with(|b| b.borrow().contains(name))
 }
