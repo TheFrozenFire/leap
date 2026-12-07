@@ -342,7 +342,7 @@ pub(super) const NEXT_MODULE: i32 = 75;
 pub(super) fn end_lane(code: i32) -> ! {
     use std::io::Write;
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
-    // Done with its module: the lanes' parent forks the next process while this one's memory is unmapped.
+    // Done with its module: the lanes' parent takes what it learned while this one's memory is unmapped.
     if code == NEXT_MODULE && let Some(mut done) = LANE_DONE.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = done.write_all(b"1");
     }
@@ -401,8 +401,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
     let mut failures: Vec<Failures> = (0..lanes.count).map(|_| Failures::new()).collect();
     // The lanes' processes, by pid: each lane's index and a pidfd that turns readable when it exits.
     let mut running: rustc_hash::FxHashMap<libc::pid_t, LaneProcess> = Default::default();
-    // The lanes' processes that said they are done with their module and are ending, their kernel sessions ended: their
-    // lanes fork again meanwhile, and each is reaped once it exits.
+    // The lanes' processes that said they are done with their module and are ending, their kernel sessions ended: each
+    // lane forks again once its process is reaped.
     let mut leaving: rustc_hash::FxHashMap<libc::pid_t, LaneProcess> = Default::default();
     let mut watch: Vec<Watch> = (0..lanes.count).map(|_| Watch::default()).collect();
     let mut codes = vec![None; lanes.count];
@@ -539,8 +539,9 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
             let err = std::io::Error::last_os_error();
             assert_eq!(err.kind(), std::io::ErrorKind::Interrupted, "wait for the lanes: {err}");
         }
-        // A lane done with its module: its lane is free now. A pipe that ends without its byte is a process that ended
-        // otherwise, which its exit status tells.
+        // A lane done with its module: the zygote takes what it learned and ends its kernel session now, and the lane
+        // forks again once its process is reaped, so that an exiting process's memory never adds to a new one's. A pipe
+        // that ends without its byte is a process that ended otherwise, which its exit status tells.
         for (k, &pid) in dones.iter().enumerate() {
             if fds[1 + k].revents == 0 { continue; }
             let mut byte = [0u8];
@@ -553,7 +554,6 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 // Its kernel session's memory goes with it, before another process takes the lane.
                 std::mem::take(&mut watch[i]).kill_kernel();
                 leaving.insert(pid, process);
-                idle.insert(i);
             } else {
                 running.insert(pid, process);
             }
@@ -572,6 +572,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 if !(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == NEXT_MODULE) {
                     eprintln!("lane {}'s process ended after its module with status {status:#x}", process.lane);
                 }
+                idle.insert(process.lane);
                 continue;
             }
             let i = running.remove(&pid).expect("a lane process").lane;
