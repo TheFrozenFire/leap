@@ -293,4 +293,32 @@ noncomputable def receiverDeltaN (pred : Leap.EndStatement.ModuleHistory) (a : A
     masked := fun x => decide (∃ md ∈ a.arg.partialAxioms, ∃ e k, registryEntry a.views md.1 = some e ∧
       entrySection e = some x.sectionId ∧ registryKey a.views x = some k ∧ displayN a.views k = md.2.val) }
 
+/-! ### Physical placements in a selection -/
+
+/-- The module journal after event `idx` of a prefix. -/
+noncomputable def journalAfter {LaterOp : Type → Type} {b : BuildIdentity} (I : ArtifactInterpretation b)
+    (p : EndPrefix LaterOp) (idx : Nat) : ModuleJournal :=
+  (moduleScan I (p.take (idx + 1))).1
+
+/-- The physical placement of a declaration address at a cut whose view data is `views`: the cut's row at the key
+the registry gives the address. -/
+noncomputable def physicalPlacement (cut : ModuleCut Nat) (views : ViewData) (x : ModuleWire.RowAddress) :
+    Option Placement :=
+  (registryKey views x).bind fun k => ((cut.rows id).find? (·.row.name = k.val)).map (·.occ)
+
+/-- The physical placement of an address at an acquisition's receiver, after the import. -/
+noncomputable def acqPlacement {LaterOp : Type → Type} {b : BuildIdentity} (I : ArtifactInterpretation b)
+    {p : EndPrefix LaterOp} (a : Acq p) (x : ModuleWire.RowAddress) : Option Placement :=
+  match ((journalAfter I p a.event).segments a.value.input).getLast? with
+  | some seg => physicalPlacement (moduleHistoryN (.imported seg.pred seg.acquisition ([] : List SubmittedRecord))).cut
+      seg.acquisition.views x
+  | none => none
+
+/-- The physical placement of an address at a product's producing cut, after the commit. -/
+noncomputable def writerPlacement {LaterOp : Type → Type} {b : BuildIdentity} (I : ArtifactInterpretation b)
+    {p : EndPrefix LaterOp} (w : Product p) (x : ModuleWire.RowAddress) : Option Placement :=
+  match (journalAfter I p w.event).products w.event, p[w.event].post.inputs w.value.input with
+  | some (_, cut), some inp => physicalPlacement (moduleHistoryN cut).cut inp.views x
+  | _, _ => none
+
 end Leap.EndStatement

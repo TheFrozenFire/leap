@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.EndStatement.ModuleExact
+public import LeapRefinement.EndStatement.ModuleTranslation
 
 /-!
 # Evidence plans and root sources
@@ -104,5 +105,150 @@ def ExactProductAt {LaterOp : Type → Type} {p : EndPrefix LaterOp} (fullInd : 
     (∀ j : Fin (S.localBlocks.length + 1), ∃ hj : D.inDom (S.sourcePrefix j),
       D.world (S.sourcePrefix j) hj = S.prefixes.atPrefix j) ∧
     CatalogueAndLedgerAtRoot C S
+
+/-! ### Anchors of the fixed sources (L3) -/
+
+/-- A finite list of dependency packages, each a source for a qualified section. -/
+abbrev DependencyPackages : Type := List (ModuleWire.SectionId × SectionSource)
+
+/-- `realizesDependencyCut packages S` (L3): the source's dependency cut is a sequence of items pushed on a fresh
+root; its prefix worlds run from the common seed (`freshT`) to the source's first prefix world; each item is a
+retained step between consecutive worlds; and each replayed item has a morphism from the package of its section into
+the world after it, which takes the package's placement of each of the item's addresses to the item's row. -/
+structure DependencyRealization (fullInd : Bool) (C : CaptureData Nat) (packages : DependencyPackages)
+    (S : SectionSource) where
+  epoch : Nat
+  items : List (ModuleItem Nat)
+  cut : S.dependencyCut = items.foldl ModuleCut.push (.fresh epoch)
+  worlds : Fin (items.length + 1) → TWorld
+  first : worlds 0 = freshT
+  last : worlds (Fin.last items.length) = S.prefixes.atPrefix 0
+  steps : ∀ j : Fin items.length,
+    StepR fullInd C ((items.take j).foldl ModuleCut.push (.fresh epoch)) items[j] (worlds j.castSucc) (worlds j.succ)
+  packaged : ∀ (j : Fin items.length) (b : ReplayBlock Nat), items[j] = .replay b →
+    ∃ (P : SectionSource) (φ : Placement → Placement), (b.sectionId, P) ∈ packages ∧
+      Nonempty (WMor P.world (worlds j.succ) φ) ∧
+      ∀ r ∈ b.rows, ∀ o, P.sourcePlacement r.address = some o → φ o = r.atReceiver
+
+/-- A source's own dependency packages: every package of the list, and the source itself, realizes its dependency
+cut from the list. -/
+def PackagesRealize (fullInd : Bool) (C : CaptureData Nat) (packages : DependencyPackages) (S : SectionSource) :
+    Prop :=
+  Nonempty (DependencyRealization fullInd C packages S) ∧
+    ∀ P ∈ packages, Nonempty (DependencyRealization fullInd C packages P.2)
+
+/-- A node of the forced identification of a selection: an acquisition's receiver, a writer's producing cut, or the
+`k`-th dependency package of a fixed source. -/
+inductive AnchorNode {LaterOp : Type → Type} {p : EndPrefix LaterOp} (L : List (Acq p)) where
+  | acq (a : Acq p)
+  | writer (w : Product p)
+  | package (a : { x : Acq p // x ∈ L }) (k : Nat)
+
+/-- An edge of the forced identification (`module-interface.md`, "Comparing two origins"). Every edge identifies
+one qualified address with itself: addresses carry their section. Two nodes that place the address at one physical
+installation; an acquisition and the writer its plan selects; a fixed source and its package of the address's
+section; a package and its package of the address's section. -/
+inductive ForcedEdge {LaterOp : Type → Type} {b : BuildIdentity} (I : ArtifactInterpretation b)
+    {p : EndPrefix LaterOp} {L : List (Acq p)} (selects : Acq p → Product p → Prop)
+    (packages : { x : Acq p // x ∈ L } → DependencyPackages) :
+    AnchorNode L × ModuleWire.RowAddress → AnchorNode L × ModuleWire.RowAddress → Prop
+  | acqs {a a' : Acq p} {x : ModuleWire.RowAddress} {o : Placement} :
+      acqPlacement I a x = some o → acqPlacement I a' x = some o → ForcedEdge I selects packages (.acq a, x) (.acq a', x)
+  | acqWriter {a : Acq p} {w : Product p} {x : ModuleWire.RowAddress} {o : Placement} :
+      acqPlacement I a x = some o → writerPlacement I w x = some o →
+        ForcedEdge I selects packages (.acq a, x) (.writer w, x)
+  | writers {w w' : Product p} {x : ModuleWire.RowAddress} {o : Placement} :
+      writerPlacement I w x = some o → writerPlacement I w' x = some o →
+        ForcedEdge I selects packages (.writer w, x) (.writer w', x)
+  | select {a : Acq p} {w : Product p} {x : ModuleWire.RowAddress} :
+      selects a w → ForcedEdge I selects packages (.acq a, x) (.writer w, x)
+  | leafPackage {a : { x : Acq p // x ∈ L }} {k : Nat} {sid : ModuleWire.SectionId} {P : SectionSource}
+      {x : ModuleWire.RowAddress} :
+      (packages a)[k]? = some (sid, P) → x.sectionId = sid →
+        ForcedEdge I selects packages (.acq a.val, x) (.package a k, x)
+  | packagePackage {a : { x : Acq p // x ∈ L }} {k k' : Nat} {sid : ModuleWire.SectionId} {P : SectionSource}
+      {x : ModuleWire.RowAddress} :
+      (packages a)[k']? = some (sid, P) → x.sectionId = sid →
+        ForcedEdge I selects packages (.package a k, x) (.package a k', x)
+
+/-- The fixed source at a node, if it has one: an outside root's, or one of its packages. -/
+noncomputable def AnchorNode.source {LaterOp : Type → Type} {p : EndPrefix LaterOp} {L : List (Acq p)}
+    (R : RootAssignment L) (packages : { x : Acq p // x ∈ L } → DependencyPackages) :
+    AnchorNode L → Option SectionSource
+  | .acq a => by classical exact if h : a ∈ L then some (R ⟨a, h⟩) else none
+  | .writer _ => none
+  | .package a k => ((packages a)[k]?).map (·.2)
+
+/-- The private seed head of a world. -/
+def seedHead (W : TWorld) : Head W.ζ (.inductive PUnit.sig) :=
+  (Head.here : Head punitSigs (.inductive PUnit.sig)).map W.pre.sigs
+
+/-- The entry and decoration of the head of a role of `A`, under the renaming `ρ`, as `B` has them at its image. -/
+def RoleEntryAgrees (A B : TWorld) (ρ : HeadRen A.ζ B.ζ) : RoleCoord (ζ := A.ζ) → Prop
+  | .const _ _ η => B.E.get (ρ.apply η) = Layered.Check.entryMapHead ρ (A.E.get η)
+  | .ind η _ | .ctor η _ _ | .recr η _ =>
+    B.E.get (ρ.apply η) = Layered.Check.entryMapHead ρ (A.E.get η) ∧
+      B.indDecor (ρ.apply η) = (A.indDecor η).map (Layered.Check.indBlockDecorMapHead ρ)
+  | .quotTy η | .quotMk η | .quotLift η | .quotInd η => B.E.get (ρ.apply η) = Layered.Check.entryMapHead ρ (A.E.get η)
+
+/-- The entry and decoration of the head of a role of `A` read the same under two renamings. -/
+def RoleEntryStable (A B : TWorld) (ρ ρ' : HeadRen A.ζ B.ζ) : RoleCoord (ζ := A.ζ) → Prop
+  | .const _ _ η => Layered.Check.entryMapHead ρ' (A.E.get η) = Layered.Check.entryMapHead ρ (A.E.get η)
+  | .ind η _ | .ctor η _ _ | .recr η _ =>
+    Layered.Check.entryMapHead ρ' (A.E.get η) = Layered.Check.entryMapHead ρ (A.E.get η) ∧
+      HEq ((A.indDecor η).map (Layered.Check.indBlockDecorMapHead (E₂ := B.E) ρ'))
+        ((A.indDecor η).map (Layered.Check.indBlockDecorMapHead (E₂ := B.E) ρ))
+  | .quotTy η | .quotMk η | .quotLift η | .quotInd η => Layered.Check.entryMapHead ρ' (A.E.get η) = Layered.Check.entryMapHead ρ (A.E.get η)
+
+/-- `agreesAt` (L3): two fixed sources agree at an anchored address `x`, against the addresses `D` their component
+forces between them: a renaming of the first world into the second fixes the seed, maps every role at an address of
+`D` to the second source's role there, and at `x` the two rows are one relocated row, and the entry, decoration,
+ledger role and the prerequisites the entry names agree under it. The renaming is exact on what the entry reads:
+every renaming that agrees with it on the seed and on the roles of `D` reads the entry and decoration at `x` alike. -/
+def AgreesAt (A B : SectionSource) (D : ModuleWire.RowAddress → Prop) (x : ModuleWire.RowAddress) : Prop :=
+  ∃ ρ : HeadRen A.world.ζ B.world.ζ,
+    ρ.apply (seedHead A.world) = seedHead B.world ∧
+    (∀ y rc, D y → A.role y = some rc → B.role y = some (Layered.Check.roleCoordMapHead ρ rc)) ∧
+    (∀ ra rb, A.atRow x = some ra → B.atRow x = some rb → ∃ ρr, RowPlaced ra.cells rb.cells ρr ra.row rb.row) ∧
+    ∀ rc, A.role x = some rc →
+      RoleEntryAgrees A.world B.world ρ rc ∧
+      ∀ ρ' : HeadRen A.world.ζ B.world.ζ, ρ'.apply (seedHead A.world) = seedHead B.world →
+        (∀ y rc', D y → A.role y = some rc' →
+          Layered.Check.roleCoordMapHead ρ' rc' = Layered.Check.roleCoordMapHead ρ rc') →
+        RoleEntryStable A.world B.world ρ ρ' rc
+
+/-- The writers a plan selects for its acquisitions. -/
+def SectionPlan.Selects {LaterOp : Type → Type} {p : EndPrefix LaterOp} {NeedsAt : Product p → List (Acq p)} :
+    {a : Acq p} → SectionPlan NeedsAt a → Acq p → Product p → Prop
+  | _, .external _ _, _, _ => False
+  | _, .writer a w _ child, a', w' => (a' = a ∧ w' = w) ∨ ∃ a'' h, (child a'' h).Selects a' w'
+
+/-- `SharedDependenciesAgree` (L3, `module-interface.md`): every fixed source has its own dependency packages, which
+with it realize their dependency cuts from the common seed (`realizesDependencyCut`); and any two fixed sources whose
+anchors at one address are joined by a path of forced identifications (`forcedOverlap`) agree there (`agreesAt`),
+against all addresses their component joins. -/
+def SharedDependenciesAgree {LaterOp : Type → Type} {b : BuildIdentity} (I : ArtifactInterpretation b)
+    {p : EndPrefix LaterOp} (fullInd : Bool) (C : CaptureData Nat) {NeedsAt : Product p → List (Acq p)}
+    {support : List (Acq p)} (plans : EvidencePlan NeedsAt support) (R : RootAssignment (unionLeaves plans)) : Prop :=
+  ∃ packages : { x : Acq p // x ∈ unionLeaves plans } → DependencyPackages,
+    (∀ a, PackagesRealize fullInd C (packages a) (R a)) ∧
+    let selects : Acq p → Product p → Prop := fun a w => ∃ a₀ h, (plans a₀ h).Selects a w
+    let joined := Relation.EqvGen (ForcedEdge I selects packages)
+    ∀ (n m : AnchorNode (unionLeaves plans)) (A B : SectionSource) (x : ModuleWire.RowAddress),
+      n.source R packages = some A → m.source R packages = some B → joined (n, x) (m, x) →
+      AgreesAt A B (fun y => joined (n, y) (m, y)) x
+
+/-- `RootPremises` (`module-interface.md`): every outside root's bytes encode its source, its world is well formed,
+its catalogue and ledger hold at its completed world, its prefixes are coupled and certified, and the roots' shared
+dependencies agree. -/
+structure RootPremises {LaterOp : Type → Type} {b : BuildIdentity} (I : ArtifactInterpretation b)
+    {p : EndPrefix LaterOp} (fullInd : Bool) (C : CaptureData Nat) {NeedsAt : Product p → List (Acq p)}
+    {support : List (Acq p)} (plans : EvidencePlan NeedsAt support) (R : RootAssignment (unionLeaves plans)) :
+    Prop where
+  externalBytes : ∀ a, ExternalBytesEq a.val (R a)
+  envWF : ∀ a, EnvWF (R a).world.E
+  catalogue : ∀ a, CatalogueAndLedgerAtRoot C (R a)
+  prefixes : ∀ a, LeafPrefixesOK fullInd C (R a)
+  shared : SharedDependenciesAgree I fullInd C plans R
 
 end Leap.EndStatement
