@@ -67,13 +67,13 @@ impl<T> Obj<Array<T>> {
     #[inline]
     pub fn reserve(self, extra: usize) -> Self {
         checked(self.borrow().erase(), ARRAY);
-        let n = self.borrow().len();
-        if self.is_exclusive() {
-            let a = self.into_raw();
-            // SAFETY: `a` is an exclusive owned array. If it needs more capacity, its elements' references move into a
-            // larger cell and the old cell is freed empty.
-            return unsafe {
-                let r = if array_cap(a) >= n + extra {
+        let a = self.into_raw();
+        // SAFETY: `a` is an owned array. An exclusive one is moved into a larger cell when needed (its elements'
+        // references move with them, and the old cell is freed empty); a shared one is copied and released.
+        unsafe {
+            let n = array_size(a);
+            let r = if is_exclusive(a) {
+                if extra == 0 || array_cap(a) >= n + extra {
                     a
                 } else {
                     let r = alloc_array(n, (n + extra).max(2 * n + 1));
@@ -82,19 +82,15 @@ impl<T> Obj<Array<T>> {
                     set_array_size(a, 0);
                     free_cell(a);
                     r
-                };
-                Obj::from_word(r as u64).cast()
+                }
+            } else {
+                check_linear(a, "array marked by `Array.markLinear`");
+                let r = copy_array(a, if extra == 0 { n } else { (n + extra).max(2 * n + 1) });
+                drop(Obj::from_word(a as u64));
+                r
             };
-        }
-        let a: O = std::ptr::with_exposed_provenance_mut(self.borrow().addr());
-        // SAFETY: `a` is a shared array owned by `self`, copied into a fresh exclusive array before `self` drops.
-        let r = unsafe {
-            check_linear(a, "array marked by `Array.markLinear`");
-            let r = copy_array(a, if extra == 0 { n } else { (n + extra).max(2 * n + 1) });
             Obj::from_word(r as u64).cast()
-        };
-        drop(self);
-        r
+        }
     }
     /// The elements of the array, made exclusive, to update in place.
     #[inline]

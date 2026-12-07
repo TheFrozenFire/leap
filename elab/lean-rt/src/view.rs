@@ -197,16 +197,17 @@ impl<'a, T: 'a> Ref<'a, Array<T>> {
     /// The elements, borrowed as long as the array is.
     #[inline(always)]
     pub fn as_slice(self) -> &'a [Ref<'a, T>] {
-        let slice = self.erase().children_slice();
-        // SAFETY: `Ref<'a, T>` is `#[repr(transparent)]` over `Ref<'a>`, and each element of `Array<T>` is a `T`.
-        unsafe { std::mem::transmute::<&'a [Ref<'a>], &'a [Ref<'a, T>]>(slice) }
+        let o: O = std::ptr::with_exposed_provenance_mut(self.addr());
+        // SAFETY: `Ref<'a, T>` is `#[repr(transparent)]` over `O`, and each element of `Array<T>` is a `T`.
+        unsafe { std::slice::from_raw_parts(array_data(o) as *const Ref<'a, T>, array_size(o)) }
     }
 }
 
 impl<'a, T> Ref<'a, Array<T>> {
     #[inline(always)]
     pub fn len(self) -> usize {
-        self.erase().array_size()
+        // SAFETY: a typed `Array<T>` header holds its element count.
+        unsafe { array_size(std::ptr::with_exposed_provenance_mut(self.addr())) }
     }
     #[inline(always)]
     pub fn is_empty(self) -> bool {
@@ -223,8 +224,8 @@ impl<'a, T> Ref<'a, Array<T>> {
     /// Element `i`, which the array has.
     #[inline(always)]
     fn at(self, i: usize) -> Ref<'a, T> {
-        // SAFETY: an element of the array, a `T` it holds while borrowed.
-        unsafe { self.erase().array_get(i).cast() }
+        // SAFETY: an in-bounds element of the typed array, a `T` it holds while borrowed.
+        unsafe { Ref::from_word(array_get(std::ptr::with_exposed_provenance_mut(self.addr()), i) as u64).cast() }
     }
     /// `Array.binSearchAux`: an element between `lo` and `hi` (inclusive, `hi` below the size) that `compare` finds
     /// equal, halving the range by `compare`'s order.
@@ -393,12 +394,14 @@ mod nat_tests {
 impl<'a> Ref<'a, Str> {
     #[inline(always)]
     pub fn as_str(self) -> &'a str {
-        self.erase().str()
+        // SAFETY: a typed `Str` holds valid UTF-8 bytes alive while borrowed.
+        unsafe { str_ref(std::ptr::with_exposed_provenance_mut(self.addr())) }
     }
     /// The string's bytes, without the terminator.
     #[inline(always)]
     pub fn bytes(self) -> &'a [u8] {
-        self.erase().str().as_bytes()
+        // SAFETY: a typed `Str` holds its bytes alive while borrowed.
+        unsafe { str_bytes(std::ptr::with_exposed_provenance_mut(self.addr())) }
     }
 }
 
@@ -421,14 +424,14 @@ impl<'a, T> Ref<'a, StRef<T>> {
     #[inline(always)]
     pub fn get_owned(self) -> Obj<T> {
         // SAFETY: a `StRef<T>` cell holds values of type `T`.
-        unsafe { self.erase().read_ref_cell(false).cast() }
+        unsafe { Obj::from_word(read_ref(std::ptr::with_exposed_provenance_mut(self.addr()), false) as u64).cast() }
     }
 
     /// The value of a thread-local reference, borrowed while its runtime is.
     #[inline(always)]
     pub fn get<'r, H: Host>(self, _rt: &'r Rt<H>) -> Ref<'r, T> where 'a: 'r {
-        // SAFETY: a `StRef<T>` cell holds values of type `T`.
-        unsafe { self.erase().local_ref_borrow().cast() }
+        // SAFETY: a local `StRef<T>` cell holds values of type `T`.
+        unsafe { Ref::from_word(*cell_val(std::ptr::with_exposed_provenance_mut(self.addr())) as u64).cast() }
     }
 
     /// The native context the cell belongs to ([`crate::interp::Host::cell_context`]).

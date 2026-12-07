@@ -2143,18 +2143,28 @@ impl<H: Host> Rt<H> {
 
     #[inline(always)]
     fn expr_tag(&mut self, e: Ref<'_>) -> R<usize> {
-        if e.is_external() { H::ext_tag(self, e) } else { Ok(e.obj_tag()) }
+        let o: O = std::ptr::with_exposed_provenance_mut(e.addr());
+        // SAFETY: `e` is a heap `Expr` object or external expression handle.
+        let t = unsafe { tag(o) };
+        if t == EXTERNAL { H::ext_tag(self, e) } else { Ok(t as usize) }
     }
 
     #[inline(always)]
     fn expr_field<'a>(&mut self, e: Ref<'a>, i: usize) -> R<Ref<'a>> {
-        if e.is_external() { H::ext_proj(self, e, i) } else { Ok(e.field(i)) }
+        let o: O = std::ptr::with_exposed_provenance_mut(e.addr());
+        // SAFETY: `e` is a heap `Expr` constructor with object field `i`, or an external handle.
+        unsafe {
+            if tag(o) == EXTERNAL { H::ext_proj(self, e, i) } else { Ok(Ref::from_word(*ctor_objs(o).add(i) as u64)) }
+        }
     }
 
     fn expr_app_fn(&mut self, mut e: Ref<'_>, mdata: bool) -> R<Obj> {
         loop {
-            if e.is_external() { return H::ext_expr_app_fn(self, e, mdata); }
-            match e.tag() {
+            let o: O = std::ptr::with_exposed_provenance_mut(e.addr());
+            // SAFETY: `e` is a heap `Expr` object or external handle.
+            let t = unsafe { tag(o) };
+            if t == EXTERNAL { return H::ext_expr_app_fn(self, e, mdata); }
+            match t {
                 5 => e = self.expr_field(e, 0)?,
                 10 if mdata => e = self.expr_field(e, 1)?,
                 _ => return Ok(e.to_owned()),
@@ -2164,14 +2174,18 @@ impl<H: Host> Rt<H> {
 
     fn expr_is_app_of(&mut self, mut e: Ref<'_>, name: Ref<'_, crate::views::Name>) -> R<bool> {
         while self.expr_tag(e)? == 5 { e = self.expr_field(e, 0)?; }
-        Ok(self.expr_tag(e)? == 4 && self.expr_field(e, 0)?.downcast::<crate::views::Name>().is_ok_and(|n| crate::name::eq(n, name)))
+        // SAFETY: `Expr.const`'s field 0 is a `Name`.
+        Ok(self.expr_tag(e)? == 4 && crate::name::eq(unsafe { self.expr_field(e, 0)?.cast() }, name))
     }
 
     fn expr_app_num_args(&mut self, mut e: Ref<'_>, mdata: bool) -> R<usize> {
         let mut n = 0;
         loop {
-            if e.is_external() { return Ok(n + H::ext_expr_app_num_args(self, e, mdata)?); }
-            match e.tag() {
+            let o: O = std::ptr::with_exposed_provenance_mut(e.addr());
+            // SAFETY: `e` is a heap `Expr` object or external handle.
+            let t = unsafe { tag(o) };
+            if t == EXTERNAL { return Ok(n + H::ext_expr_app_num_args(self, e, mdata)?); }
+            match t {
                 5 => { e = self.expr_field(e, 0)?; n += 1; }
                 10 if mdata => e = self.expr_field(e, 1)?,
                 _ => return Ok(n),
@@ -2180,7 +2194,11 @@ impl<H: Host> Rt<H> {
     }
 
     fn expr_data(&mut self, e: Ref<'_>) -> R<u64> {
-        if e.is_external() { H::ext_sproj(self, e, 0, 0) } else { Ok(e.scalar_field(e.num_objs(), 0)) }
+        let o: O = std::ptr::with_exposed_provenance_mut(e.addr());
+        // SAFETY: `e` is an `Expr` constructor whose scalar area starts with its 8-byte data, or an external handle.
+        unsafe {
+            if tag(o) == EXTERNAL { H::ext_sproj(self, e, 0, 0) } else { Ok(*(ctor_scalar(o, ctor_num_objs(o), 0) as *const u64)) }
+        }
     }
 
     fn expr_flags(&mut self, e: Ref<'_>) -> R<u64> {
@@ -2197,9 +2215,14 @@ impl<H: Host> Rt<H> {
 
     pub fn expr_app_object(&mut self, f: Obj, a: Obj) -> R<Obj> {
         let data = expr_app_data(self.expr_data(f.borrow())?, self.expr_data(a.borrow())?);
-        let mut r = Obj::ctor(5, [f, a], 8);
-        r.set_scalar_field(2, 0, data);
-        Ok(r)
+        // SAFETY: fresh `Expr.app` constructor (tag 5, 2 object fields, 8 scalar bytes) taking over `f` and `a`.
+        unsafe {
+            let r = alloc_ctor(5, 2, 8);
+            ctor_set(r, 0, f.into_raw());
+            ctor_set(r, 1, a.into_raw());
+            *(ctor_scalar(r, 2, 0) as *mut u64) = data;
+            Ok(Obj::from_word(r as u64))
+        }
     }
 
     /// Lean's `consumeMData.consumeTypeAnnotations`, repeated until the expression is unchanged.
@@ -2212,9 +2235,12 @@ impl<H: Host> Rt<H> {
                     let f = self.expr_field(e, 0)?;
                     let (head, n) = if self.expr_tag(f)? == 5 { (self.expr_field(f, 0)?, 2) } else { (f, 1) };
                     if self.expr_tag(head)? != 4 { break; }
-                    let name = self.expr_field(head, 0)?;
-                    if name.is_scalar() || name.tag() != 1 || !name.field(0).same(Ref::scalar(0)) { break; }
-                    let s = name.field(1).str().as_bytes();
+                    let name: O = std::ptr::with_exposed_provenance_mut(self.expr_field(head, 0)?.addr());
+                    // SAFETY: `Expr.const`'s field 0 is a `Name` (`Name.str` has prefix at 0 and string at 1).
+                    let s = unsafe {
+                        if is_scalar(name) || tag(name) != 1 || *ctor_objs(name) != bx(0) { break; }
+                        str_bytes(*ctor_objs(name).add(1))
+                    };
                     if n == 1 && matches!(s, b"outParam" | b"semiOutParam") {
                         e = self.expr_field(e, 1)?;
                     } else if n == 2 && matches!(s, b"optParam" | b"autoParam") {
