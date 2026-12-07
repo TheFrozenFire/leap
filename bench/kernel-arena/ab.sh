@@ -13,17 +13,20 @@
 # - the Mathlib export is read once into page cache to eliminate round-1 cold-cache skew;
 # - ROUNDS (5 by default) rounds of the arena's Mathlib test (run.sh's export, KERNEL_THREADS=4), alternating order
 #   (`base cand` on odd rounds, `cand base` on even rounds), under perf stat (instructions:u, instructions, task-clock,
-#   wall) and GNU time (peak RSS): OUT/{base,cand}-R.{perf,time,log};
+#   wall), GNU time (peak RSS), and `/proc/stat` CPU steal (`st` delta): OUT/{base,cand}-R.{perf,time,log,stat}. A run
+#   whose hypervisor steal exceeds STEAL_MAX% (default 15) is retried up to STEAL_RETRIES times (default 2), keeping the
+#   lowest-steal attempt;
 # - the Lean Kernel Arena's test archive with both binaries, every good/ test to be accepted and every bad/ test
 #   rejected: OUT/{base,cand}-tests.tsv (expected, exit, verdict, seconds, test) and OUT/tests.sha256;
 # - the candidate's unit tests (`cargo test --release`) and the regression oracle (tests/regress.py) on both binaries:
 #   OUT/test.txt, OUT/{base,cand}-regress.log, OUT/regress.txt;
 # - OUT/summary.json and OUT/summary.txt (plus OUT/lscpu.txt and OUT/binaries.sha256): per side the median instructions,
-#   median and minimum wall time and median peak RSS, the candidate's changes in each, the test counts, every test whose
-#   verdict differs between the sides, and the verdict (exits 0 on pass, 1 on fail): pass when the candidate accepted
-#   Mathlib in every round, its unit tests passed, the regression oracle has no new or changed failures over base, the
-#   arena test list is non-empty and matches base with no wrong or worsened tests, user instructions rose at most 0.1%,
-#   median wall time at most 15% (shared-VM CPU steal band) and median peak RSS at most 3%.
+#   median CPU time (task-clock), median and minimum wall time, median/max steal %, and median peak RSS, the candidate's
+#   changes in each, the test counts, every test whose verdict differs between the sides, and the verdict (exits 0 on
+#   pass, 1 on fail): pass when the candidate accepted Mathlib in every round, its unit tests passed, the regression
+#   oracle has no new or changed failures over base, the arena test list is non-empty and matches base with no wrong or
+#   worsened tests, user instructions rose at most 0.1%, median CPU time (task-clock) at most 10%, median peak RSS at
+#   most 3%, and median wall time at most 25% (loose sanity check, reported alongside steal %).
 set -uo pipefail
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
@@ -108,12 +111,48 @@ sha256sum "$bin/base" "$bin/cand" > "$out/binaries.sha256"
 # Warm the Mathlib export in page cache once so round 1 has no cold-cache skew.
 cat "$in" > /dev/null
 
+steal_max=${STEAL_MAX:-15}
+steal_retries=${STEAL_RETRIES:-2}
+
+run_one() {
+  local side=$1 r=$2
+  local best_steal=999999 attempt=0
+  while :; do
+    local s0 s1 steal code is_better ok_steal
+    s0=$(head -n1 /proc/stat)
+    KERNEL_THREADS=4 perf stat -j -o "$out/$side-$r.perf.try" -e duration_time,task-clock,instructions:u,instructions -- \
+      /usr/bin/time -f '%e %M' -o "$out/$side-$r.time.try" "$bin/$side" < "$in" > "$out/$side-$r.log.try" 2>&1
+    code=$?
+    s1=$(head -n1 /proc/stat)
+    steal=$(awk -v a="$s0" -v b="$s1" 'BEGIN{
+      split(a,x); split(b,y); tot=0;
+      for(i=2;i<=9;i++) tot += (y[i]-x[i]);
+      st = (y[9]-x[9]);
+      printf "%.2f", (tot>0 ? 100.0*st/tot : 0.0)
+    }')
+    is_better=$(awk -v s="$steal" -v b="$best_steal" 'BEGIN{print (s+0 < b+0) ? 1 : 0}')
+    if [ "$is_better" -eq 1 ]; then
+      best_steal=$steal
+      mv "$out/$side-$r.perf.try" "$out/$side-$r.perf"
+      mv "$out/$side-$r.time.try" "$out/$side-$r.time"
+      mv "$out/$side-$r.log.try" "$out/$side-$r.log"
+      echo "$code" > "$out/$side-$r.exit"
+      printf '%s\n%s\n%s %s\n' "$s0" "$s1" "$steal" "$attempt" > "$out/$side-$r.stat"
+    else
+      rm -f "$out/$side-$r.perf.try" "$out/$side-$r.time.try" "$out/$side-$r.log.try"
+    fi
+    ok_steal=$(awk -v s="$steal" -v m="$steal_max" 'BEGIN{print (s+0 <= m+0) ? 1 : 0}')
+    if [ "$code" -ne 0 ] || [ "$ok_steal" -eq 1 ] || [ "$attempt" -ge "$steal_retries" ]; then
+      break
+    fi
+    attempt=$((attempt + 1))
+  done
+}
+
 for r in $(seq 1 "$rounds"); do
   if [ $((r % 2)) -eq 1 ]; then pair="base cand"; else pair="cand base"; fi
   for side in $pair; do
-    KERNEL_THREADS=4 perf stat -j -o "$out/$side-$r.perf" -e duration_time,task-clock,instructions:u,instructions -- \
-      /usr/bin/time -f '%e %M' -o "$out/$side-$r.time" "$bin/$side" < "$in" > "$out/$side-$r.log" 2>&1
-    echo "$?" > "$out/$side-$r.exit"
+    run_one "$side" "$r"
   done
 done
 
@@ -166,8 +205,16 @@ def counters(side, r):
             if e.get('counter-value') not in (None, '<not counted>', '<not supported>'):
                 c[e['event']] = float(e['counter-value'])
     wall, rss = open(f'{out}/{side}-{r}.time').read().split()[-2:]
+    stat_lines = open(f'{out}/{side}-{r}.stat').read().splitlines()
+    s0 = [int(x) for x in stat_lines[0].split()[1:9]]
+    s1 = [int(x) for x in stat_lines[1].split()[1:9]]
+    d_tot = sum(b - a for a, b in zip(s0, s1))
+    d_steal = s1[7] - s0[7] if len(s0) >= 8 and len(s1) >= 8 else 0
+    steal_pct = round(100.0 * d_steal / d_tot, 2) if d_tot > 0 else 0.0
+    retries = int(stat_lines[2].split()[1]) if len(stat_lines) >= 3 else 0
     return {'instructions:u': c['instructions:u'], 'instructions': c['instructions'], 'cpu': c['task-clock'] / 1e3,
-            'wall': float(wall), 'rss_kib': int(rss), 'exit': int(open(f'{out}/{side}-{r}.exit').read())}
+            'wall': float(wall), 'rss_kib': int(rss), 'steal_pct': steal_pct, 'steal_retries': retries,
+            'exit': int(open(f'{out}/{side}-{r}.exit').read())}
 def tests(side):
     rows = [l.rstrip('\n').split('\t') for l in open(f'{out}/{side}-tests.tsv')]
     return {r[4]: r for r in rows}
@@ -186,8 +233,11 @@ for side in ('base', 'cand'):
     verdicts = [r[2] for r in t.values()]
     s[side] = {'runs': runs, 'instructions:u': statistics.median(r['instructions:u'] for r in runs),
                'instructions': statistics.median(r['instructions'] for r in runs),
+               'cpu': statistics.median(r['cpu'] for r in runs),
                'wall': statistics.median(r['wall'] for r in runs),
                'wall_min': min(r['wall'] for r in runs),
+               'steal_pct': statistics.median(r['steal_pct'] for r in runs),
+               'steal_max': max(r['steal_pct'] for r in runs),
                'rss_kib': statistics.median(r['rss_kib'] for r in runs),
                'accepted': all(r['exit'] == 0 for r in runs),
                'tests': {v: verdicts.count(v) for v in sorted(set(verdicts))}, 'test_seconds': sum(float(r[3]) for r in t.values())}
@@ -198,7 +248,7 @@ worse = [f'{k}: {bt[k][2]} -> {ct[k][2]}' for k in sorted(ct)
          if k in bt and rank.get(ct[k][2], 0) < rank.get(bt[k][2], 0)]
 slower = [f'{k}: {bt[k][3]} s -> {ct[k][3]} s' for k in sorted(ct)
           if k in bt and float(ct[k][3]) > 1 and float(ct[k][3]) > 2 * float(bt[k][3])]
-delta = {k: s['cand'][k] / s['base'][k] - 1 for k in ('instructions:u', 'instructions', 'rss_kib', 'wall', 'wall_min')}
+delta = {k: s['cand'][k] / s['base'][k] - 1 for k in ('instructions:u', 'instructions', 'cpu', 'rss_kib', 'wall', 'wall_min')}
 delta['wall_paired'] = statistics.median(
     c['wall'] / b['wall'] - 1 for b, c in zip(s['base']['runs'], s['cand']['runs'])
 )
@@ -220,7 +270,8 @@ elif set(ct) != set(bt): failures.append(f"arena test list mismatch (base {len(b
 if s['cand']['tests'].get('wrong'): failures.append(f"{s['cand']['tests']['wrong']} wrong arena tests")
 if worse: failures.append(f"{len(worse)} worse arena tests: {', '.join(worse[:5])}")
 if delta['instructions:u'] > 0.001: failures.append(f"instructions:u {delta['instructions:u']:+.3%}")
-if delta['wall'] > 0.15: failures.append(f"wall {delta['wall']:+.2%}")
+if delta['cpu'] > 0.10: failures.append(f"cpu {delta['cpu']:+.2%}")
+if delta['wall'] > 0.25: failures.append(f"wall {delta['wall']:+.2%}")
 if delta['rss_kib'] > 0.03: failures.append(f"peak RSS {delta['rss_kib']:+.2%}")
 summary = {'base': open(f'{out}/base').read().strip(), 'cand': open(f'{out}/cand').read().strip(), 'rounds': rounds,
            'sides': s, 'delta': delta, 'verdict_changes': changed, 'worse_verdicts': worse, 'much_slower_tests': slower,
@@ -231,7 +282,8 @@ lines = [f"base {summary['base'][:10]}  cand {summary['cand'][:10]}  {rounds} ro
 for side in ('base', 'cand'):
     x = s[side]
     lines.append(f"{side}: instructions:u {x['instructions:u']/1e9:.1f} G  instructions {x['instructions']/1e9:.1f} G  "
-                 f"wall {x['wall']:.1f} s  RSS {x['rss_kib']/2**20:.2f} GiB  arena tests {x['tests']} in {x['test_seconds']:.0f} s")
+                 f"cpu {x['cpu']:.1f} s  wall {x['wall']:.1f} s (min {x['wall_min']:.1f} s, steal med {x['steal_pct']:.1f}% max {x['steal_max']:.1f}%)  "
+                 f"RSS {x['rss_kib']/2**20:.2f} GiB  arena tests {x['tests']} in {x['test_seconds']:.0f} s")
 lines.append('delta: ' + '  '.join(f'{k} {v:+.2%}' for k, v in delta.items()))
 if new_or_changed_reg:
     lines.append(f"regress regressed: {', '.join(new_or_changed_reg)}")
