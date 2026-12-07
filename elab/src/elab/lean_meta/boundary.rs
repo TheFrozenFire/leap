@@ -952,7 +952,7 @@ fn fvar_type_of<C: Core>(rt: &mut Rt<H<C>>, id: Ref<'_, lean::Name>, mctx: Ref<'
 /// Head constant name of `e` when `e` is a `Const` or an `App` spine headed by a `Const` (with no `MData` along the
 /// spine). Walks `K_EXPR` handles directly in the native store without projecting intermediate handles.
 fn head_const_name<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>) -> R<Option<Obj<lean::Name>>> {
-    if let Some(native) = handles::expr_handle(&rt.host, e.erase())? {
+    if let Some(native) = handles::expr_handle(&mut rt.host, e.erase())? {
         let head = {
             let st = rt.elab().m.st_ref();
             st.get(st.app_fn(native))
@@ -1607,7 +1607,7 @@ fn inst_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, subst: &[Ref<'_, 
     if subst.is_empty() || handles::expr_range(rt, e.erase())? == 0 {
         return Ok(e.to_owned());
     }
-    if let Some(native) = handles::expr_handle(&rt.host, e.erase())? {
+    if let Some(native) = handles::expr_handle(&mut rt.host, e.erase())? {
         if let Some(mut values) = known_terms(rt, subst)? {
             if !rev { values.reverse(); }
             let r = rt.elab().m.st().instantiate_rev(native, &values);

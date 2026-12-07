@@ -1596,7 +1596,7 @@ fn remap_external_level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Level {
 
 /// The store term of `o` if `o` is already a live `K_EXPR` handle, without interning plain Lean `Expr`s.
 #[inline]
-pub fn expr_handle<C: Core>(h: &MetaHost<C>, o: Ref) -> R<Option<Expr>> {
+pub fn expr_handle<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Option<Expr>> {
     if !o.is_external() { return Ok(None); }
     let (k, d) = live(o)?;
     Ok((k == K_EXPR).then(|| Expr(h.hs.slot(d).id)))
