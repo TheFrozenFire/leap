@@ -726,7 +726,8 @@ mod tests {
             assert_eq!(back.params.iter().map(|p| (p.x, p.borrow, p.ty)).collect::<Vec<_>>(),
                 params.iter().map(|p| (p.x, p.borrow, p.ty)).collect::<Vec<_>>());
             let leaked: &'static [u8] = Box::leak(packed.into_boxed_slice());
-            let head = Head::from_image_packed(dummy, leaked);
+            let table = register_packed_signatures(leaked);
+            let head = Head::from_image_packed(dummy, table, 0);
             assert_eq!(head.is_extern(), ext.is_some());
         }
     }

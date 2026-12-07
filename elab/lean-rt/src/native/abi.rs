@@ -76,7 +76,7 @@ pub struct NativeCtx {
     /// The runtime's name and expression helpers of the host forms (`Bi::for_host`): `name_node(parent, component,
     /// kind)`, `name_cmp(a, b)` (`Name.quickCmp` as 0, 1, 2), `app_data(f, a)` (`Expr.mkAppData`).
     pub name_node: unsafe extern "C" fn(Obj, Obj, u64) -> Obj,
-    pub name_cmp: unsafe extern "C" fn(Ref<'_>, Ref<'_>) -> u64,
+    pub name_cmp: unsafe extern "C" fn(Ref<'_, Name>, Ref<'_, Name>) -> u64,
     pub app_data: unsafe extern "C" fn(u64, u64) -> u64,
     /// The runtime thread's small-object free lists and heartbeat count (`obj::small_lists`), which native code pops
     /// and counts as `alloc_ctor` does, calling it when a list is empty.
@@ -89,7 +89,7 @@ pub struct NativeCtx {
     pub live: unsafe extern "C" fn(Ref<'_>),
     /// `name_eq(a, b)`: `Name.beq` of two names of the same cached hash, which the code of the form compares inline
     /// otherwise.
-    pub name_eq: unsafe extern "C" fn(Ref<'_>, Ref<'_>) -> u64,
+    pub name_eq: unsafe extern "C" fn(Ref<'_, Name>, Ref<'_, Name>) -> u64,
     /// `pop_check(cell, class)`: under [`HEAP_CHECK`], that the cell of `8 * class` bytes native code takes from its
     /// free list holds what freeing it left (`obj::heap_check`).
     pub pop_check: unsafe extern "C" fn(u64, u64),
@@ -685,9 +685,7 @@ pub(super) unsafe extern "C" fn n_name_node(p: Obj, c: Obj, kind: u64) -> Obj {
     }
 }
 
-pub(super) unsafe extern "C" fn n_name_cmp(a: Ref<'_>, b: Ref<'_>) -> u64 {
-    // SAFETY: the native code passes two names.
-    let (a, b) = unsafe { (a.cast(), b.cast()) };
+pub(super) extern "C" fn n_name_cmp(a: Ref<'_, Name>, b: Ref<'_, Name>) -> u64 {
     match crate::name::quick_cmp(a, b) {
         std::cmp::Ordering::Less => 0,
         std::cmp::Ordering::Equal => 1,
@@ -695,8 +693,8 @@ pub(super) unsafe extern "C" fn n_name_cmp(a: Ref<'_>, b: Ref<'_>) -> u64 {
     }
 }
 
-pub(super) extern "C" fn n_name_eq(a: Ref<'_>, b: Ref<'_>) -> u64 {
-    u64::from(crate::name::name_eq(a, b))
+pub(super) extern "C" fn n_name_eq(a: Ref<'_, Name>, b: Ref<'_, Name>) -> u64 {
+    u64::from(crate::name::eq(a, b))
 }
 
 pub(super) extern "C" fn n_app_data(f: u64, a: u64) -> u64 {

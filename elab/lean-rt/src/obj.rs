@@ -2651,11 +2651,9 @@ mod tests {
             let (reserved, live) = small_object_memory();
             assert!(reserved >= live && live > 8192 * 32);
             for (i, cached) in saved.into_iter().enumerate() {
-                unsafe {
-                    assert_eq!(ref_count(cached), 0);
-                    assert_eq!(unbx(ctor_get(cached, 1)), i);
-                    assert_eq!(ref_count(ctor_get(cached, 0)), 0);
-                }
+                assert_eq!(cached.ref_count(), 0);
+                assert_eq!(cached.erase().field(1).unbox(), i);
+                assert_eq!(cached.erase().field(0).ref_count(), 0);
             }
         }).join().unwrap();
     }

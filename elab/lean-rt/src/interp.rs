@@ -3276,7 +3276,7 @@ mod tests {
     }
 
     fn named<H: Host>(rt: &mut Rt<H>, s: &str) -> u32 {
-        rt.fun_id(crate::name::mk_name_str(bx(0), s))
+        rt.fun_id_of(crate::name::mk_str(Obj::<crate::views::Name>::anonymous_impl(), s).borrow())
     }
 
     fn ir<H: Host>(rt: &mut Rt<H>, name: &str, np: u32, ops: Vec<Op>, args: Vec<u32>) -> u32 {
@@ -3691,7 +3691,6 @@ mod tests {
     /// one by name, under its own IDs; a name only referenced is refused.
     #[test]
     fn local_decls_install_by_name_in_another_runtime() {
-        use crate::images::mk_name;
         // `Decl.extern name params type entries`, no parameters, an object result, no extern entries.
         fn extern_decl(name: &str) -> O {
             Obj::ctor(1, [Obj::<crate::views::Name>::of_str(name).erase(), Obj::array(std::iter::empty()), Obj::scalar(7), Obj::scalar(0)], 0).into_raw()
