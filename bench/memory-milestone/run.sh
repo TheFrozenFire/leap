@@ -8,8 +8,10 @@
 # `lake update` writes it). The packages come from the shared pinned checkouts, not the network. Sampled: the build cgroup's anonymous memory (bench/cgroup-anon-peak.py: its peak and that peak's parts),
 # the process tree's total Pss (bench/memory-census/peak.py) and the wall time. OUT/result.json: side, revision (leap's)
 # or Lean version (stock's), Mathlib pin, exit, wallSeconds, peakCgroup, peakCgroupPrivate, peakCgroupShmem,
-# peakCgroupMapped, peakPss (bytes), shape, the machine, and the VM's reclaim over the run (vmstat's pgsteal and
-# workingset_refault_file, pages: load from outside the build shows there).
+# peakCgroupMapped, peakPss (bytes), shape, the machine, the VM's reclaim over the run (vmstat's pgsteal and
+# workingset_refault_file, pages: load from outside the build shows there), and its speed: calibrationSeconds (a fixed
+# single-core workload's seconds before the build and after it) and stealPercent (the CPU time the hypervisor gave
+# other guests during the build).
 set -euo pipefail
 side=$1 shape=$2 out=$(realpath -m "$3")
 case $shape in root|user) ;; *) echo "run.sh leap|stock root|user OUT" >&2; exit 2 ;; esac
@@ -126,7 +128,24 @@ case $side in
 esac
 
 counters() { grep -E '^(pgsteal_kswapd|pgsteal_direct|workingset_refault_file) ' /proc/vmstat; }
+# The VM's speed around the build (bench/gate/verdict.py scales the wall time by it): calibrate, the seconds a fixed
+# single-core workload takes on core 0 (the best of three), before the build and after it; steal, the build's CPU time
+# the hypervisor gave other guests (/proc/stat's steal, over all cores: steal, then all ticks).
+calibrate() {
+  taskset -c 0 python3 -c '
+import time
+best = None
+for _ in range(3):
+    t, x = time.perf_counter(), 0
+    for i in range(20_000_000):
+        x += i * i % 7
+    best = min(best or 1e9, time.perf_counter() - t)
+print(f"{best:.4f}")'
+}
+steal() { awk '$1 == "cpu" {print $9, $2 + $3 + $4 + $5 + $6 + $7 + $8 + $9}' /proc/stat; }
+calibrated=$(calibrate)
 counters > "$work/before"
+steal > "$work/steal-before"
 sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches > /dev/null
 start=$(date +%s)
 status=0
@@ -141,10 +160,14 @@ XDG_RUNTIME_DIR=/run/user/$(id -u) PEAK=$out/peak PSS=$out/pss.json SAMPLER=$rep
     exit "$status"' _ "${build[@]}" || status=$?
 wall=$(( $(date +%s) - start ))
 counters > "$work/after"
-python3 - "$out" "$side" "$shape" "$revision" "$mathlib" "$status" "$wall" "$work/before" "$work/after" <<'RESULT'
+steal > "$work/steal-after"
+calibrated="$calibrated $(calibrate)"
+python3 - "$out" "$side" "$shape" "$revision" "$mathlib" "$status" "$wall" "$work/before" "$work/after" "$calibrated" \
+  "$work/steal-before" "$work/steal-after" <<'RESULT'
 import json, sys
 from pathlib import Path
-out, side, shape, revision, mathlib, status, wall, before, after = sys.argv[1:]
+out, side, shape, revision, mathlib, status, wall, before, after, calibrated, steal_before, steal_after = sys.argv[1:]
+(s0, t0), (s1, t1) = (map(int, Path(p).read_text().split()) for p in (steal_before, steal_after))
 out = Path(out)
 peak = [int(x) for x in (out / 'peak').read_text().split()]
 read = lambda p: {k: int(v) for k, v in (l.split() for l in Path(p).read_text().splitlines())}
@@ -156,6 +179,8 @@ cpu = next((l.split(':', 1)[1].strip() for l in Path('/proc/cpuinfo').read_text(
     'peakPss': json.loads((out / 'pss.json').read_text())['peakPss'],
     'machine': {'cpu': cpu, 'cores': len([l for l in Path('/proc/cpuinfo').read_text().splitlines() if l.startswith('processor')])},
     'reclaimPages': {k: b[k] - a[k] for k in a},
+    'calibrationSeconds': [float(c) for c in calibrated.split()],
+    'stealPercent': round(100 * (s1 - s0) / max(1, t1 - t0), 2),
 }, indent=1) + '\n')
 print((out / 'result.json').read_text())
 RESULT
