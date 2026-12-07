@@ -664,7 +664,7 @@ impl Environment {
         }
         self.checking_cache = None;
         if crate::synthetic::is_spelling(self, d.name) {
-            self.synthetic_installs += 1;
+            self.synthetic_installs = self.synthetic_installs.checked_add(1).expect("synthetic install counter overflow");
         }
         self.put(d);
         Ok(())
@@ -718,7 +718,7 @@ impl Environment {
         let SavedDecls { map, label } = saved;
         self.checking_cache = None;
         // The restored map may lack a declaration a spelling resolved to: the spellings resolve anew.
-        self.synthetic_installs += 1;
+        self.synthetic_installs = self.synthetic_installs.checked_add(1).expect("synthetic install counter overflow");
         self.decls = map;
         self.decls_ledger.label = label;
         self.decls_ledger.release(label);
