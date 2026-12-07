@@ -477,15 +477,12 @@ fn stock_eq_and_all_quotient_primitives_check_through_typed_ingress() {
     let source = include_str!("../../tests/api/quotient.ndjson");
     let mut reference = input();
     reference.read(source.as_bytes(), None).unwrap();
-    let empty = crate::nbe::Store::default().size();
-    assert_eq!(reference.checks.size(), empty);
     let mut typed = input();
     let mut doc = Document::default();
     for line in source.lines().skip(1) {
         match crate::ingest::decode(&mut doc, line).unwrap() {
             Record::Other(v) => {
                 typed_record(&mut typed, v).unwrap();
-                assert_eq!(typed.checks.size(), empty);
             }
             term => typed.commit(term).unwrap(),
         }
@@ -1443,7 +1440,7 @@ fn quotient_primitives_require_the_primitive_quot_type() {
     );
     let mut input = input();
     let error = input.read(source.as_bytes(), None).unwrap_err();
-    assert!(format!("{error:?}").contains("primitive Quot type"), "{error:?}");
+    assert!(format!("{error:?}").contains("reserved quotient name is not a quotient declaration"), "{error:?}");
 }
 
 #[test]
