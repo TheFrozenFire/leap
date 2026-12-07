@@ -25,8 +25,9 @@
 #   changes in each, the test counts, every test whose verdict differs between the sides, and the verdict (exits 0 on
 #   pass, 1 on fail): pass when the candidate accepted Mathlib in every round, its unit tests passed, the regression
 #   oracle has no new or changed failures over base, the arena test list is non-empty and matches base with no wrong or
-#   worsened tests, user instructions rose at most 0.1% (primary gate), no arena test with >= 50M base user instructions
-#   rose more than 2%, and median peak RSS at most 3%. CPU time
+#   worsened tests, user instructions rose at most 0.1% (primary gate), every arena test recorded a positive
+#   instructions:u count and no arena test with >= 50M base user instructions rose more than 2% (flagged tests are
+#   rerun over 3 alternating rounds comparing medians before failing), and median peak RSS at most 3%. CPU time
 #   (task-clock), steal % and wall time are recorded next to each round and in the summary, not gated.
 #
 # Measurement policy:
@@ -199,6 +200,41 @@ for side in base cand; do
 done
 rm -f "$out/test.perf"
 
+# Confirm any single arena test (>= 50M base instructions:u) that exceeded +2% on the first pass by rerunning
+# just that test for 3 alternating rounds and comparing median instructions:u, eliminating 4-thread single-run jitter.
+: > "$out/tests-confirm.tsv"
+python3 - "$out" <<'PY' | while read -r f; do
+import sys
+out = sys.argv[1]
+def load(side):
+    d = {}
+    for l in open(f'{out}/{side}-tests.tsv'):
+        r = l.rstrip('\n').split('\t')
+        if len(r) > 5:
+            try:
+                d[r[4]] = float(r[5])
+            except ValueError:
+                pass
+    return d
+bt, ct = load('base'), load('cand')
+for k in sorted(ct):
+    b, c = bt.get(k, 0.0), ct.get(k, 0.0)
+    if b >= 50_000_000 and c > 0 and c / b - 1 > 0.02:
+        print(k)
+PY
+  for r in 1 2 3; do
+    if [ $((r % 2)) -eq 1 ]; then pair="base cand"; else pair="cand base"; fi
+    for side in $pair; do
+      KERNEL_THREADS=4 perf stat -x, -e instructions:u -o "$out/test.perf" -- \
+        timeout 600 "$bin/$side" < "$tests/$f" > /dev/null 2>&1 || true
+      insns=$(awk -F, '$3 == "instructions:u" && $1 ~ /^[0-9]+$/ { print $1; exit }' "$out/test.perf" 2>/dev/null || true)
+      [ -n "$insns" ] || insns=0
+      printf '%s\t%s\t%s\t%s\n' "$f" "$r" "$side" "$insns" >> "$out/tests-confirm.tsv"
+    done
+  done
+done
+rm -f "$out/test.perf"
+
 (cd "$tree/kernel" && cargo test --release 2>&1 | grep -E 'test result|FAILED|panicked|^error' | sort | uniq -c) \
   > "$out/test.txt"
 for side in base cand; do
@@ -241,9 +277,10 @@ def regress_fails(side):
     return done, fails
 def test_insns(row):
     try:
-        return float(row[5]) if len(row) > 5 else 0.0
+        v = float(row[5]) if len(row) > 5 else 0.0
+        return v if v > 0 else None
     except ValueError:
-        return 0.0
+        return None
 s = {}
 for side in ('base', 'cand'):
     runs = [counters(side, r) for r in range(1, rounds + 1)]
@@ -260,7 +297,7 @@ for side in ('base', 'cand'):
                'accepted': all(r['exit'] == 0 for r in runs),
                'tests': {v: verdicts.count(v) for v in sorted(set(verdicts))},
                'test_seconds': sum(float(r[3]) for r in t.values()),
-               'test_instructions:u': sum(test_insns(r) for r in t.values())}
+               'test_instructions:u': sum(test_insns(r) or 0.0 for r in t.values())}
 bt, ct = tests('base'), tests('cand')
 rank = {'correct': 2, 'declined': 1, 'wrong': 0}
 changed = [f'{k}: {bt[k][2]} -> {ct[k][2]}' for k in sorted(ct) if k in bt and bt[k][2] != ct[k][2]]
@@ -268,10 +305,33 @@ worse = [f'{k}: {bt[k][2]} -> {ct[k][2]}' for k in sorted(ct)
          if k in bt and rank.get(ct[k][2], 0) < rank.get(bt[k][2], 0)]
 slower = [f'{k}: {bt[k][3]} s -> {ct[k][3]} s' for k in sorted(ct)
           if k in bt and float(ct[k][3]) > 1 and float(ct[k][3]) > 2 * float(bt[k][3])]
-# Gate single arena tests >= 50M base user instructions (above ~3ms startup noise) at +2%.
-more_insns = [f'{k}: {test_insns(bt[k])/1e6:.1f} M -> {test_insns(ct[k])/1e6:.1f} M ({test_insns(ct[k])/test_insns(bt[k]) - 1:+.2%})'
-              for k in sorted(ct)
-              if k in bt and test_insns(bt[k]) >= 50_000_000 and test_insns(ct[k]) / test_insns(bt[k]) - 1 > 0.02]
+missing_insns = [f'{side}:{k}' for side, tbl in (('base', bt), ('cand', ct))
+                 for k in sorted(tbl) if test_insns(tbl[k]) is None]
+# Gate single arena tests >= 50M base user instructions (above ~3ms startup noise) at +2%,
+# using 3-round confirmation medians when a test exceeded +2% on the first pass.
+confirm = {}
+for line in open(f'{out}/tests-confirm.tsv'):
+    k, _r, side, val = line.rstrip('\n').split('\t')
+    try:
+        v = float(val)
+    except ValueError:
+        v = 0.0
+    confirm.setdefault(k, {'base': [], 'cand': []})[side].append(v)
+more_insns = []
+for k in sorted(ct):
+    if k not in bt:
+        continue
+    bi, ci = test_insns(bt[k]), test_insns(ct[k])
+    if bi is None or ci is None or bi < 50_000_000 or ci / bi - 1 <= 0.02:
+        continue
+    if k in confirm and confirm[k]['base'] and confirm[k]['cand']:
+        if any(v <= 0 for v in confirm[k]['base']) or any(v <= 0 for v in confirm[k]['cand']):
+            missing_insns.append(f'confirm:{k}')
+            continue
+        bi = statistics.median(confirm[k]['base'])
+        ci = statistics.median(confirm[k]['cand'])
+    if bi >= 50_000_000 and ci / bi - 1 > 0.02:
+        more_insns.append(f'{k}: {bi/1e6:.1f} M -> {ci/1e6:.1f} M ({ci/bi - 1:+.2%})')
 delta = {k: s['cand'][k] / s['base'][k] - 1 for k in ('instructions:u', 'instructions', 'cpu', 'rss_kib', 'wall', 'wall_min')}
 delta['wall_paired'] = statistics.median(
     c['wall'] / b['wall'] - 1 for b, c in zip(s['base']['runs'], s['cand']['runs'])
@@ -295,11 +355,12 @@ elif set(ct) != set(bt): failures.append(f"arena test list mismatch (base {len(b
 if s['cand']['tests'].get('wrong'): failures.append(f"{s['cand']['tests']['wrong']} wrong arena tests")
 if worse: failures.append(f"{len(worse)} worse arena tests: {', '.join(worse[:5])}")
 if delta['instructions:u'] > 0.001: failures.append(f"instructions:u {delta['instructions:u']:+.3%}")
+if missing_insns: failures.append(f"{len(missing_insns)} arena test(s) missing instructions:u: {', '.join(missing_insns[:5])}")
 if more_insns: failures.append(f"{len(more_insns)} arena test(s) >+2% instructions:u: {', '.join(more_insns[:5])}")
 if delta['rss_kib'] > 0.03: failures.append(f"peak RSS {delta['rss_kib']:+.2%}")
 summary = {'base': open(f'{out}/base').read().strip(), 'cand': open(f'{out}/cand').read().strip(), 'rounds': rounds,
            'sides': s, 'delta': delta, 'verdict_changes': changed, 'worse_verdicts': worse, 'much_slower_tests': slower,
-           'more_instructions_tests': more_insns,
+           'missing_instructions_tests': missing_insns, 'more_instructions_tests': more_insns,
            'regress': {'base_fails': base_reg_fails, 'cand_fails': cand_reg_fails, 'regressed': new_or_changed_reg},
            'verdict': 'pass' if not failures else 'fail', 'failures': failures}
 json.dump(summary, open(f'{out}/summary.json', 'w'), indent=1)
