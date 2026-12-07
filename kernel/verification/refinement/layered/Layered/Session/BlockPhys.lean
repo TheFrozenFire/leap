@@ -168,7 +168,7 @@ theorem declare_inductive_route {inp inp' : parse.Input} {blk : declaration.Indu
         unfold parse.views.Input.in_module at hb3
         rw [hcur'] at hb3
         cases Result.ok_injective hb3
-        simp only [core.option.Option.is_some, Bool.false_eq_true, ↓reduceIte] at h
+        simp only [core.option.Option.is_some] at h
         exact transaction_result_eq h
       · exact transaction_result_eq h
     · exact transaction_result_eq h
