@@ -309,10 +309,24 @@ pub(crate) fn decode_name_obj(bytes: &[u8]) -> Obj<Name> {
 /// the root: they are compared in Lean's order.
 pub(crate) fn encoded_is(bytes: &[u8], mut name: Ref<'_, Name>) -> bool {
     use crate::views::NameView;
-    for component in encoded_components(bytes).0.iter().rev() {
+    enum RawComp<'a> { Str(&'a [u8]), Num(u64) }
+    let mut at = 0;
+    let count = get_uleb(bytes, &mut at);
+    let mut cs: smallvec::SmallVec<[RawComp<'_>; 8]> = smallvec::SmallVec::new();
+    for _ in 0..count {
+        let h = get_uleb(bytes, &mut at);
+        if h & 1 == 1 {
+            let len = (h >> 1) as usize;
+            cs.push(RawComp::Str(&bytes[at..at + len]));
+            at += len;
+        } else {
+            cs.push(RawComp::Num(get_uleb(bytes, &mut at)));
+        }
+    }
+    for component in cs.iter().rev() {
         name = match (component, name.view()) {
-            (Comp::Str(text), NameView::Str(x)) if x.str().bytes() == text.as_bytes() => x.pre(),
-            (Comp::Num(number), NameView::Num(x)) if x.i().to_machine::<u64>() == Some(*number) => x.pre(),
+            (RawComp::Str(text), NameView::Str(x)) if x.str().bytes() == *text => x.pre(),
+            (RawComp::Num(number), NameView::Num(x)) if x.i().to_machine::<u64>() == Some(*number) => x.pre(),
             _ => return false,
         };
     }

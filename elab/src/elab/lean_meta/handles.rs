@@ -778,7 +778,6 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: Ref, previous: Ref) -> R
     h.hs.local_durable.clear();
     h.hs.images.update(&h.im);
     let mut todo = vec![(root, previous)];
-    let mut prior = Vec::new();
     while let Some((o, previous)) = todo.pop() {
         if o.same(previous) || o.is_scalar() {
             continue;
@@ -790,9 +789,8 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: Ref, previous: Ref) -> R
             else { h.hs.local_durable.insert(address) };
         if !fresh { continue; }
         if !o.is_external() {
-            prior.clear();
-            if !previous.is_scalar() { prior.extend(previous.children()); }
-            todo.extend(o.children().enumerate().map(|(i, field)| (field, prior.get(i).copied().unwrap_or(Ref::scalar(0)))));
+            let prior = previous.children_slice();
+            todo.extend(o.children_slice().iter().enumerate().map(|(i, &field)| (field, prior.get(i).copied().unwrap_or(Ref::scalar(0)))));
             continue;
         }
         let Some((k @ (K_EXPR | K_LEVEL), HandleSlot::Local(i))) = kind_of(o) else { continue; };
@@ -921,7 +919,7 @@ pub fn term<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj<lean_rt::views::Expr> 
 }
 
 /// The slot of the handle of store term `e`.
-#[inline]
+#[inline(always)]
 fn term_slot<C: Core>(h: &mut MetaHost<C>, e: Expr) -> usize {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     let lasting = h.elab_held().m.st_ref().ex.is_lasting(e);
@@ -954,6 +952,7 @@ fn new_handle(h: &mut Handles, kind: usize, id: u32, lasting: bool, t: usize) ->
 }
 
 #[cold]
+#[inline(never)]
 fn expr_uncached<C: Core>(h: &mut MetaHost<C>, e: Expr, lasting: bool) -> usize {
     if !lasting { h.hs.allocation(); }
     let t = expr_tag(h.elab_held().m.st_ref().get(e));
@@ -974,6 +973,7 @@ pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Obj<lean_rt::views::Leve
 }
 
 #[cold]
+#[inline(never)]
 fn level_uncached<C: Core>(h: &mut MetaHost<C>, l: Level, lasting: bool) -> usize {
     if !lasting { h.hs.allocation(); }
     let t = match h.elab_held().m.st_ref().lv.get(l) {

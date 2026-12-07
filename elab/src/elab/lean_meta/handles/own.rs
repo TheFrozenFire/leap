@@ -113,16 +113,17 @@ impl Published {
                 _ => continue,
             }
             // Only the certification walk reads these fields. The root owns every visited edge.
-            let fields = o.children();
-            if fields.len() == 0 { continue; }
+            let fields = o.children_slice();
+            if fields.is_empty() { continue; }
             if o.same(root) || rc != 1 {
                 if !path.insert(o.addr()) { return false; }
                 pending.push((o, Ref::scalar(0), true));
                 open.push(true);
             }
-            for (index, field) in fields.enumerate().rev() {
+            let prior_fields = if DELTA { prior.children_slice() } else { &[] };
+            for (index, &field) in fields.iter().enumerate().rev() {
                 if !field.is_scalar() {
-                    let old = if DELTA { previous_field(prior, index) } else { Ref::scalar(0) };
+                    let old = prior_fields.get(index).copied().unwrap_or(Ref::scalar(0));
                     pending.push((field, old, false));
                 }
             }
@@ -149,12 +150,14 @@ impl Published {
             if node.borrow().is_sole_reference() { dead.push(address); }
             true
         });
+        let mut children = Vec::new();
         while let Some(address) = dead.pop() {
             if let Some(root) = self.nodes.remove(&address) {
                 // Only indexed children remain alive after the parent is dropped.
-                let children: Vec<usize> = root.borrow().children().map(Ref::addr).filter(|a| self.nodes.contains_key(a)).collect();
+                children.clear();
+                children.extend(root.borrow().children_slice().iter().filter(|c| !c.is_scalar()).map(|c| c.addr()).filter(|a| self.nodes.contains_key(a)));
                 drop(root);
-                dead.extend(children.into_iter().filter(|a| self.nodes[a].borrow().is_sole_reference()));
+                dead.extend(children.iter().copied().filter(|a| self.nodes[a].borrow().is_sole_reference()));
             }
         }
         self.live_after_sweep = self.nodes.len();
@@ -184,17 +187,6 @@ enum Out {
     Pending,
     Shell(lean_rt::obj::Shell),
     Done(Obj),
-}
-
-/// A borrowed child retained through immutable edges of the previous state. A mutable cell
-/// can replace its contents during conversion, so its old children cannot serve as witnesses.
-fn previous_field(o: Ref<'_>, index: usize) -> Ref<'_> {
-    match o.object_kind() {
-        ObjKind::Ctor(_) if index < o.num_objs() => o.field(index),
-        ObjKind::Array if index < o.array_size() => o.array_get(index),
-        ObjKind::Closure => o.closure().and_then(|c| c.arg(index)).unwrap_or(Ref::scalar(0)),
-        _ => Ref::scalar(0),
-    }
 }
 
 impl Objects {
@@ -378,15 +370,15 @@ impl Objects {
                             Shape::Native { function, scalar }
                         }
                         ObjKind::Ctor(_) if o.num_objs() > 0 => {
-                            children.extend(o.children());
+                            children.extend_from_slice(o.children_slice());
                             Shape::Ctor
                         }
                         ObjKind::Array => {
-                            children.extend(o.children());
+                            children.extend_from_slice(o.children_slice());
                             Shape::Array
                         }
                         ObjKind::Closure => {
-                            children.extend(o.children());
+                            children.extend_from_slice(o.children_slice());
                             Shape::Closure
                         }
                         ObjKind::Promise => {
@@ -431,8 +423,9 @@ impl Objects {
                     }
                     values.entry(key).or_insert((Out::Pending, false));
                     stack.push((o, prior, true));
+                    let prior_fields = prior.children_slice();
                     for (i, &child) in children.iter().enumerate().rev() {
-                        let old = if child.same(prior) { prior } else { previous_field(prior, i) };
+                        let old = if child.same(prior) { prior } else { prior_fields.get(i).copied().unwrap_or(Ref::scalar(0)) };
                         stack.push((child, old, false));
                     }
                     pending.push((key, Node { shape, children }));

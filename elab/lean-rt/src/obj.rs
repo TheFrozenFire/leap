@@ -1713,20 +1713,31 @@ impl<'a> Ref<'a> {
         self.is_external().then(|| unsafe { (external_kind(self.0), external_data(self.0)) })
     }
     /// The values an immutable compound holds, in order: a constructor's object fields, an array's elements and a
+    /// closure's held arguments; empty for another value.
+    #[inline(always)]
+    pub fn children_slice(self) -> &'a [Ref<'a>] {
+        if is_scalar(self.0) { return &[]; }
+        // SAFETY: `self.0` is a live Lean object for `'a`; `Ref<'a>` is `#[repr(transparent)]` over `O`,
+        // and each compound stores its object children contiguously at its payload pointer.
+        unsafe {
+            let t = tag(self.0);
+            let (ptr, len) = if t <= MAX_CTOR_TAG {
+                (ctor_objs(self.0) as *const Ref<'a>, ctor_num_objs(self.0))
+            } else if t == ARRAY {
+                (array_data(self.0) as *const Ref<'a>, array_size(self.0))
+            } else if t == CLOSURE {
+                (closure_args(self.0) as *const Ref<'a>, closure_fixed(self.0))
+            } else {
+                return &[];
+            };
+            if len == 0 { &[] } else { std::slice::from_raw_parts(ptr, len) }
+        }
+    }
+    /// The values an immutable compound holds, in order: a constructor's object fields, an array's elements and a
     /// closure's held arguments; none for another value.
-    pub fn children(self) -> impl DoubleEndedIterator<Item = Ref<'a>> + ExactSizeIterator {
-        let kind = self.object_kind();
-        let n = match kind {
-            ObjKind::Ctor(_) => self.num_objs(),
-            ObjKind::Array => self.array_size(),
-            ObjKind::Closure => self.closure().map_or(0, |c| c.fixed()),
-            _ => 0,
-        };
-        (0..n).map(move |i| match kind {
-            ObjKind::Ctor(_) => self.field(i),
-            ObjKind::Array => self.array_get(i),
-            _ => self.closure().and_then(|c| c.arg(i)).expect("a closure's held argument"),
-        })
+    #[inline(always)]
+    pub fn children(self) -> std::iter::Copied<std::slice::Iter<'a, Ref<'a>>> {
+        self.children_slice().iter().copied()
     }
     /// Borrow `o` for `'a`, during which its owner keeps it.
     #[inline(always)]
@@ -1907,8 +1918,7 @@ impl<'a, T> Ref<'a, T> {
     /// A fresh exclusive copy of a borrowed constructor, sharing its fields.
     #[inline(always)]
     pub fn copy_ctor(self) -> Obj<T> {
-        assert!(!is_scalar(self.0) && unsafe { tag(self.0) } <= MAX_CTOR_TAG,
-            "copying a borrowed constructor of another object kind");
+        assert!(self.erase().is_ctor(), "copying a borrowed constructor of another object kind");
         Obj(unsafe { copy_ctor(self.0) }, std::marker::PhantomData)
     }
     /// The same value, its Lean type forgotten.
