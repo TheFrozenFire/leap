@@ -227,11 +227,11 @@ theorem mark_dependency_undo {self self' : parse.Input} {e : U32} {b : Bool}
   obtain ⟨⟨old, nm⟩, hm, h⟩ := bind_eq_ok h
   cases old with
   | true =>
-    simp only [↓reduceIte] at h
+    simp only at h
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact UndoStep.marks fun _ s hs => undo_mark hm (.inl ⟨rfl, rfl⟩) hs
   | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    simp only at h
     split at h
     · rename_i htr
       simp only [lift, bind_ok] at h
@@ -255,7 +255,7 @@ theorem check_dependencies_undo {self self' : parse.Input} {e : U32}
     (hrec : self.recording_deps = false)
     (h : parse.Input.check_dependencies self e = Result.ok (r, self')) : UndoStep self' self := by
   unfold parse.Input.check_dependencies at h
-  rw [if_neg (by simp [hrec])] at h
+  rw [ite_eq_right (by simp [hrec])] at h
   obtain ⟨st, -, h⟩ := bind_eq_ok h
   obtain ⟨n, -, h⟩ := bind_eq_ok h
   obtain ⟨nm, hnm, h⟩ := bind_eq_ok h

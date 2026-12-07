@@ -79,6 +79,8 @@ theorem install_metadata_loop_shape (recursive reflexive : Bool) (nested : Usize
     obtain ⟨_, -, h2⟩ := bind_eq_ok h1
     obtain ⟨_, -, h3⟩ := bind_eq_ok h2
     obtain ⟨_, -, h4⟩ := bind_eq_ok h3
+    obtain ⟨_, -, h4⟩ := bind_eq_ok h4
+    obtain ⟨_, -, h4⟩ := bind_eq_ok h4
     obtain ⟨_, -, h5⟩ := bind_eq_ok h4
     obtain ⟨inp1, hrep, h6⟩ := bind_eq_ok h5
     have e1 : inp1 = { inp with env := inp1.env } := by

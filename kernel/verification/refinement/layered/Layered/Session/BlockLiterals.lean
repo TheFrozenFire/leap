@@ -238,10 +238,8 @@ theorem install_metadata_loop_lit (recursive reflexive : Bool) (nested : Usize) 
     exact hl
   · simp only at h1
     obtain ⟨d, hd, h2⟩ := bind_eq_ok h1
-    obtain ⟨v, -, h3⟩ := bind_eq_ok h2
-    obtain ⟨v1, -, h4⟩ := bind_eq_ok h3
-    obtain ⟨a, -, h5⟩ := bind_eq_ok h4
-    obtain ⟨inp1, hrep, h6⟩ := bind_eq_ok h5
+    iterate 5 obtain ⟨_, -, h2⟩ := bind_eq_ok h2
+    obtain ⟨inp1, hrep, h6⟩ := bind_eq_ok h2
     have hdd := decl_clone_eq hd
     subst d
     rw [hfst] at hpres

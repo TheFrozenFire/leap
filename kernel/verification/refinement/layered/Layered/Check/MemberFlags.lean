@@ -96,7 +96,7 @@ theorem declare_checked_inductives_loop_flags (inds : Slice inductive.Ind) (ctor
       obtain ⟨d, hd, hs⟩ := bind_eq_ok hs
       have hdd := decl_clone_eq hd
       subst hdd
-      iterate 5 obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+      iterate 6 obtain ⟨_, _, hs⟩ := bind_eq_ok hs
       obtain ⟨⟨r, e⟩, hins, hs⟩ := bind_eq_ok hs
       cases r with
       | Ok _ =>
@@ -295,6 +295,7 @@ theorem recursor_declarations_flags {ck ck' : check.Checker} {inds : Slice induc
   obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
   try simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨⟨r, _⟩, -, h⟩ := bind_eq_ok h
   try simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases r with
@@ -406,10 +407,8 @@ theorem install_inductive_metadata_loop_flags (recursive reflexive : Bool) (nest
     exact ⟨⟨R, hR⟩, WritesU.refl _ _, rfl⟩
   · simp only at h1
     obtain ⟨d, hd, h2⟩ := bind_eq_ok h1
-    obtain ⟨v, -, h3⟩ := bind_eq_ok h2
-    obtain ⟨v1, -, h4⟩ := bind_eq_ok h3
-    obtain ⟨a, -, h5⟩ := bind_eq_ok h4
-    obtain ⟨inp1, hrep, h6⟩ := bind_eq_ok h5
+    iterate 5 obtain ⟨_, -, h2⟩ := bind_eq_ok h2
+    obtain ⟨inp1, hrep, h6⟩ := bind_eq_ok h2
     have hdd := decl_clone_eq hd
     subst hdd
     obtain ⟨hw, hR', hn⟩ := WritesU.replace hR hrep (hU i1 (by rw [hfst]; exact List.mem_cons_self))

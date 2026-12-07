@@ -168,7 +168,6 @@ theorem check_block_literals_loop1_kept :
   unwind h
   all_goals first
     | (cases Result.ok_injective h; exact Kept.refl _)
-    | exact ih _ _ _ _ h
     | (cases Result.ok_injective h; exact check_string_literals_kept ‹_›)
     | exact (check_string_literals_kept ‹_›).trans (ih _ _ _ _ h)
     | (cases Result.ok_injective h; exact (check_string_literals_kept ‹_›).trans
