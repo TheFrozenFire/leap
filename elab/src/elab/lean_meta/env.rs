@@ -1035,6 +1035,8 @@ pub struct Exts {
     pub(super) foreign_lazy_types: FxHashMap<usize, lean_rt::obj::Ref<'static>>,
     /// The simp theorem tries' lazy root subtrees (`K_LAZY_TRIE`).
     pub(in crate::elab::lean_meta) lazy_tries: super::simp::trie::lazy::LazyTries,
+    /// Two-level lazy-bucket cache for `Lean.Meta.LibrarySearch`.
+    pub(super) library_search: Option<super::library_search::LibrarySearchCache>,
     /// The extensions in `base` that are not persistent (their state is their initial state).
     pub initial: Shared<rustc_hash::FxHashSet<usize>>,
     /// Extension states adjusted for the replay declaration's visibility, rebuilt between declarations.
@@ -4474,6 +4476,22 @@ fn part_constant_infos<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool, names
         State::retain(indexed_info(&mut rt.host, i, axiom)).into_object()
     }).collect();
     lean_rt::prims::array::mk_array(&objects)
+}
+
+/// If `mdata` is a `K_MODULE_DATA` external view, return its native module name and whether it is the private part.
+pub(super) fn module_data_info<C: Core>(rt: &mut Rt<H<C>>, mdata: Ref<'_, lean_rt::views::ModuleData>) -> Option<(Name, bool)> {
+    let (K_MODULE_DATA, k) = mdata.erase().external_word()? else { return None };
+    let ModuleDataView { source, private, .. } = rt.host.exts.module_data_views[k];
+    let module = match source {
+        ModuleDataSource::Image(i) => image_module(rt, i),
+        ModuleDataSource::Build(m) => m,
+    };
+    Some((module, private))
+}
+
+/// Owned `ConstantInfo` for imported constant index `i` (with lazy type/value roots if undecoded).
+pub(super) fn indexed_constant_obj<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> Obj<lean_rt::views::ConstantInfo> {
+    Constant::retain(indexed_info(h, i, axiom)).into_info()
 }
 
 /// `ModuleData.isModule` of the `ModuleData` external `o` (borrowed; [`artifact_module_data`]): its part's.

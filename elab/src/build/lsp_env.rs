@@ -708,11 +708,12 @@ impl LspSession {
                 modules.add_module(name, &imports, layout.module[k]);
             }
         }
+        let target_k = layout.names.len() - 1;
         cx.e.m.info.plan_views(
             cx.e.m.modules.as_ref().expect("session modules"),
-            order.iter().map(|&k| k as u32),
+            std::iter::once(target_k as u32),
         );
-        lean_meta::plan_imports(&cx.e, order.iter().map(|&k| k as u32));
+        lean_meta::plan_imports(&cx.e, std::iter::once(target_k as u32));
 
         lsp_phase("open: elab setup");
         let kernel_lease = kernel_worker
@@ -754,8 +755,8 @@ impl LspSession {
         }
 
         lsp_phase("open: workspace imports");
+        cx.e.m.modules.as_mut().expect("session modules").clear_closures();
         // Enter the target module `M`.
-        let target_k = layout.names.len() - 1;
         let file_canon = config
             .file_path
             .canonicalize()
