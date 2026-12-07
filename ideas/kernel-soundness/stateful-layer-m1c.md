@@ -4,7 +4,7 @@ This file is the paper plan of milestone 1c of the [stateful layer plan](statefu
 
 The text has not been compiled. Lean references are to the proof trunk `4a07cef17c`: `M/` is `kernel/verification/metalean/Metalean/`, `L/` is `kernel/verification/refinement/layered/Layered/`, `T/` is `kernel/verification/refinement/theory/SessionTheory/`. Rust references are to `kernel/src` at `f7b82d7bdb` unless a line says otherwise. "IT n" is section n of the signed [inductive theory plan](inductive-theory.md), whose Rust references are at `574a24aeff`. Each claim is marked *read* (file and line read for this plan), *measured* (a command), *signed* (taken from the signed plan without re-reading its sources) or *inferred*. The statements are over the calculus and abstract rows and do not depend on a kernel revision. The Rust lines are evidence for what the block's checks are; the three that the support half rests on (`group_order`, `has_own_prefix`, `replace_uncached`) are to be read again at whatever kernel the proof is finally stamped against.
 
-**Status: co-signed by Fable and Astra through `78198a4111`; §1 boundary and bodies under active co-sign** (original plan through `b772d6d0cc`, Gregor's decision (a) N7a/N7b through `372abfb2ba`, and §0.4 `Metalean` `NestedCtorValid`/`StateEqNoRec` relaxation + `axEnv`/`famAxTarget_to_noRec` closure + full-depth N4/N5 through `78198a4111`, all re-derived and co-signed by both; §1.1–1.2 exact Lean syntax/layout drafted by Astra on top of the reconciled boundary, awaiting Fable's §1.3 evidence/generation text and mutual re-derivation/co-sign — **note: the Lean text in §1 has not been compiled**). Fable authored the original plan. Astra read the file in full against `M/Typing/NestedSupported.lean`, the zero-level model and checker files, `L/Check/NestedSetSupported.lean`, and `inductive.rs` (including `group_order` at `:2375-2470`), supplied parts 1 and 2 of 0.3 and the location of the uniform-occurrence test, and checked the revised 0.3, `block_supported`, the zero-check row, `N5′`, and `N7`. The generalisation of the zero check to nested containers (R1 to R4, N7b, N8) was checked by Astra at `ee9b2b00f3`, with four points folded in here. **Gregor decided in favour of option (a)**: keep the existing `group_order` + `has_own_prefix` path (with no new check) when all containers are ordinary (N7a), and confine the R1–R4 kernel check to zero-capable nested blocks that have at least one nested container (N7b, N8); option (b) stays noted in 0.5 as a possible later replacement. The `Node::Proj` counterexample to syntactic `=` in `Metalean`'s `NestedCtorValid`/`NestedRecTargetMatches` was found by Astra and independently confirmed by Fable; §0.4 specifies the pure-`Metalean` relaxation and the `axEnv` + `famAxTarget_to_noRec` route (re-derived and co-signed by Fable), and §5 brings N4 and N5 to full transcription depth. The confined R1–R4 check in the kernel is assigned to the kernel lead and waits on implementation and our review of the diff.
+**Status: co-signed by Fable and Astra.** Every section was typed by one reviewer and re-derived by the other: sections 0 and 2 to 6 by both in turn, 1.1 and 1.2 typed by Astra, 1.3.1 to 1.3.4 typed by Fable, 1.3.5 derived by each and typed by Astra. The Lean text of section 1 is not compiled; its references are *read* at the trunk `6204f4b7d8` and at `origin/main` `c7dcbc5f0e` unless a line says otherwise. Gregor decided the zero-rank question in favour of option (a) of 0.3: no new check when all containers of a zero-capable nested block are ordinary, and the confined kernel check R1 to R4 when one of them is nested; option (b) is kept in 0.5 as a possible later replacement.
 
 ## 0. What is settled and what is not
 
@@ -1113,8 +1113,16 @@ structure BlockEv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) : Type where
   support : ∀ s c, Qualifies fe (fun s => (b.types[s]).ctors.length) s →
     ∀ g, SupportEv fe (ctor (Fin.castAdd _ s) (c.cast (dims_prim_ctors s))) (pubCtor s c) (nf_eq s c)
       (fun g => supportFins (syn.pubFields s c) g.val) g
-  inc : …            -- as `CheckedBlock.inc`, `T/Inductive/Checked.lean:286-289`
-  inc_eq : …         -- as `CheckedBlock.inc_eq`, `:290-294`
+  inc : ∀ s c (_ : Qualifies fe (fun s => (b.types[s]).ctors.length) s)
+    (g : Fin (ctor (Fin.castAdd _ s) (c.cast (dims_prim_ctors s))).nf)
+    (i : Fin (supportFins (syn.pubFields s c) g.val).length),
+    Fin (fe.np + (supportFins (syn.pubFields s c)
+      (supportField fe g ((supportFins (syn.pubFields s c) g.val).get i)).val).length) → Fin (fe.np + i)
+  inc_eq : ∀ s c hq g i v,
+    (supportThin (np := fe.np) (supportFins (syn.pubFields s c) g.val) i.val i.isLt.le (inc s c hq g i v)).val =
+      (supportThin (np := fe.np) (supportFins (syn.pubFields s c)
+        (supportField fe g ((supportFins (syn.pubFields s c) g.val).get i)).val)
+        _ (Nat.le_refl _) v).val
   supported : ∀ s c hq g, SupportTyped fe (support s c hq) (inc s c hq) g
   reads : RootReadsT P syn priv fe ctor pubCtor ∧ FieldReadsT P syn priv fe ctor dims_ctor ∧
     ExitReadsT P syn priv fe ctor dims_ctor ∧ ReturnReadsT P syn priv fe ctor ∧
