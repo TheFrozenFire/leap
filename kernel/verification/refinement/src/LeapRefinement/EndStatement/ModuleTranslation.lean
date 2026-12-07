@@ -270,6 +270,14 @@ noncomputable def registryKey (views : ViewData) (x : ModuleWire.RowAddress) : O
       entrySection e = some x.sectionId ∧ x.table = .decl ∧ registeredKey e x.index = some k
     then some (Classical.choose (Classical.choose_spec (Classical.choose_spec h))) else none
 
+/-- Section `sid` is registered in `views` as module `m` or one of its transitive direct imports. -/
+inductive InRegistryClosure (views : ViewData) : U32 → ModuleWire.SectionId → Prop
+  | self {m : U32} {e : parse.artifact.Installed} {sid : ModuleWire.SectionId} :
+      registryEntry views m = some e → entrySection e = some sid → InRegistryClosure views m sid
+  | dep {m d : U32} {e : parse.artifact.Installed} {sid : ModuleWire.SectionId} :
+      registryEntry views m = some e → d ∈ e.direct.val → InRegistryClosure views d sid →
+        InRegistryClosure views m sid
+
 /-- The receiver of an import above `pred`, read off the journal: the acquisition's replay blocks; a local declaration
 address placed at its directory position at the import event, a dependency address at the placement of its
 registered key in the receiver's cut; the row of the receiver's cut at each placement; and as masked the dependency
@@ -280,11 +288,10 @@ noncomputable def receiverDeltaN (pred : Leap.EndStatement.ModuleHistory) (a : A
   classical
   let cut := (moduleHistoryN (.imported pred a ([] : List SubmittedRecord))).cut
   let byKey : Nat → Option Placement := fun k => ((cut.rows id).find? (·.row.name = k)).map (·.occ)
-  let deps : List ModuleWire.SectionId := match manifestDependencies a.bytes with
-    | some (direct, sparse) => direct ++ sparse
-    | none => []
   let depKey : ModuleWire.RowAddress → Option Nat := fun x =>
-    if x.sectionId ∈ deps then (registryKey a.views x).map (·.val) else none
+    if x.sectionId ≠ a.sectionId ∧ InRegistryClosure a.views a.arg.index x.sectionId then
+      (registryKey a.views x).map (·.val)
+    else none
   exact
   { blocks := (acquisitionN a).blocks
     place := fun x =>
@@ -303,14 +310,6 @@ noncomputable def receiverDeltaN (pred : Leap.EndStatement.ModuleHistory) (a : A
 noncomputable def journalAfter {LaterOp : Type → Type} {b : BuildIdentity} (I : ArtifactInterpretation b)
     (p : EndPrefix LaterOp) (idx : Nat) : ModuleJournal :=
   (moduleScan I (p.take (idx + 1))).1
-
-/-- Section `sid` is registered in `views` as module `m` or one of its transitive direct imports. -/
-inductive InRegistryClosure (views : ViewData) : U32 → ModuleWire.SectionId → Prop
-  | self {m : U32} {e : parse.artifact.Installed} {sid : ModuleWire.SectionId} :
-      registryEntry views m = some e → entrySection e = some sid → InRegistryClosure views m sid
-  | dep {m d : U32} {e : parse.artifact.Installed} {sid : ModuleWire.SectionId} :
-      registryEntry views m = some e → d ∈ e.direct.val → InRegistryClosure views d sid →
-        InRegistryClosure views m sid
 
 /-- The physical placement of a declaration address at a cut whose view data is `views`, for module `m`: when the
 address is a declaration of `m`'s section or of a section in its transitive imports, the cut's row at the key the
