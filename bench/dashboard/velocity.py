@@ -13,7 +13,7 @@ longer among RUN's verdict.json failures), each detected when its culprits file 
 push of the first later run's revision that has the culprit and finds every item of it passing again (a validation's
 performance item, which passes.txt never lists: its measure back within its limit of the run before the detection's,
 bench/performance.py); a fix is later than its push by at most the time between two runs. A culprit accepted as it is
-(bench/dashboard/accepted.tsv: COMMIT, when, why; a measurement correction, a cost stock pays too) is closed then."""
+(bench/dashboard/accepted.tsv: COMMIT, when, why: a measurement correction) is closed then."""
 import json, re, statistics, subprocess, sys
 from datetime import datetime, timezone
 from pathlib import Path
