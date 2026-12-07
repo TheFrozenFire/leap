@@ -185,12 +185,14 @@ Consistency of the reached environment follows from `Sound` by the calculus's co
 3. **Caches (one clause per cross-call cache field of 1.1, simplified by Section 2):**
    - *Spelling context:* `s.context` resolves `synthetic::SPELLINGS` as `Input::spelling` (unconditional under S2; conditional on `context_source`/`context_reset` without S2), plus `gens`/`gensCached`.
    - *Worker stores & verdicts:* `StorePoolEntryOK` for `s.stores` (single-branch under S4), `HolderOK` for `s.base_verdicts` and `s.package_verdicts` (no cross-call `checks` value-store under S3; `checks` empty/valid without S3).
-   - *Dependency, literal, scope & fingerprint memos:* `DepClosed s`, `LiteralAdmission s`, `string_package`, `FingerprintsValidFor s`, `expr_param_ok` / `level_masks` validity (`EntryPhys`).
+   - *Dependency, literal, scope & fingerprint memos:* `DepClosed s`, `LiteralAdmission s`, `string_package`, `FingerprintsValidFor s`, `level_param_ids`/`param_mask_table`/`param_mask_ids` injectivity & bijection (persists across rollback), and `expr_param_ok` / `level_masks` validity (`EntryPhys`).
 4. **Pending jobs:** `s.jobs` matches the unchecked (`checked = false`) entries of `k.entries` in order, each job carrying `JobOf` (its stored context, closedness, dependencies over earlier entries, spelling agreement with the entries before its position, and `ConstNameOK` synchronously at `declare` under S5). Under **S1**, `s.pending = [] ∧ s.pending_batch = none` unconditionally; without S1, `BatchReach` + `InputReady.returned` stay here.
 
 **What the field table has fixed** ([stateful-layer-fields.md](stateful-layer-fields.md), a first complete pass over 204 fields at `f7b82d7bdb`, *read*). These narrow the clauses above and are to be written into the Lean text of `Rep`.
-- *A query and a quotient member need no cache clause at entry beyond the verdict receipts.* A query flushes, then builds its own store from `base_verdicts` and the pooled stores' verdicts, runs at the live context and drops the store (`parse/query.rs:56-78`); it writes only `string_package` and the dependency marks. A quotient member's checks run on default stores at the live context (`quotient.rs:222-234`).
+- *A query and a quotient member need no cache clause at entry beyond the verdict receipts.* A query flushes, then builds its own store from `base_verdicts` and the pooled stores' verdicts, runs at the live context and drops the store (`parse/query.rs:56-78`); it writes only `string_package` (not dependency marks: `check_string_literals` uses local scratch and `literal_dependencies`, `parse.rs:1739-1790`). A quotient member's checks run on default stores at the live context (`quotient.rs:222-234`).
 - *A flagged constant or a mutual definition block writes neither the dependency marks nor the universe-scope memos*, only `string_package`. An inductive block runs no universe-scope check and sets dependency marks only at its final validation (`inductive.rs:988-991`).
+- *Universe-scope tables persist across rollback:* `level_param_ids`, `param_mask_table` (initial `vec![0]`), and `param_mask_ids` are not scratch — they grow monotonically across `Dc` calls and survive rollback (only `level_masks` and `expr_param_ok` are cleared on rollback), so `Rep` includes their injectivity/bijection clause.
+- *Errors that do not poison the input:* only `declare` and `flush` wrap in `transaction_result`; a post-flush error in `query` (`parse/query.rs:58-78`) or `checkpoint` (`parse/transaction.rs:501,503`), a pre-flush error in `commit` (`:534,536`), and any error in `releaseMem` (`parse.rs:1880-1883`) leave `transaction_failed = false` and `Rep s' k` intact.
 - *Constant on a session input:* the three reader index maps apart from their journal depth, `defer_submit`, `recording_deps`, the entries of `dep_graph`, `clique`, `Environment.written`, `Environment.checking_cache` (populated only on a worker's snapshot), `TermHints.packed`, `Storage.base_len`, `OwnerMap.base`, and three reader fields of `ModuleViews`. Their clause is "at its initial value".
 - *Idle views:* with no module open, every field of `ModuleViews` and `OwnerMap` is at its default except the journal depth of the six journaled maps, which equals the number of marks.
 - *No holder or lease survives a call:* the ledgers' holders are empty and every arena and interner is unleased at each quiescent boundary; after a deferred declare this holds only under S1.
@@ -200,7 +202,7 @@ Consistency of the reached environment follows from `Sound` by the calculus's co
 - Physical arena well-formedness (`StoreOK`, `LevelArenaWF`, `InstOK`, `TermNamesIn`) and `TermsPrefix` / `NamesPrefix` extending every saved checkpoint `s_n` of `k.marks` (so every handle created at or before a mark still denotes the same abstract tree after rollback);
 - `EnvRows s.env rows` retaining every row of the checked prefix of `k.entries` (tolerating debris rows), `InputUnpacked s`, `NameKeysOK s.env`, `ViewsIdle s k.marks.length`;
 - `EnvJournaled s.env`, `DepUndoOK s`, and `s.transaction` matching `k.marks`;
-- `HolderOK` for `s.base_verdicts`;
+- `HolderOK` for `s.base_verdicts`, and `level_param_ids`/`param_mask_table`/`param_mask_ids` injectivity & bijection (survives rollback);
 - `s.pending = [] ∧ s.pending_batch = none` under S1 (else `FinishReady s`).
 - **Explicitly absent from `RepFailed`:** `EnvOK` (including `EnvOK.reservedSafe`), `StoreInv` on `checks` or `stores`, `CachedContextOK`, `HolderOK` on `checks`, `LiteralAdmission`, `DepClosed`, `FingerprintsValidFor`, `JobOf`.
 
@@ -209,11 +211,20 @@ Consistency of the reached environment follows from `Sound` by the calculus's co
 One per public entry point, all of one uniform shape:
 
 ```lean
--- Mutating entry point (declare, flush, query, checkpoint, commit, releaseMem):
+-- Poisoning mutating entry point (declare, flush):
 Rep s k → call s = ok (r, s') →
   ∃ k', Step k call r k' ∧
     (r = .Ok _ → Rep s' k') ∧
     (r = .Err _ → k' = { k with failed := true } ∧ RepFailed s' k')
+
+-- Flush-then-check entry point (query, checkpoint, commit) and releaseMem:
+-- An `Err` from the internal `flush()` poisons (`k'.failed = true ∧ RepFailed s' k'`);
+-- a non-flush `Err` (ill-typed query, unowned checkpoint, non-empty queue in `releaseMem`)
+-- leaves the input unpoisoned (`k'.failed = false ∧ Rep s' k'`).
+Rep s k → call s = ok (r, s') →
+  ∃ k', Step k call r k' ∧
+    (k'.failed = false → Rep s' k') ∧
+    (k'.failed = true → RepFailed s' k')
 
 -- Non-transaction_ready entry point (strName, numName, level, node, inspect, viewOp, takeRelease):
 (Rep s k ∨ RepFailed s k) → call s = ok (r, s') →
