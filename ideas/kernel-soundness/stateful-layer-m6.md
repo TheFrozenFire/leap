@@ -4,7 +4,7 @@ This file is the reconciled paper plan of milestone 6 of the [stateful layer pla
 
 Rust references are to `kernel/src` at `origin/main` `0bb74479c8` (all files under `kernel/src/artifact/*`, `kernel/src/snapshot.rs`, `kernel/src/snapshot/*`, `kernel/src/parse/views.rs`, `kernel/src/parse/views/bootstrap.rs`, `kernel/src/flat.rs`, `kernel/src/flat/writer.rs`, `kernel/src/storage/{packed,page_cache}.rs`, `kernel/src/quotient.rs`, `kernel/src/synthetic.rs`, `kernel/src/builtins.rs`, `elab/src/kernel.rs`, `elab/src/kernel/worker.rs` — *read*; `a80e85b8a3..0bb74479c8` landed S5 and touched nothing under `artifact/`, `snapshot*`, or `parse/views.rs`). Lean references and reuse counts are *measured* on `4a07cef17c` / `origin/kernel-module-theorem` (`b886f5659c`, 0 `sorry` across all module/image files). The Lean text in §§2–4 has not been compiled. Section 1, item 4 of 0.2, the refused steps of 2.3 and section 4.1 cite `origin/main` `fb5da47742`.
 
-**Status: co-signed by Astra and Fable.** Each derived the refused module steps of 2.3, the marks of 2.1 and the definitions of 4.1; Fable typed them and Astra re-derived the text. Text still owed before milestone 6d starts: `RunsM6` (the step graph of the 12 calls 4.1 adds and the file external) and `InventoryModeledM6` as Lean text.
+**Status: co-signed by Astra and Fable** (with `RunsM6` and `InventoryModeledM6` in §4.1 typed by Astra after independent derivation and reconciliation, awaiting Fable's line-by-line re-derivation). Each derived the refused module steps of 2.3, the marks of 2.1, the definitions of 4.1, and `RunsM6`/`InventoryModeledM6`. All Lean text for milestone 6's end statement is now on the page; at the M6b re-pin, `write_bootstrap`, `load_bootstrap_mapped`, and `load_bootstrap_mapped_root` move from opaque `axiom`s (`FunsExternal.lean:1214-1227`) to transparent definitions over the seekable `ByteBuf` and immutable `Backing` externals.
 
 ---
 
@@ -20,7 +20,7 @@ Every semantic guarantee about imported declarations therefore comes from the ea
 
 1. **BLAKE3 collisions — unconditional disjunctive form in §1.6 (Gregor's wording).**
    A section's manifest binds its direct and referenced imports only by module name and 32-byte BLAKE3 hash (`manifest.rs:25-56, 82-123`), never comparing dependency bytes. Without ruling out a hash collision among the family's sections, a 4-run counterexample breaks soundness: `tr₁` commits `A` with `axiom x : Nat` (`B₁`, hash `H`); `tr₂` commits `A` with `axiom x : Bool` (`B₂ ≠ B₁`, same hash `H`); `tr₃` imports `B₁` and commits `B` with `def y : Nat := x` (`B_B`, referencing `(A, H)`); `tr₄` imports `B₂` then `B_B` and accepts ill-typed `y : Nat := x` with `x : Bool`.
-   Because universal collision-freeness is false by pigeonhole, it is never asserted as an axiom or Lean hypothesis. Instead, `kernel_sound_dag` (§4.1) is stated unconditionally in **disjunctive form**: for every wired family `F` of runs, *either* `F` contains an explicit BLAKE3 collision between two distinct sections it wrote (`HasBlake3Collision b F`), *or* every run satisfies all four clauses of `kernel_sound` plus `EnvExtends`. The trusted base ([stateful-layer-premises.md](stateful-layer-premises.md) §0) records the cryptographic expectation once ("nobody exhibits a BLAKE3 collision among the sections leap writes"), alongside determinism of `blake3::hash` (`artifact/io.rs:17-19`).
+   Because universal collision-freeness is false by pigeonhole, it is never asserted as an axiom or Lean hypothesis. Instead, `kernel_sound_dag` (§4.1) is stated unconditionally in **disjunctive form**: for every wired family `F` of runs, *either* `F` contains an explicit BLAKE3 collision between two distinct sections it wrote (`HasBlake3Collision F`), *or* every run satisfies all four clauses of `kernel_sound` plus `EnvExtends`. The trusted base ([stateful-layer-premises.md](stateful-layer-premises.md) §0) records the cryptographic expectation once ("nobody exhibits a BLAKE3 collision among the sections leap writes"), alongside determinism of `blake3::hash` (`artifact/io.rs:17-19`) and the OS file/mapping stability law for bootstrap snapshots.
 
 2. **Host-parametric `Checks` with `Renaming` (Route (a), folded into milestone 1a §5).**
    The writer checked a module's declarations in its own environment; the importer hosts the module's import closure possibly under renamed internal names (copies), in another order, among other modules. Rather than transporting judgments along `EnvMap` (`HeadTransport`/`ReadingTransport` + `entry_setSupported_mapHead`), `Checks` in [stateful-layer-m1a.md](stateful-layer-m1a.md) §5 is stated for every well-formed host `P : Pred` and injective `ν : Renaming` (fixing `fixedNames = builtins::fixed_artifact_name`, `builtins.rs:55-60`) with `Hosts P ν (cone sp before d rs)` and `RecStable ν rs` (each recursor row of `rs` keeps its last component over the image of the type it is named from, `decls.rs:338` — a condition on the declaration's own recursor rows rather than a field of `Renaming` or a condition on every name `T.rec_k`, because a relocation can move a name `T` while leaving an unrelated constant `T.rec`, or `T.rec_5` beyond the block's auxiliaries, unmoved).
@@ -165,7 +165,7 @@ def KM.effectiveRows (k : KM) : List Row
 
 ### 2.3 Steps and `KM.Inv`
 
-`Step` is parameterized by `blake3 : List UInt8 → Digest` (instantiated at `b.blake3` in `kernel_sound_dag`). The 1a steps lift to `KM`:
+`Step` is parameterized by `blake3 : List UInt8 → Digest` (instantiated at `Leap.Statement.blake3` in `kernel_sound_dag`). The 1a steps lift to `KM`:
 - `declareNow` / `declareDeferred`: require `sp ⊆ fixedNames ∩ spelledNames` with `∀ n ∈ sp, Visible k n`, every mentioned name and literal/quotient prerequisite `Visible k`, `isRoot` protection and `check_quotient_member`, and append `MEntry` with `owner := k.view.map (·.module)` and `imported := false`.
 - `checkpoint`: requires `k.FlushOK`, pushes `⟨k.entries.length, .session, k.view, k.masked⟩` to `marks`.
 - `commit`: requires `k.FlushOK` and `k.marks = ⟨_, .session, _, _⟩ :: ms`, sets `marks := ms`.
@@ -341,16 +341,16 @@ Every fact relied on at `import_module_artifact` is closed either by a reader ch
 
 ### 4.1 Extended calls, transcript predicates, and statement (unconditional disjunctive form)
 
-`CallM6` is `Call` (`EndStatement/Calls.lean:98-120`) and the 12 calls of §1 that `Call` lacks. The six view calls of §1 are already session calls: `inspect` with `visibleConstant`, `declared`, `repeated`, `viewGeneration`, and `viewOp` with `declarationName`, `displayName` (`Calls.lean:46-57, 84-86, 113-114`). Under the `Staged` OS file-I/O host external (`snapshot.rs:63-92`), the return of `writeBootstrap` records the exact byte sequence written to `BufWriter<File>` before `Staged::rename` publishes it to `path`. A module checkpoint and a frozen base are named by identifiers the run assigns, as `TokenId` names a checkpoint: `ModuleCheckpoint` has private fields and only `begin_module_artifact` makes one (`artifact/mod.rs:52-56`), and only `freeze` makes a `Frozen`. `freeze` takes its input by value: an `Ok` ends that input, and a refused one comes back unchanged (`snapshot/thaw.rs:40-59`). `InventoryModeledM6 b` asserts that every `leap-kernel` entry point called by `elab/src/kernel/worker.rs` and non-benchmark `elab/src/kernel.rs` belongs to `CallM6`, `snapshot::path` excepted.
+`CallM6` is `Call` (`EndStatement/Calls.lean:98-120`) and the 12 calls of §1 that `Call` lacks. The six view calls of §1 are already session calls: `inspect` with `visibleConstant`, `declared`, `repeated`, `viewGeneration`, and `viewOp` with `declarationName`, `displayName` (`Calls.lean:46-57, 84-86, 113-114`). Under the `Staged` OS file-I/O host external (`snapshot.rs:63-92`), the return of `writeBootstrap` records the exact byte sequence written to `BufWriter<File>` (seekable, since `flat/writer.rs:20, 79-82` seeks back to 0 to patch the header) before `Staged::rename` publishes it to `path`. A module checkpoint and a frozen base are named by identifiers the run assigns, as `TokenId` names a checkpoint: `ModuleCheckpoint` has private fields and only `begin_module_artifact` makes one (`artifact/mod.rs:52-56`), and only `freeze` makes a `Frozen`. `freeze` takes its input by value: an `Ok` consumes that input, and a refused one returns it under the same `InputId` (`snapshot/thaw.rs:40-73`; note `freeze_within` calls `native::record(&mut input.t, ...)` at `:66` before the `seal_shared`/`frozen_map`/`freeze_tables` refusals at `:67-73`, so a refused input's term arena may have grown, with no rollback). `InventoryModeledM6 b` asserts that every `leap-kernel` entry point invoked by either consumer of build `b` belongs to `CallM6`, `snapshot::path` excepted (`Input::count` is `#[cfg(test)]`-only in `elab/src/` at `fb5da47742`; `snapshotCreate` and `snapshotLoadMapped` are deleted at `fb5da47742` and leave `AbiEntry`).
 
-**What each new call runs (the rows `RunsM6` adds to `Runs`).** The Rust function of each call is in the table of §1. On the host state of §1.1 (the inputs by identifier, and the tokens each owns):
-- `newRoot`, `thaw` and an `Ok` `loadBootstrapMapped{,Root}` add an input under a fresh identifier; a refused load adds none.
+**What each new call runs (the rows `RunsM6` adds to `Runs`).** The Rust function of each call is in the table of §1. On `HostStateM6` (live inputs, session checkpoints, module checkpoints, frozen bases, and thread limits; ownership of both session and module checkpoints is read directly from `Input.transaction : Option U64` and `Checkpoint.owner : U64`, `Types.lean:1100, 3413`, dropping the old erased-`Arc` shadow stack `activeOwnerIds`/`tokenOwnerIds`):
+- `newRoot`, `thaw` and an `Ok` `loadBootstrapMapped{,Root}` add an input under a fresh `InputId`; a refused load adds none.
 - `nameNativeModule`, `enterRootView`, `beginModuleArtifact`, `importModuleArtifact` run on their input by `&mut`; `writeBootstrap` by `&`, so it leaves the input as it was (`snapshot.rs:103-112`).
-- `beginModuleArtifact` returning `Ok` gives the caller a module checkpoint under a fresh identifier. `commitModuleArtifact` and `rollbackModuleArtifact` take it by value (`artifact/io.rs:23-31`, `artifact/mod.rs:234`), so the caller has it no more whatever they return.
-- `freeze` takes its input by value: `Ok` removes the input and gives a frozen base under a fresh identifier; `Err` gives the input back unchanged (`snapshot/thaw.rs:40-59`). A frozen base is shared (`Arc`) and never consumed; `thaw` borrows it.
-- The file external: `writeBootstrap` returning `Ok` records the bytes it wrote through `Staged` and renamed into place; a load is given the bytes of its mapping as an argument. Which write a load's bytes come from is the family's wiring (`DagWiring.snapshotMatch`), not part of a run.
+- `beginModuleArtifact` returning `Ok` gives the caller a module checkpoint under a fresh `ModuleTokenId`. `commitModuleArtifact` and `rollbackModuleArtifact` take it by value (`artifact/io.rs:23-31`, `artifact/mod.rs:234`), so the caller has it no more whatever they return.
+- `freeze` takes its input by value: `Ok` removes the input and gives a frozen base under a fresh `FrozenId`; `Err` hands the input back under the same `InputId` (possibly with terms grown by `native::record`, `snapshot/thaw.rs:40-73`). A frozen base is shared (`Arc`) and never consumed; `thaw` borrows it.
+- The file external: `writeBootstrap` returning `Ok` records the bytes it wrote through `Staged` (`ByteBuf`, with `Write + Seek`) and renamed into place; a load is given the bytes of its immutable `Backing` mapping as an argument. Which write a load's bytes come from is the family's wiring (`DagWiring.snapshotMatch`), not part of a run; file-write fidelity and mapped-file stability within a run sit in the trusted base ([stateful-layer-premises.md](stateful-layer-premises.md) §0).
 
-For these rows the extraction has to hold the bodies of the twelve functions. In its `whole` mode it has the module calls and `freeze`/`thaw` (`snapshot::thaw` is included), leaves out `parse::artifact::io::bootstrap` and `parse::views::bootstrap`, and keeps `write_bootstrap`, `load_bootstrap_mapped`, `load_bootstrap_mapped_root` and `section_hash` opaque (`kernel/verification/aeneas/translate.sh:54, 60, 89, 97-99, 173-174` at `fb5da47742`). In its `run3` mode it leaves out all of `parse::artifact::io` and keeps all of `snapshot` opaque (`:50, 125`).
+**Committed `whole`-mode extraction status (`origin/kernel-metatheory` `ba76bc9a31`, `refinement/generated/Kernel/`, stamped at `f7b82d7bdb`; *measured*):** 9 of the 12 functions are already extracted `def`s in `Kernel/Funs.lean` (`parse.Input.new_root:109246`, `parse.views.Input.name_native_module:108215`, `parse.views.Input.enter_root_view:108316`, `parse.artifact.Input.begin_module_artifact:97872`, `parse.artifact.io.Input.commit_module_artifact:96196`, `parse.artifact.Input.rollback_module_artifact:96035`, `parse.artifact.io.Input.import_module_artifact:97782`, `snapshot.thaw.freeze:117536`, `snapshot.thaw.thaw:117574`), along with `snapshot.encode.encode:116635` (polymorphic in `{W} (Write W) (Seek W)`), `snapshot.thaw.from_image:117770`, `parse.views.Input.check_quotient_members:108567`, and `parse.Input.into_root:109240`. The 3 snapshot entry points are currently opaque `axiom`s in `Kernel/FunsExternal.lean` (`snapshot.write_bootstrap:1214`, `snapshot.load_bootstrap_mapped:1220`, `snapshot.load_bootstrap_mapped_root:1227`), because `translate.sh` in `whole` mode leaves out `parse::artifact::io::bootstrap` and `parse::views::bootstrap` and keeps `write_bootstrap`, `load_bootstrap_mapped`, `load_bootstrap_mapped_root`, `section_hash`, `flat::Image::load`, and `storage::{packed,page_cache}` opaque (`kernel/verification/aeneas/translate.sh:54, 60, 89, 97-99, 111-114, 173-174` at `fb5da47742`; `run3` mode leaves out all of `parse::artifact::io` and keeps all of `snapshot` opaque, `:50, 125`, and `aeneas/lean/Kernel/Funs.lean` has none of the 12). Note that `load_bootstrap_mapped{,_root}` (`snapshot.rs:117-141`) perform zero OS file I/O (only reading `Backing::as_ref`), so once M6b un-excludes `io::bootstrap`/`views::bootstrap` and extracts `flat::Image::load` and `storage::{packed,page_cache}`, both loads become transparent `def`s in `Funs.lean`, while `write_bootstrap` runs the extracted `encode_bootstrap_registry` + `snapshot.encode.encode` on `ByteBuf`.
 
 ```lean
 namespace Leap.Statement
@@ -405,8 +405,324 @@ structure EventM6 where
 
 abbrev TranscriptM6 := List EventM6
 
-/-- `tr` is what some run of build `b` showed, as `Runs` of §1.1 over the larger alphabet. -/
-def RunsM6 (b : BuildIdentity) (tr : TranscriptM6) : Prop
+/-! ### `RunsM6` (host state, file external, 12 step rows, concurrency) and `InventoryModeledM6` -/
+
+abbrev IoError := core.io.error.Error
+abbrev Backing :=
+  alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn (Slice U8)))
+
+def abiByte (b : UInt8) : U8 := UScalar.ofNatCore b.toNat b.toBitVec.isLt
+def abiSlice {α : Type} (xs : List α) (h : xs.length ≤ Usize.max) : Slice α := Slice.from xs h
+def abiBytes (bs : List UInt8) (h : bs.length ≤ Usize.max) : Slice U8 :=
+  abiSlice (bs.map abiByte) (by simpa using h)
+def abiDigest (d : Digest) : Array U8 32#usize :=
+  Array.from (d.toArray.toList.map abiByte) (by simp)
+def digestAtReturn (d : Array U8 32#usize) : Digest :=
+  ⟨(d.val.map fun b => UInt8.ofNat b.val).toArray, by simp⟩
+def bytesAtReturn (v : alloc.vec.Vec U8) : List UInt8 :=
+  v.val.map fun b => UInt8.ofNat b.val
+
+def abiProvenance : Model.Provenance → Kernel.parse.artifact.manifest.Provenance
+  | .source         => .Source
+  | .standIn        => .StandIn
+  | .stockBootstrap => .StockBootstrap
+
+def provenanceAtReturn : Kernel.parse.artifact.manifest.Provenance → Model.Provenance
+  | .Source         => .source
+  | .StandIn        => .standIn
+  | .StockBootstrap => .stockBootstrap
+
+def abiSections (secs : List (U32 × Digest)) (h : secs.length ≤ Usize.max) :
+    Slice (U32 × Array U8 32#usize) :=
+  abiSlice (secs.map fun (i, d) => (i, abiDigest d)) (by simpa using h)
+
+def ModuleArg.AtABI (arg : ModuleArg) (raw : Kernel.parse.artifact.Module) : Prop :=
+  ∃ (hn : arg.name.toUTF8.size ≤ Usize.max)
+    (hi : arg.imports.length ≤ Usize.max)
+    (hm : arg.partialAxioms.length ≤ Usize.max),
+    raw = {
+      index          := arg.index
+      «name»         := stringToStr arg.name hn
+      toolchain      := abiDigest arg.toolchain
+      imports        := abiSlice (arg.imports.map fun (i, d) => ⟨i, abiDigest d⟩) (by simpa using hi)
+      partial_axioms := abiSlice arg.partialAxioms hm
+    }
+
+/-- The extraction's BLAKE3 digest (`FunsExternal.lean:1154`, wrapping `section_hash` at `:1156`).
+    Every emitted section comes from `Vec U8`, whose length is `≤ Usize.max`. -/
+noncomputable def blake3 (bytes : List UInt8) : Digest :=
+  if h : bytes.length ≤ Usize.max then
+    digestAtReturn (Kernel.parse.artifact.io.blake3Digest (abiBytes bytes h))
+  else
+    Vector.replicate 32 0
+
+/-- Host state across normally returning M6 calls: live inputs, session checkpoints, module
+    checkpoints, shared frozen bases, monotone fresh-ID counters, and thread limits. Ownership of
+    both session and module checkpoints lives in the extracted `U64` data
+    (`Input.transaction` and `Checkpoint.owner`, `Types.lean:1100, 3413`), with no shadow stack. -/
+structure HostStateM6 where
+  inputs         : InputId → Option Kernel.parse.Input
+  nextInputId    : InputId
+  tokens         : TokenId → Option Kernel.parse.transaction.Checkpoint
+  nextTokenEvent : Nat
+  modTokens      : ModuleTokenId → Option Kernel.parse.artifact.ModuleCheckpoint
+  nextModToken   : ModuleTokenId
+  frozens        : FrozenId → Option (alloc.sync.Arc Kernel.snapshot.thaw.Frozen)
+  nextFrozenId   : FrozenId
+  limits         : ThreadLimits
+
+def HostStateM6.empty : HostStateM6 where
+  inputs         := fun _ => none
+  nextInputId    := 0
+  tokens         := fun _ => none
+  nextTokenEvent := 0
+  modTokens      := fun _ => none
+  nextModToken   := 0
+  frozens        := fun _ => none
+  nextFrozenId   := 0
+  limits         := { maxRecDepth := none, cancel := false }
+
+/-- Caller-owned handle drops and thread-limit changes between calls. -/
+structure HostObsM6 where
+  droppedInputs    : List InputId
+  droppedTokens    : List TokenId
+  droppedModTokens : List ModuleTokenId
+  droppedFrozens   : List FrozenId
+  limitsBefore     : ThreadLimits
+
+def HostObsM6.apply (obs : HostObsM6) (st : HostStateM6) : HostStateM6 where
+  inputs         := fun i => if i ∈ obs.droppedInputs then none else st.inputs i
+  nextInputId    := st.nextInputId
+  tokens         := fun t => if t ∈ obs.droppedTokens then none else st.tokens t
+  nextTokenEvent := st.nextTokenEvent
+  modTokens      := fun m => if m ∈ obs.droppedModTokens then none else st.modTokens m
+  nextModToken   := st.nextModToken
+  frozens        := fun f => if f ∈ obs.droppedFrozens then none else st.frozens f
+  nextFrozenId   := st.nextFrozenId
+  limits         := obs.limitsBefore
+
+def setFn {α β : Type} [DecidableEq α] (f : α → β) (k : α) (v : β) : α → β :=
+  fun x => if x = k then v else f x
+
+def HostStateM6.allocInput (st : HostStateM6) (inp : Kernel.parse.Input) : HostStateM6 :=
+  { st with inputs := setFn st.inputs st.nextInputId (some inp), nextInputId := st.nextInputId + 1 }
+
+def HostStateM6.updateInput (st : HostStateM6) (iid : InputId) (inp : Kernel.parse.Input) : HostStateM6 :=
+  { st with inputs := setFn st.inputs iid (some inp) }
+
+def HostStateM6.dropInput (st : HostStateM6) (iid : InputId) : HostStateM6 :=
+  { st with inputs := setFn st.inputs iid none }
+
+def HostStateM6.allocModToken (st : HostStateM6) (cp : Kernel.parse.artifact.ModuleCheckpoint) : HostStateM6 :=
+  { st with modTokens := setFn st.modTokens st.nextModToken (some cp), nextModToken := st.nextModToken + 1 }
+
+def HostStateM6.dropModToken (st : HostStateM6) (cp : ModuleTokenId) : HostStateM6 :=
+  { st with modTokens := setFn st.modTokens cp none }
+
+def HostStateM6.allocFrozen (st : HostStateM6) (fr : alloc.sync.Arc Kernel.snapshot.thaw.Frozen) : HostStateM6 :=
+  { st with frozens := setFn st.frozens st.nextFrozenId (some fr), nextFrozenId := st.nextFrozenId + 1 }
+
+/-- Seekable in-memory byte buffer modeling `BufWriter<File>` on a fresh `Staged` temp file
+    (`snapshot.rs:50-92`, `flat/writer.rs:20, 79-82`) when all write/seek/flush/rename calls succeed. -/
+structure ByteBuf where
+  bytes : List UInt8
+  pos   : Nat
+
+def ByteBuf.empty : ByteBuf := ⟨[], 0⟩
+-- `ByteBuf.writeInst : Kernel.core.io.write.Write ByteBuf`
+-- `ByteBuf.seekInst  : Kernel.core.io.seek.Seek ByteBuf`
+
+/-- The immutable byte slice exposed by a mapped `Backing` (`Arc<dyn AsRef<[u8]> + Send + Sync>`). -/
+axiom backingBytes : Backing → List UInt8
+
+/-- What an `Ok bytes` return of `snapshot::write_bootstrap` produces (`snapshot.rs:50-59, 103-113`),
+    once `parse::artifact::io::bootstrap::encode_bootstrap_registry` is extracted in M6b. -/
+def WriteBootstrapBytes (inp : Kernel.parse.Input) (secs : List (U32 × Digest))
+    (tc : Digest) (bytes : List UInt8) : Prop :=
+  ∃ (hsecs : secs.length ≤ Usize.max) (reg : alloc.vec.Vec U8) (hreg : reg.val.length ≤ Usize.max)
+    (buf : ByteBuf),
+    Kernel.parse.Input.ensure_quiescent inp = .ok (.Ok ()) ∧
+    Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
+      inp (abiSections secs hsecs) (abiDigest tc) = .ok (.Ok reg) ∧
+    Kernel.snapshot.encode.encode ByteBuf.writeInst ByteBuf.seekInst
+      inp (Slice.from reg.val hreg) (0#u64, 0#u64) ByteBuf.empty = .ok (.Ok buf) ∧
+    bytes = buf.bytes
+
+/-- What `snapshot::load_bootstrap_mapped{,_root}` runs (`snapshot.rs:117-141`): zero OS file I/O;
+    transparent in `Funs.lean` once M6b un-excludes `io::bootstrap`/`views::bootstrap` and extracts
+    `flat::Image::load` and `storage::{packed,page_cache}`. -/
+def LoadBootstrapStep (isRoot : Bool) (backing : Backing) (secs : List (U32 × Digest))
+    (tc : Digest) (threads : NonZeroUsize)
+    (res : core.result.Result Kernel.parse.Input IoError) : Prop :=
+  ∃ (hsecs : secs.length ≤ Usize.max),
+    (if isRoot then Kernel.snapshot.load_bootstrap_mapped_root
+     else Kernel.snapshot.load_bootstrap_mapped)
+      backing (abiSections secs hsecs) (abiDigest tc) threads = .ok res
+
+structure CallEventM6 where
+  call    : CallM6
+  pre     : HostStateM6
+  ret     : CallReturnM6 call
+  post    : HostStateM6
+  hostObs : HostObsM6
+
+/-- The 17 session calls on `HostStateM6`: identical extracted functions to `StepGraph`
+    (`EndStatement/Calls.lean:404-544`), preserving `modTokens`, `nextModToken`, `frozens`,
+    `nextFrozenId`, with `checkpoint`/`commitCp`/`rollbackCp` reading ownership directly from
+    `Input.transaction` and `Checkpoint.owner` (`Funs.lean:94501, 94706, 95927, 97390`). -/
+def StepSessionM6 (c : Call) (pre : HostStateM6) (ret : CallReturn c) (post : HostStateM6) : Prop
+
+/-- One normally returning M6 step. -/
+def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
+  ev.pre = ev.hostObs.apply st ∧
+  match ev with
+  | ⟨.session c, pre, ret, post, _⟩ =>
+      StepSessionM6 c pre ret post
+  | ⟨.newRoot threads, pre, ret, post, _⟩ =>
+      ∃ inp',
+        Kernel.parse.Input.new_root threads = .ok inp' ∧
+        ret = pre.nextInputId ∧
+        post = pre.allocInput inp'
+  | ⟨.nameNativeModule iid idx name, pre, ret, post, _⟩ =>
+      ∃ inp inp' (hn : name.toUTF8.size ≤ Usize.max),
+        pre.inputs iid = some inp ∧
+        Kernel.parse.views.Input.name_native_module inp idx (stringToStr name hn) = .ok (ret, inp') ∧
+        post = pre.updateInput iid inp'
+  | ⟨.enterRootView iid idx name imports mask, pre, ret, post, _⟩ =>
+      ∃ inp inp' (hn : name.toUTF8.size ≤ Usize.max)
+        (hi : imports.length ≤ Usize.max) (hm : mask.length ≤ Usize.max),
+        pre.inputs iid = some inp ∧
+        Kernel.parse.views.Input.enter_root_view inp idx (stringToStr name hn)
+          (abiSlice imports hi) (abiSlice mask hm) = .ok (ret, inp') ∧
+        post = pre.updateInput iid inp'
+  | ⟨.beginModuleArtifact iid arg, pre, ret, post, _⟩ =>
+      ∃ inp inp' rawArg rawRet,
+        pre.inputs iid = some inp ∧
+        arg.AtABI rawArg ∧
+        Kernel.parse.artifact.Input.begin_module_artifact inp rawArg = .ok (rawRet, inp') ∧
+        match rawRet with
+        | .Ok rawCp =>
+            ret = .Ok pre.nextModToken ∧
+            post = (pre.updateInput iid inp').allocModToken rawCp
+        | .Err e =>
+            ret = .Err e ∧
+            post = pre.updateInput iid inp'
+  | ⟨.commitModuleArtifact iid cp arg prov, pre, ret, post, _⟩ =>
+      ∃ inp inp' rawCp rawArg rawRet,
+        pre.inputs iid = some inp ∧
+        pre.modTokens cp = some rawCp ∧
+        arg.AtABI rawArg ∧
+        Kernel.parse.artifact.io.Input.commit_module_artifact
+          inp rawCp rawArg (abiProvenance prov) = .ok (rawRet, inp') ∧
+        -- `checkpoint` is taken by value: `cp` is gone on both `Ok` and `Err`.
+        post = (pre.updateInput iid inp').dropModToken cp ∧
+        match rawRet with
+        | .Ok sec => ret = .Ok (bytesAtReturn sec.bytes, digestAtReturn sec.hash)
+        | .Err e  => ret = .Err e
+  | ⟨.rollbackModuleArtifact iid cp, pre, ret, post, _⟩ =>
+      ∃ inp inp' rawCp,
+        pre.inputs iid = some inp ∧
+        pre.modTokens cp = some rawCp ∧
+        Kernel.parse.artifact.Input.rollback_module_artifact inp rawCp = .ok (ret, inp') ∧
+        post = (pre.updateInput iid inp').dropModToken cp
+  | ⟨.importModuleArtifact iid arg bytes hash, pre, ret, post, _⟩ =>
+      ∃ inp inp' rawArg (hb : bytes.length ≤ Usize.max) rawRet,
+        pre.inputs iid = some inp ∧
+        arg.AtABI rawArg ∧
+        Kernel.parse.artifact.io.Input.import_module_artifact
+          inp rawArg (abiBytes bytes hb) (abiDigest hash) = .ok (rawRet, inp') ∧
+        post = pre.updateInput iid inp' ∧
+        match rawRet with
+        | .Ok p  => ret = .Ok (provenanceAtReturn p)
+        | .Err e => ret = .Err e
+  | ⟨.writeBootstrap iid _path secs tc, pre, ret, post, _⟩ =>
+      ∃ inp,
+        pre.inputs iid = some inp ∧
+        post = pre ∧
+        match ret with
+        | .Ok bytes => WriteBootstrapBytes inp secs tc bytes
+        | .Err _    => True
+  | ⟨.loadBootstrapMapped bytes secs tc threads, pre, ret, post, _⟩ =>
+      ∃ backing rawRet,
+        backingBytes backing = bytes ∧
+        LoadBootstrapStep false backing secs tc threads rawRet ∧
+        match rawRet with
+        | .Ok inp' => ret = .Ok pre.nextInputId ∧ post = pre.allocInput inp'
+        | .Err e   => ret = .Err e ∧ post = pre
+  | ⟨.loadBootstrapMappedRoot bytes secs tc threads, pre, ret, post, _⟩ =>
+      ∃ backing rawRet,
+        backingBytes backing = bytes ∧
+        LoadBootstrapStep true backing secs tc threads rawRet ∧
+        match rawRet with
+        | .Ok inp' => ret = .Ok pre.nextInputId ∧ post = pre.allocInput inp'
+        | .Err e   => ret = .Err e ∧ post = pre
+  | ⟨.freeze iid, pre, ret, post, _⟩ =>
+      ∃ inp rawRet,
+        pre.inputs iid = some inp ∧
+        Kernel.snapshot.thaw.freeze inp = .ok rawRet ∧
+        match rawRet with
+        | .Ok arcFr =>
+            ret = .Ok pre.nextFrozenId ∧
+            post = (pre.dropInput iid).allocFrozen arcFr
+        | .Err (e, inp') =>
+            ret = .Err e ∧
+            post = pre.updateInput iid inp'
+  | ⟨.thaw fid threads, pre, ret, post, _⟩ =>
+      ∃ arcFr inp',
+        pre.frozens fid = some arcFr ∧
+        Kernel.snapshot.thaw.thaw arcFr threads = .ok inp' ∧
+        ret = pre.nextInputId ∧
+        post = pre.allocInput inp'
+
+/-- Rust aliasing discipline for concurrent overlapping spans (`host-interface.md:122-145`). -/
+def receiverAccessM6 : CallM6 → ReceiverAccess
+  | .session c => receiverAccess c
+  | .newRoot _ | .loadBootstrapMapped .. | .loadBootstrapMappedRoot .. | .thaw .. => .none
+  | .writeBootstrap iid .. => .shared iid
+  | .nameNativeModule iid .. | .enterRootView iid .. | .beginModuleArtifact iid _
+  | .commitModuleArtifact iid .. | .rollbackModuleArtifact iid _ | .importModuleArtifact iid ..
+  | .freeze iid => .exclusive iid
+
+/-- `tr` is the return-order projection of a concurrent host execution (`ExecToConcurrentM6`,
+    extending `host-interface.md` over `HostStateM6`, `StepGraphM6`, `receiverAccessM6`, and the
+    `CHECKPOINTS` draw + `Staged`/`Backing` resource transitions) of build `b` pinned to
+    `extractedImage`. -/
+def RunsM6 (b : BuildIdentity) (tr : TranscriptM6) : Prop :=
+  b.kernel = extractedImage ∧
+  ∃ log, ExecToConcurrentM6 b log ∧
+    tr = log.returnedEvents.map fun ev => ⟨ev.call, ev.ret⟩
+
+/-- Immediate corollary of `RunsM6`: `nextFrozenId` starts at `0`, only an `Ok` `freeze` allocates
+    a `FrozenId`, and `thaw` requires `pre.frozens fid = some _`, so every `thaw` cites a unique
+    earlier `Ok` `freeze` in the same run. -/
+theorem thaw_in_run {b tr i fid threads iid'} (hrun : RunsM6 b tr)
+    (hi : tr[i]? = some ⟨.thaw fid threads, iid'⟩) :
+    ∃ j iidF, j < i ∧ tr[j]? = some ⟨.freeze iidF, .Ok fid⟩ ∧
+      ∀ j' iidF', tr[j']? = some ⟨.freeze iidF', .Ok fid⟩ → j' = j ∧ iidF' = iidF
+
+/-- The ABI entry a `CallM6` invokes (extends `Call.entry`, `EndStatement/Calls.lean:796-824`;
+    deleted `snapshotCreate` and `snapshotLoadMapped` leave `AbiEntry` at `fb5da47742`). -/
+def CallM6.entry : CallM6 → AbiEntry
+  | .session c                     => c.entry
+  | .newRoot _                     => .inputNewRoot
+  | .nameNativeModule ..           => .nameNativeModule
+  | .enterRootView ..              => .enterRootView
+  | .beginModuleArtifact ..        => .beginModuleArtifact
+  | .commitModuleArtifact ..       => .commitModuleArtifact
+  | .rollbackModuleArtifact ..     => .rollbackModuleArtifact
+  | .importModuleArtifact ..       => .importModuleArtifact
+  | .writeBootstrap ..             => .snapshotWriteBootstrap
+  | .loadBootstrapMapped ..        => .snapshotLoadBootstrapMapped
+  | .loadBootstrapMappedRoot ..    => .snapshotLoadBootstrapMappedRoot
+  | .freeze _                      => .snapshotFreeze
+  | .thaw ..                       => .snapshotThaw
+
+/-- Every `leap-kernel` entry point invoked by either consumer of build `b` (`elaborator` with its
+    worker, or `cli`) is modeled by `CallM6`, except the stateless ABI-fingerprint helper
+    `snapshot::path` (`snapshot.rs:42`, called at `elab/src/build/driver.rs:1418`). -/
+def InventoryModeledM6 (b : BuildIdentity) : Prop :=
+  ∀ e, e ∈ b.elaborator.inventory ∨ e ∈ b.cli.inventory →
+    e = .snapshotPath ∨ ∃ c : CallM6, c.entry = e
 
 def CallM6.targetInput : CallM6 → Option InputId
   | .session c => c.targetInput
@@ -545,8 +861,8 @@ structure DagWiring (F : List TranscriptM6) where
                       ev_j.call = .writeBootstrap iid_j path_j secs tc ∧ ev_j.ret = .Ok bytes
 
 /-- Explicit BLAKE3 collision between two distinct module sections written by runs in `F`. -/
-def HasBlake3Collision (b : BuildIdentity) (F : List TranscriptM6) : Prop :=
-  ∃ s₁ s₂, s₁ ∈ emittedSections F ∧ s₂ ∈ emittedSections F ∧ s₁ ≠ s₂ ∧ b.blake3 s₁ = b.blake3 s₂
+def HasBlake3Collision (F : List TranscriptM6) : Prop :=
+  ∃ s₁ s₂, s₁ ∈ emittedSections F ∧ s₂ ∈ emittedSections F ∧ s₁ ≠ s₂ ∧ blake3 s₁ = blake3 s₂
 
 /-- Handle meanings across `F`: `ReadableM6` per run, and inheritance across `thaw` and
     `loadBootstrapMapped{,Root}`. -/
@@ -705,16 +1021,16 @@ def DepClosedM6 (ds ds' : List Decl) : Prop :=
 /-- `AnswerHoldsM6`: extends §1.10's `AnswerHolds` to M6 calls.
     - Queries (`whnfUnder`, `inferUnder`, `defEqUnder`) and `getDecl`: identical to §1.10
       (note: a masked partial row returns `unsafeFlag = true`, still satisfying `unsafeFlag ∨ partialFlag`).
-    - `commitModuleArtifact` returning `Ok (bytes, hash)`: `hash = b.blake3 bytes`
+    - `commitModuleArtifact` returning `Ok (bytes, hash)`: `hash = blake3 bytes`
       (wire-level semantic soundness is witnessed whenever any run imports `bytes`).
     - The six view calls are session calls (`inspect`, `viewOp`) and answer as §1.10 says.
     - The other new calls (`newRoot`, `nameNativeModule`, `enterRootView`,
       `begin`/`rollback`/`importModuleArtifact`, `write`/`loadBootstrap`, `freeze`/`thaw`): `True`
       (handle agreement is in `ReadableDag`, accepted declarations in `Realizes`). -/
-def AnswerHoldsM6 (b : BuildIdentity) {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
+def AnswerHoldsM6 {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
     (m : Meaning) (ev : EventM6) : Prop :=
   match ev.call, ev.ret with
-  | .commitModuleArtifact _ _ _ _, .Ok (bytes, hash) => hash = b.blake3 bytes
+  | .commitModuleArtifact _ _ _ _, .Ok (bytes, hash) => hash = blake3 bytes
   | .session c, r => AnswerHolds E ρ ds m ⟨c, r⟩     -- the 17 session calls, as in §1.10
   | _, _ => True
 
@@ -726,7 +1042,7 @@ theorem kernel_sound_dag (b : BuildIdentity) :
     InventoryModeledM6 b ∧
     ∀ (F : List TranscriptM6) (W : DagWiring F),
       (∀ k tr, F[k]? = some tr → RunsM6 b tr) →
-      HasBlake3Collision b F ∨
+      HasBlake3Collision F ∨
       ∃ ms (importRen : Site → Renaming), ReadableDag F W ms ∧
       ∀ k tr, F[k]? = some tr →
         ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → Σ ζ : Sigs, Σ E : Env ζ, Roles E),
@@ -734,7 +1050,7 @@ theorem kernel_sound_dag (b : BuildIdentity) :
             EnvWF (E i hi iid) ∧
             Realizes (E i hi iid) (ρ i hi iid) (acceptedDag F W ms importRen k i iid) ∧
             (∀ j ev, j < i → tr[j]? = some ev → ev.input? = some iid → SinceLastRollbackM6 tr iid j i →
-              AnswerHoldsM6 b (E i hi iid) (ρ i hi iid)
+              AnswerHoldsM6 (E i hi iid) (ρ i hi iid)
                 (acceptedDag F W ms importRen k i iid) (ms k (j + 1) iid) ev) ∧
             (∀ ds', ds'.Sublist (acceptedDag F W ms importRen k i iid) →
               DepClosedM6 (acceptedDag F W ms importRen k i iid) ds' →
@@ -748,13 +1064,13 @@ theorem kernel_sound_dag (b : BuildIdentity) :
 
 ### 4.2 Proof architecture (`dag_trace_sim`, Lemma D, and Lemma D′)
 
-By excluded middle on `HasBlake3Collision b F`: if a collision exists, the left disjunct holds immediately; otherwise every pair of sections in `emittedSections F` with equal BLAKE3 hashes is byte-for-byte equal.
+By excluded middle on `HasBlake3Collision F`: if a collision exists, the left disjunct holds immediately; otherwise every pair of sections in `emittedSections F` with equal BLAKE3 hashes is byte-for-byte equal.
 
 Under no collision, proceed by strong induction on `(k, i)` (well-founded by `W.acyclic`), carrying a certified product registry `CertReg` over all sites `< (k, i)` (`CertSection` with writer's `k_W`, `KM.Inv k_W`, `SectionOf`, `Encodes`; `CertSnapshot` with quiescent `k_W`, `KM.Inv k_W`, `Rep`; `CertFrozen` with `k_F`, `KM.Inv k_F`, `RepFrozen`) and per-input `Rep`/`RepFailed` + `KM.Inv`:
 
-- **Commit (`W`):** Flushes, applies `commit_encodes` to get `σ` with `SectionOf k M σ`, `Encodes σ bytes`, `b.blake3 bytes = h`, records `CertSection ⟨k, i⟩ bytes` in `CertReg`, steps `KM.Inv`.
+- **Commit (`W`):** Flushes, applies `commit_encodes` to get `σ` with `SectionOf k M σ`, `Encodes σ bytes`, `blake3 bytes = h`, records `CertSection ⟨k, i⟩ bytes` in `CertReg`, steps `KM.Inv`.
 - **Import (`R` + Lemma D + Lemma D′ + M1–M3):** Look up `t = W.importSrc ⟨k, i⟩ < ⟨k, i⟩` in `CertReg` to get writer `k_W`, `KM.Inv k_W`, and writer-shaped `σ` with `SectionOf k_W M_W σ` and `Encodes σ bytes`. Apply `import_realizes` (`R`) to get `RefsInstalled k M σ` and `Realized k M σ ν new` with injective, fresh `ν` fixing `fixedNames` and keeping each recursor row's last component.
-  - **Lemma D (`deps_correspond`):** For each section `σ` references, the receiver's and writer's installed artifacts have equal BLAKE3 hashes (`RefsInstalled` + `manifest_written`), hence equal bytes (by `¬ HasBlake3Collision b F`), hence equal `ASection` (by `Encodes`). By induction on the reference graph depth, their rows correspond under a single injective finite partial map `φ_part` (consistent across overlapping closures because each mapping is determined by the two inputs' namings of the same abstract rows), extended on `M`'s own rows by `ν ∘ ν_W⁻¹`, fixing every name in `dom(φ_part) ∩ fixedNames`, and mapping no non-fixed name into `fixedNames` (since `FixedNamesUnrelocated` holds on both sides and relocated copies carry the `_leap_copy` component, which no name in `fixedNames` has).
+  - **Lemma D (`deps_correspond`):** For each section `σ` references, the receiver's and writer's installed artifacts have equal BLAKE3 hashes (`RefsInstalled` + `manifest_written`), hence equal bytes (by `¬ HasBlake3Collision F`), hence equal `ASection` (by `Encodes`). By induction on the reference graph depth, their rows correspond under a single injective finite partial map `φ_part` (consistent across overlapping closures because each mapping is determined by the two inputs' namings of the same abstract rows), extended on `M`'s own rows by `ν ∘ ν_W⁻¹`, fixing every name in `dom(φ_part) ∩ fixedNames`, and mapping no non-fixed name into `fixedNames` (since `FixedNamesUnrelocated` holds on both sides and relocated copies carry the `_leap_copy` component, which no name in `fixedNames` has).
   - **Lemma D′ (`renaming_of_partial`):** Because `Name \ fixedNames` is countably infinite and `dom(φ_part) \ fixedNames` and `ran(φ_part) \ fixedNames` are finite of equal cardinality, `φ_part` extends to a total injective `φ : Renaming` fixing `fixedNames`, with `RecStable φ e.rows` for every entry `e` of `M`: each recursor row of `M` and the type it is named from are rows of `M`, so both are in `dom(φ_part)`, and the reader keeps the recursor's last component under the relocated type (`decls.rs:338`). No condition is put on names of the shape `T.rec_k` that are not rows.
   - Set `importRen ⟨k, i⟩ := φ` and set `new` to the writer's entries of `M` renamed by `φ` (preserving theorem proof terms, with `spelled := e.spelled` unchanged since `e.spelled ⊆ fixedNames`, `owner := some M.index`, `checked := true`, `imported := true`). By `SectionOf` and `Realized` at the same `σ`, their rows equal the rows `R` installed. By M1 (`cone_in_closure`), each entry's `cone e.spelled` lies in `M`'s closure, so the cone condition of M2 (`checks_rename`) and M3 (`rowsOf_rename`) holds; `RowsOf` and `Checks` follow from the writer's `KM.Inv k_W`. Step `importModule` preserves `KM.Inv` and `Rep`.
 - **Snapshot write / load (`I`) and `freeze` / `thaw` (`F`):** `writeBootstrap` records `CertSnapshot`; `loadBootstrapMapped{,Root}` looks up `W.snapshotSrc ⟨k, i⟩` and establishes `Rep s' k_W'` directly (carrying `KM.Inv k_W'`); `freeze`/`thaw` do the same in-process via `CertFrozen`.
