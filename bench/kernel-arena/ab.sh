@@ -8,19 +8,20 @@
 # prelude profile, build-script `.profraw`s discarded before training), differing from `kernel/build.sh` only by
 # single-threaded training (`KERNEL_THREADS=1`) for repeatable profiles. The cached base binary is stored at
 # `/var/tmp/kernel-ab/base-$base-$recipe`, keyed by both the base SHA and this script's hash. Then:
-# - ROUNDS (5 by default) rounds of the arena's Mathlib test (run.sh's export, KERNEL_THREADS=4), base then candidate in
-#   each, under perf stat (instructions:u, instructions, task-clock, wall) and GNU time (peak RSS):
-#   OUT/{base,cand}-R.{perf,time,log};
+# - ROUNDS (5 by default) rounds of the arena's Mathlib test (run.sh's export, KERNEL_THREADS=4), alternating order
+#   (`base cand` on odd rounds, `cand base` on even rounds), under perf stat (instructions:u, instructions, task-clock,
+#   wall) and GNU time (peak RSS): OUT/{base,cand}-R.{perf,time,log};
 # - the Lean Kernel Arena's test archive with both binaries, every good/ test to be accepted and every bad/ test
 #   rejected: OUT/{base,cand}-tests.tsv (expected, exit, verdict, seconds, test) and OUT/tests.sha256;
 # - the candidate's unit tests (`cargo test --release`) and the regression oracle (tests/regress.py) on both binaries:
 #   OUT/test.txt, OUT/{base,cand}-regress.log, OUT/regress.txt;
 # - OUT/summary.json and OUT/summary.txt (plus OUT/lscpu.txt and OUT/binaries.sha256): per side the median instructions,
-#   the fastest wall time and the median peak RSS, the candidate's changes in each, the test counts, every test whose
-#   verdict differs between the sides, and the verdict (exits 0 on pass, 1 on fail): pass when the candidate accepted
-#   Mathlib in every round, its unit tests passed, the regression oracle has no new or changed failures over base, the
-#   arena test list is non-empty and matches base with no wrong or worsened tests, user instructions rose at most 0.1%,
-#   the fastest wall time at most 8% and median peak RSS at most 3%.
+#   the fastest wall time and the median peak RSS, the candidate's changes in each (wall delta as median of per-round
+#   paired `cand/base - 1` ratios to cancel host-load drift), the test counts, every test whose verdict differs between
+#   the sides, and the verdict (exits 0 on pass, 1 on fail): pass when the candidate accepted Mathlib in every round,
+#   its unit tests passed, the regression oracle has no new or changed failures over base, the arena test list is
+#   non-empty and matches base with no wrong or worsened tests, user instructions rose at most 0.1%, paired median wall
+#   time at most 10% and median peak RSS at most 3%.
 set -uo pipefail
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
@@ -98,7 +99,8 @@ rm -rf "$work"
 sha256sum "$bin/base" "$bin/cand" > "$out/binaries.sha256"
 
 for r in $(seq 1 "$rounds"); do
-  for side in base cand; do
+  if [ $((r % 2)) -eq 1 ]; then pair="base cand"; else pair="cand base"; fi
+  for side in $pair; do
     KERNEL_THREADS=4 perf stat -j -o "$out/$side-$r.perf" -e duration_time,task-clock,instructions:u,instructions -- \
       /usr/bin/time -f '%e %M' -o "$out/$side-$r.time" "$bin/$side" < "$in" > "$out/$side-$r.log" 2>&1
     echo "$?" > "$out/$side-$r.exit"
@@ -184,7 +186,11 @@ worse = [f'{k}: {bt[k][2]} -> {ct[k][2]}' for k in sorted(ct)
          if k in bt and rank.get(ct[k][2], 0) < rank.get(bt[k][2], 0)]
 slower = [f'{k}: {bt[k][3]} s -> {ct[k][3]} s' for k in sorted(ct)
           if k in bt and float(ct[k][3]) > 1 and float(ct[k][3]) > 2 * float(bt[k][3])]
-delta = {k: s['cand'][k] / s['base'][k] - 1 for k in ('instructions:u', 'instructions', 'wall', 'rss_kib')}
+delta = {k: s['cand'][k] / s['base'][k] - 1 for k in ('instructions:u', 'instructions', 'rss_kib')}
+delta['wall'] = statistics.median(
+    c['wall'] / b['wall'] - 1 for b, c in zip(s['base']['runs'], s['cand']['runs'])
+)
+delta['wall_min'] = s['cand']['wall'] / s['base']['wall'] - 1
 test_txt = open(f'{out}/test.txt').read()
 base_reg_ok, base_reg_fails = regress_fails('base')
 cand_reg_ok, cand_reg_fails = regress_fails('cand')
@@ -203,7 +209,7 @@ elif set(ct) != set(bt): failures.append(f"arena test list mismatch (base {len(b
 if s['cand']['tests'].get('wrong'): failures.append(f"{s['cand']['tests']['wrong']} wrong arena tests")
 if worse: failures.append(f"{len(worse)} worse arena tests: {', '.join(worse[:5])}")
 if delta['instructions:u'] > 0.001: failures.append(f"instructions:u {delta['instructions:u']:+.3%}")
-if delta['wall'] > 0.08: failures.append(f"wall {delta['wall']:+.2%}")
+if delta['wall'] > 0.10: failures.append(f"wall {delta['wall']:+.2%}")
 if delta['rss_kib'] > 0.03: failures.append(f"peak RSS {delta['rss_kib']:+.2%}")
 summary = {'base': open(f'{out}/base').read().strip(), 'cand': open(f'{out}/cand').read().strip(), 'rounds': rounds,
            'sides': s, 'delta': delta, 'verdict_changes': changed, 'worse_verdicts': worse, 'much_slower_tests': slower,
