@@ -524,11 +524,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         }
         let _ = t2;
         // Every lane between processes with none ready, or ended for good: what is left unpublished, no lane can build.
-        if running.is_empty() {
-            for (pid, _) in leaving.drain() {
-                let mut status = 0;
-                if unsafe { libc::waitpid(pid, &mut status, 0) } < 0 { panic!("wait for lane {pid}: {}", std::io::Error::last_os_error()); }
-            }
+        // The processes that said they are done are reaped first.
+        if running.is_empty() && leaving.is_empty() {
             zygote.emit_progress();
             assert!(idle.is_empty() || zygote.done(), "no lane running and no module ready while some are unpublished");
             for i in idle { codes[i].get_or_insert(0); }
@@ -590,23 +587,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 running.insert(pid, process);
             }
         }
-        for (pid, status) in leaving.keys().copied().collect::<Vec<_>>().into_iter().filter_map(|pid| {
-            let mut status = 0;
-            match unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } {
-                0 => None,
-                p if p < 0 => panic!("wait for lane {pid}: {}", std::io::Error::last_os_error()),
-                _ => Some((pid, status)),
-            }
-        }) {
-            let process = leaving.remove(&pid).expect("a leaving lane process");
-            eprintln!("dispatch reaped lane {} {:.6}", process.lane, mono());
-            let result = <ExitStatus as ExitStatusExt>::from_raw(status);
-            if result.code() != Some(NEXT_MODULE) {
-                eprintln!("lane {}'s process ended after its module: {result}", process.lane);
-            }
-        }
         // Each lane by its pid: the zygote's other children (kernel workers it replaced) are their owner's to reap.
-        let ended: Vec<(libc::pid_t, libc::c_int)> = running.keys().filter_map(|&pid| {
+        let ended: Vec<(libc::pid_t, libc::c_int)> = running.keys().chain(leaving.keys()).filter_map(|&pid| {
             let mut status = 0;
             match unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } {
                 0 => None,
@@ -615,6 +597,13 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
             }
         }).collect();
         for (pid, status) in ended {
+            if let Some(process) = leaving.remove(&pid) {
+                eprintln!("dispatch reaped lane {} {:.6}", process.lane, mono());
+                if !(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == NEXT_MODULE) {
+                    eprintln!("lane {}'s process ended after its module with status {status:#x}", process.lane);
+                }
+                continue;
+            }
             let i = running.remove(&pid).expect("a lane process").lane;
             eprintln!("dispatch reaped lane {i} {:.6}", mono());
             zygote.lane_ended(i);
