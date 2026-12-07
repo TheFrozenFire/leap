@@ -1007,6 +1007,9 @@ pub struct Exts {
     scoped_imports: FxHashMap<usize, ScopedImports>,
     scoped_descrs: Option<FxHashMap<usize, O>>,
     dependency_states: FxHashMap<(usize, usize), O>,
+    /// Entry-key-collapsed base dependency-image folds for `source_map` extensions (`classExtension`, `Match.Extension`).
+    source_map_states: FxHashMap<(usize, usize), State>,
+    lane_source_map_states: FxHashMap<(usize, usize), State>,
     /// Per-lane overlays for import caches after `fork()` so lanes never CoW zygote tables.
     lane_mode: bool,
     lane_ignore_zygote_deps: bool,
@@ -6154,6 +6157,92 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
 /// The state extension `ext` has in the environment, as Lean's import makes it: for a persistent extension
 /// (one in `persistentEnvExtensionsRef`), its `addImportedFn` on the entries of every imported module; for
 /// another, its initial state.
+
+/// Incrementally fold a `source_map` extension (`classExtension`, `Match.Extension`) over `dependency_layer`
+/// collapsed by non-empty image entry arrays (`entry_key`), so lanes reuse zygote checkpoints across views
+/// that only differ in images without entries for this extension.
+fn source_map_dep_state<C: Core>(
+    rt: &mut Rt<H<C>>, p: O, i: usize, name: &str, image_table: &ImageEntryTable, ctx: O,
+) -> R<O> {
+    let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
+    let dep_layer = rt.host.exts.dependency_layer;
+    let mut chain = Vec::new();
+    let mut layer = dep_layer;
+    while layer != 0 && rt.host.exts.cached_entry_key(i, layer).is_none() {
+        chain.push(layer);
+        layer = rt.host.exts.imports.node(layer).0;
+    }
+    let mut key = if layer == 0 { 0 } else { rt.host.exts.cached_entry_key(i, layer).expect("cached dep key") };
+    for l in chain.into_iter().rev() {
+        let ImportSource::Image(m, private) = rt.host.exts.imports.node(l).1 else {
+            unreachable!("dependency_layer holds only images");
+        };
+        let entries = image_table.get(m, private).unwrap_or_else(empty_array_literal);
+        key = rt.host.exts.entry_key(i, key, entries, false);
+        if !in_lane || l == dep_layer {
+            rt.host.exts.cache_entry_key(i, l, key);
+        }
+    }
+    if let Some(s) = rt.host.exts.source_map_states.get(&(i, key))
+        .or_else(|| in_lane.then(|| rt.host.exts.lane_source_map_states.get(&(i, key))).flatten())
+    {
+        return Ok(s.clone().into_object());
+    }
+    let mut pending = Vec::new();
+    let mut prefix = key;
+    while prefix != 0
+        && !rt.host.exts.source_map_states.contains_key(&(i, prefix))
+        && (!in_lane || !rt.host.exts.lane_source_map_states.contains_key(&(i, prefix)))
+    {
+        pending.push(prefix);
+        prefix = rt.host.exts.entry_source(prefix).0;
+    }
+    let mut st = if let Some(s) = rt.host.exts.source_map_states.get(&(i, prefix))
+        .or_else(|| in_lane.then(|| rt.host.exts.lane_source_map_states.get(&(i, prefix))).flatten())
+    {
+        s.clone()
+    } else {
+        // prefix == 0: empty stage-2 state via `addImportedFn #[], ctx`.
+        let add_imp = State::retain(p).ref_handle().field(2).to_owned();
+        let empty = State::retain(empty_array_literal());
+        let ctx_arg = State::retain(ctx);
+        let out = rt.apply(add_imp.into_raw(), &[empty.into_object(), ctx_arg.into_object(), Obj::scalar(0).into_raw()])?;
+        let base = State(est_value(rt, out, name)?);
+        if !in_lane {
+            mark_persistent(base.0);
+            let pub_base = State(realize::imported_state(rt, &base, Obj::scalar(0).into_raw())?);
+            mark_persistent(pub_base.0);
+            rt.host.exts.source_map_states.insert((i, 0), pub_base.clone());
+            pub_base
+        } else {
+            rt.host.exts.lane_source_map_states.insert((i, 0), base.clone());
+            base
+        }
+    };
+    let add_entry = State::retain(p).ref_handle().field(3).to_owned();
+    for next in pending.into_iter().rev() {
+        let (_, entries, _) = rt.host.exts.entry_source(next);
+        let arr = State::retain(entries);
+        let arr_ref = arr.ref_handle();
+        for k in 0..arr_ref.array_size() {
+            let e = arr_ref.array_get(k).to_owned();
+            let f = add_entry.borrow().to_owned();
+            let out = rt.apply(f.into_raw(), &[st.into_object(), e.into_raw()])?;
+            st = State(out);
+        }
+        if !in_lane && next == key {
+            mark_persistent(st.0);
+            let published = State(realize::imported_state(rt, &st, Obj::scalar(0).into_raw())?);
+            mark_persistent(published.0);
+            rt.host.exts.source_map_states.insert((i, next), published.clone());
+            st = published;
+        } else if in_lane && next == key {
+            rt.host.exts.lane_source_map_states.insert((i, next), st.clone());
+        }
+    }
+    Ok(st.into_object())
+}
+
 fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
     let i = ext_idx(ext);
     let p = persistent_ext(rt, i)?;
@@ -6260,17 +6349,18 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
         st
     } else {
         if rt.host.exts.dependency_state_get(key).is_none() {
-            // The fold reads a dense table by image index. Only its result is cached. The image
-            // mappings and the closed empty-array literal own all the table's fields.
-            let fields: Vec<_> = (0..rt.host.im.modules().len()).map(|m| {
-                visible_image_entries(rt, m, &image_table).unwrap_or_else(empty_array_literal)
-            }).collect();
-            let entries = OrderedEntries::new(&fields, Vec::new(), true);
-            let add = unsafe { ctor_get(p, 2) };
-            inc(add);
-            inc(ctx);
-            let out = rt.apply(add, &[entries.array.clone().into_object(), ctx, bx(0)])?;
-            let st = est_value(rt, out, &format!("the state of {name}"))?;
+            let st = if super::file_build() {
+                source_map_dep_state(rt, p, i, &name, &image_table, ctx)?
+            } else {
+                let fields: Vec<_> = (0..rt.host.im.modules().len()).map(|m| {
+                    visible_image_entries(rt, m, &image_table).unwrap_or_else(empty_array_literal)
+                }).collect();
+                let entries = OrderedEntries::new(&fields, Vec::new(), true);
+                let add = State::retain(p).ref_handle().field(2).to_owned();
+                let ctx_arg = State::retain(ctx);
+                let out = rt.apply(add.into_raw(), &[entries.array.clone().into_object(), ctx_arg.into_object(), Obj::scalar(0).into_raw()])?;
+                est_value(rt, out, &format!("the state of {name}"))?
+            };
             rt.host.exts.dependency_state_insert(key, st);
         }
         let mut target = if from_entries { rt.host.exts.entries_layer } else { rt.host.exts.dependency_layer };
@@ -8892,9 +8982,29 @@ lean_rt::prim! {
     /// `MapDeclarationExtension.find?._redArg (inst) (ext : @&) (env) (declName) (asyncMode : @&) (level)`.
     fn map_declaration_find[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, name: Obj, async_mode: Ref, level: u8) -> Obj {
         let (env, name) = (env.borrow(), name.borrow());
-        let a = [inst.borrow().raw() as u64, ext.raw() as u64, env.raw() as u64, name.raw() as u64, async_mode.raw() as u64, level as u64];
-        owned(kept_query(rt, env.raw(), 0, ext.raw(), name.raw(), level as u64, 0, true,
+        let (xr, er, nr) = (ext.raw(), env.raw(), name.raw());
+        let a = [inst.borrow().raw() as u64, xr as u64, er as u64, nr as u64, async_mode.raw() as u64, level as u64];
+        owned(kept_query(rt, er, 0, xr, nr, level as u64, 0, true,
             |rt| imported_value(rt, ext, env, name, level as u64, DeclarationKeys::SortedPairs), |rt| map_declaration_find_active(rt, &a, ext, env, name, async_mode)))
+    }
+}
+
+lean_rt::prim! {
+    /// `EnumAttributes.getValue._redArg (inst) (attr) (env) (declName)`.
+    fn enum_attributes_get_value[C: Core](rt: H<C>, inst: Obj, attr: Obj, env: Obj, name: Obj) -> Obj {
+        let (attr, env, name) = (attr.borrow(), env.borrow(), name.borrow());
+        let ext = attr.field(1);
+        let (ar, er, nr) = (attr.raw(), env.raw(), name.raw());
+        let a = [inst.borrow().raw() as u64, ar as u64, er as u64, nr as u64];
+        let async_mode = default_async_mode(ext);
+        owned(kept_query(rt, er, 5, ar, nr, 0, 0, true,
+            |rt| imported_value(rt, ext, env, name, 0, DeclarationKeys::SortedPairs),
+            |rt| match declaration_entry(rt, ext, env, name, 0, DeclarationKeys::SortedPairs)? {
+                Lookup::Imported(Some(entry)) => Ok(entry_value(&entry)),
+                Lookup::Imported(None) => Ok(bx(0) as u64),
+                Lookup::Local => match local_find(rt, ext, env, name, async_mode, |s| s)? { Some(r) => Ok(r), None => rt.fallback(&a) },
+                Lookup::Lean => rt.fallback(&a),
+            }))
     }
 }
 
@@ -8911,8 +9021,9 @@ lean_rt::prim! {
     /// `MapDeclarationExtension.contains._redArg (inst) (ext : @&) (env) (declName)`.
     fn map_declaration_contains[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, name: Obj) -> u8 {
         let (env, name) = (env.borrow(), name.borrow());
-        let a = [inst.borrow().raw() as u64, ext.raw() as u64, env.raw() as u64, name.raw() as u64];
-        Ok(kept_query(rt, env.raw(), 1, ext.raw(), name.raw(), 0, 0, false,
+        let (xr, er, nr) = (ext.raw(), env.raw(), name.raw());
+        let a = [inst.borrow().raw() as u64, xr as u64, er as u64, nr as u64];
+        Ok(kept_query(rt, er, 1, xr, nr, 0, 0, false,
             |rt| imported_contains(rt, ext, env, name, DeclarationKeys::SortedPairs), |rt| {
             match declaration_entry(rt, ext, env, name, 0, DeclarationKeys::SortedPairs)? {
                 Lookup::Imported(found) => Ok(found.is_some() as u64),
@@ -8941,8 +9052,9 @@ lean_rt::prim! {
     /// `TagDeclarationExtension.isTagged (ext : @&) (env) (declName) (asyncMode : @&)`.
     fn tag_declaration_contains[C: Core](rt: H<C>, ext: Ref, env: Obj, name: Obj, async_mode: Ref) -> u8 {
         let (env, name) = (env.borrow(), name.borrow());
-        let a = [ext.raw() as u64, env.raw() as u64, name.raw() as u64, async_mode.raw() as u64];
-        Ok(kept_query(rt, env.raw(), 2, ext.raw(), name.raw(), 0, 0, false,
+        let (xr, er, nr) = (ext.raw(), env.raw(), name.raw());
+        let a = [xr as u64, er as u64, nr as u64, async_mode.raw() as u64];
+        Ok(kept_query(rt, er, 2, xr, nr, 0, 0, false,
             |rt| imported_contains(rt, ext, env, name, DeclarationKeys::Names), |rt| {
             // A `SimplePersistentEnvExtension`'s state is `(entries, state)`.
             match declaration_entry(rt, ext, env, name, 0, DeclarationKeys::Names)? {
@@ -10548,6 +10660,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.PersistentEnvExtension.getModuleIREntries._redArg", get_module_ir_entries::<C>()),
         ("Lean.SimplePersistentEnvExtension.getState._redArg", simple_state::<C>()),
         ("Lean.MapDeclarationExtension.find?._redArg", map_declaration_find::<C>()),
+        ("Lean.EnumAttributes.getValue._redArg", enum_attributes_get_value::<C>()),
         ("Lean.MapDeclarationExtension.contains._redArg", map_declaration_contains::<C>()),
         ("Lean.TagDeclarationExtension.isTagged", tag_declaration_contains::<C>()),
         ("Lean.TagAttribute.hasTag", attribute_has_tag::<C>()),
