@@ -100,18 +100,22 @@ pub(super) fn native_name_ref<C: Core, T>(h: &mut MetaHost<C>, name: Ref<'_, T>)
     if memo_hash == hash && !memo.is_anon() && same_name(&h.elab_held().m.st_ref().names, memo, o) {
         return memo;
     }
-    let view = o.downcast::<lean::Name>().expect("a Lean.Name");
-    let n = match view.view() {
-        lean::NameView::Anonymous => Name::ANON,
-        lean::NameView::Str(s) => {
-            let pre = native_name_ref(h, s.pre());
-            h.elab_held().m.st().names.str(pre, s.str().as_str())
+    let n = match o.tag() {
+        1 => {
+            let pre = native_name_ref(h, o.field(0));
+            h.elab_held().m.st().names.str(pre, o.field(1).str())
         }
-        lean::NameView::Num(k) => {
-            let pre = native_name_ref(h, k.pre());
-            let num = k.i().to_u64_wrapping();
+        2 => {
+            let pre = native_name_ref(h, o.field(0));
+            let k = o.field(1);
+            let num = if k.is_scalar() {
+                k.unbox() as u64
+            } else {
+                k.downcast::<lean_rt::view::Nat>().expect("a Lean.Name numeric component").to_u64_wrapping()
+            };
             h.elab_held().m.st().names.num(pre, num)
         }
+        _ => Name::ANON,
     };
     if persistent {
         h.native_names.insert(address, n);
@@ -139,25 +143,28 @@ pub fn known_native_name<C: Core, T>(h: &mut MetaHost<C>, o: Ref<'_, T>) -> Opti
 }
 
 /// Whether native name `n` has the components of the Lean name `o` (borrowed), as `native_name_ref` makes them.
-pub(super) fn same_name(names: &crate::name::Names, mut n: Name, o: Ref<'_>) -> bool {
-    let Ok(mut o) = o.downcast::<lean::Name>() else { return false };
+pub(super) fn same_name(names: &crate::name::Names, mut n: Name, mut o: Ref<'_>) -> bool {
     loop {
-        match o.view() {
-            lean::NameView::Anonymous => return n.is_anon(),
-            lean::NameView::Str(s) => {
+        if o.is_scalar() {
+            return n.is_anon();
+        }
+        match o.tag() {
+            1 => {
                 if n.is_anon() { return false; }
                 let Part::Str(sym) = names.part(n) else { return false };
-                if names.sym_str(sym).as_bytes() != s.str().bytes() { return false; }
-                o = s.pre();
+                if names.sym_str(sym).as_bytes() != o.field(1).bytes() { return false; }
+                o = o.field(0);
                 n = names.prefix(n);
             }
-            lean::NameView::Num(k) => {
+            2 => {
                 if n.is_anon() { return false; }
                 let Part::Num(v) = names.part(n) else { return false };
-                if k.i().small().is_none_or(|x| x as u64 != v) { return false; }
-                o = k.pre();
+                let k = o.field(1);
+                if !k.is_scalar() || k.unbox() as u64 != v { return false; }
+                o = o.field(0);
                 n = names.prefix(n);
             }
+            _ => return false,
         }
     }
 }

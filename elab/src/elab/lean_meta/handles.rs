@@ -1085,13 +1085,22 @@ fn typed<T: lean_rt::verified::Shape>(o: Ref<'_>) -> R<Ref<'_, T>> {
     o.downcast().or_else(trap)
 }
 
-/// The kind and data of a live external object (a handle's data is its slot index).
+/// The kind (without owner/store id), data word, and store id of `o` when it is a live external object;
+/// `Ok(None)` for a non-external object, `Err` for a retired (`K_DEAD`) handle.
 #[inline(always)]
-fn live(o: Ref) -> R<(usize, usize)> {
-    let Some((k, d)) = external_handle(o) else { return trap("an engine term expected") };
+fn live_external(o: Ref) -> R<Option<(usize, usize, u32)>> {
+    let Some((k_full, d)) = o.external_word() else { return Ok(None) };
+    let k = k_full & 0xff;
     if k == K_DEAD {
         return trap("use of an engine term from an earlier declaration");
     }
+    Ok(Some((k, d, (k_full >> 32) as u32)))
+}
+
+/// The kind and data of a live external object (a handle's data is its slot index).
+#[inline(always)]
+fn live(o: Ref) -> R<(usize, usize)> {
+    let Some((k, d, _)) = live_external(o)? else { return trap("an engine term expected") };
     Ok((k, d))
 }
 
@@ -1101,11 +1110,15 @@ fn live(o: Ref) -> R<(usize, usize)> {
 /// `f` and `a`'s pointer identity.
 #[inline]
 pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
-    if f.borrow().is_external() && a.borrow().is_external() {
-        let (fk, _) = live(f.borrow())?;
-        let (ak, _) = live(a.borrow())?;
+    if let Some((fk_full, _)) = f.borrow().external_word()
+        && let Some((ak_full, _)) = a.borrow().external_word()
+    {
+        let (fk, ak) = (fk_full & 0xff, ak_full & 0xff);
+        if fk == K_DEAD || ak == K_DEAD {
+            return trap("use of an engine term from an earlier declaration");
+        }
         if fk == K_EXPR && ak == K_EXPR {
-            let (f_id, a_id) = (handle_store_id(f.borrow()), handle_store_id(a.borrow()));
+            let (f_id, a_id) = ((fk_full >> 32) as u32, (ak_full >> 32) as u32);
             let i = (f_id.wrapping_mul(31) ^ a_id) as usize & 255;
             // Persisting a local application can change the result of interning the same pair.
             let persisted = rt.elab().m.st_ref().ex.persisted_len();
@@ -1133,8 +1146,7 @@ pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
 pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<usize> {
     // A lazy value root: Lean's own `Expr` of its value.
     let o = super::lazy_value::resolve(rt, o)?;
-    if !o.is_external() { return Ok(o.tag() as usize); }
-    let (k, d) = live(o)?;
+    let Some((k, d, _)) = live_external(o)? else { return Ok(o.tag() as usize) };
     match k {
         K_EXPR | K_LEVEL => Ok(rt.host.hs.slot(d).tag as usize),
         // `ModuleData`'s one constructor, and a lazy simp trie's.
@@ -1148,8 +1160,7 @@ pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<usize> {
 pub fn proj<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize) -> R<Ref<'a>> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     let o = super::lazy_value::resolve(rt, o)?;
-    if !o.is_external() { return Ok(o.field(i)); }
-    let (k, d) = live(o)?;
+    let Some((k, d, _)) = live_external(o)? else { return Ok(o.field(i)) };
     if k == K_EXPR || k == K_LEVEL {
         if let Some(field) = rt.host.hs.entry(d).field_of(o, i) { return Ok(field); }
         return handle_field(rt, o, i, k, d);
@@ -1649,9 +1660,8 @@ fn undeclared_mvar<C: Core>(h: &mut MetaHost<C>, id: Ref<lean_rt::views::Name>) 
 // The memo stays with its owned objects on Handles so rebinding during this walk also discards earlier conversions.
 fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
     if let Some(e) = super::lazy_value::term(h, o) { return Ok(e); }
-    if o.is_external() {
-        let (k, _) = live(o)?;
-        return if k == K_EXPR { Ok(remap_external_expr(h, Expr(handle_store_id(o)))) } else { trap(format!("an external object of kind {k} as a term")) };
+    if let Some((k, _, id)) = live_external(o)? {
+        return if k == K_EXPR { Ok(remap_external_expr(h, Expr(id))) } else { trap(format!("an external object of kind {k} as a term")) };
     }
     // Only shared nodes need a DAG memo. Retaining a unique node would keep a temporary
     // expression alive and prevent Lean's interpreter from updating it in place.
@@ -1663,26 +1673,33 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
     let t = o.tag() as usize;
     let e = match t {
         tags::BVAR => {
-            let index: Ref<lean_rt::view::Nat> = typed(f(0))?;
-            let Some(i) = index.to_machine::<u32>().filter(|&i| i < super::boundary::MAX_BVAR_RANGE) else {
-                return trap("too many bound variables");
+            let idx = f(0);
+            let i = if idx.is_scalar() {
+                idx.unbox()
+            } else {
+                let index: Ref<lean_rt::view::Nat> = typed(idx)?;
+                let Some(i) = index.to_machine::<u32>() else { return trap("too many bound variables"); };
+                i as usize
             };
-            h.elab_held().m.st().bvar(i)
+            if i >= super::boundary::MAX_BVAR_RANGE as usize {
+                return trap("too many bound variables");
+            }
+            h.elab_held().m.st().bvar(i as u32)
         }
         tags::FVAR => {
-            let id = typed::<lean_rt::views::Name>(f(0))?;
+            let id = f(0);
             match h.hs.fvar_of.get(&NameKey::of(id)) {
                 Some(&x) => h.elab_held().m.st().fvar(x),
                 None if h.hs.known_only => return trap(UNKNOWN),
-                None => undeclared_fvar(h, id),
+                None => undeclared_fvar(h, typed::<lean_rt::views::Name>(id)?),
             }
         }
         tags::MVAR => {
-            let id = typed::<lean_rt::views::Name>(f(0))?;
+            let id = f(0);
             match h.hs.metavariable_names.exprs.get(&NameKey::of(id)) {
                 Some(&m) => h.elab_held().m.st().mvar(m),
                 None if h.hs.known_only => return trap(UNKNOWN),
-                None => undeclared_mvar(h, id),
+                None => undeclared_mvar(h, typed::<lean_rt::views::Name>(id)?),
             }
         }
         tags::SORT => {
@@ -1690,7 +1707,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
             h.elab_held().m.st().sort(l)
         }
         tags::CONST => {
-            let n = native_name_ref(h, typed::<lean_rt::views::Name>(f(0))?);
+            let n = native_name_ref(h, f(0));
             let mut us = Vec::new();
             let mut l = f(1);
             while !l.is_scalar() {
@@ -1705,7 +1722,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
             h.elab_held().m.st().app(a, b)
         }
         tags::LAM | tags::FORALL => {
-            let x = native_name_ref(h, typed::<lean_rt::views::Name>(f(0))?);
+            let x = native_name_ref(h, f(0));
             let ty = to_expr_go(h, f(1))?;
             let b = to_expr_go(h, f(2))?;
             let bi = match o.scalar_field::<u8>(3, 8) {
@@ -1717,7 +1734,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
             if t == tags::LAM { h.elab_held().m.st().lam(x, bi, ty, b) } else { h.elab_held().m.st().pi(x, bi, ty, b) }
         }
         tags::LET => {
-            let x = native_name_ref(h, typed::<lean_rt::views::Name>(f(0))?);
+            let x = native_name_ref(h, f(0));
             let ty = to_expr_go(h, f(1))?;
             let v = to_expr_go(h, f(2))?;
             let b = to_expr_go(h, f(3))?;
@@ -1744,13 +1761,21 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
             h.elab_held().m.st().mdata(kv, x)
         }
         tags::PROJ => {
-            let index: Ref<lean_rt::view::Nat> = typed(f(1))?;
-            let s = native_name_ref(h, typed::<lean_rt::views::Name>(f(0))?);
+            let idx = f(1);
+            let s = native_name_ref(h, f(0));
             let y = to_expr_go(h, f(2))?;
             let st = h.elab_held().m.st();
-            let index = match index.to_machine::<u32>() {
-                Some(i) => ProjIndex::Small(i),
-                None => st.ex.proj_index(lean_rt::prims::num::big(index.erase()).to_biguint().unwrap()),
+            let index = if idx.is_scalar() {
+                match u32::try_from(idx.unbox()) {
+                    Ok(i) => ProjIndex::Small(i),
+                    Err(_) => st.ex.proj_index(num_bigint::BigUint::from(idx.unbox())),
+                }
+            } else {
+                let index: Ref<lean_rt::view::Nat> = typed(idx)?;
+                match index.to_machine::<u32>() {
+                    Some(i) => ProjIndex::Small(i),
+                    None => st.ex.proj_index(lean_rt::prims::num::big(index.erase()).to_biguint().unwrap()),
+                }
             };
             st.mk(E::Proj(s, index, y))
         }
@@ -1774,13 +1799,13 @@ fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: Ref) -> R<KV> {
         let val = match v.tag() {
             0 => KVal::Str(v.field(0).str().into()),
             1 => KVal::Bool(v.scalar_field::<u8>(0, 0) != 0),
-            2 => KVal::Name(native_name_ref(h, typed::<lean_rt::views::Name>(v.field(0))?)),
+            2 => KVal::Name(native_name_ref(h, v.field(0))),
             3 => KVal::Nat(lean_rt::prims::num::big(v.field(0)).to_biguint().unwrap()),
             4 => KVal::Int(lean_rt::prims::num::int_big(v.field(0))),
             5 => KVal::Syntax(super::syntax::metadata_syntax(h, v.field(0))?.into()),
             t => return trap(format!("unknown DataValue tag {t}")),
         };
-        es.push((native_name_ref(h, typed::<lean_rt::views::Name>(k)?), val));
+        es.push((native_name_ref(h, k), val));
         l = l.field(1);
     }
     Ok(h.elab_held().m.st().kv(&es))

@@ -339,7 +339,6 @@ impl Objects {
                     if rt.host.hs.images.contains(key) || self.persistent.contains(key) || self.published.contains(o) {
                         continue;
                     }
-                    let o = holder.hold(o);
                     if o.same(prior) && !matches!(o.object_kind(), ObjKind::Task | ObjKind::Promise) {
                         // A shared published subtree may still contain mutable cells.
                         values.insert(key, (Out::Done(o.to_owned()), false));
@@ -451,59 +450,63 @@ impl Objects {
                 };
                 let mut stable = !matches!(node.shape, Shape::Cell { .. } | Shape::Promise | Shape::Extensions);
                 let mut unchanged = true;
-                let mut children: smallvec::SmallVec<[Obj; 4]> = smallvec::SmallVec::new();
                 for &child in &node.children {
-                    let (converted, immutable) = value(child, &values);
-                    stable &= immutable;
-                    unchanged &= child.same(converted.borrow());
-                    children.push(converted);
+                    if child.is_scalar() { continue; }
+                    if let Some((out, immutable)) = values.get(&child.addr()) {
+                        stable &= *immutable;
+                        unchanged &= matches!(out, Out::Done(v) if child.same(v.borrow()));
+                    }
                 }
                 // Immutable nodes need a shell only when a child changes or a cycle needs its address.
                 let compound = matches!(node.shape, Shape::Ctor | Shape::Array | Shape::Closure);
-                if shell.is_none() && !unchanged && compound {
-                    shell = Some(lean_rt::obj::Shell::of(o));
-                }
-                let output = match node.shape {
-                    Shape::Native { function, scalar } => {
-                        use lean_rt::typed::Value;
-                        let args = children.into_iter().map(Value::Obj).chain(scalar.map(Value::Scalar)).collect();
-                        rt.call_ir_values(function, args)?
+                let output = if compound && unchanged && (stable || shell.is_none()) {
+                    o.to_owned()
+                } else {
+                    if shell.is_none() && !unchanged && compound {
+                        shell = Some(lean_rt::obj::Shell::of(o));
                     }
-                    Shape::Cell { value, fun } => {
-                        let mut parts = children.into_iter();
-                        let value = value.then(|| parts.next().expect("a cell's value"));
-                        let fun = fun.then(|| parts.next().expect("a cell's function"));
-                        o.escape_cell(value, fun);
-                        o.to_owned()
-                    }
-                    Shape::Task { convert } => {
-                        let result = children.into_iter().next().expect("a task's result");
-                        if convert {
-                            o.convert_task_result(rt.tasks.owner_id(), result, stable);
-                        } else {
-                            assert!(o.task_result_owned().is_some_and(|r| r.borrow().same(result.borrow())), "a shared task's result has lasting children");
+                    let children: smallvec::SmallVec<[Obj; 4]> = node.children.iter().map(|&child| value(child, &values).0).collect();
+                    match node.shape {
+                        Shape::Native { function, scalar } => {
+                            use lean_rt::typed::Value;
+                            let args = children.into_iter().map(Value::Obj).chain(scalar.map(Value::Scalar)).collect();
+                            rt.call_ir_values(function, args)?
                         }
-                        o.to_owned()
+                        Shape::Cell { value, fun } => {
+                            let mut parts = children.into_iter();
+                            let value = value.then(|| parts.next().expect("a cell's value"));
+                            let fun = fun.then(|| parts.next().expect("a cell's function"));
+                            o.escape_cell(value, fun);
+                            o.to_owned()
+                        }
+                        Shape::Task { convert } => {
+                            let result = children.into_iter().next().expect("a task's result");
+                            if convert {
+                                o.convert_task_result(rt.tasks.owner_id(), result, stable);
+                            } else {
+                                assert!(o.task_result_owned().is_some_and(|r| r.borrow().same(result.borrow())), "a shared task's result has lasting children");
+                            }
+                            o.to_owned()
+                        }
+                        Shape::Promise => o.to_owned(),
+                        Shape::Extensions => {
+                            super::super::env::own_extension_version(rt, self, o)?;
+                            o.to_owned()
+                        }
+                        Shape::Ctor | Shape::Array | Shape::Closure => {
+                            let mut shell = shell.expect("a changed compound's shell");
+                            for (i, child) in children.into_iter().enumerate() { shell.set(i, child); }
+                            shell.finish()
+                        }
+                        Shape::Plain => unreachable!("an atomic object has no changed children"),
                     }
-                    Shape::Promise => o.to_owned(),
-                    Shape::Extensions => {
-                        super::super::env::own_extension_version(rt, self, o)?;
-                        o.to_owned()
-                    }
-                    _ if unchanged && (stable || shell.is_none()) => o.to_owned(),
-                    Shape::Ctor | Shape::Array | Shape::Closure => {
-                        let mut shell = shell.expect("a changed compound's shell");
-                        for (i, child) in children.into_iter().enumerate() { shell.set(i, child); }
-                        shell.finish()
-                    }
-                    Shape::Plain => unreachable!("an atomic object has no changed children"),
                 };
                 let rc = o.ref_count();
                 let out = output.borrow();
                 if stable && o.same(out) && rc == 0 {
                     self.persistent.insert(key);
                 } else if stable && PUBLISH && compound {
-                    let shared = if o.same(out) { rc > 3 || rc < 0 } else { rc > 2 || rc < 0 };
+                    let shared = if o.same(out) { rc > 2 || rc < 0 } else { rc > 1 || rc < 0 };
                     if o.same(root) || shared {
                         self.published.retain(out);
                     }

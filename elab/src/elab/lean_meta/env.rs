@@ -3740,10 +3740,16 @@ fn find_constant<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> R<O
 lean_rt::prim! {
     /// `Environment.find? (env) (n) (skipRealize)`.
     fn find[C: Core](rt: H<C>, env: Obj, name: Obj, skip_realize: u8) -> Obj {
-        let checked_env = Env::of(env.borrow())?;
-        if !checked_env.engine() {
-            return rt.fallback_fn((env, name, skip_realize));
-        }
+        let checked_env = match rt.host.exts.checked_env.as_ref().and_then(|c| Env::of_checked(env.borrow(), c)) {
+            Some(checked) => checked,
+            None => {
+                let checked = Env::of(env.borrow())?;
+                if !checked.engine() {
+                    return rt.fallback_fn((env, name, skip_realize));
+                }
+                checked
+            }
+        };
         find_constant(rt, checked_env, name.borrow())
     }
 }
@@ -3773,7 +3779,7 @@ lean_rt::prim! {
             }))?
         };
         if let Some(checked) = checked { return Ok(checked); }
-        find_constant(rt, Env::of(env)?, name)
+        find_constant(rt, checked_env, name)
     }
 }
 /// The `ConstantVal` of a `ConstantInfo` (borrowed).
@@ -4029,7 +4035,7 @@ fn environment_contains_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'
             let e = rt.elab();
             return Ok((e.realization_of(n).is_some() && e.reserved_name(n).is_some()) as u64);
         }
-        contains_in(rt, Env::of(env.get())?, name)
+        contains_in(rt, env, name)
     })
 }
 /// Whether the current branch has constant `name` (borrowed): not one an earlier declaration's asynchronous proof
