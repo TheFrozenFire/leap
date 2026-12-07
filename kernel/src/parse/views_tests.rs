@@ -1436,7 +1436,7 @@ fn an_inductive_check_resolves_spellings_in_its_view() {
     let mut and = 0;
     module(&mut input, 2, &[0], |input| {
         and = and_type(input)?;
-        assert_eq!(input.checks.verdict_known().and, Some(and), "a block sees its own provisional row");
+        assert_eq!(input.package_verdicts.0.and, Some(and), "a block sees its own provisional row");
         Ok(())
     })
     .unwrap();
@@ -1458,7 +1458,7 @@ fn an_inductive_check_resolves_spellings_in_its_view() {
         input.flush()?;
         let context = input.context();
         assert_eq!(context.known().and, None);
-        assert_eq!(input.checks.verdict_known(), context.known());
+        assert_eq!(input.package_verdicts.0, context.known());
         Ok(())
     })
     .unwrap();

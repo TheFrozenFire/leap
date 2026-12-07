@@ -10,6 +10,7 @@ IN=export.ndjson KERNEL_THREADS=4 ./run.sh          # check an export
 cargo test --release                                # unit tests
 python3 tests/regress.py                            # regression oracle
 python3 tests/threads.py                            # same output with one checking thread and several
+(cd .. && REMOTE_VM=ID bench/remote/remote-run bench/kernel-arena/ab.sh OUT)   # speed A/B against main, on a VM
 VERUS=path/to/verus python3 verification/check_formal.py   # Verus proofs
 ```
 
