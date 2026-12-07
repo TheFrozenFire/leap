@@ -221,7 +221,7 @@ theorem recursive_argument_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → 
           obtain ⟨added, hadded⟩ := hqR.locals
           refine ⟨added, ?_⟩
           rw [hadded]; change ck2.en.locals.val ++ _ = _; rw [hloc2]; simp
-        have hxv : x.val = ck.en.locals.val.length := by rw [hxlen]; try rfl
+        have hxv : x.val = ck.en.locals.val.length := by rw [hxlen]
         have hl3 : (({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en.locals.val.length) =
             ck.en.locals.val.length + 1 := by
           change ck2.en.locals.val.length = _; rw [hloc2]; simp
@@ -427,7 +427,7 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
         have hlt3 : e2.val < arenaLen t3.scope.nodes := by
           obtain ⟨_, hc⟩ := rawTermDenotes_cell hsubraw
           exact arenaCell_some_lt hok3.terms.nodesWF hc
-        have hxv : x.val = ck.en.locals.val.length := by rw [hxlen]; try rfl
+        have hxv : x.val = ck.en.locals.val.length := by rw [hxlen]
         -- the scoped locals after the peel
         have hFlt1 : ∀ i, F i → i < ck.en.locals.val.length := fun i hi => by have := hFlt i hi; omega
         have hA1s : RawScoped ck.en.t.scope.nodes a1 F :=
