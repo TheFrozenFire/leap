@@ -25,7 +25,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(here.parent))
 from passes import passes
 from performance import (PERFORMANCE_ITEMS, PROJECT_METRIC, comparable_projects, full_changes,
-                         full_projects, project_changes, regression, stock_costs)
+                         full_projects, project_changes, regression)
 
 out = Path(sys.argv[1]).resolve()
 repo = here.parent.parent
@@ -104,11 +104,10 @@ def passing_again():
         if rev != head and subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', head, rev]).returncode == 0:
             ok = set((d / 'passes.txt').read_text().splitlines())
             if any(i.split(' ', 1)[0] in PERFORMANCE_ITEMS for i in reps):
-                costs = stock_costs(repo, prev, rev)
                 ok.update(c.item for c in project_changes(prior_performance, d / 'performance',
-                                                          comparable_projects(previous, d), costs) if not regression(c))
+                                                          comparable_projects(previous, d)) if not regression(c))
                 same_cpu = {p for p, matches in full_projects(previous, d).items() if matches}
-                ok.update(c.item for c in full_changes(previous, d, same_cpu, costs) if not regression(c))
+                ok.update(c.item for c in full_changes(previous, d, same_cpu) if not regression(c))
             if all(i in ok for i in reps):
                 return d.name
     return None
@@ -212,11 +211,10 @@ def probe(commit, group, slot):
     bad = {i for i in group if i not in performance and i not in ok and i not in unobserved}
     changes = {}
     if performance:
-        costs = stock_costs(repo, prev, commit)
         full = {i.split()[1] for i in performance if i.split()[0] in PROJECT_METRIC}
         guards = {i.split()[1] for i in performance if i.split()[0] not in PROJECT_METRIC}
-        changes = {c.item: c for c in project_changes(d / 'reference' / 'performance', d / 'performance', guards, costs)}
-        changes.update((c.item, c) for c in full_changes(d / 'reference', d, full, costs))
+        changes = {c.item: c for c in project_changes(d / 'reference' / 'performance', d / 'performance', guards)}
+        changes.update((c.item, c) for c in full_changes(d / 'reference', d, full))
         measured.update(((commit, i), c) for i, c in changes.items())
         bad.update(i for i in performance & changes.keys() if slowed(commit, i))
     return bad, True, (performance - changes.keys()) | unobserved
