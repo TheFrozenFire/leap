@@ -121,8 +121,7 @@ impl Images {
     /// roots' names, which therefore live for the process.
     pub fn imported(search: Vec<PathBuf>, roots: &[Ref<'static, crate::views::Name>], provided: &mut dyn FnMut(&str) -> Option<Provided>) -> Result<Self, region::Error> {
         let mut images = Self::new(search);
-        let roots: Vec<O> = roots.iter().map(|r| r.raw()).collect();
-        let modules = images.read_imports(&roots, provided)?;
+        let modules = images.read_imports(roots, provided)?;
         let mapped = Arc::get_mut(&mut images.mapped).expect("unpublished images");
         *mapped.generation.get_mut() += modules.len();
         mapped.modules = modules;
@@ -226,12 +225,12 @@ impl Images {
     /// its private `.olean` part, but for a module whose `.olean` parts are provided and whose IR is the search path's,
     /// that IR's own image. The loader reads its initializers and exports from them, so that their names are the
     /// loaded IR's, while elaboration reads the provided parts.
-    pub fn ir_extension_entries(&self, ext: &str) -> Result<Vec<(usize, O)>, region::Error> {
+    pub fn ir_extension_entries(&self, ext: &str) -> Result<Vec<(usize, Ref<'static>)>, region::Error> {
         self.ir_extension_entries_range(ext, 0..self.modules().len())
     }
 
     /// Like [`Images::ir_extension_entries`], restricted to modules in `range`.
-    pub fn ir_extension_entries_range(&self, ext: &str, range: std::ops::Range<usize>) -> Result<Vec<(usize, O)>, region::Error> {
+    pub fn ir_extension_entries_range(&self, ext: &str, range: std::ops::Range<usize>) -> Result<Vec<(usize, Ref<'static>)>, region::Error> {
         if let Some(dir) = self.mapped.entries.get()
             && self.modules()[range.clone()].iter().all(|m| m.ir_provided)
         {
@@ -239,7 +238,7 @@ impl Images {
             if let Some(rows) = dir.0.get(ext) {
                 for &(i, [_, private]) in rows {
                     if range.contains(&i) && let Some(private) = private {
-                        out.push((i, private.get().raw()));
+                        out.push((i, private.get()));
                     }
                 }
             }
@@ -271,7 +270,7 @@ impl Images {
                 }
             });
             if let Some(es) = found {
-                out.push((i, es.raw()));
+                out.push((i, es));
             }
         }
         Ok(out)
@@ -281,8 +280,8 @@ impl Images {
     pub fn index_entries<'a>(entries: Ref<'a>) -> FxHashMap<String, Ref<'a>> {
         let mut index = FxHashMap::default();
         for pair in (0..entries.array_size()).map(|i| entries.array_get(i)) {
-            // SAFETY: an entry's first component is its extension's name.
-            index.entry(crate::name::to_string(unsafe { pair.field(0).cast() })).or_insert_with(|| pair.field(1));
+            let name = pair.field(0).downcast::<crate::views::Name>().expect("extension name");
+            index.entry(crate::name::to_string(name)).or_insert_with(|| pair.field(1));
         }
         index
     }
@@ -325,26 +324,25 @@ impl Images {
 
     /// Load the IR of `roots` and everything they import, in import order (dependencies first), a module `provided`
     /// gives taken from it.
-    fn read_imports(&self, roots: &[O], provided: &mut dyn FnMut(&str) -> Option<Provided>) -> Result<Vec<Module>, region::Error> {
+    fn read_imports(&self, roots: &[Ref<'static, crate::views::Name>], provided: &mut dyn FnMut(&str) -> Option<Provided>) -> Result<Vec<Module>, region::Error> {
         let mut modules = Vec::new();
         let mut seen = rustc_hash::FxHashSet::default();
         // Depth-first, post-order, with an explicit stack: (module, its image, next import index).
         type Image = (Region, Option<Region>, PathBuf, Option<([Region; 3], Option<[Region; 3]>, bool)>);
-        let mut stack: Vec<(O, Option<Image>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
+        let mut stack: Vec<(Ref<'static, crate::views::Name>, Option<Image>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
         while let Some((n, img, next)) = stack.pop() {
             let (ir, ir_sig, path, olean) = match img {
                 Some(x) => x,
                 None => {
-                    if !seen.insert(NameKey(n)) {
+                    if !seen.insert(NameKey::of(n)) {
                         continue;
                     }
-                    let given = provided(&name_string(n));
+                    let given = provided(&crate::name::to_string(n));
                     let (ir, ir_sig, path) = match given.as_ref().and_then(|p| p.ir.map(|ir| (ir, p.path.clone()))) {
                         Some((ir, path)) => (ir, None, path),
                         None => {
-                            // SAFETY: a module name, which the caller or the importing module's image keeps.
-                            let Some(path) = self.locate(unsafe { Ref::from_raw(n).cast() }) else {
-                                return Err(region::Error::Format(format!("module {} not found", name_string(n))));
+                            let Some(path) = self.locate(n) else {
+                                return Err(region::Error::Format(format!("module {} not found", crate::name::to_string(n))));
                             };
                             // A module of the module system has its IR in `.ir`; others in their only `.olean`.
                             let ir_path = path.with_extension("ir");
@@ -359,23 +357,22 @@ impl Images {
                     (ir, ir_sig, path, given.map(|p| (p.olean, p.cold_olean, p.ir.is_some())))
                 }
             };
-            // SAFETY: the module's IR image root, its `ModuleData`, which the image keeps.
-            let imports = unsafe { Ref::from_raw(ir.root) }.field(module_data::IMPORTS);
+            let imports = ir.root().field(module_data::IMPORTS);
             let next_import = (next..imports.array_size()).find_map(|i| {
-                let m = imports.array_get(i).field(0).raw();
-                (!seen.contains(&NameKey(m))).then_some((i + 1, m))
+                let m = imports.array_get(i).field(0);
+                (!seen.contains(&NameKey::of(m))).then(|| (i + 1, m.downcast::<crate::views::Name>().expect("import module name")))
             });
             if let Some((next, m)) = next_import {
                 stack.push((n, Some((ir, ir_sig, path, olean)), next));
                 stack.push((m, None, 0));
             } else {
-                mark_persistent(n);
+                let n = n.lasting();
                 let ir_provided = olean.is_none_or(|(_, _, provided)| provided);
                 let (olean, cold_olean) = match olean {
                     Some((parts, cold, _)) => (OnceLock::from(parts), cold),
                     None => (OnceLock::new(), None),
                 };
-                modules.push(Module { name: n, ir, ir_sig, olean, cold_olean, path, ir_olean: OnceLock::new(), ir_provided });
+                modules.push(Module { name: n.raw(), ir, ir_sig, olean, cold_olean, path, ir_olean: OnceLock::new(), ir_provided });
             }
         }
         Ok(modules)
@@ -384,14 +381,14 @@ impl Images {
     /// The entries of extension `ext` in module `m`'s image root (`ModuleData.entries`).
     pub fn entries<'a>(root: Ref<'a>, ext: &str) -> Option<Ref<'a>> {
         let es = root.field(module_data::ENTRIES);
-        // SAFETY: an entry's first component is its extension's name.
-        (0..es.array_size()).map(|i| es.array_get(i)).find(|p| crate::name::to_string(unsafe { p.field(0).cast() }) == ext).map(|p| p.field(1))
+        (0..es.array_size()).map(|i| es.array_get(i))
+            .find(|p| p.field(0).downcast::<crate::views::Name>().is_ok_and(|n| crate::name::to_string(n) == ext))
+            .map(|p| p.field(1))
     }
 
     /// Module `m`'s IR declarations (`Lean.IR.declMapExt`'s entries), which its mapped image holds.
-    pub fn ir_decls(m: &Module) -> Option<Ref<'_, crate::view::Array<crate::views::IrDecl>>> {
-        // SAFETY: an IR image's `declMapExt` entries are its `Lean.IR.Decl`s, which live while the module's image is
-        // mapped, as long as `m` is borrowed.
+    pub fn ir_decls(m: &Module) -> Option<Ref<'static, crate::view::Array<crate::views::IrDecl>>> {
+        // SAFETY: an IR image's `declMapExt` entries are its `Lean.IR.Decl`s, which live for the process.
         Self::entries(m.ir.root(), "Lean.IR.declMapExt").map(|e| unsafe { e.cast() })
     }
 

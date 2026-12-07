@@ -111,7 +111,7 @@ mod tests {
             if let Some(ds) = Images::ir_decls(&im.modules()[i]) {
                 for d in ds.iter() {
                     let h = lean_rt::ir::decode_head(d);
-                    let name = name_string(h.name());
+                    let name = lean_rt::name::to_string(h.name());
                     if let Some(syms) = &h.ext {
                         externs.insert(name.clone(), syms.clone());
                     }

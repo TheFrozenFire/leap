@@ -4427,7 +4427,7 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> Option<usize> {
     if let Some(&i) = rt.host.exts.extra_owners.get(&NameKey::of(n)) { return Some(i); }
     let id = rt.find_name(n.downcast::<lean::Name>().ok()?)? as usize;
     let fun = &rt.fns[id];
-    let (name, declaration) = (fun.name, fun.head.as_ref()?.source() as usize);
+    let (name, declaration) = (fun.name, fun.head.as_ref()?.source_addr());
     if rt.host.exts.ir_regions.is_empty() {
         let mut regions: Vec<_> = rt.host.im.modules().iter().enumerate()
             .flat_map(|(i, m)| [Some(m.ir), m.ir_sig].into_iter().flatten().map(move |r| (r.begin, r.begin + r.size, i)))

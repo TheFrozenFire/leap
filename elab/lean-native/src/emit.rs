@@ -16,11 +16,11 @@
 //! load, since another thread may change a shared count;
 //! writes of a positive count stay plain, the owning thread's alone.
 use lean_rt::ir::*;
-use lean_rt::name::{NameKey, name_string};
-use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_image_slot_name, encode_name, encode_raw_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
+use lean_rt::name::{NameKey, to_string as name_string};
+use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_image_slot_name, encode_name, encode_slot_name_of, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
 use lean_rt::layout;
 use lean_rt::obj::*;
-use lean_rt::views::IrDecl;
+use lean_rt::views::{IrDecl, Name};
 use lean_rt::prog::{Bi, builtin};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt::Write;
@@ -65,7 +65,7 @@ const MAX_SMALL_NAT: u64 = (usize::MAX >> 1) as u64;
 
 /// A callee of the module.
 struct Slot {
-    name: O,
+    name: Obj<Name>,
     /// The arguments of its full applications, when it has any (its stub's arity).
     arity: Option<usize>,
 }
@@ -77,13 +77,15 @@ struct Slots {
 }
 
 impl Resolve for Slots {
-    fn fun(&mut self, name: O) -> u32 {
-        if let Some(&k) = self.by_name.get(&NameKey(name)) {
+    fn fun(&mut self, name: Ref<'_, Name>) -> u32 {
+        if let Some(&k) = self.by_name.get(&NameKey::of(name)) {
             return k;
         }
         let k = self.slots.len() as u32;
-        self.slots.push(Slot { name, arity: None });
-        self.by_name.insert(NameKey(name), k);
+        let owned = name.to_owned();
+        let key = NameKey::of(owned.borrow());
+        self.slots.push(Slot { name: owned, arity: None });
+        self.by_name.insert(key, k);
         k
     }
 }
@@ -1359,7 +1361,7 @@ impl Fun<'_> {
                 && i + 1 == n
                 && returned == Some(*x)
                 && !ys.is_empty()
-                && inline_form(&name_string(self.slots[*g as usize].name), ys.len()).is_none()
+                && inline_form(&name_string(self.slots[*g as usize].name.borrow()), ys.len()).is_none()
             {
                 let vs: Vec<String> = ys.iter().map(|a| self.arg(a)).collect();
                 if *g == self.me {
@@ -1531,7 +1533,7 @@ impl Fun<'_> {
                     return self.constant(*g);
                 }
                 let vs: Vec<String> = ys.iter().map(|a| self.arg(a)).collect();
-                let name = name_string(self.slots[*g as usize].name);
+                let name = name_string(self.slots[*g as usize].name.borrow());
                 if let Some(form) = inline_form(&name, ys.len()) {
                     if let Some(rule) = form.rule() && !self.prims.iter().any(|p| p.0 == name) { self.prims.push((name, rule)); }
                     return match form {
@@ -1657,7 +1659,7 @@ impl Fun<'_> {
             }
             Term::Case(tid, x, ty, alts) => {
                 let v = self.rd(*x);
-                let plain = ty.is_obj() && !HOST_CASED.contains(&name_string(*tid).as_str());
+                let plain = ty.is_obj() && !HOST_CASED.contains(&name_string(tid.borrow()).as_str());
                 let tg = if !ty.is_obj() { v.clone() } else if plain { self.plain_tag(&v) } else { self.obj_tag(&v) };
                 // The first alternative in order that covers a tag, as the interpreter picks it.
                 let mut assigned: Vec<(u32, usize)> = Vec::new();
@@ -1865,7 +1867,7 @@ pub fn emit_module(name: Ref<'_, lean_rt::views::Name>, image_hash: &[u8; 32], s
                 && !ys.is_empty()
             {
                 let s = &mut slots[*g as usize];
-                assert!(s.arity.is_none_or(|a| a == ys.len()), "{} applied to {} and {:?} arguments", name_string(s.name), ys.len(), s.arity);
+                assert!(s.arity.is_none_or(|a| a == ys.len()), "{} applied to {} and {:?} arguments", name_string(s.name.borrow()), ys.len(), s.arity);
                 s.arity = Some(ys.len());
             }
         }
@@ -1904,7 +1906,7 @@ pub fn emit_module(name: Ref<'_, lean_rt::views::Name>, image_hash: &[u8; 32], s
     for (k, s) in slots.slots.iter().enumerate() {
         let k = k as u32;
         if direct.contains_key(&k) { continue; }
-        let n = name_string(s.name);
+        let n = name_string(s.name.borrow());
         if let Some(&arity) = layout.exported.get(&n) && s.arity == Some(arity) {
             let sym = direct_symbol(&n, layout);
             externs.push((sym.clone(), arity));
@@ -2004,7 +2006,7 @@ pub fn emit_module(name: Ref<'_, lean_rt::views::Name>, image_hash: &[u8; 32], s
         for (g, bytes) in MSGS.with(|m| std::mem::take(&mut *m.borrow_mut())) {
             let _ = writeln!(out, "{g} = private unnamed_addr constant [{} x i8] c\"{}\"", bytes.len(), bytes_lit(&bytes));
         }
-        funs.push((sym_name, sym, off, head.params.len(), head.name()));
+        funs.push((sym_name, sym, off, head.params.len(), head.name().to_owned()));
     }
     // The interpreter's entries, one for each arity: the context, the function's code and a pointer to the arguments.
     let arities: std::collections::BTreeSet<usize> = funs.iter().map(|f| f.3).collect();
@@ -2021,7 +2023,7 @@ pub fn emit_module(name: Ref<'_, lean_rt::views::Name>, image_hash: &[u8; 32], s
         arities.insert(n);
         let params: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
         let _ = writeln!(out, "define private tailcc i64 {}(ptr %ctx{params}) nounwind {{\n  %r = tail call tailcc i64 @stub.{n}(ptr %ctx{params}, i64 {}, ptr @slot.name.{k})\n  ret i64 %r\n}}\n",
-            symbol_of(&name_string(s.name), "#stub"), SLOT_WORDS * k);
+            symbol_of(&name_string(s.name.borrow()), "#stub"), SLOT_WORDS * k);
     }
     for n in arities {
         let params: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
@@ -2042,8 +2044,8 @@ pub fn emit_module(name: Ref<'_, lean_rt::views::Name>, image_hash: &[u8; 32], s
     cstr(&mut out, "mod.hash", image_hash, "lean_load");
     for (k, s) in slots.slots.iter().enumerate() {
         // A name in the module's image is read there.
-        let at = (s.name as usize).wrapping_sub(image.0);
-        let bytes = if at < image.1 { encode_image_slot_name(at as u64) } else { encode_slot_name(s.name) };
+        let at = s.name.borrow().addr().wrapping_sub(image.0);
+        let bytes = if at < image.1 { encode_image_slot_name(at as u64) } else { encode_slot_name_of(s.name.borrow()) };
         cstr(&mut out, &format!("slot.name.{k}"), &bytes, "lean_lazy");
     }
     for (j, (kind, s)) in lits.items.iter().enumerate() {
@@ -2058,7 +2060,7 @@ pub fn emit_module(name: Ref<'_, lean_rt::views::Name>, image_hash: &[u8; 32], s
     let nf = funs.len();
     if matches!(source, Source::Declarations) {
         for (i, f) in funs.iter().enumerate() {
-            cstr(&mut out, &format!("fun.name.{i}"), &encode_raw_name(f.4), "lean_load");
+            cstr(&mut out, &format!("fun.name.{i}"), &encode_name(f.4.borrow()), "lean_load");
         }
     }
     let rel32 = |target: &str, at: String| format!("i32 trunc (i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {at} to i64)) to i32)");
@@ -2071,7 +2073,7 @@ pub fn emit_module(name: Ref<'_, lean_rt::views::Name>, image_hash: &[u8; 32], s
     }).collect();
     let _ = writeln!(out, "@funs = private constant [{nf} x {fty}] [{}], section \"lean_load\"", fun_entries.join(", "));
     let stubs: Vec<String> = slots.slots.iter().enumerate().map(|(k, s)| if s.arity.is_some() {
-        rel(&symbol_of(&name_string(s.name), "#stub"), format!("getelementptr ([{nslots} x i64], ptr @slot.stubs, i64 0, i64 {k})"))
+        rel(&symbol_of(&name_string(s.name.borrow()), "#stub"), format!("getelementptr ([{nslots} x i64], ptr @slot.stubs, i64 0, i64 {k})"))
     } else { "i64 0".into() }).collect();
     let _ = writeln!(out, "@slot.stubs = private constant [{nslots} x i64] [{}], section \"lean_lazy\"", stubs.join(", "));
     let nl = lits.items.len();
@@ -2117,7 +2119,7 @@ pub fn emit_index(symbols: &[String]) -> String {
 pub fn emit_exports(decls: &[Ref<'_, IrDecl>], exports: &[(Ref<'_, lean_rt::views::Name>, String)]) -> Result<String, String> {
     let heads: FxHashMap<NameKey, DeclHead> = decls.iter().map(|&d| {
         let h = decode_head(d);
-        (NameKey(h.name()), h)
+        (NameKey::of(h.name()), h)
     }).collect();
     let c_ty = |t: Ty| match t {
         Ty::U8 => Ok("i8"), Ty::U16 => Ok("i16"), Ty::U32 => Ok("i32"), Ty::Float => Ok("double"), Ty::Float32 => Ok("float"),

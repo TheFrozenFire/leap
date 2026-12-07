@@ -961,15 +961,16 @@ impl<H: Host> Rt<H> {
             let f = &self.fns[id];
             if id < imported {
                 let Some(changed) = self.fns.changed.get(&(id as u32)).map(Box::as_ref) else { continue };
-                let source = |f: &Fun<H>| f.head.as_ref().map(|h| h.source() as usize);
+                let source = |f: &Fun<H>| f.head.as_ref().map(Head::source_addr);
                 if source(changed) == source(&self.fns.imported.fns[id]) { continue; }
             }
-            match f.head.as_ref().map(|h| h.source()) {
-                Some(decl) if !is_scalar(decl) => {
+            match f.head.as_ref().and_then(Head::source) {
+                Some(decl) => {
                     // Shared between threads before the reference the packet takes, so that its counts are atomic.
-                    crate::obj::mark_mt(decl);
-                    inc(decl);
-                    local.decls.push((id as u32, f.name, decl));
+                    decl.mark_mt();
+                    let raw = decl.raw();
+                    inc(raw);
+                    local.decls.push((id as u32, f.name, raw));
                 }
                 _ if matches!(f.kind, Kind::Prim(..)) => local.registered.push((id as u32, f.name)),
                 _ => local.refused.push((id as u32, f.name)),
@@ -1288,14 +1289,17 @@ impl<H: Host> Rt<H> {
         // `fun_id` resolves the registered implementation even before a declaration is available.
         // Runtime primitives apply to externs; host replacements apply to both externs and IR.
         if !f.host && unsafe { tag(d) } == 0 { f.kind = Kind::Ir; }
-        f.head = Some(unsafe { if is_persistent(d) { Head::from_image(d) } else { Head::new(d) } });
+        f.head = Some(unsafe {
+            let r: Ref<'static, crate::views::IrDecl> = Ref::from_raw(d).cast();
+            if is_persistent(d) { Head::from_image(r) } else { Head::new(r.to_owned()) }
+        });
         if let Kind::Prim(_, Own::Typed(sig)) = f.kind
             && let Err(e) = sig.check(f.head.as_ref().unwrap())
         {
             self.signature_errors.push(format!("primitive {}: {e}", name_of(name).to_string()));
         }
         self.native_for_added(id, d);
-        self.learn_decl(id, d);
+        self.learn_decl(id, d as usize);
     }
 
     /// Install `d` (a `Lean.IR.Decl`) in place of the declaration of the same name, its decoded code and constant
@@ -1546,8 +1550,8 @@ impl<H: Host> Rt<H> {
         }
         struct Res<'a, H: Host>(&'a mut Rt<H>, Vec<u32>);
         impl<H: Host> Resolve for Res<'_, H> {
-            fn fun(&mut self, name: O) -> u32 {
-                let g = self.0.fun_id(name);
+            fn fun(&mut self, name: Ref<'_, crate::views::Name>) -> u32 {
+                let g = self.0.fun_id_of(name);
                 self.1.push(g);
                 g
             }
@@ -1618,8 +1622,8 @@ impl<H: Host> Rt<H> {
         }
         struct Res<'a, H: Host>(&'a mut Rt<H>);
         impl<H: Host> Resolve for Res<'_, H> {
-            fn fun(&mut self, name: O) -> u32 {
-                self.0.fun_id(name)
+            fn fun(&mut self, name: Ref<'_, crate::views::Name>) -> u32 {
+                self.0.fun_id_of(name)
             }
         }
         let head = self.fns[g as usize].head.as_ref().unwrap().clone();
@@ -3305,7 +3309,7 @@ mod tests {
                         ],
                         term: Box::new(Term::Ret(Arg::Var(8))),
                     },
-                }], body: Block { instrs: vec![], term: Box::new(Term::Case(bx(0), 0, Ty::U64, alts)) } };
+                }], body: Block { instrs: vec![], term: Box::new(Term::Case(Obj::<crate::views::Name>::anonymous_impl(), 0, Ty::U64, alts)) } };
                 let p = Box::leak(Box::new(flatten(f, code, &|_| None)));
                 match arity {
                     0 => assert!(p.ops.iter().any(|op| matches!(op, Op::Jump { .. }))),
@@ -3702,7 +3706,7 @@ mod tests {
                 d
             }
         }
-        let source = |rt: &Rt<TestHost>, f: u32| rt.fns[f as usize].head.as_ref().unwrap().source();
+        let source = |rt: &Rt<TestHost>, f: u32| rt.fns[f as usize].head.as_ref().unwrap().source().unwrap().raw();
         let mut owner = Rt::new(TestHost);
         owner.add_decl(extern_decl("Local.imported"));
         owner.fns.finish_imports();
@@ -4079,7 +4083,7 @@ mod tests {
         })).collect();
         let f = named(&mut rt, "literal_branches");
         let code = Code { params: vec![0], nvars: 6, jps: vec![], body: Block {
-            instrs: vec![], term: Box::new(Term::Case(bx(0), 0, Ty::U8, alts)),
+            instrs: vec![], term: Box::new(Term::Case(Obj::<crate::views::Name>::anonymous_impl(), 0, Ty::U8, alts)),
         }};
         let p = flatten(f, code, &|_| None);
         assert_eq!(std::mem::size_of::<Op>(), 32);
@@ -4166,7 +4170,7 @@ mod tests {
                 if default_first { alts.reverse(); }
                 let code = Code { params: vec![0], nvars: 3, jps: vec![], body: Block {
                     instrs: vec![Instr::VDecl(1, Ty::U8, Expr::IsShared(0))],
-                    term: Box::new(Term::Case(bx(0), 1, Ty::U8, alts)),
+                    term: Box::new(Term::Case(Obj::<crate::views::Name>::anonymous_impl(), 1, Ty::U8, alts)),
                 } };
                 let p = Box::leak(Box::new(flatten(f, code, &|_| None)));
                 assert!(matches!(p.ops[0], Op::SharedCase { .. }));
@@ -4201,7 +4205,7 @@ mod tests {
                 params: vec![0, 1], nvars: 3,
                 body: Block {
                     instrs: vec![Instr::VDecl(2, Ty::U8, Expr::Fap(cmp, vec![Arg::Var(0), Arg::Var(1)]))],
-                    term: Box::new(Term::Case(bx(0), 2, Ty::U8, vec![
+                    term: Box::new(Term::Case(Obj::<crate::views::Name>::anonymous_impl(), 2, Ty::U8, vec![
                         (Some(explicit), false, Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(2))) }),
                         (None, false, Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(0))) }),
                     ])),
@@ -5049,7 +5053,7 @@ mod tests {
                         else { alternatives.push((None, false, ret(22))); }
                     }
                     let code = Code { params: vec![0], nvars: 2, jps: vec![], body: Block {
-                        instrs: vec![], term: Box::new(Term::Case(bx(0), 0,
+                        instrs: vec![], term: Box::new(Term::Case(Obj::<crate::views::Name>::anonymous_impl(), 0,
                             if object { Ty::TObject } else { Ty::U8 }, alternatives)),
                     }};
                     let p = Box::leak(Box::new(flatten(f, code, &|_| None)));

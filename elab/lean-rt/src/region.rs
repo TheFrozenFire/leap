@@ -51,6 +51,14 @@ impl Region {
     pub fn decode_ref(&self, rel: usize) -> Option<crate::obj::Ref<'static>> {
         decode_ptr(self, rel).map(|p| unsafe { crate::obj::Ref::from_raw(p) })
     }
+    /// Borrow the permanent image object at byte `offset` within this region (at least `min_bytes` wide).
+    pub fn object_at(&self, offset: usize, min_bytes: usize) -> Option<crate::obj::Ref<'static>> {
+        if offset < 96 || offset % 8 != 0 || offset.checked_add(min_bytes)? > self.size {
+            return None;
+        }
+        // SAFETY: `(self.begin + offset)` is an aligned object inside permanent mapped region `self`.
+        Some(unsafe { crate::obj::Ref::from_raw(std::ptr::with_exposed_provenance_mut(self.begin + offset)) })
+    }
 }
 
 /// A region `CompactedRegion.read` mapped, which `CompactedRegion.free` unmaps (Lean's contract: nothing points into it

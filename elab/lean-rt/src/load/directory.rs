@@ -93,13 +93,12 @@ impl Regions {
         (offset < r.size).then_some(Location { region: region.try_into().ok()?, offset: offset as u64 })
     }
 
-    fn resolve(&self, loc: &Location) -> Option<O> {
-        if loc.region == u32::MAX { return (loc.offset == 1).then_some(bx(0)); }
+    fn resolve(&self, loc: &Location) -> Option<Ref<'static>> {
+        if loc.region == u32::MAX { return (loc.offset == 1).then_some(Ref::scalar(0)); }
         let r = self.ordered.get(loc.region as usize)?;
         let offset = usize::try_from(loc.offset).ok()?;
         // A declaration or a name follows the image header and has at least one object field.
-        if offset < 96 || offset % 8 != 0 || offset.checked_add(16)? > r.size { return None; }
-        Some((r.begin + offset) as O)
+        r.object_at(offset, 16)
     }
 }
 
@@ -237,9 +236,9 @@ impl Cache {
         let mut row_sig_offsets = Vec::with_capacity(n);
         for Row { name, declaration, binding, signature, name_hash } in dir.rows {
             let (Some(name), Some(source)) = (regions.resolve(&name), regions.resolve(&declaration)) else { return Ok(None) };
-            if is_scalar(source) { return Ok(None); }
-            // SAFETY: a mapped image's name, which outlives the interpreter.
-            let name: Ref<'static, crate::views::Name> = unsafe { Ref::from_raw(name).cast() };
+            if source.is_scalar() { return Ok(None); }
+            // SAFETY: validated locations of a mapped image's `Name` and `IrDecl`, without faulting their pages.
+            let (name, source): (Ref<'static, crate::views::Name>, Ref<'static, crate::views::IrDecl>) = unsafe { (name.cast(), source.cast()) };
             let (kind, host) = match binding {
                 Binding::Ir => (Kind::Ir, false),
                 Binding::Missing => (Kind::Missing, false),
@@ -249,8 +248,8 @@ impl Cache {
                 Binding::Alias(_) | Binding::Expand(_) => return Ok(None),
             };
             // These immutable mappings outlive the interpreter.
-            let packed = signatures[signature as usize..].as_ptr();
-            functions.push(Fun::new(name, Some(unsafe { Head::from_image_packed(source, packed) }), kind, host));
+            let packed = &signatures[signature as usize..];
+            functions.push(Fun::new(name, Some(Head::from_image_packed(source, packed)), kind, host));
             name_hashes.push(name_hash);
             row_sig_offsets.push(signature);
         }
@@ -300,7 +299,7 @@ impl Cache {
                 head.pack_uncached(&mut packed);
                 (sig, FxBuildHasher.hash_one(crate::name::hash(f.name)))
             };
-            let (Some(name), Some(declaration)) = (regions.locate(f.name.addr()), regions.locate(head.source() as usize)) else {
+            let (Some(name), Some(declaration)) = (regions.locate(f.name.addr()), regions.locate(head.source_addr())) else {
                 return Err(Error::Format("imported IR function outside its compacted images".into()));
             };
             all_hashes.push(name_hash);

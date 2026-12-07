@@ -2653,7 +2653,7 @@ pub type Learned = (Vec<lean_rt::learned::Learned>, Vec<(usize, u32)>);
 pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Learned], slots: &[(usize, u32)]) -> (usize, usize, usize) {
     let Some(mut meta) = Meta::enter(e) else { return (0, 0, 0) };
     // A declaration in a file this process mapped is the same object in every process forked from it.
-    let (added, prepared) = INHERITED.with(|files| meta.rt.absorb(learned, &mut |o| in_ranges(&files.borrow(), o as usize)));
+    let (added, prepared) = INHERITED.with(|files| meta.rt.absorb(learned, &mut |a| in_ranges(&files.borrow(), a)));
     (added, prepared, meta.rt.absorb_slots(slots))
 }
 
@@ -3882,7 +3882,7 @@ fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
         let Some(decls) = Images::ir_decls(m) else { continue };
         for d in decls.iter() {
             let h = lean_rt::ir::decode_head(d);
-            heads.insert(name_string(h.name()), (h.params.iter().map(|p| (p.ty, p.borrow)).collect(), h.ret));
+            heads.insert(lean_rt::name::to_string(h.name()), (h.params.iter().map(|p| (p.ty, p.borrow)).collect(), h.ret));
         }
     }
     let mut differing = Vec::new();

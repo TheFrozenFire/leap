@@ -737,9 +737,9 @@ fn layouts() -> &'static rustc_hash::FxHashMap<u64, &'static Layout> {
 
 /// Refuse code that builds a constructor the host reads at a layout other than the one the host reads it at: an IR
 /// image compiled from other sources than the host's views.
-pub fn check_layout(info: &crate::ir::CtorInfo) {
-    let Some(l) = layouts().get(&crate::name::name_hash(unsafe { Ref::from_raw(info.name) })) else { return };
-    let name = crate::name::name_string(info.name);
+pub fn check_layout(name: Ref<'_, crate::views::Name>, info: &crate::ir::CtorInfo) {
+    let Some(l) = layouts().get(&crate::name::hash(name)) else { return };
+    let name = crate::name::to_string(name);
     if name != l.name { return; }
     assert!((info.cidx, info.size, info.usize, info.ssize) == (l.cidx, l.size, l.usize, l.ssize),
         "the IR builds {name} as constructor {} with {} object fields, {} USize fields and {} scalar bytes; the host reads it as constructor {} with {}, {} and {}",

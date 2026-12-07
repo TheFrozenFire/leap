@@ -10,8 +10,9 @@
 //! processes forked after would resolve again, writing the tables they share. A learning process saves neither its
 //! prepared code nor its resolved slots for later runs: the zygote, which holds them all, saves them once.
 use crate::interp::{Host, Kind, Rt};
-use crate::native::{decode_name_obj, encode_name, encode_raw_name};
-use crate::obj::*;
+use crate::native::{decode_name_obj, encode_name};
+use crate::obj::Ref;
+use crate::views::{IrDecl, IrDeclView};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -22,20 +23,26 @@ pub(crate) struct Learning {
     coded: Vec<u32>,
     /// The constants whose values it computed.
     computed: Vec<u32>,
-    /// The declarations it added, with their functions.
-    decls: Vec<(u32, O)>,
+    /// The declarations it added, with their functions and object addresses.
+    decls: Vec<(u32, usize)>,
     /// The slots resolved before the fork: those after are its own ([`Rt::learned_slots`]).
     pub(crate) slots_at_fork: usize,
 }
 
 /// Whether this process is learning ([`Rt::begin_learning`]): signatures decoded since are recorded in [`DECODED`].
 static LEARNING: AtomicBool = AtomicBool::new(false);
-/// The declarations (their addresses) whose signatures a learning process decoded, on any thread.
-static DECODED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+/// The encoded names of declarations whose signatures a learning process decoded, on any thread.
+static DECODED: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
 
 /// A signature decoded from declaration `decl` (`Head`'s first `Deref`): recorded while learning.
-pub(crate) fn note_decoded(decl: O) {
-    if LEARNING.load(Ordering::Relaxed) { DECODED.lock().unwrap().push(decl as usize); }
+pub(crate) fn note_decoded(decl: Ref<'_, IrDecl>) {
+    if LEARNING.load(Ordering::Relaxed) {
+        let name = match decl.view() {
+            IrDeclView::Fdecl(x) => x.f(),
+            IrDeclView::Extern(x) => x.f(),
+        };
+        DECODED.lock().unwrap().push(encode_name(name));
+    }
 }
 
 /// A function a process learned: its encoded name, the address of the declaration it added (0 for none), and whether
@@ -57,8 +64,8 @@ impl<H: Host> Rt<H> {
     }
 
     /// A declaration added: kept while learning.
-    pub(crate) fn learn_decl(&mut self, f: u32, d: O) {
-        if let Some(l) = &mut self.learning { l.decls.push((f, d)); }
+    pub(crate) fn learn_decl(&mut self, f: u32, addr: usize) {
+        if let Some(l) = &mut self.learning { l.decls.push((f, addr)); }
     }
 
     /// Code prepared for function `f`: kept while learning.
@@ -81,16 +88,14 @@ impl<H: Host> Rt<H> {
         let mut out = Vec::new();
         for &(f, d) in &l.decls {
             let name = encode_name(self.fns[f as usize].name);
-            if seen.insert(name.clone()) { out.push((name, d as usize, computed.contains(&f))); }
+            if seen.insert(name.clone()) { out.push((name, d, computed.contains(&f))); }
         }
         for &f in l.coded.iter().filter(|&&f| self.preparable(f)).chain(&l.computed) {
             let name = encode_name(self.fns[f as usize].name);
             if seen.insert(name.clone()) { out.push((name, 0, computed.contains(&f))); }
         }
-        // A declaration's first field is its name, in both of its constructors.
-        let decoded: Vec<usize> = std::mem::take(&mut *DECODED.lock().unwrap());
-        for &d in &decoded {
-            let name = encode_raw_name(unsafe { ctor_get(d as O, 0) });
+        let decoded = std::mem::take(&mut *DECODED.lock().unwrap());
+        for name in decoded {
             if seen.insert(name.clone()) { out.push((name, 0, false)); }
         }
         out
@@ -108,14 +113,18 @@ impl<H: Host> Rt<H> {
     /// without an initializer that a process computed: one that fails is left to the processes, as before. A constant
     /// no process computed stays uncomputed, as Lean's interpreter computes a constant at its first use: a closed term
     /// of a function never called may not terminate. Returns the declarations added and the functions prepared.
-    pub fn absorb(&mut self, learned: &[Learned], inherited: &mut dyn FnMut(O) -> bool) -> (usize, usize) {
+    pub fn absorb(&mut self, learned: &[Learned], inherited: &mut dyn FnMut(usize) -> bool) -> (usize, usize) {
         let (mut added, mut prepared) = (0, 0);
         for (name, addr, computed) in learned {
-            let d = *addr as O;
-            let f = if *addr != 0 && inherited(d) && unsafe { tag(d) <= 1 && crate::native::encoded_is(name, crate::interp::name_of(ctor_get(d, 0))) } {
-                let f = self.fun_id(unsafe { ctor_get(d, 0) });
+            let f = if *addr != 0 && inherited(*addr)
+                // SAFETY: `inherited` guarantees `*addr` is in a permanent image mapped before fork.
+                && let Ok(decl) = unsafe { Ref::from_raw(std::ptr::with_exposed_provenance_mut(*addr)) }.downcast::<IrDecl>()
+                && let decl_name = match decl.view() { IrDeclView::Fdecl(x) => x.f(), IrDeclView::Extern(x) => x.f() }
+                && crate::native::encoded_is(name, decl_name)
+            {
+                let f = self.fun_id_of(decl_name);
                 if self.fns[f as usize].head.is_none() {
-                    self.add_decl(d);
+                    self.add_ir_decl(decl);
                     added += 1;
                 }
                 f
