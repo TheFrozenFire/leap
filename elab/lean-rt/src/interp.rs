@@ -5091,7 +5091,7 @@ mod tests {
         }
         let mut rt = Rt::new(LazyHost { resolved: 0 });
         rt.prim("Lazy.spec", delegating_prim, Own::Borrow);
-        let f = rt.find_str("Lazy.spec").unwrap();
+        let f = rt.fun_id_of(Obj::<crate::views::Name>::of_str("Lazy.spec").persist());
         assert!(rt.fns[f as usize].head.is_none());
         assert_eq!(rt.call(f, &[99]).unwrap(), 99);
         assert_eq!(rt.host.resolved, 1);
