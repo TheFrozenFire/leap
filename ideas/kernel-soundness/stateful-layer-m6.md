@@ -57,14 +57,14 @@ Audited against every `pub fn` in `kernel/src/` and every call site in `elab/src
 | Category | Rust entry point (`0bb74479c8`) | Return | Caller (`elab/`) |
 |---|---|---|---|
 | **M1–M5 Session (17 calls)** | `Input::new`, builders, `declare`, `flush`, `checkpoint`, `commit_checkpoint`, `rollback`, queries, inspections, memory calls | As in `EndStatement/Calls.lean:100-118` | `kernel.rs`, `worker.rs` |
-| **Root creation** | `Input::new_root(threads)` (`parse.rs:334`) | `InputId` (`root = true`) | `worker.rs:177, 2000` |
-| **Module identity & root view** | `Input::name_native_module(index, name)` (`views.rs:531`) | `Result<()>` | `worker.rs:731, 2415` |
-| | `Input::enter_root_view(index, name, imports, partial_axioms)` (`views.rs:627`) | `Result<()>` | `worker.rs:180` |
-| **View naming & inspection** *(active in M6)* | `visible_constant`, `declaration_name`, `declared`, `display_name`, `repeated`, `view_generation` (`views.rs:684-866`) | `Name` / `bool` / `u64` | `kernel.rs:177, 182, 265, 516`, `worker.rs:198` |
-| **Module artifacts** | `begin_module_artifact(module)` (`artifact/mod.rs:192`) | `Result<ModuleCheckpoint>` | `worker.rs:182` |
-| | `commit_module_artifact(cp, module, prov)` (`artifact/io.rs:23`) | `Result<Section>` (`bytes`, `hash`) | `worker.rs:184` |
-| | `rollback_module_artifact(cp)` (`artifact/mod.rs:234`) | `Result<()>` | `worker.rs:185, 2371` |
-| | `import_module_artifact(module, bytes, expected_hash)` (`artifact/io.rs:34`) | `Result<Provenance>` | `worker.rs:746, 2452` |
+| **Root creation** | `Input::new_root(threads)` (`parse.rs:334`) | `InputId` (`root = true`) | `worker.rs:2000` |
+| **Module identity & root view** | `Input::name_native_module(index, name)` (`views.rs:531`) | `Result<()>` | `worker.rs:1959, 2415` |
+| | `Input::enter_root_view(index, name, imports, partial_axioms)` (`views.rs:627`) | `Result<()>` | `worker.rs:2540` |
+| **View naming & inspection** *(active in M6)* | `visible_constant`, `declaration_name`, `declared`, `display_name`, `repeated`, `view_generation` (`views.rs:684-866`) | `Name` / `bool` / `u64` | `kernel.rs:171, 176-177, 259, 510, 965, 978, 993` |
+| **Module artifacts** | `begin_module_artifact(module)` (`artifact/mod.rs:192`) | `Result<ModuleCheckpoint>` | `worker.rs:2349` |
+| | `commit_module_artifact(cp, module, prov)` (`artifact/io.rs:23`) | `Result<Section>` (`bytes`, `hash`) | `worker.rs:2357` |
+| | `rollback_module_artifact(cp)` (`artifact/mod.rs:234`) | `Result<()>` | `worker.rs:2371` |
+| | `import_module_artifact(module, bytes, expected_hash)` (`artifact/io.rs:34`) | `Result<Provenance>` | `worker.rs:2452, 2564` |
 | **Bootstrap snapshots** | `snapshot::write_bootstrap(input, path, sections, toolchain)` (`snapshot.rs:194`) | `io::Result<()>` | `worker.rs:2078, 2406` |
 | | `snapshot::load_bootstrap_mapped(backing, sections, toolchain, threads)` (`snapshot.rs:208`) | `io::Result<InputId>` (`root = false`) | `worker.rs:2509` |
 | | `snapshot::load_bootstrap_mapped_root(backing, sections, toolchain, threads)` (`snapshot.rs:225`) | `io::Result<InputId>` (`root = true`) | `worker.rs:2517` |
@@ -104,89 +104,123 @@ structure MaskedDef where
   actualName : Name
   original   : Row               -- `original.partialFlag = true ∧ original.unsafeFlag = false`
 
-structure KM extends K where
+structure MEntry extends Entry where
+  owner    : Option ModIdx       -- owning module of all rows in this entry (cut automatically on rollback)
+  imported : Bool
+
+structure KM where
+  entries   : List MEntry
+  marks     : List Nat                                   -- entry-length marks, innermost first
+  viewMarks : List (Option View × List MaskedDef)        -- parallel to `marks` (`views.begin`/`views.rollback`)
+  failed    : Bool
   natives   : List (ModIdx × String)
-  owner     : Name → Option ModIdx       -- owning module of each installed row (safe and flagged)
-  artifacts : ModIdx → Option Installed
+  artifacts : List (ModIdx × Nat × Installed)            -- `(index, installedAtEntriesLen, record)`
   view      : Option View
   isRoot    : Bool
-  masked    : List MaskedDef             -- active partial-axiom masks in `view`
+  masked    : List MaskedDef                             -- active partial-axiom masks in `view`
+
+/-- Underlying 1a `K` projection (`entries.map (·.toEntry)`). -/
+def KM.toK (k : KM) : K := ⟨k.entries.map (·.toEntry), k.marks, k.failed⟩
+
+/-- Owning module of an installed row name, derived directly from `k.entries`. -/
+def KM.ownerOf (k : KM) (n : Name) : Option ModIdx :=
+  (k.entries.find? (fun e => e.rows.any (·.name == n))).bind (·.owner)
+
+/-- Active installed artifact for module index `idx`. -/
+def KM.artifactOf (k : KM) (idx : ModIdx) : Option Installed :=
+  (k.artifacts.find? (fun p => p.1 == idx)).map (·.2.2)
 
 /-- A row visible to declarations in the current view. -/
 def Visible (k : KM) (n : Name) : Prop :=
   match k.view with
   | none => True
-  | some v => match k.owner n with | none => True | some o => o ∈ v.closure
+  | some v => match k.ownerOf n with | none => True | some o => o ∈ v.closure
 
 /-- Rows as observed by `getDecl`: masked partial defs appear as unsafe axioms while `view` is open. -/
 def KM.effectiveRows (k : KM) : List Row
 ```
 
-An `Entry` carries `imported : Bool`. `KM.init root` has empty `entries`, `marks`, `natives`, `artifacts`, `masked`, `owner := fun _ => none`, `view := none`, `isRoot := root`.
+`KM.init root` has empty `entries`, `marks`, `viewMarks`, `natives`, `artifacts`, `masked`, `failed := false`, `view := none`, `isRoot := root`. Putting `owner` on `MEntry`, tagging each artifact record with the `entries.length` at which it was installed, and keeping `viewMarks` parallel to `marks` means both ordinary `rollback` (even across nested checkpoints containing imports or committed modules, `parse/transaction.rs:520, 603`) and `rollbackModule` restore `ownerOf`, `artifacts`, `view`, and `masked` cleanly by truncation.
 
 ### 2.2 Why views, copies, masks, and multi-`Quot` do not complicate `Sound`
 
 1. **Copies and diamond `subsumes`/`canonical_ranks` (`views.rs:288-418, 476-511`) never alter `E`.** Every copy is installed at its own distinct structural `Name`; `select`/`subsumes` only update `views.local` in `RepViews`, so no calculus equivalence between subsuming copies is needed.
-2. **Partial-axiom masking leaves safe rows and `E` invariant (`effectiveRows_safe_eq`):** `select_partial_axioms` (`views.rs:222-257`) swaps `partialFlag = true` (`safe = false`) with `unsafeFlag = true, Kind::Axiom` (`safe = false`). Hence `k.effectiveRows.filter Row.safe = logical k.entries`: `E`, `Roles`, `Pred`, and every safe judgment are unchanged across mask entry/exit, while `k.masked` simulates `getDecl` on masked flagged rows.
+2. **Partial-axiom masking leaves safe rows and `E` invariant (`effectiveRows_safe_eq`):** `select_partial_axioms` (`views.rs:222-257`) swaps `partialFlag = true` (`safe = false`) with `unsafeFlag = true, Kind::Axiom` (`safe = false`). Hence `k.effectiveRows.filter Row.safe = logical k.toK.entries`: `E`, `Roles`, `Pred`, and every safe judgment are unchanged across mask entry/exit, while `k.masked` simulates `getDecl` on masked flagged rows.
 3. **Multiple `Quot` families are already covered by 1a §6.4.** Every `.quotient .type fam eqName` installs its own `Entry.quot ηEq`, and `check_quotient_member` / `check_quotient_members` enforce per-family uniqueness (`QuotUnique`).
-4. **Module visibility closes cones inside the module's import closure (Lemma M1):**
+4. **Spelled names resolved by a declaration's view and Lemma M1 (`cone_in_closure`):**
+   In `parse/views.rs:799-802` (*read*), `Input::spelling` resolves a spelling only when `self.views.visible(n)` holds. Moreover, of the 25 names in `spelledNames` (`synthetic::SPELLINGS`, `synthetic.rs:29-33`), 20 belong to `fixedNames` (`builtins::fixed_artifact_name`, `builtins.rs:55-60`); the remaining 5 (`And`, `outParam`, `semiOutParam`, `optParam`, `autoParam`) are only ever tested by the kernel on constants already present in the submitted/unfolded term (`nbe.rs:3757`, `inductive::Gadgets`) — never introduced without a mention. Thus in M6, every entry's `e.spelled` (1a §2 & §5) is taken as `{n ∈ fixedNames ∩ spelledNames | Visible k n ∧ n declared in k}`, so `e.spelled ⊆ fixedNames ∩ spelledNames` (hence fixed pointwise by every `Renaming`) and every row named in `e.spelled` is visible to `e.owner`.
 
-**Lemma M1 (`cone_in_closure`).** In a reachable state (`KM.Inv k`), if a row is owned by module `o`, then every row in its dependency cone (`cone` of 1a §5) is owned by a module in `o`'s import closure (or unowned, which cannot occur in an artifact module since `open_module_artifact` refuses unowned declarations, `mod.rs:187-189`). *Proof.* By induction along `k.entries`: `RowsOf` inside an open view requires every mentioned constant/projection and literal/quotient prerequisite to satisfy `Visible` (`check_dependencies`, `parse.rs:1578-1622`; `get_dependency`, `views.rs:1000-1010`; `spelling`, `views.rs:806-809`), and module closures are transitive (`views.rs:180-194`). ∎
+**Lemma M1 (`cone_in_closure`).** In a reachable state (`KM.Inv k`), for every entry `e ∈ k.entries` with `e.owner = some o`, every row in `cone e.spelled before e.decl e.rows` is owned by a module in `o`'s import closure (or unowned, which cannot occur in an artifact module since `open_module_artifact` refuses unowned declarations, `mod.rs:187-189`). *Proof.* By induction along `k.entries`: `RowsOf` inside an open view requires every mentioned constant/projection and literal/quotient prerequisite to satisfy `Visible` (`check_dependencies`, `parse.rs:1578-1622`; `get_dependency`, `views.rs:1000-1010`; `spelling`, `views.rs:799-809`), `KM.Inv` requires `∀ n ∈ e.spelled, VisibleAt e.owner n`, and module closures are transitive (`views.rs:180-194`). ∎
 
 ### 2.3 Steps and `KM.Inv`
 
-The 1a steps stay (`declare` inside an open view additionally requires every mentioned name and literal/quotient prerequisite to satisfy `Visible`, enforces `isRoot` protection and `check_quotient_member`, and assigns `owner := v.module`). New `Ok` steps (with standard refused/rollback variants):
+`Step` is parameterized by `blake3 : List UInt8 → Digest` (instantiated at `b.blake3` in `kernel_sound_dag`). The 1a steps lift to `KM`:
+- `declareNow` / `declareDeferred`: require `sp ⊆ fixedNames ∩ spelledNames` with `∀ n ∈ sp, Visible k n`, every mentioned name and literal/quotient prerequisite `Visible k`, `isRoot` protection and `check_quotient_member`, and append `MEntry` with `owner := k.view.map (·.module)` and `imported := false`.
+- `checkpoint`: requires `k.FlushOK`, pushes `k.entries.length` to `marks` and `(k.view, k.masked)` to `viewMarks`.
+- `commit`: requires `k.FlushOK`, pops both `marks` and `viewMarks`.
+- `rollback`: when `k.marks = m :: ms` and `k.viewMarks = (v, mask) :: vms`, sets `entries := k.entries.take m`, `marks := ms`, `viewMarks := vms`, `artifacts := k.artifacts.filter (·.2.1 ≤ m)`, `view := v`, `masked := mask`, `failed := false`.
+
+New `Ok` steps (with standard refused variants):
 
 ```lean
+-- Parameterized by `(blake3 : List UInt8 → Digest)`:
 | nameNative : k.failed = false → k.marks = [] → freshNative i s k →
-    Step k (.nameNative i s) .ok { k with natives := (i, s) :: k.natives }
+    Step blake3 k (.nameNative i s) .ok { k with natives := (i, s) :: k.natives }
 | beginModule : k.failed = false → k.isRoot = false → k.view = none →
-    NoUnowned k → ImportsInstalled k M → ValidMask k M.partialAxioms →
-    Step k (.beginModule M) .ok
+    NoUnowned k → ImportsInstalled k M → ValidMask k M.partialAxioms → k.toK.FlushOK →
+    let v := some ⟨M.index, closureOf k M, false⟩
+    let mask := maskOf k M.partialAxioms
+    Step blake3 k (.beginModule M) .ok
       { k.flushed with marks := k.entries.length :: k.entries.length :: k.marks,
-                       view := some ⟨M.index, closureOf k M, false⟩,
-                       masked := maskOf k M.partialAxioms }
-| commitModule : k.view = some v → v.module = M.index → k.FlushOK →
+                       viewMarks := (v, mask) :: (none, []) :: k.viewMarks,
+                       view := v, masked := mask }
+| commitModule : k.view = some v → v.module = M.index → k.toK.FlushOK →
+    k.marks = m₁ :: m₂ :: ms → k.viewMarks = _ :: _ :: vms →
     SectionOf k M σ → Encodes σ bytes → blake3 bytes = h →
-    Step k (.commitModule M prov) (.section bytes h)
-      { k.flushed with marks := k.marks.drop 2, view := none, masked := [],
-                       artifacts := k.artifacts.update M.index
-                         (some ⟨M.name, h, M.toolchain, prov, M.imports, σ.rowNames⟩) }
-| importModule : k.failed = false → k.view = none → NoUnowned k →
+    Step blake3 k (.commitModule M prov) (.section bytes h)
+      { k.flushed with marks := ms, viewMarks := vms, view := none, masked := [],
+                       artifacts := (M.index, k.entries.length,
+                         ⟨M.name, h, M.toolchain, prov, M.imports, σ.rowNames⟩) :: k.artifacts }
+| importModule : k.failed = false → k.view = none → NoUnowned k → k.toK.FlushOK →
     blake3 bytes = h → Encodes σ bytes → RefsInstalled k M σ →
-    Realized k M σ ν new →
-    (∀ i, RowsOf (k.entries ++ new.take i) new[i].decl new[i].rows ∧
-          Checks (k.entries ++ new.take i) new[i].decl new[i].rows) →
-    Step k (.importModule M bytes h) .ok
-      { k.flushed with entries := k.entries ++ new,
-                       owner := ownerAfter k M new,
-                       artifacts := k.artifacts.update M.index
-                         (some ⟨M.name, h, M.toolchain, σ.provenance, M.imports, rowNamesOf new⟩) }
-| rollbackModule : k.marks = m₁ :: m₂ :: ms →
-    Step k .rollbackModule .ok
-      { k with entries := k.entries.take m₂, marks := ms, failed := false, view := none, masked := [] }
+    Realized k M σ ν new → (∀ e ∈ new, e.checked = true ∧ e.owner = some M.index ∧ e.imported = true) →
+    (∀ i (hi : i < new.length),
+      let pre := (k.flushed.entries ++ new.take i).map (·.toEntry)
+      RowsOf pre new[i].decl new[i].rows ∧
+      Checks new[i].spelled pre new[i].decl new[i].rows ∧
+      new[i].spelled ⊆ fixedNames ∩ spelledNames ∧
+      ∀ n ∈ new[i].spelled, VisibleInClosure k M n) →
+    Step blake3 k (.importModule M bytes h) .ok
+      { k.flushed with entries := k.flushed.entries ++ new,
+                       artifacts := (M.index, k.flushed.entries.length + new.length,
+                         ⟨M.name, h, M.toolchain, σ.provenance, M.imports, rowNamesOf new⟩) :: k.artifacts }
+| rollbackModule : k.marks = m₁ :: m₂ :: ms → k.viewMarks = _ :: (v₂, mask₂) :: vms →
+    Step blake3 k .rollbackModule .ok
+      { k with entries := k.entries.take m₂, marks := ms, viewMarks := vms,
+               artifacts := k.artifacts.filter (·.2.1 ≤ m₂),
+               failed := false, view := v₂, masked := mask₂ }
 | enterRootView : k.failed = false → k.isRoot = true → k.marks ≠ [] → k.view = none →
     ImportsEntered k imports → ValidMask k axioms →
-    Step k (.enterRootView i s imports axioms) .ok
+    Step blake3 k (.enterRootView i s imports axioms) .ok
       { k with view := some ⟨i, closureOf' k imports, true⟩, masked := maskOf k axioms }
 | writeBootstrap : k.failed = false → k.isRoot = false → k.marks = [] → k.view = none →
     AllChecked k → NoUnowned k → SectionsMatch k secs tc →
-    Step k (.writeBootstrap path secs tc) .ok k
+    Step blake3 k (.writeBootstrap path secs tc) (.bytes imgBytes) k
 | loadBootstrap (isRoot : Bool) :
-    -- initialized from the writer's `k_W` (with `marks = []`, `view = none`, `isRoot := isRoot`)
+    -- initialized from writer's `k_W` (with `marks = []`, `viewMarks = []`, `view = none`, `masked = []`, `isRoot := isRoot`)
 | freeze : k.failed = false → k.isRoot = false → k.marks = [] → k.view = none → AllChecked k →
     -- produces `FrozenK := k`
 | thaw : -- new input initialized from `FrozenK` (`isRoot := false`)
 ```
 
-`KM.Inv` extends 1a's `Inv` with: `owner` defined exactly on installed row names; every installed artifact's `rows` are installed rows owned by its module in order; `ArtifactsClosed` (every import named by an installed artifact is installed); `FixedNamesUnrelocated` (in native modules, every `fixedNames` row keeps its exact name); `QuotUnique` (per-family uniqueness and same-module ownership); and `masked` contains only installed partial rows.
+`KM.Inv` extends 1a's `Inv k.toK` with: `k.viewMarks.length = k.marks.length`; `artifacts` timestamps monotone and `≤ k.entries.length`; every installed artifact's `rows` are installed rows owned by its module in order; `ArtifactsClosed` (every import named by an installed artifact is installed); `FixedNamesUnrelocated` (in native modules, every `fixedNames` row keeps its exact name); `QuotUnique` (per-family uniqueness and same-module ownership); `spelledVisible` (`∀ e ∈ k.entries, e.spelled ⊆ fixedNames ∩ spelledNames ∧ ∀ n ∈ e.spelled, VisibleAt e.owner n`); and `masked` contains only installed partial rows.
 
 ### 2.4 Host-parametric `Checks`, Lemmas M2 and M3, and per-judgment store invariant
 
-Using 1a §5's `cone (before : List Entry) (d : Decl) (rs : List Row)`, `Renaming` (`f`, `inj`, `fixed : ∀ n ∈ fixedNames, f n = n`), `RecStable ν d`, `Hosts P ν C`, and `Checks before d rs`:
+Using 1a §5's `cone (sp : List Name) (before : List Entry) (d : Decl) (rs : List Row)`, `Renaming` (`f`, `inj`, `fixed : ∀ n ∈ fixedNames, f n = n`), `RecStable ν d`, `Hosts P ν C`, and `Checks sp before d rs`:
 
-- **Lemma M2 (`checks_rename`).** If `Checks before d rs`, `φ : Renaming`, `RecStable φ d`, and `cone before' (d.rename φ) (rs.map (·.rename φ)) = (cone before d rs).map (·.rename φ)` as sets, then `Checks before' (d.rename φ) (rs.map (·.rename φ))`. *Proof.* For any host `(P, ν)` of the renamed cone with `RecStable ν (d.rename φ)`, `(P, ν ∘ φ)` hosts `cone before d rs` and satisfies `RecStable (ν ∘ φ) d` (since for `n ∈ d.formerNames`, `φ.f n ∈ (d.rename φ).formerNames`, giving `(ν.f ∘ φ.f) (.str n s) = ν.f (.str (φ.f n) s) = .str ((ν.f ∘ φ.f) n) s`); apply `Checks before d rs` at `(P, ν ∘ φ)`. ∎
-- **Lemma M3 (`rowsOf_rename`).** Under the same cone condition, `RecStable φ d`, and freshness of the renamed row names in `before'` (plus receiver per-family quotient uniqueness from `check_quotient_member`), `RowsOf before d rs → RowsOf before' (d.rename φ) (rs.map (·.rename φ))`. *Proof.* Per declaration kind: positive conditions (`ReservedOK` prerequisites, stored constructors read by `BlockLayout`, `HasCanonicalEqAt`, quotient family prerequisites) read rows inside the cone; freshness and per-family quotient uniqueness are hypotheses; syntactic relations (`BlockLayout` including uniform occurrences, `group_order`, `has_own_prefix`, confined R1–R4, generated recursor names via `RecStable φ d`, and `canonicalQuotTypeAt` / the exact-quotient-name guard via `φ.fixed`) are equivariant under `Renaming`. ∎
+- **Lemma M2 (`checks_rename`).** If `Checks sp before d rs`, `sp ⊆ fixedNames`, `φ : Renaming`, `RecStable φ d`, and `cone sp before' (d.rename φ) (rs.map (·.rename φ)) = (cone sp before d rs).map (·.rename φ)` as sets, then `Checks sp before' (d.rename φ) (rs.map (·.rename φ))`. *Proof.* Since `sp ⊆ fixedNames`, `φ.f` fixes every `n ∈ sp`. For any host `(P, ν)` of the renamed cone with `RecStable ν (d.rename φ)`, `(P, ν ∘ φ)` hosts `cone sp before d rs` and satisfies `RecStable (ν ∘ φ) d` (for `n ∈ d.formerNames`, `φ.f n ∈ (d.rename φ).formerNames`, giving `(ν.f ∘ φ.f) (.str n s) = ν.f (.str (φ.f n) s) = .str ((ν.f ∘ φ.f) n) s`); apply `Checks sp before d rs` at `(P, ν ∘ φ)`. ∎
+- **Lemma M3 (`rowsOf_rename`).** Under the same cone condition, `RecStable φ d`, freshness of the renamed row names in `before'`, and receiver per-family quotient uniqueness (`check_quotient_member`), `RowsOf before d rs → RowsOf before' (d.rename φ) (rs.map (·.rename φ))`. *Proof.* Per declaration kind: positive conditions (`ReservedOK` prerequisites, stored constructors read by `BlockLayout`, `HasCanonicalEqAt`, quotient family prerequisites) read rows inside the cone; freshness and per-family quotient uniqueness are hypotheses; syntactic relations (`BlockLayout` including uniform occurrences, `group_order`, `has_own_prefix`, confined R1–R4, generated recursor names via `RecStable φ d`, and `canonicalQuotTypeAt` / the 4-name exact-quotient guard via `φ.fixed`) are equivariant under `Renaming`. ∎
 - **Per-judgment store invariant for milestones 3–4 (no change to `Layered/Nbe`):** Every cached entry in a worker `Store` (WHNF, inferred type, positive conversion, native verdict) is a judgment about terms that holds in every host `(P, ν)` of those terms' cone. Every rule in `Layered/Nbe` (`MotiveEval`/`MotiveConv`) already quantifies over all `L : LogicalWorld` agreeing with the rule's input names (`WorldAgreesC`), and `LogicalWorld` carries no names; the renaming lives solely in the map from kernel ids to model names.
 
 ---
@@ -265,7 +299,11 @@ Every fact relied on at `import_module_artifact` is closed either by a reader ch
 
 ## 4. Multi-process DAG companion theorem (`kernel_sound_dag`, §1.6)
 
-### 4.1 Statement (unconditional disjunctive form)
+**Relation to `kernel_sound` (§1.4):** `kernel_sound` stays on the 17-call session alphabet (single-run, no modules or snapshots). Every module, view, snapshot, and `freeze`/`thaw` call is covered by `kernel_sound_dag` below (including a single-run family `[tr]`).
+
+### 4.1 Extended calls, transcript predicates, and statement (unconditional disjunctive form)
+
+`CallM6` extends `Call` (`EndStatement/Calls.lean:98-120`) with the 16 calls of §1 (`newRoot`, `nameNativeModule`, `enterRootView`, `visibleConstant`, `declarationName`, `declared`, `displayName`, `repeated`, `viewGeneration`, `beginModuleArtifact`, `commitModuleArtifact`, `rollbackModuleArtifact`, `importModuleArtifact`, `writeBootstrap`, `loadBootstrapMapped`, `loadBootstrapMappedRoot`, `freeze`, `thaw`). Under the `Staged` OS file-I/O host external (`snapshot.rs:109-160`), `CallReturnM6 (.writeBootstrap iid path secs tc)` records `Result (List UInt8)` (`.Ok bytes`, the exact byte sequence written to `BufWriter<File>` before `Staged::rename` publishes it to `path`); `CallReturnM6 (.commitModuleArtifact iid cp arg prov)` records `Result (List UInt8 × Digest)` (`.Ok (bytes, hash)`). `InventoryModeledM6 b` asserts that every `leap-kernel` entry point called by `elab/src/kernel/worker.rs` and non-benchmark `elab/src/kernel.rs` belongs to `CallM6` (excluding benchmark-only `snapshot::{create,load_mapped,path}`).
 
 ```lean
 namespace Leap.Statement
@@ -275,54 +313,104 @@ structure Site where
   ev  : Nat
   deriving DecidableEq
 
+/-- All section byte vectors emitted by `Ok` `commitModuleArtifact` events in `F`. -/
+def emittedSections (F : List TranscriptM6) : List (List UInt8) :=
+  F.flatMap fun tr => tr.filterMap fun ev =>
+    match ev.call, ev.ret with
+    | .commitModuleArtifact _ _ _ _, .Ok (bytes, _) => some bytes
+    | _, _ => none
+
 /-- Causal wiring of a finite acyclic family of transcripts `F`:
     every `Ok` artifact import points to an earlier `Ok` commit emitting the exact same bytes;
     every `Ok` bootstrap load points to an earlier `Ok` `writeBootstrap` emitting the exact same image bytes;
     every `Ok` `thaw` borrows a `FrozenId` returned by an earlier `Ok` `freeze` in the same run. -/
-structure DagWiring (F : List Transcript) where
+structure DagWiring (F : List TranscriptM6) where
   importSrc     : Site → Option Site
   snapshotSrc   : Site → Option Site
   acyclic       : ∀ s t, (importSrc s = some t ∨ snapshotSrc s = some t) →
                     t.run < s.run ∨ (t.run = s.run ∧ t.ev < s.ev)
-  importMatch   : ∀ k i ev iid arg bytes hash prov,
+  importMatch   : ∀ k tr_k i ev iid arg bytes hash prov,
                     F[k]? = some tr_k → tr_k[i]? = some ev →
                     ev.call = .importModuleArtifact iid arg bytes hash → ev.ret = .Ok prov →
                     ∃ t tr_j ev_j iid_j cp_j arg_j prov_j,
                       importSrc ⟨k, i⟩ = some t ∧ F[t.run]? = some tr_j ∧ tr_j[t.ev]? = some ev_j ∧
                       ev_j.call = .commitModuleArtifact iid_j cp_j arg_j prov_j ∧
                       ev_j.ret = .Ok (bytes, hash)
-  snapshotMatch : ∀ k i ev bytes secs tc threads iid',
+  snapshotMatch : ∀ k tr_k i ev bytes secs tc threads iid',
                     F[k]? = some tr_k → tr_k[i]? = some ev →
                     (ev.call = .loadBootstrapMapped bytes secs tc threads ∨
                      ev.call = .loadBootstrapMappedRoot bytes secs tc threads) → ev.ret = .Ok iid' →
                     ∃ t tr_j ev_j iid_j path_j,
                       snapshotSrc ⟨k, i⟩ = some t ∧ F[t.run]? = some tr_j ∧ tr_j[t.ev]? = some ev_j ∧
-                      ev_j.call = .writeBootstrap iid_j path_j secs tc ∧ ev_j.ret = .Ok () ∧
-                      emittedImageBytes tr_j t.ev = some bytes
-  thawInRun     : ∀ k i ev fid threads iid',
+                      ev_j.call = .writeBootstrap iid_j path_j secs tc ∧ ev_j.ret = .Ok bytes
+  thawInRun     : ∀ k tr_k i ev fid threads iid',
                     F[k]? = some tr_k → tr_k[i]? = some ev →
                     ev.call = .thaw fid threads → ev.ret = .Ok iid' →
                     ∃ j < i, ∃ ev_j iid_j, tr_k[j]? = some ev_j ∧
                       ev_j.call = .freeze iid_j ∧ ev_j.ret = .Ok fid
 
 /-- Explicit BLAKE3 collision between two distinct module sections written by runs in `F`. -/
-def HasBlake3Collision (b : BuildIdentity) (F : List Transcript) : Prop :=
+def HasBlake3Collision (b : BuildIdentity) (F : List TranscriptM6) : Prop :=
   ∃ s₁ s₂, s₁ ∈ emittedSections F ∧ s₂ ∈ emittedSections F ∧ s₁ ≠ s₂ ∧ b.blake3 s₁ = b.blake3 s₂
 
-/-- Handle meanings across `F`: `Readable` per run, inherited across `thaw` and `loadBootstrapMapped{,Root}`,
-    and restored across `rollbackModuleArtifact`. -/
-structure ReadableDag (F : List Transcript) (W : DagWiring F)
-    (ms : Nat → Nat → InputId → Meaning) : Prop
+/-- Handle meanings across `F`: extends §1.2's `Readable` per run with rollback across
+    `rollbackModuleArtifact`, inheritance across `thaw` and `loadBootstrapMapped{,Root}`,
+    and readability of handles returned by `declarationName` / `displayName`. -/
+structure ReadableDag (F : List TranscriptM6) (W : DagWiring F)
+    (ms : Nat → Nat → InputId → Meaning) : Prop where
+  perRun   : ∀ k tr_k, F[k]? = some tr_k → ReadableM6 tr_k (ms k)
+    -- `ReadableM6` is §1.2's `Readable` with `kept`/`restored` treating `rollbackModuleArtifact`
+    -- as restoring `ms` to its matching `beginModuleArtifact`, and `declarationName`/`displayName`
+    -- returning a handle defined in `ms k (i + 1) iid`.
+  thawed   : ∀ k tr_k i ev fid threads iid' j ev_j iid_f,
+    F[k]? = some tr_k → tr_k[i]? = some ev → ev.call = .thaw fid threads → ev.ret = .Ok iid' →
+    j < i → tr_k[j]? = some ev_j → ev_j.call = .freeze iid_f → ev_j.ret = .Ok fid →
+    ms k (i + 1) iid' = ms k j iid_f
+  loaded   : ∀ k tr_k i ev bytes secs tc threads iid' t tr_j ev_j iid_w path_j,
+    F[k]? = some tr_k → tr_k[i]? = some ev →
+    (ev.call = .loadBootstrapMapped bytes secs tc threads ∨
+     ev.call = .loadBootstrapMappedRoot bytes secs tc threads) → ev.ret = .Ok iid' →
+    W.snapshotSrc ⟨k, i⟩ = some t → F[t.run]? = some tr_j → tr_j[t.ev]? = some ev_j →
+    ev_j.call = .writeBootstrap iid_w path_j secs tc → ev_j.ret = .Ok bytes →
+    ms k (i + 1) iid' = ms t.run t.ev iid_w
 
-/-- Settled declarations at `(k, i, iid)`: live declarations as in §1.9; `importModuleArtifact` appends the
-    producer's committed `Decl`s (including theorem proof terms) renamed by the receiver's installed names;
-    `loadBootstrapMapped{,Root}` and `thaw` inherit the producer's settled list verbatim. -/
-def acceptedDag (F : List Transcript) (W : DagWiring F)
-    (ms : Nat → Nat → InputId → Meaning) (k i : Nat) (iid : InputId) : List Decl
+/-- Per-input accepted state tracked recursively along `W.acyclic`:
+    settled declarations, pending declarations, open module's committed declarations,
+    checkpoint stacks, and resolved `Eq` name for each `.quotient _ .type`.
+    On `importModuleArtifact` at `⟨k, i⟩`, `importRen ⟨k, i⟩` supplies the receiver's
+    injective renaming `σ` (existentially quantified alongside `ms`), appending the producer
+    `W.importSrc ⟨k, i⟩`'s committed `Decl` list (with theorem proof terms!) renamed by `σ`
+    and its renamed `quotEq` entries. On `loadBootstrapMapped{,Root}` and `thaw`, the new
+    input inherits the producer's `(settled, [], none, [], quotEq)` verbatim. -/
+def acceptedDagState (F : List TranscriptM6) (W : DagWiring F)
+    (ms : Nat → Nat → InputId → Meaning) (importRen : Site → Renaming)
+    (k i : Nat) (iid : InputId) : AcceptedStateM6
+def acceptedDag F W ms importRen k i iid : List Decl := (acceptedDagState F W ms importRen k i iid).settled
+def quotEqOf    F W ms importRen k i iid : Name → Option Name := (acceptedDagState F W ms importRen k i iid).quotEq
 
-/-- `DepClosed` extended with the transcript-derived `quotEqOf` closure: for any `.quotient s .type` in `ds'`,
-    the `Eq` declaration resolved in its view (`quotEqOf s.name`) is also in `ds'`. -/
-def DepClosedM6 (quotEqOf : Name → Option Name) (ds ds' : List Decl) : Prop
+/-- `DepClosed` extended with `quotEqOf`: for any `.quotient s .type` in `ds'`, the `Eq`
+    declaration resolved in its view (`quotEqOf s.name`) is also in `ds'` (vacuous outside
+    import roots, where `` `Eq `` ∈ `spelledNames`). -/
+def DepClosedM6 (quotEqOf : Name → Option Name) (ds ds' : List Decl) : Prop :=
+  DepClosed ds ds' ∧
+  ∀ d ∈ ds', ∀ s, d = .quotient s .type →
+    ∀ eqNm, quotEqOf s.name = some eqNm →
+      ∀ d₀ ∈ ds, eqNm ∈ d₀.sigs.map (·.name) → d₀ ∈ ds'
+
+/-- `AnswerHoldsM6`: extends §1.10's `AnswerHolds` to M6 calls.
+    - Queries (`whnfUnder`, `inferUnder`, `defEqUnder`) and `getDecl`: identical to §1.10
+      (note: a masked partial row returns `unsafeFlag = true`, still satisfying `unsafeFlag ∨ partialFlag`).
+    - `commitModuleArtifact` returning `Ok (bytes, hash)`: `hash = b.blake3 bytes`
+      (wire-level semantic soundness is witnessed whenever any run imports `bytes`).
+    - Naming/view queries (`visibleConstant`, `declarationName`, `declared`, `displayName`,
+      `repeated`, `viewGeneration`) and lifecycle calls (`newRoot`, `nameNativeModule`,
+      `enterRootView`, `begin`/`rollback`/`importModuleArtifact`, `write`/`loadBootstrap`,
+      `freeze`/`thaw`): `True` (handle agreement is in `ReadableDag`, accepted declarations in `Realizes`). -/
+def AnswerHoldsM6 (b : BuildIdentity) {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
+    (m : Meaning) (ev : EventM6) : Prop :=
+  match ev.call, ev.ret with
+  | .commitModuleArtifact _ _ _ _, .Ok (bytes, hash) => hash = b.blake3 bytes
+  | _, _ => AnswerHolds E ρ ds m ev
 
 /-- Unconditional companion multi-process soundness theorem (§1.6, zero external-root premises):
     either `F` exhibits an explicit BLAKE3 collision between two distinct sections it wrote,
@@ -330,19 +418,21 @@ def DepClosedM6 (quotEqOf : Name → Option Name) (ds ds' : List Decl) : Prop
 theorem kernel_sound_dag (b : BuildIdentity) :
     NonVacuous b ∧
     InventoryModeledM6 b ∧
-    ∀ (F : List Transcript) (W : DagWiring F),
-      (∀ k tr, F[k]? = some tr → Runs b tr) →
+    ∀ (F : List TranscriptM6) (W : DagWiring F),
+      (∀ k tr, F[k]? = some tr → RunsM6 b tr) →
       HasBlake3Collision b F ∨
-      ∃ ms, ReadableDag F W ms ∧
+      ∃ ms (importRen : Site → Renaming), ReadableDag F W ms ∧
       ∀ k tr, F[k]? = some tr →
         ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → Σ ζ : Sigs, Σ E : Env ζ, Roles E),
           (∀ i (hi : i ≤ tr.length) iid,
             EnvWF (E i hi iid) ∧
-            Realizes (E i hi iid) (ρ i hi iid) (acceptedDag F W ms k i iid) ∧
+            Realizes (E i hi iid) (ρ i hi iid) (acceptedDag F W ms importRen k i iid) ∧
             (∀ j ev, j < i → tr[j]? = some ev → ev.input = iid → ev.SinceLastRollback tr j i →
-              AnswerHolds (E i hi iid) (ρ i hi iid) (acceptedDag F W ms k i iid) (ms k (j + 1) iid) ev) ∧
-            (∀ ds', ds'.Sublist (acceptedDag F W ms k i iid) →
-              DepClosedM6 (quotEqOf F W ms k i iid) (acceptedDag F W ms k i iid) ds' →
+              AnswerHoldsM6 b (E i hi iid) (ρ i hi iid)
+                (acceptedDag F W ms importRen k i iid) (ms k (j + 1) iid) ev) ∧
+            (∀ ds', ds'.Sublist (acceptedDag F W ms importRen k i iid) →
+              DepClosedM6 (quotEqOf F W ms importRen k i iid)
+                (acceptedDag F W ms importRen k i iid) ds' →
               StandardAxioms ds' →
               ∃ (ζ' : Sigs) (E' : Env ζ') (ρ' : Roles E'),
                 EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
@@ -351,18 +441,19 @@ theorem kernel_sound_dag (b : BuildIdentity) :
             EnvExtends (E i₀ hi₀ iid) (ρ i₀ hi₀ iid) (E i hi iid) (ρ i hi iid))
 ```
 
-### 4.2 Proof architecture (`dag_trace_sim` and Lemma D)
+### 4.2 Proof architecture (`dag_trace_sim`, Lemma D, and Lemma D′)
 
 By excluded middle on `HasBlake3Collision b F`: if a collision exists, the left disjunct holds immediately; otherwise every pair of sections in `emittedSections F` with equal BLAKE3 hashes is byte-for-byte equal.
 
 Under no collision, proceed by strong induction on `(k, i)` (well-founded by `W.acyclic`), carrying a certified product registry `CertReg` over all sites `< (k, i)` (`CertSection` with writer's `k_W`, `KM.Inv k_W`, `SectionOf`, `Encodes`; `CertSnapshot` with quiescent `k_W`, `KM.Inv k_W`, `Rep`; `CertFrozen` with `k_F`, `KM.Inv k_F`, `RepFrozen`) and per-input `Rep`/`RepFailed` + `KM.Inv`:
 
-- **Commit (`W`):** Flushes, applies `commit_encodes` to get `σ` with `SectionOf k M σ`, `Encodes σ bytes`, `blake3 bytes = h`, records `CertSection ⟨k, i⟩ bytes` in `CertReg`, steps `KM.Inv`.
-- **Import (`R` + Lemma D + M1–M3):** Look up `t = W.importSrc ⟨k, i⟩ < ⟨k, i⟩` in `CertReg` to get writer `k_W`, `KM.Inv k_W`, and writer-shaped `σ` with `SectionOf k_W M_W σ` and `Encodes σ bytes`. Apply `import_realizes` (`R`) to get `RefsInstalled k M σ` and `Realized k M σ ν new` with injective, fresh `ν` fixing `fixedNames` and preserving `recName`.
-  - **Lemma D (`deps_correspond`):** For each section `σ` references, the receiver's and writer's installed artifacts have equal BLAKE3 hashes (`RefsInstalled` + `manifest_written`), hence equal bytes (by `¬ HasBlake3Collision b F`), hence equal `ASection` (by `Encodes`). By induction on the reference graph depth, their rows correspond under a single `Renaming` `φ` (consistent across overlapping closures because each mapping is determined by the two inputs' namings of the same abstract rows), extended on `M`'s own rows by `ν ∘ ν_W⁻¹`.
-  - Set `new` to the writer's entries of `M` renamed by `φ` (preserving theorem proof terms!). By `SectionOf` and `Realized` at the same `σ`, their rows equal the rows `R` installed. By M1 (`cone_in_closure`), each entry's cone lies in `M`'s closure, so the cone condition of M2 (`checks_rename`) and M3 (`rowsOf_rename`) holds; `RowsOf` and `Checks` follow from the writer's `KM.Inv k_W`. Step `importModule` preserves `KM.Inv` and `Rep`.
+- **Commit (`W`):** Flushes, applies `commit_encodes` to get `σ` with `SectionOf k M σ`, `Encodes σ bytes`, `b.blake3 bytes = h`, records `CertSection ⟨k, i⟩ bytes` in `CertReg`, steps `KM.Inv`.
+- **Import (`R` + Lemma D + Lemma D′ + M1–M3):** Look up `t = W.importSrc ⟨k, i⟩ < ⟨k, i⟩` in `CertReg` to get writer `k_W`, `KM.Inv k_W`, and writer-shaped `σ` with `SectionOf k_W M_W σ` and `Encodes σ bytes`. Apply `import_realizes` (`R`) to get `RefsInstalled k M σ` and `Realized k M σ ν new` with injective, fresh `ν` fixing `fixedNames` and preserving `RecStable`.
+  - **Lemma D (`deps_correspond`):** For each section `σ` references, the receiver's and writer's installed artifacts have equal BLAKE3 hashes (`RefsInstalled` + `manifest_written`), hence equal bytes (by `¬ HasBlake3Collision b F`), hence equal `ASection` (by `Encodes`). By induction on the reference graph depth, their rows correspond under a single injective finite partial map `φ_part` (consistent across overlapping closures because each mapping is determined by the two inputs' namings of the same abstract rows), extended on `M`'s own rows by `ν ∘ ν_W⁻¹`, fixing every name in `dom(φ_part) ∩ fixedNames`, and mapping no non-fixed name into `fixedNames` (since `FixedNamesUnrelocated` holds on both sides and relocated copies carry the `_leap_copy` component, which no name in `fixedNames` has).
+  - **Lemma D′ (`renaming_of_partial`):** Because `Name \ fixedNames` is countably infinite and `dom(φ_part) \ fixedNames` and `ran(φ_part) \ fixedNames` are finite of equal cardinality, `φ_part` extends to a total injective `φ : Renaming` fixing `fixedNames`, with `RecStable φ d` for every entry `d` of `M` (`decls.rs:338`).
+  - Set `importRen ⟨k, i⟩ := φ` and set `new` to the writer's entries of `M` renamed by `φ` (preserving theorem proof terms, with `spelled := e.spelled` unchanged since `e.spelled ⊆ fixedNames`, `owner := some M.index`, `checked := true`, `imported := true`). By `SectionOf` and `Realized` at the same `σ`, their rows equal the rows `R` installed. By M1 (`cone_in_closure`), each entry's `cone e.spelled` lies in `M`'s closure, so the cone condition of M2 (`checks_rename`) and M3 (`rowsOf_rename`) holds; `RowsOf` and `Checks` follow from the writer's `KM.Inv k_W`. Step `importModule` preserves `KM.Inv` and `Rep`.
 - **Snapshot write / load (`I`) and `freeze` / `thaw` (`F`):** `writeBootstrap` records `CertSnapshot`; `loadBootstrapMapped{,Root}` looks up `W.snapshotSrc ⟨k, i⟩` and establishes `Rep s' k_W'` directly (carrying `KM.Inv k_W'`); `freeze`/`thaw` do the same in-process via `CertFrozen`.
-- **Projection to §1.6:** Identical to milestone 5 ([stateful-layer-end.md](stateful-layer-end.md) §§2.2–2.5), using `extendPred` at every settled entry (live or imported) and instantiating 1a's host-parametric `Checks` at `ν = id` for clause 4.
+- **Projection to §1.6:** Identical to milestone 5 ([stateful-layer-end.md](stateful-layer-end.md) §§2.2–2.5), using `extendPred` at every settled entry (live or imported) and instantiating 1a's host-parametric `Checks` at `ν = Renaming.id` for clause 4 (note `e.spelled ⊆ spelledNames`, covered by `DepClosed`).
 
 ---
 

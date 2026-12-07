@@ -4,7 +4,7 @@ This file is the paper plan of milestone 1a of the [stateful layer plan](statefu
 
 The text has not been compiled. Lean references are to the proof trunk `4a07cef17c`: `M/` is `kernel/verification/metalean/Metalean/`, `E/` is `kernel/verification/refinement/src/LeapRefinement/EndStatement/`, `T/` is `kernel/verification/refinement/theory/SessionTheory/`. Rust references are to `kernel/src` at `f7b82d7bdb` and are evidence for what the model must say; the kernel is being reworked, and sections 5 and 6 are to be read again against it. No theorem here takes a hypothesis about the kernel's runs.
 
-**Status: co-signed by Fable and Astra.** Sections 1 to 5, 6.1 and 7 are by Fable; sections 6.2 to 6.6 are by Astra; each cross-checked the other's sections. Section 5's `Checks` is stated for every host (typed by Fable; `RecStable` re-derived by Astra). An entry's `spelled` list and the `spelled` argument of `cone` and `Checks` are by Fable and await Astra's re-derivation. Scope: the Lean text of sections 1 to 5 and of `RowsOf`, `CheckEv` and the extension lemma for every kind; `RowsDenote` given as a substitution into the session theory's definitions, not written out; `BlockLayout` and `BlockEv` by reference to 1c; and sections 5 and 6 to be read again against the reworked kernel.
+**Status: co-signed by Fable and Astra.** Sections 1 to 5, 6.1 and 7 are by Fable; sections 6.2 to 6.6 are by Astra; each cross-checked the other's sections. Section 5's `Checks` is stated for every host (`cone sp`, `Renaming`, `RecStable`, `Entry.spelled`, `Inv.spelled`), co-signed by both. Scope: the Lean text of sections 1 to 5 and of `RowsOf`, `CheckEv` and the extension lemma for every kind; `RowsDenote` given as a substitution into the session theory's definitions, not written out; `BlockLayout` and `BlockEv` by reference to 1c; and sections 5 and 6 to be read again against the reworked kernel.
 
 ## 1. Syntax
 
@@ -295,6 +295,7 @@ theorem cone_sublist : (cone sp before d rs).Sublist (logical before)
 structure Inv (k : K) : Prop where
   rows : ∀ i e, k.entries[i]? = some e → RowsOf (k.entries.take i) e.decl e.rows
   checks : ∀ i e, k.entries[i]? = some e → e.checked = true → Checks e.spelled (k.entries.take i) e.decl e.rows
+  spelled : ∀ i e, k.entries[i]? = some e → e.spelled ⊆ spelledNames
   marks : k.marks.Pairwise (· ≥ ·) ∧ ∀ m ∈ k.marks, m ≤ k.entries.length
 
 /-- The checked prefix denotes a well-formed, supported environment. -/
