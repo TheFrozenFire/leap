@@ -4,7 +4,7 @@ This file is the reconciled paper plan of milestone 6 of the [stateful layer pla
 
 Rust references are to `kernel/src` at `origin/main` `0bb74479c8` (all files under `kernel/src/artifact/*`, `kernel/src/snapshot.rs`, `kernel/src/snapshot/*`, `kernel/src/parse/views.rs`, `kernel/src/parse/views/bootstrap.rs`, `kernel/src/flat.rs`, `kernel/src/flat/writer.rs`, `kernel/src/storage/{packed,page_cache}.rs`, `kernel/src/quotient.rs`, `kernel/src/synthetic.rs`, `kernel/src/builtins.rs`, `elab/src/kernel.rs`, `elab/src/kernel/worker.rs` — *read*; `a80e85b8a3..0bb74479c8` landed S5 and touched nothing under `artifact/`, `snapshot*`, or `parse/views.rs`). Lean references and reuse counts are *measured* on `4a07cef17c` / `origin/kernel-module-theorem` (`b886f5659c`, 0 `sorry` across all module/image files). The Lean text in §§2–4 has not been compiled. Section 1, item 4 of 0.2, the refused steps of 2.3 and section 4.1 cite `origin/main` `fb5da47742`.
 
-**Status: co-signed by Astra and Fable** (with `RunsM6` and `InventoryModeledM6` in §4.1 typed by Astra after independent derivation and reconciliation, awaiting Fable's line-by-line re-derivation). Each derived the refused module steps of 2.3, the marks of 2.1, the definitions of 4.1, and `RunsM6`/`InventoryModeledM6`. All Lean text for milestone 6's end statement is now on the page; at the M6b re-pin, `write_bootstrap`, `load_bootstrap_mapped`, and `load_bootstrap_mapped_root` move from opaque `axiom`s (`FunsExternal.lean:1214-1227`) to transparent definitions over the seekable `ByteBuf` and immutable `Backing` externals.
+**Status: co-signed by Astra and Fable** (with `RunsM6` and `InventoryModeledM6` in §4.1 typed by Astra after independent derivation and reconciliation, awaiting Fable's re-derivation of the final commit). Each derived the refused module steps of 2.3, the marks of 2.1, the definitions of 4.1, and `RunsM6`/`InventoryModeledM6`. Still by reference in §4.1: `StepSessionM6`'s 14 non-checkpoint rows refer to `EndStatement/Calls.lean:407-448, 511-545`, and the concurrent host-log wrapper (`ExecToConcurrentM6`, `ReceiverAccess`, `returnedEvents`) refers to [host-interface.md](host-interface.md) (not yet transcribed to Lean; the serial `ExecPinnedM6` over `StepGraphM6` is typed in full). At the M6b re-pin, `write_bootstrap`, `load_bootstrap_mapped`, and `load_bootstrap_mapped_root` move from opaque `axiom`s (`FunsExternal.lean:1214-1227`) to transparent definitions over the seekable `ByteBuf` and immutable `Backing` externals.
 
 ---
 
@@ -457,9 +457,10 @@ noncomputable def blake3 (bytes : List UInt8) : Digest :=
     Vector.replicate 32 0
 
 /-- Host state across normally returning M6 calls: live inputs, session checkpoints, module
-    checkpoints, shared frozen bases, monotone fresh-ID counters, and thread limits. Ownership of
-    both session and module checkpoints lives in the extracted `U64` data
-    (`Input.transaction` and `Checkpoint.owner`, `Types.lean:1100, 3413`), with no shadow stack. -/
+    checkpoints, shared frozen bases, monotone fresh-ID counters, the process `CHECKPOINTS`
+    counter (`nextOwner`, `parse/transaction.rs:8`), and thread limits. Ownership of both session
+    and module checkpoints lives in the extracted `U64` data (`Input.transaction` and
+    `Checkpoint.owner`, `Types.lean:1100, 3413`), with no shadow stack. -/
 structure HostStateM6 where
   inputs         : InputId → Option Kernel.parse.Input
   nextInputId    : InputId
@@ -469,6 +470,7 @@ structure HostStateM6 where
   nextModToken   : ModuleTokenId
   frozens        : FrozenId → Option (alloc.sync.Arc Kernel.snapshot.thaw.Frozen)
   nextFrozenId   : FrozenId
+  nextOwner      : U64
   limits         : ThreadLimits
 
 def HostStateM6.empty : HostStateM6 where
@@ -480,6 +482,7 @@ def HostStateM6.empty : HostStateM6 where
   nextModToken   := 0
   frozens        := fun _ => none
   nextFrozenId   := 0
+  nextOwner      := 0#u64
   limits         := { maxRecDepth := none, cancel := false }
 
 /-- Caller-owned handle drops and thread-limit changes between calls. -/
@@ -499,6 +502,7 @@ def HostObsM6.apply (obs : HostObsM6) (st : HostStateM6) : HostStateM6 where
   nextModToken   := st.nextModToken
   frozens        := fun f => if f ∈ obs.droppedFrozens then none else st.frozens f
   nextFrozenId   := st.nextFrozenId
+  nextOwner      := st.nextOwner
   limits         := obs.limitsBefore
 
 def setFn {α β : Type} [DecidableEq α] (f : α → β) (k : α) (v : β) : α → β :=
@@ -513,6 +517,14 @@ def HostStateM6.updateInput (st : HostStateM6) (iid : InputId) (inp : Kernel.par
 def HostStateM6.dropInput (st : HostStateM6) (iid : InputId) : HostStateM6 :=
   { st with inputs := setFn st.inputs iid none }
 
+def HostStateM6.allocToken (st : HostStateM6) (cp : Kernel.parse.transaction.Checkpoint) : HostStateM6 :=
+  { st with
+    tokens         := setFn st.tokens (st.nextTokenEvent, 0) (some cp)
+    nextTokenEvent := st.nextTokenEvent + 1 }
+
+def HostStateM6.dropToken (st : HostStateM6) (tid : TokenId) : HostStateM6 :=
+  { st with tokens := setFn st.tokens tid none }
+
 def HostStateM6.allocModToken (st : HostStateM6) (cp : Kernel.parse.artifact.ModuleCheckpoint) : HostStateM6 :=
   { st with modTokens := setFn st.modTokens st.nextModToken (some cp), nextModToken := st.nextModToken + 1 }
 
@@ -522,6 +534,14 @@ def HostStateM6.dropModToken (st : HostStateM6) (cp : ModuleTokenId) : HostState
 def HostStateM6.allocFrozen (st : HostStateM6) (fr : alloc.sync.Arc Kernel.snapshot.thaw.Frozen) : HostStateM6 :=
   { st with frozens := setFn st.frozens st.nextFrozenId (some fr), nextFrozenId := st.nextFrozenId + 1 }
 
+/-- One atomic draw from `CHECKPOINTS` (`parse/transaction.rs:8-14`, `host-interface.md:199`):
+    returns `none` at `U64.max`, otherwise `some (c + 1)` and advances the counter. -/
+def DrawOwner (c : U64) (ans : Option U64) (c' : U64) : Prop :=
+  if c.val = U64.max then ans = none ∧ c' = c
+  else
+    let next : U64 := ⟨BitVec.ofNat 64 (c.val + 1)⟩
+    ans = some next ∧ c' = next
+
 /-- Seekable in-memory byte buffer modeling `BufWriter<File>` on a fresh `Staged` temp file
     (`snapshot.rs:50-92`, `flat/writer.rs:20, 79-82`) when all write/seek/flush/rename calls succeed. -/
 structure ByteBuf where
@@ -529,22 +549,68 @@ structure ByteBuf where
   pos   : Nat
 
 def ByteBuf.empty : ByteBuf := ⟨[], 0⟩
--- `ByteBuf.writeInst : Kernel.core.io.write.Write ByteBuf`
--- `ByteBuf.seekInst  : Kernel.core.io.seek.Seek ByteBuf`
 
-/-- The immutable byte slice exposed by a mapped `Backing` (`Arc<dyn AsRef<[u8]> + Send + Sync>`). -/
-axiom backingBytes : Backing → List UInt8
+/-- Write `src` at `buf.pos`, zero-extending if `buf.pos > buf.bytes.length`, overwriting any
+    bytes in `[buf.pos, buf.pos + src.length)`, and advancing `pos` by `src.length`. -/
+def ByteBuf.writeBytes (buf : ByteBuf) (src : List UInt8) : ByteBuf :=
+  let padded := buf.bytes ++ List.replicate (buf.pos - buf.bytes.length) 0
+  let out    := padded.take buf.pos ++ src ++ padded.drop (buf.pos + src.length)
+  ⟨out, buf.pos + src.length⟩
+
+/-- `core::io::Write` on `ByteBuf` (`Types.lean:87-92`), parameterized by an `IoError` for
+    position overflow (never hit on the `.Ok` path of `WriteBootstrapBytes`). -/
+def ByteBuf.writeInst (ioErr : IoError) : Kernel.core.io.write.Write ByteBuf where
+  write buf sl :=
+    let src := sl.val.map fun b => UInt8.ofNat b.val
+    if h : buf.pos + src.length ≤ U64.max ∧ src.length ≤ Usize.max then
+      .ok (.Ok ⟨BitVec.ofNat System.Platform.numBits src.length⟩, buf.writeBytes src)
+    else
+      .ok (.Err ioErr, buf)
+  flush buf := .ok (.Ok (), buf)
+  write_all buf sl :=
+    let src := sl.val.map fun b => UInt8.ofNat b.val
+    if buf.pos + src.length ≤ U64.max then
+      .ok (.Ok (), buf.writeBytes src)
+    else
+      .ok (.Err ioErr, buf)
+
+/-- `core::io::Seek` on `ByteBuf` (`Types.lean:66-80`): supports `Start`, `End`, `Current`,
+    and `stream_position`. -/
+def ByteBuf.seekInst (ioErr : IoError) : Kernel.core.io.seek.Seek ByteBuf where
+  seek buf fromPos :=
+    let target : Int := match fromPos with
+      | .Start n   => (n.val : Int)
+      | .Current d => (buf.pos : Int) + d.val
+      | .End d     => (buf.bytes.length : Int) + d.val
+    if 0 ≤ target ∧ target ≤ (U64.max : Int) then
+      let p := target.toNat
+      .ok (.Ok ⟨BitVec.ofNat 64 p⟩, { buf with pos := p })
+    else
+      .ok (.Err ioErr, buf)
+  stream_position buf :=
+    if buf.pos ≤ U64.max then
+      .ok (.Ok ⟨BitVec.ofNat 64 buf.pos⟩, buf)
+    else
+      .ok (.Err ioErr, buf)
+
+/-- `backing` exposes the byte slice `bytes` via its `AsRef<[u8]>` trait object
+    (`Dyn.inst`/`Dyn.value`, `Aeneas/Std/Primitives.lean:494-500`, `Core/Convert.lean:28-29`).
+    No Lean `axiom` is needed; stability of the mapping is simply that `as_ref` is a pure function. -/
+def BackingBytes (backing : Backing) (bytes : List UInt8) : Prop :=
+  let d := alloc.sync.Arc.deref backing
+  ∃ s : Slice U8, d.inst.as_ref d.value = .ok s ∧
+    s.val.map (fun b => UInt8.ofNat b.val) = bytes
 
 /-- What an `Ok bytes` return of `snapshot::write_bootstrap` produces (`snapshot.rs:50-59, 103-113`),
     once `parse::artifact::io::bootstrap::encode_bootstrap_registry` is extracted in M6b. -/
 def WriteBootstrapBytes (inp : Kernel.parse.Input) (secs : List (U32 × Digest))
     (tc : Digest) (bytes : List UInt8) : Prop :=
   ∃ (hsecs : secs.length ≤ Usize.max) (reg : alloc.vec.Vec U8) (hreg : reg.val.length ≤ Usize.max)
-    (buf : ByteBuf),
+    (ioErr : IoError) (buf : ByteBuf),
     Kernel.parse.Input.ensure_quiescent inp = .ok (.Ok ()) ∧
     Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
       inp (abiSections secs hsecs) (abiDigest tc) = .ok (.Ok reg) ∧
-    Kernel.snapshot.encode.encode ByteBuf.writeInst ByteBuf.seekInst
+    Kernel.snapshot.encode.encode (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
       inp (Slice.from reg.val hreg) (0#u64, 0#u64) ByteBuf.empty = .ok (.Ok buf) ∧
     bytes = buf.bytes
 
@@ -566,13 +632,63 @@ structure CallEventM6 where
   post    : HostStateM6
   hostObs : HostObsM6
 
-/-- The 17 session calls on `HostStateM6`: identical extracted functions to `StepGraph`
-    (`EndStatement/Calls.lean:404-544`), preserving `modTokens`, `nextModToken`, `frozens`,
-    `nextFrozenId`, with `checkpoint`/`commitCp`/`rollbackCp` reading ownership directly from
-    `Input.transaction` and `Checkpoint.owner` (`Funs.lean:94501, 94706, 95927, 97390`). -/
-def StepSessionM6 (c : Call) (pre : HostStateM6) (ret : CallReturn c) (post : HostStateM6) : Prop
+/-- The 17 session calls on `HostStateM6`. The 14 non-checkpoint rows (`StepSessionNonCpM6`) are
+    `EndStatement/Calls.lean:407-448, 511-545` without `MapDeltaMatches`, preserving `modTokens`,
+    `nextModToken`, `frozens`, `nextFrozenId`, and `nextOwner`. The 3 checkpoint rows below drop
+    the old shadow stack and read ownership directly from `Input.transaction` and `Checkpoint.owner`,
+    with `checkpoint` written in draw-explicit form (`Funs.lean:97335-97401`, `host-interface.md`
+    "Recorded calls": `checkpointCore`) rather than calling the opaque `next_checkpoint` axiom. -/
+def StepSessionM6 (c : Call) (pre : HostStateM6) (ret : CallReturn c) (post : HostStateM6) : Prop :=
+  match c, ret with
+  | .checkpoint iid, ret =>
+      ∃ inp inp1 flushRet,
+        pre.inputs iid = some inp ∧
+        Kernel.parse.Input.flush inp = .ok (flushRet, inp1) ∧
+        match flushRet with
+        | .Err e =>
+            ret = .Err e ∧ post = pre.updateInput iid inp1
+        | .Ok () =>
+            ∃ drawAns nextOwner' inp' rawRet,
+              DrawOwner pre.nextOwner drawAns nextOwner' ∧
+              Kernel.parse.transaction.Input.checkpoint_after_flush inp1 drawAns = .ok (rawRet, inp') ∧
+              match rawRet with
+              | .Ok cp =>
+                  ret = .Ok (pre.nextTokenEvent, 0) ∧
+                  post = { (pre.updateInput iid inp').allocToken cp with nextOwner := nextOwner' }
+              | .Err e =>
+                  ret = .Err e ∧
+                  post = { pre.updateInput iid inp' with nextOwner := nextOwner' }
+  | .commitCp iid tid, ret =>
+      -- `commit_checkpoint` borrows `&Checkpoint`: `tid` stays in `tokens`.
+      -- Ownership (`inp.transaction = some cp.owner`) is checked inside `commit_checkpoint` (`Funs.lean:95927`).
+      ∃ inp inp' cp,
+        pre.inputs iid = some inp ∧
+        pre.tokens tid = some cp ∧
+        Kernel.parse.transaction.Input.commit_checkpoint inp cp = .ok (ret, inp') ∧
+        post = pre.updateInput iid inp'
+  | .rollbackCp iid tid, ret =>
+      -- `rollback` takes `Checkpoint` by value: `tid` is removed from `tokens` on both `Ok` and `Err`.
+      -- Ownership (`inp.transaction = some cp.owner`) is checked inside `rollback` (`Funs.lean:94706`).
+      ∃ inp inp' cp,
+        pre.inputs iid = some inp ∧
+        pre.tokens tid = some cp ∧
+        Kernel.parse.transaction.Input.rollback inp cp = .ok (ret, inp') ∧
+        post = (pre.updateInput iid inp').dropToken tid
+  | c, ret => StepSessionNonCpM6 c pre ret post
 
-/-- One normally returning M6 step. -/
+/-- One normally returning M6 step.
+
+    **Recorded-site reading (important for `CHECKPOINTS` draws):** equations on extracted functions
+    in `StepSessionM6` and `StepGraphM6` are read in [host-interface.md](host-interface.md)'s
+    recorded-reply sense (`CoreGraph`), where every recorded host site (`CHECKPOINTS`/`next_checkpoint`
+    draws, worker-pool deliveries, `Limits::declaring`, `CancelToken::poll`) is answered from the
+    run's resource log rather than from the opaque axioms in `FunsExternal.lean`. In particular,
+    `beginModuleArtifact` and `importModuleArtifact` both reach `open_module_artifact`
+    (`artifact/mod.rs:213-214`, `Funs.lean:97405`), which performs up to two `DrawOwner` transitions
+    on `nextOwner` (first for `publication`, then for `module`), advancing `pre.nextOwner` to
+    `nextOwner'` via those draws; in a concurrent run, draws from overlapping `checkpoint`,
+    `beginModuleArtifact`, and `importModuleArtifact` calls on distinct inputs interleave
+    monotonically on `nextOwner`. -/
 def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
   ev.pre = ev.hostObs.apply st ∧
   match ev with
@@ -596,17 +712,20 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
           (abiSlice imports hi) (abiSlice mask hm) = .ok (ret, inp') ∧
         post = pre.updateInput iid inp'
   | ⟨.beginModuleArtifact iid arg, pre, ret, post, _⟩ =>
-      ∃ inp inp' rawArg rawRet,
+      -- Runs in recorded-reply sense: the two `checkpoint` calls in `open_module_artifact`
+      -- (`artifact/mod.rs:213-214`) consume 0, 1, or 2 `DrawOwner` steps, advancing `pre.nextOwner`
+      -- to `nextOwner'`.
+      ∃ inp inp' rawArg rawRet nextOwner',
         pre.inputs iid = some inp ∧
         arg.AtABI rawArg ∧
         Kernel.parse.artifact.Input.begin_module_artifact inp rawArg = .ok (rawRet, inp') ∧
         match rawRet with
         | .Ok rawCp =>
             ret = .Ok pre.nextModToken ∧
-            post = (pre.updateInput iid inp').allocModToken rawCp
+            post = { (pre.updateInput iid inp').allocModToken rawCp with nextOwner := nextOwner' }
         | .Err e =>
             ret = .Err e ∧
-            post = pre.updateInput iid inp'
+            post = { pre.updateInput iid inp' with nextOwner := nextOwner' }
   | ⟨.commitModuleArtifact iid cp arg prov, pre, ret, post, _⟩ =>
       ∃ inp inp' rawCp rawArg rawRet,
         pre.inputs iid = some inp ∧
@@ -626,12 +745,14 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
         Kernel.parse.artifact.Input.rollback_module_artifact inp rawCp = .ok (ret, inp') ∧
         post = (pre.updateInput iid inp').dropModToken cp
   | ⟨.importModuleArtifact iid arg bytes hash, pre, ret, post, _⟩ =>
-      ∃ inp inp' rawArg (hb : bytes.length ≤ Usize.max) rawRet,
+      -- Runs in recorded-reply sense: `open_module_artifact` (`artifact/mod.rs:213-214`) consumes
+      -- 0, 1, or 2 `DrawOwner` steps, advancing `pre.nextOwner` to `nextOwner'`.
+      ∃ inp inp' rawArg (hb : bytes.length ≤ Usize.max) rawRet nextOwner',
         pre.inputs iid = some inp ∧
         arg.AtABI rawArg ∧
         Kernel.parse.artifact.io.Input.import_module_artifact
           inp rawArg (abiBytes bytes hb) (abiDigest hash) = .ok (rawRet, inp') ∧
-        post = pre.updateInput iid inp' ∧
+        post = { pre.updateInput iid inp' with nextOwner := nextOwner' } ∧
         match rawRet with
         | .Ok p  => ret = .Ok (provenanceAtReturn p)
         | .Err e => ret = .Err e
@@ -644,14 +765,14 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
         | .Err _    => True
   | ⟨.loadBootstrapMapped bytes secs tc threads, pre, ret, post, _⟩ =>
       ∃ backing rawRet,
-        backingBytes backing = bytes ∧
+        BackingBytes backing bytes ∧
         LoadBootstrapStep false backing secs tc threads rawRet ∧
         match rawRet with
         | .Ok inp' => ret = .Ok pre.nextInputId ∧ post = pre.allocInput inp'
         | .Err e   => ret = .Err e ∧ post = pre
   | ⟨.loadBootstrapMappedRoot bytes secs tc threads, pre, ret, post, _⟩ =>
       ∃ backing rawRet,
-        backingBytes backing = bytes ∧
+        BackingBytes backing bytes ∧
         LoadBootstrapStep true backing secs tc threads rawRet ∧
         match rawRet with
         | .Ok inp' => ret = .Ok pre.nextInputId ∧ post = pre.allocInput inp'
@@ -674,6 +795,16 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
         ret = pre.nextInputId ∧
         post = pre.allocInput inp'
 
+def endStateM6 (p : List CallEventM6) : HostStateM6 :=
+  match p.getLast? with
+  | none    => HostStateM6.empty
+  | some ev => ev.post
+
+/-- Serial step-graph prefix pinned to build `b`. -/
+inductive ExecPinnedM6 (b : BuildIdentity) : List CallEventM6 → Prop where
+  | nil  : b.kernel = extractedImage → ExecPinnedM6 b []
+  | snoc : ExecPinnedM6 b p → StepGraphM6 (endStateM6 p) ev → ExecPinnedM6 b (p ++ [ev])
+
 /-- Rust aliasing discipline for concurrent overlapping spans (`host-interface.md:122-145`). -/
 def receiverAccessM6 : CallM6 → ReceiverAccess
   | .session c => receiverAccess c
@@ -684,16 +815,23 @@ def receiverAccessM6 : CallM6 → ReceiverAccess
   | .freeze iid => .exclusive iid
 
 /-- `tr` is the return-order projection of a concurrent host execution (`ExecToConcurrentM6`,
-    extending `host-interface.md` over `HostStateM6`, `StepGraphM6`, `receiverAccessM6`, and the
-    `CHECKPOINTS` draw + `Staged`/`Backing` resource transitions) of build `b` pinned to
-    `extractedImage`. -/
+    extending [host-interface.md](host-interface.md) over `HostStateM6`, `StepGraphM6`,
+    `receiverAccessM6`, and the `CHECKPOINTS` draw + `Staged`/`Backing` resource transitions) of
+    build `b` pinned to `extractedImage`. Every serial `ExecPinnedM6 b p` embeds via `toConcurrent`. -/
 def RunsM6 (b : BuildIdentity) (tr : TranscriptM6) : Prop :=
   b.kernel = extractedImage ∧
   ∃ log, ExecToConcurrentM6 b log ∧
     tr = log.returnedEvents.map fun ev => ⟨ev.call, ev.ret⟩
 
-/-- Immediate corollary of `RunsM6`: `nextFrozenId` starts at `0`, only an `Ok` `freeze` allocates
-    a `FrozenId`, and `thaw` requires `pre.frozens fid = some _`, so every `thaw` cites a unique
+/-- Corollary of `RunsM6`: because every `DrawOwner` step strictly increments `nextOwner` across
+    the process, the `U64` owners of all open checkpoints (session and module alike) across all
+    live inputs in any reachable state of a run are pairwise distinct and `≤ nextOwner`. -/
+theorem open_owners_distinct {b tr} (hrun : RunsM6 b tr) :
+    ∀ st, ReachableM6 b tr st →
+      (openCheckpointOwners st).Nodup ∧ ∀ o ∈ openCheckpointOwners st, o.val ≤ st.nextOwner.val
+
+/-- Corollary of `RunsM6`: `nextFrozenId` starts at `0`, only an `Ok` `freeze` allocates a
+    `FrozenId`, and `thaw` requires `pre.frozens fid = some _`, so every `thaw` cites a unique
     earlier `Ok` `freeze` in the same run. -/
 theorem thaw_in_run {b tr i fid threads iid'} (hrun : RunsM6 b tr)
     (hi : tr[i]? = some ⟨.thaw fid threads, iid'⟩) :
