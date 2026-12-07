@@ -29,6 +29,7 @@ impl Input {
         if self.views.local.get(&display) != Some(&actual) {
             self.views.local.insert(display, actual);
             self.views.generation = self.views.generation.checked_add(1).expect("view generation overflow");
+            self.refresh_context(false);
         }
     }
 
@@ -98,5 +99,6 @@ impl Input {
     pub(crate) fn finish_bootstrap_declarations(&mut self, owners: OwnerMap) {
         self.views.owners = owners;
         self.forget_fingerprints();
+        self.refresh_context(false);
     }
 }
