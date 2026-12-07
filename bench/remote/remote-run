@@ -185,6 +185,7 @@ lost() {
   REMOTE_LOST=$vm exec "$0" "${args[@]}"
 }
 lease_up "$role" "$key"
+[ -z "${REMOTE_VM:-}" ] || [ -z "${T3CODE_THREAD_ID:-}" ] || vm_thread_note "$REMOTE_VM" "$T3CODE_THREAD_ID"
 held=$LEASED
 job_state syncing
 [ -z "${REMOTE_JOB:-}" ] || echo "$LEASED" > "$REMOTE_JOB/vm"

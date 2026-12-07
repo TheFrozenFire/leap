@@ -499,8 +499,8 @@ pool_keepalive() {
 # The VMs outside the pool that stop_idle stops too: the kernel team's own VMs, one ID per line. Their workers wake one
 # with vm-wake before working on it over ssh; remote-run's REMOTE_VM jobs resume it themselves (vm_up).
 IDLE_STOP=$R/idle-stop.txt
-# The VMs outside the pool and their owners: a VM and its owner (a worker's name, or `kernel` for the kernel team's), a
-# tab between, per line.
+# The VMs outside the pool, a line each: the VM, its owner (a worker's name, or `kernel` for the kernel team's) and its
+# thread (the T3 thread that last ran remote-run with it as REMOTE_VM, vm_thread_note), tab-separated.
 VMS=$R/vms.tsv
 
 # stop_idle: stop each pool VM, each VM of $IDLE_STOP and each worker's own VM (worker_vms) that is idle, and record it
@@ -1370,15 +1370,26 @@ SH
 # job_state STATE: a submitted job's state (remote-job), when this remote-run runs one (REMOTE_JOB).
 job_state() { [ -z "${REMOTE_JOB:-}" ] || echo "$1" > "$REMOTE_JOB/state"; }
 
-# job_event JOB NAME JSON: an event of the submitted job JOB, the JSON object JSON, to its thread's inbox as NAME.json,
-# and a wake-up of the thread (job_wake).
-job_event() {
-  local thread inbox
-  thread=$(cat "$1/thread")
-  inbox=$R/jobs/inbox/$thread
+# job_event JOB NAME JSON: an event of the submitted job JOB to its thread (thread_event).
+job_event() { thread_event "$(cat "$1/thread")" "$2" "$3"; }
+
+# thread_event THREAD NAME JSON: the event JSON (an object) to thread THREAD's inbox as NAME.json, and a wake-up of the
+# thread (job_wake).
+thread_event() {
+  local inbox=$R/jobs/inbox/$1
   mkdir -p "$inbox"
   printf '%s\n' "$3" > "$inbox/.$2.json" && mv "$inbox/.$2.json" "$inbox/$2.json"
-  job_wake "$thread" || true
+  job_wake "$1" || true
+}
+
+# vm_thread_note VM THREAD: record THREAD as the thread of VM ($VMS's third column: the thread a unit's end on the VM
+# wakes, unit-watch.sh), when VM is one of $VMS's and its thread is another.
+vm_thread_note() {
+  awk -F'\t' -v id="$1" -v t="$2" '$1 == id && $3 != t {f = 1} END {exit !f}' "$VMS" || return 0
+  (
+    flock 9
+    awk -F'\t' -v OFS='\t' -v id="$1" -v t="$2" '$1 == id {$3 = t} {print}' "$VMS" > "$VMS.tmp" && mv "$VMS.tmp" "$VMS"
+  ) 9>> "$R/lock/vms"
 }
 
 # job_wake THREAD: wake the thread THREAD through its webhook (~/.config/leap-jobs/hooks/THREAD), in up to three tries
