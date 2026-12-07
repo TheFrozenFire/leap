@@ -1,6 +1,6 @@
-# The kernel's end statement in leap's terms (draft)
+# The kernel's end statement in leap's terms
 
-This is a draft of the end statement written for a reader who knows leap's calls into the kernel, Lean terms, and metalean's typing rules, and nothing else. It stands next to the signed statement ([kernel-end-statement.md](kernel-end-statement.md), `KernelSound`), which it does not replace until it is agreed. It does not mention the kernel's state, its journal, cuts, captured arenas or world families, and it does not mention the model the proof uses.
+This is the kernel's end statement, written for a reader who knows leap's calls into the kernel, Lean terms, and metalean's typing rules, and nothing else. It supersedes the signed statement ([kernel-end-statement.md](kernel-end-statement.md), `KernelSound`, `EndStatement/`), which stays in the repository only until this statement exists as Lean. It does not mention the kernel's state, its journal, cuts, captured arenas or world families, and it does not mention the model the proof uses.
 
 Part 1 is the statement. Part 2 compares it with the signed statement element by element. Part 3 answers why the signed statement has the shape it has. The Lean text has not been compiled.
 
@@ -27,7 +27,7 @@ def Runs (b : BuildIdentity) (tr : Transcript) : Prop
 
 **Trees.** A name is a structural name. A universe level and a term are trees (`ULevel`, `Term`); a declaration over trees is `Decl`, with one constructor per kind leap can submit. These are the definitions of sections 1 and 3 of [stateful-layer-m1a.md](stateful-layer-m1a.md), which belong to the statement and not to the model: they are the syntax leap builds.
 
-**Reading a tree as a Lean term.** `Roles E` says which constant, inductive type, constructor, recursor or quotient primitive of the environment `E` each declared name is. `Reads E ρ ps Γ t e` says the tree `t` is the term `e` of `E`: a constant is the term of its role at the given universe levels, a numeric literal is the unary numeral of the declared `Nat`, a string literal the corresponding term of the declared `String`, a projection the calculus's projection of the declared structure, and every other node is the same node of the calculus.
+**Reading a tree as a Lean term.** `Roles E` says which constant, inductive type, constructor, recursor or quotient primitive of the environment `E` each declared name is. `Reads E ρ ps Ξ t e` says the tree `t` is the term `e` of `E` (section 1.7 has both in full): a constant is the term of its role at the given universe levels, a numeric literal is the unary numeral of the declared `Nat`, a string literal the corresponding term of the declared `String`, a projection the calculus's projection of the declared structure, and every other node is the same node of the calculus.
 
 ### 1.2 What a handle stands for
 
@@ -97,7 +97,7 @@ theorem kernel_sound (b : BuildIdentity) :
 
 **1. Handles** is `Readable`.
 
-**2. Accepted declarations.** `Realizes E ρ ds` says that `E` is the environment of exactly the safe declarations of `ds`, in order:
+**2. Accepted declarations.** `Realizes E ρ ds` (section 1.8 in full) says that `E` is the environment of exactly the safe declarations of `ds`, in order:
 - *every declared name has its type.* For each safe declaration of `ds` and each name it declares with a type, the type's tree reads as a type of `E`, and the name's term in `E` has that type. For an inductive block this is each type former and each constructor at the type leap submitted.
 - *definitions unfold and theorems are proved.* A definition's term is convertible to the reading of its value. A theorem's and an opaque constant's value reads as a term of the stated type.
 - *nothing else is there.* The entries of `E`, in order, are one per safe declaration of `ds` in order (the four quotient members share one entry), and every axiom of `E` is an axiom declaration of `ds`.
@@ -117,13 +117,282 @@ Nothing about the kernel's behaviour and nothing about how leap calls it. It res
 
 Two conditions do appear, and both are about what is asked, not about the kernel. Every query answer is claimed for a well-formed local context (the first `n` binders of the input), and a `whnfUnder` or `defEqUnder` answer for input that is well typed under it, because the kernel, like Lean's, does not check a query's local context (`parse/query.rs:1-4`). And consistency is claimed for the standard axioms; for any other axiom leap declares, clauses 1 to 3 still hold and clause 4 claims nothing.
 
+**What clause 4 reaches, and an open item.** Lean's prelude declares the axiom `sorryAx : (α : Sort u) → Bool → α` (`Init/Prelude.lean`), which is not a standard axiom and has no model. So for every input that has declared the prelude, `StandardAxioms` fails and clause 4 claims nothing; such an environment is in fact inconsistent (`sorryAx False false`), whether or not any theorem uses the axiom. Clauses 1 to 3 hold regardless. What a user of a real build wants from consistency is per theorem: a declaration whose dependencies use only the standard axioms lies in a consistent environment. In this statement's terms that is clause 4 for every sublist of the accepted declarations that is closed under what its safe declarations mention:
+
+```lean
+-- 4′, proposed in place of 4; taking `ds' = accepted …` gives 4
+∀ ds', ds'.Sublist (accepted (tr.take i) ms iid) → DepClosed ds' → StandardAxioms ds' →
+  ∃ (ζ' : Sigs) (E' : Env ζ') (ρ' : Roles E'), EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E'
+```
+
+`DepClosed ds'` says every name a safe declaration of `ds'` mentions in a type or value is declared by a declaration of `ds'` (a generated recursor counts as declared by its block), and that the declarations of the names the kernel reads by spelling (the literal and native-operation names) are in `ds'` when they are in the list. Clause 4′ is not proved by the plans as they stand: the model gives a well-formed environment for the whole accepted list, and a judgment there is not yet a judgment in the smaller environment. Two proofs are possible, neither a premise. (a) State what a check establishes for every dependency-closed sub-list of the rows before it that contains what the declaration mentions, and carry that through the simulation: each rule the engine applies reads only rows the term reaches. (b) Prove strengthening in the calculus: a judgment whose terms mention only a dependency-closed part of a well-formed environment is derivable in that part. Metalean has no such theorem, and with conversion as a judgment and no normalization it is not routine. The signed statement had the same gap as an open item (`kernel-end-statement.md` §7, "consistency of a dependency-closed library fragment"). Until one of the two is planned, clause 4 stands as written and is vacuous on builds that include the prelude.
+
 Clause 3 for `inferUnder` is true of the kernel only once `Input::query` refuses a term that contains a free-variable node and a parameter list with a duplicate; it does neither at `f7b82d7bdb` ([stateful-layer-premises.md](stateful-layer-premises.md), row E2′). These are checks the kernel gains, not conditions on leap.
 
 ### 1.6 Multi-process extension (snapshots, module artifacts, and views)
 
 When snapshot I/O, `freeze`/`thaw`, and module artifacts enter `Call` (milestone 6 / M4), cross-process transfer is stated as a companion theorem over a finite acyclic family of runs `tr₁, …, trₙ` (`∀ k, Runs b tr_k`) with **no external-root premise**: whenever run `tr_k` loads a snapshot or imports a module artifact byte vector, those bytes equal the exact bytes emitted by an earlier `write`/`commit_module_artifact` in some `tr_j` (`j < k`) — and every `thaw` borrows a `Frozen` value from an earlier `freeze` in the same run. Then every run `tr_k` satisfies the exact same four clauses (`Readable`, `EnvWF`/`Realizes` over the accepted declarations including loaded/imported ones in installed order, `AnswerHolds`, and `Consistent` under `StandardAxioms`).
 
-The condition on the family is about bytes, not about the kernel: what a run reads is what an earlier run of the same build wrote. It is the one thing the companion theorem asks of the world around the kernel. Bytes that no run in the family wrote are outside it; in particular an input filled by the unchecked trusted reader from an export the kernel did not check is not covered by any clause.
+The condition on the family is about bytes, not about the kernel: what a run reads is what an earlier run of the same build wrote. It is the one thing the companion theorem asks of the world around the kernel. Bytes that no run in the family wrote are outside it; in particular an input filled by the unchecked trusted reader from an export the kernel did not check is not covered by any clause. That reader is benchmark-only: `Kernel::load` is called by the term-elaboration benchmark gate (`elab/src/gate.rs:294`) and the `leap-kernel snapshot` command, and leap's builds start from `Kernel::empty` (`elab/src/kernel/worker.rs:1572, 2404`, `meta/realize.rs:487`) and import only artifacts that leap's own runs wrote.
+
+### 1.7 `Roles` and `Reads` in full
+
+The trees (`Name`, `ULevel`, `Term`, `Signature`, `Decl`) are sections 1 and 3 of [stateful-layer-m1a.md](stateful-layer-m1a.md). Everything else below is over metalean's calculus: `Env`, `Head`, `Expr`, `Level`, the judgments `E[Γ] ⊢ e : T` and `E[Γ] ⊢ e₁ ≡ e₂ : T` at all rules (`M/Typing/Defs.lean:360-362`), and these definitions about an environment, which stay when `EndStatement/` goes:
+
+| Definition | What it is | Where (trunk `4a07cef17c`) |
+|---|---|---|
+| `punitEnv` | the seed: the environment of one inductive type `PUnit` | `M/Checker/Value/RawSound.lean:63-65` |
+| `RoleCoord` | an entry of the environment and one of its components: a constant; a type, constructor or recursor of an inductive block; one of the four quotient primitives | `T/Heads.lean:25-34` |
+| `IndBlockDecor` | per inductive block, the order of each constructor's fields as submitted (`ctorPerm`, `srcFields`) and whether its recursors eliminate into `Prop` only (`onlyProp`) | `T/Heads.lean:48-52` |
+| `LocalTele`, `toCtx`, `letSubst` | a local context whose entries are variables or `let` definitions, the context of its variables, and the substitution that unfolds its definitions | `T/Heads.lean:79-92` |
+| `HeadSpec`, `indHeadSpec`, `ctorHeadSpec`, `quotHeadSpec` | the closed λ-term and type of a type former, a constructor with its fields in submitted order, and a quotient primitive | `M/Checker/Value/PartialHead.lean:149-161, 707-715, 779-797, 1096-1140` |
+| `recrHeadSpecWithPerm` | the closed λ-term of a recursor, minors taking fields and induction hypotheses in submitted order | `T/Heads.lean:238-275` |
+| `splitFields`, `TelescopeProjOK`, `canonicalProjTerm` | a structure projection as a term of the calculus (which has no projection node): an application of the recursor, and the condition under which the field can be projected | `T/Heads.lean:427-455`, `M/Checker/Value/Projection.lean:1502-1510` |
+| `listToFinFun` | a list of the right length as a function on `Fin n` | `T/Heads.lean:95-99` |
+
+```lean
+namespace Leap.Statement
+open Metalean Metalean.Checker.Value
+
+/-- Which component of `E` each declared name is. `E` starts with one private entry, the seed, which
+the reading of projections uses; no name has a role in it. -/
+structure Roles {ζ : Sigs} (E : Env ζ) where
+  seed : Env.Prefix punitEnv E
+  coord : Name → Option (RoleCoord (ζ := ζ))
+  indDecor : ∀ {ι} (η : Head ζ (.inductive ι)), Option (IndBlockDecor E η)
+  coordInj : ∀ n₁ n₂ rc, coord n₁ = some rc → coord n₂ = some rc → n₁ = n₂
+  seedPriv : ∀ n rc, coord n = some rc →
+    rc.entryIndex ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map seed.hom.sigs).position
+
+/-- The seed's `PUnit`, as a head of `E`. -/
+def Roles.seedHead (ρ : Roles E) : Head ζ (.inductive PUnit.sig) := Head.here.map ρ.seed.hom.sigs
+
+/-- The closed term of a role at universe levels `us`; `none` when the number of levels is wrong. A
+recursor that eliminates into every sort takes the motive's level first. -/
+noncomputable def Roles.denote (ρ : Roles E) {ℓ} : RoleCoord (ζ := ζ) → List (Level ℓ) → Option (Expr ζ ℓ 0)
+  | .const _ nl η, us => (listToFinFun us nl).map (.const η)
+  | .ind (ι := ι) η s, us => (listToFinFun us ι.nlevels).map fun ls => (indHeadSpec E η s ls).term
+  | .ctor (ι := ι) η s c, us => do
+      let d ← ρ.indDecor η
+      let ls ← listToFinFun us ι.nlevels
+      pure (ctorHeadSpec E η s c ls (d.ctorPerm (.inl s) c) (d.srcFields (.inl s) c){ls}).term
+  | .recr (ι := ι) η s, us => do
+      let d ← ρ.indDecor η
+      if d.onlyProp then
+        let ls ← listToFinFun us ι.nlevels
+        pure (recrHeadSpecWithPerm E η s ls .zero d).term
+      else match us with
+        | l :: rest => do
+            let ls ← listToFinFun rest ι.nlevels
+            pure (recrHeadSpecWithPerm E η s ls l d).term
+        | [] => none
+  | .quotTy η, us => (quotHeadSpec E η .type us).map HeadSpec.term
+  | .quotMk η, us => (quotHeadSpec E η .mk us).map HeadSpec.term
+  | .quotLift η, us => (quotHeadSpec E η .lift us).map HeadSpec.term
+  | .quotInd η, us => (quotHeadSpec E η .ind us).map HeadSpec.term
+
+/-- The term of the name `n` at levels `us`. -/
+noncomputable def Roles.head (ρ : Roles E) {ℓ} (n : Name) (us : List (Level ℓ)) : Option (Expr ζ ℓ 0) :=
+  ρ.coord n >>= fun rc => ρ.denote rc us
+
+/-- A numeric literal is the unary numeral of the declared `Nat`. -/
+noncomputable def Roles.litN (ρ : Roles E) {ℓ} : Nat → Option (Expr ζ ℓ 0)
+  | 0 => ρ.head `Nat.zero []
+  | k + 1 => do
+      let s ← ρ.head `Nat.succ []
+      let n ← ρ.litN k
+      pure (.app s n)
+
+/-- A list of characters, as a term of the declared `List Char`. -/
+noncomputable def Roles.litL (ρ : Roles E) {ℓ} : List Char → Option (Expr ζ ℓ 0)
+  | [] => do
+      let nil ← ρ.head `List.nil [.zero]
+      let ch ← ρ.head `Char []
+      pure (.app nil ch)
+  | c :: cs => do
+      let cons ← ρ.head `List.cons [.zero]
+      let ch ← ρ.head `Char []
+      let ofNat ← ρ.head `Char.ofNat []
+      let n ← ρ.litN c.toNat
+      let tl ← ρ.litL cs
+      pure (.app (.app (.app cons ch) (.app ofNat n)) tl)
+
+/-- A string literal is `String.ofList` of its characters. -/
+noncomputable def Roles.litS (ρ : Roles E) {ℓ} (s : String) : Option (Expr ζ ℓ 0) := do
+  let ofL ← ρ.head `String.ofList []
+  let l ← ρ.litL s.toList
+  pure (.app ofL l)
+
+/-- A level tree over the universe parameters `ps` is the level `u`. -/
+inductive ULevel.Denotes (ps : List Name) : ULevel → Level ps.length → Prop
+  | zero : Denotes ps .zero .zero
+  | succ : Denotes ps l u → Denotes ps (.succ l) (.succ u)
+  | max : Denotes ps a u → Denotes ps b v → Denotes ps (.max a b) (.max u v)
+  | imax : Denotes ps a u → Denotes ps b v → Denotes ps (.imax a b) (.imax u v)
+  | param (i : Fin ps.length) : Denotes ps (.param ps[i]) (.param i)
+
+/-- The tree `t` is the term `e` of `E`, under universe parameters `ps` and the local context `Ξ`.
+A tree with a free-variable node has no reading. -/
+inductive Reads (E : Env ζ) (ρ : Roles E) (ps : List Name) :
+    {n m : Nat} → LocalTele ζ ps.length n m → Term → Expr ζ ps.length n → Prop
+  | bound {Ξ : LocalTele ζ ps.length n m} (h : i < n) :
+      Reads E ρ ps Ξ (.bound i) (.var ⟨n - 1 - i, by omega⟩)
+  | sort : ULevel.Denotes ps l u → Reads E ρ ps Ξ (.sort l) (.sort u)
+  | const : List.Forall₂ (ULevel.Denotes ps) us ls → ρ.head c ls = some t →
+      Reads E ρ ps Ξ (.const c us) t.wkClosed
+  | app : Reads E ρ ps Ξ f f' → Reads E ρ ps Ξ a a' → Reads E ρ ps Ξ (.app f a) (.app f' a')
+  | lam : Reads E ρ ps Ξ d d' → Reads E ρ ps (Ξ.snocVar d') b b' → Reads E ρ ps Ξ (.lam d b) (.lam d' b')
+  | pi : Reads E ρ ps Ξ d d' → Reads E ρ ps (Ξ.snocVar d') b b' → Reads E ρ ps Ξ (.pi d b) (.forallE d' b')
+  | letE : Reads E ρ ps Ξ ty ty' → Reads E ρ ps Ξ v v' → Reads E ρ ps (Ξ.snocLet ty' v') b b' →
+      Reads E ρ ps Ξ (.letE ty v b) (.letE ty' v' b')
+  | natLit : ρ.litN k = some t → Reads E ρ ps Ξ (.natLit k) t.wkClosed
+  | strLit : ρ.litS s = some t → Reads E ρ ps Ξ (.strLit s) t.wkClosed
+  /-- A projection out of a structure: `owner` is an inductive type with one constructor `c` and no
+  indices, the subject `s'` has that type at parameters `psRaw`, and field `idx` (in submitted order)
+  can be projected. The reading is the projection as a term of the calculus. -/
+  | proj {ι : IndSig} {η : Head ζ (.inductive ι)} {Ξ : LocalTele ζ ps.length n m}
+      {sSort : Fin ι.nsorts} {c : Fin (ι.nctors sSort)} {hi : IsEmpty (Fin (ι.nindices sSort))}
+      {ls : Fin ι.nlevels → Level ps.length} {v : Level ps.length}
+      {psRaw : Fin ι.nparams → Expr ζ ps.length n} {d : IndBlockDecor E η}
+      (hlt : idx < ι.allCtorArity (.inl sSort) c) :
+      ρ.coord owner = some (.ind η sSort) → ρ.indDecor η = some d →
+      (∀ c' : Fin (ι.nctors sSort), c' = c) →
+      Reads E ρ ps Ξ s s' →
+      (E[Ξ.toCtx] ⊢ s'.subst Ξ.letSubst :
+        .ind η sSort ls (fun p => (psRaw p).subst Ξ.letSubst) hi.elim) →
+      TelescopeProjOK E η ρ.seedHead sSort c hi ls v
+        (d.ctorPerm (.inl sSort) c) (d.srcFields (.inl sSort) c) ⟨idx, hlt⟩ →
+      Reads E ρ ps Ξ (.proj owner idx s)
+        (canonicalProjTerm E η ρ.seedHead sSort c hi ls v psRaw
+          (splitFields ((d.ctorPerm (.inl sSort) c).toMeta ⟨idx, hlt⟩)) s')
+
+/-- `t` reads as `r`, `r` has type `T`, and every other reading of `t` is convertible to `r` at `T`.
+A tree with a projection can have several readings, because the projection's term carries the
+structure's parameters, which the tree does not; they are all convertible. -/
+def TypedReads (E : Env ζ) (ρ : Roles E) (ps : List Name) {n m} (Ξ : LocalTele ζ ps.length n m)
+    (t : Term) (r : Expr ζ ps.length n) (T : Expr ζ ps.length m) : Prop :=
+  Reads E ρ ps Ξ t r ∧ (E[Ξ.toCtx] ⊢ r.subst Ξ.letSubst : T) ∧
+  ∀ r', Reads E ρ ps Ξ t r' → (E[Ξ.toCtx] ⊢ r.subst Ξ.letSubst ≡ r'.subst Ξ.letSubst : T)
+```
+
+These are the model's `Roles` and `Reads` (m1a section 3) with the seed prefix as a field, the rule set fixed to all rules, and the free-variable map dropped: no declaration has a free-variable node, and a query that has one is refused (section 1.5). The model's `Reads` at `.all` and the empty map is this `Reads`, by induction on either.
+
+### 1.8 `Realizes` in full
+
+```lean
+/-- What a declaration submits: each declared name with its universe parameters and type. -/
+def Decl.sigs : Decl → List Signature
+  | .axiom s _ | .definition s _ _ _ | .theorem s _ | .opaque s _ _ | .quotient s _ => [s]
+  | .inductive _ types => types.flatMap fun t => t.sig :: t.ctors.map (·.sig)
+  | .mutualDefs defs _ => defs.map (·.sig)
+
+/-- A declaration with no `unsafe` or `partial` flag. -/
+def Decl.safe : Decl → Bool
+  | .axiom _ u | .opaque _ _ u => !u
+  | .definition _ _ _ s => s matches .safe
+  | .theorem .. | .quotient .. => true
+  | .inductive _ types => types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)
+  | .mutualDefs .. => false
+
+/-- A safe declaration that adds an entry to the environment: every one except `Quot.mk`, `Quot.lift`
+and `Quot.ind`, which are components of the entry that `Quot` added. -/
+def Decl.addsEntry : Decl → Bool
+  | .quotient _ .type => true
+  | .quotient _ _ => false
+  | d => d.safe
+
+/-- The value submitted for the declared name, and whether the name unfolds to it. -/
+def Decl.value? : Decl → Option (Term × Bool)
+  | .definition _ v _ _ => some (v, true)
+  | .theorem _ v | .opaque _ v _ => some (v, false)
+  | _ => none
+
+def Decl.isTheorem : Decl → Bool
+  | .theorem .. => true
+  | _ => false
+
+/-- A declaration's universe parameters as its own level arguments. -/
+def ownLevels (ℓ : Nat) : List (Level ℓ) := (List.finRange ℓ).map .param
+
+/-- `s.name` is a constant of `E` at the type leap submitted. -/
+def Declared (E : Env ζ) (ρ : Roles E) (s : Signature) (val : Option (Term × Bool)) (isThm : Bool) : Prop :=
+  ∃ (_ : s.params.Nodup) (A h : Expr ζ s.params.length 0) (u : Level s.params.length),
+    -- the submitted type is a type, and a theorem's is a proposition
+    TypedReads E ρ s.params .nil s.type A (.sort u) ∧ (isThm = true → u = .zero) ∧
+    -- the name's term has that type
+    ρ.head s.name (ownLevels s.params.length) = some h ∧ (E[.nil] ⊢ h : A) ∧
+    -- a submitted value has that type, and a definition is convertible to its value
+    ∀ v unfolds, val = some (v, unfolds) →
+      ∃ w, TypedReads E ρ s.params .nil v w A ∧ (unfolds = true → (E[.nil] ⊢ h ≡ w : A))
+
+def quotRole (η : Head ζ .quot) : QuotKind → RoleCoord (ζ := ζ)
+  | .type => .quotTy η | .ctor => .quotMk η | .lift => .quotLift η | .ind => .quotInd η
+
+/-- An inductive declaration is one inductive block of `E`: its types are the block's types in order,
+each type's constructors are that type's constructors in order with the submitted field counts, and
+the generated recursors are the block's recursors: `T.rec` for each type `T`, and for a block with
+nested occurrences `T₀.rec_k` under the first type for the `k`-th auxiliary type. -/
+def BlockOK (E : Env ζ) (ρ : Roles E) (np : Nat) (types : List IndDecl) : Prop :=
+  ∃ (ι : IndSig) (η : Head ζ (.inductive ι)) (hs : types.length = ι.nsorts),
+    ι.nparams = np ∧
+    (∀ i : Fin types.length,
+      let t := types[i]
+      let s : Fin ι.nsorts := i.cast hs
+      ρ.coord t.sig.name = some (.ind η s) ∧
+      ι.nindices s = t.indices ∧
+      ρ.coord (.str t.sig.name "rec") = some (.recr η (.inl s)) ∧
+      ∃ hc : t.ctors.length = ι.nctors s,
+        ∀ j : Fin t.ctors.length,
+          ρ.coord t.ctors[j].sig.name = some (.ctor η s (j.cast hc)) ∧
+          ι.allCtorArity (.inl s) (j.cast hc) = t.ctors[j].fields) ∧
+    (∀ t₀, types.head? = some t₀ → ∀ a : Fin ι.nnested,
+      ρ.coord (.str t₀.sig.name s!"rec_{a.val + 1}") = some (.recr η (.inr a)))
+
+/-- Each kind of safe declaration is that kind of entry. A theorem and an opaque constant are both
+a constant whose value the calculus does not keep. -/
+def KindOK (E : Env ζ) (ρ : Roles E) : Decl → Prop
+  | .axiom s _ => ∃ η, ρ.coord s.name = some (.const .axiom s.params.length η)
+  | .definition s _ _ _ => ∃ η, ρ.coord s.name = some (.const .def s.params.length η)
+  | .theorem s _ | .opaque s _ _ => ∃ η, ρ.coord s.name = some (.const .opaque s.params.length η)
+  | .quotient s k => ∃ η, ρ.coord s.name = some (quotRole η k)
+  | .inductive np types => BlockOK E ρ np types
+  | .mutualDefs .. => True
+
+/-- `E` is the environment of exactly the safe declarations of `ds`, in order. -/
+structure Realizes {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl) : Prop where
+  /-- Every declared name has its type; definitions unfold and theorems are proved. -/
+  declared : ∀ d ∈ ds, d.safe = true → ∀ s ∈ d.sigs, Declared E ρ s d.value? d.isTheorem
+  kinds : ∀ d ∈ ds, d.safe = true → KindOK E ρ d
+  /-- Nothing else is there. After the seed, `E` has one entry per entry-adding declaration, … -/
+  count : ζ.length = 1 + (ds.filter Decl.addsEntry).length
+  /-- … in the order declared, … -/
+  position : ∀ (i : Nat) (h : i < (ds.filter Decl.addsEntry).length),
+    ∀ s ∈ ((ds.filter Decl.addsEntry)[i]).sigs, ∀ rc, ρ.coord s.name = some rc → rc.entryIndex = i + 1
+  /-- … the only names with a role are the submitted names and the generated recursors, … -/
+  named : ∀ n rc, ρ.coord n = some rc →
+    (∃ d ∈ ds, d.safe = true ∧ n ∈ d.sigs.map (·.name)) ∨
+    (∃ ι, ∃ (η : Head ζ (.inductive ι)) (s : ι.SortIdx), rc = .recr η s)
+  /-- … and every axiom of `E` is a declared axiom. -/
+  axioms : ∀ {nl} (η : Head ζ (.const .axiom nl)),
+    ∃ s, Decl.axiom s false ∈ ds ∧ ρ.coord s.name = some (.const .axiom nl η)
+  /-- Unsafe and partial declarations are outside: their names have no role, so no reading mentions one. -/
+  outside : ∀ d ∈ ds, d.safe = false → ∀ s ∈ d.sigs, ρ.coord s.name = none
+
+end Leap.Statement
+```
+
+What each clause rests on in the model (m1a):
+
+| Clause | From |
+|---|---|
+| `declared` | `RowsDenote.reads` at the row of each submitted name: the typed reading of its type, the typed head term, and by kind the value's typed reading and the unfolding (`ConstCheckEv`, `extend_const`, `extend_quot`; `block_wf` for a block's formers and constructors) |
+| `kinds` | the role each extension lemma binds: `.const ck` by `extend_const`, the quotient roles by `extend_quot`, the block's roles by `block_wf` with `RolesExtend` |
+| `count`, `position` | each extension lemma adds exactly one entry, except a flagged declaration and the three later quotient members, which add none (m1a 5, 6.3, 6.4) |
+| `named` | `RowsDenote.dom`: a role exactly for the names of the safe rows, which are the submitted names and the recursor rows |
+| `axioms` | `RowsDenote.axioms` |
+| `outside` | `RowsDenote.dom` with the uniqueness of names over all rows, flagged ones included (`FreshName`, m1a 6.2) |
+
+Three points are owed to the reworked kernel and to 1c before this text is final, and are marked here so that they are checked and not assumed: that a block's flags are uniform over its types and constructors (`inductive.rs:739-741, 910-912` at `f7b82d7bdb` for the types; the constructors read only as far as the call); that the `k`-th auxiliary recursor name is bound to the `k`-th auxiliary sort of the block (1c's `BlockLayout`); and that `allCtorArity` at a primary constructor is the submitted field count.
 
 ## Part 2. The signed statement, element by element
 
@@ -161,4 +430,4 @@ Five pressures during the earlier review rounds, and one caveat about the compar
 3. **Forcing single-process untrusted external bytes into the main theorem.** Rather than stating a session theorem plus a multi-process DAG theorem where an exporting run of `leap-kernel` justifies the importing run's bytes (§1.6), the signed statement tried to cover arbitrary single-process runs that import opaque outside bytes — including runs that import corrupt outside bytes under a checkpoint and roll them back. That single choice forced `EvidencePlan`, `Selection`, `RootAssignment`, `RootPremises`, `ExternalBytesEq`, `exactPlacement`, and `WorldFamily` into the headline theorem signature, accounting for most of its size and opacity.
 4. **Pinning down non-soundness operational details at the top level.** Every observable detail of the Rust API — what `env.decls` holds while a job is still pending, whether `transaction_failed` is set on each error path, whether an error after an opening flush retained a barrier, what `identical_redeclaration` matched — was written into `PhysicalAt` and `boundaryEffects`. Those facts are necessary *inside the proof* (to make the simulation invariant `Rep`/`RepFailed` inductive), not things a user needs in a soundness theorem.
 5. **Pushing unproved obligations into theorem binders.** Where a proof was not yet written — model support and axiom witnesses in `KernelConsistentStmt` (`S`, `ext`, `m₀`, `hv`), the concurrent shell (`InHouseShellOps`), and handle-range checks (`Live`) — the rounds moved them into hypotheses of the signed statement so the statement could be signed and matched against existing trunk lemmas, rather than requiring every kernel fact to be proved and leaving only the user's axioms and the toolchain outside.
-6. **The draft is shorter partly because it is not finished.** Its predicates (`Reads`, `Realizes`, `AnswerHolds`, `accepted`) are described here and not yet written out in Lean. Written out, the clause for an inspected recursor row alone is some sixty lines in the signed statement's form, and that bulk comes back. The difference that remains is in kind: it comes back as definitions about Lean terms and leap's calls, which a reader of the calculus can check, and not as definitions about the kernel's state.
+6. **Written out, the statement is not short.** The definitions of sections 1.7 onward are several hundred lines, and the clause for an inspected recursor row is the longest of them, as it was in the signed statement. The difference that remains is in kind: the bulk is definitions about Lean terms and leap's calls, which a reader of the calculus can check, and not definitions about the kernel's state.
