@@ -330,19 +330,13 @@ impl<'a> StorageView<'a> {
         self.storage.view_packed(self.packed[e as usize])
     }
 
-    #[cold]
-    #[inline(never)]
-    fn packed_slow(self, e: u32) -> PackedNode {
-        self.storage.packed[e as usize]
-    }
-
     #[inline(always)]
     fn packed_at(self, e: u32) -> PackedNode {
         let idx = e as usize;
         if idx < self.packed.len() {
             self.packed[idx]
         } else {
-            self.packed_slow(e)
+            self.storage.packed_at_slow(e)
         }
     }
 
@@ -634,6 +628,12 @@ impl Storage {
 
     #[inline(always)]
     pub(crate) fn packed_at(&self, e: u32) -> PackedNode {
+        self.packed[e as usize]
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn packed_at_slow(&self, e: u32) -> PackedNode {
         self.packed[e as usize]
     }
 

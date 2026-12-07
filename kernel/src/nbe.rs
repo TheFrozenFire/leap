@@ -972,6 +972,12 @@ pub(crate) struct Engine<'a> {
 /// term storage, the store and the locals are borrowed for `'v`; the frozen
 /// terms and the environment keep the engine's lifetime `'a`.
 #[derive(Clone, Copy)]
+#[cold]
+#[inline(never)]
+fn packed_slow(t: &Terms, e: Expr) -> PackedNode {
+    t.packed_at(e)
+}
+
 struct View<'v, 'a: 'v> {
     t: &'v Terms,
     s: &'v Store,
@@ -1197,14 +1203,8 @@ impl<'v, 'a> View<'v, 'a> {
     fn packed(self, e: Expr) -> PackedNode {
         match self.packed.get(e as usize) {
             Some(&p) => p,
-            None => self.packed_slow(e),
+            None => packed_slow(self.t, e),
         }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn packed_slow(self, e: Expr) -> PackedNode {
-        self.t.packed_at(e)
     }
 
     #[inline(always)]
