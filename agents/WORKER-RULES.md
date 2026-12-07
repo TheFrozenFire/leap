@@ -29,8 +29,8 @@ Your own stream (from the orchestrator) says which of these you're driving. Spee
 
 ## Landing
 
-- Land with `~/code/leap/bench/remote/land submit` when your work is ready. It merges main, compile-checks, runs the CI gate and pushes. Merge, never rebase or force-push; never `git stash` (the stash list is shared across worktrees).
-- Test what you changed before landing on the modules or corpus lines it touches. Don't run full boards yourself; validation and the nightly run them centrally.
+- Land a branch you pushed from your VM (`git push origin BRANCH`) with `REMOTE_VM=<your VM> ~/code/leap/bench/remote/land submit BRANCH` when your work is ready. It merges main into it (no checkout on the host), compile-checks the merge on your VM, runs the CI gate and pushes; on a conflict, merge origin/main on your VM, push and land again. Merge, never rebase or force-push; never `git stash` (the stash list is shared across worktrees).
+- Test what you changed before landing on the modules it touches. Don't run full boards yourself; validation and the nightly run them centrally.
 - When a change is meant to move speed or memory, show it with a same-VM A/B of base and candidate, alternated over at least two rounds. Wall time and memory are the measures; instruction counts are diagnostics.
 - The nightly and validation bisect regressions to their commit and send them to its author: fix forward first. Revert only a change that is fundamentally wrong.
 - Land when ready; whoever lands second merges. Don't hold or narrow your work to avoid merge conflicts; wait on another branch only for a real code dependency.
@@ -39,9 +39,9 @@ Your own stream (from the orchestrator) says which of these you're driving. Spee
 
 ## Your VM
 
-Every worker has a Boat VM of its own (see the boat skill). Develop directly on it over `boat ssh`: keep your checkout there, edit, build, test and commit on the VM, and push your branch to origin. Run anything long as a systemd unit (`systemd-run --user --unit=NAME …`) so a dropped ssh or a 2-hour shell limit doesn't kill it. Toolchains and data live under `/home/agent`: run with `HOME=/home/agent`. `cargo build --release` is the incremental build; the `measure` profile (fat LTO) is what speed A/Bs use. Fetch newer shared data from the host (`~/code/leap-scratch/generations/N`) when you need it. Keep the VM under 100 GB used so it can stop when idle: delete an experiment's checkout and build output once you've read its result. Ask the orchestrator for a new or bigger VM.
+Every worker has a Boat VM of its own (see the boat skill). Develop directly on it over `boat ssh`: keep your checkout there, edit, build, test and commit on the VM, and push your branch to origin. Run anything long as a systemd unit (`systemd-run --user --unit=NAME …`) so a dropped ssh or a 2-hour shell limit doesn't kill it. Toolchains and data live under `/home/agent`: run with `HOME=/home/agent`. Fetch newer shared data from the host (`~/code/leap-scratch/generations/N`) when you need it. Keep the VM under 100 GB used so it can stop when idle: delete an experiment's checkout and build output once you've read its result. Ask the orchestrator for a new or bigger VM.
 
-VMs: Mathlib bx_zaughzk4, Lean package bx_sz236e6j, meta bx_3thpeqdh (xlarge); language server bx_chr52z2c, artifacts bx_kaxc9swc, infra bx_782972vt (large); runtime safety bx_hmjek9zn, runtime safety 2 bx_6kqvn2cw and bx_vceprsv6.
+`~/code/leap-scratch/remote/vms.tsv` lists every VM outside the pool with its owner: yours is the one with your name.
 
 ## Pool VMs
 
