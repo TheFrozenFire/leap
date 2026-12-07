@@ -385,6 +385,15 @@ pub struct BaseNodes {
 unsafe impl Send for BaseNodes {}
 unsafe impl Sync for BaseNodes {}
 
+/// Release clean pages of an immutable read-only file mapping back to the OS (`MADV_DONTNEED`),
+/// dropping them from this process's page tables while keeping the pages in the kernel page cache.
+pub(crate) fn release_mmap_pages(image: &memmap2::Mmap) -> std::io::Result<()> {
+    // SAFETY: callers only pass read-only mappings of immutable files (written atomically by rename,
+    // never mutated in place), so `MADV_DONTNEED` only unmaps clean file-backed PTEs and subsequent
+    // reads fault the identical immutable bytes back from the page cache.
+    unsafe { image.unchecked_advise(memmap2::UncheckedAdvice::DontNeed) }
+}
+
 impl BaseNodes {
     pub fn from_static(nodes: &'static [Node]) -> Self {
         Self { nodes: std::ptr::NonNull::from(nodes), image: None }
@@ -398,9 +407,7 @@ impl BaseNodes {
 
     pub(crate) fn release_pages(&mut self) {
         if let Some(image) = &mut self.image {
-            // SAFETY: this owner exclusively borrows the mapped range. Snapshot writers
-            // replace the file by rename, so subsequent faults restore the same nodes.
-            unsafe { image.unchecked_advise(memmap2::UncheckedAdvice::DontNeed) }.expect("release dependency node pages");
+            release_mmap_pages(image).expect("release dependency node pages");
         }
     }
 }

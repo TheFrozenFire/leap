@@ -1016,6 +1016,9 @@ pub struct Exts {
     pending_module_ir_unknown: rustc_hash::FxHashSet<ModuleId>,
     /// Legacy unknown modules already mapped in this lane (avoids mutating `pending_module_ir_unknown` after fork).
     resolved_ir_unknown: rustc_hash::FxHashSet<ModuleId>,
+    /// Un-displaced, immutable mapped regions of build modules (`Section::Entries`, `Section::ColdEntries`, `Section::Ir`)
+    /// whose clean file-backed pages can be released with `MADV_DONTNEED` from the zygote's page tables.
+    mapped_build_regions: Vec<(usize, usize)>,
     /// The content hash of each build module's entries (its artifact's section), which its precompiled library is kept
     /// by.
     module_entries_content: crate::shared::LaneMap<ModuleId, [u8; 32]>,
@@ -1077,6 +1080,10 @@ impl Exts {
     }
 
     fn module_name(&self, id: ModuleId) -> std::rc::Rc<str> { self.module_names.names[id.0 as usize].clone() }
+
+    pub(super) fn mapped_build_regions(&self) -> &[(usize, usize)] {
+        &self.mapped_build_regions
+    }
 
     pub fn layer_for_lane(&mut self) {
         self.lane_mode = true;
@@ -6300,7 +6307,12 @@ pub(super) fn ensure_module_ir_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
     let region = lean_rt::region::map_section(&pending.path, &file, pending.offset, pending.len, &pending.hash)
         .unwrap_or_else(|e| panic!("{}: mapping its IR: {e}", rt.host.exts.module_name(id)));
     let immutable = pending.immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
-    if immutable { rt.host.hs.register_export(region); }
+    if immutable {
+        rt.host.hs.register_export(region);
+        if !rt.host.exts.lane_mode && region.begin == region.base {
+            rt.host.exts.mapped_build_regions.push((region.begin, region.size));
+        }
+    }
     let part = compact_entries(&mut rt.host.exts.ext_names, region.root());
     let was_unknown = rt.host.exts.pending_module_ir_unknown.contains(&id)
         && rt.host.exts.resolved_ir_unknown.insert(id);
@@ -6368,7 +6380,12 @@ pub fn install_module_entries<C: Core>(
     immutable: bool, pending_cold: Option<PendingModuleColdEntries>, has_cold_split: bool,
     pending_ir: Option<PendingModuleIr>,
 ) {
-    if immutable { rt.host.hs.register_export(region); }
+    if immutable {
+        rt.host.hs.register_export(region);
+        if !rt.host.exts.lane_mode && region.begin == region.base {
+            rt.host.exts.mapped_build_regions.push((region.begin, region.size));
+        }
+    }
     add_module_entries(rt, module, region.root(), content, pending_cold, has_cold_split, pending_ir);
 }
 
@@ -6400,7 +6417,12 @@ pub(super) fn ensure_module_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: Module
     let region = lean_rt::region::map_section(&pending.path, &file, pending.offset, pending.len, &pending.hash)
         .unwrap_or_else(|e| panic!("{}: mapping its entries: {e}", rt.host.exts.module_name(id)));
     let immutable = pending.immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
-    if immutable { rt.host.hs.register_export(region); }
+    if immutable {
+        rt.host.hs.register_export(region);
+        if !rt.host.exts.lane_mode && region.begin == region.base {
+            rt.host.exts.mapped_build_regions.push((region.begin, region.size));
+        }
+    }
     let parts = compact_module_entries_parts(&mut rt.host.exts.ext_names, region.root());
     rt.host.exts.module_entries.insert(id, parts);
 }
@@ -6416,7 +6438,12 @@ pub(super) fn ensure_module_cold_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: M
     let region = lean_rt::region::map_section(&pending.path, &file, pending.offset, pending.len, &pending.hash)
         .unwrap_or_else(|e| panic!("{}: mapping its cold entries: {e}", rt.host.exts.module_name(id)));
     let immutable = pending.immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
-    if immutable { rt.host.hs.register_export(region); }
+    if immutable {
+        rt.host.hs.register_export(region);
+        if !rt.host.exts.lane_mode && region.begin == region.base {
+            rt.host.exts.mapped_build_regions.push((region.begin, region.size));
+        }
+    }
     let parts = compact_module_entries_parts(&mut rt.host.exts.ext_names, region.root());
     rt.host.exts.module_cold_entries.insert(id, parts);
 }
