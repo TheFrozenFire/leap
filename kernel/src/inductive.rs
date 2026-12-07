@@ -2520,9 +2520,10 @@ impl Nested {
                 let mut k_ctors = Vec::new();
                 for &j in &k_all {
                     let jd = input.env.get(j)?.clone();
-                    let Kind::Inductive { params, indices, ctors: cs, .. } = jd.kind.clone() else {
+                    let Kind::Inductive { params, indices, ctors, .. } = &jd.kind else {
                         return Err("nested mutual group is not inductive".into());
                     };
+                    let (params, indices, cs) = (*params, *indices, ctors.clone());
                     for cidx in 0..cs.len() {
                         let cn = cs[cidx];
                         let cnd = input.env.get(cn)?.clone();
