@@ -636,7 +636,10 @@ impl Input {
         let mut doc = crate::json::Document::default();
         // In one-shot CLI mode (`drop_ingest`), `release_ingest_tables` drops all term
         // hints before checking workers start, so skipping leaf hint hashing/insertion
-        // during fast-path import saves the table's build and rehash work.
+        // during fast-path import saves the table's build and rehash work. Checks that
+        // run on the commit thread while reading (inductive blocks, quotients, flagged
+        // declarations) also see imported leaves unhinted and construct their own nodes
+        // as needed, matching how compound nodes are already imported unshared.
         let use_hints = !drop_ingest;
         self.recording_deps = self.transaction.is_none() && self.jobs.is_empty() && self.dependencies.is_empty();
         let read_result = crate::ingest::blocks(input, |bytes| {
@@ -4437,6 +4440,100 @@ mod tests {
         assert_eq!(map.dense_values(), vec![0, 1, 2, 3, 99]);
         map.rollback();
         assert_eq!(map.dense_values(), vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn index_map_identity_prefix_matches_reference_with_nested_rollbacks() {
+        let mut table = IndexMap::default();
+        let mut reference: FxHashMap<Index, u32> = FxHashMap::default();
+        let mut stack: Vec<FxHashMap<Index, u32>> = Vec::new();
+        let mut keys = (0..64u64).map(Index::Small).collect::<Vec<_>>();
+        keys.push(Index::Small(u64::MAX));
+        keys.push(Index::Big(Box::new(BigUint::from(1u32) << 100usize)));
+        let mut state = 0xd1b54a32d192ed03u64;
+        let mut next_rand = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut saw_identity = false;
+        let mut saw_materialized = false;
+        for _ in 0..4000 {
+            let r = next_rand();
+            match r % 10 {
+                // Begin nested transaction (up to depth 5).
+                0 if stack.len() < 5 => {
+                    stack.push(reference.clone());
+                    table.begin();
+                }
+                // Commit innermost transaction.
+                1 if !stack.is_empty() => {
+                    stack.pop();
+                    table.commit();
+                }
+                // Rollback innermost transaction.
+                2 if !stack.is_empty() => {
+                    reference = stack.pop().unwrap();
+                    table.rollback();
+                }
+                // Sequential dense append via fresh/push_fresh, mostly identity values.
+                3..=6 => {
+                    let next_k = table.dense_len() as u64;
+                    if next_k < 64 && table.fresh(next_k).is_some() {
+                        let value = if (r >> 8) % 5 != 0 {
+                            next_k as u32
+                        } else if (r >> 12) % 7 == 0 {
+                            u32::MAX
+                        } else {
+                            (r >> 16) as u32
+                        };
+                        reference.insert(Index::Small(next_k), value);
+                        table.push_fresh(value);
+                    }
+                }
+                // Arbitrary key insert (in-range, identity-prefix overwrite, gap, or sparse).
+                _ => {
+                    let k_idx = (r >> 8) as usize % keys.len();
+                    let key = keys[k_idx].clone();
+                    let value = match &key {
+                        Index::Small(k) if *k < 64 && (r >> 16) % 3 != 0 => *k as u32,
+                        _ if (r >> 16) % 7 == 0 => u32::MAX,
+                        _ => (r >> 24) as u32,
+                    };
+                    reference.insert(key.clone(), value);
+                    table.insert(key, value);
+                }
+            }
+            if table.identity > 0 {
+                saw_identity = true;
+            }
+            if table.identity == 0 && !table.dense.is_empty() {
+                saw_materialized = true;
+            }
+            for key in &keys {
+                assert_eq!(table.get(key), reference.get(key).copied());
+                assert_eq!(table.contains_key(key), reference.contains_key(key));
+                if let Index::Small(k) = *key {
+                    assert_eq!(table.next(k), reference.get(key).copied());
+                }
+            }
+            // Check dense_values agrees with the dense prefix of the reference map.
+            let dense_vals = table.dense_values();
+            assert_eq!(dense_vals.len(), table.dense_len());
+            for (i, &v) in dense_vals.iter().enumerate() {
+                assert_eq!(reference.get(&Index::Small(i as u64)).copied(), Some(v));
+            }
+        }
+        while let Some(saved) = stack.pop() {
+            reference = saved;
+            table.rollback();
+            for key in &keys {
+                assert_eq!(table.get(key), reference.get(key).copied());
+                assert_eq!(table.contains_key(key), reference.contains_key(key));
+            }
+        }
+        assert!(saw_identity && saw_materialized);
     }
 
     #[test]
