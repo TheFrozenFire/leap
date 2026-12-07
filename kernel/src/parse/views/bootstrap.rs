@@ -73,5 +73,6 @@ impl Input {
     pub(crate) fn finish_bootstrap_declarations(&mut self, owners: OwnerMap) {
         self.views.owners = owners;
         self.forget_fingerprints();
+        self.refresh_context(false);
     }
 }
