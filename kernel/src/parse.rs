@@ -4403,7 +4403,7 @@ mod tests {
             reference.insert(key.clone(), value);
             table.insert(key, value);
             for key in &keys {
-                assert_eq!(table.get(key), reference.get(key));
+                assert_eq!(table.get(key), reference.get(key).copied());
                 assert_eq!(table.contains_key(key), reference.contains_key(key));
             }
         }
