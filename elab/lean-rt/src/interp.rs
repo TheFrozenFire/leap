@@ -3387,20 +3387,19 @@ mod tests {
                 assert!(matches!(p.ops[0], Op::RefRead { .. }));
                 rt.fns[f as usize].code = Some(p);
                 rt.entry[f as usize] = Entry::Ir(p);
-                let value = mk_string("cell value");
-                let cell = unsafe { alloc_cell(REF, value, bx(0)) };
-                let result = rt.call(f, &[cell as u64]).unwrap() as O;
-                assert_eq!(result, value);
-                unsafe {
-                    assert_eq!(*cell_val(cell), if take { std::ptr::null_mut() } else { value });
-                    assert_eq!(ref_count(value), if take { 1 } else { 2 });
-                }
+                let value = Obj::string("cell value");
+                let value_addr = value.borrow().addr();
+                let cell = Obj::new_cell(value);
+                let result = rt.call(f, &[cell.borrow().addr() as u64]).unwrap() as O;
+                assert_eq!(result as usize, value_addr);
+                assert_eq!(cell.borrow().cell_value_addr(), if take { 0 } else { value_addr });
+                assert_eq!(unsafe { ref_count(result) }, if take { 1 } else { 2 });
                 if take {
                     let put = crate::prims::sys::ref_put::<TestHost>();
-                    (put.imp)(&mut rt, &[0, 0, cell as u64, bx(41) as u64, 0]).unwrap();
-                    assert_eq!(unsafe { *cell_val(cell) }, bx(41));
+                    (put.imp)(&mut rt, &[0, 0, cell.borrow().addr() as u64, bx(41) as u64, 0]).unwrap();
+                    assert_eq!(cell.borrow().cell_value_addr(), bx(41) as usize);
                 }
-                dec(result); dec(cell);
+                dec(result); drop(cell);
             }
         }
     }
@@ -3408,11 +3407,11 @@ mod tests {
     #[test]
     fn reference_equality_uses_cell_identity() {
         let mut rt = Rt::new(TestHost);
-        let left = unsafe { Obj::from_raw(alloc_cell(REF, bx(1), bx(0))) };
-        let right = unsafe { Obj::from_raw(alloc_cell(REF, bx(1), bx(0))) };
+        let left = Obj::new_cell(Obj::scalar(1));
+        let right = Obj::new_cell(Obj::scalar(1));
         let equal = crate::prims::sys::ref_ptr_eq::<TestHost>().imp;
-        let left = left.borrow().raw() as u64;
-        let right = right.borrow().raw() as u64;
+        let left = left.borrow().addr() as u64;
+        let right = right.borrow().addr() as u64;
         assert_eq!(equal(&mut rt, &[0, 0, left, left, 0]).unwrap(), 1);
         assert_eq!(equal(&mut rt, &[0, 0, left, right, 0]).unwrap(), 0);
     }
@@ -3455,31 +3454,27 @@ mod tests {
                     assert!(matches!(p.ops[0], Op::RefWrite { .. }));
                     rt.fns[f as usize].code = Some(p);
                     rt.entry[f as usize] = Entry::Ir(p);
-                    let (old, value) = (mk_string("old"), mk_string("new"));
-                    inc(old); inc(value);
-                    let cell = unsafe { alloc_cell(REF, old, bx(0)) };
-                    unsafe {
-                        set_cell_context(cell, context);
-                        if persistent {
-                            (*cell).rc = 0;
-                            if !fail {
-                                mark_mt(old);
-                                dec(read_ref(cell, true));
-                            }
+                    let (old, value) = (Obj::string("old"), Obj::string("new"));
+                    let (old_addr, value_addr) = (old.borrow().addr(), value.borrow().addr());
+                    let cell = Obj::new_cell_in(REF, old.clone(), Obj::scalar(0), context);
+                    let cell_raw = cell.borrow().raw();
+                    if persistent {
+                        unsafe { (*cell_raw).rc = 0; }
+                        if !fail {
+                            old.mark_mt();
+                            drop(cell.borrow().read_ref_cell(true));
                         }
                     }
-                    let result = rt.call(f, &[cell as u64, value as u64]);
+                    let result = rt.call(f, &[cell.borrow().addr() as u64, value.clone().into_raw() as u64]);
                     assert_eq!(result.is_err(), escaped && fail);
                     if let Ok(result) = result { assert_eq!(result, bx(0) as u64); }
                     assert_eq!(rt.host.calls, usize::from(escaped));
-                    unsafe {
-                        assert_eq!(*cell_val(cell), if escaped && fail { old } else { value });
-                        assert_eq!(cell_context(cell), if escaped && !persistent { ESCAPED_CONTEXT } else { context });
-                        if persistent { (*cell).rc = 1; }
-                    }
-                    dec(cell);
-                    assert!(unsafe { sole_reference(old) && sole_reference(value) });
-                    dec(old); dec(value);
+                    assert_eq!(cell.borrow().cell_value_addr(), if escaped && fail { old_addr } else { value_addr });
+                    assert_eq!(cell.borrow().cell_context(), if escaped && !persistent { ESCAPED_CONTEXT } else { context });
+                    if persistent { unsafe { (*cell_raw).rc = 1; } }
+                    drop(cell);
+                    assert!(old.borrow().is_sole_reference() && value.borrow().is_sole_reference());
+                    drop((old, value));
                     assert!(rt.frames.is_empty());
                     assert_eq!(rt.stack.top, 0);
                 }

@@ -2135,7 +2135,7 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
                 TASK => {
                     if observe_tasks { mark_task_result(o, &mut todo, &mut seen_tasks); }
                     else { todo.push(task_result(o)); }
-                    todo.push(task_action(o));
+                    todo.push(AtomicPtr::from_ptr(cell_fun(o)).load(Ordering::Acquire));
                 }
                 EXTERNAL => retire_external_fields(o),
                 _ => {}
@@ -2148,11 +2148,12 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
 
 unsafe fn mark_task_result(o: O, todo: &mut Vec<O>, seen: &mut rustc_hash::FxHashSet<usize>) {
     if !seen.insert(o as usize) { return; }
+    let r = Ref(o, std::marker::PhantomData);
     let result = unsafe { task_result(o) };
     if result.is_null() {
-        unsafe { task_observe(o); }
+        r.task_observe();
     } else {
-        assert!(unsafe { task_result_converted(o) }, "a completed task is converted before sharing");
+        assert!(r.task_state().converted, "a completed task is converted before sharing");
         todo.push(result);
     }
 }
@@ -2203,7 +2204,7 @@ pub fn mark_persistent(o: O) {
             }
             if tag(o) == TASK {
                 mark_task_result(o, &mut todo, &mut seen_tasks);
-                todo.push(task_action(o));
+                todo.push(AtomicPtr::from_ptr(cell_fun(o)).load(Ordering::Acquire));
             } else {
                 children(o, &mut todo);
             }
@@ -2237,7 +2238,7 @@ pub unsafe fn children(o: O, out: &mut Vec<O>) {
                 THUNK if ref_count(o) <= 0 => out.push(thunk_value(o)),
                 TASK => {
                     out.push(task_result(o));
-                    out.push(task_action(o));
+                    out.push(AtomicPtr::from_ptr(cell_fun(o)).load(Ordering::Acquire));
                 }
                 PROMISE | REF | THUNK => {
                     out.push(*cell_val(o));
@@ -2340,13 +2341,13 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
                 PROMISE | REF | THUNK | TASK => {
                     if t == PROMISE {
                         let task = *cell_val(o);
-                        if let Some(observed) = task_try_publish(task, bx(0)) {
+                        if let Some(observed) = Ref(task, std::marker::PhantomData).task_try_publish(Obj::scalar(0)) {
                             DROPPED_PROMISES.with(|d| d.borrow_mut().push(task as usize));
                             if observed { crate::tasks::notify_shared_completion(); }
                         }
                     }
                     rel(if t == TASK { task_result(o) } else { *cell_val(o) }, todo);
-                    rel(if t == TASK { task_action(o) } else { *cell_fun(o) }, todo);
+                    rel(if t == TASK { AtomicPtr::from_ptr(cell_fun(o)).load(Ordering::Acquire) } else { *cell_fun(o) }, todo);
                 }
                 _ => {}
             }
