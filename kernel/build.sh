@@ -17,6 +17,7 @@ profile=$work/profile
 # Rebuild this crate while retaining its general-purpose dependencies.
 cargo clean --release --package leap-kernel --target-dir target
 RUSTFLAGS="-Ctarget-cpu=native -Cprofile-generate=$profile" cargo build --release --locked --target-dir target/pgo-generate
+rm -f "$profile"/*.profraw
 gzip -dc pgo/init-prelude.ndjson.gz > "$work/init-prelude.ndjson"
 KERNEL_THREADS=4 target/pgo-generate/release/leap-kernel < "$work/init-prelude.ndjson" >/dev/null
 "$profdata" merge -o "$work/merged.profdata" "$profile"
