@@ -3140,7 +3140,7 @@ impl ExternalEntry {
         assert!(object.0 == self.ptr(), "a field of another entry's object");
         let v = *self.fields.get(i)?;
         // The entry keeps `v` while `object` lives (see the type).
-        (!v.is_null()).then_some(Ref(v, std::marker::PhantomData))
+        (!v.is_null()).then(|| Ref(v, std::marker::PhantomData))
     }
     /// Own `v` as field `i` (below `EXTERNAL_FIELD_COUNT`, not set yet), which the object carries from now on (unless
     /// it is shared between threads: `set_external_field`).
@@ -3156,7 +3156,7 @@ impl ExternalEntry {
     /// The entry's fields, which it no longer owns.
     fn release_fields(&mut self) -> [Option<Obj>; EXTERNAL_FIELD_COUNT] {
         let fields = std::mem::replace(&mut self.fields, [std::ptr::null_mut(); EXTERNAL_FIELD_COUNT]);
-        fields.map(|f| (!f.is_null()).then_some(Obj(f, std::marker::PhantomData)))
+        fields.map(|f| (!f.is_null()).then(|| Obj(f, std::marker::PhantomData)))
     }
     /// The fields of an unused entry ([`ExternalEntry::is_unused`]), which the object stops carrying.
     pub fn take_fields(&mut self) -> [Option<Obj>; EXTERNAL_FIELD_COUNT] {
