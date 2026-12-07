@@ -173,7 +173,7 @@ impl ModuleViews {
     }
     fn clear_view(&mut self) {
         if self.local.len() != 0 || self.minted.len() != 0 {
-            self.generation += 1;
+            self.generation = self.generation.checked_add(1).expect("view generation overflow");
         }
         self.local = Map::default();
         self.minted = Map::default();
@@ -279,7 +279,7 @@ impl ModuleViews {
             i += 1;
         }
         if local.len() != 0 {
-            self.generation += 1;
+            self.generation = self.generation.checked_add(1).expect("view generation overflow");
         }
         self.local = local;
         Ok(())
@@ -450,7 +450,7 @@ impl ModuleViews {
         self.copy_of.insert(n, display);
         if self.local.get(&display) != Some(&n) {
             self.local.insert(display, n);
-            self.generation += 1;
+            self.generation = self.generation.checked_add(1).expect("view generation overflow");
         }
     }
 }
@@ -750,7 +750,7 @@ impl Input {
         };
         self.views.minted.insert(copy, n);
         self.views.local.insert(n, copy);
-        self.views.generation += 1;
+        self.views.generation = self.views.generation.checked_add(1).expect("view generation overflow");
         copy
     }
     /// Whether `copy` is a copy minted or already installed in the current module's view.
