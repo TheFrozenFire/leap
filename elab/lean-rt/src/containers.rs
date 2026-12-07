@@ -629,6 +629,7 @@ impl<T: ExternalKind> Obj<External<T>> {
 
 impl<'a, T: ExternalKind> Ref<'a, External<T>> {
     /// The value the object owns.
+    #[inline(always)]
     pub fn get(self) -> &'a T {
         assert!(self.is_external(), "an external object");
         let o = self.raw();
@@ -669,6 +670,7 @@ impl<T: ExternalKind> Obj<External<T>> {
 
 impl<'a, U> Ref<'a, U> {
     /// The value as an external object of `T`'s kind, if it is one.
+    #[inline(always)]
     pub fn external<T: ExternalKind>(self) -> Option<Ref<'a, External<T>>> {
         if !self.is_external() {
             return None;

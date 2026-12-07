@@ -303,10 +303,9 @@ impl Objects {
                 return Ok((root.to_owned(), true));
             }
         }
-        // Replacing a cell or an extension state can drop its old graph during this walk. The holder keeps each
-        // visited input alive while its address identifies the conversion, and with it what it holds.
+        // Replacing a cell or an extension state can drop its old graph during this walk. The holder keeps
+        // values extracted from mutable cells/tasks/promises alive while their addresses identify the conversion.
         let holder = lean_rt::obj::Holder::default();
-        let (root, previous) = (holder.hold(root), holder.hold(previous));
         let mut values: FxHashMap<usize, (Out, bool)> = FxHashMap::default();
         let mut pending: Vec<(usize, Node)> = Vec::new();
         let mut stack = vec![(root, previous, false)];

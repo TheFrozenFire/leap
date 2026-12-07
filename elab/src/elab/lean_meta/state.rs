@@ -916,7 +916,14 @@ fn local_kind<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
 /// engine's. A context whose declarations extend those of a converted one extends its engine context, and one that
 /// starts with a subsequence of an engine context shares that context's nodes.
 pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_>) -> R<Ctx> {
+    if let Some(&(_, c)) = rt.host.sync.ctx_of.get(&l.addr()) {
+        name_alternatives(rt, c);
+        return Ok(c);
+    }
     let l: Ref<'_, lean::LocalContext> = l.downcast().map_err(Trap)?;
+    to_ctx_typed(rt, l)
+}
+pub fn to_ctx_typed<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>) -> R<Ctx> {
     if let Some(&(_, c)) = rt.host.sync.ctx_of.get(&l.addr()) {
         name_alternatives(rt, c);
         return Ok(c);
@@ -1871,7 +1878,7 @@ fn base_of<'m, C: Core>(rt: &mut Rt<MetaHost<C>>, m: Ref<'m, lean::MetavarContex
 
 /// Lean declaration `d`'s context, type (with the metavariables `moved` maps replaced), user name and kind.
 fn declared_as<C: Core>(rt: &mut Rt<MetaHost<C>>, d: Ref<'_, lean::MetavarDecl>, moved: &FxHashMap<Expr, Expr>) -> R<(Ctx, Expr, crate::name::Name, MKind)> {
-    let c = to_ctx(rt, d.lctx().erase())?;
+    let c = to_ctx_typed(rt, d.lctx())?;
     let ty = to_expr_moved(rt, c, d.type_().erase(), moved)?;
     let user_name = native_name_ref(&mut rt.host, d.user_name());
     Ok((c, ty, user_name, kind_of(d.kind())))
@@ -2037,7 +2044,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
         {
             let md = rt.elab().m.mdecl(j).clone();
             let same_ctx = old.lctx().same(d.lctx());
-            let ctx = if same_ctx { md.lctx } else { to_ctx(rt, d.lctx().erase())? };
+            let ctx = if same_ctx { md.lctx } else { to_ctx_typed(rt, d.lctx())? };
             let ty = if ctx == md.lctx && old.type_().same(d.type_()) {
                 md.ty
             } else {

@@ -783,6 +783,7 @@ fn constants_insert<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>, key: Ref<'_>, v
     constants_object_with_extra(&rt.host.exts, prev.epoch_scope, &prev.bindings, Some(extra))
 }
 
+#[inline(always)]
 fn constants_data(o: Ref<'_>) -> usize {
     // A kernel environment Lean code made (`mkEmptyEnvironment`'s) holds Lean's own constant map, of no epoch or
     // realization scope: the first declaration the meta layer adds to it gives it its constants.
@@ -2328,7 +2329,7 @@ impl<'a> Env<'a> {
     #[inline(always)]
     pub(super) fn exts(self) -> Ref<'a> { self.kernel.field(3) }
     /// Whether its constants use the engine's map.
-    #[inline]
+    #[inline(always)]
     pub(super) fn engine(self) -> bool { self.constants().external::<Constants>().is_some() }
     /// The epoch of its constants.
     #[inline]
@@ -3648,19 +3649,25 @@ impl Found {
         self.persistent.is_empty() && self.built.is_empty()
     }
     /// Whether `name` (borrowed) was found.
-    #[inline]
+    #[inline(always)]
     pub(super) fn contains(&self, name: Ref<'_>) -> bool {
         let slot = self.recent.slot(name);
         if slot.get() == name.addr() {
             return true;
         }
-        let persistent = name.is_persistent();
-        let found = if persistent { self.persistent.contains(&name.addr()) } else { self.built.contains_key(&NameKey::of(name)) };
+        if name.is_persistent() {
+            if self.persistent.contains(&name.addr()) {
+                slot.set(name.addr());
+                return true;
+            }
+            return false;
+        }
+        let Some(k) = self.built.get(&NameKey::of(name)) else { return false; };
         // A built name equal to a retained one is another object: only the retained ones' addresses stay valid.
-        if found && (persistent || self.built.get(&NameKey::of(name)).is_some_and(|k| k.ref_handle().same(name))) {
+        if k.ref_handle().same(name) {
             slot.set(name.addr());
         }
-        found
+        true
     }
     /// Note `name` (borrowed) found.
     pub(super) fn insert(&mut self, name: Ref<'_>) {
@@ -3994,18 +4001,28 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `contains (env) (n) (skipRealize)`: with `skipRealize`, a constant realized on another branch is not contained.
     fn contains[C: Core](rt: H<C>, env: Obj, name: Obj, skip_realize: u8) -> u8 {
-        // The environment the last lookups checked is an engine one (`contains_any`).
-        let checked_env = match rt.host.exts.checked_env.as_ref().and_then(|c| Env::of_checked(env.borrow(), c)) {
-            Some(checked) => checked,
-            None => {
-                let checked = Env::of(env.borrow())?;
-                if !checked.engine() {
-                    return rt.fallback_fn((env, name, skip_realize));
-                }
-                checked
+        let env_ref = env.borrow();
+        let name_ref = name.borrow();
+        let skip = skip_realize & 1 != 0;
+        if let Some(checked) = &rt.host.exts.checked_env
+            && checked.object.ref_handle().same(env_ref)
+        {
+            if !checked.exporting
+                && (checked.scope == 0 || checked.scope == rt.host.exts.realizations.active())
+                && (!skip || rt.elab().async_realized.is_empty())
+                && !name_ref.is_scalar()
+                && rt.host.exts.found.contains(name_ref)
+            {
+                return Ok(1);
             }
-        };
-        Ok(environment_contains(rt, checked_env, name.borrow(), skip_realize & 1 != 0)? as u8)
+            let checked_env = Env::of_checked(env_ref, checked).expect("checked environment");
+            return Ok(environment_contains(rt, checked_env, name_ref, skip)? as u8);
+        }
+        let checked = Env::of(env_ref)?;
+        if !checked.engine() {
+            return rt.fallback_fn((env, name, skip_realize));
+        }
+        Ok(environment_contains(rt, checked, name_ref, skip)? as u8)
     }
 }
 
@@ -4777,7 +4794,7 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean::Lo
     drop(rt.elab().m.take_kernel_report());
     let saved = rt.elab().m.lctx();
     let result = (|| {
-        let ctx = super::state::to_ctx(rt, lctx.erase())?;
+        let ctx = super::state::to_ctx_typed(rt, lctx)?;
         rt.elab().m.set_lctx(ctx);
         let terms = args[..op.arity()].iter().map(|&t| super::handles::to_expr(&mut rt.host, t)).collect::<R<Vec<_>>>()?;
         let mut terms: Vec<_> = terms.into_iter().map(|e| super::boundary::in_context(rt, e)).collect();
@@ -4807,7 +4824,7 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean:
     drop(rt.elab().m.take_kernel_report());
     let saved = rt.elab().m.lctx();
     let result = (|| {
-        let ctx = super::state::to_ctx(rt, lctx.erase())?;
+        let ctx = super::state::to_ctx_typed(rt, lctx)?;
         rt.elab().m.set_lctx(ctx);
         let e = super::handles::to_expr(&mut rt.host, term)?;
         // The term's free variable names, as the local context's declarations (`boundary::in_context`).

@@ -685,6 +685,7 @@ impl<H: Host> crate::interp::Rt<H> {
     }
 
     /// Lean's `Expr.app f a` object (never a host's handle), taking over `f` and `a`.
+    #[inline(always)]
     pub fn expr_app_obj(&mut self, f: Obj, a: Obj) -> crate::interp::R<Obj> {
         let r = self.expr_app_object(f.into_raw(), a.into_raw())?;
         // SAFETY: a new application object, owned.

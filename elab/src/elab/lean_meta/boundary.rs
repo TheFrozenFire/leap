@@ -541,7 +541,7 @@ fn sync_context<C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'_>) -> R<()> {
     let st = m.sref.get_owned();
     state::sync(rt, st.borrow().mctx())?;
     drop(st);
-    let c = state::to_ctx(rt, m.ctx.lctx().erase())?;
+    let c = state::to_ctx_typed(rt, m.ctx.lctx())?;
     rt.elab().m.set_lctx(c);
     Ok(())
 }

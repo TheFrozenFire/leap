@@ -301,6 +301,7 @@ impl Eq for NameKey {}
 impl NameKey {
     /// The key of the name `n` (at its view's type or erased), its lifetime erased: whoever keeps the key (a map's
     /// owner) keeps `n` alive.
+    #[inline(always)]
     pub fn of<T>(n: Ref<'_, T>) -> NameKey {
         NameKey(n.raw())
     }

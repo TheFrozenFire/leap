@@ -636,6 +636,7 @@ impl<C: Core> Host for MetaHost<C> {
         }
         Ok(true)
     }
+    #[inline(always)]
     fn ext_tag(rt: &mut Rt<Self>, o: Ref<'_>) -> lean_rt::interp::R<usize> {
         let t = handles::case_tag(rt, o);
         if rt.trace {
@@ -643,6 +644,7 @@ impl<C: Core> Host for MetaHost<C> {
         }
         t
     }
+    #[inline(always)]
     fn ext_proj<'a>(rt: &mut Rt<Self>, o: Ref<'a>, i: usize) -> lean_rt::interp::R<Ref<'a>> {
         let r = handles::proj(rt, o, i);
         if rt.trace {
@@ -650,12 +652,15 @@ impl<C: Core> Host for MetaHost<C> {
         }
         r
     }
+    #[inline(always)]
     fn ext_sproj(rt: &mut Rt<Self>, o: Ref<'_>, n: usize, off: usize) -> lean_rt::interp::R<u64> {
         handles::sproj(rt, o, n, off)
     }
+    #[inline(always)]
     fn ext_expr_flags(rt: &mut Rt<Self>, o: Ref<'_>) -> lean_rt::interp::R<u64> {
         handles::expr_flags(rt, o)
     }
+    #[inline(always)]
     fn ext_expr_app(rt: &mut Rt<Self>, f: Obj, a: Obj) -> lean_rt::interp::R<Obj> {
         handles::app(rt, f, a)
     }
