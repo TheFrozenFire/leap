@@ -42,7 +42,9 @@ print(json.dumps({"state": "failed" if failed else "done", "result": p.get("Resu
 while IFS=$'\t' read -r id owner thread <&3; do
   [ -n "${thread:-}" ] || continue
   case $(awk -v id="$id" '$1 == id {print $2}' <<< "$states") in running|ready|idle) ;; *) continue ;; esac
-  now=$(units "$id") || continue
+  # A VM resumed outside remote-run (the worker's own `boat ssh`) may run on another machine: its ssh_config is made
+  # again once.
+  now=$(units "$id") || { vm_ssh_config "$id" && now=$(units "$id"); } || continue
   [ -z "$now" ] || echo "$thread" >> "$pending"
   # A unit whose end could not be read stays recorded, for the next run.
   keep=$now
