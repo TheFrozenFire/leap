@@ -208,7 +208,7 @@ fn check_attribute_declarations() {
     elab.m.add_const(Const { name: parent, lparams: vec![], ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false }, Exported::AsIs);
     // Its elaborator gives the definition a realization context, which its attribute's realizations need.
     elab.enable_realizations(parent);
-    let cv = mk(0, &[lean_name(&mut rt.host, theorem), bx(0), expr(&mut rt.host, ty).into_raw()], 0);
+    let cv = Obj::ctor(0, [super::super::syntax::lean_name_owned(&mut rt.host, theorem).erase(), Obj::scalar(0), expr(&mut rt.host, ty)], 0).into_raw();
     let val = mk(0, &[cv, expr(&mut rt.host, value).into_raw(), bx(0)], 0);
     let decl = mk(2, &[val], 0);
     // A command's Core context and state, the state in the module's environment.
@@ -252,8 +252,8 @@ fn check_attribute_declarations() {
     assert_eq!(elab.effects.consts[0].name, theorem);
     assert_eq!(rt.host.exts.added_at.get(&theorem.0).map(|b| b.epoch), Some(1));
     let current = unsafe { ctor_get(*cell_val(state), 0) };
-    let name = lean_name(&mut rt.host, theorem);
-    assert_eq!(environment_contains(rt, crate::elab::lean_meta::env::Env::lean(crate::elab::lean_meta::boundary::lent(current)), crate::elab::lean_meta::boundary::lent(name), false).unwrap(), 1);
+    let name = super::super::syntax::lean_name_ref(&mut rt.host, theorem);
+    assert_eq!(environment_contains(rt, crate::elab::lean_meta::env::Env::lean(crate::elab::lean_meta::boundary::lent(current)), name.erase(), false).unwrap(), 1);
     dec(state);
     dec(decl);
     rt.host.hs.end_declaration();

@@ -257,7 +257,7 @@ pub(super) fn finish<C: Core, T>(
     let out_ref = out.borrow();
     super::advance_macro_scope(out_ref.next_macro_scope())?;
     finish_environment(rt, env0, out_ref.env().raw(), epoch0)?;
-    state::sync(rt, out_ref.mctx().raw())?;
+    state::sync(rt, out_ref.mctx())?;
     let levels = super::postponed::decode(rt, out_ref.postponed())?;
     rt.elab().m.replace_postponed_levels(levels);
     super::diagnostics::collect(rt, out_ref.diagnostics())?;

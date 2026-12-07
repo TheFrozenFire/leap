@@ -80,9 +80,9 @@ impl<C: Core> Elab<C> {
         let result = (|| -> R<()> {
             let env = env::environment(rt, module).map_err(crate::meta::Ex::trap)?;
             let native_name = name;
-            let name = syntax::lean_name(&mut rt.host, name);
+            let name = syntax::lean_name_owned(&mut rt.host, name);
             let lookup = fun(rt, "Leap.isDeprecatedDecl");
-            if rt.call_borrowing(lookup, &[env.0 as u64, name as u64]).map_err(crate::meta::Ex::trap)? == 0 { return Ok(()); }
+            if rt.call_values_scalar(lookup, vec![lean_rt::typed::Value::Obj(env.clone().into_obj()), lean_rt::typed::Value::Obj(name.erase())]).map_err(crate::meta::Ex::trap)? == 0 { return Ok(()); }
             let component = match component {
                 None => Obj::none(),
                 Some(component) => {

@@ -1,6 +1,7 @@
 //! The externs the meta layer implements, in one table of [`lean_rt::externs::Extern`] rows: Lean's runtime and
 //! kernel functions on terms, metavariables and the environment that the engine provides. They are registered from
 //! here only, as the host's functions.
+#![forbid(unsafe_code)]
 use super::{MetaHost, boundary, env};
 use crate::core::Core;
 use lean_rt::externs::{Extern, Model, t, ts};
@@ -117,16 +118,14 @@ mod tests {
                     heads.insert(name, h);
                 }
             }
-            let root = im.olean(i).expect("an .olean")[2].root;
-            unsafe {
-                let (ns, cs) = (ctor_get(root, module_data::CONST_NAMES), ctor_get(root, module_data::CONSTANTS));
-                for k in 0..array_size(ns) {
-                    kinds.insert(name_string(array_get(ns, k)), tag(array_get(cs, k)));
-                }
+            let root = im.olean(i).expect("an .olean")[2].root();
+            let (ns, cs) = (root.field(module_data::CONST_NAMES), root.field(module_data::CONSTANTS));
+            for k in 0..ns.array_size() {
+                kinds.insert(lean_rt::name::to_string(ns.array_get(k).downcast().expect("const name")), cs.array_get(k).tag());
             }
-            if let Some(es) = Images::entries(im.olean(i).expect("an .olean")[2].root(), "Lean.exportAttr") {
+            if let Some(es) = Images::entries(root, "Lean.exportAttr") {
                 for k in 0..es.array_size() {
-                    exported.insert(name_string(es.array_get(k).field(1).raw()));
+                    exported.insert(lean_rt::name::to_string(es.array_get(k).field(1).downcast().expect("export name")));
                 }
             }
         }

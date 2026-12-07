@@ -20,7 +20,11 @@ fn declaration(m: Ref<'_, lean::MetavarContext>) -> Ref<'_, lean::MetavarDecl> {
 
 /// Synchronize the engine with context `m`.
 fn sync_to<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Ref<'_, lean::MetavarContext>) -> R<()> {
-    sync(rt, m.raw())
+    sync(rt, m)
+}
+
+fn call<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32, args: &[u64]) -> R<O> {
+    rt.call(f, args).map(|r| r as O)
 }
 
 /// `m` with declaration `decl` under `name`, inserted by Lean's `PersistentHashMap.insert`.
@@ -661,9 +665,9 @@ fn held_contexts_restore_after_an_earlier_one() {
         elab.m.assign(hidden, prop);
         let newer = hand_over(rt, unsafe { Obj::from_raw(assigned).cast() }, &[]).unwrap().into_raw();
         for _ in 0..2 {
-            sync(rt, base).unwrap();
+            sync(rt, unsafe { Ref::from_raw(base).cast() }).unwrap();
             assert_eq!((elab.m.assignment(id), elab.m.assignment(hidden)), (None, None));
-            sync(rt, newer).unwrap();
+            sync(rt, unsafe { Ref::from_raw(newer).cast() }).unwrap();
             assert_eq!((elab.m.assignment(id), elab.m.assignment(hidden)), (Some(prop), Some(prop)));
         }
         dec(base);
@@ -699,7 +703,7 @@ fn imported_declarations_start_without_native_assignments() {
         let delayed_name = mvar_name(&mut rt.host, delayed);
         let imported = add_decl(rt, base, solved, 0).unwrap();
         let imported = add_decl(rt, imported, delayed, 1).unwrap();
-        sync(rt, imported.borrow().raw()).unwrap();
+        sync(rt, imported.borrow()).unwrap();
         let top = rt.host.sync.versions.last().unwrap();
         for (original, name) in [(solved, solved_name), (delayed, delayed_name)] {
             let id = rt.host.hs.mvar_bindings()[&NameKey(name.borrow().raw())];
@@ -788,7 +792,7 @@ fn callback_frames_continue_while_the_engine_grew() {
         let outer = rt.host.sync.suspend();
         let c1 = callback_context(rt, &[first, other]).unwrap().into_raw();
         assert!(!has(rt, c1, mctx::EASSIGNMENT, a));
-        sync(rt, c1).unwrap();
+        sync(rt, unsafe { Ref::from_raw(c1).cast() }).unwrap();
         stash_callback(rt, outer);
         elab.m.assign(a, prop);
         let outer = rt.host.sync.suspend();
@@ -797,7 +801,7 @@ fn callback_frames_continue_while_the_engine_grew() {
         assert!(has(rt, c2, mctx::DECLS, b), "the last callback's declaration");
         assert_eq!(rt.host.sync.versions.len(), 2);
         // Lean code that kept the last callback's context gives it as one made from nothing: the engine keeps its state.
-        sync(rt, c1).unwrap();
+        sync(rt, unsafe { Ref::from_raw(c1).cast() }).unwrap();
         assert_eq!(elab.m.assignment(a), Some(prop));
         stash_callback(rt, outer);
         let saved = elab.m.save();

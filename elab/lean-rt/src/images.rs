@@ -43,8 +43,8 @@ pub struct Provided {
     pub path: PathBuf,
 }
 
-/// Nonempty directory rows are kept in module order. A null slot denotes a missing entry.
-pub type ImageEntries = FxHashMap<Arc<str>, Vec<(usize, [O; 2])>>;
+/// Nonempty directory rows are kept in module order. `None` denotes a missing entry.
+pub type ImageEntries = FxHashMap<Arc<str>, Vec<(usize, [Option<Persistent>; 2])>>;
 
 struct Directory(ImageEntries);
 // SAFETY: each non-null entry points into a permanent image mapping.
@@ -140,23 +140,26 @@ impl Images {
     }
 
     fn collect_root_entries(
-        root: O,
+        root: Ref<'static>,
         module: usize,
         side: usize,
         names: &mut FxHashMap<NameKey, Arc<str>>,
         directory: &mut ImageEntries,
     ) {
-        let entries = unsafe { ctor_get(root, module_data::ENTRIES) };
-        for k in 0..unsafe { array_size(entries) } {
-            let pair = unsafe { array_get(entries, k) };
-            let name = unsafe { ctor_get(pair, 0) };
-            let text = names.entry(NameKey(name)).or_insert_with(|| Arc::from(name_string(name)));
+        let entries = root.field(module_data::ENTRIES);
+        for k in 0..entries.array_size() {
+            let pair = entries.array_get(k);
+            let name = pair.field(0);
+            let text = names.entry(NameKey::of(name)).or_insert_with(|| Arc::from(crate::name::to_string(name.downcast().expect("extension name"))));
             let rows = directory.entry(Arc::clone(text)).or_default();
             if rows.last().is_none_or(|r| r.0 != module) {
-                rows.push((module, [std::ptr::null_mut(); 2]));
+                rows.push((module, [None; 2]));
             }
             let slot = &mut rows.last_mut().unwrap().1[side];
-            if slot.is_null() { *slot = unsafe { ctor_get(pair, 1) }; }
+            if slot.is_none() {
+                // SAFETY: `pair.field(1)` belongs to the permanent mapped image `root`.
+                *slot = Some(unsafe { Persistent::image(pair.field(1).raw()) });
+            }
         }
     }
 
@@ -168,7 +171,7 @@ impl Images {
         for i in range {
             for parts in [Some(self.olean(i)?), self.modules()[i].cold_olean].into_iter().flatten() {
                 for (side, part) in [0, 2].into_iter().enumerate() {
-                    Self::collect_root_entries(parts[part].root, i, side, &mut names, &mut directory);
+                    Self::collect_root_entries(parts[part].root(), i, side, &mut names, &mut directory);
                 }
             }
         }
@@ -180,7 +183,7 @@ impl Images {
         let mut directory = ImageEntries::default();
         let mut names = FxHashMap::default();
         for i in range {
-            Self::collect_root_entries(self.modules()[i].ir.root, i, 0, &mut names, &mut directory);
+            Self::collect_root_entries(self.modules()[i].ir.root(), i, 0, &mut names, &mut directory);
         }
         Ok(directory)
     }
@@ -199,15 +202,13 @@ impl Images {
     /// faulting IR pages for extensions not present in that module's IR section.
     pub fn ir_extension_entry(&self, ext: &str, module: usize) -> Result<Option<Persistent>, region::Error> {
         let Some(rows) = self.ir_entry_directory()?.get(ext) else { return Ok(None); };
-        // SAFETY: an entries array of a mapped image.
-        Ok(rows.binary_search_by_key(&module, |&(m, _)| m).ok().map(|idx| rows[idx].1[0]).filter(|p| !p.is_null()).map(|p| unsafe { Persistent::image(p) }))
+        Ok(rows.binary_search_by_key(&module, |&(m, _)| m).ok().and_then(|idx| rows[idx].1[0]))
     }
 
     /// The entries of extension `ext` of each module whose image has them: its exported and private entries arrays.
     pub fn extension_entries(&self, ext: &str) -> Result<impl ExactSizeIterator<Item = (usize, [Option<Persistent>; 2])> + '_, region::Error> {
         let rows = self.entry_directory()?.get(ext).map_or(&[][..], Vec::as_slice);
-        // SAFETY: an entries array of a mapped image.
-        Ok(rows.iter().map(|&(i, arrays)| (i, arrays.map(|a| (!a.is_null()).then(|| unsafe { Persistent::image(a) })))))
+        Ok(rows.iter().copied())
     }
 
     /// [`Images::extension_entries`] as arrays of `T`, each checked to hold `T`s ([`Ref::check_shape`]): each
@@ -237,8 +238,8 @@ impl Images {
             let mut out = Vec::new();
             if let Some(rows) = dir.0.get(ext) {
                 for &(i, [_, private]) in rows {
-                    if range.contains(&i) && !private.is_null() {
-                        out.push((i, private));
+                    if range.contains(&i) && let Some(private) = private {
+                        out.push((i, private.get().raw()));
                     }
                 }
             }
@@ -286,11 +287,17 @@ impl Images {
         index
     }
 
-    /// Install borrowed arrays from this module's mapped images. The mappings own them for the process lifetime.
-    ///
-    /// # Safety
-    /// The arrays must remain live and available to other threads for the process lifetime.
-    pub unsafe fn set_entry_directory(&mut self, entries: ImageEntries, ir_entries: ImageEntries) {
+    /// Resolve a cached byte offset inside a mapped region `r` into a [`Persistent`] image entry.
+    pub fn entry_at(r: &Region, offset: u64) -> Option<Persistent> {
+        let offset = usize::try_from(offset).ok()?;
+        // The first object follows the region header and root word. An array includes its two size words.
+        if offset < 96 || offset % 8 != 0 || offset.checked_add(24)? > r.size { return None; }
+        // SAFETY: `(r.begin + offset)` is an aligned object inside permanent mapped region `r`.
+        Some(unsafe { Persistent::image(std::ptr::with_exposed_provenance_mut(r.begin + offset)) })
+    }
+
+    /// Install persistent entry arrays into the image directory before sharing images across threads.
+    pub fn set_entry_directory(&mut self, entries: ImageEntries, ir_entries: ImageEntries) {
         let images = Arc::get_mut(&mut self.mapped).expect("setting the directory before sharing images");
         images.entries = OnceLock::from(Directory(entries));
         images.ir_entries = OnceLock::from(Directory(ir_entries));

@@ -103,7 +103,7 @@ impl TermStateSlot {
         self.versions.insert(key, (obj, saved));
         self.last = Some(key);
         if self.until_collection == 0 {
-            self.versions.retain(|&k, (o, _)| k == key || super::state::held(o.borrow().raw()));
+            self.versions.retain(|&k, (o, _)| k == key || super::state::held(o.borrow().erase()));
             self.until_collection = self.versions.len().max(64);
         } else {
             self.until_collection -= 1;
@@ -543,7 +543,7 @@ macro_rules! entered_try {
 fn sync_context<C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'_>) -> R<()> {
     // The metavariable context first: the local context's types mention its metavariables.
     let st = m.sref.get_owned();
-    state::sync(rt, st.borrow().mctx().raw())?;
+    state::sync(rt, st.borrow().mctx())?;
     drop(st);
     let c = state::to_ctx(rt, m.ctx.lctx().erase())?;
     rt.elab().m.set_lctx(c);
@@ -1259,7 +1259,7 @@ fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarC
     let h = if rt.host.frozen_mctxs.is_frozen(mctx) {
         terms::instantiate_frozen_mvars(rt, mctx, e)?
     } else {
-        state::sync(rt, mctx.raw())?;
+        state::sync(rt, mctx)?;
         // Once Lean code assigned values of its own, a term Lean code made takes the assignments of Lean's context
         // first: a value Lean code assigned is that very term wherever it is substituted, as Lean's
         // `instantiateMVars` gives it (grind's pointer-keyed tables rely on it). What is left is the engine's to
@@ -1301,7 +1301,7 @@ fn instantiate_lmvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::Metavar
     let h = if rt.host.frozen_mctxs.is_frozen(mctx) {
         terms::instantiate_frozen_level(rt, mctx, l)?
     } else {
-        state::sync(rt, mctx.raw())?;
+        state::sync(rt, mctx)?;
         let x = to_level(&mut rt.host, u)?;
         let r = rt.elab().m.instantiate_level(x);
         level(&mut rt.host, r)
@@ -1853,65 +1853,64 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
             args
         }
         Msg::PatternCount { expected, patterns } => {
-            let pats = patterns.iter().map(|p| super::syntax::to_lean(&mut rt.host, p)).collect::<Vec<_>>();
-            vec![State(bx(*expected)), State(lean_rt::prims::array::mk_array(&pats))]
+            let pats = Obj::array_of(patterns.iter().map(|p| super::syntax::to_lean_owned(&mut rt.host, p)));
+            vec![State::from(Obj::scalar(*expected)), State::from(pats.erase())]
         }
         Msg::DeprecatedArg { reference, decl, old, rename } => vec![
-            State(super::syntax::to_lean(&mut rt.host, reference)),
-            State(super::syntax::lean_name(&mut rt.host, *decl)),
-            State(super::syntax::lean_name(&mut rt.host, *old)),
-            State(bx(usize::from(*rename))),
+            State::from(super::syntax::to_lean_owned(&mut rt.host, reference).erase()),
+            State::from(super::syntax::lean_name_owned(&mut rt.host, *decl).erase()),
+            State::from(super::syntax::lean_name_owned(&mut rt.host, *old).erase()),
+            State::from(Obj::scalar(usize::from(*rename))),
         ],
         Msg::InvalidNamedArg { reference, name, function, valid } => {
-            let valid: Vec<_> = valid.iter().map(|&n| super::syntax::lean_name(&mut rt.host, n)).collect();
+            let valid = Obj::array_of(valid.iter().map(|&n| super::syntax::lean_name_owned(&mut rt.host, n)));
             vec![
-                State(super::syntax::to_lean(&mut rt.host, reference)),
-                State(super::syntax::lean_name(&mut rt.host, *name)),
-                State(super::syntax::lean_name(&mut rt.host, *function)),
-                State(lean_rt::prims::array::mk_array(&valid)),
+                State::from(super::syntax::to_lean_owned(&mut rt.host, reference).erase()),
+                State::from(super::syntax::lean_name_owned(&mut rt.host, *name).erase()),
+                State::from(super::syntax::lean_name_owned(&mut rt.host, *function).erase()),
+                State::from(valid.erase()),
             ]
         }
         Msg::PatternNamedArgs { fun_id, refs, names, params, used } => {
-            let refs: Vec<_> = refs.iter().map(|r| super::syntax::to_lean(&mut rt.host, r)).collect();
+            let refs = Obj::array_of(refs.iter().map(|r| super::syntax::to_lean_owned(&mut rt.host, r)));
             let mut names_of = |ns: &[crate::name::Name]| {
-                let ns: Vec<_> = ns.iter().map(|&n| super::syntax::lean_name(&mut rt.host, n)).collect();
-                State(lean_rt::prims::array::mk_array(&ns))
+                State::from(Obj::array_of(ns.iter().map(|&n| super::syntax::lean_name_owned(&mut rt.host, n))).erase())
             };
             let (names, params, used) = (names_of(names), names_of(params), names_of(used));
-            vec![State(super::syntax::to_lean(&mut rt.host, fun_id)), State(lean_rt::prims::array::mk_array(&refs)), names, params, used]
+            vec![State::from(super::syntax::to_lean_owned(&mut rt.host, fun_id).erase()), State::from(refs.erase()), names, params, used]
         }
         Msg::ResolveLVal { args, field_ref, full_ref } => {
-            let field_ref = State(super::syntax::to_lean(&mut rt.host, field_ref));
-            let full_ref = State(super::syntax::to_lean(&mut rt.host, full_ref));
+            let field_ref = State::from(super::syntax::to_lean_owned(&mut rt.host, field_ref).erase());
+            let full_ref = State::from(super::syntax::to_lean_owned(&mut rt.host, full_ref).erase());
             [field_ref, full_ref].into_iter()
-                .chain(args.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())))
+                .chain(args.iter().map(|&e| State::from(expr(&mut rt.host, e))))
                 .collect()
         }
         Msg::Throw { lean: crate::meta::LeanThrow::RflUnsolved { heq }, args } => {
             let (goal, rest) = args.split_first().expect("rfl goal");
             let rest = Obj::array(rest.iter().map(|&e| expr(&mut rt.host, e)));
-            vec![State(bx(usize::from(*heq))), State(expr(&mut rt.host, *goal).into_raw()), State(rest.into_raw())]
+            vec![State::from(Obj::scalar(usize::from(*heq))), State::from(expr(&mut rt.host, *goal)), State::from(rest)]
         }
         Msg::Throw { lean, args } => {
-            let mut fixed: Vec<_> = lean.name_args().into_iter().map(|n| State(super::syntax::lean_name(&mut rt.host, n))).collect();
+            let mut fixed: Vec<_> = lean.name_args().into_iter().map(|n| State::from(super::syntax::lean_name_owned(&mut rt.host, n).erase())).collect();
             if let crate::meta::LeanThrow::ApplyUnification { subject, conclusion } = lean {
-                fixed.push(State(bx(*subject as usize)));
-                fixed.push(State(bx(usize::from(*conclusion))));
+                fixed.push(State::from(Obj::scalar(*subject as usize)));
+                fixed.push(State::from(Obj::scalar(usize::from(*conclusion))));
             } else if let crate::meta::LeanThrow::ApplyArity(n) | crate::meta::LeanThrow::ApplyNMismatch(n) = lean {
-                fixed.push(State(bx(*n)));
+                fixed.push(State::from(Obj::scalar(*n)));
             } else if let crate::meta::LeanThrow::CalcEndpoint { right } = lean {
-                fixed.push(State(bx(usize::from(*right))));
+                fixed.push(State::from(Obj::scalar(usize::from(*right))));
             } else if let crate::meta::LeanThrow::LValUnusableParameter { allow_named, coerced, .. } = lean {
-                fixed.push(State(bx(usize::from(*allow_named))));
-                fixed.push(State(bx(usize::from(*coerced))));
+                fixed.push(State::from(Obj::scalar(usize::from(*allow_named))));
+                fixed.push(State::from(Obj::scalar(usize::from(*coerced))));
             } else if let crate::meta::LeanThrow::LValNoParameter { coerced, .. } = lean {
-                fixed.push(State(bx(usize::from(*coerced))));
+                fixed.push(State::from(Obj::scalar(usize::from(*coerced))));
             }
             if let crate::meta::LeanThrow::RewriteEquations(decl, hint) = lean {
-                fixed.push(State(super::syntax::lean_name(&mut rt.host, *decl)));
-                fixed.push(State(bx(usize::from(*hint))));
+                fixed.push(State::from(super::syntax::lean_name_owned(&mut rt.host, *decl).erase()));
+                fixed.push(State::from(Obj::scalar(usize::from(*hint))));
             }
-            fixed.extend(args.iter().map(|&x| State(expr(&mut rt.host, x).into_raw())));
+            fixed.extend(args.iter().map(|&x| State::from(expr(&mut rt.host, x))));
             fixed
         }
         Msg::Data { data, .. } => vec![State(native_msg(rt, data)?.into_raw())],
@@ -2279,7 +2278,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
     // The command's info trees are the Lean caller's (`elabCommand`'s `withInfoTreeContext` adds them to its state).
     let trees = rt.elab().info.trees.split_off(trees0);
     let holes = std::mem::take(&mut rt.elab().info.assignment);
-    super::info::push_command_trees(rt, s_ref, &trees, &holes)?;
+    super::info::push_command_trees(rt, lent_cell(s_ref), &trees, &holes)?;
     // What the command added is in the Lean caller's environment (`elabCommand` changes `Command.State.env`): Lean code
     // that goes back to an earlier environment drops it, as it drops what Lean code adds (`withoutModifyingEnv`, a
     // docstring's examples). Lean code's parser extension takes up the syntax it declared.

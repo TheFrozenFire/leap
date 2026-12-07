@@ -674,11 +674,50 @@ impl<H: Host> crate::interp::Rt<H> {
         self.values_call(f, values, true)
     }
 
+    /// Function `f` returning a scalar (`bool`, `u8`, `usize`, …), called with `values`.
+    pub fn call_values_scalar(&mut self, f: u32, values: Vec<Value>) -> crate::interp::R<u64> {
+        self.values_call_scalar(f, values, false)
+    }
+
+    /// [`Rt::call_values_scalar`] of `f`'s IR, not the host's replacement of it.
+    pub fn call_ir_values_scalar(&mut self, f: u32, values: Vec<Value>) -> crate::interp::R<u64> {
+        self.values_call_scalar(f, values, true)
+    }
+
     /// Lean's `Expr.app f a` object (never a host's handle), taking over `f` and `a`.
     pub fn expr_app_obj(&mut self, f: Obj, a: Obj) -> crate::interp::R<Obj> {
         let r = self.expr_app_object(f.into_raw(), a.into_raw())?;
         // SAFETY: a new application object, owned.
         Ok(unsafe { Obj::from_raw(r) })
+    }
+
+    fn values_call_scalar(&mut self, f: u32, values: Vec<Value>, ir: bool) -> crate::interp::R<u64> {
+        let Some(head) = self.fns[f as usize].head.as_ref() else {
+            return crate::interp::trap(format!("{} has no declaration", self.name_of(f)));
+        };
+        if head.params.len() != values.len() {
+            return crate::interp::trap(format!("{} takes {} parameters, not {}", self.name_of(f), head.params.len(), values.len()));
+        }
+        let kinds_match = head.params.iter().zip(&values).all(|(p, v)| p.ty.is_obj() == matches!(v, Value::Obj(_)));
+        if head.ret.is_obj() || !kinds_match {
+            return crate::interp::trap(format!("{} takes or gives a value of another kind than call_values_scalar passes", self.name_of(f)));
+        }
+        let borrowed: Vec<bool> = head.params.iter().map(|p| p.borrow).collect();
+        let mut words = Vec::with_capacity(values.len());
+        let mut lent = Vec::new();
+        for (v, borrow) in values.into_iter().zip(borrowed) {
+            match v {
+                Value::Scalar(w) => words.push(w),
+                Value::Obj(v) if borrow => {
+                    words.push(v.borrow().word());
+                    lent.push(v);
+                }
+                Value::Obj(v) => words.push(v.word()),
+            }
+        }
+        let r = if ir { self.call_ir(f, &words)? } else { self.call(f, &words)? };
+        drop(lent);
+        Ok(r)
     }
 
     fn values_call(&mut self, f: u32, values: Vec<Value>, ir: bool) -> crate::interp::R<Obj> {

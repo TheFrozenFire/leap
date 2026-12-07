@@ -6,7 +6,7 @@
 use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, owned};
 use super::handles::expr;
-use super::syntax::{lean_name, native_name};
+use super::syntax::native_name_ref;
 use crate::core::Core;
 use crate::meta::Resolved;
 use crate::env::{Const, Hints, Kind};
@@ -75,12 +75,9 @@ pub(super) fn checkpoint_extensions_current(exts: &Exts, saved: &Checkpoint) -> 
     saved.0.extensions_current(exts)
 }
 mod async_consts;
-#[allow(unsafe_code)]
 mod compiler;
 mod epochs;
-#[allow(unsafe_code)]
 pub(super) mod lifetimes;
-#[allow(unsafe_code)]
 mod maps;
 pub(super) use realize::{K_MODULES, cell_context, owned as retain_value, published as publish_value, retain_cell_value};
 
@@ -968,7 +965,7 @@ pub struct Exts {
     entry_sources: Vec<(usize, Ref<'static>, usize)>,
     /// Entry chains containing build-module entries; dependency chains stay shared across module views.
     project_entry_keys: rustc_hash::FxHashSet<usize>,
-    class_extension: Option<O>,
+    class_extension: Option<State>,
     image_entry_tables: FxHashMap<String, ImageEntryTable>,
     /// The `ModuleData` objects Lean code gets for artifact images ([`artifact_module_data`]): each view's image, level
     /// and fields made so far, and the object of each image and level.
@@ -3275,7 +3272,7 @@ impl From<State> for Constant {
 fn retired_constant<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>, n: Name, public: bool) -> Option<Option<State>> {
     let map = constants_ref(consts);
     if let Some(ci) = map.extra.as_ref().and_then(|e| e.get(&n.0)) {
-        return Some(Some(State::retain(ci.0)));
+        return Some(ci.0.as_ref().map(|o| State::of(o.borrow())));
     }
     let seen = realize::epoch(map.epoch_scope);
     if !map.bindings.ptr_eq(&rt.host.exts.added_at)
@@ -4115,8 +4112,8 @@ pub(crate) fn ir_head<C: Core>(rt: &mut Rt<H<C>>, definer: Name, f: Name, via: b
 
 /// Whether `n` (a Lean name, borrowed) is a constant of one of the build's modules: one the elaborator has that no
 /// image declares.
-pub fn is_build_constant<C: Core>(rt: &mut Rt<H<C>>, n: O) -> bool {
-    let c = native_name(&mut rt.host, n);
+pub fn is_build_constant<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_, lean::Name>) -> bool {
+    let c = native_name_ref(&mut rt.host, n);
     match rt.elab().m.module_of(c) {
         Some(m) => {
             let m = rt.elab().m.st_ref().names.display(m);
@@ -4569,7 +4566,7 @@ fn kernel_refusal<C: Core>(rt: &mut Rt<H<C>>, lctx: Ref<'_, lean::LocalContext>,
             super::kernel_exception::invalid_projection(rt, lctx, projection)?
         }
     };
-    Ok(Obj::ctor(0, [State(ex).into_obj()], 0).into_raw() as u64)
+    Ok(Obj::ctor(0, [ex], 0).into_raw() as u64)
 }
 
 /// Expose a projection under head beta/zeta and annotations without evaluating its operand.
@@ -8068,12 +8065,12 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bo
             let mutual = d.obj_tag() == 5;
             if mutual && let Some(report) = mutual_header_error(rt.elab(), &aux) {
                 let ex = super::kernel_exception::exception_object(rt, Some(&report), "")?;
-                return Ok(mk(0, &[ex], 0) as u64);
+                return Ok(Obj::ctor(0, [ex], 0).into_raw() as u64);
             }
             // The kernel's check of the declarations' terms.
             if let Some((name, kind, e)) = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e))) {
                 let ex = super::kernel_exception::decl_term_exception(rt, kind, name, e)?;
-                return Ok(mk(0, &[ex], 0) as u64);
+                return Ok(Obj::ctor(0, [ex], 0).into_raw() as u64);
             }
             // A kernel environment (`Kernel.Environment`, six fields) has no exported view.
             let exporting = env.exporting();
@@ -8135,7 +8132,7 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bo
             let text = super::messages::ex_text(rt, &e);
             let report = rt.elab().m.take_kernel_report();
             let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
-            Ok(mk(0, &[ex], 0) as u64)
+            Ok(Obj::ctor(0, [ex], 0).into_raw() as u64)
         }
     }
 }

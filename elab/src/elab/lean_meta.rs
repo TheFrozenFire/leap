@@ -137,7 +137,7 @@ pub struct MetaHost<C: Core> {
     /// Frontend output written directly to the process, such as the profiler's listening address.
     console_to_process: bool,
     /// Native names as Lean objects (persistent), and the native names of persistent Lean names by address.
-    names: crate::shared::LaneMap<u32, O>,
+    names: crate::shared::LaneMap<u32, Ref<'static, lean_rt::views::Name>>,
     native_names: crate::shared::LaneMap<usize, crate::name::Name>,
     /// The native names of the latest Lean names converted (`syntax::native_name`): persistent ones by address, others
     /// by Lean's cached hash.
@@ -145,7 +145,7 @@ pub struct MetaHost<C: Core> {
     name_memo: Box<[(u64, crate::name::Name)]>,
     /// The `rawVal`s of identifiers without source made latest (`syntax::ident_raw`), by native name (one reference
     /// held each).
-    ident_raws: Box<[(u32, O)]>,
+    ident_raws: Box<[(u32, Option<Obj<lean_rt::views::SubstringRaw>>)]>,
     /// The current module's text (a persistent Lean string), which source information spans.
     source: Obj<lean_rt::view::Str>,
     diagnostic_file: Option<Obj<messages::DiagnosticFile>>,
@@ -1495,7 +1495,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         native_names: Default::default(),
         persistent_name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
-        ident_raws: vec![(0, std::ptr::null_mut()); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
+        ident_raws: vec![(0, None); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         source: persistent_source(""),
         diagnostic_file: None,
         term_fns: None,
@@ -1949,7 +1949,7 @@ impl<C: Core> Meta<C> {
         for d in decls.borrow().iter() {
             // A build module's declaration the module does not see is not its: whether the build's process holds it
             // depends on which modules it restored before (the zygote's, for the module it forks).
-            let build = env::is_build_constant(rt, d.raw()) && {
+            let build = env::is_build_constant(rt, d) && {
                 let c = syntax::native_name_ref(&mut rt.host, d);
                 rt.elab().m.sees_name_in_view(c)
             };
@@ -2072,7 +2072,7 @@ impl<C: Core> Meta<C> {
             }
         }
         if self.rt.host.core_macro_kinds.contains(&native_kind) { return false; }
-        let kind = NameKey(syntax::lean_name(&mut self.rt.host, native_kind));
+        let kind = NameKey::of(syntax::lean_name_ref(&mut self.rt.host, native_kind));
         let table = std::mem::take(&mut self.rt.host.macros);
         let added = self.build_entries(Table::Macros, kind, table.get(&kind).map_or(&[][..], |es| es.as_slice()));
         self.rt.host.macros = table;
@@ -4826,7 +4826,7 @@ impl<C: Core> Elab<C> {
         let k = stx.node_kind()?;
         let kind = self.m.st_ref().names.display(k);
         let mut meta = Meta::enter(self)?;
-        let key = NameKey(syntax::lean_name(&mut meta.rt.host, k));
+        let key = NameKey::of(syntax::lean_name_ref(&mut meta.rt.host, k));
         let (ms, es) = (meta.imported(Table::Macros, key), meta.imported(Table::Commands, key));
         let core = ms.is_empty() && es.is_empty();
         let (ms, es) = if core { (meta.core_imported(Table::Macros, key), meta.core_imported(Table::Commands, key)) } else { (ms, es) };
@@ -4854,7 +4854,7 @@ impl<C: Core> Elab<C> {
         let k = stx.node_kind()?;
         let kind = self.m.st_ref().names.display(k);
         let mut meta = Meta::enter(self)?;
-        let key = NameKey(syntax::lean_name(&mut meta.rt.host, k));
+        let key = NameKey::of(syntax::lean_name_ref(&mut meta.rt.host, k));
         let es = meta.imported(Table::Commands, key);
         if es.is_empty() {
             return None;
@@ -5388,20 +5388,18 @@ impl<C: Core> Elab<C> {
         let roots = diagnostic.roots();
         let result = meta.render_string(lctx, &roots, |rt, spec| {
             let host = &mut rt.host;
-            fn terms<C: Core>(h: &mut MetaHost<C>, xs: &[crate::expr::Expr]) -> O {
-                let xs: Vec<_> = xs.iter().map(|&x| handles::expr(h, x).into_raw()).collect();
-                lean_rt::prims::array::mk_array(&xs)
+            fn terms<C: Core>(h: &mut MetaHost<C>, xs: &[crate::expr::Expr]) -> Obj {
+                Obj::array_of(xs.iter().map(|&x| handles::expr(h, x)).collect::<Vec<_>>().into_iter()).erase()
             }
-            let indices = |xs: &[u32]| lean_rt::prims::array::mk_array(&xs.iter().map(|&x| bx(x as usize)).collect::<Vec<_>>());
+            let indices = |xs: &[u32]| Obj::array_of(xs.iter().map(|&x| Obj::<lean_rt::view::Nat>::small(x as usize))).erase();
             let problem = match diagnostic {
-                D::NonClass(inst, target) => syntax::mk(0, &[syntax::lean_name(host, inst), handles::expr(host, target).into_raw()]),
-                D::Impossible(pos, args) => syntax::mk(1, &[indices(&pos), terms(host, &args)]),
-                D::Stuck(inst, ty, args) => syntax::mk(2, &[syntax::lean_name(host, inst), handles::expr(host, ty).into_raw(), terms(host, &args)]),
-                D::OutParams(target) => syntax::mk(3, &[handles::expr(host, target).into_raw()]),
-                D::SynthOrder(inst, order, tys) => syntax::mk(4, &[syntax::lean_name(host, inst), indices(&order), terms(host, &tys)]),
+                D::NonClass(inst, target) => Obj::ctor(0, [syntax::lean_name_owned(host, inst).erase(), handles::expr(host, target).erase()], 0),
+                D::Impossible(pos, args) => Obj::ctor(1, [indices(&pos), terms(host, &args)], 0),
+                D::Stuck(inst, ty, args) => Obj::ctor(2, [syntax::lean_name_owned(host, inst).erase(), handles::expr(host, ty).erase(), terms(host, &args)], 0),
+                D::OutParams(target) => Obj::ctor(3, [handles::expr(host, target).erase()], 0),
+                D::SynthOrder(inst, order, tys) => Obj::ctor(4, [syntax::lean_name_owned(host, inst).erase(), indices(&order), terms(host, &tys)], 0),
             };
-            // SAFETY: `Leap.InstanceDiagnostic`'s constructors, owned.
-            lean_rt::calls::instance_diagnostic(rt, spec, unsafe { Obj::from_raw(problem) }, lean_rt::typed::Erased)
+            lean_rt::calls::instance_diagnostic(rt, spec, problem, lean_rt::typed::Erased)
         });
         drop(meta);
         result.map_err(|e| crate::meta::Ex::error(e))
@@ -5425,8 +5423,8 @@ impl<C: Core> Elab<C> {
         let mut meta = Meta::enter(self).ok_or_else(|| Ex::error("kernel exception rendering requires the Lean meta layer"))?;
         let rt = &mut meta.rt;
         let options = options::caller(rt).map_err(Ex::trap)?;
-        let error = env::State(kernel_exception::kernel_error(rt, Some(report), "", options.borrow()).map_err(Ex::trap)? as O);
-        frame::exception(rt, unsafe { Ref::from_raw(ctor_get(error.0, 0)) }).map_err(Ex::trap)
+        let error = kernel_exception::kernel_result::<_, Any>(rt, Some(report), "", options.borrow()).map_err(Ex::trap)?;
+        frame::exception(rt, error.borrow().erase().field(0)).map_err(Ex::trap)
     }
 
     pub(super) fn simp_loop_linter_enabled(&mut self) -> R<bool> {
@@ -5858,7 +5856,7 @@ impl<C: Core> Elab<C> {
 
     fn lean_tactic_handler_uncached(&mut self, kind: crate::name::Name) -> R<Option<(crate::name::Name, bool)>> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
-        let key = NameKey(syntax::lean_name(&mut meta.rt.host, kind));
+        let key = NameKey::of(syntax::lean_name_ref(&mut meta.rt.host, kind));
         let macros = std::mem::take(&mut meta.rt.host.macros);
         let m = meta.applicable(Table::Macros, &macros, key).into_iter().next();
         meta.rt.host.macros = macros;
@@ -6328,7 +6326,7 @@ impl<C: Core> Elab<C> {
         let found: Vec<(u32, bool, crate::name::Name)> = match Meta::enter(self) {
             None => Vec::new(),
             Some(mut meta) => {
-                let k = NameKey(syntax::lean_name(&mut meta.rt.host, kind));
+                let k = NameKey::of(syntax::lean_name_ref(&mut meta.rt.host, kind));
                 let table = std::mem::take(&mut meta.rt.host.macros);
                 let fs = meta.applicable(Table::Macros, &table, k);
                 let found = fs.into_iter().map(|f| {
@@ -6384,7 +6382,7 @@ impl<C: Core> Elab<C> {
             return Some(crate::meta::err(e.clone()));
         }
         // Only a kind some macro is declared for is converted and expanded.
-        let key = NameKey(syntax::lean_name(&mut meta.rt.host, stx.kind()));
+        let key = NameKey::of(syntax::lean_name_ref(&mut meta.rt.host, stx.kind()));
         if meta.macro_fns(key).is_empty() {
             drop(meta);
             return None;
@@ -6534,7 +6532,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn lean_meta_term(&mut self, stx: &Stx, expected: Option<crate::expr::Expr>) -> Option<R<crate::expr::Expr>> {
         let kind = self.m.st_ref().names.display(stx.kind());
         let mut meta = Meta::enter(self)?;
-        let key = NameKey(syntax::lean_name(&mut meta.rt.host, stx.kind()));
+        let key = NameKey::of(syntax::lean_name_ref(&mut meta.rt.host, stx.kind()));
         let fs = meta.imported(Table::Terms, key);
         let fs = if fs.is_empty() {
             let builtin = match kind.as_str() {
@@ -6581,7 +6579,7 @@ impl<C: Core> Elab<C> {
         }
         let kind = self.m.st_ref().names.display(k);
         let mut meta = Meta::enter(self)?;
-        let key = NameKey(syntax::lean_name(&mut meta.rt.host, stx.kind()));
+        let key = NameKey::of(syntax::lean_name_ref(&mut meta.rt.host, stx.kind()));
         let fs = meta.imported(Table::Terms, key);
         let out = if fs.is_empty() {
             None

@@ -172,7 +172,7 @@
                     dec(repeated); dec(previous); previous = next;
                 }
                 let read = rt.host.grind_simprocs.last.as_ref().unwrap().constants.iter().find(|read| read.value.is_none()).expect("builtin simproc without a native declaration").name.clone();
-                let name = super::super::syntax::native_name(&mut rt.host, read.borrow().raw());
+                let name = super::super::syntax::native_name_ref(&mut rt.host, read.borrow());
                 let ty = rt.elab().m.st.prop();
                 rt.elab().m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
                 super::super::env::added_constants(rt, &[name], crate::elab::lean_meta::boundary::lent_cell(core_state)).unwrap();

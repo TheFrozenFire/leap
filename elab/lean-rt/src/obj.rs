@@ -1262,6 +1262,22 @@ impl<T> PublishedObj<T> {
         Self(object)
     }
 
+    /// Prepare a pure value (no externals, closures, cells, thunks, promises, or tasks) to cross a thread boundary.
+    pub fn pure(object: Obj<T>) -> Result<Self, String> {
+        let mut stack = vec![object.borrow().erase()];
+        let mut seen = rustc_hash::FxHashSet::default();
+        while let Some(o) = stack.pop() {
+            if o.is_scalar() || o.is_persistent() || !seen.insert(o.addr()) { continue; }
+            match o.object_kind() {
+                ObjKind::Ctor(_) | ObjKind::Array => stack.extend(o.children()),
+                ObjKind::String | ObjKind::ScalarArray | ObjKind::BigNum => {}
+                k => return Err(format!("cannot publish {k:?} across runtimes")),
+            }
+        }
+        mark_mt(object.0);
+        Ok(Self(object))
+    }
+
     pub fn into_obj(self) -> Obj<T> { self.0 }
 }
 

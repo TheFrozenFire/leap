@@ -5,7 +5,7 @@
 //! methods, a configuration the native simp lacks) runs from IR, and the run log counts why.
 use crate::elab::lean_meta::lend::Lend as _;
 use super::handles::{expr, to_expr};
-use super::syntax::{native_name, native_name_ref};
+use super::syntax::native_name_ref;
 use super::{MetaHost, boundary, env, state};
 use crate::core::Core;
 use crate::elab::Elab;
@@ -1365,7 +1365,7 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
         }
         let t2 = crate::instr::count();
         let mctx = ms.with_value(rt, |st| st.mctx().to_owned());
-        state::sync(rt, mctx.borrow().raw())?;
+        state::sync(rt, mctx.borrow())?;
         Ok((r, t1, t2))
     })();
     rt.elab().m.set_lctx(c);

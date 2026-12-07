@@ -1,4 +1,5 @@
 //! Run source-defined do element handlers with the enclosing term elaborator's state.
+#![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::{Elab, InternalException, Meta, MetaHost, StructuredMessage, boundary, env, frame, handles, register_pending, syntax};
 use crate::core::Core;
@@ -62,7 +63,7 @@ impl<C: Core> Elab<C> {
             let mark = rt.host.term_states.roots();
             let out = run(rt, spec.clone());
             boundary::end_term_state_roots(rt, mark);
-            let env0 = env::State::retain(spec.borrow().env().raw());
+            let env0 = env::State::of(spec.borrow().env().erase());
             let out = out.map_err(trap)?;
             let mut ran = frame::finish(rt, &env0, out, epoch0).map_err(trap)?;
             let levels = frame::decode_levels(rt, ran.out.borrow().level_names());

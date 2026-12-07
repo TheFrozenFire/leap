@@ -19,7 +19,7 @@ mod images;
 mod persistent;
 use images::ImageRanges;
 pub(crate) use own::Objects;
-use super::syntax::{lean_name, lean_name_owned, native_name, native_name_ref};
+use super::syntax::{lean_name_owned, native_name_ref};
 use crate::core::Core;
 use crate::expr::{BI, E, Expr, KV, KVal, ProjIndex};
 use crate::level::{LNode, Level, Levels};
@@ -1661,7 +1661,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
             h.elab_held().m.st().bvar(i)
         }
         tags::FVAR => {
-            let id = typed(f(0))?;
+            let id = typed::<lean_rt::views::Name>(f(0))?;
             match h.hs.fvar_of.get(&NameKey::of(id)) {
                 Some(&x) => h.elab_held().m.st().fvar(x),
                 None if h.hs.known_only => return trap(UNKNOWN),
@@ -1669,7 +1669,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
             }
         }
         tags::MVAR => {
-            let id = typed(f(0))?;
+            let id = typed::<lean_rt::views::Name>(f(0))?;
             match h.hs.metavariable_names.exprs.get(&NameKey::of(id)) {
                 Some(&m) => h.elab_held().m.st().mvar(m),
                 None if h.hs.known_only => return trap(UNKNOWN),
@@ -1681,7 +1681,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
             h.elab_held().m.st().sort(l)
         }
         tags::CONST => {
-            let n = native_name_ref(h, typed(f(0))?);
+            let n = native_name_ref(h, typed::<lean_rt::views::Name>(f(0))?);
             let mut us = Vec::new();
             let mut l = f(1);
             while !l.is_scalar() {
@@ -1696,7 +1696,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
             h.elab_held().m.st().app(a, b)
         }
         tags::LAM | tags::FORALL => {
-            let x = native_name_ref(h, typed(f(0))?);
+            let x = native_name_ref(h, typed::<lean_rt::views::Name>(f(0))?);
             let ty = to_expr_go(h, f(1))?;
             let b = to_expr_go(h, f(2))?;
             let bi = match o.scalar_field::<u8>(3, 8) {
@@ -1708,7 +1708,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
             if t == tags::LAM { h.elab_held().m.st().lam(x, bi, ty, b) } else { h.elab_held().m.st().pi(x, bi, ty, b) }
         }
         tags::LET => {
-            let x = native_name_ref(h, typed(f(0))?);
+            let x = native_name_ref(h, typed::<lean_rt::views::Name>(f(0))?);
             let ty = to_expr_go(h, f(1))?;
             let v = to_expr_go(h, f(2))?;
             let b = to_expr_go(h, f(3))?;
@@ -1736,7 +1736,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
         }
         tags::PROJ => {
             let index: Ref<lean_rt::view::Nat> = typed(f(1))?;
-            let s = native_name_ref(h, typed(f(0))?);
+            let s = native_name_ref(h, typed::<lean_rt::views::Name>(f(0))?);
             let y = to_expr_go(h, f(2))?;
             let st = h.elab_held().m.st();
             let index = match index.to_machine::<u32>() {
@@ -1765,13 +1765,13 @@ fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: Ref) -> R<KV> {
         let val = match v.tag() {
             0 => KVal::Str(v.field(0).str().into()),
             1 => KVal::Bool(v.scalar_field::<u8>(0, 0) != 0),
-            2 => KVal::Name(native_name_ref(h, typed(v.field(0))?)),
+            2 => KVal::Name(native_name_ref(h, typed::<lean_rt::views::Name>(v.field(0))?)),
             3 => KVal::Nat(lean_rt::prims::num::big(v.field(0)).to_biguint().unwrap()),
             4 => KVal::Int(lean_rt::prims::num::int_big(v.field(0))),
             5 => KVal::Syntax(super::syntax::metadata_syntax(h, v.field(0))?.into()),
             t => return trap(format!("unknown DataValue tag {t}")),
         };
-        es.push((native_name_ref(h, typed(k)?), val));
+        es.push((native_name_ref(h, typed::<lean_rt::views::Name>(k)?), val));
         l = l.field(1);
     }
     Ok(h.elab_held().m.st().kv(&es))
@@ -1831,11 +1831,11 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Level> {
             if o.tag() == 2 { lv.max_raw(u, v) } else { lv.imax_raw(u, v) }
         }
         4 => {
-            let n = native_name_ref(h, typed(f(0))?);
+            let n = native_name_ref(h, typed::<lean_rt::views::Name>(f(0))?);
             h.elab_held().m.st().lv.param(n)
         }
         5 => {
-            let id = typed(f(0))?;
+            let id = typed::<lean_rt::views::Name>(f(0))?;
             match h.hs.metavariable_names.levels.get(&NameKey::of(id)).copied() {
                 Some(m) => h.elab_held().m.st().lv.mvar(m),
                 None if !h.hs.retained_lmvars.is_empty() && { let n = native_name_ref(h, id); h.hs.retained_lmvars.contains(&n) } => {

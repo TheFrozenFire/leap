@@ -2,16 +2,17 @@
 //!
 //! Lean's `Syntax`: `missing` (the scalar 0), `node info kind args` (1), `atom info val` (2) and
 //! `ident info rawVal val preresolved` (3), each with its `SourceInfo`.
+#![forbid(unsafe_code)]
 mod metadata;
 pub(super) use metadata::{lean_metadata_syntax, metadata_syntax};
 use super::MetaHost;
 use crate::core::Core;
 use crate::name::{Name, Part};
 use crate::syntax::{Info, Node, Pre, Syntax as Stx};
-use lean_rt::name::{mk_cached_name_num, mk_cached_name_str};
+use lean_rt::name::{anonymous, cached_name_num, cached_name_str};
 use lean_rt::obj::*;
 use lean_rt::interp::{R, Rt, Trap};
-use lean_rt::view::{Nat, Str};
+use lean_rt::view::{Array, List, Nat, Str};
 use lean_rt::views::{self as lean, PreresolvedView, SourceInfoView, SyntaxView};
 use std::rc::Rc;
 
@@ -39,9 +40,9 @@ fn file_map_of(source: Obj<Str>) -> Obj<lean::FileMap> {
 }
 
 /// The Lean name of a native name (persistent, cached).
-pub fn lean_name<C: Core>(h: &mut MetaHost<C>, n: Name) -> O {
+pub(super) fn lean_name_ref<C: Core>(h: &mut MetaHost<C>, n: Name) -> Ref<'static, lean::Name> {
     if n.is_anon() {
-        return bx(0);
+        return anonymous();
     }
     if let Some(&o) = h.names.get(&n.0) {
         return o;
@@ -52,38 +53,36 @@ pub fn lean_name<C: Core>(h: &mut MetaHost<C>, n: Name) -> O {
         Part::Str(s) => Ok(names.sym_str(s).to_string()),
         Part::Num(k) => Err(k),
     };
-    let p = lean_name(h, pre);
+    let p = lean_name_ref(h, pre);
     let o = match part {
-        Ok(s) => mk_cached_name_str(p, &s),
-        Err(k) => mk_cached_name_num(p, k as usize),
+        Ok(s) => cached_name_str(p, &s),
+        Err(k) => cached_name_num(p, k as usize),
     };
     h.names.insert(n.0, o);
     o
 }
 
 /// An owned reference to the Lean name of `n` held in the host's name cache.
-pub(super) fn lean_name_owned<C: Core>(h: &mut MetaHost<C>, n: Name) -> Obj<lean_rt::views::Name> {
-    unsafe { Ref::from_raw(lean_name(h, n)).cast::<lean_rt::views::Name>() }.to_owned()
+pub(super) fn lean_name_owned<C: Core>(h: &mut MetaHost<C>, n: Name) -> Obj<lean::Name> {
+    lean_name_ref(h, n).to_owned()
 }
 
 /// The size of `MetaHost`'s name memos, direct-mapped tables: 4096 entries each.
 pub(super) const NAME_MEMO_BITS: u32 = 12;
 
 /// Intern a borrowed Lean name in the elaborator's name store: `name` is a `Lean.Name`, at its view's type or erased.
+///
+/// A persistent object is never freed (a stock import's image read for the interfaces of its compiled code apart,
+/// whose objects never reach here: [`super::stock_ir_heads`]), so its address names it for the run (in
+/// `persistent_name_memo`, else `native_names`); any other is found by its cached hash in `name_memo` when the entry
+/// there has its components.
 pub(super) fn native_name_ref<C: Core, T>(h: &mut MetaHost<C>, name: Ref<'_, T>) -> Name {
-    native_name(h, name.raw())
-}
-
-/// The native name of a Lean name. A persistent object is never freed (a stock import's image read for the interfaces
-/// of its compiled code apart, whose objects never reach here: [`super::stock_ir_heads`]), so its address names it for
-/// the run (in `persistent_name_memo`, else `native_names`); any other is found by its cached hash in `name_memo` when
-/// the entry there has its components.
-pub fn native_name<C: Core>(h: &mut MetaHost<C>, o: O) -> Name {
-    if is_scalar(o) {
+    let o = name.erase();
+    if o.is_scalar() {
         return Name::ANON;
     }
-    let persistent = unsafe { ref_count(o) == 0 };
-    let address = o as usize;
+    let persistent = o.is_persistent();
+    let address = o.addr();
     let persistent_slot = address.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - NAME_MEMO_BITS);
     if persistent {
         let (memo_address, memo) = h.persistent_name_memo[persistent_slot];
@@ -95,17 +94,24 @@ pub fn native_name<C: Core>(h: &mut MetaHost<C>, o: O) -> Name {
             return n;
         }
     }
-    let hash = lean_rt::name::name_hash(unsafe { Ref::from_raw(o) });
+    let hash = lean_rt::name::name_hash(o);
     let slot = hash as usize & ((1 << NAME_MEMO_BITS) - 1);
     let (memo_hash, memo) = h.name_memo[slot];
     if memo_hash == hash && !memo.is_anon() && same_name(&h.elab_held().m.st_ref().names, memo, o) {
         return memo;
     }
-    let n = unsafe {
-        let pre = native_name(h, ctor_get(o, 0));
-        let c = ctor_get(o, 1);
-        let names = &mut h.elab_held().m.st().names;
-        if tag(o) == 1 { names.str(pre, str_ref(c)) } else { names.num(pre, unbx(c) as u64) }
+    let view = o.downcast::<lean::Name>().expect("a Lean.Name");
+    let n = match view.view() {
+        lean::NameView::Anonymous => Name::ANON,
+        lean::NameView::Str(s) => {
+            let pre = native_name_ref(h, s.pre());
+            h.elab_held().m.st().names.str(pre, s.str().as_str())
+        }
+        lean::NameView::Num(k) => {
+            let pre = native_name_ref(h, k.pre());
+            let num = k.i().to_u64_wrapping();
+            h.elab_held().m.st().names.num(pre, num)
+        }
     };
     if persistent {
         h.native_names.insert(address, n);
@@ -132,61 +138,50 @@ pub fn known_native_name<C: Core, T>(h: &mut MetaHost<C>, o: Ref<'_, T>) -> Opti
     if o.tag() == 1 { names.find_str(pre, c.str()) } else { names.find(pre, Part::Num(c.unbox() as u64)) }
 }
 
-/// Whether native name `n` has the components of the Lean name `o` (borrowed), as `native_name` makes them.
-pub(super) fn same_name(names: &crate::name::Names, mut n: Name, mut o: O) -> bool {
+/// Whether native name `n` has the components of the Lean name `o` (borrowed), as `native_name_ref` makes them.
+pub(super) fn same_name(names: &crate::name::Names, mut n: Name, o: Ref<'_>) -> bool {
+    let Ok(mut o) = o.downcast::<lean::Name>() else { return false };
     loop {
-        if is_scalar(o) || n.is_anon() {
-            return is_scalar(o) && n.is_anon();
-        }
-        let same = unsafe {
-            let c = ctor_get(o, 1);
-            match (tag(o), names.part(n)) {
-                (1, Part::Str(s)) => names.sym_str(s).as_bytes() == str_bytes(c),
-                (2, Part::Num(k)) => is_scalar(c) && unbx(c) as u64 == k,
-                _ => false,
+        match o.view() {
+            lean::NameView::Anonymous => return n.is_anon(),
+            lean::NameView::Str(s) => {
+                if n.is_anon() { return false; }
+                let Part::Str(sym) = names.part(n) else { return false };
+                if names.sym_str(sym).as_bytes() != s.str().bytes() { return false; }
+                o = s.pre();
+                n = names.prefix(n);
             }
-        };
-        if !same {
-            return false;
+            lean::NameView::Num(k) => {
+                if n.is_anon() { return false; }
+                let Part::Num(v) = names.part(n) else { return false };
+                if k.i().small().is_none_or(|x| x as u64 != v) { return false; }
+                o = k.pre();
+                n = names.prefix(n);
+            }
         }
-        o = unsafe { ctor_get(o, 0) };
-        n = names.prefix(n);
     }
-}
-
-pub(super) fn mk(tag: u8, fields: &[O]) -> O {
-    unsafe {
-        let o = alloc_ctor(tag, fields.len(), 0);
-        for (i, f) in fields.iter().enumerate() {
-            ctor_set(o, i, *f);
-        }
-        o
-    }
-}
-
-fn list(xs: Vec<O>) -> O {
-    let mut l = bx(0);
-    for x in xs.into_iter().rev() {
-        l = mk(1, &[x, l]);
-    }
-    l
 }
 
 /// Lean's `SourceInfo` of `i`, spanning the current module's text: `original` (with the leading and trailing
 /// whitespace as `Substring.Raw`s), `synthetic` or `none`.
-fn info_to_lean<C: Core>(h: &mut MetaHost<C>, i: Info) -> O {
+fn info_to_lean<C: Core>(h: &mut MetaHost<C>, i: Info) -> Obj<lean::SourceInfo> {
     match i {
-        Info::None => bx(NO_INFO),
-        Info::Orig { .. } => super::parser::encode_info(h.source.borrow(), i).into_raw(),
-        Info::Synth { pos, end, canonical } => synthetic_info(pos, end, canonical).into_raw(),
+        Info::None => Obj::<lean::SourceInfo>::none_(),
+        Info::Orig { .. } => super::parser::encode_info(h.source.borrow(), i),
+        Info::Synth { pos, end, canonical } => synthetic_info_typed(pos, end, canonical),
     }
 }
 
 /// Lean's `SourceInfo.synthetic` of native positions `pos` and `end`.
+fn synthetic_info_typed(pos: u32, end: u32, canonical: bool) -> Obj<lean::SourceInfo> {
+    let pos = synth_pos_to_lean(pos).downcast::<Nat>().expect("Nat position");
+    let end = synth_pos_to_lean(end).downcast::<Nat>().expect("Nat position");
+    Obj::<lean::SourceInfo>::synthetic(pos, end, canonical as u8)
+}
+
+/// Lean's `SourceInfo.synthetic` of native positions `pos` and `end` (erased).
 pub(super) fn synthetic_info(pos: u32, end: u32, canonical: bool) -> Obj {
-    let mut o = Obj::ctor(1, [synth_pos_to_lean(pos), synth_pos_to_lean(end)], 1);
-    o.set_scalar_field(2, 0, canonical as u8);
-    o
+    synthetic_info_typed(pos, end, canonical).erase()
 }
 
 /// Synthetic positions from `LARGE_POSITIONS` on stand for Lean positions that large or larger: the delaborator's
@@ -242,65 +237,55 @@ pub(super) fn info_of(i: Ref<'_, lean::SourceInfo>) -> R<Info> {
     })
 }
 
-/// A native syntax tree as a Lean `Syntax` (owned).
-pub fn to_lean<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> O {
+/// A native syntax tree owned by the Lean caller.
+pub(super) fn to_lean_owned<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> Obj<lean::Syntax> {
     match &*s.0 {
-        Node::Missing => bx(0),
-        Node::Atom(a) => mk(2, &[info_to_lean(h, s.1), mk_string(a)]),
+        Node::Missing => Obj::<lean::Syntax>::missing(),
+        Node::Atom(a) => Obj::<lean::Syntax>::atom(info_to_lean(h, s.1), Obj::string_of(a)),
         Node::Ident(n, pre) => {
-            let val = lean_name(h, *n);
+            let val = lean_name_owned(h, *n);
             let raw = match s.1 {
-                Info::Orig { pos, end, .. } => super::parser::substring(h.source.borrow(), pos, end).into_raw(),
+                Info::Orig { pos, end, .. } => super::parser::substring(h.source.borrow(), pos, end),
                 _ => ident_raw(h, *n),
             };
-            let pres = pre
+            let pres: Vec<Obj<lean::Preresolved>> = pre
                 .iter()
                 .map(|p| match p {
-                    Pre::Namespace(ns) => mk(0, &[lean_name(h, *ns)]),
+                    Pre::Namespace(ns) => Obj::<lean::Preresolved>::namespace(lean_name_owned(h, *ns)),
                     Pre::Decl(d, fields) => {
-                        let fs = list(fields.iter().map(|f| mk_string(f)).collect());
-                        mk(1, &[lean_name(h, *d), fs])
+                        let fs = Obj::<List<Str>>::list_of(fields.iter().map(|f| Obj::string_of(f)));
+                        Obj::<lean::Preresolved>::decl(lean_name_owned(h, *d), fs)
                     }
                 })
                 .collect();
-            mk(3, &[info_to_lean(h, s.1), raw, val, list(pres)])
+            Obj::<lean::Syntax>::ident(info_to_lean(h, s.1), raw, val, Obj::<List<lean::Preresolved>>::list_of(pres.into_iter()))
         }
         Node::Node(k, args) => {
-            let kind = lean_name(h, *k);
-            let a: Vec<O> = args.iter().map(|x| to_lean(h, x)).collect();
+            let kind = lean_name_owned(h, *k);
+            let a: Vec<Obj<lean::Syntax>> = args.iter().map(|x| to_lean_owned(h, x)).collect();
             let info = info_to_lean(h, s.1);
-            mk(1, &[info, kind, lean_rt::prims::array::mk_array(&a)])
+            Obj::<lean::Syntax>::node(info, kind, Obj::<Array<lean::Syntax>>::array_of(a.into_iter()))
         }
     }
-}
-
-/// A native syntax tree owned by the Lean caller.
-pub(super) fn to_lean_owned<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> Obj<lean_rt::views::Syntax> {
-    // SAFETY: `to_lean` gives an owned `Syntax`.
-    unsafe { Obj::from_raw(to_lean(h, s)).cast() }
 }
 
 /// The `rawVal` of an identifier of name `n` without source text (the name's text as a substring), memoized by name
 /// in a direct-mapped table: the identifiers Lean code receives repeat a few names many times.
-fn ident_raw<C: Core>(h: &mut MetaHost<C>, n: Name) -> O {
+fn ident_raw<C: Core>(h: &mut MetaHost<C>, n: Name) -> Obj<lean::SubstringRaw> {
     let slot = (n.0.wrapping_mul(0x9E37_79B9) >> (u32::BITS - NAME_MEMO_BITS)) as usize;
-    let (memo, raw) = h.ident_raws[slot];
-    if memo == n.0 && !raw.is_null() {
-        inc(raw);
-        return raw;
+    if let (memo, Some(raw)) = &h.ident_raws[slot] && *memo == n.0 {
+        return raw.clone();
     }
     let text = h.elab_held().m.st_ref().names.display(n);
-    let raw = mk(0, &[mk_string(&text), bx(0), bx(text.len())]);
-    inc(raw);
-    let (_, old) = std::mem::replace(&mut h.ident_raws[slot], (n.0, raw));
-    if !old.is_null() { dec(old); }
+    let len = text.len();
+    let raw = Obj::<lean::SubstringRaw>::new(Obj::string_of(&text), Obj::small(0), Obj::small(len));
+    h.ident_raws[slot] = (n.0, Some(raw.clone()));
     raw
 }
 
 /// A Lean `Syntax` (borrowed) as a native syntax tree.
 pub fn of_lean<C: Core>(h: &mut MetaHost<C>, o: Ref<'_>) -> R<Stx> {
-    // SAFETY: the caller lends a `Syntax`.
-    of(h, unsafe { o.cast() })
+    of(h, o.downcast::<lean::Syntax>().map_err(Trap)?)
 }
 
 fn of<C: Core>(h: &mut MetaHost<C>, s: Ref<'_, lean::Syntax>) -> R<Stx> {

@@ -1,4 +1,5 @@
 //! Last readers and shared prefixes of a file build's immutable dependency import folds.
+#![forbid(unsafe_code)]
 use super::*;
 use rustc_hash::FxHashSet;
 
@@ -172,7 +173,7 @@ pub(in crate::elab::lean_meta) fn warm_parser_prefix<C: Core>(rt: &mut Rt<H<C>>,
     let module = rt.elab().module;
     let env = environment(rt, module)?;
     let opts = super::super::options::header(rt)?;
-    let ctx = State(mk(0, &[env.into_object(), opts.into_raw()], 0));
+    let ctx = State::from(Obj::ctor(0, [env.into_obj(), opts.erase()], 0));
     let table = image_entry_table(rt, PARSER_EXTENSION)?;
     let state = import_work(rt, |rt| scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.ref_handle(), layer, |_, m, private| {
         Ok(table.get(m, private).unwrap_or_else(Persistent::empty_array).get())
@@ -419,20 +420,21 @@ mod tests {
         let mut exts = Exts::default();
         exts.import_plan.modules.extend([("first".into(), 1), ("second".into(), 2)]);
         exts.import_plan.last.extend([(1, 1), (2, 2)]);
-        let expired = mk(0, &[bx(37)], 0);
-        let live = mk(0, &[bx(41)], 0);
-        let saved = State::retain(expired);
-        exts.dependency_states.extend([((1, 0), State(expired)), ((2, 0), State(live))]);
-        let replayed = mk(0, &[bx(43)], 0);
-        let saved_replay = State::retain(replayed);
-        exts.dependency_states.insert((3, 0), State(replayed));
+        let expired = Obj::ctor(0, [Obj::scalar(37)], 0);
+        let live = Obj::ctor(0, [Obj::scalar(41)], 0);
+        let live_addr = live.borrow().addr();
+        let saved = State::of(expired.borrow());
+        exts.dependency_states.extend([((1, 0), State::from(expired)), ((2, 0), State::from(live))]);
+        let replayed = Obj::ctor(0, [Obj::scalar(43)], 0);
+        let saved_replay = State::of(replayed.borrow());
+        exts.dependency_states.insert((3, 0), State::from(replayed));
         exts.advance_import_plan("first");
         assert_eq!(exts.dependency_states.len(), 2);
-        assert_eq!(unsafe { ctor_get(saved_replay.0, 0) }, bx(43));
+        assert_eq!(saved_replay.ref_handle().field(0).unbox(), 43);
         exts.advance_import_plan("second");
         assert!(!exts.dependency_states.contains_key(&(1, 0)));
-        assert_eq!(exts.dependency_states[&(2, 0)].0, live);
-        assert_eq!(unsafe { ctor_get(saved.0, 0) }, bx(37));
+        assert_eq!(exts.dependency_states[&(2, 0)].ref_handle().addr(), live_addr);
+        assert_eq!(saved.ref_handle().field(0).unbox(), 37);
         exts.dependency_states.clear();
     }
 
@@ -446,37 +448,33 @@ mod tests {
             let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.set_test_elab(&mut e);
             let rt = &mut layer.rt;
-            let r = rt.call(rt.host.fns.pexts_ref, &[]).unwrap() as O;
-            let registered = unsafe { *cell_val(r) };
-            let p = (0..unsafe { array_size(registered) }).map(|k| unsafe { array_get(registered, k) })
-                .find(|&p| lean_rt::name::name_string(unsafe { ctor_get(p, 1) }).ends_with(".Lean.Meta.Grind.symbolPrioExt")).expect("test extension");
-            let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-            let i = ext_idx(unsafe { crate::elab::lean_meta::boundary::lent(ctor_get(p, 0)) });
+            let registered = lean_rt::calls::pexts_ref(rt).unwrap().borrow().get_owned().erase();
+            let reg_ref = registered.borrow();
+            let p = (0..reg_ref.array_size()).map(|k| reg_ref.array_get(k))
+                .find(|&p| name_text(p.field(1)).ends_with(".Lean.Meta.Grind.symbolPrioExt")).expect("test extension");
+            let name = name_text(p.field(1));
+            let i = ext_idx(p.field(0));
             let descr = scoped_descr(rt, i).unwrap().expect("scoped descriptor");
             let env_root = environment(rt, Name::ANON).unwrap();
-            let opts = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
-            inc(env_root.0);
-            let ctx = State(mk(0, &[env_root.0, opts], 0));
+            let opts = lean_rt::calls::options_empty(rt).unwrap().erase();
+            let ctx = State::from(Obj::ctor(0, [env_root.into_obj(), opts], 0));
             let entry = |priority| {
-                let symbol = lean_rt::images::mk_name("ImportPlan.symbol");
-                State(lean_rt::prims::array::mk_array(&[mk(0, &[mk(0, &[symbol, bx(priority)], 0)], 0)]))
+                let symbol = Obj::<lean::Name>::of_str("ImportPlan.symbol").erase();
+                let arr = Obj::array([Obj::ctor(0, [Obj::ctor(0, [symbol, Obj::scalar(priority)], 0)], 0)].into_iter());
+                Persistent::of(arr.persist()).expect("persistent fixture array")
             };
             let (a, b, private_b) = (entry(0), entry(1), entry(2));
-            let empty = State(lean_rt::prims::array::mk_array(&[]));
+            let empty = Persistent::of(Obj::array(std::iter::empty()).persist()).expect("persistent empty array");
             rt.host.exts.module_indices = FxHashMap::from_iter([("A".into(), 0), ("Gap".into(), 1), ("B".into(), 2)]);
-            for entry in [&a, &b, &private_b, &empty] { mark_persistent(entry.0); }
-            // SAFETY: the fixture arrays and their entries are persistent.
-            unsafe {
-                rt.host.im.set_entry_directory(FxHashMap::from_iter([(name.as_str().into(), vec![
-                    (0, [a.0, a.0]), (1, [empty.0, empty.0]), (2, [b.0, private_b.0]),
-                ])]), Default::default());
-            }
+            rt.host.im.set_entry_directory(FxHashMap::from_iter([(name.as_str().into(), vec![
+                (0, [Some(a), Some(a)]), (1, [Some(empty), Some(empty)]), (2, [Some(b), Some(private_b)]),
+            ])]), Default::default());
             let views = [
-                ("First", vec![("A", false), ("B", false)], vec![a.0, b.0]),
-                ("Alias", vec![("A", true), ("Gap", false), ("B", false)], vec![a.0, b.0]),
-                ("Reverse", vec![("B", false), ("A", false)], vec![b.0, a.0]),
-                ("Private", vec![("A", false), ("B", true)], vec![a.0, private_b.0]),
-                ("Last", vec![("A", false)], vec![a.0]),
+                ("First", vec![("A", false), ("B", false)], vec![a, b]),
+                ("Alias", vec![("A", true), ("Gap", false), ("B", false)], vec![a, b]),
+                ("Reverse", vec![("B", false), ("A", false)], vec![b, a]),
+                ("Private", vec![("A", false), ("B", true)], vec![a, private_b]),
+                ("Last", vec![("A", false)], vec![a]),
             ];
             let planned = views.iter().map(|(module, order, _)| {
                 let mut chain: Vec<_> = order.iter().map(|&(n, private)| ImportSource::Image(rt.host.exts.module_indices[n], private)).collect();
@@ -492,19 +490,17 @@ mod tests {
                 for &(module, private) in order {
                     target = rt.host.exts.imports.extend(target, ImportSource::Image(rt.host.exts.module_indices[module], private));
                 }
-                let got = State::from(scoped_state(rt, crate::elab::lean_meta::boundary::lent(p), descr.ref_handle(), ctx.ref_handle(), target, |_, m, private| {
+                let got = State::from(scoped_state(rt, p, descr.ref_handle(), ctx.ref_handle(), target, |_, m, private| {
                     Ok(table.get(m, private).expect("test entries").get())
                 }).unwrap());
-                for &entries in arrays { inc(entries); }
-                let entries = lean_rt::prims::array::mk_array(arrays);
-                let add = unsafe { ctor_get(p, 2) };
-                inc(add); inc(ctx.0);
-                let out = rt.apply(add, &[entries, ctx.0, bx(0)]).unwrap();
-                let expected = State(est_value(rt, out, "reference import fold").unwrap());
+                let entries = Obj::array(arrays.iter().map(|p| p.get().to_owned()));
+                let add = p.field(2).to_owned();
+                let out: Obj = rt.apply_obj(add, [entries, ctx.clone().into_obj(), Obj::scalar(0)]).unwrap();
+                let expected = State::from(est_value_obj(rt, out, "reference import fold").unwrap());
                 assert!(super::super::import_tests::same(got.ref_handle(), expected.ref_handle()));
-                if *module == "Alias" { assert_eq!(got.0, saved[0].0.0); }
+                if *module == "Alias" { assert!(got.ref_handle().same(saved[0].0.ref_handle())); }
                 if *module == "Reverse" {
-                    let prefix = rt.host.exts.entry_key_ids[&(i, 0, b.0 as usize)];
+                    let prefix = rt.host.exts.entry_key_ids[&(i, 0, b.get().addr())];
                     assert!(rt.host.exts.scoped_imports[&i].states.contains_key(&prefix));
                 }
                 if *module == "Private" { assert!(!super::super::import_tests::same(got.ref_handle(), saved[0].0.ref_handle())); }
