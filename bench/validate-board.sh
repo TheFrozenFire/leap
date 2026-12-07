@@ -65,7 +65,7 @@ sys.path.insert(0, f'{repo}/bench')
 from passes import check_builds, passes
 from dataclasses import replace
 from performance import (MEMORY_HISTORY, PROJECT_MEMORY, comparable_projects, cpu_settings, full_changes, full_projects,
-                         memory_baseline, project_changes, regression, stock_costs)
+                         memory_baseline, project_changes, regression)
 items, heads = passes(out)
 (out / 'passes.txt.tmp').write_text(''.join(f'{p}\n' for p in sorted(items)))
 # The previous run: of the other runs beside OUT, the one at the closest ancestor of OUT's revision (validations can
@@ -127,11 +127,10 @@ if runs:
         print(f'INCOMPLETE: parts {" ".join(missing)} did not complete; the comparison leaves their items out')
     (out / 'previous').write_text(f'{prev.name}\n')
     projects = {p for p in comparable_projects(prev, out) if f'perf-{p}' not in missing}
-    costs = stock_costs(repo, (prev / 'revision').read_text().strip(), rev)
-    performance = {c.item: c.report() for c in project_changes(prev / 'performance', out / 'performance', projects, costs)
+    performance = {c.item: c.report() for c in project_changes(prev / 'performance', out / 'performance', projects)
                    if regression(c)}
     full = full_projects(prev, out)
-    for change in full_changes(prev, out, full.keys(), costs):
+    for change in full_changes(prev, out, full.keys()):
         note = '' if full[change.project] else ' (different CPU or VM size; requires paired confirmation)'
         # A full project's peak memory goes against the median of its last runs (performance.memory_baseline): a
         # single run's peak varies with which modules overlap at it.

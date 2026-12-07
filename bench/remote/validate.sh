@@ -178,8 +178,9 @@ lane() {
       [ "$part" = "${part#perf-}" ] || [ -s "$products/leap-elab-perf" ] || why="release build failed"
       # A part's results reach the host as it completes, before complete.txt names it: the board (and the end-to-end
       # board, closure-board.py, whatever the other parts do) reads a completed part's results from the host only.
-      [ -n "$why" ] || fetch_results "$id" || why="its results did not copy back"
       [ -n "$why" ] || [[ $part != files-* ]] || stamp_machine "$id" "${part#files-}"
+      [ -n "$why" ] || fetch_results "$id" || why="its results did not copy back"
+      [ -n "$why" ] || [[ $part != files-* ]] || stock_baseline "${part#files-}"
       [ -n "$why" ] || echo "$part" >> "$out/complete.txt"
       # A full build whose peak memory is above its project's last runs' median by more than the memory limit builds
       # again on this VM, and the lower peak stays (performance.memory_repeat): a single run's peak varies with which
@@ -218,17 +219,22 @@ lane() {
   wait
 }
 
-# stamp_machine ID PROJECT: the machine of VM ID (which ran PROJECT's file build) in its wall times, and stock's
-# baseline measured there into the store; each lane stamps only the parts it ran.
+# stamp_machine ID PROJECT: the machine of VM ID (which ran PROJECT's file build) in its wall times, written in the VM's
+# copy before the part's results come back: each part's fetch brings back every part's files from its VM, so a stamp
+# made here would be overwritten by the next part's.
 stamp_machine() {
-  local m f
+  local m
   m=$(machine "$1") || return 0
-  f=$out/files/$2/wall.json
-  [ ! -e "$f" ] || { jq --arg m "$m" '.machine = $m' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } || return 0
-  f=$out/files/$2.stock-wall.json
-  [ -e "$f" ] || return 0
+  vm_ssh "$1" "python3 -c 'import json, sys; p = sys.argv[1]; w = json.load(open(p)); w[\"machine\"] = sys.argv[2]; json.dump(w, open(p, \"w\"))' $out/files/$2/wall.json $m" || true
+}
+
+# stock_baseline PROJECT: stock's baseline that PROJECT's file part measured (STOCK_WALL=1) into the store, under the
+# machine its wall times name.
+stock_baseline() {
+  local m f=$out/files/$1.stock-wall.json
+  [ -e "$f" ] && m=$(jq -r '.machine // empty' "$out/files/$1/wall.json") && [ -n "$m" ] || return 0
   mkdir -p "$stock_store/$m"
-  jq --arg key "$(stock_key "$2")" --arg m "$m" '.key = $key | .machine = $m' "$f" > "$stock_store/$m/$2.json" || true
+  jq --arg key "$(stock_key "$1")" --arg m "$m" '.key = $key | .machine = $m' "$f" > "$stock_store/$m/$1.json" || true
 }
 
 # memory_check repeat PROJECT: whether PROJECT's full build in OUT is to be built again (performance.memory_repeat).
@@ -256,14 +262,15 @@ repeat_build() {
   vm_ssh "$id" "rm -rf $out/files/$project" || true
   status=$(run_part "$id" "files-$project") || status=1
   why=$(part_incomplete "$id" "files-$project" "$status") || why="its completeness check failed"
+  [ -n "$why" ] || stamp_machine "$id" "$project"
   [ -n "$why" ] || fetch_results "$id" || why="its results did not copy back"
+  [ -n "$why" ] || stock_baseline "$project"
   if [ -n "$why" ]; then
     rm -rf "$out/files/$project"
     mv "$first" "$out/files/$project"
     echo "files-$project again on $id: incomplete ($why); the first build stays" >> "$out/timing.txt"
     return 0
   fi
-  stamp_machine "$id" "$project"
   if memory_check lower "$out/files-repeat" "$project"; then
     mv "$out/files/$project" "$out/files-repeat/$project.tmp"
     mv "$first" "$out/files/$project"
