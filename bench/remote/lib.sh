@@ -565,6 +565,12 @@ worker_vms() {
   grep -m1 '^VMs:' "$HOME/code/leap/agents/WORKER-RULES.md" | grep -o 'bx_[0-9a-z]*'
 }
 
+# kernel_vm ID: whether ID is one of the kernel team's own VMs: stopped while idle ($IDLE_STOP) and no worker's
+# (worker_vms).
+kernel_vm() {
+  grep -qx "$1" "$IDLE_STOP" && ! worker_vms | grep -qx "$1"
+}
+
 # busy_sample: whether each worker VM and each VM of $IDLE_STOP is busy now (vm-busy.sh), one line of $R/busy.log
 # each: epoch seconds, busy (and what keeps it busy), idle or down (stopped, or not answering), and the VM. spend.py
 # counts a VM's idle hours from them.

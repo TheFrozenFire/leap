@@ -61,8 +61,11 @@ fi
 if [ $# -ge 3 ] && [ "${1##*/}" = deps-part.sh ] && grep -qsx leap "$2/parts.txt"; then
   role=deps
 fi
-# A commit's compile check builds on the VM (there is no checkout here to check in place).
-[ -z "${REMOTE_COMMIT:-}" ] || [ "$role" != check ] || role=worker
+# A commit's compile check builds on the VM (there is no checkout here to check in place): on a kernel team's VM
+# (kernel_vm) as a kernel job, on another as a worker's.
+if [ -n "${REMOTE_COMMIT:-}" ] && [ "$role" = check ]; then
+  if kernel_vm "${REMOTE_VM:-}"; then role=kernel; else role=worker; fi
+fi
 # The daily parts' long xlarge builds (lean, mathlib-all) take the VMs of role daily-xl (two of the gate VMs, which the
 # CI's two slots never use all of), so that they hold back neither validation, the mathlib part nor workers' jobs.
 if [ "$role" = worker-xl ] && [ $# -ge 3 ] && [ "${1##*/}" = deps-part.sh ] && { [ "$3" = lean ] || [ "$3" = mathlib-all ]; }; then
