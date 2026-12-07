@@ -13,7 +13,7 @@ fn lasting_str(value: Ref<'_, Str>) -> Ref<'static, Str> {
     if value.is_persistent() || value.ref_count() > 0 {
         value.lasting()
     } else {
-        Obj::<Str>::of_str(value.as_str()).persist()
+        Obj::<Str>::string_of(value.as_str()).persist()
     }
 }
 
@@ -84,7 +84,7 @@ impl std::fmt::Debug for Lit {
 impl Lit {
     /// The string literal `s`.
     pub fn string(s: &str) -> Lit {
-        Lit::Str(Obj::<Str>::of_str(s).persist())
+        Lit::Str(Obj::<Str>::string_of(s).persist())
     }
     /// The natural-number literal `n`.
     pub fn number(n: u64) -> Lit {
@@ -128,7 +128,7 @@ pub enum Instr {
     Del(u32),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum Term {
     /// The inductive type cased on (from an alternative's constructor; else the IR's type name, which the impure phase
     /// can leave as `obj` or `tobj`), the scrutinee and its type, and the alternatives: a constructor index (and
@@ -137,6 +137,17 @@ pub enum Term {
     Ret(Arg),
     Jmp(u32, Vec<Arg>),
     Unreachable,
+}
+
+impl std::fmt::Debug for Term {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Term::Case(n, x, ty, alts) => f.debug_tuple("Case").field(&crate::name::to_string(n.borrow())).field(x).field(ty).field(alts).finish(),
+            Term::Ret(a) => f.debug_tuple("Ret").field(a).finish(),
+            Term::Jmp(j, a) => f.debug_tuple("Jmp").field(j).field(a).finish(),
+            Term::Unreachable => f.write_str("Unreachable"),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -727,13 +738,13 @@ mod tests {
 
     #[test]
     fn heap_ir_literals_survive_repeated_owned_uses() {
-        let local = Obj::<Str>::of_str("local");
+        let local = Obj::<Str>::string_of("local");
         let local_addr = local.borrow().addr();
         let lit = lasting_str(local.borrow());
         assert_eq!(lit.addr(), local_addr);
         assert!(lit.is_persistent());
 
-        let shared = Obj::<Str>::of_str(" ");
+        let shared = Obj::<Str>::string_of(" ");
         shared.mark_mt();
         let literal = lasting_str(shared.borrow());
         assert_ne!(literal.addr(), shared.borrow().addr());

@@ -328,7 +328,7 @@ impl<H: Host> Rt<H> {
             st.by_decl.reserve(self.fns.len());
             st.by_decl.extend(self.fns.iter().enumerate()
                 .filter(|(_, fun)| matches!(fun.kind, Kind::Ir) && !fun.host && fun.native.is_none())
-                .filter_map(|(f, fun)| Some((fun.head.as_ref()?.source() as usize, f as u32))));
+                .filter_map(|(f, fun)| Some((fun.head.as_ref()?.source_addr(), f as u32))));
             self.native = Some(st);
         }
         let before = resident();
@@ -369,7 +369,7 @@ impl<H: Host> Rt<H> {
                 let decl = im.begin + fd.decl as usize;
                 match self.native.as_mut().unwrap().by_decl.remove(&decl) {
                     // A declaration replaced since (`Rt::replace_decl`) runs other code.
-                    Some(f) if self.fns[f as usize].head.as_ref().is_some_and(|h| h.source() as usize == decl) => {
+                    Some(f) if self.fns[f as usize].head.as_ref().is_some_and(|h| h.source_addr() == decl) => {
                         self.set_native(f, n, fd.nparams > 0);
                         loaded.functions += 1;
                     }
@@ -447,7 +447,7 @@ impl<H: Host> Rt<H> {
     /// of their declaration and whether they have native code now (installed after they ran).
     pub fn ran_from_ir(&self) -> Vec<(String, usize, bool)> {
         self.fns.iter().filter(|f| f.code.is_some() && matches!(f.kind, Kind::Ir) && !f.host)
-            .map(|f| (f.name.to_string(), f.head.as_ref().map_or(0, |h| h.source() as usize), f.native.is_some())).collect()
+            .map(|f| (f.name.to_string(), f.head.as_ref().map_or(0, |h| h.source_addr()), f.native.is_some())).collect()
     }
 
 

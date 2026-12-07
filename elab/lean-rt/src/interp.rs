@@ -7,7 +7,7 @@
 //! explicit `inc`/`dec`; a primitive receives its arguments with the ownership its declaration states.
 use crate::ir::*;
 use crate::prog::*;
-use crate::name::{NameKey, name_string};
+use crate::name::NameKey;
 use crate::obj::*;
 use crate::views::NameView;
 use rustc_hash::FxHashMap;
@@ -3537,7 +3537,7 @@ mod tests {
                         if fused {
                             let code = Code { params: vec![0], nvars: 3,
                                 body: Block { instrs: vec![Instr::Inc(0, fields, false),
-                                    Instr::VDecl(1, Ty::Object, Expr::Ctor(CtorInfo { name: bx(0), cidx: 7,
+                                    Instr::VDecl(1, Ty::Object, Expr::Ctor(CtorInfo { cidx: 7,
                                         size: fields, usize: 0, ssize: 0 }, vec![Arg::Var(0); fields as usize]))],
                                     term: Box::new(if through_join { Term::Jmp(0, vec![Arg::Var(1)]) }
                                         else { Term::Ret(Arg::Var(1)) }) },
@@ -4074,7 +4074,7 @@ mod tests {
                 Instr::VDecl(1, Ty::U64, Expr::Lit(number)),
                 Instr::VDecl(2, Ty::Object, Expr::Lit(text)),
                 Instr::VDecl(3, Ty::Object, Expr::Ctor(CtorInfo {
-                    name: bx(0), cidx: 7, size: 0, usize: 0, ssize: 0,
+                    cidx: 7, size: 0, usize: 0, ssize: 0,
                 }, vec![])),
                 Instr::VDecl(4, Ty::U8, Expr::Lit(Lit::number(branch as u64))),
                 Instr::VDecl(5, Ty::U8, Expr::Fap(check, (1..=4).map(Arg::Var).collect())),

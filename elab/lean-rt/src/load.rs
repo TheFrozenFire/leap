@@ -1,6 +1,6 @@
 //! An interpreter for an import closure: every IR declaration, externs resolved to primitives or to their
 //! `@[export]` implementations, and `[init]` declarations bound to their initializers.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 use crate::images::Images;
 use crate::interp::{Host, Rt, SharedImports};
 use crate::name::to_string as name_to_string;

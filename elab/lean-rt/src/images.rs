@@ -1,6 +1,6 @@
 //! The images of an import closure: each module's `.ir` (with `.ir.sig`) and, on demand, its `.olean`
 //! parts, found on a search path laid out as Lean's `LEAN_PATH` (`A/B/C.ir` for module `A.B.C`).
-use crate::name::{Comp, NameKey, name_components, name_string};
+use crate::name::{Comp, NameKey, name_components};
 use crate::obj::*;
 use crate::region::{self, Region, module_data};
 use std::path::PathBuf;

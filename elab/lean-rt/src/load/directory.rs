@@ -1,6 +1,7 @@
 //! The linked function directory of an immutable import closure. Names and declarations are
 //! image-relative addresses. Only a name collision, a function call or a registered override
 //! needs the underlying Lean objects on a warm load.
+#![allow(unsafe_code)]
 use crate::images::Images;
 use crate::interp::{Fun, Functions, Host, Kind, Rt};
 use crate::ir::Head;

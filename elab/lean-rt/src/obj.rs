@@ -1940,6 +1940,10 @@ impl<'a, T> Ref<'a, T> {
     pub fn is_scalar(self) -> bool {
         is_scalar(self.0)
     }
+    /// Make the counts of the object and of every object it reaches atomic, for references on other threads.
+    pub fn mark_mt(self) {
+        mark_mt(self.0)
+    }
     /// The header tag of an object.
     #[inline(always)]
     #[track_caller]
