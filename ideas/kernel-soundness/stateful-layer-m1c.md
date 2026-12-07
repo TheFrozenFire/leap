@@ -94,7 +94,7 @@ inductive T : Type
    ```
    together with `defeqNoRec_subst_congr` / `typeEqNoRec_subst_congr` (substituting `DefeqNoRec`-equal parameters into a well-typed predecessor expression/type gives `DefeqNoRec`/`TypeEqNoRec`-equal results). (`NestedStateValid₀.of_stateEqNoRec` is not needed: consumer sites index `hvalid k` directly via `StateEqNoRec.nctors_eq`, and N3 proves `NestedStateValid₀` directly at each chosen class representative `ofAux I a_k`.)
 2. Relax `NestedCtorValid.{targetNoHere, recTeleNoHere, recIdxNoHere}` unconditionally from syntactic `=` to `DefeqNoRec` / `TypeEqNoRec` in the ordinary / recursive-prefix context (`targetNoHere` and `recIdxNoHere` with existential type `∃ ti₀ T, DefeqNoRec ...` / `∃ r₀ T, DefeqNoRec ...`, matching `ordNonChild`, `:319-324`; `recTeleNoHere` keeping its `avoidsVar` conjunct), and relax `NestedRecTargetMatches`, `NestedZeroGraph.{injective, rank}` (uniformly on **both** `.inl s₁` and `.inr a₁` container-family clauses), `NestedOrdEdgeBacked`, `NestedRecEdgeBacked`, `NestedIhChild`, and `haux` from `=` to `StateEqNoRec`. Keep `NestedSupported₀` free of `EnvWF E₀` via `StateEqNoRec.nctors_eq` cast-based indexing of `hvalid k` in `NestedZeroGraph.rank` and `NestedIhChild`. Only primary `NestedSupported₀.recIdxNoHere` (`:685-688`, for `I`'s own primary constructors) stays exact `=`. Move the three pure-`Metalean` lemmas `levelRel_of_eval_eq`, `levelOk_of_eval_eq`, and `nestedSupported₀_of_positive_states` (restated for the relaxed form) from `L/Check/NestedSetSupported.lean` into `M/Typing/NestedSupported.lean`.
-3. Update `M/SetSemantics/Consistency/NestedInductive.lean` (4 `choose_spec`/`obtain` rewrite sites `:1005, 1019, 1046, 2120`, `SemTele.mem_pi_of_proj_eq_reachable`, and reachable-prefix restructuring of `hrecTeleProj`/`hrecReachIff` at `:2113-2160`), `NestedZero.lean` (14 `NoHere` rewrite sites, `InstOf_eq_of_stateEqNoRec`, and the `hSk ▸` / `haux ▸` data-transport sites), and `NestedModel.lean` (1 `haux ▸` site). Both `NestedInductive.lean` and `NestedZero.lean` already have term-level `soundness_noRec` (`M/SetSemantics/Soundness/NoRec.lean:257`; *read*) alongside `typeEq_noRec_denote` (`:432`). Do **not** repair the unreachable Lean value kernel (`M/Checker/Value/NestedSound.lean` / `CheckSound.lean` / `RawSound.lean` / `Main.lean`): delete `verifyZeroRanks_sound` and follow the compiler upward through the broken value-kernel stream/nested-zero theorems (keeping `punitEnv` and general helpers untouched), delete part 3 of `L/Check/NestedSetSupported.lean` (`nestedStateValid₀_of_famAx`, `nested_block_admit_and_setSupported`, replaced by 1c; parts 1–2 stay as M3 quarry), keep & update `L/Check/ConcreteWitnesses.lean` (proof body only, preserving the concrete `Tree` inhabitant of `NestedSupported₀`), and record the signed contract-inventory change in `audit/contracts/PENDING.md`.
+3. Update `M/SetSemantics/Consistency/NestedInductive.lean` (4 `choose_spec`/`obtain` rewrite sites `:1005, 1019, 1046, 2120`, `SemTele.mem_pi_of_proj_eq_reachable`, and reachable-prefix restructuring of `hrecTeleProj`/`hrecReachIff` at `:2113-2160`), `NestedZero.lean` (14 `NoHere` rewrite sites, `InstOf_eq_of_stateEqNoRec`, and the `hSk ▸` / `haux ▸` data-transport sites), and `NestedModel.lean` (1 `haux ▸` site). Both `NestedInductive.lean` and `NestedZero.lean` already have term-level `soundness_noRec` (`M/SetSemantics/Soundness/NoRec.lean:257`; *read*) alongside `typeEq_noRec_denote` (`:432`). Do **not** repair the unreachable Lean value kernel (`M/Checker/Value/NestedSound.lean` / `CheckSound.lean` / `RawSound.lean` / `Main.lean`): delete `verifyZeroRanks_sound` and follow the compiler upward through the broken value-kernel stream/nested-zero theorems (keeping `punitEnv`, `NoRecSound`, and general helpers untouched — moving `FamAxBridge.lean` into `SessionTheory` in §3.1 brings `M/Checker/Value/NoRecSound.lean` into the new route's imports, which imports only `NoRec`, `HeadType`, and `Metalean.Typing.*`, so the §0.4 reachability check covers `NoRecSound` as well), delete part 3 of `L/Check/NestedSetSupported.lean` (`nestedStateValid₀_of_famAx`, `nested_block_admit_and_setSupported`, replaced by 1c; parts 1–2 stay as M3 quarry), keep & update `L/Check/ConcreteWitnesses.lean` (proof body only, preserving the concrete `Tree` inhabitant of `NestedSupported₀`), and record the signed contract-inventory change in `audit/contracts/PENDING.md`.
 
 **Why no new metatheory is needed to produce the `DefeqNoRec` conversions in N4, N5, and N8(b):** `exprDenotes_unique_defeq_gen` (`L/Nbe/Sound/SpinesAndCheckRules.lean:241-262`; *read*) is proved only for the full rule set `.all` (via `Defeq.uniqTy` and `Defeq.ind_inj`), not directly for `.noRec`. We do **not** apply it in `E₀.snoc (.inductive I)`! Instead, we apply it in the **public family-axiom world `axEnv E₀ I`** (IT 2), which is a full well-formed Metalean environment (`EnvWF (axEnv E₀ I)`) where `I`'s formers are axioms (no recursor for `I` exists!), so `.all` already applies and gives `axEnv E₀ I [Γ_fam] ⊢ lhs_fam ≡ rhs_fam : ty_fam`. Applying IT 3's already-proved **`famAxTarget_to_noRec`** (`L/Check/FamAxBridge.lean:1240-1246`; *read*, `axInst_sound`) to that derivation yields `DefeqNoRec E₀ I (substFamAxCtxM T.toFamMap Γ_fam) (primMap lhs_fam) (primMap rhs_fam) (primMap ty_fam)` in one step — zero new `.noRec` metatheory needed.
 
@@ -1109,9 +1109,9 @@ structure BlockEv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) : Type where
   dims_aux_nf : ∀ (a : Fin syn.registry.length) (c : Fin ((entry a).J.nctors (entry a).sort)),
     (ctor (Fin.natAdd b.types.length a) (c.cast (dims_aux_ctors a))).nf =
       (entry a).J.allCtorArity (.inl (entry a).sort) c
-  nf_eq : ∀ s c, (pubCtor s c).nf = (ctor (Fin.castAdd _ s) (syn.pubToExp s c)).nf
+  nf_eq : ∀ s c, (pubCtor s c).nf = (ctor (Fin.castAdd _ s) (c.cast (dims_prim_ctors s))).nf
   support : ∀ s c, Qualifies fe (fun s => (b.types[s]).ctors.length) s →
-    ∀ g, SupportEv fe (ctor (Fin.castAdd _ s) (syn.pubToExp s c)) (pubCtor s c) (nf_eq s c)
+    ∀ g, SupportEv fe (ctor (Fin.castAdd _ s) (c.cast (dims_prim_ctors s))) (pubCtor s c) (nf_eq s c)
       (fun g => supportFins (syn.pubFields s c) g.val) g
   inc : …            -- as `CheckedBlock.inc`, `T/Inductive/Checked.lean:286-289`
   inc_eq : …         -- as `CheckedBlock.inc_eq`, `:290-294`
@@ -1422,6 +1422,15 @@ theorem axMapCtx_noSelfCtorRecr {ζ₀ : Sigs} {ι : IndSig} {ℓ₀ k : Nat}
     (ht : ∀ j {ℓ} ls, (target j ls).NoSelfCtorRecr)
     {ℓ a b : Nat} (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a b) :
     (axMapCtx (.step .refl) target Δ).Forall fun _ t => t.NoSelfCtorRecr := ...   -- induction on `Δ`
+
+-- Two 1-line `NoSelfCtorRecr` companions (not yet in `Metalean`; `NoSelfCtorRecr.rename` is at `M/Syntax/Expr.lean:948`):
+theorem Expr.NoSelfCtorRecr.map_step {ζ : Sigs} {ι : IndSig} {ℓ n : Nat} (e : Expr ζ ℓ n) :
+    (e.map (.step (sig := .inductive ι) .refl)).NoSelfCtorRecr := ...   -- 1-line induction on `e` (every head is `.there _`)
+
+theorem Ctx.noSelfCtorRecr_renameN {ζ : Sigs} {ι : IndSig} {ℓ m n k : Nat} (ρ : Ren m n)
+    {Δ : Ctx (ζ.snoc (.inductive ι)) ℓ m (m + k)}
+    (h : Δ.Forall fun _ t => t.NoSelfCtorRecr) :
+    (Ctx.renameN ρ Δ).Forall fun _ t => t.NoSelfCtorRecr := ...   -- 1-line induction on `k` using `Expr.NoSelfCtorRecr.rename`
 ```
 
 **Stable field partition on `CtorEv`.** Everything in `blockSig`, `blockOf`, and `blockDecor` partitions a constructor's written fields directly from `bev.ctor j c` (the typed exits `ev.exit`), never duplicating work through `syn.exits`.
@@ -1485,33 +1494,24 @@ def CtorEv.ordVal (ev : CtorEv fe j) (f : Fin ev.ordFields.length) :
   | .recursive _ _ _ _ _ _ =>
       absurd (by simp [CtorEv.isRec, h]) (Bool.eq_false_iff.mp (ev.ordFields_get_isRec f))
 
-def CtorEv.recArity (ev : CtorEv fe j) (f : Fin ev.recFields.length) : Nat :=
-  match h : ev.exit ev.recFields[f] with
-  | .ordinary _ _ =>
-      absurd (by simp [CtorEv.isRec, h]) (by rw [ev.recFields_get_isRec f]; decide)
-  | .recursive arity _ _ _ _ _ => arity
+/-- Data of a recursive field exit, unpacked in one match with no dependent casts. -/
+structure RecExit (fe : FormerEv E₀ ℓ₀ (p + r)) (g : Nat) : Type where
+  arity : Nat
+  target : Fin (p + r)
+  tele : Ctx (famAxSigs ζ₀ ℓ₀ (p + r)) ℓ₀ (fe.np + g) (fe.np + g + arity)
+  idx : Fin (fe.nidx target) → Expr (famAxSigs ζ₀ ℓ₀ (p + r)) ℓ₀ (fe.np + g + arity)
 
-def CtorEv.recTargetFin (ev : CtorEv fe j) (f : Fin ev.recFields.length) : Fin (p + r) :=
+def CtorEv.recExit (ev : CtorEv fe j) (f : Fin ev.recFields.length) :
+    RecExit fe ev.recFields[f].val :=
   match h : ev.exit ev.recFields[f] with
   | .ordinary _ _ =>
       absurd (by simp [CtorEv.isRec, h]) (by rw [ev.recFields_get_isRec f]; decide)
-  | .recursive _ _ t _ _ _ => t
+  | .recursive arity Δ t κ _ _ => ⟨arity, t, Δ, κ⟩
 
-def CtorEv.recTele (ev : CtorEv fe j) (f : Fin ev.recFields.length) :
-    Ctx (famAxSigs ζ₀ ℓ₀ (p + r)) ℓ₀
-      (fe.np + ev.recFields[f].val) (fe.np + ev.recFields[f].val + ev.recArity f) :=
-  match h : ev.exit ev.recFields[f] with
-  | .ordinary _ _ =>
-      absurd (by simp [CtorEv.isRec, h]) (by rw [ev.recFields_get_isRec f]; decide)
-  | .recursive arity Δ _ _ _ _ => by simpa [CtorEv.recArity, h] using Δ
-
-def CtorEv.recIndices (ev : CtorEv fe j) (f : Fin ev.recFields.length) :
-    Fin (fe.nidx (ev.recTargetFin f)) →
-      Expr (famAxSigs ζ₀ ℓ₀ (p + r)) ℓ₀ (fe.np + ev.recFields[f].val + ev.recArity f) :=
-  match h : ev.exit ev.recFields[f] with
-  | .ordinary _ _ =>
-      absurd (by simp [CtorEv.isRec, h]) (by rw [ev.recFields_get_isRec f]; decide)
-  | .recursive arity _ t κ _ _ => by simpa [CtorEv.recArity, CtorEv.recTargetFin, h] using κ
+abbrev CtorEv.recArity (ev : CtorEv fe j) (f : Fin ev.recFields.length) : Nat := (ev.recExit f).arity
+abbrev CtorEv.recTargetFin (ev : CtorEv fe j) (f : Fin ev.recFields.length) : Fin (p + r) := (ev.recExit f).target
+abbrev CtorEv.recTele (ev : CtorEv fe j) (f : Fin ev.recFields.length) := (ev.recExit f).tele
+abbrev CtorEv.recIndices (ev : CtorEv fe j) (f : Fin ev.recFields.length) := (ev.recExit f).idx
 
 /-- Stable partition permutation between written order (`ev.nf`) and positional order
 (`ev.ordFields.length + ev.recFields.length`: ordinary fields first, recursive fields last). -/
@@ -1676,6 +1676,11 @@ def primMap (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn
     Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) ℓ n :=
   axMap (.step .refl) (primTerm P b syn bev) e
 
+def primMapCtx (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    {ℓ m n : Nat} (Δ : Ctx (famAxSigs P.ζ syn.universes.length b.types.length) ℓ m n) :
+    Ctx (P.ζ.snoc (.inductive (blockSig P b syn bev))) ℓ m n :=
+  axMapCtx (.step .refl) (primTerm P b syn bev) Δ
+
 /-- Container parameter arguments for auxiliary sort `a`, written without `blockOf`. -/
 def auxParams (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     (a : Fin syn.registry.length) (q : Fin (bev.entry a).J.nparams) :
@@ -1795,7 +1800,7 @@ def blockOf (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn
 
 theorem famIndTerm_eq_primTerm (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     (s : Fin b.types.length) {ℓ : Nat} (ls : Fin syn.universes.length → Level ℓ) :
-    famIndTerm P.E (blockOf P b syn bev) s ls = primTerm P b syn bev s ls := rfl
+    famIndTerm P.E (blockOf P b syn bev) s ls = primTerm P b syn bev s ls := ...   -- by unfolding `famIndTerm` and `indHeadSpec` (IT 7.1)
 
 theorem famAuxTerm_eq_extAuxTerm (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     (a : Fin syn.registry.length) {ℓ : Nat} (ls : Fin syn.universes.length → Level ℓ) :
@@ -1803,7 +1808,7 @@ theorem famAuxTerm_eq_extAuxTerm (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (
       extAuxTerm P b syn bev a ls := ...   -- `sortType_inr` + `auxParams_here_var` (`L/Check/FamAxBridge.lean:2923`)
 ```
 
-**The decoration (`blockDecor`).** For primary constructors `(.inl s, c)`, `ev.Φ` lives in `famAxSigs P.ζ ℓ₀ (p + r)`, so `srcFields` maps it with `extMapCtx` (not `primMap`). For auxiliary constructors `(.inr a, c)`, `srcFields` lifts the container's `srcFields` along `.step .refl`, instantiates levels at `(bev.entry a).us`, and substitutes container parameters via `Ctx.substN (auxParams P b syn bev a)` (`M/Syntax/Ctx.lean:35`).
+**The decoration (`blockDecor`).** For primary constructors `(.inl s, c)`, `WrittenCtorTeleT` (`Model/Pred.lean:100-110`, used by `RowReadsT` at `:171-176`) requires the exact syntactic equation `ty = (Pw ++ dec.srcFields (.inl s) c).pi w` against the submitted constructor row's public reading (`PubCtorEv.ty_shape`, `T/Inductive/Evidence.lean:126-127`, and `SupportEv.domW_ren`), so `srcFields (.inl s) c` is `primMapCtx` of `(bev.pubCtor s c).W` (not `ev.Φ`). For auxiliary constructors `(.inr a, c)`, `srcFields (.inr a) c` is written directly in the exact shape `RowReadsT` states (`Model/Pred.lean:219-226`) using `blockOf`'s `auxParams`/`auxLevels` and `dec_aux := (bev.entryDecor a).map (Env.Prefix.step .refl)`, making that clause hold by `rfl` once `ρ'.indDecor (.there e.η)` is unfolded; `blockDecor_srcFields_inr_eq` records its simplification to `auxParams` via `Ctx.map_instL`, `Level.inst_param`, and `auxParams_here_var`.
 
 ```lean
 def blockDecor (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) :
@@ -1816,12 +1821,23 @@ def blockDecor (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b 
   srcFields
     | .inl s, c =>
         let ev := bev.ctor (Fin.castAdd syn.registry.length s) (c.cast (bev.dims_prim_ctors s))
-        (extMapCtx P b syn bev ev.Φ).castEnd (by rw [ev.ordFields_add_recFields])
+        (primMapCtx P b syn bev (bev.pubCtor s c).W).castEnd
+          (by rw [bev.nf_eq s c, ← ev.ordFields_add_recFields])
     | .inr a, c =>
+        let I := blockOf P b syn bev
         let e := bev.entry a
-        Ctx.substN (auxParams P b syn bev a) (e.J.allCtorArity (.inl e.sort) c)
-          ((((bev.entryDecor a).srcFields (.inl e.sort) c){e.us}).map (.step .refl))
+        let dec_aux := (bev.entryDecor a).map (Env.Prefix.step (entry := .inductive I) .refl)
+        Ctx.substN (((P.E.snoc (.inductive I)).get .here).block.auxParams .here a Level.param .var)
+          (e.J.allCtorArity (.inl e.sort) c)
+          ((dec_aux.srcFields (.inl e.sort) c){((P.E.snoc (.inductive I)).get .here).block.auxLevels a Level.param})
   onlyProp := syn.onlyProp
+
+theorem blockDecor_srcFields_inr_eq (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort)) :
+    (blockDecor P b syn bev).srcFields (.inr a) c =
+      Ctx.substN (auxParams P b syn bev a) ((bev.entry a).J.allCtorArity (.inl (bev.entry a).sort) c)
+        ((((bev.entryDecor a).srcFields (.inl (bev.entry a).sort) c){(bev.entry a).us}).map (.step .refl)) := ...
+  -- by `Ctx.map_instL`, `Level.inst_param` (`auxLevels`), and `auxParams_here_var` (`L/Check/FamAxBridge.lean:2923`)
 ```
 
 **The role map (`Roles.snocInd`, `blockCoords`, `blockBind`).** `Roles.snocInd` mirrors `Roles.snocConst` (`Model/Const.lean:62-121`, *read*), using the same `roleCoord_entryIndex_map`, `roleCoord_entryIndex_lt`, `roleCoord_map_step_inj`, `head_position_lt`, and `sigsPrefix_eq` lemmas. `blockCoords` pairs each block row name in layout order with its `RoleCoord` (formers, constructors in family-major order, primary recursors, auxiliary recursors), and `blockBind` looks up in `blockCoords`; because `blockCoords.map Prod.snd` is `Nodup` and `blockCoords.map Prod.fst = blockRowNames b syn`, all three side obligations (`blockBind_here`, `blockBind_inj`, `blockBind_fresh`) hold from `bev` alone.
@@ -1959,8 +1975,9 @@ The last three rows are not in the signed plan. They are part of `BlockLayoutPos
 
 | Step | Lemmas | Lean today |
 |---|---|---|
+| Move `FamAxBridge` | `famIndTerm`, `famAuxTerm`, `FamMap`, `famTargetPrimary`/`Extended`, `famAxTarget_to_noRec`, `auxParams_here_var` | move `L/Check/FamAxBridge.lean` (3,294 lines, *measured*) into `SessionTheory` unchanged, with `Layered` importing it from there (imports only `Metalean.Checker.Value.NoRecSound` and `PartialHead`, *read* `:1-2`; brings `NoRecSound` into the new route's imports, so the §0.4 reachability report covers `NoRecSound`) |
 | Worlds | `axEnv`, `axEnv_envWF`, `axEnvAux_get_base`, `axEnvAux_get_fam` (IT 2) | `T/Inductive/FamAx.lean:78-124` (*read* as declarations) |
-| One metatheorem | `axInst_sound` and its commutation lemmas (IT 3), transcribed from `famAxTarget_to_noRec` | quarry `L/Check/FamAxBridge.lean` (3,294 lines, *measured*); no `axInst_sound` on the trunk (*measured* by grep over `T/`) |
+| One metatheorem | `axInst_sound` and its commutation lemmas (IT 3), transcribed from `famAxTarget_to_noRec` | after moving `FamAxBridge.lean` into `SessionTheory`; no `axInst_sound` on the trunk (*measured* by grep over `T/`) |
 | Four instances | congruence of axiom types, collapse into the predecessor, stage transport, restoration (IT 3) | as above |
 | Readings descend | R1, R2 (IT 4) | to write |
 | Collapse of a constructor context | C1, C2, C3 and the per-index judgments (IT 5) | to write; `PiApps.teleFin` in `L/Check/RigidTele.lean` (876 lines) |
