@@ -962,9 +962,9 @@ theorem block_wf (P : Pred) {flagged : List Name} {b : BlockDecl} {syn : BlockSy
     (hfresh : BlockFresh P.rows flagged rs) (hres : ∀ r ∈ rs, ReservedOK P.rows r)
     (hpos : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) :
     let I := blockOf P b syn bev
-    let ρ' := P.ρ.snocInd I (blockDecor P b syn bev) (blockBind P b syn bev rs)
-      (blockBind_here P b syn bev rs) (blockBind_inj P hfresh hpos bev)
-      (blockBind_fresh P hfresh hpos bev)
+    let ρ' := P.ρ.snocInd I (blockDecor P b syn bev) (blockBind P b syn bev)
+      (blockBind_here P b syn bev) (blockBind_inj P b syn bev)
+      (blockBind_fresh P b syn bev)
     InductiveBlockWF P.E I ∧
     RowsDenote (P.E.snoc (.inductive I)) ρ' (P.rows ++ rs)
 
@@ -983,8 +983,8 @@ noncomputable def blockPred (P : Pred) {flagged : List Name} {b : BlockDecl} {rs
   wf        := EnvWF.snoc P.wf (EntryWF.inductive (block_wf P hfresh hres hpos bev).1)
   rows      := P.rows ++ rs
   ρ         := P.ρ.snocInd (blockOf P b syn bev) (blockDecor P b syn bev)
-                 (blockBind P b syn bev rs) (blockBind_here P b syn bev rs)
-                 (blockBind_inj P hfresh hpos bev) (blockBind_fresh P hfresh hpos bev)
+                 (blockBind P b syn bev) (blockBind_here P b syn bev)
+                 (blockBind_inj P b syn bev) (blockBind_fresh P b syn bev)
   denotes   := (block_wf P hfresh hres hpos bev).2
   supported := P.supported.step (block_supported P hpos bev)
 
@@ -1096,11 +1096,19 @@ structure BlockEv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) : Type where
   fe : FormerEv P.E syn.universes.length (b.types.length + syn.registry.length)
   np_eq : fe.np = b.params
   entry : (a : Fin syn.registry.length) → EntryEv fe a
+  entryDecor : (a : Fin syn.registry.length) → IndBlockDecor P.E (entry a).η
+  entryDecor_eq : ∀ a, P.ρ.indDecor (entry a).η = some (entryDecor a)
   ctor : (j : Fin (memberCountT b syn.registry)) → Fin (ctorsOfT syn.outss j.val) → CtorEv fe j
   pubCtor : (s : Fin b.types.length) → Fin ((b.types[s]).ctors.length) → PubCtorEv fe s
   dims_idx : ∀ j, fe.nidx j = syn.arity j.val
   dims_ctor : ∀ j c, (ctor j c).nf = (syn.fields j c).length
   dims_pub : ∀ s c, (pubCtor s c).nf = (syn.pubFields s c).length
+  dims_prim_ctors : ∀ s : Fin b.types.length, (b.types[s]).ctors.length = ctorsOfT syn.outss s.val
+  dims_aux_ctors : ∀ a : Fin syn.registry.length,
+    (entry a).J.nctors (entry a).sort = ctorsOfT syn.outss (b.types.length + a.val)
+  dims_aux_nf : ∀ (a : Fin syn.registry.length) (c : Fin ((entry a).J.nctors (entry a).sort)),
+    (ctor (Fin.natAdd b.types.length a) (c.cast (dims_aux_ctors a))).nf =
+      (entry a).J.allCtorArity (.inl (entry a).sort) c
   nf_eq : ∀ s c, (pubCtor s c).nf = (ctor (Fin.castAdd _ s) (syn.pubToExp s c)).nf
   support : ∀ s c, Qualifies fe (fun s => (b.types[s]).ctors.length) s →
     ∀ g, SupportEv fe (ctor (Fin.castAdd _ s) (syn.pubToExp s c)) (pubCtor s c) (nf_eq s c)
@@ -1115,7 +1123,7 @@ structure BlockEv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) : Type where
   elimination : syn.EliminationEv fe ctor dims_ctor
 ```
 
-`universes_nodup` and `primNames_nodup` are stored because `BlockEv` does not take the layout: `Reads` needs the first, and `axRoles` needs its `names` injective, which for `primNames` is the second and for `Fin.append primNames (fun a => priv a.val)` follows from it with `priv_inj` and `priv_fresh`. `blockRowNames b syn` is the list of names the layout gives to the rows of `rs` (formers, constructors, primary and auxiliary recursors), a function of `b` and `syn.registry.length`; `names_fresh` is stored so that every later construction has it without a side argument. The field `catalogue` of `CheckedBlock` is not here: it is the positive catalogue clause of `BlockLayoutPos`.
+`universes_nodup` and `primNames_nodup` are stored because `BlockEv` does not take the layout: `Reads` needs the first, and `axRoles` needs its `names` injective, which for `primNames` is the second and for `Fin.append primNames (fun a => priv a.val)` follows from it with `priv_inj` and `priv_fresh`. `blockRowNames b syn` is the list of names the layout gives to the rows of `rs` (formers, constructors, primary and auxiliary recursors), a function of `b` and `syn.registry.length`; `names_fresh` is stored so that every later construction has it without a side argument. Storing `entryDecor`, `entryDecor_eq`, `dims_prim_ctors`, `dims_aux_ctors`, and `dims_aux_nf` eliminates every `Option` fallback from `blockSig`, `blockOf`, and `blockDecor` (making `AuxSort.{nctors_eq,ctorArity_eq}` hold by `rfl`): M3 discharges `entryDecor`/`entryDecor_eq` directly from `P.denotes.bound` (`RolesBound`, `Model/Pred.lean:296`), `dims_prim_ctors` from `ReplaceQueueAt` preserving primary constructor counts, and `dims_aux_ctors`/`dims_aux_nf` from `P.denotes.reads` on the container rows together with `ContainerCatalogueT`, `ReplaceQueueAt`, and `dims_ctor`. The field `catalogue` of `CheckedBlock` is not here: it is the positive catalogue clause of `BlockLayoutPos`.
 
 The eight reading predicates are `RootReadings`, `FieldReadings`, `ExitReadings`, `ReturnReadings`, `PublicReadings`, `EntryReadings`, `FormerReadings`, `SupportReadings` of `T/Inductive/Checked.lean:65-270`, clause for clause, under this table.
 
@@ -1350,32 +1358,204 @@ Consequences the later sections use: the recursor rows of `rs` are `p + r` in nu
 
 #### 1.3.5 The block and the role map
 
-Nothing of this subsection exists as Lean on the trunk: there the block and its well-formedness are fields of the evidence a caller supplies (`T/Block.lean:419`). The construction is that of [inductive-theory.md](inductive-theory.md) sections 3, 5.2 and 7, here with its types. Fix `P`, `b`, `syn`, `bev : BlockEv P b syn`; write `p`, `r`, `ℓ₀ := syn.universes.length`, `X₀ := bev.fe.pubEnv`, `X := bev.fe.expEnv`, and for a member `j` and constructor `c` let `ev := bev.ctor j c`.
+Nothing of this subsection exists as Lean on the trunk: there the block and its well-formedness are fields of the evidence a caller supplies (`T/Block.lean:419`). The construction is that of [inductive-theory.md](inductive-theory.md) sections 3, 5.2 and 7, written out in full below so the worker transcribes it directly. Fix `P : Pred`, a safe block `b : BlockDecl`, `syn : BlockSyn b`, and `bev : BlockEv P b syn`; write `p := b.types.length`, `r := syn.registry.length`, `ℓ₀ := syn.universes.length`.
 
-**Instantiating the family axioms.** `AxInst`, `axInst`, `axInstCtx` and `axInst_sound` are as stated in inductive-theory.md section 3: `axInst` is `substFamAxM` (`L/Check/FamAxBridge.lean:276-312`, *read*) with `.there η₀` replaced by `η₀.map pre.sigs` and `M.term` by `T.term`. They are stated over `axEnv` only and go into the theory library next to `T/Inductive/FamAx.lean`. Two instances are data of the construction:
-
-```lean
-/-- Instance 2: every family to the constant function into `PUnit` at the block's level. -/
-def collapse (fe : FormerEv E₀ ℓ₀ k) : AxInst E₀ (fun j => (fe.params ++ fe.indices j).pi (.sort fe.level)) E₀ (𝟙 _) .all
-/-- The primary stage term of sort `s`, written without the block (inductive-theory.md 7.1). -/
-def primTerm (params : Ctx ζ₀ ℓ₀ 0 np) (indices : (s : Fin p) → Ctx ζ₀ ℓ₀ np (np + nidx s)) (ι : IndSig) …
-    (s : Fin p) {ℓ : Nat} (ls : Fin ℓ₀ → Level ℓ) : Expr (ζ₀.snoc (.inductive ι)) ℓ 0
-```
-
-**Collapse of a constructor context** (inductive-theory.md 5.2). For `m ≤ ev.nf`:
+**Pure head-substitution (`axMap`, `axMapCtx`).** Keeping the data translation pure (no typing proofs inside `blockOf`) cleanly separates construction from §3's soundness metatheorem: `axInst T e` in §3 is literally `axMap pre.sigs T.term e`. This generalizes `substFamAxM` (`L/Check/FamAxBridge.lean:276-312`, *read*) from `.there η₀` to an arbitrary signature prefix `pre : ζ₀ ⟶ ζ₁`.
 
 ```lean
-/-- The ordinary fields before `m`, in written order. -/
-def ordBefore (syn : BlockSyn b) (j c) (m : Nat) : List (Fin (syn.fields j c).length)
-/-- `σ m`: a parameter to itself, an ordinary field to its variable, a recursive field `g` to
-`(Δ' g).lam PUnit.unit` with `Δ' g := (axInstCtx collapse (Δ g)).subst (σ g)`. -/
-def collapseSubst (bev) (j c) : (m : Nat) → (hm : m ≤ ev.nf) → Subst P.ζ ℓ₀ (np + m) (np + (ordBefore syn j c m).length)
-/-- `e° := (axInst collapse e).subst (σ m)`. -/
-def collapseExpr (bev) (j c) (m) (hm) (e : Expr (famAxSigs P.ζ ℓ₀ (p + r)) ℓ₀ (np + m)) :
-    Expr P.ζ ℓ₀ (np + (ordBefore syn j c m).length)
+/-- Structural translation of an expression from `famAxSigs ζ₀ ℓ₀ k` into `ζ₁`, mapping each
+predecessor head along `pre : ζ₀ ⟶ ζ₁` and each family axiom `j` at universe arguments `ls` to
+`(target j ls).wkClosed`. -/
+def axMap {ζ₀ ζ₁ : Sigs} {ℓ₀ k : Nat} (pre : ζ₀ ⟶ ζ₁)
+    (target : Fin k → {ℓ : Nat} → (Fin ℓ₀ → Level ℓ) → Expr ζ₁ ℓ 0)
+    {ℓ : Nat} : {n : Nat} → Expr (famAxSigs ζ₀ ℓ₀ k) ℓ n → Expr ζ₁ ℓ n
+  | _, .var v => .var v
+  | _, .sort l => .sort l
+  | _, .const (kind := _) (nlevels := _) η ls =>
+    match classifyFamAxHead ζ₀ ℓ₀ k η with
+    | .base η₀ => .const (η₀.map pre) ls
+    | .fam j => (target j ls).wkClosed
+  | _, .ind η s ls ps is =>
+    let η₀ := (unstepFamAxHead (by intro h; cases h) η).1
+    .ind (η₀.map pre) s ls (fun p => axMap pre target (ps p)) (fun i => axMap pre target (is i))
+  | _, .ctor η s c ls ps fds recFds =>
+    let η₀ := (unstepFamAxHead (by intro h; cases h) η).1
+    .ctor (η₀.map pre) s c ls (fun p => axMap pre target (ps p))
+      (fun f => axMap pre target (fds f)) (fun r => axMap pre target (recFds r))
+  | _, .recr η s ls l ps ms mins is maj =>
+    let η₀ := (unstepFamAxHead (by intro h; cases h) η).1
+    .recr (η₀.map pre) s ls l (fun p => axMap pre target (ps p))
+      (fun t => axMap pre target (ms t)) (fun t c => axMap pre target (mins t c))
+      (fun i => axMap pre target (is i)) (axMap pre target maj)
+  | _, .quot η l α r =>
+    let η₀ := (unstepFamAxHead (by intro h; cases h) η).1
+    .quot (η₀.map pre) l (axMap pre target α) (axMap pre target r)
+  | _, .quotMk η l α r a =>
+    let η₀ := (unstepFamAxHead (by intro h; cases h) η).1
+    .quotMk (η₀.map pre) l (axMap pre target α) (axMap pre target r) (axMap pre target a)
+  | _, .quotLift η l₁ l₂ α r β f h a =>
+    let η₀ := (unstepFamAxHead (by intro h; cases h) η).1
+    .quotLift (η₀.map pre) l₁ l₂ (axMap pre target α) (axMap pre target r)
+      (axMap pre target β) (axMap pre target f) (axMap pre target h) (axMap pre target a)
+  | _, .quotInd η l α r β f a =>
+    let η₀ := (unstepFamAxHead (by intro h; cases h) η).1
+    .quotInd (η₀.map pre) l (axMap pre target α) (axMap pre target r)
+      (axMap pre target β) (axMap pre target f) (axMap pre target a)
+  | _, .app f a => .app (axMap pre target f) (axMap pre target a)
+  | _, .lam t b => .lam (axMap pre target t) (axMap pre target b)
+  | _, .forallE t b => .forallE (axMap pre target t) (axMap pre target b)
+  | _, .letE t v b => .letE (axMap pre target t) (axMap pre target v) (axMap pre target b)
+
+def axMapCtx {ζ₀ ζ₁ : Sigs} {ℓ₀ k : Nat} (pre : ζ₀ ⟶ ζ₁)
+    (target : Fin k → {ℓ : Nat} → (Fin ℓ₀ → Level ℓ) → Expr ζ₁ ℓ 0)
+    {ℓ a b : Nat} (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a b) : Ctx ζ₁ ℓ a b :=
+  Tele.map (fun _ e => axMap pre target e) Δ
+
+theorem axMap_noSelfCtorRecr {ζ₀ : Sigs} {ι : IndSig} {ℓ₀ k : Nat}
+    (target : Fin k → {ℓ : Nat} → (Fin ℓ₀ → Level ℓ) → Expr (ζ₀.snoc (.inductive ι)) ℓ 0)
+    (ht : ∀ j {ℓ} ls, (target j ls).NoSelfCtorRecr)
+    {ℓ n : Nat} (e : Expr (famAxSigs ζ₀ ℓ₀ k) ℓ n) :
+    (axMap (.step .refl) target e).NoSelfCtorRecr := ...   -- structural induction on `e`; `.ctor`/`.recr` heads are `.there _`
+
+theorem axMapCtx_noSelfCtorRecr {ζ₀ : Sigs} {ι : IndSig} {ℓ₀ k : Nat}
+    (target : Fin k → {ℓ : Nat} → (Fin ℓ₀ → Level ℓ) → Expr (ζ₀.snoc (.inductive ι)) ℓ 0)
+    (ht : ∀ j {ℓ} ls, (target j ls).NoSelfCtorRecr)
+    {ℓ a b : Nat} (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a b) :
+    (axMapCtx (.step .refl) target Δ).Forall fun _ t => t.NoSelfCtorRecr := ...   -- induction on `Δ`
 ```
 
-**The signature.**
+**Stable field partition on `CtorEv`.** Everything in `blockSig`, `blockOf`, and `blockDecor` partitions a constructor's written fields directly from `bev.ctor j c` (the typed exits `ev.exit`), never duplicating work through `syn.exits`.
+
+```lean
+def toSortIdx (p r : Nat) (t : Fin (p + r)) : SortIdx p r :=
+  if h : t.val < p then .inl ⟨t.val, h⟩
+  else .inr ⟨t.val - p, by omega⟩
+
+section CtorPartition
+variable {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ p r : Nat}
+  {fe : FormerEv E₀ ℓ₀ (p + r)} {j : Fin (p + r)}
+
+def CtorEv.isRec (ev : CtorEv fe j) (g : Fin ev.nf) : Bool :=
+  match ev.exit g with
+  | .ordinary _ _ => false
+  | .recursive _ _ _ _ _ _ => true
+
+def CtorEv.ordFields (ev : CtorEv fe j) : List (Fin ev.nf) :=
+  (List.finRange ev.nf).filter fun g => !ev.isRec g
+
+def CtorEv.recFields (ev : CtorEv fe j) : List (Fin ev.nf) :=
+  (List.finRange ev.nf).filter fun g => ev.isRec g
+
+def CtorEv.ordBefore (ev : CtorEv fe j) (m : Nat) : List (Fin ev.nf) :=
+  (List.finRange ev.nf).filter fun g => g.val < m && !ev.isRec g
+
+def CtorEv.recBefore (ev : CtorEv fe j) (m : Nat) : List (Fin ev.nf) :=
+  (List.finRange ev.nf).filter fun g => g.val < m && ev.isRec g
+
+-- Standard list lemmas on `List.filter` of the strictly sorted `List.finRange ev.nf`:
+theorem CtorEv.ordFields_add_recFields (ev : CtorEv fe j) :
+    ev.ordFields.length + ev.recFields.length = ev.nf
+theorem CtorEv.ordBefore_zero (ev : CtorEv fe j) : ev.ordBefore 0 = []
+theorem CtorEv.ordBefore_full (ev : CtorEv fe j) : ev.ordBefore ev.nf = ev.ordFields
+theorem CtorEv.ordBefore_succ (ev : CtorEv fe j) (g : Fin ev.nf) :
+    (ev.ordBefore (g.val + 1)).length = (ev.ordBefore g.val).length + if ev.isRec g then 0 else 1
+theorem CtorEv.ordBefore_le_ordFields (ev : CtorEv fe j) (m : Nat) :
+    (ev.ordBefore m).length ≤ ev.ordFields.length
+theorem CtorEv.ordBefore_lt_ordFields (ev : CtorEv fe j) (g : Fin ev.nf) (h : ev.isRec g = false) :
+    (ev.ordBefore g.val).length < ev.ordFields.length
+theorem CtorEv.recBefore_lt_recFields (ev : CtorEv fe j) (g : Fin ev.nf) (h : ev.isRec g = true) :
+    (ev.recBefore g.val).length < ev.recFields.length
+theorem CtorEv.ordFields_get_isRec (ev : CtorEv fe j) (f : Fin ev.ordFields.length) :
+    ev.isRec ev.ordFields[f] = false
+theorem CtorEv.recFields_get_isRec (ev : CtorEv fe j) (f : Fin ev.recFields.length) :
+    ev.isRec ev.recFields[f] = true
+theorem CtorEv.ordBefore_ordFields_get (ev : CtorEv fe j) (f : Fin ev.ordFields.length) :
+    (ev.ordBefore ev.ordFields[f].val).length = f.val
+theorem CtorEv.recBefore_recFields_get (ev : CtorEv fe j) (f : Fin ev.recFields.length) :
+    (ev.recBefore ev.recFields[f].val).length = f.val
+theorem CtorEv.ordFields_get_ordBefore (ev : CtorEv fe j) (g : Fin ev.nf) (h : ev.isRec g = false) :
+    ev.ordFields[(ev.ordBefore g.val).length]'(ev.ordBefore_lt_ordFields g h) = g
+theorem CtorEv.recFields_get_recBefore (ev : CtorEv fe j) (g : Fin ev.nf) (h : ev.isRec g = true) :
+    ev.recFields[(ev.recBefore g.val).length]'(ev.recBefore_lt_recFields g h) = g
+
+def CtorEv.ordVal (ev : CtorEv fe j) (f : Fin ev.ordFields.length) :
+    Expr (famAxSigs ζ₀ ℓ₀ (p + r)) ℓ₀ (fe.np + ev.ordFields[f].val) :=
+  match h : ev.exit ev.ordFields[f] with
+  | .ordinary O _ => O
+  | .recursive _ _ _ _ _ _ =>
+      absurd (by simp [CtorEv.isRec, h]) (Bool.eq_false_iff.mp (ev.ordFields_get_isRec f))
+
+def CtorEv.recArity (ev : CtorEv fe j) (f : Fin ev.recFields.length) : Nat :=
+  match h : ev.exit ev.recFields[f] with
+  | .ordinary _ _ =>
+      absurd (by simp [CtorEv.isRec, h]) (by rw [ev.recFields_get_isRec f]; decide)
+  | .recursive arity _ _ _ _ _ => arity
+
+def CtorEv.recTargetFin (ev : CtorEv fe j) (f : Fin ev.recFields.length) : Fin (p + r) :=
+  match h : ev.exit ev.recFields[f] with
+  | .ordinary _ _ =>
+      absurd (by simp [CtorEv.isRec, h]) (by rw [ev.recFields_get_isRec f]; decide)
+  | .recursive _ _ t _ _ _ => t
+
+def CtorEv.recTele (ev : CtorEv fe j) (f : Fin ev.recFields.length) :
+    Ctx (famAxSigs ζ₀ ℓ₀ (p + r)) ℓ₀
+      (fe.np + ev.recFields[f].val) (fe.np + ev.recFields[f].val + ev.recArity f) :=
+  match h : ev.exit ev.recFields[f] with
+  | .ordinary _ _ =>
+      absurd (by simp [CtorEv.isRec, h]) (by rw [ev.recFields_get_isRec f]; decide)
+  | .recursive arity Δ _ _ _ _ => by simpa [CtorEv.recArity, h] using Δ
+
+def CtorEv.recIndices (ev : CtorEv fe j) (f : Fin ev.recFields.length) :
+    Fin (fe.nidx (ev.recTargetFin f)) →
+      Expr (famAxSigs ζ₀ ℓ₀ (p + r)) ℓ₀ (fe.np + ev.recFields[f].val + ev.recArity f) :=
+  match h : ev.exit ev.recFields[f] with
+  | .ordinary _ _ =>
+      absurd (by simp [CtorEv.isRec, h]) (by rw [ev.recFields_get_isRec f]; decide)
+  | .recursive arity _ t κ _ _ => by simpa [CtorEv.recArity, CtorEv.recTargetFin, h] using κ
+
+/-- Stable partition permutation between written order (`ev.nf`) and positional order
+(`ev.ordFields.length + ev.recFields.length`: ordinary fields first, recursive fields last). -/
+def CtorEv.stablePerm (ev : CtorEv fe j) :
+    Perm (ev.ordFields.length + ev.recFields.length) where
+  toMeta i :=
+    let g := i.cast ev.ordFields_add_recFields
+    if h : ev.isRec g = false then
+      (⟨(ev.ordBefore g.val).length, ev.ordBefore_lt_ordFields g h⟩ : Fin ev.ordFields.length).castAdd _
+    else
+      Fin.natAdd ev.ordFields.length
+        ⟨(ev.recBefore g.val).length, ev.recBefore_lt_recFields g (Bool.eq_true_of_not_eq_false h)⟩
+  toLean o :=
+    if h : o.val < ev.ordFields.length then
+      (ev.ordFields[o.val]'h).cast ev.ordFields_add_recFields.symm
+    else
+      (ev.recFields[o.val - ev.ordFields.length]'(by omega)).cast ev.ordFields_add_recFields.symm
+  left_inv i := by
+    let g := i.cast ev.ordFields_add_recFields
+    by_cases h : ev.isRec g = false
+    · have hlt := ev.ordBefore_lt_ordFields g h
+      simp only [g, h, ↓reduceDIte, Fin.val_castAdd, hlt]
+      exact Fin.ext (congrArg Fin.val (ev.ordFields_get_ordBefore g h))
+    · have htr := Bool.eq_true_of_not_eq_false h
+      have hge : ¬ (ev.ordFields.length + (ev.recBefore g.val).length < ev.ordFields.length) := by omega
+      simp only [g, h, ↓reduceDIte, Fin.val_natAdd, hge, Nat.add_sub_cancel_left]
+      exact Fin.ext (congrArg Fin.val (ev.recFields_get_recBefore g htr))
+  right_inv o := by
+    by_cases h : o.val < ev.ordFields.length
+    · have his : ev.isRec (ev.ordFields[o.val]'h) = false := ev.ordFields_get_isRec ⟨o.val, h⟩
+      simp only [h, ↓reduceDIte, Fin.cast_trans, Fin.cast_refl, his]
+      exact Fin.ext (ev.ordBefore_ordFields_get ⟨o.val, h⟩)
+    · have hlt : o.val - ev.ordFields.length < ev.recFields.length := by omega
+      have his : ev.isRec (ev.recFields[o.val - ev.ordFields.length]'hlt) = true :=
+        ev.recFields_get_isRec ⟨o.val - ev.ordFields.length, hlt⟩
+      simp only [h, ↓reduceDIte, Fin.cast_trans, Fin.cast_refl, his, Bool.true_eq_false]
+      exact Fin.ext (by
+        have hpos := ev.recBefore_recFields_get ⟨o.val - ev.ordFields.length, hlt⟩
+        simp only [Fin.val_natAdd]; omega)
+
+end CtorPartition
+```
+
+**The signature (`blockSig`).** Using `b.types[s].ctors.length` for `nctors` and `(bev.entry a).J.nctors (bev.entry a).sort` for `auxNctors` (aligned to `syn.outss` via `bev.dims_prim_ctors` and `bev.dims_aux_ctors`) makes `AuxSort.{nctors_eq,ctorArity_eq}` hold by `rfl` and removes every `Option` fallback.
 
 ```lean
 def blockSig (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) : IndSig where
@@ -1383,64 +1563,268 @@ def blockSig (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b sy
   nparams := bev.fe.np
   nsorts := b.types.length
   nnested := syn.registry.length
-  nindices s := bev.fe.nidx (Fin.castAdd _ s)
-  nctors s := ctorsOfT syn.outss s.val
-  ctors s c :=                                   -- the stable partition of the written fields by exit
-    { nfields := number of `g` with `syn.exits _ c g = .ordinary`
-      nrecFields := number of `g` with a recursive exit
-      recursiveArity f := (syn.args _ c (the `f`-th recursive `g`)).length
-      recursiveTarget f := the target of that exit }
-  auxNindices a := bev.fe.nidx (Fin.natAdd _ a)
-  auxNctors a := ctorsOfT syn.outss (b.types.length + a.val)
-  auxCtors a c :=                                -- the container's field counts, the entry's own exits
-    { ctorNfields := ((bev.entry a).J.ctors (bev.entry a).sort c').nfields
-      ctorNrecFields := ((bev.entry a).J.ctors (bev.entry a).sort c').nrecFields
-      nIhs := number of `g` with a recursive exit in the expanded constructor of entry `a`
-      ihFieldPos f := the container's positional index of the written field `g` of slot `f`,
-                      through the container's `ctorPerm` at `P.ρ.indDecor (bev.entry a).η`
-      ihArity f := (syn.args _ c g).length
-      ihTarget f := the target of that exit }
+  nindices s := bev.fe.nidx (Fin.castAdd syn.registry.length s)
+  nctors s := (b.types[s]).ctors.length
+  ctors s c :=
+    let ev := bev.ctor (Fin.castAdd syn.registry.length s) (c.cast (bev.dims_prim_ctors s))
+    { nfields := ev.ordFields.length
+      nrecFields := ev.recFields.length
+      recursiveArity f := ev.recArity f
+      recursiveTarget f := toSortIdx b.types.length syn.registry.length (ev.recTargetFin f) }
+  auxNindices a := bev.fe.nidx (Fin.natAdd b.types.length a)
+  auxNctors a := (bev.entry a).J.nctors (bev.entry a).sort
+  auxCtors a c :=
+    let e := bev.entry a
+    let ev := bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))
+    let csig := e.J.ctors e.sort c
+    { ctorNfields := csig.nfields
+      ctorNrecFields := csig.nrecFields
+      nIhs := ev.recFields.length
+      ihFieldPos f :=
+        ((bev.entryDecor a).ctorPerm (.inl e.sort) c).toMeta
+          ((ev.recFields[f]).cast (bev.dims_aux_nf a c))
+      ihArity f := ev.recArity f
+      ihTarget f := toSortIdx b.types.length syn.registry.length (ev.recTargetFin f) }
+
+theorem blockSig_allNindices_toSortIdx (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
+    (bev : BlockEv P b syn) (t : Fin (b.types.length + syn.registry.length)) :
+    (blockSig P b syn bev).allNindices (toSortIdx b.types.length syn.registry.length t) = bev.fe.nidx t := by
+  unfold toSortIdx
+  split
+  · next h =>
+    change bev.fe.nidx (Fin.castAdd _ ⟨t.val, h⟩) = bev.fe.nidx t
+    congr 1
+  · next h =>
+    change bev.fe.nidx (Fin.natAdd _ ⟨t.val - b.types.length, _⟩) = bev.fe.nidx t
+    congr 1; apply Fin.ext; simp; omega
 ```
 
-`c'` is `c` cast along `(bev.entry a).J.nctors (bev.entry a).sort = ctorsOfT syn.outss (p + a)`; `blockSig` takes that equation, and `P.ρ.indDecor (bev.entry a).η = some _`, as it finds them: where the option is `none` or the counts differ it returns the identity position and `0`, and `block_wf` proves from `P.denotes` (the container's `RowReadsT`, `Model/Pred.lean:142-151`) and the catalogue clause of the layout that neither case occurs.
-
-**The block.**
+**Collapse of a constructor context** (inductive-theory.md 5.2), reusing `Metalean.PUnit.{type,unit}` (`M/Checker/Value/Projection.lean:263-267`).
 
 ```lean
+/-- The `PUnit` seed head inside `P.ζ`. -/
+def punitHead (P : Pred) : Head P.ζ (.inductive PUnit.sig) :=
+  Head.here.map P.pre.sigs
+
+/-- Instance 2 head target: every family axiom `j` goes to the constant function into `PUnit`
+at `fe.level`, over the parameter and index telescopes of `j`. -/
+def collapseTerm (P : Pred) {ℓ₀ k : Nat} (fe : FormerEv P.E ℓ₀ k) (j : Fin k)
+    {ℓ : Nat} (ls : Fin ℓ₀ → Level ℓ) : Expr P.ζ ℓ 0 :=
+  ((fe.params ++ fe.indices j){ls}).lam (PUnit.type (punitHead P) (fe.level{ls}))
+
+/-- Collapse substitution `σ m : Subst P.ζ ℓ₀ (fe.np + m) (fe.np + (ev.ordBefore m).length)`:
+parameters map to themselves, ordinary fields to their collapsed variable, and recursive
+field `g` to `(Δ' g).lam (PUnit.unit (punitHead P) fe.level)`. -/
+def collapseSubst (P : Pred) {ℓ₀ p r : Nat} {fe : FormerEv P.E ℓ₀ (p + r)} {j : Fin (p + r)}
+    (ev : CtorEv fe j) :
+    (m : Nat) → (hm : m ≤ ev.nf) → Subst P.ζ ℓ₀ (fe.np + m) (fe.np + (ev.ordBefore m).length)
+  | 0, _ => fun v => .var (Fin.cast (by simp [CtorEv.ordBefore_zero]) v)
+  | m + 1, hm =>
+    let g : Fin ev.nf := ⟨m, hm⟩
+    let prev := collapseSubst P ev m (Nat.le_of_succ_le hm)
+    match h : ev.exit g with
+    | .ordinary _ _ =>
+      have hlen : (ev.ordBefore (m + 1)).length = (ev.ordBefore m).length + 1 := by
+        rw [ev.ordBefore_succ g]; simp [CtorEv.isRec, h]
+      fun v =>
+        if hv : v.val < fe.np + m then
+          (prev ⟨v.val, hv⟩).rename (Fin.castLE (by omega))
+        else
+          .var ⟨fe.np + (ev.ordBefore m).length, by omega⟩
+    | .recursive arity Δ _ _ _ _ =>
+      have hlen : (ev.ordBefore (m + 1)).length = (ev.ordBefore m).length := by
+        rw [ev.ordBefore_succ g]; simp [CtorEv.isRec, h]
+      let Δ' : Ctx P.ζ ℓ₀ (fe.np + (ev.ordBefore m).length) (fe.np + (ev.ordBefore m).length + arity) :=
+        Ctx.substN prev arity (axMapCtx (𝟙 P.ζ) (collapseTerm P fe) Δ)
+      let u : Expr P.ζ ℓ₀ (fe.np + (ev.ordBefore (m + 1)).length) :=
+        (Δ'.lam (PUnit.unit (punitHead P) fe.level)).rename (Fin.cast (by omega))
+      fun v =>
+        if hv : v.val < fe.np + m then
+          (prev ⟨v.val, hv⟩).rename (Fin.cast (by omega))
+        else
+          u
+
+def collapseExpr (P : Pred) {ℓ₀ p r : Nat} {fe : FormerEv P.E ℓ₀ (p + r)} {j : Fin (p + r)}
+    (ev : CtorEv fe j) (m : Nat) (hm : m ≤ ev.nf)
+    (e : Expr (famAxSigs P.ζ ℓ₀ (p + r)) ℓ₀ (fe.np + m)) :
+    Expr P.ζ ℓ₀ (fe.np + (ev.ordBefore m).length) :=
+  (axMap (𝟙 P.ζ) (collapseTerm P fe) e).subst (collapseSubst P ev m hm)
+
+def collapseTele (P : Pred) {ℓ₀ p r : Nat} {fe : FormerEv P.E ℓ₀ (p + r)} {j : Fin (p + r)}
+    (ev : CtorEv fe j) (m : Nat) (hm : m ≤ ev.nf) {k : Nat}
+    (Δ : Ctx (famAxSigs P.ζ ℓ₀ (p + r)) ℓ₀ (fe.np + m) (fe.np + m + k)) :
+    Ctx P.ζ ℓ₀ (fe.np + (ev.ordBefore m).length) (fe.np + (ev.ordBefore m).length + k) :=
+  Ctx.substN (collapseSubst P ev m hm) k (axMapCtx (𝟙 P.ζ) (collapseTerm P fe) Δ)
+```
+
+**Stage maps without `blockOf` (IT 7.1).** `primTerm` and `extAuxTerm` depend only on `bev` and `blockSig`, so `blockOf` can use them without circularity; `famIndTerm_eq_primTerm` and `famAuxTerm_eq_extAuxTerm` then identify them with `FamAxBridge`'s `famIndTerm` and `famAuxTerm`.
+
+```lean
+/-- Primary stage term of sort `s` at universe arguments `ls`, written without `blockOf`. -/
+def primTerm (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    (s : Fin b.types.length) {ℓ : Nat} (ls : Fin syn.universes.length → Level ℓ) :
+    Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) ℓ 0 :=
+  let ι := blockSig P b syn bev
+  (((bev.fe.params ++ bev.fe.indices (Fin.castAdd syn.registry.length s)){ls}).map (.step .refl)).lam
+    (.ind .here s ls
+      (fun q : Fin ι.nparams => .var ⟨q.val, by omega⟩)
+      (fun i : Fin (ι.nindices s) => .var ⟨ι.nparams + i.val, by omega⟩))
+
+/-- Public family-axiom translation (`k = p`) into `P.ζ.snoc (.inductive (blockSig ...))`. -/
+def primMap (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    {ℓ n : Nat} (e : Expr (famAxSigs P.ζ syn.universes.length b.types.length) ℓ n) :
+    Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) ℓ n :=
+  axMap (.step .refl) (primTerm P b syn bev) e
+
+/-- Container parameter arguments for auxiliary sort `a`, written without `blockOf`. -/
+def auxParams (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    (a : Fin syn.registry.length) (q : Fin (bev.entry a).J.nparams) :
+    Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length bev.fe.np :=
+  primMap P b syn bev ((bev.entry a).d q)
+
+/-- Auxiliary stage term of entry `a` at universe arguments `ls`, written without `blockOf`. -/
+def extAuxTerm (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    (a : Fin syn.registry.length) {ℓ : Nat} (ls : Fin syn.universes.length → Level ℓ) :
+    Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) ℓ 0 :=
+  let ι := blockSig P b syn bev
+  let e := bev.entry a
+  (((bev.fe.params ++ bev.fe.indices (Fin.natAdd b.types.length a)){ls}).map (.step .refl)).lam
+    (.ind (.there e.η) e.sort (fun k => (e.us k){ls})
+      (fun q => ((auxParams P b syn bev a q){ls}).subst
+        (fun p : Fin ι.nparams => .var ⟨p.val, by omega⟩))
+      (fun i => .var ⟨ι.nparams + (i.cast e.nidx_eq).val, by omega⟩))
+
+/-- Expanded stage term of member `j : Fin (p + r)` at universe arguments `ls`. -/
+def extTerm (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    (j : Fin (b.types.length + syn.registry.length))
+    {ℓ : Nat} (ls : Fin syn.universes.length → Level ℓ) :
+    Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) ℓ 0 :=
+  match toSortIdx b.types.length syn.registry.length j with
+  | .inl s => primTerm P b syn bev s ls
+  | .inr a => extAuxTerm P b syn bev a ls
+
+/-- Expanded family-axiom translation (`k = p + r`) into `P.ζ.snoc (.inductive (blockSig ...))`. -/
+def extMap (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    {ℓ n : Nat} (e : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) ℓ n) :
+    Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) ℓ n :=
+  axMap (.step .refl) (extTerm P b syn bev) e
+
+def extMapCtx (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    {ℓ m n : Nat} (Δ : Ctx (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) ℓ m n) :
+    Ctx (P.ζ.snoc (.inductive (blockSig P b syn bev))) ℓ m n :=
+  axMapCtx (.step .refl) (extTerm P b syn bev) Δ
+
+theorem primTerm_noSelf (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    (s : Fin b.types.length) {ℓ : Nat} (ls : Fin syn.universes.length → Level ℓ) :
+    (primTerm P b syn bev s ls).NoSelfCtorRecr := ...   -- telescope is `.map (.step .refl)`; body is `.ind .here` on `.var`s
+
+theorem extTerm_noSelf (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    (j : Fin (b.types.length + syn.registry.length)) {ℓ : Nat} (ls : Fin syn.universes.length → Level ℓ) :
+    (extTerm P b syn bev j ls).NoSelfCtorRecr := ...   -- `.inl`: `primTerm_noSelf`; `.inr`: `.ind (.there _)` with `auxParams` via `axMap_noSelfCtorRecr`
+```
+
+**The block (`blockOf`).** Two context renamings close the exact index arithmetic:
+- In `Ctor.recursive f`, `collapseTele` lands at base `fe.np + (ev.ordBefore g.val).length`; `Ctx.renameN (Fin.castLE hbase)` (`M/Typing/NestedSupported.lean:388`) base-weakens it to `fe.np + ev.ordFields.length`, and `((collapseSubst ...).liftN arity)` followed by `(Fin.castLE hbase).liftN arity` does the same for `ev.recIndices f`.
+- In `AuxCtor.{ihTele,ihIndices}`, `extMap` / `extMapCtx` lands in written prefix `fe.np + g.val`; `auxToPosRen` weakens to `fe.np + k` and applies the container constructor's `Perm.invRen` (`M/Checker/Value/PartialHead.lean:274`, written → positional) in a single pure renaming (no substitution needed).
+
+```lean
+/-- Pure renaming from written prefix `a + g` into the container constructor's positional context
+`a + nfields + nrecFields` via `Perm.invRen` (`M/Checker/Value/PartialHead.lean:274`). -/
+def auxToPosRen {a k g n₁ n₂ : Nat} (hg : g ≤ k) (hkn : a + k = n₁ + n₂) (perm : Perm k) :
+    Ren (a + g) (n₁ + n₂) :=
+  fun v => Fin.cast hkn (perm.invRen (a := a) (v.castLE (by omega)))
+
 def blockOf (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) :
     Inductive P.ζ (blockSig P b syn bev) where
   params := bev.fe.params
-  indices s := bev.fe.indices (Fin.castAdd _ s)
+  indices s := bev.fe.indices (Fin.castAdd syn.registry.length s)
   level := bev.fe.level
   ctors s c :=
-    { ordinary f := ⟨collapseExpr … (O g), ev.u g⟩            -- `g` the `f`-th ordinary field, `O g` its exit presentation
-      recursive f := ⟨collapseCtx … (Δ g), fun i => (collapseExpr … (κ g i)).map (.step .refl), _⟩
-      targetIndices i := collapseExpr … ev.nf le_rfl (ev.is i) }
+    let ev := bev.ctor (Fin.castAdd syn.registry.length s) (c.cast (bev.dims_prim_ctors s))
+    { ordinary f :=
+        let g := ev.ordFields[f]
+        { type := (collapseExpr P ev g.val g.isLt.le (ev.ordVal f)).rename
+                    (Fin.cast (by rw [ev.ordBefore_ordFields_get f]))
+          level := ev.u g }
+      recursive f :=
+        let g := ev.recFields[f]
+        let arity := ev.recArity f
+        have hbase : bev.fe.np + (ev.ordBefore g.val).length ≤ bev.fe.np + ev.ordFields.length :=
+          Nat.add_le_add_left (ev.ordBefore_le_ordFields g.val) _
+        { tele := Ctx.renameN (Fin.castLE hbase) (collapseTele P ev g.val g.isLt.le (ev.recTele f))
+          indices i :=
+            let κ_i := ev.recIndices f (i.cast (blockSig_allNindices_toSortIdx P b syn bev _))
+            (((axMap (𝟙 P.ζ) (collapseTerm P bev.fe) κ_i).subst
+                ((collapseSubst P ev g.val g.isLt.le).liftN arity)).rename
+              ((Fin.castLE hbase).liftN arity)).map (.step .refl)
+          indices_noSelf i := Expr.NoSelfCtorRecr.map_step _ }
+      targetIndices i :=
+        (collapseExpr P ev ev.nf le_rfl (ev.is i)).rename
+          (Fin.cast (by rw [ev.ordBefore_full])) }
   auxSorts a :=
-    { containerSig := (bev.entry a).J, head := (bev.entry a).η, sort := (bev.entry a).sort
-      levels := (bev.entry a).us
-      params q := primMap ((bev.entry a).d q)                 -- `axInst` at `primTerm`, with `.there` for older heads
-      ctors c := { ihTele f := toPos (extMap (Δ g)), ihIndices f i := toPos (extMap (κ g i)), .. }
-      .. }
+    let e := bev.entry a
+    { containerSig := e.J
+      head := e.η
+      sort := e.sort
+      nindices_eq := e.nidx_eq
+      nctors_eq := rfl
+      ctorArity_eq _ := ⟨rfl, rfl⟩
+      levels := e.us
+      params q := auxParams P b syn bev a q
+      params_noSelf q := axMap_noSelfCtorRecr _ (primTerm_noSelf P b syn bev) _
+      ctors c :=
+        let ev := bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))
+        let perm := (bev.entryDecor a).ctorPerm (.inl e.sort) c
+        { ihTele f :=
+            let g := ev.recFields[f]
+            let ρ := auxToPosRen (a := bev.fe.np)
+              (hg := by rw [← bev.dims_aux_nf a c]; exact g.isLt.le)
+              (hkn := (Nat.add_assoc _ _ _).symm) perm
+            Ctx.renameN ρ (extMapCtx P b syn bev (ev.recTele f))
+          ihIndices f i :=
+            let g := ev.recFields[f]
+            let ρ := auxToPosRen (a := bev.fe.np)
+              (hg := by rw [← bev.dims_aux_nf a c]; exact g.isLt.le)
+              (hkn := (Nat.add_assoc _ _ _).symm) perm
+            let κ_i := ev.recIndices f (i.cast (blockSig_allNindices_toSortIdx P b syn bev _))
+            (extMap P b syn bev κ_i).rename (ρ.liftN (ev.recArity f))
+          ihTele_noSelf f :=
+            Ctx.noSelfCtorRecr_renameN _ (axMapCtx_noSelfCtorRecr _ (extTerm_noSelf P b syn bev) _)
+          ihIndices_noSelf f i :=
+            Expr.NoSelfCtorRecr.rename _ (axMap_noSelfCtorRecr _ (extTerm_noSelf P b syn bev) _) } }
+
+theorem famIndTerm_eq_primTerm (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    (s : Fin b.types.length) {ℓ : Nat} (ls : Fin syn.universes.length → Level ℓ) :
+    famIndTerm P.E (blockOf P b syn bev) s ls = primTerm P b syn bev s ls := rfl
+
+theorem famAuxTerm_eq_extAuxTerm (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    (a : Fin syn.registry.length) {ℓ : Nat} (ls : Fin syn.universes.length → Level ℓ) :
+    famAuxTerm P.E (blockOf P b syn bev) (fun a => bev.fe.indices (Fin.natAdd b.types.length a)) a ls =
+      extAuxTerm P b syn bev a ls := ...   -- `sortType_inr` + `auxParams_here_var` (`L/Check/FamAxBridge.lean:2923`)
 ```
 
-`primMap` and `extMap` are `axInst` at instance 3 for `k = p` and `k = p + r`, written through `primTerm` so that they do not mention the block being defined (inductive-theory.md 7.1, `famIndTerm_eq_primTerm`); `toPos` is the substitution from the container constructor's public field order into its positional order at the entry's levels and parameters (7.3). The proof fields (`indices_noSelf`, `params_noSelf`, `ihTele_noSelf`, `ihIndices_noSelf`, `nindices_eq`, `nctors_eq`, `ctorArity_eq`) hold because every expression above is the image of a predecessor expression or of `primTerm`, and by the dimension equations of `bev` (`dims_idx`, `dims_ctor`) with `EntryEv.nidx_eq`.
-
-**The decoration.**
+**The decoration (`blockDecor`).** For primary constructors `(.inl s, c)`, `ev.Φ` lives in `famAxSigs P.ζ ℓ₀ (p + r)`, so `srcFields` maps it with `extMapCtx` (not `primMap`). For auxiliary constructors `(.inr a, c)`, `srcFields` lifts the container's `srcFields` along `.step .refl`, instantiates levels at `(bev.entry a).us`, and substitutes container parameters via `Ctx.substN (auxParams P b syn bev a)` (`M/Syntax/Ctx.lean:35`).
 
 ```lean
 def blockDecor (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) :
     IndBlockDecor (P.E.snoc (.inductive (blockOf P b syn bev))) .here where
   ctorPerm
-    | .inl s, c => the stable partition of the written fields of constructor `c` by exit
-    | .inr a, c => the container's `ctorPerm` at `(bev.entry a).sort`, `c'`
+    | .inl s, c =>
+        (bev.ctor (Fin.castAdd syn.registry.length s) (c.cast (bev.dims_prim_ctors s))).stablePerm
+    | .inr a, c =>
+        (bev.entryDecor a).ctorPerm (.inl (bev.entry a).sort) c
   srcFields
-    | .inl s, c => the written field telescope `ev.Φ` mapped by `primMap`
-    | .inr a, c => the container's `srcFields`, mapped along `.step .refl`, at `(bev.entry a).us` and `(blockOf …).auxSorts a |>.params`
+    | .inl s, c =>
+        let ev := bev.ctor (Fin.castAdd syn.registry.length s) (c.cast (bev.dims_prim_ctors s))
+        (extMapCtx P b syn bev ev.Φ).castEnd (by rw [ev.ordFields_add_recFields])
+    | .inr a, c =>
+        let e := bev.entry a
+        Ctx.substN (auxParams P b syn bev a) (e.J.allCtorArity (.inl e.sort) c)
+          ((((bev.entryDecor a).srcFields (.inl e.sort) c){e.us}).map (.step .refl))
   onlyProp := syn.onlyProp
 ```
 
-**The role map.**
+**The role map (`Roles.snocInd`, `blockCoords`, `blockBind`).** `Roles.snocInd` mirrors `Roles.snocConst` (`Model/Const.lean:62-121`, *read*), using the same `roleCoord_entryIndex_map`, `roleCoord_entryIndex_lt`, `roleCoord_map_step_inj`, `head_position_lt`, and `sigsPrefix_eq` lemmas. `blockCoords` pairs each block row name in layout order with its `RoleCoord` (formers, constructors in family-major order, primary recursors, auxiliary recursors), and `blockBind` looks up in `blockCoords`; because `blockCoords.map Prod.snd` is `Nodup` and `blockCoords.map Prod.fst = blockRowNames b syn`, all three side obligations (`blockBind_here`, `blockBind_inj`, `blockBind_fresh`) hold from `bev` alone.
 
 ```lean
 /-- Extend `ρ` along `Env.Prefix.step .refl` for a new inductive entry whose rows `bind` names. -/
@@ -1455,29 +1839,97 @@ def Roles.snocInd {ζ : Sigs} {E : Env ζ} {pre : Env.Prefix punitEnv E} (ρ : R
   coord n := (bind n).orElse fun _ => (ρ.coord n).map (RoleCoord.map (.step .refl))
   indDecor := fun η => match η with
     | .here => some decor
-    | .there η₀ => (ρ.indDecor η₀).map (IndBlockDecor.map (.step .refl))
-  coordInj := …   -- two new names by `hinj`; a new and an old one differ in `entryIndex` (`hhere`, `roleCoord_entryIndex_map`); two old ones by `ρ.coordInj`
-  seedPriv := …   -- a new coordinate is at the last entry, which is not the seed; an old one by `ρ.seedPriv`
+    | .there η₀ => (ρ.indDecor η₀).map (IndBlockDecor.map (Env.Prefix.step .refl))
+  coordInj := by
+    intro n₁ n₂ rc h₁ h₂
+    cases hb₁ : bind n₁ <;> cases hb₂ : bind n₂ <;> simp only [hb₁, hb₂, Option.orElse] at h₁ h₂
+    · obtain ⟨rc₁, hrc₁, rfl⟩ := Option.map_eq_some_iff.mp h₁
+      obtain ⟨rc₂, hrc₂, heq⟩ := Option.map_eq_some_iff.mp h₂
+      exact ρ.coordInj n₁ n₂ rc₁ hrc₁ (roleCoord_map_step_inj heq.symm ▸ hrc₂)
+    · obtain ⟨rc₁, _, hrc₁⟩ := Option.map_eq_some_iff.mp h₁
+      cases h₂
+      have hidx := (hhere n₂ _ hb₂).symm.trans (congrArg RoleCoord.entryIndex hrc₁.symm)
+      rw [roleCoord_entryIndex_map] at hidx
+      exact absurd hidx (Nat.ne_of_gt (roleCoord_entryIndex_lt rc₁))
+    · obtain ⟨rc₂, _, hrc₂⟩ := Option.map_eq_some_iff.mp h₂
+      cases h₁
+      have hidx := (hhere n₁ _ hb₁).symm.trans (congrArg RoleCoord.entryIndex hrc₂.symm)
+      rw [roleCoord_entryIndex_map] at hidx
+      exact absurd hidx (Nat.ne_of_gt (roleCoord_entryIndex_lt rc₂))
+    · cases h₁; cases h₂
+      exact hinj n₁ n₂ _ hb₁ hb₂
+  seedPriv := by
+    intro n rc h
+    have hseed : ((Head.here : Head punitSigs (.inductive PUnit.sig)).map
+        (Env.Prefix.step pre (entry := .inductive I)).sigs).position =
+        ((Head.here : Head punitSigs (.inductive PUnit.sig)).map pre.sigs).position := rfl
+    rw [hseed]
+    cases hb : bind n <;> simp only [hb, Option.orElse] at h
+    · obtain ⟨rc₀, hrc₀, rfl⟩ := Option.map_eq_some_iff.mp h
+      rw [roleCoord_entryIndex_map]
+      exact ρ.seedPriv n rc₀ hrc₀
+    · cases h
+      rw [hhere n _ hb]
+      exact Nat.ne_of_gt (head_position_lt (Head.here.map pre.sigs))
 
-theorem Roles.snocInd_extends … : Roles.Extends ρ (ρ.snocInd I decor bind hhere hinj hfresh) (Env.Prefix.step .refl)
+theorem Roles.snocInd_extends {ζ : Sigs} {E : Env ζ} {pre : Env.Prefix punitEnv E}
+    (ρ : Roles E pre) {ι : IndSig} (I : Inductive ζ ι)
+    (decor : IndBlockDecor (E.snoc (.inductive I)) .here)
+    (bind : Name → Option (RoleCoord (ζ := ζ.snoc (.inductive ι))))
+    (hhere hinj hfresh) :
+    Roles.Extends ρ (ρ.snocInd I decor bind hhere hinj hfresh) (Env.Prefix.step .refl) where
+  pre_sigs := sigsPrefix_eq _ _
+  coord_mono n rc₀ hrc₀ := by
+    have hnone : bind n = none := by
+      cases hb : bind n with
+      | none => rfl
+      | some rc =>
+        have := hfresh n (by simp [hb])
+        rw [this] at hrc₀; cases hrc₀
+    simp [Roles.snocInd, hnone, hrc₀]
+  indDecor_mono η d hd := by
+    change Option.map (IndBlockDecor.map (Env.Prefix.step .refl)) (ρ.indDecor η) = _
+    simp [hd]
 
-/-- Row `i` of `rs` in layout order: formers, constructors in family-major order, primary recursors,
-auxiliary recursors. -/
-def blockBind (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) (rs : List Row) :
-    Name → Option (RoleCoord (ζ := P.ζ.snoc (.inductive (blockSig P b syn bev))))
-  -- the former row of `s` ↦ `.ind .here s`; the row of constructor `c` of `s` ↦ `.ctor .here s c`;
-  -- the recursor row of `s` ↦ `.recr .here (.inl s)`; the recursor row of entry `a` ↦ `.recr .here (.inr a)`;
-  -- every other name ↦ `none`
+/-- `(name, coord)` list in layout order: formers, constructors in family-major order, primary
+recursors, auxiliary recursors. Its first projection is `blockRowNames b syn`. -/
+def blockCoords (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) :
+    List (Name × RoleCoord (ζ := P.ζ.snoc (.inductive (blockSig P b syn bev)))) :=
+  let formers := List.ofFn fun s : Fin b.types.length =>
+    ((b.types[s]).sig.name, RoleCoord.ind .here s)
+  let ctors := (List.finRange b.types.length).flatMap fun s =>
+    List.ofFn fun c : Fin ((b.types[s]).ctors.length) =>
+      (((b.types[s]).ctors[c]).sig.name, RoleCoord.ctor .here s c)
+  let primRecs := List.ofFn fun s : Fin b.types.length =>
+    (Name.str (b.types[s]).sig.name "rec", RoleCoord.recr .here (.inl s))
+  let auxRecs := match b.types[0]? with
+    | some t0 => List.ofFn fun a : Fin syn.registry.length =>
+        (Name.str t0.sig.name s!"rec_{a.val + 1}", RoleCoord.recr .here (.inr a))
+    | none => []
+  formers ++ ctors ++ primRecs ++ auxRecs
 
-theorem blockBind_here … : ∀ n rc, blockBind P b syn bev rs n = some rc → rc.entryIndex = Head.here.position
-theorem blockBind_inj (P) (hfresh : BlockFresh P.rows flagged rs) (hpos : BlockLayoutPos P.rows b syn rs) (bev) :
-    ∀ n₁ n₂ rc, blockBind … n₁ = some rc → blockBind … n₂ = some rc → n₁ = n₂
-theorem blockBind_fresh (P) (hfresh) (hpos) (bev) : ∀ n, (blockBind … n).isSome → P.ρ.coord n = none
+def blockBind (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    (n : Name) : Option (RoleCoord (ζ := P.ζ.snoc (.inductive (blockSig P b syn bev)))) :=
+  (blockCoords P b syn bev).lookup n
+
+theorem blockBind_here (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) :
+    ∀ n rc, blockBind P b syn bev n = some rc →
+      rc.entryIndex = (Head.here : Head (P.ζ.snoc (.inductive (blockSig P b syn bev)))
+        (.inductive (blockSig P b syn bev))).position := ...
+  -- every entry of `blockCoords` is `.ind .here _`, `.ctor .here _ _`, or `.recr .here _`
+
+theorem blockBind_inj (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) :
+    ∀ n₁ n₂ rc, blockBind P b syn bev n₁ = some rc → blockBind P b syn bev n₂ = some rc → n₁ = n₂ := ...
+  -- `(blockCoords P b syn bev).map Prod.snd` is `Nodup` (disjoint constructors, injective indices),
+  -- so `(n₁, rc) ∈ blockCoords` and `(n₂, rc) ∈ blockCoords` force `n₁ = n₂`
+
+theorem blockBind_fresh (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) :
+    ∀ n, (blockBind P b syn bev n).isSome → P.ρ.coord n = none := ...
+  -- `n ∈ (blockCoords ...).map Prod.fst = blockRowNames b syn` → `n ∉ P.rows.map (·.name)` by
+  -- `bev.names_fresh` → `P.ρ.coord n = none` by `P.denotes.dom`
 ```
 
-`blockBind_here` is by cases. `blockBind_inj` uses that the row names of `rs` are distinct (`hfresh.1`) and that distinct rows get distinct coordinates. `blockBind_fresh` is `hfresh` with `P.denotes.dom`. `Roles.snocInd_extends` is the proof of `Roles.snocConst_extends` (`Model/Const.lean:108-121`) with `hfresh` in place of its freshness premise.
-
-**What is exact here and what is not.** The signatures of `blockSig`, `blockOf`, `blockDecor`, `blockBind`, `Roles.snocInd` and of the maps they are built from are fixed by this section, and so is which component of the evidence each field comes from. The bodies marked in prose (the partition of the fields, the casts between `Fin` types, `collapseSubst`, `toPos`, `primMap`, `extMap`) are fixed by inductive-theory.md sections 3, 5.2, 7.1 and 7.3 and are not typed out as Lean here; the worker transcribes them from there and reports any place where the types force a choice that those sections do not make.
+Everything in §1.3.5 above is fixed down to its exact Lean definitions; only the short routine list lemmas on `List.filter` of `List.finRange`, `NoSelfCtorRecr` preservation under `axMap`/`rename`/`.map (.step .refl)`, `famAuxTerm_eq_extAuxTerm`, and the three `blockBind_*` proofs remain to be filled in by the worker during transcription.
 
 ## 2. The block's checks as judgments
 
