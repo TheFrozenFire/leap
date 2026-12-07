@@ -2679,6 +2679,53 @@ pub fn note_inherited_images() {
     INHERITED.set((meta.rt.host.im.modules().len(), meta.rt.host.exts.mapped_build_regions().len()));
 }
 
+/// Load the process-independent learned function set `(encoded_name, computed)` persisted for `key`
+/// in `cache_dir()/learned/{key}.bin`, so a new `lsp-template` can resolve signatures, prepared code,
+/// and pure constants before its first fork.
+pub fn load_persisted_learned(key: &str) -> Vec<lean_rt::learned::Learned> {
+    let path = cache_dir().join("learned").join(format!("{key}.bin"));
+    let Ok(bytes) = std::fs::read(&path) else { return Vec::new() };
+    let Ok(rows) = bincode::deserialize::<Vec<(Vec<u8>, bool)>>(&bytes) else { return Vec::new() };
+    rows.into_iter().map(|(n, c)| (n, 0, c)).collect()
+}
+
+/// Merge process-independent `(encoded_name, computed)` entries into `cache_dir()/learned/{key}.bin`
+/// (atomically replaced) when any new name or computed flag is learned.
+pub fn merge_persisted_learned(key: &str, rows: &[(Vec<u8>, bool)]) {
+    if rows.is_empty() { return; }
+    let dir = cache_dir().join("learned");
+    let path = dir.join(format!("{key}.bin"));
+    let mut map: rustc_hash::FxHashMap<Vec<u8>, bool> = std::fs::read(&path)
+        .ok()
+        .and_then(|b| bincode::deserialize::<Vec<(Vec<u8>, bool)>>(&b).ok())
+        .map(|v| v.into_iter().collect())
+        .unwrap_or_default();
+    let mut gained = false;
+    for (name, computed) in rows {
+        match map.get_mut(name) {
+            Some(c) => {
+                if *computed && !*c {
+                    *c = true;
+                    gained = true;
+                }
+            }
+            None => {
+                map.insert(name.clone(), *computed);
+                gained = true;
+            }
+        }
+    }
+    if !gained { return; }
+    let mut out: Vec<(Vec<u8>, bool)> = map.into_iter().collect();
+    out.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let Ok(bytes) = bincode::serialize(&out) else { return };
+    if std::fs::create_dir_all(&dir).is_err() { return; }
+    let tmp = dir.join(format!("{key}.tmp.{}", std::process::id()));
+    if std::fs::write(&tmp, bytes).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
 pub fn freeze_import_layers() {
     if let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() {
         env::freeze_import_layers(&mut meta.rt);
@@ -3939,6 +3986,11 @@ fn artifact_ir_hash(module: &str) -> Option<[u8; 32]> {
     if let Some(hash) = toolchain_set().and_then(|t| t.get(module).map(|d| d.hash)) { return Some(hash); }
     if toolchain_module(module) { return None; }
     DEPENDENCY_IMAGES.with(|d| d.borrow().get(module).map(|d| d.hash))
+}
+
+/// Count `name` among the build's modules ([`set_build_imports`]).
+pub fn add_build_module(name: &str) {
+    BUILD_MODULES.with(|b| b.borrow_mut().insert(name.to_owned()));
 }
 
 pub(self) fn is_build_module(name: &str) -> bool {

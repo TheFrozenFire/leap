@@ -3221,6 +3221,6 @@ impl<C: Core> Elab<C> {
 /// Return the pages of memory this process has freed to the system (mimalloc's `mi_collect(true)`), those of the
 /// segments threads that ended left behind included: freed memory otherwise stays committed until the allocator next
 /// works on its pages, which a process that then mostly waits does not.
-pub(crate) fn return_freed_memory() {
-    crate::kernel::worker::collect_pages();
-}
+pub(crate) fn return_freed_memory() { crate::kernel::worker::collect_pages(); }
+
+pub(crate) fn allocator_after_fork() { crate::kernel::worker::allocator_after_fork(); }
