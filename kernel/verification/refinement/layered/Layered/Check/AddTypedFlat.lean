@@ -10,7 +10,7 @@ import Layered.Check.MutualDecls
 /-!
 # A block of generated recursors without nesting
 
-`inductive::check_block` (`inductive.rs:559-602`) on a block of generated recursors whose nested pass finds no nested occurrence runs `generate_inner` on the pass's input, installs the formers' metadata and validates the block. From an input satisfying the invariants, with the entry's checking store satisfying the store invariant in every world authorizing its verdict map, the output satisfies the invariants, its verdict map holds receipts for its key (`HolderOK.of_provenance`: its positive verdicts come from the entry's stores, and its rows keep the entry's), over rows that keep every earlier row and add rows named by the block's types, its constructors and its recursors (`BlockRows`).
+`inductive::check_block` (`inductive.rs:719-764`) on a block of generated recursors whose nested pass finds no nested occurrence runs `generate_inner` on the pass's input, installs the formers' metadata and validates the block. From an input satisfying the invariants, with the entry's checking store satisfying the store invariant in every world authorizing its verdict map, the output satisfies the invariants, its verdict map holds receipts for its key (`HolderOK.of_provenance`: its positive verdicts come from the entry's stores, and its rows keep the entry's), over rows that keep every earlier row and add rows named by the block's types, its constructors and its recursors (`BlockRows`).
 -/
 
 set_option autoImplicit false
@@ -77,7 +77,7 @@ theorem indRows_present {np : Usize} {recursive : Bool} {names : Slice U32} {res
   obtain ⟨d, hd, nv, ident, -, rfl⟩ := forall₂_mem_left' hds hik
   exact foldl_update_member (·.name) (fun x => x) ds R _ hd
 
-/-- `inductive::check_block` (`inductive.rs:559-602`) on a block of generated recursors whose nested pass
+/-- `inductive::check_block` (`inductive.rs:719-764`) on a block of generated recursors whose nested pass
 finds no nesting: the output satisfies the invariants, its checking store satisfies the store invariant in every
 world authorizing its verdict map, its verdict map holds receipts for its key, and its rows keep the input's and add rows named by the block's types,
 constructors and recursor names. -/
@@ -361,7 +361,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
     · rw [hn] at h4; cases h4
 
 
-/-- `inductive::add_typed` (`inductive.rs:518-557`) on a typed block whose nested pass finds no nesting:
+/-- `inductive::add_typed` (`inductive.rs:678-718`) on a typed block whose nested pass finds no nesting:
 the block's types and constructors are read from the block, and the output satisfies the invariants, its
 checking store satisfies the store invariant in every world authorizing its verdict map, its verdict map holds
 receipts for its key, and its rows keep the

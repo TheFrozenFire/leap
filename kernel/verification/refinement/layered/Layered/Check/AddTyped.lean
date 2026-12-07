@@ -4,7 +4,7 @@ import Layered.Check.IntoDecl
 /-!
 # Adding a Typed Inductive Block
 
-`inductive::add_typed` (`inductive.rs:518-557`) reads a typed block into its inductive types and
+`inductive::add_typed` (`inductive.rs:678-718`) reads a typed block into its inductive types and
 constructors, computes the block header, orders the constructors and checks the block.
 -/
 
@@ -15,7 +15,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-/-- `inductive::block_header` (`inductive.rs:493-509`): the header of a non-empty block lists its
+/-- `inductive::block_header` (`inductive.rs:654-668`): the header of a non-empty block lists its
 types' names, takes the first type's parameter count and universe parameters, and interns their levels,
 which only changes the terms. -/
 theorem block_header_ok {input input1 : parse.Input} {inds : Slice inductive.Ind} {header : inductive.BlockHeader}
@@ -306,7 +306,7 @@ theorem ordered_ctors_member_link {inds : List inductive.Ind} {ctors : List indu
 def CtorFromBlock (inp : parse.Input) (np nm : U32) (cb : declaration.Constructor) (c : inductive.Ctor) : Prop :=
   IntoDeclFacts inp cb.signature cb.unsafe_ c.d ∧ c.induct = nm ∧ c.params.val = np.val ∧ c.fields.val = cb.fields.val
 
-/-- `inductive::add_typed`'s constructor loop (`inductive.rs:538-550`): the constructors read are the
+/-- `inductive::add_typed`'s constructor loop (`inductive.rs:703-713`): the constructors read are the
 type's constructors. -/
 theorem add_typed_ctors_ok (input : parse.Input) (i : U32) (names : alloc.vec.Vec U32)
     (inds : alloc.vec.Vec inductive.Ind) (iter1 : alloc.vec.into_iter.IntoIter declaration.Inductive) (i1 : U32)
@@ -367,7 +367,7 @@ theorem add_typed_ctors_ok (input : parse.Input) (i : U32) (names : alloc.vec.Ve
               into_decl_ok hid, rfl, cast_usize_val i, cast_usize_val cb.fields⟩
         · exact .inr ⟨cb', by rw [he]; exact List.mem_cons_of_mem _ hcb', hf⟩
 
-/-- `inductive::add_typed`'s constructor loop (`inductive.rs:538-550`) stops early only on an error. -/
+/-- `inductive::add_typed`'s constructor loop (`inductive.rs:703-713`) stops early only on an error. -/
 theorem add_typed_ctors_err (input : parse.Input) (i : U32) (names : alloc.vec.Vec U32)
     (inds : alloc.vec.Vec inductive.Ind) (iter1 : alloc.vec.into_iter.IntoIter declaration.Inductive) (i1 : U32)
     (b : Bool) (nm : U32) :
@@ -385,7 +385,7 @@ theorem add_typed_ctors_err (input : parse.Input) (i : U32) (names : alloc.vec.V
 def IndFromBlock (inp : parse.Input) (np : U32) (tyb : declaration.Inductive) (ind : inductive.Ind) : Prop :=
   IntoDeclFacts inp tyb.signature tyb.unsafe_ ind.d ∧ ind.params.val = np.val ∧ ind.indices.val = tyb.indices.val
 
-/-- `inductive::add_typed` loop (`inductive.rs:525-557`): every type of the block becomes an inductive type
+/-- `inductive::add_typed` loop (`inductive.rs:689-714`): every type of the block becomes an inductive type
 and every constructor a constructor of it, as `Signature::into_decl` reads them, and the block is checked
 over the header the types give. -/
 theorem add_typed_loop_ok (input : parse.Input) (i : U32) (names : alloc.vec.Vec U32) :
@@ -477,7 +477,7 @@ theorem add_typed_loop_ok (input : parse.Input) (i : U32) (names : alloc.vec.Vec
         · exact .inr ⟨tyb, by rw [he]; exact List.mem_cons_self, cb, hcb', hf'⟩
       · exact .inr ⟨tyb', by rw [he]; exact List.mem_cons_of_mem _ ht', hf⟩
 
-/-- `inductive::add_typed` (`inductive.rs:518-557`): the typed block is checked as a block of generated
+/-- `inductive::add_typed` (`inductive.rs:678-718`): the typed block is checked as a block of generated
 recursors over the header of its types, on the input with the header's universe levels interned; its
 inductive types and constructors are the block's, as `Signature::into_decl` reads them. The constructors are
 ordered (`ordered_ctors`, `inductive.rs:669-677`): each one's name is among the types' constructor names, which
@@ -524,7 +524,7 @@ theorem add_typed_ok {input out : parse.Input} {block : declaration.InductiveBlo
 
 #print axioms add_typed_ok
 
-/-- `inductive::add_typed` (`inductive.rs:518-557`) on an input satisfying the invariants: the block is
+/-- `inductive::add_typed` (`inductive.rs:678-718`) on an input satisfying the invariants: the block is
 `check_block`'s run on the input with the header's universe levels interned, which satisfies every
 invariant `check_block_generated_ok` reads, with the header's names the types' names. -/
 theorem add_typed_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
