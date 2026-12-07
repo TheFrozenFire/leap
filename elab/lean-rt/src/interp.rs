@@ -4415,23 +4415,18 @@ mod tests {
                     rt.fns[caller as usize].code = Some(code);
                     rt.entry[caller as usize] = Entry::Ir(code);
                     for _ in 0..2 {
-                        let values: Vec<_> = (0..fixed + count).map(|i| mk_string(&format!("value {i}"))).collect();
-                        let closure = unsafe { alloc_closure(target as usize, (fixed + count) as u16, fixed as u16) };
-                        for (i, &value) in values[..fixed as usize].iter().enumerate() {
-                            inc(value);
-                            unsafe { *closure_args(closure).add(i) = value; }
+                        let values: Vec<Obj> = (0..fixed + count).map(|i| Obj::string(&format!("value {i}"))).collect();
+                        let closure = Obj::closure_of(target, (fixed + count) as u16, values[..fixed as usize].to_vec());
+                        let held = shared.then(|| closure.clone());
+                        let mut args = vec![crate::typed::Value::Obj(closure)];
+                        args.extend(values[fixed as usize..].iter().map(|value| crate::typed::Value::Obj(value.clone())));
+                        let result = rt.call_values(caller, args).unwrap();
+                        assert_eq!(result.borrow().array_size(), values.len());
+                        for (i, value) in values.iter().enumerate() {
+                            assert!(result.borrow().array_get(i).same(value.borrow()));
                         }
-                        if shared { inc(closure); }
-                        let mut args = vec![closure as u64];
-                        args.extend(values[fixed as usize..].iter().map(|&value| { inc(value); value as u64 }));
-                        let result = rt.call(caller, &args).unwrap() as O;
-                        unsafe {
-                            assert_eq!(array_size(result), values.len());
-                            for (i, &value) in values.iter().enumerate() { assert_eq!(array_get(result, i), value); }
-                        }
-                        dec(result);
-                        if shared { dec(closure); }
-                        for value in values { assert!(unsafe { is_exclusive(value) }); dec(value); }
+                        drop((result, held));
+                        for value in values { assert!(value.is_exclusive()); }
                         assert!(rt.frames.is_empty());
                         assert_eq!(rt.stack.top, 0);
                     }
@@ -4463,19 +4458,18 @@ mod tests {
                 for extra in [1, 3] {
                     let target_head = rt.fns[target as usize].head.as_mut().unwrap();
                     target_head.params.resize((n + extra) as usize, Param { x: 0, borrow: false, ty: Ty::Object });
-                    let captures: Vec<_> = (0..n).map(|i| mk_string(&format!("capture {i}"))).collect();
-                    let mut values: Vec<_> = captures.iter().map(|&o| { inc(o); o as u64 }).collect();
-                    values.push(0);
-                    let closure = rt.call(caller, &values).unwrap() as O;
-                    unsafe {
-                        assert_eq!(closure_arity(closure), (n + extra) as usize);
-                        assert_eq!(closure_fixed(closure), n as usize);
-                        for (i, &capture) in captures.iter().enumerate() {
-                            assert_eq!(*closure_args(closure).add(i), capture);
-                        }
+                    let captures: Vec<Obj> = (0..n).map(|i| Obj::string(&format!("capture {i}"))).collect();
+                    let mut values: Vec<_> = captures.iter().map(|o| crate::typed::Value::Obj(o.clone())).collect();
+                    values.push(crate::typed::Value::Scalar(0));
+                    let closure = rt.call_values(caller, values).unwrap();
+                    let view = closure.borrow().closure().unwrap();
+                    assert_eq!(view.arity(), (n + extra) as usize);
+                    assert_eq!(view.fixed(), n as usize);
+                    for (i, capture) in captures.iter().enumerate() {
+                        assert!(view.arg(i).unwrap().same(capture.borrow()));
                     }
-                    dec(closure);
-                    for capture in captures { assert!(unsafe { is_exclusive(capture) }); dec(capture); }
+                    drop(closure);
+                    for capture in captures { assert!(capture.is_exclusive()); }
                 }
             }
         }

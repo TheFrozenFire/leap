@@ -600,14 +600,14 @@ impl<A, B> ProdMut<A, B> {
     pub fn into_obj(self) -> Obj<Prod<A, B>> { self.0 }
     pub fn replace_fst(&mut self, v: Obj<A>) -> Obj<A> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
     pub fn update_fst(&mut self, f: impl FnOnce(Obj<A>) -> Obj<A>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
-    pub fn set_fst(&mut self, v: Obj<A>) { unsafe { self.0.set_field(0, v.erase()) } }
+    pub fn set_fst(&mut self, v: Obj<A>) { self.0.set_field(0, v.erase()) }
     pub fn replace_snd(&mut self, v: Obj<B>) -> Obj<B> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
     pub fn update_snd(&mut self, f: impl FnOnce(Obj<B>) -> Obj<B>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
     /// The first component, given to `f`, which gives the new value or an error, which drops the whole pair.
     pub fn try_update_fst<E>(mut self, f: impl FnOnce(Obj<A>) -> Result<Obj<A>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
     /// The second component, given to `f`, which gives the new value or an error, which drops the whole pair.
     pub fn try_update_snd<E>(mut self, f: impl FnOnce(Obj<B>) -> Result<Obj<B>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
-    pub fn set_snd(&mut self, v: Obj<B>) { unsafe { self.0.set_field(1, v.erase()) } }
+    pub fn set_snd(&mut self, v: Obj<B>) { self.0.set_field(1, v.erase()) }
 }
 
 impl<T> Obj<List<T>> {

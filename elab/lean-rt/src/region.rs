@@ -842,8 +842,8 @@ mod tests {
         assert_eq!(a.array_get(2).str(), "handle");
         assert_eq!(a.array_get(3).unbox(), 5);
         assert!(a.is_persistent());
+        assert_eq!(a.array_get(1).big_number(), Some(num_bigint::BigInt::from(-1) << 100));
         unsafe {
-            assert_eq!(mpz_value(a.array_get(1).raw()), num_bigint::BigInt::from(-1) << 100);
             crate::obj::unregister_immutable_range(displaced.begin, displaced.size);
             crate::obj::unregister_immutable_range(r.begin, r.size);
             libc::munmap(displaced.begin as *mut libc::c_void, displaced.size);
@@ -864,10 +864,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("leap-region-ref-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("ref.olean");
-        let cell = unsafe { alloc_cell(REF, bx(42), bx(0)) };
-        // SAFETY: the cell this test made and keeps until after the save.
-        Compactor::new(0x5a5a_1000_0000, Vec::new()).save(&path, unsafe { Ref::from_raw(cell) }, &mut |_| unreachable!(), None).unwrap();
-        dec(cell);
+        let cell = Obj::new_cell(Obj::scalar(42));
+        Compactor::new(0x5a5a_1000_0000, Vec::new()).save(&path, cell.borrow(), &mut |_| unreachable!(), None).unwrap();
+        drop(cell);
         let initial = read(&path, &[]).unwrap();
         assert!(holds_mutable_cells(&initial));
         let updated = dir.join("updated.olean");
