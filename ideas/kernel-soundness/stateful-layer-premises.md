@@ -1,0 +1,51 @@
+# Stateful layer: every hypothesis the correctness argument still takes
+
+The rule: no part of the correctness argument rests on an unproved premise. A fact about the kernel's own runs is closed by a proof, or by a check the kernel makes whose soundness is proved. This file lists every hypothesis that the plan's documents and the signed end statement still take, and how each one closes. An item is listed even when it is only a proof not yet written, so that nothing is carried silently.
+
+Lean references are to the proof trunk `4a07cef17c`; `E/` is `kernel/verification/refinement/src/LeapRefinement/EndStatement/`, `M/` is `kernel/verification/metalean/Metalean/`, `L/` is `kernel/verification/refinement/layered/Layered/`. Each row gives where the hypothesis is stated, what it assumes, and how it closes.
+
+## 0. The base that is assumed and not proved
+
+Named here once so that it is explicit; it is not part of the list.
+
+- **Toolchain and extraction.** The deployed kernel is the image the Lean model was extracted from (`kernelImage`, `E/Statement.lean:811`; `extractedImage`, `E/Calls.lean:737`), `rustc` compiles it faithfully, Charon and Aeneas extract it faithfully, and Lean checks the proofs.
+- **Rust library externals.** The laws of `ExtractionAndHostPremises` (`E/Statement.lean:809-931`): `NonZeroUsize`, `HashMap`, `HashSet`, `mem::take`, `Result::is_err`, `Option` and `str` equality, four `Vec` operations, `num_bigint::BigUint` arithmetic, and `Arc::get_mut`. These are statements about code outside the kernel that the extraction leaves opaque.
+- **The metatheory's axioms.** Lean's three (`propext`, `Classical.choice`, `Quot.sound`), and for the consistency half only, `Cardinal.exists_inaccessibles` (`M/SetTheory/Cardinal/Inaccessible.lean:40`): a strictly increasing sequence of inaccessible cardinals. A model of Lean's type theory needs one, and it cannot be proved inside Lean. Well-formedness does not use it.
+
+## 1. The signed end statement, as the plan uses it
+
+| # | Where | What it assumes | How it closes |
+|---|---|---|---|
+| E1 | `InHouseShellOps` (`E/Statement.lean:1084-1128`), a premise of the interim statement `KernelEntryPointsSoundInterimStmt` (`:1160`) | Five laws about the kernel's own concurrent shell: that a joined worker handle and `catch_worker` deliver the closure's result; the exact effect of `Input::finish` and `Input::submit`; and the effect of `checkpoint`, `commit_checkpoint` and `rollback`. | **Proof.** The final statement `KernelEntryPointsSoundStmt` (`:1165`) does not take it, and the plan targets the final statement. The last three laws are theorems about kernel functions and are proved from the extracted code in milestone 4. The first two are about the thread and unwind primitives the kernel wraps; either the wrappers are extracted and the laws proved from the library's laws, or the two laws move, stated as they are, into the library externals of section 0. They do not stay as a separate premise. The kernel rework changes this shell, so the laws are restated on the reworked code. |
+| E2 | `Live p` (`E/Calls.lean:685`, `LiveEvent` above it), a hypothesis of `KernelSound` (`E/Statement.lean:774-777`) | Of the caller: the input and the token named by a call exist, and every handle passed is in range of the input's arenas. | **Proof, with a kernel check where one is missing.** For each call, prove that a call violating the condition does not return normally, so that `Live` follows from `ExecPinned`. The public builders already assert their handles (`parse.rs:473-485` at `f7b82d7bdb`). Any entry point that would return normally on an out-of-range handle gets a bounds check. The per-call list is owed with milestone 3. |
+| E3 | `ExecPinned b p` (`E/Calls.lean`, from `StepPinned`) | That the prefix is a run of the extracted image. | Section 0, toolchain and extraction. Not a premise about what the kernel does. |
+| E4 | `KernelConsistentStmt` (`E/Statement.lean:1173-1182`): `S`, `ext : Extend S` | The caller chooses a support predicate and supplies its model extension. | **Proof.** Fix `S := Entry.SetSupported` and `ext := Extend.setSupported`, which exists (`M/SetSemantics/Consistency/Extension.lean:152`). The statement is restated without the two binders. |
+| E5 | `KernelConsistentStmt`: the `nonAx` case of `ModeledPrefix` (`:1144-1154`), `hs : S E e` | Model support of every non-axiom entry of the reached environment, supplied by the caller. | **Proof**, with one kernel check. `Sound` carries `Entry.SetSupported` for every checked entry. It is trivial for constants and the quotient; for a block it is `block_supported` of [stateful-layer-m1c.md](stateful-layer-m1c.md), which for a nested block whose level can be zero uses the kernel's zero check (C2 below). |
+| E6 | `KernelConsistentStmt`: the seed model `m₀` | A model of the seed environment, supplied by the caller. | **Proof.** The seed is fixed; its model is constructed once (`punitModel` is used so on the trunk, `audit/ReleaseAudit/Claims.lean:50`). The binder is removed. |
+| E7 | `KernelConsistentStmt`: the `ax` case of `ModeledPrefix`, `hv` | For every safe axiom the user declared, a value of its type in the model built so far. | **This is a fact about the user's axioms, not about the kernel, and no kernel can supply it** (`sorryAx` has no model). It closes by changing what is claimed, not by a premise: (a) soundness is stated for every environment with no hypothesis on its axioms, as derivability in the calculus from exactly the declared safe axioms; (b) consistency is stated for the environments whose axioms are among `propext`, `Quot.sound` and `Classical.choice`, whose witnesses are proved (`quotSound_valid`, `propext_valid`, `classicalChoice_valid`, `M/SetSemantics/Consistency/Main.lean:34-41`). The theorem then has no `hv` binder. This changes the statement and is for Gregor to see. |
+
+## 2. `stateful-layer-plan.md`
+
+| # | Where | What it assumes | How it closes |
+|---|---|---|---|
+| P1 | 3.2, `Checks k d` in a model step | That the typing and conversion facts of a declaration hold in every well-formed environment the earlier entries denote. | **Proof.** It is a hypothesis of the model's step relation and a conclusion of the simulation theorems (milestones 3 and 4): each engine run that returns `Ok` gives its judgment by the engine's soundness. Nothing supplies it from outside. |
+| P2 | 3.2, last sentence: consistency "under the same hypotheses on axioms as today" | E4 to E7. | As E4 to E7. The sentence is to be replaced by the two statements of E7. |
+| P3 | 3.4, the simulation theorems | `ExecPinned` and `Live` of the prefix. | E2, E3. |
+| P4 | 3.5 and 4, milestone 3: the engine's soundness as the trunk states it | The trunk's theorems take named hypotheses that are facts about kernel functions: `BuiltinsValidateFrame` (`L/Check/CheckBlockBasics.lean:880`), `VerifierFrame` (`L/Check/EngineWorld.lean:44`), `NativeAuthorizedFrame`, `AuthorizedMono`, `AuthorizedEnvCongr`, `AuthorizedAgrees`, `HoldsRefusalFrame`, `MapErrOkLaw` (`L/Check/Transaction.lean:319`). Two of the audited trunk claims carry such binders (`audit/ReleaseAudit/Claims.lean:71,99`). | **Proof.** Each is a statement about the extracted kernel and is proved in the milestone that uses it; several have their proofs on the trunk already (`authorized_frame`, `authorizedMono`, `authorizedEnvCongr`, `authorizedAgrees`). None may remain a binder of a root theorem. `ArcGetMutLaw` is the library law of section 0. The list is to be re-made on the reworked kernel. |
+| P5 | 3.5, the native arm: `NativeAt`, `hNatStep` | That a recorded native verdict gives the operation's equations. | **Proof.** Milestone 1b gives the equations from the verified schemas; milestone 3 gives the schemas from the verifier's run. |
+| P6 | 2 and 3.3, the clauses marked S1 to S5 | Nothing. They are alternative forms of one clause, chosen by which kernel shape lands. | Not a hypothesis. |
+| P7 | 4, milestone 6, and 1.4: the signed module statement | The external premises of import: that an imported section is what an earlier writer run produced, with the chain, origin, wire-to-source and receiver facts the second module worker's assembly takes as hypotheses, and the three gaps of 1.4. | **Kernel check with proof, or proof.** An import reads bytes the kernel did not just compute, so every fact about them is closed either by a check the reader makes on the bytes (with the proof that the check gives the fact) or by composing the writer's theorem inside one session. No fact about an artifact is left to the caller. The enumeration is owed with the milestone 6 plan; this row records that the rule applies to it. |
+
+## 3. `stateful-layer-m1c.md`
+
+| # | Where | What it assumes | How it closes |
+|---|---|---|---|
+| C1 | section 1, `Pred` | A well-formed environment that the earlier rows denote. | **Proof.** It is `Sound` at the entries before the block, by induction along the entries (milestone 1a). |
+| C2 | section 1, `BlockLayout` | The syntactic facts of the block's run: the registry, the replacement, the walks, the generated rows, uniform occurrences, the group order, and for a zero-capable nested block the zero check Z1 and Z2. | **Kernel check with proof.** All but Z1 and Z2 are things the kernel computes or checks today; the simulation of `check_block` (milestone 3) proves the run gives them. Z1 and Z2 are a check the kernel does not make yet: specified to the kernel lead, run first as a log-only probe, then added as a refusal. N7 of the file proves the check gives the rank. |
+| C3 | section 1, `BlockEv` | The judgments the block's engine runs establish, in the three worlds. | **Proof.** Each is the conclusion of the engine's soundness on a run that returned `Ok` (milestone 3). |
+| C4 | section 5, N4 (last two items) and N5 | Nothing is assumed; two lemmas are stated and not argued. | **Proof**, owed in this plan before it is complete. |
+| C5 | section 3, the signed inductive theory plan | It uses, of the predecessor, the container rows' field exchanges and projection certificates. | **Proof.** They are clauses of `RowsDenote`, kept by every step (milestone 1a and IT 11). |
+
+## 4. `stateful-layer-m1b.md`, `stateful-layer-rep.md`, `stateful-layer-frame.md`, `stateful-layer-fields.md`
+
+(The second reviewer's half.)
