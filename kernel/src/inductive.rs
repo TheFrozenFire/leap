@@ -4,6 +4,7 @@ use crate::{
     error::Error,
     ingest::exactly,
     json::Value,
+    nbe::Store,
     parse::*,
     term::*,
 };
