@@ -840,9 +840,13 @@ impl Store {
         cache.insert((e, off), r);
         r
     }
+    #[inline]
+    fn is_identity_lparams(&self, ps: &[Name], us: &[Level]) -> bool {
+        ps.len() == us.len() && ps.iter().zip(us).all(|(&p, &u)| matches!(self.lv.get(u), crate::level::LNode::Param(q) if q == p))
+    }
     /// Substitute universe parameters.
     pub fn instantiate_lparams(&mut self, e: Expr, ps: &[Name], us: &[Level]) -> Expr {
-        if ps.is_empty() || !self.ex.has_lparam(e) {
+        if ps.is_empty() || !self.ex.has_lparam(e) || self.is_identity_lparams(ps, us) {
             return e;
         }
         let mut cache = self.pool.take();
@@ -854,14 +858,14 @@ impl Store {
         if self.ex.flags(e) & F_LPARAM == 0 {
             return e;
         }
+        if let E::Sort(l) = self.get(e) {
+            let l2 = self.lv.instantiate(l, ps, us);
+            return if l2 == l { e } else { self.sort(l2) };
+        }
         if let Some(r) = cache.get(e, 0) {
             return r;
         }
         let r = match self.get(e) {
-            E::Sort(l) => {
-                let l2 = self.lv.instantiate(l, ps, us);
-                if l2 == l { e } else { self.sort(l2) }
-            }
             E::Const(n, ls) => {
                 let ls2 = match cache.lists.iter().find(|(a, _)| *a == ls.0) {
                     Some(&(_, b)) => Levels(b),
@@ -924,7 +928,7 @@ impl Store {
     /// `instantiate_rev_lparams`, with `lists` the level lists already instantiated by `ps := us`, kept by the
     /// caller across calls with the same `ps` and `us`.
     pub fn instantiate_rev_lparams_with(&mut self, e: Expr, subst: &[Expr], ps: &[Name], us: &[Level], lists: &mut Vec<(u32, u32)>) -> Expr {
-        if ps.is_empty() {
+        if ps.is_empty() || !self.ex.has_lparam(e) || self.is_identity_lparams(ps, us) {
             return self.instantiate_rev(e, subst);
         }
         let mut cache = self.pool.take();
@@ -939,48 +943,48 @@ impl Store {
         if !has_bvar {
             return self.ilp_go(e, ps, us, cache);
         }
+        let n = subst.len() as u32;
+        if let E::BVar(i) = self.get(e) {
+            let j = i - off;
+            return if j < n {
+                let v = subst[(n - 1 - j) as usize];
+                self.lift_loose(v, 0, off)
+            } else {
+                self.bvar(i - n)
+            };
+        }
         if let Some(r) = cache.get(e, off | 1 << 31) {
             return r;
         }
-        let n = subst.len() as u32;
         let r = match self.get(e) {
-            E::BVar(i) => {
-                let j = i - off;
-                if j < n {
-                    let v = subst[(n - 1 - j) as usize];
-                    self.lift_loose(v, 0, off)
-                } else {
-                    self.bvar(i - n)
-                }
-            }
             E::App(f, a) => {
                 let f2 = self.irl_go(f, off, subst, ps, us, cache);
                 let a2 = self.irl_go(a, off, subst, ps, us, cache);
-                self.app(f2, a2)
+                if f2 == f && a2 == a { e } else { self.app(f2, a2) }
             }
             E::Lam(x, bi, t, b) => {
                 let t2 = self.irl_go(t, off, subst, ps, us, cache);
                 let b2 = self.irl_go(b, off + 1, subst, ps, us, cache);
-                self.lam(x, bi, t2, b2)
+                if t2 == t && b2 == b { e } else { self.lam(x, bi, t2, b2) }
             }
             E::Pi(x, bi, t, b) => {
                 let t2 = self.irl_go(t, off, subst, ps, us, cache);
                 let b2 = self.irl_go(b, off + 1, subst, ps, us, cache);
-                self.pi(x, bi, t2, b2)
+                if t2 == t && b2 == b { e } else { self.pi(x, bi, t2, b2) }
             }
             E::Let(x, t, v, b, nd) => {
                 let t2 = self.irl_go(t, off, subst, ps, us, cache);
                 let v2 = self.irl_go(v, off, subst, ps, us, cache);
                 let b2 = self.irl_go(b, off + 1, subst, ps, us, cache);
-                self.mk(E::Let(x, t2, v2, b2, nd))
+                if t2 == t && v2 == v && b2 == b { e } else { self.mk(E::Let(x, t2, v2, b2, nd)) }
             }
             E::Proj(s, i, x) => {
                 let x2 = self.irl_go(x, off, subst, ps, us, cache);
-                self.mk(E::Proj(s, i, x2))
+                if x2 == x { e } else { self.mk(E::Proj(s, i, x2)) }
             }
             E::MData(kv, x) => {
                 let x2 = self.irl_go(x, off, subst, ps, us, cache);
-                self.mk(E::MData(kv, x2))
+                if x2 == x { e } else { self.mk(E::MData(kv, x2)) }
             }
             _ => e,
         };

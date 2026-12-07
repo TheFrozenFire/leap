@@ -2856,7 +2856,7 @@ mod tests {
         let fa = m.st.app(f, arg);
         let ga = m.st.app(g, arg);
         assert!(m.is_def_eq(ga, fa).unwrap());
-        assert!(m.caches.delta.keys().all(|&(_, app)| app != fa));
+        assert!(m.syntactic.delta.keys().all(|&(_, app)| app != fa));
     }
 
     #[test]

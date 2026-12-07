@@ -608,17 +608,17 @@ pub struct CanUnfoldSaved {
 pub struct ZetaSaved {
     on: bool,
     set: FxHashSet<u32>,
-    keep: bool,
-    /// The enclosing frame's caches, owned by this restore point until it exits.
-    held: (Box<inst::Caches>, WhnfMemo),
+    stashed: bool,
+    /// The enclosing frame's caches when not stashed in `config_stash`.
+    held: Option<(Box<inst::Caches>, WhnfMemo)>,
     /// The transient defeq cache, set aside while a nonempty `zetaDeltaSet` runs on fresh caches.
     transient: Option<FxHashMap<defeq::DefEqKey, bool>>,
 }
 
 /// The caches of the other `eta_struct` setting, which `exit_eta_struct` brings back.
 pub struct EtaSaved {
-    caches: Box<inst::Caches>,
-    memo: WhnfMemo,
+    stashed: bool,
+    held: Option<(Box<inst::Caches>, WhnfMemo)>,
 }
 
 /// The home of a free variable, and the context of a metavariable, whose declaration the engine has not seen (Lean
@@ -1337,7 +1337,7 @@ pub struct TaskRegisters {
     smart_unfolding: bool,
     zeta_delta: bool,
     zeta_delta_set: FxHashSet<u32>,
-    zeta_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 2],
+    config_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 4],
     zeta_tracked: Option<ZetaTracking>,
     whnf_let_mvar: bool,
     reduction_diagnostics: diagnostics::Reduction,
@@ -1430,10 +1430,11 @@ pub struct SmartUnfoldingSaved {
 /// `with_exported_lookup`): the caches, the definitional equality and instance synthesis state.
 pub struct ViewState {
     caches: Box<inst::Caches>,
+    syntactic: Box<inst::SyntacticCaches>,
     whnf_memo: WhnfMemo,
     infer_memo: InferMemo,
     dq: defeq::DefEqState,
-    zeta_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 2],
+    config_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 4],
     synth: Box<synth::State>,
     xcache: xcache::XCache,
     xcands: xcands::XCands,
@@ -1551,8 +1552,11 @@ pub struct Meta {
     /// `zeta_delta_set` (Lean's `zetaDeltaSet`) unfold.
     pub zeta_delta: bool,
     pub zeta_delta_set: FxHashSet<u32>,
-    /// The caches of each `zeta_delta` setting (with an empty `zeta_delta_set`) while the other one runs.
-    zeta_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 2],
+    /// Purely syntactic caches independent of `eta_struct`, `zeta_delta`, `smart_unfolding`, `can_unfold`, and reducibility.
+    pub(super) syntactic: Box<inst::SyntacticCaches>,
+    /// The caches of each `(eta_struct, zeta_delta)` setting (with default `smart_unfolding`, empty `zeta_delta_set`,
+    /// no custom `can_unfold`, and no zeta tracking) while another setting runs.
+    config_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 4],
     /// Lean's `zetaDeltaFVarIds` under `trackZetaDelta`: the let variables `whnf` unfolded.
     zeta_tracked: Option<ZetaTracking>,
     next_zeta_tracking_id: u64,
@@ -1826,7 +1830,8 @@ impl Meta {
             smart_unfolding: true,
             zeta_delta: true,
             zeta_delta_set: FxHashSet::default(),
-            zeta_stash: [None, None],
+            syntactic: Box::default(),
+            config_stash: [None, None, None, None],
             zeta_tracked: None,
             next_zeta_tracking_id: 0,
             whnf_let_mvar: false,
@@ -1966,6 +1971,7 @@ impl Meta {
         crate::shared::clear_map(&mut self.dq.transient);
         crate::shared::clear_map(&mut self.dq.fun_info);
         self.caches.clear();
+        self.syntactic.clear();
         // The memos are by term, and the declaration's terms go.
         self.whnf_memo.clear();
         self.infer_memo.clear();
@@ -1975,7 +1981,7 @@ impl Meta {
         self.stashed_views = [None, None, None];
         self.zeta_delta = true;
         self.zeta_delta_set.clear();
-        self.zeta_stash = [None, None];
+        self.config_stash = [None, None, None, None];
         self.zeta_tracked = None;
         *self.synth = synth::State::default();
         self.found = Default::default();
@@ -1999,7 +2005,7 @@ impl Meta {
         self.cfg = defeq::Cfg::default();
         self.zeta_delta = true;
         self.zeta_delta_set.clear();
-        self.zeta_stash = [None, None];
+        self.config_stash = [None, None, None, None];
         self.zeta_tracked = None;
         *self.synth = synth::State::default();
     }
@@ -2030,9 +2036,10 @@ impl Meta {
     fn clear_aux_dependent_caches(&mut self) {
         self.view_epoch += 1;
         self.caches.clear();
+        self.syntactic.clear();
         self.whnf_memo.clear();
         self.infer_memo.clear();
-        self.zeta_stash = [None, None];
+        self.config_stash = [None, None, None, None];
         crate::shared::clear_map(&mut self.dq.transient);
         crate::shared::clear_map(&mut self.dq.fun_info);
         self.synth.cache.clear();
@@ -3246,6 +3253,7 @@ impl Meta {
             self.caches.clear_defeq_per_call();
             self.caches.binding.clear();
             self.whnf_memo.clear();
+            self.config_stash = [None, None, None, None];
         }
         self.user_names = s.user_names;
         if let Some(n) = s.exponents { self.refused_exponents.truncate(n); }
@@ -3301,7 +3309,7 @@ impl Meta {
             smart_unfolding: self.smart_unfolding,
             zeta_delta: self.zeta_delta,
             zeta_delta_set: self.zeta_delta_set.clone(),
-            zeta_stash: [None, None],
+            config_stash: [None, None, None, None],
             zeta_tracked: None,
             whnf_let_mvar: self.whnf_let_mvar,
             reduction_diagnostics: Default::default(),
@@ -3326,7 +3334,7 @@ impl Meta {
         use std::mem::swap;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut self.$f, &mut r.$f);)* } }
         fields!(lctx, depth, native_mctx_scopes, allow_level_assign, transparency, eta_struct, smart_unfolding, zeta_delta, zeta_delta_set,
-            zeta_stash, zeta_tracked, whnf_let_mvar, reduction_diagnostics, at_matcher, can_unfold_custom, lean_fresh,
+            config_stash, zeta_tracked, whnf_let_mvar, reduction_diagnostics, at_matcher, can_unfold_custom, lean_fresh,
             mvars_to_abstract, cfg, opts, hb, defeq_depth, recursion_depth, qdepth, track, exporting);
         swap(&mut self.synth.pending_depth, &mut r.synth_pending_depth);
     }
@@ -3461,6 +3469,7 @@ impl Meta {
             self.caches.infer.clear();
             self.whnf_memo.clear();
             self.infer_memo.clear();
+            self.config_stash = [None, None, None, None];
             self.dq.transient.clear();
             self.xcache.clear_answers();
             self.xcands.clear();
@@ -3570,37 +3579,77 @@ impl Meta {
         }
     }
 
-    /// Run `f` with structure eta on or off. Lean keys its `whnf` and `isDefEq` caches by the configuration, so
-    /// under a setting other than the current one `f` runs on fresh caches and the current ones come back after.
-    /// `with_eta_struct`'s change, made until `exit_eta_struct`: `eta_struct` set to `on` (another setting than the
-    /// current one), on caches of its own.
+    pub(crate) fn clear_config_stash(&mut self) {
+        self.config_stash = [None, None, None, None];
+    }
+    #[inline]
+    fn config_stashable(&self) -> bool {
+        self.smart_unfolding && self.zeta_delta_set.is_empty() && self.can_unfold_custom.is_none() && self.zeta_tracked.is_none()
+    }
+    #[inline]
+    fn config_slot(eta_struct: bool, zeta_delta: bool) -> usize {
+        (eta_struct as usize) * 2 + (zeta_delta as usize)
+    }
+
+    /// Run `f` with structure eta on or off. Under stashable configurations the caches for each `(eta_struct, zeta_delta)`
+    /// setting stay warm in `config_stash` so nested `infer` calls (`with_eta_struct(true)`) inside `eta_struct = false`
+    /// reuse their caches instead of rebuilding them on every call.
     pub fn enter_eta_struct(&mut self, on: bool) -> EtaSaved {
         assert_ne!(self.eta_struct, on, "an eta_struct change");
+        let ticks = self.caches.ticks;
+        if self.config_stashable() {
+            let old_slot = Self::config_slot(self.eta_struct, self.zeta_delta);
+            let new_slot = Self::config_slot(on, self.zeta_delta);
+            let target = self.config_stash[new_slot].take().unwrap_or_else(|| (Box::default(), self.take_whnf_memo()));
+            let cur = (std::mem::replace(&mut self.caches, target.0), std::mem::replace(&mut self.whnf_memo, target.1));
+            self.caches.ticks = ticks;
+            if let Some((_, displaced)) = self.config_stash[old_slot].replace(cur) {
+                self.return_whnf_memo(displaced);
+            }
+            self.eta_struct = on;
+            return EtaSaved { stashed: true, held: None };
+        }
         let caches = std::mem::take(&mut self.caches);
+        self.caches.ticks = ticks;
         let fresh = self.take_whnf_memo();
         let memo = std::mem::replace(&mut self.whnf_memo, fresh);
         self.eta_struct = on;
-        EtaSaved { caches, memo }
+        EtaSaved { stashed: false, held: Some((caches, memo)) }
     }
     pub fn exit_eta_struct(&mut self, saved: EtaSaved) {
-        self.eta_struct = !self.eta_struct;
-        self.caches = saved.caches;
-        let old = std::mem::replace(&mut self.whnf_memo, saved.memo);
+        let cur_on = self.eta_struct;
+        let back_on = !cur_on;
+        let ticks = self.caches.ticks;
+        if saved.stashed {
+            let cur_slot = Self::config_slot(cur_on, self.zeta_delta);
+            let back_slot = Self::config_slot(back_on, self.zeta_delta);
+            let target = self.config_stash[back_slot].take().unwrap_or_else(|| (Box::default(), self.take_whnf_memo()));
+            let mine = (std::mem::replace(&mut self.caches, target.0), std::mem::replace(&mut self.whnf_memo, target.1));
+            self.caches.ticks = ticks;
+            if self.config_stashable() {
+                if let Some((_, displaced)) = self.config_stash[cur_slot].replace(mine) {
+                    self.return_whnf_memo(displaced);
+                }
+            } else {
+                self.return_whnf_memo(mine.1);
+            }
+            self.eta_struct = back_on;
+            return;
+        }
+        self.eta_struct = back_on;
+        let (caches, memo) = saved.held.expect("direct EtaSaved caches");
+        self.caches = caches;
+        self.caches.ticks = ticks;
+        let old = std::mem::replace(&mut self.whnf_memo, memo);
         self.return_whnf_memo(old);
     }
     pub fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
         if self.eta_struct == on {
             return f(self);
         }
-        let caches = std::mem::take(&mut self.caches);
-        let fresh = self.take_whnf_memo();
-        let memo = std::mem::replace(&mut self.whnf_memo, fresh);
-        self.eta_struct = on;
+        let saved = self.enter_eta_struct(on);
         let r = f(self);
-        self.eta_struct = !on;
-        self.caches = caches;
-        let old = std::mem::replace(&mut self.whnf_memo, memo);
-        self.return_whnf_memo(old);
+        self.exit_eta_struct(saved);
         r
     }
     /// Unfold definitions as `p` says (Lean's `withCanUnfoldPred`) until `exit_can_unfold`, on fresh caches: the
@@ -3684,37 +3733,54 @@ impl Meta {
     /// by the configuration and starts fresh ones for a nonempty `zetaDeltaSet`: the caches of each setting with an
     /// empty set are kept across switches (under structure eta), those of a nonempty set dropped on exit.
     pub fn enter_zeta_delta(&mut self, on: bool, set: FxHashSet<u32>) -> ZetaSaved {
-        let keep = self.eta_struct;
-        let target = if keep && set.is_empty() {
-            match self.zeta_stash[on as usize].take() {
-                Some(stashed) => stashed,
-                None => (Box::default(), self.take_whnf_memo()),
-            }
-        } else {
-            (Box::default(), self.take_whnf_memo())
-        };
         let ticks = self.caches.ticks;
+        let stash_in = self.config_stashable() && set.is_empty();
+        if stash_in {
+            let old_slot = Self::config_slot(self.eta_struct, self.zeta_delta);
+            let new_slot = Self::config_slot(self.eta_struct, on);
+            let target = self.config_stash[new_slot].take().unwrap_or_else(|| (Box::default(), self.take_whnf_memo()));
+            let cur = (std::mem::replace(&mut self.caches, target.0), std::mem::replace(&mut self.whnf_memo, target.1));
+            self.caches.ticks = ticks;
+            if let Some((_, displaced)) = self.config_stash[old_slot].replace(cur) {
+                self.return_whnf_memo(displaced);
+            }
+            let prev_on = std::mem::replace(&mut self.zeta_delta, on);
+            let prev_set = std::mem::replace(&mut self.zeta_delta_set, set);
+            return ZetaSaved { on: prev_on, set: prev_set, stashed: true, held: None, transient: None };
+        }
+        let target = (Box::default(), self.take_whnf_memo());
         let cur = (std::mem::replace(&mut self.caches, target.0), std::mem::replace(&mut self.whnf_memo, target.1));
         self.caches.ticks = ticks;
-        let on = std::mem::replace(&mut self.zeta_delta, on);
-        let set = std::mem::replace(&mut self.zeta_delta_set, set);
+        let prev_on = std::mem::replace(&mut self.zeta_delta, on);
+        let prev_set = std::mem::replace(&mut self.zeta_delta_set, set);
         // Lean's `withZetaDeltaSet` runs a nonempty set on fresh caches (`withFreshCache`), the transient one included;
         // the `synthInstance` answers of a set are keyed by it instead (`synth_cache_flags`).
         let transient = (!self.zeta_delta_set.is_empty()).then(|| std::mem::take(&mut self.dq.transient));
-        ZetaSaved { on, set, keep, held: cur, transient }
+        ZetaSaved { on: prev_on, set: prev_set, stashed: false, held: Some(cur), transient }
     }
     pub fn exit_zeta_delta(&mut self, saved: ZetaSaved) {
-        let back = saved.held;
         let ticks = self.caches.ticks;
+        if saved.stashed {
+            let cur_slot = Self::config_slot(self.eta_struct, self.zeta_delta);
+            let back_slot = Self::config_slot(self.eta_struct, saved.on);
+            let target = self.config_stash[back_slot].take().unwrap_or_else(|| (Box::default(), self.take_whnf_memo()));
+            let mine = (std::mem::replace(&mut self.caches, target.0), std::mem::replace(&mut self.whnf_memo, target.1));
+            self.caches.ticks = ticks;
+            if self.config_stashable() {
+                if let Some((_, displaced)) = self.config_stash[cur_slot].replace(mine) {
+                    self.return_whnf_memo(displaced);
+                }
+            } else {
+                self.return_whnf_memo(mine.1);
+            }
+            self.zeta_delta = saved.on;
+            self.zeta_delta_set = saved.set;
+            return;
+        }
+        let back = saved.held.expect("direct ZetaSaved caches");
         let mine = (std::mem::replace(&mut self.caches, back.0), std::mem::replace(&mut self.whnf_memo, back.1));
         self.caches.ticks = ticks;
-        if saved.keep && self.zeta_delta_set.is_empty() {
-            if let Some((_, displaced)) = self.zeta_stash[self.zeta_delta as usize].replace(mine) {
-                self.return_whnf_memo(displaced);
-            }
-        } else {
-            self.return_whnf_memo(mine.1);
-        }
+        self.return_whnf_memo(mine.1);
         if let Some(t) = saved.transient {
             self.dq.transient = t;
         }
@@ -3840,18 +3906,19 @@ impl Meta {
             (self.xcache.environment(), self.xcands.environment(self.info.instances.len()))
         };
         ViewState {
-            caches: Default::default(), whnf_memo: empty_whnf_memo(), infer_memo: empty_infer_memo(), dq: Default::default(),
-            zeta_stash: [None, None], synth: Default::default(), xcache, xcands,
+            caches: Default::default(), syntactic: Box::default(), whnf_memo: empty_whnf_memo(), infer_memo: empty_infer_memo(), dq: Default::default(),
+            config_stash: [None, None, None, None], synth: Default::default(), xcache, xcands,
         }
     }
 
     /// Clear a stale `ViewState` in place, reusing its `whnf_memo` and `infer_memo` allocations.
     fn reset_view_state(&self, state: &mut ViewState, shared: bool) {
         state.caches = Default::default();
+        state.syntactic.clear();
         state.whnf_memo.clear();
         state.infer_memo.clear();
         state.dq = Default::default();
-        state.zeta_stash = [None, None];
+        state.config_stash = [None, None, None, None];
         state.synth = Default::default();
         if shared {
             state.xcache = Default::default();
@@ -3866,10 +3933,11 @@ impl Meta {
     /// Put `state` in force, its synthesis state with `instances`: the state it replaced.
     fn swap_view_state(&mut self, mut state: Box<ViewState>, instances: bool) -> Box<ViewState> {
         std::mem::swap(&mut state.caches, &mut self.caches);
+        std::mem::swap(&mut state.syntactic, &mut self.syntactic);
         std::mem::swap(&mut state.whnf_memo, &mut self.whnf_memo);
         std::mem::swap(&mut state.infer_memo, &mut self.infer_memo);
         std::mem::swap(&mut state.dq, &mut self.dq);
-        std::mem::swap(&mut state.zeta_stash, &mut self.zeta_stash);
+        std::mem::swap(&mut state.config_stash, &mut self.config_stash);
         self.caches.ticks = state.caches.ticks;
         if instances {
             std::mem::swap(&mut state.synth, &mut self.synth);

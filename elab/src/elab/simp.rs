@@ -1835,13 +1835,23 @@ impl<C: Core> Elab<C> {
             });
             let mut t = ft;
             let mut xs: Vec<Expr> = Vec::new();
+            let mut start = 0usize;
             let mut doms = Vec::new();
             let mut out = Vec::new();
             while xs.len() < n {
                 // `forallBoundedTelescope`: the type reduced only to expose a further binder; without one, the
                 // result type is the unreduced one.
-                let pi = if matches!(self.m.st_ref().get(t), E::Pi(..)) { t } else { self.m.whnf(t)? };
-                let E::Pi(x, bi, d, b) = self.m.st_ref().get(pi) else { break };
+                let (x, bi, d, b) = if let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
+                    (x, bi, self.m.st().instantiate_rev(d, &xs[start..]), b)
+                } else {
+                    if start < xs.len() {
+                        t = self.m.st().instantiate_rev(t, &xs[start..]);
+                        start = xs.len();
+                    }
+                    let pi = self.m.whnf(t)?;
+                    let E::Pi(x, bi, d, b) = self.m.st_ref().get(pi) else { break };
+                    (x, bi, d, b)
+                };
                 let is_prop = self.m.is_prop(d)?;
                 let is_dec = {
                     // Lean's `isDecInst` opens all binders: predicate and relation decisions
@@ -1869,9 +1879,9 @@ impl<C: Core> Elab<C> {
                 out.push(ParamDeps { inst, subobject, explicit: bi == BI::Default, fwd: false, res_dep: false, is_prop, is_dec, back });
                 doms.push(d);
                 xs.push(xe);
-                t = self.m.st().instantiate1(b, xe);
+                t = b;
             }
-            let res = t;
+            let res = if start < xs.len() { self.m.st().instantiate_rev(t, &xs[start..]) } else { t };
             for i in 0..out.len() {
                 let xi = self.m.fvar_id(xs[i]);
                 out[i].res_dep = self.mentions(res, xi);

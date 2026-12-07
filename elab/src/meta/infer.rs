@@ -26,54 +26,54 @@ impl Meta {
         if self.st.ex.lbr(e) <= off {
             return e;
         }
+        let n = args.len() as u32;
+        if let E::BVar(i) = self.st.get(e) {
+            return if i < off + n {
+                let v = args[(n - 1 - (i - off)) as usize];
+                self.st.lift_loose(v, 0, off)
+            } else {
+                self.st.bvar(i - n)
+            };
+        }
         if let Some(r) = cache.get(e, off) {
             return r;
         }
-        let n = args.len() as u32;
         let r = match self.st.get(e) {
-            E::BVar(i) => {
-                if i < off + n {
-                    let v = args[(n - 1 - (i - off)) as usize];
-                    self.st.lift_loose(v, 0, off)
-                } else {
-                    self.st.bvar(i - n)
-                }
-            }
-            E::App(..) => {
-                let (f, xs) = self.st.app_args(e);
-                if let E::BVar(_) = self.st.get(f) {
+            E::App(af, aa) => {
+                if matches!(self.st.get(self.st.app_fn(e)), E::BVar(_)) {
+                    let (f, xs) = self.st.app_args(e);
                     let f2 = self.ibr(f, off, args, cache);
-                    let xs2: Vec<Expr> = xs.iter().map(|&x| self.ibr(x, off, args, cache)).collect();
+                    let xs2: smallvec::SmallVec<[Expr; 8]> = xs.iter().map(|&x| self.ibr(x, off, args, cache)).collect();
                     self.st.beta(f2, &xs2)
                 } else {
-                    let f2 = self.ibr(f, off, args, cache);
-                    let xs2: Vec<Expr> = xs.iter().map(|&x| self.ibr(x, off, args, cache)).collect();
-                    self.st.apps(f2, &xs2)
+                    let f2 = self.ibr(af, off, args, cache);
+                    let a2 = self.ibr(aa, off, args, cache);
+                    if f2 == af && a2 == aa { e } else { self.st.app(f2, a2) }
                 }
             }
             E::Lam(x, bi, t, b) => {
                 let t2 = self.ibr(t, off, args, cache);
                 let b2 = self.ibr(b, off + 1, args, cache);
-                self.st.lam(x, bi, t2, b2)
+                if t2 == t && b2 == b { e } else { self.st.lam(x, bi, t2, b2) }
             }
             E::Pi(x, bi, t, b) => {
                 let t2 = self.ibr(t, off, args, cache);
                 let b2 = self.ibr(b, off + 1, args, cache);
-                self.st.pi(x, bi, t2, b2)
+                if t2 == t && b2 == b { e } else { self.st.pi(x, bi, t2, b2) }
             }
             E::Let(x, t, v, b, nd) => {
                 let t2 = self.ibr(t, off, args, cache);
                 let v2 = self.ibr(v, off, args, cache);
                 let b2 = self.ibr(b, off + 1, args, cache);
-                self.st.mk(E::Let(x, t2, v2, b2, nd))
+                if t2 == t && v2 == v && b2 == b { e } else { self.st.mk(E::Let(x, t2, v2, b2, nd)) }
             }
             E::Proj(s, i, x) => {
                 let x2 = self.ibr(x, off, args, cache);
-                self.st.mk(E::Proj(s, i, x2))
+                if x2 == x { e } else { self.st.mk(E::Proj(s, i, x2)) }
             }
             E::MData(kv, x) => {
                 let x2 = self.ibr(x, off, args, cache);
-                self.st.mdata(kv, x2)
+                if x2 == x { e } else { self.st.mdata(kv, x2) }
             }
             _ => e,
         };
@@ -278,15 +278,30 @@ impl Meta {
                 ct
             }
         };
-        for k in 0..i {
-            ct = self.whnf(ct)?;
-            let E::Pi(_, _, _, b) = self.st.get(ct) else { return Err(invalid(self)) };
-            ct = if self.st.ex.closed(b) {
-                b
+        let mut projs: smallvec::SmallVec<[Expr; 8]> = smallvec::SmallVec::new();
+        let mut k = 0u32;
+        while k < i {
+            if let E::Pi(_, _, _, b) = self.st.get(ct) {
+                if self.st.ex.closed(b) {
+                    projs.clear();
+                } else {
+                    projs.push(self.st.proj(s, k, x));
+                }
+                ct = b;
+                k += 1;
             } else {
-                let p = self.st.proj(s, k, x);
-                self.st.instantiate1(b, p)
-            };
+                if !projs.is_empty() {
+                    ct = self.st.instantiate_rev(ct, &projs);
+                    projs.clear();
+                }
+                ct = self.whnf(ct)?;
+                if !matches!(self.st.get(ct), E::Pi(..)) {
+                    return Err(invalid(self));
+                }
+            }
+        }
+        if !projs.is_empty() {
+            ct = self.st.instantiate_rev(ct, &projs);
         }
         ct = self.whnf(ct)?;
         let E::Pi(_, _, d, _) = self.st.get(ct) else { return Err(invalid(self)) };

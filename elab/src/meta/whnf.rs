@@ -99,11 +99,11 @@ impl Meta {
         if c.lparams.is_empty() {
             return Some(v);
         }
-        if let Some(&r) = self.caches.const_value.get(&(n, us)) {
+        if let Some(&r) = self.syntactic.const_value.get(&(n, us)) {
             return Some(r);
         }
         if let Some(r) = self.lasting_get(v, &c.lparams, us) {
-            self.caches.const_value.insert((n, us), r);
+            self.syntactic.const_value.insert((n, us), r);
             return Some(r);
         }
         let ps = c.lparams.clone();
@@ -112,7 +112,7 @@ impl Meta {
             return None;
         }
         let r = self.st.instantiate_lparams(v, &ps, &usv);
-        self.caches.const_value.insert((n, us), r);
+        self.syntactic.const_value.insert((n, us), r);
         self.lasting_note(v, &ps, us, r);
         Some(r)
     }
@@ -123,11 +123,11 @@ impl Meta {
             return Some(t);
         }
         let key = (n, us);
-        if let Some(&r) = self.caches.const_type.get(&key) {
+        if let Some(&r) = self.syntactic.const_type.get(&key) {
             return Some(r);
         }
         if let Some(r) = self.lasting_get(t, &c.lparams, us) {
-            self.caches.const_type.insert(key, r);
+            self.syntactic.const_type.insert(key, r);
             return Some(r);
         }
         let ps = c.lparams.clone();
@@ -136,7 +136,7 @@ impl Meta {
             return None;
         }
         let r = self.st.instantiate_lparams(t, &ps, &usv);
-        self.caches.const_type.insert(key, r);
+        self.syntactic.const_type.insert(key, r);
         self.lasting_note(t, &ps, us, r);
         Some(r)
     }
@@ -144,7 +144,7 @@ impl Meta {
     /// The value of `n` applied to `args`, beta-reduced; `app` is the application being unfolded (`n` is its head,
     /// or the head's `_sunfold`), which keys the cache since the result is syntactic.
     pub(crate) fn delta_beta(&mut self, n: Name, us: crate::level::Levels, args: &[Expr], app: Expr) -> Option<Expr> {
-        if let Some(&r) = self.caches.delta.get(&(n, app)) {
+        if let Some(&r) = self.syntactic.delta.get(&(n, app)) {
             return Some(r);
         }
         let ci = self.find(n)?;
@@ -160,7 +160,7 @@ impl Meta {
             let v = self.instantiate_value(n, us)?;
             self.st.beta(v, args)
         };
-        self.caches.delta.insert((n, app), r);
+        self.syntactic.delta.insert((n, app), r);
         Some(r)
     }
 
@@ -201,7 +201,17 @@ impl Meta {
             },
             E::Let(_, _, v, b, nondep) => {
                 if !self.cfg.no_zeta && (!nondep || !self.cfg.no_zeta_have) {
-                    let r = self.st.instantiate1(b, v);
+                    let mut vals = smallvec::SmallVec::<[Expr; 8]>::new();
+                    vals.push(v);
+                    let mut cur = b;
+                    while let E::Let(_, _, v2, b2, nd2) = self.st.get(cur)
+                        && (!nd2 || !self.cfg.no_zeta_have)
+                    {
+                        let v2 = self.st.instantiate_rev(v2, &vals);
+                        vals.push(v2);
+                        cur = b2;
+                    }
+                    let r = self.st.instantiate_rev(cur, &vals);
                     self.whnf_core(r)
                 } else if !self.cfg.no_zeta_unused && !(self.st.ex.lbr(b) > 0) {
                     let r = self.consume_unused_let(b, false);
@@ -448,13 +458,13 @@ impl Meta {
         let Kind::Rec { ref rules, .. } = ci.kind else { return Ok(None) };
         let rule = crate::or_none!(rules.iter().find(|r| r.ctor == ctor));
         let (rule_rhs, nfields) = (rule.rhs, rule.nfields);
-        let rhs = match self.caches.rec_rhs.get(&(rule_rhs, us)) {
+        let rhs = match self.syntactic.rec_rhs.get(&(rule_rhs, us)) {
             Some(&r) => r,
             None => {
                 let ps = ci.lparams.clone();
                 let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
                 let r = self.st.instantiate_lparams(rule_rhs, &ps, &usv);
-                self.caches.rec_rhs.insert((rule_rhs, us), r);
+                self.syntactic.rec_rhs.insert((rule_rhs, us), r);
                 r
             }
         };
@@ -475,7 +485,7 @@ impl Meta {
     /// Lean's `RecursorVal.getMajorInduct`. Nested recursors can eliminate a type
     /// outside the mutual block named by the recursor.
     fn rec_major_induct(&mut self, ty: Expr, major_idx: usize) -> Option<Name> {
-        if let Some(&name) = self.caches.rec_major.get(&(ty, major_idx)) {
+        if let Some(&name) = self.syntactic.rec_major.get(&(ty, major_idx)) {
             return Some(name);
         }
         let mut t = ty;
@@ -485,7 +495,7 @@ impl Meta {
         }
         let E::Pi(_, _, domain, _) = self.st.get(t) else { return None };
         let name = self.st.head_const(domain)?;
-        self.caches.rec_major.insert((ty, major_idx), name);
+        self.syntactic.rec_major.insert((ty, major_idx), name);
         Some(name)
     }
 
@@ -886,12 +896,32 @@ impl Meta {
         self.info.projections.get(&n).is_some_and(|p| p.from_class)
     }
 
+    /// Direct projection target when `c` is a primitive projection function (`fun p.. self => self.i`) applied to enough arguments.
+    fn direct_proj_target(&self, c: Name, us: crate::level::Levels, args: &[Expr], nparams: usize) -> Option<(u32, Expr, usize)> {
+        if args.len() <= nparams {
+            return None;
+        }
+        let ci = self.find(c)?;
+        if ci.lparams.len() != self.st.lv.list_get(us).len() {
+            return None;
+        }
+        let mut body = self.env.value(&self.st, ci)?;
+        for _ in 0..=nparams {
+            while let E::MData(_, x) = self.st.get(body) { body = x; }
+            let E::Lam(_, _, _, b) = self.st.get(body) else { return None };
+            body = b;
+        }
+        let E::Proj(_, ProjIndex::Small(i), x) = self.st.get(body) else { return None };
+        matches!(self.st.get(x), E::BVar(0)).then_some((i, args[nparams], nparams + 1))
+    }
+
     /// Unfold a class projection applied to an instance that reduces to a
     /// constructor (at instances transparency).
     pub fn unfold_proj_inst(&mut self, e: Expr) -> R<Option<Expr>> {
         let f = self.st.app_fn(e);
         let E::Const(c, us) = self.st.get(f) else { return Ok(None) };
-        if !self.is_proj_inst(c) {
+        let Some(pi) = self.info.projections.get(&c).copied() else { return Ok(None) };
+        if !pi.from_class {
             return Ok(None);
         }
         // Lean's `withDefault <| unfoldDefinition? e`: the default transparency, under any custom unfolding
@@ -900,6 +930,13 @@ impl Meta {
             return Ok(None);
         }
         let (_, args) = self.st.app_args(e);
+        if let Some((i, s, tail)) = self.direct_proj_target(c, us, &args, pi.nparams as usize) {
+            let s2 = self.with_transparency(T::Instances, |m| m.whnf(s))?;
+            let p = crate::or_none!(self.project_core(s2, i)?);
+            let r = self.st.apps(p, &args[tail..]);
+            self.record_unfold(c);
+            return Ok(Some(self.st.head_beta(r)));
+        }
         let r = crate::or_none!(self.delta_beta(c, us, &args, e));
         let (rf, rargs) = self.st.app_args(r);
         let E::Proj(_, ProjIndex::Small(i), s) = self.st.get(rf) else { return Ok(None) };
@@ -961,13 +998,15 @@ impl Meta {
                 if let Some(sc) = self.smart_unfolding(c)
                     && self.find(sc).is_some_and(|ci| matches!(ci.kind, Kind::Def { .. }))
                 {
+                    if let Some(&pos) = self.info.structural_rec.get(&c)
+                        && pos as usize >= args.len()
+                    {
+                        return Ok(None);
+                    }
                     let r = crate::or_none!(self.smart_unfolding_beta(sc, us, &args, e));
                     let r = crate::or_none!(self.smart_unfolding_reduce(r)?);
                     if let Some(&pos) = self.info.structural_rec.get(&c) {
                         let pos = pos as usize;
-                        if pos >= args.len() {
-                            return Ok(None);
-                        }
                         // `whnfMatcher`: below default transparency, with `canUnfoldAtMatcher`.
                         let old = self.at_matcher;
                         self.at_matcher = matches!(self.transparency, T::Reducible | T::Instances | T::Implicit);
@@ -1023,24 +1062,24 @@ impl Meta {
         if !self.smart_unfolding {
             return None;
         }
-        if let Some(&r) = self.caches.sunfold.get(&c) {
+        if let Some(&r) = self.syntactic.sunfold.get(&c) {
             return r;
         }
         let n = self.st.names.str(c, "_sunfold");
         // The declaration's own `_sunfold` shadows the hidden stock one.
         let r = (self.aux_const(n).is_some() || (!self.is_hidden(n) && self.seen_form::<false>(n).is_some())).then_some(n);
-        self.caches.sunfold.insert(c, r);
+        self.syntactic.sunfold.insert(c, r);
         r
     }
 
     /// `deltaBetaDefinition (preserveMData := true)`: consume the value's lambda prefix,
     /// then apply any remaining arguments outside the annotated body.
     fn smart_unfolding_beta(&mut self, aux: Name, us: crate::level::Levels, args: &[Expr], app: Expr) -> Option<Expr> {
-        if let Some(&r) = self.caches.delta.get(&(aux, app)) { return Some(r); }
+        if let Some(&r) = self.syntactic.delta.get(&(aux, app)) { return Some(r); }
         if self.find(aux)?.lparams.len() != self.st.lv.list_get(us).len() { return None; }
         let body = self.instantiate_value(aux, us)?;
         let r = self.st.beta_with(body, args, crate::term::BetaMode::PreserveMData);
-        self.caches.delta.insert((aux, app), r);
+        self.syntactic.delta.insert((aux, app), r);
         Some(r)
     }
 

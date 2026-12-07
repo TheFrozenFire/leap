@@ -8,26 +8,43 @@ use crate::name::Name;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
-pub struct Caches {
-    pub whnf: super::termcache::TermCache<Expr>,
-    pub diagnostic_whnf: super::termcache::DiagnosticWhnf,
-    /// Inferred types by term and whether `inferType`'s transparency is `all` (at least `default` otherwise).
-    pub infer: FxHashMap<(Expr, bool), Expr>,
+/// Environment-dependent caches whose results are purely syntactic and independent of
+/// `eta_struct`, `zeta_delta`, `smart_unfolding`, `can_unfold`, and reducibility settings.
+#[derive(Default)]
+pub struct SyntacticCaches {
     pub const_type: FxHashMap<(Name, Levels), Expr>,
     pub const_value: FxHashMap<(Name, Levels), Expr>,
     /// The inductive head of the major binder in a recursor telescope.
     pub rec_major: FxHashMap<(Expr, usize), Name>,
     /// Recursor rules' right sides with the recursor's universe parameters instantiated, by right side and levels.
     pub rec_rhs: FxHashMap<(Expr, Levels), Expr>,
-    pub unfold: super::termcache::TermCache<Option<Expr>>,
     pub delta: FxHashMap<(Name, Expr), Expr>,
+    pub sunfold: FxHashMap<Name, Option<Name>>,
+}
+
+impl SyntacticCaches {
+    pub fn clear(&mut self) {
+        crate::shared::clear_map(&mut self.const_type);
+        crate::shared::clear_map(&mut self.const_value);
+        crate::shared::clear_map(&mut self.rec_major);
+        crate::shared::clear_map(&mut self.rec_rhs);
+        crate::shared::clear_map(&mut self.delta);
+        crate::shared::clear_map(&mut self.sunfold);
+    }
+}
+
+pub struct Caches {
+    pub whnf: super::termcache::TermCache<Expr>,
+    pub diagnostic_whnf: super::termcache::DiagnosticWhnf,
+    /// Inferred types by term and whether `inferType`'s transparency is `all` (at least `default` otherwise).
+    pub infer: FxHashMap<(Expr, bool), Expr>,
+    pub unfold: super::termcache::TermCache<Option<Expr>>,
     /// The alternative taken by a matcher's application to its parameters, motive and discriminants, and its
     /// arguments, by that application and transparency.
     pub matcher: super::termcache::MatcherCache,
     /// `is_class` answers, with the `environment_generation` they were found in: a class or reducibility record,
     /// or a restored environment, changes them.
     pub is_class: FxHashMap<Expr, (u64, Option<Name>)>,
-    pub sunfold: FxHashMap<Name, Option<Name>>,
     /// Lean's `defEqPerm`: results of problems without metavariables, reset by every top-level `is_def_eq`.
     pub defeq: FxHashMap<super::defeq::DefEqKey, bool>,
     pub defeq_local: super::defeq::LocalDefEqCache,
@@ -56,15 +73,9 @@ impl Caches {
         self.whnf.clear();
         self.diagnostic_whnf.clear();
         crate::shared::clear_map(&mut self.infer);
-        crate::shared::clear_map(&mut self.const_type);
-        crate::shared::clear_map(&mut self.const_value);
-        crate::shared::clear_map(&mut self.rec_major);
-        crate::shared::clear_map(&mut self.rec_rhs);
         self.unfold.clear();
-        crate::shared::clear_map(&mut self.delta);
         self.matcher.clear();
         crate::shared::clear_map(&mut self.is_class);
-        crate::shared::clear_map(&mut self.sunfold);
         self.clear_defeq_per_call();
         crate::shared::clear_map(&mut self.defeq_closed);
         crate::shared::clear_map(&mut self.binding);
@@ -82,15 +93,9 @@ impl Default for Caches {
             whnf: Default::default(),
             diagnostic_whnf: Default::default(),
             infer: FxHashMap::default(),
-            const_type: FxHashMap::default(),
-            const_value: FxHashMap::default(),
-            rec_major: FxHashMap::default(),
-            rec_rhs: FxHashMap::default(),
             unfold: Default::default(),
-            delta: FxHashMap::default(),
             matcher: Default::default(),
             is_class: FxHashMap::default(),
-            sunfold: FxHashMap::default(),
             defeq: FxHashMap::default(),
             defeq_local: Default::default(),
             defeq_closed: FxHashMap::default(),

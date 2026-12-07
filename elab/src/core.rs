@@ -985,6 +985,8 @@ impl Core for Meta {
         self.environment_generation += 1;
         // The caches keyed by the name or by terms naming it answer for the constant that left.
         self.caches.clear();
+        self.syntactic.clear();
+        self.clear_config_stash();
         if let Some(kernel) = self.kernel.as_mut() {
             kernel.park(retracted);
         }
@@ -1018,6 +1020,8 @@ impl Core for Meta {
         retracted.retain(|installation| !names.contains(&installation.name));
         // The caches keyed by the names or by terms naming them answer for the constants that left.
         self.caches.clear();
+        self.syntactic.clear();
+        self.clear_config_stash();
         if let Some(kernel) = self.kernel.as_mut() {
             kernel.discard_parked(&names);
             kernel.park(retracted);
@@ -1056,6 +1060,8 @@ impl Core for Meta {
         self.kernel_pending.retain(|n| !names.contains(n));
         // The caches keyed by the names or by terms naming them answer for the constants declared again.
         self.caches.clear();
+        self.syntactic.clear();
+        self.clear_config_stash();
         if let Some(kernel) = self.kernel.as_mut() {
             let retracted = kernel.retract(&self.env, names);
             kernel.park(retracted.into_iter().chain(pending));

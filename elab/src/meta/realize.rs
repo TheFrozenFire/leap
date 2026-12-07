@@ -289,6 +289,8 @@ impl Meta {
         self.erased_insts = saved.erased.clone();
         self.environment_limit = saved.limit;
         self.caches.clear();
+        self.syntactic.clear();
+        self.clear_config_stash();
         self.dq.transient.clear();
         self.dq.fun_info.clear();
         self.synth.cache.clear();
