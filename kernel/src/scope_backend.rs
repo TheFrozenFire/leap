@@ -20,6 +20,7 @@ pub(crate) const ALL_VARIABLES: u64 = u64::MAX;
 /// never a node index: the engine's tables key on pairs packed with
 /// `u32::MAX` as the identity substitution, and the all-ones key marks their
 /// empty slots.
+#[inline(always)]
 fn next_index(len: usize) -> Option<u32> {
     u32::try_from(len).ok().filter(|&index| index != u32::MAX)
 }
@@ -34,6 +35,7 @@ pub(crate) enum KeySupport {
 }
 
 impl KeySupport {
+    #[inline(always)]
     fn classify(bound: u16, mask: u64) -> Self {
         if bound == 0 {
             Self::Closed
@@ -227,6 +229,7 @@ fn union(a: u64, b: u64) -> u64 {
     }
 }
 
+#[inline(always)]
 fn under(a: u64) -> u64 {
     if a == ALL_VARIABLES { a } else { a >> 1 }
 }
@@ -465,6 +468,7 @@ impl Storage {
     }
     /// Append an imported compound node of stored children, with no lookup
     /// for an equal one.
+    #[inline(always)]
     pub(crate) fn append(&mut self, node: Node, meta: Meta) -> u32 {
         let index = next_index(self.nodes.len()).expect("expression store exhausted");
         self.nodes.push(node);
@@ -482,15 +486,16 @@ impl Storage {
     pub(crate) fn construct_artifact(&mut self, node: Node, polymorphic_leaf: bool) -> Option<u32> {
         self.node(node, polymorphic_leaf, true)
     }
-    pub(crate) fn import(&mut self, node: Node, levels: &Arena<crate::level_ast::Univ>) -> Option<u32> {
+    pub(crate) fn import(&mut self, node: Node, levels: &Arena<crate::level_ast::Univ>, use_hints: bool) -> Option<u32> {
         if !crate::verified_leaf_scope::levels_before(&node, levels.len()) {
             return None;
         }
         let leaf = crate::verified_leaf_scope::parameters(&node, levels);
-        let hints = matches!(
-            node,
-            Node::Bound(_) | Node::Sort(_) | Node::Const(..) | Node::Nat(_) | Node::Str(_)
-        );
+        let hints = use_hints
+            && matches!(
+                node,
+                Node::Bound(_) | Node::Sort(_) | Node::Const(..) | Node::Nat(_) | Node::Str(_)
+            );
         self.node(node, leaf, hints)
     }
     pub(crate) fn freeze(&mut self) -> bool {

@@ -34,7 +34,6 @@ pub(crate) type Result<T> = std::result::Result<T, Failure>;
 
 mod diagnostic;
 mod env_index;
-mod reduction;
 use diagnostic::{DiagnosticExpr, DiagnosticKind};
 use env_index::{EnvIndex, NeuIndex};
 
@@ -669,6 +668,10 @@ impl Store {
     pub(crate) fn with_verdicts(known: Known, verdicts: FxHashMap<Name, bool>) -> Self {
         Self { native: verdicts, verdict_known: known, ..Self::default() }
     }
+    /// Extract this store's engine-known names and native verdicts, dropping all values and caches.
+    pub(crate) fn into_verdicts(self) -> (Known, FxHashMap<Name, bool>) {
+        (self.verdict_known, self.native)
+    }
     /// The engine-known names its native verdicts were checked with.
     pub(crate) fn verdict_known(&self) -> Known {
         self.verdict_known
@@ -885,7 +888,7 @@ pub(crate) enum Native {
     /// Never: the engine checking equation schemas (`native`).
     Off,
     /// For the operations the store has a positive verdict for: the checks of inductive types and quotients, whose
-    /// owner records the verdicts first (`Input::record_package_verdicts`) or records none.
+    /// owner records the verdicts first (`Input::take_package_store`) or records none.
     Recorded,
     /// As `Recorded`, and an operation without a verdict stops the check, recording it as wanted.
     OnDemand,
@@ -958,10 +961,6 @@ pub(crate) struct Engine<'a> {
     depth_limit: u32,
     /// The heartbeats this engine's check may still take (`limits`).
     pub(crate) budget: crate::limits::Budget,
-    admission: reduction::Admission,
-    in_whnf: bool,
-    first_trial_env: u32,
-    trial_evals: Vec<reduction::Evaluation>,
     /// Remaining conversion and reduction steps of the current argument
     /// probe.
     probe: Option<u32>,
@@ -1490,7 +1489,6 @@ impl<'a> Engine<'a> {
             t,
             env,
             context,
-            admission: reduction::Admission::new(s.vals.len()),
             s,
             params,
             locals: Vec::new(),
@@ -1509,9 +1507,6 @@ impl<'a> Engine<'a> {
             depth: 0,
             depth_limit: DEPTH_LIMIT,
             budget: crate::limits::Budget::unlimited(),
-            in_whnf: false,
-            first_trial_env: NONE,
-            trial_evals: Vec::new(),
             probe: None,
             aborted: false,
         }
@@ -2529,9 +2524,6 @@ impl<'a> Engine<'a> {
             return Ok(v);
         }
         let key = self.fast_key_env_with_meta(env, e, meta)?;
-        if key.0 >= self.first_trial_env {
-            return self.scoped_eval(key, e);
-        }
         if let Some(v) = self.s.eval.get(pack(key.0, e)) {
             return Ok(v);
         }
@@ -3092,42 +3084,7 @@ impl<'a> Engine<'a> {
         if self.s.vals[v.0 as usize].whnf_or_domain != NONE {
             return Ok(V(self.s.vals[v.0 as usize].whnf_or_domain));
         }
-        if self.in_whnf {
-            return self.whnf_walk(v);
-        }
-        self.in_whnf = true;
-        let start = self.s.vals.len();
-        let result = if start >= self.admission.observe_at && self.probe.is_none()
-            && let Val::Neutral(Head::Const(name, _, Class::Definition), _) = self.view().val(v)
-        {
-            self.observe_whnf(v, name, start)
-        } else {
-            self.whnf_walk(v)
-        };
-        self.in_whnf = false;
-        result
-    }
-
-    /// A useful checkpoint saves a substantial suffix and returns into its
-    /// prefix. A large reduction returning a fresh value cannot predict that.
-    #[cold]
-    fn observe_whnf(&mut self, v: V, name: Name, start: usize) -> Result<V> {
-        if self.admission.head == Some(name)
-            && start >= self.admission.observe_at.saturating_add(128 * 1024)
-            && start < 1024 * 1024 && self.s.size() < 160 * 1024 * 1024
-        {
-            return self.scoped_whnf(v);
-        }
-        let result = self.whnf_walk(v);
-        if self.can_reclaim(start, &result) {
-            self.admission.head = Some(name);
-        }
-        result
-    }
-
-    fn can_reclaim(&self, start: usize, result: &Result<V>) -> bool {
-        result.as_ref().is_ok_and(|v| (v.0 as usize) < start)
-            && self.s.vals.len() - start >= (start / 16).max(16 * 1024)
+        self.whnf_walk(v)
     }
 
     fn whnf_walk(&mut self, v: V) -> Result<V> {
@@ -6006,7 +5963,6 @@ mod tests {
         let one = en.nat(BigUint::one());
         let nonnumber = en.sort(0);
         let recursor = Val::Neutral(Head::Const(rec, List(0), Class::Recursor), 0);
-        en.in_whnf = true;
         for (reduct, expected) in [(Some(one), Some(2u32)), (Some(nonnumber), Some(7)), (None, None)] {
             let child = en.push(recursor);
             if let Some(v) = reduct {
@@ -6962,17 +6918,7 @@ mod tests {
         assert_eq!(en.fast_key_env(pruned, app_64).ok(), Some(pruned));
         assert!(en.fast_key_env(pruned, app_32_64).is_err());
         assert!(en.fast_key_env(pruned, app_130).is_err());
-        // `ReductionCheckpoint` capture/restore validates dense frames via `assert_reduction_roots`.
         let pv = en.eval(ROOT, prop).ok().unwrap();
-        let cp = reduction::ReductionCheckpoint::new(&en);
-        let mut extra = e;
-        for _ in 0..70 {
-            extra = en.extend(extra, pv);
-        }
-        assert!(en.view().lookup(extra, 65).is_ok());
-        cp.restore(&mut en, pv, pv);
-        assert_eq!(en.view().lookup(e, 139).ok(), Some(vals[0]));
-        assert_eq!(en.view().lookup(dense_64, 63).ok(), Some(vals[0]));
         // `closed` inspects values inside a dense frame (e.g. a rigid Var).
         let rigid_closed = en.under(pv, |en, x| {
             let mut de = ROOT;

@@ -19,11 +19,10 @@ kind=$(cat "$J/kind")
 source "$J/remote/lib.sh"
 status=0
 if [ "$kind" = land ]; then
-  # A landing runs in the caller's checkout as it is (it merges and pushes there), with main's land (the host's main
-  # checkout, which is origin/main's, as land requires), whose scripts beside bench/remote it reads; its own remote-run
-  # calls are not this job's.
+  # A landing runs main's land (the host's main checkout, which is origin/main's, as land requires) on the branch it
+  # names, whose scripts beside bench/remote it reads; its own remote-run calls are not this job's.
   echo running > "$J/state"
-  (cd "$cwd" && exec "$HOME/code/leap/bench/remote/land") > "$J/out" 2> "$J/err" || status=$?
+  (cd "$HOME/code/leap" && exec "$HOME/code/leap/bench/remote/land" "${argv[@]}") > "$J/out" 2> "$J/err" || status=$?
 else
   export REMOTE_JOB=$J
   # The checkout, made again from the job's commit and snapshot when the caller removed it.
@@ -40,10 +39,21 @@ else
 fi
 before=$(cat "$J/state")
 echo "$state" > "$J/state"
-# The event, to the submitting thread.
+# The event, to the submitting thread. Its stderrTail: the last 15 lines of the job's stderr (remote-run's last lines say
+# the VM's peak memory and disk), after, for a failed job, its first error (a compiler's `error[...]:` or `error:`) and
+# up to 29 lines after it, which a build's warnings would push out of the last lines.
+tail=$(tail -n 15 "$J/err")
+if [ "$status" != 0 ] && first=$(grep -n -m1 -E '^error(\[[A-Z0-9]+\])?:' "$J/err" | cut -d: -f1) && [ -n "$first" ]; then
+  tail="$(sed -n "${first},$((first + 29))p" "$J/err")
+...
+$tail"
+fi
+# A landing the CI refused carries the CI's verdict (ciVerdict): its failing items, and the commands that run them again
+# on the author's VM with what lands before it.
+verdict=$(sed -n 's/^land: the CI failed (above; its verdict in \(.*\/verdict.txt\)).*/\1/p' "$J/err" | tail -1)
 job_event "$J" "$id" "$(jq -n --arg job "$id" --arg state "$state" --arg before "$before" --arg exit "$status" \
   --arg command "$(tr '\0' ' ' < "$J/argv")" --arg cwd "$cwd" --arg dir "$J" \
-  --arg tail "$(tail -n 15 "$J/err")" --arg kind "$kind" \
+  --arg tail "$tail" --arg kind "$kind" --arg verdict "$([ -z "$verdict" ] || head -c 6000 "$verdict")" \
   --arg landed "$(sed -n 's/^land: \([0-9a-f]*\) is on main$/\1/p' "$J/err" | tail -1)" \
   '{job: $job, kind: $kind, state: $state, exit: ($exit | tonumber), reachedState: $before, command: $command,
-    directory: $cwd, jobDirectory: $dir, landed: $landed, stderrTail: $tail}')"
+    directory: $cwd, jobDirectory: $dir, landed: $landed, stderrTail: $tail} + (if $verdict == "" then {} else {ciVerdict: $verdict} end)')"
