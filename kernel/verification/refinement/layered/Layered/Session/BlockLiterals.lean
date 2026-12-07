@@ -175,7 +175,7 @@ theorem LitInv.congr {a b : parse.Input} (h : LitInv a) (ht : b.t = a.t) (he : b
     (owner : b.dep_graph.owner = a.dep_graph.owner) (deps : b.dependencies = a.dependencies)
     (flag : b.string_package = a.string_package) : LitInv b :=
   h.grow (by rw [ht]; exact h.store) (by rw [ht]; exact h.levels) (by rw [ht]; exact h.inst)
-    (by rw [he]; exact h.tables) (by rw [he]; exact h.rows) (by rw [ht]; exact ArenaExtends.refl _) hv rec owner deps
+    (by rw [he]; exact h.tables) (by rw [he]; exact h.rows) (by rw [ht]; exact ArenaExtends.refl _) rec owner deps
     flag (fun _ hn => (declared_congr hv he).mpr hn) fun _ _ sp => by rw [he]; exact sp
 
 /-- Declared names stay declared when every row is kept and the views stay. -/
@@ -319,7 +319,7 @@ theorem validate_all_loop_lit (hArc : ArcGetMutLaw) :
           obtain ⟨⟨r2, t⟩, hval, h⟩ := bind_eq_ok h
           have run := TermsRun.validate hArc hl3.store hl3.levels hl3.inst hval
           have hl4 : LitInv { input3 with t } :=
-            hl3.grow (b := { input3 with t }) run.store run.levels run.inst hl3.tables hl3.rows run.xN rfl rfl rfl rfl
+            hl3.grow (b := { input3 with t }) run.store run.levels run.inst hl3.tables hl3.rows run.xN rfl rfl rfl
               rfl (fun n hn => (declared_congr rfl rfl).mpr hn) fun _ _ sp => sp
           cases r2 with
           | Ok _ => exact ih _ _ _ h hok hl4
