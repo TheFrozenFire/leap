@@ -23,7 +23,7 @@ cargo test --release                         # unit tests
 python3 tests/regress.py                     # regression oracle, see below
 ```
 
-`build.sh` builds an instrumented checker, runs it on the Lean prelude export `pgo/init-prelude.ndjson.gz`, and builds the release binary with the recorded profile. It needs rustup's `llvm-tools` component for `llvm-profdata` and fails if it is missing. The release profile uses thin LTO, one code-generation unit and no overflow checks (see the soundness section for why arithmetic stays in range). mimalloc is the global allocator. `KERNEL_THREADS` sets the number of checking workers; it defaults to the available parallelism.
+`build.sh` builds an instrumented checker, runs it on the Lean prelude export `pgo/init-prelude.ndjson.gz`, and builds the release binary with the recorded profile. It needs rustup's `llvm-tools` component for `llvm-profdata` and fails if it is missing. The release profile uses thin LTO, one code-generation unit and no overflow checks (see the soundness section for the overflow-checks rationale). mimalloc is the global allocator. `KERNEL_THREADS` sets the number of checking workers; it defaults to the available parallelism.
 
 ## Design
 
@@ -64,7 +64,7 @@ The engine keeps the premises the supplied soundness sketch needs from the runti
 - The structural argument probe accepts only identical values, pairs already proven equal, and congruent heads, spines, closures, sorts and literals; it uses no reduction, η or proof irrelevance.
 - The engine never declares two values equal by a cache entry that was not produced by a successful comparison; probe failures under an exhausted budget are not cached as inequalities.
 
-Arithmetic stays in range without runtime overflow checks: input counts are bounded where they are read (`parse::uint`), store indices are allocated through one checked conversion (`nbe::id`), and every other subtraction is preceded by a comparison that guards it. Recursion deeper than 500,000 engine levels is declined; a level takes about 800 bytes of the 1 GiB worker stacks, and real exports reach about 100,000.
+Runtime overflow checks are off in release: input counts are bounded where they are read (`parse::uint`), store indices are allocated through one checked conversion (`nbe::id`), and subtractions are preceded by guarding comparisons. Range bounds for additions and multiplications in the helper modules (`verified_*.rs`, etc.) remain unproved until the Lean refinement covers them; the Aeneas extraction models wrapping arithmetic directly as wrapping. Recursion deeper than 500,000 engine levels is declined; a level takes about 800 bytes of the 1 GiB worker stacks, and real exports reach about 100,000.
 
 Unsafe axioms and opaque constants, and unsafe or partial definitions, receive closed-syntax, universe-parameter and dependency-scope checks, without typing or reduction. Recursive definitions may refer to themselves in their bodies; their signatures must use preceding declarations. Their original kinds, bodies and safety flags remain available for identity and snapshot read-back. The evaluator rejects their use by safe declarations, and prevents their delta unfolding, so no equation schema that needs to unfold them holds.
 
@@ -142,7 +142,7 @@ For data inductives, a strictly positive accessible constructor operator has a l
 
 Iota on a family whose level may be zero needs more than equality of proposition-valued result types. The runtime checks the normalized constructor application fully and compares the family, universe instances, parameters and indices against the expected major premise. Quotient reductions at source levels that may be zero have an analogous guard. The premise's universe, rather than a proof's normalized constructor universe, controls the guard. These checks are retained by the optimizations; the full semantic case analysis remains to be connected to the executable.
 
-Nat/String literals use their constructor forms. Binary arithmetic is enabled only after the installed definition is checked to satisfy its equation schemas. This avoids assuming equations merely from names such as `Nat.add`. The native right-shift implementation has an unbounded digit/word proof with explicit BigUint API models. The transfer from the checked schemas to the arithmetic equations still needs its proof. No consistency or correctness of the official kernel is assumed to prove those equations.
+Nat/String literals use their constructor forms. Binary arithmetic is enabled only after the installed definition is checked to satisfy its equation schemas. This avoids assuming equations merely from names such as `Nat.add`. The transfer from the checked schemas to the arithmetic equations still needs its proof. No consistency or correctness of the official kernel is assumed to prove those equations.
 
 ## Trust and remaining obligations
 
