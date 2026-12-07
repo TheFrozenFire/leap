@@ -184,7 +184,7 @@ fn kind(code: i32) -> Kind {
 
 /// libuv's message for error `code`.
 pub fn uv_strerror(code: i32) -> String {
-    super::uv::ffi::strerror(code)
+    leap_sys::uv::strerror(code)
 }
 
 /// `lean_crt_to_uv_err`: the libuv error for `errno` value `e`, approximated where libuv has none.

@@ -3135,7 +3135,8 @@ mod tests {
 
     #[test]
     fn task_scheduler_polls_uv_during_blocking_io_with_no_other_fiber() {
-        use crate::prims::uv::{self, UvHandle, ffi::uv_handle_t};
+        use crate::prims::uv::{self, UvHandle};
+        use leap_sys::uv::uv_handle_t;
         use std::sync::mpsc::{Sender, channel};
         use std::time::Duration;
 
@@ -3159,7 +3160,8 @@ mod tests {
 
     #[test]
     fn task_scheduler_can_block_in_a_synchronous_timer_continuation() {
-        use crate::prims::uv::{self, UvHandle, ffi::uv_handle_t};
+        use crate::prims::uv::{self, UvHandle};
+        use leap_sys::uv::uv_handle_t;
         use crate::tasks::{io_map_task, io_wait, new_promise, promise_result_opt, resolve, sleep};
 
         extern "C" fn signal(handle: *mut uv_handle_t) {
@@ -3199,7 +3201,7 @@ mod tests {
         let _event_loop = TASK_UV_TEST.lock().unwrap();
         let mut rt = Rt::new(TestHost);
         // Leave the cached loop clock behind the current time before starting a new sleep.
-        uv::ffi::update_time();
+        leap_sys::uv::update_time();
         std::thread::sleep(Duration::from_millis(40));
         let start = Instant::now();
         crate::tasks::sleep(&mut rt, 25).unwrap();

@@ -2,7 +2,8 @@
 //! receive, an accept, a shutdown) holds a reference to the socket and resolves the promise it returned.
 #![forbid(unsafe_code)]
 use super::addr::{of_sockaddr, to_sockaddr};
-use super::ffi::{Req, SockAddr, UV_CONNECT, UV_EAGAIN, UV_ENOBUFS, UV_EOF, UV_SHUTDOWN, UV_WRITE, Writes, buffers, set_buf, uv_buf_t, uv_handle_t,
+use super::handles::buffers;
+use leap_sys::uv::{Req, SockAddr, UV_CONNECT, UV_EAGAIN, UV_ENOBUFS, UV_EOF, UV_SHUTDOWN, UV_WRITE, Writes, set_buf, uv_buf_t, uv_handle_t,
     uv_req_t, uv_stream_t};
 use super::{Handle, UvHandle, UvState, except_error, except_ok, handle_ref, in_callback, new_handle, ok_value, resolve_with_code, uv_error, uv_fail,
     uv_status};
