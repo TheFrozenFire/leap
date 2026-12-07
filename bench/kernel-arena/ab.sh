@@ -58,6 +58,8 @@ build_pgo() {
     trap 'rm -rf "$pwork"' EXIT
     local profile=$pwork/profile
     RUSTFLAGS="-Ctarget-cpu=native -Cprofile-generate=$profile" cargo build --release --locked --target-dir "$target/pgo-generate"
+    # Drop build-script profiles written during cargo build so only the kernel's training run enters merged.profdata.
+    rm -f "$profile"/*.profraw
     gzip -dc pgo/init-prelude.ndjson.gz > "$pwork/init-prelude.ndjson"
     KERNEL_THREADS=1 "$target/pgo-generate/release/leap-kernel" < "$pwork/init-prelude.ndjson" >/dev/null
     "$profdata" merge -o "$pwork/merged.profdata" "$profile"
