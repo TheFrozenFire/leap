@@ -1,6 +1,10 @@
 # Stateful layer: the field table
 
-This is the table of milestone 2 of the [stateful layer plan](stateful-layer-plan.md): every field of the kernel's input state against every entry point in scope. It is the test that the simulation relation `Rep` is complete: a field without a row, or a cell without a source line, means the relation is not yet fixed. Rust references are to `kernel/src` at `f7b82d7bdb`. A cell was filled by finding every write to the field (assignments, mutating method calls, `&mut` borrows, `mem::take`) and reading the enclosing function; cells marked `?` are not yet read and are listed at the end of their section.
+This is the table of milestone 2 of the [stateful layer plan](stateful-layer-plan.md): every field of the kernel's input state against every entry point in scope. It is the test that the simulation relation `Rep` is complete: a field without a row, or a cell without a source line, means the relation is not yet fixed. Rust references are to `kernel/src` at `f7b82d7bdb`. A cell was filled by finding every write to the field (assignments, mutating method calls, `&mut` borrows, `mem::take`) and reading the enclosing function.
+
+**Status: co-signed by Fable and Astra** (against `kernel/src` at `f7b82d7bdb`, no `?` cells remaining).
+- *Authorship & cross-check:* Fable wrote §§1, 7, 8 and cross-checked §§2–6; Astra wrote §§2–6 and cross-checked §§1, 7, 8.
+- *Depth of cross-check:* every struct's field count was measured against its definition (46 + 149 + 9 = 204 fields across 17 structs) and every lifecycle/entry-point function each row rests on was read (`Input::new`, builders, inspections, `declare`/`install`/`mutual_definitions`, `identical_redeclaration`, `quotient`, `inductive`, `query`, `flush`/`submit_jobs`/`settle_batch`/`recheck`, `checkpoint`/`commit`/`rollback`, `release_checking_memory`, `Environment`, `Terms`/`Storage`/`Universes`, `nbe::Store` resets and worker post-job handling, `ModuleViews`/`OwnerMap`, `Checkpoint`/`CHECKPOINTS`). Individual line numbers in the `Write sites` column of §§2–6 were not all independently re-derived line by line during cross-check.
 
 ## Conventions
 
