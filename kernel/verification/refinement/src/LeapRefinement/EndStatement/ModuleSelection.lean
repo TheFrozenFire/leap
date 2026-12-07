@@ -90,4 +90,19 @@ structure CatalogueAndLedgerAtRoot (C : CaptureData Nat) (S : SectionSource) : P
   catalogue : CatOKM (S.sourcePrefix S.localBlocks.length) S.world
   ledger : S.ledger = (S.sourcePrefix S.localBlocks.length).safeAxioms C
 
+/-- `ExactProductAt` at a writer use: the producing cut is realized in the diagram; the product's bytes encode the
+writer's source `S`; the source's last prefix is the producing slice `slice` (the producing cut's dependency
+installations and local delta in order of production), and each of its prefixes is a cut of the diagram whose world
+is the source's prefix world, the last being the completed world (`PrefixFamily.last`); and the source's catalogue
+and ledger hold at its completed world. -/
+def ExactProductAt {LaterOp : Type → Type} {p : EndPrefix LaterOp} (fullInd : Bool) (C : CaptureData Nat)
+    (O : Origins Nat) (Base : BasePred) (D : TDiagramM) (w : Product p) (cut slice : ModuleCut Nat)
+    (S : SectionSource) : Prop :=
+  ∃ hc : D.inDom cut, CutOKM fullInd C O Base D cut hc ∧
+    EncodesSection w.sectionId w.bytes S ∧
+    S.sourcePrefix S.localBlocks.length = slice ∧
+    (∀ j : Fin (S.localBlocks.length + 1), ∃ hj : D.inDom (S.sourcePrefix j),
+      D.world (S.sourcePrefix j) hj = S.prefixes.atPrefix j) ∧
+    CatalogueAndLedgerAtRoot C S
+
 end Leap.EndStatement
