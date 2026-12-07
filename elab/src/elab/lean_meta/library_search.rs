@@ -217,9 +217,9 @@ impl WellKnown {
 }
 
 /// Cached two-level Stage 1 bucket index + Stage 2 materialized per-query `LazyDiscrTree`s,
-/// attached to `Exts` and keyed by `EnvironmentHeader` pointer identity.
+/// attached to `Exts` and keyed by the retained `EnvironmentHeader` object identity.
 pub(super) struct LibrarySearchCache {
-    header_addr: usize,
+    header: Obj<lean::EnvironmentHeader>,
     module_data_len: usize,
     mod_meta: Vec<ModOrderMeta>,
     root_buckets: FxHashMap<RootKey, Vec<BucketEntry>>,
@@ -235,9 +235,16 @@ pub(super) struct LibrarySearchCache {
 }
 
 impl LibrarySearchCache {
-    fn empty(header_addr: usize, module_data_len: usize) -> Self {
+    /// Release declaration-scoped `LazyDiscrTree`s (whose `LazyEntry`s carry `forallTelescope`
+    /// local contexts and may hold declaration-local `K_EXPR` handles) before `Handles::end_declaration`.
+    /// Preserves the header-scoped Stage 1 bucket index and `imported_star_lemmas` (`Array (Name × DeclMod)`).
+    pub(super) fn clear_query_trees(&mut self) {
+        self.query_trees.clear();
+    }
+
+    fn empty(header: Obj<lean::EnvironmentHeader>, module_data_len: usize) -> Self {
         Self {
-            header_addr,
+            header,
             module_data_len,
             mod_meta: Vec::with_capacity(module_data_len),
             root_buckets: FxHashMap::default(),
@@ -1519,11 +1526,10 @@ fn ensure_stage1<C: Core>(
     rt: &mut Rt<H<C>>,
     header: Ref<'_, lean::EnvironmentHeader>,
 ) -> R<()> {
-    let header_addr = header.addr();
     let module_data = header.module_data();
     let n_mods = module_data.len();
     if let Some(cache) = &rt.host.exts.library_search
-        && cache.header_addr == header_addr
+        && cache.header.borrow().same(header)
         && cache.module_data_len == n_mods
     {
         return Ok(());
@@ -1531,7 +1537,7 @@ fn ensure_stage1<C: Core>(
 
     let is_module_env = header.is_module();
     let eff_modules = header.modules();
-    let mut cache = LibrarySearchCache::empty(header_addr, n_mods);
+    let mut cache = LibrarySearchCache::empty(header.to_owned(), n_mods);
 
     let mut mod_infos: Vec<(Option<(Name, bool)>, bool)> = Vec::with_capacity(n_mods);
     for mod_idx in 0..n_mods {
@@ -2268,6 +2274,7 @@ lean_rt::prim! {
                 cstate,
             )? {
                 Ok(Some((dropped, _))) => {
+                    super::handles::make_lasting(&mut rt.host, dropped.borrow().erase(), Ref::scalar(0))?;
                     if let Some(cache) = &mut rt.host.exts.library_search {
                         cache.imported_star_lemmas = Some(dropped.clone());
                     }
@@ -2412,6 +2419,62 @@ mod tests {
         assert!(!is_blacklisted_native(&names, &wk, priv_n, true, true));
         // Private name with another `_` component: always blacklisted by isInternalNameModuloPrivate
         assert!(is_blacklisted_native(&names, &wk, priv_internal, true, true));
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn forget_terms_clears_query_trees_and_preserves_header_cache() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(
+                crate::env::Store::empty(),
+                crate::env::Env::new(Vec::new()),
+                crate::info::Info::default(),
+            ));
+            elab.m.st.set_checkpoint();
+            let nat = elab.m.st.names.of("Nat");
+            let nat_e = elab.m.st.cnst(nat, &[]);
+            let fv_e = elab.m.st.fvar(1);
+            let app_e = elab.m.st.app(nat_e, fv_e);
+            assert!(!elab.m.st.ex.is_lasting(app_e), "app_e should be a local Expr");
+
+            layer.rt.host.set_test_elab(&mut elab);
+            let rt = &mut layer.rt;
+            let env = super::super::env::environment(rt, Name::ANON).unwrap().into_obj();
+            let header = calls::env_header(rt, env.borrow()).unwrap();
+
+            // Populate a cache with a declaration-scoped query tree, Stage 1 bucket entry, and star lemma.
+            let _local_expr = super::super::handles::term(&mut rt.host, app_e);
+            let mut cache = LibrarySearchCache::empty(header.clone(), 1);
+            cache.root_star.push(BucketEntry::env(0, 7, false));
+            let pre = calls::lazy_discr_pre_empty(rt, Erased).unwrap();
+            let tree = calls::lazy_discr_pre_to_lazy(rt, Erased, pre).unwrap();
+            cache.query_trees.insert(QueryKey::Other, tree);
+            let star_name = super::super::syntax::lean_name_owned(&mut rt.host, nat);
+            let star_entry: Obj<DeclModEntry> = Obj::pair(star_name.clone(), Obj::scalar(0));
+            let stars: Obj<Array<DeclModEntry>> = Obj::array_of([star_entry].into_iter());
+            super::super::handles::make_lasting(&mut rt.host, stars.borrow().erase(), Ref::scalar(0)).unwrap();
+            cache.imported_star_lemmas = Some(stars);
+            rt.host.exts.library_search = Some(cache);
+
+            // Command end: `forget_terms()` runs before `hs.end_declaration()`, releasing query_trees
+            // so no declaration-local `K_EXPR` handle can survive `end_declaration()`.
+            rt.host.exts.forget_terms();
+            rt.host.hs.end_declaration();
+            assert_eq!(rt.host.hs.local_count(), 0);
+            rt.host.hs.collect_lasting();
+
+            let cache = rt.host.exts.library_search.as_ref().expect("header cache preserved");
+            assert!(cache.header.borrow().same(header.borrow()));
+            assert!(cache.query_trees.is_empty(), "query_trees must be cleared on forget_terms");
+            assert_eq!(cache.root_star.len(), 1, "Stage 1 buckets must survive forget_terms");
+            let stars = cache.imported_star_lemmas.as_ref().expect("star lemmas preserved");
+            assert_eq!(stars.borrow().len(), 1);
+            let entry = stars.borrow().get(0).unwrap();
+            assert!(entry.fst().same(star_name.borrow()));
+        }).unwrap().join().unwrap();
     }
 
     #[test]

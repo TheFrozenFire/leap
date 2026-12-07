@@ -1159,6 +1159,7 @@ impl Exts {
         self.module_ir_entries.layer_for_lane();
         self.pending_module_ir.layer_for_lane();
         self.realizations.objects_mut().layer_for_lane();
+        std::mem::forget(self.library_search.take());
     }
 
     fn has_unresolved_ir_unknown(&self) -> bool {
@@ -1339,6 +1340,9 @@ impl Exts {
         self.pinned_catch_ups.clear();
         self.checked_env = None;
         self.find_memo.clear();
+        if let Some(cache) = &mut self.library_search {
+            cache.clear_query_trees();
+        }
         for (_, (_, o)) in self.consts.drain() { dec(o); }
         // A view only the table holds is out of Lean code's reach.
         self.async_views.retain(|v| unsafe { ref_count(v.0) } > 1);
@@ -5982,6 +5986,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     rt.host.exts.added_at.retain_modules(loads);
     rt.host.exts.preliminary_consts.clear();
     rt.host.exts.diagnostic_env = None;
+    rt.host.exts.library_search = None;
     let (visible, project, missing) = view_modules(rt, view);
     rt.host.exts.module_error = missing;
     let same_order = rt.host.exts.order.len() == order.len() && rt.host.exts.order.iter().zip(order).all(|((id, private), (name, other))| {
