@@ -706,7 +706,6 @@ impl LspBase {
         lean_meta::freeze_import_layers();
         lean_meta::build_image_caches(&mut cx.e);
         cx.e.m.info.prepare_for_fork(&cx.e.m.st.names);
-        lean_meta::note_file_mappings();
         {
             let key = crate::artifact::hex(&self.base_key);
             let persisted = lean_meta::load_persisted_learned(&key);
@@ -814,6 +813,7 @@ impl LspBase {
         crate::instr::after_fork();
         lean_rt::obj::after_fork();
         crate::elab::allocator_after_fork();
+        lean_meta::note_inherited_images();
         let cx = &mut self.cx;
         cx.e.m.info.layer_for_lane();
         cx.e.m.xcache.freeze_for_lane();
