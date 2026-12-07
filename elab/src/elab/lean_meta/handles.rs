@@ -442,10 +442,27 @@ impl Handles {
         self.applications = None;
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         crate::shared::clear_set(&mut self.local_durable);
+        // Drop host tables that may hold references to local handles before retiring them.
+        self.release_conversions();
+        crate::shared::clear_map(&mut self.conv);
+        crate::shared::clear_vec(&mut self.conv_held);
+        self.fvar_decl.clear();
+        crate::shared::clear_map(&mut self.fvar_decl);
         // A dead handle's fields go once nothing else holds it: native code asks the host, which reports it dead.
-        for mut entry in self.local_entries.drain(..).flatten() {
+        // Drain in reverse creation order so parents release their child handles first, then settle any remaining
+        // intra-declaration parent->child chains before retaining genuinely escaped handles in `self.retired`.
+        let mut still_live = Vec::new();
+        for mut entry in self.local_entries.drain(..).rev().flatten() {
             entry.retire(K_DEAD);
-            if !entry.is_unused() { self.retired.push(entry); }
+            if !entry.is_unused() { still_live.push(entry); }
+        }
+        while !still_live.is_empty() {
+            let before = still_live.len();
+            still_live.retain(|entry| !entry.is_unused());
+            if still_live.len() == before { break; }
+        }
+        if !still_live.is_empty() {
+            self.retired.extend(still_live);
         }
         self.sweep_retired();
         crate::shared::clear_map(&mut self.local);
@@ -454,15 +471,10 @@ impl Handles {
         crate::shared::clear_vec(&mut self.local_entries);
         crate::shared::clear_vec(&mut self.free_slots);
         self.until_collection = 0;
-        self.release_conversions();
-        crate::shared::clear_map(&mut self.conv);
-        crate::shared::clear_vec(&mut self.conv_held);
         crate::shared::clear_map(&mut self.fvar_name);
         crate::shared::clear_map(&mut self.fvar_of);
         crate::shared::clear_map(&mut self.fvar_alts);
         self.alts_generation = next_alts_generation();
-        self.fvar_decl.clear();
-        crate::shared::clear_map(&mut self.fvar_decl);
         crate::shared::clear_map(&mut self.mvar_name);
         crate::shared::clear_map(&mut self.metavariable_names.exprs);
         self.rebound_names = false;
@@ -599,9 +611,13 @@ impl Handles {
         if self.retired.len() < self.retired_live.saturating_mul(2).max(4096) { return; }
         self.release_retired();
     }
-    /// Release the retired handles nothing holds any more.
+    /// Release the retired handles nothing holds any more, looping until cascading field drops settle.
     fn release_retired(&mut self) {
-        self.retired.retain(|entry| !entry.is_unused());
+        while !self.retired.is_empty() {
+            let before = self.retired.len();
+            self.retired.retain(|entry| !entry.is_unused());
+            if self.retired.len() == before { break; }
+        }
         self.retired_live = self.retired.len();
     }
     fn allocation(&mut self) {
@@ -616,6 +632,7 @@ impl Handles {
     pub(super) fn collect_lasting(&mut self) {
         self.applications = None;
         let _meter = super::meters::enter(super::meters::Kind::Terms);
+        self.release_retired();
         // The declaration's ids of terms made lasting (`make_lasting`) still find their handles.
         let pinned: FxHashSet<usize> = self.local.values().chain(self.local_lv.values()).copied().filter(|&d| d & LOCAL == 0).collect();
         let unused = |entry: &Option<ExternalEntry>| entry.as_ref().is_some_and(ExternalEntry::is_unused);

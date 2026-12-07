@@ -4001,13 +4001,14 @@ pub fn forget_terms<C: Core>() {
         } else {
             m.rt.host.exts.forget_terms();
         }
-        m.rt.host.hs.end_declaration();
         m.rt.host.sync.end_declaration();
         m.rt.host.frozen_mctxs.forget_tactics();
         m.rt.host.info_projection = None;
         m.rt.host.info_history = Default::default();
         m.rt.host.term_states.clear();
         m.rt.host.macro_stacks.clear();
+        // Retire declaration handles after all host tables above have released their references.
+        m.rt.host.hs.end_declaration();
     }
 }
 

@@ -6002,8 +6002,8 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     if let Some(paths) = &mut rt.host.exts.imported_paths { paths.release_unused(); }
     rt.host.exts.forget_terms();
     if super::file_build() {
-        rt.host.hs.collect_lasting();
         rt.host.exts.realizations.end_module();
+        rt.host.hs.collect_lasting();
     }
 }
 
