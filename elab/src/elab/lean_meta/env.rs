@@ -2213,12 +2213,12 @@ fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> O {
     }
     h.elab_held();
     let o = match h.elab_ref().m.env().unmaterialized_source(i) {
-        // Not decoded yet: the record with its type; a definition's or opaque's value a lazy root
-        // ([`super::lazy_value`]), an axiom form without its value.
+        // Not decoded yet: the record's header with both its type and any definition/opaque value as lazy roots
+        // ([`super::lazy_value`]), so scans that reject a constant never decode its type expression.
         Some(source) => {
-            let (c, node) = { let e = &h.elab_ref().m; e.env().decode_typed_shell(e.st_ref(), source) };
+            let (c, ty_node, node) = { let e = &h.elab_ref().m; e.env().decode_lazy_shell(e.st_ref(), source) };
             let c = if axiom { c.exported_axiom() } else { c };
-            let ty = expr(h, c.ty).into_raw();
+            let ty = super::lazy_value::make(h, (source.0, ty_node), super::lazy_value::TYPE).into_raw();
             let value = match node {
                 _ if axiom => None,
                 Some(node) => {

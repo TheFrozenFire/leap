@@ -1097,6 +1097,9 @@ pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
 /// `case` on a handle.
 #[inline]
 pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<usize> {
+    if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
+        return Ok(expr_tag(rt.elab().m.st_ref().get(e)));
+    }
     // A lazy value root: Lean's own `Expr` of its value.
     let o = super::lazy_value::resolve(rt, o)?;
     if !o.is_external() { return Ok(o.tag() as usize); }
@@ -1113,14 +1116,23 @@ pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<usize> {
 #[inline]
 pub fn proj<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize) -> R<Ref<'a>> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
-    let o = super::lazy_value::resolve(rt, o)?;
-    if !o.is_external() { return Ok(o.field(i)); }
-    let (k, d) = live(o)?;
+    let _holder;
+    let (target, k, d) = if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
+        // `e` is persisted, so `term` retains it in `lasting_ex` for the lifetime of `Handles`.
+        _holder = term(&mut rt.host, e);
+        let (_, d) = live(_holder.borrow().erase())?;
+        (_holder.borrow().erase(), K_EXPR, d)
+    } else {
+        let o = super::lazy_value::resolve(rt, o)?;
+        if !o.is_external() { return Ok(o.field(i)); }
+        let (k, d) = live(o)?;
+        (o, k, d)
+    };
     if (k == K_EXPR || k == K_LEVEL) && i < 4 {
         let field = rt.host.hs.slot(d).fields[i];
         if field != 0 { return Ok(unsafe { Ref::from_raw(field as O) }); }
     }
-    proj_uncached(rt, o, i, k, d).map(|r| unsafe { Ref::from_raw(r) })
+    proj_uncached(rt, target, i, k, d).map(|r| unsafe { Ref::from_raw(r) })
 }
 
 /// Materialize a handle field, including the constants map's current-module projection.
@@ -1246,7 +1258,11 @@ pub(super) fn literal<C: Core>(h: &mut MetaHost<C>, e: Expr, n: E) -> Obj {
 
 /// `sproj[n, off]` on a handle: the cached `data` (offset 0), a binder's `BinderInfo` or a let's `nonDep`
 /// (offset 8).
-pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, _n: usize, off: usize) -> R<u64> {
+pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, n: usize, off: usize) -> R<u64> {
+    if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
+        let handle = term(&mut rt.host, e);
+        return sproj(rt, handle.borrow().erase(), n, off);
+    }
     let o = super::lazy_value::resolve(rt, o)?;
     if !o.is_external() {
         let n = o.num_objs();
@@ -1275,7 +1291,7 @@ pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, _n: usize, off: usize) -
 /// of the store spine's head (matching its `proj` chain); for a lazy value root, by walking its projections so a
 /// non-application keeps `o`'s own identity and an application returns its projected head.
 pub fn app_fn<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, mdata: bool) -> R<Obj> {
-    if matches!(kind_of(o), Some((K_EXPR, _))) {
+    if matches!(kind_of(o), Some((K_EXPR, _))) || super::lazy_value::is_type(o) {
         let (head, n) = app_spine(rt, o, mdata)?;
         return Ok(if n == 0 && !mdata { o.to_owned() } else { expr(&mut rt.host, head) });
     }
@@ -1312,6 +1328,10 @@ pub fn app_spine<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, mdata: bool) -> R<(E
 
 /// Variable flags and the loose bound variable range in Lean's `Expr.data` layout, without its hash.
 pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
+    if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
+        let info = rt.elab().m.st_ref().ex.properties(e);
+        return Ok(((info.flags() & 15) as u64) << 40 | (info.lbr() as u64) << 44);
+    }
     let o = super::lazy_value::resolve(rt, o)?;
     if !o.is_external() {
         return Ok(o.scalar_field::<u64>(o.num_objs(), 0) & (u64::MAX << 40));
@@ -1325,6 +1345,9 @@ pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
 
 /// The loose bound variable range, read from the representation that already holds the expression.
 pub fn expr_range<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u32> {
+    if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
+        return Ok(rt.elab().m.st_ref().ex.properties(e).lbr());
+    }
     let o = super::lazy_value::resolve(rt, o)?;
     if !o.is_external() {
         return Ok((o.scalar_field::<u64>(o.num_objs(), 0) >> 44) as u32);
@@ -1337,6 +1360,10 @@ pub fn expr_range<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u32> {
 
 /// Lean's `Expr.data` of a term, a handle or one of Lean's objects.
 pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
+    if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
+        let handle = term(&mut rt.host, e);
+        return expr_data(rt, handle.borrow().erase());
+    }
     let o = super::lazy_value::resolve(rt, o)?;
     if !o.is_external() {
         return Ok(o.scalar_field::<u64>(o.num_objs(), 0));
@@ -1379,6 +1406,10 @@ pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
 /// be handles still.
 pub fn native_term<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<Obj> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
+    if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
+        let handle = term(&mut rt.host, e);
+        return native_term(rt, handle.borrow().erase());
+    }
     let o = super::lazy_value::resolve(rt, o)?;
     if !o.is_external() { return Ok(o.to_owned()); }
     let (k, _) = live(o)?;
@@ -1594,10 +1625,11 @@ fn remap_external_level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Level {
     r
 }
 
-/// The store term of `o` if `o` is already a live `K_EXPR` handle, without interning plain Lean `Expr`s.
+/// The store term of `o` if `o` is a live `K_EXPR` handle or lazy expression root, without interning plain Lean `Expr`s.
 #[inline]
 pub fn expr_handle<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Option<Expr>> {
     if !o.is_external() { return Ok(None); }
+    if let Some(e) = super::lazy_value::term(h, o) { return Ok(Some(e)); }
     let (k, d) = live(o)?;
     Ok((k == K_EXPR).then(|| Expr(h.hs.slot(d).id)))
 }
