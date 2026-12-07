@@ -3669,7 +3669,7 @@ impl<C: Core> Elab<C> {
     /// term first reduced by `DiscrTree.reduce` under the configuration `{ transparency := .reducible, iota := false,
     /// proj := .no }`. That configuration replaces simp's, so whnf has Lean's defaults otherwise: it unfolds let
     /// variables (`zetaDelta`), `let`s and beta-redexes, with structure eta.
-    pub(super) fn ac_lt(&mut self, a: Expr, b: Expr) -> R<bool> {
+    pub(crate) fn ac_lt(&mut self, a: Expr, b: Expr) -> R<bool> {
         let t = self.m.transparency();
         self.m.set_transparency(T::Reducible);
         let cfg = *self.m.cfg_mut();

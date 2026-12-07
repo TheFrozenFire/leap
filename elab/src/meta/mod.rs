@@ -1022,7 +1022,8 @@ pub struct Heartbeats {
     pub core_init: u64,
     pub synth_init: Option<u64>,
     pub timeout: Option<Timeout>,
-    /// The thread's units (`units::total`) the count has taken in, and what is left of them below a heartbeat.
+    /// The thread's units at their costs (`units::cost`, in thousandths of an allocation) the count has taken in, and
+    /// what is left of them below a heartbeat.
     units: u64,
     remainder: u64,
 }
@@ -2621,6 +2622,20 @@ impl Meta {
         }
         self.fvars[x as usize].name
     }
+    /// [`Meta::local_name`] of each of `xs` in `c`, by one walk of `c`.
+    pub fn local_names(&self, c: Ctx, xs: &[u32]) -> Vec<Name> {
+        let mut pending: FxHashSet<u32> = xs.iter().copied().filter(|&x| self.fvars[x as usize].home != c).collect();
+        let mut found = FxHashMap::default();
+        let mut n = c;
+        while n.0 != 0 && !pending.is_empty() {
+            let node = self.ctx_nodes[n.0 as usize];
+            if pending.remove(&node.fvar) {
+                found.insert(node.fvar, node.name);
+            }
+            n = node.prev;
+        }
+        xs.iter().map(|&x| found.get(&x).copied().unwrap_or(self.fvars[x as usize].name)).collect()
+    }
     /// The last declaration of a nonempty context and its persistent prefix.
     pub fn ctx_tail(&self, c: Ctx) -> Option<(Ctx, u32)> {
         if c.0 == 0 { return None; }
@@ -3251,7 +3266,7 @@ impl Meta {
             mvars_to_abstract: Vec::new(),
             cfg: self.cfg,
             opts: self.opts,
-            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, units: crate::units::total(), remainder: 0 },
+            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, units: crate::units::cost(), remainder: 0 },
             defeq_depth: self.defeq_depth,
             recursion_depth: self.recursion_depth,
             qdepth: self.qdepth,

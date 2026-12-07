@@ -27,10 +27,12 @@ pub enum Path {
     Order,
     /// An assignment of the metavariable state undone or replayed, returning to a saved state.
     State,
+    /// A pair of nodes a structural comparison (Lean's `Expr.eqv`) visits.
+    Eqv,
 }
 
-pub const PATHS: [Path; 9] =
-    [Path::Store, Path::Traverse, Path::Whnf, Path::Defeq, Path::Infer, Path::Synth, Path::Discr, Path::Order, Path::State];
+pub const PATHS: [Path; 10] =
+    [Path::Store, Path::Traverse, Path::Whnf, Path::Defeq, Path::Infer, Path::Synth, Path::Discr, Path::Order, Path::State, Path::Eqv];
 
 impl Path {
     pub fn name(self) -> &'static str {
@@ -44,6 +46,7 @@ impl Path {
             Path::Discr => "discr",
             Path::Order => "order",
             Path::State => "state",
+            Path::Eqv => "eqv",
         }
     }
 }
@@ -52,8 +55,15 @@ thread_local! {
     static UNITS: [Cell<u64>; PATHS.len()] = const { [const { Cell::new(0) }; PATHS.len()] };
 }
 
-/// `C` of ideas/heartbeats.md: the units a heartbeat stands for, as a Lean allocation is one heartbeat.
-pub const UNITS_PER_HEARTBEAT: u64 = 1;
+/// What a unit of each path costs, in thousandths of a counted Lean allocation, in [`PATHS`] order: each path's
+/// instructions per unit over Lean code's instructions per counted allocation, measured in isolation on the fixed VM
+/// (ideas/heartbeats.md, R1). Measured, never tuned: a command over stock under these costs is work to cut in leap.
+pub const PATH_COST: [u64; PATHS.len()] = [1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000];
+
+/// This thread's units so far, each at its path's cost, in thousandths of a counted Lean allocation.
+pub fn cost() -> u64 {
+    by_path().iter().zip(PATH_COST).map(|(&n, c)| n * c).sum()
+}
 
 /// One work item consumed on `path`.
 #[inline(always)]

@@ -384,9 +384,10 @@ fn state_units_grow_with_the_assignments_a_restore_undoes() {
     }
 }
 
-/// R1 of ideas/heartbeats.md, measured in isolation: each path's instructions per unit on its G4 case, at a size where
-/// the case's setup is small beside it. Prints a row per case: the instructions it retired, the units it counted on its
-/// own path and on all paths, and the ratios. Run with `--ignored --nocapture` on the fixed VM.
+/// R1 of ideas/heartbeats.md, measured in isolation: each path's instructions per unit on its G4 case, at two sizes to
+/// show it does not grow with the case. A case's instructions less the other paths' units at their costs (measured by
+/// the cases before it) are its path's own; its cost is its own instructions per unit of its path. Prints a row per case
+/// and a `cost` row per path, at the larger size. Run with `--ignored --nocapture` on the fixed VM.
 #[test]
 #[ignore]
 fn r1_instructions_per_unit_by_path() {
@@ -395,58 +396,133 @@ fn r1_instructions_per_unit_by_path() {
 }
 
 fn r1_cases() {
-    fn row(name: &str, path: Path, f: impl FnOnce()) {
+    // The cases' terms are deeper than the default recursion limit.
+    fn deep() -> Meta {
+        let mut m = meta();
+        m.opts.max_rec_depth = u32::MAX;
+        m
+    }
+    type Case = Box<dyn FnOnce()>;
+    fn row(cost: &[Option<f64>], path: Path, n: u32, setup: &mut dyn FnMut(u32) -> Case) -> f64 {
+        let run = setup(n);
         let (i0, u0) = (crate::instr::count(), by_path());
-        f();
+        run();
         let instructions = crate::instr::count() - i0;
-        let own = since(u0, path);
-        let all: u64 = crate::units::PATHS.iter().map(|&p| since(u0, p)).sum();
-        println!("r1 {name:10} instructions {instructions:12} units {own:10} all-path units {all:10} per own unit {:9.1} per unit {:9.1}",
-            instructions as f64 / own.max(1) as f64, instructions as f64 / all.max(1) as f64);
+        let mut own = instructions as f64;
+        for &p in crate::units::PATHS.iter().filter(|&&p| p != path) {
+            let units = since(u0, p);
+            if units > 0 {
+                own -= units as f64 * cost[p as usize].unwrap_or_else(|| panic!("{}: {} is measured later", path.name(), p.name()));
+            }
+        }
+        let units = since(u0, path);
+        let per_unit = own / units as f64;
+        println!("r1 {:8} {n:7} instructions {instructions:12} units {units:9} own per unit {per_unit:9.1}", path.name());
+        per_unit
     }
+    let mut cost = [None::<f64>; crate::units::PATHS.len()];
+    let mut measure = |path: Path, sizes: [u32; 2], setup: &mut dyn FnMut(u32) -> Case| {
+        row(&cost, path, sizes[0], setup);
+        cost[path as usize] = Some(row(&cost, path, sizes[1], setup));
+    };
     // Store: making new nodes, then looking up the same nodes again.
-    let mut m = meta();
-    let x = m.st.nat_lit(0);
-    spine(&mut m, 10, x);
-    row("store-make", Path::Store, || { spine(&mut m, 200_000, x); });
-    row("store-hit", Path::Store, || { spine(&mut m, 200_000, x); });
+    measure(Path::Store, [20_000, 200_000], &mut |n| {
+        let mut m = deep();
+        let x = m.st.nat_lit(0);
+        Box::new(move || {
+            spine(&mut m, n, x);
+            spine(&mut m, n, x);
+        })
+    });
     // Traverse: instantiating a deep open term.
-    let mut m = meta();
-    let (v, bvar) = (m.st.nat_lit(5), m.st.bvar(0));
-    let open = spine(&mut m, 50_000, bvar);
-    row("traverse", Path::Traverse, || { m.st.instantiate1(open, v); });
+    measure(Path::Traverse, [5_000, 50_000], &mut |n| {
+        let mut m = deep();
+        let (v, bvar) = (m.st.nat_lit(5), m.st.bvar(0));
+        let open = spine(&mut m, n, bvar);
+        Box::new(move || {
+            m.st.instantiate1(open, v);
+        })
+    });
+    // Eqv: two equal deep spines that are distinct terms, as their binder names differ at the bottom.
+    measure(Path::Eqv, [5_000, 50_000], &mut |n| {
+        let mut m = deep();
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let (x, y) = (m.n("x"), m.n("y"));
+        let body = m.st.bvar(0);
+        let (a, b) = (m.st.lam(x, BI::Default, nat, body), m.st.lam(y, BI::Default, nat, body));
+        let (a, b) = (spine(&mut m, n, a), spine(&mut m, n, b));
+        Box::new(move || assert!(super::defeq::eqv(&m.st, a, b)))
+    });
     // Whnf: a chain of reducible definitions.
-    let mut m = meta();
-    let top = definition_chain(&mut m, 20_000);
-    row("whnf", Path::Whnf, || { m.whnf(top).unwrap(); });
-    // Defeq: two spines equal only once a definition at the bottom unfolds.
-    let mut m = meta();
-    let unfolds = definition_chain(&mut m, 1);
-    let (a, zero) = (spine(&mut m, 5_000, unfolds), m.st.nat_lit(0));
-    let b = spine(&mut m, 5_000, zero);
-    row("defeq", Path::Defeq, || { assert!(m.is_def_eq(a, b).unwrap()); });
+    measure(Path::Whnf, [2_000, 20_000], &mut |n| {
+        let mut m = deep();
+        let top = definition_chain(&mut m, n);
+        Box::new(move || {
+            m.whnf(top).unwrap();
+        })
+    });
     // Infer: a deep lambda telescope.
-    let mut m = meta();
-    let e = lambdas(&mut m, 5_000, "x");
-    row("infer", Path::Infer, || { m.infer(e).unwrap(); });
-    // Synth: a chain of local instances.
-    let mut m = meta();
-    let goal = instance_chain(&mut m, 300);
-    row("synth", Path::Synth, || { assert!(m.synth_instance(goal).unwrap().is_some()); });
+    measure(Path::Infer, [500, 5_000], &mut |n| {
+        let mut m = deep();
+        let e = lambdas(&mut m, n, "x");
+        Box::new(move || {
+            m.infer(e).unwrap();
+        })
+    });
+    // Defeq: two spines whose every level differs in an argument equal once a definition unfolds, so that a level's
+    // structural comparison stops at once.
+    measure(Path::Defeq, [1_000, 10_000], &mut |n| {
+        let mut m = deep();
+        let unfolds = definition_chain(&mut m, 1);
+        let zero = m.st.nat_lit(0);
+        spine(&mut m, 0, zero);
+        let f = m.n("f");
+        let f = m.st.cnst(f, &[]);
+        let (a, b) = (0..n).fold((zero, zero), |(a, b), _| (m.st.apps(f, &[unfolds, a]), m.st.apps(f, &[zero, b])));
+        Box::new(move || assert!(m.is_def_eq(a, b).unwrap()))
+    });
     // Discr: the key of a deep term, as an insertion computes it.
-    let mut m = meta();
-    let x = m.st.nat_lit(1);
-    let e = spine(&mut m, 5_000, x);
-    row("discr", Path::Discr, || { m.dt_path(e).unwrap(); });
+    measure(Path::Discr, [500, 5_000], &mut |n| {
+        let mut m = deep();
+        let x = m.st.nat_lit(1);
+        let e = spine(&mut m, n, x);
+        Box::new(move || {
+            m.dt_path(e).unwrap();
+        })
+    });
     // State: undoing assignments.
-    let mut m = meta();
-    let nat = m.st.cnst(m.k.nat, &[]);
-    let saved = m.save();
-    let zero = m.st.nat_lit(0);
-    for _ in 0..100_000 {
-        let x = m.new_mvar(nat, MKind::Natural);
-        let E::MVar(i) = m.st.get(x) else { unreachable!() };
-        m.assign(i, zero);
+    measure(Path::State, [10_000, 100_000], &mut |n| {
+        let mut m = deep();
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let saved = m.save();
+        let zero = m.st.nat_lit(0);
+        for _ in 0..n {
+            let x = m.new_mvar(nat, MKind::Natural);
+            let E::MVar(i) = m.st.get(x) else { unreachable!() };
+            m.assign(i, zero);
+        }
+        Box::new(move || m.restore(saved))
+    });
+    // Order: the term order between two spines that differ at the bottom, which takes steps exponential in their depth.
+    measure(Path::Order, [6, 9], &mut |n| {
+        let mut m = deep();
+        m.opts.max_heartbeats = 0;
+        let (one, two) = (m.st.nat_lit(1), m.st.nat_lit(2));
+        let (a, b) = (spine(&mut m, n, one), spine(&mut m, n, two));
+        let mut el = crate::elab::Elab::new(m);
+        Box::new(move || {
+            el.ac_lt(a, b).unwrap();
+        })
+    });
+    // Synth: a chain of local instances.
+    measure(Path::Synth, [20, 100], &mut |n| {
+        let mut m = deep();
+        let goal = instance_chain(&mut m, n);
+        Box::new(move || assert!(m.synth_instance(goal).unwrap().is_some()))
+    });
+    for p in crate::units::PATHS {
+        if let Some(c) = cost[p as usize] {
+            println!("r1 cost {:8} {c:9.1}", p.name());
+        }
     }
-    row("state", Path::State, || m.restore(saved));
 }

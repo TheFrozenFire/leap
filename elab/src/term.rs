@@ -301,7 +301,8 @@ impl Store {
         self.expr_equal(a, b, false)
     }
 
-    /// Compare the Lean expressions, including binder names and annotations when requested.
+    /// Compare the Lean expressions, including binder names and annotations when requested. Each pair of nodes it visits
+    /// is a unit.
     pub(crate) fn expr_equal(&self, a: Expr, b: Expr, binders: bool) -> bool {
         if a == b {
             return true;
@@ -310,7 +311,11 @@ impl Store {
         let mut seen = FxHashSet::default();
         todo.push((a, b));
         while let Some((a, b)) = todo.pop() {
-            if a == b || !seen.insert((a, b)) {
+            if a == b {
+                continue;
+            }
+            crate::units::unit(crate::units::Path::Eqv);
+            if !seen.insert((a, b)) {
                 continue;
             }
             match (self.get(a), self.get(b)) {

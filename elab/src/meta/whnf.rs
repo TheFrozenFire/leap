@@ -1556,14 +1556,14 @@ impl Meta {
         true
     }
 
-    /// `IO.getNumHeartbeats`: the meta layer's Lean allocations and the engine's native work units, `C` units a
-    /// heartbeat (ideas/heartbeats.md, rules 2 and 3).
+    /// `IO.getNumHeartbeats`: the meta layer's Lean allocations and the engine's native work units, each at its
+    /// path's measured cost in allocations (`units::PATH_COST`; ideas/heartbeats.md, rules 2 and 3).
     pub fn heartbeats(&mut self) -> u64 {
-        let u = crate::units::total();
+        let u = crate::units::cost();
         if u > self.hb.units {
             let n = u - self.hb.units + self.hb.remainder;
-            lean_rt::obj::add_heartbeats(n / crate::units::UNITS_PER_HEARTBEAT);
-            self.hb.remainder = n % crate::units::UNITS_PER_HEARTBEAT;
+            lean_rt::obj::add_heartbeats(n / 1000);
+            self.hb.remainder = n % 1000;
         }
         self.hb.units = u;
         lean_rt::obj::heartbeats()
@@ -1580,7 +1580,7 @@ impl Meta {
     pub fn import_work_end(&mut self, mark: super::ImportMark) {
         lean_rt::obj::set_heartbeats(mark.beats);
         crate::units::restore(mark.units);
-        self.hb.units = crate::units::total();
+        self.hb.units = crate::units::cost();
     }
 
     /// A command's budget starts (`Core.Context.initHeartbeats`, also `withCurrHeartbeats`).
@@ -1591,13 +1591,13 @@ impl Meta {
 
     pub fn enter_task_heartbeats(&mut self) -> super::Heartbeats {
         self.heartbeats();
-        std::mem::replace(&mut self.hb, super::Heartbeats { units: crate::units::total(), ..Default::default() })
+        std::mem::replace(&mut self.hb, super::Heartbeats { units: crate::units::cost(), ..Default::default() })
     }
 
     pub fn leave_task_heartbeats(&mut self, mut saved: super::Heartbeats) {
         // The task's allocations and native units belong to its counter.
         self.heartbeats();
-        saved.units = crate::units::total();
+        saved.units = crate::units::cost();
         self.hb = saved;
     }
 

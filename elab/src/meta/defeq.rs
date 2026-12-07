@@ -3043,8 +3043,9 @@ mod tests {
 }
 
 /// Lean's `Expr.eqv`, which `==` on terms is: structural equality up to binder names and binder infos. Most pairs
-/// differ near the root, which a walk of a few nodes settles; a larger one compares shared subterms once.
-fn eqv(st: &crate::env::Store, a: Expr, b: Expr) -> bool {
+/// differ near the root, which a walk of a few nodes settles; a larger one compares shared subterms once. Each pair of
+/// nodes it visits is a unit, as the walk is as long as the terms are deep.
+pub(super) fn eqv(st: &crate::env::Store, a: Expr, b: Expr) -> bool {
     if a == b {
         return true;
     }
@@ -3064,6 +3065,7 @@ fn eqv_small(st: &crate::env::Store, a: Expr, b: Expr, budget: &mut u32) -> Opti
         return None;
     }
     *budget -= 1;
+    crate::units::unit(crate::units::Path::Eqv);
     Some(match (st.get(a), st.get(b)) {
         (E::App(f, x), E::App(g, y)) => eqv_small(st, f, g, budget)? && eqv_small(st, x, y, budget)?,
         (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => {
@@ -3080,7 +3082,11 @@ fn eqv_small(st: &crate::env::Store, a: Expr, b: Expr, budget: &mut u32) -> Opti
 
 /// `eqv` below the first node, each pair of shared subterms compared once.
 fn eqv_go(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
-    if a == b || !seen.insert((a, b)) {
+    if a == b {
+        return true;
+    }
+    crate::units::unit(crate::units::Path::Eqv);
+    if !seen.insert((a, b)) {
         return true;
     }
     match (st.get(a), st.get(b)) {
