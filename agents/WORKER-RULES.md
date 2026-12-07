@@ -41,6 +41,8 @@ Your own stream (from the orchestrator) says which of these you're driving. Spee
 
 Every worker has a Boat VM of its own (see the boat skill). Develop directly on it over `boat ssh`: keep your checkout there, edit, build, test and commit on the VM, and push your branch to origin. Run anything long as a systemd unit (`systemd-run --user --unit=NAME …`) so a dropped ssh or a 2-hour shell limit doesn't kill it. Toolchains and data live under `/home/agent`: run with `HOME=/home/agent`. Fetch newer shared data from the host (`~/code/leap-scratch/generations/N`) when you need it. Keep the VM under 100 GB used so it can stop when idle: delete an experiment's checkout and build output once you've read its result. Ask the orchestrator for a new or bigger VM.
 
+When a unit you started on your VM with `systemd-run --user` ends, an event lands in your inbox (`kind: unit`: its state, exit status and journal tail) and your webhook task wakes you, as for a submitted job. The thread it wakes is the last one that ran remote-run with that VM as `REMOTE_VM` (`vms.tsv`'s third column).
+
 `~/code/leap-scratch/remote/vms.tsv` lists every VM outside the pool with its owner: yours is the one with your name.
 
 ## Pool VMs
