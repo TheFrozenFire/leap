@@ -645,7 +645,6 @@ impl<T: ExternalKind> Obj<External<T>> {
 impl<'a, U> Ref<'a, U> {
     /// The value as an external object of `T`'s kind, if it is one.
     #[inline(always)]
-    #[inline(always)]
     pub fn external<T: ExternalKind>(self) -> Option<Ref<'a, External<T>>> {
         let (kind, _) = self.erase().external_word()?;
         // SAFETY: an external object whose kind word matches `T::KIND`.
