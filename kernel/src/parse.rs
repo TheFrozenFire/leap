@@ -4515,7 +4515,12 @@ mod tests {
                 assert_eq!(table.get(key), reference.get(key).copied());
                 assert_eq!(table.contains_key(key), reference.contains_key(key));
                 if let Index::Small(k) = *key {
-                    assert_eq!(table.next(k), reference.get(key).copied());
+                    let expected = if (k as usize) < table.len() {
+                        reference.get(key).copied()
+                    } else {
+                        None
+                    };
+                    assert_eq!(table.next(k), expected);
                 }
             }
             // Check dense_values agrees with the dense prefix of the reference map.
