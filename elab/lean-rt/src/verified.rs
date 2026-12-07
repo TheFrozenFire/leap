@@ -264,6 +264,7 @@ pub enum Ctor {
 
 impl Ctor {
     /// The value `o` of a verified image, as a constructor's.
+    #[inline(always)]
     pub fn of(o: O) -> Ctor {
         if crate::obj::is_scalar(o) { return Ctor::Scalar(crate::obj::unbx(o)); }
         // SAFETY: a verified image's pointers are to whole objects of it.
@@ -290,42 +291,50 @@ pub trait Shape {
 }
 
 /// The values still to check, each with its type's check, and those checked (a value shared by several holders, at
-/// one type, is checked once).
+/// one type, is checked once). `None` when checking the outermost object alone ([`Shapes::outermost`]): 8 bytes, no
+/// stack work or drop glue.
 #[derive(Default)]
 pub struct Shapes {
+    inner: Option<Box<ShapesInner>>,
+}
+
+#[derive(Default)]
+struct ShapesInner {
     todo: Vec<(O, fn(O, &mut Shapes) -> Result<(), String>)>,
     seen: rustc_hash::FxHashSet<(usize, usize)>,
-    /// Checking the outermost object alone ([`Shapes::outermost`]): nothing held is queued.
-    outermost: bool,
 }
 
 impl Shapes {
     /// Queue object field `i` of the checked constructor `o` for a check as a `T`.
-    #[inline]
+    #[inline(always)]
     pub fn push<T: Shape>(&mut self, o: O, i: usize) {
-        if self.outermost { return; }
+        if self.inner.is_none() { return; }
         // SAFETY: `o` is a constructor checked to hold more than `i` object fields.
         let f = unsafe { *crate::obj::ctor_objs(o).add(i) };
         self.queue::<T>(f);
     }
 
+    #[cold]
     fn queue<T: Shape>(&mut self, f: O) {
-        if self.outermost { return; }
+        let Some(inner) = self.inner.as_deref_mut() else { return; };
         let check = T::shape as fn(O, &mut Shapes) -> Result<(), String>;
-        if self.seen.insert((f as usize, check as usize)) { self.todo.push((f, check)); }
+        if inner.seen.insert((f as usize, check as usize)) { inner.todo.push((f, check)); }
     }
 
     /// Check that the value `o` is a `T` in its outermost object, what it holds unchecked.
+    #[inline(always)]
     pub(crate) fn outermost<T: Shape>(o: O) -> Result<(), String> {
-        T::shape(o, &mut Shapes { outermost: true, ..Shapes::default() })
+        T::shape(o, &mut Shapes { inner: None })
     }
 
     /// Check that the value `o` of a verified image is a `T`, and so are the values it holds, as far as their types are
     /// known.
     pub(crate) fn check<T: Shape>(o: O) -> Result<(), String> {
-        let mut shapes = Shapes::default();
+        let mut shapes = Shapes { inner: Some(Box::default()) };
         shapes.queue::<T>(o);
-        while let Some((o, check)) = shapes.todo.pop() { check(o, &mut shapes)?; }
+        while let Some((o, check)) = shapes.inner.as_deref_mut().and_then(|i| i.todo.pop()) {
+            check(o, &mut shapes)?;
+        }
         Ok(())
     }
 }
@@ -338,7 +347,7 @@ impl Shape for crate::obj::Any {
 impl<T: Shape> Shape for crate::view::Array<T> {
     fn shape(o: O, todo: &mut Shapes) -> Result<(), String> {
         if !matches!(Ctor::of(o), Ctor::Other(ARRAY)) { return Err(format!("an array: {}", Ctor::of(o))); }
-        if todo.outermost { return Ok(()); }
+        if todo.inner.is_none() { return Ok(()); }
         // SAFETY: a verified array's elements are within it.
         for i in 0..unsafe { crate::obj::array_size(o) } { todo.queue::<T>(unsafe { crate::obj::array_get(o, i) }); }
         Ok(())

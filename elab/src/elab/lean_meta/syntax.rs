@@ -143,6 +143,7 @@ pub fn known_native_name<C: Core, T>(h: &mut MetaHost<C>, o: Ref<'_, T>) -> Opti
 }
 
 /// Whether native name `n` has the components of the Lean name `o` (borrowed), as `native_name_ref` makes them.
+#[inline]
 pub(super) fn same_name(names: &crate::name::Names, mut n: Name, mut o: Ref<'_>) -> bool {
     loop {
         if o.is_scalar() {

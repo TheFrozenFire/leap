@@ -979,6 +979,12 @@ impl<V> LaneSlotCache<V> {
         if let Some(page) = self.pages.get(i >> 9) {
             return page.get()?[i & 511].get().map(|b| &**b);
         }
+        self.get_overflow(i)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn get_overflow(&self, i: usize) -> Option<&V> {
         self.overflow.get(&i)
     }
 

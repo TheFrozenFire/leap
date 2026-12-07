@@ -453,6 +453,7 @@ impl Handles {
         // intra-declaration parent->child chains before retaining genuinely escaped handles in `self.retired`.
         let mut still_live = Vec::new();
         for mut entry in self.local_entries.drain(..).rev().flatten() {
+            if entry.is_unused() { continue; }
             entry.retire(K_DEAD);
             if !entry.is_unused() { still_live.push(entry); }
         }

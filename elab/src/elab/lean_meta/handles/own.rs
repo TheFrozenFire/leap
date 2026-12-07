@@ -34,8 +34,12 @@ impl ObjSet {
     fn insert(&mut self, o: Ref<'_>) {
         let addr = o.addr();
         let h = addr_hash(addr);
-        if self.0.find(h, |x| x.borrow().addr() == addr).is_none() {
-            self.0.insert_unique(h, o.to_owned(), |x| addr_hash(x.borrow().addr()));
+        if let hashbrown::hash_table::Entry::Vacant(e) = self.0.entry(
+            h,
+            |x| x.borrow().addr() == addr,
+            |x| addr_hash(x.borrow().addr()),
+        ) {
+            e.insert(o.to_owned());
         }
     }
     #[inline(always)]
@@ -148,20 +152,25 @@ impl Published {
             // The index owns a reference to each node, so an indexed node is never exclusive: its count is above 1, or
             // negative for one shared between threads (as a value published through a shared reference is).
             if rc != 1 && self.contains(o) { continue; }
-            match o.object_kind() {
-                ObjKind::Ctor(_) | ObjKind::Array | ObjKind::Closure => {}
-                ObjKind::Ref | ObjKind::Thunk if rc <= 0 => continue,
-                ObjKind::Promise | ObjKind::Ref | ObjKind::Thunk => { mark_failed(&mut open, &mut root_ok); continue; }
-                ObjKind::Task => {
+            // Only the certification walk reads these fields. The root owns every visited edge.
+            let fields = match o.graph_node() {
+                lean_rt::obj::GraphNode::Compound(fields) => fields,
+                lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk if rc <= 0 => continue,
+                lean_rt::obj::GraphNode::Promise | lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk => {
+                    mark_failed(&mut open, &mut root_ok);
+                    continue;
+                }
+                lean_rt::obj::GraphNode::Task => {
                     let state = o.task_state();
                     if !(state.completed && state.converted && state.stable) { mark_failed(&mut open, &mut root_ok); }
                     continue;
                 }
-                ObjKind::External if extensions(o) || local_handle(o) => { mark_failed(&mut open, &mut root_ok); continue; }
+                lean_rt::obj::GraphNode::External if extensions(o) || local_handle(o) => {
+                    mark_failed(&mut open, &mut root_ok);
+                    continue;
+                }
                 _ => continue,
-            }
-            // Only the certification walk reads these fields. The root owns every visited edge.
-            let fields = o.children_slice();
+            };
             if fields.is_empty() { continue; }
             if o.same(root) || rc != 1 {
                 if !path.insert(o.addr()) { return false; }

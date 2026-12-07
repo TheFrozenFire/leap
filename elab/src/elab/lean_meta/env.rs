@@ -962,7 +962,8 @@ pub struct Exts {
     entry_sources: Vec<(usize, Ref<'static>, usize)>,
     /// Entry chains containing build-module entries; dependency chains stay shared across module views.
     project_entry_keys: rustc_hash::FxHashSet<usize>,
-    class_extension: Option<State>,
+    class_extension: Option<Ref<'static>>,
+    persistent_ext_names: FxHashMap<usize, std::rc::Rc<str>>,
     image_entry_tables: FxHashMap<String, ImageEntryTable>,
     /// The `ModuleData` objects Lean code gets for artifact images ([`artifact_module_data`]): each view's image, level
     /// and fields made so far, and the object of each image and level.
@@ -3461,7 +3462,17 @@ pub(super) fn lookup_constant_info<C: Core>(rt: &mut Rt<H<C>>, env: Ref, name: R
     Ok(lookup_constant(rt, Env::of(env)?, name.erase())?.map(Constant::into_info))
 }
 
+#[inline(always)]
 fn read_grind_constant<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_>, value: Option<Ref<'_>>) {
+    if !rt.host.grind_simprocs.is_reading() {
+        return;
+    }
+    read_grind_constant_slow(rt, name, value);
+}
+
+#[cold]
+#[inline(never)]
+fn read_grind_constant_slow<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_>, value: Option<Ref<'_>>) {
     let Ok(name) = name.downcast::<lean::Name>() else { return };
     let value = match value.map(|v| v.downcast::<lean::ConstantInfo>()) {
         Some(Ok(v)) => Some(v),
@@ -7286,9 +7297,14 @@ fn persistent_ext<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<State>> {
 }
 
 /// The name of persistent extension `i`, if `i` is registered in `persistentEnvExtensionsRef`.
-fn persistent_ext_name<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<String>> {
+fn persistent_ext_name<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<std::rc::Rc<str>>> {
+    if let Some(name) = rt.host.exts.persistent_ext_names.get(&i) {
+        return Ok(Some(name.clone()));
+    }
     let Some(p) = persistent_ext(rt, i)? else { return Ok(None) };
-    Ok(Some(name_text(p.ref_handle().field(1))))
+    let name: std::rc::Rc<str> = std::rc::Rc::from(name_text(p.ref_handle().field(1)));
+    rt.host.exts.persistent_ext_names.insert(i, name.clone());
+    Ok(Some(name))
 }
 
 /// The state of extension `ext` among the IR extension states (`irBaseExts`) of module `module`'s environment: its

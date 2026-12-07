@@ -77,11 +77,14 @@ fn module<C: Core>(h: &mut H<C>, l: &LazyValue) -> u32 {
 
 /// The store term of the value lazy root `o` stands for, decoded into the shared persisted store; `None` for another
 /// object.
+#[inline(always)]
 pub(in crate::elab::lean_meta) fn term<C: Core>(h: &mut H<C>, o: Ref) -> Option<Expr> {
     let l = o.external::<LazyValue>()?;
     Some(decode(h, l.get()))
 }
 
+#[cold]
+#[inline(never)]
 fn decode<C: Core>(h: &mut H<C>, l: &LazyValue) -> Expr {
     let (m, node) = (module(h, l), l.source.1);
     let (e, rows, inside) = {
@@ -103,6 +106,7 @@ fn decode<C: Core>(h: &mut H<C>, l: &LazyValue) -> Expr {
 }
 
 /// `o`, or, for a lazy value root, Lean's own persistent `Expr` of its value, built on first use and kept by the root.
+#[inline(always)]
 pub(in crate::elab::lean_meta) fn resolve<'a, C: Core>(rt: &mut Rt<H<C>>, o: Ref<'a>) -> R<Ref<'a>> {
     match o.external::<LazyValue>() {
         Some(l) => built(rt, l.get()),
@@ -110,6 +114,8 @@ pub(in crate::elab::lean_meta) fn resolve<'a, C: Core>(rt: &mut Rt<H<C>>, o: Ref
     }
 }
 
+#[cold]
+#[inline(never)]
 fn built<'a, C: Core>(rt: &mut Rt<H<C>>, l: &'a LazyValue) -> R<Ref<'a>> {
     if let Some(&b) = l.built.get() {
         return Ok(b);

@@ -1394,6 +1394,18 @@ impl Drop for AbortOnUnwind {
     }
 }
 
+/// Single-dispatch classification of a heap object for graph walks, returning compound children directly.
+#[derive(Clone, Copy)]
+pub enum GraphNode<'a> {
+    Compound(&'a [Ref<'a>]),
+    Promise,
+    Ref,
+    Thunk,
+    Task,
+    External,
+    Leaf,
+}
+
 /// What an erased value is, read from its header: the kind of object, or a boxed scalar.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ObjKind {
@@ -1661,11 +1673,10 @@ impl<'a> Ref<'a> {
         // SAFETY: an external object's kind and data words.
         self.is_external().then(|| unsafe { (external_kind(self.0), external_data(self.0)) })
     }
-    /// The values an immutable compound holds, in order: a constructor's object fields, an array's elements and a
-    /// closure's held arguments; empty for another value.
+    /// What the value is in a single tag dispatch, returning a compound's child slice directly.
     #[inline(always)]
-    pub fn children_slice(self) -> &'a [Ref<'a>] {
-        if is_scalar(self.0) { return &[]; }
+    pub fn graph_node(self) -> GraphNode<'a> {
+        if is_scalar(self.0) { return GraphNode::Leaf; }
         // SAFETY: `self.0` is a live Lean object for `'a`; `Ref<'a>` is `#[repr(transparent)]` over `O`,
         // and each compound stores its object children contiguously at its payload pointer.
         unsafe {
@@ -1677,9 +1688,25 @@ impl<'a> Ref<'a> {
             } else if t == CLOSURE {
                 (closure_args(self.0) as *const Ref<'a>, closure_fixed(self.0))
             } else {
-                return &[];
+                return match t {
+                    PROMISE => GraphNode::Promise,
+                    REF => GraphNode::Ref,
+                    THUNK => GraphNode::Thunk,
+                    TASK => GraphNode::Task,
+                    EXTERNAL => GraphNode::External,
+                    _ => GraphNode::Leaf,
+                };
             };
-            if len == 0 { &[] } else { std::slice::from_raw_parts(ptr, len) }
+            GraphNode::Compound(if len == 0 { &[] } else { std::slice::from_raw_parts(ptr, len) })
+        }
+    }
+    /// The values an immutable compound holds, in order: a constructor's object fields, an array's elements and a
+    /// closure's held arguments; empty for another value.
+    #[inline(always)]
+    pub fn children_slice(self) -> &'a [Ref<'a>] {
+        match self.graph_node() {
+            GraphNode::Compound(fields) => fields,
+            _ => &[],
         }
     }
     /// The values an immutable compound holds, in order: a constructor's object fields, an array's elements and a
@@ -1915,6 +1942,7 @@ impl<'a, T> Ref<'a, T> {
         (self.0 == typed.0).then_some(Ref(self.0, std::marker::PhantomData))
     }
     /// The value as a `U`, checked to be one in its outermost object: what it holds keeps its types unchecked.
+    #[inline(always)]
     pub fn downcast<U: crate::verified::Shape>(self) -> Result<Ref<'a, U>, String> {
         crate::verified::Shapes::outermost::<U>(self.0)?;
         Ok(Ref(self.0, std::marker::PhantomData))
@@ -3288,6 +3316,7 @@ impl<'a> Ref<'a> {
 
 impl Obj {
     /// The value as a `U`, checked as [`Ref::downcast`] checks it.
+    #[inline(always)]
     pub fn downcast<U: crate::verified::Shape>(self) -> Result<Obj<U>, String> {
         self.borrow().downcast::<U>()?;
         Ok(Obj(self.into_raw(), std::marker::PhantomData))
@@ -3426,10 +3455,20 @@ impl ExternalEntry {
 }
 
 impl Drop for ExternalEntry {
+    #[inline]
     fn drop(&mut self) {
-        self.uncarry();
         if self.is_unused() {
-            drop(self.release_fields());
+            // Sole reference: no other thread or Lean code holds `self.ptr()`, and freeing it does not read fields.
+            for f in self.fields {
+                if !f.is_null() { dec(f); }
+            }
+            if let Some(prior) = self.prior.take() {
+                for f in *prior {
+                    if !f.is_null() { dec(f); }
+                }
+            }
+        } else {
+            self.uncarry();
         }
         // Otherwise the fields stay: borrows of them may last as long as the object, which others hold.
         dec(self.ptr());

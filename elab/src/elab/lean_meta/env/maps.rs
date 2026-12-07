@@ -51,17 +51,17 @@ fn class_entry<C: Core, T>(
     if !checked.engine() {
         return Ok(None);
     }
-    let p = match &rt.host.exts.class_extension {
-        Some(p) => p.clone(),
+    let p = match rt.host.exts.class_extension {
+        Some(p) => p,
         None => {
             let f = rt.find_str("Lean.classExtension").expect("class extension");
-            let p = State::from(rt.call_values(f, Vec::new())?);
-            rt.host.exts.class_extension = Some(p.clone());
+            let p = rt.call_values(f, Vec::new())?.persist();
+            rt.host.exts.class_extension = Some(p);
             p
         }
     };
-    let mode = p.ref_handle().field(0).field(2);
-    let s = super::simple_state_of(rt, p.ref_handle(), checked, mode)?;
+    let mode = p.field(0).field(2);
+    let s = super::simple_state_of(rt, p, checked, mode)?;
     let smap = s.borrow().field(map).downcast::<lean::SMap<lean::Name, Any>>().map_err(Trap)?;
     let key = name.downcast::<lean::Name>().map_err(Trap)?;
     Ok(Some(f(lookup(smap, key))))
