@@ -78,7 +78,7 @@ theorem spelling_position {text : Str} (member : SpellingText text) :
   simp only [lift, bind_ok, Array.to_slice, Slice.from_val, synthetic.SPELLINGS.property]
   have found := spelling_search_indexed ⟨j, bound⟩
   dsimp only [Fin.val, Shared0A.Insts.CoreCmpOrd] at found
-  simp only [show (25#usize).val = 25 from rfl, Nat.reduceAdd, found, bind_ok]
+  simp only [show (25#usize).val = 25 from rfl, found, bind_ok]
   have fits : j < 2 ^ System.Platform.numBits := Nat.lt_trans bound small
   simp [fits, core.result.Result.ok]
   exact UScalar.eq_of_val_eq rfl

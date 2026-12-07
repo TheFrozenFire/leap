@@ -516,6 +516,7 @@ theorem Inv.of_check_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {lvls : n
             ∀ j ∈ srcLs, W.LevelUsesOnly j Δ.params)) := by
   unfold nbe.Engine.check_constant at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+  simp only [hvw, bind_ok] at h
   obtain ⟨r, hr, h⟩ := bind_eq_ok h
   cases r with
   | Err e =>
@@ -606,8 +607,7 @@ theorem Inv.of_check_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {lvls : n
           cases b with
           | true =>
             change (do
-              let v1 ← nbe.Engine.view en
-              let s4 ← nbe.View.levels v1 lvls
+              let s4 ← nbe.View.levels vw lvls
               let i3 ← core.slice.Slice.iter s4
               let (o, _) ←
                 core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find
@@ -620,7 +620,6 @@ theorem Inv.of_check_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {lvls : n
                 core.convert.IntoFrom.into
                   nbe.Failure.Insts.CoreConvertFromErrorDiagnostic e
               ok (core.result.Result.Err f, en)) = ok (res, en') at h
-            obtain ⟨_, _, h⟩ := bind_eq_ok h
             obtain ⟨_, _, h⟩ := bind_eq_ok h
             obtain ⟨_, _, h⟩ := bind_eq_ok h
             obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -829,6 +828,7 @@ theorem binds_unused_spec {W G Δ} {en en' : nbe.Engine} {p : nbe.V} {P : CVal} 
     en' = en ∧ (res = true → PiAvoids W P) := by
   unfold nbe.Engine.binds_unused at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+  simp only [hvw, bind_ok] at h
   obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
   obtain ⟨_, _, _, hsv⟩ := view_val_spec_d hvw hv1
   cases v1 with
@@ -891,7 +891,8 @@ theorem pi_uses_binder_spec {W G Δ} {en en' : nbe.Engine} {pi : nbe.Pi} {uses :
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     have he1 : e1 = en := by
       unfold nbe.Engine.binds_unused at hbu
-      obtain ⟨_, _, hbu⟩ := bind_eq_ok hbu
+      obtain ⟨_, hvw, hbu⟩ := bind_eq_ok hbu
+      simp only [hvw, bind_ok] at hbu
       obtain ⟨v1, _, hbu⟩ := bind_eq_ok hbu
       cases v1 with
       | Pi _ _ _ | LamType _ _ _ =>
@@ -1075,7 +1076,7 @@ private theorem peel_apps_loop0_spec {W : World} {self : nbe.View}
       obtain ⟨rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       obtain ⟨added, hsp2, hchain⟩ := peel_apps_loop0_loop0_spec hnode hinner
       have hsp1Val : spill1.val = buf.val := by
-        simpa [hspNil, Array.to_slice] using Leap.Refinement.Models.vec_extend_from_slice_u32_val hext
+        simpa [hspNil, Array.to_slice] using Leap.Refinement.Models.vec_extend_from_slice_val (fun _ => rfl) hext
       have htake : buf.val.take n.val = buf.val := by
         have hn16 : n.val = 16 := by rw [hfull, hsp16]
         rw [hn16, List.take_of_length_le (by omega)]

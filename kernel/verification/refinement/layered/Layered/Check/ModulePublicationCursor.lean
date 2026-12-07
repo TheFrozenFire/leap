@@ -31,21 +31,13 @@ local macro "reject_publication " h:ident : tactic => `(tactic|
     | simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at $h:ident
     | split at $h:ident))
 
-private theorem register_keeps_view_fields {views after : parse.views.ModuleViews}
-    {key display : U32} {environment : env.Environment}
-    (call : views.register key display environment = ok after) :
-    moduleViewFields after = moduleViewFields views := by
-  unfold parse.views.ModuleViews.register at call
-  unwind call
-  all_goals cases Result.ok_injective call; rfl
-
 theorem register_artifact_keeps_view_fields {before after : parse.Input} {key display : U32}
     (call : parse.views.Input.register_artifact_declaration before key display = ok after) :
     moduleViewFields after.views = moduleViewFields before.views := by
   unfold parse.views.Input.register_artifact_declaration at call
   obtain ⟨_, registered, call⟩ := bind_eq_ok call
   cases Result.ok_injective call
-  exact register_keeps_view_fields registered
+  exact (register_view_fields registered).1
 
 private theorem replayed_quotient_publication_frame {input after : parse.Input} {row : env.Decl} {display : U32}
     (call : quotient.check_replayed input row display = ok (.Ok (), after)) :
@@ -132,6 +124,7 @@ private theorem replayed_quotient_publication_frame {input after : parse.Input} 
               obtain ⟨_, rfl⟩ := bad
               cases Result.ok_injective call
             | inl eq =>
+              obtain ⟨_, _, call⟩ := bind_eq_ok call
               obtain ⟨⟨verified, checked⟩, primitiveAt, call⟩ := bind_eq_ok call
               have checkedFrame := Layered.Check.quotient_primitive_frame primitiveAt
               cases verified with
@@ -447,7 +440,7 @@ theorem block_publication_calls {block : BlockReader} {number : U32}
             | inr _ =>
               cases Result.ok_injective quotientAt
               split at selectedAt
-              · obtain ⟨_, _, selectedAt⟩ := bind_eq_ok selectedAt
+              · iterate 2 obtain ⟨_, _, selectedAt⟩ := bind_eq_ok selectedAt
                 obtain ⟨⟨status, _⟩, _, selectedAt⟩ := bind_eq_ok selectedAt
                 cases status <;> cases Result.ok_injective selectedAt
               · cases Result.ok_injective selectedAt
@@ -466,7 +459,8 @@ theorem block_publication_calls {block : BlockReader} {number : U32}
                 cases selected <;> exact Result.ok_injective quotientAt
               subst selected
               split at selectedAt
-              · obtain ⟨_, _, selectedAt⟩ := bind_eq_ok selectedAt
+              · rw [first, bind_ok] at selectedAt
+                obtain ⟨_, _, selectedAt⟩ := bind_eq_ok selectedAt
                 obtain ⟨⟨status, after⟩, replayed, selectedAt⟩ := bind_eq_ok selectedAt
                 cases status with
                 | Err _ => exact nomatch Result.ok_injective selectedAt
