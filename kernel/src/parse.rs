@@ -1958,25 +1958,24 @@ impl Input {
         }
         let failed = std::mem::replace(&mut self.transaction_failed, true);
         let mut active: Option<(Vec<Dispatched>, Batch)> = None;
-        let body = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            active = Some(self.dispatch_batch(store_budget)?);
-            self.settle_batch(&mut active)
-        }));
-        match body {
-            Ok(result) => {
-                if let Some((dispatched, batch)) = active {
-                    self.abort_batch(dispatched, batch);
+        let result = guard_unwind(
+            self,
+            &mut active,
+            |input, active| {
+                *active = Some(input.dispatch_batch(store_budget)?);
+                input.settle_batch(active)
+            },
+            |input, active| {
+                if let Some((dispatched, batch)) = active.take() {
+                    input.abort_batch(dispatched, batch);
                 }
-                self.transaction_failed = failed;
-                result
-            }
-            Err(payload) => {
-                if let Some((dispatched, batch)) = active {
-                    self.abort_batch(dispatched, batch);
-                }
-                std::panic::resume_unwind(payload);
-            }
+            },
+        );
+        if let Some((dispatched, batch)) = active {
+            self.abort_batch(dispatched, batch);
         }
+        self.transaction_failed = failed;
+        result
     }
     /// Dispatch the queued jobs as a stack-local batch (`check_queued`).
     fn dispatch_batch(&mut self, store_budget: usize) -> Result<(Vec<Dispatched>, Batch)> {
@@ -2554,6 +2553,22 @@ fn catch_worker<S, O, R, F: FnOnce(S, &mut O) -> R>(state: S, out: &mut O, f: F)
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || f(state, out))).map_err(|_| ())
 }
 
+/// Run `body(state, active)`; if it unwinds, run `cleanup(state, active)` and resume the unwind.
+fn guard_unwind<S, A, R>(
+    state: &mut S,
+    active: &mut A,
+    body: impl FnOnce(&mut S, &mut A) -> R,
+    cleanup: impl FnOnce(&mut S, &mut A),
+) -> R {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(state, active))) {
+        Ok(result) => result,
+        Err(payload) => {
+            cleanup(state, active);
+            std::panic::resume_unwind(payload);
+        }
+    }
+}
+
 /// A worker's checking, run under [`catch_worker`]: its verdict, its store and the schedule positions it checked.
 fn worker_run<R: Ranges>(
     mut state: WorkerState<'_, R>,
@@ -2666,7 +2681,10 @@ fn covered_indices(order: &[usize], covered: &[(usize, usize)], seen: &mut [bool
             return None;
         }
         for &orig_idx in &order[start..end] {
-            if std::mem::replace(&mut seen[orig_idx], true) {
+            let Some(slot) = seen.get_mut(orig_idx) else {
+                return None;
+            };
+            if std::mem::replace(slot, true) {
                 return None;
             }
             count += 1;
