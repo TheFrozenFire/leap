@@ -2,7 +2,16 @@
 
 Draft by the two standing reviewers. Rust references are to `kernel/src` at `f7b82d7bdb`, the commit the proof trunk is stamped at; Lean references are to the proof trunk at `84f9fc8adc` unless a branch is named. A claim is marked *read* (with file and line), *measured* (with the command) or *inferred*.
 
-The stateful layer is the proof that every state reachable through the kernel's call sequences satisfies what the per-call results assume. Sections 1.2 and 1.3 list the obligations that appeared in that layer during proof, each with the kernel state or behaviour that forces it. Section 1.5 groups them by cause. Section 2 lists kernel changes that would remove obligations at no cost in speed. Section 3 compares the two routes. Section 4 is the plan for the recommended one.
+The stateful layer is the proof that every state reachable through the kernel's call sequences satisfies what the per-call results assume. The route is fixed: a Lean state machine for the operations the kernel's callers use (declare, flush, query, checkpoint, rollback, and import later), built on the Lean value kernel and proved sound there, and a simulation of the Rust against it call by call. Sections 1.2 and 1.3 list the obligations that appeared in the stateful layer during proof, each with the kernel state or behaviour that forces it. Section 1.5 groups them by cause. Section 2 lists kernel changes that would make the simulation easier at no cost in speed. Section 3 is the design of the route. Section 4 is the plan per milestone.
+
+## 0. One reading of the route does not work
+
+**The machine's declare cannot be the executable checker `checkDecl`, with the simulation "where the Rust accepts, `checkDecl` returns an environment".** The machine has to carry the value kernel's state and take the *conclusion* of the value kernel's soundness theorem as its condition for accepting. Two pieces of evidence, both read.
+
+1. **The executable checker declines declarations by class.** `checkDeclRes` returns `.error true` "on fuel exhaustion or a declined unsupported class (such as a zero-capable nested block failing zero-rank discovery, or a `NoRec` decline)" (`metalean/Metalean/Checker/Value/Check.lean:1654-1657`), and its consistency theorems state that "nothing is claimed for nested blocks that can live at level zero" (`Checker/Value/CheckSound.lean`, the docstrings of `checkDecls_consistent` and `checkDecls_classical_consistent`). Wherever the Rust kernel accepts a declaration of such a class, an executable machine refuses it, and the simulation is false at that call. Restricting the theorem to what the executable machine accepts would be a new coverage limit. That the Rust kernel accepts such declarations is inferred (it follows Lean's verdicts, and Lean admits nested inductive propositions); the inductive worker should confirm it with one accepted test of that shape.
+2. **Nothing proves that the model returns where the Rust does, and the engine's caches make that a completeness property.** The Rust engine concludes a conversion from a recorded earlier result (`record_congruence`, `nbe.rs:741-748`) and reuses memoized weak head normal forms (`Layered/Nbe/Physical/CacheOK.lean:837-839`). To show that the model returns `true` with some fuel at each such use, one must show that a fresh computation in the model reaches the recorded answer. That is not a consequence of soundness. The existing refinement of the engine (`Layered/Nbe`, 105 files, measured with `git ls-tree`) proves the other direction only: every result of the engine is sound (`derives_sound`, `Nbe/Sound/DerivesSound.lean:27`).
+
+What works is in section 3.2: the machine accepts a declaration exactly under the predicate that `checkDecl_sound` concludes (`Checker/Value/CheckSound.lean:4184-4196`). `checkDecl` is then one producer of that predicate, usable wherever it supports the class, and the Rust simulation is the other producer, from the per-call results that exist.
 
 ## 1. Diagnosis
 
@@ -73,10 +82,118 @@ Candidates from 1.2, for that list:
 - **Capture the context once per block stage sequence.** Not proposed: a block that declares a spelled name needs the later stages to resolve it, so the capture is semantic.
 - **Reset `checks` at the entry of a package as well as at its exit.** `finish_package` already resets on exit. If every path into `package_store` from a public entry starts from a reset store, the first branch of the store fact is the only one at a call boundary. Speed hypothesis: no change, since the store is already empty there; to be confirmed by reading every caller, then measured.
 
-## 3. Route decision
+## 3. The route
 
-Each reviewer writes an independent recommendation before reading the other's; the reconciled text replaces this paragraph.
+This section is the first reviewer's draft. It is to be revised by both reviewers before it is a joint text.
+
+### 3.1 What carries over
+
+| Existing work | Size (files, lines; measured on the trunk with `git ls-tree` and `wc`) | Role under this route |
+|---|---|---|
+| The value kernel, `metalean/Metalean/Checker/Value` | 23, 65,705 | The machine's environment (`KEnv`, `KEntry`, `KAccel`), its denotation into the typing calculus (`KEnv.Denotes`), and the soundness theorems the machine's soundness is assembled from (`checkDecl_sound`, `checkDecls_sound`, the `verifyNat*_sound` family for the native operations). Unchanged. |
+| The refinement of the engine, `Layered/Nbe` | 105, 103,076 | The body of every simulation proof that runs a checker: a Rust engine result gives a derivation, and `derives_sound` gives its typing. Unchanged, except that the physical invariant is no longer asked of failed runs. |
+| The per-call refinement, `Layered/Check` | 351, 214,381 | The bodies of the simulation theorems for constants, quotients and the flat inductive route, and the block's physical half. Reused; the statements that conclude the full core on every outcome are re-cut to the shape of 3.4. |
+| The session theory, `theory/SessionTheory` | 63, 18,675 | The inductive admission (`BlockEvidence`, `StepBlockC`) and the reading of rows. Reused as the producer of the machine's acceptance condition for inductive blocks. Its cuts and diagrams of worlds are needed again only at the module milestone. |
+| The stateful proofs, `Layered/Session` | 56, 13,283 | Replaced by 3.3 and 3.4. Individual lemmas are reused: the rollback of the maps and views, the arena rewind, the journal of the environment. |
+| The end statement and the module statement, `LeapRefinement/EndStatement` | 20, 11,747 | Kept as signed. Derived from the machine's soundness and the simulation by one bridge (milestone 5). |
+
+### 3.2 The machine
+
+**State.**
+
+```lean
+structure M where
+  kE      : KEnv                 -- the settled declarations, by position
+  ka      : KAccel               -- the native operations verified against kE
+  pending : List Submitted       -- declarations installed and not yet checked, in order
+  marks   : List Mark            -- the open checkpoints, innermost first
+  failed  : Bool
+```
+
+A `Submitted` is a declaration as the caller gave it, as abstract syntax over positions. A `Mark` is the sizes of `kE` and `pending` at the checkpoint. Every field is determined by the calls made and their results; none records how the Rust reached its state.
+
+**Acceptance.** The condition under which the machine may admit a declaration is the conclusion of `checkDecl_sound`, as a predicate:
+
+```lean
+def Admit (kE : KEnv) (ka : KAccel) (d : KDecl) (ke : KEntry) : Prop :=
+  d.MatchesEntry ke ∧
+  ∀ {ζ₀} (E₀ : Env ζ₀), EnvWF E₀ → KEnv.Denotes kE E₀ → ka.Valid E₀ →
+    ∃ sig (entry : Entry ζ₀ sig), EntryWF E₀ entry ∧ entry.SetSupported E₀ ∧
+      EnvWF (E₀.snoc entry) ∧ KEnv.Denotes (kE.push ke) (E₀.snoc entry)
+```
+
+`checkDecl_sound` is the lemma `checkDecl fuel kE d ka = some (kE.push ke) → Admit kE ka d ke`.
+
+**Operations**, as a relation `Step : M → Call → Outcome → M → Prop`. In every case an `Err` outcome gives `{ m with failed := true }` and constrains nothing else, and every operation but rollback refuses a failed state.
+
+| Call | `Ok` step |
+|---|---|
+| declare, checked at once | `kE := kE.push ke` for some `ke` with `Admit kE ka d ke`; a native operation's entry may extend `ka` under `KAccel.Valid`. |
+| declare, deferred | `pending := pending ++ [d]`. |
+| flush | `pending := []` and `kE` grows by one entry per pending declaration, in order, each admitted over the environment before it. |
+| query | The state is unchanged; the answer is one the value kernel's judgments admit over `kE` (the typing or conversion the query reports). |
+| checkpoint | Flush, then push a mark. |
+| commit | Flush, then pop the mark. |
+| rollback | Truncate `kE` and `pending` to the mark, restrict `ka` to it, pop the mark, clear `failed`. |
+
+**Soundness of the machine** is one invariant: there is a well-formed environment that `kE` denotes and under which `ka` is valid. Admission preserves it by the definition of `Admit`; truncation preserves it because a prefix of a denoting environment denotes the prefix (a lemma about `KEnv.Denotes`, to be proved); the rest do not touch `kE`. Consistency of the reached environment is `checkDecls_classical_consistent` re-proved over `Admit` in place of `checkDecls`, with the scope its docstring states.
+
+### 3.3 The simulation relation
+
+`Rep s m` relates a Rust input to a machine state. It is fixed before any simulation proof and has three parts.
+
+1. **Denotation.** Each declared name of `s.env` has a position in `m.kE` or in `m.pending`, in installation order. A term or level handle of `s.t` denotes a `KExpr` or level over those positions; the relation is defined on the current arenas, is preserved when they grow, and restricts under a rewind. A handle denotes only if every name inside it is interned. Each row of `s.env` denotes the entry or the pending declaration at its position.
+2. **Caches.** One clause for each of the twenty cache fields of 1.1: every entry is the value at `m` of the function the field caches. The spelling context is the resolution of the fixed spellings over the rows; a positive native verdict is an operation that `m.ka` holds; a dependency mark is the declared-ness of a node's constants; a fingerprint is the fingerprint of the value it is stored for; the universe masks are those of the nodes they are stored for. A worker store's values satisfy the engine's store invariant for the generation they carry.
+3. **Jobs.** Each queued job is a pending declaration of `m`, with the context its position resolves and with terms closed over the rows before it.
+
+`RepFailed s m` relates a failed input to the machine state before the failing call. It says only what rollback reads (1.1): the arenas are physically well formed and extend those at each open mark, the journals of the maps and the undo list are faithful to each open mark, and `base_verdicts` is unchanged.
+
+### 3.4 The simulation theorems
+
+One per entry point, all of one shape:
+
+```lean
+Rep s m → call s = ok (r, s') →
+  ∃ m', Step m call r m' ∧ (r = .Ok _ → Rep s' m') ∧ (r = .Err _ → RepFailed s' m)
+```
+
+and for rollback, `RepFailed s m ∨ Rep s m` at the entry and `Rep s' m'` at the exit. Whatever the proof of one of these needs about the states between entry and return is local to it and is not an interface object. The checker frames, the facts about a half-built block, and the links between a block and the vectors built from it are of this kind.
+
+**Failures the kernel recovers from inside a call are the exception** and are listed with what each recovery reads: the cold re-check of a failed reordered batch (`parse.rs:1794-1800`, `:1985-1987`, `:2114-2116`), the probe for an identical redeclaration, and the nested route's saved declarations (`inductive.rs:3095`, `env.rs:717-721`). For these the proof needs an invariant after the inner failure, stated in the proof of that entry point.
+
+### 3.5 The obligations of section 1 under this design
+
+| Obligation | Where it goes |
+|---|---|
+| Checker frames on refused runs; `GenerateNestedFrame` on every outcome; finding C | Gone: `RepFailed` asks nothing of the store, the receipts or the environment invariant. |
+| Checker frames on accepted runs with their entry facts; `GenerateNestedOK`, `Lit`, `Flags`; `NestedAddTypedPhys`; the constructor links | Lemmas inside the block's simulation proof. |
+| `M1InputFacts`, `CachedContextOK`, `HolderOK`, `FingerprintsValidFor`, dependency closure, `CacheTracked` at a call boundary | The cache part of `Rep`. |
+| `ready_live` | `Rep` at the entry of the call. |
+| `NativeAt`, `hNatStep` | `KAccel.Valid`, which the machine's invariant carries; its producer is the `verifyNat*_sound` family applied to the schema fact a positive verdict records. |
+| `TermNamesIn`, injectivity of name keys, reflexivity of tree equality | Part of the definition of denotation, proved once. |
+| `ExactFreshRows`, `CutWF`, `RowsClosed` | Milestone 5: derived once from denotation for all declaration kinds, when the signed end statement is recovered. |
+| `BlockArm` | The producer of `Admit` for an inductive block, from `BlockEvidence`. The theory work the inductive worker estimated as multi-day is unchanged by this route. |
+| The module statement's gaps A to C | Milestone 6. The external premise is to be stated on the rows the Lean decoder yields (`ModuleWire.decodeSection`), which removes the free slot map. |
+
+### 3.6 Design choices still open
+
+1. **Positions against roles.** The per-call refinement on the trunk concludes typing in a logical world with a binding table of occurrences and role coordinates (`LogicalWorld`, `DeclStreamStep`, `Check/DeclStreamSoundness.lean:781`); the value kernel's environment is positional. `Rep`'s denotation needs one bridge between the two. Alternatively the machine carries the logical world in place of `KEnv`. The first keeps the machine on the value kernel as asked; the second reuses more of the trunk unchanged. To be settled by reading what `DeclStreamStep` concludes against `Admit`, before milestone 1 is signed.
+2. **The end statement.** Keep it as signed and prove it from the machine (milestone 5), or restate it over the machine. The second changes what the theorem says and is not ours to choose.
+3. **Whether the kernel accepts a class the executable checker declines** (section 0, point 1). If it does not, `checkDecl` could serve as the machine's reference for more than testing.
 
 ## 4. Plan per milestone
 
-Written after section 3 is agreed.
+First draft. Every interface below is owned by the two reviewers: a change after its first signature needs both. Sizes are in lines of Lean and are estimates from the size of the nearest existing piece, named in each row; they are not measurements. None of these milestones is yet at the standard of a paper argument down to named lemmas. Milestones 1 and 2 must reach that standard before any proof starts, and the table of milestone 2 is the test that the plan is complete.
+
+| Milestone | Interface | Contents | Reuses | Size estimate and its basis |
+|---|---|---|---|---|
+| 1. The machine and its soundness | `M`, `Submitted`, `Mark`, `Admit`, `Step`, the invariant, the statement of soundness and of consistency | The definitions of 3.2; the invariant under every step; the prefix lemma for `KEnv.Denotes`; consistency over `Admit` | `checkDecl_sound`, `checkDecls_sound`, `checkDecls_classical_consistent` | 1,500 to 3,000. Basis: the last 300 lines of `CheckSound.lean` do the same over `checkDecls`. |
+| 2. The relation and the field table | `Rep`, `RepFailed`, the denotation of handles and rows, one clause per cache field; the table of every field of `Input`, `Environment`, `Terms`, `Store` and `ModuleViews` against every entry point, each cell one of untouched, restored, invalidated, or updated under a named clause | Definitions; monotonicity of denotation under arena growth and its restriction under rewind; a tactic or lemma schema for "untouched" cells | `Layered/Terms` (15 files, 4,703 lines), the arena and name-table lemmas of `Layered/Check` | 4,000 to 7,000 for the definitions and the denotation lemmas. The table has about 110 fields by about 8 entry points; most cells are frames. Basis: `Layered/Terms` and `Session/Core.lean`. |
+| 3. Simulation of the synchronous calls | The simulation theorem of 3.4 for declare of an axiom, definition, theorem, opaque constant, quotient, mutual definitions and an inductive block; for query; for the builders | One proof per kind, each from the per-call results on the trunk; the producers of `Admit` | `Check/DeclStreamSoundness.lean`, `Check/InductiveEndToEnd.lean`, the block's physical half, `BlockEvidence` | Constants and quotient: 3,000 to 6,000 of new glue. Flat inductive: 4,000 to 8,000. Nested inductive: not estimated; it contains the six frames the inductive worker counted at 3 to 10 units each, and `blockArm_of_evidence`, which is theory work. |
+| 4. Simulation of flush, checkpoint, commit and rollback | The simulation theorems for these four; the list of recovered inner failures with their invariants | Deferred jobs checked against an environment that holds later rows; the batch and its cold re-check; the rewind | `Session/Rollback.lean`, the job-readiness and dispatch lemmas of `session-m1` | 5,000 to 10,000. Basis: `Layered/Session` is 13,283 lines for the same calls under the old invariant. This is the milestone with the least reusable statement text. |
+| 5. The end statement | A theorem: an execution of the Rust is simulated by a run of the machine, and the signed `KernelSound` follows | The bridge from denotation to the physical description of rows that the end statement asks, once for all declaration kinds | `LeapRefinement/EndStatement` as signed | 4,000 to 8,000. Basis: the record-side lemmas written this week for one declaration kind (`BlockCalls`, `block-rows`, `block-cut`) are about 2,000 lines. |
+| 6. Import | The machine's import step and its simulation; the amended external premise | The decoder, the replay, the external premise on decoded rows | `ModuleWire`, the module theory, the batch 2b statement | Not estimated before the gaps of 1.4 are answered. |
+
+**Order.** 1 and 2 first and in parallel, each to a signed paper plan before proof. 3 and 4 after both. 5 after 3 and 4. 6 last.
+
+**What this plan does not yet contain**, and must before it is a plan in the sense asked: the exact Lean text of `Submitted`, `Mark` and `Step`; the clauses of `Rep` field by field; the field table; the paper proof of each simulation theorem down to named lemmas; and the answers to the three open choices of 3.6.
