@@ -135,7 +135,7 @@ wake_sweep() {
 }
 
 main() {
-  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate VALIDATE_EVERY=10800 last due head short running out runs boards n=0 ff_said= err mismatch why inputs_said=
+  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate VALIDATE_EVERY=7200 last due head short running out runs boards n=0 ff_said= err mismatch why inputs_said=
   source "$repo/bench/remote/lib.sh"
   while :; do
     n=$((n + 1))
