@@ -252,8 +252,8 @@ pub(super) fn restore_artifact_from(
         if has_parser_entries {
             cx.e.lean_meta_warm_module_parser_decodes(module, true);
             cx.e.m.root_kernels.close();
-            crate::elab::lean_meta::on_zygote_restore(&cx.e, module, true);
         }
+        crate::elab::lean_meta::on_zygote_restore(&cx.e, module, has_parser_entries);
     }
     Some([t1 - t0, t2 - t1, crate::instr::count_with_workers() - t2])
 }

@@ -6036,7 +6036,15 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
                 } else {
                     for o in [decode, state, alpha, ctx] { inc(o); }
                     let out = rt.apply(decode, &[state, alpha, ctx, bx(0)])?;
-                    est_value(rt, out, "scoped imported entry")?
+                    let beta = est_value(rt, out, "scoped imported entry")?;
+                    if !in_lane && is_parser && State::retain(alpha).ref_handle().tag() == 3 {
+                        mark_persistent(beta);
+                        if let Ok(published) = realize::imported_state(rt, &State::retain(beta), bx(0)) {
+                            mark_persistent(published);
+                            rt.host.exts.cached_parser_decodes.insert(alpha as usize, State(published));
+                        }
+                    }
+                    beta
                 };
                 if global {
                     inc(add);
@@ -6267,6 +6275,9 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
     dec(ctx);
     // The states are shared across the build; the entries Lean code reads by `ModuleIdx` are in the module's order.
     let payload = State(st);
+    if scoped.is_some() && super::file_build() {
+        return Ok(ImportState { entries: Some(State::retain(empty_array_literal())), payload, scoped_layer });
+    }
     let lean = lean_entries(rt, module, i, EntrySource::Declarations, &name, image_table.present(), |rt, m| Ok(visible_image_entries(rt, m, &image_table)), &build)?;
     if !rt.host.exts.ordered_entries[&(module.0, i, EntrySource::Declarations)].immutable {
         let whole = State(mk(0, &[lean, payload.into_object()], 0));
@@ -8093,6 +8104,90 @@ fn single_module_imported_entries<C: Core>(
     }
 }
 
+enum SingleModule {
+    Fallback,
+    OutOfRange,
+    Entries(Option<State>),
+}
+
+/// Resolve the declaration-level imported entries of a single imported module `module_idx` for `ext`
+/// without constructing the full `Array (Array Entry)` (`lean_entries`) or building extension state.
+fn single_module_decl_entries<C: Core>(
+    rt: &mut Rt<H<C>>, current_mod: Name, ext: O, module_idx: usize,
+) -> R<SingleModule> {
+    if !realize::extensions_loaded(rt) || !super::file_build() {
+        return Ok(SingleModule::Fallback);
+    }
+    let i = ext_idx(ext);
+    let Some(name) = persistent_ext_name(rt, i)? else {
+        return Ok(SingleModule::Fallback);
+    };
+    let view = imported(rt, current_mod)?;
+    let Some(&(src, data)) = view.srcs.get(module_idx) else {
+        return Ok(SingleModule::OutOfRange);
+    };
+    let arr = match src {
+        Src::Image(img) => {
+            let img = img as usize;
+            if data.is_some() {
+                let table = image_entry_table(rt, &name)?;
+                visible_image_entries(rt, img, &table)
+            } else {
+                ir_entries(rt, img, &name)
+            }
+        }
+        Src::Build(_, m) => {
+            if data.is_none() {
+                module_ir_entries_by_id(rt, m, &name)
+            } else if Some(m) == rt.host.exts.main_module {
+                None
+            } else {
+                let private = data == Some(OLeanLevel::Private);
+                let is_cold = is_cold_entry_ext(&name);
+                let mut ext_id = rt.host.exts.ext_names.get(&name);
+                let es = module_entries_fast(rt, m, private, &name, is_cold, &mut ext_id);
+                non_empty_array(es).then_some(es)
+            }
+        }
+    };
+    Ok(SingleModule::Entries(arr.filter(|&a| non_empty_array(a)).map(State::retain)))
+}
+
+/// Resolve the IR-level imported entries of a single imported module `module_idx` for `ext`.
+fn single_module_ir_entries<C: Core>(
+    rt: &mut Rt<H<C>>, current_mod: Name, ext: O, module_idx: usize,
+) -> R<SingleModule> {
+    if !realize::extensions_loaded(rt) || !super::file_build() {
+        return Ok(SingleModule::Fallback);
+    }
+    let i = ext_idx(ext);
+    let Some(name) = persistent_ext_name(rt, i)? else {
+        return Ok(SingleModule::Fallback);
+    };
+    let view = imported(rt, current_mod)?;
+    let Some(&(src, data)) = view.srcs.get(module_idx) else {
+        return Ok(SingleModule::OutOfRange);
+    };
+    let sources = ir_sources(rt, current_mod)?;
+    let arr = match src {
+        Src::Image(img) => {
+            let img = img as usize;
+            if data.is_none() || sources.ir_images.as_ref().is_none_or(|imgs| imgs.contains(&img)) {
+                ir_entries(rt, img, &name)
+            } else {
+                image_entry_table(rt, &name)?.get(img, false)
+            }
+        }
+        Src::Build(_, m) => match sources.build_map.get(&m) {
+            Some(BuildIr::Exported) => Some(module_entries(rt, m, false, &name)),
+            Some(BuildIr::Data) => Some(module_entries(rt, m, true, &name)),
+            Some(BuildIr::Ir) => module_ir_entries_by_id(rt, m, &name),
+            None => None,
+        },
+    };
+    Ok(SingleModule::Entries(arr.filter(|&a| non_empty_array(a)).map(State::retain)))
+}
+
 /// Whether `version` may hold local modifications for extension `ext` beyond the empty imported local map.
 /// Like [`may_have_local_ext_state`], but ignores read-only `base` entries so unmodified extensions that
 /// were merely read (never written via `carry` / records / version state) still count as unmodified.
@@ -8479,25 +8574,17 @@ enum DeclarationKeys { Names, SortedPairs, OrderedPairs }
 /// declaration no import declares (`getModuleIdxFor?` is none), in the extension's state.
 enum Lookup { Imported(Option<Constant>), Local, Lean }
 
-fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, name: Ref<'_>, level: u64, keys: DeclarationKeys) -> R<Lookup> {
-    if !engine_environment(env.raw()) { return Ok(Lookup::Lean); }
-    check_env(env.raw())?;
-    let Some(i) = lean_module_idx(rt, name.raw())? else { return Ok(Lookup::Local); };
-    let exts = if level == 0 { env_exts(env.raw())? } else { env.field(1).raw() };
-    let s = state_from_array(rt, ext.field(0).raw(), exts)?;
-    let modules = s.ref_handle().field(0);
-    if i >= modules.array_size() { return Ok(Lookup::Lean); }
-    let entries = modules.array_get(i);
+fn search_declaration_entries(entries: Ref<'_>, name: Ref<'_>, keys: DeclarationKeys) -> Lookup {
     let n = entries.array_size();
-    if n == 0 { return Ok(Lookup::Imported(None)); }
+    if n == 0 { return Lookup::Imported(None); }
     if matches!(keys, DeclarationKeys::OrderedPairs) {
         for j in 0..n {
             let entry = entries.array_get(j);
             if lean_rt::name::name_eq(entry.field(0), name) {
-                return Ok(Lookup::Imported(Some(Constant::of(entry))));
+                return Lookup::Imported(Some(Constant::of(entry)));
             }
         }
-        return Ok(Lookup::Imported(None));
+        return Lookup::Imported(None);
     }
     // Array.binSearchAux uses inclusive endpoints, including its choice among equal keys.
     let (mut lo, mut hi) = (0, n - 1);
@@ -8507,15 +8594,79 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, nam
         let key = if matches!(keys, DeclarationKeys::Names) { entry } else { entry.field(0) };
         match lean_rt::name::name_quick_cmp(key, name) {
             std::cmp::Ordering::Less => {
-                if mid == hi { return Ok(Lookup::Imported(None)); }
+                if mid == hi { return Lookup::Imported(None); }
                 lo = mid + 1;
             }
             std::cmp::Ordering::Greater => {
-                if mid == lo { return Ok(Lookup::Imported(None)); }
+                if mid == lo { return Lookup::Imported(None); }
                 hi = mid - 1;
             }
-            std::cmp::Ordering::Equal => return Ok(Lookup::Imported(Some(Constant::of(entry)))),
+            std::cmp::Ordering::Equal => return Lookup::Imported(Some(Constant::of(entry))),
         }
+    }
+}
+
+fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, name: Ref<'_>, level: u64, keys: DeclarationKeys) -> R<Lookup> {
+    if !engine_environment(env.raw()) { return Ok(Lookup::Lean); }
+    check_env(env.raw())?;
+    let Some(i) = lean_module_idx(rt, name.raw())? else { return Ok(Lookup::Local); };
+    let exts = if level == 0 { env_exts(env.raw())? } else { env.field(1).raw() };
+    if level == 0 && !lean_states(exts) {
+        let module = rt.elab().module;
+        match single_module_decl_entries(rt, module, ext.field(0).raw(), i)? {
+            SingleModule::Entries(None) => return Ok(Lookup::Imported(None)),
+            SingleModule::Entries(Some(arr)) => return Ok(search_declaration_entries(arr.ref_handle(), name, keys)),
+            SingleModule::OutOfRange => return Ok(Lookup::Lean),
+            SingleModule::Fallback => {}
+        }
+    }
+    let s = state_from_array(rt, ext.field(0).raw(), exts)?;
+    let modules = s.ref_handle().field(0);
+    if i >= modules.array_size() { return Ok(Lookup::Lean); }
+    Ok(search_declaration_entries(modules.array_get(i), name, keys))
+}
+
+lean_rt::prim! {
+    /// `PersistentEnvExtension.getModuleEntries._redArg (inst : @&) (ext : @&) (env : @&) (m : @&) (level)`.
+    fn get_module_entries[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Ref, m: Ref, level: u8) -> Obj {
+        let a = [inst.borrow().raw() as u64, ext.raw() as u64, env.raw() as u64, m.raw() as u64, level as u64];
+        if level != 0 || !m.is_scalar() || !engine_environment(env.raw()) || !super::file_build() {
+            return owned(rt.fallback(&a));
+        }
+        let exts = env_exts(env.raw())?;
+        if lean_states(exts) {
+            return owned(rt.fallback(&a));
+        }
+        let _meter = super::meters::enter(super::meters::Kind::Environment);
+        owned(realize::with_environment(rt, env.raw(), |rt| {
+            check_env(env.raw())?;
+            let module = rt.elab().module;
+            match single_module_decl_entries(rt, module, ext.field(0).raw(), unbx(m.raw()))? {
+                SingleModule::Entries(Some(arr)) => Ok(arr.into_object() as u64),
+                SingleModule::Entries(None) => Ok(State::retain(empty_array_literal()).into_object() as u64),
+                SingleModule::OutOfRange | SingleModule::Fallback => rt.fallback(&a),
+            }
+        }))
+    }
+}
+
+lean_rt::prim! {
+    /// `PersistentEnvExtension.getModuleIREntries._redArg (inst : @&) (ext : @&) (env : @&) (m : @&)`.
+    fn get_module_ir_entries[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Ref, m: Ref) -> Obj {
+        let a = [inst.borrow().raw() as u64, ext.raw() as u64, env.raw() as u64, m.raw() as u64];
+        if !m.is_scalar() || !engine_environment(env.raw()) || !super::file_build() {
+            return owned(rt.fallback(&a));
+        }
+        let _meter = super::meters::enter(super::meters::Kind::Environment);
+        owned(realize::with_environment(rt, env.raw(), |rt| {
+            check_env(env.raw())?;
+            let module = rt.elab().module;
+            match single_module_ir_entries(rt, module, ext.field(0).raw(), unbx(m.raw()))? {
+                SingleModule::Entries(Some(arr)) => Ok(arr.into_object() as u64),
+                SingleModule::Entries(None) => Ok(State::retain(empty_array_literal()).into_object() as u64),
+                SingleModule::OutOfRange | SingleModule::Fallback => rt.fallback(&a),
+            }
+        }))
     }
 }
 
@@ -8545,8 +8696,54 @@ fn default_async_mode(ext: Ref<'_>) -> Ref<'_> {
     ext.field(0).field(2)
 }
 
+/// Whether a declaration extension (whose `addImportedFn` produces an empty local map/set in file builds)
+/// has no local modifications in `env` at `async_mode`, avoiding `build_state` / `lean_entries`.
+fn local_decl_state_empty<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, async_mode: Ref<'_>) -> R<bool> {
+    if !super::file_build() || !realize::extensions_loaded(rt) || !async_mode.is_scalar() {
+        return Ok(false);
+    }
+    let raw_exts = env_exts(env.raw())?;
+    if lean_states(raw_exts) {
+        return Ok(false);
+    }
+    if !rt.host.exts.retired.is_empty() {
+        return Ok(false);
+    }
+    let checked = unbx(async_mode.raw()) == 0;
+    let exts = if checked { checked_exts(rt, env.raw())? } else { raw_exts };
+    let v = exts_version(exts)?;
+    if checked { dec(exts); }
+    let env_ext = ext.field(0).raw();
+    if may_have_local_ext_state(rt, env_ext, v)? {
+        return Ok(false);
+    }
+    let i = ext_idx(env_ext);
+    if let Some((_, ext_name)) = record_taker(rt, i)? {
+        let module = rt.elab().module;
+        if rt.host.exts.record_module.as_ref().is_none_or(|(name, _)| *name != module) {
+            let name = rt.elab().m.st_ref().names.display(module);
+            rt.host.exts.record_module = Some((module, name));
+        }
+        let mod_name = rt.host.exts.record_module.as_ref().expect("current module").1.clone();
+        if super::last_record(&mod_name) > 0 {
+            let any = super::records_after(&mod_name, 0).iter().any(|r| {
+                r.lean_entries.get().is_some()
+                    || rt.host.exts.record_entries.contains_key(&r.id)
+                    || super::records::record_could_target(&r.record, &ext_name)
+            });
+            if any {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 /// `find?` of `name` in a local `NameMap` read by `map` from the extension's state, as an `Option`.
 fn local_find<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, name: Ref<'_>, async_mode: Ref<'_>, map: impl for<'s> FnOnce(Ref<'s>) -> Ref<'s>) -> R<Option<u64>> {
+    if local_decl_state_empty(rt, ext, env, async_mode)? {
+        return Ok(Some(bx(0) as u64));
+    }
     let Some(state) = local_state(rt, ext, env, async_mode)? else { return Ok(None) };
     Ok(Some(match name_tree_find(map(state.ref_handle()), name) {
         Some(value) => Obj::<lean_rt::view::Opt<Any>>::some(value.to_owned()).into_raw() as u64,
@@ -8556,6 +8753,9 @@ fn local_find<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, name: Ref<
 
 /// `contains` of `name` in a local `NameMap` or `NameSet` read by `set` from the extension's state.
 fn local_contains<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, name: Ref<'_>, async_mode: Ref<'_>, set: impl for<'s> FnOnce(Ref<'s>) -> Ref<'s>) -> R<Option<u64>> {
+    if local_decl_state_empty(rt, ext, env, async_mode)? {
+        return Ok(Some(0));
+    }
     let Some(state) = local_state(rt, ext, env, async_mode)? else { return Ok(None) };
     Ok(Some(name_tree_find(set(state.ref_handle()), name).is_some() as u64))
 }
@@ -10273,6 +10473,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("_private.Lean.Elab.App.0.Lean.Elab.Term.reverseFieldLookup", reverse_field_lookup::<C>()),
         ("Leap.throwDottedNoExpectedType", throw_dotted_no_expected_type::<C>()),
         ("Lean.PersistentEnvExtension.getState._redArg", persistent_state::<C>()),
+        ("Lean.PersistentEnvExtension.getModuleEntries._redArg", get_module_entries::<C>()),
+        ("Lean.PersistentEnvExtension.getModuleIREntries._redArg", get_module_ir_entries::<C>()),
         ("Lean.SimplePersistentEnvExtension.getState._redArg", simple_state::<C>()),
         ("Lean.MapDeclarationExtension.find?._redArg", map_declaration_find::<C>()),
         ("Lean.MapDeclarationExtension.contains._redArg", map_declaration_contains::<C>()),
