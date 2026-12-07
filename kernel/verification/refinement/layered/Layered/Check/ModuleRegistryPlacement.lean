@@ -128,7 +128,9 @@ theorem ReaderBinds.syntax_store_of_ready {H : Type} {inst : parse.artifact.Sect
   exact ⟨store, wf, memo, openGrowth.trans grow, openNodes.trans nodes, localRows⟩
 
 /-- A published declaration table agrees with the native name map and the
-owner map. The owner map stores the module ordinal and the row's table index. -/
+owner map. The owner map stores the module ordinal and the row's table index.
+This is the live `parse.Input` registry invariant; for the bootstrap-image
+wire projection of the same name, see `Leap.Image.RegistryOwnership`. -/
 structure RegistryOwnership (input : parse.Input) : Prop where
   nativeInverse : ∀ i text, parse.views.Input.native_module_name input i = .ok (some text) →
     parse.views.Input.native_module_index input text = .ok (some i)

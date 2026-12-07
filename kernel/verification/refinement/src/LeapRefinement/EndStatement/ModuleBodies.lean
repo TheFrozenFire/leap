@@ -67,7 +67,21 @@ def commitArtifactCheckpointBody :
   derive_host_body [parse.transaction.Input.commit_checkpoint := commitCore,
     parse.transaction.Input.rollback := rollbackCore]
 
-def openArtifactEquation
+def openArtifactBody :
+    host_impl% signature sourceCall for parse.artifact.Input.open_module_artifact := by
+  intros
+  unfold parse.artifact.Input.open_module_artifact
+  derive_host_body [parse.transaction.Input.checkpoint := checkpointBody,
+    parse.transaction.Input.rollback := rollbackCore,
+    parse.artifact.Input.rollback_module_artifact := rollbackModuleBody]
+
+def beginArtifactBody :
+    host_impl% signature sourceCall for parse.artifact.Input.begin_module_artifact := by
+  intros
+  unfold parse.artifact.Input.begin_module_artifact
+  derive_host_body [parse.artifact.Input.open_module_artifact := openArtifactBody]
+
+private def openArtifactEquation
   (self : parse.Input) (module : parse.artifact.Module)
   (imports : parse.artifact.ResolvedImports) :
   Equation (σ := signature) sourceCall
@@ -149,80 +163,11 @@ def openArtifactEquation
           | core.result.Result.Err e => pure (core.result.Result.Err e, self1)
   | core.result.Result.Err e => pure (core.result.Result.Err e, self)
 
-
-private theorem equation_source_bind {α β} (f : Equation (σ := signature) sourceCall α)
-    (g : α → Equation (σ := signature) sourceCall β) :
-    (f >>= g).source = Std.bind f.source (fun a => (g a).source) := rfl
-
-private theorem equation_source_lift {α} (f : Result α) :
-    (monadLift f : Equation (σ := signature) sourceCall α).source = f := rfl
-
-theorem openArtifactEquation_source (input : parse.Input) (arg : parse.artifact.Module)
-    (imports : parse.artifact.ResolvedImports) :
-    (openArtifactEquation input arg imports).source = parse.artifact.Input.open_module_artifact input arg imports := by
-  unfold openArtifactEquation parse.artifact.Input.open_module_artifact
-  simp only [equation_source_bind, equation_source_lift, Implementation.equation]
-  apply congrArg (Std.bind (parse.transaction.Input.transaction_ready input))
-  funext ready
-  cases ready with
-  | Err _ => rfl
-  | Ok _ =>
-    simp only [equation_source_bind, equation_source_lift, Implementation.equation]
-    apply congrArg (Std.bind (parse.views.Input.in_module input))
-    funext active
-    cases active with
-    | true => rfl
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte, equation_source_bind, equation_source_lift, Implementation.equation]
-      apply congrArg (Std.bind (parse.views.Input.native_module_name input arg.index))
-      funext found
-      apply congrArg (Std.bind (core.cmp.PartialEq.ne.trait_default
-        (core.option.Option.Insts.CoreCmpPartialEqOption
-        (core.cmp.PartialEqShared Str.Insts.CoreCmpPartialEqStr)) found (some arg.name)))
-      funext differs
-      cases differs with
-      | true => rfl
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte, equation_source_bind, equation_source_lift, Implementation.equation]
-        apply congrArg (Std.bind (parse.views.Input.has_unowned_declarations input))
-        funext unowned
-        cases unowned with
-        | true => rfl
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte, equation_source_bind, equation_source_lift, Implementation.equation]
-          apply congrArg (Std.bind (parse.transaction.Input.checkpoint input))
-          funext ⟨published, promoted⟩
-          cases published with
-          | Err _ => rfl
-          | Ok pub =>
-            simp only [equation_source_bind, equation_source_lift, Implementation.equation]
-            apply congrArg (Std.bind (parse.transaction.Input.checkpoint promoted))
-            funext ⟨allocated, marked⟩
-            cases allocated with
-            | Err _ =>
-              simp only [equation_source_bind, equation_source_lift, Implementation.equation]
-              apply congrArg (Std.bind (parse.transaction.Input.rollback marked pub))
-              funext ⟨rollback, restored⟩
-              cases rollback <;> rfl
-            | Ok mark =>
-              simp only [equation_source_bind, equation_source_lift, Implementation.equation]
-              apply congrArg (Std.bind (parse.views.Input.enter_module_view marked arg.index arg.name
-                imports.direct.deref arg.partial_axioms))
-              funext ⟨entered, opened⟩
-              cases entered with
-              | Ok _ => rfl
-              | Err _ =>
-                simp only [equation_source_bind, equation_source_lift, Implementation.equation]
-                apply congrArg (Std.bind (parse.artifact.Input.rollback_module_artifact opened
-                  { module := mark, publication := pub, toolchain := arg.toolchain }))
-                funext ⟨rollback, restored⟩
-                cases rollback <;> rfl
-
-def openArtifactBody (input : parse.Input) (arg : parse.artifact.Module)
-    (imports : parse.artifact.ResolvedImports) :
-    Implementation (σ := signature) sourceCall (parse.artifact.Input.open_module_artifact input arg imports) :=
-  ⟨(openArtifactEquation input arg imports).core, openArtifactEquation_source input arg imports ▸
-    (openArtifactEquation input arg imports).factors⟩
+private theorem liftCore_bind {α β : Type} (f : Result α) (g : α → Result β) :
+    liftCore (σ := signature) (Std.bind f g) = bindCore (liftCore f) (fun x => liftCore (g x)) := by
+  funext q
+  simp only [liftCore, bindCore, Aeneas.Std.bind_assoc, Aeneas.Std.bind_ok]
+  rfl
 
 private theorem equation_core_bind {α β} (f : Equation (σ := signature) sourceCall α)
     (g : α → Equation (σ := signature) sourceCall β) :
@@ -236,6 +181,63 @@ private theorem equation_core_pure {α} (v : α) :
   change liftCore (Result.ok v) = pureCore v
   funext q
   simp only [liftCore, pureCore, bind_ok]
+
+private theorem bindCore_congr_right {α β : Type} {f : Core signature α} {g₁ g₂ : α → Core signature β}
+    (h : ∀ x, g₁ x = g₂ x) : bindCore f g₁ = bindCore f g₂ :=
+  congrArg (bindCore f) (funext h)
+
+private theorem openArtifactBody_core_eq (input : parse.Input) (arg : parse.artifact.Module)
+    (imports : parse.artifact.ResolvedImports) :
+    (openArtifactBody input arg imports).core = (openArtifactEquation input arg imports).core := by
+  unfold openArtifactBody openArtifactEquation
+  simp only [equation_core_bind, equation_core_lift]
+  refine bindCore_congr_right fun ready => ?_
+  cases ready with
+  | Err _ => rfl
+  | Ok _ =>
+    simp only [equation_core_bind, equation_core_lift]
+    refine bindCore_congr_right fun active => ?_
+    cases active with
+    | true =>
+      simp only [↓reduceIte, equation_core_bind, equation_core_lift]
+      exact liftCore_bind _ _
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte, equation_core_bind, equation_core_lift]
+      refine bindCore_congr_right fun found => ?_
+      refine bindCore_congr_right fun differs => ?_
+      cases differs with
+      | true =>
+        simp only [↓reduceIte, equation_core_bind, equation_core_lift]
+        exact liftCore_bind _ _
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, equation_core_bind, equation_core_lift]
+        refine bindCore_congr_right fun unowned => ?_
+        cases unowned with
+        | true =>
+          simp only [↓reduceIte, equation_core_bind, equation_core_lift]
+          exact liftCore_bind _ _
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte, equation_core_bind]
+          refine bindCore_congr_right fun ⟨pub, promoted⟩ => ?_
+          cases pub with
+          | Err _ => rfl
+          | Ok pub =>
+            simp only [equation_core_bind]
+            refine bindCore_congr_right fun ⟨mark, marked⟩ => ?_
+            cases mark with
+            | Err _ =>
+              simp only [equation_core_bind]
+              refine bindCore_congr_right fun ⟨rb, restored⟩ => ?_
+              cases rb <;> rfl
+            | Ok mark =>
+              simp only [equation_core_bind, equation_core_lift]
+              refine bindCore_congr_right fun ⟨entered, opened⟩ => ?_
+              cases entered with
+              | Ok _ => rfl
+              | Err _ =>
+                simp only [equation_core_bind]
+                refine bindCore_congr_right fun ⟨rb, restored⟩ => ?_
+                cases rb <;> rfl
 
 private theorem equation_pure_return {α : Type} {v x : α} {q rest : Cursor signature}
     (h : (pure v : Equation (σ := signature) sourceCall α).core q = Result.ok (x, rest)) :
@@ -263,22 +265,20 @@ theorem openArtifactBody_success {input after : parse.Input} {arg : parse.artifa
       parse.views.Input.enter_module_view marked arg.index arg.name imports.direct.deref arg.partial_axioms =
         Result.ok (.Ok (), after) ∧
       pair.toolchain = arg.toolchain := by
-  change (openArtifactEquation input arg imports).core q = _ at run
+  rw [openArtifactBody_core_eq] at run
   unfold openArtifactEquation at run
-  try simp only [equation_core_bind, equation_core_lift] at run
+  simp only [equation_core_bind, equation_core_lift] at run
   obtain ⟨ready, _, run⟩ := lift_bind_return run
   cases ready with
   | Err _ =>
-    try dsimp only at run
     cases equation_pure_return run
   | Ok _ =>
-    try simp only [equation_core_bind, equation_core_lift] at run
+    simp only [equation_core_bind, equation_core_lift] at run
     obtain ⟨active, _, run⟩ := lift_bind_return run
     cases active with
     | true =>
       simp only [↓reduceIte, equation_core_bind, equation_core_lift] at run
       obtain ⟨_, _, run⟩ := lift_bind_return run
-      try dsimp only at run
       cases equation_pure_return run
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte, equation_core_bind, equation_core_lift] at run
@@ -288,7 +288,6 @@ theorem openArtifactBody_success {input after : parse.Input} {arg : parse.artifa
       | true =>
         simp only [↓reduceIte, equation_core_bind, equation_core_lift] at run
         obtain ⟨_, _, run⟩ := lift_bind_return run
-        try dsimp only at run
         cases equation_pure_return run
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte, equation_core_bind, equation_core_lift] at run
@@ -297,42 +296,33 @@ theorem openArtifactBody_success {input after : parse.Input} {arg : parse.artifa
         | true =>
           simp only [↓reduceIte, equation_core_bind, equation_core_lift] at run
           obtain ⟨_, _, run⟩ := lift_bind_return run
-          try dsimp only at run
           cases equation_pure_return run
         | false =>
           simp only [Bool.false_eq_true, ↓reduceIte, equation_core_bind] at run
           obtain ⟨⟨⟨pub, promoted⟩, publicationRest⟩, published, run⟩ := bind_eq_ok run
           cases pub with
           | Err _ =>
-            try dsimp only at run
             cases equation_pure_return run
           | Ok pub =>
-            try dsimp only at run
-            try simp only [equation_core_bind] at run
             obtain ⟨⟨⟨mark, marked⟩, moduleRest⟩, allocated, run⟩ := bind_eq_ok run
             cases mark with
             | Err _ =>
-              try dsimp only at run
-              try simp only [equation_core_bind] at run
               obtain ⟨⟨⟨rollback, _⟩, _⟩, _, run⟩ := bind_eq_ok run
-              cases rollback <;> (try dsimp only at run; cases equation_pure_return run)
+              cases rollback <;> cases equation_pure_return run
             | Ok mark =>
-              try dsimp only at run
-              try simp only [equation_core_bind, equation_core_lift] at run
               obtain ⟨⟨entered, opened⟩, entry, run⟩ := lift_bind_return run
               cases entered with
               | Err _ =>
-                try simp only [equation_core_bind] at run
                 obtain ⟨⟨⟨rollback, _⟩, _⟩, _, run⟩ := bind_eq_ok run
-                cases rollback <;> (try dsimp only at run; cases equation_pure_return run)
+                cases rollback <;> cases equation_pure_return run
               | Ok _ =>
-                try dsimp only at run; try simp only [equation_core_pure, pureCore] at run
+                simp only [equation_core_pure, pureCore] at run
                 obtain ⟨values, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
                 obtain ⟨result, rfl⟩ := Prod.mk.inj values
                 cases core.result.Result.Ok.inj result
                 exact ⟨promoted, marked, publicationRest, published, allocated, entry, rfl⟩
 
-def beginArtifactEquation (input : parse.Input) (arg : parse.artifact.Module) :
+private def beginArtifactEquation (input : parse.Input) (arg : parse.artifact.Module) :
     Equation (σ := signature) sourceCall
       (core.result.Result parse.artifact.ModuleCheckpoint KernelError × parse.Input) := do
   let guard ← parse.Input.ensure_publishes input
@@ -344,26 +334,19 @@ def beginArtifactEquation (input : parse.Input) (arg : parse.artifact.Module) :
     | .Err error => pure (.Err error, input)
     | .Ok imports => openArtifactEquation input arg imports
 
-theorem beginArtifactEquation_source (input : parse.Input) (arg : parse.artifact.Module) :
-    (beginArtifactEquation input arg).source = parse.artifact.Input.begin_module_artifact input arg := by
-  unfold beginArtifactEquation parse.artifact.Input.begin_module_artifact
-  simp only [equation_source_bind, equation_source_lift]
-  apply congrArg (Std.bind (parse.Input.ensure_publishes input))
-  funext guard
+private theorem beginArtifactBody_core_eq (input : parse.Input) (arg : parse.artifact.Module) :
+    (beginArtifactBody input arg).core = (beginArtifactEquation input arg).core := by
+  unfold beginArtifactBody beginArtifactEquation
+  simp only [equation_core_bind, equation_core_lift]
+  refine bindCore_congr_right fun guard => ?_
   cases guard with
   | Err _ => rfl
   | Ok _ =>
-    simp only [equation_source_bind, equation_source_lift]
-    apply congrArg (Std.bind (parse.artifact.Module.resolve_imports arg input))
-    funext resolved
+    simp only [equation_core_bind, equation_core_lift]
+    refine bindCore_congr_right fun resolved => ?_
     cases resolved with
     | Err _ => rfl
-    | Ok imports => exact openArtifactEquation_source input arg imports
-
-def beginArtifactBody (input : parse.Input) (arg : parse.artifact.Module) :
-    Implementation (σ := signature) sourceCall (parse.artifact.Input.begin_module_artifact input arg) :=
-  ⟨(beginArtifactEquation input arg).core, beginArtifactEquation_source input arg ▸
-    (beginArtifactEquation input arg).factors⟩
+    | Ok imports => exact openArtifactBody_core_eq input arg imports
 
 /-- A successful public begin enters the module only after both checkpoint
 calls have completed, carrying the exact suffix between their bodies. -/
@@ -373,7 +356,7 @@ theorem beginArtifactBody_success {input after : parse.Input} {arg : parse.artif
     parse.Input.ensure_publishes input = Result.ok (.Ok ()) ∧
     ∃ imports, parse.artifact.Module.resolve_imports arg input = Result.ok (.Ok imports) ∧
       (openArtifactBody input arg imports).core q = Result.ok ((.Ok pair, after), rest) := by
-  change (beginArtifactEquation input arg).core q = _ at run
+  rw [beginArtifactBody_core_eq] at run
   unfold beginArtifactEquation at run
   simp only [equation_core_bind, equation_core_lift] at run
   obtain ⟨guard, guardAt, run⟩ := lift_bind_return run
@@ -386,6 +369,7 @@ theorem beginArtifactBody_success {input after : parse.Input} {arg : parse.artif
     cases resolved with
     | Err _ => cases equation_pure_return run
     | Ok imports =>
+      rw [← openArtifactBody_core_eq] at run
       exact ⟨guardAt, imports, importsAt, run⟩
 
 def commitHashedBody (H : Type) (dict : parse.artifact.SectionHasher H) :
