@@ -2,22 +2,11 @@
 
 Draft by the two standing reviewers. Rust references are to `kernel/src` at `f7b82d7bdb`, the commit the proof trunk is stamped at; Lean references are to the proof trunk at `4a07cef17c` (or `84f9fc8adc`, identical outside the `fixedSpellings` shrink) unless a branch is named. A claim is marked *read* (with file and line), *measured* (with the command) or *inferred*.
 
-The stateful layer is the proof that every state reachable through the kernel's call sequences satisfies what the per-call results assume. The route is fixed: a Lean state machine for the operations the kernel's callers use (declare, flush, query, checkpoint, rollback, and import later), proved sound on the theory side, and a call-level simulation of the Rust against it, paired with speed-neutral or faster Rust simplifications where they remove simulation clauses. Section 0 states upfront what does and does not work in this route. Sections 1.2 and 1.3 list the obligations that appeared in the stateful layer during proof, each with the kernel state or behaviour that forces it; Section 1.4 lists the three gaps found in the signed module statement; Section 1.5 groups the causes. Section 2 lists kernel simplifications at zero speed cost (or a gain), each naming the simulation clause it removes and its measurement plan. Section 3 designs the machine and simulation relation. Section 4 is the plan per milestone.
+The stateful layer is the proof that every state reachable through the kernel's call sequences satisfies what the per-call results assume. The route is fixed: a new, clean Lean model of the kernel, written for this purpose, sits between the Rust and the theory. It covers the operations the kernel's callers use (declare, flush, query, checkpoint, rollback, and import later) and everything the Rust accepts. The Rust is shown to simulate it call by call, and the model is proved sound against the theory. The existing Lean value kernel is a quarry for pieces and constrains neither the model's shape nor its coverage. Speed-neutral or faster Rust simplifications are used where they make the simulation easier. Section 1 lists the obligations that appeared in the stateful layer during proof, each with the kernel state or behaviour that forces it, the three gaps found in the signed module statement, and the causes they share. Section 2 lists kernel simplifications at no cost in speed, each with the simulation clause it removes and what is measured. Section 3 designs the model, the simulation relation and the theorems, and gives the two candidate end-statement texts side by side. Section 4 is the plan per milestone.
 
-## 0. Constraints on the route (what does not work, and what does)
+## 0. Nothing found against the route
 
-Three findings constrain the design and are stated upfront before the plan. All code citations are *read*.
-
-1. **The machine's declare cannot be the executable checker `checkDecl`, with the simulation "where the Rust accepts, `checkDecl` returns an environment".**
-   - *The executable checker declines declarations by class.* `checkDeclRes` returns `.error true` "on fuel exhaustion or a declined unsupported class (such as a zero-capable nested block failing zero-rank discovery, or a `NoRec` decline)" (`metalean/Metalean/Checker/Value/Check.lean:1654-1657`), and its consistency theorems state that "nothing is claimed for nested blocks that can live at level zero" (`Checker/Value/CheckSound.lean`, docstrings of `checkDecls_consistent` and `checkDecls_classical_consistent`). Wherever the Rust kernel accepts such a declaration, an executable machine refuses it, making the simulation false without a new coverage limit. (That Rust accepts nested inductive propositions is *inferred* from Lean parity; to be confirmed by one test.)
-   - *Concrete feature mismatches in `Metalean/Checker/Value`.* `KDecl` (`Check.lean:24-31`) has no `unsafe`/`partial` declarations or mutual definitions (`Admission.lean` refuses them), whereas leap installs them as flagged rows visible to later unsafe declarations and duplicate checks while adding zero logical entries (`discharge.md:78`); `KDecl.quot` adds the quotient family in one step whereas leap declares `Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind` across four calls (`quotient.rs`); `Metalean/Checker/Value` has no open-telescope `whnf_under`/`infer_under`/`is_def_eq_under` query operation; and `AccelVerify.lean:22-24` verifies 7 of leap's 14 binary `Nat` operations (`native.rs:55-73`).
-   - *Completeness vs soundness.* The Rust engine concludes conversions from recorded earlier results (`record_congruence`, `nbe.rs:740-746`) and reuses memoized weak head normal forms (`Layered/Nbe/Physical/CacheOK.lean:837-839`). Proving that the concrete Lean model returns `true` for some fuel wherever the Rust engine accepts is a completeness property. The existing refinement of the engine (`Layered/Nbe`, 105 files, *measured* with `git ls-tree`) proves soundness only (`derives_sound`, `Nbe/Sound/DerivesSound.lean:27`).
-
-2. **The machine's state should carry the role-based `Cut`/`TWorld` model (`SessionTheory`), not positional `KEnv`/`KAccel`.**
-   Even with a relational acceptance predicate (`Admit`), carrying positional `KEnv` (`KEnv.Denotes`, `Checker/Value/Syntax.lean:1300`) and 7-op `KAccel` fights all four existing layers: `Layered/Nbe` (105 files), `Layered/Check` (351 files), `SessionTheory` (63 files) and `EndStatement` (20 files) all target `TWorld`/`LogicalWorld` (`SessionTheory/World.lean:72-106`, `Nbe/Motives.lean:67-78`) with `BindingTable`, `RoleCoord`, flagged rows with zero logical entries, 4-call quotients, and all 14 `Nat` operations (`WorldAgreesC.nativeSound`, `Motives.lean:913-926`). Bridging `ExprDenotes` (over `BindingTable`) to `KEnv.Denotes` (over positional `KEnv`) would add an avoidable translation layer while still denoting into the exact same `Metalean.Env` and `Metalean.SetSemantics.Consistency`. Using `Cut`/`TWorld` as the machine's theory state keeps the exact Markovian state-machine + call-level-simulation architecture while reusing `SessionTheory`, `Layered/Nbe`, `Layered/Check` and `EndStatement` directly.
-
-3. **A call-level simulation does not eliminate cross-call Rust caches by itself.**
-   Any mutable Rust state that survives across public calls and affects whether a later call accepts (`stores` pool, `dependencies`/`dependency_undo`, `env` undo journals, `base_verdicts`, and `pending`/`pending_batch` unless S1 in Section 2 lands) must still have a clause in the simulation relation `Rep` (or `RepFailed`). What the state machine + simulation *does* eliminate is: (a) failed-input semantic obligations (`RepFailed` drops `EnvOK`, `StoreInv`, `CachedContextOK`, and `HolderOK` on `checks`), (b) global exposure of intra-call `check_block` stages, and (c) the prefix-indexed 43-field `PhysicalObligations`/`SemanticObligations`/`C`/`M` scaffolding. Combined with the speed-neutral Rust simplifications of Section 2 (especially S1–S3), `Rep` shrinks to a small, fixed set of clauses known upfront.
+No reason was found that the route cannot work. Two findings shape the model and are stated where they apply: the model's checks are judgments and not an evaluator (3.2, with the evidence), and a call-level simulation still needs one clause for each Rust cache that survives a call (3.3).
 
 ## 1. Diagnosis
 
@@ -123,66 +112,68 @@ Every candidate below is subject to Gregor's hard constraint: **zero trade-off a
 - **Keep `dependencies: NodeMemo<bool>` (`parse.rs:261`) and `env.checking_cache` (`env.rs:145`).** Dropping either causes quadratic DAG walks or slow hash lookups on the hot path; `DepClosed`/`DepUndoOK` and `EnvRows` stay.
 - **Keep per-stage context capture inside `check_block` (`inductive.rs:1165, 1183, 1201, 1226`).** A block that declares a spelled name (`Nat`, `Bool`, `Eq`) requires later stages of the same block to resolve that spelling; this is semantic, not a cache.
 
-## 3. The route: Markovian state machine and call-level simulation
+## 3. The route: a clean model, its soundness, and a call-level simulation
 
 ### 3.1 What carries over
 
 | Existing work | Size (files, lines; *measured* on trunk with `git ls-tree` and `wc`) | Role under this route |
 |---|---|---|
-| Core calculus and consistency, `metalean/Metalean/{Typing,Metatheory,SetSemantics}` + `Checker/Value` | 23 value-kernel files (65,705 lines) plus core Metalean | The semantic target (`Env`, `EnvWF`, `Entry`, `EntryWF`, `SetSupported`, `Metalean.consistency`), `punitEnv`, and the reference proofs for nested-inductive consistency and native acceleration (`NestedSound`, `AccelVerify`). Unchanged. |
-| Engine refinement, `Layered/Nbe` | 105, 103,076 | The body of every simulation proof that runs a checker (`CoreSoundness`, `DerivesSound`, `WorldAgreesC`, `CheckSoundness`). Unchanged, plus one pure physical `Engine` frame lemma (`TermsGrow` from `StoreOK`/`LevelArenaWF`/`InstOK` alone, without `EnvOK`/`StoreInv`) for `Err` paths. |
-| Per-call refinement, `Layered/Check` | 351, 214,381 | The bodies of the simulation theorems for constants, quotients, queries, transactions and the flat inductive route, plus the block's physical half. Reused; statements that concluded the full core on every outcome are re-cut to the `Rep` / `RepFailed` shape of 3.4. |
-| Session theory, `refinement/theory/SessionTheory` | 63, 18,675 | **The theory-side core of the machine:** `Cut`, `TWorld`, `CatOK`, `CutSem`, `StepDecl`, `StepBlockC`, `BlockEvidence`, `QueryPost`, and row readings. Reused directly as `M`'s state/invariant and admission rules — zero `KEnv ↔ LogicalWorld` translation bridge. |
-| Stateful proofs, `Layered/Session` | 56, 13,283 | Replaced by 3.3 and 3.4. Individual lemmas are reused: `Rollback.lean` (`InputCore.restore`, `ViewsIdle.rollback`, `DepUndoOK`), `Agrees.lean` (`agrees_of_ready`), `JobReady.lean` (`JobOf.ready`), `ReachBuilders.lean`, `ReachNames.lean`, `BlockCut.lean` (parked `513372aeca`). |
-| End statement and module statement, `LeapRefinement/EndStatement` | 20, 11,747 | Kept as signed (with Findings A–C of 1.4 fixed in Milestone 6). Derived from `M`'s soundness and the simulation by a thin projection bridge (Milestone 5), since `M.settled` is already a `Cut U32`. |
+| The typing calculus and its consistency, `metalean/Metalean` outside `Checker` | part of 325 files, 158,677 lines in all | The theory the model is proved sound against (`Env`, `EnvWF`, `Entry`, `EntryWF`, `Metalean.consistency`). Unchanged. |
+| The value kernel, `metalean/Metalean/Checker/Value` | 23, 65,705 | Quarry for the model's soundness: the soundness of inductive admission for the classes it supports (`checkOrdinaryInductive_sound`, `NestedSound`), the native operations it verifies (`AccelVerify`, 7 of the kernel's 14), the seed environment. It has no flagged declarations, no four-call quotient and no query, and it declines a zero-capable nested block whose zero-rank discovery fails (`Check.lean:24-31`, `:1654-1657`, *read*); where the kernel accepts a block outside the condition `NestedSound` proves sufficient, the model's soundness is new theory. |
+| Session theory, `refinement/theory/SessionTheory` | 63, 18,675 | Quarry for the model's soundness of inductive blocks and quotients (`BlockEvidence`, `StepBlockC`, the readings of rows). Its cuts and worlds are not the model's state. |
+| Engine refinement, `Layered/Nbe` | 105, 103,076 | The simulation of every check the model states as a judgment: a Rust engine result gives a derivation, and `derives_sound` gives the judgment (`Nbe/Sound/DerivesSound.lean:27`). Unchanged, plus one physical frame lemma for the engine on refused runs (terms grow and stay well formed, from the arenas' invariants alone). |
+| Per-call refinement, `Layered/Check` | 351, 214,381 | The bodies of the simulation theorems: constants, quotients, queries, the flat inductive route, the block's physical half. Reused; the statements are re-cut to the shape of 3.4. |
+| Stateful proofs, `Layered/Session` | 56, 13,283 | Replaced by 3.3 and 3.4. Individual lemmas are reused: the rollback of the maps and views, the arena rewind, the journal of the environment, job readiness. |
+| End statement and module statement, `LeapRefinement/EndStatement` | 20, 11,747 | Either kept as signed and recovered from the model (milestone 5), or restated over the model. The two texts are in 3.7; the choice is Gregor's. |
 
-### 3.2 The machine
+### 3.2 The model
 
-**State.** Every field of `M` is determined by the visible calls and their outcomes; no Rust cache, worker handle, or prefix index appears in `M`.
+The model says in Lean what the kernel does with each call, on abstract data: names are structural names, terms are trees over names, the environment is a list of rows. It has no handles, arenas, caches, journals or workers.
+
+**State.**
 
 ```lean
-structure Mark where
-  arenas  : Cells U32       -- saved arena lengths/cells at checkpoint (where pending = [])
-  settled : Cut U32         -- saved settled cut at checkpoint
+structure Row where            -- one installed row
+  name : Name;  params : List Name;  type : Term;  kind : Kind;  unsafeFlag partialFlag : Bool
 
-structure M where
-  arenas  : Cells U32            -- append-only name-key, level and node cells (rewound on rollback)
-  settled : Cut U32              -- settled records: safe constants, flagged rows, quotients, blocks
-  pending : List SubmittedRecord -- safe constant declarations installed and awaiting flush, in order
-  marks   : List Mark            -- open checkpoints, innermost first (each taken with pending = [])
-  failed  : Bool                 -- poisoned after any mutating Err; cleared only by rollback
+structure K where
+  entries : List (Decl × List Row × Bool)  -- each accepted declaration, the rows it installed, whether it is settled
+  marks   : List Nat                        -- open checkpoints, innermost first: lengths of `entries`
+  failed  : Bool                            -- set by any refused mutating call, cleared only by rollback
 ```
 
-**Acceptance (`Admit`).** A declaration step from a settled cut `h` to `h.snoc q` is admitted by the theory-side relation `Admit fullInd h q` (directly wrapping `SessionTheory`'s `StepDecl` / `StepBlockC` and `EnvWF` / `CatOK` / `CutSem` preservation):
-- *Safe constant (`axiom`, `def`, `theorem`, `opaque`):* given any `TWorld` realizing `h` (`EnvWF W.E ∧ CatOK index h W ∧ CutSem index h W`), there is a `TWorld` extension `W'` with one new `Entry` (`EntryWF`, `SetSupported`, axiom ledger updated iff `axiom`), `EnvWF W'.E`, `CatOK index (h.snoc q) W'`, and `CutSem index (h.snoc q) W'`.
-- *Flagged declaration (`unsafe` / `partial` constant, mutual definition block, unsafe inductive block):* adds only physical rows (`safeRecord = false`), zero logical entries (`W' = W`), preserving `CutWF`, `RowsClosed`, `CatOK`, `CutSem` and the axiom ledger.
-- *Quotient member (`Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind`):* checked syntactically against prerequisites; installs the role and emits `Entry.quot` once the family is complete (`SessionTheory`'s `QuotEvidence` / `StepQuot`).
-- *Safe inductive block (flat or nested):* `BlockArm` / `StepBlockC` from `BlockEvidence` (`SessionTheory`), extending `W` with the inductive entry (`EntryWF`, `SetSupported`), preserving `CutWF`, `RowsClosed`, `CatOK`, `CutSem` and the axiom ledger.
-- *Native acceleration (all 14 binary `Nat` ops):* `NativeSound W` (`WorldAgreesC.nativeSound` / `NativeAt`) is discharged by the native-equation theorem (`hNatStep`) for every verified operation in `h`, without restricting to `KAccel`'s 7-op subset.
+`Decl` is the declaration as the caller submits it (axiom, definition, theorem, opaque constant, quotient member, mutual definitions, inductive block). `Kind` carries what a row of that kind holds (a definition's value and hints, a former's parameters, indices, constructors and flags, a constructor's owner and field count, a recursor's rules). Every field of `K` is determined by the calls made and their results.
 
-**Operations**, as a Markovian relation `Step : M → Call → Outcome → M → Prop`. In every mutating case, an `Err` outcome gives `{ m with arenas := m'.arenas, failed := true }` with `CellsLe m.arenas m'.arenas` (preserving `settled`, `pending`, `marks`) and constrains nothing else; every mutating operation except `rollback` refuses when `m.failed = true`.
+**The model has two kinds of content, and the split is the main design decision.**
 
-| Call | `Ok` step on `M` |
+1. **What a call computes is fixed by the model.** `RowsOf : K → Decl → List Row → Prop` says which rows a declaration installs. For a constant, a flagged declaration, a mutual definition block and a quotient member it is a function of the declaration and the entries present: one row each, with the quotient's four members staged over four calls. The same holds for the test for an identical redeclaration, the test of a reserved name's shape and safety, and what checkpoint, commit and rollback do to `entries` and `marks`. For an inductive block the layout is a function (which rows, in which order, with which names, arities, flags, owners and rule schemas: the formers, the constructors, the auxiliary types of nested occurrences, the recursors), but the kernel runs its engine while it generates: it peels parameter and index telescopes up to conversion, decides elimination into `Prop`-only or all sorts, and unfolds definitions to find nested occurrences (`inductive.rs:1164-1240`, `3076-3079`, *read* by the second reviewer). The Rust may pick any representative the engine returns. So each such component of a generated row is fixed by a judgment (it is a reduct of, or convertible to, the term the layout names) and not by a syntactic normal form. `entries` holds flagged rows as well as safe ones, since duplicate tests and unsafe declarations see them. All of this is new Lean, written from the Rust stage by stage; it is where the model is the kernel stated cleanly, and it is what makes the model cover every declaration the Rust accepts by construction.
+2. **What a call checks is a judgment.** `Checks : K → Decl → Prop` is the conjunction of the typing and conversion facts the kernel establishes with its engine before it accepts: that an axiom's type is a type, that a definition's value has its type, the per-stage checks of a block (formers, constructors with positivity and universe conditions, the nested occurrences, the restored recursors, the computation rules). Each conjunct is a judgment of the typing calculus over the environment the settled and earlier rows denote. The model does not contain an evaluator.
+
+**Why judgments and not an evaluator.** If the model ran its own evaluation and the Rust had to be shown to reach the model's answers, every place where the Rust engine answers from a recorded result would need a proof that a fresh evaluation reaches the same answer: conversions concluded from an earlier one (`record_congruence`, `nbe.rs:741-748`, *read*) and memoized weak head normal forms (`Layered/Nbe/Physical/CacheOK.lean:837-839`, *read*). That is a completeness property of the model's evaluator, and nothing existing proves it; the engine refinement proves that every engine result is sound. With judgments, that refinement is the simulation of each check as it stands, and the model still covers all the Rust accepts, because a judgment asks only that the fact holds. This is the one place where the reading of "the Rust simulates the model" matters, and it is listed for confirmation in 3.6.
+
+**Operations**, as a relation `Step : K → Call → Outcome → K → Prop`. A mutating call other than rollback refuses a failed state; a refused mutating call sets `failed` and changes nothing else.
+
+| Call | `Ok` step |
 |---|---|
-| `newInput` | Empty `arenas` (root name + zero level), `settled := .fresh`, `pending := []`, `marks := []`, `failed := false`. |
-| `strName`, `numName`, `level`, `node` | Allowed regardless of `failed`; extends `arenas` by at most one cell (`CellsLe`), leaves `settled`, `pending`, `marks`, `failed` unchanged. |
-| `inspect`, `viewOp`, `takeRelease` | Allowed regardless of `failed`; state unchanged; return value equals the projection of `m.arenas` and `m.settled ++ m.pending` (or `m.settled` when poisoned, with debris tolerated on `getDecl`). |
-| `releaseMem` | Requires `failed = false ∧ pending = []`; state unchanged. |
-| `declare` (duplicate) | Requires `failed = false`; `m` unchanged (`DuplicateMatches` against `m.settled ++ m.pending`). |
-| `declare` (flagged, quotient, or inductive block) | Requires `failed = false`; `arenas` grows (`CellsLe`); appends `q` to `pending` (inline receipt / `Admit` already holds over `m.settled ++ m.pending`; checked at `flush` in cut order — or if `pending = []`, settles directly into `settled`). |
-| `declare` (safe constant, deferred) | Requires `failed = false`; `arenas` grows (`CellsLe`); appends `q` to `pending` with `CutWF` and `RowsClosed` at `m.settled ++ m.pending ++ [q]`. |
-| `flush` | Requires `failed = false`; `arenas` grows (`CellsLe`); `pending := []`; `settled` advances step-by-step through every `q ∈ m.pending` in order, each satisfying `Admit fullInd h_i q`. |
-| `query` (`whnfUnder`, `inferUnder`, `defEqUnder`) | Requires `failed = false`; performs `flush` first (`pending := []`, `settled := h'`), grows `arenas` (`CellsLe`), and the answer satisfies `SessionTheory.QueryPost` over `h'`. |
-| `checkpoint` | Requires `failed = false`; performs `flush` first (`pending := []`, `settled := h'`), pushes `Mark.mk m'.arenas h'` onto `marks`. |
-| `commit` | Requires `failed = false` and active matching mark; performs `flush` first, pops the top mark. |
-| `rollback` | Allowed regardless of `failed` (with matching active mark); pops top mark `mk`, sets `arenas := mk.arenas`, `settled := mk.settled`, `pending := []`, `failed := false`. |
+| new input | No entries, no marks, not failed. |
+| builders, inspections | The state is unchanged. The model has no arenas: a builder's result is a handle, and what it denotes is part of the simulation relation. An inspection returns the projection of `entries`. |
+| declare, identical redeclaration | The state is unchanged, when the model's comparison of the declaration with the installed rows succeeds. |
+| declare, checked at once (flagged declarations, quotient members, inductive blocks, mutual definitions) | `RowsOf k d rs`, `Checks k d` holds where the kernel checks that kind (a flagged declaration installs rows and adds nothing to the logical environment), and `(d, rs, true)` is appended. |
+| declare, deferred (safe constants) | `RowsOf k d rs` and `(d, rs, false)` is appended. |
+| flush | Every unsettled entry is marked settled, and `Checks` holds for each at its own position, that is, over the entries before it. |
+| query | Flush, then the answer is one the calculus admits over the settled environment (the type, the normal form or the conversion reported). |
+| checkpoint | Flush, then push the length of `entries`. |
+| commit | Flush, then pop the mark. |
+| rollback | Truncate `entries` to the top mark, pop it, clear `failed`. Allowed in a failed state. |
 
-**Soundness of the machine (`MSound m`)** is one theory-side invariant (zero Aeneas, zero Rust):
-1. `CutWF index m.settled ∧ RowsClosed index m.settled`, and there exists `W : TWorld` with `EnvWF W.E ∧ CatOK index m.settled W ∧ CutSem index m.settled W` whose axiom ledger is exactly the safe axioms of `m.settled`;
-2. Every prefix `m.settled ++ m.pending.take j` satisfies `CutWF` and `RowsClosed` (and for inline-checked records in `m.pending`, `QuotEvidence` or `BlockArm` holds over its predecessor cut);
-3. Every saved mark `mk ∈ m.marks` satisfies (1) with its own saved `W_mk : TWorld` and `CellsLe mk.arenas m.arenas` (when `m.failed = false` or `true`).
+**Soundness of the model.** `Sound k`: the settled entries, read in order, denote an environment of the calculus that is well formed, whose axioms are exactly the safe axioms among them, and in which every native operation the entries verify satisfies its defining equations. The theorem is that every step preserves `Sound`. Its content is exactly the theory the kernel rests on, and nothing about the Rust:
+- for a constant, that `Checks` is the entry's well-formedness;
+- for a quotient, the four members' rows against the quotient entry;
+- for an inductive block, that rows satisfying `RowsOf`, under the block's `Checks`, are a well-formed inductive entry with its recursor rules: the inductive metatheory, including nested blocks in every universe the kernel accepts;
+- for a native operation, that the verified schema gives the equations, for all 14 operations;
+- for rollback, that a prefix of the entries denotes the prefix of the environment.
 
-Admission preserves (1) by `Admit`; `checkpoint` saves the current witness `W` with the mark; `rollback` simply pops the saved `W_mk` (no `KEnv` truncation lemma needed!); and consistency of any reached settled environment follows directly from `EnvWF W.E` and `Metalean.consistency` (for classical or axiom-free ledgers).
+Consistency of the reached environment follows from `Sound` by the calculus's consistency theorem, under the same hypotheses on axioms as today.
 
 ### 3.3 The simulation relation
 
@@ -249,6 +240,39 @@ Everything between entry and return of a single call (the four intra-block check
 1. **Confirm `Cut`/`TWorld` (`SessionTheory`) as `M`'s state instead of positional `KEnv`/`KAccel` (Section 0, point 2).** Both denote into the exact same `Metalean.Env` and consistency theorem; `Cut`/`TWorld` avoids a ~3–5k-line `KEnv ↔ LogicalWorld` bridge and handles flagged rows, 4-call quotients and all 14 `Nat` ops natively.
 2. **Approve Nat-worker A/B measurement of S1–S5 (Section 2) before freezing Milestone 2's `Rep` and field table.** S1 + S2 + S3 + S5 together remove roughly half of the cross-call state in `Rep` and Milestone 4; knowing which ones pass the zero-speed-cost gate determines the exact fixed shape of `Rep`.
 3. **Keep `KernelSound` (`EndStatement/`) as signed and recover it in Milestone 5**, rather than restating the top-level theorem over `M`.
+
+### 3.7 The end statement: the two texts
+
+The signed statement, for milestones 1 to 3 (`EndStatement/Statement.lean:774-777`, *read*):
+
+```lean
+def KernelSound (b : BuildIdentity) (A : Call → Prop) : Prop :=
+  M1Witnesses b ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinned b p → Live p →
+    (∀ o ∈ observations p, PhysicalAt p o) ∧
+    ∀ (J : Selection p), ∃ D : WorldFamily p J, FamilyOK D
+```
+
+It speaks of the Rust execution alone. `PhysicalAt p o` describes each observation of the prefix physically (the installed rows of a declare against the submitted declaration through captured arenas, the retained prefix of a failed input, the answer of a query). `WorldFamily p J` with `FamilyOK` assigns to every cut of the journal a world of the calculus and asserts the catalogue, the semantics of each record and the ledger.
+
+The statement restated over the model (a draft; `Run`, `Follows` and `Sound` are the objects of 3.2 and 3.3, to be fixed in milestone 1):
+
+```lean
+def KernelSoundK (b : BuildIdentity) (A : Call → Prop) : Prop :=
+  M1Witnesses b ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinned b p → Live p →
+    ∃ r : K.Run, r.Follows p ∧ ∀ k ∈ r.states, K.Sound k
+```
+
+`r.Follows p` says that the run makes the calls of `p` in order, per input, with the same outcomes, and that every value the Rust returned to its caller (an inspected row, a query's answer, a handle) denotes the model's value at that point. `K.Sound k` is the invariant of 3.2: the settled entries denote a well-formed environment with exactly their safe axioms.
+
+| | Signed text | Restated over the model |
+|---|---|---|
+| What a reader must trust to understand it | The definitions of `PhysicalAt`, `Selection`, `WorldFamily` and `FamilyOK` (the journal, captured arenas, cuts, the catalogue and semantic clauses). | The model (3.2) and the denotation of returned values. |
+| What it says about rows | Each installed row is described exactly and physically, per declaration kind. | The rows are the model's, by `Follows`; their physical form is not in the statement. |
+| What it says about meaning | For every selection, a family of worlds over the cuts of the journal. | One environment per model state. Selections and families of worlds return only with import. |
+| Proof cost under this route | Milestone 5 recovers it from the model: the physical description of rows and the journal's cuts are rebuilt from `Follows`. | `Follows` is the simulation theorems of 3.4 composed along the prefix; `Sound` is milestone 1. No separate milestone. |
+| Status | Signed, with its amendments. | New text; signing it changes what the theorem says. |
+
+Either text can be the end of this route. The second is shorter and is what the route proves directly; the first keeps the statement Gregor has already read, at the cost of milestone 5.
 
 ## 4. Plan per milestone
 
