@@ -41,7 +41,7 @@ set -euo pipefail
 [ -d "${TMPDIR:-/tmp}" ] && [ -w "${TMPDIR:-/tmp}" ] || export TMPDIR=/tmp
 case ${1:-} in submit|status|logs|wait|cancel) exec "$(dirname "$(readlink -f "$0")")/remote-job" "${1/#submit/submit-land}" "${@:2}" ;; esac
 [ -n "${REMOTE_VM:-}" ] ||
-  { echo "land runs on your own VM: REMOTE_VM=<your VM> bench/remote/land (VM list in WORKER-RULES.md, 'Your VM')" >&2; exit 2; }
+  { echo "land runs on your own VM: REMOTE_VM=<your VM> bench/remote/land (~/code/leap-scratch/remote/vms.tsv lists it)" >&2; exit 2; }
 [ $# = 1 ] || { echo "usage: REMOTE_VM=VM land BRANCH | land submit BRANCH | land status|logs|wait|cancel ID (BRANCH pushed to origin)" >&2; exit 2; }
 remote=$(dirname "$(readlink -f "$0")")
 s=$HOME/code/leap-scratch
