@@ -615,7 +615,7 @@ mod tests {
                 (json!({"class": ["RecordTest", "C"], "outParams": [1], "outLevelParams": []}), 1),
                 (json!({"auxParentProjection": ["RecordTest", "S", "toParent"], "nparams": 0, "fromClass": true}), 1),
                 (json!({"projection": ["RecordTest", "S", "x"], "ctor": ["RecordTest", "S", "mk"], "nparams": 0, "i": 0, "fromClass": false}), 1),
-                (json!({"Lean.Meta.Rfl.reflExt": ["RecordTest", "r"], "keys": ["const:Eq:3", "*", "*", "*"], "scope": null}), 1),
+                (json!({"refl": ["RecordTest", "r"], "keys": ["const:Eq:3", "*", "*", "*"], "scope": null}), 1),
                 (json!({"partialFixpointMonotone": ["RecordTest", "m"], "keys": ["*"], "scope": ["RecordTest"]}), 1),
                 (json!({"congr": ["RecordTest", "c"], "fun": ["Nat", "add"], "hyps": [2], "priority": 1000, "scope": null}), 1),
                 (json!({"defaultInstance": ["RecordTest", "i"], "class": ["RecordTest", "C"], "priority": 100}), 1),
