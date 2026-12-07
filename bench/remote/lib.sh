@@ -528,6 +528,9 @@ stop_idle() {
     # Until $R/idle-short-until (Unix seconds, for a day's spend), every VM it stops stops after 2 minutes idle: the
     # pool's, the kernel team's and the workers' own (a job resumes its VM in minutes, on the same machine).
     [ "$(date +%s)" -ge "$(cat "$R/idle-short-until" 2>/dev/null || echo 0)" ] || quiet=120
+    # A gate VM stops after 30 minutes idle, whatever the day's spend: one stopped for more than 10 minutes resumes on
+    # a new machine whose disk restores for 5-40 minutes, which the CI then waits out, cold.
+    [ "$role" != gate ] || quiet=1800
     # A VM outside the pool (a worker's own, the kernel team's) stops for no less idle time than four times its last
     # resume took (vm_resume's R/resume-seconds/ID), up to an hour: the restore of a disk of many files runs (and is
     # paid) for longer than the idle time a stop would save, and its owner's next job, often minutes after the last,
@@ -1392,12 +1395,23 @@ vm_thread_note() {
 # job_wake THREAD: wake the thread THREAD through its webhook (~/.config/leap-jobs/hooks/THREAD), in up to three tries
 # a minute apart; each try is a line of $R/jobs/wake.log (when, the thread's id, the HTTP status, and the relay's
 # delivery or curl's error), and an accepted one (2xx) marks the thread's inbox (.woken). Fails when no try is accepted
-# or the thread has no webhook. A woken thread whose events stay unread is woken again (remote-job wake).
+# or the thread has no webhook. A woken thread whose events stay unread is woken again (remote-job wake). A thread with
+# a turn already queued is not woken again: that turn reads the whole inbox, and T3 would queue each wake as a turn.
 job_wake() {
   local hook=$HOME/.config/leap-jobs/hooks/$1 try code body
   if [ ! -s "$hook" ]; then
     echo "$(date -u +%FT%TZ) $1 no webhook" >> "$R/jobs/wake.log"
     return 1
+  fi
+  if "$HOME/.n/bin/node" -e '
+    const db = new (require("node:sqlite").DatabaseSync)(process.env.HOME + "/.t3/userdata/statev2.sqlite", { readOnly: true });
+    db.exec("pragma busy_timeout = 10000");
+    process.exit(db.prepare("select 1 from orchestration_v2_projection_runs where thread_id = ? and status = ? limit 1").get(process.argv[1], "queued") ? 0 : 1);
+  ' "$1"; then
+    echo "$(date -u +%FT%TZ) $1 a turn is already queued" >> "$R/jobs/wake.log"
+    mkdir -p "$R/jobs/inbox/$1"
+    touch "$R/jobs/inbox/$1/.woken"
+    return 0
   fi
   body=$(mktemp)
   for try in 1 2 3; do
