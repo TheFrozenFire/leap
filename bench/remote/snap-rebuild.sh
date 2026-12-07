@@ -8,12 +8,13 @@ set -euo pipefail
 remote=$(dirname "$(readlink -f "$0")")
 rev=$(git rev-parse --verify "$1^{commit}")
 out=$2
-[ "$(git rev-parse HEAD)" = "$rev" ] || { echo "snap-rebuild: this checkout is not at ${rev:0:12}" >&2; exit 1; }
 rm -rf "$out"
 mkdir -p "$out"
-REMOTE_TYPE=xlarge "$remote/remote-run" bash -euc '
+out=$(cd "$out" && pwd -P)
+REMOTE_COMMIT=$rev REMOTE_TYPE=xlarge "$remote/remote-run" bash -euc '
   root=/home/agent/code/leap-scratch out=$1
   bin=$PWD/elab/target/release/leap-elab
+  rm -rf "$out/snap/comppoly"
   mkdir -p "$out/snap"
   "$bin" build-env "$root/verif-elab/comppoly-env/modules" "$root/verif-elab/comppoly-env/meta" "$out/snap/comppoly"' _ "$out"
 want=$(python3 -B "$remote/snap-schema.py" rev "$rev")
