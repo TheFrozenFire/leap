@@ -36,3 +36,4 @@ public import LeapRefinement.EndStatement.ModuleSources
 public import LeapRefinement.Export.Format
 public import LeapRefinement.EndStatement.ModuleJournal
 public import LeapRefinement.EndStatement.ModuleJournalSession
+public import LeapRefinement.EndStatement.ModuleStatement
