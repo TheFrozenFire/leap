@@ -1086,6 +1086,7 @@ Fix `P : Pred`, a safe block `b`, and `syn : BlockSyn b`. Write `p := b.types.le
 ```lean
 structure BlockEv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) : Type where
   universes_nodup : syn.universes.Nodup
+  primNames_nodup : (b.types.map (·.sig.name)).Nodup
   /-- Names for the private families, fresh at this host. -/
   priv : Nat → Name
   priv_inj : Function.Injective priv
@@ -1114,7 +1115,7 @@ structure BlockEv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) : Type where
   elimination : syn.EliminationEv fe ctor dims_ctor
 ```
 
-`blockRowNames b syn` is the list of names the layout gives to the rows of `rs` (formers, constructors, primary and auxiliary recursors), a function of `b` and `syn.registry.length`; `names_fresh` is stored so that every later construction has it without a side argument. The field `catalogue` of `CheckedBlock` is not here: it is the positive catalogue clause of `BlockLayoutPos`.
+`universes_nodup` and `primNames_nodup` are stored because `BlockEv` does not take the layout: `Reads` needs the first, and `axRoles` needs its `names` injective, which for `primNames` is the second and for `Fin.append primNames (fun a => priv a.val)` follows from it with `priv_inj` and `priv_fresh`. `blockRowNames b syn` is the list of names the layout gives to the rows of `rs` (formers, constructors, primary and auxiliary recursors), a function of `b` and `syn.registry.length`; `names_fresh` is stored so that every later construction has it without a side argument. The field `catalogue` of `CheckedBlock` is not here: it is the positive catalogue clause of `BlockLayoutPos`.
 
 The eight reading predicates are `RootReadings`, `FieldReadings`, `ExitReadings`, `ReturnReadings`, `PublicReadings`, `EntryReadings`, `FormerReadings`, `SupportReadings` of `T/Inductive/Checked.lean:65-270`, clause for clause, under this table.
 
@@ -1126,6 +1127,7 @@ The eight reading predicates are `RootReadings`, `FieldReadings`, `ExitReadings`
 | `ExprDenotes index E .all B q.x.node q.x.level syn.universes syn.universes_nodup Ξ φ e X` at a located root `e` with tree `t` | `Reads E .all ρ syn.universes universes_nodup Ξ φ (t.close priv) X ∧ ProjTeleOK E ρ (t.close priv) X` |
 | `TreeReads (index := index) E B q.x syn.universes syn.universes_nodup Ξ φ t X` | the same pair |
 | `UnivDenotes index q.after.level syn.universes syn.universes_nodup l u` | `ULevel.Denotes syn.universes l u` |
+| `(syn.genP[i]).2` and `((syn.genSorts j).indices[i]).2` in `FormerReadings`, which are trees over `GenHead` here | `(t.close priv)` with `GenTerm.close priv : GenTerm → Term` sending `.name n ↦ n`, `.privFam a ↦ priv a` and the two heads that never occur in a generator input, `.privCtor _ _` and `.privRec _`, to `.anonymous` |
 | `localMap xs n` over handles | `localMap xs n` over the `Nat` ids of the opened binders of `syn`, same definition (`T/Inductive/Checked.lean:90-93`) |
 | `(syn.former j).1`, `(syn.pubRoot s c).1`, `(syn.expandedRoot j c).1`, and the `.2.1` trees | the tree fields `syn.former j`, `syn.pubRoot s c`, `syn.expandedRoot j c` |
 | `W.coord (syn.registry[a]).key.containerOcc = some (.ind (entry a).η (entry a).sort)` | `P.ρ.coord (syn.registry[a]).key.containerOcc = some (.ind (entry a).η (entry a).sort)` |
