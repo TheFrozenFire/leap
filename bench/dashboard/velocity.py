@@ -1,21 +1,24 @@
-"""velocity.py: how fast work moves through main, for the dashboard (collect.py): each day's landing wall times, and for
-each regression a bisection pinned on a commit, the time from that commit's push to the push of the fix.
+"""velocity.py: how fast work moves through main, for the dashboard (collect.py): each landing's wall time from its
+branch's first land to its push, and for each regression a bisection pinned on a commit, the time from its detection to
+the push of the fix.
 
 Push times are the shared checkout's: its reflog of origin/main records each push from this host (every checkout here is
 a worktree of it) and each fetch, so a commit's push is the first reflog entry whose commit contains it. Landings are land's
-records (~/code/leap-scratch/remote/lands.jsonl), a landing's wall time from land's start to its end. Regressions are the
-culprit commits of the closure check's runs (mathlib-check/RUN/culprits.txt, its modules ours again in RUN/status.jsonl),
-of the dependency lane's mathlib part (validate-deps/RUN/culprits.txt, in RUN/mathlib/status.jsonl) and of the
-validations' bisections (validate/RUN/culprits.txt, its items in passes.txt again): a regression is fixed at
-the push of the first later run's revision that has the culprit and finds every item of it passing again; a fix is
-later than its push by at most the time between two runs."""
+records (~/code/leap-scratch/remote/lands.jsonl), a landing's wall time from the start of its branch's first land since
+that branch last landed (the attempts land refused count) to its end. Regressions are the culprit commits of the closure
+check's runs (mathlib-check/RUN/culprits.txt, its modules ours again in RUN/status.jsonl), of the dependency lane's
+mathlib part (validate-deps/RUN/culprits.txt, in RUN/mathlib/status.jsonl), of the validations' bisections
+(validate/RUN/culprits.txt, its items in passes.txt again) and of the nightly's (nightly/RUN/culprits.json, its items no
+longer among RUN's verdict.json failures), each detected when its culprits file was written: a regression is fixed at the
+push of the first later run's revision that has the culprit and finds every item of it passing again; a fix is later than
+its push by at most the time between two runs."""
 import json, re, statistics, subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
 SCRATCH = Path.home() / 'code/leap-scratch'
 REPO = Path.home() / 'code/leap'
-RUN = re.compile(r'^\d{4}-\d{4}-[0-9a-f]{7,}$')
+RUN = re.compile(r'^(main-)?\d{4}-\d{4}-[0-9a-f]{7,}$')
 CULPRIT = re.compile(r'^([0-9a-f]{12}) (.*)$')
 
 
@@ -54,15 +57,27 @@ def iso(t):
     return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec='seconds')
 
 
-def landings():
-    """Each day's (UTC) landings that put a commit on main: their count and the median and 90th percentile of their wall
-    times in seconds."""
+def lands():
+    """Each landing that put a commit on main: its end, branch, the commit, its wall time in seconds from the start of the
+    branch's first land since the branch last landed to this one's end, and how many lands that took."""
     path = SCRATCH / 'remote/lands.jsonl'
-    days = {}
-    for line in path.read_text().splitlines() if path.is_file() else []:
-        r = json.loads(line)
+    rows = sorted((json.loads(l) for l in (path.read_text().splitlines() if path.is_file() else [])), key=lambda r: r['start'])
+    first, out = {}, []
+    for r in rows:
+        start, tries = first.get(r['branch'], (r['start'], 0))
+        first[r['branch']] = (start, tries + 1)
         if r['landed']:
-            days.setdefault(iso(r['end'])[:10], []).append(r['end'] - r['start'])
+            del first[r['branch']]
+            out.append({'time': iso(r['end']), 'branch': r['branch'], 'landed': r['landed'][:12], 'wall': r['end'] - start,
+                        'lands': tries + 1})
+    return sorted(out, key=lambda r: r['time'])
+
+
+def landings(each):
+    """Each day's (UTC) landings (EACH, lands()): their count and the median and 90th percentile of their wall times."""
+    days = {}
+    for r in each:
+        days.setdefault(r['time'][:10], []).append(r['wall'])
     rows = []
     for day, walls in sorted(days.items()):
         walls.sort()
@@ -96,12 +111,16 @@ def gates():
 
 def culprits(path):
     """(commit, subject, items) of each culprit a culprits.txt names: its line, then its items, indented two spaces (a
-    closure check's 'MODULE: status, reason'; a validation's passes.txt item)."""
-    found = []
+    closure check's 'MODULE: status, reason'; a validation's passes.txt item), up to the next unindented line."""
+    found, current = [], False
     for line in path.read_text().splitlines():
         if m := CULPRIT.match(line):
             found.append((m.group(1), m.group(2), []))
-        elif found and line.startswith('  ') and not line.startswith('   '):
+            current = True
+        elif not line.startswith(' '):
+            # Another section (unresolved, unreproduced, data): its items are no culprit's.
+            current = False
+        elif current and line.startswith('  ') and not line.startswith('   '):
             item = line[2:]
             found[-1][2].append(item.split(':', 1)[0] if path.parent.parent.name in ('mathlib-check', 'validate-deps') else item)
     return [c for c in found if c[2]]
@@ -121,19 +140,44 @@ def validation_passes(run):
     return set((run / 'passes.txt').read_text().splitlines())
 
 
+def nightly_culprits(path):
+    """(commit, subject, items) of each culprit of a nightly's culprits.json, its items PART ITEM."""
+    found = {}
+    for r in json.loads(path.read_text()):
+        found.setdefault(r['commit'][:12], set()).update(f"{r['part']} {i}" for i in r['items'])
+    return [(c, git('log', '-1', '--format=%s', c).stdout.strip(), sorted(items)) for c, items in found.items()]
+
+
+def nightly_passes(run):
+    """A nightly's items that did not fail: every item but its verdict's failures (an item a later nightly does not fail)."""
+    failed = {f"{f['part']} {f['item']}" for f in json.loads((run / 'verdict.json').read_text())['failures']}
+    return _Except(failed)
+
+
+class _Except:
+    """The set of everything but FAILED, for `items <= passes` (velocity's fix test)."""
+    def __init__(self, failed):
+        self.failed = failed
+
+    def __ge__(self, items):
+        return not (set(items) & self.failed)
+
+
 def regressions():
     """One record per culprit commit (its first report): lane, commit, subject, items, pushed, fixed (None while open)."""
     heads = pushes()
-    lanes = (('closure check', SCRATCH / 'mathlib-check', 'finished', closure_passes),
-             ('dependency lane', SCRATCH / 'validate-deps', 'mathlib.done', closure_passes),
-             ('validation', SCRATCH / 'validate', 'passes.txt', validation_passes))
+    lanes = (('closure check', SCRATCH / 'mathlib-check', 'finished', 'culprits.txt', culprits, closure_passes),
+             ('dependency lane', SCRATCH / 'validate-deps', 'mathlib.done', 'culprits.txt', culprits, closure_passes),
+             ('validation', SCRATCH / 'validate', 'passes.txt', 'culprits.txt', culprits, validation_passes),
+             ('nightly', SCRATCH / 'nightly', 'verdict.json', 'culprits.json', nightly_culprits, nightly_passes))
     records, seen = [], set()
-    for lane, base, done, passes in lanes:
+    for lane, base, done, named, read, passes in lanes:
         runs = sorted(d for d in base.iterdir() if RUN.match(d.name) and (d / done).exists() and (d / 'revision').is_file())
         for i, run in enumerate(runs):
-            if not (run / 'culprits.txt').is_file():
+            if not (run / named).is_file():
                 continue
-            for commit, subject, items in culprits(run / 'culprits.txt'):
+            detected = (run / named).stat().st_mtime
+            for commit, subject, items in read(run / named):
                 if commit in seen:
                     continue
                 seen.add(commit)
@@ -147,12 +191,14 @@ def regressions():
                         fixed = pushed(revision, heads)
                         break
                 records.append({'lane': lane, 'commit': commit, 'subject': subject[:120], 'items': len(items),
-                                'run': run.name, 'pushed': iso(at), 'fixed': iso(fixed) if fixed else None})
-    return sorted(records, key=lambda r: r['pushed'])
+                                'run': run.name, 'pushed': iso(at), 'detected': iso(detected),
+                                'fixed': iso(fixed) if fixed else None})
+    return sorted(records, key=lambda r: r['detected'])
 
 
 def velocity():
-    return {'landings': landings(), 'regressions': regressions(), 'gates': gates()}
+    each = lands()
+    return {'lands': each, 'landings': landings(each), 'regressions': regressions(), 'gates': gates()}
 
 
 if __name__ == '__main__':
