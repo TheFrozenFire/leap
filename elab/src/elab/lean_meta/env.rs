@@ -4649,8 +4649,9 @@ pub fn build_image_caches<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
             ok.then_some(n)
         };
         if let Some(native) = native {
+            let idx = rt.host.exts.module_indices.get(&text).copied();
             let id = rt.host.exts.intern_module(&text);
-            rt.host.exts.image_by_name.insert(native, Some(i));
+            rt.host.exts.image_by_name.insert(native, idx);
             rt.host.exts.module_id_by_name.insert(native, id);
         }
     }
@@ -4718,8 +4719,11 @@ pub fn warm_imported_image_caches<C: Core>(rt: &mut Rt<H<C>>) {
     let n_im = rt.host.im.modules().len();
     for i in 0..n_im {
         let im_name = rt.host.im.module_name(i);
+        let text = lean_rt::name::to_string(im_name);
+        let idx = rt.host.exts.module_indices.get(&text).copied();
         let native = super::syntax::native_name_ref(&mut rt.host, im_name);
-        rt.host.exts.image_by_name.insert(native, Some(i));
+        rt.host.exts.image_by_name.insert(native, idx);
+        let Some(i) = idx else { continue };
         let src = Src::Image(u32::try_from(i).expect("image module index"));
         let _ = imported_module_cached(rt, src, native, true, true, false, IrPhases::All, true);
         let _ = imported_module_cached(rt, src, native, false, true, false, IrPhases::All, true);
