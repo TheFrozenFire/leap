@@ -291,6 +291,8 @@ impl BranchContext {
             .into_iter()
             .map(|l| l.map(|i| levels[i as usize]))
             .collect();
+        m.assign_epoch += 1;
+        m.last_lassign_change = m.assign_epoch;
         m.st.fvar_alias = self.fvar_alias;
         m.clear_ctx_membership();
         TermRoots {

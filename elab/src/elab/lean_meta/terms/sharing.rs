@@ -295,9 +295,39 @@ fn visit<C: Core, S: ShareState>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: Ref
         let state = S::found(state, e, form.clone());
         return Ok(Ok((form, state)));
     }
-    let hash = alpha_hash_of(rt, term)?;
-    if let Some(term) = shared_key(rt, S::set(state.borrow()), hash, term, !S::CACHED || composite)? {
-        return Ok(Ok((term.to_owned(), state)));
+    let skip_lookup = if composite
+        && let Some((k_full, d)) = term.erase().external_word()
+        && k_full & 0xff == super::super::handles::K_EXPR
+    {
+        let eid = crate::expr::Expr((k_full >> 32) as u32);
+        let node = rt.elab().m.st_ref().get(eid);
+        let hs = &rt.host.hs;
+        let r = term.erase();
+        match node {
+            crate::expr::E::App(f, a) => {
+                (!hs.has_projected_field(r, d, 0) && !hs.has_expr_handle(f))
+                    || (!hs.has_projected_field(r, d, 1) && !hs.has_expr_handle(a))
+            }
+            crate::expr::E::Lam(_, _, t, b) | crate::expr::E::Pi(_, _, t, b) => {
+                (!hs.has_projected_field(r, d, 1) && !hs.has_expr_handle(t))
+                    || (!hs.has_projected_field(r, d, 2) && !hs.has_expr_handle(b))
+            }
+            crate::expr::E::Let(_, _, v, b, _) => {
+                (!hs.has_projected_field(r, d, 2) && !hs.has_expr_handle(v))
+                    || (!hs.has_projected_field(r, d, 3) && !hs.has_expr_handle(b))
+            }
+            crate::expr::E::MData(_, b) => !hs.has_projected_field(r, d, 1) && !hs.has_expr_handle(b),
+            crate::expr::E::Proj(_, _, b) => !hs.has_projected_field(r, d, 2) && !hs.has_expr_handle(b),
+            _ => false,
+        }
+    } else {
+        false
+    };
+    if !skip_lookup {
+        let hash = alpha_hash_of(rt, term)?;
+        if let Some(term) = shared_key(rt, S::set(state.borrow()), hash, term, !S::CACHED || composite)? {
+            return Ok(Ok((term.to_owned(), state)));
+        }
     }
     macro_rules! child {
         ($old:expr) => {{

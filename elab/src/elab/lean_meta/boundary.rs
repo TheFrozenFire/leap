@@ -1580,8 +1580,8 @@ pub(super) fn lean_expr<C: Core>(h: &mut H<C>, e: Expr) -> Obj<lean::Expr> {
     handles::term(h, e)
 }
 /// The store terms of `os`, when the engine has a variable for each they mention (`known_expr`).
-fn known_terms<C: Core>(rt: &mut Rt<H<C>>, os: &[Ref<'_, lean::Expr>]) -> R<Option<Vec<Expr>>> {
-    let mut v = Vec::with_capacity(os.len());
+fn known_terms<C: Core>(rt: &mut Rt<H<C>>, os: &[Ref<'_, lean::Expr>]) -> R<Option<smallvec::SmallVec<[Expr; 8]>>> {
+    let mut v = smallvec::SmallVec::with_capacity(os.len());
     for &o in os {
         match handles::known_expr(&mut rt.host, o.erase())? {
             Some(e) => v.push(e),
@@ -1624,20 +1624,23 @@ fn inst_range<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, begin: Ref<'_,
 }
 /// `abstract`: free variables (or metavariables) `xs` to bound variables, `xs[n - 1]` the innermost.
 fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, xs: &[Ref<'_, lean::Expr>]) -> R<Obj<lean::Expr>> {
-    let mut all = vec![e];
-    all.extend_from_slice(xs);
-    if let Some(v) = known_terms(rt, &all)? {
-        let ids: Option<Vec<u32>> = v[1..]
-            .iter()
-            .map(|&x| match rt.elab().m.st_ref().get(x) {
-                E::FVar(i) => Some(i),
-                _ => None,
-            })
-            .collect();
-        if let Some(ids) = ids {
-            let r = rt.elab().m.st().abstract_fvars(v[0], &ids);
-            return Ok(lean_expr(&mut rt.host, r));
+    if xs.is_empty() || handles::expr_flags(rt, e.erase())? & (3 << 40) == 0 {
+        return Ok(e.to_owned());
+    }
+    let mut ids: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::with_capacity(xs.len());
+    let mut all_known_fvars = true;
+    for &x in xs {
+        match handles::known_expr(&mut rt.host, x.erase())? {
+            Some(ex) => match rt.elab().m.st_ref().get(ex) {
+                E::FVar(i) => ids.push(i),
+                _ => { all_known_fvars = false; break; }
+            },
+            None => { all_known_fvars = false; break; }
         }
+    }
+    if all_known_fvars && let Some(e0) = handles::known_expr(&mut rt.host, e.erase())? {
+        let r = rt.elab().m.st().abstract_fvars(e0, &ids);
+        return Ok(lean_expr(&mut rt.host, r));
     }
     // Lean code's own variables, or metavariables abstracted (`abstractM`).
     terms::abstract_(rt, e, xs)

@@ -5552,7 +5552,8 @@ fn ext_record_bucket_for<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>) -> u8
 /// Imported states need updating only when this module has appended source records targeting extension `i`.
 fn pending_records<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> bool {
     let Some(&(ref p, taken)) = rt.host.exts.applied.get(&i) else { return false };
-    if taken >= super::record_revision() {
+    let now = super::record_revision();
+    if taken >= now {
         return false;
     }
     let bucket = if let Some(&b) = rt.host.exts.ext_record_buckets.get(&i) {
@@ -5566,7 +5567,11 @@ fn pending_records<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> bool {
         let name = rt.elab().m.st_ref().names.display(module);
         rt.host.exts.record_module = Some((module, name));
     }
-    super::last_record_for_bucket(&rt.host.exts.record_module.as_ref().expect("current module").1, bucket) > taken
+    let has_new = super::last_record_for_bucket(&rt.host.exts.record_module.as_ref().expect("current module").1, bucket) > taken;
+    if !has_new && let Some(entry) = rt.host.exts.applied.get_mut(&i) {
+        entry.1 = now;
+    }
+    has_new
 }
 
 /// Cross the declaration-lifetime boundary when a state enters the module map.
