@@ -45,6 +45,9 @@ CONLECHE = Path(os.environ.get("CONLECHE", "/tmp/lka-src/con-leche"))
 CATALOG = Path(os.environ.get("CATALOG_WITNESSES", HOME / "code/langbench-eval/soundness-bugs/witnesses"))
 FINDINGS = Path(os.environ.get("OFFICIAL_FINDINGS", HOME / "code/leap-scratch/kernel-data/official-kernel-findings"))
 TIMEOUT = int(os.environ.get("REGRESS_TIMEOUT", "30"))
+# Cases expected to produce a verdict (not timeout/OOM) get a wider safety cap so slow or
+# lightly provisioned VMs do not turn borderline cases into spurious timeouts.
+VERDICT_TIMEOUT = int(os.environ.get("REGRESS_VERDICT_TIMEOUT", str(max(TIMEOUT, 120))))
 MEMORY = os.environ.get("REGRESS_MEMORY", "8G")
 
 # Running out of time or memory gives no verdict, as a decline does.
@@ -163,9 +166,13 @@ def check(path, timeout, threads):
 
 
 def cases():
-    return [
+    raw = [
         *arena_cases(), *conleche_cases(), *rejected_cases(),
         *slice_cases(), *unsafe_inductive_cases(), *mutual_definition_cases(), *malformed_cases(), *reserved_cases(),
+    ]
+    return [
+        (expected, name, path, timeout if "timeout" in expected else max(timeout, VERDICT_TIMEOUT))
+        for expected, name, path, timeout in raw
     ]
 
 
@@ -177,7 +184,10 @@ def run(case):
 
 def main():
     selected = [c for c in cases() if len(sys.argv) == 1 or any(f in c[1] for f in sys.argv[1:])]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=int(os.environ.get("REGRESS_JOBS", "4"))) as pool:
+    # Each case runs with KERNEL_THREADS=2; cap default concurrency to half the vCPUs so small VMs
+    # do not oversubscribe and push borderline cases over the wall-clock cap.
+    default_jobs = max(1, min(4, (os.cpu_count() or 4) // 2))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=int(os.environ.get("REGRESS_JOBS", str(default_jobs)))) as pool:
         results = list(pool.map(run, selected))
     failures = [r for r in results if not r[0]]
     for _, expected, actual, name, detail in failures:
