@@ -34,6 +34,10 @@ pub(crate) const FREE_SHIFT: u8 = 1;
 /// Saturated inline `free` value (`127`). Values `>= 127` are stored in `Storage::free_bounds`.
 pub(crate) const FREE_SAT: u8 = 127;
 
+const FREE_PAGE_BITS: u32 = 10;
+const FREE_PAGE_LEN: usize = 1 << FREE_PAGE_BITS;
+const FREE_PAGE_MASK: usize = FREE_PAGE_LEN - 1;
+
 /// The index the next stored node gets, if the store has room. `u32::MAX` is
 /// never a node index: the engine's tables key on pairs packed with
 /// `u32::MAX` as the identity substitution, and the all-ones key marks their
@@ -409,6 +413,9 @@ pub(crate) struct Storage {
     /// Exact `[node_id, free]` bounds for the rare nodes where `free >= FREE_SAT` (`127`),
     /// kept sorted by strictly increasing `node_id`.
     pub free_bounds: Arena<[u32; 2]>,
+    /// Lazy O(1) paged direct-index mirror of `free_bounds`'s unfrozen tail (`base_len..len`),
+    /// allocating zero bytes unless a node with `free >= FREE_SAT` is constructed.
+    free_pages: Vec<Option<Box<[u32; FREE_PAGE_LEN]>>>,
     pub hints: TermHints,
     pub free_names: Cache,
     pub subst_cache: Cache,
@@ -628,6 +635,7 @@ impl Default for Storage {
             nats: Arena::default(),
             strs: Arena::default(),
             free_bounds: Arena::default(),
+            free_pages: Vec::new(),
             hints: TermHints::default(),
             free_names: Cache::default(),
             subst_cache: Cache::default(),
@@ -969,27 +977,59 @@ impl Storage {
         }
     }
 
-    /// Binary search the sorted `[node_id, bound]` `free_bounds` arena.
-    #[inline]
-    pub(crate) fn free_bound_lookup(&self, e: u32) -> Option<u32> {
-        let tail = self.free_bounds.unfrozen_tail();
-        if !tail.is_empty() {
-            let n = tail.len();
-            let last = tail[n - 1];
-            if e == last[0] {
-                return Some(last[1]);
-            }
-            if n >= 2 && e == tail[n - 2][0] {
-                return Some(tail[n - 2][1]);
-            }
-            if e < last[0] {
-                if let Ok(pos) = tail.binary_search_by_key(&e, |pair| pair[0]) {
-                    return Some(tail[pos][1]);
-                }
-            }
-            return None;
+    /// Record an exact saturated `free >= FREE_SAT` bound for newly pushed node `index`.
+    #[inline(never)]
+    fn record_free_bound(&mut self, index: u32, free: u32) {
+        self.free_bounds.push([index, free]);
+        let idx = index as usize;
+        let page_idx = idx >> FREE_PAGE_BITS;
+        if self.free_pages.len() <= page_idx {
+            self.free_pages.resize_with(page_idx + 1, || None);
         }
+        let page = self.free_pages[page_idx]
+            .get_or_insert_with(|| Box::new([0u32; FREE_PAGE_LEN]));
+        page[idx & FREE_PAGE_MASK] = free;
+    }
+
+    /// Clear `free_pages` slots for any unfrozen tail entries being truncated away.
+    fn clear_free_pages_from(&mut self, new_len: usize) {
+        if self.free_pages.is_empty() {
+            return;
+        }
+        let base_len = self.free_bounds.base_len();
+        if new_len <= base_len {
+            self.free_pages.clear();
+            return;
+        }
+        let mut i = new_len;
         let len = self.free_bounds.len();
+        while i < len {
+            let id = self.free_bounds[i][0] as usize;
+            if let Some(Some(page)) = self.free_pages.get_mut(id >> FREE_PAGE_BITS) {
+                page[id & FREE_PAGE_MASK] = 0;
+            }
+            i += 1;
+        }
+    }
+
+    /// O(1) lookup in the lazy unfrozen tail page index, falling back to binary
+    /// search over the frozen `free_bounds` prefix.
+    #[inline(always)]
+    pub(crate) fn free_bound_lookup(&self, e: u32) -> Option<u32> {
+        let idx = e as usize;
+        if let Some(Some(page)) = self.free_pages.get(idx >> FREE_PAGE_BITS) {
+            let bound = page[idx & FREE_PAGE_MASK];
+            if bound != 0 {
+                return Some(bound);
+            }
+        }
+        self.free_bound_lookup_base(e)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn free_bound_lookup_base(&self, e: u32) -> Option<u32> {
+        let len = self.free_bounds.base_len();
         if len == 0 {
             return None;
         }
@@ -1256,7 +1296,7 @@ impl Storage {
         let flags = PackedNode::pack_flags(meta.polymorphic, meta.free);
         self.packed.push(PackedNode { a, b, u, kind, flags, rng });
         if meta.free >= u32::from(FREE_SAT) {
-            self.free_bounds.push([index, meta.free]);
+            self.record_free_bound(index, meta.free);
         }
         Some(index)
     }
@@ -1372,7 +1412,7 @@ impl Storage {
             rng: 0,
         });
         if free >= u32::from(FREE_SAT) {
-            self.free_bounds.push([index, free]);
+            self.record_free_bound(index, free);
         }
         self.free_names.insert((var, 0, 0), index);
         Some(index)
@@ -1638,7 +1678,7 @@ impl Storage {
                             let free = free_a.max(free_b);
                             let flags = (FREE_SAT << FREE_SHIFT) | poly;
                             self.packed.push(PackedNode { a, b, u: u_wide, kind, flags, rng });
-                            self.free_bounds.push([index, free]);
+                            self.record_free_bound(index, free);
                             return Some(Some(index));
                         }
                     }
@@ -1663,7 +1703,7 @@ impl Storage {
                 let free = free_a.max(free_b);
                 let flags = (FREE_SAT << FREE_SHIFT) | poly;
                 self.packed.push(PackedNode { a, b, u, kind, flags, rng });
-                self.free_bounds.push([index, free]);
+                self.record_free_bound(index, free);
                 return Some(Some(index));
             }
             Node::Let(t, v, b) => {
@@ -1707,7 +1747,7 @@ impl Storage {
                 let flags = (FREE_SAT << FREE_SHIFT) | poly;
                 self.extra.push([v, b]);
                 self.packed.push(PackedNode { a: t, b: extra_idx, u, kind: PackedKind::Let, flags, rng });
-                self.free_bounds.push([index, free]);
+                self.record_free_bound(index, free);
                 return Some(Some(index));
             }
             Node::Proj(n, i, s) => {
@@ -1732,7 +1772,7 @@ impl Storage {
                 });
                 if ps.inline_free() == FREE_SAT {
                     let free = self.free_slow(s);
-                    self.free_bounds.push([index, free]);
+                    self.record_free_bound(index, free);
                 }
                 return Some(Some(index));
             }
@@ -1806,7 +1846,7 @@ impl Storage {
         self.node(node, leaf, hints)
     }
     pub(crate) fn freeze(&mut self) -> bool {
-        self.packed.freeze()
+        let ok = self.packed.freeze()
             && self.extra.freeze()
             && self.level_args.freeze()
             && self.wide_masks.freeze()
@@ -1814,7 +1854,11 @@ impl Storage {
             && self.strs.freeze()
             && self.free_bounds.freeze()
             && self.hints.heads.freeze()
-            && self.hints.previous.freeze()
+            && self.hints.previous.freeze();
+        if ok {
+            self.free_pages.clear();
+        }
+        ok
     }
     /// A private fork of this owner's frozen storage, which it counts until `retire` takes the lease back.
     pub(crate) fn fork_leased(&mut self) -> (Self, StorageLease) {
@@ -1834,6 +1878,7 @@ impl Storage {
             nats,
             strs,
             free_bounds,
+            free_pages: Vec::new(),
             hints,
             free_names: self.free_names.fork(),
             subst_cache: Cache::default(),
@@ -1877,6 +1922,7 @@ impl Storage {
             nats: self.nats.fork(),
             strs: self.strs.fork(),
             free_bounds: self.free_bounds.fork(),
+            free_pages: Vec::new(),
             hints: self.hints.fork(),
             free_names: self.free_names.fork(),
             subst_cache: Cache::default(),
@@ -1902,6 +1948,7 @@ impl Storage {
             return false;
         }
         if self.base_len > 0 && cp.packed == self.base_len && self.packed.base_len() == self.base_len {
+            self.clear_free_pages_from(cp.free_bounds);
             let ok = self.packed.truncate(cp.packed)
                 && self.extra.truncate(cp.extra)
                 && self.level_args.truncate(cp.level_args)
@@ -1925,6 +1972,7 @@ impl Storage {
                 return false;
             }
         }
+        self.clear_free_pages_from(cp.free_bounds);
         let ok = self.packed.truncate(cp.packed)
             && self.extra.truncate(cp.extra)
             && self.level_args.truncate(cp.level_args)
