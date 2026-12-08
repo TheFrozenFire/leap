@@ -162,6 +162,8 @@ impl KernelSources {
 enum Request {
     /// The build's module `index` is `name`, for every section that names it: once per module, outside any module.
     RegisterModule { index: u32, name: String },
+    /// Batch of `(index, name)` module registrations in a single round-trip, outside any module.
+    RegisterModules(Vec<(u32, String)>),
     /// Install a module from its kernel section, over its imports already installed.
     ImportSection(NativeModule, SectionAt),
     /// Write the dependencies' kernel image to the path: a fresh kernel's replay of their bootstrap sections, in order,
@@ -742,6 +744,22 @@ impl BuildKernel {
         }
     }
 
+    /// Name a batch of build modules `(index, name)` in a single IPC round-trip.
+    pub fn register_modules(&mut self, modules: &[(u32, String)]) -> Result<(), String> {
+        if modules.is_empty() { return Ok(()); }
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                w.request(&Request::RegisterModules(modules.to_vec()));
+                w.answer()??;
+                w.registered.extend(modules.iter().cloned());
+                Ok(())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
     /// Install `module` from its kernel section `section`, without checking it again.
     pub fn import_section(&mut self, module: NativeModule, section: SectionAt) -> Result<(), String> {
         match self {
@@ -837,9 +855,11 @@ impl BuildKernel {
             let mut new = Self::start()?;
             new.load_bootstrap_image(image, old.installed.clone())?;
             let installed: rustc_hash::FxHashSet<u32> = old.installed.iter().map(|&(k, _)| k).collect();
-            for (index, name) in &old.registered {
-                if !installed.contains(index) { new.register_module(*index, name)?; }
-            }
+            let pending: Vec<(u32, String)> = old.registered.iter()
+                .filter(|(index, _)| !installed.contains(index))
+                .cloned()
+                .collect();
+            new.register_modules(&pending)?;
             Ok(new)
         });
         // The workers map it, and the file goes once they end.
@@ -874,9 +894,11 @@ impl BuildKernel {
         let (path, sections) = sources.image.as_ref().ok_or("a kernel from its sources needs the dependencies' image")?;
         kernel.load_bootstrap_image(path, sections.clone())?;
         let in_image: rustc_hash::FxHashSet<u32> = sections.iter().map(|&(k, _)| k).collect();
-        for (index, name) in &sources.registered {
-            if !in_image.contains(index) { kernel.register_module(*index, name)?; }
-        }
+        let pending: Vec<(u32, String)> = sources.registered.iter()
+            .filter(|(index, _)| !in_image.contains(index))
+            .cloned()
+            .collect();
+        kernel.register_modules(&pending)?;
         for (module, at) in imported {
             kernel.import_section(module, at)?;
         }
@@ -928,8 +950,8 @@ impl BuildKernel {
         let (path, sections) = sources.image.as_ref().ok_or("an import root's kernel needs the dependencies' image")?;
         w.request(&Request::LoadRootImage(path.clone(), sections.clone()));
         w.done()?;
-        for (index, name) in &sources.registered {
-            w.request(&Request::RegisterModule { index: *index, name: name.clone() });
+        if !sources.registered.is_empty() {
+            w.request(&Request::RegisterModules(sources.registered.clone()));
             w.done()?;
         }
         for (module, at) in imported {
@@ -1503,7 +1525,7 @@ impl Kept {
 
 /// Whether the worker makes its open layers part of the module before `request`: at the module's boundaries.
 fn settles(request: &Request) -> bool {
-    matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..)
+    matches!(request, Request::RegisterModule { .. } | Request::RegisterModules(..) | Request::ImportSection(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..)
         | Request::LoadRootImage(..) | Request::NewRoot | Request::EnterRoot { .. } | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Fork(_)
         | Request::WriteImage(..) | Request::Retire | Request::Quit)
 }
@@ -1992,6 +2014,16 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
         );
         let result = match request {
             Request::RegisterModule { index, name } => kernel.input.name_native_module(index, &name).map(|()| Vec::new()).map_err(|e| e.to_string()),
+            Request::RegisterModules(mods) => {
+                let mut res = Ok(Vec::new());
+                for (index, name) in mods {
+                    if let Err(e) = kernel.input.name_native_module(index, &name) {
+                        res = Err(e.to_string());
+                        break;
+                    }
+                }
+                res
+            }
             Request::ImportSection(m, at) => import_section(kernel, &m, &at).and_then(|()| {
                 imports_since_trim += 1;
                 if !in_session() && module.0.is_none() {

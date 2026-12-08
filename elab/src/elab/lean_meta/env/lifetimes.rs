@@ -275,6 +275,7 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
         }
         if rt.host.exts.project_entry_keys.contains(&term_key) {
             rt.host.exts.warmed_project_keys.insert(term_key);
+            rt.host.exts.warmed_layer_keys.entry(layer).or_default().push((i, term_key));
         }
     }
     // Mark and publish only the newly created checkpoint states so forked lanes share them without CoW.
@@ -385,6 +386,8 @@ pub(in crate::elab::lean_meta) fn plan_build_warm_layers<C: Core>(
         chosen.insert(id, layer);
     }
     rt.host.exts.build_warm_triggers.clear();
+    rt.host.exts.warmed_layer_readers.clear();
+    rt.host.exts.target_warm_layers.clear();
     for (name, mut cur) in target_nodes {
         let mut layers = Vec::new();
         while cur != 0 {
@@ -395,6 +398,10 @@ pub(in crate::elab::lean_meta) fn plan_build_warm_layers<C: Core>(
         }
         if !layers.is_empty() {
             layers.reverse(); // shallow-to-deep
+            for &layer in &layers {
+                *rt.host.exts.warmed_layer_readers.entry(layer).or_default() += 1;
+            }
+            rt.host.exts.target_warm_layers.insert(name.clone(), layers.clone());
             rt.host.exts.build_warm_triggers.insert(name, layers);
         }
     }
@@ -765,6 +772,27 @@ impl Exts {
         // A forked lane builds one module and exits via `_exit`: dropping inherited cached states
         // frees zero physical RAM while CoW-dirtying inherited zygote pages.
         if crate::build::recovery::in_lane() { return; }
+        if !module.is_empty() && let Some(layers) = self.target_warm_layers.remove(module) {
+            for layer in layers {
+                if let Some(rem) = self.warmed_layer_readers.get_mut(&layer) {
+                    *rem = rem.saturating_sub(1);
+                    if *rem == 0 {
+                        self.warmed_layer_readers.remove(&layer);
+                        if let Some(keys) = self.warmed_layer_keys.remove(&layer) {
+                            for (ext_i, key) in keys {
+                                let still_pinned = self.warmed_layer_keys.values().any(|v| v.iter().any(|&(_, k)| k == key));
+                                if !still_pinned {
+                                    self.warmed_project_keys.remove(&key);
+                                    if let Some(im) = self.scoped_imports.get_mut(&ext_i) {
+                                        im.states.remove(&key);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let Some(&reader) = self.import_plan.modules.get(module) else { return };
         let current = if reader < self.import_plan.finished.len() {
             self.import_plan.finished[reader] = true;

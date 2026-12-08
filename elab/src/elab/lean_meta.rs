@@ -2887,6 +2887,9 @@ pub fn release_image_pages<C: Core>(e: &mut Elab<C>) {
     image_index::release_ir_pages(&meta.rt.host.im);
     image_index::release_entries_pages(&meta.rt.host.im);
     image_index::release_ranges(meta.rt.host.exts.mapped_build_regions());
+    if let Some(range) = env::zygote_pack_used_range() {
+        image_index::release_ranges(&[range]);
+    }
 }
 
 /// A process forked from the build's zygote: record what it learns about the runtime's functions (`lean_rt::learned`).

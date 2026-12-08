@@ -384,6 +384,11 @@ impl RegionArena {
         Self::open_inner(dir, base, cap, false)
     }
 
+    /// The `(base, used_bytes)` range populated so far in this read-only `MAP_SHARED` file arena.
+    pub fn used_range(&self) -> (usize, usize) {
+        (self.base, self.cursor)
+    }
+
     pub fn append_section(&mut self, src: &File, offset: usize, len: usize, content: &[u8; 32]) -> Result<Option<Region>, Error> {
         let aligned = len.next_multiple_of(4096);
         if aligned == 0 || self.cursor.saturating_add(aligned) > self.cap {

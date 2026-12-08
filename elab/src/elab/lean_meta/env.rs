@@ -1045,6 +1045,12 @@ pub struct Exts {
     warmed_build_layers: rustc_hash::FxHashSet<usize>,
     /// Terminal entry keys of zygote-warmed build layers, pinned across `forget_project_imports`.
     warmed_project_keys: rustc_hash::FxHashSet<usize>,
+    /// Remaining unbuilt target count per planned warmed build layer (evicted when reaching 0).
+    warmed_layer_readers: FxHashMap<usize, usize>,
+    /// Planned warmed build layers each target module depends on, for reader countdown on restore.
+    target_warm_layers: FxHashMap<String, Vec<usize>>,
+    /// `(ext_idx, term_key)` checkpoints pinned by each warmed build layer, for eviction when readers reach 0.
+    warmed_layer_keys: FxHashMap<usize, Vec<(usize, usize)>>,
     build_warm_triggers: FxHashMap<String, Vec<usize>>,
     /// Cached extension index of `Lean.Parser.parserExtension` once seen.
     parser_ext_idx: Option<usize>,
@@ -7223,6 +7229,17 @@ pub(super) fn zygote_pack_append(file: &std::fs::File, offset: usize, len: usize
         });
         let Ok(arena) = arena.as_mut() else { return None };
         arena.append_section(file, offset, len, hash).ok().flatten()
+    })
+}
+
+/// The `(base, used_bytes)` range populated so far in the zygote's read-only `MAP_SHARED` region pack,
+/// for releasing clean file-backed PTEs from the zygote's page tables without discarding file data.
+pub(super) fn zygote_pack_used_range() -> Option<(usize, usize)> {
+    ZYGOTE_ARENA.with(|cell| {
+        let slot = cell.borrow();
+        let Ok(arena) = slot.as_ref()?.as_ref() else { return None };
+        let (base, used) = arena.used_range();
+        (used > 0).then_some((base, used))
     })
 }
 

@@ -563,10 +563,11 @@ fn build_with(
     }
     if let Some(kernel) = &mut cx.e.m.kernel {
         // The kernel knows the build's own modules by their index here, which their sections name.
-        for k in layout.deps..layout.names.len() {
-            kernel.register_module(k as u32, &layout.names[k]).expect("register a module of the build");
-            cx.e.m.root_kernels.sources.registered.push((k as u32, layout.names[k].clone()));
-        }
+        let mods: Vec<(u32, String)> = (layout.deps..layout.names.len())
+            .map(|k| (k as u32, layout.names[k].clone()))
+            .collect();
+        kernel.register_modules(&mods).expect("register the build's modules");
+        cx.e.m.root_kernels.sources.registered.extend(mods);
     }
     // Restore any split-off program suffix modules over the cached base snapshot.
     for (idx, (dep_mod, _)) in program_extra.iter().enumerate() {
