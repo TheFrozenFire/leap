@@ -2771,72 +2771,101 @@ fn reorder_jobs_flat_u16(jobs: &[Job], nodes: &[Node], names_len: usize) -> Vec<
     let mut edges: Vec<(u32, u32)> = Vec::with_capacity(n * 3);
     let mut todo: Vec<Expr> = Vec::with_capacity(256);
 
+    #[inline(always)]
+    fn push_child(
+        c: Expr,
+        iu: u32,
+        mark: u16,
+        owner: &[u16],
+        dep_stamp: &mut [u32],
+        in_deg: &mut [u32],
+        out_deg: &mut [u32],
+        edges: &mut Vec<(u32, u32)>,
+        todo: &mut Vec<Expr>,
+    ) {
+        let prev = owner[c as usize];
+        if prev == mark || prev == LEAF {
+            return;
+        }
+        if prev != 0 {
+            let dep = (prev - 1) as u32;
+            if dep < iu && dep_stamp[dep as usize] != iu {
+                dep_stamp[dep as usize] = iu;
+                edges.push((dep, iu));
+                in_deg[iu as usize] += 1;
+                out_deg[dep as usize] += 1;
+            }
+            return;
+        }
+        todo.push(c);
+    }
+
     for (i, job) in jobs.iter().enumerate() {
         let iu = i as u32;
         let mark = (i + 1) as u16;
-        todo.clear();
-        if let Some(v) = job.value {
-            todo.push(v);
-        }
-        todo.push(job.decl.ty);
-        while let Some(mut e) = todo.pop() {
-            loop {
-                let idx = e as usize;
-                let prev = owner[idx];
-                if prev == mark || prev == LEAF {
-                    break;
-                }
-                if prev != 0 {
-                    let dep = (prev - 1) as u32;
-                    if dep < iu && dep_stamp[dep as usize] != iu {
-                        dep_stamp[dep as usize] = iu;
-                        edges.push((dep, iu));
-                        in_deg[i] += 1;
-                        out_deg[dep as usize] += 1;
-                    }
-                    break;
-                }
-                match &nodes[idx] {
-                    Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                        owner[idx] = mark;
-                        todo.push(*a);
-                        e = *b;
-                    }
-                    Node::Let(a, v, b) => {
-                        owner[idx] = mark;
-                        todo.push(*a);
-                        todo.push(*v);
-                        e = *b;
-                    }
-                    Node::Const(name, _) => {
-                        let dep = name_to_job.get(*name as usize).copied().unwrap_or(u32::MAX);
-                        if dep < n as u32 {
-                            owner[idx] = (dep + 1) as u16;
-                            if dep < iu && dep_stamp[dep as usize] != iu {
-                                dep_stamp[dep as usize] = iu;
-                                edges.push((dep, iu));
-                                in_deg[i] += 1;
-                                out_deg[dep as usize] += 1;
-                            }
-                        } else {
-                            owner[idx] = LEAF;
-                        }
+        let roots = [Some(job.decl.ty), job.value];
+        for root in roots.into_iter().flatten() {
+            todo.clear();
+            push_child(root, iu, mark, &owner, &mut dep_stamp, &mut in_deg, &mut out_deg, &mut edges, &mut todo);
+            while let Some(mut e) = todo.pop() {
+                loop {
+                    let idx = e as usize;
+                    let prev = owner[idx];
+                    if prev == mark || prev == LEAF {
                         break;
                     }
-                    Node::Proj(name, _, s) => {
-                        owner[idx] = mark;
-                        let dep = name_to_job.get(*name as usize).copied().unwrap_or(u32::MAX);
+                    if prev != 0 {
+                        let dep = (prev - 1) as u32;
                         if dep < iu && dep_stamp[dep as usize] != iu {
                             dep_stamp[dep as usize] = iu;
                             edges.push((dep, iu));
                             in_deg[i] += 1;
                             out_deg[dep as usize] += 1;
                         }
-                        e = *s;
-                    }
-                    _ => {
-                        owner[idx] = LEAF;
                         break;
+                    }
+                    match &nodes[idx] {
+                        Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                            owner[idx] = mark;
+                            push_child(*a, iu, mark, &owner, &mut dep_stamp, &mut in_deg, &mut out_deg, &mut edges, &mut todo);
+                            e = *b;
+                        }
+                        Node::Let(a, v, b) => {
+                            owner[idx] = mark;
+                            push_child(*a, iu, mark, &owner, &mut dep_stamp, &mut in_deg, &mut out_deg, &mut edges, &mut todo);
+                            push_child(*v, iu, mark, &owner, &mut dep_stamp, &mut in_deg, &mut out_deg, &mut edges, &mut todo);
+                            e = *b;
+                        }
+                        Node::Const(name, _) => {
+                            let dep = name_to_job.get(*name as usize).copied().unwrap_or(u32::MAX);
+                            if dep < n as u32 {
+                                owner[idx] = (dep + 1) as u16;
+                                if dep < iu && dep_stamp[dep as usize] != iu {
+                                    dep_stamp[dep as usize] = iu;
+                                    edges.push((dep, iu));
+                                    in_deg[i] += 1;
+                                    out_deg[dep as usize] += 1;
+                                }
+                            } else {
+                                owner[idx] = LEAF;
+                            }
+                            break;
+                        }
+                        Node::Proj(name, _, s) => {
+                            owner[idx] = mark;
+                            let dep = name_to_job.get(*name as usize).copied().unwrap_or(u32::MAX);
+                            if dep < iu && dep_stamp[dep as usize] != iu {
+                                dep_stamp[dep as usize] = iu;
+                                edges.push((dep, iu));
+                                in_deg[i] += 1;
+                                out_deg[dep as usize] += 1;
+                            }
+                            e = *s;
+                        }
+                        _ => {
+                            owner[idx] = LEAF;
+                            break;
+                        }
                     }
                 }
             }
