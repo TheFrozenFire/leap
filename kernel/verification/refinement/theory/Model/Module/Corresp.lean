@@ -778,6 +778,310 @@ theorem deps_rename {secOfHash : Digest → Option ASection} {kW kR : KM}
     obtain ⟨idx, art, h1, h2, h3, _⟩ := hRefsW.2.2.2.2.2 p hp
     exact ⟨idx, art, h1, h2, h3⟩
 
+/-! ### Proof helpers for Lemma D: bijectivity and recursor parents -/
+
+theorem mem_matchedClosurePairs {kW kR : KM} {imports : List ModIdx} {aW aR : Installed}
+    (h : (aW, aR) ∈ matchedClosurePairs kW kR imports) :
+    ∃ mW tsW mR, (mW, tsW, aW) ∈ kW.artifacts ∧ mW ∈ closureOf' kW imports ∧
+      kR.artifactByName aW.name = some (mR, aR) := by
+  unfold matchedClosurePairs at h
+  obtain ⟨p, hp, hpe⟩ := List.mem_filterMap.mp h
+  obtain ⟨hp, hpc⟩ := List.mem_filter.mp hp
+  simp only [Option.map_eq_some_iff] at hpe
+  obtain ⟨⟨mR, aR'⟩, hby, hpe⟩ := hpe
+  simp only [Prod.mk.injEq] at hpe
+  obtain ⟨rfl, rfl⟩ := hpe
+  obtain ⟨mW, tsW, aW⟩ := p
+  exact ⟨mW, tsW, mR, hp, by simpa [List.contains_iff_mem] using hpc, hby⟩
+
+theorem fixedPreserving_pair {σ : ASection} {f g : Nat → Name} {i : Nat} (hi : i < σ.rowCount)
+    (hf : FixedPreserving σ f) (hg : FixedPreserving σ g) :
+    (f i ∈ fixedNames → g i = f i) ∧ (f i ∉ fixedNames → g i ∉ fixedNames) := by
+  obtain ⟨hf1, hf2⟩ := hf i hi
+  obtain ⟨hg1, hg2⟩ := hg i hi
+  by_cases hd : (σ.flatRows[i]'hi).display ∈ fixedNames
+  · refine ⟨fun _ => (hg1 hd).trans (hf1 hd).symm, fun hn => absurd (by rw [hf1 hd]; exact hd) hn⟩
+  · exact ⟨fun hfi => absurd hfi (hf2 hd), fun _ => hg2 hd⟩
+
+theorem flatten_getElem_split {α : Type} : ∀ (bs : List (List α)) (i : Nat)
+    (hi : i < bs.flatten.length),
+    ∃ b blk j, bs[b]? = some blk ∧ blk[j]? = some (bs.flatten[i]'hi) ∧
+      ((bs.take b).map List.length).sum + j = i
+  | [], i, hi => by simp at hi
+  | blk :: bs, i, hi => by
+    by_cases h : i < blk.length
+    · refine ⟨0, blk, i, rfl, ?_, by simp⟩
+      simp only [List.flatten_cons]
+      rw [List.getElem_append_left h]
+      exact List.getElem?_eq_getElem h
+    · have hi' : i - blk.length < bs.flatten.length := by
+        simp only [List.flatten_cons, List.length_append] at hi
+        omega
+      obtain ⟨b, blk', j, h1, h2, h3⟩ := flatten_getElem_split bs (i - blk.length) hi'
+      refine ⟨b + 1, blk', j, by simpa using h1, ?_, ?_⟩
+      · rw [h2]
+        simp only [List.flatten_cons]
+        rw [List.getElem_append_right (by omega)]
+      · simp only [List.take_succ_cons, List.map_cons, List.sum_cons]
+        omega
+
+/-- Lemma D, bijectivity of the pair list. -/
+theorem deps_partialBij {secOfHash : Digest → Option ASection} {kW kR : KM}
+    {M_W M_R : ModuleArg} {σ_M : ASection} {ν_R : Nat → Name} {new_R : List MEntry}
+    (hW : KM.Inv kW) (hR : KM.Inv kR)
+    (hCertW : ArtifactsCertified secOfHash kW) (hCertR : ArtifactsCertified secOfHash kR)
+    (hSec : SectionOf kW M_W σ_M) (hRefs : RefsInstalled kR M_R σ_M)
+    (hReal : Realized kR M_R σ_M ν_R new_R) :
+    PartialBij (correspPairs kW kR M_W σ_M ν_R) := by
+  have hRefsW := hSec.1
+  -- each matched pair has equal hashes and row counts
+  have hmatch : ∀ aW aR, (aW, aR) ∈ matchedClosurePairs kW kR (M_W.imports.map Prod.fst) →
+      ∃ mW tsW mR tsR, (mW, tsW, aW) ∈ kW.artifacts ∧
+        mW ∈ closureOf' kW (M_W.imports.map Prod.fst) ∧ (mR, tsR, aR) ∈ kR.artifacts ∧
+        aW.name = aR.name ∧ aW.hash = aR.hash ∧ aW.rows.length = aR.rows.length := by
+    intro aW aR hm
+    obtain ⟨mW, tsW, mR, hmemW, hmW, hby⟩ := mem_matchedClosurePairs hm
+    obtain ⟨tsW', aW', mR', tsR', aR', hmemW', hmemR', hby', _, hn, hh, hl⟩ :=
+      closure_match hW hR hCertW hCertR hRefsW hRefs mW hmW
+    have heq := eq_of_mem_of_key_nodup hW.artifactsNodup.1 hmemW hmemW' rfl
+    simp only [Prod.mk.injEq] at heq
+    obtain ⟨_, rfl, rfl⟩ := heq
+    rw [hby] at hby'
+    simp only [Option.some.injEq, Prod.mk.injEq] at hby'
+    obtain ⟨rfl, rfl⟩ := hby'
+    exact ⟨mW, tsW, mR, tsR', hmemW, hmW, hmemR', hn, hh, hl⟩
+  have hownLen := sectionOf_own_len hSec
+  have hlenOwnZip : (((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows)).map
+      (·.name)).length = ((List.finRange σ_M.rowCount).map fun i => ν_R i.val).length := by
+    simp [hownLen]
+  -- projections of the pair list
+  have hfst : (correspPairs kW kR M_W σ_M ν_R).map Prod.fst =
+      (matchedClosurePairs kW kR (M_W.imports.map Prod.fst)).flatMap (fun q => q.1.rows) ++
+        ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows)).map (·.name) := by
+    unfold correspPairs
+    dsimp only
+    rw [List.map_append, List.map_flatMap, List.map_fst_zip (le_of_eq hlenOwnZip)]
+    congr 1
+    refine List.flatMap_congr fun q hq => ?_
+    obtain ⟨aW, aR⟩ := q
+    obtain ⟨_, _, _, _, _, _, _, _, _, hl⟩ := hmatch aW aR hq
+    exact List.map_fst_zip (le_of_eq hl)
+  have hsnd : (correspPairs kW kR M_W σ_M ν_R).map Prod.snd =
+      (matchedClosurePairs kW kR (M_W.imports.map Prod.fst)).flatMap (fun q => q.2.rows) ++
+        (List.finRange σ_M.rowCount).map (fun i => ν_R i.val) := by
+    unfold correspPairs
+    dsimp only
+    rw [List.map_append, List.map_flatMap, List.map_snd_zip (le_of_eq hlenOwnZip.symm)]
+    congr 1
+    refine List.flatMap_congr fun q hq => ?_
+    obtain ⟨aW, aR⟩ := q
+    obtain ⟨_, _, _, _, _, _, _, _, _, hl⟩ := hmatch aW aR hq
+    exact List.map_snd_zip (le_of_eq hl.symm)
+  -- the matched list is pairwise distinct in its writer key and its receiver name
+  have hpw : (matchedClosurePairs kW kR (M_W.imports.map Prod.fst)).Pairwise
+      (fun q q' => q.1.name ≠ q'.1.name) := by
+    unfold matchedClosurePairs
+    have hn : kW.artifacts.Pairwise (fun p p' => p.2.2.name ≠ p'.2.2.name) :=
+      List.pairwise_map.mp hW.artifactsNodup.2.1
+    refine List.Pairwise.filterMap _ ?_ (hn.filter _)
+    intro p p' hpp' q hq q' hq'
+    simp only [Option.map_eq_some_iff] at hq hq'
+    obtain ⟨_, _, rfl⟩ := hq
+    obtain ⟨_, _, rfl⟩ := hq'
+    exact hpp'
+  -- owners of matched rows
+  have hownW : ∀ q ∈ matchedClosurePairs kW kR (M_W.imports.map Prod.fst), ∃ mW,
+      (∀ n ∈ q.1.rows, kW.ownerOf n = some mW) ∧ mW ≠ M_W.index := by
+    rintro ⟨aW, aR⟩ hq
+    obtain ⟨mW, tsW, _, _, hmemW, _, _, _, _, _⟩ := hmatch aW aR hq
+    refine ⟨mW, KM.artifact_rows_ownerOf hW hmemW, fun heq => ?_⟩
+    have := hRefsW.2.2.1
+    rw [← heq, KM.artifactOf_of_mem hW.artifactsNodup.1 hmemW] at this
+    cases this
+  have hownR : ∀ q ∈ matchedClosurePairs kW kR (M_W.imports.map Prod.fst), ∃ mR tsR,
+      (mR, tsR, q.2) ∈ kR.artifacts ∧ q.2.name = q.1.name := by
+    rintro ⟨aW, aR⟩ hq
+    obtain ⟨_, _, mR, tsR, _, _, hmemR, hn, _, _⟩ := hmatch aW aR hq
+    exact ⟨mR, tsR, hmemR, hn.symm⟩
+  have hownNames : ∀ n ∈ ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows)).map
+      (·.name), kW.ownerOf n = some M_W.index := by
+    intro n hn
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hn
+    obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hr
+    obtain ⟨he, heo⟩ := List.mem_filter.mp he
+    rw [KM.ownerOf_of_mem hW he hre]
+    simpa using heo
+  obtain ⟨_, hinj, hfresh, hfixR, _, _, _, _, _⟩ := hReal
+  have hfixW := hSec.2.2.2.2.2.1
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · -- domain
+    rw [hfst]
+    refine List.nodup_append.mpr ⟨?_, hSec.2.2.2.2.1, ?_⟩
+    · refine List.nodup_flatMap.mpr ⟨fun q hq => ?_, ?_⟩
+      · obtain ⟨aW, aR⟩ := q
+        obtain ⟨_, _, _, _, hmemW, _, _, _, _, _⟩ := hmatch aW aR hq
+        exact KM.artifact_rows_nodup hW hmemW
+      · refine hpw.imp_of_mem fun {q q'} hq hq' hne => ?_
+        show List.Disjoint q.1.rows q'.1.rows
+        rw [List.disjoint_left]
+        intro n hn hn'
+        obtain ⟨m, hm, _⟩ := hownW q hq
+        obtain ⟨m', hm', _⟩ := hownW q' hq'
+        obtain ⟨aW, aR⟩ := q
+        obtain ⟨aW', aR'⟩ := q'
+        obtain ⟨mW, tsW, _, _, hmemW, _, _, _, _, _⟩ := hmatch aW aR hq
+        obtain ⟨mW', tsW', _, _, hmemW', _, _, _, _, _⟩ := hmatch aW' aR' hq'
+        have h1 := KM.artifact_rows_ownerOf hW hmemW n hn
+        have h2 := KM.artifact_rows_ownerOf hW hmemW' n hn'
+        rw [h1] at h2
+        simp only [Option.some.injEq] at h2
+        subst h2
+        have := eq_of_mem_of_key_nodup hW.artifactsNodup.1 hmemW hmemW' rfl
+        simp only [Prod.mk.injEq] at this
+        exact hne (by rw [this.2.2])
+    · intro a ha b hb hab
+      subst hab
+      obtain ⟨q, hq, ha⟩ := List.mem_flatMap.mp ha
+      obtain ⟨m, hm, hne⟩ := hownW q hq
+      have h2 := hownNames a hb
+      rw [hm a ha] at h2
+      exact hne (Option.some.inj h2)
+  · -- range
+    rw [hsnd]
+    refine List.nodup_append.mpr ⟨?_, ?_, ?_⟩
+    · refine List.nodup_flatMap.mpr ⟨fun q hq => ?_, ?_⟩
+      · obtain ⟨mR, tsR, hmemR, _⟩ := hownR q hq
+        exact KM.artifact_rows_nodup hR hmemR
+      · refine hpw.imp_of_mem fun {q q'} hq hq' hne => ?_
+        show List.Disjoint q.2.rows q'.2.rows
+        rw [List.disjoint_left]
+        intro n hn hn'
+        obtain ⟨mR, tsR, hmemR, hnR⟩ := hownR q hq
+        obtain ⟨mR', tsR', hmemR', hnR'⟩ := hownR q' hq'
+        have h1 := KM.artifact_rows_ownerOf hR hmemR n hn
+        have h2 := KM.artifact_rows_ownerOf hR hmemR' n hn'
+        rw [h1] at h2
+        simp only [Option.some.injEq] at h2
+        subst h2
+        have := eq_of_mem_of_key_nodup hR.artifactsNodup.1 hmemR hmemR' rfl
+        simp only [Prod.mk.injEq] at this
+        exact hne (by rw [← hnR, ← hnR', this.2.2])
+    · refine List.Nodup.map_on (fun x _ y _ hxy => ?_) (List.nodup_finRange _)
+      exact Fin.ext (hinj _ _ x.isLt y.isLt hxy)
+    · intro a ha b hb hab
+      subst hab
+      obtain ⟨q, hq, ha⟩ := List.mem_flatMap.mp ha
+      obtain ⟨mR, tsR, hmemR, _⟩ := hownR q hq
+      obtain ⟨i, _, rfl⟩ := List.mem_map.mp hb
+      exact (hfresh i.val i.isLt).2.1 (KM.artifact_rows_mem hR hmemR _ ha)
+  · -- fixed names are fixed
+    intro p hp hfix
+    unfold correspPairs at hp
+    dsimp only at hp
+    rcases List.mem_append.mp hp with hp | hp
+    · obtain ⟨⟨aW, aR⟩, hq, hp⟩ := List.mem_flatMap.mp hp
+      obtain ⟨mW, tsW, mR, tsR, hmemW, _, hmemR, _, hh, hl⟩ := hmatch aW aR hq
+      obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hp
+      simp only [List.getElem_zip] at hfix ⊢
+      obtain ⟨σ, hσ, _, _, _, _, _, hlenW, hfW⟩ := hCertW.unpack hmemW
+      obtain ⟨σR, hσR, _, _, _, _, _, hlenR, hfR⟩ := hCertR.unpack hmemR
+      have hσeq : σR = σ := by rw [hh] at hσ; exact Option.some.inj (hσR.symm.trans hσ)
+      subst hσeq
+      have hjW : j < aW.rows.length := by simp at hj; omega
+      have hjR : j < aR.rows.length := by simp at hj; omega
+      have := (fixedPreserving_pair (hf := hfW) (hg := hfR) (i := j) (by omega)).1
+      simp only [List.getElem?_eq_getElem hjW, List.getElem?_eq_getElem hjR, Option.getD_some]
+        at this
+      exact this hfix
+    · obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hp
+      simp only [List.getElem_zip, List.getElem_map, List.getElem_finRange] at hfix ⊢
+      have hi' : i < σ_M.rowCount := by
+        rw [List.length_zip, List.length_map, List.length_map, List.length_finRange] at hi
+        omega
+      have hiW : i < ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows)).length := by
+        omega
+      have := (fixedPreserving_pair hi' hfixW hfixR).1
+      simp only [List.getElem?_eq_getElem hiW, Option.map_some, Option.getD_some] at this
+      exact this hfix
+  · -- non-fixed names avoid fixed names
+    intro p hp hfix
+    unfold correspPairs at hp
+    dsimp only at hp
+    rcases List.mem_append.mp hp with hp | hp
+    · obtain ⟨⟨aW, aR⟩, hq, hp⟩ := List.mem_flatMap.mp hp
+      obtain ⟨mW, tsW, mR, tsR, hmemW, _, hmemR, _, hh, hl⟩ := hmatch aW aR hq
+      obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hp
+      simp only [List.getElem_zip] at hfix ⊢
+      obtain ⟨σ, hσ, _, _, _, _, _, hlenW, hfW⟩ := hCertW.unpack hmemW
+      obtain ⟨σR, hσR, _, _, _, _, _, hlenR, hfR⟩ := hCertR.unpack hmemR
+      have hσeq : σR = σ := by rw [hh] at hσ; exact Option.some.inj (hσR.symm.trans hσ)
+      subst hσeq
+      have hjW : j < aW.rows.length := by simp at hj; omega
+      have hjR : j < aR.rows.length := by simp at hj; omega
+      have := (fixedPreserving_pair (hf := hfW) (hg := hfR) (i := j) (by omega)).2
+      simp only [List.getElem?_eq_getElem hjW, List.getElem?_eq_getElem hjR, Option.getD_some]
+        at this
+      exact this hfix
+    · obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hp
+      simp only [List.getElem_zip, List.getElem_map, List.getElem_finRange] at hfix ⊢
+      have hi' : i < σ_M.rowCount := by
+        rw [List.length_zip, List.length_map, List.length_map, List.length_finRange] at hi
+        omega
+      have hiW : i < ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows)).length := by
+        omega
+      have := (fixedPreserving_pair hi' hfixW hfixR).2
+      simp only [List.getElem?_eq_getElem hiW, Option.map_some, Option.getD_some] at this
+      exact this hfix
+
+/-- Lemma D, recursor parents of `M_W`'s own rows are paired with matching suffixes. -/
+theorem deps_recParents {kW kR : KM} {M_W M_R : ModuleArg} {σ_M : ASection}
+    {ν_R : Nat → Name} {new_R : List MEntry}
+    (hSec : SectionOf kW M_W σ_M) (hReal : Realized kR M_R σ_M ν_R new_R) :
+    ∀ r ∈ (kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows),
+      (∃ p i m mi rules k T, r.kind = .recursor p i m mi rules k T) →
+      ∀ base s, r.name = .str base s →
+        ∃ r' base', (r.name, r') ∈ correspPairs kW kR M_W σ_M ν_R ∧
+          (base, base') ∈ correspPairs kW kR M_W σ_M ν_R ∧ r' = .str base' s := by
+  intro r hr hrec base s hn
+  have hrows := sectionOf_ownRows hSec
+  have hpar := hSec.2.2.2.2.2.2.2
+  have hsufW := hSec.2.2.2.2.2.2.1
+  have hsufR := hReal.2.2.2.2.1
+  rw [hrows] at hr
+  unfold ASection.inst at hr
+  obtain ⟨⟨i, hi⟩, _, rfl⟩ := List.mem_map.mp hr
+  simp only [SRow.inst] at hn hrec ⊢
+  obtain ⟨b, blk, j, hb, hj, hoff⟩ := flatten_getElem_split σ_M.blocks i hi
+  have hrecS : ∃ np ni nm nmin rules kf ind,
+      (σ_M.flatRows[i]'hi).kind = .recursor np ni nm nmin rules kf ind := by
+    obtain ⟨p, i', m, mi, rules, k, T, hk⟩ := hrec
+    revert hk
+    cases (σ_M.flatRows[i]'hi).kind <;> simp [SKind.inst]
+  have hoff' : σ_M.blockOffset b + j = i := hoff
+  have hnb : (fun i => ((((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows))[i]?).map
+      (·.name)).getD .anonymous) (σ_M.blockOffset b + j) = .str base s := by rw [hoff']; exact hn
+  obtain ⟨p, hpp, hpj, hpb⟩ := hpar b blk hb j _ hj hrecS base s hnb
+  obtain ⟨_, pr, suf, hpr, hdisp, hνj⟩ := hsufR b blk hb j _ hj p hpp
+  obtain ⟨_, pr', suf', hpr', hdisp', hwj⟩ := hsufW b blk hb j _ hj p hpp
+  rw [hpr] at hpr'
+  cases hpr'
+  rw [hdisp] at hdisp'
+  simp only [Lean.Name.str.injEq, true_and] at hdisp'
+  subst hdisp'
+  rw [hnb] at hwj
+  simp only [Lean.Name.str.injEq] at hwj
+  obtain ⟨_, rfl⟩ := hwj
+  have hiP : σ_M.blockOffset b + p < σ_M.rowCount := by
+    have : σ_M.blockOffset b + j < σ_M.rowCount := by rw [hoff']; exact hi
+    omega
+  refine ⟨ν_R (σ_M.blockOffset b + j), ν_R (σ_M.blockOffset b + p), ?_, ?_, hνj⟩
+  · have := mem_correspPairs_own (kR := kR) (ν_R := ν_R) hSec (i := σ_M.blockOffset b + j)
+      (by rw [hoff']; exact hi)
+    rw [hoff'] at this ⊢
+    exact this
+  · rw [← hpb]
+    exact mem_correspPairs_own (kR := kR) (ν_R := ν_R) hSec hiP
+
 /-- **Lemma D (`deps_correspond`, §4.2).** Under `KM.Inv` on writer `kW` and receiver `kR`,
 certified installed artifacts via `secOfHash`, `SectionOf kW M_W σ_M`, `RefsInstalled kR M_R σ_M`,
 and `Realized kR M_R σ_M ν_R new_R`, the concrete list `pairs := correspPairs kW kR M_W σ_M ν_R`:
@@ -831,7 +1135,16 @@ theorem deps_correspond {secOfHash : Digest → Option ASection} {kW kR : KM}
       (∃ p i m mi rules k T, r.kind = .recursor p i m mi rules k T) →
       ∀ base s, r.name = .str base s →
         ∃ r' base', (r.name, r') ∈ pairs ∧ (base, base') ∈ pairs ∧ r' = .str base' s) := by
-  sorry
+  intro pairs ownEntriesW ownRowsW
+  refine ⟨deps_partialBij hW hR hCertW hCertR hSec hRefs hReal, ?_,
+    fun φ hφ => deps_rename hW hR hCertW hCertR hSec hRefs hReal φ hφ,
+    deps_recParents hSec hReal⟩
+  intro mW hmW
+  obtain ⟨tsW, aW, mR, tsR, aR, hmemW, hmemR, hby, hmR, hn, hh, hl⟩ :=
+    closure_match hW hR hCertW hCertR hSec.1 hRefs mW hmW
+  exact ⟨mR, aW, aR, hmR, KM.artifactOf_of_mem hW.artifactsNodup.1 hmemW,
+    KM.artifactOf_of_mem hR.artifactsNodup.1 hmemR, hn, hh, hl,
+    fun j hj => mem_correspPairs_dep hmemW hmW hby hj (hl ▸ hj)⟩
 
 /-- Combined corollary of Lemma D and Lemma D′: obtains the total injective `φ : Renaming` used
 at `importModule` (`importRen ⟨k, i⟩ := φ` in §4.2).
