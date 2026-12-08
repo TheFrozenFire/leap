@@ -574,35 +574,44 @@ impl DecimalCounter {
             self.last_digit += 1;
             self.expected_lo = self.expected_lo.wrapping_add(self.step_lo);
             self.expected_hi = self.expected_hi.wrapping_add(self.step_hi);
+        } else if self.len != 0 {
+            let (lo, hi) = carry_ascii_pair(self.expected_lo, self.expected_hi, self.len);
+            if lo != 0 {
+                self.expected_lo = lo;
+                self.expected_hi = hi;
+                self.last_digit = 0;
+            } else {
+                *self = Self::encode(self.value);
+            }
         } else {
-            *self = Self::bump_carry(*self);
+            *self = Self::encode(self.value);
         }
     }
-    #[cold]
-    #[inline(never)]
-    fn bump_carry(mut dc: Self) -> Self {
-        if dc.len == 0 {
-            return Self::encode(dc.value);
+}
+
+/// Carry-propagate a `<digits>}\n` ASCII pair `(lo, hi)` in registers; returns
+/// `(0, 0)` only when all digits wrap (e.g. `99 -> 100`) so the caller re-encodes.
+#[cold]
+#[inline(never)]
+fn carry_ascii_pair(lo: u64, hi: u64, len: u8) -> (u64, u64) {
+    let digits = usize::from(len) - 2;
+    let mut buf = [0u8; 16];
+    buf[..8].copy_from_slice(&lo.to_le_bytes());
+    buf[8..16].copy_from_slice(&hi.to_le_bytes());
+    let mut i = digits - 1;
+    loop {
+        if buf[i] < b'9' {
+            buf[i] += 1;
+            return (
+                u64::from_le_bytes(buf[..8].try_into().unwrap()),
+                u64::from_le_bytes(buf[8..16].try_into().unwrap()),
+            );
         }
-        let digits = usize::from(dc.len) - 2;
-        let mut buf = [0u8; 16];
-        buf[..8].copy_from_slice(&dc.expected_lo.to_le_bytes());
-        buf[8..16].copy_from_slice(&dc.expected_hi.to_le_bytes());
-        let mut i = digits - 1;
-        loop {
-            if buf[i] < b'9' {
-                buf[i] += 1;
-                dc.expected_lo = u64::from_le_bytes(buf[..8].try_into().unwrap());
-                dc.expected_hi = u64::from_le_bytes(buf[8..16].try_into().unwrap());
-                dc.last_digit = 0;
-                return dc;
-            }
-            buf[i] = b'0';
-            if i == 0 {
-                return Self::encode(dc.value);
-            }
-            i -= 1;
+        buf[i] = b'0';
+        if i == 0 {
+            return (0, 0);
         }
+        i -= 1;
     }
 }
 
