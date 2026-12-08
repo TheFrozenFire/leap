@@ -2190,42 +2190,82 @@ pub fn unregister_immutable_range(begin: usize, size: usize) {
     }
 }
 
+/// Returns `(lo, hi, imm)` covering `addr` (`lo <= addr < hi`), where every address in `[lo, hi)` has the same
+/// immutable-range membership `imm`. Caching this single span in registers avoids repeated binary searches on
+/// consecutive pointers in the same compacted region or heap arena.
 #[inline(always)]
-fn range_contains(ranges: &[(usize, usize)], min: usize, max: usize, addr: usize) -> bool {
-    if addr < min || addr >= max {
-        return false;
+fn range_span(ranges: &[(usize, usize)], min: usize, max: usize, addr: usize) -> (usize, usize, bool) {
+    if addr < min {
+        return (0, min, false);
+    }
+    if addr >= max {
+        return (max, usize::MAX, false);
     }
     let idx = ranges.partition_point(|r| r.0 <= addr);
-    idx > 0 && addr < ranges[idx - 1].1
+    if idx > 0 && addr < ranges[idx - 1].1 {
+        let (lo, hi) = ranges[idx - 1];
+        (lo, hi, true)
+    } else {
+        let lo = if idx > 0 { ranges[idx - 1].1 } else { 0 };
+        let hi = if idx < ranges.len() { ranges[idx].0 } else { usize::MAX };
+        (lo, hi, false)
+    }
 }
 
-#[inline]
+#[cfg(test)]
 fn is_in_immutable_range(addr: usize) -> bool {
     let max = IMMUTABLE_MAX.load(Ordering::Acquire);
-    if max == 0 || addr >= max || addr < IMMUTABLE_MIN.load(Ordering::Acquire) {
-        return false;
-    }
+    if max == 0 || addr >= max { return false; }
+    let min = IMMUTABLE_MIN.load(Ordering::Acquire);
+    if addr < min { return false; }
     let ranges = IMMUTABLE_RANGES.read().expect("immutable ranges lock");
-    let idx = ranges.partition_point(|r| r.0 <= addr);
-    idx > 0 && addr < ranges[idx - 1].1
+    range_span(&ranges, min, max, addr).2
 }
 
 fn mark_mt_inner(o: O, observe_tasks: bool) {
-    if is_scalar(o) || o.is_null() || is_in_immutable_range(o as usize) { return; }
-    if unsafe { ref_count(o) <= 0 && !matches!(tag(o), TASK | PROMISE) } { return; }
+    if is_scalar(o) || o.is_null() { return; }
     let max = IMMUTABLE_MAX.load(Ordering::Acquire);
-    let min = IMMUTABLE_MIN.load(Ordering::Acquire);
-    let ranges = (max != 0).then(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-    let mut todo = vec![o];
-    let mut seen_tasks = rustc_hash::FxHashSet::default();
-    while let Some(o) = todo.pop() {
-        if is_scalar(o) || o.is_null() {
-            continue;
+    let min = if max != 0 { IMMUTABLE_MIN.load(Ordering::Acquire) } else { usize::MAX };
+    let root_addr = o as usize;
+    let mut ranges = None;
+    let (mut span_lo, mut span_hi, mut span_imm) = (0usize, 0usize, false);
+    if max != 0 && root_addr >= min && root_addr < max {
+        let guard = IMMUTABLE_RANGES.read().expect("immutable ranges lock");
+        (span_lo, span_hi, span_imm) = range_span(&guard, min, max, root_addr);
+        if span_imm { return; }
+        ranges = Some(guard);
+    }
+    unsafe {
+        let count = ref_count(o);
+        if count <= 0 && !matches!(tag(o), TASK | PROMISE) { return; }
+        let t = (*o).tag;
+        if count > 0 && ((t <= MAX_CTOR_TAG && ctor_num_objs(o) == 0)
+            || matches!(t, STRING | MPZ | SCALAR_ARRAY))
+        {
+            (*o).rc = -count;
+            return;
         }
-        if let Some(ranges) = ranges.as_deref() && range_contains(ranges, min, max, o as usize) {
-            continue;
+        if max != 0 && ranges.is_none() {
+            ranges = Some(IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
         }
-        unsafe {
+        let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::smallvec![o];
+        let mut seen_tasks = rustc_hash::FxHashSet::default();
+        let mut first = true;
+        while let Some(o) = todo.pop() {
+            if is_scalar(o) || o.is_null() {
+                continue;
+            }
+            if first {
+                first = false;
+            } else if let Some(ranges) = ranges.as_deref() {
+                let addr = o as usize;
+                if addr < span_lo || addr >= span_hi {
+                    (span_lo, span_hi, span_imm) = range_span(ranges, min, max, addr);
+                }
+                if span_imm {
+                    continue;
+                }
+            }
             let count = ref_count(o);
             if count <= 0 {
                 if observe_tasks {
@@ -2252,8 +2292,7 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
         }
     }
 }
-
-unsafe fn mark_task_result(o: O, todo: &mut Vec<O>, seen: &mut rustc_hash::FxHashSet<usize>) {
+unsafe fn mark_task_result(o: O, todo: &mut smallvec::SmallVec<[O; 32]>, seen: &mut rustc_hash::FxHashSet<usize>) {
     if !seen.insert(o as usize) { return; }
     let r = Ref(o, std::marker::PhantomData);
     let result = unsafe { task_result(o) };
@@ -2277,22 +2316,51 @@ pub unsafe fn is_shared(o: O) -> bool {
 /// Make `o` and everything it reaches persistent (cached constants). An object shared between threads keeps its
 /// atomic count, which other threads may be changing, and stays alive instead through one reference never released.
 pub fn mark_persistent(o: O) {
-    if is_scalar(o) || o.is_null() || is_in_immutable_range(o as usize) || unsafe { ref_count(o) == 0 } { return; }
+    if is_scalar(o) || o.is_null() { return; }
     let max = IMMUTABLE_MAX.load(Ordering::Acquire);
-    let min = IMMUTABLE_MIN.load(Ordering::Acquire);
-    let ranges = (max != 0).then(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-    let mut todo = vec![o];
-    let mut seen_tasks = rustc_hash::FxHashSet::default();
-    let mut seen_promises = rustc_hash::FxHashSet::default();
-    while let Some(o) = todo.pop() {
-        // A thunk not forced yet holds a null value.
-        if is_scalar(o) || o.is_null() {
-            continue;
+    let min = if max != 0 { IMMUTABLE_MIN.load(Ordering::Acquire) } else { usize::MAX };
+    let root_addr = o as usize;
+    let mut ranges = None;
+    let (mut span_lo, mut span_hi, mut span_imm) = (0usize, 0usize, false);
+    if max != 0 && root_addr >= min && root_addr < max {
+        let guard = IMMUTABLE_RANGES.read().expect("immutable ranges lock");
+        (span_lo, span_hi, span_imm) = range_span(&guard, min, max, root_addr);
+        if span_imm { return; }
+        ranges = Some(guard);
+    }
+    unsafe {
+        let count = ref_count(o);
+        if count == 0 { return; }
+        let t = (*o).tag;
+        if count > 0 && ((t <= MAX_CTOR_TAG && ctor_num_objs(o) == 0)
+            || matches!(t, STRING | MPZ | SCALAR_ARRAY))
+        {
+            (*o).rc = 0;
+            return;
         }
-        if let Some(ranges) = ranges.as_deref() && range_contains(ranges, min, max, o as usize) {
-            continue;
+        if max != 0 && ranges.is_none() {
+            ranges = Some(IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
         }
-        unsafe {
+        let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::smallvec![o];
+        let mut seen_tasks = rustc_hash::FxHashSet::default();
+        let mut seen_promises = rustc_hash::FxHashSet::default();
+        let mut first = true;
+        while let Some(o) = todo.pop() {
+            // A thunk not forced yet holds a null value.
+            if is_scalar(o) || o.is_null() {
+                continue;
+            }
+            if first {
+                first = false;
+            } else if let Some(ranges) = ranges.as_deref() {
+                let addr = o as usize;
+                if addr < span_lo || addr >= span_hi {
+                    (span_lo, span_hi, span_imm) = range_span(ranges, min, max, addr);
+                }
+                if span_imm {
+                    continue;
+                }
+            }
             let count = ref_count(o);
             if count == 0 {
                 continue;
@@ -2319,10 +2387,9 @@ pub fn mark_persistent(o: O) {
         }
     }
 }
-
 /// The objects `o` keeps alive through borrowable edges. A published reference can replace its value
 /// at any time. Take an owning snapshot with `read_ref` to traverse its payload.
-pub unsafe fn children(o: O, out: &mut Vec<O>) {
+pub unsafe fn children(o: O, out: &mut smallvec::SmallVec<[O; 32]>) {
     unsafe {
         let t = (*o).tag;
         if t <= MAX_CTOR_TAG {
@@ -2378,7 +2445,19 @@ unsafe fn byte_size(o: O) -> usize {
 }
 
 /// Drain objects whose final reference has been released, including work added by finalizers.
-#[inline(never)]
+macro_rules! release_ctor_fields {
+    ($o:expr, |$c:ident| $body:expr) => {{
+        for i in 0..ctor_num_objs($o) {
+            let $c = ctor_get($o, i);
+            check_live($c, "release of a field");
+            watch($c, "release as a field");
+            if !is_scalar($c) && !$c.is_null() && release_ref($c) {
+                $body
+            }
+        }
+    }};
+}
+
 unsafe fn destroy(mut o: O) {
     struct Releases {
         pending: Vec<O>,
@@ -2389,26 +2468,55 @@ unsafe fn destroy(mut o: O) {
             std::cell::UnsafeCell::new(Releases { pending: Vec::new(), draining: false })
         };
     }
+    // Small constructors have no finalizer: tail-follow 0- or 1-dying-child chains without touching TLS `RELEASES`.
+    let mut spill: smallvec::SmallVec<[O; 8]> = smallvec::SmallVec::new();
+    unsafe {
+        loop {
+            let size = (*o).cs_sz as usize;
+            if (*o).tag <= MAX_CTOR_TAG && size <= SMALL {
+                let mut next: O = std::ptr::null_mut();
+                release_ctor_fields!(o, |c| {
+                    if next.is_null() { next = c; } else { spill.push(c); }
+                });
+                raw_free(o, size);
+                if spill.is_empty() {
+                    if next.is_null() { return; }
+                    o = next;
+                    continue;
+                }
+                spill.push(next);
+            }
+            break;
+        }
+    }
     RELEASES.with(|cell| unsafe {
         let releases = cell.get();
-        if (*releases).draining {
+        if !spill.is_empty() {
+            (*releases).pending.extend_from_slice(&spill);
+            if (*releases).draining { return; }
+            o = (*releases).pending.pop().expect("non-empty spill");
+        } else if (*releases).draining {
             (*releases).pending.push(o);
             return;
         }
-        // A small constructor has no finalizer. Release its fields directly; if they all
-        // stay alive, there is no worklist to drain. An aliased field reaches zero once.
-        let size = (*o).cs_sz as usize;
-        if (*o).tag <= MAX_CTOR_TAG && size <= SMALL {
-            release_children(o, &mut (*releases).pending);
-            raw_free(o, size);
-            let Some(next) = (*releases).pending.pop() else { return; };
-            o = next;
-        }
         (*releases).draining = true;
         loop {
-            release_children(o, &mut (*releases).pending);
-            // External finalizers may call dec. No borrow of the work list spans this call.
-            free_cell(o);
+            let sz = (*o).cs_sz as usize;
+            if (*o).tag <= MAX_CTOR_TAG && sz <= SMALL {
+                let mut next: O = std::ptr::null_mut();
+                release_ctor_fields!(o, |c| {
+                    if next.is_null() { next = c; } else { (*releases).pending.push(c); }
+                });
+                raw_free(o, sz);
+                if !next.is_null() {
+                    o = next;
+                    continue;
+                }
+            } else {
+                release_children(o, &mut (*releases).pending);
+                // External finalizers may call dec. No borrow of the work list spans this call.
+                free_cell(o);
+            }
             let Some(next) = (*releases).pending.pop() else { break; };
             o = next;
         }
@@ -2430,9 +2538,7 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
     unsafe {
         let t = (*o).tag;
         if t <= MAX_CTOR_TAG {
-            for i in 0..ctor_num_objs(o) {
-                rel(ctor_get(o, i), todo);
-            }
+            release_ctor_fields!(o, |c| todo.push(c));
         } else {
             match t {
                 ARRAY => {
