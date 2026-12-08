@@ -1016,9 +1016,28 @@ theorem BlockRows.rename {sp : List Name} {before before' : List Entry} {flagged
     (hrec : RecStable φ rs)
     (hfresh : BlockFresh (logical before') flagged' (rs.map (·.rename φ))) :
     BlockRows (logical before') flagged' (b.rename φ) (rs.map (·.rename φ))
+
+theorem BlockRows.primary_mem {rows₀ : List Row} {flagged : List Name} {b : BlockDecl} {rs : List Row}
+    (h : BlockRows rows₀ flagged b rs) :
+    b.types ≠ [] ∧ ∀ t ∈ b.types, t.sig.name ∈ rs.map (·.name) ∧ ∀ c ∈ t.ctors, c.sig.name ∈ rs.map (·.name)
+
+theorem BlockRows.not_axiom {rows₀ : List Row} {flagged : List Name} {b : BlockDecl} {rs : List Row}
+    (h : BlockRows rows₀ flagged b rs) : ∀ r ∈ rs, r.kind ≠ .axiom
+
+theorem BlockRows.flagged_rows {rows₀ : List Row} {flagged : List Name} {b : BlockDecl} {rs : List Row}
+    (h : BlockRows rows₀ flagged b rs)
+    (hflag : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = false) :
+    ∀ r ∈ rs, r.unsafeFlag = true ∨ r.partialFlag = true
+
+theorem BlockRows.row_name_shape {rows₀ : List Row} {flagged : List Name} {b : BlockDecl} {rs : List Row}
+    (h : BlockRows rows₀ flagged b rs) :
+    ∀ r ∈ rs,
+      (∃ t ∈ b.types, r.name = t.sig.name ∨ ∃ c ∈ t.ctors, r.name = c.sig.name) ∨
+      (∃ t ∈ b.types, r.name = .str t.sig.name "rec") ∨
+      (∃ t₀ k, b.types.head? = some t₀ ∧ 1 ≤ k ∧ r.name = .str t₀.sig.name s!"rec_{k}")
 ```
 
-*Proofs.* `fresh` and `reservedOK` are the first two conjuncts of `BlockRows`. `not_quotient`: in both layouts the length clause splits `rs` into the formers, the constructors and the recursors, and each range fixes the kind (`.former`, `.ctor`, `.recursor`). `rename`: freshness is the hypothesis; `ReservedOK` of a renamed row does not depend on the row list (`reservedOK_inductive_rows_indep`) and a `Renaming` is injective and fixes the reserved names; `isUnsafe` is preserved (`BlockDecl.isUnsafe_rename`); the unsafe layout has no lookup and commutes with `φ`, with `RecStable φ rs` for the two recursor name forms; the safe layout is `blockLayoutPos_rows_rename` at `rows' := logical before'`, whose `syn.keep` the existential over `syn` absorbs. Milestone 6's Lemma M3 uses `rename` at `flaggedNames before` and `flaggedNames before'` for its inductive arm.
+*Proofs.* `fresh` and `reservedOK` are the first two conjuncts of `BlockRows`. `not_quotient`: in both layouts the length clause splits `rs` into the formers, the constructors and the recursors, and each range fixes the kind (`.former`, `.ctor`, `.recursor`). `rename`: freshness is the hypothesis; `ReservedOK` of a renamed row does not depend on the row list (`reservedOK_inductive_rows_indep`) and a `Renaming` is injective and fixes the reserved names; `isUnsafe` is preserved (`BlockDecl.isUnsafe_rename`); the unsafe layout has no lookup and commutes with `φ`, with `RecStable φ rs` for the two recursor name forms; the safe layout is `blockLayoutPos_rows_rename` at `rows' := logical before'`, whose `syn.keep` the existential over `syn` absorbs. Milestone 6's Lemma M3 uses `rename` at `flaggedNames before` and `flaggedNames before'` for its inductive arm. `primary_mem`: the first clause of both layouts is `b.types ≠ []`, a former's row is at its position under `SigEq`, and the constructor rows are in `Forall₂` with the submitted constructors under `SigEq`. `not_axiom` is `not_quotient`'s argument. `flagged_rows`: if a type is unsafe the block is unsafe and `BlockUnsafeLayout` flags every row; if only a constructor is unsafe, the header clause of `BlockLayoutPos` fails and `BlockRows` has no inhabitant. `row_name_shape`: formers and constructors by `SigEq`; the recursor names are explicit in `BlockUnsafeLayout` and, for a safe block, the consequence of `GenRestoreOK` stated at the end of 1.3.4. Milestone 5's assembly uses these four.
 
 **Host-parametric `BlockCheckEv`, `block_wf`, `block_supported`, and structural `extendBlock`.** `BlockEv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) : Type`, `Roles.snocInd`, `blockSig`, `blockOf`, `blockDecor`, and `blockBind` (with `blockBind_here`, `blockBind_inj`, `blockBind_fresh`) are defined in full in §1.3 below. To avoid dependent-match casts in `extendBlock`, `BlockCheckEv` is a function type over `b.isUnsafe = false`:
 
