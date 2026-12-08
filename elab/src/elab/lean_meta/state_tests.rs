@@ -397,7 +397,7 @@ fn declaration_indices_survive_partial_and_nested_projections() {
             let ctx = initial(rt, &[holes[index]]).unwrap();
             let c = ctx.borrow();
             let expr_decl = declaration(c);
-            let key = rt.host.hs.lmvar_name[&native_id];
+            let key = &rt.host.hs.lmvar_name[&native_id];
             let id: Ref<'_, lean::Name> = key.name();
             let level_decl = super::super::phm::id_value(c.l_decls(), id).unwrap();
             let small = |n: Ref<'_, Nat>| n.small().unwrap();

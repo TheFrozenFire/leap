@@ -3063,7 +3063,7 @@ extern "C" fn handle_termination_signal(sig: libc::c_int) {
     let prev = RECEIVED_SIGNAL.swap(sig, std::sync::atomic::Ordering::AcqRel);
     let pgid = ACTIVE_CHILD_PGID.load(std::sync::atomic::Ordering::Acquire);
     if pgid > 0 {
-        let _ = leap_sys::process::kill(-pgid, libc::SIGKILL);
+        let _ = leap_sys::process::kill(-pgid, true);
     }
     // On a second signal, or when no managed child wait loop is active to run cleanups, exit immediately.
     if prev != 0 || pgid <= 0 {
