@@ -131,7 +131,6 @@ impl Store {
         Some(if self.ex.is_lasting(e) { e } else { memo[&e] })
     }
 
-    #[inline]
     #[inline(always)]
     pub fn mk(&mut self, e: E) -> Expr {
         self.ex.intern(&self.lv, Node::of(e))

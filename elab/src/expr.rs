@@ -974,7 +974,6 @@ impl Exprs {
         }
     }
     #[inline(always)]
-    #[inline(always)]
     pub fn get(&self, e: Expr) -> E {
         if let Some(n) = self.base_nodes.get(e.0 as usize) {
             n.view()

@@ -152,7 +152,22 @@ impl Reducibility {
     pub fn extra_len(&self) -> usize { self.extra.len() }
 
     pub(crate) fn add_extra(&mut self, scope: Option<Name>, name: Name, status: Red) {
+        let old_len = self.extra.len();
         self.extra.push_back(RedExtra { scope, name, status });
+        if self.scope.is_empty() {
+            return;
+        }
+        if self.scope.iter().all(|e| e.after <= old_len) {
+            let active = scope.is_none_or(|ns| {
+                self.scope.iter().any(|e| matches!(e.change, RedScopeChange::Open(n) if n == ns))
+            });
+            if active && self.overrides.get(&name) != Some(&status) {
+                self.overrides.insert(name, status);
+                for slot in &self.memo { slot.set(None); }
+                self.changed();
+            }
+            return;
+        }
         self.rebuild_overrides();
     }
 
@@ -715,10 +730,13 @@ pub struct SetThm {
 /// simp set records, and the sets and big literals after.
 struct SimpEntry {
     from: (crate::shared::Identity<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
-        crate::shared::Identity<FxHashMap<num_bigint::BigUint, u32>>, crate::shared::Identity<SimpSets>),
+        crate::shared::Identity<FxHashMap<num_bigint::BigUint, u32>>, crate::shared::Identity<SimpSets>,
+        crate::shared::LayeredSetIdentity<Name>, crate::shared::LayeredSetIdentity<Name>),
     records: std::rc::Rc<[crate::record::Record]>,
+    defeq_tags: std::rc::Rc<[(bool, Name)]>,
     to: (crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
-        crate::shared::Shared<FxHashMap<num_bigint::BigUint, u32>>),
+        crate::shared::Shared<FxHashMap<num_bigint::BigUint, u32>>,
+        crate::shared::LayeredSet<Name>, crate::shared::LayeredSet<Name>),
 }
 
 /// The entries [`Info::simp_entries`] keeps, and whether an entry is applying its records.
@@ -731,16 +749,19 @@ struct SimpEntries {
 /// The entries [`Info::simp_entries`] keeps.
 const SIMP_ENTRIES: usize = 16;
 
-/// Saved simp-set state for a simp-only calling-environment overlay.
+/// Saved simp-set and defeq-tag state for a lightweight calling-environment overlay.
 pub(crate) struct SimpSaved {
     simp_data: crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
     big_lits: crate::shared::Shared<FxHashMap<num_bigint::BigUint, u32>>,
     saved_simp: crate::shared::Shared<Vec<SavedSimpSet>>,
+    defeq: crate::shared::LayeredSet<Name>,
+    backward_defeq: crate::shared::LayeredSet<Name>,
 }
 
-/// The module's simp sets as an entry of Lean code's environment found them ([`Info::simp_identity`]).
+/// The module's simp sets and defeq tag sets as an entry of Lean code's environment found them ([`Info::simp_identity`]).
 pub(crate) struct SimpIdentity((crate::shared::Identity<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
-    crate::shared::Identity<FxHashMap<num_bigint::BigUint, u32>>, crate::shared::Identity<SimpSets>));
+    crate::shared::Identity<FxHashMap<num_bigint::BigUint, u32>>, crate::shared::Identity<SimpSets>,
+    crate::shared::LayeredSetIdentity<Name>, crate::shared::LayeredSetIdentity<Name>));
 
 /// A simp set read in place from `simp.bin`: the log a [`SimpSet`] keeps, written flat.
 #[derive(Clone, Copy)]

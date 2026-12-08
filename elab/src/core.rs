@@ -271,9 +271,10 @@ pub trait Core: 'static {
     fn set_reducibility_scope(&mut self, scope: &crate::info::RedScope);
 
     /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the simp
-    /// records `simp`, the other records `other`, and the scoped extension views, until `exit_entries` brings the
-    /// engine's back.
-    fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, other: &[crate::record::Record],
+    /// records `simp`, `defeq`/`backward_defeq` tags `defeq_tags`, the other records `other`, and the scoped extension
+    /// views, until `exit_entries` brings the engine's back.
+    fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
+        other: &[crate::record::Record],
         instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved;
@@ -1177,7 +1178,8 @@ impl Core for Meta {
             self.reducibility_view_changed();
         }
     }
-    fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, other: &[crate::record::Record],
+    fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
+        other: &[crate::record::Record],
         instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved {
@@ -1186,14 +1188,14 @@ impl Core for Meta {
         {
             self.simp_only_overlay = Some(crate::meta::localinst::SimpOnlyOverlay::Saved(self.info.save_simp_state()));
             self.overlay_entries.push(Vec::new());
-            self.apply_entered_records(simp, &[]);
+            self.apply_entered_records(simp, defeq_tags, &[]);
             return EntriesSaved::SimpOnly;
         }
         self.promote_simp_only();
         let saved = EntriesSaved::Full { entries: self.save_entries(), hints: self.hint_overlay.clone() };
         self.overlay_entries.push(Vec::new());
         // The caller's records are its environment's, in force for the native run only.
-        self.apply_entered_records(simp, other);
+        self.apply_entered_records(simp, defeq_tags, other);
         if let Some(instances) = instances {
             self.enter_instance_view_change(instances.clone());
         }

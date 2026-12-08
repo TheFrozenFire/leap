@@ -5127,8 +5127,10 @@ pub(super) struct OverlayDiff {
     /// Whether both environments are ordinary versions at the same epoch (so `env`'s per-extension states uniquely
     /// determine their diffs against `env0`).
     pub ordinary: bool,
-    /// Persistent extension indices whose state in `env` differs from `env0`.
-    pub changed_idxs: Vec<usize>,
+    /// Whether any retired records exist in the module.
+    pub has_retired: bool,
+    /// Persistent extension indices whose state in `env` differs from `env0`, paired with `env`'s state.
+    pub changed: Vec<(usize, Option<State>)>,
     /// Simp-set extension indices whose state may differ from `env0`, paired with `env`'s state when `ordinary`.
     pub compare: Vec<(usize, Option<State>)>,
 }
@@ -5166,7 +5168,7 @@ pub(super) fn overlay_diff<C: Core>(
     let checked0 = Env::of(env0)?;
     let (exts0, exts) = (checked0.exts(), env.exts());
     let (v0, v) = (exts_version(exts0)?, exts_version(exts)?);
-    let changed_idxs = if v == v0 || v == 0 || v & (1 << 63) != 0 {
+    let changed = if v == v0 || v == 0 || v & (1 << 63) != 0 {
         Vec::new()
     } else {
         let at_overlay = |rt: &Rt<H<C>>, version: usize, index: usize| {
@@ -5176,20 +5178,27 @@ pub(super) fn overlay_diff<C: Core>(
                 realize::version_state(rt, version, index)
             }
         };
-        rt.host.exts.versions[v - 1].keys().copied()
-            .filter(|&i| at_overlay(rt, v, i) != at_overlay(rt, v0, i))
-            .collect()
+        let mut out = Vec::new();
+        for &i in rt.host.exts.versions[v - 1].keys() {
+            let sv = at_overlay(rt, v, i);
+            if sv != at_overlay(rt, v0, i) {
+                out.push((i, sv));
+            }
+        }
+        out
     };
+    let has_retired = !rt.host.exts.retired.is_empty();
     if lean_states(exts0) || lean_states(exts) {
         return Ok(OverlayDiff {
             ordinary: false,
-            changed_idxs,
+            has_retired,
+            changed,
             compare: simp_indices.iter().copied().map(|i| (i, None)).collect(),
         });
     }
-    let same_epoch = rt.host.exts.retired.is_empty() || checked0.epoch() == env.epoch();
+    let same_epoch = !has_retired || checked0.epoch() == env.epoch();
     if v == v0 && same_epoch {
-        return Ok(OverlayDiff { ordinary: true, changed_idxs, compare: Vec::new() });
+        return Ok(OverlayDiff { ordinary: true, has_retired, changed, compare: Vec::new() });
     }
     sync_version(rt, v0)?;
     sync_version(rt, v)?;
@@ -5200,7 +5209,8 @@ pub(super) fn overlay_diff<C: Core>(
     if !same_epoch || special(rt, v0) || special(rt, v) {
         return Ok(OverlayDiff {
             ordinary: false,
-            changed_idxs,
+            has_retired,
+            changed,
             compare: simp_indices.iter().copied().map(|i| (i, None)).collect(),
         });
     }
@@ -5213,7 +5223,7 @@ pub(super) fn overlay_diff<C: Core>(
             compare.push((i, sv));
         }
     }
-    Ok(OverlayDiff { ordinary: true, changed_idxs, compare })
+    Ok(OverlayDiff { ordinary: true, has_retired, changed, compare })
 }
 
 fn changed_extensions_with<C: Core>(

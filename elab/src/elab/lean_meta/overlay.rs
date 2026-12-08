@@ -24,6 +24,7 @@ const CACHED: usize = 16;
 /// Environment records and scoped extension views in force for a callback.
 pub(super) struct Additions {
     simp_records: Rc<[crate::record::Record]>,
+    defeq_tags: Rc<[(bool, Name)]>,
     other_records: Vec<crate::record::Record>,
     instances: Option<Rc<crate::info::InstanceViewChange>>,
     hints: Option<crate::info::UnificationHintView>,
@@ -34,6 +35,7 @@ impl Default for Additions {
     fn default() -> Self {
         Self {
             simp_records: Rc::from([]),
+            defeq_tags: Rc::from([]),
             other_records: Vec::new(),
             instances: None,
             hints: None,
@@ -41,6 +43,8 @@ impl Default for Additions {
         }
     }
 }
+
+type StateKey = (Vec<(usize, Option<State>)>, Vec<(usize, Option<State>)>, usize, usize);
 
 /// The additions of the latest calling environments (each retained), all of the same module environment.
 #[derive(Default)]
@@ -54,8 +58,12 @@ pub(super) struct Cache {
     simp_set_indices: Vec<usize>,
     simp_set_idx_set: FxHashSet<usize>,
     simp_set_by_name: FxHashMap<Name, usize>,
+    /// Cached simproc extension indices from `Simp.simprocExtensionMapRef`, refreshed whenever `pext_len` grows.
+    simproc_idx_set: FxHashSet<usize>,
     /// Cached simp-set diffs against `module_env`, keyed by `(ext_idx, caller_state)`.
     simp_diffs: FxHashMap<(usize, Option<State>), Rc<[crate::record::Record]>>,
+    /// Cached overlay additions against `module_env` keyed by relevant extension states (ordinary versions, no new logs).
+    by_states: FxHashMap<StateKey, Rc<Additions>>,
 }
 
 /// The native elaborator's state an `enter` replaced, and how many auxiliary registrations it had, for `leave`.
@@ -70,14 +78,14 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<Entered> {
         return Ok(Entered(None));
     }
     let additions = additions(rt, env0, env)?;
-    if additions.simp_records.is_empty() && additions.other_records.is_empty() && additions.instances.is_none()
-        && additions.hints.is_none() && additions.reducibility.is_empty()
+    if additions.simp_records.is_empty() && additions.defeq_tags.is_empty() && additions.other_records.is_empty()
+        && additions.instances.is_none() && additions.hints.is_none() && additions.reducibility.is_empty()
     {
         return Ok(Entered(None));
     }
     let e = rt.elab();
     let aux = e.aux_restore.len();
-    let saved = e.m.enter_entries(&additions.simp_records, &additions.other_records,
+    let saved = e.m.enter_entries(&additions.simp_records, &additions.defeq_tags, &additions.other_records,
         additions.instances.as_ref(), additions.hints.as_ref(), &additions.reducibility);
     Ok(Entered(Some((saved, aux))))
 }
@@ -105,6 +113,63 @@ pub(super) fn with<C: Core, T>(rt: &mut Rt<H<C>>, env: Obj, f: impl FnOnce(&mut 
     r
 }
 
+/// Extensions that `Leap.envOverlay` / `overlay::additions` read and that have an effect in `Meta::apply_entry` or
+/// scoped views (excluding simp sets, which `compare` handles, and dynamic simproc sets, which `simproc_idx_set` tracks).
+fn is_overlay_relevant_ext(name: &str, file_build: bool) -> bool {
+    let name = name.rsplit_once(".0.").map_or(name, |(_, tail)| tail);
+    if file_build && name == "Lean.extraModUses" {
+        return false;
+    }
+    matches!(name,
+        "Lean.classExtension"
+        | "Lean.Meta.Rfl.reflExt"
+        | "Lean.Meta.Monotonicity.monotoneExt"
+        | "Lean.Meta.congrExtension"
+        | "Lean.Meta.defaultInstanceExtension"
+        | "Lean.Elab.Structural.eqnInfoExt"
+        | "Lean.Elab.WF.eqnInfoExt"
+        | "Lean.Elab.PartialFixpoint.eqnInfoExt"
+        | "Lean.aliasExtension"
+        | "Lean.extraModUses"
+        | "Lean.indirectModUseExt"
+        | "Lean.Meta.instanceExtension"
+        | "Lean.Meta.customEliminatorExt"
+        | "Lean.Meta.Ext.extExtension"
+        | "Lean.Meta.unificationHintExtension"
+        | "Lean.Elab.Term.termElabAttribute"
+        | "reducibilityExtra"
+        | "reducibilityCore"
+        | "eqnsAttribute"
+        | "Lean.namespacesExt"
+        | "Lean.protectedExt"
+        | "Lean.Meta.congrKindsExt"
+        | "Lean.defeqAttr"
+        | "Lean.backwardDefeqAttr"
+        | "Lean.Meta.coeExt"
+        | "Lean.matchPatternAttr"
+        | "Lean.Meta.Match.Extension.extension"
+        | "Lean.Meta.sparseCasesOnInfoExt"
+        | "Lean.Elab.Term.elabAsElim"
+        | "Lean.Elab.Term.elabWithoutExpectedTypeAttr"
+        | "Lean.Meta.coeDeclAttr"
+        | "recExt"
+        | "Lean.auxRecExt"
+    )
+}
+
+/// Whether `r` has no effect in `Meta::apply_entry`.
+fn is_noop_overlay_record(r: &crate::record::Record) -> bool {
+    use crate::record::{Record, Tag};
+    match r {
+        Record::FunIndInfo { .. } | Record::Macro { .. } | Record::DeprecatedArg { .. }
+        | Record::GrindSymbolPrio { .. } | Record::GrindEmatch { .. } | Record::GrindExt { .. }
+        | Record::GrindCases { .. } | Record::GrindInj { .. } | Record::GrindFunCC { .. }
+        | Record::DeclRanges { .. } => true,
+        Record::Tag(Tag::Meta | Tag::Noncomputable | Tag::CtorElim | Tag::MatcherLike | Tag::CompletionBlackList, _) => true,
+        _ => false,
+    }
+}
+
 fn sync_catalog<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
     let mut len = rt.host.overlays.pext_len;
     let mut map = std::mem::take(&mut rt.host.overlays.pext_names);
@@ -125,10 +190,18 @@ fn sync_catalog<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
             idx_set.insert(idx);
             by_name.insert(attr, idx);
         }
+        let sp_map = calls::simproc_extension_map_ref(rt)?.borrow().get_owned();
+        let mut simproc_idx_set = FxHashSet::default();
+        for (_, sext) in super::simp::hashmap_entries(sp_map.borrow()) {
+            let idx = sext.ext().to_env_extension().idx().to_machine()
+                .ok_or_else(|| Trap("extension index out of range".into()))?;
+            simproc_idx_set.insert(idx);
+        }
         let cache = &mut rt.host.overlays;
         cache.simp_set_indices = indices;
         cache.simp_set_idx_set = idx_set;
         cache.simp_set_by_name = by_name;
+        cache.simproc_idx_set = simproc_idx_set;
     }
     Ok(())
 }
@@ -147,6 +220,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>) -> R<Rc<Addi
     if cache.module_env.as_ref().is_none_or(|m| m.0 != env0.0) {
         cache.entries.clear();
         cache.simp_diffs.clear();
+        cache.by_states.clear();
         cache.module_env = Some(env0.clone());
     }
     if let Some((_, a)) = cache.entries.iter().find(|(e, _)| e.ref_handle().same(env)) {
@@ -158,24 +232,55 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>) -> R<Rc<Addi
     let diff = super::env::overlay_diff(rt, env0.ref_handle(), checked, &simp_indices);
     rt.host.overlays.simp_set_indices = simp_indices;
     let diff = diff?;
+    let is_file_build = super::file_build();
     let mut changed_non_simp = Vec::new();
+    let mut changed_states: Vec<(usize, Option<State>)> = Vec::new();
     let mut has_instances = false;
     let mut has_hints = false;
     let mut has_reducibility = false;
+    let mut has_simproc = false;
     {
         let cache = &rt.host.overlays;
-        for &idx in &diff.changed_idxs {
+        for (idx, state) in diff.changed {
             if cache.simp_set_idx_set.contains(&idx) {
                 continue;
             }
+            let is_sp = cache.simproc_idx_set.contains(&idx);
             if let Some((name, name_obj)) = cache.pext_names.get(&idx) {
+                if !is_sp && !is_overlay_relevant_ext(name, is_file_build) {
+                    continue;
+                }
+                if is_sp { has_simproc = true; }
                 if name == super::instances::EXTENSION { has_instances = true; }
                 if name == UNIFICATION_HINT_EXTENSION { has_hints = true; }
                 if name == REDUCIBILITY_SCOPE_EXTENSION { has_reducibility = true; }
                 changed_non_simp.push(name_obj.clone());
+                changed_states.push((idx, state));
             }
         }
     }
+    let since = rt.elab().command_records;
+    let rec_rev = if changed_states.is_empty() { 0 } else { super::record_revision() };
+    let since_key = if changed_states.is_empty() { 0 } else { since };
+    let can_cache_by_states = diff.ordinary && !has_reducibility && !has_simproc
+        && (changed_states.is_empty() || !diff.has_retired);
+    let state_key = if can_cache_by_states {
+        changed_states.sort_unstable_by_key(|&(idx, _)| idx);
+        let key = (changed_states, diff.compare.clone(), since_key, rec_rev);
+        if let Some(cached) = rt.host.overlays.by_states.get(&key) {
+            let a = cached.clone();
+            let env = State::of(env);
+            let cache = &mut rt.host.overlays;
+            if cache.entries.len() == CACHED {
+                cache.entries.remove(0);
+            }
+            cache.entries.push((env, a.clone()));
+            return Ok(a);
+        }
+        Some(key)
+    } else {
+        None
+    };
     let mut cached_simp: Vec<Rc<[crate::record::Record]>> = Vec::new();
     let mut uncached_compare: Vec<(usize, Option<State>)> = Vec::new();
     if diff.ordinary {
@@ -193,7 +298,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>) -> R<Rc<Addi
         uncached_compare = diff.compare;
     }
     let env = State::of(env);
-    let (simp_records, other_records) = if changed_non_simp.is_empty() && uncached_compare.is_empty() {
+    let (simp_records, defeq_tags, other_records) = if changed_non_simp.is_empty() && uncached_compare.is_empty() {
         let simp_records = match cached_simp.len() {
             0 => Rc::from([]),
             1 => cached_simp.pop().unwrap(),
@@ -203,7 +308,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>) -> R<Rc<Addi
                 Rc::from(all)
             }
         };
-        (simp_records, Vec::new())
+        (simp_records, Rc::from([]), Vec::new())
     } else {
         let names = changed_non_simp.iter()
             .map(|n| n.ref_handle().downcast::<lean::Name>().map(|n| n.to_owned()).map_err(Trap))
@@ -212,21 +317,25 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>) -> R<Rc<Addi
         let (recent, held) = if changed_non_simp.is_empty() {
             (Obj::array_of(std::iter::empty::<Obj>()), Obj::array_of(std::iter::empty::<Obj>()))
         } else {
-            let since = rt.elab().command_records;
             let (r, h) = super::env::recent_entries(rt, since, super::env::Env::of(env.ref_handle())?)?;
             (record_entries(r)?, record_entries(h)?)
         };
         let compare = Obj::array_of(uncached_compare.iter().map(|&(i, _)| Obj::<Nat>::small(i)));
         let out = calls::env_overlay(rt, env0.ref_handle().to_owned(), env.ref_handle().to_owned(), names.borrow(),
-            recent, held, super::file_build(), compare.borrow(), Erased)?;
+            recent, held, is_file_build, compare.borrow(), Erased)?;
         let out = super::io_value(rt, out, "Leap.envOverlay")?;
         let records = decode_records(rt, out.borrow(), "Leap.envOverlay")?;
         let mut new_simp: Vec<crate::record::Record> = Vec::new();
+        let mut defeq_tags: Vec<(bool, Name)> = Vec::new();
         let mut other_records: Vec<crate::record::Record> = Vec::new();
         for r in records {
             if simp_record_set(&r).is_some() {
                 new_simp.push(r);
-            } else {
+            } else if let crate::record::Record::Tag(crate::record::Tag::Defeq, name) = r {
+                defeq_tags.push((false, name));
+            } else if let crate::record::Record::Tag(crate::record::Tag::BackwardDefeq, name) = r {
+                defeq_tags.push((true, name));
+            } else if !is_noop_overlay_record(&r) {
                 other_records.push(r);
             }
         }
@@ -275,7 +384,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>) -> R<Rc<Addi
                 Rc::from(all)
             }
         };
-        (simp_records, other_records)
+        (simp_records, Rc::from(defeq_tags), other_records)
     };
     let instances = if has_instances {
         super::instances::view_change(rt, env0.ref_handle(), env.ref_handle())?.map(Rc::new)
@@ -292,8 +401,14 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>) -> R<Rc<Addi
     } else {
         Vec::new()
     };
-    let a = Rc::new(Additions { simp_records, other_records, instances, hints, reducibility });
+    let a = Rc::new(Additions { simp_records, defeq_tags, other_records, instances, hints, reducibility });
     let cache = &mut rt.host.overlays;
+    if let Some(key) = state_key {
+        if cache.by_states.len() >= 64 {
+            cache.by_states.clear();
+        }
+        cache.by_states.insert(key, a.clone());
+    }
     if cache.entries.len() == CACHED {
         cache.entries.remove(0);
     }

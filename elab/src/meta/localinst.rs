@@ -10,6 +10,20 @@ use std::rc::Rc;
 type ScopedRegistrations = im::HashMap<Name, im::Vector<u32>, rustc_hash::FxBuildHasher>;
 type InstanceOrder = (bool, u32, u32);
 
+/// Memoized result of applying a prefix of `Open` events (before any module registrations or local/erase/view events)
+/// over the module's imported instance trie, avoiding re-inserting thousands of scoped instances on rebuilds.
+#[derive(Clone)]
+struct OpenPrefixCache {
+    opens: Vec<Name>,
+    imported_records: usize,
+    imports_nodes: usize,
+    scoped: ScopedRegistrations,
+    trie: InstTrie,
+    order: im::HashMap<u32, InstanceOrder, rustc_hash::FxBuildHasher>,
+    next: u32,
+    active_ns: Vec<Name>,
+}
+
 #[derive(Clone, Default)]
 pub struct LocalInsts {
     /// The number of the environment's instances. The local scope owns the suffix.
@@ -26,6 +40,8 @@ pub struct LocalInsts {
     records: im::Vector<u32>,
     /// The keys and class of a constant as an instance, `None` when its type is not a class.
     keys: FxHashMap<Name, Option<(Vec<Key>, Name)>>,
+    /// Cached result of the leading `Open`-only prefix of `scope`, shared across snapshots of the same module view.
+    open_prefix: Rc<std::cell::RefCell<Option<OpenPrefixCache>>>,
 }
 
 impl Meta {
@@ -72,12 +88,19 @@ impl Meta {
     }
 
     pub(crate) fn enter_instance_view_change(&mut self, change: Rc<InstanceViewChange>) {
+        self.promote_simp_only();
         let mut scope = self.local.scope.clone();
         Rc::make_mut(&mut scope).push(InstanceScopeEvent {
             after: self.info.instance_record_count(),
-            action: InstanceScopeAction::View(change),
+            action: InstanceScopeAction::View(change.clone()),
         });
-        self.set_instance_scope(&scope);
+        self.local.scope = scope;
+        if self.local.local_count == 0 {
+            self.local.base = self.info.instances.len();
+        }
+        self.apply_instance_view_change(&change);
+        self.invalidate_instance_scope();
+        self.synth.change_view(&**self.local.scope);
     }
 
     #[cfg(test)]
@@ -135,17 +158,80 @@ impl Meta {
     pub(super) fn rebuild_instance_view(&mut self) {
         self.invalidate_instance_scope();
         self.clear_local_instance_suffix();
-        self.inst_trie = self.local.imports.clone();
-        self.local.order.clear();
-        self.local.next = 0;
-        self.active_ns.clear();
         self.local_insts.clear();
         self.erased_insts.clear();
         let mut scoped = self.local.scoped_imports.clone();
         let scope = self.local.scope.clone();
         let records = self.local.records.clone();
         let mut pending = records.into_iter().peekable();
-        for event in scope.iter() {
+        let first_pending = pending.peek().map(|&idx| idx as usize);
+        let mut prefix_len = 0;
+        while prefix_len < scope.len() {
+            let e = &scope[prefix_len];
+            if !matches!(e.action, InstanceScopeAction::Open(_)) { break; }
+            if first_pending.is_some_and(|idx| idx < e.after) { break; }
+            prefix_len += 1;
+        }
+        let imports_nodes = self.local.imports.node_count();
+        let mut start = 0;
+        if prefix_len > 0 {
+            let hit = self.local.open_prefix.borrow().as_ref().and_then(|c| {
+                let same = c.imported_records == self.local.imported_records
+                    && c.imports_nodes == imports_nodes
+                    && c.scoped.ptr_eq(&self.local.scoped_imports)
+                    && c.opens.len() == prefix_len
+                    && c.opens.iter().zip(&scope[..prefix_len]).all(|(&ns, e)| {
+                        matches!(e.action, InstanceScopeAction::Open(n) if n == ns)
+                    });
+                same.then(|| (c.trie.clone(), c.order.clone(), c.next, c.active_ns.clone()))
+            });
+            if let Some((trie, order, next, active_ns)) = hit {
+                self.inst_trie = trie;
+                self.local.order = order;
+                self.local.next = next;
+                self.active_ns = active_ns;
+                start = prefix_len;
+            }
+        }
+        if start == 0 {
+            self.inst_trie = self.local.imports.clone();
+            self.local.order.clear();
+            self.local.next = 0;
+            self.active_ns.clear();
+            if prefix_len > 0 {
+                let mut opens = Vec::with_capacity(prefix_len);
+                for event in &scope[..prefix_len] {
+                    if let InstanceScopeAction::Open(namespace) = event.action {
+                        opens.push(namespace);
+                        if !self.active_ns.contains(&namespace) {
+                            self.active_ns.push(namespace);
+                            if let Some(entries) = scoped.get(&namespace) {
+                                let mut entries: Vec<u32> = entries.iter().copied().collect();
+                                entries.sort_by_key(|&index| {
+                                    if index as usize >= self.local.imported_records { (true, 0, index) }
+                                    else { import_order(&self.info, &self.import_rank, index) }
+                                });
+                                for index in entries {
+                                    self.activate_instance(index);
+                                }
+                            }
+                        }
+                    }
+                }
+                *self.local.open_prefix.borrow_mut() = Some(OpenPrefixCache {
+                    opens,
+                    imported_records: self.local.imported_records,
+                    imports_nodes,
+                    scoped: self.local.scoped_imports.clone(),
+                    trie: self.inst_trie.clone(),
+                    order: self.local.order.clone(),
+                    next: self.local.next,
+                    active_ns: self.active_ns.clone(),
+                });
+                start = prefix_len;
+            }
+        }
+        for event in &scope[start..] {
             while let Some(&index) = pending.peek() {
                 if index as usize >= event.after { break; }
                 self.apply_instance_registration(index, &mut scoped);
@@ -361,7 +447,7 @@ impl LocalInsts {
             base: self.base, local_count: self.local_count, scope: self.scope.clone(),
             imports: self.imports.clone(), scoped_imports: self.scoped_imports.clone(),
             imported_records: self.imported_records, order: self.order.clone(), next: self.next,
-            records: self.records.clone(), ..Self::default()
+            records: self.records.clone(), open_prefix: self.open_prefix.clone(), ..Self::default()
         }
     }
 }

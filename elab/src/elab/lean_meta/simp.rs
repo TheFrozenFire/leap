@@ -19,7 +19,7 @@ use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 use std::hash::{Hash, Hasher};
-use super::phm::{phm_all, phm_diff, phm_empty, phm_extension};
+use super::phm::{phm_all, phm_diff, phm_empty, phm_extension, phm_find};
 use lean_rt::view::{Array, IoResult, Nat, Opt, Prod, StRef};
 use lean_rt::typed::Erased;
 use lean_rt::views::{self as lean, DiscrKeyView, DiscrTree, DiscrTrie, LiteralView, PhmNode, SimpOriginView, TreeImplView};
@@ -312,6 +312,7 @@ trait ErasingSet: Sized {
     fn names(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>>;
     fn erased(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>>;
     fn key_eq(a: Ref<'_, Self::K>, b: Ref<'_, Self::K>) -> bool;
+    fn is_erased(erased: Ref<'_, PhmNode<Self::K, Any>>, k: Ref<'_, Self::K>) -> bool;
 }
 
 /// `SimpTheorems`: `lemmaNames` and `erased`, by origin.
@@ -320,6 +321,7 @@ impl ErasingSet for lean::MetaSimpTheorems {
     fn names(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.lemma_names() }
     fn erased(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.erased() }
     fn key_eq(a: Ref<'_, Self::K>, b: Ref<'_, Self::K>) -> bool { origin_eq(a, b) }
+    fn is_erased(erased: Ref<'_, PhmNode<Self::K, Any>>, k: Ref<'_, Self::K>) -> bool { trie::map::origin_in(erased, k) }
 }
 
 /// `Simprocs`: `simprocNames` and `erased`, by name.
@@ -328,6 +330,9 @@ impl ErasingSet for lean::MetaSimpSimprocs {
     fn names(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.simproc_names() }
     fn erased(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.erased() }
     fn key_eq(a: Ref<'_, Self::K>, b: Ref<'_, Self::K>) -> bool { a.eq(b) }
+    fn is_erased(erased: Ref<'_, PhmNode<Self::K, Any>>, k: Ref<'_, Self::K>) -> bool {
+        phm_find(erased, k.hash(), |g| Ok::<_, std::convert::Infallible>(g.eq(k))).unwrap().is_some()
+    }
 }
 
 /// The base whose names need the fewest changes to reach `t`'s. A candidate must retain every name but those `t`
@@ -337,15 +342,8 @@ fn closest<S: ErasingSet>(bases: &[(Obj<lean::Name>, Obj<S>)], t: Ref<'_, S>) ->
     if let Some(i) = bases.iter().position(|(_, b)| b.borrow().same(t)) {
         return Some(i);
     }
-    let gone = std::cell::OnceCell::new();
-    let removable = |k: Ref<'_, S::K>| {
-        let gone = gone.get_or_init(|| {
-            let mut v = Vec::new();
-            phm_all(S::erased(t), &mut v);
-            v
-        });
-        gone.iter().any(|&(g, _)| S::key_eq(g, k))
-    };
+    let erased = S::erased(t);
+    let removable = |k: Ref<'_, S::K>| S::is_erased(erased, k);
     let mut best = None;
     let mut limit = usize::MAX;
     let target = S::names(t);
