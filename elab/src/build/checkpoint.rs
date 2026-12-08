@@ -164,6 +164,7 @@ pub(super) fn restore_artifact_from(
     let t0 = crate::instr::count_with_workers();
     if !super::recovery::in_lane() {
         super::driver::enter_module_restore(cx, module);
+        super::driver::enter_module_lean_meta(cx);
     } else {
         super::driver::enter_module(cx, module);
     }
@@ -268,12 +269,7 @@ pub(super) fn restore_artifact_from(
     }).collect());
     cx.artifacts.set(k, *hash, artifact.header.origin);
     if load_entries && !super::recovery::in_lane() {
-        let warmed = if has_parser_entries && cx.e.lean_meta_has_uncached_parser_decodes(module, true) {
-            super::driver::enter_module_lean_meta(cx);
-            cx.e.lean_meta_warm_module_parser_decodes(module, true)
-        } else {
-            false
-        };
+        let warmed = cx.e.lean_meta_warm_module_parser_decodes(module, has_parser_entries);
         if warmed {
             cx.e.m.root_kernels.close();
         }
@@ -941,13 +937,10 @@ impl<'a> Zygote<'a> {
             if self.stripe.claim_for(k, lane) {
                 self.lane_module[lane] = Some(k);
                 let m = &self.layout.names[k];
-                let warm_layers = self.cx.e.lean_meta_claim_warm_build_layers(m);
-                if !warm_layers.is_empty() {
+                if let Some(layer) = self.cx.e.lean_meta_claim_warm_build_layer(m) {
                     super::driver::enter_module_restore(self.cx, m);
                     super::driver::enter_module_lean_meta(self.cx);
-                    for layer in warm_layers {
-                        self.cx.e.lean_meta_warm_build_scoped_layer(layer);
-                    }
+                    self.cx.e.lean_meta_warm_build_scoped_layer(layer);
                     self.cx.e.m.root_kernels.close();
                     crate::elab::lean_meta::on_zygote_restore(&self.cx.e, "", true);
                 }

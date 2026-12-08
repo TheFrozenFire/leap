@@ -295,7 +295,7 @@ pub(in crate::elab::lean_meta) fn plan_build_warm_layers<C: Core>(
     if targets.len() < 32 {
         return;
     }
-    let min_readers = (targets.len() / 48).clamp(16, 48);
+    let min_readers = (targets.len() / 48).clamp(20, 48);
     let names = &e.m.st.names;
     let images: FxHashMap<_, _> = module_indices(rt).iter().filter_map(|(text, &image)| {
         let mut native = Name::ANON;
@@ -344,54 +344,19 @@ pub(in crate::elab::lean_meta) fn plan_build_warm_layers<C: Core>(
         }
         target_nodes.push((names.display(tname), cur));
     }
-    // Greedy marginal coverage: iteratively pick up to `MAX_BUILD_LAYERS` shared build-module prefixes
-    // that maximize additional saved module-folds across targets, including high-fanout trunks.
-    let mut best_cov = vec![0usize; target_nodes.len()];
-    let mut chosen_ids: Vec<usize> = Vec::new();
-    let mut chosen_set: FxHashSet<usize> = FxHashSet::default();
-    let mut gains = vec![0usize; nodes.len()];
-    for _ in 0..MAX_BUILD_LAYERS {
-        gains.fill(0);
-        for (ti, &(_, mut cur)) in target_nodes.iter().enumerate() {
-            let cov = best_cov[ti];
-            while cur != 0 {
-                let d = nodes[cur].entries_depth;
-                if d <= cov {
-                    break;
-                }
-                if nodes[cur].is_entry && nodes[cur].count >= min_readers && !chosen_set.contains(&cur) {
-                    gains[cur] += d - cov;
-                }
-                cur = nodes[cur].parent;
-            }
-        }
-        let Some((best_id, &best_gain)) = gains.iter().enumerate().skip(1).max_by_key(|&(_, g)| g) else {
-            break;
-        };
-        if best_gain < min_readers * 4 {
-            break;
-        }
-        chosen_ids.push(best_id);
-        chosen_set.insert(best_id);
-        let best_depth = nodes[best_id].entries_depth;
-        for (ti, &(_, mut cur)) in target_nodes.iter().enumerate() {
-            if best_cov[ti] >= best_depth {
-                continue;
-            }
-            while cur != 0 && nodes[cur].entries_depth >= best_depth {
-                if cur == best_id {
-                    best_cov[ti] = best_depth;
-                    break;
-                }
-                cur = nodes[cur].parent;
-            }
-        }
+    let mut candidates: Vec<(usize, usize)> = Vec::new();
+    for (id, node) in nodes.iter().enumerate().skip(1) {
+        if !node.is_entry || node.count < min_readers { continue; }
+        if node.children.values().any(|&c| nodes[c].count >= min_readers) { continue; }
+        candidates.push((node.count * node.entries_depth, id));
     }
-    if chosen_ids.is_empty() {
+    candidates.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    candidates.truncate(MAX_BUILD_LAYERS);
+    if candidates.is_empty() {
         return;
     }
-    let mut chosen: FxHashMap<usize, (usize, usize)> = FxHashMap::default();
-    for id in chosen_ids {
+    let mut chosen: FxHashMap<usize, usize> = FxHashMap::default();
+    for (_, id) in candidates {
         let mut path = Vec::new();
         let mut cur = id;
         while cur != 0 {
@@ -402,33 +367,30 @@ pub(in crate::elab::lean_meta) fn plan_build_warm_layers<C: Core>(
         for src in path.into_iter().rev() {
             layer = rt.host.exts.imports.extend(layer, src);
         }
-        chosen.insert(id, (nodes[id].entries_depth, layer));
+        chosen.insert(id, layer);
     }
     rt.host.exts.build_warm_triggers.clear();
     for (name, mut cur) in target_nodes {
-        let mut hit: Vec<(usize, usize)> = Vec::new();
         while cur != 0 {
-            if let Some(&dl) = chosen.get(&cur) {
-                hit.push(dl);
+            if let Some(&layer) = chosen.get(&cur) {
+                rt.host.exts.build_warm_triggers.insert(name, layer);
+                break;
             }
             cur = nodes[cur].parent;
-        }
-        if !hit.is_empty() {
-            hit.sort_unstable_by_key(|&(d, _)| d);
-            rt.host.exts.build_warm_triggers.insert(name, hit.into_iter().map(|(_, l)| l).collect());
         }
     }
 }
 
-/// Return the planned shared build-module layers unlocked when `module` is claimed in the zygote, shallowest first.
-pub(in crate::elab::lean_meta) fn claim_warm_build_layers<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Vec<usize> {
+/// Return the planned shared build-module layer unlocked when `module` is claimed in the zygote, if not yet warmed.
+pub(in crate::elab::lean_meta) fn claim_warm_build_layer<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Option<usize> {
     if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
-        return Vec::new();
+        return None;
     }
-    let Some(layers) = rt.host.exts.build_warm_triggers.remove(module) else {
-        return Vec::new();
-    };
-    layers.into_iter().filter(|&layer| rt.host.exts.warmed_build_layers.insert(layer)).collect()
+    let layer = rt.host.exts.build_warm_triggers.remove(module)?;
+    if !rt.host.exts.warmed_build_layers.insert(layer) {
+        return None;
+    }
+    Some(layer)
 }
 
 /// Fold hot `source_map` extensions over the current dependency-image layer once in the zygote so lanes inherit
@@ -596,43 +558,6 @@ fn ensure_zygote_parser_decode<C: Core>(rt: &mut Rt<H<C>>, ctx: &State) -> R<()>
 /// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries exported by restored build module `module`
 /// once in the zygote, marking each decoded `Entry` persistent and published so every forked lane reuses it
 /// directly without re-evaluating `mkParserOfConstant` (`evalConst` + `compileParserDescr`) per lane.
-/// Fast check whether restored build module `module` has any `OLeanEntry.category` (tag 2) or uncached
-/// `OLeanEntry.parser` (tag 3) entries that need `enter_module_lean_meta` + [`warm_module_parser_decodes`].
-pub(in crate::elab::lean_meta) fn has_uncached_module_parser_decodes<C: Core>(
-    rt: &mut Rt<H<C>>, module: &str, has_parser_entries: bool,
-) -> bool {
-    const PARSER_EXT: &str = "Lean.Parser.parserExtension";
-    if !has_parser_entries || rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
-        return false;
-    }
-    let Some(&id) = rt.host.exts.module_names.ids.get(module) else {
-        return false;
-    };
-    if rt.host.exts.module_entries.get(&id).is_none() {
-        ensure_module_entries_by_id(rt, id);
-    }
-    let Some(ext_id) = rt.host.exts.ext_names.get(PARSER_EXT) else {
-        return false;
-    };
-    let Some(parts) = rt.host.exts.module_entries.get(&id) else {
-        return false;
-    };
-    for level in [0usize, 2usize] {
-        if let Some(arr) = lookup_entry_part(&parts[level], ext_id) {
-            for k in 0..arr.array_size() {
-                let entry = arr.array_get(k);
-                let global = entry.obj_tag() == 0;
-                let alpha = entry.field(if global { 0 } else { 1 });
-                let tag = alpha.obj_tag();
-                if tag == 2 || (tag == 3 && !rt.host.exts.cached_parser_decodes.contains_key(&alpha.addr())) {
-                    return true;
-                }
-            }
-        }
-    }
-    false
-}
-
 pub(in crate::elab::lean_meta) fn warm_module_parser_decodes<C: Core>(
     rt: &mut Rt<H<C>>, module: &str, has_parser_entries: bool,
 ) -> R<bool> {
@@ -732,6 +657,13 @@ pub(in crate::elab::lean_meta) fn warm_module_parser_decodes<C: Core>(
     if let Some((_, ref mut saved, _, _)) = rt.host.exts.zygote_parser_decode {
         *saved = pstate;
     }
+    // Leave no restored module's environment or header cached in the zygote across forks.
+    rt.host.exts.envs.clear();
+    rt.host.exts.headers.clear();
+    rt.host.exts.imported_states.clear();
+    rt.host.exts.ordered_entries.clear();
+    forget_states(rt);
+    rt.host.hs.collect_lasting();
     Ok(true)
 }
 

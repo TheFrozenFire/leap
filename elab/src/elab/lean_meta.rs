@@ -5124,11 +5124,6 @@ impl<C: Core> Elab<C> {
 
     /// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries of a restored build module once in the
     /// zygote ([`env::lifetimes::warm_module_parser_decodes`]). Returns true when any entry was warmed.
-    pub(crate) fn lean_meta_has_uncached_parser_decodes(&mut self, module: &str, has_parser_entries: bool) -> bool {
-        let Some(mut meta) = Meta::enter(self) else { return false };
-        env::lifetimes::has_uncached_module_parser_decodes(&mut meta.rt, module, has_parser_entries)
-    }
-
     pub(crate) fn lean_meta_warm_module_parser_decodes(&mut self, module: &str, has_parser_entries: bool) -> bool {
         let Some(mut meta) = Meta::enter(self) else { return false };
         env::lifetimes::warm_module_parser_decodes(&mut meta.rt, module, has_parser_entries).unwrap_or(false)
@@ -5149,9 +5144,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// Check whether claiming `module` in the zygote unlocks a shared build-module scoped layer to warm.
-    pub(crate) fn lean_meta_claim_warm_build_layers(&mut self, module: &str) -> Vec<usize> {
-        let Some(mut meta) = Meta::enter(self) else { return Vec::new() };
-        env::lifetimes::claim_warm_build_layers(&mut meta.rt, module)
+    pub(crate) fn lean_meta_claim_warm_build_layer(&mut self, module: &str) -> Option<usize> {
+        let Some(mut meta) = Meta::enter(self) else { return None };
+        env::lifetimes::claim_warm_build_layer(&mut meta.rt, module)
     }
 
     /// Fold all hot build-module scoped extensions through shared layer `layer` in the zygote.

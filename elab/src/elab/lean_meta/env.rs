@@ -1033,7 +1033,7 @@ pub struct Exts {
     warmed_parser_images: rustc_hash::FxHashSet<usize>,
     /// Build-module import layers already warmed in the zygote for shared scoped-extension checkpoints.
     warmed_build_layers: rustc_hash::FxHashSet<usize>,
-    build_warm_triggers: FxHashMap<String, Vec<usize>>,
+    build_warm_triggers: FxHashMap<String, usize>,
     /// Cached extension index of `Lean.Parser.parserExtension` once seen.
     parser_ext_idx: Option<usize>,
     /// Cached record-target bucket (`records::ext_record_bucket`) per persistent extension index.
