@@ -201,6 +201,7 @@ mod tests {
     use super::*;
     use crate::declaration::{Declaration, Safety, Signature};
     use crate::env::Hints;
+    use crate::expr_ast::Node;
     use std::num::NonZeroUsize;
 
     #[test]
