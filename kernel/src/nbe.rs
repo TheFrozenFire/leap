@@ -1521,13 +1521,14 @@ impl<'v, 'a> View<'v, 'a> {
                     node = envs[node.parent.0 as usize];
                     continue;
                 }
-                if node.presence & (1 << i) == 0 {
+                let bit = 1u64 << i;
+                if node.presence & bit == 0 {
                     return Err(LookupErr::OutsidePruned);
                 }
-                if node.presence.is_power_of_two() {
+                if node.presence == bit {
                     return Ok(node.value);
                 }
-                let below = node.presence & ((1u64 << i) - 1);
+                let below = node.presence & (bit - 1);
                 return Ok(self.s.frame_values[(node.frame_start() + below.count_ones()) as usize]);
             }
             if i == 0 {
@@ -2514,48 +2515,68 @@ impl<'a> Engine<'a> {
             return Ok(env);
         }
         let mut values = Vec::with_capacity(vars.len());
-        let (mut i, mut offset, mut cursor) = (0, 0, env);
-        while i < vars.len() {
-            let index = vars[i];
-            let mut node = self.s.envs[cursor.0 as usize];
-            while offset < index {
-                let width = if node.is_cons() {
-                    1
+        let mut lookup_err = None;
+        {
+            let envs = &self.s.envs;
+            let frame_values = &self.s.frame_values;
+            let (mut i, mut offset) = (0usize, 0u32);
+            let mut node = envs[env.0 as usize];
+            while i < vars.len() {
+                let index = vars[i];
+                while offset < index {
+                    let width = if node.is_cons() {
+                        1
+                    } else if node.is_dense() {
+                        node.len
+                    } else {
+                        node.len - envs[node.parent.0 as usize].len
+                    };
+                    if index - offset < width {
+                        break;
+                    }
+                    node = envs[node.parent.0 as usize];
+                    offset += width;
+                }
+                if node.is_cons() {
+                    values.push((index, node.value));
+                    i += 1;
                 } else if node.is_dense() {
-                    node.len
-                } else {
-                    node.len - self.s.envs[node.parent.0 as usize].len
-                };
-                if index - offset < width {
+                    let start = node.frame_start();
+                    while i < vars.len() {
+                        let idx = vars[i];
+                        let relative = idx - offset;
+                        if relative >= node.len {
+                            lookup_err = Some(LookupErr::LooseBound);
+                            break;
+                        }
+                        values.push((idx, frame_values[(start + relative) as usize]));
+                        i += 1;
+                    }
                     break;
-                }
-                cursor = node.parent;
-                node = self.s.envs[cursor.0 as usize];
-                offset += width;
-            }
-            let value = if node.is_cons() {
-                node.value
-            } else if node.is_dense() {
-                let relative = index - offset;
-                if relative >= node.len {
-                    return Err(self.fail_str("loose bound variable"));
-                }
-                let start = node.frame_start();
-                self.s.frame_values[(start + relative) as usize]
-            } else {
-                let relative = index - offset;
-                if relative >= 64 || node.presence & (1 << relative) == 0 {
-                    return Err(self.fail_str("variable outside its pruned environment"));
-                }
-                if node.presence.is_power_of_two() {
-                    node.value
                 } else {
-                    let below = node.presence & ((1u64 << relative) - 1);
-                    self.s.frame_values[(node.frame_start() + below.count_ones()) as usize]
+                    let relative = index - offset;
+                    if relative >= 64 {
+                        lookup_err = Some(LookupErr::OutsidePruned);
+                        break;
+                    }
+                    let bit = 1u64 << relative;
+                    if node.presence & bit == 0 {
+                        lookup_err = Some(LookupErr::OutsidePruned);
+                        break;
+                    }
+                    let value = if node.presence == bit {
+                        node.value
+                    } else {
+                        let below = node.presence & (bit - 1);
+                        frame_values[(node.frame_start() + below.count_ones()) as usize]
+                    };
+                    values.push((index, value));
+                    i += 1;
                 }
-            };
-            values.push((index, value));
-            i += 1;
+            }
+        }
+        if let Some(err) = lookup_err {
+            return Err(self.fail_lookup(err));
         }
         let subst = self.s.envs[env.0 as usize].subst;
         let key = (subst, values);
@@ -2586,22 +2607,18 @@ impl<'a> Engine<'a> {
             while first > 0 && values[first - 1].0 >= base {
                 first -= 1;
             }
-            let mut mask = 0u64;
-            let mut i = first;
-            while i < end {
-                mask |= 1u64 << (values[i].0 - base);
-                i += 1;
-            }
-            let (start, inline_val) = if end - first == 1 {
-                (0, values[first].1)
+            let (mask, start, inline_val) = if end - first == 1 {
+                (1u64 << (values[first].0 - base), 0, values[first].1)
             } else {
                 let start = frame_id(self.s.frame_values.len());
+                let mut mask = 0u64;
                 let mut i = first;
                 while i < end {
+                    mask |= 1u64 << (values[i].0 - base);
                     self.s.frame_values.push(values[i].1);
                     i += 1;
                 }
-                (start, V(0))
+                (mask, start, V(0))
             };
             parent = self.sparse_frame(parent, len - base, subst, mask, start, inline_val);
             end = first;
