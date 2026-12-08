@@ -123,6 +123,9 @@ inductive KM.Step (blake3 : List UInt8 → Digest) : KM → MCall → MOutcome �
   | declareNow {k d sp rs} :
       k.failed = false → Immediate d →
       RowsOf k.toK.entries d rs → Checks sp k.toK.entries d rs →
+      (∀ np types, d = .inductive np types →
+        (types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
+        RefsInCone sp k.toK.entries d rs) →
       DeclareViewOK k d sp rs →
       KM.Step blake3 k (.session (.declare d)) .ok
         { k with entries := k.entries ++ [⟨⟨d, rs, true, sp⟩, k.view.map (·.module), false⟩] }
@@ -237,7 +240,10 @@ inductive KM.Step (blake3 : List UInt8 → Digest) : KM → MCall → MOutcome �
           (n ∈ (allRows pre).map (·.name) ∧ VisibleInClosure kExt M n) ∨ n ∈ e.rows.map (·.name)) ∧
         (∀ r ∈ e.rows, ∀ qk fam eqName, r.kind = .quotient qk fam eqName → qk ≠ .type →
           ∃ j < i, ∃ eQ, new[j]? = some eQ ∧
-            ∃ rQ ∈ eQ.rows, rQ.name = fam ∧ rQ.kind = .quotient .type fam eqName)) →
+            ∃ rQ ∈ eQ.rows, rQ.name = fam ∧ rQ.kind = .quotient .type fam eqName) ∧
+        (∀ np types, e.decl = .inductive np types →
+          (types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
+          RefsInCone e.spelled pre e.decl e.rows)) →
       KM.Step blake3 k (.importModule M bytes h) .ok
         { k.flushed with
           entries := k.flushed.entries ++ new
@@ -611,7 +617,10 @@ theorem getElem?_append_singleton {α : Type} {L : List α} {x y : α} {i : Nat}
 /-- 1a's invariant is preserved by appending one entry whose layout and checks hold. -/
 theorem inv_append_entry {K0 : K} (h : Model.Inv K0) {d : Decl} {rs : List Row} {ck : Bool}
     {sp : List Name} (hrows : RowsOf K0.entries d rs)
-    (hchk : ck = true → Checks sp K0.entries d rs) (hsp : sp ⊆ spelledNames) :
+    (hchk : ck = true → Checks sp K0.entries d rs) (hsp : sp ⊆ spelledNames)
+    (hrefs : ∀ np types, d = .inductive np types →
+      (types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
+      RefsInCone sp K0.entries d rs) :
     Model.Inv { K0 with entries := K0.entries ++ [⟨d, rs, ck, sp⟩] } where
   rows i e hi := by
     rcases getElem?_append_singleton hi with ⟨hlt, hi⟩ | ⟨rfl, rfl⟩
@@ -629,6 +638,12 @@ theorem inv_append_entry {K0 : K} (h : Model.Inv K0) {d : Decl} {rs : List Row} 
     rcases getElem?_append_singleton hi with ⟨hlt, hi⟩ | ⟨rfl, rfl⟩
     · exact h.spelled i e hi
     · exact hsp
+  refsInCone i e hi np types hd hsafe := by
+    rcases getElem?_append_singleton hi with ⟨hlt, hi⟩ | ⟨rfl, rfl⟩
+    · rw [List.take_append_of_le_length (Nat.le_of_lt hlt)]
+      exact h.refsInCone i e hi np types hd hsafe
+    · rw [List.take_append_of_le_length (Nat.le_refl _), List.take_length]
+      exact hrefs np types hd hsafe
   marks := ⟨h.marks.1, fun m hm => by
     simp only [List.length_append, List.length_cons, List.length_nil]
     exact Nat.le_trans (h.marks.2 m hm) (Nat.le_succ _)⟩
@@ -804,6 +819,14 @@ theorem inv_take_marks {K0 : K} (h : Model.Inv K0) {L : Nat} (hL : L ≤ K0.entr
       cases hi
     rw [List.getElem?_take_of_lt hlt] at hi
     exact h.spelled i e hi
+  refsInCone i e hi np types hd hsafe := by
+    have hlt : i < L := by
+      by_contra hge
+      rw [List.getElem?_eq_none (by simp; omega)] at hi
+      cases hi
+    rw [List.getElem?_take_of_lt hlt] at hi
+    rw [List.take_take, Nat.min_eq_left (Nat.le_of_lt hlt)]
+    exact h.refsInCone i e hi np types hd hsafe
   marks := ⟨hpw, fun m hm => by
     simp only [List.length_take]
     exact Nat.le_trans (hle m hm) (Nat.le_min.mpr ⟨le_refl _, hL⟩)⟩
@@ -910,7 +933,10 @@ theorem getElem?_append_cases {α : Type} {L N : List α} {i : Nat} {y : α}
 theorem inv_append_entries {K0 : K} (h : Model.Inv K0) (N : List Entry)
     (hN : ∀ j e, N[j]? = some e → RowsOf (K0.entries ++ N.take j) e.decl e.rows ∧
       (e.checked = true → Checks e.spelled (K0.entries ++ N.take j) e.decl e.rows) ∧
-      e.spelled ⊆ spelledNames) :
+      e.spelled ⊆ spelledNames ∧
+      (∀ np types, e.decl = .inductive np types →
+        (types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
+        RefsInCone e.spelled (K0.entries ++ N.take j) e.decl e.rows)) :
     Model.Inv { K0 with entries := K0.entries ++ N } where
   rows i e hi := by
     rcases getElem?_append_cases hi with ⟨hlt, hi⟩ | ⟨j, rfl, hj⟩
@@ -927,7 +953,13 @@ theorem inv_append_entries {K0 : K} (h : Model.Inv K0) (N : List Entry)
   spelled i e hi := by
     rcases getElem?_append_cases hi with ⟨hlt, hi⟩ | ⟨j, rfl, hj⟩
     · exact h.spelled i e hi
-    · exact (hN j e hj).2.2
+    · exact (hN j e hj).2.2.1
+  refsInCone i e hi np types hd hsafe := by
+    rcases getElem?_append_cases hi with ⟨hlt, hi⟩ | ⟨j, rfl, hj⟩
+    · rw [List.take_append_of_le_length (Nat.le_of_lt hlt)]
+      exact h.refsInCone i e hi np types hd hsafe
+    · rw [List.take_append, List.take_of_length_le (by omega), Nat.add_sub_cancel_left]
+      exact (hN j e hj).2.2.2 np types hd hsafe
   marks := ⟨h.marks.1, fun m hm => by
     simp only [List.length_append]
     exact Nat.le_trans (h.marks.2 m hm) (Nat.le_add_right _ _)⟩
@@ -1057,9 +1089,9 @@ theorem KM.inv_flushed {k : KM} (h : KM.Inv k) (hf : k.toK.FlushOK) :
   have hb : Model.Inv k.flushed.toK := by
     rw [KM.toK_flushed]
     have h0 : Model.Inv { k.toK with failed := false } :=
-      ⟨h.base.rows, h.base.checks, h.base.spelled, h.base.marks⟩
+      ⟨h.base.rows, h.base.checks, h.base.spelled, h.base.refsInCone, h.base.marks⟩
     have := Model.inv_step h0 (Model.Step.flush rfl hf)
-    exact ⟨this.rows, this.checks, this.spelled, this.marks⟩
+    exact ⟨this.rows, this.checks, this.spelled, this.refsInCone, this.marks⟩
   have hent : ∀ (i : Nat) (e : MEntry), k.flushed.entries[i]? = some e →
       ∃ e₀ : MEntry, k.entries[i]? = some e₀ ∧ e = { e₀ with checked := true } := by
     intro i e hi
@@ -1162,6 +1194,9 @@ mentions/spelled are already in `allRows k.toK.entries`, so their `ownerOf` is u
 theorem KM.inv_declare {k : KM} {d : Decl} {sp : List Name} {rs : List Row} {ck : Bool}
     (h : KM.Inv k) (hrows : RowsOf k.toK.entries d rs)
     (hchk : ck = true → Checks sp k.toK.entries d rs)
+    (hrefs : ∀ np types, d = .inductive np types →
+      (types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
+      RefsInCone sp k.toK.entries d rs)
     (hview : DeclareViewOK k d sp rs) :
     KM.Inv { k with entries := k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] } := by
   obtain ⟨hroot, hspv, hdeps, hquotv⟩ := hview
@@ -1233,7 +1268,7 @@ theorem KM.inv_declare {k : KM} {d : Decl} {sp : List Name} {rs : List Row} {ck 
   -- quotient rows already installed are logical and uniquely owned
   exact {
     base := by
-      have := inv_append_entry h.base hrows hchk (fun n hn => (hspv n hn).2.1)
+      have := inv_append_entry h.base hrows hchk (fun n hn => (hspv n hn).2.1) hrefs
       simpa [KM.toK] using this
     marksPaired := h.marksPaired
     rootNoModMarks := h.rootNoModMarks
@@ -1652,7 +1687,7 @@ theorem KM.inv_beginModule {k : KM} {M : ModuleArg}
     exact KM.marks_len_le h m hm
   exact {
     base := by
-      refine ⟨hfl.base.rows, hfl.base.checks, hfl.base.spelled, ?_, ?_⟩
+      refine ⟨hfl.base.rows, hfl.base.checks, hfl.base.spelled, hfl.base.refsInCone, ?_, ?_⟩
       · simp only [KM.toK, List.map_cons, List.pairwise_cons, List.mem_cons]
         refine ⟨?_, hmarksLe, by simpa [KM.toK] using h.base.marks.1⟩
         rintro a (rfl | ha)
@@ -1824,7 +1859,7 @@ theorem KM.inv_commitModule {k : KM} {M : ModuleArg} {prov : Provenance} {v : Vi
   simp only [KM.toK, hm, List.map_cons, List.pairwise_cons] at hpwM
   exact {
     base := by
-      refine ⟨hfl.base.rows, hfl.base.checks, hfl.base.spelled, hpwM.2.2, ?_⟩
+      refine ⟨hfl.base.rows, hfl.base.checks, hfl.base.spelled, hfl.base.refsInCone, hpwM.2.2, ?_⟩
       intro a ha
       obtain ⟨m, hm', rfl⟩ := List.mem_map.mp ha
       simp only [KM.toK, List.length_map]
@@ -1952,7 +1987,10 @@ theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASec
         (n ∈ (allRows pre).map (·.name) ∧ VisibleInClosure kExt M n) ∨ n ∈ e.rows.map (·.name)) ∧
       (∀ r ∈ e.rows, ∀ qk fam eqName, r.kind = .quotient qk fam eqName → qk ≠ .type →
         ∃ j < i, ∃ eQ, new[j]? = some eQ ∧
-          ∃ rQ ∈ eQ.rows, rQ.name = fam ∧ rQ.kind = .quotient .type fam eqName)) :
+          ∃ rQ ∈ eQ.rows, rQ.name = fam ∧ rQ.kind = .quotient .type fam eqName) ∧
+      (∀ np types, e.decl = .inductive np types →
+        (types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
+        RefsInCone e.spelled pre e.decl e.rows)) :
     KM.Inv { k.flushed with
       entries := k.flushed.entries ++ new
       artifacts := (M.index, k.flushed.entries.length + new.length,
@@ -2090,9 +2128,9 @@ theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASec
         simp only [List.getElem?_map, Option.map_eq_some_iff] at he
         obtain ⟨me, hme, rfl⟩ := he
         obtain ⟨hj, rfl⟩ := hnewAt j me hme
-        obtain ⟨h1, h2, h3, _⟩ := hnew j hj
-        rw [hpre] at h1 h2 h3
-        exact ⟨h1, fun _ => h2, fun n hn => (h3 n hn).2.1⟩)
+        obtain ⟨h1, h2, h3, _, _, h6⟩ := hnew j hj
+        rw [hpre] at h1 h2 h3 h6
+        exact ⟨h1, fun _ => h2, fun n hn => (h3 n hn).2.1, h6⟩)
       simpa [KM.toK] using this
     marksPaired := h.marksPaired
     rootNoModMarks := h.rootNoModMarks
@@ -2239,7 +2277,7 @@ theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASec
           hfl.quotUnique i₁ e₁ h₁' r₁ hr₁ qk fam eqName hk hne
         exact ⟨eQ, List.mem_append_left _ heQ, rQ, hrQ, hn, hkQ, how⟩
       · obtain ⟨hj, rfl⟩ := hnewAt j₁ e₁ hj₁
-        obtain ⟨_, _, _, _, h5⟩ := hnew j₁ hj
+        obtain ⟨_, _, _, _, h5, _⟩ := hnew j₁ hj
         obtain ⟨j', _, eQ, heQ, rQ, hrQ, hn, hkQ⟩ := h5 r₁ hr₁ qk fam eqName hk hne
         refine ⟨eQ, List.mem_append_right _ (List.mem_of_getElem? heQ), rQ, hrQ, hn, hkQ, ?_⟩
         rw [hnewOwner _ (List.getElem_mem _), hnewOwner eQ (List.mem_of_getElem? heQ)]
@@ -2274,7 +2312,7 @@ theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASec
 /-! ### Preservation for the remaining step arms -/
 
 theorem KM.inv_setFailed {k : KM} (h : KM.Inv k) : KM.Inv { k with failed := true } :=
-  { h with base := ⟨h.base.rows, h.base.checks, h.base.spelled, h.base.marks⟩ }
+  { h with base := ⟨h.base.rows, h.base.checks, h.base.spelled, h.base.refsInCone, h.base.marks⟩ }
 
 theorem KM.inv_checkpoint {k : KM} (h : KM.Inv k) (hf : k.toK.FlushOK) :
     KM.Inv { k.flushed with marks := ⟨k.entries.length, .session, k.view, k.masked⟩ :: k.marks } := by
@@ -2285,7 +2323,7 @@ theorem KM.inv_checkpoint {k : KM} (h : KM.Inv k) (hf : k.toK.FlushOK) :
     exact KM.marks_len_le h m hm
   exact {
     base := by
-      refine ⟨hfl.base.rows, hfl.base.checks, hfl.base.spelled, ?_, ?_⟩
+      refine ⟨hfl.base.rows, hfl.base.checks, hfl.base.spelled, hfl.base.refsInCone, ?_, ?_⟩
       · simp only [KM.toK, List.map_cons, List.pairwise_cons]
         exact ⟨hmarksLe, by simpa [KM.toK] using h.base.marks.1⟩
       · intro a ha
@@ -2374,7 +2412,7 @@ theorem KM.inv_commitSession {k : KM} {m : Mark} {ms : List Mark} (h : KM.Inv k)
   simp only [KM.toK, hm, List.map_cons, List.pairwise_cons] at hpw
   exact {
     base := by
-      refine ⟨hfl.base.rows, hfl.base.checks, hfl.base.spelled, hpw.2, ?_⟩
+      refine ⟨hfl.base.rows, hfl.base.checks, hfl.base.spelled, hfl.base.refsInCone, hpw.2, ?_⟩
       intro a ha
       obtain ⟨m', hm', rfl⟩ := List.mem_map.mp ha
       simp only [KM.toK, List.length_map]
@@ -2594,8 +2632,11 @@ theorem KM.inv_step {blake3 : List UInt8 → Digest} {k : KM} {c : MCall} {o : M
   cases hs with
   | other => exact h
   | declareIdentical _ _ => exact h
-  | declareNow _ _ hrows hchk hview => exact KM.inv_declare h hrows (fun _ => hchk) hview
-  | declareDeferred _ _ hrows hview => exact KM.inv_declare h hrows (fun hc => by cases hc) hview
+  | declareNow _ _ hrows hchk hrefs hview =>
+    exact KM.inv_declare h hrows (fun _ => hchk) hrefs hview
+  | declareDeferred _ hni hrows hview =>
+    exact KM.inv_declare h hrows (fun hc => by cases hc)
+      (fun _ _ hd _ => False.elim (hni (by rw [hd]; trivial))) hview
   | declareRefused => exact KM.inv_setFailed h
   | flush _ hf => exact KM.inv_flushed h hf
   | flushRefused => exact KM.inv_setFailed h

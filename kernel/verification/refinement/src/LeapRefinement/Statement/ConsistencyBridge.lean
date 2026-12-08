@@ -165,24 +165,20 @@ theorem rowsOf_safe_nonInd_refs {es : List Entry} (h : Inv ⟨es, List.nil, fals
     n ∈ (es[j]).decl.mentions ∨ n ∈ spelledNames := by
   sorry
 
-/-- Factored 1c obligation for inductive-block row references: for any safe inductive block at
-index `i` in `es`, every name referenced by `r ∈ e.rows` is either a sibling row name in `e.rows`,
-already in `e.decl.mentions` or `e.spelled`, or already named by some row in
-`cone e.spelled (es.take i) e.decl List.nil`.
-Proof idea: currently `False.elim hrows`; after 1c merge, every head in `BlockLayoutPos` recursor
-types/rules arises from the block itself or by checking/unfolding `e.decl` against `e.spelled` and
-`logical (es.take i)`. -/
+/-- Safe inductive-block row references lie in the block's own names, `e.decl.mentions`, `e.spelled`,
+or `cone e.spelled (es.take i) e.decl List.nil` (projection of `Inv.refsInCone`, co-signed Flag 2a-2). -/
 theorem blockRows_refs_closed {es : List Entry} {i : Nat} {e : Entry}
     {b : BlockDecl} (h : Inv ⟨es, List.nil, false⟩)
     (he : es[i]? = some e) (hd : e.decl = .inductive b.params b.types)
-    (hsafe : Decl.safe e.decl = true)
-    (hrows : BlockRows (logical (es.take i)) (flaggedNames (es.take i)) b e.rows) :
+    (hsafe : Decl.safe e.decl = true) :
     ∀ r ∈ e.rows, ∀ n ∈ r.refs,
       n ∈ e.rows.map (·.name) ∨
       n ∈ e.decl.mentions ∨
       n ∈ e.spelled ∨
       ∃ row ∈ cone e.spelled (es.take i) e.decl List.nil, row.name = n := by
-  sorry
+  have hsafe' : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true := by
+    rw [hd] at hsafe; exact hsafe
+  exact h.refsInCone i e he b.params b.types hd hsafe'
 
 /-- One `coneStep` preserves membership in `logical (esSafe.take r)` when all earlier safe entries
 `r₀ < r` already have their `cone` inside `logical (esSafe.take r₀)`.

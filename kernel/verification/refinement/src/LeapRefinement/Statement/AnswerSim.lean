@@ -168,7 +168,7 @@ theorem inspectAnswerHolds_getDecl_of_model {es : List Entry} (h : Inv ⟨es, Li
     {m : Meaning} {iid : InputId} {rawName : U32} {rawRow : Kernel.env.Decl}
     {nm : Name} {row : Row}
     (hnm : m.name rawName = some nm) (hread : m.readRow rawRow = some row)
-    (hnameEq : row.name = nm) (hin : row ∈ allRows es) :
+    (hnameEq : row.name = nm) (hin : ∀ r ∈ allRows es, r.name = nm → row = r) :
     InspectAnswerHolds P.E (Roles.ofModel P.ρ) ((es.take mIdx).map (·.decl)) m
       ⟨.inspect iid (.getDecl rawName), .Ok rawRow⟩ := by
   sorry

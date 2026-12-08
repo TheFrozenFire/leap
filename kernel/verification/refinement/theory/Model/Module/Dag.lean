@@ -587,7 +587,7 @@ theorem ArtifactsCertified.of_localStep {blake3 : List UInt8 → Digest} {emitte
   cases hstep with
   | other => exact hcert
   | declareIdentical _ _ => exact hcert
-  | declareNow _ _ _ _ _ => exact hcert.of_append_entry hinv
+  | declareNow _ _ _ _ _ _ => exact hcert.of_append_entry hinv
   | declareDeferred _ _ _ _ => exact hcert.of_append_entry hinv
   | declareRefused => exact hcert
   | flush _ _ => exact hcert.of_flushed

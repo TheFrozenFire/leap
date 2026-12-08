@@ -199,6 +199,8 @@ theorem inductive_add_typed_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost}
       sp ⊆ Model.spelledNames ∧
       Model.RowsOf k.entries (.inductive b.params b.types) rs ∧
       Model.Checks sp k.entries (.inductive b.params b.types) rs ∧
+      ((b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
+        Model.RefsInCone sp k.entries (.inductive b.params b.types) rs) ∧
       ArenasExtend s s' ∧
       Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr := by
   sorry

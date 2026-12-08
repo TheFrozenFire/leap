@@ -84,6 +84,13 @@ inductive Outcome where
   | answer (a : QueryAnswer)
   deriving DecidableEq, Repr
 
+/-- Every constant referenced by a row of `rs` is a sibling row name, mentioned by `d`, in `sp`,
+or already named in `cone sp before d List.nil` (co-signed Flag 2a-2). -/
+def RefsInCone (sp : List Name) (before : List Entry) (d : Decl) (rs : List Row) : Prop :=
+  ∀ r ∈ rs, ∀ n ∈ r.refs,
+    n ∈ rs.map (·.name) ∨ n ∈ d.mentions ∨ n ∈ sp ∨
+    ∃ row ∈ cone sp before d List.nil, row.name = n
+
 /-- `Step k c o k'`: call `c` in state `k` may return with outcome `o`, leaving `k'`. -/
 inductive Step : K → Call → Outcome → K → Prop where
   | other {k o} : Step k .other o k
@@ -92,6 +99,9 @@ inductive Step : K → Call → Outcome → K → Prop where
   | declareNow {k d sp rs} :
       k.failed = false → Immediate d → sp ⊆ spelledNames → RowsOf k.entries d rs →
       Checks sp k.entries d rs →
+      (∀ np types, d = .inductive np types →
+        (types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
+        RefsInCone sp k.entries d rs) →
       Step k (.declare d) .ok { k with entries := k.entries ++ ([⟨d, rs, true, sp⟩]) }
   | declareDeferred {k d sp rs} :
       k.failed = false → ¬ Immediate d → sp ⊆ spelledNames → RowsOf k.entries d rs →
@@ -134,6 +144,10 @@ structure Inv (k : K) : Prop where
   checks : ∀ (i : Nat) (e : Entry), k.entries[i]? = some e → e.checked = true →
     Checks e.spelled (k.entries.take i) e.decl e.rows
   spelled : ∀ (i : Nat) (e : Entry), k.entries[i]? = some e → e.spelled ⊆ spelledNames
+  refsInCone : ∀ (i : Nat) (e : Entry), k.entries[i]? = some e →
+    ∀ np types, e.decl = .inductive np types →
+      (types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
+      RefsInCone e.spelled (k.entries.take i) e.decl e.rows
   marks : k.marks.Pairwise (· ≥ ·) ∧ ∀ m ∈ k.marks, m ≤ k.entries.length
 
 /-- The checked prefix denotes a well-formed, supported environment. -/
@@ -144,6 +158,7 @@ theorem inv_init : Inv K.init where
   rows i _ h := by simp [K.init] at h
   checks i _ h := by simp [K.init] at h
   spelled i _ h := by simp [K.init] at h
+  refsInCone i _ h := by simp [K.init] at h
   marks := ⟨List.Pairwise.nil, fun _ h => by simp [K.init] at h⟩
 
 /-! #### Invariance of `RowsOf` and `Checks` under setting `checked := true` -/
@@ -227,6 +242,15 @@ private theorem inv_flushed {k : K} (h : Inv k) (hf : k.FlushOK) : Inv k.flushed
     simp only [K.flushed, List.getElem?_map, Option.map_eq_some_iff] at hi
     obtain ⟨e₀, he₀, rfl⟩ := hi
     exact h.spelled i e₀ he₀
+  refsInCone i e hi np types hd hsafe := by
+    simp only [K.flushed, List.getElem?_map, Option.map_eq_some_iff] at hi
+    obtain ⟨e₀, he₀, rfl⟩ := hi
+    dsimp only [K.flushed]
+    rw [← List.map_take]
+    change RefsInCone e₀.spelled (markChecked (k.entries.take i)) e₀.decl e₀.rows
+    unfold RefsInCone
+    rw [cone_markChecked]
+    exact h.refsInCone i e₀ he₀ np types hd hsafe
   marks := by
     simpa [K.flushed] using h.marks
 
@@ -234,9 +258,9 @@ theorem inv_step {k c o k'} (h : Inv k) (hs : Step k c o k') : Inv k' := by
   cases hs with
   | other | declareIdentical | rollbackRefused | refusedBefore => exact h
   | declareRefused | flushRefused | refusedInFlush =>
-    exact ⟨h.rows, h.checks, h.spelled, h.marks⟩
-  | @declareNow d sp rs _ _ hsp hrows hchk =>
-    refine ⟨?_, ?_, ?_, ?_⟩
+    exact ⟨h.rows, h.checks, h.spelled, h.refsInCone, h.marks⟩
+  | @declareNow d sp rs _ _ hsp hrows hchk hrefs =>
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩
     · intro i e hi
       by_cases hlt : i < k.entries.length
       · rw [List.getElem?_append_left hlt] at hi
@@ -286,11 +310,28 @@ theorem inv_step {k c o k'} (h : Inv k) (hs : Step k c o k') : Inv k' := by
         simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hi
         subst hi
         exact hsp
+    · intro i e hi np types hd hsafe
+      by_cases hlt : i < k.entries.length
+      · rw [List.getElem?_append_left hlt] at hi
+        rw [List.take_append_of_le_length (Nat.le_of_lt hlt)]
+        exact h.refsInCone i e hi np types hd hsafe
+      · rw [List.getElem?_append_right (Nat.le_of_not_lt hlt)] at hi
+        have hiEq : i = k.entries.length := by
+          have : i - k.entries.length < 1 := by
+            by_contra hge
+            rw [List.getElem?_eq_none (by simp; omega)] at hi
+            cases hi
+          omega
+        subst hiEq
+        simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hi
+        subst hi
+        rw [List.take_append_of_le_length (Nat.le_refl _), List.take_length]
+        exact hrefs np types hd hsafe
     · refine ⟨h.marks.1, fun m hm => ?_⟩
       simp only [List.length_append, List.length_cons, List.length_nil]
       exact Nat.le_trans (h.marks.2 m hm) (Nat.le_succ _)
-  | @declareDeferred d sp rs _ _ hsp hrows =>
-    refine ⟨?_, ?_, ?_, ?_⟩
+  | @declareDeferred d sp rs _ hni hsp hrows =>
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩
     · intro i e hi
       by_cases hlt : i < k.entries.length
       · rw [List.getElem?_append_left hlt] at hi
@@ -339,6 +380,22 @@ theorem inv_step {k c o k'} (h : Inv k) (hs : Step k c o k') : Inv k' := by
         simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hi
         subst hi
         exact hsp
+    · intro i e hi np types hd hsafe
+      by_cases hlt : i < k.entries.length
+      · rw [List.getElem?_append_left hlt] at hi
+        rw [List.take_append_of_le_length (Nat.le_of_lt hlt)]
+        exact h.refsInCone i e hi np types hd hsafe
+      · rw [List.getElem?_append_right (Nat.le_of_not_lt hlt)] at hi
+        have hiEq : i = k.entries.length := by
+          have : i - k.entries.length < 1 := by
+            by_contra hge
+            rw [List.getElem?_eq_none (by simp; omega)] at hi
+            cases hi
+          omega
+        subst hiEq
+        simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hi
+        subst hi
+        exact False.elim (hni (by dsimp only at hd; rw [hd]; trivial))
     · refine ⟨h.marks.1, fun m hm => ?_⟩
       simp only [List.length_append, List.length_cons, List.length_nil]
       exact Nat.le_trans (h.marks.2 m hm) (Nat.le_succ _)
@@ -346,7 +403,7 @@ theorem inv_step {k c o k'} (h : Inv k) (hs : Step k c o k') : Inv k' := by
     exact inv_flushed h hf
   | checkpoint _ hf =>
     have hfl := inv_flushed h hf
-    refine ⟨hfl.rows, hfl.checks, hfl.spelled, ?_, ?_⟩
+    refine ⟨hfl.rows, hfl.checks, hfl.spelled, hfl.refsInCone, ?_, ?_⟩
     · exact List.Pairwise.cons (fun m hm => h.marks.2 m hm) h.marks.1
     · intro m hm
       simp only [K.flushed, List.length_map, List.mem_cons] at hm ⊢
@@ -355,7 +412,7 @@ theorem inv_step {k c o k'} (h : Inv k) (hs : Step k c o k') : Inv k' := by
       · exact h.marks.2 m hm'
   | @commit m ms _ hf hmk =>
     have hfl := inv_flushed h hf
-    refine ⟨hfl.rows, hfl.checks, hfl.spelled, ?_, ?_⟩
+    refine ⟨hfl.rows, hfl.checks, hfl.spelled, hfl.refsInCone, ?_, ?_⟩
     · have hp := h.marks.1
       rw [hmk] at hp
       exact (List.pairwise_cons.mp hp).2
@@ -367,7 +424,7 @@ theorem inv_step {k c o k'} (h : Inv k) (hs : Step k c o k') : Inv k' := by
     have hpw := h.marks.1
     rw [hmk] at hpw
     have ⟨hge, hpms⟩ := List.pairwise_cons.mp hpw
-    refine ⟨?_, ?_, ?_, hpms, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_, hpms, ?_⟩
     · intro i e hi
       have hlt : i < m := by
         by_contra hge'
@@ -391,6 +448,14 @@ theorem inv_step {k c o k'} (h : Inv k) (hs : Step k c o k') : Inv k' := by
         cases hi
       rw [List.getElem?_take_of_lt hlt] at hi
       exact h.spelled i e hi
+    · intro i e hi np types hd hsafe
+      have hlt : i < m := by
+        by_contra hge'
+        rw [List.getElem?_eq_none (by simp; omega)] at hi
+        cases hi
+      rw [List.getElem?_take_of_lt hlt] at hi
+      rw [List.take_take, Nat.min_eq_left (Nat.le_of_lt hlt)]
+      exact h.refsInCone i e hi np types hd hsafe
     · intro m' hm'
       rw [List.length_take, Nat.min_eq_left hmLe]
       exact hge m' hm'

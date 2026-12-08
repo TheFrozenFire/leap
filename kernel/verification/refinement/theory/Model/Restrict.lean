@@ -419,7 +419,7 @@ theorem inv_of_depClosedSublist {es es' : List Entry}
     refine ⟨⟨i, hlt⟩, rfl, rfl, ?_⟩
     rw [List.getElem?_eq_getElem (hsub.idx _).isLt]
     exact congrArg some (hsub.entryEq ⟨i, hlt⟩).symm
-  refine ⟨?_, ?_, ?_, ⟨List.Pairwise.nil, fun _ hm => by cases hm⟩⟩
+  refine ⟨?_, ?_, ?_, ?_, ⟨List.Pairwise.nil, fun _ hm => by cases hm⟩⟩
   · intro i e hi
     obtain ⟨r, rfl, rfl, -⟩ := he i e hi
     exact rowsOf_of_depClosedSublist h hsub r
@@ -429,5 +429,39 @@ theorem inv_of_depClosedSublist {es es' : List Entry}
   · intro i e hi
     obtain ⟨r, rfl, -, he'⟩ := he i e hi
     exact h.spelled _ _ he'
+  · intro i e hi np types hd hsafe
+    obtain ⟨r, rfl, rfl, he'⟩ := he i e hi
+    have hconeNil : ∀ row ∈ cone (es'[r]).spelled (es.take (hsub.idx r).val) (es'[r]).decl List.nil,
+        row ∈ cone (es'[r]).spelled (es'.take r.val) (es'[r]).decl List.nil := by
+      intro row hrow
+      have key := cone_ind (sp := (es'[r]).spelled) (before := es.take (hsub.idx r).val)
+        (d := (es'[r]).decl) (rs := List.nil)
+        (P := fun n => ∀ r₀ ∈ logical (es.take (hsub.idx r).val), r₀.name = n →
+          r₀ ∈ cone (es'[r]).spelled (es.take (hsub.idx r).val) (es'[r]).decl List.nil ∧
+          r₀ ∈ cone (es'[r]).spelled (es'.take r.val) (es'[r]).decl List.nil)
+        (fun n hn r₀ hr₀ hname => by
+          subst hname
+          have h1 := mem_cone_of_seed hr₀ hn
+          exact ⟨h1, mem_cone_of_seed (hsub.coneIn r r₀ (cone_nil_subset r₀ h1)) hn⟩)
+        (fun x hx hPx n hn r₀ hr₀ hname => by
+          subst hname
+          obtain ⟨hx1, hx2⟩ := hPx x hx rfl
+          have h1 := cone_closed_refs hx1 hn hr₀
+          exact ⟨h1, cone_closed_refs hx2 hn (hsub.coneIn r r₀ (cone_nil_subset r₀ h1))⟩)
+        (fun x hx hPx n hn r₀ hr₀ hname => by
+          subst hname
+          obtain ⟨hx1, hx2⟩ := hPx x hx rfl
+          have h1 := cone_closed_indBlockSiblings hx1 hn hr₀
+          exact ⟨h1, cone_closed_indBlockSiblings hx2
+            (indBlockSiblings_subset_of_depClosedSublist h hsub r
+              (hsub.coneIn r x (cone_nil_subset x hx1)) _ hn)
+            (hsub.coneIn r r₀ (cone_nil_subset r₀ h1))⟩)
+      exact (key row hrow row ((cone_sublist _ _ _ _).subset hrow) rfl).2
+    intro row hrow n hn
+    rcases h.refsInCone _ _ he' np types hd hsafe row hrow n hn with h1 | h2 | h3 | ⟨rw₀, hrw₀, rfl⟩
+    · exact Or.inl h1
+    · exact Or.inr (Or.inl h2)
+    · exact Or.inr (Or.inr (Or.inl h3))
+    · exact Or.inr (Or.inr (Or.inr ⟨rw₀, hconeNil rw₀ hrw₀, rfl⟩))
 
 end Model

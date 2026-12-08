@@ -632,7 +632,10 @@ theorem import_entries_valid {secOfHash : Digest → Option ASection} {kW kR : K
         (n ∈ (allRows pre).map (·.name) ∧ VisibleInClosure kExt M_R n) ∨ n ∈ e.rows.map (·.name)) ∧
       (∀ r ∈ e.rows, ∀ qk fam eqName, r.kind = .quotient qk fam eqName → qk ≠ .type →
         ∃ j < i, ∃ eQ, new[j]? = some eQ ∧
-          ∃ rQ ∈ eQ.rows, rQ.name = fam ∧ rQ.kind = .quotient .type fam eqName) := by
+          ∃ rQ ∈ eQ.rows, rQ.name = fam ∧ rQ.kind = .quotient .type fam eqName) ∧
+      (∀ np types, e.decl = .inductive np types →
+        (types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
+        RefsInCone e.spelled pre e.decl e.rows) := by
   intro ownEntriesW new i hi e pre kExt
   have hiW : i < ownEntriesW.length := by simpa [new] using hi
   obtain ⟨idxW, hidx, heq, hpre⟩ :=
@@ -893,12 +896,47 @@ theorem import_entries_valid {secOfHash : Digest → Option ASection} {kW kR : K
     · cases hn'
   have hvis := import_spelled_and_deps_visible hW hR hCertW hCertR hclosW hSec hRefs hReal hφ i hi
   have hqp := import_quot_prereq (M_R := M_R) (φ := φ) hW i hi
-  refine ⟨?_, ?_, hvis.1, hvis.2, hqp⟩
+  refine ⟨?_, ?_, hvis.1, hvis.2, hqp, ?_⟩
   · rw [he_def]
     exact rowsOf_rename (sp := (ownEntriesW[i]'hiW).spelled) hrowsW hcone hrecE hfresh hSafeRes hquot
   · rw [he_def]
     refine checks_rename hchkW hrecE ?_
     exact cone_rename_subset (fun n hn => (hW.spelledVisible idxW _ he n hn).1) hcone hsibs
+  · intro np types hd hsafe
+    rw [he_def] at hd ⊢
+    cases hdw : (ownEntriesW[i]'hiW).decl <;> simp [MEntry.renameForImport, Decl.rename, hdw] at hd
+    rename_i npW typesW
+    obtain ⟨rfl, rfl⟩ := hd
+    have hsafeW : (typesW.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true := by
+      simpa [List.all_map, IndDecl.rename, CtorDecl.rename, Function.comp_def] using hsafe
+    have hrefsW := hW.base.refsInCone idxW _ (KM.toK_getElem? he) npW typesW hdw hsafeW
+    have hspFixed : (ownEntriesW[i]'hiW).spelled ⊆ fixedNames :=
+      fun n hn => (hW.spelledVisible idxW _ he n hn).1
+    have hconeNil : ∀ r ∈ cone (ownEntriesW[i]'hiW).spelled (kW.toK.entries.take idxW)
+        (ownEntriesW[i]'hiW).decl List.nil,
+        r.rename φ ∈ cone (ownEntriesW[i]'hiW).spelled pre
+          ((ownEntriesW[i]'hiW).decl.rename φ) List.nil := by
+      have := cone_rename_subset (rs := List.nil) hspFixed
+        (fun r hr => hcone r (cone_nil_subset r hr))
+        (fun r hr => hsibs r (cone_nil_subset r hr))
+      simpa only [List.map_nil] using this
+    intro r' hr' n' hn'
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hr'
+    rw [Row.refs_rename] at hn'
+    obtain ⟨n, hn, rfl⟩ := List.mem_map.mp hn'
+    rcases hrefsW r hr n hn with h1 | h2 | h3 | ⟨row, hrow, rfl⟩
+    · left
+      obtain ⟨r₀, hr₀, rfl⟩ := List.mem_map.mp h1
+      exact List.mem_map.mpr ⟨r₀.rename φ, List.mem_map_of_mem hr₀, rfl⟩
+    · right; left
+      change φ.f n ∈ ((ownEntriesW[i]'hiW).decl.rename φ).mentions
+      rw [Decl.mentions_rename]
+      exact List.mem_map_of_mem h2
+    · right; right; left
+      rw [φ.fixed n (hspFixed h3)]
+      exact h3
+    · right; right; right
+      exact ⟨row.rename φ, hconeNil row hrow, rfl⟩
 
 /-- End-to-end certified module import theorem (`stateful-layer-m6.md` §4.2):
 from a certified writer `kW` and receiver `kR` realizing the same `ASection`, produces the total

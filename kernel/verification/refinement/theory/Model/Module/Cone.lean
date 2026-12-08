@@ -259,6 +259,25 @@ theorem Row.refs_rename (φ : Renaming) (r : Row) :
     (r.rename φ).refs = r.refs.map φ.f := by
   simp [Row.rename, Row.refs, Term.mentions_rename, Kind.refs_rename]
 
+/-- `cone sp before d List.nil` is contained in `cone sp before d rs` for any `rs`. -/
+theorem cone_nil_subset {sp : List Name} {before : List Entry} {d : Decl} {rs : List Row} :
+    ∀ r ∈ cone sp before d List.nil, r ∈ cone sp before d rs := by
+  intro r hr
+  have key := cone_ind (sp := sp) (before := before) (d := d) (rs := List.nil)
+    (P := fun n => ∀ r₀ ∈ logical before, r₀.name = n → r₀ ∈ cone sp before d rs)
+    (fun n hn r₀ hr₀ hname => by
+      subst hname
+      refine mem_cone_of_seed hr₀ ?_
+      simp only [List.flatMap_nil, List.append_nil] at hn
+      exact List.mem_append_left _ hn)
+    (fun x hx hPx n hn r₀ hr₀ hname => by
+      subst hname
+      exact cone_closed_refs (hPx x hx rfl) hn hr₀)
+    (fun x hx hPx n hn r₀ hr₀ hname => by
+      subst hname
+      exact cone_closed_indBlockSiblings (hPx x hx rfl) hn hr₀)
+  exact key r hr r ((cone_sublist _ _ _ _).subset hr) rfl
+
 /-- Forward cone transport: if every row in `cone sp before d rs` maps via `φ` into `logical before'`
 and inductive-block siblings in `before` map into inductive-block siblings in `before'`, then
 every row in `cone sp before d rs` has its `φ`-image in `cone sp before' (d.rename φ) (rs.map (·.rename φ))`.
