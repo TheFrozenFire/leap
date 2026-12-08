@@ -39,7 +39,7 @@ fn module_entry<C: Core>(rt: &mut Rt<H<C>>, state: Ref<'_>, module: usize, name:
 fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
     let _meter = super::super::meters::enter(super::super::meters::Kind::Environment);
     let n = a.len();
-    let (Some(env), Some(ext), Some(name)) = (rt.object_arg(a, n - 3), rt.object_arg(a, n - 2), rt.object_arg(a, n - 1)) else {
+    let Some([env, ext, name]) = rt.object_args(a, [n - 3, n - 2, n - 1]) else {
         return rt.fallback(a);
     };
     let checked_env = super::Env::of(env)?;
@@ -78,18 +78,18 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
     let mode = env_ext.field(2);
     if !mode.is_scalar() { return realize::with_environment(rt, checked_env, |rt| rt.fallback(a)); }
     let sync = mode.unbox() == 0;
-    let checked = if sync { exts_version(checked_exts(rt, env)?.borrow())? } else { 0 };
+    let checked = if sync { checked_exts_version(rt, env)? } else { 0 };
     let local: Obj = kept_query(rt, checked_env, kind, ext, name, 1, checked, |_| Ok(None), |rt| {
         let version = if sync { checked } else { exts_version(checked_env.exts())? };
         if !may_have_local_ext_state(rt, env_ext, version)? {
             return Ok(Obj::scalar(0));
         }
         let state = state(rt, env_ext, version)?;
-        let local = state.ref_handle().field(1).downcast().map_err(Trap)?;
+        let local = state.ref_handle().field(1).downcast::<lean::PersistentHashMap<lean::Name, Any>>().map_err(Trap)?;
         let name_typed = name.downcast::<lean::Name>().map_err(Trap)?;
-        let entry = super::super::phm::phm_find::<Any, Any, _>(local, lean_rt::name::hash(name_typed), |other| {
-            Ok::<_, lean_rt::interp::Trap>(other.downcast::<lean::Name>().is_ok_and(|o| lean_rt::name::eq(name_typed, o)))
-        })?;
+        let entry = super::super::phm::phm_find(local, lean_rt::name::hash(name_typed), |other| {
+            Ok::<_, std::convert::Infallible>(lean_rt::name::eq(name_typed, other))
+        }).unwrap();
         Ok(match entry {
             Some((_, value)) => some_obj(value.to_owned()),
             None => Obj::scalar(0),

@@ -1071,8 +1071,8 @@ impl Conv {
 /// Represent a rejected declaration's preliminary terms as Lean objects that outlive their metavariable context.
 pub(super) fn preliminary_terms<C: Core>(rt: &mut Rt<H<C>>, ty: Expr, value: Option<Expr>) -> R<(env::State, Option<env::State>)> {
     let mut conv = Conv::new(std::array::from_fn(|_| Obj::<lean::Name>::anonymous_impl()), [0; 3], Obj::scalar(0), None, None, false, true);
-    let ty = env::State(conv.expr(rt, ty)?.into_raw());
-    let value = value.map(|e| conv.expr(rt, e).map(|e| env::State(e.into_raw()))).transpose()?;
+    let ty = env::State::from(conv.expr(rt, ty)?.erase());
+    let value = value.map(|e| conv.expr(rt, e).map(|e| env::State::from(e.erase()))).transpose()?;
     Ok((ty, value))
 }
 

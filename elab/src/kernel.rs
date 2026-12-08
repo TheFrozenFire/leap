@@ -597,7 +597,7 @@ impl FromKernel {
             if self.exprs.contains_key(&x) {
                 continue;
             }
-            let node = k.get_node(x).clone();
+            let node = k.get_node(x);
             let kids: Vec<kt::Expr> = match &node {
                 Node::App(f, a) | Node::Lam(f, a) | Node::Pi(f, a) => vec![*f, *a],
                 Node::Let(t, v, b) => vec![*t, *v, *b],
@@ -1825,7 +1825,7 @@ mod kernel_query_tests {
         assert_eq!(to.get(&st, term), None);
         let fresh = to.expr(&st, &mut k, term);
         let name = to.name(&st, &mut k, c);
-        assert_eq!(*k.get_node(fresh), Node::Const(name, kt::universe_args(&[])));
+        assert_eq!(k.get_node(fresh), Node::Const(name, kt::universe_args(&[])));
     }
 
     #[test]
