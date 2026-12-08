@@ -1294,11 +1294,6 @@ impl<'v, 'a> View<'v, 'a> {
         self.packed(e).has_free()
     }
 
-    #[inline(always)]
-    fn free(self, e: Expr) -> u32 {
-        self.t.free_from_packed(e, *self.packed(e))
-    }
-
     /// The head of an application and its arguments, last to first: in
     /// `buf` when there are at most `SPINE`, otherwise in `spill`.
     /// Starts with `buf[..n]` already populated and continues peeling from `e`.

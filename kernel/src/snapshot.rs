@@ -612,8 +612,8 @@ mod tests {
         loaded.t.freeze();
         let (mut fork, fork_lease) = loaded.t.fork_leased();
         assert_eq!(fork.unpack(frozen_overlay), expected);
-        assert!(fork.try_unpack(u32::MAX).is_none());
-        assert!(fork.try_unpack(checkpoint.storage.packed as u32).is_none());
+        assert!(fork.try_view_node(u32::MAX).is_none());
+        assert!(fork.try_view_node(checkpoint.storage.packed as u32).is_none());
         let added = fork.app(0, 0);
         assert_eq!(fork.unpack(added), Node::App(0, 0));
         assert_eq!(loaded.t.node_len(), checkpoint.storage.packed);

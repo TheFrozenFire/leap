@@ -511,18 +511,6 @@ fn under(a: u64) -> u64 {
     if a == ALL_VARIABLES { a } else { a >> 1 }
 }
 
-pub(crate) fn is_rigid(node: &Node) -> bool {
-    !matches!(
-        node,
-        Node::Bound(_)
-            | Node::App(..)
-            | Node::Lam(..)
-            | Node::Pi(..)
-            | Node::Let(..)
-            | Node::Proj(..)
-    )
-}
-
 pub(crate) fn make_node(shape: Shape) -> Option<Node> {
     match shape {
         Shape::Bound(i) => Some(Node::Bound(i)),
@@ -687,20 +675,10 @@ impl Storage {
         budget.visit(&mut self.free_bounds);
     }
 
-    #[inline(always)]
-    pub(crate) fn packed_at(&self, e: u32) -> PackedNode {
-        self.packed[e as usize]
-    }
-
     #[cold]
     #[inline(never)]
     pub(crate) fn packed_ref_slow(&self, e: u32) -> &PackedNode {
         &self.packed[e as usize]
-    }
-
-    #[inline(always)]
-    pub(crate) fn extra_at(&self, idx: u32) -> [u32; 2] {
-        self.extra[idx as usize]
     }
 
     #[cold]
