@@ -163,13 +163,24 @@ impl<'a, T: 'a> Ref<'a, Array<T>> {
     pub fn as_slice(self) -> &'a [Ref<'a, T>] {
         self.array_slice()
     }
+}
+
+impl<'a, T> Ref<'a, Array<T>> {
+    #[inline(always)]
+    pub fn len(self) -> usize {
+        self.erase().array_size()
+    }
+    #[inline(always)]
+    pub fn is_empty(self) -> bool {
+        self.len() == 0
+    }
     /// Element `i`, when the array has it.
     #[inline(always)]
     pub fn get(self, i: usize) -> Option<Ref<'a, T>> {
-        self.array_slice().get(i).copied()
+        self.array_elem(i)
     }
     pub fn iter(self) -> impl DoubleEndedIterator<Item = Ref<'a, T>> + ExactSizeIterator {
-        self.array_slice().iter().copied()
+        self.array_elems()
     }
     /// `Array.binSearchAux`: an element between `lo` and `hi` (inclusive, `hi` below the size) that `compare` finds
     /// equal, halving the range by `compare`'s order.
@@ -190,17 +201,6 @@ impl<'a, T: 'a> Ref<'a, Array<T>> {
                 std::cmp::Ordering::Equal => return Some(entry),
             }
         }
-    }
-}
-
-impl<'a, T> Ref<'a, Array<T>> {
-    #[inline(always)]
-    pub fn len(self) -> usize {
-        self.erase().array_size()
-    }
-    #[inline(always)]
-    pub fn is_empty(self) -> bool {
-        self.len() == 0
     }
 }
 

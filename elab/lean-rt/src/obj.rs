@@ -3194,6 +3194,19 @@ impl<T> Obj<T> {
 
 /// Safe container layout operations for `Array<T>`, `Str`, and `ScalarArray<E>`, keeping all
 /// low-level header and payload pointer arithmetic inside `obj.rs`.
+impl<'a, T> Ref<'a, crate::view::Array<T>> {
+    /// Element `i`, when the array has it, without requiring `T: 'a`.
+    #[inline(always)]
+    pub(crate) fn array_elem(self, i: usize) -> Option<Ref<'a, T>> {
+        self.erase().array_parts().expect("an array").1.get(i).map(|&e| Ref(e.0, std::marker::PhantomData))
+    }
+    /// Borrowed element iterator without requiring `T: 'a`.
+    #[inline(always)]
+    pub(crate) fn array_elems(self) -> impl DoubleEndedIterator<Item = Ref<'a, T>> + ExactSizeIterator {
+        self.erase().array_parts().expect("an array").1.iter().map(|&e| Ref(e.0, std::marker::PhantomData))
+    }
+}
+
 impl<'a, T: 'a> Ref<'a, crate::view::Array<T>> {
     /// The elements, borrowed as long as the array is.
     #[inline(always)]

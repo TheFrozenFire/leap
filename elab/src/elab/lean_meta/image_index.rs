@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 use lean_rt::images::{ImageEntries, Images};
 use lean_rt::obj::Persistent;
-use lean_rt::region::Region;
+use lean_rt::region::{Region, RegionRange};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -219,9 +219,9 @@ fn release_region(r: &Region) {
 }
 
 /// Issue parallel `MADV_WILLNEED` across un-displaced mapped regions so cold disk scans run with I/O concurrency.
-fn prefetch_regions(regions: &[Region]) {
-    if regions.len() >= 16 {
-        crate::build::par::map(regions, Region::prefetch);
+fn prefetch_regions(ranges: &[RegionRange]) {
+    if ranges.len() >= 16 {
+        crate::build::par::map(ranges, |&r| r.prefetch());
     }
 }
 
@@ -410,16 +410,15 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
     }
     // If `ir-functions.bin` is not yet cached, prefetch un-displaced `Section::Ir` mappings in parallel before `load_rt`.
     if !dir.join("ir-functions.bin").is_file() {
-        let ir_regions: Vec<Region> = images
+        let ir_ranges: Vec<RegionRange> = images
             .modules()
             .iter()
             .skip(prefix_len)
-            .filter(|m| m.ir.begin == m.ir.base && m.ir.size > 0)
-            .map(|m| m.ir)
+            .filter_map(|m| m.ir.undisplaced_range())
             .collect();
-        let total_ir: usize = ir_regions.iter().map(|r| r.size).sum();
+        let total_ir: usize = ir_ranges.iter().map(|r| r.size()).sum();
         if total_ir <= 512 << 20 {
-            prefetch_regions(&ir_regions);
+            prefetch_regions(&ir_ranges);
         }
     }
     if let (Some(indices), Some(ir_indices)) = (resolve_directory(&directory, &regions), resolve_ir_directory(&ir_directory, &ir_regions)) {

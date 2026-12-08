@@ -57,21 +57,43 @@ impl Region {
             self.object_at(rel, 8)
         }
     }
-    fn advise(&self, advice: libc::c_int) {
-        if self.begin == self.base && self.size > 0 {
-            // SAFETY: `(self.begin, self.size)` is a permanent un-displaced file mapping (`begin == base`).
-            unsafe { libc::madvise(self.begin as *mut libc::c_void, self.size, advice); }
-        }
+    /// The un-displaced (`begin == base`) mapped byte range of this region, safe to advise from worker threads.
+    pub fn undisplaced_range(&self) -> Option<RegionRange> {
+        (self.begin == self.base && self.size > 0).then_some(RegionRange { begin: self.begin, size: self.size })
     }
     /// Release clean file-backed pages of an un-displaced region back to the OS (`MADV_DONTNEED`).
     /// A displaced region (`begin != base`) holds relocated pointers in private anon pages and is untouched.
     pub fn release_pages(&self) {
+        if let Some(r) = self.undisplaced_range() {
+            r.release_pages();
+        }
+    }
+}
+
+/// An un-displaced (`begin == base`) permanent file-backed range of a [`Region`], safe to advise across threads.
+#[derive(Clone, Copy)]
+pub struct RegionRange {
+    begin: usize,
+    size: usize,
+}
+
+impl RegionRange {
+    pub fn size(self) -> usize { self.size }
+    fn advise(self, advice: libc::c_int) {
+        // SAFETY: constructed only from an un-displaced permanent `Region` (`begin == base`, `size > 0`).
+        unsafe { libc::madvise(self.begin as *mut libc::c_void, self.size, advice); }
+    }
+    /// Release clean file-backed pages back to the OS (`MADV_DONTNEED`).
+    pub fn release_pages(self) {
         self.advise(libc::MADV_DONTNEED);
     }
-    /// Request the kernel to read an un-displaced region's pages ahead (`MADV_WILLNEED`).
-    pub fn prefetch(&self) {
+    /// Request the kernel to read pages ahead (`MADV_WILLNEED`).
+    pub fn prefetch(self) {
         self.advise(libc::MADV_WILLNEED);
     }
+}
+
+impl Region {
     /// Borrow the permanent image object at byte `offset` within this region (at least `min_bytes` wide).
     pub fn object_at(&self, offset: usize, min_bytes: usize) -> Option<crate::obj::Ref<'static>> {
         if offset < 96 || offset % 8 != 0 || offset.checked_add(min_bytes)? > self.size {
