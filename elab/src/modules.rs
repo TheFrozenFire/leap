@@ -38,6 +38,52 @@ mod tests {
     use crate::env::Store;
 
     #[test]
+    fn dominating_imports_matches_effective_imports_on_random_graphs() {
+        for seed in 0..64u64 {
+            let mut random = seed + 101;
+            let mut next = || {
+                random = random.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                random >> 32
+            };
+            let mut modules = Modules {
+                current: None, closures: Default::default(), headers: Default::default(), server: Default::default(),
+                by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(),
+                imports: vec![].into(), is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(),
+                axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(),
+            };
+            for m in 0..16u32 {
+                let mut imports = Vec::new();
+                for dep in 0..m {
+                    let bits = next();
+                    if bits & 3 == 0 { imports.push((dep, bits & 4 != 0, bits & 8 != 0, bits & 16 != 0)); }
+                }
+                modules.add_module(Name(m + 1), &imports, next() & 1 != 0);
+                if next() & 7 == 0 { modules.set_server_level(m, true); }
+            }
+            let cands: Vec<u32> = (0..16).collect();
+            for targets in [&[12u32, 13, 14, 15][..], &[10, 14][..], &[15][..], &[8, 9, 15][..]] {
+                let got = modules.dominating_imports(targets, &cands);
+                let mut expected = Vec::new();
+                for &c in &cands {
+                    let mut ok = true;
+                    let mut all_non_rt = true;
+                    for &t in targets {
+                        let effs = modules.effective_imports(t);
+                        if let Some(e) = effs.iter().find(|e| e.module == c) {
+                            all_non_rt &= e.ir_phases != IrPhases::Runtime;
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if ok { expected.push((c, all_non_rt)); }
+                }
+                assert_eq!(got, expected, "seed={seed} targets={targets:?}");
+            }
+        }
+    }
+
+    #[test]
     fn declaration_visibility_matches_effective_imports_on_branched_graphs() {
         for seed in 0..64u64 {
             let mut random = seed + 1;
@@ -1462,6 +1508,159 @@ impl Modules {
             at.insert(i.module, out.len());
             out.push(e);
         }
+    }
+    /// Among `candidates`, return `(candidate, all_non_runtime)` for each candidate that appears in
+    /// `self.effective_imports(t)` for EVERY `t` in `targets`, where `all_non_runtime` is true iff
+    /// every `t` imports that candidate with `IrPhases != Runtime` (`Comptime` or `All`).
+    /// Exact O(V + E) bitset DP equivalent to intersecting `self.effective_imports(t)` across `targets`.
+    pub fn dominating_imports(&self, targets: &[u32], candidates: &[u32]) -> Vec<(u32, bool)> {
+        if targets.is_empty() || candidates.is_empty() {
+            return Vec::new();
+        }
+        let n = self.names.len();
+        let c = candidates.len();
+        let stride = c.div_ceil(64);
+        let mut cand_pos: Vec<u32> = vec![u32::MAX; n];
+        for (i, &m) in candidates.iter().enumerate() {
+            if (m as usize) < n {
+                cand_pos[m as usize] = i as u32;
+            }
+        }
+        // Post-order DFS traversal over `self.imports` starting from `targets` so every dependency is
+        // computed before its importers.
+        let mut state = vec![0u8; n];
+        let mut order: Vec<u32> = Vec::new();
+        let mut stack: Vec<(u32, usize)> = Vec::new();
+        for &t in targets {
+            if (t as usize) >= n || state[t as usize] != 0 { continue; }
+            state[t as usize] = 1;
+            stack.push((t, 0));
+            while let Some((u, idx)) = stack.last_mut() {
+                let u_val = *u;
+                if *idx < self.imports[u_val as usize].len() {
+                    let v = self.imports[u_val as usize][*idx].module;
+                    *idx += 1;
+                    if (v as usize) < n && state[v as usize] == 0 {
+                        state[v as usize] = 1;
+                        stack.push((v, 0));
+                    }
+                } else {
+                    state[u_val as usize] = 2;
+                    order.push(u_val);
+                    stack.pop();
+                }
+            }
+        }
+        let alloc = || vec![0u64; n * stride];
+        let mut any_self = alloc();
+        let mut pub_data_self = alloc();
+        let mut pub_meta_self = alloc();
+        let mut from_all_data = alloc();
+        let mut from_all_non_rt = alloc();
+        let mut any_strict = alloc();
+        let set_bit = |buf: &mut [u64], idx: usize, pos: u32| {
+            if pos != u32::MAX {
+                let p = pos as usize;
+                buf[idx * stride + (p >> 6)] |= 1u64 << (p & 63);
+            }
+        };
+        for &u in &order {
+            let ui = u as usize;
+            let u_pos = cand_pos[ui];
+            set_bit(&mut any_self, ui, u_pos);
+            set_bit(&mut pub_data_self, ui, u_pos);
+            for &e in &*self.imports[ui] {
+                let vi = e.module as usize;
+                if vi >= n { continue; }
+                let v_pos = cand_pos[vi];
+                for w in 0..stride {
+                    let bits = any_self[vi * stride + w];
+                    any_strict[ui * stride + w] |= bits;
+                    any_self[ui * stride + w] |= bits;
+                }
+                if e.public {
+                    for w in 0..stride {
+                        pub_data_self[ui * stride + w] |= pub_data_self[vi * stride + w];
+                    }
+                    if e.meta {
+                        for w in 0..stride {
+                            pub_meta_self[ui * stride + w] |= any_self[vi * stride + w];
+                        }
+                    } else {
+                        for w in 0..stride {
+                            pub_meta_self[ui * stride + w] |= pub_meta_self[vi * stride + w];
+                        }
+                    }
+                }
+                if e.all {
+                    set_bit(&mut from_all_data, ui, v_pos);
+                    set_bit(&mut from_all_non_rt, ui, v_pos);
+                    for w in 0..stride {
+                        from_all_data[ui * stride + w] |= from_all_data[vi * stride + w];
+                        from_all_non_rt[ui * stride + w] |= from_all_non_rt[vi * stride + w];
+                    }
+                    if e.meta {
+                        for w in 0..stride {
+                            from_all_non_rt[ui * stride + w] |= any_self[vi * stride + w];
+                        }
+                    }
+                } else {
+                    for w in 0..stride {
+                        from_all_data[ui * stride + w] |= pub_data_self[vi * stride + w];
+                    }
+                    if e.meta {
+                        for w in 0..stride {
+                            from_all_non_rt[ui * stride + w] |= any_self[vi * stride + w];
+                        }
+                    } else {
+                        for w in 0..stride {
+                            from_all_non_rt[ui * stride + w] |= pub_meta_self[vi * stride + w];
+                        }
+                    }
+                }
+            }
+        }
+        let mut inter_eff = vec![u64::MAX; stride];
+        let mut inter_non_rt = vec![u64::MAX; stride];
+        if c % 64 != 0 {
+            let mask = (1u64 << (c % 64)) - 1;
+            inter_eff[stride - 1] = mask;
+            inter_non_rt[stride - 1] = mask;
+        }
+        for &t in targets {
+            let ti = t as usize;
+            if ti >= n { return Vec::new(); }
+            let private_level = !self.is_module[ti];
+            let above_exported = private_level || self.server.contains(&t);
+            let mut any_rem = 0u64;
+            for w in 0..stride {
+                let eff_w = if private_level || above_exported {
+                    any_strict[ti * stride + w]
+                } else {
+                    from_all_data[ti * stride + w] | from_all_non_rt[ti * stride + w]
+                };
+                let non_rt_w = if private_level {
+                    any_strict[ti * stride + w]
+                } else {
+                    from_all_non_rt[ti * stride + w]
+                };
+                inter_eff[w] &= eff_w;
+                inter_non_rt[w] &= non_rt_w;
+                any_rem |= inter_eff[w];
+            }
+            if any_rem == 0 {
+                return Vec::new();
+            }
+        }
+        let mut out = Vec::new();
+        for (i, &m) in candidates.iter().enumerate() {
+            let bit = 1u64 << (i & 63);
+            if inter_eff[i >> 6] & bit != 0 {
+                let non_rt = inter_non_rt[i >> 6] & bit != 0;
+                out.push((m, non_rt));
+            }
+        }
+        out
     }
     pub fn index(&self, module: Name) -> Option<u32> {
         self.by_name.get(&module).copied()

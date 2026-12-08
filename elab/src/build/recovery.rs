@@ -454,9 +454,10 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
     // The lanes between two processes, lowest index first.
     let mut idle: std::collections::BTreeSet<usize> = (0..lanes.count).collect();
     let mut lane_dirty = vec![true; lanes.count];
+    let mut lane_externs_gen = vec![u64::MAX; lanes.count];
     // In the lane: its index; in the parent: none, with the lane running.
     let fork = |i: usize, module: usize, kernel: Option<(String, crate::kernel::worker::EndpointId)>, failures: &Failures,
-                dirty: &mut bool, oom_before: Option<u64>,
+                dirty: &mut bool, externs_stale: bool, oom_before: Option<u64>,
                 running: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, watch: &mut Watch| -> Option<usize> {
         let work = &works[i];
         if *dirty {
@@ -473,6 +474,9 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         match fork_child("a lane") {
             Forked::Child => {
                 IN_LANE.store(true, std::sync::atomic::Ordering::Relaxed);
+                if externs_stale {
+                    crate::elab::lean_meta::mark_externs_stale();
+                }
                 drop(done_read);
                 *LANE_DONE.lock().unwrap_or_else(|e| e.into_inner()) = Some(done_write);
                 yield_to_zygote();
@@ -558,7 +562,10 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 idle.remove(&i);
                 let oom = *oom_batch.get_or_insert_with(oom_kills);
                 let kernel = zygote.fork_kernel(i);
-                if let Some(i) = fork(i, zygote.module_of(i), kernel, &failures[i], &mut lane_dirty[i], oom, &mut running, &mut watch[i]) { return Fork::Lane(i); }
+                let cur_gen = zygote.externs_gen();
+                let externs_stale = lane_externs_gen[i] != cur_gen;
+                lane_externs_gen[i] = cur_gen;
+                if let Some(i) = fork(i, zygote.module_of(i), kernel, &failures[i], &mut lane_dirty[i], externs_stale, oom, &mut running, &mut watch[i]) { return Fork::Lane(i); }
             }
         }
         if install_paused && !idle.is_empty() && !held_back {
@@ -657,7 +664,10 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 // The lane replays the module it claimed, without what it faulted in.
                 None => {
                     let oom = oom_kills();
-                    if let Some(i) = fork(i, zygote.module_of(i), zygote.fork_kernel(i), &failures[i], &mut lane_dirty[i], oom, &mut running, &mut watch[i]) { return Fork::Lane(i); }
+                    let cur_gen = zygote.externs_gen();
+                    let externs_stale = lane_externs_gen[i] != cur_gen;
+                    lane_externs_gen[i] = cur_gen;
+                    if let Some(i) = fork(i, zygote.module_of(i), zygote.fork_kernel(i), &failures[i], &mut lane_dirty[i], externs_stale, oom, &mut running, &mut watch[i]) { return Fork::Lane(i); }
                 }
             }
         }

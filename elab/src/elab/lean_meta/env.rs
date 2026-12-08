@@ -1026,6 +1026,8 @@ pub struct Exts {
     pending_module_entries: crate::shared::LaneMap<ModuleId, PendingModuleEntries>,
     /// Whether an installed build module may carry `Lean.regularInitAttr` entries in its entries or IR sections.
     build_has_regular_init: crate::shared::LaneMap<ModuleId, bool>,
+    /// Build modules whose non-runtime (`meta`/`all`) `[init]` declarations already ran in the zygote.
+    build_inited_comptime_only: crate::shared::LaneMap<ModuleId, bool>,
     /// Incremented whenever `module_entries` / `pending_module_entries` changes, to invalidate `project_ext_index`.
     entries_revision: usize,
     /// Per-view inverted index `ext_id -> [(ModuleId, non-empty array)]` for non-cold `module_entries`,
@@ -1041,7 +1043,9 @@ pub struct Exts {
     warmed_parser_images: rustc_hash::FxHashSet<usize>,
     /// Build-module import layers already warmed in the zygote for shared scoped-extension checkpoints.
     warmed_build_layers: rustc_hash::FxHashSet<usize>,
-    build_warm_triggers: FxHashMap<String, usize>,
+    /// Terminal entry keys of zygote-warmed build layers, pinned across `forget_project_imports`.
+    warmed_project_keys: rustc_hash::FxHashSet<usize>,
+    build_warm_triggers: FxHashMap<String, Vec<usize>>,
     /// Cached extension index of `Lean.Parser.parserExtension` once seen.
     parser_ext_idx: Option<usize>,
     /// Cached record-target bucket (`records::ext_record_bucket`) per persistent extension index.
@@ -1156,6 +1160,7 @@ impl Exts {
         self.module_entries.layer_for_lane();
         self.pending_module_entries.layer_for_lane();
         self.build_has_regular_init.layer_for_lane();
+        self.build_inited_comptime_only.layer_for_lane();
         self.module_cold_entries.layer_for_lane();
         self.pending_module_cold_entries.layer_for_lane();
         self.module_entries_content.layer_for_lane();
@@ -1240,7 +1245,7 @@ impl Exts {
         self.dependency_states.retain(|&(layer, _), _| !self.imports.is_project(layer) || self.import_plan.last_reader(layer).is_some());
         for imports in self.scoped_imports.values_mut() {
             let lifetime = &imports.lifetime;
-            imports.states.retain(|key, _| !self.project_entry_keys.contains(key) || lifetime.planned_key(*key));
+            imports.states.retain(|key, _| !self.project_entry_keys.contains(key) || lifetime.planned_key(*key) || self.warmed_project_keys.contains(key));
             imports.finalized.retain(|key, _| !self.project_entry_keys.contains(key) || lifetime.planned_view(*key));
         }
     }
@@ -7476,6 +7481,7 @@ pub fn install_pending_module_entries<C: Core>(
     rt.host.exts.module_entries.remove_own(&id);
     rt.host.exts.pending_module_entries.insert(id, pending_entries);
     rt.host.exts.build_has_regular_init.insert(id, true);
+    rt.host.exts.build_inited_comptime_only.insert(id, false);
     install_pending_cold(rt, id, pending_cold, has_cold_split);
     if let Some(pending) = pending_ir {
         install_pending_ir(rt, id, pending);
@@ -7555,6 +7561,7 @@ fn index_module_entries<C: Core>(
         false
     };
     rt.host.exts.build_has_regular_init.insert(id, init_in_entries || init_in_ir);
+    rt.host.exts.build_inited_comptime_only.insert(id, false);
     if !rt.host.exts.lane_mode && super::is_multi_module_build() {
         prepopulate_build_header_entries(rt, module);
     }
@@ -9097,27 +9104,155 @@ fn regular_init_fn<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Na
 /// roots' closure ran theirs when the runtime started (`STARTUP_ROOTS`), as stock's executable runs those of the
 /// modules it links. What the initializers register (extensions, attributes) is in the states computed afterwards.
 /// `Err`: the `IO.Error` an initializer threw, owned, as `importModules`' error.
+/// Whether an already-indexed build module carries any `Lean.Parser.parserExtension` entries.
+pub(in crate::elab::lean_meta) fn module_has_parser_entries<C: Core>(rt: &Rt<H<C>>, module: &str) -> bool {
+    let Some(&id) = rt.host.exts.module_names.ids.get(module) else { return false };
+    let Some(parts) = rt.host.exts.module_entries.get(&id) else { return false };
+    let Some(ext_id) = rt.host.exts.ext_names.get("Lean.Parser.parserExtension") else { return false };
+    [0usize, 2usize].iter().any(|&lvl| lookup_entry_part(&parts[lvl], ext_id).is_some())
+}
+
+/// Settled build modules (`(module_name, comptime_already_ran)`) and dependency images (`(image_idx, module_name)`)
+/// that still have pending `[init]` declarations in the zygote.
+pub(in crate::elab::lean_meta) fn pending_init_candidates<C: Core>(rt: &Rt<H<C>>) -> (Vec<(String, bool)>, Vec<(usize, String)>) {
+    let mut builds = Vec::new();
+    for &id in rt.host.exts.build_has_regular_init.keys() {
+        if rt.host.exts.build_has_regular_init.get(&id).copied().unwrap_or(false) {
+            let comptime_done = rt.host.exts.build_inited_comptime_only.get(&id).copied().unwrap_or(false);
+            builds.push((rt.host.exts.module_name(id).to_string(), comptime_done));
+        }
+    }
+    let images = rt.host.pending_inits.keys()
+        .map(|&i| (i, lean_rt::name::to_string(rt.host.im.module_name(i))))
+        .collect();
+    (builds, images)
+}
+
+/// Pre-run `[init]` initializers in the zygote for modules that are effectively imported by every remaining
+/// unpublished module in the build. Returns the number of modules whose initializers ran.
+pub(in crate::elab::lean_meta) fn run_dominating_initializers<C: Core>(
+    rt: &mut Rt<H<C>>,
+    module: Name,
+    build_targets: &FxHashMap<String, bool>,
+    image_targets: &FxHashSet<usize>,
+) -> R<usize> {
+    use crate::modules::IrPhases;
+    if build_targets.is_empty() && image_targets.is_empty() {
+        return Ok(0);
+    }
+    let build_ids: FxHashMap<ModuleId, bool> = build_targets.iter()
+        .filter_map(|(name, &all_non_runtime)| rt.host.exts.module_names.ids.get(name.as_str()).map(|&id| (id, all_non_runtime)))
+        .collect();
+    if build_ids.is_empty() && image_targets.is_empty() {
+        return Ok(0);
+    }
+    let env_root = environment(rt, module)?;
+    let (header, srcs) = {
+        let i = imported(rt, module)?;
+        (i.header.clone(), i.srcs.clone())
+    };
+    let opts = super::options::header(rt)?;
+    let opts = opts.borrow();
+    let modules = header.ref_handle().downcast::<lean::EnvironmentHeader>().map_err(Trap)?.modules();
+    let registered = registered_extensions(rt)?;
+    let mut ran = 0usize;
+    rt.initializing += 1;
+    let res: R<()> = (|| {
+        for (k, (src, _)) in srcs.iter().enumerate() {
+            let m = modules.get(k).ok_or_else(|| Trap("missing effective import".into()))?;
+            match src {
+                Src::Image(i) => {
+                    let img = *i as usize;
+                    if !image_targets.contains(&img) || !rt.host.pending_inits.contains_key(&img) {
+                        continue;
+                    }
+                    let mut eff = Obj::ctor(0, [m.erase().field(0).to_owned()], 2);
+                    eff.set_scalar_field::<u8>(1, 0, IrPhases::All as u8);
+                    eff.set_scalar_field::<u8>(1, 1, m.erase().scalar_field::<u8>(1, 1));
+                    let eff_typed = eff.borrow().downcast::<lean::EffectiveImport>().map_err(Trap)?;
+                    if run_image_initializers(rt, img, env_root.ref_handle(), opts, eff_typed)?.is_err() {
+                        break;
+                    }
+                    ran += 1;
+                }
+                Src::Build(_, id) => {
+                    let Some(&all_non_runtime) = build_ids.get(id) else { continue };
+                    let mut eff = Obj::ctor(0, [m.erase().field(0).to_owned()], 2);
+                    let phases = if all_non_runtime { IrPhases::All as u8 } else { IrPhases::Runtime as u8 };
+                    eff.set_scalar_field::<u8>(1, 0, phases);
+                    eff.set_scalar_field::<u8>(1, 1, m.erase().scalar_field::<u8>(1, 1));
+                    let eff_typed = eff.borrow().downcast::<lean::EffectiveImport>().map_err(Trap)?;
+                    let idx = Obj::<lean_rt::view::Nat>::small(k);
+                    let out = lean_rt::calls::run_module_inits(rt, env_root.clone().into_obj(), opts, eff_typed, idx.borrow(), Erased)?;
+                    if out.borrow().obj_tag() != 0 {
+                        let msg = io_error_trap::<C, ()>(rt, out.borrow().erase().field(0).to_owned().into_raw(), "preinit").err().map_or_else(|| "unknown".into(), |t| t.0);
+                        eprintln!("zygote preinit skipped {} after error: {msg}", rt.host.exts.module_name(*id));
+                        break;
+                    }
+                    if all_non_runtime {
+                        rt.host.exts.build_has_regular_init.insert(*id, false);
+                        rt.host.exts.build_inited_comptime_only.insert(*id, false);
+                    } else {
+                        rt.host.exts.build_inited_comptime_only.insert(*id, true);
+                    }
+                    ran += 1;
+                }
+            }
+        }
+        Ok(())
+    })();
+    rt.initializing -= 1;
+    res?;
+    if ran > 0 {
+        if registered_extensions(rt)? != registered {
+            rt.host.record_exts = None;
+            rt.host.exts.decoded = None;
+            rt.host.exts.scoped_descrs = None;
+            rt.host.exts.record_takers.clear();
+        }
+        let p = lean_rt::calls::attribute_extension(rt)?;
+        let i = ext_idx(p.borrow().erase().field(0));
+        rt.host.exts.dependency_states.retain(|&(_, j), _| j != i);
+        rt.host.exts.imported_states.retain(|&(_, j), _| j != i);
+        forget_states(rt);
+        rt.host.exts.realizations.finish_initializers(module);
+    }
+    Ok(ran)
+}
+
 pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<(), O>> {
     let env_root = environment(rt, module)?;
     let (header, srcs) = {
         let i = imported(rt, module)?;
         (i.header.clone(), i.srcs.clone())
     };
-    let waiting = |rt: &Rt<H<C>>, src: &Src| match src {
+    let in_server = super::options::in_server(rt);
+    let modules = header.ref_handle().downcast::<lean::EnvironmentHeader>().map_err(Trap)?.modules();
+    let waiting = |rt: &Rt<H<C>>, k: usize, src: &Src| match src {
         Src::Image(i) => rt.host.pending_inits.contains_key(&(*i as usize)),
-        Src::Build(_, id) => rt.host.exts.build_has_regular_init.get(id).copied().unwrap_or(true),
+        Src::Build(_, id) => {
+            if !rt.host.exts.build_has_regular_init.get(id).copied().unwrap_or(true) {
+                return false;
+            }
+            if !in_server && rt.host.exts.build_inited_comptime_only.get(id).copied().unwrap_or(false) {
+                let phases = modules.get(k).map(|m| m.erase().scalar_field::<u8>(1, 0)).unwrap_or(2);
+                if phases == crate::modules::IrPhases::Runtime as u8 {
+                    return false;
+                }
+            }
+            true
+        }
     };
-    if !srcs.iter().any(|(src, _)| waiting(rt, src)) {
+    if !srcs.iter().enumerate().any(|(k, (src, _))| waiting(rt, k, src)) {
         return Ok(Ok(()));
     }
     let opts = super::options::header(rt)?;
     let opts = opts.borrow();
-    let modules = header.ref_handle().downcast::<lean::EnvironmentHeader>().map_err(Trap)?.modules();
     let registered = registered_extensions(rt)?;
     rt.initializing += 1;
     let r = (|| {
         for (k, (src, _)) in srcs.iter().enumerate() {
-            if !waiting(rt, src) {
+            if !waiting(rt, k, src) {
                 continue;
             }
             let m = modules.get(k).ok_or_else(|| Trap("missing effective import".into()))?;
@@ -9143,6 +9278,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
         rt.host.record_exts = None;
         rt.host.exts.decoded = None;
         rt.host.exts.scoped_descrs = None;
+        rt.host.exts.record_takers.clear();
     }
     // `updateEnvAttributes`: the attributes they registered join `attributeExtension`'s state, which its
     // `addImportedFn` takes from `attributeMapRef`.
