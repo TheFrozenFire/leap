@@ -1321,10 +1321,11 @@ impl Obj {
     #[inline(always)]
     #[track_caller]
     pub fn set_field_unowned(&mut self, i: usize, v: Obj) {
-        let Some((_, objs, _)) = self.ctor_parts_mut() else { misuse("setting a field", self.0); };
-        let Some(slot) = objs.get_mut(i) else { misuse("setting a field", self.0); };
+        let o = self.0;
+        let Some((_, objs, _)) = self.ctor_parts_mut() else { misuse("setting a field", o); };
+        let Some(slot) = objs.get_mut(i) else { misuse("setting a field", o); };
         let raw = v.into_raw();
-        watch(self.0, "ctor_set");
+        watch(o, "ctor_set");
         watch(raw, "stored by ctor_set");
         *slot = raw;
     }
@@ -1433,10 +1434,11 @@ impl<T> Obj<T> {
     #[inline(always)]
     #[track_caller]
     pub(crate) fn replace_field(&mut self, i: usize, v: Obj) -> Obj {
-        let Some((_, objs, _)) = self.ctor_parts_mut() else { misuse("replacing a field", self.0); };
-        let Some(slot) = objs.get_mut(i) else { misuse("replacing a field", self.0); };
+        let o = self.0;
+        let Some((_, objs, _)) = self.ctor_parts_mut() else { misuse("replacing a field", o); };
+        let Some(slot) = objs.get_mut(i) else { misuse("replacing a field", o); };
         let raw = v.into_raw();
-        watch(self.0, "ctor_set");
+        watch(o, "ctor_set");
         watch(raw, "stored by ctor_set");
         let old = std::mem::replace(slot, raw);
         Obj(old, std::marker::PhantomData)
