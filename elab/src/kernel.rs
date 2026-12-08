@@ -58,9 +58,10 @@ pub struct ToKernel {
     exprs: ExprMemo,
     local_levels: FxHashMap<Level, kt::Level>,
     local_exprs: FxHashMap<Expr, kt::Expr>,
-    /// Generation-stamped dense memo for local declaration terms (`e.0 - base_len < LOCAL_DENSE_LIMIT`).
+    /// Generation-stamped dense memo for local declaration terms (`e.0 - local_base < LOCAL_DENSE_LIMIT`).
     local_dense: Vec<(u32, kt::Expr)>,
     local_gen: u32,
+    local_base: u32,
     log: Vec<Logged>,
     /// Constants declared under another name; while there are any, every term is the declaration's own (a lasting
     /// term may mention a renamed constant).
@@ -185,7 +186,7 @@ impl ToKernel {
                     if self.local_exprs.is_empty() { None } else { self.local_exprs.get(&e).copied() }
                 });
             }
-            if self.local_gen != 0 && let Some(idx) = Self::local_dense_idx(st, e) {
+            if self.local_gen != 0 && self.local_base == st.ex.base_len() && let Some(idx) = Self::local_dense_idx(st, e) {
                 if let Some(&(g, h)) = self.local_dense.get(idx) && g == self.local_gen {
                     return Some(h);
                 }
@@ -203,7 +204,11 @@ impl ToKernel {
                 return;
             }
             if !st.ex.is_lasting(e) && let Some(idx) = Self::local_dense_idx(st, e) {
-                if self.local_gen == 0 { self.local_gen = 1; }
+                let base = st.ex.base_len();
+                if self.local_gen == 0 || self.local_base != base {
+                    self.bump_local_gen();
+                    self.local_base = base;
+                }
                 if idx >= self.local_dense.len() {
                     self.local_dense.resize(idx + 1, (0, 0));
                 }
@@ -498,6 +503,13 @@ impl ToKernel {
         let mut ours: FxHashMap<kt::Expr, Expr> = FxHashMap::default();
         for (&x, &h) in &self.local_exprs {
             ours.entry(h).or_insert(x);
+        }
+        if self.local_gen != 0 {
+            for (idx, &(g, h)) in self.local_dense.iter().enumerate() {
+                if g == self.local_gen {
+                    ours.entry(h).or_insert(Expr(self.local_base + idx as u32));
+                }
+            }
         }
         for (i, page) in self.exprs.pages.iter().enumerate() {
             for (j, h) in page.iter().flat_map(|p| p.iter().enumerate()) {
