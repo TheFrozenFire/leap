@@ -1806,16 +1806,11 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn scalar_field<S: Copy>(self, n: usize, off: usize) -> S {
-        let Some((h, _, scalars)) = self.ctor_parts() else { misuse("reading a scalar field", self.0); };
-        let objs = h.other as usize;
-        let Some(rel) = n.checked_sub(objs).and_then(|d| d.checked_mul(8)).and_then(|d| d.checked_add(off)) else {
+        if !self.scalar_in_bounds(n, off, std::mem::size_of::<S>()) {
             misuse("reading a scalar field", self.0);
-        };
-        let Some(bytes) = scalars.get(rel..rel + std::mem::size_of::<S>()) else {
-            misuse("reading a scalar field", self.0);
-        };
-        // SAFETY: `bytes` is a slice of length `size_of::<S>()`; `S: Copy` can be read unaligned.
-        unsafe { (bytes.as_ptr() as *const S).read_unaligned() }
+        }
+        // SAFETY: `scalar_in_bounds` verified that `[off, off + size_of::<S>())` lies within this constructor's scalars.
+        unsafe { (ctor_scalar(self.0, n, off) as *const S).read_unaligned() }
     }
     /// Whether bytes `[off, off + len)` past the first `n` words of a constructor are its scalars: past its object
     /// fields and within its size.

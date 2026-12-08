@@ -244,8 +244,9 @@ impl<H: Host> Rt<H> {
                 self.externs_reached.insert(g);
             }
         }
+        let tables = case_targets(&ops, e.tables);
         self.prepared.as_mut().unwrap().hits += 1;
-        Some(Prog { ops, args: e.args, tables: e.tables, nvars: e.nvars, np: e.np, erased: e.erased })
+        Some(Prog { ops, args: e.args, tables, nvars: e.nvars, np: e.np, erased: e.erased })
     }
 
     /// The function id of callee `k` of image `i`'s file, resolved on first use.
@@ -306,7 +307,9 @@ impl<H: Host> Rt<H> {
                 }
             }
         }
-        let entry = Entry { decoded, lits: lit_rows, vals, ops, args: p.args.clone(), tables: p.tables.clone(), nvars: p.nvars, np: p.np, erased: p.erased };
+        let base = p.ops.as_ptr() as usize;
+        let tables = p.tables.iter().map(|&a| if a == 0 { NONE } else { ((a - base) / std::mem::size_of::<Op>()) as u32 }).collect();
+        let entry = Entry { decoded, lits: lit_rows, vals, ops, args: p.args.clone(), tables, nvars: p.nvars, np: p.np, erased: p.erased };
         let pending = Pending { name: encode_name(self.fns[f as usize].name), images, callees, entry };
         let st = self.prepared.as_mut().unwrap();
         st.recorded += 1;

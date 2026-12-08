@@ -70,7 +70,7 @@ impl<'a, T> Ref<'a, T> {
     #[inline(always)]
     pub(crate) unsafe fn obj_field<F>(self, cidx: u8, size: usize, i: usize) -> Ref<'a, F> {
         checked(self.erase(), cidx, size);
-        unsafe { self.erase().field(i).cast() }
+        unsafe { Ref::from_word(*ctor_objs(std::ptr::with_exposed_provenance_mut(self.addr())).add(i) as u64).cast() }
     }
     /// Word `i` (counting the object fields) of a value built by constructor `cidx`: a `USize` field.
     #[inline(always)]
