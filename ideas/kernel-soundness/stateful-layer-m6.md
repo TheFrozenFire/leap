@@ -300,7 +300,7 @@ def Realized (k : KM) (M : ModuleArg) (σ : ASection) (ν : Nat → Name) (new :
 def RefsInstalled (k : KM) (M : ModuleArg) (σ : ASection) : Prop
 ```
 
-Because `Encodes` is defined through the deterministic function `ModuleWire.decodeSection`, a byte vector determines at most one writer-shaped `ASection`.
+Because `Encodes` is defined through the deterministic function `ModuleWire.decodeSection`, a byte vector determines at most one writer-shaped `ASection`. `ModuleWire.lean` has zero imports and moves from `src/LeapRefinement/EndStatement/ModuleWire.lean` into `theory/Model/Module/Wire.lean` (`Model.Module.Wire`) so `theory/Model/Module/Section.lean` stays inside the pure `theory/` layer without importing `src/LeapRefinement/`.
 
 ### 3.2 Zero-premise accounting — module artifacts (`kernel/src/artifact/*`)
 
@@ -1273,7 +1273,7 @@ All three findings from [stateful-layer-plan.md](stateful-layer-plan.md) §1.4 (
 
 | Component on `b886f5659c` | Measured size | Disposition in Milestone 6 |
 |---|---|---|
-| `EndStatement/ModuleWire.lean` | 1 file, 384 lines | **Direct reuse** (move out of retired `EndStatement/`): defines `Encodes`. |
+| `EndStatement/ModuleWire.lean` | 1 file, 384 lines | **Direct reuse** (move into `theory/Model/Module/Wire.lean` so `Model/Module/Section.lean` does not import from `src/LeapRefinement/EndStatement/`): defines `Encodes`. |
 | `Layered/Check/Module*` + `M4Views.lean` + `WriterDecodes.lean` | 68 files, 44,961 lines | **Heavy quarry (~30k lines reusable codec & view-ops lemmas; ~15k lines retired):** reuse low-level Aeneas simulation of `encode`, `manifest`, `arena`, `decls`, `M4Views.lean` (2,481 lines); retire physical-cut/world-family glue (`ModuleImportChain`, `ModuleReplayEngine`, `ModuleTranslationBridge`). |
 | `src/LeapRefinement/Image/*` + `KernelModel/FlatCast.lean` | 39 files, 13,183 lines | **Direct reuse + extend:** reuse `FlatCast.lean` (106), `LoaderAgrees.lean` (2,406+), `FreshProof.lean` (415, `DECLS` fresh only), `FreezeThaw.lean` (595, `decls` only), `Bootstrap.lean` (360), `PageCache.lean`. Extend to remaining 8 tables, `shared_base_image` extending branch, full `bootstrap.rs`, `Staged`, and extracted `page_cache.rs`. |
 | `theory/ModuleTheory/` (all 53 files, incl. `HeadTransport`/`QuotTransport`/`ReadingTransport`) | 53 files, 15,475 lines | **Retired** under Route (a) (host-parametric `Checks` replaces `EnvMap` transport and cut/origin machinery). |
