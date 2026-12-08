@@ -659,4 +659,32 @@ mod tests {
         }
         assert!(lines(Failing, |_, _| Ok(0)).is_err());
     }
+
+    #[test]
+    fn exact_natural_handles_boundaries_leading_zeros_and_short_slices() {
+        let cases: &[(&[u8], Option<(u64, &[u8])>)] = &[
+            (b"0,rest_padding", Some((0, b",rest_padding"))),
+            (b"0", Some((0, b""))),
+            (b"00,rest_padding", None),
+            (b"01,rest_padding", None),
+            (b"012345678,pad", None),
+            (b"7,rest_padding", Some((7, b",rest_padding"))),
+            (b"9999999,rest_pad", Some((9_999_999, b",rest_pad"))),
+            (b"10000000,rest_pad", Some((10_000_000, b",rest_pad"))),
+            (b"99999999}trailing", Some((99_999_999, b"}trailing"))),
+            (b"100000000}trailing", Some((100_000_000, b"}trailing"))),
+            (b"107037711}", Some((107_037_711, b"}"))),
+            (b"123456789", Some((123_456_789, b""))),
+            (b"1234567890,pad", Some((1_234_567_890, b",pad"))),
+            (b"9999999999999999999}", Some((9_999_999_999_999_999_999, b"}"))),
+            (b"10000000000000000000}", None),
+            (b"abc,rest_padding", None),
+            (b"", None),
+        ];
+        for &(input, expected) in cases {
+            let mut c = Exact::new(input);
+            let got = c.natural().map(|n| (n, c.remaining()));
+            assert_eq!(got, expected, "input={:?}", std::str::from_utf8(input));
+        }
+    }
 }

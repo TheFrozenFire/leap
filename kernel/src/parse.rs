@@ -5554,4 +5554,56 @@ mod redeclaration_tests {
         assert_eq!(input.jobs.len(), jobs);
         input.flush().unwrap();
     }
+
+    #[test]
+    fn decimal_counter_and_has_duplicates_match_exact_semantics() {
+        // Test DecimalCounter across digit-width carries (1->2, 7->8, 8->9, 10->11),
+        // short-slice fallback (< 16 bytes), and prefix/mismatch rejection.
+        for start in [0usize, 8, 98, 9_999_998, 99_999_998, 999_999_998] {
+            let mut dc = DecimalCounter::new(start);
+            for offset in 0..5 {
+                let n = start + offset;
+                let with_brace = format!("{n}}}padding_bytes_012345");
+                let mut c = Exact::new(with_brace.as_bytes());
+                assert!(dc.match_with_brace(&mut c).is_some());
+                assert_eq!(c.remaining(), b"padding_bytes_012345");
+
+                // Short trailing slice (< 16 bytes) hits the fallback path.
+                let short = format!("{n}}}");
+                let mut cs = Exact::new(short.as_bytes());
+                assert!(dc.match_with_brace(&mut cs).is_some());
+                assert_eq!(cs.remaining(), b"");
+
+                // Digits-only match followed by comma (as in `lam`).
+                let lam = format!("{n},\"lam\":padding_012345");
+                let mut cl = Exact::new(lam.as_bytes());
+                assert!(dc.match_digits(&mut cl).is_some());
+                assert!(cl.remaining().starts_with(b",\"lam\":"));
+
+                // Wrong trailing digit or prefix-only match must fail `match_with_brace`.
+                let wrong = format!("{}0}}padding_012345", n);
+                let mut cw = Exact::new(wrong.as_bytes());
+                assert!(dc.match_with_brace(&mut cw).is_none());
+                let other = format!("{}}}padding_012345", n + 1);
+                let mut co = Exact::new(other.as_bytes());
+                assert!(dc.match_with_brace(&mut co).is_none());
+
+                dc.bump();
+            }
+        }
+
+        // Test `has_duplicates` across empty, singleton, small-slice (<= 16), and hash-set (> 16) sizes.
+        assert!(!has_duplicates(&[]));
+        assert!(!has_duplicates(&[7]));
+        for len in [2usize, 3, 15, 16, 17, 32] {
+            let unique: Vec<Name> = (0..len as u32).collect();
+            assert!(!has_duplicates(&unique));
+            let mut dup = unique.clone();
+            dup[len - 1] = unique[0];
+            assert!(has_duplicates(&dup));
+            let mut dup_adj = unique.clone();
+            dup_adj[len - 1] = unique[len - 2];
+            assert!(has_duplicates(&dup_adj));
+        }
+    }
 }
