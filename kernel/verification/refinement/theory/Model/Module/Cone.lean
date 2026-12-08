@@ -256,6 +256,40 @@ theorem ownerOf_indBlockSibling {k : KM} (h : KM.Inv k) {i : Nat} {r : Row} {n :
     · cases hn
   · cases hn
 
+/-- Lemma M1 when every entry before `e` is owned: every row in `e`'s cone is visible to its
+owner. -/
+theorem cone_in_closure_of_owned_before {k : KM} (h : KM.Inv k) {i : Nat} {e : MEntry}
+    (hown : ∀ j me, k.entries[j]? = some me → j < i → me.owner.isSome)
+    (he : k.entries[i]? = some e) {o : ModIdx} (ho : e.owner = some o) :
+    ∀ r ∈ cone e.spelled (k.toK.entries.take i) e.decl e.rows,
+      VisibleAt k (some o) r.name := by
+  refine cone_ind (P := fun n => VisibleAt k (some o) n) ?_ ?_ ?_
+  · intro n hn
+    rcases List.mem_append.mp hn with hn | hn
+    · rcases List.mem_append.mp hn with hn | hn
+      · have := (h.depsVisible i e he n (List.mem_append_left _ hn)).2
+        rwa [ho] at this
+      · have := (h.spelledVisible i e he n hn).2.2.2
+        rwa [ho] at this
+    · have := (h.depsVisible i e he n (List.mem_append_right _ hn)).2
+      rwa [ho] at this
+  · intro r hr hP n hn
+    have hrA : r ∈ allRows (k.toK.entries.take i) := (List.mem_filter.mp hr).1
+    obtain ⟨e', he', hre'⟩ := List.mem_flatMap.mp hrA
+    obtain ⟨me, hme, j, hj, hji, rfl⟩ := mem_toK_take he'
+    obtain ⟨owr, howr⟩ := Option.isSome_iff_exists.mp (hown j me hj hji)
+    have hownr : k.ownerOf r.name = some owr := (KM.ownerOf_of_mem_entry h hme hre').trans howr
+    have hwr : owr ∈ closureOfAt k o := VisibleAt_some_iff.mp hP owr hownr
+    have hvis := (h.depsVisible j me hj n
+      (List.mem_append_right _ (List.mem_flatMap.mpr ⟨r, hre', hn⟩))).2
+    rw [howr] at hvis
+    refine VisibleAt_some_iff.mpr fun ow hown => ?_
+    exact closureOfAt_trans h hwr (VisibleAt_some_iff.mp hvis ow hown)
+  · intro r hr hP n hn
+    have heq := ownerOf_indBlockSibling h hr hn
+    refine VisibleAt_some_iff.mpr fun ow hown => ?_
+    exact VisibleAt_some_iff.mp hP ow (heq ▸ hown)
+
 /-! ### Lemma M1 (`cone_in_closure`, §2.2) -/
 
 /-- **Lemma M1 (`cone_in_closure`).** In a reachable state (`KM.Inv k`), for every entry `e` at
@@ -272,39 +306,8 @@ theorem cone_in_closure {k : KM} (h : KM.Inv k) {i : Nat} {e : MEntry}
     (he : k.entries[i]? = some e) {o : ModIdx} (ho : e.owner = some o) :
     ∀ r ∈ cone e.spelled (k.toK.entries.take i) e.decl e.rows,
       VisibleAt k (some o) r.name := by
-  sorry
-
-/-- Lemma M1 under `NoUnowned k`: every row in an entry's cone is visible to its owner. -/
-theorem cone_in_closure_of_noUnowned {k : KM} (h : KM.Inv k) (hno : NoUnowned k) {i : Nat}
-    {e : MEntry} (he : k.entries[i]? = some e) {o : ModIdx} (ho : e.owner = some o) :
-    ∀ r ∈ cone e.spelled (k.toK.entries.take i) e.decl e.rows,
-      VisibleAt k (some o) r.name := by
-  refine cone_ind (P := fun n => VisibleAt k (some o) n) ?_ ?_ ?_
-  · intro n hn
-    rcases List.mem_append.mp hn with hn | hn
-    · rcases List.mem_append.mp hn with hn | hn
-      · have := (h.depsVisible i e he n (List.mem_append_left _ hn)).2
-        rwa [ho] at this
-      · have := (h.spelledVisible i e he n hn).2.2.2
-        rwa [ho] at this
-    · have := (h.depsVisible i e he n (List.mem_append_right _ hn)).2
-      rwa [ho] at this
-  · intro r hr hP n hn
-    have hrA : r ∈ allRows (k.toK.entries.take i) := (List.mem_filter.mp hr).1
-    obtain ⟨e', he', hre'⟩ := List.mem_flatMap.mp hrA
-    obtain ⟨me, hme, j, hj, _, rfl⟩ := mem_toK_take he'
-    obtain ⟨owr, howr⟩ := Option.isSome_iff_exists.mp (hno me hme)
-    have hownr : k.ownerOf r.name = some owr := (KM.ownerOf_of_mem_entry h hme hre').trans howr
-    have hwr : owr ∈ closureOfAt k o := VisibleAt_some_iff.mp hP owr hownr
-    have hvis := (h.depsVisible j me hj n
-      (List.mem_append_right _ (List.mem_flatMap.mpr ⟨r, hre', hn⟩))).2
-    rw [howr] at hvis
-    refine VisibleAt_some_iff.mpr fun ow hown => ?_
-    exact closureOfAt_trans h hwr (VisibleAt_some_iff.mp hvis ow hown)
-  · intro r hr hP n hn
-    have heq := ownerOf_indBlockSibling h hr hn
-    refine VisibleAt_some_iff.mpr fun ow hown => ?_
-    exact VisibleAt_some_iff.mp hP ow (heq ▸ hown)
+  refine cone_in_closure_of_owned_before h (fun j me hj hji => ?_) he ho
+  exact h.ownedPrefix i e he (by rw [ho]; rfl) j hji me hj
 
 /-- Corollary of Lemma M1 when `NoUnowned k` holds (as required by `beginModule` and
 `importModule`): every row in `e`'s cone has an explicit owner `ow ∈ closureOfAt k o`.
@@ -314,7 +317,7 @@ theorem cone_in_closure_owned {k : KM} (h : KM.Inv k) (hno : NoUnowned k) {i : N
     ∀ r ∈ cone e.spelled (k.toK.entries.take i) e.decl e.rows,
       ∃ ow, k.ownerOf r.name = some ow ∧ ow ∈ closureOfAt k o := by
   intro r hr
-  have hvis := cone_in_closure_of_noUnowned h hno he ho r hr
+  have hvis := cone_in_closure h he ho r hr
   have hrA : r ∈ allRows (k.toK.entries.take i) := (List.mem_filter.mp (cone_sublist _ _ _ _ |>.subset hr)).1
   obtain ⟨e', he', hre'⟩ := List.mem_flatMap.mp hrA
   obtain ⟨me, hme, _, _, _, rfl⟩ := mem_toK_take he'
