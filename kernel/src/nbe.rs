@@ -137,6 +137,7 @@ const PROBE_BUDGET: u32 = 2048;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
 pub(crate) struct V(u32);
+const _: () = assert!(std::mem::size_of::<Result<V>>() == 8);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub(crate) struct EnvId(u32);
 /// A type along a Π telescope: a value, or a term under an environment
@@ -1000,7 +1001,6 @@ struct View<'v, 'a: 'v> {
     nodes: &'a [Node],
     meta: &'a [Meta],
     env: &'a Environment,
-    context: &'a crate::synthetic::Context,
     known: &'v Known,
 }
 
@@ -1612,7 +1612,6 @@ impl<'a> Engine<'a> {
             nodes: self.nodes,
             meta: self.meta,
             env: self.env,
-            context: self.context,
             known: &self.known,
         }
     }
