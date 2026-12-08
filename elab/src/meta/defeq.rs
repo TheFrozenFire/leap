@@ -251,10 +251,14 @@ impl Meta {
         match r {
             Ok(true) => match self.process_postponed_cfg(may_postpone) {
                 Ok(true) => {
-                    let mut newp = std::mem::take(&mut self.postponed);
-                    let mut all = postponed;
-                    all.append(&mut newp);
-                    self.postponed = all;
+                    if self.postponed.is_empty() {
+                        self.postponed = super::PostponedList::from_vec(postponed);
+                    } else {
+                        let mut newp = self.postponed.take_vec();
+                        let mut all = postponed;
+                        all.append(&mut newp);
+                        self.postponed = super::PostponedList::from_vec(all);
+                    }
                     Ok(true)
                 }
                 Ok(false) => {

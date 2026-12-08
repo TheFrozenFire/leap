@@ -13,6 +13,7 @@
 #   checks              deps/leap + fixture-stock + ml-check (+ lake exe cache get) for shard-checks.sh
 #   mathlib[:WORKSPACE] on-the-fly stream for shard-mathlib.sh (cold Mathlib/project build + stock compare)
 #   milestone           deps/leap + ml-check + CompPoly packages (no .lake/build) for memory-milestone/run.sh
+#   snap-rebuild        verif-elab/comppoly-env/{modules,meta} only, for snap-rebuild.sh (`leap-elab build-env`)
 {
 set -euo pipefail
 
@@ -68,9 +69,10 @@ if ! boat snapshots --json 2>/dev/null | jq -e --arg n "$SNAP" '.named[] | selec
   "$HERE/stateless-base.sh"
 fi
 
-# Ensure pre-packed archives exist for CI profiles (and native-objects.tar.zst for all profiles).
+# Ensure pre-packed archives exist for CI profiles (and native-objects.tar.zst for profiles that run native.sh).
 case $profile in
   core-tests|projects) "$HERE/stateless-archives.sh" "$gen" ;;
+  snap-rebuild) ;;
   *) "$HERE/stateless-archives.sh" native ;;
 esac
 
@@ -358,11 +360,15 @@ EOF
           ml-check projects/CompPoly/.lake/packages | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         tar -C "$lm_root" -cf - "deps/leap/$lmkey" | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         ;;
+      snap-rebuild)
+        tar -C "$src" -cf - verif-elab/comppoly-env/modules verif-elab/comppoly-env/meta \
+          | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
+        ;;
       *) echo "stateless-run: unknown profile $profile" >&2; exit 1 ;;
     esac
     local td1=$(now_ms)
     echo "TIMING $name data_pull $(sec "$td0" "$td1")s"
-    if [ -s "$STATE/native-objects.tar.zst" ]; then
+    if [ "$profile" != snap-rebuild ] && [ -s "$STATE/native-objects.tar.zst" ]; then
       "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /' < "$STATE/native-objects.tar.zst"
     fi
     echo "TIMING $name native_cache_pull $(sec "$td1" "$(now_ms)")s"
@@ -401,8 +407,8 @@ EOF
         LEAP_TOOLCHAIN=/home/agent/code/leap-scratch/deps/leap/$lmkey ./native.sh $bin_rel
       "
       ;;
-    milestone)
-      # memory-milestone/run.sh builds its own native library into its isolated $work/home
+    milestone|snap-rebuild)
+      # memory-milestone/run.sh builds its own native library; snap-rebuild runs build-env without native code.
       ;;
   esac
   echo "TIMING $name native_sh $(sec "$t0" "$(now_ms)")s"
@@ -424,10 +430,10 @@ EOF
   } | ssh -F "$ssh_cfg" "$vm" 'cat > /tmp/run-shard.sh && bash /tmp/run-shard.sh' || shard_status=$?
   echo "TIMING $name shard_run $(sec "$t0" "$(now_ms)")s exit=$shard_status"
 
-  # 8. Copy outputs back + feed back any new native .o objects and cached Mathlib parser export
+  # 8. Copy outputs back (zstd-compressed for large outputs like snap-rebuild) + feed back native .o / parser cache
   t0=$(now_ms)
   mkdir -p "$out"
-  ssh -F "$ssh_cfg" -o ControlMaster=no -o ControlPath=none "$vm" "tar -C $(printf '%q' "$out") -cf - ." | tar -C "$out" -xf -
+  ssh -F "$ssh_cfg" -o ControlMaster=no -o ControlPath=none "$vm" "tar -C $(printf '%q' "$out") -cf - . | zstd -T4 -1 -q" | zstd -d -T4 | tar -C "$out" -xf -
   echo "TIMING $name copy_back $(sec "$t0" "$(now_ms)")s"
 
   # Feed back any newly compiled native .o objects to host cache (non-fatal)

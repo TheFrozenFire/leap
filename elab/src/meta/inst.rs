@@ -131,6 +131,7 @@ impl Meta {
         // A new assignment can expose a lambda at a substitution boundary. Restart from the original
         // expression: instantiating an earlier result may contract a redex that Lean retains.
         if k == e.0 && ((v == e.0 && ep == self.assign_epoch)
+            || (ep >= self.last_lassign_change && !self.st.ex.has_mvar(e))
             || (uep == self.undo_epoch && (ep == self.assign_epoch || !self.st.ex.has_any_mvar(Expr(v)))))
         {
             return Expr(v);
@@ -154,15 +155,30 @@ impl Meta {
         if self.st.lv.list_flags(us) & crate::level::HAS_MVAR == 0 {
             return us;
         }
+        let lepoch = self.last_lassign_change;
         if let Some(&(epoch, r)) = self.caches.inst_levels.get(&us)
-            && epoch == self.assign_epoch
+            && epoch == lepoch
         {
             return r;
         }
-        let v: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
-        let w: SmallVec<[Level; 8]> = v.iter().map(|&l| self.instantiate_level(l)).collect();
-        let r = if w == v { us } else { self.st.lv.list(&w) };
-        self.caches.inst_levels.insert(us, (self.assign_epoch, r));
+        let slice = self.st.lv.list_get(us);
+        let r = if slice.len() == 1 {
+            let l = slice[0];
+            let l2 = self.instantiate_level(l);
+            if l2 == l { us } else { self.st.lv.list(&[l2]) }
+        } else {
+            let mut w: SmallVec<[Level; 8]> = SmallVec::from_slice(slice);
+            let mut changed = false;
+            for l in &mut w {
+                let l2 = self.instantiate_level(*l);
+                if l2 != *l {
+                    *l = l2;
+                    changed = true;
+                }
+            }
+            if !changed { us } else { self.st.lv.list(&w) }
+        };
+        self.caches.inst_levels.insert(us, (lepoch, r));
         r
     }
     #[inline]
@@ -176,7 +192,9 @@ impl Meta {
         let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
         // A shared subterm may already be instantiated by a different traversal in this epoch.
         let super::ImvMemoSlot(k, v, epoch, undo) = self.imv_memo[slot];
-        if k == e.0 && epoch == self.assign_epoch && (v == e.0 || undo == self.undo_epoch) {
+        if k == e.0 && ((epoch == self.assign_epoch && (v == e.0 || undo == self.undo_epoch))
+            || (epoch >= self.last_lassign_change && !self.st.ex.has_mvar(e)))
+        {
             return Expr(v);
         }
         let r = self.imv_uncached(e, cache, slot);
