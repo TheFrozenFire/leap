@@ -234,34 +234,27 @@ impl<'a> Exact<'a> {
     #[inline(always)]
     pub(crate) fn natural(&mut self) -> Option<u64> {
         let s = self.rest;
-        if let Some(bytes) = s.get(..8) {
-            let w0 = u64::from_le_bytes(bytes.try_into().unwrap()).wrapping_sub(ZEROS);
+        if let Some(bytes) = s.get(..9) {
+            let w0 = u64::from_le_bytes(bytes[..8].try_into().unwrap()).wrapping_sub(ZEROS);
             let r0 = digit_run(w0);
-            if r0 == 0 {
+            if r0 == 0 || (r0 > 1 && (w0 as u8) == 0) {
                 return None;
             }
-            if r0 > 1 && (w0 as u8) == 0 {
-                return None;
-            }
-            if r0 < 8 {
+            // For 1..=7 digits, `bytes[r0]` is the non-digit delimiter; for 8 digits, `bytes[8]`
+            // is the 9th byte. Checking `bytes[r0]` handles 1..=8 digits in one branchless path
+            // without mispredicting between 7-digit and 8-digit export indices.
+            let d_next = bytes[r0].wrapping_sub(b'0');
+            if d_next > 9 {
                 let n = digits_value(w0, r0);
                 self.rest = &s[r0..];
                 return Some(n);
             }
-            // r0 == 8: most large export indices are 8 or 9 digits.
-            let v0 = digits_value_8(w0);
-            if let Some(&b8) = s.get(8) {
-                let d8 = b8.wrapping_sub(b'0');
-                if d8 > 9 {
-                    self.rest = &s[8..];
-                    return Some(v0);
-                }
-                if let Some(&b9) = s.get(9) {
-                    let d9 = b9.wrapping_sub(b'0');
-                    if d9 > 9 {
-                        self.rest = &s[9..];
-                        return Some(v0 * 10 + u64::from(d8));
-                    }
+            // r0 == 8 and bytes[8] is a 9th digit (e.g., 100_000_000..999_999_999).
+            if let Some(&b9) = s.get(9) {
+                if b9.wrapping_sub(b'0') > 9 {
+                    let v0 = digits_value_8(w0);
+                    self.rest = &s[9..];
+                    return Some(v0 * 10 + u64::from(d_next));
                 }
             }
         }
@@ -378,7 +371,7 @@ fn digits_value_8(w: u64) -> u64 {
     low.wrapping_add(high) >> 32
 }
 
-/// The value of the first `run` (1 to 7) digits of `w - ZEROS`: shifted to
+/// The value of the first `run` (1 to 8) digits of `w - ZEROS`: shifted to
 /// the top, the digits are combined pairwise, then the pairs in two
 /// multiplications.
 #[inline(always)]

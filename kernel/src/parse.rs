@@ -190,6 +190,24 @@ impl FromIterator<(Index, u32)> for IndexMap {
     }
 }
 pub(crate) fn has_duplicates(names: &[Name]) -> bool {
+    if names.len() <= 1 {
+        return false;
+    }
+    if names.len() <= 16 {
+        let mut i = 0;
+        while i + 1 < names.len() {
+            let n = names[i];
+            let mut j = i + 1;
+            while j < names.len() {
+                if names[j] == n {
+                    return true;
+                }
+                j += 1;
+            }
+            i += 1;
+        }
+        return false;
+    }
     let mut seen = FxHashSet::default();
     for &n in names {
         if !seen.insert(n) {
@@ -316,12 +334,15 @@ impl StreamMemo {
         if we >= self.deps_ok.len() {
             self.grow_deps_ok(we);
         }
-        let slice = &mut self.deps_ok[..=we];
         let ia = a as usize;
         let ib = b as usize;
-        debug_assert!(ia < ie && ib < ie);
-        let bit = ((slice[ia >> 6] >> (ia & 63)) & (slice[ib >> 6] >> (ib & 63)) & 1) << (ie & 63);
-        slice[we] |= bit;
+        let wa = ia >> 6;
+        let wb = ib >> 6;
+        let slice = self.deps_ok.as_mut_slice();
+        if we < slice.len() && wa <= we && wb <= we {
+            let bit = ((slice[wa] >> (ia & 63)) & (slice[wb] >> (ib & 63)) & 1) << (ie & 63);
+            slice[we] |= bit;
+        }
     }
 }
 
@@ -892,7 +913,7 @@ impl Input {
     /// the block loop runs without spills.
     #[inline(always)]
     fn fast_compound(&mut self, c: &mut Exact<'_>) -> FastStep {
-        match c.peek(2) {
+        let (node, a, b, id, more) = match c.peek(2) {
             Some(b'a') => {
                 if c.literal(b"{\"app\":{\"arg\":").is_none() {
                     return FastStep::Reject;
@@ -912,15 +933,7 @@ impl Input {
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
                 let Some(a) = self.exprs.next(raw_a) else { return FastStep::Reject; };
                 let Some(f) = self.exprs.next(raw_f) else { return FastStep::Reject; };
-                if self.exprs.fresh(id).is_none() {
-                    return FastStep::Reject;
-                }
-                let e = self.t.import_compound(Node::App(f, a));
-                if self.recording_deps {
-                    self.stream_memo.propagate_pair(e, f, a);
-                }
-                self.exprs.push_fresh(e);
-                FastStep::Committed(more)
+                (Node::App(f, a), f, a, id, more)
             }
             Some(b'f') => {
                 if c.literal(b"{\"forallE\":{\"binderInfo\":").is_none()
@@ -937,15 +950,7 @@ impl Input {
                     return FastStep::Reject;
                 }
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
-                if self.exprs.fresh(id).is_none() {
-                    return FastStep::Reject;
-                }
-                let e = self.t.import_compound(Node::Pi(d, b));
-                if self.recording_deps {
-                    self.stream_memo.propagate_pair(e, d, b);
-                }
-                self.exprs.push_fresh(e);
-                FastStep::Committed(more)
+                (Node::Pi(d, b), d, b, id, more)
             }
             Some(b'i') if c.peek(3) == Some(b'e') => {
                 if c.literal(b"{\"ie\":").is_none() {
@@ -963,18 +968,19 @@ impl Input {
                     return FastStep::Reject;
                 }
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
-                if self.exprs.fresh(id).is_none() {
-                    return FastStep::Reject;
-                }
-                let e = self.t.import_compound(Node::Lam(d, b));
-                if self.recording_deps {
-                    self.stream_memo.propagate_pair(e, d, b);
-                }
-                self.exprs.push_fresh(e);
-                FastStep::Committed(more)
+                (Node::Lam(d, b), d, b, id, more)
             }
-            _ => FastStep::TryOther,
+            _ => return FastStep::TryOther,
+        };
+        if self.exprs.fresh(id).is_none() {
+            return FastStep::Reject;
         }
+        let e = self.t.import_compound(node);
+        if self.recording_deps {
+            self.stream_memo.propagate_pair(e, a, b);
+        }
+        self.exprs.push_fresh(e);
+        FastStep::Committed(more)
     }
     /// Outlined fast path for the remaining ~5.5% of export lines (`in`,
     /// `const`, `letE`, `il`, `proj`, `sort`, `bvar`), returning the remaining
