@@ -986,7 +986,7 @@ impl Exprs {
 
     /// The number of terms in the persistent segment.
     pub fn persisted_len(&self) -> usize {
-        self.nodes.plen.get()
+        self.nodes.plen()
     }
     /// Whether `e` outlives the declaration: it is in the environment, made before the checkpoint, or persisted.
     pub fn is_lasting(&self, e: Expr) -> bool {
@@ -1243,8 +1243,8 @@ impl Exprs {
             Ok(idx) => return Some(Expr(self.persist_start() + idx)),
             Err(slot) => slot,
         };
-        let plen = self.nodes.plen.get();
-        if plen == self.nodes.persistent_capacity {
+        let plen = self.nodes.plen();
+        if plen == self.nodes.persistent_capacity() {
             return None;
         }
         let (x, y) = (self.properties(f), self.properties(a));
@@ -1356,7 +1356,7 @@ impl Exprs {
             let persist_start = self.persist_start();
             let f_local = f.0 >= self.base_len && f.0 < persist_start;
             let a_local = a.0 >= self.base_len && a.0 < persist_start;
-            if self.nodes.plen.get() > 0 && !f_local && !a_local && let Some(idx) = self.persisted_find_app_mut(h, f.0, a.0) {
+            if self.nodes.plen() > 0 && !f_local && !a_local && let Some(idx) = self.persisted_find_app_mut(h, f.0, a.0) {
                 self.note_persisted_use(idx as usize);
                 return Expr(persist_start + idx);
             }
@@ -1370,7 +1370,7 @@ impl Exprs {
             {
                 return e;
             }
-            if self.nodes.plen.get() > 0 && !self.has_local_child(&n) && let Some(idx) = self.persisted_find_mut(h, &n) {
+            if self.nodes.plen() > 0 && !self.has_local_child(&n) && let Some(idx) = self.persisted_find_mut(h, &n) {
                 self.note_persisted_use(idx as usize);
                 return Expr(self.persist_start() + idx);
             }
@@ -1486,8 +1486,8 @@ impl Exprs {
             Ok(idx) => return Some(Expr(self.persist_start() + idx)),
             Err(slot) => slot,
         };
-        let plen = self.nodes.plen.get();
-        if plen == self.nodes.persistent_capacity {
+        let plen = self.nodes.plen();
+        if plen == self.nodes.persistent_capacity() {
             return None;
         }
         let properties = self.compute_properties(lv, &n);
@@ -1533,8 +1533,8 @@ impl Exprs {
             Ok(idx) => return Some(Expr(self.persist_start() + idx)),
             Err(slot) => slot,
         };
-        let plen = self.nodes.plen.get();
-        if plen == self.nodes.persistent_capacity {
+        let plen = self.nodes.plen();
+        if plen == self.nodes.persistent_capacity() {
             return None;
         }
         let properties = self.compute_properties(lv, &n);
@@ -1560,7 +1560,7 @@ impl Exprs {
     /// terms the lane persists, so that the lane's interning writes no page of the zygote's index.
     pub(crate) fn layer_for_lane(&mut self) {
         assert!(self.zygote_index.is_none(), "a lane forked from a lane");
-        let own = PersistedIndex::new(self.nodes.plen.get());
+        let own = PersistedIndex::new(self.nodes.plen());
         self.zygote_index = Some(std::mem::replace(self.pindex.get_mut(), own));
     }
     /// The id of the first persisted term.
@@ -2015,7 +2015,7 @@ mod tests {
         for (i, &e) in first.iter().chain(&own).enumerate() {
             assert_eq!(st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i as u32))), Some(e));
         }
-        assert_eq!(st.ex.nodes.plen.get(), (n + 2 * OPEN_RUN as u32) as usize);
+        assert_eq!(st.ex.nodes.plen(), (n + 2 * OPEN_RUN as u32) as usize);
     }
 
     #[test]

@@ -277,6 +277,14 @@ impl<T: Copy, const LOCAL_CAP: usize> Slab<T, LOCAL_CAP> {
     pub(crate) fn len(&self) -> usize {
         self.len
     }
+    #[inline(always)]
+    pub(crate) fn plen(&self) -> usize {
+        self.plen.get()
+    }
+    #[inline(always)]
+    pub(crate) fn persistent_capacity(&self) -> usize {
+        self.persistent_capacity
+    }
     pub(crate) fn push(&mut self, x: T) {
         assert!(self.len < LOCAL_CAP, "a declaration made more than {LOCAL_CAP} terms");
         self.mapping.write(self.len, x);
