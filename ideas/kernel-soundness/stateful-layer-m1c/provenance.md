@@ -1,0 +1,90 @@
+# Milestone 1c, nested support: where an installed block came from
+
+Part of [section 5 of the milestone 1c plan](../stateful-layer-m1c.md). The text has not been compiled. Lean is cited on `origin/model-m1c` at `147c5d8b94`, under `kernel/verification/refinement/theory/`.
+
+## 1. Why
+
+The nested proofs need facts about a container that only the step that installed it knows: its field walks and exits, where its auxiliary sorts and their induction-hypothesis slots come from, that the names in its formers' sibling list are its sorts, that the nested count in its former rows is its registry's length, that its field permutation is a stable partition. `Pred` (`Model/Pred.lean:326-334`) keeps rows, roles, readings and decorations, and none of these. The predicate below keeps the installing step itself, so each fact is a lemma about `blockOf` moved along an environment prefix.
+
+## 2. The predicate
+
+```lean
+/-- The roles after the inductive step at `P`. -/
+abbrev blockRoles (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) :
+    Roles (P.E.snoc (.inductive (blockOf P b syn bev))) P.pre.step :=
+  P.ρ.snocInd (blockOf P b syn bev) (blockDecor P b syn bev) (blockBind P b syn bev)
+    (blockBind_here P b syn bev) (blockBind_inj P b syn bev) (blockBind_fresh P b syn bev)
+
+/-- One recorded inductive step, and the prefix from its result into `P`. -/
+structure Installed (P : Pred) {ι : IndSig} (η : Head P.ζ (.inductive ι)) where
+  P₀ : Pred
+  b : BlockDecl
+  syn : BlockSyn b
+  rs : List Row
+  bev : BlockEv P₀ b syn
+  ext : (P₀.E.snoc (.inductive (blockOf P₀ b syn bev))).as ⟶ P.E.as
+  sig_eq : blockSig P₀ b syn bev = ι
+  layout : BlockLayoutPos P₀.rows b syn rs
+  rows_sub : ∀ r ∈ P₀.rows ++ rs, r ∈ P.rows
+  head_eq : sig_eq ▸ (Head.here.map ext.sigs) = η
+  roles : Roles.Extends (blockRoles P₀ b syn bev) P.ρ ext
+
+/-- Every inductive head of `P` other than the private seed is the block of a recorded step. -/
+def Pred.Provenance (P : Pred) : Prop :=
+  ∀ {ι : IndSig} (η : Head P.ζ (.inductive ι)),
+    η.position ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map P.pre.sigs).position →
+    Nonempty (Installed P η)
+```
+
+`Installed` is a `Type` because `BlockEv` is; `Provenance` is a `Prop`. `Roles.snocInd` is `Model/Inductive/Block.lean:778-785`, `Roles.Extends` is `Model/Reads.lean:278`. The block at `η` is the image of `blockOf P₀ b syn bev` because `ext` is a prefix of environments.
+
+## 3. Where it lives
+
+`Pred` cannot mention itself, so `Provenance` is beside `Pred`, not a field of it, and `Pred`, `RowsDenote` and `RowReadsT` are unchanged. The model's soundness is `Sound k := ∃ P : Pred, P.rows = logical (checkedPrefix k.entries)` (`Model/Step.lean:138-140`), proved by extending a `Pred` along the checked entries. That proof carries `P.Provenance` with `P`:
+
+```lean
+theorem provenance_seed : Pred.seed.Provenance
+theorem provenance_ext {P P' : Pred} (ext : P.E.as ⟶ P'.E.as) (hρ : Roles.Extends P.ρ P'.ρ ext)
+    (hrows : ∀ r ∈ P.rows, r ∈ P'.rows)
+    (hnew : ∀ {ι} (η' : Head P'.ζ (.inductive ι)), (∀ η : Head P.ζ (.inductive ι), η.map ext.sigs ≠ η') →
+      η'.position ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map P'.pre.sigs).position →
+      Nonempty (Installed P' η'))
+    (h : P.Provenance) : P'.Provenance
+theorem provenance_block (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : List Row}
+    (hrows : BlockRows P.rows flagged b rs) (ev : BlockCheckEv P b rs) (h : P.Provenance) :
+    (extendBlock P hrows ev).Provenance
+```
+
+`provenance_ext` composes each recorded `ext` with the step's prefix (`Roles.Extends.trans`, `Model/Inductive/Evidence.lean:118`). For a step that adds a constant or a quotient, `hnew` is vacuous or about a non-inductive head. `provenance_block` uses `provenance_ext` for the old heads and, for `Head.here`, the step itself with `ext` the identity. `Checks` (`Model/Step.lean:60-62`) quantifies the *evidence* over every host of a declaration's cone and is unchanged: provenance is a fact about the one `Pred` being extended.
+
+`block_supported` takes `(hprov : P.Provenance)` as a hypothesis. That and the statement the soundness proof carries are the interface changes of this file.
+
+## 4. What is derived from it
+
+Each is a lemma with hypothesis `(i : Installed P η)`, proved by unfolding `blockOf`, `blockSig`, `blockDecor`, `blockBind` at `i.P₀` and mapping along `i.ext`.
+
+```lean
+/-- D1: the nested count in a former row of the block is the block's. -/
+theorem Installed.nested_count (i : Installed P η) {r : Row} (hr : r ∈ P.rows)
+    {np ni cs rec refl nst all res idx} (hk : r.kind = .former np ni cs rec refl nst all res idx)
+    {s : Fin ι.nsorts} (hc : P.ρ.coord r.name = some (.ind η s)) : nst = ι.nnested
+
+/-- D2: the names in a former row's sibling list are the block's sorts, in order. -/
+theorem Installed.sibling_coords (i : Installed P η) {r : Row} (hr : r ∈ P.rows)
+    {np ni cs rec refl nst all res idx} (hk : r.kind = .former np ni cs rec refl nst all res idx)
+    {s : Fin ι.nsorts} (hc : P.ρ.coord r.name = some (.ind η s)) :
+    ∃ hlen : all.length = ι.nsorts, ∀ j : Fin ι.nsorts, P.ρ.coord (all[j.val]'(hlen ▸ j.isLt)) = some (.ind η j)
+
+/-- D3: the permutation of a primary constructor keeps the order of its ordinary fields. -/
+theorem Installed.perm_ord_mono (i : Installed P η) {dec : IndBlockDecor P.E η}
+    (hdec : P.ρ.indDecor η = some dec) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
+    (f₁ f₂ : Fin (ι.ctors s c).nfields) (h : f₁.val < f₂.val) :
+    ((dec.ctorPerm (.inl s) c).toLean ⟨f₁.val, by dsimp [IndSig.allCtorArity]; omega⟩).val <
+      ((dec.ctorPerm (.inl s) c).toLean ⟨f₂.val, by dsimp [IndSig.allCtorArity]; omega⟩).val
+```
+
+D1 from `BlockLayoutPos` (former rows carry `syn.registry.length`, `Layout.lean:365-367`), `blockSig` (`nnested := syn.registry.length`, `Block.lean:386`) and uniqueness of row names in `P.rows` (`RowsDenote.nodup`). D2 from `blockCoords` (`Block.lean:844-846`) and `Roles.Extends.coord_mono`. D3 because the decoration at a primary constructor is `CtorEv.stablePerm` (`Block.lean:310`, `:750`).
+
+D4 and D5 are not single statements: they are the definitions of `blockOf` and `blockSig` read at `i.P₀`. The files that use them state what they take:
+- D4, an auxiliary sort of the block is the installing step's registry entry: `auxSorts a` has head, sort and levels of `i.bev.entry a` and parameters `primMap ((i.bev.entry a).d q)` (`Block.lean:683-692`), and the slots of an auxiliary constructor are the recursive exits of its expanded constructor (`Block.lean:397-408`). Used in [zero-graph.md](zero-graph.md) and [ctor-valid.md](ctor-valid.md).
+- D5, the walks, exits and readings of the installing step: `i.layout` and `i.bev.reads`. An ordinary field's type is the collapse of the reading of its clean exit (`Block.lean:663-667`). Used in [ctor-valid.md](ctor-valid.md).
