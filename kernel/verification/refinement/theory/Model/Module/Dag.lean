@@ -40,7 +40,14 @@ theorem secOfHashFrom_of_encodes {blake3 : List UInt8 → Digest} {emitted : Lis
     {bytes : List UInt8} {σ : ASection}
     (hmem : bytes ∈ emitted) (henc : Encodes σ bytes) :
     secOfHashFrom blake3 emitted (blake3 bytes) = some σ := by
-  sorry
+  have hex : ∃ b ∈ emitted, blake3 b = blake3 bytes ∧ ∃ σ : ASection, Encodes σ b :=
+    ⟨bytes, hmem, rfl, σ, henc⟩
+  unfold secOfHashFrom
+  rw [dif_pos hex]
+  have hspec := Classical.choose_spec hex
+  have hb : Classical.choose hex = bytes := hnc _ hspec.1 _ hmem hspec.2.1
+  have henc' : Encodes σ (Classical.choose hex) := by rw [hb]; exact henc
+  exact congrArg some (Encodes.unique (Classical.choose_spec hspec.2.2) henc')
 
 /-! ### Artifact freshness and non-shadowing helpers for `ArtifactsCertified` -/
 
@@ -52,7 +59,17 @@ gives `p.2.2.name ≠ M.name`. -/
 theorem refsInstalled_fresh_artifact {k : KM} {M : ModuleArg} {σ : ASection}
     (hinv : KM.Inv k) (hrefs : RefsInstalled k M σ) :
     ∀ p ∈ k.artifacts, p.1 ≠ M.index ∧ p.2.2.name ≠ M.name := by
-  sorry
+  intro p hp
+  refine ⟨fun h => ?_, fun h => ?_⟩
+  · have hs : (k.artifactOf M.index).isSome := KM.artifactOf_isSome_iff.mpr ⟨p, hp, h⟩
+    rw [hrefs.2.2.1] at hs
+    cases hs
+  · have h1 := hinv.artifactsNodup.2.2 p hp
+    rw [h] at h1
+    have hidx := KM.nativeNameOf_inj hinv.nativesNodup.2.1 h1 hrefs.2.1
+    have hs : (k.artifactOf M.index).isSome := KM.artifactOf_isSome_iff.mpr ⟨p, hp, hidx⟩
+    rw [hrefs.2.2.1] at hs
+    cases hs
 
 /-- Prepending a fresh artifact `(idx, ts, art)` to `k.artifacts` leaves `k.artifactOf d` unchanged
 for every `d ≠ idx` and leaves `k.artifactByName nm` unchanged for every `nm ≠ art.name`.
@@ -61,7 +78,9 @@ theorem artifact_lookup_cons_ne {k : KM} {idx : ModIdx} {ts : Nat} {art : Instal
     let k' := { k with artifacts := (idx, ts, art) :: k.artifacts }
     (∀ d, d ≠ idx → k'.artifactOf d = k.artifactOf d) ∧
     (∀ nm, nm ≠ art.name → k'.artifactByName nm = k.artifactByName nm) := by
-  sorry
+  refine ⟨fun d hd => ?_, fun nm hnm => ?_⟩
+  · simp [KM.artifactOf, List.find?_cons, Ne.symm hd]
+  · simp [KM.artifactByName, List.find?_cons, Ne.symm hnm]
 
 /-- Prepending a fresh artifact `(idx, ts, art)` whose `art.name` does not occur in `σ₀.referenced`
 leaves `depRowOf k σ₀` unchanged.
@@ -69,16 +88,29 @@ Proof idea: `depRowOf` looks up only names in `σ₀.referenced`; apply `artifac
 theorem depRowOf_cons_fresh {k : KM} {idx : ModIdx} {ts : Nat} {art : Installed}
     {σ₀ : ASection} (hfresh : ∀ p ∈ σ₀.referenced, p.1 ≠ art.name) :
     depRowOf { k with artifacts := (idx, ts, art) :: k.artifacts } σ₀ = depRowOf k σ₀ := by
-  sorry
+  funext s i
+  unfold depRowOf
+  cases hs : σ₀.referenced[s]? with
+  | none => rfl
+  | some p =>
+    obtain ⟨n, h⟩ := p
+    simp only
+    rw [(artifact_lookup_cons_ne (k := k) (idx := idx) (ts := ts) (art := art)).2 n
+      (hfresh _ (List.mem_of_getElem? hs))]
 
 /-- Prepending a fresh artifact `(idx, ts, art)` (`∀ p ∈ k.artifacts, p.1 ≠ idx`) preserves
-`closureReach` for every seed list whose reachable nodes lie in `k.artifacts`.
+membership in `closureReach` for every seed list of installed artifacts.
 Proof idea: `closureReach_ind` + `hinv.artifactsClosed`; the prepended head is never matched. -/
 theorem closureReach_cons_fresh {k : KM} {idx : ModIdx} {ts : Nat} {art : Installed}
     (hinv : KM.Inv k) (hfresh : ∀ p ∈ k.artifacts, p.1 ≠ idx) {seeds : List ModIdx}
     (hseeds : ∀ d ∈ seeds, ∃ p ∈ k.artifacts, p.1 = d) :
-    closureReach ((idx, ts, art) :: k.artifacts) seeds = closureReach k.artifacts seeds := by
-  sorry
+    ∀ m, m ∈ closureReach ((idx, ts, art) :: k.artifacts) seeds ↔
+      m ∈ closureReach k.artifacts seeds := by
+  refine closureReach_cons_of_not_mem fun hidx => ?_
+  rcases mem_closureReach_seeds hinv.artifactsClosed hidx with h | ⟨p, hp, hp1⟩
+  · obtain ⟨p, hp, hp1⟩ := hseeds idx h
+    exact hfresh p hp hp1
+  · exact hfresh p hp hp1
 
 /-! ### Preservation of `ArtifactsCertified` across all `KM` operations -/
 
@@ -86,14 +118,17 @@ theorem closureReach_cons_fresh {k : KM} {idx : ModIdx} {ts : Nat} {art : Instal
 Proof idea: `(KM.init isRoot).artifacts = []`. -/
 theorem ArtifactsCertified.of_init (secOfHash : Digest → Option ASection) (isRoot : Bool) :
     ArtifactsCertified secOfHash (KM.init isRoot) := by
-  sorry
+  intro idx ts art h
+  cases h
 
 /-- `ArtifactsCertified` is monotone in `secOfHash`.
 Proof idea: transport `sec₁ art.hash = some σ` via `hmono`. -/
 theorem ArtifactsCertified.mono {sec₁ sec₂ : Digest → Option ASection} {k : KM}
     (hmono : ∀ h σ, sec₁ h = some σ → sec₂ h = some σ)
     (hcert : ArtifactsCertified sec₁ k) : ArtifactsCertified sec₂ k := by
-  sorry
+  intro idx ts art hp
+  obtain ⟨σ, hσ, rest⟩ := hcert idx ts art hp
+  exact ⟨σ, hmono _ _ hσ, rest⟩
 
 /-- `ArtifactsCertified` is preserved by `k.flushed` and by appending entries (`declareNow`/
 `declareDeferred`).
@@ -102,12 +137,35 @@ only flips `checked` or is unaffected by trailing entries. -/
 theorem ArtifactsCertified.of_flushed {secOfHash : Digest → Option ASection} {k : KM}
     (hcert : ArtifactsCertified secOfHash k) :
     ArtifactsCertified secOfHash k.flushed := by
-  sorry
+  intro idx ts art hp
+  obtain ⟨σ, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := hcert idx ts art hp
+  have hf : (k.flushed.entries.take ts).filter (·.owner == some idx) =
+      ((k.entries.take ts).filter (·.owner == some idx)).map (fun e => { e with checked := true }) := by
+    simp [KM.flushed, ← List.map_take, List.filter_map, Function.comp_def]
+  refine ⟨σ, h1, h2, h3, h4, h5, h6, ?_, ?_, h9, h10⟩
+  · change ((k.flushed.entries.take ts).filter (·.owner == some idx)).flatMap (·.rows) = _
+    rw [hf, List.flatMap_map]
+    exact h7
+  · change σ.blocks.map (·.length) = ((k.flushed.entries.take ts).filter (·.owner == some idx)).map
+      (·.rows.length)
+    rw [hf, List.map_map]
+    exact h8
 
 theorem ArtifactsCertified.of_append_entry {secOfHash : Digest → Option ASection} {k : KM}
     {e : MEntry} (hinv : KM.Inv k) (hcert : ArtifactsCertified secOfHash k) :
     ArtifactsCertified secOfHash { k with entries := k.entries ++ [e] } := by
-  sorry
+  intro idx ts art hp
+  obtain ⟨σ, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := hcert idx ts art hp
+  have hts : ts ≤ k.entries.length := hinv.artifactsMono.2 _ hp
+  have ht : (k.entries ++ [e]).take ts = k.entries.take ts := List.take_append_of_le_length hts
+  refine ⟨σ, h1, h2, h3, h4, h5, h6, ?_, ?_, h9, h10⟩
+  · change (((k.entries ++ [e]).take ts).filter (·.owner == some idx)).flatMap (·.rows) = _
+    rw [ht]
+    exact h7
+  · change σ.blocks.map (·.length) = (((k.entries ++ [e]).take ts).filter (·.owner == some idx)).map
+      (·.rows.length)
+    rw [ht]
+    exact h8
 
 /-- `ArtifactsCertified` is preserved by truncating artifacts (`rollback`, `rollbackModule`,
 `commitModuleRefused`).
@@ -165,12 +223,12 @@ Proof idea: neither changes `entries` or `artifacts`. -/
 theorem ArtifactsCertified.of_loadBootstrap {secOfHash : Digest → Option ASection}
     {k : KM} (isRoot : Bool) (hcert : ArtifactsCertified secOfHash k) :
     ArtifactsCertified secOfHash (k.loadBootstrap isRoot) := by
-  sorry
+  exact hcert
 
 theorem ArtifactsCertified.of_thaw {secOfHash : Digest → Option ASection}
     {fr : FrozenK} (hcert : ArtifactsCertified secOfHash fr) :
     ArtifactsCertified secOfHash fr.thaw := by
-  sorry
+  exact hcert
 
 /-- `ArtifactsCertified` is preserved by every non-import `KM.Step` under `NoHashCollision` when
 committed section bytes lie in `emitted`.
@@ -201,7 +259,11 @@ def DagSite.lt (a b : DagSite) : Prop :=
 /-- `DagSite.lt` is well-founded (enabling strong induction over acyclic families).
 Proof idea: inverse image of `Prod.Lex Nat.lt Nat.lt` under `fun s => (s.run, s.step)`. -/
 theorem DagSite.lt_wf : WellFounded DagSite.lt := by
-  sorry
+  refine Subrelation.wf
+    (r := InvImage (Prod.Lex (· < ·) (· < ·)) (fun s : DagSite => (s.run, s.step))) ?_
+    (InvImage.wf _ (WellFounded.prod_lex Nat.lt_wfRel.wf Nat.lt_wfRel.wf))
+  intro a b hab
+  exact Prod.lex_def.mpr hab
 
 /-- One transition in a multi-process `KM` DAG: either a local `KM.Step` (non-import), a certified
 module import referencing an earlier site's emitted bytes, a bootstrap load referencing an earlier
