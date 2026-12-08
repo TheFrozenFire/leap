@@ -599,8 +599,7 @@ impl<H: Host> crate::interp::Rt<H> {
 
     /// The closure `f` applied to `args`, all given.
     pub fn apply_obj<T: Param>(&mut self, f: Obj, args: impl IntoIterator<Item = Obj>) -> crate::interp::R<T> {
-        let args: smallvec::SmallVec<[O; 4]> = args.into_iter().map(Obj::into_raw).collect();
-        self.apply(f.into_raw(), &args).map(|o| result(o as u64))
+        self.apply_objs(f, args).map(|o| result(o.into_raw() as u64))
     }
 
     /// The IR of the function of generated signature `S`, for [`Rt::call_ir_sig`]: a trap when the runtime has no such
