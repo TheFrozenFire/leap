@@ -1629,6 +1629,9 @@ impl Input {
             };
             decl_mask |= bit;
         }
+        if self.param_mask_table.is_empty() {
+            self.param_mask_table.push(0);
+        }
         let mask_id = if let Some(&id) = self.param_mask_ids.get(&decl_mask) {
             id
         } else if self.param_mask_table.len() < 65_536 {
@@ -1639,6 +1642,7 @@ impl Input {
         } else {
             return crate::inductive::params_within(&self.t, root, params);
         };
+        debug_assert!(mask_id != 0);
         let flat = self.recording_deps;
         let nodes_len = self.t.node_len();
         if flat {
@@ -1646,16 +1650,16 @@ impl Input {
                 self.stream_memo.param_ok.resize(nodes_len, 0);
             }
             let root_id = self.stream_memo.param_ok[root as usize];
-            if root_id == mask_id
-                || (root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0)
+            if root_id != 0
+                && (root_id == mask_id || (self.param_mask_table[root_id as usize] & !decl_mask) == 0)
             {
                 return true;
             }
         } else {
             self.expr_param_ok.cover(nodes_len);
             let root_id = self.expr_param_ok.get(root as usize);
-            if root_id == mask_id
-                || (root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0)
+            if root_id != 0
+                && (root_id == mask_id || (self.param_mask_table[root_id as usize] & !decl_mask) == 0)
             {
                 return true;
             }
@@ -1676,8 +1680,8 @@ impl Input {
                 loop {
                     let idx = e as usize;
                     let prev = param_ok[idx];
-                    if prev == mask_id
-                        || (prev != 0 && (self.param_mask_table[prev as usize] & !decl_mask) == 0)
+                    if prev != 0
+                        && (prev == mask_id || (self.param_mask_table[prev as usize] & !decl_mask) == 0)
                     {
                         break;
                     }
@@ -1802,8 +1806,8 @@ impl Input {
         while let Some(e) = self.param_todo.pop() {
             let idx = e as usize;
             let prev = self.expr_param_ok.get(idx);
-            if prev == mask_id
-                || (prev != 0 && (self.param_mask_table[prev as usize] & !decl_mask) == 0)
+            if prev != 0
+                && (prev == mask_id || (self.param_mask_table[prev as usize] & !decl_mask) == 0)
             {
                 continue;
             }
@@ -3537,6 +3541,16 @@ mod tests {
             // Empty params must reject polymorphic expression.
             assert!(!input.params_within_fast(shared, &[]));
             assert_eq!(read_mask(&input, shared), bu);
+
+            // After `release_ingest_tables` empties `param_mask_table`, `params_within_fast`
+            // must re-seed sentinel slot 0 and still reject disallowed universe parameters.
+            input.release_ingest_tables();
+            input.expr_param_ok = NodeMemo::default();
+            input.stream_memo.param_ok.clear();
+            assert!(!input.params_within_fast(shared, &[v]));
+            assert!(!input.params_within_fast(shared, &[]));
+            assert!(input.params_within_fast(shared, &[u]));
+            assert_eq!(input.param_mask_table[0], 0);
         }
     }
 
