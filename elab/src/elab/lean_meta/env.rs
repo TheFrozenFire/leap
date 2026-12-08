@@ -4977,6 +4977,32 @@ fn ensure_project_ext_index<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.project_ext_index = Some(ProjectExtIndex { project, main_module, entries_revision, by_ext });
 }
 
+/// Whether any imported build module in the current view exports non-empty entries for extension `name`.
+fn has_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> bool {
+    let is_cold = is_cold_entry_ext(name);
+    if !is_cold && name != "Lean.IR.declMapExt" {
+        ensure_project_ext_index(rt);
+        let Some(ext_id) = rt.host.exts.ext_names.get(name) else {
+            return false;
+        };
+        return rt.host.exts.project_ext_index.as_ref()
+            .and_then(|idx| idx.by_ext.get(ext_id as usize))
+            .is_some_and(|v| !v.is_empty());
+    }
+    let project = rt.host.exts.project.clone();
+    let main_module = rt.host.exts.main_module;
+    let mut ext_id = rt.host.exts.ext_names.get(name);
+    for &(m, private) in project.iter() {
+        if Some(m) == main_module {
+            continue;
+        }
+        if non_empty_array(module_entries_fast(rt, m, private, name, is_cold, &mut ext_id)) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Collect the sparse non-empty `(ModuleId, entries)` pairs for extension `name` across the current view's
 /// imported build modules, in import order.
 fn collect_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> Vec<(ModuleId, Ref<'static>)> {
@@ -6169,9 +6195,9 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                             ensure_project_ext_index(rt);
                             let eid = ext_id.or_else(|| rt.host.exts.ext_names.get(&name));
                             let map = eid.and_then(|id| {
-                                rt.host.exts.project_ext_index.as_ref()?.by_ext.get(id as usize).map(|v| {
-                                    v.iter().copied().collect::<FxHashMap<ModuleId, Ref<'static>>>()
-                                })
+                                let v = rt.host.exts.project_ext_index.as_ref()?.by_ext.get(id as usize)?;
+                                if v.is_empty() { return None; }
+                                Some(v.iter().copied().collect::<FxHashMap<ModuleId, Ref<'static>>>())
                             }).unwrap_or_default();
                             Some(map)
                         } else {
@@ -6251,7 +6277,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             }
         }
         if in_lane {
-            if next == key {
+            if next == key && !do_finalize {
                 super::simp::trie::lazy::seal(rt)?;
                 rt.host.exts.lane_scoped_states.insert((i, next), (State::from(state.clone()), State::from(scoped.clone())));
             }
@@ -6401,8 +6427,6 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
     let from_records = super::file_build() && decoded(rt, &name)?;
     // A build module's entries are those it exported when it ended, as an image module's are its `.olean`'s.
     let exported = super::file_build();
-    let project_entries = if exported { collect_project_entries(rt, &name) } else { Vec::new() };
-    let module_arrays_empty = project_entries.is_empty();
     let replay_map = matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt" | "reducibilityCore"
         | "Lean.projectionFnInfoExt" | "_private.Lean.Structure.0.Lean.structureExt" | "Lean.Meta.Match.Extension.extension"
         | "Lean.auxRecExt" | "Lean.noConfusionExt" | "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt"
@@ -6425,7 +6449,19 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
     if from_records {
         rt.host.exts.applied.insert(i, (p.clone(), 0));
     }
-    // Sparse non-empty build-module entries, already collected above.
+    let project_entries = if exported && scoped.is_none() {
+        collect_project_entries(rt, &name)
+    } else {
+        Vec::new()
+    };
+    let module_arrays_empty = if !exported {
+        true
+    } else if scoped.is_some() {
+        !has_project_entries(rt, &name)
+    } else {
+        project_entries.is_empty()
+    };
+    // Sparse non-empty build-module entries, already collected above when needed.
     let build = |_rt: &mut Rt<H<C>>| -> Vec<(ModuleId, Ref<'static>)> { project_entries.clone() };
     let from_entries = exported && !module_arrays_empty;
     let scoped_layer = scoped.as_ref().map(|_| if from_entries { rt.host.exts.scoped_entries_layer } else { rt.host.exts.scoped_dependency_layer });
