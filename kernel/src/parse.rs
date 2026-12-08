@@ -2279,7 +2279,7 @@ impl Input {
         self.dep_graph = DepGraph::default();
         let reordered = jobs.len() >= REORDER_MIN_JOBS;
         let order = std::sync::Arc::new(if reordered {
-            if use_ns_lex {
+            if use_ns_lex && jobs.len() >= NS_LEX_MIN_JOBS {
                 ns_lex_order(&jobs, &self.env)
             } else {
                 let mut order = reorder_jobs(&jobs, &self.t);
@@ -2430,6 +2430,8 @@ pub(crate) const STACK_BYTES: usize = 1 << 30;
 const STORE_BYTES: usize = 216 << 20;
 /// Minimum batch size to reorder by dependencies.
 const REORDER_MIN_JOBS: usize = 256;
+/// Minimum one-shot batch size to use lexicographical namespace order instead of DAG walking.
+const NS_LEX_MIN_JOBS: usize = 4_096;
 /// Chunk sizes for contiguous per-worker ranges and tail work-stealing.
 const LOCAL_CHUNK: usize = 64;
 const STEAL_MAX: usize = 512;
@@ -2531,7 +2533,8 @@ fn level_mask_of(levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option
 
 /// Extract the namespace prefix of `s` (everything before its last `.`), stripping any
 /// `_private.<module>.0.` wrapper so private helper lemmas sort beside the public
-/// declarations in the same namespace.
+/// declarations in the same namespace. Root-level names with no `.` share the empty
+/// namespace `""` and therefore stay in submission order.
 #[inline]
 fn ns_key(s: &str) -> &str {
     let trimmed = if let Some(rest) = s.strip_prefix("_private.") {
@@ -2541,7 +2544,7 @@ fn ns_key(s: &str) -> &str {
     };
     match trimmed.rfind('.') {
         Some(dot) => &trimmed[..dot],
-        None => trimmed,
+        None => "",
     }
 }
 
@@ -4599,20 +4602,23 @@ mod tests {
         let (res, _) = input_with(1).read_and_check(missing_nat.as_bytes(), None);
         assert!(res.is_err(), "Nat literal without Nat must be rejected");
 
-        // 5. ns_lex_order sorts by (generation, stripped namespace, original index).
+        // 5. ns_lex_order sorts by (generation, stripped namespace, original index),
+        // keeping root-level names (empty namespace) in submission order ahead of dotted namespaces.
         let mut input = input_with(1);
         let prop = input.t.node(Node::Sort(0));
         for name in [
             "Beta.Two.x",
+            "root_b",
             "Alpha.One.Sub.c",
             "Alpha.One.a",
             "_private.Foo.Bar.0.Alpha.One.b",
+            "root_a",
             "Beta.Two.y",
         ] {
             axiom_named(&mut input, name, prop);
         }
         let order = ns_lex_order(&input.jobs, &input.env);
-        assert_eq!(order, vec![2, 3, 1, 0, 4]);
+        assert_eq!(order, vec![1, 5, 3, 4, 2, 0, 6]);
     }
 
     #[test]
