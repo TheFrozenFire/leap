@@ -1125,23 +1125,92 @@ pub(super) struct RealizationMemos {
 
 type MVarNames = im::HashMap<Name, u32, rustc_hash::FxBuildHasher>;
 
-/// Assignments and user names to restore when instance search revisits a saved state.
+/// Copy-on-write list of postponed universe constraints: zero heap allocation when empty, O(1) clone when shared.
 #[derive(Clone, Debug, Default)]
-pub struct Snap {
+pub struct PostponedList(Option<Rc<Vec<Postponed>>>);
+
+impl PostponedList {
+    #[inline(always)]
+    pub fn is_empty(&self) -> bool {
+        self.0.as_ref().is_none_or(|v| v.is_empty())
+    }
+    #[inline(always)]
+    pub fn len(&self) -> usize {
+        self.0.as_ref().map_or(0, |v| v.len())
+    }
+    #[inline(always)]
+    pub fn as_slice(&self) -> &[Postponed] {
+        self.0.as_ref().map_or(&[], |v| v.as_slice())
+    }
+    #[inline(always)]
+    pub fn iter(&self) -> std::slice::Iter<'_, Postponed> {
+        self.as_slice().iter()
+    }
+    #[inline(always)]
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+    #[inline]
+    pub fn clear(&mut self) {
+        self.0 = None;
+    }
+    #[inline]
+    pub fn push(&mut self, p: Postponed) {
+        match &mut self.0 {
+            Some(rc) => Rc::make_mut(rc).push(p),
+            None => self.0 = Some(Rc::new(vec![p])),
+        }
+    }
+    #[inline]
+    pub fn as_mut_slice(&mut self) -> &mut [Postponed] {
+        match &mut self.0 {
+            Some(rc) => Rc::make_mut(rc).as_mut_slice(),
+            None => &mut [],
+        }
+    }
+    #[inline]
+    pub fn take_vec(&mut self) -> Vec<Postponed> {
+        match self.0.take() {
+            None => Vec::new(),
+            Some(rc) => Rc::try_unwrap(rc).unwrap_or_else(|r| (*r).clone()),
+        }
+    }
+    #[inline]
+    pub fn from_vec(v: Vec<Postponed>) -> Self {
+        if v.is_empty() { Self(None) } else { Self(Some(Rc::new(v))) }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct SnapData {
     user_names: MVarNames,
     /// Entries after those of `parent`.
     entries: Rc<Vec<SnapEntry>>,
     /// Number of ancestors.
     depth: u32,
-    parent: Option<Rc<Snap>>,
-    postponed: Vec<Postponed>,
+    parent: Option<Snap>,
+    postponed: PostponedList,
     /// Which of the metavariables and universe metavariables made since the base were undone when the snapshot was
     /// taken: the others belong to its state, which `goto` brings back with them (Lean's restored context has them).
     undone: (UndoneSpan, UndoneSpan),
 }
 
+/// Assignments and user names to restore when instance search revisits a saved state.
+#[derive(Clone, Debug)]
+pub struct Snap(Rc<SnapData>);
+
+impl Default for Snap {
+    fn default() -> Self {
+        Self(Rc::new(SnapData::default()))
+    }
+}
+
 /// The undone IDs among `lo..hi`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct UndoneSpan {
     lo: u32,
     hi: u32,
@@ -1166,7 +1235,7 @@ enum SnapEntry {
 pub struct Saved {
     user_names: MVarNames,
     trail: usize,
-    postponed: Vec<Postponed>,
+    postponed: PostponedList,
     /// `undo_epoch` when saved: while it is unchanged, the trail past `trail` is what happened since.
     undo: u64,
     /// How many metavariables and universe metavariables existed: restoring undoes those made since.
@@ -1286,11 +1355,16 @@ impl Undone {
     fn set_span(&mut self, span: &UndoneSpan) {
         let (lo, hi) = (span.lo, span.hi);
         if lo >= hi { return; }
-        self.changed_from(lo);
+        if span.undone.is_empty() && self.0.last().is_none_or(|&(_, e)| e < lo) {
+            return;
+        }
         // The ranges that meet or touch `lo..hi`: their parts outside it stay, the span replaces the rest.
         let i = self.0.partition_point(|&(_, e)| e < lo);
         let j = i + self.0[i..].iter().take_while(|&&(s, _)| s <= hi).count();
-        let mut pieces: Vec<(u32, u32)> = Vec::with_capacity(span.undone.len() + 2);
+        if span.undone.is_empty() && i == j {
+            return;
+        }
+        let mut pieces: smallvec::SmallVec<[(u32, u32); 4]> = smallvec::SmallVec::new();
         let outside_before = (i < j && self.0[i].0 < lo).then(|| (self.0[i].0, lo));
         let outside_after = (i < j && self.0[j - 1].1 > hi).then(|| (hi, self.0[j - 1].1));
         for (s, e) in outside_before.into_iter().chain(span.undone.iter().copied()).chain(outside_after) {
@@ -1299,6 +1373,10 @@ impl Undone {
                 _ => pieces.push((s, e)),
             }
         }
+        if self.0[i..j] == pieces[..] {
+            return;
+        }
+        self.changed_from(lo);
         self.0.splice(i..j, pieces);
     }
     /// The ranges below `n`.
@@ -1536,7 +1614,7 @@ pub struct Meta {
     pub lassign: Vec<Option<Level>>,
     trail: Vec<Undo>,
     diagnostic_versions: diagnostic_state::Versions,
-    pub postponed: Vec<Postponed>,
+    pub postponed: PostponedList,
     pub(crate) reference: crate::syntax::Syntax,
     defeq_context: Option<DefEqContext>,
     pub depth: u32,
@@ -1627,13 +1705,15 @@ pub struct Meta {
     /// The base trail length of the last `goto`, and the chain of snapshots the state is made of (root first, as
     /// `goto` replayed them or `adopt_snapshot` took them), each with the trail length right after it; levels are
     /// dropped when the trail is restored below them.
-    snap_path: (usize, Vec<(Rc<Snap>, usize)>),
+    snap_path: (usize, Vec<(Snap, usize)>),
     /// The held points the trail keeps, by their trail length: when a restore leaves one, it becomes a branch.
     points: Vec<(usize, std::rc::Weak<Point>)>,
     /// The metavariables and universe metavariables a restore undid: made after its save point.
     pub undone: (Undone, Undone),
     /// Changes whenever an assignment is made or undone (not when one is replaced by an equivalent one).
     assign_epoch: u64,
+    /// Value of `assign_epoch` at the most recent universe-level metavariable change (assign, undo, reset, adopt).
+    last_lassign_change: u64,
     /// Identity of the current metavariable state (parallel to `trail`, length `trail.len() + 1`):
     /// every state-changing trail push gets a fresh monotonic ID, and restoring the trail restores
     /// the exact prior state ID so caches survive failed speculative checkpoints.
@@ -1724,6 +1804,11 @@ pub struct Meta {
     found: Found,
     /// Direct-mapped hits for the current declaration's dependency set.
     recent_finds: [std::cell::Cell<Name>; 256],
+    /// 256-slot L1-resident cache for `seen_form::<false>`: `(name, gen, packed_result)`.
+    /// Validated in O(1) against `(env.revision, env.len, env.kernel_only_len, modules.seen_stamp, visible_id, view_flags)`.
+    pub(super) seen_cache_stamp: std::cell::Cell<(usize, usize, usize, u64, u64, u8)>,
+    pub(super) seen_cache_gen: std::cell::Cell<u32>,
+    pub(super) seen_cache: [std::cell::Cell<(u32, u32, u32)>; 256],
     /// While positive, an instance search is running; `searched_hidden` notes a lookup of the hidden target in it.
     pub searching: u32,
     pub searched_hidden: std::cell::Cell<bool>,
@@ -1861,7 +1946,7 @@ impl Meta {
             lassign: Vec::new(),
             trail: Vec::new(),
             diagnostic_versions: Default::default(),
-            postponed: Vec::new(),
+            postponed: PostponedList::default(),
             reference: crate::syntax::Syntax::missing(),
             defeq_context: None,
             depth: 0,
@@ -1916,6 +2001,7 @@ impl Meta {
             points: Vec::new(),
             undone: Default::default(),
             assign_epoch,
+            last_lassign_change: assign_epoch,
             state_ids: vec![1],
             next_state_id: 1,
             // These integer tables also use epoch zero for empty entries.
@@ -1963,6 +2049,9 @@ impl Meta {
             memo_pool: mpool::MemoPool::default(),
             found: Default::default(),
             recent_finds: [const { std::cell::Cell::new(Name::ANON) }; 256],
+            seen_cache_stamp: std::cell::Cell::new((usize::MAX, 0, 0, 0, 0, 0)),
+            seen_cache_gen: std::cell::Cell::new(0),
+            seen_cache: [const { std::cell::Cell::new((0, 0, 0)) }; 256],
             searching: 0,
             searched_hidden: Default::default(),
             environment_limit: usize::MAX,
@@ -1995,6 +2084,7 @@ impl Meta {
         crate::shared::clear_map(&mut self.dassign);
         crate::shared::clear_vec(&mut self.lmvars);
         crate::shared::clear_vec(&mut self.lassign);
+        self.last_lassign_change = self.assign_epoch + 1;
         crate::shared::clear_vec(&mut self.trail);
         crate::shared::clear_vec(&mut self.state_ids);
         self.next_state_id += 1;
@@ -2008,7 +2098,7 @@ impl Meta {
         self.undo_epoch += 1;
         self.undo_floors.clear();
         self.undo_floors.push((self.undo_epoch, 0));
-        crate::shared::clear_vec(&mut self.postponed);
+        self.postponed.clear();
         self.depth = 0;
         self.native_mctx_scopes.clear();
         self.allow_level_assign = false;
@@ -2044,7 +2134,7 @@ impl Meta {
         self.checkpoint_tables.take();
         self.opts = self.project_opts;
         self.lctx = Ctx(0);
-        crate::shared::clear_vec(&mut self.postponed);
+        self.postponed.clear();
         self.depth = 0;
         self.native_mctx_scopes.clear();
         self.allow_level_assign = false;
@@ -2530,7 +2620,8 @@ impl Meta {
     /// Read an open term produced in another local context using this context's
     /// declarations for the same Lean free variables. Unrelated variables stay free.
     pub(crate) fn fvars_in_context(&mut self, ctx: Ctx, e: Expr) -> Expr {
-        if self.st.fvar_alias.is_empty() || !self.st.has_fvar(e) || ctx == UNDECLARED || ctx.0 == 0 {
+        let alias_len = self.st.fvar_alias.len();
+        if alias_len == 0 || !self.st.has_fvar(e) || ctx == UNDECLARED || ctx.0 == 0 {
             return e;
         }
         let alias_count = self.st.fvar_alias.len();
@@ -3002,6 +3093,7 @@ impl Meta {
         let old = std::mem::replace(&mut self.lmvars[m as usize].depth, depth);
         self.push_trail(Undo::LRedeclare(m, old), true);
         self.assign_epoch += 1;
+        self.last_lassign_change = self.assign_epoch;
         self.undo_epoch += 1;
         self.mark_l(m);
     }
@@ -3050,6 +3142,7 @@ impl Meta {
         if old == value { return; }
         if old.is_some() { self.undo_epoch += 1; }
         self.assign_epoch += 1;
+        self.last_lassign_change = self.assign_epoch;
         self.lassign[m as usize] = value;
         self.push_trail(Undo::LAssign(m, old), true);
         self.mark_l(m);
@@ -3138,10 +3231,11 @@ impl Meta {
             && self.mvars.len() == s.mvars as usize
             && self.lmvars.len() == s.lmvars as usize
             && self.user_names.ptr_eq(&s.user_names)
-            && self.postponed.len() == s.postponed.len()
-            && self.postponed.iter().zip(&s.postponed).all(|(a, b)| {
+            && (self.postponed.ptr_eq(&s.postponed)
+                || (self.postponed.len() == s.postponed.len()
+                    && self.postponed.iter().zip(s.postponed.iter()).all(|(a, b)| {
                 a.lhs == b.lhs && a.rhs == b.rhs && Rc::ptr_eq(&a.origin, &b.origin)
-            })
+            })))
     }
     /// Return to the state of `p`: restore the point it extends that the trail keeps and replay the entries since.
     /// Whether it replayed any: the trail then keeps the state, but not `p` itself.
@@ -3194,8 +3288,14 @@ impl Meta {
     }
     /// Undo what happened since `s` was saved, the metavariables made since included (`undone`).
     pub fn restore(&mut self, s: Saved) {
-        self.undone.0.undo(s.mvars, self.mvars.len() as u32);
-        self.undone.1.undo(s.lmvars, self.lmvars.len() as u32);
+        let ml = self.mvars.len() as u32;
+        if s.mvars < ml {
+            self.undone.0.undo(s.mvars, ml);
+        }
+        let ll = self.lmvars.len() as u32;
+        if s.lmvars < ll {
+            self.undone.1.undo(s.lmvars, ll);
+        }
         self.go_to_trail(s);
     }
     pub(crate) fn restore_preserving_zeta(&mut self, s: Saved) {
@@ -3221,7 +3321,104 @@ impl Meta {
         }
         self.restore_trail(s);
     }
+    /// Unwind `self.trail` down to `target` without replacing `user_names`, `postponed`, or `refused_exponents`
+    /// (used by [`Meta::goto`], which installs the target snapshot's `postponed` and `user_names` right after).
+    fn restore_trail_only(&mut self, target: usize) {
+        if self.trail.len() == target {
+            return;
+        }
+        if self.snap_path.0 > target {
+            self.snap_path.1.clear();
+        } else {
+            let keep = self.snap_path.1.partition_point(|(_, m)| *m <= target);
+            self.snap_path.1.truncate(keep);
+        }
+        if self.trail.len() > target {
+            self.assign_epoch += 1;
+            self.undo_epoch += 1;
+            while self.undo_floors.last().is_some_and(|&(_, t)| t >= target) { self.undo_floors.pop(); }
+            self.undo_floors.push((self.undo_epoch, target));
+        }
+        let mut zeta_undone = false;
+        let mut diagnostic_rollback = self.diagnostic_versions.rollback(target);
+        while self.trail.len() > target {
+            let undo = self.trail.pop().unwrap();
+            if let Some(rollback) = &mut diagnostic_rollback { rollback.record(self, &undo); }
+            match undo {
+                Undo::Zeta(id, x) => {
+                    if let Some(t) = &mut self.zeta_tracked && t.id == id {
+                        zeta_undone |= t.fvars.remove(&x);
+                    }
+                }
+                Undo::Assign(m) => {
+                    self.massign[m as usize] = None;
+                    self.mark_m(m);
+                }
+                Undo::LAssign(m, old) => {
+                    self.lassign[m as usize] = old;
+                    self.last_lassign_change = self.assign_epoch;
+                    self.mark_l(m);
+                }
+                Undo::Delayed(m, old) => {
+                    if let Some(old) = old { self.dassign.insert(m, *old); } else { self.dassign.remove(&m); }
+                    self.mark_m(m);
+                }
+                Undo::UserName(m, name) => {
+                    self.mvars[m as usize].user_name = name;
+                    self.mark_m(m);
+                }
+                Undo::Kind(m, k) => {
+                    self.mvars[m as usize].kind = k;
+                    self.mark_m(m);
+                }
+                Undo::Reassign(m, v) | Undo::SetAssignment(m, v) => {
+                    self.massign[m as usize] = Some(v);
+                    self.mark_m(m);
+                }
+                Undo::LReassign(m, l) => {
+                    self.lassign[m as usize] = Some(l);
+                    self.last_lassign_change = self.assign_epoch;
+                    self.mark_l(m);
+                }
+                Undo::Redeclare(m, d) => {
+                    self.mvars[m as usize] = *d;
+                    self.mark_m(m);
+                }
+                Undo::LRedeclare(m, depth) => {
+                    self.lmvars[m as usize].depth = depth;
+                    self.last_lassign_change = self.assign_epoch;
+                    self.mark_l(m);
+                }
+            }
+        }
+        self.state_ids.truncate(self.trail.len() + 1);
+        if let Some(rollback) = diagnostic_rollback {
+            rollback.finish(&mut self.diagnostic_versions, self.trail.len());
+        }
+        if zeta_undone {
+            self.view_epoch += 1;
+            self.caches.whnf.clear();
+            self.caches.diagnostic_whnf.clear();
+            self.caches.unfold.clear();
+            self.caches.matcher.clear();
+            self.caches.clear_defeq_per_call();
+            self.caches.binding.clear();
+            self.whnf_memo.clear();
+        }
+    }
     fn restore_trail(&mut self, s: Saved) {
+        if self.trail.len() == s.trail {
+            if !self.postponed.ptr_eq(&s.postponed) {
+                self.postponed = s.postponed;
+            }
+            if !self.user_names.ptr_eq(&s.user_names) {
+                self.user_names = s.user_names;
+            }
+            if let Some(n) = s.exponents {
+                self.refused_exponents.truncate(n);
+            }
+            return;
+        }
         if self.snap_path.0 > s.trail {
             self.snap_path.1.clear();
         } else {
@@ -3254,6 +3451,7 @@ impl Meta {
                 }
                 Undo::LAssign(m, old) => {
                     self.lassign[m as usize] = old;
+                    self.last_lassign_change = self.assign_epoch;
                     self.mark_l(m);
                 }
                 Undo::Delayed(m, old) => {
@@ -3274,6 +3472,7 @@ impl Meta {
                 }
                 Undo::LReassign(m, l) => {
                     self.lassign[m as usize] = Some(l);
+                    self.last_lassign_change = self.assign_epoch;
                     self.mark_l(m);
                 }
                 Undo::Redeclare(m, d) => {
@@ -3282,6 +3481,7 @@ impl Meta {
                 }
                 Undo::LRedeclare(m, depth) => {
                     self.lmvars[m as usize].depth = depth;
+                    self.last_lassign_change = self.assign_epoch;
                     self.mark_l(m);
                 }
             }
@@ -3328,23 +3528,23 @@ impl Meta {
     }
     /// The state of the declaration before any assignment, which every later state extends.
     pub fn origin(&self) -> Saved {
-        Saved { trail: 0, user_names: Default::default(), postponed: Vec::new(), undo: 0, mvars: 0, lmvars: 0, exponents: None }
+        Saved { trail: 0, user_names: Default::default(), postponed: PostponedList::default(), undo: 0, mvars: 0, lmvars: 0, exponents: None }
     }
     /// Take `snap`, just returned by `snapshot(base)`, as the state's last level: the state is `base` extended by
     /// it, so that the next `snapshot` is a delta on it and a `goto` to it or past it replays nothing it holds.
     pub fn adopt_snapshot(&mut self, base: &Saved, snap: &Snap) {
-        if self.snap_path.0 == base.trail && self.snap_path.1.last().is_some_and(|(l, _)| Rc::ptr_eq(&l.entries, &snap.entries)) { return; }
-        let d = snap.depth as usize;
-        let on_path = match &snap.parent {
+        if self.snap_path.0 == base.trail && self.snap_path.1.last().is_some_and(|(l, _)| Rc::ptr_eq(&l.0.entries, &snap.0.entries)) { return; }
+        let d = snap.0.depth as usize;
+        let on_path = match &snap.0.parent {
             None => true,
-            Some(p) => self.snap_path.0 == base.trail && self.snap_path.1.len() == d && Rc::ptr_eq(&self.snap_path.1[d - 1].0.entries, &p.entries),
+            Some(p) => self.snap_path.0 == base.trail && self.snap_path.1.len() == d && Rc::ptr_eq(&self.snap_path.1[d - 1].0.0.entries, &p.0.entries),
         };
         if !on_path {
             self.snap_path.1.clear();
             return;
         }
-        if snap.parent.is_none() { self.snap_path = (base.trail, Vec::new()); }
-        self.snap_path.1.push((Rc::new(snap.clone()), self.trail.len()));
+        if snap.0.parent.is_none() { self.snap_path = (base.trail, Vec::new()); }
+        self.snap_path.1.push((snap.clone(), self.trail.len()));
     }
     /// The registers of a task that starts now: the settings of the running one, whose caches it shares, outside the
     /// native scopes running (zeta tracking, a custom unfolding predicate on the running caller's objects).
@@ -3430,28 +3630,32 @@ impl Meta {
             && let Some((parent, end)) = self.snap_path.1.last()
         {
             // Nothing since the level: the level itself.
-            if self.trail.len() == *end && self.postponed.is_empty() && parent.postponed.is_empty()
-                && self.user_names.ptr_eq(&parent.user_names)
+            if self.trail.len() == *end && self.postponed.is_empty() && parent.0.postponed.is_empty()
+                && self.user_names.ptr_eq(&parent.0.user_names)
             {
-                return Snap { undone: self.undone_spans(base), ..(**parent).clone() };
+                let undone = self.undone_spans(base);
+                if undone == parent.0.undone {
+                    return parent.clone();
+                }
+                return Snap(Rc::new(SnapData { undone, ..(*parent.0).clone() }));
             }
-            return Snap {
+            return Snap(Rc::new(SnapData {
                 user_names: self.user_names.clone(),
                 entries: Rc::new(self.snap_entries(*end)),
-                depth: parent.depth + 1,
+                depth: parent.0.depth + 1,
                 parent: Some(parent.clone()),
                 postponed: self.postponed.clone(),
                 undone: self.undone_spans(base),
-            };
+            }));
         }
-        Snap {
+        Snap(Rc::new(SnapData {
             user_names: self.user_names.clone(),
             entries: Rc::new(self.snap_entries(base.trail)),
             depth: 0,
             parent: None,
             postponed: self.postponed.clone(),
             undone: self.undone_spans(base),
-        }
+        }))
     }
     /// Which metavariables and universe metavariables made since `base` are undone now.
     fn undone_spans(&self, base: &Saved) -> (UndoneSpan, UndoneSpan) {
@@ -3462,36 +3666,46 @@ impl Meta {
         // The levels the state already holds since the last `goto` (a level determines its ancestors) need no
         // replay; collect the others, deepest first.
         let path_valid = self.snap_path.0 == base.trail;
-        let top = Rc::new(snap.clone());
-        let mut chain: smallvec::SmallVec<[Rc<Snap>; 16]> = smallvec::SmallVec::new();
+        let mut chain: smallvec::SmallVec<[&Snap; 16]> = smallvec::SmallVec::new();
         let mut k = 0;
-        let mut cur = Some(top);
+        let mut cur = Some(snap);
         while let Some(s) = cur {
-            let d = s.depth as usize;
-            if path_valid && d < self.snap_path.1.len() && Rc::ptr_eq(&self.snap_path.1[d].0.entries, &s.entries) {
+            let d = s.0.depth as usize;
+            if path_valid && d < self.snap_path.1.len() && Rc::ptr_eq(&self.snap_path.1[d].0.0.entries, &s.0.entries) {
                 k = d + 1;
                 break;
             }
-            cur = s.parent.clone();
+            cur = s.0.parent.as_ref();
             chain.push(s);
         }
         let trail = if k == 0 { base.trail } else { self.snap_path.1[k - 1].1 };
-        self.go_to_trail(Saved { trail, user_names: base.user_names.clone(), postponed: base.postponed.clone(), undo: base.undo, mvars: base.mvars, lmvars: base.lmvars, exponents: None });
+        if self.trail.len() != trail {
+            if self.points.last().is_some_and(|&(t, _)| t > trail) {
+                self.go_to_trail(Saved { trail, user_names: base.user_names.clone(), postponed: base.postponed.clone(), undo: base.undo, mvars: base.mvars, lmvars: base.lmvars, exponents: None });
+            } else {
+                self.restore_trail_only(trail);
+            }
+        }
         if k == 0 {
-            self.snap_path = (base.trail, Vec::new());
-        } else {
+            self.snap_path.0 = base.trail;
+            self.snap_path.1.clear();
+        } else if self.snap_path.1.len() > k {
             self.snap_path.1.truncate(k);
         }
         for level in chain.into_iter().rev() {
-            for e in level.entries.iter() {
+            for e in level.0.entries.iter() {
                 self.replay(e);
             }
-            self.snap_path.1.push((level, self.trail.len()));
+            self.snap_path.1.push((level.clone(), self.trail.len()));
         }
-        self.postponed = snap.postponed.clone();
-        self.user_names = snap.user_names.clone();
-        self.undone.0.set_span(&snap.undone.0);
-        self.undone.1.set_span(&snap.undone.1);
+        if !self.postponed.ptr_eq(&snap.0.postponed) {
+            self.postponed = snap.0.postponed.clone();
+        }
+        if !self.user_names.ptr_eq(&snap.0.user_names) {
+            self.user_names = snap.0.user_names.clone();
+        }
+        self.undone.0.set_span(&snap.0.undone.0);
+        self.undone.1.set_span(&snap.0.undone.1);
     }
     fn replay(&mut self, e: &SnapEntry) {
         crate::units::unit(crate::units::Path::State);
@@ -3548,7 +3762,7 @@ impl Meta {
         self.postponed.push(Postponed::native(lhs, rhs, self.reference.clone(), self.defeq_context));
     }
     pub fn take_postponed(&mut self) -> Vec<Postponed> {
-        std::mem::take(&mut self.postponed)
+        self.postponed.take_vec()
     }
 
     // Universe levels.
@@ -4088,7 +4302,7 @@ impl Meta {
     }
     /// Start a fresh metavariable scope with read-only outer variables and no postponed levels.
     pub fn enter_depth_scope(&mut self) -> DepthScope {
-        let saved = Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.take_postponed(), undo: self.undo_epoch,
+        let saved = Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: std::mem::take(&mut self.postponed), undo: self.undo_epoch,
             mvars: self.mvars.len() as u32, lmvars: self.lmvars.len() as u32, exponents: None };
         let allow_level_assign = std::mem::replace(&mut self.allow_level_assign, false);
         self.next_native_mctx_scope += 1;

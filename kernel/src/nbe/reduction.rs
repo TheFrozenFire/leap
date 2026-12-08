@@ -213,10 +213,7 @@ impl ReductionCheckpoint {
             binding_hash(env.parent, env.value)
         });
         self.frame_ids.match_capacity(&s.frame_ids, |id| {
-            let f = self.envs[id.0 as usize];
-            let start = f.frame_start() as usize;
-            let end = start + f.presence.count_ones() as usize;
-            frame_hash(f.subst, f.presence, &s.frame_values[start..end])
+            env_frame_hash(&self.envs, &s.frame_values, id)
         });
         s.vals.truncate(self.vals.len());
         s.vals.copy_from_slice(&self.vals);
@@ -320,6 +317,8 @@ impl Engine<'_> {
                 let start = n.frame_start() as usize;
                 assert!(start <= s.frame_values.len());
                 assert!((n.len as usize) <= s.frame_values.len() - start);
+            } else if n.presence.is_power_of_two() {
+                assert!(value(n.value));
             } else {
                 let start = n.frame_start() as usize;
                 assert!(start <= s.frame_values.len());
@@ -474,14 +473,14 @@ impl Engine<'_> {
     /// New environments cannot hit the evaluation memo's pre-region rows.
     /// A collision forgets a successful evaluation. An exact key remains
     /// necessary for every hit; applications and environments still intern normally.
-    pub(super) fn scoped_eval(&mut self, env: EnvId, expr: Expr) -> Result<V> {
+    pub(super) fn scoped_eval(&mut self, env: EnvId, expr: Expr, p: PackedNode) -> Result<V> {
         let hash = pack(env.0, expr).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let i = (hash >> (64 - WINDOW_BITS)) as usize;
         let entry = self.trial_evals[i];
         if entry.env == env && entry.expr == expr {
             return Ok(entry.value);
         }
-        let value = self.guarded(|en| en.eval_compound(env, expr))?;
+        let value = self.guarded(|en| en.eval_compound(env, p))?;
         self.trial_evals[i] = Evaluation { env, expr, value };
         Ok(value)
     }
@@ -497,8 +496,9 @@ mod tests {
             let mut environment = Environment::new();
             let mut terms = Terms::new();
             let prop = terms.node(Node::Sort(0));
-            let bound = terms.node(Node::Bound(0));
-            let rhs = terms.node(Node::Let(prop, prop, bound));
+            let bound = terms.node(Node::Bound(1));
+            let inner = terms.node(Node::Let(prop, prop, bound));
+            let rhs = terms.node(Node::Let(prop, prop, inner));
             let name = environment.name("testReduction");
             environment
                 .insert(Decl {

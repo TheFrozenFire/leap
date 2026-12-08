@@ -235,7 +235,13 @@ pub(super) fn restore_artifact_from(
     let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
     let modules = meta.modules.as_ref().expect("the build's modules");
     let native = cx.artifacts.native(k, modules);
-    meta.with_live_kernel(|kernel| kernel.import_section(native.clone(), at.clone())).expect("checkpoint imports use the kernel")
+    meta.with_live_kernel(|kernel| {
+        if !super::recovery::in_lane() {
+            kernel.import_section_async(native.clone(), at.clone())
+        } else {
+            kernel.import_section(native.clone(), at.clone())
+        }
+    }).expect("checkpoint imports use the kernel")
         .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
     meta.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
     if meta.root_kernels.sources.partial_axioms.len() == prev_partial_axioms {
@@ -267,6 +273,7 @@ pub(super) fn restore_artifact_from(
         if warmed {
             cx.e.m.root_kernels.close();
         }
+        crate::elab::lean_meta::warm_restored_module_caches(&mut cx.e, module);
         crate::elab::lean_meta::on_zygote_restore(&cx.e, module, warmed);
     }
     Some([t1 - t0, t2 - t1, crate::instr::count_with_workers() - t2])
@@ -381,8 +388,10 @@ pub(super) struct Zygote<'a> {
     installed_count: usize,
     /// The modules whose processes' learned functions it took.
     learned: rustc_hash::FxHashSet<String>,
-    /// Process-independent `(encoded_name, computed)` union absorbed from lanes, persisted at build end.
-    persisted_learned: rustc_hash::FxHashMap<Vec<u8>, bool>,
+    /// Process-independent absorbed learned flags per encoded name: bit 0 = seen, bit 1 = computed, bit 2 = had addr.
+    persisted_learned: rustc_hash::FxHashMap<Vec<u8>, u8>,
+    /// Functions prepared since the last `release_ir_pages` sweep in `absorb_learned`.
+    prepared_since_ir_release: usize,
     /// The modules whose processes' parser reports it read.
     parser_reports: rustc_hash::FxHashSet<String>,
     /// The module each lane's process builds, the modules whose processes ended since [`Zygote::absorb`] took what
@@ -423,7 +432,7 @@ impl<'a> Zygote<'a> {
         let needs_verify = (0..n).map(|k| lane.is_published(k)).collect();
         let mut zygote = Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, root: lanes.root.clone(), restages: 0,
             simp_restages: 0, last_simp_file: None, inst_restages: 0, last_inst_file: None, installed_count: 0,
-            learned: Default::default(), persisted_learned: Default::default(), cache,
+            learned: Default::default(), persisted_learned: Default::default(), prepared_since_ir_release: 0, cache,
             uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), lane_module: vec![None; lanes.count],
             ended: Vec::new(), absorbed_directory: false, uncached_count: 0, install_stamp: (u64::MAX, 0), progress, reported: vec![false; n], needs_verify };
         zygote.restage_inst();
@@ -435,7 +444,7 @@ impl<'a> Zygote<'a> {
     pub(super) fn forget_in_lane(self) {
         let Zygote {
             cx: _, layout: _, stripe, lane, held: _, settled, trace, kernels: _, root, restages: _,
-            simp_restages: _, last_simp_file, inst_restages: _, last_inst_file, installed_count: _, learned, persisted_learned, parser_reports, cache: _,
+            simp_restages: _, last_simp_file, inst_restages: _, last_inst_file, installed_count: _, learned, persisted_learned, prepared_since_ir_release: _, parser_reports, cache: _,
             lane_module, ended, absorbed_directory: _, uncached_count: _, install_stamp: _, uncached, published, progress, reported, needs_verify,
         } = self;
         drop(trace);
@@ -601,8 +610,8 @@ impl<'a> Zygote<'a> {
         let mut restaged_heap = false;
         if installed {
             self.cx.e.m.st.ex.release_file_pages();
+            self.restage_kernel(remaining);
             if remaining > 1 {
-                self.restage_kernel();
                 restaged_heap |= self.restage_simp();
                 restaged_heap |= self.restage_inst();
             }
@@ -693,10 +702,11 @@ impl<'a> Zygote<'a> {
     /// Once the kernel sections its kernel worker replayed since its image pass [`restage_threshold`], replace the
     /// worker by one that maps an image of all it installed ([`crate::kernel::worker::BuildKernel::restage`]): the
     /// lanes forked after take their kernel workers from it. A restage that fails leaves the worker as it was.
-    fn restage_kernel(&mut self) {
+    fn restage_kernel(&mut self, remaining: usize) {
         let Some(kernel) = self.cx.e.m.kernel.as_mut() else { return };
+        let Some(threshold) = restage_threshold(remaining) else { return };
         let replayed = kernel.replayed_since_image();
-        if replayed < restage_threshold() { return; }
+        if replayed < threshold { return; }
         self.restages += 1;
         let image = self.root.join(format!("kernel-{}.image", self.restages));
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
@@ -744,12 +754,25 @@ impl<'a> Zygote<'a> {
         }
         if modules.is_empty() { return; }
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-        for (name, _, computed) in &learned {
-            let entry = self.persisted_learned.entry(name.clone()).or_insert(false);
-            *entry |= *computed;
+        let mut fresh_learned = Vec::new();
+        for (name, addr, computed) in learned {
+            let need = 1u8 | if computed { 2 } else { 0 } | if addr != 0 { 4 } else { 0 };
+            let eff_computed = if let Some(flags) = self.persisted_learned.get_mut(name.as_slice()) {
+                if (*flags & need) == need {
+                    continue;
+                }
+                *flags |= need;
+                (*flags & 2) != 0
+            } else {
+                self.persisted_learned.insert(name.clone(), need);
+                computed
+            };
+            fresh_learned.push((name, addr, eff_computed));
         }
-        let (added, prepared, resolved) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &learned, &slots);
-        if prepared > 0 {
+        let (added, prepared, resolved) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &fresh_learned, &slots);
+        self.prepared_since_ir_release += prepared;
+        if self.prepared_since_ir_release >= 64 {
+            self.prepared_since_ir_release = 0;
             crate::elab::lean_meta::release_ir_pages(&mut self.cx.e);
         }
         let unit = serde_json::json!({"unit": format!("learned-{}", self.learned.len()), "module": null, "stage": "restore",
@@ -858,7 +881,7 @@ impl<'a> Zygote<'a> {
     /// over the same dependency set pre-resolves them before its first fork.
     pub(super) fn save_persisted_learned(&self, set_key: &str) {
         if self.persisted_learned.is_empty() { return; }
-        let rows: Vec<(Vec<u8>, bool)> = self.persisted_learned.iter().map(|(n, &c)| (n.clone(), c)).collect();
+        let rows: Vec<(Vec<u8>, bool)> = self.persisted_learned.iter().map(|(n, &f)| (n.clone(), (f & 2) != 0)).collect();
         crate::elab::lean_meta::merge_persisted_learned(set_key, &rows);
     }
 
@@ -931,6 +954,15 @@ impl<'a> Zygote<'a> {
     /// `lane`'s next process: the abstract socket the session listens on and its endpoint; none when the build has no
     /// kernel.
     pub(super) fn fork_kernel(&mut self, lane: usize) -> Option<(String, crate::kernel::worker::EndpointId)> {
+        if self.cx.e.m.kernel.as_ref().is_some_and(|k| k.has_pending_imports()) {
+            let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+            self.cx.e.m.with_live_kernel(|kernel| kernel.finish())?
+                .unwrap_or_else(|e| panic!("draining pipelined kernel imports before fork: {e}"));
+            let unit = serde_json::json!({"unit": format!("kernel-import-{}", self.kernels), "module": null, "stage": "restore",
+                "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
+                "after": [], "resource": "zygote"});
+            std::io::Write::write_all(&mut self.trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+        }
         self.kernels += 1;
         let name = format!("leap-kernel-{}-{lane}-{}", std::process::id(), self.kernels);
         let session = self.cx.e.m.with_live_kernel(|kernel| kernel.fork(&name))?
@@ -1446,9 +1478,15 @@ pub(super) fn save_parser_report(dir: &Path, module: &str, report: &str) {
 
 /// The bytes of kernel sections a zygote's kernel worker replays before it restages ([`Zygote::restage_kernel`]):
 /// `LEAP_KERNEL_RESTAGE_BYTES`, which `bench/restage-check.sh` and the fixture build tests set small to restage every few
-/// modules, or by default 32 MiB.
-fn restage_threshold() -> u64 {
-    std::env::var("LEAP_KERNEL_RESTAGE_BYTES").map_or(32 << 20, |v| v.parse().expect("LEAP_KERNEL_RESTAGE_BYTES is a number of bytes"))
+/// modules, or by default 32 MiB when more than one module remains unpublished.
+fn restage_threshold(remaining: usize) -> Option<u64> {
+    if let Ok(v) = std::env::var("LEAP_KERNEL_RESTAGE_BYTES") {
+        Some(v.parse().expect("LEAP_KERNEL_RESTAGE_BYTES is a number of bytes"))
+    } else if remaining > 1 {
+        Some(32 << 20)
+    } else {
+        None
+    }
 }
 
 /// The number of in-memory simp theorems the zygote accumulates before restaging them to a flat mapped file

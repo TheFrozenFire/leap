@@ -28,7 +28,53 @@ impl Meta {
     /// Which constant named `n` the current declaration sees (with `--module-env`, as a build of its module does: maybe
     /// none, or its axiom form) and whether as its axiom form, without decoding it or noting the lookup as `find` does;
     /// a decision that needs the constant's kind reads it from its record.
+    #[inline]
     pub(crate) fn seen_form<const KERNEL: bool>(&self, n: Name) -> Option<(usize, bool)> {
+        if !KERNEL {
+            let stamp = (
+                self.env.revision(),
+                self.env.len(),
+                self.env.kernel_only_len(),
+                self.modules.as_ref().map_or(0, |m| m.seen_stamp()),
+                self.visible_constants.as_ref().map_or(0, |v| v.unique_id()),
+                (self.exported_lookup as u8) | ((self.view as u8) << 1),
+            );
+            let mut epoch = self.seen_cache_gen.get();
+            if self.seen_cache_stamp.get() != stamp {
+                self.seen_cache_stamp.set(stamp);
+                epoch = epoch.wrapping_add(1);
+                if epoch == 0 {
+                    for slot in &self.seen_cache { slot.set((0, 0, 0)); }
+                    epoch = 1;
+                }
+                self.seen_cache_gen.set(epoch);
+            }
+            let slot = &self.seen_cache[(n.0 & 255) as usize];
+            let (k, g, packed) = slot.get();
+            if k == n.0 && g == epoch {
+                return if packed == u32::MAX {
+                    None
+                } else {
+                    Some(((packed >> 1) as usize, (packed & 1) != 0))
+                };
+            }
+            let res = self.seen_form_slow::<false>(n);
+            match res {
+                Some((i, axiom)) if i < (1 << 31) => {
+                    slot.set((n.0, epoch, ((i as u32) << 1) | (axiom as u32)));
+                }
+                None => {
+                    slot.set((n.0, epoch, u32::MAX));
+                }
+                _ => {}
+            }
+            return res;
+        }
+        self.seen_form_slow::<KERNEL>(n)
+    }
+
+    #[inline(never)]
+    fn seen_form_slow<const KERNEL: bool>(&self, n: Name) -> Option<(usize, bool)> {
         let i = self.env.index_of(n)?;
         if self.is_kernel_only(i) {
             return KERNEL.then_some((i, false));

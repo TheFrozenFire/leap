@@ -1671,10 +1671,12 @@ impl Core for Meta {
         self.retry_postponed_cfg(may_postpone)
     }
     fn postponed_levels(&self) -> &[crate::meta::Postponed] {
-        &self.postponed
+        self.postponed.as_slice()
     }
     fn replace_postponed_levels(&mut self, levels: Vec<crate::meta::Postponed>) -> Vec<crate::meta::Postponed> {
-        std::mem::replace(&mut self.postponed, levels)
+        let old = self.postponed.take_vec();
+        self.postponed = crate::meta::PostponedList::from_vec(levels);
+        old
     }
 
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T {

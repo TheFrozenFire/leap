@@ -615,11 +615,28 @@ pub(crate) struct Storage {
 /// Mutable hints store a 32-bit fingerprint and the newest node ID. Only
 /// collisions need a link to an older candidate. The image's hints are its
 /// index, read in place and shared by every fork.
-#[derive(Default)]
 pub(crate) struct TermHints {
     pub(crate) packed: Option<Arc<crate::hint_index::HintIndex>>,
     pub(crate) heads: Interner<u32>,
     pub(crate) previous: Interner<u32>,
+    /// Conservative lower bound on every node ID currently stored in `heads` or `previous`
+    /// (`u32::MAX` when both are known empty). When an unleased owner rewinds to `cp <= min_id`,
+    /// every mutable hint belongs to a rewound node and can be dropped in O(1).
+    min_id: u32,
+    /// True on forked copies (`fork` / `fork_leased`), whose `heads`/`previous` share a base.
+    private: bool,
+}
+
+impl Default for TermHints {
+    fn default() -> Self {
+        Self {
+            packed: None,
+            heads: Interner::default(),
+            previous: Interner::default(),
+            min_id: u32::MAX,
+            private: false,
+        }
+    }
 }
 
 impl TermHints {
@@ -628,10 +645,31 @@ impl TermHints {
     }
 
     fn insert(&mut self, tag: u32, id: u32) {
+        if id < self.min_id {
+            self.min_id = id;
+        }
         if let Some(&older) = self.heads.get(&tag) {
             self.previous.insert(id, older);
         }
         self.heads.insert(tag, id);
+    }
+
+    /// Clear all mutable hints in O(1) when this is an unleased owner and every entry in
+    /// `heads`/`previous` has `id >= cp_packed` (preserving any immutable `packed` index).
+    fn clear_all_if_above(&mut self, cp_packed: usize) -> bool {
+        if self.private
+            || self.heads.leased()
+            || self.previous.leased()
+            || (self.min_id as usize) < cp_packed
+        {
+            return false;
+        }
+        if self.min_id != u32::MAX {
+            self.heads = Interner::default();
+            self.previous = Interner::default();
+            self.min_id = u32::MAX;
+        }
+        true
     }
 
     /// Rewind visits removed nodes newest first, including unhinted imports.
@@ -653,13 +691,24 @@ impl TermHints {
             packed: self.packed.clone(),
             heads: self.heads.fork(),
             previous: self.previous.fork(),
+            min_id: self.min_id,
+            private: true,
         }
     }
 
     fn fork_leased(&mut self) -> (Self, HintsLease) {
         let (heads, heads_lease) = self.heads.fork_leased();
         let (previous, previous_lease) = self.previous.fork_leased();
-        (Self { packed: self.packed.clone(), heads, previous }, HintsLease { heads: heads_lease, previous: previous_lease })
+        (
+            Self {
+                packed: self.packed.clone(),
+                heads,
+                previous,
+                min_id: self.min_id,
+                private: true,
+            },
+            HintsLease { heads: heads_lease, previous: previous_lease },
+        )
     }
 
     fn retire(&mut self, lease: HintsLease) {
@@ -1701,6 +1750,7 @@ impl Storage {
 
     /// Append an imported application or binder whose children are stored,
     /// with the metadata `import` computes for it.
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn import_compound(&mut self, n: Node) -> u32 {
         let (kind, a, b, binder) = match n {
@@ -1709,51 +1759,114 @@ impl Storage {
             Node::Pi(a, b) => (PackedKind::Pi, a, b, true),
             _ => unreachable!("import_compound of a leaf"),
         };
+        self.import_binary(kind, a, b, binder)
+    }
+
+    /// Append an imported binary compound node (`App`, `Lam`, `Pi`) directly
+    /// without constructing a `Node` enum or copying child `PackedNode`s by value.
+    #[inline(always)]
+    pub(crate) fn import_binary(&mut self, kind: PackedKind, a: u32, b: u32, binder: bool) -> u32 {
         let tail = self.packed.unfrozen_tail();
-        let (pa, pb) = if !tail.is_empty() {
-            (tail[a as usize], tail[b as usize])
+        let (pa, pb): (&PackedNode, &PackedNode) = if !tail.is_empty() {
+            (&tail[a as usize], &tail[b as usize])
         } else {
-            (self.packed[a as usize], self.packed[b as usize])
+            (&self.packed[a as usize], &self.packed[b as usize])
         };
+        let (pa_u, pb_u) = (pa.u, pb.u);
+        let (pa_rng, pb_rng) = (pa.rng, pb.rng);
+        let (pa_flags, pb_flags) = (pa.flags, pb.flags);
         // Fast path 1: `(u & WIDE_BIT) == 0` implies `rng < u16::MAX` and an inline 31-bit mask.
-        if ((pa.u | pb.u) & WIDE_BIT) == 0 {
-            let right_mask = if binder { pb.u >> 1 } else { pb.u };
-            let right_bound = pb.rng.saturating_sub(u16::from(binder));
-            let rng = pa.rng.max(right_bound);
-            let u = pa.u | right_mask;
-            let flags = (pa.flags | pb.flags) & FLAG_POLY;
+        if ((pa_u | pb_u) & WIDE_BIT) == 0 {
+            let right_mask = if binder { pb_u >> 1 } else { pb_u };
+            let right_bound = pb_rng.saturating_sub(u16::from(binder));
+            let rng = pa_rng.max(right_bound);
+            let u = pa_u | right_mask;
+            let flags = (pa_flags | pb_flags) & FLAG_POLY;
             let index = next_index(self.packed.len()).expect("expression store exhausted");
             self.packed.push(PackedNode { a, b, u, kind, flags, rng });
             return index;
         }
         // Fast path 2: either child is `U_ALL` with `rng < u16::MAX` (and the other is inline or `U_ALL`),
         // so the combined mask is `U_ALL` and `rng < u16::MAX`.
-        if pa.rng < u16::MAX
-            && pb.rng < u16::MAX
-            && ((pa.u & WIDE_BIT) == 0 || pa.u == U_ALL)
-            && ((pb.u & WIDE_BIT) == 0 || pb.u == U_ALL)
+        if pa_rng < u16::MAX
+            && pb_rng < u16::MAX
+            && ((pa_u & WIDE_BIT) == 0 || pa_u == U_ALL)
+            && ((pb_u & WIDE_BIT) == 0 || pb_u == U_ALL)
         {
-            let right_bound = pb.rng.saturating_sub(u16::from(binder));
-            let rng = pa.rng.max(right_bound);
-            let flags = (pa.flags | pb.flags) & FLAG_POLY;
+            let right_bound = pb_rng.saturating_sub(u16::from(binder));
+            let rng = pa_rng.max(right_bound);
+            let flags = (pa_flags | pb_flags) & FLAG_POLY;
             let index = next_index(self.packed.len()).expect("expression store exhausted");
             self.packed.push(PackedNode { a, b, u: U_ALL, kind, flags, rng });
             return index;
         }
-        self.import_compound_slow(n, a, b, pa, pb, binder)
+        let pa = *pa;
+        let pb = *pb;
+        self.import_compound_slow(kind, a, b, pa, pb, binder)
     }
 
     #[cold]
     #[inline(never)]
     fn import_compound_slow(
         &mut self,
-        n: Node,
+        kind: PackedKind,
         a: u32,
         b: u32,
         pa: PackedNode,
         pb: PackedNode,
         binder: bool,
     ) -> u32 {
+        // Wide-mask fast path: both children have `rng < u16::MAX` and `free == 0`.
+        // Combines two 64-bit masks directly without `meta_slow` / `pack_and_push`,
+        // and reuses an existing immutable `wide_masks` entry when the combined mask
+        // equals either child's wide mask.
+        if pa.rng < u16::MAX && pb.rng < u16::MAX && (pa.flags | pb.flags) <= FLAG_POLY {
+            let u = if pa.u == U_ALL || pb.u == U_ALL {
+                U_ALL
+            } else {
+                let wide = self.wide_masks.unfrozen_tail();
+                let ma = if (pa.u & WIDE_BIT) == 0 {
+                    u64::from(pa.u)
+                } else {
+                    let idx = (pa.u & !WIDE_BIT) as usize;
+                    if !wide.is_empty() { wide[idx] } else { self.wide_masks[idx] }
+                };
+                let mb = if (pb.u & WIDE_BIT) == 0 {
+                    u64::from(pb.u)
+                } else {
+                    let idx = (pb.u & !WIDE_BIT) as usize;
+                    if !wide.is_empty() { wide[idx] } else { self.wide_masks[idx] }
+                };
+                let combined = ma | if binder { mb >> 1 } else { mb };
+                if combined < (1u64 << 31) {
+                    combined as u32
+                } else if combined == ALL_VARIABLES {
+                    U_ALL
+                } else if combined == ma && (pa.u & WIDE_BIT) != 0 {
+                    pa.u
+                } else if combined == mb && (pb.u & WIDE_BIT) != 0 {
+                    pb.u
+                } else {
+                    let wide_idx = u32::try_from(self.wide_masks.len())
+                        .expect("expression store exhausted");
+                    assert!(wide_idx < WIDE_BIT - 1, "expression store exhausted");
+                    self.wide_masks.push(combined);
+                    WIDE_BIT | wide_idx
+                }
+            };
+            let right_bound = pb.rng.saturating_sub(u16::from(binder));
+            let rng = pa.rng.max(right_bound);
+            let flags = (pa.flags | pb.flags) & FLAG_POLY;
+            let index = next_index(self.packed.len()).expect("expression store exhausted");
+            self.packed.push(PackedNode { a, b, u, kind, flags, rng });
+            return index;
+        }
+        let n = match kind {
+            PackedKind::App => Node::App(a, b),
+            PackedKind::Lam => Node::Lam(a, b),
+            PackedKind::Pi => Node::Pi(a, b),
+            _ => unreachable!("import_compound_slow of a leaf"),
+        };
         let meta = self
             .meta_from_packed(a, pa)
             .combine(self.meta_from_packed(b, pb), binder, 0);
@@ -2119,6 +2232,10 @@ impl Storage {
                     combined as u32
                 } else if combined == ALL_VARIABLES {
                     U_ALL
+                } else if combined == ma && (pa.u & WIDE_BIT) != 0 {
+                    pa.u
+                } else if combined == mb && (pb.u & WIDE_BIT) != 0 {
+                    pb.u
                 } else {
                     let Some(index) = next_index(self.packed.len()) else {
                         return Some(None);
@@ -2422,6 +2539,67 @@ impl Storage {
             );
         self.node(node, leaf, hints)
     }
+    /// Import a constant leaf directly from a universe-level slice, avoiding
+    /// temporary `Vec<Level>` allocation on the unhinted one-shot CLI fast path.
+    pub(crate) fn import_const(
+        &mut self,
+        name: u32,
+        us: &[u32],
+        levels: &Arena<crate::level_ast::Univ>,
+        use_hints: bool,
+    ) -> Option<u32> {
+        if use_hints {
+            return self.import(
+                Node::Const(name, crate::expr_ast::UniverseArgs::new(us.to_vec())),
+                levels,
+                true,
+            );
+        }
+        let levels_len = levels.len();
+        let mut poly = false;
+        let mut i = 0usize;
+        while i < us.len() {
+            let l = us[i];
+            if l as usize >= levels_len {
+                return None;
+            }
+            if !poly && !crate::verified_level_scope::allowed(levels, l, &[]) {
+                poly = true;
+            }
+            i += 1;
+        }
+        let index = next_index(self.packed.len())?;
+        let b = if us.is_empty() {
+            0
+        } else if us.len() == 1 && us[0] < WIDE_BIT {
+            WIDE_BIT | us[0]
+        } else {
+            let _len_u32 = u32::try_from(us.len()).ok()?;
+            let off = self.level_args.len();
+            let end = off.checked_add(1)?.checked_add(us.len())?;
+            if end > (WIDE_BIT as usize - 1) {
+                return None;
+            }
+            let b = u32::try_from(off + 1).ok()?;
+            self.level_args.push(us.len() as u32);
+            let mut j = 0usize;
+            while j < us.len() {
+                self.level_args.push(us[j]);
+                j += 1;
+            }
+            b
+        };
+        let flags = PackedNode::pack_flags(poly, 0);
+        self.packed.push(PackedNode {
+            a: name,
+            b,
+            u: 0,
+            kind: PackedKind::Const,
+            flags,
+            rng: 0,
+        });
+        Some(index)
+    }
     /// Materialize unfrozen saturated free-variable bounds from `free_tail` into
     /// the sorted `free_bounds` arena and release the tail buffer.
     fn flush_free_tail(&mut self) {
@@ -2585,12 +2763,16 @@ impl Storage {
         }
         // Unlink hints newest-first BEFORE truncating side arenas so
         // `fingerprint_packed(id)` still sees valid side-pool entries.
-        let mut id = self.packed.len();
-        while id > cp.packed {
-            id -= 1;
-            let hash = self.fingerprint_packed(id as u32);
-            if !self.hints.pop(hash as u32, id as u32) {
-                return false;
+        // Fast path: when an unleased owner has no mutable hint below `cp.packed`,
+        // every entry in `heads`/`previous` belongs to a rewound node and clears in O(1).
+        if !self.hints.clear_all_if_above(cp.packed) {
+            let mut id = self.packed.len();
+            while id > cp.packed {
+                id -= 1;
+                let hash = self.fingerprint_packed(id as u32);
+                if !self.hints.pop(hash as u32, id as u32) {
+                    return false;
+                }
             }
         }
         if cp.packed <= self.free_tail_base {
@@ -2666,6 +2848,38 @@ mod tests {
         hints.insert(3, 30);
         assert_eq!(hints.heads.get_local(&3), None);
         assert_eq!(hints.heads.get(&3), Some(&30));
+    }
+
+    #[test]
+    fn clear_all_if_above_respects_watermark_leases_and_forks() {
+        let mut hints = TermHints::default();
+        assert_eq!(hints.min_id, u32::MAX);
+        // Empty hints clear in O(1) at any checkpoint.
+        assert!(hints.clear_all_if_above(10));
+        assert_eq!(hints.min_id, u32::MAX);
+
+        // Hints strictly at/above cp=100 clear in O(1) and reset min_id.
+        hints.insert(7, 100);
+        hints.insert(7, 105);
+        hints.insert(9, 102);
+        assert_eq!(hints.min_id, 100);
+        assert!(!hints.clear_all_if_above(101));
+        assert!(hints.clear_all_if_above(100));
+        assert_eq!(hints.min_id, u32::MAX);
+        assert!(hints.heads.get(&7).is_none());
+        assert!(hints.previous.get(&105).is_none());
+
+        // Leased owner and private fork both refuse the O(1) whole-map clear.
+        hints.insert(11, 200);
+        let (mut fork, lease) = hints.fork_leased();
+        assert!(!hints.clear_all_if_above(0));
+        assert!(!fork.clear_all_if_above(0));
+        assert_eq!(fork.heads.get(&11), Some(&200));
+        drop(fork);
+        hints.retire(lease);
+        assert!(hints.clear_all_if_above(200));
+        assert!(hints.heads.get(&11).is_none());
+        assert_eq!(hints.min_id, u32::MAX);
     }
 
     #[test]
@@ -3000,6 +3214,66 @@ mod tests {
                 assert_eq!(store.unpack(id), n);
                 assert_eq!(store.view_node(id), expected_view(&n));
             }
+        }
+    }
+
+    #[test]
+    fn wide_masks_reuse_across_import_intern_and_rewind() {
+        let mut store = Storage::default();
+        let closed = store.node(Node::Sort(0), false, false).unwrap();
+        let b40 = store.node(Node::Bound(40), false, false).unwrap();
+        let b45 = store.node(Node::Bound(45), false, false).unwrap();
+        assert_eq!(store.wide_masks_len(), 2);
+
+        // Parent reusing `b40`'s wide mask via `import_compound` and `intern` must not grow `wide_masks`.
+        let cp = store.checkpoint();
+        let app_imp_l = store.import_compound(Node::App(b40, closed));
+        let app_imp_r = store.import_compound(Node::App(closed, b40));
+        let app_int_l = store.intern(Shape::App(b40, closed)).unwrap();
+        let app_int_r = store.intern(Shape::App(closed, b40)).unwrap();
+        assert_eq!(store.wide_masks_len(), 2);
+        for id in [app_imp_l, app_imp_r, app_int_l, app_int_r] {
+            assert_eq!(store.meta_at(id).mask(), 1u64 << 40);
+            assert_eq!(store.meta_at(id).short_bound(), 41);
+        }
+
+        // Combining two distinct wide masks allocates once, and rewinding keeps pre-checkpoint entries intact.
+        let both = store.import_compound(Node::App(b40, b45));
+        assert_eq!(store.wide_masks_len(), 3);
+        assert_eq!(store.meta_at(both).mask(), (1u64 << 40) | (1u64 << 45));
+        let b31 = store.node(Node::Bound(31), false, false).unwrap();
+        let lam_drop = store.import_compound(Node::Lam(closed, b31));
+        assert_eq!(store.meta_at(lam_drop).mask(), 1u64 << 30);
+
+        store.rewind(cp);
+        assert_eq!(store.wide_masks_len(), 2);
+        assert_eq!(store.meta_at(b40).mask(), 1u64 << 40);
+        assert_eq!(store.meta_at(b45).mask(), 1u64 << 45);
+    }
+
+    #[test]
+    fn import_const_slice_matches_import_across_arities_and_polymorphism() {
+        let mut levels = Arena::default();
+        levels.push(crate::level_ast::Univ::Zero);
+        let l_zero = 0u32;
+        let l_succ = levels.len() as u32;
+        levels.push(crate::level_ast::Univ::Succ(l_zero));
+        let l_param = levels.len() as u32;
+        levels.push(crate::level_ast::Univ::Param(7));
+
+        let mut store = Storage::default();
+        for use_hints in [false, true] {
+            for us in [&[][..], &[l_zero][..], &[l_param][..], &[l_zero, l_succ][..], &[l_zero, l_param, l_succ][..]] {
+                let a = store.import_const(11, us, &levels, use_hints).unwrap();
+                let b = store.import(Node::Const(11, UniverseArgs::new(us.to_vec())), &levels, use_hints).unwrap();
+                if use_hints {
+                    assert_eq!(a, b);
+                }
+                assert_eq!(store.unpack(a), store.unpack(b));
+                assert_eq!(store.meta_at(a), store.meta_at(b));
+            }
+            // Out-of-bounds level index must return None.
+            assert!(store.import_const(11, &[999], &levels, use_hints).is_none());
         }
     }
 }

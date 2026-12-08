@@ -190,6 +190,24 @@ impl FromIterator<(Index, u32)> for IndexMap {
     }
 }
 pub(crate) fn has_duplicates(names: &[Name]) -> bool {
+    if names.len() <= 1 {
+        return false;
+    }
+    if names.len() <= 16 {
+        let mut i = 0;
+        while i + 1 < names.len() {
+            let n = names[i];
+            let mut j = i + 1;
+            while j < names.len() {
+                if names[j] == n {
+                    return true;
+                }
+                j += 1;
+            }
+            i += 1;
+        }
+        return false;
+    }
     let mut seen = FxHashSet::default();
     for &n in names {
         if !seen.insert(n) {
@@ -316,12 +334,15 @@ impl StreamMemo {
         if we >= self.deps_ok.len() {
             self.grow_deps_ok(we);
         }
-        let slice = &mut self.deps_ok[..=we];
         let ia = a as usize;
         let ib = b as usize;
-        debug_assert!(ia < ie && ib < ie);
-        let bit = ((slice[ia >> 6] >> (ia & 63)) & (slice[ib >> 6] >> (ib & 63)) & 1) << (ie & 63);
-        slice[we] |= bit;
+        let wa = ia >> 6;
+        let wb = ib >> 6;
+        let slice = self.deps_ok.as_mut_slice();
+        if wa <= we && wb <= we {
+            let bit = ((slice[wa] >> (ia & 63)) & (slice[wb] >> (ib & 63)) & 1) << (ie & 63);
+            slice[we] |= bit;
+        }
     }
 }
 
@@ -339,6 +360,7 @@ pub struct Input {
     /// environment (no declaration removals while set): cleared in `clear_dependencies`,
     /// `Input::rollback`, and on exit from `read_inner`.
     pub(super) recording_deps: bool,
+    import_hints: bool,
     stream_memo: StreamMemo,
     large_checking_release: bool,
     /// Value stores kept from batch to batch, one per worker.
@@ -365,7 +387,6 @@ pub struct Input {
     param_mask_ids: FxHashMap<u128, u16>,
     expr_param_ok: NodeMemo<u16>,
     param_todo: Vec<Expr>,
-    param_marked: Vec<(Expr, u16)>,
     /// The identity of the innermost open checkpoint.
     transaction: Option<u64>,
     dependency_undo: Vec<usize>,
@@ -421,6 +442,208 @@ enum FastStep {
     TryOther,
     /// Matched a compound tag but failed exact parsing; hand to `general_line`.
     Reject,
+}
+
+/// Incremental canonical decimal ASCII matcher for the next expected dense
+/// expression index (`self.exprs.len()`). For up to 14 digits (`n < 10^14`,
+/// where `<digits>}\n` fits in 16 bytes), the expected bytes, byte masks, and
+/// increment steps live in explicit `u64` pairs (avoiding 8-byte-store to
+/// 16-byte-XMM-load store-to-load forwarding stalls) with one branchless path
+/// across every digit width. Larger indices and < 16-byte block tails use cold
+/// helpers.
+#[derive(Clone, Copy)]
+struct DecimalCounter {
+    /// Canonical `<digits>}\n` bytes packed little-endian across `(lo, hi)`.
+    expected_lo: u64,
+    expected_hi: u64,
+    /// Low `len` bytes set to `0xff` (`len = digits + 2`, in `3..=16`).
+    mask_lo: u64,
+    mask_hi: u64,
+    /// `1` in the last ASCII digit's byte lane (in `step_lo` for 1..=8 digits, `step_hi` for 9..=14).
+    step_lo: u64,
+    step_hi: u64,
+    value: usize,
+    /// Byte length of `<digits>}\n` (`3..=16` when `value < 10^14`, else `0`).
+    len: u8,
+    /// Last decimal digit (`0..=9`).
+    last_digit: u8,
+}
+
+impl DecimalCounter {
+    #[inline(always)]
+    fn new(n: usize) -> Self {
+        Self::encode(n)
+    }
+    #[cold]
+    #[inline(never)]
+    fn encode(n: usize) -> Self {
+        let mut tmp = [0u8; 20];
+        let mut v = n;
+        let mut pos = 20;
+        if v == 0 {
+            pos = 19;
+            tmp[19] = b'0';
+        } else {
+            while v > 0 {
+                pos -= 1;
+                tmp[pos] = b'0' + (v % 10) as u8;
+                v /= 10;
+            }
+        }
+        let digits = 20 - pos;
+        let last_digit = (n % 10) as u8;
+        if digits <= 14 {
+            let mut buf = [0u8; 16];
+            buf[..digits].copy_from_slice(&tmp[pos..20]);
+            buf[digits] = b'}';
+            buf[digits + 1] = b'\n';
+            let len = (digits + 2) as u8;
+            let expected_lo = u64::from_le_bytes(buf[..8].try_into().unwrap());
+            let expected_hi = u64::from_le_bytes(buf[8..16].try_into().unwrap());
+            let mask = !0u128 >> (128 - 8 * usize::from(len));
+            let mask_lo = mask as u64;
+            let mask_hi = (mask >> 64) as u64;
+            let step = 1u128 << (8 * (digits - 1));
+            let step_lo = step as u64;
+            let step_hi = (step >> 64) as u64;
+            Self {
+                expected_lo,
+                expected_hi,
+                mask_lo,
+                mask_hi,
+                step_lo,
+                step_hi,
+                value: n,
+                len,
+                last_digit,
+            }
+        } else {
+            Self {
+                expected_lo: 0,
+                expected_hi: 0,
+                mask_lo: 0,
+                mask_hi: 0,
+                step_lo: 0,
+                step_hi: 0,
+                value: n,
+                len: 0,
+                last_digit,
+            }
+        }
+    }
+    /// Match `<digits>}\n` (`Some(true)`) or `<digits>}` at end-of-block (`Some(false)`).
+    #[inline(always)]
+    fn match_with_brace_eol(&self, c: &mut Exact<'_>) -> Option<bool> {
+        let rest = c.remaining();
+        if rest.len() >= 16 && self.len != 0 {
+            let lo = u64::from_le_bytes(rest[..8].try_into().unwrap());
+            let hi = u64::from_le_bytes(rest[8..16].try_into().unwrap());
+            if (((lo ^ self.expected_lo) & self.mask_lo) | ((hi ^ self.expected_hi) & self.mask_hi)) == 0 {
+                c.advance(usize::from(self.len));
+                return Some(true);
+            }
+            return None;
+        }
+        let (next, more) = match_with_brace_eol_cold(self.value, rest)?;
+        *c = Exact::new(next);
+        Some(more)
+    }
+    /// Match `<digits>` (without trailing brace or newline, as in `lam`).
+    #[inline(always)]
+    fn match_digits(&self, c: &mut Exact<'_>) -> Option<()> {
+        let rest = c.remaining();
+        if rest.len() >= 16 && self.len != 0 {
+            let lo = u64::from_le_bytes(rest[..8].try_into().unwrap());
+            let hi = u64::from_le_bytes(rest[8..16].try_into().unwrap());
+            let dmask_lo = (self.mask_lo >> 16) | (self.mask_hi << 48);
+            let dmask_hi = self.mask_hi >> 16;
+            if (((lo ^ self.expected_lo) & dmask_lo) | ((hi ^ self.expected_hi) & dmask_hi)) == 0 {
+                c.advance(usize::from(self.len) - 2);
+                return Some(());
+            }
+            return None;
+        }
+        let next = match_digits_cold(self.value, rest)?;
+        *c = Exact::new(next);
+        Some(())
+    }
+    #[inline(always)]
+    fn bump(&mut self) {
+        self.value += 1;
+        if self.last_digit < 9 && self.len != 0 {
+            self.last_digit += 1;
+            self.expected_lo = self.expected_lo.wrapping_add(self.step_lo);
+            self.expected_hi = self.expected_hi.wrapping_add(self.step_hi);
+        } else if self.len != 0 {
+            let (lo, hi) = carry_ascii_pair(self.expected_lo, self.expected_hi, self.len);
+            if lo != 0 {
+                self.expected_lo = lo;
+                self.expected_hi = hi;
+                self.last_digit = 0;
+            } else {
+                *self = Self::encode(self.value);
+            }
+        } else {
+            *self = Self::encode(self.value);
+        }
+    }
+}
+
+/// Carry-propagate a `<digits>}\n` ASCII pair `(lo, hi)` in registers; returns
+/// `(0, 0)` only when all digits wrap (e.g. `99 -> 100`) so the caller re-encodes.
+#[cold]
+#[inline(never)]
+fn carry_ascii_pair(lo: u64, hi: u64, len: u8) -> (u64, u64) {
+    let digits = usize::from(len) - 2;
+    let mut buf = [0u8; 16];
+    buf[..8].copy_from_slice(&lo.to_le_bytes());
+    buf[8..16].copy_from_slice(&hi.to_le_bytes());
+    let mut i = digits - 1;
+    loop {
+        if buf[i] < b'9' {
+            buf[i] += 1;
+            return (
+                u64::from_le_bytes(buf[..8].try_into().unwrap()),
+                u64::from_le_bytes(buf[8..16].try_into().unwrap()),
+            );
+        }
+        buf[i] = b'0';
+        if i == 0 {
+            return (0, 0);
+        }
+        i -= 1;
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn match_digits_cold(value: usize, rest: &[u8]) -> Option<&[u8]> {
+    let mut buf = [0u8; 20];
+    let mut v = value;
+    let mut pos = 20;
+    if v == 0 {
+        pos = 19;
+        buf[19] = b'0';
+    } else {
+        while v > 0 {
+            pos -= 1;
+            buf[pos] = b'0' + (v % 10) as u8;
+            v /= 10;
+        }
+    }
+    rest.strip_prefix(&buf[pos..20])
+}
+
+#[cold]
+#[inline(never)]
+fn match_with_brace_eol_cold(value: usize, rest: &[u8]) -> Option<(&[u8], bool)> {
+    let rest = match_digits_cold(value, rest)?;
+    let rest = rest.strip_prefix(b"}")?;
+    match rest.first() {
+        Some(b'\n') => Some((&rest[1..], true)),
+        None => Some((rest, false)),
+        Some(_) => None,
+    }
 }
 
 impl Input {
@@ -489,6 +712,7 @@ impl Input {
             threads,
             jobs: Vec::new(),
             recording_deps: false,
+            import_hints: true,
             stream_memo: StreamMemo::default(),
             large_checking_release: false,
             stores: Vec::new(),
@@ -504,7 +728,6 @@ impl Input {
             param_mask_ids: FxHashMap::default(),
             expr_param_ok: NodeMemo::default(),
             param_todo: Vec::new(),
-            param_marked: Vec::new(),
             transaction: None,
             dependency_undo: Vec::new(),
             transaction_failed: false,
@@ -648,6 +871,8 @@ impl Input {
         self.level_masks = NodeMemo::default();
         self.param_mask_table = Vec::new();
         self.param_mask_ids = FxHashMap::default();
+        self.expr_param_ok = NodeMemo::default();
+        self.stream_memo.param_ok = Vec::new();
         self.t.clear_hints();
         self.env.drop_intern_for_checking();
     }
@@ -658,6 +883,8 @@ impl Input {
             let nodes = usize::try_from(size / 54).unwrap_or(usize::MAX);
             self.t.reserve(nodes);
             self.env.reserve_for_export(nodes, !drop_ingest);
+        } else if drop_ingest && self.transaction.is_none() {
+            self.env.enable_compact_name_intern(256);
         }
         let mut lines = 0u64;
         let mut doc = crate::json::Document::default();
@@ -677,6 +904,7 @@ impl Input {
         // `(generation, ns_key, original_index)`.
         let use_hints = !drop_ingest;
         let track_all_displays = !drop_ingest;
+        let prev_import_hints = std::mem::replace(&mut self.import_hints, use_hints);
         let monotonic_deps = drop_ingest
             && self.transaction.is_none()
             && self.jobs.is_empty()
@@ -688,6 +916,7 @@ impl Input {
         if monotonic_deps && let Some(size) = size {
             let nodes = usize::try_from(size / 54).unwrap_or(0);
             self.stream_memo.deps_ok.reserve(nodes / 64 + 1);
+            self.stream_memo.param_ok.reserve(nodes);
         }
         let read_result = crate::ingest::blocks(input, |bytes| {
             let mut rest = bytes;
@@ -729,6 +958,7 @@ impl Input {
             }
         });
         self.recording_deps = false;
+        self.import_hints = prev_import_hints;
         if let Err(late_err) = read_result {
             self.stream_memo = StreamMemo::default();
             if !self.jobs.is_empty() {
@@ -772,7 +1002,6 @@ impl Input {
         // Release ingest-only scratch tables before spawning checking workers.
         self.expr_param_ok = NodeMemo::default();
         self.param_todo = Vec::new();
-        self.param_marked = Vec::new();
         self.dep_todo = Vec::new();
         self.stream_memo.param_ok = Vec::new();
         self.stream_memo.deps_ok = Vec::new();
@@ -843,31 +1072,55 @@ impl Input {
         name_buf: &mut String,
     ) -> bool {
         let mut bytes = *rest;
+        let mut lines = *line_no;
+        let exprs_dense = self.exprs.sparse.is_empty();
+        let recording_deps = self.recording_deps;
+        let mut next_ie = DecimalCounter::new(self.exprs.len());
+        if recording_deps {
+            let max_new = bytes.len() / 16 + 1;
+            let need_word = (self.t.node_len() + max_new) >> 6;
+            if need_word >= self.stream_memo.deps_ok.len() {
+                self.stream_memo.grow_deps_ok(need_word);
+            }
+        }
         loop {
             let mut c = Exact::new(bytes);
-            match self.fast_compound(&mut c) {
+            match if exprs_dense {
+                self.fast_compound(&mut c, &next_ie, recording_deps)
+            } else {
+                FastStep::TryOther
+            } {
                 FastStep::Committed(more) => {
-                    *line_no += 1;
+                    lines += 1;
+                    next_ie.bump();
                     bytes = c.remaining();
                     if !more {
+                        *line_no = lines;
                         *rest = bytes;
                         return true;
                     }
                 }
                 FastStep::TryOther => {
+                    let prev_len = self.exprs.len();
                     if let Some((next, more)) = self.fast_line_other(bytes, use_hints, track_all_displays, name_buf) {
-                        *line_no += 1;
+                        lines += 1;
+                        if self.exprs.len() != prev_len {
+                            next_ie.bump();
+                        }
                         bytes = next;
                         if !more {
+                            *line_no = lines;
                             *rest = bytes;
                             return true;
                         }
                     } else {
+                        *line_no = lines;
                         *rest = bytes;
                         return false;
                     }
                 }
                 FastStep::Reject => {
+                    *line_no = lines;
                     *rest = bytes;
                     return false;
                 }
@@ -878,7 +1131,13 @@ impl Input {
     #[cfg(test)]
     fn fast_line(&mut self, rest: &[u8]) -> Option<usize> {
         let mut c = Exact::new(rest);
-        match self.fast_compound(&mut c) {
+        let step = if self.exprs.sparse.is_empty() {
+            let next_ie = DecimalCounter::new(self.exprs.len());
+            self.fast_compound(&mut c, &next_ie, self.recording_deps)
+        } else {
+            FastStep::TryOther
+        };
+        match step {
             FastStep::Committed(more) => Some(rest.len() - c.remaining().len() - usize::from(more)),
             FastStep::TryOther => {
                 let mut name_buf = String::new();
@@ -889,10 +1148,15 @@ impl Input {
         }
     }
     /// Hot-path compound expression records (`app`, `forallE`, `lam`), which
-    /// make up ~94% of an export. Kept free of stack arrays and rare arms so
-    /// the block loop runs without spills.
+    /// make up ~94% of an export. Caller ensures `self.exprs.sparse.is_empty()`
+    /// and `next_ie` encodes `self.exprs.len()`.
     #[inline(always)]
-    fn fast_compound(&mut self, c: &mut Exact<'_>) -> FastStep {
+    fn fast_compound(
+        &mut self,
+        c: &mut Exact<'_>,
+        next_ie: &DecimalCounter,
+        recording_deps: bool,
+    ) -> FastStep {
         match c.peek(2) {
             Some(b'a') => {
                 if c.literal(b"{\"app\":{\"arg\":").is_none() {
@@ -906,18 +1170,11 @@ impl Input {
                 if c.literal(b"},\"ie\":").is_none() {
                     return FastStep::Reject;
                 }
-                let Some(id) = c.natural() else { return FastStep::Reject; };
-                if c.literal(b"}").is_none() {
-                    return FastStep::Reject;
-                }
-                let Some(more) = c.end_of_line() else { return FastStep::Reject; };
+                let Some(more) = next_ie.match_with_brace_eol(c) else { return FastStep::Reject; };
                 let Some(a) = self.exprs.next(raw_a) else { return FastStep::Reject; };
                 let Some(f) = self.exprs.next(raw_f) else { return FastStep::Reject; };
-                if self.exprs.fresh(id).is_none() {
-                    return FastStep::Reject;
-                }
-                let e = self.t.import_compound(Node::App(f, a));
-                if self.recording_deps {
+                let e = self.t.import_app(f, a);
+                if recording_deps {
                     self.stream_memo.propagate_pair(e, f, a);
                 }
                 self.exprs.push_fresh(e);
@@ -933,16 +1190,9 @@ impl Input {
                 if c.literal(b",\"ie\":").is_none() {
                     return FastStep::Reject;
                 }
-                let Some(id) = c.natural() else { return FastStep::Reject; };
-                if c.literal(b"}").is_none() {
-                    return FastStep::Reject;
-                }
-                let Some(more) = c.end_of_line() else { return FastStep::Reject; };
-                if self.exprs.fresh(id).is_none() {
-                    return FastStep::Reject;
-                }
-                let e = self.t.import_compound(Node::Pi(d, b));
-                if self.recording_deps {
+                let Some(more) = next_ie.match_with_brace_eol(c) else { return FastStep::Reject; };
+                let e = self.t.import_pi(d, b);
+                if recording_deps {
                     self.stream_memo.propagate_pair(e, d, b);
                 }
                 self.exprs.push_fresh(e);
@@ -952,7 +1202,9 @@ impl Input {
                 if c.literal(b"{\"ie\":").is_none() {
                     return FastStep::TryOther;
                 }
-                let Some(id) = c.natural() else { return FastStep::Reject; };
+                if next_ie.match_digits(c).is_none() {
+                    return FastStep::Reject;
+                }
                 if c.peek(2) != Some(b'l') || c.peek(3) != Some(b'a') {
                     return FastStep::TryOther;
                 }
@@ -964,11 +1216,8 @@ impl Input {
                     return FastStep::Reject;
                 }
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
-                if self.exprs.fresh(id).is_none() {
-                    return FastStep::Reject;
-                }
-                let e = self.t.import_compound(Node::Lam(d, b));
-                if self.recording_deps {
+                let e = self.t.import_lam(d, b);
+                if recording_deps {
                     self.stream_memo.propagate_pair(e, d, b);
                 }
                 self.exprs.push_fresh(e);
@@ -1103,12 +1352,11 @@ impl Input {
                 let more = c.end_of_line()?;
                 self.exprs.fresh(id)?;
                 let n = self.visible_constant(n);
-                let us = match heap {
-                    Some(v) => v.into(),
-                    None if count == 0 => crate::expr_ast::UniverseArgs::new(Vec::new()),
-                    None => stack[..count].to_vec().into(),
+                let us_slice: &[Level] = match &heap {
+                    Some(v) => v.as_slice(),
+                    None => &stack[..count],
                 };
-                let e = self.t.import_node_with_hints(Node::Const(n, us), use_hints);
+                let e = self.t.import_const_with_hints(n, us_slice, use_hints);
                 if self.recording_deps && self.env.contains_decl(n) {
                     self.stream_memo.set_deps_ok(e);
                 }
@@ -1304,7 +1552,7 @@ impl Input {
                 return Ok(());
             }
         };
-        let e = self.t.import_node(n);
+        let e = self.t.import_node_with_hints(n, self.import_hints);
         self.exprs.insert(id, e);
         Ok(())
     }
@@ -1619,12 +1867,18 @@ impl Input {
     }
 
     fn params_within_fast(&mut self, root: Expr, params: &[Name]) -> bool {
+        if !self.t.polymorphic_at(root) {
+            return true;
+        }
         let mut decl_mask = 0u128;
         for &p in params {
             let Some(bit) = self.level_param_bit(p) else {
                 return crate::inductive::params_within(&self.t, root, params);
             };
             decl_mask |= bit;
+        }
+        if self.param_mask_table.is_empty() {
+            self.param_mask_table.push(0);
         }
         let mask_id = if let Some(&id) = self.param_mask_ids.get(&decl_mask) {
             id
@@ -1636,6 +1890,7 @@ impl Input {
         } else {
             return crate::inductive::params_within(&self.t, root, params);
         };
+        debug_assert!(mask_id != 0);
         let flat = self.recording_deps;
         let nodes_len = self.t.node_len();
         if flat {
@@ -1643,37 +1898,59 @@ impl Input {
                 self.stream_memo.param_ok.resize(nodes_len, 0);
             }
             let root_id = self.stream_memo.param_ok[root as usize];
-            if root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0 {
+            if root_id != 0
+                && (root_id == mask_id || (self.param_mask_table[root_id as usize] & !decl_mask) == 0)
+            {
                 return true;
             }
         } else {
             self.expr_param_ok.cover(nodes_len);
             let root_id = self.expr_param_ok.get(root as usize);
-            if root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0 {
+            if root_id != 0
+                && (root_id == mask_id || (self.param_mask_table[root_id as usize] & !decl_mask) == 0)
+            {
                 return true;
             }
         }
         self.param_todo.clear();
-        self.param_marked.clear();
         self.param_todo.push(root);
         let mut ok = true;
         let mut overflow = false;
         let view = self.t.unfrozen_view();
-        let mask_table = &self.param_mask_table;
+        let mut last_prev: u16 = 0;
+        let mut last_inter_id: u16 = mask_id;
+        let mut last_leaf_mask: u128 = decl_mask;
+        let mut last_leaf_id: u16 = mask_id;
         if flat {
             let param_ok = &mut self.stream_memo.param_ok;
             'walk: while let Some(mut e) = self.param_todo.pop() {
                 loop {
                     let idx = e as usize;
-                    if !view.polymorphic_at(e) {
-                        break;
-                    }
                     let prev = param_ok[idx];
-                    if prev != 0 && (mask_table[prev as usize] & !decl_mask) == 0 {
+                    if prev != 0
+                        && (prev == mask_id || (self.param_mask_table[prev as usize] & !decl_mask) == 0)
+                    {
                         break;
                     }
-                    param_ok[idx] = mask_id;
-                    self.param_marked.push((e, prev));
+                    // When `e` already passed under `prev`, passing under `decl_mask`
+                    // proves `used(e) ⊆ prev ∩ decl_mask`, shrinking the cached bound
+                    // monotonically so shared subtrees stop ping-ponging across decls.
+                    let store_id = if prev == 0 {
+                        mask_id
+                    } else if prev == last_prev {
+                        last_inter_id
+                    } else {
+                        let inter = self.param_mask_table[prev as usize] & decl_mask;
+                        let id = if inter != 0 {
+                            intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, inter, mask_id)
+                        } else {
+                            mask_id
+                        };
+                        last_prev = prev;
+                        last_inter_id = id;
+                        id
+                    };
+                    param_ok[idx] = store_id;
                     match view.view_node(e) {
                         crate::term::NodeView::Sort(l) => {
                             let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, l);
@@ -1685,11 +1962,22 @@ impl Input {
                                 ok = false;
                                 break 'walk;
                             }
+                            if lm != 0 && lm != self.param_mask_table[store_id as usize] {
+                                let leaf_id = if lm == last_leaf_mask {
+                                    last_leaf_id
+                                } else {
+                                    let id = intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, lm, store_id);
+                                    last_leaf_mask = lm;
+                                    last_leaf_id = id;
+                                    id
+                                };
+                                param_ok[idx] = leaf_id;
+                            }
                             break;
                         }
                         crate::term::NodeView::Const(_, empty) => {
                             if !empty {
-                                let (levels_ok, levels_overflow) = view.with_const_universe_args(e, |us| {
+                                let (levels_ok, levels_overflow, const_mask) = view.with_const_universe_args(e, |us| {
                                     check_level_masks(us, &self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, decl_mask)
                                 });
                                 if levels_overflow {
@@ -1699,6 +1987,17 @@ impl Input {
                                 if !levels_ok {
                                     ok = false;
                                     break 'walk;
+                                }
+                                if const_mask != 0 && const_mask != self.param_mask_table[store_id as usize] {
+                                    let leaf_id = if const_mask == last_leaf_mask {
+                                        last_leaf_id
+                                    } else {
+                                        let id = intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, const_mask, store_id);
+                                        last_leaf_mask = const_mask;
+                                        last_leaf_id = id;
+                                        id
+                                    };
+                                    param_ok[idx] = leaf_id;
                                 }
                             }
                             break;
@@ -1740,9 +2039,7 @@ impl Input {
                 }
             }
             if !ok || overflow {
-                for &(e, prev) in self.param_marked.iter().rev() {
-                    self.stream_memo.param_ok[e as usize] = prev;
-                }
+                self.stream_memo.param_ok.clear();
                 if overflow {
                     return crate::inductive::params_within(&self.t, root, params);
                 }
@@ -1752,15 +2049,28 @@ impl Input {
         }
         while let Some(e) = self.param_todo.pop() {
             let idx = e as usize;
-            if !view.polymorphic_at(e) {
-                continue;
-            }
             let prev = self.expr_param_ok.get(idx);
-            if prev != 0 && (self.param_mask_table[prev as usize] & !decl_mask) == 0 {
+            if prev != 0
+                && (prev == mask_id || (self.param_mask_table[prev as usize] & !decl_mask) == 0)
+            {
                 continue;
             }
-            self.expr_param_ok.replace(idx, mask_id);
-            self.param_marked.push((e, prev));
+            let store_id = if prev == 0 {
+                mask_id
+            } else if prev == last_prev {
+                last_inter_id
+            } else {
+                let inter = self.param_mask_table[prev as usize] & decl_mask;
+                let id = if inter != 0 {
+                    intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, inter, mask_id)
+                } else {
+                    mask_id
+                };
+                last_prev = prev;
+                last_inter_id = id;
+                id
+            };
+            self.expr_param_ok.replace(idx, store_id);
             match view.view_node(e) {
                 crate::term::NodeView::Sort(l) => {
                     let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, l);
@@ -1772,10 +2082,21 @@ impl Input {
                         ok = false;
                         break;
                     }
+                    if lm != 0 && lm != self.param_mask_table[store_id as usize] {
+                        let leaf_id = if lm == last_leaf_mask {
+                            last_leaf_id
+                        } else {
+                            let id = intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, lm, store_id);
+                            last_leaf_mask = lm;
+                            last_leaf_id = id;
+                            id
+                        };
+                        self.expr_param_ok.replace(idx, leaf_id);
+                    }
                 }
                 crate::term::NodeView::Const(_, empty) => {
                     if !empty {
-                        let (levels_ok, levels_overflow) = view.with_const_universe_args(e, |us| {
+                        let (levels_ok, levels_overflow, const_mask) = view.with_const_universe_args(e, |us| {
                             check_level_masks(us, &self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, decl_mask)
                         });
                         if levels_overflow {
@@ -1785,6 +2106,17 @@ impl Input {
                         if !levels_ok {
                             ok = false;
                             break;
+                        }
+                        if const_mask != 0 && const_mask != self.param_mask_table[store_id as usize] {
+                            let leaf_id = if const_mask == last_leaf_mask {
+                                last_leaf_id
+                            } else {
+                                let id = intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, const_mask, store_id);
+                                last_leaf_mask = const_mask;
+                                last_leaf_id = id;
+                                id
+                            };
+                            self.expr_param_ok.replace(idx, leaf_id);
                         }
                     }
                 }
@@ -1806,9 +2138,7 @@ impl Input {
             }
         }
         if !ok || overflow {
-            for &(e, prev) in self.param_marked.iter().rev() {
-                self.expr_param_ok.replace(e as usize, prev);
-            }
+            self.expr_param_ok.clear();
             if overflow {
                 return crate::inductive::params_within(&self.t, root, params);
             }
@@ -2593,23 +2923,44 @@ struct Batch {
 /// Overflow sentinel bit in a 128-bit universe-parameter mask (`0..127` are parameter bits).
 const LEVEL_MASK_OVERFLOW: u128 = 1u128 << 127;
 
-/// Whether the universe levels `us` use only the parameters in `decl_mask`, and whether one of their masks overflowed
-/// (then the first is `true`): the outcome of the first level that decides.
+#[inline]
+fn intern_param_mask(
+    table: &mut Vec<u128>,
+    ids: &mut FxHashMap<u128, u16>,
+    mask: u128,
+    fallback: u16,
+) -> u16 {
+    if let Some(&id) = ids.get(&mask) {
+        id
+    } else if table.len() < 65_536 {
+        let id = table.len() as u16;
+        table.push(mask);
+        ids.insert(mask, id);
+        id
+    } else {
+        fallback
+    }
+}
+
+/// Whether the universe levels `us` use only the parameters in `decl_mask`, whether one of their masks overflowed
+/// (then the first is `true`), and the union of their parameter masks when all pass.
 fn check_level_masks(
     us: &[Level], levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option<u128>>, ids: &mut FxHashMap<Name, u8>, decl_mask: u128,
-) -> (bool, bool) {
+) -> (bool, bool, u128) {
+    let mut combined = 0u128;
     let mut i = 0;
     while i < us.len() {
         let lm = level_mask_of(levels, masks, ids, us[i]);
         if lm & LEVEL_MASK_OVERFLOW != 0 {
-            return (true, true);
+            return (true, true, 0);
         }
         if lm & !decl_mask != 0 {
-            return (false, false);
+            return (false, false, 0);
         }
+        combined |= lm;
         i += 1;
     }
-    (true, false)
+    (true, false, combined)
 }
 
 /// The bit of universe parameter `name` in a level mask, given in the order parameters are first asked for: `None`
@@ -3388,6 +3739,62 @@ mod tests {
             .declare(Declaration::Axiom { signature: Signature { name: bad_walk, params: vec![params[0]], ty: sorts[129] }, unsafe_: false })
             .is_err());
         input.rollback(cp).unwrap();
+    }
+
+    #[test]
+    fn params_within_fast_shrinks_shared_masks_and_rolls_back_on_error() {
+        for flat in [false, true] {
+            let mut input = input_with(1);
+            input.recording_deps = flat;
+            let u = input.env.name("u");
+            let v = input.env.name("v");
+            let w = input.env.name("w");
+            let lu = input.t.level(Univ::Param(u));
+            let su = input.t.node(Node::Sort(lu));
+            let prop = input.t.node(Node::Sort(0));
+            let shared = input.t.node(Node::Pi(su, prop));
+
+            // Check under [u, v]: `su` records exact `{u}`, `shared` records `{u, v}`.
+            assert!(input.params_within_fast(shared, &[u, v]));
+            let read_mask = |inp: &Input, e: Expr| {
+                let id = if flat {
+                    inp.stream_memo.param_ok.get(e as usize).copied().unwrap_or(0)
+                } else if (e as usize) < inp.expr_param_ok.len() {
+                    inp.expr_param_ok.get(e as usize)
+                } else {
+                    0
+                };
+                inp.param_mask_table[id as usize]
+            };
+            let bu = 1u128 << input.level_param_ids[&u];
+            let bv = 1u128 << input.level_param_ids[&v];
+            assert_eq!(read_mask(&input, su), bu);
+            assert_eq!(read_mask(&input, shared), bu | bv);
+
+            // Check under [u, w]: intersection shrinks `shared` to exact `{u}`.
+            assert!(input.params_within_fast(shared, &[u, w]));
+            assert_eq!(read_mask(&input, shared), bu);
+
+            // Disjoint failing check under [v] must return false and clear speculative marks.
+            assert!(!input.params_within_fast(shared, &[v]));
+            assert_eq!(read_mask(&input, shared), 0);
+            assert_eq!(read_mask(&input, su), 0);
+
+            // Subsequent check under [u] passes and caches `{u}`, while empty params still rejects.
+            assert!(input.params_within_fast(shared, &[u]));
+            assert_eq!(read_mask(&input, shared), bu);
+            assert!(!input.params_within_fast(shared, &[]));
+            assert_eq!(read_mask(&input, shared), 0);
+
+            // After `release_ingest_tables` empties `param_mask_table` and the param memos,
+            // `params_within_fast` must re-seed sentinel slot 0 and still reject disallowed
+            // universe parameters.
+            input.release_ingest_tables();
+            assert!(!input.params_within_fast(shared, &[v]));
+            assert!(!input.params_within_fast(shared, &[]));
+            assert!(input.params_within_fast(shared, &[u]));
+            assert_eq!(input.param_mask_table[0], 0);
+        }
     }
 
     /// The axiom `name : ty`.
@@ -5539,5 +5946,78 @@ mod redeclaration_tests {
         assert_eq!(input.count, count);
         assert_eq!(input.jobs.len(), jobs);
         input.flush().unwrap();
+    }
+
+    #[test]
+    fn decimal_counter_and_has_duplicates_match_exact_semantics() {
+        // Test DecimalCounter across digit-width carries (1->2, 7->8, 8->9, 10->11, 14->15),
+        // short-slice fallback (< 16 bytes), EOF without newline, and trailing-byte rejection.
+        for start in [
+            0usize,
+            8,
+            98,
+            9_999_998,
+            99_999_998,
+            999_999_998,
+            99_999_999_999_998,
+            usize::MAX - 2,
+        ] {
+            let mut dc = DecimalCounter::new(start);
+            for offset in 0..5 {
+                let Some(n) = start.checked_add(offset) else { break };
+                let with_eol = format!("{n}}}\npadding_bytes_012345");
+                let mut c = Exact::new(with_eol.as_bytes());
+                assert_eq!(dc.match_with_brace_eol(&mut c), Some(true));
+                assert_eq!(c.remaining(), b"padding_bytes_012345");
+
+                // End-of-block without trailing newline (hits cold fallback for <= 14 digits).
+                let short = format!("{n}}}");
+                let mut cs = Exact::new(short.as_bytes());
+                assert_eq!(dc.match_with_brace_eol(&mut cs), Some(false));
+                assert_eq!(cs.remaining(), b"");
+
+                // Trailing newline at end of block (< 16 bytes for small n).
+                let short_nl = format!("{n}}}\n");
+                let mut csn = Exact::new(short_nl.as_bytes());
+                assert_eq!(dc.match_with_brace_eol(&mut csn), Some(true));
+                assert_eq!(csn.remaining(), b"");
+
+                // Trailing garbage before newline must fail.
+                let trailing_space = format!("{n}}} \npadding_bytes_012345");
+                let mut ct = Exact::new(trailing_space.as_bytes());
+                assert_eq!(dc.match_with_brace_eol(&mut ct), None);
+
+                // Digits-only match followed by comma (as in `lam`).
+                let lam = format!("{n},\"lam\":padding_012345");
+                let mut cl = Exact::new(lam.as_bytes());
+                assert!(dc.match_digits(&mut cl).is_some());
+                assert!(cl.remaining().starts_with(b",\"lam\":"));
+
+                // Wrong trailing digit or prefix-only match must fail `match_with_brace_eol`.
+                let wrong = format!("{}0}}\npadding_bytes_012345", n);
+                let mut cw = Exact::new(wrong.as_bytes());
+                assert_eq!(dc.match_with_brace_eol(&mut cw), None);
+                if let Some(next_n) = n.checked_add(1) {
+                    let other = format!("{next_n}}}\npadding_bytes_012345");
+                    let mut co = Exact::new(other.as_bytes());
+                    assert_eq!(dc.match_with_brace_eol(&mut co), None);
+                    dc.bump();
+                }
+            }
+        }
+
+        // Test `has_duplicates` across empty, singleton, small-slice (<= 16), and hash-set (> 16) sizes.
+        assert!(!has_duplicates(&[]));
+        assert!(!has_duplicates(&[7]));
+        for len in [2usize, 3, 15, 16, 17, 32] {
+            let unique: Vec<Name> = (0..len as u32).collect();
+            assert!(!has_duplicates(&unique));
+            let mut dup = unique.clone();
+            dup[len - 1] = unique[0];
+            assert!(has_duplicates(&dup));
+            let mut dup_adj = unique.clone();
+            dup_adj[len - 1] = unique[len - 2];
+            assert!(has_duplicates(&dup_adj));
+        }
     }
 }

@@ -207,6 +207,8 @@ pub struct MetaHost<C: Core> {
     smart_unfolding_cache: Option<(Obj<lean_rt::views::Options>, bool)>,
     postponed_cache: Option<(Obj, Vec<crate::meta::Postponed>)>,
     simp_bases_cache: Option<(Obj, Obj, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpTheorems>)>>)>,
+    /// Cached `simp::closest(&simp_bases, t)` answers for the current `simp_bases_cache`, keyed by `t.addr()`.
+    simp_closest_cache: FxHashMap<usize, (Obj<lean_rt::views::MetaSimpTheorems>, Option<usize>)>,
     simproc_bases_cache: Option<(Obj, Obj, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpSimprocs>)>>)>,
     /// Lean tactics run, numbering the prefixes of their fresh names.
     runs: usize,
@@ -1839,6 +1841,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         smart_unfolding_cache: None,
         postponed_cache: None,
         simp_bases_cache: None,
+        simp_closest_cache: FxHashMap::default(),
         simproc_bases_cache: None,
         runs: 0,
         run_lmvar_counts: Vec::new(),
@@ -2787,6 +2790,13 @@ pub fn warm_unmodified_export_empty<C: Core>(e: &mut Elab<C>) {
         if let Err(Trap(t)) = env::warm_unmodified_export_empty(&mut m.rt) {
             eprintln!("warming unmodified export table: {t}");
         }
+        env::warm_imported_image_caches(&mut m.rt);
+    }
+}
+
+pub fn warm_restored_module_caches<C: Core>(e: &mut Elab<C>, module: &str) {
+    if let Some(mut m) = Meta::enter(e) {
+        env::warm_restored_module_caches(&mut m.rt, module);
     }
 }
 
@@ -3707,15 +3717,9 @@ pub(crate) fn install_module_entries<C: Core>(
     let pending_cold = pending_cold_of(artifact, cold_entries_immutable, cold_entries_exts);
     let pending_ir = pending_ir_of(artifact, ir_immutable, ir_exts, ir_decls);
     if pending_ir.is_some() {
-        let (offset, len, mut content) = artifact.place(crate::artifact::Section::Entries)
+        let (offset, len, entries_hash) = artifact.place(crate::artifact::Section::Entries)
             .map_err(|e| format!("{module}: {e}"))?;
-        let pending_entries = env::PendingModuleEntries {
-            path: artifact.path.clone(),
-            offset,
-            len,
-            hash: content,
-            immutable: entries_immutable,
-        };
+        let mut content = entries_hash;
         if pending_cold.is_some() || pending_ir.is_some() {
             let mut h = blake3::Hasher::new();
             h.update(&content);
@@ -3727,6 +3731,13 @@ pub(crate) fn install_module_entries<C: Core>(
             }
             content = *h.finalize().as_bytes();
         }
+        let pending_entries = env::PendingModuleEntries {
+            path: artifact.path.clone(),
+            offset,
+            len,
+            hash: entries_hash,
+            immutable: entries_immutable,
+        };
         env::install_pending_module_entries(&mut meta.rt, module, pending_entries, content, pending_cold, has_cold_split, pending_ir);
         return Ok(());
     }
@@ -4408,6 +4419,7 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.smart_unfolding_cache = None;
         m.rt.host.postponed_cache = None;
         m.rt.host.simp_bases_cache = None;
+        m.rt.host.simp_closest_cache.clear();
         m.rt.host.simproc_bases_cache = None;
         // Retire declaration handles after all host tables above have released their references.
         m.rt.host.hs.end_declaration();

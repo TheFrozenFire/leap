@@ -230,52 +230,40 @@ impl<'a> Exact<'a> {
         self.rest = self.rest.strip_prefix(s)?;
         Some(())
     }
+    #[inline(always)]
+    pub(crate) fn advance(&mut self, n: usize) {
+        self.rest = &self.rest[n..];
+    }
     /// A natural number of at most 19 digits, without leading zeros.
     #[inline(always)]
     pub(crate) fn natural(&mut self) -> Option<u64> {
         let s = self.rest;
-        if let Some(bytes) = s.get(..8) {
-            let w0 = u64::from_le_bytes(bytes.try_into().unwrap()).wrapping_sub(ZEROS);
+        if let Some(bytes) = s.get(..9) {
+            let w0 = u64::from_le_bytes(bytes[..8].try_into().unwrap()).wrapping_sub(ZEROS);
             let r0 = digit_run(w0);
-            if r0 == 0 {
+            if r0 == 0 || (r0 > 1 && (w0 as u8) == 0) {
                 return None;
             }
-            if r0 > 1 && (w0 as u8) == 0 {
-                return None;
-            }
-            if r0 < 8 {
+            // For 1..=7 digits, `bytes[r0]` is the non-digit delimiter; for 8 digits, `bytes[8]`
+            // is the 9th byte. Checking `bytes[r0]` handles 1..=8 digits in one branchless path
+            // without mispredicting between 7-digit and 8-digit export indices.
+            let d_next = bytes[r0].wrapping_sub(b'0');
+            if d_next > 9 {
                 let n = digits_value(w0, r0);
                 self.rest = &s[r0..];
                 return Some(n);
             }
-            // r0 == 8: most large export indices are 8 or 9 digits.
-            let v0 = digits_value_8(w0);
-            if let Some(&b8) = s.get(8) {
-                let d8 = b8.wrapping_sub(b'0');
-                if d8 > 9 {
-                    self.rest = &s[8..];
-                    return Some(v0);
-                }
-                if let Some(&b9) = s.get(9) {
-                    let d9 = b9.wrapping_sub(b'0');
-                    if d9 > 9 {
-                        self.rest = &s[9..];
-                        return Some(v0 * 10 + u64::from(d8));
-                    }
+            // r0 == 8 and bytes[8] is a 9th digit (e.g., 100_000_000..999_999_999).
+            if let Some(&b9) = s.get(9) {
+                if b9.wrapping_sub(b'0') > 9 {
+                    let v0 = digits_value_8(w0);
+                    self.rest = &s[9..];
+                    return Some(v0 * 10 + u64::from(d_next));
                 }
             }
         }
-        self.natural_cold()
-    }
-    #[cold]
-    #[inline(never)]
-    fn natural_cold(&mut self) -> Option<u64> {
-        let s = self.rest;
-        let (n, len) = bytewise_natural(s)?;
-        if len > 1 && s[0] == b'0' {
-            return None;
-        }
-        self.rest = &s[len..];
+        let (n, rest) = natural_cold(s)?;
+        self.rest = rest;
         Some(n)
     }
     /// A string without escapes or control characters.
@@ -290,19 +278,18 @@ impl<'a> Exact<'a> {
     pub(crate) fn peek(&self, offset: usize) -> Option<u8> {
         self.rest.get(offset).copied()
     }
-    #[inline]
+    #[inline(always)]
     pub(crate) fn binder_info(&mut self) -> Option<()> {
-        let lit: &[u8] = match self.peek(1)? {
-            b'd' => b"\"default\"",
-            b's' => b"\"strictImplicit\"",
+        match self.peek(1)? {
+            b'd' => self.literal(b"\"default\""),
+            b's' => self.literal(b"\"strictImplicit\""),
             b'i' => match self.peek(2)? {
-                b'm' => b"\"implicit\"",
-                b'n' => b"\"instImplicit\"",
-                _ => return None,
+                b'm' => self.literal(b"\"implicit\""),
+                b'n' => self.literal(b"\"instImplicit\""),
+                _ => None,
             },
-            _ => return None,
-        };
-        self.literal(lit)
+            _ => None,
+        }
     }
     /// The end of the line, if the cursor is there: the length of the line
     /// relative to `start_len` (the byte length at `Exact::new`).
@@ -339,6 +326,18 @@ fn plain_end(bytes: &[u8], mut at: usize) -> Option<usize> {
         }
     }
     None
+}
+
+/// Cold fallback for `Exact::natural` (10..=19 digits or < 9 bytes remaining).
+/// Takes the slice by value so `Exact` stays in registers on the hot path.
+#[cold]
+#[inline(never)]
+fn natural_cold(s: &[u8]) -> Option<(u64, &[u8])> {
+    let (n, len) = bytewise_natural(s)?;
+    if len > 1 && s[0] == b'0' {
+        return None;
+    }
+    Some((n, &s[len..]))
 }
 
 /// The leading run of 1 to 19 digits of `s`, read a byte at a time: its
@@ -378,7 +377,7 @@ fn digits_value_8(w: u64) -> u64 {
     low.wrapping_add(high) >> 32
 }
 
-/// The value of the first `run` (1 to 7) digits of `w - ZEROS`: shifted to
+/// The value of the first `run` (1 to 8) digits of `w - ZEROS`: shifted to
 /// the top, the digits are combined pairwise, then the pairs in two
 /// multiplications.
 #[inline(always)]
@@ -661,5 +660,33 @@ mod tests {
             }
         }
         assert!(lines(Failing, |_, _| Ok(0)).is_err());
+    }
+
+    #[test]
+    fn exact_natural_handles_boundaries_leading_zeros_and_short_slices() {
+        let cases: &[(&[u8], Option<(u64, &[u8])>)] = &[
+            (b"0,rest_padding", Some((0, b",rest_padding"))),
+            (b"0", Some((0, b""))),
+            (b"00,rest_padding", None),
+            (b"01,rest_padding", None),
+            (b"012345678,pad", None),
+            (b"7,rest_padding", Some((7, b",rest_padding"))),
+            (b"9999999,rest_pad", Some((9_999_999, b",rest_pad"))),
+            (b"10000000,rest_pad", Some((10_000_000, b",rest_pad"))),
+            (b"99999999}trailing", Some((99_999_999, b"}trailing"))),
+            (b"100000000}trailing", Some((100_000_000, b"}trailing"))),
+            (b"107037711}", Some((107_037_711, b"}"))),
+            (b"123456789", Some((123_456_789, b""))),
+            (b"1234567890,pad", Some((1_234_567_890, b",pad"))),
+            (b"9999999999999999999}", Some((9_999_999_999_999_999_999, b"}"))),
+            (b"10000000000000000000}", None),
+            (b"abc,rest_padding", None),
+            (b"", None),
+        ];
+        for &(input, expected) in cases {
+            let mut c = Exact::new(input);
+            let got = c.natural().map(|n| (n, c.remaining()));
+            assert_eq!(got, expected, "input={:?}", std::str::from_utf8(input));
+        }
     }
 }

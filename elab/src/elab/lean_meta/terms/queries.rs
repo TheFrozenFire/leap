@@ -275,6 +275,101 @@ lean_rt::prim! {
 /// `AlphaShareCommon.alphaEq`: equality up to physically shared children.
 pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
     if x.same(y) { return Ok(true); }
+    let (rx, ry) = (x.erase(), y.erase());
+    if !rx.is_external() && !ry.is_external() {
+        let tx = rx.obj_tag();
+        if tx != ry.obj_tag() { return Ok(false); }
+        return match tx {
+            5 => Ok(rx.field(0).same(ry.field(0)) && rx.field(1).same(ry.field(1))),
+            6 | 7 => Ok(rx.field(1).same(ry.field(1)) && rx.field(2).same(ry.field(2))),
+            8 => Ok(rx.scalar_field::<u8>(4, 8) == ry.scalar_field::<u8>(4, 8)
+                && rx.field(2).same(ry.field(2))
+                && rx.field(3).same(ry.field(3))),
+            10 => {
+                if !rx.field(1).same(ry.field(1)) { return Ok(false); }
+                lean_rt::calls::kvmap_eqv(
+                    rt,
+                    rx.field(0).downcast().map_err(Trap)?,
+                    ry.field(0).downcast().map_err(Trap)?,
+                )
+            }
+            11 => Ok(rx.field(2).same(ry.field(2))
+                && rx.field(0).downcast::<lean::Name>().map_err(Trap)?.eq(ry.field(0).downcast::<lean::Name>().map_err(Trap)?)
+                && rx.field(1).downcast::<Nat>().map_err(Trap)?.eq(ry.field(1).downcast::<Nat>().map_err(Trap)?)),
+            _ => {
+                if rx.scalar_field::<u64>(rx.num_objs(), 0) as u32 != ry.scalar_field::<u64>(ry.num_objs(), 0) as u32 {
+                    return Ok(false);
+                }
+                eq(rt, x, y, false)
+            }
+        };
+    }
+    // Fast pre-check when at least one side is a K_EXPR handle: compare tags and native child IDs
+    // without projecting temporary child handles on mismatches.
+    let (xe, ye) = (rx.is_external(), ry.is_external());
+    if xe != ye {
+        let (h_ref, p_ref) = if xe { (rx, ry) } else { (ry, rx) };
+        if let Some((kh, dh)) = h_ref.external_word() && kh & 0xff == super::super::handles::K_EXPR {
+            let th = super::super::handles::handle_tag(kh);
+            let tp = p_ref.obj_tag();
+            if th != tp { return Ok(false); }
+            let eh = crate::expr::Expr((kh >> 32) as u32);
+            if th <= CONST || th == 9 {
+                if let Some(hd) = rt.host.hs.slot_data(dh)
+                    && hd as u32 != p_ref.scalar_field::<u64>(p_ref.num_objs(), 0) as u32
+                {
+                    return Ok(false);
+                }
+                return super::eq_native_lean(rt, eh, p_ref.downcast().map_err(Trap)?, false);
+            }
+            // A K_EXPR handle's projected child is always a K_EXPR handle with the native child's store ID.
+            // If the plain Lean Expr's corresponding child is not an external K_EXPR handle with that exact ID,
+            // pointer equality (`same`) is guaranteed false without ever projecting.
+            let same_child_id = |child: crate::expr::Expr, pf: Ref<'_>| -> bool {
+                pf.external_word().is_some_and(|(k, _)| k & 0xff == super::super::handles::K_EXPR && (k >> 32) as u32 == child.0)
+            };
+            let matches_ids = match rt.elab().m.st_ref().get(eh) {
+                crate::expr::E::App(f, a) => same_child_id(f, p_ref.field(0)) && same_child_id(a, p_ref.field(1)),
+                crate::expr::E::Lam(_, _, t, b) | crate::expr::E::Pi(_, _, t, b) => same_child_id(t, p_ref.field(1)) && same_child_id(b, p_ref.field(2)),
+                crate::expr::E::Let(_, _, v, b, nd) => nd == (p_ref.scalar_field::<u8>(4, 8) != 0) && same_child_id(v, p_ref.field(2)) && same_child_id(b, p_ref.field(3)),
+                crate::expr::E::MData(_, b) => same_child_id(b, p_ref.field(1)),
+                crate::expr::E::Proj(_, _, b) => same_child_id(b, p_ref.field(2)),
+                _ => false,
+            };
+            if !matches_ids { return Ok(false); }
+        }
+    } else if let (Some((kx, dx)), Some((ky, dy))) = (rx.external_word(), ry.external_word())
+        && kx & 0xff == super::super::handles::K_EXPR
+        && ky & 0xff == super::super::handles::K_EXPR
+    {
+        let tx = super::super::handles::handle_tag(kx);
+        let ty = super::super::handles::handle_tag(ky);
+        if tx != ty { return Ok(false); }
+        let (ex, ey) = (crate::expr::Expr((kx >> 32) as u32), crate::expr::Expr((ky >> 32) as u32));
+        if tx <= CONST || tx == 9 {
+            if ex == ey { return Ok(true); }
+            if let (Some(dx_data), Some(dy_data)) = (rt.host.hs.slot_data(dx), rt.host.hs.slot_data(dy))
+                && dx_data as u32 != dy_data as u32
+            {
+                return Ok(false);
+            }
+            if rt.host.hs.fvar_alts().is_empty() {
+                return Ok(rt.elab().m.st_ref().expr_equal(ex, ey, false));
+            }
+        } else if ex != ey {
+            let st = rt.elab().m.st_ref();
+            let same_kids = match (st.get(ex), st.get(ey)) {
+                (crate::expr::E::App(fx, ax), crate::expr::E::App(fy, ay)) => fx == fy && ax == ay,
+                (crate::expr::E::Lam(_, _, tx, bx), crate::expr::E::Lam(_, _, ty, by))
+                | (crate::expr::E::Pi(_, _, tx, bx), crate::expr::E::Pi(_, _, ty, by)) => tx == ty && bx == by,
+                (crate::expr::E::Let(_, _, vx, bx, ndx), crate::expr::E::Let(_, _, vy, by, ndy)) => ndx == ndy && vx == vy && bx == by,
+                (crate::expr::E::MData(_, bx), crate::expr::E::MData(_, by)) => bx == by,
+                (crate::expr::E::Proj(sx, ix, bx), crate::expr::E::Proj(sy, iy, by)) => sx == sy && ix == iy && bx == by,
+                _ => false,
+            };
+            if !same_kids { return Ok(false); }
+        }
+    }
     let (vx, vy) = (x.view(rt)?, y.view(rt)?);
     let t = expr_kind(vx);
     if t <= CONST || t == 9 { return eq(rt, x, y, false); }

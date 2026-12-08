@@ -1794,7 +1794,7 @@ struct ProjectExtIndex {
     project: crate::shared::Shared<Vec<(ModuleId, bool)>>,
     main_module: Option<ModuleId>,
     entries_revision: usize,
-    by_ext: FxHashMap<u16, Vec<(ModuleId, Ref<'static>)>>,
+    by_ext: Vec<Vec<(ModuleId, Ref<'static>)>>,
 }
 
 /// Where an imported module's data comes from: a dependency's image, or a module of the build.
@@ -1841,17 +1841,57 @@ fn header<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     Ok(imported(rt, module)?.header.clone())
 }
 
+#[inline(always)]
+fn imported_module_flags(import_all: bool, exported: bool, meta: bool, phases: crate::modules::IrPhases, has_data: bool) -> u8 {
+    import_all as u8 | (exported as u8) << 1 | (meta as u8) << 2 | (phases as u8) << 3 | (has_data as u8) << 5
+}
+
+fn imported_module_cached<C: Core>(
+    rt: &mut Rt<H<C>>,
+    src: Src,
+    native: Name,
+    import_all: bool,
+    exported: bool,
+    meta: bool,
+    phases: crate::modules::IrPhases,
+    has_data: bool,
+) -> Ref<'static> {
+    let flags = imported_module_flags(import_all, exported, meta, phases, has_data);
+    if let Some(&e) = rt.host.exts.imported_modules.get(&(native, flags)) {
+        return e;
+    }
+    let name = match src {
+        Src::Image(i) => rt.host.im.module_name(i as usize).to_owned().erase(),
+        Src::Build(n, _) => super::syntax::lean_name_owned(&mut rt.host, n).erase(),
+    };
+    let import = import_obj(name, import_all, exported, meta);
+    let mut e = Obj::ctor(0, [import], 2);
+    e.set_scalar_field::<u8>(1, 0, phases as u8);
+    e.set_scalar_field::<u8>(1, 1, has_data as u8);
+    let e = e.persist();
+    rt.host.exts.imported_modules.insert((native, flags), e);
+    e
+}
+
 fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     use crate::modules::IrPhases;
     module_indices(rt);
     ensure_is_artifact_module(rt);
-    // Per module: its source, native name (if already known), Lean name, import all, exported, meta, IR phases, data.
-    let mut mods: Vec<(Src, Option<Name>, Obj<lean::Name>, bool, bool, bool, IrPhases, bool)> = Vec::new();
     let known = rt.elab().m.module_header(module);
+    let cap = match &known {
+        Some(h) => h.modules.len(),
+        None => rt.host.im.modules().len(),
+    };
+    let (mut modules, mut all, mut data) = (Vec::with_capacity(cap), Vec::new(), Vec::with_capacity(cap));
+    let mut srcs: Vec<(Src, Option<OLeanLevel>)> = Vec::with_capacity(cap);
+    let mut image_pos = FxHashMap::with_capacity_and_hasher(cap, Default::default());
+    let mut build_pos = FxHashMap::default();
+    let mut by_native_module = FxHashMap::with_capacity_and_hasher(cap, Default::default());
+    let mut images_without_data = Vec::new();
+    let mut builds_without_data = Vec::new();
     let (is_module, imports) = match &known {
         Some(h) => {
-            mods.reserve(h.modules.len());
-            for (name, e) in &h.modules {
+            for (k, (name, e)) in h.modules.iter().enumerate() {
                 let img = match rt.host.exts.image_by_name.get(name) {
                     Some(&i) => i,
                     None => {
@@ -1880,11 +1920,36 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                         Src::Build(*name, id)
                     }
                 };
-                let n = match src {
-                    Src::Image(i) => rt.host.im.module_name(i as usize).to_owned(),
-                    Src::Build(n, _) => super::syntax::lean_name_owned(&mut rt.host, n),
-                };
-                mods.push((src, Some(*name), n, e.import_all, e.is_exported, e.is_meta, e.ir_phases, e.has_data));
+                by_native_module.insert(*name, k);
+                let imp = imported_module_cached(rt, src, *name, e.import_all, e.is_exported, e.is_meta, e.ir_phases, e.has_data);
+                if e.import_all {
+                    all.push(imp.to_owned());
+                }
+                modules.push(imp.to_owned());
+                srcs.push((src, e.has_data.then(|| OLeanLevel::declaration(e.import_all))));
+                if !e.has_data {
+                    match src {
+                        Src::Image(_) => images_without_data.push(k),
+                        Src::Build(_, id) => builds_without_data.push((k, id)),
+                    }
+                }
+                data.push(match src {
+                    Src::Image(i) => {
+                        let i = i as usize;
+                        image_pos.insert(i, k);
+                        if e.has_data {
+                            let parts = rt.host.im.olean(i).map_err(|err| lean_rt::interp::Trap(format!("{err}")))?;
+                            let root = parts[if e.import_all { 2 } else { 0 }].root();
+                            if rt.host.exts.is_artifact_module[i] { artifact_module_data(rt, i, e.import_all, root).to_owned() } else { root.to_owned() }
+                        } else {
+                            rt.host.im.modules()[i].ir.root().to_owned()
+                        }
+                    }
+                    Src::Build(n, id) => {
+                        build_pos.insert(id, k);
+                        build_module_data(rt, n, e.import_all)?.into_obj()
+                    }
+                });
             }
             let imports: Vec<Obj> = h.imports.iter().map(|&(m, public, all, meta)| {
                 import_obj(super::syntax::lean_name_owned(&mut rt.host, m).erase(), all, public, meta)
@@ -1892,57 +1957,23 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
             (h.is_module, imports)
         }
         None => {
-            let n_im = rt.host.im.modules().len();
-            mods.reserve(n_im);
-            for i in 0..n_im {
-                mods.push((Src::Image(u32::try_from(i).expect("image module index")), None, rt.host.im.module_name(i).to_owned(), true, true, false, IrPhases::All, true));
+            for i in 0..cap {
+                let src = Src::Image(u32::try_from(i).expect("image module index"));
+                let im_name = rt.host.im.module_name(i);
+                let native = super::syntax::native_name_ref(&mut rt.host, im_name);
+                by_native_module.insert(native, i);
+                let imp = imported_module_cached(rt, src, native, true, true, false, IrPhases::All, true);
+                all.push(imp.to_owned());
+                modules.push(imp.to_owned());
+                srcs.push((src, Some(OLeanLevel::declaration(true))));
+                image_pos.insert(i, i);
+                let parts = rt.host.im.olean(i).map_err(|err| lean_rt::interp::Trap(format!("{err}")))?;
+                let root = parts[2].root();
+                data.push(if rt.host.exts.is_artifact_module[i] { artifact_module_data(rt, i, true, root).to_owned() } else { root.to_owned() });
             }
             (true, Vec::new())
         }
     };
-    let (mut modules, mut all, mut data) = (Vec::with_capacity(mods.len()), Vec::new(), Vec::with_capacity(mods.len()));
-    let mut image_pos = FxHashMap::with_capacity_and_hasher(mods.len(), Default::default());
-    let mut build_pos = FxHashMap::default();
-    let mut by_native_module = FxHashMap::with_capacity_and_hasher(mods.len(), Default::default());
-    for (k, (src, native_opt, name, import_all, exported, meta, phases, has_data)) in mods.iter().enumerate() {
-        let (src, import_all, exported, meta, phases, has_data) = (*src, *import_all, *exported, *meta, *phases, *has_data);
-        let native = match *native_opt {
-            Some(n) => n,
-            None => super::syntax::native_name_ref(&mut rt.host, name.borrow()),
-        };
-        by_native_module.insert(native, k);
-        let flags = import_all as u8 | (exported as u8) << 1 | (meta as u8) << 2
-            | (phases as u8) << 3 | (has_data as u8) << 5;
-        let e = *rt.host.exts.imported_modules.entry((native, flags)).or_insert_with(|| {
-            let import = import_obj(name.clone().erase(), import_all, exported, meta);
-            let mut e = Obj::ctor(0, [import], 2);
-            e.set_scalar_field::<u8>(1, 0, phases as u8);
-            e.set_scalar_field::<u8>(1, 1, has_data as u8);
-            e.persist()
-        });
-        if import_all {
-            all.push(e.to_owned());
-        }
-        modules.push(e.to_owned());
-        // `ImportedModule.mainModule?`: the data part at the level imported, or the IR.
-        data.push(match src {
-            Src::Image(i) => {
-                let i = i as usize;
-                image_pos.insert(i, k);
-                if has_data {
-                    let parts = rt.host.im.olean(i).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
-                    let root = parts[if import_all { 2 } else { 0 }].root();
-                    if rt.host.exts.is_artifact_module[i] { artifact_module_data(rt, i, import_all, root).to_owned() } else { root.to_owned() }
-                } else {
-                    rt.host.im.modules()[i].ir.root().to_owned()
-                }
-            }
-            Src::Build(n, id) => {
-                build_pos.insert(id, k);
-                build_module_data(rt, n, import_all)?.into_obj()
-            }
-        });
-    }
     let main = super::syntax::lean_name_owned(&mut rt.host, module).erase();
     // `EnvironmentHeader`: mainModule, imports, regions, modules, moduleName2Idx, importAllModules, moduleData;
     // trustLevel and isModule.
@@ -1950,17 +1981,6 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     let mut h = Obj::ctor(0, [main, array(imports), array(Vec::new()), array(modules), opaque(1).to_owned(), array(all), array(data)], 5);
     h.set_scalar_field::<u32>(7, 0, 1);
     h.set_scalar_field::<u8>(7, 4, is_module as u8);
-    let srcs: Vec<(Src, Option<OLeanLevel>)> = mods.iter().map(|m| (m.0, m.7.then(|| OLeanLevel::declaration(m.3)))).collect();
-    let mut images_without_data = Vec::new();
-    let mut builds_without_data = Vec::new();
-    for (k, &(src, data)) in srcs.iter().enumerate() {
-        if data.is_none() {
-            match src {
-                Src::Image(_) => images_without_data.push(k),
-                Src::Build(_, id) => builds_without_data.push((k, id)),
-            }
-        }
-    }
     Ok(Imported { header: State::from(h), srcs, image_pos, build_pos, images_without_data, builds_without_data, by_native_module })
 }
 
@@ -2093,7 +2113,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
             img_at.push((k, i, true));
         }
     }
-    let build_no_data: Vec<(usize, ModuleId)> = if source == EntrySource::Declarations {
+    let build_no_data: Vec<(usize, ModuleId)> = if source == EntrySource::Declarations && !view.builds_without_data.is_empty() {
         view.builds_without_data.clone()
     } else {
         Vec::new()
@@ -4576,6 +4596,91 @@ pub fn warm_unmodified_export_empty<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
     Ok(())
 }
 
+/// Pre-populate image-module entries in `image_by_name`, `imported_modules`, and already-mapped
+/// `artifact_module_data` once in the zygote so forked lanes hit shared read-only caches in `build_imported`.
+pub fn warm_imported_image_caches<C: Core>(rt: &mut Rt<H<C>>) {
+    use crate::modules::IrPhases;
+    module_indices(rt);
+    ensure_is_artifact_module(rt);
+    let n_im = rt.host.im.modules().len();
+    for i in 0..n_im {
+        let im_name = rt.host.im.module_name(i);
+        let native = super::syntax::native_name_ref(&mut rt.host, im_name);
+        rt.host.exts.image_by_name.insert(native, Some(i));
+        let src = Src::Image(u32::try_from(i).expect("image module index"));
+        let _ = imported_module_cached(rt, src, native, true, true, false, IrPhases::All, true);
+        let _ = imported_module_cached(rt, src, native, false, true, false, IrPhases::All, true);
+        if rt.host.exts.is_artifact_module[i]
+            && let Some(parts) = rt.host.im.modules()[i].mapped_olean()
+        {
+            let _ = artifact_module_data(rt, i, true, parts[2].root());
+            let _ = artifact_module_data(rt, i, false, parts[0].root());
+        }
+    }
+    rt.host.exts.name_cache_len = rt.elab().m.st_ref().names.len();
+    // Pre-compute entry keys along the shared dependency-image layer for every registered scoped extension
+    // so forked lanes stop walking at the shared dependency prefix instead of re-walking ~1,500 image layers.
+    if ensure_scoped_descrs(rt).is_ok() {
+        ensure_import_layers(rt);
+        let dep_layer = rt.host.exts.scoped_dependency_layer;
+        if dep_layer != 0 {
+            let ext_ids: Vec<usize> = rt.host.exts.scoped_descrs.as_ref().map(|m| m.keys().copied().collect()).unwrap_or_default();
+            let mut chain = Vec::new();
+            let mut cur = dep_layer;
+            while cur != 0 {
+                chain.push(cur);
+                cur = rt.host.exts.imports.node(cur).0;
+            }
+            chain.reverse();
+            let empty = empty_array();
+            for i in ext_ids {
+                if rt.host.exts.cached_entry_key(i, dep_layer).is_some() {
+                    continue;
+                }
+                let Ok(Some(p)) = persistent_ext(rt, i) else { continue };
+                let name = name_text(p.ref_handle().field(1));
+                let Ok(table) = image_entry_table(rt, &name) else { continue };
+                let mut key = 0usize;
+                for &layer in &chain {
+                    let source = rt.host.exts.imports.node(layer).1;
+                    let entries = match source {
+                        ImportSource::Image(m, private) => table.get(m, private).map_or(empty, Persistent::get),
+                        ImportSource::Entries(..) => empty,
+                    };
+                    if !entries.same(empty) && entries.array_size() > 0 {
+                        key = rt.host.exts.entry_key(i, key, entries, false);
+                    }
+                    rt.host.exts.cache_entry_key(i, layer, key);
+                }
+            }
+        }
+    }
+}
+
+/// Pre-populate `image_by_name`, `module_id_by_name`, `build_data`, and `imported_modules` for a
+/// restored build module once in the zygote so forked lanes do not rebuild and CoW-dirty them.
+pub fn warm_restored_module_caches<C: Core>(rt: &mut Rt<H<C>>, module: &str) {
+    use crate::modules::IrPhases;
+    if module.is_empty() {
+        return;
+    }
+    let mut native = Name::ANON;
+    for part in module.split('.') {
+        let Some(next) = rt.elab().m.st_ref().names.find_str(native, part) else {
+            return;
+        };
+        native = next;
+    }
+    let id = rt.host.exts.intern_module(module);
+    rt.host.exts.image_by_name.insert(native, None);
+    rt.host.exts.module_id_by_name.insert(native, id);
+    let src = Src::Build(native, id);
+    let _ = imported_module_cached(rt, src, native, true, true, false, IrPhases::All, true);
+    if rt.elab().m.module_is_module(native).is_some() {
+        let _ = build_module_data(rt, native, true);
+    }
+}
+
 /// External objects standing for an artifact image's `ModuleData` at a level ([`artifact_module_data`]).
 pub const K_MODULE_DATA: usize = 13;
 
@@ -4946,17 +5051,23 @@ fn ensure_project_ext_index<C: Core>(rt: &mut Rt<H<C>>) {
     let project = rt.host.exts.project.clone();
     let main_module = rt.host.exts.main_module;
     let entries_revision = rt.host.exts.entries_revision;
-    let mut by_ext: FxHashMap<u16, Vec<(ModuleId, Ref<'static>)>> = FxHashMap::default();
+    let mut by_ext: Vec<Vec<(ModuleId, Ref<'static>)>> = Vec::with_capacity(rt.host.exts.ext_names.ids.len());
     for &(m, private) in project.iter() {
         if Some(m) == main_module {
             continue;
         }
-        ensure_module_entries_by_id(rt, m);
+        if rt.host.exts.module_entries.get(&m).is_none() {
+            ensure_module_entries_by_id(rt, m);
+        }
         let level = OLeanLevel::declaration(private) as usize;
         if let Some(parts) = rt.host.exts.module_entries.get(&m) {
             for &(ext_id, arr) in parts[level].iter() {
                 if non_empty_array(arr) {
-                    by_ext.entry(ext_id).or_default().push((m, arr));
+                    let idx = ext_id as usize;
+                    if idx >= by_ext.len() {
+                        by_ext.resize_with(idx + 1, Vec::new);
+                    }
+                    by_ext[idx].push((m, arr));
                 }
             }
         }
@@ -4966,6 +5077,30 @@ fn ensure_project_ext_index<C: Core>(rt: &mut Rt<H<C>>) {
 
 /// Collect the sparse non-empty `(ModuleId, entries)` pairs for extension `name` across the current view's
 /// imported build modules, in import order.
+fn has_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> bool {
+    let is_cold = is_cold_entry_ext(name);
+    if !is_cold && name != "Lean.IR.declMapExt" {
+        ensure_project_ext_index(rt);
+        let Some(ext_id) = rt.host.exts.ext_names.get(name) else {
+            return false;
+        };
+        return rt.host.exts.project_ext_index.as_ref()
+            .and_then(|idx| idx.by_ext.get(ext_id as usize))
+            .is_some_and(|v| !v.is_empty());
+    }
+    let project = rt.host.exts.project.clone();
+    let main_module = rt.host.exts.main_module;
+    let mut ext_id = rt.host.exts.ext_names.get(name);
+    for &(m, private) in project.iter() {
+        if Some(m) == main_module { continue; }
+        let es = module_entries_fast(rt, m, private, name, is_cold, &mut ext_id);
+        if non_empty_array(es) {
+            return true;
+        }
+    }
+    false
+}
+
 fn collect_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> Vec<(ModuleId, Ref<'static>)> {
     let is_cold = is_cold_entry_ext(name);
     if !is_cold && name != "Lean.IR.declMapExt" {
@@ -4974,7 +5109,7 @@ fn collect_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> Vec<(Modul
             return Vec::new();
         };
         return rt.host.exts.project_ext_index.as_ref()
-            .and_then(|idx| idx.by_ext.get(&ext_id))
+            .and_then(|idx| idx.by_ext.get(ext_id as usize))
             .cloned()
             .unwrap_or_default();
     }
@@ -5559,7 +5694,8 @@ fn ext_record_bucket_for<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>) -> u8
 /// Imported states need updating only when this module has appended source records targeting extension `i`.
 fn pending_records<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> bool {
     let Some(&(ref p, taken)) = rt.host.exts.applied.get(&i) else { return false };
-    if taken >= super::record_revision() {
+    let now = super::record_revision();
+    if taken >= now {
         return false;
     }
     let bucket = if let Some(&b) = rt.host.exts.ext_record_buckets.get(&i) {
@@ -5573,7 +5709,11 @@ fn pending_records<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> bool {
         let name = rt.elab().m.st_ref().names.display(module);
         rt.host.exts.record_module = Some((module, name));
     }
-    super::last_record_for_bucket(&rt.host.exts.record_module.as_ref().expect("current module").1, bucket) > taken
+    let has_new = super::last_record_for_bucket(&rt.host.exts.record_module.as_ref().expect("current module").1, bucket) > taken;
+    if !has_new && let Some(entry) = rt.host.exts.applied.get_mut(&i) {
+        entry.1 = now;
+    }
+    has_new
 }
 
 /// Cross the declaration-lifetime boundary when a state enters the module map.
@@ -5594,9 +5734,24 @@ fn install_state<C: Core>(rt: &mut Rt<H<C>>, index: usize, input: State, path: &
 /// entry added as Lean's `PersistentEnvExtension.addEntry` adds it. Runs after `pending_records`, which names the
 /// current module's record log.
 fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State) -> R<State> {
-    let Some((p, taken)) = rt.host.exts.applied.get(&i).cloned() else { return Ok(s) };
-    let bucket_bit = 1u64 << ext_record_bucket_for(rt, i, p.ref_handle());
-    let recs = super::records_after(&rt.host.exts.record_module.as_ref().expect("current module").1, taken);
+    let taken = match rt.host.exts.applied.get(&i) {
+        Some((_, taken)) => *taken,
+        None => return Ok(s),
+    };
+    let bucket = match rt.host.exts.ext_record_buckets.get(&i).copied() {
+        Some(b) => b,
+        None => {
+            let p = rt.host.exts.applied[&i].0.clone();
+            ext_record_bucket_for(rt, i, p.ref_handle())
+        }
+    };
+    let mod_name = &rt.host.exts.record_module.as_ref().expect("current module").1;
+    if super::last_record_for_bucket(mod_name, bucket) <= taken {
+        return Ok(s);
+    }
+    let bucket_bit = 1u64 << bucket;
+    let recs = super::records_after(mod_name, taken);
+    let p = rt.host.exts.applied[&i].0.clone();
     let Some(last) = recs.last().map(|r| r.id as usize) else { return Ok(s) };
     let module = rt.elab().module;
     let env_root = environment(rt, module)?;
@@ -5622,7 +5777,7 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State) -> R<State> {
 fn add_record_entries<'r, C: Core>(rt: &mut Rt<H<C>>, p: &State, mut st: Obj, env: Ref<'_>, recs: impl IntoIterator<Item = &'r std::rc::Rc<super::Logged>>, bucket_bit: Option<u64>) -> R<Obj> {
     let add = p.ref_handle().field(3).to_owned();
     let ext_name_ref = p.ref_handle().field(1);
-    let ext_name = name_text(ext_name_ref);
+    let mut ext_name_lazy: Option<String> = None;
     for rec in recs {
         if let Some(bit) = bucket_bit
             && (super::records::record_bucket_mask(&rec.record) & bit) == 0
@@ -5632,9 +5787,11 @@ fn add_record_entries<'r, C: Core>(rt: &mut Rt<H<C>>, p: &State, mut st: Obj, en
         if bucket_bit.is_none()
             && rec.lean_entries.get().is_none()
             && !rt.host.exts.record_entries.contains_key(&rec.id)
-            && !super::records::record_could_target(&rec.record, &ext_name)
         {
-            continue;
+            let ext_name = ext_name_lazy.get_or_insert_with(|| name_text(ext_name_ref));
+            if !super::records::record_could_target(&rec.record, ext_name) {
+                continue;
+            }
         }
         let es = record_entries(rt, env, rec)?;
         for e in entries_of(es.ref_handle(), ext_name_ref) {
@@ -6147,7 +6304,9 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             layer = rt.host.exts.imports.node(layer).0;
         }
         let mut key = if layer == 0 { 0 } else { rt.host.exts.cached_entry_key(i, layer).expect("a cached import prefix") };
-        let mut ext_name_cache: Option<(String, bool, Option<u16>, Option<FxHashMap<ModuleId, Ref<'static>>>)> = None;
+        enum SparseEntries { AllEmpty, Map(FxHashMap<ModuleId, Ref<'static>>), Slow }
+        let mut ext_name_cache: Option<(String, bool, Option<u16>, SparseEntries)> = None;
+        let empty = empty_array();
         for layer in chain.into_iter().rev() {
             let source = rt.host.exts.imports.node(layer).1;
             let entries = match &source {
@@ -6160,29 +6319,31 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                         let sparse = if !is_cold && name != "Lean.IR.declMapExt" {
                             ensure_project_ext_index(rt);
                             let eid = ext_id.or_else(|| rt.host.exts.ext_names.get(&name));
-                            let map = eid.and_then(|id| {
-                                rt.host.exts.project_ext_index.as_ref()?.by_ext.get(&id).map(|v| {
-                                    v.iter().copied().collect::<FxHashMap<ModuleId, Ref<'static>>>()
-                                })
-                            }).unwrap_or_default();
-                            Some(map)
+                            match eid.and_then(|id| rt.host.exts.project_ext_index.as_ref()?.by_ext.get(id as usize)) {
+                                Some(v) if !v.is_empty() => SparseEntries::Map(v.iter().copied().collect()),
+                                _ => SparseEntries::AllEmpty,
+                            }
                         } else {
-                            None
+                            SparseEntries::Slow
                         };
                         (name, is_cold, ext_id, sparse)
                     });
-                    if let Some(map) = sparse {
-                        map.get(m).copied().unwrap_or_else(empty_array)
-                    } else {
-                        module_entries_fast(rt, *m, *private, name, *is_cold, ext_id)
+                    match sparse {
+                        SparseEntries::AllEmpty => empty,
+                        SparseEntries::Map(map) => map.get(m).copied().unwrap_or(empty),
+                        SparseEntries::Slow => module_entries_fast(rt, *m, *private, name, *is_cold, ext_id),
                     }
                 }
             };
-            key = rt.host.exts.entry_key(i, key, entries, !matches!(source, ImportSource::Image(..)));
+            if !entries.same(empty) && entries.array_size() > 0 {
+                key = rt.host.exts.entry_key(i, key, entries, !matches!(source, ImportSource::Image(..)));
+            }
             if !in_lane || layer == target {
                 rt.host.exts.cache_entry_key(i, layer, key);
             }
-            rt.host.exts.plan_project_key(i, layer, key, layer == target);
+            if !in_lane {
+                rt.host.exts.plan_project_key(i, layer, key, layer == target);
+            }
         }
         key
     };
@@ -6215,12 +6376,36 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     let decode = descr.ref_handle().field(2).to_owned();
     let add = descr.ref_handle().field(4).to_owned();
     let simple_decode = rt.host.exts.simple_scoped_decode == Some(decode.borrow().addr());
+    let add_direct = add.borrow().closure_info().and_then(|(f, arity, fixed)| (arity == 2 && fixed == 0).then_some(f));
     for next in pending.into_iter().rev() {
         let (_, entries, depth) = rt.host.exts.entry_source(next);
         for k in 0..entries.array_size() {
             let entry = entries.array_get(k);
             let global = entry.obj_tag() == 0;
             let alpha = entry.field(if global { 0 } else { 1 });
+            if is_parser && global {
+                match alpha.obj_tag() {
+                    0 => {
+                        let bs = alpha.field(0).bytes();
+                        if !bs.is_empty() && parser_trie_contains(state.borrow().field(0), bs) {
+                            continue;
+                        }
+                    }
+                    1 => {
+                        let kind = alpha.field(0);
+                        if phm_name_contains(state.borrow().field(1), kind, name_raw_hash(kind)) {
+                            continue;
+                        }
+                    }
+                    2 => {
+                        let cat = alpha.field(0);
+                        if phm_name_contains(state.borrow().field(2), cat, name_raw_hash(cat)) {
+                            continue;
+                        }
+                    }
+                    _ => {}
+                }
+            }
             let beta = if simple_decode || (is_parser && alpha.obj_tag() < 3) {
                 alpha.to_owned()
             } else if is_parser
@@ -6235,7 +6420,11 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 // A simp set's theorem tries take the entry as a lazy subtree: the accumulator is the fold's alone
                 // until it is kept below, and `decode` does not read it.
                 rt.host.exts.lazy_tries.folding = true;
-                let added = rt.apply_obj(add.clone(), [state, beta]);
+                let added = if let Some(f) = add_direct {
+                    rt.call_objs(f, vec![state, beta])
+                } else {
+                    rt.apply_obj(add.clone(), [state, beta])
+                };
                 rt.host.exts.lazy_tries.folding = false;
                 state = added?;
             } else {
@@ -6393,8 +6582,8 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
     let from_records = super::file_build() && decoded(rt, &name)?;
     // A build module's entries are those it exported when it ended, as an image module's are its `.olean`'s.
     let exported = super::file_build();
-    let project_entries = if exported { collect_project_entries(rt, &name) } else { Vec::new() };
-    let module_arrays_empty = project_entries.is_empty();
+    let scoped = scoped_descr(rt, i)?;
+    let module_arrays_empty = !exported || !has_project_entries(rt, &name);
     let replay_map = matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt" | "reducibilityCore"
         | "Lean.projectionFnInfoExt" | "_private.Lean.Structure.0.Lean.structureExt" | "Lean.Meta.Match.Extension.extension"
         | "Lean.auxRecExt" | "Lean.noConfusionExt" | "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt"
@@ -6412,13 +6601,14 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
         replay_map
     };
     let key = (rt.host.exts.dependency_layer, i);
-    let scoped = scoped_descr(rt, i)?;
     let image_table = image_entry_table(rt, &name)?;
     if from_records {
         rt.host.exts.applied.insert(i, (p.clone(), 0));
     }
-    // Sparse non-empty build-module entries, already collected above.
-    let build = |_rt: &mut Rt<H<C>>| -> Vec<(ModuleId, Ref<'static>)> { project_entries.clone() };
+    // Sparse non-empty build-module entries, fetched lazily only when `lean_entries` misses.
+    let build = |rt: &mut Rt<H<C>>| -> Vec<(ModuleId, Ref<'static>)> {
+        if module_arrays_empty { Vec::new() } else { collect_project_entries(rt, &name) }
+    };
     let from_entries = exported && !module_arrays_empty;
     let scoped_layer = scoped.as_ref().map(|_| if from_entries { rt.host.exts.scoped_entries_layer } else { rt.host.exts.scoped_dependency_layer });
     let mut st = if let Some(descr) = &scoped {
@@ -6467,7 +6657,8 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
         let final_layer = pending.first().copied();
         let add_entry = p.ref_handle().field(3).to_owned();
         let steps: Vec<(Option<usize>, Ref<'static>)> = if in_lane && from_entries && target == rt.host.exts.dependency_layer {
-            let mut v: Vec<(Option<usize>, Ref<'static>)> = project_entries.iter().map(|&(_, es)| (None, es)).collect();
+            let pe = collect_project_entries(rt, &name);
+            let mut v: Vec<(Option<usize>, Ref<'static>)> = pe.into_iter().map(|(_, es)| (None, es)).collect();
             if let Some(last) = v.last_mut() { last.0 = final_layer; }
             v
         } else {
@@ -8924,6 +9115,85 @@ fn local_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, async_mod
 
 /// The value of `key` (borrowed) in a `NameMap` or `NameSet` (borrowed): the size-balanced tree `(size, key, value,
 /// left, right)` in `Name.quickCmp` order.
+fn name_raw_hash(n: Ref<'_>) -> u64 {
+    if n.is_scalar() { 1723 } else { n.scalar_field::<u64>(2, 0) }
+}
+
+fn name_raw_eq(mut a: Ref<'_>, mut b: Ref<'_>) -> bool {
+    loop {
+        if a.same(b) { return true; }
+        if a.is_scalar() || b.is_scalar() { return false; }
+        if a.scalar_field::<u64>(2, 0) != b.scalar_field::<u64>(2, 0) { return false; }
+        let ta = a.obj_tag();
+        if ta != b.obj_tag() { return false; }
+        match ta {
+            1 => {
+                if a.field(1).bytes() != b.field(1).bytes() { return false; }
+            }
+            2 => {
+                let (Ok(an), Ok(bn)) = (a.field(1).downcast::<lean_rt::view::Nat>(), b.field(1).downcast::<lean_rt::view::Nat>()) else {
+                    return false;
+                };
+                if !an.eq(bn) { return false; }
+            }
+            _ => return false,
+        }
+        a = a.field(0);
+        b = b.field(0);
+    }
+}
+
+fn phm_name_contains(mut node: Ref<'_>, key: Ref<'_>, mut hash: u64) -> bool {
+    loop {
+        match node.obj_tag() {
+            0 => {
+                let es = node.field(0);
+                let idx = (hash & 31) as usize;
+                if idx >= es.array_size() { return false; }
+                let entry = es.array_get(idx);
+                if entry.is_scalar() { return false; }
+                match entry.obj_tag() {
+                    0 => return name_raw_eq(key, entry.field(0)),
+                    1 => {
+                        node = entry.field(0);
+                        hash >>= 5;
+                    }
+                    _ => return false,
+                }
+            }
+            1 => {
+                let ks = node.field(0);
+                for i in 0..ks.array_size() {
+                    if name_raw_eq(key, ks.array_get(i)) { return true; }
+                }
+                return false;
+            }
+            _ => return false,
+        }
+    }
+}
+
+fn parser_trie_contains(mut node: Ref<'_>, bytes: &[u8]) -> bool {
+    for &b in bytes {
+        match node.obj_tag() {
+            0 => return false,
+            1 => {
+                if node.scalar_field::<u8>(2, 0) != b { return false; }
+                node = node.field(1);
+            }
+            2 => {
+                let ks = node.field(1).scalar_array().1;
+                let Some(idx) = ks.iter().position(|&x| x == b) else { return false };
+                let children = node.field(2);
+                if idx >= children.array_size() { return false; }
+                node = children.array_get(idx);
+            }
+            _ => return false,
+        }
+    }
+    !node.field(0).is_scalar()
+}
+
 fn name_tree_find<'a>(mut tree: Ref<'a>, key: Ref<'_>) -> Option<Ref<'a>> {
     while !tree.is_scalar() {
         match lean_rt::name::name_quick_cmp(key, tree.field(1)) {

@@ -370,7 +370,7 @@ pub struct DiagnosticReader {
     config: u64,
     version: Version,
     auxiliary: super::aux::DiagnosticView,
-    matchers: crate::shared::LayeredMap<crate::name::Name, crate::info::MatcherInfo>,
+    matchers: crate::shared::NameBitMap<crate::info::MatcherInfo>,
     exporting: bool,
     module: bool,
 }

@@ -7,7 +7,7 @@ use num_traits::ToPrimitive;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
-pub type Args = SmallVec<[Expr; 8]>;
+pub type Args = SmallVec<[Expr; 16]>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BetaMode {
@@ -376,10 +376,10 @@ impl Store {
             return (e, Args::new());
         };
         // Walk towards the head and fill the inline arguments from the end.
-        let mut inline = [Expr(0); 8];
-        inline[7] = arg;
+        let mut inline = [Expr(0); 16];
+        inline[15] = arg;
         e = fun;
-        let mut begin = 7;
+        let mut begin = 15;
         loop {
             let Some((fun, arg)) = self.ex.app_children(e) else {
                 return (e, Args::from_slice(&inline[begin..]));
@@ -391,7 +391,7 @@ impl Store {
         }
         let (head, rem) = self.ex.app_head(e);
         let rem = rem as usize;
-        let mut out = Args::from_elem(Expr(0), rem + 8);
+        let mut out = Args::from_elem(Expr(0), rem + 16);
         out[rem..].copy_from_slice(&inline);
         let mut idx = rem;
         while idx > 0 {

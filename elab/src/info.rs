@@ -1783,15 +1783,15 @@ pub struct Info {
     /// Lean's `defaultInstanceExtension`: each class's default instances with their priorities and modules, in load
     /// order; `Meta::default_instances` orders them as the current module's import adds them.
     pub default_instances: SharedMap<Name, Vec<(Name, u32, u32)>>,
-    pub classes: crate::shared::LayeredMap<Name, ClassInfo>,
+    pub classes: crate::shared::NameBitMap<ClassInfo>,
     pub structures: crate::shared::LayeredMap<Name, StructInfo>,
     pub aux_parent_projections: crate::shared::LayeredMap<Name, (u32, bool)>,
-    pub projections: crate::shared::LayeredMap<Name, ProjInfo>,
-    pub matchers: crate::shared::LayeredMap<Name, MatcherInfo>,
+    pub projections: crate::shared::NameBitMap<ProjInfo>,
+    pub matchers: crate::shared::NameBitMap<MatcherInfo>,
     pub sparse_cases_on: crate::shared::LayeredMap<Name, SparseCasesOnInfo>,
     /// The argument kinds of the realized congruence theorems `f.congr_simp` and `f.hcongr_N` (`congrKindsExt`).
     pub congr_kinds: crate::shared::LayeredMap<Name, Box<[CongrArgKind]>>,
-    pub aux_recursors: crate::shared::LayeredSet<Name>,
+    pub aux_recursors: crate::shared::NameBitSet,
     /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
     pub match_patterns: crate::name::NameSet,
     pub no_confusion: crate::shared::LayeredSet<Name>,

@@ -627,13 +627,23 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     } else {
         let built = Rc::new(simp_bases(rt, env.borrow()).map_err(tr)?);
         rt.host.simp_bases_cache = Some((env.clone(), m_val.erase(), built.clone()));
+        rt.host.simp_closest_cache.clear();
         built
     };
     let (mut entries, mut erased_ids) = (Vec::new(), Vec::new());
     let mut decls = rustc_hash::FxHashSet::default();
     let mut term_origins = HeldOrigins(Vec::new());
     for (i, t) in thms.iter().enumerate() {
-        let base = closest(&simp_bases, t);
+        let base = if let Some((_, cached)) = rt.host.simp_closest_cache.get(&t.addr()) {
+            *cached
+        } else {
+            let found = closest(&simp_bases, t);
+            if rt.host.simp_closest_cache.len() >= 64 {
+                rt.host.simp_closest_cache.clear();
+            }
+            rt.host.simp_closest_cache.insert(t.addr(), (t.to_owned(), found));
+            found
+        };
         // SAFETY: a base of the simp extensions is a `SimpTheorems`.
         let b = base.map(|j| simp_bases[j].1.borrow());
         if let (Some(j), Some(state)) = (base, b) {

@@ -32,11 +32,17 @@ pub const K_EXPR: usize = 1;
 pub const K_LEVEL: usize = 2;
 pub const K_DEAD: usize = 99;
 
-/// A handle's external kind word: its kind (`K_EXPR`, `K_LEVEL`) in the low byte, the handle table that made it
-/// ([`Handles::owner`]) in the next, and its store id in the high half, so that any thread reads which term a handle
-/// stands for without the table that made it.
-fn handle_word(kind: usize, owner: u8, id: u32) -> usize {
-    kind | (owner as usize) << 8 | (id as usize) << 32
+/// A handle's external kind word: its kind (`K_EXPR`, `K_LEVEL`) in byte 0, the handle table that made it
+/// ([`Handles::owner`]) in byte 1, its Lean constructor tag in byte 2, and its store id in the high half, so that
+/// any thread reads its kind, tag, and store id without touching the handle table.
+fn handle_word(kind: usize, owner: u8, tag: u8, id: u32) -> usize {
+    kind | (owner as usize) << 8 | (tag as usize) << 16 | (id as usize) << 32
+}
+
+/// The constructor tag packed in byte 2 of a `K_EXPR` or `K_LEVEL` handle's external kind word.
+#[inline(always)]
+pub(super) fn handle_tag(k_full: usize) -> usize {
+    (k_full >> 16) & 0xff
 }
 
 /// Where a handle's term lives: a slot of the current declaration's or a shared one.
@@ -689,6 +695,26 @@ impl Handles {
     fn slot(&mut self, d: usize) -> &mut Slot {
         if d & LOCAL != 0 { &mut self.local_slots[d & !LOCAL] } else { &mut self.slots[d] }
     }
+    #[inline(always)]
+    pub(super) fn slot_tag(&self, d: usize) -> usize {
+        if d & LOCAL != 0 { self.local_slots[d & !LOCAL].tag as usize } else { self.slots[d].tag as usize }
+    }
+    #[inline(always)]
+    pub(super) fn slot_data(&self, d: usize) -> Option<u64> {
+        if d & LOCAL != 0 { self.local_slots[d & !LOCAL].data } else { self.slots[d].data }
+    }
+    #[inline(always)]
+    pub(super) fn has_expr_handle(&self, e: Expr) -> bool {
+        self.lasting.contains_key(&e.0) || self.local.contains_key(&e.0)
+    }
+    #[inline(always)]
+    pub(super) fn has_projected_field(&self, o: Ref<'_>, d: usize, i: usize) -> bool {
+        self.entry(d).field_of(o, i).is_some()
+    }
+    #[inline(always)]
+    pub(super) fn is_retained_lmvar(&self, n: crate::name::Name) -> bool {
+        !self.retained_lmvars.is_empty() && self.retained_lmvars.contains(&n)
+    }
     /// The handle of live slot `d`.
     #[inline(always)]
     fn handle(&self, d: usize) -> Ref<'_> {
@@ -798,7 +824,7 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: Ref, previous: Ref) -> R
         };
         h.hs.applications.clear();
         // The handle's entry moves to a lasting slot, with the fields it lent; the local id finds it there.
-        let word = handle_word(k, h.hs.owner, id);
+        let word = handle_word(k, h.hs.owner, t, id);
         let slot = h.hs.new_slot(true, id, t as usize,
             |hs, slot| hs.local_entries[i].take().expect("a live handle's slot").move_to(word, slot));
         h.hs.free_slots.push(i);
@@ -943,7 +969,7 @@ pub(super) fn uncounted<T>(f: impl FnOnce() -> T) -> T {
 
 /// The slot of a new handle, which its slot keeps.
 fn new_handle(h: &mut Handles, kind: usize, id: u32, lasting: bool, t: usize) -> usize {
-    let word = handle_word(kind, h.owner, id);
+    let word = handle_word(kind, h.owner, t as u8, id);
     let d = h.new_slot(lasting, id, t, |_, d| uncounted(|| ExternalEntry::new(word, d, t)));
     if lasting { h.cache_lasting(kind, id, d); }
     else if kind == K_EXPR { h.local.insert(id, d); }
@@ -1160,11 +1186,12 @@ fn app_miss<C: Core>(rt: &mut Rt<MetaHost<C>>, f_id: u32, a_id: u32) -> usize {
 
 /// `case` on a handle.
 #[inline]
+#[inline]
 pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<usize> {
-    let Some((k_full, d)) = o.external_word() else { return Ok(o.tag() as usize) };
+    let Some((k_full, _)) = o.external_word() else { return Ok(o.tag() as usize) };
     let k = k_full & 0xff;
     if k == K_EXPR || k == K_LEVEL {
-        return Ok(rt.host.hs.slot(d).tag as usize);
+        return Ok(handle_tag(k_full));
     }
     if k == super::lazy_value::K_LAZY_EXPR {
         if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
@@ -1383,7 +1410,21 @@ pub fn app_spine<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, mdata: bool) -> R<(E
 }
 
 /// Variable flags and the loose bound variable range in Lean's `Expr.data` layout, without its hash.
+#[inline]
 pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
+    let Some((k_full, _)) = o.external_word() else {
+        return Ok(o.scalar_field::<u64>(o.num_objs(), 0) & (u64::MAX << 40));
+    };
+    if k_full & 0xff == K_EXPR {
+        let info = rt.elab().m.st_ref().ex.properties(Expr((k_full >> 32) as u32));
+        return Ok(((info.flags() & 15) as u64) << 40 | (info.lbr() as u64) << 44);
+    }
+    expr_flags_other(rt, o)
+}
+
+#[cold]
+#[inline(never)]
+fn expr_flags_other<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
         let info = rt.elab().m.st_ref().ex.properties(e);
         return Ok(((info.flags() & 15) as u64) << 40 | (info.lbr() as u64) << 44);
@@ -1400,7 +1441,20 @@ pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
 }
 
 /// The loose bound variable range, read from the representation that already holds the expression.
+#[inline]
 pub fn expr_range<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u32> {
+    let Some((k_full, _)) = o.external_word() else {
+        return Ok((o.scalar_field::<u64>(o.num_objs(), 0) >> 44) as u32);
+    };
+    if k_full & 0xff == K_EXPR {
+        return Ok(rt.elab().m.st_ref().ex.properties(Expr((k_full >> 32) as u32)).lbr());
+    }
+    expr_range_other(rt, o)
+}
+
+#[cold]
+#[inline(never)]
+fn expr_range_other<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u32> {
     if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
         return Ok(rt.elab().m.st_ref().ex.properties(e).lbr());
     }
@@ -1598,7 +1652,7 @@ fn expr_data_native<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> 
     if let Some(&v) = h.hs.expr_data_cache.get(&root.0) {
         return Ok(Some(v));
     }
-    if h.hs.expr_data_cache.len() >= 16384 {
+    if h.hs.expr_data_cache.len() >= 65536 {
         h.hs.expr_data_cache.clear();
     }
     let mut stack: smallvec::SmallVec<[(Expr, bool); 32]> = smallvec::smallvec![(root, false)];
@@ -1637,6 +1691,11 @@ fn expr_data_native<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> 
                 }
                 E::Const(n, ls) => {
                     let nh = native_name_hash(h, n);
+                    if ls == Levels(0) {
+                        let hash = mix_hash(5, mix_hash(nh, 7)) as u32 as u64;
+                        h.hs.expr_data_cache.insert(e.0, hash);
+                        continue;
+                    }
                     let lvs: smallvec::SmallVec<[Level; 4]> = h.elab_held().m.st_ref().lv.list_get(ls).iter().copied().collect();
                     let mut hash = 7u64;
                     let mut flags = 0u64;
@@ -2146,13 +2205,17 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
         }
         tags::CONST => {
             let n = native_name_ref(h, f(0));
-            let mut us = Vec::new();
             let mut l = f(1);
-            while !l.is_scalar() {
-                us.push(to_level(h, l.field(0))?);
-                l = l.field(1);
+            if l.is_scalar() {
+                h.elab_held().m.st().cnst_l(n, Levels(0))
+            } else {
+                let mut us: smallvec::SmallVec<[Level; 4]> = smallvec::SmallVec::new();
+                while !l.is_scalar() {
+                    us.push(to_level(h, l.field(0))?);
+                    l = l.field(1);
+                }
+                h.elab_held().m.st().cnst(n, &us)
             }
-            h.elab_held().m.st().cnst(n, &us)
         }
         tags::APP => {
             let a = to_expr_go(h, f(0))?;
