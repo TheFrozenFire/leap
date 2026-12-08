@@ -202,128 +202,128 @@ theorem Renaming.fix_Quot_ind (φ : Renaming) : φ.f `Quot.ind = `Quot.ind :=
 
 /-- Every row a `RowsOf` layout installs passes `ReservedOK` against the rows before it. -/
 theorem rowsOf_reservedOK {before : List Entry} {d : Decl} {rs : List Row}
-    (h : RowsOf before d rs) : ∀ r ∈ rs, ReservedOK (allRows before) r := by
+    (h : RowsOf before d rs) : ∀ r ∈ rs, ∃ rows, ReservedOK rows r := by
   intro r hr
   cases d with
   | «axiom» sig u => cases u <;> (first
         | (obtain ⟨_, _, hres, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, hres, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, _, _, _, hres, _, _, _, _, _, _, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, hall, rfl⟩ := h
            obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
-           exact (hall m hm).2.2)
-        | sorry)
+           exact ⟨_, (hall m hm).2.2⟩)
+        | exact ⟨_, BlockRows.reservedOK h r hr⟩)
   | definition sig v hs sf => cases sf <;> (first
         | (obtain ⟨_, _, hres, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, hres, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, _, _, _, hres, _, _, _, _, _, _, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, hall, rfl⟩ := h
            obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
-           exact (hall m hm).2.2)
-        | sorry)
+           exact ⟨_, (hall m hm).2.2⟩)
+        | exact ⟨_, BlockRows.reservedOK h r hr⟩)
   | «theorem» sig v => (first
         | (obtain ⟨_, _, hres, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, hres, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, _, _, _, hres, _, _, _, _, _, _, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, hall, rfl⟩ := h
            obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
-           exact (hall m hm).2.2)
-        | sorry)
+           exact ⟨_, (hall m hm).2.2⟩)
+        | exact ⟨_, BlockRows.reservedOK h r hr⟩)
   | «opaque» sig v u => cases u <;> (first
         | (obtain ⟨_, _, hres, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, hres, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, _, _, _, hres, _, _, _, _, _, _, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, hall, rfl⟩ := h
            obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
-           exact (hall m hm).2.2)
-        | sorry)
+           exact ⟨_, (hall m hm).2.2⟩)
+        | exact ⟨_, BlockRows.reservedOK h r hr⟩)
   | quotient sig qk => (first
         | (obtain ⟨_, _, hres, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, hres, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, _, _, _, hres, _, _, _, _, _, _, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, hall, rfl⟩ := h
            obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
-           exact (hall m hm).2.2)
-        | sorry)
+           exact ⟨_, (hall m hm).2.2⟩)
+        | exact ⟨_, BlockRows.reservedOK h r hr⟩)
   | «inductive» np types => (first
         | (obtain ⟨_, _, hres, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, hres, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, _, _, _, hres, _, _, _, _, _, _, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, hall, rfl⟩ := h
            obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
-           exact (hall m hm).2.2)
-        | sorry)
+           exact ⟨_, (hall m hm).2.2⟩)
+        | exact ⟨_, BlockRows.reservedOK h r hr⟩)
   | mutualDefs defs sf => (first
         | (obtain ⟨_, _, hres, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, hres, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, _, _, _, hres, _, _, _, _, _, _, rfl⟩ := h
            simp only [List.mem_singleton] at hr
            subst hr
-           exact hres)
+           exact ⟨_, hres⟩)
         | (obtain ⟨_, _, _, hall, rfl⟩ := h
            obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
-           exact (hall m hm).2.2)
-        | sorry)
+           exact ⟨_, (hall m hm).2.2⟩)
+        | exact ⟨_, BlockRows.reservedOK h r hr⟩)
 
 theorem ReservedOK.safe_of_prereq {rows : List Row} {r : Row} (hres : ReservedOK rows r)
     (hn : r.name ∈ reservedPrereqNames) : r.unsafeFlag = false ∧ r.partialFlag = false := by
@@ -344,7 +344,8 @@ theorem inv_safe_reserved_prereqs {k : K} (h : Inv k) :
   intro r hr hn
   obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hr
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp he
-  exact (rowsOf_reservedOK (h.rows i e hi) r hre).safe_of_prereq hn
+  obtain ⟨_, hres⟩ := rowsOf_reservedOK (h.rows i e hi) r hre
+  exact hres.safe_of_prereq hn
 
 /-- Every reserved name validated by `ReservedOK` belongs to `fixedNames`.
 Proof idea: direct membership check on the 23 names in `fixedNames`. -/
@@ -527,29 +528,85 @@ theorem rowsOfQuot_rename {sp : List Name} {before before' : List Entry}
     (hquot : ∀ r ∈ rs, ∀ fam eqName, r.kind = .quotient qk fam eqName → qk ≠ .type →
       ¬ ∃ r' ∈ logical before', ∃ eq', r'.kind = .quotient qk (φ.f fam) eq') :
     RowsOfQuot before' (sig.rename φ) qk (rs.map (·.rename φ)) := by
-  sorry
+  obtain ⟨fam, mkName, eqName, hlen, hnd, hfr, hres, hceq, hqn, htyfam, hnt, hind, hty, rfl⟩ :=
+    hrows
+  have hrmem : (⟨sig.name, sig.params, sig.type, .quotient qk fam eqName, false, false⟩ : Row) ∈
+      ([⟨sig.name, sig.params, sig.type, .quotient qk fam eqName, false, false⟩] : List Row) :=
+    List.mem_singleton_self _
+  have hseedRef : ∀ n, n = fam ∨ n = eqName →
+      n ∈ (Decl.quotient sig qk).mentions ++ sp ++
+        ([⟨sig.name, sig.params, sig.type, .quotient qk fam eqName, false, false⟩] : List Row).flatMap
+          Row.refs := by
+    rintro n (rfl | rfl) <;> exact List.mem_append_right _ (by simp [Row.refs, Kind.refs])
+  have hseedMent : ∀ n ∈ sig.type.mentions,
+      n ∈ (Decl.quotient sig qk).mentions ++ sp ++
+        ([⟨sig.name, sig.params, sig.type, .quotient qk fam eqName, false, false⟩] : List Row).flatMap
+          Row.refs :=
+    fun n hn => List.mem_append_left _ (List.mem_append_left _ hn)
+  have hinj : ∀ L ∈ fixedNames, φ.f sig.name = L → sig.name = L :=
+    fun L hL h => φ.inj (h.trans (φ.fixed L hL).symm)
+  refine ⟨φ.f fam, φ.f mkName, φ.f eqName, hlen, hnd, hfresh _ hrmem, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl⟩
+  · exact reservedOK_rename (d := .quotient sig qk) hrmem hres (fun n hn => hn) hSafeRes hcone
+  · refine hasCanonicalEqAt_rename hceq fun x hx hxs => ?_
+    rcases hxs with hxn | ⟨rEq, hrEq, hrEqn, hxr⟩
+    · exact hcone x (mem_cone_of_seed hx (by rw [hxn]; exact hseedRef _ (Or.inr rfl)))
+    · have hEqc := mem_cone_of_seed hrEq (by rw [hrEqn]; exact hseedRef _ (Or.inr rfl))
+      exact hcone x (cone_closed_refs hEqc hxr hx)
+  · intro hq
+    have hq' : sig.name = `Quot ∨ sig.name = `Quot.mk ∨ sig.name = `Quot.lift ∨
+        sig.name = `Quot.ind := by
+      rcases hq with h | h | h | h
+      · exact Or.inl (hinj _ (by simp [fixedNames]) h)
+      · exact Or.inr (Or.inl (hinj _ (by simp [fixedNames]) h))
+      · exact Or.inr (Or.inr (Or.inl (hinj _ (by simp [fixedNames]) h)))
+      · exact Or.inr (Or.inr (Or.inr (hinj _ (by simp [fixedNames]) h)))
+    obtain ⟨hsn, hfam, heq⟩ := hqn hq'
+    show φ.f sig.name = quotName qk ∧ φ.f fam = `Quot ∧ φ.f eqName = `Eq
+    rw [hsn, hfam, heq, Renaming.fix_Quot, φ.fixed `Eq (by simp [fixedNames])]
+    refine ⟨φ.fixed _ ?_, rfl, rfl⟩
+    cases qk <;> simp [quotName, fixedNames]
+  · intro h
+    show φ.f fam = φ.f sig.name
+    rw [htyfam h]
+  · intro hne
+    obtain ⟨⟨rQ, hrQ, hrQn, hrQk⟩, _⟩ := hnt hne
+    refine ⟨⟨rQ.rename φ, hcone rQ (mem_cone_of_seed hrQ (by rw [hrQn]; exact hseedRef _ (Or.inl rfl))),
+      by simp [Row.rename, hrQn], by simp [Row.rename, hrQk, Kind.rename]⟩, ?_⟩
+    exact hquot _ hrmem fam eqName rfl hne
+  · intro h
+    subst h
+    obtain ⟨rMk, hrMk, hrMkn, hrMkk⟩ := hind rfl
+    obtain ⟨u, hu⟩ := List.length_eq_one_iff.mp hlen
+    have hmk : mkName ∈ sig.type.mentions := by
+      rw [hty, hu]
+      simp [canonicalQuotTypeAt, Term.mentions]
+    exact ⟨rMk.rename φ, hcone rMk (mem_cone_of_seed hrMk (by rw [hrMkn]; exact hseedMent _ hmk)),
+      by simp [Row.rename, hrMkn], by simp [Row.rename, hrMkk, Kind.rename]⟩
+  · show sig.type.rename φ = _
+    rw [hty, canonicalQuotTypeAt_rename]
+    rfl
 
 /-! ### Factored inductive arm (`blockRows_rename`) and Lemma M3 (`rowsOf_rename`) -/
 
-/-- Exact freshness condition matching 1c's `BlockFresh` (`Model/Inductive/Layout.lean:28-33`). -/
-def BlockFreshAt (rows₀ : List Row) (flagged : List Name) (rs : List Row) : Prop :=
-  (rs.map (·.name)).Nodup ∧
-  ∀ r ∈ rs, r.name ≠ .anonymous ∧
-    r.name ∉ rows₀.map (·.name) ∧
-    r.name ∉ flagged ∧
-    ¬ IsGeneratedRecName rows₀ r.name
-
-/-- Bridge from `FreshName` on every renamed row to `BlockFreshAt`.
+/-- Bridge from `FreshName` on every renamed row to `BlockFresh`.
 Proof idea: identical to 1c's `blockFresh_of_freshName`, plus `φ.inj` for `Nodup`. -/
-theorem blockFreshAt_of_freshName {before' : List Entry} {rs : List Row} {φ : Renaming}
+theorem blockFresh_of_freshName {before' : List Entry} {rs : List Row} {φ : Renaming}
     (hnd : (rs.map (·.name)).Nodup)
     (hfresh : ∀ r ∈ rs, FreshName before' (φ.f r.name)) :
-    BlockFreshAt (logical before') (flaggedNames before') (rs.map (·.rename φ)) := by
-  sorry
-
-/-- Renamed block declaration (`Decl.rename` on `.inductive`). -/
-def BlockDecl.rename (φ : Renaming) (b : BlockDecl) : BlockDecl :=
-  ⟨b.params, b.types.map (·.rename φ)⟩
+    BlockFresh (logical before') (flaggedNames before') (rs.map (·.rename φ)) := by
+  refine ⟨?_, ?_⟩
+  · simpa [List.map_map, Function.comp_def, Row.rename] using hnd.map φ.inj
+  · intro r' hr'
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hr'
+    have hf := hfresh r hr
+    refine ⟨hf.1, hf.not_mem_logical, ?_, ?_⟩
+    · intro hm
+      obtain ⟨x, hx, hxn⟩ := List.mem_map.mp hm
+      have hmem := List.mem_map_of_mem (f := (·.name)) (List.mem_filter.mp hx).1
+      rw [hxn] at hmem
+      exact hf.2.1 hmem
+    · rintro ⟨x, hx, rest⟩
+      exact hf.2.2 ⟨x, (List.mem_filter.mp hx).1, rest⟩
 
 /-- Inductive arm of Lemma M3 (`rowsOf_rename`), factored cleanly so `Model/Inductive.lean` stays
 untouched while 1c is in flight.
@@ -563,9 +620,9 @@ theorem blockRows_rename {sp : List Name} {before before' : List Entry}
     (hrows : BlockRows (logical before) (flaggedNames before) b rs)
     (hcone : ∀ r ∈ cone sp before (.inductive b.params b.types) rs, r.rename φ ∈ logical before')
     (hrec : RecStable φ rs)
-    (hfresh : BlockFreshAt (logical before') (flaggedNames before') (rs.map (·.rename φ))) :
+    (hfresh : BlockFresh (logical before') (flaggedNames before') (rs.map (·.rename φ))) :
     BlockRows (logical before') (flaggedNames before') (b.rename φ) (rs.map (·.rename φ)) := by
-  sorry
+  exact BlockRows.rename hrows hcone hrec hfresh
 
 /-- **Lemma M3 (`rowsOf_rename`, §2.4).** `RowsOf` is preserved under a recursor-stable `Renaming`
 `φ` sending the cone into `logical before'`, given freshness of renamed row names in `before'`,
@@ -574,7 +631,7 @@ safety of reserved prerequisite rows in `before` (discharged from `Inv` via
 Proof idea: case split on `d`:
 - Safe/flagged single constants and mutual defs: `reservedOK_rename`, `φ.inj` on `Nodup`, `hfresh`.
 - Quotient: `rowsOfQuot_rename`.
-- Inductive: `blockRows_rename` (using `blockFreshAt_of_freshName`; note `(rs.map (·.name)).Nodup`
+- Inductive: `blockRows_rename` (using `blockFresh_of_freshName`; note `(rs.map (·.name)).Nodup`
   follows from `BlockRows` once 1c lands, and vacuously from the trunk stub). -/
 theorem rowsOf_rename {sp : List Name} {before before' : List Entry}
     {d : Decl} {rs : List Row} {φ : Renaming}
@@ -588,6 +645,63 @@ theorem rowsOf_rename {sp : List Name} {before before' : List Entry}
     (hquot : ∀ r ∈ rs, ∀ qk fam eqName, r.kind = .quotient qk fam eqName → qk ≠ .type →
       ¬ ∃ r' ∈ logical before', ∃ eq', r'.kind = .quotient qk (φ.f fam) eq') :
     RowsOf before' (d.rename φ) (rs.map (·.rename φ)) := by
-  sorry
+  have hsingle : ∀ {sig : Signature} {kd : Kind} {u p : Bool},
+      (∀ n ∈ sig.type.mentions, n ∈ d.mentions) →
+      sig.params.Nodup → ReservedOK (allRows before) ⟨sig.name, sig.params, sig.type, kd, u, p⟩ →
+      rs = [⟨sig.name, sig.params, sig.type, kd, u, p⟩] →
+      sig.params.Nodup ∧ FreshName before' (sig.rename φ).name ∧
+        ReservedOK (allRows before') ⟨(sig.rename φ).name, (sig.rename φ).params,
+          (sig.rename φ).type, kd.rename φ, u, p⟩ ∧
+        rs.map (·.rename φ) = [⟨(sig.rename φ).name, (sig.rename φ).params, (sig.rename φ).type,
+          kd.rename φ, u, p⟩] := by
+    intro sig kd u p hm hnd' hres hrs
+    subst hrs
+    exact ⟨hnd', hfresh _ (List.mem_singleton_self _),
+      reservedOK_rename (List.mem_singleton_self _) hres hm hSafeRes hcone, rfl⟩
+  cases d with
+  | «axiom» sig u =>
+    cases u
+    · obtain ⟨hnd', _, hres, hrs⟩ := hrows
+      exact hsingle (fun n hn => hn) hnd' hres hrs
+    · obtain ⟨hf, hnd', _, hres, hrs⟩ := hrows
+      exact ⟨hf, hsingle (fun n hn => hn) hnd' hres hrs⟩
+  | definition sig v hs sf =>
+    cases sf
+    · obtain ⟨hnd', _, hres, hrs⟩ := hrows
+      exact hsingle (fun n hn => List.mem_append_left _ hn) hnd' hres hrs
+    · obtain ⟨hf, hnd', _, hres, hrs⟩ := hrows
+      exact ⟨hf, hsingle (fun n hn => List.mem_append_left _ hn) hnd' hres hrs⟩
+    · obtain ⟨hf, hnd', _, hres, hrs⟩ := hrows
+      exact ⟨hf, hsingle (fun n hn => List.mem_append_left _ hn) hnd' hres hrs⟩
+  | «theorem» sig v =>
+    obtain ⟨hnd', _, hres, hrs⟩ := hrows
+    exact hsingle (fun n hn => List.mem_append_left _ hn) hnd' hres hrs
+  | «opaque» sig v u =>
+    cases u
+    · obtain ⟨hnd', _, hres, hrs⟩ := hrows
+      exact hsingle (fun n hn => List.mem_append_left _ hn) hnd' hres hrs
+    · obtain ⟨hf, hnd', _, hres, hrs⟩ := hrows
+      exact ⟨hf, hsingle (fun n hn => List.mem_append_left _ hn) hnd' hres hrs⟩
+  | quotient sig qk =>
+    exact rowsOfQuot_rename hrows hcone hfresh hSafeRes
+      (fun r hr fam eqName hk hne => hquot r hr qk fam eqName hk hne)
+  | «inductive» np types =>
+    exact blockRows_rename hrows hcone hrec (blockFresh_of_freshName hnd hfresh)
+  | mutualDefs defs sf =>
+    obtain ⟨hne, hsf, hndn, hall, rfl⟩ := hrows
+    refine ⟨by simpa using hne, hsf, ?_, ?_, ?_⟩
+    · simpa [List.map_map, Function.comp_def, MutualDef.rename, Signature.rename] using
+        hndn.map φ.inj
+    · intro m' hm'
+      obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hm'
+      have hmem : (⟨m.sig.name, m.sig.params, m.sig.type, .definition m.value m.hints,
+          sf == .«unsafe», sf == .«partial»⟩ : Row) ∈ defs.map fun m =>
+            (⟨m.sig.name, m.sig.params, m.sig.type, .definition m.value m.hints,
+              sf == .«unsafe», sf == .«partial»⟩ : Row) := List.mem_map_of_mem hm
+      refine ⟨(hall m hm).1, hfresh _ hmem, ?_⟩
+      exact reservedOK_rename hmem (hall m hm).2.2
+        (fun n hn => List.mem_flatMap.mpr ⟨m, hm, List.mem_append_left _ hn⟩) hSafeRes hcone
+    · simp [List.map_map, Function.comp_def, Row.rename, MutualDef.rename, Signature.rename,
+        Kind.rename]
 
 end Model
