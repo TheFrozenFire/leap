@@ -2256,6 +2256,7 @@ impl Input {
     }
     /// Check all queued jobs synchronously using a stack-local batch: all workers are joined and
     /// every term and environment lease is retired before returning.
+    #[cfg(test)]
     fn check_queued(&mut self, store_budget: usize) -> Result<()> {
         self.check_queued_with_order(store_budget, false)
     }
