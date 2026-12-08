@@ -7966,6 +7966,9 @@ pub fn install_module_entries<C: Core>(
         }
     }
     add_module_entries(rt, module, region.root(), content, pending_cold, has_cold_split, pending_ir);
+    if immutable && !rt.host.exts.lane_mode && region.begin == region.base {
+        region.release_pages();
+    }
 }
 
 /// Take what build module `module` exports (the mapped result of `module_export`, of content hash `content`) for its
