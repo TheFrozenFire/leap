@@ -628,13 +628,24 @@ impl<H: Host> Rt<H> {
         let Some(st) = self.native.as_mut() else { return 0 };
         let imported = self.fns.imported_len() as u64;
         let mut resolved = 0;
+        let mut cached: Option<(usize, usize, usize, usize)> = None;
         for &(slot_addr, w) in slots {
             if w == 0 || (w as u64) > imported { continue; }
-            let Some((&at, &m_idx)) = st.by_table.range(..=slot_addr).next_back() else { continue };
-            let m = &mut st.modules[m_idx];
+            let (at, m_idx, nslots) = match cached {
+                Some((c_at, c_end, c_idx, c_nslots)) if slot_addr >= c_at && slot_addr < c_end => (c_at, c_idx, c_nslots),
+                _ => {
+                    let Some((&at, &m_idx)) = st.by_table.range(..=slot_addr).next_back() else { continue };
+                    let m = &st.modules[m_idx];
+                    let nslots = st.libraries[m.library].nslots[m.position];
+                    let end = at + nslots * (8 * SLOT_WORDS);
+                    cached = Some((at, end, m_idx, nslots));
+                    (at, m_idx, nslots)
+                }
+            };
             let offset = slot_addr - at;
             let k = offset / (8 * SLOT_WORDS);
-            if offset % (8 * SLOT_WORDS) != 0 || k >= st.libraries[m.library].nslots[m.position] { continue; }
+            if offset % (8 * SLOT_WORDS) != 0 || k >= nslots { continue; }
+            let m = &mut st.modules[m_idx];
             if m.table[SLOT_WORDS * k + 1] != 0 { continue; }
             m.table[SLOT_WORDS * k + 1] = w as u64;
             if let Some(n) = self.fns[w as usize - 1].native {

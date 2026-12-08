@@ -558,6 +558,43 @@ fn ensure_zygote_parser_decode<C: Core>(rt: &mut Rt<H<C>>, ctx: &State) -> R<()>
 /// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries exported by restored build module `module`
 /// once in the zygote, marking each decoded `Entry` persistent and published so every forked lane reuses it
 /// directly without re-evaluating `mkParserOfConstant` (`evalConst` + `compileParserDescr`) per lane.
+/// Fast check whether restored build module `module` has any `OLeanEntry.category` (tag 2) or uncached
+/// `OLeanEntry.parser` (tag 3) entries that need `enter_module_lean_meta` + [`warm_module_parser_decodes`].
+pub(in crate::elab::lean_meta) fn has_uncached_module_parser_decodes<C: Core>(
+    rt: &mut Rt<H<C>>, module: &str, has_parser_entries: bool,
+) -> bool {
+    const PARSER_EXT: &str = "Lean.Parser.parserExtension";
+    if !has_parser_entries || rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
+        return false;
+    }
+    let Some(&id) = rt.host.exts.module_names.ids.get(module) else {
+        return false;
+    };
+    if rt.host.exts.module_entries.get(&id).is_none() {
+        ensure_module_entries_by_id(rt, id);
+    }
+    let Some(ext_id) = rt.host.exts.ext_names.get(PARSER_EXT) else {
+        return false;
+    };
+    let Some(parts) = rt.host.exts.module_entries.get(&id) else {
+        return false;
+    };
+    for level in [0usize, 2usize] {
+        if let Some(arr) = lookup_entry_part(&parts[level], ext_id) {
+            for k in 0..arr.array_size() {
+                let entry = arr.array_get(k);
+                let global = entry.obj_tag() == 0;
+                let alpha = entry.field(if global { 0 } else { 1 });
+                let tag = alpha.obj_tag();
+                if tag == 2 || (tag == 3 && !rt.host.exts.cached_parser_decodes.contains_key(&alpha.addr())) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 pub(in crate::elab::lean_meta) fn warm_module_parser_decodes<C: Core>(
     rt: &mut Rt<H<C>>, module: &str, has_parser_entries: bool,
 ) -> R<bool> {
@@ -578,17 +615,30 @@ pub(in crate::elab::lean_meta) fn warm_module_parser_decodes<C: Core>(
         return Ok(false);
     };
     let mut arrays: Vec<State> = Vec::new();
+    let mut any_needed = false;
     if let Some(parts) = rt.host.exts.module_entries.get(&id) {
         for level in [0usize, 2usize] {
             if let Some(arr) = lookup_entry_part(&parts[level], ext_id) {
                 let s = State::of(arr);
-                if s.ref_handle().array_size() > 0 && arrays.iter().all(|prev| !prev.ref_handle().same(s.ref_handle())) {
+                let n = s.ref_handle().array_size();
+                if n > 0 && arrays.iter().all(|prev| !prev.ref_handle().same(s.ref_handle())) {
+                    if !any_needed {
+                        for k in 0..n {
+                            let entry = arr.array_get(k);
+                            let alpha = entry.field(if entry.obj_tag() == 0 { 0 } else { 1 });
+                            let tag = alpha.obj_tag();
+                            if tag == 2 || (tag == 3 && !rt.host.exts.cached_parser_decodes.contains_key(&alpha.addr())) {
+                                any_needed = true;
+                                break;
+                            }
+                        }
+                    }
                     arrays.push(s);
                 }
             }
         }
     }
-    if arrays.is_empty() {
+    if !any_needed {
         return Ok(false);
     }
     let module_name = rt.elab().module;
@@ -644,13 +694,6 @@ pub(in crate::elab::lean_meta) fn warm_module_parser_decodes<C: Core>(
     if let Some((_, ref mut saved, _, _)) = rt.host.exts.zygote_parser_decode {
         *saved = pstate;
     }
-    // Leave no restored module's environment or header cached in the zygote across forks.
-    rt.host.exts.envs.clear();
-    rt.host.exts.headers.clear();
-    rt.host.exts.imported_states.clear();
-    rt.host.exts.ordered_entries.clear();
-    forget_states(rt);
-    rt.host.hs.collect_lasting();
     Ok(true)
 }
 

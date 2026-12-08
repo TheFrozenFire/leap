@@ -3665,15 +3665,9 @@ pub(crate) fn install_module_entries<C: Core>(
     let pending_cold = pending_cold_of(artifact, cold_entries_immutable, cold_entries_exts);
     let pending_ir = pending_ir_of(artifact, ir_immutable, ir_exts, ir_decls);
     if pending_ir.is_some() {
-        let (offset, len, mut content) = artifact.place(crate::artifact::Section::Entries)
+        let (offset, len, entries_hash) = artifact.place(crate::artifact::Section::Entries)
             .map_err(|e| format!("{module}: {e}"))?;
-        let pending_entries = env::PendingModuleEntries {
-            path: artifact.path.clone(),
-            offset,
-            len,
-            hash: content,
-            immutable: entries_immutable,
-        };
+        let mut content = entries_hash;
         if pending_cold.is_some() || pending_ir.is_some() {
             let mut h = blake3::Hasher::new();
             h.update(&content);
@@ -3685,6 +3679,20 @@ pub(crate) fn install_module_entries<C: Core>(
             }
             content = *h.finalize().as_bytes();
         }
+        if env::can_zygote_pack(&meta.rt)
+            && entries_immutable != Some(false)
+            && let Some(region) = env::zygote_pack_append(&artifact.file, offset, len, &entries_hash)
+        {
+            env::install_module_entries(&mut meta.rt, module, region, content, true, pending_cold, has_cold_split, pending_ir);
+            return Ok(());
+        }
+        let pending_entries = env::PendingModuleEntries {
+            path: artifact.path.clone(),
+            offset,
+            len,
+            hash: entries_hash,
+            immutable: entries_immutable,
+        };
         env::install_pending_module_entries(&mut meta.rt, module, pending_entries, content, pending_cold, has_cold_split, pending_ir);
         return Ok(());
     }
@@ -5093,6 +5101,11 @@ impl<C: Core> Elab<C> {
 
     /// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries of a restored build module once in the
     /// zygote ([`env::lifetimes::warm_module_parser_decodes`]). Returns true when any entry was warmed.
+    pub(crate) fn lean_meta_has_uncached_parser_decodes(&mut self, module: &str, has_parser_entries: bool) -> bool {
+        let Some(mut meta) = Meta::enter(self) else { return false };
+        env::lifetimes::has_uncached_module_parser_decodes(&mut meta.rt, module, has_parser_entries)
+    }
+
     pub(crate) fn lean_meta_warm_module_parser_decodes(&mut self, module: &str, has_parser_entries: bool) -> bool {
         let Some(mut meta) = Meta::enter(self) else { return false };
         env::lifetimes::warm_module_parser_decodes(&mut meta.rt, module, has_parser_entries).unwrap_or(false)

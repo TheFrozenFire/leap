@@ -5496,7 +5496,7 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State) -> R<State> {
 fn add_record_entries<'r, C: Core>(rt: &mut Rt<H<C>>, p: &State, mut st: Obj, env: Ref<'_>, recs: impl IntoIterator<Item = &'r std::rc::Rc<super::Logged>>, bucket_bit: Option<u64>) -> R<Obj> {
     let add = p.ref_handle().field(3).to_owned();
     let ext_name_ref = p.ref_handle().field(1);
-    let ext_name = name_text(ext_name_ref);
+    let mut ext_name_lazy: Option<String> = None;
     for rec in recs {
         if let Some(bit) = bucket_bit
             && (super::records::record_bucket_mask(&rec.record) & bit) == 0
@@ -5506,9 +5506,11 @@ fn add_record_entries<'r, C: Core>(rt: &mut Rt<H<C>>, p: &State, mut st: Obj, en
         if bucket_bit.is_none()
             && rec.lean_entries.get().is_none()
             && !rt.host.exts.record_entries.contains_key(&rec.id)
-            && !super::records::record_could_target(&rec.record, &ext_name)
         {
-            continue;
+            let ext_name = ext_name_lazy.get_or_insert_with(|| name_text(ext_name_ref));
+            if !super::records::record_could_target(&rec.record, ext_name) {
+                continue;
+            }
         }
         let es = record_entries(rt, env, rec)?;
         for e in entries_of(es.ref_handle(), ext_name_ref) {
@@ -7492,7 +7494,11 @@ thread_local! {
     static ZYGOTE_ARENA: std::cell::RefCell<Option<Result<lean_rt::region::RegionArena, ()>>> = const { std::cell::RefCell::new(None) };
 }
 
-fn zygote_pack_append(file: &std::fs::File, offset: usize, len: usize, hash: &[u8; 32]) -> Option<lean_rt::region::Region> {
+pub(super) fn can_zygote_pack<C: Core>(rt: &Rt<H<C>>) -> bool {
+    !rt.host.exts.lane_mode && !crate::build::recovery::in_lane()
+}
+
+pub(super) fn zygote_pack_append(file: &std::fs::File, offset: usize, len: usize, hash: &[u8; 32]) -> Option<lean_rt::region::Region> {
     if std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return None; }
     ZYGOTE_ARENA.with(|cell| {
         let mut slot = cell.borrow_mut();

@@ -759,6 +759,41 @@ impl BuildKernel {
         }
     }
 
+    /// Pipelined [`Self::import_section`] for the build zygote: sends `Request::ImportSection` immediately so
+    /// the kernel worker replays the section in parallel with the zygote's metadata/parser restore work,
+    /// draining pending replies before any barrier (`finish`, `fork`, `restage`, `write_image`).
+    pub fn import_section_async(&mut self, module: NativeModule, section: SectionAt) -> Result<(), String> {
+        const MAX_IN_FLIGHT_IMPORTS: usize = 16;
+        match self {
+            Self::Background(w) => {
+                if w.pending.is_some() || w.deferred_failure.is_some() {
+                    w.finish()?;
+                }
+                if w.pending_imports >= MAX_IN_FLIGHT_IMPORTS {
+                    w.pending_imports -= 1;
+                    w.answer()??;
+                }
+                let (index, hash, len) = (module.index, section.hash, section.len);
+                w.request(&Request::ImportSection(module, section));
+                w.pending_imports += 1;
+                w.installed.push((index, hash));
+                w.replayed += len;
+                Ok(())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    /// Whether there are pipelined `import_section_async` replies waiting to be drained.
+    pub fn has_pending_imports(&self) -> bool {
+        match self {
+            Self::Background(w) => w.pending_imports > 0,
+            #[cfg(test)]
+            Self::Local(_) => false,
+        }
+    }
+
     /// Write the dependencies' kernel image to `path` from their bootstrap sections, in replay order,
     /// optionally extending an existing prefix image `(base_path, base_sections)`.
     pub fn write_bootstrap_image(
@@ -1046,6 +1081,7 @@ pub struct Worker {
     endpoint: EndpointId,
     /// The submitted batch awaiting its reply: each declaration's name, key and wire name.
     pending: Option<Vec<(Name, Option<Confirmed>, WireName)>>,
+    pending_imports: usize,
     deferred_failure: Option<String>,
     /// Why the kernel process can no longer be reached, once a request or an answer failed.
     lost: Option<String>,
@@ -1238,7 +1274,7 @@ impl Worker {
     /// The worker on these pipes, once it reports that it is ready.
     fn ready(child: Option<Child>, input: Box<dyn Write + Send>, output: Box<dyn Read + Send>, fd: std::os::fd::RawFd) -> Result<BuildKernel, String> {
         let mut worker = Worker {
-            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: None, deferred_failure: None, lost: None,
+            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: None, pending_imports: 0, deferred_failure: None, lost: None,
             kept: Kept::default(), branch: None, revision: None, own_from: 0, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
             installed: Vec::new(), replayed: 0, registered: Vec::new(), retired: Vec::new(), ended: false,
             reported: Totals::default(), earlier: Totals::default(),
@@ -1306,7 +1342,15 @@ impl Worker {
         crate::instr::set_background_cycles(total.cycles);
         crate::instr::set_background_cpu_times(total.cpu);
     }
+    fn drain_imports(&mut self) -> Result<(), String> {
+        while self.pending_imports > 0 {
+            self.pending_imports -= 1;
+            self.answer()??;
+        }
+        Ok(())
+    }
     fn finish(&mut self) -> Result<(), String> {
+        self.drain_imports()?;
         if let Some(error) = &self.deferred_failure { return Err(error.clone()); }
         let Some(names) = self.pending.take() else { return Ok(()) };
         let bytes = match self.done() {
@@ -1546,6 +1590,14 @@ impl Drop for Worker {
             return;
         }
         let mut shutdown = || -> Result<(), String> {
+            while self.pending_imports > 0 {
+                self.pending_imports -= 1;
+                match self.read_done() {
+                    Ok(Ok(_)) | Ok(Err(_)) => {}
+                    Err(e) if is_eof_err(&e) => return Ok(()),
+                    Err(e) => return Err(e),
+                }
+            }
             if self.pending.is_some() {
                 match self.read_done() {
                     Ok(Ok(_)) | Ok(Err(_)) => {}

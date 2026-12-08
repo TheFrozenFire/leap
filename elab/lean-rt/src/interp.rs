@@ -398,20 +398,22 @@ pub struct Fun<H: Host> {
     pub code: Option<&'static Prog>,
     /// Whether the host replaces it (`over`).
     pub host: bool,
+    /// Whether evaluating this constant in a build zygote failed (so lanes and later absorbs skip retrying it).
+    pub(crate) const_failed: bool,
     /// Its native code, when loaded ([`Rt::load_native`]).
     pub native: Option<crate::native::NativeFn>,
 }
 
 impl<H: Host> Fun<H> {
     pub(crate) fn new(name: Ref<'static, crate::views::Name>, head: Option<Head>, kind: Kind<H>, host: bool) -> Self {
-        Self { name, head, kind, code: None, host, native: None }
+        Self { name, head, kind, code: None, host, const_failed: false, native: None }
     }
 }
 
 impl<H: Host> Clone for Fun<H> {
     fn clone(&self) -> Self {
         Self { name: self.name, head: self.head.clone(),
-            kind: self.kind.clone(), code: self.code, host: self.host, native: self.native }
+            kind: self.kind.clone(), code: self.code, host: self.host, const_failed: self.const_failed, native: self.native }
     }
 }
 
