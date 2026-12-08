@@ -3638,8 +3638,10 @@ mod tests {
             let read_mask = |inp: &Input, e: Expr| {
                 let id = if flat {
                     inp.stream_memo.param_ok.get(e as usize).copied().unwrap_or(0)
-                } else {
+                } else if (e as usize) < inp.expr_param_ok.len() {
                     inp.expr_param_ok.get(e as usize)
+                } else {
+                    0
                 };
                 inp.param_mask_table[id as usize]
             };
