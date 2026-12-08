@@ -658,6 +658,8 @@ impl Input {
             let nodes = usize::try_from(size / 54).unwrap_or(usize::MAX);
             self.t.reserve(nodes);
             self.env.reserve_for_export(nodes, !drop_ingest);
+        } else if drop_ingest && self.transaction.is_none() {
+            self.env.enable_compact_name_intern(256);
         }
         let mut lines = 0u64;
         let mut doc = crate::json::Document::default();
