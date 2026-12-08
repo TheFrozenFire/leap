@@ -18,7 +18,8 @@ def wr (a : Fin r) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     (fd : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nfields) :
     Fin (syn.fields (Fin.natAdd p a) (c.cast (bev.dims_aux_ctors a))).length :=
   (((bev.entryDecor a).ctorPerm (.inl (bev.entry a).sort) c).toLean
-    ⟨fd.val, by dsimp [IndSig.allCtorArity]; omega⟩).cast (bev.dims_aux_nf a c)
+    ⟨fd.val, by dsimp [IndSig.allCtorArity]; omega⟩).cast
+    ((bev.dims_aux_nf a c).symm.trans (bev.dims_ctor _ _))
 
 /-- Written field index of positional native recursive field `f`. -/
 def wrRec (a : Fin r) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
@@ -26,7 +27,8 @@ def wrRec (a : Fin r) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     Fin (syn.fields (Fin.natAdd p a) (c.cast (bev.dims_aux_ctors a))).length :=
   (((bev.entryDecor a).ctorPerm (.inl (bev.entry a).sort) c).toLean
     ⟨((bev.entry a).J.ctors (bev.entry a).sort c).nfields + f.val,
-      by dsimp [IndSig.allCtorArity]; omega⟩).cast (bev.dims_aux_nf a c)
+      by dsimp [IndSig.allCtorArity]; omega⟩).cast
+    ((bev.dims_aux_nf a c).symm.trans (bev.dims_ctor _ _))
 
 /-- An ordinary positional field `f` of container constructor `(a, c)` is a child iff the
 block's expanded field walk at its written position `wr a c f` exited recursively. -/
@@ -215,10 +217,10 @@ theorem aux_ordChild_teleSmall
     NestedTarget.isLive S target →
     TeleWFNoRec P.E I I.LevelOK (st.ctorOrdCtx c f.val f.isLt.le) (tele.map (.step .refl))
 
-/-- The written position of ordinary field `f` as a field of the evidence (`bev.dims`, as `gc` in
+/-- The written position of ordinary field `f` as a field of the evidence (`bev.dims_ctor`, as `gc` in
 `ExitReadsT`). -/
 def evPos (f : Fin nOrd) : Fin (bev.ctor (Fin.natAdd p a) c_aux).nf :=
-  ⟨(wr a c f).val, by rw [bev.dims]; exact (wr a c f).isLt⟩
+  ⟨(wr a c f).val, by rw [bev.dims_ctor]; exact (wr a c f).isLt⟩
 
 /-- `defAuxEnv`-level ordinary non-child field conversion (proved jointly with `ordCtx_ren_wf` by
 induction on `f.val`, equating `defAuxOrdCtx`'s field `f` type to `ev`'s collapsed `ordCtx`
