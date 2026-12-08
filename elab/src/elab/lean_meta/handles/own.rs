@@ -282,17 +282,22 @@ impl Published {
                 _ => continue,
             };
             if fields.is_empty() { continue; }
+            let prior_fields = prior.children_slice();
+            if !o.same(root) && prior_fields.len() <= 4 && prior_fields.iter().any(|&pf| o.same(pf)) {
+                continue;
+            }
             if o.same(root) || rc != 1 {
                 if !self.path.push(addr) { return false; }
                 pending.push((Ref::scalar(0), o));
                 self.open.push(true);
             }
-            let prior_fields = prior.children_slice();
             for (index, &field) in fields.iter().enumerate().rev() {
                 if field.is_scalar() { continue; }
+                if field.same(prior) { continue; }
                 let old = prior_fields.get(index).copied().unwrap_or(Ref::scalar(0));
                 if field.same(old) { continue; }
-                pending.push((field, old));
+                if prior_fields.len() <= 4 && prior_fields.iter().any(|&pf| field.same(pf)) { continue; }
+                pending.push((field, if old.is_scalar() { prior } else { old }));
             }
         }
         root_ok
@@ -465,11 +470,85 @@ impl Objects {
         self.copy_graph::<_, true>(rt, root, previous)
     }
 
+    #[inline(always)]
+    fn is_certified_in(&self, o: Ref<'_>, images: &mut super::ImageRanges) -> bool {
+        o.is_scalar()
+            || images.contains(o.addr())
+            || self.persistent.contains(o.addr())
+            || self.published.contains(o)
+    }
+
+    pub(crate) fn is_certified(&self, o: Ref<'_>, hs: &mut super::Handles, im: &lean_rt::images::Images) -> bool {
+        hs.images.update(im);
+        self.is_certified_in(o, &mut hs.images)
+    }
+
+    /// Certify `o` as immutable without mutating it; returns `false` if any reachable node is mutable or local.
+    pub(crate) fn is_immutable_graph(&mut self, o: Ref<'_>, hs: &mut super::Handles, im: &lean_rt::images::Images) -> bool {
+        hs.images.update(im);
+        if self.is_certified_in(o, &mut hs.images) {
+            return true;
+        }
+        self.published.immutable::<false>(o, Ref::scalar(0), &mut hs.images, &mut self.persistent)
+    }
+
+    /// Certify `root` as immutable in O(1) when the caller proved every input was certified and no impure
+    /// operation occurred while constructing `root`.
+    pub(crate) fn certify_pure_root(&mut self, root: Ref<'_>, hs: &mut super::Handles, im: &lean_rt::images::Images) {
+        hs.images.update(im);
+        if root.is_scalar() || self.is_certified_in(root, &mut hs.images) {
+            return;
+        }
+        static VERIFY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *VERIFY.get_or_init(|| std::env::var_os("LEAP_VERIFY_PURE_PUBLISH").is_some()) {
+            let mut probe = Published::default();
+            let mut probe_persistent = super::persistent::Persistent::default();
+            assert!(
+                probe.immutable::<false>(root, Ref::scalar(0), &mut hs.images, &mut probe_persistent),
+                "certify_pure_root called on non-immutable object!"
+            );
+        }
+        if root.is_persistent() {
+            self.persistent.insert(root.addr());
+        } else {
+            self.published.retain(root);
+        }
+    }
+
+    /// Certify an immutable `importedEntries` array and, when `payload_stable` holds, the outer
+    /// `PersistentEnvExtensionState` pair `[entries, published]` so subsequent delta publications reuse it.
+    pub(crate) fn certify_imported_pair(&mut self, hs: &mut super::Handles, im: &lean_rt::images::Images, entries: Ref<'_>, whole: Ref<'_>, payload_stable: bool) {
+        hs.images.update(im);
+        if !entries.is_scalar() && !self.is_certified_in(entries, &mut hs.images) {
+            if entries.is_persistent() {
+                self.persistent.insert(entries.addr());
+            } else {
+                self.published.retain(entries);
+            }
+        }
+        if payload_stable && !whole.is_scalar() && !self.is_certified_in(whole, &mut hs.images) {
+            if whole.is_persistent() {
+                self.persistent.insert(whole.addr());
+            } else {
+                self.published.retain(whole);
+            }
+        }
+    }
+
     /// An earlier import fold may be usable as an immutable predecessor. Raw import
     /// caches also hold transient results, so use the predecessor only with a certificate.
     pub(crate) fn copy_import<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<Obj> {
-        let previous = if self.published.contains(previous) { previous } else { Ref::scalar(0) };
-        self.copy_delta(rt, root, previous).map(|(value, _)| value)
+        self.copy_import_checked(rt, root, previous).map(|(value, _)| value)
+    }
+
+    pub(crate) fn copy_import_checked<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<(Obj, bool)> {
+        rt.host.hs.images.update(&rt.host.im);
+        let previous = if !previous.is_scalar() && self.is_certified_in(previous, &mut rt.host.hs.images) {
+            previous
+        } else {
+            Ref::scalar(0)
+        };
+        self.copy_delta(rt, root, previous)
     }
 
     /// The value written into a cell that outlives its invocation, after the cell's `previous` value (by address; may
@@ -496,7 +575,10 @@ impl Objects {
         }
         if PUBLISH {
             let images = &mut rt.host.hs.images;
-            let known_prior = !previous.is_scalar() && self.published.contains(previous);
+            let known_prior = !previous.is_scalar()
+                && (images.contains(previous.addr())
+                    || self.persistent.contains(previous.addr())
+                    || self.published.contains(previous));
             let stable = if known_prior {
                 self.published.immutable::<true>(root, previous, images, &mut self.persistent)
             } else {
@@ -797,6 +879,41 @@ mod tests {
         drop((first, second));
         published.collect(&mut persistent);
         assert!(published.nodes.is_empty());
+    }
+
+    #[test]
+    fn immutable_delta_skips_prepended_list_tail_pop_and_rotations() {
+        let mut published = Published::default();
+        let mut images = super::super::ImageRanges::default();
+        let mut persistent = super::super::persistent::Persistent::default();
+        // Build a large-ish subtree whose internal unique node is unindexed.
+        let deep = Obj::ctor(0, [Obj::string("deep")], 0);
+        let deep_id = deep.borrow().id();
+        let entry0 = Obj::ctor(0, [deep, Obj::scalar(1)], 0);
+        let stack0 = Obj::ctor(1, [entry0, Obj::scalar(0)], 0);
+        assert!(published.immutable::<false>(stack0.borrow(), Ref::scalar(0), &mut images, &mut persistent));
+        assert!(!published.nodes.contains(&deep_id));
+
+        // Prepend (`pushScope`): `stack1 = cons(entry1, stack0)` where `entry1` reuses `entry0.field(0)`.
+        let entry1 = Obj::ctor(0, [stack0.borrow().field(0).field(0).to_owned(), Obj::scalar(2)], 0);
+        let stack1 = Obj::ctor(1, [entry1, stack0.clone()], 0);
+        assert!(published.immutable::<true>(stack1.borrow(), stack0.borrow(), &mut images, &mut persistent));
+        assert!(published.nodes.contains(&stack1.borrow().id()));
+        // `deep` was skipped via `field.same(prior)` and `field.same(old)`, never walked/indexed.
+        assert!(!published.nodes.contains(&deep_id));
+
+        // Pop (`popScope`): `stack2 = stack1.field(1)` (= `stack0`).
+        let outer1 = Obj::ctor(0, [stack1.clone(), Obj::scalar(0)], 0);
+        assert!(published.immutable::<true>(outer1.borrow(), stack1.borrow(), &mut images, &mut persistent));
+        let outer2 = Obj::ctor(0, [stack0.clone(), Obj::scalar(0)], 0);
+        assert!(published.immutable::<true>(outer2.borrow(), outer1.borrow(), &mut images, &mut persistent));
+
+        // Impure epoch bumps on cell allocation and stays steady across pure ctors.
+        let e0 = lean_rt::obj::impure_epoch();
+        let _pure = Obj::ctor(0, [Obj::string("pure")], 0);
+        assert_eq!(lean_rt::obj::impure_epoch(), e0);
+        let _cell = Obj::new_cell(Obj::scalar(0));
+        assert_ne!(lean_rt::obj::impure_epoch(), e0);
     }
 
     #[test]

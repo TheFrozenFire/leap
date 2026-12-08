@@ -750,6 +750,7 @@ crate::prim! {
 crate::prim! {
     /// `Task.get (t)`, consuming `t`.
     pub(crate) fn task_get_own(rt, _t: Erased, t: Obj) -> Obj {
+        crate::obj::mark_impure();
         task_value(rt, t)
     }
 }
