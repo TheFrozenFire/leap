@@ -7,7 +7,7 @@ use num_bigint::BigUint;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
-use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 mod index;
 
 /// The environment in which an inductive declaration installs the kernel's generated nested recursors.
@@ -1054,7 +1054,7 @@ impl Env {
     /// The structure census's decoded constants: in the imported table (the zygote's, which a lane inherits), among
     /// the local constants, and in the lane's own cache; and the bytes of one.
     pub fn census_decoded(&self) -> ([usize; 3], usize) {
-        let imported = self.imported.decoded.iter().filter(|p| !p.load(Ordering::Relaxed).is_null()).count();
+        let imported = self.imported.decoded.iter().filter(|p| p.get().is_some()).count();
         let local = self.consts.prefix.chunks.iter().flat_map(|c| c.get().into_iter().flat_map(|c| c.iter())).take(self.consts.prefix.len)
             .filter(|c| c.get().is_some()).count();
         let lane = self.lane_decoded.as_ref().map_or(0, |l| l.filled.get());
@@ -2408,9 +2408,9 @@ mod structural_source_tests {
         for decl in &cs { write_const(&mut wire, &env, &st, decl); }
         let base = ImportedConstants::read(wire.0.leak());
         assert_eq!(base.starts.len(), cs.len());
-        assert!(base.decoded.iter().all(|cell| cell.load(Ordering::Relaxed).is_null()));
+        assert!(base.decoded.iter().all(|cell| cell.get().is_none()));
         for i in (0..cs.len()).rev() {
-            assert!(base.decoded[i].load(Ordering::Relaxed).is_null());
+            assert!(base.decoded[i].get().is_none());
             std::thread::scope(|scope| {
                 let reader = scope.spawn(|| base.get(i));
                 let decoded = base.get(i);
@@ -2558,7 +2558,7 @@ mod structural_source_tests {
         env3.layer_for_lane();
         let c_a = env3.get(&st3, a_name).unwrap();
         assert_eq!(c_a.name, a_name);
-        assert!(env3.imported.decoded[0].load(Ordering::Relaxed).is_null(), "lane decode must not write inherited AtomicPtr");
+        assert!(env3.imported.decoded[0].get().is_none(), "lane decode must not write inherited OnceLock");
         assert!(std::ptr::eq(c_a, env3.get(&st3, a_name).unwrap()));
         let wf3 = env3.wf_get(&st3, a_name).unwrap();
         assert_eq!(wf3.non_rec, wf_name);
