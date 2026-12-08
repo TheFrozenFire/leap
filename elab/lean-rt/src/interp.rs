@@ -5243,6 +5243,7 @@ mod tests {
             jps: vec![],
         };
         let target_prog = Box::leak(Box::new(flatten(target, target_code, &|_| None)));
+        rt.fns[target as usize].kind = Kind::Ir;
         rt.fns[target as usize].code = Some(target_prog);
         rt.entry[target as usize] = Entry::Ir(target_prog);
 
@@ -5265,6 +5266,7 @@ mod tests {
             jps: vec![],
         };
         let caller_prog = Box::leak(Box::new(flatten(caller, caller_code, &|_| None)));
+        rt.fns[caller as usize].kind = Kind::Ir;
         rt.fns[caller as usize].code = Some(caller_prog);
         rt.entry[caller as usize] = Entry::Ir(caller_prog);
 
