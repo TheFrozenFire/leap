@@ -3,81 +3,93 @@ module
 public import Model.Module.ImportSound
 
 /-!
-# Pure multi-process DAG soundness over `KM` (`stateful-layer-m6.md` §4.2)
+# Multi-process pure-model DAG soundness theorem (`stateful-layer-m6.md` §4.2)
 
-Formalizes the zero-external-root multi-process DAG induction at the pure `KM` model level:
-- `NoHashCollision`: injectivity of `blake3` on the finite set of sections emitted by a DAG;
-- `CertSection`, `CertSnapshot`, `CertFrozen`: certified cross-process / cross-input products;
-- `secOfHashFrom`: deterministic hash-to-`ASection` registry built from a collision-free list of
-  emitted sections, discharging `ArtifactsCertified` across all `KM.Step` transitions;
-- `DagSite`, `DagModelWiring`, `dag_model_inv`: strong induction over an acyclic family of `KM`
-  runs showing that either the family witnesses an explicit BLAKE3 collision or every state in
-  every run satisfies `KM.Inv` (and hence `Model.Sound k.toK`).
+Proves unconditional pure-model soundness for any acyclic multi-process family of `KM` runs
+connected by certified module artifacts (`commitModule` → `importModule`), snapshots
+(`loadBootstrap`), and frozen states (`thaw`): either the family's emitted section bytes exhibit an
+explicit BLAKE3 collision, or every state in every run satisfies `KM.Inv` (hence `Model.Sound`) and
+`ArtifactsCertified` under the collision-free hash registry `secOfHashFrom`.
 -/
 
 @[expose] public section
 
 namespace Model
 
-/-! ### Collision-free section registry (`secOfHashFrom`) -/
+/-! ### Collision-free hash registry from emitted section bytes -/
 
-/-- No two distinct byte vectors in `emitted` share the same `blake3` digest. -/
+/-- No two distinct emitted byte buffers share a BLAKE3 digest. -/
 def NoHashCollision (blake3 : List UInt8 → Digest) (emitted : List (List UInt8)) : Prop :=
   ∀ s₁ ∈ emitted, ∀ s₂ ∈ emitted, blake3 s₁ = blake3 s₂ → s₁ = s₂
 
-/-- Certified emitted module section: a writer state satisfying `KM.Inv` whose flushed module
-`M_W` encodes `σ` into `bytes`. -/
-structure CertSection (blake3 : List UInt8 → Digest) (bytes : List UInt8) (hash : Digest) : Type where
-  kW : KM
-  M_W : ModuleArg
-  σ : ASection
-  invW : KM.Inv kW
-  checkedW : ∀ e ∈ kW.entries, e.owner = some M_W.index → e.checked = true
-  secW : SectionOf kW M_W σ
-  enc : Encodes σ bytes
-  hashEq : blake3 bytes = hash
-
-/-- Certified bootstrap snapshot: a quiescent writer state with `KM.Inv` and no unowned entries. -/
-structure CertSnapshot (kW : KM) : Prop where
-  invW : KM.Inv kW
-  quiescent : kW.Quiescent
-  noUnowned : NoUnowned kW
-
-/-- Certified frozen state: a quiescent `FrozenK` with `KM.Inv`. -/
-structure CertFrozen (fr : FrozenK) : Prop where
-  invF : KM.Inv fr
-  quiescent : fr.Quiescent
-
-/-- Deterministic hash-to-`ASection` lookup over a finite list of emitted byte vectors. -/
-def secOfHashFrom (blake3 : List UInt8 → Digest) (emitted : List (List UInt8))
+/-- Abstract section decoded from a unique emitted byte buffer with digest `h`, if one exists. -/
+noncomputable def secOfHashFrom (blake3 : List UInt8 → Digest) (emitted : List (List UInt8))
     (h : Digest) : Option ASection :=
-  (emitted.find? (fun bs => blake3 bs == h)).bind fun bs =>
-    (Leap.EndStatement.ModuleWire.decodeSection bs).bind decodeASection
+  open Classical in
+  if hex : ∃ bytes ∈ emitted, blake3 bytes = h ∧ ∃ σ : ASection, Encodes σ bytes then
+    some (Classical.choose (Classical.choose_spec hex).2.2)
+  else
+    none
 
-/-- Under `NoHashCollision`, any `bytes ∈ emitted` with `Encodes σ bytes` and `blake3 bytes = h`
-resolves via `secOfHashFrom` to `some σ`.
-Proof idea: `List.find?_eq_some` gives some `bs ∈ emitted` with `blake3 bs = h`; `NoHashCollision`
-forces `bs = bytes`, and `henc` yields `some σ`. -/
-theorem secOfHashFrom_of_mem {blake3 : List UInt8 → Digest} {emitted : List (List UInt8)}
-    (hnc : NoHashCollision blake3 emitted) {bytes : List UInt8} {σ : ASection} {h : Digest}
-    (hmem : bytes ∈ emitted) (henc : Encodes σ bytes) (hhash : blake3 bytes = h) :
-    secOfHashFrom blake3 emitted h = some σ := by
+/-- Under `NoHashCollision` and `Encodes_inj`, every emitted byte buffer `bytes` encoding `σ`
+registers `secOfHashFrom blake3 emitted (blake3 bytes) = some σ`.
+Proof idea: `hex` holds by `(bytes, hmem, rfl, σ, henc)`; collision-freeness equates the chosen
+buffer to `bytes`, and `Encodes_inj` equates the chosen `ASection` to `σ`. -/
+theorem secOfHashFrom_of_encodes {blake3 : List UInt8 → Digest} {emitted : List (List UInt8)}
+    (hnc : NoHashCollision blake3 emitted)
+    {bytes : List UInt8} {σ : ASection}
+    (hmem : bytes ∈ emitted) (henc : Encodes σ bytes) :
+    secOfHashFrom blake3 emitted (blake3 bytes) = some σ := by
   sorry
 
-/-- Extending `emitted` preserves `secOfHashFrom` on every hash already resolved, under
-`NoHashCollision` on the larger list.
-Proof idea: `List.find?` on the larger list returns a byte vector with the same digest, forced
-equal to the original by `NoHashCollision`. -/
-theorem secOfHashFrom_mono {blake3 : List UInt8 → Digest} {em₁ em₂ : List (List UInt8)}
-    (hsub : ∀ bs ∈ em₁, bs ∈ em₂) (hnc : NoHashCollision blake3 em₂)
-    {h : Digest} {σ : ASection} (hres : secOfHashFrom blake3 em₁ h = some σ) :
-    secOfHashFrom blake3 em₂ h = some σ := by
+/-! ### Artifact freshness and non-shadowing helpers for `ArtifactsCertified` -/
+
+/-- Under `KM.Inv k`, `RefsInstalled k M σ` guarantees that `M.index` and `M.name` are absent from
+all already-installed artifacts in `k.artifacts`.
+Proof idea: `hrefs.2.2.1 : k.artifactOf M.index = none` gives `p.1 ≠ M.index`; `hrefs.2.1 :
+k.nativeNameOf M.index = some M.name` combined with `hinv.nativesNodup` and `hinv.artifactsNamed`
+gives `p.2.2.name ≠ M.name`. -/
+theorem refsInstalled_fresh_artifact {k : KM} {M : ModuleArg} {σ : ASection}
+    (hinv : KM.Inv k) (hrefs : RefsInstalled k M σ) :
+    ∀ p ∈ k.artifacts, p.1 ≠ M.index ∧ p.2.2.name ≠ M.name := by
   sorry
 
-/-! ### Preservation of `ArtifactsCertified` across `KM` transitions -/
+/-- Prepending a fresh artifact `(idx, ts, art)` to `k.artifacts` leaves `k.artifactOf d` unchanged
+for every `d ≠ idx` and leaves `k.artifactByName nm` unchanged for every `nm ≠ art.name`.
+Proof idea: unfold `KM.artifactOf` and `KM.artifactByName` on `List.find?` of a `cons`. -/
+theorem artifact_lookup_cons_ne {k : KM} {idx : ModIdx} {ts : Nat} {art : Installed} :
+    let k' := { k with artifacts := (idx, ts, art) :: k.artifacts }
+    (∀ d, d ≠ idx → k'.artifactOf d = k.artifactOf d) ∧
+    (∀ nm, nm ≠ art.name → k'.artifactByName nm = k.artifactByName nm) := by
+  sorry
 
-/-- `ArtifactsCertified` is monotone under extending `secOfHash` on all already-resolved hashes.
-Proof idea: every `secOfHash art.hash = some σ` lifts by `hmono`. -/
+/-- Prepending a fresh artifact `(idx, ts, art)` whose `art.name` does not occur in `σ₀.referenced`
+leaves `depRowOf k σ₀` unchanged.
+Proof idea: `depRowOf` looks up only names in `σ₀.referenced`; apply `artifact_lookup_cons_ne`. -/
+theorem depRowOf_cons_fresh {k : KM} {idx : ModIdx} {ts : Nat} {art : Installed}
+    {σ₀ : ASection} (hfresh : ∀ p ∈ σ₀.referenced, p.1 ≠ art.name) :
+    depRowOf { k with artifacts := (idx, ts, art) :: k.artifacts } σ₀ = depRowOf k σ₀ := by
+  sorry
+
+/-- Prepending a fresh artifact `(idx, ts, art)` (`∀ p ∈ k.artifacts, p.1 ≠ idx`) preserves
+`closureReach` for every seed list whose reachable nodes lie in `k.artifacts`.
+Proof idea: `closureReach_ind` + `hinv.artifactsClosed`; the prepended head is never matched. -/
+theorem closureReach_cons_fresh {k : KM} {idx : ModIdx} {ts : Nat} {art : Installed}
+    (hinv : KM.Inv k) (hfresh : ∀ p ∈ k.artifacts, p.1 ≠ idx) {seeds : List ModIdx}
+    (hseeds : ∀ d ∈ seeds, ∃ p ∈ k.artifacts, p.1 = d) :
+    closureReach ((idx, ts, art) :: k.artifacts) seeds = closureReach k.artifacts seeds := by
+  sorry
+
+/-! ### Preservation of `ArtifactsCertified` across all `KM` operations -/
+
+/-- `ArtifactsCertified` holds vacuously at `KM.init isRoot` (empty artifact list).
+Proof idea: `(KM.init isRoot).artifacts = []`. -/
+theorem ArtifactsCertified.of_init (secOfHash : Digest → Option ASection) (isRoot : Bool) :
+    ArtifactsCertified secOfHash (KM.init isRoot) := by
+  sorry
+
+/-- `ArtifactsCertified` is monotone in `secOfHash`.
+Proof idea: transport `sec₁ art.hash = some σ` via `hmono`. -/
 theorem ArtifactsCertified.mono {sec₁ sec₂ : Digest → Option ASection} {k : KM}
     (hmono : ∀ h σ, sec₁ h = some σ → sec₂ h = some σ)
     (hcert : ArtifactsCertified sec₁ k) : ArtifactsCertified sec₂ k := by
@@ -114,8 +126,9 @@ theorem ArtifactsCertified.of_truncate {secOfHash : Digest → Option ASection} 
   sorry
 
 /-- `ArtifactsCertified` is preserved by `commitModule` when `secOfHash hhash = some σ`.
-Proof idea: existing artifacts keep their entries unchanged (`k.flushed` only sets `checked = true`),
-and the newly committed artifact `M` satisfies `SectionOf` at `σ`. -/
+Proof idea: `refsInstalled_fresh_artifact` (from `hsec.1`) gives freshness of `M.index` and `M.name`;
+existing artifacts keep their entries, `closureReach` (`closureReach_cons_fresh`), and `depRowOf`
+(`depRowOf_cons_fresh`) unchanged; the new artifact satisfies `ArtifactsCertified` directly from `hsec`. -/
 theorem ArtifactsCertified.of_commitModule {secOfHash : Digest → Option ASection}
     {k : KM} {M : ModuleArg} {hhash : Digest} {prov : Provenance} {σ : ASection}
     {ms' : List Mark} {v' : Option View} {msk' : List MaskedDef}
@@ -132,8 +145,9 @@ theorem ArtifactsCertified.of_commitModule {secOfHash : Digest → Option ASecti
 
 /-- `ArtifactsCertified` is preserved by `importModule` when `secOfHash hhash = some σ` and `new`
 realizes `σ`.
-Proof idea: existing artifacts' entry prefixes are unchanged by appending `new`; the newly
-imported artifact `M` satisfies `SectionOf` from `RefsInstalled` + `Realized`. -/
+Proof idea: `refsInstalled_fresh_artifact` (from `hrefs`) gives freshness of `M.index` and `M.name`;
+existing artifacts' entry prefixes (`ts ≤ k.entries.length`), `closureReach`, and `depRowOf` are
+unchanged; the new artifact satisfies `ArtifactsCertified` from `hrefs` + `hreal`. -/
 theorem ArtifactsCertified.of_importModule {secOfHash : Digest → Option ASection}
     {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASection} {ν : Nat → Name} {new : List MEntry}
     (hinv : KM.Inv k) (hcert : ArtifactsCertified secOfHash k)
@@ -156,6 +170,20 @@ theorem ArtifactsCertified.of_loadBootstrap {secOfHash : Digest → Option ASect
 theorem ArtifactsCertified.of_thaw {secOfHash : Digest → Option ASection}
     {fr : FrozenK} (hcert : ArtifactsCertified secOfHash fr) :
     ArtifactsCertified secOfHash fr.thaw := by
+  sorry
+
+/-- `ArtifactsCertified` is preserved by every non-import `KM.Step` under `NoHashCollision` when
+committed section bytes lie in `emitted`.
+Proof idea: case split on `KM.Step`; dispatch to `of_flushed`, `of_append_entry`, `of_truncate`,
+and `of_commitModule` (using `secOfHashFrom_of_encodes`). -/
+theorem ArtifactsCertified.of_localStep {blake3 : List UInt8 → Digest} {emitted : List (List UInt8)}
+    {k k' : KM} {c : MCall} {o : MOutcome}
+    (hnc : NoHashCollision blake3 emitted)
+    (hinv : KM.Inv k) (hcert : ArtifactsCertified (secOfHashFrom blake3 emitted) k)
+    (hstep : KM.Step blake3 k c o k')
+    (hnoImp : ∀ M bytes h, c ≠ .importModule M bytes h)
+    (hemit : ∀ M prov bytes h, c = .commitModule M prov → o = .section bytes h → bytes ∈ emitted) :
+    ArtifactsCertified (secOfHashFrom blake3 emitted) k' := by
   sorry
 
 /-! ### Acyclic multi-process DAG soundness theorem -/
@@ -223,13 +251,31 @@ inductive DagTransition (blake3 : List UInt8 → Digest)
       (stateAt src).Quiescent →
       DagTransition blake3 emitted stateAt cur k (stateAt src).thaw
 
+/-- Single-step preservation of `KM.Inv` and `ArtifactsCertified` across any `DagTransition`
+under `NoHashCollision`, assuming the invariant holds at all strictly earlier sites `s < cur`.
+Proof idea: case split on `htr`:
+- `localStep`: `KM.inv_step` + `ArtifactsCertified.of_localStep`.
+- `importFrom`: `import_realized_transfer` + `import_noncopy_transfer` + `import_entries_valid` +
+  `KM.inv_importModule` + `ArtifactsCertified.of_importModule` + `secOfHashFrom_of_encodes`.
+- `loadBootstrapFrom`: `KM.inv_loadBootstrap` + `ArtifactsCertified.of_loadBootstrap`.
+- `thawFrom`: `KM.inv_thaw` + `ArtifactsCertified.of_thaw`. -/
+theorem dag_transition_preserves {blake3 : List UInt8 → Digest} {emitted : List (List UInt8)}
+    {stateAt : DagSite → KM} {cur : DagSite} {k k' : KM}
+    (hnc : NoHashCollision blake3 emitted)
+    (hprev : ∀ s : DagSite, s.lt cur →
+      KM.Inv (stateAt s) ∧ ArtifactsCertified (secOfHashFrom blake3 emitted) (stateAt s))
+    (hk : KM.Inv k ∧ ArtifactsCertified (secOfHashFrom blake3 emitted) k)
+    (htr : DagTransition blake3 emitted stateAt cur k k') :
+    KM.Inv k' ∧ ArtifactsCertified (secOfHashFrom blake3 emitted) k' := by
+  sorry
+
 /-- Unconditional pure-model multi-process DAG soundness (`stateful-layer-m6.md` §4.2):
 for any family of `KM` traces starting from `KM.init` and evolving by `DagTransition`, either
 `emitted` contains an explicit BLAKE3 collision, or every state at every site satisfies `KM.Inv`
 (and hence `Model.Sound (stateAt s).toK`) and `ArtifactsCertified (secOfHashFrom blake3 emitted)`.
 Proof idea: excluded middle on `NoHashCollision blake3 emitted`; in the collision-free branch,
-well-founded induction on `DagSite.lt_wf` using `KM.inv_init`, `KM.inv_step`, `importModule_sound`,
-`KM.inv_loadBootstrap`, `KM.inv_thaw`, and `ArtifactsCertified.of_*`. -/
+well-founded induction on `DagSite.lt_wf` calling `KM.inv_init` / `ArtifactsCertified.of_init` at
+`step = 0` and `dag_transition_preserves` at `step + 1`, then `sound_of_inv h.base`. -/
 theorem dag_model_sound {blake3 : List UInt8 → Digest} {emitted : List (List UInt8)}
     {stateAt : DagSite → KM}
     (hinit : ∀ r, ∃ isRoot, stateAt ⟨r, 0⟩ = KM.init isRoot)
