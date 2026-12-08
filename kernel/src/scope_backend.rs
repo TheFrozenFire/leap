@@ -1750,6 +1750,7 @@ impl Storage {
 
     /// Append an imported application or binder whose children are stored,
     /// with the metadata `import` computes for it.
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn import_compound(&mut self, n: Node) -> u32 {
         let (kind, a, b, binder) = match n {
@@ -1758,46 +1759,56 @@ impl Storage {
             Node::Pi(a, b) => (PackedKind::Pi, a, b, true),
             _ => unreachable!("import_compound of a leaf"),
         };
+        self.import_binary(kind, a, b, binder)
+    }
+
+    /// Append an imported binary compound node (`App`, `Lam`, `Pi`) directly
+    /// without constructing a `Node` enum or copying child `PackedNode`s by value.
+    #[inline(always)]
+    pub(crate) fn import_binary(&mut self, kind: PackedKind, a: u32, b: u32, binder: bool) -> u32 {
         let tail = self.packed.unfrozen_tail();
-        let (pa, pb) = if !tail.is_empty() {
-            (tail[a as usize], tail[b as usize])
+        let (pa, pb): (&PackedNode, &PackedNode) = if !tail.is_empty() {
+            (&tail[a as usize], &tail[b as usize])
         } else {
-            (self.packed[a as usize], self.packed[b as usize])
+            (&self.packed[a as usize], &self.packed[b as usize])
         };
+        let (pa_u, pb_u) = (pa.u, pb.u);
+        let (pa_rng, pb_rng) = (pa.rng, pb.rng);
+        let (pa_flags, pb_flags) = (pa.flags, pb.flags);
         // Fast path 1: `(u & WIDE_BIT) == 0` implies `rng < u16::MAX` and an inline 31-bit mask.
-        if ((pa.u | pb.u) & WIDE_BIT) == 0 {
-            let right_mask = if binder { pb.u >> 1 } else { pb.u };
-            let right_bound = pb.rng.saturating_sub(u16::from(binder));
-            let rng = pa.rng.max(right_bound);
-            let u = pa.u | right_mask;
-            let flags = (pa.flags | pb.flags) & FLAG_POLY;
+        if ((pa_u | pb_u) & WIDE_BIT) == 0 {
+            let right_mask = if binder { pb_u >> 1 } else { pb_u };
+            let right_bound = pb_rng.saturating_sub(u16::from(binder));
+            let rng = pa_rng.max(right_bound);
+            let u = pa_u | right_mask;
+            let flags = (pa_flags | pb_flags) & FLAG_POLY;
             let index = next_index(self.packed.len()).expect("expression store exhausted");
             self.packed.push(PackedNode { a, b, u, kind, flags, rng });
             return index;
         }
         // Fast path 2: either child is `U_ALL` with `rng < u16::MAX` (and the other is inline or `U_ALL`),
         // so the combined mask is `U_ALL` and `rng < u16::MAX`.
-        if pa.rng < u16::MAX
-            && pb.rng < u16::MAX
-            && ((pa.u & WIDE_BIT) == 0 || pa.u == U_ALL)
-            && ((pb.u & WIDE_BIT) == 0 || pb.u == U_ALL)
+        if pa_rng < u16::MAX
+            && pb_rng < u16::MAX
+            && ((pa_u & WIDE_BIT) == 0 || pa_u == U_ALL)
+            && ((pb_u & WIDE_BIT) == 0 || pb_u == U_ALL)
         {
-            let right_bound = pb.rng.saturating_sub(u16::from(binder));
-            let rng = pa.rng.max(right_bound);
-            let flags = (pa.flags | pb.flags) & FLAG_POLY;
+            let right_bound = pb_rng.saturating_sub(u16::from(binder));
+            let rng = pa_rng.max(right_bound);
+            let flags = (pa_flags | pb_flags) & FLAG_POLY;
             let index = next_index(self.packed.len()).expect("expression store exhausted");
             self.packed.push(PackedNode { a, b, u: U_ALL, kind, flags, rng });
             return index;
         }
-        self.import_compound_slow(n, kind, a, b, pa, pb, binder)
+        let pa = *pa;
+        let pb = *pb;
+        self.import_compound_slow(kind, a, b, pa, pb, binder)
     }
 
     #[cold]
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     fn import_compound_slow(
         &mut self,
-        n: Node,
         kind: PackedKind,
         a: u32,
         b: u32,
@@ -1850,6 +1861,12 @@ impl Storage {
             self.packed.push(PackedNode { a, b, u, kind, flags, rng });
             return index;
         }
+        let n = match kind {
+            PackedKind::App => Node::App(a, b),
+            PackedKind::Lam => Node::Lam(a, b),
+            PackedKind::Pi => Node::Pi(a, b),
+            _ => unreachable!("import_compound_slow of a leaf"),
+        };
         let meta = self
             .meta_from_packed(a, pa)
             .combine(self.meta_from_packed(b, pb), binder, 0);

@@ -339,7 +339,7 @@ impl StreamMemo {
         let wa = ia >> 6;
         let wb = ib >> 6;
         let slice = self.deps_ok.as_mut_slice();
-        if we < slice.len() && wa <= we && wb <= we {
+        if wa <= we && wb <= we {
             let bit = ((slice[wa] >> (ia & 63)) & (slice[wb] >> (ib & 63)) & 1) << (ie & 63);
             slice[we] |= bit;
         }
@@ -444,91 +444,205 @@ enum FastStep {
     Reject,
 }
 
-/// Incremental canonical decimal ASCII buffer for the next expected dense expression
-/// index (`self.exprs.len()`), with a trailing `}` at `buf[20]` so `app`/`forallE`
-/// match `<id>}` inline via fixed-width word loads without SWAR integer parsing or `bcmp`.
+/// Incremental canonical decimal ASCII matcher for the next expected dense
+/// expression index (`self.exprs.len()`). For up to 14 digits (`n < 10^14`,
+/// where `<digits>}\n` fits in 16 bytes), the expected bytes, byte masks, and
+/// increment steps live in explicit `u64` pairs (avoiding 8-byte-store to
+/// 16-byte-XMM-load store-to-load forwarding stalls) with one branchless path
+/// across every digit width. Larger indices and < 16-byte block tails use cold
+/// helpers.
+#[derive(Clone, Copy)]
 struct DecimalCounter {
-    buf: [u8; 28],
-    start: usize,
+    /// Canonical `<digits>}\n` bytes packed little-endian across `(lo, hi)`.
+    expected_lo: u64,
+    expected_hi: u64,
+    /// Low `len` bytes set to `0xff` (`len = digits + 2`, in `3..=16`).
+    mask_lo: u64,
+    mask_hi: u64,
+    /// `1` in the last ASCII digit's byte lane (in `step_lo` for 1..=8 digits, `step_hi` for 9..=14).
+    step_lo: u64,
+    step_hi: u64,
+    value: usize,
+    /// Byte length of `<digits>}\n` (`3..=16` when `value < 10^14`, else `0`).
+    len: u8,
+    /// Last decimal digit (`0..=9`).
+    last_digit: u8,
 }
 
 impl DecimalCounter {
-    fn new(mut n: usize) -> Self {
-        let mut buf = [b'0'; 28];
-        buf[20] = b'}';
-        let mut start = 20;
-        if n == 0 {
-            start = 19;
+    #[inline(always)]
+    fn new(n: usize) -> Self {
+        Self::encode(n)
+    }
+    #[cold]
+    #[inline(never)]
+    fn encode(n: usize) -> Self {
+        let mut tmp = [0u8; 20];
+        let mut v = n;
+        let mut pos = 20;
+        if v == 0 {
+            pos = 19;
+            tmp[19] = b'0';
         } else {
-            while n > 0 {
-                start -= 1;
-                buf[start] = b'0' + (n % 10) as u8;
-                n /= 10;
+            while v > 0 {
+                pos -= 1;
+                tmp[pos] = b'0' + (v % 10) as u8;
+                v /= 10;
             }
         }
-        Self { buf, start }
-    }
-    #[inline(always)]
-    fn match_bytes(&self, c: &mut Exact<'_>, end: usize) -> Option<()> {
-        let len = end - self.start;
-        let rest = c.remaining();
-        if rest.len() >= 16 && len <= 16 {
-            let exp_slice = &self.buf[self.start..end];
-            if len >= 8 {
-                let lo = u64::from_le_bytes(rest[..8].try_into().unwrap())
-                    ^ u64::from_le_bytes(exp_slice[..8].try_into().unwrap());
-                let hi = u64::from_le_bytes(rest[len - 8..len].try_into().unwrap())
-                    ^ u64::from_le_bytes(exp_slice[len - 8..len].try_into().unwrap());
-                if (lo | hi) == 0 {
-                    c.advance(len);
-                    return Some(());
-                }
-                return None;
+        let digits = 20 - pos;
+        let last_digit = (n % 10) as u8;
+        if digits <= 14 {
+            let mut buf = [0u8; 16];
+            buf[..digits].copy_from_slice(&tmp[pos..20]);
+            buf[digits] = b'}';
+            buf[digits + 1] = b'\n';
+            let len = (digits + 2) as u8;
+            let expected_lo = u64::from_le_bytes(buf[..8].try_into().unwrap());
+            let expected_hi = u64::from_le_bytes(buf[8..16].try_into().unwrap());
+            let mask = !0u128 >> (128 - 8 * usize::from(len));
+            let mask_lo = mask as u64;
+            let mask_hi = (mask >> 64) as u64;
+            let step = 1u128 << (8 * (digits - 1));
+            let step_lo = step as u64;
+            let step_hi = (step >> 64) as u64;
+            Self {
+                expected_lo,
+                expected_hi,
+                mask_lo,
+                mask_hi,
+                step_lo,
+                step_hi,
+                value: n,
+                len,
+                last_digit,
             }
-            let mask = !0u64 >> (64 - 8 * len);
-            let exp = u64::from_le_bytes(self.buf[self.start..self.start + 8].try_into().unwrap());
-            let got = u64::from_le_bytes(rest[..8].try_into().unwrap());
-            if ((got ^ exp) & mask) == 0 {
-                c.advance(len);
+        } else {
+            Self {
+                expected_lo: 0,
+                expected_hi: 0,
+                mask_lo: 0,
+                mask_hi: 0,
+                step_lo: 0,
+                step_hi: 0,
+                value: n,
+                len: 0,
+                last_digit,
+            }
+        }
+    }
+    /// Match `<digits>}\n` (`Some(true)`) or `<digits>}` at end-of-block (`Some(false)`).
+    #[inline(always)]
+    fn match_with_brace_eol(&self, c: &mut Exact<'_>) -> Option<bool> {
+        let rest = c.remaining();
+        if rest.len() >= 16 && self.len != 0 {
+            let lo = u64::from_le_bytes(rest[..8].try_into().unwrap());
+            let hi = u64::from_le_bytes(rest[8..16].try_into().unwrap());
+            if (((lo ^ self.expected_lo) & self.mask_lo) | ((hi ^ self.expected_hi) & self.mask_hi)) == 0 {
+                c.advance(usize::from(self.len));
+                return Some(true);
+            }
+            return None;
+        }
+        let (next, more) = match_with_brace_eol_cold(self.value, rest)?;
+        *c = Exact::new(next);
+        Some(more)
+    }
+    /// Match `<digits>` (without trailing brace or newline, as in `lam`).
+    #[inline(always)]
+    fn match_digits(&self, c: &mut Exact<'_>) -> Option<()> {
+        let rest = c.remaining();
+        if rest.len() >= 16 && self.len != 0 {
+            let lo = u64::from_le_bytes(rest[..8].try_into().unwrap());
+            let hi = u64::from_le_bytes(rest[8..16].try_into().unwrap());
+            let dmask_lo = (self.mask_lo >> 16) | (self.mask_hi << 48);
+            let dmask_hi = self.mask_hi >> 16;
+            if (((lo ^ self.expected_lo) & dmask_lo) | ((hi ^ self.expected_hi) & dmask_hi)) == 0 {
+                c.advance(usize::from(self.len) - 2);
                 return Some(());
             }
             return None;
         }
-        c.literal(&self.buf[self.start..end])
-    }
-    #[inline(always)]
-    fn match_digits(&self, c: &mut Exact<'_>) -> Option<()> {
-        self.match_bytes(c, 20)
-    }
-    #[inline(always)]
-    fn match_with_brace(&self, c: &mut Exact<'_>) -> Option<()> {
-        self.match_bytes(c, 21)
+        let next = match_digits_cold(self.value, rest)?;
+        *c = Exact::new(next);
+        Some(())
     }
     #[inline(always)]
     fn bump(&mut self) {
-        if self.buf[19] < b'9' {
-            self.buf[19] += 1;
+        self.value += 1;
+        if self.last_digit < 9 && self.len != 0 {
+            self.last_digit += 1;
+            self.expected_lo = self.expected_lo.wrapping_add(self.step_lo);
+            self.expected_hi = self.expected_hi.wrapping_add(self.step_hi);
+        } else if self.len != 0 {
+            let (lo, hi) = carry_ascii_pair(self.expected_lo, self.expected_hi, self.len);
+            if lo != 0 {
+                self.expected_lo = lo;
+                self.expected_hi = hi;
+                self.last_digit = 0;
+            } else {
+                *self = Self::encode(self.value);
+            }
         } else {
-            self.bump_carry();
+            *self = Self::encode(self.value);
         }
     }
-    #[cold]
-    #[inline(never)]
-    fn bump_carry(&mut self) {
-        let mut i = 19;
-        loop {
-            if self.buf[i] < b'9' {
-                self.buf[i] += 1;
-                return;
-            }
-            self.buf[i] = b'0';
-            if i == self.start {
-                self.start -= 1;
-                self.buf[self.start] = b'1';
-                return;
-            }
-            i -= 1;
+}
+
+/// Carry-propagate a `<digits>}\n` ASCII pair `(lo, hi)` in registers; returns
+/// `(0, 0)` only when all digits wrap (e.g. `99 -> 100`) so the caller re-encodes.
+#[cold]
+#[inline(never)]
+fn carry_ascii_pair(lo: u64, hi: u64, len: u8) -> (u64, u64) {
+    let digits = usize::from(len) - 2;
+    let mut buf = [0u8; 16];
+    buf[..8].copy_from_slice(&lo.to_le_bytes());
+    buf[8..16].copy_from_slice(&hi.to_le_bytes());
+    let mut i = digits - 1;
+    loop {
+        if buf[i] < b'9' {
+            buf[i] += 1;
+            return (
+                u64::from_le_bytes(buf[..8].try_into().unwrap()),
+                u64::from_le_bytes(buf[8..16].try_into().unwrap()),
+            );
         }
+        buf[i] = b'0';
+        if i == 0 {
+            return (0, 0);
+        }
+        i -= 1;
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn match_digits_cold(value: usize, rest: &[u8]) -> Option<&[u8]> {
+    let mut buf = [0u8; 20];
+    let mut v = value;
+    let mut pos = 20;
+    if v == 0 {
+        pos = 19;
+        buf[19] = b'0';
+    } else {
+        while v > 0 {
+            pos -= 1;
+            buf[pos] = b'0' + (v % 10) as u8;
+            v /= 10;
+        }
+    }
+    rest.strip_prefix(&buf[pos..20])
+}
+
+#[cold]
+#[inline(never)]
+fn match_with_brace_eol_cold(value: usize, rest: &[u8]) -> Option<(&[u8], bool)> {
+    let rest = match_digits_cold(value, rest)?;
+    let rest = rest.strip_prefix(b"}")?;
+    match rest.first() {
+        Some(b'\n') => Some((&rest[1..], true)),
+        None => Some((rest, false)),
+        Some(_) => None,
     }
 }
 
@@ -956,9 +1070,11 @@ impl Input {
         name_buf: &mut String,
     ) -> bool {
         let mut bytes = *rest;
+        let mut lines = *line_no;
         let exprs_dense = self.exprs.sparse.is_empty();
+        let recording_deps = self.recording_deps;
         let mut next_ie = DecimalCounter::new(self.exprs.len());
-        if self.recording_deps {
+        if recording_deps {
             let max_new = bytes.len() / 16 + 1;
             let need_word = (self.t.node_len() + max_new) >> 6;
             if need_word >= self.stream_memo.deps_ok.len() {
@@ -968,15 +1084,16 @@ impl Input {
         loop {
             let mut c = Exact::new(bytes);
             match if exprs_dense {
-                self.fast_compound(&mut c, &next_ie)
+                self.fast_compound(&mut c, &next_ie, recording_deps)
             } else {
                 FastStep::TryOther
             } {
                 FastStep::Committed(more) => {
-                    *line_no += 1;
+                    lines += 1;
                     next_ie.bump();
                     bytes = c.remaining();
                     if !more {
+                        *line_no = lines;
                         *rest = bytes;
                         return true;
                     }
@@ -984,21 +1101,24 @@ impl Input {
                 FastStep::TryOther => {
                     let prev_len = self.exprs.len();
                     if let Some((next, more)) = self.fast_line_other(bytes, use_hints, track_all_displays, name_buf) {
-                        *line_no += 1;
+                        lines += 1;
                         if self.exprs.len() != prev_len {
                             next_ie.bump();
                         }
                         bytes = next;
                         if !more {
+                            *line_no = lines;
                             *rest = bytes;
                             return true;
                         }
                     } else {
+                        *line_no = lines;
                         *rest = bytes;
                         return false;
                     }
                 }
                 FastStep::Reject => {
+                    *line_no = lines;
                     *rest = bytes;
                     return false;
                 }
@@ -1011,7 +1131,7 @@ impl Input {
         let mut c = Exact::new(rest);
         let step = if self.exprs.sparse.is_empty() {
             let next_ie = DecimalCounter::new(self.exprs.len());
-            self.fast_compound(&mut c, &next_ie)
+            self.fast_compound(&mut c, &next_ie, self.recording_deps)
         } else {
             FastStep::TryOther
         };
@@ -1029,7 +1149,12 @@ impl Input {
     /// make up ~94% of an export. Caller ensures `self.exprs.sparse.is_empty()`
     /// and `next_ie` encodes `self.exprs.len()`.
     #[inline(always)]
-    fn fast_compound(&mut self, c: &mut Exact<'_>, next_ie: &DecimalCounter) -> FastStep {
+    fn fast_compound(
+        &mut self,
+        c: &mut Exact<'_>,
+        next_ie: &DecimalCounter,
+        recording_deps: bool,
+    ) -> FastStep {
         match c.peek(2) {
             Some(b'a') => {
                 if c.literal(b"{\"app\":{\"arg\":").is_none() {
@@ -1043,14 +1168,11 @@ impl Input {
                 if c.literal(b"},\"ie\":").is_none() {
                     return FastStep::Reject;
                 }
-                if next_ie.match_with_brace(c).is_none() {
-                    return FastStep::Reject;
-                }
-                let Some(more) = c.end_of_line() else { return FastStep::Reject; };
+                let Some(more) = next_ie.match_with_brace_eol(c) else { return FastStep::Reject; };
                 let Some(a) = self.exprs.next(raw_a) else { return FastStep::Reject; };
                 let Some(f) = self.exprs.next(raw_f) else { return FastStep::Reject; };
-                let e = self.t.import_compound(Node::App(f, a));
-                if self.recording_deps {
+                let e = self.t.import_app(f, a);
+                if recording_deps {
                     self.stream_memo.propagate_pair(e, f, a);
                 }
                 self.exprs.push_fresh(e);
@@ -1066,12 +1188,9 @@ impl Input {
                 if c.literal(b",\"ie\":").is_none() {
                     return FastStep::Reject;
                 }
-                if next_ie.match_with_brace(c).is_none() {
-                    return FastStep::Reject;
-                }
-                let Some(more) = c.end_of_line() else { return FastStep::Reject; };
-                let e = self.t.import_compound(Node::Pi(d, b));
-                if self.recording_deps {
+                let Some(more) = next_ie.match_with_brace_eol(c) else { return FastStep::Reject; };
+                let e = self.t.import_pi(d, b);
+                if recording_deps {
                     self.stream_memo.propagate_pair(e, d, b);
                 }
                 self.exprs.push_fresh(e);
@@ -1095,8 +1214,8 @@ impl Input {
                     return FastStep::Reject;
                 }
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
-                let e = self.t.import_compound(Node::Lam(d, b));
-                if self.recording_deps {
+                let e = self.t.import_lam(d, b);
+                if recording_deps {
                     self.stream_memo.propagate_pair(e, d, b);
                 }
                 self.exprs.push_fresh(e);
@@ -5830,22 +5949,42 @@ mod redeclaration_tests {
 
     #[test]
     fn decimal_counter_and_has_duplicates_match_exact_semantics() {
-        // Test DecimalCounter across digit-width carries (1->2, 7->8, 8->9, 10->11),
-        // short-slice fallback (< 16 bytes), and prefix/mismatch rejection.
-        for start in [0usize, 8, 98, 9_999_998, 99_999_998, 999_999_998] {
+        // Test DecimalCounter across digit-width carries (1->2, 7->8, 8->9, 10->11, 14->15),
+        // short-slice fallback (< 16 bytes), EOF without newline, and trailing-byte rejection.
+        for start in [
+            0usize,
+            8,
+            98,
+            9_999_998,
+            99_999_998,
+            999_999_998,
+            99_999_999_999_998,
+            usize::MAX - 2,
+        ] {
             let mut dc = DecimalCounter::new(start);
             for offset in 0..5 {
-                let n = start + offset;
-                let with_brace = format!("{n}}}padding_bytes_012345");
-                let mut c = Exact::new(with_brace.as_bytes());
-                assert!(dc.match_with_brace(&mut c).is_some());
+                let Some(n) = start.checked_add(offset) else { break };
+                let with_eol = format!("{n}}}\npadding_bytes_012345");
+                let mut c = Exact::new(with_eol.as_bytes());
+                assert_eq!(dc.match_with_brace_eol(&mut c), Some(true));
                 assert_eq!(c.remaining(), b"padding_bytes_012345");
 
-                // Short trailing slice (< 16 bytes) hits the fallback path.
+                // End-of-block without trailing newline (hits cold fallback for <= 14 digits).
                 let short = format!("{n}}}");
                 let mut cs = Exact::new(short.as_bytes());
-                assert!(dc.match_with_brace(&mut cs).is_some());
+                assert_eq!(dc.match_with_brace_eol(&mut cs), Some(false));
                 assert_eq!(cs.remaining(), b"");
+
+                // Trailing newline at end of block (< 16 bytes for small n).
+                let short_nl = format!("{n}}}\n");
+                let mut csn = Exact::new(short_nl.as_bytes());
+                assert_eq!(dc.match_with_brace_eol(&mut csn), Some(true));
+                assert_eq!(csn.remaining(), b"");
+
+                // Trailing garbage before newline must fail.
+                let trailing_space = format!("{n}}} \npadding_bytes_012345");
+                let mut ct = Exact::new(trailing_space.as_bytes());
+                assert_eq!(dc.match_with_brace_eol(&mut ct), None);
 
                 // Digits-only match followed by comma (as in `lam`).
                 let lam = format!("{n},\"lam\":padding_012345");
@@ -5853,15 +5992,16 @@ mod redeclaration_tests {
                 assert!(dc.match_digits(&mut cl).is_some());
                 assert!(cl.remaining().starts_with(b",\"lam\":"));
 
-                // Wrong trailing digit or prefix-only match must fail `match_with_brace`.
-                let wrong = format!("{}0}}padding_012345", n);
+                // Wrong trailing digit or prefix-only match must fail `match_with_brace_eol`.
+                let wrong = format!("{}0}}\npadding_bytes_012345", n);
                 let mut cw = Exact::new(wrong.as_bytes());
-                assert!(dc.match_with_brace(&mut cw).is_none());
-                let other = format!("{}}}padding_012345", n + 1);
-                let mut co = Exact::new(other.as_bytes());
-                assert!(dc.match_with_brace(&mut co).is_none());
-
-                dc.bump();
+                assert_eq!(dc.match_with_brace_eol(&mut cw), None);
+                if let Some(next_n) = n.checked_add(1) {
+                    let other = format!("{next_n}}}\npadding_bytes_012345");
+                    let mut co = Exact::new(other.as_bytes());
+                    assert_eq!(dc.match_with_brace_eol(&mut co), None);
+                    dc.bump();
+                }
             }
         }
 
