@@ -1001,6 +1001,28 @@ theorem closureOf_sub_cons {arts : List (ModIdx × Nat × Installed)} {idx : Mod
     · intro m ts' art' d hart hP hd
       exact closureReach_closed hP (List.mem_cons_of_mem _ hart) hd
 
+theorem KM.nativeNameOf_inj {k : KM} (hnd : (k.natives.map Prod.snd).Nodup) {i j : ModIdx}
+    {s : String} (hi : k.nativeNameOf i = some s) (hj : k.nativeNameOf j = some s) : i = j := by
+  unfold KM.nativeNameOf at hi hj
+  simp only [Option.map_eq_some_iff] at hi hj
+  obtain ⟨p, hp, rfl⟩ := hi
+  obtain ⟨q, hq, hqs⟩ := hj
+  have hpi := List.find?_some (p := fun p : ModIdx × String => p.1 == i) hp
+  have hqj := List.find?_some (p := fun p : ModIdx × String => p.1 == j) hq
+  have := List.inj_on_of_nodup_map hnd (List.mem_of_find?_eq_some hp)
+    (List.mem_of_find?_eq_some hq) hqs.symm
+  subst this
+  simp only [beq_iff_eq] at hpi hqj
+  exact hpi.symm.trans hqj
+
+theorem forall₂_exists_left {α β : Type} {R : α → β → Prop} :
+    ∀ {l₁ : List α} {l₂ : List β}, List.Forall₂ R l₁ l₂ → ∀ a ∈ l₁, ∃ b, R a b
+  | _, _, .nil, _, ha => by cases ha
+  | _, _, .cons hab hrest, a, ha => by
+    rcases List.mem_cons.mp ha with rfl | ha
+    · exact ⟨_, hab⟩
+    · exact forall₂_exists_left hrest a ha
+
 /-! ### Invariant helpers and preservation theorems -/
 
 /-- `KM.Inv` holds on `KM.init root`.
@@ -1820,7 +1842,155 @@ theorem KM.inv_commitModule {k : KM} {M : ModuleArg} {prov : Provenance} {v : Vi
       artifacts := (M.index, k.entries.length,
         ⟨M.name, hhash, M.toolchain, prov, M.imports.map Prod.fst,
           rowNamesOf (k.flushed.entries.filter (·.owner == some M.index))⟩) :: k.artifacts } := by
-  sorry
+  have hfl := KM.inv_flushed h hf
+  have hpaired := h.marksPaired
+  rw [hm] at hpaired
+  obtain ⟨hOv, hOm, hmsSess, hmsP⟩ : mOut.view = none ∧ mOut.masked = [] ∧
+      (∀ m ∈ ms, m.kind = .session) ∧ MarksPaired ms := by
+    cases hpaired with
+    | session hk _ => rw [hIn] at hk; cases hk
+    | modPair _ _ _ _ h5 _ h7 h8 h9 => exact ⟨h5, h7, h8, h9⟩
+  have hroot : k.isRoot = false := by
+    cases hr : k.isRoot with
+    | false => rfl
+    | true =>
+      have := h.rootNoModMarks hr mIn (by rw [hm]; exact List.mem_cons_self ..)
+      rw [hIn] at this
+      cases this
+  have hmsMem : ∀ m ∈ ms, m ∈ k.marks := fun m hm' => by
+    rw [hm]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hm')
+  have hmsNone : ∀ m ∈ ms, m.view = none := by
+    intro m hm'
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hm'
+    rcases Option.eq_none_or_eq_some m.view with hn | ⟨w, hw⟩
+    · exact hn
+    · exfalso
+      have hj' : k.marks[j + 2]? = some m := by rw [hm]; simpa using hj
+      have := (h.marksView (j + 2) m hj' (by rw [hw]; rfl)).2 mIn
+        (by rw [hm]; simp)
+      rw [hIn] at this
+      cases this.1
+  have hrefs := hsec.1
+  have hvok := h.viewOK
+  rw [hv] at hvok
+  have hnoIdx : ∀ p ∈ k.artifacts, p.1 ≠ M.index := fun p hp hpe =>
+    hvok.2.2.1 p hp (h.artifactsMono.2 p hp) (hpe.trans hvm.symm)
+  have hlenF : k.flushed.entries.length = k.entries.length := by simp [KM.flushed]
+  have hcl3 : ∀ o ow, ow ∈ closureOfAt k.flushed o → ow ∈ closureOfAt ({ k.flushed with marks := ms, view := mOut.view, masked := mOut.masked, artifacts := (M.index, k.entries.length, ⟨M.name, hhash, M.toolchain, prov, M.imports.map Prod.fst, rowNamesOf (k.flushed.entries.filter (·.owner == some M.index))⟩) :: k.artifacts } : KM) o := by
+    intro o ow hw
+    rw [closureOfAt_of_view_none (k := ({ k.flushed with marks := ms, view := mOut.view, masked := mOut.masked, artifacts := (M.index, k.entries.length, ⟨M.name, hhash, M.toolchain, prov, M.imports.map Prod.fst, rowNamesOf (k.flushed.entries.filter (·.owner == some M.index))⟩) :: k.artifacts } : KM)) hOv]
+    rw [closureOfAt_of_view_some (k := k.flushed) hv] at hw
+    by_cases ho : v.module = o
+    · rw [if_pos ho] at hw
+      rw [← ho, hvm]
+      exact closureOf_sub_cons rfl ow ((hclos ow).mp hw)
+    · rw [if_neg ho] at hw
+      exact closureReach_mono_arts (fun p hp => List.mem_cons_of_mem _ hp) ow hw
+  have hvis : ∀ e ∈ k.flushed.entries, ∀ n,
+      VisibleAt k.flushed e.owner n → VisibleAt ({ k.flushed with marks := ms, view := mOut.view, masked := mOut.masked, artifacts := (M.index, k.entries.length, ⟨M.name, hhash, M.toolchain, prov, M.imports.map Prod.fst, rowNamesOf (k.flushed.entries.filter (·.owner == some M.index))⟩) :: k.artifacts } : KM) e.owner n := fun e _ n =>
+    VisibleAt_mono rfl (fun o ow _ hw => hcl3 o ow hw)
+  have hpwM := h.base.marks.1
+  simp only [KM.toK, hm, List.map_cons, List.pairwise_cons] at hpwM
+  exact {
+    base := by
+      refine ⟨hfl.base.rows, hfl.base.checks, hfl.base.spelled, hpwM.2.2, ?_⟩
+      intro a ha
+      obtain ⟨m, hm', rfl⟩ := List.mem_map.mp ha
+      simp only [KM.toK, List.length_map]
+      rw [hlenF]
+      exact KM.marks_len_le h m (hmsMem m hm')
+    marksPaired := hmsP
+    rootNoModMarks := fun _ m hm' => hmsSess m hm'
+    nativesNodup := h.nativesNodup
+    artifactsMono := ⟨List.Pairwise.cons (fun a ha => by
+        obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
+        exact h.artifactsMono.2 p hp) h.artifactsMono.1,
+      fun p hp => by
+        show p.2.1 ≤ k.flushed.entries.length
+        rw [hlenF]
+        rcases List.mem_cons.mp hp with rfl | hp
+        · exact le_refl _
+        · exact h.artifactsMono.2 p hp⟩
+    artifactsNodup := ⟨List.nodup_cons.mpr ⟨fun hmem => by
+          obtain ⟨p, hp, hpe⟩ := List.mem_map.mp hmem
+          exact hnoIdx p hp hpe, h.artifactsNodup.1⟩,
+      List.nodup_cons.mpr ⟨fun hmem => by
+          obtain ⟨p, hp, hpe⟩ := List.mem_map.mp hmem
+          have h1 := h.artifactsNodup.2.2 p hp
+          rw [hpe, ← hrefs.1] at h1
+          have h2 : k.nativeNameOf M.index = some σ.name := by rw [hrefs.1]; exact hrefs.2.1
+          exact hnoIdx p hp (KM.nativeNameOf_inj h.nativesNodup.2.1 h1 h2), h.artifactsNodup.2.1⟩,
+      fun p hp => by
+        rcases List.mem_cons.mp hp with rfl | hp
+        · exact hrefs.2.1
+        · exact h.artifactsNodup.2.2 p hp⟩
+    artifactsClosed := .cons (fun d hd => by
+        obtain ⟨imp, himp, rfl⟩ := List.mem_map.mp hd
+        obtain ⟨dir, art, hart, _⟩ := forall₂_exists_left hrefs.2.2.2.1 imp himp
+        exact KM.artifactOf_isSome_iff.mp (by
+          show (k.flushed.artifactOf imp.1).isSome
+          rw [hart]; rfl)) h.artifactsClosed
+    artifactRows := fun p hp => by
+      rcases List.mem_cons.mp hp with rfl | hp
+      · refine ⟨?_, fun i e hle hi => ?_⟩
+        · show rowNamesOf (k.flushed.entries.filter _) =
+            rowNamesOf ((k.flushed.entries.take k.entries.length).filter _)
+          rw [List.take_of_length_le (by rw [hlenF])]
+        · exfalso
+          have : k.flushed.entries.length ≤ i := by rw [hlenF]; exact hle
+          rw [List.getElem?_eq_none this] at hi
+          cases hi
+      · exact hfl.artifactRows p hp
+    ownersClosed := fun e he o ho => by
+      rcases hfl.ownersClosed e he o ho with h1 | h1
+      · obtain ⟨p, hp, hp1⟩ := KM.artifactOf_isSome_iff.mp h1
+        exact Or.inl (KM.artifactOf_isSome_iff.mpr ⟨p, List.mem_cons_of_mem _ hp, hp1⟩)
+      · change k.view.map (·.module) = some o at h1
+        rw [hv] at h1
+        simp only [Option.map_some, Option.some.injEq] at h1
+        exact Or.inl (KM.artifactOf_isSome_iff.mpr ⟨_, List.mem_cons_self .., hvm.symm.trans h1⟩)
+    viewOK := by
+      simp only [hOv]
+      exact hOm
+    viewNeedsMark := fun hs => by
+      change mOut.view.isSome = true at hs
+      rw [hOv] at hs
+      cases hs
+    marksView := fun i mk hi hs => by
+      exfalso
+      rw [hmsNone mk (List.mem_of_getElem? hi)] at hs
+      cases hs
+    rootOwned := fun hr => by
+      change k.isRoot = true at hr
+      rw [hroot] at hr
+      cases hr
+    viewOwned := fun hs => by
+      change mOut.view.isSome = true at hs
+      rw [hOv] at hs
+      cases hs
+    ownedPrefix := hfl.ownedPrefix
+    modMarksNeedView := fun _ => hmsSess
+    sessionNoneNoMod := fun i mk hi hk hvn m' hm' => by
+      have hi' : k.marks[i + 2]? = some mk := by rw [hm]; simpa using hi
+      exact h.sessionNoneNoMod (i + 2) mk hi' hk hvn m' (by rw [hm]; simpa using hm')
+    marksViewOK := fun m hm' => by
+      obtain ⟨h1, h2⟩ := hfl.marksViewOK m (hmsMem m hm')
+      have hmn := hmsNone m hm'
+      refine ⟨?_, fun e he o ho => ?_⟩
+      · rw [hmn] at h1 ⊢
+        exact h1
+      · rcases h2 e he o ho with ⟨p, hp, hp1, hp2⟩ | h3
+        · exact Or.inl ⟨p, List.mem_cons_of_mem _ hp, hp1, hp2⟩
+        · rw [hmn] at h3
+          cases h3
+    fixedUnrelocated := hfl.fixedUnrelocated
+    quotUnique := hfl.quotUnique
+    spelledVisible := fun i e hi n hn => by
+      obtain ⟨a, b, c, dv⟩ := hfl.spelledVisible i e hi n hn
+      exact ⟨a, b, c, hvis e (List.mem_of_getElem? hi) n dv⟩
+    depsVisible := fun i e hi n hn => by
+      obtain ⟨a, dv⟩ := hfl.depsVisible i e hi n hn
+      exact ⟨a, hvis e (List.mem_of_getElem? hi) n dv⟩ }
 
 /-- `KM.Inv` is preserved by `importModule`.
 Proof idea: `inv_flushed` first; induct along `new` for `base.rows`/`base.checks`; `RefsInstalled`
