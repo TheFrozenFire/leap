@@ -4,9 +4,9 @@
 //! [`MAX_ENTRIES`] it forgets them all, both by its count of entries.
 
 /// The bits of a new memo.
-const MIN_BITS: u32 = 14;
+const MIN_BITS: u32 = 10;
 /// The bits a memo keeps when it is cleared; a larger one goes back to [`MIN_BITS`].
-const KEEP_BITS: u32 = 16;
+const KEEP_BITS: u32 = 12;
 /// The entries at which a memo forgets them all rather than grow.
 const MAX_ENTRIES: usize = 1 << 19;
 
@@ -19,7 +19,7 @@ pub(crate) struct IdMemo<V: Copy> {
 
 impl<V: Copy + Default> IdMemo<V> {
     pub(crate) fn new() -> Self {
-        Self::with_bits(MIN_BITS)
+        IdMemo { slots: Box::new([]), shift: 64, generation: 1, len: 0 }
     }
     fn with_bits(bits: u32) -> Self {
         IdMemo { slots: vec![(0, 0, V::default()); 1 << bits].into_boxed_slice(), shift: 64 - bits, generation: 1, len: 0 }
@@ -29,7 +29,7 @@ impl<V: Copy + Default> IdMemo<V> {
     pub(crate) fn clear(&mut self) {
         if self.slots.len() > 1 << KEEP_BITS {
             *self = Self::new();
-        } else {
+        } else if !self.slots.is_empty() {
             self.forget();
         }
     }
@@ -47,6 +47,9 @@ impl<V: Copy + Default> IdMemo<V> {
     }
     #[inline]
     pub(crate) fn get(&self, key: u64) -> Option<V> {
+        if self.slots.is_empty() {
+            return None;
+        }
         let mask = self.slots.len() - 1;
         let mut i = self.slot(key);
         loop {
@@ -63,6 +66,9 @@ impl<V: Copy + Default> IdMemo<V> {
     /// Set `key`'s entry, replacing the one it has.
     #[inline]
     pub(crate) fn put(&mut self, key: u64, v: V) {
+        if self.slots.is_empty() {
+            *self = Self::with_bits(MIN_BITS);
+        }
         let mask = self.slots.len() - 1;
         let mut i = self.slot(key);
         loop {
@@ -127,6 +133,6 @@ mod tests {
         assert_eq!((m.get(0), m.get(u64::MAX)), (None, Some(2)));
         assert_eq!(m.slots.len(), 2 * MAX_ENTRIES);
         m.clear();
-        assert_eq!(m.slots.len(), 1 << super::MIN_BITS);
+        assert_eq!(m.slots.len(), 0);
     }
 }

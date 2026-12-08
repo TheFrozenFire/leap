@@ -313,9 +313,9 @@ impl MapPool {
 
 /// The bits of the largest traversal cache the pool keeps for reuse, so that one large traversal does not hold its
 /// memory afterwards.
-const TCACHE_KEEP_BITS: u32 = 18;
+const TCACHE_KEEP_BITS: u32 = 14;
 /// The bits of a new traversal cache, as large as most traversals need, so that it seldom grows; it grows fourfold.
-const TCACHE_MIN_BITS: u32 = 16;
+const TCACHE_MIN_BITS: u32 = 10;
 
 /// A memo from a term and a caller-supplied key to a term, by linear probing. The key identifies the binder offset
 /// during a traversal or the receiving context during free-variable translation. A generation invalidates old

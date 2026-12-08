@@ -582,6 +582,12 @@ impl<C: Core> Host for MetaHost<C> {
             rt.elab().m.import_work_end(mark);
         }
     }
+    fn heartbeats(rt: &mut Rt<Self>) -> u64 {
+        if rt.host.has_elab() { rt.elab().m.heartbeats() } else { lean_rt::obj::heartbeats() }
+    }
+    fn set_heartbeats(rt: &mut Rt<Self>, n: u64) {
+        if rt.host.has_elab() { rt.elab().m.set_heartbeats(n); } else { lean_rt::obj::set_heartbeats(n); }
+    }
     fn task_begin(rt: &mut Rt<Self>, isolated: bool) {
         if !rt.host.has_elab() {
             rt.host.tasks.push(None);
@@ -619,35 +625,38 @@ impl<C: Core> Host for MetaHost<C> {
     /// Lean's interpreter finds a function's IR in the environment it runs in: an `evalConst`'s, else the current
     /// module's.
     fn resolve(rt: &mut Rt<Self>, f: u32) -> lean_rt::interp::R<bool> {
-        let env = match rt.host.eval_envs.last() {
-            Some(env) => env.clone(),
-            // No module is being elaborated (the runtime's initializers).
-            None if !rt.host.has_elab() => return Ok(false),
-            None => {
-                let module = rt.elab().module;
-                env::environment(rt, module)?
+        let work = |rt: &mut Rt<Self>| -> lean_rt::interp::R<bool> {
+            let env = match rt.host.eval_envs.last() {
+                Some(env) => env.clone(),
+                // No module is being elaborated (the runtime's initializers).
+                None if !rt.host.has_elab() => return Ok(false),
+                None => {
+                    let module = rt.elab().module;
+                    env::environment(rt, module)?
+                }
+            };
+            let n = rt.fns[f as usize].name.to_owned();
+            let d = rt.call_values(rt.host.fns.find_ir_decl, vec![lean_rt::typed::Value::Obj(env.into_obj()), lean_rt::typed::Value::Obj(n.erase())])?;
+            // Code a finished build module compiled may be absent from the calling environment's declarations: a closure
+            // an earlier module's initializers registered in the build's process, which its later modules call.
+            let found = !d.borrow().is_scalar();
+            let decl = if !found {
+                match env::build_ir_decl(rt, rt.fns[f as usize].name.erase()) {
+                    Some(decl) => decl,
+                    None => return Ok(false),
+                }
+            } else {
+                d.borrow().field(0).to_owned().persist()
+            };
+            let ir = decl.downcast::<lean_rt::views::IrDecl>().map_err(Trap)?;
+            rt.add_ir_decl(ir);
+            rt.refuse_signature_errors();
+            if found {
+                rt.host.exts.resolved_ir.insert(f, decl.addr());
             }
+            Ok(true)
         };
-        let n = rt.fns[f as usize].name.to_owned();
-        let d = rt.call_values(rt.host.fns.find_ir_decl, vec![lean_rt::typed::Value::Obj(env.into_obj()), lean_rt::typed::Value::Obj(n.erase())])?;
-        // Code a finished build module compiled may be absent from the calling environment's declarations: a closure
-        // an earlier module's initializers registered in the build's process, which its later modules call.
-        let found = !d.borrow().is_scalar();
-        let decl = if !found {
-            match env::build_ir_decl(rt, rt.fns[f as usize].name.erase()) {
-                Some(decl) => decl,
-                None => return Ok(false),
-            }
-        } else {
-            d.borrow().field(0).to_owned().persist()
-        };
-        let ir = decl.downcast::<lean_rt::views::IrDecl>().map_err(Trap)?;
-        rt.add_ir_decl(ir);
-        rt.refuse_signature_errors();
-        if found {
-            rt.host.exts.resolved_ir.insert(f, decl.addr());
-        }
-        Ok(true)
+        if rt.host.has_elab() { env::import_work(rt, work) } else { work(rt) }
     }
     #[inline(always)]
     fn ext_tag(rt: &mut Rt<Self>, o: Ref<'_>) -> lean_rt::interp::R<usize> {

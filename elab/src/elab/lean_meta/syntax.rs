@@ -286,7 +286,7 @@ fn ident_raw<C: Core>(h: &mut MetaHost<C>, n: Name) -> Obj<lean::SubstringRaw> {
     }
     let text = h.elab_held().m.st_ref().names.display(n);
     let len = text.len();
-    let raw = Obj::<lean::SubstringRaw>::new(Obj::string_of(&text), Obj::small(0), Obj::small(len));
+    let raw = super::handles::uncounted(|| Obj::<lean::SubstringRaw>::new(Obj::string_of(&text), Obj::small(0), Obj::small(len)));
     h.ident_raws[slot] = (n.0, Some(raw.clone()));
     raw
 }

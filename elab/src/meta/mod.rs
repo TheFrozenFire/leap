@@ -1966,7 +1966,7 @@ impl Meta {
         crate::shared::clear_map(&mut self.dq.fun_info);
         self.caches.clear();
         self.syntactic.clear();
-        self.closed_let_to_have.clear();
+        crate::shared::clear_map(&mut self.closed_let_to_have);
         // The memos are by term, and the declaration's terms go.
         self.whnf_memo.clear();
         self.infer_memo.clear();
@@ -2032,7 +2032,7 @@ impl Meta {
         self.view_epoch += 1;
         self.caches.clear();
         self.syntactic.clear();
-        self.closed_let_to_have.clear();
+        crate::shared::clear_map(&mut self.closed_let_to_have);
         self.whnf_memo.clear();
         self.infer_memo.clear();
         self.config_stash = [const { None }; 8];
@@ -3466,7 +3466,7 @@ impl Meta {
             self.caches.binding.clear();
             self.caches.infer.clear();
             self.caches.infer_fvar.clear();
-            self.closed_let_to_have.clear();
+            crate::shared::clear_map(&mut self.closed_let_to_have);
             self.whnf_memo.clear();
             self.infer_memo.clear();
             self.clear_config_stash();
@@ -3942,7 +3942,7 @@ impl Meta {
     fn reset_view_state(&self, state: &mut ViewState, shared: bool) {
         state.caches = Default::default();
         state.syntactic.clear();
-        state.closed_let_to_have.clear();
+        crate::shared::clear_map(&mut state.closed_let_to_have);
         state.whnf_memo.clear();
         state.infer_memo.clear();
         state.dq = Default::default();

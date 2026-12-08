@@ -811,10 +811,11 @@ pub(super) fn check_system_of<C: Core>(rt: &mut Rt<H<C>>, module: Ref<'_, lean_r
     }
     // `checkMaxHeartbeats`.
     let (limit, init) = (cold.max_heartbeats(), cold.init_heartbeats());
-    if let Some(max) = limit.to_machine::<u64>() && max != 0
-        && lean_rt::obj::heartbeats().saturating_sub(init.to_machine().unwrap_or(u64::MAX)) > max
-    {
-        return lean_rt::calls::throw_heartbeats(rt, module.to_owned(), limit, cctx, csref, Erased);
+    if let Some(max) = limit.to_machine::<u64>() && max != 0 {
+        let now = if rt.host.has_elab() { rt.elab().m.heartbeats() } else { lean_rt::obj::heartbeats() };
+        if now.saturating_sub(init.to_machine().unwrap_or(u64::MAX)) > max {
+            return lean_rt::calls::throw_heartbeats(rt, module.to_owned(), limit, cctx, csref, Erased);
+        }
     }
     Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
 }

@@ -614,9 +614,9 @@ impl BoundConstants {
 /// (whose bindings, outside the map's, hide a name from it); an entry made under another stamp is stale. An entry
 /// retains its name, so that its address names it, the bindings and its answer.
 struct FindMemo {
-    slots: Box<[Option<FindEntry>]>,
-    /// The slots filled since the last `clear`.
-    filled: Vec<u32>,
+    /// Exact map from `(name, public)` to index in `entries`; keys borrow `entries[i].name`.
+    index: FxHashMap<(NameKey, bool), usize>,
+    entries: Vec<FindEntry>,
     stamp: Option<FindStamp>,
     /// The number of stamps so far: the entries made under the current one have it.
     generation: u64,
@@ -643,19 +643,13 @@ struct FindEntry {
 #[derive(Clone, Copy)]
 enum Form { Info, Val, Async }
 
-const FIND_MEMO_BITS: u32 = 12;
-
 impl Default for FindMemo {
     fn default() -> Self {
-        Self { slots: (0..1 << FIND_MEMO_BITS).map(|_| None).collect(), filled: Vec::new(), stamp: None, generation: 0 }
+        Self { index: FxHashMap::default(), entries: Vec::new(), stamp: None, generation: 0 }
     }
 }
 
 impl FindMemo {
-    fn slot(name: Ref<'_>) -> usize {
-        name.addr().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - FIND_MEMO_BITS)
-    }
-
     /// Whether the current stamp is the engine's lookup state, with bindings `added_at`.
     fn stamped(&self, found: &crate::meta::Found, revision: crate::meta::FindRevision, added_at: &Bindings) -> bool {
         self.stamp.as_ref().is_some_and(|s| std::rc::Rc::ptr_eq(&s.found, found) && s.revision == revision && s.added_at.ptr_eq(added_at))
@@ -670,23 +664,34 @@ impl FindMemo {
 
     /// The slot of the entry of `name`, `bindings` and `public` made under `generation`.
     fn get(&self, name: Ref<'_>, bindings: &Bindings, public: bool, generation: u64) -> Option<usize> {
-        let i = Self::slot(name);
-        let e = self.slots[i].as_ref()?;
-        (e.name.ref_handle().same(name) && e.public == public && e.generation == generation && e.bindings.ptr_eq(bindings))
-            .then_some(i)
+        let &i = self.index.get(&(NameKey::of(name), public))?;
+        let e = &self.entries[i];
+        (e.generation == generation && e.bindings.ptr_eq(bindings)).then_some(i)
     }
 
     /// Enter `value`: the slot of its entry.
     fn insert(&mut self, name: Ref<'_>, bindings: &Bindings, public: bool, generation: u64, value: State) -> usize {
-        let i = Self::slot(name);
-        let entry = FindEntry { name: State::of(name), bindings: bindings.clone(), public, generation, value, forms: [None, None, None] };
-        if self.slots[i].replace(entry).is_none() { self.filled.push(i as u32); }
-        i
+        let kept = State::of(name);
+        let key = (NameKey::of(kept.ref_handle()), public);
+        let entry = FindEntry { name: kept, bindings: bindings.clone(), public, generation, value, forms: [None, None, None] };
+        if let Some(i) = self.index.remove(&(NameKey::of(name), public)) {
+            self.entries[i] = entry;
+            self.index.insert(key, i);
+            i
+        } else {
+            let i = self.entries.len();
+            self.entries.push(entry);
+            self.index.insert(key, i);
+            i
+        }
     }
 
     fn clear(&mut self) {
-        for i in std::mem::take(&mut self.filled) {
-            self.slots[i as usize] = None;
+        self.index.clear();
+        self.entries.clear();
+        if self.entries.capacity() > 4096 {
+            self.entries.shrink_to(0);
+            self.index.shrink_to(0);
         }
         self.stamp = None;
     }
@@ -2221,7 +2226,7 @@ fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> State {
     if let Some(o) = h.exts.imported_consts.get(&(i, axiom)) {
         return o.clone();
     }
-    h.elab_held();
+    let mark = h.elab_held().m.import_work_begin();
     let o = match h.elab_ref().m.env().unmaterialized_source(i) {
         // Not decoded yet: the record's header with both its type and any definition/opaque value as lazy roots
         // ([`super::lazy_value`]), so scans that reject a constant never decode its type expression.
@@ -2245,6 +2250,7 @@ fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> State {
         }
     };
     let o = State::from(o);
+    h.elab_held().m.import_work_end(mark);
     h.exts.imported_consts.insert((i, axiom), o.clone());
     o
 }
@@ -3583,7 +3589,7 @@ fn environment_entry<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) ->
         (generation, rt.host.exts.find_memo.get(name, bindings, public, generation))
     });
     if let Some((_, Some(i))) = memo {
-        let value = rt.host.exts.find_memo.slots[i].as_ref().expect("a filled slot").value.clone();
+        let value = rt.host.exts.find_memo.entries[i].value.clone();
         read_grind_constant(rt, name, Some(value.ref_handle()));
         return Ok((Some(Constant::from(value)), Some(i)));
     }
@@ -3625,7 +3631,7 @@ fn environment_entry<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) ->
 fn find_form<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, form: Form) -> R<Obj> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
     let (Some(constant), slot) = lookup_entry(rt, env, name)? else { return Ok(Obj::scalar(0)) };
-    if let Some(i) = slot && let Some(o) = rt.host.exts.find_memo.slots[i].as_ref().and_then(|e| e.forms[form as usize].clone()) {
+    if let Some(i) = slot && let Some(o) = rt.host.exts.find_memo.entries[i].forms[form as usize].clone() {
         return Ok(o.into_obj());
     }
     let o = match form {
@@ -3633,8 +3639,8 @@ fn find_form<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, form: Form
         Form::Val => some_obj(constant_val(constant.ref_handle()).to_owned()),
         Form::Async => some_obj(async_constant_info(rt.tasks.owner_id(), &constant)),
     };
-    if let Some(i) = slot && let Some(entry) = rt.host.exts.find_memo.slots[i].as_mut() {
-        entry.forms[form as usize] = Some(State::from(o.clone()));
+    if let Some(i) = slot {
+        rt.host.exts.find_memo.entries[i].forms[form as usize] = Some(State::from(o.clone()));
     }
     Ok(o)
 }
@@ -4458,7 +4464,7 @@ enum ModuleDataSource { Image(usize), Build(Name) }
 /// Lean code reads no import's constants pays nothing for them. One per image and level, persistent.
 fn artifact_module_data<C: Core>(rt: &mut Rt<H<C>>, i: usize, private: bool, root: Ref<'static>) -> Ref<'static> {
     if let Some(&o) = rt.host.exts.module_data_objects.get(&(i, private)) { return o; }
-    let o = module_data_external(rt, ModuleDataSource::Image(i), private, root);
+    let o = super::handles::uncounted(|| module_data_external(rt, ModuleDataSource::Image(i), private, root));
     rt.host.exts.module_data_objects.insert((i, private), o);
     o
 }
@@ -4480,6 +4486,7 @@ pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>, i: usize
     let field = *rt.host.exts.module_data_views[k].fields.get(i).ok_or_else(|| Trap(format!("ModuleData field {i}")))?;
     if let Some(field) = field { return Ok(field); }
     let ModuleDataView { source, private, root, .. } = rt.host.exts.module_data_views[k];
+    let field = import_work(rt, |rt| -> R<Ref<'static>> {
     let field = match source {
         ModuleDataSource::Build(m) => match i {
             lean_rt::region::module_data::IMPORTS => {
@@ -4537,6 +4544,8 @@ pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>, i: usize
             _ => return Err(Trap(format!("ModuleData field {i}"))),
         },
     };
+    Ok(field)
+    })?;
     rt.host.exts.module_data_views[k].fields[i] = Some(field);
     o.record_external_field(i, field);
     Ok(field)
@@ -10095,7 +10104,7 @@ mod import_tests {
         let mut m = crate::meta::Meta::new(st, crate::env::Env::new(Vec::new()), crate::info::Info::default());
         let mut memo = FindMemo::default();
         let bindings = Bindings::default();
-        let (name, value) = (Obj::ctor(0, [], 0), Obj::ctor(0, [], 0));
+        let (name, value) = (Obj::<lean::Name>::of_str("A.x").erase(), Obj::ctor(0, [], 0));
         let stamp = |memo: &mut FindMemo, m: &crate::meta::Meta, b: &Bindings| {
             let (found, revision) = m.find_revision();
             if memo.stamped(found, revision, b) { memo.generation } else { memo.restamp(found.clone(), revision, b.clone()) }
@@ -10105,9 +10114,9 @@ mod import_tests {
         memo.insert(name_ref, &bindings, false, g, State::of(value.borrow()));
         assert_eq!(stamp(&mut memo, &m, &bindings), g);
         let i = memo.get(name_ref, &bindings, false, g).expect("the entry");
-        assert!(memo.slots[i].as_ref().unwrap().value.ref_handle().same(value.borrow()));
+        assert!(memo.entries[i].value.ref_handle().same(value.borrow()));
         // A form made for the entry goes with it.
-        memo.slots[i].as_mut().unwrap().forms[Form::Info as usize] = Some(State::from(some_obj(value.clone())));
+        memo.entries[i].forms[Form::Info as usize] = Some(State::from(some_obj(value.clone())));
         assert_eq!(memo.get(name_ref, &bindings, true, g), None);
         // A constants map with other bindings.
         let mut bound = bindings.clone();

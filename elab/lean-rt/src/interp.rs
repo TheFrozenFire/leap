@@ -655,6 +655,10 @@ pub trait Host: Sized {
     fn constant_init_begin(_: &mut Rt<Self>) {}
     /// Constant initialization ends: restore the heartbeat state saved by [`Host::constant_init_begin`].
     fn constant_init_end(_: &mut Rt<Self>) {}
+    /// Current heartbeat count, flushing any host-side work units (`IO.getNumHeartbeats`).
+    fn heartbeats(_: &mut Rt<Self>) -> u64 { crate::obj::heartbeats() }
+    /// Set the heartbeat count and synchronize any host-side work-unit bookmark (`IO.setNumHeartbeats`).
+    fn set_heartbeats(_: &mut Rt<Self>, n: u64) { crate::obj::set_heartbeats(n); }
     /// The `IO` result `r` a primitive returns to Lean code, as the host has it: the host may make it an error the
     /// primitive's native code left to raise.
     #[inline(always)]
@@ -1513,6 +1517,13 @@ impl<H: Host> Rt<H> {
         if let Some(c) = self.fns[f as usize].code {
             return c;
         }
+        // Preparing an IR function body on first call (decoding literals / interning names) is runtime setup, not
+        // command work (ideas/heartbeats.md, rule 6): restore the heartbeat counter on every exit from the slow path.
+        struct RestoreBeats(u64);
+        impl Drop for RestoreBeats {
+            fn drop(&mut self) { crate::obj::set_heartbeats(self.0); }
+        }
+        let _restore_beats = RestoreBeats(crate::obj::heartbeats());
         if self.check_ownership {
             self.check_function(f);
         }

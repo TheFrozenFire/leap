@@ -300,8 +300,9 @@ pub trait Core: 'static {
     fn check_system(&mut self) -> bool;
     /// The error of a heartbeat or recursion check at `site`.
     fn limit_error(&self, site: &str) -> crate::meta::Ex;
-    /// `IO.getNumHeartbeats`, and the start of a command's heartbeat budget.
+    /// `IO.getNumHeartbeats`, `IO.setNumHeartbeats`, and the start of a command's heartbeat budget.
     fn heartbeats(&mut self) -> u64;
+    fn set_heartbeats(&mut self, n: u64);
     fn begin_heartbeats(&mut self);
     /// The heartbeat count the command's budget starts from.
     fn hb_core_init(&self) -> u64;
@@ -1263,6 +1264,9 @@ impl Core for Meta {
     }
     fn heartbeats(&mut self) -> u64 {
         Meta::heartbeats(self)
+    }
+    fn set_heartbeats(&mut self, n: u64) {
+        Meta::set_heartbeats(self, n)
     }
     fn begin_heartbeats(&mut self) {
         Meta::begin_heartbeats(self)

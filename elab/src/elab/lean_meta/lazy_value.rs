@@ -153,20 +153,24 @@ fn built<'a, C: Core>(rt: &mut Rt<H<C>>, addr: usize, l: &'a LazyValue) -> R<Ref
             if let Some(&b) = rt.host.exts.foreign_lazy_types.get(&addr) {
                 return Ok(b);
             }
+            return super::env::import_work(rt, |rt| {
+                let e = decode(&mut rt.host, l);
+                let b = handles::term(&mut rt.host, e).erase().persist();
+                rt.host.exts.foreign_lazy_types.insert(addr, b);
+                Ok(b)
+            });
+        }
+        return super::env::import_work(rt, |rt| {
             let e = decode(&mut rt.host, l);
-            let b = handles::term(&mut rt.host, e).erase().persist();
+            let mut handle = Some(handles::term(&mut rt.host, e).erase());
+            let &(cached_owner, b) = l.built.get_or_init(|| (owner, handle.take().expect("a handle").persist()));
+            if cached_owner == owner {
+                return Ok(b);
+            }
+            let b = handle.take().unwrap_or_else(|| handles::term(&mut rt.host, e).erase()).persist();
             rt.host.exts.foreign_lazy_types.insert(addr, b);
-            return Ok(b);
-        }
-        let e = decode(&mut rt.host, l);
-        let mut handle = Some(handles::term(&mut rt.host, e).erase());
-        let &(cached_owner, b) = l.built.get_or_init(|| (owner, handle.take().expect("a handle").persist()));
-        if cached_owner == owner {
-            return Ok(b);
-        }
-        let b = handle.take().unwrap_or_else(|| handles::term(&mut rt.host, e).erase()).persist();
-        rt.host.exts.foreign_lazy_types.insert(addr, b);
-        return Ok(b);
+            Ok(b)
+        });
     }
     if let Some(&(_, b)) = l.built.get() {
         return Ok(b);

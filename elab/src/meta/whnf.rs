@@ -1993,6 +1993,14 @@ impl Meta {
         lean_rt::obj::heartbeats()
     }
 
+    /// `IO.setNumHeartbeats`: replace the counter and advance the native work-unit bookmark past any work prior to
+    /// the reset so unflushed units cannot leak past it.
+    pub fn set_heartbeats(&mut self, n: u64) {
+        lean_rt::obj::set_heartbeats(n);
+        self.hb.units = crate::units::cost();
+        self.hb.remainder = 0;
+    }
+
     /// Import work begins: work Lean's import does before any command runs, which leap does when a command first
     /// needs it. What it spends (the meta layer's allocations and native units) belongs
     /// to the import, not to the command (ideas/heartbeats.md, rule 5); [`Meta::import_work_end`] takes it back out.
