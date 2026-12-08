@@ -4545,7 +4545,7 @@ mod tests {
     #[should_panic(expected = "the row of A holds a term or level its record's rewind discards")]
     fn a_written_row_naming_a_discarded_term_fails_the_kept_handle_check() {
         let mut input = Input::new(NonZeroUsize::MIN);
-        let (nodes, _) = input.t.checkpoint();
+        let nodes = input.t.node_len();
         let five = (0..5).fold(0, |l, _| input.t.succ(l));
         let ty = input.t.node(Node::Sort(five));
         let a = input.env.name("A");
