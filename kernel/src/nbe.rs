@@ -531,7 +531,6 @@ impl Store {
     /// Start afresh, keeping what is known about constants independently of
     /// any value (relevance signatures and arithmetic authorizations) and the
     /// tables' allocations.
-    #[cfg(test)]
     pub(crate) fn clear(&mut self) {
         let Store {
             u,
@@ -902,6 +901,136 @@ impl Store {
                 .sum::<usize>()
             + map(scopes)
             + vec(&last_scope.0)
+    }
+
+    /// The bytes of live entries currently held across every value and cache
+    /// table of the store (drops back to `Store::default().live_size()` after
+    /// [`Store::clear`]).
+    pub(crate) fn live_size(&self) -> usize {
+        fn vec<T>(v: &Vec<T>) -> usize {
+            v.len() * std::mem::size_of::<T>()
+        }
+        fn map<K, T>(m: &FxHashMap<K, T>) -> usize {
+            m.len() * (std::mem::size_of::<(K, T)>() + 1)
+        }
+        fn table<T: Copy + Default>(t: &Table<T>) -> usize {
+            t.live_size()
+        }
+        let Store {
+            u,
+            level_eqs,
+            imported,
+            vals,
+            spines,
+            spine_args,
+            envs,
+            frame_values,
+            frame_ids,
+            exact_vars,
+            sparse_envs,
+            sparse_keys,
+            complete_envs,
+            sparse_bytes,
+            lists,
+            lists_bytes,
+            list1,
+            list2,
+            list_ids,
+            nats,
+            nat_ids,
+            substs,
+            locals,
+            neus,
+            heads,
+            vars,
+            insts: _,
+            sorts,
+            prop_val: _,
+            extended,
+            subst_ids,
+            local_ids,
+            context: _,
+            literals,
+            subst_levels,
+            subst_lists,
+            eval,
+            consts,
+            const_infer,
+            const_lists,
+            const_subst_lists,
+            const_types,
+            unfolded,
+            rules,
+            infer,
+            types,
+            checked,
+            props,
+            closed,
+            equal,
+            unequal,
+            incongruent,
+            scopes,
+            last_scope: _,
+            native: _,
+            signatures: _,
+            generation: _,
+            verdict_known: _,
+        } = self;
+        let (um_base_len, _, um_tail_len, _) = u.map.allocation_counts();
+        u.levels.len() * std::mem::size_of::<crate::term::Univ>()
+            + (um_base_len + um_tail_len) * (std::mem::size_of::<(crate::term::Univ, Level)>() + 1)
+            + map(level_eqs)
+            + table(imported)
+            + vec(vals)
+            + vec(spines)
+            + vec(spine_args)
+            + vec(envs)
+            + vec(frame_values)
+            + frame_ids.live_size()
+            + map(exact_vars)
+            + map(sparse_envs)
+            + table(sparse_keys)
+            + table(complete_envs)
+            + *sparse_bytes
+            + vec(lists)
+            + *lists_bytes
+            + table(list1)
+            + table(list2)
+            + map(list_ids)
+            + vec(nats)
+            + map(nat_ids)
+            + vec(substs)
+            + vec(locals)
+            + neus.live_size()
+            + table(heads)
+            + table(vars)
+            + table(sorts)
+            + extended.live_size()
+            + table(subst_ids)
+            + map(local_ids)
+            + map(literals)
+            + table(subst_levels)
+            + table(subst_lists)
+            + table(eval)
+            + table(consts)
+            + table(const_infer)
+            + table(const_lists)
+            + table(const_subst_lists)
+            + map(const_types)
+            + map(unfolded)
+            + map(rules)
+            + table(infer)
+            + map(types)
+            + table(checked)
+            + map(props)
+            + vec(closed)
+            + equal
+                .iter()
+                .chain(unequal)
+                .chain(incongruent)
+                .map(table)
+                .sum::<usize>()
+            + map(scopes)
     }
 }
 

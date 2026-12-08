@@ -3120,19 +3120,24 @@ fn check_one(
     budget: &mut CheckingBudget,
 ) -> (Terms, Store, Result<()>) {
     let (mut t, mut store, r) = check_job(t, env, store, job);
-    let size = store.size();
-    // Each check starts within budget. Above two budgets, this one
-    // declaration grew the store by more than a whole reusable store.
-    let oversized = size > 2 * budget.bytes;
+    let cap_size = store.size();
+    let live_size = store.live_size();
+    // Each check starts within budget. Above three budgets of allocated capacity,
+    // release the buffers rather than keeping an oversized reusable store.
+    let oversized = cap_size > budget.bytes.saturating_mul(3);
     budget.large_release |= oversized;
     if let Err(e) = r {
         // The diagnostic owns its syntax. A failed check leaves no store to keep.
         return (t, Store::default(), Err(e.context(&env.names()[job.decl.name as usize])));
     }
-    // An accepted check that exceeded the capacity budget or left terms above the worker's base releases its value
-    // allocations so subsequent checks start back at `Store::default().size()` rather than resetting on every job.
-    if size > budget.bytes || t.checkpoint() != base {
+    // Release allocations when capacity exceeds the hard cap or terms rose above base;
+    // otherwise clear live entries in place when live bytes exceed the soft budget so
+    // warm tables are reused without munmap/rehash churn or per-job reset thrashing.
+    if oversized || t.checkpoint() != base {
         store.release_values();
+        t.rewind(base);
+    } else if live_size > budget.bytes {
+        store.clear();
         t.rewind(base);
     }
     (t, store, Ok(()))
@@ -3754,23 +3759,37 @@ mod tests {
         let job = &input.jobs[0];
         let (t, lease) = input.t.fork_leased();
         let base = t.checkpoint();
-        // Measure the store capacity of one check with an ample budget.
+        // Measure the store live & capacity sizes of one check with an ample budget.
         let mut ample = CheckingBudget { bytes: usize::MAX / 2, large_release: false };
         let (t, store, r) = check_one(t, &input.env, Store::default(), job, base, &mut ample);
         r.unwrap();
-        let one_check_size = store.size();
-        assert!(one_check_size > Store::default().size());
-        // Choose a budget between `one_check_size / 2` and `one_check_size` so `size > bytes` and `size <= 2 * bytes`.
-        let mut tight = CheckingBudget { bytes: one_check_size - 1, large_release: false };
-        let (t, store, r) = check_one(t, &input.env, store, job, base, &mut tight);
+        let one_check_cap = store.size();
+        let one_check_live = store.live_size();
+        assert!(one_check_cap > Store::default().size());
+        assert!(one_check_live > Store::default().live_size());
+        // Soft reset keeps capacity when `cap <= 3 * budget`, while `Store::clear` drops `live_size` back to default.
+        let mut soft = CheckingBudget { bytes: one_check_cap / 2, large_release: false };
+        let (t, mut store, r) = check_one(t, &input.env, store, job, base, &mut soft);
         r.unwrap();
-        assert!(!tight.large_release, "between 1x and 2x budget should not set large_release");
-        assert_eq!(store.size(), Store::default().size(), "over-budget reset must drop capacity");
+        assert!(!soft.large_release, "soft budget below 3x capacity should not set large_release");
+        let cap_before_clear = store.size();
+        store.clear();
+        assert_eq!(store.live_size(), Store::default().live_size(), "clear drops live_size to default");
+        assert_eq!(store.size(), cap_before_clear, "clear preserves allocated capacity");
+        // Hard reset (`cap > 3 * budget`) drops capacity back to `Store::default().size()` and sets `large_release`.
+        store = Store::default();
+        let (t, store, r) = check_one(t, &input.env, store, job, base, &mut ample);
+        r.unwrap();
+        let mut hard = CheckingBudget { bytes: one_check_cap / 4, large_release: false };
+        let (t, store, r) = check_one(t, &input.env, store, job, base, &mut hard);
+        r.unwrap();
+        assert!(hard.large_release, "capacity above 3x budget must set large_release");
+        assert_eq!(store.size(), Store::default().size(), "hard reset must drop capacity");
         // A subsequent check within budget keeps its populated store instead of resetting on every job.
-        let mut room = CheckingBudget { bytes: one_check_size * 2, large_release: false };
+        let mut room = CheckingBudget { bytes: one_check_cap * 2, large_release: false };
         let (t, store, r) = check_one(t, &input.env, store, job, base, &mut room);
         r.unwrap();
-        assert!(store.size() > Store::default().size(), "next check within budget must keep its store");
+        assert!(store.live_size() > Store::default().live_size(), "next check within budget must keep its store");
         drop(t);
         input.t.retire(lease);
     }

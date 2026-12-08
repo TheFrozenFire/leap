@@ -156,7 +156,10 @@ impl<T: Copy + Default> Table<T> {
         self.slots.capacity() * std::mem::size_of::<Slot<T>>()
     }
 
-    #[cfg(test)]
+    pub(crate) fn live_size(&self) -> usize {
+        self.len * std::mem::size_of::<Slot<T>>()
+    }
+
     pub(crate) fn clear(&mut self) {
         if self.len > 0 {
             if self.slots.len() > (1 << 16) && self.len * 4 < self.slots.len() {
