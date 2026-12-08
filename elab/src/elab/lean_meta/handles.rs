@@ -1700,8 +1700,12 @@ fn expr_data_native<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> 
                     h.hs.expr_data_cache.insert(e.0, hash);
                     continue;
                 }
-                E::BigNat(_) => return Ok(None),
-                E::Proj(_, ProjIndex::Big(_), _) => return Ok(None),
+                E::BigNat(i) => {
+                    let k = h.elab_held().m.st_ref().ex.bignats[i as usize].iter_u64_digits().next().unwrap_or(0);
+                    let hash = mix_hash(3, k) as u32 as u64;
+                    h.hs.expr_data_cache.insert(e.0, hash);
+                    continue;
+                }
                 E::App(f, a) => {
                     if let (Some(&fd), Some(&ad)) = (h.hs.expr_data_cache.get(&f.0), h.hs.expr_data_cache.get(&a.0)) {
                         h.hs.expr_data_cache.insert(e.0, lean_rt::prog::expr_app_data(fd, ad));
@@ -1729,7 +1733,7 @@ fn expr_data_native<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> 
                     if !h.hs.expr_data_cache.contains_key(&t.0) { stack.push((t, false)); }
                     continue;
                 }
-                E::MData(_, y) | E::Proj(_, ProjIndex::Small(_), y) => {
+                E::MData(_, y) | E::Proj(_, _, y) => {
                     stack.push((e, true));
                     if !h.hs.expr_data_cache.contains_key(&y.0) { stack.push((y, false)); }
                     continue;
@@ -1746,11 +1750,15 @@ fn expr_data_native<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> 
                 let hash = mix_hash(depth, ed as u32 as u64) as u32 as u64;
                 hash | (depth.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff))
             }
-            E::Proj(s, ProjIndex::Small(idx), y) => {
+            E::Proj(s, j, y) => {
                 let ed = h.hs.expr_data_cache[&y.0];
                 let depth = ((ed >> 32) & 255) + 1;
                 let sh = native_name_hash(h, s);
-                let hash = mix_hash(depth, mix_hash(sh, mix_hash(idx as u64, ed as u32 as u64))) as u32 as u64;
+                let idx = match j {
+                    ProjIndex::Small(k) => k as u64,
+                    ProjIndex::Big(i) => h.elab_held().m.st_ref().ex.bignats[i as usize].iter_u64_digits().next().unwrap_or(0),
+                };
+                let hash = mix_hash(depth, mix_hash(sh, mix_hash(idx, ed as u32 as u64))) as u32 as u64;
                 hash | (depth.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff))
             }
             _ => unreachable!("expr leaf already resolved"),
@@ -1779,9 +1787,47 @@ fn expr_data_slow<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     }
     let t = case_tag(rt, o)?;
     let nobj = [1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t];
-    let args = (0..nobj).map(|i| proj(rt, o, i).map(|x| lean_rt::typed::Value::Obj(x.to_owned()))).collect::<R<_>>()?;
-    let r = rt.call_values(rt.host.hs.expr_ctor[t], args)?;
-    let v = r.borrow().scalar_field::<u64>(r.borrow().num_objs(), 0);
+    let v = match t {
+        tags::APP => {
+            let f = proj(rt, o, 0)?;
+            let a = proj(rt, o, 1)?;
+            super::terms::constructors::app_data(rt, typed(f)?, typed(a)?)?
+        }
+        tags::LAM | tags::FORALL => {
+            let ty = proj(rt, o, 1)?;
+            let body = proj(rt, o, 2)?;
+            super::terms::constructors::binding_data(rt, typed(ty)?, None, typed(body)?)?
+        }
+        tags::LET => {
+            let ty = proj(rt, o, 1)?;
+            let val = proj(rt, o, 2)?;
+            let body = proj(rt, o, 3)?;
+            super::terms::constructors::binding_data(rt, typed(ty)?, Some(typed(val)?), typed(body)?)?
+        }
+        tags::MDATA => {
+            let y = proj(rt, o, 1)?;
+            let ed = expr_data(rt, y)?;
+            let depth = ((ed >> 32) & 255) + 1;
+            let h = lean_rt::name::mix_hash(depth, ed as u32 as u64) as u32 as u64;
+            h | (depth.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff))
+        }
+        tags::PROJ => {
+            let sn = proj(rt, o, 0)?;
+            let s_hash = typed::<lean_rt::views::Name>(sn)?.hash();
+            let iv = proj(rt, o, 1)?;
+            let idx = typed::<lean_rt::view::Nat>(iv)?.to_u64_wrapping();
+            let y = proj(rt, o, 2)?;
+            let ed = expr_data(rt, y)?;
+            let depth = ((ed >> 32) & 255) + 1;
+            let h = lean_rt::name::mix_hash(depth, lean_rt::name::mix_hash(s_hash, lean_rt::name::mix_hash(idx, ed as u32 as u64))) as u32 as u64;
+            h | (depth.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff))
+        }
+        _ => {
+            let args = (0..nobj).map(|i| proj(rt, o, i).map(|x| lean_rt::typed::Value::Obj(x.to_owned()))).collect::<R<_>>()?;
+            let r = rt.call_values(rt.host.hs.expr_ctor[t], args)?;
+            r.borrow().scalar_field::<u64>(r.borrow().num_objs(), 0)
+        }
+    };
     rt.host.hs.slot(d).data = Some(v);
     Ok(v)
 }
