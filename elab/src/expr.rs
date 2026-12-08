@@ -1462,8 +1462,8 @@ impl Exprs {
             }
             Insert::PersistedApp(slot) => {
                 self.closed_made += 1;
-                let plen = self.nodes.plen.get();
-                assert!(plen < self.nodes.persistent_capacity, "persistent expr segment full");
+                let plen = self.nodes.plen();
+                assert!(plen < self.nodes.persistent_capacity(), "persistent expr segment full");
                 let (f, a) = (Expr(n.a), Expr(n.b));
                 let (x, y) = (self.properties(f), self.properties(a));
                 let properties = (x.lbr().max(y.lbr()).min(0xff_ffff) << 8) | (x.flags() | y.flags());
@@ -1491,8 +1491,8 @@ impl Exprs {
             }
             Insert::Persisted(slot) => {
                 self.closed_made += 1;
-                let plen = self.nodes.plen.get();
-                assert!(plen < self.nodes.persistent_capacity, "persistent expr segment full");
+                let plen = self.nodes.plen();
+                assert!(plen < self.nodes.persistent_capacity(), "persistent expr segment full");
                 let properties = self.compute_properties(lv, &n);
                 let idx = plen as u32;
                 self.nodes.persist(StoredNode::pack(self.cache_spine(n)));
