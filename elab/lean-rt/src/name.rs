@@ -83,7 +83,7 @@ fn eq_same_hash(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> bool {
     loop {
         let (pa, pb) = match (a.view(), b.view()) {
             (NameView::Str(x), NameView::Str(y)) => {
-                if x.str().bytes() != y.str().bytes() { return false; }
+                if !x.str().same(y.str()) && x.str().bytes() != y.str().bytes() { return false; }
                 (x.pre(), y.pre())
             }
             (NameView::Num(x), NameView::Num(y)) => {
@@ -120,7 +120,7 @@ pub fn quick_cmp(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> std::cmp::Orderi
             (NameView::Num(x), NameView::Num(y)) => (nat_cmp(x.i(), y.i()), x.pre(), y.pre()),
             (NameView::Num(_), NameView::Str(_)) => return Less,
             (NameView::Str(_), NameView::Num(_)) => return Greater,
-            (NameView::Str(x), NameView::Str(y)) => (x.str().bytes().cmp(y.str().bytes()), x.pre(), y.pre()),
+            (NameView::Str(x), NameView::Str(y)) => (if x.str().same(y.str()) { Equal } else { x.str().bytes().cmp(y.str().bytes()) }, x.pre(), y.pre()),
         };
         if cmp != Equal { return cmp; }
         (a, b) = (pa, pb);
@@ -137,7 +137,7 @@ pub fn cmp(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> std::cmp::Ordering {
         let (next, pa, pb) = match (a.view(), b.view()) {
             (NameView::Anonymous, _) => return Less,
             (_, NameView::Anonymous) => return Greater,
-            (NameView::Str(x), NameView::Str(y)) => (x.str().bytes().cmp(y.str().bytes()), x.pre(), y.pre()),
+            (NameView::Str(x), NameView::Str(y)) => (if x.str().same(y.str()) { Equal } else { x.str().bytes().cmp(y.str().bytes()) }, x.pre(), y.pre()),
             (NameView::Num(x), NameView::Num(y)) => (nat_cmp(x.i(), y.i()), x.pre(), y.pre()),
             (NameView::Num(_), NameView::Str(_)) => return Less,
             (NameView::Str(_), NameView::Num(_)) => return Greater,

@@ -270,9 +270,12 @@ pub trait Core: 'static {
     fn set_unification_hint_scope(&mut self, hints: &crate::info::UnificationHintScopes);
     fn set_reducibility_scope(&mut self, scope: &crate::info::RedScope);
 
-    /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the records
-    /// `records` and the scoped extension views, until `exit_entries` brings the engine's back.
-    fn enter_entries(&mut self, records: &[crate::record::Record], instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
+    /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the simp
+    /// records `simp`, `defeq`/`backward_defeq` tags `defeq_tags`, the other records `other`, and the scoped extension
+    /// views, until `exit_entries` brings the engine's back.
+    fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
+        other: &[crate::record::Record],
+        instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved;
     /// Bring the engine's entries back, with the records the native run added since `enter_entries`.
@@ -490,7 +493,7 @@ pub trait Core: 'static {
     fn new_task_registers(&self) -> crate::meta::TaskRegisters;
     fn swap_task_registers(&mut self, r: &mut crate::meta::TaskRegisters);
     /// `Meta::switch_task_caches`.
-    fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters);
+    fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters, finished: bool);
     /// `processPostponed (mayPostpone := true) (exceptionOnFailure := true)`: retry the postponed level constraints,
     /// those still stuck staying postponed; the constraint `lhs =?= rhs` that fails, if one does.
     fn retry_postponed_levels(&mut self, may_postpone: bool) -> R<Result<(), crate::meta::levels::PostponedFailure>>;
@@ -721,9 +724,12 @@ pub struct ImportRoot {
 }
 
 /// The engine's records and scope `Core::enter_entries` replaced.
-pub struct EntriesSaved {
-    entries: crate::meta::localinst::EntriesSnapshot,
-    hints: Option<std::rc::Rc<crate::meta::unification_hint::Overlay>>,
+pub enum EntriesSaved {
+    Full {
+        entries: crate::meta::localinst::EntriesSnapshot,
+        hints: Option<std::rc::Rc<crate::meta::unification_hint::Overlay>>,
+    },
+    SimpOnly,
 }
 
 /// The reference core: Lean's `MetaM` on terms.
@@ -1160,6 +1166,7 @@ impl Core for Meta {
     }
     fn set_unification_hint_scope(&mut self, hints: &crate::info::UnificationHintScopes) {
         if self.unification_hint_scope != *hints {
+            self.promote_simp_only();
             self.unification_hint_scope.clone_from(hints);
             self.environment_generation += 1;
             self.unification_hints_changed();
@@ -1167,16 +1174,28 @@ impl Core for Meta {
     }
     fn set_reducibility_scope(&mut self, scope: &crate::info::RedScope) {
         if self.info.red.set_scope(scope) {
+            self.promote_simp_only();
             self.reducibility_view_changed();
         }
     }
-    fn enter_entries(&mut self, records: &[crate::record::Record], instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
+    fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
+        other: &[crate::record::Record],
+        instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved {
-        let saved = EntriesSaved { entries: self.save_entries(), hints: self.hint_overlay.clone() };
+        if self.overlay_entries.is_empty() && self.entry_journals.is_empty()
+            && other.is_empty() && instances.is_none() && hints.is_none() && reducibility.is_empty()
+        {
+            self.simp_only_overlay = Some(crate::meta::localinst::SimpOnlyOverlay::Saved(self.info.save_simp_state()));
+            self.overlay_entries.push(Vec::new());
+            self.apply_entered_records(simp, defeq_tags, &[]);
+            return EntriesSaved::SimpOnly;
+        }
+        self.promote_simp_only();
+        let saved = EntriesSaved::Full { entries: self.save_entries(), hints: self.hint_overlay.clone() };
         self.overlay_entries.push(Vec::new());
         // The caller's records are its environment's, in force for the native run only.
-        self.apply_entered_records(records);
+        self.apply_entered_records(simp, defeq_tags, other);
         if let Some(instances) = instances {
             self.enter_instance_view_change(instances.clone());
         }
@@ -1193,10 +1212,23 @@ impl Core for Meta {
         saved
     }
     fn exit_entries(&mut self, saved: EntriesSaved) {
+        let (entries, hints) = match saved {
+            EntriesSaved::SimpOnly => match self.simp_only_overlay.take().expect("exit_entries SimpOnly without enter_entries") {
+                crate::meta::localinst::SimpOnlyOverlay::Saved(saved_simp) => {
+                    let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
+                    debug_assert!(added.is_empty());
+                    self.entries_changed();
+                    self.info.restore_simp_state(saved_simp);
+                    return;
+                }
+                crate::meta::localinst::SimpOnlyOverlay::Promoted(entries, hints) => (entries, hints),
+            },
+            EntriesSaved::Full { entries, hints } => (entries, hints),
+        };
         let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
         let hidden = self.close_entry_journal(self.overlay_entries.len());
-        self.restore_entries(saved.entries);
-        self.restore_hint_overlay(saved.hints);
+        self.restore_entries(entries);
+        self.restore_hint_overlay(hints);
         // The caller's entries go; what the native run added stays, also for an enclosing overlay.
         for (layer, r) in &added {
             self.take_overlay_entry(*layer, r, hidden.sees(*layer));
@@ -1591,8 +1623,8 @@ impl Core for Meta {
     fn swap_task_registers(&mut self, r: &mut crate::meta::TaskRegisters) {
         Meta::swap_task_registers(self, r)
     }
-    fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters) {
-        Meta::switch_task_caches(self, out)
+    fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters, finished: bool) {
+        Meta::switch_task_caches(self, out, finished)
     }
     fn retry_postponed_levels(&mut self, may_postpone: bool) -> R<Result<(), crate::meta::levels::PostponedFailure>> {
         self.retry_postponed_cfg(may_postpone)

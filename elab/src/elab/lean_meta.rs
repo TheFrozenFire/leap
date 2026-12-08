@@ -474,7 +474,7 @@ impl<C: Core> TaskContext<C> {
             m.adopt_snapshot(&origin, &snap);
             snap
         });
-        next.exchange(rt);
+        next.exchange(rt, finished);
         if let Some(world) = target {
             rt.elab().m.goto(&origin, &world);
         }
@@ -491,7 +491,7 @@ impl<C: Core> TaskContext<C> {
     }
 
     /// Exchange the running task's context with this one, except the world.
-    fn exchange(&mut self, rt: &mut Rt<MetaHost<C>>) {
+    fn exchange(&mut self, rt: &mut Rt<MetaHost<C>>, finished: bool) {
         use std::mem::swap;
         let h = &mut rt.host;
         let c = &mut self.calls;
@@ -509,7 +509,7 @@ impl<C: Core> TaskContext<C> {
         let el = h.elab_held();
         el.swap_task_term(&mut e.term);
         el.m.swap_task_registers(&mut e.registers);
-        el.m.switch_task_caches(&mut e.registers);
+        el.m.switch_task_caches(&mut e.registers, finished);
     }
 }
 
@@ -776,6 +776,14 @@ pub(in crate::elab) fn environment_checkpoint<C: Core>() -> EnvironmentCheckpoin
 /// Go back to `saved`. Unless `native_changed` (the native constants or metadata went back to earlier ones),
 /// nothing happens when the records, the extension view and Lean's environment are still the saved ones, and the
 /// view keeps its derived lookups.
+/// Drop cached declaration-time realization contexts for declarations no longer present (e.g. after LSP rollback).
+pub(in crate::elab) fn retain_declared_realizations<C: Core>(enabled: &rustc_hash::FxHashMap<crate::name::Name, usize>) {
+    if !Meta::<C>::loaded() { return; }
+    if let Some(mut m) = Meta::<C>::enter_alone() {
+        m.rt.host.exts.retain_declared_realizations(|n| enabled.contains_key(&crate::name::Name(n)));
+    }
+}
+
 pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoint, native_changed: bool) {
     let mut entered = if Meta::<C>::loaded() { Meta::<C>::enter_alone() } else { None };
     if !native_changed && RECORDS.with(|r| r.borrow().ptr_eq(&saved.records)) {
@@ -1339,7 +1347,7 @@ fn boxed_function<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp:
 }
 
 /// A function value has the boxed, consuming ABI used by Lean's closure applications.
-fn closure<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp::R<Obj> {
+pub(super) fn closure<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp::R<Obj> {
     let f = boxed_function(rt, f)?;
     let arity = rt.arity(f).ok_or_else(|| Trap(format!("closure of {} without a declaration", rt.name_of(f))))?;
     Ok(Obj::closure_of(f, arity, Vec::new()))
