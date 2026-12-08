@@ -615,11 +615,28 @@ pub(crate) struct Storage {
 /// Mutable hints store a 32-bit fingerprint and the newest node ID. Only
 /// collisions need a link to an older candidate. The image's hints are its
 /// index, read in place and shared by every fork.
-#[derive(Default)]
 pub(crate) struct TermHints {
     pub(crate) packed: Option<Arc<crate::hint_index::HintIndex>>,
     pub(crate) heads: Interner<u32>,
     pub(crate) previous: Interner<u32>,
+    /// Conservative lower bound on every node ID currently stored in `heads` or `previous`
+    /// (`u32::MAX` when both are known empty). When an unleased owner rewinds to `cp <= min_id`,
+    /// every mutable hint belongs to a rewound node and can be dropped in O(1).
+    min_id: u32,
+    /// True on forked copies (`fork` / `fork_leased`), whose `heads`/`previous` share a base.
+    private: bool,
+}
+
+impl Default for TermHints {
+    fn default() -> Self {
+        Self {
+            packed: None,
+            heads: Interner::default(),
+            previous: Interner::default(),
+            min_id: u32::MAX,
+            private: false,
+        }
+    }
 }
 
 impl TermHints {
@@ -628,10 +645,31 @@ impl TermHints {
     }
 
     fn insert(&mut self, tag: u32, id: u32) {
+        if id < self.min_id {
+            self.min_id = id;
+        }
         if let Some(&older) = self.heads.get(&tag) {
             self.previous.insert(id, older);
         }
         self.heads.insert(tag, id);
+    }
+
+    /// Clear all mutable hints in O(1) when this is an unleased owner and every entry in
+    /// `heads`/`previous` has `id >= cp_packed` (preserving any immutable `packed` index).
+    fn clear_all_if_above(&mut self, cp_packed: usize) -> bool {
+        if self.private
+            || self.heads.leased()
+            || self.previous.leased()
+            || (self.min_id as usize) < cp_packed
+        {
+            return false;
+        }
+        if self.min_id != u32::MAX {
+            self.heads = Interner::default();
+            self.previous = Interner::default();
+            self.min_id = u32::MAX;
+        }
+        true
     }
 
     /// Rewind visits removed nodes newest first, including unhinted imports.
@@ -653,13 +691,24 @@ impl TermHints {
             packed: self.packed.clone(),
             heads: self.heads.fork(),
             previous: self.previous.fork(),
+            min_id: self.min_id,
+            private: true,
         }
     }
 
     fn fork_leased(&mut self) -> (Self, HintsLease) {
         let (heads, heads_lease) = self.heads.fork_leased();
         let (previous, previous_lease) = self.previous.fork_leased();
-        (Self { packed: self.packed.clone(), heads, previous }, HintsLease { heads: heads_lease, previous: previous_lease })
+        (
+            Self {
+                packed: self.packed.clone(),
+                heads,
+                previous,
+                min_id: self.min_id,
+                private: true,
+            },
+            HintsLease { heads: heads_lease, previous: previous_lease },
+        )
     }
 
     fn retire(&mut self, lease: HintsLease) {
@@ -2585,12 +2634,16 @@ impl Storage {
         }
         // Unlink hints newest-first BEFORE truncating side arenas so
         // `fingerprint_packed(id)` still sees valid side-pool entries.
-        let mut id = self.packed.len();
-        while id > cp.packed {
-            id -= 1;
-            let hash = self.fingerprint_packed(id as u32);
-            if !self.hints.pop(hash as u32, id as u32) {
-                return false;
+        // Fast path: when an unleased owner has no mutable hint below `cp.packed`,
+        // every entry in `heads`/`previous` belongs to a rewound node and clears in O(1).
+        if !self.hints.clear_all_if_above(cp.packed) {
+            let mut id = self.packed.len();
+            while id > cp.packed {
+                id -= 1;
+                let hash = self.fingerprint_packed(id as u32);
+                if !self.hints.pop(hash as u32, id as u32) {
+                    return false;
+                }
             }
         }
         if cp.packed <= self.free_tail_base {
@@ -2666,6 +2719,38 @@ mod tests {
         hints.insert(3, 30);
         assert_eq!(hints.heads.get_local(&3), None);
         assert_eq!(hints.heads.get(&3), Some(&30));
+    }
+
+    #[test]
+    fn clear_all_if_above_respects_watermark_leases_and_forks() {
+        let mut hints = TermHints::default();
+        assert_eq!(hints.min_id, u32::MAX);
+        // Empty hints clear in O(1) at any checkpoint.
+        assert!(hints.clear_all_if_above(10));
+        assert_eq!(hints.min_id, u32::MAX);
+
+        // Hints strictly at/above cp=100 clear in O(1) and reset min_id.
+        hints.insert(7, 100);
+        hints.insert(7, 105);
+        hints.insert(9, 102);
+        assert_eq!(hints.min_id, 100);
+        assert!(!hints.clear_all_if_above(101));
+        assert!(hints.clear_all_if_above(100));
+        assert_eq!(hints.min_id, u32::MAX);
+        assert!(hints.heads.get(&7).is_none());
+        assert!(hints.previous.get(&105).is_none());
+
+        // Leased owner and private fork both refuse the O(1) whole-map clear.
+        hints.insert(11, 200);
+        let (mut fork, lease) = hints.fork_leased();
+        assert!(!hints.clear_all_if_above(0));
+        assert!(!fork.clear_all_if_above(0));
+        assert_eq!(fork.heads.get(&11), Some(&200));
+        drop(fork);
+        hints.retire(lease);
+        assert!(hints.clear_all_if_above(200));
+        assert!(hints.heads.get(&11).is_none());
+        assert_eq!(hints.min_id, u32::MAX);
     }
 
     #[test]
