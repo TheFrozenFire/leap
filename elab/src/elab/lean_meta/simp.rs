@@ -605,7 +605,17 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     // declarations to unfold.
     let thms = sctx.simp_theorems();
     let map = lean_rt::calls::simp_extension_map_ref(rt).map_err(tr)?;
-    let simp_bases = bases(rt, map, env.borrow()).map_err(tr)?;
+    let m_val = map.borrow().get_owned();
+    let simp_bases = if let Some((ce, cm, cb)) = &rt.host.simp_bases_cache
+        && ce.borrow().same(env.borrow())
+        && cm.borrow().same(m_val.borrow().erase())
+    {
+        cb.clone()
+    } else {
+        let built = Rc::new(bases(rt, map, env.borrow()).map_err(tr)?);
+        rt.host.simp_bases_cache = Some((env.clone(), m_val.erase(), built.clone()));
+        built
+    };
     let (mut entries, mut erased_ids) = (Vec::new(), Vec::new());
     let mut decls = rustc_hash::FxHashSet::default();
     let mut term_origins = HeldOrigins(Vec::new());
@@ -742,7 +752,17 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
 fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: Ref<'_, Array<lean::MetaSimpSimprocs>>, env: Obj) -> Result<(), String> {
     let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
     let map = lean_rt::calls::simproc_extension_map_ref(rt).map_err(tr)?;
-    let sp_bases = bases(rt, map, env.borrow()).map_err(tr)?;
+    let m_val = map.borrow().get_owned();
+    let sp_bases = if let Some((ce, cm, cb)) = &rt.host.simproc_bases_cache
+        && ce.borrow().same(env.borrow())
+        && cm.borrow().same(m_val.borrow().erase())
+    {
+        cb.clone()
+    } else {
+        let built = Rc::new(bases(rt, map, env.borrow()).map_err(tr)?);
+        rt.host.simproc_bases_cache = Some((env.clone(), m_val.erase(), built.clone()));
+        built
+    };
     for sp in simprocs.iter() {
         let s = cached_simprocs_of(rt, sp, &sp_bases)?;
         add_simprocs(ctx, &s);

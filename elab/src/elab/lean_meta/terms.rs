@@ -415,20 +415,50 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
     if a.same(b) {
         return Ok(true);
     }
-    let mut todo: smallvec::SmallVec<[(E, E); 8]> = smallvec::smallvec![(a, b)];
+    let mut todo: smallvec::SmallVec<[(E, E); 16]> = smallvec::smallvec![(a, b)];
+    let mut seen: Option<FxHashSet<(usize, usize)>> = None;
+    let mut steps: usize = 0;
     while let Some((a, b)) = todo.pop() {
         if a.same(b) {
             continue;
         }
-        if a.is_external() && b.is_external()
-            && let Some(xa) = super::handles::handle_expr(&mut rt.host, a.erase())?
-            && let Some(xb) = super::handles::handle_expr(&mut rt.host, b.erase())?
-            && xa == xb
-        {
-            continue;
+        let (ae, be) = (a.is_external(), b.is_external());
+        if !ae && !be {
+            let (ra, rb) = (a.erase(), b.erase());
+            if ra.obj_tag() != rb.obj_tag() {
+                return Ok(false);
+            }
+            let ha = ra.scalar_field::<u64>(ra.num_objs(), 0) as u32;
+            let hb = rb.scalar_field::<u64>(rb.num_objs(), 0) as u32;
+            if ha != hb {
+                return Ok(false);
+            }
+        } else {
+            if ae && be {
+                if let (Some((ka, _)), Some((kb, _))) = (a.erase().external_word(), b.erase().external_word())
+                    && ka & 0xff == super::handles::K_EXPR
+                    && kb & 0xff == super::handles::K_EXPR
+                {
+                    let (ea, eb) = (crate::expr::Expr((ka >> 32) as u32), crate::expr::Expr((kb >> 32) as u32));
+                    if ea == eb {
+                        continue;
+                    }
+                    if !rt.elab().m.st_ref().expr_equal(ea, eb, binders) {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+            }
+            if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
+                return Ok(false);
+            }
         }
-        if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
-            return Ok(false);
+        steps += 1;
+        if steps >= 16 {
+            let set = seen.get_or_insert_with(FxHashSet::default);
+            if !set.insert((a.addr(), b.addr())) {
+                continue;
+            }
         }
         match (a.view(rt)?, b.view(rt)?) {
             (ExprView::Bvar(x), ExprView::Bvar(y)) => {
