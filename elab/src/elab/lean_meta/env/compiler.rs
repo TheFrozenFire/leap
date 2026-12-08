@@ -6,7 +6,7 @@ struct Index {
     /// Held so that its address stays the cache's key.
     array: State,
     /// Each name's entry, by its position in the array.
-    names: FxHashMap<NameKey, usize>,
+    names: NameMap<usize>,
 }
 
 /// Imported entry arrays are immutable. Retaining them also makes their addresses stable cache keys.
@@ -17,15 +17,15 @@ impl Entries {
     fn find(&mut self, array: Ref<'_>, name: Ref<'_>, signature: bool) -> Option<Obj> {
         if array.array_size() == 0 { return None; }
         let index = self.0.entry((array.addr(), signature)).or_insert_with(|| {
-            let mut names = FxHashMap::default();
+            let mut names = NameMap::default();
             for i in 0..array.array_size() {
                 let entry = array.array_get(i);
                 let sig = if signature { entry } else { entry.field(0) };
-                names.insert(NameKey::of(sig.field(0)), i);
+                names.insert(NameKey::from_any(sig.field(0)), i);
             }
             Index { array: State::of(array), names }
         });
-        let &i = index.names.get(&NameKey::of(name))?;
+        let &i = index.names.get(&NameRef::from_any(name))?;
         Some(index.array.ref_handle().array_get(i).to_owned())
     }
 }
@@ -232,7 +232,7 @@ mod tests {
                         let entry = entries.array_get(0);
                         let signature = if sig { entry } else { entry.field(0) };
                         let name = signature.field(0);
-                        rt.host.exts.extra_owners.insert(NameKey::of(name), *image as usize);
+                        rt.host.exts.extra_owners.insert(NameKey::from_any(name), *image as usize);
                         names.push((name.to_owned(), Some(entry.to_owned())));
                         if names.len() >= 40 { break; }
                     }
