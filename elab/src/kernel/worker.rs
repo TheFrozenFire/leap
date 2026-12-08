@@ -428,7 +428,7 @@ impl BuildKernel {
 
     pub fn start_bin(exe: &std::path::Path) -> Result<Self, String> {
         use std::os::unix::process::CommandExt;
-        let parent = unsafe { libc::getpid() };
+        let parent = std::process::id() as libc::pid_t;
         let mut command = Command::new(exe);
         command.arg0(std::fs::canonicalize(exe).map_err(|e| e.to_string())?).arg("kernel-worker").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(worker_stderr());
         // The child stays in the caller's cgroup and cannot outlive the thread that owns its pipe.
@@ -2651,7 +2651,7 @@ pub fn serve() {
     };
     use std::io::Write;
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
-    unsafe { libc::_exit(code) }
+    leap_sys::process::exit_now(code)
 }
 
 #[cfg(test)]

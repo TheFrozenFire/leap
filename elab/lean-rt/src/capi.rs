@@ -106,7 +106,7 @@ pub unsafe extern "C" fn lean_internal_panic(msg: *const c_char) -> ! {
 
 fn internal_panic(msg: &str) -> ! {
     eprintln!("INTERNAL PANIC: {msg}");
-    unsafe { libc::_exit(1) }
+    leap_sys::process::exit_now(1)
 }
 
 #[unsafe(no_mangle)]

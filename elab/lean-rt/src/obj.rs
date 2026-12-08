@@ -140,10 +140,10 @@ pub unsafe fn carry_linear_mark(src: O, copy: O) {
         }
     }
 }
-/// Check that `src`, about to be copied because it is shared, is not marked linear (`what` names its kind), when
+/// Report that a value marked linear (`what` names its kind) is about to be copied because it is shared, when
 /// `LEAN_ABORT_ON_NONLINEAR` asks for the check.
-pub unsafe fn check_linear(src: O, what: &str) {
-    if unsafe { is_marked_linear(src) } && std::env::var_os("LEAN_ABORT_ON_NONLINEAR").is_some() {
+pub fn report_nonlinear(what: &str) {
+    if std::env::var_os("LEAN_ABORT_ON_NONLINEAR").is_some() {
         // Written to the stream itself, as `lean_internal_panic` does: `eprintln!` goes to a test harness's capture,
         // which the exit discards.
         use std::io::Write;

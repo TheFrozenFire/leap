@@ -346,7 +346,7 @@ pub(super) fn end_lane(code: i32) -> ! {
     if code == NEXT_MODULE && let Some(mut done) = LANE_DONE.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = done.write_all(b"1");
     }
-    unsafe { libc::_exit(code) }
+    leap_sys::process::exit_now(code)
 }
 
 pub(super) enum Fork {
@@ -388,7 +388,7 @@ pub(crate) fn fork_child(what: &str) -> Forked {
         -1 => panic!("fork {what}: {}", std::io::Error::last_os_error()),
         0 => {
             if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 || unsafe { libc::getppid() } != main {
-                unsafe { libc::_exit(1) };
+                leap_sys::process::exit_now(1);
             }
             Forked::Child
         }
@@ -494,12 +494,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         }
     };
     let try_wait_pid = |pid: libc::pid_t| -> Option<libc::c_int> {
-        let mut status = 0;
-        match unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } {
-            0 => None,
-            p if p < 0 => panic!("wait for lane {pid}: {}", std::io::Error::last_os_error()),
-            _ => Some(status),
-        }
+        leap_sys::process::try_wait(pid)
+            .unwrap_or_else(|e| panic!("wait for lane {pid}: {}", std::io::Error::from_raw_os_error(e)))
     };
     let reap_leaving = |leaving: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, idle: &mut std::collections::BTreeSet<usize>| -> bool {
         if leaving.is_empty() { return false; }
@@ -580,7 +576,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                     w.position = active;
                     w.since = cpu;
                 } else if !w.stopped && cpu - w.since >= MODULE_CPU_LIMIT {
-                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                    let _ = leap_sys::process::kill(pid, false);
                     w.kill_kernel();
                     w.stopped = true;
                 }

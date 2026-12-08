@@ -3081,8 +3081,8 @@ extern "C" fn handle_termination_signal(sig: libc::c_int) {
     }
     // On a second signal, or when no managed child wait loop is active to run cleanups, exit immediately.
     if prev != 0 || pgid <= 0 {
-        // SAFETY: `_exit` is async-signal-safe; standard 128+sig exit status.
-        unsafe { libc::_exit(128 + sig); }
+        // `_exit` is async-signal-safe; standard 128+sig exit status.
+        leap_sys::process::exit_now(128 + sig);
     }
 }
 
@@ -3111,7 +3111,7 @@ fn prepare_managed_child(cmd: &mut Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        let parent = unsafe { libc::getpid() };
+        let parent = std::process::id() as libc::pid_t;
         unsafe {
             cmd.pre_exec(move || {
                 if libc::setpgid(0, 0) != 0 {
@@ -3144,9 +3144,7 @@ impl ActiveChildGuard {
         let sig = RECEIVED_SIGNAL.load(std::sync::atomic::Ordering::Acquire);
         if sig != 0 {
             #[cfg(unix)]
-            unsafe {
-                libc::kill(-pgid, libc::SIGKILL);
-            }
+            let _ = leap_sys::process::kill(pgid, true);
             ACTIVE_CHILD_PGID.store(0, std::sync::atomic::Ordering::Release);
             exit_clean(128 + sig);
         }
@@ -3165,7 +3163,7 @@ impl Drop for ActiveChildGuard {
             ACTIVE_CHILD_PGID.store(0, std::sync::atomic::Ordering::Release);
             #[cfg(unix)]
             if self.pgid > 0 {
-                unsafe { libc::kill(-self.pgid, libc::SIGKILL); }
+                let _ = leap_sys::process::kill(self.pgid, true);
             }
         }
     }
@@ -3398,7 +3396,7 @@ fn run_build_streaming(
         if RECEIVED_SIGNAL.load(std::sync::atomic::Ordering::Acquire) != 0 {
             #[cfg(unix)]
             if guard.pgid > 0 {
-                unsafe { libc::kill(-guard.pgid, libc::SIGKILL); }
+                let _ = leap_sys::process::kill(guard.pgid, true);
             }
             let _ = child.wait();
             guard.disarm();
@@ -4002,7 +4000,7 @@ fn quiet_build(build: &mut Command, out: &Path, log: &Path, mut follow: Option<F
         if RECEIVED_SIGNAL.load(std::sync::atomic::Ordering::Acquire) != 0 {
             #[cfg(unix)]
             if guard.pgid > 0 {
-                unsafe { libc::kill(-guard.pgid, libc::SIGKILL); }
+                let _ = leap_sys::process::kill(guard.pgid, true);
             }
             let _ = child.wait();
             guard.disarm();
@@ -4497,7 +4495,7 @@ fn run_lsp_dep_build(
             cancelled = true;
             #[cfg(unix)]
             if pgid > 0 {
-                unsafe { libc::kill(-pgid, libc::SIGKILL); }
+                let _ = leap_sys::process::kill(pgid, true);
             }
             let _ = child.kill();
             break;

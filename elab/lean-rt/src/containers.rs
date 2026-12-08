@@ -84,7 +84,9 @@ impl<T> Obj<Array<T>> {
                     r
                 }
             } else {
-                check_linear(a, "array marked by `Array.markLinear`");
+                if is_marked_linear(a) {
+                    report_nonlinear("array marked by `Array.markLinear`");
+                }
                 let r = copy_array(a, if extra == 0 { n } else { (n + extra).max(2 * n + 1) });
                 drop(Obj::from_word(a as u64));
                 r
@@ -219,7 +221,9 @@ impl Container for Str {
         let s = s.into_raw();
         // SAFETY: `s` is an owned shared string, copied at its capacity; the copy takes over.
         unsafe {
-            check_linear(s, "string marked by `String.markLinear`");
+            if is_marked_linear(s) {
+                report_nonlinear("string marked by `String.markLinear`");
+            }
             Obj::from_word(copy_string(s, str_cap(s)) as u64).cast()
         }
     }
@@ -246,18 +250,20 @@ unsafe fn copy_string(s: O, capacity: usize) -> O {
 /// `s` is a string the caller owns one reference to; `t` lies outside `s`, holds valid UTF-8 and `n` characters, and
 /// `reserve` is at least its length.
 pub unsafe fn append_bytes(s: O, t: &[u8], n: usize, reserve: usize) -> O {
-    #[cfg(feature = "rc-check")]
-    checked(unsafe { Ref::from_word(s as u64) }, STRING);
     // SAFETY: `r` is exclusive with room for `reserve` more bytes after its contents: `t` overwrites the terminator,
     // a new one follows, and the size and character count grow by `t`'s.
     unsafe {
+        #[cfg(feature = "rc-check")]
+        checked(Ref::from_word(s as u64), STRING);
         let required = str_size(s) + reserve;
         let r = if is_exclusive(s) {
             let capacity = str_cap(s);
             if capacity >= required { s } else { copy_string(s, capacity + required) }
         } else {
             // A copy of a shared string sizes its storage from its contents.
-            check_linear(s, "string marked by `String.markLinear`");
+            if is_marked_linear(s) {
+                report_nonlinear("string marked by `String.markLinear`");
+            }
             copy_string(s, 2 * required)
         };
         let p = r as *mut u8;
@@ -308,18 +314,13 @@ impl Obj<Str> {
     /// The string (consumed) with contents `t`: a fresh string carrying its linearity mark. A shared marked string is
     /// reported, as a copy of it is.
     pub fn rebuilt(self, t: &str) -> Self {
-        let r = Obj::<Str>::string_of(t);
-        let s: O = std::ptr::with_exposed_provenance_mut(self.borrow().addr());
-        let dst: O = std::ptr::with_exposed_provenance_mut(r.borrow().addr());
-        // SAFETY: `s` is an owned string; `r` is fresh, and takes its mark before `self` drops.
-        unsafe {
-            if !self.is_exclusive() {
-                check_linear(s, "string marked by `String.markLinear`");
-            }
-            carry_linear_mark(s, dst);
+        let marked = self.borrow().is_marked_linear();
+        if marked && !self.is_exclusive() {
+            report_nonlinear("string marked by `String.markLinear`");
         }
+        let r = Obj::<Str>::string_of(t);
         drop(self);
-        r
+        if marked { r.mark_linear() } else { r }
     }
 }
 
@@ -363,8 +364,8 @@ fn checked_elems<E>(r: Ref<'_>) {
 unsafe fn sarray_copy(o: O, cap: usize) -> O {
     // SAFETY: the caller's array is read whole into a fresh one of the same element size, and its reference released.
     unsafe {
-        if !is_exclusive(o) {
-            check_linear(o, "scalar array marked by `markLinear`");
+        if !is_exclusive(o) && is_marked_linear(o) {
+            report_nonlinear("scalar array marked by `markLinear`");
         }
         let (n, elem) = (array_size(o), sarray_elem(o));
         let r = alloc_sarray(elem, n, cap.max(n));
