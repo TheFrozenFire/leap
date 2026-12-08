@@ -6,8 +6,7 @@ public import LeapRefinement.Statement.Reads
 # End-statement `Realizes` (milestone 5.0, `kernel-end-statement-leap.md` §1.8)
 
 `Decl.sigs`, `Decl.safe`, `Decl.addsEntry`, `Decl.value?`, `Decl.isTheorem`, `ownLevels`,
-`Declared`, `quotRole`, `BlockOK`, `KindOK`, and `Realizes`, plus weakening lemmas for `Declared`,
-`BlockOK`, `KindOK` along `EnvExtends` (used by M5's `realizes_step`).
+`Declared`, `quotRole`, `BlockOK`, `KindOK`, and `Realizes`.
 -/
 
 @[expose] public section
@@ -112,39 +111,5 @@ structure Realizes {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl) : Pr
   axioms : ∀ {nl} (η : Head ζ (.const .axiom nl)),
     ∃ s, Decl.axiom s false ∈ ds ∧ ρ.coord s.name = some (.const .axiom nl η)
   outside : ∀ d ∈ ds, Decl.safe d = false → ∀ s ∈ Decl.sigs d, ρ.coord s.name = none
-
-/-! ### Weakening helpers for `Realizes` along `EnvExtends` (for M5) -/
-
-/-- `Declared` is preserved under `EnvExtends`.
-Proof idea: transport `TypedReads` via `TypedReads.map`, `ρ.head` via `Model.Roles.head_map`, and
-typing/conversion judgments via `HasType.map` / `Defeq.map`. -/
-theorem Declared.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁} {ρ₁ : Roles E₁}
-    (hext : EnvExtends E₀ ρ₀ E₁ ρ₁) {s : Signature} {val : Option (Term × Bool)} {isThm : Bool}
-    (h : Declared E₀ ρ₀ s val isThm) :
-    Declared E₁ ρ₁ s val isThm := by
-  sorry
-
-/-- `BlockOK` is preserved under `EnvExtends`.
-Proof idea: map `η` along `ext.sigs`, transport `indDecor` and every `ρ₀.coord` equation via
-`hext`. -/
-theorem BlockOK.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁} {ρ₁ : Roles E₁}
-    (hext : EnvExtends E₀ ρ₀ E₁ ρ₁) {np : Nat} {types : List IndDecl}
-    (h : BlockOK E₀ ρ₀ np types) :
-    BlockOK E₁ ρ₁ np types := by
-  sorry
-
-/-- `KindOK` is preserved under `EnvExtends`.
-Proof idea: cases on `d`; map each `Head` along `ext.sigs`, using `BlockOK.map` on `.inductive`. -/
-theorem KindOK.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁} {ρ₁ : Roles E₁}
-    (hext : EnvExtends E₀ ρ₀ E₁ ρ₁) {d : Decl} (h : KindOK E₀ ρ₀ d) :
-    KindOK E₁ ρ₁ d := by
-  sorry
-
-/-- The seed environment `punitEnv` with empty role map realizes the empty declaration list `[]`.
-Proof idea: all universal clauses over `[]` are vacuous, `count : 1 = 1 + 0`, and `axioms` is
-vacuous because `punitSigs` has no `.const .axiom` head. -/
-theorem realizes_seed :
-    ∃ ρ : Roles punitEnv, Realizes punitEnv ρ ([] : List Decl) := by
-  sorry
 
 end Leap.Statement

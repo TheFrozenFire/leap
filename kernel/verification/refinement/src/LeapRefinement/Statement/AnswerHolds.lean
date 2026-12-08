@@ -3,12 +3,11 @@ module
 public import LeapRefinement.Statement.Transcript
 
 /-!
-# End-statement `AnswerHolds`, `RowMatchesE`, and `OrientedRuleRhs` (milestone 5.0, `kernel-end-statement-leap.md` §1.10)
+# End-statement `QueryAnswerHolds`, `InspectAnswerHolds`, `RowMatchesE`, and `OrientedRuleRhs` (milestone 5.0, `kernel-end-statement-leap.md` §1.10)
 
 Tree-level peeling helpers (`peelBinders`, `peelPis`, `peelLams`, `Term.appSpine`), local telescope
 judgments (`PeelTeleReads`, `LocalTeleWF`, `ReturnedDomainsMatch`), oriented recursor rule syntax
-(`globalMinorIdx`, `OrientedRuleRhs`), row-inspection specification (`RowMatchesE`), `AnswerHolds`,
-and weakening lemmas along `EnvExtends` (for M5's `answer_holds_of_sim`).
+(`globalMinorIdx`, `OrientedRuleRhs`), row-inspection specification (`RowMatchesE`), `QueryAnswerHolds`, and `InspectAnswerHolds`.
 -/
 
 @[expose] public section
@@ -191,9 +190,9 @@ def RowMatchesE {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (row : Row)
                   publicRuleRedexRet E η ls decor idx c')
     | .quotient qk _ _ => ∃ η, rc = quotRole η qk
 
-/-- What a normally returning query or row inspection establishes in `(E, ρ)` at handle meaning `m`
-and settled declarations `ds` (§1.10). -/
-def AnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
+/-- What a normally returning query establishes at its own post-state `(E, ρ)` and handle
+meaning `m` (§1.10). -/
+def QueryAnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E)
     (m : Meaning) (ev : Event) : Prop :=
   match ev.call, ev.ret with
   | .inferUnder _ rawPs e n, .Ok res =>
@@ -238,6 +237,13 @@ def AnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
               (E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) →
               (E[Ξ.toCtx] ⊢ e₂.subst Ξ.letSubst : T) →
               (E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T)
+  | _, _ => True
+
+/-- What a normally returning row inspection establishes in `(E, ρ)` at handle meaning `m` and
+settled declarations `ds` (§1.10). -/
+def InspectAnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
+    (m : Meaning) (ev : Event) : Prop :=
+  match ev.call, ev.ret with
   | .inspect _ (.getDecl rawName), .Ok rawRow =>
       ∃ nm row,
         m.name rawName = some nm ∧ m.readRow rawRow = some row ∧ row.name = nm ∧
@@ -245,55 +251,5 @@ def AnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
         ((∃ d ∈ ds, Decl.safe d = false ∧ nm ∈ Decl.primaryNames d) →
           row.unsafeFlag = true ∨ row.partialFlag = true)
   | _, _ => True
-
-/-! ### Weakening lemmas along `EnvExtends` (consumed by M5's `answer_holds_of_sim`) -/
-
-/-- Proof idea: induction on `h`, using `Reads.map`. -/
-theorem PeelTeleReads.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁}
-    {ρ₁ : Roles E₁} {ext : Env.Prefix E₀ E₁}
-    (hext : Model.Roles.Extends ρ₀.toModel ρ₁.toModel ext)
-    {ps : List Name} (hnd : ps.Nodup) {n m : Nat}
-    {bs : List (Term ⊕ (Term × Term))} {Ξ : LocalTele ζ₀ ps.length n m}
-    (h : PeelTeleReads E₀ ρ₀ ps bs Ξ) :
-    PeelTeleReads E₁ ρ₁ ps bs (localTeleMap ext.sigs Ξ) := by
-  sorry
-
-/-- Proof idea: induction on `h`, using `HasType.map`. -/
-theorem LocalTeleWF.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} (ext : Env.Prefix E₀ E₁)
-    {ℓ n m : Nat} {Ξ : LocalTele ζ₀ ℓ n m} (h : LocalTeleWF E₀ Ξ) :
-    LocalTeleWF E₁ (localTeleMap ext.sigs Ξ) := by
-  sorry
-
-/-- Proof idea: induction on `h`, using `TypedReads.map` and `Defeq.map`. -/
-theorem ReturnedDomainsMatch.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁}
-    {ρ₁ : Roles E₁} {ext : Env.Prefix E₀ E₁}
-    (hext : Model.Roles.Extends ρ₀.toModel ρ₁.toModel ext)
-    {ps : List Name} (hnd : ps.Nodup) {n m : Nat}
-    {Ξ : LocalTele ζ₀ ps.length n m} {doms : List Term}
-    (h : ReturnedDomainsMatch E₀ ρ₀ ps Ξ doms) :
-    ReturnedDomainsMatch E₁ ρ₁ ps (localTeleMap ext.sigs Ξ) doms := by
-  sorry
-
-/-- Proof idea: transport `ρ₀.coord recName` along `hext.coord_mono`; `publicIhCoreIdx` and
-`ctorPerm` are preserved by `IndBlockDecor.map`. -/
-theorem OrientedRuleRhs.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁}
-    {ρ₁ : Roles E₁} {ext : Env.Prefix E₀ E₁}
-    (hext : Model.Roles.Extends ρ₀.toModel ρ₁.toModel ext)
-    {ι : IndSig} {η : Head ζ₀ (.inductive ι)} {decor : IndBlockDecor E₀ η}
-    {psRec : List Name} {idx : ι.SortIdx} {c : Fin (ι.allNctors idx)} {rhs : Term}
-    (h : OrientedRuleRhs ρ₀ η decor psRec idx c rhs) :
-    OrientedRuleRhs ρ₁ (η.map ext.sigs) (decor.map ext) psRec idx c rhs := by
-  sorry
-
-/-- Proof idea: case split on `row.kind`, applying `TypedReads.map`, `HasType.map`, `Defeq.map`,
-`OrientedRuleRhs.map`, and `recrHeadSpecWithPerm_map` / `publicRuleRedexPiType_map_env` /
-`publicRuleSaturatedRedex_map_env`. -/
-theorem RowMatchesE.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁}
-    {ρ₁ : Roles E₁} {ext : Env.Prefix E₀ E₁}
-    (hext : Model.Roles.Extends ρ₀.toModel ρ₁.toModel ext)
-    {row : Row} {rc : RoleCoord (ζ := ζ₀)}
-    (h : RowMatchesE E₀ ρ₀ row rc) :
-    RowMatchesE E₁ ρ₁ row (rc.map ext.sigs) := by
-  sorry
 
 end Leap.Statement

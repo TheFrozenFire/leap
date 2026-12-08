@@ -209,6 +209,13 @@ def ModelEventSim (ms : Nat → InputId → Meaning) (iid : InputId)
       ∃ rest, tids = tid :: rest ∧ Step k .rollback .ok k' ∧ tids' = rest
   | .rollbackCp _ _, .Err _ =>
       Step k .rollback .err k' ∧ tids' = tids
+  | .inspect _ (.getDecl rawName), .Ok rawRow =>
+      k' = k ∧ tids' = tids ∧
+      ∃ nm row,
+        (ms (i + 1) iid).name rawName = some nm ∧
+        (ms (i + 1) iid).readRow rawRow = some row ∧
+        row.name = nm ∧
+        row ∈ allRows k.entries
   | _, _ =>
       k' = k ∧ tids' = tids
 

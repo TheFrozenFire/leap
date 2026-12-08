@@ -466,15 +466,4 @@ theorem Reads.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {
   rw [← localTeleMap_eq_layered] at hm
   exact (reads_iff_model hnd).mpr hm
 
-/-- Weakening of `TypedReads` along an `Env.Prefix` extending `ρ₀` to `ρ₁` (for `EnvWF E₁` /
-or directly via `Model.TypedReads.map`).
-Proof idea: transport through `typedReads_iff_model` and `Model.TypedReads.map`. -/
-theorem TypedReads.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁} {ρ₁ : Roles E₁}
-    {ext : Env.Prefix E₀ E₁} (hext : Model.Roles.Extends ρ₀.toModel ρ₁.toModel ext)
-    {ps : List Name} (hnd : ps.Nodup) {n m : Nat} {Ξ : LocalTele ζ₀ ps.length n m}
-    {t : Term} {r : Expr ζ₀ ps.length n} {T : Expr ζ₀ ps.length m}
-    (h : TypedReads E₀ ρ₀ ps Ξ t r T) :
-    TypedReads E₁ ρ₁ ps (localTeleMap ext.sigs Ξ) t (r.map ext.sigs) (T.map ext.sigs) := by
-  sorry
-
 end Leap.Statement

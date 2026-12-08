@@ -1,6 +1,6 @@
 module
 
-public import LeapRefinement.Statement.Realizes
+public import LeapRefinement.Statement.Weakening
 public import Model.Restrict
 
 /-!
