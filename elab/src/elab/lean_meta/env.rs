@@ -7146,39 +7146,38 @@ fn collect_expr_axioms<C: Core>(
 fn stage_two_order(hashes: &[u64]) -> Vec<usize> {
     const BITS: usize = 5;
     const MAX_DEPTH: usize = 7;
-    enum Slot { Empty, Entry(usize), Ref(Box<Node>) }
-    enum Node { Entries(Box<[Slot; 32]>), Collision(Vec<usize>) }
-    fn entries() -> Node { Node::Entries(Box::new(std::array::from_fn(|_| Slot::Empty))) }
-    fn insert(node: &mut Node, hash: u64, shift: usize, key: usize, hashes: &[u64]) {
+    const MAX_COLLISIONS: usize = 4;
+    enum Node { Entries(Vec<Slot>), Collision(Vec<usize>) }
+    enum Slot { Null, Entry(usize), Ref(Box<Node>) }
+    fn entries() -> Node { Node::Entries((0..1 << BITS).map(|_| Slot::Null).collect()) }
+    fn insert(node: &mut Node, h: u64, depth: usize, k: usize, hashes: &[u64]) {
         match node {
-            Node::Collision(ks) => ks.push(key),
-            Node::Entries(slots) => {
-                let slot = &mut slots[((hash >> (shift * BITS)) & 31) as usize];
-                match slot {
-                    Slot::Empty => *slot = Slot::Entry(key),
-                    &mut Slot::Entry(existing) => {
-                        let mut child = if shift >= MAX_DEPTH { Node::Collision(vec![existing, key]) } else {
-                            let mut c = entries();
-                            insert(&mut c, hashes[existing], shift + 1, existing, hashes);
-                            insert(&mut c, hash, shift + 1, key, hashes);
-                            c
-                        };
-                        if let Node::Collision(ks) = &mut child && ks.len() > 4 {
-                            // Unreachable at MAX_DEPTH; collisions stay a collision node there.
-                        }
-                        *slot = Slot::Ref(Box::new(child));
+            Node::Collision(keys) => {
+                keys.push(k);
+                if depth < MAX_DEPTH && keys.len() >= MAX_COLLISIONS {
+                    let keys = std::mem::take(keys);
+                    *node = entries();
+                    for k in keys {
+                        insert(node, hashes[k] >> (BITS * (depth - 1)), depth, k, hashes);
                     }
-                    Slot::Ref(child) => insert(child, hash, shift + 1, key, hashes),
+                }
+            }
+            Node::Entries(slots) => {
+                let slot = &mut slots[(h & ((1 << BITS) - 1)) as usize];
+                match slot {
+                    Slot::Null => *slot = Slot::Entry(k),
+                    Slot::Ref(n) => insert(n, h >> BITS, depth + 1, k, hashes),
+                    &mut Slot::Entry(k0) => *slot = Slot::Ref(Box::new(Node::Collision(vec![k0, k]))),
                 }
             }
         }
     }
     fn fold(node: &Node, out: &mut Vec<usize>) {
         match node {
-            Node::Collision(ks) => out.extend_from_slice(ks),
-            Node::Entries(slots) => for slot in slots.iter() {
+            Node::Collision(keys) => out.extend(keys),
+            Node::Entries(slots) => for slot in slots {
                 match slot {
-                    Slot::Empty => {}
+                    Slot::Null => {}
                     &Slot::Entry(k) => out.push(k),
                     Slot::Ref(n) => fold(n, out),
                 }

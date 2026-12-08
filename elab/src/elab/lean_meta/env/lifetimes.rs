@@ -295,11 +295,11 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
 pub(in crate::elab::lean_meta) fn plan_build_warm_layers<C: Core>(
     rt: &mut Rt<H<C>>, e: &crate::elab::Elab<crate::meta::Meta>, targets: &[u32],
 ) {
-    const MAX_BUILD_LAYERS: usize = 8;
+    const MAX_BUILD_LAYERS: usize = 4;
     if targets.len() < 32 {
         return;
     }
-    let min_readers = (targets.len() / 64).clamp(16, 40);
+    let min_readers = (targets.len() / 48).clamp(20, 48);
     let names = &e.m.st.names;
     let images: FxHashMap<_, _> = module_indices(rt).iter().filter_map(|(text, &image)| {
         let mut native = Name::ANON;
