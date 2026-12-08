@@ -410,7 +410,7 @@ impl Meta {
             (from, to)
         });
         // The fork shares the parent's variables, so their aliases too.
-        inner.st.fvar_alias.clone_from(&self.st.fvar_alias);
+        inner.st.fvar_alias.clone_from_aliases(&self.st.fvar_alias);
         // A cleared table of an earlier realization, if any.
         if let Some(m) = inner.membership_pool.pop() {
             inner.ctx_membership = m;
@@ -465,7 +465,7 @@ impl Meta {
         inner.membership_pool.push(membership);
         Self::swap_realization_data(self, &mut inner);
         // The fork's aliases go with it: a later fork reuses the store, and variable IDs are reused.
-        crate::shared::clear_map(&mut inner.st.fvar_alias);
+        inner.st.fvar_alias.clear_reuse();
         if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
         self.hb.counted = self.st.ex.made_nodes();
         self.realization_stores.push(inner.st);
@@ -486,6 +486,8 @@ impl Meta {
         // the existing IDs, while the Lean name maps determine which of them its context can reach.
         shared!(st, env, kernel, root_kernels, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign, realization_stores, realization_memos, membership_pool);
         std::mem::swap(&mut a.st.fvar_alias, &mut b.st.fvar_alias);
+        a.st.fvar_alias.bump_reset_gen();
+        b.st.fvar_alias.bump_reset_gen();
     }
 }
 

@@ -219,7 +219,84 @@ pub struct Store {
     pub pool: MapPool,
     /// Free variables that stand for an older one (the root): Lean declared the same ID again with another type
     /// (`replaceLocalDeclDefEq`), so abstracting either abstracts both.
-    pub fvar_alias: rustc_hash::FxHashMap<u32, u32>,
+    pub fvar_alias: FVarAliases,
+}
+
+static FVAR_ALIAS_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+#[inline]
+fn next_fvar_alias_gen() -> u64 {
+    FVAR_ALIAS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Alias table from replacement free-variable IDs to their canonical root IDs,
+/// maintaining the set and insertion order of aliased roots incrementally in O(1).
+#[derive(Clone)]
+pub struct FVarAliases {
+    map: rustc_hash::FxHashMap<u32, u32>,
+    roots: rustc_hash::FxHashSet<u32>,
+    roots_order: Vec<u32>,
+    reset_gen: u64,
+}
+
+impl Default for FVarAliases {
+    fn default() -> Self {
+        Self {
+            map: Default::default(),
+            roots: Default::default(),
+            roots_order: Vec::new(),
+            reset_gen: next_fvar_alias_gen(),
+        }
+    }
+}
+
+impl FVarAliases {
+    #[inline]
+    pub fn is_empty(&self) -> bool { self.map.is_empty() }
+    #[inline]
+    pub fn len(&self) -> usize { self.map.len() }
+    #[inline]
+    pub fn get(&self, x: &u32) -> Option<&u32> { self.map.get(x) }
+    #[inline]
+    pub fn root(&self, x: u32) -> u32 { self.map.get(&x).copied().unwrap_or(x) }
+    #[inline]
+    pub fn contains_root(&self, r: u32) -> bool { self.roots.contains(&r) }
+    #[inline]
+    pub fn roots_order(&self) -> &[u32] { &self.roots_order }
+    #[inline]
+    pub fn reset_gen(&self) -> u64 { self.reset_gen }
+    #[inline]
+    pub fn bump_reset_gen(&mut self) { self.reset_gen = next_fvar_alias_gen(); }
+
+    #[inline]
+    pub fn insert(&mut self, id: u32, root: u32) -> Option<u32> {
+        let root = self.root(root);
+        if self.roots.insert(root) {
+            self.roots_order.push(root);
+        }
+        self.map.insert(id, root)
+    }
+
+    pub fn clear(&mut self) {
+        self.map.clear();
+        self.roots.clear();
+        self.roots_order.clear();
+        self.reset_gen = next_fvar_alias_gen();
+    }
+
+    pub fn clear_reuse(&mut self) {
+        crate::shared::clear_map(&mut self.map);
+        crate::shared::clear_set(&mut self.roots);
+        crate::shared::clear_vec(&mut self.roots_order);
+        self.reset_gen = next_fvar_alias_gen();
+    }
+
+    pub fn clone_from_aliases(&mut self, other: &Self) {
+        self.map.clone_from(&other.map);
+        self.roots.clone_from(&other.roots);
+        self.roots_order.clone_from(&other.roots_order);
+        self.reset_gen = next_fvar_alias_gen();
+    }
 }
 
 impl Store {

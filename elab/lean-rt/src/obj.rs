@@ -2213,9 +2213,6 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
         root_h.rc.store(-root_count, Ordering::Relaxed);
         return;
     }
-    if max != 0 && ranges.is_none() {
-        ranges = Some(IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-    }
     let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::smallvec![o];
     let mut seen_tasks = rustc_hash::FxHashSet::default();
     let mut first = true;
@@ -2225,13 +2222,16 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
         }
         if first {
             first = false;
-        } else if let Some(ranges) = ranges.as_deref() {
+        } else if max != 0 {
             let addr = o as usize;
-            if addr < span_lo || addr >= span_hi {
-                (span_lo, span_hi, span_imm) = range_span(ranges, min, max, addr);
-            }
-            if span_imm {
-                continue;
+            if addr >= min && addr < max {
+                if addr < span_lo || addr >= span_hi {
+                    let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
+                    (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
+                }
+                if span_imm {
+                    continue;
+                }
             }
         }
         let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
@@ -2241,23 +2241,55 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
             if observe_tasks {
                 match h.tag {
                     TASK => mark_task_result(r, &mut todo, &mut seen_tasks),
-                    PROMISE => todo.push(r.cell_val_atomic().load(Ordering::Relaxed)),
+                    PROMISE => {
+                        let v = r.cell_val_atomic().load(Ordering::Relaxed);
+                        if !is_scalar(v) && !v.is_null() { todo.push(v); }
+                    }
                     _ => {}
                 }
             }
             continue;
         }
-        match h.tag {
-            REF | THUNK => r.set_cell_context(ESCAPED_CONTEXT),
+        let tag = h.tag;
+        if tag <= MAX_CTOR_TAG {
+            if h.other != 0 {
+                for &c in r.ctor_parts().expect("constructor").1 {
+                    if !is_scalar(c.0) && !c.0.is_null() {
+                        todo.push(c.0);
+                    }
+                }
+            }
+            h.rc.store(-count, Ordering::Relaxed);
+            continue;
+        }
+        match tag {
+            ARRAY => {
+                for &c in r.array_parts().expect("array").1 {
+                    if !is_scalar(c.0) && !c.0.is_null() { todo.push(c.0); }
+                }
+            }
+            CLOSURE => {
+                for &c in r.closure_parts().expect("closure").1 {
+                    if !is_scalar(c.0) && !c.0.is_null() { todo.push(c.0); }
+                }
+            }
+            STRING | MPZ | SCALAR_ARRAY => {}
+            REF | THUNK => {
+                r.set_cell_context(ESCAPED_CONTEXT);
+                push_borrowable_children(r, &mut todo);
+            }
             TASK => {
                 if observe_tasks { mark_task_result(r, &mut todo, &mut seen_tasks); }
-                else { todo.push(r.task_result_raw()); }
-                todo.push(r.cell_fun_atomic().load(Ordering::Acquire));
+                else {
+                    let res = r.task_result_raw();
+                    if !is_scalar(res) && !res.is_null() { todo.push(res); }
+                }
+                let fun = r.cell_fun_atomic().load(Ordering::Acquire);
+                if !is_scalar(fun) && !fun.is_null() { todo.push(fun); }
             }
             EXTERNAL => r.clear_external_fields(true),
-            _ => {}
+            _ => push_borrowable_children(r, &mut todo),
         }
-        if h.tag != TASK { push_borrowable_children(r, &mut todo); }
         h.rc.store(-count, Ordering::Relaxed);
     }
 }
@@ -2412,50 +2444,98 @@ unsafe fn destroy(mut o: O) {
             std::cell::UnsafeCell::new(Releases { pending: Vec::new(), draining: false })
         };
     }
-    // Small constructors have no finalizer: tail-follow 0- or 1-dying-child chains without touching TLS `RELEASES`.
-    let mut spill: smallvec::SmallVec<[O; 8]> = smallvec::SmallVec::new();
+    // Non-finalizer objects cannot re-enter `destroy`: drain them on a fixed stack without touching TLS `RELEASES`.
+    const STACK_CAP: usize = 32;
+    let mut stack = [std::mem::MaybeUninit::<O>::uninit(); STACK_CAP];
+    let mut sp = 0usize;
     unsafe {
         loop {
-            let size = (*o).cs_sz as usize;
-            if (*o).tag <= MAX_CTOR_TAG && size <= SMALL {
-                let mut next: O = std::ptr::null_mut();
-                release_ctor_fields!(o, |c| {
-                    if next.is_null() { next = c; } else { spill.push(c); }
-                });
-                raw_free(o, size);
-                if spill.is_empty() {
-                    if next.is_null() { return; }
-                    o = next;
-                    continue;
+            let tag = (*o).tag;
+            let mut next: O = std::ptr::null_mut();
+            if tag <= MAX_CTOR_TAG {
+                let n = (*o).other as usize;
+                if sp + n > STACK_CAP + 1 { break; }
+                let fields = ctor_objs(o);
+                for i in 0..n {
+                    let c = *fields.add(i);
+                    check_live(c, "release of a field");
+                    watch(c, "release as a field");
+                    if !is_scalar(c) && !c.is_null() && release_ref(c) {
+                        if next.is_null() { next = c; } else { stack[sp].write(c); sp += 1; }
+                    }
                 }
-                spill.push(next);
+                raw_free(o, (*o).cs_sz as usize);
+            } else if tag == STRING {
+                raw_free(o, align8(32 + (*(o as *const StringHeader)).capacity));
+            } else if tag == SCALAR_ARRAY {
+                raw_free(o, align8(24 + (((*o).other & !LINEAR_MARK) as usize) * (*(o as *const ArrayHeader)).capacity));
+            } else if tag == CLOSURE {
+                let n = (*(o as *const ClosureHeader)).fixed as usize;
+                if sp + n > STACK_CAP + 1 { break; }
+                let fields = (o as *const u8).add(layout::CLOSURE_ARGS as usize) as *const O;
+                for i in 0..n {
+                    let c = *fields.add(i);
+                    check_live(c, "release of a field");
+                    watch(c, "release as a field");
+                    if !is_scalar(c) && !c.is_null() && release_ref(c) {
+                        if next.is_null() { next = c; } else { stack[sp].write(c); sp += 1; }
+                    }
+                }
+                raw_free(o, align8(24 + 8 * n));
+            } else if tag == ARRAY {
+                let n = (*(o as *const ArrayHeader)).size;
+                if sp + n > STACK_CAP + 1 { break; }
+                let fields = (o as *const u8).add(layout::ARRAY_DATA as usize) as *const O;
+                for i in 0..n {
+                    let c = *fields.add(i);
+                    check_live(c, "release of a field");
+                    watch(c, "release as a field");
+                    if !is_scalar(c) && !c.is_null() && release_ref(c) {
+                        if next.is_null() { next = c; } else { stack[sp].write(c); sp += 1; }
+                    }
+                }
+                raw_free(o, align8(24 + 8 * (*(o as *const ArrayHeader)).capacity));
+            } else {
+                break;
             }
-            break;
+            if !next.is_null() {
+                o = next;
+                continue;
+            }
+            if sp > 0 {
+                sp -= 1;
+                o = stack[sp].assume_init();
+                continue;
+            }
+            return;
         }
     }
     RELEASES.with(|cell| unsafe {
         let releases = cell.get();
-        if !spill.is_empty() {
-            (*releases).pending.extend_from_slice(&spill);
-            if (*releases).draining { return; }
-            o = (*releases).pending.pop().expect("non-empty spill");
-        } else if (*releases).draining {
+        for item in &stack[..sp] {
+            (*releases).pending.push(item.assume_init());
+        }
+        if (*releases).draining {
             (*releases).pending.push(o);
             return;
         }
         (*releases).draining = true;
         loop {
-            let sz = (*o).cs_sz as usize;
-            if (*o).tag <= MAX_CTOR_TAG && sz <= SMALL {
+            let tag = (*o).tag;
+            if tag <= MAX_CTOR_TAG {
                 let mut next: O = std::ptr::null_mut();
                 release_ctor_fields!(o, |c| {
                     if next.is_null() { next = c; } else { (*releases).pending.push(c); }
                 });
-                raw_free(o, sz);
+                raw_free(o, align8((*o).cs_sz as usize));
                 if !next.is_null() {
                     o = next;
                     continue;
                 }
+            } else if tag == STRING {
+                raw_free(o, align8(32 + (*(o as *const StringHeader)).capacity));
+            } else if tag == SCALAR_ARRAY {
+                raw_free(o, align8(24 + (((*o).other & !LINEAR_MARK) as usize) * (*(o as *const ArrayHeader)).capacity));
             } else {
                 release_children(o, &mut (*releases).pending);
                 // External finalizers may call dec. No borrow of the work list spans this call.

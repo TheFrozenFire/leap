@@ -78,7 +78,7 @@ pub(crate) struct BranchContext {
     dassign: Vec<(u32, Delayed)>,
     lmvars: Vec<(u32, u32, u32)>,
     lassign: Vec<Option<u32>>,
-    fvar_alias: FxHashMap<u32, u32>,
+    fvar_alias: crate::env::FVarAliases,
 }
 
 impl BranchContext {
@@ -294,6 +294,7 @@ impl BranchContext {
         m.assign_epoch += 1;
         m.last_lassign_change = m.assign_epoch;
         m.st.fvar_alias = self.fvar_alias;
+        m.st.fvar_alias.bump_reset_gen();
         m.clear_ctx_membership();
         TermRoots {
             names: roots.names.into_iter().take(self.body_names).collect(),
