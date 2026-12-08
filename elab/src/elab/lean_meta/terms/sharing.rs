@@ -39,9 +39,13 @@ impl<C: Core> super::super::phm::Keys<lean::Expr> for AlphaKeys<'_, C> {
     fn equal(&mut self, key: E, other: E) -> R<bool> { super::queries::alpha_eq_of(self.0, key, other) }
 }
 
+fn alpha_insert_hashed<C: Core>(rt: &mut Rt<H<C>>, set: Obj<AlphaSet>, hash: u64, key: Obj<lean::Expr>, value: Obj) -> R<Obj<AlphaSet>> {
+    super::super::phm::phm_insert(&mut AlphaKeys(rt), set, hash, 1, key, value)
+}
+
 fn alpha_insert<C: Core>(rt: &mut Rt<H<C>>, set: Obj<AlphaSet>, key: Obj<lean::Expr>, value: Obj) -> R<Obj<AlphaSet>> {
     let hash = alpha_hash_of(rt, key.borrow())?;
-    super::super::phm::phm_insert(&mut AlphaKeys(rt), set, hash, 1, key, value)
+    alpha_insert_hashed(rt, set, hash, key, value)
 }
 
 // ExprPtr's hash and Raw₀'s bucket scrambling. The map owns the expression itself.
@@ -149,7 +153,16 @@ fn alpha_hash_of<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u64> {
         ExprView::ForallE(v) => mix_hash(hash!(v.binder_type(rt)), hash!(v.body(rt))),
         ExprView::LetE(v) => mix_hash(if v.nondep(rt)? { 17 } else { 19 }, mix_hash(hash!(v.value(rt)), hash!(v.body(rt)))),
         ExprView::Mdata(v) => mix_hash(13, hash!(v.expr(rt))),
-        ExprView::Proj(_) => { let f = fns(rt).sharing.hash; return rt.call_fn_ir(f, (e,)); }
+        ExprView::Proj(v) => {
+            if let Some(idx) = v.idx(rt)?.to_machine::<u64>() {
+                let nh = v.type_name(rt)?.hash();
+                let bh = hash!(v.struct_(rt));
+                mix_hash(mix_hash(nh, idx), bh)
+            } else {
+                let f = fns(rt).sharing.hash;
+                return rt.call_fn_ir(f, (e,));
+            }
+        }
         _ => expr_data(rt, e)? as u32 as u64,
     })
 }
@@ -184,7 +197,7 @@ impl ShareState for lean::AlphaShareState {
         let canonical = match prev { Some(term) => term.to_owned(), None => r };
         let mut state = state.into_mut();
         if fresh {
-            state = state.try_update_set(|set| alpha_insert(rt, set, canonical.clone(), Obj::scalar(0)))?;
+            state = state.try_update_set(|set| alpha_insert_hashed(rt, set, hash, canonical.clone(), Obj::scalar(0)))?;
         }
         state.update_map(|map| {
             let map = pointer_insert(map, e, canonical.clone());
@@ -214,7 +227,7 @@ impl ShareState for AlphaSet {
         if let Some(prev) = shared_key(rt, state.borrow(), hash, r.borrow(), true)?.map(Ref::to_owned) {
             Ok((prev, state))
         } else {
-            let state = alpha_insert(rt, state, r.clone(), Obj::scalar(0))?;
+            let state = alpha_insert_hashed(rt, state, hash, r.clone(), Obj::scalar(0))?;
             Ok((r, state))
         }
     }
@@ -230,17 +243,17 @@ fn visit<C: Core, S: ShareState>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: Ref
     if composite && let Some(term) = S::cached(state.borrow(), term) {
         return Ok(Ok((term.to_owned(), state)));
     }
-    let hash = alpha_hash_of(rt, term)?;
-    if let Some(term) = shared_key(rt, S::set(state.borrow()), hash, term, !S::CACHED || composite)? {
-        return Ok(Ok((term.to_owned(), state)));
-    }
     // A term handle's children are handles, never the set's keys, so Lean's traversal rebuilds it on every visit.
-    // When the form it rebuilt to before is a key of this set, the traversal ends there again: each subterm finds the
-    // key it found then, which inserts nothing and, without projection checks, throws nothing.
+    // When the form it rebuilt to before is a key of this set, the traversal ends there again without projecting
+    // child handles to hash `term`: each subterm finds the key it found then, inserting and throwing nothing.
     let handle = composite && term.is_external() && !ctx.check_proj();
     if handle && let Some(form) = rt.host.hs.alpha_shared(term).map(Ref::to_owned) && is_key(rt, S::set(state.borrow()), form.borrow())? {
         let state = S::found(state, e, form.clone());
         return Ok(Ok((form, state)));
+    }
+    let hash = alpha_hash_of(rt, term)?;
+    if let Some(term) = shared_key(rt, S::set(state.borrow()), hash, term, !S::CACHED || composite)? {
+        return Ok(Ok((term.to_owned(), state)));
     }
     macro_rules! child {
         ($old:expr) => {{

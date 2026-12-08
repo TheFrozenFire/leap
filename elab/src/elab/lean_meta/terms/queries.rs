@@ -129,20 +129,61 @@ lean_rt::prim! {
     }
 }
 
+#[inline]
+fn level_normalized_native(lv: &crate::level::LevelStore, mut l: crate::level::Level) -> bool {
+    loop {
+        match lv.get(l) {
+            crate::level::LNode::Zero | crate::level::LNode::Param(_) | crate::level::LNode::MVar(_) => return true,
+            crate::level::LNode::Succ(u) => l = u,
+            crate::level::LNode::Max(..) | crate::level::LNode::IMax(..) => return false,
+        }
+    }
+}
+
+/// Whether universe level `u` is a successor chain over zero, a parameter or a metavariable (`isAlreadyNormalizedCheap`).
+pub(super) fn level_normalized<C: Core>(rt: &mut Rt<H<C>>, mut u: Ref<lean::Level>) -> R<bool> {
+    if let Some((k, _)) = u.erase().external_word() && k & 0xff == super::super::handles::K_LEVEL {
+        let l = crate::level::Level((k >> 32) as u32);
+        return Ok(level_normalized_native(&rt.elab().m.st_ref().lv, l));
+    }
+    loop {
+        match u.view(rt)? {
+            LevelView::Zero | LevelView::Param(_) | LevelView::Mvar(_) => return Ok(true),
+            LevelView::Succ(v) => u = v.field0(rt)?,
+            LevelView::Max(_) | LevelView::Imax(_) => return Ok(false),
+        }
+    }
+}
+
 /// `Sym.levelsAlreadyNormalized`: every universe level of `root` is a successor chain over zero, a parameter or a
 /// metavariable.
 pub(super) fn levels_normalized<C: Core>(rt: &mut Rt<H<C>>, root: E) -> R<bool> {
-    fn level_normalized<C: Core>(rt: &mut Rt<H<C>>, mut u: Ref<lean::Level>) -> R<bool> {
-        loop {
-            match u.view(rt)? {
-                LevelView::Zero | LevelView::Param(_) | LevelView::Mvar(_) => return Ok(true),
-                LevelView::Succ(v) => u = v.field0(rt)?,
-                LevelView::Max(_) | LevelView::Imax(_) => return Ok(false),
+    if let Some((k, _)) = root.erase().external_word() && k & 0xff == super::super::handles::K_EXPR {
+        let st = rt.elab().m.st_ref();
+        let mut seen = FxHashSet::default();
+        let mut todo: smallvec::SmallVec<[crate::expr::Expr; 32]> = smallvec::smallvec![crate::expr::Expr((k >> 32) as u32)];
+        while let Some(e) = todo.pop() {
+            if !seen.insert(e) { continue; }
+            match st.get(e) {
+                crate::expr::E::Sort(l) => {
+                    if !level_normalized_native(&st.lv, l) { return Ok(false); }
+                }
+                crate::expr::E::Const(_, us) => {
+                    for &l in st.lv.list_get(us) {
+                        if !level_normalized_native(&st.lv, l) { return Ok(false); }
+                    }
+                }
+                crate::expr::E::App(f, a) => todo.extend([a, f]),
+                crate::expr::E::Lam(_, _, t, b) | crate::expr::E::Pi(_, _, t, b) => todo.extend([b, t]),
+                crate::expr::E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
+                crate::expr::E::Proj(_, _, y) | crate::expr::E::MData(_, y) => todo.push(y),
+                _ => {}
             }
         }
+        return Ok(true);
     }
     let mut seen = FxHashSet::default();
-    let mut todo = vec![root];
+    let mut todo: smallvec::SmallVec<[E; 32]> = smallvec::smallvec![root];
     while let Some(e) = todo.pop() {
         if !seen.insert(e.addr()) { continue; }
         let v = e.view(rt)?;
