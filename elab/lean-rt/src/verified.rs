@@ -339,14 +339,22 @@ impl Shapes {
     }
 }
 
+#[cold]
+#[inline(never)]
+pub(crate) fn bad_shape(expected: &'static str, c: Ctor) -> String {
+    format!("{expected}: {c}")
+}
+
 /// A value of a type the views do not know: not checked, and not read through a view.
 impl Shape for crate::obj::Any {
+    #[inline(always)]
     fn shape(_: O, _: &mut Shapes) -> Result<(), String> { Ok(()) }
 }
 
 impl<T: Shape> Shape for crate::view::Array<T> {
+    #[inline]
     fn shape(o: O, todo: &mut Shapes) -> Result<(), String> {
-        if !matches!(Ctor::of(o), Ctor::Other(ARRAY)) { return Err(format!("an array: {}", Ctor::of(o))); }
+        if !matches!(Ctor::of(o), Ctor::Other(ARRAY)) { return Err(bad_shape("an array", Ctor::of(o))); }
         if todo.inner.is_none() { return Ok(()); }
         // SAFETY: a verified array's elements are within it.
         for i in 0..unsafe { crate::obj::array_size(o) } { todo.queue::<T>(unsafe { crate::obj::array_get(o, i) }); }
@@ -355,6 +363,7 @@ impl<T: Shape> Shape for crate::view::Array<T> {
 }
 
 impl<T: Shape> Shape for crate::view::List<T> {
+    #[inline]
     fn shape(o: O, todo: &mut Shapes) -> Result<(), String> {
         match Ctor::of(o) {
             Ctor::Scalar(0) => Ok(()),
@@ -363,60 +372,66 @@ impl<T: Shape> Shape for crate::view::List<T> {
                 todo.push::<crate::view::List<T>>(o, 1);
                 Ok(())
             }
-            c => Err(format!("a list: {c}")),
+            c => Err(bad_shape("a list", c)),
         }
     }
 }
 
 impl<T: Shape> Shape for crate::view::Opt<T> {
+    #[inline]
     fn shape(o: O, todo: &mut Shapes) -> Result<(), String> {
         match Ctor::of(o) {
             Ctor::Scalar(0) => Ok(()),
             Ctor::Heap { tag: 1, objs: 1, size } if size >= 16 => { todo.push::<T>(o, 0); Ok(()) }
-            c => Err(format!("an option: {c}")),
+            c => Err(bad_shape("an option", c)),
         }
     }
 }
 
 impl<A: Shape, B: Shape> Shape for crate::view::Prod<A, B> {
+    #[inline]
     fn shape(o: O, todo: &mut Shapes) -> Result<(), String> {
         match Ctor::of(o) {
             Ctor::Heap { tag: 0, objs: 2, size } if size >= 24 => { todo.push::<A>(o, 0); todo.push::<B>(o, 1); Ok(()) }
-            c => Err(format!("a pair: {c}")),
+            c => Err(bad_shape("a pair", c)),
         }
     }
 }
 
 impl Shape for crate::view::Nat {
+    #[inline]
     fn shape(o: O, _: &mut Shapes) -> Result<(), String> {
         match Ctor::of(o) {
             Ctor::Scalar(_) | Ctor::Other(MPZ) => Ok(()),
-            c => Err(format!("a natural number: {c}")),
+            c => Err(bad_shape("a natural number", c)),
         }
     }
 }
 
 impl Shape for crate::view::Str {
+    #[inline]
     fn shape(o: O, _: &mut Shapes) -> Result<(), String> {
         match Ctor::of(o) {
             Ctor::Other(STRING) => Ok(()),
-            c => Err(format!("a string: {c}")),
+            c => Err(bad_shape("a string", c)),
         }
     }
 }
 
 impl Shape for crate::view::Bool {
+    #[inline]
     fn shape(o: O, _: &mut Shapes) -> Result<(), String> {
         match Ctor::of(o) {
             Ctor::Scalar(0 | 1) => Ok(()),
-            c => Err(format!("a Bool: {c}")),
+            c => Err(bad_shape("a Bool", c)),
         }
     }
 }
 
 /// An image holds no mutable cell.
 impl<T> Shape for crate::view::StRef<T> {
-    fn shape(o: O, _: &mut Shapes) -> Result<(), String> { Err(format!("a reference: {}", Ctor::of(o))) }
+    #[inline]
+    fn shape(o: O, _: &mut Shapes) -> Result<(), String> { Err(bad_shape("a reference", Ctor::of(o))) }
 }
 
 #[cfg(test)]

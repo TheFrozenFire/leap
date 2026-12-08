@@ -85,7 +85,7 @@ pub(super) fn with<C: Core, T>(rt: &mut Rt<H<C>>, env: Obj, f: impl FnOnce(&mut 
 /// The additions of `env` (borrowed) to `env0`, the module environment: cached while the module environment stays.
 fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>) -> R<Rc<Additions>> {
     let cache = &mut rt.host.overlays;
-    if cache.module_env.as_ref().is_none_or(|m| m.0 != env0.0) {
+    if cache.module_env.as_ref().is_none_or(|m| m != &env0) {
         cache.entries.clear();
         cache.module_env = Some(env0.clone());
     }
