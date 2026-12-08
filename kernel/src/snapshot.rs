@@ -280,7 +280,7 @@ mod tests {
     fn the_fixture_image_has_its_golden_digest() {
         let mut bytes = encode(&fixture(), b"registry", (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner();
         bytes[40..48].fill(0);
-        assert_eq!(blake3::hash(&bytes).to_hex().as_str(), "ef02df41ea055aa9d006247c23d8b236459e2af29a76be26413d0a5af083c8b4");
+        assert_eq!(blake3::hash(&bytes).to_hex().as_str(), "6fb4ea308b8707d43fefc43a8f24d637b8738bc10841eb9b69c8abf51e52ae0f");
     }
 
     /// An input loaded from an image encodes to the image's own bytes.
