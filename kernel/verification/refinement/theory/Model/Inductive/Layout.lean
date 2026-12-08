@@ -181,7 +181,8 @@ def OpenedCtorT (unary binary : List Name) (root : OpenTerm) (P params : List Op
   unannotated.length = fields.length ∧
   (∀ (g : Fin fields.length) (hu : g.val < unannotated.length),
     UnannotatesT unary binary (fields[g]).2 unannotated[g.val]) ∧
-  (P.map Prod.fst ++ fields.map Prod.fst).Nodup
+  (P.map Prod.fst ++ fields.map Prod.fst).Nodup ∧
+  (∀ p ∈ params, p.2.ClosedAt 0) ∧ (∀ f ∈ fields, f.2.ClosedAt 0) ∧ ret.ClosedAt 0
 
 def FieldWalkAtT (rows₀ : List Row) (unary binary : List Name) (b : BlockDecl) (reg : Registry)
     (levels : List ULevel) (P : List OpenBinderT) (arity : Nat → Nat)
@@ -406,7 +407,10 @@ def BlockLayoutPos (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs :
     (syn.pubRoot s c).toOpen =
       OpenTermH.bindRaw false (syn.pubParams s c) (OpenTermH.bindRaw false (syn.pubFields s c) (syn.pubRet s c)) ∧
     ((b.types[s]).ctors[c]).fields = (syn.pubFields s c).length ∧
-    (syn.P.map Prod.fst ++ (syn.pubFields s c).map Prod.fst).Nodup) ∧
+    (syn.P.map Prod.fst ++ (syn.pubFields s c).map Prod.fst).Nodup ∧
+    (∀ p ∈ syn.pubParams s c, p.2.ClosedAt 0) ∧
+    (∀ f ∈ syn.pubFields s c, f.2.ClosedAt 0) ∧
+    (syn.pubRet s c).ClosedAt 0) ∧
   (∀ j c, OpenedCtorT syn.unaryGadgets syn.binaryGadgets (syn.expandedRoot j c)
     syn.P (syn.ctorParams j c) (syn.fields j c) (syn.unannotated j c) (syn.ret j c)) ∧
   (∀ j c g,

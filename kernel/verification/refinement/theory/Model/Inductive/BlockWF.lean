@@ -1187,7 +1187,7 @@ theorem blockOf_recAllowed (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : 
               cases hRead with
               | free hloc =>
                 rename_i v
-                have hNodup := hOpened.2.2.2.2
+                have hNodup := hOpened.2.2.2.2.1
                 have hxsLen : (syn.P.map Prod.fst ++ (syn.fields (Fin.castAdd syn.registry.length s)
                     (c.cast (bev.dims_prim_ctors s))).map Prod.fst).length = bev.fe.np + ev.nf := by
                   rw [List.length_append, List.length_map, List.length_map, hP_len, ← bev.dims_ctor, bev.np_eq]

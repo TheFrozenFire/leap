@@ -288,15 +288,33 @@ def GenCtorOfT (unary binary : List Name) (genP : List (OpenBinderH GenHead)) (r
           (OpenTermH.vars genP ++ OpenTermH.vars (gc.fields.take ih.field.val)) =
         some (OpenTermH.bindRaw false ih.args (hd.apps (OpenTermH.vars genP ++ ih.indices)))
 
+/-- Every universe parameter occurring in `l` belongs to `ps`. -/
+def ULevel.ParamsIn (ps : List Name) : ULevel → Prop
+  | .zero => True
+  | .succ l => l.ParamsIn ps
+  | .max a b => a.ParamsIn ps ∧ b.ParamsIn ps
+  | .imax a b => a.ParamsIn ps ∧ b.ParamsIn ps
+  | .param n => n ∈ ps
+
+/-- Every universe parameter occurring anywhere in `t` belongs to `ps`. -/
+def Term.LevelsIn (ps : List Name) : Term → Prop
+  | .bound _ | .free _ | .natLit _ | .strLit _ => True
+  | .sort l => l.ParamsIn ps
+  | .const _ ls => ∀ l ∈ ls, l.ParamsIn ps
+  | .app f a => f.LevelsIn ps ∧ a.LevelsIn ps
+  | .lam t b | .pi t b => t.LevelsIn ps ∧ b.LevelsIn ps
+  | .letE t v b => t.LevelsIn ps ∧ v.LevelsIn ps ∧ b.LevelsIn ps
+  | .proj _ _ s => s.LevelsIn ps
+
 def InstalledPackageT (rs : List Row) (p totalCtors : Nat) (G : GeneratedPackageT) : Prop :=
   rs.length = p + totalCtors + G.length ∧
   ∀ j : Fin G.length, ∃ r, rs[p + totalCtors + j.val]? = some r ∧
     r.name = G[j].name ∧ r.params = G[j].universes ∧ r.unsafeFlag = false ∧ r.partialFlag = false ∧
-    OpenTermH.LvlMapEq G[j].type.toOpen r.type.toOpen ∧
+    OpenTermH.LvlMapEq G[j].type.toOpen r.type.toOpen ∧ r.type.LevelsIn r.params ∧
     ∃ rules, r.kind = .recursor G[j].nparams G[j].nindices G[j].nmotives G[j].nminors rules
         G[j].k G[j].owner ∧
       List.Forall₂ (fun (ri gi : Rule) => ri.ctor = gi.ctor ∧ ri.nfields = gi.nfields ∧
-        OpenTermH.LvlMapEq gi.rhs.toOpen ri.rhs.toOpen) rules G[j].rules
+        OpenTermH.LvlMapEq gi.rhs.toOpen ri.rhs.toOpen ∧ ri.rhs.LevelsIn r.params) rules G[j].rules
 
 def famHead (b : BlockDecl) (syn : BlockSyn b) (j : Nat) : Option GenHead :=
   (memberHeadT b syn.registry j).map SessionHead.toGen

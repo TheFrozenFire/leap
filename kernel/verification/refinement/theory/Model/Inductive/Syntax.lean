@@ -235,6 +235,16 @@ def OpenTermH.freeIn (x : Nat) : OpenTermH Hd → Bool
   | .proj _ _ s => s.freeIn x
   | _ => false
 
+/-- Bound-variable closure at depth `d` on open trees: every `.bound i` under `d` enclosing
+binders satisfies `i < d`. Locally closed terms (`open_pis` outputs) satisfy `ClosedAt 0`. -/
+def OpenTermH.ClosedAt : Nat → OpenTermH Hd → Prop
+  | d, .bound i => i < d
+  | _, .free _ | _, .sort _ | _, .const _ _ | _, .natLit _ | _, .strLit _ => True
+  | d, .app f a => f.ClosedAt d ∧ a.ClosedAt d
+  | d, .lam t b | d, .pi t b => t.ClosedAt d ∧ b.ClosedAt (d + 1)
+  | d, .letE t v b => t.ClosedAt d ∧ v.ClosedAt d ∧ b.ClosedAt (d + 1)
+  | d, .proj _ _ s => s.ClosedAt d
+
 /-- Structural tree equality up to semantic `ULevel.eval` equality. -/
 inductive OpenTermH.LvlMapEq : OpenTermH Hd → OpenTermH Hd → Prop where
   | bound {i} : LvlMapEq (.bound i) (.bound i)

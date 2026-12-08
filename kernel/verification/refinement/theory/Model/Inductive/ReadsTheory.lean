@@ -2258,7 +2258,45 @@ theorem axRoles_indDecor_reflect {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ k : N
               exact congrArg _ ht
           exact hmapComp (sf s c)
 
-/-- A closed `Term` avoids a list of banned names in constants, projection owners, and literal supports. -/
+/-- Exact head names consulted by `Roles.litN m`. -/
+def natLitUsedNames : Nat → List Name
+  | 0 => [`Nat.zero]
+  | _ + 1 => [`Nat.zero, `Nat.succ]
+
+/-- Exact head names consulted by `Roles.litL cs`. -/
+def charListUsedNames : List Char → List Name
+  | [] => [`List.nil, `Char]
+  | c :: cs => [`List.cons, `Char, `Char.ofNat] ++ natLitUsedNames c.toNat ++ charListUsedNames cs
+
+/-- Exact head names consulted by `Roles.litS s`. -/
+def strLitUsedNames (s : String) : List Name :=
+  `String.ofList :: charListUsedNames s.toList
+
+theorem natLitUsedNames_sub (m : Nat) : ∀ n ∈ natLitUsedNames m, n ∈ natLiteralNames := by
+  cases m <;> simp [natLitUsedNames, natLiteralNames]
+
+theorem charListUsedNames_sub : ∀ (cs : List Char) (n : Name), n ∈ charListUsedNames cs → n ∈ stringLiteralNames
+  | [], n, h => by simp [charListUsedNames, stringLiteralNames] at h ⊢; rcases h with rfl | rfl <;> simp
+  | c :: cs, n, h => by
+    simp only [charListUsedNames, List.mem_append, List.mem_cons] at h
+    rcases h with ((rfl | rfl | rfl | h) | hnat) | htl
+    · simp [stringLiteralNames]
+    · simp [stringLiteralNames]
+    · simp [stringLiteralNames]
+    · cases h
+    · have h1 := natLitUsedNames_sub c.toNat n hnat
+      simp [natLiteralNames, stringLiteralNames] at h1 ⊢
+      rcases h1 with rfl | rfl | rfl <;> simp
+    · exact charListUsedNames_sub cs n htl
+
+theorem strLitUsedNames_sub (s : String) : ∀ n ∈ strLitUsedNames s, n ∈ stringLiteralNames := by
+  intro n h
+  rcases List.mem_cons.mp h with rfl | htl
+  · simp [stringLiteralNames]
+  · exact charListUsedNames_sub s.toList n htl
+
+/-- A closed `Term` avoids a predicate of banned names in constants, projection owners, and
+the exact literal support names it consults. -/
 def Term.AvoidsNames (banned : Name → Prop) : Term → Prop
   | .bound _ | .free _ | .sort _ => True
   | .const n _ => ¬ banned n
@@ -2266,8 +2304,8 @@ def Term.AvoidsNames (banned : Name → Prop) : Term → Prop
   | .lam d b | .pi d b => d.AvoidsNames banned ∧ b.AvoidsNames banned
   | .letE t v b => t.AvoidsNames banned ∧ v.AvoidsNames banned ∧ b.AvoidsNames banned
   | .proj o _ s => ¬ banned o ∧ s.AvoidsNames banned
-  | .natLit _ => ∀ n ∈ natLiteralNames, ¬ banned n
-  | .strLit _ => ∀ n ∈ stringLiteralNames, ¬ banned n
+  | .natLit k => ∀ n ∈ natLitUsedNames k, ¬ banned n
+  | .strLit s => ∀ n ∈ strLitUsedNames s, ¬ banned n
 
 /-- Bound-variable closure at depth `d`: every `.bound i` under `d` enclosing binders satisfies `i < d`. -/
 def Term.ClosedAt : Nat → Term → Prop
@@ -2431,56 +2469,62 @@ theorem axRoles_head_reflect {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ k ℓ : N
 
 theorem axRoles_litN_reflect {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ k ℓ : Nat}
     {pre : Env.Prefix punitEnv E₀} {ρ : Roles E₀ pre} {A : Fin k → Expr ζ₀ ℓ₀ 0}
-    {names : Fin k → Name} {hinj : Function.Injective names} {hfresh : ∀ j, ρ.coord (names j) = none}
-    (hne : ∀ n ∈ natLiteralNames, ∀ j : Fin k, n ≠ names j) :
+    {names : Fin k → Name} {hinj : Function.Injective names} {hfresh : ∀ j, ρ.coord (names j) = none} :
     ∀ (m : Nat) {t : Expr (famAxSigs ζ₀ ℓ₀ k) ℓ 0},
+      (∀ n ∈ natLitUsedNames m, ∀ j : Fin k, n ≠ names j) →
       (axRoles ρ A names hinj hfresh k (Nat.le_refl k)).litN m = some t →
       ∃ t₀ : Expr ζ₀ ℓ 0, ρ.litN m = some t₀ ∧ t = t₀.map (famAxPrefix ζ₀ ℓ₀ k)
-  | 0, t, h => axRoles_head_reflect (hne `Nat.zero (by simp [natLiteralNames])) h
-  | m + 1, t, h => by
+  | 0, _, hne, h => axRoles_head_reflect (hne `Nat.zero (by simp [natLitUsedNames])) h
+  | m + 1, _, hne, h => by
     simp only [Roles.litN, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
     obtain ⟨s, hs, n, hn, rfl⟩ := h
-    obtain ⟨s₀, hs₀, rfl⟩ := axRoles_head_reflect (hne `Nat.succ (by simp [natLiteralNames])) hs
-    obtain ⟨n₀, hn₀, rfl⟩ := axRoles_litN_reflect hne m hn
+    obtain ⟨s₀, hs₀, rfl⟩ := axRoles_head_reflect (hne `Nat.succ (by simp [natLitUsedNames])) hs
+    have hne' : ∀ nm ∈ natLitUsedNames m, ∀ j : Fin k, nm ≠ names j := fun nm hnm =>
+      hne nm (by cases m <;> simp [natLitUsedNames] at hnm ⊢; exact Or.inl hnm; exact hnm)
+    obtain ⟨n₀, hn₀, rfl⟩ := axRoles_litN_reflect m hne' hn
     exact ⟨.app s₀ n₀, by simp [Roles.litN, hs₀, hn₀], rfl⟩
 
 theorem axRoles_litL_reflect {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ k ℓ : Nat}
     {pre : Env.Prefix punitEnv E₀} {ρ : Roles E₀ pre} {A : Fin k → Expr ζ₀ ℓ₀ 0}
-    {names : Fin k → Name} {hinj : Function.Injective names} {hfresh : ∀ j, ρ.coord (names j) = none}
-    (hne : ∀ n ∈ stringLiteralNames, ∀ j : Fin k, n ≠ names j) :
+    {names : Fin k → Name} {hinj : Function.Injective names} {hfresh : ∀ j, ρ.coord (names j) = none} :
     ∀ (cs : List Char) {t : Expr (famAxSigs ζ₀ ℓ₀ k) ℓ 0},
+      (∀ n ∈ charListUsedNames cs, ∀ j : Fin k, n ≠ names j) →
       (axRoles ρ A names hinj hfresh k (Nat.le_refl k)).litL cs = some t →
       ∃ t₀ : Expr ζ₀ ℓ 0, ρ.litL cs = some t₀ ∧ t = t₀.map (famAxPrefix ζ₀ ℓ₀ k)
-  | [], t, h => by
+  | [], _, hne, h => by
     simp only [Roles.litL, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
     obtain ⟨nil_, hnil, ch, hch, rfl⟩ := h
-    obtain ⟨nil₀, hnil₀, rfl⟩ := axRoles_head_reflect (hne `List.nil (by simp [stringLiteralNames])) hnil
-    obtain ⟨ch₀, hch₀, rfl⟩ := axRoles_head_reflect (hne `Char (by simp [stringLiteralNames])) hch
+    obtain ⟨nil₀, hnil₀, rfl⟩ := axRoles_head_reflect (hne `List.nil (by simp [charListUsedNames])) hnil
+    obtain ⟨ch₀, hch₀, rfl⟩ := axRoles_head_reflect (hne `Char (by simp [charListUsedNames])) hch
     exact ⟨.app nil₀ ch₀, by simp [Roles.litL, hnil₀, hch₀], rfl⟩
-  | c :: cs, t, h => by
+  | c :: cs, _, hne, h => by
     simp only [Roles.litL, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
     obtain ⟨cons_, hcons, ch, hch, ofN, hofN, n, hn, tl, htl, rfl⟩ := h
-    obtain ⟨cons₀, hcons₀, rfl⟩ := axRoles_head_reflect (hne `List.cons (by simp [stringLiteralNames])) hcons
-    obtain ⟨ch₀, hch₀, rfl⟩ := axRoles_head_reflect (hne `Char (by simp [stringLiteralNames])) hch
-    obtain ⟨ofN₀, hofN₀, rfl⟩ := axRoles_head_reflect (hne `Char.ofNat (by simp [stringLiteralNames])) hofN
-    have hnat : ∀ nm ∈ natLiteralNames, ∀ j : Fin k, nm ≠ names j := fun nm hnm =>
-      hne nm (by simp [natLiteralNames, stringLiteralNames] at hnm ⊢; rcases hnm with rfl | rfl | rfl <;> simp)
-    obtain ⟨n₀, hn₀, rfl⟩ := axRoles_litN_reflect hnat c.toNat hn
-    obtain ⟨tl₀, htl₀, rfl⟩ := axRoles_litL_reflect hne cs htl
+    obtain ⟨cons₀, hcons₀, rfl⟩ := axRoles_head_reflect (hne `List.cons (by simp [charListUsedNames])) hcons
+    obtain ⟨ch₀, hch₀, rfl⟩ := axRoles_head_reflect (hne `Char (by simp [charListUsedNames])) hch
+    obtain ⟨ofN₀, hofN₀, rfl⟩ := axRoles_head_reflect (hne `Char.ofNat (by simp [charListUsedNames])) hofN
+    have hnat : ∀ nm ∈ natLitUsedNames c.toNat, ∀ j : Fin k, nm ≠ names j := fun nm hnm =>
+      hne nm (by simp [charListUsedNames, hnm])
+    have htlNe : ∀ nm ∈ charListUsedNames cs, ∀ j : Fin k, nm ≠ names j := fun nm hnm =>
+      hne nm (by simp [charListUsedNames, hnm])
+    obtain ⟨n₀, hn₀, rfl⟩ := axRoles_litN_reflect c.toNat hnat hn
+    obtain ⟨tl₀, htl₀, rfl⟩ := axRoles_litL_reflect cs htlNe htl
     exact ⟨.app (.app (.app cons₀ ch₀) (.app ofN₀ n₀)) tl₀,
       by simp [Roles.litL, hcons₀, hch₀, hofN₀, hn₀, htl₀], rfl⟩
 
 theorem axRoles_litS_reflect {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ k ℓ : Nat}
     {pre : Env.Prefix punitEnv E₀} {ρ : Roles E₀ pre} {A : Fin k → Expr ζ₀ ℓ₀ 0}
     {names : Fin k → Name} {hinj : Function.Injective names} {hfresh : ∀ j, ρ.coord (names j) = none}
-    (hne : ∀ n ∈ stringLiteralNames, ∀ j : Fin k, n ≠ names j)
     {s : String} {t : Expr (famAxSigs ζ₀ ℓ₀ k) ℓ 0}
+    (hne : ∀ n ∈ strLitUsedNames s, ∀ j : Fin k, n ≠ names j)
     (h : (axRoles ρ A names hinj hfresh k (Nat.le_refl k)).litS s = some t) :
     ∃ t₀ : Expr ζ₀ ℓ 0, ρ.litS s = some t₀ ∧ t = t₀.map (famAxPrefix ζ₀ ℓ₀ k) := by
   simp only [Roles.litS, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
   obtain ⟨ofL, hofL, l, hl, rfl⟩ := h
-  obtain ⟨ofL₀, hofL₀, rfl⟩ := axRoles_head_reflect (hne `String.ofList (by simp [stringLiteralNames])) hofL
-  obtain ⟨l₀, hl₀, rfl⟩ := axRoles_litL_reflect hne s.toList hl
+  obtain ⟨ofL₀, hofL₀, rfl⟩ := axRoles_head_reflect (hne `String.ofList (by simp [strLitUsedNames])) hofL
+  have hcl : ∀ nm ∈ charListUsedNames s.toList, ∀ j : Fin k, nm ≠ names j := fun nm hnm =>
+    hne nm (by simp [strLitUsedNames, hnm])
+  obtain ⟨l₀, hl₀, rfl⟩ := axRoles_litL_reflect s.toList hcl hl
   exact ⟨.app ofL₀ l₀, by simp [Roles.litS, hofL₀, hl₀], rfl⟩
 
 /-- **IT §4 R2 / C3 (`reads_collapse_gen`):** Any typed `Reads` derivation in `fe.expEnv` of a clean
@@ -2558,8 +2602,8 @@ theorem reads_collapse_gen (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀
     intro d n₁ m₁ n₂ m₂ Ξ₁ Ξ₂ σ τ φ₁ φ₂ e T mapE mapC _ _ _ _ _ _ hav hrd _
     cases hrd with
     | natLit hl =>
-      have hne : ∀ nm ∈ natLiteralNames, ∀ j : Fin k, nm ≠ names j := fun nm hnm j heq => hav nm hnm ⟨j, heq⟩
-      obtain ⟨t₀, ht₀, rfl⟩ := axRoles_litN_reflect hne m hl
+      have hne : ∀ nm ∈ natLitUsedNames m, ∀ j : Fin k, nm ≠ names j := fun nm hnm j heq => hav nm hnm ⟨j, heq⟩
+      obtain ⟨t₀, ht₀, rfl⟩ := axRoles_litN_reflect m hne hl
       have heq : (mapE (t₀.map (famAxPrefix P.ζ ℓ₀ k)).wkClosed).subst σ = t₀.wkClosed := by
         dsimp only [mapE]
         rw [Expr.wkClosed_eq_rename, ← axMap_rename, axMap_of_prefix, ← Expr.wkClosed_eq_rename, Expr.wkClosed_subst]
@@ -2571,7 +2615,7 @@ theorem reads_collapse_gen (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀
     intro d n₁ m₁ n₂ m₂ Ξ₁ Ξ₂ σ τ φ₁ φ₂ e T mapE mapC _ _ _ _ _ _ hav hrd _
     cases hrd with
     | strLit hl =>
-      have hne : ∀ nm ∈ stringLiteralNames, ∀ j : Fin k, nm ≠ names j := fun nm hnm j heq => hav nm hnm ⟨j, heq⟩
+      have hne : ∀ nm ∈ strLitUsedNames s, ∀ j : Fin k, nm ≠ names j := fun nm hnm j heq => hav nm hnm ⟨j, heq⟩
       obtain ⟨t₀, ht₀, rfl⟩ := axRoles_litS_reflect hne hl
       have heq : (mapE (t₀.map (famAxPrefix P.ζ ℓ₀ k)).wkClosed).subst σ = t₀.wkClosed := by
         dsimp only [mapE]
