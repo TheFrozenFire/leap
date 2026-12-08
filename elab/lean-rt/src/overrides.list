@@ -282,3 +282,10 @@ Lean.Kernel.check as KernelCheck
 Lean.runInit as RunInit
 Lean.Meta.LibrarySearch.libSearchFindDecls as LibrarySearchFindDecls
 Lean.Meta.LibrarySearch.getStarLemmas as LibrarySearchGetStarLemmas
+Lean.NameMap.insert as NameMapInsert
+Lean.NameSet.insert as NameSetInsert
+Std.DTreeMap.Internal.Impl.insert._at_.Lean.NameMap.insert.spec_0._redArg as DTreeMapImplInsertAtredArg
+Lean.Parser.SyntaxNodeKindSet.insert as SyntaxNodeKindSetInsert
+Lean.Parser.TokenMap.insert as TokenMapInsert
+Lean.Parser.TokenMap.insert._redArg as TokenMapInsertRedArg
+Lean.Parser.ParserExtension.addEntryImpl as ParserExtensionAddEntryImpl

@@ -28872,6 +28872,585 @@ impl Obj<EffectiveImport> {
     pub fn into_mut(self) -> EffectiveImportMut { EffectiveImportMut(self.unshared_obj()) }
 }
 
+/// `Lean.Parser.ParserExtension.State`
+pub enum ParserExtensionState {}
+
+impl Shape for ParserExtensionState {
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 3, size } if size >= 32 => { todo.push::<DataTrie<Str>>(o, 0); todo.push::<PersistentHashMap<Name, Any>>(o, 1); todo.push::<PersistentHashMap<Name, ParserCategory>>(o, 2); Ok(()) }
+            c => Err(format!("a Lean.Parser.ParserExtension.State: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, ParserExtensionState> {
+    /// `tokens : Lean.Parser.TokenTable`
+    #[inline(always)]
+    pub fn tokens(self) -> Ref<'a, DataTrie<Str>> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `kinds : Lean.Parser.SyntaxNodeKindSet`
+    #[inline(always)]
+    pub fn kinds(self) -> Ref<'a, PersistentHashMap<Name, Any>> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `categories : Lean.Parser.ParserCategories`
+    #[inline(always)]
+    pub fn categories(self) -> Ref<'a, PersistentHashMap<Name, ParserCategory>> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<ParserExtensionState> {
+    /// `Lean.Parser.ParserExtension.State.mk`
+    pub fn new(tokens: Obj<DataTrie<Str>>, kinds: Obj<PersistentHashMap<Name, Any>>, categories: Obj<PersistentHashMap<Name, ParserCategory>>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [tokens.erase(), kinds.erase(), categories.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Parser.ParserExtension.State.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct ParserExtensionStateMut(Obj<ParserExtensionState>);
+
+impl ParserExtensionStateMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ParserExtensionState> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ParserExtensionState> { self.0 }
+    /// `tokens : Lean.Parser.TokenTable`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_tokens(&mut self, v: Obj<DataTrie<Str>>) -> Obj<DataTrie<Str>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `tokens : Lean.Parser.TokenTable`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_tokens(&mut self, f: impl FnOnce(Obj<DataTrie<Str>>) -> Obj<DataTrie<Str>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `tokens : Lean.Parser.TokenTable`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_tokens<E>(mut self, f: impl FnOnce(Obj<DataTrie<Str>>) -> Result<Obj<DataTrie<Str>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_tokens(&mut self, v: Obj<DataTrie<Str>>) { self.0.set_field(0, v.erase()) }
+    /// `kinds : Lean.Parser.SyntaxNodeKindSet`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_kinds(&mut self, v: Obj<PersistentHashMap<Name, Any>>) -> Obj<PersistentHashMap<Name, Any>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `kinds : Lean.Parser.SyntaxNodeKindSet`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_kinds(&mut self, f: impl FnOnce(Obj<PersistentHashMap<Name, Any>>) -> Obj<PersistentHashMap<Name, Any>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `kinds : Lean.Parser.SyntaxNodeKindSet`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_kinds<E>(mut self, f: impl FnOnce(Obj<PersistentHashMap<Name, Any>>) -> Result<Obj<PersistentHashMap<Name, Any>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_kinds(&mut self, v: Obj<PersistentHashMap<Name, Any>>) { self.0.set_field(1, v.erase()) }
+    /// `categories : Lean.Parser.ParserCategories`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_categories(&mut self, v: Obj<PersistentHashMap<Name, ParserCategory>>) -> Obj<PersistentHashMap<Name, ParserCategory>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `categories : Lean.Parser.ParserCategories`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_categories(&mut self, f: impl FnOnce(Obj<PersistentHashMap<Name, ParserCategory>>) -> Obj<PersistentHashMap<Name, ParserCategory>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `categories : Lean.Parser.ParserCategories`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_categories<E>(mut self, f: impl FnOnce(Obj<PersistentHashMap<Name, ParserCategory>>) -> Result<Obj<PersistentHashMap<Name, ParserCategory>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_categories(&mut self, v: Obj<PersistentHashMap<Name, ParserCategory>>) { self.0.set_field(2, v.erase()) }
+}
+
+impl Obj<ParserExtensionState> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> ParserExtensionStateMut { ParserExtensionStateMut(self.unshared_obj()) }
+}
+
+/// `Lean.Parser.ParserExtension.Entry`
+pub enum ParserExtensionEntry {}
+
+impl Shape for ParserExtensionEntry {
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 1, size } if size >= 16 => { todo.push::<Str>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 1, objs: 1, size } if size >= 16 => { todo.push::<Name>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 2, objs: 2, size } if size >= 25 => { todo.push::<Name>(o, 0); todo.push::<Name>(o, 1); Ok(()) }
+            Ctor::Heap { tag: 3, objs: 4, size } if size >= 41 => { todo.push::<Name>(o, 0); todo.push::<Name>(o, 1); todo.push::<Any>(o, 2); todo.push::<Nat>(o, 3); Ok(()) }
+            c => Err(format!("a Lean.Parser.ParserExtension.Entry: {c}")),
+        }
+    }
+}
+
+/// A `Lean.Parser.ParserExtension.Entry` by its constructor.
+pub enum ParserExtensionEntryView<'a> {
+    Token(ParserExtensionEntryToken<'a>),
+    Kind(ParserExtensionEntryKind<'a>),
+    Category(ParserExtensionEntryCategory<'a>),
+    Parser(ParserExtensionEntryParser<'a>),
+}
+
+impl<'a> Clone for ParserExtensionEntryView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for ParserExtensionEntryView<'a> {}
+
+/// A `Lean.Parser.ParserExtension.Entry.token`.
+pub struct ParserExtensionEntryToken<'a>(Ref<'a, ParserExtensionEntry>);
+
+impl<'a> Clone for ParserExtensionEntryToken<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for ParserExtensionEntryToken<'a> {}
+
+impl<'a> ParserExtensionEntryToken<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, ParserExtensionEntry> { self.0 }
+    /// `val : Lean.Parser.Token`
+    #[inline(always)]
+    pub fn val(self) -> Ref<'a, Str> { unsafe { self.0.obj_field(0, 1, 0) } }
+}
+
+/// A `Lean.Parser.ParserExtension.Entry.kind`.
+pub struct ParserExtensionEntryKind<'a>(Ref<'a, ParserExtensionEntry>);
+
+impl<'a> Clone for ParserExtensionEntryKind<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for ParserExtensionEntryKind<'a> {}
+
+impl<'a> ParserExtensionEntryKind<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, ParserExtensionEntry> { self.0 }
+    /// `val : Lean.SyntaxNodeKind`
+    #[inline(always)]
+    pub fn val(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(1, 1, 0) } }
+}
+
+/// A `Lean.Parser.ParserExtension.Entry.category`.
+pub struct ParserExtensionEntryCategory<'a>(Ref<'a, ParserExtensionEntry>);
+
+impl<'a> Clone for ParserExtensionEntryCategory<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for ParserExtensionEntryCategory<'a> {}
+
+impl<'a> ParserExtensionEntryCategory<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, ParserExtensionEntry> { self.0 }
+    /// `cat_name : Lean.Name`
+    #[inline(always)]
+    pub fn cat_name(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(2, 2, 0) } }
+    /// `decl_name : Lean.Name`
+    #[inline(always)]
+    pub fn decl_name(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(2, 2, 1) } }
+    /// `behavior : Lean.Parser.LeadingIdentBehavior`
+    #[inline(always)]
+    pub fn behavior(self) -> u8 { self.0.scalar_at(2, 2, 2, 0) }
+}
+
+/// A `Lean.Parser.ParserExtension.Entry.parser`.
+pub struct ParserExtensionEntryParser<'a>(Ref<'a, ParserExtensionEntry>);
+
+impl<'a> Clone for ParserExtensionEntryParser<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for ParserExtensionEntryParser<'a> {}
+
+impl<'a> ParserExtensionEntryParser<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, ParserExtensionEntry> { self.0 }
+    /// `cat_name : Lean.Name`
+    #[inline(always)]
+    pub fn cat_name(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(3, 4, 0) } }
+    /// `decl_name : Lean.Name`
+    #[inline(always)]
+    pub fn decl_name(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(3, 4, 1) } }
+    /// `leading : Bool`
+    #[inline(always)]
+    pub fn leading(self) -> bool { self.0.scalar_at(3, 4, 4, 0) }
+    /// `p : Lean.Parser.Parser`
+    #[inline(always)]
+    pub fn p(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(3, 4, 2) } }
+    /// `prio : Nat`
+    #[inline(always)]
+    pub fn prio(self) -> Ref<'a, Nat> { unsafe { self.0.obj_field(3, 4, 3) } }
+}
+
+impl<'a> Ref<'a, ParserExtensionEntry> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> ParserExtensionEntryView<'a> {
+        match self.obj_tag() {
+            0 => ParserExtensionEntryView::Token(ParserExtensionEntryToken(self)),
+            1 => ParserExtensionEntryView::Kind(ParserExtensionEntryKind(self)),
+            2 => ParserExtensionEntryView::Category(ParserExtensionEntryCategory(self)),
+            3 => ParserExtensionEntryView::Parser(ParserExtensionEntryParser(self)),
+            t => unreachable!("a Lean.Parser.ParserExtension.Entry of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<ParserExtensionEntry> {
+    /// `Lean.Parser.ParserExtension.Entry.token`
+    pub fn token(val: Obj<Str>) -> Self {
+        let mut o = Obj::ctor::<1>(0, [val.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Parser.ParserExtension.Entry.kind`
+    pub fn kind(val: Obj<Name>) -> Self {
+        let mut o = Obj::ctor::<1>(1, [val.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Parser.ParserExtension.Entry.category`
+    pub fn category(cat_name: Obj<Name>, decl_name: Obj<Name>, behavior: u8) -> Self {
+        let mut o = Obj::ctor::<2>(2, [cat_name.erase(), decl_name.erase()], 1);
+        o.set_scalar_field(2, 0, behavior);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Parser.ParserExtension.Entry.parser`
+    pub fn parser(cat_name: Obj<Name>, decl_name: Obj<Name>, leading: bool, p: Obj<Any>, prio: Obj<Nat>) -> Self {
+        let mut o = Obj::ctor::<4>(3, [cat_name.erase(), decl_name.erase(), p.erase(), prio.erase()], 1);
+        o.set_scalar_field(4, 0, leading);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Parser.ParserExtension.Entry`, owned and exclusive, by its constructor.
+pub enum ParserExtensionEntryMut {
+    Token(ParserExtensionEntryTokenMut),
+    Kind(ParserExtensionEntryKindMut),
+    Category(ParserExtensionEntryCategoryMut),
+    Parser(ParserExtensionEntryParserMut),
+}
+
+/// A `Lean.Parser.ParserExtension.Entry.token`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct ParserExtensionEntryTokenMut(Obj<ParserExtensionEntry>);
+
+impl ParserExtensionEntryTokenMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ParserExtensionEntry> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ParserExtensionEntry> { self.0 }
+    /// `val : Lean.Parser.Token`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_val(&mut self, v: Obj<Str>) -> Obj<Str> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `val : Lean.Parser.Token`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_val(&mut self, f: impl FnOnce(Obj<Str>) -> Obj<Str>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `val : Lean.Parser.Token`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_val<E>(mut self, f: impl FnOnce(Obj<Str>) -> Result<Obj<Str>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_val(&mut self, v: Obj<Str>) { self.0.set_field(0, v.erase()) }
+}
+
+/// A `Lean.Parser.ParserExtension.Entry.kind`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct ParserExtensionEntryKindMut(Obj<ParserExtensionEntry>);
+
+impl ParserExtensionEntryKindMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ParserExtensionEntry> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ParserExtensionEntry> { self.0 }
+    /// `val : Lean.SyntaxNodeKind`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_val(&mut self, v: Obj<Name>) -> Obj<Name> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `val : Lean.SyntaxNodeKind`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_val(&mut self, f: impl FnOnce(Obj<Name>) -> Obj<Name>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `val : Lean.SyntaxNodeKind`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_val<E>(mut self, f: impl FnOnce(Obj<Name>) -> Result<Obj<Name>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_val(&mut self, v: Obj<Name>) { self.0.set_field(0, v.erase()) }
+}
+
+/// A `Lean.Parser.ParserExtension.Entry.category`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct ParserExtensionEntryCategoryMut(Obj<ParserExtensionEntry>);
+
+impl ParserExtensionEntryCategoryMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ParserExtensionEntry> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ParserExtensionEntry> { self.0 }
+    /// `cat_name : Lean.Name`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_cat_name(&mut self, v: Obj<Name>) -> Obj<Name> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `cat_name : Lean.Name`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_cat_name(&mut self, f: impl FnOnce(Obj<Name>) -> Obj<Name>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `cat_name : Lean.Name`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_cat_name<E>(mut self, f: impl FnOnce(Obj<Name>) -> Result<Obj<Name>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_cat_name(&mut self, v: Obj<Name>) { self.0.set_field(0, v.erase()) }
+    /// `decl_name : Lean.Name`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_decl_name(&mut self, v: Obj<Name>) -> Obj<Name> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `decl_name : Lean.Name`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_decl_name(&mut self, f: impl FnOnce(Obj<Name>) -> Obj<Name>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `decl_name : Lean.Name`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_decl_name<E>(mut self, f: impl FnOnce(Obj<Name>) -> Result<Obj<Name>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_decl_name(&mut self, v: Obj<Name>) { self.0.set_field(1, v.erase()) }
+    #[inline(always)]
+    pub fn set_behavior(&mut self, v: u8) { self.0.set_scalar_at(2, 0, v) }
+}
+
+/// A `Lean.Parser.ParserExtension.Entry.parser`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct ParserExtensionEntryParserMut(Obj<ParserExtensionEntry>);
+
+impl ParserExtensionEntryParserMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ParserExtensionEntry> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ParserExtensionEntry> { self.0 }
+    /// `cat_name : Lean.Name`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_cat_name(&mut self, v: Obj<Name>) -> Obj<Name> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `cat_name : Lean.Name`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_cat_name(&mut self, f: impl FnOnce(Obj<Name>) -> Obj<Name>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `cat_name : Lean.Name`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_cat_name<E>(mut self, f: impl FnOnce(Obj<Name>) -> Result<Obj<Name>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_cat_name(&mut self, v: Obj<Name>) { self.0.set_field(0, v.erase()) }
+    /// `decl_name : Lean.Name`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_decl_name(&mut self, v: Obj<Name>) -> Obj<Name> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `decl_name : Lean.Name`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_decl_name(&mut self, f: impl FnOnce(Obj<Name>) -> Obj<Name>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `decl_name : Lean.Name`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_decl_name<E>(mut self, f: impl FnOnce(Obj<Name>) -> Result<Obj<Name>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_decl_name(&mut self, v: Obj<Name>) { self.0.set_field(1, v.erase()) }
+    #[inline(always)]
+    pub fn set_leading(&mut self, v: bool) { self.0.set_scalar_at(4, 0, v) }
+    /// `p : Lean.Parser.Parser`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_p(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `p : Lean.Parser.Parser`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_p(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `p : Lean.Parser.Parser`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_p<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_p(&mut self, v: Obj<Any>) { self.0.set_field(2, v.erase()) }
+    /// `prio : Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_prio(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(3, v.erase()).cast() } }
+    /// `prio : Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_prio(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(3, |old| f(old.cast()).erase()) } }
+    /// `prio : Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_prio<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(3, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_prio(&mut self, v: Obj<Nat>) { self.0.set_field(3, v.erase()) }
+}
+
+impl Obj<ParserExtensionEntry> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> ParserExtensionEntryMut {
+        match self.borrow().obj_tag() {
+            0 => ParserExtensionEntryMut::Token(ParserExtensionEntryTokenMut(self.unshared_obj())),
+            1 => ParserExtensionEntryMut::Kind(ParserExtensionEntryKindMut(self.unshared_obj())),
+            2 => ParserExtensionEntryMut::Category(ParserExtensionEntryCategoryMut(self.unshared_obj())),
+            3 => ParserExtensionEntryMut::Parser(ParserExtensionEntryParserMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Parser.ParserExtension.Entry of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Parser.ParserCategory`
+pub enum ParserCategory {}
+
+impl Shape for ParserCategory {
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 3, size } if size >= 33 => { todo.push::<Name>(o, 0); todo.push::<PersistentHashMap<Name, Any>>(o, 1); todo.push::<PrattParsingTables>(o, 2); Ok(()) }
+            c => Err(format!("a Lean.Parser.ParserCategory: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, ParserCategory> {
+    /// `decl_name : Lean.Name`
+    #[inline(always)]
+    pub fn decl_name(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `kinds : Lean.Parser.SyntaxNodeKindSet`
+    #[inline(always)]
+    pub fn kinds(self) -> Ref<'a, PersistentHashMap<Name, Any>> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `tables : Lean.Parser.PrattParsingTables`
+    #[inline(always)]
+    pub fn tables(self) -> Ref<'a, PrattParsingTables> { unsafe { self.obj_field(0, 3, 2) } }
+    /// `behavior : Lean.Parser.LeadingIdentBehavior`
+    #[inline(always)]
+    pub fn behavior(self) -> u8 { self.scalar_at(0, 3, 3, 0) }
+}
+
+impl Obj<ParserCategory> {
+    /// `Lean.Parser.ParserCategory.mk`
+    pub fn new(decl_name: Obj<Name>, kinds: Obj<PersistentHashMap<Name, Any>>, tables: Obj<PrattParsingTables>, behavior: u8) -> Self {
+        let mut o = Obj::ctor::<3>(0, [decl_name.erase(), kinds.erase(), tables.erase()], 1);
+        o.set_scalar_field(3, 0, behavior);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Parser.ParserCategory.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct ParserCategoryMut(Obj<ParserCategory>);
+
+impl ParserCategoryMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ParserCategory> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ParserCategory> { self.0 }
+    /// `decl_name : Lean.Name`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_decl_name(&mut self, v: Obj<Name>) -> Obj<Name> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `decl_name : Lean.Name`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_decl_name(&mut self, f: impl FnOnce(Obj<Name>) -> Obj<Name>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `decl_name : Lean.Name`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_decl_name<E>(mut self, f: impl FnOnce(Obj<Name>) -> Result<Obj<Name>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_decl_name(&mut self, v: Obj<Name>) { self.0.set_field(0, v.erase()) }
+    /// `kinds : Lean.Parser.SyntaxNodeKindSet`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_kinds(&mut self, v: Obj<PersistentHashMap<Name, Any>>) -> Obj<PersistentHashMap<Name, Any>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `kinds : Lean.Parser.SyntaxNodeKindSet`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_kinds(&mut self, f: impl FnOnce(Obj<PersistentHashMap<Name, Any>>) -> Obj<PersistentHashMap<Name, Any>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `kinds : Lean.Parser.SyntaxNodeKindSet`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_kinds<E>(mut self, f: impl FnOnce(Obj<PersistentHashMap<Name, Any>>) -> Result<Obj<PersistentHashMap<Name, Any>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_kinds(&mut self, v: Obj<PersistentHashMap<Name, Any>>) { self.0.set_field(1, v.erase()) }
+    /// `tables : Lean.Parser.PrattParsingTables`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_tables(&mut self, v: Obj<PrattParsingTables>) -> Obj<PrattParsingTables> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `tables : Lean.Parser.PrattParsingTables`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_tables(&mut self, f: impl FnOnce(Obj<PrattParsingTables>) -> Obj<PrattParsingTables>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `tables : Lean.Parser.PrattParsingTables`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_tables<E>(mut self, f: impl FnOnce(Obj<PrattParsingTables>) -> Result<Obj<PrattParsingTables>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_tables(&mut self, v: Obj<PrattParsingTables>) { self.0.set_field(2, v.erase()) }
+    #[inline(always)]
+    pub fn set_behavior(&mut self, v: u8) { self.0.set_scalar_at(3, 0, v) }
+}
+
+impl Obj<ParserCategory> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> ParserCategoryMut { ParserCategoryMut(self.unshared_obj()) }
+}
+
+/// `Lean.Parser.PrattParsingTables`
+pub enum PrattParsingTables {}
+
+impl Shape for PrattParsingTables {
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 4, size } if size >= 40 => { todo.push::<TreeImpl<Name, List<Prod<Any, Nat>>>>(o, 0); todo.push::<List<Prod<Any, Nat>>>(o, 1); todo.push::<TreeImpl<Name, List<Prod<Any, Nat>>>>(o, 2); todo.push::<List<Prod<Any, Nat>>>(o, 3); Ok(()) }
+            c => Err(format!("a Lean.Parser.PrattParsingTables: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, PrattParsingTables> {
+    /// `leading_table : Lean.Parser.TokenMap (Prod Lean.Parser.Parser Nat)`
+    #[inline(always)]
+    pub fn leading_table(self) -> Ref<'a, TreeImpl<Name, List<Prod<Any, Nat>>>> { unsafe { self.obj_field(0, 4, 0) } }
+    /// `leading_parsers : List (Prod Lean.Parser.Parser Nat)`
+    #[inline(always)]
+    pub fn leading_parsers(self) -> Ref<'a, List<Prod<Any, Nat>>> { unsafe { self.obj_field(0, 4, 1) } }
+    /// `trailing_table : Lean.Parser.TokenMap (Prod Lean.Parser.Parser Nat)`
+    #[inline(always)]
+    pub fn trailing_table(self) -> Ref<'a, TreeImpl<Name, List<Prod<Any, Nat>>>> { unsafe { self.obj_field(0, 4, 2) } }
+    /// `trailing_parsers : List (Prod Lean.Parser.Parser Nat)`
+    #[inline(always)]
+    pub fn trailing_parsers(self) -> Ref<'a, List<Prod<Any, Nat>>> { unsafe { self.obj_field(0, 4, 3) } }
+}
+
+impl Obj<PrattParsingTables> {
+    /// `Lean.Parser.PrattParsingTables.mk`
+    pub fn new(leading_table: Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>, leading_parsers: Obj<List<Prod<Any, Nat>>>, trailing_table: Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>, trailing_parsers: Obj<List<Prod<Any, Nat>>>) -> Self {
+        let mut o = Obj::ctor::<4>(0, [leading_table.erase(), leading_parsers.erase(), trailing_table.erase(), trailing_parsers.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Parser.PrattParsingTables.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct PrattParsingTablesMut(Obj<PrattParsingTables>);
+
+impl PrattParsingTablesMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, PrattParsingTables> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<PrattParsingTables> { self.0 }
+    /// `leading_table : Lean.Parser.TokenMap (Prod Lean.Parser.Parser Nat)`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_leading_table(&mut self, v: Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>) -> Obj<TreeImpl<Name, List<Prod<Any, Nat>>>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `leading_table : Lean.Parser.TokenMap (Prod Lean.Parser.Parser Nat)`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_leading_table(&mut self, f: impl FnOnce(Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>) -> Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `leading_table : Lean.Parser.TokenMap (Prod Lean.Parser.Parser Nat)`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_leading_table<E>(mut self, f: impl FnOnce(Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>) -> Result<Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_leading_table(&mut self, v: Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>) { self.0.set_field(0, v.erase()) }
+    /// `leading_parsers : List (Prod Lean.Parser.Parser Nat)`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_leading_parsers(&mut self, v: Obj<List<Prod<Any, Nat>>>) -> Obj<List<Prod<Any, Nat>>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `leading_parsers : List (Prod Lean.Parser.Parser Nat)`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_leading_parsers(&mut self, f: impl FnOnce(Obj<List<Prod<Any, Nat>>>) -> Obj<List<Prod<Any, Nat>>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `leading_parsers : List (Prod Lean.Parser.Parser Nat)`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_leading_parsers<E>(mut self, f: impl FnOnce(Obj<List<Prod<Any, Nat>>>) -> Result<Obj<List<Prod<Any, Nat>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_leading_parsers(&mut self, v: Obj<List<Prod<Any, Nat>>>) { self.0.set_field(1, v.erase()) }
+    /// `trailing_table : Lean.Parser.TokenMap (Prod Lean.Parser.Parser Nat)`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_trailing_table(&mut self, v: Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>) -> Obj<TreeImpl<Name, List<Prod<Any, Nat>>>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `trailing_table : Lean.Parser.TokenMap (Prod Lean.Parser.Parser Nat)`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_trailing_table(&mut self, f: impl FnOnce(Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>) -> Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `trailing_table : Lean.Parser.TokenMap (Prod Lean.Parser.Parser Nat)`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_trailing_table<E>(mut self, f: impl FnOnce(Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>) -> Result<Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_trailing_table(&mut self, v: Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>) { self.0.set_field(2, v.erase()) }
+    /// `trailing_parsers : List (Prod Lean.Parser.Parser Nat)`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_trailing_parsers(&mut self, v: Obj<List<Prod<Any, Nat>>>) -> Obj<List<Prod<Any, Nat>>> { unsafe { self.0.replace_field(3, v.erase()).cast() } }
+    /// `trailing_parsers : List (Prod Lean.Parser.Parser Nat)`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_trailing_parsers(&mut self, f: impl FnOnce(Obj<List<Prod<Any, Nat>>>) -> Obj<List<Prod<Any, Nat>>>) { unsafe { self.0.update_field(3, |old| f(old.cast()).erase()) } }
+    /// `trailing_parsers : List (Prod Lean.Parser.Parser Nat)`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_trailing_parsers<E>(mut self, f: impl FnOnce(Obj<List<Prod<Any, Nat>>>) -> Result<Obj<List<Prod<Any, Nat>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(3, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_trailing_parsers(&mut self, v: Obj<List<Prod<Any, Nat>>>) { self.0.set_field(3, v.erase()) }
+}
+
+impl Obj<PrattParsingTables> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> PrattParsingTablesMut { PrattParsingTablesMut(self.unshared_obj()) }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -29279,4 +29858,11 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Meta.LazyDiscrTree.ImportFailure.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
     Layout { name: "Lean.Meta.LazyDiscrTree.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Lean.EffectiveImport.mk", cidx: 0, size: 1, usize: 0, ssize: 2 },
+    Layout { name: "Lean.Parser.ParserExtension.State.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Parser.ParserExtension.Entry.token", cidx: 0, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Parser.ParserExtension.Entry.kind", cidx: 1, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Parser.ParserExtension.Entry.category", cidx: 2, size: 2, usize: 0, ssize: 1 },
+    Layout { name: "Lean.Parser.ParserExtension.Entry.parser", cidx: 3, size: 4, usize: 0, ssize: 1 },
+    Layout { name: "Lean.Parser.ParserCategory.mk", cidx: 0, size: 3, usize: 0, ssize: 1 },
+    Layout { name: "Lean.Parser.PrattParsingTables.mk", cidx: 0, size: 4, usize: 0, ssize: 0 },
 ];

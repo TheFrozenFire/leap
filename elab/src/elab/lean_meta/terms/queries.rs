@@ -3,7 +3,7 @@
 use super::*;
 use lean_rt::typed::Erased;
 use lean_rt::view::{Array, Bool, IoResult, Prod, StRef};
-use lean_rt::views::{AssocListView, TreeImpl, TreeImplView};
+use lean_rt::views::{AssocListView, TreeImpl, TreeImplMut, TreeImplView};
 
 /// The value of `key` in a `NameMap` or `NameSet` (the same size-balanced tree in `Name.quickCmp` order), borrowed
 /// from the tree.
@@ -49,6 +49,420 @@ lean_rt::prim! {
     /// `NameMap.contains`'s tree lookup.
     fn name_tree_contains[C: Core](_rt: H<C>) for lean_rt::overrides::DTreeMapImplContainsAtredArg => (key, tree) -> bool {
         Ok(name_tree_value(tree, key).is_some())
+    }
+}
+
+const TREE_DELTA: usize = 3;
+const TREE_RATIO: usize = 2;
+
+#[inline(always)]
+fn tree_leaf<V>() -> Obj<TreeImpl<lean::Name, V>> {
+    Obj::<TreeImpl<lean::Name, V>>::leaf()
+}
+
+#[inline(always)]
+fn tree_size<V>(t: Ref<'_, TreeImpl<lean::Name, V>>) -> Option<usize> {
+    match t.view() {
+        TreeImplView::Leaf => Some(0),
+        TreeImplView::Inner(n) => n.size().to_machine(),
+    }
+}
+
+#[inline(always)]
+fn tree_inner<V>(
+    sz: usize,
+    k: Obj<lean::Name>,
+    v: Obj<V>,
+    l: Obj<TreeImpl<lean::Name, V>>,
+    r: Obj<TreeImpl<lean::Name, V>>,
+) -> Obj<TreeImpl<lean::Name, V>> {
+    Obj::<TreeImpl<lean::Name, V>>::inner(Obj::small(sz), k, v, l, r)
+}
+
+#[inline(always)]
+fn mut_inner<V>(m: &lean_rt::views::TreeImplInnerMut<lean::Name, V>) -> lean_rt::views::TreeImplInner<'_, lean::Name, V> {
+    let TreeImplView::Inner(n) = m.get().view() else { unreachable!() };
+    n
+}
+
+#[inline]
+fn unpack_tree_inner<V>(
+    t: Obj<TreeImpl<lean::Name, V>>,
+) -> Option<(usize, Obj<lean::Name>, Obj<V>, Obj<TreeImpl<lean::Name, V>>, Obj<TreeImpl<lean::Name, V>>)> {
+    if matches!(t.borrow().view(), TreeImplView::Leaf) {
+        return None;
+    }
+    if t.is_exclusive() {
+        let TreeImplMut::Inner(mut m) = t.into_mut() else { unreachable!() };
+        let sz = mut_inner(&m).size().to_machine()?;
+        let k = m.replace_k(Obj::<lean::Name>::anonymous_impl());
+        let v = mut_inner(&m).v().to_owned();
+        let l = m.replace_l(tree_leaf());
+        let r = m.replace_r(tree_leaf());
+        Some((sz, k, v, l, r))
+    } else {
+        let TreeImplView::Inner(n) = t.borrow().view() else { unreachable!() };
+        let sz = n.size().to_machine()?;
+        Some((sz, n.k().to_owned(), n.v().to_owned(), n.l().to_owned(), n.r().to_owned()))
+    }
+}
+
+#[inline]
+fn is_leaf_children<V>(t: Ref<'_, TreeImpl<lean::Name, V>>) -> bool {
+    let TreeImplView::Inner(n) = t.view() else { return false };
+    matches!(n.l().view(), TreeImplView::Leaf) && matches!(n.r().view(), TreeImplView::Leaf)
+}
+
+/// Lean's `Std.DTreeMap.Internal.Impl.balanceL!` (`delta = 3`, `ratio = 2`).
+fn balance_l<V>(
+    k: Obj<lean::Name>,
+    v: Obj<V>,
+    l: Obj<TreeImpl<lean::Name, V>>,
+    r: Obj<TreeImpl<lean::Name, V>>,
+) -> Option<Obj<TreeImpl<lean::Name, V>>> {
+    let rs = tree_size(r.borrow())?;
+    let ls = tree_size(l.borrow())?;
+    if rs == 0 {
+        if ls == 0 {
+            return Some(tree_inner(1, k, v, tree_leaf(), tree_leaf()));
+        }
+        if is_leaf_children(l.borrow()) {
+            return Some(tree_inner(2, k, v, l, tree_leaf()));
+        }
+        let (_, lk, lv, ll, lr) = unpack_tree_inner(l)?;
+        let lls = tree_size(ll.borrow())?;
+        let lrs = tree_size(lr.borrow())?;
+        if lls == 0 {
+            let (_, lrk, lrv, _, _) = unpack_tree_inner(lr)?;
+            return Some(tree_inner(
+                3,
+                lrk,
+                lrv,
+                tree_inner(1, lk, lv, tree_leaf(), tree_leaf()),
+                tree_inner(1, k, v, tree_leaf(), tree_leaf()),
+            ));
+        }
+        if lrs == 0 {
+            return Some(tree_inner(3, lk, lv, ll, tree_inner(1, k, v, tree_leaf(), tree_leaf())));
+        }
+        return Some(tree_inner(1 + ls, lk, lv, ll, tree_inner(1 + lrs, k, v, lr, tree_leaf())));
+    }
+    if ls == 0 {
+        return Some(tree_inner(1 + rs, k, v, tree_leaf(), r));
+    }
+    if ls > TREE_DELTA * rs {
+        let (_, lk, lv, ll, lr) = unpack_tree_inner(l)?;
+        let lls = tree_size(ll.borrow())?;
+        let lrs = tree_size(lr.borrow())?;
+        if lls == 0 || lrs == 0 {
+            return None;
+        }
+        if lrs < TREE_RATIO * lls {
+            return Some(tree_inner(1 + ls + rs, lk, lv, ll, tree_inner(1 + rs + lrs, k, v, lr, r)));
+        }
+        let (_, lrk, lrv, lrl, lrr) = unpack_tree_inner(lr)?;
+        let lrls = tree_size(lrl.borrow())?;
+        let lrrs = tree_size(lrr.borrow())?;
+        return Some(tree_inner(
+            1 + ls + rs,
+            lrk,
+            lrv,
+            tree_inner(1 + lls + lrls, lk, lv, ll, lrl),
+            tree_inner(1 + rs + lrrs, k, v, lrr, r),
+        ));
+    }
+    Some(tree_inner(1 + ls + rs, k, v, l, r))
+}
+
+/// Lean's `Std.DTreeMap.Internal.Impl.balanceR!` (`delta = 3`, `ratio = 2`).
+fn balance_r<V>(
+    k: Obj<lean::Name>,
+    v: Obj<V>,
+    l: Obj<TreeImpl<lean::Name, V>>,
+    r: Obj<TreeImpl<lean::Name, V>>,
+) -> Option<Obj<TreeImpl<lean::Name, V>>> {
+    let ls = tree_size(l.borrow())?;
+    let rs = tree_size(r.borrow())?;
+    if ls == 0 {
+        if rs == 0 {
+            return Some(tree_inner(1, k, v, tree_leaf(), tree_leaf()));
+        }
+        if is_leaf_children(r.borrow()) {
+            return Some(tree_inner(2, k, v, tree_leaf(), r));
+        }
+        let (_, rk, rv, rl, rr) = unpack_tree_inner(r)?;
+        let rls = tree_size(rl.borrow())?;
+        let rrs = tree_size(rr.borrow())?;
+        if rls == 0 {
+            return Some(tree_inner(3, rk, rv, tree_inner(1, k, v, tree_leaf(), tree_leaf()), rr));
+        }
+        if rrs == 0 {
+            let (_, rlk, rlv, _, _) = unpack_tree_inner(rl)?;
+            return Some(tree_inner(
+                3,
+                rlk,
+                rlv,
+                tree_inner(1, k, v, tree_leaf(), tree_leaf()),
+                tree_inner(1, rk, rv, tree_leaf(), tree_leaf()),
+            ));
+        }
+        return Some(tree_inner(1 + rs, rk, rv, tree_inner(1 + rls, k, v, tree_leaf(), rl), rr));
+    }
+    if rs == 0 {
+        return Some(tree_inner(1 + ls, k, v, l, tree_leaf()));
+    }
+    if rs > TREE_DELTA * ls {
+        let (_, rk, rv, rl, rr) = unpack_tree_inner(r)?;
+        let rls = tree_size(rl.borrow())?;
+        let rrs = tree_size(rr.borrow())?;
+        if rls == 0 || rrs == 0 {
+            return None;
+        }
+        if rls < TREE_RATIO * rrs {
+            return Some(tree_inner(1 + ls + rs, rk, rv, tree_inner(1 + ls + rls, k, v, l, rl), rr));
+        }
+        let (_, rlk, rlv, rll, rlr) = unpack_tree_inner(rl)?;
+        let rlls = tree_size(rll.borrow())?;
+        let rlrs = tree_size(rlr.borrow())?;
+        return Some(tree_inner(
+            1 + ls + rs,
+            rlk,
+            rlv,
+            tree_inner(1 + ls + rlls, k, v, l, rll),
+            tree_inner(1 + rrs + rlrs, rk, rv, rlr, rr),
+        ));
+    }
+    Some(tree_inner(1 + ls + rs, k, v, l, r))
+}
+
+fn name_tree_upsert_rec<V, A>(
+    tree: Obj<TreeImpl<lean::Name, V>>,
+    k: Obj<lean::Name>,
+    arg: A,
+    on_new: fn(A) -> Obj<V>,
+    on_existing: fn(A, Obj<V>) -> Obj<V>,
+) -> Option<(Obj<TreeImpl<lean::Name, V>>, bool)> {
+    match tree.into_mut() {
+        TreeImplMut::Leaf => Some((tree_inner(1, k, on_new(arg), tree_leaf(), tree_leaf()), true)),
+        TreeImplMut::Inner(mut m) => {
+            let ord = k.borrow().quick_cmp(mut_inner(&m).k());
+            match ord {
+                std::cmp::Ordering::Equal => {
+                    m.set_k(k);
+                    m.update_v(|old| on_existing(arg, old));
+                    Some((m.into_obj(), false))
+                }
+                std::cmp::Ordering::Less => {
+                    let l = m.replace_l(tree_leaf());
+                    let (l2, grew) = name_tree_upsert_rec(l, k, arg, on_new, on_existing)?;
+                    if !grew {
+                        m.set_l(l2);
+                        return Some((m.into_obj(), false));
+                    }
+                    let ls2 = tree_size(l2.borrow())?;
+                    let rs = tree_size(mut_inner(&m).r())?;
+                    if (rs > 0 && ls2 <= TREE_DELTA * rs) || (rs == 0 && ls2 == 1) {
+                        m.set_l(l2);
+                        m.set_size(Obj::small(1 + ls2 + rs));
+                        return Some((m.into_obj(), true));
+                    }
+                    let nk = m.replace_k(Obj::<lean::Name>::anonymous_impl());
+                    let nv = mut_inner(&m).v().to_owned();
+                    let r = m.replace_r(tree_leaf());
+                    drop(m);
+                    Some((balance_l(nk, nv, l2, r)?, true))
+                }
+                std::cmp::Ordering::Greater => {
+                    let r = m.replace_r(tree_leaf());
+                    let (r2, grew) = name_tree_upsert_rec(r, k, arg, on_new, on_existing)?;
+                    if !grew {
+                        m.set_r(r2);
+                        return Some((m.into_obj(), false));
+                    }
+                    let ls = tree_size(mut_inner(&m).l())?;
+                    let rs2 = tree_size(r2.borrow())?;
+                    if (ls > 0 && rs2 <= TREE_DELTA * ls) || (ls == 0 && rs2 == 1) {
+                        m.set_r(r2);
+                        m.set_size(Obj::small(1 + ls + rs2));
+                        return Some((m.into_obj(), true));
+                    }
+                    let nk = m.replace_k(Obj::<lean::Name>::anonymous_impl());
+                    let nv = mut_inner(&m).v().to_owned();
+                    let l = m.replace_l(tree_leaf());
+                    drop(m);
+                    Some((balance_r(nk, nv, l, r2)?, true))
+                }
+            }
+        }
+    }
+}
+
+/// Insert `(k, v)` into a `NameMap` (`Std.DTreeMap.Internal.Impl Name V` ordered by `Name.quickCmp`).
+pub(in crate::elab::lean_meta) fn name_tree_insert<V>(
+    tree: Obj<TreeImpl<lean::Name, V>>,
+    k: Obj<lean::Name>,
+    v: Obj<V>,
+) -> R<Obj<TreeImpl<lean::Name, V>>> {
+    name_tree_upsert_rec(tree, k, v, |v| v, |v, _| v)
+        .map(|(t, _)| t)
+        .ok_or_else(|| lean_rt::interp::Trap("NameMap.insert: unbalanced tree".into()))
+}
+
+fn name_set_insert_rec(
+    tree: Obj<NameTree>,
+    k: Obj<lean::Name>,
+) -> Option<(Obj<NameTree>, bool)> {
+    if matches!(tree.borrow().view(), TreeImplView::Leaf) {
+        return Some((tree_inner(1, k, Obj::scalar(0), tree_leaf(), tree_leaf()), true));
+    }
+    if tree.is_exclusive() {
+        let TreeImplMut::Inner(mut m) = tree.into_mut() else { unreachable!() };
+        match k.borrow().quick_cmp(mut_inner(&m).k()) {
+            std::cmp::Ordering::Equal => Some((m.into_obj(), false)),
+            std::cmp::Ordering::Less => {
+                let l = m.replace_l(tree_leaf());
+                let (l2, grew) = name_set_insert_rec(l, k)?;
+                if !grew {
+                    m.set_l(l2);
+                    return Some((m.into_obj(), false));
+                }
+                let ls2 = tree_size(l2.borrow())?;
+                let rs = tree_size(mut_inner(&m).r())?;
+                if (rs > 0 && ls2 <= TREE_DELTA * rs) || (rs == 0 && ls2 == 1) {
+                    m.set_l(l2);
+                    m.set_size(Obj::small(1 + ls2 + rs));
+                    return Some((m.into_obj(), true));
+                }
+                let nk = m.replace_k(Obj::<lean::Name>::anonymous_impl());
+                let nv = mut_inner(&m).v().to_owned();
+                let r = m.replace_r(tree_leaf());
+                drop(m);
+                Some((balance_l(nk, nv, l2, r)?, true))
+            }
+            std::cmp::Ordering::Greater => {
+                let r = m.replace_r(tree_leaf());
+                let (r2, grew) = name_set_insert_rec(r, k)?;
+                if !grew {
+                    m.set_r(r2);
+                    return Some((m.into_obj(), false));
+                }
+                let ls = tree_size(mut_inner(&m).l())?;
+                let rs2 = tree_size(r2.borrow())?;
+                if (ls > 0 && rs2 <= TREE_DELTA * ls) || (ls == 0 && rs2 == 1) {
+                    m.set_r(r2);
+                    m.set_size(Obj::small(1 + ls + rs2));
+                    return Some((m.into_obj(), true));
+                }
+                let nk = m.replace_k(Obj::<lean::Name>::anonymous_impl());
+                let nv = mut_inner(&m).v().to_owned();
+                let l = m.replace_l(tree_leaf());
+                drop(m);
+                Some((balance_r(nk, nv, l, r2)?, true))
+            }
+        }
+    } else {
+        let ord = {
+            let TreeImplView::Inner(n) = tree.borrow().view() else { unreachable!() };
+            k.borrow().quick_cmp(n.k())
+        };
+        match ord {
+            std::cmp::Ordering::Equal => Some((tree, false)),
+            std::cmp::Ordering::Less => {
+                let l = {
+                    let TreeImplView::Inner(n) = tree.borrow().view() else { unreachable!() };
+                    n.l().to_owned()
+                };
+                let (l2, grew) = name_set_insert_rec(l, k)?;
+                if !grew {
+                    return Some((tree, false));
+                }
+                let (nk, nv, r) = {
+                    let TreeImplView::Inner(n) = tree.borrow().view() else { unreachable!() };
+                    (n.k().to_owned(), n.v().to_owned(), n.r().to_owned())
+                };
+                drop(tree);
+                Some((balance_l(nk, nv, l2, r)?, true))
+            }
+            std::cmp::Ordering::Greater => {
+                let r = {
+                    let TreeImplView::Inner(n) = tree.borrow().view() else { unreachable!() };
+                    n.r().to_owned()
+                };
+                let (r2, grew) = name_set_insert_rec(r, k)?;
+                if !grew {
+                    return Some((tree, false));
+                }
+                let (nk, nv, l) = {
+                    let TreeImplView::Inner(n) = tree.borrow().view() else { unreachable!() };
+                    (n.k().to_owned(), n.v().to_owned(), n.l().to_owned())
+                };
+                drop(tree);
+                Some((balance_r(nk, nv, l, r2)?, true))
+            }
+        }
+    }
+}
+
+/// Insert `k` into a `NameSet` in a single traversal, returning `tree` unchanged without copying if `k` is already present.
+pub(in crate::elab::lean_meta) fn name_set_insert_obj(
+    tree: Obj<NameTree>,
+    k: Obj<lean::Name>,
+) -> R<Obj<NameTree>> {
+    name_set_insert_rec(tree, k)
+        .map(|(t, _)| t)
+        .ok_or_else(|| lean_rt::interp::Trap("NameSet.insert: unbalanced tree".into()))
+}
+
+/// Prepend `elem` to the list bound to `k` in a `TokenMap` (`Std.TreeMap Name (List E) Name.quickCmp`) in one walk.
+pub(in crate::elab::lean_meta) fn name_tree_prepend<E>(
+    tree: Obj<TreeImpl<lean::Name, List<E>>>,
+    k: Obj<lean::Name>,
+    elem: Obj<E>,
+) -> R<Obj<TreeImpl<lean::Name, List<E>>>> {
+    name_tree_upsert_rec(
+        tree,
+        k,
+        elem,
+        |e| Obj::<List<E>>::cons(e, Obj::list_of(std::iter::empty())),
+        |e, old| Obj::<List<E>>::cons(e, old),
+    )
+    .map(|(t, _)| t)
+    .ok_or_else(|| lean_rt::interp::Trap("TokenMap.insert: unbalanced tree".into()))
+}
+
+/// Type-erased `TokenMap.insert` (`Std.TreeMap Name (List α) Name.quickCmp`), prepending `elem` in one walk.
+pub(in crate::elab::lean_meta) fn name_tree_prepend_any(
+    tree: Obj<NameTree>,
+    k: Obj<lean::Name>,
+    elem: Obj,
+) -> R<Obj<NameTree>> {
+    name_tree_upsert_rec(
+        tree,
+        k,
+        elem,
+        |e| Obj::ctor(1, [e, Obj::scalar(0)], 0),
+        |e, old| Obj::ctor(1, [e, old], 0),
+    )
+    .map(|(t, _)| t)
+    .ok_or_else(|| lean_rt::interp::Trap("TokenMap.insert: unbalanced tree".into()))
+}
+
+lean_rt::prim! {
+    /// `Lean.NameMap.insert`.
+    fn name_map_insert[C: Core](_rt: H<C>) for lean_rt::overrides::NameMapInsert => (_a, tree, key, value) -> Obj<NameTree> {
+        name_tree_insert(tree, key, value)
+    }
+}
+lean_rt::prim! {
+    /// `Lean.NameSet.insert`.
+    fn name_set_insert[C: Core](_rt: H<C>) for lean_rt::overrides::NameSetInsert => (tree, key) -> Obj<NameTree> {
+        name_set_insert_obj(tree, key)
+    }
+}
+lean_rt::prim! {
+    /// `Std.DTreeMap.Internal.Impl.insert._at_.Lean.NameMap.insert.spec_0._redArg`.
+    fn name_tree_insert_prim[C: Core](_rt: H<C>) for lean_rt::overrides::DTreeMapImplInsertAtredArg => (key, value, tree) -> Obj<NameTree> {
+        name_tree_insert(tree, key, value)
     }
 }
 lean_rt::prim! {
@@ -483,6 +897,9 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(name_map_contains::<C>());
     rt.over_sig(name_set_contains::<C>());
     rt.over_sig(name_tree_contains::<C>());
+    rt.over_sig(name_map_insert::<C>());
+    rt.over_sig(name_set_insert::<C>());
+    rt.over_sig(name_tree_insert_prim::<C>());
     rt.over_sig(unfold_target_full::<C>());
     rt.over_sig(unfold_target_reduced::<C>());
     rt.over_sig(collect_deps::<C>());

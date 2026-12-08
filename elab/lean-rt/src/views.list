@@ -193,3 +193,7 @@ Lean.Meta.LazyDiscrTree.Cache as LazyImportCache
 Lean.Meta.LazyDiscrTree.ImportFailure as LazyImportFailure
 Lean.Meta.LazyDiscrTree as LazyDiscrTree
 Lean.EffectiveImport
+Lean.Parser.ParserExtension.State as ParserExtensionState
+Lean.Parser.ParserExtension.Entry as ParserExtensionEntry
+Lean.Parser.ParserCategory as ParserCategory
+Lean.Parser.PrattParsingTables as PrattParsingTables

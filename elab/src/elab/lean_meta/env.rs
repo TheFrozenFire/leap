@@ -6208,12 +6208,40 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     let decode = descr.ref_handle().field(2).to_owned();
     let add = descr.ref_handle().field(4).to_owned();
     let simple_decode = rt.host.exts.simple_scoped_decode == Some(decode.borrow().addr());
+    let fast_parser = is_parser
+        && matches!(
+            add.borrow().closure_info(),
+            Some((fun_id, 2, 0)) if Some(fun_id) == rt.find_str("Lean.Parser.ParserExtension.addEntryImpl")
+        );
+    let mut seen_tokens = if fast_parser { Some(super::parser_ext::SeenTokens::default()) } else { None };
     for next in pending.into_iter().rev() {
         let (_, entries, depth) = rt.host.exts.entry_source(next);
         for k in 0..entries.array_size() {
             let entry = entries.array_get(k);
             let global = entry.obj_tag() == 0;
             let alpha = entry.field(if global { 0 } else { 1 });
+            if global && let Some(seen) = seen_tokens.as_mut() {
+                if alpha.obj_tag() < 3 {
+                    state = super::parser_ext::add_parser_entry_direct(rt, &add, state, alpha, seen)?;
+                    continue;
+                }
+                if let Some(cached) = rt.host.exts.cached_parser_decodes.get(&alpha.addr()) {
+                    let typed_state = state.downcast::<lean::ParserExtensionState>().map_err(Trap)?;
+                    let typed_entry = cached.ref_handle().downcast::<lean::ParserExtensionEntry>().map_err(Trap)?;
+                    match super::parser_ext::add_entry_core(typed_state, typed_entry, Some(seen))? {
+                        Ok(next) => { state = next.erase(); continue; }
+                        Err(s) => {
+                            let beta = cached.clone().into_obj();
+                            state = rt.apply_obj(add.clone(), [s.erase(), beta])?;
+                            continue;
+                        }
+                    }
+                }
+                let out = rt.apply_obj(decode.clone(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
+                let beta = est_value_obj(rt, out, "scoped imported entry")?;
+                state = super::parser_ext::add_parser_entry_direct(rt, &add, state, beta.borrow(), seen)?;
+                continue;
+            }
             let beta = if simple_decode || (is_parser && alpha.obj_tag() < 3) {
                 alpha.to_owned()
             } else if is_parser
