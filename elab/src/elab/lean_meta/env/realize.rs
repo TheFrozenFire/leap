@@ -781,7 +781,8 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl
     let mut names = super::super::handles::Handles::default();
     rt.host.hs.swap_context(&mut names);
     let fns = rt.host.sync.f;
-    let sync = std::mem::replace(&mut rt.host.sync, super::super::state::Sync::new(fns));
+    let (mvars, lmvars) = (rt.elab().m.num_mvars(), rt.elab().m.num_lmvars());
+    let sync = std::mem::replace(&mut rt.host.sync, super::super::state::Sync::for_isolated_scope(fns, mvars, lmvars));
     let reducibility = std::mem::take(&mut rt.host.reducibility);
     let grind = std::mem::take(&mut rt.host.grind_simprocs);
     let command = std::mem::replace(&mut rt.host.command, false);

@@ -286,12 +286,64 @@ pub fn phm_extension<K, V>(old: Ref<PhmNode<K, V>>, new: Ref<PhmNode<K, V>>, eq:
                     *changes += 1;
                     if *changes >= limit { return false; }
                 }
-                _ => {
-                    let (mut old, mut new) = (Vec::new(), Vec::new());
-                    entry_all(a, &mut old);
-                    entry_all(b, &mut new);
-                    if !extension_lists(&old, &new, eq, removable, limit, changes) { return false; }
+                (PhmEntryView::Null, PhmEntryView::Ref(y)) => {
+                    if !phm_visit(y.node(), &mut |_, _| {
+                        *changes += 1;
+                        *changes < limit
+                    }) { return false; }
                 }
+                (PhmEntryView::Ref(x), PhmEntryView::Null) => {
+                    if !phm_visit(x.node(), &mut |k, _| {
+                        if !removable(k) { return false; }
+                        *changes += 1;
+                        *changes < limit
+                    }) { return false; }
+                }
+                (PhmEntryView::Ref(x), PhmEntryView::Entry(y)) => {
+                    let (yk, yv) = (y.key(), y.val());
+                    let mut found = false;
+                    if !phm_visit(x.node(), &mut |k, v| {
+                        if eq(k, yk) {
+                            found = true;
+                            if !v.same(yv) {
+                                *changes += 1;
+                                return *changes < limit;
+                            }
+                            true
+                        } else {
+                            if !removable(k) { return false; }
+                            *changes += 1;
+                            *changes < limit
+                        }
+                    }) { return false; }
+                    if !found {
+                        *changes += 1;
+                        if *changes >= limit { return false; }
+                    }
+                }
+                (PhmEntryView::Entry(x), PhmEntryView::Ref(y)) => {
+                    let (xk, xv) = (x.key(), x.val());
+                    let mut found = false;
+                    if !phm_visit(y.node(), &mut |k, v| {
+                        if eq(k, xk) {
+                            found = true;
+                            if !v.same(xv) {
+                                *changes += 1;
+                                return *changes < limit;
+                            }
+                            true
+                        } else {
+                            *changes += 1;
+                            *changes < limit
+                        }
+                    }) { return false; }
+                    if !found {
+                        if !removable(xk) { return false; }
+                        *changes += 1;
+                        if *changes >= limit { return false; }
+                    }
+                }
+                (PhmEntryView::Null, PhmEntryView::Null) => {}
             }
         }
         true
@@ -300,6 +352,27 @@ pub fn phm_extension<K, V>(old: Ref<PhmNode<K, V>>, new: Ref<PhmNode<K, V>>, eq:
         phm_all(old, &mut a);
         phm_all(new, &mut b);
         extension_lists(&a, &b, eq, removable, limit, changes)
+    }
+}
+
+fn phm_visit<K, V>(n: Ref<'_, PhmNode<K, V>>, f: &mut impl FnMut(Ref<'_, K>, Ref<'_, V>) -> bool) -> bool {
+    match n.view() {
+        PhmNodeView::Entries(e) => {
+            for entry in e.es().iter() {
+                match entry.view() {
+                    PhmEntryView::Entry(x) => if !f(x.key(), x.val()) { return false; }
+                    PhmEntryView::Ref(r) => if !phm_visit(r.node(), f) { return false; }
+                    PhmEntryView::Null => {}
+                }
+            }
+            true
+        }
+        PhmNodeView::Collision(c) => {
+            for (k, v) in c.ks().iter().zip(c.vs().iter()) {
+                if !f(k, v) { return false; }
+            }
+            true
+        }
     }
 }
 

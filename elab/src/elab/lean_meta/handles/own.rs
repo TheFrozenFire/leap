@@ -389,8 +389,8 @@ impl Objects {
         // values extracted from mutable cells/tasks/promises alive while their addresses identify the conversion.
         let holder = lean_rt::obj::Holder::default();
         let mut values: FxHashMap<usize, (Out, bool)> = FxHashMap::default();
-        let mut pending: Vec<(usize, Node)> = Vec::new();
-        let mut stack = vec![(root, previous, false)];
+        let mut pending: smallvec::SmallVec<[(usize, Node); 16]> = smallvec::SmallVec::new();
+        let mut stack: smallvec::SmallVec<[(Ref, Ref, bool); 32]> = smallvec::smallvec![(root, previous, false)];
         let value = |o: Ref<'_>, values: &FxHashMap<usize, (Out, bool)>| -> (Obj, bool) {
             // Immutable image and persistent subgraphs need no temporary ownership or value-table entry.
             match values.get(&o.addr()) {

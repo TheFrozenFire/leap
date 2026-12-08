@@ -2149,28 +2149,51 @@ pub fn unregister_immutable_range(begin: usize, size: usize) {
     }
 }
 
+/// Returns `(lo, hi, imm)` covering `addr` (`lo <= addr < hi`), where every address in `[lo, hi)` has the same
+/// immutable-range membership `imm`. Caching this single span in registers avoids repeated binary searches on
+/// consecutive pointers in the same compacted region or heap arena.
 #[inline(always)]
-fn range_contains(ranges: &[(usize, usize)], min: usize, max: usize, addr: usize) -> bool {
-    if addr < min || addr >= max {
-        return false;
+fn range_span(ranges: &[(usize, usize)], min: usize, max: usize, addr: usize) -> (usize, usize, bool) {
+    if addr < min {
+        return (0, min, false);
+    }
+    if addr >= max {
+        return (max, usize::MAX, false);
     }
     let idx = ranges.partition_point(|r| r.0 <= addr);
-    idx > 0 && addr < ranges[idx - 1].1
+    if idx > 0 && addr < ranges[idx - 1].1 {
+        let (lo, hi) = ranges[idx - 1];
+        (lo, hi, true)
+    } else {
+        let lo = if idx > 0 { ranges[idx - 1].1 } else { 0 };
+        let hi = if idx < ranges.len() { ranges[idx].0 } else { usize::MAX };
+        (lo, hi, false)
+    }
 }
 
-#[inline]
+#[cfg(test)]
 fn is_in_immutable_range(addr: usize) -> bool {
     let max = IMMUTABLE_MAX.load(Ordering::Acquire);
-    if max == 0 || addr >= max || addr < IMMUTABLE_MIN.load(Ordering::Acquire) {
-        return false;
-    }
+    if max == 0 || addr >= max { return false; }
+    let min = IMMUTABLE_MIN.load(Ordering::Acquire);
+    if addr < min { return false; }
     let ranges = IMMUTABLE_RANGES.read().expect("immutable ranges lock");
-    let idx = ranges.partition_point(|r| r.0 <= addr);
-    idx > 0 && addr < ranges[idx - 1].1
+    range_span(&ranges, min, max, addr).2
 }
 
 fn mark_mt_inner(o: O, observe_tasks: bool) {
-    if is_scalar(o) || o.is_null() || is_in_immutable_range(o as usize) { return; }
+    if is_scalar(o) || o.is_null() { return; }
+    let max = IMMUTABLE_MAX.load(Ordering::Acquire);
+    let min = if max != 0 { IMMUTABLE_MIN.load(Ordering::Acquire) } else { usize::MAX };
+    let root_addr = o as usize;
+    let mut ranges = None;
+    let (mut span_lo, mut span_hi, mut span_imm) = (0usize, 0usize, false);
+    if max != 0 && root_addr >= min && root_addr < max {
+        let guard = IMMUTABLE_RANGES.read().expect("immutable ranges lock");
+        (span_lo, span_hi, span_imm) = range_span(&guard, min, max, root_addr);
+        if span_imm { return; }
+        ranges = Some(guard);
+    }
     unsafe {
         let count = ref_count(o);
         if count <= 0 && !matches!(tag(o), TASK | PROMISE) { return; }
@@ -2182,9 +2205,9 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
             return;
         }
     }
-    let max = IMMUTABLE_MAX.load(Ordering::Acquire);
-    let min = IMMUTABLE_MIN.load(Ordering::Acquire);
-    let ranges = (max != 0).then(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
+    if max != 0 && ranges.is_none() {
+        ranges = Some(IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
+    }
     let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::smallvec![o];
     let mut seen_tasks = rustc_hash::FxHashSet::default();
     let mut first = true;
@@ -2194,8 +2217,14 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
         }
         if first {
             first = false;
-        } else if let Some(ranges) = ranges.as_deref() && range_contains(ranges, min, max, o as usize) {
-            continue;
+        } else if let Some(ranges) = ranges.as_deref() {
+            let addr = o as usize;
+            if addr < span_lo || addr >= span_hi {
+                (span_lo, span_hi, span_imm) = range_span(ranges, min, max, addr);
+            }
+            if span_imm {
+                continue;
+            }
         }
         unsafe {
             let count = ref_count(o);
@@ -2248,7 +2277,18 @@ pub unsafe fn is_shared(o: O) -> bool {
 /// Make `o` and everything it reaches persistent (cached constants). An object shared between threads keeps its
 /// atomic count, which other threads may be changing, and stays alive instead through one reference never released.
 pub fn mark_persistent(o: O) {
-    if is_scalar(o) || o.is_null() || is_in_immutable_range(o as usize) { return; }
+    if is_scalar(o) || o.is_null() { return; }
+    let max = IMMUTABLE_MAX.load(Ordering::Acquire);
+    let min = if max != 0 { IMMUTABLE_MIN.load(Ordering::Acquire) } else { usize::MAX };
+    let root_addr = o as usize;
+    let mut ranges = None;
+    let (mut span_lo, mut span_hi, mut span_imm) = (0usize, 0usize, false);
+    if max != 0 && root_addr >= min && root_addr < max {
+        let guard = IMMUTABLE_RANGES.read().expect("immutable ranges lock");
+        (span_lo, span_hi, span_imm) = range_span(&guard, min, max, root_addr);
+        if span_imm { return; }
+        ranges = Some(guard);
+    }
     unsafe {
         let count = ref_count(o);
         if count == 0 { return; }
@@ -2260,9 +2300,9 @@ pub fn mark_persistent(o: O) {
             return;
         }
     }
-    let max = IMMUTABLE_MAX.load(Ordering::Acquire);
-    let min = IMMUTABLE_MIN.load(Ordering::Acquire);
-    let ranges = (max != 0).then(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
+    if max != 0 && ranges.is_none() {
+        ranges = Some(IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
+    }
     let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::smallvec![o];
     let mut seen_tasks = rustc_hash::FxHashSet::default();
     let mut seen_promises = rustc_hash::FxHashSet::default();
@@ -2274,8 +2314,14 @@ pub fn mark_persistent(o: O) {
         }
         if first {
             first = false;
-        } else if let Some(ranges) = ranges.as_deref() && range_contains(ranges, min, max, o as usize) {
-            continue;
+        } else if let Some(ranges) = ranges.as_deref() {
+            let addr = o as usize;
+            if addr < span_lo || addr >= span_hi {
+                (span_lo, span_hi, span_imm) = range_span(ranges, min, max, addr);
+            }
+            if span_imm {
+                continue;
+            }
         }
         unsafe {
             let count = ref_count(o);

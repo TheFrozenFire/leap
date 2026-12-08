@@ -464,8 +464,22 @@ impl DeclarationIndices {
     /// Number new native declarations in creation order and return the context's updated counter. Live declarations
     /// follow indices already reserved by nested projections, whose counters may be ahead of the caller's. An undone
     /// declaration takes the index before the context's counter and leaves it unchanged.
+    fn starting_at(base: usize) -> Self {
+        Self {
+            by_id: Default::default(),
+            own: (base > 0).then(|| Rc::new(RefCell::new(OwnIndices { parent: None, base, ..Default::default() }))),
+            reserved: base,
+            next: 0,
+            memo: Default::default(),
+        }
+    }
+
     fn reserve(&mut self, count: usize, mut counter: usize, undone: impl Fn(u32) -> bool) -> usize {
         let from = self.reserved.min(count);
+        if from == count {
+            self.next = self.next.max(counter);
+            return counter;
+        }
         match &self.own {
             None => {
                 let mut by_id = self.by_id.borrow_mut();
@@ -571,6 +585,14 @@ impl<C: Core> Sync<C> {
             callbacks: Chain::default(),
             level_extensions: FxHashMap::default(),
         }
+    }
+
+    /// A fresh `Sync` for an isolated realization scope whose native mvar/lmvar IDs start at `(mvars, lmvars)`.
+    pub(super) fn for_isolated_scope(f: Fns, mvars: usize, lmvars: usize) -> Self {
+        let mut sync = Self::new(f);
+        sync.expr_indices = DeclarationIndices::starting_at(mvars);
+        sync.level_indices = DeclarationIndices::starting_at(lmvars);
+        sync
     }
     /// The synchronization of a task starts with its creator's versions and their name bindings.
     /// Context conversions and the log of native universe metavariables named by the task start anew.
