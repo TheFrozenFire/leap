@@ -687,8 +687,10 @@ inductive Term.UniformOccs (primaryNames : List Name) (ps : List Name) (np : Nat
   | bound {d i} : UniformOccs primaryNames ps np d (.bound i)
   | free {d x} : UniformOccs primaryNames ps np d (.free x)
   | sort {d l} : UniformOccs primaryNames ps np d (.sort l)
-  | natLit {d k} : UniformOccs primaryNames ps np d (.natLit k)
-  | strLit {d s} : UniformOccs primaryNames ps np d (.strLit s)
+  | natLit {d k} : (∀ n ∈ natLiteralNames, n ∉ primaryNames) →
+      UniformOccs primaryNames ps np d (.natLit k)
+  | strLit {d s} : (∀ n ∈ stringLiteralNames, n ∉ primaryNames) →
+      UniformOccs primaryNames ps np d (.strLit s)
 
 def UniformOccsOK (b : BlockDecl) (syn : BlockSyn b) : Prop :=
   let primaryNames := b.types.map (·.sig.name)
@@ -2129,7 +2131,7 @@ The route of N5's key in one paragraph. The zero graph compares targets as regis
 - `primAuxParamsUniform` asks `Expr.SelfUniformNoRec` in place of the syntactic `Expr.SelfUniform`: the closure of `SelfUniform` under family-only conversion and the term constructors, with a rule for a projection out of a predecessor structure ([metalean-uniform.md](stateful-layer-m1c/metalean-uniform.md)). The syntactic predicate fails for every `blockOf` with a parameter, because `primMap` writes a primary family as a λ-term. The one consumer, `midAtoms_auxParams_eq`, is re-proved from `midAtoms_denote_eq_of_selfUniformNoRec`.
 - The zero graph does not ask the table of states to be injective, and its rank is stated per group ([metalean-rank.md](stateful-layer-m1c/metalean-rank.md)): `NestedCtorValid.recTarget` becomes the data `recTargetIdx` with `recTargetMatch`; `NestedOrdEdgeBacked` and `NestedRecEdgeBacked` take the family map; `NestedZeroGraph.injective` is deleted; `rank` is `∃ famIdx rank hstate, … ∧ ∀ k₀, NestedRankAt S hvalid famIdx rank hstate k₀`. The theory supplies one state per registry entry, `S a := NestedState.ofAux I a`, with `auxIdx := id`.
 
-*In the interface of section 1.* `GroupPartition` gains the fields `occ`, `whole` and `complete`, and `ZeroCheckNestedOK` gains a clause that pins each group's template to the container's rows ([layout.md](stateful-layer-m1c/layout.md)). Both are clauses of `BlockLayoutPos`, so milestone 3 proves them of the kernel's run and `blockLayoutPos_hosts` carries them; the file says what the kernel code does for each. Neither changes what the kernel accepts.
+*In the interface of section 1.* `GroupPartition` gains the fields `occ`, `whole` and `complete`, and `ZeroCheckNestedOK` gains a clause that pins each group's template to the container's rows ([layout.md](stateful-layer-m1c/layout.md)). `Term.UniformOccs` asks, at a literal, that no name its expansion reads is a primary of the block ([layout.md](stateful-layer-m1c/layout.md) §3). All are clauses of `BlockLayoutPos`, so milestone 3 proves them of the kernel's run and `blockLayoutPos_hosts` carries them; the file says what the kernel code does for each. None changes what the kernel accepts.
 
 *In the model's soundness proof.* `Pred.Provenance` is a property beside `Pred`, established at the seed and kept by every step ([provenance.md](stateful-layer-m1c/provenance.md): `provenance_seed`, `provenance_ext`, `provenance_block`). `block_supported` takes it as a hypothesis, so `extendBlock` and `Model.Step.extendPred` take it as an argument, `extendPred_provenance` returns it for the extended predicate, and the fold behind `sound_of_inv` carries it with the predicate. `Sound`, `K_sound`, `Checks` and `Inv` are unchanged. A later milestone that folds `extendPred` from the seed (milestone 5's `trace_sim` and `realizes_step`, milestone 6's `dag_trace_sim`) carries it the same way. It is not a field of `Pred` and no caller supplies it.
 

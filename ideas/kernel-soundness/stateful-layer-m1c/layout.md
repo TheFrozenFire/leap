@@ -1,8 +1,8 @@
-# Milestone 1c, nested support: two layout clauses
+# Milestone 1c, nested support: three layout clauses
 
 Part of [section 5 of the milestone 1c plan](../stateful-layer-m1c.md). The text has not been compiled. Lean is cited on `origin/model-m1c` at `147c5d8b94` (`theory/Model/Inductive/Layout.lean`), the kernel on `origin/main` at `3c355f6958`.
 
-Both clauses are part of `BlockLayoutPos`, so both are obligations of milestone 3 and both are carried by `blockLayoutPos_hosts`. Neither looks up a row outside the declaration's cone.
+All three are part of `BlockLayoutPos`, so each is an obligation of milestone 3 and each is carried by `blockLayoutPos_hosts`. None looks up a row outside the declaration's cone.
 
 ## 1. Groups are whole
 
@@ -49,3 +49,18 @@ This is the clause `BlockLayoutPos` has for the block's own seeds (`Layout.lean:
 *The template's catalogue needs no clause.* The last conjunct of `ContainerCatalogueT` (`Layout.lean:128-131`) says that a name mentioned in the seeds or in a listed container's constructors, and neither a sibling nor listed, is a row that is not a former. So every former the template run can meet is listed, with the entry its rows determine.
 
 *What milestone 3 proves.* `check_zero_rank_inner` (`inductive.rs:2499`) builds its template from the stored constructor types of the group's container block, read from the environment. *Transport to a host:* the rows named are the container's former and constructor rows, which are in the cone because the cone is closed under `Row.refs` (`Model/Host.lean:66-95`).
+
+## 3. A literal's expansion reads no primary
+
+`Term.UniformOccs` (`Layout.lean:205-226`) accepts every literal. A literal is read through the rows of its support names: `Roles.litN` reads `Nat.zero` and `Nat.succ`, and `Roles.litS` reads `String.ofList`, `List.nil`, `List.cons`, `Char`, `Char.ofNat` and those two, each at fixed levels and applied to nothing (`Model/Reads.lean:66-97`). If the block declares a type under one of these names, the literal's reading mentions that primary without its universe parameters and parameters, which is the occurrence the predicate exists to exclude, and N2's lemma is false for it: none of these names is reserved, so nothing gives the others their usual types. The two rules gain a premise:
+
+```lean
+  | natLit {d k} : (∀ n ∈ natLiteralNames, n ∉ primaryNames) →
+      UniformOccs primaryNames ps np d (.natLit k)
+  | strLit {d s} : (∀ n ∈ stringLiteralNames, n ∉ primaryNames) →
+      UniformOccs primaryNames ps np d (.strLit s)
+```
+
+`natLiteralNames` and `stringLiteralNames` are `SessionTheory/DiscoverRun.lean:395-399`. With the premise, every head a literal's reading uses is a head of the predecessor, so the literal cases of `uniformOccs_primMap_selfUniformNoRec` ([metalean-uniform.md](metalean-uniform.md)) are `of_selfUniform`.
+
+*What milestone 3 proves.* `uniform` refuses a natural-number or string literal when one of the literal's support names is a name of the block (`literal_has_occ`, `inductive.rs:205-214`, called at `:359-364`), over the same two lists (`term.rs:70-72`). *Transport to a host:* the ten names are in `fixedNames` (`Model/Host.lean:27-35`), which a renaming fixes, so the premise is carried by the renaming's injectivity.
