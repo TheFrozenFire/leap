@@ -6457,7 +6457,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                     state = super::parser_ext::add_parser_entry_direct(rt, &add, state, alpha, seen)?;
                     continue;
                 }
-                if let Some(cached) = rt.host.exts.cached_parser_decodes.get(&alpha.addr()) {
+                if let Some(cached) = rt.host.exts.cached_parser_decodes.get(&alpha.addr()).cloned() {
                     if pure && !realize::is_certified(rt, cached.ref_handle()) {
                         pure = false;
                     }
