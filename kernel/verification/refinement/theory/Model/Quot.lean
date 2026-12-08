@@ -729,7 +729,7 @@ noncomputable def extendQuot (P : Pred) {before : List Entry} (hP : P.rows = log
                 exact absurd (hfam ▸ hkr₂.2.1 ▸ List.mem_map_of_mem h2) hnotMem
               · simp only [List.mem_singleton] at h1 h2; subst h1; subst h2; rfl
             quotEq := by
-              intro r' hr' fm eqN ηQ ηE hk' hcoQ hcoE
+              intro r' hr' fm eqN ηQ hk' hcoQ
               rcases List.mem_append.mp hr' with h1 | h1
               · have hneQ : r'.name ≠ sig.name := fun heq => hnotMem (heq ▸ List.mem_map_of_mem h1)
                 cases ηQ with
@@ -742,36 +742,21 @@ noncomputable def extendQuot (P : Pred) {before : List Entry} (hP : P.rows = log
                   obtain ⟨rcQ₀, hrcQ₀, hmapQ⟩ := hcoQ
                   cases rcQ₀ <;> simp [RoleCoord.map, Head.map] at hmapQ
                   subst hmapQ
-                  by_cases hneEq : eqN = sig.name
-                  · subst hneEq; simp [ρ', Roles.snocQuotTy] at hcoE
-                  · simp only [ρ', Roles.snocQuotTy, hneEq, ↓reduceIte, Option.map_eq_some_iff] at hcoE
-                    obtain ⟨rcEq₀, hrcEq₀, hmapEq⟩ := hcoE
-                    cases rcEq₀ <;> simp [RoleCoord.map] at hmapEq
-                    rename_i ι₀ η₀ s₀
-                    obtain ⟨rfl, hη, hs⟩ := hmapEq
-                    cases hη; cases hs
-                    have heq := P.denotes.quotEq r' h1 fm eqN _ η₀ hk' hrcQ₀ hrcEq₀
-                    simp only [Env.get]
-                    cases hget : P.E.get _ with
-                    | quot η' =>
-                      simp only [hget, Metalean.Entry.eqHead] at heq
-                      simp [Metalean.Entry.map, Metalean.Entry.eqHead, heq]
+                  have hcoEq₀ := P.denotes.quotEq r' h1 fm eqN _ hk' hrcQ₀
+                  have hcoEq₁ := hext.coord_mono eqN _ hcoEq₀
+                  simp only [Env.get]
+                  cases hget : P.E.get _ with
+                  | quot η' =>
+                    simp only [hget, Metalean.Entry.eqHead] at hcoEq₁
+                    simpa [RoleCoord.map, Env.Prefix.sigs, Metalean.Entry.map, Metalean.Entry.eqHead, Head.map] using hcoEq₁
               · simp only [List.mem_singleton] at h1; subst h1
                 simp only [r, Kind.quotient.injEq] at hk'
                 obtain ⟨_, rfl, rfl⟩ := hk'
                 simp only [ρ', Roles.snocQuotTy, r, ↓reduceIte, Option.some.injEq,
                   RoleCoord.quotTy.injEq] at hcoQ
                 subst hcoQ
-                have hneEq : eqName ≠ sig.name := fun heq => by
-                  change P.ρ.coord eqName = _ at hcoEq
-                  rw [heq, hfresh] at hcoEq; cases hcoEq
-                simp only [ρ', Roles.snocQuotTy, hneEq, ↓reduceIte, Option.map_eq_some_iff] at hcoE
-                obtain ⟨rcEq₀, hrcEq₀, hmapEq⟩ := hcoE
-                rw [hcoEq] at hrcEq₀; cases hrcEq₀
-                simp only [RoleCoord.map, RoleCoord.ind.injEq, heq_eq_eq, true_and] at hmapEq
-                obtain ⟨hη, _⟩ := hmapEq
-                subst hη
-                simp [Env.get, Metalean.Entry.map, Metalean.Entry.eqHead, Head.map, ηEq]
+                have hcoEq₁ := hext.coord_mono eqName _ hcoEq
+                simpa [RoleCoord.map, Env.Prefix.sigs, Env.get, Metalean.Entry.map, Metalean.Entry.eqHead, Head.map, ηEq] using hcoEq₁
             canonicalEq := by
               intro eqN hcan
               obtain ⟨rEq, rRefl, hrEq, hrRefl, hnmEq, hlenEq, ⟨rec_, refl_, res_, idx_, hkEq⟩,
@@ -1033,14 +1018,12 @@ noncomputable def extendQuot (P : Pred) {before : List Entry} (hP : P.rows = log
                 exact absurd ⟨r₂, hP ▸ h2, eq₂, hk₂⟩ hnoPrior
               · simp only [List.mem_singleton] at h1 h2; subst h1; subst h2; rfl
             quotEq := by
-              intro r' hr' fm eqN ηQ' ηE hk' hcoQ' hcoE
+              intro r' hr' fm eqN ηQ' hk' hcoQ'
               rcases List.mem_append.mp hr' with h1 | h1
               · have hneQ : r'.name ≠ sig.name := fun heq => hnotMem (heq ▸ List.mem_map_of_mem h1)
                 simp only [ρ', Roles.addCoord, hneQ, ↓reduceIte] at hcoQ'
-                by_cases hneEq : eqN = sig.name
-                · subst hneEq; simp [ρ', Roles.addCoord] at hcoE
-                · simp only [ρ', Roles.addCoord, hneEq, ↓reduceIte] at hcoE
-                  exact P.denotes.quotEq r' h1 fm eqN ηQ' ηE hk' hcoQ' hcoE
+                have hcoEq₀ := P.denotes.quotEq r' h1 fm eqN ηQ' hk' hcoQ'
+                simpa [Env.Prefix.sigs, roleCoord_map_refl] using hext.coord_mono eqN _ hcoEq₀
               · simp only [List.mem_singleton] at h1; subst h1; simp [r] at hk'
             canonicalEq := by
               intro eqN hcan
@@ -1152,7 +1135,7 @@ noncomputable def extendQuot (P : Pred) {before : List Entry} (hP : P.rows = log
         obtain ⟨⟨rQ, hrQ, hnmQ, hkQ⟩, hnoPrior⟩ := hneTy (by decide)
         have hrQP : rQ ∈ P.rows := hP ▸ hrQ
         have heqQ : (P.E.get ηQ).eqHead = ηEq :=
-          P.denotes.quotEq rQ hrQP fam eqName ηQ ηEq hkQ (hnmQ ▸ hcoFam) hcoEq
+          P.denotes.quotEq_head hrQP hkQ (hnmQ ▸ hcoFam) hcoEq
         have hnotMem : sig.name ∉ P.rows.map (·.name) := by
           rw [hP]; exact hfreshName.not_mem_logical
         have hnotInd := ReservedOK.quot_not_reserved_ind hresOK ⟨.lift, fam, eqName, rfl⟩
@@ -1291,14 +1274,12 @@ noncomputable def extendQuot (P : Pred) {before : List Entry} (hP : P.rows = log
                   exact absurd ⟨r₂, hP ▸ h2, eq₂, hk₂⟩ hnoPrior
                 · simp only [List.mem_singleton] at h1 h2; subst h1; subst h2; rfl
               quotEq := by
-                intro r' hr' fm eqN ηQ' ηE hk' hcoQ' hcoE
+                intro r' hr' fm eqN ηQ' hk' hcoQ'
                 rcases List.mem_append.mp hr' with h1 | h1
                 · have hneQ : r'.name ≠ sig.name := fun heq => hnotMem (heq ▸ List.mem_map_of_mem h1)
                   simp only [ρ', Roles.addCoord, hneQ, ↓reduceIte] at hcoQ'
-                  by_cases hneEq : eqN = sig.name
-                  · subst hneEq; simp [ρ', Roles.addCoord] at hcoE
-                  · simp only [ρ', Roles.addCoord, hneEq, ↓reduceIte] at hcoE
-                    exact P.denotes.quotEq r' h1 fm eqN ηQ' ηE hk' hcoQ' hcoE
+                  have hcoEq₀ := P.denotes.quotEq r' h1 fm eqN ηQ' hk' hcoQ'
+                  simpa [Env.Prefix.sigs, roleCoord_map_refl] using hext.coord_mono eqN _ hcoEq₀
                 · simp only [List.mem_singleton] at h1; subst h1; simp [r] at hk'
               canonicalEq := by
                 intro eqN hcan
@@ -1549,14 +1530,12 @@ noncomputable def extendQuot (P : Pred) {before : List Entry} (hP : P.rows = log
                 exact absurd ⟨r₂, hP ▸ h2, eq₂, hk₂⟩ hnoPrior
               · simp only [List.mem_singleton] at h1 h2; subst h1; subst h2; rfl
             quotEq := by
-              intro r' hr' fm eqN ηQ' ηE hk' hcoQ' hcoE
+              intro r' hr' fm eqN ηQ' hk' hcoQ'
               rcases List.mem_append.mp hr' with h1 | h1
               · have hneQ : r'.name ≠ sig.name := fun heq => hnotMem (heq ▸ List.mem_map_of_mem h1)
                 simp only [ρ', Roles.addCoord, hneQ, ↓reduceIte] at hcoQ'
-                by_cases hneEq : eqN = sig.name
-                · subst hneEq; simp [ρ', Roles.addCoord] at hcoE
-                · simp only [ρ', Roles.addCoord, hneEq, ↓reduceIte] at hcoE
-                  exact P.denotes.quotEq r' h1 fm eqN ηQ' ηE hk' hcoQ' hcoE
+                have hcoEq₀ := P.denotes.quotEq r' h1 fm eqN ηQ' hk' hcoQ'
+                simpa [Env.Prefix.sigs, roleCoord_map_refl] using hext.coord_mono eqN _ hcoEq₀
               · simp only [List.mem_singleton] at h1; subst h1; simp [r] at hk'
             canonicalEq := by
               intro eqN hcan

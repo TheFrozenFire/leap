@@ -303,7 +303,7 @@ noncomputable def extendConstAux (P : Pred) {before : List Entry} (hP : P.rows =
         · simp only [List.mem_singleton] at h1; subst h1
           rcases hkConst with h | ⟨_, _, h⟩ | h <;> simp [r, h] at hk₁
       quotEq := by
-        intro r' hr' fam eqName ηQ ηEq hk' hcoQ hcoEq
+        intro r' hr' fam eqName ηQ hk' hcoQ
         rcases List.mem_append.mp hr' with h1 | h1
         · cases ηQ with | there ηQ₀ =>
           have hneQ : r'.name ≠ sig.name := fun heq => hnotMem (heq ▸ List.mem_map_of_mem h1)
@@ -311,20 +311,13 @@ noncomputable def extendConstAux (P : Pred) {before : List Entry} (hP : P.rows =
           obtain ⟨rcQ₀, hrcQ₀, hmapQ⟩ := hcoQ
           cases rcQ₀ <;> simp [RoleCoord.map, Head.map] at hmapQ
           subst hmapQ
-          by_cases hneEq : eqName = sig.name
-          · subst hneEq; simp [ρ', Roles.snocConst] at hcoEq
-          · simp only [ρ', Roles.snocConst, hneEq, ↓reduceIte, Option.map_eq_some_iff] at hcoEq
-            obtain ⟨rcEq₀, hrcEq₀, hmapEq⟩ := hcoEq
-            cases rcEq₀ <;> simp [RoleCoord.map] at hmapEq
-            rename_i ι₀ η₀ s₀
-            obtain ⟨rfl, hη, hs⟩ := hmapEq
-            cases hη; cases hs
-            have heq := P.denotes.quotEq r' h1 fam eqName _ η₀ hk' hrcQ₀ hrcEq₀
-            simp only [Env.get]
-            cases hget : P.E.get _ with
-            | quot η' =>
-              simp only [hget, Metalean.Entry.eqHead] at heq
-              simp [Metalean.Entry.map, Metalean.Entry.eqHead, heq]
+          have hcoEq₀ := P.denotes.quotEq r' h1 fam eqName _ hk' hrcQ₀
+          have hcoEq₁ := hext.coord_mono eqName _ hcoEq₀
+          simp only [Env.get]
+          cases hget : P.E.get _ with
+          | quot η' =>
+            simp only [hget, Metalean.Entry.eqHead] at hcoEq₁
+            simpa [RoleCoord.map, Env.Prefix.sigs, Metalean.Entry.map, Metalean.Entry.eqHead, Head.map] using hcoEq₁
         · simp only [List.mem_singleton] at h1; subst h1
           rcases hkConst with h | ⟨_, _, h⟩ | h <;> simp [r, h] at hk'
       canonicalEq := by
