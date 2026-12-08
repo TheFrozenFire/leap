@@ -16,6 +16,8 @@ pub struct Writer<'a> {
     names: FxHashMap<Name, u64>,
     levels: FxHashMap<Level, u64>,
     exprs: FxHashMap<Expr, u64>,
+    persist_start: u32,
+    persisted_exprs: Vec<u64>,
     stack: Vec<(Expr, bool)>,
     /// The number of expression records written.
     n_exprs: u64,
@@ -85,6 +87,8 @@ impl<'a> Writer<'a> {
             names: FxHashMap::default(),
             levels: FxHashMap::default(),
             exprs: FxHashMap::default(),
+            persist_start: st.ex.persist_start(),
+            persisted_exprs: Vec::new(),
             stack: Vec::new(),
             n_exprs: 0,
             metadata: false,
@@ -339,44 +343,91 @@ impl<'a> Writer<'a> {
         i
     }
 
+    #[inline(always)]
+    fn get_expr(&self, e: Expr) -> Option<u64> {
+        if e.0 >= self.persist_start {
+            let idx = (e.0 - self.persist_start) as usize;
+            if idx < 2_000_000 {
+                return self.persisted_exprs.get(idx).copied().filter(|&v| v != u64::MAX);
+            }
+        }
+        self.exprs.get(&e).copied()
+    }
+
+    #[inline(always)]
+    fn put_expr(&mut self, e: Expr, id: u64) {
+        if e.0 >= self.persist_start {
+            let idx = (e.0 - self.persist_start) as usize;
+            if idx < 2_000_000 {
+                if idx >= self.persisted_exprs.len() {
+                    self.persisted_exprs.resize(idx + 1, u64::MAX);
+                }
+                self.persisted_exprs[idx] = id;
+                return;
+            }
+        }
+        self.exprs.insert(e, id);
+    }
+
     /// The index of `e`, its records written first, children before parents.
     fn expr(&mut self, e: Expr) -> u64 {
-        if let Some(&i) = self.exprs.get(&e) {
+        if let Some(i) = self.get_expr(e) {
             return i;
         }
         let st = self.st;
         self.stack.clear();
         self.stack.push((e, false));
         while let Some((x, ready)) = self.stack.pop() {
-            if self.exprs.contains_key(&x) {
+            if self.get_expr(x).is_some() {
                 continue;
             }
             let node = st.ex.get(x);
             if !ready {
                 match node {
                     E::App(f, a) => {
-                        self.stack.push((x, true));
-                        if !self.exprs.contains_key(&a) { self.stack.push((a, false)); }
-                        if !self.exprs.contains_key(&f) { self.stack.push((f, false)); }
-                        continue;
+                        match (self.get_expr(f), self.get_expr(a)) {
+                            (Some(fi), Some(ai)) => {
+                                self.out.push(16);
+                                self.nat(fi);
+                                self.nat(ai);
+                                let id = self.n_exprs;
+                                self.put_expr(x, id);
+                                self.n_exprs = id + 1;
+                                continue;
+                            }
+                            (fi, ai) => {
+                                self.stack.push((x, true));
+                                if ai.is_none() { self.stack.push((a, false)); }
+                                if fi.is_none() { self.stack.push((f, false)); }
+                                continue;
+                            }
+                        }
                     }
                     E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
-                        self.stack.push((x, true));
-                        if !self.exprs.contains_key(&b) { self.stack.push((b, false)); }
-                        if !self.exprs.contains_key(&t) { self.stack.push((t, false)); }
-                        continue;
+                        let (ti, bi) = (self.get_expr(t), self.get_expr(b));
+                        if ti.is_none() || bi.is_none() {
+                            self.stack.push((x, true));
+                            if bi.is_none() { self.stack.push((b, false)); }
+                            if ti.is_none() { self.stack.push((t, false)); }
+                            continue;
+                        }
                     }
                     E::Let(_, t, v, b, _) => {
-                        self.stack.push((x, true));
-                        if !self.exprs.contains_key(&b) { self.stack.push((b, false)); }
-                        if !self.exprs.contains_key(&v) { self.stack.push((v, false)); }
-                        if !self.exprs.contains_key(&t) { self.stack.push((t, false)); }
-                        continue;
+                        let (ti, vi, bi) = (self.get_expr(t), self.get_expr(v), self.get_expr(b));
+                        if ti.is_none() || vi.is_none() || bi.is_none() {
+                            self.stack.push((x, true));
+                            if bi.is_none() { self.stack.push((b, false)); }
+                            if vi.is_none() { self.stack.push((v, false)); }
+                            if ti.is_none() { self.stack.push((t, false)); }
+                            continue;
+                        }
                     }
                     E::Proj(_, _, y) | E::MData(_, y) => {
-                        self.stack.push((x, true));
-                        if !self.exprs.contains_key(&y) { self.stack.push((y, false)); }
-                        continue;
+                        if self.get_expr(y).is_none() {
+                            self.stack.push((x, true));
+                            self.stack.push((y, false));
+                            continue;
+                        }
                     }
                     _ => {}
                 }
@@ -385,15 +436,16 @@ impl<'a> Writer<'a> {
                 && !self.metadata
                 && !st.is_exported_mdata(kv)
             {
-                let i = self.exprs[&y];
-                self.exprs.insert(x, i);
+                let i = self.get_expr(y).expect("child written");
+                self.put_expr(x, i);
                 continue;
             }
             self.expr_record(node);
-            self.exprs.insert(x, self.n_exprs);
-            self.n_exprs += 1;
+            let id = self.n_exprs;
+            self.put_expr(x, id);
+            self.n_exprs = id + 1;
         }
-        self.exprs[&e]
+        self.get_expr(e).expect("root written")
     }
     /// The record of a term whose subterms are written.
     fn expr_record(&mut self, node: E) {
@@ -428,7 +480,7 @@ impl<'a> Writer<'a> {
                 self.nats(&us);
             }
             E::App(f, a) => {
-                let (f, a) = (self.exprs[&f], self.exprs[&a]);
+                let (f, a) = (self.get_expr(f).expect("child written"), self.get_expr(a).expect("child written"));
                 self.out.push(16);
                 self.nat(f);
                 self.nat(a);
@@ -436,7 +488,7 @@ impl<'a> Writer<'a> {
             E::Lam(x, bi, t, b) | E::Pi(x, bi, t, b) => {
                 let tag = if matches!(node, E::Lam(..)) { 17 } else { 18 };
                 let x = self.name(x);
-                let (t, b) = (self.exprs[&t], self.exprs[&b]);
+                let (t, b) = (self.get_expr(t).expect("child written"), self.get_expr(b).expect("child written"));
                 self.out.push(tag);
                 self.nat(x);
                 self.nat(t);
@@ -450,7 +502,7 @@ impl<'a> Writer<'a> {
             }
             E::Let(x, t, v, b, nondep) => {
                 let x = self.name(x);
-                let (t, v, b) = (self.exprs[&t], self.exprs[&v], self.exprs[&b]);
+                let (t, v, b) = (self.get_expr(t).expect("child written"), self.get_expr(v).expect("child written"), self.get_expr(b).expect("child written"));
                 self.out.push(19);
                 self.nat(x);
                 self.nat(t);
@@ -460,7 +512,7 @@ impl<'a> Writer<'a> {
             }
             E::Proj(s, i, y) => {
                 let s = self.name(s);
-                let y = self.exprs[&y];
+                let y = self.get_expr(y).expect("child written");
                 self.out.push(20);
                 self.nat(s);
                 match i {
@@ -477,7 +529,7 @@ impl<'a> Writer<'a> {
                     (self.name(*key), if let KVal::Name(n) = value { self.name(*n) } else { 0 })
                 }).collect();
                 self.out.push(21);
-                self.nat(self.exprs[&y]);
+                self.nat(self.get_expr(y).expect("child written"));
                 self.nat(entries.len() as u64);
                 for ((_, value), (key, name)) in entries.iter().zip(keys) {
                     self.nat(key);
@@ -501,7 +553,7 @@ impl<'a> Writer<'a> {
                 }
             }
             E::MData(_, y) => {
-                let y = self.exprs[&y];
+                let y = self.get_expr(y).expect("child written");
                 self.out.push(10);
                 self.nat(y);
             }

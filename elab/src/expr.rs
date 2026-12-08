@@ -1648,7 +1648,7 @@ impl Exprs {
     }
     /// The id of the first persisted term.
     #[inline]
-    fn persist_start(&self) -> u32 {
+    pub(crate) fn persist_start(&self) -> u32 {
         self.base_len + LOCAL_CAP as u32
     }
     /// Intern the exact index. Wide indices share the natural literal pool.

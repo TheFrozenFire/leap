@@ -213,87 +213,159 @@ enum Step {
     Recurse,
 }
 
-/// A replacement callback: a subterm and its binder depth, and the replacement or `Recurse` to visit its children.
-type Replace<'f, C> = dyn FnMut(&mut Rt<H<C>>, E, u32) -> R<Step> + 'f;
-
 /// `replace`: the term with `f`'s replacements, `f` seeing each subterm and its binder depth.
-fn replace<C: Core>(rt: &mut Rt<H<C>>, e: E, f: &mut Replace<C>) -> R<Obj<lean::Expr>> {
+fn replace<C: Core, F: FnMut(&mut Rt<H<C>>, E, u32) -> R<Step>>(rt: &mut Rt<H<C>>, e: E, f: &mut F) -> R<Obj<lean::Expr>> {
     let mut cache: FxHashMap<(usize, u32), Obj<lean::Expr>> = FxHashMap::default();
-    go(rt, e, 0, f, &mut cache, true, true)
+    go::<C, true, _, _>(rt, e, 0, &|_, _, _| Ok(false), f, &mut cache, true)
+}
+
+/// `replace` with an O(1) pruning predicate checked BEFORE touching the memo table, so shared pruned subterms never
+/// hash or probe the cache.
+fn replace_pruned<C: Core, P: Fn(&mut Rt<H<C>>, E, u32) -> R<bool>, F: FnMut(&mut Rt<H<C>>, E, u32) -> R<Step>>(
+    rt: &mut Rt<H<C>>, e: E, prune: P, f: &mut F,
+) -> R<Obj<lean::Expr>> {
+    let mut cache: FxHashMap<(usize, u32), Obj<lean::Expr>> = FxHashMap::default();
+    go::<C, true, _, _>(rt, e, 0, &prune, f, &mut cache, true)
 }
 
 /// [`replace`] for an `f` whose replacements do not depend on the binder depth: a shared subterm is visited once
 /// wherever it occurs, as Lean's `instantiateMVars` caches by the term alone.
-fn replace_at_any_depth<C: Core>(rt: &mut Rt<H<C>>, e: E, f: &mut Replace<C>) -> R<Obj<lean::Expr>> {
+fn replace_at_any_depth<C: Core, F: FnMut(&mut Rt<H<C>>, E, u32) -> R<Step>>(rt: &mut Rt<H<C>>, e: E, f: &mut F) -> R<Obj<lean::Expr>> {
     let mut cache: FxHashMap<(usize, u32), Obj<lean::Expr>> = FxHashMap::default();
-    go(rt, e, 0, f, &mut cache, false, true)
+    go::<C, false, _, _>(rt, e, 0, &|_, _, _| Ok(false), f, &mut cache, true)
 }
 
-fn go<C: Core>(rt: &mut Rt<H<C>>, e: E, off: u32, f: &mut Replace<C>, cache: &mut FxHashMap<(usize, u32), Obj<lean::Expr>>, by_depth: bool, root: bool) -> R<Obj<lean::Expr>> {
+fn go<C: Core, const BY_DEPTH: bool, P: Fn(&mut Rt<H<C>>, E, u32) -> R<bool>, F: FnMut(&mut Rt<H<C>>, E, u32) -> R<Step>>(
+    rt: &mut Rt<H<C>>, e: E, off: u32, prune: &P, f: &mut F,
+    cache: &mut FxHashMap<(usize, u32), Obj<lean::Expr>>, root: bool,
+) -> R<Obj<lean::Expr>> {
+    if prune(rt, e, off)? {
+        return Ok(e.to_owned());
+    }
     let shared = !root && e.is_shared();
-    let key = (e.addr(), if by_depth { off } else { 0 });
+    let key = (e.addr(), if BY_DEPTH { off } else { 0 });
     if shared && let Some(r) = cache.get(&key) {
         return Ok(r.clone());
     }
     let r = match f(rt, e, off)? {
         Step::Keep => return Ok(e.to_owned()),
         Step::Replace(r) => r,
-        Step::Recurse => match e.view(rt)? {
-            ExprView::App(v) => {
-                let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
-                let a = go(rt, x, off, f, cache, by_depth, false)?;
-                let b = go(rt, y, off, f, cache, by_depth, false)?;
-                if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
-                else { mk_app(rt, a, b)? }
-            }
-            ExprView::Lam(v) => {
-                let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-                let ty = go(rt, x, off, f, cache, by_depth, false)?;
-                let b = go(rt, y, off + 1, f, cache, by_depth, false)?;
-                if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
-                else {
-                    let n = v.binder_name(rt)?.to_owned();
-                    let bi = v.binder_info(rt)?;
-                    mk_binding(rt, LAM, n, ty, b, bi)?
+        Step::Recurse => {
+            let er = e.erase();
+            if !er.is_external() {
+                match er.obj_tag() {
+                    APP => {
+                        let x: E = er.field(0).downcast().map_err(Trap)?;
+                        let y: E = er.field(1).downcast().map_err(Trap)?;
+                        let a = go::<C, BY_DEPTH, P, F>(rt, x, off, prune, f, cache, false)?;
+                        let b = go::<C, BY_DEPTH, P, F>(rt, y, off, prune, f, cache, false)?;
+                        if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
+                        else { mk_app(rt, a, b)? }
+                    }
+                    LAM | FORALL => {
+                        let kind = er.obj_tag();
+                        let x: E = er.field(1).downcast().map_err(Trap)?;
+                        let y: E = er.field(2).downcast().map_err(Trap)?;
+                        let ty = go::<C, BY_DEPTH, P, F>(rt, x, off, prune, f, cache, false)?;
+                        let b = go::<C, BY_DEPTH, P, F>(rt, y, off + 1, prune, f, cache, false)?;
+                        if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
+                        else {
+                            let n = er.field(0).downcast::<lean::Name>().map_err(Trap)?.to_owned();
+                            let bi = er.scalar_field::<u8>(3, 8);
+                            mk_binding(rt, kind, n, ty, b, bi)?
+                        }
+                    }
+                    LET => {
+                        let x: E = er.field(1).downcast().map_err(Trap)?;
+                        let y: E = er.field(2).downcast().map_err(Trap)?;
+                        let z: E = er.field(3).downcast().map_err(Trap)?;
+                        let ty = go::<C, BY_DEPTH, P, F>(rt, x, off, prune, f, cache, false)?;
+                        let val = go::<C, BY_DEPTH, P, F>(rt, y, off, prune, f, cache, false)?;
+                        let b = go::<C, BY_DEPTH, P, F>(rt, z, off + 1, prune, f, cache, false)?;
+                        if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) { drop((ty, val, b)); e.to_owned() }
+                        else {
+                            let n = er.field(0).downcast::<lean::Name>().map_err(Trap)?.to_owned();
+                            let nd = er.scalar_field::<u8>(4, 8) != 0;
+                            mk_let(rt, n, ty, val, b, nd)?
+                        }
+                    }
+                    MDATA => {
+                        let old: E = er.field(1).downcast().map_err(Trap)?;
+                        let x = go::<C, BY_DEPTH, P, F>(rt, old, off, prune, f, cache, false)?;
+                        if x.borrow().same(old) { drop(x); e.to_owned() }
+                        else { let d = er.field(0).downcast::<lean::KVMap>().map_err(Trap)?.to_owned(); mk_mdata(rt, d, x)? }
+                    }
+                    PROJ => {
+                        let old: E = er.field(2).downcast().map_err(Trap)?;
+                        let x = go::<C, BY_DEPTH, P, F>(rt, old, off, prune, f, cache, false)?;
+                        if x.borrow().same(old) { drop(x); e.to_owned() }
+                        else {
+                            let s = er.field(0).downcast::<lean::Name>().map_err(Trap)?.to_owned();
+                            let i = er.field(1).downcast::<Nat>().map_err(Trap)?.to_owned();
+                            mk_proj(rt, s, i, x)?
+                        }
+                    }
+                    _ => return Ok(e.to_owned()),
+                }
+            } else {
+                match e.view(rt)? {
+                    ExprView::App(v) => {
+                        let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
+                        let a = go::<C, BY_DEPTH, P, F>(rt, x, off, prune, f, cache, false)?;
+                        let b = go::<C, BY_DEPTH, P, F>(rt, y, off, prune, f, cache, false)?;
+                        if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
+                        else { mk_app(rt, a, b)? }
+                    }
+                    ExprView::Lam(v) => {
+                        let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
+                        let ty = go::<C, BY_DEPTH, P, F>(rt, x, off, prune, f, cache, false)?;
+                        let b = go::<C, BY_DEPTH, P, F>(rt, y, off + 1, prune, f, cache, false)?;
+                        if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
+                        else {
+                            let n = v.binder_name(rt)?.to_owned();
+                            let bi = v.binder_info(rt)?;
+                            mk_binding(rt, LAM, n, ty, b, bi)?
+                        }
+                    }
+                    ExprView::ForallE(v) => {
+                        let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
+                        let ty = go::<C, BY_DEPTH, P, F>(rt, x, off, prune, f, cache, false)?;
+                        let b = go::<C, BY_DEPTH, P, F>(rt, y, off + 1, prune, f, cache, false)?;
+                        if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
+                        else {
+                            let n = v.binder_name(rt)?.to_owned();
+                            let bi = v.binder_info(rt)?;
+                            mk_binding(rt, FORALL, n, ty, b, bi)?
+                        }
+                    }
+                    ExprView::LetE(v) => {
+                        let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
+                        let ty = go::<C, BY_DEPTH, P, F>(rt, x, off, prune, f, cache, false)?;
+                        let val = go::<C, BY_DEPTH, P, F>(rt, y, off, prune, f, cache, false)?;
+                        let b = go::<C, BY_DEPTH, P, F>(rt, z, off + 1, prune, f, cache, false)?;
+                        if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) { drop((ty, val, b)); e.to_owned() }
+                        else {
+                            let n = v.decl_name(rt)?.to_owned();
+                            let nd = v.nondep(rt)?;
+                            mk_let(rt, n, ty, val, b, nd)?
+                        }
+                    }
+                    ExprView::Mdata(v) => {
+                        let old = v.expr(rt)?;
+                        let x = go::<C, BY_DEPTH, P, F>(rt, old, off, prune, f, cache, false)?;
+                        if x.borrow().same(old) { drop(x); e.to_owned() }
+                        else { let d = v.data(rt)?.to_owned(); mk_mdata(rt, d, x)? }
+                    }
+                    ExprView::Proj(v) => {
+                        let old = v.struct_(rt)?;
+                        let x = go::<C, BY_DEPTH, P, F>(rt, old, off, prune, f, cache, false)?;
+                        if x.borrow().same(old) { drop(x); e.to_owned() }
+                        else { let s = v.type_name(rt)?.to_owned(); let i = v.idx(rt)?.to_owned(); mk_proj(rt, s, i, x)? }
+                    }
+                    _ => return Ok(e.to_owned()),
                 }
             }
-            ExprView::ForallE(v) => {
-                let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-                let ty = go(rt, x, off, f, cache, by_depth, false)?;
-                let b = go(rt, y, off + 1, f, cache, by_depth, false)?;
-                if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
-                else {
-                    let n = v.binder_name(rt)?.to_owned();
-                    let bi = v.binder_info(rt)?;
-                    mk_binding(rt, FORALL, n, ty, b, bi)?
-                }
-            }
-            ExprView::LetE(v) => {
-                let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
-                let ty = go(rt, x, off, f, cache, by_depth, false)?;
-                let val = go(rt, y, off, f, cache, by_depth, false)?;
-                let b = go(rt, z, off + 1, f, cache, by_depth, false)?;
-                if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) { drop((ty, val, b)); e.to_owned() }
-                else {
-                    let n = v.decl_name(rt)?.to_owned();
-                    let nd = v.nondep(rt)?;
-                    mk_let(rt, n, ty, val, b, nd)?
-                }
-            }
-            ExprView::Mdata(v) => {
-                let old = v.expr(rt)?;
-                let x = go(rt, old, off, f, cache, by_depth, false)?;
-                if x.borrow().same(old) { drop(x); e.to_owned() }
-                else { let d = v.data(rt)?.to_owned(); mk_mdata(rt, d, x)? }
-            }
-            ExprView::Proj(v) => {
-                let old = v.struct_(rt)?;
-                let x = go(rt, old, off, f, cache, by_depth, false)?;
-                if x.borrow().same(old) { drop(x); e.to_owned() }
-                else { let s = v.type_name(rt)?.to_owned(); let i = v.idx(rt)?.to_owned(); mk_proj(rt, s, i, x)? }
-            }
-            _ => return Ok(e.to_owned()),
-        },
+        }
     };
     if shared {
         cache.insert(key, r.clone());
@@ -327,18 +399,15 @@ fn variable<'a, C: Core>(rt: &mut Rt<H<C>>, e: E<'a>) -> R<Option<(usize, Ref<'a
 /// `abstract e xs`: occurrences of the free variables or metavariables `xs[i]` become loose bound variables,
 /// `xs[n - 1]` the innermost.
 pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: E, xs: &[E]) -> R<Obj<lean::Expr>> {
-    if !has_fvar(rt, e)? && !has_mvar(rt, e)? {
+    if expr_flags(rt, e)? & (3 << 40) == 0 {
         return Ok(e.to_owned());
     }
-    let mut keys = Vec::new();
+    let mut keys: smallvec::SmallVec<[Option<(usize, Ref<'_, lean::Name>)>; 8]> = smallvec::SmallVec::with_capacity(xs.len());
     for &x in xs {
         keys.push(variable(rt, x)?);
     }
     let n = xs.len();
-    replace(rt, e, &mut |rt, m, off| {
-        if !has_fvar(rt, m)? && !has_mvar(rt, m)? {
-            return keep(m);
-        }
+    replace_pruned(rt, e, |rt, m, _| Ok(expr_flags(rt, m)? & (3 << 40) == 0), &mut |rt, m, off| {
         if let Some((t, id)) = variable(rt, m)? {
             for i in (0..n).rev() {
                 if keys[i].is_some_and(|(k, x)| k == t && lean_rt::name::eq(x, id)) {
@@ -1251,11 +1320,7 @@ pub fn lift<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, d: u32) -> R<Obj<lean::Exp
     if d == 0 || s >= range(rt, e)? {
         return Ok(e.to_owned());
     }
-    replace(rt, e, &mut |rt, m, off| {
-        let Some(s1) = s.checked_add(off) else { return keep(m) };
-        if s1 >= range(rt, m)? {
-            return keep(m);
-        }
+    replace_pruned(rt, e, |rt, m, off| Ok(match s.checked_add(off) { Some(s1) => s1 >= range(rt, m)?, None => true }), &mut |rt, m, _off| {
         if let Some(i) = bvar_index(rt, m)? {
             let index = i.checked_add(d).ok_or_else(|| Trap("too many bound variables".into()))?;
             return Ok(Step::Replace(mk_bvar(rt, index as usize)?));
@@ -1269,11 +1334,7 @@ pub fn lower<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, d: u32) -> R<Obj<lean::Ex
     if d == 0 || d > s || s >= range(rt, e)? {
         return Ok(e.to_owned());
     }
-    replace(rt, e, &mut |rt, m, off| {
-        let Some(s1) = s.checked_add(off) else { return keep(m) };
-        if s1 >= range(rt, m)? {
-            return keep(m);
-        }
+    replace_pruned(rt, e, |rt, m, off| Ok(match s.checked_add(off) { Some(s1) => s1 >= range(rt, m)?, None => true }), &mut |rt, m, _off| {
         if let Some(i) = bvar_index(rt, m)? {
             return Ok(Step::Replace(mk_bvar(rt, (i - d) as usize)?));
         }
@@ -1288,11 +1349,8 @@ pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, subst: &[E], rev: b
     if n == 0 || s >= range(rt, e)? {
         return Ok(e.to_owned());
     }
-    replace(rt, e, &mut |rt, m, off| {
-        let Some(s1) = s.checked_add(off) else { return keep(m) };
-        if s1 >= range(rt, m)? {
-            return keep(m);
-        }
+    replace_pruned(rt, e, |rt, m, off| Ok(match s.checked_add(off) { Some(s1) => s1 >= range(rt, m)?, None => true }), &mut |rt, m, off| {
+        let s1 = s + off;
         if let Some(i) = bvar_index(rt, m)? && i >= s1 {
             let k = (i - s1) as usize;
             if k < n {

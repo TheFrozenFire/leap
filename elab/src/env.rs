@@ -1222,6 +1222,10 @@ impl Env {
     pub(crate) fn has_kernel_only(&self) -> bool {
         !self.kernel_only.is_empty()
     }
+    #[inline(always)]
+    pub(crate) fn kernel_only_len(&self) -> usize {
+        self.kernel_only.len()
+    }
 
     /// Add a constant, after the environment's; its terms must outlive the declaration (persisted). Its
     /// position among the constants is returned.

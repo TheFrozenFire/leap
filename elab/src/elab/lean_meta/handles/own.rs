@@ -340,7 +340,7 @@ impl Published {
 
 enum Shape {
     Plain,
-    Native { function: u32, scalar: Option<u64> },
+    Native { kind: usize, tag: usize, data: u64, scalar: Option<u64> },
     Compound,
     /// A cell, with whether it has a value and a function.
     Cell { value: bool, fun: bool },
@@ -568,8 +568,14 @@ impl Objects {
                             for i in 0..n { owned.push(proj(rt, o, i)?); }
                             let scalar = (kind == K_EXPR && matches!(t, tags::LAM | tags::FORALL | tags::LET))
                                 .then(|| sproj(rt, o, n, 8)).transpose()?;
-                            let function = if kind == K_EXPR { rt.host.hs.expr_ctor[t] } else { rt.host.hs.level_ctor[t] };
-                            (Shape::Native { function, scalar }, Children::Owned(owned))
+                            let data = if kind == K_EXPR {
+                                expr_data(rt, o)?
+                            } else if t != 0 {
+                                level_data(rt, o)?
+                            } else {
+                                0
+                            };
+                            (Shape::Native { kind, tag: t, data, scalar }, Children::Owned(owned))
                         }
                         lean_rt::obj::GraphNode::Promise => {
                             let mut owned = smallvec::SmallVec::new();
@@ -674,16 +680,36 @@ impl Objects {
                         }
                         shell.finish()
                     }
-                    Shape::Native { function, scalar } => {
-                        use lean_rt::typed::Value;
-                        let mut args: smallvec::SmallVec<[Value; 5]> = smallvec::SmallVec::with_capacity(child_slice.len() + usize::from(scalar.is_some()));
-                        for &child in child_slice {
-                            args.push(Value::Obj(out_obj(child, &values)));
+                    Shape::Native { kind, tag, data, scalar } => {
+                        use lean_rt::views as lean;
+                        let child_typed = |i: usize| out_obj(child_slice[i], &values);
+                        if kind == K_EXPR {
+                            match tag {
+                                tags::BVAR => Obj::<lean::Expr>::bvar_impl(data, child_typed(0).downcast().or_else(trap)?).erase(),
+                                tags::FVAR => Obj::<lean::Expr>::fvar_impl(data, child_typed(0).downcast().or_else(trap)?).erase(),
+                                tags::MVAR => Obj::<lean::Expr>::mvar_impl(data, child_typed(0).downcast().or_else(trap)?).erase(),
+                                tags::SORT => Obj::<lean::Expr>::sort_impl(data, child_typed(0).downcast().or_else(trap)?).erase(),
+                                tags::CONST => Obj::<lean::Expr>::const_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?).erase(),
+                                tags::APP => Obj::<lean::Expr>::app_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?).erase(),
+                                tags::LAM => Obj::<lean::Expr>::lam_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?, child_typed(2).downcast().or_else(trap)?, scalar.unwrap_or(0) as u8).erase(),
+                                tags::FORALL => Obj::<lean::Expr>::forall_e_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?, child_typed(2).downcast().or_else(trap)?, scalar.unwrap_or(0) as u8).erase(),
+                                tags::LET => Obj::<lean::Expr>::let_e_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?, child_typed(2).downcast().or_else(trap)?, child_typed(3).downcast().or_else(trap)?, scalar.unwrap_or(0) != 0).erase(),
+                                tags::LIT => Obj::<lean::Expr>::lit_impl(data, child_typed(0).downcast().or_else(trap)?).erase(),
+                                tags::MDATA => Obj::<lean::Expr>::mdata_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?).erase(),
+                                tags::PROJ => Obj::<lean::Expr>::proj_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?, child_typed(2).downcast().or_else(trap)?).erase(),
+                                _ => unreachable!("unknown Expr tag"),
+                            }
+                        } else {
+                            match tag {
+                                0 => Obj::<lean::Level>::zero_impl().erase(),
+                                1 => Obj::<lean::Level>::succ_impl(data, child_typed(0).downcast().or_else(trap)?).erase(),
+                                2 => Obj::<lean::Level>::max_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?).erase(),
+                                3 => Obj::<lean::Level>::imax_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?).erase(),
+                                4 => Obj::<lean::Level>::param_impl(data, child_typed(0).downcast().or_else(trap)?).erase(),
+                                5 => Obj::<lean::Level>::mvar_impl(data, child_typed(0).downcast().or_else(trap)?).erase(),
+                                _ => unreachable!("unknown Level tag"),
+                            }
                         }
-                        if let Some(s) = scalar {
-                            args.push(Value::Scalar(s));
-                        }
-                        rt.call_ir_values_iter(function, args.into_iter())?
                     }
                     Shape::Cell { value, fun } => {
                         let mut idx = 0;

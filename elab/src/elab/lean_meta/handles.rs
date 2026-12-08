@@ -1642,7 +1642,7 @@ fn expr_data_native<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> 
     if let Some(&v) = h.hs.expr_data_cache.get(&root.0) {
         return Ok(Some(v));
     }
-    if h.hs.expr_data_cache.len() >= 16384 {
+    if h.hs.expr_data_cache.len() >= 65536 {
         h.hs.expr_data_cache.clear();
     }
     let mut stack: smallvec::SmallVec<[(Expr, bool); 32]> = smallvec::smallvec![(root, false)];
@@ -1681,6 +1681,11 @@ fn expr_data_native<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> 
                 }
                 E::Const(n, ls) => {
                     let nh = native_name_hash(h, n);
+                    if ls == Levels(0) {
+                        let hash = mix_hash(5, mix_hash(nh, 7)) as u32 as u64;
+                        h.hs.expr_data_cache.insert(e.0, hash);
+                        continue;
+                    }
                     let lvs: smallvec::SmallVec<[Level; 4]> = h.elab_held().m.st_ref().lv.list_get(ls).iter().copied().collect();
                     let mut hash = 7u64;
                     let mut flags = 0u64;

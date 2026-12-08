@@ -1850,6 +1850,11 @@ pub struct Meta {
     found: Found,
     /// Direct-mapped hits for the current declaration's dependency set.
     recent_finds: [std::cell::Cell<Name>; 256],
+    /// 256-slot L1-resident cache for `seen_form::<false>`: `(name, gen, packed_result)`.
+    /// Validated in O(1) against `(env.revision, env.len, env.kernel_only_len, modules.seen_stamp, visible_id, view_flags)`.
+    pub(super) seen_cache_stamp: std::cell::Cell<(usize, usize, usize, u64, u64, u8)>,
+    pub(super) seen_cache_gen: std::cell::Cell<u32>,
+    pub(super) seen_cache: [std::cell::Cell<(u32, u32, u32)>; 256],
     /// While positive, an instance search is running; `searched_hidden` notes a lookup of the hidden target in it.
     pub searching: u32,
     pub searched_hidden: std::cell::Cell<bool>,
@@ -2082,6 +2087,9 @@ impl Meta {
             memo_pool: mpool::MemoPool::default(),
             found: Default::default(),
             recent_finds: [const { std::cell::Cell::new(Name::ANON) }; 256],
+            seen_cache_stamp: std::cell::Cell::new((usize::MAX, 0, 0, 0, 0, 0)),
+            seen_cache_gen: std::cell::Cell::new(0),
+            seen_cache: [const { std::cell::Cell::new((0, 0, 0)) }; 256],
             searching: 0,
             searched_hidden: Default::default(),
             environment_limit: usize::MAX,
