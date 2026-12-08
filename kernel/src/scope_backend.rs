@@ -1789,20 +1789,67 @@ impl Storage {
             self.packed.push(PackedNode { a, b, u: U_ALL, kind, flags, rng });
             return index;
         }
-        self.import_compound_slow(n, a, b, pa, pb, binder)
+        self.import_compound_slow(n, kind, a, b, pa, pb, binder)
     }
 
     #[cold]
     #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
     fn import_compound_slow(
         &mut self,
         n: Node,
+        kind: PackedKind,
         a: u32,
         b: u32,
         pa: PackedNode,
         pb: PackedNode,
         binder: bool,
     ) -> u32 {
+        // Wide-mask fast path: both children have `rng < u16::MAX` and `free == 0`.
+        // Combines two 64-bit masks directly without `meta_slow` / `pack_and_push`,
+        // and reuses an existing immutable `wide_masks` entry when the combined mask
+        // equals either child's wide mask.
+        if pa.rng < u16::MAX && pb.rng < u16::MAX && (pa.flags | pb.flags) <= FLAG_POLY {
+            let u = if pa.u == U_ALL || pb.u == U_ALL {
+                U_ALL
+            } else {
+                let wide = self.wide_masks.unfrozen_tail();
+                let ma = if (pa.u & WIDE_BIT) == 0 {
+                    u64::from(pa.u)
+                } else {
+                    let idx = (pa.u & !WIDE_BIT) as usize;
+                    if !wide.is_empty() { wide[idx] } else { self.wide_masks[idx] }
+                };
+                let mb = if (pb.u & WIDE_BIT) == 0 {
+                    u64::from(pb.u)
+                } else {
+                    let idx = (pb.u & !WIDE_BIT) as usize;
+                    if !wide.is_empty() { wide[idx] } else { self.wide_masks[idx] }
+                };
+                let combined = ma | if binder { mb >> 1 } else { mb };
+                if combined < (1u64 << 31) {
+                    combined as u32
+                } else if combined == ALL_VARIABLES {
+                    U_ALL
+                } else if combined == ma && (pa.u & WIDE_BIT) != 0 {
+                    pa.u
+                } else if combined == mb && (pb.u & WIDE_BIT) != 0 {
+                    pb.u
+                } else {
+                    let wide_idx = u32::try_from(self.wide_masks.len())
+                        .expect("expression store exhausted");
+                    assert!(wide_idx < WIDE_BIT - 1, "expression store exhausted");
+                    self.wide_masks.push(combined);
+                    WIDE_BIT | wide_idx
+                }
+            };
+            let right_bound = pb.rng.saturating_sub(u16::from(binder));
+            let rng = pa.rng.max(right_bound);
+            let flags = (pa.flags | pb.flags) & FLAG_POLY;
+            let index = next_index(self.packed.len()).expect("expression store exhausted");
+            self.packed.push(PackedNode { a, b, u, kind, flags, rng });
+            return index;
+        }
         let meta = self
             .meta_from_packed(a, pa)
             .combine(self.meta_from_packed(b, pb), binder, 0);
@@ -2168,6 +2215,10 @@ impl Storage {
                     combined as u32
                 } else if combined == ALL_VARIABLES {
                     U_ALL
+                } else if combined == ma && (pa.u & WIDE_BIT) != 0 {
+                    pa.u
+                } else if combined == mb && (pb.u & WIDE_BIT) != 0 {
+                    pb.u
                 } else {
                     let Some(index) = next_index(self.packed.len()) else {
                         return Some(None);
@@ -2470,6 +2521,67 @@ impl Storage {
                 Node::Bound(_) | Node::Sort(_) | Node::Const(..) | Node::Nat(_) | Node::Str(_)
             );
         self.node(node, leaf, hints)
+    }
+    /// Import a constant leaf directly from a universe-level slice, avoiding
+    /// temporary `Vec<Level>` allocation on the unhinted one-shot CLI fast path.
+    pub(crate) fn import_const(
+        &mut self,
+        name: u32,
+        us: &[u32],
+        levels: &Arena<crate::level_ast::Univ>,
+        use_hints: bool,
+    ) -> Option<u32> {
+        if use_hints {
+            return self.import(
+                Node::Const(name, crate::expr_ast::UniverseArgs::new(us.to_vec())),
+                levels,
+                true,
+            );
+        }
+        let levels_len = levels.len();
+        let mut poly = false;
+        let mut i = 0usize;
+        while i < us.len() {
+            let l = us[i];
+            if l as usize >= levels_len {
+                return None;
+            }
+            if !poly && !crate::verified_level_scope::allowed(levels, l, &[]) {
+                poly = true;
+            }
+            i += 1;
+        }
+        let index = next_index(self.packed.len())?;
+        let b = if us.is_empty() {
+            0
+        } else if us.len() == 1 && us[0] < WIDE_BIT {
+            WIDE_BIT | us[0]
+        } else {
+            let _len_u32 = u32::try_from(us.len()).ok()?;
+            let off = self.level_args.len();
+            let end = off.checked_add(1)?.checked_add(us.len())?;
+            if end > (WIDE_BIT as usize - 1) {
+                return None;
+            }
+            let b = u32::try_from(off + 1).ok()?;
+            self.level_args.push(us.len() as u32);
+            let mut j = 0usize;
+            while j < us.len() {
+                self.level_args.push(us[j]);
+                j += 1;
+            }
+            b
+        };
+        let flags = PackedNode::pack_flags(poly, 0);
+        self.packed.push(PackedNode {
+            a: name,
+            b,
+            u: 0,
+            kind: PackedKind::Const,
+            flags,
+            rng: 0,
+        });
+        Some(index)
     }
     /// Materialize unfrozen saturated free-variable bounds from `free_tail` into
     /// the sorted `free_bounds` arena and release the tail buffer.
@@ -3085,6 +3197,66 @@ mod tests {
                 assert_eq!(store.unpack(id), n);
                 assert_eq!(store.view_node(id), expected_view(&n));
             }
+        }
+    }
+
+    #[test]
+    fn wide_masks_reuse_across_import_intern_and_rewind() {
+        let mut store = Storage::default();
+        let closed = store.node(Node::Sort(0), false, false).unwrap();
+        let b40 = store.node(Node::Bound(40), false, false).unwrap();
+        let b45 = store.node(Node::Bound(45), false, false).unwrap();
+        assert_eq!(store.wide_masks_len(), 2);
+
+        // Parent reusing `b40`'s wide mask via `import_compound` and `intern` must not grow `wide_masks`.
+        let cp = store.checkpoint();
+        let app_imp_l = store.import_compound(Node::App(b40, closed));
+        let app_imp_r = store.import_compound(Node::App(closed, b40));
+        let app_int_l = store.intern(Shape::App(b40, closed)).unwrap();
+        let app_int_r = store.intern(Shape::App(closed, b40)).unwrap();
+        assert_eq!(store.wide_masks_len(), 2);
+        for id in [app_imp_l, app_imp_r, app_int_l, app_int_r] {
+            assert_eq!(store.meta_at(id).mask(), 1u64 << 40);
+            assert_eq!(store.meta_at(id).short_bound(), 41);
+        }
+
+        // Combining two distinct wide masks allocates once, and rewinding keeps pre-checkpoint entries intact.
+        let both = store.import_compound(Node::App(b40, b45));
+        assert_eq!(store.wide_masks_len(), 3);
+        assert_eq!(store.meta_at(both).mask(), (1u64 << 40) | (1u64 << 45));
+        let b31 = store.node(Node::Bound(31), false, false).unwrap();
+        let lam_drop = store.import_compound(Node::Lam(closed, b31));
+        assert_eq!(store.meta_at(lam_drop).mask(), 1u64 << 30);
+
+        store.rewind(cp);
+        assert_eq!(store.wide_masks_len(), 2);
+        assert_eq!(store.meta_at(b40).mask(), 1u64 << 40);
+        assert_eq!(store.meta_at(b45).mask(), 1u64 << 45);
+    }
+
+    #[test]
+    fn import_const_slice_matches_import_across_arities_and_polymorphism() {
+        let mut levels = Arena::default();
+        levels.push(crate::level_ast::Univ::Zero);
+        let l_zero = 0u32;
+        let l_succ = levels.len() as u32;
+        levels.push(crate::level_ast::Univ::Succ(l_zero));
+        let l_param = levels.len() as u32;
+        levels.push(crate::level_ast::Univ::Param(7));
+
+        let mut store = Storage::default();
+        for use_hints in [false, true] {
+            for us in [&[][..], &[l_zero][..], &[l_param][..], &[l_zero, l_succ][..], &[l_zero, l_param, l_succ][..]] {
+                let a = store.import_const(11, us, &levels, use_hints).unwrap();
+                let b = store.import(Node::Const(11, UniverseArgs::new(us.to_vec())), &levels, use_hints).unwrap();
+                if use_hints {
+                    assert_eq!(a, b);
+                }
+                assert_eq!(store.unpack(a), store.unpack(b));
+                assert_eq!(store.meta_at(a), store.meta_at(b));
+            }
+            // Out-of-bounds level index must return None.
+            assert!(store.import_const(11, &[999], &levels, use_hints).is_none());
         }
     }
 }

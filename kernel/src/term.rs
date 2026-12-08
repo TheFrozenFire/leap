@@ -204,6 +204,11 @@ impl Terms {
             .import(n, &self.u.levels, use_hints)
             .expect("expression import exhausted its representation or used an invalid child")
     }
+    pub(crate) fn import_const_with_hints(&mut self, name: Name, us: &[Level], use_hints: bool) -> Expr {
+        self.scope
+            .import_const(name, us, &self.u.levels, use_hints)
+            .expect("expression import exhausted its representation or used an invalid child")
+    }
     /// Append an imported application or binder whose children are stored,
     /// with the metadata `import_node` computes for it. Unlike leaves, such
     /// nodes are not shared with equal ones.
