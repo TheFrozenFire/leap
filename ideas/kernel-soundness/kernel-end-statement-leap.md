@@ -91,10 +91,13 @@ theorem kernel_sound (b : BuildIdentity) :
           EnvWF (E i hi iid) ∧                                                    -- metalean's typing rules
           Realizes (E i hi iid) (ρ i hi iid) (accepted (tr.take i) ms iid) ∧      -- 2. accepted declarations
           (∀ j ev, j < i → tr[j]? = some ev → ev.input = iid → ev.SinceLastRollback tr j i →
-              AnswerHolds (E i hi iid) (ρ i hi iid) (accepted (tr.take i) ms iid) (ms (j + 1) iid) ev) ∧ -- 3. queries and inspections
+              InspectAnswerHolds (E i hi iid) (ρ i hi iid) (accepted (tr.take i) ms iid) (ms (j + 1) iid) ev) ∧ -- 3a. row inspections
           (∀ ds', ds'.Sublist (accepted (tr.take i) ms iid) →                       -- 4. consistency, per part
               DepClosed (accepted (tr.take i) ms iid) ds' → StandardAxioms ds' →
               ∃ (ζ' : Sigs) (E' : Env ζ') (ρ' : Roles E'), EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
+        -- 3b. Queries: certified at their own post-state `(E (j + 1), ρ (j + 1))`.
+        (∀ j (hj : j < tr.length) ev, tr[j]? = some ev →
+          QueryAnswerHolds (E (j + 1) hj ev.input) (ρ (j + 1) hj ev.input) (ms (j + 1) ev.input) ev) ∧
         -- Stability: between rollbacks on `iid`, later environments extend earlier ones.
         (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid, i₀ ≤ i → NoRollbackBetween tr iid i₀ i →
           EnvExtends (E i₀ hi₀ iid) (ρ i₀ hi₀ iid) (E i hi iid) (ρ i hi iid))
@@ -110,11 +113,12 @@ theorem kernel_sound (b : BuildIdentity) :
 - *nothing else is there.* The entries of `E`, in order, are one per safe declaration of `ds` in order (the four quotient members share one entry), and every axiom of `E` is an axiom declaration of `ds`.
 - *unsafe and partial declarations are outside.* They are in `accepted` and not in `E`; no safe declaration's reading mentions one.
 
-**3. Queries and inspections.** `AnswerHolds E ρ m ev` is by the kind of call, for a call that returned normally with `Ok` (for the three queries, the judgment holds under every well-formed reading of the first `n` binders of the input — matching Lean's kernel, which does not type-check the caller's local context — and for `whnfUnder`/`defEqUnder`, for well-typed input term(s)):
-- `whnfUnder e n` returning `r`: under those `n` binders, the body of what `r` stands for is convertible in `E` to the body of what `e` stands for, at the input's type.
-- `inferUnder e n` returning `r`: under those `n` binders, the body of `e` has the type that the body of `r` stands for.
-- `defEqUnder a b n` returning `true`: under those `n` binders the two bodies are convertible in `E`. Returning `false` claims nothing.
-- an inspection of a declared name returning a row: when that name is a settled safe declaration (or one of its generated recursors), the row is what the rules define for that name — its type reads as the type of the name's term in `E`, a constructor row is a constructor of its inductive type with the stated field count, and a recursor row is the recursor of its inductive type whose type reads as the calculus's recursor type, whose rules cover every constructor in order, and whose each rule's right-hand side is that constructor's minor applied to its fields and induction hypotheses (so it satisfies the calculus's computation rule without being a trivial self-redex). For a settled flagged declaration, the returned row carries `unsafeFlag ∨ partialFlag = true`. For an unsettled (pending) declaration, the clause claims nothing until a later flush settles it.
+**3. Queries and inspections.** Queries (`QueryAnswerHolds`) and row inspections (`InspectAnswerHolds`) are split by the environment at which they are evaluated, each for a call that returned normally with `Ok`:
+- *Queries* (`whnfUnder`, `inferUnder`, `defEqUnder` at event `j`) flush first, so every declaration present when the query ran is already settled at `j + 1`. `QueryAnswerHolds` therefore states the judgment in the query's own post-state `(E (j + 1), ρ (j + 1))`, under every well-formed reading in `(E (j + 1), ρ (j + 1))` of the first `n` binders of the input — matching Lean's kernel, which does not type-check the caller's local context — and, for `whnfUnder`/`defEqUnder`, for input term(s) well typed there. A `whnfUnder`, `inferUnder`, or `defEqUnder` answer whose local context or operand mentions a constant that was undeclared or flagged when the query ran has no reading in `(E (j + 1), ρ (j + 1))`, so the clause claims nothing for it. For any query judgment established in `(E (j + 1), ρ (j + 1))`, `EnvExtends` carries that typing or conversion conclusion into every later `E i` before a rollback on the same input (without asserting the universal query clause over local contexts or types introduced after `j + 1`).
+  - `whnfUnder e n` returning `r`: under those `n` binders, the body of what `r` stands for is convertible in `E (j + 1)` to the body of what `e` stands for, at the input's type.
+  - `inferUnder e n` returning `r`: under those `n` binders, the body of `e` has the type that the body of `r` stands for.
+  - `defEqUnder a b n` returning `true`: under those `n` binders the two bodies are convertible in `E (j + 1)`. Returning `false` claims nothing.
+- *Row inspections* (`InspectAnswerHolds`, an inspection of a declared name at event `j` returning a row) are stated at every later `i > j` before a rollback (`SinceLastRollback tr j i`), over `(E i, ρ i)` and `accepted (tr.take i)`: when that name is a settled safe declaration (or one of its generated recursors), the row is what the rules define for that name — its type reads as the type of the name's term in `E i`, a constructor row is a constructor of its inductive type with the stated field count, and a recursor row is the recursor of its inductive type whose type reads as the calculus's recursor type, whose rules cover every constructor in order, and whose each rule's right-hand side is that constructor's minor applied to its fields and induction hypotheses (so it satisfies the calculus's computation rule without being a trivial self-redex). For a settled flagged declaration, the returned row carries `unsafeFlag ∨ partialFlag = true`. For an unsettled (pending) declaration, the clause claims nothing until a later flush settles it at some `i > j`.
 
 **4. Consistency.** For every part `ds'` of the accepted declarations that is closed under what it mentions (`DepClosed`) and whose safe axioms are `propext`, `Quot.sound` or `Classical.choice` at their standard statements (`StandardAxioms`), there is a well-formed environment of exactly `ds'`, and it is consistent: no closed term of it has type `False` (`∀ P : Prop, P`). This is the form a theorem's user reads: a declaration whose dependencies use only the standard axioms lies in a consistent environment, whatever else the input has declared. The three definitions are section 1.11.
 
@@ -130,7 +134,7 @@ Clause 3 for `inferUnder` is true of the kernel only once `Input::query` refuses
 
 ### 1.6 Multi-process extension (snapshots, module artifacts, and views)
 
-When snapshot I/O, `freeze`/`thaw`, import roots, and module artifacts enter `Call` (milestone 6, [stateful-layer-m6.md](stateful-layer-m6.md)), cross-process transfer is stated as an **unconditional** companion theorem (`kernel_sound_dag`) over a finite acyclic family of runs `tr₁, …, trₙ` (`∀ k, Runs b tr_k`) with causal wiring `DagWiring` and **no external-root premise**: whenever run `tr_k` loads a bootstrap snapshot or imports a module artifact byte vector, `DagWiring` names an earlier `write_bootstrap` or `commit_module_artifact` in some `tr_j` (`j < k`) that emitted the exact same bytes — and every `thaw` borrows a `Frozen` value from an earlier `freeze` in the same run. Then, **unconditionally**, *either* the family contains an explicit BLAKE3 collision between two distinct module sections it wrote (`∃ s₁ s₂ ∈ emittedSections F, s₁ ≠ s₂ ∧ blake3 s₁ = blake3 s₂`), *or* every run `tr_k` satisfies all four clauses (`Readable`, `EnvWF`/`Realizes` over the accepted declarations including loaded/imported ones — carrying the producer's renamed theorem proof terms — in installed order, `AnswerHolds`, and per-part `Consistent` under `StandardAxioms`, with `DepClosed` also closing any import-root copied `.quotient _ .type` over the `Eq` its view resolved) together with `EnvExtends`.
+When snapshot I/O, `freeze`/`thaw`, import roots, and module artifacts enter `Call` (milestone 6, [stateful-layer-m6.md](stateful-layer-m6.md)), cross-process transfer is stated as an **unconditional** companion theorem (`kernel_sound_dag`) over a finite acyclic family of runs `tr₁, …, trₙ` (`∀ k, Runs b tr_k`) with causal wiring `DagWiring` and **no external-root premise**: whenever run `tr_k` loads a bootstrap snapshot or imports a module artifact byte vector, `DagWiring` names an earlier `write_bootstrap` or `commit_module_artifact` in some `tr_j` (`j < k`) that emitted the exact same bytes — and every `thaw` borrows a `Frozen` value from an earlier `freeze` in the same run. Then, **unconditionally**, *either* the family contains an explicit BLAKE3 collision between two distinct module sections it wrote (`∃ s₁ s₂ ∈ emittedSections F, s₁ ≠ s₂ ∧ blake3 s₁ = blake3 s₂`), *or* every run `tr_k` satisfies all four clauses (`Readable`, `EnvWF`/`Realizes` over the accepted declarations including loaded/imported ones — carrying the producer's renamed theorem proof terms — in installed order, `QueryAnswerHolds` and `InspectAnswerHolds`, and per-part `Consistent` under `StandardAxioms`, with `DepClosed` also closing any import-root copied `.quotient _ .type` over the `Eq` its view resolved) together with `EnvExtends`.
 
 The theorem never asserts universal collision-freeness (which is false by pigeonhole) and takes no premise about the kernel: the cryptographic expectation that nobody exhibits a BLAKE3 collision among the sections leap writes sits once in the trusted base ([stateful-layer-premises.md](stateful-layer-premises.md) §0). For the snapshot calls the base names one thing more, about the operating system and other processes: a file holds what was written to it, and the bytes of a mapping do not change while an input reads from it. The only condition on the family is about bytes: what a run reads is what an earlier run of the same build wrote. Bytes that no run in the family wrote are outside it. The kernel has no entry point that fills an input from an export without checking it, and leap's builds start from `Kernel::empty` (`elab/src/kernel/worker.rs:1572, 2404`, `meta/realize.rs:487` at `origin/main` `fb5da47742`) and import only artifacts that leap's own runs wrote.
 
@@ -562,7 +566,7 @@ def accepted (tr : Transcript) (ms : Nat → InputId → Meaning) (iid : InputId
 end Leap.Statement
 ```
 
-### 1.10 `AnswerHolds` in full
+### 1.10 `QueryAnswerHolds` and `InspectAnswerHolds` in full
 
 The query clause uses the tree-level peeling helpers of [stateful-layer-m1a.md](stateful-layer-m1a.md) §6.6 over §1.7's `Reads` and `TypedReads`. The recursor-row inspection clause states the pre-conversion oriented RHS check directly on `Term` trees (no arena cells), matching `EndStatement/Realizes.lean:1149-1219` so that a recursor rule cannot be a trivial self-redex (`λ P M m => T.rec P M m T.mk`).
 
@@ -737,10 +741,8 @@ def RowMatchesE {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (row : Row) (rc : RoleCo
                   publicRuleRedexRet E η ls decor idx c')
     | .quotient qk _ _ => ∃ η, rc = quotRole η qk
 
-/-- What a normally returning query or row inspection establishes in `(E, ρ)` at handle meaning `m`
-(and settled declarations `ds` for flagging inspections of unsafe/partial rows). -/
-def AnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
-    (m : Meaning) (ev : Event) : Prop :=
+/-- What a normally returning query establishes at its own post-state `(E, ρ)` and handle meaning `m`. -/
+def QueryAnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (m : Meaning) (ev : Event) : Prop :=
   match ev.call, ev.ret with
   | .inferUnder _ rawPs e n, .Ok res =>
       ∃ ps eTree resTree,
@@ -784,6 +786,13 @@ def AnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
               (E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) →
               (E[Ξ.toCtx] ⊢ e₂.subst Ξ.letSubst : T) →
               (E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T)
+  | _, _ => True
+
+/-- What a normally returning row inspection establishes in `(E, ρ)` at handle meaning `m` and
+settled declarations `ds`. -/
+def InspectAnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
+    (m : Meaning) (ev : Event) : Prop :=
+  match ev.call, ev.ret with
   | .inspect _ (.getDecl rawName), .Ok rawRow =>
       ∃ nm row,
         m.name rawName = some nm ∧ m.readRow rawRow = some row ∧ row.name = nm ∧
@@ -795,7 +804,7 @@ def AnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
 end Leap.Statement
 ```
 
-*(Note on `AnswerHolds` in `kernel_sound` §1.4: pass `accepted (tr.take i) ms iid` as the `ds` argument and `j` to `ev.SinceLastRollback tr j i`. Because `getDecl` can succeed on a pending declaration before `flush` or on a flagged declaration outside `E`, `RowMatchesE` is guarded by `ρ.coord nm = some rc` — i.e., settled safe names and their generated recursors — while settled flagged names are required to report `unsafeFlag ∨ partialFlag = true`.)*
+*(Note on `QueryAnswerHolds` and `InspectAnswerHolds` in `kernel_sound` §1.4: queries are evaluated at `(E (j + 1), ρ (j + 1))` because a query flushes first and its checking environment is `logical` of the settled entries at `j + 1`; row inspections pass `accepted (tr.take i) ms iid` as `ds` and `j` to `ev.SinceLastRollback tr j i`, because `getDecl` can succeed on a pending declaration before `flush` or on a flagged declaration outside `E`, so `RowMatchesE` is guarded by `ρ.coord nm = some rc` — settled safe names and their generated recursors — while settled flagged names are required to report `unsafeFlag ∨ partialFlag = true`.)*
 
 ### 1.11 `DepClosed`, `StandardAxioms` and `Consistent` in full
 
