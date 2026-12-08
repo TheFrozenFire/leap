@@ -2965,6 +2965,26 @@ lean_rt::prim! {
     }
 }
 
+/// Cached `getReducibilityStatusCore (env) (name)` in `rt.host.reducibility`, avoiding interpreter dispatch on hit.
+pub(super) fn reducibility_status_cached<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_, lean::Name>) -> R<u8> {
+    rt.host.reducibility.at(env);
+    let key = lean_rt::name::NameKey::of(name);
+    if let Some(&value) = rt.host.reducibility.values.get(&key) {
+        return Ok(value as u8);
+    }
+    lean_rt::calls::get_reducibility_status_core(rt, env.to_owned(), name.to_owned())
+}
+
+/// Cached `getProjectionFnInfo? (env) (name)` (isSome check) in `rt.host.reducibility`, avoiding dispatch on hit.
+pub(super) fn is_projection_fn_cached<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_, lean::Name>) -> R<bool> {
+    rt.host.reducibility.at(env);
+    let key = lean_rt::name::NameKey::of(name);
+    if let Some(value) = rt.host.reducibility.projections.get(&key) {
+        return Ok(value.borrow().get().is_some());
+    }
+    Ok(lean_rt::calls::get_projection_fn_info(rt, env.to_owned(), name.to_owned())?.borrow().get().is_some())
+}
+
 lean_rt::prim! {
     /// Memoize `getReducibilityStatusCore (env) (declName)` in the caller's environment.
     fn reducibility_status[C: Core](rt: H<C>) for lean_rt::overrides::GetReducibilityStatusCore => (env, name) -> u8 {

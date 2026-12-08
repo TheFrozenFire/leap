@@ -90,6 +90,64 @@ fn match_ground<C: Core>(
     }
 }
 
+/// `isPatternDontCare e`: `e == Expr.const (Name.mkSimple "[grind_dontcare]") []`.
+fn is_pattern_dont_care_native<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_, lean::Expr>) -> R<bool> {
+    let ExprView::Const(v) = p.view(rt)? else { return Ok(false) };
+    if !v.us(rt)?.is_scalar() {
+        return Ok(false);
+    }
+    let lean_rt::views::NameView::Str(s) = v.decl_name(rt)?.view() else { return Ok(false) };
+    Ok(s.pre().is_scalar() && s.str().bytes() == b"[grind_dontcare]")
+}
+
+/// Whether `name` is `Lean.Grind.<leaf>`.
+fn is_lean_grind_name(name: Ref<'_, lean::Name>, leaf: &[u8]) -> bool {
+    use lean_rt::views::NameView;
+    let NameView::Str(l) = name.view() else { return false };
+    if l.str().bytes() != leaf { return false; }
+    let NameView::Str(g) = l.pre().view() else { return false };
+    if g.str().bytes() != b"Grind" { return false };
+    let NameView::Str(ln) = g.pre().view() else { return false };
+    ln.pre().is_scalar() && ln.str().bytes() == b"Lean"
+}
+
+enum AppPattern {
+    None,
+    Offset,
+    Gen,
+}
+
+/// Classify whether an `Expr.app` pattern can be `Lean.Grind.offset` (arity 2) or `Lean.Grind.gen[HEq]Pattern` (arity 4/5)
+/// without calling into Lean IR on ordinary application patterns.
+fn classify_app_pattern<C: Core>(rt: &mut Rt<H<C>>, mut p: Ref<'_, lean::Expr>) -> R<AppPattern> {
+    let mut arity = 0usize;
+    while let ExprView::App(a) = p.view(rt)? {
+        p = a.fn_(rt)?;
+        arity += 1;
+        if arity > 5 {
+            return Ok(AppPattern::None);
+        }
+    }
+    let ExprView::Const(c) = p.view(rt)? else { return Ok(AppPattern::None) };
+    let name = c.decl_name(rt)?;
+    if arity == 2 && is_lean_grind_name(name, b"offset") {
+        return Ok(AppPattern::Offset);
+    }
+    if (arity == 4 && is_lean_grind_name(name, b"genPattern"))
+        || (arity == 5 && is_lean_grind_name(name, b"genHEqPattern"))
+    {
+        return Ok(AppPattern::Gen);
+    }
+    Ok(AppPattern::None)
+}
+
+/// `Grind.Context.ematchDiag`: 8 object fields followed by 4 Bool scalar fields (`cheapCases`, `reportMVarIssue`,
+/// `debug`, `ematchDiag`). Falls back to `true` if layout ever differs.
+#[inline(always)]
+fn ematch_diag_enabled(grind_ctx: Ref<'_>) -> bool {
+    grind_ctx.num_objs() != 8 || grind_ctx.scalar_field::<u8>(8, 3) != 0
+}
+
 fn after_source<C: Core>(
     rt: &mut Rt<H<C>>,
     c: Ref<Choice>,
@@ -98,46 +156,68 @@ fn after_source<C: Core>(
     e: Ref<lean::Expr>,
     context: GoalArgs<'_>,
 ) -> R<Obj<ResultChoice>> {
-    if let ExprView::Bvar(v) = p.view(rt)? {
-        let idx = v.de_bruijn_index(rt)?;
-        return goal_call!(rt, calls::ematch_assign, context, c.to_owned(), idx, e.to_owned());
-    }
-    let ground = calls::ground_pattern(rt, p)?;
-    if let Some(inner) = ground.borrow().get() {
-        return match_ground(rt, c, inner, e, None, context);
-    }
-    let offset = calls::is_offset_pattern(rt, p.to_owned())?;
-    if let Some(pair) = offset.borrow().get() {
-        let (inner, k) = (pair.fst(), pair.snd());
-        let nested = calls::is_offset_pattern(rt, inner.to_owned())?;
-        let invalid = nested.borrow().get().is_some();
-        if invalid || calls::is_pattern_dont_care(rt, inner)? {
-            return rt.fallback_fn(goal_args(original.0.clone(), original.1.clone(), original.2.clone(), context));
-        }
-        return Ok(constraint(c, None, inner, Some(k), e));
-    }
-    let generated = calls::is_gen_pattern(rt, p.to_owned())?;
-    if let Some(pair) = generated.borrow().get() {
-        let (info, p) = (pair.fst(), pair.snd());
-        if let ExprView::Bvar(v) = p.view(rt)? {
+    match p.view(rt)? {
+        ExprView::Bvar(v) => {
             let idx = v.de_bruijn_index(rt)?;
-            let assigned = goal_call!(rt, calls::ematch_assign, context, c.to_owned(), idx, e.to_owned())?;
-            let Some(choice) = assigned.borrow().ok().and_then(|opt| opt.get()) else {
-                return Ok(assigned);
-            };
-            return goal_call!(rt, calls::gen_pattern_assign, context, info, choice.to_owned(), e.to_owned());
+            return goal_call!(rt, calls::ematch_assign, context, c.to_owned(), idx, e.to_owned());
         }
-        let ground = calls::ground_pattern(rt, p)?;
-        if let Some(inner) = ground.borrow().get() {
-            return match_ground(rt, c, inner, e, Some(info), context);
+        ExprView::Mdata(_) => {
+            let ground = calls::ground_pattern(rt, p)?;
+            if let Some(inner) = ground.borrow().get() {
+                return match_ground(rt, c, inner, e, None, context);
+            }
+            return Ok(constraint(c, None, p, None, e));
         }
-        let offset = calls::is_offset_pattern(rt, p.to_owned())?;
-        if let Some(pair) = offset.borrow().get() {
-            return Ok(constraint(c, Some(info), pair.fst(), Some(pair.snd()), e));
-        }
-        return Ok(constraint(c, Some(info), p, None, e));
+        ExprView::App(_) => match classify_app_pattern(rt, p)? {
+            AppPattern::None => return Ok(constraint(c, None, p, None, e)),
+            AppPattern::Offset => {
+                let offset = calls::is_offset_pattern(rt, p.to_owned())?;
+                if let Some(pair) = offset.borrow().get() {
+                    let (inner, k) = (pair.fst(), pair.snd());
+                    let invalid = matches!(classify_app_pattern(rt, inner)?, AppPattern::Offset)
+                        && calls::is_offset_pattern(rt, inner.to_owned())?.borrow().get().is_some();
+                    if invalid || is_pattern_dont_care_native(rt, inner)? {
+                        return rt.fallback_fn(goal_args(original.0.clone(), original.1.clone(), original.2.clone(), context));
+                    }
+                    return Ok(constraint(c, None, inner, Some(k), e));
+                }
+                return Ok(constraint(c, None, p, None, e));
+            }
+            AppPattern::Gen => {
+                let generated = calls::is_gen_pattern(rt, p.to_owned())?;
+                if let Some(pair) = generated.borrow().get() {
+                    let (info, p) = (pair.fst(), pair.snd());
+                    match p.view(rt)? {
+                        ExprView::Bvar(v) => {
+                            let idx = v.de_bruijn_index(rt)?;
+                            let assigned = goal_call!(rt, calls::ematch_assign, context, c.to_owned(), idx, e.to_owned())?;
+                            let Some(choice) = assigned.borrow().ok().and_then(|opt| opt.get()) else {
+                                return Ok(assigned);
+                            };
+                            return goal_call!(rt, calls::gen_pattern_assign, context, info, choice.to_owned(), e.to_owned());
+                        }
+                        ExprView::Mdata(_) => {
+                            let ground = calls::ground_pattern(rt, p)?;
+                            if let Some(inner) = ground.borrow().get() {
+                                return match_ground(rt, c, inner, e, Some(info), context);
+                            }
+                            return Ok(constraint(c, Some(info), p, None, e));
+                        }
+                        ExprView::App(_) if matches!(classify_app_pattern(rt, p)?, AppPattern::Offset) => {
+                            let offset = calls::is_offset_pattern(rt, p.to_owned())?;
+                            if let Some(pair) = offset.borrow().get() {
+                                return Ok(constraint(c, Some(info), pair.fst(), Some(pair.snd()), e));
+                            }
+                            return Ok(constraint(c, Some(info), p, None, e));
+                        }
+                        _ => return Ok(constraint(c, Some(info), p, None, e)),
+                    }
+                }
+                return Ok(constraint(c, None, p, None, e));
+            }
+        },
+        _ => return Ok(constraint(c, None, p, None, e)),
     }
-    Ok(constraint(c, None, p, None, e))
 }
 
 lean_rt::prim! {
@@ -153,14 +233,17 @@ fn match_arg_in<C: Core>(
     e: Obj<lean::Expr>,
     context: GoalArgs<'_>,
 ) -> R<Obj<ResultChoice>> {
-    if calls::is_pattern_dont_care(rt, p.borrow())? {
+    if is_pattern_dont_care_native(rt, p.borrow())? {
         return Ok(some_choice(c));
     }
-    let saved = goal_call!(rt, calls::ematch_save_source, context, c.clone(), e.borrow())?;
-    let Some(choice) = saved.borrow().ok() else {
-        return Ok(saved.rethrow());
-    };
-    after_source(rt, choice, (&c, &p, &e), p.borrow(), e.borrow(), context)
+    if ematch_diag_enabled(context.grind_ctx) {
+        let saved = goal_call!(rt, calls::ematch_save_source, context, c.clone(), e.borrow())?;
+        let Some(choice) = saved.borrow().ok() else {
+            return Ok(saved.rethrow());
+        };
+        return after_source(rt, choice, (&c, &p, &e), p.borrow(), e.borrow(), context);
+    }
+    after_source(rt, c.borrow(), (&c, &p, &e), p.borrow(), e.borrow(), context)
 }
 
 lean_rt::prim! {
@@ -185,7 +268,7 @@ fn match_args_in<C: Core>(
         };
         let pattern_arg = pa.arg(rt)?.to_owned();
         let term_arg = ea.arg(rt)?.to_owned();
-        let out = goal_call!(rt, calls::ematch_match_arg, context, choice, pattern_arg, term_arg)?;
+        let out = match_arg_in(rt, choice, pattern_arg, term_arg, context)?;
         let Some(next) = out.borrow().ok().and_then(|opt| opt.get()) else {
             return Ok(out);
         };

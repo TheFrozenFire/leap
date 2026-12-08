@@ -349,10 +349,20 @@ lean_rt::prim! {
     }
 }
 
+/// `Sym.isUnfoldReducibleCandidate env declName`: reducible, not a grind gadget, and not a projection function.
+pub(super) fn is_unfold_reducible_candidate<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_, lean::Name>) -> R<bool> {
+    if super::super::boundary::reducibility_status_cached(rt, env, name)? != 0 {
+        return Ok(false);
+    }
+    if is_grind_internal(name) {
+        return Ok(false);
+    }
+    Ok(!super::super::boundary::is_projection_fn_cached(rt, env, name)?)
+}
+
 /// `Sym.isUnfoldReducibleTarget`: a constant's status is independent of its universe arguments.
 fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, root: E, state: Ref<StRef<lean::CoreState>>) -> R<bool> {
     let env = state.get(rt).env().to_owned();
-    let mut constants = FxHashMap::default();
     let mut seen = FxHashSet::default();
     let mut todo = vec![root];
     while let Some(e) = todo.pop() {
@@ -360,20 +370,10 @@ fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, root: E, state: Ref<StRef<lean::Cor
         let v = e.view(rt)?;
         if let ExprView::Const(c) = v {
             let name = c.decl_name(rt)?;
-            let key = NameKey(name);
-            let candidate = match constants.get(&key) {
-                Some(&value) => value,
-                None => {
-                    let mut candidate = lean_rt::calls::get_reducibility_status_core(rt, env.clone(), name.to_owned())? == 0;
-                    if candidate && is_grind_internal(name) { candidate = false; }
-                    if candidate {
-                        candidate = lean_rt::calls::get_projection_fn_info(rt, env.clone(), name.to_owned())?.borrow().get().is_none();
-                    }
-                    constants.insert(key, candidate);
-                    candidate
-                }
-            };
-            if candidate { return Ok(true); }
+            if is_unfold_reducible_candidate(rt, env.borrow(), name)? {
+                return Ok(true);
+            }
+            continue;
         }
         // Children in reverse, so that the walk visits them in order.
         todo.extend(children(rt, v)?.into_iter().rev());

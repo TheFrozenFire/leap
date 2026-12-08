@@ -289,14 +289,39 @@ fn visit<C: Core, S: ShareState>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: Ref
             let (old, body) = child!(v.expr(rt));
             if old.same(body.borrow()) { None } else { let data = v.data(rt)?.to_owned(); Some(mk_mdata(rt, data, body)?) }
         }
-        ExprView::Const(_) | ExprView::Proj(_) => {
-            // Lean's admission checks may throw and return the state already accumulated.
-            let f = S::go(rt);
-            let out = rt.call_fn_ir(f, (e, ctx, state))?;
-            return Ok(match out.borrow().view() {
-                StateResultView::Ok(v) => Ok((v.field0().to_owned(), v.field1().to_owned())),
-                StateResultView::Error(_) => Err(out),
-            });
+        ExprView::Const(v) => {
+            let reject = if ctx.check_reducible() {
+                let name = v.decl_name(rt)?;
+                super::queries::is_unfold_reducible_candidate(rt, ctx.env().erase(), name)?
+            } else {
+                false
+            };
+            if reject {
+                let f = S::go(rt);
+                let out = rt.call_fn_ir(f, (e, ctx, state))?;
+                return Ok(match out.borrow().view() {
+                    StateResultView::Ok(v) => Ok((v.field0().to_owned(), v.field1().to_owned())),
+                    StateResultView::Error(_) => Err(out),
+                });
+            }
+            let state = S::insert(rt, state, e.clone())?;
+            return Ok(Ok((e, state)));
+        }
+        ExprView::Proj(v) => {
+            if ctx.check_proj() {
+                let f = S::go(rt);
+                let out = rt.call_fn_ir(f, (e, ctx, state))?;
+                return Ok(match out.borrow().view() {
+                    StateResultView::Ok(v) => Ok((v.field0().to_owned(), v.field1().to_owned())),
+                    StateResultView::Error(_) => Err(out),
+                });
+            }
+            let (old, body) = child!(v.struct_(rt));
+            if old.same(body.borrow()) { None } else {
+                let type_name = v.type_name(rt)?.to_owned();
+                let idx = v.idx(rt)?.to_owned();
+                Some(mk_proj(rt, type_name, idx, body)?)
+            }
         }
         _ => {
             let state = S::insert(rt, state, e.clone())?;
