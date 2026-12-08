@@ -2279,7 +2279,7 @@ impl Input {
         self.dep_graph = DepGraph::default();
         let reordered = jobs.len() >= REORDER_MIN_JOBS;
         let order = std::sync::Arc::new(if reordered {
-            if use_ns_lex && jobs.len() >= NS_LEX_MIN_JOBS {
+            if use_ns_lex {
                 ns_lex_order(&jobs, &self.env)
             } else {
                 let mut order = reorder_jobs(&jobs, &self.t);
@@ -2430,8 +2430,6 @@ pub(crate) const STACK_BYTES: usize = 1 << 30;
 const STORE_BYTES: usize = 216 << 20;
 /// Minimum batch size to reorder by dependencies.
 const REORDER_MIN_JOBS: usize = 256;
-/// Minimum one-shot batch size to use lexicographical namespace order instead of DAG walking.
-const NS_LEX_MIN_JOBS: usize = 4_096;
 /// Chunk sizes for contiguous per-worker ranges and tail work-stealing.
 const LOCAL_CHUNK: usize = 64;
 const STEAL_MAX: usize = 512;
