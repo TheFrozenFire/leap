@@ -251,57 +251,77 @@ pub(crate) struct DeclarationIdentity<'a> {
     pub row: u32,
 }
 
-/// Sentinel passed to `check_dependencies_for` to select the non-job walk (not stored in `DepGraph::owner`).
-const NON_JOB_OWNER: u32 = u32::MAX - 1;
-/// Marker in `DepGraph::owner` for an expression whose dependencies were
-/// checked by a non-job declaration (inductive/quotient) but not yet claimed
-/// by any queued checking job.
+/// Marker in `reorder_jobs` for an upper bound on job indices.
 const CHECKED_UNOWNED: u32 = u32::MAX - 2;
-/// Marker in `DepGraph::owner` for a leaf expression (`Bound`, `Sort`, `Local`,
-/// checked `Nat`/`Str`, or a `Const` referring to a non-job declaration)
-/// whose dependencies are verified and which contributes no job edges.
-const NO_DEPS_LEAF: u32 = u32::MAX - 3;
 
-#[inline(always)]
-fn push_job_child(c: Expr, owner_id: u32, dep_graph: &mut DepGraph, todo: &mut Vec<Expr>) {
-    let prev = dep_graph.owner[c as usize];
-    if prev == owner_id || prev == NO_DEPS_LEAF {
-        return;
-    }
-    if prev < NO_DEPS_LEAF {
-        dep_graph.record_edge(prev, owner_id);
-        return;
-    }
-    todo.push(c);
-}
-
+/// Transient per-expression scratch tables used during monotonic one-shot import
+/// and dropped before checking workers spawn.
 #[derive(Default)]
-struct DepGraph {
-    /// Per-expression mark: `< NO_DEPS_LEAF` is a job index (claiming job for compound nodes,
-    /// declaring job for `Node::Const`); `NO_DEPS_LEAF` is a verified leaf with no job edges;
-    /// `CHECKED_UNOWNED` is a compound node verified by a non-job; `u32::MAX` is unvisited.
-    owner: Vec<u32>,
-    name_to_job: Vec<u32>,
-    /// Per-job `(last_user_stamp, out_deg)` packed together so `record_edge` touches one cache line.
-    stamp_out: Vec<(u32, u32)>,
-    in_deg: Vec<u32>,
-    edges: Vec<(u32, u32)>,
-    /// Flat per-expression universe-parameter mask id during whole-stream import (dropped before checking).
+struct StreamMemo {
+    /// Flat per-expression universe-parameter mask id during monotonic whole-stream import.
     param_ok: Vec<u8>,
+    /// Packed 1-bit-per-node dependency-checked bitset. Bit `e` is set only when every
+    /// `Const` and `Proj` typeName under node `e` is installed in the environment and every
+    /// `Nat` or `Str` literal under `e` has passed its literal-support check. Because
+    /// declarations are only removed on rollback (which rewinds nodes and clears this table)
+    /// or temporarily inside one nested-inductive block (during which nothing is imported and
+    /// `check_dependencies` is not called), a set bit remains valid until `clear_dependencies`,
+    /// `Input::rollback`, or exit from `read_inner`. Bits are set only by the fast import of
+    /// an expression line or by `check_dependencies_monotonic` (whose roots are record or
+    /// environment expressions below every rewind point, as enforced by `check_kept_handles`),
+    /// and every rewind during a read removes only scratch nodes made since the start of one
+    /// declaration record, so no index with a set bit is reused.
+    deps_ok: Vec<u64>,
 }
 
-impl DepGraph {
-    #[inline]
-    fn record_edge(&mut self, dep: u32, user: u32) {
-        if dep < user {
-            let slot = &mut self.stamp_out[dep as usize];
-            if slot.0 != user {
-                slot.0 = user;
-                slot.1 += 1;
-                self.edges.push((dep, user));
-                self.in_deg[user as usize] += 1;
-            }
+impl StreamMemo {
+    #[inline(always)]
+    fn deps_ok(&self, e: Expr) -> bool {
+        let idx = e as usize;
+        self.deps_ok
+            .get(idx >> 6)
+            .is_some_and(|&w| (w & (1u64 << (idx & 63))) != 0)
+    }
+    #[cold]
+    #[inline(never)]
+    fn grow_deps_ok(&mut self, word: usize) {
+        self.deps_ok.resize((word + 1).max(self.deps_ok.len() * 2).max(64), 0);
+    }
+    #[inline(always)]
+    fn set_deps_ok(&mut self, e: Expr) {
+        let idx = e as usize;
+        let word = idx >> 6;
+        if word >= self.deps_ok.len() {
+            self.grow_deps_ok(word);
         }
+        self.deps_ok[word] |= 1u64 << (idx & 63);
+    }
+    #[inline(always)]
+    fn test_and_set_deps_ok(&mut self, e: Expr) -> bool {
+        let idx = e as usize;
+        let word = idx >> 6;
+        if word >= self.deps_ok.len() {
+            self.grow_deps_ok(word);
+        }
+        let mask = 1u64 << (idx & 63);
+        let slot = &mut self.deps_ok[word];
+        let was = (*slot & mask) != 0;
+        *slot |= mask;
+        was
+    }
+    #[inline(always)]
+    fn propagate_pair(&mut self, e: Expr, a: Expr, b: Expr) {
+        let ie = e as usize;
+        let we = ie >> 6;
+        if we >= self.deps_ok.len() {
+            self.grow_deps_ok(we);
+        }
+        let slice = &mut self.deps_ok[..=we];
+        let ia = a as usize;
+        let ib = b as usize;
+        debug_assert!(ia < ie && ib < ie);
+        let bit = ((slice[ia >> 6] >> (ia & 63)) & (slice[ib >> 6] >> (ib & 63)) & 1) << (ie & 63);
+        slice[we] |= bit;
     }
 }
 
@@ -314,10 +334,12 @@ pub struct Input {
     pub(crate) count: usize,
     threads: NonZeroUsize,
     jobs: Vec<Job>,
-    /// Record job dependency edges during `check_dependencies` while reading a
-    /// whole non-transactional export stream, avoiding a second 120M-node walk.
-    recording_deps: bool,
-    dep_graph: DepGraph,
+    /// True only during monotonic one-shot whole-stream import (`read_inner` with `drop_ingest`,
+    /// no transaction, no views, no root, and local-only declarations). Requires a monotonic
+    /// environment (no declaration removals while set): cleared in `clear_dependencies`,
+    /// `Input::rollback`, and on exit from `read_inner`.
+    pub(super) recording_deps: bool,
+    stream_memo: StreamMemo,
     large_checking_release: bool,
     /// Value stores kept from batch to batch, one per worker.
     stores: Vec<Store>,
@@ -467,7 +489,7 @@ impl Input {
             threads,
             jobs: Vec::new(),
             recording_deps: false,
-            dep_graph: DepGraph::default(),
+            stream_memo: StreamMemo::default(),
             large_checking_release: false,
             stores: Vec::new(),
             package_verdicts: (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
@@ -648,9 +670,25 @@ impl Input {
         // as needed, matching how compound nodes are already imported unshared.
         // Likewise, `name_map` only tracks strings the kernel resolves by spelling
         // (`synthetic::is_tracked_display`), avoiding a ~256 MiB display-string map.
+        // When `monotonic_deps` holds (consuming one-shot stream with no views or
+        // transactions), `stream_memo.deps_ok` propagates constant-dependency verification
+        // bottom-up during fast-path node creation so `check_dependencies` returns in O(1)
+        // for verified expressions, and `ns_lex_order` schedules large batches by
+        // `(generation, ns_key, original_index)`.
         let use_hints = !drop_ingest;
         let track_all_displays = !drop_ingest;
-        self.recording_deps = self.transaction.is_none() && self.jobs.is_empty() && self.dependencies.is_empty();
+        let monotonic_deps = drop_ingest
+            && self.transaction.is_none()
+            && self.jobs.is_empty()
+            && self.dependencies.is_empty()
+            && self.env.decls().is_local_only()
+            && !self.root
+            && self.views.is_empty();
+        self.recording_deps = monotonic_deps;
+        if monotonic_deps && let Some(size) = size {
+            let nodes = usize::try_from(size / 54).unwrap_or(0);
+            self.stream_memo.deps_ok.reserve(nodes / 64 + 1);
+        }
         let read_result = crate::ingest::blocks(input, |bytes| {
             let mut rest = bytes;
             if lines == 0 {
@@ -692,12 +730,12 @@ impl Input {
         });
         self.recording_deps = false;
         if let Err(late_err) = read_result {
-            self.dep_graph = DepGraph::default();
+            self.stream_memo = StreamMemo::default();
             if !self.jobs.is_empty() {
                 if drop_ingest {
                     self.release_ingest_tables();
                 }
-                self.check_queued(STORE_BYTES)?;
+                self.check_queued_with_order(STORE_BYTES, monotonic_deps)?;
             }
             return Err(late_err);
         }
@@ -735,13 +773,12 @@ impl Input {
         self.param_todo = Vec::new();
         self.param_marked = Vec::new();
         self.dep_todo = Vec::new();
-        self.dep_graph.owner = Vec::new();
-        self.dep_graph.name_to_job = Vec::new();
-        self.dep_graph.param_ok = Vec::new();
+        self.stream_memo.param_ok = Vec::new();
+        self.stream_memo.deps_ok = Vec::new();
         if drop_ingest {
             self.release_ingest_tables();
         }
-        self.flush()
+        self.flush_with_order(monotonic_deps)
     }
     /// Read a line with the general reader and commit it; the first line is
     /// the metadata.
@@ -879,6 +916,9 @@ impl Input {
                     return FastStep::Reject;
                 }
                 let e = self.t.import_compound(Node::App(f, a));
+                if self.recording_deps {
+                    self.stream_memo.propagate_pair(e, f, a);
+                }
                 self.exprs.push_fresh(e);
                 FastStep::Committed(more)
             }
@@ -901,6 +941,9 @@ impl Input {
                     return FastStep::Reject;
                 }
                 let e = self.t.import_compound(Node::Pi(d, b));
+                if self.recording_deps {
+                    self.stream_memo.propagate_pair(e, d, b);
+                }
                 self.exprs.push_fresh(e);
                 FastStep::Committed(more)
             }
@@ -924,6 +967,9 @@ impl Input {
                     return FastStep::Reject;
                 }
                 let e = self.t.import_compound(Node::Lam(d, b));
+                if self.recording_deps {
+                    self.stream_memo.propagate_pair(e, d, b);
+                }
                 self.exprs.push_fresh(e);
                 FastStep::Committed(more)
             }
@@ -964,6 +1010,13 @@ impl Input {
                         let more = c.end_of_line()?;
                         self.exprs.fresh(id)?;
                         let e = self.t.import_node_with_hints(Node::Let(ty, val, b), use_hints);
+                        if self.recording_deps
+                            && self.stream_memo.deps_ok(ty)
+                            && self.stream_memo.deps_ok(val)
+                            && self.stream_memo.deps_ok(b)
+                        {
+                            self.stream_memo.set_deps_ok(e);
+                        }
                         self.exprs.push_fresh(e);
                         more
                     }
@@ -979,6 +1032,9 @@ impl Input {
                         self.exprs.fresh(id)?;
                         let n = self.visible_constant(n);
                         let e = self.t.import_node_with_hints(Node::Proj(n, idx, s), use_hints);
+                        if self.recording_deps && self.env.contains_decl(n) && self.stream_memo.deps_ok(s) {
+                            self.stream_memo.set_deps_ok(e);
+                        }
                         self.exprs.push_fresh(e);
                         more
                     }
@@ -989,6 +1045,9 @@ impl Input {
                         let more = c.end_of_line()?;
                         self.exprs.fresh(id)?;
                         let e = self.t.import_node_with_hints(Node::Sort(l), use_hints);
+                        if self.recording_deps {
+                            self.stream_memo.set_deps_ok(e);
+                        }
                         self.exprs.push_fresh(e);
                         more
                     }
@@ -1004,6 +1063,9 @@ impl Input {
                 let more = c.end_of_line()?;
                 self.exprs.fresh(id)?;
                 let e = self.t.import_node_with_hints(Node::Bound(i), use_hints);
+                if self.recording_deps {
+                    self.stream_memo.set_deps_ok(e);
+                }
                 self.exprs.push_fresh(e);
                 more
             }
@@ -1046,6 +1108,9 @@ impl Input {
                     None => stack[..count].to_vec().into(),
                 };
                 let e = self.t.import_node_with_hints(Node::Const(n, us), use_hints);
+                if self.recording_deps && self.env.contains_decl(n) {
+                    self.stream_memo.set_deps_ok(e);
+                }
                 self.exprs.push_fresh(e);
                 more
             }
@@ -1473,20 +1538,6 @@ impl Input {
                 };
                 self.check_uninterpreted_expr(value, &d.params, scope, rejects_unsafe).map_err(|error| self.declaration_scope_error(error, d.name, value))?;
             }
-        } else if self.recording_deps {
-            let job_idx = self.next_job_index();
-            if self.dep_graph.in_deg.len() <= job_idx as usize {
-                self.dep_graph.in_deg.resize(job_idx as usize + 1, 0);
-                self.dep_graph.stamp_out.resize(job_idx as usize + 1, (u32::MAX, 0));
-            }
-            self.check_dependencies_for(d.ty, job_idx)?;
-            self.check_universe_scope(d.ty, &d.params, d.name)?;
-            if let Some(value) = value {
-                self.check_dependencies_for(value, job_idx)?;
-                if matches!(d.kind, Kind::Definition { .. }) {
-                    self.check_universe_scope(value, &d.params, d.name)?;
-                }
-            }
         } else {
             self.check_dependencies(d.ty)?;
             self.check_universe_scope(d.ty, &d.params, d.name)?;
@@ -1512,14 +1563,6 @@ impl Input {
             self.insert_decl(d)?;
             self.count += 1;
             return Ok(());
-        }
-        let job_idx = self.next_job_index();
-        if self.recording_deps {
-            let name_idx = d.name as usize;
-            if self.dep_graph.name_to_job.len() <= name_idx {
-                self.dep_graph.name_to_job.resize(name_idx + 1, u32::MAX);
-            }
-            self.dep_graph.name_to_job[name_idx] = job_idx;
         }
         let d = std::sync::Arc::new(d);
         self.insert_decl_arc(std::sync::Arc::clone(&d))?;
@@ -1595,10 +1638,10 @@ impl Input {
         let flat = self.recording_deps;
         let nodes_len = self.t.nodes.len();
         if flat {
-            if self.dep_graph.param_ok.len() < nodes_len {
-                self.dep_graph.param_ok.resize(nodes_len, 0);
+            if self.stream_memo.param_ok.len() < nodes_len {
+                self.stream_memo.param_ok.resize(nodes_len, 0);
             }
-            let root_id = self.dep_graph.param_ok[root as usize];
+            let root_id = self.stream_memo.param_ok[root as usize];
             if root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0 {
                 return true;
             }
@@ -1633,7 +1676,7 @@ impl Input {
         let meta_slice = t_meta.unfrozen_tail();
         let mask_table = &self.param_mask_table;
         if flat {
-            let param_ok = &mut self.dep_graph.param_ok;
+            let param_ok = &mut self.stream_memo.param_ok;
             'walk: while let Some(mut e) = self.param_todo.pop() {
                 loop {
                     let idx = e as usize;
@@ -1715,7 +1758,7 @@ impl Input {
             }
             if !ok || overflow {
                 for &(e, prev) in self.param_marked.iter().rev() {
-                    self.dep_graph.param_ok[e as usize] = prev;
+                    self.stream_memo.param_ok[e as usize] = prev;
                 }
                 if overflow {
                     return crate::inductive::params_within(&self.t, root, params);
@@ -1985,7 +2028,10 @@ impl Input {
     /// Check that every constant `e` mentions is declared in the current view.
     pub(crate) fn check_dependencies(&mut self, e: Expr) -> Result<()> {
         if self.recording_deps {
-            return self.check_dependencies_for(e, NON_JOB_OWNER);
+            if self.stream_memo.deps_ok(e) {
+                return Ok(());
+            }
+            return self.check_dependencies_monotonic(e);
         }
         self.dependencies.cover(self.t.nodes.len());
         // An expression is marked when it is first reached: a missing
@@ -2000,40 +2046,58 @@ impl Input {
         self.dep_todo = todo;
         result
     }
-    /// The index the next queued job takes, below the owner markers `NO_DEPS_LEAF`, `CHECKED_UNOWNED` and `NON_JOB_OWNER`.
-    fn next_job_index(&self) -> u32 {
-        assert!(self.jobs.len() < NO_DEPS_LEAF as usize, "too many queued jobs");
-        self.jobs.len() as u32
-    }
-    /// Check dependencies while recording job ownership and dependency edges
-    /// in a single pass during whole-stream import.
-    fn check_dependencies_for(&mut self, root: Expr, owner_id: u32) -> Result<()> {
-        let nodes = self.t.nodes.len();
-        if self.dep_graph.owner.len() < nodes {
-            self.dep_graph.owner.resize(nodes, u32::MAX);
-        }
-        let is_job = owner_id != NON_JOB_OWNER;
-        let root_prev = self.dep_graph.owner[root as usize];
-        if !is_job {
-            if root_prev != u32::MAX {
-                return Ok(());
-            }
-        } else if root_prev == owner_id || root_prev == NO_DEPS_LEAF {
-            return Ok(());
-        } else if root_prev < NO_DEPS_LEAF {
-            self.dep_graph.record_edge(root_prev, owner_id);
-            return Ok(());
-        }
+    /// Monotonic-stream dependency walk backed by `stream_memo.deps_ok` rather than `NodeMemo`.
+    /// Setting bits on validated subtrees lets later expressions built on forward-declared
+    /// constants (such as inductive types) propagate `deps_ok` during fast import; on any error
+    /// the bitset is cleared so no speculatively marked node survives.
+    fn check_dependencies_monotonic(&mut self, root: Expr) -> Result<()> {
         let mut todo = std::mem::take(&mut self.dep_todo);
         todo.clear();
+        self.stream_memo.set_deps_ok(root);
         todo.push(root);
-        let result = if is_job {
-            self.check_dependencies_job(&mut todo, owner_id)
-        } else {
-            self.check_dependencies_non_job(&mut todo)
-        };
+        let res = (|| -> Result<()> {
+            while let Some(e) = todo.pop() {
+                match self.t.nodes[e as usize] {
+                    Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
+                        if !self.stream_memo.test_and_set_deps_ok(a) {
+                            todo.push(a);
+                        }
+                        if !self.stream_memo.test_and_set_deps_ok(b) {
+                            todo.push(b);
+                        }
+                    }
+                    Node::Let(a, b, c) => {
+                        if !self.stream_memo.test_and_set_deps_ok(a) {
+                            todo.push(a);
+                        }
+                        if !self.stream_memo.test_and_set_deps_ok(b) {
+                            todo.push(b);
+                        }
+                        if !self.stream_memo.test_and_set_deps_ok(c) {
+                            todo.push(c);
+                        }
+                    }
+                    Node::Proj(n, _, a) => {
+                        if !self.stream_memo.test_and_set_deps_ok(a) {
+                            todo.push(a);
+                        }
+                        self.get_dependency(n)?;
+                    }
+                    Node::Const(n, _) => {
+                        self.get_dependency(n)?;
+                    }
+                    Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
+                    Node::Str(_) => self.string_literal_support()?,
+                    _ => {}
+                }
+            }
+            Ok(())
+        })();
+        if res.is_err() {
+            self.stream_memo.deps_ok.clear();
+        }
         self.dep_todo = todo;
-        result
+        res
     }
     /// `check_dependencies` on its worklist `todo`.
     fn check_dependencies_loop(&mut self, todo: &mut Vec<Expr>) -> Result<()> {
@@ -2081,219 +2145,6 @@ impl Input {
         }
         Ok(())
     }
-    /// `check_dependencies_for` on its worklist `todo` for a non-job declaration.
-    fn check_dependencies_non_job(&mut self, todo: &mut Vec<Expr>) -> Result<()> {
-        while let Some(e) = todo.pop() {
-            let idx = e as usize;
-            if self.dep_graph.owner[idx] != u32::MAX {
-                continue;
-            }
-            match self.t.nodes[idx] {
-                Node::Const(n, _) => {
-                    self.get_dependency(n)?;
-                    let dep = self.dep_graph.name_to_job.get(n as usize).copied().unwrap_or(u32::MAX);
-                    self.dep_graph.owner[idx] = if dep < NO_DEPS_LEAF { dep } else { NO_DEPS_LEAF };
-                }
-                Node::Proj(n, _, a) => {
-                    self.get_dependency(n)?;
-                    self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                    if self.dep_graph.owner[a as usize] == u32::MAX {
-                        todo.push(a);
-                    }
-                }
-                Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                    self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                    if self.dep_graph.owner[a as usize] == u32::MAX {
-                        todo.push(a);
-                    }
-                    if self.dep_graph.owner[b as usize] == u32::MAX {
-                        todo.push(b);
-                    }
-                }
-                Node::Let(a, b, c) => {
-                    self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                    if self.dep_graph.owner[a as usize] == u32::MAX {
-                        todo.push(a);
-                    }
-                    if self.dep_graph.owner[b as usize] == u32::MAX {
-                        todo.push(b);
-                    }
-                    if self.dep_graph.owner[c as usize] == u32::MAX {
-                        todo.push(c);
-                    }
-                }
-                Node::Nat(_) => {
-                    self.literal_dependencies(&NAT_LITERAL_NAMES)?;
-                    self.dep_graph.owner[idx] = NO_DEPS_LEAF;
-                }
-                Node::Str(_) => {
-                    self.string_literal_support()?;
-                    self.dep_graph.owner[idx] = NO_DEPS_LEAF;
-                }
-                _ => {
-                    self.dep_graph.owner[idx] = NO_DEPS_LEAF;
-                }
-            }
-        }
-        Ok(())
-    }
-    /// `check_dependencies_for` on its worklist `todo` for a queued job `owner_id`.
-    fn check_dependencies_job(&mut self, todo: &mut Vec<Expr>, owner_id: u32) -> Result<()> {
-        enum SlowDep {
-            Const(Name),
-            Proj(Name, Expr),
-            Nat,
-            Str,
-        }
-        enum StepResult {
-            Next(usize, u32),
-            Pop,
-            Slow(SlowDep),
-        }
-        #[inline(always)]
-        fn tail_child(c: Expr, owner_id: u32, dep_graph: &mut DepGraph) -> StepResult {
-            let idx = c as usize;
-            let prev = dep_graph.owner[idx];
-            if prev == owner_id || prev == NO_DEPS_LEAF {
-                StepResult::Pop
-            } else if prev < NO_DEPS_LEAF {
-                dep_graph.record_edge(prev, owner_id);
-                StepResult::Pop
-            } else {
-                StepResult::Next(idx, prev)
-            }
-        }
-        #[inline(always)]
-        fn step(
-            idx: usize,
-            node: &Node,
-            owner_id: u32,
-            dep_graph: &mut DepGraph,
-            todo: &mut Vec<Expr>,
-        ) -> StepResult {
-            match node {
-                Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                    let (a, b) = (*a, *b);
-                    dep_graph.owner[idx] = owner_id;
-                    push_job_child(a, owner_id, dep_graph, todo);
-                    tail_child(b, owner_id, dep_graph)
-                }
-                Node::Let(a, b, c) => {
-                    let (a, b, c) = (*a, *b, *c);
-                    dep_graph.owner[idx] = owner_id;
-                    push_job_child(a, owner_id, dep_graph, todo);
-                    push_job_child(b, owner_id, dep_graph, todo);
-                    tail_child(c, owner_id, dep_graph)
-                }
-                Node::Const(n, _) => StepResult::Slow(SlowDep::Const(*n)),
-                Node::Proj(n, _, a) => StepResult::Slow(SlowDep::Proj(*n, *a)),
-                Node::Nat(_) => StepResult::Slow(SlowDep::Nat),
-                Node::Str(_) => StepResult::Slow(SlowDep::Str),
-                _ => {
-                    dep_graph.owner[idx] = NO_DEPS_LEAF;
-                    StepResult::Pop
-                }
-            }
-        }
-        loop {
-            let nodes = self.t.nodes.unfrozen_tail();
-            let slow: Option<(usize, u32, SlowDep)> = if !nodes.is_empty() {
-                let dep_graph = &mut self.dep_graph;
-                let mut hit = None;
-                'walk_fast: while let Some(e) = todo.pop() {
-                    let mut idx = e as usize;
-                    let mut prev = dep_graph.owner[idx];
-                    if prev == owner_id || prev == NO_DEPS_LEAF {
-                        continue;
-                    }
-                    if prev < NO_DEPS_LEAF {
-                        dep_graph.record_edge(prev, owner_id);
-                        continue;
-                    }
-                    loop {
-                        match step(idx, &nodes[idx], owner_id, dep_graph, todo) {
-                            StepResult::Next(next_idx, next_prev) => {
-                                idx = next_idx;
-                                prev = next_prev;
-                            }
-                            StepResult::Pop => break,
-                            StepResult::Slow(kind) => {
-                                hit = Some((idx, prev, kind));
-                                break 'walk_fast;
-                            }
-                        }
-                    }
-                }
-                hit
-            } else {
-                let mut hit = None;
-                'walk_slow: while let Some(e) = todo.pop() {
-                    let mut idx = e as usize;
-                    let mut prev = self.dep_graph.owner[idx];
-                    if prev == owner_id || prev == NO_DEPS_LEAF {
-                        continue;
-                    }
-                    if prev < NO_DEPS_LEAF {
-                        self.dep_graph.record_edge(prev, owner_id);
-                        continue;
-                    }
-                    loop {
-                        match step(idx, &self.t.nodes[idx], owner_id, &mut self.dep_graph, todo) {
-                            StepResult::Next(next_idx, next_prev) => {
-                                idx = next_idx;
-                                prev = next_prev;
-                            }
-                            StepResult::Pop => break,
-                            StepResult::Slow(kind) => {
-                                hit = Some((idx, prev, kind));
-                                break 'walk_slow;
-                            }
-                        }
-                    }
-                }
-                hit
-            };
-            let Some((idx, prev, kind)) = slow else {
-                return Ok(());
-            };
-            match kind {
-                SlowDep::Const(n) => {
-                    if prev == u32::MAX {
-                        self.get_dependency(n)?;
-                    }
-                    let dep = self.dep_graph.name_to_job.get(n as usize).copied().unwrap_or(u32::MAX);
-                    if dep < NO_DEPS_LEAF {
-                        self.dep_graph.owner[idx] = dep;
-                        self.dep_graph.record_edge(dep, owner_id);
-                    } else {
-                        self.dep_graph.owner[idx] = NO_DEPS_LEAF;
-                    }
-                }
-                SlowDep::Proj(n, a) => {
-                    if prev == u32::MAX {
-                        self.get_dependency(n)?;
-                    }
-                    self.dep_graph.owner[idx] = owner_id;
-                    if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
-                        self.dep_graph.record_edge(dep, owner_id);
-                    }
-                    push_job_child(a, owner_id, &mut self.dep_graph, todo);
-                }
-                SlowDep::Nat => {
-                    if prev == u32::MAX {
-                        self.literal_dependencies(&NAT_LITERAL_NAMES)?;
-                    }
-                    self.dep_graph.owner[idx] = NO_DEPS_LEAF;
-                }
-                SlowDep::Str => {
-                    if prev == u32::MAX {
-                        self.string_literal_support()?;
-                    }
-                    self.dep_graph.owner[idx] = NO_DEPS_LEAF;
-                }
-            }
-        }
-    }
     fn mark_dependency(&mut self, e: Expr) -> bool {
         let old = self.dependencies.replace(e as usize, true);
         if !old && self.transaction.is_some() { self.dependency_undo.push(e as usize); }
@@ -2302,7 +2153,8 @@ impl Input {
     /// Forget memoized dependency walks after the set of visible names changes.
     fn clear_dependencies(&mut self) {
         self.dependencies.clear();
-        self.dep_graph.owner.clear();
+        self.recording_deps = false;
+        self.stream_memo.deps_ok.clear();
         self.string_package = false;
     }
     fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
@@ -2527,8 +2379,11 @@ impl Input {
     /// block begun by NDJSON records to be complete. After failure, roll back
     /// the active checkpoint or discard the input.
     pub fn flush(&mut self) -> Result<()> {
+        self.flush_with_order(false)
+    }
+    fn flush_with_order(&mut self, use_ns_lex: bool) -> Result<()> {
         self.transaction_ready()?;
-        let result = self.check_queued(STORE_BYTES).and_then(|()| self.clique_complete());
+        let result = self.check_queued_with_order(STORE_BYTES, use_ns_lex).and_then(|()| self.clique_complete());
         self.transaction_result(result)
     }
     /// Every mutual definition block that was begun has all its members.
@@ -2543,45 +2398,39 @@ impl Input {
     }
     /// Check all queued jobs synchronously using a stack-local batch: all workers are joined and
     /// every term and environment lease is retired before returning.
+    #[cfg(test)]
     fn check_queued(&mut self, store_budget: usize) -> Result<()> {
+        self.check_queued_with_order(store_budget, false)
+    }
+    fn check_queued_with_order(&mut self, store_budget: usize, use_ns_lex: bool) -> Result<()> {
         if self.jobs.is_empty() {
             return Ok(());
         }
         self.guarded(|input| {
-            let (dispatched, batch) = input.dispatch_batch(store_budget)?;
+            let (dispatched, batch) = input.dispatch_batch(store_budget, use_ns_lex)?;
             input.settle_batch(dispatched, batch)
         })
     }
     /// Dispatch the queued jobs as a stack-local batch (`check_queued`).
-    fn dispatch_batch(&mut self, store_budget: usize) -> Result<(Vec<Dispatched>, Batch)> {
+    fn dispatch_batch(&mut self, store_budget: usize, use_ns_lex: bool) -> Result<(Vec<Dispatched>, Batch)> {
         self.t.freeze();
-        // Schedule declarations in LIFO topological dependency order so each
-        // declaration runs close to the declarations and subterms it uses,
-        // maximizing worker Store cache locality.
+        // Schedule declarations for worker Store cache locality: stable lexicographical
+        // namespace order on the monotonic one-shot path (O(n log n) over job names, zero
+        // expression-DAG walk), or LIFO topological dependency order otherwise.
         let jobs = std::sync::Arc::new(std::mem::take(&mut self.jobs));
-        let graph = std::mem::take(&mut self.dep_graph);
+        self.stream_memo = StreamMemo::default();
         let reordered = jobs.len() >= REORDER_MIN_JOBS;
         let order = std::sync::Arc::new(if reordered {
-            let mut order = if graph.in_deg.len() == jobs.len() {
-                drop(graph.owner);
-                drop(graph.name_to_job);
-                drop(graph.param_ok);
-                let mut offsets = vec![0usize; jobs.len() + 1];
-                for i in 0..jobs.len() {
-                    offsets[i + 1] = offsets[i] + graph.stamp_out[i].1 as usize;
-                }
-                drop(graph.stamp_out);
-                kahn_lifo_from_offsets(jobs.len(), graph.edges, graph.in_deg, offsets)
+            if use_ns_lex {
+                ns_lex_order(&jobs, &self.env)
             } else {
-                drop(graph);
-                reorder_jobs(&jobs, &self.t)
-            };
-            // Jobs of one context generation run together, as a store serves one generation. Generations grow in
-            // submission order, so the order stays topological.
-            order.sort_by_key(|&i| jobs[i].context.generation);
-            order
+                let mut order = reorder_jobs(&jobs, &self.t);
+                // Jobs of one context generation run together, as a store serves one generation. Generations grow in
+                // submission order, so the order stays topological.
+                order.sort_by_key(|&i| jobs[i].context.generation);
+                order
+            }
         } else {
-            drop(graph);
             (0..jobs.len()).collect()
         });
         let (env, snapshot) = self.env.snapshot_for_checking();
@@ -2721,7 +2570,7 @@ pub(crate) const STACK_BYTES: usize = 1 << 30;
 /// Size of the entries at which a worker starts its value store afresh: large
 /// enough that little is recomputed, small enough to bound each worker's memory.
 const STORE_BYTES: usize = 216 << 20;
-/// Minimum batch size to reorder by dependencies.
+/// Minimum batch size to reorder for worker store locality.
 const REORDER_MIN_JOBS: usize = 256;
 /// Chunk sizes for contiguous per-worker ranges and tail work-stealing.
 const LOCAL_CHUNK: usize = 64;
@@ -2820,6 +2669,37 @@ fn level_mask_of(levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option
         }
     }
     masks.get(l as usize).expect("a computed level mask")
+}
+
+/// Extract the namespace prefix of `s` (everything before its last `.`), stripping any
+/// `_private.<module>.0.` wrapper so private helper lemmas sort beside the public
+/// declarations in the same namespace. A root-level name without a `.` (e.g. `Nat`,
+/// `String`) uses itself as its key so it sorts beside its `Nat.*` / `String.*` methods.
+#[inline]
+fn ns_key(s: &str) -> &str {
+    let trimmed = if let Some(rest) = s.strip_prefix("_private.") {
+        rest.find(".0.").map_or(rest, |i| &rest[i + 3..])
+    } else {
+        s
+    };
+    match trimmed.rfind('.') {
+        Some(dot) => &trimmed[..dot],
+        None => trimmed,
+    }
+}
+
+/// Schedule `jobs` grouped by context generation and then in stable lexicographical
+/// namespace order (`(generation, ns_key, original_index)`), keeping contiguous
+/// mathematical sub-hierarchies together on each worker for `Store` cache locality.
+fn ns_lex_order(jobs: &[Job], env: &Environment) -> Vec<usize> {
+    let names = env.names();
+    let mut keyed: Vec<(u64, &str, usize)> = jobs
+        .iter()
+        .enumerate()
+        .map(|(i, job)| (job.context.generation, ns_key(names[job.decl.name as usize].as_ref()), i))
+        .collect();
+    keyed.sort_unstable();
+    keyed.into_iter().map(|(_, _, i)| i).collect()
 }
 
 /// Schedule `jobs` in LIFO topological dependency order so each declaration
@@ -4810,6 +4690,111 @@ mod tests {
             res.unwrap();
             assert_eq!(count, a.count);
         }
+    }
+
+    #[test]
+    fn monotonic_deps_ok_and_ns_lex_order_behave_soundly() {
+        // 1. Undeclared Const is rejected even in one-shot monotonic mode.
+        let undeclared_const = "\
+{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}
+{\"in\":1,\"str\":{\"pre\":0,\"str\":\"Missing\"}}
+{\"in\":2,\"str\":{\"pre\":0,\"str\":\"Bad\"}}
+{\"const\":{\"name\":1,\"us\":[]},\"ie\":0}
+{\"axiom\":{\"isUnsafe\":false,\"levelParams\":[],\"name\":2,\"type\":0}}
+";
+        let (res, _) = input_with(1).read_and_check(undeclared_const.as_bytes(), None);
+        assert!(res.is_err(), "undeclared const must be rejected");
+
+        // 2. Forward-referenced Const (node built before declaration, used after) is accepted via fallback.
+        let forward_const = "\
+{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}
+{\"in\":1,\"str\":{\"pre\":0,\"str\":\"A\"}}
+{\"in\":2,\"str\":{\"pre\":0,\"str\":\"B\"}}
+{\"ie\":0,\"sort\":0}
+{\"const\":{\"name\":1,\"us\":[]},\"ie\":1}
+{\"axiom\":{\"isUnsafe\":false,\"levelParams\":[],\"name\":1,\"type\":0}}
+{\"axiom\":{\"isUnsafe\":false,\"levelParams\":[],\"name\":2,\"type\":1}}
+";
+        let (res, count) = input_with(1).read_and_check(forward_const.as_bytes(), None);
+        res.unwrap();
+        assert_eq!(count, 2);
+
+        // 3. Proj on undeclared typeName is rejected even when struct expr has deps_ok = true.
+        let undeclared_proj = "\
+{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}
+{\"in\":1,\"str\":{\"pre\":0,\"str\":\"NoStruct\"}}
+{\"in\":2,\"str\":{\"pre\":0,\"str\":\"Bad\"}}
+{\"ie\":0,\"sort\":0}
+{\"ie\":1,\"proj\":{\"idx\":0,\"struct\":0,\"typeName\":1}}
+{\"axiom\":{\"isUnsafe\":false,\"levelParams\":[],\"name\":2,\"type\":1}}
+";
+        let (res, _) = input_with(1).read_and_check(undeclared_proj.as_bytes(), None);
+        assert!(res.is_err(), "undeclared proj typeName must be rejected");
+
+        // 4. Nat literal without Nat support is rejected (deps_ok stays false for literals).
+        let missing_nat = "\
+{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}
+{\"in\":1,\"str\":{\"pre\":0,\"str\":\"Bad\"}}
+{\"ie\":0,\"natVal\":\"7\"}
+{\"axiom\":{\"isUnsafe\":false,\"levelParams\":[],\"name\":1,\"type\":0}}
+";
+        let (res, _) = input_with(1).read_and_check(missing_nat.as_bytes(), None);
+        assert!(res.is_err(), "Nat literal without Nat must be rejected");
+
+        // 5. ns_lex_order sorts by (generation, stripped namespace, original index),
+        // keeping root-level names beside their dotted children (e.g. `Alpha` beside `Alpha.x`).
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        for name in [
+            "Beta.Two.x",
+            "Alpha.One.Sub.c",
+            "Alpha.One.a",
+            "_private.Foo.Bar.0.Alpha.One.b",
+            "Alpha",
+            "Beta.Two.y",
+        ] {
+            axiom_named(&mut input, name, prop);
+        }
+        let order = ns_lex_order(&input.jobs, &input.env);
+        assert_eq!(order, vec![4, 2, 3, 1, 0, 5]);
+
+        // 6. reorder_jobs preserves topological dependencies on frozen arenas.
+        let dep_src = input.env.name("DepSrc");
+        let dep_use = input.env.name("DepUse");
+        let dep_src_const = input.t.constant(dep_src, &[]);
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        let bound = input.t.node(Node::Bound(0));
+        let id = input.t.node(Node::Lam(prop, bound));
+        input.declare(crate::declaration::Declaration::Definition {
+            signature: crate::declaration::Signature { name: dep_src, params: vec![], ty: arrow },
+            value: id,
+            hints: crate::env::Hints::Abbrev,
+            safety: crate::declaration::Safety::Safe,
+        }).unwrap();
+        input.declare(crate::declaration::Declaration::Definition {
+            signature: crate::declaration::Signature { name: dep_use, params: vec![], ty: arrow },
+            value: dep_src_const,
+            hints: crate::env::Hints::Abbrev,
+            safety: crate::declaration::Safety::Safe,
+        }).unwrap();
+        input.t.freeze();
+        let ordered = reorder_jobs(&input.jobs, &input.t);
+        assert_eq!(ordered.len(), input.jobs.len());
+        let p_src = ordered.iter().position(|&i| input.jobs[i].decl.name == dep_src).unwrap();
+        let p_use = ordered.iter().position(|&i| input.jobs[i].decl.name == dep_use).unwrap();
+        assert!(p_src < p_use);
+
+        // 7. A failing monotonic check_dependencies clears deps_ok so no speculatively marked
+        // parent node survives and a repeated check still rejects the missing dependency.
+        let mut mono = input_with(1);
+        let missing = mono.env.name("Uninstalled");
+        let missing_const = mono.t.constant(missing, &[]);
+        let sort0 = mono.t.node(Node::Sort(0));
+        let bad_pi = mono.t.node(Node::Pi(sort0, missing_const));
+        mono.recording_deps = true;
+        assert!(mono.check_dependencies(bad_pi).is_err());
+        assert!(!mono.stream_memo.deps_ok(bad_pi));
+        assert!(mono.check_dependencies(bad_pi).is_err());
     }
 
     #[test]
