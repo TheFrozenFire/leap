@@ -2788,8 +2788,8 @@ impl<H: Host> Rt<H> {
                     let value = ref_at!(y).is_shared() as u64;
                     wr!(x, value);
                     let next = table_at!(t as usize + value as usize);
-                    if next == 0 { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
-                    pc = next as *const Op;
+                    if next == NONE { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
+                    jump!(next);
                 }
                 Op::Set { x, i, y } => {
                     let mut o = std::mem::ManuallyDrop::new(obj_at!(x));
