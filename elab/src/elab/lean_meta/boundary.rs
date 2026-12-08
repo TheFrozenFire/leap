@@ -1219,7 +1219,7 @@ fn is_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, t: Ref<'_, lean::Expr>, s: Ref<'_, l
     let x = entered_try!(rt, old, to_expr_here(rt, t));
     let y = entered_try!(rt, old, to_expr_here(rt, s));
     let env = state_env(m.csref);
-    let r = match traced_meta(rt, m.cctx, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y)))) {
+    let r = match traced_meta(rt, m.cctx, |rt| super::overlay::with_defeq(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y)))) {
         Ok(r) => r,
         Err(t) => {
             leave(rt, old, &[])?;
@@ -1284,7 +1284,7 @@ fn synth_pending_of<C: Core>(rt: &mut Rt<H<C>>, mvar: Ref<'_, lean_rt::views::Na
     };
     let env = state_env(m.csref);
     let r = entered_try!(rt, old, traced_meta(rt, m.cctx, |rt| {
-        super::overlay::with(rt, env, |rt| Ok(rt.elab().m.synth_pending(mv, depth)))
+        super::overlay::with_synth(rt, env, |rt| Ok(rt.elab().m.synth_pending(mv, depth)))
     }));
     let e = rt.elab().m.st().mvar(mv);
     let r = match engine_err(rt, r) {
@@ -1323,7 +1323,7 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: Met
     let env = state_env(m.csref);
     let exporting = entered_try!(rt, old, super::env::Env::of(env.borrow())).exporting();
     let r = traced_meta(rt, m.cctx, |rt| {
-        super::overlay::with(rt, env, |rt| {
+        super::overlay::with_synth(rt, env, |rt| {
             Ok(rt.elab().with_exporting(exporting, |elab| elab.m.synth_instance(ty)))
         })
     });
@@ -2827,7 +2827,7 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
     };
     let env = state_env(m.csref);
     let fresh0 = rt.elab().app_builder_fresh;
-    let r = super::overlay::with(rt, env, |rt| {
+    let r = super::overlay::with_synth(rt, env, |rt| {
         let e = rt.elab();
         Ok(match native_head {
             Err(c) => e.mk_app_m_built(c, &xs),

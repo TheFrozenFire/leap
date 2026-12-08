@@ -618,10 +618,17 @@ mod tests {
     }
 }
 
-/// State of an active top-level simp-only overlay: saved simp tables until a non-overlay mutation promotes it to a
+/// Pre-overlay state for a lightweight overlay that only touches simp/defeq, reducibility, and/or unification hints.
+pub(crate) struct LightSaved {
+    pub(crate) simp: Option<crate::info::SimpSaved>,
+    pub(crate) red: Option<(crate::info::Reducibility, u64)>,
+    pub(crate) hints: Option<Option<Rc<super::unification_hint::Overlay>>>,
+}
+
+/// State of an active top-level lightweight overlay: saved deltas until a non-overlay mutation promotes it to a
 /// full pre-overlay snapshot.
 pub(crate) enum SimpOnlyOverlay {
-    Saved(crate::info::SimpSaved),
+    Saved(LightSaved),
     Promoted(EntriesSnapshot, Option<Rc<super::unification_hint::Overlay>>),
 }
 
@@ -652,10 +659,28 @@ impl Meta {
     #[inline(never)]
     fn promote_simp_only_slow(&mut self) {
         let Some(SimpOnlyOverlay::Saved(mut saved)) = self.simp_only_overlay.take() else { return };
-        self.info.swap_simp_state(&mut saved);
+        if let Some(simp) = &mut saved.simp {
+            self.info.swap_simp_state(simp);
+        }
+        if let Some((red, view)) = &mut saved.red {
+            std::mem::swap(&mut self.info.red, red);
+            std::mem::swap(&mut self.synth.view, view);
+        }
+        if let Some(hints) = &mut saved.hints {
+            std::mem::swap(&mut self.hint_overlay, hints);
+        }
         let full = self.save_entries();
         let hints = self.hint_overlay.clone();
-        self.info.swap_simp_state(&mut saved);
+        if let Some(simp) = &mut saved.simp {
+            self.info.swap_simp_state(simp);
+        }
+        if let Some((red, view)) = &mut saved.red {
+            std::mem::swap(&mut self.info.red, red);
+            std::mem::swap(&mut self.synth.view, view);
+        }
+        if let Some(hints) = &mut saved.hints {
+            std::mem::swap(&mut self.hint_overlay, hints);
+        }
         self.simp_only_overlay = Some(SimpOnlyOverlay::Promoted(full, hints));
     }
 
