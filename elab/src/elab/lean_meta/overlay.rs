@@ -50,7 +50,7 @@ type StateKey = (Vec<(usize, Option<State>)>, Vec<(usize, Option<State>)>, usize
 #[derive(Default)]
 pub(super) struct Cache {
     module_env: Option<State>,
-    entries: Vec<(State, Rc<Additions>)>,
+    entries: Vec<(State, usize, Rc<Additions>)>,
     /// Cached `persistentEnvExtensionsRef` length and `ext_idx -> (name_text, name_obj)`.
     pext_len: usize,
     pext_names: FxHashMap<usize, (String, State)>,
@@ -69,24 +69,46 @@ pub(super) struct Cache {
 /// The native elaborator's state an `enter` replaced, and how many auxiliary registrations it had, for `leave`.
 pub(super) struct Entered(Option<(EntriesSaved, usize)>);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    All,
+    /// Instance synthesis and application building: needs instances/defeq/hints/reducibility/other, never simp sets.
+    Synth,
+    /// Definitional equality: needs defeq/hints/reducibility/other, never simp sets or instances.
+    DefEq,
+}
+
 /// Bring what `env` (borrowed) has beyond the module environment into force for a native run.
 pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<Entered> {
+    enter_mode(rt, env, Mode::All)
+}
+
+fn enter_mode<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, mode: Mode) -> R<Entered> {
     let _meter = super::meters::enter(super::meters::Kind::Overlay);
     let module = rt.elab().module;
     let env0 = super::env::environment(rt, module)?;
     if env.same(env0.ref_handle()) {
         return Ok(Entered(None));
     }
-    let additions = additions(rt, env0, env)?;
-    if additions.simp_records.is_empty() && additions.defeq_tags.is_empty() && additions.other_records.is_empty()
-        && additions.instances.is_none() && additions.hints.is_none() && additions.reducibility.is_empty()
+    let checked0 = super::env::Env::of(env0.ref_handle())?;
+    let checked = super::env::Env::of(env)?;
+    let has_retired = rt.host.exts.has_retired();
+    if checked.exts().same(checked0.exts()) && (!has_retired || checked.epoch() == checked0.epoch()) {
+        return Ok(Entered(None));
+    }
+    let additions = additions(rt, env0, env, checked, has_retired)?;
+    let empty_simp: Rc<[crate::record::Record]> = Rc::from([]);
+    let simp = if mode == Mode::All { &additions.simp_records } else { &empty_simp };
+    let instances = if mode == Mode::DefEq { None } else { additions.instances.as_ref() };
+    if simp.is_empty() && additions.defeq_tags.is_empty() && additions.other_records.is_empty()
+        && instances.is_none() && additions.hints.is_none() && additions.reducibility.is_empty()
     {
         return Ok(Entered(None));
     }
     let e = rt.elab();
     let aux = e.aux_restore.len();
-    let saved = e.m.enter_entries(&additions.simp_records, &additions.defeq_tags, &additions.other_records,
-        additions.instances.as_ref(), additions.hints.as_ref(), &additions.reducibility);
+    let saved = e.m.enter_entries(simp, &additions.defeq_tags, &additions.other_records,
+        instances, additions.hints.as_ref(), &additions.reducibility);
     Ok(Entered(Some((saved, aux))))
 }
 
@@ -106,7 +128,19 @@ pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, entered: Entered) {
 /// Run `f` with what `env` has beyond the module environment in force, on every way out of `f`.
 /// Drops `env` before `f` runs so `f` does not see an extra reference on the caller's environment.
 pub(super) fn with<C: Core, T>(rt: &mut Rt<H<C>>, env: Obj, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
-    let entered = enter(rt, env.borrow())?;
+    with_mode(rt, env, Mode::All, f)
+}
+
+pub(super) fn with_synth<C: Core, T>(rt: &mut Rt<H<C>>, env: Obj, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+    with_mode(rt, env, Mode::Synth, f)
+}
+
+pub(super) fn with_defeq<C: Core, T>(rt: &mut Rt<H<C>>, env: Obj, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+    with_mode(rt, env, Mode::DefEq, f)
+}
+
+fn with_mode<C: Core, T>(rt: &mut Rt<H<C>>, env: Obj, mode: Mode, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+    let entered = enter_mode(rt, env.borrow(), mode)?;
     drop(env);
     let r = f(rt);
     leave(rt, entered);
@@ -215,7 +249,9 @@ fn simp_record_set(r: &crate::record::Record) -> Option<Name> {
 }
 
 /// The additions of `env` (borrowed) to `env0`, the module environment: cached while the module environment stays.
-fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>) -> R<Rc<Additions>> {
+fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>, checked: super::env::Env<'_>, has_retired: bool) -> R<Rc<Additions>> {
+    let exts_ref = checked.exts();
+    let epoch = if has_retired { checked.epoch() } else { 0 };
     let cache = &mut rt.host.overlays;
     if cache.module_env.as_ref().is_none_or(|m| m != &env0) {
         cache.entries.clear();
@@ -223,11 +259,10 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>) -> R<Rc<Addi
         cache.by_states.clear();
         cache.module_env = Some(env0.clone());
     }
-    if let Some((_, a)) = cache.entries.iter().find(|(e, _)| e.ref_handle().same(env)) {
+    if let Some((_, _, a)) = cache.entries.iter().find(|(ex, ep, _)| *ep == epoch && ex.ref_handle().same(exts_ref)) {
         return Ok(a.clone());
     }
     sync_catalog(rt)?;
-    let checked = super::env::Env::of(env)?;
     let simp_indices = std::mem::take(&mut rt.host.overlays.simp_set_indices);
     let diff = super::env::overlay_diff(rt, env0.ref_handle(), checked, &simp_indices);
     rt.host.overlays.simp_set_indices = simp_indices;
@@ -262,19 +297,19 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>) -> R<Rc<Addi
     let since = rt.elab().command_records;
     let rec_rev = if changed_states.is_empty() { 0 } else { super::record_revision() };
     let since_key = if changed_states.is_empty() { 0 } else { since };
-    let can_cache_by_states = diff.ordinary && !has_reducibility && !has_simproc
-        && (changed_states.is_empty() || !diff.has_retired);
+    let _ = has_simproc;
+    let can_cache_by_states = diff.ordinary && (changed_states.is_empty() || !diff.has_retired);
     let state_key = if can_cache_by_states {
         changed_states.sort_unstable_by_key(|&(idx, _)| idx);
         let key = (changed_states, diff.compare.clone(), since_key, rec_rev);
         if let Some(cached) = rt.host.overlays.by_states.get(&key) {
             let a = cached.clone();
-            let env = State::of(env);
+            let exts_state = State::of(exts_ref);
             let cache = &mut rt.host.overlays;
             if cache.entries.len() == CACHED {
                 cache.entries.remove(0);
             }
-            cache.entries.push((env, a.clone()));
+            cache.entries.push((exts_state, epoch, a.clone()));
             return Ok(a);
         }
         Some(key)
@@ -404,15 +439,16 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>) -> R<Rc<Addi
     let a = Rc::new(Additions { simp_records, defeq_tags, other_records, instances, hints, reducibility });
     let cache = &mut rt.host.overlays;
     if let Some(key) = state_key {
-        if cache.by_states.len() >= 64 {
+        if cache.by_states.len() >= 16 {
             cache.by_states.clear();
         }
         cache.by_states.insert(key, a.clone());
     }
+    let exts_state = State::of(exts_ref);
     if cache.entries.len() == CACHED {
         cache.entries.remove(0);
     }
-    cache.entries.push((env, a.clone()));
+    cache.entries.push((exts_state, epoch, a.clone()));
     Ok(a)
 }
 

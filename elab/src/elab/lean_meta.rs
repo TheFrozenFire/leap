@@ -91,7 +91,7 @@ use crate::name::Name;
 use crate::syntax::Syntax as Stx;
 use lean_rt::images::Images;
 use lean_rt::interp::{Host, Own, Rt, Trap};
-use lean_rt::name::{NameKey, to_string as name_string};
+use lean_rt::name::{NameKey, NameMap, NameRef, to_string as name_string};
 use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
 
@@ -182,16 +182,16 @@ pub struct MetaHost<C: Core> {
     /// The same steps' wall time.
     pub(in crate::elab) linter_time: [std::time::Duration; 2],
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
-    macros: FxHashMap<NameKey, Vec<Entry>>,
+    macros: NameMap<Vec<Entry>>,
     /// The macro attribute's environment extension and the state used for negative lookups.
     macro_extension: Option<env::State>,
     macro_state: Option<env::State>,
     do_builtins: Option<Obj<DoBuiltins>>,
     /// Syntax kinds without a build macro in this state or a non-core macro in the images.
     core_macro_kinds: rustc_hash::FxHashSet<crate::name::Name>,
-    tactics: FxHashMap<NameKey, Vec<Entry>>,
-    commands: FxHashMap<NameKey, Vec<Entry>>,
-    terms: FxHashMap<NameKey, Vec<Entry>>,
+    tactics: NameMap<Vec<Entry>>,
+    commands: NameMap<Vec<Entry>>,
+    terms: NameMap<Vec<Entry>>,
     /// Lean's own tactics and tactic macros (builtin or of its toolchain's modules) run from IR in the current
     /// declaration, by kind, with their instructions (outermost runs only), and the depth of such runs.
     core_tactics: Vec<(String, u64)>,
@@ -204,6 +204,10 @@ pub struct MetaHost<C: Core> {
     fns: HostFns,
     exts: env::Exts,
     reducibility: boundary::Reducibility,
+    smart_unfolding_cache: Option<(Obj<lean_rt::views::Options>, bool)>,
+    postponed_cache: Option<(Obj, Vec<crate::meta::Postponed>)>,
+    simp_bases_cache: Option<(Obj, Obj, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpTheorems>)>>)>,
+    simproc_bases_cache: Option<(Obj, Obj, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpSimprocs>)>>)>,
     /// Lean tactics run, numbering the prefixes of their fresh names.
     runs: usize,
     /// The engine's universe metavariable count when each Lean run started, for the order of the metavariables the
@@ -1235,7 +1239,7 @@ fn builtin_entries<H: Host>(rt: &mut Rt<H>, attr: Obj<lean_rt::views::KeyedDecls
         // The table's names are the attribute's, which its `[builtin_init]` keeps for the run.
         let key = NameKey::of(k);
         for e in l.iter() {
-            out.push((key, rt.fun_id_of(e.to_o_lean_entry().decl_name())));
+            out.push((key.clone(), rt.fun_id_of(e.to_o_lean_entry().decl_name())));
         }
     }
     out
@@ -1289,9 +1293,9 @@ impl std::fmt::Debug for InternalException {
 /// The entries of a `KeyedDeclsAttribute` (a `ScopedEnvExtension` of `OLeanEntry { key, declName }`:
 /// `Entry.global e` or `Entry.scoped ns e`), over all modules in import order: the declaration, and the
 /// namespace a scoped one needs active.
-fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashMap<NameKey, Vec<Entry>> {
+fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> NameMap<Vec<Entry>> {
     use lean_rt::views::{KeyedOLeanEntry, ScopedEntry, ScopedEntryView};
-    let mut t: FxHashMap<NameKey, Vec<Entry>> = FxHashMap::default();
+    let mut t: NameMap<Vec<Entry>> = NameMap::default();
     let key = |e: Ref<'_, KeyedOLeanEntry>| (NameKey::of(e.key()), NameKey::of(e.decl_name()));
     for (i, [public, private]) in im.extension_entries_as::<ScopedEntry<KeyedOLeanEntry>>(ext).unwrap_or_else(|e| panic!("{e}")) {
         let exported: rustc_hash::FxHashSet<_> = public.iter().flat_map(|es| es.iter()).map(|e| key(match e.view() {
@@ -1305,7 +1309,10 @@ fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashM
             };
             let f = rt.fun_id_of(a.decl_name());
             let x = exported.contains(&key(a));
-            t.entry(NameKey::of(a.key())).or_default().push((f, ns, i, x));
+            match t.get_mut(&NameRef(a.key())) {
+                Some(es) => es.push((f, ns, i, x)),
+                None => { t.insert(NameKey::of(a.key()), vec![(f, ns, i, x)]); }
+            }
         }
     }
     t
@@ -1792,14 +1799,14 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         info_lasting_exprs: FxHashMap::default(),
         linter_instructions: [0; 2],
         linter_time: [std::time::Duration::ZERO; 2],
-        macros: FxHashMap::default(),
+        macros: NameMap::default(),
         macro_extension: None,
         macro_state: None,
         do_builtins: None,
         core_macro_kinds: rustc_hash::FxHashSet::default(),
-        tactics: FxHashMap::default(),
-        commands: FxHashMap::default(),
-        terms: FxHashMap::default(),
+        tactics: NameMap::default(),
+        commands: NameMap::default(),
+        terms: NameMap::default(),
         core_modules: Default::default(),
         core_tactics: Vec::new(),
         core_depth: 0,
@@ -1808,6 +1815,10 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         fns: HostFns::default(),
         exts: env::Exts::bootstrapping(),
         reducibility: boundary::Reducibility::default(),
+        smart_unfolding_cache: None,
+        postponed_cache: None,
+        simp_bases_cache: None,
+        simproc_bases_cache: None,
         runs: 0,
         run_lmvar_counts: Vec::new(),
         im: Images::new(Vec::new()),
@@ -1977,10 +1988,10 @@ impl<C: Core> Meta<C> {
             // the dependencies' code and the build's own run interpreted, as in stock.
             let lib = crate::instr::uncharged(|| toolchain_library(path, &mut hashes, mode == NativeMode::Profile));
             hashes.save();
-            let images: FxHashMap<NameKey, lean_rt::native::Image> = im.modules().iter().zip(&prepared).map(|(m, p)| {
+            let images: NameMap<lean_rt::native::Image> = im.modules().iter().zip(&prepared).map(|(m, p)| {
                 (NameKey::of(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin })
             }).collect();
-            let mut image = |n: Ref<lean_rt::views::Name>| images.get(&NameKey::of(n)).map(|p| lean_rt::native::ModuleSource::Image(lean_rt::native::Image { hash: p.hash, begin: p.begin }));
+            let mut image = |n: Ref<lean_rt::views::Name>| images.get(&NameRef(n)).map(|p| lean_rt::native::ModuleSource::Image(lean_rt::native::Image { hash: p.hash, begin: p.begin }));
             let before = lean_rt::native::resident();
             let loaded = rt.load_native(&lib, &mut image).unwrap_or_else(|e| panic!("native code: {e}"));
             if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
@@ -1994,7 +2005,7 @@ impl<C: Core> Meta<C> {
                 let module = lean_rt::name::to_string(mod_name);
                 if !precompiled::stock_precompiled(&im.modules()[i].path, &module) { continue; }
                 let ir_root = im.modules()[i].ir.root();
-                if let (Some(decls), Some(image)) = (lean_rt::images::Images::entries(ir_root, "Lean.IR.declMapExt"), images.get(&NameKey::of(mod_name))) {
+                if let (Some(decls), Some(image)) = (lean_rt::images::Images::entries(ir_root, "Lean.IR.declMapExt"), images.get(&NameRef(mod_name))) {
                     let content = image.hash;
                     // The private part's entries: its private declarations' exports with the others'.
                     let private = im.olean(i).unwrap_or_else(|e| panic!("{module}'s .olean: {e}"))[2].root();
@@ -2113,7 +2124,7 @@ impl<C: Core> Meta<C> {
             let t = std::time::Instant::now();
             let n = rt.init_order.len();
             let failed = rt.run_inits();
-            if std::env::var_os("LEAP_TRACE_META").is_some() || std::env::var_os("LEAP_VERBOSE").is_some() {
+            if std::env::var_os("LEAP_TRACE_META").is_some() || crate::cli::is_verbose() {
                 eprintln!("meta layer: ran {n} initializers in {:?}, {} failed", t.elapsed(), failed.len());
                 for f in &failed {
                     eprintln!("[init] failed: {f}");
@@ -2188,7 +2199,7 @@ impl<C: Core> Meta<C> {
         syntax::native_name_ref(&mut self.rt.host, o)
     }
 
-    fn applicable(&mut self, which: Table, table: &FxHashMap<NameKey, Vec<Entry>>, kind: NameKey) -> Vec<u32> {
+    fn applicable(&mut self, which: Table, table: &NameMap<Vec<Entry>>, kind: NameRef<'_>) -> Vec<u32> {
         let mut fs = self.build_entries(which, kind, table.get(&kind).map_or(&[][..], |es| es.as_slice()));
         let Some(es) = table.get(&kind) else { return fs };
         let e = self.rt.elab();
@@ -2218,13 +2229,13 @@ impl<C: Core> Meta<C> {
     /// declaration of a build module the module sees, and those the dependencies' (`imported`) do not hold, whichever module declares the
     /// elaborator (a `local` attribute of the module's naming a dependency's, as `suppress_compilation` adds). They come
     /// after every dependency's.
-    fn build_entries(&mut self, which: Table, kind: NameKey, imported: &[Entry]) -> Vec<u32> {
+    fn build_entries(&mut self, which: Table, kind: NameRef<'_>, imported: &[Entry]) -> Vec<u32> {
         if !file_build() {
             return Vec::new();
         }
         let rt = &mut self.rt;
         let module = rt.elab().module;
-        let kind = kind.name();
+        let kind = kind.0;
         let decls = env::environment(rt, module).and_then(|env| {
             let table = Obj::<lean_rt::view::Nat>::small(which as usize);
             let out = lean_rt::calls::keyed_decls(rt, env.into_obj(), table.borrow(), kind, lean_rt::typed::Erased)?;
@@ -2252,14 +2263,14 @@ impl<C: Core> Meta<C> {
     /// macro's declaration when it is not builtin (the one `liftMacroM` records, `expandedMacroDecls`).
     fn expand(&mut self, stx: Obj<lean_rt::views::Syntax>) -> Result<Option<(Obj<lean_rt::views::Syntax>, Option<crate::name::Name>)>, MacroError> {
         let lean_rt::views::SyntaxView::Node(node) = stx.borrow().view() else { return Ok(None) };
-        let kind = NameKey::of(node.kind());
+        let kind = NameRef(node.kind());
         let table = std::mem::take(&mut self.rt.host.macros);
         let fns: Vec<(u32, bool, bool)> = self.applicable(Table::Macros, &table, kind).into_iter()
             .map(|f| (f, self.is_core(&table, kind, f), table.get(&kind).into_iter().flatten().any(|e| e.0 == f && e.2 == usize::MAX)))
             .collect();
         self.rt.host.macros = table;
         // Lean's own macros run interpreted are reported as its core tactics are.
-        let label = format!("macro {}", name_string(kind.name()));
+        let label = format!("macro {}", name_string(kind.0));
         for (f, core, builtin) in fns {
             if let Some(e) = self.core_run(core, &label, |me| me.expand_one(f, stx.clone()))? {
                 let decl = (!builtin).then(|| self.decl_name(f));
@@ -2272,7 +2283,7 @@ impl<C: Core> Meta<C> {
     /// The entries of `kind` in `table` that dependencies declare and that apply in the current scope, the latest
     /// first: Lean's own (builtin ones and those of its toolchain's modules) are core elaboration, the native
     /// elaborator's, which reports a kind it lacks as unsupported.
-    fn imported(&mut self, table: Table, kind: NameKey) -> Vec<u32> {
+    fn imported(&mut self, table: Table, kind: NameRef<'_>) -> Vec<u32> {
         let t = std::mem::take(match table {
             Table::Macros => &mut self.rt.host.macros,
             Table::Commands => &mut self.rt.host.commands,
@@ -2284,7 +2295,7 @@ impl<C: Core> Meta<C> {
         let fs: Vec<u32> = self.applicable(table, &t, kind).into_iter().filter(|f| !lean.contains(f)).collect();
         for &f in &fs {
             if let Some(e) = t.get(&kind).and_then(|es| es.iter().find(|e| e.0 == f)) {
-                assert!(e.2 != usize::MAX && !self.rt.host.core_modules.contains(&e.2), "meta layer: a core elaborator of {} selected", name_string(kind.name()));
+                assert!(e.2 != usize::MAX && !self.rt.host.core_modules.contains(&e.2), "meta layer: a core elaborator of {} selected", name_string(kind.0));
             }
         }
         match table {
@@ -2297,7 +2308,7 @@ impl<C: Core> Meta<C> {
     }
 
     /// Whether `f`, an entry of `kind` in `table`, is Lean's own: builtin or of its toolchain's modules.
-    fn is_core(&self, table: &FxHashMap<NameKey, Vec<Entry>>, kind: NameKey, f: u32) -> bool {
+    fn is_core(&self, table: &NameMap<Vec<Entry>>, kind: NameRef<'_>, f: u32) -> bool {
         table.get(&kind).into_iter().flatten().any(|e| e.0 == f && (e.2 == usize::MAX || self.rt.host.core_modules.contains(&e.2)))
     }
 
@@ -2319,7 +2330,7 @@ impl<C: Core> Meta<C> {
 
     /// Lean's own entries of `kind` in `table` (builtin, or of its toolchain's modules) that apply in the current scope,
     /// the latest first: they run on the meta layer when the native elaborator has none for the kind.
-    fn core_imported(&mut self, which: Table, kind: NameKey) -> Vec<u32> {
+    fn core_imported(&mut self, which: Table, kind: NameRef<'_>) -> Vec<u32> {
         let t = std::mem::take(match which {
             Table::Macros => &mut self.rt.host.macros,
             Table::Commands => &mut self.rt.host.commands,
@@ -2337,7 +2348,7 @@ impl<C: Core> Meta<C> {
     }
 
     /// The macros of `kind` that apply in the current scope, the latest first.
-    fn macro_fns(&mut self, kind: NameKey) -> Vec<u32> {
+    fn macro_fns(&mut self, kind: NameRef<'_>) -> Vec<u32> {
         let table = std::mem::take(&mut self.rt.host.macros);
         let ms = self.applicable(Table::Macros, &table, kind);
         self.rt.host.macros = table;
@@ -2357,7 +2368,7 @@ impl<C: Core> Meta<C> {
             }
         }
         if self.rt.host.core_macro_kinds.contains(&native_kind) { return false; }
-        let kind = NameKey::of(syntax::lean_name_ref(&mut self.rt.host, native_kind));
+        let kind = NameRef(syntax::lean_name_ref(&mut self.rt.host, native_kind));
         let table = std::mem::take(&mut self.rt.host.macros);
         let added = self.build_entries(Table::Macros, kind, table.get(&kind).map_or(&[][..], |es| es.as_slice()));
         self.rt.host.macros = table;
@@ -2718,7 +2729,7 @@ pub fn lean_goals<C: Core>(h: &mut MetaHost<C>, goals: &[u32]) -> Obj<lean_rt::v
 
 /// A Lean `List MVarId` (borrowed) as native goals.
 pub fn goals_of<C: Core>(h: &mut MetaHost<C>, goals: Ref<'_, lean_rt::view::List<lean_rt::views::MVarId>>) -> lean_rt::interp::R<Goals> {
-    goals.iter().map(|n| match h.hs.mvar_bindings().get(&NameKey::of(n)) {
+    goals.iter().map(|n| match h.hs.mvar_bindings().get(&NameRef(n)) {
         Some(&m) => Ok(m),
         None => lean_rt::interp::trap(format!("unknown goal {}", n.to_string())),
     }).collect()
@@ -2883,7 +2894,7 @@ pub fn build_image_caches<C: Core>(e: &mut Elab<C>) {
 pub fn release_ir_pages<C: Core>(e: &mut Elab<C>) {
     let Some(meta) = Meta::enter(e) else { return };
     image_index::release_ir_pages(&meta.rt.host.im);
-    image_index::release_ranges(meta.rt.host.exts.mapped_build_regions());
+    image_index::release_regions(meta.rt.host.exts.mapped_build_regions());
 }
 
 /// Release clean `Section::Ir`, `Section::Entries`, and built-module image pages from the
@@ -2892,7 +2903,7 @@ pub fn release_image_pages<C: Core>(e: &mut Elab<C>) {
     let Some(meta) = Meta::enter(e) else { return };
     image_index::release_ir_pages(&meta.rt.host.im);
     image_index::release_entries_pages(&meta.rt.host.im);
-    image_index::release_ranges(meta.rt.host.exts.mapped_build_regions());
+    image_index::release_regions(meta.rt.host.exts.mapped_build_regions());
 }
 
 /// A process forked from the build's zygote: record what it learns about the runtime's functions (`lean_rt::learned`).
@@ -2921,7 +2932,8 @@ pub fn save_learned(dir: &std::path::Path, module: &str) {
     if raw_learned.is_empty() && slots.is_empty() { return; }
     // Only a declaration in an image or build region present at the fork is the zygote's object at the same address.
     let (images, regions) = INHERITED.get();
-    let ranges = inherited_ranges(&meta.rt.host.im.modules()[..images], &meta.rt.host.exts.mapped_build_regions()[..regions]);
+    let region_bounds: Vec<(usize, usize)> = meta.rt.host.exts.mapped_build_regions()[..regions].iter().map(|r| (r.begin, r.size)).collect();
+    let ranges = inherited_ranges(&meta.rt.host.im.modules()[..images], &region_bounds);
     let learned: Vec<_> = raw_learned.into_iter().map(|(n, a, c)| (n, inherited_address(&ranges, a), c)).collect();
     let bytes = bincode::serialize(&(learned, slots)).expect("encode what a process learned");
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
@@ -4256,7 +4268,7 @@ fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
         if same { rt.export(f, g); } else { differing.push(name_string(s.borrow())); }
     }
     if !differing.is_empty()
-        && (std::env::var_os("LEAP_TRACE_META").is_some() || std::env::var_os("LEAP_VERBOSE").is_some())
+        && (std::env::var_os("LEAP_TRACE_META").is_some() || crate::cli::is_verbose())
     {
         eprintln!("[toolchain] {} stock names not run as ours, their calling conventions differing: {}", differing.len(), differing.iter().take(10).cloned().collect::<Vec<_>>().join(" "));
     }
@@ -4371,6 +4383,10 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.info_history = Default::default();
         m.rt.host.term_states.clear();
         m.rt.host.macro_stacks.clear();
+        m.rt.host.smart_unfolding_cache = None;
+        m.rt.host.postponed_cache = None;
+        m.rt.host.simp_bases_cache = None;
+        m.rt.host.simproc_bases_cache = None;
         // Retire declaration handles after all host tables above have released their references.
         m.rt.host.hs.end_declaration();
     }
@@ -5183,7 +5199,7 @@ impl<C: Core> Elab<C> {
         let k = stx.node_kind()?;
         let kind = self.m.st_ref().names.display(k);
         let mut meta = Meta::enter(self)?;
-        let key = NameKey::of(syntax::lean_name_ref(&mut meta.rt.host, k));
+        let key = NameRef(syntax::lean_name_ref(&mut meta.rt.host, k));
         let (ms, es) = (meta.imported(Table::Macros, key), meta.imported(Table::Commands, key));
         let core = ms.is_empty() && es.is_empty();
         let (ms, es) = if core { (meta.core_imported(Table::Macros, key), meta.core_imported(Table::Commands, key)) } else { (ms, es) };
@@ -5211,7 +5227,7 @@ impl<C: Core> Elab<C> {
         let k = stx.node_kind()?;
         let kind = self.m.st_ref().names.display(k);
         let mut meta = Meta::enter(self)?;
-        let key = NameKey::of(syntax::lean_name_ref(&mut meta.rt.host, k));
+        let key = NameRef(syntax::lean_name_ref(&mut meta.rt.host, k));
         let es = meta.imported(Table::Commands, key);
         if es.is_empty() {
             return None;
@@ -6213,7 +6229,7 @@ impl<C: Core> Elab<C> {
 
     fn lean_tactic_handler_uncached(&mut self, kind: crate::name::Name) -> R<Option<(crate::name::Name, bool)>> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
-        let key = NameKey::of(syntax::lean_name_ref(&mut meta.rt.host, kind));
+        let key = NameRef(syntax::lean_name_ref(&mut meta.rt.host, kind));
         let macros = std::mem::take(&mut meta.rt.host.macros);
         let m = meta.applicable(Table::Macros, &macros, key).into_iter().next();
         meta.rt.host.macros = macros;
@@ -6683,7 +6699,7 @@ impl<C: Core> Elab<C> {
         let found: Vec<(u32, bool, crate::name::Name)> = match Meta::enter(self) {
             None => Vec::new(),
             Some(mut meta) => {
-                let k = NameKey::of(syntax::lean_name_ref(&mut meta.rt.host, kind));
+                let k = NameRef(syntax::lean_name_ref(&mut meta.rt.host, kind));
                 let table = std::mem::take(&mut meta.rt.host.macros);
                 let fs = meta.applicable(Table::Macros, &table, k);
                 let found = fs.into_iter().map(|f| {
@@ -6739,7 +6755,7 @@ impl<C: Core> Elab<C> {
             return Some(crate::meta::err(e.clone()));
         }
         // Only a kind some macro is declared for is converted and expanded.
-        let key = NameKey::of(syntax::lean_name_ref(&mut meta.rt.host, stx.kind()));
+        let key = NameRef(syntax::lean_name_ref(&mut meta.rt.host, stx.kind()));
         if meta.macro_fns(key).is_empty() {
             drop(meta);
             return None;
@@ -6889,7 +6905,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn lean_meta_term(&mut self, stx: &Stx, expected: Option<crate::expr::Expr>) -> Option<R<crate::expr::Expr>> {
         let kind = self.m.st_ref().names.display(stx.kind());
         let mut meta = Meta::enter(self)?;
-        let key = NameKey::of(syntax::lean_name_ref(&mut meta.rt.host, stx.kind()));
+        let key = NameRef(syntax::lean_name_ref(&mut meta.rt.host, stx.kind()));
         let fs = meta.imported(Table::Terms, key);
         let fs = if fs.is_empty() {
             let builtin = match kind.as_str() {
@@ -6936,7 +6952,7 @@ impl<C: Core> Elab<C> {
         }
         let kind = self.m.st_ref().names.display(k);
         let mut meta = Meta::enter(self)?;
-        let key = NameKey::of(syntax::lean_name_ref(&mut meta.rt.host, stx.kind()));
+        let key = NameRef(syntax::lean_name_ref(&mut meta.rt.host, stx.kind()));
         let fs = meta.imported(Table::Terms, key);
         let out = if fs.is_empty() {
             None

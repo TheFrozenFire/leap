@@ -3,6 +3,7 @@
 //! `IO` actions take the world token (an erased argument) and return `EST.Out.ok a` (tag 0) or
 //! `EST.Out.error e` (tag 1);
 //! `BaseIO` actions, which cannot fail, return their value directly.
+#![forbid(unsafe_code)]
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
 use crate::containers::{ByteArray, External, ExternalKind};
@@ -531,50 +532,29 @@ konst!(
 // `Lean.Dynlib`: shared libraries, loaded with `RTLD_GLOBAL` as stock loads them.
 pub const K_DYNLIB: usize = 206;
 pub const K_DYNLIB_SYMBOL: usize = 207;
-/// A loaded library, closed when its object is released.
-pub(crate) struct Dynlib(*mut libc::c_void);
-impl Drop for Dynlib {
-    fn drop(&mut self) {
-        // SAFETY: the handle `dlopen` gave, closed once.
-        unsafe { libc::dlclose(self.0) };
-    }
-}
+pub(crate) use crate::capi::{Dynlib, DynlibSymbol};
 impl ExternalKind for Dynlib {
     const KIND: usize = K_DYNLIB;
 }
-/// A symbol's address in a loaded library.
-pub(crate) struct DynlibSymbol(#[allow(dead_code)] *mut libc::c_void);
 impl ExternalKind for DynlibSymbol {
     const KIND: usize = K_DYNLIB_SYMBOL;
 }
 crate::prim! {
     /// `Dynlib.load (path : @&)`.
     pub(crate) fn dynlib_load(rt, path: Ref<Str>, _w: Erased) -> Obj {
-        let p = std::ffi::CString::new(path.as_str()).unwrap_or_default();
-        // SAFETY: a NUL-terminated path.
-        let h = unsafe { libc::dlopen(p.as_ptr(), libc::RTLD_LAZY | libc::RTLD_GLOBAL) };
-        if h.is_null() {
-            // SAFETY: the message of the failed `dlopen`.
-            let e = unsafe { std::ffi::CStr::from_ptr(libc::dlerror()) }.to_string_lossy().into_owned();
-            return Ok(io_error_msg(&format!("error loading library, {e}")));
+        match Dynlib::load(path.as_str()) {
+            Ok(lib) => Ok(io_ok(Obj::<External<Dynlib>>::new(lib).erase())),
+            Err(e) => Ok(io_error_msg(&format!("error loading library, {e}"))),
         }
-        Ok(io_ok(Obj::<External<Dynlib>>::new(Dynlib(h)).erase()))
     }
 }
 crate::prim! {
     /// `Dynlib.get? (dynlib name : @&)`: the symbol, if the library has it.
     pub(crate) fn dynlib_get(rt, lib: Ref<External<Dynlib>>, name: Ref<Str>) -> Obj<Opt<Any>> {
-        let n = std::ffi::CString::new(name.as_str()).unwrap_or_default();
-        // SAFETY: an open library and a NUL-terminated name; `dlerror` tells a missing symbol from a null one.
-        let sym = unsafe {
-            libc::dlerror();
-            let sym = libc::dlsym(lib.get().0, n.as_ptr());
-            if !libc::dlerror().is_null() {
-                return Ok(Obj::none());
-            }
-            sym
-        };
-        Ok(Obj::some(Obj::<External<DynlibSymbol>>::new(DynlibSymbol(sym)).erase()))
+        Ok(match lib.get().get(name.as_str()) {
+            Some(sym) => Obj::some(Obj::<External<DynlibSymbol>>::new(sym).erase()),
+            None => Obj::none(),
+        })
     }
 }
 crate::prim! {
