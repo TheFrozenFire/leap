@@ -96,7 +96,7 @@ theorem aux_ord_spec_setup :
         (primMap P b syn bev (unfoldDefAux P b syn bev ty_spec))
 ```
 
-*(Proof: `specOpen_lvlMapEq_copyLevels_instTerms` ([exposure.md](exposure.md) §4) gives `OpenTermH.LvlMapEq (spec kField_g) s_0`; `PartialRepl.of_replaceBodyAt` ([partial-replacement.md](partial-replacement.md) §2, with `hcat` from `ContainerCatalogueT`) on `specCtor_a → syn.outss[p + a][c]` gives `PartialRepl s_0 b_0`; `specOpen_reads` gives the reading `ty_spec` in `defAuxOrdCtx`; `TypeEqR.substitution_congr` (`NestedSupported.lean:625`) + `defAuxOrdCtx_to_ctorOrdCtx` gives the `TypeEqNoRec`.)*
+*(Proof: `DExpr.piDomainAt` commutes with `DExpr.copyLevels` and `DExpr.instTerms` (yielding `specDom_g` directly from `inst.syn.seeds[e.sort][c]`'s `g`-th domain); `specOpen_lvlMapEq_copyLevels_instTerms` ([exposure.md](exposure.md) §4) gives `OpenTermH.LvlMapEq (spec kField_g) s_0`; `PartialRepl.of_replaceBodyAt` ([partial-replacement.md](partial-replacement.md) §2, with `hcat` from `ContainerCatalogueT`) on `specCtor_a → syn.outss[p + a][c]` gives `PartialRepl s_0 b_0`; `specOpen_reads` gives the reading `ty_spec` in `defAuxOrdCtx`; `TypeEqR.substitution_congr` (`NestedSupported.lean:625`) + `defAuxOrdCtx_to_ctorOrdCtx` gives the `TypeEqNoRec`.)*
 
 ### 2.2 Comparing `K`'s walk against the entry's walk (Subcase A and Subcase B / early stop)
 
@@ -195,55 +195,165 @@ theorem aux_targetNoHere (i : Fin (e.J.nindices e.sort)) :
 
 Fix a native recursive field `r_f : Fin (e.J.ctors e.sort c).nrecFields` at written position `g := perm.toLean ⟨nOrd + r_f.val, _⟩`. Let `rfd := ((P.E.get e.η).block.ctors e.sort c).recursive r_f` and `tgt_K := (e.J.ctors e.sort c).recursiveTarget r_f : e.J.SortIdx`.
 
-### 3.1 Target key specification (`auxRecTargetKeyMatch`) and preservation of uniform occurrences
+### 3.1 Target key specification (`auxRecTargetKeyMatch`) and origin tracking (`SpecOrigin`)
+
+Because `OpenTermH.LvlMapEq` compares levels only by evaluation, the literal key equality `auxRecTargetKeyMatch … (syn.registry[k']).key` cannot be deduced from `LvlMapEq` alone. Instead, we track the origin of primary (`N`) and private (`.priv a₁`) heads from `K`'s **expanded** constructor field (where neither head can be created by a predecessor δ-step) straight into `s_0`:
 
 ```lean
-/-- Opened uniform-occurrence predicate (block parameters opened as `.free` IDs `P_ids`, so
-binder depth disappears). -/
-inductive OpenTerm.UniformOccs (primaryNames : List Name) (ps : List Name) (P_ids : List Nat) :
-    OpenTerm → Prop where
-  | occ {n} : n ∈ primaryNames →
-      OpenTerm.UniformOccs primaryNames ps P_ids
-        ((.const (.name n) (ps.map .param)).apps (P_ids.map .free))
-  | const {hd us} : (∀ n ∈ primaryNames, hd ≠ .name n) →
-      OpenTerm.UniformOccs primaryNames ps P_ids (.const hd us)
-  | app {f a} : OpenTerm.UniformOccs primaryNames ps P_ids f →
-      OpenTerm.UniformOccs primaryNames ps P_ids a →
-      OpenTerm.UniformOccs primaryNames ps P_ids (.app f a)
-  | lam {t b} : OpenTerm.UniformOccs primaryNames ps P_ids t →
-      OpenTerm.UniformOccs primaryNames ps P_ids b →
-      OpenTerm.UniformOccs primaryNames ps P_ids (.lam t b)
-  | pi {t b} : OpenTerm.UniformOccs primaryNames ps P_ids t →
-      OpenTerm.UniformOccs primaryNames ps P_ids b →
-      OpenTerm.UniformOccs primaryNames ps P_ids (.pi t b)
-  | letE {t v b} : OpenTerm.UniformOccs primaryNames ps P_ids t →
-      OpenTerm.UniformOccs primaryNames ps P_ids v →
-      OpenTerm.UniformOccs primaryNames ps P_ids b →
-      OpenTerm.UniformOccs primaryNames ps P_ids (.letE t v b)
-  | proj {o i s} : (∀ n ∈ primaryNames, o ≠ .name n) →
-      OpenTerm.UniformOccs primaryNames ps P_ids s →
-      OpenTerm.UniformOccs primaryNames ps P_ids (.proj o i s)
-  | bound {i} : OpenTerm.UniformOccs primaryNames ps P_ids (.bound i)
-  | free {x} : OpenTerm.UniformOccs primaryNames ps P_ids (.free x)
-  | sort {l} : OpenTerm.UniformOccs primaryNames ps P_ids (.sort l)
-  | natLit {k} : OpenTerm.UniformOccs primaryNames ps P_ids (.natLit k)
-  | strLit {s} : OpenTerm.UniformOccs primaryNames ps P_ids (.strLit s)
+/-- `x'` is the registry's specialization of container-side expanded term `x`: literal at the
+primary (`N`) and auxiliary (`.priv a₁`) heads a key is read from, up to level evaluation elsewhere.
+No rule allows an `N`-const or `.priv`-const through `const`, forcing the head inversions below. -/
+inductive SpecOrigin (N : List Name) (kLevels : List Name) (us : List ULevel)
+    (θ : Nat → Option OpenTerm) (fl : Nat → Nat) (P_K : List Nat) (ps : List OpenTerm)
+    {nK : Nat} (hitHead : Fin nK → Name) (hitLs : Fin nK → List ULevel)
+    (hitPs : Fin nK → List OpenTerm) : OpenTerm → OpenTerm → Prop where
+  | occ {n rest rest'} : n ∈ N →
+      List.Forall₂ (SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs) rest rest' →
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs
+        ((.const (.name n) (kLevels.map .param)).apps (P_K.map .free ++ rest))
+        ((.const (.name n) us).apps (ps ++ rest'))
+  | priv {a₁ : Fin nK} {lsK rest rest'} :
+      List.Forall₂ (SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs) rest rest' →
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs
+        ((.const (.priv a₁.val) lsK).apps (P_K.map .free ++ rest))
+        ((.const (.name (hitHead a₁)) (hitLs a₁)).apps (hitPs a₁ ++ rest'))
+  | param {x p} : θ x = some p →
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs (.free x) p
+  | free {x} : θ x = none →
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs (.free x) (.free (fl x))
+  | bound {i} :
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs (.bound i) (.bound i)
+  | sort {l l'} : (∀ φ, (l.subst kLevels us).eval φ = l'.eval φ) →
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs (.sort l) (.sort l')
+  | const {hd ls ls'} : (∀ n ∈ N, hd ≠ .name n) → (∀ a, hd ≠ .priv a) →
+      List.Forall₂ (fun l l' => ∀ φ, (l.subst kLevels us).eval φ = l'.eval φ) ls ls' →
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs (.const hd ls) (.const hd ls')
+  | app {f f' a a'} :
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs f f' →
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs a a' →
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs (.app f a) (.app f' a')
+  | lam {t t' b b'} :
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs t t' →
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs b b' →
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs (.lam t b) (.lam t' b')
+  | pi {t t' b b'} :
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs t t' →
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs b b' →
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs (.pi t b) (.pi t' b')
+  | letE {t t' v v' b b'} :
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs t t' →
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs v v' →
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs b b' →
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs (.letE t v b) (.letE t' v' b')
+  | proj {o i s s'} :
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs s s' →
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs (.proj o i s) (.proj o i s')
+  | natLit {k} :
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs (.natLit k) (.natLit k)
+  | strLit {s} :
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs (.strLit s) (.strLit s)
 
-/-- Opening a `Term.UniformOccs` tree at `P_ids` yields `OpenTerm.UniformOccs`. -/
-theorem openUniformOccs_of_term {primaryNames ps : List Name} {P_ids : List Nat} {d : Nat} {t : Term}
-    (hu : t.UniformOccs primaryNames ps P_ids.length d) :
-    OpenTerm.UniformOccs primaryNames ps P_ids (openAtDepth d P_ids t.toOpen)
+/-- `DExpr.abstractParam` commutes with `DExpr.copyLevels` and `DExpr.instTerms`:
+specializing an argument at depth `cb` then opening `P` at depth `cb` equals specializing the
+abstracted parameter at depth `0` then opening `P` at depth `0`. -/
+theorem abstractParam_copyLevels_instTerms
+    {kLevels : List Name} {ls : List RawUniv}
+    {np_c cb : Nat} {absParams : List (DExpr SessionHead)} {P : List OpenBinderT}
+    (habs_cl : ∀ p ∈ absParams, (dexprToOpen p).ClosedAt P.length)
+    {arg q arg_c q_c : DExpr SessionHead}
+    (habs : DExpr.abstractParam np_c cb 0 arg = some q)
+    (hcopy_arg : DExpr.copyLevels kLevels ls arg = some arg_c)
+    (hcopy_q : DExpr.copyLevels kLevels ls q = some q_c) :
+    openAtDepth cb (P.map Prod.fst) (dexprToOpen (DExpr.instTerms absParams cb arg_c)) =
+      dexprOpenAt P (DExpr.instTerms absParams 0 q_c)
 
-/-- Canonical exposure, unannotation, and `.pi` peeling preserve `OpenTerm.UniformOccs` when
-every definition row in `rows₀` mentions no primary name (since `primaryNames` are fresh at `rows₀`). -/
-theorem exposeStepCanon_preserves_openUniformOccs {rows₀ : List Row}
-    {primaryNames ps : List Name} {P_ids : List Nat}
-    (hfresh : ∀ r ∈ rows₀, ∀ v h, r.kind = .definition v h →
+/-- Totality of the specialized key data for every auxiliary entry `a₁` of container `inst`. -/
+theorem specOrigin_hitData (inst : Installed P (bev.entry a).η)
+    (a₁ : Fin inst.syn.registry.length) :
+    let key := (syn.registry[a]).key
+    let tk := (inst.syn.registry[a₁]).key
+    ∃ (ls' : List RawUniv) (ps' : List (DExpr SessionHead)),
+      tk.rawLevels.mapM (fun u => (univCopy inst.syn.universes key.rawLevels u).map (·.1)) = some ls' ∧
+      tk.abstractedParams.mapM (fun q =>
+        (DExpr.copyLevels inst.syn.universes key.rawLevels q).map
+          (DExpr.instTerms key.abstractedParams 0)) = some ps'
+
+/-- Entry from `inst.syn`: the opened field `g` of `inst.syn.outss[e.sort][c]` is `SpecOrigin`-related
+to `s_0` (from `syn.registry[a].specializedCtorBodies[c]`). Proof: induction on `K`'s `ReplaceBodyAt`
+paired with `UniformOccsOK` of `inst.layout`, `SiblingsAt` for entry `a`, and
+`abstractParam_copyLevels_instTerms`. -/
+theorem specOrigin_init (inst : Installed P (bev.entry a).η) :
+    let key := (syn.registry[a]).key
+    let N := inst.b.types.map (·.sig.name)
+    let us := key.rawLevels.map ULevel.ofRaw
+    let ps := key.abstractedParams.map (dexprOpenAt syn.P)
+    let hitHead (a₁ : Fin inst.syn.registry.length) := (inst.syn.registry[a₁]).key.containerOcc
+    let hitLs (a₁ : Fin inst.syn.registry.length) :=
+      (specOrigin_hitData … inst a₁).choose.map ULevel.ofRaw
+    let hitPs (a₁ : Fin inst.syn.registry.length) :=
+      (specOrigin_hitData … inst a₁).choose_spec.choose.map (dexprOpenAt syn.P)
+    let kField_exp_g := (inst.syn.fields (Fin.castAdd inst.syn.registry.length (e.sort.cast (by rw [← inst.sig_eq]; rfl))) _)[_].2
+    SpecOrigin N inst.syn.universes us θ fl P_K ps hitHead hitLs hitPs kField_exp_g s_0
+
+/-- `SpecOrigin` closure under `substOne`, `ExposeStepCanon`, `UnannotatesT`, and `.pi`-peeling,
+and the two literal head inversions. -/
+theorem SpecOrigin.substOne
+    (hθ : ∀ x p, θ x = some p → p.ClosedAt 0)
+    (hps : ∀ p ∈ ps, p.ClosedAt 0)
+    (hhitPs : ∀ a₁ p, p ∈ hitPs a₁ → p.ClosedAt 0)
+    {b b' v v' : OpenTerm} (d : Nat)
+    (hb : SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs b b')
+    (hv : SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs v v') :
+    SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs (b.substOne v d) (b'.substOne v' d)
+
+theorem SpecOrigin.step
+    (hθ : ∀ x p, θ x = some p → p.ClosedAt 0)
+    (hps : ∀ p ∈ ps, p.ClosedAt 0)
+    (hhitPs : ∀ a₁ p, p ∈ hitPs a₁ → p.ClosedAt 0)
+    (hrows : ∀ r ∈ rows₀, ∀ v h, r.kind = .definition v h →
       r.unsafeFlag = false → r.partialFlag = false →
-      OpenTerm.mentions (primaryNames.map SessionHead.name) v.toOpen = false)
-    {x y : OpenTerm} (hu : OpenTerm.UniformOccs primaryNames ps P_ids x)
+      r.name ∉ N ∧ r.params.Nodup ∧ Term.LevelsIn r.params v ∧
+      (∀ z, v.toOpen.freeIn z = false) ∧
+      OpenTerm.mentions (N.map SessionHead.name) v.toOpen = false)
+    {x x' y : OpenTerm}
+    (h : SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs x x')
     (hstep : ExposeStepCanon rows₀ x y) :
-    OpenTerm.UniformOccs primaryNames ps P_ids y
+    ∃ y', ExposeStepCanon rows₀ x' y' ∧
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs y y'
+
+theorem SpecOrigin.unannotates {unary binary : List Name}
+    (hg : ∀ g ∈ unary ++ binary, g ∉ N)
+    {x x' y : OpenTerm}
+    (h : SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs x x')
+    (hu : UnannotatesT unary binary x y) :
+    ∃ y', UnannotatesT unary binary x' y' ∧
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs y y'
+
+theorem SpecOrigin.peel
+    (hθ : ∀ x p, θ x = some p → p.ClosedAt 0)
+    (hps : ∀ p ∈ ps, p.ClosedAt 0)
+    (hhitPs : ∀ a₁ p, p ∈ hitPs a₁ → p.ClosedAt 0)
+    {A B x' : OpenTerm} {i : Nat} (hi : θ i = none)
+    (h : SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs (.pi A B) x') :
+    ∃ A' B', x' = .pi A' B' ∧
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs A A' ∧
+      SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs
+        (B.substOne (.free i) 0) (B'.substOne (.free (fl i)) 0)
+
+theorem SpecOrigin.head_occ {x x' : OpenTerm} {n : Name} {ws : List ULevel} {args : List OpenTerm}
+    (hn : n ∈ N)
+    (h : SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs x x')
+    (hsp : x.spine = (.const (.name n) ws, args)) :
+    ∃ rest rest', ws = kLevels.map .param ∧ args = P_K.map .free ++ rest ∧
+      x'.spine = (.const (.name n) us, ps ++ rest') ∧
+      List.Forall₂ (SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs) rest rest'
+
+theorem SpecOrigin.head_priv {x x' : OpenTerm} {a₁ : Fin nK} {lsK : List ULevel} {args : List OpenTerm}
+    (h : SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs x x')
+    (hsp : x.spine = (.const (.priv a₁.val) lsK, args)) :
+    ∃ rest rest', args = P_K.map .free ++ rest ∧
+      x'.spine = (.const (.name (hitHead a₁)) (hitLs a₁), hitPs a₁ ++ rest') ∧
+      List.Forall₂ (SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs) rest rest'
 
 /-- Expected registry key predicate for the target entry `k'` of a native recursive field `r_f`
 of container constructor `(a, c)`, over the container's installing step `inst`. -/
@@ -272,9 +382,12 @@ def auxRecTargetKeyMatch (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
         key'.abstractedParams = ps')
 ```
 
-From `inst : Installed P e.η` (D4–D5 of [provenance.md](provenance.md)) and [partial-replacement.md](partial-replacement.md) §4:
-- **Case 1 (`tgt_K = .inl s'`):** `K`'s public field `kField_g` satisfies `OpenTerm.UniformOccs` (by `UniformOccsOK` of `inst.layout` + `openUniformOccs_of_term`), and walks canonically in `m` steps to `(args_K, tail_K)` still satisfying `OpenTerm.UniformOccs` (by `exposeStepCanon_preserves_openUniformOccs`), so `tail_K.spine = (.const (.name all_K[s']) (kLevels.map .param), vars P_K ++ idx_K)`. Because `s_0` (from `specializedCtorBodies[c]`) was built with `DExpr.copyLevels kLevels key_a.rawLevels` + `DExpr.instTerms key_a.abstractedParams`, its `m`-step canonical walk lands at `tail_s0` whose spine head carries `key_a.rawLevels` literally and parameter arguments `key_a.abstractedParams.map (dexprOpenAt syn.P)` literally.
-- **Case 2 (`tgt_K = .inr a₁`, only when `e.J.nnested > 0`):** by [partial-replacement.md](partial-replacement.md) §4 (item 3), `K`'s public field `kField_g` walks in `m` steps to `(args_K, tail_K)` with `tail_K.spine = (.const (.name tk.containerOcc) (tk.rawLevels.map ofRaw), ps_K_a₁ ++ idx_K)`, where `tk := syn_K.registry[a₁].key`; specializing via `DExpr.copyLevels` + `DExpr.instTerms` lands `s_0` at `tail_s0` with literal `us₁_raw` and `ps₁_dexpr`.
+From `inst : Installed P e.η` (D4–D5 of [provenance.md](provenance.md)):
+- `inst.layout` supplies a `FieldWalkT` on `K`'s **expanded** field `kField_exp_g` (using only `ExposeStepT inst.P₀.rows` and `.pi`-peeling along the body spine, `Layout.lean:134-143`) exiting at `.recursive (.inl s') idx_K` (Case 1) or `.recursive (.inr a₁) idx_K` (Case 2).
+- Lifting that walk via `exposeStepT_to_canon` gives a canonical walk `kField_exp_g → … → tail_K_exp_canon` (`ExposeStepCanon inst.P₀.rows`, hence `ExposeStepCanon P.rows` by `inst.rows_sub`) whose exit spine still has head `.name all_K[s']` (Case 1) or `.priv a₁` (Case 2).
+- Running `SpecOrigin.step` and `SpecOrigin.peel` from `specOrigin_init` produces a canonical walk on `s_0` — identical to the §2.2 canonical walk on `s_0` by `exposeStepCanon_det` — landing at `tail_s0` with `SpecOrigin … tail_K_exp_canon tail_s0`.
+- By `SpecOrigin.head_occ` (Case 1) or `SpecOrigin.head_priv` (Case 2), `tail_s0.spine` carries the exact literal head, literal `rawLevels` (`key_a.rawLevels` or `ls'`), and literal opened `abstractedParams` (`key_a.abstractedParams` or `ps'`) of `auxRecTargetKeyMatch`.
+- Meanwhile, the `LvlMapEq` chain through [partial-replacement.md](partial-replacement.md) §4 + `specOpen_reads` supplies the readings of `args_s0` and `idx_s0` as `rfd.tele` and `(rfd.indices i).instSelf e.η` in `defAuxOrdCtx nOrd`.
 
 In **both** cases:
 1. `args_K` and `idx_K` are scoped in `P_K ++ ordIds_K nOrd` (and `args_K`), reading as `rfd.tele` and `(rfd.indices i).instSelf e.η` in `ordPrefixTele nOrd`.
@@ -327,7 +440,7 @@ theorem aux_recField_valid
    - Not `.ordinary` at `j < m`: if `Avoid_I b_j`, stepping the remaining `m - j` steps of `s_0`'s walk gives `Avoid_I b_m`, so `PartialRepl.eq_of_no_priv` gives `b_m = tail_s0`, contradicting that `tail_s0`'s parameter arguments mention `b.types` (§3.1 item 2).
 2. **At step `m`, `PartialRepl tail_s0 b_m_canon` MUST be `PartialRepl.hit` at some `k' : Fin r`:**
    - If structural `PartialRepl.app` held at the root, `b_m_canon` would be headed by the predecessor `.former` of `tail_s0` (neutral for `ExposeStepCanon`, not `.pi`, not in `b.types`, not `.priv`), forcing `W_b` to stop at `b_m` where `.recursive` fails (wrong head) and `.ordinary` fails (either `ps_b` mentions `.priv`, or `ps_b = ps_tgt` mentions `b.types`).
-   - Thus `PartialRepl.hit` fires at the root of `tail_s0` for some `k' : Fin r`: `b_m_canon.spine = (.const (.priv k'.val) lsB, OpenTermH.vars syn.P ++ idx_b_canon)`, forcing `W_b` to exit `.recursive (.inr k') idx_b` at `b_m`. Because `PartialRepl` runs on `s_0` (built by `DExpr.copyLevels` + `DExpr.instTerms`), in Case 1 `exposeStepCanon_preserves_openUniformOccs` ensures `tail_K` has exact `kLevels.map .param`, so `tail_s0` has literal `key_a.rawLevels` and `key_a.abstractedParams` (and in Case 2 literal `us₁_raw` and `ps₁_dexpr`); therefore `auxRecTargetKeyMatch … (syn.registry[k']).key` holds literally!
+   - Thus `PartialRepl.hit` fires at the root of `tail_s0` for some `k' : Fin r`: `b_m_canon.spine = (.const (.priv k'.val) lsB, OpenTermH.vars syn.P ++ idx_b_canon)`, forcing `W_b` to exit `.recursive (.inr k') idx_b` at `b_m`. By `SpecOrigin.head_occ` (Case 1) or `SpecOrigin.head_priv` (Case 2) on `SpecOrigin … tail_K_exp_canon tail_s0`, `tail_s0` carries the exact literal head, levels, and opened parameter trees of `auxRecTargetKeyMatch` (and both `ULevel.ofRaw` and `dexprOpenAt syn.P` are injective, the latter on closed `DExpr`s since `syn.P.map Prod.fst` is `Nodup`); matching against `PartialRepl.hit` at `k'` yields `auxRecTargetKeyMatch … (syn.registry[k']).key` literally!
 3. **`NestedRecTargetMatches`:** from the key match, `S k'` and `st.fam tgt_K` share head and sort (by D2/D4 of [provenance.md](provenance.md)), levels (by `Level.ext` + `univCopy_denotes`, `ReadsTheory.lean:890`), and `DefeqNoRec`-convertible parameters (by `reads_copyLevels` + `reads_instTerms` + `reads_unique_defeq_ctx` + `primMap`).
 4. **`recTeleNoHere` and `recIdxNoHere`:** `args_b` (length `rfd.arity`) are `Avoid_I ∧ Indep_I` and `TypeEq`-equal to `args_s0` in `defAuxEnv` over `defAuxOrdCtx nOrd`; `idx_b` are `Avoid_I`, so `PartialRepl.eq_of_no_priv` gives `idx_s0 = idx_b_canon`; `defAux_reads_reflect_base` + `defAux_to_noRec` reflect both to `b₀` and `r₀` in `P.E`.
 

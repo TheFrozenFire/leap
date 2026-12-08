@@ -153,16 +153,19 @@ theorem reads_lvlMapEq_exists {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.
     (hr₁ : Reads E .all ρ ps hnd Ξ φ (x₁.close priv) e) :
     Reads E .all ρ ps hnd Ξ φ (x₂.close priv) e
 
-/-- Context-equivalence transport for `Reads`: transports `Reads.proj`'s typing premise along
-`CtxEquiv` (`Leap.SessionTheory.CtxEquiv`) and pointwise `Defeq`-equivalent `letSubst`. -/
+/-- Context-equivalence transport for typed `Reads`: transports binder domains along `CtxEquiv`
+(`Leap.SessionTheory.CtxEquiv`, using `hty` to invert binder typing in `lam`/`pi`/`letE`) and
+transports `Reads.proj`'s typing premise via `Defeq.subst_congr_of_typed`
+(`Metalean/Checker/Value/SubstCongr.lean:405`). -/
 theorem reads_ctxEquiv {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punitEnv.as ⟶ E.as}
     {ρ : Roles E pre} {ps : List Name} (hnd : ps.Nodup) {n m : Nat}
     {Ξ₁ Ξ₂ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
-    {t : Term} {e : Expr ζ ps.length n}
+    {t : Term} {e : Expr ζ ps.length n} {T : Expr ζ ps.length m}
     (hΓ₁ : E[Ξ₁.toCtx] ⊢ ok) (hΓ₂ : E[Ξ₂.toCtx] ⊢ ok)
     (hctx : CtxEquiv E Ξ₁.toCtx Ξ₂.toCtx)
-    (hsub : ∀ v : Var n, ∃ T, E[Ξ₁.toCtx] ⊢ Ξ₁.letSubst v ≡ Ξ₂.letSubst v : T)
-    (hr : Reads E .all ρ ps hnd Ξ₁ φ t e) :
+    (hsub : ∀ v : Var n, ∃ Tv, E[Ξ₁.toCtx] ⊢ Ξ₁.letSubst v ≡ Ξ₂.letSubst v : Tv)
+    (hr : Reads E .all ρ ps hnd Ξ₁ φ t e)
+    (hty : E[Ξ₁.toCtx] ⊢ e.subst Ξ₁.letSubst : T) :
     Reads E .all ρ ps hnd Ξ₂ φ t e
 ```
 
