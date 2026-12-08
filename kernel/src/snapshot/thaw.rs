@@ -26,7 +26,7 @@ pub struct Frozen {
     pub(super) wide_masks: Base<u64>,
     pub(super) nats: Base<Arc<BigUint>>,
     pub(super) strs: Base<Arc<String>>,
-    pub(super) free_bounds: Map<u32, u32>,
+    pub(super) free_bounds: Base<[u32; 2]>,
     pub(super) hints: Option<Arc<crate::hint_index::HintIndex>>,
     pub(super) free_names: crate::verified_cache::Cache,
     pub(super) levels: Base<Univ>,
@@ -76,7 +76,7 @@ pub(super) fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Froze
     let Some(wide_masks) = input.t.scope.wide_masks.seal_shared() else { return Err((held(), input)) };
     let Some(nats) = input.t.scope.nats.seal_shared() else { return Err((held(), input)) };
     let Some(strs) = input.t.scope.strs.seal_shared() else { return Err((held(), input)) };
-    let Some(free_bounds) = input.t.scope.free_bounds.frozen_map() else { return Err((held(), input)) };
+    let Some(free_bounds) = input.t.scope.free_bounds.seal_shared() else { return Err((held(), input)) };
     let Some(levels) = input.t.u.levels.seal_shared() else { return Err((held(), input)) };
     let Some(level_map) = input.t.u.map.frozen_map() else { return Err((held(), input)) };
     let Some((names, name_keys, name_map, name_intern, decls)) = input.env.freeze_tables() else {
@@ -133,6 +133,7 @@ impl Frozen {
             + self.wide_masks.shared_page_bytes()
             + self.nats.shared_page_bytes()
             + self.strs.shared_page_bytes()
+            + self.free_bounds.shared_page_bytes()
             + self.levels.shared_page_bytes()
             + self.names.shared_page_bytes()
             + self.name_keys.shared_page_bytes()
@@ -148,6 +149,7 @@ impl Frozen {
         self.wide_masks.renew_pages();
         self.nats.renew_pages();
         self.strs.renew_pages();
+        self.free_bounds.renew_pages();
         self.levels.renew_pages();
         self.names.renew_pages();
         self.name_keys.renew_pages();
@@ -170,7 +172,7 @@ pub fn thaw(base: &Arc<Frozen>, threads: NonZeroUsize) -> Input {
         wide_masks: Arena::from_base(base.wide_masks.share()),
         nats: Arena::from_base(base.nats.share()),
         strs: Arena::from_base(base.strs.share()),
-        free_bounds: Interner::from_base(base.free_bounds.clone()),
+        free_bounds: Arena::from_base(base.free_bounds.share()),
         hints: TermHints { packed: base.hints.clone(), ..TermHints::default() },
         free_names: base.free_names.fork(),
         ..Storage::default()
@@ -225,14 +227,19 @@ pub(super) fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result
     }
     let bounds = image.u32s(FREE_BOUNDS);
     let packed_len = image.records(PACKED_NODES);
+    let mut prev_id: Option<u32> = None;
     let mut j = 0;
     while j + 1 < bounds.len() {
         let id = bounds[j];
         let bound = bounds[j + 1];
-        if (id as usize) >= packed_len || bound < u32::from(crate::scope_backend::FREE_SAT) {
+        if (id as usize) >= packed_len
+            || bound < u32::from(crate::scope_backend::FREE_SAT)
+            || prev_id.is_some_and(|prev| id <= prev)
+        {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid free_bounds entry"));
         }
-        terms.scope.free_bounds.insert(id, bound);
+        terms.scope.free_bounds.push([id, bound]);
+        prev_id = Some(id);
         j += 2;
     }
     terms.scope.free_bounds.freeze();

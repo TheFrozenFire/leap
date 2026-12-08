@@ -328,7 +328,7 @@ fn write_packed_nodes<W: Write + Seek>(
             free_names.extend_from_slice(&[p.a, i as u32]);
         }
         if p.inline_free() == FREE_SAT {
-            let bound = *input.t.scope.free_bounds.get(&(i as u32)).expect("saturated free bound");
+            let bound = input.t.scope.free_bound_lookup(i as u32).expect("saturated free bound");
             free_bounds.extend_from_slice(&[i as u32, bound]);
         }
         out.u32s(PACKED_NODES, &p.to_raw_words())?;

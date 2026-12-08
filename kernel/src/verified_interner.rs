@@ -72,11 +72,6 @@ impl<K, V> Default for Interner<K, V> {
 
 impl<K: Hash + Eq + StableHash + Clone, V> Interner<K, V> {
     #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.tail.is_empty() && self.base.len() == 0
-    }
-
-    #[inline]
     pub fn get(&self, key: &K) -> Option<&V> {
         if let Some(value) = self.tail.get(key) {
             Some(value)

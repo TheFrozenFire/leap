@@ -390,7 +390,7 @@ impl<'a> StorageView<'a> {
     }
 }
 
-/// Checkpoint recording lengths of `packed` and all 5 side arenas for atomic rewind.
+/// Checkpoint recording lengths of `packed` and all 6 side arenas for atomic rewind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StorageCheckpoint {
     pub(crate) packed: usize,
@@ -399,6 +399,7 @@ pub(crate) struct StorageCheckpoint {
     pub(crate) wide_masks: usize,
     pub(crate) nats: usize,
     pub(crate) strs: usize,
+    pub(crate) free_bounds: usize,
 }
 
 pub(crate) struct Storage {
@@ -408,8 +409,9 @@ pub(crate) struct Storage {
     pub wide_masks: Arena<u64>,
     pub nats: Arena<Arc<BigUint>>,
     pub strs: Arena<Arc<String>>,
-    /// Exact free-variable bounds for the rare nodes where `free >= FREE_SAT` (`63`).
-    pub free_bounds: Interner<u32>,
+    /// Exact `[node_id, free]` bounds for the rare nodes where `free >= FREE_SAT` (`63`),
+    /// kept sorted by strictly increasing `node_id`.
+    pub free_bounds: Arena<[u32; 2]>,
     pub hints: TermHints,
     pub free_names: Cache,
     pub subst_cache: Cache,
@@ -491,7 +493,7 @@ pub(crate) struct StorageLease {
     wide_masks: crate::verified_arena::ArenaLease,
     nats: crate::verified_arena::ArenaLease,
     strs: crate::verified_arena::ArenaLease,
-    free_bounds: crate::verified_interner::InternerLease,
+    free_bounds: crate::verified_arena::ArenaLease,
     hints: HintsLease,
 }
 
@@ -628,7 +630,7 @@ impl Default for Storage {
             wide_masks: Arena::default(),
             nats: Arena::default(),
             strs: Arena::default(),
-            free_bounds: Interner::default(),
+            free_bounds: Arena::default(),
             hints: TermHints::default(),
             free_names: Cache::default(),
             subst_cache: Cache::default(),
@@ -650,6 +652,7 @@ impl Storage {
             wide_masks: self.wide_masks.len(),
             nats: self.nats.len(),
             strs: self.strs.len(),
+            free_bounds: self.free_bounds.len(),
         }
     }
 
@@ -670,7 +673,8 @@ impl Storage {
         let w = self.wide_masks.allocation_counts();
         let n = self.nats.allocation_counts();
         let s = self.strs.allocation_counts();
-        (p, (e.0 + l.0 + w.0 + n.0 + s.0, e.1 + l.1 + w.1 + n.1 + s.1))
+        let f = self.free_bounds.allocation_counts();
+        (p, (e.0 + l.0 + w.0 + n.0 + s.0 + f.0, e.1 + l.1 + w.1 + n.1 + s.1 + f.1))
     }
 
     pub(crate) fn trim_pass(&mut self, budget: &mut crate::parse::pages::Budget) {
@@ -680,6 +684,7 @@ impl Storage {
         budget.visit(&mut self.wide_masks);
         budget.visit(&mut self.nats);
         budget.visit(&mut self.strs);
+        budget.visit(&mut self.free_bounds);
     }
 
     #[inline(always)]
@@ -902,7 +907,7 @@ impl Storage {
         let free = if free_inline < FREE_SAT {
             u32::from(free_inline)
         } else {
-            *self.free_bounds.get(&e).expect("missing saturated free bound")
+            self.free_bound_lookup(e).expect("missing saturated free bound")
         };
         let poly = p.polymorphic();
         match p.decode_meta_tag() {
@@ -967,10 +972,46 @@ impl Storage {
         }
     }
 
+    /// Binary search the sorted `[node_id, bound]` `free_bounds` arena.
+    #[inline]
+    pub(crate) fn free_bound_lookup(&self, e: u32) -> Option<u32> {
+        let tail = self.free_bounds.unfrozen_tail();
+        if !tail.is_empty() {
+            let last = tail[tail.len() - 1];
+            if e == last[0] {
+                return Some(last[1]);
+            }
+            if e < last[0] {
+                if let Ok(pos) = tail.binary_search_by_key(&e, |pair| pair[0]) {
+                    return Some(tail[pos][1]);
+                }
+            }
+            return None;
+        }
+        let len = self.free_bounds.len();
+        if len == 0 {
+            return None;
+        }
+        let mut lo = 0usize;
+        let mut hi = len;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let [id, bound] = self.free_bounds[mid];
+            if id < e {
+                lo = mid + 1;
+            } else if id > e {
+                hi = mid;
+            } else {
+                return Some(bound);
+            }
+        }
+        None
+    }
+
     #[cold]
     #[inline(never)]
     fn free_slow(&self, e: u32) -> u32 {
-        *self.free_bounds.get(&e).expect("missing saturated free bound")
+        self.free_bound_lookup(e).expect("missing saturated free bound")
     }
 
     #[inline(always)]
@@ -1209,7 +1250,7 @@ impl Storage {
         let flags = PackedNode::pack_flags(meta.polymorphic, meta.free);
         self.packed.push(PackedNode { a, b, u, kind, flags, rng });
         if meta.free >= u32::from(FREE_SAT) {
-            self.free_bounds.insert(index, meta.free);
+            self.free_bounds.push([index, meta.free]);
         }
         Some(index)
     }
@@ -1325,7 +1366,7 @@ impl Storage {
             rng: 0,
         });
         if free >= u32::from(FREE_SAT) {
-            self.free_bounds.insert(index, free);
+            self.free_bounds.push([index, free]);
         }
         self.free_names.insert((var, 0, 0), index);
         Some(index)
@@ -1511,31 +1552,37 @@ impl Storage {
                 };
                 let pa = self.packed[a as usize];
                 let pb = self.packed[b as usize];
-                let fa = pa.inline_free();
-                let fb = pb.inline_free();
-                if ((pa.u | pb.u) & WIDE_BIT) != 0 || fa >= FREE_SAT || fb >= FREE_SAT {
+                if ((pa.u | pb.u) & WIDE_BIT) != 0 {
                     return None;
                 }
+                let Some(index) = next_index(self.packed.len()) else {
+                    return Some(None);
+                };
+                let fa = pa.inline_free();
+                let fb = pb.inline_free();
                 let right_mask = if binder { pb.u >> 1 } else { pb.u };
                 let right_bound = pb.rng.saturating_sub(u16::from(binder));
                 let rng = pa.rng.max(right_bound);
                 let u = pa.u | right_mask;
-                let free = fa.max(fb);
-                let flags = (free << FREE_SHIFT) | ((pa.flags | pb.flags) & FLAG_POLY);
-                PackedNode { a, b, u, kind, flags, rng }
+                let poly = (pa.flags | pb.flags) & FLAG_POLY;
+                if fa < FREE_SAT && fb < FREE_SAT {
+                    let flags = (fa.max(fb) << FREE_SHIFT) | poly;
+                    self.packed.push(PackedNode { a, b, u, kind, flags, rng });
+                    return Some(Some(index));
+                }
+                let free_a = if fa < FREE_SAT { u32::from(fa) } else { self.free_slow(a) };
+                let free_b = if fb < FREE_SAT { u32::from(fb) } else { self.free_slow(b) };
+                let free = free_a.max(free_b);
+                let flags = (FREE_SAT << FREE_SHIFT) | poly;
+                self.packed.push(PackedNode { a, b, u, kind, flags, rng });
+                self.free_bounds.push([index, free]);
+                return Some(Some(index));
             }
             Node::Let(t, v, b) => {
                 let pt = self.packed[t as usize];
                 let pv = self.packed[v as usize];
                 let pb = self.packed[b as usize];
-                let ft = pt.inline_free();
-                let fv = pv.inline_free();
-                let fb = pb.inline_free();
-                if ((pt.u | pv.u | pb.u) & WIDE_BIT) != 0
-                    || ft >= FREE_SAT
-                    || fv >= FREE_SAT
-                    || fb >= FREE_SAT
-                {
+                if ((pt.u | pv.u | pb.u) & WIDE_BIT) != 0 {
                     return None;
                 }
                 let Some(index) = next_index(self.packed.len()) else {
@@ -1544,18 +1591,31 @@ impl Storage {
                 let Ok(extra_idx) = u32::try_from(self.extra.len()) else {
                     return Some(None);
                 };
+                let ft = pt.inline_free();
+                let fv = pv.inline_free();
+                let fb = pb.inline_free();
                 let rng = pt.rng.max(pv.rng).max(pb.rng.saturating_sub(1));
                 let u = pt.u | pv.u | (pb.u >> 1);
-                let free = ft.max(fv).max(fb);
-                let flags = (free << FREE_SHIFT) | ((pt.flags | pv.flags | pb.flags) & FLAG_POLY);
+                let poly = (pt.flags | pv.flags | pb.flags) & FLAG_POLY;
+                if ft < FREE_SAT && fv < FREE_SAT && fb < FREE_SAT {
+                    let flags = (ft.max(fv).max(fb) << FREE_SHIFT) | poly;
+                    self.extra.push([v, b]);
+                    self.packed.push(PackedNode { a: t, b: extra_idx, u, kind: PackedKind::Let, flags, rng });
+                    return Some(Some(index));
+                }
+                let free_t = if ft < FREE_SAT { u32::from(ft) } else { self.free_slow(t) };
+                let free_v = if fv < FREE_SAT { u32::from(fv) } else { self.free_slow(v) };
+                let free_b = if fb < FREE_SAT { u32::from(fb) } else { self.free_slow(b) };
+                let free = free_t.max(free_v).max(free_b);
+                let flags = (FREE_SAT << FREE_SHIFT) | poly;
                 self.extra.push([v, b]);
                 self.packed.push(PackedNode { a: t, b: extra_idx, u, kind: PackedKind::Let, flags, rng });
+                self.free_bounds.push([index, free]);
                 return Some(Some(index));
             }
             Node::Proj(n, i, s) => {
                 let ps = self.packed[s as usize];
-                let fs = ps.inline_free();
-                if (ps.u & WIDE_BIT) != 0 || fs >= FREE_SAT {
+                if (ps.u & WIDE_BIT) != 0 {
                     return None;
                 }
                 let Some(index) = next_index(self.packed.len()) else {
@@ -1573,6 +1633,10 @@ impl Storage {
                     flags: ps.flags,
                     rng: ps.rng,
                 });
+                if ps.inline_free() == FREE_SAT {
+                    let free = self.free_slow(s);
+                    self.free_bounds.push([index, free]);
+                }
                 return Some(Some(index));
             }
             _ => return None,
@@ -1736,6 +1800,7 @@ impl Storage {
             || !self.wide_masks.can_truncate(cp.wide_masks)
             || !self.nats.can_truncate(cp.nats)
             || !self.strs.can_truncate(cp.strs)
+            || !self.free_bounds.can_truncate(cp.free_bounds)
         {
             return false;
         }
@@ -1745,28 +1810,21 @@ impl Storage {
                 && self.level_args.truncate(cp.level_args)
                 && self.wide_masks.truncate(cp.wide_masks)
                 && self.nats.truncate(cp.nats)
-                && self.strs.truncate(cp.strs);
+                && self.strs.truncate(cp.strs)
+                && self.free_bounds.truncate(cp.free_bounds);
             debug_assert!(ok);
             self.hints.heads.clear_local();
             self.hints.previous.clear_local();
-            self.free_bounds.clear_local();
             self.free_names.retain_below(cp.packed);
             return ok;
         }
-        // Unlink hints and saturated free bounds newest-first BEFORE truncating
-        // side arenas so `fingerprint_packed(id)` still sees valid side-pool entries.
-        let has_free_bounds = !self.free_bounds.is_empty();
+        // Unlink hints newest-first BEFORE truncating side arenas so
+        // `fingerprint_packed(id)` still sees valid side-pool entries.
         let mut id = self.packed.len();
         while id > cp.packed {
             id -= 1;
             let hash = self.fingerprint_packed(id as u32);
             if !self.hints.pop(hash as u32, id as u32) {
-                return false;
-            }
-            if has_free_bounds
-                && self.packed[id].inline_free() == FREE_SAT
-                && !self.free_bounds.remove_exact(&(id as u32))
-            {
                 return false;
             }
         }
@@ -1775,7 +1833,8 @@ impl Storage {
             && self.level_args.truncate(cp.level_args)
             && self.wide_masks.truncate(cp.wide_masks)
             && self.nats.truncate(cp.nats)
-            && self.strs.truncate(cp.strs);
+            && self.strs.truncate(cp.strs)
+            && self.free_bounds.truncate(cp.free_bounds);
         debug_assert!(ok);
         self.free_names.retain_below(cp.packed);
         ok
@@ -1968,7 +2027,7 @@ mod tests {
         let _str = store.pack_and_push(Node::Str(Arc::new("tmp".into())), Meta::default()).unwrap();
         assert!(store.rewind(cp));
         assert_eq!(store.checkpoint(), cp);
-        assert!(store.free_bounds.get(&sat).is_none());
+        assert!(store.free_bound_lookup(sat).is_none());
 
         // Reuse `sat` slot with a different saturated free value and with free == 0.
         let reused_sat = store.pack_and_push(Node::Sort(1), Meta::new(0, 0, 777, false)).unwrap();
