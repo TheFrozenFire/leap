@@ -496,8 +496,9 @@ mod tests {
             let mut environment = Environment::new();
             let mut terms = Terms::new();
             let prop = terms.node(Node::Sort(0));
-            let bound = terms.node(Node::Bound(0));
-            let rhs = terms.node(Node::Let(prop, prop, bound));
+            let bound = terms.node(Node::Bound(1));
+            let inner = terms.node(Node::Let(prop, prop, bound));
+            let rhs = terms.node(Node::Let(prop, prop, inner));
             let name = environment.name("testReduction");
             environment
                 .insert(Decl {

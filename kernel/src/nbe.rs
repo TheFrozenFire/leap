@@ -3224,47 +3224,66 @@ impl<'a> Engine<'a> {
         self.eval_memo_keyed(key, e, p)
     }
 
-    /// Evaluate `body` under `env` extended by `pushed` (oldest first, so
-    /// `pushed[pushed.len() - 1]` is bound variable `0`), bypassing dead
-    /// intermediate `extend` calls when `body` is a bound variable, closed, or
-    /// has a mask below 64 without free variables.
-    fn eval_under_args(&mut self, mut env: EnvId, pushed: &[V], body: Expr) -> Result<V> {
+    /// Evaluate `body` under `*env` extended by `pushed[..*n]` (oldest first, so
+    /// `pushed[*n - 1]` is bound variable `0`), bypassing dead intermediate
+    /// `extend` calls when `body` is a bound variable, closed, or has a mask
+    /// below 64 without free variables.
+    ///
+    /// When the fallback path extends `*env`, `*env` is updated in place and
+    /// `*n` is reset to `0` so telescope loops never re-extend buffered args.
+    #[inline]
+    fn eval_under_args_mut(
+        &mut self,
+        env: &mut EnvId,
+        pushed: &[V],
+        n: &mut usize,
+        body: Expr,
+    ) -> Result<V> {
+        let k = *n;
         let bp = *self.view().packed(body);
         if bp.kind() == PackedKind::Bound {
             let idx = bp.unary() as usize;
-            return if idx < pushed.len() {
-                Ok(pushed[pushed.len() - 1 - idx])
+            return if idx < k {
+                Ok(pushed[k - 1 - idx])
             } else {
-                self.lookup(env, (idx - pushed.len()) as u32)
+                self.lookup(*env, (idx - k) as u32)
             };
         }
         let meta = bp.meta();
         if meta.short_bound() == 0 {
-            return self.eval(self.view().root_of(env), body);
+            return self.eval(self.view().root_of(*env), body);
         }
         if !meta.has_free() {
-            let m = if let Some(im) = meta.inline_mask() {
+            let m = if let Some(im) = bp.inline_mask() {
                 u64::from(im)
+            } else if bp.is_all_short() {
+                ALL_VARIABLES
             } else {
                 self.t.scope.mask_from_packed(&bp)
             };
             if m != ALL_VARIABLES {
-                let k = pushed.len();
                 let node = self.s.envs[env.0 as usize];
                 let cons_hit = k == 1
                     && node.len < 64
                     && !node.is_dense()
                     && m == ((node.presence << 1) | 1);
                 if !cons_hit {
-                    let frame = self.prune_pushed(env, pushed, m)?;
+                    let frame = self.prune_pushed(*env, &pushed[..k], m)?;
                     return self.eval_memo_keyed(frame, body, bp);
                 }
             }
         }
-        for &v in pushed {
-            env = self.extend(env, v);
+        for &v in &pushed[..k] {
+            *env = self.extend(*env, v);
         }
-        self.eval(env, body)
+        *n = 0;
+        self.eval_memo(*env, body)
+    }
+
+    #[inline]
+    fn eval_under_args(&mut self, mut env: EnvId, pushed: &[V], body: Expr) -> Result<V> {
+        let mut n = pushed.len();
+        self.eval_under_args_mut(&mut env, pushed, &mut n, body)
     }
 
     fn literal(&mut self, e: Expr) -> V {
@@ -3441,9 +3460,15 @@ impl<'a> Engine<'a> {
         while i > 0 {
             match self.view().val(f) {
                 Val::Lam(_, lenv, body) => {
-                    let (next, val) = self.eval_lam_args(env, args, i, lenv, body)?;
-                    i = next;
-                    f = val;
+                    i -= 1;
+                    let a = self.eval(env, args[i])?;
+                    if i == 0 || self.view().packed(body).kind() != PackedKind::Lam {
+                        f = self.eval_under_args(lenv, &[a], body)?;
+                    } else {
+                        let (next, val) = self.eval_lam_args(env, args, i, lenv, a, body)?;
+                        i = next;
+                        f = val;
+                    }
                 }
                 Val::Neutral(h, sp) => {
                     if sp == 0
@@ -3491,8 +3516,9 @@ impl<'a> Engine<'a> {
         }
         Ok(f)
     }
-    /// Evaluates consecutive λ applications against `args[..i]` (last to first)
-    /// without building dead intermediate cons nodes.
+    /// Evaluates consecutive λ applications (`first_a` already evaluated for the
+    /// outer λ, `body` known to be a λ, `i > 0`) without building dead
+    /// intermediate cons nodes.
     #[inline]
     fn eval_lam_args(
         &mut self,
@@ -3500,11 +3526,11 @@ impl<'a> Engine<'a> {
         args: &[Expr],
         mut i: usize,
         mut lenv: EnvId,
+        first_a: V,
         mut body: Expr,
     ) -> Result<(usize, V)> {
         let mut pushed = [UNUSED; SPINE];
-        i -= 1;
-        pushed[0] = self.eval(env, args[i])?;
+        pushed[0] = first_a;
         let mut n = 1usize;
         while i > 0 {
             let p = self.view().packed(body);
@@ -5408,6 +5434,24 @@ impl<'a> Engine<'a> {
                                 Pi::Closure(_, pe_env, b) => (pe_env, 0, b, None),
                                 Pi::Value(_) => unreachable!(),
                             };
+                            if idx == 1 {
+                                idx = 0;
+                                let a = args[0];
+                                if check {
+                                    let dom_v = self.pi_domain(pi)?;
+                                    self.check_argument(e, env, a, dom_v, t, 0)?;
+                                }
+                                let bp = *self.view().packed(body);
+                                if bp.meta().short_bound() == 0 {
+                                    return self.eval(self.view().root_of(pi_env), body);
+                                }
+                                let av = if self.view().mask(body) & 1 != 0 {
+                                    self.eval(env, a)?
+                                } else {
+                                    UNUSED
+                                };
+                                return self.eval_under_args(pi_env, &[av], body);
+                            }
                             let mut pushed = [UNUSED; SPINE];
                             let mut n = 0usize;
                             loop {
@@ -5422,7 +5466,12 @@ impl<'a> Engine<'a> {
                                             _ => self.eval(pi_env, dom)?,
                                         }
                                     } else {
-                                        self.eval_under_args(pi_env, &pushed[..n], dom)?
+                                        self.eval_under_args_mut(
+                                            &mut pi_env,
+                                            &pushed,
+                                            &mut n,
+                                            dom,
+                                        )?
                                     };
                                     let previous = self.eager;
                                     self.eager |= self.view().is_eager_argument(a);
@@ -5455,16 +5504,16 @@ impl<'a> Engine<'a> {
                                         )));
                                     }
                                 }
-                                let av = if self.view().mask(body) & 1 != 0 {
-                                    self.eval(env, a)?
-                                } else {
-                                    UNUSED
-                                };
                                 let bp = *self.view().packed(body);
                                 if bp.meta().short_bound() == 0 {
                                     pi_env = self.view().root_of(pi_env);
                                     n = 0;
                                 } else {
+                                    let av = if self.view().mask(body) & 1 != 0 {
+                                        self.eval(env, a)?
+                                    } else {
+                                        UNUSED
+                                    };
                                     if n == SPINE {
                                         for &v in &pushed {
                                             pi_env = self.extend(pi_env, v);
