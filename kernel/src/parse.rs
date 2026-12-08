@@ -339,6 +339,7 @@ pub struct Input {
     /// environment (no declaration removals while set): cleared in `clear_dependencies`,
     /// `Input::rollback`, and on exit from `read_inner`.
     pub(super) recording_deps: bool,
+    import_hints: bool,
     stream_memo: StreamMemo,
     large_checking_release: bool,
     /// Value stores kept from batch to batch, one per worker.
@@ -489,6 +490,7 @@ impl Input {
             threads,
             jobs: Vec::new(),
             recording_deps: false,
+            import_hints: true,
             stream_memo: StreamMemo::default(),
             large_checking_release: false,
             stores: Vec::new(),
@@ -677,6 +679,7 @@ impl Input {
         // `(generation, ns_key, original_index)`.
         let use_hints = !drop_ingest;
         let track_all_displays = !drop_ingest;
+        let prev_import_hints = std::mem::replace(&mut self.import_hints, use_hints);
         let monotonic_deps = drop_ingest
             && self.transaction.is_none()
             && self.jobs.is_empty()
@@ -729,6 +732,7 @@ impl Input {
             }
         });
         self.recording_deps = false;
+        self.import_hints = prev_import_hints;
         if let Err(late_err) = read_result {
             self.stream_memo = StreamMemo::default();
             if !self.jobs.is_empty() {
@@ -1304,7 +1308,7 @@ impl Input {
                 return Ok(());
             }
         };
-        let e = self.t.import_node(n);
+        let e = self.t.import_node_with_hints(n, self.import_hints);
         self.exprs.insert(id, e);
         Ok(())
     }
@@ -2149,6 +2153,7 @@ impl Input {
     fn clear_dependencies(&mut self) {
         self.dependencies.clear();
         self.recording_deps = false;
+        self.import_hints = prev_import_hints;
         self.stream_memo.deps_ok.clear();
         self.string_package = false;
     }
