@@ -308,11 +308,11 @@ fn make_table<H: Host>(rt: &Rt<H>, d: LoadedDesc, begin: usize, resolved: Option
         } else {
             let s = std::str::from_utf8(l.bytes()).expect("UTF-8 literal");
             if l.kind == 0 {
-                mk_cached_string(s) as u64
+                cached_string(s).addr() as u64
             } else {
-                let o = alloc_mpz(s.parse().expect("a numeral"));
-                mark_persistent(o);
-                o as u64
+                let o = Obj::big_int(s.parse().expect("a numeral"));
+                o.mark_persistent();
+                o.into_raw() as u64
             }
         };
     }

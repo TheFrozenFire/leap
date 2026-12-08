@@ -554,9 +554,13 @@ pub(super) unsafe extern "C" fn n_call<H: Host>(ctx: *mut NativeCtx, f: u64, arg
 }
 
 pub(super) unsafe extern "C" fn n_apply<H: Host>(ctx: *mut NativeCtx, c: Obj, args: *const Obj, n: u64) -> u64 {
-    // SAFETY: native code's context, and its `n` owned arguments, which `Rt::apply` takes over with the closure.
-    let (rt, a) = unsafe { (rt::<H>(ctx), std::slice::from_raw_parts(args as *const O, n as usize)) };
-    let r = rt.apply(c.into_raw(), a).map(|v| v as u64);
+    // SAFETY: native code's context, and its `n` owned arguments, which `Rt::apply_words` takes over with the closure.
+    let (rt, r) = unsafe {
+        let rt = rt::<H>(ctx);
+        let a = std::slice::from_raw_parts(args as *const u64, n as usize);
+        let r = rt.apply_words(c, a).map(|v| v.into_raw() as u64);
+        (rt, r)
+    };
     ok(rt, r)
 }
 

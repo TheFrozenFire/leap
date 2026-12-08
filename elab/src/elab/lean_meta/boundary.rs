@@ -1997,7 +1997,7 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::Data { .. } => "Leap.throwData",
     };
     let mut args: Vec<State> = match msg {
-        Msg::Text => vec![State::adopt(mk_string(text))],
+        Msg::Text => vec![State::from(Obj::string(text))],
         Msg::Instance { args, note, .. } => {
             let mut args: Vec<State> = args.iter().map(|&e| State::from(expr(&mut rt.host, e))).collect();
             let extra: Obj<Opt<Any>> = match note {
