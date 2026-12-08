@@ -49,6 +49,40 @@ with `theorem NestedCtorValid.recTarget (h : NestedCtorValid S st c) (r) : ∃ k
 
 where `hc` and `c_k` are the bindings of `:943-944`. No other line changes.
 
+**`NestedRankAt`**, a new definition before `NestedZeroGraph`, is the rank condition at one state:
+
+```lean
+def NestedRankAt {nStates : Nat} (S : Fin nStates → NestedState E₀ I)
+    (hvalid : ∀ k, NestedStateValid₀ (E₀ := E₀) (I := I) S (S k))
+    (famIdx : (k₀ : Fin nStates) → (S k₀).sig.SortIdx → Fin nStates) (rank : Fin nStates → Nat)
+    (hstate : ∀ k₀ t, StateEqNoRec E₀ I (S (famIdx k₀ t)) ((S k₀).fam t)) (k₀ : Fin nStates) : Prop :=
+  (∀ (s₁ : Fin (S k₀).sig.nsorts) (c : Fin ((S k₀).sig.nctors s₁)),
+     let k := famIdx k₀ (.inl s₁)
+     let hSk := hstate k₀ (.inl s₁)
+     let c_k : Fin ((S k).sig.nctors (S k).sort) := c.cast hSk.nctors_eq.symm
+     let hc := (hvalid k).ctors c_k
+     (∀ r_k : Fin ((S k).sig.ctors (S k).sort c_k).nrecFields,
+        hc.recTargetIdx r_k =
+          famIdx k₀ (((S k₀).sig.ctors s₁ c).recursiveTarget (r_k.cast (hSk.nrecFields_eq c_k)))) ∧
+     (∀ fd (his : hc.isChild fd = true) (k' : Fin nStates),
+        (hc.ordChild fd his).target = .inr k' → rank k' < rank k₀)) ∧
+  (∀ (a₁ : Fin (S k₀).sig.nnested) (c₁ : Fin ((S k₀).sig.auxNctors a₁)),
+     let k := famIdx k₀ (.inr a₁)
+     let hSk := hstate k₀ (.inr a₁)
+     let aux₁ := (E₀.get (S k₀).head).block.auxSorts a₁
+     let c' := c₁.cast aux₁.nctors_eq.symm
+     let c_k : Fin ((S k).sig.nctors (S k).sort) := c'.cast hSk.nctors_eq.symm
+     let hc := (hvalid k).ctors c_k
+     (∀ fd (his : hc.isChild fd = true) (k' : Fin nStates)
+        (htgt : (hc.ordChild fd his).target = .inr k'),
+        NestedOrdEdgeBacked S (S k₀) (famIdx k₀) a₁ c₁ hSk (hc.ordChild fd his) k' htgt ∨
+        rank k' < rank k₀) ∧
+     (∀ r_k : Fin ((S k).sig.ctors (S k).sort c_k).nrecFields,
+        NestedRecEdgeBacked S (S k₀) (famIdx k₀) a₁ c₁ (r_k.cast (hSk.nrecFields_eq c_k))
+            (hc.recTargetIdx r_k) ∨
+        rank (hc.recTargetIdx r_k) < rank k₀))
+```
+
 **`NestedZeroGraph`** (`:1009-1066`): `injective` is deleted, `idxTyping` and `ihChild` are unchanged, and `rank` becomes
 
 ```lean
@@ -56,32 +90,7 @@ where `hc` and `c_k` are the bindings of `:943-944`. No other line changes.
       (rank : Fin nStates → Nat)
       (hstate : ∀ k₀ t, StateEqNoRec E₀ I (S (famIdx k₀ t)) ((S k₀).fam t)),
     (∀ k₀, famIdx k₀ (.inl (S k₀).sort) = k₀) ∧
-    ∀ k₀ : Fin nStates,
-      (∀ (s₁ : Fin (S k₀).sig.nsorts) (c : Fin ((S k₀).sig.nctors s₁)),
-         let k := famIdx k₀ (.inl s₁)
-         let hSk := hstate k₀ (.inl s₁)
-         let c_k : Fin ((S k).sig.nctors (S k).sort) := c.cast hSk.nctors_eq.symm
-         let hc := (hvalid k).ctors c_k
-         (∀ r_k : Fin ((S k).sig.ctors (S k).sort c_k).nrecFields,
-            hc.recTargetIdx r_k =
-              famIdx k₀ (((S k₀).sig.ctors s₁ c).recursiveTarget (r_k.cast (hSk.nrecFields_eq c_k)))) ∧
-         (∀ fd (his : hc.isChild fd = true) (k' : Fin nStates),
-            (hc.ordChild fd his).target = .inr k' → rank k' < rank k₀)) ∧
-      (∀ (a₁ : Fin (S k₀).sig.nnested) (c₁ : Fin ((S k₀).sig.auxNctors a₁)),
-         let k := famIdx k₀ (.inr a₁)
-         let hSk := hstate k₀ (.inr a₁)
-         let aux₁ := (E₀.get (S k₀).head).block.auxSorts a₁
-         let c' := c₁.cast aux₁.nctors_eq.symm
-         let c_k : Fin ((S k).sig.nctors (S k).sort) := c'.cast hSk.nctors_eq.symm
-         let hc := (hvalid k).ctors c_k
-         (∀ fd (his : hc.isChild fd = true) (k' : Fin nStates)
-            (htgt : (hc.ordChild fd his).target = .inr k'),
-            NestedOrdEdgeBacked S (S k₀) (famIdx k₀) a₁ c₁ hSk (hc.ordChild fd his) k' htgt ∨
-            rank k' < rank k₀) ∧
-         (∀ r_k : Fin ((S k).sig.ctors (S k).sort c_k).nrecFields,
-            NestedRecEdgeBacked S (S k₀) (famIdx k₀) a₁ c₁ (r_k.cast (hSk.nrecFields_eq c_k))
-                (hc.recTargetIdx r_k) ∨
-            rank (hc.recTargetIdx r_k) < rank k₀))
+    ∀ k₀ : Fin nStates, NestedRankAt S hvalid famIdx rank hstate k₀
 ```
 
 The structure is a `Prop`, so the family map is bound inside `rank`; the proof of its state law is bound by name because the casts use it. `Inductive.NestedSupported₀` (`:1070-1086`) is unchanged in text.
@@ -89,7 +98,7 @@ The structure is a `Prop`, so the family map is bound inside `rank`; the proof o
 ## 4. The consumers
 
 - `BOf_subset_YCand`: after `obtain ⟨famIdx, rank, hstate, hself, hrank⟩ := hzeroG.rank`, the motive is `R t vis v := auxTag S (famIdx k₀ t) (fun i => vis (i.cast ((hstate k₀ t).nindices_eq.trans ((S k₀).fam_nindices t)))) v ∈ YCand m S hvalid ls vps X`. The conclusion at `t := .inl (S k₀).sort` is rewritten along `hself k₀`. `auxTag S k` takes `Slots ((S k).sig.nindices (S k).sort)`, so this rewrite moves a dependent argument along an equation of tags; it is the one place of the edit that is not a substitution of names.
-- `BOf_prim_case` at `k := famIdx k₀ (.inl s₁)`, `hSk := hstate k₀ (.inl s₁)`: child edges by the second conjunct; for a native recursive field, the first conjunct identifies `hc.recTargetIdx r_k` with the tag of the container's hypothesis, and `:2603-2614` (the detour through `nestedRecTargetMatches_of_stateEqNoRec`) is deleted.
+- `BOf_prim_case` at `k := famIdx k₀ (.inl s₁)`, `hSk := hstate k₀ (.inl s₁)`: child edges by the second conjunct of the primary clause of `NestedRankAt`; for a native recursive field, its first conjunct identifies `hc.recTargetIdx r_k` with the tag of the container's hypothesis, and `:2603-2614` (the detour through `nestedRecTargetMatches_of_stateEqNoRec`) is deleted.
 - `BOf_aux_case` at `k := famIdx k₀ (.inr a₁)`: a backed edge gives `k' = famIdx k₀ (ihTarget f)`, the tag of `hih_a f`; `hstate k₀ (ihTarget f)` supplies the index-count casts the old conjunct supplied. An unbacked edge uses the outer induction as before. The first conjunct of the primary clause has no counterpart here: a native recursive field of the auxiliary's container targets a sort of that container, not of the family.
 - `:5401-5418`: `hk'_eq` is the hypothesis from `NestedIhChild`; `hmatch_k'_st`, `hSk'_eq` and the use of `injective` are deleted.
 - The positive-level model (`NestedModel.lean`, `NestedInductive.lean`) is untouched apart from `recTarget` being a theorem.

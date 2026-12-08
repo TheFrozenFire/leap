@@ -87,10 +87,10 @@ theorem no_child_in_group (gp : GroupPartition P.rows syn.registry)
 theorem zero_rank_ordinary (hord : ∀ a : Fin r, (bev.entry a).J.nnested = 0) :
     ∃ (famIdx : (k₀ : Fin r) → (S k₀).sig.SortIdx → Fin r) (rank : Fin r → Nat)
       (hstate : ∀ k₀ t, StateEqNoRec P.E I (S (famIdx k₀ t)) ((S k₀).fam t)),
-      (∀ k₀, famIdx k₀ (.inl (S k₀).sort) = k₀) ∧ ∀ k₀, RankAt S hvalid famIdx rank hstate k₀
+      (∀ k₀, famIdx k₀ (.inl (S k₀).sort) = k₀) ∧ ∀ k₀, NestedRankAt S hvalid famIdx rank hstate k₀
 ```
 
-`RankAt … k₀` abbreviates the two-clause body of `rank` in [metalean-rank.md](metalean-rank.md) §3 at `k₀`. `hown` is the first conjunct of `GroupOrderOK` (`Layout.lean:258-264`).
+`NestedRankAt` is the definition of [metalean-rank.md](metalean-rank.md) §3. `hown` is the first conjunct of `GroupOrderOK` (`Layout.lean:258-264`).
 
 *Proof of `no_child_in_group`.* Suppose the edge stays in the group. By `cert_child_exit` the entry's field exits at `.priv a'`, and by the correspondence of [partial-replacement.md](partial-replacement.md) that private head is a replaced occurrence `C ws ps …` of the specialized container field whose key is `a'`'s, so `C` is a sibling of the container and `ps` are the group's parameters. The container's field is ordinary, so its clean exit mentions no sibling (provenance, D5); the occurrence therefore lies in, or is headed by, a parameter tree substituted for a parameter local. If it is a proper subterm of a parameter `param`, then `param` is one of `ps`, itself a proper subterm of the occurrence: a tree would be smaller than itself. If the parameter is its head, `param.spine = (.const (.name sib) _, pfx)` and the occurrence is `param` applied to further arguments, so `pfx` is a prefix of the group's parameters; with `pfx.length = (gp.groupParams g).length` it is again a subterm of itself, and with fewer it contradicts `hown`. ∎
 
@@ -98,50 +98,100 @@ theorem zero_rank_ordinary (hord : ∀ a : Fin r, (bev.entry a).J.nnested = 0) :
 
 ## 5. Some container nested
 
-Under `hnest : ∃ a : Fin r, 0 < (bev.entry a).J.nnested` and zero capability, `ZeroCheckNestedOK` (with the clause of [layout.md](layout.md) §2) gives `gp`, `pos` and, for each group `g`, a template `(tContainers, tSeeds, tOutss, tReg, tParams, tLevels)` with `famAux : Fin tReg.length → Fin r`.
+Under zero capability and `hnest : ∃ a : Fin r, 0 < (bev.entry a).J.nnested`, `ZeroCheckNestedOK` (with the clause of [layout.md](layout.md) §2) gives a partition, positions and, for each group, a template. The template is the installing run of the group's container, literally: provenance is recorded in the one chain of predecessors the soundness proof extends, where rows are only appended, so the rows the template is pinned to are the rows the installing step wrote.
 
 ```lean
-/-- The template of a group is the installing run of its container. -/
-theorem template_is_installing_run (a : Fin r) (i : Installed P (bev.entry a).η)
-    {tContainers tSeeds tOutss tReg tParams tLevels}
-    (ht : (the template clauses of ZeroCheckNestedOK at gp.groupOf a)) :
-    tSeeds = i.syn.seeds.map (·.map (DExpr.rename …)) ∧ tOutss = … ∧ tReg = …
+/-- The head the zero check treats as matched at one field (`Layout.lean:329-339`). -/
+def matchedHead (gp : GroupPartition P.rows syn.registry) (g : Fin gp.ngroups) {n : Nat}
+    (famAux : Fin n → Fin r) (tDom bDom : DExpr SessionHead) : Option SessionHead :=
+  match DExpr.peeledHead tDom, DExpr.peeledHead bDom with
+  | some (.name sib), some (.priv a') =>
+      if ∃ (ha' : a' < r), gp.groupOf ⟨a', ha'⟩ = g ∧
+          (gp.groupSibs g)[(syn.registry[a']).key.containerSort]? = some sib
+      then some (.priv a') else none
+  | some (.priv τ), some (.priv a') =>
+      if ∃ hτ : τ < n, (famAux ⟨τ, hτ⟩).val = a' then some (.priv a') else none
+  | _, _ => none
+
+/-- What the zero check gives for the group of entry `a`, over the installing step `i` of its container. -/
+structure FamilyMap (gp : GroupPartition P.rows syn.registry) (pos : Fin gp.ngroups → Nat)
+    (a : Fin r) (i : Installed P (bev.entry a).η) where
+  famAux : Fin i.syn.registry.length → Fin r
+  key : ∀ τ : Fin i.syn.registry.length,
+    let tk := (i.syn.registry[τ]).key
+    let ek := (syn.registry[famAux τ]).key
+    let ka := (syn.registry[a]).key
+    ek.containerOcc = tk.containerOcc ∧ ek.containerSort = tk.containerSort ∧
+    (∃ ls', tk.rawLevels.mapM (fun u => (univCopy i.syn.universes ka.rawLevels u).map (·.1)) = some ls' ∧
+      ek.rawLevels = ls') ∧
+    (∃ ps', tk.abstractedParams.mapM (fun q =>
+        (DExpr.copyLevels i.syn.universes ka.rawLevels q).map (DExpr.instTerms ka.abstractedParams 0)) = some ps' ∧
+      ek.abstractedParams = ps')
+  ordered : ∀ (mem : Fin i.b.types.length ⊕ Fin i.syn.registry.length) (e : Fin r),
+    (match mem with
+     | .inl s => gp.groupOf e = gp.groupOf a ∧ (syn.registry[e]).key.containerSort = s.val
+     | .inr τ => e = famAux τ) →
+    let tIdx := match mem with | .inl s => s.val | .inr τ => i.b.types.length + τ.val
+    ∀ (c : Nat) (tCt bCt : DExpr SessionHead),
+      (i.syn.outss[tIdx]?.bind (·[c]?)) = some tCt →
+      (syn.outss[p + e.val]?.bind (·[c]?)) = some bCt →
+      ∀ (k : Nat) (tDom bDom : DExpr SessionHead),
+        DExpr.piDomainAt tCt k = some tDom → DExpr.piDomainAt bCt k = some bDom →
+        ∀ a' : Fin r,
+          DExpr.MentionsOutsidePeeledHead (matchedHead … gp (gp.groupOf a) famAux tDom bDom) (.priv a'.val) bDom →
+          pos (gp.groupOf a') < pos (gp.groupOf a)
+
+theorem familyMap_of_layout (hzero : ∃ φ, syn.resultLevel.eval φ = 0)
+    (hnest : ∃ a : Fin r, 0 < (bev.entry a).J.nnested) :
+    ∃ (gp : GroupPartition P.rows syn.registry) (pos : Fin gp.ngroups → Nat),
+      ∀ (a : Fin r) (i : Installed P (bev.entry a).η), Nonempty (FamilyMap … gp pos a i)
 ```
 
-This statement is not yet exact: the installing step's names and the block's differ by the renaming `i.ext` induces on rows, and the three right-hand sides are `i.syn.seeds`, `i.syn.outss`, `i.syn.registry` under it. What it gives, and what the rest of this section uses, is exact:
+*Proof of `familyMap_of_layout`.* `hnest` and `group_of_entry` give the antecedent of `ZeroCheckNestedOK` (`Layout.lean:293-296`). For the group of `a`, its template `(tContainers, tSeeds, tOutss, tReg, tParams, tLevels)` satisfies `tParams = i.b.params`, `tLevels = i.syn.universes`, `tSeeds = i.syn.seeds`, `tOutss = i.syn.outss`, `tReg = i.syn.registry`: the pinning clause names former and constructor rows of `P.rows` by name, `i.rows_sub` puts the installing step's rows in `P.rows`, and names are unique there (`RowsDenote.nodup`), so the pinned rows are the installing step's, and with them the parameter count, the universe names and the peeled constructor types (`Layout.lean:362-377` at the installing step). Then `tOutss` and `tReg` are the outputs of two `ReplaceQueueAt` runs on equal seeds whose catalogues agree on every former either run meets (the last conjunct of `ContainerCatalogueT`, `Layout.lean:128-131`), and the relation is functional given its lookups; for an ordinary container both are the run without a hit. The three fields are then the clauses of `Layout.lean:308-342` with the template rewritten. ∎
 
 ```lean
-theorem template_reg_length (a : Fin r) … : tReg.length = (bev.entry a).J.nnested
-theorem famAux_state (a : Fin r) … (a₁ : Fin (bev.entry a).J.nnested) :
-    StateEqNoRec P.E I (S (famAux (a₁.cast (template_reg_length …).symm))) ((S a).fam (.inr a₁))
+theorem famAux_state (F : FamilyMap … gp pos a i) (a₁ : Fin (bev.entry a).J.nnested) :
+    StateEqNoRec P.E I (S (F.famAux (a₁.cast (installed_nnested i).symm))) ((S a).fam (.inr a₁))
 /-- The target of a native recursive field that is an auxiliary of the container is its family image. -/
-theorem cert_rec_key_aux (a : Fin r) (s₁) (c) (f) (a₁ : Fin (bev.entry a).J.nnested)
+theorem cert_rec_key_aux (F : FamilyMap … gp pos a i) (s₁ : Fin (bev.entry a).J.nsorts) (c) (f)
+    (a₁ : Fin (bev.entry a).J.nnested)
     (ht : ((bev.entry a).J.ctors s₁ c).recursiveTarget f = .inr a₁) :
-    (cert (sibEntry … gp a s₁) c').recTargetIdx f' = famAux (a₁.cast (template_reg_length …).symm)
+    (cert (sibEntry … gp a s₁) c').recTargetIdx f' = F.famAux (a₁.cast (installed_nnested i).symm)
 ```
 
-*Proofs.* `template_is_installing_run`: both are `ReplaceQueueAt` runs from the empty registry on the container's peeled constructor types (the template by [layout.md](layout.md) §2, the installing run by its own `BlockLayoutPos`, `Layout.lean:374-379`), with catalogues that agree on every former either run meets (the last conjunct of `ContainerCatalogueT`); `ReplaceQueueAt` is deterministic given its lookups. `template_reg_length`: from it and `blockSig` (`nnested := syn.registry.length`). `famAux_state`: the family map's key equations (`Layout.lean:309-317`) say the entry's key is the template key with levels copied and parameters instantiated; D4 says the container's auxiliary sort is the reading of the template key; then `univCopy_denotes` (`ReadsTheory.lean:890`), `reads_copyLevels` (`:1301`), `reads_instTerms` (`:1734`) and uniqueness of readings. `cert_rec_key_aux`: the same key equations and distinct keys.
+`installed_nnested i : i.syn.registry.length = (bev.entry a).J.nnested` is `i.sig_eq` read at `nnested` (`Block.lean:386`). `famAux_state`: `F.key` says the entry's key is the installing step's key with levels copied and parameters instantiated; D4 of [provenance.md](provenance.md) says the container's auxiliary sort is the reading of the installing step's key; then `univCopy_denotes` (`ReadsTheory.lean:890`), `reads_copyLevels` (`:1301`), `reads_instTerms` (`:1734`) and uniqueness of readings give the parameters, D2 the head and sort. `cert_rec_key_aux`: `cert_rec_key_aux_spec` of [ctor-valid.md](ctor-valid.md), `F.key` and `registry_keys_nodup`.
 
 ```lean
-/-- A matched mention is a slot of the container, with the slot's telescope and indices. -/
-theorem backed_of_matched (a : Fin r) (a₁ : Fin (bev.entry a).J.nnested) (c₁) …
-    (k := famAux (a₁.cast _)) (fd) (his : (cert k c_k).isChild fd = true) (a' : Fin r)
-    (htgt : ((cert k c_k).ordChild fd his).target = .inr a')
-    (hm : matchedHead (tDom at the written position of fd) (bDom at it) = some (.priv a'.val)) :
-    NestedOrdEdgeBacked S (S a) (famIdx a) a₁ c₁ (famAux_state … a₁) ((cert k c_k).ordChild fd his) a' htgt
-theorem recBacked_of_matched … (f) (hm : matchedHead … = some (.priv ((cert k c_k).recTargetIdx f).val)) :
-    NestedRecEdgeBacked S (S a) (famIdx a) a₁ c₁ (f cast) ((cert k c_k).recTargetIdx f)
+/-- A matched mention of an auxiliary member's field is a slot of the container. -/
+theorem backed_of_matched (F : FamilyMap … gp pos a i) (famIdx : (S a).sig.SortIdx → Fin r)
+    (hfam : ∀ s', famIdx (.inl s') = sibEntry … gp a s')
+    (hfam' : ∀ a₂, famIdx (.inr a₂) = F.famAux (a₂.cast (installed_nnested i).symm))
+    (a₁ : Fin (bev.entry a).J.nnested) (c₁ : Fin ((bev.entry a).J.auxNctors a₁))
+    (hSk : StateEqNoRec P.E I (S (famIdx (.inr a₁))) ((S a).fam (.inr a₁)))
+    (fd) (his : (cert (famIdx (.inr a₁)) c_k).isChild fd = true) (a' : Fin r)
+    (htgt : ((cert (famIdx (.inr a₁)) c_k).ordChild fd his).target = .inr a')
+    {tCt bCt tDom bDom : DExpr SessionHead}
+    (htC : (i.syn.outss[i.b.types.length + a₁.val]?.bind (·[c₁.val]?)) = some tCt)
+    (hbC : (syn.outss[p + (famIdx (.inr a₁)).val]?.bind (·[c₁.val]?)) = some bCt)
+    (htD : DExpr.piDomainAt tCt (wr (famIdx (.inr a₁)) c_k fd).val = some tDom)
+    (hbD : DExpr.piDomainAt bCt (wr (famIdx (.inr a₁)) c_k fd).val = some bDom)
+    (hm : matchedHead … gp (gp.groupOf a) F.famAux tDom bDom = some (.priv a'.val)) :
+    NestedOrdEdgeBacked S (S a) famIdx a₁ c₁ hSk ((cert (famIdx (.inr a₁)) c_k).ordChild fd his) a' htgt
+```
 
+`c_k` is `c₁` cast along the auxiliary's constructor count and `hSk`, as in `NestedRankAt`. `recBacked_of_matched` is the same statement for a native recursive field `r_k` in place of `(fd, his, a', htgt)`, at written position `wrRec`, with `a'` replaced by `(cert (famIdx (.inr a₁)) c_k).recTargetIdx r_k` and conclusion `NestedRecEdgeBacked S (S a) famIdx a₁ c₁ (r_k.cast (hSk.nrecFields_eq c_k)) ((cert (famIdx (.inr a₁)) c_k).recTargetIdx r_k)`.
+
+```lean
 theorem zero_rank_nested (hnest : ∃ a : Fin r, 0 < (bev.entry a).J.nnested)
     (hzero : ∃ φ, syn.resultLevel.eval φ = 0) :
-    ∃ famIdx rank hstate, (∀ k₀, famIdx k₀ (.inl (S k₀).sort) = k₀) ∧ ∀ k₀, RankAt S hvalid famIdx rank hstate k₀
+    ∃ (famIdx : (k₀ : Fin r) → (S k₀).sig.SortIdx → Fin r) (rank : Fin r → Nat)
+      (hstate : ∀ k₀ t, StateEqNoRec P.E I (S (famIdx k₀ t)) ((S k₀).fam t)),
+      (∀ k₀, famIdx k₀ (.inl (S k₀).sort) = k₀) ∧ ∀ k₀, NestedRankAt S hvalid famIdx rank hstate k₀
 ```
 
-`matchedHead` is the expression of `Layout.lean:329-339`. The two `backed` statements carry an ellipsis for the template's data and the casts; their content is fixed by the definitions they conclude.
-
-*Proof of `zero_rank_nested`.* `famIdx a (.inl s₁) := sibEntry … gp a s₁`, `famIdx a (.inr a₁) := famAux (a₁.cast _)` of `a`'s group, `rank := groupRank gp pos`. Laws: section 3, `famAux_state`, `cert_rec_key_aux`. Take an edge of a family member `k` to `a'`, an ordinary child or a native recursive field, at written position `g`. By `cert_child_exit` or `cert_rec_exit` and `exit_mentions_priv`, the block's domain `bDom` at `g` mentions `.priv a'`. The matched head of `(tDom, bDom)` is `none` or the syntactic peeled head of `bDom`. If that head is a private family, the walk can only peel and stop there, so it is the exit and equals `.priv a'`. So either the matched head is `some (.priv a')`, or it is `none`, and in the second case `MentionsOutsidePeeledHead none (.priv a') bDom` holds and the last clause of `ZeroCheckNestedOK` gives `pos (gp.groupOf a') < pos g`.
-- *Primary member.* The matched head is `none`: otherwise `tDom`'s peeled head is a sibling or a template auxiliary, a neutral head, so the container's own walk exits recursively at that field (the template is the installing run), against the field being ordinary in the container (D5).
-- *Auxiliary member, matched.* `tDom`'s peeled head is a sibling `s'` or a template auxiliary `τ'`, and the family condition in `matchedHead` makes `a'` the family image, `famIdx a (.inl s')` or `famIdx a (.inr τ')`. The container's auxiliary constructor exits recursively there, so by D4 it has a slot at that position with that target. The slot's telescope and indices are the container's exit data under `extMap`; the edge's are the entry's exit data; the entry's domain is the instance of the template's at the group's levels and parameters with hits replaced, so the two agree by the reading lemma of [partial-replacement.md](partial-replacement.md), which gives the `TeleEqNoRec` and `IdxEqNoRec` of the backed predicate. ∎
+*Proof of `zero_rank_nested`.* Take `gp`, `pos` and the family maps from `familyMap_of_layout`, with `i` from `hprov`. `famIdx a (.inl s₁) := sibEntry … gp a s₁`, `famIdx a (.inr a₁) := F.famAux (a₁.cast _)`, `rank := groupRank gp pos`. Laws: section 3, `famAux_state`, `cert_rec_key_aux`. Take an edge of a family member `k` to `a'`, an ordinary child or a native recursive field, at written position `g`. By `cert_child_exit` or `cert_rec_exit` and `exit_mentions_priv`, the block's domain `bDom` at `g` mentions `.priv a'`. The matched head of `(tDom, bDom)` is `none` or the syntactic peeled head of `bDom`; if that head is a private family, the walk can only peel and stop there, so it is the exit, `.priv a'`. So the matched head is `some (.priv a')` or `none`, and when it is `none`, `MentionsOutsidePeeledHead none (.priv a') bDom` holds and `F.ordered` gives `pos (gp.groupOf a') < pos (gp.groupOf a)`. This covers ordinary groups too: their template has no hit, so nothing is matched, and no own-prefix argument is needed in this case.
+- *Primary member.* The matched head is `none`: otherwise `tDom`'s peeled head is a sibling or an auxiliary of the installing step, a neutral head, so the installing step's walk exits recursively at that field, against the field being ordinary in the container (D5: the positional kind of a field is its exit).
+- *Auxiliary member, matched.* `backed_of_matched` or `recBacked_of_matched`. Their proof: `tDom`'s peeled head is a sibling `s'` or an auxiliary `τ'` of the installing step, and the condition inside `matchedHead` makes `a'` the family image, `famIdx (.inl s')` or `famIdx (.inr τ')`. The installing step's auxiliary constructor exits recursively there, so by D4 the container has a slot `f` at that position with that target. The slot's `ihTele` and `ihIndices` are the installing step's exit data under its `extMap` (`Block.lean:697-709`), moved along `i.ext`; the edge's telescope and indices are the entry's exit data; and the entry's domain is the specialization of the installing step's with hits replaced, so the two agree by the reading lemma of [partial-replacement.md](partial-replacement.md) §3 at the full field context, which gives the `TeleEqNoRec` and `IdxEqNoRec` of the backed predicate. ∎
 
 ## 6. The other two fields
 
