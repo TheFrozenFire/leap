@@ -52,12 +52,31 @@ theorem provenance_ext {P P' : Pred} (ext : P.E.as ⟶ P'.E.as) (hρ : Roles.Ext
     (h : P.Provenance) : P'.Provenance
 theorem provenance_block (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : List Row}
     (hrows : BlockRows P.rows flagged b rs) (ev : BlockCheckEv P b rs) (h : P.Provenance) :
-    (extendBlock P hrows ev).Provenance
+    (extendBlock P hrows ev h).Provenance
 ```
+
+`block_supported` takes `(hprov : P.Provenance)`, and it fills `Pred.supported` of the extended predicate, so every function that builds that predicate takes `hprov` as an explicit argument, placed last. In `Model/Inductive.lean`: `blockPred`, `extendBlock`, `extendBlock_unsafe`, `extendBlock_safe`, `extendBlock_rows` ([the plan](../stateful-layer-m1c.md) §1.2). In `Model/Step.lean`:
+
+```lean
+noncomputable def extendPred (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {d : Decl} {rs : List Row} (hrows : RowsOf before d rs) (ev : CheckEv P d rs)
+    (hprov : P.Provenance) : Pred
+theorem extendPred_rows (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {d : Decl} {rs : List Row} {sp : List Name}
+    (hrows : RowsOf before d rs) (ev : CheckEv P d rs) (hprov : P.Provenance) :
+    (extendPred P hP hrows ev hprov).rows = P.rows ++ logical [⟨d, rs, true, sp⟩]
+theorem extendPred_provenance (P : Pred) {before : List Entry} (hP : P.rows = logical before)
+    {d : Decl} {rs : List Row} (hrows : RowsOf before d rs) (ev : CheckEv P d rs)
+    (hprov : P.Provenance) : (extendPred P hP hrows ev hprov).Provenance
+```
+
+`extendPred` passes `hprov` to `extendBlock` in the inductive arm and ignores it in the others, so its five equations `extendPred_axiom_unsafe`, `extendPred_def_unsafe`, `extendPred_def_partial`, `extendPred_opaque_unsafe`, `extendPred_mutualDefs` gain the argument and stay `rfl`. `sound_of_inv` keeps its statement; its fold proves `∃ P : Pred, P.rows = logical (k.entries.take i) ∧ P.Provenance`, with `provenance_seed` at `0` and `extendPred_provenance` at the step. `Sound`, `K_sound`, `Checks`, `Inv` and `CheckEv` are unchanged.
+
+*Proof of `extendPred_provenance`.* By cases on `d`. The five flagged arms return `P`. The inductive arm is `provenance_block`. A safe constant (`extendAxiom`, `extendDef`, `extendOpaque`) and the quotient's type (`extendQuot` at `.type`) add one entry that is not an inductive: `provenance_ext` at the prefix `Env.Prefix.step .refl`, with the `Roles.Extends` of `Roles.snocConst` (`Model/Const.lean:112`) or `Roles.snocQuotTy` (`Model/Quot.lean:146`) and the step's `_ζ`, `_E`, `_ρ`, `_rows` equations (`Model/Const.lean:584-700`, `Model/Quot.lean:1628-1658`); every inductive head of the extended signature is the image of one of `P`, so `hnew` is vacuous. The quotient's other three members keep the environment and add a coordinate: `provenance_ext` at `.refl` with the `Roles.Extends` of `Roles.addCoord` (`Model/Quot.lean:222`). These cases are in `Model/Step.lean`: `Installed` mentions `BlockEv`, whose file imports `Model.Const`, so they cannot be stated beside `extendAxiom` or `extendQuot`.
 
 `provenance_ext` composes each recorded `ext` with the step's prefix (`Roles.Extends.trans`, `Model/Inductive/Evidence.lean:118`). For a step that adds a constant or a quotient, `hnew` is vacuous or about a non-inductive head. `provenance_block` uses `provenance_ext` for the old heads and, for `Head.here`, the step itself with `ext` the identity. `Checks` (`Model/Step.lean:60-62`) quantifies the *evidence* over every host of a declaration's cone and is unchanged: provenance is a fact about the one `Pred` being extended.
 
-`block_supported` takes `(hprov : P.Provenance)` as a hypothesis. That and the statement the soundness proof carries are the interface changes of this file.
+The interface changes of this file are the argument `hprov` on `block_supported`, `blockPred`, `extendBlock` and `extendPred` with their lemmas, and the new `extendPred_provenance`.
 
 ## 4. What is derived from it
 
