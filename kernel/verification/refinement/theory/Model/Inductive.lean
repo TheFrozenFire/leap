@@ -118,4 +118,15 @@ public theorem BlockRows.row_name_shape {rows₀ : List Row} {flagged : List Nam
       (∃ t₀ k, b.types.head? = some t₀ ∧ 1 ≤ k ∧ r.name = .str t₀.sig.name s!"rec_{k}") :=
   False.elim h
 
+/-- Every generated recursor name that `IsGeneratedRecName` reserves for a former of the block is
+an installed recursor row of the same block. -/
+public theorem BlockRows.recRows {rows₀ : List Row} {flagged : List Name} {b : BlockDecl}
+    {rs : List Row} (h : BlockRows rows₀ flagged b rs) :
+    ∀ r ∈ rs, ∀ np ni ctors rec refl nst all res idx (n : Name),
+      r.kind = .former np ni ctors rec refl nst all res idx →
+      (n = .str r.name "rec" ∨
+        (all.head? = some r.name ∧ ∃ k : Nat, 1 ≤ k ∧ k ≤ nst ∧ n = .str r.name s!"rec_{k}")) →
+      ∃ r' ∈ rs, r'.name = n ∧ ∃ p i m mi rules kk T, r'.kind = .recursor p i m mi rules kk T :=
+  False.elim h
+
 end Model
