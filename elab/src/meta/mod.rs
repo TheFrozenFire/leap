@@ -4396,4 +4396,37 @@ mod depth_scope_tests {
         assert_eq!(m.depth, 0);
         assert!(m.native_mctx_scopes.is_empty());
     }
+
+    #[test]
+    fn fvars_in_context_incremental_and_save_restore() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let ty = m.st.prop();
+        let n_a = m.st.names.of("a");
+        let n_b = m.st.names.of("b");
+        let ea = m.push_local(n_a, ty, None, BI::Default, false);
+        let ctx_a = m.lctx;
+        let fa = m.fvar_id(ea);
+        let eb = m.push_local(n_b, ty, None, BI::Default, false);
+        let ctx_ab = m.lctx;
+        let fb = m.fvar_id(eb);
+        assert_eq!(m.fvars_in_context(ctx_ab, ea), ea);
+        m.lctx = Ctx(0);
+        let ea_alias = m.push_local_alias(ctx_a, fa, ty, None, false);
+        let ctx_alias = m.lctx;
+        assert_ne!(ea_alias, ea);
+        assert_eq!(m.st.fvar_alias.roots_order(), &[fa]);
+        assert_eq!(m.fvars_in_context(ctx_alias, ea), ea_alias);
+        assert_eq!(m.fvars_in_context(ctx_ab, ea_alias), ea);
+        let eb_alias = m.push_local_alias(ctx_ab, fb, ty, None, false);
+        let ctx_alias2 = m.lctx;
+        assert_eq!(m.st.fvar_alias.roots_order(), &[fa, fb]);
+        let pair = m.st.app(ea, eb);
+        let expected_alias = m.st.app(ea_alias, eb_alias);
+        assert_eq!(m.fvars_in_context(ctx_alias2, pair), expected_alias);
+        assert_eq!(m.fvars_in_context(ctx_ab, expected_alias), pair);
+        let gen0 = m.st.fvar_alias.reset_gen();
+        m.reset();
+        assert!(m.st.fvar_alias.is_empty());
+        assert_ne!(m.st.fvar_alias.reset_gen(), gen0);
+    }
 }

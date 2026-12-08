@@ -3674,6 +3674,10 @@ fn environment_entry<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) ->
     });
     if let Some((_, Some(i))) = memo {
         let value = rt.host.exts.find_memo.slots[i].as_ref().expect("a filled slot").value.clone();
+        if value.ref_handle().is_scalar() {
+            read_grind_constant(rt, name, None);
+            return Ok((None, None));
+        }
         read_grind_constant(rt, name, Some(value.ref_handle()));
         return Ok((Some(Constant::from(value)), Some(i)));
     }
@@ -3698,12 +3702,21 @@ fn environment_entry<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) ->
         }
     };
     let mut slot = None;
-    if let (Some((generation, None)), Some(c)) = (memo, &value) {
+    if let Some((generation, None)) = memo {
         let bindings = &constants_ref(consts).bindings;
-        if !bindings.contains_key(&n.0) && !rt.host.exts.added_at.contains_key(&n.0) && rt.host.elab_ref().m.finds_imported(n)
+        if !bindings.contains_key(&n.0) && !rt.host.exts.added_at.contains_key(&n.0)
+            && !rt.host.exts.discarded.contains_key(&n.0)
             && memo_generation(&mut rt.host) == generation
         {
-            slot = Some(rt.host.exts.find_memo.insert(name, bindings, public, generation, c.clone()));
+            match &value {
+                Some(c) if rt.host.elab_ref().m.finds_imported(n) => {
+                    slot = Some(rt.host.exts.find_memo.insert(name, bindings, public, generation, c.clone()));
+                }
+                None => {
+                    rt.host.exts.find_memo.insert(name, bindings, public, generation, State::from(Obj::scalar(0)));
+                }
+                _ => {}
+            }
         }
     }
     read_grind_constant(rt, name, value.as_ref().map(State::ref_handle));
@@ -3724,6 +3737,12 @@ fn find_form<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, form: Form
                 let bindings = &constants_ref(consts).bindings;
                 if let Some(i) = rt.host.exts.find_memo.get(name, bindings, public, generation) {
                     let entry = rt.host.exts.find_memo.slots[i].as_ref().expect("a filled slot");
+                    if entry.value.ref_handle().is_scalar() {
+                        if rt.host.grind_simprocs.is_reading() {
+                            read_grind_constant_slow(rt, name, None);
+                        }
+                        return Ok(Obj::scalar(0));
+                    }
                     if let Some(cached) = entry.forms[form as usize].as_ref() {
                         let cached = cached.clone();
                         if rt.host.grind_simprocs.is_reading() {
@@ -3785,12 +3804,21 @@ fn find_form_miss<C: Core>(
             else { constant_info(&mut rt.host, n) })
     })?;
     let mut slot = None;
-    if let (Some(generation), Some(c)) = (generation, &value) {
+    if let Some(generation) = generation {
         let bindings = &constants_ref(consts).bindings;
-        if !bindings.contains_key(&n.0) && !rt.host.exts.added_at.contains_key(&n.0) && rt.host.elab_ref().m.finds_imported(n)
+        if !bindings.contains_key(&n.0) && !rt.host.exts.added_at.contains_key(&n.0)
+            && !rt.host.exts.discarded.contains_key(&n.0)
             && memo_generation(&mut rt.host) == generation
         {
-            slot = Some(rt.host.exts.find_memo.insert(name, bindings, public, generation, c.clone()));
+            match &value {
+                Some(c) if rt.host.elab_ref().m.finds_imported(n) => {
+                    slot = Some(rt.host.exts.find_memo.insert(name, bindings, public, generation, c.clone()));
+                }
+                None => {
+                    rt.host.exts.find_memo.insert(name, bindings, public, generation, State::from(Obj::scalar(0)));
+                }
+                _ => {}
+            }
         }
     }
     read_grind_constant(rt, name, value.as_ref().map(State::ref_handle));
@@ -10028,28 +10056,39 @@ fn pext_idx_by_name<C: Core>(rt: &mut Rt<H<C>>, target: &str) -> R<Option<usize>
     Ok(None)
 }
 
-fn ordinary_ext_state<C: Core>(rt: &mut Rt<H<C>>, env_obj: Ref<'_>, idx: usize) -> R<Option<Option<State>>> {
+fn ordinary_ext_state_addr<C: Core>(rt: &mut Rt<H<C>>, env_obj: Ref<'_>, idx: usize) -> R<Option<Option<usize>>> {
     let env = Env::resolve(rt, env_obj)?;
     let exts = env.exts();
     if lean_states(exts) || !rt.host.exts.retired.is_empty() {
         return Ok(None);
     }
     let v = exts_version(exts)?;
-    if v & (1 << 63) != 0
-        || rt.host.exts.checked_views.contains_key(&v)
-        || rt.host.exts.frozen_lsp_versions.contains(&v)
-        || realize::extension_scope(rt, v) != 0
+    if v != 0 {
+        if v & (1 << 63) != 0
+            || rt.host.exts.checked_views.contains_key(&v)
+            || rt.host.exts.frozen_lsp_versions.contains(&v)
+            || realize::extension_scope(rt, v) != 0
+        {
+            return Ok(None);
+        }
+        if rt.host.exts.versions[v - 1].contains_key(&idx) {
+            if rt.host.exts.version_records[v - 1].earliest < super::record_revision()
+                && rt.host.exts.version_records[v - 1].of(idx) < super::record_revision()
+            {
+                sync_version(rt, v)?;
+            }
+            return Ok(Some(rt.host.exts.versions[v - 1].get(&idx).map(State::addr)));
+        }
+    }
+    if rt.host.exts.scope_seen.get(&idx).copied().unwrap_or(0) != rt.host.exts.scope_log.len()
+        || pending_records(rt, idx)
     {
         return Ok(None);
     }
-    sync_version(rt, v)?;
-    Ok(Some(realize::version_state(rt, v, idx).or_else(|| rt.host.exts.base.get(&idx).cloned())))
+    Ok(Some(rt.host.exts.base.get(&idx).map(State::addr)))
 }
 
-fn same_ir_decl_map<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, module_env: Ref<'_>) -> R<bool> {
-    if env.same(module_env) {
-        return Ok(true);
-    }
+fn same_ir_decl_map_as_base<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<bool> {
     let idx = match rt.host.exts.ir_decl_map_ext_idx {
         Some(i) => i,
         None => {
@@ -10058,9 +10097,9 @@ fn same_ir_decl_map<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, module_env: Ref<'_
             i
         }
     };
-    let Some(s_env) = ordinary_ext_state(rt, env, idx)? else { return Ok(false); };
-    let Some(s_mod) = ordinary_ext_state(rt, module_env, idx)? else { return Ok(false); };
-    Ok(s_env == s_mod)
+    let Some(s_env) = ordinary_ext_state_addr(rt, env, idx)? else { return Ok(false); };
+    let base_addr = rt.host.exts.base.get(&idx).map(State::addr);
+    Ok(s_env == base_addr)
 }
 
 fn is_regular_init_cached<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, f: u32, n: Ref<'_, lean::Name>) -> R<bool> {
@@ -10072,10 +10111,18 @@ fn is_regular_init_cached<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, f: u32, n: R
             found
         }
     };
-    if let Some(idx) = idx && let Some(key) = ordinary_ext_state(rt, env, idx)? {
-        if rt.host.exts.not_regular_init_key.as_ref() != Some(&key) {
+    if let Some(idx) = idx && let Some(addr) = ordinary_ext_state_addr(rt, env, idx)? {
+        let cur_addr = rt.host.exts.not_regular_init_key.as_ref().map(|o| o.as_ref().map(State::addr));
+        if cur_addr != Some(addr) {
             rt.host.exts.not_regular_init.clear();
-            rt.host.exts.not_regular_init_key = Some(key);
+            let env_checked = Env::resolve(rt, env)?;
+            let v = exts_version(env_checked.exts())?;
+            let state = if v == 0 {
+                rt.host.exts.base.get(&idx).cloned()
+            } else {
+                rt.host.exts.versions[v - 1].get(&idx).cloned().or_else(|| rt.host.exts.base.get(&idx).cloned())
+            };
+            rt.host.exts.not_regular_init_key = Some(state);
         }
         if rt.host.exts.not_regular_init.contains(&f) {
             return Ok(false);
@@ -10090,10 +10137,8 @@ fn is_regular_init_cached<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, f: u32, n: R
 }
 
 fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name>) -> R<Obj> {
-    let module = rt.elab().module;
-    let module_env = environment(rt, module)?;
     let direct = super::file_build()
-        && same_ir_decl_map(rt, env, module_env.ref_handle())?
+        && same_ir_decl_map_as_base(rt, env)?
         && (rt.host.exts.lane_mode || rt.find_name(n).is_none_or(|f| !rt.host.exts.resolved_ir.contains_key(&f)));
     let f = if direct {
         match rt.find_name(n) {

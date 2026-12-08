@@ -168,6 +168,7 @@ pub struct MetaHost<C: Core> {
     info_elab_ext_indices: Option<[usize; 4]>,
     info_elaborators_key: Option<[Option<env::State>; 4]>,
     info_elaborators: FxHashMap<(u8, u32), Obj<lean_rt::views::Name>>,
+    boxed_fn_cache: FxHashMap<u32, u32>,
     /// The info tree conversion running, if any.
     info_conv: Option<Box<info::Conv>>,
     /// Metavariable contexts made by info tree conversion, while Lean code can still read them.
@@ -1339,6 +1340,12 @@ fn fun<H: Host>(rt: &mut Rt<H>, n: &str) -> u32 {
 
 /// Lean's interpreter uses the boxed entry point for function values that require one.
 fn boxed_function<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp::R<u32> {
+    if let Some(&g) = rt.host.boxed_fn_cache.get(&f)
+        && !rt.host.exts.resolved_ir.contains_key(&f)
+        && !rt.host.exts.resolved_ir.contains_key(&g)
+    {
+        return Ok(g);
+    }
     if rt.fns[f as usize].head.is_none() {
         <MetaHost<C> as Host>::resolve(rt, f)?;
     }
@@ -1360,7 +1367,11 @@ fn boxed_function<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp:
             <MetaHost<C> as Host>::resolve(rt, g)?.then_some(g)
         }
     };
-    Ok(g.unwrap_or(f))
+    let out = g.unwrap_or(f);
+    if !rt.host.exts.resolved_ir.contains_key(&f) && !rt.host.exts.resolved_ir.contains_key(&out) {
+        rt.host.boxed_fn_cache.insert(f, out);
+    }
+    Ok(out)
 }
 
 /// A function value has the boxed, consuming ABI used by Lean's closure applications.
@@ -1805,6 +1816,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         info_elab_ext_indices: None,
         info_elaborators_key: None,
         info_elaborators: FxHashMap::default(),
+        boxed_fn_cache: FxHashMap::default(),
         info_conv: None,
         frozen_mctxs: Default::default(),
         info_projection: None,
@@ -3302,6 +3314,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.info_lasting_exprs.clear();
     rt.host.info_elaborators_key = None;
     rt.host.info_elaborators.clear();
+    rt.host.boxed_fn_cache.clear();
     let source = persistent_source(text);
     rt.host.source = source.clone();
     let r = set_source_file(rt, file, source)
