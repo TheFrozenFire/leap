@@ -279,28 +279,181 @@ structure RepJobsModel (s : parse.Input) (k : K) (g : RepGhost) : Prop where
 
 /-! ### Core denotation and model-coupling lemmas -/
 
-theorem ArenasExtend.refl (s : parse.Input) : ArenasExtend s s := by
-  sorry
+theorem strToUTF8?_inj {s₁ s₂ : Str} {str : String} (h₁ : strToUTF8? s₁ = some str)
+    (h₂ : strToUTF8? s₂ = some str) : s₁ = s₂ := by
+  unfold strToUTF8? String.fromUTF8? at h₁ h₂
+  split at h₁ <;> split at h₂ <;> simp only [Option.some.injEq, reduceCtorEq] at h₁ h₂
+  have hb := congrArg String.toByteArray (h₁.trans h₂.symm)
+  have hb' : (s₁.val.toArray.map fun b => b.val.toUInt8) = (s₂.val.toArray.map fun b => b.val.toUInt8) := by
+    simpa [String.fromUTF8] using congrArg ByteArray.data hb
+  have hl : s₁.val.map (fun b : U8 => b.val.toUInt8) = s₂.val.map (fun b : U8 => b.val.toUInt8) := by
+    simpa using congrArg Array.toList hb'
+  have hinj : Function.Injective (fun b : U8 => b.val.toUInt8) := by
+    intro x y hxy
+    simp only at hxy
+    have hx := x.hmax; have hy := y.hmax
+    apply UScalar.eq_of_val_eq
+    have := congrArg UInt8.toNat hxy
+    simp [Nat.toUInt8] at this
+    omega
+  exact Slice.ext _ _ (List.map_injective_iff.mpr hinj hl)
+
+theorem forall₂_functional {α β : Type} {R : α → β → Prop}
+    (hR : ∀ a b₁ b₂, R a b₁ → R a b₂ → b₁ = b₂) :
+    ∀ {l : List α} {x y : List β}, List.Forall₂ R l x → List.Forall₂ R l y → x = y
+  | _, _, _, .nil, .nil => rfl
+  | _, _, _, .cons h₁ t₁, .cons h₂ t₂ => by rw [hR _ _ _ h₁ h₂, forall₂_functional hR t₁ t₂]
+
+theorem nameKeyDenotes_inv_str {keys : Nat → Option env.NameKey} {n : U32} {m : Name} {str : String}
+    (h : NameKeyDenotes keys n (.str m str)) :
+    ∃ p s, keys n.val = some (.Str p s) ∧ strToUTF8? s = some str ∧ NameKeyDenotes keys p m := by
+  cases h with
+  | str hk hs hp => exact ⟨_, _, hk, hs, hp⟩
+
+theorem nameKeyDenotes_inv_num {keys : Nat → Option env.NameKey} {n : U32} {m : Name} {j : Nat}
+    (h : NameKeyDenotes keys n (.num m j)) :
+    ∃ p k, keys n.val = some (.Num p k) ∧ k.val = j ∧ NameKeyDenotes keys p m := by
+  cases h with
+  | num hk hp => exact ⟨_, _, hk, rfl, hp⟩
+
+theorem nameKeyDenotes_inv_root {keys : Nat → Option env.NameKey} {n : U32}
+    (h : NameKeyDenotes keys n .anonymous) : keys n.val = some .Root := by
+  cases h with
+  | root hk => exact hk
+
+theorem ArenasExtend.refl (s : parse.Input) : ArenasExtend s s :=
+  ⟨⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩,
+    ⟨List.prefix_refl _, List.prefix_refl _⟩⟩
 
 theorem ArenasExtend.trans {s₀ s₁ s₂ : parse.Input}
-    (h₀₁ : ArenasExtend s₀ s₁) (h₁₂ : ArenasExtend s₁ s₂) : ArenasExtend s₀ s₂ := by
-  sorry
+    (h₀₁ : ArenasExtend s₀ s₁) (h₁₂ : ArenasExtend s₁ s₂) : ArenasExtend s₀ s₂ :=
+  ⟨⟨h₀₁.1.1.trans h₁₂.1.1, h₀₁.1.2.1.trans h₁₂.1.2.1, h₀₁.1.2.2.trans h₁₂.1.2.2⟩,
+    ⟨h₀₁.2.1.trans h₁₂.2.1, h₀₁.2.2.trans h₁₂.2.2⟩⟩
 
 /-- Proof idea: structural induction on `h₁`, matching cells in `s.env.name_keys`. -/
 theorem DenotesName.functional {s : parse.Input} {n : U32} {nm₁ nm₂ : Name}
     (h₁ : DenotesName s n nm₁) (h₂ : DenotesName s n nm₂) : nm₁ = nm₂ := by
-  sorry
+  unfold DenotesName at h₁ h₂
+  induction h₁ generalizing nm₂ with
+  | root hk =>
+    cases h₂ with
+    | root _ => rfl
+    | str hk' _ _ => rw [hk] at hk'; cases hk'
+    | num hk' _ => rw [hk] at hk'; cases hk'
+  | str hk hs _ ih =>
+    cases h₂ with
+    | root hk' => rw [hk] at hk'; cases hk'
+    | str hk' hs' hp' =>
+      rw [hk] at hk'; cases hk'
+      rw [hs] at hs'; cases hs'
+      rw [ih hp']
+    | num hk' _ => rw [hk] at hk'; cases hk'
+  | num hk _ ih =>
+    cases h₂ with
+    | root hk' => rw [hk] at hk'; cases hk'
+    | str hk' _ _ => rw [hk] at hk'; cases hk'
+    | num hk' hp' =>
+      rw [hk] at hk'; cases hk'
+      rw [ih hp']
 
 /-- Proof idea: structural induction on `h₁`, using `DenotesName.functional` on `.param`. -/
 theorem DenotesLevel.functional {s : parse.Input} {l : U32} {u₁ u₂ : ULevel}
     (h₁ : DenotesLevel s l u₁) (h₂ : DenotesLevel s l u₂) : u₁ = u₂ := by
-  sorry
+  induction h₁ generalizing u₂ with
+  | zero hc =>
+    cases h₂ with
+    | zero _ => rfl
+    | _ => simp_all
+  | param hc hn =>
+    cases h₂ with
+    | param hc' hn' =>
+      rw [hc] at hc'; cases hc'
+      rw [DenotesName.functional hn hn']
+    | _ => simp_all
+  | succ hc _ ih =>
+    cases h₂ with
+    | succ hc' ha' =>
+      rw [hc] at hc'; cases hc'
+      rw [ih ha']
+    | _ => simp_all
+  | max hc _ _ iha ihb =>
+    cases h₂ with
+    | max hc' ha' hb' =>
+      rw [hc] at hc'; cases hc'
+      rw [iha ha', ihb hb']
+    | _ => simp_all
+  | imax hc _ _ iha ihb =>
+    cases h₂ with
+    | imax hc' ha' hb' =>
+      rw [hc] at hc'; cases hc'
+      rw [iha ha', ihb hb']
+    | _ => simp_all
 
 /-- Proof idea: structural induction on `h₁`, using `DenotesName.functional` and
 `DenotesLevel.functional`. -/
 theorem DenotesTerm.functional {s : parse.Input} {e : U32} {t₁ t₂ : Term}
     (h₁ : DenotesTerm s e t₁) (h₂ : DenotesTerm s e t₂) : t₁ = t₂ := by
-  sorry
+  induction h₁ generalizing t₂ with
+  | bound hc =>
+    cases h₂ with
+    | bound hc' => rw [hc] at hc'; cases hc'; rfl
+    | _ => simp_all
+  | free hc =>
+    cases h₂ with
+    | free hc' => rw [hc] at hc'; cases hc'; rfl
+    | _ => simp_all
+  | sort hc hl =>
+    cases h₂ with
+    | sort hc' hl' =>
+      rw [hc] at hc'; cases hc'
+      rw [DenotesLevel.functional hl hl']
+    | _ => simp_all
+  | const hc hn hls =>
+    cases h₂ with
+    | const hc' hn' hls' =>
+      rw [hc] at hc'; cases hc'
+      rw [DenotesName.functional hn hn',
+        forall₂_functional (R := DenotesLevel s) (fun _ _ _ h h' => DenotesLevel.functional h h')
+          hls hls']
+    | _ => simp_all
+  | app hc _ _ ihf iha =>
+    cases h₂ with
+    | app hc' hf' ha' =>
+      rw [hc] at hc'; cases hc'
+      rw [ihf hf', iha ha']
+    | _ => simp_all
+  | lam hc _ _ iht ihb =>
+    cases h₂ with
+    | lam hc' ht' hb' =>
+      rw [hc] at hc'; cases hc'
+      rw [iht ht', ihb hb']
+    | _ => simp_all
+  | pi hc _ _ iht ihb =>
+    cases h₂ with
+    | pi hc' ht' hb' =>
+      rw [hc] at hc'; cases hc'
+      rw [iht ht', ihb hb']
+    | _ => simp_all
+  | letE hc _ _ _ iht ihv ihb =>
+    cases h₂ with
+    | letE hc' ht' hv' hb' =>
+      rw [hc] at hc'; cases hc'
+      rw [iht ht', ihv hv', ihb hb']
+    | _ => simp_all
+  | proj hc hn _ iha =>
+    cases h₂ with
+    | proj hc' hn' ha' =>
+      rw [hc] at hc'; cases hc'
+      rw [DenotesName.functional hn hn', iha ha']
+    | _ => simp_all
+  | natLit hc =>
+    cases h₂ with
+    | natLit hc' => rw [hc] at hc'; cases hc'; rfl
+    | _ => simp_all
+  | strLit hc =>
+    cases h₂ with
+    | strLit hc' => rw [hc] at hc'; cases hc'; rfl
+    | _ => simp_all
 
 /-- Injectivity of `DenotesName` under `NameKeysOK s.env`.
 Proof idea: structural induction on `nm`, using `NameTablesOK` (`name_intern` inverse of
@@ -308,7 +461,28 @@ Proof idea: structural induction on `nm`, using `NameTablesOK` (`name_intern` in
 theorem DenotesName.inj {s : parse.Input} (hnk : NameKeysOK s.env)
     {n₁ n₂ : U32} {nm : Name}
     (h₁ : DenotesName s n₁ nm) (h₂ : DenotesName s n₂ nm) : n₁ = n₂ := by
-  sorry
+  obtain ⟨-, -, -, -, -, -, -, hkey, -⟩ := hnk.tables
+  have hsame : ∀ (a b : U32) k, arenaCell s.env.name_keys a.val = some k →
+      arenaCell s.env.name_keys b.val = some k → a = b := by
+    intro a b k ha hb
+    obtain ⟨m₁, hm₁, hq₁⟩ := hkey _ _ ha
+    obtain ⟨m₂, hm₂, hq₂⟩ := hkey _ _ hb
+    rw [hq₁] at hq₂
+    apply UScalar.eq_of_val_eq
+    rw [← hm₁, ← hm₂, Option.some.inj (Result.ok_injective hq₂)]
+  unfold DenotesName at h₁ h₂
+  induction h₁ generalizing n₂ with
+  | root hk => exact hsame _ _ _ hk (nameKeyDenotes_inv_root h₂)
+  | str hk hs _ ih =>
+    obtain ⟨p', s', hk', hs', hp'⟩ := nameKeyDenotes_inv_str h₂
+    cases ih hp'
+    cases strToUTF8?_inj hs hs'
+    exact hsame _ _ _ hk hk'
+  | num hk _ ih =>
+    obtain ⟨p', k', hk', hkv, hp'⟩ := nameKeyDenotes_inv_num h₂
+    cases ih hp'
+    cases num_bigint.biguint.BigUint.ext hkv
+    exact hsame _ _ _ hk hk'
 
 /-- Proof idea: structural induction on `h`, using `NamesPrefix` cell preservation. -/
 theorem DenotesName.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
@@ -373,7 +547,20 @@ Proof idea: `allRows k.flushed.entries = allRows k.entries`, and `e ∈ k.flushe
 `e.decl`. -/
 theorem RepRows.of_flushed {s : parse.Input} {k : K} {g : RepGhost}
     (h : RepRows s k g) : RepRows s k.flushed g := by
-  sorry
+  have hall : allRows k.flushed.entries = allRows k.entries := by
+    simp only [K.flushed, allRows, List.flatMap_map]
+  have hmem : ∀ e ∈ k.entries, ∃ e' ∈ k.flushed.entries, e'.decl = e.decl :=
+    fun e he => ⟨{ e with checked := true }, List.mem_map_of_mem he, rfl⟩
+  refine ⟨h.envRows, hall ▸ h.complete, hall ▸ h.sound, ?_, h.safeBlockRefs⟩
+  intro n d hd
+  have hid := h.identityOK n d hd
+  revert hid
+  split <;> intro hid
+  all_goals first
+    | exact hid
+    | (obtain ⟨e, he, rest⟩ := hid
+       obtain ⟨e', he', hde⟩ := hmem e he
+       exact ⟨e', he', by rw [hde]; exact rest⟩)
 
 /-- `RepMarksModel` pushes a new mark whose `rowsC` satisfies `RepRows` at `k.entries.length`.
 Proof idea: `k.entries.take k.entries.length = k.entries`; split index `0` vs `i + 1`. -/
@@ -381,7 +568,14 @@ theorem RepMarksModel.cons {k : K} {g : RepGhost} {m : SavedMark}
     (hmarks : RepMarksModel k g) (hrows : RepRows m.inpC k ⟨m.rowsC, []⟩) :
     RepMarksModel { k with marks := k.entries.length :: k.marks }
       { g with marks := m :: g.marks } := by
-  sorry
+  refine ⟨by simp [hmarks.lenEq], ?_⟩
+  intro i hi
+  cases i with
+  | zero =>
+    obtain ⟨a, b, c, d, e⟩ := hrows
+    simp only [List.getElem_cons_zero, List.take_length]
+    exact ⟨a, b, c, d, e⟩
+  | succ i => exact hmarks.markRows i (by simpa using hi)
 
 /-- `RepMarksModel` restores `RepRows` (including `DeclIdentityOK` and `SafeBlockRefs`) on
 rollback to the top saved mark `m`, transported across arena growth from `m.inpC` to `s'`.
@@ -398,6 +592,10 @@ theorem RepMarksModel.rollback_rows {s' : parse.Input} {k : K} {m : SavedMark}
 Proof idea: `deferredIndices k.flushed.entries = []` because every entry has `checked = true`. -/
 theorem RepJobsModel.of_flushed {s : parse.Input} {k : K} {g : RepGhost}
     (hempty : s.jobs.val = []) : RepJobsModel s k.flushed g := by
-  sorry
+  have hd : deferredIndices k.flushed.entries = [] := by
+    simp [deferredIndices, K.flushed]
+  refine ⟨by rw [hempty, hd]; rfl, ?_⟩
+  intro j hj
+  simp [hempty] at hj
 
 end Layered.Sim
