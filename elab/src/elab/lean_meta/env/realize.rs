@@ -455,7 +455,7 @@ pub(super) fn version_states<C: Core>(rt: &Rt<H<C>>, v: usize) -> ExtensionState
 
 /// A Lean frame can carry transient states in its version overlay until it escapes.
 fn capture_version_state<C: Core>(rt: &mut Rt<H<C>>, base: &mut ExtensionStates, i: usize, input: State) -> R<()> {
-    if base.get(&i).is_none_or(|state| state.0 != input.0) {
+    if base.get(&i).is_none_or(|state| state != &input) {
         let prior = base.get(&i).map_or(Ref::scalar(0), |s| s.ref_handle());
         let state = State::from(updated_state(rt, input.ref_handle(), prior)?.0);
         base.insert(i, state);
@@ -736,6 +736,7 @@ pub(super) fn context_record_ids<C: Core>(rt: &Rt<H<C>>, id: usize, module: &str
         .unwrap_or_default()
 }
 
+#[inline(always)]
 pub(super) fn with_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     if id == 0 || rt.host.exts.realizations.active == id { return f(rt); }
     isolated_scope(rt, id, false, f)
@@ -744,12 +745,15 @@ pub(super) fn with_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnc
 /// [`with_scope`] for a lookup in the environment `env` (borrowed): entering another context, the lookup starts from
 /// the extension states the context's earlier lookups built, and leaves those it builds for the next one, unless it
 /// logged records.
+#[inline(always)]
 pub(super) fn with_query_scope<C: Core, T>(rt: &mut Rt<H<C>>, env: super::Env<'_>, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     let id = env.scope();
     if id == 0 || rt.host.exts.realizations.active == id { return f(rt); }
     isolated_scope(rt, id, true, f)
 }
 
+#[cold]
+#[inline(never)]
 fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     let ctx = rt.host.exts.realizations.context(id);
     let core = rt.elab().m.fork_realization(&ctx.native);
@@ -846,6 +850,7 @@ pub(super) fn with_constants<C: Core, T>(rt: &mut Rt<H<C>>, consts: Ref<'_>, f: 
     with_scope(rt, constants_data(consts) >> SCOPE_BITS, f)
 }
 
+#[inline(always)]
 pub(super) fn with_environment<C: Core, T>(rt: &mut Rt<H<C>>, env: super::Env<'_>, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     with_scope(rt, env.scope(), f)
 }
@@ -948,7 +953,7 @@ fn enable_after<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_>, result:
 pub(super) fn modules_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let n = a.len();
     if n < 2 { return rt.fallback(a); }
-    let (Some(map), Some(name)) = (rt.object_arg(a, n - 2), rt.object_arg(a, n - 1)) else { return rt.fallback(a) };
+    let Some([map, name]) = rt.object_args(a, [n - 2, n - 1]) else { return rt.fallback(a) };
     let Some(root) = map.external::<Root>() else {
         return rt.fallback(a);
     };

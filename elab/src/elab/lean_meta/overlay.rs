@@ -217,7 +217,7 @@ fn simp_record_set(r: &crate::record::Record) -> Option<Name> {
 /// The additions of `env` (borrowed) to `env0`, the module environment: cached while the module environment stays.
 fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>) -> R<Rc<Additions>> {
     let cache = &mut rt.host.overlays;
-    if cache.module_env.as_ref().is_none_or(|m| m.0 != env0.0) {
+    if cache.module_env.as_ref().is_none_or(|m| m != &env0) {
         cache.entries.clear();
         cache.simp_diffs.clear();
         cache.by_states.clear();
