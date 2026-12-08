@@ -99,26 +99,6 @@ pub(in crate::elab::lean_meta) fn find_typed<'a, T>(root: Ref<'a, lean::DiscrTre
         .unwrap_or_else(|never| match never {}).map(|(_, value)| value)
 }
 
-fn unary<K, V>(node: Ref<PhmNode<K, V>>) -> Option<(Ref<K>, Ref<V>)> {
-    match node.view() {
-        PhmNodeView::Collision(c) => (c.ks().len() == 1).then(|| (c.ks().get(0).expect("a key"), c.vs().get(0).expect("a value"))),
-        PhmNodeView::Entries(e) => {
-            let mut found = None;
-            for entry in e.es().iter() {
-                match entry.view() {
-                    PhmEntryView::Null => {}
-                    PhmEntryView::Ref(_) => return None,
-                    PhmEntryView::Entry(v) => {
-                        if found.is_some() { return None; }
-                        found = Some((v.key(), v.val()));
-                    }
-                }
-            }
-            found
-        }
-    }
-}
-
 /// The subtree under a value's first key with the value inserted, into `child`, the one there before if any: a [`lazy`]
 /// subtree with the value appended where the trie defers, else built as Lean's `insertAux` and `createNodes` do.
 fn grow<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<lean::DiscrKey>>, value: Ref<V::Lean>, child: Option<Obj<DiscrTrie<V::Lean>>>) -> R<Obj<DiscrTrie<V::Lean>>> {
@@ -169,10 +149,7 @@ fn alter<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<lean::DiscrKey>>,
             }
         }
         PhmEntryMut::Ref(r) => {
-            let r = r.try_update_node(|node| alter::<C, V>(rt, keys, value, node, hash >> 5, depth + 1, key))?;
-            let PhmEntryView::Ref(updated) = r.get().view() else { unreachable!("a reference entry") };
-            let promoted = unary(updated.node()).map(|(k, v)| Obj::<Entry<lean::DiscrKey, DiscrTrie<V::Lean>>>::entry(k.to_owned(), v.to_owned()));
-            promoted.unwrap_or_else(|| r.into_obj())
+            r.try_update_node(|node| alter::<C, V>(rt, keys, value, node, hash >> 5, depth + 1, key))?.into_obj()
         }
     }))).map(|n| n.into_obj())
 }
@@ -217,14 +194,18 @@ lean_rt::prim! {
 fn add_theorem_in<C: Core>(rt: &mut Rt<H<C>>, mut state: Obj<lean::MetaSimpTheorems>, theorem: Obj<lean::MetaSimpTheorem>) -> R<Obj<lean::MetaSimpTheorems>> {
         let origin = theorem.borrow().origin();
         if let SimpOriginView::Decl(decl) = origin.view() {
-            let converse = origin.to_owned().into_mut();
-            let SimpOriginMut::Decl(mut converse) = converse else { unreachable!("a declaration origin") };
-            converse.set_inv(decl.inv() ^ 1);
-            let converse = converse.into_obj();
+            let decl_name = decl.decl_name();
+            let conv_inv = decl.inv() ^ 1;
+            let hash = lean_rt::name::mix_hash(decl_name.hash(), if conv_inv == 0 { 13 } else { 11 });
             let names = state.borrow().lemma_names();
-            let hash = OriginKey::hash_key(converse.borrow());
-            if phm::phm_find(names, hash, |k| Ok::<_, Infallible>(OriginKey::eq_key(k, converse.borrow())))
-                .unwrap_or_else(|never| match never {}).is_some() {
+            if phm::phm_find(names, hash, |k| Ok::<_, Infallible>(match k.view() {
+                SimpOriginView::Decl(kd) => kd.inv() == conv_inv && kd.decl_name().eq(decl_name),
+                _ => false,
+            })).unwrap_or_else(|never| match never {}).is_some() {
+                let converse = origin.to_owned().into_mut();
+                let SimpOriginMut::Decl(mut converse) = converse else { unreachable!("a declaration origin") };
+                converse.set_inv(conv_inv);
+                let converse = converse.into_obj();
                 let f = rt.typed_fn(rt.find_str("Lean.Meta.SimpTheorems.eraseCore").expect("simp erasure"));
                 state = rt.call_fn(f, (state, converse))?;
             }
