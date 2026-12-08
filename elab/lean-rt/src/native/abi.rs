@@ -562,8 +562,11 @@ pub(super) unsafe extern "C" fn n_apply<H: Host>(ctx: *mut NativeCtx, c: Obj, ar
 
 pub(super) unsafe extern "C" fn n_constant<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name: *const u8) -> u64 {
     // SAFETY: native code's context, a slot of its module's table and the slot's callee name.
-    let rt = unsafe { rt::<H>(ctx) };
-    let f = unsafe { slot_fun(rt, slot, name) };
+    let (rt, f) = unsafe {
+        let rt = rt::<H>(ctx);
+        let f = slot_fun(rt, slot, name);
+        (rt, f)
+    };
     let r = rt.call(f, &[]);
     if let Ok(v) = r && rt.is_constant(f) {
         rt.cache_constant(slot as usize, v);
@@ -573,16 +576,23 @@ pub(super) unsafe extern "C" fn n_constant<H: Host>(ctx: *mut NativeCtx, slot: *
 
 pub(super) unsafe extern "C" fn n_pap<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name: *const u8, args: *const Obj, n: u64) -> u64 {
     // SAFETY: as `n_constant`; and the `n` owned arguments, which the closure takes over.
-    let (rt, a) = unsafe { (rt::<H>(ctx), std::slice::from_raw_parts(args as *const u64, n as usize)) };
-    let f = unsafe { slot_fun(rt, slot, name) };
+    let (rt, a, f) = unsafe {
+        let rt = rt::<H>(ctx);
+        let a = std::slice::from_raw_parts(args as *const u64, n as usize);
+        let f = slot_fun(rt, slot, name);
+        (rt, a, f)
+    };
     let r = rt.partial_application(f, a);
     ok(rt, r)
 }
 
 pub(super) unsafe extern "C" fn n_first<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name: *const u8) -> u64 {
     // SAFETY: as `n_constant`.
-    let rt = unsafe { rt::<H>(ctx) };
-    let f = unsafe { slot_fun(rt, slot, name) };
+    let (rt, f) = unsafe {
+        let rt = rt::<H>(ctx);
+        let f = slot_fun(rt, slot, name);
+        (rt, f)
+    };
     let fun = &rt.fns[f as usize];
     if matches!(fun.kind, Kind::Prim(..)) {
         if fun.head.as_ref().is_some_and(|h| h.ext.is_some()) {
@@ -610,7 +620,7 @@ unsafe fn slot_fun<H: Host>(rt: &mut Rt<H>, slot: *mut u64, name: *const u8) -> 
 
 pub(super) unsafe extern "C" fn n_alloc_ctor(tag: u64, objs: u64, scalars: u64) -> Obj {
     // SAFETY: a constructor of the shape native code asks for, which it initializes.
-    unsafe { Obj::from_raw(alloc_ctor(tag as u8, objs as usize, scalars as usize)) }
+    unsafe { Obj::from_word(alloc_ctor(tag as u8, objs as usize, scalars as usize) as u64) }
 }
 
 pub(super) extern "C" fn n_free(o: Obj) {
@@ -631,7 +641,7 @@ pub(super) unsafe extern "C" fn n_pop_check(cell: u64, class: u64) {
 
 pub(super) unsafe extern "C" fn n_free_cell(o: u64) {
     // SAFETY: a cell whose fields native code took over.
-    unsafe { free_cell(o as O) }
+    unsafe { free_cell(std::ptr::with_exposed_provenance_mut(o as usize)) }
 }
 
 pub(super) unsafe extern "C" fn n_ext_tag<H: Host>(ctx: *mut NativeCtx, o: Ref<'_>) -> u64 {

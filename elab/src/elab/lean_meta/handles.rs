@@ -181,6 +181,11 @@ pub struct Handles {
     lists: FxHashMap<u32, Obj>,
     /// Literal objects of literal terms, owned likewise.
     lits: FxHashMap<u32, Obj>,
+    /// Cached Lean `Expr.data` / `Level.data` words by store id, and `Name.hash` by native name,
+    /// so `expr_data` / `level_data` never need to materialize child handles via `proj`.
+    expr_data_cache: FxHashMap<u32, u64>,
+    level_data_cache: FxHashMap<u32, u64>,
+    name_hash_cache: FxHashMap<crate::name::Name, u64>,
     /// The store terms of the Lean objects converted in this declaration, by address, and those objects (one
     /// reference held each, so that none is freed, its address reused or its fields updated in place).
     conv: FxHashMap<usize, Expr>,
@@ -454,6 +459,9 @@ impl Handles {
         self.sweep_retired();
         crate::shared::clear_map(&mut self.local);
         crate::shared::clear_map(&mut self.local_lv);
+        crate::shared::clear_map(&mut self.expr_data_cache);
+        crate::shared::clear_map(&mut self.level_data_cache);
+        crate::shared::clear_map(&mut self.name_hash_cache);
         crate::shared::clear_vec(&mut self.local_slots);
         crate::shared::clear_vec(&mut self.local_entries);
         crate::shared::clear_vec(&mut self.free_slots);
@@ -1321,7 +1329,15 @@ pub(super) fn literal<C: Core>(h: &mut MetaHost<C>, e: Expr, n: E) -> Obj {
 
 /// `sproj[n, off]` on a handle: the cached `data` (offset 0), a binder's `BinderInfo` or a let's `nonDep`
 /// (offset 8).
+#[inline]
 pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, _n: usize, off: usize) -> R<u64> {
+    if off == 0
+        && let Some((k_full, d)) = o.external_word()
+        && k_full & 0xff == K_EXPR
+        && let Some(v) = rt.host.hs.slot(d).data
+    {
+        return Ok(v);
+    }
     let o = super::lazy_value::resolve(rt, o)?;
     if !o.is_external() {
         let n = o.num_objs();
@@ -1428,61 +1444,367 @@ pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     expr_data_slow(rt, o)
 }
 
+/// Lean's `Name.hash` computed directly from the native `Names` store without allocating a Lean `Name`.
+fn native_name_hash<C: Core>(h: &mut MetaHost<C>, n: crate::name::Name) -> u64 {
+    if n.is_anon() {
+        return 1723;
+    }
+    if let Some(&hash) = h.hs.name_hash_cache.get(&n) {
+        return hash;
+    }
+    if let Some(&o) = h.names.get(&n.0) {
+        let hash = o.hash();
+        if h.hs.name_hash_cache.len() >= 16384 {
+            h.hs.name_hash_cache.clear();
+        }
+        h.hs.name_hash_cache.insert(n, hash);
+        return hash;
+    }
+    let mut chain: smallvec::SmallVec<[crate::name::Name; 8]> = smallvec::SmallVec::new();
+    let mut cur = n;
+    let mut hash = 1723u64;
+    while !cur.is_anon() {
+        if let Some(&cached) = h.hs.name_hash_cache.get(&cur) {
+            hash = cached;
+            break;
+        }
+        if let Some(&o) = h.names.get(&cur.0) {
+            hash = o.hash();
+            break;
+        }
+        chain.push(cur);
+        cur = h.elab_held().m.st_ref().names.prefix(cur);
+    }
+    if h.hs.name_hash_cache.len() >= 16384 {
+        h.hs.name_hash_cache.clear();
+    }
+    for &id in chain.iter().rev() {
+        let names = &h.elab_held().m.st_ref().names;
+        hash = match names.part(id) {
+            crate::name::Part::Str(s) => lean_rt::name::mix_hash(hash, lean_rt::name::string_hash(names.sym_str(s).as_bytes())),
+            crate::name::Part::Num(k) => lean_rt::name::mix_hash(hash, k),
+        };
+        h.hs.name_hash_cache.insert(id, hash);
+    }
+    hash
+}
+
+fn fvar_name_hash<C: Core>(h: &mut MetaHost<C>, i: u32) -> u64 {
+    if i < crate::meta::synth::TC_FVAR_BASE && let Some(name) = h.hs.fvar_name.get(&i) {
+        return name.name().hash();
+    }
+    fvar_name(h, i).borrow().hash()
+}
+
+fn mvar_name_hash<C: Core>(h: &mut MetaHost<C>, i: u32) -> u64 {
+    if let Some(name) = h.hs.mvar_name.get(&i) {
+        return name.name().hash();
+    }
+    mvar_name(h, i).borrow().hash()
+}
+
+fn lmvar_name_hash<C: Core>(h: &mut MetaHost<C>, i: u32) -> u64 {
+    if h.hs.named_levels.seen.contains(&i) && let Some(name) = h.hs.lmvar_name.get(&i) {
+        return name.name().hash();
+    }
+    lmvar_name(h, i).borrow().hash()
+}
+
+/// Lean's `Level.data` computed directly from `LevelStore` without projecting child handles.
+fn level_data_native<C: Core>(h: &mut MetaHost<C>, root: Level) -> R<u64> {
+    use lean_rt::name::mix_hash;
+    if let Some(&v) = h.hs.level_data_cache.get(&root.0) {
+        return Ok(v);
+    }
+    let mut stack: smallvec::SmallVec<[(Level, bool); 16]> = smallvec::smallvec![(root, false)];
+    while let Some((l, ready)) = stack.pop() {
+        if h.hs.level_data_cache.contains_key(&l.0) {
+            continue;
+        }
+        let node = h.elab_held().m.st_ref().lv.get(l);
+        if !ready {
+            match node {
+                LNode::Zero => {
+                    h.hs.level_data_cache.insert(l.0, 2221);
+                    continue;
+                }
+                LNode::Param(n) => {
+                    let nh = native_name_hash(h, n);
+                    let v = if !h.hs.retained_lmvars.is_empty() && h.hs.retained_lmvars.contains(&n) {
+                        (mix_hash(2237, mix_hash(0, nh)) as u32 as u64) | (1 << 32)
+                    } else {
+                        (mix_hash(2239, nh) as u32 as u64) | (1 << 33)
+                    };
+                    if h.hs.level_data_cache.len() >= 4096 {
+                        h.hs.level_data_cache.clear();
+                    }
+                    h.hs.level_data_cache.insert(l.0, v);
+                    continue;
+                }
+                LNode::MVar(m) => {
+                    let mh = lmvar_name_hash(h, m);
+                    let v = (mix_hash(2237, mix_hash(0, mh)) as u32 as u64) | (1 << 32);
+                    if h.hs.level_data_cache.len() >= 4096 {
+                        h.hs.level_data_cache.clear();
+                    }
+                    h.hs.level_data_cache.insert(l.0, v);
+                    continue;
+                }
+                LNode::Succ(a) => {
+                    if let Some(&ad) = h.hs.level_data_cache.get(&a.0) {
+                        let depth = (ad >> 40) + 1;
+                        if depth >= 1 << 24 { return trap("universe level depth is too big"); }
+                        let v = (mix_hash(2243, ad as u32 as u64) as u32 as u64) | (depth << 40) | (ad & (3 << 32));
+                        h.hs.level_data_cache.insert(l.0, v);
+                    } else {
+                        stack.push((l, true));
+                        stack.push((a, false));
+                    }
+                    continue;
+                }
+                LNode::Max(a, b) | LNode::IMax(a, b) => {
+                    stack.push((l, true));
+                    if !h.hs.level_data_cache.contains_key(&b.0) { stack.push((b, false)); }
+                    if !h.hs.level_data_cache.contains_key(&a.0) { stack.push((a, false)); }
+                    continue;
+                }
+            }
+        }
+        let v = match node {
+            LNode::Succ(a) => {
+                let ad = h.hs.level_data_cache[&a.0];
+                let depth = (ad >> 40) + 1;
+                if depth >= 1 << 24 { return trap("universe level depth is too big"); }
+                (mix_hash(2243, ad as u32 as u64) as u32 as u64) | (depth << 40) | (ad & (3 << 32))
+            }
+            LNode::Max(a, b) | LNode::IMax(a, b) => {
+                let ad = h.hs.level_data_cache[&a.0];
+                let bd = h.hs.level_data_cache[&b.0];
+                let depth = (ad >> 40).max(bd >> 40) + 1;
+                if depth >= 1 << 24 { return trap("universe level depth is too big"); }
+                let seed = if matches!(node, LNode::IMax(..)) { 2267 } else { 2251 };
+                (mix_hash(seed, mix_hash(ad as u32 as u64, bd as u32 as u64)) as u32 as u64)
+                    | (depth << 40)
+                    | ((ad | bd) & (3 << 32))
+            }
+            _ => unreachable!("level leaf already resolved"),
+        };
+        if h.hs.level_data_cache.len() >= 4096 {
+            h.hs.level_data_cache.clear();
+        }
+        h.hs.level_data_cache.insert(l.0, v);
+    }
+    Ok(h.hs.level_data_cache[&root.0])
+}
+
+#[inline(always)]
+fn binding_data_words(ty: u64, value: Option<u64>, body: u64) -> u64 {
+    use lean_rt::name::mix_hash;
+    let mut depth = ((ty >> 32) & 255).max((body >> 32) & 255);
+    let mut range = (ty >> 44).max((body >> 44).saturating_sub(1));
+    let mut flags = ty | body;
+    let mut hash = body as u32 as u64;
+    if let Some(value) = value {
+        depth = depth.max((value >> 32) & 255);
+        range = range.max(value >> 44);
+        flags |= value;
+        hash = mix_hash(value as u32 as u64, hash);
+    }
+    depth += 1;
+    hash = mix_hash(depth, mix_hash(ty as u32 as u64, hash));
+    (hash as u32 as u64) | (depth.min(255) << 32) | (flags & (15 << 40)) | (range << 44)
+}
+
+/// Lean's `Expr.data` computed directly from `Exprs` without projecting child handles (`None` on rare big-index/bignat
+/// nodes that fall back to Lean's constructor).
+fn expr_data_native<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> {
+    use lean_rt::name::mix_hash;
+    if let Some(&v) = h.hs.expr_data_cache.get(&root.0) {
+        return Ok(Some(v));
+    }
+    if h.hs.expr_data_cache.len() >= 16384 {
+        h.hs.expr_data_cache.clear();
+    }
+    let mut stack: smallvec::SmallVec<[(Expr, bool); 32]> = smallvec::smallvec![(root, false)];
+    while let Some((e, ready)) = stack.pop() {
+        if h.hs.expr_data_cache.contains_key(&e.0) {
+            continue;
+        }
+        let node = h.elab_held().m.st_ref().get(e);
+        if !ready {
+            match node {
+                E::BVar(idx) => {
+                    if idx >= (1 << 20) - 1 {
+                        return Ok(None);
+                    }
+                    let hash = mix_hash(7, idx as u64) as u32 as u64;
+                    h.hs.expr_data_cache.insert(e.0, hash | (((idx as u64) + 1) << 44));
+                    continue;
+                }
+                E::FVar(i) => {
+                    let nh = fvar_name_hash(h, i);
+                    let hash = mix_hash(13, mix_hash(0, nh)) as u32 as u64;
+                    h.hs.expr_data_cache.insert(e.0, hash | (1 << 40));
+                    continue;
+                }
+                E::MVar(i) => {
+                    let nh = mvar_name_hash(h, i);
+                    let hash = mix_hash(17, mix_hash(0, nh)) as u32 as u64;
+                    h.hs.expr_data_cache.insert(e.0, hash | (1 << 41));
+                    continue;
+                }
+                E::Sort(u) => {
+                    let ud = level_data_native(h, u)?;
+                    let v = (mix_hash(11, ud as u32 as u64) as u32 as u64) | ((ud & (3 << 32)) << 10);
+                    h.hs.expr_data_cache.insert(e.0, v);
+                    continue;
+                }
+                E::Const(n, ls) => {
+                    let nh = native_name_hash(h, n);
+                    let lvs: smallvec::SmallVec<[Level; 4]> = h.elab_held().m.st_ref().lv.list_get(ls).iter().copied().collect();
+                    let mut hash = 7u64;
+                    let mut flags = 0u64;
+                    for u in lvs {
+                        let ud = level_data_native(h, u)?;
+                        hash = mix_hash(hash, ud as u32 as u64);
+                        flags |= ud;
+                    }
+                    let hash = mix_hash(5, mix_hash(nh, hash)) as u32 as u64;
+                    h.hs.expr_data_cache.insert(e.0, hash | ((flags & (3 << 32)) << 10));
+                    continue;
+                }
+                E::Nat(k) => {
+                    let hash = mix_hash(3, k) as u32 as u64;
+                    h.hs.expr_data_cache.insert(e.0, hash);
+                    continue;
+                }
+                E::Str(i) => {
+                    let sh = lean_rt::name::string_hash(h.elab_held().m.st_ref().ex.strs[i as usize].as_bytes());
+                    let hash = mix_hash(3, sh) as u32 as u64;
+                    h.hs.expr_data_cache.insert(e.0, hash);
+                    continue;
+                }
+                E::BigNat(i) => {
+                    let k = h.elab_held().m.st_ref().ex.bignats[i as usize].iter_u64_digits().next().unwrap_or(0);
+                    let hash = mix_hash(3, k) as u32 as u64;
+                    h.hs.expr_data_cache.insert(e.0, hash);
+                    continue;
+                }
+                E::App(f, a) => {
+                    if let (Some(&fd), Some(&ad)) = (h.hs.expr_data_cache.get(&f.0), h.hs.expr_data_cache.get(&a.0)) {
+                        h.hs.expr_data_cache.insert(e.0, lean_rt::prog::expr_app_data(fd, ad));
+                    } else {
+                        stack.push((e, true));
+                        if !h.hs.expr_data_cache.contains_key(&a.0) { stack.push((a, false)); }
+                        if !h.hs.expr_data_cache.contains_key(&f.0) { stack.push((f, false)); }
+                    }
+                    continue;
+                }
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                    if let (Some(&td), Some(&bd)) = (h.hs.expr_data_cache.get(&t.0), h.hs.expr_data_cache.get(&b.0)) {
+                        h.hs.expr_data_cache.insert(e.0, binding_data_words(td, None, bd));
+                    } else {
+                        stack.push((e, true));
+                        if !h.hs.expr_data_cache.contains_key(&b.0) { stack.push((b, false)); }
+                        if !h.hs.expr_data_cache.contains_key(&t.0) { stack.push((t, false)); }
+                    }
+                    continue;
+                }
+                E::Let(_, t, v, b, _) => {
+                    stack.push((e, true));
+                    if !h.hs.expr_data_cache.contains_key(&b.0) { stack.push((b, false)); }
+                    if !h.hs.expr_data_cache.contains_key(&v.0) { stack.push((v, false)); }
+                    if !h.hs.expr_data_cache.contains_key(&t.0) { stack.push((t, false)); }
+                    continue;
+                }
+                E::MData(_, y) | E::Proj(_, _, y) => {
+                    stack.push((e, true));
+                    if !h.hs.expr_data_cache.contains_key(&y.0) { stack.push((y, false)); }
+                    continue;
+                }
+            }
+        }
+        let v = match node {
+            E::App(f, a) => lean_rt::prog::expr_app_data(h.hs.expr_data_cache[&f.0], h.hs.expr_data_cache[&a.0]),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => binding_data_words(h.hs.expr_data_cache[&t.0], None, h.hs.expr_data_cache[&b.0]),
+            E::Let(_, t, v, b, _) => binding_data_words(h.hs.expr_data_cache[&t.0], Some(h.hs.expr_data_cache[&v.0]), h.hs.expr_data_cache[&b.0]),
+            E::MData(_, y) => {
+                let ed = h.hs.expr_data_cache[&y.0];
+                let depth = ((ed >> 32) & 255) + 1;
+                let hash = mix_hash(depth, ed as u32 as u64) as u32 as u64;
+                hash | (depth.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff))
+            }
+            E::Proj(s, j, y) => {
+                let ed = h.hs.expr_data_cache[&y.0];
+                let depth = ((ed >> 32) & 255) + 1;
+                let sh = native_name_hash(h, s);
+                let idx = match j {
+                    ProjIndex::Small(k) => k as u64,
+                    ProjIndex::Big(i) => h.elab_held().m.st_ref().ex.bignats[i as usize].iter_u64_digits().next().unwrap_or(0),
+                };
+                let hash = mix_hash(depth, mix_hash(sh, mix_hash(idx, ed as u32 as u64))) as u32 as u64;
+                hash | (depth.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff))
+            }
+            _ => unreachable!("expr leaf already resolved"),
+        };
+        h.hs.expr_data_cache.insert(e.0, v);
+    }
+    Ok(Some(h.hs.expr_data_cache[&root.0]))
+}
+
 #[inline(never)]
 fn expr_data_slow<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     let o = super::lazy_value::resolve(rt, o)?;
     if !o.is_external() {
         return Ok(o.scalar_field::<u64>(o.num_objs(), 0));
     }
-    let (_, d) = live(o)?;
+    let (k, d) = live(o)?;
     if let Some(v) = rt.host.hs.slot(d).data {
         return Ok(v);
+    }
+    if k == K_EXPR {
+        let id = rt.host.hs.slot(d).id;
+        if let Some(v) = expr_data_native(&mut rt.host, Expr(id))? {
+            rt.host.hs.slot(d).data = Some(v);
+            return Ok(v);
+        }
     }
     let t = case_tag(rt, o)?;
     let nobj = [1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t];
     let v = match t {
-        tags::FVAR | tags::MVAR | tags::SORT | tags::CONST | tags::APP | tags::LAM | tags::FORALL | tags::LET
-        | tags::BVAR | tags::MDATA | tags::PROJ => {
-            use super::terms::constructors as c;
-            let mut args = [Ref::scalar(0); 4];
-            let first = usize::from(matches!(t, tags::LAM | tags::FORALL | tags::LET | tags::MDATA));
-            for (i, arg) in args.iter_mut().enumerate().take(nobj).skip(first) { *arg = proj(rt, o, i)?; }
-            let native: Option<u64> = match t {
-                tags::BVAR => typed::<lean_rt::view::Nat>(args[0])?.small().filter(|&idx| idx < (1 << 20) - 1).map(|idx| {
-                    let h = lean_rt::name::mix_hash(7, idx as u64) as u32 as u64;
-                    h | (((idx as u64) + 1) << 44)
-                }),
-                tags::MDATA => {
-                    let ed = expr_data(rt, args[1])?;
-                    let depth = ((ed >> 32) & 255) + 1;
-                    let h = lean_rt::name::mix_hash(depth, ed as u32 as u64) as u32 as u64;
-                    Some(h | (depth.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff)))
-                }
-                tags::PROJ => typed::<lean_rt::view::Nat>(args[1])?.small().map(|idx| -> R<u64> {
-                    let ed = expr_data(rt, args[2])?;
-                    let depth = ((ed >> 32) & 255) + 1;
-                    let s_hash = typed::<lean_rt::views::Name>(args[0])?.hash();
-                    let h = lean_rt::name::mix_hash(
-                        depth,
-                        lean_rt::name::mix_hash(s_hash, lean_rt::name::mix_hash(idx as u64, ed as u32 as u64)),
-                    ) as u32 as u64;
-                    Ok(h | (depth.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff)))
-                }).transpose()?,
-                tags::FVAR | tags::MVAR => Some(c::variable_data(typed(args[0])?, t)),
-                tags::SORT => Some(c::sort_data(rt, typed(args[0])?)?),
-                tags::CONST => Some(c::const_data(rt, typed(args[0])?, typed(args[1])?)?),
-                tags::APP => Some(c::app_data(rt, typed(args[0])?, typed(args[1])?)?),
-                tags::LET => Some(c::binding_data(rt, typed(args[1])?, Some(typed(args[2])?), typed(args[3])?)?),
-                _ => Some(c::binding_data(rt, typed(args[1])?, None, typed(args[2])?)?),
-            };
-            match native {
-                Some(v) => v,
-                None => {
-                    let args = (0..nobj).map(|i| proj(rt, o, i).map(|x| lean_rt::typed::Value::Obj(x.to_owned()))).collect::<R<_>>()?;
-                    let r = rt.call_values(rt.host.hs.expr_ctor[t], args)?;
-                    r.borrow().scalar_field::<u64>(r.borrow().num_objs(), 0)
-                }
-            }
+        tags::APP => {
+            let f = proj(rt, o, 0)?;
+            let a = proj(rt, o, 1)?;
+            super::terms::constructors::app_data(rt, typed(f)?, typed(a)?)?
+        }
+        tags::LAM | tags::FORALL => {
+            let ty = proj(rt, o, 1)?;
+            let body = proj(rt, o, 2)?;
+            super::terms::constructors::binding_data(rt, typed(ty)?, None, typed(body)?)?
+        }
+        tags::LET => {
+            let ty = proj(rt, o, 1)?;
+            let val = proj(rt, o, 2)?;
+            let body = proj(rt, o, 3)?;
+            super::terms::constructors::binding_data(rt, typed(ty)?, Some(typed(val)?), typed(body)?)?
+        }
+        tags::MDATA => {
+            let y = proj(rt, o, 1)?;
+            let ed = expr_data(rt, y)?;
+            let depth = ((ed >> 32) & 255) + 1;
+            let h = lean_rt::name::mix_hash(depth, ed as u32 as u64) as u32 as u64;
+            h | (depth.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff))
+        }
+        tags::PROJ => {
+            let sn = proj(rt, o, 0)?;
+            let s_hash = typed::<lean_rt::views::Name>(sn)?.hash();
+            let iv = proj(rt, o, 1)?;
+            let idx = typed::<lean_rt::view::Nat>(iv)?.to_u64_wrapping();
+            let y = proj(rt, o, 2)?;
+            let ed = expr_data(rt, y)?;
+            let depth = ((ed >> 32) & 255) + 1;
+            let h = lean_rt::name::mix_hash(depth, lean_rt::name::mix_hash(s_hash, lean_rt::name::mix_hash(idx, ed as u32 as u64))) as u32 as u64;
+            h | (depth.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff))
         }
         _ => {
             let args = (0..nobj).map(|i| proj(rt, o, i).map(|x| lean_rt::typed::Value::Obj(x.to_owned()))).collect::<R<_>>()?;
@@ -1536,25 +1858,14 @@ pub fn native_expr<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<lean_rt::views::Exp
     native_term(rt, o.erase())?.downcast().or_else(trap)
 }
 
-/// Lean's `Level.data` of a level handle: that of Lean's constructor applied to its fields.
+/// Lean's `Level.data` of a level handle: computed directly from `LevelStore` without projecting child handles.
 pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     let (_, d) = live(o)?;
     if let Some(v) = rt.host.hs.slot(d).data {
         return Ok(v);
     }
-    let t = case_tag(rt, o)?;
-    let v = if t == 0 { 2221 } else {
-        let nobj = [0, 1, 2, 2, 1, 1][t];
-        let mut args = [Ref::scalar(0); 2];
-        for (i, arg) in args.iter_mut().enumerate().take(nobj) { *arg = proj(rt, o, i)?; }
-        use super::terms::constructors as c;
-        match t {
-            1 => c::level_succ_data(rt, typed(args[0])?)?,
-            2 | 3 => c::level_max_data(rt, t == 3, typed(args[0])?, typed(args[1])?)?,
-            4 => c::level_param_data(typed(args[0])?),
-            _ => c::level_mvar_data(typed(args[0])?),
-        }
-    };
+    let id = rt.host.hs.slot(d).id;
+    let v = level_data_native(&mut rt.host, Level(id))?;
     rt.host.hs.slot(d).data = Some(v);
     Ok(v)
 }

@@ -11,7 +11,6 @@ use crate::expr::{E, Expr};
 use crate::meta::{Ctx, Ex};
 use crate::name::Name;
 use crate::syntax::Syntax;
-use lean_rt::obj::{O, dec};
 
 /// The elaborator an `ElabInfo` names: Lean's elaborator declaration for a syntax kind the native elaborator ran,
 /// read from Lean's elaborator tables when the tree reaches Lean code.

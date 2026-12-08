@@ -69,34 +69,34 @@ pub(crate) fn binding_data<C: Core>(rt: &mut Rt<H<C>>, ty: E, value: Option<E>, 
 }
 
 /// `Expr.sort u`.
-pub(super) fn mk_sort<C: Core>(rt: &mut Rt<H<C>>, u: Obj<lean::Level>) -> R<Obj<lean::Expr>> {
+pub(in super::super) fn mk_sort<C: Core>(rt: &mut Rt<H<C>>, u: Obj<lean::Level>) -> R<Obj<lean::Expr>> {
     let data = sort_data(rt, u.borrow())?;
     Ok(Obj::<lean::Expr>::sort_impl(data, u))
 }
 /// `Expr.fvar id`.
-pub(super) fn mk_fvar(id: Obj<lean::FVarId>) -> Obj<lean::Expr> {
+pub(in super::super) fn mk_fvar(id: Obj<lean::FVarId>) -> Obj<lean::Expr> {
     Obj::<lean::Expr>::fvar_impl(variable_data(id.borrow(), FVAR), id)
 }
 /// `Expr.mvar id`.
-pub(super) fn mk_mvar(id: Obj<lean::MVarId>) -> Obj<lean::Expr> {
+pub(in super::super) fn mk_mvar(id: Obj<lean::MVarId>) -> Obj<lean::Expr> {
     Obj::<lean::Expr>::mvar_impl(variable_data(id.borrow(), MVAR), id)
 }
 /// `Expr.const n us`.
-pub(super) fn mk_const<C: Core>(rt: &mut Rt<H<C>>, n: Obj<lean::Name>, us: Obj<List<lean::Level>>) -> R<Obj<lean::Expr>> {
+pub(in super::super) fn mk_const<C: Core>(rt: &mut Rt<H<C>>, n: Obj<lean::Name>, us: Obj<List<lean::Level>>) -> R<Obj<lean::Expr>> {
     let data = const_data(rt, n.borrow(), us.borrow())?;
     Ok(Obj::<lean::Expr>::const_impl(data, n, us))
 }
 /// `Expr.app f a`.
-pub(super) fn mk_app<C: Core>(rt: &mut Rt<H<C>>, f: Obj<lean::Expr>, a: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
+pub(in super::super) fn mk_app<C: Core>(rt: &mut Rt<H<C>>, f: Obj<lean::Expr>, a: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
     rt.mk_app(f, a)
 }
 /// `Expr.lam` (`kind` [`LAM`]) or `Expr.forallE` of binder name `n`, type `ty`, body `body` and info `bi`.
-pub(super) fn mk_binding<C: Core>(rt: &mut Rt<H<C>>, kind: usize, n: Obj<lean::Name>, ty: Obj<lean::Expr>, body: Obj<lean::Expr>, bi: u8) -> R<Obj<lean::Expr>> {
+pub(in super::super) fn mk_binding<C: Core>(rt: &mut Rt<H<C>>, kind: usize, n: Obj<lean::Name>, ty: Obj<lean::Expr>, body: Obj<lean::Expr>, bi: u8) -> R<Obj<lean::Expr>> {
     let data = binding_data(rt, ty.borrow(), None, body.borrow())?;
     Ok(if kind == LAM { Obj::<lean::Expr>::lam_impl(data, n, ty, body, bi) } else { Obj::<lean::Expr>::forall_e_impl(data, n, ty, body, bi) })
 }
 /// `Expr.letE n ty value body nondep`.
-pub(super) fn mk_let<C: Core>(rt: &mut Rt<H<C>>, n: Obj<lean::Name>, ty: Obj<lean::Expr>, value: Obj<lean::Expr>, body: Obj<lean::Expr>, nondep: bool) -> R<Obj<lean::Expr>> {
+pub(in super::super) fn mk_let<C: Core>(rt: &mut Rt<H<C>>, n: Obj<lean::Name>, ty: Obj<lean::Expr>, value: Obj<lean::Expr>, body: Obj<lean::Expr>, nondep: bool) -> R<Obj<lean::Expr>> {
     let data = binding_data(rt, ty.borrow(), Some(value.borrow()), body.borrow())?;
     Ok(Obj::<lean::Expr>::let_e_impl(data, n, ty, value, body, nondep))
 }
@@ -236,21 +236,21 @@ pub(crate) fn level_mvar_data(n: Ref<lean::LevelMVarId>) -> u64 {
 }
 
 /// `Level.succ u`.
-pub(super) fn mk_level_succ<C: Core>(rt: &mut Rt<H<C>>, u: Obj<lean::Level>) -> R<Obj<lean::Level>> {
+pub(in super::super) fn mk_level_succ<C: Core>(rt: &mut Rt<H<C>>, u: Obj<lean::Level>) -> R<Obj<lean::Level>> {
     let data = level_succ_data(rt, u.borrow())?;
     Ok(Obj::<lean::Level>::succ_impl(data, u))
 }
 /// `Level.max u v`, or `Level.imax u v` when `imax`.
-pub(super) fn mk_level_max<C: Core>(rt: &mut Rt<H<C>>, imax: bool, u: Obj<lean::Level>, v: Obj<lean::Level>) -> R<Obj<lean::Level>> {
+pub(in super::super) fn mk_level_max<C: Core>(rt: &mut Rt<H<C>>, imax: bool, u: Obj<lean::Level>, v: Obj<lean::Level>) -> R<Obj<lean::Level>> {
     let data = level_max_data(rt, imax, u.borrow(), v.borrow())?;
     Ok(if imax { Obj::<lean::Level>::imax_impl(data, u, v) } else { Obj::<lean::Level>::max_impl(data, u, v) })
 }
 /// `Level.param n`.
-pub(super) fn mk_level_param(n: Obj<lean::Name>) -> Obj<lean::Level> {
+pub(in super::super) fn mk_level_param(n: Obj<lean::Name>) -> Obj<lean::Level> {
     Obj::<lean::Level>::param_impl(level_param_data(n.borrow()), n)
 }
 /// `Level.mvar n`.
-pub(super) fn mk_level_mvar(n: Obj<lean::LevelMVarId>) -> Obj<lean::Level> {
+pub(in super::super) fn mk_level_mvar(n: Obj<lean::LevelMVarId>) -> Obj<lean::Level> {
     Obj::<lean::Level>::mvar_impl(level_mvar_data(n.borrow()), n)
 }
 

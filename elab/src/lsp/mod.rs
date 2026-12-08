@@ -6,6 +6,7 @@
 //! - Worker (`worker.rs`): per-file process owning a `FileMap`, incremental elaboration session
 //!   (`build::lsp_env::LspSession`), per-command snapshots, diagnostics, and `$/lean/fileProgress`.
 //! - Template (`template.rs`): per-dependency-set process that loads the set once and forks each file's worker.
+#![forbid(unsafe_code)]
 pub mod file_map;
 pub mod jsonrpc;
 pub mod protocol;
@@ -37,8 +38,7 @@ pub(crate) fn is_cancelled() -> bool {
 pub(crate) fn take_protocol_stdout() -> io::Result<BufWriter<File>> {
     use std::os::fd::AsFd;
     let dup = std::io::stdout().as_fd().try_clone_to_owned()?;
-    // SAFETY: redirects fd 1 to fd 2 after duplicating fd 1 above.
-    unsafe { libc::dup2(2, 1); }
+    let _ = leap_sys::process::dup2(2, 1);
     Ok(BufWriter::new(File::from(dup)))
 }
 

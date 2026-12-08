@@ -21,73 +21,44 @@ pub struct Spawned {
     pub ours: [Option<i32>; 3],
 }
 
-/// A pipe whose ends close on `exec`.
-fn pipe() -> Result<[i32; 2], i32> {
-    let mut fds = [0i32; 2];
-    // SAFETY: `pipe2` writes the two descriptors into an array of two.
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } == -1 { Err(errno()) } else { Ok(fds) }
-}
-
-/// Close both ends of the pipes `pipes` made.
-fn close_pipes(pipes: &[Option<[i32; 2]>; 3]) {
-    for p in pipes.iter().flatten() {
-        // SAFETY: descriptors this module made and nothing else holds.
-        unsafe {
-            libc::close(p[0]);
-            libc::close(p[1]);
-        }
-    }
-}
-
 /// Start program `argv[0]` with arguments `argv` and environment `env`, executing the first of `candidates` (its
 /// resolutions on the search path) that runs, in directory `cwd`, leading a session of its own with `setsid`, with its
 /// standard streams set up as `stdio` says: the child, or `errno`.
 pub fn spawn(argv: &[CString], env: &[CString], candidates: &[CString], cwd: Option<&CStr>, setsid: bool, stdio: [Stdio; 3]) -> Result<Spawned, i32> {
+    use std::os::fd::{AsRawFd, IntoRawFd};
     let mut argv_p: Vec<*const libc::c_char> = argv.iter().map(|a| a.as_ptr()).collect();
     argv_p.push(std::ptr::null());
     let mut env_p: Vec<*const libc::c_char> = env.iter().map(|e| e.as_ptr()).collect();
     env_p.push(std::ptr::null());
-    let mut pipes: [Option<[i32; 2]>; 3] = [None; 3];
+    let mut pipes: [Option<(std::io::PipeReader, std::io::PipeWriter)>; 3] = [None, None, None];
+    let mut raw_pipes: [Option<[i32; 2]>; 3] = [None; 3];
     for (i, m) in stdio.iter().enumerate() {
         if *m == Stdio::Piped {
-            match pipe() {
-                Ok(p) => pipes[i] = Some(p),
-                Err(e) => {
-                    close_pipes(&pipes);
-                    return Err(e);
-                }
-            }
+            let (rx, tx) = std::io::pipe().map_err(|e| e.raw_os_error().unwrap_or(libc::EMFILE))?;
+            raw_pipes[i] = Some([rx.as_raw_fd(), tx.as_raw_fd()]);
+            pipes[i] = Some((rx, tx));
         }
     }
     // SAFETY: the child calls only async-signal-safe functions, on C strings and descriptors made before the fork.
     let pid = unsafe { libc::fork() };
     if pid == 0 {
-        // SAFETY: in the forked child, with the argument and environment vectors null-terminated above.
-        unsafe { child(&argv[0], &argv_p, &env_p, candidates, cwd, setsid, stdio, &pipes) }
+        child(&argv[0], &argv_p, &env_p, candidates, cwd, setsid, stdio, &raw_pipes)
     }
     if pid == -1 {
-        let e = errno();
-        close_pipes(&pipes);
-        return Err(e);
+        return Err(errno());
     }
     let mut ours = [None; 3];
-    for (fd, p) in pipes.iter().enumerate() {
-        if let Some(p) = p {
-            let (theirs, mine) = if fd == 0 { (p[0], p[1]) } else { (p[1], p[0]) };
-            // SAFETY: the child's end of a pipe this function made, which the parent no longer needs.
-            unsafe { libc::close(theirs) };
-            ours[fd] = Some(mine);
+    for (fd, p) in pipes.into_iter().enumerate() {
+        if let Some((rx, tx)) = p {
+            ours[fd] = Some(if fd == 0 { drop(rx); tx.into_raw_fd() } else { drop(tx); rx.into_raw_fd() });
         }
     }
     Ok(Spawned { pid, ours })
 }
 
 /// The forked child: set up its standard streams, directory and session, then execute the program; it never returns.
-///
-/// # Safety
-/// Called in the child of a `fork`, with `argv_p` and `env_p` null-terminated vectors of C strings that live.
 #[allow(clippy::too_many_arguments)]
-unsafe fn child(program: &CStr, argv_p: &[*const libc::c_char], env_p: &[*const libc::c_char], candidates: &[CString],
+fn child(program: &CStr, argv_p: &[*const libc::c_char], env_p: &[*const libc::c_char], candidates: &[CString],
     cwd: Option<&CStr>, setsid: bool, stdio: [Stdio; 3], pipes: &[Option<[i32; 2]>; 3]) -> ! {
     // SAFETY: async-signal-safe calls on descriptors and C strings made before the fork (the caller's contract).
     unsafe {
@@ -126,22 +97,93 @@ fn child_message(parts: &[&[u8]]) {
     }
 }
 
-/// Wait for child `pid` to end: its wait status, or `errno`.
-pub fn wait(pid: i32) -> Result<i32, i32> {
+fn waitpid_flags(pid: i32, flags: i32) -> Result<Option<i32>, i32> {
     let mut s = 0;
     // SAFETY: `waitpid` writes the status into `s`.
-    if unsafe { libc::waitpid(pid, &mut s, 0) } == -1 { Err(errno()) } else { Ok(s) }
-}
-
-/// Child `pid`'s wait status when it has ended, `None` while it runs, or `errno`.
-pub fn try_wait(pid: i32) -> Result<Option<i32>, i32> {
-    let mut s = 0;
-    // SAFETY: `waitpid` writes the status into `s`.
-    match unsafe { libc::waitpid(pid, &mut s, libc::WNOHANG) } {
+    match unsafe { libc::waitpid(pid, &mut s, flags) } {
         -1 => Err(errno()),
         0 => Ok(None),
         _ => Ok(Some(s)),
     }
+}
+
+/// Wait for child `pid` to end: its wait status, or `errno`.
+pub fn wait(pid: i32) -> Result<i32, i32> {
+    waitpid_flags(pid, 0).map(|s| s.unwrap_or(0))
+}
+
+/// Child `pid`'s wait status when it has ended, `None` while it runs, or `errno`.
+pub fn try_wait(pid: i32) -> Result<Option<i32>, i32> {
+    waitpid_flags(pid, libc::WNOHANG)
+}
+
+/// Duplicate descriptor `oldfd` onto `newfd`.
+pub fn dup2(oldfd: i32, newfd: i32) -> Result<(), i32> {
+    // SAFETY: POSIX `dup2` operates only on integer file descriptors.
+    if unsafe { libc::dup2(oldfd, newfd) } < 0 { Err(errno()) } else { Ok(()) }
+}
+
+/// Ask Linux to terminate this child with `SIGKILL` if `parent` dies; returns `false` if `prctl` failed or `parent` already died.
+pub fn set_pdeathsig_kill(parent: libc::pid_t) -> bool {
+    #[cfg(target_os = "linux")]
+    // SAFETY: `prctl(PR_SET_PDEATHSIG)` and `getppid` are async-signal-safe and touch no memory.
+    unsafe {
+        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == 0 && libc::getppid() == parent
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = parent;
+        true
+    }
+}
+
+fn configure_child_cmd(cmd: &mut std::process::Command, new_pgrp: bool) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let parent = std::process::id() as libc::pid_t;
+        // SAFETY: the hook runs only async-signal-safe `setpgid`, `prctl`, `getppid`, and `_exit`.
+        unsafe {
+            cmd.pre_exec(move || {
+                if new_pgrp && libc::setpgid(0, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    if libc::getppid() != parent {
+                        libc::_exit(1);
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
+                let _ = parent;
+                Ok(())
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (cmd, new_pgrp);
+}
+
+/// Configure `cmd` so Linux sends `SIGKILL` to the spawned child if the calling parent exits.
+pub fn die_with_parent_cmd(cmd: &mut std::process::Command) {
+    configure_child_cmd(cmd, false);
+}
+
+/// Configure `cmd` to lead its own process group and die with `SIGKILL` if the calling parent exits.
+pub fn managed_child_cmd(cmd: &mut std::process::Command) {
+    configure_child_cmd(cmd, true);
+}
+
+/// Poll `fd` for readability up to `timeout_ms` milliseconds (-1 waits forever); returns `Ok(true)` if ready,
+/// `Ok(false)` on timeout, or `Err(io::Error)` on failure (including `EINTR`).
+pub fn poll_read(fd: i32, timeout_ms: i32) -> std::io::Result<bool> {
+    let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+    // SAFETY: `poll` reads and updates the single `pollfd` on the stack.
+    let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+    if rc < 0 { Err(std::io::Error::last_os_error()) } else { Ok(rc > 0) }
 }
 
 /// `SIGKILL` to process `pid`, or to the process group it leads with `group`: `errno` when that fails.

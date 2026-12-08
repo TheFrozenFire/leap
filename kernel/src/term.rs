@@ -195,6 +195,7 @@ impl Terms {
             .construct(n, &self.u.levels)
             .expect("expression construction exhausted its representation or used an invalid child")
     }
+    #[cfg(test)]
     pub(crate) fn import_node(&mut self, n: Node) -> Expr {
         self.import_node_with_hints(n, true)
     }

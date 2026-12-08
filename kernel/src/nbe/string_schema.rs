@@ -273,11 +273,17 @@ mod tests {
                 t, &i.env, &crate::synthetic::Context::LIVE, Default::default(), vec![],
             );
             let value = ck.en.eval_term(literal).unwrap();
-            for result in [ck.en.checked_type(value), ck.en.value_type(value)] {
+            for check in [true, false] {
+                let result = if check {
+                    ck.en.checked_type(value)
+                } else {
+                    ck.en.value_type(value)
+                };
                 if canonical {
                     assert!(result.is_ok());
                 } else {
-                    assert!(matches!(result, Err(crate::nbe::Failure::Error(e))
+                    assert!(result.is_err());
+                    assert!(matches!(ck.en.take_failure(), crate::nbe::Failure::Error(e)
                         if e.to_string() == "string literal requires the canonical String package"));
                 }
             }
@@ -654,7 +660,8 @@ mod tests {
                 assert!(checker.en.t.same_structure(reduced, projection));
                 let error = checker.check_type(projection, nat).unwrap_err();
                 assert_eq!(error.to_string(), "string literal requires the canonical String package");
-                assert!(matches!(checker.en.checked_type(value), Err(crate::nbe::Failure::Error(e))
+                assert!(checker.en.checked_type(value).is_err());
+                assert!(matches!(checker.en.take_failure(), crate::nbe::Failure::Error(e)
                     if e.to_string() == "string literal requires the canonical String package"));
                 let error = checker.defeq(projection, zero).unwrap_err();
                 assert_eq!(error.to_string(), "string literal requires the canonical String package");

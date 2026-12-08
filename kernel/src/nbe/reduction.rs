@@ -97,12 +97,14 @@ impl ReductionCheckpoint {
             envs,
             frame_values,
             frame_ids,
+            pruned_cache: _,
             exact_vars,
             sparse_envs,
             sparse_keys,
             complete_envs,
             sparse_bytes,
             lists: _,
+            lists_bytes: _,
             list1: _,
             list2: _,
             list_ids: _,
@@ -212,7 +214,7 @@ impl ReductionCheckpoint {
         });
         self.frame_ids.match_capacity(&s.frame_ids, |id| {
             let f = self.envs[id.0 as usize];
-            let start = f.frame_start as usize;
+            let start = f.frame_start() as usize;
             let end = start + f.presence.count_ones() as usize;
             frame_hash(f.subst, f.presence, &s.frame_values[start..end])
         });
@@ -224,6 +226,7 @@ impl ReductionCheckpoint {
         s.envs.copy_from_slice(&self.envs);
         s.frame_values.truncate(self.frame_values);
         s.frame_ids = self.frame_ids;
+        s.pruned_cache.clear();
         s.exact_vars = self.exact_vars;
         s.sparse_envs = self.sparse_envs;
         s.sparse_keys = self.sparse_keys;
@@ -308,19 +311,19 @@ impl Engine<'_> {
             });
         }
         for n in &s.envs {
-            assert!(env(n.parent) && env(n.base) && env(n.pruned) && subst(n.subst));
-            if n.frame_start == NONE {
+            assert!(env(n.parent) && env(n.pruned) && subst(n.subst));
+            if n.is_cons() {
+                assert!(env(n.base_env()));
                 assert!(value(n.value));
-            } else if is_dense_frame(n.frame_start) {
-                let start = (n.frame_start & !DENSE_FRAME) as usize;
+            } else if n.is_dense() {
+                assert_eq!(n.link & ENV_PRUNED, 0);
+                let start = n.frame_start() as usize;
                 assert!(start <= s.frame_values.len());
                 assert!((n.len as usize) <= s.frame_values.len() - start);
             } else {
-                assert!((n.frame_start as usize) <= s.frame_values.len());
-                assert!(
-                    n.presence.count_ones() as usize
-                        <= s.frame_values.len() - n.frame_start as usize
-                );
+                let start = n.frame_start() as usize;
+                assert!(start <= s.frame_values.len());
+                assert!(n.presence.count_ones() as usize <= s.frame_values.len() - start);
             }
         }
         assert!(s.frame_values.iter().copied().all(value));

@@ -31,7 +31,29 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::sync::Arc;
 
-pub(crate) type Result<T> = std::result::Result<T, Failure>;
+/// Zero-sized error marker returned on the hot path; the payload lives in `Engine::failure`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Fail;
+
+pub(crate) type Result<T> = std::result::Result<T, Fail>;
+
+/// Compact error code for read-only environment lookups (`View::lookup`, `View::env_agree`,
+/// `Engine::collect_values_slice`), keeping their return values register-sized and `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LookupErr {
+    LooseBound,
+    OutsidePruned,
+}
+
+impl LookupErr {
+    #[cold]
+    fn into_failure(self) -> Failure {
+        match self {
+            Self::LooseBound => "loose bound variable".into(),
+            Self::OutsidePruned => "variable outside its pruned environment".into(),
+        }
+    }
+}
 
 mod diagnostic;
 mod env_index;
@@ -73,22 +95,30 @@ impl From<&str> for Failure {
 }
 
 const NONE: u32 = u32::MAX;
-/// High bit on `EnvNode::frame_start` marking a flat dense frame holding all
-/// `node.len` values contiguously (distinct from `NONE = u32::MAX` and from
-/// pruned/sparse frames whose `frame_start < DENSE_FRAME`).
-const DENSE_FRAME: u32 = 1u32 << 31;
+/// Upper bound on indices packed into `EnvNode::link` (the top two bits hold the
+/// node kind tag: `00` = cons/root holding `base: EnvId`, `01` = pruned/sparse
+/// frame holding `frame_start`, `10` = flat dense frame holding `frame_start`).
+const ENV_LINK_LIMIT: u32 = 1u32 << 30;
+const ENV_LINK_MASK: u32 = ENV_LINK_LIMIT - 1;
+const ENV_PRUNED: u32 = 1u32 << 30;
+const ENV_DENSE: u32 = 1u32 << 31;
 
+/// The next index into `Store::envs`, kept strictly below `ENV_LINK_LIMIT` so a
+/// cons/root `base` in `EnvNode::link` never collides with the frame tags.
 #[inline(always)]
-fn is_dense_frame(frame_start: u32) -> bool {
-    frame_start != NONE && (frame_start & DENSE_FRAME) != 0
+fn env_id(len: usize) -> EnvId {
+    match u32::try_from(len) {
+        Ok(i) if i < ENV_LINK_LIMIT => EnvId(i),
+        _ => panic!("environment store exhausted"),
+    }
 }
 
-/// The next index into `Store::frame_values`, kept strictly below `DENSE_FRAME`
-/// so a pruned/sparse `frame_start` can never collide with the dense-frame tag.
+/// The next index into `Store::frame_values`, kept strictly below `ENV_LINK_LIMIT`
+/// so a frame start in `EnvNode::link` never collides with the kind tags.
 #[inline(always)]
 fn frame_id(len: usize) -> u32 {
     match u32::try_from(len) {
-        Ok(i) if i < DENSE_FRAME => i,
+        Ok(i) if i < ENV_LINK_LIMIT => i,
         _ => panic!("frame store exhausted"),
     }
 }
@@ -116,6 +146,7 @@ const PROBE_BUDGET: u32 = 2048;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
 pub(crate) struct V(u32);
+const _: () = assert!(std::mem::size_of::<Result<V>>() == 8);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub(crate) struct EnvId(u32);
 /// A type along a Π telescope: a value, or a term under an environment
@@ -294,21 +325,115 @@ struct EnvNode {
     len: u32,
     /// The universe substitution in force, an index into `Store::substs`.
     subst: u32,
-    /// For a pruned environment, the start of its values in `Store::frame_values`;
-    /// `NONE` for a root or a single binding.
-    frame_start: u32,
-    /// Nearest ancestor frame (or root) under a run of single bindings, or
-    /// `self` for a frame or root. Fits in the 4-byte padding before `presence`.
-    base: EnvId,
-    /// The variables below 64 that have values here.
-    presence: u64,
+    /// Tagged payload:
+    /// - `< ENV_PRUNED` (`00`): cons/root node; value is `base: EnvId` (the
+    ///   nearest ancestor frame or root, or `self` for a root).
+    /// - `ENV_PRUNED | start` (`01`): pruned/sparse frame starting at `start`
+    ///   in `Store::frame_values`.
+    /// - `ENV_DENSE | start` (`10`): flat dense frame holding all `len` values
+    ///   contiguously starting at `start` in `Store::frame_values`.
+    link: u32,
     /// The last pruning of this environment; its presence is the cached mask.
     pruned: EnvId,
-    /// The pruning before the last.
-    pruned_before: EnvId,
+    /// The variables below 64 that have values here.
+    presence: u64,
 }
 
-const _: () = assert!(std::mem::size_of::<EnvNode>() == 40);
+impl EnvNode {
+    #[inline(always)]
+    fn is_cons(self) -> bool {
+        self.link < ENV_PRUNED
+    }
+
+    #[inline(always)]
+    fn is_frame(self) -> bool {
+        self.link >= ENV_PRUNED
+    }
+
+    #[inline(always)]
+    fn is_dense(self) -> bool {
+        (self.link & ENV_DENSE) != 0
+    }
+
+    #[inline(always)]
+    fn base_env(self) -> EnvId {
+        debug_assert!(self.is_cons());
+        EnvId(self.link)
+    }
+
+    #[inline(always)]
+    fn frame_start(self) -> u32 {
+        debug_assert!(self.is_frame());
+        self.link & ENV_LINK_MASK
+    }
+}
+
+const _: () = assert!(std::mem::size_of::<EnvNode>() == 32);
+
+/// Tiny L1-resident direct-mapped overflow cache for `(env, mask) -> pruned`
+/// beyond the single inline `EnvNode::pruned` slot (`1024 * 8 B = 8 KiB`).
+/// `ROOT` (`EnvId(0)`) is never pruned and acts as the empty-slot sentinel.
+const PRUNED_CACHE_BITS: u32 = 10;
+
+#[derive(Clone, Copy, Default)]
+struct PrunedSlot {
+    env: EnvId,
+    pruned: EnvId,
+}
+
+#[derive(Clone, Default)]
+struct PrunedCache {
+    slots: Vec<PrunedSlot>,
+}
+
+impl PrunedCache {
+    #[inline(always)]
+    fn idx(env: EnvId, mask: u64) -> usize {
+        const K: u64 = 0x9E37_79B9_7F4A_7C15;
+        ((u64::from(env.0).wrapping_mul(K) ^ mask).wrapping_mul(K) >> (64 - PRUNED_CACHE_BITS))
+            as usize
+    }
+
+    #[inline(always)]
+    fn get(&self, env: EnvId, mask: u64, envs: &[EnvNode]) -> Option<EnvId> {
+        debug_assert!(env != ROOT);
+        if self.slots.is_empty() {
+            return None;
+        }
+        let slot = self.slots[Self::idx(env, mask)];
+        if slot.env == env && envs[slot.pruned.0 as usize].presence == mask {
+            Some(slot.pruned)
+        } else {
+            None
+        }
+    }
+
+    #[inline(always)]
+    fn insert(&mut self, env: EnvId, mask: u64, pruned: EnvId) {
+        debug_assert!(env != ROOT && pruned != ROOT);
+        if self.slots.is_empty() {
+            self.alloc();
+        }
+        let i = Self::idx(env, mask);
+        self.slots[i] = PrunedSlot { env, pruned };
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn alloc(&mut self) {
+        self.slots = vec![PrunedSlot::default(); 1 << PRUNED_CACHE_BITS];
+    }
+
+    fn clear(&mut self) {
+        if !self.slots.is_empty() {
+            self.slots.fill(PrunedSlot::default());
+        }
+    }
+
+    fn size(&self) -> usize {
+        self.slots.capacity() * std::mem::size_of::<PrunedSlot>()
+    }
+}
 
 #[inline]
 fn binding_hash(parent: EnvId, value: V) -> u32 {
@@ -383,6 +508,8 @@ pub(crate) struct Store {
     frame_values: Vec<V>,
     /// Frames by a hash of their substitution, mask and values.
     frame_ids: EnvIndex,
+    /// L1-resident overflow cache for `(env, mask) -> pruned` beyond `EnvNode::pruned`.
+    pruned_cache: PrunedCache,
     /// Sorted exact loose-variable sets, including indices beyond 63.
     exact_vars: FxHashMap<Expr, Vec<u32>>,
     /// Representatives agreeing on the universe substitution and listed variables.
@@ -393,6 +520,8 @@ pub(crate) struct Store {
     /// Variable and value vector payloads owned by the sparse-key caches.
     sparse_bytes: usize,
     lists: Vec<Box<[Level]>>,
+    /// Heap payload bytes owned by `lists` and `list_ids` boxed slices.
+    lists_bytes: usize,
     list1: Table<List>,
     list2: Table<List>,
     list_ids: FxHashMap<Box<[Level]>, List>,
@@ -470,12 +599,14 @@ impl Default for Store {
             envs: Default::default(),
             frame_values: Default::default(),
             frame_ids: Default::default(),
+            pruned_cache: Default::default(),
             exact_vars: Default::default(),
             sparse_envs: Default::default(),
             sparse_keys: Default::default(),
             complete_envs: Default::default(),
             sparse_bytes: 0,
             lists: Default::default(),
+            lists_bytes: 0,
             list1: Default::default(),
             list2: Default::default(),
             list_ids: Default::default(),
@@ -539,12 +670,14 @@ impl Store {
             envs,
             frame_values,
             frame_ids,
+            pruned_cache,
             exact_vars,
             sparse_envs,
             sparse_keys,
             complete_envs,
             sparse_bytes,
             lists,
+            lists_bytes,
             list1,
             list2,
             list_ids,
@@ -597,12 +730,14 @@ impl Store {
         envs.clear();
         frame_values.clear();
         frame_ids.clear();
+        pruned_cache.clear();
         exact_vars.clear();
         sparse_envs.clear();
         sparse_keys.clear();
         complete_envs.clear();
         *sparse_bytes = 0;
         lists.clear();
+        *lists_bytes = 0;
         list1.clear();
         list2.clear();
         list_ids.clear();
@@ -729,11 +864,9 @@ impl Store {
             value: V(0),
             len: 0,
             subst: NONE,
-            frame_start: NONE,
-            base: ROOT,
-            presence: 0,
+            link: ROOT.0,
             pruned: ROOT,
-            pruned_before: ROOT,
+            presence: 0,
         });
         self.lists.push(Box::new([]));
         self.list_ids.insert(Box::new([]), List(0));
@@ -750,14 +883,160 @@ impl Store {
         }
     }
 
-    /// The bytes the store's table entries occupy.
     /// Start a local context whose locals are new values.
     pub(crate) fn new_local_context(&mut self) {
         self.context = self.context.checked_add(1).expect("local context overflow");
         self.insts.clear();
     }
 
+    /// The bytes of heap capacity currently allocated across every value and
+    /// cache table of the store (everything released by [`Store::release_values`]).
     pub(crate) fn size(&self) -> usize {
+        fn vec<T>(v: &Vec<T>) -> usize {
+            v.capacity() * std::mem::size_of::<T>()
+        }
+        fn map_cap<K, T>(cap: usize) -> usize {
+            let buckets = if cap == 0 {
+                0
+            } else {
+                cap.saturating_add(cap / 7).next_power_of_two()
+            };
+            buckets * (std::mem::size_of::<(K, T)>() + 1)
+        }
+        fn map<K, T>(m: &FxHashMap<K, T>) -> usize {
+            map_cap::<K, T>(m.capacity())
+        }
+        fn table<T: Copy + Default>(t: &Table<T>) -> usize {
+            t.size()
+        }
+        let Store {
+            u,
+            level_eqs,
+            imported,
+            vals,
+            spines,
+            spine_args,
+            envs,
+            frame_values,
+            frame_ids,
+            pruned_cache,
+            exact_vars,
+            sparse_envs,
+            sparse_keys,
+            complete_envs,
+            sparse_bytes,
+            lists,
+            lists_bytes,
+            list1,
+            list2,
+            list_ids,
+            nats,
+            nat_ids,
+            substs,
+            locals,
+            neus,
+            heads,
+            vars,
+            insts,
+            sorts,
+            prop_val: _,
+            extended,
+            subst_ids,
+            local_ids,
+            context: _,
+            literals,
+            subst_levels,
+            subst_lists,
+            eval,
+            consts,
+            const_infer,
+            const_lists,
+            const_subst_lists,
+            const_types,
+            unfolded,
+            rules,
+            infer,
+            types,
+            checked,
+            props,
+            closed,
+            equal,
+            unequal,
+            incongruent,
+            scopes,
+            last_scope,
+            // Name-keyed metadata preserved across `release_values()`.
+            native: _,
+            signatures: _,
+            generation: _,
+            verdict_known: _,
+        } = self;
+        let (u_base_cap, u_tail_cap) = u.levels.allocation_counts();
+        let (_, um_base_cap, _, um_tail_cap) = u.map.allocation_counts();
+        (u_base_cap + u_tail_cap) * std::mem::size_of::<crate::term::Univ>()
+            + map_cap::<crate::term::Univ, Level>(um_base_cap)
+            + map_cap::<crate::term::Univ, Level>(um_tail_cap)
+            + map(level_eqs)
+            + table(imported)
+            + vec(vals)
+            + vec(spines)
+            + vec(spine_args)
+            + vec(envs)
+            + vec(frame_values)
+            + frame_ids.size()
+            + pruned_cache.size()
+            + map(exact_vars)
+            + map(sparse_envs)
+            + table(sparse_keys)
+            + table(complete_envs)
+            + *sparse_bytes
+            + vec(lists)
+            + *lists_bytes
+            + table(list1)
+            + table(list2)
+            + map(list_ids)
+            + vec(nats)
+            + map(nat_ids)
+            + vec(substs)
+            + vec(locals)
+            + neus.size()
+            + table(heads)
+            + table(vars)
+            + insts.size()
+            + table(sorts)
+            + extended.size()
+            + table(subst_ids)
+            + map(local_ids)
+            + map(literals)
+            + table(subst_levels)
+            + table(subst_lists)
+            + table(eval)
+            + table(consts)
+            + table(const_infer)
+            + table(const_lists)
+            + table(const_subst_lists)
+            + map(const_types)
+            + map(unfolded)
+            + map(rules)
+            + table(infer)
+            + map(types)
+            + table(checked)
+            + map(props)
+            + vec(closed)
+            + equal
+                .iter()
+                .chain(unequal)
+                .chain(incongruent)
+                .map(table)
+                .sum::<usize>()
+            + map(scopes)
+            + vec(&last_scope.0)
+    }
+
+    /// The bytes of live entries currently held across every value and cache
+    /// table of the store (drops back to `Store::default().live_size()` after
+    /// [`Store::clear`]).
+    pub(crate) fn live_size(&self) -> usize {
         fn vec<T>(v: &Vec<T>) -> usize {
             v.len() * std::mem::size_of::<T>()
         }
@@ -765,38 +1044,124 @@ impl Store {
             m.len() * (std::mem::size_of::<(K, T)>() + 1)
         }
         fn table<T: Copy + Default>(t: &Table<T>) -> usize {
-            t.size()
+            t.live_size()
         }
-        vec(&self.vals)
-            + vec(&self.spines)
-            + vec(&self.spine_args)
-            + vec(&self.envs)
-            + vec(&self.frame_values)
-            + self.frame_ids.size()
-            + map(&self.exact_vars)
-            + map(&self.sparse_envs)
-            + table(&self.sparse_keys)
-            + table(&self.complete_envs)
-            + self.sparse_bytes
-            + self.neus.size()
-            + self.extended.size()
-            + table(&self.eval)
-            + table(&self.consts)
-            + table(&self.const_infer)
-            + table(&self.infer)
-            + map(&self.types)
-            + table(&self.checked)
-            + map(&self.props)
-            + vec(&self.closed)
-            + map(&self.const_types)
-            + map(&self.unfolded)
-            + self
-                .equal
+        let Store {
+            u,
+            level_eqs,
+            imported,
+            vals,
+            spines,
+            spine_args,
+            envs,
+            frame_values,
+            frame_ids,
+            pruned_cache: _,
+            exact_vars,
+            sparse_envs,
+            sparse_keys,
+            complete_envs,
+            sparse_bytes,
+            lists,
+            lists_bytes,
+            list1,
+            list2,
+            list_ids,
+            nats,
+            nat_ids,
+            substs,
+            locals,
+            neus,
+            heads,
+            vars,
+            insts: _,
+            sorts,
+            prop_val: _,
+            extended,
+            subst_ids,
+            local_ids,
+            context: _,
+            literals,
+            subst_levels,
+            subst_lists,
+            eval,
+            consts,
+            const_infer,
+            const_lists,
+            const_subst_lists,
+            const_types,
+            unfolded,
+            rules,
+            infer,
+            types,
+            checked,
+            props,
+            closed,
+            equal,
+            unequal,
+            incongruent,
+            scopes,
+            last_scope: _,
+            native: _,
+            signatures: _,
+            generation: _,
+            verdict_known: _,
+        } = self;
+        let (um_base_len, _, um_tail_len, _) = u.map.allocation_counts();
+        u.levels.len() * std::mem::size_of::<crate::term::Univ>()
+            + (um_base_len + um_tail_len) * (std::mem::size_of::<(crate::term::Univ, Level)>() + 1)
+            + map(level_eqs)
+            + table(imported)
+            + vec(vals)
+            + vec(spines)
+            + vec(spine_args)
+            + vec(envs)
+            + vec(frame_values)
+            + frame_ids.live_size()
+            + map(exact_vars)
+            + map(sparse_envs)
+            + table(sparse_keys)
+            + table(complete_envs)
+            + *sparse_bytes
+            + vec(lists)
+            + *lists_bytes
+            + table(list1)
+            + table(list2)
+            + map(list_ids)
+            + vec(nats)
+            + map(nat_ids)
+            + vec(substs)
+            + vec(locals)
+            + neus.live_size()
+            + table(heads)
+            + table(vars)
+            + table(sorts)
+            + extended.live_size()
+            + table(subst_ids)
+            + map(local_ids)
+            + map(literals)
+            + table(subst_levels)
+            + table(subst_lists)
+            + table(eval)
+            + table(consts)
+            + table(const_infer)
+            + table(const_lists)
+            + table(const_subst_lists)
+            + map(const_types)
+            + map(unfolded)
+            + map(rules)
+            + table(infer)
+            + map(types)
+            + table(checked)
+            + map(props)
+            + vec(closed)
+            + equal
                 .iter()
-                .chain(&self.unequal)
-                .chain(&self.incongruent)
+                .chain(unequal)
+                .chain(incongruent)
                 .map(table)
                 .sum::<usize>()
+            + map(scopes)
     }
 }
 
@@ -908,14 +1273,6 @@ fn numeral_bytes(n: &BigUint) -> u64 {
     n.bits().div_ceil(8)
 }
 
-/// The exponent or shift amount of `op`, which Lean's kernel requires to fit
-/// in 32 bits.
-fn native_count(n: &BigUint, op: &str) -> Result<u32> {
-    n.to_u32().ok_or_else(|| {
-        Error::Unsupported(format!("`{op}` count does not fit in 32 bits").as_str().into()).into()
-    })
-}
-
 /// One step of conversion: a verdict, or an equivalent pair to compare next.
 enum Step {
     Done(bool),
@@ -974,6 +1331,8 @@ pub(crate) struct Engine<'a> {
     /// Whether the current probe ran out of steps inside a reduction, which
     /// it then abandons with an error.
     aborted: bool,
+    /// The failure payload recorded by the most recent `Err(Fail)` return.
+    failure: Option<Failure>,
 }
 
 /// Shared access to an engine's state, for its read-only operations. The
@@ -992,7 +1351,6 @@ struct View<'v, 'a: 'v> {
     packed: &'a [PackedNode],
     extra: &'a [[u32; 2]],
     env: &'a Environment,
-    context: &'a crate::synthetic::Context,
     known: &'v Known,
 }
 
@@ -1006,15 +1364,16 @@ impl<'v, 'a> View<'v, 'a> {
         &self.s.lists[l.0 as usize]
     }
 
-    fn decl(self, n: Name) -> Result<&'a Decl> {
-        Ok(self.env.get(n)?)
+    #[inline(always)]
+    fn decl(self, n: Name) -> Option<&'a Decl> {
+        self.env.get_opt(n)
     }
 
     /// The quotient type former quotient primitive `n`'s signature is over: the head constant of its type under
     /// `binders` binders (`Quot.mk`'s result, under three), or, with `domain`, of the next binder's domain (an
     /// eliminator's major premise).
     fn quot_family(self, n: Name, binders: usize, domain: bool) -> Option<Name> {
-        let mut e = self.decl(n).ok()?.ty;
+        let mut e = self.decl(n)?.ty;
         for _ in 0..binders {
             let p = self.packed(e);
             if p.kind() != PackedKind::Pi {
@@ -1040,15 +1399,6 @@ impl<'v, 'a> View<'v, 'a> {
 
     fn name(self, n: Name) -> &'a str {
         &self.env.names()[n as usize]
-    }
-
-    fn known(self, n: Option<Name>, what: &str) -> Result<Name> {
-        let n = match n {
-            Some(n) => n,
-            None => crate::synthetic::require(self.env, self.context, what)?,
-        };
-        self.decl(n)?;
-        Ok(n)
     }
 
     fn nat_value(self, v: V) -> Option<&'v BigUint> {
@@ -1119,17 +1469,17 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     #[inline(always)]
-    fn lookup(self, env: EnvId, mut i: u32) -> Result<V> {
+    fn lookup(self, env: EnvId, mut i: u32) -> std::result::Result<V, LookupErr> {
         let envs = &self.s.envs;
         let mut node = envs[env.0 as usize];
         if i >= node.len {
-            return Err("loose bound variable".into());
+            return Err(LookupErr::LooseBound);
         }
-        if i == 0 && node.frame_start == NONE {
+        if i == 0 && node.is_cons() {
             return Ok(node.value);
         }
-        if i >= 4 && node.frame_start == NONE {
-            let base = envs[node.base.0 as usize];
+        if i >= 4 && node.is_cons() {
+            let base = envs[node.base_env().0 as usize];
             let run = node.len - base.len;
             if i >= run {
                 i -= run;
@@ -1137,25 +1487,25 @@ impl<'v, 'a> View<'v, 'a> {
             }
         }
         loop {
-            if node.frame_start != NONE {
-                if is_dense_frame(node.frame_start) {
-                    let start = node.frame_start & !DENSE_FRAME;
+            if node.is_frame() {
+                if node.is_dense() {
+                    let start = node.frame_start();
                     return Ok(self.s.frame_values[(start + i) as usize]);
                 }
                 if i >= 64 {
                     let width = node.len - envs[node.parent.0 as usize].len;
                     if i < width {
-                        return Err("variable outside its pruned environment".into());
+                        return Err(LookupErr::OutsidePruned);
                     }
                     i -= width;
                     node = envs[node.parent.0 as usize];
                     continue;
                 }
                 if node.presence & (1 << i) == 0 {
-                    return Err("variable outside its pruned environment".into());
+                    return Err(LookupErr::OutsidePruned);
                 }
                 let below = node.presence & ((1u64 << i) - 1);
-                return Ok(self.s.frame_values[(node.frame_start + below.count_ones()) as usize]);
+                return Ok(self.s.frame_values[(node.frame_start() + below.count_ones()) as usize]);
             }
             if i == 0 {
                 return Ok(node.value);
@@ -1169,7 +1519,7 @@ impl<'v, 'a> View<'v, 'a> {
     /// assign identical values to all variables in `bits`, preserving `lookup`
     /// errors on out-of-bounds or pruned indices.
     #[inline]
-    fn env_agree(self, mut e1: EnvId, mut e2: EnvId, mut bits: u64) -> Result<bool> {
+    fn env_agree(self, mut e1: EnvId, mut e2: EnvId, mut bits: u64) -> std::result::Result<bool, LookupErr> {
         if e1 == e2 {
             return Ok(true);
         }
@@ -1177,8 +1527,7 @@ impl<'v, 'a> View<'v, 'a> {
         let n1 = envs[e1.0 as usize];
         let n2 = envs[e2.0 as usize];
         let needed = 64 - bits.leading_zeros();
-        if needed <= n1.len && needed <= n2.len && n1.frame_start == NONE && n2.frame_start == NONE
-        {
+        if needed <= n1.len && needed <= n2.len && n1.is_cons() && n2.is_cons() {
             let mut c1 = n1;
             let mut c2 = n2;
             while bits != 0 {
@@ -1196,7 +1545,7 @@ impl<'v, 'a> View<'v, 'a> {
                 }
                 c1 = envs[e1.0 as usize];
                 c2 = envs[e2.0 as usize];
-                if c1.frame_start != NONE || c2.frame_start != NONE {
+                if c1.is_frame() || c2.is_frame() {
                     break;
                 }
             }
@@ -1395,16 +1744,16 @@ impl<'v, 'a> View<'v, 'a> {
     fn push_env_values(self, mut e: EnvId, todo: &mut Vec<(V, bool)>) {
         while self.s.envs[e.0 as usize].len > 0 {
             let node = self.s.envs[e.0 as usize];
-            if node.frame_start != NONE {
-                if is_dense_frame(node.frame_start) {
-                    let start = (node.frame_start & !DENSE_FRAME) as usize;
+            if node.is_frame() {
+                if node.is_dense() {
+                    let start = node.frame_start() as usize;
                     let len = node.len as usize;
                     for &value in &self.s.frame_values[start..start + len] {
                         todo.push((value, false));
                     }
                     break;
                 }
-                self.push_closed_frame(node.frame_start, node.presence, todo);
+                self.push_closed_frame(node.frame_start(), node.presence, todo);
             } else {
                 todo.push((node.value, false));
             }
@@ -1555,6 +1904,7 @@ impl<'a> Engine<'a> {
             trial_evals: Vec::new(),
             probe: None,
             aborted: false,
+            failure: None,
         }
     }
 
@@ -1621,8 +1971,107 @@ impl<'a> Engine<'a> {
             packed: self.packed,
             extra: self.extra,
             env: self.env,
-            context: self.context,
             known: &self.known,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn fail(&mut self, failure: impl Into<Failure>) -> Fail {
+        self.failure = Some(failure.into());
+        Fail
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn fail_str(&mut self, message: &'static str) -> Fail {
+        self.failure = Some(message.into());
+        Fail
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn fail_depth_limit(&mut self) -> Fail {
+        self.failure = Some(
+            Error::Unsupported(crate::error::Diagnostic::resource(
+                KernelException::DeepRecursion,
+                "recursion depth limit exceeded",
+            ))
+            .into(),
+        );
+        Fail
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn fail_lookup(&mut self, err: LookupErr) -> Fail {
+        self.failure = Some(err.into_failure());
+        Fail
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn take_failure(&mut self) -> Failure {
+        self.failure
+            .take()
+            .expect("nbe Err(Fail) without recorded failure")
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn take_error_if_msg(&mut self, expected: &str) -> Option<Error> {
+        if let Some(Failure::Error(error)) = self.failure.as_ref()
+            && matches!(error.exception(), KernelException::Other(msg) if msg == expected)
+        {
+            if let Some(Failure::Error(error)) = self.failure.take() {
+                return Some(error);
+            }
+        }
+        None
+    }
+
+    #[inline(always)]
+    fn lookup(&mut self, env: EnvId, i: u32) -> Result<V> {
+        match self.view().lookup(env, i) {
+            Ok(v) => Ok(v),
+            Err(err) => Err(self.fail_lookup(err)),
+        }
+    }
+
+    #[inline(always)]
+    fn decl(&mut self, n: Name) -> Result<&'a Decl> {
+        match self.env.get_opt(n) {
+            Some(d) => Ok(d),
+            None => Err(self.unknown_decl(n)),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn unknown_decl(&mut self, n: Name) -> Fail {
+        let error = self.env.unknown_constant(n);
+        self.fail(error)
+    }
+
+    #[inline(always)]
+    fn known(&mut self, n: Option<Name>, what: &str) -> Result<Name> {
+        let n = match n {
+            Some(n) => n,
+            None => match crate::synthetic::require(self.env, self.context, what) {
+                Ok(n) => n,
+                Err(error) => return Err(self.fail(error)),
+            },
+        };
+        self.decl(n)?;
+        Ok(n)
+    }
+
+    fn native_count(&mut self, n: &BigUint, op: &str) -> Result<u32> {
+        match n.to_u32() {
+            Some(v) => Ok(v),
+            None => Err(self.fail(Error::Unsupported(
+                format!("`{op}` count does not fit in 32 bits").as_str().into(),
+            ))),
         }
     }
 
@@ -1630,11 +2079,7 @@ impl<'a> Engine<'a> {
         self.depth += 1;
         if self.depth > self.depth_limit {
             self.depth -= 1;
-            return Err(Error::Unsupported(crate::error::Diagnostic::resource(
-                KernelException::DeepRecursion,
-                "recursion depth limit exceeded",
-            ))
-            .into());
+            return Err(self.fail_depth_limit());
         }
         let r = f(self);
         self.depth -= 1;
@@ -1647,10 +2092,10 @@ impl<'a> Engine<'a> {
         self.d += 1;
         let r = f(self, x);
         self.d -= 1;
-        match r {
-            Ok(value) => Ok(value),
-            Err(failure) => Err(self.binder_failure(failure, dom)),
+        if r.is_err() {
+            self.binder_failure(dom);
         }
+        r
     }
 
     fn push(&mut self, val: Val) -> V {
@@ -1672,6 +2117,7 @@ impl<'a> Engine<'a> {
             }
             let l = List(id(self.s.lists.len()));
             self.s.lists.push(levels.into());
+            self.s.lists_bytes += std::mem::size_of::<Level>();
             self.s.list1.insert(key, l);
             return l;
         }
@@ -1684,6 +2130,7 @@ impl<'a> Engine<'a> {
                 }
                 let l = List(id(self.s.lists.len()));
                 self.s.lists.push(levels.into());
+                self.s.lists_bytes += 2 * std::mem::size_of::<Level>();
                 self.s.list2.insert(key, l);
                 return l;
             }
@@ -1694,6 +2141,7 @@ impl<'a> Engine<'a> {
         let l = List(id(self.s.lists.len()));
         self.s.lists.push(levels.into());
         self.s.list_ids.insert(levels.into(), l);
+        self.s.lists_bytes += 2 * len * std::mem::size_of::<Level>();
         l
     }
 
@@ -1850,22 +2298,22 @@ impl<'a> Engine<'a> {
         };
         let p = self.s.envs[parent.0 as usize];
         let len = p.len.checked_add(1).expect("environment length overflow");
-        let base_id = if p.frame_start != NONE || p.len == 0 {
+        let base_id = if p.is_frame() || p.len == 0 {
             parent
         } else {
-            p.base
+            p.base_env()
         };
         let base_node = self.s.envs[base_id.0 as usize];
         let run = p.len - base_node.len;
-        let e = EnvId(id(self.s.envs.len()));
+        let e = env_id(self.s.envs.len());
         if run >= 63
-            && (base_node.len == 0 || is_dense_frame(base_node.frame_start))
+            && (base_node.len == 0 || base_node.is_dense())
             && self
                 .s
                 .frame_values
                 .len()
                 .saturating_add(p.len as usize + 1)
-                < DENSE_FRAME as usize
+                < ENV_LINK_LIMIT as usize
         {
             // Collapse a 64-deep cons run into a flat dense frame so deep lookups stay O(1).
             let start = frame_id(self.s.frame_values.len());
@@ -1878,7 +2326,7 @@ impl<'a> Engine<'a> {
                 cur = n.parent;
             }
             if base_node.len > 0 {
-                let bstart = (base_node.frame_start & !DENSE_FRAME) as usize;
+                let bstart = base_node.frame_start() as usize;
                 let blen = base_node.len as usize;
                 self.s.frame_values.extend_from_within(bstart..bstart + blen);
             }
@@ -1887,11 +2335,9 @@ impl<'a> Engine<'a> {
                 value,
                 len,
                 subst: p.subst,
-                frame_start: start | DENSE_FRAME,
-                base: e,
-                presence: ALL_VARIABLES,
+                link: start | ENV_DENSE,
                 pruned: ROOT,
-                pruned_before: ROOT,
+                presence: ALL_VARIABLES,
             });
         } else {
             self.s.envs.push(EnvNode {
@@ -1899,11 +2345,9 @@ impl<'a> Engine<'a> {
                 value,
                 len,
                 subst: p.subst,
-                frame_start: NONE,
-                base: base_id,
-                presence: (p.presence << 1) | 1,
+                link: base_id.0,
                 pruned: ROOT,
-                pruned_before: ROOT,
+                presence: (p.presence << 1) | 1,
             });
         }
         self.s.extended.insert_at(slot, hash, e);
@@ -1928,14 +2372,16 @@ impl<'a> Engine<'a> {
     #[inline]
     fn masked_key(&mut self, env: EnvId, m: u64) -> Result<EnvId> {
         let node = self.s.envs[env.0 as usize];
-        if m == node.presence && node.len <= 64 && !is_dense_frame(node.frame_start) {
+        if m == node.presence && node.len <= 64 && !node.is_dense() {
             return Ok(env);
         }
-        if node.pruned != ROOT && self.s.envs[node.pruned.0 as usize].presence == m {
-            return Ok(node.pruned);
-        }
-        if node.pruned_before != ROOT && self.s.envs[node.pruned_before.0 as usize].presence == m {
-            return Ok(node.pruned_before);
+        if node.pruned != ROOT {
+            if self.s.envs[node.pruned.0 as usize].presence == m {
+                return Ok(node.pruned);
+            }
+            if let Some(f) = self.s.pruned_cache.get(env, m, &self.s.envs) {
+                return Ok(f);
+            }
         }
         self.prune(env, m)
     }
@@ -2007,7 +2453,7 @@ impl<'a> Engine<'a> {
                     _ => {}
                 }
             }
-            self.s.sparse_bytes += vars.len() * std::mem::size_of::<u32>();
+            self.s.sparse_bytes += vars.capacity() * std::mem::size_of::<u32>();
             self.s.exact_vars.insert(e, vars);
         }
     }
@@ -2033,7 +2479,7 @@ impl<'a> Engine<'a> {
             return Ok(canonical);
         }
         if !vars.is_empty() && vars[vars.len() - 1] >= self.s.envs[env.0 as usize].len {
-            return Err("loose bound variable".into());
+            return Err(self.fail_str("loose bound variable"));
         }
         if vars.len() == self.s.envs[env.0 as usize].len as usize {
             self.complete_env(env)?;
@@ -2046,9 +2492,9 @@ impl<'a> Engine<'a> {
             let index = vars[i];
             let mut node = self.s.envs[cursor.0 as usize];
             while offset < index {
-                let width = if node.frame_start == NONE {
+                let width = if node.is_cons() {
                     1
-                } else if is_dense_frame(node.frame_start) {
+                } else if node.is_dense() {
                     node.len
                 } else {
                     node.len - self.s.envs[node.parent.0 as usize].len
@@ -2060,22 +2506,22 @@ impl<'a> Engine<'a> {
                 node = self.s.envs[cursor.0 as usize];
                 offset += width;
             }
-            let value = if node.frame_start == NONE {
+            let value = if node.is_cons() {
                 node.value
-            } else if is_dense_frame(node.frame_start) {
+            } else if node.is_dense() {
                 let relative = index - offset;
                 if relative >= node.len {
-                    return Err("loose bound variable".into());
+                    return Err(self.fail_str("loose bound variable"));
                 }
-                let start = node.frame_start & !DENSE_FRAME;
+                let start = node.frame_start();
                 self.s.frame_values[(start + relative) as usize]
             } else {
                 let relative = index - offset;
                 if relative >= 64 || node.presence & (1 << relative) == 0 {
-                    return Err("variable outside its pruned environment".into());
+                    return Err(self.fail_str("variable outside its pruned environment"));
                 }
                 let below = node.presence & ((1u64 << relative) - 1);
-                self.s.frame_values[(node.frame_start + below.count_ones()) as usize]
+                self.s.frame_values[(node.frame_start() + below.count_ones()) as usize]
             };
             values.push((index, value));
             i += 1;
@@ -2085,7 +2531,7 @@ impl<'a> Engine<'a> {
         let canonical = match self.s.sparse_envs.get(&key) {
             Some(&canonical) => canonical,
             None => {
-                self.s.sparse_bytes += key.1.len() * std::mem::size_of::<(u32, V)>();
+                self.s.sparse_bytes += key.1.capacity() * std::mem::size_of::<(u32, V)>();
                 let canonical = self.prune_sparse(env, &key.1);
                 self.s.sparse_envs.insert(key, canonical);
                 canonical
@@ -2135,17 +2581,15 @@ impl<'a> Engine<'a> {
         mask: u64,
         start: u32,
     ) -> EnvId {
-        let env = EnvId(id(self.s.envs.len()));
+        let env = env_id(self.s.envs.len());
         self.s.envs.push(EnvNode {
             parent,
             value: V(0),
             len,
             subst,
-            frame_start: start,
-            base: env,
-            presence: mask,
+            link: start | ENV_PRUNED,
             pruned: ROOT,
-            pruned_before: ROOT,
+            presence: mask,
         });
         env
     }
@@ -2159,13 +2603,13 @@ impl<'a> Engine<'a> {
             if node.len == 0 {
                 break;
             }
-            if node.frame_start != NONE {
-                if is_dense_frame(node.frame_start) {
+            if node.is_frame() {
+                if node.is_dense() {
                     break;
                 }
                 let width = node.len - self.s.envs[node.parent.0 as usize].len;
                 if width > 64 {
-                    return Err("variable outside its pruned environment".into());
+                    return Err(self.fail_str("variable outside its pruned environment"));
                 }
                 let mask = if width == 64 {
                     u64::MAX
@@ -2173,7 +2617,7 @@ impl<'a> Engine<'a> {
                     (1u64 << width) - 1
                 };
                 if node.presence != mask {
-                    return Err("variable outside its pruned environment".into());
+                    return Err(self.fail_str("variable outside its pruned environment"));
                 }
             }
             env = node.parent;
@@ -2194,14 +2638,14 @@ impl<'a> Engine<'a> {
             hash,
             |id| {
                 let f = &envs[id.0 as usize];
-                let old = f.frame_start as usize;
+                let old = f.frame_start() as usize;
                 f.subst == subst
                     && f.presence == m
                     && values[old..old + captured.len()] == *captured
             },
             |id| {
                 let f = &envs[id.0 as usize];
-                let old = f.frame_start as usize;
+                let old = f.frame_start() as usize;
                 let end = old + f.presence.count_ones() as usize;
                 frame_hash(f.subst, f.presence, &values[old..end])
             },
@@ -2210,17 +2654,15 @@ impl<'a> Engine<'a> {
             Probe::Vacant(slot) => {
                 let start = frame_id(self.s.frame_values.len());
                 self.s.frame_values.extend_from_slice(captured);
-                let f = EnvId(id(self.s.envs.len()));
+                let f = env_id(self.s.envs.len());
                 self.s.envs.push(EnvNode {
                     parent: ROOT,
                     value: V(0),
                     len: 64 - m.leading_zeros(),
                     subst,
-                    frame_start: start,
-                    base: f,
-                    presence: m,
+                    link: start | ENV_PRUNED,
                     pruned: ROOT,
-                    pruned_before: ROOT,
+                    presence: m,
                 });
                 self.s.frame_ids.insert_at(slot, hash, f);
                 f
@@ -2234,47 +2676,58 @@ impl<'a> Engine<'a> {
     fn prune(&mut self, env: EnvId, m: u64) -> Result<EnvId> {
         let node = self.s.envs[env.0 as usize];
         if 64 - m.leading_zeros() > node.len {
-            return Err("loose bound variable".into());
+            return Err(self.fail_str("loose bound variable"));
         }
         let f = if m == 0 {
             self.intern_frame(node.subst, 0, &[])
         } else {
             let m1 = m & (m - 1);
             if m1 == 0 {
-                let v = self.view().lookup(env, m.trailing_zeros())?;
+                let v = self.lookup(env, m.trailing_zeros())?;
                 self.intern_frame(node.subst, m, &[v])
             } else if m1 & (m1 - 1) == 0 {
-                let v0 = self.view().lookup(env, m.trailing_zeros())?;
-                let v1 = self.view().lookup(env, m1.trailing_zeros())?;
+                let v0 = self.lookup(env, m.trailing_zeros())?;
+                let v1 = self.lookup(env, m1.trailing_zeros())?;
                 self.intern_frame(node.subst, m, &[v0, v1])
             } else {
                 let mut stack = [UNUSED; 64];
-                let n = self.collect_values_slice(env, m, &mut stack)?;
+                let n = match self.collect_values_slice(env, m, &mut stack) {
+                    Ok(n) => n,
+                    Err(err) => return Err(self.fail_lookup(err)),
+                };
                 self.intern_frame(node.subst, m, &stack[..n])
             }
         };
-        let node = &mut self.s.envs[env.0 as usize];
-        node.pruned_before = node.pruned;
-        node.pruned = f;
+        let old = self.s.envs[env.0 as usize].pruned;
+        if old != ROOT {
+            let old_mask = self.s.envs[old.0 as usize].presence;
+            self.s.pruned_cache.insert(env, old_mask, old);
+        }
+        self.s.envs[env.0 as usize].pruned = f;
         Ok(f)
     }
 
     /// Collect the values of the variables of `m` in `env` into `out`,
     /// in increasing order, skipping cons-runs directly to their base frame.
-    fn collect_values_slice(&self, env: EnvId, m: u64, out: &mut [V; 64]) -> Result<usize> {
+    fn collect_values_slice(
+        &self,
+        env: EnvId,
+        m: u64,
+        out: &mut [V; 64],
+    ) -> std::result::Result<usize, LookupErr> {
         let envs = &self.s.envs;
         let frame_values = &self.s.frame_values;
         let mut bits = m;
         let mut node = envs[env.0 as usize];
         let mut count = 0usize;
         while bits != 0 {
-            if node.frame_start != NONE {
-                if is_dense_frame(node.frame_start) {
-                    let start = (node.frame_start & !DENSE_FRAME) as usize;
+            if node.is_frame() {
+                if node.is_dense() {
+                    let start = node.frame_start() as usize;
                     while bits != 0 {
                         let idx = bits.trailing_zeros();
                         if idx >= node.len {
-                            return Err("loose bound variable".into());
+                            return Err(LookupErr::LooseBound);
                         }
                         out[count] = frame_values[start + idx as usize];
                         count += 1;
@@ -2282,9 +2735,9 @@ impl<'a> Engine<'a> {
                     }
                     break;
                 }
-                let start = node.frame_start as usize;
+                let start = node.frame_start() as usize;
                 if bits & !node.presence != 0 {
-                    return Err("variable outside its pruned environment".into());
+                    return Err(LookupErr::OutsidePruned);
                 }
                 if bits == node.presence {
                     let n = node.presence.count_ones() as usize;
@@ -2308,11 +2761,12 @@ impl<'a> Engine<'a> {
                 node = envs[node.parent.0 as usize];
                 continue;
             }
-            let run = node.len - envs[node.base.0 as usize].len;
+            let base = node.base_env();
+            let run = node.len - envs[base.0 as usize].len;
             let tz = bits.trailing_zeros();
             if tz >= run {
                 bits >>= run;
-                node = envs[node.base.0 as usize];
+                node = envs[base.0 as usize];
             } else {
                 bits >>= 1;
                 node = envs[node.parent.0 as usize];
@@ -2323,7 +2777,7 @@ impl<'a> Engine<'a> {
 
     /// The root environment of constant `n`'s universe substitution.
     fn subst_root(&mut self, n: Name, levels: List) -> Result<EnvId> {
-        let d = self.view().decl(n)?;
+        let d = self.decl(n)?;
         if self.view().identity_levels(&d.params, levels) {
             return Ok(ROOT);
         }
@@ -2332,17 +2786,15 @@ impl<'a> Engine<'a> {
             return Ok(self.s.substs[s as usize].root);
         }
         let s = id(self.s.substs.len());
-        let root = EnvId(id(self.s.envs.len()));
+        let root = env_id(self.s.envs.len());
         self.s.envs.push(EnvNode {
             parent: root,
             value: V(0),
             len: 0,
             subst: s,
-            frame_start: NONE,
-            base: root,
-            presence: 0,
+            link: root.0,
             pruned: ROOT,
-            pruned_before: ROOT,
+            presence: 0,
         });
         self.s.substs.push(Subst {
             params: d.params.clone().into(),
@@ -2452,7 +2904,7 @@ impl<'a> Engine<'a> {
     fn eval(&mut self, env: EnvId, e: Expr) -> Result<V> {
         let p = self.view().packed(e);
         match p.kind() {
-            PackedKind::Bound => self.view().lookup(env, p.unary()),
+            PackedKind::Bound => self.lookup(env, p.unary()),
             PackedKind::App
             | PackedKind::Lam
             | PackedKind::Pi
@@ -2551,12 +3003,12 @@ impl<'a> Engine<'a> {
         let loose = self.t.scope.loose_from_packed(&p);
         let node = self.s.envs[env.0 as usize];
         if loose > u64::from(node.len) {
-            return Err("loose bound variable".into());
+            return Err(self.fail_str("loose bound variable"));
         }
-        let complete = is_dense_frame(node.frame_start)
-            || (node.frame_start == NONE && {
-                let base = self.s.envs[node.base.0 as usize];
-                base.len == 0 || is_dense_frame(base.frame_start)
+        let complete = node.is_dense()
+            || (node.is_cons() && {
+                let base = self.s.envs[node.base_env().0 as usize];
+                base.len == 0 || base.is_dense()
             });
         if !complete
             || (node.len <= 128 && matches!(p.kind(), PackedKind::Lam | PackedKind::Pi))
@@ -2631,10 +3083,10 @@ impl<'a> Engine<'a> {
     }
 
     fn make_local(&mut self, i: u32) -> Result<V> {
-        let &(ty, value) = self
-            .locals
-            .get(i as usize)
-            .ok_or_else(|| Error::from("unknown free variable"))?;
+        let &(ty, value) = match self.locals.get(i as usize) {
+            Some(entry) => entry,
+            None => return Err(self.fail_str("unknown free variable")),
+        };
         let key = (self.s.context, i, ty, value);
         if let Some(&v) = self.s.local_ids.get(&key) {
             return Ok(v);
@@ -2948,7 +3400,7 @@ impl<'a> Engine<'a> {
             return Err(self.projection_error(s, n, i, "projection of a non-structure value"));
         };
         if let Head::Const(c, _, Class::Constructor) = head
-            && let Kind::Constructor { induct, params, fields } = self.view().decl(c)?.kind
+            && let Kind::Constructor { induct, params, fields } = self.decl(c)?.kind
             && induct == n
             && (i as usize) < fields
             && self.view().spine_len(sp) as usize == add_arity(params, fields)
@@ -2968,7 +3420,7 @@ impl<'a> Engine<'a> {
     /// Whether inductive `n`'s declared result level is positive at every
     /// instantiation of its universe parameters.
     fn never_zero(&mut self, n: Name) -> Result<bool> {
-        match self.view().decl(n)?.kind {
+        match self.decl(n)?.kind {
             Kind::Inductive { result, .. } => Ok(self.t.positive(result)),
             _ => Ok(false),
         }
@@ -3012,7 +3464,7 @@ impl<'a> Engine<'a> {
         match self.view().val(p) {
             Val::Pi(_, env, b) => Ok(Pi::Closure(p, env, b)),
             Val::LamType(..) => Ok(Pi::Value(p)),
-            _ => Err("function type expected".into()),
+            _ => Err(self.fail_str("function type expected")),
         }
     }
 
@@ -3064,11 +3516,11 @@ impl<'a> Engine<'a> {
 
     fn string_parts(&mut self) -> Result<(Name, Name, Name, Name, Name)> {
         Ok((
-            self.view().known(self.known.char_, "Char")?,
-            self.view().known(self.known.list_nil, "List.nil")?,
-            self.view().known(self.known.list_cons, "List.cons")?,
-            self.view().known(self.known.char_of_nat, "Char.ofNat")?,
-            self.view().known(self.known.string_of_list, "String.ofList")?,
+            self.known(self.known.char_, "Char")?,
+            self.known(self.known.list_nil, "List.nil")?,
+            self.known(self.known.list_cons, "List.cons")?,
+            self.known(self.known.char_of_nat, "Char.ofNat")?,
+            self.known(self.known.string_of_list, "String.ofList")?,
         ))
     }
 
@@ -3122,9 +3574,9 @@ impl<'a> Engine<'a> {
     /// The type of a string literal in the canonical package.
     fn string_type(&mut self) -> Result<V> {
         if !self.string_expansion_supported() {
-            return Err("string literal requires the canonical String package".into());
+            return Err(self.fail_str("string literal requires the canonical String package"));
         }
-        let name = self.view().known(self.known.string, "String")?;
+        let name = self.known(self.known.string, "String")?;
         Ok(self.named(name, &[]))
     }
 
@@ -3132,10 +3584,10 @@ impl<'a> Engine<'a> {
     fn nat_constructor(&mut self, v: V) -> Result<V> {
         let n = self.view().nat_value(v).unwrap().clone();
         if n.is_zero() {
-            let zero = self.view().known(self.known.nat_zero, "Nat.zero")?;
+            let zero = self.known(self.known.nat_zero, "Nat.zero")?;
             Ok(self.named(zero, &[]))
         } else {
-            let succ = self.view().known(self.known.nat_succ, "Nat.succ")?;
+            let succ = self.known(self.known.nat_succ, "Nat.succ")?;
             let succ = self.named(succ, &[]);
             let pred = self.nat(n - BigUint::one());
             Ok(self.neutral_apply(succ, pred))
@@ -3295,7 +3747,7 @@ impl<'a> Engine<'a> {
         if let Some(left) = self.probe {
             if left == 0 {
                 self.aborted = true;
-                return Err(Error::Unsupported("argument probe exhausted".into()).into());
+                return Err(self.fail(Error::Unsupported("argument probe exhausted".into())));
             }
             self.probe = Some(left - 1);
         }
@@ -3306,7 +3758,10 @@ impl<'a> Engine<'a> {
     /// cancelled, every heartbeat fails, and so does the check.
     #[inline]
     fn heartbeat(&mut self) -> Result<()> {
-        self.budget.beat().map_err(Into::into)
+        match self.budget.beat() {
+            Ok(()) => Ok(()),
+            Err(error) => Err(self.fail(error)),
+        }
     }
 
     /// One lazy delta step of a definition application `v` in conversion.
@@ -3345,7 +3800,7 @@ impl<'a> Engine<'a> {
         if let Some(&v) = self.s.unfolded.get(&(n, levels)) {
             return Ok(Some(v));
         }
-        let d = self.view().decl(n)?;
+        let d = self.decl(n)?;
         let Kind::Definition { value, .. } = d.kind else {
             return Ok(None);
         };
@@ -3472,9 +3927,9 @@ impl<'a> Engine<'a> {
             Op::Beq | Op::Ble => {
                 let yes = if op == Op::Beq { a == b } else { a <= b };
                 let k = if yes {
-                    self.view().known(self.known.bool_true, "Bool.true")?
+                    self.known(self.known.bool_true, "Bool.true")?
                 } else {
-                    self.view().known(self.known.bool_false, "Bool.false")?
+                    self.known(self.known.bool_false, "Bool.false")?
                 };
                 return Ok(Some(self.named(k, &[])));
             }
@@ -3506,13 +3961,12 @@ impl<'a> Engine<'a> {
             Op::Lor => a | b,
             Op::Xor => a ^ b,
             Op::Pow => {
-                let e = native_count(&b, "Nat.pow")?;
+                let e = self.native_count(&b, "Nat.pow")?;
                 // `a^e` has at most `bytes(a) * e` bytes; `a <= 1` gives 0 or 1.
                 if a > BigUint::one() && e != 0 && numeral_bytes(&a) > NUMERAL_MAX_BYTES / u64::from(e) {
-                    return Err(Error::Unsupported(
+                    return Err(self.fail(Error::Unsupported(
                         "`Nat.pow` result exceeds the maximum numeral size".into(),
-                    )
-                    .into());
+                    )));
                 }
                 a.pow(e)
             }
@@ -3520,12 +3974,11 @@ impl<'a> Engine<'a> {
                 if a.is_zero() {
                     a
                 } else {
-                    let e = native_count(&b, "Nat.shiftLeft")?;
+                    let e = self.native_count(&b, "Nat.shiftLeft")?;
                     if numeral_bytes(&a) + u64::from(e) / 8 + 1 > NUMERAL_MAX_BYTES {
-                        return Err(Error::Unsupported(
+                        return Err(self.fail(Error::Unsupported(
                             "`Nat.shiftLeft` result exceeds the maximum numeral size".into(),
-                        )
-                        .into());
+                        )));
                     }
                     a << e
                 }
@@ -3605,7 +4058,7 @@ impl<'a> Engine<'a> {
     }
 
     fn iota(&mut self, n: Name, levels: List, sp: u32) -> Result<Option<V>> {
-        let d = self.view().decl(n)?;
+        let d = self.decl(n)?;
         let Kind::Recursor {
             params,
             indices,
@@ -3671,7 +4124,7 @@ impl<'a> Engine<'a> {
             induct: ctor_induct,
             params: ctor_params,
             fields,
-        } = self.view().decl(c)?.kind
+        } = self.decl(c)?.kind
         else {
             return Ok(None);
         };
@@ -3705,7 +4158,7 @@ impl<'a> Engine<'a> {
                 self.same_family_instance(actual, expected)?
             };
             if !inhabits {
-                return Err("recursor constructor does not inhabit the major premise".into());
+                return Err(self.fail_str("recursor constructor does not inhabit the major premise"));
             }
         }
         let rhs = match self.s.rules.get(&(n, rule.rhs, levels.0)) {
@@ -3738,7 +4191,7 @@ impl<'a> Engine<'a> {
         if i != induct || (self.view().spine_len(sp) as usize) < params {
             return Ok(None);
         }
-        let Kind::Inductive { ref ctors, .. } = self.view().decl(i)?.kind else {
+        let Kind::Inductive { ref ctors, .. } = self.decl(i)?.kind else {
             return Ok(None);
         };
         let Some(&ctor) = ctors.first() else {
@@ -3811,7 +4264,7 @@ impl<'a> Engine<'a> {
             return Ok(major);
         }
         let is_prop = self.is_prop_type(ty)?;
-        let declaration = self.view().decl(induct)?;
+        let declaration = self.decl(induct)?;
         let Kind::Inductive {
             params,
             ref ctors,
@@ -3831,7 +4284,7 @@ impl<'a> Engine<'a> {
             return Ok(major);
         }
         let ctor = ctors[0];
-        let constructor = self.view().decl(ctor)?;
+        let constructor = self.decl(ctor)?;
         let Kind::Constructor { fields, params: ctor_params, induct: parent } = constructor.kind else {
             return Ok(major);
         };
@@ -3867,7 +4320,7 @@ impl<'a> Engine<'a> {
     fn proof_only_structure(&mut self, induct: Name, ls: List, sp: u32) -> Result<bool> {
         let Kind::Inductive {
             params, ref ctors, ..
-        } = self.view().decl(induct)?.kind
+        } = self.decl(induct)?.kind
         else {
             return Ok(false);
         };
@@ -3907,7 +4360,7 @@ impl<'a> Engine<'a> {
     /// The type of the major premise of recursor (or quotient eliminator) `n`
     /// applied to `prefix`.
     #[cold]
-    fn major_function_expected(&mut self, n: Name, levels: List, args: &[V]) -> Failure {
+    fn major_function_expected(&mut self, n: Name, levels: List, args: &[V]) -> Fail {
         let head = Head::Const(n, levels, self.view().class(n));
         let value = if args.is_empty() {
             self.constant(n, levels)
@@ -4049,7 +4502,7 @@ impl<'a> Engine<'a> {
             }
         };
         if !inhabits {
-            return Err("quotient constructor does not inhabit the major premise".into());
+            return Err(self.fail_str("quotient constructor does not inhabit the major premise"));
         }
         let rep = self.view().args(msp)[2];
         let f = self.view().args(sp)[3];
@@ -4065,9 +4518,15 @@ impl<'a> Engine<'a> {
         if let Some(&v) = self.s.const_types.get(&(n, levels)) {
             return Ok(v);
         }
-        let d = self.view().decl(n)?;
+        let d = self.decl(n)?;
         if d.params.len() != self.view().levels(levels).len() {
-            return Err(crate::error::universe_arity(self.env, n, d.params.len(), self.view().levels(levels).len()).into());
+            let err = crate::error::universe_arity(
+                self.env,
+                n,
+                d.params.len(),
+                self.view().levels(levels).len(),
+            );
+            return Err(self.fail(err));
         }
         let root = self.subst_root(n, levels)?;
         let v = self.eval(root, d.ty)?;
@@ -4090,13 +4549,13 @@ impl<'a> Engine<'a> {
     /// The type of a value, trusting its applications to be well typed.
     fn value_type(&mut self, v: V) -> Result<V> {
         match self.view().val(v) {
-            Val::Unused => Err("an unused argument was used".into()),
+            Val::Unused => Err(self.fail_str("an unused argument was used")),
             Val::Sort(l) => {
                 let l = self.s.u.succ(l);
                 Ok(self.sort(l))
             }
             Val::Nat(_) => {
-                let nat = self.view().known(self.known.nat, "Nat")?;
+                let nat = self.known(self.known.nat, "Nat")?;
                 Ok(self.named(nat, &[]))
             }
             Val::Str(_) => self.string_type(),
@@ -4136,20 +4595,17 @@ impl<'a> Engine<'a> {
             let a = self.s.spine_args[start + position];
             let pi = match self.ty_pi(ty) {
                 Ok(pi) => pi,
-                Err(failure) => {
-                    if let Failure::Error(error) = failure {
-                        if matches!(error.exception(), KernelException::Other(msg) if msg == "function type expected") {
-                            let prefix_args: SmallVec<[V; 8]> =
-                                SmallVec::from_slice(&self.s.spine_args[start..start + position + 1]);
-                            let prefix = self.neutral_apply_slice(h, 0, &prefix_args);
-                            return Err(self.diagnostic(DiagnosticKind::FunExpected {
-                                expr: DiagnosticExpr::Value(prefix),
-                                error,
-                            }));
-                        }
-                        return Err(error.into());
+                Err(Fail) => {
+                    if let Some(error) = self.take_error_if_msg("function type expected") {
+                        let prefix_args: SmallVec<[V; 8]> =
+                            SmallVec::from_slice(&self.s.spine_args[start..start + position + 1]);
+                        let prefix = self.neutral_apply_slice(h, 0, &prefix_args);
+                        return Err(self.diagnostic(DiagnosticKind::FunExpected {
+                            expr: DiagnosticExpr::Value(prefix),
+                            error,
+                        }));
                     }
-                    return Err(failure);
+                    return Err(Fail);
                 }
             };
             if check {
@@ -4184,15 +4640,29 @@ impl<'a> Engine<'a> {
     }
 
     fn check_constant(&mut self, n: Name, levels: List) -> Result<()> {
-        let d = self.view().decl(n)?;
+        let d = self.decl(n)?;
         if d.params.len() != self.view().levels(levels).len() {
-            return Err(crate::error::universe_arity(self.env, n, d.params.len(), self.view().levels(levels).len()).into());
+            let err = crate::error::universe_arity(
+                self.env,
+                n,
+                d.params.len(),
+                self.view().levels(levels).len(),
+            );
+            return Err(self.fail(err));
         }
         if d.unsafe_ && !self.unsafe_ {
-            return Err(format!("invalid declaration, it uses unsafe declaration '{}'", self.view().name(n)).into());
+            let msg = format!(
+                "invalid declaration, it uses unsafe declaration '{}'",
+                self.view().name(n)
+            );
+            return Err(self.fail(msg));
         }
         if d.partial && !self.unsafe_ {
-            return Err(format!("invalid declaration, safe declaration must not contain partial declaration '{}'", self.view().name(n)).into());
+            let msg = format!(
+                "invalid declaration, safe declaration must not contain partial declaration '{}'",
+                self.view().name(n)
+            );
+            return Err(self.fail(msg));
         }
         if self
             .view()
@@ -4202,7 +4672,9 @@ impl<'a> Engine<'a> {
         {
             let level = *self.view().levels(levels).iter()
                 .find(|&&l| !self.s.u.level_allowed(l, &self.params)).unwrap();
-            return Err(crate::error::undefined_universe(self.env, &self.s.u.levels, level, &self.params).into());
+            let err =
+                crate::error::undefined_universe(self.env, &self.s.u.levels, level, &self.params);
+            return Err(self.fail(err));
         }
         Ok(())
     }
@@ -4214,10 +4686,16 @@ impl<'a> Engine<'a> {
             return Ok(t);
         }
         let t = self.guarded(|en| match en.view().val(v) {
-            Val::Unused => Err("an unused argument was used".into()),
+            Val::Unused => Err(en.fail_str("an unused argument was used")),
             Val::Sort(l) => {
                 if !en.s.u.level_allowed(l, &en.params) {
-                    return Err(crate::error::undefined_universe(en.env, &en.s.u.levels, l, &en.params).into());
+                    let err = crate::error::undefined_universe(
+                        en.env,
+                        &en.s.u.levels,
+                        l,
+                        &en.params,
+                    );
+                    return Err(en.fail(err));
                 }
                 en.value_type(v)
             }
@@ -4263,7 +4741,7 @@ impl<'a> Engine<'a> {
     }
 
     #[cold]
-    fn value_type_expected(&mut self, source: V) -> Failure {
+    fn value_type_expected(&mut self, source: V) -> Fail {
         self.diagnostic(DiagnosticKind::TypeExpected {
             expr: DiagnosticExpr::Value(source),
         })
@@ -4272,23 +4750,28 @@ impl<'a> Engine<'a> {
     #[inline]
     fn value_sort_level(&mut self, ty: V, source: V) -> Result<Level> {
         match self.sort_level(ty) {
-            Err(Failure::Error(error)) if matches!(error.exception(), KernelException::Other(msg) if msg == "type expected") => {
-                Err(self.value_type_expected(source))
+            Ok(level) => Ok(level),
+            Err(Fail) => {
+                if self.take_error_if_msg("type expected").is_some() {
+                    return Err(self.value_type_expected(source));
+                }
+                Err(Fail)
             }
-            result => result,
         }
     }
 
     #[inline]
     fn source_sort_level(&mut self, t: V, env: EnvId, source: Expr) -> Result<Level> {
         match self.sort_level(t) {
-            Err(Failure::Error(error)) if matches!(error.exception(), KernelException::Other(text) if text == "type expected") =>
-            {
-                Err(self.diagnostic(DiagnosticKind::TypeExpected {
-                    expr: DiagnosticExpr::Source(env, source),
-                }))
+            Ok(level) => Ok(level),
+            Err(Fail) => {
+                if self.take_error_if_msg("type expected").is_some() {
+                    return Err(self.diagnostic(DiagnosticKind::TypeExpected {
+                        expr: DiagnosticExpr::Source(env, source),
+                    }));
+                }
+                Err(Fail)
             }
-            result => result,
         }
     }
 
@@ -4296,7 +4779,7 @@ impl<'a> Engine<'a> {
         let s = self.whnf(t)?;
         match self.view().val(s) {
             Val::Sort(l) => Ok(l),
-            _ => Err("type expected".into()),
+            _ => Err(self.fail_str("type expected")),
         }
     }
 
@@ -4351,7 +4834,7 @@ impl<'a> Engine<'a> {
     }
 
     #[cold]
-    fn projection_error(&mut self, s: V, n: Name, i: u32, message: &str) -> Failure {
+    fn projection_error(&mut self, s: V, n: Name, i: u32, message: &str) -> Fail {
         self.diagnostic(DiagnosticKind::InvalidProj {
             expr: DiagnosticExpr::Projection(s, n, i),
             error: message.into(),
@@ -4366,21 +4849,21 @@ impl<'a> Engine<'a> {
         if sn != n {
             return Err(self.projection_error(s, n, i, "projection structure name mismatch"));
         }
-        let d = self.view().decl(n)?;
+        let d = self.decl(n)?;
         if check {
             if d.unsafe_ && !self.unsafe_ {
-                return Err(format!(
+                let msg = format!(
                     "invalid declaration, it uses unsafe declaration '{}'",
                     self.view().name(n)
-                )
-                .into());
+                );
+                return Err(self.fail(msg));
             }
             if d.partial && !self.unsafe_ {
-                return Err(format!(
+                let msg = format!(
                     "invalid declaration, safe declaration must not contain partial declaration '{}'",
                     self.view().name(n)
-                )
-                .into());
+                );
+                return Err(self.fail(msg));
             }
         }
         let Kind::Inductive {
@@ -4472,7 +4955,7 @@ impl<'a> Engine<'a> {
         match p.kind() {
             PackedKind::Bound => {
                 let i = p.unary();
-                let v = self.view().lookup(env, i)?;
+                let v = self.lookup(env, i)?;
                 if check {
                     if let Val::Neutral(Head::Var(_, ty), 0) = self.view().val(v) {
                         return Ok(ty);
@@ -4492,7 +4975,13 @@ impl<'a> Engine<'a> {
                 let l = self.import_level(l);
                 let l = self.subst_level(env, l);
                 if check && !self.s.u.level_allowed(l, &self.params) {
-                    return Err(crate::error::undefined_universe(self.env, &self.s.u.levels, l, &self.params).into());
+                    let err = crate::error::undefined_universe(
+                        self.env,
+                        &self.s.u.levels,
+                        l,
+                        &self.params,
+                    );
+                    return Err(self.fail(err));
                 }
                 let l = self.s.u.succ(l);
                 Ok(self.sort(l))
@@ -4524,7 +5013,7 @@ impl<'a> Engine<'a> {
                 Ok(t)
             }
             PackedKind::Nat => {
-                let nat = self.view().known(self.known.nat, "Nat")?;
+                let nat = self.known(self.known.nat, "Nat")?;
                 Ok(self.named(nat, &[]))
             }
             PackedKind::Str => self.string_type(),
@@ -4580,10 +5069,7 @@ impl<'a> Engine<'a> {
                 // Lean's type checker descends through the function of each application. The
                 // engine peels that spine iteratively, so charge its depth before checking it.
                 if self.depth.saturating_add(u32::try_from(args.len()).unwrap_or(u32::MAX)) > self.depth_limit {
-                    return Err(Error::Unsupported(crate::error::Diagnostic::resource(
-                        KernelException::DeepRecursion,
-                        "recursion depth limit exceeded",
-                    )).into());
+                    return Err(self.fail_depth_limit());
                 }
                 let mut head_env = env;
                 let mut args_len = args.len();
@@ -4618,12 +5104,13 @@ impl<'a> Engine<'a> {
                     let dt = self.infer(true, env, dom)?;
                     self.source_sort_level(dt, env, dom)?;
                     let dv = self.eval(env, dom)?;
-                    let bt = self
-                        .under(dv, |en, x| {
-                            let inner = en.extend(env, x);
-                            en.infer(true, inner, body)
-                        })
-                        .map_err(|failure| diagnostic::source_binder(failure, head))?;
+                    let bt = match self.under(dv, |en, x| {
+                        let inner = en.extend(env, x);
+                        en.infer(true, inner, body)
+                    }) {
+                        Ok(bt) => bt,
+                        Err(Fail) => return Err(self.source_binder(head)),
+                    };
                     let a = args[0];
                     let previous = self.eager;
                     self.eager |= self.view().is_eager_argument(a);
@@ -4660,21 +5147,22 @@ impl<'a> Engine<'a> {
                 for (position, &a) in args.iter().rev().enumerate() {
                     let pi = match self.ty_pi(t) {
                         Ok(pi) => pi,
-                        Err(Failure::Error(error)) if matches!(error.exception(), KernelException::Other(msg) if msg == "function type expected") =>
-                        {
-                            let mut function = e;
-                            for _ in 0..args.len() - position - 1 {
-                                let fp = self.view().packed(function);
-                                if fp.kind() == PackedKind::App {
-                                    function = fp.binary().0;
+                        Err(Fail) => {
+                            if self.take_error_if_msg("function type expected").is_some() {
+                                let mut function = e;
+                                for _ in 0..args.len() - position - 1 {
+                                    let fp = self.view().packed(function);
+                                    if fp.kind() == PackedKind::App {
+                                        function = fp.binary().0;
+                                    }
                                 }
+                                return Err(self.diagnostic(DiagnosticKind::FunExpected {
+                                    expr: DiagnosticExpr::Source(env, function),
+                                    error: "function type expected".into(),
+                                }));
                             }
-                            return Err(self.diagnostic(DiagnosticKind::FunExpected {
-                                expr: DiagnosticExpr::Source(env, function),
-                                error: "function type expected".into(),
-                            }));
+                            return Err(Fail);
                         }
-                        Err(error) => return Err(error),
                     };
                     if check {
                         let dom = self.pi_domain(pi)?;
@@ -4701,7 +5189,9 @@ impl<'a> Engine<'a> {
                         let inner = en.extend(env, x);
                         en.infer(true, inner, body)
                     });
-                    result.map_err(|failure| diagnostic::source_binder(failure, e))?;
+                    if result.is_err() {
+                        return Err(self.source_binder(e));
+                    }
                 }
                 Ok(self.push(Val::LamType(dv, env, body)))
             }
@@ -4710,12 +5200,14 @@ impl<'a> Engine<'a> {
                 let dt = self.infer(check, env, dom)?;
                 let l1 = self.source_sort_level(dt, env, dom)?;
                 let dv = self.eval(env, dom)?;
-                let result = self.under(dv, |en, x| {
+                let l2 = match self.under(dv, |en, x| {
                     let inner = en.extend(env, x);
                     let bt = en.infer(check, inner, body)?;
                     en.source_sort_level(bt, inner, body)
-                });
-                let l2 = result.map_err(|failure| diagnostic::source_binder(failure, e))?;
+                }) {
+                    Ok(l2) => l2,
+                    Err(Fail) => return Err(self.source_binder(e)),
+                };
                 let l = self.s.u.imax(l1, l2);
                 Ok(self.sort(l))
             }
@@ -4745,18 +5237,11 @@ impl<'a> Engine<'a> {
                 let st = self.infer(check, env, s)?;
                 let sv = self.eval(env, s)?;
                 match self.projection_type(sv, st, n, i, check) {
-                    Err(Failure::Diagnostic(diagnostic))
-                        if matches!(diagnostic.kind, DiagnosticKind::InvalidProj { .. }) =>
-                    {
-                        let DiagnosticKind::InvalidProj { error, .. } = diagnostic.kind else {
-                            unreachable!();
-                        };
-                        Err(self.diagnostic(DiagnosticKind::InvalidProj {
-                            expr: DiagnosticExpr::Source(env, e),
-                            error,
-                        }))
+                    Ok(v) => Ok(v),
+                    Err(Fail) => {
+                        self.replace_invalid_proj(env, e);
+                        Err(Fail)
                     }
-                    result => result,
                 }
             }
             _ => unreachable!("infer_compound of a leaf"),
@@ -4867,7 +5352,10 @@ impl<'a> Engine<'a> {
         if md == ALL_VARIABLES || mb == ALL_VARIABLES {
             return Ok(false);
         }
-        self.view().env_agree(e1, e2, md | (mb >> 1))
+        match self.view().env_agree(e1, e2, md | (mb >> 1)) {
+            Ok(yes) => Ok(yes),
+            Err(err) => Err(self.fail_lookup(err)),
+        }
     }
 
     fn conv_step(&mut self, x: V, y: V) -> Result<Step> {
@@ -5160,6 +5648,7 @@ impl<'a> Engine<'a> {
             let r = self.conv(a, b);
             self.probe = None;
             if std::mem::take(&mut self.aborted) {
+                self.failure = None;
                 decided = false;
                 continue;
             }
@@ -5347,8 +5836,11 @@ impl<'a> Engine<'a> {
         }
         let sig = match self.declared_signature(n) {
             Ok(sig) => sig,
-            Err(error) if self.aborted || self.budget.spent() => return Err(error),
-            Err(_) => Signature::default(),
+            Err(Fail) if self.aborted || self.budget.spent() => return Err(Fail),
+            Err(Fail) => {
+                self.failure = None;
+                Signature::default()
+            }
         };
         let sig = Signature {
             absent: self.absent_arguments(n),
@@ -5361,7 +5853,8 @@ impl<'a> Engine<'a> {
     /// The signature computed from constant `n`'s type at its own universe
     /// parameters.
     fn declared_signature(&mut self, n: Name) -> Result<Signature> {
-        let levels = self.s.u.param_levels(&self.view().decl(n)?.params);
+        let params = &self.decl(n)?.params;
+        let levels = self.s.u.param_levels(params);
         let l = self.list(&levels);
         let t = self.const_type(n, l)?;
         self.telescope_signature(t, 0)
@@ -5371,7 +5864,7 @@ impl<'a> Engine<'a> {
     /// them, and the rest of its type after them never mention. The
     /// definition must be one `definition` unfolds.
     fn absent_arguments(&mut self, n: Name) -> u64 {
-        let Ok(d) = self.view().decl(n) else {
+        let Some(d) = self.view().decl(n) else {
             return 0;
         };
         let Kind::Definition { value, .. } = d.kind else {
@@ -5447,11 +5940,7 @@ impl<'a> Engine<'a> {
                     return Ok(true);
                 }
                 if self.depth + (self.d - saved_d) >= self.depth_limit {
-                    return Err(Error::Unsupported(crate::error::Diagnostic::resource(
-                        KernelException::DeepRecursion,
-                        "recursion depth limit exceeded",
-                    ))
-                    .into());
+                    return Err(self.fail_depth_limit());
                 }
                 let dx = self.lam_domain(x)?;
                 let dy = self.lam_domain(y)?;
@@ -5496,11 +5985,7 @@ impl<'a> Engine<'a> {
                     return Ok(true);
                 }
                 if self.depth + (self.d - saved_d) >= self.depth_limit {
-                    return Err(Error::Unsupported(crate::error::Diagnostic::resource(
-                        KernelException::DeepRecursion,
-                        "recursion depth limit exceeded",
-                    ))
-                    .into());
+                    return Err(self.fail_depth_limit());
                 }
                 let dx = self.lam_domain(x)?;
                 let dy = self.lam_domain(y)?;
@@ -5568,7 +6053,7 @@ impl<'a> Engine<'a> {
             induct,
             params,
             fields,
-        } = self.view().decl(c)?.kind
+        } = self.decl(c)?.kind
         else {
             return Ok(false);
         };
@@ -5604,7 +6089,7 @@ impl<'a> Engine<'a> {
         if !self.view().nonrec_structure(i) {
             return Ok(false);
         }
-        let Kind::Inductive { params, ref ctors, .. } = self.view().decl(i)?.kind else {
+        let Kind::Inductive { params, ref ctors, .. } = self.decl(i)?.kind else {
             return Ok(false);
         };
         // The structure type is applied to exactly its parameters.
@@ -5612,7 +6097,7 @@ impl<'a> Engine<'a> {
             return Ok(false);
         }
         if !matches!(
-            self.view().decl(ctors[0])?.kind,
+            self.decl(ctors[0])?.kind,
             Kind::Constructor { fields: 0, .. }
         ) {
             return Ok(false);
@@ -5626,7 +6111,7 @@ impl<'a> Engine<'a> {
     /// The term a value denotes at the current binder depth.
     fn quote(&mut self, v: V) -> Result<Expr> {
         self.guarded(|en| match en.view().val(v) {
-            Val::Unused => Err("an unused argument was used".into()),
+            Val::Unused => Err(en.fail_str("an unused argument was used")),
             Val::Sort(l) => {
                 let l = en.export_level(l);
                 Ok(en.t.node(Node::Sort(l)))
@@ -5642,7 +6127,7 @@ impl<'a> Engine<'a> {
                 en.d -= 1;
                 let be = match result {
                     Ok(body) => body,
-                    Err(failure) => return Err(en.binder_failure(failure, dom)),
+                    Err(Fail) => return Err(en.binder_failure(dom)),
                 };
                 Ok(en.t.node(if matches!(en.view().val(v), Val::Lam(..)) {
                     Node::Lam(de, be)
@@ -5654,7 +6139,7 @@ impl<'a> Engine<'a> {
                 let mut e = match h {
                     Head::Var(level, _) => {
                         if level >= en.d {
-                            return Err("read-back of a variable out of scope".into());
+                            return Err(en.fail_str("read-back of a variable out of scope"));
                         }
                         en.t.node(Node::Bound(en.d - 1 - level))
                     }
@@ -5713,11 +6198,7 @@ impl<'a> Engine<'a> {
             }
             let (dom, body) = p.binary();
             if self.depth + (self.d - saved_d) >= self.depth_limit {
-                return Err(Error::Unsupported(crate::error::Diagnostic::resource(
-                    KernelException::DeepRecursion,
-                    "recursion depth limit exceeded",
-                ))
-                .into());
+                return Err(self.fail_depth_limit());
             }
             let dt = self.infer(true, env, dom)?;
             let l1 = self.source_sort_level(dt, env, dom)?;
@@ -5764,11 +6245,21 @@ impl<'a> Engine<'a> {
                 self.s.infer.insert(pack(ROOT.0, ty), (sort, scope));
                 Ok(l)
             }
-            Err(Failure::Error(Error::Unsupported(d))) => Err(Failure::Error(Error::Unsupported(d))),
-            Err(err) => {
+            Err(Fail) => {
+                let err = self.take_failure();
+                if matches!(err, Failure::Error(Error::Unsupported(_))) {
+                    self.failure = Some(err);
+                    return Err(Fail);
+                }
                 // Re-run recursively on error for exact structured diagnostic binders.
                 let tt = self.infer(true, ROOT, ty)?;
-                self.sort_level(tt).or(Err(err))
+                match self.sort_level(tt) {
+                    Ok(l) => Ok(l),
+                    Err(Fail) => {
+                        self.failure = Some(err);
+                        Err(Fail)
+                    }
+                }
             }
         }
     }
@@ -5807,11 +6298,7 @@ impl<'a> Engine<'a> {
                     (a, body, b, tb)
                 };
                 if self.depth + (self.d - saved_d) >= self.depth_limit {
-                    return Err(Error::Unsupported(crate::error::Diagnostic::resource(
-                        KernelException::DeepRecursion,
-                        "recursion depth limit exceeded",
-                    ))
-                    .into());
+                    return Err(self.fail_depth_limit());
                 }
                 if !all_same || a != b {
                     let dt = self.infer(true, env, a)?;
@@ -6418,6 +6905,46 @@ mod tests {
     }
 
     #[test]
+    fn store_size_counts_capacity_of_every_table() {
+        let mut store = Store::default();
+        let default_size = store.size();
+        // Reserving capacity without pushing entries must grow `size()`.
+        let before_cap = store.vals.capacity();
+        store.vals.reserve(512);
+        let after_vals = store.size();
+        assert_eq!(
+            after_vals - default_size,
+            (store.vals.capacity() - before_cap) * std::mem::size_of::<Slot>(),
+        );
+        // Every previously-omitted table must contribute its allocated capacity.
+        let mut prev = after_vals;
+        let checks: [(&str, fn(&mut Store)); 14] = [
+            ("u", |s| { for i in 1..=64 { s.u.level(crate::term::Univ::Param(i)); } }),
+            ("level_eqs", |s| { s.level_eqs.reserve(64); }),
+            ("imported", |s| { s.imported.insert(1, 1); }),
+            ("list1", |s| { s.list1.insert(1, List(1)); }),
+            ("list2", |s| { s.list2.insert(1, List(1)); }),
+            ("heads", |s| { s.heads.insert(1, V(1)); }),
+            ("vars", |s| { s.vars.insert(1, V(1)); }),
+            ("insts", |s| { s.insts.insert(1, V(1)); }),
+            ("sorts", |s| { s.sorts.insert(1, V(1)); }),
+            ("subst_ids", |s| { s.subst_ids.insert(1, 1); }),
+            ("subst_levels", |s| { s.subst_levels.insert(1, 1); }),
+            ("subst_lists", |s| { s.subst_lists.insert(1, List(1)); }),
+            ("const_lists", |s| { s.const_lists.insert(1, List(1)); }),
+            ("const_subst_lists", |s| { s.const_subst_lists.insert(1, List(1)); }),
+        ];
+        for (name, grow) in checks {
+            grow(&mut store);
+            let now = store.size();
+            assert!(now > prev, "growing `{name}` did not increase Store::size() ({prev} -> {now})");
+            prev = now;
+        }
+        store.release_values();
+        assert_eq!(store.size(), default_size);
+    }
+
+    #[test]
     fn closedness_cache_tracks_immutable_graphs_and_is_cleared_with_values() {
         let environment = Environment::new();
         let mut engine = Engine::new(
@@ -6531,9 +7058,10 @@ mod tests {
         assert_ne!(value, engine.eval(different, term).ok().unwrap());
         assert!(engine.key_env(ROOT, term).is_err());
         assert!(engine.s.sparse_keys.get(pack(ROOT.0, term)).is_none());
-        let other_root = EnvId(id(engine.s.envs.len()));
+        let other_root = env_id(engine.s.envs.len());
         let mut root = engine.s.envs[ROOT.0 as usize];
         root.parent = other_root;
+        root.link = other_root.0;
         root.subst = 0;
         engine.s.envs.push(root);
         engine.s.substs.push(Subst {
@@ -6665,7 +7193,9 @@ mod tests {
         let before = engine.s.size();
         engine.key_env(env, term).ok().unwrap();
         assert!(engine.s.size() >= before + engine.s.sparse_bytes);
-        assert_eq!(engine.s.sparse_bytes, 4 + 8);
+        let expected_sparse_bytes = engine.s.exact_vars[&term].capacity() * std::mem::size_of::<u32>()
+            + std::mem::size_of::<(u32, V)>();
+        assert_eq!(engine.s.sparse_bytes, expected_sparse_bytes);
         assert!(!engine.s.exact_vars.is_empty());
         assert!(!engine.s.sparse_envs.is_empty());
         assert_ne!(engine.s.sparse_keys.len(), 0);
@@ -7033,12 +7563,12 @@ mod tests {
             vals.push(v);
             e = en.extend(e, v);
         }
-        // Depth 140 collapsed at 64 and 128 into DENSE_FRAMEs.
+        // Depth 140 collapsed at 64 and 128 into dense frames.
         let mut dense_64 = ROOT;
         for &v in &vals[..64] {
             dense_64 = en.extend(dense_64, v);
         }
-        assert!(is_dense_frame(en.s.envs[dense_64.0 as usize].frame_start));
+        assert!(en.s.envs[dense_64.0 as usize].is_dense());
         for i in 0..140u32 {
             let expected = vals[(139 - i) as usize];
             assert_eq!(en.view().lookup(e, i).ok(), Some(expected));
@@ -7088,6 +7618,45 @@ mod tests {
             Ok(en.closed(lam))
         });
         assert_eq!(rigid_closed.ok(), Some(false));
+    }
+
+    #[test]
+    fn pruned_cache_handles_multiple_masks_and_invalidation() {
+        let mut t = Terms::new();
+        let env_map = Environment::new();
+        let prop = t.node(Node::Sort(0));
+        t.freeze();
+        let mut en = Engine::new(t, None, &env_map, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut e = ROOT;
+        let mut lv = 0;
+        for _ in 0..5u32 {
+            let v = en.sort(lv);
+            lv = en.s.u.succ(lv);
+            e = en.extend(e, v);
+        }
+        let m1 = 1u64 << 0;
+        let m2 = 1u64 << 1;
+        let m3 = (1u64 << 0) | (1u64 << 2);
+        let p1 = en.masked_key(e, m1).ok().unwrap();
+        let p2 = en.masked_key(e, m2).ok().unwrap();
+        let p3 = en.masked_key(e, m3).ok().unwrap();
+        assert_eq!(en.s.pruned_cache.get(e, m1, &en.s.envs), Some(p1));
+        assert_eq!(en.s.pruned_cache.get(e, m2, &en.s.envs), Some(p2));
+        assert_eq!(en.masked_key(e, m1).ok(), Some(p1));
+        assert_eq!(en.masked_key(e, m2).ok(), Some(p2));
+        assert_eq!(en.masked_key(e, m3).ok(), Some(p3));
+        let pv = en.eval(ROOT, prop).ok().unwrap();
+        let cp = reduction::ReductionCheckpoint::new(&en);
+        let m4 = (1u64 << 1) | (1u64 << 3);
+        let _ = en.masked_key(e, m4).ok().unwrap();
+        cp.restore(&mut en, pv, pv);
+        assert_eq!(en.s.pruned_cache.get(e, m1, &en.s.envs), None);
+        assert_eq!(en.s.pruned_cache.get(e, m4, &en.s.envs), None);
+        let _ = en.masked_key(e, m1).ok().unwrap();
+        let _ = en.masked_key(e, m2).ok().unwrap();
+        assert!(en.s.pruned_cache.get(e, m1, &en.s.envs).is_some());
+        en.s.clear();
+        assert_eq!(en.s.pruned_cache.get(e, m1, &en.s.envs), None);
     }
 
     #[test]
@@ -7551,5 +8120,14 @@ mod tests {
                 assert_eq!(res.is_ok(), eng_unsafe);
             }
         }
+    }
+
+    #[test]
+    fn nbe_result_stays_compact() {
+        assert_eq!(std::mem::size_of::<Fail>(), 0);
+        assert_eq!(std::mem::size_of::<Result<V>>(), 8);
+        assert_eq!(std::mem::size_of::<Result<EnvId>>(), 8);
+        assert_eq!(std::mem::size_of::<Result<bool>>(), 1);
+        assert_eq!(std::mem::size_of::<Result<()>>(), 1);
     }
 }

@@ -106,6 +106,10 @@ enum Form {
     RefTake,
     /// `ST.Prim.Ref.put` into a cell of the current cell context, which takes the value as it is.
     RefPut,
+    /// `ST.Prim.Ref.swap` on a cell of the current cell context, returning its previous value.
+    RefSwap,
+    /// `Lean.Expr.eqv` / `Lean.Expr.equal`: pointer equality and non-external hash inequality inline.
+    ExprEqv,
     /// `ByteArray.size` and, with `string`, `String.utf8ByteSize`.
     BytesSize { string: bool },
     /// `ByteArray.get` (`usize`: `ByteArray.uget`) and, with `string`, `String.getUTF8Byte`: the byte at an index
@@ -113,6 +117,7 @@ enum Form {
     ByteGet { string: bool, usize: bool },
     Push,
     Set { usize: bool },
+    ArraySwap,
     GetD { owned: bool },
     /// `UIntN.ofNat` of a small number.
     OfNat(u8),
@@ -130,13 +135,14 @@ impl Form {
             return Some(format!("H:{bi:?}"));
         }
         Some(match self {
-            Form::Bi(Bi::ArraySize | Bi::ArrayUSize | Bi::Get { .. }) | Form::PtrAddr | Form::NameEq | Form::StrEq
+            Form::Bi(Bi::ArraySize | Bi::ArrayUSize | Bi::Get { .. }) | Form::PtrAddr | Form::NameEq | Form::ExprEqv | Form::StrEq
             | Form::StrNext | Form::StrGet | Form::StrAtEnd | Form::RefGet | Form::RefTake | Form::GetD { .. }
             | Form::BytesSize { .. } | Form::ByteGet { string: false, .. } => "B",
             Form::ByteGet { string: true, .. } => "bo-",
             Form::Push => "-oo",
-            Form::RefPut => "--bo-",
+            Form::RefPut | Form::RefSwap => "--bo-",
             Form::Set { .. } => "-o-o",
+            Form::ArraySwap => "-o--",
             _ => return None,
         }.to_string())
     }
@@ -148,6 +154,7 @@ impl Form {
 fn inline_form(name: &str, nargs: usize) -> Option<Form> {
     match name {
         "String.decEq" if nargs == 2 => return Some(Form::StrEq),
+        "Lean.Expr.eqv" | "Lean.Expr.equal" if nargs == 2 => return Some(Form::ExprEqv),
         "String.Pos.Raw.next" | "String.Internal.next" if nargs == 2 => return Some(Form::StrNext),
         "String.Pos.Raw.next'" | "String.Pos.next" if nargs == 3 => return Some(Form::StrNext),
         "String.Pos.Raw.get" | "String.Internal.get" if nargs == 2 => return Some(Form::StrGet),
@@ -166,7 +173,7 @@ fn inline_form(name: &str, nargs: usize) -> Option<Form> {
     }
     let bi = builtin(name)?;
     Some(match bi {
-        Bi::NatAdd | Bi::NatSub | Bi::NatMul | Bi::NatDiv | Bi::NatMod | Bi::NatEq | Bi::NatLt | Bi::NatLe if nargs == 2 => Form::Bi(bi),
+        Bi::NatAdd | Bi::NatSub | Bi::NatMul | Bi::NatDiv | Bi::NatMod | Bi::NatLand | Bi::NatLor | Bi::NatXor | Bi::NatShr | Bi::NatEq | Bi::NatLt | Bi::NatLe if nargs == 2 => Form::Bi(bi),
         Bi::Add(_) | Bi::Sub(_) | Bi::Mul(_) | Bi::Land(_) | Bi::Lor(_) | Bi::Xor(_) | Bi::Shl(_) | Bi::Shr(_)
         | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) if nargs == 2 => Form::Bi(bi),
         Bi::ToNat(_) | Bi::Trunc(_) if nargs == 1 => Form::Bi(bi),
@@ -177,8 +184,10 @@ fn inline_form(name: &str, nargs: usize) -> Option<Form> {
         Bi::RefGet if nargs == 4 => Form::RefGet,
         Bi::RefTake if nargs == 4 => Form::RefTake,
         Bi::RefPut if nargs == 5 => Form::RefPut,
+        Bi::RefSwap if nargs == 5 => Form::RefSwap,
         Bi::Push if nargs == 3 => Form::Push,
         Bi::Set { usize } if nargs >= 4 => Form::Set { usize },
+        Bi::Swap if nargs >= 4 => Form::ArraySwap,
         Bi::GetD { owned } if nargs == 4 => Form::GetD { owned },
         Bi::MixHash if nargs == 2 => Form::MixHash,
         Bi::ExprData if nargs == 1 => Form::Host(bi),
@@ -798,6 +807,23 @@ impl Fun<'_> {
                         self.line(&format!("{r} = select i1 {z}, i64 {}, i64 {q}", if bi == Bi::NatDiv { "0".to_string() } else { x.clone() }));
                         self.bx(&r)
                     }
+                    Bi::NatLand | Bi::NatLor | Bi::NatXor => {
+                        let op = match bi { Bi::NatLand => "and", Bi::NatLor => "or", _ => "xor" };
+                        let r = self.t();
+                        self.line(&format!("{r} = {op} i64 {x}, {y}"));
+                        self.bx(&r)
+                    }
+                    Bi::NatShr => {
+                        let big = self.t();
+                        self.line(&format!("{big} = icmp uge i64 {y}, 63"));
+                        let cy = self.t();
+                        self.line(&format!("{cy} = select i1 {big}, i64 0, i64 {y}"));
+                        let sh = self.t();
+                        self.line(&format!("{sh} = lshr i64 {x}, {cy}"));
+                        let r = self.t();
+                        self.line(&format!("{r} = select i1 {big}, i64 0, i64 {sh}"));
+                        self.bx(&r)
+                    }
                     Bi::NatAdd | Bi::NatMul => {
                         let r = self.t();
                         let o = self.t();
@@ -1003,6 +1029,40 @@ impl Fun<'_> {
                 self.line(&format!("{v} = phi i64 [ 1, %{entry} ], [ 0, %{objects} ], [ 0, %{hashes} ], [ {r}, %{call_end} ]"));
                 return v;
             }
+            Form::ExprEqv => {
+                // Identical pointer => true; two non-external expressions with unequal 32-bit hashes => false.
+                let (a, b) = (&vs[0], &vs[1]);
+                let (check_ext, hashes, call, done) = (self.l(), self.l(), self.l(), self.l());
+                let entry = self.cur();
+                let same = self.t();
+                self.line(&format!("{same} = icmp eq i64 {a}, {b}"));
+                self.line(&format!("br i1 {same}, label %{done}, label %{check_ext}"));
+                self.begin(&check_ext);
+                let ea = self.is_external(a);
+                let eb = self.is_external(b);
+                let either_ext = self.t();
+                self.line(&format!("{either_ext} = or i1 {ea}, {eb}"));
+                self.line(&format!("br i1 {either_ext}, label %{call}, label %{hashes}"));
+                self.begin(&hashes);
+                let da = self.expr_data(a);
+                let db = self.expr_data(b);
+                let ha = self.t();
+                let hb = self.t();
+                self.line(&format!("{ha} = trunc i64 {da} to i32"));
+                self.line(&format!("{hb} = trunc i64 {db} to i32"));
+                let equal = self.t();
+                self.line(&format!("{equal} = icmp eq i32 {ha}, {hb}"));
+                let hashes_end = self.cur();
+                self.line(&format!("br i1 {equal}, label %{call}, label %{done}"));
+                self.begin(&call);
+                let r = self.call_slot(k, vs, false);
+                let call_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                let v = self.t();
+                self.line(&format!("{v} = phi i64 [ 1, %{entry} ], [ 0, %{hashes_end} ], [ {r}, %{call_end} ]"));
+                return v;
+            }
             Form::MixHash => {
                 // `lean_uint64_mix_hash`.
                 let m = 0xc6a4a7935bd1e995u64;
@@ -1074,7 +1134,30 @@ impl Fun<'_> {
                 self.line(&format!("{local} = icmp sgt i32 {rc}, 0"));
                 local
             }
-            Form::RefPut => {
+            Form::ArraySwap => {
+                let both_sc = self.t();
+                self.line(&format!("{both_sc} = and i64 {}, {}", vs[2], vs[3]));
+                let sc = self.is_scalar(&both_sc);
+                let ok = self.l();
+                self.line(&format!("br i1 {sc}, label %{ok}, label %{slow}"));
+                self.begin(&ok);
+                let i = self.unbx(&vs[2]);
+                let j = self.unbx(&vs[3]);
+                let rc = self.load_rc(&vs[1]);
+                let e = self.t();
+                self.line(&format!("{e} = icmp eq i32 {rc}, 1"));
+                let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
+                let inbi = self.t();
+                self.line(&format!("{inbi} = icmp ult i64 {i}, {n}"));
+                let inbj = self.t();
+                self.line(&format!("{inbj} = icmp ult i64 {j}, {n}"));
+                let inb = self.t();
+                self.line(&format!("{inb} = and i1 {inbi}, {inbj}"));
+                let c = self.t();
+                self.line(&format!("{c} = and i1 {e}, {inb}"));
+                c
+            }
+            Form::RefPut | Form::RefSwap => {
                 // A cell of this thread with a context word, then that word against the host's current context.
                 let rc = self.load_rc(&vs[2]);
                 let local = self.t();
@@ -1149,6 +1232,26 @@ impl Fun<'_> {
                 self.line(&format!("store i64 {}, ptr {p}", vs[3]));
                 vs[1].clone()
             }
+            Form::ArraySwap => {
+                let i = self.unbx(&vs[2]);
+                let j = self.unbx(&vs[3]);
+                let offi = self.t();
+                let offj = self.t();
+                self.line(&format!("{offi} = shl i64 {i}, 3"));
+                self.line(&format!("{offj} = shl i64 {j}, 3"));
+                let base = self.at(&vs[1], layout::ARRAY_DATA);
+                let pi = self.t();
+                let pj = self.t();
+                self.line(&format!("{pi} = getelementptr i8, ptr {base}, i64 {offi}"));
+                self.line(&format!("{pj} = getelementptr i8, ptr {base}, i64 {offj}"));
+                let vi = self.t();
+                let vj = self.t();
+                self.line(&format!("{vi} = load i64, ptr {pi}"));
+                self.line(&format!("{vj} = load i64, ptr {pj}"));
+                self.line(&format!("store i64 {vj}, ptr {pi}"));
+                self.line(&format!("store i64 {vi}, ptr {pj}"));
+                vs[1].clone()
+            }
             Form::RefPut => {
                 let p = self.at(&vs[2], layout::CELL_VALUE);
                 let old = self.t();
@@ -1164,6 +1267,13 @@ impl Fun<'_> {
                 self.line(&format!("br label %{after}"));
                 self.begin(&after);
                 "1".to_string()
+            }
+            Form::RefSwap => {
+                let p = self.at(&vs[2], layout::CELL_VALUE);
+                let old = self.t();
+                self.line(&format!("{old} = load i64, ptr {p}"));
+                self.line(&format!("store i64 {}, ptr {p}", vs[3]));
+                old
             }
             Form::RefGet | Form::RefTake => {
                 let p = self.at(&vs[2], layout::CELL_VALUE);
@@ -1332,7 +1442,15 @@ impl Fun<'_> {
         self.line(&format!("br label %{done}"));
         self.begin(&slow);
         // The host's applications of external objects, without the slot's call.
-        let s = if bi == Bi::ExprApp { helper_ctx(self, EXPR_APP, &vs[0], &vs[1]) } else { self.call_slot(k, vs, false) };
+        let s = if bi == Bi::ExprApp {
+            helper_ctx(self, EXPR_APP, &vs[0], &vs[1])
+        } else {
+            let f = self.rt_fn(EXT_SPROJ);
+            let r = self.t();
+            self.line(&format!("{r} = call i64 {f}(ptr %ctx, i64 {}, i64 0, i64 0)", vs[0]));
+            self.check();
+            r
+        };
         let slow_end = self.cur();
         self.line(&format!("br label %{done}"));
         self.begin(&done);

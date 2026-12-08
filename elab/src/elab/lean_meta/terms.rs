@@ -68,27 +68,82 @@ const LET: usize = 8;
 const MDATA: usize = 10;
 const PROJ: usize = 11;
 
+/// Standard Lean core predicates passed to `Expr.findImpl?`, matched by closure function ID.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FindPred {
+    IsMData,
+    IsProj,
+    IsLet,
+    IsDepLet,
+    IsPreMatchCond,
+    IsSimpMatchDiscrsOnly,
+    IsBinderNameHint,
+    IsEtaReducible,
+}
+
 /// The Lean functions the term primitives call, resolved and checked against their declarations at load.
 pub(super) struct Fns {
     transform_visit: transform::Visit,
     sharing: sharing::Functions,
     mark: mark::Constants,
     classify: classify::Functions,
+    find_preds: FxHashMap<u32, FindPred>,
 }
 
 impl Fns {
     pub(super) fn resolve<C: Core>(rt: &mut Rt<H<C>>) -> Fns {
-        fn typed<C: Core, A: lean_rt::typed::Args, T: lean_rt::typed::Param>(rt: &mut Rt<H<C>>, n: &str) -> Fun<A, T> {
-            let f = super::fun(rt, n);
-            rt.typed_fn(f)
-        }
+        let mut find_preds = FxHashMap::default();
+        let mut reg = |names: &[&str], pred: FindPred, check_unary: bool| {
+            for &name in names {
+                if let Some(id) = rt.find_str(name) {
+                    let _ = check_unary;
+                if true {
+                        find_preds.insert(id, pred);
+                    }
+                }
+            }
+        };
+        reg(&[
+            "Lean.Expr.isMData", "Lean.Expr.isMData._boxed",
+        ], FindPred::IsMData, false);
+        reg(&[
+            "Lean.Meta.Grind.eraseIrrelevantMData._lam_0", "Lean.Meta.Grind.eraseIrrelevantMData._lam_0._boxed",
+            "Lean.Meta.Grind.eraseIrrelevantMData._lam_1", "Lean.Meta.Grind.eraseIrrelevantMData._lam_1._boxed",
+        ], FindPred::IsMData, true);
+        reg(&[
+            "Lean.Expr.isProj", "Lean.Expr.isProj._boxed",
+        ], FindPred::IsProj, false);
+        reg(&[
+            "Lean.Meta.Sym.foldProjs._lam_0", "Lean.Meta.Sym.foldProjs._lam_0._boxed",
+            "Lean.Meta.Sym.foldProjs._lam_1", "Lean.Meta.Sym.foldProjs._lam_1._boxed",
+        ], FindPred::IsProj, true);
+        reg(&["Lean.Expr.isLet", "Lean.Expr.isLet._boxed"], FindPred::IsLet, false);
+        reg(&[
+            "_private.Lean.Meta.LetToHave.0.Lean.Meta.LetToHave.hasDepLet._lam_0",
+            "_private.Lean.Meta.LetToHave.0.Lean.Meta.LetToHave.hasDepLet._lam_0._boxed",
+        ], FindPred::IsDepLet, true);
+        reg(&["Lean.Meta.Grind.isPreMatchCond", "Lean.Meta.Grind.isPreMatchCond._boxed"], FindPred::IsPreMatchCond, false);
+        reg(&["Lean.Meta.Grind.isSimpMatchDiscrsOnly", "Lean.Meta.Grind.isSimpMatchDiscrsOnly._boxed"], FindPred::IsSimpMatchDiscrsOnly, false);
+        reg(&[
+            "Lean.Expr.hasBinderNameHint._lam_0", "Lean.Expr.hasBinderNameHint._lam_0._boxed",
+        ], FindPred::IsBinderNameHint, true);
+        reg(&["Lean.Meta.Sym.isEtaReducible", "Lean.Meta.Sym.isEtaReducible._boxed"], FindPred::IsEtaReducible, false);
         Fns {
             transform_visit: transform::Visit::resolve(rt),
             sharing: sharing::Functions::resolve(rt),
             mark: mark::Constants::resolve(rt),
             classify: classify::Functions::resolve(rt),
+            find_preds,
         }
     }
+}
+
+pub(super) fn match_find_pred<C: Core>(rt: &Rt<H<C>>, p: Ref<'_>) -> Option<FindPred> {
+    let cl = p.closure()?;
+    if cl.fixed() != 0 || cl.arity() != 1 {
+        return None;
+    }
+    rt.host.term_fns.as_ref()?.find_preds.get(&cl.fun_id()).copied()
 }
 
 /// The term primitives' Lean functions (resolved when the layer loads).
@@ -117,18 +172,33 @@ fn has_mvar<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<bool> {
 
 /// `Expr.bvar i`.
 pub fn mk_bvar<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Obj<lean::Expr>> {
+    if i < (1 << 20) - 1 {
+        let data = (lean_rt::name::mix_hash(7, i as u64) as u32 as u64) | (((i as u64) + 1) << 44);
+        return Ok(Obj::<lean::Expr>::bvar_impl(data, Obj::small(i)));
+    }
     calls::expr_bvar(rt, Obj::small(i))
 }
 /// `Expr.mdata d e`.
-fn mk_mdata<C: Core>(rt: &mut Rt<H<C>>, d: Obj<lean::KVMap>, e: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
-    calls::expr_mdata(rt, d, e)
+pub(super) fn mk_mdata<C: Core>(rt: &mut Rt<H<C>>, d: Obj<lean::KVMap>, e: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
+    let ed = expr_data(rt, e.borrow())?;
+    let depth = ((ed >> 32) & 255) + 1;
+    let hash = lean_rt::name::mix_hash(depth, ed as u32 as u64) as u32 as u64;
+    let data = hash | (depth.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff));
+    Ok(Obj::<lean::Expr>::mdata_impl(data, d, e))
 }
 /// `Expr.proj s i e`.
-fn mk_proj<C: Core>(rt: &mut Rt<H<C>>, s: Obj<lean::Name>, i: Obj<Nat>, e: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
+pub(super) fn mk_proj<C: Core>(rt: &mut Rt<H<C>>, s: Obj<lean::Name>, i: Obj<Nat>, e: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
+    if let Some(idx) = i.borrow().to_machine::<u64>() {
+        let ed = expr_data(rt, e.borrow())?;
+        let depth = ((ed >> 32) & 255) + 1;
+        let hash = lean_rt::name::mix_hash(depth, lean_rt::name::mix_hash(s.borrow().hash(), lean_rt::name::mix_hash(idx, ed as u32 as u64))) as u32 as u64;
+        let data = hash | (depth.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff));
+        return Ok(Obj::<lean::Expr>::proj_impl(data, s, i, e));
+    }
     calls::expr_proj(rt, s, i, e)
 }
 use constructors::{mk_app, mk_binding, mk_let, mk_mvar};
-pub(super) use queries::expr_eq;
+pub(super) use queries::{core_type_cache, expr_eq};
 
 /// `EST.Out.ok v`.
 fn io_ok<T>(v: Obj<T>) -> Obj<lean_rt::view::IoResult<T>> {
@@ -345,20 +415,50 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
     if a.same(b) {
         return Ok(true);
     }
-    let mut todo: smallvec::SmallVec<[(E, E); 8]> = smallvec::smallvec![(a, b)];
+    let mut todo: smallvec::SmallVec<[(E, E); 16]> = smallvec::smallvec![(a, b)];
+    let mut seen: Option<FxHashSet<(usize, usize)>> = None;
+    let mut steps: usize = 0;
     while let Some((a, b)) = todo.pop() {
         if a.same(b) {
             continue;
         }
-        if a.is_external() && b.is_external()
-            && let Some(xa) = super::handles::handle_expr(&mut rt.host, a.erase())?
-            && let Some(xb) = super::handles::handle_expr(&mut rt.host, b.erase())?
-            && xa == xb
-        {
-            continue;
+        let (ae, be) = (a.is_external(), b.is_external());
+        if !ae && !be {
+            let (ra, rb) = (a.erase(), b.erase());
+            if ra.obj_tag() != rb.obj_tag() {
+                return Ok(false);
+            }
+            let ha = ra.scalar_field::<u64>(ra.num_objs(), 0) as u32;
+            let hb = rb.scalar_field::<u64>(rb.num_objs(), 0) as u32;
+            if ha != hb {
+                return Ok(false);
+            }
+        } else {
+            if ae && be {
+                if let (Some((ka, _)), Some((kb, _))) = (a.erase().external_word(), b.erase().external_word())
+                    && ka & 0xff == super::handles::K_EXPR
+                    && kb & 0xff == super::handles::K_EXPR
+                {
+                    let (ea, eb) = (crate::expr::Expr((ka >> 32) as u32), crate::expr::Expr((kb >> 32) as u32));
+                    if ea == eb {
+                        continue;
+                    }
+                    if !rt.elab().m.st_ref().expr_equal(ea, eb, binders) {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+            }
+            if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
+                return Ok(false);
+            }
         }
-        if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
-            return Ok(false);
+        steps += 1;
+        if steps >= 16 {
+            let set = seen.get_or_insert_with(FxHashSet::default);
+            if !set.insert((a.addr(), b.addr())) {
+                continue;
+            }
         }
         match (a.view(rt)?, b.view(rt)?) {
             (ExprView::Bvar(x), ExprView::Bvar(y)) => {
@@ -466,6 +566,80 @@ pub fn find<H: Host>(rt: &mut Rt<H>, e: E, p: Ref, extended: bool) -> R<Obj<Opt<
                     }
                 }
                 todo.push(f);
+            }
+            ExprView::Lam(b) => todo.extend([b.body(rt)?, b.binder_type(rt)?]),
+            ExprView::ForallE(b) => todo.extend([b.body(rt)?, b.binder_type(rt)?]),
+            ExprView::LetE(l) => todo.extend([l.body(rt)?, l.value(rt)?, l.type_(rt)?]),
+            ExprView::Proj(p) => todo.push(p.struct_(rt)?),
+            ExprView::Mdata(m) => todo.push(m.expr(rt)?),
+            _ => {}
+        }
+    }
+    Ok(Obj::none())
+}
+
+fn is_lean_grind_const(name: Ref<lean::Name>, leaf_bytes: &[u8]) -> bool {
+    use lean_rt::views::NameView;
+    let NameView::Str(leaf) = name.view() else { return false };
+    if leaf.str().bytes() != leaf_bytes { return false; }
+    let NameView::Str(grind) = leaf.pre().view() else { return false };
+    if grind.str().bytes() != b"Grind" { return false; }
+    let NameView::Str(lean) = grind.pre().view() else { return false };
+    lean.str().bytes() == b"Lean" && matches!(lean.pre().view(), NameView::Anonymous)
+}
+
+fn is_binder_name_hint_const(name: Ref<lean::Name>) -> bool {
+    use lean_rt::views::NameView;
+    let NameView::Str(leaf) = name.view() else { return false };
+    leaf.str().bytes() == b"binderNameHint" && matches!(leaf.pre().view(), NameView::Anonymous)
+}
+
+/// Fast native `Expr.findImpl?` for recognized zero-capture Lean core predicates on Lean `Expr` objects.
+pub(super) fn find_fast_lean<C: Core>(rt: &mut Rt<H<C>>, e: E, p: Ref, pred: FindPred) -> R<Obj<Opt<lean::Expr>>> {
+    let mut seen = FxHashSet::default();
+    let mut todo: smallvec::SmallVec<[E; 32]> = smallvec::smallvec![e];
+    while let Some(x) = todo.pop() {
+        let v = x.view(rt)?;
+        if !matches!(v, ExprView::Const(_) | ExprView::Bvar(_) | ExprView::Sort(_)) && x.is_shared() && !seen.insert(x.addr()) {
+            continue;
+        }
+        let matched = match pred {
+            FindPred::IsMData => matches!(v, ExprView::Mdata(_)),
+            FindPred::IsProj => matches!(v, ExprView::Proj(_)),
+            FindPred::IsLet => matches!(v, ExprView::LetE(_)),
+            FindPred::IsDepLet => matches!(v, ExprView::LetE(l) if !l.nondep(rt)?),
+            FindPred::IsPreMatchCond => {
+                if let ExprView::App(a) = v {
+                    let f = a.fn_(rt)?;
+                    matches!(f.view(rt)?, ExprView::Const(c) if is_lean_grind_const(c.decl_name(rt)?, b"PreMatchCond"))
+                } else { false }
+            }
+            FindPred::IsSimpMatchDiscrsOnly => {
+                if let ExprView::App(a) = v {
+                    let f = a.fn_(rt)?;
+                    if let ExprView::App(b) = f.view(rt)? {
+                        let g = b.fn_(rt)?;
+                        matches!(g.view(rt)?, ExprView::Const(c) if is_lean_grind_const(c.decl_name(rt)?, b"simpMatchDiscrsOnly"))
+                    } else { false }
+                } else { false }
+            }
+            FindPred::IsBinderNameHint => {
+                matches!(v, ExprView::Const(c) if is_binder_name_hint_const(c.decl_name(rt)?))
+            }
+            FindPred::IsEtaReducible => {
+                if matches!(v, ExprView::Lam(_)) {
+                    let step = rt.apply_obj::<Obj>(p.to_owned(), [x.to_owned().erase()])?.borrow().obj_tag();
+                    step != 0
+                } else { false }
+            }
+        };
+        if matched {
+            return Ok(Obj::some(x.to_owned()));
+        }
+        match v {
+            ExprView::App(a) => {
+                todo.push(a.arg(rt)?);
+                todo.push(a.fn_(rt)?);
             }
             ExprView::Lam(b) => todo.extend([b.body(rt)?, b.binder_type(rt)?]),
             ExprView::ForallE(b) => todo.extend([b.body(rt)?, b.binder_type(rt)?]),

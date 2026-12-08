@@ -48,6 +48,10 @@ pub enum Bi {
     NatMul,
     NatDiv,
     NatMod,
+    NatLand,
+    NatLor,
+    NatXor,
+    NatShr,
     NatEq,
     NatLt,
     NatLe,
@@ -112,16 +116,17 @@ pub enum Bi {
     RefGet,
     RefTake,
     RefPut,
+    RefSwap,
 }
 
 impl Bi {
     /// Whether the primitive consumes its owned arguments itself (`Own::Decl`), as the inline form does.
     pub fn consumes(self) -> bool {
-        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::ExprApp | Bi::ExprCleanup | Bi::ArrayInsert | Bi::NameStr | Bi::NameNum | Bi::JsonString | Bi::RefPut)
+        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::ExprApp | Bi::ExprCleanup | Bi::ArrayInsert | Bi::NameStr | Bi::NameNum | Bi::JsonString | Bi::RefPut | Bi::RefSwap)
     }
     /// Whether it takes at most two arguments, kept directly in the operation instead of a side array.
     pub fn two_args(self) -> bool {
-        !matches!(self, Bi::Get { .. } | Bi::GetD { .. } | Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::RefGet | Bi::RefTake | Bi::RefPut | Bi::ArrayInsert)
+        !matches!(self, Bi::Get { .. } | Bi::GetD { .. } | Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::RefGet | Bi::RefTake | Bi::RefPut | Bi::RefSwap | Bi::ArrayInsert)
     }
 
     pub(crate) fn bool_args(self) -> Option<usize> {
@@ -151,6 +156,10 @@ pub fn builtin(name: &str) -> Option<Bi> {
         "Nat.mul" => Bi::NatMul,
         "Nat.div" => Bi::NatDiv,
         "Nat.mod" => Bi::NatMod,
+        "Nat.land" => Bi::NatLand,
+        "Nat.lor" => Bi::NatLor,
+        "Nat.xor" => Bi::NatXor,
+        "Nat.shiftRight" => Bi::NatShr,
         "Nat.decEq" | "Nat.beq" => Bi::NatEq,
         "Nat.decLt" | "Nat.blt" => Bi::NatLt,
         "Nat.decLe" | "Nat.ble" => Bi::NatLe,
@@ -181,6 +190,7 @@ pub fn builtin(name: &str) -> Option<Bi> {
         "ST.Prim.Ref.get" => Bi::RefGet,
         "ST.Prim.Ref.take" => Bi::RefTake,
         "ST.Prim.Ref.put" => Bi::RefPut,
+        "ST.Prim.Ref.swap" => Bi::RefSwap,
         _ => {
             let (t, op) = name.split_once('.')?;
             let bits = match t {
@@ -242,6 +252,10 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         Bi::NatMul => nat2(a).and_then(|(x, y)| x.checked_mul(y)).and_then(small_nat),
         Bi::NatDiv => nat2(a).and_then(|(x, y)| small_nat(if y == 0 { 0 } else { x / y })),
         Bi::NatMod => nat2(a).and_then(|(x, y)| small_nat(if y == 0 { x } else { x % y })),
+        Bi::NatLand => nat2(a).and_then(|(x, y)| small_nat(x & y)),
+        Bi::NatLor => nat2(a).and_then(|(x, y)| small_nat(x | y)),
+        Bi::NatXor => nat2(a).and_then(|(x, y)| small_nat(x ^ y)),
+        Bi::NatShr => nat2(a).and_then(|(x, y)| small_nat(if y >= 64 { 0 } else { x >> y })),
         Bi::NatEq => {
             if a[0] & 1 == 1 || a[1] & 1 == 1 { Some((a[0] == a[1]) as u64) } else { None }
         }
@@ -363,7 +377,7 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
             Some(arr.rotate_insert(i, j).into_raw() as u64)
         }
         Bi::RefGet | Bi::RefTake => Some(unsafe { Ref::from_word(a[2]) }.read_ref_cell(bi == Bi::RefTake).into_raw() as u64),
-        Bi::RefPut => None,
+        Bi::RefPut | Bi::RefSwap => None,
         _ => unreachable!("{bi:?} is a scalar inline form"),
     }
 }
@@ -429,7 +443,7 @@ pub enum Op {
     /// A reference read or take, with its cell variable directly in the operation.
     RefRead { x: u32, reference: u32, take: bool, a: u32, n: u32, f: u32 },
     /// A reference write through the host's escaped-value retention path.
-    RefWrite { x: u32, reference: u32, value: u32, a: u32, f: u32 },
+    RefWrite { x: u32, reference: u32, value: u32, swap: bool, a: u32, f: u32 },
     /// An array read with its three argument variables kept directly in the operation.
     ArrayGet { x: u32, erased: u32, array: u32, index: u32, owned: bool, usize: bool, f: u32 },
     /// An operation with its `n` arguments `y` and `z` (`y` again for one argument).
@@ -759,8 +773,8 @@ impl Fl<'_> {
                         x, reference: self.p.args[a as usize + 2], take: bi == Bi::RefTake,
                         a, n: ys.len() as u32, f: *g,
                     },
-                    Some(Bi::RefPut) if ys.len() == 5 => Op::RefWrite {
-                        x, reference: self.p.args[a as usize + 2], value: self.p.args[a as usize + 3], a, f: *g,
+                    Some(bi @ (Bi::RefPut | Bi::RefSwap)) if ys.len() == 5 => Op::RefWrite {
+                        x, reference: self.p.args[a as usize + 2], value: self.p.args[a as usize + 3], swap: bi == Bi::RefSwap, a, f: *g,
                     },
                     Some(bi) if bi.two_args() && (1..=2).contains(&ys.len()) => {
                         let (y, z) = (self.p.args[a as usize], self.p.args[a as usize + ys.len() - 1]);
