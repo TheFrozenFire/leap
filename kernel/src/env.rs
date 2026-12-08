@@ -129,7 +129,9 @@ pub(crate) struct SnapshotLease {
 /// The declarations as a nested generation found them, held under their label until restored or discarded.
 #[must_use]
 pub(crate) struct SavedDecls {
-    map: Arc<Map<Name, Arc<Decl>>>,
+    /// `Some` when another holder already shared `decls` at save time; `None` when the owner's map was
+    /// exclusive and records nested writes in its undo log (`Map::begin`/`rollback`/`commit`).
+    map: Option<Arc<Map<Name, Arc<Decl>>>>,
     label: u64,
 }
 
@@ -147,6 +149,8 @@ pub(crate) struct Environment {
     names_ledger: MapLedger,
     /// The last label given to a map of this environment.
     last_label: u64,
+    /// Open undo-backed [`SavedDecls`] frames on `decls`.
+    saved_decls_undo: usize,
     /// The names of the rows written while a record is read ([`Environment::log_writes`]), none otherwise.
     written: Option<Vec<Name>>,
 }
@@ -226,9 +230,13 @@ impl Environment {
     pub(crate) fn checking_cache(&self) -> Option<&CheckingCache> {
         self.checking_cache.as_deref()
     }
+    /// Whether `decls` has a live holder or an open undo-backed [`SavedDecls`] frame.
+    fn decls_held(&self) -> bool {
+        self.decls_ledger.held() || self.saved_decls_undo > 0
+    }
     pub(crate) fn begin_transaction(&mut self) -> crate::check::Result<usize> {
         self.checking_cache = None;
-        if self.decls_ledger.held() || self.names_ledger.held() {
+        if self.decls_held() || self.names_ledger.held() {
             return Err("checkpoint requires exclusive environment maps".into());
         }
         assert!(
@@ -241,7 +249,7 @@ impl Environment {
         Ok(self.names.len())
     }
     pub(crate) fn commit_transaction(&mut self) {
-        assert!(!self.decls_ledger.held(), "shared transaction environment");
+        assert!(!self.decls_held(), "shared transaction environment");
         arc_exclusive_mut(&mut self.decls).commit();
         assert!(!self.names_ledger.held(), "shared transaction names");
         arc_exclusive_mut(&mut self.name_map).commit();
@@ -249,7 +257,7 @@ impl Environment {
     }
     pub(crate) fn rollback_transaction(&mut self, names: usize) {
         self.checking_cache = None;
-        assert!(!self.decls_ledger.held(), "shared transaction environment");
+        assert!(!self.decls_held(), "shared transaction environment");
         self.decls_ledger.label = fresh_label(&mut self.last_label);
         arc_exclusive_mut(&mut self.decls).rollback();
         assert!(!self.names_ledger.held(), "shared transaction names");
@@ -295,17 +303,17 @@ impl Environment {
         budget.visit(&mut self.name_intern);
         budget.visit(&mut self.decls);
     }
-    /// Whether `freeze_tables` would refuse: a family holds a map or the name arenas are forked.
+    /// Whether `freeze_tables` would refuse: a family holds a map, an undo-backed save is open, or the name arenas are forked.
     pub(crate) fn held(&self) -> bool {
-        self.decls_ledger.held() || self.names_ledger.held() || self.names.leased() || self.name_keys.leased()
+        self.decls_held() || self.names_ledger.held() || self.names.leased() || self.name_keys.leased()
     }
     /// The tables a frozen base keeps (`snapshot::freeze`): the name arenas sealed and shared, the maps as they are.
-    /// `None` when an arena is forked or a family holds a map: the environment is not quiescent.
+    /// `None` when an arena is forked, an undo-backed save is open, or a family holds a map: the environment is not quiescent.
     #[allow(clippy::type_complexity)]
     pub(crate) fn freeze_tables(
         &mut self,
     ) -> Option<(Base<Arc<str>>, Base<NameKey>, Map<Arc<str>, Name>, Map<NameKey, Name>, Map<Name, Arc<Decl>>)> {
-        if self.decls_ledger.held() || self.names_ledger.held() {
+        if self.decls_held() || self.names_ledger.held() {
             return None;
         }
         let names = self.names.seal_shared()?;
@@ -370,6 +378,7 @@ impl Environment {
             decls_ledger: MapLedger { label: self.decls_ledger.label, holders: Vec::new() },
             names_ledger: MapLedger { label: self.names_ledger.label, holders: Vec::new() },
             last_label: self.last_label,
+            saved_decls_undo: 0,
             written: None,
         };
         let lease = SnapshotLease {
@@ -688,7 +697,7 @@ impl Environment {
         if d.name == 0 {
             return Err("a declaration cannot have the anonymous name".into());
         }
-        if !self.decls_ledger.held() && self.written.is_none() {
+        if !self.decls_held() && self.written.is_none() {
             let name = d.name;
             if let Some(decls) = Arc::get_mut(&mut self.decls) {
                 if !decls.insert_if_absent(name, d) {
@@ -731,7 +740,7 @@ impl Environment {
     }
     pub(crate) fn replace_view_declaration(&mut self, d: Arc<Decl>) {
         self.checking_cache = None;
-        assert!(!self.decls_ledger.held(), "shared module environment");
+        assert!(!self.decls_held(), "shared module environment");
         self.decls_ledger.label = fresh_label(&mut self.last_label);
         arc_exclusive_mut(&mut self.decls).insert(d.name, d);
     }
@@ -750,22 +759,47 @@ impl Environment {
     }
     /// The declarations as they are, kept while a nested generation writes its own (`restore_decls`, `discard_decls`).
     pub(crate) fn save_decls(&mut self) -> SavedDecls {
-        let label = self.decls_ledger.hold();
-        SavedDecls { map: Arc::clone(&self.decls), label }
+        if let Some(decls) = Arc::get_mut(&mut self.decls) {
+            decls.begin();
+            self.saved_decls_undo += 1;
+            SavedDecls { map: None, label: self.decls_ledger.label }
+        } else {
+            let label = self.decls_ledger.hold();
+            SavedDecls { map: Some(Arc::clone(&self.decls)), label }
+        }
     }
     /// Make the saved declarations current again, under their own label, and release the save.
     pub(crate) fn restore_decls(&mut self, saved: SavedDecls) {
         let SavedDecls { map, label } = saved;
         self.checking_cache = None;
-        self.decls = map;
-        self.decls_ledger.label = label;
-        self.decls_ledger.release(label);
+        match map {
+            Some(map) => {
+                self.decls = map;
+                self.decls_ledger.label = label;
+                self.decls_ledger.release(label);
+            }
+            None => {
+                assert!(self.saved_decls_undo > 0, "unmatched restore_decls");
+                self.saved_decls_undo -= 1;
+                Arc::make_mut(&mut self.decls).rollback();
+                self.decls_ledger.label = label;
+            }
+        }
     }
     /// Release a save, keeping the declarations as they are now.
     pub(crate) fn discard_decls(&mut self, saved: SavedDecls) {
         let SavedDecls { map, label } = saved;
-        drop(map);
-        self.decls_ledger.release(label);
+        match map {
+            Some(map) => {
+                drop(map);
+                self.decls_ledger.release(label);
+            }
+            None => {
+                assert!(self.saved_decls_undo > 0, "unmatched discard_decls");
+                self.saved_decls_undo -= 1;
+                Arc::make_mut(&mut self.decls).commit();
+            }
+        }
     }
 }
 
@@ -1090,6 +1124,58 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(env.names()[first as usize], env.names()[second as usize]);
         assert_eq!(env.name_map()[&env.names()[second as usize]], first);
+    }
+    #[test]
+    fn save_decls_undo_path_handles_restore_discard_transactions_and_shared_fallback() {
+        let mut env = Environment::new();
+        let (a, b, c, d) = (env.name("A"), env.name("B"), env.name("C"), env.name("D"));
+        let axiom = |name| Decl { name, params: vec![], ty: 0, kind: Kind::Axiom, unsafe_: false, partial: false, identity: None };
+        env.insert(axiom(a)).unwrap();
+
+        // Exclusive undo path: restore reverts writes and restores the label without cloning the map,
+        // and the environment remains held even after writes advance `decls_ledger.label`.
+        let label_before = env.decls_label();
+        let saved = env.save_decls();
+        assert!(saved.map.is_none());
+        assert!(env.held());
+        assert!(env.begin_transaction().is_err());
+        assert!(env.freeze_tables().is_none());
+        env.insert(axiom(b)).unwrap();
+        assert!(env.contains_decl(b));
+        assert!(env.held());
+        assert!(env.begin_transaction().is_err());
+        assert!(env.freeze_tables().is_none());
+        env.restore_decls(saved);
+        assert!(!env.held());
+        assert_eq!(env.decls_label(), label_before);
+        assert!(env.contains_decl(a) && !env.contains_decl(b));
+
+        // Exclusive undo path nested inside an active transaction: restore and discard preserve the outer tx.
+        let cp = env.begin_transaction().unwrap();
+        env.insert(axiom(b)).unwrap();
+        let s1 = env.save_decls();
+        assert!(s1.map.is_none());
+        env.insert(axiom(c)).unwrap();
+        env.restore_decls(s1);
+        assert!(env.contains_decl(b) && !env.contains_decl(c));
+        let s2 = env.save_decls();
+        assert!(s2.map.is_none());
+        env.insert(axiom(c)).unwrap();
+        env.discard_decls(s2);
+        assert!(env.contains_decl(b) && env.contains_decl(c));
+        env.rollback_transaction(cp);
+        assert!(env.contains_decl(a) && !env.contains_decl(b) && !env.contains_decl(c));
+
+        // Shared fallback path: when a snapshot already holds `decls`, `save_decls` keeps the Arc clone.
+        let (snap, lease) = env.snapshot_for_checking();
+        let s3 = env.save_decls();
+        assert!(s3.map.is_some());
+        env.insert(axiom(d)).unwrap();
+        assert!(env.contains_decl(d) && !snap.contains_decl(d));
+        env.restore_decls(s3);
+        assert!(!env.contains_decl(d));
+        drop(snap);
+        env.retire_snapshot(lease);
     }
 }
 
