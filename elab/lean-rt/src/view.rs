@@ -700,8 +700,11 @@ pub const CORE: &[Layout] = &[
 fn layouts() -> &'static rustc_hash::FxHashMap<u64, &'static Layout> {
     static TABLE: std::sync::OnceLock<rustc_hash::FxHashMap<u64, &'static Layout>> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| CORE.iter().chain(crate::views::LAYOUTS).map(|l| {
-        let name = unsafe { Obj::from_raw(crate::images::mk_name(l.name)) };
-        (crate::name::name_hash(name.borrow()), l)
+        let mut h = 1723u64;
+        for part in l.name.split('.') {
+            h = crate::name::mix_hash(h, crate::name::string_hash(part.as_bytes()));
+        }
+        (h, l)
     }).collect())
 }
 

@@ -60,7 +60,7 @@ pub(in crate::elab::lean_meta) struct LazyValues {
 pub(in crate::elab::lean_meta) fn make<C: Core>(h: &mut H<C>, (m, node): (u32, u32), kind: usize) -> Obj {
     h.exts.lazy_values.made[kind] += 1;
     let artifact = *h.elab_ref().m.env().mapped_module(m).artifact();
-    Obj::<External<LazyValue>>::new_persistent(LazyValue { source: (m, node), artifact, kind, built: Default::default() }).to_owned().erase()
+    handles::uncounted(|| Obj::<External<LazyValue>>::new_persistent(LazyValue { source: (m, node), artifact, kind, built: Default::default() }).to_owned().erase())
 }
 
 /// The index of this runtime's mapped module of the root's artifact: the one it was made with when that is still it,
@@ -114,15 +114,17 @@ fn built<'a, C: Core>(rt: &mut Rt<H<C>>, l: &'a LazyValue) -> R<Ref<'a>> {
     if let Some(&b) = l.built.get() {
         return Ok(b);
     }
-    let e = decode(&mut rt.host, l);
-    let mut graph = Some(genuine(rt, e)?);
-    // Only the initialization that wins makes its graph persistent: another thread's graph of the same value, built
-    // meanwhile, stays owned and is dropped here.
-    let b = *l.built.get_or_init(|| graph.take().expect("a graph").persist());
-    if graph.is_none() {
-        rt.host.exts.lazy_values.built[l.kind] += 1;
-    }
-    Ok(b)
+    super::env::import_work(rt, |rt| {
+        let e = decode(&mut rt.host, l);
+        let mut graph = Some(genuine(rt, e)?);
+        // Only the initialization that wins makes its graph persistent: another thread's graph of the same value, built
+        // meanwhile, stays owned and is dropped here.
+        let b = *l.built.get_or_init(|| graph.take().expect("a graph").persist());
+        if graph.is_none() {
+            rt.host.exts.lazy_values.built[l.kind] += 1;
+        }
+        Ok(b)
+    })
 }
 
 /// Lean's own object of the closed store term `e`, built with Lean's constructors, so its `Expr.data` is Lean's. The

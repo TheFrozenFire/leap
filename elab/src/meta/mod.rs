@@ -1031,6 +1031,7 @@ pub struct Heartbeats {
 /// Where the count stood when import work began ([`Meta::import_work_begin`]).
 pub struct ImportMark {
     beats: u64,
+    remainder: u64,
     units: [u64; crate::units::PATHS.len()],
 }
 

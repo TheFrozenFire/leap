@@ -2000,7 +2000,8 @@ impl Meta {
     /// needs it. What it spends (the meta layer's allocations and native units) belongs
     /// to the import, not to the command (ideas/heartbeats.md, rule 5); [`Meta::import_work_end`] takes it back out.
     pub fn import_work_begin(&mut self) -> super::ImportMark {
-        super::ImportMark { beats: self.heartbeats(), units: crate::units::by_path() }
+        let beats = self.heartbeats();
+        super::ImportMark { beats, remainder: self.hb.remainder, units: crate::units::by_path() }
     }
 
     /// Import work ends: the count returns to where it stood when it began.
@@ -2008,6 +2009,7 @@ impl Meta {
         lean_rt::obj::set_heartbeats(mark.beats);
         crate::units::restore(mark.units);
         self.hb.units = crate::units::cost();
+        self.hb.remainder = mark.remainder;
     }
 
     /// A command's budget starts (`Core.Context.initHeartbeats`, also `withCurrHeartbeats`).

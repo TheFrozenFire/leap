@@ -475,6 +475,8 @@ impl Meta {
         self.xcache.clear_answers();
         self.xcands.clear();
         self.lasting.begin_module();
+        self.hb.units = crate::units::cost();
+        self.hb.remainder = 0;
         // Each name more than one module defines: the constant this module sees, through its own module or a module
         // that adopted it (`Modules::seen_as`), never another module's. Lean's import adds the modules in import order
         // and a copy replaces an earlier one it subsumes: a copy seen whole replaces its axiom view (`subsumesInfo`),

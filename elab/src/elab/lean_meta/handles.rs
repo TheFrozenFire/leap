@@ -189,7 +189,7 @@ pub struct Handles {
     images: ImageRanges,
     /// Recent applications of two engine terms. Results borrow their canonical handle from the
     /// local or lasting table. Clear these rows before removing or replacing those handles.
-    applications: Option<Box<[Application; 256]>>,
+    applications: FxHashMap<(u32, u32), O>,
     /// Handle objects by store id: lasting terms (borrowed from `lasting_objects`), the declaration's terms (one
     /// reference owned each). The sweeps (`collect_unused`) read these handles' reference counts and compare them by
     /// identity with the slots' fields, so the maps hold them raw.
@@ -313,8 +313,8 @@ impl Handles {
     /// `swap_context` of the metavariable handles and the term conversions that may hold them, the free variables'
     /// handles kept: terms of the live local context still name their variables.
     pub(crate) fn swap_metavariable_context(&mut self, other: &mut Self) {
-        self.applications = None;
-        other.applications = None;
+        self.applications.clear();
+        other.applications.clear();
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
         fields!(conv, conv_held, conv_collected, mvar_name, lmvar_name, metavariable_names, named_levels,
             rebound_names, level_seen, scoped_aliases);
@@ -435,7 +435,7 @@ impl Handles {
     }
     /// End the declaration: its handles become dead, its names are forgotten.
     pub fn end_declaration(&mut self) {
-        self.applications = None;
+        self.applications.clear();
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         crate::shared::clear_set(&mut self.local_durable);
         for o in self.local.drain().map(|(_, o)| o).chain(self.local_lv.drain().map(|(_, o)| o)) {
@@ -558,7 +558,7 @@ impl Handles {
         self.conv_held = kept;
     }
     fn collect_unused(&mut self) {
-        self.applications = None;
+        self.applications.clear();
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         let mut todo: Vec<usize> = self.local.values().chain(self.local_lv.values()).copied()
             .filter(|&o| unsafe { sole_reference(o) && external_data(o) & LOCAL != 0 })
@@ -605,7 +605,7 @@ impl Handles {
     /// Saved Lean values own their handles independently of the cache. Release unread projected fields
     /// when a module ends, following newly unreferenced children without revisiting retained graphs.
     pub(super) fn collect_lasting(&mut self) {
-        self.applications = None;
+        self.applications.clear();
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         loop {
             let unused = |o: &Option<Obj>| o.as_ref().is_some_and(|o| unsafe { sole_reference(o.borrow().raw()) });
@@ -677,7 +677,7 @@ impl Handles {
     fn cache_lasting(&mut self, kind: usize, id: u32, slot: usize, object: Obj) {
         let object = self.lasting_objects[slot].insert(object).borrow().raw();
         if kind == K_EXPR {
-            if self.lasting.insert(id, object).is_some() { self.applications = None; }
+            if self.lasting.insert(id, object).is_some() { self.applications.clear(); }
         } else {
             self.lasting_lv.insert(id, object);
         }
@@ -782,7 +782,7 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: Ref, previous: Ref) -> R
                 let l = retain_lmvars(h, Level(id), &mut retained);
                 h.elab_held().m.st().lv.persist(l).expect("the persistent segment is full").0
             };
-            h.hs.applications = None;
+            h.hs.applications.clear();
             let slot = h.hs.new_slot(true, id, t as usize);
             // The old slot's fields go with it; the new one has none yet.
             clear_external_fields(o);
@@ -1071,18 +1071,15 @@ pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
         let (ak, _) = live(a.borrow())?;
         if fk == K_EXPR && ak == K_EXPR {
             let (f_id, a_id) = unsafe { (handle_store_id(f.borrow().raw()), handle_store_id(a.borrow().raw())) };
-            let i = (f_id.wrapping_mul(31) ^ a_id) as usize & 255;
-            // Persisting a local application can change the result of interning the same pair.
-            let persisted = rt.elab().m.st_ref().ex.persisted_len();
-            let out = if let Some(row) = rt.host.hs.applications.as_ref().map(|rows| rows[i])
-                && !row.result.is_null() && (row.fun, row.arg, row.persisted) == (f_id, a_id, persisted)
-            {
-                unsafe { Ref::from_raw(row.result) }.to_owned()
+            let out = if let Some(&result) = rt.host.hs.applications.get(&(f_id, a_id)) {
+                unsafe { Ref::from_raw(result) }.to_owned()
             } else {
                 let value = rt.elab().m.st().app(Expr(f_id), Expr(a_id));
                 let out = expr(&mut rt.host, value);
-                let rows = rt.host.hs.applications.get_or_insert_with(|| Box::new([Application::default(); 256]));
-                rows[i] = Application { fun: f_id, arg: a_id, persisted, result: out.borrow().raw() };
+                if rt.host.hs.applications.len() >= 16384 {
+                    rt.host.hs.applications.clear();
+                }
+                rt.host.hs.applications.insert((f_id, a_id), out.borrow().raw());
                 out
             };
             drop((f, a));

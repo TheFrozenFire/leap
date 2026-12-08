@@ -10,7 +10,7 @@
 //! processes forked after would resolve again, writing the tables they share. A learning process saves neither its
 //! prepared code nor its resolved slots for later runs: the zygote, which holds them all, saves them once.
 use crate::interp::{Host, Kind, Rt};
-use crate::native::{decode_name_temp, encode_name, encode_raw_name};
+use crate::native::{encode_name, encode_raw_name};
 use crate::obj::*;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -120,10 +120,7 @@ impl<H: Host> Rt<H> {
                 }
                 f
             } else {
-                let n = unsafe { decode_name_temp(name.as_ptr()) };
-                let f = self.find(n);
-                dec(n);
-                let Some(f) = f else { continue };
+                let Some(f) = (unsafe { self.find_encoded(name.as_ptr()) }) else { continue };
                 f
             };
             // Decode the signature (`Head`'s `Deref`) here, before the fork, rather than in each process.

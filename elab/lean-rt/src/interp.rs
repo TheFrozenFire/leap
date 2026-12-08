@@ -654,6 +654,11 @@ pub trait Host: Sized {
     fn task_begin(_: &mut Rt<Self>, _isolated: bool) {}
     /// The task's action has ended.
     fn task_end(_: &mut Rt<Self>) {}
+    /// Constant initialization begins (ideas/heartbeats.md, rules 5 and 6): the host saves its heartbeat state
+    /// alongside the runtime's until [`Host::constant_init_end`].
+    fn constant_init_begin(_: &mut Rt<Self>) {}
+    /// Constant initialization ends: restore the heartbeat state saved by [`Host::constant_init_begin`].
+    fn constant_init_end(_: &mut Rt<Self>) {}
     /// The `IO` result `r` a primitive returns to Lean code, as the host has it: the host may make it an error the
     /// primitive's native code left to raise.
     #[inline(always)]
@@ -2022,9 +2027,11 @@ impl<H: Host> Rt<H> {
         // Stock computes a module's constants when it initializes the module, at import: the computation is the
         // import's, and no command counts it, whichever first needs the constant in this process (ideas/heartbeats.md,
         // rules 5 and 6).
+        H::constant_init_begin(self);
         let beats = crate::obj::heartbeats();
         let r = self.compute_constant(f);
         crate::obj::set_heartbeats(beats);
+        H::constant_init_end(self);
         r
     }
 
@@ -5064,12 +5071,11 @@ unsafe fn apply_from_c<H: Host>(rt: *mut (), c: O, args: &[O]) -> R<O> {
 /// definition passes the C caller's arguments as the declaration's parameters take them.
 unsafe fn call_export_from_c<H: Host>(rt: *mut (), name: *const u8, args: &[u64]) -> R<u64> {
     let rt = unsafe { &mut *(rt as *mut Rt<H>) };
-    let n = unsafe { crate::native::decode_name_temp(name) };
-    let Some(f) = rt.find(n) else {
+    let Some(f) = (unsafe { rt.find_encoded(name) }) else {
+        let n = unsafe { crate::native::decode_name(name) };
         let what = name_string(n);
-        dec(n);
         return trap(format!("C code called {what}, an `@[export]` declaration of no module this process imported"));
     };
-    dec(n);
     rt.call(f, args)
 }
+

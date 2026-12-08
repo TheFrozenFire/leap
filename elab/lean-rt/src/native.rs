@@ -59,17 +59,7 @@ unsafe fn encoded_name_bytes<'a>(p: *const u8) -> &'a [u8] {
     }
 }
 
-/// [`decode_name`] as an ordinary (owned, releasable) object, for lookups.
-pub(crate) unsafe fn decode_name_temp(p: *const u8) -> O {
-    let mut n = bx(0);
-    for c in unsafe { encoded_components(p) }.0 {
-        n = match c {
-            Comp::Str(s) => crate::name::mk_name_str(n, s),
-            Comp::Num(k) => crate::name::mk_name_num(n, k as usize),
-        };
-    }
-    n
-}
+
 
 /// Whether [`encode_name`]'s bytes at `p` are `name`. Components arrive in root-first order, while Lean names link
 /// toward the root: they are compared in Lean's order.
@@ -603,11 +593,12 @@ impl<H: Host> Rt<H> {
         let mut loaded = Loaded { resident_open: resident().saturating_sub(before), ..Loaded::default() };
         let mut found = Vec::new();
         for i in 0..index.n as usize {
-            let d = unsafe { &**index.modules.add(i) };
-            let name = unsafe { decode_name_temp(d.name) };
-            let src = source(unsafe { Ref::from_raw(name).cast() });
+            let (d, name, src) = unsafe {
+                let d = &**index.modules.add(i);
+                let name = decode_name(d.name);
+                (d, name, source(Ref::from_raw(name).cast()))
+            };
             let module = crate::name::name_string(name);
-            dec(name);
             match src {
                 Some(ModuleSource::Image(im)) if im.hash == unsafe { *d.image_hash } => found.push((d, Some(im), i)),
                 Some(ModuleSource::Declarations) => found.push((d, None, i)),
@@ -628,9 +619,7 @@ impl<H: Host> Rt<H> {
                 let n = NativeFn { direct, adapter: unsafe { std::mem::transmute::<*const u8, Adapter>(adapter) } };
                 let Some(im) = &im else {
                     // A module compiled from its declarations: its functions by name, now or when they are added.
-                    let name = unsafe { decode_name_temp(rel32(&fd.name)) };
-                    let f = self.fun_id(name);
-                    dec(name);
+                    let f = unsafe { self.fun_id_encoded(rel32(&fd.name)) };
                     let fun = &self.fns[f as usize];
                     if fun.head.is_some() && matches!(fun.kind, Kind::Ir) && !fun.host {
                         self.set_native(f, n, fd.nparams > 0);
@@ -757,6 +746,29 @@ impl<H: Host> Rt<H> {
         }
     }
 
+    /// Look up a function by [`encode_name`]'s bytes without allocating a temporary `Name`.
+    pub(crate) unsafe fn find_encoded(&self, p: *const u8) -> Option<u32> {
+        unsafe {
+            let mut lean_hash = 1723u64;
+            for c in encoded_components(p).0 {
+                let k = match c {
+                    Comp::Str(s) => crate::name::string_hash(s.as_bytes()),
+                    Comp::Num(n) => n,
+                };
+                lean_hash = crate::name::mix_hash(lean_hash, k);
+            }
+            let hash = rustc_hash::FxBuildHasher.hash_one(lean_hash);
+            self.find_hashed(hash, |candidate| encoded_is(p, candidate))
+        }
+    }
+
+    /// Look up or register a function by [`encode_name`]'s bytes without allocating counted objects.
+    pub(crate) unsafe fn fun_id_encoded(&mut self, p: *const u8) -> u32 {
+        unsafe {
+            self.find_encoded(p).unwrap_or_else(|| self.fun_id(decode_name(p)))
+        }
+    }
+
     /// The function named by the name at `p` of slot `slot` ([`encode_slot_name`]), registered if it is new.
     fn slot_fun(&mut self, slot: *mut u64, p: *const u8) -> u32 {
         if unsafe { *p } == 0 {
@@ -785,10 +797,7 @@ impl<H: Host> Rt<H> {
             if !checked.insert((name, rule)) {
                 continue;
             }
-            let n = unsafe { decode_name_temp(name.as_ptr()) };
-            let f = self.find(n);
-            dec(n);
-            let Some(f) = f else { continue };
+            let Some(f) = (unsafe { self.find_encoded(name.as_ptr()) }) else { continue };
             // A host form: the function must be one the interpreter runs the same form for.
             if let Some(form) = rule.strip_prefix(b"H:") {
                 if self.builtin(f).map(|b| format!("{b:?}")).as_deref().map(str::as_bytes) != Some(form) {
@@ -950,7 +959,7 @@ mod tests {
         encoded_number.push(1);
         for bytes in [encode_name(anonymous.borrow()), encode_name(name.borrow()), encode_name(other.borrow()), encoded_number] {
             // SAFETY: encoded bytes, decoded to a name the test owns.
-            let decoded: Obj<Name> = unsafe { Obj::from_raw(decode_name_temp(bytes.as_ptr())).cast() };
+            let decoded: Obj<Name> = unsafe { Obj::from_raw(decode_name(bytes.as_ptr())).cast() };
             let slot = encode_slot_name(decoded.borrow().raw());
             assert_eq!(u64::from_le_bytes(slot[1..9].try_into().unwrap()), hash(decoded.borrow()));
             for candidate in [anonymous.borrow(), name.borrow(), other.borrow(), decoded.borrow()] {
