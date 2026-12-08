@@ -2279,10 +2279,10 @@ impl Input {
         self.dep_graph = DepGraph::default();
         let reordered = jobs.len() >= REORDER_MIN_JOBS;
         let order = std::sync::Arc::new(if reordered {
-            if use_ns_lex {
+            if use_ns_lex && jobs.len() >= NS_LEX_MIN_JOBS {
                 ns_lex_order(&jobs, &self.env)
             } else {
-                let mut order = reorder_jobs(&jobs, &self.t);
+                let mut order = reorder_jobs(&jobs, &self.t, self.env.names().len());
                 // Jobs of one context generation run together, as a store serves one generation. Generations grow in
                 // submission order, so the order stays topological.
                 order.sort_by_key(|&i| jobs[i].context.generation);
@@ -2430,6 +2430,10 @@ pub(crate) const STACK_BYTES: usize = 1 << 30;
 const STORE_BYTES: usize = 216 << 20;
 /// Minimum batch size to reorder by dependencies.
 const REORDER_MIN_JOBS: usize = 256;
+/// Minimum one-shot batch size to use lexicographical namespace order instead of DAG walking.
+const NS_LEX_MIN_JOBS: usize = 4_096;
+/// Maximum expression arena size for the flat `Vec<u16>` fast path in `reorder_jobs` (<= 4 MiB).
+const REORDER_FLAT_MAX_NODES: usize = 2_000_000;
 /// Chunk sizes for contiguous per-worker ranges and tail work-stealing.
 const LOCAL_CHUNK: usize = 64;
 const STEAL_MAX: usize = 512;
@@ -2564,19 +2568,24 @@ fn ns_lex_order(jobs: &[Job], env: &Environment) -> Vec<usize> {
 /// Schedule `jobs` in LIFO topological dependency order so each declaration
 /// immediately follows the definitions and shared subterms it depends on.
 /// Every edge goes from an earlier job index `j < i` to `i`, so the graph is
-/// acyclic and every job is visited exactly once in O(|nodes| + |edges|). Its tables hold the jobs' names and the
-/// pages of the nodes their declarations reach, not the store's.
-fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
+/// acyclic and every job is visited exactly once in O(|nodes| + |edges|). Small
+/// arenas (`<= REORDER_FLAT_MAX_NODES`, `< u16::MAX - 1` jobs) use a flat `Vec<u16>`
+/// owner table and flat `name_to_job` lookup; larger arenas use sparse `NodeMemo` pages.
+fn reorder_jobs(jobs: &[Job], t: &Terms, names_len: usize) -> Vec<usize> {
     let n = jobs.len();
     assert!(n < CHECKED_UNOWNED as usize, "too many queued jobs");
+    let nodes_len = t.nodes.len();
+    let contiguous = t.base_nodes().contiguous();
+    if n < (u16::MAX - 1) as usize && nodes_len <= REORDER_FLAT_MAX_NODES && contiguous.len() == nodes_len && names_len > 0 {
+        return reorder_jobs_flat_u16(jobs, contiguous, names_len);
+    }
     let mut name_to_job: FxHashMap<Name, u32> = FxHashMap::default();
     for (i, job) in jobs.iter().enumerate() {
         name_to_job.insert(job.decl.name, i as u32);
     }
-    let contiguous = t.base_nodes().contiguous();
     // The job that reached each node first, plus one: 0 for none.
     let mut owner: NodeMemo<u32> = NodeMemo::default();
-    owner.cover(t.nodes.len());
+    owner.cover(nodes_len);
     let mut dep_stamp = vec![u32::MAX; n];
     let mut in_deg = vec![0u32; n];
     let mut out_deg = vec![0u32; n];
@@ -2586,10 +2595,10 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
     for (i, job) in jobs.iter().enumerate() {
         let iu = i as u32;
         todo.clear();
-        todo.push(job.decl.ty);
         if let Some(v) = job.value {
             todo.push(v);
         }
+        todo.push(job.decl.ty);
         while let Some(e) = todo.pop() {
             let idx = e as usize;
             let prev = owner.get(idx).wrapping_sub(1);
@@ -2658,6 +2667,104 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
                     todo.push(*b);
                 }
                 _ => {}
+            }
+        }
+    }
+    drop(owner);
+    drop(name_to_job);
+    drop(dep_stamp);
+    drop(todo);
+
+    kahn_lifo_order(n, edges, in_deg, out_deg)
+}
+
+/// Fast flat-array `reorder_jobs` for small batches (`n < u16::MAX - 1`, `nodes <= 2M`).
+/// `owner[idx]` holds `0` (unvisited), `job + 1` (`1..=n`), or `u16::MAX` (no-deps leaf).
+fn reorder_jobs_flat_u16(jobs: &[Job], nodes: &[Node], names_len: usize) -> Vec<usize> {
+    const LEAF: u16 = u16::MAX;
+    let n = jobs.len();
+    let mut name_to_job = vec![u32::MAX; names_len];
+    for (i, job) in jobs.iter().enumerate() {
+        let idx = job.decl.name as usize;
+        if idx < name_to_job.len() {
+            name_to_job[idx] = i as u32;
+        }
+    }
+    let mut owner = vec![0u16; nodes.len()];
+    let mut dep_stamp = vec![u32::MAX; n];
+    let mut in_deg = vec![0u32; n];
+    let mut out_deg = vec![0u32; n];
+    let mut edges: Vec<(u32, u32)> = Vec::with_capacity(n * 3);
+    let mut todo: Vec<Expr> = Vec::with_capacity(256);
+
+    for (i, job) in jobs.iter().enumerate() {
+        let iu = i as u32;
+        let mark = (i + 1) as u16;
+        todo.clear();
+        if let Some(v) = job.value {
+            todo.push(v);
+        }
+        todo.push(job.decl.ty);
+        while let Some(mut e) = todo.pop() {
+            loop {
+                let idx = e as usize;
+                let prev = owner[idx];
+                if prev == mark || prev == LEAF {
+                    break;
+                }
+                if prev != 0 {
+                    let dep = (prev - 1) as u32;
+                    if dep < iu && dep_stamp[dep as usize] != iu {
+                        dep_stamp[dep as usize] = iu;
+                        edges.push((dep, iu));
+                        in_deg[i] += 1;
+                        out_deg[dep as usize] += 1;
+                    }
+                    break;
+                }
+                match &nodes[idx] {
+                    Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                        owner[idx] = mark;
+                        todo.push(*a);
+                        e = *b;
+                    }
+                    Node::Let(a, v, b) => {
+                        owner[idx] = mark;
+                        todo.push(*a);
+                        todo.push(*v);
+                        e = *b;
+                    }
+                    Node::Const(name, _) => {
+                        let dep = name_to_job.get(*name as usize).copied().unwrap_or(u32::MAX);
+                        if dep < n as u32 {
+                            owner[idx] = (dep + 1) as u16;
+                            if dep < iu && dep_stamp[dep as usize] != iu {
+                                dep_stamp[dep as usize] = iu;
+                                edges.push((dep, iu));
+                                in_deg[i] += 1;
+                                out_deg[dep as usize] += 1;
+                            }
+                        } else {
+                            owner[idx] = LEAF;
+                        }
+                        break;
+                    }
+                    Node::Proj(name, _, s) => {
+                        owner[idx] = mark;
+                        let dep = name_to_job.get(*name as usize).copied().unwrap_or(u32::MAX);
+                        if dep < iu && dep_stamp[dep as usize] != iu {
+                            dep_stamp[dep as usize] = iu;
+                            edges.push((dep, iu));
+                            in_deg[i] += 1;
+                            out_deg[dep as usize] += 1;
+                        }
+                        e = *s;
+                    }
+                    _ => {
+                        owner[idx] = LEAF;
+                        break;
+                    }
+                }
             }
         }
     }
@@ -3116,7 +3223,7 @@ mod tests {
             }).unwrap();
             previous = Some(name);
         }
-        let order = reorder_jobs(&input.jobs, &input.t);
+        let order = reorder_jobs(&input.jobs, &input.t, input.env.names().len());
         let mut seen = vec![false; input.jobs.len()];
         for &i in &order {
             assert!(!std::mem::replace(&mut seen[i], true), "job {i} scheduled twice");
@@ -4616,6 +4723,32 @@ mod tests {
         }
         let order = ns_lex_order(&input.jobs, &input.env);
         assert_eq!(order, vec![4, 2, 3, 1, 0, 5]);
+
+        // 6. reorder_jobs_flat_u16 preserves topological dependencies on frozen arenas.
+        let dep_src = input.env.name("DepSrc");
+        let dep_use = input.env.name("DepUse");
+        let dep_src_const = input.t.constant(dep_src, &[]);
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        let bound = input.t.node(Node::Bound(0));
+        let id = input.t.node(Node::Lam(prop, bound));
+        input.declare(crate::declaration::Declaration::Definition {
+            signature: crate::declaration::Signature { name: dep_src, params: vec![], ty: arrow },
+            value: id,
+            hints: crate::env::Hints::Abbrev,
+            safety: crate::declaration::Safety::Safe,
+        }).unwrap();
+        input.declare(crate::declaration::Declaration::Definition {
+            signature: crate::declaration::Signature { name: dep_use, params: vec![], ty: arrow },
+            value: dep_src_const,
+            hints: crate::env::Hints::Abbrev,
+            safety: crate::declaration::Safety::Safe,
+        }).unwrap();
+        input.t.freeze();
+        let flat = reorder_jobs(&input.jobs, &input.t, input.env.names().len());
+        assert_eq!(flat.len(), input.jobs.len());
+        let p_src = flat.iter().position(|&i| input.jobs[i].decl.name == dep_src).unwrap();
+        let p_use = flat.iter().position(|&i| input.jobs[i].decl.name == dep_use).unwrap();
+        assert!(p_src < p_use);
     }
 
     #[test]
