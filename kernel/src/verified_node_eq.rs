@@ -3,7 +3,8 @@
 use crate::expr_ast::Node;
 use num_bigint::BigUint;
 
-fn mix_hint(hash: u64, word: u64) -> u64 {
+#[inline(always)]
+pub(crate) fn mix_hint(hash: u64, word: u64) -> u64 {
     hash.wrapping_mul(0xf1357aea2e62a9c5).wrapping_add(word)
 }
 

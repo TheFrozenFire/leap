@@ -1348,6 +1348,66 @@ impl Storage {
         self.same_node(id, node) && (!leaf || p.polymorphic())
     }
 
+    /// Exact fingerprint of stored node `id` matching `verified_node_eq::fingerprint(&self.unpack(id))`
+    /// without decoding or allocating a `Node`.
+    #[inline]
+    pub(crate) fn fingerprint_packed(&self, id: u32) -> u64 {
+        use crate::verified_node_eq::mix_hint;
+        let p = &self.packed[id as usize];
+        match p.kind {
+            PackedKind::Bound => mix_hint(1, u64::from(p.a)),
+            PackedKind::Free => mix_hint(2, u64::from(p.a)),
+            PackedKind::Sort => mix_hint(3, u64::from(p.a)),
+            PackedKind::Const => {
+                let mut hash = mix_hint(4, u64::from(p.a));
+                match p.decode_const_levels() {
+                    ConstLevelsTag::Empty => hash,
+                    ConstLevelsTag::Single(l) => mix_hint(hash, u64::from(l)),
+                    ConstLevelsTag::Pooled(off) => {
+                        let len = self.level_args[off] as usize;
+                        let mut i = 0;
+                        while i < len {
+                            hash = mix_hint(hash, u64::from(self.level_args[off + 1 + i]));
+                            i += 1;
+                        }
+                        hash
+                    }
+                }
+            }
+            PackedKind::App => mix_hint(mix_hint(5, u64::from(p.a)), u64::from(p.b)),
+            PackedKind::Lam => mix_hint(mix_hint(6, u64::from(p.a)), u64::from(p.b)),
+            PackedKind::Pi => mix_hint(mix_hint(7, u64::from(p.a)), u64::from(p.b)),
+            PackedKind::Let => {
+                let [v, b] = self.extra[p.b as usize];
+                mix_hint(mix_hint(mix_hint(8, u64::from(p.a)), u64::from(v)), u64::from(b))
+            }
+            PackedKind::Proj => {
+                let [n, i] = self.extra[p.b as usize];
+                mix_hint(mix_hint(mix_hint(9, u64::from(n)), u64::from(i)), u64::from(p.a))
+            }
+            PackedKind::Nat => {
+                let digits = self.nats[p.a as usize].to_u32_digits();
+                let mut hash = 10u64;
+                let mut i = 0;
+                while i < digits.len() {
+                    hash = mix_hint(hash, u64::from(digits[i]));
+                    i += 1;
+                }
+                hash
+            }
+            PackedKind::Str => {
+                let bytes = self.strs[p.a as usize].as_bytes();
+                let mut hash = 11u64;
+                let mut i = 0;
+                while i < bytes.len() {
+                    hash = mix_hint(hash, u64::from(bytes[i]));
+                    i += 1;
+                }
+                hash
+            }
+        }
+    }
+
     fn find_hinted(&self, hash: u64, include_base: bool, node: &Node, leaf: bool) -> Option<u32> {
         let tag = hash as u32;
         let mut next = if include_base {
@@ -1370,14 +1430,90 @@ impl Storage {
             if self.packed.try_get(id as usize).is_none() {
                 continue;
             }
-            if crate::verified_node_eq::fingerprint(&self.unpack(id)) == hash
-                && self.matches_hint(id, node, leaf)
-            {
+            if self.fingerprint_packed(id) == hash && self.matches_hint(id, node, leaf) {
                 return Some(id);
             }
         }
         None
     }
+
+    /// Fast inline pack-and-push for common nodes whose metadata fits inline
+    /// (`(u & WIDE_BIT) == 0` and `free < FREE_SAT`) and require no side arena.
+    #[inline(always)]
+    fn try_push_inline(&mut self, node: &Node, leaf: bool) -> Option<Option<u32>> {
+        let packed = match *node {
+            Node::Bound(i) if i < 31 => PackedNode {
+                a: i,
+                b: 0,
+                u: 1u32 << i,
+                kind: PackedKind::Bound,
+                flags: 0,
+                rng: (i + 1) as u16,
+            },
+            Node::Sort(l) => PackedNode {
+                a: l,
+                b: 0,
+                u: 0,
+                kind: PackedKind::Sort,
+                flags: u8::from(leaf),
+                rng: 0,
+            },
+            Node::Const(n, ref us) => {
+                let slice = us.as_slice();
+                let b = if slice.is_empty() {
+                    0
+                } else if slice.len() == 1 && slice[0] < WIDE_BIT {
+                    WIDE_BIT | slice[0]
+                } else {
+                    return None;
+                };
+                PackedNode {
+                    a: n,
+                    b,
+                    u: 0,
+                    kind: PackedKind::Const,
+                    flags: u8::from(leaf),
+                    rng: 0,
+                }
+            }
+            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                let (kind, binder) = match *node {
+                    Node::App(..) => (PackedKind::App, false),
+                    Node::Lam(..) => (PackedKind::Lam, true),
+                    Node::Pi(..) => (PackedKind::Pi, true),
+                    _ => unreachable!(),
+                };
+                let pa = self.packed[a as usize];
+                let pb = self.packed[b as usize];
+                let fa = pa.inline_free();
+                let fb = pb.inline_free();
+                if ((pa.u | pb.u) & WIDE_BIT) != 0 || fa >= FREE_SAT || fb >= FREE_SAT {
+                    return None;
+                }
+                let right_mask = if binder { pb.u >> 1 } else { pb.u };
+                let right_bound = pb.rng.saturating_sub(u16::from(binder));
+                let rng = pa.rng.max(right_bound);
+                let u = pa.u | right_mask;
+                let free = fa.max(fb);
+                let flags = (free << FREE_SHIFT) | ((pa.flags | pb.flags) & FLAG_POLY);
+                PackedNode { a, b, u, kind, flags, rng }
+            }
+            _ => return None,
+        };
+        let Some(index) = next_index(self.packed.len()) else {
+            return Some(None);
+        };
+        self.packed.push(packed);
+        Some(Some(index))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn push_node_slow(&mut self, node: Node, leaf: bool) -> Option<u32> {
+        let meta = self.meta_of(&node, leaf)?;
+        self.pack_and_push(node, meta)
+    }
+
     /// The node equal to `node`, appending it if there is none; `hints` is
     /// whether to look for an equal one and record it for later lookups.
     fn node(&mut self, node: Node, leaf: bool, use_hints: bool) -> Option<u32> {
@@ -1399,8 +1535,10 @@ impl Storage {
                 return Some(index);
             }
         }
-        let meta = self.meta_of(&node, leaf)?;
-        let index = self.pack_and_push(node, meta)?;
+        let index = match self.try_push_inline(&node, leaf) {
+            Some(res) => res?,
+            None => self.push_node_slow(node, leaf)?,
+        };
         if use_hints {
             self.hints.insert(hash as u32, index);
         }
@@ -1539,12 +1677,11 @@ impl Storage {
             return ok;
         }
         // Unlink hints and saturated free bounds newest-first BEFORE truncating
-        // side arenas so `unpack(id)` still sees valid side-pool entries.
+        // side arenas so `fingerprint_packed(id)` still sees valid side-pool entries.
         let mut id = self.packed.len();
         while id > cp.packed {
             id -= 1;
-            let node = self.unpack(id as u32);
-            let hash = crate::verified_node_eq::fingerprint(&node);
+            let hash = self.fingerprint_packed(id as u32);
             if !self.hints.pop(hash as u32, id as u32) {
                 return false;
             }
@@ -1707,6 +1844,7 @@ mod tests {
             assert_eq!(store.unpack(id), *n);
             assert_eq!(store.unpack_uncached(id), *n);
             assert!(store.same_node(id, n));
+            assert_eq!(store.fingerprint_packed(id), crate::verified_node_eq::fingerprint(n));
         }
 
         // All 4 Meta regimes + free boundary values (0, 1, 62, 63, 64, u32::MAX).
