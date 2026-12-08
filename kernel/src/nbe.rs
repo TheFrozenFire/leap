@@ -73,34 +73,16 @@ impl From<&str> for Failure {
 }
 
 const NONE: u32 = u32::MAX;
-/// Packed `EnvNode` field widths:
-/// - `meta: u64` packs `link` (27 bits: `base: EnvId` or `frame_start`), `len`
-///   (19 bits: `> DEPTH_LIMIT`), and `subst` (18 bits, `ENV_SUBST_NONE` = no subst).
-/// - `pruned_pair: u64` packs `pruned` (27 bits), `pruned_before` (27 bits),
-///   and the 2-bit node kind tag in bits 62..64 (`00` = cons/root, `01` = pruned/sparse
-///   frame, `10` = flat dense frame).
-const ENV_LINK_BITS: u32 = 27;
-const ENV_LINK_LIMIT: u32 = 1u32 << ENV_LINK_BITS;
-const ENV_LINK_MASK: u64 = (ENV_LINK_LIMIT - 1) as u64;
-const ENV_LEN_BITS: u32 = 19;
-const ENV_LEN_LIMIT: u32 = 1u32 << ENV_LEN_BITS;
-const ENV_LEN_MASK: u64 = (ENV_LEN_LIMIT - 1) as u64;
-const ENV_LEN_SHIFT: u32 = ENV_LINK_BITS;
-const ENV_SUBST_BITS: u32 = 18;
-const ENV_SUBST_NONE: u32 = (1u32 << ENV_SUBST_BITS) - 1;
-const ENV_SUBST_SHIFT: u32 = ENV_LINK_BITS + ENV_LEN_BITS;
-const ENV_PRUNED_BEFORE_SHIFT: u32 = ENV_LINK_BITS;
-const ENV_KIND_SHIFT: u32 = 62;
-const ENV_KIND_MASK: u64 = 3u64 << ENV_KIND_SHIFT;
-const ENV_KIND_CONS: u64 = 0u64 << ENV_KIND_SHIFT;
-const ENV_KIND_PRUNED: u64 = 1u64 << ENV_KIND_SHIFT;
-const ENV_KIND_DENSE: u64 = 2u64 << ENV_KIND_SHIFT;
+/// Upper bound on indices packed into `EnvNode::link` (the top two bits hold the
+/// node kind tag: `00` = cons/root holding `base: EnvId`, `01` = pruned/sparse
+/// frame holding `frame_start`, `10` = flat dense frame holding `frame_start`).
+const ENV_LINK_LIMIT: u32 = 1u32 << 30;
+const ENV_LINK_MASK: u32 = ENV_LINK_LIMIT - 1;
+const ENV_PRUNED: u32 = 1u32 << 30;
+const ENV_DENSE: u32 = 1u32 << 31;
 
-const _: () = assert!(ENV_LINK_BITS + ENV_LEN_BITS + ENV_SUBST_BITS == 64);
-const _: () = assert!(ENV_PRUNED_BEFORE_SHIFT + ENV_LINK_BITS <= ENV_KIND_SHIFT);
-
-/// The next index into `Store::envs`, kept strictly below `ENV_LINK_LIMIT` so it
-/// fits in `EnvNode::meta` and `EnvNode::pruned_pair`.
+/// The next index into `Store::envs`, kept strictly below `ENV_LINK_LIMIT` so a
+/// cons/root `base` in `EnvNode::link` never collides with the frame tags.
 #[inline(always)]
 fn env_id(len: usize) -> EnvId {
     match u32::try_from(len) {
@@ -110,22 +92,12 @@ fn env_id(len: usize) -> EnvId {
 }
 
 /// The next index into `Store::frame_values`, kept strictly below `ENV_LINK_LIMIT`
-/// so it fits in `EnvNode::meta`.
+/// so a frame start in `EnvNode::link` never collides with the kind tags.
 #[inline(always)]
 fn frame_id(len: usize) -> u32 {
     match u32::try_from(len) {
         Ok(i) if i < ENV_LINK_LIMIT => i,
         _ => panic!("frame store exhausted"),
-    }
-}
-
-/// The next index into `Store::substs`, kept strictly below `ENV_SUBST_NONE`
-/// so it fits in `EnvNode::meta`.
-#[inline(always)]
-fn subst_id(len: usize) -> u32 {
-    match u32::try_from(len) {
-        Ok(i) if i < ENV_SUBST_NONE => i,
-        _ => panic!("substitution store exhausted"),
     }
 }
 
@@ -146,7 +118,6 @@ fn add_arity(a: usize, b: usize) -> usize {
 /// level takes about 800 bytes of stack, so the limit stays well within
 /// `parse::STACK_BYTES`; real exports reach about 100,000 levels.
 const DEPTH_LIMIT: u32 = 500_000;
-const _: () = assert!(ENV_LEN_LIMIT > DEPTH_LIMIT);
 /// Conversion steps an argument-by-argument comparison may take before the
 /// heads are unfolded instead.
 const PROBE_BUDGET: u32 = 2048;
@@ -328,126 +299,118 @@ fn neu_hash_of(vals: &[Slot], spines: &[Spine], spine_args: &[V], v: V) -> u32 {
 struct EnvNode {
     parent: EnvId,
     value: V,
+    len: u32,
+    /// The universe substitution in force, an index into `Store::substs`.
+    subst: u32,
+    /// Tagged payload:
+    /// - `< ENV_PRUNED` (`00`): cons/root node; value is `base: EnvId` (the
+    ///   nearest ancestor frame or root, or `self` for a root).
+    /// - `ENV_PRUNED | start` (`01`): pruned/sparse frame starting at `start`
+    ///   in `Store::frame_values`.
+    /// - `ENV_DENSE | start` (`10`): flat dense frame holding all `len` values
+    ///   contiguously starting at `start` in `Store::frame_values`.
+    link: u32,
+    /// The last pruning of this environment; its presence is the cached mask.
+    pruned: EnvId,
     /// The variables below 64 that have values here.
     presence: u64,
-    /// Packed `link` (bits 0..27: `base` for cons/root, `frame_start` for frames),
-    /// `len` (bits 27..46), and `subst` (bits 46..64, `ENV_SUBST_NONE` for none).
-    meta: u64,
-    /// Packed `pruned` (bits 0..27), `pruned_before` (bits 27..54), and kind tag
-    /// (bits 62..64: `ENV_KIND_CONS`, `ENV_KIND_PRUNED`, or `ENV_KIND_DENSE`).
-    pruned_pair: u64,
 }
 
 impl EnvNode {
     #[inline(always)]
-    fn pack_meta(link: u32, len: u32, subst: u32) -> u64 {
-        debug_assert!(link < ENV_LINK_LIMIT);
-        debug_assert!(len < ENV_LEN_LIMIT);
-        debug_assert!(subst <= ENV_SUBST_NONE);
-        u64::from(link)
-            | (u64::from(len) << ENV_LEN_SHIFT)
-            | (u64::from(subst) << ENV_SUBST_SHIFT)
-    }
-
-    #[inline(always)]
-    fn new_cons(
-        parent: EnvId,
-        value: V,
-        len: u32,
-        subst: u32,
-        base: EnvId,
-        presence: u64,
-    ) -> Self {
-        Self {
-            parent,
-            value,
-            presence,
-            meta: Self::pack_meta(base.0, len, subst),
-            pruned_pair: ENV_KIND_CONS,
-        }
-    }
-
-    #[inline(always)]
-    fn new_pruned(parent: EnvId, len: u32, subst: u32, start: u32, presence: u64) -> Self {
-        Self {
-            parent,
-            value: V(0),
-            presence,
-            meta: Self::pack_meta(start, len, subst),
-            pruned_pair: ENV_KIND_PRUNED,
-        }
-    }
-
-    #[inline(always)]
-    fn new_dense(parent: EnvId, value: V, len: u32, subst: u32, start: u32) -> Self {
-        Self {
-            parent,
-            value,
-            presence: ALL_VARIABLES,
-            meta: Self::pack_meta(start, len, subst),
-            pruned_pair: ENV_KIND_DENSE,
-        }
-    }
-
-    #[inline(always)]
-    fn len(self) -> u32 {
-        ((self.meta >> ENV_LEN_SHIFT) & ENV_LEN_MASK) as u32
-    }
-
-    #[inline(always)]
-    fn subst(self) -> u32 {
-        (self.meta >> ENV_SUBST_SHIFT) as u32
-    }
-
-    #[inline(always)]
     fn is_cons(self) -> bool {
-        self.pruned_pair < ENV_KIND_PRUNED
+        self.link < ENV_PRUNED
     }
 
     #[inline(always)]
     fn is_frame(self) -> bool {
-        self.pruned_pair >= ENV_KIND_PRUNED
+        self.link >= ENV_PRUNED
     }
 
     #[inline(always)]
     fn is_dense(self) -> bool {
-        (self.pruned_pair & ENV_KIND_DENSE) != 0
+        (self.link & ENV_DENSE) != 0
     }
 
     #[inline(always)]
     fn base_env(self) -> EnvId {
         debug_assert!(self.is_cons());
-        EnvId((self.meta & ENV_LINK_MASK) as u32)
+        EnvId(self.link)
     }
 
     #[inline(always)]
     fn frame_start(self) -> u32 {
         debug_assert!(self.is_frame());
-        (self.meta & ENV_LINK_MASK) as u32
-    }
-
-    #[cfg(any(debug_assertions, test))]
-    #[inline(always)]
-    fn pruned(self) -> EnvId {
-        EnvId((self.pruned_pair & ENV_LINK_MASK) as u32)
-    }
-
-    #[cfg(any(debug_assertions, test))]
-    #[inline(always)]
-    fn pruned_before(self) -> EnvId {
-        EnvId(((self.pruned_pair >> ENV_PRUNED_BEFORE_SHIFT) & ENV_LINK_MASK) as u32)
-    }
-
-    #[inline(always)]
-    fn record_pruned(&mut self, f: EnvId) {
-        debug_assert!(f.0 < ENV_LINK_LIMIT);
-        let kind = self.pruned_pair & ENV_KIND_MASK;
-        let prev = self.pruned_pair & ENV_LINK_MASK;
-        self.pruned_pair = kind | (prev << ENV_PRUNED_BEFORE_SHIFT) | u64::from(f.0);
+        self.link & ENV_LINK_MASK
     }
 }
 
 const _: () = assert!(std::mem::size_of::<EnvNode>() == 32);
+
+/// Tiny L1-resident direct-mapped overflow cache for `(env, mask) -> pruned`
+/// beyond the single inline `EnvNode::pruned` slot (`1024 * 8 B = 8 KiB`).
+/// `ROOT` (`EnvId(0)`) is never pruned and acts as the empty-slot sentinel.
+const PRUNED_CACHE_BITS: u32 = 10;
+
+#[derive(Clone, Copy, Default)]
+struct PrunedSlot {
+    env: EnvId,
+    pruned: EnvId,
+}
+
+#[derive(Clone, Default)]
+struct PrunedCache {
+    slots: Vec<PrunedSlot>,
+}
+
+impl PrunedCache {
+    #[inline(always)]
+    fn idx(env: EnvId, mask: u64) -> usize {
+        const K: u64 = 0x9E37_79B9_7F4A_7C15;
+        ((u64::from(env.0).wrapping_mul(K) ^ mask).wrapping_mul(K) >> (64 - PRUNED_CACHE_BITS))
+            as usize
+    }
+
+    #[inline(always)]
+    fn get(&self, env: EnvId, mask: u64, envs: &[EnvNode]) -> Option<EnvId> {
+        debug_assert!(env != ROOT);
+        if self.slots.is_empty() {
+            return None;
+        }
+        let slot = self.slots[Self::idx(env, mask)];
+        if slot.env == env && envs[slot.pruned.0 as usize].presence == mask {
+            Some(slot.pruned)
+        } else {
+            None
+        }
+    }
+
+    #[inline(always)]
+    fn insert(&mut self, env: EnvId, mask: u64, pruned: EnvId) {
+        debug_assert!(env != ROOT && pruned != ROOT);
+        if self.slots.is_empty() {
+            self.alloc();
+        }
+        let i = Self::idx(env, mask);
+        self.slots[i] = PrunedSlot { env, pruned };
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn alloc(&mut self) {
+        self.slots = vec![PrunedSlot::default(); 1 << PRUNED_CACHE_BITS];
+    }
+
+    fn clear(&mut self) {
+        if !self.slots.is_empty() {
+            self.slots.fill(PrunedSlot::default());
+        }
+    }
+
+    fn size(&self) -> usize {
+        self.slots.len() * std::mem::size_of::<PrunedSlot>()
+    }
+}
 
 #[inline]
 fn binding_hash(parent: EnvId, value: V) -> u32 {
@@ -522,6 +485,8 @@ pub(crate) struct Store {
     frame_values: Vec<V>,
     /// Frames by a hash of their substitution, mask and values.
     frame_ids: EnvIndex,
+    /// L1-resident overflow cache for `(env, mask) -> pruned` beyond `EnvNode::pruned`.
+    pruned_cache: PrunedCache,
     /// Sorted exact loose-variable sets, including indices beyond 63.
     exact_vars: FxHashMap<Expr, Vec<u32>>,
     /// Representatives agreeing on the universe substitution and listed variables.
@@ -609,6 +574,7 @@ impl Default for Store {
             envs: Default::default(),
             frame_values: Default::default(),
             frame_ids: Default::default(),
+            pruned_cache: Default::default(),
             exact_vars: Default::default(),
             sparse_envs: Default::default(),
             sparse_keys: Default::default(),
@@ -678,6 +644,7 @@ impl Store {
             envs,
             frame_values,
             frame_ids,
+            pruned_cache,
             exact_vars,
             sparse_envs,
             sparse_keys,
@@ -736,6 +703,7 @@ impl Store {
         envs.clear();
         frame_values.clear();
         frame_ids.clear();
+        pruned_cache.clear();
         exact_vars.clear();
         sparse_envs.clear();
         sparse_keys.clear();
@@ -863,14 +831,15 @@ impl Store {
     fn init(&mut self) {
         self.vals.push(Slot::new(Val::Unused));
         self.spines.push(Spine { start: 0, len: 0 });
-        self.envs.push(EnvNode::new_cons(
-            ROOT,
-            V(0),
-            0,
-            ENV_SUBST_NONE,
-            ROOT,
-            0,
-        ));
+        self.envs.push(EnvNode {
+            parent: ROOT,
+            value: V(0),
+            len: 0,
+            subst: NONE,
+            link: ROOT.0,
+            pruned: ROOT,
+            presence: 0,
+        });
         self.lists.push(Box::new([]));
         self.list_ids.insert(Box::new([]), List(0));
     }
@@ -909,6 +878,7 @@ impl Store {
             + vec(&self.envs)
             + vec(&self.frame_values)
             + self.frame_ids.size()
+            + self.pruned_cache.size()
             + map(&self.exact_vars)
             + map(&self.sparse_envs)
             + table(&self.sparse_keys)
@@ -1258,7 +1228,7 @@ impl<'v, 'a> View<'v, 'a> {
     fn lookup(self, env: EnvId, mut i: u32) -> Result<V> {
         let envs = &self.s.envs;
         let mut node = envs[env.0 as usize];
-        if i >= node.len() {
+        if i >= node.len {
             return Err("loose bound variable".into());
         }
         if i == 0 && node.is_cons() {
@@ -1266,7 +1236,7 @@ impl<'v, 'a> View<'v, 'a> {
         }
         if i >= 4 && node.is_cons() {
             let base = envs[node.base_env().0 as usize];
-            let run = node.len() - base.len();
+            let run = node.len - base.len;
             if i >= run {
                 i -= run;
                 node = base;
@@ -1279,7 +1249,7 @@ impl<'v, 'a> View<'v, 'a> {
                     return Ok(self.s.frame_values[(start + i) as usize]);
                 }
                 if i >= 64 {
-                    let width = node.len() - envs[node.parent.0 as usize].len();
+                    let width = node.len - envs[node.parent.0 as usize].len;
                     if i < width {
                         return Err("variable outside its pruned environment".into());
                     }
@@ -1313,7 +1283,7 @@ impl<'v, 'a> View<'v, 'a> {
         let n1 = envs[e1.0 as usize];
         let n2 = envs[e2.0 as usize];
         let needed = 64 - bits.leading_zeros();
-        if needed <= n1.len() && needed <= n2.len() && n1.is_cons() && n2.is_cons() {
+        if needed <= n1.len && needed <= n2.len && n1.is_cons() && n2.is_cons() {
             let mut c1 = n1;
             let mut c2 = n2;
             while bits != 0 {
@@ -1442,8 +1412,8 @@ impl<'v, 'a> View<'v, 'a> {
 
     #[inline(always)]
     fn root_of(self, env: EnvId) -> EnvId {
-        match self.s.envs[env.0 as usize].subst() {
-            ENV_SUBST_NONE => ROOT,
+        match self.s.envs[env.0 as usize].subst {
+            NONE => ROOT,
             s => self.s.substs[s as usize].root,
         }
     }
@@ -1528,12 +1498,12 @@ impl<'v, 'a> View<'v, 'a> {
 
     /// Pushes the values `env` holds.
     fn push_env_values(self, mut e: EnvId, todo: &mut Vec<(V, bool)>) {
-        while self.s.envs[e.0 as usize].len() > 0 {
+        while self.s.envs[e.0 as usize].len > 0 {
             let node = self.s.envs[e.0 as usize];
             if node.is_frame() {
                 if node.is_dense() {
                     let start = node.frame_start() as usize;
-                    let len = node.len() as usize;
+                    let len = node.len as usize;
                     for &value in &self.s.frame_values[start..start + len] {
                         todo.push((value, false));
                     }
@@ -1984,30 +1954,27 @@ impl<'a> Engine<'a> {
             Probe::Vacant(slot) => slot,
         };
         let p = self.s.envs[parent.0 as usize];
-        let plen = p.len();
-        let len = plen + 1;
-        assert!(len < ENV_LEN_LIMIT, "environment length overflow");
-        let base_id = if p.is_frame() || plen == 0 {
+        let len = p.len.checked_add(1).expect("environment length overflow");
+        let base_id = if p.is_frame() || p.len == 0 {
             parent
         } else {
             p.base_env()
         };
         let base_node = self.s.envs[base_id.0 as usize];
-        let blen = base_node.len();
-        let run = plen - blen;
+        let run = p.len - base_node.len;
         let e = env_id(self.s.envs.len());
         if run >= 63
-            && (blen == 0 || base_node.is_dense())
+            && (base_node.len == 0 || base_node.is_dense())
             && self
                 .s
                 .frame_values
                 .len()
-                .saturating_add(plen as usize + 1)
+                .saturating_add(p.len as usize + 1)
                 < ENV_LINK_LIMIT as usize
         {
             // Collapse a 64-deep cons run into a flat dense frame so deep lookups stay O(1).
             let start = frame_id(self.s.frame_values.len());
-            self.s.frame_values.reserve(plen as usize + 1);
+            self.s.frame_values.reserve(p.len as usize + 1);
             self.s.frame_values.push(value);
             let mut cur = parent;
             for _ in 0..run {
@@ -2015,24 +1982,30 @@ impl<'a> Engine<'a> {
                 self.s.frame_values.push(n.value);
                 cur = n.parent;
             }
-            if blen > 0 {
+            if base_node.len > 0 {
                 let bstart = base_node.frame_start() as usize;
-                self.s
-                    .frame_values
-                    .extend_from_within(bstart..bstart + blen as usize);
+                let blen = base_node.len as usize;
+                self.s.frame_values.extend_from_within(bstart..bstart + blen);
             }
-            self.s
-                .envs
-                .push(EnvNode::new_dense(parent, value, len, p.subst(), start));
-        } else {
-            self.s.envs.push(EnvNode::new_cons(
+            self.s.envs.push(EnvNode {
                 parent,
                 value,
                 len,
-                p.subst(),
-                base_id,
-                (p.presence << 1) | 1,
-            ));
+                subst: p.subst,
+                link: start | ENV_DENSE,
+                pruned: ROOT,
+                presence: ALL_VARIABLES,
+            });
+        } else {
+            self.s.envs.push(EnvNode {
+                parent,
+                value,
+                len,
+                subst: p.subst,
+                link: base_id.0,
+                pruned: ROOT,
+                presence: (p.presence << 1) | 1,
+            });
         }
         self.s.extended.insert_at(slot, hash, e);
         e
@@ -2056,18 +2029,15 @@ impl<'a> Engine<'a> {
     #[inline]
     fn masked_key(&mut self, env: EnvId, m: u64) -> Result<EnvId> {
         let node = self.s.envs[env.0 as usize];
-        if m == node.presence && node.len() <= 64 && !node.is_dense() {
+        if m == node.presence && node.len <= 64 && !node.is_dense() {
             return Ok(env);
         }
-        let cached = node.pruned_pair & !ENV_KIND_MASK;
-        if cached != 0 {
-            let p1 = (cached & ENV_LINK_MASK) as u32;
-            if self.s.envs[p1 as usize].presence == m {
-                return Ok(EnvId(p1));
+        if node.pruned != ROOT {
+            if self.s.envs[node.pruned.0 as usize].presence == m {
+                return Ok(node.pruned);
             }
-            let p2 = (cached >> ENV_PRUNED_BEFORE_SHIFT) as u32;
-            if p2 != 0 && self.s.envs[p2 as usize].presence == m {
-                return Ok(EnvId(p2));
+            if let Some(f) = self.s.pruned_cache.get(env, m, &self.s.envs) {
+                return Ok(f);
             }
         }
         self.prune(env, m)
@@ -2165,10 +2135,10 @@ impl<'a> Engine<'a> {
             self.s.sparse_keys.insert(cache_key, canonical);
             return Ok(canonical);
         }
-        if !vars.is_empty() && vars[vars.len() - 1] >= self.s.envs[env.0 as usize].len() {
+        if !vars.is_empty() && vars[vars.len() - 1] >= self.s.envs[env.0 as usize].len {
             return Err("loose bound variable".into());
         }
-        if vars.len() == self.s.envs[env.0 as usize].len() as usize {
+        if vars.len() == self.s.envs[env.0 as usize].len as usize {
             self.complete_env(env)?;
             self.s.sparse_keys.insert(cache_key, env);
             return Ok(env);
@@ -2182,9 +2152,9 @@ impl<'a> Engine<'a> {
                 let width = if node.is_cons() {
                     1
                 } else if node.is_dense() {
-                    node.len()
+                    node.len
                 } else {
-                    node.len() - self.s.envs[node.parent.0 as usize].len()
+                    node.len - self.s.envs[node.parent.0 as usize].len
                 };
                 if index - offset < width {
                     break;
@@ -2197,7 +2167,7 @@ impl<'a> Engine<'a> {
                 node.value
             } else if node.is_dense() {
                 let relative = index - offset;
-                if relative >= node.len() {
+                if relative >= node.len {
                     return Err("loose bound variable".into());
                 }
                 let start = node.frame_start();
@@ -2213,7 +2183,7 @@ impl<'a> Engine<'a> {
             values.push((index, value));
             i += 1;
         }
-        let subst = self.s.envs[env.0 as usize].subst();
+        let subst = self.s.envs[env.0 as usize].subst;
         let key = (subst, values);
         let canonical = match self.s.sparse_envs.get(&key) {
             Some(&canonical) => canonical,
@@ -2232,7 +2202,7 @@ impl<'a> Engine<'a> {
     /// Empty ranges occupy one frame regardless of their length.
     fn prune_sparse(&mut self, env: EnvId, values: &[(u32, V)]) -> EnvId {
         let len = values.last().expect("nonempty sparse support").0 + 1;
-        let subst = self.s.envs[env.0 as usize].subst();
+        let subst = self.s.envs[env.0 as usize].subst;
         let mut parent = self.view().root_of(env);
         let mut end = values.len();
         let mut base = len;
@@ -2269,9 +2239,15 @@ impl<'a> Engine<'a> {
         start: u32,
     ) -> EnvId {
         let env = env_id(self.s.envs.len());
-        self.s
-            .envs
-            .push(EnvNode::new_pruned(parent, len, subst, start, mask));
+        self.s.envs.push(EnvNode {
+            parent,
+            value: V(0),
+            len,
+            subst,
+            link: start | ENV_PRUNED,
+            pruned: ROOT,
+            presence: mask,
+        });
         env
     }
 
@@ -2281,14 +2257,14 @@ impl<'a> Engine<'a> {
         while self.s.complete_envs.get(u64::from(env.0)).is_none() {
             let node = self.s.envs[env.0 as usize];
             todo.push(env);
-            if node.len() == 0 {
+            if node.len == 0 {
                 break;
             }
             if node.is_frame() {
                 if node.is_dense() {
                     break;
                 }
-                let width = node.len() - self.s.envs[node.parent.0 as usize].len();
+                let width = node.len - self.s.envs[node.parent.0 as usize].len;
                 if width > 64 {
                     return Err("variable outside its pruned environment".into());
                 }
@@ -2320,7 +2296,7 @@ impl<'a> Engine<'a> {
             |id| {
                 let f = &envs[id.0 as usize];
                 let old = f.frame_start() as usize;
-                f.subst() == subst
+                f.subst == subst
                     && f.presence == m
                     && values[old..old + captured.len()] == *captured
             },
@@ -2328,7 +2304,7 @@ impl<'a> Engine<'a> {
                 let f = &envs[id.0 as usize];
                 let old = f.frame_start() as usize;
                 let end = old + f.presence.count_ones() as usize;
-                frame_hash(f.subst(), f.presence, &values[old..end])
+                frame_hash(f.subst, f.presence, &values[old..end])
             },
         ) {
             Probe::Found(f) => f,
@@ -2336,13 +2312,15 @@ impl<'a> Engine<'a> {
                 let start = frame_id(self.s.frame_values.len());
                 self.s.frame_values.extend_from_slice(captured);
                 let f = env_id(self.s.envs.len());
-                self.s.envs.push(EnvNode::new_pruned(
-                    ROOT,
-                    64 - m.leading_zeros(),
+                self.s.envs.push(EnvNode {
+                    parent: ROOT,
+                    value: V(0),
+                    len: 64 - m.leading_zeros(),
                     subst,
-                    start,
-                    m,
-                ));
+                    link: start | ENV_PRUNED,
+                    pruned: ROOT,
+                    presence: m,
+                });
                 self.s.frame_ids.insert_at(slot, hash, f);
                 f
             }
@@ -2354,28 +2332,32 @@ impl<'a> Engine<'a> {
     #[inline(never)]
     fn prune(&mut self, env: EnvId, m: u64) -> Result<EnvId> {
         let node = self.s.envs[env.0 as usize];
-        if 64 - m.leading_zeros() > node.len() {
+        if 64 - m.leading_zeros() > node.len {
             return Err("loose bound variable".into());
         }
-        let subst = node.subst();
         let f = if m == 0 {
-            self.intern_frame(subst, 0, &[])
+            self.intern_frame(node.subst, 0, &[])
         } else {
             let m1 = m & (m - 1);
             if m1 == 0 {
                 let v = self.view().lookup(env, m.trailing_zeros())?;
-                self.intern_frame(subst, m, &[v])
+                self.intern_frame(node.subst, m, &[v])
             } else if m1 & (m1 - 1) == 0 {
                 let v0 = self.view().lookup(env, m.trailing_zeros())?;
                 let v1 = self.view().lookup(env, m1.trailing_zeros())?;
-                self.intern_frame(subst, m, &[v0, v1])
+                self.intern_frame(node.subst, m, &[v0, v1])
             } else {
                 let mut stack = [UNUSED; 64];
                 let n = self.collect_values_slice(env, m, &mut stack)?;
-                self.intern_frame(subst, m, &stack[..n])
+                self.intern_frame(node.subst, m, &stack[..n])
             }
         };
-        self.s.envs[env.0 as usize].record_pruned(f);
+        let old = self.s.envs[env.0 as usize].pruned;
+        if old != ROOT {
+            let old_mask = self.s.envs[old.0 as usize].presence;
+            self.s.pruned_cache.insert(env, old_mask, old);
+        }
+        self.s.envs[env.0 as usize].pruned = f;
         Ok(f)
     }
 
@@ -2391,10 +2373,9 @@ impl<'a> Engine<'a> {
             if node.is_frame() {
                 if node.is_dense() {
                     let start = node.frame_start() as usize;
-                    let nlen = node.len();
                     while bits != 0 {
                         let idx = bits.trailing_zeros();
-                        if idx >= nlen {
+                        if idx >= node.len {
                             return Err("loose bound variable".into());
                         }
                         out[count] = frame_values[start + idx as usize];
@@ -2430,7 +2411,7 @@ impl<'a> Engine<'a> {
                 continue;
             }
             let base = node.base_env();
-            let run = node.len() - envs[base.0 as usize].len();
+            let run = node.len - envs[base.0 as usize].len;
             let tz = bits.trailing_zeros();
             if tz >= run {
                 bits >>= run;
@@ -2453,11 +2434,17 @@ impl<'a> Engine<'a> {
         if let Some(s) = self.s.subst_ids.get(key) {
             return Ok(self.s.substs[s as usize].root);
         }
-        let s = subst_id(self.s.substs.len());
+        let s = id(self.s.substs.len());
         let root = env_id(self.s.envs.len());
-        self.s
-            .envs
-            .push(EnvNode::new_cons(root, V(0), 0, s, root, 0));
+        self.s.envs.push(EnvNode {
+            parent: root,
+            value: V(0),
+            len: 0,
+            subst: s,
+            link: root.0,
+            pruned: ROOT,
+            presence: 0,
+        });
         self.s.substs.push(Subst {
             params: d.params.clone().into(),
             levels,
@@ -2468,8 +2455,8 @@ impl<'a> Engine<'a> {
     }
 
     fn subst_level(&mut self, env: EnvId, l: Level) -> Level {
-        let s = self.s.envs[env.0 as usize].subst();
-        if s == ENV_SUBST_NONE {
+        let s = self.s.envs[env.0 as usize].subst;
+        if s == NONE {
             return l;
         }
         let key = pack(s, l);
@@ -2488,8 +2475,8 @@ impl<'a> Engine<'a> {
     }
 
     fn subst_list(&mut self, env: EnvId, list: List) -> List {
-        let s = self.s.envs[env.0 as usize].subst();
-        if s == ENV_SUBST_NONE || list.0 == 0 {
+        let s = self.s.envs[env.0 as usize].subst;
+        if s == NONE || list.0 == 0 {
             return list;
         }
         let key = pack(s, list.0);
@@ -2594,7 +2581,7 @@ impl<'a> Engine<'a> {
                     self.s.prop_val = v;
                     return Ok(v);
                 }
-                let key = pack(self.s.envs[env.0 as usize].subst(), e);
+                let key = pack(self.s.envs[env.0 as usize].subst, e);
                 if let Some(v) = self.s.consts.get(key) {
                     return Ok(v);
                 }
@@ -2611,7 +2598,7 @@ impl<'a> Engine<'a> {
                 if empty {
                     return Ok(self.constant(n, List(0)));
                 }
-                let key = pack(self.s.envs[env.0 as usize].subst(), e);
+                let key = pack(self.s.envs[env.0 as usize].subst, e);
                 if let Some(v) = self.s.consts.get(key) {
                     return Ok(v);
                 }
@@ -2664,16 +2651,16 @@ impl<'a> Engine<'a> {
         }
         let loose = self.t.scope.loose_from_packed(&p);
         let node = self.s.envs[env.0 as usize];
-        if loose > u64::from(node.len()) {
+        if loose > u64::from(node.len) {
             return Err("loose bound variable".into());
         }
         let complete = node.is_dense()
             || (node.is_cons() && {
                 let base = self.s.envs[node.base_env().0 as usize];
-                base.len() == 0 || base.is_dense()
+                base.len == 0 || base.is_dense()
             });
         if !complete
-            || (node.len() <= 128 && matches!(p.kind(), PackedKind::Lam | PackedKind::Pi))
+            || (node.len <= 128 && matches!(p.kind(), PackedKind::Lam | PackedKind::Pi))
         {
             self.sparse_key(env, e)
         } else {
@@ -2826,8 +2813,8 @@ impl<'a> Engine<'a> {
             let levels = if empty {
                 List(0)
             } else {
-                let s = self.s.envs[env.0 as usize].subst();
-                if s == ENV_SUBST_NONE {
+                let s = self.s.envs[env.0 as usize].subst;
+                if s == NONE {
                     self.const_levels(head)
                 } else {
                     let key = pack(s, head);
@@ -4613,14 +4600,7 @@ impl<'a> Engine<'a> {
             }
             PackedKind::Const => {
                 let (n, mono) = (p.unary(), p.const_empty_levels());
-                let key = pack(
-                    if mono {
-                        ENV_SUBST_NONE
-                    } else {
-                        self.s.envs[env.0 as usize].subst()
-                    },
-                    e,
-                );
+                let key = pack(if mono { NONE } else { self.s.envs[env.0 as usize].subst }, e);
                 if let Some((t, levels, checked)) = self.s.const_infer.get(key) {
                     if check && checked != self.scope {
                         self.check_constant(n, levels)?;
@@ -4981,7 +4961,7 @@ impl<'a> Engine<'a> {
         if e1 == e2 {
             return Ok(true);
         }
-        if self.s.envs[e1.0 as usize].subst() != self.s.envs[e2.0 as usize].subst() {
+        if self.s.envs[e1.0 as usize].subst != self.s.envs[e2.0 as usize].subst {
             return Ok(false);
         }
         let (md, mb) = (self.view().mask(d1), self.view().mask(b1));
@@ -6653,10 +6633,11 @@ mod tests {
         assert!(engine.key_env(ROOT, term).is_err());
         assert!(engine.s.sparse_keys.get(pack(ROOT.0, term)).is_none());
         let other_root = env_id(engine.s.envs.len());
-        engine
-            .s
-            .envs
-            .push(EnvNode::new_cons(other_root, V(0), 0, 0, other_root, 0));
+        let mut root = engine.s.envs[ROOT.0 as usize];
+        root.parent = other_root;
+        root.link = other_root.0;
+        root.subst = 0;
+        engine.s.envs.push(root);
         engine.s.substs.push(Subst {
             params: Arc::from([]),
             levels: List(0),
@@ -7212,9 +7193,10 @@ mod tests {
     }
 
     #[test]
-    fn env_node_pruned_pair_caches_last_two_masks() {
+    fn pruned_cache_handles_multiple_masks_and_invalidation() {
         let mut t = Terms::new();
         let env_map = Environment::new();
+        let prop = t.node(Node::Sort(0));
         t.freeze();
         let mut en = Engine::new(t, None, &env_map, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let mut e = ROOT;
@@ -7228,18 +7210,25 @@ mod tests {
         let m2 = 1u64 << 1;
         let m3 = (1u64 << 0) | (1u64 << 2);
         let p1 = en.masked_key(e, m1).ok().unwrap();
-        assert_eq!(en.s.envs[e.0 as usize].pruned(), p1);
-        assert_eq!(en.s.envs[e.0 as usize].pruned_before(), ROOT);
         let p2 = en.masked_key(e, m2).ok().unwrap();
-        assert_eq!(en.s.envs[e.0 as usize].pruned(), p2);
-        assert_eq!(en.s.envs[e.0 as usize].pruned_before(), p1);
+        let p3 = en.masked_key(e, m3).ok().unwrap();
+        assert_eq!(en.s.pruned_cache.get(e, m1, &en.s.envs), Some(p1));
+        assert_eq!(en.s.pruned_cache.get(e, m2, &en.s.envs), Some(p2));
         assert_eq!(en.masked_key(e, m1).ok(), Some(p1));
         assert_eq!(en.masked_key(e, m2).ok(), Some(p2));
-        let p3 = en.masked_key(e, m3).ok().unwrap();
-        assert_eq!(en.s.envs[e.0 as usize].pruned(), p3);
-        assert_eq!(en.s.envs[e.0 as usize].pruned_before(), p2);
-        assert_eq!(en.masked_key(e, m2).ok(), Some(p2));
         assert_eq!(en.masked_key(e, m3).ok(), Some(p3));
+        let pv = en.eval(ROOT, prop).ok().unwrap();
+        let cp = reduction::ReductionCheckpoint::new(&en);
+        let m4 = (1u64 << 1) | (1u64 << 3);
+        let _ = en.masked_key(e, m4).ok().unwrap();
+        cp.restore(&mut en, pv, pv);
+        assert_eq!(en.s.pruned_cache.get(e, m1, &en.s.envs), None);
+        assert_eq!(en.s.pruned_cache.get(e, m4, &en.s.envs), None);
+        let _ = en.masked_key(e, m1).ok().unwrap();
+        let _ = en.masked_key(e, m2).ok().unwrap();
+        assert!(en.s.pruned_cache.get(e, m1, &en.s.envs).is_some());
+        en.s.clear();
+        assert_eq!(en.s.pruned_cache.get(e, m1, &en.s.envs), None);
     }
 
     #[test]
