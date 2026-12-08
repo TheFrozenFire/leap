@@ -6,6 +6,7 @@
 //! with `↓` lemmas and pre simprocs), then reduced (beta, projections, matchers, `let`, unfolding),
 //! then its parts are simplified (congruence), then the `post` procedures run (rewriting with
 //! lemmas and post simprocs), and the result is simplified again until nothing changes.
+#![forbid(unsafe_code)]
 use super::Elab;
 use super::congr_simp::SimpCongrTheorem;
 use super::lean_meta::traces::Part as TracePart;
@@ -2717,11 +2718,8 @@ impl<C: Core> Elab<C> {
             let flat = set.and_then(|set| simp_sets.get(&set));
             let mapped = flat.map(|f| if post { f.post } else { f.pre });
             let added_from = flat.map_or(0, |f| f.len());
-            let added = set.and_then(|set| self.m.info().simp_data.get(&set))
-                .map(|s| std::ptr::from_ref(if post { &s.post } else { &s.pre }));
-            // The set is not modified while computing query keys.
-            let added = added.map(|t| unsafe { &*t });
-            let added = added.filter(|t| !t.is_empty());
+            let added_set = set.and_then(|set| self.m.info().simp_data.get(&set).cloned());
+            let added = added_set.as_deref().map(|s| if post { &s.post } else { &s.pre }).filter(|t| !t.is_empty());
             let local = (gi == 0).then(|| if post { &ctx.local_post } else { &ctx.local_pre }).filter(|t| !t.is_empty());
             if mapped.is_none() && added.is_none() && local.is_none() {
                 continue;
@@ -2891,15 +2889,14 @@ impl<C: Core> Elab<C> {
                 let flat = simp_sets.get(&set);
                 let indexed = flat.map(|f| if post { f.post } else { f.pre });
                 let from = flat.map_or(0, |f| f.len());
-                let added = me.m.info().simp_data.get(&set)
-                    .map(|s| (if post { &s.post } else { &s.pre }) as *const Trie);
+                let added = me.m.info().simp_data.get(&set).cloned();
                 if id < from {
                     if let Some(t) = indexed {
                         return Ok(me.m.dt_get_match_with_extra(&t, e)?.iter().any(|&(i, _)| i == id));
                     }
-                } else if let Some(t) = added {
-                    // The rewrite only reads the matched theorem set.
-                    return Ok(me.m.dt_get_match_with_extra(unsafe { &*t }, e)?.iter().any(|&(i, _)| i + from == id));
+                } else if let Some(s) = added {
+                    let t = if post { &s.post } else { &s.pre };
+                    return Ok(me.m.dt_get_match_with_extra(t, e)?.iter().any(|&(i, _)| i + from == id));
                 }
                 Ok(false)
             } else {

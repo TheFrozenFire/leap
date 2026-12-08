@@ -1,18 +1,20 @@
 //! Lean's discrimination-trie insertion on runtime objects. Child keys retain Lean's order and each
 //! value replaces the first equal value, as `DiscrTree.insertVal` does.
+#![deny(unsafe_code)]
 use super::H;
 use crate::core::Core;
 use lean_rt::interp::{R, Rt};
 use lean_rt::obj::{Any, Identity, Obj, Ref};
-use lean_rt::name::name_quick_cmp;
+use lean_rt::name::quick_cmp as name_quick_cmp;
 use lean_rt::view::{Array, Nat, Opt, Prod};
 use lean_rt::views::{self as lean, DiscrKey, DiscrTrie};
 
+#[allow(unsafe_code)]
 pub(in crate::elab::lean_meta) mod lazy;
 pub(in crate::elab::lean_meta) mod map;
 
-trait Value {
-    type Lean;
+pub(super) trait Value: 'static {
+    type Lean: 'static;
     /// Whether an import fold defers this trie's root subtrees ([`lazy`]).
     const LAZY: bool = false;
     /// Whether inserting a value under a root value defers ([`lazy::defers`]).
@@ -28,18 +30,18 @@ trait Value {
     fn paths(paths: &mut ImportedPaths) -> &mut Paths<Self::Lean>;
 }
 
-struct SimpTheorem;
+pub(super) struct SimpTheorem;
 struct Simproc;
-struct InstanceEntry;
+pub(super) struct InstanceEntry;
 
 impl Value for SimpTheorem {
     type Lean = lean::MetaSimpTheorem;
     const LAZY: bool = true;
-    fn defers<C: Core>(rt: &mut Rt<H<C>>, child: Option<Ref<DiscrTrie<Self::Lean>>>) -> bool { lazy::defers(&rt.host.exts.lazy_tries, child) }
+    fn defers<C: Core>(rt: &mut Rt<H<C>>, child: Option<Ref<DiscrTrie<Self::Lean>>>) -> bool { lazy::defers::<Self>(&rt.host.exts.lazy_tries, child) }
     fn defer<C: Core>(rt: &mut Rt<H<C>>, child: Option<Obj<DiscrTrie<Self::Lean>>>, keys: Ref<Array<DiscrKey>>, value: Ref<Self::Lean>) -> R<Obj<DiscrTrie<Self::Lean>>> {
-        lazy::defer(rt, child, keys, value)
+        lazy::defer::<C, Self>(rt, child, keys, value)
     }
-    fn resolve<C: Core>(rt: &mut Rt<H<C>>, node: Obj<DiscrTrie<Self::Lean>>) -> R<Obj<DiscrTrie<Self::Lean>>> { lazy::resolved_owned(rt, node) }
+    fn resolve<C: Core>(rt: &mut Rt<H<C>>, node: Obj<DiscrTrie<Self::Lean>>) -> R<Obj<DiscrTrie<Self::Lean>>> { lazy::resolved_owned::<C, Self>(rt, node) }
     fn eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref<Self::Lean>, b: Ref<Self::Lean>) -> R<bool> { super::super::terms::eq(rt, a.proof(), b.proof(), false) }
     fn paths(paths: &mut ImportedPaths) -> &mut Paths<Self::Lean> { &mut paths.theorems }
 }
@@ -54,6 +56,12 @@ impl Value for Simproc {
 
 impl Value for InstanceEntry {
     type Lean = lean::MetaInstanceEntry;
+    const LAZY: bool = true;
+    fn defers<C: Core>(rt: &mut Rt<H<C>>, child: Option<Ref<DiscrTrie<Self::Lean>>>) -> bool { lazy::defers::<Self>(&rt.host.exts.lazy_tries, child) }
+    fn defer<C: Core>(rt: &mut Rt<H<C>>, child: Option<Obj<DiscrTrie<Self::Lean>>>, keys: Ref<Array<DiscrKey>>, value: Ref<Self::Lean>) -> R<Obj<DiscrTrie<Self::Lean>>> {
+        lazy::defer::<C, Self>(rt, child, keys, value)
+    }
+    fn resolve<C: Core>(rt: &mut Rt<H<C>>, node: Obj<DiscrTrie<Self::Lean>>) -> R<Obj<DiscrTrie<Self::Lean>>> { lazy::resolved_owned::<C, Self>(rt, node) }
     fn eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref<Self::Lean>, b: Ref<Self::Lean>) -> R<bool> { super::super::terms::eq(rt, a.val(), b.val(), false) }
     fn paths(paths: &mut ImportedPaths) -> &mut Paths<Self::Lean> { &mut paths.instances }
 }
@@ -77,15 +85,15 @@ pub(in crate::elab::lean_meta) fn key_lt_typed(a: Ref<lean_rt::views::DiscrKey>,
             (LiteralView::StrVal(_), LiteralView::NatVal(_)) => false,
         },
         (DiscrKeyView::Fvar(a), DiscrKeyView::Fvar(b)) => {
-            let cmp = name_quick_cmp(a.field0().erase(), b.field0().erase());
+            let cmp = name_quick_cmp(a.field0(), b.field0());
             if cmp.is_eq() { nat_cmp(a.field1(), b.field1()).is_lt() } else { cmp.is_lt() }
         }
         (DiscrKeyView::Const(a), DiscrKeyView::Const(b)) => {
-            let cmp = name_quick_cmp(a.field0().erase(), b.field0().erase());
+            let cmp = name_quick_cmp(a.field0(), b.field0());
             if cmp.is_eq() { nat_cmp(a.field1(), b.field1()).is_lt() } else { cmp.is_lt() }
         }
         (DiscrKeyView::Proj(a), DiscrKeyView::Proj(b)) => {
-            let cmp = name_quick_cmp(a.field0().erase(), b.field0().erase());
+            let cmp = name_quick_cmp(a.field0(), b.field0());
             if !cmp.is_eq() { return cmp.is_lt(); }
             let cmp = nat_cmp(a.field1(), b.field1());
             if cmp.is_eq() { nat_cmp(a.field2(), b.field2()).is_lt() } else { cmp.is_lt() }

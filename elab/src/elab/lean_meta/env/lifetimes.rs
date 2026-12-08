@@ -1,4 +1,5 @@
 //! Last readers and shared prefixes of a file build's immutable dependency import folds.
+#![forbid(unsafe_code)]
 use super::*;
 use rustc_hash::FxHashSet;
 
@@ -33,6 +34,15 @@ pub(super) struct ImportPlan {
     /// The layers of the readers' scoped chains that a reader's chain ends at or that readers leave by different
     /// sources: their folds serve more than one reader.
     branches: FxHashSet<usize>,
+    /// Each planned target's terminal scoped layer (images + build modules).
+    target_layers: FxHashMap<String, usize>,
+    /// Remaining unbuilt planned targets whose scoped chain passes through each layer.
+    remaining_readers: FxHashMap<usize, u32>,
+    /// Whether each planned reader (1-indexed) has been restored/finished, so parallel out-of-order
+    /// finishes never evict checkpoints still needed by lower-indexed unbuilt readers.
+    finished: Vec<bool>,
+    /// Lowest reader index (1-indexed) not yet finished.
+    low_water: usize,
 }
 
 impl ImportPlan {
@@ -106,88 +116,536 @@ pub(in crate::elab::lean_meta) fn plan<C: Core>(rt: &mut Rt<H<C>>, e: &crate::el
     if rt.host.exts.import_plan.modules.len() > 1 { rt.host.exts.imported_paths = Some(Default::default()); }
 }
 
-/// The name of Lean's parser extension, whose imported state a zygote folds once for the prefix its lanes share
-/// ([`parser_prefix`]).
-pub(in crate::elab::lean_meta) const PARSER_EXTENSION: &str = "Lean.Parser.parserExtension";
+/// The hot scoped extensions whose common dependency-image prefix a zygote folds once for its lanes
+/// ([`scoped_prefixes`], [`warm_scoped_prefix`]).
+/// Hot scoped extensions checkpointed incrementally in the zygote across shared build-module prefixes.
+pub(in crate::elab::lean_meta) const WARMED_BUILD_EXTENSIONS: &[&str] = &[
+    "Lean.Parser.parserExtension",
+    "Lean.Meta.simpExtension",
+    "Lean.Meta.instanceExtension",
+    "Lean.Meta.Grind.grindExt",
+];
 
-/// The longest prefix of the parser extension's imported entries that every target's scoped chain starts with (the
-/// chain `ensure_import_layers` makes when the target is entered, as [`plan`] takes it, up to its first module of the
-/// build, whose entries exist only once it is built): the first target and its scoped layer through the prefix's last
-/// source with entries; `None` when the targets share no source with entries. Sources are compared by their entry
-/// arrays, which is how a fold's entry key identifies them (`entry_key`): an image's levels that export the same
-/// entries are one source.
-pub(in crate::elab::lean_meta) fn parser_prefix<C: Core>(rt: &mut Rt<H<C>>, e: &crate::elab::Elab<crate::meta::Meta>, targets: &[u32])
-    -> R<Option<(u32, usize)>>
+const WARMED_SOURCE_MAP_EXTENSIONS: &[&str] = &[
+    "Lean.classExtension",
+    "Lean.Meta.Match.Extension.extension",
+];
+
+pub(in crate::elab::lean_meta) const WARMED_SCOPED_EXTENSIONS: &[&str] = &[
+    "Lean.Parser.parserExtension",
+    "Lean.Meta.simpExtension",
+    "Lean.Meta.instanceExtension",
+    "Lean.Elab.macroAttribute",
+    "Lean.Meta.Grind.grindExt",
+    "Lean.Elab.Command.commandElabAttribute",
+    "Lean.Elab.Tactic.tacticElabAttribute",
+    "Lean.Elab.Term.termElabAttribute",
+];
+
+/// For each extension in [`WARMED_SCOPED_EXTENSIONS`], the longest prefix of its imported dependency-image entries
+/// that every target's scoped chain starts with: `(extension, first_target, scoped_layer)`. Sources are compared by
+/// their entry arrays, which is how a fold's entry key identifies them (`entry_key`).
+pub(in crate::elab::lean_meta) fn scoped_prefixes<C: Core>(rt: &mut Rt<H<C>>, e: &crate::elab::Elab<crate::meta::Meta>, targets: &[u32])
+    -> R<Vec<(&'static str, u32, usize)>>
 {
+    if targets.is_empty() { return Ok(Vec::new()); }
     let names = &e.m.st.names;
     let images: FxHashMap<_, _> = module_indices(rt).iter().filter_map(|(text, &image)| {
         let mut native = Name::ANON;
         for component in text.split('.') { native = names.find_str(native, component)?; }
         Some((native, image))
     }).collect();
-    let table = image_entry_table(rt, PARSER_EXTENSION)?;
     let modules = e.m.modules.as_ref().expect("the build's modules");
-    let chain = |target: u32| -> Vec<(usize, bool)> {
+    // Stop each target's warmable image prefix before any image with pending initializers so warming never
+    // runs an initializer outside the startup roots' closure (`assert_initializers_pending`).
+    let chains: Vec<Vec<(usize, bool)>> = targets.iter().map(|&target| {
         let visible = modules.visible(target);
         modules.import_order(target, &visible).into_iter().filter(|&(module, _)| module != modules.name(target))
-            .map_while(|(module, private)| images.get(&module).map(|&image| (image, private))).collect()
-    };
-    let with_entries = |sources: &[(usize, bool)]| -> Vec<O> {
-        sources.iter().filter(|&&(m, private)| table.has_entries(m, private)).filter_map(|&(m, private)| table.get(m, private)).collect()
-    };
-    let Some(&first) = targets.first() else { return Ok(None) };
-    let first_chain = chain(first);
-    let mut common = with_entries(&first_chain);
-    for &target in &targets[1..] {
-        let arrays = with_entries(&chain(target));
-        let shared = common.iter().zip(&arrays).take_while(|(a, b)| a == b).count();
-        common.truncate(shared);
-        if common.is_empty() { return Ok(None); }
+            .map_while(|(module, private)| {
+                let &image = images.get(&module)?;
+                if rt.host.pending_inits.get(&image).is_some_and(|v| !v.is_empty()) { return None; }
+                Some((image, private))
+            }).collect()
+    }).collect();
+    // Pick up to `MAX_PREFIXES` deepest entry-array prefixes shared by at least `min_readers` targets (or all
+    // targets when fewer than `MIN_READERS`), so one small target (e.g. `Batteries.Init`) does not truncate
+    // warming for hundreds of Mathlib modules that share `Init + Std + Lean`.
+    const MIN_READERS: usize = 16;
+    const MAX_PREFIXES: usize = 4;
+    let min_readers = targets.len().min(MIN_READERS);
+    struct Node {
+        count: usize,
+        depth: usize,
+        example: usize,
+        children: FxHashMap<usize, usize>,
     }
-    // The first target's sources through the one holding the prefix's last entries.
-    let mut seen = 0;
-    let mut layer = 0;
-    for &(m, private) in &first_chain {
-        layer = rt.host.exts.imports.extend(layer, ImportSource::Image(m, private));
-        if table.has_entries(m, private) {
-            seen += 1;
-            if seen == common.len() { return Ok(Some((first, layer))); }
+    let mut out = Vec::new();
+    for &ext_name in WARMED_SCOPED_EXTENSIONS {
+        let table = image_entry_table(rt, ext_name)?;
+        let mut nodes = vec![Node { count: 0, depth: 0, example: 0, children: FxHashMap::default() }];
+        for (ti, chain) in chains.iter().enumerate() {
+            let mut cur = 0usize;
+            for &(m, private) in chain {
+                if !table.has_entries(m, private) { continue; }
+                let Some(arr) = table.get(m, private) else { continue };
+                let key = arr.get().addr();
+                let next = if let Some(&c) = nodes[cur].children.get(&key) {
+                    c
+                } else {
+                    let id = nodes.len();
+                    let depth = nodes[cur].depth + 1;
+                    nodes.push(Node { count: 0, depth, example: ti, children: FxHashMap::default() });
+                    nodes[cur].children.insert(key, id);
+                    id
+                };
+                nodes[next].count += 1;
+                cur = next;
+            }
+        }
+        // Maximal nodes with `count >= min_readers` (no child also has `count >= min_readers`).
+        let mut maximal: Vec<(usize, usize, usize)> = Vec::new();
+        for (id, node) in nodes.iter().enumerate().skip(1) {
+            if node.count < min_readers { continue; }
+            if node.children.values().any(|&c| nodes[c].count >= min_readers) { continue; }
+            maximal.push((node.count * node.depth, id, node.example));
+        }
+        maximal.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        maximal.truncate(MAX_PREFIXES);
+        for (_, id, ti) in maximal {
+            let want_depth = nodes[id].depth;
+            let mut seen = 0;
+            let mut layer = 0;
+            for &(m, private) in &chains[ti] {
+                layer = rt.host.exts.imports.extend(layer, ImportSource::Image(m, private));
+                if table.has_entries(m, private) {
+                    seen += 1;
+                    if seen == want_depth {
+                        out.push((ext_name, targets[ti], layer));
+                        break;
+                    }
+                }
+            }
         }
     }
-    unreachable!("the prefix is the first target's")
+    Ok(out)
 }
 
-/// Fold the parser extension's imported state through scoped layer `layer` ([`parser_prefix`]), in the zygote before
-/// its lanes fork, in the view of a target whose chain it is. The fold is stock's (`scoped_state`), in the import context
-/// the target's own fold has: its environment and header options, which `mkParserOfConstant`'s evaluation of a parser
-/// declaration reads only for the interpreter's own settings. Its states are kept as the fold's checkpoints
+/// Fold scoped extension `ext_name`'s imported state through scoped layer `layer` ([`scoped_prefixes`]), in the zygote
+/// before its lanes fork, in the view of a target whose chain it is. Its states are kept as the fold's checkpoints
 /// (`ScopedImports`), made persistent and published, so that a lane continues from them without writing their counts
 /// and its publication stops at them.
-pub(in crate::elab::lean_meta) fn warm_parser_prefix<C: Core>(rt: &mut Rt<H<C>>, layer: usize) -> R<()> {
-    let i = extension_names(rt)?.into_iter().find_map(|(i, name)| (name == PARSER_EXTENSION).then_some(i))
-        .ok_or_else(|| Trap(format!("{PARSER_EXTENSION} is not registered")))?;
-    let p = persistent_ext(rt, i)?.expect("a registered extension");
-    let descr = scoped_descr(rt, i)?.ok_or_else(|| Trap(format!("{PARSER_EXTENSION} is not a scoped extension")))?;
+pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>, ext_name: &str, layer: usize, do_finalize: bool) -> R<()> {
+    let Some(i) = extension_names(rt)?.into_iter().find_map(|(i, name)| (name == ext_name).then_some(i)) else {
+        return Ok(());
+    };
+    let Some(p) = persistent_ext(rt, i)? else { return Ok(()) };
+    let Some(descr) = scoped_descr(rt, i)? else { return Ok(()) };
     ensure_import_layers(rt);
     let module = rt.elab().module;
     let env = environment(rt, module)?;
     let opts = super::super::options::header(rt)?;
-    let ctx = State(mk(0, &[env.into_object(), opts.into_raw()], 0));
-    let table = image_entry_table(rt, PARSER_EXTENSION)?;
-    let state = import_work(rt, |rt| scoped_state(rt, p, descr, ctx.0, layer, |_, m, private| {
-        Ok(table.get(m, private).unwrap_or_else(empty_array_literal))
-    }));
-    let state = State(state?);
-    // The fold's states for this chain: the checkpoints a lane continues from, and the finalized state.
+    let ctx = State::from(Obj::ctor(0, [env.into_obj(), opts.erase()], 0));
+    let table = image_entry_table(rt, ext_name)?;
+    let before: FxHashSet<usize> = rt.host.exts.scoped_imports.get(&i)
+        .map(|im| im.states.keys().copied().collect())
+        .unwrap_or_default();
+    let fin = import_work(rt, |rt| scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.ref_handle(), layer, do_finalize, |_, m, private| {
+        Ok(table.get(m, private).unwrap_or_else(Persistent::empty_array).get())
+    }))?;
+    let fin_state = do_finalize.then_some(fin);
+    if let Some(last) = rt.host.exts.import_plan.last_reader(layer) {
+        if let Some(imports) = rt.host.exts.scoped_imports.get_mut(&i) && imports.lifetime.planned {
+            for &k in imports.states.keys() {
+                if !before.contains(&k) {
+                    let entry = imports.lifetime.last.entry(k).or_default();
+                    *entry = (*entry).max(last);
+                }
+            }
+        }
+    }
+    // Mark and publish only the newly created checkpoint states so forked lanes share them without CoW.
     let imports = &rt.host.exts.scoped_imports[&i];
-    let mut roots: Vec<O> = imports.states.values().flat_map(|&(s, scoped)| [s, scoped]).collect();
-    roots.extend(imports.finalized.values().copied());
-    roots.push(state.0);
-    for &o in &roots { mark_persistent(o); }
+    let mut roots: Vec<State> = imports.states.iter()
+        .filter(|&(k, _)| !before.contains(k))
+        .flat_map(|(_, (s, scoped))| [s.clone(), scoped.clone()])
+        .collect();
+    if let Some(fs) = fin_state {
+        roots.extend(imports.finalized.values().cloned());
+        roots.push(fs);
+    }
+    for o in &roots { o.ref_handle().lasting(); }
     for o in roots {
-        drop(State(realize::imported_state(rt, &State::retain(o), bx(0))?));
+        drop(realize::imported_state(rt, o.ref_handle(), Ref::scalar(0))?);
     }
     Ok(())
+}
+
+/// Select up to `MAX_BUILD_LAYERS` high-fanout shared build-module prefixes for lazy zygote warming using a
+/// temporary trie that is dropped immediately, avoiding `ImportPlan`/`ImportLayers` memory bloat in parallel builds.
+pub(in crate::elab::lean_meta) fn plan_build_warm_layers<C: Core>(
+    rt: &mut Rt<H<C>>, e: &crate::elab::Elab<crate::meta::Meta>, targets: &[u32],
+) {
+    const MAX_BUILD_LAYERS: usize = 4;
+    if targets.len() < 32 {
+        return;
+    }
+    let min_readers = (targets.len() / 48).clamp(20, 48);
+    let names = &e.m.st.names;
+    let images: FxHashMap<_, _> = module_indices(rt).iter().filter_map(|(text, &image)| {
+        let mut native = Name::ANON;
+        for component in text.split('.') { native = names.find_str(native, component)?; }
+        Some((native, image))
+    }).collect();
+    let modules = e.m.modules.as_ref().expect("the build's modules");
+    struct Node {
+        parent: usize,
+        source: Option<ImportSource>,
+        count: usize,
+        entries_depth: usize,
+        is_entry: bool,
+        children: FxHashMap<ImportSource, usize>,
+    }
+    let mut nodes = vec![Node {
+        parent: 0, source: None, count: 0, entries_depth: 0, is_entry: false, children: FxHashMap::default(),
+    }];
+    let mut target_nodes: Vec<(String, usize)> = Vec::with_capacity(targets.len());
+    for &target in targets {
+        let visible = modules.visible(target);
+        let tname = modules.name(target);
+        let mut cur = 0usize;
+        for (module, private) in modules.import_order(target, &visible) {
+            if module == tname { continue; }
+            let src = if let Some(&img) = images.get(&module) {
+                ImportSource::Image(img, private)
+            } else {
+                let id = rt.host.exts.intern_module(&names.display(module));
+                ImportSource::Entries(id, private)
+            };
+            let next = if let Some(&c) = nodes[cur].children.get(&src) {
+                c
+            } else {
+                let id = nodes.len();
+                let is_entry = matches!(src, ImportSource::Entries(..));
+                let entries_depth = nodes[cur].entries_depth + usize::from(is_entry);
+                nodes.push(Node {
+                    parent: cur, source: Some(src), count: 0, entries_depth, is_entry, children: FxHashMap::default(),
+                });
+                nodes[cur].children.insert(src, id);
+                id
+            };
+            nodes[next].count += 1;
+            cur = next;
+        }
+        target_nodes.push((names.display(tname), cur));
+    }
+    let mut candidates: Vec<(usize, usize)> = Vec::new();
+    for (id, node) in nodes.iter().enumerate().skip(1) {
+        if !node.is_entry || node.count < min_readers { continue; }
+        if node.children.values().any(|&c| nodes[c].count >= min_readers) { continue; }
+        candidates.push((node.count * node.entries_depth, id));
+    }
+    candidates.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    candidates.truncate(MAX_BUILD_LAYERS);
+    if candidates.is_empty() {
+        return;
+    }
+    let mut chosen: FxHashMap<usize, usize> = FxHashMap::default();
+    for (_, id) in candidates {
+        let mut path = Vec::new();
+        let mut cur = id;
+        while cur != 0 {
+            path.push(nodes[cur].source.expect("non-root trie node"));
+            cur = nodes[cur].parent;
+        }
+        let mut layer = 0usize;
+        for src in path.into_iter().rev() {
+            layer = rt.host.exts.imports.extend(layer, src);
+        }
+        chosen.insert(id, layer);
+    }
+    rt.host.exts.build_warm_triggers.clear();
+    for (name, mut cur) in target_nodes {
+        while cur != 0 {
+            if let Some(&layer) = chosen.get(&cur) {
+                rt.host.exts.build_warm_triggers.insert(name, layer);
+                break;
+            }
+            cur = nodes[cur].parent;
+        }
+    }
+}
+
+/// Return the planned shared build-module layer unlocked when `module` is claimed in the zygote, if not yet warmed.
+pub(in crate::elab::lean_meta) fn claim_warm_build_layer<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Option<usize> {
+    if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
+        return None;
+    }
+    let layer = rt.host.exts.build_warm_triggers.remove(module)?;
+    if !rt.host.exts.warmed_build_layers.insert(layer) {
+        return None;
+    }
+    Some(layer)
+}
+
+/// Fold hot `source_map` extensions over the current dependency-image layer once in the zygote so lanes inherit
+/// their published base state instead of re-folding all dependency images per lane.
+pub(in crate::elab::lean_meta) fn warm_source_map_base<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
+    if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
+        return Ok(());
+    }
+    ensure_import_layers(rt);
+    let names = extension_names(rt)?;
+    let module = rt.elab().module;
+    let mut ctx: Option<State> = None;
+    for &ext_name in WARMED_SOURCE_MAP_EXTENSIONS {
+        let Some(i) = names.iter().find_map(|(idx, n)| (n == ext_name).then_some(*idx)) else { continue };
+        let Some(p) = persistent_ext(rt, i)? else { continue };
+        let table = image_entry_table(rt, ext_name)?;
+        let c = match &ctx {
+            Some(c) => c.clone(),
+            None => {
+                let env = environment(rt, module)?;
+                let opts = super::super::options::header(rt)?;
+                let created = State::from(Obj::ctor(0, [env.into_obj(), opts.erase()], 0));
+                ctx = Some(created.clone());
+                created
+            }
+        };
+        let st = import_work(rt, |rt| source_map_dep_state(rt, p.ref_handle(), i, ext_name, &table, c.ref_handle()))?;
+        drop(st);
+    }
+    Ok(())
+}
+
+/// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries exported by dependency images visible in the
+/// current target view once in the zygote, avoiding per-lane `mkParserOfConstant` on images outside warmed prefixes.
+pub(in crate::elab::lean_meta) fn warm_image_parser_decodes<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
+    const PARSER_EXT: &str = "Lean.Parser.parserExtension";
+    if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
+        return Ok(());
+    }
+    let table = image_entry_table(rt, PARSER_EXT)?;
+    let visible = rt.host.exts.visible.clone();
+    let mut todo: Vec<(usize, bool)> = Vec::new();
+    for &m in table.present() {
+        if rt.host.pending_inits.get(&m).is_some_and(|v| !v.is_empty()) {
+            continue;
+        }
+        if rt.host.exts.warmed_parser_images.contains(&m) {
+            continue;
+        }
+        let Some(priv_vis) = visible.as_ref().and_then(|v| v.get(&m).copied()) else {
+            continue;
+        };
+        todo.push((m, priv_vis));
+    }
+    if todo.is_empty() {
+        return Ok(());
+    }
+    let module_name = rt.elab().module;
+    let env = environment(rt, module_name)?;
+    let opts = super::super::options::header(rt)?;
+    let ctx = State::from(Obj::ctor(0, [env.into_obj(), opts.erase()], 0));
+    ensure_zygote_parser_decode(rt, &ctx)?;
+    let Some((_, mut pstate, decode_fn, add_fn)) = rt.host.exts.zygote_parser_decode.clone() else {
+        return Ok(());
+    };
+    for (m, priv_vis) in todo {
+        rt.host.exts.warmed_parser_images.insert(m);
+        for private in if priv_vis { &[false, true][..] } else { &[false][..] } {
+            let Some(arr) = table.get(m, *private) else { continue };
+            let arr_ref = arr.get();
+            for k in 0..arr_ref.array_size() {
+                let entry = arr_ref.array_get(k);
+                let global = entry.obj_tag() == 0;
+                let alpha = entry.field(if global { 0 } else { 1 });
+                let alpha_tag = alpha.obj_tag();
+                if alpha_tag == 3 {
+                    let key = alpha.addr();
+                    if rt.host.exts.cached_parser_decodes.contains_key(&key) {
+                        continue;
+                    }
+                    let out = rt.apply_obj(decode_fn.clone().into_obj(), [
+                        pstate.clone().into_obj(),
+                        alpha.to_owned(),
+                        ctx.clone().into_obj(),
+                        Obj::scalar(0),
+                    ]);
+                    if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote image parser decode") {
+                        beta.borrow().lasting();
+                        if let Ok(published) = realize::imported_state(rt, beta.borrow(), Ref::scalar(0)) {
+                            published.borrow().lasting();
+                            rt.host.exts.cached_parser_decodes.insert(key, State::from(published));
+                        }
+                    }
+                } else if alpha_tag == 2 {
+                    let out = rt.apply_obj(decode_fn.clone().into_obj(), [
+                        pstate.clone().into_obj(),
+                        alpha.to_owned(),
+                        ctx.clone().into_obj(),
+                        Obj::scalar(0),
+                    ]);
+                    if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote image parser category") {
+                        if let Ok(next) = rt.apply_obj::<Obj>(add_fn.clone().into_obj(), [pstate.clone().into_obj(), beta]) {
+                            pstate = State::from(next);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some((_, ref mut saved, _, _)) = rt.host.exts.zygote_parser_decode {
+        *saved = pstate;
+    }
+    Ok(())
+}
+
+fn ensure_zygote_parser_decode<C: Core>(rt: &mut Rt<H<C>>, ctx: &State) -> R<()> {
+    const PARSER_EXT: &str = "Lean.Parser.parserExtension";
+    if rt.host.exts.zygote_parser_decode.is_some() {
+        return Ok(());
+    }
+    let Some(i) = extension_names(rt)?.into_iter().find_map(|(i, name)| (name == PARSER_EXT).then_some(i)) else {
+        return Ok(());
+    };
+    let Some(descr) = scoped_descr(rt, i)? else { return Ok(()) };
+    let decode_fn = State::of(descr.ref_handle().field(2));
+    let add_fn = State::of(descr.ref_handle().field(4));
+    let mut pstate = if let Some(imports) = rt.host.exts.scoped_imports.get(&i)
+        && let Some((_, (s, _))) = imports.states.iter().max_by_key(|&(&k, _)| k)
+    {
+        s.clone()
+    } else {
+        let out = lean_rt::calls::scoped_env_extension_mk_initial(rt, lean_rt::typed::Erased, lean_rt::typed::Erased, lean_rt::typed::Erased, descr.clone().into_obj(), lean_rt::typed::Erased)?;
+        let template = State::from(est_value_obj(rt, out.erase(), "parser extension initial state")?);
+        State::of(template.ref_handle().field(0).field(0).field(0))
+    };
+    let table = image_entry_table(rt, PARSER_EXT)?;
+    for &m in table.present() {
+        for private in [false, true] {
+            let Some(arr) = table.get(m, private) else { continue };
+            let arr_ref = arr.get();
+            for k in 0..arr_ref.array_size() {
+                let entry = arr_ref.array_get(k);
+                let global = entry.obj_tag() == 0;
+                let alpha = entry.field(if global { 0 } else { 1 });
+                if alpha.obj_tag() == 2 {
+                    let out = rt.apply_obj(decode_fn.clone().into_obj(), [
+                        pstate.clone().into_obj(),
+                        alpha.to_owned(),
+                        ctx.clone().into_obj(),
+                        Obj::scalar(0),
+                    ]);
+                    if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote parser category") {
+                        if let Ok(next) = rt.apply_obj::<Obj>(add_fn.clone().into_obj(), [pstate.clone().into_obj(), beta]) {
+                            pstate = State::from(next);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    rt.host.exts.zygote_parser_decode = Some((i, pstate, decode_fn, add_fn));
+    Ok(())
+}
+
+/// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries exported by restored build module `module`
+/// once in the zygote, marking each decoded `Entry` persistent and published so every forked lane reuses it
+/// directly without re-evaluating `mkParserOfConstant` (`evalConst` + `compileParserDescr`) per lane.
+pub(in crate::elab::lean_meta) fn warm_module_parser_decodes<C: Core>(
+    rt: &mut Rt<H<C>>, module: &str, has_parser_entries: bool,
+) -> R<bool> {
+    const PARSER_EXT: &str = "Lean.Parser.parserExtension";
+    if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
+        return Ok(false);
+    }
+    let Some(&id) = rt.host.exts.module_names.ids.get(module) else {
+        return Ok(false);
+    };
+    if rt.host.exts.module_entries.get(&id).is_none() {
+        if !has_parser_entries {
+            return Ok(false);
+        }
+        ensure_module_entries_by_id(rt, id);
+    }
+    let Some(ext_id) = rt.host.exts.ext_names.get(PARSER_EXT) else {
+        return Ok(false);
+    };
+    let mut arrays: Vec<State> = Vec::new();
+    if let Some(parts) = rt.host.exts.module_entries.get(&id) {
+        for level in [0usize, 2usize] {
+            if let Some(arr) = lookup_entry_part(&parts[level], ext_id) {
+                let s = State::of(arr);
+                if s.ref_handle().array_size() > 0 && arrays.iter().all(|prev| !prev.ref_handle().same(s.ref_handle())) {
+                    arrays.push(s);
+                }
+            }
+        }
+    }
+    if arrays.is_empty() {
+        return Ok(false);
+    }
+    let module_name = rt.elab().module;
+    let env = environment(rt, module_name)?;
+    let opts = super::super::options::header(rt)?;
+    let ctx = State::from(Obj::ctor(0, [env.into_obj(), opts.erase()], 0));
+    ensure_zygote_parser_decode(rt, &ctx)?;
+    let Some((_, mut pstate, decode_fn, add_fn)) = rt.host.exts.zygote_parser_decode.clone() else {
+        return Ok(false);
+    };
+    for arr_s in arrays {
+        let arr_ref = arr_s.ref_handle();
+        for k in 0..arr_ref.array_size() {
+            let entry = arr_ref.array_get(k);
+            let global = entry.obj_tag() == 0;
+            let alpha = entry.field(if global { 0 } else { 1 });
+            let alpha_tag = alpha.obj_tag();
+            if alpha_tag == 2 {
+                // `OLeanEntry.category`: update `pstate.categories` so subsequent parsers see this category.
+                let out = rt.apply_obj(decode_fn.clone().into_obj(), [
+                    pstate.clone().into_obj(),
+                    alpha.to_owned(),
+                    ctx.clone().into_obj(),
+                    Obj::scalar(0),
+                ]);
+                if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote parser category") {
+                    if let Ok(next) = rt.apply_obj::<Obj>(add_fn.clone().into_obj(), [pstate.clone().into_obj(), beta]) {
+                        pstate = State::from(next);
+                    }
+                }
+            } else if alpha_tag == 3 {
+                // `OLeanEntry.parser`: decode once and cache persistent/published result by immutable entry address.
+                let key = alpha.addr();
+                if rt.host.exts.cached_parser_decodes.contains_key(&key) {
+                    continue;
+                }
+                let out = rt.apply_obj(decode_fn.clone().into_obj(), [
+                    pstate.clone().into_obj(),
+                    alpha.to_owned(),
+                    ctx.clone().into_obj(),
+                    Obj::scalar(0),
+                ]);
+                if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote parser decode") {
+                    beta.borrow().lasting();
+                    if let Ok(published) = realize::imported_state(rt, beta.borrow(), Ref::scalar(0)) {
+                        published.borrow().lasting();
+                        rt.host.exts.cached_parser_decodes.insert(key, State::from(published));
+                    }
+                }
+            }
+        }
+    }
+    if let Some((_, ref mut saved, _, _)) = rt.host.exts.zygote_parser_decode {
+        *saved = pstate;
+    }
+    // Leave no restored module's environment or header cached in the zygote across forks.
+    rt.host.exts.envs.clear();
+    rt.host.exts.headers.clear();
+    rt.host.exts.imported_states.clear();
+    rt.host.exts.ordered_entries.clear();
+    forget_states(rt);
+    rt.host.hs.collect_lasting();
+    Ok(true)
 }
 
 /// Readers with the same ordered dependency images and build-module boundaries use the same
@@ -200,7 +658,7 @@ fn plan_views(imports: &mut ImportLayers, views: impl IntoIterator<Item = (Strin
     let mut children = FxHashMap::default();
     for (index, (module, chain)) in views.into_iter().enumerate() {
         let reader = index + 1;
-        plan.modules.insert(module, reader);
+        plan.modules.insert(module.clone(), reader);
         let mut layer = 0;
         let (mut sources, mut boundaries) = (Vec::new(), Vec::new());
         for source in chain {
@@ -211,8 +669,10 @@ fn plan_views(imports: &mut ImportLayers, views: impl IntoIterator<Item = (Strin
             let next = imports.extend(layer, source);
             if children.insert(layer, next).is_some_and(|previous| previous != next) { plan.branches.insert(layer); }
             plan.read(next, reader);
+            *plan.remaining_readers.entry(next).or_default() += 1;
             layer = next;
         }
+        plan.target_layers.insert(module, layer);
         plan.branches.insert(layer);
         boundaries.dedup();
         last_reader.insert((sources, boundaries), reader);
@@ -225,15 +685,17 @@ fn plan_views(imports: &mut ImportLayers, views: impl IntoIterator<Item = (Strin
         sources.sort_unstable_by_key(|&(m, _)| m);
         plan.chain(imports, sources.into_iter().map(|(m, private)| ImportSource::Image(m, private)), reader);
     }
+    plan.finished = vec![false; plan.modules.len() + 1];
+    plan.low_water = 1;
     plan
 }
 
 impl Exts {
     /// Empty sources share the preceding entry key. The immutable entry arrays remain owned by their images
     /// or the build module's exported entries, independently of the cached accumulators.
-    pub(super) fn entry_key(&mut self, i: usize, parent: usize, entries: O, project: bool) -> usize {
-        if unsafe { array_size(entries) } == 0 { return parent; }
-        let lookup = (i, parent, entries as usize);
+    pub(super) fn entry_key(&mut self, i: usize, parent: usize, entries: Ref<'static>, project: bool) -> usize {
+        if entries.array_size() == 0 { return parent; }
+        let lookup = (i, parent, entries.addr());
         if self.lane_mode {
             if let Some(&key) = self.entry_key_ids.get(&lookup).or_else(|| self.lane_entry_key_ids.get(&lookup)) {
                 return key;
@@ -279,46 +741,44 @@ impl Exts {
         // A forked lane builds one module and exits via `_exit`: dropping inherited cached states
         // frees zero physical RAM while CoW-dirtying inherited zygote pages.
         if crate::build::recovery::in_lane() { return; }
-        let Some(&current) = self.import_plan.modules.get(module) else { return };
+        let Some(&reader) = self.import_plan.modules.get(module) else { return };
+        let current = if reader < self.import_plan.finished.len() {
+            self.import_plan.finished[reader] = true;
+            while self.import_plan.low_water < self.import_plan.finished.len()
+                && self.import_plan.finished[self.import_plan.low_water]
+            {
+                self.import_plan.low_water += 1;
+            }
+            self.import_plan.low_water.min(reader)
+        } else {
+            reader
+        };
         if current <= self.import_plan.current { return; }
         self.import_plan.current = current;
-        self.dependency_states.retain(|&(layer, _), state| {
-            if layer == 0 || self.import_plan.last.get(&layer).is_some_and(|&last| last >= current) { return true; }
-            dec(*state);
-            false
-        });
+        self.dependency_states.retain(|&(layer, _), _| layer == 0 || self.import_plan.last.get(&layer).is_some_and(|&last| last >= current));
         for imports in self.scoped_imports.values_mut() {
             if !imports.lifetime.planned { continue; }
-            imports.states.retain(|key, (state, scoped)| {
-                if *key == 0 || imports.lifetime.last.get(key).is_some_and(|&last| last >= current) { return true; }
-                dec(*state);
-                dec(*scoped);
-                false
-            });
-            imports.finalized.retain(|key, state| {
-                if imports.lifetime.finalized_last.get(key).is_some_and(|&last| last >= current) { return true; }
-                dec(*state);
-                false
-            });
+            imports.states.retain(|key, _| *key == 0 || imports.lifetime.last.get(key).is_some_and(|&last| last >= current));
+            imports.finalized.retain(|key, _| imports.lifetime.finalized_last.get(key).is_some_and(|&last| last >= current));
         }
     }
 }
 
 /// Collapse all planned dependency chains by this extension's nonempty entry arrays. Visibility and empty
 /// modules can give different import layers the same entry key, whose lifetime includes every reader.
-pub(super) fn plan_scoped<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: O) -> R<()> {
+pub(super) fn plan_scoped<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>) -> R<()> {
     if rt.host.exts.import_plan.modules.is_empty() { return Ok(()); }
-    let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+    let name = name_text(p.field(1));
     let mut plan = ScopedPlan { planned: true, ..ScopedPlan::default() };
     let current = rt.host.exts.import_plan.current;
     let mut views = vec![Vec::new(); rt.host.exts.import_plan.modules.len() + 1];
     // Only modules supplying this extension can extend an import fold.
     let rows = rt.host.im.extension_entries(&name).map_err(|e| lean_rt::interp::Trap(e.to_string()))?;
-    for &(module, arrays) in rows {
+    for (module, arrays) in rows {
         for (side, entries) in arrays.into_iter().enumerate() {
-            if entries.is_null() { continue; }
+            let Some(entries) = entries.map(Persistent::get) else { continue };
             let Some(readers) = rt.host.exts.import_plan.occurrences.get(&(module, side == 1)) else { continue };
-            if readers.last().is_none_or(|&(reader, _)| reader < current) || unsafe { array_size(entries) } == 0 { continue; }
+            if readers.last().is_none_or(|&(reader, _)| reader < current) || entries.array_size() == 0 { continue; }
             for &(reader, position) in readers {
                 if reader >= current { views[reader].push((position, entries)); }
             }
@@ -433,21 +893,22 @@ mod tests {
         let mut exts = Exts::default();
         exts.import_plan.modules.extend([("first".into(), 1), ("second".into(), 2)]);
         exts.import_plan.last.extend([(1, 1), (2, 2)]);
-        let expired = mk(0, &[bx(37)], 0);
-        let live = mk(0, &[bx(41)], 0);
-        let saved = State::retain(expired);
-        exts.dependency_states.extend([((1, 0), expired), ((2, 0), live)]);
-        let replayed = mk(0, &[bx(43)], 0);
-        let saved_replay = State::retain(replayed);
-        exts.dependency_states.insert((3, 0), replayed);
+        let expired = Obj::ctor(0, [Obj::scalar(37)], 0);
+        let live = Obj::ctor(0, [Obj::scalar(41)], 0);
+        let live_addr = live.borrow().addr();
+        let saved = State::of(expired.borrow());
+        exts.dependency_states.extend([((1, 0), State::from(expired)), ((2, 0), State::from(live))]);
+        let replayed = Obj::ctor(0, [Obj::scalar(43)], 0);
+        let saved_replay = State::of(replayed.borrow());
+        exts.dependency_states.insert((3, 0), State::from(replayed));
         exts.advance_import_plan("first");
         assert_eq!(exts.dependency_states.len(), 2);
-        assert_eq!(unsafe { ctor_get(saved_replay.0, 0) }, bx(43));
+        assert_eq!(saved_replay.ref_handle().field(0).unbox(), 43);
         exts.advance_import_plan("second");
         assert!(!exts.dependency_states.contains_key(&(1, 0)));
-        assert_eq!(exts.dependency_states[&(2, 0)], live);
-        assert_eq!(unsafe { ctor_get(saved.0, 0) }, bx(37));
-        for (_, state) in exts.dependency_states.drain() { dec(state); }
+        assert_eq!(exts.dependency_states[&(2, 0)].ref_handle().addr(), live_addr);
+        assert_eq!(saved.ref_handle().field(0).unbox(), 37);
+        exts.dependency_states.clear();
     }
 
     #[test]
@@ -460,37 +921,33 @@ mod tests {
             let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.set_test_elab(&mut e);
             let rt = &mut layer.rt;
-            let r = rt.call(rt.host.fns.pexts_ref, &[]).unwrap() as O;
-            let registered = unsafe { *cell_val(r) };
-            let p = (0..unsafe { array_size(registered) }).map(|k| unsafe { array_get(registered, k) })
-                .find(|&p| lean_rt::name::name_string(unsafe { ctor_get(p, 1) }).ends_with(".Lean.Meta.Grind.symbolPrioExt")).expect("test extension");
-            let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-            let i = ext_idx(unsafe { ctor_get(p, 0) });
+            let registered = lean_rt::calls::pexts_ref(rt).unwrap().borrow().get_owned().erase();
+            let reg_ref = registered.borrow();
+            let p = (0..reg_ref.array_size()).map(|k| reg_ref.array_get(k))
+                .find(|&p| name_text(p.field(1)).ends_with(".Lean.Meta.Grind.symbolPrioExt")).expect("test extension");
+            let name = name_text(p.field(1));
+            let i = ext_idx(p.field(0));
             let descr = scoped_descr(rt, i).unwrap().expect("scoped descriptor");
             let env_root = environment(rt, Name::ANON).unwrap();
-            let opts = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
-            inc(env_root.0);
-            let ctx = State(mk(0, &[env_root.0, opts], 0));
+            let opts = lean_rt::calls::options_empty(rt).unwrap().erase();
+            let ctx = State::from(Obj::ctor(0, [env_root.into_obj(), opts], 0));
             let entry = |priority| {
-                let symbol = lean_rt::images::mk_name("ImportPlan.symbol");
-                State(lean_rt::prims::array::mk_array(&[mk(0, &[mk(0, &[symbol, bx(priority)], 0)], 0)]))
+                let symbol = Obj::<lean::Name>::of_str("ImportPlan.symbol").erase();
+                let arr = Obj::array([Obj::ctor(0, [Obj::ctor(0, [symbol, Obj::scalar(priority)], 0)], 0)].into_iter());
+                Persistent::of(arr.persist()).expect("persistent fixture array")
             };
             let (a, b, private_b) = (entry(0), entry(1), entry(2));
-            let empty = State(lean_rt::prims::array::mk_array(&[]));
+            let empty = Persistent::of(Obj::array(std::iter::empty()).persist()).expect("persistent empty array");
             rt.host.exts.module_indices = FxHashMap::from_iter([("A".into(), 0), ("Gap".into(), 1), ("B".into(), 2)]);
-            for entry in [&a, &b, &private_b, &empty] { mark_persistent(entry.0); }
-            // SAFETY: the fixture arrays and their entries are persistent.
-            unsafe {
-                rt.host.im.set_entry_directory(FxHashMap::from_iter([(name.as_str().into(), vec![
-                    (0, [a.0, a.0]), (1, [empty.0, empty.0]), (2, [b.0, private_b.0]),
-                ])]), Default::default());
-            }
+            rt.host.im.set_entry_directory(FxHashMap::from_iter([(name.as_str().into(), vec![
+                (0, [Some(a), Some(a)]), (1, [Some(empty), Some(empty)]), (2, [Some(b), Some(private_b)]),
+            ])]), Default::default());
             let views = [
-                ("First", vec![("A", false), ("B", false)], vec![a.0, b.0]),
-                ("Alias", vec![("A", true), ("Gap", false), ("B", false)], vec![a.0, b.0]),
-                ("Reverse", vec![("B", false), ("A", false)], vec![b.0, a.0]),
-                ("Private", vec![("A", false), ("B", true)], vec![a.0, private_b.0]),
-                ("Last", vec![("A", false)], vec![a.0]),
+                ("First", vec![("A", false), ("B", false)], vec![a, b]),
+                ("Alias", vec![("A", true), ("Gap", false), ("B", false)], vec![a, b]),
+                ("Reverse", vec![("B", false), ("A", false)], vec![b, a]),
+                ("Private", vec![("A", false), ("B", true)], vec![a, private_b]),
+                ("Last", vec![("A", false)], vec![a]),
             ];
             let planned = views.iter().map(|(module, order, _)| {
                 let mut chain: Vec<_> = order.iter().map(|&(n, private)| ImportSource::Image(rt.host.exts.module_indices[n], private)).collect();
@@ -506,26 +963,24 @@ mod tests {
                 for &(module, private) in order {
                     target = rt.host.exts.imports.extend(target, ImportSource::Image(rt.host.exts.module_indices[module], private));
                 }
-                let got = State(scoped_state(rt, p, descr, ctx.0, target, |_, m, private| {
-                    Ok(table.get(m, private).expect("test entries"))
-                }).unwrap());
-                for &entries in arrays { inc(entries); }
-                let entries = lean_rt::prims::array::mk_array(arrays);
-                let add = unsafe { ctor_get(p, 2) };
-                inc(add); inc(ctx.0);
-                let out = rt.apply(add, &[entries, ctx.0, bx(0)]).unwrap();
-                let expected = State(est_value(rt, out, "reference import fold").unwrap());
-                assert!(super::super::import_tests::same(got.0, expected.0));
-                if *module == "Alias" { assert_eq!(got.0, saved[0].0.0); }
+                let got = scoped_state(rt, p, descr.ref_handle(), ctx.ref_handle(), target, true, |_, m, private| {
+                    Ok(table.get(m, private).expect("test entries").get())
+                }).unwrap();
+                let entries = Obj::array(arrays.iter().map(|p| p.get().to_owned()));
+                let add = p.field(2).to_owned();
+                let out: Obj = rt.apply_obj(add, [entries, ctx.clone().into_obj(), Obj::scalar(0)]).unwrap();
+                let expected = State::from(est_value_obj(rt, out, "reference import fold").unwrap());
+                assert!(super::super::import_tests::same(got.ref_handle(), expected.ref_handle()));
+                if *module == "Alias" { assert!(got.ref_handle().same(saved[0].0.ref_handle())); }
                 if *module == "Reverse" {
-                    let prefix = rt.host.exts.entry_key_ids[&(i, 0, b.0 as usize)];
+                    let prefix = rt.host.exts.entry_key_ids[&(i, 0, b.get().addr())];
                     assert!(rt.host.exts.scoped_imports[&i].states.contains_key(&prefix));
                 }
-                if *module == "Private" { assert!(!super::super::import_tests::same(got.0, saved[0].0.0)); }
+                if *module == "Private" { assert!(!super::super::import_tests::same(got.ref_handle(), saved[0].0.ref_handle())); }
                 saved.push((got, expected));
             }
             assert_eq!(rt.host.exts.scoped_imports[&i].finalized.len(), 1);
-            for (got, expected) in saved { assert!(super::super::import_tests::same(got.0, expected.0)); }
+            for (got, expected) in saved { assert!(super::super::import_tests::same(got.ref_handle(), expected.ref_handle())); }
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }

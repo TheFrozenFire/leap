@@ -1,10 +1,11 @@
 //! The elaborator's names, levels, terms and constants as leap-kernel's, through its typed interface
 //! (`leap_kernel::declaration`): interned into a kernel `Input` with its own constructors, so that nothing is written
 //! out and read back. Two memos map ours to the kernel's handles: a lasting one for what outlives a declaration
-//! (names, and the levels and terms `is_lasting` holds), and the declaration's own, cleared at [`ToKernel::reset`]
-//! and at each part of a gate block ([`ToKernel::part`]). The kernel's terms leave out binder names and kinds and
+//! (names, and the levels and terms `is_lasting` holds), and the declaration's own, cleared at [`ToKernel::reset`].
+//! The kernel's terms leave out binder names and kinds and
 //! `let`'s non-dependence flag; metadata, free and meta variables never reach it. Lasting entries are logged, so
 //! that a rollback of the kernel's input to a checkpoint drops the ones made after it, whose handles it voids.
+#![deny(unsafe_code)]
 use crate::env::{Const, Hints, Block, Kind, Store};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
@@ -15,6 +16,7 @@ use leap_kernel::term::{self as kt, Node, Univ};
 use rustc_hash::FxHashMap;
 
 pub mod report;
+#[allow(unsafe_code)]
 pub mod worker;
 
 /// A lasting memo entry, logged for rollback.
@@ -85,12 +87,6 @@ impl ToKernel {
         crate::shared::clear_map(&mut self.rename);
         self.view_terms.clear();
     }
-    /// Start a part of a gate block: its terms are converted afresh.
-    pub fn part(&mut self) {
-        self.local_exprs.clear();
-        self.local_levels.clear();
-        self.view_terms.clear();
-    }
     /// Declare `from` as `to` from now on. Terms converted before keep their handles.
     pub fn rename(&mut self, from: Name, to: Name) {
         self.rename.insert(from, to);
@@ -155,15 +151,21 @@ impl ToKernel {
         h
     }
 
+    #[inline]
     fn get(&self, st: &Store, e: Expr) -> Option<kt::Expr> {
         if self.rename.is_empty() && st.ex.is_lasting(e) {
-            self.exprs.get(e).or_else(|| self.local_exprs.get(&e).copied())
+            self.exprs.get(e).or_else(|| {
+                if self.local_exprs.is_empty() { None } else { self.local_exprs.get(&e).copied() }
+            })
+        } else if self.local_exprs.is_empty() {
+            None
         } else {
             self.local_exprs.get(&e).copied()
         }
     }
+    #[inline]
     fn put(&mut self, st: &Store, e: Expr, h: kt::Expr) {
-        if self.rename.is_empty() && st.ex.is_lasting(e) && !self.view_terms.contains(&e) {
+        if self.rename.is_empty() && st.ex.is_lasting(e) && (self.view_terms.is_empty() || !self.view_terms.contains(&e)) {
             self.exprs.insert(e, h);
             self.log.push(Logged::Expr(e));
         } else {
@@ -190,39 +192,65 @@ impl ToKernel {
             return h;
         }
         // Children first, iteratively, to bound the native stack.
-        let mut stack = vec![(e, false)];
+        let mut stack: smallvec::SmallVec<[(Expr, bool); 64]> = smallvec::smallvec![(e, false)];
         while let Some((x, done)) = stack.pop() {
             if self.get(st, x).is_some() {
                 continue;
             }
-            let kids: [Option<Expr>; 3] = match st.get(x) {
-                E::App(f, a) => [Some(f), Some(a), None],
-                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => [Some(t), Some(b), None],
-                E::Let(_, t, v, b, _) => [Some(t), Some(v), Some(b)],
-                E::Proj(_, _, y) | E::MData(_, y) => [Some(y), None, None],
-                _ => [None; 3],
-            };
-            if !done && kids.iter().flatten().any(|&c| self.get(st, c).is_none()) {
+            let node = st.get(x);
+            if !done {
+                let mark = stack.len();
                 stack.push((x, true));
-                stack.extend(kids.iter().flatten().filter(|&&c| self.get(st, c).is_none()).map(|&c| (c, false)));
-                continue;
+                match node {
+                    E::App(f, a) => {
+                        if self.get(st, f).is_none() { stack.push((f, false)); }
+                        if self.get(st, a).is_none() { stack.push((a, false)); }
+                    }
+                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                        if self.get(st, t).is_none() { stack.push((t, false)); }
+                        if self.get(st, b).is_none() { stack.push((b, false)); }
+                    }
+                    E::Let(_, t, v, b, _) => {
+                        if self.get(st, t).is_none() { stack.push((t, false)); }
+                        if self.get(st, v).is_none() { stack.push((v, false)); }
+                        if self.get(st, b).is_none() { stack.push((b, false)); }
+                    }
+                    E::Proj(_, _, y) | E::MData(_, y) => {
+                        if self.get(st, y).is_none() { stack.push((y, false)); }
+                    }
+                    _ => {}
+                }
+                if stack.len() > mark + 1 {
+                    continue;
+                }
+                stack.pop();
             }
             let at = |me: &Self, c: Expr| me.get(st, c).expect("child converted first");
             // The kernel sees through metadata (the borrowed annotations): the annotated term.
-            if let E::MData(_, y) = st.get(x) {
+            if let E::MData(_, y) = node {
                 let h = at(self, y);
                 self.put(st, x, h);
                 continue;
             }
-            let mut view = kids.iter().flatten().any(|c| self.view_terms.contains(c));
-            let n = match st.get(x) {
+            let mut view = !self.view_terms.is_empty() && match node {
+                E::App(f, a) => self.view_terms.contains(&f) || self.view_terms.contains(&a),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.view_terms.contains(&t) || self.view_terms.contains(&b),
+                E::Let(_, t, v, b, _) => self.view_terms.contains(&t) || self.view_terms.contains(&v) || self.view_terms.contains(&b),
+                E::Proj(_, _, y) => self.view_terms.contains(&y),
+                _ => false,
+            };
+            let n = match node {
                 E::BVar(i) => Node::Bound(i),
                 E::Sort(l) => Node::Sort(self.level(st, k, l)),
                 E::Const(c, us) => {
                     let (c, repeated) = self.constant(st, k, c);
                     view |= repeated;
-                    let us: Vec<kt::Level> = st.lv.list_get(us).to_vec().into_iter().map(|l| self.level(st, k, l)).collect();
-                    Node::Const(c, kt::universe_args(&us))
+                    let lvls = st.lv.list_get(us);
+                    let mut k_us: smallvec::SmallVec<[kt::Level; 8]> = smallvec::SmallVec::with_capacity(lvls.len());
+                    for &l in lvls {
+                        k_us.push(self.level(st, k, l));
+                    }
+                    Node::Const(c, kt::universe_args(&k_us))
                 }
                 E::App(f, a) => Node::App(at(self, f), at(self, a)),
                 E::Lam(_, _, t, b) => Node::Lam(at(self, t), at(self, b)),
@@ -877,8 +905,7 @@ impl Minor {
     }
 }
 
-/// The leap-kernel input a run checks against: the dependencies' trusted base and every declaration it accepted since,
-/// with the conversions between its handles and ours.
+/// A leap-kernel input and every declaration it accepted, with the conversions between its handles and ours.
 pub struct Kernel {
     input: Input,
     to: ToKernel,
@@ -889,36 +916,6 @@ impl Kernel {
     pub fn empty(threads: std::num::NonZeroUsize) -> Kernel {
         Kernel { input: Input::new(threads), to: ToKernel::new() }
     }
-    /// The kernel's snapshot of the export `path` (its trusted base), made when there is none for this kernel.
-    pub fn load(path: &std::path::Path, threads: std::num::NonZeroUsize) -> Result<Kernel, String> {
-        if std::fs::metadata(path).is_ok_and(|m| m.len() == 0) {
-            return Ok(Kernel { input: Input::new(threads), to: ToKernel::new() });
-        }
-        let load = || {
-            let file = std::fs::File::open(leap_kernel::snapshot::path(path))?;
-            // Snapshot writers replace the file by rename, keeping this mapping's inode immutable.
-            let map = unsafe { memmap2::Mmap::map(&file)? };
-            map.advise(memmap2::Advice::Random)?;
-            leap_kernel::snapshot::load_mapped(path, std::sync::Arc::new(map), threads)
-        };
-        // Builds that start together (lanes, parallel tests) make a missing base once: the first under the lock, the
-        // others load what it made.
-        let input = load()
-            .or_else(|_| {
-                let lock = std::fs::File::create(format!("{}.lock", leap_kernel::snapshot::path(path).display()))?;
-                if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) } != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                load().or_else(|e| {
-                    eprintln!("kernel base of {}: {e}; making it", path.display());
-                    leap_kernel::snapshot::create(path)?;
-                    load()
-                })
-            })
-            .map_err(|e| format!("the trusted base of {}: {e}", path.display()))?;
-        Ok(Kernel { input, to: ToKernel::new() })
-    }
-
     /// Declare the constants `cs` and check them, as one transaction (see [`ToKernel::constants`]).
     pub fn check(&mut self, st: &Store, cs: &[&Const]) -> Result<(), String> {
         let r = self.to.constants(st, &mut self.input, cs, None);
@@ -996,43 +993,10 @@ impl Kernel {
         back.and(result)
     }
 
-    /// A gate block (`crate::gate`) as one transaction of the kernel's input: `f`'s declarations are kept when it
-    /// returns `Ok` and every check they queued passes, and otherwise the input and the memos are back where they
-    /// were. A failure of the transaction itself (to begin, or a queued check at the commit) is `commit_error`'s.
-    pub fn block<T>(&mut self, f: impl FnOnce(&mut Kernel) -> Result<(), T>, commit_error: impl Fn(String) -> T) -> Result<(), T> {
-        let cp = self.input.checkpoint().map_err(|e| commit_error(e.to_string()))?;
-        let memo = self.to.checkpoint();
-        let r = f(self).and_then(|()| self.input.commit_checkpoint(&cp).map_err(|e| commit_error(e.to_string())));
-        let r = match r {
-            Err(x) => {
-                let back = self.input.rollback(cp);
-                self.to.rollback(memo);
-                back.map_err(|e| commit_error(e.to_string())).and(Err(x))
-            }
-            ok => ok,
-        };
-        self.to.reset();
-        r
-    }
-    /// Declare `c`, a gate block's part, its terms converted afresh; its checks are queued.
-    pub fn part(&mut self, st: &Store, c: &Const) -> Result<(), String> {
-        self.to.part();
-        self.to.declare(st, &mut self.input, &[c])
-    }
-    /// Declare the constant `from` as `to` in the block's later parts.
-    pub fn rename(&mut self, from: Name, to: Name) {
-        self.to.rename(from, to);
-    }
     /// Whether the kernel's environment has a constant named `n`.
     pub fn declared(&mut self, st: &Store, n: Name) -> bool {
         let h = self.to.name(st, &mut self.input, n);
         self.input.declared(h)
-    }
-    /// The universe parameters of the environment's constant `n`, `None` when it has none of that name.
-    pub fn params(&mut self, st: &Store, n: Name) -> Option<Vec<String>> {
-        let h = self.to.name(st, &mut self.input, n);
-        let c = self.input.get_decl(self.input.visible_constant(h)).ok()?.clone();
-        Some(c.params.iter().map(|p| self.input.name_text(*p).to_owned()).collect())
     }
 
     /// Declare the original inductive block and read its generated constants through the typed kernel API.

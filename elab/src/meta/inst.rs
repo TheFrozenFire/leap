@@ -146,9 +146,6 @@ impl Meta {
         if !self.st.ex.has_any_mvar(e) {
             return e;
         }
-        if let Some(r) = self.q_imv(e) {
-            return r;
-        }
         if self.imv_done.get(e.0 as u64) == Some(self.assign_epoch) {
             return e;
         }

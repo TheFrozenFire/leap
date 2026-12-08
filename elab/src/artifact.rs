@@ -136,6 +136,14 @@ pub struct Import {
     pub stand_in: bool,
 }
 
+/// Borrowed view of an [`Import`], avoiding `String` clones when encoding a manifest.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ImportRef<'a> {
+    pub module: &'a str,
+    pub hash: Hash,
+    pub stand_in: bool,
+}
+
 /// One source import, in declaration order, with its visibility and phase.
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct DirectImport {
@@ -186,7 +194,12 @@ impl W {
 
 /// The header, manifest and directory. Payloads can be written from their producer buffers.
 fn directory(header: &Header, manifest: &[Import], sections: &[(Section, &[u8])]) -> (Vec<u8>, Vec<Entry>) {
-    let mut w = W(Vec::new());
+    let refs: Vec<ImportRef<'_>> = manifest.iter().map(|i| ImportRef { module: &i.module, hash: i.hash, stand_in: i.stand_in }).collect();
+    directory_refs(header, &refs, sections)
+}
+
+fn directory_refs(header: &Header, manifest: &[ImportRef<'_>], sections: &[(Section, &[u8])]) -> (Vec<u8>, Vec<Entry>) {
+    let mut w = W(Vec::with_capacity(256 + manifest.len() * 80));
     w.bytes(MAGIC);
     w.u32(VERSION);
     w.u32(0); // the header length, below
@@ -203,7 +216,7 @@ fn directory(header: &Header, manifest: &[Import], sections: &[(Section, &[u8])]
     for i in manifest {
         w.bytes(&i.hash);
         w.u32(u32::from(i.stand_in));
-        w.str(&i.module);
+        w.str(i.module);
     }
     w.u32(sections.len() as u32);
     w.u32(0);
@@ -256,7 +269,13 @@ pub fn of_hex(s: &str) -> Result<Hash, String> {
 /// Store the artifact of `header` and `manifest` with `sections` in `dir` under its hash, which it returns. An
 /// artifact of that hash already there has these bytes and stays.
 pub fn store(dir: &Path, header: &Header, manifest: &[Import], sections: &[(Section, &[u8])]) -> std::io::Result<Hash> {
-    let (header, entries) = directory(header, manifest, sections);
+    let refs: Vec<ImportRef<'_>> = manifest.iter().map(|i| ImportRef { module: &i.module, hash: i.hash, stand_in: i.stand_in }).collect();
+    store_refs(dir, header, &refs, sections)
+}
+
+/// Like [`store`], borrowing manifest module names instead of requiring owned `String`s.
+pub fn store_refs(dir: &Path, header: &Header, manifest: &[ImportRef<'_>], sections: &[(Section, &[u8])]) -> std::io::Result<Hash> {
+    let (header, entries) = directory_refs(header, manifest, sections);
     let hash = *blake3::hash(&header).as_bytes();
     let path = path(dir, &hash);
     if path.try_exists()? { return Ok(hash); }
@@ -323,6 +342,23 @@ impl<'a> R<'a> {
     }
 }
 
+/// Map an immutable file read-only: callers only pass files that are written atomically by rename and never mutated
+/// in place.
+pub fn map_immutable(file: &std::fs::File) -> io::Result<memmap2::Mmap> {
+    // SAFETY: leap's artifacts, snapshots, exports, and caches are replaced only by atomic rename, never written in place.
+    unsafe { memmap2::Mmap::map(file) }
+}
+
+/// Map a byte range of an immutable file read-only, page-aligning the mapping offset and returning `(mmap, prefix)`
+/// where `&mmap[prefix..prefix + len]` is the requested slice.
+pub fn map_immutable_range(file: &std::fs::File, offset: usize, len: usize) -> io::Result<(memmap2::Mmap, usize)> {
+    let aligned = (offset / PAGE) * PAGE;
+    let prefix = offset - aligned;
+    // SAFETY: callers only pass immutable files replaced atomically by rename, never mutated in place.
+    let mmap = unsafe { memmap2::MmapOptions::new().offset(aligned as u64).len(prefix + len).map(file)? };
+    Ok((mmap, prefix))
+}
+
 /// An artifact's mapping reads only the pages its readers touch: a build maps a dependency's artifact to read a few of
 /// its sections, so readahead around each fault would read most of the artifact into the page cache. A section read
 /// whole is requested whole ([`Artifact::section`]).
@@ -341,8 +377,7 @@ impl Artifact {
     pub fn map(path: &Path, hash: &Hash) -> Result<Artifact, String> {
         let fail = |e: String| format!("{}: {e}", path.display());
         let file = std::fs::File::open(path).map_err(|e| fail(e.to_string()))?;
-        // SAFETY: artifacts are replaced only by rename, never written in place.
-        let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| fail(e.to_string()))?;
+        let map = map_immutable(&file).map_err(|e| fail(e.to_string()))?;
         advise(&map).map_err(|e| fail(e.to_string()))?;
         let (header, manifest_at, entries, header_len) = Self::read_header(&map, &map, 0, map.len()).map_err(fail)?;
         Ok(Artifact { path: path.to_path_buf(), file, map, hash: *hash, header, directory: Directory { manifest_at, header_len, entries } })
@@ -383,8 +418,7 @@ impl Artifact {
     pub fn remap(path: &Path, hash: &Hash, header: &Header, directory: &Directory) -> Result<Artifact, String> {
         let fail = |e: String| format!("{}: {e}", path.display());
         let file = std::fs::File::open(path).map_err(|e| fail(e.to_string()))?;
-        // SAFETY: artifacts are replaced only by rename, never written in place.
-        let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| fail(e.to_string()))?;
+        let map = map_immutable(&file).map_err(|e| fail(e.to_string()))?;
         advise(&map).map_err(|e| fail(e.to_string()))?;
         let end = directory.entries.last().map_or(directory.header_len, |e| e.offset + e.len);
         if map.len() != end { return Err(fail(format!("{} bytes, not the {end} its directory names", map.len()))); }

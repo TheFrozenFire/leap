@@ -1,9 +1,10 @@
 //! The metaprogramming core: local contexts, metavariables, and the
 //! operations of Lean's `MetaM` (`whnf`, `inferType`, `isDefEq`, instance
 //! synthesis) on the store's terms.
+#![forbid(unsafe_code)]
 pub mod aux;
 mod ex;
-pub use ex::{catch, none_on_error, raise_pending, swap_pending, take_deferred, take_pending, take_swallowed, has_pending, Pending, Caught, Disarmed, Ex, Handled, Runtime, RuntimeLimit, RuntimeParts, R};
+pub use ex::{catch, none_on_error, raise_pending, swap_pending, take_deferred, take_pending, take_swallowed, has_pending, Pending, Caught, Ex, Runtime, RuntimeLimit, RuntimeParts, R};
 pub mod binding;
 pub(crate) mod branch;
 pub mod realize;
@@ -48,11 +49,11 @@ use crate::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord, bytemuck::Zeroable)]
 #[repr(u8)]
 pub enum Transparency {
     /// Lean's `.none`: nothing unfolds.
-    None,
+    None = 0,
     Reducible,
     Instances,
     Implicit,
@@ -910,17 +911,6 @@ impl Opts {
             | (!self.reducible_class_field as u8) << 7
     }
 
-    pub(crate) fn set_defeq_options_key(&mut self, key: u8) {
-        self.respect_transparency = key & 1 != 0;
-        self.respect_transparency_types = key & 2 != 0;
-        self.lazy_whnf_core = key & 4 == 0;
-        self.lazy_proj_delta = key & 8 == 0;
-        self.implicit_bump = key & 16 == 0;
-        self.throw_on_stuck_after_app = key & 32 != 0;
-        self.respect_instance_search_types = key & 64 == 0;
-        self.reducible_class_field = key & 128 == 0;
-    }
-
     pub(crate) fn synth_options_key(&self) -> u16 {
         self.defeq_options_key() as u16 | (!self.canon_instances as u16) << 8
     }
@@ -1353,7 +1343,6 @@ pub struct TaskRegisters {
     hb: Heartbeats,
     defeq_depth: usize,
     recursion_depth: crate::core::RecursionDepth,
-    qdepth: u32,
     track: bool,
     exporting: bool,
     synth_pending_depth: u32,
@@ -1491,8 +1480,6 @@ pub struct Meta {
     /// Each view's reduction state while another is in force, with the stamp it was valid at: a later switch to the
     /// view takes it up when the stamp still holds.
     stashed_views: [Option<(ViewStamp, Box<ViewState>)>; 3],
-    /// The declaration view's replay log while another view is in force.
-    declaration_qlog: Option<Box<crate::qlog::QLog>>,
     /// Counts the resets of the reduction caches that no other part of `ViewStamp` shows.
     pub(crate) view_epoch: u64,
     pub st: Store,
@@ -1666,9 +1653,6 @@ pub struct Meta {
     pub defeq_depth: usize,
     /// Lean's `currRecDepth` of the engine's `isDefEq` and `inferType` (`withIncRecDepth`).
     pub(crate) recursion_depth: crate::core::RecursionDepth,
-    /// The query log being written, and the nesting of logged queries (only the outermost is logged).
-    pub qlog: Option<Box<crate::qlog::QLog>>,
-    pub qdepth: u32,
     /// Whether to record the metavariables whose assignment, delayed assignment or kind changes, and
     /// the level metavariables whose assignment changes, in `dirty_m` and `dirty_l`.
     pub track: bool,
@@ -1713,6 +1697,8 @@ pub struct Meta {
     /// The position of each module in the current module's import order (`Modules::import_rank`): the order its
     /// imported instances entered Lean's instance tree.
     pub import_rank: std::sync::Arc<[u32]>,
+    /// True when the last `enter_module_for_restore` skipped full elaboration view setup (`set_instance_view`, `initialize_instance_view`, `import_rank`).
+    pub(crate) restore_view_only: bool,
     /// Instance candidates shared across declarations.
     pub xcands: xcands::XCands,
     pub lasting: lasting::Lasting,
@@ -1791,7 +1777,6 @@ impl Meta {
             view: View::Declaration,
             in_public_scope: false,
             stashed_views: [None, None, None],
-            declaration_qlog: None,
             view_epoch: 0,
             st,
             realization_stores: Vec::new(),
@@ -1896,8 +1881,6 @@ impl Meta {
             trace_tc_stats: TRACE_FLAGS.2,
             defeq_depth: 0,
             recursion_depth: Default::default(),
-            qlog: None,
-            qdepth: 0,
             track: false,
             dirty_m: Vec::new(),
             dirty_l: Vec::new(),
@@ -1921,6 +1904,7 @@ impl Meta {
             import_all_modules: Vec::new(),
             exporting: true,
             import_rank: std::sync::Arc::from([]),
+            restore_view_only: false,
             xcands: xcands::XCands::default(),
             lasting: lasting::Lasting::default(),
             fvbound: fvbound::FvBound::default(),
@@ -3337,7 +3321,6 @@ impl Meta {
             hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, units: crate::units::cost(), remainder: 0 },
             defeq_depth: self.defeq_depth,
             recursion_depth: self.recursion_depth,
-            qdepth: self.qdepth,
             track: self.track,
             exporting: self.exporting,
             synth_pending_depth: self.synth.pending_depth,
@@ -3350,7 +3333,7 @@ impl Meta {
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut self.$f, &mut r.$f);)* } }
         fields!(lctx, depth, native_mctx_scopes, allow_level_assign, transparency, eta_struct, smart_unfolding, zeta_delta, zeta_delta_set,
             config_stash, zeta_tracked, whnf_let_mvar, infer_dep_mvar, infer_dep_alias, reduction_diagnostics, at_matcher, can_unfold_custom, lean_fresh,
-            mvars_to_abstract, cfg, opts, hb, defeq_depth, recursion_depth, qdepth, track, exporting);
+            mvars_to_abstract, cfg, opts, hb, defeq_depth, recursion_depth, track, exporting);
         swap(&mut self.synth.pending_depth, &mut r.synth_pending_depth);
     }
     /// The settings under which the caches that depend on settings serve every task with the same ones: `None` when
@@ -3930,11 +3913,6 @@ impl Meta {
         };
         let left = self.swap_view_state(state, !shared);
         self.stashed_views[self.view as usize] = Some((stamp, left));
-        if self.view == View::Declaration {
-            self.declaration_qlog = self.qlog.take();
-        } else if view == View::Declaration {
-            self.qlog = self.declaration_qlog.take();
-        }
         self.view = view;
         self.exported_lookup = view == View::Exported;
     }
