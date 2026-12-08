@@ -1755,20 +1755,22 @@ fn inst_range<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, begin: Ref<'_,
 }
 /// `abstract`: free variables (or metavariables) `xs` to bound variables, `xs[n - 1]` the innermost.
 fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, xs: &[Ref<'_, lean::Expr>]) -> R<Obj<lean::Expr>> {
-    if xs.is_empty() || (handles::expr_flags(rt, e.erase())? >> 40) & 3 == 0 {
+    if xs.is_empty() || handles::expr_flags(rt, e.erase())? & (3 << 40) == 0 {
         return Ok(e.to_owned());
     }
-    if let Some(native) = handles::expr_handle(&mut rt.host, e.erase())?
-        && let Some(v) = known_terms(rt, xs)?
-    {
-        let ids: Option<smallvec::SmallVec<[u32; 8]>> = v
-            .iter()
-            .map(|&x| match rt.elab().m.st_ref().get(x) {
-                E::FVar(i) => Some(i),
-                _ => None,
-            })
-            .collect();
-        if let Some(ids) = ids {
+    if let Some(native) = handles::expr_handle(&mut rt.host, e.erase())? {
+        let mut ids: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::with_capacity(xs.len());
+        let mut all_known_fvars = true;
+        for &x in xs {
+            match handles::known_expr(&mut rt.host, x.erase())? {
+                Some(ex) => match rt.elab().m.st_ref().get(ex) {
+                    E::FVar(i) => ids.push(i),
+                    _ => { all_known_fvars = false; break; }
+                },
+                None => { all_known_fvars = false; break; }
+            }
+        }
+        if all_known_fvars {
             let r = rt.elab().m.st().abstract_fvars(native, &ids);
             return Ok(lean_expr(&mut rt.host, r));
         }

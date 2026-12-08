@@ -425,13 +425,96 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
         let (ae, be) = (a.is_external(), b.is_external());
         if !ae && !be {
             let (ra, rb) = (a.erase(), b.erase());
-            if ra.obj_tag() != rb.obj_tag() {
+            let tag = ra.obj_tag();
+            if tag != rb.obj_tag() {
                 return Ok(false);
             }
             let ha = ra.scalar_field::<u64>(ra.num_objs(), 0) as u32;
             let hb = rb.scalar_field::<u64>(rb.num_objs(), 0) as u32;
             if ha != hb {
                 return Ok(false);
+            }
+            steps += 1;
+            if steps >= 16 {
+                let set = seen.get_or_insert_with(FxHashSet::default);
+                if !set.insert((ra.addr(), rb.addr())) {
+                    continue;
+                }
+            }
+            match tag {
+                0 => {
+                    if !ra.field(0).same(rb.field(0)) {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+                1 | 2 => {
+                    if !name_eq(ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?) {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+                3 => {
+                    if !level_eq(rt, ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?)? {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+                4 => {
+                    if !name_eq(ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?) {
+                        return Ok(false);
+                    }
+                    if !levels_eq(rt, ra.field(1).downcast().map_err(Trap)?, rb.field(1).downcast().map_err(Trap)?)? {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+                5 => {
+                    todo.push((ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?));
+                    todo.push((ra.field(1).downcast().map_err(Trap)?, rb.field(1).downcast().map_err(Trap)?));
+                    continue;
+                }
+                6 | 7 => {
+                    if binders && (ra.scalar_field::<u8>(3, 8) != rb.scalar_field::<u8>(3, 8)
+                        || !name_eq(ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?))
+                    {
+                        return Ok(false);
+                    }
+                    todo.push((ra.field(1).downcast().map_err(Trap)?, rb.field(1).downcast().map_err(Trap)?));
+                    todo.push((ra.field(2).downcast().map_err(Trap)?, rb.field(2).downcast().map_err(Trap)?));
+                    continue;
+                }
+                8 => {
+                    if ra.scalar_field::<u8>(4, 8) != rb.scalar_field::<u8>(4, 8)
+                        || (binders && !name_eq(ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?))
+                    {
+                        return Ok(false);
+                    }
+                    todo.push((ra.field(1).downcast().map_err(Trap)?, rb.field(1).downcast().map_err(Trap)?));
+                    todo.push((ra.field(2).downcast().map_err(Trap)?, rb.field(2).downcast().map_err(Trap)?));
+                    todo.push((ra.field(3).downcast().map_err(Trap)?, rb.field(3).downcast().map_err(Trap)?));
+                    continue;
+                }
+                9 => {
+                    if !lit_eq(ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?) {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+                10 => {
+                    todo.push((ra.field(1).downcast().map_err(Trap)?, rb.field(1).downcast().map_err(Trap)?));
+                    continue;
+                }
+                11 => {
+                    if !name_eq(ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?)
+                        || !ra.field(1).downcast::<Nat>().map_err(Trap)?.eq(rb.field(1).downcast::<Nat>().map_err(Trap)?)
+                    {
+                        return Ok(false);
+                    }
+                    todo.push((ra.field(2).downcast().map_err(Trap)?, rb.field(2).downcast().map_err(Trap)?));
+                    continue;
+                }
+                _ => {}
             }
         } else {
             if ae && be {
@@ -443,7 +526,28 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
                     if ea == eb {
                         continue;
                     }
-                    if !rt.elab().m.st_ref().expr_equal(ea, eb, binders) {
+                    if rt.host.hs.fvar_alts().is_empty() {
+                        if !rt.elab().m.st_ref().expr_equal(ea, eb, binders) {
+                            return Ok(false);
+                        }
+                        continue;
+                    }
+                }
+            } else if ae != be {
+                let (h_side, p_side) = if ae { (a, b) } else { (b, a) };
+                if let Some((kh, dh)) = h_side.erase().external_word()
+                    && kh & 0xff == super::handles::K_EXPR
+                {
+                    let pr = p_side.erase();
+                    if rt.host.hs.slot_tag(dh) != pr.obj_tag() {
+                        return Ok(false);
+                    }
+                    if let Some(hd) = rt.host.hs.slot_data(dh)
+                        && hd as u32 != pr.scalar_field::<u64>(pr.num_objs(), 0) as u32
+                    {
+                        return Ok(false);
+                    }
+                    if !eq_native_lean(rt, crate::expr::Expr((kh >> 32) as u32), p_side, binders)? {
                         return Ok(false);
                     }
                     continue;
@@ -521,6 +625,202 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
                     return Ok(false);
                 }
                 todo.push((x.struct_(rt)?, y.struct_(rt)?));
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+/// Structural comparison of a native `Level` against a Lean `Level` without allocating handles.
+fn level_eq_native_lean<C: Core>(rt: &mut Rt<H<C>>, la: crate::level::Level, lb: Ref<'_, lean::Level>) -> R<bool> {
+    use crate::level::LNode;
+    let br = lb.erase();
+    if br.is_external() {
+        if let Some((kb, _)) = br.external_word()
+            && kb & 0xff == super::handles::K_LEVEL
+            && la == crate::level::Level((kb >> 32) as u32)
+        {
+            return Ok(true);
+        }
+        let a_obj = super::handles::level(&mut rt.host, la);
+        return level_eq(rt, a_obj.borrow(), lb);
+    }
+    let node = rt.elab().m.st_ref().lv.get(la);
+    if br.is_scalar() {
+        return Ok(matches!(node, LNode::Zero));
+    }
+    match (node, br.obj_tag()) {
+        (LNode::Succ(x), 1) => level_eq_native_lean(rt, x, br.field(0).downcast().map_err(Trap)?),
+        (LNode::Max(x, y), 2) | (LNode::IMax(x, y), 3) => {
+            Ok(level_eq_native_lean(rt, x, br.field(0).downcast().map_err(Trap)?)?
+                && level_eq_native_lean(rt, y, br.field(1).downcast().map_err(Trap)?)?)
+        }
+        (LNode::Param(n), 4) => {
+            if rt.host.hs.is_retained_lmvar(n) {
+                return Ok(false);
+            }
+            Ok(super::syntax::same_name(&rt.elab().m.st_ref().names, n, br.field(0)))
+        }
+        (LNode::Param(n), 5) => {
+            if !rt.host.hs.is_retained_lmvar(n) {
+                return Ok(false);
+            }
+            Ok(super::syntax::same_name(&rt.elab().m.st_ref().names, n, br.field(0)))
+        }
+        (LNode::MVar(i), 5) => {
+            let n = super::handles::lmvar_name(&mut rt.host, i);
+            Ok(name_eq(n.borrow(), br.field(0).downcast().map_err(Trap)?))
+        }
+        _ => Ok(false),
+    }
+}
+
+fn levels_eq_native_lean<C: Core>(rt: &mut Rt<H<C>>, us: crate::level::Levels, mut b: Ref<'_, List<lean::Level>>) -> R<bool> {
+    if us == crate::level::Levels(0) {
+        return Ok(b.is_scalar());
+    }
+    let len = rt.elab().m.st_ref().lv.list_get(us).len();
+    for i in 0..len {
+        if b.is_scalar() {
+            return Ok(false);
+        }
+        let l = rt.elab().m.st_ref().lv.list_get(us)[i];
+        let br = b.erase();
+        let head = br.field(0).downcast::<lean::Level>().map_err(Trap)?;
+        if !level_eq_native_lean(rt, l, head)? {
+            return Ok(false);
+        }
+        b = br.field(1).downcast::<List<lean::Level>>().map_err(Trap)?;
+    }
+    Ok(b.is_scalar())
+}
+
+/// Zero-handle structural comparison of a native store `Expr` against a Lean `Expr`,
+/// avoiding temporary `K_EXPR` child handle projections on mixed `K_EXPR` vs plain Lean `Expr` trees.
+pub(super) fn eq_native_lean<C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Expr, b: E, binders: bool) -> R<bool> {
+    use crate::expr::{E as NE, ProjIndex};
+    let mut todo: smallvec::SmallVec<[(crate::expr::Expr, E); 8]> = smallvec::smallvec![(ea, b)];
+    let mut seen: Option<FxHashSet<(u32, usize)>> = None;
+    let mut steps = 0usize;
+    while let Some((ea, b)) = todo.pop() {
+        let br = b.erase();
+        if br.is_external() {
+            if let Some((kb, _)) = br.external_word()
+                && kb & 0xff == super::handles::K_EXPR
+            {
+                let eb = crate::expr::Expr((kb >> 32) as u32);
+                if ea == eb {
+                    continue;
+                }
+                if rt.host.hs.fvar_alts().is_empty() {
+                    if !rt.elab().m.st_ref().expr_equal(ea, eb, binders) {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+            }
+            let a_obj = super::handles::term(&mut rt.host, ea);
+            if !eq(rt, a_obj.borrow(), b, binders)? {
+                return Ok(false);
+            }
+            continue;
+        }
+        steps += 1;
+        if steps >= 16 {
+            let set = seen.get_or_insert_with(FxHashSet::default);
+            if !set.insert((ea.0, br.addr())) {
+                continue;
+            }
+        }
+        let node = rt.elab().m.st_ref().get(ea);
+        match (node, br.obj_tag()) {
+            (NE::BVar(i), 0) => {
+                let f0 = br.field(0);
+                let ok = if f0.is_scalar() {
+                    f0.unbox() == i as usize
+                } else {
+                    f0.downcast::<Nat>().map_err(Trap)?.to_machine::<u32>() == Some(i)
+                };
+                if !ok { return Ok(false); }
+            }
+            (NE::FVar(i), 1) => {
+                let n = super::handles::fvar_name(&mut rt.host, i);
+                if !name_eq(n.borrow(), br.field(0).downcast().map_err(Trap)?) { return Ok(false); }
+            }
+            (NE::MVar(i), 2) => {
+                let n = super::handles::mvar_name(&mut rt.host, i);
+                if !name_eq(n.borrow(), br.field(0).downcast().map_err(Trap)?) { return Ok(false); }
+            }
+            (NE::Sort(l), 3) => {
+                if !level_eq_native_lean(rt, l, br.field(0).downcast().map_err(Trap)?)? { return Ok(false); }
+            }
+            (NE::Const(c, us), 4) => {
+                if !super::syntax::same_name(&rt.elab().m.st_ref().names, c, br.field(0)) { return Ok(false); }
+                if !levels_eq_native_lean(rt, us, br.field(1).downcast().map_err(Trap)?)? { return Ok(false); }
+            }
+            (NE::App(f, a), 5) => {
+                todo.push((f, br.field(0).downcast().map_err(Trap)?));
+                todo.push((a, br.field(1).downcast().map_err(Trap)?));
+            }
+            (NE::Lam(n, bi, t, body), 6) | (NE::Pi(n, bi, t, body), 7) => {
+                if binders && (bi.code() != br.scalar_field::<u8>(3, 8)
+                    || !super::syntax::same_name(&rt.elab().m.st_ref().names, n, br.field(0)))
+                {
+                    return Ok(false);
+                }
+                todo.push((t, br.field(1).downcast().map_err(Trap)?));
+                todo.push((body, br.field(2).downcast().map_err(Trap)?));
+            }
+            (NE::Let(n, t, v, body, nd), 8) => {
+                if nd != (br.scalar_field::<u8>(4, 8) != 0)
+                    || (binders && !super::syntax::same_name(&rt.elab().m.st_ref().names, n, br.field(0)))
+                {
+                    return Ok(false);
+                }
+                todo.push((t, br.field(1).downcast().map_err(Trap)?));
+                todo.push((v, br.field(2).downcast().map_err(Trap)?));
+                todo.push((body, br.field(3).downcast().map_err(Trap)?));
+            }
+            (NE::Nat(k), 9) => {
+                let lit = br.field(0).downcast::<lean::Literal>().map_err(Trap)?;
+                let ok = match lit.view() {
+                    LiteralView::NatVal(v) => v.val().to_machine::<u64>() == Some(k),
+                    _ => false,
+                };
+                if !ok { return Ok(false); }
+            }
+            (NE::BigNat(idx), 9) => {
+                let lit = br.field(0).downcast::<lean::Literal>().map_err(Trap)?;
+                let ok = match lit.view() {
+                    LiteralView::NatVal(v) => {
+                        let st = rt.elab().m.st_ref();
+                        v.val().big() == num_bigint::BigInt::from(st.ex.bignats[idx as usize].clone())
+                    }
+                    _ => false,
+                };
+                if !ok { return Ok(false); }
+            }
+            (NE::Str(idx), 9) => {
+                let lit = br.field(0).downcast::<lean::Literal>().map_err(Trap)?;
+                let ok = match lit.view() {
+                    LiteralView::StrVal(v) => v.val().bytes() == rt.elab().m.st_ref().ex.strs[idx as usize].as_bytes(),
+                    _ => false,
+                };
+                if !ok { return Ok(false); }
+            }
+            (NE::MData(_, body), 10) => {
+                todo.push((body, br.field(1).downcast().map_err(Trap)?));
+            }
+            (NE::Proj(s, idx, body), 11) => {
+                if !super::syntax::same_name(&rt.elab().m.st_ref().names, s, br.field(0)) { return Ok(false); }
+                let idx_ref = br.field(1).downcast::<Nat>().map_err(Trap)?;
+                let ok = match idx {
+                    ProjIndex::Small(i) => idx_ref.to_machine::<u32>() == Some(i),
+                    ProjIndex::Big(bi) => idx_ref.big() == num_bigint::BigInt::from(rt.elab().m.st_ref().ex.bignats[bi as usize].clone()),
+                };
+                if !ok { return Ok(false); }
+                todo.push((body, br.field(2).downcast().map_err(Trap)?));
             }
             _ => return Ok(false),
         }

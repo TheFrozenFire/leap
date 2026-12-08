@@ -703,6 +703,26 @@ impl Handles {
     fn slot(&mut self, d: usize) -> &mut Slot {
         if d & LOCAL != 0 { &mut self.local_slots[d & !LOCAL] } else { &mut self.slots[d] }
     }
+    #[inline(always)]
+    pub(super) fn slot_tag(&self, d: usize) -> usize {
+        if d & LOCAL != 0 { self.local_slots[d & !LOCAL].tag as usize } else { self.slots[d].tag as usize }
+    }
+    #[inline(always)]
+    pub(super) fn slot_data(&self, d: usize) -> Option<u64> {
+        if d & LOCAL != 0 { self.local_slots[d & !LOCAL].data } else { self.slots[d].data }
+    }
+    #[inline(always)]
+    pub(super) fn has_expr_handle(&self, e: Expr) -> bool {
+        self.lasting.contains_key(&e.0) || self.local.contains_key(&e.0)
+    }
+    #[inline(always)]
+    pub(super) fn has_projected_field(&self, o: Ref<'_>, d: usize, i: usize) -> bool {
+        self.entry(d).field_of(o, i).is_some()
+    }
+    #[inline(always)]
+    pub(super) fn is_retained_lmvar(&self, n: crate::name::Name) -> bool {
+        !self.retained_lmvars.is_empty() && self.retained_lmvars.contains(&n)
+    }
     /// The handle of live slot `d`.
     #[inline(always)]
     fn handle(&self, d: usize) -> Ref<'_> {
@@ -2177,13 +2197,17 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
         }
         tags::CONST => {
             let n = native_name_ref(h, f(0));
-            let mut us = smallvec::SmallVec::<[Level; 4]>::new();
             let mut l = f(1);
-            while !l.is_scalar() {
-                us.push(to_level(h, l.field(0))?);
-                l = l.field(1);
+            if l.is_scalar() {
+                h.elab_held().m.st().cnst_l(n, Levels(0))
+            } else {
+                let mut us: smallvec::SmallVec<[Level; 4]> = smallvec::SmallVec::new();
+                while !l.is_scalar() {
+                    us.push(to_level(h, l.field(0))?);
+                    l = l.field(1);
+                }
+                h.elab_held().m.st().cnst(n, &us)
             }
-            h.elab_held().m.st().cnst(n, &us)
         }
         tags::APP => {
             let a = to_expr_go(h, f(0))?;
