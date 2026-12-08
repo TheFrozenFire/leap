@@ -19,7 +19,7 @@ pub(super) const UNIFICATION_HINT_EXTENSION: &str = "Lean.Meta.unificationHintEx
 const REDUCIBILITY_SCOPE_EXTENSION: &str = "reducibilityExtra";
 
 /// The calling environments whose additions the cache holds, at most.
-const CACHED: usize = 64;
+const CACHED: usize = 16;
 
 /// Environment records and scoped extension views in force for a callback.
 pub(super) struct Additions {
@@ -439,7 +439,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>, checked: sup
     let a = Rc::new(Additions { simp_records, defeq_tags, other_records, instances, hints, reducibility });
     let cache = &mut rt.host.overlays;
     if let Some(key) = state_key {
-        if cache.by_states.len() >= 64 {
+        if cache.by_states.len() >= 16 {
             cache.by_states.clear();
         }
         cache.by_states.insert(key, a.clone());

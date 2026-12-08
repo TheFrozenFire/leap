@@ -1446,7 +1446,7 @@ fn native_name_hash<C: Core>(h: &mut MetaHost<C>, n: crate::name::Name) -> u64 {
     }
     if let Some(&o) = h.names.get(&n.0) {
         let hash = o.hash();
-        if h.hs.name_hash_cache.len() >= 65536 {
+        if h.hs.name_hash_cache.len() >= 16384 {
             h.hs.name_hash_cache.clear();
         }
         h.hs.name_hash_cache.insert(n, hash);
@@ -1467,7 +1467,7 @@ fn native_name_hash<C: Core>(h: &mut MetaHost<C>, n: crate::name::Name) -> u64 {
         chain.push(cur);
         cur = h.elab_held().m.st_ref().names.prefix(cur);
     }
-    if h.hs.name_hash_cache.len() >= 65536 {
+    if h.hs.name_hash_cache.len() >= 16384 {
         h.hs.name_hash_cache.clear();
     }
     for &id in chain.iter().rev() {
@@ -1527,7 +1527,7 @@ fn level_data_native<C: Core>(h: &mut MetaHost<C>, root: Level) -> R<u64> {
                     } else {
                         (mix_hash(2239, nh) as u32 as u64) | (1 << 33)
                     };
-                    if h.hs.level_data_cache.len() >= 16384 {
+                    if h.hs.level_data_cache.len() >= 4096 {
                         h.hs.level_data_cache.clear();
                     }
                     h.hs.level_data_cache.insert(l.0, v);
@@ -1536,7 +1536,7 @@ fn level_data_native<C: Core>(h: &mut MetaHost<C>, root: Level) -> R<u64> {
                 LNode::MVar(m) => {
                     let mh = lmvar_name_hash(h, m);
                     let v = (mix_hash(2237, mix_hash(0, mh)) as u32 as u64) | (1 << 32);
-                    if h.hs.level_data_cache.len() >= 16384 {
+                    if h.hs.level_data_cache.len() >= 4096 {
                         h.hs.level_data_cache.clear();
                     }
                     h.hs.level_data_cache.insert(l.0, v);
@@ -1581,7 +1581,7 @@ fn level_data_native<C: Core>(h: &mut MetaHost<C>, root: Level) -> R<u64> {
             }
             _ => unreachable!("level leaf already resolved"),
         };
-        if h.hs.level_data_cache.len() >= 16384 {
+        if h.hs.level_data_cache.len() >= 4096 {
             h.hs.level_data_cache.clear();
         }
         h.hs.level_data_cache.insert(l.0, v);
@@ -1614,7 +1614,7 @@ fn expr_data_native<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> 
     if let Some(&v) = h.hs.expr_data_cache.get(&root.0) {
         return Ok(Some(v));
     }
-    if h.hs.expr_data_cache.len() >= 65536 {
+    if h.hs.expr_data_cache.len() >= 16384 {
         h.hs.expr_data_cache.clear();
     }
     let mut stack: smallvec::SmallVec<[(Expr, bool); 32]> = smallvec::smallvec![(root, false)];
