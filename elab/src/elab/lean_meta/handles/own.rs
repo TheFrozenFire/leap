@@ -215,6 +215,26 @@ impl Published {
                 _ => continue,
             };
             if fields.is_empty() { continue; }
+            let mut has_child = false;
+            for &field in fields.iter() {
+                if !field.is_scalar() {
+                    let fa = field.addr();
+                    if !images.contains(fa) && !persistent.contains(fa) {
+                        has_child = true;
+                        break;
+                    }
+                }
+            }
+            if !has_child {
+                if o.same(root) || rc != 1 {
+                    if o.is_persistent() {
+                        persistent.insert(addr);
+                    } else {
+                        self.nodes.insert(Root::of(o));
+                    }
+                }
+                continue;
+            }
             if o.same(root) || rc != 1 {
                 if !self.path.push(addr) { return false; }
                 pending.push(o);
@@ -223,7 +243,10 @@ impl Published {
             }
             for &field in fields.iter().rev() {
                 if !field.is_scalar() {
-                    pending.push(field);
+                    let fa = field.addr();
+                    if !images.contains(fa) && !persistent.contains(fa) {
+                        pending.push(field);
+                    }
                 }
             }
         }
@@ -282,17 +305,41 @@ impl Published {
                 _ => continue,
             };
             if fields.is_empty() { continue; }
+            let prior_fields = prior.children_slice();
+            let mut has_child = false;
+            for (index, &field) in fields.iter().enumerate() {
+                if field.is_scalar() { continue; }
+                let old = prior_fields.get(index).copied().unwrap_or(Ref::scalar(0));
+                if field.same(old) { continue; }
+                let fa = field.addr();
+                if !images.contains(fa) && !persistent.contains(fa) {
+                    has_child = true;
+                    break;
+                }
+            }
+            if !has_child {
+                if o.same(root) || rc != 1 {
+                    if o.is_persistent() {
+                        persistent.insert(addr);
+                    } else {
+                        self.nodes.insert(Root::of(o));
+                    }
+                }
+                continue;
+            }
             if o.same(root) || rc != 1 {
                 if !self.path.push(addr) { return false; }
                 pending.push((Ref::scalar(0), o));
                 self.open.push(true);
             }
-            let prior_fields = prior.children_slice();
             for (index, &field) in fields.iter().enumerate().rev() {
                 if field.is_scalar() { continue; }
                 let old = prior_fields.get(index).copied().unwrap_or(Ref::scalar(0));
                 if field.same(old) { continue; }
-                pending.push((field, old));
+                let fa = field.addr();
+                if !images.contains(fa) && !persistent.contains(fa) {
+                    pending.push((field, old));
+                }
             }
         }
         root_ok

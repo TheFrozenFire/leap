@@ -2184,52 +2184,138 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
         root_h.rc.store(-root_count, Ordering::Relaxed);
         return;
     }
-    if max != 0 && ranges.is_none() {
-        ranges = Some(IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-    }
-    let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::smallvec![o];
+    let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::SmallVec::new();
     let mut seen_tasks = rustc_hash::FxHashSet::default();
-    let mut first = true;
-    while let Some(o) = todo.pop() {
-        if is_scalar(o) || o.is_null() {
-            continue;
-        }
-        if first {
-            first = false;
-        } else if let Some(ranges) = ranges.as_deref() {
-            let addr = o as usize;
-            if addr < span_lo || addr >= span_hi {
-                (span_lo, span_hi, span_imm) = range_span(ranges, min, max, addr);
+    let mut cur = o;
+    let mut cur_checked = true;
+    loop {
+        if !cur_checked {
+            let addr = cur as usize;
+            if max != 0 && addr >= min && addr < max {
+                if addr < span_lo || addr >= span_hi {
+                    let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
+                    (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
+                }
+                if span_imm {
+                    if let Some(next) = todo.pop() { cur = next; cur_checked = false; continue; }
+                    break;
+                }
             }
-            if span_imm {
-                continue;
-            }
         }
-        let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+        cur_checked = false;
+        let r = Ref(cur, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
         let h = r.header().expect("heap object");
         let count = h.rc.load(Ordering::Relaxed);
         if count <= 0 {
             if observe_tasks {
                 match h.tag {
                     TASK => mark_task_result(r, &mut todo, &mut seen_tasks),
-                    PROMISE => todo.push(r.cell_val_atomic().load(Ordering::Relaxed)),
+                    PROMISE => {
+                        let v = r.cell_val_atomic().load(Ordering::Relaxed);
+                        if !is_scalar(v) && !v.is_null() { todo.push(v); }
+                    }
                     _ => {}
                 }
             }
-            continue;
+            if let Some(next) = todo.pop() { cur = next; continue; }
+            break;
         }
-        match h.tag {
-            REF | THUNK => r.set_cell_context(ESCAPED_CONTEXT),
+        let tag = h.tag;
+        h.rc.store(-count, Ordering::Relaxed);
+        let mut next: O = std::ptr::null_mut();
+        match tag {
+            t if t <= MAX_CTOR_TAG => {
+                if let GraphNode::Compound(fields) = r.graph_node() {
+                    for &c in fields {
+                        let p = c.0;
+                        if is_scalar(p) || p.is_null() { continue; }
+                        let addr = p as usize;
+                        if max != 0 && addr >= min && addr < max {
+                            if addr < span_lo || addr >= span_hi {
+                                let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
+                                (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
+                            }
+                            if span_imm { continue; }
+                        }
+                        let ch = c.header().expect("heap object");
+                        let cc = ch.rc.load(Ordering::Relaxed);
+                        if cc <= 0 {
+                            if observe_tasks && matches!(ch.tag, TASK | PROMISE) {
+                                if next.is_null() { next = p; } else { todo.push(p); }
+                            }
+                            continue;
+                        }
+                        let ct = ch.tag;
+                        if (ct <= MAX_CTOR_TAG && ch.other == 0) || matches!(ct, STRING | MPZ | SCALAR_ARRAY) {
+                            ch.rc.store(-cc, Ordering::Relaxed);
+                            continue;
+                        }
+                        if next.is_null() { next = p; } else { todo.push(p); }
+                    }
+                }
+            }
+            REF | THUNK => {
+                r.set_cell_context(ESCAPED_CONTEXT);
+                push_borrowable_children(r, &mut todo);
+            }
             TASK => {
                 if observe_tasks { mark_task_result(r, &mut todo, &mut seen_tasks); }
-                else { todo.push(r.task_result_raw()); }
-                todo.push(r.cell_fun_atomic().load(Ordering::Acquire));
+                else {
+                    let res = r.task_result_raw();
+                    if !is_scalar(res) && !res.is_null() { todo.push(res); }
+                }
+                let f = r.cell_fun_atomic().load(Ordering::Acquire);
+                if !is_scalar(f) && !f.is_null() { todo.push(f); }
             }
-            EXTERNAL => r.clear_external_fields(true),
+            EXTERNAL => {
+                r.clear_external_fields(true);
+            }
+            ARRAY | CLOSURE | PROMISE => {
+                if let GraphNode::Compound(fields) = r.graph_node() {
+                    for &c in fields {
+                        let p = c.0;
+                        if is_scalar(p) || p.is_null() { continue; }
+                        let addr = p as usize;
+                        if max != 0 && addr >= min && addr < max {
+                            if addr < span_lo || addr >= span_hi {
+                                let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
+                                (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
+                            }
+                            if span_imm { continue; }
+                        }
+                        let ch = c.header().expect("heap object");
+                        let cc = ch.rc.load(Ordering::Relaxed);
+                        if cc <= 0 {
+                            if observe_tasks && matches!(ch.tag, TASK | PROMISE) {
+                                if next.is_null() { next = p; } else { todo.push(p); }
+                            }
+                            continue;
+                        }
+                        let ct = ch.tag;
+                        if (ct <= MAX_CTOR_TAG && ch.other == 0) || matches!(ct, STRING | MPZ | SCALAR_ARRAY) {
+                            ch.rc.store(-cc, Ordering::Relaxed);
+                            continue;
+                        }
+                        if next.is_null() { next = p; } else { todo.push(p); }
+                    }
+                } else {
+                    push_borrowable_children(r, &mut todo);
+                }
+            }
             _ => {}
         }
-        if h.tag != TASK { push_borrowable_children(r, &mut todo); }
-        h.rc.store(-count, Ordering::Relaxed);
+        if !next.is_null() {
+            cur = next;
+            cur_checked = true;
+            continue;
+        }
+        loop {
+            let Some(p) = todo.pop() else { return; };
+            if !is_scalar(p) && !p.is_null() {
+                cur = p;
+                break;
+            }
+        }
     }
 }
 
@@ -2279,54 +2365,111 @@ pub fn mark_persistent(o: O) {
         root_h.rc.store(0, Ordering::Relaxed);
         return;
     }
-    if max != 0 && ranges.is_none() {
-        ranges = Some(IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-    }
-    let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::smallvec![o];
+    let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::SmallVec::new();
     let mut seen_tasks = rustc_hash::FxHashSet::default();
     let mut seen_promises = rustc_hash::FxHashSet::default();
-    let mut first = true;
-    while let Some(o) = todo.pop() {
-        // A thunk not forced yet holds a null value.
-        if is_scalar(o) || o.is_null() {
-            continue;
-        }
-        if first {
-            first = false;
-        } else if let Some(ranges) = ranges.as_deref() {
-            let addr = o as usize;
-            if addr < span_lo || addr >= span_hi {
-                (span_lo, span_hi, span_imm) = range_span(ranges, min, max, addr);
+    let mut cur = o;
+    let mut cur_checked = true;
+    loop {
+        if !cur_checked {
+            let addr = cur as usize;
+            if max != 0 && addr >= min && addr < max {
+                if addr < span_lo || addr >= span_hi {
+                    let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
+                    (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
+                }
+                if span_imm {
+                    loop {
+                        let Some(p) = todo.pop() else { return; };
+                        if !is_scalar(p) && !p.is_null() { cur = p; break; }
+                    }
+                    continue;
+                }
             }
-            if span_imm {
-                continue;
-            }
         }
-        let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+        cur_checked = false;
+        let r = Ref(cur, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
         let h = r.header().expect("heap object");
         let count = h.rc.load(Ordering::Relaxed);
         if count == 0 {
+            loop {
+                let Some(p) = todo.pop() else { return; };
+                if !is_scalar(p) && !p.is_null() { cur = p; break; }
+            }
             continue;
         }
         if count < 0 {
             let t = h.tag;
-            if t == TASK && seen_tasks.contains(&(o as usize)) { continue; }
-            if t == PROMISE && !seen_promises.insert(o as usize) { continue; }
+            if t == TASK && seen_tasks.contains(&(cur as usize)) {
+                loop {
+                    let Some(p) = todo.pop() else { return; };
+                    if !is_scalar(p) && !p.is_null() { cur = p; break; }
+                }
+                continue;
+            }
+            if t == PROMISE && !seen_promises.insert(cur as usize) {
+                loop {
+                    let Some(p) = todo.pop() else { return; };
+                    if !is_scalar(p) && !p.is_null() { cur = p; break; }
+                }
+                continue;
+            }
             h.rc.fetch_sub(1, Ordering::Relaxed);
             match t {
                 TASK => mark_task_result(r, &mut todo, &mut seen_tasks),
                 PROMISE => todo.push(r.cell_val_atomic().load(Ordering::Relaxed)),
                 _ => {}
             }
+            loop {
+                let Some(p) = todo.pop() else { return; };
+                if !is_scalar(p) && !p.is_null() { cur = p; break; }
+            }
             continue;
         }
-        if h.tag == TASK {
+        let tag = h.tag;
+        h.rc.store(0, Ordering::Relaxed);
+        let mut next: O = std::ptr::null_mut();
+        if tag == TASK {
             mark_task_result(r, &mut todo, &mut seen_tasks);
             todo.push(r.cell_fun_atomic().load(Ordering::Acquire));
+        } else if tag <= MAX_CTOR_TAG || tag == ARRAY || tag == CLOSURE {
+            if let GraphNode::Compound(fields) = r.graph_node() {
+                for &c in fields {
+                    let p = c.0;
+                    if is_scalar(p) || p.is_null() { continue; }
+                    let addr = p as usize;
+                    if max != 0 && addr >= min && addr < max {
+                        if addr < span_lo || addr >= span_hi {
+                            let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
+                            (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
+                        }
+                        if span_imm { continue; }
+                    }
+                    let ch = c.header().expect("heap object");
+                    let cc = ch.rc.load(Ordering::Relaxed);
+                    if cc == 0 { continue; }
+                    if cc > 0 {
+                        let ct = ch.tag;
+                        if (ct <= MAX_CTOR_TAG && ch.other == 0) || matches!(ct, STRING | MPZ | SCALAR_ARRAY) {
+                            ch.rc.store(0, Ordering::Relaxed);
+                            continue;
+                        }
+                    }
+                    if next.is_null() { next = p; } else { todo.push(p); }
+                }
+            }
         } else {
             push_borrowable_children(r, &mut todo);
         }
-        h.rc.store(0, Ordering::Relaxed);
+        if !next.is_null() {
+            cur = next;
+            cur_checked = true;
+            continue;
+        }
+        loop {
+            let Some(p) = todo.pop() else { return; };
+            if !is_scalar(p) && !p.is_null() { cur = p; break; }
+        }
     }
 }
 
@@ -2383,34 +2526,90 @@ unsafe fn destroy(mut o: O) {
             std::cell::UnsafeCell::new(Releases { pending: Vec::new(), draining: false })
         };
     }
-    // Small constructors have no finalizer: tail-follow 0- or 1-dying-child chains without touching TLS `RELEASES`.
-    let mut spill: smallvec::SmallVec<[O; 8]> = smallvec::SmallVec::new();
+    // Constructors, strings, scalar arrays, and small arrays have no finalizer: drain them on a fixed stack worklist
+    // without touching TLS `RELEASES` unless the stack fills or an object with a finalizer/cell protocol is reached.
+    let mut stack = [std::ptr::null_mut::<Header>(); 64];
+    let mut top = 0usize;
     unsafe {
         loop {
+            let tag = (*o).tag;
             let size = (*o).cs_sz as usize;
-            if (*o).tag <= MAX_CTOR_TAG && size <= SMALL {
-                let mut next: O = std::ptr::null_mut();
-                release_ctor_fields!(o, |c| {
-                    if next.is_null() { next = c; } else { spill.push(c); }
-                });
-                raw_free(o, size);
-                if spill.is_empty() {
-                    if next.is_null() { return; }
-                    o = next;
+            if tag <= MAX_CTOR_TAG {
+                let objs = (*o).other as usize;
+                if top + objs <= stack.len() + 1 {
+                    let mut next: O = std::ptr::null_mut();
+                    release_ctor_fields!(o, |c| {
+                        if next.is_null() {
+                            next = c;
+                        } else {
+                            stack[top] = c;
+                            top += 1;
+                        }
+                    });
+                    let sz = if size <= SMALL { size } else { byte_size(o) };
+                    raw_free(o, sz);
+                    if !next.is_null() {
+                        o = next;
+                        continue;
+                    }
+                    if top > 0 {
+                        top -= 1;
+                        o = stack[top];
+                        continue;
+                    }
+                    return;
+                }
+            } else if tag == STRING || tag == SCALAR_ARRAY {
+                let sz = byte_size(o);
+                raw_free(o, sz);
+                if top > 0 {
+                    top -= 1;
+                    o = stack[top];
                     continue;
                 }
-                spill.push(next);
+                return;
+            } else if tag == ARRAY {
+                let r = Ref::<Any>(o, std::marker::PhantomData);
+                if let GraphNode::Compound(elems) = r.graph_node()
+                    && top + elems.len() <= stack.len() + 1
+                {
+                    let mut next: O = std::ptr::null_mut();
+                    for &elem in elems {
+                        let c = elem.0;
+                        check_live(c, "release of a field");
+                        watch(c, "release as a field");
+                        if !is_scalar(c) && !c.is_null() && release_ref(c) {
+                            if next.is_null() {
+                                next = c;
+                            } else {
+                                stack[top] = c;
+                                top += 1;
+                            }
+                        }
+                    }
+                    let sz = byte_size(o);
+                    raw_free(o, sz);
+                    if !next.is_null() {
+                        o = next;
+                        continue;
+                    }
+                    if top > 0 {
+                        top -= 1;
+                        o = stack[top];
+                        continue;
+                    }
+                    return;
+                }
             }
             break;
         }
     }
     RELEASES.with(|cell| unsafe {
         let releases = cell.get();
-        if !spill.is_empty() {
-            (*releases).pending.extend_from_slice(&spill);
-            if (*releases).draining { return; }
-            o = (*releases).pending.pop().expect("non-empty spill");
-        } else if (*releases).draining {
+        if top > 0 {
+            (*releases).pending.extend_from_slice(&stack[..top]);
+        }
+        if (*releases).draining {
             (*releases).pending.push(o);
             return;
         }
