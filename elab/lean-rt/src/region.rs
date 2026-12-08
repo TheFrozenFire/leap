@@ -37,7 +37,33 @@ impl Region {
     /// The root object, borrowed for the rest of the process: a mapped region is never unmapped.
     pub fn root(&self) -> crate::obj::Ref<'static> {
         // SAFETY: the region's root, mapped for the process's lifetime.
-        unsafe { crate::obj::Ref::from_raw(self.root) }
+        unsafe { crate::obj::Ref::from_word(self.root as u64) }
+    }
+    /// This region with `root` as its persistent root object.
+    pub fn with_root(self, root: crate::obj::Ref<'static>) -> Self {
+        Self { root: std::ptr::with_exposed_provenance_mut(root.addr()), ..self }
+    }
+    /// Encode `value` relative to this region (`encode_ptr`).
+    pub fn encode_ref(&self, value: crate::obj::Ref<'_>) -> Option<usize> {
+        encode_ptr(self, std::ptr::with_exposed_provenance_mut(value.addr()))
+    }
+    /// Decode a `rel` produced by [`Region::encode_ref`] back into a borrowed object inside this region.
+    pub fn decode_ref(&self, rel: usize) -> Option<crate::obj::Ref<'static>> {
+        decode_ptr(self, rel).map(|p| unsafe { crate::obj::Ref::from_word(p as u64) })
+    }
+    /// Borrow the permanent image object at byte `offset` within this region (at least `min_bytes` wide).
+    pub fn object_at(&self, offset: usize, min_bytes: usize) -> Option<crate::obj::Ref<'static>> {
+        if offset < 96 || offset % 8 != 0 || offset.checked_add(min_bytes)? > self.size {
+            return None;
+        }
+        // SAFETY: `(self.begin + offset)` is an aligned object inside permanent mapped region `self`.
+        Some(unsafe { crate::obj::Ref::from_word((self.begin + offset) as u64) })
+    }
+    /// Resolve a cached byte `offset` inside this permanent mapped region as a [`Persistent`] handle.
+    pub fn persistent_at(&self, offset: usize, min_bytes: usize) -> Option<crate::obj::Persistent> {
+        let r = self.object_at(offset, min_bytes)?;
+        // SAFETY: `r` belongs to this permanent mapped image region.
+        Some(unsafe { crate::obj::Persistent::image_ref(r) })
     }
 }
 
@@ -50,14 +76,14 @@ pub struct CompactedMapping(Region);
 impl CompactedMapping {
     /// Map `path`, whose pointers may also point into `deps`, and resolve each closure's function: the image holds its
     /// function's name, which `fun_of_name` resolves to this process's function.
-    pub fn read(path: &std::path::Path, deps: &[Region], mut fun_of_name: impl FnMut(O) -> usize) -> Result<CompactedMapping, Error> {
+    pub fn read(path: &std::path::Path, deps: &[Region], mut fun_of_name: impl FnMut(Ref<'_, crate::views::Name>) -> usize) -> Result<CompactedMapping, Error> {
         let r = read(path, deps)?;
         for c in closures(&r) {
             // SAFETY: a closure object of the region's private writable mapping, whose function field holds the
             // address of its function's name.
             unsafe {
                 let fun = (c as *mut u8).add(crate::layout::CLOSURE_FUN as usize) as *mut usize;
-                *fun = fun_of_name(*fun as O);
+                *fun = fun_of_name(Ref::from_word(*fun as u64).cast());
             }
         }
         Ok(CompactedMapping(r))
@@ -66,12 +92,18 @@ impl CompactedMapping {
     pub fn of_object(o: crate::obj::Ref<'_>) -> CompactedMapping {
         let root = o.field(1);
         let (size, base, offset) = (o.scalar_field::<usize>(2, 0), o.scalar_field::<usize>(2, 8), o.scalar_field::<usize>(2, 16));
-        CompactedMapping(Region { base, begin: root.addr() - offset, size, root: root.addr() as O, fingerprint: [0; 32] })
+        CompactedMapping(Region {
+            base,
+            begin: root.addr() - offset,
+            size,
+            root: std::ptr::with_exposed_provenance_mut(root.addr()),
+            fingerprint: [0; 32],
+        })
     }
     /// The root object, borrowed while this value lives.
     pub fn root(&self) -> crate::obj::Ref<'_> {
         // SAFETY: the region's root, mapped until the region is freed, which consumes this value.
-        unsafe { crate::obj::Ref::from_raw(self.0.root) }
+        unsafe { crate::obj::Ref::from_word(self.0.root as u64) }
     }
     /// The mapping's size, the address its pointers assume, and the root's offset from its start.
     pub fn layout(&self) -> (usize, usize, usize) {
@@ -88,7 +120,7 @@ impl CompactedMapping {
         // SAFETY: the object's root field holds the region's root, which no Lean value points into once freed (Lean's
         // contract) and no Rust reference outlives (this value is consumed); the mapping is this region's.
         unsafe {
-            ctor_set(object.addr() as O, 1, bx(0));
+            ctor_set(std::ptr::with_exposed_provenance_mut(object.addr()), 1, bx(0));
             libc::munmap(self.0.begin as *mut _, self.0.size);
         }
     }
@@ -370,7 +402,7 @@ fn map_file(path: &std::path::Path, f: &File, offset: usize, size: usize, finger
         return Err(Error::Format(format!("{}: not written by Lean {LEAN_VERSION}", path.display())));
     }
     let base = usize::from_le_bytes(hdr[80..88].try_into().unwrap());
-    let root = usize::from_le_bytes(hdr[HEADER..].try_into().unwrap()) as O;
+    let root = std::ptr::with_exposed_provenance_mut(usize::from_le_bytes(hdr[HEADER..].try_into().unwrap()));
     map_region_bytes(path, f, offset, size, base, root, fingerprint, deps)
 }
 
@@ -398,11 +430,11 @@ fn fix(p: O, own: &Region, deps: &[Region], target_base: usize) -> Result<O, Str
     }
     let a = p as usize;
     if a >= own.base && a < own.base + own.size {
-        return Ok((target_base + (a - own.base)) as O);
+        return Ok(std::ptr::with_exposed_provenance_mut(target_base + (a - own.base)));
     }
     for d in deps {
         if a >= d.base && a < d.base + d.size {
-            return Ok((d.begin + (a - d.base)) as O);
+            return Ok(std::ptr::with_exposed_provenance_mut(d.begin + (a - d.base)));
         }
     }
     Err(format!("pointer {a:#x} outside the region and its dependencies"))
@@ -411,16 +443,17 @@ fn fix(p: O, own: &Region, deps: &[Region], target_base: usize) -> Result<O, Str
 /// The walk of `region_reader::read`: objects follow the root slot back to back, 8-byte aligned.
 fn relocate_to(r: &Region, deps: &[Region], target_base: usize) -> Result<O, String> {
     unsafe {
-        let root = fix(*((r.begin + HEADER) as *const usize) as O, r, deps, target_base)?;
+        let root = fix(std::ptr::with_exposed_provenance_mut(*((r.begin + HEADER) as *const usize)), r, deps, target_base)?;
         let mut next = r.begin + HEADER + 8;
         let end = r.begin + r.size;
         while next < end {
-            let o = next as O;
+            let o: O = std::ptr::with_exposed_provenance_mut(next);
             let t = tag(o);
             let sz;
             if t <= MAX_CTOR_TAG {
+                let fields = (o as *mut O).add(1);
                 for i in 0..ctor_num_objs(o) {
-                    ctor_set(o, i, fix(ctor_get(o, i), r, deps, target_base)?);
+                    *fields.add(i) = fix(*fields.add(i), r, deps, target_base)?;
                 }
                 sz = (*o).cs_sz as usize;
             } else {
@@ -445,7 +478,7 @@ fn relocate_to(r: &Region, deps: &[Region], target_base: usize) -> Result<O, Str
                     }
                     CLOSURE => {
                         let fun = (o as *mut u8).add(crate::layout::CLOSURE_FUN as usize) as *mut usize;
-                        *fun = fix(*fun as O, r, deps, target_base)? as usize;
+                        *fun = fix(std::ptr::with_exposed_provenance_mut(*fun), r, deps, target_base)? as usize;
                         for i in 0..closure_fixed(o) {
                             *closure_args(o).add(i) = fix(*closure_args(o).add(i), r, deps, target_base)?;
                         }
@@ -460,13 +493,13 @@ fn relocate_to(r: &Region, deps: &[Region], target_base: usize) -> Result<O, Str
     }
 }
 
-/// The objects of region `r`, in the order they are laid out.
-fn for_each_object(r: &Region, mut f: impl FnMut(O)) {
+/// The objects of region `r`, in the order they are laid out, along with their tags.
+fn for_each_object(r: &Region, mut f: impl FnMut(O, u8)) {
     unsafe {
         let mut next = r.begin + HEADER + 8;
         let end = r.begin + r.size;
         while next < end {
-            let o = next as O;
+            let o: O = std::ptr::with_exposed_provenance_mut(next);
             let t = tag(o);
             let sz = if t <= MAX_CTOR_TAG { (*o).cs_sz as usize } else {
                 match t {
@@ -480,7 +513,7 @@ fn for_each_object(r: &Region, mut f: impl FnMut(O)) {
                     _ => unreachable!("an image's objects are sized when it is mapped"),
                 }
             };
-            f(o);
+            f(o, t);
             next += (sz + 7) & !7;
         }
     }
@@ -493,14 +526,14 @@ pub fn closures(r: &Region) -> Vec<O> {
     if unsafe { *((r.begin + 5) as *const u8) } != CLOSURE_VERSION {
         return out;
     }
-    for_each_object(r, |o| if unsafe { tag(o) } == CLOSURE { out.push(o) });
+    for_each_object(r, |o, t| if t == CLOSURE { out.push(o) });
     out
 }
 
 /// Whether region `r` holds a mutable cell (a `Ref`, `Thunk` or `Task`): one without any holds only immutable values.
 pub fn holds_mutable_cells(r: &Region) -> bool {
     let mut mutable = false;
-    for_each_object(r, |o| mutable |= matches!(unsafe { tag(o) }, REF | THUNK | TASK));
+    for_each_object(r, |_, t| mutable |= matches!(t, REF | THUNK | TASK));
     mutable
 }
 
@@ -513,7 +546,7 @@ pub struct Compacted {
 
 /// The objects reachable from `root` as a compacted region at base address `base`, which [`map_section`] maps
 /// ([`Compactor::compact`] of a new compactor without dependencies).
-pub fn compact(root: O, base: usize, external: &mut dyn FnMut(O) -> Result<O, String>) -> Result<Compacted, Error> {
+pub fn compact(root: crate::obj::Ref<'_>, base: usize, external: &mut dyn FnMut(crate::obj::Ref<'_>) -> Result<crate::obj::Obj, String>) -> Result<Compacted, Error> {
     Compactor::new(base, Vec::new()).compact(root, external, None)
 }
 
@@ -528,7 +561,7 @@ pub struct Compactor {
     at: rustc_hash::FxHashMap<usize, usize>,
     deps: Vec<Region>,
     /// The objects written for externals, kept so that their addresses keep standing for them.
-    replacements: Vec<Replacement>,
+    replacements: Vec<crate::obj::Obj>,
 }
 
 const PART_ALIGN: usize = 1 << 16;
@@ -555,11 +588,11 @@ impl Compactor {
     }
 
     /// Write the next part to `path` ([`Compactor::compact`]).
-    pub fn save<'n>(&mut self, path: &std::path::Path, root: crate::obj::Ref<'_>, external: &mut dyn FnMut(O) -> Result<O, String>,
+    pub fn save<'n>(&mut self, path: &std::path::Path, root: crate::obj::Ref<'_>, external: &mut dyn FnMut(crate::obj::Ref<'_>) -> Result<crate::obj::Obj, String>,
                 closure_name: Option<&mut dyn FnMut(usize) -> crate::obj::Ref<'n>>) -> Result<(), Error> {
-        let mut names = closure_name.map(|f| move |i: usize| f(i).addr() as O);
+        let mut names = closure_name.map(|f| move |i: usize| std::ptr::with_exposed_provenance_mut(f(i).addr()));
         let names = names.as_mut().map(|f| f as &mut dyn FnMut(usize) -> O);
-        let part = self.compact(root.addr() as O, external, names).map_err(|e| match e {
+        let part = self.compact(root, external, names).map_err(|e| match e {
             Error::Format(e) => Error::Format(format!("{}: {e}", path.display())),
             e => e,
         })?;
@@ -576,8 +609,9 @@ impl Compactor {
     /// gives for it, retained until serialization finishes. Unforced thunks are not data and fail; so do closures unless
     /// `closure_name` gives the name of a closure's function (borrowed), which the image then holds in its place
     /// ([`CLOSURE_VERSION`]).
-    pub fn compact(&mut self, root: O, external: &mut dyn FnMut(O) -> Result<O, String>,
+    pub fn compact(&mut self, root: crate::obj::Ref<'_>, external: &mut dyn FnMut(crate::obj::Ref<'_>) -> Result<crate::obj::Obj, String>,
                    mut closure_name: Option<&mut dyn FnMut(usize) -> O>) -> Result<Compacted, Error> {
+        let root: O = std::ptr::with_exposed_provenance_mut(root.addr());
         let fail = Error::Format;
         let start = self.size.div_ceil(PART_ALIGN) * PART_ALIGN;
         let part_base = self.base + start;
@@ -585,8 +619,8 @@ impl Compactor {
         // included, are final when it is written: one byte-equal to an object written before takes that one's address
         // (`max_sharing`, as Lean's `object_compactor` shares), but references, which are mutable, and big numbers, which
         // point into themselves. `self.at` takes each object's image address as it is written.
-        let mut replaced: rustc_hash::FxHashMap<usize, Replacement> = rustc_hash::FxHashMap::default();
-        let mut ref_values: rustc_hash::FxHashMap<usize, Replacement> = rustc_hash::FxHashMap::default();
+        let mut replaced: rustc_hash::FxHashMap<usize, (O, crate::obj::Obj)> = rustc_hash::FxHashMap::default();
+        let mut ref_values: rustc_hash::FxHashMap<usize, (O, crate::obj::Obj)> = rustc_hash::FxHashMap::default();
         // The offset and length of the first object written with each hash of its bytes, and of the others with that
         // hash and other bytes (a part is below 4 GiB).
         let mut shared: rustc_hash::FxHashMap<u64, (u32, u32)> = rustc_hash::FxHashMap::default();
@@ -622,9 +656,10 @@ impl Compactor {
                     let r = match replaced.get(&(o as usize)) {
                         Some(r) => r.0,
                         None => {
-                            let r = external(o).map_err(fail)?;
-                            replaced.insert(o as usize, Replacement(r));
-                            r
+                            let r = external(crate::obj::Ref::from_word(o as u64)).map_err(fail)?;
+                            let raw: O = std::ptr::with_exposed_provenance_mut(r.borrow().addr());
+                            replaced.insert(o as usize, (raw, r));
+                            raw
                         }
                     };
                     if is_scalar(r) {
@@ -649,15 +684,19 @@ impl Compactor {
                     self.at.insert(o as usize, Self::IN_PROGRESS);
                     todo.push((o, true));
                     match t {
-                        _ if t <= MAX_CTOR_TAG => todo.extend((0..ctor_num_objs(o)).map(|i| (ctor_get(o, i), false))),
+                        _ if t <= MAX_CTOR_TAG => {
+                            let fields = (o as *const O).add(1);
+                            todo.extend((0..ctor_num_objs(o)).map(|i| (*fields.add(i), false)));
+                        }
                         ARRAY => todo.extend((0..array_size(o)).map(|i| (array_get(o, i), false))),
                         SCALAR_ARRAY | STRING | MPZ => {}
                         THUNK | TASK | REF => {
                             has_mutable_cells = true;
                             let v = if t == REF && shared_ref(o) {
-                                let value = read_ref(o, false);
-                                ref_values.insert(o as usize, Replacement(value));
-                                value
+                                let value = crate::obj::Obj::from_word(read_ref(o, false) as u64);
+                                let raw: O = std::ptr::with_exposed_provenance_mut(value.borrow().addr());
+                                ref_values.insert(o as usize, (raw, value));
+                                raw
                             } else if t == THUNK {
                                 thunk_value(o)
                             } else if t == TASK {
@@ -731,11 +770,12 @@ impl Compactor {
                 match t {
                     _ if t <= MAX_CTOR_TAG => {
                         let n = ctor_num_objs(o);
+                        let fields = (o as *const O).add(1);
                         header(&mut b, (*o).cs_sz, (*o).other);
                         let scalar = 8 + 8 * n;
                         b[scalar..size].copy_from_slice(std::slice::from_raw_parts(o.cast::<u8>().add(scalar), size - scalar));
                         for i in 0..n {
-                            put(&mut b, 8 + 8 * i, ptr(ctor_get(o, i)));
+                            put(&mut b, 8 + 8 * i, ptr(*fields.add(i)));
                         }
                     }
                     ARRAY => {
@@ -851,17 +891,11 @@ impl Compactor {
         out[80..88].copy_from_slice(&part_base.to_le_bytes());
         out[HEADER..HEADER + 8].copy_from_slice(&root_ptr.to_le_bytes());
         let end = out.len();
-        self.replacements.extend(replaced.into_values());
-        self.replacements.extend(ref_values.into_values());
+        self.replacements.extend(replaced.into_values().map(|(_, o)| o));
+        self.replacements.extend(ref_values.into_values().map(|(_, o)| o));
         self.size = start + end;
         Ok(Compacted { bytes: out, has_mutable_cells })
     }
-}
-
-struct Replacement(O);
-
-impl Drop for Replacement {
-    fn drop(&mut self) { dec(self.0); }
 }
 
 /// The 64-bit limbs of `v`'s magnitude, least significant first.
@@ -883,32 +917,34 @@ pub mod module_data {
 mod tests {
     use super::*;
 
+    fn unmap(r: Region) {
+        crate::obj::unregister_immutable_range(r.begin, r.size);
+        unsafe { libc::munmap(r.begin as *mut libc::c_void, r.size); }
+    }
+
     #[test]
     fn external_replacements_are_released_after_success_and_errors() {
         let dir = std::env::temp_dir().join(format!("leap-region-replacements-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for failure in 0..4 {
-            let value = mk_string("shared replacement");
-            let first = unsafe { alloc_external(7, 0) };
-            let second = unsafe { alloc_external(7, 1) };
-            inc(first);
-            let mut fields = vec![first, first, second];
-            if failure == 1 { fields.insert(0, unsafe { alloc_closure(0, 0, 0) }); }
-            let root = crate::prims::array::mk_array(&fields);
+            let value = crate::obj::Obj::string("shared replacement");
+            let first = crate::obj::Obj::external_word(7, 0);
+            let second = crate::obj::Obj::external_word(7, 1);
+            let mut fields = vec![first.clone(), first, second];
+            if failure == 1 { fields.insert(0, crate::obj::Obj::closure_of(0, 1, Vec::new())); }
+            let root = crate::obj::Obj::array(fields.into_iter());
             let path = if failure == 2 { dir.join("missing/entries") } else { dir.join("entries") };
             let mut calls = 0;
-            // SAFETY: the array this test made and keeps until after the save.
-            let result = Compactor::new(0x5a5a_0000_0000, Vec::new()).save(&path, unsafe { Ref::from_raw(root) }, &mut |_| {
+            let result = Compactor::new(0x5a5a_0000_0000, Vec::new()).save(&path, root.borrow(), &mut |_| {
                 calls += 1;
                 if failure == 3 && calls == 2 { return Err("external conversion".into()); }
-                inc(value);
-                Ok(value)
+                Ok(value.clone())
             }, None);
             assert_eq!(result.is_err(), failure != 0);
             assert_eq!(calls, 2, "each external is converted once");
-            assert_eq!(unsafe { ref_count(value) }, 1, "the caller owns the only remaining reference");
-            dec(root);
-            dec(value);
+            assert_eq!(value.borrow().ref_count(), 1, "the caller owns the only remaining reference");
+            drop(root);
+            drop(value);
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -939,8 +975,7 @@ mod tests {
         assert_eq!(new.fingerprint, again.fingerprint);
         assert_ne!(new.fingerprint, dependent.fingerprint);
         for region in [old, new, again, dependent] {
-            crate::obj::unregister_immutable_range(region.begin, region.size);
-            unsafe { libc::munmap(region.begin as *mut libc::c_void, region.size); }
+            unmap(region);
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -950,18 +985,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("leap-region-write-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("entries.olean");
-        let s = mk_string("entry");
-        let big = alloc_mpz(num_bigint::BigInt::from(-1) << 100);
-        let ext = unsafe { alloc_external(7, 3) };
-        let arr = crate::prims::array::mk_array(&[s, big, ext, bx(5)]);
-        inc(s);
-        let root = unsafe {
-            let o = alloc_ctor(1, 2, 0);
-            ctor_set(o, 0, arr);
-            ctor_set(o, 1, s);
-            o
-        };
-        let entries = compact(root, 0x5a5a_0000_0000, &mut |o| Ok(if unsafe { external_kind(o) } == 7 { mk_string("handle") } else { bx(0) })).unwrap();
+        let s = Obj::string("entry");
+        let big = Obj::<crate::containers::Int>::of_int(num_bigint::BigInt::from(-1) << 100).erase();
+        let ext = Obj::external_word(7, 3);
+        let arr = Obj::array([s.clone(), big, ext, Obj::scalar(5)].into_iter());
+        let root = Obj::ctor(1, [arr, s], 0);
+        let entries = compact(root.borrow(), 0x5a5a_0000_0000, &mut |o| Ok(if o.external_word().map(|(k, _)| k) == Some(7) { Obj::string("handle") } else { Obj::scalar(0) })).unwrap();
         // The region at a page boundary inside a larger file, as module artifacts hold it.
         let mut file = vec![9u8; 8192];
         file.extend_from_slice(&entries.bytes);
@@ -986,20 +1015,15 @@ mod tests {
         assert_eq!(a.array_get(2).str(), "handle");
         assert_eq!(a.array_get(3).unbox(), 5);
         assert!(a.is_persistent());
-        unsafe {
-            assert_eq!(mpz_value(a.array_get(1).raw()), num_bigint::BigInt::from(-1) << 100);
-            crate::obj::unregister_immutable_range(displaced.begin, displaced.size);
-            crate::obj::unregister_immutable_range(r.begin, r.size);
-            libc::munmap(displaced.begin as *mut libc::c_void, displaced.size);
-            libc::munmap(r.begin as *mut libc::c_void, r.size);
-            // Un-displaced cached map after freeing `r.base` must map at `base` with exact root.
-            let direct = map_section_cached(&path, &File::open(&path).unwrap(), 8192, entries.bytes.len(), &content, Some(cached)).unwrap();
-            assert_eq!(direct.begin, direct.base);
-            assert_eq!(direct.root, r.root);
-            assert_eq!(direct.root().field(0).array_get(0).str(), "entry");
-            crate::obj::unregister_immutable_range(direct.begin, direct.size);
-            libc::munmap(direct.begin as *mut libc::c_void, direct.size);
-        }
+        assert_eq!(a.array_get(1).big_number(), Some(num_bigint::BigInt::from(-1) << 100));
+        unmap(displaced);
+        unmap(r);
+        // Un-displaced cached map after freeing `r.base` must map at `base` with exact root.
+        let direct = map_section_cached(&path, &File::open(&path).unwrap(), 8192, entries.bytes.len(), &content, Some(cached)).unwrap();
+        assert_eq!(direct.begin, direct.base);
+        assert_eq!(direct.root, r.root);
+        assert_eq!(direct.root().field(0).array_get(0).str(), "entry");
+        unmap(direct);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1008,28 +1032,23 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("leap-region-ref-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("ref.olean");
-        let cell = unsafe { alloc_cell(REF, bx(42), bx(0)) };
-        // SAFETY: the cell this test made and keeps until after the save.
-        Compactor::new(0x5a5a_1000_0000, Vec::new()).save(&path, unsafe { Ref::from_raw(cell) }, &mut |_| unreachable!(), None).unwrap();
-        dec(cell);
+        let cell = Obj::new_cell(Obj::scalar(42));
+        Compactor::new(0x5a5a_1000_0000, Vec::new()).save(&path, cell.borrow(), &mut |_| unreachable!(), None).unwrap();
+        drop(cell);
         let initial = read(&path, &[]).unwrap();
         assert!(holds_mutable_cells(&initial));
         let mut ref_bytes = std::fs::read(&path).unwrap();
         assert!(prepare_packed_section(&mut ref_bytes, 0x5a5d_0000_0000).unwrap().is_none());
         let updated = dir.join("updated.olean");
-        unsafe {
-            assert!(shared_ref(initial.root));
-            assert_eq!(read_ref(initial.root, true), bx(42));
-            put_shared_ref(initial.root, mk_string("replacement"));
-            Compactor::new(0x5a5a_2000_0000, Vec::new()).save(&updated, initial.root(), &mut |_| unreachable!(), None).unwrap();
-            dec(read_ref(initial.root, true));
-            crate::obj::unregister_immutable_range(initial.begin, initial.size);
-            libc::munmap(initial.begin as *mut libc::c_void, initial.size);
-            let image = read(&updated, &[]).unwrap();
-            assert_eq!(str_ref(read_ref(image.root, false)), "replacement");
-            crate::obj::unregister_immutable_range(image.begin, image.size);
-            libc::munmap(image.begin as *mut libc::c_void, image.size);
-        }
+        assert!(initial.root().is_shared_cell());
+        assert_eq!(initial.root().read_ref_cell(true).borrow().unbox(), 42);
+        initial.root().put_shared_ref(Obj::string("replacement"));
+        Compactor::new(0x5a5a_2000_0000, Vec::new()).save(&updated, initial.root(), &mut |_| unreachable!(), None).unwrap();
+        drop(initial.root().read_ref_cell(true));
+        unmap(initial);
+        let image = read(&updated, &[]).unwrap();
+        assert_eq!(image.root().read_ref_cell(false).borrow().str(), "replacement");
+        unmap(image);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1038,32 +1057,27 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("leap-region-closure-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("closure.olean");
-        unsafe {
-            let name = crate::images::mk_name("Test.addCaptured");
-            let closure = alloc_closure(7, 3, 2);
-            *closure_args(closure) = mk_string("captured");
-            *closure_args(closure).add(1) = bx(5);
-            let refused = Compactor::new(0x5a5a_3000_0000, Vec::new()).save(&path, Ref::from_raw(closure), &mut |_| unreachable!(), None);
-            assert!(refused.is_err());
-            let mut name_of = |f: usize| { assert_eq!(f, 7); Ref::from_raw(name) };
-            // Mapped elsewhere than its base, so that the closure's fields are relocated too.
-            let blocker = libc::mmap(0x5a5a_4000_0000 as *mut libc::c_void, 1 << 16, libc::PROT_NONE,
-                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE, -1, 0);
-            Compactor::new(0x5a5a_4000_0000, Vec::new()).save(&path, Ref::from_raw(closure), &mut |_| unreachable!(), Some(&mut name_of)).unwrap();
-            dec(closure);
-            let image = read(&path, &[]).unwrap();
-            assert_ne!(image.begin, image.base);
-            assert_eq!(closures(&image), vec![image.root]);
-            let c = image.root;
-            assert_eq!((closure_arity(c), closure_fixed(c)), (3, 2));
-            assert!(crate::name::name_eq(Ref::from_raw(closure_fun(c) as O), Ref::from_raw(name)));
-            assert_eq!(str_ref(*closure_args(c)), "captured");
-            assert_eq!(*closure_args(c).add(1), bx(5));
-            crate::obj::unregister_immutable_range(image.begin, image.size);
-            libc::munmap(image.begin as *mut libc::c_void, image.size);
-            libc::munmap(blocker, 1 << 16);
-            dec(name);
-        }
+        let name = Obj::<crate::views::Name>::of_str("Test.addCaptured");
+        let closure = Obj::closure_of(7, 3, vec![Obj::string("captured"), Obj::scalar(5)]);
+        let refused = Compactor::new(0x5a5a_3000_0000, Vec::new()).save(&path, closure.borrow(), &mut |_| unreachable!(), None);
+        assert!(refused.is_err());
+        let mut name_of = |f: usize| { assert_eq!(f, 7); name.borrow().erase() };
+        // Mapped elsewhere than its base, so that the closure's fields are relocated too.
+        let blocker = unsafe { libc::mmap(0x5a5a_4000_0000 as *mut libc::c_void, 1 << 16, libc::PROT_NONE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE, -1, 0) };
+        Compactor::new(0x5a5a_4000_0000, Vec::new()).save(&path, closure.borrow(), &mut |_| unreachable!(), Some(&mut name_of)).unwrap();
+        drop(closure);
+        let image = read(&path, &[]).unwrap();
+        assert_ne!(image.begin, image.base);
+        assert_eq!(closures(&image), vec![image.root]);
+        let c = image.root().closure().expect("a closure");
+        assert_eq!((c.arity(), c.fixed()), (3, 2));
+        let fn_name = unsafe { Ref::from_word(closure_fun(image.root) as u64).downcast::<crate::views::Name>().unwrap() };
+        assert!(crate::name::eq(fn_name, name.borrow()));
+        assert_eq!(c.arg(0).unwrap().str(), "captured");
+        assert_eq!(c.arg(1).unwrap().unbox(), 5);
+        unmap(image);
+        unsafe { libc::munmap(blocker, 1 << 16); }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

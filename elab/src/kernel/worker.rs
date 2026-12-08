@@ -2567,8 +2567,7 @@ fn map_image(path: &std::path::Path) -> Result<std::sync::Arc<memmap2::Mmap>, St
 
 fn map_image_with(path: &std::path::Path, advice: memmap2::Advice) -> Result<std::sync::Arc<memmap2::Mmap>, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    // SAFETY: cache entries are replaced only by rename, never written in place.
-    let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| format!("{}: {e}", path.display()))?;
+    let map = crate::artifact::map_immutable(&file).map_err(|e| format!("{}: {e}", path.display()))?;
     map.advise(advice).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(std::sync::Arc::new(map))
 }
@@ -2611,11 +2610,24 @@ fn release_checking_memory(kernel: &mut Kernel) -> Result<(), String> {
     Ok(())
 }
 
-/// Return freed allocator pages after the checking thread has joined.
-fn collect_pages() {
-    unsafe extern "C" { fn mi_collect(force: bool); }
-    unsafe { mi_collect(true); }
+fn allocator_ctl(after_fork: bool) {
+    unsafe extern "C" {
+        fn mi_collect(force: bool);
+        fn leap_allocator_after_fork();
+    }
+    // SAFETY: both FFI calls take no pointers; `mi_collect` releases unreferenced pages and
+    // `leap_allocator_after_fork` switches the forked child's default mimalloc heap so post-fork
+    // allocations do not CoW-dirty inherited template/zygote partial slabs.
+    unsafe {
+        if after_fork { leap_allocator_after_fork(); } else { mi_collect(true); }
+    }
 }
+
+/// Return freed allocator pages to the system (mimalloc's `mi_collect(true)`).
+pub(crate) fn collect_pages() { allocator_ctl(false); }
+
+/// Switch a forked child's default mimalloc heap so post-fork allocations do not CoW-dirty inherited slabs.
+pub(crate) fn allocator_after_fork() { allocator_ctl(true); }
 
 fn reset_request_terms(kernel: &mut Kernel, store: &mut Store) {
     kernel.to.reset();
