@@ -7,14 +7,13 @@ public import LeapRefinement.Statement.ConsistencyBridge
 
 Factors the pure model-to-`Transcript` lockstep proof out of M5 so that M2–M4 need only supply
 per-call `Model.Step` simulation (`ModelEventSim`):
-- `identical_iff_all_present`: equates `Model.Identical` vs fresh `RowsOf` with `stepAccepted`'s
-  primary-name presence check;
+- `not_allPresent_of_rowsOf` / `allPresent_of_identical`: equates `Model.Identical` vs fresh
+  `RowsOf` with `stepAccepted`'s primary-name presence check;
 - `PredChain`: monotone chain of `Model.Pred`s over `checkedPrefix k.entries` satisfying
   `Realizes` and `EnvExtends` at every prefix;
-- `AcceptedSync`: lockstep between `Model.K` (`entries`, `marks`) + checkpoint token IDs and
-  `acceptedState (tr.take i) ms iid`;
-- `trace_sim_core`: induction over `tr.length` producing `envAt` with `EnvWF`, `Realizes`,
-  no-rollback `EnvExtends`, and per-part consistency (clause 4 via `consistent_of_part`).
+- `AcceptedSync` + per-event step lemmas (`acceptedSync_{init,noop,flushed_only,declare_fresh,
+  settle,checkpoint,commit,rollback}`): lockstep between `Model.K` and `acceptedState`;
+- `traceInv_step`, `trace_sim_core`, and `envAt_of_trace_sim`.
 -/
 
 @[expose] public section
@@ -26,21 +25,6 @@ open Model (Name ULevel Term Decl Entry Row Pred K Inv Step Call Outcome RowsOf 
   logical allRows checkedPrefix extendPred inv_init inv_step)
 
 /-! ### `Identical` vs `RowsOf` against `stepAccepted`'s primary-name check -/
-
-/-- Every entry installed by `RowsOf` has at least one primary name (`Decl.primaryNames d ≠ []`).
-Proof idea: case split on `d`; single-row kinds have 1 name, `.mutualDefs` requires `defs ≠ []`,
-and `.inductive` (`BlockRows`) has nonempty `types`. -/
-theorem primaryNames_nonempty_of_rowsOf {es : List Entry} {d : Decl} {rs : List Row}
-    (hrows : RowsOf es d rs) : Decl.primaryNames d ≠ [] := by
-  sorry
-
-/-- Every primary name of `d` is installed in `rs` by `RowsOf es d rs`.
-Proof idea: case split on `d` and inspect `RowsOfSafeConst` / `RowsOfSingleFlagged` /
-`RowsOfMutualFlagged` / `RowsOfQuot` / `BlockRows`. -/
-theorem primaryNames_subset_rowsOf {es : List Entry} {d : Decl} {rs : List Row}
-    (hrows : RowsOf es d rs) :
-    ∀ n ∈ Decl.primaryNames d, n ∈ rs.map (·.name) := by
-  sorry
 
 /-- Fresh `RowsOf` declarations fail `stepAccepted`'s all-present test: none of their primary
 names appeared in any earlier declaration of `es`.
@@ -56,8 +40,8 @@ theorem not_allPresent_of_rowsOf {es : List Entry} (h : Inv ⟨es, List.nil, fal
 /-- Identical redeclarations pass `stepAccepted`'s all-present test: every primary name of `d`
 was already declared as a primary name of an earlier entry in `es` (never a recursor row, because
 `Identical` matches `Row.kind` against non-recursor kinds).
-Proof idea: case split on `d` in `Model.Identical`, using `Inv.rows` on the owning entry of each
-matched row to recover `n ∈ Decl.primaryNames e.decl`. -/
+Proof idea: case split on `d` in `Model.Identical`, using `Inv.rows` + `row_name_shape_of_rowsOf`
+on the owning entry of each matched row to recover `n ∈ Decl.primaryNames e.decl`. -/
 theorem allPresent_of_identical {es : List Entry} (h : Inv ⟨es, List.nil, false⟩)
     {d : Decl} (hid : Identical es d) :
     (Decl.primaryNames d).all
@@ -154,6 +138,80 @@ theorem AcceptedSync.accepted_eq {k : K} {tids : List TokenId} {st : AcceptedSta
       (k.entries.take (settledCount st.decls)).map (·.decl) := by
   sorry
 
+/-! ### Per-event `AcceptedSync` step lemmas -/
+
+/-- `AcceptedSync` at `K.init`, `tids = []`, `⟨List.nil, List.nil⟩`.
+Proof idea: every list is empty. -/
+theorem acceptedSync_init : AcceptedSync K.init List.nil ⟨List.nil, List.nil⟩ := by
+  sorry
+
+/-- `AcceptedSync` is preserved by any no-op or `failed := true` step that leaves `entries` and
+`marks` unchanged.
+Proof idea: `AcceptedSync` depends only on `k.entries` and `k.marks`. -/
+theorem acceptedSync_noop {k k' : K} {tids : List TokenId} {st : AcceptedState}
+    (hs : AcceptedSync k tids st)
+    (he : k'.entries = k.entries) (hm : k'.marks = k.marks) :
+    AcceptedSync k' tids st := by
+  sorry
+
+/-- `AcceptedSync` is preserved by `refusedAfter` (`k' = k.flushed`, `st` unchanged).
+Proof idea: `k.flushed.entries` has the same `decl`s and a longer `checkedPrefix` (`k.entries.length`). -/
+theorem acceptedSync_flushed_only {k : K} {tids : List TokenId} {st : AcceptedState}
+    (hs : AcceptedSync k tids st) :
+    AcceptedSync k.flushed tids st := by
+  sorry
+
+/-- `AcceptedSync` is preserved when a fresh declaration `d` is appended (`declareNow` or
+`declareDeferred`) as pending `(d, false)` in `st.decls`.
+Proof idea: `settledCount (st.decls ++ [(d, false)]) = settledCount st.decls` (since `false` stops
+`takeWhile` if all prior were `true`, or lies after an earlier `false`), and `(checkedPrefix)` can
+only grow; `k.entries.take cut` is unchanged since `cut ≤ k.entries.length`. -/
+theorem acceptedSync_declare_fresh {k : K} {tids : List TokenId} {st : AcceptedState}
+    (hs : AcceptedSync k tids st) (e : Entry) :
+    AcceptedSync { k with entries := k.entries ++ [e] } tids
+      { st with decls := st.decls ++ [(e.decl, false)] } := by
+  sorry
+
+/-- `AcceptedSync` is preserved when `k` flushes (`k.flushed`) and `st` marks all declarations
+settled (`flush .ok`, `query .answer`).
+Proof idea: every entry in `st.decls.map (·.1, true)` has `.2 = true`, so `settledCount = length`,
+matching `(checkedPrefix k.flushed.entries).length = k.entries.length`. -/
+theorem acceptedSync_settle {k : K} {tids : List TokenId} {st : AcceptedState}
+    (hs : AcceptedSync k tids st) :
+    AcceptedSync k.flushed tids
+      { st with decls := st.decls.map fun p => (p.1, true) } := by
+  sorry
+
+/-- `AcceptedSync` is preserved on `checkpoint .ok tid` (flush + push mark `k.entries.length` and
+saved snapshot `(tid, settled)`).
+Proof idea: combine `acceptedSync_settle` with the new head entry at `r = 0` (`cut = k.entries.length`). -/
+theorem acceptedSync_checkpoint {k : K} {tids : List TokenId} {st : AcceptedState}
+    (hs : AcceptedSync k tids st) (tid : TokenId) :
+    let settled := st.decls.map fun p => (p.1, true)
+    AcceptedSync { k.flushed with marks := k.entries.length :: k.marks } (tid :: tids)
+      ⟨settled, (tid, settled) :: st.saved⟩ := by
+  sorry
+
+/-- `AcceptedSync` is preserved on `commitCp .ok tid` (flush + pop matching top mark/saved entry).
+Proof idea: `acceptedSync_settle` + `hs.savedAt (r + 1)` after popping head `(tid, _)`. -/
+theorem acceptedSync_commit {k : K} {m : Nat} {ms : List Nat}
+    {tid : TokenId} {rest : List TokenId} {st : AcceptedState}
+    (hs : AcceptedSync k (tid :: rest) st) (hmarks : k.marks = m :: ms) :
+    AcceptedSync { k.flushed with marks := ms } rest
+      { decls := st.decls.map fun p => (p.1, true), saved := st.saved.tail } := by
+  sorry
+
+/-- `AcceptedSync` is preserved on `rollbackCp .ok tid` (truncate `k.entries` to top mark `m`,
+restore top saved snapshot `sv.2`, pop both stacks).
+Proof idea: `hs.savedAt 0` gives `sv.1 = tid`, `sv.2.map Prod.fst = (k.entries.take m).map (·.decl)`,
+all settled, and `m ≤ (checkedPrefix k.entries).length`; remaining marks are `≤ m` by `Inv.marks`. -/
+theorem acceptedSync_rollback {k : K} {m : Nat} {ms : List Nat}
+    {tid : TokenId} {rest : List TokenId} {st : AcceptedState}
+    (hinv : Inv k) (hs : AcceptedSync k (tid :: rest) st) (hmarks : k.marks = m :: ms) :
+    ∃ sv tail, st.saved = (tid, sv) :: tail ∧
+      AcceptedSync ⟨k.entries.take m, ms, false⟩ rest ⟨sv, tail⟩ := by
+  sorry
+
 /-! ### Abstract per-event model simulation interface and `trace_sim_core` -/
 
 /-- Per-event agreement between a transcript event `ev` at index `i` (targeting `iid`) and a
@@ -165,6 +223,7 @@ def ModelEventSim (ms : Nat → InputId → Meaning) (iid : InputId)
   else match ev.call, ev.ret with
   | .declare _ raw, .Ok () =>
       ∃ d, (ms i iid).readDecl raw = some d ∧
+        (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
         Step k (.declare d) .ok k' ∧ tids' = tids
   | .declare _ _raw, .Err _ =>
       (∃ d, Step k (.declare d) .err k') ∧ tids' = tids
@@ -224,15 +283,41 @@ structure TraceInv (tr : Transcript) (ms : Nat → InputId → Meaning)
     (k : Nat → InputId → K) (tids : Nat → InputId → List TokenId)
     (chain : Nat → InputId → List Pred) (i : Nat) (iid : InputId) : Prop where
   inv : Inv (k i iid)
+  stdQuots : StandardQuots (k i iid).entries
   chainOK : PredChain (k i iid).entries (chain i iid)
   sync : AcceptedSync (k i iid) (tids i iid) (acceptedState (tr.take i) ms iid)
+
+/-- Single-step preservation of `Inv`, `StandardQuots`, `PredChain`, and `AcceptedSync` across one
+event `ev` simulated by `ModelEventSim`, plus prefix preservation whenever `ev` is not an `Ok`
+rollback on `iid`.
+Proof idea: case split on `ModelEventSim`; dispatch each arm to `inv_step`, `predChain_{append_entry,
+flush,rollback}`, `not_allPresent_of_rowsOf` / `allPresent_of_identical`, and the corresponding
+`acceptedSync_*` lemma. -/
+theorem traceInv_step {ms : Nat → InputId → Meaning} {iid : InputId} {i : Nat} {ev : Event}
+    {k k' : K} {tids tids' : List TokenId} {st : AcceptedState} {chain : List Pred}
+    (hinv : Inv k) (hsq : StandardQuots k.entries)
+    (hc : PredChain k.entries chain) (hsync : AcceptedSync k tids st)
+    (hsim : ModelEventSim ms iid i ev k k' tids tids') :
+    let st' := stepAccepted ms iid i ev st
+    ∃ chain',
+      Inv k' ∧
+      StandardQuots k'.entries ∧
+      PredChain k'.entries chain' ∧
+      AcceptedSync k' tids' st' ∧
+      ((¬ ∃ tid, ev = ⟨.rollbackCp iid tid, .Ok ()⟩) →
+        let m := settledCount st.decls
+        let m' := settledCount st'.decls
+        m ≤ m' ∧
+        k.entries.take m = k'.entries.take m ∧
+        chain[m]? = chain'[m]?) := by
+  sorry
 
 /-- Core trace simulation (`stateful-layer-end.md` §2.2): given a per-event model trace satisfying
 `ModelEventSim` from `K.init`, produces `chain` satisfying `TraceInv` at every prefix `i ≤ tr.length`,
 together with no-rollback monotonicity of `chain` and prefix preservation of settled entries.
-Proof idea: induction on `i` dispatching on `ModelEventSim`, using `inv_step`,
-`not_allPresent_of_rowsOf`, `allPresent_of_identical`, `predChain_append_entry`,
-`predChain_flush`, and `predChain_rollback`. -/
+Proof idea: build `chain` inductively on `i ≤ tr.length` via `Classical.choose` on `traceInv_step`
+starting from `inv_init` / `predChain_init` / `acceptedSync_init`; derive multi-step no-rollback
+monotonicity by induction on `i - i₀`. -/
 theorem trace_sim_core (tr : Transcript) (ms : Nat → InputId → Meaning)
     (k : Nat → InputId → K) (tids : Nat → InputId → List TokenId)
     (hinit : ∀ iid, k 0 iid = K.init ∧ tids 0 iid = [])
@@ -252,7 +337,7 @@ theorem trace_sim_core (tr : Transcript) (ms : Nat → InputId → Meaning)
 clause 4 per-part `Consistent` (via `consistent_of_part`), and no-rollback `EnvExtends`.
 Proof idea: take `P_i := (chain i iid)[m_i]`; `EnvWF` is `P_i.wf`, `Realizes` is `chainOK.realizesAt`
 + `sync.accepted_eq`, `EnvExtends` is `PredChain.extends_le` + `(chain i₀ iid)[m₀]? = (chain i iid)[m₀]?`,
-and clause 4 is `consistent_of_part` on `(k i iid).entries.take m_i`. -/
+and clause 4 is `consistent_of_part` on `(k i iid).entries.take m_i` using `TraceInv.stdQuots`. -/
 theorem envAt_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Meaning)
     (k : Nat → InputId → K) (tids : Nat → InputId → List TokenId)
     (hinit : ∀ iid, k 0 iid = K.init ∧ tids 0 iid = [])

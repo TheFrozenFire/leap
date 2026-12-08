@@ -2,7 +2,7 @@ module
 
 public import LeapRefinement.Statement.AnswerHolds
 public import LeapRefinement.Host.Concurrent
-public import Model.Consistency
+public import Model.Host
 
 /-!
 # End-statement `DepClosed`, `StandardAxioms`, `Consistent`, `Runs`, `NonVacuous`, and `kernel_sound` (milestone 5.0, `kernel-end-statement-leap.md` §§1.4, 1.11)
@@ -12,7 +12,6 @@ Completes the Lean transcription of `ideas/kernel-end-statement-leap.md` Part 1:
   `Consistent` (§1.11),
 - `Runs` (over M5.0b's `ExecPinnedConcurrent`),
 - `NonVacuous` (exact Lean definition of the two concrete witness runs from §1.4 item 0),
-- `standardAxioms_eq_expectedType` (bridging §1.11's trees to `Model.expectedType`),
 - `kernel_sound` (§1.4 target theorem; proof completed in Milestone 5).
 -/
 
@@ -117,18 +116,6 @@ def NonVacuous (b : BuildIdentity) : Prop :=
       ⟨.declare iid d, .Ok ()⟩,
       ⟨.flush iid, .Err err⟩
     ]))
-
-/-! ### Exact bridge lemmas for `StandardAxioms` -/
-
-theorem propextType_eq_expected : propextType = Model.expectedType `propext List.nil := by
-  sorry
-
-theorem choiceType_eq_expected (u : Name) : choiceType u = Model.expectedType `Classical.choice ([u]) := by
-  sorry
-
-theorem quotSoundType_eq_expected (u : Name) :
-    quotSoundType u = Model.expectedType `Quot.sound ([u]) := by
-  sorry
 
 /-- Top-level single-process soundness statement (`kernel-end-statement-leap.md` §1.4).
 (Target statement of Milestone 5; proved by assembling M1–M4.) -/

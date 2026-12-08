@@ -6,10 +6,13 @@ public import Model.Restrict
 /-!
 # Extending `Realizes` along `Model.extendPred` (`stateful-layer-end.md` §2.3)
 
-Establishes `EnvExtends` and `Realizes` preservation for every declaration arm of `Model.extendPred`,
-factors the inductive-block arm (`extendBlock_realizes`) to keep `Model/Inductive.lean` untouched,
-and folds `extendPred` over any checked invariant entry list or `DepClosedSublist` to produce a
-`Pred` satisfying `Realizes`.
+Establishes `EnvExtends` and `Realizes` preservation for every declaration arm of `Model.extendPred`:
+- `primaryNames_nonempty_of_rowsOf`, `primaryNames_subset_rowsOf`, and `fresh_outside_of_inv`
+  (needed to preserve `Realizes.outside` against earlier flagged entries);
+- routine `snocConst` and `RowReadsT` helpers (`declared_snocConst`, `realizes_snocConst_common`,
+  `declared_of_rowReadsT_no_val`, `realizes_step_quot_type`, `realizes_step_quot_member`);
+- factored inductive-block arm (`extendBlock_realizes`);
+- folding `extendPred` over any checked `DepClosedSublist` (`realizes_fold_depClosedSublist`).
 -/
 
 @[expose] public section
@@ -17,18 +20,52 @@ and folds `extendPred` over any checked invariant entry list or `DepClosedSublis
 namespace Leap.Statement
 
 open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement
-open Model (Name ULevel Term Decl Entry Row Pred K Inv RowsOf CheckEv BlockDecl BlockRows
-  BlockCheckEv DepClosedSublist extendPred extendBlock logical allRows flaggedNames FreshName)
+open Model (Name ULevel Term Signature Decl Entry Row Pred K Inv RowsOf CheckEv ConstCheckEv
+  BlockDecl BlockRows BlockCheckEv DepClosedSublist RowReadsT QuotKind
+  extendPred extendBlock extendQuot logical allRows flaggedNames FreshName)
+
+/-! ### Primary names vs `RowsOf` and `FreshName` -/
+
+/-- Every entry installed by `RowsOf` has at least one primary name (`Decl.primaryNames d ≠ []`).
+Proof idea: case split on `d`; single-row kinds have 1 name, `.mutualDefs` requires `defs ≠ []`,
+and `.inductive` (`BlockRows`) has nonempty `types` (via `BlockRows.primary_mem`). -/
+theorem primaryNames_nonempty_of_rowsOf {es : List Entry} {d : Decl} {rs : List Row}
+    (hrows : RowsOf es d rs) : Decl.primaryNames d ≠ [] := by
+  sorry
+
+/-- Every primary name of `d` is installed in `rs` by `RowsOf es d rs`.
+Proof idea: case split on `d` and inspect `RowsOfSafeConst` / `RowsOfSingleFlagged` /
+`RowsOfMutualFlagged` / `RowsOfQuot` / `BlockRows.primary_mem`. -/
+theorem primaryNames_subset_rowsOf {es : List Entry} {d : Decl} {rs : List Row}
+    (hrows : RowsOf es d rs) :
+    ∀ n ∈ Decl.primaryNames d, n ∈ rs.map (·.name) := by
+  sorry
+
+/-- Every submitted signature name of `d` is in `Decl.primaryNames d`.
+Proof idea: structural case split on `d`. -/
+theorem sigs_names_eq_primaryNames (d : Decl) :
+    (Decl.sigs d).map (·.name) = Decl.primaryNames d := by
+  sorry
+
+/-- In an invariant history `es`, a name satisfying `FreshName es n` cannot equal any submitted
+signature name of any earlier declaration `d ∈ es.map (·.decl)` (flagged or safe).
+Proof idea: locate `es[i]? = some e` with `e.decl = d`; `primaryNames_subset_rowsOf (hinv.rows i e)`
++ `sigs_names_eq_primaryNames` puts `s.name ∈ (allRows es).map (·.name)`, contradicting `hfresh`. -/
+theorem fresh_outside_of_inv {es : List Entry} (hinv : Inv ⟨es, List.nil, false⟩)
+    {n : Name} (hfresh : FreshName es n) :
+    ∀ d ∈ es.map (·.decl), ∀ s ∈ Decl.sigs d, s.name ≠ n := by
+  sorry
 
 /-! ### `EnvExtends` across `extendPred` -/
 
 /-- Factored inductive-block extension step (keeps `Model/Inductive.lean` untouched for 1c merge):
 when 1c populates `BlockRows`/`BlockCheckEv`/`extendBlock`, `extendBlock` preserves `EnvExtends`
-and extends `Realizes` from `ds` to `ds ++ [.inductive b.params b.types]`.
+and extends `Realizes` from `es.map (·.decl)` to `es.map (·.decl) ++ [.inductive b.params b.types]`.
 Proof idea: currently `False.elim hrows`; after 1c merge, `block_wf` yields `RolesExtend` (hence
-`EnvExtends`), `BlockOK`, `Declared` for every former and constructor via `denotes.reads`, and
-no new axiom via `NoNewAxiom`. -/
-theorem extendBlock_realizes (P : Pred) {es : List Entry} (hP : P.rows = logical es)
+`EnvExtends`), `BlockOK`, `Declared` for every former and constructor via `denotes.reads`,
+`outside` via `fresh_outside_of_inv`, and no new axiom via `NoNewAxiom`. -/
+theorem extendBlock_realizes (P : Pred) {es : List Entry}
+    (hinv : Inv ⟨es, List.nil, false⟩) (hP : P.rows = logical es)
     {b : BlockDecl} {rs : List Row}
     (hrows : BlockRows P.rows (flaggedNames es) b rs) (ev : BlockCheckEv P b rs)
     (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl))) :
@@ -39,15 +76,128 @@ theorem extendBlock_realizes (P : Pred) {es : List Entry} (hP : P.rows = logical
 
 /-- Every `extendPred` step extends `(P.E, P.ρ)` monotonically via `EnvExtends`.
 Proof idea: case split on `d`; flagged/mutual arms return `P` (`EnvExtends.refl`), safe constants
-use `Roles.snocConst_extends`, quotients use `extendQuot_*`, and inductive blocks use
-`extendBlock_realizes`. -/
+use `Roles.snocConst_extends`, quotients use `Roles.snocQuotTy_extends` / `Roles.addCoord_extends`,
+and inductive blocks use `extendBlock_realizes` (or `False.elim hrows` on trunk). -/
 theorem extendPred_envExtends (P : Pred) {es : List Entry} (hP : P.rows = logical es)
     {d : Decl} {rs : List Row} (hrows : RowsOf es d rs) (ev : CheckEv P d rs) :
     let P' := extendPred P hP hrows ev
     EnvExtends P.E (Roles.ofModel P.ρ) P'.E (Roles.ofModel P'.ρ) := by
   sorry
 
-/-! ### `Realizes` transport helpers -/
+/-! ### Routine helpers for safe constant and quotient steps -/
+
+/-- Declared type stored inside a constant `Metalean.Entry`. -/
+def constEntryType {ζ : Sigs} {ck : ConstKind} {nl : Nat} :
+    Metalean.Entry ζ (.const ck nl) → Expr ζ nl 0
+  | .axiom t => t
+  | .opaque t => t
+  | .def t _ => t
+
+/-- The entry index of a freshly pushed `.const` head `.here` equals the previous signature length.
+Proof idea: unfold `RoleCoord.entryIndex` and `Head.position`. -/
+theorem roleCoord_entryIndex_const_here {ζ : Sigs} {ck : ConstKind} {nl : Nat} :
+    (RoleCoord.const ck nl (Head.here : Head (ζ.snoc (.const ck nl)) (.const ck nl))).entryIndex =
+      ζ.length := by
+  sorry
+
+/-- The entry index of a freshly pushed `.quotTy` head `.here` equals the previous signature length.
+Proof idea: unfold `RoleCoord.entryIndex` and `Head.position`. -/
+theorem roleCoord_entryIndex_quotTy_here {ζ : Sigs} :
+    (RoleCoord.quotTy (Head.here : Head (ζ.snoc .quot) .quot)).entryIndex = ζ.length := by
+  sorry
+
+/-- `ownLevels ℓ` has length `ℓ` and evaluates to `Level.param` at every index.
+Proof idea: `List.length_map`, `List.length_finRange`, and `List.getElem_map`. -/
+theorem ownLevels_spec (ℓ : Nat) :
+    (ownLevels ℓ).length = ℓ ∧
+    (fun i : Param ℓ => (ownLevels ℓ)[i.val]'(by simp [ownLevels])) = Level.param := by
+  sorry
+
+/-- In `Roles.snocConst`, the freshly bound name denotes `.const .here Level.param` at `ownLevels`.
+Proof idea: unfold `Roles.head`, `Roles.ofModel`, `Model.Roles.denote`, and `ownLevels_spec`. -/
+theorem snocConst_head_here {ζ : Sigs} {E : Env ζ} {pre : Env.Prefix punitEnv E}
+    (ρ : Model.Roles E pre) {ck : ConstKind} {nl : Nat}
+    (entry : Metalean.Entry ζ (.const ck nl)) (nm : Name)
+    (hfresh : ρ.coord nm = none) :
+    (Roles.ofModel (ρ.snocConst entry nm hfresh)).head nm (ownLevels nl) =
+      some (.const .here Level.param) := by
+  sorry
+
+/-- Typing of `.const .here Level.param` in `E.snoc entry` when `entry` has type `constEntryType entry`.
+Proof idea: `Defeq.constDF` at `Level.param` + `Expr.instL_param`. -/
+theorem snocConst_hasType_here {ζ : Sigs} {E : Env ζ} {ck : ConstKind} {nl : Nat}
+    (entry : Metalean.Entry ζ (.const ck nl))
+    (hwf : EnvWF (E.snoc entry)) :
+    (E.snoc entry)[.nil] ⊢
+      (.const (Head.here : Head (ζ.snoc (.const ck nl)) (.const ck nl)) Level.param) :
+        (constEntryType entry).map (.step .refl) := by
+  sorry
+
+/-- Unfolding (δ-conversion) of `.const .here Level.param` for a freshly added `.def` entry.
+Proof idea: `Defeq.delta` at `Level.param` + `Expr.instL_param`. -/
+theorem snocConst_delta_here {ζ : Sigs} {E : Env ζ} {nl : Nat}
+    (A v : Expr ζ nl 0) (hwf : EnvWF (E.snoc (.def A v))) :
+    (E.snoc (.def A v))[.nil] ⊢
+      (.const (Head.here : Head (ζ.snoc (.const .def nl)) (.const .def nl)) Level.param) ≡
+        v.map (.step .refl) : A.map (.step .refl) := by
+  sorry
+
+/-- `Declared` for a freshly added safe constant entry from `ConstCheckEv`.
+Proof idea: transport `ev.tyOk` and `ev.valOk` via `typedReads_iff_model` + `TypedReads.map_nil`;
+discharge `ρ'.head` via `snocConst_head_here`, typing via `snocConst_hasType_here`, and unfolding
+via `snocConst_delta_here`. -/
+theorem declared_snocConst (P : Pred) {ck : ConstKind} {sig : Signature}
+    {valTree : Option Term} {unfolds isThm : Bool}
+    (entry : Metalean.Entry P.ζ (.const ck sig.params.length))
+    (hfresh : P.ρ.coord sig.name = none)
+    (ev : ConstCheckEv P sig valTree isThm)
+    (hwf : EnvWF (P.E.snoc entry))
+    (hty : constEntryType entry = ev.A)
+    (hdef : ∀ vTree, valTree = some vTree → unfolds = true →
+      ∃ hck : ck = .def, ∃ v,
+        TypedReads P.E (Roles.ofModel P.ρ) sig.params .nil vTree v ev.A ∧
+        ((P.E.snoc entry)[.nil] ⊢
+          (.const (Head.here : Head (P.ζ.snoc (.const ck sig.params.length)) (.const ck sig.params.length))
+            Level.param) ≡ v.map (.step .refl) : ev.A.map (.step .refl))) :
+    Declared (P.E.snoc entry) (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)) sig
+      (valTree.map (·, unfolds)) isThm := by
+  sorry
+
+/-- Common 7-field `Realizes` step for any single safe constant (`axiom`, `definition`, `theorem`,
+`opaque`) pushed onto `P` via `Roles.snocConst`.
+Proof idea:
+- `declared`/`kinds`: earlier entries by `Declared.map`/`KindOK.map` + `hwf`; new entry by `hdecl`/`hkind`.
+- `count`: `P.ζ.length + 1 = 1 + (ds.filter addsEntry).length + 1`.
+- `position`: earlier entries have `s.name ≠ sig.name` (`hfresh` vs `hreal.declared`) and preserve
+  `entryIndex` under `.map (.step .refl)`; new entry has `roleCoord_entryIndex_const_here`.
+- `named`: split `n = sig.name` vs `n ≠ sig.name` (`hreal.named`).
+- `axioms`: `cases η with | here => hax | there η₀ => hreal.axioms η₀`.
+- `outside`: earlier flagged entries have `s.name ≠ sig.name` by `hfreshAll`. -/
+theorem realizes_snocConst_common (P : Pred) {ds : List Decl} {d : Decl} {ck : ConstKind}
+    {sig : Signature} (entry : Metalean.Entry P.ζ (.const ck sig.params.length))
+    (hfresh : P.ρ.coord sig.name = none)
+    (hfreshAll : ∀ d₀ ∈ ds, Decl.safe d₀ = false → ∀ s₀ ∈ Decl.sigs d₀, s₀.name ≠ sig.name)
+    (hwf : EnvWF (P.E.snoc entry))
+    (hsafe : Decl.safe d = true) (hadds : Decl.addsEntry d = true)
+    (hsigs : Decl.sigs d = [sig])
+    (hreal : Realizes P.E (Roles.ofModel P.ρ) ds)
+    (hdecl : Declared (P.E.snoc entry) (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh))
+      sig (Decl.value? d) (Decl.isTheorem d))
+    (hkind : KindOK (P.E.snoc entry) (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)) d)
+    (hax : ∀ (hck : ck = .axiom), d = .axiom sig false) :
+    Realizes (P.E.snoc entry) (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)) (ds ++ [d]) := by
+  sorry
+
+/-- Any safe row `r ∈ P.rows` with `RowReadsT` (and no value requirement) satisfies `Declared`.
+Proof idea: unpack `RowReadsT`, upgrade `Reads` + typing to `TypedReads` via `Reads.coherent P.wf`,
+and instantiate `hHeadTy` at `ownLevels sig.params.length` (`ownLevels_spec`). -/
+theorem declared_of_rowReadsT_no_val (P : Pred) {sig : Signature} {r : Row}
+    (hr : RowReadsT P.E P.ρ r)
+    (hnm : r.name = sig.name) (hps : r.params = sig.params) (hty : r.type = sig.type) :
+    Declared P.E (Roles.ofModel P.ρ) sig none false := by
+  sorry
+
+/-! ### Per-kind `Realizes` step theorems -/
 
 /-- Adding a flagged declaration `d` (`Decl.safe d = false`) whose submitted names are unbound in
 `ρ.coord` preserves `Realizes E ρ`.
@@ -62,10 +212,10 @@ theorem Realizes.snoc_flagged {ζ : Sigs} {E : Env ζ} {ρ : Roles E}
 
 /-- Adding a safe constant declaration (`.axiom`, `.definition`, `.theorem`, `.opaque`) via
 `extendPred` preserves `Realizes`.
-Proof idea: transport earlier clauses via `Declared.map` / `KindOK.map` along `Roles.snocConst_extends`;
-verify the new entry at `Head.here` via `extendAxiom_*` / `extendDef_*` / `extendOpaque_*` and
-`rowReadsT_new_*`. -/
-theorem realizes_step_safe_const (P : Pred) {es : List Entry} (hP : P.rows = logical es)
+Proof idea: split `hconst` into its 4 arms and apply `realizes_snocConst_common` with
+`declared_snocConst`, `fresh_outside_of_inv`, and `snocConst_delta_here` (for `.definition`). -/
+theorem realizes_step_safe_const (P : Pred) {es : List Entry}
+    (hinv : Inv ⟨es, List.nil, false⟩) (hP : P.rows = logical es)
     {d : Decl} {rs : List Row} (hrows : RowsOf es d rs) (ev : CheckEv P d rs)
     (hconst : (∃ sig, d = .axiom sig false) ∨
               (∃ sig v h, d = .definition sig v h .safe) ∨
@@ -76,12 +226,39 @@ theorem realizes_step_safe_const (P : Pred) {es : List Entry} (hP : P.rows = log
     Realizes P'.E (Roles.ofModel P'.ρ) (es.map (·.decl) ++ [d]) := by
   sorry
 
-/-- Adding a quotient declaration via `extendPred` preserves `Realizes`.
-Proof idea: split on `qk`; `.type` adds `.quot` at `Head.here` (`addsEntry = true`, incrementing
-`count` and setting `position`), while `.ctor`/`.lift`/`.ind` add no entry (`P'.E = P.E`,
-`addsEntry = false`) and bind `quotRole η qk`. -/
-theorem realizes_step_quot (P : Pred) {es : List Entry} (hP : P.rows = logical es)
-    {sig : Model.Signature} {qk : Model.QuotKind} {rs : List Row}
+/-- Adding `.quotient sig .type` via `extendQuot` preserves `Realizes`.
+Proof idea: `extendQuot_type_*` + `Roles.snocQuotTy_extends`; `Declared` for `sig` via
+`declared_of_rowReadsT_no_val` on `P'.denotes.reads`; `position` via `roleCoord_entryIndex_quotTy_here`;
+`axioms` has no `.here` case (head sig is `.quot`); `outside` via `fresh_outside_of_inv`. -/
+theorem realizes_step_quot_type (P : Pred) {es : List Entry}
+    (hinv : Inv ⟨es, List.nil, false⟩) (hP : P.rows = logical es)
+    {sig : Signature} {rs : List Row}
+    (hrows : Model.RowsOfQuot es sig .type rs) (ev : ConstCheckEv P sig none false)
+    (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl))) :
+    let P' := extendQuot P hP hrows ev
+    Realizes P'.E (Roles.ofModel P'.ρ) (es.map (·.decl) ++ [.quotient sig .type]) := by
+  sorry
+
+/-- Adding a non-type quotient member (`.ctor`, `.lift`, `.ind`) via `extendQuot` preserves `Realizes`.
+Proof idea: `extendQuot_{ctor,lift,ind}_*` keep `P'.E = P.E` and extend `P.ρ` by `Roles.addCoord`
+(`Roles.addCoord_extends`); `Decl.addsEntry = false` so `count`/`position`/`axioms` are unchanged
+(earlier safe names differ from `sig.name` by `quotFresh`); `Declared` for `sig` comes from
+`declared_of_rowReadsT_no_val`; `outside` uses `fresh_outside_of_inv`. -/
+theorem realizes_step_quot_member (P : Pred) {es : List Entry}
+    (hinv : Inv ⟨es, List.nil, false⟩) (hP : P.rows = logical es)
+    {sig : Signature} {qk : QuotKind} (hne : qk ≠ .type) {rs : List Row}
+    (hrows : Model.RowsOfQuot es sig qk rs) (ev : ConstCheckEv P sig none false)
+    (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl))) :
+    let P' := extendQuot P hP hrows ev
+    Realizes P'.E (Roles.ofModel P'.ρ) (es.map (·.decl) ++ [.quotient sig qk]) := by
+  sorry
+
+/-- Adding any quotient declaration via `extendPred` preserves `Realizes`.
+Proof idea: case split on `qk`; dispatch `.type` to `realizes_step_quot_type` and `.ctor`/`.lift`/`.ind`
+to `realizes_step_quot_member`. -/
+theorem realizes_step_quot (P : Pred) {es : List Entry}
+    (hinv : Inv ⟨es, List.nil, false⟩) (hP : P.rows = logical es)
+    {sig : Signature} {qk : QuotKind} {rs : List Row}
     (hrows : RowsOf es (.quotient sig qk) rs) (ev : CheckEv P (.quotient sig qk) rs)
     (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl))) :
     let P' := extendPred P hP hrows ev
@@ -91,7 +268,8 @@ theorem realizes_step_quot (P : Pred) {es : List Entry} (hP : P.rows = logical e
 /-- Single-step `Realizes` extension along `extendPred` (`stateful-layer-end.md` §2.3).
 Proof idea: dispatch by `d` to `Realizes.snoc_flagged` (using `FreshName` + `P.denotes.dom`),
 `realizes_step_safe_const`, `realizes_step_quot`, and `extendBlock_realizes`. -/
-theorem realizes_step (P : Pred) {es : List Entry} (hP : P.rows = logical es)
+theorem realizes_step (P : Pred) {es : List Entry}
+    (hinv : Inv ⟨es, List.nil, false⟩) (hP : P.rows = logical es)
     {d : Decl} {rs : List Row} (hrows : RowsOf es d rs) (ev : CheckEv P d rs)
     (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl))) :
     let P' := extendPred P hP hrows ev
@@ -112,7 +290,8 @@ theorem Realizes.of_filter_safe {ζ : Sigs} {E : Env ζ} {ρ : Roles E} {ds : Li
 /-- Folding `extendPred` + `realizes_step` over a checked `DepClosedSublist` produces a `Pred`
 that both denotes `logical es'` and realizes `es'.map (·.decl)`.
 Proof idea: induction on `j ≤ es'.length` starting from `Pred.seed` (`realizes_seed`), stepping
-with `rowsOf_of_depClosedSublist`, `checkEv_of_depClosedSublist`, and `realizes_step`. -/
+with `inv_of_depClosedSublist`, `rowsOf_of_depClosedSublist`, `checkEv_of_depClosedSublist`, and
+`realizes_step`. -/
 theorem realizes_fold_depClosedSublist {es es' : List Entry}
     (h : Inv ⟨es, List.nil, false⟩) (hsub : DepClosedSublist es es')
     (hck : ∀ e ∈ es', e.checked = true) :
