@@ -136,9 +136,23 @@ structure DenotesRow (s : parse.Input) (raw : env.Decl) (r : Row) : Prop where
   unsafeEq : raw.unsafe_ = r.unsafeFlag
   partialEq : raw.«partial» = r.partialFlag
 
-/-- Term and name arenas of `s₀` are prefixes of `s`'s. -/
+/-- Every occupied cell of the term store of `t₀` keeps its value in `t`. -/
+def TermCellsExtend (t₀ t : term.Terms) : Prop :=
+  Leap.Refinement.Terms.ArenaExtends t₀.scope.nodes t.scope.nodes ∧
+    Leap.Refinement.Terms.ArenaExtends t₀.scope.«meta» t.scope.«meta»
+
+theorem TermCellsExtend.node {t₀ t : term.Terms} (h : TermCellsExtend t₀ t) {i : Nat}
+    {x : expr_ast.Node} (hx : arenaCell t₀.scope.nodes i = some x) :
+    arenaCell t.scope.nodes i = some x :=
+  h.1 i x hx
+
+/-- Term and name arenas of `s₀` are prefixes of `s`'s, and every occupied cell of those arenas in
+`s₀` keeps its value in `s`. -/
 def ArenasExtend (s₀ s : parse.Input) : Prop :=
-  TermsPrefix s₀.t s.t ∧ NamesPrefix s₀.env s.env
+  TermsPrefix s₀.t s.t ∧ NamesPrefix s₀.env s.env ∧ TermCellsExtend s₀.t s.t ∧
+    Leap.Refinement.Terms.ArenaExtends s₀.t.u.levels s.t.u.levels ∧
+    Leap.Refinement.Terms.ArenaExtends s₀.env.names s.env.names ∧
+    Leap.Refinement.Terms.ArenaExtends s₀.env.name_keys s.env.name_keys
 
 /-! ### Identity and safe-block-reference clauses -/
 
@@ -323,12 +337,18 @@ theorem nameKeyDenotes_inv_root {keys : Nat → Option env.NameKey} {n : U32}
 
 theorem ArenasExtend.refl (s : parse.Input) : ArenasExtend s s :=
   ⟨⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩,
-    ⟨List.prefix_refl _, List.prefix_refl _⟩⟩
+    ⟨List.prefix_refl _, List.prefix_refl _⟩, ⟨fun _ _ h => h, fun _ _ h => h⟩, fun _ _ h => h,
+    fun _ _ h => h, fun _ _ h => h⟩
 
 theorem ArenasExtend.trans {s₀ s₁ s₂ : parse.Input}
     (h₀₁ : ArenasExtend s₀ s₁) (h₁₂ : ArenasExtend s₁ s₂) : ArenasExtend s₀ s₂ :=
   ⟨⟨h₀₁.1.1.trans h₁₂.1.1, h₀₁.1.2.1.trans h₁₂.1.2.1, h₀₁.1.2.2.trans h₁₂.1.2.2⟩,
-    ⟨h₀₁.2.1.trans h₁₂.2.1, h₀₁.2.2.trans h₁₂.2.2⟩⟩
+    ⟨h₀₁.2.1.1.trans h₁₂.2.1.1, h₀₁.2.1.2.trans h₁₂.2.1.2⟩,
+    ⟨fun i x h => h₁₂.2.2.1.1 i x (h₀₁.2.2.1.1 i x h),
+      fun i x h => h₁₂.2.2.1.2 i x (h₀₁.2.2.1.2 i x h)⟩,
+    fun i x h => h₁₂.2.2.2.1 i x (h₀₁.2.2.2.1 i x h),
+    fun i x h => h₁₂.2.2.2.2.1 i x (h₀₁.2.2.2.2.1 i x h),
+    fun i x h => h₁₂.2.2.2.2.2 i x (h₀₁.2.2.2.2.2 i x h)⟩
 
 /-- Proof idea: structural induction on `h₁`, matching cells in `s.env.name_keys`. -/
 theorem DenotesName.functional {s : parse.Input} {n : U32} {nm₁ nm₂ : Name}
@@ -487,28 +507,74 @@ theorem DenotesName.inj {s : parse.Input} (hnk : NameKeysOK s.env)
 /-- Proof idea: structural induction on `h`, using `NamesPrefix` cell preservation. -/
 theorem DenotesName.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
     {n : U32} {nm : Name} (h : DenotesName s₀ n nm) : DenotesName s n nm := by
-  sorry
+  have hc := hext.2.2.2.2.2
+  unfold DenotesName at h ⊢
+  induction h with
+  | root hk => exact .root (hc _ _ hk)
+  | str hk hs _ ih => exact .str (hc _ _ hk) hs ih
+  | num hk _ ih => exact .num (hc _ _ hk) ih
 
 /-- Proof idea: structural induction on `h`, using `TermsPrefix` and `DenotesName.mono`. -/
 theorem DenotesLevel.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
     {l : U32} {u : ULevel} (h : DenotesLevel s₀ l u) : DenotesLevel s l u := by
-  sorry
+  have hc := hext.2.2.2.1
+  induction h with
+  | zero hl => exact .zero (hc _ _ hl)
+  | param hl hn => exact .param (hc _ _ hl) (DenotesName.mono hext hn)
+  | succ hl _ ih => exact .succ (hc _ _ hl) ih
+  | max hl _ _ iha ihb => exact .max (hc _ _ hl) iha ihb
+  | imax hl _ _ iha ihb => exact .imax (hc _ _ hl) iha ihb
 
 /-- Proof idea: structural induction on `h`, using `TermsPrefix`, `DenotesName.mono`, and
 `DenotesLevel.mono`. -/
 theorem DenotesTerm.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
     {e : U32} {t : Term} (h : DenotesTerm s₀ e t) : DenotesTerm s e t := by
-  sorry
+  have hc := fun i x (h : arenaCell s₀.t.scope.nodes i = some x) => hext.2.2.1.node h
+  induction h with
+  | bound he => exact .bound (hc _ _ he)
+  | free he => exact .free (hc _ _ he)
+  | sort he hl => exact .sort (hc _ _ he) (DenotesLevel.mono hext hl)
+  | const he hn hls =>
+    exact .const (hc _ _ he) (DenotesName.mono hext hn)
+      (hls.imp fun _ _ x => DenotesLevel.mono hext x)
+  | app he _ _ ihf iha => exact .app (hc _ _ he) ihf iha
+  | lam he _ _ iht ihb => exact .lam (hc _ _ he) iht ihb
+  | pi he _ _ iht ihb => exact .pi (hc _ _ he) iht ihb
+  | letE he _ _ _ iht ihv ihb => exact .letE (hc _ _ he) iht ihv ihb
+  | proj he hn _ iha => exact .proj (hc _ _ he) (DenotesName.mono hext hn) iha
+  | natLit he => exact .natLit (hc _ _ he)
+  | strLit he => exact .strLit (hc _ _ he)
 
 /-- Proof idea: apply `DenotesName.mono` and `DenotesTerm.mono`. -/
 theorem DenotesSig.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
-    {raw : env.Decl} {sig : Signature} (h : DenotesSig s₀ raw sig) : DenotesSig s raw sig := by
-  sorry
+    {raw : env.Decl} {sig : Signature} (h : DenotesSig s₀ raw sig) : DenotesSig s raw sig :=
+  ⟨DenotesName.mono hext h.1, h.2.1.imp fun _ _ x => DenotesName.mono hext x,
+    DenotesTerm.mono hext h.2.2⟩
+
+theorem DenotesRule.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {raw : env.Rule} {rl : Rule} (h : DenotesRule s₀ raw rl) : DenotesRule s raw rl :=
+  ⟨DenotesName.mono hext h.1, h.2.1, DenotesTerm.mono hext h.2.2⟩
+
+theorem DenotesKind.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {rk : env.Kind} {k : Kind} (h : DenotesKind s₀ rk k) : DenotesKind s rk k := by
+  cases rk <;> cases k <;> simp only [DenotesKind] at h ⊢
+  all_goals first
+    | exact h
+    | exact ⟨DenotesTerm.mono hext h.1, h.2⟩
+    | exact ⟨DenotesName.mono hext h.1, h.2⟩
+    | (obtain ⟨a, b, c, d, e, f, g, hr, hi⟩ := h
+       exact ⟨a, b, c.imp fun _ _ x => DenotesName.mono hext x, d, e, f,
+         g.imp fun _ _ x => DenotesName.mono hext x, DenotesLevel.mono hext hr,
+         DenotesLevel.mono hext hi⟩)
+    | (obtain ⟨a, b, c, d, hr, e, hn⟩ := h
+       exact ⟨a, b, c, d, hr.imp fun _ _ x => DenotesRule.mono hext x, e,
+         DenotesName.mono hext hn⟩)
 
 /-- Proof idea: apply `DenotesName.mono`, `DenotesLevel.mono`, and `DenotesTerm.mono` fieldwise. -/
 theorem DenotesRow.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
-    {raw : env.Decl} {r : Row} (h : DenotesRow s₀ raw r) : DenotesRow s raw r := by
-  sorry
+    {raw : env.Decl} {r : Row} (h : DenotesRow s₀ raw r) : DenotesRow s raw r :=
+  ⟨DenotesName.mono hext h.name, h.params.imp fun _ _ x => DenotesName.mono hext x,
+    DenotesTerm.mono hext h.type, DenotesKind.mono hext h.kind, h.unsafeEq, h.partialEq⟩
 
 /-- For any handle `e` that already denotes a `Term` in `s₀`, `MentionsName` is unchanged by
 arena extension `ArenasExtend s₀ s`.
@@ -517,14 +583,82 @@ every cell lookup in `s.t.scope.nodes` with `s₀.t.scope.nodes`. -/
 theorem MentionsName.iff_of_denotes_mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
     {e m : U32} {tm : Term} (hden : DenotesTerm s₀ e tm) :
     MentionsName s.t e m ↔ MentionsName s₀.t e m := by
-  sorry
+  have hc := fun i x (h : arenaCell s₀.t.scope.nodes i = some x) => hext.2.2.1.node h
+  constructor
+  · intro hm
+    induction hden generalizing m with
+    | sort he _ => have he' := hc _ _ he; cases hm <;> simp_all
+    | bound he => have he' := hc _ _ he; cases hm <;> simp_all
+    | free he => have he' := hc _ _ he; cases hm <;> simp_all
+    | natLit he => have he' := hc _ _ he; cases hm <;> simp_all
+    | strLit he => have he' := hc _ _ he; cases hm <;> simp_all
+    | const he _ _ =>
+      have he' := hc _ _ he
+      cases hm with
+      | const hc' => rw [he'] at hc'; cases hc'; exact .const he
+      | _ => simp_all
+    | app he _ _ ihf iha =>
+      have he' := hc _ _ he
+      cases hm with
+      | appL hc' h' => rw [he'] at hc'; cases hc'; exact .appL he (ihf h')
+      | appR hc' h' => rw [he'] at hc'; cases hc'; exact .appR he (iha h')
+      | _ => simp_all
+    | lam he _ _ iht ihb =>
+      have he' := hc _ _ he
+      cases hm with
+      | lamT hc' h' => rw [he'] at hc'; cases hc'; exact .lamT he (iht h')
+      | lamB hc' h' => rw [he'] at hc'; cases hc'; exact .lamB he (ihb h')
+      | _ => simp_all
+    | pi he _ _ iht ihb =>
+      have he' := hc _ _ he
+      cases hm with
+      | piT hc' h' => rw [he'] at hc'; cases hc'; exact .piT he (iht h')
+      | piB hc' h' => rw [he'] at hc'; cases hc'; exact .piB he (ihb h')
+      | _ => simp_all
+    | letE he _ _ _ iht ihv ihb =>
+      have he' := hc _ _ he
+      cases hm with
+      | letT hc' h' => rw [he'] at hc'; cases hc'; exact .letT he (iht h')
+      | letV hc' h' => rw [he'] at hc'; cases hc'; exact .letV he (ihv h')
+      | letB hc' h' => rw [he'] at hc'; cases hc'; exact .letB he (ihb h')
+      | _ => simp_all
+    | proj he _ _ iha =>
+      have he' := hc _ _ he
+      cases hm with
+      | projOwner hc' => rw [he'] at hc'; cases hc'; exact .projOwner he
+      | projArg hc' h' => rw [he'] at hc'; cases hc'; exact .projArg he (iha h')
+      | _ => simp_all
+  · intro hm
+    clear hden
+    induction hm with
+    | const h => exact .const (hc _ _ h)
+    | appL h _ ih => exact .appL (hc _ _ h) ih
+    | appR h _ ih => exact .appR (hc _ _ h) ih
+    | lamT h _ ih => exact .lamT (hc _ _ h) ih
+    | lamB h _ ih => exact .lamB (hc _ _ h) ih
+    | piT h _ ih => exact .piT (hc _ _ h) ih
+    | piB h _ ih => exact .piB (hc _ _ h) ih
+    | letT h _ ih => exact .letT (hc _ _ h) ih
+    | letV h _ ih => exact .letV (hc _ _ h) ih
+    | letB h _ ih => exact .letB (hc _ _ h) ih
+    | projOwner h => exact .projOwner (hc _ _ h)
+    | projArg h _ ih => exact .projArg (hc _ _ h) ih
 
 /-- `DeclIdentityOK` is preserved by arena extension.
 Proof idea: apply `DenotesSig.mono` and `DenotesTerm.mono` on the `.Body`/`.Theorem` arms. -/
 theorem DeclIdentityOK.of_arenasExtend {s₀ s : parse.Input} {es : List Entry}
     {rows : U32 → Option env.Decl} (hext : ArenasExtend s₀ s)
     (h : DeclIdentityOK s₀ es rows) : DeclIdentityOK s es rows := by
-  sorry
+  intro n d hd
+  have hid := h n d hd
+  revert hid
+  split <;> intro hid
+  all_goals first
+    | exact hid
+    | (obtain ⟨e, he, sig, v, hde, hsig⟩ := hid
+       exact ⟨e, he, sig, v, hde, DenotesSig.mono hext hsig⟩)
+    | (obtain ⟨e, he, sig, v, u, hde, hsig, hv, hu⟩ := hid
+       exact ⟨e, he, sig, v, u, hde, DenotesSig.mono hext hsig, DenotesTerm.mono hext hv, hu⟩)
 
 /-- `SafeBlockRefs` is preserved by arena extension when every row's type denotes in `s₀`.
 Proof idea: rewrite `MentionsName s.t d.ty m` via `MentionsName.iff_of_denotes_mono`. -/
@@ -532,7 +666,9 @@ theorem SafeBlockRefs.of_arenasExtend {s₀ s : parse.Input} {rows : U32 → Opt
     (hext : ArenasExtend s₀ s)
     (hden : ∀ h d, rows h = some d → ∃ tm, DenotesTerm s₀ d.ty tm)
     (h : SafeBlockRefs s₀ rows) : SafeBlockRefs s rows := by
-  sorry
+  intro n d hd hu hk m hm
+  obtain ⟨tm, htm⟩ := hden n d hd
+  exact h n d hd hu hk m ((MentionsName.iff_of_denotes_mono hext htm).1 hm)
 
 /-- `RepRows` is preserved by arena growth that keeps `g.rows`.
 Proof idea: apply `DenotesRow.mono`, `DeclIdentityOK.of_arenasExtend`, and
@@ -540,7 +676,17 @@ Proof idea: apply `DenotesRow.mono`, `DeclIdentityOK.of_arenasExtend`, and
 theorem RepRows.of_arenasExtend {s₀ s : parse.Input} {k : K} {g : RepGhost}
     (hext : ArenasExtend s₀ s) (hEnv : EnvRows s.env g.rows) (h : RepRows s₀ k g) :
     RepRows s k g := by
-  sorry
+  refine ⟨hEnv, ?_, ?_, h.identityOK.of_arenasExtend hext,
+    h.safeBlockRefs.of_arenasExtend hext ?_⟩
+  · intro r hr
+    obtain ⟨n, raw, hn, hd⟩ := h.complete r hr
+    exact ⟨n, raw, hn, DenotesRow.mono hext hd⟩
+  · intro n raw hn
+    obtain ⟨r, hr, hd⟩ := h.sound n raw hn
+    exact ⟨r, hr, DenotesRow.mono hext hd⟩
+  · intro n d hd
+    obtain ⟨r, -, hr⟩ := h.sound n d hd
+    exact ⟨_, hr.type⟩
 
 /-- `RepRows` is invariant under `k.flushed`.
 Proof idea: `allRows k.flushed.entries = allRows k.entries`, and `e ∈ k.flushed.entries` preserves
@@ -586,7 +732,14 @@ theorem RepMarksModel.rollback_rows {s' : parse.Input} {k : K} {m : SavedMark}
     (hmarks : RepMarksModel k g)
     (hext : ArenasExtend m.inpC s') (hEnv : EnvRows s'.env m.rowsC) :
     RepRows s' ⟨k.entries.take cut, cuts, false⟩ ⟨m.rowsC, ms⟩ := by
-  sorry
+  obtain ⟨grows, gmarks⟩ := g
+  obtain ⟨es, kms, kf⟩ := k
+  simp only at hmk hk
+  subst hmk hk
+  have h0 : RepRows m.inpC ⟨es.take cut, [], false⟩ ⟨m.rowsC, []⟩ :=
+    hmarks.markRows 0 (by simp)
+  obtain ⟨a, b, c, d, e⟩ := RepRows.of_arenasExtend hext hEnv h0
+  exact ⟨a, b, c, d, e⟩
 
 /-- After flushing (`s.jobs.val = []`), `RepJobsModel` holds for `k.flushed`.
 Proof idea: `deferredIndices k.flushed.entries = []` because every entry has `checked = true`. -/
