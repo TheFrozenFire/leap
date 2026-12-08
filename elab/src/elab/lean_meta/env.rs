@@ -79,7 +79,7 @@ mod compiler;
 mod epochs;
 pub(super) mod lifetimes;
 mod maps;
-pub(super) use realize::{K_MODULES, cell_context, owned as retain_value, published as publish_value, retain_cell_value};
+pub(super) use realize::{K_MODULES, cell_context, check_global_constant, owned as retain_value, published as publish_value, retain_cell_value};
 
 pub(super) use async_consts::{K_ASYNC_CONSTS, view_field as async_consts_field};
 
@@ -396,6 +396,7 @@ struct ScopedImports {
     descr: State,
     template: State,
     insert: u32,
+    pure_closures: bool,
     /// By entry key.
     states: FxHashMap<usize, (State, State)>,
     finalized: FxHashMap<usize, State>,
@@ -1263,6 +1264,7 @@ impl Exts {
     }
 
     fn version_object(&self, index: usize) -> Obj {
+        lean_rt::obj::mark_impure();
         let scope = if index & (1 << 63) != 0 { index & !(1 << 63) }
             else if index != 0 { self.version_scopes[index - 1] } else { 0 };
         Obj::<lean_rt::containers::External<Version>>::new(Version { index, dead: self.dead_versions.clone(),
@@ -1399,6 +1401,7 @@ pub fn lsp_snapshot_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<S
 
 /// The environment of module `module`, retained independently of the current epoch's lookup cache.
 pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
+    lean_rt::obj::mark_impure();
     sync_forwarded_declarations(rt);
     if let Some(o) = rt.host.exts.envs.get(&module.0) {
         return Ok(o.clone());
@@ -2002,24 +2005,33 @@ struct ImportState {
     entries: Option<State>,
     payload: State,
     scoped_layer: Option<usize>,
+    previous: Option<State>,
+    pure: bool,
 }
 
 impl ImportState {
     fn publish<C: Core>(self, rt: &mut Rt<H<C>>, index: usize) -> R<State> {
-        let Self { entries, payload, scoped_layer } = self;
-        // Borrow a prior fold from the import cache. Do not keep an otherwise
-        // dead module view alive for a later publication.
-        let previous = scoped_layer
-            .and_then(|_| {
-                if rt.host.exts.lane_mode {
-                    rt.host.exts.lane_published_layer.get(&index).copied()
-                        .or_else(|| rt.host.exts.scoped_imports[&index].published_layer)
-                } else {
-                    rt.host.exts.scoped_imports[&index].published_layer
-                }
-            })
-            .and_then(|layer| rt.host.exts.dependency_state_get((layer, index)));
-        let published = realize::imported_state(rt, payload.ref_handle(), previous.as_ref().map_or(Ref::scalar(0), |s| s.ref_handle()))?;
+        let Self { entries, payload, scoped_layer, previous, pure } = self;
+        let (published, stable) = if pure && !lean_rt::obj::global_has_impure() {
+            realize::certify_pure_root(rt, payload.ref_handle());
+            (payload.into_obj(), true)
+        } else {
+            // Borrow a prior fold from the import cache. Do not keep an otherwise
+            // dead module view alive for a later publication.
+            let previous = previous.or_else(|| {
+                scoped_layer
+                    .and_then(|_| {
+                        if rt.host.exts.lane_mode {
+                            rt.host.exts.lane_published_layer.get(&index).copied()
+                                .or_else(|| rt.host.exts.scoped_imports[&index].published_layer)
+                        } else {
+                            rt.host.exts.scoped_imports[&index].published_layer
+                        }
+                    })
+                    .and_then(|layer| rt.host.exts.dependency_state_get((layer, index)))
+            });
+            realize::imported_state_checked(rt, payload.ref_handle(), previous.as_ref().map_or(Ref::scalar(0), |s| s.ref_handle()))?
+        };
         if let Some(layer) = scoped_layer {
             if rt.host.exts.lane_mode {
                 rt.host.exts.lane_published_layer.insert(index, layer);
@@ -2028,7 +2040,12 @@ impl ImportState {
             }
         }
         Ok(match entries {
-            Some(entries) => State::from(Obj::ctor(0, [entries.into_obj(), published], 0)),
+            Some(entries) => {
+                let entries_obj = entries.into_obj();
+                let whole = Obj::ctor(0, [entries_obj.clone(), published], 0);
+                realize::certify_imported_pair(rt, entries_obj.borrow(), whole.borrow(), stable);
+                State::from(whole)
+            }
             None => State::from(published),
         })
     }
@@ -6104,20 +6121,27 @@ fn scoped_ext<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<State>> {
 
 /// Lean's `ScopedEnvExtension.addImportedFn`: decode each entry against the accumulated state, add global
 /// entries, retain scoped entries, and finalize only the completed import view. Both α and β may differ.
-fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref<'_>, target: usize, do_finalize: bool, mut image: impl FnMut(&mut Rt<H<C>>, usize, bool) -> R<Ref<'static>>) -> R<State> {
+fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref<'_>, target: usize, do_finalize: bool, mut image: impl FnMut(&mut Rt<H<C>>, usize, bool) -> R<Ref<'static>>) -> R<(State, bool)> {
     let i = ext_idx(p.field(0));
     if do_finalize && let Some(state) = rt.host.exts.dependency_state_get((target, i)) {
-        return Ok(state);
+        let pure = realize::is_certified(rt, state.ref_handle());
+        return Ok((state, pure));
     }
     if !rt.host.exts.scoped_imports.contains_key(&i) {
         let out = lean_rt::calls::scoped_env_extension_mk_initial(rt, Erased, Erased, Erased, descr.to_owned(), Erased)?;
         let template = State::from(est_value_obj(rt, out.erase(), "scoped extension initial state")?);
         let t = template.ref_handle();
         let (state, scoped) = (State::of(t.field(0).field(0).field(0)), State::of(t.field(1)));
+        let active = State::of(t.field(0).field(0).field(1));
+        let pure_closures = realize::is_immutable_graph(rt, state.ref_handle())
+            && realize::is_immutable_graph(rt, scoped.ref_handle())
+            && realize::is_immutable_graph(rt, active.ref_handle())
+            && realize::is_immutable_graph(rt, descr.field(4))
+            && realize::is_immutable_graph(rt, descr.field(5));
         let insert = rt.find_str("Lean.ScopedEnvExtension.ScopedEntries.insert").expect("scoped entry insertion");
         let mut states = FxHashMap::default();
         states.insert(0, (state, scoped));
-        rt.host.exts.scoped_imports.insert(i, ScopedImports { descr: State::of(descr), template, insert, states, finalized: FxHashMap::default(), published_layer: None, lifetime: lifetimes::ScopedPlan::default() });
+        rt.host.exts.scoped_imports.insert(i, ScopedImports { descr: State::of(descr), template, insert, pure_closures, states, finalized: FxHashMap::default(), published_layer: None, lifetime: lifetimes::ScopedPlan::default() });
         if !crate::build::recovery::in_lane() {
             lifetimes::plan_scoped(rt, i, p)?;
         }
@@ -6183,7 +6207,8 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         .or_else(|| rt.host.exts.scoped_imports[&i].finalized.get(&key)).cloned()
     {
         rt.host.exts.dependency_state_insert((target, i), state.clone());
-        return Ok(state);
+        let pure = realize::is_certified(rt, state.ref_handle());
+        return Ok((state, pure));
     }
     // Keep completed views and the planned branch points, including build-module boundaries. Without a build plan, checkpoint every
     // 32nd non-empty source. Intermediate folds can update exclusive accumulators as Lean's addImportedFn does.
@@ -6204,12 +6229,20 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         &imports.states[&prefix]
     };
     let (mut state, mut scoped) = (state.clone().into_obj(), scoped.clone().into_obj());
-    let (descr, template, insert) = (imports.descr.clone(), imports.template.clone(), imports.insert);
+    let (descr, template, insert, pure_closures) = (imports.descr.clone(), imports.template.clone(), imports.insert, imports.pure_closures);
     let decode = descr.ref_handle().field(2).to_owned();
     let add = descr.ref_handle().field(4).to_owned();
     let simple_decode = rt.host.exts.simple_scoped_decode == Some(decode.borrow().addr());
+    let mut pure = !lean_rt::obj::global_has_impure()
+        && pure_closures
+        && realize::is_certified(rt, state.borrow())
+        && realize::is_certified(rt, scoped.borrow());
+    let mut epoch = lean_rt::obj::impure_epoch();
     for next in pending.into_iter().rev() {
         let (_, entries, depth) = rt.host.exts.entry_source(next);
+        if pure && !realize::is_certified(rt, entries) {
+            pure = false;
+        }
         for k in 0..entries.array_size() {
             let entry = entries.array_get(k);
             let global = entry.obj_tag() == 0;
@@ -6222,7 +6255,14 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 cached.clone().into_obj()
             } else {
                 let out = rt.apply_obj(decode.clone(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
-                est_value_obj(rt, out, "scoped imported entry")?
+                let decoded = est_value_obj(rt, out, "scoped imported entry")?;
+                if pure {
+                    if !realize::is_immutable_graph(rt, decoded.borrow()) {
+                        pure = false;
+                    }
+                    epoch = lean_rt::obj::impure_epoch();
+                }
+                decoded
             };
             if global {
                 // A simp set's theorem tries take the entry as a lazy subtree: the accumulator is the fold's alone
@@ -6235,9 +6275,16 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 scoped = helper_obj(rt, insert, [scoped, entry.field(0).to_owned(), beta])?;
             }
         }
+        if pure && lean_rt::obj::impure_epoch() != epoch {
+            pure = false;
+        }
         if in_lane {
             if next == key {
                 super::simp::trie::lazy::seal(rt)?;
+                if pure && !lean_rt::obj::global_has_impure() {
+                    realize::certify_pure_root(rt, state.borrow());
+                    realize::certify_pure_root(rt, scoped.borrow());
+                }
                 rt.host.exts.lane_scoped_states.insert((i, next), (State::from(state.clone()), State::from(scoped.clone())));
             }
         } else if next == key
@@ -6245,29 +6292,43 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 && rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth))
         {
             super::simp::trie::lazy::seal(rt)?;
+            if pure && !lean_rt::obj::global_has_impure() {
+                realize::certify_pure_root(rt, state.borrow());
+                realize::certify_pure_root(rt, scoped.borrow());
+            }
             let saved = (State::from(state.clone()), State::from(scoped.clone()));
             rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").states.insert(next, saved);
         }
     }
     if !do_finalize {
-        return Ok(State::from(Obj::scalar(0)));
+        return Ok((State::from(Obj::scalar(0)), pure));
     }
     // Pass owned `(state, scoped)` directly into `finalize` (exclusive in lanes so `finalize` can update in place
     // without retaining the unfinalized accumulator).
     super::simp::trie::lazy::seal(rt)?;
     let finalize = descr.ref_handle().field(5).to_owned();
     let active = template.ref_handle().field(0).field(0).field(1).to_owned();
-    let finalized = rt.apply_obj(finalize, [state])?;
-    let mut stack = Obj::ctor(0, [finalized, active], 1);
+    let finalized: Obj = rt.apply_obj(finalize, [state])?;
+    if pure && (lean_rt::obj::impure_epoch() != epoch || lean_rt::obj::global_has_impure()) {
+        pure = false;
+    }
+    let mut stack = Obj::ctor(0, [finalized.clone(), active], 1);
     stack.set_scalar_field::<u8>(2, 0, 1);
-    let state = State::from(Obj::ctor(0, [Obj::ctor(1, [stack, Obj::scalar(0)], 0), scoped, Obj::scalar(0)], 0));
+    let state_stack = Obj::ctor(1, [stack.clone(), Obj::scalar(0)], 0);
+    let state = State::from(Obj::ctor(0, [state_stack.clone(), scoped.clone(), Obj::scalar(0)], 0));
+    if pure {
+        realize::certify_pure_root(rt, finalized.borrow());
+        realize::certify_pure_root(rt, stack.borrow());
+        realize::certify_pure_root(rt, state_stack.borrow());
+        realize::certify_pure_root(rt, scoped.borrow());
+    }
     if in_lane {
         rt.host.exts.lane_scoped_finalized.insert((i, key), state.clone());
     } else {
         rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").finalized.insert(key, state.clone());
     }
     rt.host.exts.dependency_state_insert((target, i), state.clone());
-    Ok(state)
+    Ok((state, pure))
 }
 
 /// The state extension `ext` has in the environment, as Lean's import makes it: for a persistent extension
@@ -6330,17 +6391,28 @@ fn source_map_dep_state<C: Core>(
             rt.host.exts.source_map_states.insert((i, 0), pub_base.clone());
             pub_base
         } else {
-            rt.host.exts.lane_source_map_states.insert((i, 0), base.clone());
-            base
+            let pub_base = State::from(realize::imported_state(rt, base.ref_handle(), Ref::scalar(0))?);
+            rt.host.exts.lane_source_map_states.insert((i, 0), pub_base.clone());
+            pub_base
         }
     };
     let add_entry = p.field(3).to_owned();
+    let mut pure = !lean_rt::obj::global_has_impure()
+        && realize::is_certified(rt, st.ref_handle())
+        && (pending.is_empty() || realize::is_immutable_graph(rt, add_entry.borrow()));
+    let epoch = lean_rt::obj::impure_epoch();
     for next in pending.into_iter().rev() {
         let (_, entries, _) = rt.host.exts.entry_source(next);
+        if pure && !realize::is_certified(rt, entries) {
+            pure = false;
+        }
         for k in 0..entries.array_size() {
             let e = entries.array_get(k).to_owned();
             let out: Obj = rt.apply_obj(add_entry.clone(), [st.into_obj(), e])?;
             st = State::from(out);
+        }
+        if pure && lean_rt::obj::impure_epoch() != epoch {
+            pure = false;
         }
         if !in_lane && next == key {
             st.ref_handle().lasting();
@@ -6349,6 +6421,9 @@ fn source_map_dep_state<C: Core>(
             rt.host.exts.source_map_states.insert((i, next), published.clone());
             st = published;
         } else if in_lane && next == key {
+            if pure && !lean_rt::obj::global_has_impure() {
+                realize::certify_pure_root(rt, st.ref_handle());
+            }
             rt.host.exts.lane_source_map_states.insert((i, next), st.clone());
         }
     }
@@ -6365,13 +6440,13 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
         let module = rt.elab().module;
         let entries = header_entries(rt, module, &name, |main| main)?;
         let payload = imported_extension_state(rt, ext, entries)?;
-        return Ok(ImportState { entries: None, payload, scoped_layer: None });
+        return Ok(ImportState { entries: None, payload, scoped_layer: None, previous: None, pure: false });
     }
     let Some(p) = p else {
         rt.host.exts.initial.insert(i);
         let out = rt.apply_obj(ext.field(1).to_owned(), [Obj::scalar(0)])?;
         let payload = State::from(est_value_obj(rt, out, "the initial state of an environment extension")?);
-        return Ok(ImportState { entries: None, payload, scoped_layer: None });
+        return Ok(ImportState { entries: None, payload, scoped_layer: None, previous: None, pure: false });
     };
     let name = name_text(p.ref_handle().field(1));
     if rt.trace_frames {
@@ -6414,12 +6489,14 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
     let build = |_rt: &mut Rt<H<C>>| -> Vec<(ModuleId, Ref<'static>)> { project_entries.clone() };
     let from_entries = exported && !module_arrays_empty;
     let scoped_layer = scoped.as_ref().map(|_| if from_entries { rt.host.exts.scoped_entries_layer } else { rt.host.exts.scoped_dependency_layer });
-    let mut st = if let Some(descr) = &scoped {
+    let mut previous_state: Option<State> = None;
+    let (mut st, mut pure) = if let Some(descr) = &scoped {
         let target = scoped_layer.expect("scoped import layer");
         let empty = Persistent::empty_array().get();
-        scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.borrow(), target, true, |_, m, private| {
+        let (st, pure) = scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.borrow(), target, true, |_, m, private| {
             Ok(image_table.get(m, private).map_or(empty, Persistent::get))
-        })?.into_obj()
+        })?;
+        (st.into_obj(), pure)
     } else if !source_map {
         // An arbitrary extension can depend on order and on empty modules' indices. Its imported state
         // uses the same module sequence as its importedEntries and the environment header.
@@ -6431,7 +6508,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
             let st = est_value_obj(rt, out, &format!("the state of {name}"))?;
             rt.host.exts.imported_states.insert(key, State::from(st));
         }
-        rt.host.exts.imported_states[&key].clone().into_obj()
+        (rt.host.exts.imported_states[&key].clone().into_obj(), false)
     } else {
         if rt.host.exts.dependency_state_get(key).is_none() {
             let st = if super::file_build() {
@@ -6455,7 +6532,9 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
             pending.push(target);
             target = rt.host.exts.imports.node(target).0;
         }
-        let mut st = rt.host.exts.dependency_state_get((target, i)).expect("cached dependency state").into_obj();
+        let base_st = rt.host.exts.dependency_state_get((target, i)).expect("cached dependency state");
+        previous_state = Some(base_st.clone());
+        let mut st = base_st.into_obj();
         let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
         let final_layer = pending.first().copied();
         let add_entry = p.ref_handle().field(3).to_owned();
@@ -6471,21 +6550,35 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
                 (save, es)
             }).collect()
         };
+        let mut pure = !lean_rt::obj::global_has_impure()
+            && realize::is_certified(rt, st.borrow())
+            && (steps.is_empty() || realize::is_immutable_graph(rt, add_entry.borrow()));
+        let epoch = lean_rt::obj::impure_epoch();
         for (save_layer, es) in steps {
+            if pure && !realize::is_certified(rt, es) {
+                pure = false;
+            }
             for k in 0..es.array_size() {
                 st = rt.apply_obj(add_entry.clone(), [st, es.array_get(k).to_owned()])?;
             }
+            if pure && lean_rt::obj::impure_epoch() != epoch {
+                pure = false;
+            }
             if let Some(layer) = save_layer {
+                if pure && !lean_rt::obj::global_has_impure() {
+                    realize::certify_pure_root(rt, st.borrow());
+                }
                 rt.host.exts.dependency_state_insert((layer, i), State::from(st.clone()));
             }
         }
-        st
+        (st, pure && lean_rt::obj::impure_epoch() == epoch && !lean_rt::obj::global_has_impure())
     };
     // A declaration replay loads the current module's image, but its declarations are local to the
     // environment. Declaration extensions keep those entries in their state, rather than importedEntries.
     if !super::file_build() && replay_map {
         let current = rt.elab().m.st_ref().names.display(module);
         if let Some(&m) = rt.host.exts.module_indices.get(&current) {
+            pure = false;
             rt.host.exts.replay_local.insert(i);
             // An image's entries are persistent.
             let entries = visible_image_entries(rt, m, &image_table).unwrap_or_else(Persistent::empty_array).get();
@@ -6503,6 +6596,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
         }
     }
     if !super::file_build() && scoped.is_some() {
+        pure = false;
         // Import folds stay shared; grind's derived view must not retain the replay's hidden theorem.
         // Discard this view at the declaration boundary, even when this target has no grind rules.
         let ext_name = p.ref_handle().field(1).downcast::<lean::Name>().map_err(Trap)?;
@@ -6516,9 +6610,9 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
     let lean = State::from(lean_entries(rt, module, i, EntrySource::Declarations, &name, image_table.present(), |rt, m| Ok(visible_image_entries(rt, m, &image_table)), &build)?);
     if !rt.host.exts.ordered_entries[&(module.0, i, EntrySource::Declarations)].immutable {
         let whole = State::from(Obj::ctor(0, [lean.into_obj(), payload.into_obj()], 0));
-        return Ok(ImportState { entries: None, payload: whole, scoped_layer: None });
+        return Ok(ImportState { entries: None, payload: whole, scoped_layer: None, previous: None, pure: false });
     }
-    Ok(ImportState { entries: Some(lean), payload, scoped_layer })
+    Ok(ImportState { entries: Some(lean), payload, scoped_layer, previous: previous_state, pure })
 }
 
 /// See the entries of the modules of `view` from now on, each module's private ones when its flag is set (the
@@ -11003,7 +11097,7 @@ mod import_tests {
                 for (target, arrays) in [(first, vec![a]), (second, vec![a, b]), (alternate, vec![a]),
                     (after_gap, vec![a, b]), (reverse, vec![b, a])] {
                     rt.host.exts.dependency_layer = target;
-                    let got = scoped_state(rt, p, descr.ref_handle(), ctx, target, true, image).unwrap();
+                    let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx, target, true, image).unwrap();
                     if target == first { first_state = Some(got.clone()); }
                     if target == alternate { assert_eq!(Some(got.addr()), first_state.as_ref().map(|s| s.addr())); }
                     let expected = reference(rt, &arrays, "reference import");
@@ -11020,7 +11114,7 @@ mod import_tests {
                 for (target, count, extra) in [(prefixes[128], 128, false), (prefixes[103], 103, false), (branch, 99, true)] {
                     let mut arrays: Vec<_> = (0..count).map(|k| if k % 2 == 0 { a } else { b }).collect();
                     if extra { arrays.push(a); }
-                    let got = scoped_state(rt, p, descr.ref_handle(), ctx, target, true, image).unwrap();
+                    let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx, target, true, image).unwrap();
                     let expected = reference(rt, &arrays, "reference long import");
                     assert!(same(got.ref_handle(), expected.borrow()));
                 }
@@ -11030,14 +11124,14 @@ mod import_tests {
                 let module = rt.host.exts.intern_module("ImportTest.project");
                 rt.host.exts.module_entries.insert(module, [Box::from([(ext_id, b)]), Box::from([]), Box::from([])]);
                 let project = rt.host.exts.imports.extend(second, ImportSource::Entries(module, false));
-                let got = scoped_state(rt, p, descr.ref_handle(), ctx, project, true, image).unwrap();
+                let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx, project, true, image).unwrap();
                 let dependency = rt.host.exts.dependency_states[&(second, i)].addr();
                 let expected = reference(rt, &[a, b, b], "reference project import");
                 rt.host.exts.forget_project_imports();
                 assert_eq!(rt.host.exts.dependency_states[&(second, i)].addr(), dependency);
                 assert!(!rt.host.exts.dependency_states.contains_key(&(project, i)));
                 assert!(same(got.ref_handle(), expected.borrow()));
-                let rebuilt = scoped_state(rt, p, descr.ref_handle(), ctx, project, true, image).unwrap();
+                let (rebuilt, _) = scoped_state(rt, p, descr.ref_handle(), ctx, project, true, image).unwrap();
                 assert!(same(rebuilt.ref_handle(), expected.borrow()));
             }
             rt.host.set_test_elab(std::ptr::null_mut());

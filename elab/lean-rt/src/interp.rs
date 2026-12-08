@@ -595,6 +595,8 @@ pub trait Host: Sized {
     /// taken from it, which may since have been freed (a scalar when there is neither). A host reads `previous` only
     /// once it has certified it itself: its address alone vouches for nothing.
     fn retain_cell_value(_: &mut Rt<Self>, value: Ref<'_>, _previous: usize) -> R<Obj> { Ok(value.to_owned()) }
+    /// Whether an already-persistent global constant is pure-immutable (no Promise, unstable Task, or host version handle).
+    fn check_global_constant(_: &mut Rt<Self>, _value: Ref<'_>) -> bool { true }
     fn ext_tag(rt: &mut Rt<Self>, o: Ref<'_>) -> R<usize>;
     /// Field `i` of an external object, as a value the object keeps alive.
     fn ext_proj<'a>(rt: &mut Rt<Self>, o: Ref<'a>, i: usize) -> R<Ref<'a>>;
@@ -2059,6 +2061,7 @@ impl<H: Host> Rt<H> {
         if self.uninitialized.contains_key(&f) {
             return trap(format!("cannot evaluate `[init]` declaration '{}' in the same module", self.fns[f as usize].name.to_string()));
         }
+        let impure_before = crate::obj::impure_epoch();
         let mut v = if let Some(&init) = self.inits.get(&f) {
             self.initializing += 1;
             let r = self.call(init, &[bx(0) as u64]);
@@ -2091,6 +2094,10 @@ impl<H: Host> Rt<H> {
                 obj
             };
             obj.mark_persistent();
+            let touched_impure = crate::obj::impure_epoch() != impure_before;
+            if touched_impure && !crate::obj::global_has_impure() && !H::check_global_constant(self, obj.borrow()) {
+                crate::obj::mark_global_impure();
+            }
             shared = obj.borrow().is_mt();
             v = obj.into_raw() as u64;
         }
