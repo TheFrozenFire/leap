@@ -21,13 +21,10 @@ pub fn int_big(o: Ref<'_>) -> BigInt {
     if o.is_scalar() { BigInt::from(o.unbox() as u32 as i32) } else { o.big_number().expect("an Int") }
 }
 pub fn mk_nat(v: BigInt) -> O {
-    match v.to_u64() {
-        Some(x) if x <= MAX_SMALL_NAT => bx(x as usize),
-        _ => alloc_mpz(v),
-    }
+    Obj::<Nat>::of_big(v).into_raw()
 }
 pub fn mk_nat_u64(x: u64) -> O {
-    if x <= MAX_SMALL_NAT { bx(x as usize) } else { alloc_mpz(BigInt::from(x)) }
+    Obj::<Nat>::of_u64(x).into_raw()
 }
 pub fn mk_int(v: BigInt) -> O {
     Obj::<Int>::of_int(v).into_raw()

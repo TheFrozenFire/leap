@@ -9,7 +9,7 @@ use super::artifacts::Artifacts;
 use super::checkpoint;
 use super::deps::DependencySet;
 use super::driver::{
-    self, CommandParser, Cx, SET_DATA, SET_PARTIAL_AXIOMS, Stages, apply_parser_effects,
+    self, CommandParser, Cx, Lent, SET_DATA, SET_PARTIAL_AXIOMS, Stages, apply_parser_effects,
     deps_snapshot_with_progress, enter_module, install_dependencies, lean_exception, message,
     prepare_dependencies, submit_declarations, visible_renames,
 };
@@ -139,7 +139,7 @@ impl ParsedHeaderKey {
 /// Long-lived incremental elaboration session inside one `lsp-worker` process.
 pub(crate) struct LspSession {
     cx: Cx,
-    fe: Frontend,
+    fe: Lent<Frontend>,
     aliases: Rc<FxHashMap<Name, AliasInfo>>,
     native_module: crate::kernel::worker::NativeModule,
     consts: Vec<crate::env::Const>,
@@ -657,7 +657,7 @@ impl LspBase {
 
         let mut cx = Cx {
             e,
-            ps,
+            ps: Lent::new(ps),
             parser_boot: None,
             export: pexport,
             unloaded: None,
@@ -1088,7 +1088,7 @@ impl LspSession {
 
         Ok(LspSession {
             cx,
-            fe,
+            fe: Lent::new(fe),
             aliases,
             native_module,
             consts: Vec::new(),
@@ -1224,7 +1224,7 @@ impl LspSession {
                 new_fe.scopes.clone_from(&self.fe.scopes);
                 new_fe.delimits_local.clone_from(&self.fe.delimits_local);
                 new_fe.imports.clone_from(&self.fe.imports);
-                self.fe = new_fe;
+                *self.fe = new_fe;
                 self.header_end = new_header_end;
                 self.snapshots[0].raw_end = new_header_end;
                 self.snapshots[0].token_end = new_header_end;
@@ -1364,9 +1364,9 @@ impl LspSession {
                     src: text_rc.clone(),
                 });
                 self.cx.e.parser_frontend = Some(Box::new(CommandParser::new(
-                    &mut self.fe,
-                    &mut self.cx.ps,
-                    &mut self.parser_entries,
+                    self.fe.take(),
+                    self.cx.ps.take(),
+                    std::mem::take(&mut self.parser_entries),
                     None,
                     self.aliases.clone(),
                     text_rc.clone(),
@@ -1374,7 +1374,12 @@ impl LspSession {
                 self.cx.e.info_readers += 1;
                 let r = self.cx.e.run_handler_command(cmd, hscope);
                 self.cx.e.info_readers -= 1;
-                self.cx.e.parser_frontend = None;
+                let (fe_back, ps_back, entries_back) = self.cx.e.parser_frontend.take()
+                    .expect("command parser")
+                    .into_any().downcast::<CommandParser>().expect("command parser").into_parts();
+                self.fe.put(fe_back);
+                self.cx.ps.put(ps_back);
+                self.parser_entries = entries_back;
                 if is_cancelled() {
                     break;
                 }
