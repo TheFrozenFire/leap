@@ -2475,7 +2475,7 @@ mod tests {
             // Regression: `add_import_closure` must use the boxed consuming entry point (`._boxed`)
             // so `addConstImportData`'s closure application does not leak `Core.Context`/`Meta.Context`/refs.
             let act = add_import_closure(rt).expect("addImport closure");
-            let fn_id = act.borrow().closure_fn() as u32;
+            let fn_id = act.borrow().closure().expect("closure").fun_id();
             let fn_name = rt.name_of(fn_id);
             assert!(
                 fn_name.ends_with("._boxed"),
