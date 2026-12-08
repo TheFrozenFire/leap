@@ -230,6 +230,10 @@ impl<'a> Exact<'a> {
         self.rest = self.rest.strip_prefix(s)?;
         Some(())
     }
+    #[inline(always)]
+    pub(crate) fn advance(&mut self, n: usize) {
+        self.rest = &self.rest[n..];
+    }
     /// A natural number of at most 19 digits, without leading zeros.
     #[inline(always)]
     pub(crate) fn natural(&mut self) -> Option<u64> {

@@ -446,15 +446,15 @@ enum FastStep {
 
 /// Incremental canonical decimal ASCII buffer for the next expected dense expression
 /// index (`self.exprs.len()`), with a trailing `}` at `buf[20]` so `app`/`forallE`
-/// match `<id>}` in one slice comparison without SWAR integer parsing.
+/// match `<id>}` inline via fixed-width word loads without SWAR integer parsing or `bcmp`.
 struct DecimalCounter {
-    buf: [u8; 21],
+    buf: [u8; 28],
     start: usize,
 }
 
 impl DecimalCounter {
     fn new(mut n: usize) -> Self {
-        let mut buf = [b'0'; 21];
+        let mut buf = [b'0'; 28];
         buf[20] = b'}';
         let mut start = 20;
         if n == 0 {
@@ -469,12 +469,40 @@ impl DecimalCounter {
         Self { buf, start }
     }
     #[inline(always)]
-    fn as_bytes(&self) -> &[u8] {
-        &self.buf[self.start..20]
+    fn match_bytes(&self, c: &mut Exact<'_>, end: usize) -> Option<()> {
+        let len = end - self.start;
+        let rest = c.remaining();
+        if rest.len() >= 16 && len <= 16 {
+            let exp_slice = &self.buf[self.start..end];
+            if len >= 8 {
+                let lo = u64::from_le_bytes(rest[..8].try_into().unwrap())
+                    ^ u64::from_le_bytes(exp_slice[..8].try_into().unwrap());
+                let hi = u64::from_le_bytes(rest[len - 8..len].try_into().unwrap())
+                    ^ u64::from_le_bytes(exp_slice[len - 8..len].try_into().unwrap());
+                if (lo | hi) == 0 {
+                    c.advance(len);
+                    return Some(());
+                }
+                return None;
+            }
+            let mask = !0u64 >> (64 - 8 * len);
+            let exp = u64::from_le_bytes(self.buf[self.start..self.start + 8].try_into().unwrap());
+            let got = u64::from_le_bytes(rest[..8].try_into().unwrap());
+            if ((got ^ exp) & mask) == 0 {
+                c.advance(len);
+                return Some(());
+            }
+            return None;
+        }
+        c.literal(&self.buf[self.start..end])
     }
     #[inline(always)]
-    fn as_bytes_with_brace(&self) -> &[u8] {
-        &self.buf[self.start..21]
+    fn match_digits(&self, c: &mut Exact<'_>) -> Option<()> {
+        self.match_bytes(c, 20)
+    }
+    #[inline(always)]
+    fn match_with_brace(&self, c: &mut Exact<'_>) -> Option<()> {
+        self.match_bytes(c, 21)
     }
     #[inline(always)]
     fn bump(&mut self) {
@@ -1011,7 +1039,7 @@ impl Input {
                 if c.literal(b"},\"ie\":").is_none() {
                     return FastStep::Reject;
                 }
-                if c.literal(next_ie.as_bytes_with_brace()).is_none() {
+                if next_ie.match_with_brace(c).is_none() {
                     return FastStep::Reject;
                 }
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
@@ -1034,7 +1062,7 @@ impl Input {
                 if c.literal(b",\"ie\":").is_none() {
                     return FastStep::Reject;
                 }
-                if c.literal(next_ie.as_bytes_with_brace()).is_none() {
+                if next_ie.match_with_brace(c).is_none() {
                     return FastStep::Reject;
                 }
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
@@ -1049,7 +1077,7 @@ impl Input {
                 if c.literal(b"{\"ie\":").is_none() {
                     return FastStep::TryOther;
                 }
-                if c.literal(next_ie.as_bytes()).is_none() {
+                if next_ie.match_digits(c).is_none() {
                     return FastStep::Reject;
                 }
                 if c.peek(2) != Some(b'l') || c.peek(3) != Some(b'a') {
