@@ -3736,7 +3736,7 @@ mod tests {
         let (t, store, r) = check_one(t, &input.env, store, job, base, &mut unlimited());
         r.unwrap();
         assert_eq!(t.checkpoint(), base);
-        assert_eq!(store.size(), Store::default().size());
+        assert_eq!(store.live_size(), Store::default().live_size());
         drop(t);
         input.t.retire(above_base);
     }
