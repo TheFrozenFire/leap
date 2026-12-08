@@ -463,21 +463,14 @@ pub enum Op {
 pub struct Prog {
     pub ops: Vec<Op>,
     pub args: Vec<u32>,
-    /// Absolute operation addresses for case alternatives; zero denotes a missing alternative.
-    pub tables: Vec<usize>,
+    /// Operation indices into `ops` for case alternatives; [`NONE`] denotes a missing alternative.
+    pub tables: Vec<u32>,
     /// The frame size: one more than the largest variable index, and the variable of erased arguments.
     pub nvars: u32,
     /// The number of parameters, which are the first variables, in order.
     pub np: u32,
     /// Whether an argument is erased: the frame's last variable then holds the box of 0.
     pub erased: bool,
-}
-
-/// Resolve case alternatives after emitting every operation. Moving the program preserves its vector's allocation.
-pub fn case_targets(ops: &[Op], targets: impl IntoIterator<Item = u32>) -> Vec<usize> {
-    targets.into_iter().map(|i| {
-        if i == NONE { 0 } else { &ops[i as usize] as *const Op as usize }
-    }).collect()
 }
 
 struct Fl<'a> {
@@ -827,7 +820,7 @@ pub fn flatten(f: u32, mut code: Code, bi: &dyn Fn(u32) -> Option<Bi>) -> Prog {
     let code = &code;
     let mut fl = Fl { f, bi, code, p: Prog { ops: Vec::new(), args: Vec::new(), tables: Vec::new(), nvars: code.nvars + 2, np: code.params.len() as u32, erased: false }, tables: Vec::new(), jp_at: vec![NONE; code.jps.len()] };
     fl.block(&code.body);
-    fl.p.tables = case_targets(&fl.p.ops, fl.tables);
+    fl.p.tables = fl.tables;
     fl.p
 }
 

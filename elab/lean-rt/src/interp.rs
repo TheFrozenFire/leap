@@ -2604,18 +2604,18 @@ impl<H: Host> Rt<H> {
                         Some(h) => h.tag as usize,
                     };
                     let e = if tg < len as usize { table_at!(t as usize + tg) } else { table_at!((t + len) as usize) };
-                    if e == 0 {
+                    if e == NONE {
                         return trap(format!("no alternative for tag {tg} of x_{y} = {:x} in {}", r.addr(), self.name_of(self.current())));
                     }
-                    pc = e as *const Op;
+                    jump!(e);
                 }
                 Op::CaseU { y, t, len } => {
                     let tg = fval!(y) as usize;
                     let e = if tg < len as usize { table_at!(t as usize + tg) } else { table_at!((t + len) as usize) };
-                    if e == 0 {
+                    if e == NONE {
                         return trap(format!("no alternative for tag {tg} of x_{y} = {tg:x} in {}", self.name_of(self.current())));
                     }
-                    pc = e as *const Op;
+                    jump!(e);
                 }
                 Op::Ret { y } => {
                     return_value!(fval!(y));
@@ -2733,9 +2733,9 @@ impl<H: Host> Rt<H> {
                         }
                     };
                     wr!(x, value);
-                    let next = if value <= 1 { table_at!(t as usize + value as usize) } else { 0 };
-                    if next == 0 { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
-                    pc = next as *const Op;
+                    let next = if value <= 1 { table_at!(t as usize + value as usize) } else { NONE };
+                    if next == NONE { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
+                    jump!(next);
                 }
                 Op::TailSelf { a, n } => {
                     for pair in sl!(a, 2 * n).chunks_exact(2) {
@@ -4450,7 +4450,7 @@ mod tests {
                 Op::Fap { x: 0, f: leaf, a: 0, n: 1 },
                 Op::Ret { y: 0 },
             ], args: vec![0, 1], tables: vec![], nvars: 4, np: 2, erased: false };
-            program.tables = case_targets(&program.ops, [5, 1]);
+            program.tables = vec![5, 1];
             let p = Box::leak(Box::new(program));
             rt.fns[f as usize].code = Some(p);
             rt.entry[f as usize] = Entry::Ir(p);
@@ -4596,7 +4596,7 @@ mod tests {
             ], vec![0]);
             let old = rt.fns[f as usize].code.unwrap();
             let mut program = Prog { tables: vec![], ops: old.ops.clone(), args: old.args.clone(), nvars: old.nvars, np: old.np, erased: old.erased };
-            program.tables = case_targets(&program.ops, [5, 1]);
+            program.tables = vec![5, 1];
             let p = Box::leak(Box::new(program));
             rt.fns[f as usize].code = Some(p);
             rt.entry[f as usize] = Entry::Ir(p);
