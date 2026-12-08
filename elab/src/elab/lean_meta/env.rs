@@ -1099,6 +1099,10 @@ pub struct Exts {
     /// The shared static closure `ofOLeanEntry := fun _ a => return a` of `registerSimpleScopedEnvExtension`,
     /// self-verified at registration time so `scoped_state` skips identity `rt.apply` round-trips.
     simple_scoped_decode: Option<usize>,
+    /// Verified static `addEntry` closure addresses for `mkSimpExt` and `instanceExtension`, allowing
+    /// `scoped_state` to invoke their native Rust fast paths directly without interpreter dispatch.
+    simp_add_fn: Option<usize>,
+    inst_add_fn: Option<usize>,
     /// Persistent extension indices verified to export empty arrays when the module has not modified them.
     unmodified_export_empty: rustc_hash::FxHashSet<usize>,
     warmed_unmodified_pexts: usize,
@@ -4490,10 +4494,13 @@ fn module_idx_of<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>, c: Name) 
     // A constant: the position of the first of the module's imports, in its import order, that holds it
     // (`finalizeImport`'s `const2ModIdx.insertIfNew` over the imports' constants), which for a constant several
     // imports realized independently need not be the module that declared it first in the build.
-    if rt.elab().m.module_of(c).is_some() {
+    if let Some(owner) = rt.elab().m.module_of(c) {
         let holders = rt.elab().m.module_holders(c);
         let positions = &rt.host.exts.headers[&module.0].by_native_module;
         if let Some(p) = holders.iter().filter_map(|m| positions.get(m).copied()).min() { return Ok(Some(p)); }
+        if owner == module && holders.iter().all(|&m| m == module) {
+            return Ok(None);
+        }
     }
     // A name no import whose data the module loads has: the module whose IR declares it (`extraConstNames`), an
     // auxiliary declaration of the compiler, or a declaration of an import loaded for its IR only, whose IR data names
@@ -4573,10 +4580,9 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>) -> Optio
     }
     let owner_ids: Vec<ModuleId> = rt.host.exts.ir_owners.get(key)?.as_slice().to_vec();
     let mut candidates: Vec<(ModuleId, usize)> = Vec::with_capacity(owner_ids.len());
+    let build_pos = &rt.host.exts.headers[&module.0].build_pos;
     for id in owner_ids {
-        let m = rt.host.exts.module_name(id).to_string();
-        let native = crate::meta::discr::parse_name(&mut rt.elab().m.st().names, &m);
-        if let Some(&idx) = rt.host.exts.headers[&module.0].by_native_module.get(&native) {
+        if let Some(&idx) = build_pos.get(&id) {
             candidates.push((id, idx));
         }
     }
@@ -6231,8 +6237,10 @@ fn ensure_scoped_descrs<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
                 let ext_name = lean_rt::name::to_string(ext_name);
                 if ext_name == "Lean.Meta.instanceExtension" {
                     inst_decode = Some(descr.field(2).addr());
+                    rt.host.exts.inst_add_fn = Some(descr.field(4).addr());
                 } else if ext_name == "Lean.Meta.simpExtension" {
                     simp_decode = Some(descr.field(2).addr());
+                    rt.host.exts.simp_add_fn = Some(descr.field(4).addr());
                 }
             }
             descrs.insert(ext_idx(ext.field(0)), (State::of(descr), State::of(scoped)));
@@ -6372,13 +6380,39 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     let (descr, template, insert) = (imports.descr.clone(), imports.template.clone(), imports.insert);
     let decode = descr.ref_handle().field(2).to_owned();
     let add = descr.ref_handle().field(4).to_owned();
+    let add_addr = add.borrow().addr();
     let simple_decode = rt.host.exts.simple_scoped_decode == Some(decode.borrow().addr());
+    let direct_simp = simple_decode && rt.host.exts.simp_add_fn == Some(add_addr);
+    let direct_inst = simple_decode && rt.host.exts.inst_add_fn == Some(add_addr);
     for next in pending.into_iter().rev() {
         let (_, entries, depth) = rt.host.exts.entry_source(next);
         for k in 0..entries.array_size() {
             let entry = entries.array_get(k);
             let global = entry.obj_tag() == 0;
             let alpha = entry.field(if global { 0 } else { 1 });
+            if global && direct_simp {
+                if state.borrow().downcast::<lean::MetaSimpTheorems>().is_ok()
+                    && let Ok(ent_t) = alpha.downcast::<lean::MetaSimpEntry>()
+                {
+                    let st_obj = state.downcast::<lean::MetaSimpTheorems>().expect("verified MetaSimpTheorems");
+                    rt.host.exts.lazy_tries.folding = true;
+                    let added = super::simp::trie::map::add_simp_entry_ref(rt, st_obj, ent_t);
+                    rt.host.exts.lazy_tries.folding = false;
+                    state = added?.erase();
+                    continue;
+                }
+            } else if global && direct_inst {
+                if state.borrow().downcast::<lean::MetaInstances>().is_ok()
+                    && let Ok(ent_t) = alpha.downcast::<lean::MetaInstanceEntry>()
+                {
+                    let st_obj = state.downcast::<lean::MetaInstances>().expect("verified MetaInstances");
+                    rt.host.exts.lazy_tries.folding = true;
+                    let added = super::simp::trie::map::add_instance_entry_ref(rt, st_obj, ent_t);
+                    rt.host.exts.lazy_tries.folding = false;
+                    state = added?.erase();
+                    continue;
+                }
+            }
             let beta = if simple_decode || (is_parser && alpha.obj_tag() < 3) {
                 alpha.to_owned()
             } else if is_parser
@@ -7874,8 +7908,11 @@ fn ensure_ir_for_name<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>, key: u128, only_mo
     while !cur.is_scalar() {
         if let Some(native) = super::syntax::known_native_name(&mut rt.host, cur) {
             if let Some(owner_mod) = rt.elab().m.module_of(native) {
-                let owner_name = rt.elab().m.st_ref().names.display(owner_mod);
-                if let Some(&id) = rt.host.exts.module_names.ids.get(owner_name.as_str())
+                let mod_id = rt.host.exts.module_id_by_name.get(&owner_mod).copied().or_else(|| {
+                    let owner_name = rt.elab().m.st_ref().names.display(owner_mod);
+                    rt.host.exts.module_names.ids.get(owner_name.as_str()).copied()
+                });
+                if let Some(id) = mod_id
                     && rt.host.exts.pending_module_ir_unknown.contains(&id)
                     && !rt.host.exts.resolved_ir_unknown.contains(&id)
                 {
@@ -7891,15 +7928,9 @@ fn ensure_ir_for_name<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>, key: u128, only_mo
     // Fallback: map remaining unknown pending IR modules (scoped to `only_module`'s imports when known).
     let to_load: Vec<ModuleId> = match only_module.and_then(|m| rt.host.exts.headers.get(&m.0)) {
         Some(header) => {
-            let names: Vec<Name> = header.by_native_module.keys().copied().collect();
-            names.into_iter()
-                .filter_map(|m| {
-                    let text = rt.elab().m.st_ref().names.display(m);
-                    let id = rt.host.exts.module_names.ids.get(text.as_str()).copied()?;
-                    (rt.host.exts.pending_module_ir_unknown.contains(&id)
-                        && !rt.host.exts.resolved_ir_unknown.contains(&id))
-                        .then_some(id)
-                })
+            header.build_pos.keys().copied()
+                .filter(|id| rt.host.exts.pending_module_ir_unknown.contains(id)
+                    && !rt.host.exts.resolved_ir_unknown.contains(id))
                 .collect()
         }
         None => rt.host.exts.pending_module_ir_unknown.iter()
