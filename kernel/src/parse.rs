@@ -913,7 +913,7 @@ impl Input {
     /// the block loop runs without spills.
     #[inline(always)]
     fn fast_compound(&mut self, c: &mut Exact<'_>) -> FastStep {
-        let (node, a, b, id, more) = match c.peek(2) {
+        match c.peek(2) {
             Some(b'a') => {
                 if c.literal(b"{\"app\":{\"arg\":").is_none() {
                     return FastStep::Reject;
@@ -933,7 +933,15 @@ impl Input {
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
                 let Some(a) = self.exprs.next(raw_a) else { return FastStep::Reject; };
                 let Some(f) = self.exprs.next(raw_f) else { return FastStep::Reject; };
-                (Node::App(f, a), f, a, id, more)
+                if self.exprs.fresh(id).is_none() {
+                    return FastStep::Reject;
+                }
+                let e = self.t.import_compound(Node::App(f, a));
+                if self.recording_deps {
+                    self.stream_memo.propagate_pair(e, f, a);
+                }
+                self.exprs.push_fresh(e);
+                FastStep::Committed(more)
             }
             Some(b'f') => {
                 if c.literal(b"{\"forallE\":{\"binderInfo\":").is_none()
@@ -950,7 +958,15 @@ impl Input {
                     return FastStep::Reject;
                 }
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
-                (Node::Pi(d, b), d, b, id, more)
+                if self.exprs.fresh(id).is_none() {
+                    return FastStep::Reject;
+                }
+                let e = self.t.import_compound(Node::Pi(d, b));
+                if self.recording_deps {
+                    self.stream_memo.propagate_pair(e, d, b);
+                }
+                self.exprs.push_fresh(e);
+                FastStep::Committed(more)
             }
             Some(b'i') if c.peek(3) == Some(b'e') => {
                 if c.literal(b"{\"ie\":").is_none() {
@@ -968,19 +984,18 @@ impl Input {
                     return FastStep::Reject;
                 }
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
-                (Node::Lam(d, b), d, b, id, more)
+                if self.exprs.fresh(id).is_none() {
+                    return FastStep::Reject;
+                }
+                let e = self.t.import_compound(Node::Lam(d, b));
+                if self.recording_deps {
+                    self.stream_memo.propagate_pair(e, d, b);
+                }
+                self.exprs.push_fresh(e);
+                FastStep::Committed(more)
             }
-            _ => return FastStep::TryOther,
-        };
-        if self.exprs.fresh(id).is_none() {
-            return FastStep::Reject;
+            _ => FastStep::TryOther,
         }
-        let e = self.t.import_compound(node);
-        if self.recording_deps {
-            self.stream_memo.propagate_pair(e, a, b);
-        }
-        self.exprs.push_fresh(e);
-        FastStep::Committed(more)
     }
     /// Outlined fast path for the remaining ~5.5% of export lines (`in`,
     /// `const`, `letE`, `il`, `proj`, `sort`, `bvar`), returning the remaining
