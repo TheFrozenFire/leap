@@ -232,6 +232,42 @@ pub(crate) enum MaskTag {
     WideBound(usize),
 }
 
+/// Compact 8-byte copy of a [`PackedNode`]'s inline metadata fields, keeping all
+/// layout constants and bit positions private to `scope_backend`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PackedMeta {
+    u: u32,
+    flags: u8,
+    rng: u16,
+}
+
+impl PackedMeta {
+    #[inline(always)]
+    pub(crate) fn short_bound(self) -> u16 {
+        self.rng
+    }
+
+    #[inline(always)]
+    pub(crate) fn polymorphic(self) -> bool {
+        (self.flags & FLAG_POLY) != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn has_free(self) -> bool {
+        (self.flags >> FREE_SHIFT) != 0
+    }
+
+    /// Inline 31-bit variable mask when `rng < u16::MAX` and the mask fits inline.
+    #[inline(always)]
+    pub(crate) fn inline_mask(self) -> Option<u32> {
+        if (self.u & WIDE_BIT) == 0 {
+            Some(self.u)
+        } else {
+            None
+        }
+    }
+}
+
 /// 16-byte packed expression node + inline metadata.
 ///
 /// Payload layout by `kind`:
@@ -263,64 +299,70 @@ impl PackedNode {
     }
 
     #[inline(always)]
-    pub(crate) fn kind(self) -> PackedKind {
+    pub(crate) fn kind(&self) -> PackedKind {
         self.kind
+    }
+
+    /// Copy the 8-byte inline metadata word (`u`, `flags`, `rng`) without loading payload fields.
+    #[inline(always)]
+    pub(crate) fn meta(&self) -> PackedMeta {
+        PackedMeta { u: self.u, flags: self.flags, rng: self.rng }
     }
 
     /// Primary payload (`Bound`/`Free`/`Sort` index, `Const` name, `Let` type,
     /// `Proj` struct, or `Nat`/`Str` pool index).
     #[inline(always)]
-    pub(crate) fn unary(self) -> u32 {
+    pub(crate) fn unary(&self) -> u32 {
         self.a
     }
 
     /// Pair payload for `App`, `Lam`, and `Pi`.
     #[inline(always)]
-    pub(crate) fn binary(self) -> (u32, u32) {
+    pub(crate) fn binary(&self) -> (u32, u32) {
         (self.a, self.b)
     }
 
     /// Index into `Storage::extra` for `Let` and `Proj`.
     #[inline(always)]
-    pub(crate) fn extra_index(self) -> u32 {
+    pub(crate) fn extra_index(&self) -> u32 {
         self.b
     }
 
     /// Whether a `Const` node has an empty universe-argument list.
     #[inline(always)]
-    pub(crate) fn const_empty_levels(self) -> bool {
+    pub(crate) fn const_empty_levels(&self) -> bool {
         self.b == 0
     }
 
     /// Loose bound saturated at `u16::MAX`.
     #[inline(always)]
-    pub(crate) fn short_bound(self) -> u16 {
+    pub(crate) fn short_bound(&self) -> u16 {
         self.rng
     }
 
     #[inline(always)]
-    pub(crate) fn polymorphic(self) -> bool {
+    pub(crate) fn polymorphic(&self) -> bool {
         (self.flags & FLAG_POLY) != 0
     }
 
     #[inline(always)]
-    fn inline_free(self) -> u8 {
+    fn inline_free(&self) -> u8 {
         self.flags >> FREE_SHIFT
     }
 
     #[inline(always)]
-    pub(crate) fn is_free_saturated(self) -> bool {
+    pub(crate) fn is_free_saturated(&self) -> bool {
         self.inline_free() == FREE_SAT
     }
 
     #[inline(always)]
-    pub(crate) fn has_free(self) -> bool {
+    pub(crate) fn has_free(&self) -> bool {
         (self.flags >> FREE_SHIFT) != 0
     }
 
     /// Inline 31-bit variable mask when `rng < u16::MAX` and the mask fits inline.
     #[inline(always)]
-    pub(crate) fn inline_mask(self) -> Option<u32> {
+    pub(crate) fn inline_mask(&self) -> Option<u32> {
         if (self.u & WIDE_BIT) == 0 {
             Some(self.u)
         } else {
@@ -328,14 +370,14 @@ impl PackedNode {
         }
     }
 
-    /// Whether `rng < u16::MAX` and `mask == ALL_VARIABLES`.
+    /// Whether `rng < u16::MAX` and `mask == ALL_VARIABLES` (`U_ALL` is never used when `rng == u16::MAX`).
     #[inline(always)]
-    pub(crate) fn is_all_short(self) -> bool {
-        self.rng < u16::MAX && self.u == U_ALL
+    pub(crate) fn is_all_short(&self) -> bool {
+        self.u == U_ALL
     }
 
     #[inline(always)]
-    pub(crate) fn decode_const_levels(self) -> ConstLevelsTag {
+    pub(crate) fn decode_const_levels(&self) -> ConstLevelsTag {
         if self.b == 0 {
             ConstLevelsTag::Empty
         } else if (self.b & WIDE_BIT) != 0 {
@@ -346,7 +388,7 @@ impl PackedNode {
     }
 
     #[inline(always)]
-    pub(crate) fn decode_meta_tag(self) -> MaskTag {
+    pub(crate) fn decode_meta_tag(&self) -> MaskTag {
         if self.rng == u16::MAX {
             MaskTag::WideBound((self.u & !WIDE_BIT) as usize)
         } else if self.u == U_ALL {
@@ -360,7 +402,7 @@ impl PackedNode {
 
     /// Single canonical projection of a packed node into a [`NodeView`].
     #[inline(always)]
-    pub(crate) fn decode_view(self, extra_at: impl FnOnce(u32) -> [u32; 2]) -> NodeView {
+    pub(crate) fn decode_view(&self, extra_at: impl FnOnce(u32) -> [u32; 2]) -> NodeView {
         match self.kind {
             PackedKind::Bound => NodeView::Bound(self.a),
             PackedKind::Free => NodeView::Free(self.a),
@@ -675,7 +717,7 @@ pub(crate) fn make_node(shape: Shape) -> Option<Node> {
 
 impl Store for Storage {
     fn shape(&self, e: u32) -> Shape {
-        match self.view_packed(self.packed[e as usize]) {
+        match self.view_packed(&self.packed[e as usize]) {
             NodeView::Bound(i) => Shape::Bound(i),
             NodeView::App(a, b) => Shape::App(a, b),
             NodeView::Lam(a, b) => Shape::Bind(true, a, b),
@@ -686,7 +728,7 @@ impl Store for Storage {
         }
     }
     fn bound(&self, e: u32) -> u64 {
-        self.loose_from_packed(self.packed[e as usize])
+        self.loose_from_packed(&self.packed[e as usize])
     }
     fn argument_count(&self) -> usize {
         self.values.len()
@@ -819,7 +861,7 @@ impl Storage {
 
     /// Decode the exact loose-variable mask (or `ALL_VARIABLES`) of an already-fetched `PackedNode`.
     #[inline(always)]
-    pub(crate) fn mask_from_packed(&self, p: PackedNode) -> u64 {
+    pub(crate) fn mask_from_packed(&self, p: &PackedNode) -> u64 {
         match p.decode_meta_tag() {
             MaskTag::Inline(u) => u64::from(u),
             MaskTag::AllShort | MaskTag::WideBound(_) => ALL_VARIABLES,
@@ -827,9 +869,15 @@ impl Storage {
         }
     }
 
+    /// Decode the exact loose-variable mask (or `ALL_VARIABLES`) of stored node `e`.
+    #[inline(always)]
+    pub(crate) fn mask_at(&self, e: u32) -> u64 {
+        self.mask_from_packed(&self.packed[e as usize])
+    }
+
     /// Decode the exact loose bound of an already-fetched `PackedNode`.
     #[inline(always)]
-    pub(crate) fn loose_from_packed(&self, p: PackedNode) -> u64 {
+    pub(crate) fn loose_from_packed(&self, p: &PackedNode) -> u64 {
         match p.decode_meta_tag() {
             MaskTag::WideBound(idx) => self.wide_masks[idx],
             _ => u64::from(p.rng),
@@ -1099,7 +1147,7 @@ impl Storage {
 
     /// Decode `PackedNode` into a `NodeView`.
     #[inline(always)]
-    pub(crate) fn view_packed(&self, p: PackedNode) -> NodeView {
+    pub(crate) fn view_packed(&self, p: &PackedNode) -> NodeView {
         p.decode_view(|idx| self.extra[idx as usize])
     }
 
@@ -1210,13 +1258,13 @@ impl Storage {
     /// Allocation-free copy projection of the stored entry at `e`.
     #[inline(always)]
     pub(crate) fn view_node(&self, e: u32) -> NodeView {
-        self.view_packed(self.packed[e as usize])
+        self.view_packed(&self.packed[e as usize])
     }
 
     /// Checked allocation-free projection of the stored entry at `e`.
     #[inline]
     pub(crate) fn try_view_node(&self, e: u32) -> Option<NodeView> {
-        self.packed.try_get(e as usize).copied().map(|p| self.view_packed(p))
+        self.packed.try_get(e as usize).map(|p| self.view_packed(p))
     }
 
     /// Owned copy of the universe arguments of `Node::Const` at `e`.
@@ -2904,8 +2952,8 @@ mod tests {
                         assert_eq!(store.meta_at(id), expected, "meta mismatch for {n:?}");
                         assert_eq!(store.unpack(id), n);
                         assert_eq!(store.view_node(id), expected_view(&n));
-                        assert_eq!(store.mask_from_packed(*store.packed_ref(id)), expected.mask());
-                        assert_eq!(store.loose_from_packed(*store.packed_ref(id)), expected.loose());
+                        assert_eq!(store.mask_from_packed(store.packed_ref(id)), expected.mask());
+                        assert_eq!(store.loose_from_packed(store.packed_ref(id)), expected.loose());
                     }
                 }
             }

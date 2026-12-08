@@ -16,7 +16,7 @@
 //! are fully inferred and compared, and iota and quotient reduction on families
 //! that may be propositions check that the constructor application really
 //! inhabits the major premise.
-use crate::scope_backend::PackedKind;
+use crate::scope_backend::{PackedKind, PackedMeta};
 use crate::table::{Lossy, Probe, Table, pack};
 use crate::native::Op;
 use crate::{
@@ -981,8 +981,8 @@ pub(crate) struct Engine<'a> {
 /// terms and the environment keep the engine's lifetime `'a`.
 #[cold]
 #[inline(never)]
-fn mask_slow(t: &Terms, p: PackedNode) -> u64 {
-    t.scope.mask_from_packed(p)
+fn mask_slow(t: &Terms, e: Expr) -> u64 {
+    t.scope.mask_at(e)
 }
 
 #[derive(Clone, Copy)]
@@ -1239,13 +1239,13 @@ impl<'v, 'a> View<'v, 'a> {
     /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
     #[inline(always)]
     fn mask(self, e: Expr) -> u64 {
-        let p = *self.packed(e);
+        let p = self.packed(e);
         if let Some(m) = p.inline_mask() {
             u64::from(m)
         } else if p.is_all_short() {
             ALL_VARIABLES
         } else {
-            mask_slow(self.t, p)
+            mask_slow(self.t, e)
         }
     }
 
@@ -2525,29 +2525,30 @@ impl<'a> Engine<'a> {
     #[cfg(test)]
     #[inline]
     fn fast_key_env(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
-        let p = *self.view().packed(e);
-        self.fast_key_env_inline(env, e, p)
+        let meta = self.view().packed(e).meta();
+        self.fast_key_env_inline(env, e, meta)
     }
 
     #[inline(always)]
-    fn fast_key_env_inline(&mut self, env: EnvId, e: Expr, p: PackedNode) -> Result<EnvId> {
-        if p.short_bound() == 0 {
+    fn fast_key_env_inline(&mut self, env: EnvId, e: Expr, meta: PackedMeta) -> Result<EnvId> {
+        if meta.short_bound() == 0 {
             Ok(self.view().root_of(env))
-        } else if let Some(mask) = p.inline_mask() {
+        } else if let Some(mask) = meta.inline_mask() {
             self.masked_key(env, u64::from(mask))
         } else {
-            self.fast_key_env_slow(env, e, p)
+            self.fast_key_env_slow(env, e)
         }
     }
 
     #[cold]
     #[inline(never)]
-    fn fast_key_env_slow(&mut self, env: EnvId, e: Expr, p: PackedNode) -> Result<EnvId> {
-        let mask = self.t.scope.mask_from_packed(p);
+    fn fast_key_env_slow(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
+        let p = *self.view().packed(e);
+        let mask = self.t.scope.mask_from_packed(&p);
         if mask != ALL_VARIABLES {
             return self.masked_key(env, mask);
         }
-        let loose = self.t.scope.loose_from_packed(p);
+        let loose = self.t.scope.loose_from_packed(&p);
         let node = self.s.envs[env.0 as usize];
         if loose > u64::from(node.len) {
             return Err("loose bound variable".into());
@@ -2572,9 +2573,9 @@ impl<'a> Engine<'a> {
     fn eval_memo(&mut self, env: EnvId, e: Expr) -> Result<V> {
         #[cfg(debug_assertions)]
         debug_assert!((e as usize) < self.frozen_len);
-        let p = *self.view().packed(e);
-        if p.has_free() {
-            if p.short_bound() != 0 {
+        let meta = self.view().packed(e).meta();
+        if meta.has_free() {
+            if meta.short_bound() != 0 {
                 return self.guarded(|en| en.eval_compound(env, e));
             }
             let root = self.view().root_of(env);
@@ -2586,7 +2587,7 @@ impl<'a> Engine<'a> {
             self.local_eval.insert(key, v);
             return Ok(v);
         }
-        let key = self.fast_key_env_inline(env, e, p)?;
+        let key = self.fast_key_env_inline(env, e, meta)?;
         if key.0 >= self.first_trial_env {
             return self.scoped_eval(key, e);
         }
@@ -4467,7 +4468,7 @@ impl<'a> Engine<'a> {
     fn infer(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
         #[cfg(debug_assertions)]
         debug_assert!((e as usize) < self.frozen_len);
-        let p = *self.view().packed(e);
+        let p = self.view().packed(e);
         match p.kind() {
             PackedKind::Bound => {
                 let i = p.unary();
@@ -4528,9 +4529,10 @@ impl<'a> Engine<'a> {
             }
             PackedKind::Str => self.string_type(),
             _ => {
+                let meta = p.meta();
                 self.heartbeat()?;
-                let cacheable = !p.has_free();
-                let closed = p.short_bound() == 0;
+                let cacheable = !meta.has_free();
+                let closed = meta.short_bound() == 0;
                 if !cacheable && check && closed {
                     let root = self.view().root_of(env);
                     let key = pack(root.0, e);
@@ -4545,7 +4547,7 @@ impl<'a> Engine<'a> {
                 // Unsafe checks use their own scope, even for these terms.
                 let scope = if !check {
                     0
-                } else if !self.unsafe_ && closed && !p.polymorphic() {
+                } else if !self.unsafe_ && closed && !meta.polymorphic() {
                     ANY_SCOPE
                 } else {
                     self.scope
@@ -4553,7 +4555,7 @@ impl<'a> Engine<'a> {
                 if !cacheable {
                     return self.guarded(|en| en.infer_compound(check, env, e));
                 }
-                let key = self.fast_key_env_inline(env, e, p)?;
+                let key = self.fast_key_env_inline(env, e, meta)?;
                 if let Some((t, s)) = self.s.infer.get(pack(key.0, e))
                     && (!check || s == scope)
                 {
@@ -5735,12 +5737,15 @@ impl<'a> Engine<'a> {
     }
 
     fn check_telescope(&mut self, ty: Expr) -> Result<Level> {
-        let p = *self.view().packed(ty);
-        if p.kind() != PackedKind::Pi || p.has_free() {
+        let (kind, meta) = {
+            let p = self.view().packed(ty);
+            (p.kind(), p.meta())
+        };
+        if kind != PackedKind::Pi || meta.has_free() {
             let tt = self.infer(true, ROOT, ty)?;
             return self.sort_level(tt);
         }
-        let scope = if !self.unsafe_ && p.short_bound() == 0 && !p.polymorphic() {
+        let scope = if !self.unsafe_ && meta.short_bound() == 0 && !meta.polymorphic() {
             ANY_SCOPE
         } else {
             self.scope
