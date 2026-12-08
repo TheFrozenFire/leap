@@ -6,7 +6,7 @@ Fix `P : Pred`, `hprov : P.Provenance` ([provenance.md](provenance.md)), `b : Bl
 - `I := blockOf P b syn bev`, `ι := blockSig P b syn bev`, `p := b.types.length`, `r := syn.registry.length`,
 - `S (a : Fin r) : NestedState P.E I := NestedState.ofAux I a`.
 
-Fix an auxiliary entry `a : Fin r`, `st := S a`, `e := bev.entry a`, and a container constructor `c : Fin (e.J.nctors e.sort)`. Write `c_aux : Fin (ctorsOfT syn.outss (p + a.val)) := c.cast (bev.dims_aux_ctors a)`, `perm := (bev.entryDecor a).ctorPerm (.inl e.sort) c`, and `nOrd := (e.J.ctors e.sort c).nfields`. By `hprov` on `e.η` (which is distinct from the private seed by `P.ρ.seedPriv`), let `inst : Installed P e.η` be the installing step `(P₀, b_K, syn_K, rs_K, bev_K, ext)` of container `K`.
+Fix an auxiliary entry `a : Fin r`, `st := S a`, `e := bev.entry a`, and a container constructor `c : Fin (e.J.nctors e.sort)`. Write `c_aux : Fin (ctorsOfT syn.outss (p + a.val)) := c.cast (bev.dims_aux_ctors a)`, `perm := (bev.entryDecor a).ctorPerm (.inl e.sort) c`, and `nOrd := (e.J.ctors e.sort c).nfields`. Since `EntryReadsT` binds `P.ρ.coord (syn.registry[a].key.containerOcc) = some (.ind e.η e.sort)`, `P.ρ.seedPriv` gives `auxEntry_not_seed a : e.η.position ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map P.pre.sigs).position`; `hprov` then supplies `inst : Installed P e.η` (`P₀, b_K, syn_K, rs_K, bev_K, ext`).
 
 This file constructs `nestedCtorValid` (`NestedCtorValid S st c`, with the data field `recTargetIdx` of [metalean-rank.md](metalean-rank.md)) and records the exact key identity tying `recTargetIdx` to `famIdx`.
 
@@ -340,7 +340,7 @@ noncomputable def auxRecTargetIdx (r_f : Fin ((bev.entry a).J.ctors (bev.entry a
   match h : syn.exits (Fin.natAdd p a) c_aux (wrRec a c r_f) with
   | .recursive (.inr k') _ => k'
   | _ =>
-      let inst := Classical.choice (hprov (bev.entry a).η (bev.entry_not_seed a))
+      let inst := Classical.choice (hprov (bev.entry a).η (auxEntry_not_seed … a))
       (aux_recField_valid … r_f inst).choose   -- unreachable branch, eliminated by `h` vs `aux_recField_valid`
 
 theorem auxRecTargetMatch (r_f : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nrecFields) :
@@ -364,10 +364,10 @@ noncomputable def nestedCtorValid {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
   ordChild       := fun f his => (aux_ordChild … f his).choose
   targetNoHere   := fun i => aux_targetNoHere … i
   recTeleNoHere  := fun r_f j =>
-    let inst := Classical.choice (hprov (bev.entry a).η (bev.entry_not_seed a))
+    let inst := Classical.choice (hprov (bev.entry a).η (auxEntry_not_seed … a))
     (aux_recField_valid … r_f inst).choose_spec.choose_spec.2.2.2.1 j
   recIdxNoHere   := fun r_f i =>
-    let inst := Classical.choice (hprov (bev.entry a).η (bev.entry_not_seed a))
+    let inst := Classical.choice (hprov (bev.entry a).η (auxEntry_not_seed … a))
     (aux_recField_valid … r_f inst).choose_spec.choose_spec.2.2.2.2 i
   recTargetIdx   := auxRecTargetIdx …
   recTargetMatch := fun r_f => auxRecTargetMatch … r_f
