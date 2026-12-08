@@ -23,7 +23,7 @@ pub(crate) use blocking::Completion;
 
 use crate::interp::{Host, R, Rt, Trap, trap};
 use crate::obj::*;
-use crate::prims::sys::{cell, stored};
+use crate::prims::sys::stored;
 use crate::typed::Erased;
 use std::collections::VecDeque;
 use std::ffi::c_void;

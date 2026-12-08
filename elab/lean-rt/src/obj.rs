@@ -2889,9 +2889,10 @@ mod tests {
             let reader_ref = unsafe { PublishedObj::new(reference.clone()) };
             let start = Barrier::new(2);
             std::thread::scope(|threads| {
+                let start_ref = &start;
                 threads.spawn(move || {
                     let reader = reader_ref.into_obj();
-                    start.wait();
+                    start_ref.wait();
                     for _ in 0..200 {
                         let value = reader.borrow().read_ref_cell(false);
                         assert!(matches!(value.borrow().str(), "first" | "second" | "third"));
