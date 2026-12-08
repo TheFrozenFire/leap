@@ -132,6 +132,7 @@ impl Store {
     }
 
     #[inline]
+    #[inline(always)]
     pub fn mk(&mut self, e: E) -> Expr {
         self.ex.intern(&self.lv, Node::of(e))
     }
@@ -139,19 +140,23 @@ impl Store {
     pub fn proj(&mut self, structure: Name, index: u32, operand: Expr) -> Expr {
         self.mk(E::Proj(structure, ProjIndex::Small(index), operand))
     }
-    #[inline]
+    #[inline(always)]
     pub fn get(&self, e: Expr) -> E {
         self.ex.get(e)
     }
+    #[inline(always)]
     pub fn bvar(&mut self, i: u32) -> Expr {
         self.mk(E::BVar(i))
     }
+    #[inline(always)]
     pub fn fvar(&mut self, i: u32) -> Expr {
         self.mk(E::FVar(i))
     }
+    #[inline(always)]
     pub fn mvar(&mut self, i: u32) -> Expr {
         self.mk(E::MVar(i))
     }
+    #[inline(always)]
     pub fn sort(&mut self, l: Level) -> Expr {
         self.mk(E::Sort(l))
     }
@@ -824,19 +829,28 @@ impl Store {
         self.pool.give(cache);
         r
     }
+    #[inline(always)]
     fn ilp_go(&mut self, e: Expr, ps: &[Name], us: &[Level], cache: &mut TCache) -> Expr {
         if self.ex.flags(e) & F_LPARAM == 0 {
             return e;
         }
+        self.ilp_open(e, ps, us, cache)
+    }
+
+    #[inline(never)]
+    fn ilp_open(&mut self, e: Expr, ps: &[Name], us: &[Level], cache: &mut TCache) -> Expr {
         if let Some(r) = cache.get(e, 0) {
             return r;
         }
-        let r = match self.get(e) {
-            E::Sort(l) => {
+        let mut node = self.ex.node(e);
+        let r = match node.tag & 0xff {
+            3 => {
+                let l = Level(node.a);
                 let l2 = self.lv.instantiate(l, ps, us);
-                if l2 == l { e } else { self.sort(l2) }
+                if l2 == l { e } else { node.a = l2.0; self.ex.intern(&self.lv, node) }
             }
-            E::Const(n, ls) => {
+            4 => {
+                let ls = Levels(node.b);
                 let ls2 = match cache.lists.iter().find(|(a, _)| *a == ls.0) {
                     Some(&(_, b)) => Levels(b),
                     None => {
@@ -849,36 +863,31 @@ impl Store {
                         ls2
                     }
                 };
-                if ls2 == ls { e } else { self.cnst_l(n, ls2) }
+                if ls2 == ls { e } else { node.b = ls2.0; self.ex.intern(&self.lv, node) }
             }
-            E::App(f, a) => {
-                let f2 = self.ilp_go(f, ps, us, cache);
-                let a2 = self.ilp_go(a, ps, us, cache);
-                if f2 == f && a2 == a { e } else { self.app(f2, a2) }
+            T_APP => {
+                let f2 = self.ilp_go(Expr(node.a), ps, us, cache).0;
+                let a2 = self.ilp_go(Expr(node.b), ps, us, cache).0;
+                if f2 == node.a && a2 == node.b { e } else { node.a = f2; node.b = a2; node.c = 0; node.d = 0; self.ex.intern(&self.lv, node) }
             }
-            E::Lam(x, bi, t, b) => {
-                let t2 = self.ilp_go(t, ps, us, cache);
-                let b2 = self.ilp_go(b, ps, us, cache);
-                if t2 == t && b2 == b { e } else { self.lam(x, bi, t2, b2) }
+            T_LAM | T_PI => {
+                let t2 = self.ilp_go(Expr(node.b), ps, us, cache).0;
+                let b2 = self.ilp_go(Expr(node.c), ps, us, cache).0;
+                if t2 == node.b && b2 == node.c { e } else { node.b = t2; node.c = b2; self.ex.intern(&self.lv, node) }
             }
-            E::Pi(x, bi, t, b) => {
-                let t2 = self.ilp_go(t, ps, us, cache);
-                let b2 = self.ilp_go(b, ps, us, cache);
-                if t2 == t && b2 == b { e } else { self.pi(x, bi, t2, b2) }
+            T_LET => {
+                let t2 = self.ilp_go(Expr(node.b), ps, us, cache).0;
+                let v2 = self.ilp_go(Expr(node.c), ps, us, cache).0;
+                let b2 = self.ilp_go(Expr(node.d), ps, us, cache).0;
+                if t2 == node.b && v2 == node.c && b2 == node.d { e } else { node.b = t2; node.c = v2; node.d = b2; self.ex.intern(&self.lv, node) }
             }
-            E::Let(x, t, v, b, nd) => {
-                let t2 = self.ilp_go(t, ps, us, cache);
-                let v2 = self.ilp_go(v, ps, us, cache);
-                let b2 = self.ilp_go(b, ps, us, cache);
-                if t2 == t && v2 == v && b2 == b { e } else { self.mk(E::Let(x, t2, v2, b2, nd)) }
+            T_PROJ => {
+                let x2 = self.ilp_go(Expr(node.c), ps, us, cache).0;
+                if x2 == node.c { e } else { node.c = x2; self.ex.intern(&self.lv, node) }
             }
-            E::Proj(n, i, x) => {
-                let x2 = self.ilp_go(x, ps, us, cache);
-                if x2 == x { e } else { self.mk(E::Proj(n, i, x2)) }
-            }
-            E::MData(kv, x) => {
-                let x2 = self.ilp_go(x, ps, us, cache);
-                if x2 == x { e } else { self.mk(E::MData(kv, x2)) }
+            T_MDATA => {
+                let x2 = self.ilp_go(Expr(node.b), ps, us, cache).0;
+                if x2 == node.b { e } else { node.b = x2; self.ex.intern(&self.lv, node) }
             }
             _ => e,
         };

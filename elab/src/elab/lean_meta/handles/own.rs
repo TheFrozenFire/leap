@@ -127,20 +127,27 @@ impl Published {
     /// edge, so it needs no path entry and its parent keeps it alive. A cycle reachable from the
     /// root has a node with an incoming edge from within and from outside the cycle.
     fn immutable<const DELTA: bool>(&mut self, root: Ref<'_>, previous: Ref<'_>, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
-        let mut pending = vec![(root, previous, false)];
-        let mut path = rustc_hash::FxHashSet::default();
-        let mut open: Vec<bool> = Vec::new();
+        let mut pending: smallvec::SmallVec<[(Ref<'_>, Ref<'_>, bool); 32]> = smallvec::smallvec![(root, previous, false)];
+        let mut path_vec: smallvec::SmallVec<[usize; 32]> = smallvec::SmallVec::new();
+        let mut path_set: Option<rustc_hash::FxHashSet<usize>> = None;
+        let mut open: smallvec::SmallVec<[bool; 16]> = smallvec::SmallVec::new();
         let mut root_ok = true;
-        let mark_failed = |open: &mut Vec<bool>, root_ok: &mut bool| {
+        let mark_failed = |open: &mut smallvec::SmallVec<[bool; 16]>, root_ok: &mut bool| {
             if let Some(top) = open.last_mut() { *top = false; } else { *root_ok = false; }
         };
         while let Some((o, prior, visited)) = pending.pop() {
             if visited {
-                path.remove(&o.addr());
+                let addr = o.addr();
+                if let Some(set) = &mut path_set {
+                    set.remove(&addr);
+                } else {
+                    let popped = path_vec.pop();
+                    debug_assert_eq!(popped, Some(addr));
+                }
                 let ok = open.pop().expect("open immutability frame");
                 if ok {
                     if o.is_persistent() {
-                        persistent.insert(o.addr());
+                        persistent.insert(addr);
                     } else {
                         self.nodes.insert(o);
                     }
@@ -153,7 +160,8 @@ impl Published {
             if DELTA && o.same(prior) { continue; }
             // Check immutable image ranges and already-certified persistent addresses BEFORE reading
             // the count, so unfaulted `Section::Entries` / `Section::Ir` pages are never faulted in.
-            if images.contains(o.addr()) || persistent.contains(o.addr()) { continue; }
+            let addr = o.addr();
+            if images.contains(addr) || persistent.contains(addr) { continue; }
             let rc = o.ref_count();
             // The index owns a reference to each node, so an indexed node is never exclusive: its count is above 1, or
             // negative for one shared between threads (as a value published through a shared reference is).
@@ -179,7 +187,17 @@ impl Published {
             };
             if fields.is_empty() { continue; }
             if o.same(root) || rc != 1 {
-                if !path.insert(o.addr()) { return false; }
+                if let Some(set) = &mut path_set {
+                    if !set.insert(addr) { return false; }
+                } else if path_vec.contains(&addr) {
+                    return false;
+                } else if path_vec.len() == 32 {
+                    let mut set: rustc_hash::FxHashSet<usize> = path_vec.drain(..).collect();
+                    set.insert(addr);
+                    path_set = Some(set);
+                } else {
+                    path_vec.push(addr);
+                }
                 pending.push((o, Ref::scalar(0), true));
                 open.push(true);
             }
