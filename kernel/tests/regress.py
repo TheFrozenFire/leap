@@ -165,7 +165,7 @@ def check_with_insns(path, timeout, threads, count_insns=False):
     """Check the input at `path` with `threads` checking threads: the outcome (an exit code,
     "timeout" or "out-of-memory"), stderr text, and user instructions when `count_insns` is set."""
     data = gzip.decompress(path.read_bytes()) if path.suffix == ".gz" else path.read_bytes()
-    cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={MEMORY}", "-p", "MemorySwapMax=0"]
+    cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={MEMORY}", "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue"]
     perf_path = None
     if count_insns:
         fd, perf_path = tempfile.mkstemp(prefix="regress-perf-")
