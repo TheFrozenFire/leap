@@ -1281,6 +1281,33 @@ mod tests {
         }
         assert_eq!(reference.name_map().get("Nat"), compact.name_map().get("Nat"));
         assert_eq!(reference.name_map().get("Nat.succ"), compact.name_map().get("Nat.succ"));
+
+        // Freeze `name_keys` part-way via `snapshot_for_checking`, exercising the non-empty-base
+        // (`self.name_keys[idx]`) lookup path for both existing frozen names and newly interned tail names.
+        let (snap, lease) = compact.snapshot_for_checking();
+        assert!(compact.name_keys().unfrozen_tail().is_empty());
+        assert_eq!(reference.str_name_in(0, "p_0", &mut buf_r, false), compact.str_name_in(0, "p_0", &mut buf_c, false));
+        assert_eq!(reference.num_name_in(0, BigUint::from(0u32), &mut buf_r, false), compact.num_name_in(0, BigUint::from(0u32), &mut buf_c, false));
+        for i in 1200u32..1400 {
+            let pre = if i % 2 == 0 { 0 } else { i - 1 };
+            let part = format!("post_freeze_{i}");
+            let r = reference.str_name_in(pre, &part, &mut buf_r, false);
+            let c = compact.str_name_in(pre, &part, &mut buf_c, false);
+            assert_eq!(r, c);
+            assert_eq!(compact.str_name_in(pre, &part, &mut buf_c, false), c);
+            let nr = reference.num_name_in(pre, BigUint::from(i), &mut buf_r, false);
+            let nc = compact.num_name_in(pre, BigUint::from(i), &mut buf_c, false);
+            assert_eq!(nr, nc);
+            assert_eq!(compact.num_name_in(pre, BigUint::from(i), &mut buf_c, false), nc);
+        }
+        drop(snap);
+        compact.retire_snapshot(lease);
+        assert_eq!(reference.names().len(), compact.names().len());
+        for i in 0..reference.names().len() {
+            assert_eq!(reference.names()[i], compact.names()[i]);
+            assert_eq!(reference.name_keys()[i], compact.name_keys()[i]);
+        }
+
         compact.drop_intern_for_checking();
         assert!(compact.compact_name_intern.is_none());
     }
