@@ -242,7 +242,7 @@ def SafeBlockRefs (s : parse.Input) (rows : U32 → Option env.Decl) : Prop :=
     ∀ m, MentionsName s.t d.ty m → ∃ d', rows m = some d' ∧ d'.unsafe_ = false ∧ d'.partial = false
 ```
 
-It is kept by a block's own declare because S2 infers every former type and S4 (N5 on the nested route) every submitted constructor type in a safe checker, which refuses an unsafe or partial constant and an undeclared one; the block's own formers are safe rows at exit. It is kept by rollback because a row mentions only rows installed before it or in its own block. Every other call installs no former or constructor.
+It is kept by a block's own declare because S2 infers every former type and S4 (N5 on the nested route) every submitted constructor type in a safe checker, which refuses an unsafe or partial constant (`nbe.rs:5012-5019, 5213-5220`) and an undeclared one; the block's own formers are safe rows at exit. It is kept by rollback because a row mentions only rows installed before it or in its own block. Every other call installs no former or constructor.
 
 ### 2.2 Stage by stage
 
