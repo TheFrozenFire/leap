@@ -28,14 +28,11 @@ pub(crate) const U_ALL: u32 = u32::MAX;
 /// Bit 0 of `PackedNode::flags`: whether any sort or constant in the subtree is polymorphic.
 pub(crate) const FLAG_POLY: u8 = 1 << 0;
 
-/// Bit shift of the 6-bit saturated `free` bound in `PackedNode::flags` (bits 1..7).
+/// Bit shift of the 7-bit saturated `free` bound in `PackedNode::flags` (bits 1..8).
 pub(crate) const FREE_SHIFT: u8 = 1;
 
-/// Saturated inline `free` value (`63`). Values `>= 63` are stored in `Storage::free_bounds`.
-pub(crate) const FREE_SAT: u8 = 63;
-
-/// Reserved top bit of `PackedNode::flags`; must always be zero.
-pub(crate) const FLAG_RESERVED_MASK: u8 = 1 << 7;
+/// Saturated inline `free` value (`127`). Values `>= 127` are stored in `Storage::free_bounds`.
+pub(crate) const FREE_SAT: u8 = 127;
 
 /// The index the next stored node gets, if the store has room. `u32::MAX` is
 /// never a node index: the engine's tables key on pairs packed with
@@ -254,7 +251,7 @@ impl PackedNode {
 
     #[inline(always)]
     pub(crate) fn inline_free(self) -> u8 {
-        (self.flags >> FREE_SHIFT) & FREE_SAT
+        self.flags >> FREE_SHIFT
     }
 
     #[inline(always)]
@@ -409,7 +406,7 @@ pub(crate) struct Storage {
     pub wide_masks: Arena<u64>,
     pub nats: Arena<Arc<BigUint>>,
     pub strs: Arena<Arc<String>>,
-    /// Exact `[node_id, free]` bounds for the rare nodes where `free >= FREE_SAT` (`63`),
+    /// Exact `[node_id, free]` bounds for the rare nodes where `free >= FREE_SAT` (`127`),
     /// kept sorted by strictly increasing `node_id`.
     pub free_bounds: Arena<[u32; 2]>,
     pub hints: TermHints,
@@ -977,9 +974,13 @@ impl Storage {
     pub(crate) fn free_bound_lookup(&self, e: u32) -> Option<u32> {
         let tail = self.free_bounds.unfrozen_tail();
         if !tail.is_empty() {
-            let last = tail[tail.len() - 1];
+            let n = tail.len();
+            let last = tail[n - 1];
             if e == last[0] {
                 return Some(last[1]);
+            }
+            if n >= 2 && e == tail[n - 2][0] {
+                return Some(tail[n - 2][1]);
             }
             if e < last[0] {
                 if let Ok(pos) = tail.binary_search_by_key(&e, |pair| pair[0]) {
@@ -1034,10 +1035,9 @@ impl Storage {
         self.with_const_universe_args_from_packed(self.packed[e as usize], f)
     }
 
-    /// Compare stored node `e` against `other` by decoded content without cloning.
-    #[inline]
-    pub(crate) fn same_node(&self, e: u32, other: &Node) -> bool {
-        let p = self.packed[e as usize];
+    /// Compare already-fetched packed node `p` against `other` by decoded content without cloning.
+    #[inline(always)]
+    pub(crate) fn same_packed(&self, p: PackedNode, other: &Node) -> bool {
         match (p.kind, other) {
             (PackedKind::Bound, Node::Bound(i))
             | (PackedKind::Free, Node::Free(i))
@@ -1079,6 +1079,12 @@ impl Storage {
             (PackedKind::Str, Node::Str(s)) => *self.strs[p.a as usize] == **s,
             _ => false,
         }
+    }
+
+    /// Compare stored node `e` against `other` by decoded content without cloning.
+    #[inline]
+    pub(crate) fn same_node(&self, e: u32, other: &Node) -> bool {
+        self.same_packed(self.packed[e as usize], other)
     }
 
     /// Compare two stored nodes `a` and `b` by decoded content.
@@ -1408,11 +1414,12 @@ impl Storage {
             Node::Nat(_) | Node::Str(_) => Meta::default(),
         })
     }
+    #[inline(always)]
     fn matches_hint(&self, id: u32, node: &Node, leaf: bool) -> bool {
-        let Some(p) = self.packed.try_get(id as usize) else {
+        let Some(&p) = self.packed.try_get(id as usize) else {
             return false;
         };
-        self.same_node(id, node) && (!leaf || p.polymorphic())
+        self.same_packed(p, node) && (!leaf || p.polymorphic())
     }
 
     /// Exact fingerprint of stored node `id` matching `verified_node_eq::fingerprint(&self.unpack(id))`
@@ -1518,6 +1525,27 @@ impl Storage {
                 flags: 0,
                 rng: (i + 1) as u16,
             },
+            Node::Bound(i) if i < 64 => {
+                let Some(index) = next_index(self.packed.len()) else {
+                    return Some(None);
+                };
+                let Ok(wide_idx) = u32::try_from(self.wide_masks.len()) else {
+                    return Some(None);
+                };
+                if wide_idx >= WIDE_BIT - 1 {
+                    return Some(None);
+                }
+                self.wide_masks.push(1u64 << i);
+                self.packed.push(PackedNode {
+                    a: i,
+                    b: 0,
+                    u: WIDE_BIT | wide_idx,
+                    kind: PackedKind::Bound,
+                    flags: 0,
+                    rng: (i + 1) as u16,
+                });
+                return Some(Some(index));
+            }
             Node::Bound(i) if (64..u32::from(u16::MAX) - 1).contains(&i) => PackedNode {
                 a: i,
                 b: 0,
@@ -1564,12 +1592,56 @@ impl Storage {
                 let u = if ((pa.u | pb.u) & WIDE_BIT) == 0 {
                     let right_mask = if binder { pb.u >> 1 } else { pb.u };
                     pa.u | right_mask
-                } else if pa.rng < u16::MAX
-                    && pb.rng < u16::MAX
-                    && ((pa.u & WIDE_BIT) == 0 || pa.u == U_ALL)
-                    && ((pb.u & WIDE_BIT) == 0 || pb.u == U_ALL)
-                {
-                    U_ALL
+                } else if pa.rng < u16::MAX && pb.rng < u16::MAX {
+                    if pa.u == U_ALL || pb.u == U_ALL {
+                        U_ALL
+                    } else {
+                        let ma = if (pa.u & WIDE_BIT) == 0 {
+                            u64::from(pa.u)
+                        } else {
+                            self.wide_masks[(pa.u & !WIDE_BIT) as usize]
+                        };
+                        let mb = if (pb.u & WIDE_BIT) == 0 {
+                            u64::from(pb.u)
+                        } else {
+                            self.wide_masks[(pb.u & !WIDE_BIT) as usize]
+                        };
+                        let combined = ma | if binder { mb >> 1 } else { mb };
+                        if combined < (1u64 << 31) {
+                            combined as u32
+                        } else if combined == ALL_VARIABLES {
+                            U_ALL
+                        } else {
+                            let Some(index) = next_index(self.packed.len()) else {
+                                return Some(None);
+                            };
+                            let Ok(wide_idx) = u32::try_from(self.wide_masks.len()) else {
+                                return Some(None);
+                            };
+                            if wide_idx >= WIDE_BIT - 1 {
+                                return Some(None);
+                            }
+                            let fa = pa.inline_free();
+                            let fb = pb.inline_free();
+                            let right_bound = pb.rng.saturating_sub(u16::from(binder));
+                            let rng = pa.rng.max(right_bound);
+                            let poly = (pa.flags | pb.flags) & FLAG_POLY;
+                            self.wide_masks.push(combined);
+                            let u_wide = WIDE_BIT | wide_idx;
+                            if fa < FREE_SAT && fb < FREE_SAT {
+                                let flags = (fa.max(fb) << FREE_SHIFT) | poly;
+                                self.packed.push(PackedNode { a, b, u: u_wide, kind, flags, rng });
+                                return Some(Some(index));
+                            }
+                            let free_a = if fa < FREE_SAT { u32::from(fa) } else { self.free_slow(a) };
+                            let free_b = if fb < FREE_SAT { u32::from(fb) } else { self.free_slow(b) };
+                            let free = free_a.max(free_b);
+                            let flags = (FREE_SAT << FREE_SHIFT) | poly;
+                            self.packed.push(PackedNode { a, b, u: u_wide, kind, flags, rng });
+                            self.free_bounds.push([index, free]);
+                            return Some(Some(index));
+                        }
+                    }
                 } else {
                     return None;
                 };

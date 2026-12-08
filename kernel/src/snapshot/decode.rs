@@ -2,7 +2,7 @@
 //! malformed record in range.
 use super::*;
 use crate::scope_backend::{
-    ConstLevelsTag, FLAG_RESERVED_MASK, MaskTag, PackedKind, PackedNode, U_ALL, WIDE_BIT,
+    ConstLevelsTag, MaskTag, PackedKind, PackedNode, U_ALL, WIDE_BIT,
 };
 
 /// One page-cache decoder per base `from_image` makes: `Site` decodes records of type `T` with `decode` and
@@ -55,7 +55,6 @@ pub(super) fn decode_packed_node(image: &Image, i: usize) -> PackedNode {
     let (a, b, u, meta_word) = (r[0], r[1], r[2], r[3]);
     let kind = PackedKind::from_u8((meta_word & 0xFF) as u8).expect("invalid packed node kind");
     let flags = ((meta_word >> 8) & 0xFF) as u8;
-    assert_eq!(flags & FLAG_RESERVED_MASK, 0, "invalid packed node flags");
     let rng = (meta_word >> 16) as u16;
     let node = PackedNode { a, b, u, kind, flags, rng };
     match node.decode_meta_tag() {

@@ -855,19 +855,13 @@ mod tests {
 
     #[test]
     fn malformed_packed_nodes_and_side_indices_are_rejected() {
-        use crate::scope_backend::{FLAG_RESERVED_MASK, PackedKind, WIDE_BIT};
+        use crate::scope_backend::{PackedKind, WIDE_BIT};
         let mut image = Arc::try_unwrap(encoded(&fixture())).ok().expect("fresh image");
         let orig = image.u32s(PACKED_NODES).to_vec();
 
         // Invalid PackedKind discriminant (11).
         let mut bad = orig.clone();
         bad[3] = 11;
-        image.sections[PACKED_NODES - 1] = Data::U32(Arc::new(bad));
-        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_packed_node(&image, 0))).is_err());
-
-        // Reserved flag bit set.
-        let mut bad = orig.clone();
-        bad[3] = (PackedKind::Sort as u32) | ((FLAG_RESERVED_MASK as u32) << 8);
         image.sections[PACKED_NODES - 1] = Data::U32(Arc::new(bad));
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_packed_node(&image, 0))).is_err());
 
