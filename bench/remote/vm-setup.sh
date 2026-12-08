@@ -136,11 +136,13 @@ SH
   # projects' packages at the same revisions, so that the disk holds one copy (a symbolic link survives a restore); a
   # project package at another revision keeps a build of its own, fetched the same way.
   export PATH=$H/.elan/bin:$PATH
-  # A kernel VM has no shared data, so no ml-check.
-  [ ! -d $s/ml-check ] || [ -e $s/ml-check/.lake/build/lib/lean/Mathlib.olean ] || (cd $s/ml-check && lake exe cache get > /dev/null 2>&1)
-  for d in projects/CompPoly projects/CompStark aeneas-lib/backends/lean; do
-    [ -d "$s/$d" ] || continue
-    CACHED_PACKAGES=${CACHED_PACKAGES:-} python3 - "$s/ml-check" "$s/$d" "$(git -C $s/ml-check rev-parse HEAD)" <<'PY'
+  # A kernel VM or a worker VM with partial shared-roots may have no ml-check.
+  if [ -f "$s/ml-check/lake-manifest.json" ]; then
+    [ -e "$s/ml-check/.lake/build/lib/lean/Mathlib.olean" ] || (cd "$s/ml-check" && lake exe cache get > /dev/null 2>&1)
+    ml_rev=$(git -C "$s/ml-check" rev-parse HEAD)
+    for d in projects/CompPoly projects/CompStark aeneas-lib/backends/lean; do
+      [ -f "$s/$d/lake-manifest.json" ] || continue
+      CACHED_PACKAGES=${CACHED_PACKAGES:-} python3 - "$s/ml-check" "$s/$d" "$ml_rev" <<'PY'
 import json, os, shutil, sys
 ml, project, ml_rev = sys.argv[1:]
 cached = set(os.environ['CACHED_PACKAGES'].split())
@@ -160,8 +162,9 @@ for p in json.load(open(f'{project}/lake-manifest.json'))['packages']:
         shutil.rmtree(own)
     os.symlink(common, own)
 PY
-    [ -e "$s/$d/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean" ] || (cd "$s/$d" && lake exe cache get > /dev/null 2>&1)
-  done
+      [ -e "$s/$d/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean" ] || (cd "$s/$d" && lake exe cache get > /dev/null 2>&1)
+    done
+  fi
 ) || true
 [ ! -e $H/.worker-vm ] || exit 0
 # Disk, so that the shared data fits a `large` VM's 147 GB: the kernel's base files of older kernel ABIs untouched for
