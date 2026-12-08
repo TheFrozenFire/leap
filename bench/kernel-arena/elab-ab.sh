@@ -5,7 +5,7 @@
 #   bench/remote/remote-run submit -- bash bench/kernel-arena/elab-ab.sh OUT [ROUNDS] [BASE]
 #
 # Fixed workload (two suites, both built over the published CompPoly dependency set with cold page cache
-# after a --startup-only warm-up into a per-side isolated LEAP_BUILD_CACHE):
+# after one unmeasured warm-up build per binary into a per-side isolated LEAP_BUILD_CACHE):
 #   1. comppoly (41 modules): heavy kernel-check/memory modules (BF64.Basic, BF128Ghash certificate,
 #      Montgomery Native64x8) plus the 4 CompPoly guard modules.
 #   2. mathlib (29 modules): multi-domain Mathlib slice from bench/mathlib-slices/check-files.txt
@@ -117,9 +117,10 @@ PY
 LEAN_PATH="$stock_lean_path" "$LEAN" --run "$tree/bench/file-build/ParseExport.lean" \
   "$ml_inputs/parse.jsonl" "${mathlib_modules[@]}" >> "$out/mathlib-prep.log" 2>&1
 
-# Build native lib & warm per-side isolated build caches once per binary for both suites.
-# Using a per-side LEAP_BUILD_CACHE prevents cache.rs's PROJECT retention (keep: 2) from
-# evicting the other binary's dependency/kernel-base snapshot on alternating rounds.
+# Build native lib & run one unmeasured warm-up build per binary for both suites into a per-side
+# isolated LEAP_BUILD_CACHE. Isolating LEAP_BUILD_CACHE prevents cache.rs's PROJECT retention
+# (keep: 2) from evicting the other binary's dependency/kernel-base snapshot on alternating rounds,
+# and running the full build warms `learned/` slot caches so round 1 matches rounds 2..N.
 for side in base cand; do
   mkdir -p "$work/cache-$side"
   LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" "$tree/elab/native.sh" "$work/bin/$side" > "$out/native-$side.log" 2>&1
@@ -130,13 +131,13 @@ for side in base cand; do
       LEAP_BUILD_CACHE="$work/cache-$side" LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
         taskset -c 0-7 "$work/bin/$side" build "$proj_checkout" "$deps" \
           "$s/verif-elab/comppoly-env/modules" "$s/verif-elab/comppoly-env/meta" \
-          "$s/parse/stock/comppoly/export.jsonl" "$warm" --startup-only "${comppoly_modules[@]}" \
+          "$s/parse/stock/comppoly/export.jsonl" "$warm" "${comppoly_modules[@]}" \
           > "$out/warm-${suite}-${side}.log" 2>&1
     else
       LEAP_BUILD_CACHE="$work/cache-$side" LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
         taskset -c 0-7 "$work/bin/$side" build "$ml_inputs/source" "$deps" \
           "$ml_inputs/modules" "$ml_inputs/meta" "$ml_inputs/parse.jsonl" "$warm" \
-          --lake-workspace "$proj_checkout" --startup-only "${mathlib_modules[@]}" \
+          --lake-workspace "$proj_checkout" "${mathlib_modules[@]}" \
           > "$out/warm-${suite}-${side}.log" 2>&1
     fi
     rm -rf "$warm"
