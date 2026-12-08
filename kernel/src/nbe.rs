@@ -3532,10 +3532,10 @@ impl<'a> Engine<'a> {
     fn eval_let(&mut self, mut env: EnvId, mut value: Expr, mut body: Expr) -> Result<V> {
         loop {
             let v = self.eval(env, value)?;
-            let p = self.view().packed(body);
+            let p = *self.view().packed(body);
             if p.kind() == PackedKind::Let {
-                env = self.extend(env, v);
                 let [nv, nb] = self.view().extra(p.extra_index());
+                env = self.extend(env, v);
                 (value, body) = (nv, nb);
             } else {
                 return self.eval_under_args(env, &[v], body);
@@ -5394,11 +5394,19 @@ impl<'a> Engine<'a> {
                             };
                             t = Ty::Value(self.instantiate(p, av)?);
                         }
-                        Pi::Term(mut pi_env, mut dom, mut body)
-                        | Pi::Closure(_, mut pi_env, mut body) => {
-                            let mut cur_pi_expr = match t {
-                                Ty::Term(_, pe) => Some(pe),
-                                Ty::Value(_) => None,
+                        Pi::Term(..) | Pi::Closure(..) => {
+                            let (mut pi_env, mut dom, mut body, mut cur_pi_expr) = match pi {
+                                Pi::Term(pe_env, d, b) => (
+                                    pe_env,
+                                    d,
+                                    b,
+                                    match t {
+                                        Ty::Term(_, pe) => Some(pe),
+                                        Ty::Value(_) => None,
+                                    },
+                                ),
+                                Pi::Closure(_, pe_env, b) => (pe_env, 0, b, None),
+                                Pi::Value(_) => unreachable!(),
                             };
                             let mut pushed = [UNUSED; SPINE];
                             let mut n = 0usize;
