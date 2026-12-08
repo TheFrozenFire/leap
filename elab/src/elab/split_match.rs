@@ -438,10 +438,8 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         ctx.split_disch = Some((self.m.ctx_fvars(lctx), false));
         let t = self.m.instantiate_mvars(t);
-        // `simpMatchCore` is a simp pass: the congruence theorems its visit realizes.
-        let stop = match pre { UnfoldPre::Match { matcher, .. } => super::congr_simp::MatcherStop::Only(matcher), _ => super::congr_simp::MatcherStop::Reducing };
         let eta = self.m.enter_eta_struct(false);
-        let result = self.realize_simp_congrs(t, stop).and_then(|()| self.simp_main(&mut ctx, t));
+        let result = self.simp_main(&mut ctx, t);
         self.m.exit_eta_struct(eta);
         let r = result?;
         if r.expr == t && r.proof.is_none() {

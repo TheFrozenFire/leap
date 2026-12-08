@@ -95,13 +95,25 @@ impl Meta {
             E::BVar(_) => err("unexpected bound variable"),
             // `inferFVarType`: the declaration of the Lean free variable in the current local context.
             E::FVar(x) => match self.local_fvar(self.lctx, x) {
-                Some(y) => Ok(self.fvars[y as usize].ty),
+                Some(y) => {
+                    let ty = self.fvars[y as usize].ty;
+                    if self.st.ex.has_any_mvar(ty) {
+                        self.infer_dep_mvar = true;
+                    }
+                    if !self.st.aliased_roots.is_empty() && self.st.aliased_roots.contains_key(&self.st.fvar_root(x)) {
+                        self.infer_dep_alias = true;
+                    }
+                    Ok(ty)
+                }
                 None => err(format!("unknown free variable `{}`", self.st.names.display(self.fvars[x as usize].name))),
             },
             E::MVar(m) if !self.mvars[m as usize].declared() => {
                 err(format!("unknown metavariable '?{}'", self.st.names.display(self.mvars[m as usize].user_name)))
             }
-            E::MVar(m) => Ok(self.mvars[m as usize].ty),
+            E::MVar(m) => {
+                self.infer_dep_mvar = true;
+                Ok(self.mvars[m as usize].ty)
+            }
             E::Sort(l) => {
                 let l2 = self.st.lv.succ(l);
                 Ok(self.st.sort(l2))
@@ -119,26 +131,60 @@ impl Meta {
                 None => err(format!("unknown constant {}", self.st.names.display(c))),
             },
             _ => {
-                // A free variable can depend on assignments through its declaration.
-                let cache = !self.st.ex.has_any_mvar(e) && !self.st.ex.has_fvar(e);
+                let has_mvar = self.st.ex.has_any_mvar(e);
+                let has_fvar = self.st.ex.has_fvar(e);
+                let cache_closed = !has_mvar && !has_fvar;
+                let cache_fvar = !has_mvar && has_fvar;
                 // Keyed by the configuration `withInferTypeConfig` puts in force, as Lean's `mkExprConfigCacheKey`:
                 // its transparency is at least `default`, so `all` is what tells the results apart.
                 let all = self.transparency == super::Transparency::All;
                 // Inference unfolds as reducibility has it: a status changed since clears the caches.
                 self.sync_reducibility();
-                if cache {
+                if cache_closed {
                     if let Some(&t) = self.caches.infer.get(&(e, all)) {
                         return Ok(t);
+                    }
+                    if !self.eta_struct && self.config_stashable()
+                        && let Some((c, _)) = &self.config_stash[Self::config_slot(true, self.zeta_delta, self.smart_unfolding)]
+                        && let Some(&t) = c.infer.get(&(e, all))
+                    {
+                        return Ok(t);
+                    }
+                } else if cache_fvar {
+                    let ver = self.st.fvar_alias_ver;
+                    if let Some(&(t, v)) = self.caches.infer_fvar.get(&(e, all)) && v == ver {
+                        return Ok(t);
+                    }
+                    if !self.eta_struct && self.config_stashable()
+                        && let Some((c, _)) = &self.config_stash[Self::config_slot(true, self.zeta_delta, self.smart_unfolding)]
+                        && let Some(&(t, v)) = c.infer_fvar.get(&(e, all))
+                        && v == ver
+                    {
+                        return Ok(t);
+                    }
+                    if let Some((t, state)) = self.infer_memo.get(e.0 as u64 | (all as u64) << 32) && state == self.state_id() {
+                        self.infer_dep_mvar = true;
+                        return Ok(Expr(t));
                     }
                 } else {
                     if let Some((t, state)) = self.infer_memo.get(e.0 as u64 | (all as u64) << 32) && state == self.state_id() {
                         return Ok(Expr(t));
                     }
                 }
-                let t = self.with_infer_type_config(|m| m.infer_core(e))?;
-                if cache && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
+                let outer_mvar = std::mem::replace(&mut self.infer_dep_mvar, false);
+                let outer_alias = std::mem::replace(&mut self.infer_dep_alias, false);
+                let res = self.with_infer_type_config(|m| m.infer_core(e));
+                let dep_mvar = self.infer_dep_mvar;
+                let dep_alias = self.infer_dep_alias;
+                self.infer_dep_mvar = outer_mvar | dep_mvar;
+                self.infer_dep_alias = outer_alias | dep_alias;
+                let t = res?;
+                if cache_closed && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
                     self.caches.infer.insert((e, all), t);
-                } else if !cache {
+                } else if cache_fvar && !dep_mvar && !dep_alias && !self.st.ex.has_any_mvar(t) {
+                    let ver = self.st.fvar_alias_ver;
+                    self.caches.infer_fvar.insert((e, all), (t, ver));
+                } else {
                     self.infer_memo.put(e.0 as u64 | (all as u64) << 32, (t.0, self.state_id()));
                 }
                 Ok(t)

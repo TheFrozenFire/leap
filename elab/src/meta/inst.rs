@@ -10,6 +10,19 @@ use smallvec::SmallVec;
 
 /// Environment-dependent caches whose results are purely syntactic and independent of
 /// `eta_struct`, `zeta_delta`, `smart_unfolding`, `can_unfold`, and reducibility settings.
+#[derive(Clone)]
+pub struct RecDispatch {
+    pub major_pos: usize,
+    pub arity: usize,
+    pub nparams: usize,
+    pub structure_like: bool,
+    pub k: bool,
+    pub rec_name: Name,
+    pub induct: Name,
+    /// `(ctor_name, nfields, minor_arg_pos)`.
+    pub ctors: smallvec::SmallVec<[(Name, usize, usize); 8]>,
+}
+
 #[derive(Default)]
 pub struct SyntacticCaches {
     pub const_type: FxHashMap<(Name, Levels), Expr>,
@@ -20,6 +33,7 @@ pub struct SyntacticCaches {
     pub rec_rhs: FxHashMap<(Expr, Levels), Expr>,
     pub delta: FxHashMap<(Name, Expr), Expr>,
     pub sunfold: FxHashMap<Name, Option<Name>>,
+    pub rec_dispatch: FxHashMap<Name, Option<RecDispatch>>,
 }
 
 impl SyntacticCaches {
@@ -30,6 +44,7 @@ impl SyntacticCaches {
         crate::shared::clear_map(&mut self.rec_rhs);
         crate::shared::clear_map(&mut self.delta);
         crate::shared::clear_map(&mut self.sunfold);
+        crate::shared::clear_map(&mut self.rec_dispatch);
     }
 }
 
@@ -38,6 +53,9 @@ pub struct Caches {
     pub diagnostic_whnf: super::termcache::DiagnosticWhnf,
     /// Inferred types by term and whether `inferType`'s transparency is `all` (at least `default` otherwise).
     pub infer: FxHashMap<(Expr, bool), Expr>,
+    /// Inferred types for metavariable-free terms with free variables whose inference depended on neither
+    /// metavariables nor aliased locals, tagged with `Store::fvar_alias_ver`.
+    pub infer_fvar: FxHashMap<(Expr, bool), (Expr, u64)>,
     pub unfold: super::termcache::TermCache<Option<Expr>>,
     /// The alternative taken by a matcher's application to its parameters, motive and discriminants, and its
     /// arguments, by that application and transparency.
@@ -73,6 +91,7 @@ impl Caches {
         self.whnf.clear();
         self.diagnostic_whnf.clear();
         crate::shared::clear_map(&mut self.infer);
+        crate::shared::clear_map(&mut self.infer_fvar);
         self.unfold.clear();
         self.matcher.clear();
         crate::shared::clear_map(&mut self.is_class);
@@ -93,6 +112,7 @@ impl Default for Caches {
             whnf: Default::default(),
             diagnostic_whnf: Default::default(),
             infer: FxHashMap::default(),
+            infer_fvar: FxHashMap::default(),
             unfold: Default::default(),
             matcher: Default::default(),
             is_class: FxHashMap::default(),

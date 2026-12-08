@@ -290,6 +290,7 @@ impl Meta {
         self.environment_limit = saved.limit;
         self.caches.clear();
         self.syntactic.clear();
+        self.closed_let_to_have.clear();
         self.clear_config_stash();
         self.dq.transient.clear();
         self.dq.fun_info.clear();
@@ -408,6 +409,7 @@ impl Meta {
         // The fork shares the parent's variables, so their aliases too.
         inner.st.fvar_alias.clone_from(&self.st.fvar_alias);
         inner.st.aliased_roots.clone_from(&self.st.aliased_roots);
+        inner.st.fvar_alias_ver = self.st.fvar_alias_ver;
         // A cleared table of an earlier realization, if any.
         if let Some(m) = inner.membership_pool.pop() {
             inner.ctx_membership = m;
@@ -475,6 +477,7 @@ impl Meta {
         shared!(st, env, kernel, root_kernels, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign, realization_stores, membership_pool);
         std::mem::swap(&mut a.st.fvar_alias, &mut b.st.fvar_alias);
         std::mem::swap(&mut a.st.aliased_roots, &mut b.st.aliased_roots);
+        std::mem::swap(&mut a.st.fvar_alias_ver, &mut b.st.fvar_alias_ver);
     }
 }
 

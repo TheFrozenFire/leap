@@ -293,6 +293,9 @@ impl BranchContext {
             .into_iter()
             .map(|l| l.map(|i| levels[i as usize]))
             .collect();
+        if m.st.fvar_alias != self.fvar_alias {
+            m.st.fvar_alias_ver = m.st.fvar_alias_ver.wrapping_add(1);
+        }
         m.st.fvar_alias = self.fvar_alias;
         m.st.aliased_roots = self.aliased_roots;
         TermRoots {

@@ -1337,9 +1337,11 @@ pub struct TaskRegisters {
     smart_unfolding: bool,
     zeta_delta: bool,
     zeta_delta_set: FxHashSet<u32>,
-    config_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 4],
+    config_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 8],
     zeta_tracked: Option<ZetaTracking>,
     whnf_let_mvar: bool,
+    infer_dep_mvar: bool,
+    infer_dep_alias: bool,
     reduction_diagnostics: diagnostics::Reduction,
     at_matcher: bool,
     can_unfold_custom: Option<CanUnfold>,
@@ -1422,8 +1424,8 @@ impl std::fmt::Debug for Postponed {
 
 pub struct SmartUnfoldingSaved {
     enabled: bool,
-    caches: Box<inst::Caches>,
-    memo: WhnfMemo,
+    stashed: bool,
+    held: Option<(Box<inst::Caches>, WhnfMemo)>,
 }
 
 /// The reduction state of one view of the constants (the declaration's, or the module's exported one,
@@ -1431,10 +1433,11 @@ pub struct SmartUnfoldingSaved {
 pub struct ViewState {
     caches: Box<inst::Caches>,
     syntactic: Box<inst::SyntacticCaches>,
+    closed_let_to_have: FxHashMap<Expr, Expr>,
     whnf_memo: WhnfMemo,
     infer_memo: InferMemo,
     dq: defeq::DefEqState,
-    config_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 4],
+    config_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 8],
     synth: Box<synth::State>,
     xcache: xcache::XCache,
     xcands: xcands::XCands,
@@ -1554,9 +1557,10 @@ pub struct Meta {
     pub zeta_delta_set: FxHashSet<u32>,
     /// Purely syntactic caches independent of `eta_struct`, `zeta_delta`, `smart_unfolding`, `can_unfold`, and reducibility.
     pub(super) syntactic: Box<inst::SyntacticCaches>,
-    /// The caches of each `(eta_struct, zeta_delta)` setting (with default `smart_unfolding`, empty `zeta_delta_set`,
+    pub(crate) closed_let_to_have: FxHashMap<Expr, Expr>,
+    /// The caches of each `(eta_struct, zeta_delta, smart_unfolding)` setting (with empty `zeta_delta_set`,
     /// no custom `can_unfold`, and no zeta tracking) while another setting runs.
-    config_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 4],
+    config_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 8],
     /// Lean's `zetaDeltaFVarIds` under `trackZetaDelta`: the let variables `whnf` unfolded.
     zeta_tracked: Option<ZetaTracking>,
     next_zeta_tracking_id: u64,
@@ -1564,6 +1568,8 @@ pub struct Meta {
     /// then holds only while no assignment changes. Every cache keyed on metavariable-free terms must respect it, as
     /// a let variable reaches a later assignment through its value.
     whnf_let_mvar: bool,
+    infer_dep_mvar: bool,
+    infer_dep_alias: bool,
     pub(crate) reduction_diagnostics: diagnostics::Reduction,
     /// Inside match reduction below default transparency (Lean's `canUnfoldAtMatcher`).
     pub at_matcher: bool,
@@ -1831,10 +1837,13 @@ impl Meta {
             zeta_delta: true,
             zeta_delta_set: FxHashSet::default(),
             syntactic: Box::default(),
-            config_stash: [None, None, None, None],
+            closed_let_to_have: FxHashMap::default(),
+            config_stash: [const { None }; 8],
             zeta_tracked: None,
             next_zeta_tracking_id: 0,
             whnf_let_mvar: false,
+            infer_dep_mvar: false,
+            infer_dep_alias: false,
             reduction_diagnostics: Default::default(),
             at_matcher: false,
             can_unfold_custom: None,
@@ -1972,6 +1981,7 @@ impl Meta {
         crate::shared::clear_map(&mut self.dq.fun_info);
         self.caches.clear();
         self.syntactic.clear();
+        self.closed_let_to_have.clear();
         // The memos are by term, and the declaration's terms go.
         self.whnf_memo.clear();
         self.infer_memo.clear();
@@ -1981,7 +1991,7 @@ impl Meta {
         self.stashed_views = [None, None, None];
         self.zeta_delta = true;
         self.zeta_delta_set.clear();
-        self.config_stash = [None, None, None, None];
+        self.config_stash = [const { None }; 8];
         self.zeta_tracked = None;
         *self.synth = synth::State::default();
         self.found = Default::default();
@@ -2005,7 +2015,7 @@ impl Meta {
         self.cfg = defeq::Cfg::default();
         self.zeta_delta = true;
         self.zeta_delta_set.clear();
-        self.config_stash = [None, None, None, None];
+        self.config_stash = [const { None }; 8];
         self.zeta_tracked = None;
         *self.synth = synth::State::default();
     }
@@ -2037,9 +2047,10 @@ impl Meta {
         self.view_epoch += 1;
         self.caches.clear();
         self.syntactic.clear();
+        self.closed_let_to_have.clear();
         self.whnf_memo.clear();
         self.infer_memo.clear();
-        self.config_stash = [None, None, None, None];
+        self.config_stash = [const { None }; 8];
         crate::shared::clear_map(&mut self.dq.transient);
         crate::shared::clear_map(&mut self.dq.fun_info);
         self.synth.cache.clear();
@@ -3252,8 +3263,9 @@ impl Meta {
             self.caches.matcher.clear();
             self.caches.clear_defeq_per_call();
             self.caches.binding.clear();
+            self.caches.infer_fvar.clear();
             self.whnf_memo.clear();
-            self.config_stash = [None, None, None, None];
+            self.clear_config_stash();
         }
         self.user_names = s.user_names;
         if let Some(n) = s.exponents { self.refused_exponents.truncate(n); }
@@ -3309,9 +3321,11 @@ impl Meta {
             smart_unfolding: self.smart_unfolding,
             zeta_delta: self.zeta_delta,
             zeta_delta_set: self.zeta_delta_set.clone(),
-            config_stash: [None, None, None, None],
+            config_stash: [const { None }; 8],
             zeta_tracked: None,
             whnf_let_mvar: self.whnf_let_mvar,
+            infer_dep_mvar: self.infer_dep_mvar,
+            infer_dep_alias: self.infer_dep_alias,
             reduction_diagnostics: Default::default(),
             at_matcher: self.at_matcher,
             can_unfold_custom: None,
@@ -3334,7 +3348,7 @@ impl Meta {
         use std::mem::swap;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut self.$f, &mut r.$f);)* } }
         fields!(lctx, depth, native_mctx_scopes, allow_level_assign, transparency, eta_struct, smart_unfolding, zeta_delta, zeta_delta_set,
-            config_stash, zeta_tracked, whnf_let_mvar, reduction_diagnostics, at_matcher, can_unfold_custom, lean_fresh,
+            config_stash, zeta_tracked, whnf_let_mvar, infer_dep_mvar, infer_dep_alias, reduction_diagnostics, at_matcher, can_unfold_custom, lean_fresh,
             mvars_to_abstract, cfg, opts, hb, defeq_depth, recursion_depth, qdepth, track, exporting);
         swap(&mut self.synth.pending_depth, &mut r.synth_pending_depth);
     }
@@ -3467,9 +3481,11 @@ impl Meta {
             self.caches.defeq_closed.clear();
             self.caches.binding.clear();
             self.caches.infer.clear();
+            self.caches.infer_fvar.clear();
+            self.closed_let_to_have.clear();
             self.whnf_memo.clear();
             self.infer_memo.clear();
-            self.config_stash = [None, None, None, None];
+            self.clear_config_stash();
             self.dq.transient.clear();
             self.xcache.clear_answers();
             self.xcands.clear();
@@ -3580,26 +3596,25 @@ impl Meta {
     }
 
     pub(crate) fn clear_config_stash(&mut self) {
-        self.config_stash = [None, None, None, None];
+        self.config_stash = [const { None }; 8];
     }
     #[inline]
-    fn config_stashable(&self) -> bool {
-        self.smart_unfolding && self.zeta_delta_set.is_empty() && self.can_unfold_custom.is_none() && self.zeta_tracked.is_none()
+    pub(super) fn config_stashable(&self) -> bool {
+        self.zeta_delta_set.is_empty() && self.can_unfold_custom.is_none() && self.zeta_tracked.is_none()
     }
     #[inline]
-    fn config_slot(eta_struct: bool, zeta_delta: bool) -> usize {
-        (eta_struct as usize) * 2 + (zeta_delta as usize)
+    pub(super) fn config_slot(eta_struct: bool, zeta_delta: bool, smart_unfolding: bool) -> usize {
+        (eta_struct as usize) * 4 + (zeta_delta as usize) * 2 + (smart_unfolding as usize)
     }
 
-    /// Run `f` with structure eta on or off. Under stashable configurations the caches for each `(eta_struct, zeta_delta)`
-    /// setting stay warm in `config_stash` so nested `infer` calls (`with_eta_struct(true)`) inside `eta_struct = false`
-    /// reuse their caches instead of rebuilding them on every call.
+    /// Run `f` with structure eta on or off. Under stashable configurations the caches for each
+    /// `(eta_struct, zeta_delta, smart_unfolding)` setting stay warm in `config_stash`.
     pub fn enter_eta_struct(&mut self, on: bool) -> EtaSaved {
         assert_ne!(self.eta_struct, on, "an eta_struct change");
         let ticks = self.caches.ticks;
         if self.config_stashable() {
-            let old_slot = Self::config_slot(self.eta_struct, self.zeta_delta);
-            let new_slot = Self::config_slot(on, self.zeta_delta);
+            let old_slot = Self::config_slot(self.eta_struct, self.zeta_delta, self.smart_unfolding);
+            let new_slot = Self::config_slot(on, self.zeta_delta, self.smart_unfolding);
             let target = self.config_stash[new_slot].take().unwrap_or_else(|| (Box::default(), self.take_whnf_memo()));
             let cur = (std::mem::replace(&mut self.caches, target.0), std::mem::replace(&mut self.whnf_memo, target.1));
             self.caches.ticks = ticks;
@@ -3621,8 +3636,8 @@ impl Meta {
         let back_on = !cur_on;
         let ticks = self.caches.ticks;
         if saved.stashed {
-            let cur_slot = Self::config_slot(cur_on, self.zeta_delta);
-            let back_slot = Self::config_slot(back_on, self.zeta_delta);
+            let cur_slot = Self::config_slot(cur_on, self.zeta_delta, self.smart_unfolding);
+            let back_slot = Self::config_slot(back_on, self.zeta_delta, self.smart_unfolding);
             let target = self.config_stash[back_slot].take().unwrap_or_else(|| (Box::default(), self.take_whnf_memo()));
             let mine = (std::mem::replace(&mut self.caches, target.0), std::mem::replace(&mut self.whnf_memo, target.1));
             self.caches.ticks = ticks;
@@ -3698,24 +3713,57 @@ impl Meta {
 
     pub fn enter_smart_unfolding(&mut self, enabled: bool) -> Option<Box<SmartUnfoldingSaved>> {
         (self.smart_unfolding != enabled).then(|| {
+            let ticks = self.caches.ticks;
+            if self.config_stashable() {
+                let old_slot = Self::config_slot(self.eta_struct, self.zeta_delta, self.smart_unfolding);
+                let new_slot = Self::config_slot(self.eta_struct, self.zeta_delta, enabled);
+                let target = self.config_stash[new_slot].take().unwrap_or_else(|| (Box::default(), self.take_whnf_memo()));
+                let cur = (std::mem::replace(&mut self.caches, target.0), std::mem::replace(&mut self.whnf_memo, target.1));
+                self.caches.ticks = ticks;
+                if let Some((_, displaced)) = self.config_stash[old_slot].replace(cur) {
+                    self.return_whnf_memo(displaced);
+                }
+                return Box::new(SmartUnfoldingSaved {
+                    enabled: std::mem::replace(&mut self.smart_unfolding, enabled),
+                    stashed: true,
+                    held: None,
+                });
+            }
             let caches = std::mem::take(&mut self.caches);
-            self.caches.ticks = caches.ticks;
+            self.caches.ticks = ticks;
             let fresh = self.take_whnf_memo();
             Box::new(SmartUnfoldingSaved {
                 enabled: std::mem::replace(&mut self.smart_unfolding, enabled),
-                caches,
-                memo: std::mem::replace(&mut self.whnf_memo, fresh),
+                stashed: false,
+                held: Some((caches, std::mem::replace(&mut self.whnf_memo, fresh))),
             })
         })
     }
 
     pub fn exit_smart_unfolding(&mut self, saved: Option<Box<SmartUnfoldingSaved>>) {
         if let Some(saved) = saved {
-            self.smart_unfolding = saved.enabled;
             let ticks = self.caches.ticks;
-            self.caches = saved.caches;
+            if saved.stashed {
+                let cur_slot = Self::config_slot(self.eta_struct, self.zeta_delta, self.smart_unfolding);
+                let back_slot = Self::config_slot(self.eta_struct, self.zeta_delta, saved.enabled);
+                let target = self.config_stash[back_slot].take().unwrap_or_else(|| (Box::default(), self.take_whnf_memo()));
+                let mine = (std::mem::replace(&mut self.caches, target.0), std::mem::replace(&mut self.whnf_memo, target.1));
+                self.caches.ticks = ticks;
+                if self.config_stashable() {
+                    if let Some((_, displaced)) = self.config_stash[cur_slot].replace(mine) {
+                        self.return_whnf_memo(displaced);
+                    }
+                } else {
+                    self.return_whnf_memo(mine.1);
+                }
+                self.smart_unfolding = saved.enabled;
+                return;
+            }
+            self.smart_unfolding = saved.enabled;
+            let (caches, memo) = saved.held.expect("direct SmartUnfoldingSaved caches");
+            self.caches = caches;
             self.caches.ticks = ticks;
-            let old = std::mem::replace(&mut self.whnf_memo, saved.memo);
+            let old = std::mem::replace(&mut self.whnf_memo, memo);
             self.return_whnf_memo(old);
         }
     }
@@ -3736,8 +3784,8 @@ impl Meta {
         let ticks = self.caches.ticks;
         let stash_in = self.config_stashable() && set.is_empty();
         if stash_in {
-            let old_slot = Self::config_slot(self.eta_struct, self.zeta_delta);
-            let new_slot = Self::config_slot(self.eta_struct, on);
+            let old_slot = Self::config_slot(self.eta_struct, self.zeta_delta, self.smart_unfolding);
+            let new_slot = Self::config_slot(self.eta_struct, on, self.smart_unfolding);
             let target = self.config_stash[new_slot].take().unwrap_or_else(|| (Box::default(), self.take_whnf_memo()));
             let cur = (std::mem::replace(&mut self.caches, target.0), std::mem::replace(&mut self.whnf_memo, target.1));
             self.caches.ticks = ticks;
@@ -3761,8 +3809,8 @@ impl Meta {
     pub fn exit_zeta_delta(&mut self, saved: ZetaSaved) {
         let ticks = self.caches.ticks;
         if saved.stashed {
-            let cur_slot = Self::config_slot(self.eta_struct, self.zeta_delta);
-            let back_slot = Self::config_slot(self.eta_struct, saved.on);
+            let cur_slot = Self::config_slot(self.eta_struct, self.zeta_delta, self.smart_unfolding);
+            let back_slot = Self::config_slot(self.eta_struct, saved.on, self.smart_unfolding);
             let target = self.config_stash[back_slot].take().unwrap_or_else(|| (Box::default(), self.take_whnf_memo()));
             let mine = (std::mem::replace(&mut self.caches, target.0), std::mem::replace(&mut self.whnf_memo, target.1));
             self.caches.ticks = ticks;
@@ -3906,8 +3954,8 @@ impl Meta {
             (self.xcache.environment(), self.xcands.environment(self.info.instances.len()))
         };
         ViewState {
-            caches: Default::default(), syntactic: Box::default(), whnf_memo: empty_whnf_memo(), infer_memo: empty_infer_memo(), dq: Default::default(),
-            config_stash: [None, None, None, None], synth: Default::default(), xcache, xcands,
+            caches: Default::default(), syntactic: Box::default(), closed_let_to_have: FxHashMap::default(), whnf_memo: empty_whnf_memo(), infer_memo: empty_infer_memo(), dq: Default::default(),
+            config_stash: [const { None }; 8], synth: Default::default(), xcache, xcands,
         }
     }
 
@@ -3915,10 +3963,11 @@ impl Meta {
     fn reset_view_state(&self, state: &mut ViewState, shared: bool) {
         state.caches = Default::default();
         state.syntactic.clear();
+        state.closed_let_to_have.clear();
         state.whnf_memo.clear();
         state.infer_memo.clear();
         state.dq = Default::default();
-        state.config_stash = [None, None, None, None];
+        state.config_stash = [const { None }; 8];
         state.synth = Default::default();
         if shared {
             state.xcache = Default::default();
@@ -3934,6 +3983,7 @@ impl Meta {
     fn swap_view_state(&mut self, mut state: Box<ViewState>, instances: bool) -> Box<ViewState> {
         std::mem::swap(&mut state.caches, &mut self.caches);
         std::mem::swap(&mut state.syntactic, &mut self.syntactic);
+        std::mem::swap(&mut state.closed_let_to_have, &mut self.closed_let_to_have);
         std::mem::swap(&mut state.whnf_memo, &mut self.whnf_memo);
         std::mem::swap(&mut state.infer_memo, &mut self.infer_memo);
         std::mem::swap(&mut state.dq, &mut self.dq);

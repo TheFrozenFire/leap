@@ -16,9 +16,15 @@ pub enum Matcher {
     Partial,
 }
 
+#[derive(Clone, Copy)]
+enum DirectVal {
+    Expr(Expr),
+    Alt(usize),
+}
+
 impl Meta {
     fn whnf_cache_bits(&self) -> u32 {
-        self.cfg.whnf_bits() | ((!self.opts.reducible_class_field as u32) << 31)
+        self.cfg.whnf_bits() | ((!self.opts.reducible_class_field as u32) << 31) | ((self.at_matcher as u32) << 30)
     }
 
     /// Lean's `canUnfold`: whether a constant may be unfolded at the current transparency. Match reduction
@@ -190,7 +196,12 @@ impl Meta {
             E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) | E::Const(..) => Ok(e),
             E::FVar(x) => match self.fvars[x as usize].val.filter(|_| !self.fvars[x as usize].nondep) {
                 Some(v) if self.unfolds_let(x) => {
-                    self.whnf_let_mvar |= self.st.has_mvar(v);
+                    let has_m = self.st.has_mvar(v);
+                    self.whnf_let_mvar |= has_m;
+                    self.infer_dep_mvar |= has_m;
+                    if !self.st.aliased_roots.is_empty() && self.st.aliased_roots.contains_key(&self.st.fvar_root(x)) {
+                        self.infer_dep_alias = true;
+                    }
                     self.whnf_core(v)
                 }
                 _ => Ok(e),
@@ -443,7 +454,12 @@ impl Meta {
             self.whnf(major)?
         };
         if k {
-            major = self.to_ctor_when_k(rec, nparams, induct, major)?;
+            let own_ctor = self.st.head_const(major).is_some_and(|c| {
+                matches!(self.find(c).map(|ci| &ci.kind), Some(Kind::Ctor { induct: i, .. }) if Some(*i) == induct)
+            });
+            if !own_ctor {
+                major = self.to_ctor_when_k(rec, nparams, induct, major)?;
+            }
         }
         major = self.to_ctor_if_lit(major)?;
         major = self.cleanup_nat_offset(major)?;
@@ -771,7 +787,12 @@ impl Meta {
                 Err(stuck) => Matcher::Stuck(Some(stuck)),
             });
         }
-        Ok(match self.matcher_alt_of(c, us, &args, prefix, nalts)? {
+        let direct = self.try_reduce_matcher_direct(c, us, &args, prefix, nalts)?;
+        let res = match direct {
+            Some(r) => r,
+            None => self.matcher_alt_of(head, c, us, &args, prefix, nalts)?,
+        };
+        Ok(match res {
             Ok((j, rargs, local)) => {
                 if plain && !local { self.caches.matcher.insert(key, Ok((j, &rargs))); }
                 self.matcher_alt(&args, prefix, nalts, j, &rargs)
@@ -784,6 +805,338 @@ impl Meta {
             }
         })
     }
+    fn rec_dispatch_info(&mut self, rn: Name) -> Option<super::inst::RecDispatch> {
+        if let Some(r) = self.syntactic.rec_dispatch.get(&rn) {
+            return r.clone();
+        }
+        let r = self.compute_rec_dispatch_info(rn);
+        self.syntactic.rec_dispatch.insert(rn, r.clone());
+        r
+    }
+
+    fn compute_rec_dispatch_info(&mut self, rn: Name) -> Option<super::inst::RecDispatch> {
+        let (rty, rkind, rval) = {
+            let rci = self.find(rn)?;
+            let rk = match &rci.kind {
+                Kind::Rec { k, nparams, nmotives: 1, nminors, nindices, rules, .. } => {
+                    let ctors: smallvec::SmallVec<[(Name, usize); 8]> = rules.iter().map(|r| (r.ctor, r.nfields as usize)).collect();
+                    Some((*k, *nparams as usize, *nminors as usize, *nindices as usize, ctors))
+                }
+                _ => None,
+            };
+            let rv = if matches!(rci.kind, Kind::Def { .. }) && self.info.aux_recursors.contains(&rn) {
+                self.env.value(&self.st, rci)
+            } else {
+                None
+            };
+            (rci.ty, rk, rv)
+        };
+        if let Some((k, nparams, nminors, nindices, rules)) = rkind {
+            let major_pos = nparams + 1 + nminors + nindices;
+            let induct = self.rec_major_induct(rty, major_pos)?;
+            let structure_like = self.is_structure_like(induct).is_some();
+            let ctors = rules.into_iter().enumerate().map(|(m, (cn, nf))| (cn, nf, nparams + 1 + m)).collect();
+            return Some(super::inst::RecDispatch { major_pos, arity: major_pos + 1, nparams, structure_like, k, rec_name: rn, induct, ctors });
+        }
+        let mut rbody = rval?;
+        let mut r_lams = 0usize;
+        loop {
+            match self.st.get(rbody) {
+                E::Lam(_, _, _, b) => {
+                    rbody = b;
+                    r_lams += 1;
+                }
+                E::MData(_, b) => rbody = b,
+                _ => break,
+            }
+        }
+        let (rf, rargs) = self.st.app_args(rbody);
+        let E::Const(r2, _) = self.st.get(rf) else { return None };
+        let (r2ty, k, nparams, nminors, nindices, rules) = {
+            let r2ci = self.find(r2)?;
+            let Kind::Rec { k, nparams, nmotives: 1, nminors, nindices, rules, .. } = &r2ci.kind else {
+                return None;
+            };
+            let ctors: smallvec::SmallVec<[(Name, usize); 8]> = rules.iter().map(|r| (r.ctor, r.nfields as usize)).collect();
+            (r2ci.ty, *k, *nparams as usize, *nminors as usize, *nindices as usize, ctors)
+        };
+        let rec_major = nparams + 1 + nminors + nindices;
+        if rargs.len() != rec_major + 1 {
+            return None;
+        }
+        let induct = self.rec_major_induct(r2ty, rec_major)?;
+        let structure_like = self.is_structure_like(induct).is_some();
+        let E::BVar(rbv) = self.st.get(rargs[rec_major]) else { return None };
+        let rbv = rbv as usize;
+        if rbv >= r_lams { return None; }
+        let major_pos = r_lams - 1 - rbv;
+        let mut ctors = smallvec::SmallVec::with_capacity(rules.len());
+        for (m, (cn, nf)) in rules.into_iter().enumerate() {
+            let mut minor_e = rargs[nparams + 1 + m];
+            let mut mlams = 0usize;
+            loop {
+                match self.st.get(minor_e) {
+                    E::Lam(_, _, _, b) => {
+                        minor_e = b;
+                        mlams += 1;
+                    }
+                    E::MData(_, b) => minor_e = b,
+                    _ => break,
+                }
+            }
+            if mlams == 0 {
+                let E::BVar(mbv) = self.st.get(minor_e) else { return None };
+                let mbv = mbv as usize;
+                if mbv >= r_lams { return None; }
+                ctors.push((cn, nf, r_lams - 1 - mbv));
+            } else {
+                let (mf, margs) = self.st.app_args(minor_e);
+                if margs.len() != nf || mlams < nf { return None; }
+                let E::BVar(mbv) = self.st.get(mf) else { return None };
+                let mbv = mbv as usize;
+                if mbv < mlams || mbv - mlams >= r_lams { return None; }
+                // Minor forwards the `nf` constructor fields in order (ignoring any IH binders).
+                for (fi, &fa) in margs.iter().enumerate() {
+                    if self.st.get(fa) != E::BVar((mlams - 1 - fi) as u32) {
+                        return None;
+                    }
+                }
+                ctors.push((cn, nf, r_lams - 1 - (mbv - mlams)));
+            }
+        }
+        Some(super::inst::RecDispatch { major_pos, arity: r_lams, nparams, structure_like, k, rec_name: r2, induct, ctors })
+    }
+
+    fn eval_direct_val(&mut self, raw: Expr, env: &[DirectVal], ps: &[Name], usv: &[Level]) -> Option<DirectVal> {
+        if let E::BVar(bv) = self.st.get(raw) {
+            let idx = env.len().checked_sub(1 + bv as usize)?;
+            return Some(env[idx]);
+        }
+        self.eval_direct(raw, env, ps, usv).map(DirectVal::Expr)
+    }
+
+    fn eval_direct(&mut self, raw: Expr, env: &[DirectVal], ps: &[Name], usv: &[Level]) -> Option<Expr> {
+        if let E::BVar(bv) = self.st.get(raw) {
+            let idx = env.len().checked_sub(1 + bv as usize)?;
+            return match env[idx] {
+                DirectVal::Expr(e) => Some(e),
+                DirectVal::Alt(_) => None,
+            };
+        }
+        let lbr = self.st.ex.lbr(raw) as usize;
+        if lbr == 0 {
+            return Some(if ps.is_empty() { raw } else { self.st.instantiate_lparams(raw, ps, usv) });
+        }
+        if lbr > env.len() {
+            return None;
+        }
+        let base = env.len() - lbr;
+        let mut subst: smallvec::SmallVec<[Expr; 32]> = smallvec::SmallVec::with_capacity(lbr);
+        for (offset, slot) in env[base..].iter().enumerate() {
+            match *slot {
+                DirectVal::Expr(e) => subst.push(e),
+                DirectVal::Alt(_) => {
+                    let bv = (lbr - 1 - offset) as u32;
+                    if self.st.has_loose_bvar(raw, bv) {
+                        return None;
+                    }
+                    subst.push(self.st.prop());
+                }
+            }
+        }
+        Some(self.st.instantiate_rev_lparams(raw, &subst, ps, usv))
+    }
+
+    /// Directly walk a matcher's nested `casesOn`/`rec` tree without substituting into unselected branches,
+    /// motives, or creating fresh alternative locals. Returns `Ok(None)` to fall back to `matcher_alt_of`.
+    fn try_reduce_matcher_direct(
+        &mut self,
+        c: Name,
+        us: crate::level::Levels,
+        args: &[Expr],
+        prefix: usize,
+        nalts: usize,
+    ) -> R<Option<Result<(usize, crate::term::Args, bool), Option<Expr>>>> {
+        if self.opts.diagnostics || self.cfg.no_beta {
+            return Ok(None);
+        }
+        let (raw_val, ps) = {
+            let Some(ci) = self.find(c) else { return Ok(None) };
+            if ci.lparams.len() != self.st.lv.list_get(us).len() {
+                return Ok(None);
+            }
+            let Some(v) = self.env.value(&self.st, ci) else { return Ok(None) };
+            (v, ci.lparams.clone())
+        };
+        let mut body = raw_val;
+        let mut n_lams = 0usize;
+        let max_lams = prefix + nalts;
+        while n_lams < max_lams {
+            match self.st.get(body) {
+                E::Lam(_, _, _, b) => {
+                    body = b;
+                    n_lams += 1;
+                }
+                E::MData(_, b) => body = b,
+                _ => break,
+            }
+        }
+        let usv: smallvec::SmallVec<[Level; 4]> = smallvec::SmallVec::from_slice(self.st.lv.list_get(us));
+        let mut env: smallvec::SmallVec<[DirectVal; 32]> = smallvec::SmallVec::with_capacity(max_lams + 16);
+        let mut extra_tail: smallvec::SmallVec<[DirectVal; 16]> = smallvec::SmallVec::new();
+        for i in 0..max_lams {
+            let v = if i < prefix { DirectVal::Expr(args[i]) } else { DirectVal::Alt(i - prefix) };
+            if i < n_lams {
+                env.push(v);
+            } else {
+                extra_tail.push(v);
+            }
+        }
+        for _ in 0..32 {
+            loop {
+                match self.st.get(body) {
+                    E::MData(_, b) => body = b,
+                    E::Let(_, _, v, b, nd) if !self.cfg.no_zeta && (!nd || !self.cfg.no_zeta_have) => {
+                        let Some(val) = self.eval_direct_val(v, &env, &ps, &usv) else { return Ok(None) };
+                        env.push(val);
+                        body = b;
+                    }
+                    _ => break,
+                }
+            }
+            let (hf, hargs) = self.st.app_args(body);
+            // Leaf hit: `BVar` referencing one of the `nalts` alternatives.
+            if let E::BVar(bv) = self.st.get(hf)
+                && let Some(idx) = env.len().checked_sub(1 + bv as usize)
+                && let DirectVal::Alt(j) = env[idx]
+            {
+                let mut rargs = crate::term::Args::with_capacity(hargs.len() + extra_tail.len());
+                for &a in &hargs {
+                    let Some(v) = self.eval_direct(a, &env, &ps, &usv) else { return Ok(None) };
+                    rargs.push(v);
+                }
+                for &tv in &extra_tail {
+                    let DirectVal::Expr(e) = tv else { return Ok(None) };
+                    rargs.push(e);
+                }
+                return Ok(Some(Ok((j, rargs, false))));
+            }
+            // Dispatch through a recursor / `casesOn`.
+            let E::Const(rn, _) = self.st.get(hf) else {
+                return Ok(None);
+            };
+            let Some(info) = self.rec_dispatch_info(rn) else {
+                return Ok(None);
+            };
+            let total_args = hargs.len() + extra_tail.len();
+            if total_args < info.arity || info.major_pos >= hargs.len() {
+                return Ok(None);
+            }
+            let Some(major_val) = self.eval_direct(hargs[info.major_pos], &env, &ps, &usv) else {
+                return Ok(None);
+            };
+            if !info.structure_like && !info.k && let E::FVar(x) = self.st.get(major_val) {
+                let d = &self.fvars[x as usize];
+                if d.val.is_none() || d.nondep || !self.unfolds_let(x) {
+                    return Ok(Some(Err(None)));
+                }
+            }
+            let old = self.at_matcher;
+            self.at_matcher = matches!(self.transparency, T::Reducible | T::Instances | T::Implicit);
+            let d2 = self.whnf(major_val);
+            self.at_matcher = old;
+            let mut d2 = self.cleanup_nat_offset(d2?)?;
+            let mut ctor_name = self.is_constructor_app(d2);
+            if ctor_name.is_none() && info.k {
+                let old = self.at_matcher;
+                self.at_matcher = matches!(self.transparency, T::Reducible | T::Instances | T::Implicit);
+                let k2 = self.to_ctor_when_k(info.rec_name, info.nparams as u32, Some(info.induct), d2);
+                self.at_matcher = old;
+                d2 = k2?;
+                ctor_name = self.is_constructor_app(d2);
+            }
+            let Some(ctor_name) = ctor_name else {
+                if info.structure_like {
+                    return Ok(None);
+                }
+                if info.k || !self.st.ex.has_any_mvar(d2) {
+                    return Ok(Some(Err(None)));
+                }
+                return Ok(Some(Err(Some(d2))));
+            };
+            let Some(&(_, nfields, minor_pos)) = info.ctors.iter().find(|&&(cn, _, _)| cn == ctor_name) else {
+                return Ok(None);
+            };
+            if minor_pos >= hargs.len() {
+                return Ok(None);
+            }
+            let mut applied: smallvec::SmallVec<[DirectVal; 16]> =
+                smallvec::SmallVec::with_capacity(nfields + total_args.saturating_sub(info.arity));
+            match self.st.get(d2) {
+                E::Nat(0) => {}
+                E::Nat(n) => applied.push(DirectVal::Expr(self.st.nat_lit(n - 1))),
+                E::BigNat(_) => return Ok(None),
+                _ => {
+                    let (_, cargs) = self.st.app_args(d2);
+                    if cargs.len() != info.nparams + nfields {
+                        return Ok(None);
+                    }
+                    for &ca in &cargs[info.nparams..] {
+                        applied.push(DirectVal::Expr(ca));
+                    }
+                }
+            }
+            if hargs.len() > info.arity {
+                for &ea in &hargs[info.arity..] {
+                    let Some(v) = self.eval_direct_val(ea, &env, &ps, &usv) else { return Ok(None) };
+                    applied.push(v);
+                }
+            }
+            if !extra_tail.is_empty() {
+                let skip = info.arity.saturating_sub(hargs.len());
+                applied.extend_from_slice(&extra_tail[skip..]);
+                extra_tail.clear();
+            }
+            let mut minor = hargs[minor_pos];
+            let mut consumed = 0usize;
+            while consumed < applied.len() {
+                match self.st.get(minor) {
+                    E::Lam(_, _, _, b) => {
+                        env.push(applied[consumed]);
+                        consumed += 1;
+                        minor = b;
+                    }
+                    E::MData(_, b) => minor = b,
+                    _ => break,
+                }
+            }
+            if consumed == applied.len() {
+                body = minor;
+                continue;
+            }
+            // Eta-contracted leaf or next step with remaining `applied[consumed..]`.
+            let (mf, margs) = self.st.app_args(minor);
+            if let E::BVar(bv) = self.st.get(mf)
+                && let Some(idx) = env.len().checked_sub(1 + bv as usize)
+                && let DirectVal::Alt(j) = env[idx]
+            {
+                let mut rargs = crate::term::Args::with_capacity(margs.len() + applied.len() - consumed);
+                for &a in &margs {
+                    let Some(v) = self.eval_direct(a, &env, &ps, &usv) else { return Ok(None) };
+                    rargs.push(v);
+                }
+                for &av in &applied[consumed..] {
+                    let DirectVal::Expr(e) = av else { return Ok(None) };
+                    rargs.push(e);
+                }
+                return Ok(Some(Ok((j, rargs, false))));
+            }
+            extra_tail.extend_from_slice(&applied[consumed..]);
+            body = minor;
+        }
+        Ok(None)
+    }
+
     fn matcher_alt(&mut self, args: &[Expr], prefix: usize, nalts: usize, j: usize, rargs: &[Expr]) -> Matcher {
         let alt = self.st.apps(args[prefix + j], rargs);
         let res = self.st.apps(alt, &args[prefix + nalts..]);
@@ -791,13 +1144,12 @@ impl Meta {
     }
     /// The selected alternative, its arguments and whether they mention the telescope locals.
     /// On a stuck reduction keep its auxiliary application's WHNF for `getStuckMVar?`.
-    fn matcher_alt_of(&mut self, c: Name, us: crate::level::Levels, args: &[Expr], prefix: usize, nalts: usize) -> R<Result<(usize, crate::term::Args, bool), Option<Expr>>> {
+    fn matcher_alt_of(&mut self, head: Expr, c: Name, us: crate::level::Levels, args: &[Expr], prefix: usize, nalts: usize) -> R<Result<(usize, crate::term::Args, bool), Option<Expr>>> {
         let Some(mut fv) = self.instantiate_value(c, us) else { return Ok(Err(None)) };
         if matches!(self.transparency, T::Reducible | T::Instances | T::Implicit) {
             fv = self.unfold_nested_dite(fv);
         }
-        let aux = self.st.apps(fv, &args[..prefix]);
-        let aux_ty = self.infer(aux)?;
+        let aux_ty = self.infer(head)?;
         let saved = self.lctx;
         let mut hs = Vec::with_capacity(nalts);
         let mut ty = aux_ty;
@@ -826,7 +1178,14 @@ impl Meta {
                 }
             }
         }
-        let app = self.st.apps(aux, &hs);
+        let mut all_args: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(prefix + nalts);
+        all_args.extend_from_slice(&args[..prefix]);
+        all_args.extend_from_slice(&hs);
+        let app = if !self.cfg.no_beta && matches!(self.st.get(fv), E::Lam(..)) {
+            self.st.beta(fv, &all_args)
+        } else {
+            self.st.apps(fv, &all_args)
+        };
         // `whnfMatcher`: below default transparency, with `canUnfoldAtMatcher`.
         let old = self.at_matcher;
         self.at_matcher = matches!(self.transparency, T::Reducible | T::Instances | T::Implicit);
@@ -948,7 +1307,7 @@ impl Meta {
     }
 
     pub fn unfold_definition(&mut self, e: Expr) -> R<Option<Expr>> {
-        if self.opts.diagnostics || self.at_matcher || self.st.ex.has_any_mvar(e) {
+        if self.opts.diagnostics || self.st.ex.has_any_mvar(e) {
             return self.unfold_definition_core(e, false);
         }
         let key = (e, self.transparency, self.whnf_cache_bits());
@@ -998,16 +1357,33 @@ impl Meta {
                 if let Some(sc) = self.smart_unfolding(c)
                     && self.find(sc).is_some_and(|ci| matches!(ci.kind, Kind::Def { .. }))
                 {
-                    if let Some(&pos) = self.info.structural_rec.get(&c)
-                        && pos as usize >= args.len()
-                    {
-                        return Ok(None);
+                    let mut checked_rec = false;
+                    if let Some(&pos) = self.info.structural_rec.get(&c) {
+                        let pos = pos as usize;
+                        if pos >= args.len() {
+                            return Ok(None);
+                        }
+                        let arg = args[pos];
+                        if !self.st.ex.has_any_mvar(arg) {
+                            if let E::FVar(x) = self.st.get(arg) {
+                                let d = &self.fvars[x as usize];
+                                if d.val.is_none() || d.nondep || !self.unfolds_let(x) {
+                                    return Ok(None);
+                                }
+                            }
+                            // `whnfMatcher`: below default transparency, with `canUnfoldAtMatcher`.
+                            let old = self.at_matcher;
+                            self.at_matcher = matches!(self.transparency, T::Reducible | T::Instances | T::Implicit);
+                            let a = self.whnf(arg);
+                            self.at_matcher = old;
+                            crate::or_none!(self.is_constructor_app(a?));
+                            checked_rec = true;
+                        }
                     }
                     let r = crate::or_none!(self.smart_unfolding_beta(sc, us, &args, e));
                     let r = crate::or_none!(self.smart_unfolding_reduce(r)?);
-                    if let Some(&pos) = self.info.structural_rec.get(&c) {
+                    if !checked_rec && let Some(&pos) = self.info.structural_rec.get(&c) {
                         let pos = pos as usize;
-                        // `whnfMatcher`: below default transparency, with `canUnfoldAtMatcher`.
                         let old = self.at_matcher;
                         self.at_matcher = matches!(self.transparency, T::Reducible | T::Instances | T::Implicit);
                         let a = self.whnf(args[pos]);
@@ -1340,8 +1716,8 @@ impl Meta {
         // Free variables are never reused within a declaration and their declarations never change; results for
         // terms with metavariables, or reached through a let value with metavariables, hold while no assignment
         // changes.
-        // Match reduction's unfolding predicate bypasses the caches, which are by transparency.
-        if self.at_matcher {
+        // Diagnostic whnf bypasses caching under `at_matcher` since diagnostic keys omit it.
+        if self.at_matcher && self.opts.diagnostics {
             if !self.check_whnf_budget()? {
                 return Ok(e);
             }
@@ -1361,13 +1737,14 @@ impl Meta {
                 Ok(e1)
             };
         }
-        // Keyed by the configuration, as Lean's `whnf` cache is; under a custom unfolding predicate, not cached.
+        // Keyed by the configuration (including `at_matcher`), as Lean's `whnf` cache is; under a custom
+        // unfolding predicate (when not overridden by `at_matcher`), not cached.
         // Reduction diagnostics observe when Lean would compute a whnf. Its cache
         // distinguishes the entire Meta configuration, even flags immaterial to the result.
         let diagnostics = self.opts.diagnostics;
         let bits = self.whnf_cache_bits();
         let variant = bits != 0 || self.can_unfold_custom.is_some() || diagnostics;
-        let use_cache = self.can_unfold_custom.is_none() && if diagnostics {
+        let use_cache = (self.can_unfold_custom.is_none() || self.at_matcher) && if diagnostics {
             !self.st.ex.has_mvar(e) && !self.st.ex.has_fvar(e)
         } else {
             !self.st.has_mvar(e)
@@ -1392,6 +1769,7 @@ impl Meta {
             // A syntactically metavariable-free term reaches this memo through a let value. Its callers must
             // retain that dependency rather than putting their result in the permanent cache.
             self.whnf_let_mvar |= use_cache;
+            self.infer_dep_mvar |= use_cache;
             return Ok(Expr(r));
         }
         if !self.check_whnf_budget()? {
@@ -1402,6 +1780,7 @@ impl Meta {
         let r = self.whnf_steps(e);
         let let_mvar = self.whnf_let_mvar;
         self.whnf_let_mvar |= outer;
+        self.infer_dep_mvar |= let_mvar;
         let r = r?;
         if use_cache && !let_mvar {
             if let Some(key) = diagnostic {

@@ -986,6 +986,7 @@ impl Core for Meta {
         // The caches keyed by the name or by terms naming it answer for the constant that left.
         self.caches.clear();
         self.syntactic.clear();
+        self.closed_let_to_have.clear();
         self.clear_config_stash();
         if let Some(kernel) = self.kernel.as_mut() {
             kernel.park(retracted);
@@ -1021,6 +1022,7 @@ impl Core for Meta {
         // The caches keyed by the names or by terms naming them answer for the constants that left.
         self.caches.clear();
         self.syntactic.clear();
+        self.closed_let_to_have.clear();
         self.clear_config_stash();
         if let Some(kernel) = self.kernel.as_mut() {
             kernel.discard_parked(&names);
@@ -1061,6 +1063,7 @@ impl Core for Meta {
         // The caches keyed by the names or by terms naming them answer for the constants declared again.
         self.caches.clear();
         self.syntactic.clear();
+        self.closed_let_to_have.clear();
         self.clear_config_stash();
         if let Some(kernel) = self.kernel.as_mut() {
             let retracted = kernel.retract(&self.env, names);
