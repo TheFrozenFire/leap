@@ -2153,7 +2153,6 @@ impl Input {
     fn clear_dependencies(&mut self) {
         self.dependencies.clear();
         self.recording_deps = false;
-        self.import_hints = prev_import_hints;
         self.stream_memo.deps_ok.clear();
         self.string_package = false;
     }
