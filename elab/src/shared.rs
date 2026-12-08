@@ -268,6 +268,12 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
 #[derive(Clone)]
 pub struct LayeredSet<K>(LayeredMap<K, ()>);
 
+pub struct LayeredSetIdentity<K: Clone + Eq + std::hash::Hash> {
+    base: std::rc::Weak<rustc_hash::FxHashMap<K, ()>>,
+    changes: im::HashMap<K, Option<Rc<()>>, rustc_hash::FxBuildHasher>,
+    len: usize,
+}
+
 impl<K: Clone + Eq + std::hash::Hash> Default for LayeredSet<K> {
     fn default() -> Self { Self(LayeredMap::default()) }
 }
@@ -279,6 +285,17 @@ impl<K: Clone + Eq + std::hash::Hash> From<rustc_hash::FxHashSet<K>> for Layered
 impl<K: Clone + Eq + std::hash::Hash> LayeredSet<K> {
     /// Freeze the zygote's entries for a forked lane: inserts go into the lane's own layer.
     pub fn freeze_for_lane(&mut self) { self.0.freeze_for_lane(); }
+    /// Identity of this set's current state (pointer-stable without ABA while the underlying tables live).
+    pub fn identity(&self) -> LayeredSetIdentity<K> {
+        LayeredSetIdentity {
+            base: Rc::downgrade(&self.0.base),
+            changes: self.0.changes.clone(),
+            len: self.0.len,
+        }
+    }
+    pub fn same_identity(&self, id: &LayeredSetIdentity<K>) -> bool {
+        self.0.len == id.len && id.base.ptr_eq(&Rc::downgrade(&self.0.base)) && self.0.changes.ptr_eq(&id.changes)
+    }
     /// Leave spare buckets for failed lookups before sharing imported metadata.
     pub fn reserve_imported(&mut self) { self.0.reserve_imported(); }
     /// Whether `key` was not in the set.
@@ -456,6 +473,11 @@ mod tests {
 /// Scratch tables retain ordinary declaration-sized storage; unusually large declarations release theirs
 /// when their entries are discarded. This bounds retained capacity without limiting a live computation.
 pub(crate) fn clear_map<K, V>(map: &mut rustc_hash::FxHashMap<K, V>) {
+    if map.capacity() > 1 << 16 { *map = Default::default(); }
+    else { map.clear(); }
+}
+
+pub(crate) fn clear_name_map<V>(map: &mut lean_rt::name::NameMap<V>) {
     if map.capacity() > 1 << 16 { *map = Default::default(); }
     else { map.clear(); }
 }

@@ -1,5 +1,6 @@
 //! Lean `Name`s as objects: `anonymous` is the scalar 0, `str p s` and `num p n` are constructors 1 and 2
 //! with the fields `p` and `s`/`n` and the cached hash (a computed field) as an 8-byte scalar.
+#![forbid(unsafe_code)]
 use crate::obj::*;
 use std::hash::{Hash, Hasher};
 
@@ -66,8 +67,7 @@ pub fn hash(n: Ref<'_, Name>) -> u64 {
 /// Lean's `Name.quickCmp`: hash first, then components from the last component to the prefix.
 #[inline(always)]
 pub fn name_quick_cmp(a: Ref<'_>, b: Ref<'_>) -> std::cmp::Ordering {
-    // SAFETY: the caller lends two names.
-    unsafe { quick_cmp(a.cast(), b.cast()) }
+    quick_cmp(a.downcast::<Name>().expect("a Lean.Name"), b.downcast::<Name>().expect("a Lean.Name"))
 }
 
 /// Lean's `Name.beq`.
@@ -84,7 +84,7 @@ fn eq_same_hash(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> bool {
     loop {
         let (pa, pb) = match (a.view(), b.view()) {
             (NameView::Str(x), NameView::Str(y)) => {
-                if x.str().bytes() != y.str().bytes() { return false; }
+                if !x.str().same(y.str()) && x.str().bytes() != y.str().bytes() { return false; }
                 (x.pre(), y.pre())
             }
             (NameView::Num(x), NameView::Num(y)) => {
@@ -121,7 +121,7 @@ pub fn quick_cmp(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> std::cmp::Orderi
             (NameView::Num(x), NameView::Num(y)) => (nat_cmp(x.i(), y.i()), x.pre(), y.pre()),
             (NameView::Num(_), NameView::Str(_)) => return Less,
             (NameView::Str(_), NameView::Num(_)) => return Greater,
-            (NameView::Str(x), NameView::Str(y)) => (x.str().bytes().cmp(y.str().bytes()), x.pre(), y.pre()),
+            (NameView::Str(x), NameView::Str(y)) => (if x.str().same(y.str()) { Equal } else { x.str().bytes().cmp(y.str().bytes()) }, x.pre(), y.pre()),
         };
         if cmp != Equal { return cmp; }
         (a, b) = (pa, pb);
@@ -138,7 +138,7 @@ pub fn cmp(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> std::cmp::Ordering {
         let (next, pa, pb) = match (a.view(), b.view()) {
             (NameView::Anonymous, _) => return Less,
             (_, NameView::Anonymous) => return Greater,
-            (NameView::Str(x), NameView::Str(y)) => (x.str().bytes().cmp(y.str().bytes()), x.pre(), y.pre()),
+            (NameView::Str(x), NameView::Str(y)) => (if x.str().same(y.str()) { Equal } else { x.str().bytes().cmp(y.str().bytes()) }, x.pre(), y.pre()),
             (NameView::Num(x), NameView::Num(y)) => (nat_cmp(x.i(), y.i()), x.pre(), y.pre()),
             (NameView::Num(_), NameView::Str(_)) => return Less,
             (NameView::Str(_), NameView::Num(_)) => return Greater,
@@ -214,36 +214,94 @@ pub fn to_string(n: Ref<'_, Name>) -> String {
     String::from_utf8(bytes).expect("components are UTF-8 strings or decimal numerals, separated by ASCII dots")
 }
 
-/// A name as a hash-map key, compared structurally.
-#[derive(Clone, Copy)]
-pub struct NameKey(Ref<'static, Name>);
+/// A name as an owned hash-map key, compared structurally.
+///
+/// Holds an owned `Obj<Name>` so stored keys never dangle; persistent/image/cached names have
+/// reference count 0 so cloning and dropping is a single non-atomic branch. For zero-RC lookups
+/// in [`NameMap`] / [`NameSet`], pass `&NameRef(r)`.
+#[derive(Clone)]
+pub struct NameKey(Obj<Name>);
 impl Hash for NameKey {
     #[inline(always)]
     fn hash<H: Hasher>(&self, h: &mut H) {
-        h.write_u64(hash(self.0))
+        h.write_u64(hash(self.0.borrow()))
     }
 }
 impl PartialEq for NameKey {
     #[inline(always)]
     fn eq(&self, o: &Self) -> bool {
-        eq(self.0, o.0)
+        eq(self.0.borrow(), o.0.borrow())
     }
 }
 impl Eq for NameKey {}
 impl NameKey {
-    /// The key of the name `n` (at its view's type or erased), its lifetime erased: whoever keeps the key (a map's
-    /// owner) keeps `n` alive.
+    /// An owned key for the borrowed name `n`.
     #[inline(always)]
-    pub fn of<T>(n: Ref<'_, T>) -> NameKey {
-        // SAFETY: `Ref<'a, T>` is `#[repr(transparent)]` over `O`; whoever keeps the key keeps `n` alive as a `Name`.
-        NameKey(unsafe { std::mem::transmute::<Ref<'_, T>, Ref<'static, Name>>(n) })
+    pub fn of(n: Ref<'_, Name>) -> NameKey {
+        NameKey(n.to_owned())
     }
-    /// The name, borrowed as long as the key: whoever keeps the key keeps the name alive.
+    /// An owned key from an erased object reference, checking that it is a `Lean.Name`.
+    #[inline(always)]
+    pub fn from_any(n: Ref<'_>) -> NameKey {
+        NameKey(n.downcast::<Name>().expect("a Lean.Name").to_owned())
+    }
+    /// Wrap an already-owned `Obj<Name>` without changing its reference count.
+    #[inline(always)]
+    pub fn from_owned(n: Obj<Name>) -> NameKey {
+        NameKey(n)
+    }
+    /// The name, borrowed as long as the key.
     #[inline(always)]
     pub fn name(&self) -> Ref<'_, Name> {
+        self.0.borrow()
+    }
+    /// Consume the key and return its owned `Name`.
+    #[inline(always)]
+    pub fn into_inner(self) -> Obj<Name> {
         self.0
     }
 }
+
+/// Borrowed lookup key for [`NameMap`] and [`NameSet`] with zero reference-count traffic.
+#[derive(Clone, Copy)]
+pub struct NameRef<'a>(pub Ref<'a, Name>);
+impl<'a> NameRef<'a> {
+    /// Wrap an erased object reference, checking that it is a `Lean.Name`.
+    #[inline(always)]
+    pub fn from_any(n: Ref<'a>) -> Self {
+        NameRef(n.downcast::<Name>().expect("a Lean.Name"))
+    }
+}
+impl Hash for NameRef<'_> {
+    #[inline(always)]
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        h.write_u64(hash(self.0))
+    }
+}
+impl PartialEq for NameRef<'_> {
+    #[inline(always)]
+    fn eq(&self, o: &Self) -> bool {
+        eq(self.0, o.0)
+    }
+}
+impl Eq for NameRef<'_> {}
+impl hashbrown::Equivalent<NameKey> for NameRef<'_> {
+    #[inline(always)]
+    fn equivalent(&self, key: &NameKey) -> bool {
+        eq(self.0, key.0.borrow())
+    }
+}
+impl From<&NameRef<'_>> for NameKey {
+    #[inline(always)]
+    fn from(r: &NameRef<'_>) -> Self {
+        NameKey::of(r.0)
+    }
+}
+
+/// Hash map keyed by [`NameKey`] with zero-RC borrowed lookups via [`NameRef`].
+pub type NameMap<V> = hashbrown::HashMap<NameKey, V, rustc_hash::FxBuildHasher>;
+/// Hash set of [`NameKey`] with zero-RC borrowed lookups via [`NameRef`].
+pub type NameSet = hashbrown::HashSet<NameKey, rustc_hash::FxBuildHasher>;
 
 
 /// Lean's `String.hash` (`lean_string_hash`, MurmurHash64A with seed 11).
@@ -313,16 +371,14 @@ pub fn anonymous() -> Ref<'static, Name> {
 /// `Name.str p s` in immutable-cache storage.
 pub fn cached_name_str(p: Ref<'static, Name>, s: &str) -> Ref<'static, Name> {
     let h = mix_hash(hash(p), string_hash(s.as_bytes()));
-    // SAFETY: a `Name.str` constructor in permanent immutable-cache storage.
-    unsafe { cached_ctor_u64(1, p.erase(), cached_string(s), h).cast() }
+    cached_ctor_u64(1, p.erase(), cached_string(s), h).downcast().expect("a cached Name.str")
 }
 
 /// `Name.num p k` in immutable-cache storage.
 pub fn cached_name_num(p: Ref<'static, Name>, k: usize) -> Ref<'static, Name> {
     let h = mix_hash(hash(p), k as u64);
     let num = if k <= usize::MAX >> 1 { Ref::scalar(k) } else { Obj::<Nat>::of_u64(k as u64).persist().erase() };
-    // SAFETY: a `Name.num` constructor in permanent immutable-cache storage.
-    unsafe { cached_ctor_u64(2, p.erase(), num, h).cast() }
+    cached_ctor_u64(2, p.erase(), num, h).downcast().expect("a cached Name.num")
 }
 
 #[cfg(test)]

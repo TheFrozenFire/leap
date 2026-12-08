@@ -164,6 +164,8 @@ pub trait ParserFrontend<C: crate::core::Core> {
     fn apply(&mut self, e: &mut Elab<C>, effects: Vec<command::ParserEffect>) -> Result<(), String>;
     /// Apply the parser registrations and scopes of the selected environment.
     fn select_layers(&mut self, e: &mut Elab<C>, visibility: &dyn Fn(RecordLayer) -> Option<bool>) -> Result<(), String>;
+    /// Recover the concrete frontend after the command finishes.
+    fn into_any(self: Box<Self>) -> Box<dyn std::any::Any>;
 }
 
 /// The local attribute entries of a scope (Lean's local entries of scoped environment extensions).

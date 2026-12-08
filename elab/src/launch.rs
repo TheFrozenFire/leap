@@ -28,6 +28,10 @@ pub fn write_executable(file: &Path, payload: &Payload) {
 /// toolchain is the installed one only when that is the set it was built over, and it runs only on a set that has
 /// leap's own LeapMeta (the runtime's images all artifacts).
 pub fn run_program(exe: &Path, args: &[String]) -> i32 {
+    run_program_with_env(exe, args, &[])
+}
+
+pub fn run_program_with_env(exe: &Path, args: &[String], env: &[(String, Option<String>)]) -> i32 {
     let payload = format::read(exe).unwrap_or_else(|e| fail(&e));
     let toolchain_dir = crate::cli::toolchain_set();
     let toolchain = DependencySet::load(&toolchain_dir);
@@ -41,7 +45,7 @@ pub fn run_program(exe: &Path, args: &[String]) -> i32 {
     let set = program_set(exe, &toolchain, &payload.modules, payload.base);
     crate::cli::use_toolchain(&toolchain_dir);
     let exe = std::path::absolute(exe).expect("an absolute path");
-    let (code, _, output) = crate::cli::run_main(&set, &payload.root, args, &exe, &std::env::current_dir().expect("the current directory"), &[]);
+    let (code, _, output) = crate::cli::run_main_with_env(&set, &payload.root, args, &exe, &std::env::current_dir().expect("the current directory"), env);
     std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the program's output");
     code
 }

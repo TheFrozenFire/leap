@@ -37,7 +37,7 @@ const WINDOW_BITS: u32 = 16;
 /// checking that the successful result is itself in the old prefix.
 pub(super) struct ReductionCheckpoint {
     #[cfg(any(debug_assertions, test))]
-    terms: (usize, usize),
+    terms: crate::term::TermsCheckpoint,
     vals: Vec<Slot>,
     spines: usize,
     spine_args: usize,
@@ -275,14 +275,14 @@ impl Engine<'_> {
     /// and term-level universe nodes are append-only and WHNF does no read-back:
     /// even the original term roots remain exactly the pre-reduction prefix.
     #[cfg(any(debug_assertions, test))]
-    fn assert_reduction_roots(&self, terms: (usize, usize)) {
+    fn assert_reduction_roots(&self, terms: crate::term::TermsCheckpoint) {
         assert_eq!(self.t.checkpoint(), terms);
         assert_eq!(self.first_trial_env, NONE);
         assert!(self.trial_evals.is_empty());
         let s = &self.s;
         let value = |v: V| (v.0 as usize) < s.vals.len();
         let env = |e: EnvId| (e.0 as usize) < s.envs.len();
-        let expr = |e: Expr| (e as usize) < terms.0;
+        let expr = |e: Expr| (e as usize) < terms.storage.packed;
         let level = |l: Level| (l as usize) < s.u.levels.len();
         let list = |l: List| (l.0 as usize) < s.lists.len();
         let subst = |k: u32| k == NONE || (k as usize) < s.substs.len();
@@ -344,7 +344,7 @@ impl Engine<'_> {
         assert!(s.level_eqs.keys().all(|&(a, b)| level(a) && level(b)));
         assert!(
             s.imported
-                .all_entries(|_, a, b| (a as usize) < terms.1 && level(b))
+                .all_entries(|_, a, b| (a as usize) < terms.levels && level(b))
         );
         assert!(s.lists.iter().all(|ls| ls.iter().copied().all(level)));
         assert!(
@@ -514,7 +514,6 @@ mod tests {
             let mut en = Engine::new(
                 terms,
                 None,
-                None,
                 &environment,
                 &crate::synthetic::Context::LIVE,
                 Store::default(),
@@ -560,7 +559,6 @@ mod tests {
         let body = t.node(Node::Let(prop, temporary, seven));
         let mut en = Engine::new(
             t,
-            None,
             None,
             &environment,
             &crate::synthetic::Context::LIVE,
@@ -626,7 +624,6 @@ mod tests {
         t.freeze();
         let mut en = Engine::new(
             t,
-            None,
             None,
             &environment,
             &crate::synthetic::Context::LIVE,
@@ -707,7 +704,6 @@ mod tests {
         t.freeze();
         let mut en = Engine::new(
             t,
-            None,
             None,
             &environment,
             &crate::synthetic::Context::LIVE,

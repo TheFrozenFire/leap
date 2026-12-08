@@ -16,6 +16,7 @@ pub struct Writer<'a> {
     names: FxHashMap<Name, u64>,
     levels: FxHashMap<Level, u64>,
     exprs: FxHashMap<Expr, u64>,
+    stack: Vec<(Expr, bool)>,
     /// The number of expression records written.
     n_exprs: u64,
     metadata: bool,
@@ -84,6 +85,7 @@ impl<'a> Writer<'a> {
             names: FxHashMap::default(),
             levels: FxHashMap::default(),
             exprs: FxHashMap::default(),
+            stack: Vec::new(),
             n_exprs: 0,
             metadata: false,
         };
@@ -339,23 +341,45 @@ impl<'a> Writer<'a> {
 
     /// The index of `e`, its records written first, children before parents.
     fn expr(&mut self, e: Expr) -> u64 {
+        if let Some(&i) = self.exprs.get(&e) {
+            return i;
+        }
         let st = self.st;
-        let mut stack = vec![(e, false)];
-        while let Some((x, ready)) = stack.pop() {
+        self.stack.clear();
+        self.stack.push((e, false));
+        while let Some((x, ready)) = self.stack.pop() {
             if self.exprs.contains_key(&x) {
                 continue;
             }
             let node = st.ex.get(x);
             if !ready {
-                stack.push((x, true));
                 match node {
-                    E::App(f, a) => stack.extend([(a, false), (f, false)]),
-                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([(b, false), (t, false)]),
-                    E::Let(_, t, v, b, _) => stack.extend([(b, false), (v, false), (t, false)]),
-                    E::Proj(_, _, y) | E::MData(_, y) => stack.push((y, false)),
+                    E::App(f, a) => {
+                        self.stack.push((x, true));
+                        if !self.exprs.contains_key(&a) { self.stack.push((a, false)); }
+                        if !self.exprs.contains_key(&f) { self.stack.push((f, false)); }
+                        continue;
+                    }
+                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                        self.stack.push((x, true));
+                        if !self.exprs.contains_key(&b) { self.stack.push((b, false)); }
+                        if !self.exprs.contains_key(&t) { self.stack.push((t, false)); }
+                        continue;
+                    }
+                    E::Let(_, t, v, b, _) => {
+                        self.stack.push((x, true));
+                        if !self.exprs.contains_key(&b) { self.stack.push((b, false)); }
+                        if !self.exprs.contains_key(&v) { self.stack.push((v, false)); }
+                        if !self.exprs.contains_key(&t) { self.stack.push((t, false)); }
+                        continue;
+                    }
+                    E::Proj(_, _, y) | E::MData(_, y) => {
+                        self.stack.push((x, true));
+                        if !self.exprs.contains_key(&y) { self.stack.push((y, false)); }
+                        continue;
+                    }
                     _ => {}
                 }
-                continue;
             }
             if let E::MData(kv, y) = node
                 && !self.metadata
@@ -398,7 +422,7 @@ impl<'a> Writer<'a> {
             }
             E::Const(n, us) => {
                 let n = self.name(n);
-                let us: Vec<u64> = st.lv.list_get(us).iter().map(|&l| self.level(l)).collect();
+                let us: smallvec::SmallVec<[u64; 8]> = st.lv.list_get(us).iter().map(|&l| self.level(l)).collect();
                 self.out.push(15);
                 self.nat(n);
                 self.nats(&us);

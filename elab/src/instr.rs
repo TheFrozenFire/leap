@@ -2,12 +2,34 @@
 //! counted as `bench/term-elab/instructions.c` counts stock Lean's, and the user and kernel cycles it spends: the
 //! build's speed number weighs its work in cycles. Every counter reads how long it ran: one the kernel time-shared
 //! with others undercounts, and [`multiplexed`] reports it.
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+enum CounterSlot {
+    Unopened,
+    Unavailable,
+    Open(OwnedFd),
+}
+
+impl CounterSlot {
+    fn read_or_open(&mut self, scope: Scope, event: Event) -> u64 {
+        if matches!(self, Self::Unopened) {
+            *self = match open_event(scope, event) {
+                Some(fd) => Self::Open(fd),
+                None => Self::Unavailable,
+            };
+        }
+        match self {
+            Self::Open(fd) => read_fd(fd.as_raw_fd()),
+            _ => 0,
+        }
+    }
+}
 
 thread_local! {
-    static FD: Cell<i32> = const { Cell::new(-2) };
+    static FD: RefCell<CounterSlot> = const { RefCell::new(CounterSlot::Unopened) };
     /// A counter that also takes in the threads this one starts, once they end.
-    static FD_THREADS: Cell<i32> = const { Cell::new(-2) };
+    static FD_THREADS: RefCell<CounterSlot> = const { RefCell::new(CounterSlot::Unopened) };
     /// Instructions of excluded spans so far, and the depth of the running ones.
     static EXCLUDED: Cell<u64> = const { Cell::new(0) };
     static EXCLUDING: Cell<u32> = const { Cell::new(0) };
@@ -17,7 +39,7 @@ thread_local! {
     static TOOLS: Cell<u64> = const { Cell::new(0) };
     static TOOLS_CYCLES: Cell<u64> = const { Cell::new(0) };
     static TOOLS_CPU: Cell<[u64; 2]> = const { Cell::new([0; 2]) };
-    static CYCLES_THREADS: Cell<i32> = const { Cell::new(-2) };
+    static CYCLES_THREADS: RefCell<CounterSlot> = const { RefCell::new(CounterSlot::Unopened) };
     static BACKGROUND_CYCLES: Cell<u64> = const { Cell::new(0) };
 }
 
@@ -38,8 +60,7 @@ pub fn multiplexed() -> bool { MULTIPLEXED.load(std::sync::atomic::Ordering::Rel
 /// In a forked process: the inherited counters count the parent's thread, so this thread counts afresh from here.
 pub fn after_fork() {
     for fd in [&FD, &FD_THREADS, &CYCLES_THREADS] {
-        if fd.get() >= 0 { unsafe { libc::close(fd.get()); } }
-        fd.set(-2);
+        fd.with_borrow_mut(|slot| *slot = CounterSlot::Unopened);
     }
     for total in [&EXCLUDED, &BACKGROUND, &UNCHARGED, &TOOLS, &TOOLS_CYCLES, &BACKGROUND_CYCLES] { total.set(0); }
     EXCLUDING.set(0);
@@ -54,9 +75,9 @@ enum Scope { Thread, Threads, ProcessTree }
 #[derive(Clone, Copy)]
 enum Event { Instructions, Cycles }
 
-fn open(scope: Scope) -> i32 { open_event(scope, Event::Instructions) }
+fn open(scope: Scope) -> Option<OwnedFd> { open_event(scope, Event::Instructions) }
 
-fn open_event(scope: Scope, event: Event) -> i32 {
+fn open_event(scope: Scope, event: Event) -> Option<OwnedFd> {
     // `struct perf_event_attr` (PERF_ATTR_SIZE_VER7): type, size, config, read_format (the time enabled and the time
     // running), and the flag bits `exclude_kernel`, `exclude_hv`, `inherit` and `inherit_thread`.
     let mut attr = [0u8; 128];
@@ -74,8 +95,11 @@ fn open_event(scope: Scope, event: Event) -> i32 {
         Scope::ProcessTree => 1u64 << 1,
     };
     attr[40..48].copy_from_slice(&(exclude | inherit).to_ne_bytes());
-    // SAFETY: perf_event_open reads `attr`, which outlives the call.
-    unsafe { libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), 0, -1, -1, 8) as i32 } // PERF_FLAG_FD_CLOEXEC
+    // SAFETY: perf_event_open reads `attr`, which outlives the call, and returns a fresh owned fd when >= 0.
+    unsafe {
+        let fd = libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), 0, -1, -1, 8) as i32; // PERF_FLAG_FD_CLOEXEC
+        (fd >= 0).then(|| OwnedFd::from_raw_fd(fd))
+    }
 }
 
 /// Instructions retired in user mode by this thread since the first call (0 if unavailable), without those of
@@ -105,23 +129,13 @@ pub fn excluding<T>(f: impl FnOnce() -> T) -> (T, u64) {
 /// first call (0 if unavailable).
 pub fn count_with_threads() -> u64 {
     if !enabled() { return 0; }
-    read(FD_THREADS.with(|f| {
-        if f.get() == -2 {
-            f.set(open(Scope::Threads));
-        }
-        f.get()
-    }))
+    FD_THREADS.with(|f| f.borrow_mut().read_or_open(Scope::Threads, Event::Instructions))
 }
 
 /// User and kernel cycles of this thread and the threads it started and that have ended, since the first call.
 pub fn cycles_with_threads() -> u64 {
     if !enabled() { return 0; }
-    read(CYCLES_THREADS.with(|f| {
-        if f.get() == -2 {
-            f.set(open_event(Scope::Threads, Event::Cycles));
-        }
-        f.get()
-    }))
+    CYCLES_THREADS.with(|f| f.borrow_mut().read_or_open(Scope::Threads, Event::Cycles))
 }
 
 /// Cycles reported by the build's checker process.
@@ -135,7 +149,7 @@ pub fn cycles_with_workers() -> u64 { cycles_with_threads() + background_cycles(
 /// Inherited instruction and cycle counters, including children that exec. Open them before starting any workers.
 /// Sampling after joining them includes work performed by all of their descendants. Each takes one of the processor's
 /// few counters in every thread it is inherited by, so only short-lived trees (a native compiler's) count this way.
-pub struct ProcessTree(i32, i32);
+pub struct ProcessTree(Option<OwnedFd>, Option<OwnedFd>);
 
 impl ProcessTree {
     pub fn start() -> Self {
@@ -143,17 +157,9 @@ impl ProcessTree {
         Self(open(Scope::ProcessTree), open_event(Scope::ProcessTree, Event::Cycles))
     }
 
-    pub fn count(&self) -> Option<u64> { (self.0 >= 0).then(|| read(self.0)) }
+    pub fn count(&self) -> Option<u64> { self.0.as_ref().map(|fd| read_fd(fd.as_raw_fd())) }
 
-    pub fn cycles(&self) -> Option<u64> { (self.1 >= 0).then(|| read(self.1)) }
-}
-
-impl Drop for ProcessTree {
-    fn drop(&mut self) {
-        for fd in [self.0, self.1] {
-            if fd >= 0 { unsafe { libc::close(fd); } }
-        }
-    }
+    pub fn cycles(&self) -> Option<u64> { self.1.as_ref().map(|fd| read_fd(fd.as_raw_fd())) }
 }
 
 /// The user and kernel CPU time of this process, all its threads, in nanoseconds (getrusage): diagnostics beside the
@@ -166,11 +172,14 @@ pub fn cpu_times() -> [u64; 2] { if !enabled() { return [0; 2]; } rusage(libc::R
 fn children_cpu_times() -> [u64; 2] { if !enabled() { return [0; 2]; } rusage(libc::RUSAGE_CHILDREN) }
 
 fn rusage(who: libc::c_int) -> [u64; 2] {
-    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
-    // SAFETY: getrusage writes the struct it is given.
-    if unsafe { libc::getrusage(who, &mut usage) } != 0 {
-        return [0; 2];
-    }
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+    // SAFETY: getrusage writes the struct it is given; when it returns 0, `usage` is initialized.
+    let usage = unsafe {
+        if libc::getrusage(who, usage.as_mut_ptr()) != 0 {
+            return [0; 2];
+        }
+        usage.assume_init()
+    };
     let nanos = |t: libc::timeval| t.tv_sec as u64 * 1_000_000_000 + t.tv_usec as u64 * 1_000;
     [nanos(usage.ru_utime), nanos(usage.ru_stime)]
 }
@@ -232,15 +241,10 @@ pub fn uncharged<T>(f: impl FnOnce() -> T) -> T {
 /// Instructions retired by this thread, including environment-extension preparation.
 pub fn raw() -> u64 {
     if !enabled() { return 0; }
-    read(FD.with(|f| {
-        if f.get() == -2 {
-            f.set(open(Scope::Thread));
-        }
-        f.get()
-    }))
+    FD.with(|f| f.borrow_mut().read_or_open(Scope::Thread, Event::Instructions))
 }
 
-fn read(fd: i32) -> u64 {
+fn read_fd(fd: i32) -> u64 {
     if fd < 0 {
         return 0;
     }
@@ -283,18 +287,21 @@ mod tests {
 
     #[test]
     fn counter_reads_match_libc_across_scheduling() {
-        let fd = open(Scope::Thread);
-        if fd < 0 { return; }
+        use std::io::Read;
+        let Some(fd) = open(Scope::Thread) else { return };
+        let mut file = std::fs::File::from(fd);
+        let read_counter = |f: &mut std::fs::File| -> [u64; 3] {
+            let mut buf = [0u8; 24];
+            f.read_exact(&mut buf).unwrap();
+            std::array::from_fn(|i| u64::from_ne_bytes(buf[8 * i..8 * i + 8].try_into().unwrap()))
+        };
         for i in 0..1000 {
-            let mut before = [0u64; 3];
-            let mut after = [0u64; 3];
-            unsafe { assert_eq!(libc::syscall(libc::SYS_read, fd, before.as_mut_ptr(), 24usize), 24); }
-            let current = read(fd);
-            unsafe { assert_eq!(libc::syscall(libc::SYS_read, fd, after.as_mut_ptr(), 24usize), 24); }
+            let before = read_counter(&mut file);
+            let current = read_fd(file.as_raw_fd());
+            let after = read_counter(&mut file);
             assert!(before[0] <= current && current <= after[0], "{before:?} <= {current} <= {after:?}");
             if i % 10 == 0 { std::thread::yield_now(); }
         }
-        unsafe { libc::close(fd); }
-        assert_eq!(read(-1), 0);
+        assert_eq!(read_fd(-1), 0);
     }
 }

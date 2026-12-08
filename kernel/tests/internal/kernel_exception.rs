@@ -187,27 +187,27 @@ fn listn_nested_error(parameterized: bool, existing_constructor: bool) {
     else {
         panic!("{error:?}: {error}")
     };
-    let Node::App(f, arg) = input.t.nodes[*app as usize] else {
+    let Node::App(f, arg) = input.t.unpack(*app) else {
         panic!("application payload")
     };
-    let Node::App(head, _) = input.t.nodes[f as usize] else {
+    let Node::App(head, _) = input.t.unpack(f) else {
         panic!("applied length")
     };
-    assert!(matches!(input.t.nodes[head as usize], Node::Const(n, _) if n == length));
-    let Node::Pi(domain, codomain) = input.t.nodes[*fn_type as usize] else {
+    assert!(matches!(input.t.unpack(head), Node::Const(n, _) if n == length));
+    let Node::Pi(domain, codomain) = input.t.unpack(*fn_type) else {
         panic!("whole function type")
     };
-    assert!(matches!(input.t.nodes[domain as usize], Node::App(f, _) if f == lf));
+    assert!(matches!(input.t.unpack(domain), Node::App(f, _) if f == lf));
     assert_eq!(codomain, nt);
     let (arg_head, _) = input.t.spine(*arg_type);
-    let Node::Const(aux, _) = input.t.nodes[arg_head as usize] else {
+    let Node::Const(aux, _) = input.t.unpack(arg_head) else {
         panic!("auxiliary type")
     };
     // An earlier nested block's auxiliary took the first suffix.
     let expected = if existing_constructor { "_nested.List_2" } else { "_nested.List_1" };
     assert_eq!(&*input.env.names()[aux as usize], expected);
     // Checker locals retain their actual free-variable identities.
-    match input.t.nodes[arg as usize] {
+    match input.t.unpack(arg) {
         Node::Free(index) => {
             let local = lctx.locals.iter().find(|local| local.index == index).unwrap();
             assert_eq!(local.ty, if parameterized { input.t.app(arg_head, b0) } else { *arg_type });
@@ -236,9 +236,9 @@ fn listn_nested_error(parameterized: bool, existing_constructor: bool) {
     assert!(provisional.iter().all(|d| d.params == universe_params));
     assert_eq!(provisional.last().unwrap().ty, input.env.decls().get(&aux).unwrap().ty);
     // This signature lets Lean print `List E2 → Nat` using its exception environment.
-    let Node::App(_, element) = input.t.nodes[domain as usize] else { unreachable!() };
+    let Node::App(_, element) = input.t.unpack(domain) else { unreachable!() };
     let (element_head, _) = input.t.spine(element);
-    assert!(matches!(input.t.nodes[element_head as usize], Node::Const(n, _) if n == listn));
+    assert!(matches!(input.t.unpack(element_head), Node::Const(n, _) if n == listn));
     assert_eq!(error.exit_code(), 1);
     assert!(error.to_string().contains("application type mismatch"));
 }
@@ -272,7 +272,7 @@ fn worker_readback_handles_survive_parser_suffix_collisions_and_rollback() {
     // Freeze starts checking asynchronously when the batch is large; in either
     // schedule parser-only syntax must not be mistaken for worker read-back.
     for _ in 0..20 {
-        let old = input.t.nodes.len() as u32;
+        let old = input.t.node_len() as u32;
         input.t.node(Node::Bound(old + 100));
     }
     let error = input.flush().unwrap_err();
@@ -416,7 +416,7 @@ fn declaration_and_expression_failures_keep_their_lean_payloads() {
                 assert_eq!(*t, ty);
             }
             (3, KernelException::FunExpected { expr, .. }) => {
-                assert_eq!(input.t.nodes[*expr as usize], Node::App(xt, xt))
+                assert_eq!(input.t.unpack(*expr), Node::App(xt, xt))
             }
             (
                 4,
@@ -427,16 +427,16 @@ fn declaration_and_expression_failures_keep_their_lean_payloads() {
                     ..
                 },
             ) => {
-                assert!(matches!(input.t.nodes[*binder as usize], Node::Let(t, v, _) if t == at && v == prop));
+                assert!(matches!(input.t.unpack(*binder), Node::Let(t, v, _) if t == at && v == prop));
                 assert_eq!(*given_type, ty);
                 assert_eq!(*expected_type, at);
             }
             (5, KernelException::InvalidProj { proj, .. }) => assert!(
-                matches!(input.t.nodes[*proj as usize], Node::Proj(n,0,t) if n == a && t == xt)
+                matches!(input.t.unpack(*proj), Node::Proj(n,0,t) if n == a && t == xt)
             ),
             (6, KernelException::DeclHasFVars { name: n, expr }) => {
                 assert_eq!(*n, name);
-                assert!(matches!(input.t.nodes[*expr as usize], Node::Free(3)));
+                assert!(matches!(input.t.unpack(*expr), Node::Free(3)));
             }
             _ => panic!("case {case}: {error:?}"),
         }
@@ -487,10 +487,10 @@ fn ndjson_exports_the_same_structured_expression_failures() {
     let KernelException::FunExpected { expr, .. } = error.exception() else {
         panic!("{error:?}")
     };
-    let Node::App(f, arg) = input.t.nodes[*expr as usize] else {
+    let Node::App(f, arg) = input.t.unpack(*expr) else {
         panic!("attempted application")
     };
-    assert_eq!(input.t.nodes[f as usize], Node::Sort(0));
+    assert_eq!(input.t.unpack(f), Node::Sort(0));
     assert_eq!(arg, f);
     assert_eq!(error.to_string(), "Bad: function type expected");
 }

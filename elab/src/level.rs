@@ -568,26 +568,33 @@ impl LevelStore {
     /// Forget levels and lists made since the checkpoint.
     pub fn rewind(&mut self) {
         let (n, l, d) = self.base;
-        // Entries now naming a persisted copy stay.
-        let map = self.map.get_mut();
-        for i in n..self.nodes.len() {
-            if map.get(&self.nodes[i]) == Some(&Level(i as u32)) {
-                map.remove(&self.nodes[i]);
+        if n < self.nodes.len() {
+            // Entries now naming a persisted copy stay.
+            let map = self.map.get_mut();
+            for i in n..self.nodes.len() {
+                if let std::collections::hash_map::Entry::Occupied(e) = map.entry(self.nodes[i])
+                    && *e.get() == Level(i as u32)
+                {
+                    e.remove();
+                }
             }
+            self.nodes.truncate(n);
+            self.flags.truncate(n);
         }
-        self.nodes.truncate(n);
-        self.flags.truncate(n);
-        let list_map = self.list_map.get_mut();
-        for i in l..self.lists.len() {
-            let (s, k) = self.lists[i];
-            let key: Box<[Level]> = self.list_data.as_slice()[s as usize..(s + k) as usize].into();
-            if list_map.get(&key) == Some(&Levels(i as u32)) {
-                list_map.remove(&key);
+        if l < self.lists.len() {
+            let list_map = self.list_map.get_mut();
+            let data = self.list_data.as_slice();
+            for i in l..self.lists.len() {
+                let (s, k) = self.lists[i];
+                let key = &data[s as usize..(s + k) as usize];
+                if list_map.get(key) == Some(&Levels(i as u32)) {
+                    list_map.remove(key);
+                }
             }
+            self.lists.truncate(l);
+            self.list_flags.truncate(l);
+            self.list_data.truncate(d);
         }
-        self.lists.truncate(l);
-        self.list_flags.truncate(l);
-        self.list_data.truncate(d);
     }
 
     // Normalization, after Lean's `Level.normalize`.
