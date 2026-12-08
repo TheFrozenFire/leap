@@ -1531,7 +1531,7 @@ const _: () = assert!(std::mem::size_of::<Option<Root>>() == 8);
 impl Root {
     /// Wrap an already-owned non-null Lean object pointer.
     #[inline(always)]
-    pub fn from_raw(o: O) -> Self {
+    pub fn adopt(o: O) -> Self {
         Self(std::ptr::NonNull::new(o).expect("a non-null Lean value"))
     }
     /// The object, borrowed while the root holds it.
@@ -1541,7 +1541,7 @@ impl Root {
     }
     /// A root of another reference to `o`.
     #[inline(always)]
-    pub fn of(o: Ref<'_>) -> Self { Self::from_raw(o.to_owned().into_raw()) }
+    pub fn of(o: Ref<'_>) -> Self { Self::adopt(o.to_owned().into_raw()) }
     /// The root's reference, handed over.
     #[inline(always)]
     pub fn into_object(self) -> O { let o = self.0.as_ptr(); std::mem::forget(self); o }
@@ -1558,7 +1558,7 @@ impl std::fmt::Debug for Root {
 
 impl From<Obj> for Root {
     #[inline(always)]
-    fn from(o: Obj) -> Self { Self::from_raw(o.into_raw()) }
+    fn from(o: Obj) -> Self { Self::adopt(o.into_raw()) }
 }
 
 impl Clone for Root {

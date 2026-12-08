@@ -1335,7 +1335,7 @@ impl Exts {
 
 /// A constructor of tag `tag` with the fields `fields` (owned) and `scalars` bytes of scalars.
 pub(super) fn mk(tag: u8, fields: &[O], scalars: usize) -> O {
-    Obj::ctor_of(tag, fields.iter().map(|&f| State::from_raw(f).into_obj()), scalars).into_raw()
+    Obj::ctor_of(tag, fields.iter().map(|&f| State::adopt(f).into_obj()), scalars).into_raw()
 }fn opaque(what: usize) -> Ref<'static> {
     Obj::external_word(K_OPAQUE, what).persist()
 }
@@ -3369,7 +3369,7 @@ fn env_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, v: usize, env: Env<'_>) -
 }
 
 pub(super) fn some(o: O) -> O {
-    some_obj(State::from_raw(o).into_obj()).into_raw()
+    some_obj(State::adopt(o).into_obj()).into_raw()
 }
 
 /// `some o`.
@@ -7352,7 +7352,7 @@ pub fn add_stand_in_entries<C: Core>(
 
 /// The value of an `IO` result (consumed), or a trap with its error.
 pub(super) fn est_value<C: Core>(rt: &mut Rt<H<C>>, out: O, what: &str) -> R<O> {
-    est_value_obj(rt, State::from_raw(out).into_obj(), what).map(Obj::into_raw)
+    est_value_obj(rt, State::adopt(out).into_obj(), what).map(Obj::into_raw)
 }
 
 /// The value of the `EStateM.Result` `out`, or the trap of the `IO.Error` it threw building `what`.
@@ -7366,7 +7366,7 @@ pub(super) fn est_value_obj<C: Core>(rt: &mut Rt<H<C>>, out: Obj, what: &str) ->
 
 /// The trap of `IO.Error` `e` (owned), which building `what` threw.
 pub(super) fn io_error_trap<C: Core, T>(rt: &mut Rt<H<C>>, e: O, what: &str) -> R<T> {
-    io_error_trap_obj(rt, State::from_raw(e).into_obj(), what)
+    io_error_trap_obj(rt, State::adopt(e).into_obj(), what)
 }
 
 /// [`io_error_trap`] of an [`Obj`].
@@ -8521,7 +8521,7 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
             match ret {
                 Some(t @ (lean_rt::ir::Ty::U8 | lean_rt::ir::Ty::U16 | lean_rt::ir::Ty::U32 | lean_rt::ir::Ty::U64 | lean_rt::ir::Ty::USize | lean_rt::ir::Ty::Float | lean_rt::ir::Ty::Float32)) => {
                     let v = rt.call(f, &[])?;
-                    State::from_raw(lean_rt::interp::box_scalar(&t, v)).into_obj()
+                    State::adopt(lean_rt::interp::box_scalar(&t, v)).into_obj()
                 }
                 _ => rt.call_objs(f, Vec::new())?,
             }
@@ -9605,7 +9605,7 @@ lean_rt::prim! {
         let opts = lean_rt::calls::options_empty(rt)?;
         match import_root_of(rt, (Vec::new(), OLeanLevel::Private, trust_level, false), opts.borrow().erase())? {
             Ok(env) => Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(env)),
-            Err(e) => Ok(Obj::<lean_rt::view::IoResult<Any>>::error(State::from_raw(e).into_obj())),
+            Err(e) => Ok(Obj::<lean_rt::view::IoResult<Any>>::error(State::adopt(e).into_obj())),
         }
     }
 }
@@ -9656,7 +9656,7 @@ fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: Ref<'_>, opts: Ref<'_>
     set(rt, &run_initializers, false)?;
     match result? {
         Ok(env) => Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(env)),
-        Err(e) => Ok(Obj::<lean_rt::view::IoResult<Any>>::error(State::from_raw(e).into_obj())),
+        Err(e) => Ok(Obj::<lean_rt::view::IoResult<Any>>::error(State::adopt(e).into_obj())),
     }
 }
 
@@ -10201,8 +10201,8 @@ mod import_tests {
         let dep1 = exts.imports.extend(0, ImportSource::Image(0, false));
         let dep2 = exts.imports.extend(dep1, ImportSource::Image(1, false));
         let proj = exts.imports.extend(dep2, ImportSource::Entries(ModuleId(0), false));
-        exts.dependency_state_insert((dep1, 10), State::from_raw(bx(100)));
-        exts.dependency_state_insert((dep2, 20), State::from_raw(bx(200)));
+        exts.dependency_state_insert((dep1, 10), State::adopt(bx(100)));
+        exts.dependency_state_insert((dep2, 20), State::adopt(bx(200)));
         exts.cache_entry_key(10, dep1, 7);
         exts.entry_sources.push((0, Ref::scalar(1), 1));
         assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.0), Some(bx(100)));
@@ -10211,8 +10211,8 @@ mod import_tests {
         exts.imports.freeze();
         exts.layer_for_lane();
         // Lane writes go to overlays; zygote tables stay untouched.
-        exts.dependency_state_insert((dep1, 10), State::from_raw(bx(101)));
-        exts.dependency_state_insert((proj, 10), State::from_raw(bx(103)));
+        exts.dependency_state_insert((dep1, 10), State::adopt(bx(101)));
+        exts.dependency_state_insert((proj, 10), State::adopt(bx(103)));
         exts.cache_entry_key(10, dep2, 9);
         exts.lane_entry_sources.push((1, Ref::scalar(2), 2));
         assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.0), Some(bx(101)));
@@ -10243,7 +10243,7 @@ mod import_tests {
         exts.lane_ignore_zygote_deps = true;
         exts.lane_dependency_states.clear();
         assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.0), None);
-        exts.dependency_state_insert((dep1, 10), State::from_raw(bx(300)));
+        exts.dependency_state_insert((dep1, 10), State::adopt(bx(300)));
         assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.0), Some(bx(300)));
         assert_eq!(exts.dependency_states.len(), 2);
     }
