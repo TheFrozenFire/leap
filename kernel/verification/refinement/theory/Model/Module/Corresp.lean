@@ -489,6 +489,125 @@ def correspPairs (kW kR : KM) (M_W : ModuleArg) (σ_M : ASection) (ν_R : Nat �
   let ownNamesR := (List.finRange σ_M.rowCount).map fun i => ν_R i.val
   depPairs ++ ownNamesW.zip ownNamesR
 
+/-! ### Proof helpers for Lemma D: matching closures -/
+
+theorem closureReach_seed_split {arts : List (ModIdx × Nat × Installed)} {seeds : List ModIdx}
+    {m : ModIdx} (hm : m ∈ closureReach arts seeds) : ∃ s ∈ seeds, m ∈ closureReach arts ([s]) :=
+  closureReach_ind (P := fun m => ∃ s ∈ seeds, m ∈ closureReach arts ([s]))
+    (fun x hx => ⟨x, hx, closureReach_self _ _ (List.mem_singleton_self _)⟩)
+    (fun _ _ _ _ hart ⟨s, hs, hm⟩ hd => ⟨s, hs, closureReach_closed hm hart hd⟩) m hm
+
+theorem KM.artifactByName_of_mem {k : KM} (hnd : (k.artifacts.map fun p => p.2.2.name).Nodup)
+    {idx : ModIdx} {ts : Nat} {art : Installed} (hp : (idx, ts, art) ∈ k.artifacts) :
+    k.artifactByName art.name = some (idx, art) := by
+  unfold KM.artifactByName
+  cases hf : k.artifacts.find? (fun p => p.2.2.name == art.name) with
+  | none =>
+    exfalso
+    have := List.find?_eq_none.mp hf _ hp
+    simp at this
+  | some q =>
+    have hq := List.mem_of_find?_eq_some hf
+    have hqn : q.2.2.name = art.name := by
+      simpa using List.find?_some (p := fun p : ModIdx × Nat × Installed => p.2.2.name == art.name) hf
+    have := List.inj_on_of_nodup_map hnd hq hp hqn
+    subst this
+    rfl
+
+theorem KM.artifactByName_some {k : KM} {name : String} {idx : ModIdx} {art : Installed}
+    (h : k.artifactByName name = some (idx, art)) :
+    ∃ ts, (idx, ts, art) ∈ k.artifacts ∧ art.name = name := by
+  unfold KM.artifactByName at h
+  simp only [Option.map_eq_some_iff] at h
+  obtain ⟨p, hp, hpe⟩ := h
+  have hpn : p.2.2.name = name := by
+    simpa using List.find?_some (p := fun p : ModIdx × Nat × Installed => p.2.2.name == name) hp
+  obtain ⟨a, b, c⟩ := p
+  simp only [Prod.mk.injEq] at hpe
+  obtain ⟨rfl, rfl⟩ := hpe
+  exact ⟨b, List.mem_of_find?_eq_some hp, hpn⟩
+
+/-- The rows an installed artifact records are names of entries its module owns. -/
+theorem KM.artifact_rows_owner {k : KM} (h : KM.Inv k) {idx : ModIdx} {ts : Nat}
+    {art : Installed} (hp : (idx, ts, art) ∈ k.artifacts) :
+    ∀ n ∈ art.rows, ∃ e ∈ k.entries, ∃ r ∈ e.rows, r.name = n ∧ e.owner = some idx := by
+  intro n hn
+  rw [(h.artifactRows _ hp).1] at hn
+  unfold rowNamesOf at hn
+  obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hn
+  obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hr
+  obtain ⟨he', heo⟩ := List.mem_filter.mp he
+  exact ⟨e, List.mem_of_mem_take he', r, hre, rfl, by simpa using heo⟩
+
+theorem KM.artifact_rows_ownerOf {k : KM} (h : KM.Inv k) {idx : ModIdx} {ts : Nat}
+    {art : Installed} (hp : (idx, ts, art) ∈ k.artifacts) :
+    ∀ n ∈ art.rows, k.ownerOf n = some idx := by
+  intro n hn
+  obtain ⟨e, he, r, hr, rfl, ho⟩ := KM.artifact_rows_owner h hp n hn
+  rw [KM.ownerOf_of_mem h he hr, ho]
+
+theorem KM.artifact_rows_mem {k : KM} (h : KM.Inv k) {idx : ModIdx} {ts : Nat}
+    {art : Installed} (hp : (idx, ts, art) ∈ k.artifacts) :
+    ∀ n ∈ art.rows, n ∈ (allRows k.toK.entries).map (·.name) := by
+  intro n hn
+  obtain ⟨e, he, r, hr, rfl, _⟩ := KM.artifact_rows_owner h hp n hn
+  rw [allRows_toK]
+  exact List.mem_map_of_mem (List.mem_flatMap.mpr ⟨e, he, hr⟩)
+
+theorem KM.artifact_rows_nodup {k : KM} (h : KM.Inv k) {idx : ModIdx} {ts : Nat}
+    {art : Installed} (hp : (idx, ts, art) ∈ k.artifacts) : art.rows.Nodup := by
+  rw [(h.artifactRows _ hp).1]
+  unfold rowNamesOf
+  have hnd : ((k.entries.flatMap (·.rows)).map (·.name)).Nodup := by
+    simpa [allRows_toK] using KM.allRows_names_nodup h
+  refine hnd.sublist (List.Sublist.map _ ?_)
+  exact List.Sublist.flatMap ((List.filter_sublist).trans (List.take_sublist _ _)) _
+
+/-- Certificate components of an installed artifact. -/
+theorem ArtifactsCertified.unpack {secOfHash : Digest → Option ASection} {k : KM}
+    (hc : ArtifactsCertified secOfHash k) {idx : ModIdx} {ts : Nat} {art : Installed}
+    (hp : (idx, ts, art) ∈ k.artifacts) :
+    ∃ σ : ASection, secOfHash art.hash = some σ ∧ art.name = σ.name ∧
+      List.Forall₂ (fun (d : ModIdx) (dir : String × Digest) =>
+        ∃ dart, k.artifactOf d = some dart ∧ dart.name = dir.1 ∧ dart.hash = dir.2)
+        art.direct σ.direct ∧
+      (∀ p ∈ σ.referenced, ∃ ridx rart, ridx ∈ closureReach k.artifacts art.direct ∧
+        k.artifactOf ridx = some rart ∧ rart.name = p.1 ∧ rart.hash = p.2) ∧
+      RefsInBounds k σ ∧
+      ((k.entries.take ts).filter (·.owner == some idx)).flatMap (·.rows) =
+        σ.inst (fun i => (art.rows[i]?).getD .anonymous) (depRowOf k σ) ∧
+      art.rows.length = σ.rowCount ∧
+      FixedPreserving σ (fun i => (art.rows[i]?).getD .anonymous) := by
+  obtain ⟨σ, h1, h2, h3, _, h5, h6, h7, h8, h9⟩ := hc idx ts art hp
+  exact ⟨σ, h1, h2, h3, h5, h6, h7, h8, h9⟩
+
+/-- Every module in `M_W`'s import closure matches, by name, a module in `M_R`'s import closure
+with the same hash and row count. -/
+theorem closure_match {secOfHash : Digest → Option ASection} {kW kR : KM}
+    {M_W M_R : ModuleArg} {σ_M : ASection}
+    (hW : KM.Inv kW) (hR : KM.Inv kR)
+    (hCertW : ArtifactsCertified secOfHash kW) (hCertR : ArtifactsCertified secOfHash kR)
+    (hRefsW : RefsInstalled kW M_W σ_M) (hRefs : RefsInstalled kR M_R σ_M) :
+    ∀ mW ∈ closureOf' kW (M_W.imports.map Prod.fst), ∃ tsW aW mR tsR aR,
+      (mW, tsW, aW) ∈ kW.artifacts ∧ (mR, tsR, aR) ∈ kR.artifacts ∧
+      kR.artifactByName aW.name = some (mR, aR) ∧
+      mR ∈ closureOf' kR (M_R.imports.map Prod.fst) ∧
+      aW.name = aR.name ∧ aW.hash = aR.hash ∧ aW.rows.length = aR.rows.length := by
+  intro mW hmW
+  obtain ⟨s, hs, hmWs⟩ := closureReach_seed_split hmW
+  obtain ⟨imp, himp, rfl⟩ := List.mem_map.mp hs
+  obtain ⟨dir, impR, ⟨artW, hartW, _, hhW, hhd, _⟩, himpR, ⟨artR, hartR, _, hhR, hhdR, _⟩⟩ :=
+    forall₂_align hRefsW.2.2.2.1 hRefs.2.2.2.1 imp himp
+  have hhash : artW.hash = artR.hash := by rw [hhW, hhd, hhR, hhdR]
+  obtain ⟨mR, aW, aR, hmR, haW, haR, hn, hh, hl⟩ :=
+    closure_modules_correspond hW hR hCertW hCertR hartW hartR hhash mW hmWs
+  obtain ⟨tsW, hmemW⟩ := KM.artifactOf_some haW
+  obtain ⟨tsR, hmemR⟩ := KM.artifactOf_some haR
+  refine ⟨tsW, aW, mR, tsR, aR, hmemW, hmemR, ?_, ?_, hn, hh, hl⟩
+  · rw [hn]
+    exact KM.artifactByName_of_mem hR.artifactsNodup.2.1 hmemR
+  · exact closureReach_trans (closureReach_self _ _ (List.mem_map_of_mem himpR)) hmR
+
 /-- **Lemma D (`deps_correspond`, §4.2).** Under `KM.Inv` on writer `kW` and receiver `kR`,
 certified installed artifacts via `secOfHash`, `SectionOf kW M_W σ_M`, `RefsInstalled kR M_R σ_M`,
 and `Realized kR M_R σ_M ν_R new_R`, the concrete list `pairs := correspPairs kW kR M_W σ_M ν_R`:
