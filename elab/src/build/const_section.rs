@@ -144,17 +144,22 @@ struct Writer<'a> {
 
     expr_map: FxHashMap<Expr, u32>,
     nodes: Vec<Node>,
+    name_chain: Vec<Name>,
+    level_stack: Vec<(Level, bool)>,
+    expr_stack: Vec<(Expr, bool)>,
 }
 
 impl<'a> Writer<'a> {
-    fn new(st: &'a Store) -> Self {
+    fn new(st: &'a Store, const_hint: usize) -> Self {
+        let name_cap = const_hint.saturating_mul(4).max(32);
+        let expr_cap = const_hint.saturating_mul(16).max(64);
         let mut w = Self {
             st,
-            name_map: FxHashMap::default(),
-            names: vec![LocalName { pre: 0, num: 0, val: 0 }],
-            sym_map: FxHashMap::default(),
-            sym_ends: Vec::new(),
-            sym_bytes: Vec::new(),
+            name_map: FxHashMap::with_capacity_and_hasher(name_cap, Default::default()),
+            names: { let mut v = Vec::with_capacity(name_cap); v.push(LocalName { pre: 0, num: 0, val: 0 }); v },
+            sym_map: FxHashMap::with_capacity_and_hasher(name_cap, Default::default()),
+            sym_ends: Vec::with_capacity(name_cap),
+            sym_bytes: Vec::with_capacity(name_cap * 8),
             level_map: FxHashMap::default(),
             levels: vec![LocalLevel { tag: 0, a: 0, b: 0 }],
             level_list_map: FxHashMap::default(),
@@ -169,8 +174,11 @@ impl<'a> Writer<'a> {
             kv_map: FxHashMap::default(),
             kv_offsets: Vec::new(),
             kv_bytes: Vec::new(),
-            expr_map: FxHashMap::default(),
-            nodes: Vec::new(),
+            expr_map: FxHashMap::with_capacity_and_hasher(expr_cap, Default::default()),
+            nodes: Vec::with_capacity(expr_cap),
+            name_chain: Vec::with_capacity(16),
+            level_stack: Vec::with_capacity(16),
+            expr_stack: Vec::with_capacity(256),
         };
         w.name_map.insert(Name::ANON, 0);
         w.level_map.insert(LevelStore::ZERO, 0);
@@ -194,14 +202,17 @@ impl<'a> Writer<'a> {
         if let Some(&local) = self.name_map.get(&n) {
             return local;
         }
-        let mut chain = Vec::new();
+        let base = self.name_chain.len();
         let mut cur = n;
-        while !self.name_map.contains_key(&cur) {
-            chain.push(cur);
+        let mut pre = loop {
+            if let Some(&p) = self.name_map.get(&cur) {
+                break p;
+            }
+            self.name_chain.push(cur);
             cur = self.st.names.prefix(cur);
-        }
-        let mut pre = self.name_map[&cur];
-        for cur in chain.into_iter().rev() {
+        };
+        while self.name_chain.len() > base {
+            let cur = self.name_chain.pop().unwrap();
             let entry = match self.st.names.part(cur) {
                 Part::Str(s) => LocalName { pre, num: 0, val: u64::from(self.sym(s)) },
                 Part::Num(k) => LocalName { pre, num: 1, val: k },
@@ -218,24 +229,30 @@ impl<'a> Writer<'a> {
         if let Some(&local) = self.level_map.get(&l) {
             return local;
         }
-        let mut stack = vec![(l, false)];
-        while let Some((x, ready)) = stack.pop() {
+        let base = self.level_stack.len();
+        self.level_stack.push((l, false));
+        while self.level_stack.len() > base {
+            let (x, ready) = self.level_stack.pop().unwrap();
             if self.level_map.contains_key(&x) {
                 continue;
             }
             let node = self.st.lv.get(x);
             if !ready {
-                stack.push((x, true));
                 match node {
-                    LNode::Succ(a) => stack.push((a, false)),
+                    LNode::Succ(a) => {
+                        self.level_stack.push((x, true));
+                        self.level_stack.push((a, false));
+                        continue;
+                    }
                     LNode::Max(a, b) | LNode::IMax(a, b) => {
-                        stack.push((b, false));
-                        stack.push((a, false));
+                        self.level_stack.push((x, true));
+                        self.level_stack.push((b, false));
+                        self.level_stack.push((a, false));
+                        continue;
                     }
                     LNode::Zero | LNode::Param(_) => {}
                     LNode::MVar(_) => panic!("a module's output mentions a universe metavariable"),
                 }
-                continue;
             }
             let entry = match node {
                 LNode::Zero => unreachable!("zero is level 0"),
@@ -352,22 +369,41 @@ impl<'a> Writer<'a> {
         if let Some(&local) = self.expr_map.get(&e) {
             return local;
         }
-        let mut stack = vec![(e, false)];
-        while let Some((x, ready)) = stack.pop() {
+        self.expr_stack.clear();
+        self.expr_stack.push((e, false));
+        while let Some((x, ready)) = self.expr_stack.pop() {
             if self.expr_map.contains_key(&x) {
                 continue;
             }
             let node = self.st.ex.get(x);
             if !ready {
-                stack.push((x, true));
                 match node {
-                    E::App(f, a) => { stack.push((a, false)); stack.push((f, false)); }
-                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => { stack.push((b, false)); stack.push((t, false)); }
-                    E::Let(_, t, v, b, _) => { stack.push((b, false)); stack.push((v, false)); stack.push((t, false)); }
-                    E::Proj(_, _, y) | E::MData(_, y) => stack.push((y, false)),
+                    E::App(f, a) => {
+                        self.expr_stack.push((x, true));
+                        self.expr_stack.push((a, false));
+                        self.expr_stack.push((f, false));
+                        continue;
+                    }
+                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                        self.expr_stack.push((x, true));
+                        self.expr_stack.push((b, false));
+                        self.expr_stack.push((t, false));
+                        continue;
+                    }
+                    E::Let(_, t, v, b, _) => {
+                        self.expr_stack.push((x, true));
+                        self.expr_stack.push((b, false));
+                        self.expr_stack.push((v, false));
+                        self.expr_stack.push((t, false));
+                        continue;
+                    }
+                    E::Proj(_, _, y) | E::MData(_, y) => {
+                        self.expr_stack.push((x, true));
+                        self.expr_stack.push((y, false));
+                        continue;
+                    }
                     _ => {}
                 }
-                continue;
             }
             let local_e = match node {
                 E::BVar(i) => E::BVar(i),
@@ -437,7 +473,7 @@ fn pad(out: &mut Vec<u8>, align: usize) {
 
 /// Encode a module's constants, `wf`, and `structural` equation sources into the random-access binary layout.
 pub(crate) fn write(st: &Store, cs: &[&Const], env: &Env) -> Vec<u8> {
-    let mut w = Writer::new(st);
+    let mut w = Writer::new(st, cs.len());
 
     // Pass 0: intern declaration, wf, and structural names first so `Zygote::install` touches only the name prefix.
     let const_meta: Vec<[u32; 2]> = cs.iter().map(|c| [w.name(c.name), c.lparams.len() as u32]).collect();
