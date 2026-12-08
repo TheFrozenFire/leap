@@ -542,14 +542,14 @@ impl<'a> Zygote<'a> {
     /// Install the modules published since, in build order, that a module still unpublished imports, directly or not.
     /// Once a lane's module is published, its process is about to end and its lane to fork again: install stops after
     /// the module it restored then, and the next pass goes on from there, so that no lane waits for a pass of restores.
-    pub(super) fn install(&mut self, leaving_reaped: &mut dyn FnMut() -> bool) {
+    pub(super) fn install(&mut self, leaving_reaped: &mut dyn FnMut() -> bool) -> bool {
         // Nothing turned published, unpublished or missing from the user's cache since the last pass: nothing new to install.
         let stamp = (self.lane.changes, self.uncached_count);
-        if stamp == self.install_stamp { return; }
+        if stamp == self.install_stamp { return false; }
         self.install_stamp = stamp;
         let remaining = self.remaining_unpublished();
         if remaining == 0 {
-            return;
+            return false;
         }
         let n = self.layout.names.len();
         let mut needed = vec![false; n];
@@ -563,6 +563,7 @@ impl<'a> Zygote<'a> {
         }
         let installed_before = self.installed_count;
         let mut installed = false;
+        let mut paused = false;
         for k in self.layout.deps..n {
             if !needed[k] || self.settled[k] || !self.lane.is_published(k) { continue; }
             // An import still to be built decides whether this module's checkpoint is this build's once it is.
@@ -592,6 +593,7 @@ impl<'a> Zygote<'a> {
             if install == Install::Installed && (leaving_reaped() || self.a_lane_finished()) {
                 // Unfinished: the next pass installs the rest.
                 self.install_stamp = (u64::MAX, 0);
+                paused = true;
                 break;
             }
         }
@@ -630,6 +632,7 @@ impl<'a> Zygote<'a> {
                 self.learned.len(), self.parser_reports.len(),
             );
         }
+        paused
     }
 
     /// Once the in-memory `simp_data` accumulated in the zygote passes [`simp_restage_threshold`], flush it merged

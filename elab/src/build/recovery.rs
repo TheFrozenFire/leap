@@ -525,9 +525,10 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         zygote.emit_progress();
         zygote.absorb();
         reap_leaving(&mut leaving, &mut idle);
+        let mut install_paused = false;
         for round in 0..2 {
             if round == 1 {
-                zygote.install(&mut || reap_leaving(&mut leaving, &mut idle));
+                install_paused = zygote.install(&mut || reap_leaving(&mut leaving, &mut idle));
                 if let Some(path) = &census {
                     if installs % 1000 == 0 { zygote.census(path, installs); }
                     installs += 1;
@@ -535,7 +536,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 // The modules the user's cache has, the zygote publishes itself: only the modules to build fork a lane.
                 while zygote.publish_cached() {
                     zygote.emit_progress();
-                    zygote.install(&mut || reap_leaving(&mut leaving, &mut idle));
+                    install_paused |= zygote.install(&mut || reap_leaving(&mut leaving, &mut idle));
                 }
                 reap_leaving(&mut leaving, &mut idle);
             }
@@ -551,6 +552,9 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 let kernel = zygote.fork_kernel(i);
                 if let Some(i) = fork(i, zygote.module_of(i), kernel, &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); }
             }
+        }
+        if install_paused && !idle.is_empty() && !held_back {
+            continue;
         }
         // Every lane between processes with none ready, or ended for good: what is left unpublished, no lane can build.
         // The processes that said they are done are reaped first.
