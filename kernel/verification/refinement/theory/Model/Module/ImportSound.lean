@@ -22,6 +22,60 @@ namespace Model
 def MEntry.renameForImport (φ : Renaming) (modIdx : ModIdx) (e : MEntry) : MEntry :=
   ⟨⟨e.decl.rename φ, e.rows.map (·.rename φ), true, e.spelled⟩, some modIdx, true⟩
 
+/-! ### Proof helpers -/
+
+theorem filter_index_canon {α : Type} (q : α → Bool) : ∀ (L : List α) (i : Nat)
+    (hi : i < (L.filter q).length),
+    ∃ (idx : Nat) (h : idx < L.length), L[idx]'h = (L.filter q)[i]'hi ∧
+      (L.take idx).filter q = (L.filter q).take i
+  | [], i, hi => by simp at hi
+  | x :: L, i, hi => by
+    by_cases hx : q x = true
+    · have hf : (x :: L).filter q = x :: L.filter q := by simp [List.filter_cons, hx]
+      cases i with
+      | zero => exact ⟨0, by simp, by simp [hf], by simp⟩
+      | succ i =>
+        have hi' : i < (L.filter q).length := by rw [hf] at hi; simpa using hi
+        obtain ⟨idx, h, h1, h2⟩ := filter_index_canon q L i hi'
+        refine ⟨idx + 1, by simp; omega, ?_, ?_⟩
+        · simp only [List.getElem_cons_succ, h1]
+          simp [hf]
+        · rw [List.take_succ_cons, List.filter_cons_of_pos hx, h2, hf, List.take_succ_cons]
+    · have hf : (x :: L).filter q = L.filter q := by simp [List.filter_cons, hx]
+      have hi' : i < (L.filter q).length := by rw [hf] at hi; exact hi
+      obtain ⟨idx, h, h1, h2⟩ := filter_index_canon q L i hi'
+      refine ⟨idx + 1, by simp; omega, ?_, ?_⟩
+      · simp only [List.getElem_cons_succ, h1]
+        simp [hf]
+      · rw [List.take_succ_cons, List.filter_cons_of_neg hx, h2, hf]
+
+theorem allRows_flushed (k : KM) : allRows k.flushed.toK.entries = allRows k.toK.entries := by
+  simp [allRows, KM.toK, KM.flushed, List.flatMap_map]
+
+theorem logical_flushed_append (k : KM) (X : List Entry) :
+    logical (k.flushed.toK.entries ++ X) = logical (k.toK.entries ++ X) := by
+  rw [logical_append, logical_append]
+  congr 1
+  simp [logical, KM.toK, KM.flushed, List.flatMap_map]
+
+theorem Realized.of_flushed {k : KM} {M : ModuleArg} {σ : ASection} {ν : Nat → Name}
+    {new : List MEntry} (h : Realized k.flushed M σ ν new) : Realized k M σ ν new := by
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h
+  refine ⟨h1, h2, fun i hi => ?_, h4, h5, h6, h7, h8, fun i e he r hr qk fam eqName hk hne => ?_⟩
+  · have := h3 i hi
+    unfold FreshName at this ⊢
+    rwa [allRows_flushed] at this
+  · have := h9 i e he r hr qk fam eqName hk hne
+    rwa [logical_flushed_append] at this
+
+/-- `logical` of an entry list depends only on the rows. -/
+theorem logical_map_toEntry_eq {L₁ L₂ : List MEntry} (h : L₁.map (·.rows) = L₂.map (·.rows)) :
+    logical (L₁.map (·.toEntry)) = logical (L₂.map (·.toEntry)) := by
+  have : L₁.flatMap (·.rows) = L₂.flatMap (·.rows) := by
+    rw [List.flatMap_def, List.flatMap_def, h]
+  simp only [logical, List.flatMap_map]
+  exact congrArg _ this
+
 /-! ### List-partitioning and `Realized` transfer helpers -/
 
 /-- Two lists of lists with equal element lengths and equal flattenings are equal.
@@ -30,8 +84,15 @@ theorem list_eq_of_flatten_eq_and_lengths_eq {α : Type} :
     ∀ {ls₁ ls₂ : List (List α)},
       ls₁.map List.length = ls₂.map List.length →
       ls₁.flatten = ls₂.flatten →
-      ls₁ = ls₂ := by
-  sorry
+      ls₁ = ls₂ 
+  | [], [], _, _ => rfl
+  | [], _ :: _, h, _ => by simp at h
+  | _ :: _, [], h, _ => by simp at h
+  | a :: as, b :: bs, hl, hf => by
+    simp only [List.map_cons, List.cons.injEq] at hl
+    simp only [List.flatten_cons] at hf
+    obtain ⟨h1, h2⟩ := List.append_inj hf hl.1
+    rw [h1, list_eq_of_flatten_eq_and_lengths_eq hl.2 h2]
 
 /-- Each renamed writer entry `new[i]` has the exact same row list as `new_R[i]`.
 Proof idea: `SectionOf` gives `σ_M.blocks.map length = ownEntriesW.map (·.rows.length) = new.map (·.rows.length)`;
@@ -46,7 +107,18 @@ theorem import_entry_rows_eq {kW kR : KM} {M_W M_R : ModuleArg} {σ_M : ASection
     let ownEntriesW := kW.entries.filter (·.owner == some M_W.index)
     let new := ownEntriesW.map (MEntry.renameForImport φ M_R.index)
     new.map (·.rows) = new_R.map (·.rows) := by
-  sorry
+  intro ownEntriesW new
+  have hnew : new.map (·.rows) = ownEntriesW.map fun e => e.rows.map (·.rename φ) := by
+    simp [new, MEntry.renameForImport, Function.comp_def]
+  rw [hnew]
+  refine list_eq_of_flatten_eq_and_lengths_eq ?_ ?_
+  · rw [List.map_map, List.map_map]
+    have h1 := hSec.2.2.2.1
+    have h2 := hReal.2.2.2.2.2.2.1
+    simp only [Function.comp_def, List.length_map]
+    exact h1.symm.trans h2
+  · rw [← List.flatMap_def, ← List.flatMap_def]
+    rw [← hflat, List.map_flatMap]
 
 /-- `Realized` transfers from `new_R` to `new := ownEntriesW.map (MEntry.renameForImport φ M_R.index)`
 because every entry of `new` has the same `rows` as `new_R` and satisfies
@@ -62,7 +134,35 @@ theorem import_realized_transfer {kW kR : KM} {M_W M_R : ModuleArg} {σ_M : ASec
     let ownEntriesW := kW.entries.filter (·.owner == some M_W.index)
     let new := ownEntriesW.map (MEntry.renameForImport φ M_R.index)
     Realized kR.flushed M_R σ_M ν_R new := by
-  sorry
+  intro ownEntriesW new
+  have hrows : new.map (·.rows) = new_R.map (·.rows) := import_entry_rows_eq hSec hReal hflat
+  have hflat' : new.flatMap (·.rows) = new_R.flatMap (·.rows) := by
+    rw [List.flatMap_def, List.flatMap_def, hrows]
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, _, h9⟩ := hReal
+  refine ⟨h1, h2, h3, h4, h5, hflat' ▸ h6, ?_, ?_, ?_⟩
+  · rw [h7]
+    have := congrArg (List.map List.length) hrows
+    simpa [List.map_map, Function.comp_def] using this.symm
+  · intro e he
+    simp only [new, List.mem_map] at he
+    obtain ⟨e₀, _, rfl⟩ := he
+    exact ⟨rfl, rfl, rfl⟩
+  · intro i e he r hr qk fam eqName hk hne
+    have hi : i < new.length := (List.getElem?_eq_some_iff.mp he).1
+    have hlen : new.length = new_R.length := by
+      simpa using congrArg List.length hrows
+    have hiR : i < new_R.length := hlen ▸ hi
+    have heR : new_R[i]? = some new_R[i] := List.getElem?_eq_getElem hiR
+    have hrowsI : new_R[i].rows = e.rows := by
+      have := congrArg (fun l => l[i]?) hrows
+      simp only [List.getElem?_map, he, heR, Option.map_some, Option.some.injEq] at this
+      exact this.symm
+    have hlog : logical (kR.flushed.toK.entries ++ (new.take i).map (·.toEntry)) =
+        logical (kR.flushed.toK.entries ++ (new_R.take i).map (·.toEntry)) := by
+      rw [logical_append, logical_append, logical_map_toEntry_eq (L₁ := new.take i)
+        (L₂ := new_R.take i) (by rw [List.map_take, List.map_take, hrows])]
+    rw [hlog]
+    exact h9 i new_R[i] heR r (hrowsI ▸ hr) qk fam eqName hk hne
 
 /-- Non-copy of `fixedNames` transfers from `new_R` to `new`.
 Proof idea: `import_entry_rows_eq` gives equal flat row sets `new.flatMap (·.rows) = new_R.flatMap (·.rows)`. -/
@@ -74,20 +174,26 @@ theorem import_noncopy_transfer {kW kR : KM} {M_W M_R : ModuleArg} {σ_M : ASect
     let ownEntriesW := kW.entries.filter (·.owner == some M_W.index)
     let new := ownEntriesW.map (MEntry.renameForImport φ M_R.index)
     ∀ e ∈ new, ∀ r ∈ e.rows, ∀ fn ∈ fixedNames, ¬ IsCopyOf fn r.name := by
-  sorry
+  intro ownEntriesW new e he r hr fn hfn
+  have hmem : r ∈ new.flatMap (·.rows) := List.mem_flatMap.mpr ⟨e, he, hr⟩
+  have hnf : new.flatMap (·.rows) = (ownEntriesW.flatMap (·.rows)).map (·.rename φ) := by
+    simp [new, MEntry.renameForImport, List.flatMap_map, List.map_flatMap]
+  rw [hnf, hflat] at hmem
+  obtain ⟨e', he', hr'⟩ := List.mem_flatMap.mp hmem
+  exact hnoncopy e' he' r hr' fn hfn
 
 /-! ### Index embedding, visibility transport, cone transport, and quotient prerequisite -/
 
-/-- Each own entry `ownEntriesW[i]` comes from a unique index `idxW < kW.entries.length` such that
-every earlier own entry `ownEntriesW[j]` (`j < i`) appears in `kW.entries.take idxW`.
-Proof idea: standard `List.filter` index embedding. -/
+/-- Each own entry `ownEntriesW[i]` sits at an index `idxW < kW.entries.length` before which the own
+entries are exactly `ownEntriesW.take i`. -/
 theorem ownEntries_index_embed {kW : KM} {modIdx : ModIdx} :
     let ownEntriesW := kW.entries.filter (·.owner == some modIdx)
     ∀ i (hi : i < ownEntriesW.length),
       ∃ (idxW : Nat) (hidx : idxW < kW.entries.length),
         kW.entries[idxW]'hidx = ownEntriesW[i]'hi ∧
-        ∀ j (hj : j < i), ownEntriesW[j]'(Nat.lt_trans hj hi) ∈ kW.entries.take idxW := by
-  sorry
+        (kW.entries.take idxW).filter (·.owner == some modIdx) = ownEntriesW.take i := by
+  intro ownEntriesW i hi
+  exact filter_index_canon (·.owner == some modIdx) kW.entries i hi
 
 /-- Under `deps_correspond`, any writer row owned by a module `o` in `M_W`'s strict import closure
 maps under `φ` to a row in `kR.flushed` that is visible in `M_R`'s closure in `kExt`, and lies in
@@ -113,7 +219,41 @@ theorem import_strict_closure_visible {secOfHash : Digest → Option ASection} {
         (r.unsafeFlag = false → r.partialFlag = false →
           r.rename φ ∈ logical kR.flushed.toK.entries) ∧
         VisibleInClosure kExt M_R (φ.f r.name) := by
-  sorry
+  intro ownEntriesW new kExt e he o ho hoc r hr
+  have hRealK := Realized.of_flushed hReal
+  have hRefsK : RefsInstalled kR M_R σ_M := hRefs
+  have hφK : ∀ p ∈ correspPairs kW kR M_W σ_M ν_R, φ.f p.1 = p.2 := hφ
+  obtain ⟨hA, _⟩ := deps_rename hW hR hCertW hCertR hSec hRefsK hRealK φ hφK
+  have hAll : r.rename φ ∈ allRows kR.flushed.toK.entries := by
+    rw [allRows_flushed]
+    exact hA e he o ho hoc r hr
+  refine ⟨hAll, fun hu hp => List.mem_filter.mpr ⟨hAll, by simp [Row.rename, hu, hp]⟩, ?_⟩
+  obtain ⟨tsW, aW, mR, tsR, aR, hmemW, hmemR, hbyR, hmR, _, _, hl⟩ :=
+    closure_match hW hR hCertW hCertR hSec.1 hRefsK o hoc
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp he
+  have hit : i < tsW := by
+    by_contra hge
+    exact (hW.artifactRows _ hmemW).2 i e (show tsW ≤ i by omega) hi ho
+  have hrn : r.name ∈ aW.rows := by
+    rw [(hW.artifactRows _ hmemW).1]
+    unfold rowNamesOf
+    exact List.mem_map_of_mem (List.mem_flatMap.mpr ⟨e, List.mem_filter.mpr
+      ⟨List.mem_iff_getElem?.mpr ⟨i, by rw [List.getElem?_take_of_lt hit]; exact hi⟩,
+        by simp [ho]⟩, hr⟩)
+  obtain ⟨j, hj, hjn⟩ := List.mem_iff_getElem.mp hrn
+  have hjR : j < aR.rows.length := by omega
+  have hφr : φ.f r.name = aR.rows[j] := by
+    rw [← hjn]
+    exact hφK _ (mem_correspPairs_dep hmemW hoc hbyR hj hjR)
+  have hownR : kR.ownerOf (φ.f r.name) = some mR := by
+    rw [hφr]
+    exact KM.artifact_rows_ownerOf hR hmemR _ (List.getElem_mem _)
+  have hmemNames : φ.f r.name ∈ (allRows kR.flushed.toK.entries).map (·.name) :=
+    List.mem_map_of_mem (f := (·.name)) hAll
+  unfold VisibleInClosure
+  rw [KM.ownerOf_append_of_mem (k := kR.flushed) (k' := kExt) rfl hmemNames, KM.ownerOf_flushed,
+    hownR]
+  exact List.mem_cons_of_mem _ hmR
 
 /-- Under `deps_correspond`, the writer's `cone` for own entry `i` maps under `φ` into the
 receiver's `logical` prefix `kR.flushed.entries ++ new.take i`.
@@ -135,11 +275,46 @@ theorem import_cone_in_prefix {secOfHash : Digest → Option ASection} {kW kR : 
     let new := ownEntriesW.map (MEntry.renameForImport φ M_R.index)
     ∀ i (hi : i < ownEntriesW.length) (idxW : Nat) (hidx : idxW < kW.entries.length),
       kW.entries[idxW]'hidx = ownEntriesW[i]'hi →
+      (kW.entries.take idxW).filter (·.owner == some M_W.index) = ownEntriesW.take i →
       let eW := ownEntriesW[i]'hi
       let preR := (kR.flushed.entries ++ new.take i).map (·.toEntry)
       ∀ r ∈ cone eW.spelled (kW.toK.entries.take idxW) eW.decl eW.rows,
         r.rename φ ∈ logical preR := by
-  sorry
+  intro ownEntriesW new i hi idxW hidx heq hpre eW preR r hr
+  have he : kW.entries[idxW]? = some eW := by rw [List.getElem?_eq_getElem hidx, heq]
+  have heW : eW ∈ ownEntriesW := List.getElem_mem _
+  have hown : eW.owner = some M_W.index := by
+    have := (List.mem_filter.mp heW).2
+    simpa using this
+  have hvis := cone_in_closure hW he hown r hr
+  have hrL : r ∈ logical (kW.toK.entries.take idxW) := (cone_sublist _ _ _ _).subset hr
+  obtain ⟨hrA, hsafe⟩ := List.mem_filter.mp hrL
+  obtain ⟨e', he', hre'⟩ := List.mem_flatMap.mp hrA
+  obtain ⟨me, hme, j, hj, hji, rfl⟩ := mem_toK_take he'
+  obtain ⟨ow, how⟩ := Option.isSome_iff_exists.mp
+    (hW.ownedPrefix idxW eW he (by rw [hown]; rfl) j hji me hj)
+  have hownR := KM.ownerOf_of_mem hW hme hre'
+  rw [how] at hownR
+  have hcl := VisibleAt_some_iff.mp hvis ow hownR
+  rw [hclosW] at hcl
+  have hu : r.unsafeFlag = false := by simp at hsafe; exact hsafe.1
+  have hp : r.partialFlag = false := by simp at hsafe; exact hsafe.2
+  change r.rename φ ∈ logical ((kR.flushed.entries ++ new.take i).map (·.toEntry))
+  rw [List.map_append, logical_append]
+  rcases List.mem_cons.mp hcl with rfl | hcl'
+  · have hmeT : me ∈ (kW.entries.take idxW).filter (·.owner == some M_W.index) :=
+      List.mem_filter.mpr ⟨List.mem_iff_getElem?.mpr
+        ⟨j, by rw [List.getElem?_take_of_lt hji]; exact hj⟩, by simp [how]⟩
+    rw [hpre] at hmeT
+    have hnew : me.renameForImport φ M_R.index ∈ new.take i := by
+      rw [show new.take i = (ownEntriesW.take i).map (MEntry.renameForImport φ M_R.index) by
+        simp [new, List.map_take]]
+      exact List.mem_map_of_mem hmeT
+    refine List.mem_append_right _ (List.mem_filter.mpr ⟨?_, by simp [Row.rename, hu, hp]⟩)
+    exact List.mem_flatMap.mpr ⟨_, List.mem_map_of_mem hnew, List.mem_map_of_mem hre'⟩
+  · obtain ⟨_, hlog, _⟩ := import_strict_closure_visible hW hR hCertW hCertR hSec hRefs hReal hφ
+      me hme ow how hcl' r hre'
+    exact List.mem_append_left _ (hlog hu hp)
 
 /-- Spelled-name and dependency visibility transport from writer `kW` to receiver `kExt` for each
 renamed own entry `new[i]`.

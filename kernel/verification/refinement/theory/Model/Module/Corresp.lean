@@ -368,6 +368,7 @@ def ArtifactsCertified (secOfHash : Digest → Option ASection) (k : KM) : Prop 
       let ownRows := ownEntries.flatMap (·.rows)
       let ownFn : Nat → Name := fun i => (art.rows[i]?).getD .anonymous
       ownRows = σ.inst ownFn (depRowOf k σ) ∧
+      σ.blocks.map (·.length) = ownEntries.map (·.rows.length) ∧
       art.rows.length = σ.rowCount ∧
       FixedPreserving σ ownFn
 
@@ -442,8 +443,8 @@ theorem closure_modules_correspond {secOfHash : Digest → Option ASection} {kW 
     subst hx
     obtain ⟨tsW, hmemW⟩ := KM.artifactOf_some hArtW
     obtain ⟨tsR, hmemR⟩ := KM.artifactOf_some hArtR
-    obtain ⟨σW, hσW, hnW, _, _, _, _, _, hlW, _⟩ := hCertW _ _ _ hmemW
-    obtain ⟨σR, hσR, hnR, _, _, _, _, _, hlR, _⟩ := hCertR _ _ _ hmemR
+    obtain ⟨σW, hσW, hnW, _, _, _, _, _, _, hlW, _⟩ := hCertW _ _ _ hmemW
+    obtain ⟨σR, hσR, hnR, _, _, _, _, _, _, hlR, _⟩ := hCertR _ _ _ hmemR
     rw [hHash, hσR] at hσW
     cases hσW
     exact ⟨idxR, artW, artR, closureReach_self _ _ (List.mem_singleton_self _), hArtW, hArtR,
@@ -452,16 +453,16 @@ theorem closure_modules_correspond {secOfHash : Digest → Option ASection} {kW 
     rw [KM.artifactOf_of_mem hW.artifactsNodup.1 hart] at haW
     cases haW
     obtain ⟨tsR, hmemR⟩ := KM.artifactOf_some haR
-    obtain ⟨σW, hσW, _, hdirW, _, _, _, _, _, _⟩ := hCertW _ _ _ hart
-    obtain ⟨σR, hσR, _, hdirR, _, _, _, _, _, _⟩ := hCertR _ _ _ hmemR
+    obtain ⟨σW, hσW, _, hdirW, _, _, _, _, _, _, _⟩ := hCertW _ _ _ hart
+    obtain ⟨σR, hσR, _, hdirR, _, _, _, _, _, _, _⟩ := hCertR _ _ _ hmemR
     rw [hh, hσR] at hσW
     cases hσW
     obtain ⟨z, dR, ⟨dart, hdart, hdn, hdh⟩, hdR, ⟨dartR, hdartR, hdnR, hdhR⟩⟩ :=
       forall₂_align hdirW hdirR d hd
     obtain ⟨tsd, hmemd⟩ := KM.artifactOf_some hdart
     obtain ⟨tsdR, hmemdR⟩ := KM.artifactOf_some hdartR
-    obtain ⟨σd, hσd, _, _, _, _, _, _, hld, _⟩ := hCertW _ _ _ hmemd
-    obtain ⟨σdR, hσdR, _, _, _, _, _, _, hldR, _⟩ := hCertR _ _ _ hmemdR
+    obtain ⟨σd, hσd, _, _, _, _, _, _, _, hld, _⟩ := hCertW _ _ _ hmemd
+    obtain ⟨σdR, hσdR, _, _, _, _, _, _, _, hldR, _⟩ := hCertR _ _ _ hmemdR
     have hhash : dart.hash = dartR.hash := hdh.trans hdhR.symm
     rw [hhash, hσdR] at hσd
     cases hσd
@@ -576,10 +577,12 @@ theorem ArtifactsCertified.unpack {secOfHash : Digest → Option ASection} {k : 
       RefsInBounds k σ ∧
       ((k.entries.take ts).filter (·.owner == some idx)).flatMap (·.rows) =
         σ.inst (fun i => (art.rows[i]?).getD .anonymous) (depRowOf k σ) ∧
+      σ.blocks.map (·.length) =
+        ((k.entries.take ts).filter (·.owner == some idx)).map (·.rows.length) ∧
       art.rows.length = σ.rowCount ∧
       FixedPreserving σ (fun i => (art.rows[i]?).getD .anonymous) := by
-  obtain ⟨σ, h1, h2, h3, _, h5, h6, h7, h8, h9⟩ := hc idx ts art hp
-  exact ⟨σ, h1, h2, h3, h5, h6, h7, h8, h9⟩
+  obtain ⟨σ, h1, h2, h3, _, h5, h6, h7, hb, h8, h9⟩ := hc idx ts art hp
+  exact ⟨σ, h1, h2, h3, h5, h6, h7, hb, h8, h9⟩
 
 /-- Every module in `M_W`'s import closure matches, by name, a module in `M_R`'s import closure
 with the same hash and row count. -/
@@ -718,8 +721,8 @@ theorem deps_rename {secOfHash : Digest → Option ASection} {kW kR : KM}
     -- `o` is an installed artifact
     obtain ⟨tsW, aW, mR, tsR, aR, hmemW, hmemR, hbyR, _, _, hh, hl⟩ :=
       closure_match hW hR hCertW hCertR hRefsW hRefs o hoc
-    obtain ⟨σ, hσ, _, _, hrefsσ, hbσ, hrowsW, hlenW, _⟩ := hCertW.unpack hmemW
-    obtain ⟨σR, hσR, _, _, _, _, hrowsR, hlenR, _⟩ := hCertR.unpack hmemR
+    obtain ⟨σ, hσ, _, _, hrefsσ, hbσ, hrowsW, _, hlenW, _⟩ := hCertW.unpack hmemW
+    obtain ⟨σR, hσR, _, _, _, _, hrowsR, _, hlenR, _⟩ := hCertR.unpack hmemR
     have hσeq : σR = σ := by
       rw [hh] at hσ
       exact Option.some.inj (hσR.symm.trans hσ)
@@ -983,8 +986,8 @@ theorem deps_partialBij {secOfHash : Digest → Option ASection} {kW kR : KM}
       obtain ⟨mW, tsW, mR, tsR, hmemW, _, hmemR, _, hh, hl⟩ := hmatch aW aR hq
       obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hp
       simp only [List.getElem_zip] at hfix ⊢
-      obtain ⟨σ, hσ, _, _, _, _, _, hlenW, hfW⟩ := hCertW.unpack hmemW
-      obtain ⟨σR, hσR, _, _, _, _, _, hlenR, hfR⟩ := hCertR.unpack hmemR
+      obtain ⟨σ, hσ, _, _, _, _, _, _, hlenW, hfW⟩ := hCertW.unpack hmemW
+      obtain ⟨σR, hσR, _, _, _, _, _, _, hlenR, hfR⟩ := hCertR.unpack hmemR
       have hσeq : σR = σ := by rw [hh] at hσ; exact Option.some.inj (hσR.symm.trans hσ)
       subst hσeq
       have hjW : j < aW.rows.length := by simp at hj; omega
@@ -1012,8 +1015,8 @@ theorem deps_partialBij {secOfHash : Digest → Option ASection} {kW kR : KM}
       obtain ⟨mW, tsW, mR, tsR, hmemW, _, hmemR, _, hh, hl⟩ := hmatch aW aR hq
       obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hp
       simp only [List.getElem_zip] at hfix ⊢
-      obtain ⟨σ, hσ, _, _, _, _, _, hlenW, hfW⟩ := hCertW.unpack hmemW
-      obtain ⟨σR, hσR, _, _, _, _, _, hlenR, hfR⟩ := hCertR.unpack hmemR
+      obtain ⟨σ, hσ, _, _, _, _, _, _, hlenW, hfW⟩ := hCertW.unpack hmemW
+      obtain ⟨σR, hσR, _, _, _, _, _, _, hlenR, hfR⟩ := hCertR.unpack hmemR
       have hσeq : σR = σ := by rw [hh] at hσ; exact Option.some.inj (hσR.symm.trans hσ)
       subst hσeq
       have hjW : j < aW.rows.length := by simp at hj; omega
