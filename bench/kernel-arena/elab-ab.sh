@@ -180,14 +180,26 @@ run_one() {
   rm -rf "$d"
 }
 
-# Build native lib & run one measured cold build + one unmeasured full warm build per binary/suite
-# into per-side isolated LEAP_BUILD_CACHE and HOME/.cache/leap directories (preventing cache.rs's
-# PROJECT retention keep:2 and shared ~/.cache/leap/{startup,region-packs,learned,native/precompiled}
-# from leaking across base/cand, and settling two-stage startup/learned caches before measured round 1).
+# Build per-side native libraries (reusing the host's toolchain object cache in real $HOME), then
+# pre-warm Lake's workspace-local lakefile cache under $proj_checkout/.lake once in a throwaway HOME
+# so base-cold and cand-cold start from symmetric empty per-side HOME/.cache/leap and LEAP_BUILD_CACHE.
 for side in base cand; do
   mkdir -p "$work/cache-$side" "$work/home-$side/.cache"
   [ -d "$HOME/.elan" ] && ln -sfn "$HOME/.elan" "$work/home-$side/.elan"
   LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" "$tree/elab/native.sh" "$work/bin/$side" > "$out/native-$side.log" 2>&1
+done
+mkdir -p "$work/home-prep/.cache"
+[ -d "$HOME/.elan" ] && ln -sfn "$HOME/.elan" "$work/home-prep/.elan"
+HOME="$work/home-prep" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" \
+  LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" "$work/bin/base" lake-options "$proj_checkout" \
+  "${comppoly_modules[@]}" "${mathlib_modules[@]}" > "$out/lake-options-prep.log" 2>&1
+rm -rf "$work/home-prep"
+
+# Run one measured cold build + one unmeasured full warm build per binary/suite into per-side isolated
+# LEAP_BUILD_CACHE and HOME/.cache/leap directories (preventing cache.rs's PROJECT retention keep:2 and
+# shared ~/.cache/leap/{startup,region-packs,learned,native/precompiled} from leaking across base/cand,
+# and settling two-stage startup/learned caches before measured round 1).
+for side in base cand; do
   for suite in comppoly mathlib; do
     run_one "$suite" "$side" cold
     run_one "$suite" "$side" warm
