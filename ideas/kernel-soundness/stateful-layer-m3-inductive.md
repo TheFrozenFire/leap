@@ -211,4 +211,149 @@ Chaining these local preservation facts along `add_typed` → `check_block` → 
 
 ## 2. Inductive block simulation (`inductive.rs`)
 
-*(Owned by Fable.)*
+Kernel lines are at `9584a131c6`. *Read* in full for this section: `inductive.rs:205-272, 337-676, 677-1055, 1197-1475, 1488-1768, 2265-2288, 2366-2461, 2488-2516, 3481-3524, 3559-3809`; `check.rs:165-222, 243-262, 318-470`. The bodies of `group_order`, `check_zero_rank_inner`, `restore_recursors`, `add_auxiliary`, `check_occurrences`, `check_original_ctors` and of the recursor generator below `recursor_declarations` are cited by line range and described from [stateful-layer-m1c.md](stateful-layer-m1c.md) §2 and §2.1.
+
+The reader's `inductive::add` with `BlockRecords::Export` is outside the call alphabet. Every statement is for `BlockRecords::Generated`; `verify_recs`, the `read_*` functions and the first test of `may_have_nested` (`:3565-3569`) are not simulated.
+
+### 2.1 The witness
+
+`BlockRows` and `BlockCheckEv` ask for a `syn : BlockSyn b`. Each field is the tree a named kernel value denotes at the point named; the proof computes none.
+
+| `syn` field | Kernel value |
+|---|---|
+| `universes`, `recUniverses`, `elim`, `onlyProp`, `kFlag` | `ps`; `recps`, `elim`, `only_prop`, `k` of `generate_inner` (`:1282-1294`) |
+| `recursive`, `reflexive`, `resultLevel`, `indexLevels` | the values `generate` returns, as `install_inductive_metadata` installs them (`:3721-3755`) |
+| `unaryGadgets`, `binaryGadgets` | the `Some` entries of `Gadgets::find` (`:564-596`) at the context of the run |
+| `seeds` | the constructor bodies below the `np` parameter binders |
+| `containers` | on both routes, the safe former rows of `logical k.entries` reachable from `seeds` through `DExpr.constNames` and the constructors of rows already taken, each with its siblings and constructor trees. The last clause of `ContainerCatalogueT` forces this: a former a constructor mentions, such as `Nat`, must be listed whether or not it is a nested occurrence |
+| `registry`, `outss` | flat route: `[]` and `seeds`. Nested route: `Nested.mapping` in order, and `Nested.ctors` after `replace_ctors` |
+| `P`, `ctorParams`, `fields`, `unannotated`, `ret`, `args`, `tails`, `exits` | the locals and terms `check_ctor` and `positive` open, in the run on the block `generate` sees (the submitted block, or the expanded one) |
+| `pubParams`, `pubFields`, `pubRet` | nested route: the locals of `check_original_ctors`; flat route: those of the same `check_ctor` run |
+| `former`, `arity` | the submitted former types; for an auxiliary, the term `add_auxiliary` returns and the container member's index count |
+| `genP`, `genSorts` | the locals `binder_locals`, `motive_infos` and `minor_premises` open in `recursor_declarations` (`:1338-1365`) |
+| `restored` | flat route: the generated declarations; nested route: the result of `restore_recursors` |
+
+That every row `containers` lists is a safe row of `logical k.entries` needs: a constant mentioned by an installed safe constructor is itself a safe installed row. To be pinned when the proof is written: whether `Rep` gives it (the dependency marks) or `Inv k` does (the earlier block's `RowsOf`); in the second case `declare_inductive_sim` takes `Inv k`, which milestone 5's induction carries.
+
+### 2.2 Stage by stage
+
+Each row is one high-level lemma: the stage returned `Ok`, so the listed clauses of `BlockLayoutPos` hold of `syn`, and at every host the listed fields of `BlockEv` exist. "Quarry" names the trunk file whose statement is closest (`L/Check/…` on `origin/kernel-metatheory`); those are stated at the trunk's pin and for the session line, and are reused for their bodies.
+
+| # | Stage (`inductive.rs`) | Clauses of `BlockLayoutPos` | Fields of `BlockEv` | Quarry |
+|---|---|---|---|---|
+| S0 | front: `check_block_closed`, `check_block_literals`, `reserve_names`, `check_ind_metadata`, `check_ctor_params` with `uniform`, `reject_block_nested_names`, `check_recursor_names` (`:788-799`) | clause 1 header (safety, shared universe parameters), `BlockFresh` (through `taken`, with `blockFresh_of_freshName`), `UniformOccsOK`, closedness of the submitted trees | `universes_nodup`, `primNames_nodup` | `CheckBlock.lean` (`check_block_front_generated`), `Uniform.lean` |
+| S1 | routing: `may_have_nested` (`:3559-3663`) | flat route: the discovery clauses at `registry = []` (2.3); `GroupOrderOK` and `ZeroCheckNestedOK` are then vacuous | none | new |
+| S2 | formers: `check_type_formers`, `check_ctor_param_domains` (`:1209-1219, 1391-1417`) | `arity`, `former` at the primaries; `indexLevels` | `fe : FormerEv` with `np_eq`, `dims_idx`, `FormerReadsT` | `TypeFormers.lean` |
+| S3 | `has_recursive_ctor`, `declare_checked_inductives` (`:1250-1251`) | the `recursive` clause; the former rows' position and kind | none | `GenerateInnerOk.lean` (`generate_phase2`) |
+| S4 | constructors: `check_ctors` with `Fields::Positive` (`:1264`; `check_ctor :1531-1614`, `positive :438-486`) | `OpenedCtorT`, `FieldWalkAtT`, the return-spine clause, `reflexive` | `ctor : CtorEv` with exits, `dims_ctor`, `FieldReadsT`, `ExitReadsT`, `ReturnReadsT`, `RootReadsT` (expanded side) | `Ctors.lean`, `CtorFieldsWF.lean`, `CtorRecFields.lean`, `CtorTargets.lean` |
+| S5 | elimination: `eliminates_only_into_prop`, `k` (`:1282-1294`) | the `onlyProp` and `kFlag` clauses | `elimination`, `support`, `inc`, `supported`, `restrictedReads` | `InductiveSoundness.lean` (`subsingleton_of_checks`), `GenerateInnerOk.lean` (`generate_phase4`) |
+| S6 | recursors: `recursor_declarations`, `dependencies::check`, `declare`, `check_computation_rules`, `install_rules` (`:1305-1313`) | the generator's input in `GenRestoreOK` (`GenSortOfT` in the form of 2.7, `GenCtorOfT`, `GenInputWFT`); `GenerateViewsT` equal to the kernel's package | none: `block_wf` derives the rules | `Recursors.lean`, `RecursorDeclarations.lean`, `RecursorSpec.lean`, `RecursorRow*.lean` |
+| N1 | `Nested::new`, `replace_ctors` (`:2368-2461`; `replace_uncached :3094-3152`, `add_auxiliary :3167`) | `ContainerCatalogueT`, the seeds clause, `ReplaceQueueAt`, the auxiliary formers clause, `expandedRoot` | `dims_prim_ctors`, `dims_aux_ctors`, `dims_aux_nf` (with `P.denotes` on the containers' rows) | `NestedDecls.lean`, `GenerateNested.lean` |
+| N2 | `group_order` (`:2800-2897`), `recursor_names` (`:2906-2931`) | `GroupOrderOK` with the `whole` clause; freshness of the auxiliary recursor names | none | new |
+| N3 | `generate_auxiliary` under `with_saved_decls`: S2 to S6 on the expanded block, `check_container_levels`, `restore_recursors` (`:3507-3524`) | as S2 to S6 at the expanded block; `RestoreViewsT` with `restoreMaps`; `pkg.mapM toMemberT?` | the auxiliary half of `fe`, `ctor` at the auxiliaries, the level equation of `EntryEv` | `NestedRestore.lean`, `NestedSetSupported.lean` parts 1 and 2 |
+| N4 | `check_zero_rank` (`:2488-2799`) | `ZeroCheckNestedOK` with the template clause | none | new |
+| N5 | `declare_inductives`, `check_original_ctors`, `check_occurrences`, `declare_constructors` (`:3700-3707`) | the public constructor clauses (`pubRoot`, `pubParams`, `pubFields`, `pubRet`) | `pubCtor : PubCtorEv`, `dims_pub`, `nf_eq`, `PublicReadsT`, `entry : EntryEv`, `entryDecor`, `EntryReadsT`, `RootReadsT` (public side) | `GenerateNested.lean` (`OriginalCtorsFrame` and `OccurrencesFrame` become theorems) |
+| N6 | `dependencies::check`, `declare(restored)`, `check_all_restored`, `check_computation_rules`, `install_rules` (`:3708-3717`) | `InstalledPackageT`, with `LevelsIn` from the generated package | none | `GenerateNested.lean` (`generate_nested_restored_ok`) |
+| S7 | `install_inductive_metadata`, `validate_all` (`:816-818`) | the former rows' final kinds (`nested`, `reflexive`); `ReservedOK` of every row; `rs.length` | none | `CheckBlock.lean` (`block_tail_ok`), `CheckBlockBasics.lean` |
+
+Flat route: S0, S1, S2 to S6, S7, with the public constructor fields of `syn` and `pubCtor` taken from S4, since the public block and the expanded block are the same. Nested route: S0, S1, N1, N2, N3, N4, N5, N6, S7.
+
+`check_all_restored` and `check_computation_rules` establish no clause of `BlockLayoutPos` and no field of `BlockEv`: the recursors' types and rules are derived by `block_wf` from the generated package. They can only refuse, so on the accepted path they need the physical frame of 1.4 alone.
+
+`check_zero_rank` rewinds the term store to the checkpoint it took on entry (`:2511-2513`). It does not take the package store, so every handle that store holds is below the checkpoint, and the trees of the template runs are recorded in the witness before the rewind. This is a rewind site for the frame lemmas of milestone 2 in addition to those [stateful-layer-frame.md](stateful-layer-frame.md) §3 lists.
+
+Checked against the layout (read): the constructor telescope is syntactic (`Checker::telescope`, `check.rs:322-339`), as `OpenedCtorT` says; field walks use source steps only (`expose_head`, `:492-519`), and its δ step refuses unsafe and partial definitions and a level-count mismatch, as `ExposeStepT` does; `recursive = false` gives that every exit is ordinary, because a recursive exit needs a block name in the written domain and `has_recursive_ctor` (`:1419-1433`) walks every leading domain; and a registry entry occurs in a leading domain of some expanded constructor, since `ind_app` refuses a block name in a return index (`:422-427`), so `registry ≠ []` gives `recursive = true`.
+
+### 2.3 Routing
+
+```lean
+/-- When `may_have_nested` answers `false`, the discovery run of the nested route would create no
+auxiliary, so the flat run is the nested run with an empty registry. -/
+theorem may_have_nested_false (h : inductive.may_have_nested s inds ctors .Generated = ok false) :
+    ReplaceQueueAt syn.containerFn ((b.types.map (·.sig.name)).map .name) SessionHead.priv
+      sessionLitSupport b.params (syn.universes.map RawUniv.param) [] syn.seeds syn.seeds []
+```
+
+*Sketch.* `false` gives: the first former has `np` leading syntactic Πs (`:3571`), each constructor has them (`:3577-3580`), and no application node below them is a `nested_container_hit` whose parameter prefix mentions the block (`:3632-3647`). `Nested::replace_uncached` creates an auxiliary exactly at such a node, through the same function (`:3094-3100`, with `skip_containers = []` for a block's own run). `mentions` is `has_occ` on the nodes visited, with the same literal and projection-owner cases (`:3598-3606, :3655` against `:245-255`). So `ReplaceBodyAt` is the identity on every seed and the queue stays empty, whatever formers `containers` lists. The converse is not needed: when the answer is `true` the kernel runs the nested route, and `nnested = 0` is then an error (`:3686-3688`), so an accepted nested run has `registry ≠ []`.
+
+### 2.4 The intra-call invariant
+
+Between stages the environment is half built. The invariant is stated on the accepted path only and is private to this proof.
+
+```lean
+/-- After a stage of an accepted run: the declared rows are those of `s` followed by the stage's rows,
+every stage row is closed and denotes, and the store is fresh or left by a checker over the same terms. -/
+structure Mid (s : parse.Input) (stage : Stage) (cur : parse.Input) (checks : nbe.Store) : Prop
+```
+
+The stage rows are: after S3, or after N5's `declare_inductives`, the formers as `Kind::Inductive` rows with no constructor or recursor row present; after `declare_constructors`, the constructors as well; inside `with_saved_decls`, the expanded block's rows, which the `Ok` return removes (1.5). Each checker stage starts from `stage_store` (1.4): values are kept only for the same context generation, and a row inserted at a spelling refreshes the context (`insert_decl_arc`, `parse.rs:2848-2855`). The one carried local context is `Checker::continuing` (`check.rs:197-219`): S4 continues S2's locals and S5 continues S4's, which is why the `params` of S2 are the `P` of S4. The generator of S6 starts a fresh local context (`:1297-1304`), so `genP` are other locals than `P`.
+
+### 2.5 The evidence at every host
+
+`Checks` asks `BlockCheckEv P (b.rename ν) (rs.map (·.rename ν))` at every host `(P, ν)` of the cone with `RecStable ν rs`. For a safe block, under the antecedent that the renamed row names are unbound at `P`:
+
+1. *Layout.* `blockLayoutPos_hosts` carries `BlockLayoutPos (logical k.entries) b syn rs` to `P.rows` at `syn' := (syn.keep inCone).rename ν`, so the evidence is built at `syn'`.
+2. *Evidence.* `BlockEv P (b.rename ν) syn'` is built from one ghost log of the run: each engine result of S2, S4, S5, N3 and N5 with its form and footprint. `Layered/Nbe`'s soundness holds for every logical world that agrees with the run's physical world on the footprint, and a logical world holds no names. For a host, the logical world is `P.E` with the map "kernel name id ↦ `P.ρ.coord (ν.f n)` for the model name `n` the id denotes"; agreement on the footprint is `Hosts P ν (cone …)` with `Rep`'s row denotation, `ν.fixed` for the spelled names, and `HolderOK` for the verdicts. Each logged result is then a judgment in `P.E`.
+3. *The three worlds.* A stage runs in the environment with the stage rows, not in `P.E`. Per host, the physical world after the formers are declared agrees with the family-axiom world `fe.pubEnv` (primaries only; N5) or `fe.expEnv` (primaries and auxiliaries; S4, S5, N3), under the names `primNames` and `priv`. A former row without constructor or recursor rows is used by the engine only as a constant of its type: it is weak-head normal (`check.rs:431-455`) and no ι-rule fires without a recursor row, which is what an axiom of that type is. On the nested route the auxiliaries are real interned names in the kernel (`auxiliary_name`, `:3249`) and go to `priv a`, chosen by `exists_fresh_names (P.rows.map (·.name) ++ blockRowNames …)`.
+
+```lean
+theorem stage_world_agrees (hmid : Mid s stage cur checks) (hhost : Hosts P ν (cone sp k.entries d rs)) :
+    WorldAgreesC (stageWorld cur) g (footprintOf stage) (logicalOf P ν fe stage priv)
+```
+
+`sp` is the spelled names resolved in the context at entry, fixed before any row of the block is installed.
+
+### 2.6 Unsafe blocks
+
+`BlockUnsafeLayout` has no lookups and `BlockCheckEv` is vacuous. The run is the same code with `unsafe_ = true`: `check_ctor` classifies fields by `recursive_argument` (`:536-554`), which uses the engine's `whnf`, and nothing of its result enters the layout. Owed: the row positions, kinds and flags, the recursor names `T.rec` and `T₀.rec_{a+1}`, the count `nst` (`Nested.mapping.len()`, and `0` on the flat route), and `ReservedOK`, which refuses every reserved name for an unsafe row. No `BlockSyn` is built.
+
+### 2.7 What this milestone needs changed in milestone 1c
+
+**The former's telescope.** `GenSortOfT` with `TeleOpensT` (`Model/Inductive/Generate.lean:35-39, 258-262` on `origin/model-m1c` `f745a67175`) is not what the kernel does, in three ways:
+
+- It strips gadgets from every parameter and index domain before making the local (`type_former_telescope :1658, :1681`, `binder_locals :1701`, `index_locals :1724`, `param_locals :2282`), while `TeleOpensT.peel` records the domain as written. A former `Π (α : outParam (Type u)), …` has the generator binder `Type u`; every class with an `outParam` parameter is such a block.
+- Where the remaining type is not syntactically a Π it calls `Checker::whnf` (`:1652, :1685, :1700, :1720`; `check.rs:392-411`), which evaluates with the full engine and returns a read-back term certified by conversion only (`certify`, `check.rs:413-427`). `ExposeStepT` allows β, ζ and δ source steps.
+- The generator's parameters come from the first former (`binder_locals` on `inds[0]`, `:1351`). A later former's parameter domains are compared with them by conversion (`:1663-1670`), so they need not be the same trees.
+
+The theory reads little of the clause (measured, `git grep` on `origin/model-m1c`): that the binders are images under `toGen` (`RecRows.lean:954, 973`, `Hosts.lean:4793, 4815`), and that a former built from `.pi`, `.sort` and variables alone has binders of the same kind (`Corresp.lean:1691`, used at the first former). The typed tie between the binders and `fe.params`, `fe.indices` is `FormerReadsT`. The replacement:
+
+```lean
+/-- The syntactic cases of `is_whnf` that need no row (`check.rs:431-455`). -/
+def OpenTermH.isWhnfShape : OpenTermH Hd → Bool
+  | .pi _ _ | .lam _ _ | .sort _ | .free _ | .bound _ | .natLit _ | .strLit _ => true
+  | _ => false
+
+/-- The kernel's opening of a former: a Π is peeled with its domain stripped of gadgets; a term of
+another shape may be replaced by the weak head normal form the engine certified, about which the
+layout says nothing. -/
+inductive FormerOpensT (unary binary : List Name) : OpenTerm → List OpenBinderT → OpenTerm → Prop where
+  | done {x} : FormerOpensT unary binary x [] x
+  | reduce {x y bs z} : x.isWhnfShape = false → FormerOpensT unary binary y bs z →
+      FormerOpensT unary binary x bs z
+  | peel {A A' B i bs z} : UnannotatesT unary binary A A' →
+      FormerOpensT unary binary (B.substOne (.free i) 0) bs z →
+      FormerOpensT unary binary (.pi A B) ((i, A') :: bs) z
+
+def GenSortOfT (unary binary : List Name) {k : Nat} (isFirst : Bool)
+    (genP : List (OpenBinderH GenHead)) (former : OpenTerm) (s : GenSortT k) : Prop :=
+  ∃ (P' idx : List OpenBinderT) (l : ULevel),
+    P'.map Prod.fst = genP.map Prod.fst ∧
+    (isFirst = true → P'.map OpenBinderT.toGen = genP) ∧
+    idx.map OpenBinderT.toGen = s.indices ∧
+    FormerOpensT unary binary former (P' ++ idx) (.sort l)
+```
+
+`GenRestoreOK` calls it with `isFirst := (j.val == 0)` and the block's gadget lists. It has no row lookup, so it transports to every host as it stands. `teleOpensT_simple_binders` keeps its proof: `reduce` cannot start from a term built from `.pi`, `.sort` and variables, and `UnannotatesT` is the identity on one. At a later former the ids of `P'` are the generator's, because `instantiate_pis` substitutes the generator's parameter locals (`:1709-1714`, `:1737`). The trunk's flat refinement avoided this clause with the coverage restriction `FormersLiteral` (`L/Check/InductiveObligations.lean:154`), which this route does not keep.
+
+**Transport over a row list.** Milestone 6's `rowsOf_rename` carries the layout to `logical before'`, which is not a `Pred`'s rows when entries are unchecked. `blockLayoutPos_hosts` (`Model/Inductive/Hosts.lean:5748`) is therefore stated for a row list `rows'` with `∀ r ∈ cone sp before (.inductive b.params b.types) rs, r.rename ν ∈ rows'`, and the `Pred` form is its corollary.
+
+### 2.8 Size
+
+| Part | Fable | Astra |
+|---|---|---|
+| Wrapper (section 1) | 400–800 | |
+| Flat route (S0 to S7) | 3,500–6,500 | |
+| Nested route (N1 to N6) | 4,500–8,500 | |
+| Evidence at every host (2.5) | 1,200–2,500 | |
+
+Basis of Fable's ranges: the trunk files named in 2.2 total about 30,000 lines for the session-line statements; the stage bodies are reusable, and the frames on refused runs, `CacheTracked` and the cut bookkeeping are not needed.
