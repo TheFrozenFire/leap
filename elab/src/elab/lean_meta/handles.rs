@@ -1676,7 +1676,7 @@ fn expr_data_native<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> 
     if let Some(&v) = h.hs.expr_data_cache.get(&root.0) {
         return Ok(Some(v));
     }
-    if h.hs.expr_data_cache.len() >= 8192 {
+    if h.hs.expr_data_cache.len() >= 65536 {
         h.hs.expr_data_cache.clear();
     }
     let mut stack: smallvec::SmallVec<[(Expr, bool); 32]> = smallvec::smallvec![(root, false)];

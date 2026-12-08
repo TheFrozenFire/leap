@@ -3289,8 +3289,14 @@ impl Meta {
     }
     /// Undo what happened since `s` was saved, the metavariables made since included (`undone`).
     pub fn restore(&mut self, s: Saved) {
-        self.undone.0.undo(s.mvars, self.mvars.len() as u32);
-        self.undone.1.undo(s.lmvars, self.lmvars.len() as u32);
+        let ml = self.mvars.len() as u32;
+        if s.mvars < ml {
+            self.undone.0.undo(s.mvars, ml);
+        }
+        let ll = self.lmvars.len() as u32;
+        if s.lmvars < ll {
+            self.undone.1.undo(s.lmvars, ll);
+        }
         self.go_to_trail(s);
     }
     pub(crate) fn restore_preserving_zeta(&mut self, s: Saved) {
@@ -3319,6 +3325,9 @@ impl Meta {
     /// Unwind `self.trail` down to `target` without replacing `user_names`, `postponed`, or `refused_exponents`
     /// (used by [`Meta::goto`], which installs the target snapshot's `postponed` and `user_names` right after).
     fn restore_trail_only(&mut self, target: usize) {
+        if self.trail.len() == target {
+            return;
+        }
         if self.snap_path.0 > target {
             self.snap_path.1.clear();
         } else {
@@ -3399,6 +3408,18 @@ impl Meta {
         }
     }
     fn restore_trail(&mut self, s: Saved) {
+        if self.trail.len() == s.trail {
+            if !self.postponed.ptr_eq(&s.postponed) {
+                self.postponed = s.postponed;
+            }
+            if !self.user_names.ptr_eq(&s.user_names) {
+                self.user_names = s.user_names;
+            }
+            if let Some(n) = s.exponents {
+                self.refused_exponents.truncate(n);
+            }
+            return;
+        }
         if self.snap_path.0 > s.trail {
             self.snap_path.1.clear();
         } else {
@@ -3641,38 +3662,44 @@ impl Meta {
         // The levels the state already holds since the last `goto` (a level determines its ancestors) need no
         // replay; collect the others, deepest first.
         let path_valid = self.snap_path.0 == base.trail;
-        let mut chain: smallvec::SmallVec<[Snap; 16]> = smallvec::SmallVec::new();
+        let mut chain: smallvec::SmallVec<[&Snap; 16]> = smallvec::SmallVec::new();
         let mut k = 0;
-        let mut cur = Some(snap.clone());
+        let mut cur = Some(snap);
         while let Some(s) = cur {
             let d = s.0.depth as usize;
             if path_valid && d < self.snap_path.1.len() && Rc::ptr_eq(&self.snap_path.1[d].0.0.entries, &s.0.entries) {
                 k = d + 1;
                 break;
             }
-            cur = s.0.parent.clone();
+            cur = s.0.parent.as_ref();
             chain.push(s);
         }
         let trail = if k == 0 { base.trail } else { self.snap_path.1[k - 1].1 };
-        if self.points.last().is_some_and(|&(t, _)| t > trail) {
-            self.go_to_trail(Saved { trail, user_names: base.user_names.clone(), postponed: base.postponed.clone(), undo: base.undo, mvars: base.mvars, lmvars: base.lmvars, exponents: None });
-        } else {
-            self.restore_trail_only(trail);
+        if self.trail.len() != trail {
+            if self.points.last().is_some_and(|&(t, _)| t > trail) {
+                self.go_to_trail(Saved { trail, user_names: base.user_names.clone(), postponed: base.postponed.clone(), undo: base.undo, mvars: base.mvars, lmvars: base.lmvars, exponents: None });
+            } else {
+                self.restore_trail_only(trail);
+            }
         }
         if k == 0 {
             self.snap_path.0 = base.trail;
             self.snap_path.1.clear();
-        } else {
+        } else if self.snap_path.1.len() > k {
             self.snap_path.1.truncate(k);
         }
         for level in chain.into_iter().rev() {
             for e in level.0.entries.iter() {
                 self.replay(e);
             }
-            self.snap_path.1.push((level, self.trail.len()));
+            self.snap_path.1.push((level.clone(), self.trail.len()));
         }
-        self.postponed = snap.0.postponed.clone();
-        self.user_names = snap.0.user_names.clone();
+        if !self.postponed.ptr_eq(&snap.0.postponed) {
+            self.postponed = snap.0.postponed.clone();
+        }
+        if !self.user_names.ptr_eq(&snap.0.user_names) {
+            self.user_names = snap.0.user_names.clone();
+        }
         self.undone.0.set_span(&snap.0.undone.0);
         self.undone.1.set_span(&snap.0.undone.1);
     }

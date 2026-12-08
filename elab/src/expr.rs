@@ -1752,9 +1752,11 @@ impl Exprs {
         self.properties.truncate(n);
         self.local_hashes.truncate(n);
         // Keep the table's size unless it is far larger than what remains needs.
-        let cap = ((self.nodes.len() + 1) * 4).next_power_of_two().max(1 << 12);
+        let cap = ((self.nodes.len() + 1) * 4).next_power_of_two().max(1 << 14);
         let cap = if self.local.slots.len() > 4 * cap { cap } else { self.local.slots.len() };
-        self.local.rebuild(cap, self.local_hashes.iter().copied());
+        if self.local.len != 0 || cap != self.local.slots.len() {
+            self.local.rebuild(cap, self.local_hashes.iter().copied());
+        }
         self.clear_front();
         self.clear_app_front();
         // It grows when one declaration's instantiations outnumber its slots.
