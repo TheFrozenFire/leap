@@ -31,14 +31,7 @@ def peelPis : Nat → Term → Option (List Term × Term)
   | n + 1, .pi d b => (peelPis n b).map fun (ds, body) => (d :: ds, body)
   | _ + 1, _ => none
 
-def peelLams : Nat → Term → Option (List Term × Term)
-  | 0, t => some ([], t)
-  | n + 1, .lam d b => (peelLams n b).map fun (ds, body) => (d :: ds, body)
-  | _ + 1, _ => none
-
-def Term.appSpine : Term → Term × List Term
-  | .app f a => let (hd, args) := Term.appSpine f; (hd, args ++ [a])
-  | t => (t, [])
+abbrev peelLams := Model.peelLams
 
 /-- Sequential reading of `n` peeled `lam`/`letE` binders into `Ξ : LocalTele ζ ps.length n m`. -/
 inductive PeelTeleReads {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name) :
@@ -83,48 +76,14 @@ inductive ReturnedDomainsMatch {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : Lis
 /-! ### Oriented recursor rule RHS and row-inspection specification -/
 
 /-- Global 0-based minor index of constructor `(idx, c)` across primary then auxiliary sorts. -/
-def globalMinorIdx {ι : IndSig} (idx : ι.SortIdx) (c : Fin (ι.allNctors idx)) : Nat :=
-  match idx with
-  | .inl s => (Fin.encodeSigma ι.nctors ⟨s, c⟩).val
-  | .inr a => Fin.sum ι.nctors + (Fin.encodeSigma ι.auxNctors ⟨a, c⟩).val
+abbrev globalMinorIdx := @Model.globalMinorIdx
 
-/-- Pre-conversion oriented recursor rule RHS on `Term` trees (`kernel-end-statement-leap.md` §1.10).
-Defeats a self-redex rule (`λ P M m => T.rec P M m T.mk`) directly on syntax. -/
-def OrientedRuleRhs {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ι : IndSig}
+/-- Pre-conversion oriented recursor rule RHS on `Term` trees (`kernel-end-statement-leap.md` §1.10),
+aliasing `Model.OrientedRuleRhs` at `ρ.coord`. -/
+abbrev OrientedRuleRhs {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ι : IndSig}
     (η : Head ζ (.inductive ι)) (decor : IndBlockDecor E η)
     (psRec : List Name) (idx : ι.SortIdx) (c : Fin (ι.allNctors idx)) (rhs : Term) : Prop :=
-  let nMotives := ι.nsorts + ι.nnested
-  let nMinors := Fin.sum ι.nctors + Fin.sum ι.auxNctors
-  let arity := ι.allCtorArity idx c
-  let nIhs := ι.allCtorNIhs idx c
-  let nBinders := ι.nparams + nMotives + nMinors + arity
-  let minorDeBruijn := arity + (nMinors - 1 - globalMinorIdx idx c)
-  ∃ outerDoms body,
-    peelLams nBinders rhs = some (outerDoms, body) ∧
-    let (hd, args) := Term.appSpine body
-    hd = .bound minorDeBruijn ∧
-    args.length = arity + nIhs ∧
-    (∀ k : Fin arity, args[k.val]? = some (.bound (arity - 1 - k.val))) ∧
-    (∀ q : Fin nIhs,
-      let coreIdx := publicIhCoreIdx decor idx c q
-      let ihArity := ι.allCtorIhArity idx c coreIdx
-      let target := ι.allCtorIhTarget idx c coreIdx
-      let pubFieldIdx := ((decor.ctorPerm idx c).toLean (ι.allCtorIhFieldPos idx c coreIdx)).val
-      ∃ ihNode ihDoms ihBody recName,
-        args[arity + q.val]? = some ihNode ∧
-        peelLams ihArity ihNode = some (ihDoms, ihBody) ∧
-        ρ.coord recName = some (.recr η target) ∧
-        let (rHd, rArgs) := Term.appSpine ihBody
-        rHd = .const recName (psRec.map .param) ∧
-        rArgs.length = ι.nparams + nMotives + nMinors + ι.allNindices target + 1 ∧
-        (∀ b : Fin (ι.nparams + nMotives + nMinors),
-          rArgs[b.val]? =
-            some (.bound (ihArity + arity + (ι.nparams + nMotives + nMinors - 1 - b.val)))) ∧
-        ∃ majNode,
-          rArgs[ι.nparams + nMotives + nMinors + ι.allNindices target]? = some majNode ∧
-          Term.appSpine majNode =
-            (.bound (ihArity + (arity - 1 - pubFieldIdx)),
-             (List.finRange ihArity).map fun x => .bound (ihArity - 1 - x.val)))
+  Model.OrientedRuleRhs ρ.coord η decor psRec idx c rhs
 
 /-- An inspected safe row `row` matches what the calculus defines for its role `rc` in `E`. -/
 def RowMatchesE {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (row : Row)

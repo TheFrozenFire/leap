@@ -68,8 +68,9 @@ theorem extendBlock_realizes (P : Pred) {es : List Entry}
     (hinv : Inv ⟨es, List.nil, false⟩) (hP : P.rows = logical es)
     {b : BlockDecl} {rs : List Row}
     (hrows : BlockRows P.rows (flaggedNames es) b rs) (ev : BlockCheckEv P b rs)
+    (hprov : P.Provenance)
     (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl))) :
-    let P' := extendBlock P hrows ev
+    let P' := extendBlock P hrows ev hprov
     EnvExtends P.E (Roles.ofModel P.ρ) P'.E (Roles.ofModel P'.ρ) ∧
     Realizes P'.E (Roles.ofModel P'.ρ) (es.map (·.decl) ++ [.inductive b.params b.types]) := by
   sorry
@@ -79,8 +80,9 @@ Proof idea: case split on `d`; flagged/mutual arms return `P` (`EnvExtends.refl`
 use `Roles.snocConst_extends`, quotients use `Roles.snocQuotTy_extends` / `Roles.addCoord_extends`,
 and inductive blocks use `extendBlock_realizes` (or `False.elim hrows` on trunk). -/
 theorem extendPred_envExtends (P : Pred) {es : List Entry} (hP : P.rows = logical es)
-    {d : Decl} {rs : List Row} (hrows : RowsOf es d rs) (ev : CheckEv P d rs) :
-    let P' := extendPred P hP hrows ev
+    {d : Decl} {rs : List Row} (hrows : RowsOf es d rs) (ev : CheckEv P d rs)
+    (hprov : P.Provenance) :
+    let P' := extendPred P hP hrows ev hprov
     EnvExtends P.E (Roles.ofModel P.ρ) P'.E (Roles.ofModel P'.ρ) := by
   sorry
 
@@ -217,12 +219,13 @@ Proof idea: split `hconst` into its 4 arms and apply `realizes_snocConst_common`
 theorem realizes_step_safe_const (P : Pred) {es : List Entry}
     (hinv : Inv ⟨es, List.nil, false⟩) (hP : P.rows = logical es)
     {d : Decl} {rs : List Row} (hrows : RowsOf es d rs) (ev : CheckEv P d rs)
+    (hprov : P.Provenance)
     (hconst : (∃ sig, d = .axiom sig false) ∨
               (∃ sig v h, d = .definition sig v h .safe) ∨
               (∃ sig v, d = .theorem sig v) ∨
               (∃ sig v, d = .opaque sig v false))
     (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl))) :
-    let P' := extendPred P hP hrows ev
+    let P' := extendPred P hP hrows ev hprov
     Realizes P'.E (Roles.ofModel P'.ρ) (es.map (·.decl) ++ [d]) := by
   sorry
 
@@ -260,8 +263,9 @@ theorem realizes_step_quot (P : Pred) {es : List Entry}
     (hinv : Inv ⟨es, List.nil, false⟩) (hP : P.rows = logical es)
     {sig : Signature} {qk : QuotKind} {rs : List Row}
     (hrows : RowsOf es (.quotient sig qk) rs) (ev : CheckEv P (.quotient sig qk) rs)
+    (hprov : P.Provenance)
     (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl))) :
-    let P' := extendPred P hP hrows ev
+    let P' := extendPred P hP hrows ev hprov
     Realizes P'.E (Roles.ofModel P'.ρ) (es.map (·.decl) ++ [.quotient sig qk]) := by
   sorry
 
@@ -271,8 +275,9 @@ Proof idea: dispatch by `d` to `Realizes.snoc_flagged` (using `FreshName` + `P.d
 theorem realizes_step (P : Pred) {es : List Entry}
     (hinv : Inv ⟨es, List.nil, false⟩) (hP : P.rows = logical es)
     {d : Decl} {rs : List Row} (hrows : RowsOf es d rs) (ev : CheckEv P d rs)
+    (hprov : P.Provenance)
     (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl))) :
-    let P' := extendPred P hP hrows ev
+    let P' := extendPred P hP hrows ev hprov
     EnvExtends P.E (Roles.ofModel P.ρ) P'.E (Roles.ofModel P'.ρ) ∧
     Realizes P'.E (Roles.ofModel P'.ρ) (es.map (·.decl) ++ [d]) := by
   sorry

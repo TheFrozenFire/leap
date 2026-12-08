@@ -10,7 +10,7 @@ Covers both halves of the split clause 3 and assembles the pure M5 trace theorem
   direct instantiation of `Model.Answers` at the flushed state's `Pred` (`P.rows = logical es`),
   using `reads_iff_model` and `typedReads_iff_model`.
 - **Row inspections (`getDecl`) at any later `i > j` with `NoRollbackBetween tr iid (j + 1) i`:**
-  projects `P_i.denotes.reads` (`RowReadsT`) + `blockRows_orientedRuleRhs` (factored 1c arm) to
+  projects `P_i.denotes.reads` (`RowReadsT`) + `Model.Provenance.{former_extra,recursor_rules_oriented}` to
   `RowMatchesE`, and uses row-name uniqueness across `allRows es` to certify `unsafeFlag ∨ partialFlag`
   for settled flagged declarations.
 - **`kernel_sound_of_trace_sim`:** combines `trace_sim_core` with clauses 3a, 3b, 4, and stability.
@@ -133,71 +133,20 @@ theorem allRows_subset_of_noRollback {tr : Transcript} {ms : Nat → InputId →
     ∀ r ∈ allRows (k i₀ iid).entries, r ∈ allRows (k i iid).entries := by
   sorry
 
-/-- Factored 1c obligation for `getDecl` on a type-former row: in an invariant state `es` with
-`P.rows = logical es` and `Realizes`, every safe `.former` row installed by `BlockRows` reports
-`nst = ι.nnested` and lists the block's type-former names `all` in sort order.
-Proof idea: currently `False.elim hrows`; after 1c merge, `BlockLayoutPos` populates `nst` from
-`ι.nnested` and `all := b.types.map (·.sig.name)`, matching `BlockOK` from `hreal.kinds`. -/
-theorem blockRows_former_extra {es : List Entry} {i : Nat} {e : Entry} {b : BlockDecl}
-    {P : Pred} (hP : P.rows = logical es)
-    (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl)))
-    (he : es[i]? = some e) (hd : e.decl = .inductive b.params b.types)
-    (hrows : BlockRows (logical (es.take i)) (flaggedNames (es.take i)) b e.rows)
-    {row : Row} (hmem : row ∈ e.rows) (hsafe : row.unsafeFlag = false ∧ row.partialFlag = false)
-    {np ni : Nat} {ctors : List Name} {rec refl : Bool} {nst : Nat} {all : List Name}
-    {res idx : ULevel}
-    (hk : row.kind = .former np ni ctors rec refl nst all res idx)
-    {ι : IndSig} {η : Head P.ζ (.inductive ι)} {s : Fin ι.nsorts}
-    (hrc : (Roles.ofModel P.ρ).coord row.name = some (.ind η s)) :
-    nst = ι.nnested ∧
-    ∃ ha : all.length = ι.nsorts,
-      ∀ s' : Fin all.length, (Roles.ofModel P.ρ).coord all[s'] = some (.ind η (s'.cast ha)) := by
-  sorry
-
-/-- Factored 1c obligation for `getDecl` on a recursor row: in an invariant state `es` with
-`P.rows = logical es`, every safe recursor row installed by `BlockRows` has `rules.length = ι.allNctors idx`,
-lists each constructor's rule in constructor order `c.cast hr`, and satisfies `OrientedRuleRhs`.
-Proof idea: currently `False.elim hrows`; after 1c merge, `BlockLayoutPos`'s `GenerateViews` emits
-one rule per constructor in `c` order with the exact pre-conversion λ-binder + minor-app spine. -/
-theorem blockRows_recursor_rules_ordered {es : List Entry} {i : Nat} {e : Entry} {b : BlockDecl}
-    {P : Pred} (hP : P.rows = logical es) (he : es[i]? = some e)
-    (hd : e.decl = .inductive b.params b.types)
-    (hrows : BlockRows (logical (es.take i)) (flaggedNames (es.take i)) b e.rows)
-    {row : Row} (hmem : row ∈ e.rows) (hsafe : row.unsafeFlag = false ∧ row.partialFlag = false)
-    {np ni nMot nMin : Nat} {rules : List Model.Rule} {kf : Bool} {ind : Name}
-    (hk : row.kind = .recursor np ni nMot nMin rules kf ind)
-    {ι : IndSig} {η : Head P.ζ (.inductive ι)} {idx : ι.SortIdx}
-    {decor : IndBlockDecor P.E η}
-    (hrc : (Roles.ofModel P.ρ).coord row.name = some (.recr η idx))
-    (hdec : (Roles.ofModel P.ρ).indDecor η = some decor) :
-    ∃ hr : rules.length = ι.allNctors idx,
-      ∀ c : Fin rules.length,
-        let rule := rules[c]
-        let c' : Fin (ι.allNctors idx) := c.cast hr
-        rule.nfields = ι.allCtorArity idx c' ∧
-        (match hidx : idx with
-         | .inl s => (Roles.ofModel P.ρ).coord rule.ctor = some (.ctor η s (c'.cast (by rw [hidx])))
-         | .inr a =>
-             let aux := (P.E.get η).block.auxSorts a
-             (Roles.ofModel P.ρ).coord rule.ctor = some (.ctor aux.head aux.sort
-               ((c'.cast (by rw [hidx])).cast aux.nctors_eq.symm))) ∧
-        OrientedRuleRhs (Roles.ofModel P.ρ) η decor row.params idx c' rule.rhs := by
-  sorry
-
-/-- Every row `row ∈ P.rows` of a `Pred` denoting an invariant history `es` and realizing
-`es.map (·.decl)` matches `(P.E, P.ρ)` via `RowMatchesE`.
+/-- Every row `row ∈ P.rows` of a `Pred` denoting an invariant history `es` with provenance and
+realizing `es.map (·.decl)` matches `(P.E, P.ρ)` via `RowMatchesE`.
 Proof idea:
 - `P.denotes.safe` gives `unsafeFlag = false ∧ partialFlag = false`;
 - `P.denotes.reads` gives `RowReadsT P.E P.ρ row`, upgraded to `TypedReads` via `Reads.coherent P.wf`;
 - `.axiom`/`.definition`/`.opaque` get `rc = .const ...` from `hreal.kinds` on the owning entry in `es`
   (via `Inv.rows` + `allRows_names_nodup`);
-- `.former` gets `nst = ι.nnested` and `all[s']` from `blockRows_former_extra`;
+- `.former` gets `nst = ι.nnested` and `all[s']` from `Model.Provenance.former_extra hprov`;
 - `.ctor` gets `row.params.length = ι.nlevels` from `RowReadsT`'s `hHeadTy` at `ownLevels`;
 - `.recursor` gets `E[.nil] ⊢ A ≡ (recrHeadSpecWithPerm ...).type : .sort u` from `hHeadTy` +
-  `Defeq.uniqTy`, and rule ordering + `OrientedRuleRhs` from `blockRows_recursor_rules_ordered`;
+  `Defeq.uniqTy`, and rule ordering + `OrientedRuleRhs` from `Model.Provenance.recursor_rules_oriented hprov`;
 - `.quotient` gets `rc = quotRole η qk` directly from `RowReadsT`. -/
 theorem rowMatchesE_of_pred {es : List Entry} (h : Inv ⟨es, List.nil, false⟩)
-    {P : Pred} (hP : P.rows = logical es)
+    {P : Pred} (hP : P.rows = logical es) (hprov : P.Provenance)
     (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl)))
     {row : Row} (hmem : row ∈ P.rows)
     {rc : RoleCoord (ζ := P.ζ)} (hrc : (Roles.ofModel P.ρ).coord row.name = some rc) :
@@ -205,16 +154,16 @@ theorem rowMatchesE_of_pred {es : List Entry} (h : Inv ⟨es, List.nil, false⟩
   sorry
 
 /-- `InspectAnswerHolds` for a `getDecl` event returning `rawRow` decoded to `row ∈ allRows es`,
-evaluated at any `P` denoting and realizing a prefix `es.take mIdx`.
+evaluated at any `P` denoting and realizing a prefix `es.take mIdx` with provenance.
 Proof idea:
 - If `P.ρ.coord row.name = some rc`, `P.denotes.dom` puts some `row' ∈ P.rows = logical (es.take mIdx)`
   with `row'.name = row.name`; `allRows_names_nodup h` forces `row = row'`, so
-  `rowMatchesE_of_pred` (on `es.take mIdx` with `hreal`) discharges `RowMatchesE`.
+  `rowMatchesE_of_pred` (on `es.take mIdx` with `hprov` and `hreal`) discharges `RowMatchesE`.
 - If `row.name ∈ Decl.primaryNames d` for some flagged `d ∈ ds`, `primaryNames_subset_rowsOf` gives
   `row' ∈ e.rows` with `row'.name = row.name`; `allRows_names_nodup h` forces `row = row'`,
   and `flagged_row_of_rowsOf` discharges `row.unsafeFlag = true ∨ row.partialFlag = true`. -/
 theorem inspectAnswerHolds_getDecl_of_model {es : List Entry} (h : Inv ⟨es, List.nil, false⟩)
-    {mIdx : Nat} {P : Pred} (hP : P.rows = logical (es.take mIdx))
+    {mIdx : Nat} {P : Pred} (hP : P.rows = logical (es.take mIdx)) (hprov : P.Provenance)
     (hreal : Realizes P.E (Roles.ofModel P.ρ) ((es.take mIdx).map (·.decl)))
     {m : Meaning} {iid : InputId} {rawName : U32} {rawRow : Kernel.env.Decl}
     {nm : Name} {row : Row}

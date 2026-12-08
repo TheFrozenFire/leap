@@ -56,6 +56,7 @@ structure PredChain (es : List Entry) (chain : List Pred) : Prop where
   lenEq : chain.length = (checkedPrefix es).length + 1
   headSeed : chain[0]? = some Pred.seed
   rowsAt : ∀ r (hr : r < chain.length), (chain[r]'hr).rows = logical (es.take r)
+  provenanceAt : ∀ r (hr : r < chain.length), (chain[r]'hr).Provenance
   realizesAt : ∀ r (hr : r < chain.length),
     Realizes (chain[r]'hr).E (Roles.ofModel (chain[r]'hr).ρ) ((es.take r).map (·.decl))
   extendsStep : ∀ r (hr : r + 1 < chain.length),

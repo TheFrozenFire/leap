@@ -9,7 +9,6 @@ Extends the serial session host graph to overlapping public spans on distinct re
 Rust's aliasing discipline (`DisjointLivePublic`, `PublicWellBracketed`), instantiating
 `PublicOps sessionABI`, `ConcurrentRuntime`, `ExecToConcurrent`, `ExecPinnedConcurrent`, and
 proving the concurrent adequacy / projection bridges (`ExecToConcurrent.to_bodyEq`,
-`ExecToConcurrent.leave_at_endState`, `ExecPinnedConcurrent.to_execPinned`,
 `ExecToSerial`, `ExecToSerial.toConcurrent`, and serial replay helpers for `NonVacuous`).
 -/
 
@@ -196,11 +195,6 @@ structure ConcurrentRuntime where
   codeAbi : ∀ c args, code (.abi c args) = sessionEntryCode c args
   disjoint : DisjointLivePublic log
   bracketed : PublicWellBracketed log
-  matchesSource :
-    ∀ (owner : Activation p) (prior inner later : List (Label sessionABI p))
-      (c : Call) (args : SessionArgs c) (ret : CallReturn c) (out : SessionWriteback c args ret),
-      log = prior ++ ⟨owner, .enterABI c args⟩ :: (inner ++ ⟨owner, .leaveABI c args ret out⟩ :: later) →
-      Matches sourceCall (cursorFor owner inner)
 
 /-- Returned `(call, ret)` pairs extracted from `log` in chronological `leaveABI` order. -/
 def projectLeaveReturns {p : Nat} (log : List (Label sessionABI p)) :
@@ -889,40 +883,20 @@ theorem DisjointLivePublic.shared_input_preserved {σ : ConcurrentRuntime}
       s₂.public.inputs iid = s₁.public.inputs iid :=
   input_preserved_during_span hlog (Or.inr hacc)
 
+/-- Every returning call at index `k < pref.length` of an `ExecToConcurrent` runtime satisfies
+its pre-state host frame, `RetainedFrame`, and `BodyEq` on the cursor replayed in `σ.log`
+(`host-interface.md:320-340`). -/
 theorem ExecToConcurrent.to_bodyEq {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     (h : ExecToConcurrent b pref σ) {k : Nat} (hk : k < pref.length) :
     ∃ (w : ArmWitness (pref[k]'hk).call) (q : Cursor signature),
-      RetainedFrame (pref[k]'hk) w ∧ Matches sourceCall q ∧ BodyEq (pref[k]'hk) w q := by
+      HostFrameBetween (endState (pref.take k)) (pref[k]'hk).hostObs (pref[k]'hk).pre ∧
+      RetainedFrame (pref[k]'hk) w ∧ BodyEq (pref[k]'hk) w q := by
   obtain ⟨_, _, hstep⟩ := h
-  obtain ⟨_, owner, prior, inner, later, args, out, hlog, _, hret⟩ := hstep k hk
-  refine ⟨sessionArmWitness (pref[k]'hk).call args (pref[k]'hk).ret out,
-    cursorFor owner inner, hret, ?_, ?_⟩
-  · exact σ.matchesSource owner prior inner later (pref[k]'hk).call args (pref[k]'hk).ret out hlog
-  · exact sessionEntry_replay_bodyEq (pref[k]'hk) args out (σ.codeAbi _ _) (hlog ▸ σ.replay)
-      σ.initAct
-
-theorem ExecToConcurrent.leave_at_endState {b : BuildIdentity} {pref : RustPrefix}
-    {σ : ConcurrentRuntime} (h : ExecToConcurrent b pref σ) {k : Nat} (hk : k < pref.length) :
-    StepPinned b (endState (pref.take k)) (pref[k]'hk) := by
-  obtain ⟨w, q, hret, hmatch, hbody⟩ := h.to_bodyEq hk
-  have hsrc : SourceEq (pref[k]'hk) w := (sourceEq_iff_bodyEq (pref[k]'hk) w).2 ⟨q, hmatch, hbody⟩
-  exact ⟨h.1, (stepGraph_iff_retained _ _).2 ⟨(h.2.2 k hk).1, w, hret, hsrc⟩⟩
-
-theorem ExecPinnedConcurrent.to_execPinned {b : BuildIdentity} {pref : RustPrefix}
-    (h : ExecPinnedConcurrent b pref) : ExecPinned b pref := by
-  obtain ⟨σ, hσ⟩ := h
-  have htake : ∀ n, n ≤ pref.length → ExecPinned b (pref.take n) := by
-    intro n
-    induction n with
-    | zero =>
-      intro _
-      exact .nil
-    | succ n ih =>
-      intro hle
-      have hlt : n < pref.length := Nat.lt_of_succ_le hle
-      rw [List.take_succ_eq_append_getElem hlt]
-      exact .snoc (ih (Nat.le_of_lt hlt)) (hσ.leave_at_endState hlt)
-  simpa using htake pref.length (Nat.le_refl _)
+  obtain ⟨hframe, owner, prior, inner, later, args, out, hlog, _, hret⟩ := hstep k hk
+  exact ⟨sessionArmWitness (pref[k]'hk).call args (pref[k]'hk).ret out,
+    cursorFor owner inner, hframe, hret,
+    sessionEntry_replay_bodyEq (pref[k]'hk) args out (σ.codeAbi _ _) (hlog ▸ σ.replay)
+      σ.initAct⟩
 
 /-! ### Serial execution embedding (`host-interface.md:274,330`) and `NonVacuous` replay helpers -/
 
@@ -944,14 +918,14 @@ theorem ExecToSerial.toConcurrent {b : BuildIdentity} {pref : RustPrefix} {σ : 
 /-- Empty serial execution exists for any pinned build (`b.kernel = extractedImage`), starting from
 initial `Resources` with empty log, empty `OpenPublic`, and `HostState.empty`.
 Proof idea: construct `σ` with `log = []`, `now = base`, `BoundaryReplay.nil`, `initPub = rfl`;
-`DisjointLivePublic`, `PublicWellBracketed`, `SerialLog`, and `matchesSource` hold vacuously. -/
+`DisjointLivePublic`, `PublicWellBracketed`, and `SerialLog` hold vacuously. -/
 theorem ExecToSerial.nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     ∃ σ : ConcurrentRuntime,
       ExecToSerial b [] σ ∧ OpenPublic σ.log = [] ∧ σ.now.public = HostState.empty := by
   sorry
 
 /-- Appending one complete serial call segment (with fresh activation `owner`, no interior ABI
-labels, matching `BoundaryReplay`, `Matches sourceCall`, and `RetainedFrame`) extends an
+labels, matching `BoundaryReplay`, `sessionLeaveState`, and `RetainedFrame`) extends an
 `ExecToSerial` runtime from `pref` to `pref ++ [ev]`.
 Proof idea: append `seg` to `σ.log` via `BoundaryReplay.append`; freshness of `owner.ticket` and
 `OpenPublic σ.log = []` preserve `DisjointLivePublic`, `PublicWellBracketed`, and `SerialLog`;
@@ -964,10 +938,10 @@ theorem ExecToSerial.snoc_segment {b : BuildIdentity} {pref : RustPrefix} {σ : 
     (hopen : OpenPublic σ.log = [])
     (hpub : σ.now.public = endState pref)
     (hframe : HostFrameBetween (endState pref) ev.hostObs ev.pre)
+    (hleave : sessionLeaveState (endState pref) ev.call args ev.ret out = some (endState (pref ++ [ev])))
     (hret : RetainedFrame ev (sessionArmWitness ev.call args ev.ret out))
     (hfresh : ∀ l ∈ σ.log, l.activation.ticket ≠ owner.ticket)
     (hinner : ∀ l ∈ inner, l.isABI = false)
-    (hmatch : Matches sourceCall (cursorFor owner inner))
     (hseg : BoundaryReplay (sessionPublicOps σ.p) σ.atom σ.log σ.now
       (⟨owner, .enterABI ev.call args⟩ :: (inner ++ [⟨owner, .leaveABI ev.call args ev.ret out⟩]))
       now') :
