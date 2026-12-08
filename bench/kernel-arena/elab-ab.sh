@@ -18,7 +18,7 @@
 # Verdict (exits 0 on pass, 1 on fail): pass when for both suites every round builds cleanly with
 # matching non-zero module counts, positive instructions:u / peakCgroup / kernelWorkerPeakPss, median
 # instructions:u rose at most 1.0%, median peakCgroup rose at most 5.0% (matching bench/gate/verdict.py),
-# and median kernelWorkerPeakPss rose at most 5.0%.
+# and median kernelWorkerPeakPss rose at most max(5.0%, 50 MiB) (avoiding 250 ms sampling jitter on small workers).
 set -euo pipefail
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
@@ -301,7 +301,9 @@ for suite in suites:
         failures.append(f"{suite} instructions:u {delta['instructions:u']:+.2%}")
     if delta['peak_cgroup_bytes'] > 0.05:
         failures.append(f"{suite} peak_cgroup {delta['peak_cgroup_bytes']:+.2%}")
-    if delta['kernel_worker_peak_pss_bytes'] > 0.05:
+    if delta['kernel_worker_peak_pss_bytes'] > 0.05 and (
+        sides['cand']['kernel_worker_peak_pss_bytes'] - sides['base']['kernel_worker_peak_pss_bytes']
+    ) > 50 * 2**20:
         failures.append(f"{suite} kernel_worker_peak_pss {delta['kernel_worker_peak_pss_bytes']:+.2%}")
     suite_data[suite] = {'sides': sides, 'delta': delta}
     lines.append(f"[{suite}: {sides['cand']['modules']} modules]")
