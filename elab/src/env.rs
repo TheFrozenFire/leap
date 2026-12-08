@@ -7,7 +7,7 @@ use num_bigint::BigUint;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
-use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 mod index;
 
 /// The environment in which an inductive declaration installs the kernel's generated nested recursors.
@@ -385,7 +385,7 @@ struct ImportedConstants {
     bytes: &'static [u8],
     starts: Vec<usize>,
     lazy: Option<Box<[LazyImportedMeta]>>,
-    decoded: Box<[AtomicPtr<Const>]>,
+    decoded: Box<[std::sync::OnceLock<Box<Const>>]>,
 }
 
 impl ImportedConstants {
@@ -396,12 +396,12 @@ impl ImportedConstants {
             starts.push(r.1);
             read_const::<false>(&mut r);
         }
-        let decoded = (0..starts.len()).map(|_| AtomicPtr::new(std::ptr::null_mut())).collect();
+        let decoded = (0..starts.len()).map(|_| std::sync::OnceLock::new()).collect();
         Self { bytes, starts, lazy: None, decoded }
     }
 
     fn from_lazy(entries: Vec<LazyImportedMeta>) -> Self {
-        let decoded = (0..entries.len()).map(|_| AtomicPtr::new(std::ptr::null_mut())).collect();
+        let decoded = (0..entries.len()).map(|_| std::sync::OnceLock::new()).collect();
         Self { bytes: &[], starts: Vec::new(), lazy: Some(entries.into_boxed_slice()), decoded }
     }
 
@@ -422,21 +422,15 @@ impl ImportedConstants {
     }
 
     fn get(&self, i: usize) -> &Const {
-        let slot = &self.decoded[i];
-        let mut ptr = slot.load(Ordering::Acquire);
-        if ptr.is_null() {
+        self.decoded[i].get_or_init(|| {
             assert!(self.lazy.is_none(), "eager access to undecoded lazy dependency constant {i}");
-            ptr = self.decode(i, slot);
-        }
-        // SAFETY: slots publish a fully decoded constant and keep it alive for this cache's lifetime.
-        unsafe { &*ptr }
+            Box::new(read_const::<true>(&mut R(self.bytes, self.starts[i])))
+        })
     }
 
     #[inline]
     fn get_if_decoded(&self, i: usize) -> Option<&Const> {
-        let ptr = self.decoded[i].load(Ordering::Acquire);
-        // SAFETY: slots publish a fully decoded constant and keep it alive for this cache's lifetime.
-        (!ptr.is_null()).then(|| unsafe { &*ptr })
+        self.decoded[i].get().map(|b| &**b)
     }
 
     #[cold]
@@ -453,16 +447,7 @@ impl ImportedConstants {
 
     #[inline]
     fn get_with(&self, i: usize, mapped: &[Rc<MappedModule>], st: &Store) -> &Const {
-        let slot = &self.decoded[i];
-        let mut ptr = slot.load(Ordering::Acquire);
-        if ptr.is_null() {
-            ptr = match &self.lazy {
-                Some(l) => self.decode_lazy(l[i], slot, mapped, st),
-                None => self.decode(i, slot),
-            };
-        }
-        // SAFETY: slots publish a fully decoded constant and keep it alive for this cache's lifetime.
-        unsafe { &*ptr }
+        self.decoded[i].get_or_init(|| Box::new(self.decode_value(i, mapped, st)))
     }
 
     #[inline]
@@ -470,41 +455,6 @@ impl ImportedConstants {
         match &self.lazy {
             Some(l) => l[i].lparams as usize,
             None => R(self.bytes, self.starts[i] + 4).u32() as usize,
-        }
-    }
-
-    #[cold]
-    fn decode(&self, i: usize, slot: &AtomicPtr<Const>) -> *mut Const {
-        let decoded = Box::into_raw(Box::new(read_const::<true>(&mut R(self.bytes, self.starts[i]))));
-        Self::publish_slot(slot, decoded)
-    }
-
-    #[cold]
-    fn decode_lazy(&self, meta: LazyImportedMeta, slot: &AtomicPtr<Const>, mapped: &[Rc<MappedModule>], st: &Store) -> *mut Const {
-        let decoded = Box::into_raw(Box::new(mapped[meta.mod_idx as usize].decode_const(meta.mod_idx, meta.const_idx, st)));
-        Self::publish_slot(slot, decoded)
-    }
-
-    fn publish_slot(slot: &AtomicPtr<Const>, decoded: *mut Const) -> *mut Const {
-        match slot.compare_exchange(std::ptr::null_mut(), decoded, Ordering::Release, Ordering::Acquire) {
-            Ok(_) => decoded,
-            Err(published) => {
-                // SAFETY: this decoding was never published and the allocation belongs to this call.
-                drop(unsafe { Box::from_raw(decoded) });
-                published
-            }
-        }
-    }
-}
-
-impl Drop for ImportedConstants {
-    fn drop(&mut self) {
-        for slot in self.decoded.iter_mut() {
-            let ptr = *slot.get_mut();
-            if !ptr.is_null() {
-                // SAFETY: the cache owns every published allocation and its final owner is releasing it.
-                drop(unsafe { Box::from_raw(ptr) });
-            }
         }
     }
 }
@@ -1104,7 +1054,7 @@ impl Env {
     /// The structure census's decoded constants: in the imported table (the zygote's, which a lane inherits), among
     /// the local constants, and in the lane's own cache; and the bytes of one.
     pub fn census_decoded(&self) -> ([usize; 3], usize) {
-        let imported = self.imported.decoded.iter().filter(|p| !p.load(Ordering::Relaxed).is_null()).count();
+        let imported = self.imported.decoded.iter().filter(|p| p.get().is_some()).count();
         let local = self.consts.prefix.chunks.iter().flat_map(|c| c.get().into_iter().flat_map(|c| c.iter())).take(self.consts.prefix.len)
             .filter(|c| c.get().is_some()).count();
         let lane = self.lane_decoded.as_ref().map_or(0, |l| l.filled.get());
@@ -2458,9 +2408,9 @@ mod structural_source_tests {
         for decl in &cs { write_const(&mut wire, &env, &st, decl); }
         let base = ImportedConstants::read(wire.0.leak());
         assert_eq!(base.starts.len(), cs.len());
-        assert!(base.decoded.iter().all(|cell| cell.load(Ordering::Relaxed).is_null()));
+        assert!(base.decoded.iter().all(|cell| cell.get().is_none()));
         for i in (0..cs.len()).rev() {
-            assert!(base.decoded[i].load(Ordering::Relaxed).is_null());
+            assert!(base.decoded[i].get().is_none());
             std::thread::scope(|scope| {
                 let reader = scope.spawn(|| base.get(i));
                 let decoded = base.get(i);
@@ -2608,7 +2558,7 @@ mod structural_source_tests {
         env3.layer_for_lane();
         let c_a = env3.get(&st3, a_name).unwrap();
         assert_eq!(c_a.name, a_name);
-        assert!(env3.imported.decoded[0].load(Ordering::Relaxed).is_null(), "lane decode must not write inherited AtomicPtr");
+        assert!(env3.imported.decoded[0].get().is_none(), "lane decode must not write inherited OnceLock");
         assert!(std::ptr::eq(c_a, env3.get(&st3, a_name).unwrap()));
         let wf3 = env3.wf_get(&st3, a_name).unwrap();
         assert_eq!(wf3.non_rec, wf_name);
