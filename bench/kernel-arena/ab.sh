@@ -249,9 +249,9 @@ for side in base cand; do
 done
 tail -4 "$out/cand-regress.log" > "$out/regress.txt"
 
-# Confirm any regress case (>= 50M base instructions:u) that exceeded +2% on the first pass, or
-# regressed from a completed base verdict to timeout/out-of-memory on the candidate, by rerunning
-# just that exact case for 3 alternating rounds and comparing median instructions:u.
+# Confirm any regress case that exceeded +2% on the first pass (when >= 50M base instructions:u),
+# or regressed from any completed base verdict to timeout/out-of-memory on the candidate, by
+# rerunning just that exact case for 3 alternating rounds and comparing median instructions:u.
 : > "$out/regress-confirm.tsv"
 python3 - "$out" <<'PY' | while read -r name; do
 import sys
@@ -273,9 +273,9 @@ for k in sorted(cr):
         continue
     b_act, b = br[k]
     c_act, c = cr[k]
-    if b_act in ('timeout', 'out-of-memory') or b < 50_000_000:
+    if b_act in ('timeout', 'out-of-memory'):
         continue
-    if c_act in ('timeout', 'out-of-memory') or (c > 0 and c / b - 1 > 0.02):
+    if c_act in ('timeout', 'out-of-memory') or (b >= 50_000_000 and c > 0 and c / b - 1 > 0.02):
         print(k)
 PY
   for r in 1 2 3; do
@@ -418,10 +418,10 @@ for k in sorted(cr):
         continue
     b_act, bi = br[k]
     c_act, ci = cr[k]
-    if b_act in ('timeout', 'out-of-memory') or bi is None or bi < 50_000_000:
+    if b_act in ('timeout', 'out-of-memory') or bi is None:
         continue
     cand_no_verdict = c_act in ('timeout', 'out-of-memory')
-    if not cand_no_verdict and (ci is None or ci / bi - 1 <= 0.02):
+    if not cand_no_verdict and (bi < 50_000_000 or ci is None or ci / bi - 1 <= 0.02):
         continue
     if k in reg_confirm and reg_confirm[k]['base'] and reg_confirm[k]['cand']:
         if any(v <= 0 for v in reg_confirm[k]['base']) or any(v <= 0 for v in reg_confirm[k]['cand']):
