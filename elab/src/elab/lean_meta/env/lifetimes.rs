@@ -84,6 +84,7 @@ pub(super) struct ScopedPlan {
 }
 
 impl ScopedPlan {
+    pub(super) fn is_planned(&self) -> bool { self.planned }
     pub(super) fn checkpoint(&self, key: usize, depth: usize) -> bool {
         if self.planned { self.checkpoints.contains(&key) } else { depth % 32 == 0 }
     }
@@ -291,6 +292,11 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
     for o in &roots { o.ref_handle().lasting(); }
     for o in roots {
         drop(realize::imported_state(rt, o.ref_handle(), Ref::scalar(0))?);
+    }
+    if do_finalize {
+        if let Some(imports) = rt.host.exts.scoped_imports.get_mut(&i) {
+            imports.published_layer = Some(layer);
+        }
     }
     Ok(())
 }

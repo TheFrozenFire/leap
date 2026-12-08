@@ -1065,6 +1065,7 @@ pub struct Exts {
     simple_scoped_decode: Option<usize>,
     /// Persistent extension indices verified to export empty arrays when the module has not modified them.
     unmodified_export_empty: rustc_hash::FxHashSet<usize>,
+    warmed_unmodified_pexts: usize,
     /// Precomputed `super::artifact_module(&name)` flag per dependency image index.
     is_artifact_module: Vec<bool>,
     /// Native `Name` -> image index / `ModuleId` caches for zero-allocation `enter_module_names`,
@@ -4560,7 +4561,11 @@ pub fn warm_unmodified_export_empty<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
     let empty = Obj::<lean_rt::view::Array<Any>>::array_of(std::iter::empty());
     let pexts = pexts.borrow();
     let n = pexts.array_size();
-    for k in 0..n {
+    let start = rt.host.exts.warmed_unmodified_pexts;
+    if n <= start {
+        return Ok(());
+    }
+    for k in start..n {
         let p_ref = pexts.array_get(k);
         let ext = p_ref.field(0);
         let i = ext_idx(ext);
@@ -4580,6 +4585,7 @@ pub fn warm_unmodified_export_empty<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
             rt.host.exts.unmodified_export_empty.insert(i);
         }
     }
+    rt.host.exts.warmed_unmodified_pexts = n;
     Ok(())
 }
 
@@ -6146,7 +6152,10 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 super::simp::trie::lazy::seal(rt)?;
                 rt.host.exts.lane_scoped_states.insert((i, next), (State::from(state.clone()), State::from(scoped.clone())));
             }
-        } else if next == key || rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth) {
+        } else if next == key
+            || ((do_finalize || rt.host.exts.scoped_imports[&i].lifetime.is_planned())
+                && rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth))
+        {
             super::simp::trie::lazy::seal(rt)?;
             let saved = (State::from(state.clone()), State::from(scoped.clone()));
             rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").states.insert(next, saved);
@@ -6839,21 +6848,26 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
     let pexts = pexts.borrow();
     for k in 0..pexts.array_size() {
         let p = pexts.array_get(k);
-        let ext_name = p.field(1);
-        let name = name_text(ext_name);
-        // ScopedEnvExtension.exportEntriesFn visits only StateStack.newEntries. Importing
-        // an extension and activating namespaces never populate this list.
         let ext = p.field(0);
         let i = ext_idx(ext);
-        if !rt.host.exts.carried.contains(&i) && !by_extension.contains_key(&name) && scoped_descr(rt, i)?.is_some() {
+        let ext_name = p.field(1);
+        let name: std::rc::Rc<str> = match persistent_ext_name(rt, i)? {
+            Some(n) => n,
+            None => std::rc::Rc::from(name_text(ext_name)),
+        };
+        let name_str: &str = &name;
+        let carried = rt.host.exts.carried.contains(&i);
+        // ScopedEnvExtension.exportEntriesFn visits only StateStack.newEntries. Importing
+        // an extension and activating namespaces never populate this list.
+        if !carried && !by_extension.contains_key(name_str) && scoped_descr(rt, i)?.is_some() {
             continue;
         }
         // The entries exported at each level: an array each, owned.
-        let parts: [Obj; 3] = if name == EXPORTED_AXIOMS {
+        let parts: [Obj; 3] = if name_str == EXPORTED_AXIOMS {
             let es = exported_axioms(rt, module, consts, is_module)?;
             [es.clone(), es.clone(), es]
-        } else if extra_uses != name && decoded(rt, &name)? {
-            let Some(entries) = by_extension.remove(&name) else {
+        } else if extra_uses != name_str && decoded(rt, name_str)? {
+            let Some(entries) = by_extension.remove(name_str) else {
                 continue;
             };
             let entries = Obj::<lean_rt::view::Array<Any>>::array_of(entries.into_iter().map(State::into_obj));
@@ -6863,8 +6877,8 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
             let out = out.borrow();
             [out.field(0).to_owned(), out.field(1).to_owned(), out.field(2).to_owned()]
         } else {
-            let unmodified = !rt.host.exts.carried.contains(&i)
-                && !by_extension.contains_key(&name)
+            let unmodified = !carried
+                && !by_extension.contains_key(name_str)
                 && exts_ver.is_some_and(|v| !may_have_modified_ext_state(rt, ext, v).unwrap_or(true));
             if unmodified && rt.host.exts.unmodified_export_empty.contains(&i) {
                 continue;
@@ -6881,6 +6895,11 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
                     continue;
                 }
                 parts
+            } else if !is_module
+                && let Some(v) = exts_ver
+                && let Some(es) = fast_compiler_export(rt, env, ext.borrow().erase(), v, name_str)?
+            {
+                [es.clone(), es.clone(), es]
             } else {
                 // Modified extension: export from its current module state.
                 let out = lean_rt::calls::export_entries_unsafe(rt, env.to_owned(), ext)?;
@@ -6888,17 +6907,17 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
                 [out.field(0).to_owned(), out.field(1).to_owned(), out.field(2).to_owned()]
             }
         };
-        if !is_module && name == "Lean.IR.declMapExt" {
+        if !is_module && name_str == "Lean.IR.declMapExt" {
             let [_, _, ir] = parts;
             if ir.borrow().array_size() > 0 {
-                legacy_ir.push((name, Obj::ctor(0, [ext_name.to_owned(), ir], 0)));
+                legacy_ir.push((name_str.to_owned(), Obj::ctor(0, [ext_name.to_owned(), ir], 0)));
             }
             continue;
         }
-        let dst = if is_cold_entry_ext(&name) { &mut cold_levels } else { &mut levels };
+        let dst = if is_cold_entry_ext(name_str) { &mut cold_levels } else { &mut levels };
         for (level, es) in dst.iter_mut().zip(parts) {
             if es.borrow().array_size() > 0 {
-                level.push((name.clone(), Obj::ctor(0, [ext_name.to_owned(), es], 0)));
+                level.push((name_str.to_owned(), Obj::ctor(0, [ext_name.to_owned(), es], 0)));
             }
         }
     }
@@ -6940,12 +6959,230 @@ const EXPORTED_AXIOMS: &str = "_private.Lean.Util.CollectAxioms.0.Lean.exportedA
 /// `foldStage2` of the module's constants (`stage_two_order`): a constant the walk reaches again while its own walk
 /// runs contributes none and keeps what it collected without it (a structure reached first from its constructor has
 /// no axioms of its fields), so the entries depend on that order.
+/// Native fast-path export for Lean core compiler extensions outside the module system (`!is_module`),
+/// avoiding interpreted Lean `PHashMap.foldl` / `Array.qsort` and discarded `exported` filtering.
+fn fast_compiler_export<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    ext: Ref<'_>,
+    exts_ver: usize,
+    name: &str,
+) -> R<Option<Obj>> {
+    enum Mode { IrList, LcnfDeclMap, LcnfSigMap }
+    let mode = match name {
+        "Lean.IR.declMapExt" => Mode::IrList,
+        "Lean.Compiler.LCNF.baseExt" | "Lean.Compiler.LCNF.monoExt" => Mode::LcnfDeclMap,
+        "Lean.Compiler.LCNF.impureSigExt" => Mode::LcnfSigMap,
+        _ => return Ok(None),
+    };
+    let checked_env = Env::of(env)?;
+    let env_ext = ext.field(0);
+    let async_mode = env_ext.field(2);
+    // `exportEntriesUnsafe` maps `.async _` -> `.sync`; `.mainOnly` (scalar 0) reads checked states.
+    let v = if async_mode.is_scalar() && async_mode.unbox() == 0 {
+        let ce = checked_exts(rt, env)?;
+        if lean_states(ce.borrow()) {
+            return Ok(None);
+        }
+        exts_version(ce.borrow())?
+    } else {
+        exts_ver
+    };
+    let st = env_state(rt, env_ext, v, checked_env)?;
+    let payload = st.ref_handle().field(1);
+    let mut items: Vec<Obj> = Vec::new();
+    match mode {
+        Mode::IrList => {
+            let mut list = payload.field(0);
+            while !list.is_scalar() {
+                items.push(list.field(0).to_owned());
+                list = list.field(1);
+            }
+            items.sort_by(|a, b| lean_rt::name::name_quick_cmp(a.borrow().field(0), b.borrow().field(0)));
+        }
+        Mode::LcnfDeclMap => {
+            collect_phashmap_values(payload, &mut items);
+            items.sort_unstable_by(|a, b| {
+                lean_rt::name::name_quick_cmp(a.borrow().field(0).field(0), b.borrow().field(0).field(0))
+            });
+        }
+        Mode::LcnfSigMap => {
+            collect_phashmap_values(payload, &mut items);
+            items.sort_unstable_by(|a, b| lean_rt::name::name_quick_cmp(a.borrow().field(0), b.borrow().field(0)));
+        }
+    }
+    Ok(Some(Obj::array(items.into_iter())))
+}
+
+/// Collect all values stored in a Lean `PersistentHashMap` (`PHashMap`) into `out`.
+fn collect_phashmap_values(root: Ref<'_>, out: &mut Vec<Obj>) {
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if node.is_scalar() {
+            continue;
+        }
+        match node.tag() {
+            0 => {
+                // `Node.entries (es : Array (Entry α β (Node α β)))`
+                let es = node.field(0);
+                let n = es.array_size();
+                for j in 0..n {
+                    let e = es.array_get(j);
+                    if e.is_scalar() {
+                        continue; // `Entry.null`
+                    }
+                    match e.tag() {
+                        0 => out.push(e.field(1).to_owned()), // `Entry.entry k v`
+                        1 => stack.push(e.field(0)),          // `Entry.ref child`
+                        _ => {}
+                    }
+                }
+            }
+            1 => {
+                // `Node.collision (ks : Array α) (vs : Array β)`
+                let vs = node.field(1);
+                let n = vs.array_size();
+                for j in 0..n {
+                    out.push(vs.array_get(j).to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct AxSet {
+    bits: u64,
+    extra: Option<Box<[Name]>>,
+}
+
+impl AxSet {
+    #[inline]
+    fn empty() -> Self {
+        Self { bits: 0, extra: None }
+    }
+
+    #[inline]
+    fn union_with(&mut self, other: &AxSet) {
+        self.bits |= other.bits;
+        if let Some(ex) = &other.extra {
+            self.insert_extra_slice(ex);
+        }
+    }
+
+    #[cold]
+    fn insert_extra_slice(&mut self, ex: &[Name]) {
+        let mut v: Vec<Name> = self.extra.take().map_or_else(Vec::new, |b| b.into_vec());
+        for &n in ex {
+            if !v.contains(&n) {
+                v.push(n);
+            }
+        }
+        self.extra = Some(v.into_boxed_slice());
+    }
+}
+
+#[derive(Default)]
+struct AxiomInterner {
+    names: Vec<Name>,
+    idx: FxHashMap<Name, u32>,
+    lean_objs: Vec<Obj<lean::Name>>,
+    arr_cache: FxHashMap<u64, Obj>,
+}
+
+impl AxiomInterner {
+    #[inline]
+    fn insert_into(&mut self, set: &mut AxSet, n: Name) {
+        if let Some(&id) = self.idx.get(&n) {
+            if id < 64 {
+                set.bits |= 1u64 << id;
+            } else {
+                set.insert_extra_slice(&[n]);
+            }
+            return;
+        }
+        let id = self.names.len() as u32;
+        self.names.push(n);
+        self.idx.insert(n, id);
+        if id < 64 {
+            set.bits |= 1u64 << id;
+        } else {
+            set.insert_extra_slice(&[n]);
+        }
+    }
+
+    fn to_lean_array<C: Core>(&mut self, host: &mut H<C>, set: &AxSet) -> Obj {
+        if set.extra.is_none()
+            && let Some(cached) = self.arr_cache.get(&set.bits)
+        {
+            return cached.clone();
+        }
+        while self.lean_objs.len() < self.names.len() {
+            let n = self.names[self.lean_objs.len()];
+            self.lean_objs.push(super::syntax::lean_name_owned(host, n));
+        }
+        let mut ax_objs: Vec<Obj<lean::Name>> = Vec::with_capacity(set.bits.count_ones() as usize + set.extra.as_ref().map_or(0, |e| e.len()));
+        let mut m = set.bits;
+        while m != 0 {
+            let i = m.trailing_zeros() as usize;
+            m &= m - 1;
+            ax_objs.push(self.lean_objs[i].clone());
+        }
+        if let Some(ex) = &set.extra {
+            for &n in ex.iter() {
+                ax_objs.push(super::syntax::lean_name_owned(host, n));
+            }
+        }
+        ax_objs.sort_unstable_by(|a, b| lean_rt::name::cmp(a.borrow(), b.borrow()));
+        let arr = Obj::array_of(ax_objs.into_iter()).erase();
+        if set.extra.is_none() {
+            self.arr_cache.insert(set.bits, arr.clone());
+        }
+        arr
+    }
+}
+
+struct AxFrame {
+    e: crate::expr::Expr,
+    ax: AxSet,
+    pure: bool,
+    child_count: u8,
+    done_children: u8,
+    children: [crate::expr::Expr; 3],
+}
+
+struct AxiomCtx<'a> {
+    module: Name,
+    ax_table: &'a ImageEntryTable,
+    ax_ext_id: Option<u16>,
+    mod_arrs: FxHashMap<Name, Option<Ref<'static>>>,
+    memo: FxHashMap<Name, AxSet>,
+    in_progress: FxHashSet<Name>,
+    /// Compact `u64` axiom bitmask cache for pure compound `Expr` nodes (when <= 64 distinct axioms).
+    expr_done: FxHashMap<crate::expr::Expr, u64>,
+    /// Reusable per-root scratch buffers to avoid per-constant heap allocations.
+    local_seen: FxHashSet<crate::expr::Expr>,
+    stack: Vec<AxFrame>,
+    interner: AxiomInterner,
+}
+
 fn exported_axioms<C: Core>(rt: &mut Rt<H<C>>, module: Name, consts: &[Name], is_module: bool) -> R<Obj> {
-    let mut memo = FxHashMap::default();
-    let mut mod_arrs: FxHashMap<Name, Option<Ref<'static>>> = FxHashMap::default();
-    let mut ax_ext_id = rt.host.exts.ext_names.get(EXPORTED_AXIOMS);
+    let ax_ext_id = rt.host.exts.ext_names.get(EXPORTED_AXIOMS);
     let ax_table = image_entry_table(rt, EXPORTED_AXIOMS)?;
-    let mut pairs: Vec<(Obj<lean::Name>, Obj)> = Vec::new();
+    let mut ctx = AxiomCtx {
+        module,
+        ax_table: &ax_table,
+        ax_ext_id,
+        mod_arrs: FxHashMap::default(),
+        memo: FxHashMap::default(),
+        in_progress: FxHashSet::default(),
+        expr_done: FxHashMap::default(),
+        local_seen: FxHashSet::default(),
+        stack: Vec::with_capacity(64),
+        interner: AxiomInterner::default(),
+    };
+    let mut pairs: Vec<(Obj<lean::Name>, Obj)> = Vec::with_capacity(consts.len());
     let hashes: Vec<u64> = {
         let names = &rt.elab().m.st_ref().names;
         consts.iter().map(|&c| names.lean_hash(c)).collect()
@@ -6954,10 +7191,8 @@ fn exported_axioms<C: Core>(rt: &mut Rt<H<C>>, module: Name, consts: &[Name], is
         if is_module && !rt.elab().m.contains_public(c) {
             continue;
         }
-        let axs = axioms_of(rt, module, &ax_table, &mut ax_ext_id, &mut mod_arrs, &mut memo, c)?;
-        let mut ax_objs: Vec<Obj<lean::Name>> = axs.iter().map(|&a| super::syntax::lean_name_owned(&mut rt.host, a)).collect();
-        ax_objs.sort_unstable_by(|a, b| lean_rt::name::cmp(a.borrow(), b.borrow()));
-        let axs_arr = Obj::array_of(ax_objs.into_iter()).erase();
+        let (axs, _) = axioms_of(rt, &mut ctx, c)?;
+        let axs_arr = ctx.interner.to_lean_array(&mut rt.host, &axs);
         let n = super::syntax::lean_name_owned(&mut rt.host, c);
         pairs.push((n, axs_arr));
     }
@@ -6965,34 +7200,107 @@ fn exported_axioms<C: Core>(rt: &mut Rt<H<C>>, module: Name, consts: &[Name], is
     Ok(Obj::array(pairs.into_iter().map(|(n, axs)| Obj::ctor(0, [n.erase(), axs], 0))))
 }
 
-/// Lean's `Expr.getUsedConstants`: the constants `e` uses, a projection's structure among them, in the order of their
-/// first occurrence left to right.
-fn used_constants(st: &crate::env::Store, e: crate::expr::Expr) -> Vec<Name> {
+/// Walk `root` in left-to-right DFS order (matching `Expr.getUsedConstants` + `CollectAxioms.collect`),
+/// memoizing pure compound sub-expressions (whose traversal did not hit any `in_progress` constant) in `ctx.expr_done`.
+fn collect_expr_axioms<C: Core>(
+    rt: &mut Rt<H<C>>,
+    ctx: &mut AxiomCtx<'_>,
+    root: crate::expr::Expr,
+    acc: &mut AxSet,
+) -> R<bool> {
     use crate::expr::E;
-    let mut seen = rustc_hash::FxHashSet::default();
-    let mut consts = rustc_hash::FxHashSet::default();
-    let mut out = Vec::new();
-    let mut todo = vec![e];
-    while let Some(e) = todo.pop() {
-        if !seen.insert(e) {
-            continue;
-        }
-        match st.get(e) {
-            E::Const(n, _) => if consts.insert(n) { out.push(n) },
-            E::App(f, a) => todo.extend([a, f]),
-            E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => todo.extend([b, d]),
-            E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
-            E::Proj(s, _, x) => {
-                if consts.insert(s) {
-                    out.push(s);
-                }
-                todo.push(x);
-            }
-            E::MData(_, x) => todo.push(x),
-            _ => {}
-        }
+    if let Some(&bits) = ctx.expr_done.get(&root) {
+        acc.bits |= bits;
+        return Ok(true);
     }
-    out
+    let mut local_seen = std::mem::take(&mut ctx.local_seen);
+    local_seen.clear();
+    let mut stack = std::mem::take(&mut ctx.stack);
+    stack.clear();
+    let mut cur = Some(root);
+    let mut root_pure = true;
+
+    let res: R<bool> = loop {
+        if let Some(e) = cur.take() {
+            let (e_ax, e_pure) = match rt.elab().m.st_ref().get(e) {
+                E::BVar(_) | E::Sort(_) | E::FVar(_) | E::MVar(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) => {
+                    (AxSet::empty(), true)
+                }
+                E::Const(n, _) => match axioms_of(rt, ctx, n) {
+                    Ok(r) => r,
+                    Err(err) => break Err(err),
+                },
+                node => {
+                    if let Some(&bits) = ctx.expr_done.get(&e) {
+                        (AxSet { bits, extra: None }, true)
+                    } else if !local_seen.insert(e) {
+                        (AxSet::empty(), false)
+                    } else {
+                        match node {
+                            E::App(f, a) => {
+                                stack.push(AxFrame { e, ax: AxSet::empty(), pure: true, child_count: 2, done_children: 0, children: [f, a, f] });
+                                cur = Some(f);
+                                continue;
+                            }
+                            E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => {
+                                stack.push(AxFrame { e, ax: AxSet::empty(), pure: true, child_count: 2, done_children: 0, children: [d, b, d] });
+                                cur = Some(d);
+                                continue;
+                            }
+                            E::Let(_, t, v, b, _) => {
+                                stack.push(AxFrame { e, ax: AxSet::empty(), pure: true, child_count: 3, done_children: 0, children: [t, v, b] });
+                                cur = Some(t);
+                                continue;
+                            }
+                            E::Proj(s, _, x) => {
+                                let (ax, p) = match axioms_of(rt, ctx, s) {
+                                    Ok(r) => r,
+                                    Err(err) => break Err(err),
+                                };
+                                stack.push(AxFrame { e, ax, pure: p, child_count: 1, done_children: 0, children: [x, x, x] });
+                                cur = Some(x);
+                                continue;
+                            }
+                            E::MData(_, x) => {
+                                stack.push(AxFrame { e, ax: AxSet::empty(), pure: true, child_count: 1, done_children: 0, children: [x, x, x] });
+                                cur = Some(x);
+                                continue;
+                            }
+                            _ => unreachable!(),
+                        }
+                    }
+                }
+            };
+            let mut res_ax = e_ax;
+            let mut res_pure = e_pure;
+            loop {
+                let Some(top) = stack.last_mut() else {
+                    acc.union_with(&res_ax);
+                    root_pure &= res_pure;
+                    break;
+                };
+                top.ax.union_with(&res_ax);
+                top.pure &= res_pure;
+                top.done_children += 1;
+                if top.done_children < top.child_count {
+                    cur = Some(top.children[top.done_children as usize]);
+                    break;
+                }
+                let finished = stack.pop().unwrap();
+                if finished.pure && finished.ax.extra.is_none() {
+                    ctx.expr_done.insert(finished.e, finished.ax.bits);
+                }
+                res_ax = finished.ax;
+                res_pure = finished.pure;
+            }
+            if cur.is_none() {
+                break Ok(root_pure);
+            }
+        }
+    };
+    ctx.local_seen = local_seen;
+    ctx.stack = stack;
+    res
 }
 
 /// The order in which Lean's `PersistentHashMap.foldl` visits keys of hashes `hashes` inserted in their order: its
@@ -7054,49 +7362,41 @@ fn stage_two_order(hashes: &[u64]) -> Vec<usize> {
 /// runs contributes none, as in Lean.
 fn imported_module_axioms_array<C: Core>(
     rt: &mut Rt<H<C>>,
-    module: Name,
-    ax_table: &ImageEntryTable,
-    ax_ext_id: &mut Option<u16>,
-    mod_arrs: &mut FxHashMap<Name, Option<Ref<'static>>>,
+    ctx: &mut AxiomCtx<'_>,
     owner: Name,
 ) -> R<Option<Ref<'static>>> {
-    if let Some(&cached) = mod_arrs.get(&owner) {
+    if let Some(&cached) = ctx.mod_arrs.get(&owner) {
         return Ok(cached);
     }
-    let src_opt = imported(rt, module)?
+    let src_opt = imported(rt, ctx.module)?
         .by_native_module
         .get(&owner)
         .copied()
         .and_then(|k| {
-            let (src, level) = imported(rt, module).ok()?.srcs[k];
+            let (src, level) = imported(rt, ctx.module).ok()?.srcs[k];
             level.map(|lvl| (src, lvl == OLeanLevel::Private))
         });
     let found = match src_opt {
-        Some((Src::Image(i), private)) => ax_table.get(i as usize, private).map(Persistent::get),
+        Some((Src::Image(i), private)) => ctx.ax_table.get(i as usize, private).map(Persistent::get),
         Some((Src::Build(_, id), private)) => {
-            let es = module_entries_fast(rt, id, private, EXPORTED_AXIOMS, false, ax_ext_id);
+            let es = module_entries_fast(rt, id, private, EXPORTED_AXIOMS, false, &mut ctx.ax_ext_id);
             (es.array_size() > 0).then_some(es)
         }
         None => None,
     };
-    mod_arrs.insert(owner, found);
+    ctx.mod_arrs.insert(owner, found);
     Ok(found)
 }
 
-fn axioms_of<C: Core>(
-    rt: &mut Rt<H<C>>,
-    module: Name,
-    ax_table: &ImageEntryTable,
-    ax_ext_id: &mut Option<u16>,
-    mod_arrs: &mut FxHashMap<Name, Option<Ref<'static>>>,
-    memo: &mut FxHashMap<Name, std::rc::Rc<[Name]>>,
-    c: Name,
-) -> R<std::rc::Rc<[Name]>> {
-    if let Some(axs) = memo.get(&c) {
-        return Ok(axs.clone());
+fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut AxiomCtx<'_>, c: Name) -> R<(AxSet, bool)> {
+    if ctx.in_progress.contains(&c) {
+        return Ok((AxSet::empty(), false));
+    }
+    if let Some(axs) = ctx.memo.get(&c) {
+        return Ok((axs.clone(), true));
     }
     if let Some(owner) = rt.elab().m.module_of(c)
-        && let Some(arr_ref) = imported_module_axioms_array(rt, module, ax_table, ax_ext_id, mod_arrs, owner)?
+        && let Some(arr_ref) = imported_module_axioms_array(rt, ctx, owner)?
     {
         let target = super::syntax::lean_name_owned(&mut rt.host, c);
         let target_ref = target.borrow().erase();
@@ -7116,44 +7416,47 @@ fn axioms_of<C: Core>(
             }
         }
         if let Some(axs_ref) = found_axs {
-            let axs: std::rc::Rc<[Name]> = (0..axs_ref.array_size())
-                .map(|i| super::syntax::native_name_ref(&mut rt.host, axs_ref.array_get(i)))
-                .collect();
-            memo.insert(c, axs.clone());
-            return Ok(axs);
+            let mut set = AxSet::empty();
+            for i in 0..axs_ref.array_size() {
+                let n = super::syntax::native_name_ref(&mut rt.host, axs_ref.array_get(i));
+                ctx.interner.insert_into(&mut set, n);
+            }
+            ctx.memo.insert(c, set.clone());
+            return Ok((set, true));
         }
     }
-    memo.insert(c, std::rc::Rc::from([]));
+    ctx.in_progress.insert(c);
     let (axiom, roots, ctors) = {
         let m = &rt.elab().m;
         match m.find(c) {
-            None => (false, Vec::new(), Vec::new()),
+            None => (false, [None, None], Vec::new()),
             Some(k) => match &k.kind {
-                Kind::Axiom => (true, vec![k.ty], Vec::new()),
-                Kind::Def { value, .. } | Kind::Opaque { value, .. } => (false, vec![k.ty, *value], Vec::new()),
-                Kind::Thm { value, .. } => (false, vec![k.ty, m.env().thm_value(m.st_ref(), value)], Vec::new()),
-                Kind::Quot(_) => (false, Vec::new(), Vec::new()),
-                Kind::Ctor { .. } | Kind::Rec { .. } => (false, vec![k.ty], Vec::new()),
-                Kind::Induct { ctors, .. } => (false, vec![k.ty], ctors.to_vec()),
+                Kind::Axiom => (true, [Some(k.ty), None], Vec::new()),
+                Kind::Def { value, .. } | Kind::Opaque { value, .. } => (false, [Some(k.ty), Some(*value)], Vec::new()),
+                Kind::Thm { value, .. } => (false, [Some(k.ty), Some(m.env().thm_value(m.st_ref(), value))], Vec::new()),
+                Kind::Quot(_) => (false, [None, None], Vec::new()),
+                Kind::Ctor { .. } | Kind::Rec { .. } => (false, [Some(k.ty), None], Vec::new()),
+                Kind::Induct { ctors, .. } => (false, [Some(k.ty), None], ctors.to_vec()),
             },
         }
     };
-    let mut acc = rustc_hash::FxHashSet::default();
+    let mut acc = AxSet::empty();
     if axiom {
-        acc.insert(c);
+        ctx.interner.insert_into(&mut acc, c);
     }
+    let mut pure = true;
     // Lean's `collectExpr` of each root in turn, then of the constructors.
-    for root in roots {
-        for n in used_constants(rt.elab().m.st_ref(), root) {
-            acc.extend(axioms_of(rt, module, ax_table, ax_ext_id, mod_arrs, memo, n)?.iter().copied());
-        }
+    for root in roots.into_iter().flatten() {
+        pure &= collect_expr_axioms(rt, ctx, root, &mut acc)?;
     }
     for n in ctors {
-        acc.extend(axioms_of(rt, module, ax_table, ax_ext_id, mod_arrs, memo, n)?.iter().copied());
+        let (ax, p) = axioms_of(rt, ctx, n)?;
+        acc.union_with(&ax);
+        pure &= p;
     }
-    let axs: std::rc::Rc<[Name]> = acc.into_iter().collect();
-    memo.insert(c, axs.clone());
-    Ok(axs)
+    ctx.in_progress.remove(&c);
+    ctx.memo.insert(c, acc.clone());
+    Ok((acc, pure))
 }
 
 /// Scan a mapped module's `Lean.IR.declMapExt` array for the IR declaration named `n`, caching the result on hit.
