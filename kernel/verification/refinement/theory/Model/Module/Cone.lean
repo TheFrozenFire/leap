@@ -30,80 +30,6 @@ theorem mem_cone_iff {sp : List Name} {before : List Entry} {d : Decl} {rs : Lis
   unfold cone
   simp only [List.mem_filter, List.contains_iff_mem, coneIter_eq]
 
-/-- Two entries of a list whose row names are pairwise distinct and which share a row name are
-equal. -/
-theorem entry_eq_of_names_nodup {L : List MEntry}
-    (hnd : ((L.flatMap (·.rows)).map (·.name)).Nodup)
-    {e₁ e₂ : MEntry} (h₁ : e₁ ∈ L) (h₂ : e₂ ∈ L) {r₁ r₂ : Row} (hr₁ : r₁ ∈ e₁.rows)
-    (hr₂ : r₂ ∈ e₂.rows) (hn : r₁.name = r₂.name) : e₁ = e₂ := by
-  induction L with
-  | nil => cases h₁
-  | cons a L ih =>
-    simp only [List.flatMap_cons, List.map_append] at hnd
-    have ⟨_, hndL, hdisj⟩ := List.nodup_append.mp hnd
-    have hmemA : ∀ r ∈ a.rows, r.name ∈ a.rows.map (·.name) := fun r hr => List.mem_map_of_mem hr
-    have hmemL : ∀ e ∈ L, ∀ r ∈ e.rows, r.name ∈ (L.flatMap (·.rows)).map (·.name) :=
-      fun e he r hr => List.mem_map_of_mem (List.mem_flatMap.mpr ⟨e, he, hr⟩)
-    rcases List.mem_cons.mp h₁ with rfl | h₁'
-    · rcases List.mem_cons.mp h₂ with rfl | h₂'
-      · rfl
-      · exact absurd hn (hdisj _ (hmemA r₁ hr₁) _ (hmemL e₂ h₂' r₂ hr₂))
-    · rcases List.mem_cons.mp h₂ with rfl | h₂'
-      · exact absurd hn.symm (hdisj _ (hmemA r₂ hr₂) _ (hmemL e₁ h₁' r₁ hr₁))
-      · exact ih hndL h₁' h₂'
-
-theorem allRows_toK (k : KM) : allRows k.toK.entries = k.entries.flatMap (·.rows) := by
-  simp [allRows, KM.toK, List.flatMap_map]
-
-theorem mem_toK_take {k : KM} {i : Nat} {e : Entry} (he : e ∈ k.toK.entries.take i) :
-    ∃ me ∈ k.entries, ∃ j, k.entries[j]? = some me ∧ j < i ∧ me.toEntry = e := by
-  obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp he
-  have hji : j < i := by
-    by_contra hge
-    rw [List.getElem?_take_eq_none (by omega)] at hj
-    cases hj
-  rw [List.getElem?_take_of_lt hji] at hj
-  simp only [KM.toK, List.getElem?_map, Option.map_eq_some_iff] at hj
-  obtain ⟨me, hme, rfl⟩ := hj
-  exact ⟨me, List.mem_of_getElem? hme, j, hme, hji, rfl⟩
-
-theorem VisibleAt_some_iff {k : KM} {o : ModIdx} {n : Name} :
-    VisibleAt k (some o) n ↔ ∀ ow, k.ownerOf n = some ow → ow ∈ closureOfAt k o := by
-  unfold VisibleAt
-  cases k.ownerOf n <;> simp
-
-theorem closureOfAt_of_view_some {k : KM} {v : View} (hv : k.view = some v) (o : ModIdx) :
-    closureOfAt k o = if v.module = o then v.closure else closureReach k.artifacts ([o]) := by
-  simp [closureOfAt, hv]
-
-theorem closureOfAt_of_view_none {k : KM} (hv : k.view = none) (o : ModIdx) :
-    closureOfAt k o = closureReach k.artifacts ([o]) := by
-  simp [closureOfAt, hv]
-
-theorem ArtifactsClosed.direct_mem {arts : List (ModIdx × Nat × Installed)}
-    (hcl : ArtifactsClosed arts) {p : ModIdx × Nat × Installed} (hp : p ∈ arts) {d : ModIdx}
-    (hd : d ∈ p.2.2.direct) : ∃ q ∈ arts, q.1 = d := by
-  induction hcl with
-  | nil => cases hp
-  | @cons idx ts art rest hdir _ ih =>
-    rcases List.mem_cons.mp hp with rfl | hp
-    · obtain ⟨q, hq, hqd⟩ := hdir d hd
-      exact ⟨q, List.mem_cons_of_mem _ hq, hqd⟩
-    · obtain ⟨q, hq, hqd⟩ := ih hp
-      exact ⟨q, List.mem_cons_of_mem _ hq, hqd⟩
-
-theorem mem_closureReach_single {arts : List (ModIdx × Nat × Installed)}
-    (hcl : ArtifactsClosed arts) {o m : ModIdx} (hm : m ∈ closureReach arts ([o])) :
-    m = o ∨ ∃ p ∈ arts, p.1 = m :=
-  closureReach_ind (P := fun m => m = o ∨ ∃ p ∈ arts, p.1 = m)
-    (fun x hx => Or.inl (by simpa using hx))
-    (fun _ _ _ _ hart _ hd => Or.inr (hcl.direct_mem hart hd)) m hm
-
-theorem eq_of_mem_of_key_nodup {arts : List (ModIdx × Nat × Installed)}
-    (hnd : (arts.map Prod.fst).Nodup) {p q : ModIdx × Nat × Installed} (hp : p ∈ arts)
-    (hq : q ∈ arts) (hpq : p.1 = q.1) : p = q :=
-  List.inj_on_of_nodup_map hnd hp hq hpq
-
 /-! ### Basic membership and closure properties of `cone` -/
 
 /-- `coneIter` is monotone in its initial name list (`cur ⊆ coneIter ... cur`).
@@ -173,22 +99,8 @@ theorem cone_ind {sp : List Name} {before : List Entry} {d : Decl} {rs : List Ro
 Proof idea: `KM.allRows_names_nodup` ensures `find?` finds the unique entry containing `r.name`. -/
 theorem KM.ownerOf_of_mem_entry {k : KM} (h : KM.Inv k) {e : MEntry} (he : e ∈ k.entries)
     {r : Row} (hr : r ∈ e.rows) :
-    k.ownerOf r.name = e.owner := by
-  have hnd : ((k.entries.flatMap (·.rows)).map (·.name)).Nodup := by
-    simpa [allRows_toK] using KM.allRows_names_nodup h
-  unfold KM.ownerOf
-  cases hf : k.entries.find? (fun e => e.rows.any (·.name == r.name)) with
-  | none =>
-    have := List.find?_eq_none.mp hf e he
-    simp only [List.any_eq_true, beq_iff_eq, not_exists, not_and] at this
-    exact absurd rfl (this r hr)
-  | some e' =>
-    have hmem := List.mem_of_find?_eq_some hf
-    obtain ⟨r', hr', hn⟩ := List.any_eq_true.mp
-      (List.find?_some (p := fun e : MEntry => e.rows.any fun x => x.name == r.name) hf)
-    have := entry_eq_of_names_nodup hnd hmem he hr' hr (by simpa using hn)
-    subst this
-    rfl
+    k.ownerOf r.name = e.owner :=
+  KM.ownerOf_of_mem h he hr
 
 /-- Transitivity of `closureOfAt` in a valid `KM` state: if `ow ∈ closureOfAt k o`, then
 `closureOfAt k ow ⊆ closureOfAt k o`.
