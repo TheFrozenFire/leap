@@ -17,7 +17,7 @@ pub struct Writer<'a> {
     levels: FxHashMap<Level, u64>,
     exprs: FxHashMap<Expr, u64>,
     persist_start: u32,
-    persisted_exprs: Vec<u64>,
+    persisted_exprs: Vec<Option<Box<[u64; 1024]>>>,
     stack: Vec<(Expr, bool)>,
     /// The number of expression records written.
     n_exprs: u64,
@@ -347,8 +347,10 @@ impl<'a> Writer<'a> {
     fn get_expr(&self, e: Expr) -> Option<u64> {
         if e.0 >= self.persist_start {
             let idx = (e.0 - self.persist_start) as usize;
-            if idx < 2_000_000 {
-                return self.persisted_exprs.get(idx).copied().filter(|&v| v != u64::MAX);
+            if idx < 4_096_000 {
+                let page = self.persisted_exprs.get(idx >> 10)?.as_deref()?;
+                let v = page[idx & 1023];
+                return (v != u64::MAX).then_some(v);
             }
         }
         self.exprs.get(&e).copied()
@@ -358,11 +360,13 @@ impl<'a> Writer<'a> {
     fn put_expr(&mut self, e: Expr, id: u64) {
         if e.0 >= self.persist_start {
             let idx = (e.0 - self.persist_start) as usize;
-            if idx < 2_000_000 {
-                if idx >= self.persisted_exprs.len() {
-                    self.persisted_exprs.resize(idx + 1, u64::MAX);
+            if idx < 4_096_000 {
+                let page_idx = idx >> 10;
+                if page_idx >= self.persisted_exprs.len() {
+                    self.persisted_exprs.resize_with(page_idx + 1, || None);
                 }
-                self.persisted_exprs[idx] = id;
+                let page = self.persisted_exprs[page_idx].get_or_insert_with(|| Box::new([u64::MAX; 1024]));
+                page[idx & 1023] = id;
                 return;
             }
         }
