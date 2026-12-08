@@ -16,7 +16,7 @@ use crate::syntax::Syntax;
 use handles::tags;
 use lean_rt::interp::{R, Rt};
 use lean_rt::typed::{Erased, Value};
-use lean_rt::name::NameKey;
+use lean_rt::name::NameRef;
 use lean_rt::obj::*;
 use lean_rt::view::{Array, List, Opt};
 use lean_rt::views::{self as lean, MetavarContext};
@@ -605,7 +605,7 @@ impl Conv {
     /// own ones as they are.
     fn lean_var_id<C: Core>(&mut self, rt: &mut Rt<H<C>>, n: Ref<'_, lean::Name>, mvar: bool) -> Obj<lean::Name> {
         let hs = &rt.host.hs;
-        let known = if mvar { hs.mvar_bindings().get(&NameKey::of(n)) } else { hs.fvar_of.get(&NameKey::of(n)) };
+        let known = if mvar { hs.mvar_bindings().get(&NameRef(n)) } else { hs.fvar_of.get(&NameRef(n)) };
         match known {
             Some(&i) if mvar => {
                 if !self.live && self.mvars_seen.insert(i) { self.mvars.push(i); }
@@ -957,7 +957,7 @@ impl Conv {
                     let (u, v) = (self.lean_level(rt, u)?, self.lean_level(rt, v)?);
                     level_imax(rt, u, v)?
                 }
-                V::Mvar(x) => match { let id = x.field0(rt)?; rt.host.hs.lmvar_bindings().get(&NameKey::of(id)).copied() } {
+                V::Mvar(x) => match { let id = x.field0(rt)?; rt.host.hs.lmvar_bindings().get(&NameRef(id)).copied() } {
                     Some(m) => {
                         let l = rt.elab().m.st().lv.mvar(m);
                         let l = rt.elab().m.instantiate_level(l);
@@ -1013,7 +1013,7 @@ impl Conv {
                     let x = self.lean_var_id(rt, id, false);
                     expr_fvar(rt, x)?
                 }
-                V::Mvar(x) => match { let id = x.mvar_id(rt)?; rt.host.hs.mvar_bindings().get(&NameKey::of(id)).copied() } {
+                V::Mvar(x) => match { let id = x.mvar_id(rt)?; rt.host.hs.mvar_bindings().get(&NameRef(id)).copied() } {
                     Some(m) => {
                         let e = rt.elab().m.st().mvar(m);
                         self.term(rt, e)?

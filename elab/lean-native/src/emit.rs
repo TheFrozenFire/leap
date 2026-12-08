@@ -16,7 +16,7 @@
 //! load, since another thread may change a shared count;
 //! writes of a positive count stay plain, the owning thread's alone.
 use lean_rt::ir::*;
-use lean_rt::name::{NameKey, to_string as name_string};
+use lean_rt::name::{NameKey, NameMap, NameRef, to_string as name_string};
 use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_image_slot_name, encode_name, encode_slot_name_of, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
 use lean_rt::layout;
 use lean_rt::obj::*;
@@ -73,17 +73,17 @@ struct Slot {
 #[derive(Default)]
 struct Slots {
     slots: Vec<Slot>,
-    by_name: FxHashMap<NameKey, u32>,
+    by_name: NameMap<u32>,
 }
 
 impl Resolve for Slots {
     fn fun(&mut self, name: Ref<'_, Name>) -> u32 {
-        if let Some(&k) = self.by_name.get(&NameKey::of(name)) {
+        if let Some(&k) = self.by_name.get(&NameRef(name)) {
             return k;
         }
         let k = self.slots.len() as u32;
         let owned = name.to_owned();
-        let key = NameKey::of(owned.borrow());
+        let key = NameKey::from_owned(owned.clone());
         self.slots.push(Slot { name: owned, arity: None });
         self.by_name.insert(key, k);
         k
@@ -2117,7 +2117,7 @@ pub fn emit_index(symbols: &[String]) -> String {
 /// integers or floating-point types, all else `lean_object *`), as stock's `EmitC` defines it, that calls the declaration
 /// with them on the runtime whose call into C runs (`lean_rt::capi::leap_call_export`).
 pub fn emit_exports(decls: &[Ref<'_, IrDecl>], exports: &[(Ref<'_, lean_rt::views::Name>, String)]) -> Result<String, String> {
-    let heads: FxHashMap<NameKey, DeclHead> = decls.iter().map(|&d| {
+    let heads: NameMap<DeclHead> = decls.iter().map(|&d| {
         let h = decode_head(d);
         (NameKey::of(h.name()), h)
     }).collect();
@@ -2129,7 +2129,7 @@ pub fn emit_exports(decls: &[Ref<'_, IrDecl>], exports: &[(Ref<'_, lean_rt::view
     let mut out = String::from("declare i64 @leap_call_export(ptr, ptr, i32)\n");
     for (i, (decl, sym)) in exports.iter().enumerate() {
         let what = || format!("@[export {sym}] {}", lean_rt::name::to_string(*decl));
-        let head = heads.get(&NameKey::of(*decl)).ok_or_else(|| format!("{} has no IR declaration", what()))?;
+        let head = heads.get(&NameRef(*decl)).ok_or_else(|| format!("{} has no IR declaration", what()))?;
         let ret = c_ty(head.ret).map_err(|t| format!("{} returns a {t}", what()))?;
         let params = head.params.iter().map(|p| c_ty(p.ty)).collect::<Result<Vec<_>, _>>().map_err(|t| format!("{} takes a {t}", what()))?;
         let name = encode_name(*decl);
