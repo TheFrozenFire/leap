@@ -215,12 +215,17 @@ theorem aux_ordChild_teleSmall
     NestedTarget.isLive S target →
     TeleWFNoRec P.E I I.LevelOK (st.ctorOrdCtx c f.val f.isLt.le) (tele.map (.step .refl))
 
+/-- The written position of ordinary field `f` as a field of the evidence (`bev.dims`, as `gc` in
+`ExitReadsT`). -/
+def evPos (f : Fin nOrd) : Fin (bev.ctor (Fin.natAdd p a) c_aux).nf :=
+  ⟨(wr a c f).val, by rw [bev.dims]; exact (wr a c f).isLt⟩
+
 /-- `defAuxEnv`-level ordinary non-child field conversion (proved jointly with `ordCtx_ren_wf` by
 induction on `f.val`, equating `defAuxOrdCtx`'s field `f` type to `ev`'s collapsed `ordCtx`
 binder renamed by `ordToDefAuxRen`). -/
 theorem aux_ordNonChild_defAux (f : Fin nOrd) (his : auxIsChild P b syn bev a c f = false)
-    (hO : ∃ O hO, (bev.ctor (Fin.natAdd p a) c_aux).exit (wr a c f) = .ordinary O hO) :
-    let e₀ := collapseExpr P (bev.ctor (Fin.natAdd p a) c_aux) (wr a c f).val (wr a c f).isLt.le hO.choose
+    (hO : ∃ O hO, (bev.ctor (Fin.natAdd p a) c_aux).exit (evPos f) = .ordinary O hO) :
+    let e₀ := collapseExpr P (bev.ctor (Fin.natAdd p a) c_aux) (evPos f).val (evPos f).isLt.le hO.choose
     let ty_defAux :=
       ((((((P.E.get e.η).block.ctors e.sort c).ordinary f).type.map
         (famAxPrefix P.ζ syn.universes.length b.types.length)){e.us}).subst (Subst.liftN e.d f.val)).map
