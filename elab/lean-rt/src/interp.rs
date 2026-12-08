@@ -5232,8 +5232,8 @@ mod tests {
         let target = rt.fun_id_of(target_name);
         rt.fns[target as usize].head = Some(DeclHead::new(
             target_name,
-            vec![Param { x: 0, borrow: false, ty: Ty::Obj }, Param { x: 1, borrow: false, ty: Ty::Obj }],
-            Ty::Obj,
+            vec![Param { x: 0, borrow: false, ty: Ty::Object }, Param { x: 1, borrow: false, ty: Ty::Object }],
+            Ty::Object,
             None,
         ).into());
         let target_code = Code {
@@ -5251,15 +5251,15 @@ mod tests {
         let caller = rt.fun_id_of(caller_name);
         rt.fns[caller as usize].head = Some(DeclHead::new(
             caller_name,
-            vec![Param { x: 0, borrow: false, ty: Ty::Obj }, Param { x: 1, borrow: false, ty: Ty::Obj }],
-            Ty::Obj,
+            vec![Param { x: 0, borrow: false, ty: Ty::Object }, Param { x: 1, borrow: false, ty: Ty::Object }],
+            Ty::Object,
             None,
         ).into());
         let caller_code = Code {
             params: vec![0, 1],
             nvars: 3,
             body: Block {
-                instrs: vec![Instr::VDecl(2, Ty::Obj, Expr::Ap(1, vec![Arg::Var(0)]))],
+                instrs: vec![Instr::VDecl(2, Ty::Object, Expr::Ap(1, vec![Arg::Var(0)]))],
                 term: Box::new(Term::Ret(Arg::Var(2))),
             },
             jps: vec![],
@@ -5268,10 +5268,10 @@ mod tests {
         rt.fns[caller as usize].code = Some(caller_prog);
         rt.entry[caller as usize] = Entry::Ir(caller_prog);
 
-        let closure = Obj::closure_of(target, 2, vec![Obj::from_scalar(11)]);
-        let arg = Obj::from_scalar(42);
+        let closure = Obj::closure_of(target, 2, vec![Obj::scalar(11)]);
+        let arg = Obj::scalar(42);
         let out = rt.call(caller, &[arg.into_raw() as u64, closure.into_raw() as u64]).unwrap();
-        assert_eq!(out, Obj::from_scalar(42).into_raw() as u64);
+        assert_eq!(out, Obj::scalar(42).into_raw() as u64);
     }
 
 }
