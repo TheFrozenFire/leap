@@ -180,10 +180,7 @@ impl Export {
             self.graph.nodes[idx].empty_dependency = true;
         }
     }
-    /// Whether `name` is marked empty and omitted from `parser_sources`.
-    pub fn is_omitted(&self, name: &str) -> bool {
-        self.graph.index.get(name).is_some_and(|&idx| self.graph.nodes[idx].empty_dependency)
-    }
+
     /// The modules every importer of module `m` sees before it: those `m` imports publicly, and theirs, transitively.
     pub fn public_closure(&self, m: &str) -> Vec<&str> {
         let graph = &self.graph;

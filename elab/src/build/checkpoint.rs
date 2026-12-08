@@ -275,9 +275,7 @@ pub(super) fn restore_artifact_from(
         if warmed {
             cx.e.m.root_kernels.close();
         }
-        for evicted in crate::elab::lean_meta::on_zygote_restore(&cx.e, module, warmed) {
-            cx.ps.evict_build_base(evicted);
-        }
+        crate::elab::lean_meta::on_zygote_restore(&cx.e, module, warmed);
     }
     Some([t1 - t0, t2 - t1, crate::instr::count_with_workers() - t2])
 }
@@ -736,7 +734,7 @@ impl<'a> Zygote<'a> {
         // The restored terms stay in the file the lanes map; their pages are the page cache's.
         let mut restaged_heap = false;
         if installed {
-            if self.installed_count / 32 > installed_before / 32 {
+            if self.installed_count / 16 > installed_before / 16 {
                 self.cx.e.m.st.ex.release_file_pages();
             }
             if remaining > 1 {
@@ -908,7 +906,7 @@ impl<'a> Zygote<'a> {
         }
         let (added, prepared, resolved) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &learned, &slots);
         self.prepared_since_ir_release += prepared;
-        if self.prepared_since_ir_release >= 256 {
+        if self.prepared_since_ir_release >= 64 {
             crate::elab::lean_meta::release_ir_pages(&mut self.cx.e);
             self.prepared_since_ir_release = 0;
         }
@@ -1089,12 +1087,8 @@ impl<'a> Zygote<'a> {
                     let m_native = super::driver::enter_module_restore(self.cx, m);
                     let prev_module = std::mem::replace(&mut self.cx.e.module, m_native);
                     super::driver::enter_module_lean_meta(self.cx);
-                    let boot = self.cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
                     for layer in warm_layers {
                         self.cx.e.lean_meta_warm_build_scoped_layer(layer);
-                        let layer_mods = self.cx.e.lean_meta_layer_module_names(layer);
-                        let mut src = crate::parse::parsers::Src::new(&mut self.cx.e, boot);
-                        self.cx.ps.warm_build_base(&mut src, &self.cx.export, layer, &layer_mods);
                     }
                     self.cx.e.module = prev_module;
                     self.cx.e.m.root_kernels.close();

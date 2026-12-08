@@ -6521,10 +6521,10 @@ pub fn finish_terminal_lane_write<C: Core>(rt: &mut Rt<H<C>>, module: &str) {
     forget_record_entries(rt);
 }
 
-pub fn on_zygote_restore<C: Core>(rt: &mut Rt<H<C>>, module: &str, warmed_parser: bool) -> Vec<usize> {
-    let evicted = rt.host.exts.advance_import_plan(module);
+pub fn on_zygote_restore<C: Core>(rt: &mut Rt<H<C>>, module: &str, warmed_parser: bool) {
+    rt.host.exts.advance_import_plan(module);
     if !warmed_parser {
-        return evicted;
+        return;
     }
     rt.host.hs.release_conversions();
     rt.host.exts.epochs.begin_module();
@@ -6565,7 +6565,6 @@ pub fn on_zygote_restore<C: Core>(rt: &mut Rt<H<C>>, module: &str, warmed_parser
         rt.host.hs.collect_lasting();
         rt.host.exts.realizations.end_module();
     }
-    evicted
 }
 
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)], loads: impl Fn(Name) -> bool) {

@@ -413,22 +413,6 @@ pub(in crate::elab::lean_meta) fn plan_build_warm_layers<C: Core>(
     }
 }
 
-/// Reconstruct the ordered module names in shared import layer `layer`.
-pub(in crate::elab::lean_meta) fn layer_module_names<C: Core>(rt: &Rt<H<C>>, mut layer: usize) -> Vec<String> {
-    let mut names = Vec::new();
-    while layer != 0 {
-        let &(parent, src) = rt.host.exts.imports.node(layer);
-        let name = match src {
-            ImportSource::Image(img, _) => lean_rt::name::to_string(rt.host.im.modules()[img].name),
-            ImportSource::Entries(id, _) => rt.host.exts.module_names.names[id.0 as usize].to_string(),
-        };
-        names.push(name);
-        layer = parent;
-    }
-    names.reverse();
-    names
-}
-
 /// Return the planned shared build-module layers unlocked when `module` is claimed in the zygote, not yet warmed.
 pub(in crate::elab::lean_meta) fn claim_warm_build_layers<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Vec<usize> {
     if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
@@ -790,18 +774,16 @@ impl Exts {
     /// Cache roots can die when the build has passed their last reader. Environments saved by Lean code
     /// retain their own states; a cold saved environment can replay its immutable exported entries. Replays
     /// outside the planned chains keep their cache roots only until the next module.
-    pub(super) fn advance_import_plan(&mut self, module: &str) -> Vec<usize> {
+    pub(super) fn advance_import_plan(&mut self, module: &str) {
         // A forked lane builds one module and exits via `_exit`: dropping inherited cached states
         // frees zero physical RAM while CoW-dirtying inherited zygote pages.
-        if crate::build::recovery::in_lane() { return Vec::new(); }
-        let mut evicted = Vec::new();
+        if crate::build::recovery::in_lane() { return; }
         if !module.is_empty() && let Some(layers) = self.target_warm_layers.remove(module) {
             for layer in layers {
                 if let Some(rem) = self.warmed_layer_readers.get_mut(&layer) {
                     *rem = rem.saturating_sub(1);
                     if *rem == 0 {
                         self.warmed_layer_readers.remove(&layer);
-                        evicted.push(layer);
                         if let Some(keys) = self.warmed_layer_keys.remove(&layer) {
                             for (ext_i, key) in keys {
                                 let still_pinned = self.warmed_layer_keys.values().any(|v| v.iter().any(|&(_, k)| k == key));
@@ -817,7 +799,7 @@ impl Exts {
                 }
             }
         }
-        let Some(&reader) = self.import_plan.modules.get(module) else { return evicted };
+        let Some(&reader) = self.import_plan.modules.get(module) else { return };
         let current = if reader < self.import_plan.finished.len() {
             self.import_plan.finished[reader] = true;
             while self.import_plan.low_water < self.import_plan.finished.len()
@@ -829,7 +811,7 @@ impl Exts {
         } else {
             reader
         };
-        if current <= self.import_plan.current { return evicted; }
+        if current <= self.import_plan.current { return; }
         self.import_plan.current = current;
         self.dependency_states.retain(|&(layer, _), _| layer == 0 || self.import_plan.last.get(&layer).is_some_and(|&last| last >= current));
         for imports in self.scoped_imports.values_mut() {
@@ -837,7 +819,6 @@ impl Exts {
             imports.states.retain(|key, _| *key == 0 || imports.lifetime.last.get(key).is_some_and(|&last| last >= current));
             imports.finalized.retain(|key, _| imports.lifetime.finalized_last.get(key).is_some_and(|&last| last >= current));
         }
-        evicted
     }
 }
 
