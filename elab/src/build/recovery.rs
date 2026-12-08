@@ -577,6 +577,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
             zygote.emit_progress();
             assert!(idle.is_empty() || zygote.done(), "no lane running and no module ready while some are unpublished");
             for i in idle { codes[i].get_or_insert(0); }
+            zygote.report_restores();
             recorder.save(None);
             return Fork::Parent(codes.into_iter().flatten().find(|&c| c != 0).unwrap_or(0));
         }

@@ -2729,9 +2729,11 @@ pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)], or
 /// Advance the meta layer's import-lifetime plan in the build zygote after restoring `module`,
 /// and clear transient per-module state left behind if parser entries were pre-decoded so forked
 /// lanes do not inherit and CoW-drop it.
-pub fn on_zygote_restore<C: Core>(e: &Elab<C>, module: &str, warmed_parser: bool) {
+pub fn on_zygote_restore<C: Core>(e: &Elab<C>, module: &str, warmed_parser: bool) -> Vec<usize> {
     if let Some(mut m) = Meta::<C>::enter_alone() {
-        env::on_zygote_restore(&mut m.rt, module, warmed_parser);
+        env::on_zygote_restore(&mut m.rt, module, warmed_parser)
+    } else {
+        Vec::new()
     }
 }
 
@@ -2937,7 +2939,7 @@ pub type Learned = (Vec<lean_rt::learned::Learned>, Vec<(usize, u32)>);
 /// build regions are only released with `MADV_DONTNEED`.
 pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Learned], slots: &[(usize, u32)]) -> (usize, usize, usize) {
     let Some(mut meta) = Meta::enter(e) else { return (0, 0, 0) };
-    let (added, prepared) = meta.rt.absorb(learned);
+    let (added, prepared) = meta.rt.absorb_with(learned, |rt, name| env::unique_build_ir_decl(rt, name));
     (added, prepared, meta.rt.absorb_slots(slots))
 }
 
@@ -5174,6 +5176,12 @@ impl<C: Core> Elab<C> {
     pub(crate) fn lean_meta_claim_warm_build_layers(&mut self, module: &str) -> Vec<usize> {
         let Some(mut meta) = Meta::enter(self) else { return Vec::new() };
         env::lifetimes::claim_warm_build_layers(&mut meta.rt, module)
+    }
+
+    /// Reconstruct the ordered module names in shared build layer `layer`.
+    pub(crate) fn lean_meta_layer_module_names(&mut self, layer: usize) -> Vec<String> {
+        let Some(meta) = Meta::enter(self) else { return Vec::new() };
+        env::lifetimes::layer_module_names(&meta.rt, layer)
     }
 
     /// Fold all hot build-module scoped extensions through shared layer `layer` in the zygote.

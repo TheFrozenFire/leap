@@ -115,6 +115,18 @@ impl<H: Host> Rt<H> {
     /// no process computed stays uncomputed, as Lean's interpreter computes a constant at its first use: a closed term
     /// of a function never called may not terminate. Returns the declarations added and the functions prepared.
     pub fn absorb(&mut self, learned: &[Learned]) -> (usize, usize) {
+        self.absorb_with(learned, |_, _| None)
+    }
+
+    /// Like [`Rt::absorb`], but for rows with `addr == 0` whose declaration is not yet installed, asks
+    /// `resolve_missing` to look up a unique settled build module's IR declaration in the zygote so forked lanes
+    /// inherit its decoded signature and prepared bytecode instead of re-mapping and preparing it per lane.
+    /// Build-module 0-arg constants are never evaluated eagerly in the zygote (avoiding premature `[init]` runs).
+    pub fn absorb_with(
+        &mut self,
+        learned: &[Learned],
+        mut resolve_missing: impl FnMut(&mut Self, Ref<'_, crate::views::Name>) -> Option<(Ref<'static, IrDecl>, u32)>,
+    ) -> (usize, usize) {
         let (mut added, mut prepared) = (0, 0);
         for (name, addr, computed) in learned {
             let f = if *addr != 0
@@ -130,8 +142,45 @@ impl<H: Host> Rt<H> {
                 }
                 f
             } else {
-                let Some(f) = self.find_name(decode_name_obj(name).borrow()) else { continue };
-                f
+                let name_obj = decode_name_obj(name);
+                if let Some(f) = self.find_name(name_obj.borrow()) {
+                    let fun = &self.fns[f as usize];
+                    if fun.head.is_some() || fun.native.is_some() || fun.host {
+                        f
+                    } else {
+                        let key = name_hash(name);
+                        if self.seen_build_ir.insert(key) {
+                            continue;
+                        }
+                        if let Some((decl, owner)) = resolve_missing(self, name_obj.borrow()) {
+                            self.seen_build_ir.remove(&key);
+                            self.add_ir_decl(decl);
+                            self.absorbed_build_fns.insert(f, owner);
+                            added += 1;
+                            f
+                        } else {
+                            continue;
+                        }
+                    }
+                } else {
+                    let key = name_hash(name);
+                    if self.seen_build_ir.insert(key) {
+                        continue;
+                    }
+                    if let Some((decl, owner)) = resolve_missing(self, name_obj.borrow()) {
+                        self.seen_build_ir.remove(&key);
+                        let decl_name = match decl.view() { IrDeclView::Fdecl(x) => x.f(), IrDeclView::Extern(x) => x.f() };
+                        let f = self.fun_id_of(decl_name);
+                        if self.fns[f as usize].head.is_none() {
+                            self.add_ir_decl(decl);
+                            self.absorbed_build_fns.insert(f, owner);
+                            added += 1;
+                        }
+                        f
+                    } else {
+                        continue;
+                    }
+                }
             };
             // Decode the signature (`Head`'s `Deref`) here, before the fork, rather than in each process.
             if let Some(h) = &self.fns[f as usize].head { let _: &crate::ir::DeclHead = h; }
@@ -139,7 +188,7 @@ impl<H: Host> Rt<H> {
                 self.code_of(f);
                 prepared += 1;
             }
-            if *computed && self.computable(f) {
+            if *computed && !self.absorbed_build_fns.contains_key(&f) && self.computable(f) {
                 // A constant's value is persistent, or shared with a reference for each use.
                 if let Ok(v) = self.constant(f) { self.release_constant_use(f, v); }
             }
@@ -147,4 +196,39 @@ impl<H: Host> Rt<H> {
         self.refuse_signature_errors();
         (added, prepared)
     }
+
+    pub fn has_absorbed_build_fns(&self) -> bool {
+        !self.absorbed_build_fns.is_empty()
+    }
+
+    /// Evict a previously absorbed build-module IR declaration when a second settled module defines the same name.
+    pub fn clear_absorbed_ir(&mut self, name: &str) {
+        if let Some(f) = self.find_str(name)
+            && self.absorbed_build_fns.remove(&f).is_some()
+        {
+            self.evict_absorbed_fn(f);
+        }
+    }
+
+    /// In a forked lane, evict any zygote-absorbed build-module IR whose owning module is not transitively imported
+    /// by the lane's module, keeping import visibility exact without touching COW pages for imported functions.
+    pub fn retain_absorbed_ir_owners(&mut self, mut keep_owner: impl FnMut(u32) -> bool) {
+        if self.absorbed_build_fns.is_empty() {
+            return;
+        }
+        let drop_ids: Vec<u32> = self.absorbed_build_fns.iter()
+            .filter_map(|(&f, &owner)| (!keep_owner(owner)).then_some(f))
+            .collect();
+        for f in drop_ids {
+            self.absorbed_build_fns.remove(&f);
+            self.evict_absorbed_fn(f);
+        }
+    }
+}
+
+fn name_hash(name: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = rustc_hash::FxHasher::default();
+    name.hash(&mut h);
+    h.finish()
 }

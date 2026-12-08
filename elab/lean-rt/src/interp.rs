@@ -912,6 +912,10 @@ pub struct Rt<H: Host> {
     pub(crate) taken: rustc_hash::FxHashMap<usize, usize>,
     /// What this forked process learns for its parent ([`crate::learned`]).
     pub(crate) learning: Option<Box<crate::learned::Learning>>,
+    /// Function IDs whose IR declarations were absorbed from built modules in the zygote.
+    pub(crate) absorbed_build_fns: rustc_hash::FxHashMap<u32, u32>,
+    /// Hashed encoded names of missing build-module IR functions seen once in `absorb_with` (absorbed on 2nd hit).
+    pub(crate) seen_build_ir: rustc_hash::FxHashSet<u64>,
     /// The key of the function directory the imports were numbered by, when they come from or go to the directory
     /// cache: runs under the same key number every imported function alike.
     pub(crate) directory_key: Option<blake3::Hash>,
@@ -919,7 +923,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, absorbed_build_fns: Default::default(), seen_build_ir: Default::default(), directory_key: None }
     }
 
     /// Replace the temporary cold-load name hash map with a compact imported `FunctionIndex` and trim slack.
@@ -2021,6 +2025,18 @@ impl<H: Host> Rt<H> {
     }
 
     /// A constant a call computes from its code (`Kind::Ir`, nullary, without an initializer), not computed yet.
+    pub(crate) fn evict_absorbed_fn(&mut self, f: u32) {
+        let fun = &mut self.fns[f as usize];
+        if !fun.host && matches!(fun.kind, Kind::Ir) {
+            fun.kind = Kind::Missing;
+        }
+        fun.head = None;
+        fun.code = None;
+        self.entry[f as usize] = Entry::Slow;
+        self.inline_bodies.remove(&f);
+        self.primitive_builtins.borrow_mut().remove(&f);
+    }
+
     pub(crate) fn computable(&self, f: u32) -> bool {
         let fun = &self.fns[f as usize];
         matches!(fun.kind, Kind::Ir) && !fun.host && !self.is_constant(f) && !self.inits.contains_key(&f) && !self.uninitialized.contains_key(&f)

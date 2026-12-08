@@ -177,7 +177,7 @@ pub(super) fn restore_artifact_from(
     let meta = &mut cx.e.m;
     let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
     let (const_off, const_len, _) = artifact.place(Section::Constants).unwrap_or_else(|e| panic!("{module}: {e}"));
-    let sec = super::const_section::ConstSection::parse(section(Section::Constants))
+    let sec = super::const_section::ConstSection::parse(artifact.section_lazy(Section::Constants).unwrap_or_else(|e| panic!("{module}: {e}")))
         .unwrap_or_else(|e| panic!("{module}: parse constants: {e}"));
     let mut name_memo = super::const_section::DecodeMemo::default();
     let mut const_entries = Vec::with_capacity(sec.const_count());
@@ -257,6 +257,9 @@ pub(super) fn restore_artifact_from(
         .map(|entry| crate::parse::state::entry_of(&mut meta.st.names, entry).expect("parser entry")).collect();
     let has_parser_entries = !entries.is_empty();
     cx.export.add(module.into(), Module { imports: output.imports, entries });
+    if !has_parser_entries {
+        cx.export.mark_empty_built(module);
+    }
     cx.renamed.insert(index, output.renames.iter().map(|(stock, ours)| {
         (crate::info::name(&mut meta.st.names, stock), crate::info::name(&mut meta.st.names, ours))
     }).collect());
@@ -272,7 +275,9 @@ pub(super) fn restore_artifact_from(
         if warmed {
             cx.e.m.root_kernels.close();
         }
-        crate::elab::lean_meta::on_zygote_restore(&cx.e, module, warmed);
+        for evicted in crate::elab::lean_meta::on_zygote_restore(&cx.e, module, warmed) {
+            cx.ps.evict_build_base(evicted);
+        }
     }
     Some([t1 - t0, t2 - t1, crate::instr::count_with_workers() - t2])
 }
@@ -882,18 +887,23 @@ impl<'a> Zygote<'a> {
         if modules.is_empty() { return; }
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
         for (name, _, computed) in &learned {
-            let entry = self.persisted_learned.entry(name.clone()).or_insert(false);
-            *entry |= *computed;
+            if let Some(entry) = self.persisted_learned.get_mut(name) {
+                *entry |= *computed;
+            } else {
+                self.persisted_learned.insert(name.clone(), *computed);
+            }
         }
         let (added, prepared, resolved) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &learned, &slots);
         if prepared > 0 {
             crate::elab::lean_meta::release_ir_pages(&mut self.cx.e);
         }
-        let unit = serde_json::json!({"unit": format!("learned-{}", self.learned.len()), "module": null, "stage": "restore",
-            "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
-            "after": modules.iter().map(|m| format!("{m}/write")).collect::<Vec<_>>(), "resource": "zygote"});
-        std::io::Write::write_all(&mut self.trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
-        eprintln!("[learned] {} modules' processes: {added} declarations, {prepared} functions prepared, {resolved} slots resolved", modules.len());
+        if added > 0 || prepared > 0 || resolved > 0 {
+            let unit = serde_json::json!({"unit": format!("learned-{}", self.learned.len()), "module": null, "stage": "restore",
+                "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
+                "after": modules.iter().map(|m| format!("{m}/write")).collect::<Vec<_>>(), "resource": "zygote"});
+            std::io::Write::write_all(&mut self.trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+            eprintln!("[learned] {} modules' processes: {added} declarations, {prepared} functions prepared, {resolved} slots resolved", modules.len());
+        }
     }
 
     /// When this build completed a contiguous canonical-order dependency set (`layout.deps..dep_end`),
@@ -1062,8 +1072,12 @@ impl<'a> Zygote<'a> {
                     let m_native = super::driver::enter_module_restore(self.cx, m);
                     let prev_module = std::mem::replace(&mut self.cx.e.module, m_native);
                     super::driver::enter_module_lean_meta(self.cx);
+                    let boot = self.cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
                     for layer in warm_layers {
                         self.cx.e.lean_meta_warm_build_scoped_layer(layer);
+                        let layer_mods = self.cx.e.lean_meta_layer_module_names(layer);
+                        let mut src = crate::parse::parsers::Src::new(&mut self.cx.e, boot);
+                        self.cx.ps.warm_build_base(&mut src, &self.cx.export, layer, &layer_mods);
                     }
                     self.cx.e.module = prev_module;
                     self.cx.e.m.root_kernels.close();
@@ -1095,6 +1109,7 @@ impl<'a> Zygote<'a> {
     pub(super) fn watch(&self) -> std::os::fd::RawFd { std::os::fd::AsRawFd::as_raw_fd(&self.lane.watch.as_ref().expect("zygote watch").0) }
 
     pub(super) fn drain(&mut self) { self.lane.drain(&self.stripe) }
+    pub(super) fn report_restores(&self) { self.stripe.report_restores(); }
 }
 
 /// Withdraw the checkpoints of the store that are not this build's, before any lane starts, so that the lanes build those

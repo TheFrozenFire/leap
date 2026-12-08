@@ -130,6 +130,9 @@ pub struct Parsers {
     /// Complete dependency scopes. Their compiled module entries are stored once in the parser archive.
     #[serde(skip)]
     bases: FxHashMap<Vec<String>, Scope>,
+    /// Shared build-module parser scope prefixes warmed in the zygote and evicted when their last reader finishes.
+    #[serde(skip)]
+    build_bases: Vec<(usize, Vec<String>, Scope)>,
     dependencies: FxHashSet<String>,
     #[serde(skip)]
     base_layers: FxHashMap<Vec<String>, usize>,
@@ -402,6 +405,7 @@ impl Parsers {
             scopes: FxHashMap::default(),
             layers: Vec::new(),
             bases: FxHashMap::default(),
+            build_bases: Vec::new(),
             dependencies: FxHashSet::default(),
             base_layers: FxHashMap::default(),
             antiquot_expr: 0,
@@ -906,6 +910,17 @@ impl Parsers {
         let split = order.iter().position(|m| !self.bases_dependency(m)).unwrap_or(order.len());
         let prefix: Vec<String> = order[..split].iter().map(|m| m.to_string()).collect();
         if self.lane_mode {
+            if let Some((_, cached, s)) = self.build_bases.iter().find(|(_, p, _)| {
+                order.len() >= p.len()
+                    && p.last().map(String::as_str) == order.get(p.len() - 1).copied()
+                    && p.iter().zip(&order).all(|(a, b)| a.as_str() == *b)
+            }) {
+                let mut scope = s.clone();
+                for m in &order[cached.len()..] {
+                    self.apply_module(src, export, &mut scope, m, Failures::Keep);
+                }
+                return scope;
+            }
             let mut scope = if let Some(s) = self.bases.get(&prefix) {
                 s.clone()
             } else {
@@ -980,6 +995,51 @@ impl Parsers {
         }
         self.g.shrink_to_fit();
     }
+    /// Warm a shared build-module parser scope prefix for `layer` in the zygote so downstream lanes clone it in O(1).
+    pub fn warm_build_base(&mut self, src: &mut Src, export: &Export, layer: usize, modules: &[String]) {
+        assert!(!self.lane_mode, "warm_build_base runs in the zygote");
+        if self.build_bases.iter().any(|(l, _, _)| *l == layer) {
+            return;
+        }
+        let order: Vec<String> = modules.iter()
+            .filter(|m| !export.is_omitted(m) && export.modules.get(m.as_str()).is_some_and(|em| !em.entries.is_empty()))
+            .cloned()
+            .collect();
+        let split = order.iter().position(|m| !self.bases_dependency(m)).unwrap_or(order.len());
+        if split == order.len() {
+            return;
+        }
+        let (mut scope, start) = if let Some((_, p, s)) = self.build_bases.iter().find(|(_, p, _)| {
+            order.len() >= p.len()
+                && p.last() == order.get(p.len() - 1)
+                && p.iter().zip(&order).all(|(a, b)| a == b)
+        }) {
+            (s.clone(), p.len())
+        } else if let Some(s) = self.bases.get(&order[..split]) {
+            (s.clone(), split)
+        } else {
+            let mut scope = self.builtin.clone();
+            for m in &order[..split] {
+                if !self.apply_module(src, export, &mut scope, m, Failures::Retry) {
+                    return;
+                }
+            }
+            (scope, split)
+        };
+        for m in &order[start..] {
+            if !self.apply_module(src, export, &mut scope, m, Failures::Retry) {
+                return;
+            }
+        }
+        self.build_bases.push((layer, order, scope));
+        self.build_bases.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+    }
+
+    /// Evict a warmed build-module parser scope once its last reader finishes.
+    pub fn evict_build_base(&mut self, layer: usize) {
+        self.build_bases.retain(|(l, _, _)| *l != layer);
+    }
+
     /// Completed dependency scopes live in `bases`; intermediate import layers and evaluated constants are
     /// rebuildable scratch, just as when the compiled parser environment is loaded from its cache.
     pub(super) fn release_dependency_scratch(&mut self) {

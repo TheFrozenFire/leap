@@ -761,13 +761,24 @@ impl BuildKernel {
     }
 
     /// Install `module` from its kernel section `section`, without checking it again.
+    /// Pipelined asynchronously into the worker pipe (up to 32 in flight) so the zygote overlaps
+    /// metadata/record restore with kernel section replay; drained automatically by `Worker::finish`.
     pub fn import_section(&mut self, module: NativeModule, section: SectionAt) -> Result<(), String> {
         match self {
             Self::Background(w) => {
-                w.finish()?;
+                if w.pending.is_some() {
+                    w.finish()?;
+                }
+                if let Some(error) = &w.deferred_failure {
+                    return Err(error.clone());
+                }
+                if w.pending_imports >= 32 {
+                    w.pending_imports -= 1;
+                    w.answer()??;
+                }
                 let (index, hash, len) = (module.index, section.hash, section.len);
                 w.request(&Request::ImportSection(module, section));
-                w.answer()??;
+                w.pending_imports += 1;
                 w.installed.push((index, hash));
                 w.replayed += len;
                 Ok(())
@@ -954,9 +965,18 @@ impl BuildKernel {
             w.request(&Request::RegisterModules(sources.registered.clone()));
             w.done()?;
         }
+        let mut in_flight = 0usize;
         for (module, at) in imported {
+            if in_flight >= 32 {
+                w.done()?;
+                in_flight -= 1;
+            }
             w.request(&Request::ImportSection(module.clone(), at.clone()));
+            in_flight += 1;
+        }
+        while in_flight > 0 {
             w.done()?;
+            in_flight -= 1;
         }
         w.request(&Request::EnterRoot { index: root, name: name.to_owned(), imports: imports.to_vec(), partial_axioms: partial_axioms.to_vec() });
         w.done()?;
@@ -1068,6 +1088,8 @@ pub struct Worker {
     endpoint: EndpointId,
     /// The submitted batch awaiting its reply: each declaration's name, key and wire name.
     pending: Option<Vec<(Name, Option<Confirmed>, WireName)>>,
+    /// Pipelined `Request::ImportSection` requests awaiting their `Ok(())` replies.
+    pending_imports: usize,
     deferred_failure: Option<String>,
     /// Why the kernel process can no longer be reached, once a request or an answer failed.
     lost: Option<String>,
@@ -1260,7 +1282,7 @@ impl Worker {
     /// The worker on these pipes, once it reports that it is ready.
     fn ready(child: Option<Child>, input: Box<dyn Write + Send>, output: Box<dyn Read + Send>, fd: std::os::fd::RawFd) -> Result<BuildKernel, String> {
         let mut worker = Worker {
-            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: None, deferred_failure: None, lost: None,
+            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: None, pending_imports: 0, deferred_failure: None, lost: None,
             kept: Kept::default(), branch: None, revision: None, own_from: 0, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
             installed: Vec::new(), replayed: 0, registered: Vec::new(), retired: Vec::new(), ended: false,
             reported: Totals::default(), earlier: Totals::default(),
@@ -1330,6 +1352,19 @@ impl Worker {
     }
     fn finish(&mut self) -> Result<(), String> {
         if let Some(error) = &self.deferred_failure { return Err(error.clone()); }
+        let mut import_err: Option<String> = None;
+        while self.pending_imports > 0 {
+            self.pending_imports -= 1;
+            match self.answer()? {
+                Ok(_) => {}
+                Err(e) => {
+                    import_err.get_or_insert(e);
+                }
+            }
+        }
+        if let Some(err) = import_err {
+            return Err(err);
+        }
         let Some(names) = self.pending.take() else { return Ok(()) };
         let bytes = match self.done() {
             Ok(bytes) => bytes,
@@ -1568,6 +1603,14 @@ impl Drop for Worker {
             return;
         }
         let mut shutdown = || -> Result<(), String> {
+            while self.pending_imports > 0 {
+                self.pending_imports -= 1;
+                match self.read_done() {
+                    Ok(Ok(_)) | Ok(Err(_)) => {}
+                    Err(e) if is_eof_err(&e) => return Ok(()),
+                    Err(e) => return Err(e),
+                }
+            }
             if self.pending.is_some() {
                 match self.read_done() {
                     Ok(Ok(_)) | Ok(Err(_)) => {}
