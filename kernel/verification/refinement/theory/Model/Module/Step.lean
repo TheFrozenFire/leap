@@ -479,7 +479,7 @@ a contradiction via `k.view = none` once `h.marksViewOK` holds, or directly sinc
 `closureOf k M` is closed by `closureReach_closed`; `maskOf` produces valid `MaskedDef` entries
 by `ValidMask`. -/
 theorem KM.inv_beginModule {k : KM} {M : ModuleArg}
-    (h : KM.Inv k) (hroot : k.isRoot = false) (hview : k.view = none)
+    (h : KM.Inv k) (hroot : k.isRoot = false) (hview : k.view = none) (hno : NoUnowned k)
     (himp : ImportsInstalled k M)
     (hmask : ValidMask k.flushed (closureOf' k (M.imports.map Prod.fst)) M.partialAxioms)
     (hf : k.toK.FlushOK) :
@@ -517,7 +517,7 @@ for `artifactRows`, and `QuotUnique`; `closureReach_cons_of_not_mem` keeps exist
 `closureOfAt` unchanged. -/
 theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASection}
     {ν : Nat → Name} {new : List MEntry}
-    (h : KM.Inv k) (hview : k.view = none) (hf : k.toK.FlushOK)
+    (h : KM.Inv k) (hview : k.view = none) (hno : NoUnowned k) (hf : k.toK.FlushOK)
     (hrefs : RefsInstalled k.flushed M σ) (hreal : Realized k.flushed M σ ν new)
     (hnoncopy : ∀ e ∈ new, ∀ r ∈ e.rows, ∀ fn ∈ fixedNames, ¬ IsCopyOf fn r.name)
     (hnew : ∀ i (hi : i < new.length),
