@@ -4,7 +4,6 @@
 //! term itself, and a refusal is the kernel's structured exception.
 use super::Input;
 use crate::check::{Checker, Result};
-use crate::expr_ast::Node;
 use crate::nbe::Store;
 use crate::term::{Expr, Name};
 use rustc_hash::FxHashSet;

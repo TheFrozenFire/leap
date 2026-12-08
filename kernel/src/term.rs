@@ -137,10 +137,6 @@ impl Terms {
     pub(crate) fn leased(&self) -> bool {
         self.scope.leased()
     }
-    /// The frozen packed-node prefix, lent for the duration of a borrow.
-    pub(crate) fn base_packed(&self) -> &crate::storage::Base<PackedNode> {
-        self.scope.packed.base()
-    }
     pub(crate) fn new() -> Self {
         Self::default()
     }

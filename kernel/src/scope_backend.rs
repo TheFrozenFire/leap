@@ -295,6 +295,11 @@ impl PackedNode {
 }
 
 /// Allocation-free copy projection of a stored expression node.
+/// Avoids cloning `UniverseArgs`, `BigUint`, or `String` on hot traversal paths
+/// while staying independent of how nodes are packed in `Storage`.
+///
+/// Projection invariant: for every valid handle `e`,
+/// `view_node(e) == NodeView::from_node(&unpack(e))`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NodeView {
     Bound(u32),
@@ -322,11 +327,6 @@ pub(crate) struct StorageView<'a> {
 }
 
 impl<'a> StorageView<'a> {
-    #[inline(always)]
-    pub(crate) fn is_unfrozen_contiguous(self) -> bool {
-        !self.packed.is_empty()
-    }
-
     #[inline(always)]
     fn extra_at(self, idx: u32) -> [u32; 2] {
         let i = idx as usize;
@@ -358,11 +358,6 @@ impl<'a> StorageView<'a> {
             PackedKind::Nat => NodeView::Nat,
             PackedKind::Str => NodeView::Str,
         }
-    }
-
-    #[inline(always)]
-    pub(crate) fn view_node_fast(self, e: u32) -> NodeView {
-        self.decode_view(&self.packed[e as usize])
     }
 
     #[inline(always)]
@@ -824,12 +819,6 @@ impl Storage {
         self.unpack_packed(self.packed[e as usize])
     }
 
-    /// Checked total node read returning `None` when `e` is out of bounds.
-    #[inline]
-    pub(crate) fn try_unpack(&self, e: u32) -> Option<Node> {
-        self.packed.try_get(e as usize).copied().map(|p| self.unpack_packed(p))
-    }
-
     /// Uncached total node read for snapshot encoding without populating decoded page caches.
     pub(crate) fn unpack_uncached(&self, e: u32) -> Node {
         let p = self.packed.with_uncached(e as usize, |p| *p);
@@ -882,7 +871,9 @@ impl Storage {
         self.packed.try_get(e as usize).copied().map(|p| self.view_packed(p))
     }
 
-    /// Universe arguments of `Node::Const` at `e`.
+    /// Owned copy of the universe arguments of `Node::Const` at `e`.
+    /// Used when the caller mutates `Terms` while iterating over the levels;
+    /// read-only hot loops use [`Self::with_const_universe_args`] to avoid copying.
     #[inline]
     pub(crate) fn const_universe_args(&self, e: u32) -> SmallVec<[u32; 4]> {
         self.const_universe_args_from_packed(self.packed[e as usize])
@@ -977,47 +968,43 @@ impl Storage {
         }
     }
 
-    /// Record an exact saturated `free >= FREE_SAT` bound for newly pushed node `index`.
-    #[inline(never)]
+    /// Record an exact saturated `free >= FREE_SAT` bound for newly pushed unfrozen node `index`.
+    /// Stored directly in `free_pages` (and materialized into `free_bounds` only on `freeze()`),
+    /// avoiding side-arena growth and rewind-time clearing on temporary scratch subtrees.
+    #[inline(always)]
     fn record_free_bound(&mut self, index: u32, free: u32) {
-        self.free_bounds.push([index, free]);
         let idx = index as usize;
         let page_idx = idx >> FREE_PAGE_BITS;
+        if let Some(Some(page)) = self.free_pages.get_mut(page_idx) {
+            page[idx & FREE_PAGE_MASK] = free;
+        } else {
+            self.record_free_bound_alloc(page_idx, idx & FREE_PAGE_MASK, free);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn record_free_bound_alloc(&mut self, page_idx: usize, offset: usize, free: u32) {
         if self.free_pages.len() <= page_idx {
             self.free_pages.resize_with(page_idx + 1, || None);
         }
         let page = self.free_pages[page_idx]
             .get_or_insert_with(|| Box::new([0u32; FREE_PAGE_LEN]));
-        page[idx & FREE_PAGE_MASK] = free;
+        page[offset] = free;
     }
 
-    /// Clear `free_pages` slots for any unfrozen tail entries being truncated away.
-    fn clear_free_pages_from(&mut self, new_len: usize) {
-        if self.free_pages.is_empty() {
-            return;
-        }
-        let base_len = self.free_bounds.base_len();
-        if new_len <= base_len {
-            self.free_pages.clear();
-            return;
-        }
-        let mut i = new_len;
-        let len = self.free_bounds.len();
-        while i < len {
-            let id = self.free_bounds[i][0] as usize;
-            if let Some(Some(page)) = self.free_pages.get_mut(id >> FREE_PAGE_BITS) {
-                page[id & FREE_PAGE_MASK] = 0;
-            }
-            i += 1;
-        }
-    }
-
-    /// O(1) lookup in the lazy unfrozen tail page index, falling back to binary
-    /// search over the frozen `free_bounds` prefix.
+    /// O(1) lookup for a live saturated node: checks the lazy unfrozen tail page
+    /// index first, falling back to binary search over the frozen `free_bounds` prefix.
     #[inline(always)]
     pub(crate) fn free_bound_lookup(&self, e: u32) -> Option<u32> {
+        let p = *self.packed.try_get(e as usize)?;
+        if p.inline_free() < FREE_SAT {
+            return None;
+        }
         let idx = e as usize;
-        if let Some(Some(page)) = self.free_pages.get(idx >> FREE_PAGE_BITS) {
+        if idx >= self.packed.base_len()
+            && let Some(Some(page)) = self.free_pages.get(idx >> FREE_PAGE_BITS)
+        {
             let bound = page[idx & FREE_PAGE_MASK];
             if bound != 0 {
                 return Some(bound);
@@ -1049,10 +1036,16 @@ impl Storage {
         None
     }
 
-    #[cold]
-    #[inline(never)]
+    #[inline(always)]
     fn free_slow(&self, e: u32) -> u32 {
-        self.free_bound_lookup(e).expect("missing saturated free bound")
+        let idx = e as usize;
+        if idx >= self.packed.base_len()
+            && let Some(Some(page)) = self.free_pages.get(idx >> FREE_PAGE_BITS)
+        {
+            return page[idx & FREE_PAGE_MASK];
+        }
+        self.free_bound_lookup_base(e)
+            .expect("missing saturated free bound")
     }
 
     #[inline(always)]
@@ -1070,6 +1063,8 @@ impl Storage {
         self.packed[e as usize].rng
     }
 
+    /// Borrow the universe arguments of `Node::Const` at `e` without copying into a `SmallVec`.
+    /// Used in read-only hot loops (`parse.rs` stream checks, `inductive.rs` predicates).
     #[inline(always)]
     pub(crate) fn with_const_universe_args<R>(&self, e: u32, f: impl FnOnce(&[u32]) -> R) -> R {
         self.with_const_universe_args_from_packed(self.packed[e as usize], f)
@@ -1846,13 +1841,30 @@ impl Storage {
         self.node(node, leaf, hints)
     }
     pub(crate) fn freeze(&mut self) -> bool {
+        let old_base = self.packed.base_len();
         let ok = self.packed.freeze()
             && self.extra.freeze()
             && self.level_args.freeze()
             && self.wide_masks.freeze()
             && self.nats.freeze()
-            && self.strs.freeze()
-            && self.free_bounds.freeze()
+            && self.strs.freeze();
+        if !ok {
+            return false;
+        }
+        if !self.free_pages.is_empty() {
+            let len = self.packed.len();
+            let mut i = old_base;
+            while i < len {
+                if self.packed[i].inline_free() == FREE_SAT {
+                    let bound = self.free_pages[i >> FREE_PAGE_BITS]
+                        .as_ref()
+                        .expect("missing unfrozen free page")[i & FREE_PAGE_MASK];
+                    self.free_bounds.push([i as u32, bound]);
+                }
+                i += 1;
+            }
+        }
+        let ok = self.free_bounds.freeze()
             && self.hints.heads.freeze()
             && self.hints.previous.freeze();
         if ok {
@@ -1948,7 +1960,7 @@ impl Storage {
             return false;
         }
         if self.base_len > 0 && cp.packed == self.base_len && self.packed.base_len() == self.base_len {
-            self.clear_free_pages_from(cp.free_bounds);
+            self.free_pages.clear();
             let ok = self.packed.truncate(cp.packed)
                 && self.extra.truncate(cp.extra)
                 && self.level_args.truncate(cp.level_args)
@@ -1972,7 +1984,9 @@ impl Storage {
                 return false;
             }
         }
-        self.clear_free_pages_from(cp.free_bounds);
+        if cp.packed <= self.packed.base_len() {
+            self.free_pages.clear();
+        }
         let ok = self.packed.truncate(cp.packed)
             && self.extra.truncate(cp.extra)
             && self.level_args.truncate(cp.level_args)

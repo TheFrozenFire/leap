@@ -3125,7 +3125,7 @@ impl Nested {
                 self.replace(input, c)?,
             ),
             crate::term::NodeView::Proj(n, i, a) => Node::Proj(n, i, self.replace(input, a)?),
-            _ => return Ok(e),
+            _ => input.t.unpack(e),
         };
         Ok(input.t.node(node))
     }
@@ -3364,7 +3364,7 @@ impl Nested {
                 self.restore(input, c, recmap)?,
             ),
             crate::term::NodeView::Proj(n, i, a) => Node::Proj(n, i, self.restore(input, a, recmap)?),
-            _ => return Ok(e),
+            _ => input.t.unpack(e),
         };
         Ok(input.t.node(node))
     }
