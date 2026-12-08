@@ -6530,9 +6530,13 @@ mod tests {
         let mut store = Store::default();
         let default_size = store.size();
         // Reserving capacity without pushing entries must grow `size()`.
+        let before_cap = store.vals.capacity();
         store.vals.reserve(512);
         let after_vals = store.size();
-        assert!(after_vals >= default_size + 512 * std::mem::size_of::<Slot>());
+        assert_eq!(
+            after_vals - default_size,
+            (store.vals.capacity() - before_cap) * std::mem::size_of::<Slot>(),
+        );
         // Every previously-omitted table must contribute its allocated capacity.
         let mut prev = after_vals;
         let checks: [(&str, fn(&mut Store)); 14] = [
