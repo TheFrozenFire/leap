@@ -82,7 +82,7 @@ It is defined by one pass over the transcript, keeping a list of declarations ea
 
 ```lean
 theorem kernel_sound (b : BuildIdentity) :
-    NonVacuous b ∧
+    NonVacuous b ∧ InventoryModeled b ∧
     ∀ (tr : Transcript), Runs b tr →
       ∃ ms, Readable tr ms ∧
       ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → Σ ζ : Sigs, Σ E : Env ζ, Roles E),
@@ -494,7 +494,9 @@ def Meaning.readKind (m : Meaning) : Kernel.env.Kind → Option Kind
   | .Constructor ind np nf => do pure (.ctor (← m.name ind) np.val nf.val)
   | .Recursor np ni nMot nMin rules kFlag ind => do
       pure (.recursor np.val ni.val nMot.val nMin.val (← rules.val.mapM m.readRule) kFlag (← m.name ind))
-  | .Quot s => do pure (.quotient (← Meaning.readQuotStr s))
+  -- the kernel's row records the kind of a quotient member only: the family and the `Eq` name of the
+  -- model's kind are placeholders here, and `RowMatchesE` does not read them
+  | .Quot s => do pure (.quotient (← Meaning.readQuotStr s) .anonymous .anonymous)
 
 def Meaning.readRow (m : Meaning) (d : Kernel.env.Decl) : Option Row := do
   pure {
@@ -728,10 +730,12 @@ def RowMatchesE {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (row : Row) (rc : RoleCo
               OrientedRuleRhs ρ η decor row.params idx c' rule.rhs ∧
               ∃ rhsExpr,
                 TypedReads E ρ row.params .nil rule.rhs rhsExpr
-                  (publicRuleRedexPiType E η decor ls l idx c') ∧
-                (E[.nil] ⊢ rhsExpr ≡ publicRuleSaturatedRedex E η decor ls l idx c' :
-                  publicRuleRedexPiType E η decor ls l idx c')
-    | .quotient qk => ∃ η, rc = quotRole η qk
+                  (publicRuleRedexPiType E η ls l decor idx c') ∧
+                (E[publicRuleRedexCtx E η ls l decor idx c'] ⊢
+                  rhsExpr.wkClosed.apps (fun v => .var v) ≡
+                    publicRuleSaturatedRedex E η ls l decor idx c' :
+                  publicRuleRedexRet E η ls decor idx c')
+    | .quotient qk _ _ => ∃ η, rc = quotRole η qk
 
 /-- What a normally returning query or row inspection establishes in `(E, ρ)` at handle meaning `m`
 (and settled declarations `ds` for flagging inspections of unsafe/partial rows). -/
