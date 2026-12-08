@@ -27896,6 +27896,135 @@ impl<T0> Obj<DataTrie<T0>> {
     }
 }
 
+/// `Lean.Kernel.Environment`
+pub enum KernelEnvironment {}
+
+impl Shape for KernelEnvironment {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 6, size } if size >= 57 => { todo.push::<SMap<Name, ConstantInfo>>(o, 0); todo.push::<Any>(o, 1); todo.push::<HashMapRaw<Name, Nat>>(o, 2); todo.push::<Array<Any>>(o, 3); todo.push::<Array<Any>>(o, 4); todo.push::<EnvironmentHeader>(o, 5); Ok(()) }
+            c => Err(format!("a Lean.Kernel.Environment: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, KernelEnvironment> {
+    /// `constants : Lean.ConstMap`
+    #[inline(always)]
+    pub fn constants(self) -> Ref<'a, SMap<Name, ConstantInfo>> { unsafe { self.obj_field(0, 6, 0) } }
+    /// `quot_init : Bool`
+    #[inline(always)]
+    pub fn quot_init(self) -> bool { unsafe { self.scalar_at(0, 6, 6, 0) } }
+    /// `diagnostics : Lean.Kernel.Diagnostics`
+    #[inline(always)]
+    pub fn diagnostics(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 6, 1) } }
+    /// `const2_mod_idx : Std.HashMap Lean.Name Lean.ModuleIdx`
+    #[inline(always)]
+    pub fn const2_mod_idx(self) -> Ref<'a, HashMapRaw<Name, Nat>> { unsafe { self.obj_field(0, 6, 2) } }
+    /// `extensions : Array Lean.EnvExtensionState`
+    #[inline(always)]
+    pub fn extensions(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 6, 3) } }
+    /// `ir_base_exts : Array Lean.EnvExtensionState`
+    #[inline(always)]
+    pub fn ir_base_exts(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 6, 4) } }
+    /// `header : Lean.EnvironmentHeader`
+    #[inline(always)]
+    pub fn header(self) -> Ref<'a, EnvironmentHeader> { unsafe { self.obj_field(0, 6, 5) } }
+}
+
+impl Obj<KernelEnvironment> {
+    /// `_private.Lean.Environment.0.Lean.Kernel.Environment.mk`
+    pub fn new(constants: Obj<SMap<Name, ConstantInfo>>, quot_init: bool, diagnostics: Obj<Any>, const2_mod_idx: Obj<HashMapRaw<Name, Nat>>, extensions: Obj<Array<Any>>, ir_base_exts: Obj<Array<Any>>, header: Obj<EnvironmentHeader>) -> Self {
+        let mut o = Obj::ctor::<6>(0, [constants.erase(), diagnostics.erase(), const2_mod_idx.erase(), extensions.erase(), ir_base_exts.erase(), header.erase()], 1);
+        o.set_scalar_field(6, 0, quot_init);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `_private.Lean.Environment.0.Lean.Kernel.Environment.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct KernelEnvironmentMut(Obj<KernelEnvironment>);
+
+impl KernelEnvironmentMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, KernelEnvironment> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<KernelEnvironment> { self.0 }
+    /// `constants : Lean.ConstMap`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_constants(&mut self, v: Obj<SMap<Name, ConstantInfo>>) -> Obj<SMap<Name, ConstantInfo>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `constants : Lean.ConstMap`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_constants(&mut self, f: impl FnOnce(Obj<SMap<Name, ConstantInfo>>) -> Obj<SMap<Name, ConstantInfo>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `constants : Lean.ConstMap`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_constants<E>(mut self, f: impl FnOnce(Obj<SMap<Name, ConstantInfo>>) -> Result<Obj<SMap<Name, ConstantInfo>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_constants(&mut self, v: Obj<SMap<Name, ConstantInfo>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    #[inline(always)]
+    pub fn set_quot_init(&mut self, v: bool) { unsafe { self.0.set_scalar_at(6, 0, v) } }
+    /// `diagnostics : Lean.Kernel.Diagnostics`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_diagnostics(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `diagnostics : Lean.Kernel.Diagnostics`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_diagnostics(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `diagnostics : Lean.Kernel.Diagnostics`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_diagnostics<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_diagnostics(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `const2_mod_idx : Std.HashMap Lean.Name Lean.ModuleIdx`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_const2_mod_idx(&mut self, v: Obj<HashMapRaw<Name, Nat>>) -> Obj<HashMapRaw<Name, Nat>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `const2_mod_idx : Std.HashMap Lean.Name Lean.ModuleIdx`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_const2_mod_idx(&mut self, f: impl FnOnce(Obj<HashMapRaw<Name, Nat>>) -> Obj<HashMapRaw<Name, Nat>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `const2_mod_idx : Std.HashMap Lean.Name Lean.ModuleIdx`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_const2_mod_idx<E>(mut self, f: impl FnOnce(Obj<HashMapRaw<Name, Nat>>) -> Result<Obj<HashMapRaw<Name, Nat>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_const2_mod_idx(&mut self, v: Obj<HashMapRaw<Name, Nat>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `extensions : Array Lean.EnvExtensionState`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_extensions(&mut self, v: Obj<Array<Any>>) -> Obj<Array<Any>> { unsafe { self.0.replace_field(3, v.erase()).cast() } }
+    /// `extensions : Array Lean.EnvExtensionState`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_extensions(&mut self, f: impl FnOnce(Obj<Array<Any>>) -> Obj<Array<Any>>) { unsafe { self.0.update_field(3, |old| f(old.cast()).erase()) } }
+    /// `extensions : Array Lean.EnvExtensionState`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_extensions<E>(mut self, f: impl FnOnce(Obj<Array<Any>>) -> Result<Obj<Array<Any>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(3, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_extensions(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `ir_base_exts : Array Lean.EnvExtensionState`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_ir_base_exts(&mut self, v: Obj<Array<Any>>) -> Obj<Array<Any>> { unsafe { self.0.replace_field(4, v.erase()).cast() } }
+    /// `ir_base_exts : Array Lean.EnvExtensionState`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_ir_base_exts(&mut self, f: impl FnOnce(Obj<Array<Any>>) -> Obj<Array<Any>>) { unsafe { self.0.update_field(4, |old| f(old.cast()).erase()) } }
+    /// `ir_base_exts : Array Lean.EnvExtensionState`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_ir_base_exts<E>(mut self, f: impl FnOnce(Obj<Array<Any>>) -> Result<Obj<Array<Any>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(4, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_ir_base_exts(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `header : Lean.EnvironmentHeader`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_header(&mut self, v: Obj<EnvironmentHeader>) -> Obj<EnvironmentHeader> { unsafe { self.0.replace_field(5, v.erase()).cast() } }
+    /// `header : Lean.EnvironmentHeader`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_header(&mut self, f: impl FnOnce(Obj<EnvironmentHeader>) -> Obj<EnvironmentHeader>) { unsafe { self.0.update_field(5, |old| f(old.cast()).erase()) } }
+    /// `header : Lean.EnvironmentHeader`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_header<E>(mut self, f: impl FnOnce(Obj<EnvironmentHeader>) -> Result<Obj<EnvironmentHeader>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(5, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_header(&mut self, v: Obj<EnvironmentHeader>) { unsafe { self.0.set_field(5, v.erase()) } }
+}
+
+impl Obj<KernelEnvironment> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> KernelEnvironmentMut { KernelEnvironmentMut(self.unshared_obj()) }
+}
+
 /// `Lean.EnvironmentHeader`
 pub enum EnvironmentHeader {}
 
@@ -29136,6 +29265,7 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Data.Trie.leaf", cidx: 0, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.Data.Trie.node1", cidx: 1, size: 2, usize: 0, ssize: 1 },
     Layout { name: "Lean.Data.Trie.node", cidx: 2, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "_private.Lean.Environment.0.Lean.Kernel.Environment.mk", cidx: 0, size: 6, usize: 0, ssize: 1 },
     Layout { name: "_private.Lean.Environment.0.Lean.EnvironmentHeader.mk", cidx: 0, size: 7, usize: 0, ssize: 5 },
     Layout { name: "Lean.Meta.LazyDiscrTree.Key.const", cidx: 0, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Lean.Meta.LazyDiscrTree.Key.fvar", cidx: 1, size: 2, usize: 0, ssize: 0 },
