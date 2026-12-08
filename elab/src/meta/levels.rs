@@ -287,8 +287,10 @@ impl Meta {
                 if !self.is_level_defeq(p.lhs, p.rhs)? {
                     return Ok(Err(PostponedFailure::Constraint(p)));
                 }
-                for entry in &mut self.postponed[start..] {
-                    entry.origin = p.origin.clone();
+                if self.postponed.len() > start {
+                    for entry in &mut self.postponed.as_mut_slice()[start..] {
+                        entry.origin = p.origin.clone();
+                    }
                 }
             }
             if self.postponed.len() >= n {
