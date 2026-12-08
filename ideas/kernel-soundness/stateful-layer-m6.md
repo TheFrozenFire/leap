@@ -166,7 +166,7 @@ def KM.effectiveRows (k : KM) : List Row
 ### 2.3 Steps and `KM.Inv`
 
 `Step` is parameterized by `blake3 : List UInt8 → Digest` (instantiated at `Leap.Statement.blake3` in `kernel_sound_dag`). The 1a steps lift to `KM`:
-- `declareNow` / `declareDeferred`: require `sp ⊆ fixedNames ∩ spelledNames` with `∀ n ∈ sp, Visible k n`, every mentioned name and literal/quotient prerequisite `Visible k`, `k.isRoot = true → k.view.isSome` (a root declares only in its view: `root_declaration`, `declaration.rs:248-251`) and `check_quotient_member`, and append `MEntry` with `owner := k.view.map (·.module)` and `imported := false`.
+- `declareNow` / `declareDeferred`: require `sp ⊆ fixedNames ∩ spelledNames` with `∀ n ∈ sp, Visible k n`, every mentioned name and literal/quotient prerequisite `Visible k`, `k.isRoot = true → k.view.isSome` (a root declares only in its view: `root_declaration`, `declaration.rs:248-251`), `check_quotient_member`, and on `declareNow` the safe-inductive `RefsInCone sp k.toK.entries d rs` premise of 1a §5 (`declareDeferred` has `¬ Immediate d`, so never `.inductive`), and append `MEntry` with `owner := k.view.map (·.module)` and `imported := false`.
 - `checkpoint`: requires `k.FlushOK`, pushes `⟨k.entries.length, .session, k.view, k.masked⟩` to `marks`.
 - `commit`: requires `k.FlushOK`, `k.marks = m :: ms` with `m.kind = .session`, and `m.view = none → k.view = none`; sets `marks := ms`. The last premise is the kernel's refusal to commit the checkpoint that entered an import root's view (`commit_checkpoint`, `parse/transaction.rs:544-549`: `closes_module && in_root_view()` returns `Err` before the flush); that refusal is the step that leaves `k`. A session mark with view `none` under an open module view cannot be on top, since the module's two marks are above it.
 - `rollback`: when `k.marks = ⟨m, .session, v, mask⟩ :: ms`, sets `entries := k.entries.take m`, `marks := ms`, `artifacts := k.artifacts.filter (·.2.1 ≤ m)`, `view := v`, `masked := mask`, `failed := false`.
@@ -206,6 +206,8 @@ New steps. The calls not listed with a refused step of their own refuse as 1a's 
       let pre := (k.flushed.entries ++ new.take i).map (·.toEntry)
       RowsOf pre new[i].decl new[i].rows ∧
       Checks new[i].spelled pre new[i].decl new[i].rows ∧
+      (∀ np types, new[i].decl = .inductive np types → new[i].decl.safe = true →
+        RefsInCone new[i].spelled pre new[i].decl new[i].rows) ∧
       new[i].spelled ⊆ fixedNames ∩ spelledNames ∧
       ∀ n ∈ new[i].spelled, VisibleInClosure k M n) →
     Step blake3 k (.importModule M bytes h) .ok
@@ -243,10 +245,10 @@ New steps. The calls not listed with a refused step of their own refuse as 1a's 
     AllChecked k → NoUnowned k → SectionsMatch k secs tc →
     Step blake3 k (.writeBootstrap path secs tc) (.bytes imgBytes) k
 | loadBootstrap (isRoot : Bool) :
-    -- initialized from writer's `k_W` (with `marks = []`, `view = none`, `masked = []`, `isRoot := isRoot`)
+    -- initialized from writer's `k_W` (with `marks = []`, `view = none`, `masked = []`, `isRoot := isRoot`; `entries` unchanged, so `Inv.refsInCone` carries over directly from `k_W`'s `KM.Inv`)
 | freeze : k.failed = false → k.isRoot = false → k.marks = [] → k.view = none → AllChecked k →
     -- produces `FrozenK := k`
-| thaw : -- new input initialized from `FrozenK` (`isRoot := false`)
+| thaw : -- new input initialized from `FrozenK` (`isRoot := false`; `entries` unchanged, so `Inv.refsInCone` carries over directly from `FrozenK`'s `KM.Inv`)
 ```
 
 The model's call does not carry the checkpoint, so both refused commits are steps wherever their premises hold; the simulation takes `commitModuleRefused` exactly when the kernel's `owns_checkpoint` succeeds.
@@ -1233,7 +1235,7 @@ Under no collision, proceed by strong induction on `(k, i)` (well-founded by `W.
 - **Import (`R` + Lemma D + Lemma D′ + M1–M3):** Look up `t = W.importSrc ⟨k, i⟩ < ⟨k, i⟩` in `CertReg` to get writer `k_W`, `KM.Inv k_W`, and writer-shaped `σ` with `SectionOf k_W M_W σ` and `Encodes σ bytes`. Apply `import_realizes` (`R`) to get `RefsInstalled k M σ` and `Realized k M σ ν new` with injective, fresh `ν` fixing `fixedNames` and keeping each recursor row's last component.
   - **Lemma D (`deps_correspond`):** For each section `σ` references, the receiver's and writer's installed artifacts have equal BLAKE3 hashes (`RefsInstalled` + `manifest_written`), hence equal bytes (by `¬ HasBlake3Collision F`), hence equal `ASection` (by `Encodes`). By induction on the reference graph depth, their rows correspond under a single injective finite partial map `φ_part` (consistent across overlapping closures because each mapping is determined by the two inputs' namings of the same abstract rows), extended on `M`'s own rows by `ν ∘ ν_W⁻¹`, fixing every name in `dom(φ_part) ∩ fixedNames`, and mapping no non-fixed name into `fixedNames` (since `FixedNamesUnrelocated` holds on both sides and relocated copies carry the `_leap_copy` component, which no name in `fixedNames` has).
   - **Lemma D′ (`renaming_of_partial`):** Because `Name \ fixedNames` is countably infinite and `dom(φ_part) \ fixedNames` and `ran(φ_part) \ fixedNames` are finite of equal cardinality, `φ_part` extends to a total injective `φ : Renaming` fixing `fixedNames`, with `RecStable φ e.rows` for every entry `e` of `M`: each recursor row of `M` and the type it is named from are rows of `M`, so both are in `dom(φ_part)`, and the reader keeps the recursor's last component under the relocated type (`decls.rs:338`). No condition is put on names of the shape `T.rec_k` that are not rows.
-  - Set `importRen ⟨k, i⟩ := φ` and set `new` to the writer's entries of `M` renamed by `φ` (preserving theorem proof terms, with `spelled := e.spelled` unchanged since `e.spelled ⊆ fixedNames`, `owner := some M.index`, `checked := true`, `imported := true`). By `SectionOf` and `Realized` at the same `σ`, their rows equal the rows `R` installed. By M1 (`cone_in_closure`), each entry's `cone e.spelled` lies in `M`'s closure, so the cone condition of M2 (`checks_rename`) and M3 (`rowsOf_rename`) holds; `RowsOf` and `Checks` follow from the writer's `KM.Inv k_W`. Step `importModule` preserves `KM.Inv` and `Rep`.
+  - Set `importRen ⟨k, i⟩ := φ` and set `new` to the writer's entries of `M` renamed by `φ` (preserving theorem proof terms, with `spelled := e.spelled` unchanged since `e.spelled ⊆ fixedNames`, `owner := some M.index`, `checked := true`, `imported := true`). By `SectionOf` and `Realized` at the same `σ`, their rows equal the rows `R` installed. By M1 (`cone_in_closure`), each entry's `cone e.spelled` lies in `M`'s closure, so the cone condition of M2 (`checks_rename`) and M3 (`rowsOf_rename`) holds; `RowsOf` and `Checks` follow from the writer's `KM.Inv k_W`, and `RefsInCone` for safe inductives transports from `k_W`'s `Inv.refsInCone` via `cone_rename_subset` instantiated at `rs := []` (since `cone e.spelled _ _ [] ⊆ cone e.spelled _ _ e.rows` and `e.spelled ⊆ fixedNames`). Step `importModule` preserves `KM.Inv` and `Rep`.
 - **Snapshot write / load (`I`) and `freeze` / `thaw` (`F`):** `writeBootstrap` records `CertSnapshot`; `loadBootstrapMapped{,Root}` looks up `W.snapshotSrc ⟨k, i⟩` and establishes `Rep s' k_W'` directly (carrying `KM.Inv k_W'`); `freeze`/`thaw` do the same in-process via `CertFrozen`.
 - **Projection to §1.6:** Identical to milestone 5 ([stateful-layer-end.md](stateful-layer-end.md) §§2.2–2.5), using `extendPred` at every settled entry (live or imported) and instantiating 1a's host-parametric `Checks` at `ν = Renaming.id` for clause 4 (note `e.spelled ⊆ spelledNames`, covered by `DepClosed`).
 

@@ -248,6 +248,16 @@ def K.FlushOK (k : K) : Prop :=
 /-- What a call returned, as far as the model is concerned. -/
 inductive Outcome | ok | err | answer (a : QueryAnswer)
 
+/-- Every constant referenced by a row of `rs` is a sibling row name, mentioned by `d`, in `sp`,
+or already named in `cone sp before d []`. Used on `declareNow` and `Inv` for safe inductive blocks
+so `Statement.DepClosed` (which closes over `d.mentions` and `spelledNames`) implies `Model.cone`
+closure for generated recursors; proved in M3 from engine-level `footprintClosed`
+(`Layered/Nbe/Sound/PreLemmas.lean:260`) plus block generation/restoration. -/
+def RefsInCone (sp : List Name) (before : List Entry) (d : Decl) (rs : List Row) : Prop :=
+  ∀ r ∈ rs, ∀ n ∈ r.refs,
+    n ∈ rs.map (·.name) ∨ n ∈ d.mentions ∨ n ∈ sp ∨
+    ∃ row ∈ cone sp before d [], row.name = n
+
 /-- `Step k c o k'`: the call `c` in state `k` may return with outcome `o`, leaving `k'`. A query that
 succeeds returns `answer a`; every other success is `ok`. -/
 inductive Step : K → Call → Outcome → K → Prop
@@ -256,6 +266,7 @@ inductive Step : K → Call → Outcome → K → Prop
   | declareIdentical : k.failed = false → Identical k.entries d → Step k (.declare d) .ok k
   | declareNow : k.failed = false → Immediate d → sp ⊆ spelledNames → RowsOf k.entries d rs →
       Checks sp k.entries d rs →
+      (∀ np types, d = .inductive np types → d.safe = true → RefsInCone sp k.entries d rs) →
       Step k (.declare d) .ok { k with entries := k.entries ++ [⟨d, rs, true, sp⟩] }
   | declareDeferred : k.failed = false → ¬ Immediate d → sp ⊆ spelledNames → RowsOf k.entries d rs →
       Step k (.declare d) .ok { k with entries := k.entries ++ [⟨d, rs, false, sp⟩] }
@@ -296,6 +307,9 @@ structure Inv (k : K) : Prop where
   rows : ∀ i e, k.entries[i]? = some e → RowsOf (k.entries.take i) e.decl e.rows
   checks : ∀ i e, k.entries[i]? = some e → e.checked = true → Checks e.spelled (k.entries.take i) e.decl e.rows
   spelled : ∀ i e, k.entries[i]? = some e → e.spelled ⊆ spelledNames
+  refsInCone : ∀ i e, k.entries[i]? = some e →
+    ∀ np types, e.decl = .inductive np types → e.decl.safe = true →
+      RefsInCone e.spelled (k.entries.take i) e.decl e.rows
   marks : k.marks.Pairwise (· ≥ ·) ∧ ∀ m ∈ k.marks, m ≤ k.entries.length
 
 /-- The checked prefix denotes a well-formed, supported environment. -/
