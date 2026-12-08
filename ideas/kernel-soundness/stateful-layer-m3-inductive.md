@@ -233,7 +233,16 @@ The reader's `inductive::add` with `BlockRecords::Export` is outside the call al
 | `genP`, `genSorts` | the locals `binder_locals`, `motive_infos` and `minor_premises` open in `recursor_declarations` (`:1338-1365`) |
 | `restored` | flat route: the generated declarations; nested route: the result of `restore_recursors` |
 
-That every row `containers` lists is a safe row of `logical k.entries` needs: a constant mentioned by an installed safe constructor is itself a safe installed row. To be pinned when the proof is written: whether `Rep` gives it (the dependency marks) or `Inv k` does (the earlier block's `RowsOf`); in the second case `declare_inductive_sim` takes `Inv k`, which milestone 5's induction carries.
+That every row `containers` lists is a safe row of `logical k.entries` needs a fact about rows installed by earlier calls: a constant or projection owner occurring in the type of an installed safe former or constructor is the name of an installed safe row. Nothing in `Rep` or `Inv` gives it as they stand: the dependency marks say only that a marked node's constants are declared (`DepClosed`, `L/Check/NdjsonDeps.lean:1299-1302`), and `Checks` of the earlier block speaks only where a host exists. So `RepRows` carries it as a clause:
+
+```lean
+/-- The types of installed safe formers and constructors mention only installed safe rows. -/
+def SafeBlockRefs (s : parse.Input) (rows : U32 → Option env.Decl) : Prop :=
+  ∀ n d, rows n = some d → d.unsafe_ = false → (isInductive d.kind ∨ isConstructor d.kind) →
+    ∀ m, MentionsName s.t d.ty m → ∃ d', rows m = some d' ∧ d'.unsafe_ = false ∧ d'.partial = false
+```
+
+It is kept by a block's own declare because S2 infers every former type and S4 (N5 on the nested route) every submitted constructor type in a safe checker, which refuses an unsafe or partial constant and an undeclared one; the block's own formers are safe rows at exit. It is kept by rollback because a row mentions only rows installed before it or in its own block. Every other call installs no former or constructor.
 
 ### 2.2 Stage by stage
 
