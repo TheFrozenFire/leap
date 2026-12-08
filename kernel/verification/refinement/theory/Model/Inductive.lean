@@ -9,8 +9,8 @@ public import Model.Host
 
 Data type `BlockDecl`, exposed freshness and renaming helpers (`BlockFresh`, `BlockDecl.rename`),
 and the encapsulated inductive-block boundary (`BlockRows`, `BlockCheckEv`, `extendBlock`,
-`extendBlock_rows`, plus the four exported `BlockRows` lemmas `fresh`, `reservedOK`,
-`not_quotient`, `rename`). In milestone 1a, `BlockRows` and `BlockCheckEv` are unexposed and
+`extendBlock_rows`, plus the exported `BlockRows` lemmas `fresh`, `reservedOK`,
+`not_quotient`, `rename`, `primary_mem`, `not_axiom`, `flagged_rows`, `row_name_shape`). In milestone 1a, `BlockRows` and `BlockCheckEv` are unexposed and
 uninhabited; milestone 1c replaces this file's bodies without changing `Model.Step`.
 -/
 
@@ -85,5 +85,37 @@ public theorem BlockRows.rename {sp : List Name} {before before' : List Entry}
     (_hfresh : BlockFresh (logical before') flagged' (rs.map (·.rename φ))) :
     BlockRows (logical before') flagged' (b.rename φ) (rs.map (·.rename φ)) :=
   False.elim hrows
+
+/-- Every block layout has nonempty `types` and installs rows for all submitted type-former and
+constructor names. -/
+public theorem BlockRows.primary_mem {rows₀ : List Row} {flagged : List Name} {b : BlockDecl}
+    {rs : List Row} (h : BlockRows rows₀ flagged b rs) :
+    b.types ≠ [] ∧
+    ∀ t ∈ b.types, t.sig.name ∈ rs.map (·.name) ∧ ∀ c ∈ t.ctors, c.sig.name ∈ rs.map (·.name) :=
+  False.elim h
+
+/-- No row installed by a block layout has `.axiom` kind. -/
+public theorem BlockRows.not_axiom {rows₀ : List Row} {flagged : List Name} {b : BlockDecl}
+    {rs : List Row} (h : BlockRows rows₀ flagged b rs) :
+    ∀ r ∈ rs, r.kind ≠ .axiom :=
+  False.elim h
+
+/-- If any submitted type or constructor in `b` is flagged unsafe, every row installed by the block
+layout is flagged (`unsafeFlag = true ∨ partialFlag = true`). -/
+public theorem BlockRows.flagged_rows {rows₀ : List Row} {flagged : List Name} {b : BlockDecl}
+    {rs : List Row} (h : BlockRows rows₀ flagged b rs)
+    (_hflag : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = false) :
+    ∀ r ∈ rs, r.unsafeFlag = true ∨ r.partialFlag = true :=
+  False.elim h
+
+/-- Every row installed by a block layout is named either after a submitted type former or
+constructor, or as `T.rec` / `T₀.rec_k` (`1 ≤ k`). -/
+public theorem BlockRows.row_name_shape {rows₀ : List Row} {flagged : List Name} {b : BlockDecl}
+    {rs : List Row} (h : BlockRows rows₀ flagged b rs) :
+    ∀ r ∈ rs,
+      (∃ t ∈ b.types, r.name = t.sig.name ∨ ∃ c ∈ t.ctors, r.name = c.sig.name) ∨
+      (∃ t ∈ b.types, r.name = .str t.sig.name "rec") ∨
+      (∃ t₀ k, b.types.head? = some t₀ ∧ 1 ≤ k ∧ r.name = .str t₀.sig.name s!"rec_{k}") :=
+  False.elim h
 
 end Model

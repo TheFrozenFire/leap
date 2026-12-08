@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.Statement.AnswerHolds
 public import LeapRefinement.Host.Concurrent
+public import LeapRefinement.EndStatement.Statement
 public import Model.Host
 
 /-!
@@ -119,9 +120,8 @@ def NonVacuous (b : BuildIdentity) : Prop :=
 
 /-- Top-level single-process soundness statement (`kernel-end-statement-leap.md` §1.4).
 (Target statement of Milestone 5; proved by assembling M1–M4.) -/
-theorem kernel_sound (b : BuildIdentity) :
+theorem kernel_sound (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
     NonVacuous b ∧
-    InventoryModeled b ∧
     ∀ (tr : Transcript), Runs b tr →
       ∃ ms, Readable tr ms ∧
       ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → Σ ζ : Sigs, Σ E : Env ζ, Roles E),

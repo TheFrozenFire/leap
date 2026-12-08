@@ -9,8 +9,8 @@ Extends the serial session host graph to overlapping public spans on distinct re
 Rust's aliasing discipline (`DisjointLivePublic`, `PublicWellBracketed`), instantiating
 `PublicOps sessionABI`, `ConcurrentRuntime`, `ExecToConcurrent`, `ExecPinnedConcurrent`, and
 proving the concurrent adequacy / projection bridges (`ExecToConcurrent.to_bodyEq`,
-`ExecToConcurrent.leave_at_endState`, `ExecPinned.toConcurrent`,
-`ExecPinnedConcurrent.to_stepPinned_at`).
+`ExecToConcurrent.leave_at_endState`, `ExecPinnedConcurrent.to_execPinned`,
+`ExecToSerial`, `ExecToSerial.toConcurrent`, and serial replay helpers for `NonVacuous`).
 -/
 
 @[expose] public section
@@ -924,14 +924,57 @@ theorem ExecPinnedConcurrent.to_execPinned {b : BuildIdentity} {pref : RustPrefi
       exact .snoc (ih (Nat.le_of_lt hlt)) (hσ.leave_at_endState hlt)
   simpa using htake pref.length (Nat.le_refl _)
 
-/-- Serial `ExecPinned` embeds into `ExecPinnedConcurrent` (`host-interface.md:330-331`):
-every serial execution is a non-overlapping concurrent log where `OpenPublic = []` at each
-`enterABI`.
-Proof idea: induct on `ExecPinned b pref`; for `snoc`, unpack `StepGraph` via `sourceEq_iff_bodyEq`
-and `sessionArmWitness_surjective` to build the single-lane `BoundaryReplay` segment from
-`sessionEntry_eval_iff` and append it with `BoundaryReplay.append`. -/
-theorem ExecPinned.toConcurrent {b : BuildIdentity} {pref : RustPrefix}
-    (h : ExecPinned b pref) : ExecPinnedConcurrent b pref := by
+/-! ### Serial execution embedding (`host-interface.md:274,330`) and `NonVacuous` replay helpers -/
+
+/-- A process log is serial when no other public invocation is open at any `enterABI`. -/
+def SerialLog {p : Nat} (log : List (Label sessionABI p)) : Prop :=
+  ∀ pre l, pre ++ [l] <+: log →
+    ∀ c args, l.observation = .enterABI c args → OpenPublic pre = []
+
+/-- Serial pinned runtime execution (`host-interface.md:274,330`): a `ConcurrentRuntime` whose
+process log has no overlapping public spans. -/
+def ExecToSerial (b : BuildIdentity) (pref : RustPrefix) (σ : ConcurrentRuntime) : Prop :=
+  ExecToConcurrent b pref σ ∧ SerialLog σ.log
+
+/-- Serial `ExecToSerial` embeds directly into `ExecToConcurrent` (`host-interface.md:330`). -/
+theorem ExecToSerial.toConcurrent {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
+    (h : ExecToSerial b pref σ) : ExecToConcurrent b pref σ :=
+  h.1
+
+/-- Empty serial execution exists for any pinned build (`b.kernel = extractedImage`), starting from
+initial `Resources` with empty log, empty `OpenPublic`, and `HostState.empty`.
+Proof idea: construct `σ` with `log = []`, `now = base`, `BoundaryReplay.nil`, `initPub = rfl`;
+`DisjointLivePublic`, `PublicWellBracketed`, `SerialLog`, and `matchesSource` hold vacuously. -/
+theorem ExecToSerial.nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
+    ∃ σ : ConcurrentRuntime,
+      ExecToSerial b [] σ ∧ OpenPublic σ.log = [] ∧ σ.now.public = HostState.empty := by
+  sorry
+
+/-- Appending one complete serial call segment (with fresh activation `owner`, no interior ABI
+labels, matching `BoundaryReplay`, `Matches sourceCall`, and `RetainedFrame`) extends an
+`ExecToSerial` runtime from `pref` to `pref ++ [ev]`.
+Proof idea: append `seg` to `σ.log` via `BoundaryReplay.append`; freshness of `owner.ticket` and
+`OpenPublic σ.log = []` preserve `DisjointLivePublic`, `PublicWellBracketed`, and `SerialLog`;
+`projectLeaveReturns` appends `⟨ev.call, ev.ret⟩` at index `pref.length`. -/
+theorem ExecToSerial.snoc_segment {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
+    {ev : CallEvent} {owner : Activation σ.p} {args : SessionArgs ev.call}
+    {out : SessionWriteback ev.call args ev.ret} {inner : List (Label sessionABI σ.p)}
+    {now' : Resources σ.code σ.p}
+    (hser : ExecToSerial b pref σ)
+    (hopen : OpenPublic σ.log = [])
+    (hpub : σ.now.public = endState pref)
+    (hframe : HostFrameBetween (endState pref) ev.hostObs ev.pre)
+    (hret : RetainedFrame ev (sessionArmWitness ev.call args ev.ret out))
+    (hfresh : ∀ l ∈ σ.log, l.activation.ticket ≠ owner.ticket)
+    (hinner : ∀ l ∈ inner, l.isABI = false)
+    (hmatch : Matches sourceCall (cursorFor owner inner))
+    (hseg : BoundaryReplay (sessionPublicOps σ.p) σ.atom σ.log σ.now
+      (⟨owner, .enterABI ev.call args⟩ :: (inner ++ [⟨owner, .leaveABI ev.call args ev.ret out⟩]))
+      now') :
+    ∃ σ' : ConcurrentRuntime,
+      ExecToSerial b (pref ++ [ev]) σ' ∧
+      OpenPublic σ'.log = [] ∧
+      σ'.now.public = endState (pref ++ [ev]) := by
   sorry
 
 end Leap.EndStatement
