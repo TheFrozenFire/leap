@@ -415,7 +415,7 @@ fn enter_in_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool
 
 fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool, branch: crate::meta::BranchState) -> R<EnteredMeta<'a>> {
     sync_context(rt, m)?;
-    let pending = super::postponed::read_state(rt, m.sref)?;
+    let (entry_postponed, pending) = super::postponed::read_state(rt, m.sref)?;
     let mctx = m.ctx;
     let mut zeta_set = rustc_hash::FxHashSet::default();
     if !mctx.zeta_delta_set().is_scalar() {
@@ -482,8 +482,9 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     let diagnostics = m.cctx.diag();
     let outer_diagnostics = std::mem::replace(&mut engine.opts_mut().diagnostics, diagnostics);
     let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
-    let smart_unfolding = engine.enter_smart_unfolding(super::options::smart_unfolding(m.cctx));
-    Ok(EnteredMeta { m, config: Some(config), pending, reduction,
+    let su = super::options::smart_unfolding_cached(rt, m.cctx);
+    let smart_unfolding = rt.elab().m.enter_smart_unfolding(su);
+    Ok(EnteredMeta { m, config: Some(config), pending, entry_postponed, reduction,
         outer_diagnostics, smart_unfolding, view, branch: Some(branch), records: None })
 }
 
@@ -551,6 +552,7 @@ pub(super) struct EnteredMeta<'a> {
     m: MetaRefs<'a>,
     config: Option<crate::core::MetaConfigSaved>,
     pending: Vec<crate::meta::Postponed>,
+    entry_postponed: Option<(Obj, Vec<crate::meta::Postponed>)>,
     reduction: Option<crate::meta::diagnostics::Reduction>,
     outer_diagnostics: bool,
     smart_unfolding: Option<Box<crate::meta::SmartUnfoldingSaved>>,
@@ -564,9 +566,9 @@ pub(super) struct EnteredMeta<'a> {
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
 fn enter_independent<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<EnteredMeta<'a>> {
     sync_context(rt, m)?;
-    let pending = super::postponed::read_state(rt, m.sref)?;
+    let (entry_postponed, pending) = super::postponed::read_state(rt, m.sref)?;
     let pending = rt.elab().m.replace_postponed_levels(pending);
-    Ok(EnteredMeta { m, config: None, pending, reduction: None,
+    Ok(EnteredMeta { m, config: None, pending, entry_postponed, reduction: None,
         outer_diagnostics: rt.elab().m.opts().diagnostics, smart_unfolding: None, view: None, branch: None, records: None })
 }
 
@@ -621,7 +623,7 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, old: EnteredMeta<'_>, publish: bool) ->
     let m = old.m;
     if let Some(outer) = old.branch { super::leave_caller(rt, outer); }
     let pending = rt.elab().m.replace_postponed_levels(old.pending);
-    let written = if publish { super::postponed::write_state(rt, m.sref, &pending, m.cctx, m.ctx) } else { Ok(()) };
+    let written = if publish { super::postponed::write_state(rt, m.sref, &pending, old.entry_postponed.as_ref(), m.cctx, m.ctx) } else { Ok(()) };
     let Some(config) = old.config else { return written };
     let engine = &mut rt.elab().m;
     engine.exit_smart_unfolding(old.smart_unfolding);
@@ -1177,6 +1179,18 @@ pub(super) fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, 
             let st = m.sref.get_owned();
             super::phm::id_value(st.borrow().mctx().decls(), id).map(|d| d.type_().to_owned())
         }
+        ExprView::Sort(v) => {
+            let u = v.u(rt)?.to_owned();
+            let succ = super::terms::constructors::mk_level_succ(rt, u)?;
+            Some(super::terms::constructors::mk_sort(rt, succ)?)
+        }
+        ExprView::Lit(v) => {
+            let name = match v.field0(rt)?.view() {
+                lean::LiteralView::NatVal(_) => Obj::<lean::Name>::of_str("Nat"),
+                lean::LiteralView::StrVal(_) => Obj::<lean::Name>::of_str("String"),
+            };
+            Some(super::terms::constructors::mk_const(rt, name, Obj::list_of(std::iter::empty()))?)
+        }
         _ => None,
     };
     if let Some(ty) = declared {
@@ -1208,6 +1222,9 @@ fn infer_const_type_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, us
         return lean_rt::calls::throw_unknown_const(rt, name.to_owned(), m.cctx, m.csref, Erased).map(Obj::rethrow);
     };
     if cv.level_params().iter().count() == us.iter().count() {
+        if let Some(hit) = super::terms::core_type_cache(rt, cv, us, m.csref)? {
+            return Ok(hit);
+        }
         return lean_rt::calls::core_type_inst(rt, cv.to_owned(), us.to_owned(), m.csref, Erased);
     }
     lean_rt::calls::throw_incorrect_levels(rt, name.to_owned(), us.to_owned(), m.ctx, m.sref, m.cctx, m.csref, Erased).map(Obj::rethrow)

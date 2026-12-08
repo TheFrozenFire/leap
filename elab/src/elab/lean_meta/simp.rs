@@ -1370,7 +1370,7 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
     super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
     let postponed = rt.elab().m.postponed_levels().to_vec();
     let ms = e.ms_ref.borrow();
-    super::postponed::write_state(rt, ms, &postponed, e.core_ctx.borrow(), e.meta_ctx.borrow())?;
+    super::postponed::write_state(rt, ms, &postponed, None, e.core_ctx.borrow(), e.meta_ctx.borrow())?;
     let (mctx, checkpoint) = state::run_callback_context(rt, e.id(), &roots)?;
     ms.modify(rt, |st| {
         let mut st = st.into_mut();
@@ -1411,7 +1411,7 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
     rt.elab().m.set_lctx(c);
     state::run_callback_left(rt, e.id(), checkpoint, result.is_ok());
     let (r, t1, t2) = result?;
-    let postponed = super::postponed::read_state(rt, ms)?;
+    let (_, postponed) = super::postponed::read_state(rt, ms)?;
     rt.elab().m.replace_postponed_levels(postponed);
     let cb = &mut rt.host.simp_counts.callbacks;
     cb.0 += 1;

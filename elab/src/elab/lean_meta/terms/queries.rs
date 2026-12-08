@@ -318,7 +318,7 @@ lean_rt::prim! {
 
 /// `Core.instantiateTypeLevelParams c us` from the Core state's cache: the cached type when its levels are `us`, else
 /// Lean's code, which instantiates the type and caches it.
-fn core_type_cache<C: Core>(rt: &mut Rt<H<C>>, info: Ref<lean::ConstantVal>, us: Ref<List<lean::Level>>, state: Ref<StRef<lean::CoreState>>) -> R<Option<Obj<IoResult<lean::Expr>>>> {
+pub(in super::super) fn core_type_cache<C: Core>(rt: &mut Rt<H<C>>, info: Ref<lean::ConstantVal>, us: Ref<List<lean::Level>>, state: Ref<StRef<lean::CoreState>>) -> R<Option<Obj<IoResult<lean::Expr>>>> {
     let name = info.name();
     let map = state.get(rt).cache().inst_level_type().to_owned();
     let found = super::super::phm::phm_find(map.borrow(), name.hash(), |other| Ok::<_, lean_rt::interp::Trap>(name.eq(other)))?;

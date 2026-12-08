@@ -172,18 +172,33 @@ fn has_mvar<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<bool> {
 
 /// `Expr.bvar i`.
 pub fn mk_bvar<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Obj<lean::Expr>> {
+    if i < (1 << 20) - 1 {
+        let data = (lean_rt::name::mix_hash(7, i as u64) as u32 as u64) | (((i as u64) + 1) << 44);
+        return Ok(Obj::<lean::Expr>::bvar_impl(data, Obj::small(i)));
+    }
     calls::expr_bvar(rt, Obj::small(i))
 }
 /// `Expr.mdata d e`.
-fn mk_mdata<C: Core>(rt: &mut Rt<H<C>>, d: Obj<lean::KVMap>, e: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
-    calls::expr_mdata(rt, d, e)
+pub(super) fn mk_mdata<C: Core>(rt: &mut Rt<H<C>>, d: Obj<lean::KVMap>, e: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
+    let ed = expr_data(rt, e.borrow())?;
+    let depth = ((ed >> 32) & 255) + 1;
+    let hash = lean_rt::name::mix_hash(depth, ed as u32 as u64) as u32 as u64;
+    let data = hash | (depth.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff));
+    Ok(Obj::<lean::Expr>::mdata_impl(data, d, e))
 }
 /// `Expr.proj s i e`.
-fn mk_proj<C: Core>(rt: &mut Rt<H<C>>, s: Obj<lean::Name>, i: Obj<Nat>, e: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
+pub(super) fn mk_proj<C: Core>(rt: &mut Rt<H<C>>, s: Obj<lean::Name>, i: Obj<Nat>, e: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
+    if let Some(idx) = i.borrow().to_machine::<u64>() {
+        let ed = expr_data(rt, e.borrow())?;
+        let depth = ((ed >> 32) & 255) + 1;
+        let hash = lean_rt::name::mix_hash(depth, lean_rt::name::mix_hash(s.borrow().hash(), lean_rt::name::mix_hash(idx, ed as u32 as u64))) as u32 as u64;
+        let data = hash | (depth.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff));
+        return Ok(Obj::<lean::Expr>::proj_impl(data, s, i, e));
+    }
     calls::expr_proj(rt, s, i, e)
 }
 use constructors::{mk_app, mk_binding, mk_let, mk_mvar};
-pub(super) use queries::expr_eq;
+pub(super) use queries::{core_type_cache, expr_eq};
 
 /// `EST.Out.ok v`.
 fn io_ok<T>(v: Obj<T>) -> Obj<lean_rt::view::IoResult<T>> {
