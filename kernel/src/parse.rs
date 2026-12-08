@@ -261,11 +261,16 @@ struct StreamMemo {
     /// Flat per-expression universe-parameter mask id during monotonic whole-stream import.
     param_ok: Vec<u8>,
     /// Packed 1-bit-per-node dependency-checked bitset. Bit `e` is set only when every
-    /// `Const` and `Proj` typeName under node `e` was installed in the environment when its
-    /// leaves were imported, and no `Nat` or `Str` literal appears under `e`. Because
+    /// `Const` and `Proj` typeName under node `e` is installed in the environment and every
+    /// `Nat` or `Str` literal under `e` has passed its literal-support check. Because
     /// declarations are only removed on rollback (which rewinds nodes and clears this table)
-    /// or temporarily inside one nested-inductive block (where nothing is imported), a set bit
-    /// remains valid until `clear_dependencies`, `Input::rollback`, or exit from `read_inner`.
+    /// or temporarily inside one nested-inductive block (while which nothing is imported and
+    /// `check_dependencies` is not called), a set bit remains valid until `clear_dependencies`,
+    /// `Input::rollback`, or exit from `read_inner`. Bits are set only by the fast import of
+    /// an expression line or by `check_dependencies_monotonic` (whose roots are record or
+    /// environment expressions below every rewind point, as enforced by `check_kept_handles`),
+    /// and every rewind during a read removes only scratch nodes made since the start of one
+    /// declaration record, so no index with a set bit is reused.
     deps_ok: Vec<u64>,
 }
 
@@ -277,27 +282,46 @@ impl StreamMemo {
             .get(idx >> 6)
             .is_some_and(|&w| (w & (1u64 << (idx & 63))) != 0)
     }
+    #[cold]
+    #[inline(never)]
+    fn grow_deps_ok(&mut self, word: usize) {
+        self.deps_ok.resize((word + 1).max(self.deps_ok.len() * 2).max(64), 0);
+    }
     #[inline(always)]
     fn set_deps_ok(&mut self, e: Expr) {
         let idx = e as usize;
         let word = idx >> 6;
         if word >= self.deps_ok.len() {
-            self.deps_ok.resize(word + 1, 0);
+            self.grow_deps_ok(word);
         }
         self.deps_ok[word] |= 1u64 << (idx & 63);
     }
     #[inline(always)]
+    fn test_and_set_deps_ok(&mut self, e: Expr) -> bool {
+        let idx = e as usize;
+        let word = idx >> 6;
+        if word >= self.deps_ok.len() {
+            self.grow_deps_ok(word);
+        }
+        let mask = 1u64 << (idx & 63);
+        let slot = &mut self.deps_ok[word];
+        let was = (*slot & mask) != 0;
+        *slot |= mask;
+        was
+    }
+    #[inline(always)]
     fn propagate_pair(&mut self, e: Expr, a: Expr, b: Expr) {
+        let ie = e as usize;
+        let we = ie >> 6;
+        if we >= self.deps_ok.len() {
+            self.grow_deps_ok(we);
+        }
+        let slice = &mut self.deps_ok[..=we];
         let ia = a as usize;
         let ib = b as usize;
-        let wa = self.deps_ok.get(ia >> 6).copied().unwrap_or(0);
-        if (wa & (1u64 << (ia & 63))) == 0 {
-            return;
-        }
-        let wb = self.deps_ok.get(ib >> 6).copied().unwrap_or(0);
-        if (wb & (1u64 << (ib & 63))) != 0 {
-            self.set_deps_ok(e);
-        }
+        debug_assert!(ia < ie && ib < ie);
+        let bit = ((slice[ia >> 6] >> (ia & 63)) & (slice[ib >> 6] >> (ib & 63)) & 1) << (ie & 63);
+        slice[we] |= bit;
     }
 }
 
@@ -2003,8 +2027,11 @@ impl Input {
     }
     /// Check that every constant `e` mentions is declared in the current view.
     pub(crate) fn check_dependencies(&mut self, e: Expr) -> Result<()> {
-        if self.recording_deps && self.stream_memo.deps_ok(e) {
-            return Ok(());
+        if self.recording_deps {
+            if self.stream_memo.deps_ok(e) {
+                return Ok(());
+            }
+            return self.check_dependencies_monotonic(e);
         }
         self.dependencies.cover(self.t.nodes.len());
         // An expression is marked when it is first reached: a missing
@@ -2019,50 +2046,90 @@ impl Input {
         self.dep_todo = todo;
         result
     }
+    /// Monotonic-stream dependency walk backed by `stream_memo.deps_ok` rather than `NodeMemo`.
+    /// Setting bits on validated subtrees lets later expressions built on forward-declared
+    /// constants (such as inductive types) propagate `deps_ok` during fast import; on any error
+    /// the bitset is cleared so no speculatively marked node survives.
+    fn check_dependencies_monotonic(&mut self, root: Expr) -> Result<()> {
+        let mut todo = std::mem::take(&mut self.dep_todo);
+        todo.clear();
+        self.stream_memo.set_deps_ok(root);
+        todo.push(root);
+        let res = (|| -> Result<()> {
+            while let Some(e) = todo.pop() {
+                match self.t.nodes[e as usize] {
+                    Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
+                        if !self.stream_memo.test_and_set_deps_ok(a) {
+                            todo.push(a);
+                        }
+                        if !self.stream_memo.test_and_set_deps_ok(b) {
+                            todo.push(b);
+                        }
+                    }
+                    Node::Let(a, b, c) => {
+                        if !self.stream_memo.test_and_set_deps_ok(a) {
+                            todo.push(a);
+                        }
+                        if !self.stream_memo.test_and_set_deps_ok(b) {
+                            todo.push(b);
+                        }
+                        if !self.stream_memo.test_and_set_deps_ok(c) {
+                            todo.push(c);
+                        }
+                    }
+                    Node::Proj(n, _, a) => {
+                        if !self.stream_memo.test_and_set_deps_ok(a) {
+                            todo.push(a);
+                        }
+                        self.get_dependency(n)?;
+                    }
+                    Node::Const(n, _) => {
+                        self.get_dependency(n)?;
+                    }
+                    Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
+                    Node::Str(_) => self.string_literal_support()?,
+                    _ => {}
+                }
+            }
+            Ok(())
+        })();
+        if res.is_err() {
+            self.stream_memo.deps_ok.clear();
+        }
+        self.dep_todo = todo;
+        res
+    }
     /// `check_dependencies` on its worklist `todo`.
     fn check_dependencies_loop(&mut self, todo: &mut Vec<Expr>) -> Result<()> {
-        let monotonic = self.recording_deps;
         while let Some(e) = todo.pop() {
             let transactional = self.transaction.is_some();
             match self.t.nodes[e as usize] {
                 Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
-                    if !(monotonic && self.stream_memo.deps_ok(a))
-                        && !self.dependencies.replace(a as usize, true)
-                    {
+                    if !self.dependencies.replace(a as usize, true) {
                         if transactional { self.dependency_undo.push(a as usize); }
                         todo.push(a);
                     }
-                    if !(monotonic && self.stream_memo.deps_ok(b))
-                        && !self.dependencies.replace(b as usize, true)
-                    {
+                    if !self.dependencies.replace(b as usize, true) {
                         if transactional { self.dependency_undo.push(b as usize); }
                         todo.push(b);
                     }
                 }
                 Node::Let(a, b, c) => {
-                    if !(monotonic && self.stream_memo.deps_ok(a))
-                        && !self.dependencies.replace(a as usize, true)
-                    {
+                    if !self.dependencies.replace(a as usize, true) {
                         if transactional { self.dependency_undo.push(a as usize); }
                         todo.push(a);
                     }
-                    if !(monotonic && self.stream_memo.deps_ok(b))
-                        && !self.dependencies.replace(b as usize, true)
-                    {
+                    if !self.dependencies.replace(b as usize, true) {
                         if transactional { self.dependency_undo.push(b as usize); }
                         todo.push(b);
                     }
-                    if !(monotonic && self.stream_memo.deps_ok(c))
-                        && !self.dependencies.replace(c as usize, true)
-                    {
+                    if !self.dependencies.replace(c as usize, true) {
                         if transactional { self.dependency_undo.push(c as usize); }
                         todo.push(c);
                     }
                 }
                 Node::Proj(n, _, a) => {
-                    if !(monotonic && self.stream_memo.deps_ok(a))
-                        && !self.dependencies.replace(a as usize, true)
-                    {
+                    if !self.dependencies.replace(a as usize, true) {
                         if transactional { self.dependency_undo.push(a as usize); }
                         todo.push(a);
                     }
@@ -4852,6 +4919,18 @@ mod tests {
         let p_src = flat.iter().position(|&i| input.jobs[i].decl.name == dep_src).unwrap();
         let p_use = flat.iter().position(|&i| input.jobs[i].decl.name == dep_use).unwrap();
         assert!(p_src < p_use);
+
+        // 7. A failing monotonic check_dependencies clears deps_ok so no speculatively marked
+        // parent node survives and a repeated check still rejects the missing dependency.
+        let mut mono = input_with(1);
+        let missing = mono.env.name("Uninstalled");
+        let missing_const = mono.t.constant(missing, &[]);
+        let sort0 = mono.t.node(Node::Sort(0));
+        let bad_pi = mono.t.node(Node::Pi(sort0, missing_const));
+        mono.recording_deps = true;
+        assert!(mono.check_dependencies(bad_pi).is_err());
+        assert!(!mono.stream_memo.deps_ok(bad_pi));
+        assert!(mono.check_dependencies(bad_pi).is_err());
     }
 
     #[test]
