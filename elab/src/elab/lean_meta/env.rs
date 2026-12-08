@@ -6146,12 +6146,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
     // imported entries via `getModuleEntries` as stock does. Only `classExtension` and `Match.Extension` fold
     // imported entries into their state in `addImportedFn`.
     let source_map = if super::file_build() {
-        matches!(
-            name.as_str(),
-            "Lean.classExtension"
-                | "Lean.Meta.Match.Extension.extension"
-                | "_private.Lean.Namespace.0.Lean.namespacesExt"
-        )
+        matches!(name.as_str(), "Lean.classExtension" | "Lean.Meta.Match.Extension.extension")
     } else {
         replay_map
     };

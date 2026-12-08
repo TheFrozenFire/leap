@@ -1532,6 +1532,8 @@ pub struct TermCompactor {
     exprs: FxHashMap<Expr, Obj>,
     levels: FxHashMap<Level, Obj>,
     level_lists: FxHashMap<crate::level::Levels, (Obj, u64, u64)>,
+    level_stack: Vec<(Level, bool)>,
+    expr_stack: Vec<(Expr, bool)>,
 }
 
 impl TermCompactor {
@@ -1568,7 +1570,9 @@ impl TermCompactor {
         if let Some(cached) = self.levels.get(&root) {
             return Ok(cached.clone());
         }
-        let mut stack = vec![(root, false)];
+        let mut stack = std::mem::take(&mut self.level_stack);
+        stack.clear();
+        stack.push((root, false));
         while let Some((x, ready)) = stack.pop() {
             if x == crate::level::LevelStore::ZERO || self.levels.contains_key(&x) {
                 continue;
@@ -1633,6 +1637,7 @@ impl TermCompactor {
             };
             self.levels.insert(x, obj);
         }
+        self.level_stack = stack;
         Ok(self.levels[&root].clone())
     }
 
@@ -1665,7 +1670,9 @@ impl TermCompactor {
         if let Some(cached) = self.exprs.get(&root) {
             return Ok(cached.clone());
         }
-        let mut stack = vec![(root, false)];
+        let mut stack = std::mem::take(&mut self.expr_stack);
+        stack.clear();
+        stack.push((root, false));
         while let Some((x, ready)) = stack.pop() {
             if self.exprs.contains_key(&x) {
                 continue;
@@ -1814,6 +1821,7 @@ impl TermCompactor {
             };
             self.exprs.insert(x, obj);
         }
+        self.expr_stack = stack;
         Ok(self.exprs[&root].clone())
     }
 }

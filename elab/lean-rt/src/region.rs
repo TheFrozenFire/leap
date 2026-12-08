@@ -501,7 +501,7 @@ impl Compactor {
         let mut replaced: rustc_hash::FxHashMap<usize, (O, crate::obj::Obj)> = rustc_hash::FxHashMap::default();
         let mut ref_values: rustc_hash::FxHashMap<usize, (O, crate::obj::Obj)> = rustc_hash::FxHashMap::default();
         // Offset and padded byte length of each unique object written to `out`, keyed by content hash.
-        let mut shared: hashbrown::HashTable<(u32, u32)> = hashbrown::HashTable::with_capacity(256);
+        let mut shared: hashbrown::HashTable<(u64, u32, u32)> = hashbrown::HashTable::with_capacity(256);
         let mut out = Vec::with_capacity(4096);
         out.resize(HEADER + 8, 0);
         let mut has_closures = false;
@@ -784,16 +784,16 @@ impl Compactor {
                 let key = hash_words(&out[off..off + padded]);
                 match shared.entry(
                     key,
-                    |&(c, len)| len == blen && out[c as usize..(c + len) as usize] == out[off..off + padded],
-                    |&(c, len)| hash_words(&out[c as usize..(c + len) as usize]),
+                    |&(h, c, len)| h == key && len == blen && out[c as usize..(c + len) as usize] == out[off..off + padded],
+                    |&(h, _, _)| h,
                 ) {
                     hashbrown::hash_table::Entry::Occupied(e) => {
-                        let same = e.get().0 as usize;
+                        let same = e.get().1 as usize;
                         out.truncate(off);
                         self.at.insert(o as usize, part_base + same);
                     }
                     hashbrown::hash_table::Entry::Vacant(e) => {
-                        e.insert((off32, blen));
+                        e.insert((key, off32, blen));
                         self.at.insert(o as usize, part_base + off);
                     }
                 }

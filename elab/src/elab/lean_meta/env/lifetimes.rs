@@ -129,7 +129,6 @@ pub(in crate::elab::lean_meta) const WARMED_BUILD_EXTENSIONS: &[&str] = &[
 const WARMED_SOURCE_MAP_EXTENSIONS: &[&str] = &[
     "Lean.classExtension",
     "Lean.Meta.Match.Extension.extension",
-    "_private.Lean.Namespace.0.Lean.namespacesExt",
 ];
 
 pub(in crate::elab::lean_meta) const WARMED_SCOPED_EXTENSIONS: &[&str] = &[
