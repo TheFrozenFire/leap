@@ -2400,6 +2400,7 @@ impl<H: Host> Rt<H> {
                             && let Entry::Ir(q) = entry_of!(g)
                         {
                             if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
+                            let co = obj_at!(c);
                             let nfp = if tail {
                                 // The argument variables overlap the caller's replacement frame.
                                 // SAFETY: `sl!(a, n)` indices lie in `fp`; `nfp` has room for `arity == fixed + n` arguments.
@@ -2412,7 +2413,7 @@ impl<H: Host> Rt<H> {
                             } else { self.stack.frame(q, RET)? };
                             // SAFETY: `nfp` has room for `fixed` captured arguments at `0..fixed`.
                             let cap_dst = unsafe { std::slice::from_raw_parts_mut(nfp, fixed) };
-                            obj_at!(c).take_closure_captures(cap_dst);
+                            co.take_closure_captures(cap_dst);
                             if !tail {
                                 // SAFETY: `nfp.add(fixed)` has room for `n` new arguments; `sl!(a, n)` indices lie in `fp`.
                                 unsafe { copy_args(nfp.add(fixed), fp, sl!(a, n)); }
@@ -5214,6 +5215,63 @@ mod tests {
         assert_eq!(rt.call(f, &[99]).unwrap(), 99);
         assert_eq!(rt.host.resolved, 1);
         assert!(rt.fns[f as usize].head.is_some());
+    }
+
+    #[test]
+    fn tail_apply_closure_survives_frame_overwrite() {
+        struct DummyHost;
+        impl Host for DummyHost {
+            fn can_hold_local_handles(&self) -> bool { false }
+            fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
+            fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { unreachable!() }
+            fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
+        }
+        let mut rt = Rt::new(DummyHost);
+        // Target IR function: `target(a, b) = b` (2 object parameters, arity 2).
+        let target_name = Obj::<crate::views::Name>::of_str("Test.tailApTarget").persist();
+        let target = rt.fun_id_of(target_name);
+        rt.fns[target as usize].head = Some(DeclHead::new(
+            target_name,
+            vec![Param { x: 0, borrow: false, ty: Ty::Obj }, Param { x: 1, borrow: false, ty: Ty::Obj }],
+            Ty::Obj,
+            None,
+        ).into());
+        let target_code = Code {
+            params: vec![0, 1],
+            nvars: 2,
+            body: Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(1))) },
+            jps: vec![],
+        };
+        let target_prog = Box::leak(Box::new(flatten(target, target_code, &|_| None)));
+        rt.fns[target as usize].code = Some(target_prog);
+        rt.entry[target as usize] = Entry::Ir(target_prog);
+
+        // Caller IR function: `caller(x, c) = c x` (closure `c` lives in slot 1, which `target`'s 2nd arg overwrites).
+        let caller_name = Obj::<crate::views::Name>::of_str("Test.tailApCaller").persist();
+        let caller = rt.fun_id_of(caller_name);
+        rt.fns[caller as usize].head = Some(DeclHead::new(
+            caller_name,
+            vec![Param { x: 0, borrow: false, ty: Ty::Obj }, Param { x: 1, borrow: false, ty: Ty::Obj }],
+            Ty::Obj,
+            None,
+        ).into());
+        let caller_code = Code {
+            params: vec![0, 1],
+            nvars: 3,
+            body: Block {
+                instrs: vec![Instr::VDecl(2, Ty::Obj, Expr::Ap(1, vec![Arg::Var(0)]))],
+                term: Box::new(Term::Ret(Arg::Var(2))),
+            },
+            jps: vec![],
+        };
+        let caller_prog = Box::leak(Box::new(flatten(caller, caller_code, &|_| None)));
+        rt.fns[caller as usize].code = Some(caller_prog);
+        rt.entry[caller as usize] = Entry::Ir(caller_prog);
+
+        let closure = Obj::closure_of(target, 2, vec![Obj::from_scalar(11)]);
+        let arg = Obj::from_scalar(42);
+        let out = rt.call(caller, &[arg.into_raw() as u64, closure.into_raw() as u64]).unwrap();
+        assert_eq!(out, Obj::from_scalar(42).into_raw() as u64);
     }
 
 }
