@@ -33,17 +33,15 @@ impl<'a, C: Container> Ref<'a, C> {
     #[inline(always)]
     pub fn is_marked_linear(self) -> bool {
         checked(self.erase(), C::KIND);
-        // SAFETY: the value is a heap object of `C`'s kind, whose `other` header byte holds the mark.
-        unsafe { is_marked_linear(std::ptr::with_exposed_provenance_mut(self.addr())) }
+        self.erase().linear_mark_set()
     }
 }
 
 impl<C: Container> Obj<C> {
     /// `markLinear`: the value, exclusive, marked linear.
     pub fn mark_linear(self) -> Self {
-        let r = C::unshared(self);
-        // SAFETY: `r` is exclusive and of `C`'s kind, whose `other` header byte holds the mark.
-        unsafe { set_linear_mark(std::ptr::with_exposed_provenance_mut(r.borrow().addr())) };
+        let mut r = C::unshared(self);
+        r.set_linear_mark_exclusive();
         r
     }
     /// `propagateMark`: the value, marked linear when `src` is.

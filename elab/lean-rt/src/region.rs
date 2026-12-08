@@ -789,7 +789,7 @@ impl Compactor {
                         }
                     }
                     SCALAR_ARRAY => {
-                        header(&mut b, 0, other(o));
+                        header(&mut b, 0, (*o).other);
                         let n = array_size(o);
                         let bytes = sarray_elem(o) * n;
                         put(&mut b, 8, n as u64);

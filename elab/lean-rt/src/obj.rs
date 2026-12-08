@@ -115,10 +115,6 @@ pub fn check_live(o: O, what: &str) {
     #[cfg(not(feature = "rc-check"))]
     let _ = (o, what);
 }
-#[inline(always)]
-pub unsafe fn other(o: O) -> u8 {
-    unsafe { (*o).other }
-}
 /// The top bit of `m_other` on an array, scalar array or string: the linearity mark `markLinear` sets. Every copy of
 /// a marked value is marked; copying a shared marked value is an error under `LEAN_ABORT_ON_NONLINEAR`.
 pub const LINEAR_MARK: u8 = 0x80;
@@ -126,17 +122,12 @@ pub const LINEAR_MARK: u8 = 0x80;
 pub unsafe fn is_marked_linear(o: O) -> bool {
     unsafe { (*o).other & LINEAR_MARK != 0 }
 }
-/// Mark `o`, which must be exclusive, linear.
-#[inline(always)]
-pub unsafe fn set_linear_mark(o: O) {
-    unsafe { (*o).other |= LINEAR_MARK }
-}
 /// Give `copy`, a fresh copy of `src`, `src`'s linearity mark.
 #[inline(always)]
 pub unsafe fn carry_linear_mark(src: O, copy: O) {
     unsafe {
         if is_marked_linear(src) {
-            set_linear_mark(copy);
+            (*copy).other |= LINEAR_MARK;
         }
     }
 }
@@ -230,14 +221,33 @@ impl Free {
 
 thread_local! {
     static FREE: std::cell::UnsafeCell<Free> = const { std::cell::UnsafeCell::new(Free::new()) };
+    #[cfg(debug_assertions)]
+    static FREE_IN_USE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Borrow this thread's small-object allocator state without reentering it (checked in debug builds).
+#[inline(always)]
+fn with_free<T>(k: impl FnOnce(&mut Free) -> T) -> T {
+    #[cfg(debug_assertions)]
+    struct Guard;
+    #[cfg(debug_assertions)]
+    impl Drop for Guard {
+        fn drop(&mut self) { FREE_IN_USE.set(false); }
+    }
+    #[cfg(debug_assertions)]
+    let _guard = {
+        assert!(!FREE_IN_USE.replace(true), "reentrant access to thread-local small-object allocator");
+        Guard
+    };
+    // SAFETY: `FREE` is thread-local and never reentered (checked by `FREE_IN_USE` in debug builds).
+    FREE.with(|cell| k(unsafe { &mut *cell.get() }))
 }
 
 /// In a forked process: this thread's small objects come from chunks of its own. The inherited chunks, their free cells
 /// and the current chunk's unused rest are left as they are, shared with the processes forked alike: allocating into
 /// them, or counting their cells to release empty ones, would write their pages and so copy them.
 pub fn after_fork() {
-    FREE.with(|f| unsafe {
-        let f = &mut *f.get();
+    with_free(|f| {
         f.heads = [ptr::null_mut(); SMALL / 8 + 1];
         f.next = ptr::null_mut();
         f.end = ptr::null_mut();
@@ -314,12 +324,11 @@ pub fn census_small_objects() -> (rustc_hash::FxHashMap<CensusShape, (usize, usi
 }
 
 /// Bytes reserved by this thread's small-object allocator.
-pub fn small_object_reserved() -> usize { FREE.with(|f| unsafe { let f = &*f.get(); f.reserved + f.permanent.reserved }) }
+pub fn small_object_reserved() -> usize { with_free(|f| f.reserved + f.permanent.reserved) }
 
 /// Reserved bytes and live bytes, excluding free-list cells and unused chunk tails. Scans the free lists.
 pub fn small_object_memory() -> (usize, usize) {
-    FREE.with(|f| unsafe {
-        let f = &*f.get();
+    with_free(|f| unsafe {
         let chunk_size = CHUNK_LAYOUT.load(Ordering::Relaxed) & !1;
         let mut unused = f.tails + (f.end as usize - f.next as usize) + f.chunks.len() * CHUNK_HEADER;
         for (class, &head) in f.heads.iter().enumerate() {
@@ -337,8 +346,7 @@ pub fn small_object_memory() -> (usize, usize) {
 /// Return completely empty small-object chunks at a declaration boundary. Geometric scan intervals bound
 /// the free-list traversal when live objects occupy most chunks. Allocation and release keep their fast paths.
 pub fn release_unused_small_objects() -> usize {
-    FREE.with(|f| unsafe {
-        let f = &mut *f.get();
+    with_free(|f| {
         if f.reserved < f.reclaim_at { return 0; }
         let released = release_empty_chunks(f);
         f.reclaim_at = (f.reserved * 2).max(64 << 20);
@@ -409,10 +417,7 @@ fn release_empty_chunks(f: &mut Free) -> usize {
 /// `heads[c]` lists the free cells of `8c` bytes, up to [`SMALL_BYTES`]. Inline allocation pops a cell and counts a
 /// heartbeat, as `alloc_ctor` does (a constructor object is counted), and calls `alloc_ctor` when the list is empty.
 pub fn small_lists() -> (*mut *mut u8, *mut u64) {
-    FREE.with(|f| unsafe {
-        let f = &mut *f.get();
-        (f.heads.as_mut_ptr(), &mut f.beats as *mut u64)
-    })
+    with_free(|f| (f.heads.as_mut_ptr(), &mut f.beats as *mut u64))
 }
 
 /// The largest cell size of the small-object free lists.
@@ -428,16 +433,16 @@ pub fn count_object() {
 
 /// This thread's heartbeat count (`IO.getNumHeartbeats`).
 pub fn heartbeats() -> u64 {
-    FREE.with(|f| unsafe { (*f.get()).beats })
+    with_free(|f| f.beats)
 }
 /// Count `n` more heartbeats: the host's allocations Lean's would make.
 #[inline(always)]
 pub fn add_heartbeats(n: u64) {
-    FREE.with(|f| unsafe { (*f.get()).beats += n })
+    with_free(|f| f.beats += n)
 }
 /// `IO.setNumHeartbeats`.
 pub fn set_heartbeats(n: u64) {
-    FREE.with(|f| unsafe { (*f.get()).beats = n })
+    with_free(|f| f.beats = n)
 }
 
 /// Under `heap-check`: the integrity of the small-object free lists. A free cell of `8 * class` bytes, `class` at least 2,
@@ -2116,7 +2121,7 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
             if count <= 0 {
                 if observe_tasks {
                     match tag(o) {
-                        TASK => mark_task_result(o, &mut todo, &mut seen_tasks),
+                        TASK => mark_task_result(Ref(o, std::marker::PhantomData), &mut todo, &mut seen_tasks),
                         PROMISE => todo.push(*cell_val(o)),
                         _ => {}
                     }
@@ -2582,9 +2587,9 @@ mod tests {
                 drop(ordinary_num);
                 saved.push(cached_num);
             }
-            let released = FREE.with(|f| unsafe { release_empty_chunks(&mut *f.get()) });
+            let released = with_free(release_empty_chunks);
             assert!(released > 0);
-            assert_eq!(FREE.with(|f| unsafe { (*f.get()).reserved }), 0);
+            assert_eq!(with_free(|f| f.reserved), 0);
             let (reserved, live) = small_object_memory();
             assert!(reserved >= live && live > 8192 * 32);
             for (i, cached) in saved.into_iter().enumerate() {
@@ -2638,10 +2643,10 @@ mod tests {
                 let o = make(i);
                 if i % 7 == 0 { kept.push(o); }
             }
-            if round == 1 { FREE.with(|f| unsafe { release_empty_chunks(&mut *f.get()) }); }
+            if round == 1 { with_free(release_empty_chunks); }
         }
         drop(kept);
-        FREE.with(|f| unsafe { release_empty_chunks(&mut *f.get()) });
+        with_free(release_empty_chunks);
         for i in 0..20_000 { drop(make(i)); }
     }
 
@@ -3073,12 +3078,29 @@ impl<'a> Ref<'a> {
             if *p.add(12).cast::<i32>() == 0 { 0 } else { *p.add(24).cast::<u64>() }
         }
     }
+    /// Whether this container (`ARRAY`, `SCALAR_ARRAY`, or `STRING`) has its linearity mark set.
+    #[inline(always)]
+    pub(crate) fn linear_mark_set(self) -> bool {
+        assert!(matches!(self.heap_tag(), Some(ARRAY | SCALAR_ARRAY | STRING)), "a container");
+        // SAFETY: `self` is a live container whose `other` header byte holds `LINEAR_MARK`.
+        unsafe { is_marked_linear(self.0) }
+    }
     /// A closure's `(fun_id, arity, fixed)` if this value is a closure.
     #[inline(always)]
     pub fn closure_info(self) -> Option<(u32, usize, usize)> {
         if self.heap_tag() != Some(CLOSURE) { return None; }
         // SAFETY: a closure's header.
         unsafe { Some((closure_fun(self.0) as u32, closure_arity(self.0), closure_fixed(self.0))) }
+    }
+}
+
+impl<T> Obj<T> {
+    /// Set the linearity mark on an exclusive container (`ARRAY`, `SCALAR_ARRAY`, or `STRING`).
+    #[inline(always)]
+    pub(crate) fn set_linear_mark_exclusive(&mut self) {
+        assert!(self.is_exclusive() && matches!(self.borrow().heap_tag(), Some(ARRAY | SCALAR_ARRAY | STRING)), "an exclusive container");
+        // SAFETY: `self` is an exclusive container whose `other` header byte holds `LINEAR_MARK`.
+        unsafe { (*self.0).other |= LINEAR_MARK; }
     }
 }
 
@@ -3168,17 +3190,17 @@ fn share_equal(a: O, b: O) -> bool {
             return false;
         }
         if t == MPZ {
-            return mpz_value(a) == mpz_value(b);
+            return Ref(a, std::marker::PhantomData).big_number() == Ref(b, std::marker::PhantomData).big_number();
         }
         if t == CLOSURE {
             let n = closure_fixed(a);
-            return other(a) == other(b)
+            return (*a).other == (*b).other
                 && closure_fun(a) == closure_fun(b)
                 && closure_arity(a) == closure_arity(b)
                 && n == closure_fixed(b)
                 && (0..n).all(|i| *closure_args(a).add(i) == *closure_args(b).add(i));
         }
-        other(a) == other(b)
+        (*a).other == (*b).other
             && salient_size(a) == salient_size(b)
             && salient_body(a) == salient_body(b)
     }
@@ -3225,7 +3247,7 @@ fn share_hash(o: O) -> u64 {
     unsafe {
         let t = tag(o);
         if t == MPZ {
-            let (sign, digits) = mpz_value(o).to_u32_digits();
+            let (sign, digits) = Ref(o, std::marker::PhantomData).big_number().expect("a big number").to_u32_digits();
             let low = digits.first().copied().unwrap_or(0);
             let low = if sign == num_bigint::Sign::Minus {
                 low.wrapping_neg()
@@ -3234,7 +3256,7 @@ fn share_hash(o: O) -> u64 {
             };
             return combine_hash(t as u64, low as u64);
         }
-        let seed = combine_hash(t as u64, other(o) as u64) as u32 as u64;
+        let seed = combine_hash(t as u64, (*o).other as u64) as u32 as u64;
         if t == CLOSURE {
             let mut bytes = Vec::with_capacity(16 + 8 * closure_fixed(o));
             bytes.extend_from_slice(&closure_fun(o).to_le_bytes());
@@ -3274,7 +3296,7 @@ impl<'a> Ref<'a> {
                     copy
                 }
                 Some(STRING) => alloc_string_cap(str_bytes(o), str_size(o), str_len(o)),
-                Some(MPZ) => alloc_mpz(mpz_value(o)),
+                Some(MPZ) => alloc_mpz(self.big_number().expect("a big number")),
                 _ => misuse("copying a value that is not a string, scalar array or big number", o),
             }
         };
