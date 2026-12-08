@@ -81,6 +81,7 @@ def SectionsMatch (k : KM) (secs : List (ModIdx × Digest)) (tc : Digest) : Prop
 /-- Declaration-level dependency, visibility, and module checks for `declareNow` /
 `declareDeferred` (`parse.rs:1578-1622`, `views.rs:799-809, 953-961`, §2.3). -/
 def DeclareViewOK (k : KM) (d : Decl) (sp : List Name) (rs : List Row) : Prop :=
+  (k.isRoot = true → k.view.isSome) ∧
   (∀ n ∈ sp, n ∈ fixedNames ∧ n ∈ spelledNames ∧
     n ∈ (allRows k.toK.entries).map (·.name) ∧ Visible k n) ∧
   (∀ n ∈ d.mentions ++ rs.flatMap Row.refs,
@@ -379,7 +380,10 @@ structure KM.Inv (k : KM) : Prop where
   viewNeedsMark : k.view.isSome → ∃ mk ∈ k.marks, mk.view = none
   marksView : ∀ (i : Nat) (mk : Mark), k.marks[i]? = some mk → mk.view.isSome →
     mk.view = k.view ∧ ∀ m' ∈ k.marks.take i, m'.kind = .session ∧ m'.view = mk.view
-  moduleOwned : ∀ v, k.view = some v → v.root = false → NoUnowned k
+  rootOwned : k.isRoot = true → NoUnowned k
+  viewOwned : k.view.isSome → NoUnowned k
+  ownedPrefix : ∀ (i : Nat) (e : MEntry), k.entries[i]? = some e → e.owner.isSome →
+    ∀ j < i, ∀ (e' : MEntry), k.entries[j]? = some e' → e'.owner.isSome
   modMarksNeedView : k.view = none → ∀ m ∈ k.marks, m.kind = .session
   sessionNoneNoMod : ∀ (i : Nat) (mk : Mark), k.marks[i]? = some mk →
     mk.kind = .session → mk.view = none → ∀ m' ∈ k.marks.drop (i + 1), m'.kind = .session
@@ -545,7 +549,8 @@ theorem KM.inv_step {blake3 : List UInt8 → Digest} {k : KM} {c : MCall} {o : M
 /-- Loading a bootstrap snapshot from a quiescent valid writer state preserves `KM.Inv`.
 Proof idea: `k_W` has `marks = []`, `view = none`, `masked = []`, so changing `isRoot` preserves
 every clause of `KM.Inv`. -/
-theorem KM.inv_loadBootstrap {k_W : KM} (h : KM.Inv k_W) (hq : k_W.Quiescent) (isRoot : Bool) :
+theorem KM.inv_loadBootstrap {k_W : KM} (h : KM.Inv k_W) (hq : k_W.Quiescent)
+    (hno : NoUnowned k_W) (isRoot : Bool) :
     KM.Inv (k_W.loadBootstrap isRoot) := by
   sorry
 
