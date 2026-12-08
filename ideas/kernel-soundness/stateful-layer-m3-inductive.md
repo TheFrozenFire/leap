@@ -2,7 +2,7 @@
 
 This document gives the high-level Lean statements and proof sketches for simulating `Input::declare(Declaration::Inductive(block))` under the [stateful layer plan](stateful-layer-plan.md) (§3.4, Milestone 3). Rust references are to `kernel/src` at `9584a131c6` (`origin/ingest-train-2`, which carries S1–S3, `check_zero_rank`, `may_have_nested`, `nested_container_hit`, and the `nnested == 0` error). Model interfaces are [stateful-layer-m1a.md](stateful-layer-m1a.md), [stateful-layer-m1b.md](stateful-layer-m1b.md), and [stateful-layer-m1c.md](stateful-layer-m1c.md); simulation relations are [stateful-layer-frame.md](stateful-layer-frame.md) and [stateful-layer-rep.md](stateful-layer-rep.md) (updated for landed S1–S3 at `9584a131c6`).
 
-**Division:** §1 (`declaration.rs` / `parse.rs` wrapper, `finish_package`, identical redeclaration, package store, `with_saved_decls`, and `RepFailed`) is by Astra; §2 (`inductive.rs` flat and nested runs against `BlockLayoutPos` / `BlockEv` / `GenRestoreOK`) is by Fable. Each reviewer re-derives the other's section before co-signing.
+**Status:** §1 (`declaration.rs` / `parse.rs` wrapper, `finish_package`, identical redeclaration, package store, `with_saved_decls`, and `RepFailed`) authored by Astra and re-derived by Fable; §2 (`inductive.rs` flat and nested runs against `BlockLayoutPos` / `BlockEv` / `GenRestoreOK`) authored by Fable and re-derived by Astra (both derived independently before comparison; §2.7's F1 + F2 interface updates are co-signed and landed in [stateful-layer-m1c.md](stateful-layer-m1c.md)).
 
 ---
 
@@ -233,7 +233,7 @@ The reader's `inductive::add` with `BlockRecords::Export` is outside the call al
 | `genP`, `genSorts` | the locals `binder_locals`, `motive_infos` and `minor_premises` open in `recursor_declarations` (`:1338-1365`) |
 | `restored` | flat route: the generated declarations; nested route: the result of `restore_recursors` |
 
-That every row `containers` lists is a safe row of `logical k.entries` needs: a constant mentioned by an installed safe constructor is itself a safe installed row. To be pinned when the proof is written: whether `Rep` gives it (the dependency marks) or `Inv k` does (the earlier block's `RowsOf`); in the second case `declare_inductive_sim` takes `Inv k`, which milestone 5's induction carries.
+That every row `containers` lists (and every constant mentioned in `ci.siblingCtors`, including container parameter domains) is a safe installed row of `logical k.entries` is carried as a `SafeIndCtorRefs` clause in `RepRows`: for every safe installed inductive constructor row `rc` in `s.env`, every constant occurring in `rc.ty` is an installed safe row in `logical k.entries`. Neither `DepClosed` (which tracks declaredness, not safety) nor `Inv k` alone suffices before a flush (an unchecked ill-typed deferred constant before a container would make the container's `Checks` vacuous over all `Pred`s, while `BlockLayoutPos` puts only peeled `seeds`, not parameter domains, into `ContainerCatalogueT`); by contrast, `SafeIndCtorRefs` is established directly in `check_ctors` with `unsafe_ = false` (`Engine::infer` rejects any undeclared, unsafe, or partial constant anywhere in `c.d.ty`), is preserved monotonically by all other calls, and keeps `declare_inductive_sim` self-contained over `Rep` without an `Inv k` hypothesis.
 
 ### 2.2 Stage by stage
 
@@ -351,9 +351,9 @@ def GenSortOfT {k : Nat} (isFirst : Bool)
 
 | Part | Fable | Astra |
 |---|---|---|
-| Wrapper (section 1) | 400–800 | |
-| Flat route (S0 to S7) | 3,500–6,500 | |
-| Nested route (N1 to N6) | 4,500–8,500 | |
-| Evidence at every host (2.5) | 1,200–2,500 | |
+| Wrapper (section 1) | 400–800 | 500–900 |
+| Flat route (S0 to S7) | 3,500–6,500 | 3,500–6,000 |
+| Nested route (N1 to N6) | 4,500–8,500 | 4,500–8,000 |
+| Evidence at every host (2.5) | 1,200–2,500 | 1,000–2,000 |
 
-Basis of Fable's ranges: the trunk files named in 2.2 total about 30,000 lines for the session-line statements; the stage bodies are reusable, and the frames on refused runs, `CacheTracked` and the cut bookkeeping are not needed.
+Basis of Fable's ranges: the trunk files named in 2.2 total about 30,000 lines for the session-line statements; the stage bodies are reusable, and the frames on refused runs, `CacheTracked` and the cut bookkeeping are not needed. Basis of Astra's ranges (total 9,500–16,900): wrapper adds `Equal` DAG soundness for `identical_redeclaration`, `take_package_store`/`stage_store`/`return_package_verdicts`, `with_saved_decls` dual-path, and the `IndFailCore` mutator chain; flat and nested routes reuse the trunk stage bodies while adding `may_have_nested_false`, `ContainerCatalogueT` closure, `group_order`, `check_zero_rank`, and making `check_all_restored`/`check_computation_rules` physical-only; host evidence reuses `Layered/Nbe`'s `WorldAgreesC` across the three worlds `P.E`, `fe.pubEnv`, `fe.expEnv`.
