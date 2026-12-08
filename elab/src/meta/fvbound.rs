@@ -68,7 +68,9 @@ impl Meta {
                 return (r, b);
             }
         } else if e.0 < lower_bound {
-            return (e, lo);
+            return (e, u32::MAX);
+        } else if let Some(r) = cache.get(e, off) {
+            return (r, u32::MAX);
         }
         let (r, b) = match self.st.get(e) {
             E::App(f, a) => {
@@ -108,7 +110,9 @@ impl Meta {
             }
             _ => (e, 0),
         };
-        self.fvbound.put(e, b);
+        if b != u32::MAX {
+            self.fvbound.put(e, b);
+        }
         cache.put(e, off, r);
         (r, b)
     }

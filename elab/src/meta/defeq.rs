@@ -2423,50 +2423,37 @@ impl Meta {
             return Ok(true);
         }
         loop {
-            // Never let `delta_step` unfold one side while the other is an unreduced `E::Proj` (e.g. `capCommit ...`
-            // vs `Prod.fst (friLayout ...)`): reduce any asymmetric projection first so both sides expose their head.
-            let t_proj = matches!(self.st.get(t), E::Proj(..));
-            let s_proj = matches!(self.st.get(s), E::Proj(..));
-            if t_proj != s_proj {
-                let (t2, s2) = if t_proj { (self.whnf_core(t)?, s) } else { (t, self.whnf_core(s)?) };
-                if t2 != t || s2 != s {
-                    if self.quick(t2, s2)? == LB::True {
-                        return Ok(true);
-                    }
-                    t = t2;
-                    s = s2;
-                    continue;
-                }
-            }
-            let (a, b) = match self.delta_step(t, s)? {
-                Step::Cont(a, b) => {
-                    t = a;
-                    s = b;
-                    continue;
-                }
-                Step::Eq => return Ok(true),
-                Step::Unknown => (t, s),
-                Step::Diff(a, b) => (a, b),
-            };
-            if let (E::Proj(m1, j1, _), E::Proj(m2, j2, _)) = (self.st.get(a), self.st.get(b))
+            if let (E::Proj(m1, j1, _), E::Proj(m2, j2, _)) = (self.st.get(t), self.st.get(s))
                 && m1 == m2
                 && self.st.ex.proj_index_eq(j1, j2)
-                && self.checkpoint_defeq(true, |me| me.defeq(a, b))?
+                && self.checkpoint_defeq(true, |me| me.defeq(t, s))?
             {
                 return Ok(true);
             }
-            let a2 = self.whnf_core(a)?;
-            let b2 = self.whnf_core(b)?;
-            if a2 != a || b2 != b {
-                if self.quick(a2, b2)? == LB::True {
+            let t2 = self.whnf_core(t)?;
+            let s2 = self.whnf_core(s)?;
+            if t2 != t || s2 != s {
+                if self.quick(t2, s2)? == LB::True {
                     return Ok(true);
                 }
-                t = a2;
-                s = b2;
+                t = t2;
+                s = s2;
                 continue;
             }
-            // `tryReduceProjs`, on the terms the last step reached.
-            return self.try_reduce_projs(a, b, i);
+            match self.delta_step(t, s)? {
+                Step::Cont(a, b) => {
+                    t = a;
+                    s = b;
+                }
+                Step::Eq => return Ok(true),
+                // `tryReduceProjs`, on the terms the last step reached.
+                Step::Unknown => return self.try_reduce_projs(t, s, i),
+                Step::Diff(a, b) => {
+                    let a = self.whnf_core(a)?;
+                    let b = self.whnf_core(b)?;
+                    return self.try_reduce_projs(a, b, i);
+                }
+            }
         }
     }
     fn try_reduce_projs(&mut self, t: Expr, s: Expr, i: u32) -> R<bool> {
