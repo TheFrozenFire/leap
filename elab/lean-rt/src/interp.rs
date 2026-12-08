@@ -3284,7 +3284,12 @@ mod tests {
 
     fn ir<H: Host>(rt: &mut Rt<H>, name: &str, np: u32, ops: Vec<Op>, args: Vec<u32>) -> u32 {
         let f = named(rt, name);
-        let p = Box::leak(Box::new(Prog { ops, args, tables: Vec::new(), nvars: 2, np, erased: false }));
+        let nvars = ops.iter().map(|op| match *op {
+            Op::Ctor { x, .. } | Op::Fap { x, .. } | Op::Val { x, .. } | Op::Bi2 { x, .. } | Op::Tail { x, .. } | Op::Pap { x, .. } => x + 1,
+            Op::Ret { y } => y + 1,
+            _ => 0,
+        }).max().unwrap_or(0).max(np).max(2);
+        let p = Box::leak(Box::new(Prog { ops, args, tables: Vec::new(), nvars, np, erased: false }));
         rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, (0..np).map(|x| Param { x, borrow: true, ty: Ty::U64 }).collect(), Ty::U64, None).into());
         rt.fns[f as usize].kind = Kind::Ir;
         rt.fns[f as usize].code = Some(p);
