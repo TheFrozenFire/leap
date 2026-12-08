@@ -3105,21 +3105,22 @@ impl<'a> Engine<'a> {
     }
 
     /// The Π at the front of a type: syntactically when the type is a Π
-    /// term, otherwise its weak head normal form.
-    fn ty_pi(&mut self, t: Ty) -> Result<Pi> {
+    /// term, otherwise its weak head normal form. Returns `Ok(None)` when
+    /// the head is not a Π or lambda type.
+    fn ty_pi(&mut self, t: Ty) -> Result<Option<Pi>> {
         if let Ty::Term(env, e) = t {
             let p = self.view().packed(e);
             if p.kind() == PackedKind::Pi {
                 let (d, b) = p.binary();
-                return Ok(Pi::Term(env, d, b));
+                return Ok(Some(Pi::Term(env, d, b)));
             }
         }
         let v = self.ty_value(t)?;
         let p = self.whnf(v)?;
         match self.view().val(p) {
-            Val::Pi(_, env, b) => Ok(Pi::Closure(p, env, b)),
-            Val::LamType(..) => Ok(Pi::Value(p)),
-            _ => Err("function type expected".into()),
+            Val::Pi(_, env, b) => Ok(Some(Pi::Closure(p, env, b))),
+            Val::LamType(..) => Ok(Some(Pi::Value(p))),
+            _ => Ok(None),
         }
     }
 
@@ -4241,23 +4242,14 @@ impl<'a> Engine<'a> {
         let mut ty = Ty::Value(t);
         for position in 0..len {
             let a = self.s.spine_args[start + position];
-            let pi = match self.ty_pi(ty) {
-                Ok(pi) => pi,
-                Err(failure) => {
-                    if let Failure::Error(error) = failure {
-                        if matches!(error.exception(), KernelException::Other(msg) if msg == "function type expected") {
-                            let prefix_args: SmallVec<[V; 8]> =
-                                SmallVec::from_slice(&self.s.spine_args[start..start + position + 1]);
-                            let prefix = self.neutral_apply_slice(h, 0, &prefix_args);
-                            return Err(self.diagnostic(DiagnosticKind::FunExpected {
-                                expr: DiagnosticExpr::Value(prefix),
-                                error,
-                            }));
-                        }
-                        return Err(error.into());
-                    }
-                    return Err(failure);
-                }
+            let Some(pi) = self.ty_pi(ty)? else {
+                let prefix_args: SmallVec<[V; 8]> =
+                    SmallVec::from_slice(&self.s.spine_args[start..start + position + 1]);
+                let prefix = self.neutral_apply_slice(h, 0, &prefix_args);
+                return Err(self.diagnostic(DiagnosticKind::FunExpected {
+                    expr: DiagnosticExpr::Value(prefix),
+                    error: "function type expected".into(),
+                }));
             };
             if check {
                 let dom = self.pi_domain(pi)?;
@@ -4513,20 +4505,14 @@ impl<'a> Engine<'a> {
         let start = self.s.spines[sp as usize].start as usize;
         for idx in 0..params {
             let a = self.s.spine_args[start + idx];
-            let pi = match self.ty_pi(ty) {
-                Ok(pi) => pi,
-                Err(_) => {
-                    return Err(self.projection_error(s, n, i, "invalid structure projection"));
-                }
+            let Some(pi) = self.ty_pi(ty)? else {
+                return Err(self.projection_error(s, n, i, "invalid structure projection"));
             };
             ty = self.pi_apply(pi, a)?;
         }
         for f in 0..i {
-            let pi = match self.ty_pi(ty) {
-                Ok(pi) => pi,
-                Err(_) => {
-                    return Err(self.projection_error(s, n, i, "invalid structure projection"));
-                }
+            let Some(pi) = self.ty_pi(ty)? else {
+                return Err(self.projection_error(s, n, i, "invalid structure projection"));
             };
             let field = if self.pi_uses_binder(pi) {
                 if prop {
@@ -4546,11 +4532,8 @@ impl<'a> Engine<'a> {
             };
             ty = self.pi_apply(pi, field)?;
         }
-        let pi = match self.ty_pi(ty) {
-            Ok(pi) => pi,
-            Err(_) => {
-                return Err(self.projection_error(s, n, i, "invalid structure projection"));
-            }
+        let Some(pi) = self.ty_pi(ty)? else {
+            return Err(self.projection_error(s, n, i, "invalid structure projection"));
         };
         let r = self.pi_domain(pi)?;
         if prop && !self.is_prop_type(r)? {
@@ -4765,23 +4748,18 @@ impl<'a> Engine<'a> {
                 }
                 let mut t = Ty::Value(self.infer(check, head_env, head)?);
                 for (position, &a) in args.iter().rev().enumerate() {
-                    let pi = match self.ty_pi(t) {
-                        Ok(pi) => pi,
-                        Err(Failure::Error(error)) if matches!(error.exception(), KernelException::Other(msg) if msg == "function type expected") =>
-                        {
-                            let mut function = e;
-                            for _ in 0..args.len() - position - 1 {
-                                let fp = self.view().packed(function);
-                                if fp.kind() == PackedKind::App {
-                                    function = fp.binary().0;
-                                }
+                    let Some(pi) = self.ty_pi(t)? else {
+                        let mut function = e;
+                        for _ in 0..args.len() - position - 1 {
+                            let fp = self.view().packed(function);
+                            if fp.kind() == PackedKind::App {
+                                function = fp.binary().0;
                             }
-                            return Err(self.diagnostic(DiagnosticKind::FunExpected {
-                                expr: DiagnosticExpr::Source(env, function),
-                                error: "function type expected".into(),
-                            }));
                         }
-                        Err(error) => return Err(error),
+                        return Err(self.diagnostic(DiagnosticKind::FunExpected {
+                            expr: DiagnosticExpr::Source(env, function),
+                            error: "function type expected".into(),
+                        }));
                     };
                     if check {
                         let dom = self.pi_domain(pi)?;
@@ -7658,5 +7636,95 @@ mod tests {
                 assert_eq!(res.is_ok(), eng_unsafe);
             }
         }
+    }
+
+    #[test]
+    fn projection_type_propagates_budget_error_from_ty_pi() {
+        let mut t = Terms::new();
+        let mut env = Environment::new();
+        let one = t.succ(0);
+        let two = t.succ(one);
+        let type0 = t.node(Node::Sort(one));
+        let type1 = t.node(Node::Sort(two));
+        let ind = env.str_name(0, "S");
+        let ctor = env.str_name(ind, "mk");
+        let ctor_ty_def = env.str_name(0, "CtorTy");
+        let x = env.str_name(0, "x");
+        env.insert(Decl {
+            name: ind,
+            params: vec![],
+            ty: type0,
+            kind: Kind::Inductive {
+                params: 0,
+                indices: 0,
+                ctors: vec![ctor],
+                recursive: false,
+                reflexive: false,
+                nested: 0,
+                all: vec![ind],
+                result: one,
+                index: 0,
+            },
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        let ind_e = t.constant(ind, &[]);
+        let pi_ty = t.node(Node::Pi(type0, ind_e));
+        env.insert(Decl {
+            name: ctor_ty_def,
+            params: vec![],
+            ty: type1,
+            kind: Kind::Definition {
+                value: pi_ty,
+                hints: Hints::Regular(0),
+            },
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        let ctor_ty_e = t.constant(ctor_ty_def, &[]);
+        env.insert(Decl {
+            name: ctor,
+            params: vec![],
+            ty: ctor_ty_e,
+            kind: Kind::Constructor { induct: ind, params: 0, fields: 1 },
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        env.insert(Decl {
+            name: x,
+            params: vec![],
+            ty: ind_e,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        let x_e = t.constant(x, &[]);
+        let mut ck = crate::check::Checker::with_safety(
+            t,
+            &env,
+            &crate::synthetic::Context::LIVE,
+            Store::default(),
+            vec![],
+            false,
+        );
+        let sv = ck.en.eval_term(x_e).unwrap();
+        let stv = ck.en.eval_term(ind_e).unwrap();
+        // Pre-normalize `stv` so `projection_type` reaches `ty_pi(ctor_ty)` with a spent budget.
+        let stv = ck.en.whnf(stv).ok().unwrap();
+        ck.en.budget = crate::limits::Budget::new(crate::limits::Limits::spent());
+        let err = match ck.en.projection_type(sv, stv, ind, 0, false) {
+            Err(Failure::Error(err)) => err,
+            Ok(_) => panic!("expected timeout"),
+            Err(Failure::Diagnostic(_)) => panic!("projection_type masked timeout as invalid projection"),
+        };
+        assert!(matches!(err.exception(), KernelException::DeterministicTimeout));
     }
 }
