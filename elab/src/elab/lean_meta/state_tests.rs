@@ -106,7 +106,7 @@ fn check_goal_tags() {
         ],
     ).unwrap().downcast().unwrap();
     sync_to(rt, fresh.borrow()).unwrap();
-    let first = rt.host.hs.mvar_bindings()[&NameKey::of(name.erase())];
+    let first = rt.host.hs.mvar_bindings()[&NameRef(name)];
     let x = elab.n("branch.x");
     assert_eq!(elab.m.mdecl(first).user_name, x);
     assert_eq!(elab.m.mdecl(first).ty, ty);
@@ -133,7 +133,7 @@ fn check_goal_tags() {
     let changed = with_decl(rt, fresh.borrow(), name, decl.into_obj());
     // The declaration keeps the index the engine metavariable was made for: the same metavariable, redeclared in place.
     sync_to(rt, changed.borrow()).unwrap();
-    let second = rt.host.hs.mvar_bindings()[&NameKey::of(name.erase())];
+    let second = rt.host.hs.mvar_bindings()[&NameRef(name)];
     assert_eq!(second, first);
     assert_eq!(elab.m.mdecl(second).user_name, y);
     assert_eq!(elab.m.mdecl(second).ty, other_ty);
@@ -144,7 +144,7 @@ fn check_goal_tags() {
     assert_eq!(declaration(round_trip.borrow()).user_name().to_string(), "branch.y");
     assert!(declaration(round_trip.borrow()).index_().same(declaration(fresh.borrow()).index_()));
     restore_version(rt, first_version);
-    assert_eq!(rt.host.hs.mvar_bindings()[&NameKey::of(name.erase())], first);
+    assert_eq!(rt.host.hs.mvar_bindings()[&NameRef(name)], first);
     assert_eq!(elab.m.mdecl(first).user_name, x);
     assert_eq!(elab.m.mdecl(first).ty, ty);
 
@@ -154,7 +154,7 @@ fn check_goal_tags() {
     decl.set_index(Obj::<Nat>::small(index + 1000));
     let other = with_decl(rt, changed.borrow(), name, decl.into_obj());
     sync_to(rt, other.borrow()).unwrap();
-    let third = rt.host.hs.mvar_bindings()[&NameKey::of(name.erase())];
+    let third = rt.host.hs.mvar_bindings()[&NameRef(name)];
     assert_ne!(third, first);
     assert_eq!(elab.m.mdecl(third).user_name, y);
     drop((other, round_trip, changed, fresh, base));
@@ -201,7 +201,7 @@ fn check_binding_context() {
         ).unwrap());
     }
     to_ctx(rt, contexts[0].borrow()).unwrap();
-    let x = rt.host.hs.fvar_of[&NameKey::of(id.erase())];
+    let x = rt.host.hs.fvar_of[&NameRef(id)];
     // The same ID under another user name (`MVarId.rename`) is the same variable, named so in that context only.
     let ty = expr(&mut rt.host, ty0);
     let w = Obj::<lean::Name>::of_str("w").persist();
@@ -225,7 +225,7 @@ fn check_binding_context() {
     drop(renamed);
     // The same ID with another type (`replaceLocalDeclDefEq`) is another declaration in the replaced context.
     to_ctx(rt, contexts[1].borrow()).unwrap();
-    let y = rt.host.hs.fvar_of[&NameKey::of(id.erase())];
+    let y = rt.host.hs.fvar_of[&NameRef(id)];
     assert_ne!(y, x);
     assert_eq!(elab.m.fdecl(y).ty, ty1);
     // Expr.equal and Expr.eqv observe the FVarId of nested occurrences.
@@ -244,9 +244,9 @@ fn check_binding_context() {
     assert_eq!(to_expr_moved(rt, right_ctx, left.borrow().erase(), &moved).unwrap(), to_expr(&mut rt.host, right.borrow().erase()).unwrap());
     // Each context names its own declaration.
     to_ctx(rt, contexts[0].borrow()).unwrap();
-    assert_eq!(rt.host.hs.fvar_of[&NameKey::of(id.erase())], x);
+    assert_eq!(rt.host.hs.fvar_of[&NameRef(id)], x);
     to_ctx(rt, contexts[1].borrow()).unwrap();
-    assert_eq!(rt.host.hs.fvar_of[&NameKey::of(id.erase())], y);
+    assert_eq!(rt.host.hs.fvar_of[&NameRef(id)], y);
     // Binding in the replaced context abstracts over its domain.
     let fvar = elab.m.st.fvar(y);
     let fvar = expr(&mut rt.host, fvar);
@@ -289,7 +289,7 @@ fn check_binding_context() {
     }
     to_ctx(rt, lets[0].borrow()).unwrap();
     to_ctx(rt, lets[1].borrow()).unwrap();
-    let v = rt.host.hs.fvar_of[&NameKey::of(let_id.erase())];
+    let v = rt.host.hs.fvar_of[&NameRef(let_id)];
     assert_eq!(elab.m.fdecl(v).val, Some(other));
     to_ctx(rt, lets[0].borrow()).unwrap();
     drop((contexts, lets, empty));
@@ -756,7 +756,7 @@ fn imported_declarations_start_without_native_assignments() {
         sync(rt, imported.borrow()).unwrap();
         let top = rt.host.sync.versions.last().unwrap();
         for (original, name) in [(solved, solved_name), (delayed, delayed_name)] {
-            let id = rt.host.hs.mvar_bindings()[&NameKey::of(name.borrow().erase())];
+            let id = rt.host.hs.mvar_bindings()[&NameRef(name.borrow())];
             assert_ne!(id, original);
             assert!(top.open.contains(&id));
             assert!(elab.m.assignment(id).is_none());
@@ -994,15 +994,15 @@ fn a_redeclared_universe_name_keeps_its_engine_metavariable() {
         let name = Obj::<lean::Name>::of_str("lean.lmvar").persist();
         let declared = add_level_decl(base.clone(), name, 0, 0);
         sync_to(rt, declared.borrow()).unwrap();
-        let j = rt.host.hs.lmvar_bindings()[&NameKey::of(name.erase())];
+        let j = rt.host.hs.lmvar_bindings()[&NameRef(name)];
         sync_to(rt, base.borrow()).unwrap();
-        assert_eq!(rt.host.hs.retired_lmvar(NameKey::of(name.erase())), Some(j), "going back to the base retires the name's binding");
+        assert_eq!(rt.host.hs.retired_lmvar(name), Some(j), "going back to the base retires the name's binding");
         // The engine goes on making universe metavariables, so a fresh one for the name would not take its index.
         elab.m.new_lmvar();
         let zero = super::super::handles::level(&mut rt.host, crate::level::Level(0));
         let again = assign_level(add_level_decl(base.clone(), name, 0, 0), name, zero);
         sync_to(rt, again.borrow()).unwrap();
-        assert_eq!(rt.host.hs.lmvar_bindings()[&NameKey::of(name.erase())], j, "the name keeps its engine universe metavariable");
+        assert_eq!(rt.host.hs.lmvar_bindings()[&NameRef(name)], j, "the name keeps its engine universe metavariable");
         assert_eq!(elab.m.lassignment(j), Some(crate::level::Level(0)), "Lean's assignment reaches it");
         drop((base, declared, again));
         rt.host.sync.end_declaration();

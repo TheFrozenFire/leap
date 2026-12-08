@@ -7,7 +7,7 @@
 //! explicit `inc`/`dec`; a primitive receives its arguments with the ownership its declaration states.
 use crate::ir::*;
 use crate::prog::*;
-use crate::name::NameKey;
+use crate::name::{NameKey, NameMap, NameRef};
 use crate::obj::*;
 use crate::views::NameView;
 use rustc_hash::FxHashMap;
@@ -741,19 +741,19 @@ fn component_hash(n: Ref<'_, crate::views::Name>) -> u64 {
     hash_bytes(component(n.view(), &mut [0u8; 20]).iter().copied())
 }
 
-/// Hash each prefix in one forward pass. The scratch entries stay in deepest-first order so
+/// Hash each prefix in one forward pass. The entries stay in deepest-first order so
 /// specialization resolution can prefer the nearest registered ancestor.
-fn text_hashes(n: Ref<'_, crate::views::Name>, prefixes: &mut Vec<(NameKey, u64)>) -> u64 {
+fn text_hashes<'a>(n: Ref<'a, crate::views::Name>, prefixes: &mut smallvec::SmallVec<[(Ref<'a, crate::views::Name>, u64); 16]>) -> u64 {
     prefixes.clear();
     let mut at = n;
     while let Some(pre) = prefix(at.view()) {
-        prefixes.push((NameKey::of(at), 0));
+        prefixes.push((at, 0));
         at = pre;
     }
     let (mut h, mut digits) = (0xcbf29ce484222325u64, [0u8; 20]);
     for (i, (name, hash)) in prefixes.iter_mut().rev().enumerate() {
         if i != 0 { h = (h ^ b'.' as u64).wrapping_mul(0x100000001b3); }
-        for &b in component(name.name().view(), &mut digits) {
+        for &b in component(name.view(), &mut digits) {
             h = (h ^ b as u64).wrapping_mul(0x100000001b3);
         }
         *hash = h;
@@ -840,13 +840,12 @@ pub struct Rt<H: Host> {
     signature_errors: Vec<String>,
     /// The functions of [`crate::calls::CALLS`], by index: each one's id here, or [`UNRESOLVED`] ([`Rt::resolve_calls`]).
     pub(crate) calls: Vec<u32>,
-    by_name: hashbrown::HashMap<NameKey, u32, rustc_hash::FxBuildHasher>,
+    by_name: NameMap<u32>,
     /// The names the process this one was forked from registered ([`Rt::begin_learning`]), read here and never written:
     /// a forked lane registers into `by_name`, a table of its own, so that it copies none of the inherited table's
     /// pages.
-    inherited_by_name: hashbrown::HashMap<NameKey, u32, rustc_hash::FxBuildHasher>,
+    inherited_by_name: NameMap<u32>,
     pub(crate) imported_names: crate::load::FunctionIndex,
-    name_prefixes: Vec<(NameKey, u64)>,
     /// The hashes (`hash_bytes`) of every dot-separated suffix of the registered primitives', overrides' and
     /// specialized overrides' names: a name whose last component's text is none of them is none of theirs, nor is a
     /// specialization of one unless the name before its `_at_`/`spec_` component ends in one.
@@ -919,7 +918,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
+        Rt { registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
     }
 
     /// Replace the temporary cold-load name hash map with a compact imported `FunctionIndex` and trim slack.
@@ -1146,17 +1145,17 @@ impl<H: Host> Rt<H> {
     }
 
     /// The override of function `name`: its own, or that of the function it specializes.
-    fn override_of(&self, name: Ref<'_, crate::views::Name>, h: u64) -> Option<(Prim<H>, Own)> {
+    fn override_of(&self, name: Ref<'_, crate::views::Name>, h: u64, prefixes: &[(Ref<'_, crate::views::Name>, u64)]) -> Option<(Prim<H>, Own)> {
         if let Some(o) = self.overrides.get(h, name).or_else(|| self.specialized.get(h, name)) {
             return Some(o);
         }
         // A specialization can name several enclosing specializations. Prefer the narrowest
         // registered seam, including the owner just before its `spec_i` suffix.
-        for (i, &(n, _)) in self.name_prefixes.iter().enumerate() {
-            if let Some((component, _)) = str_part(n.name()) && (component == b"_at_" || component.starts_with(b"spec_")) {
-                let (parent, hash) = self.name_prefixes.get(i + 1).copied()
-                    .unwrap_or((NameKey::of(crate::name::anonymous()), 0xcbf29ce484222325));
-                if let Some(o) = self.specialized.get(hash, parent.name()) { return Some(o); }
+        for (i, &(n, _)) in prefixes.iter().enumerate() {
+            if let Some((component, _)) = str_part(n) && (component == b"_at_" || component.starts_with(b"spec_")) {
+                let (parent, hash) = prefixes.get(i + 1).copied()
+                    .unwrap_or((crate::name::anonymous(), 0xcbf29ce484222325));
+                if let Some(o) = self.specialized.get(hash, parent) { return Some(o); }
             }
         }
         None
@@ -1442,8 +1441,9 @@ impl<H: Host> Rt<H> {
         if !self.may_be_registered(name) {
             return (Kind::Missing, false);
         }
-        let h = text_hashes(name, &mut self.name_prefixes);
-        let over = self.override_of(name, h);
+        let mut prefixes = smallvec::SmallVec::new();
+        let h = text_hashes(name, &mut prefixes);
+        let over = self.override_of(name, h, &prefixes);
         let kind = match over.or_else(|| self.prims.get(h, name)) {
             Some((p, o)) => Kind::Prim(p, o),
             None => Kind::Missing,
@@ -1476,7 +1476,7 @@ impl<H: Host> Rt<H> {
 
     /// The id of the function named `name`, if it has one.
     pub fn find_name(&self, name: Ref<'_, crate::views::Name>) -> Option<u32> {
-        let key = NameKey::of(name);
+        let key = NameRef(name);
         self.by_name.get(&key).or_else(|| self.inherited_by_name.get(&key)).copied().or_else(|| self.imported_names.find(name, &self.fns))
     }
 
@@ -3597,13 +3597,14 @@ mod tests {
             (mk_str(mk_str(anonymous(), ""), "tail"), None),
             (anonymous(), None),
         ] {
-            let h = text_hashes(n.borrow(), &mut rt.name_prefixes);
-            for &(prefix, hash) in &rt.name_prefixes {
+            let mut prefixes = smallvec::SmallVec::new();
+            let h = text_hashes(n.borrow(), &mut prefixes);
+            for &(prefix, hash) in &prefixes {
                 let mut bytes = Vec::new();
-                rev_text(prefix.name(), |b| bytes.push(b));
+                rev_text(prefix, |b| bytes.push(b));
                 assert_eq!(hash, hash_bytes(bytes.into_iter().rev()));
             }
-            let selected = rt.override_of(n.borrow(), h).map(|(f, _)| f(&mut rt, &[]).unwrap());
+            let selected = rt.override_of(n.borrow(), h, &prefixes).map(|(f, _)| f(&mut rt, &[]).unwrap());
             assert_eq!(selected, expected);
         }
     }
@@ -3726,12 +3727,14 @@ mod tests {
             "Map.contains._at_.Env.realizeValue.spec_0._redArg",
             "Map.contains._at_.Env.realizeValue._at_.Meta.funInfo.spec_1.spec_2"] {
             let n = Obj::<crate::views::Name>::of_str(name);
-            let h = text_hashes(n.borrow(), &mut rt.name_prefixes);
-            assert!(rt.override_of(n.borrow(), h).is_some(), "{name}");
+            let mut prefixes = smallvec::SmallVec::new();
+            let h = text_hashes(n.borrow(), &mut prefixes);
+            assert!(rt.override_of(n.borrow(), h, &prefixes).is_some(), "{name}");
         }
         let n = Obj::<crate::views::Name>::of_str("Map.contains._at_.Meta.dependsOn.spec_0");
-        let h = text_hashes(n.borrow(), &mut rt.name_prefixes);
-        assert!(rt.override_of(n.borrow(), h).is_none());
+        let mut prefixes = smallvec::SmallVec::new();
+        let h = text_hashes(n.borrow(), &mut prefixes);
+        assert!(rt.override_of(n.borrow(), h, &prefixes).is_none());
     }
 
     #[test]

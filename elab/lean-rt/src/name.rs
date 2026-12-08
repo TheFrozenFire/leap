@@ -1,5 +1,6 @@
 //! Lean `Name`s as objects: `anonymous` is the scalar 0, `str p s` and `num p n` are constructors 1 and 2
 //! with the fields `p` and `s`/`n` and the cached hash (a computed field) as an 8-byte scalar.
+#![forbid(unsafe_code)]
 use crate::obj::*;
 use std::hash::{Hash, Hasher};
 
@@ -213,36 +214,94 @@ pub fn to_string(n: Ref<'_, Name>) -> String {
     String::from_utf8(bytes).expect("components are UTF-8 strings or decimal numerals, separated by ASCII dots")
 }
 
-/// A name as a hash-map key, compared structurally.
-#[derive(Clone, Copy)]
-pub struct NameKey(Ref<'static, Name>);
+/// A name as an owned hash-map key, compared structurally.
+///
+/// Holds an owned `Obj<Name>` so stored keys never dangle; persistent/image/cached names have
+/// reference count 0 so cloning and dropping is a single non-atomic branch. For zero-RC lookups
+/// in [`NameMap`] / [`NameSet`], pass `&NameRef(r)`.
+#[derive(Clone)]
+pub struct NameKey(Obj<Name>);
 impl Hash for NameKey {
     #[inline(always)]
     fn hash<H: Hasher>(&self, h: &mut H) {
-        h.write_u64(hash(self.0))
+        h.write_u64(hash(self.0.borrow()))
     }
 }
 impl PartialEq for NameKey {
     #[inline(always)]
     fn eq(&self, o: &Self) -> bool {
-        eq(self.0, o.0)
+        eq(self.0.borrow(), o.0.borrow())
     }
 }
 impl Eq for NameKey {}
 impl NameKey {
-    /// The key of the name `n` (at its view's type or erased), its lifetime erased: whoever keeps the key (a map's
-    /// owner) keeps `n` alive.
+    /// An owned key for the borrowed name `n`.
     #[inline(always)]
-    pub fn of<T>(n: Ref<'_, T>) -> NameKey {
-        // SAFETY: `Ref<'a, T>` is `#[repr(transparent)]` over `O`; whoever keeps the key keeps `n` alive as a `Name`.
-        NameKey(unsafe { std::mem::transmute::<Ref<'_, T>, Ref<'static, Name>>(n) })
+    pub fn of(n: Ref<'_, Name>) -> NameKey {
+        NameKey(n.to_owned())
     }
-    /// The name, borrowed as long as the key: whoever keeps the key keeps the name alive.
+    /// An owned key from an erased object reference, checking that it is a `Lean.Name`.
+    #[inline(always)]
+    pub fn from_any(n: Ref<'_>) -> NameKey {
+        NameKey(n.downcast::<Name>().expect("a Lean.Name").to_owned())
+    }
+    /// Wrap an already-owned `Obj<Name>` without changing its reference count.
+    #[inline(always)]
+    pub fn from_owned(n: Obj<Name>) -> NameKey {
+        NameKey(n)
+    }
+    /// The name, borrowed as long as the key.
     #[inline(always)]
     pub fn name(&self) -> Ref<'_, Name> {
+        self.0.borrow()
+    }
+    /// Consume the key and return its owned `Name`.
+    #[inline(always)]
+    pub fn into_inner(self) -> Obj<Name> {
         self.0
     }
 }
+
+/// Borrowed lookup key for [`NameMap`] and [`NameSet`] with zero reference-count traffic.
+#[derive(Clone, Copy)]
+pub struct NameRef<'a>(pub Ref<'a, Name>);
+impl<'a> NameRef<'a> {
+    /// Wrap an erased object reference, checking that it is a `Lean.Name`.
+    #[inline(always)]
+    pub fn from_any(n: Ref<'a>) -> Self {
+        NameRef(n.downcast::<Name>().expect("a Lean.Name"))
+    }
+}
+impl Hash for NameRef<'_> {
+    #[inline(always)]
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        h.write_u64(hash(self.0))
+    }
+}
+impl PartialEq for NameRef<'_> {
+    #[inline(always)]
+    fn eq(&self, o: &Self) -> bool {
+        eq(self.0, o.0)
+    }
+}
+impl Eq for NameRef<'_> {}
+impl hashbrown::Equivalent<NameKey> for NameRef<'_> {
+    #[inline(always)]
+    fn equivalent(&self, key: &NameKey) -> bool {
+        eq(self.0, key.0.borrow())
+    }
+}
+impl From<&NameRef<'_>> for NameKey {
+    #[inline(always)]
+    fn from(r: &NameRef<'_>) -> Self {
+        NameKey::of(r.0)
+    }
+}
+
+/// Hash map keyed by [`NameKey`] with zero-RC borrowed lookups via [`NameRef`].
+pub type NameMap<V> = hashbrown::HashMap<NameKey, V, rustc_hash::FxBuildHasher>;
+/// Hash set of [`NameKey`] with zero-RC borrowed lookups via [`NameRef`].
+pub type NameSet = hashbrown::HashSet<NameKey, rustc_hash::FxBuildHasher>;
 
 
 /// Lean's `String.hash` (`lean_string_hash`, MurmurHash64A with seed 11).

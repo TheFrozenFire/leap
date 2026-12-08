@@ -328,25 +328,25 @@ pub(crate) fn encoded_is(bytes: &[u8], mut name: Ref<'_, Name>) -> bool {
 /// # Safety
 /// `p` points to an encoding in data that stays mapped.
 pub(crate) unsafe fn encoded_at(p: *const u8) -> &'static [u8] {
-    // An encoding is self-delimiting: read its length with a prefix of a bound it never exceeds, then take it whole.
-    let mut at = 0;
-    let byte = |i: usize| unsafe { *p.add(i) };
-    let mut uleb = |at: &mut usize| {
-        let (mut x, mut shift) = (0u64, 0);
-        loop {
-            let b = byte(*at);
-            *at += 1;
-            x |= ((b & 0x7f) as u64) << shift;
-            if b & 0x80 == 0 { return x; }
-            shift += 7;
+    // SAFETY: the caller's: `p` points to a self-delimiting name encoding in permanent `.rodata`.
+    unsafe {
+        let mut at = 0usize;
+        let uleb = |at: &mut usize| {
+            let (mut x, mut shift) = (0u64, 0);
+            loop {
+                let b = *p.add(*at);
+                *at += 1;
+                x |= ((b & 0x7f) as u64) << shift;
+                if b & 0x80 == 0 { return x; }
+                shift += 7;
+            }
+        };
+        for _ in 0..uleb(&mut at) {
+            let h = uleb(&mut at);
+            if h & 1 == 1 { at += (h >> 1) as usize; } else { uleb(&mut at); }
         }
-    };
-    for _ in 0..uleb(&mut at) {
-        let h = uleb(&mut at);
-        if h & 1 == 1 { at += (h >> 1) as usize; } else { uleb(&mut at); }
+        std::slice::from_raw_parts(p, at)
     }
-    // SAFETY: the caller's: the `at` bytes of the encoding.
-    unsafe { std::slice::from_raw_parts(p, at) }
 }
 
 /// Have the kernel read the pages of the library holding `addr` only as they are touched: a build runs a small part of
@@ -372,83 +372,84 @@ fn read_on_touch(addr: *const u8) {
     unsafe { libc::dl_iterate_phdr(Some(each), addr as *mut libc::c_void) };
 }
 
-impl Index {
-    /// The index of the native library at `lib`, loaded for good (a library is never unloaded), of this [`VERSION`].
-    pub(crate) fn load(lib: &std::path::Path) -> Result<&'static Index, String> {
-        let path = std::ffi::CString::new(lib.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
-        // SAFETY: a library leap compiled, whose initializers are the runtime's own.
-        let h = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-        if h.is_null() {
-            // SAFETY: dlerror's message, valid until the next dl call on this thread.
-            let e = unsafe { std::ffi::CStr::from_ptr(libc::dlerror()) }.to_string_lossy().into_owned();
-            return Err(format!("loading {}: {e}", lib.display()));
-        }
-        let sym = std::ffi::CString::new(INDEX_SYMBOL).unwrap();
-        // SAFETY: a symbol lookup in the handle just opened.
-        let p = unsafe { libc::dlsym(h, sym.as_ptr()) } as *const Index;
-        if p.is_null() {
-            return Err(format!("{} has no {INDEX_SYMBOL}", lib.display()));
-        }
-        read_on_touch(p as *const u8);
-        // SAFETY: a native library's index symbol is an `Index`, whose version comes first in every version.
-        let index = unsafe { &*p };
-        if index.version != VERSION {
-            return Err(format!("{} is of native version {}, not {VERSION}", lib.display(), index.version));
-        }
-        Ok(index)
-    }
+/// A validated, slice-backed view of one module [`Desc`] inside a permanently loaded native library.
+#[derive(Clone, Copy)]
+pub(crate) struct LoadedDesc {
+    raw_addr: usize,
+    index: &'static std::sync::atomic::AtomicU64,
+    name: &'static [u8],
+    image_hash: Option<&'static [u8; 32]>,
+    funs: &'static [FunDesc],
+    slot_stubs: &'static [i64],
+    lits: &'static [LitDesc],
+    prims: &'static [PrimDesc],
+    hits: Option<&'static [std::sync::atomic::AtomicU8]>,
+}
 
-    /// The library's module descriptors.
-    pub(crate) fn modules(&self) -> impl ExactSizeIterator<Item = &'static Desc> + '_ {
-        // SAFETY: the index holds `n` descriptors of its library, which stays loaded.
-        (0..self.n as usize).map(|i| unsafe { &**self.modules.add(i) })
+impl LoadedDesc {
+    pub(crate) fn addr(&self) -> usize { self.raw_addr }
+    pub(crate) fn name(&self) -> &'static [u8] { self.name }
+    pub(crate) fn image_hash(&self) -> Option<&'static [u8; 32]> { self.image_hash }
+    pub(crate) fn set_index(&self, index: u64) {
+        self.index.store(index, std::sync::atomic::Ordering::Relaxed);
+    }
+    pub(crate) fn funs(&self) -> &'static [FunDesc] { self.funs }
+    pub(crate) fn nslots(&self) -> usize { self.slot_stubs.len() }
+    pub(crate) fn slot_stub(&self, k: usize) -> u64 { rel(&self.slot_stubs[k]) as u64 }
+    pub(crate) fn lits(&self) -> &'static [LitDesc] { self.lits }
+    pub(crate) fn prims(&self) -> &'static [PrimDesc] { self.prims }
+    pub(crate) fn ran(&self, k: usize) -> Option<bool> {
+        Some(self.hits?[k].load(std::sync::atomic::Ordering::Relaxed) != 0)
     }
 }
 
-impl Desc {
-    /// The module's name, [`encode_name`]'s bytes.
-    pub(crate) fn name(&self) -> &'static [u8] {
-        // SAFETY: a descriptor's name is an encoding in its library's data.
-        unsafe { encoded_at(self.name) }
-    }
-    /// The hash of the IR image the module was compiled from; none for one compiled from its declarations.
-    pub(crate) fn image_hash(&self) -> Option<&'static [u8; 32]> {
-        // SAFETY: null or the hash in the library's data.
-        unsafe { self.image_hash.as_ref() }
-    }
-    /// Record the module's index in the process, which its code reads.
-    pub(crate) fn set_index(&self, index: u64) {
-        // SAFETY: the descriptor's index word, in its library's writable data, which no code reads before the module
-        // is loaded.
-        unsafe { *self.index = index };
-    }
-    pub(crate) fn funs(&self) -> &'static [FunDesc] {
-        // SAFETY: the descriptor's `nfuns` functions, in its library's data.
-        unsafe { std::slice::from_raw_parts(self.funs, self.nfuns as usize) }
-    }
-    pub(crate) fn nslots(&self) -> usize {
-        self.nslots as usize
-    }
-    /// The stub of slot `k`, as a table's word.
-    pub(crate) fn slot_stub(&self, k: usize) -> u64 {
-        assert!(k < self.nslots as usize, "a slot of the module");
-        // SAFETY: the descriptor's stub offsets, one per slot.
-        rel(unsafe { &*self.slot_stubs.add(k) }) as u64
-    }
-    pub(crate) fn lits(&self) -> &'static [LitDesc] {
-        // SAFETY: the descriptor's `nlits` literals, in its library's data.
-        unsafe { std::slice::from_raw_parts(self.lits, self.nlits as usize) }
-    }
-    pub(crate) fn prims(&self) -> &'static [PrimDesc] {
-        // SAFETY: the descriptor's `nprims` inline primitives, in its library's data.
-        unsafe { std::slice::from_raw_parts(self.prims, self.nprims as usize) }
-    }
-    /// In a profiling build, whether function `k` ran.
-    pub(crate) fn ran(&self, k: usize) -> Option<bool> {
-        if self.hits.is_null() { return None; }
-        assert!(k < self.nfuns as usize, "a function of the module");
-        // SAFETY: a profiling build's byte per function, which its code sets with plain stores on this thread.
-        Some(unsafe { std::ptr::read_volatile(self.hits.add(k)) } != 0)
+impl Index {
+    /// Load the native library at `lib` for good (a library is never unloaded), verify its [`VERSION`],
+    /// and decode all module descriptors into safe slice-backed [`LoadedDesc`] views.
+    pub(crate) fn load(lib: &std::path::Path) -> Result<Vec<LoadedDesc>, String> {
+        let path = std::ffi::CString::new(lib.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+        let sym = std::ffi::CString::new(INDEX_SYMBOL).unwrap();
+        // SAFETY: `lib` is a native library leap compiled; its `INDEX_SYMBOL` points to an `Index`
+        // whose slices and descriptors live in permanent library segments for the process lifetime.
+        unsafe {
+            let h = libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
+            if h.is_null() {
+                let e = std::ffi::CStr::from_ptr(libc::dlerror()).to_string_lossy().into_owned();
+                return Err(format!("loading {}: {e}", lib.display()));
+            }
+            let p = libc::dlsym(h, sym.as_ptr()) as *const Index;
+            if p.is_null() {
+                return Err(format!("{} has no {INDEX_SYMBOL}", lib.display()));
+            }
+            read_on_touch(p as *const u8);
+            let index = &*p;
+            if index.version != VERSION {
+                return Err(format!("{} is of native version {}, not {VERSION}", lib.display(), index.version));
+            }
+            let raw_mods = std::slice::from_raw_parts(index.modules, index.n as usize);
+            let mut out = Vec::with_capacity(raw_mods.len());
+            for &dp in raw_mods {
+                let d = &*dp;
+                let nfuns = d.nfuns as usize;
+                let nslots = d.nslots as usize;
+                let nlits = d.nlits as usize;
+                let nprims = d.nprims as usize;
+                out.push(LoadedDesc {
+                    raw_addr: dp as usize,
+                    index: &*(d.index as *const std::sync::atomic::AtomicU64),
+                    name: encoded_at(d.name),
+                    image_hash: d.image_hash.as_ref(),
+                    funs: if nfuns == 0 { &[] } else { std::slice::from_raw_parts(d.funs, nfuns) },
+                    slot_stubs: if nslots == 0 { &[] } else { std::slice::from_raw_parts(d.slot_stubs, nslots) },
+                    lits: if nlits == 0 { &[] } else { std::slice::from_raw_parts(d.lits, nlits) },
+                    prims: if nprims == 0 { &[] } else { std::slice::from_raw_parts(d.prims, nprims) },
+                    hits: (!d.hits.is_null()).then(|| {
+                        if nfuns == 0 { &[] } else { std::slice::from_raw_parts(d.hits as *const std::sync::atomic::AtomicU8, nfuns) }
+                    }),
+                });
+            }
+            Ok(out)
+        }
     }
 }
 
@@ -477,13 +478,11 @@ impl LitDesc {
 }
 
 impl PrimDesc {
-    pub(crate) fn name(&self) -> &'static [u8] {
-        // SAFETY: an inline primitive's name is an encoding in its library's data.
-        unsafe { encoded_at(rel(&self.name)) }
-    }
-    pub(crate) fn rule(&self) -> &'static [u8] {
-        // SAFETY: a NUL-terminated rule in its library's data.
-        unsafe { std::ffi::CStr::from_ptr(rel(&self.rule) as *const std::ffi::c_char) }.to_bytes()
+    pub(crate) fn name_and_rule(&self) -> (&'static [u8], &'static [u8]) {
+        // SAFETY: an inline primitive's name encoding and NUL-terminated rule in permanent library data.
+        unsafe {
+            (encoded_at(rel(&self.name)), std::ffi::CStr::from_ptr(rel(&self.rule) as *const std::ffi::c_char).to_bytes())
+        }
     }
 }
 
@@ -492,7 +491,7 @@ impl Module {
     pub(super) fn image_object(&self, offset: usize) -> Ref<'_> {
         assert!(self.begin != 0, "a module compiled from an image");
         // SAFETY: an offset the module's code or descriptor gives into the image its native code was compiled from.
-        unsafe { Ref::from_raw((self.begin + offset) as O) }
+        unsafe { Ref::from_word((self.begin + offset) as u64) }
     }
 }
 
@@ -528,24 +527,22 @@ unsafe fn rt<'a, H: Host>(ctx: *mut NativeCtx) -> &'a mut Rt<H> {
 /// Raise trap `t` for native code: 0, with `ctx.trapped` set.
 #[cold]
 #[inline(never)]
-fn raise<H: Host>(rt: &mut Rt<H>, ctx: *mut NativeCtx, t: Trap) -> u64 {
+fn raise<H: Host>(rt: &mut Rt<H>, t: Trap) -> u64 {
     let st = rt.native.as_mut().expect("native state");
     if st.trap.is_none() { st.trap = Some(t); }
-    // SAFETY: the context the runtime's native state owns.
-    unsafe { (*ctx).trapped = 1 };
+    st.ctx.trapped = 1;
     0
 }
 
 /// The word native code gets from a runtime call: its value, or 0 after raising its trap. A call with an object result
 /// (never 0) shows a trap by its result alone, so a value never comes with the trap flag set.
-fn ok<H: Host>(rt: &mut Rt<H>, ctx: *mut NativeCtx, r: Result<u64, Trap>) -> u64 {
+fn ok<H: Host>(rt: &mut Rt<H>, r: Result<u64, Trap>) -> u64 {
     match r {
         Ok(v) => {
-            // SAFETY: the context the runtime's native state owns.
-            assert_eq!(unsafe { (*ctx).trapped }, 0, "a runtime call's value with a trap raised");
+            assert_eq!(rt.native.as_ref().expect("native state").ctx.trapped, 0, "a runtime call's value with a trap raised");
             v
         }
-        Err(t) => raise(rt, ctx, t),
+        Err(t) => raise(rt, t),
     }
 }
 
@@ -553,36 +550,39 @@ pub(super) unsafe extern "C" fn n_call<H: Host>(ctx: *mut NativeCtx, f: u64, arg
     // SAFETY: native code's context, and its `n` argument words.
     let (rt, a) = unsafe { (rt::<H>(ctx), std::slice::from_raw_parts(args, n as usize)) };
     let r = rt.call_from_native(f as u32, a);
-    ok(rt, ctx, r)
+    ok(rt, r)
 }
 
 pub(super) unsafe extern "C" fn n_apply<H: Host>(ctx: *mut NativeCtx, c: Obj, args: *const Obj, n: u64) -> u64 {
     // SAFETY: native code's context, and its `n` owned arguments, which `Rt::apply` takes over with the closure.
     let (rt, a) = unsafe { (rt::<H>(ctx), std::slice::from_raw_parts(args as *const O, n as usize)) };
     let r = rt.apply(c.into_raw(), a).map(|v| v as u64);
-    ok(rt, ctx, r)
+    ok(rt, r)
 }
 
 pub(super) unsafe extern "C" fn n_constant<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name: *const u8) -> u64 {
     // SAFETY: native code's context, a slot of its module's table and the slot's callee name.
-    let (rt, f) = unsafe { (rt::<H>(ctx), slot_fun::<H>(ctx, slot, name)) };
+    let rt = unsafe { rt::<H>(ctx) };
+    let f = unsafe { slot_fun(rt, slot, name) };
     let r = rt.call(f, &[]);
     if let Ok(v) = r && rt.is_constant(f) {
         rt.cache_constant(slot as usize, v);
     }
-    ok(rt, ctx, r)
+    ok(rt, r)
 }
 
 pub(super) unsafe extern "C" fn n_pap<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name: *const u8, args: *const Obj, n: u64) -> u64 {
     // SAFETY: as `n_constant`; and the `n` owned arguments, which the closure takes over.
-    let (rt, f, a) = unsafe { (rt::<H>(ctx), slot_fun::<H>(ctx, slot, name), std::slice::from_raw_parts(args as *const u64, n as usize)) };
+    let (rt, a) = unsafe { (rt::<H>(ctx), std::slice::from_raw_parts(args as *const u64, n as usize)) };
+    let f = unsafe { slot_fun(rt, slot, name) };
     let r = rt.partial_application(f, a);
-    ok(rt, ctx, r)
+    ok(rt, r)
 }
 
 pub(super) unsafe extern "C" fn n_first<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name: *const u8) -> u64 {
     // SAFETY: as `n_constant`.
-    let (rt, f) = unsafe { (rt::<H>(ctx), slot_fun::<H>(ctx, slot, name)) };
+    let rt = unsafe { rt::<H>(ctx) };
+    let f = unsafe { slot_fun(rt, slot, name) };
     let fun = &rt.fns[f as usize];
     if matches!(fun.kind, Kind::Prim(..)) {
         if fun.head.as_ref().is_some_and(|h| h.ext.is_some()) {
@@ -596,15 +596,16 @@ pub(super) unsafe extern "C" fn n_first<H: Host>(ctx: *mut NativeCtx, slot: *mut
 /// The function of a slot, resolved on its first use ([`Rt::resolve_slot`]).
 ///
 /// # Safety
-/// As [`rt`], and `slot` and `name` are a slot of a loaded module's table and its callee name.
-unsafe fn slot_fun<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name: *const u8) -> u32 {
-    // SAFETY: the caller's: the slot's function word.
-    let w = unsafe { *slot.add(1) };
-    if w != 0 {
-        return ((w & !PRIM_BIT) - 1) as u32;
+/// `slot` and `name` are a slot of a loaded module's table and its callee name.
+unsafe fn slot_fun<H: Host>(rt: &mut Rt<H>, slot: *mut u64, name: *const u8) -> u32 {
+    // SAFETY: the caller's: the slot's function word and callee name.
+    unsafe {
+        let w = *slot.add(1);
+        if w != 0 {
+            return ((w & !PRIM_BIT) - 1) as u32;
+        }
+        rt.resolve_slot(slot as usize, SlotName::at(name))
     }
-    // SAFETY: the caller's.
-    unsafe { rt::<H>(ctx).resolve_slot(slot as usize, SlotName::at(name)) }
 }
 
 pub(super) unsafe extern "C" fn n_alloc_ctor(tag: u64, objs: u64, scalars: u64) -> Obj {
@@ -637,14 +638,14 @@ pub(super) unsafe extern "C" fn n_ext_tag<H: Host>(ctx: *mut NativeCtx, o: Ref<'
     // SAFETY: native code's context.
     let rt = unsafe { rt::<H>(ctx) };
     let r = H::ext_tag(rt, o).map(|t| t as u64);
-    ok(rt, ctx, r)
+    ok(rt, r)
 }
 
 pub(super) unsafe extern "C" fn n_ext_proj<H: Host>(ctx: *mut NativeCtx, o: Ref<'_>, i: u64) -> u64 {
     // SAFETY: native code's context.
     let rt = unsafe { rt::<H>(ctx) };
     let r = H::ext_proj(rt, o, i as usize).map(|v| v.addr() as u64);
-    ok(rt, ctx, r)
+    ok(rt, r)
 }
 
 pub(super) unsafe extern "C" fn n_expr_app<H: Host>(ctx: *mut NativeCtx, f: Obj, a: Obj) -> u64 {
@@ -652,20 +653,20 @@ pub(super) unsafe extern "C" fn n_expr_app<H: Host>(ctx: *mut NativeCtx, f: Obj,
     let rt = unsafe { rt::<H>(ctx) };
     // Rt::expr_app takes both arguments over.
     let r = rt.expr_app(f, a).map(|v| v.into_raw() as u64);
-    ok(rt, ctx, r)
+    ok(rt, r)
 }
 
 pub(super) unsafe extern "C" fn n_ext_sproj<H: Host>(ctx: *mut NativeCtx, o: Ref<'_>, n: u64, off: u64) -> u64 {
     // SAFETY: native code's context.
     let rt = unsafe { rt::<H>(ctx) };
     let r = H::ext_sproj(rt, o, n as usize, off as usize);
-    ok(rt, ctx, r)
+    ok(rt, r)
 }
 
 pub(super) unsafe extern "C" fn n_trap<H: Host>(ctx: *mut NativeCtx, msg: *const u8, len: u64) {
     // SAFETY: native code's context and its message's `len` bytes.
     let (rt, m) = unsafe { (rt::<H>(ctx), std::slice::from_raw_parts(msg, len as usize)) };
-    raise(rt, ctx, Trap(String::from_utf8_lossy(m).into_owned()));
+    raise(rt, Trap(String::from_utf8_lossy(m).into_owned()));
 }
 
 pub(super) extern "C" fn n_name_node(p: Obj, c: Obj, kind: u64) -> Obj {

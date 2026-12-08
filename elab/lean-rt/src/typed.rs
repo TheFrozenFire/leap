@@ -134,29 +134,45 @@ impl Plain for Obj {
     fn decode(w: u64) -> crate::interp::R<Self> { given_as(w, |_| true, "an object") }
 }
 
+/// A scalar (non-object) primitive parameter type, safely decoded from any raw `u64` word.
+pub trait ScalarParam: Sized {
+    const SCALAR_PASS: Pass;
+    fn from_word(x: u64) -> Self;
+}
+
+impl<S: ScalarParam> Param for S {
+    const PASS: Pass = S::SCALAR_PASS;
+    #[inline(always)]
+    unsafe fn take(x: u64) -> Self {
+        S::from_word(x)
+    }
+}
+
+impl<S: ScalarParam> Plain for S {
+    #[inline(always)]
+    fn decode(w: u64) -> crate::interp::R<Self> {
+        Ok(S::from_word(w))
+    }
+}
+
 /// An erased parameter (a type or a proof), which the IR passes as a boxed zero.
 #[derive(Clone, Copy)]
 pub struct Erased;
 
-impl Plain for Erased {
+impl ScalarParam for Erased {
+    const SCALAR_PASS: Pass = Pass::Scalar(Ty::Erased);
     #[inline(always)]
-    fn decode(_: u64) -> crate::interp::R<Self> { Ok(Erased) }
-}
-
-impl Param for Erased {
-    const PASS: Pass = Pass::Scalar(Ty::Erased);
-    #[inline(always)]
-    unsafe fn take(_: u64) -> Self {
+    fn from_word(_: u64) -> Self {
         Erased
     }
 }
 
 macro_rules! scalar {
     ($($t:ty: $ir:ident),*) => {$(
-        impl Param for $t {
-            const PASS: Pass = Pass::Scalar(Ty::$ir);
+        impl ScalarParam for $t {
+            const SCALAR_PASS: Pass = Pass::Scalar(Ty::$ir);
             #[inline(always)]
-            unsafe fn take(x: u64) -> Self {
+            fn from_word(x: u64) -> Self {
                 x as $t
             }
         }
@@ -167,18 +183,14 @@ macro_rules! scalar {
                 self as u64
             }
         }
-        impl Plain for $t {
-            #[inline(always)]
-            fn decode(w: u64) -> crate::interp::R<Self> { Ok(w as $t) }
-        }
     )*};
 }
 scalar!(u8: U8, u16: U16, u32: U32, u64: U64, usize: USize);
 
-impl Param for f64 {
-    const PASS: Pass = Pass::Scalar(Ty::Float);
+impl ScalarParam for f64 {
+    const SCALAR_PASS: Pass = Pass::Scalar(Ty::Float);
     #[inline(always)]
-    unsafe fn take(x: u64) -> Self {
+    fn from_word(x: u64) -> Self {
         f64::from_bits(x)
     }
 }
@@ -257,10 +269,10 @@ impl Give for f64 {
 }
 
 /// `Float32`: its bits in the low 32 bits of the slot.
-impl Param for f32 {
-    const PASS: Pass = Pass::Scalar(Ty::Float32);
+impl ScalarParam for f32 {
+    const SCALAR_PASS: Pass = Pass::Scalar(Ty::Float32);
     #[inline(always)]
-    unsafe fn take(x: u64) -> Self {
+    fn from_word(x: u64) -> Self {
         f32::from_bits(x as u32)
     }
 }
@@ -282,26 +294,11 @@ impl Give for bool {
     }
 }
 
-impl Plain for f64 {
-    #[inline(always)]
-    fn decode(w: u64) -> crate::interp::R<Self> { Ok(f64::from_bits(w)) }
-}
-
-impl Plain for f32 {
-    #[inline(always)]
-    fn decode(w: u64) -> crate::interp::R<Self> { Ok(f32::from_bits(w as u32)) }
-}
-
-impl Plain for bool {
-    #[inline(always)]
-    fn decode(w: u64) -> crate::interp::R<Self> { Ok(w as u8 != 0) }
-}
-
 /// `Bool` (`UInt8` in the IR).
-impl Param for bool {
-    const PASS: Pass = Pass::Scalar(Ty::U8);
+impl ScalarParam for bool {
+    const SCALAR_PASS: Pass = Pass::Scalar(Ty::U8);
     #[inline(always)]
-    unsafe fn take(x: u64) -> Self {
+    fn from_word(x: u64) -> Self {
         x as u8 != 0
     }
 }
