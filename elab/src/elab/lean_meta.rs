@@ -162,6 +162,8 @@ pub struct MetaHost<C: Core> {
     /// The term primitives' Lean functions, resolved at load.
     term_fns: Option<terms::Fns>,
     info_epoch: usize,
+    /// Cached persistent empty `MetavarContext` for info tree conversion.
+    info_empty_mctx: Option<Obj<lean_rt::views::MetavarContext>>,
     /// The info tree conversion running, if any.
     info_conv: Option<Box<info::Conv>>,
     /// Metavariable contexts made by info tree conversion, while Lean code can still read them.
@@ -1792,6 +1794,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         diagnostic_file: None,
         term_fns: None,
         info_epoch: 0,
+        info_empty_mctx: None,
         info_conv: None,
         frozen_mctxs: Default::default(),
         info_projection: None,

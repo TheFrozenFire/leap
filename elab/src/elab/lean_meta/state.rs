@@ -922,6 +922,98 @@ pub(super) fn pa_push<T>(pa: Obj<PersistentArray<T>>, a: Obj<T>) -> Obj<Persiste
     pa.into_obj()
 }
 
+/// `Array.toPArray'` directly from a `Vec`, avoiding per-element pushes when `< 32` elements.
+pub(super) fn pa_from_vec<T>(xs: Vec<Obj<T>>) -> Obj<PersistentArray<T>> {
+    let n = xs.len();
+    if n < PA_BRANCHING {
+        return Obj::<PersistentArray<T>>::new(
+            Obj::<PersistentArrayNode<T>>::node(Obj::empty()),
+            Obj::array_of(xs.into_iter()),
+            Obj::small(n),
+            PA_INIT_SHIFT,
+            Obj::small(0),
+        );
+    }
+    let mut pa = pa_empty();
+    for x in xs {
+        pa = pa_push(pa, x);
+    }
+    pa
+}
+
+/// `PersistentArray.map` over a borrowed array, sharing unchanged subtrees by pointer identity.
+pub(super) fn pa_map_ref<T, E>(
+    pa: Ref<'_, PersistentArray<T>>,
+    f: &mut impl FnMut(Ref<'_, T>) -> Result<Obj<T>, E>,
+) -> Result<Obj<PersistentArray<T>>, E> {
+    fn map_array<T, E>(
+        a: Ref<'_, Array<T>>,
+        f: &mut impl FnMut(Ref<'_, T>) -> Result<Obj<T>, E>,
+    ) -> Result<Option<Obj<Array<T>>>, E> {
+        let len = a.len();
+        if len == 0 {
+            return Ok(None);
+        }
+        let mut out: Option<Vec<Obj<T>>> = None;
+        for (i, elem) in a.iter().enumerate() {
+            let mapped = f(elem)?;
+            if let Some(ref mut v) = out {
+                v.push(mapped);
+            } else if !mapped.borrow().same(elem) {
+                let mut v = Vec::with_capacity(len);
+                for prev in a.iter().take(i) {
+                    v.push(prev.to_owned());
+                }
+                v.push(mapped);
+                out = Some(v);
+            }
+        }
+        Ok(out.map(|v| Obj::array_of(v.into_iter())))
+    }
+    fn map_node<T, E>(
+        n: Ref<'_, PersistentArrayNode<T>>,
+        f: &mut impl FnMut(Ref<'_, T>) -> Result<Obj<T>, E>,
+    ) -> Result<Option<Obj<PersistentArrayNode<T>>>, E> {
+        match n.view() {
+            PersistentArrayNodeView::Leaf(l) => Ok(map_array(l.vs(), f)?.map(Obj::<PersistentArrayNode<T>>::leaf)),
+            PersistentArrayNodeView::Node(inner) => {
+                let cs = inner.cs();
+                let len = cs.len();
+                if len == 0 {
+                    return Ok(None);
+                }
+                let mut out: Option<Vec<Obj<PersistentArrayNode<T>>>> = None;
+                for (i, c) in cs.iter().enumerate() {
+                    let mapped = map_node(c, f)?;
+                    if let Some(ref mut v) = out {
+                        v.push(mapped.unwrap_or_else(|| c.to_owned()));
+                    } else if let Some(new_c) = mapped {
+                        let mut v = Vec::with_capacity(len);
+                        for prev in cs.iter().take(i) {
+                            v.push(prev.to_owned());
+                        }
+                        v.push(new_c);
+                        out = Some(v);
+                    }
+                }
+                Ok(out.map(|v| Obj::<PersistentArrayNode<T>>::node(Obj::array_of(v.into_iter()))))
+            }
+        }
+    }
+    let new_root = map_node(pa.root(), f)?;
+    let new_tail = map_array(pa.tail(), f)?;
+    if new_root.is_none() && new_tail.is_none() {
+        return Ok(pa.to_owned());
+    }
+    Ok(Obj::<PersistentArray<T>>::new(
+        new_root.unwrap_or_else(|| pa.root().to_owned()),
+        new_tail.unwrap_or_else(|| pa.tail().to_owned()),
+        pa.size().to_owned(),
+        pa.shift(),
+        pa.tail_off().to_owned(),
+    ))
+}
+
 struct FVarKeys;
 impl super::phm::Keys<lean::FVarId> for FVarKeys {
     type Error = std::convert::Infallible;
@@ -931,6 +1023,13 @@ impl super::phm::Keys<lean::FVarId> for FVarKeys {
     fn equal(&mut self, a: Ref<lean::FVarId>, b: Ref<lean::FVarId>) -> Result<bool, Self::Error> {
         Ok(lean_rt::name::eq(a, b))
     }
+}
+
+/// Insert `(id, val)` into a `PersistentHashMap MVarId V`.
+pub(super) fn mvar_phm_insert<V>(
+    map: Obj<lean::PersistentHashMap<lean::MVarId, V>>, id: Obj<lean::MVarId>, val: Obj<V>,
+) -> Obj<lean::PersistentHashMap<lean::MVarId, V>> {
+    insert_map(map, IdKeys, id, val)
 }
 
 /// An empty `Lean.LocalContext`.

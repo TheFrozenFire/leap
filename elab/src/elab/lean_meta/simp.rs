@@ -142,7 +142,7 @@ fn origin_eq(a: Ref<'_, lean::SimpOrigin>, b: Ref<'_, lean::SimpOrigin>) -> bool
     match (a.view(), b.view()) {
         (SimpOriginView::Decl(x), SimpOriginView::Decl(y)) => x.decl_name().eq(y.decl_name()) && x.inv() == y.inv(),
         (SimpOriginView::Fvar(x), SimpOriginView::Fvar(y)) => x.fvar_id().eq(y.fvar_id()),
-        (SimpOriginView::Stx(x), SimpOriginView::Stx(y)) => x.id().eq(y.id()),
+        (SimpOriginView::Stx(x), SimpOriginView::Stx(y)) => x.id_().eq(y.id_()),
         (SimpOriginView::Other(x), SimpOriginView::Other(y)) => x.name().eq(y.name()),
         _ => false,
     }
@@ -423,7 +423,7 @@ fn origin_key(o: Ref<'_, lean::SimpOrigin>) -> Ref<'_, lean::Name> {
     match o.view() {
         SimpOriginView::Decl(x) => x.decl_name(),
         SimpOriginView::Fvar(x) => x.fvar_id(),
-        SimpOriginView::Stx(x) => x.id(),
+        SimpOriginView::Stx(x) => x.id_(),
         SimpOriginView::Other(x) => x.name(),
     }
 }
@@ -1467,7 +1467,7 @@ fn native_origin<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_, lean::SimpOrigin>) -> R<
             Some(&id) => Origin::Fvar(id),
             None => Origin::Other(native_name_ref(&mut rt.host, x.fvar_id())),
         },
-        SimpOriginView::Stx(x) => Origin::Stx { id: native_name_ref(&mut rt.host, x.id()), stx: super::syntax::of_lean(&mut rt.host, x.ref_().erase())? },
+        SimpOriginView::Stx(x) => Origin::Stx { id: native_name_ref(&mut rt.host, x.id_()), stx: super::syntax::of_lean(&mut rt.host, x.ref_().erase())? },
         SimpOriginView::Other(x) => Origin::Other(native_name_ref(&mut rt.host, x.name())),
     })
 }

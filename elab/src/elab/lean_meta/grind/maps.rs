@@ -16,8 +16,8 @@ impl Origins {
         match key.view() {
             GrindOriginView::Decl(v) => v.decl_name(),
             GrindOriginView::Fvar(v) => v.fvar_id(),
-            GrindOriginView::Stx(v) => v.id(),
-            GrindOriginView::Local(v) => v.id(),
+            GrindOriginView::Stx(v) => v.id_(),
+            GrindOriginView::Local(v) => v.id_(),
         }
     }
 }
