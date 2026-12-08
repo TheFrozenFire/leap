@@ -21,6 +21,10 @@ impl<V: Copy + Default> IdMemo<V> {
     pub(crate) fn new() -> Self {
         IdMemo { slots: Box::new([]), shift: 64, generation: 1, len: 0 }
     }
+    #[cfg(test)]
+    pub(crate) fn slots_ptr(&self) -> *const () {
+        self.slots.as_ptr().cast()
+    }
     fn with_bits(bits: u32) -> Self {
         IdMemo { slots: vec![(0, 0, V::default()); 1 << bits].into_boxed_slice(), shift: 64 - bits, generation: 1, len: 0 }
     }

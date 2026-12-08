@@ -155,12 +155,12 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
                 let module = entries.array_get(position);
                 for i in 0..module.array_size().min(2) {
                     let name = module.array_get(i);
-                    rt.host.exts.extra_owners.insert(NameKey::of(name), *image as usize);
+                    rt.host.exts.extra_owners.insert(NameKey::from_any(name), *image as usize);
                     names.push(name.to_owned());
                     present += 1;
                 }
             }
-            rt.host.exts.extra_owners.insert(NameKey::of(absent.borrow()), 0);
+            rt.host.exts.extra_owners.insert(NameKey::from_any(absent.borrow()), 0);
             names.push(absent.clone());
             for name in names {
                 let mk_args = || vec![
@@ -343,13 +343,13 @@ fn parametric_attribute_queries_match_lean_for_both_export_orders() {
             let st = state(rt, ext.borrow().field(0), ver).unwrap();
             let modules = st.ref_handle().field(0);
             let mut names = vec![local.clone(), absent.clone()];
-            rt.host.exts.extra_owners.insert(NameKey::of(absent.borrow()), 0);
+            rt.host.exts.extra_owners.insert(NameKey::from_any(absent.borrow()), 0);
             for (position, (source, _)) in sources.iter().enumerate() {
                 let Src::Image(image) = source else { continue };
                 let entries = modules.array_get(position);
                 for i in 0..entries.array_size().min(2) {
                     let name = entries.array_get(i).field(0);
-                    rt.host.exts.extra_owners.insert(NameKey::of(name), *image as usize);
+                    rt.host.exts.extra_owners.insert(NameKey::from_any(name), *image as usize);
                     names.push(name.to_owned());
                     present += 1;
                 }

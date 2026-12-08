@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::ExitStatus;
@@ -186,15 +186,8 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
     let panic_file = work.join("panic.txt");
     let mut worker = Command::new(std::env::current_exe()?);
     worker.arg("build-worker").args(args).env(RECOVERY, work);
-    let parent = std::process::id() as libc::pid_t;
     // The worker owns a live kernel process, so it must stop when its supervisor dies.
-    unsafe { worker.pre_exec(move || {
-        if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        if libc::getppid() != parent { libc::_exit(1); }
-        Ok(())
-    }); }
+    leap_sys::process::die_with_parent_cmd(&mut worker);
     let striped = std::env::var_os("LEAP_BUILD_STRIPE").is_some();
     loop {
         remove_if_present(&active_file)?;
@@ -346,7 +339,7 @@ pub(super) fn end_lane(code: i32) -> ! {
     if code == NEXT_MODULE && let Some(mut done) = LANE_DONE.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = done.write_all(b"1");
     }
-    unsafe { libc::_exit(code) }
+    leap_sys::process::exit_now(code)
 }
 
 pub(super) enum Fork {
@@ -360,8 +353,9 @@ pub(super) enum Fork {
 /// lane's kernel worker, while single-threaded (the threads it starts inherit it): the zygote installs, releases and
 /// forks serially for every lane, and a lane that shares its CPU otherwise holds up every lane waiting to be forked.
 pub(crate) fn yield_to_zygote() {
-    if unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 10) } != 0 {
-        panic!("lower a lane's priority: {}", std::io::Error::last_os_error());
+    let err = leap_sys::uv::setpriority(0, 10);
+    if err != 0 {
+        panic!("lower a lane's priority: {}", std::io::Error::from_raw_os_error(-err));
     }
 }
 
@@ -370,6 +364,13 @@ pub(crate) enum Forked {
     Child,
     /// The child's pid, and a pidfd that turns readable when it exits.
     Parent(libc::pid_t, std::os::fd::OwnedFd),
+}
+
+/// Ask Linux to terminate this forked child with `SIGKILL` when `parent` dies, and exit immediately if `parent` already died.
+pub(crate) fn die_with_parent(parent: libc::pid_t) {
+    if !leap_sys::process::set_pdeathsig_kill(parent) {
+        leap_sys::process::exit_now(1);
+    }
 }
 
 /// Fork this process (`what` names the child in a failure), the child dying with it: fork() copies only the calling
@@ -387,15 +388,17 @@ pub(crate) fn fork_child(what: &str) -> Forked {
     match unsafe { libc::fork() } {
         -1 => panic!("fork {what}: {}", std::io::Error::last_os_error()),
         0 => {
-            if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 || unsafe { libc::getppid() } != main {
-                unsafe { libc::_exit(1) };
-            }
+            die_with_parent(main);
             Forked::Child
         }
         pid => {
-            let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-            assert!(fd >= 0, "pidfd_open: {}", std::io::Error::last_os_error());
-            Forked::Parent(pid, unsafe { std::os::fd::FromRawFd::from_raw_fd(fd as i32) })
+            // SAFETY: `pidfd_open` returns a fresh owned pidfd when >= 0.
+            let pidfd = unsafe {
+                let fd = libc::syscall(libc::SYS_pidfd_open, pid, 0);
+                assert!(fd >= 0, "pidfd_open: {}", std::io::Error::last_os_error());
+                std::os::fd::FromRawFd::from_raw_fd(fd as i32)
+            };
+            Forked::Parent(pid, pidfd)
         }
     }
 }
@@ -473,8 +476,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 // Each lane writes its own log, which the build's log takes whole once the lanes end: lanes writing to
                 // one log interleave within lines.
                 let log = fs::File::options().create(true).append(true).open(lanes.root.join(format!("{i}.log"))).expect("open a lane's log");
-                if unsafe { libc::dup2(std::os::fd::AsRawFd::as_raw_fd(&log), libc::STDERR_FILENO) } < 0 {
-                    panic!("redirect a lane's log: {}", std::io::Error::last_os_error());
+                if let Err(e) = leap_sys::process::dup2(std::os::fd::AsRawFd::as_raw_fd(&log), libc::STDERR_FILENO) {
+                    panic!("redirect a lane's log: {}", std::io::Error::from_raw_os_error(e));
                 }
                 // SAFETY: the lane is single-threaded.
                 unsafe {
@@ -494,12 +497,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         }
     };
     let try_wait_pid = |pid: libc::pid_t| -> Option<libc::c_int> {
-        let mut status = 0;
-        match unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } {
-            0 => None,
-            p if p < 0 => panic!("wait for lane {pid}: {}", std::io::Error::last_os_error()),
-            _ => Some(status),
-        }
+        leap_sys::process::try_wait(pid)
+            .unwrap_or_else(|e| panic!("wait for lane {pid}: {}", std::io::Error::from_raw_os_error(e)))
     };
     let reap_leaving = |leaving: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, idle: &mut std::collections::BTreeSet<usize>| -> bool {
         if leaving.is_empty() { return false; }
@@ -580,7 +579,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                     w.position = active;
                     w.since = cpu;
                 } else if !w.stopped && cpu - w.since >= MODULE_CPU_LIMIT {
-                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                    let _ = leap_sys::process::kill(pid, false);
                     w.kill_kernel();
                     w.stopped = true;
                 }

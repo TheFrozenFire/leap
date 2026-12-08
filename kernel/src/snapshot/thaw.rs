@@ -6,9 +6,9 @@ use crate::{
     env::{Decl, Environment, NameKey},
     flat::{Image, *},
     parse::Input,
-    scope_backend::{Meta, Storage, TermHints},
+    scope_backend::{FrozenStorage, Storage},
     storage::{Base, Decoder, Map},
-    term::{Node, Terms, Univ, Universes},
+    term::{Terms, Univ, Universes},
 };
 use std::{io, num::NonZeroUsize, sync::Arc};
 
@@ -19,10 +19,7 @@ use std::{io, num::NonZeroUsize, sync::Arc};
 /// an image's records through one decode cache, the values written since as sealed chunks, and a copy of each map's
 /// entries since the image.
 pub struct Frozen {
-    pub(super) nodes: Base<Node>,
-    pub(super) meta: Base<Meta>,
-    pub(super) hints: Option<Arc<crate::hint_index::HintIndex>>,
-    pub(super) free_names: crate::verified_cache::Cache,
+    pub(super) storage: FrozenStorage,
     pub(super) levels: Base<Univ>,
     pub(super) level_map: Map<Univ, u32>,
     pub(super) names: Base<Arc<str>>,
@@ -54,7 +51,7 @@ pub(super) fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Froze
     }
     // Every refusal before anything is sealed: a refused input keeps its rewind floor.
     let t = &input.t;
-    if t.scope.nodes.leased() || t.scope.meta.leased() || t.u.levels.leased() || t.u.map.leased() || input.env.held() {
+    if t.scope.leased() || t.u.levels.leased() || t.u.map.leased() || input.env.held() {
         return Err((held(), input));
     }
     // The native verdicts of the operations the view resolves, those the input's stores hold and the rest checked
@@ -64,8 +61,7 @@ pub(super) fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Froze
     let mut verdicts = input.pooled_verdicts(known);
     let operations = input.visible_operations();
     crate::native::record(&mut input.t, &input.env, &context, &mut verdicts, &operations);
-    let Some(nodes) = input.t.scope.nodes.seal_shared() else { return Err((held(), input)) };
-    let Some(meta) = input.t.scope.meta.seal_shared() else { return Err((held(), input)) };
+    let Some(storage) = input.t.scope.seal_shared() else { return Err((held(), input)) };
     let Some(levels) = input.t.u.levels.seal_shared() else { return Err((held(), input)) };
     let Some(level_map) = input.t.u.map.frozen_map() else { return Err((held(), input)) };
     let Some((names, name_keys, name_map, name_intern, decls)) = input.env.freeze_tables() else {
@@ -73,10 +69,7 @@ pub(super) fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Froze
     };
     let views = input.freeze_views();
     let mut frozen = Frozen {
-        nodes,
-        meta,
-        hints: input.t.scope.hints.packed.clone(),
-        free_names: input.t.scope.free_names.fork(),
+        storage,
         levels,
         level_map,
         names,
@@ -111,8 +104,7 @@ fn held() -> io::Error {
 impl Frozen {
     /// The bytes decoded in this base's image caches that other inputs read through too.
     fn shared_page_bytes(&self) -> usize {
-        self.nodes.shared_page_bytes()
-            + self.meta.shared_page_bytes()
+        self.storage.shared_page_bytes()
             + self.levels.shared_page_bytes()
             + self.names.shared_page_bytes()
             + self.name_keys.shared_page_bytes()
@@ -122,8 +114,7 @@ impl Frozen {
             + self.decls.shared_page_bytes()
     }
     fn renew_pages(&mut self) {
-        self.nodes.renew_pages();
-        self.meta.renew_pages();
+        self.storage.renew_pages();
         self.levels.renew_pages();
         self.names.renew_pages();
         self.name_keys.renew_pages();
@@ -139,13 +130,7 @@ impl Frozen {
 /// are independent of each other and of it.
 pub fn thaw(base: &Arc<Frozen>, threads: NonZeroUsize) -> Input {
     let mut terms = Terms::new();
-    terms.scope = Storage {
-        nodes: Arena::from_base(base.nodes.share()),
-        meta: Arena::from_base(base.meta.share()),
-        hints: TermHints { packed: base.hints.clone(), ..TermHints::default() },
-        free_names: base.free_names.fork(),
-        ..Storage::default()
-    };
+    terms.scope = Storage::from_frozen(&base.storage);
     terms.u = Universes { levels: Arena::from_base(base.levels.share()), map: Interner::from_base(base.level_map.clone()) };
     let mut input = Input::new(threads);
     input.t = terms;
@@ -165,8 +150,12 @@ pub fn thaw(base: &Arc<Frozen>, threads: NonZeroUsize) -> Input {
 
 /// The input over a loaded image: its records read through the image's pages, its maps over the image's tables.
 pub(super) fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
-    let nodes = Arena::from_base(base::<_, Nodes>(image.clone(), image.records(NODES)));
-    let meta = Arena::from_base(base::<_, Metas>(image.clone(), image.records(META)));
+    let packed = Arena::from_base(base::<_, PackedNodes>(image.clone(), image.records(PACKED_NODES)));
+    let extra = Arena::from_base(base::<_, Extras>(image.clone(), image.records(EXTRA)));
+    let level_args = Arena::from_base(base::<_, LevelArgs>(image.clone(), image.records(LEVEL_ARGS)));
+    let wide_masks = Arena::from_base(base::<_, WideMasks>(image.clone(), image.records(WIDE_MASKS)));
+    let nats = Arena::from_base(base::<_, Nats>(image.clone(), image.records(NATS)));
+    let strs = Arena::from_base(base::<_, Strs>(image.clone(), image.records(STRS)));
     let hints = crate::hint_index::HintIndex::new(image.clone());
     let levels = Arena::from_base(base::<_, Levels>(image.clone(), image.records(LEVELS)));
     let level_map = Map::from_mapped_hash(
@@ -174,18 +163,17 @@ pub(super) fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result
         crate::storage::packed::HashSlots::new(&image, LEVEL_TABLE),
     );
     let mut terms = Terms::new();
-    terms.scope = Storage {
-        nodes,
-        meta,
-        hints: TermHints::from_packed(hints),
-        ..Storage::default()
-    };
-    let pairs = image.u32s(FREE_NAMES);
-    let mut i = 0;
-    while i + 1 < pairs.len() {
-        terms.scope.free_names.insert((pairs[i], 0, 0), pairs[i + 1]);
-        i += 2;
-    }
+    terms.scope = Storage::from_image_parts(
+        packed,
+        extra,
+        level_args,
+        wide_masks,
+        nats,
+        strs,
+        hints,
+        image.u32s(FREE_NAMES),
+        image.u32s(FREE_BOUNDS),
+    )?;
     terms.u = Universes {
         levels,
         map: Interner::from_base(level_map),

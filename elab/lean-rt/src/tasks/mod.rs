@@ -23,7 +23,7 @@ pub(crate) use blocking::Completion;
 
 use crate::interp::{Host, R, Rt, Trap, trap};
 use crate::obj::*;
-use crate::prims::sys::{cell, stored};
+use crate::prims::sys::stored;
 use crate::typed::Erased;
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -880,8 +880,7 @@ pub enum Promise {}
 /// `none`.
 pub fn new_promise<H: Host>(rt: &mut Rt<H>) -> Obj<Promise> {
     let task = pending_task(rt, Obj::scalar(0));
-    // SAFETY: a promise cell holding its result task.
-    unsafe { cell(rt, PROMISE, task, Obj::scalar(0)).cast() }
+    Obj::promise_in(task, *H::cell_context(rt))
 }
 
 /// A promise argument of a plain primitive: a promise cell, which holds its result task.

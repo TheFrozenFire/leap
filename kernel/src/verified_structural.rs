@@ -1,66 +1,55 @@
 //! Exact syntactic subtree comparison. No reduction or proof irrelevance.
-use crate::{expr_ast::Node, verified_arena::Arena};
+use crate::scope_backend::{NodeView, Storage};
 
-pub fn same(nodes: &Arena<Node>, a: u32, b: u32) -> bool {
+pub(crate) fn same(storage: &Storage, a: u32, b: u32) -> bool {
     if a == b {
         return true;
     }
-    let left = &nodes[a as usize];
-    let right = &nodes[b as usize];
-    match (left, right) {
-        (Node::App(x, y), Node::App(u, v))
-        | (Node::Lam(x, y), Node::Lam(u, v))
-        | (Node::Pi(x, y), Node::Pi(u, v)) => same(nodes, *x, *u) && same(nodes, *y, *v),
-        (Node::Let(x, y, z), Node::Let(u, v, w)) => {
-            same(nodes, *x, *u) && same(nodes, *y, *v) && same(nodes, *z, *w)
+    match (storage.view_node(a), storage.view_node(b)) {
+        (NodeView::App(x, y), NodeView::App(u, v))
+        | (NodeView::Lam(x, y), NodeView::Lam(u, v))
+        | (NodeView::Pi(x, y), NodeView::Pi(u, v)) => same(storage, x, u) && same(storage, y, v),
+        (NodeView::Let(x, y, z), NodeView::Let(u, v, w)) => {
+            same(storage, x, u) && same(storage, y, v) && same(storage, z, w)
         }
-        (Node::Proj(n, i, x), Node::Proj(m, j, y)) => n == m && i == j && same(nodes, *x, *y),
-        _ => crate::verified_node_eq::same(left, right),
+        (NodeView::Proj(n, i, x), NodeView::Proj(m, j, y)) => n == m && i == j && same(storage, x, y),
+        _ => storage.nodes_equal(a, b),
     }
 }
 
-pub fn sort_telescope(nodes: &Arena<Node>, e: u32) -> Option<(usize, u32)> {
+#[allow(dead_code)]
+pub(crate) fn sort_telescope(storage: &Storage, e: u32) -> Option<(usize, u32)> {
     let mut body = e;
     let mut count = 0usize;
-    while (body as usize) < nodes.len() {
-        match nodes[body as usize] {
-            Node::Pi(_, tail) => {
+    while (body as usize) < storage.node_len() {
+        match storage.view_node(body) {
+            NodeView::Pi(_, tail) => {
                 count += 1;
                 body = tail;
             }
-            Node::Sort(level) => return Some((count, level)),
+            NodeView::Sort(level) => return Some((count, level)),
             _ => return None,
         }
     }
     None
 }
 
-pub fn head_arity(nodes: &Arena<Node>, e: u32) -> (u32, usize) {
+pub(crate) fn head_arity(storage: &Storage, e: u32) -> (u32, usize) {
     let mut head = e;
     let mut count = 0usize;
-    while matches!(nodes[head as usize], Node::App(..)) {
-        match nodes[head as usize] {
-            Node::App(f, _) => {
-                head = f;
-                count += 1;
-            }
-            _ => unreachable!(),
-        }
+    while let NodeView::App(f, _) = storage.view_node(head) {
+        head = f;
+        count += 1;
     }
     (head, count)
 }
 
-pub fn spine(nodes: &Arena<Node>, e: u32) -> (u32, crate::small_args::Arguments) {
+pub(crate) fn spine(storage: &Storage, e: u32) -> (u32, crate::small_args::Arguments) {
     let mut head = e;
     let mut args = crate::small_args::Arguments::new();
-    while matches!(nodes[head as usize], Node::App(..)) {
-        match nodes[head as usize] {
-            Node::App(f, a) => {
-                args.push(a);
-                head = f;
-            }
-            _ => unreachable!(),
-        }
+    while let NodeView::App(f, a) = storage.view_node(head) {
+        args.push(a);
+        head = f;
     }
     args.reverse();
     (head, args)

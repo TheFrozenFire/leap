@@ -118,7 +118,7 @@ def checkpoints(out, failures):
 
 
 def ignored(out, failures):
-    """The elaborator's ignored tests (bench/gate/shard-ignored.sh's OUT/ignored/ignored.jsonl): some ran, and each passed."""
+    """The elaborator's ignored tests (rerun.sh's OUT/ignored/ignored.jsonl, bench/ignored-tests.sh's): some ran, and each passed."""
     path = out / 'ignored/ignored.jsonl'
     rows = [json.loads(l) for l in path.read_text().splitlines()] if path.is_file() else []
     if not rows:
@@ -126,6 +126,32 @@ def ignored(out, failures):
     for r in rows:
         if not r['pass']:
             failures.append(('ignored', r['test'], 'failed (see ignored/ignored/' + r['test'] + '.log)'))
+
+
+def projects(out, failures, items=None):
+    """The projects' guard modules (shard-projects.sh's OUT/files/P, as guard-results.py judges a guard run): each one
+    built, and it and each project module of its import closure compatible with stock on own imports."""
+    sys.path.insert(0, str(REPO / 'bench'))
+    from performance import files, own
+    built = files(out)
+    want = set(items) if items else None
+    listed = {}
+    for line in (REPO / 'bench/file-build/guards.txt').read_text().splitlines():
+        if line.strip() and not line.startswith('#'):
+            project, module = line.split()
+            listed[module] = project
+            if (want is None or module in want) and module not in built.get(project, {}):
+                failures.append(('projects', module, 'not built'))
+    if want is not None:
+        all_built = {m for rows in built.values() for m in rows}
+        for module in sorted(want - set(listed)):
+            if module not in all_built:
+                failures.append(('projects', module, 'not built'))
+    for project, rows in built.items():
+        for module, row in sorted(rows.items()):
+            if not own(row):
+                reason = 'on stand-ins' if row.get('onStandIns') else (row.get('reason') or row.get('firstDifference') or row.get('status'))
+                failures.append(('projects', module, first_line(str(reason))))
 
 
 def lsp(out, failures):
@@ -213,7 +239,7 @@ def milestone(out, name, failures):
 
 
 # The parts rerun.sh runs again item by item, and the items of a failure that name none of them (a whole part's).
-ITEMIZED = ('core', 'tests', 'ignored')
+ITEMIZED = ('core', 'tests', 'ignored', 'projects')
 WHOLE = {'', 'core', 'lean', 'session'}
 
 
@@ -244,6 +270,8 @@ def rerun(out, part, items):
     elif part == 'checks':
         for check in (stock_olean, checkpoints, lsp):
             check(out, failures)
+    elif part == 'projects':
+        projects(out, failures, items)
     else:
         {'tests': tests, 'ignored': ignored, 'stock-olean': stock_olean, 'checkpoints': checkpoints, 'lsp': lsp}[part](out, failures)
     print('\n'.join([f"rerun {'PASSES' if not failures else 'FAILS'}: {part} {' '.join(items)}"] +
@@ -282,6 +310,8 @@ def main():
             milestone(out, name, failures)
     core(out, failures)
     tests(out, failures)
+    if any(name == 'projects' for name, *_ in shards):
+        projects(out, failures)
     if any(name == 'ignored' for name, *_ in shards):
         ignored(out, failures)
     if any(name == 'checks' for name, *_ in shards):

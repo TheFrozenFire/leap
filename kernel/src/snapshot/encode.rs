@@ -38,24 +38,19 @@ impl Pools {
 /// If every core table of `input` shares one immutable flat image prefix (a loaded base extended with overlays),
 /// return that image so [`encode`] can copy its unchanged prefix sections as bytes without decoding them.
 fn shared_base_image(input: &Input) -> Option<&Arc<Image>> {
-    let (img, n_nodes) = input.t.nodes.image_prefix()?;
-    let (m_img, n_meta) = input.t.meta.image_prefix()?;
+    let img = input.t.scope.image_prefix_all()?;
     let (l_img, n_levels) = input.t.u.levels.image_prefix()?;
     let (nm_img, n_names) = input.env.names().image_prefix()?;
     let (nk_img, n_name_keys) = input.env.name_keys().image_prefix()?;
     let (d_img, n_decls) = input.env.decls().image_prefix()?;
-    if Arc::ptr_eq(img, m_img)
-        && Arc::ptr_eq(img, l_img)
+    if Arc::ptr_eq(img, l_img)
         && Arc::ptr_eq(img, nm_img)
         && Arc::ptr_eq(img, nk_img)
         && Arc::ptr_eq(img, d_img)
-        && n_nodes == img.records(NODES)
-        && n_meta == img.records(META)
         && n_levels == img.records(LEVELS)
         && n_names == img.records(NAMES)
         && n_name_keys == img.records(NAMES)
         && n_decls == img.records(DECLS)
-        && input.t.hints.packed.as_ref().is_some_and(|h| Arc::ptr_eq(h.image(), img))
     {
         Some(img)
     } else {
@@ -235,14 +230,18 @@ pub(super) fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (
         Some(img) => Pools::new(narrow(img.records(WORDS)), img.records(BYTES) as u64),
         None => Pools::new(0, 0),
     };
-    let free_names = write_nodes(&mut out, input, base_img, &mut pool)?;
-    write_meta(&mut out, input, base_img)?;
+    let (free_names, free_bounds) = write_packed_nodes(&mut out, input, base_img)?;
+    write_extra(&mut out, input, base_img)?;
+    write_level_args(&mut out, input, base_img)?;
+    write_wide_masks(&mut out, input, base_img)?;
+    write_nats(&mut out, input, base_img, &mut pool)?;
+    write_strs(&mut out, input, base_img, &mut pool)?;
     let level_hashes = write_levels(&mut out, input, base_img)?;
     let total_names = input.env.names().len();
     let (name_hashes, display_hashes) = write_names(&mut out, input, base_img, &mut pool, total_names)?;
     let decl_index = write_decls(&mut out, input, base_img, &mut pool, total_names)?;
 
-    // Section 8: WORDS, and Section 9: BYTES.
+    // Section 10: WORDS, and Section 11: BYTES.
     if let Some(img) = base_img {
         out.put(WORDS, img.section_bytes(WORDS))?;
     }
@@ -253,9 +252,9 @@ pub(super) fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (
     out.put(BYTES, &pool.bytes)?;
     drop(pool);
 
-    // Section 10: HINTS, and Section 11: HINT_TABLE.
+    // Section 12: HINTS, and Section 13: HINT_TABLE.
     // Every hinted node, the base's and the input's own, under its key in the image written here.
-    let (node_count, name_count) = (narrow(input.t.nodes.len()), narrow(total_names));
+    let (node_count, name_count) = (narrow(input.t.node_len()), narrow(total_names));
     // A key for every node, every name and the other leaves: `HINT_TABLE` has an offset for each.
     let total_keys = node_count
         .checked_add(name_count)
@@ -276,107 +275,148 @@ pub(super) fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (
     drop(decl_index);
     out.u32s(FREE_NAMES, &free_names)?;
     drop(free_names);
+    out.u32s(FREE_BOUNDS, &free_bounds)?;
+    drop(free_bounds);
     out.put(BOOTSTRAP, bootstrap)?;
     out.finish(input.count, source)
 }
 
-/// Section 1: NODES, and Section 2: NODES_ESC. Returns the canonical free-variable node of each variable, so that a
-/// loaded input interns locals onto the same nodes as the input it was saved from.
-fn write_nodes<W: Write + Seek>(
+/// Section 1: PACKED_NODES. Returns canonical `FREE_NAMES` and saturated `FREE_BOUNDS` pairs.
+fn write_packed_nodes<W: Write + Seek>(
+    out: &mut flat::Writer<W>,
+    input: &Input,
+    base_img: Option<&Arc<Image>>,
+) -> io::Result<(Vec<u32>, Vec<u32>)> {
+    use crate::scope_backend::PackedKind;
+    let mut free_names = Vec::new();
+    let mut free_bounds = Vec::new();
+    let nodes_start = match base_img {
+        Some(img) => {
+            out.put(PACKED_NODES, img.section_bytes(PACKED_NODES))?;
+            for pair in img.u32s(FREE_NAMES).chunks_exact(2) {
+                if input.t.scope.is_canonical_free(pair[0], pair[1]) {
+                    free_names.extend_from_slice(pair);
+                }
+            }
+            free_bounds.extend_from_slice(img.u32s(FREE_BOUNDS));
+            img.records(PACKED_NODES)
+        }
+        None => 0,
+    };
+    for i in nodes_start..input.t.node_len() {
+        let p = input.t.scope.packed_uncached(i);
+        if p.kind() == PackedKind::Free && input.t.scope.is_canonical_free(p.unary(), i as u32) {
+            free_names.extend_from_slice(&[p.unary(), i as u32]);
+        }
+        if p.is_free_saturated() {
+            let bound = input.t.scope.free_bound_lookup(i as u32).expect("saturated free bound");
+            free_bounds.extend_from_slice(&[i as u32, bound]);
+        }
+        out.u32s(PACKED_NODES, &p.to_raw_words())?;
+    }
+    Ok((free_names, free_bounds))
+}
+
+/// Section 2: EXTRA (`[u32; 2]` pairs for `Let` and `Proj`).
+fn write_extra<W: Write + Seek>(
+    out: &mut flat::Writer<W>,
+    input: &Input,
+    base_img: Option<&Arc<Image>>,
+) -> io::Result<()> {
+    let start = match base_img {
+        Some(img) => {
+            out.put(EXTRA, img.section_bytes(EXTRA))?;
+            img.records(EXTRA)
+        }
+        None => 0,
+    };
+    for i in start..input.t.scope.extra_len() {
+        let pair = input.t.scope.extra_uncached(i);
+        out.u32s(EXTRA, &pair)?;
+    }
+    Ok(())
+}
+
+/// Section 3: LEVEL_ARGS (`u32` words for pooled `Const` universe lists).
+fn write_level_args<W: Write + Seek>(
+    out: &mut flat::Writer<W>,
+    input: &Input,
+    base_img: Option<&Arc<Image>>,
+) -> io::Result<()> {
+    let start = match base_img {
+        Some(img) => {
+            out.put(LEVEL_ARGS, img.section_bytes(LEVEL_ARGS))?;
+            img.records(LEVEL_ARGS)
+        }
+        None => 0,
+    };
+    for i in start..input.t.scope.level_args_len() {
+        let word = input.t.scope.level_args_uncached(i);
+        out.u32s(LEVEL_ARGS, &[word])?;
+    }
+    Ok(())
+}
+
+/// Section 4: WIDE_MASKS (`u64` words for wide masks and saturated loose bounds).
+fn write_wide_masks<W: Write + Seek>(
+    out: &mut flat::Writer<W>,
+    input: &Input,
+    base_img: Option<&Arc<Image>>,
+) -> io::Result<()> {
+    let start = match base_img {
+        Some(img) => {
+            out.put(WIDE_MASKS, img.section_bytes(WIDE_MASKS))?;
+            img.records(WIDE_MASKS)
+        }
+        None => 0,
+    };
+    for i in start..input.t.scope.wide_masks_len() {
+        let word = input.t.scope.wide_masks_uncached(i);
+        out.u64s(WIDE_MASKS, &[word])?;
+    }
+    Ok(())
+}
+
+/// Section 5: NATS (`[u32; 3]` byte ranges into `BYTES`).
+fn write_nats<W: Write + Seek>(
     out: &mut flat::Writer<W>,
     input: &Input,
     base_img: Option<&Arc<Image>>,
     pool: &mut Pools,
-) -> io::Result<Vec<u32>> {
-    let mut free_names = Vec::new();
-    let (nodes_start, mut nodes_esc_count) = match base_img {
+) -> io::Result<()> {
+    let start = match base_img {
         Some(img) => {
-            out.put(NODES, img.section_bytes(NODES))?;
-            for pair in img.u32s(FREE_NAMES).chunks_exact(2) {
-                if input.t.scope.free_names.get(&(pair[0], 0, 0)) == Some(pair[1]) {
-                    free_names.extend_from_slice(pair);
-                }
-            }
-            (img.records(NODES), narrow(img.records(NODES_ESC)))
+            out.put(NATS, img.section_bytes(NATS))?;
+            img.records(NATS)
         }
-        None => (0, 0),
+        None => 0,
     };
-    let mut nodes_esc: Vec<u32> = Vec::new();
-    for i in nodes_start..input.t.nodes.len() {
-        let (tag, a, b, c) = input.t.nodes.with_uncached(i, |node| match node {
-            Node::Bound(a) => (0u32, *a, 0, 0),
-            Node::Free(a) => {
-                if input.t.scope.free_names.get(&(*a, 0, 0)) == Some(i as u32) {
-                    free_names.extend_from_slice(&[*a, i as u32]);
-                }
-                (1, *a, 0, 0)
-            }
-            Node::Sort(a) => (2, *a, 0, 0),
-            Node::Const(a, us) => {
-                if us.is_empty() {
-                    (3, *a, 0, 0)
-                } else {
-                    let (off, len) = pool.words(us);
-                    (3, *a, off, len)
-                }
-            }
-            Node::App(a, b) => (4, *a, *b, 0),
-            Node::Lam(a, b) => (5, *a, *b, 0),
-            Node::Pi(a, b) => (6, *a, *b, 0),
-            Node::Let(a, b, c) => (7, *a, *b, *c),
-            Node::Proj(a, b, c) => (8, *a, *b, *c),
-            Node::Nat(n) => {
-                let [a, b, c] = pool.bytes(&n.to_bytes_le());
-                (9, a, b, c)
-            }
-            Node::Str(s) => {
-                let [a, b, c] = pool.bytes(s.as_bytes());
-                (10, a, b, c)
-            }
-        });
-        if c == 0 {
-            out.u32s(NODES, &[tag, a, b])?;
-        } else {
-            let esc = nodes_esc_count;
-            nodes_esc_count = nodes_esc_count.checked_add(1).expect("node escape table overflow");
-            nodes_esc.extend_from_slice(&[a, b, c]);
-            out.u32s(NODES, &[tag | NODE_ESC_BIT, esc, 0])?;
-        }
+    for i in start..input.t.scope.nats_len() {
+        let rec = input.t.scope.with_nat_uncached(i, |n| pool.bytes(&n.to_bytes_le()));
+        out.u32s(NATS, &rec)?;
     }
-    if let Some(img) = base_img {
-        out.put(NODES_ESC, img.section_bytes(NODES_ESC))?;
-    }
-    out.u32s(NODES_ESC, &nodes_esc)?;
-    Ok(free_names)
+    Ok(())
 }
 
-/// Section 3: META, and Section 4: META_ESC.
-fn write_meta<W: Write + Seek>(out: &mut flat::Writer<W>, input: &Input, base_img: Option<&Arc<Image>>) -> io::Result<()> {
-    let (meta_start, mut meta_esc_count) = match base_img {
+/// Section 6: STRS (`[u32; 3]` byte ranges into `BYTES`).
+fn write_strs<W: Write + Seek>(
+    out: &mut flat::Writer<W>,
+    input: &Input,
+    base_img: Option<&Arc<Image>>,
+    pool: &mut Pools,
+) -> io::Result<()> {
+    let start = match base_img {
         Some(img) => {
-            out.put(META, img.section_bytes(META))?;
-            (img.records(META), narrow(img.records(META_ESC)))
+            out.put(STRS, img.section_bytes(STRS))?;
+            img.records(STRS)
         }
-        None => (0, 0),
+        None => 0,
     };
-    let mut meta_esc: Vec<u64> = Vec::new();
-    for i in meta_start..input.t.meta.len() {
-        let m = input.t.meta.with_uncached(i, |m| *m);
-        let loose = m.loose();
-        let mask = m.mask();
-        if m.free == 0 && mask <= META_MASK_BITS as u64 && loose == (64 - mask.leading_zeros()) as u64 {
-            out.u32s(META, &[(mask as u32) | ((m.polymorphic as u32) << 30)])?;
-        } else {
-            assert!(meta_esc_count < META_ESC_BIT - 1, "meta escape table overflow");
-            out.u32s(META, &[META_ESC_BIT | meta_esc_count])?;
-            meta_esc.extend_from_slice(&[loose, mask, m.free as u64 | (m.polymorphic as u64) << 32]);
-            meta_esc_count += 1;
-        }
+    for i in start..input.t.scope.strs_len() {
+        let rec = input.t.scope.with_str_uncached(i, |s| pool.bytes(s.as_bytes()));
+        out.u32s(STRS, &rec)?;
     }
-    if let Some(img) = base_img {
-        out.put(META_ESC, img.section_bytes(META_ESC))?;
-    }
-    out.u64s(META_ESC, &meta_esc)
+    Ok(())
 }
 
 /// Section 5: LEVELS. Returns every level's stable hash, for `LEVEL_TABLE`.
@@ -511,7 +551,7 @@ fn write_hints_extending<W: Write + Seek>(
     name_count: u32,
     total_keys: u32,
 ) -> io::Result<()> {
-    let old_nodes = narrow(img.records(NODES));
+    let old_nodes = narrow(img.records(PACKED_NODES));
     let old_names = narrow(img.records(NAMES));
     let old_dir = img.u32s(HINT_TABLE);
     let old_hints = img.u32s(HINTS);
@@ -519,12 +559,9 @@ fn write_hints_extending<W: Write + Seek>(
     for (_, &head) in input.t.hints.heads.entries() {
         let mut next = Some(head);
         while let Some(id) = next {
-            let (key, fp) = input.t.nodes.with_uncached(id as usize, |node| {
-                (
-                    crate::hint_index::key(node, node_count, name_count).expect("a hinted node of the image"),
-                    crate::verified_node_eq::fingerprint(node),
-                )
-            });
+            let node = input.t.unpack_uncached(id);
+            let key = crate::hint_index::key(&node, node_count, name_count).expect("a hinted node of the image");
+            let fp = crate::verified_node_eq::fingerprint(&node);
             new_entries.push((key, fp, id));
             next = input.t.hints.previous.get(&id).copied();
         }
@@ -598,7 +635,7 @@ fn write_hint_bucket<W: Write + Seek>(
             std::cmp::Ordering::Less => true,
             std::cmp::Ordering::Greater => false,
             std::cmp::Ordering::Equal => {
-                let old_hash = input.t.nodes.with_uncached(old_id as usize, crate::verified_node_eq::fingerprint);
+                let old_hash = crate::verified_node_eq::fingerprint(&input.t.unpack_uncached(old_id));
                 (old_hash, std::cmp::Reverse(old_id)) <= (new_hash, std::cmp::Reverse(new_id))
             }
         };
@@ -642,10 +679,9 @@ fn write_hints_fresh<W: Write + Seek>(
         }
     }
     let mut entries: Vec<(u32, u64, u32)> = ids.into_iter().map(|id| {
-        input.t.nodes.with_uncached(id as usize, |node| {
-            let key = crate::hint_index::key(node, node_count, name_count).expect("a hinted node of the image");
-            (key, crate::verified_node_eq::fingerprint(node), id)
-        })
+        let node = input.t.unpack_uncached(id);
+        let key = crate::hint_index::key(&node, node_count, name_count).expect("a hinted node of the image");
+        (key, crate::verified_node_eq::fingerprint(&node), id)
     }).collect();
     entries.sort_unstable_by_key(|&(key, hash, id)| (key, hash as u32, hash, std::cmp::Reverse(id)));
     const HINT_CHUNK: usize = 16_384;

@@ -46,8 +46,9 @@ impl Meta {
             Some(v) => modules().seen_as(v, i, || self.env.kind_tag(&self.st, i) == Kind::AXIOM)?,
         };
         // A definition in the native public scope: its axiom when its module exports it as one.
-        if self.view == super::View::Public && !axiom && self.env.kind_tag(&self.st, i) == Kind::DEFINITION
+        if self.view == super::View::Public && !axiom
             && modules().public_form(i, self.visible_constants.as_ref()) == Exported::Axiom
+            && self.env.kind_tag(&self.st, i) == Kind::DEFINITION
         {
             return Some((i, true));
         }
@@ -392,24 +393,38 @@ impl Meta {
 
     /// Apply the records of an entry of Lean code's environment (`enter_entries`): those that add to the simp sets as
     /// an earlier entry that added the same to the same sets made them (`Info::entered_simp`), the others one by one.
-    pub(crate) fn apply_entered_records(&mut self, records: &[crate::record::Record]) {
-        use crate::record::Record;
-        let is_simp = |r: &&Record| matches!(r, Record::SimpThm { .. } | Record::SimpUnfold { .. } | Record::SimpUnfoldThms { .. });
-        let simp: Vec<crate::record::Record> = records.iter().filter(is_simp).cloned().collect();
-        let from = self.info.simp_identity();
-        let entered = !simp.is_empty() && self.info.entered_simp(&simp);
-        self.info.enter_simp(true);
-        for r in records {
-            if entered && is_simp(&r) {
-                self.environment_generation += 1;
-                continue;
+    pub(crate) fn apply_entered_records(
+        &mut self,
+        simp: &std::rc::Rc<[crate::record::Record]>,
+        defeq_tags: &std::rc::Rc<[(bool, Name)]>,
+        other: &[crate::record::Record],
+    ) {
+        if !simp.is_empty() || !defeq_tags.is_empty() {
+            let from = self.info.simp_identity();
+            let entered = self.info.entered_simp(simp, defeq_tags);
+            self.info.enter_simp(true);
+            if !entered {
+                if !simp.is_empty() {
+                    let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
+                    for r in simp.iter() {
+                        self.info.add_record(&mut self.st.names, r, module);
+                    }
+                }
+                for &(backward, name) in defeq_tags.iter() {
+                    if backward {
+                        self.info.backward_defeq.insert(name);
+                    } else {
+                        self.info.defeq.insert(name);
+                    }
+                }
+                self.info.keep_entered_simp(from, simp.clone(), defeq_tags.clone());
             }
+            self.entries_changed();
+            self.info.enter_simp(false);
+        }
+        for r in other {
             self.apply_entry(r);
         }
-        if !entered && !simp.is_empty() {
-            self.info.keep_entered_simp(from, simp);
-        }
-        self.info.enter_simp(false);
     }
 
     pub(crate) fn reducibility_view_changed(&mut self) {

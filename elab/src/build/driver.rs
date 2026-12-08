@@ -495,7 +495,7 @@ fn build_with(
         e.restore_recursion(&data.recursion);
     }
     drop(set_data);
-    let parser_boot = bootstrap.map(|set| load_parser_bootstrap(set, &mut e.m.st.names));
+    let parser_boot = bootstrap.map(|set| std::rc::Rc::new(load_parser_bootstrap(set, &mut e.m.st.names)));
     let first_parser_name = e.m.st.names.len();
     let runtime = if shared_base_ps.is_some() {
         crate::elab::lean_meta::preload::<crate::meta::Meta>();
@@ -521,7 +521,7 @@ fn build_with(
         let ps = cached.unwrap_or_else(|| {
             let st = &mut e.m.st;
             if toolchain { return crate::parse::parsers::Parsers::empty(&mut st.names); }
-            let boot = parser_boot.as_ref().map(|(ex, env)| (ex, env));
+            let boot = parser_boot.as_deref().map(|(ex, env)| (ex, env));
             let mut tables = crate::parse::parsers::PlainStore { st, env: &e.m.env, ns: &crate::parse::parsers::TopScope };
             let mut src = crate::parse::parsers::Src::new(&mut tables, boot);
             let mut ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
@@ -531,11 +531,11 @@ fn build_with(
         (Some(parser_cache), restored, ps)
     };
     startup_phase("parser tables", &mut phase);
-    let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, reference, set_renamed, set_renamed_stock, renamed: FxHashMap::default(), stock_ir_heads: FxHashMap::default(), stock_oleans: FxHashMap::default(), stock_auxiliaries: FxHashMap::default(),
+    let mut cx = Cx { e, ps: Lent::new(ps), parser_boot, export: pexport, unloaded: None, reference, set_renamed, set_renamed_stock, renamed: FxHashMap::default(), stock_ir_heads: FxHashMap::default(), stock_oleans: FxHashMap::default(), stock_auxiliaries: FxHashMap::default(),
         out: out.to_path_buf(), artifacts };
     // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
     if !toolchain {
-        let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
+        let boot = cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
         let aliases = crate::elab::lean_meta::parser::registered_aliases(&mut cx.e).expect("read startup parser aliases");
         cx.ps.import_aliases(aliases);
         let mut src = crate::parse::parsers::Src::new(&mut cx.e, boot);
@@ -545,7 +545,8 @@ fn build_with(
         if lanes.is_some() { cx.ps.compile_modules(&mut src, &cx.export); }
     }
     if let Some(parser_cache) = parser_cache && !toolchain && !restored {
-        cx.ps = crate::parse::cache::save(&parser_cache, &cx.e.m.st, first_parser_name, cx.ps);
+        let saved = crate::parse::cache::save(&parser_cache, &cx.e.m.st, first_parser_name, *cx.ps.take());
+        cx.ps = Lent::new(saved);
     }
     drop(parser_prefixes);
     startup_phase("parser binding", &mut phase);
@@ -594,9 +595,8 @@ fn build_with(
         let mut entered_target = None;
         for (ext_name, target, layer) in crate::elab::lean_meta::scoped_prefixes(&cx.e, &planned_modules) {
             if entered_target != Some(target) {
-                let modules = cx.e.m.modules.as_ref().expect("the build's modules");
-                let name = cx.e.m.st.names.display(modules.name(target)).to_string();
-                enter_module(&mut cx, &name);
+                let mod_name = cx.e.m.modules.as_ref().expect("the build's modules").name(target);
+                enter_module_name(&mut cx, mod_name);
                 entered_target = Some(target);
                 cx.e.lean_meta_warm_image_parser_decodes();
                 cx.e.lean_meta_warm_source_map_base();
@@ -1100,7 +1100,7 @@ fn compare_ir(
 
 fn startup_phase(name: &str, start: &mut u64) {
     if std::env::var_os("LEAP_LOG_STARTUP").is_some()
-        || std::env::var_os("LEAP_VERBOSE").is_some()
+        || crate::cli::is_verbose()
     {
         let end = crate::instr::raw();
         let (anon, file) = resident();
@@ -1118,10 +1118,14 @@ fn resident() -> (u64, u64) {
     (field("RssAnon:"), field("RssFile:"))
 }
 
+fn monotonic_now() -> libc::timespec {
+    let ns = leap_sys::uv::hrtime();
+    libc::timespec { tv_sec: (ns / 1_000_000_000) as libc::time_t, tv_nsec: (ns % 1_000_000_000) as libc::c_long }
+}
+
 /// Module boundaries on perf's monotonic clock, for instruction samples attributed to individual modules.
 fn profile_module(module: &str, entering: bool) {
-    let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
+    let clock = monotonic_now();
     eprintln!("module profile: {}.{:09} {} {module} pid {}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" }, std::process::id());
 }
 
@@ -1183,8 +1187,7 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
         Boundary::End => ("end", String::new()),
         Boundary::Last(errors) => ("end", format!(" status {}", command_status(errors))),
     };
-    let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
+    let clock = monotonic_now();
     eprintln!("command profile: {}.{:09} {phase} {module}:{line}:{k} instructions {} raw {} heartbeats {heartbeats} \
         meta_ir {meta_ir} meta_native {meta_native}{units}{status}", clock.tv_sec, clock.tv_nsec,
         crate::instr::count(), crate::instr::raw());
@@ -1587,12 +1590,30 @@ impl Reference {
     }
 }
 
+/// Owned parser state temporarily moved into `CommandParser` while a command runs.
+pub(super) struct Lent<T>(Option<Box<T>>);
+
+impl<T> Lent<T> {
+    pub(super) fn new(value: T) -> Self { Self(Some(Box::new(value))) }
+    pub(super) fn take(&mut self) -> Box<T> { self.0.take().expect("parser state lent to CommandParser") }
+    pub(super) fn put(&mut self, value: Box<T>) { self.0 = Some(value); }
+}
+
+impl<T> std::ops::Deref for Lent<T> {
+    type Target = T;
+    fn deref(&self) -> &T { self.0.as_deref().expect("parser state lent to CommandParser") }
+}
+
+impl<T> std::ops::DerefMut for Lent<T> {
+    fn deref_mut(&mut self) -> &mut T { self.0.as_deref_mut().expect("parser state lent to CommandParser") }
+}
+
 /// What the build keeps across modules: the environment, the parsers and the parser-extension entries of the modules
 /// built so far.
 pub(super) struct Cx {
     pub(super) e: crate::elab::Elab<crate::meta::Meta>,
-    pub(super) ps: crate::parse::parsers::Parsers,
-    pub(super) parser_boot: Option<(crate::expr::Exprs, crate::env::Env)>,
+    pub(super) ps: Lent<crate::parse::parsers::Parsers>,
+    pub(super) parser_boot: Option<std::rc::Rc<(crate::expr::Exprs, crate::env::Env)>>,
     pub(super) export: crate::parse::state::Export,
     /// Why the kernel did not load, if it did not.
     pub(super) unloaded: Option<String>,
@@ -1636,6 +1657,16 @@ pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
     // Lean code run for the module sees what a build of it imports, as the engine does.
     enter_module_lean_meta(cx);
     name
+}
+
+pub(super) fn enter_module_name(cx: &mut Cx, name: crate::name::Name) {
+    cx.e.m.project_opts = Default::default();
+    cx.e.project_options.clear();
+    cx.e.m.opts = cx.e.m.project_opts;
+    cx.e.m.enter_module(name);
+    cx.e.refused_consts.clear();
+    cx.e.simp_const_thms.clear();
+    enter_module_lean_meta(cx);
 }
 
 /// Enter module `m` in the native engine without updating `lean_meta`'s view (used by zygote restores,
@@ -1698,9 +1729,9 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     }
     stages.check += crate::instr::count_with_workers() - i0;
     let e = &mut cx.e;
-    let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
+    let boot = cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
     let i0 = crate::instr::raw();
-    let (mut fe, header) = {
+    let (fe, header) = {
         let mut src = Src::new(&mut *e, boot);
         let (mut fe, header) = Frontend::new(&cx.ps, &mut src, &text);
         if crate::tactic_dump::enabled() {
@@ -1708,6 +1739,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
         (fe, header)
     };
+    let mut fe = Box::new(fe);
     stages.parse += crate::instr::raw() - i0;
     e.new_file(name, header.to_syntax().has_atom("module"));
     e.file_text = fe.file.src.clone();
@@ -1804,16 +1836,19 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             let workers0 = (crate::instr::background(), crate::instr::tools());
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
-            e.parser_frontend = Some(Box::new(CommandParser {
-                fe: &mut fe, ps: &mut cx.ps, entries: &mut parser_entries,
-                boot: boot.map(|(ex, env)| (ex as *const crate::expr::Exprs, env as *const crate::env::Env)),
-                aliases: aliases.clone(), text: text.clone(), journal: None,
-            }));
+            e.parser_frontend = Some(Box::new(CommandParser::new(
+                fe, cx.ps.take(), std::mem::take(&mut parser_entries),
+                cx.parser_boot.clone(), aliases.clone(), text.clone(),
+            )));
             // A deriving handler's command runs in the namespace and visibility that generated it.
             e.info_readers += 1;
             let r = e.run_handler_command(cmd, hscope);
             e.info_readers -= 1;
-            e.parser_frontend = None;
+            let (fe_back, ps_back, entries_back) = e.parser_frontend.take().expect("command parser")
+                .into_any().downcast::<CommandParser>().expect("command parser").into_parts();
+            fe = fe_back;
+            cx.ps.put(ps_back);
+            parser_entries = entries_back;
             let r = if todo.is_empty() && e.effects.commands.is_empty() {
                 let uses = e.record_used_syntax_kinds(&stx, &cx.ps.builtin.kinds);
                 r.and(uses)
@@ -2747,14 +2782,14 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, stages: &mut Sta
 }
 
 /// The parser state of a file build while a command runs (`Elab::parser_frontend`): the frontend, the parser tables
-/// and the importers' entries, which outlive the command (the hook is dropped after it) and which the driver leaves
-/// alone meanwhile. It keeps the effects it applied in the command, after the state they started from, so that those
-/// of the environment layers Lean code drops leave it: the state goes back to that start and takes the others again.
+/// and the importers' entries, moved in for the duration of the command and returned once it finishes. It keeps the
+/// effects it applied in the command, after the state they started from, so that those of the environment layers Lean
+/// code drops leave it: the state goes back to that start and takes the others again.
 pub(super) struct CommandParser {
-    fe: *mut crate::parse::module::Frontend,
-    ps: *mut crate::parse::parsers::Parsers,
-    entries: *mut Vec<(Option<Name>, crate::parse::state::Entry)>,
-    boot: Option<(*const crate::expr::Exprs, *const crate::env::Env)>,
+    fe: Box<crate::parse::module::Frontend>,
+    ps: Box<crate::parse::parsers::Parsers>,
+    entries: Vec<(Option<Name>, crate::parse::state::Entry)>,
+    boot: Option<std::rc::Rc<(crate::expr::Exprs, crate::env::Env)>>,
     aliases: std::rc::Rc<FxHashMap<Name, crate::parse::parsers::AliasInfo>>,
     text: std::rc::Rc<str>,
     journal: Option<ParserJournal>,
@@ -2769,30 +2804,30 @@ struct ParserJournal {
 
 impl CommandParser {
     pub(super) fn new(
-        fe: &mut crate::parse::module::Frontend,
-        ps: &mut crate::parse::parsers::Parsers,
-        entries: &mut Vec<(Option<Name>, crate::parse::state::Entry)>,
-        boot: Option<(*const crate::expr::Exprs, *const crate::env::Env)>,
+        fe: Box<crate::parse::module::Frontend>,
+        ps: Box<crate::parse::parsers::Parsers>,
+        entries: Vec<(Option<Name>, crate::parse::state::Entry)>,
+        boot: Option<std::rc::Rc<(crate::expr::Exprs, crate::env::Env)>>,
         aliases: std::rc::Rc<FxHashMap<Name, crate::parse::parsers::AliasInfo>>,
         text: std::rc::Rc<str>,
     ) -> Self {
         Self { fe, ps, entries, boot, aliases, text, journal: None }
     }
+    pub(super) fn into_parts(self) -> (Box<crate::parse::module::Frontend>, Box<crate::parse::parsers::Parsers>, Vec<(Option<Name>, crate::parse::state::Entry)>) {
+        (self.fe, self.ps, self.entries)
+    }
     fn run(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
-        // The frontend, the tables and the entries outlive the command, and the driver leaves them alone meanwhile.
-        let (fe, ps, entries) = unsafe { (&mut *self.fe, &mut *self.ps, &mut *self.entries) };
-        let boot = self.boot.map(|(ex, env)| unsafe { (&*ex, &*env) });
+        let boot = self.boot.as_deref().map(|(ex, env)| (ex, env));
         let mut src = crate::parse::parsers::Src::new(e, boot);
-        apply_parser_effects(fe, ps, &mut src, entries, effects)?;
-        e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: self.aliases.clone(), src: self.text.clone() });
+        apply_parser_effects(&mut self.fe, &mut self.ps, &mut src, &mut self.entries, effects)?;
+        e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: self.fe.scope().clone(), aliases: self.aliases.clone(), src: self.text.clone() });
         Ok(())
     }
 }
 
 impl crate::elab::ParserFrontend<crate::meta::Meta> for CommandParser {
     fn apply(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
-        let (fe, entries) = unsafe { (&*self.fe, &*self.entries) };
-        let journal = self.journal.get_or_insert_with(|| ParserJournal { start: fe.save(), entries: entries.len(), applied: Vec::new() });
+        let journal = self.journal.get_or_insert_with(|| ParserJournal { start: self.fe.save(), entries: self.entries.len(), applied: Vec::new() });
         journal.applied.extend(effects.iter().cloned().map(|effect| (effect, true)));
         self.run(e, effects)
     }
@@ -2802,20 +2837,23 @@ impl crate::elab::ParserFrontend<crate::meta::Meta> for CommandParser {
         if !journal.applied.iter().any(|(p, visible)| visibility(p.layer()).is_some_and(|v| v != *visible)) {
             return Ok(());
         }
-        let (fe, ps, entries) = unsafe { (&mut *self.fe, &mut *self.ps, &mut *self.entries) };
         for (effect, visible) in &mut journal.applied {
             let Some(selected) = visibility(effect.layer()) else { continue };
             if *visible && !selected
                 && let crate::elab::command::ParserEffect::Register(crate::parse::state::Entry::Parser { decl, .. }, ..) = effect
             {
-                ps.forget_decl(*decl);
+                self.ps.forget_decl(*decl);
             }
             *visible = selected;
         }
-        fe.restore(&journal.start);
-        entries.truncate(journal.entries);
+        self.fe.restore(&journal.start);
+        self.entries.truncate(journal.entries);
         let selected = journal.applied.iter().filter(|(_, visible)| *visible).map(|(effect, _)| effect.clone()).collect();
         self.run(e, selected)
+    }
+
+    fn into_any(self: Box<Self>) -> Box<dyn std::any::Any> {
+        self
     }
 }
 
@@ -3171,25 +3209,19 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
     // open pipes nor extra threads cross `fork()`.
     cx.e.m.root_kernels.close_workers();
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
-    let parent = unsafe { libc::getpid() };
+    let parent = std::process::id() as libc::pid_t;
     match unsafe { libc::fork() } {
         -1 => panic!("fork the run of {m}'s main: {}", std::io::Error::last_os_error()),
         0 => {
-            #[cfg(target_os = "linux")]
-            if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0
-                || unsafe { libc::getppid() } != parent
-            {
-                unsafe { libc::_exit(1) }
-            }
+            super::recovery::die_with_parent(parent);
             // Save the build's stderr before redirecting fd 1/2 into `output`, so any kernel worker
             // spawned by the running program writes diagnostics to the build log, never into `M.run`.
-            let build_stderr = unsafe { libc::fcntl(2, libc::F_DUPFD_CLOEXEC, 3) };
-            unsafe {
-                libc::dup2(output.as_raw_fd(), 1);
-                libc::dup2(output.as_raw_fd(), 2);
-            }
-            if build_stderr >= 0 {
-                crate::kernel::worker::set_worker_stderr_fd(build_stderr);
+            use std::os::fd::AsFd;
+            let build_stderr = std::io::stderr().as_fd().try_clone_to_owned().ok();
+            let _ = leap_sys::process::dup2(output.as_raw_fd(), 1);
+            let _ = leap_sys::process::dup2(output.as_raw_fd(), 2);
+            if let Some(fd) = build_stderr {
+                crate::kernel::worker::set_worker_stderr(fd);
             }
             let code = match crate::elab::lean_meta::run_main(&mut cx.e, args, &app_path, &cx.out.join(format!("{m}.observed"))) {
                 Ok(code) => code as i32,
@@ -3200,13 +3232,11 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
             };
             cx.e.m.root_kernels.close();
             let _ = (std::io::stdout().flush(), std::io::stderr().flush());
-            unsafe { libc::_exit(code) }
+            leap_sys::process::exit_now(code)
         }
         child => {
-            let mut status = 0;
-            if unsafe { libc::waitpid(child, &mut status, 0) } != child {
-                panic!("wait for the run of {m}'s main: {}", std::io::Error::last_os_error());
-            }
+            let status = leap_sys::process::wait(child)
+                .unwrap_or_else(|e| panic!("wait for the run of {m}'s main: {}", std::io::Error::from_raw_os_error(e)));
             let code = if libc::WIFSIGNALED(status) { 128 + libc::WTERMSIG(status) } else { libc::WEXITSTATUS(status) };
             if !exit_file.exists() {
                 std::fs::write(&exit_file, format!("{code}\n")).expect("the run's exit status");

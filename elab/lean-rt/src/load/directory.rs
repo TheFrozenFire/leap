@@ -7,7 +7,7 @@ use crate::interp::{Fun, Functions, Host, Kind, Rt};
 use crate::ir::Head;
 use crate::obj::*;
 use crate::region::{Error, Region};
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use std::hash::BuildHasher;
 use std::io::{self, Write};
@@ -188,29 +188,71 @@ impl Cache {
             return Ok(None);
         }
         let fps: Vec<[u8; 32]> = im.modules().iter().map(|m| m.ir.fingerprint).collect();
-        let mut candidates = Vec::new();
-        for root in &im.startup_search_dirs {
-            let direct = root.join("ir-functions.bin");
-            if direct.is_file() { candidates.push(direct); }
-            let Ok(entries) = std::fs::read_dir(root) else { continue };
-            for entry in entries.flatten() {
-                let p = entry.path().join("ir-functions.bin");
-                if p.is_file() { candidates.push(p); }
-            }
-        }
         let mut best: Option<(usize, PathBuf, Directory)> = None;
-        for cand in candidates {
-            let Ok(data) = std::fs::read(&cand) else { continue };
-            let Some((header, payload)) = data.split_at_checked(64) else { continue };
-            if &header[32..] != blake3::hash(payload).as_bytes() { continue; }
-            let Ok(dir) = bincode::deserialize::<Directory>(payload) else { continue };
+        let try_candidate = |cand: PathBuf, expected_key: Option<blake3::Hash>, best: &mut Option<(usize, PathBuf, Directory)>| {
+            let Ok(data) = std::fs::read(&cand) else { return false };
+            let Some((header, payload)) = data.split_at_checked(64) else { return false };
+            if let Some(k) = expected_key && &header[..32] != k.as_bytes() { return false; }
+            if &header[32..] != blake3::hash(payload).as_bytes() { return false; }
+            let Ok(dir) = bincode::deserialize::<Directory>(payload) else { return false };
             let p = dir.modules.len();
             if p == 0 || p > fps.len() || dir.registrations_hash != self.registrations_hash || dir.modules.as_slice() != &fps[..p] {
-                continue;
+                return false;
             }
             if best.as_ref().is_none_or(|(bp, _, _)| p > *bp) {
-                best = Some((p, cand, dir));
-                if p == fps.len() { break; }
+                *best = Some((p, cand, dir));
+                return true;
+            }
+            false
+        };
+        if !im.startup_prefix_keys.is_empty() {
+            // Check direct `<toolchain>/startup/ir-functions.bin` files first, then look up only the exact
+            // hex directory names corresponding to prefixes `modules[..p]` (longest first) instead of reading
+            // every unrelated entry in `~/.cache/leap/startup`.
+            let mut root_dirs: Vec<(&PathBuf, FxHashSet<String>)> = Vec::with_capacity(im.startup_search_dirs.len());
+            for root in &im.startup_search_dirs {
+                let direct = root.join("ir-functions.bin");
+                if direct.is_file() {
+                    try_candidate(direct, None, &mut best);
+                }
+                let mut names = FxHashSet::default();
+                if let Ok(entries) = std::fs::read_dir(root) {
+                    for entry in entries.flatten() {
+                        if let Ok(name) = entry.file_name().into_string() {
+                            names.insert(name);
+                        }
+                    }
+                }
+                root_dirs.push((root, names));
+            }
+            for p in (1..=im.startup_prefix_keys.len().min(fps.len())).rev() {
+                if best.as_ref().is_some_and(|(bp, _, _)| *bp >= p) {
+                    break;
+                }
+                let pkey = im.startup_prefix_keys[p - 1];
+                let dir_name = crate::native::hex(&pkey.as_bytes()[..16]);
+                for (root, names) in &root_dirs {
+                    if !names.contains(&dir_name) { continue; }
+                    let cand = root.join(&dir_name).join("ir-functions.bin");
+                    if cand.is_file() && try_candidate(cand, Some(pkey), &mut best) {
+                        break;
+                    }
+                }
+            }
+        } else {
+            for root in &im.startup_search_dirs {
+                let direct = root.join("ir-functions.bin");
+                if direct.is_file() {
+                    try_candidate(direct, None, &mut best);
+                }
+                let Ok(entries) = std::fs::read_dir(root) else { continue };
+                for entry in entries.flatten() {
+                    let cand = entry.path().join("ir-functions.bin");
+                    if cand.is_file() {
+                        try_candidate(cand, None, &mut best);
+                        if best.as_ref().is_some_and(|(bp, _, _)| *bp == fps.len()) { break; }
+                    }
+                }
             }
         }
         let Some((_, cand_path, dir)) = best else { return Ok(None) };
@@ -240,7 +282,10 @@ impl Cache {
             let (Some(name), Some(source)) = (regions.resolve(&name), regions.resolve(&declaration)) else { return Ok(None) };
             if source.is_scalar() { return Ok(None); }
             // SAFETY: validated locations of a mapped image's `Name` and `IrDecl`, without faulting their pages.
-            let (name, source): (Ref<'static, crate::views::Name>, Ref<'static, crate::views::IrDecl>) = unsafe { (name.cast(), source.cast()) };
+            let (name, source): (Ref<'static, crate::views::Name>, Ref<'static, crate::views::IrDecl>) = (
+                name.downcast().expect("IR decl name"),
+                source.downcast().expect("IR decl"),
+            );
             let (kind, host) = match binding {
                 Binding::Ir => (Kind::Ir, false),
                 Binding::Missing => (Kind::Missing, false),
@@ -372,8 +417,10 @@ fn map_signatures(path: &std::path::Path, len: u64) -> Result<Option<&'static [u
     if file.metadata()?.len() != len || len == 0 { return Ok(None); }
     let size = usize::try_from(len).map_err(|_| Error::Format("signatures file too large".into()))?;
     // SAFETY: the file is named by its content and replaced only by rename; the mapping lives for the process.
-    let at = unsafe { libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ, libc::MAP_PRIVATE, file.as_raw_fd(), 0) };
-    if at == libc::MAP_FAILED { return Err(io::Error::last_os_error().into()); }
-    if unsafe { libc::madvise(at, size, libc::MADV_RANDOM) } != 0 { return Err(io::Error::last_os_error().into()); }
-    Ok(Some(unsafe { std::slice::from_raw_parts(at as *const u8, size) }))
+    unsafe {
+        let at = libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ, libc::MAP_PRIVATE, file.as_raw_fd(), 0);
+        if at == libc::MAP_FAILED { return Err(io::Error::last_os_error().into()); }
+        if libc::madvise(at, size, libc::MADV_RANDOM) != 0 { return Err(io::Error::last_os_error().into()); }
+        Ok(Some(std::slice::from_raw_parts(at as *const u8, size)))
+    }
 }

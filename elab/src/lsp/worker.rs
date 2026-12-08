@@ -4,6 +4,7 @@
 //! lightweight requests (`textDocument/documentColor`) immediately, while the main thread
 //! owns the `LspSession` (incremental elaborator + command snapshots + kernel worker) and
 //! cooperatively cancels stale elaborations whenever a newer `didChange` arrives.
+#![forbid(unsafe_code)]
 use crate::build::lsp_env::{
     CooperativeAction, ElaborateEvent, ElaborateOutcome, LspSession, SessionConfig,
     fatal_header_diagnostic,
@@ -492,19 +493,8 @@ pub fn run(_args: &[String]) -> i32 {
     }
 
     crate::build::lsp_env::lsp_phase("worker: workspace setup");
-    if !setup.toolchain_dir.as_os_str().is_empty() {
-        // SAFETY: only the stdin reader thread is alive here, and it does not read environment variables.
-        unsafe {
-            std::env::set_var("LEAP_TOOLCHAIN", &setup.toolchain_dir);
-            std::env::remove_var("LEAP_LEAN_PATH");
-        }
-    }
-    if !setup.src_search_path.is_empty() {
-        // SAFETY: only the stdin reader thread is alive here, and it does not read environment variables.
-        unsafe {
-            std::env::set_var("LEAN_SRC_PATH", &setup.src_search_path);
-        }
-    }
+    let toolchain_override = (!setup.toolchain_dir.as_os_str().is_empty()).then_some(setup.toolchain_dir.as_path());
+    let src_search_override = (!setup.src_search_path.is_empty()).then_some(setup.src_search_path.clone());
 
     let setup_notif = WorkerSetupParams {
         uri: init.uri.clone(),
@@ -551,7 +541,7 @@ pub fn run(_args: &[String]) -> i32 {
         has_widgets: init.has_widgets,
     };
     let socket = LspSession::base_spec(&config, &init.text).and_then(|spec| {
-        super::template::ensure(spec, &mut || {
+        super::template::ensure(spec, toolchain_override, src_search_override.as_deref(), &mut || {
             emitted_setup_progress = true;
             let _ = io_out.emit_setup_progress(version, &file_map, "Loading the workspace's dependencies...");
         })
@@ -829,7 +819,7 @@ fn serve(l: Loop, mut session: Option<LspSession>) -> i32 {
                                 }
                             }
                             Err(err) => {
-                                if stats_enabled || std::env::var_os("LEAP_VERBOSE").is_some() {
+                                if stats_enabled || crate::cli::is_verbose() {
                                     eprintln!("leap-lsp: collect_module_refs failed: {err}");
                                 }
                                 if io_out.emit_module_refs_failure(version, &module_name).is_err() {

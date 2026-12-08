@@ -14,12 +14,12 @@ use crate::elab::simp::{SRes, SimpCfg, SimpCtx, Step};
 use crate::meta::discr::Key;
 use crate::name::Name;
 use lean_rt::interp::{R, Rt, trap};
-use lean_rt::name::NameKey;
+use lean_rt::name::NameRef;
 use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 use std::hash::{Hash, Hasher};
-use super::phm::{phm_all, phm_diff, phm_empty, phm_extension};
+use super::phm::{phm_all, phm_diff, phm_empty, phm_extension, phm_find};
 use lean_rt::view::{Array, IoResult, Nat, Opt, Prod, StRef};
 use lean_rt::typed::Erased;
 use lean_rt::views::{self as lean, DiscrKeyView, DiscrTree, DiscrTrie, LiteralView, PhmNode, SimpOriginView, TreeImplView};
@@ -325,6 +325,7 @@ trait ErasingSet: Sized {
     fn names(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>>;
     fn erased(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>>;
     fn key_eq(a: Ref<'_, Self::K>, b: Ref<'_, Self::K>) -> bool;
+    fn is_erased(erased: Ref<'_, PhmNode<Self::K, Any>>, k: Ref<'_, Self::K>) -> bool;
 }
 
 /// `SimpTheorems`: `lemmaNames` and `erased`, by origin.
@@ -333,6 +334,7 @@ impl ErasingSet for lean::MetaSimpTheorems {
     fn names(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.lemma_names() }
     fn erased(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.erased() }
     fn key_eq(a: Ref<'_, Self::K>, b: Ref<'_, Self::K>) -> bool { origin_eq(a, b) }
+    fn is_erased(erased: Ref<'_, PhmNode<Self::K, Any>>, k: Ref<'_, Self::K>) -> bool { trie::map::origin_in(erased, k) }
 }
 
 /// `Simprocs`: `simprocNames` and `erased`, by name.
@@ -341,30 +343,64 @@ impl ErasingSet for lean::MetaSimpSimprocs {
     fn names(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.simproc_names() }
     fn erased(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.erased() }
     fn key_eq(a: Ref<'_, Self::K>, b: Ref<'_, Self::K>) -> bool { a.eq(b) }
+    fn is_erased(erased: Ref<'_, PhmNode<Self::K, Any>>, k: Ref<'_, Self::K>) -> bool {
+        phm_find(erased, k.hash(), |g| Ok::<_, std::convert::Infallible>(g.eq(k))).unwrap().is_some()
+    }
 }
 
 /// The base whose names need the fewest changes to reach `t`'s. A candidate must retain every name but those `t`
 /// erased (`SimpTheorems.erase` and `Simprocs.erase` take an erased name out of the names they keep), and ties follow
 /// the registry order, unless the state itself matches.
+/// Number of non-null top-level `PhmNode::Entries` slots shared by pointer with `target`.
+fn shared_root_slots<K, V>(base: Ref<'_, PhmNode<K, V>>, target: Ref<'_, PhmNode<K, V>>) -> usize {
+    use lean::{PhmEntryView, PhmNodeView};
+    if base.same(target) {
+        return usize::MAX;
+    }
+    let (PhmNodeView::Entries(eb), PhmNodeView::Entries(et)) = (base.view(), target.view()) else { return 0 };
+    if eb.es().len() != et.es().len() {
+        return 0;
+    }
+    eb.es().iter().zip(et.es().iter())
+        .filter(|&(a, b)| a.same(b) && !matches!(a.view(), PhmEntryView::Null))
+        .count()
+}
+
 fn closest<S: ErasingSet>(bases: &[(Obj<lean::Name>, Obj<S>)], t: Ref<'_, S>) -> Option<usize> {
     if let Some(i) = bases.iter().position(|(_, b)| b.borrow().same(t)) {
         return Some(i);
     }
-    let mut gone = Vec::new();
-    phm_all(S::erased(t), &mut gone);
-    let removable = |k: Ref<'_, S::K>| gone.iter().any(|&(g, _)| S::key_eq(g, k));
-    let mut best = None;
-    let mut limit = usize::MAX;
+    let erased = S::erased(t);
+    let removable = |k: Ref<'_, S::K>| S::is_erased(erased, k);
     let target = S::names(t);
-    for (i, (_, base)) in bases.iter().enumerate() {
-        let base = base.borrow();
+    // Test candidates sharing the most top-level PHM subtrees with `target` first so the true base
+    // establishes a small `limit` immediately instead of walking huge unrelated sets under `usize::MAX`.
+    let mut order: smallvec::SmallVec<[(usize, usize); 32]> = bases.iter().enumerate()
+        .map(|(i, (_, base))| (shared_root_slots(S::names(base.borrow()), target), i))
+        .collect();
+    order.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut best: Option<(usize, usize)> = None;
+    for (_, i) in order {
+        let limit = match best {
+            None => usize::MAX,
+            Some((best_i, best_changes)) => {
+                if best_changes == 0 && i > best_i { continue; }
+                if i < best_i { best_changes.saturating_add(1) } else { best_changes }
+            }
+        };
+        let base = bases[i].1.borrow();
         let mut changes = 0;
         if !phm_extension(S::names(base), target, &S::key_eq, &removable, limit, &mut changes) { continue; }
-        if changes == 0 { return Some(i); }
-        best = Some(i);
-        limit = changes;
+        let better = match best {
+            None => true,
+            Some((best_i, best_changes)) => changes < best_changes || (changes == best_changes && i < best_i),
+        };
+        if better {
+            best = Some((i, changes));
+            if changes == 0 && i == 0 { break; }
+        }
     }
-    best
+    best.map(|(i, _)| i)
 }
 
 /// What a `Simp.Context` and `Methods` map to, or why they do not.
@@ -581,7 +617,18 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     // Simp sets: the base set, theorems added (to the first set only, as the native simp has them) and erased,
     // declarations to unfold.
     let thms = sctx.simp_theorems();
-    let simp_bases = simp_bases(rt, env.borrow()).map_err(tr)?;
+    let map = lean_rt::calls::simp_extension_map_ref(rt).map_err(tr)?;
+    let m_val = map.borrow().get_owned();
+    let simp_bases = if let Some((ce, cm, cb)) = &rt.host.simp_bases_cache
+        && ce.borrow().same(env.borrow())
+        && cm.borrow().same(m_val.borrow().erase())
+    {
+        cb.clone()
+    } else {
+        let built = Rc::new(simp_bases(rt, env.borrow()).map_err(tr)?);
+        rt.host.simp_bases_cache = Some((env.clone(), m_val.erase(), built.clone()));
+        built
+    };
     let (mut entries, mut erased_ids) = (Vec::new(), Vec::new());
     let mut decls = rustc_hash::FxHashSet::default();
     let mut term_origins = HeldOrigins(Vec::new());
@@ -671,7 +718,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
         phm_diff(b.map(|b| b.to_unfold()), t.to_unfold(), &|x: Ref<'_, lean::Name>, y| x.eq(y), &mut unfold, &mut removed);
         // `addLetDeclToUnfold` puts a `let` variable's name among the declarations (`isLetDeclToUnfold`).
         for (n, _, _) in unfold {
-            match rt.host.hs.fvar_of.get(&NameKey::of(n)) {
+            match rt.host.hs.fvar_of.get(&NameRef(n)) {
                 Some(&id) => {
                     ctx.add_unfold_fvar(id, rt.elab().m.st_ref().fvar_root(id));
                 }
@@ -687,7 +734,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     let (zeta_delta, init_used) = (sctx.zeta_delta_set(), sctx.init_used_zeta_delta());
     tree_keys(zeta_delta, &mut zd);
     for x in zd {
-        match rt.host.hs.fvar_of.get(&NameKey::of(x)) {
+        match rt.host.hs.fvar_of.get(&NameRef(x)) {
             Some(&id) => {
                 ctx.add_unfold_fvar(id, rt.elab().m.st_ref().fvar_root(id));
                 ctx.index_zeta_set.insert(id);
@@ -698,7 +745,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     }
     let mut used = Vec::new();
     tree_keys(init_used, &mut used);
-    ctx.init_used_zeta_delta.extend(used.into_iter().filter_map(|x| rt.host.hs.fvar_of.get(&NameKey::of(x)).copied()));
+    ctx.init_used_zeta_delta.extend(used.into_iter().filter_map(|x| rt.host.hs.fvar_of.get(&NameRef(x)).copied()));
     ctx.congr_view = Some(congr_view(rt, sctx.congr_theorems().to_owned()).map_err(tr)?);
     // Simprocs: the default set turns the native ones on; the Lean ones the native simp does not run are called
     // back.
@@ -718,7 +765,17 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
 fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: Ref<'_, Array<lean::MetaSimpSimprocs>>, env: Obj) -> Result<(), String> {
     let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
     let map = lean_rt::calls::simproc_extension_map_ref(rt).map_err(tr)?;
-    let sp_bases = bases(rt, map, env.borrow()).map_err(tr)?;
+    let m_val = map.borrow().get_owned();
+    let sp_bases = if let Some((ce, cm, cb)) = &rt.host.simproc_bases_cache
+        && ce.borrow().same(env.borrow())
+        && cm.borrow().same(m_val.borrow().erase())
+    {
+        cb.clone()
+    } else {
+        let built = Rc::new(bases(rt, map, env.borrow()).map_err(tr)?);
+        rt.host.simproc_bases_cache = Some((env.clone(), m_val.erase(), built.clone()));
+        built
+    };
     for sp in simprocs.iter() {
         let s = cached_simprocs_of(rt, sp, &sp_bases)?;
         add_simprocs(ctx, &s);
@@ -1346,7 +1403,7 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
     super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
     let postponed = rt.elab().m.postponed_levels().to_vec();
     let ms = e.ms_ref.borrow();
-    super::postponed::write_state(rt, ms, &postponed, e.core_ctx.borrow(), e.meta_ctx.borrow())?;
+    super::postponed::write_state(rt, ms, &postponed, None, e.core_ctx.borrow(), e.meta_ctx.borrow())?;
     let (mctx, checkpoint) = state::run_callback_context(rt, e.id(), &roots)?;
     ms.modify(rt, |st| {
         let mut st = st.into_mut();
@@ -1387,7 +1444,7 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
     rt.elab().m.set_lctx(c);
     state::run_callback_left(rt, e.id(), checkpoint, result.is_ok());
     let (r, t1, t2) = result?;
-    let postponed = super::postponed::read_state(rt, ms)?;
+    let (_, postponed) = super::postponed::read_state(rt, ms)?;
     rt.elab().m.replace_postponed_levels(postponed);
     let cb = &mut rt.host.simp_counts.callbacks;
     cb.0 += 1;
@@ -1419,7 +1476,7 @@ fn native_origin<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_, lean::SimpOrigin>) -> R<
     use crate::elab::simp_stats::Origin;
     Ok(match o.view() {
         SimpOriginView::Decl(d) => Origin::Decl { name: native_name_ref(&mut rt.host, d.decl_name()), post: d.post() != 0, inv: d.inv() != 0 },
-        SimpOriginView::Fvar(x) => match rt.host.hs.fvar_of.get(&NameKey::of(x.fvar_id())) {
+        SimpOriginView::Fvar(x) => match rt.host.hs.fvar_of.get(&NameRef(x.fvar_id())) {
             Some(&id) => Origin::Fvar(id),
             None => Origin::Other(native_name_ref(&mut rt.host, x.fvar_id())),
         },

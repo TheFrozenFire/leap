@@ -1,5 +1,6 @@
 //! Allocation payloads of the records produced by the trusted base decoders.
 use super::*;
+use crate::scope_backend::PackedNode;
 use std::mem::{size_of, size_of_val};
 
 /// Estimated allocation payload beyond the inline record. Charge referenced
@@ -16,19 +17,21 @@ pub(super) fn decoded_bytes<T: Footprint>(page: &[T]) -> usize {
 
 const ARC_HEADER: usize = 2 * size_of::<usize>();
 
-impl Footprint for Meta {}
+impl Footprint for PackedNode {}
+impl Footprint for [u32; 2] {}
+impl Footprint for u32 {}
+impl Footprint for u64 {}
 impl Footprint for Univ {}
 
-impl Footprint for Node {
+impl Footprint for Arc<BigUint> {
     fn indirect_bytes(&self) -> usize {
-        match self {
-            Node::Const(_, us) if !us.is_empty() => {
-                ARC_HEADER + size_of::<Vec<u32>>() + size_of_val(us.as_slice())
-            }
-            Node::Nat(n) => ARC_HEADER + size_of::<BigUint>() + n.bits().div_ceil(8) as usize,
-            Node::Str(s) => ARC_HEADER + size_of::<String>() + s.capacity(),
-            _ => 0,
-        }
+        ARC_HEADER + size_of::<BigUint>() + self.bits().div_ceil(8) as usize
+    }
+}
+
+impl Footprint for Arc<String> {
+    fn indirect_bytes(&self) -> usize {
+        ARC_HEADER + size_of::<String>() + self.capacity()
     }
 }
 

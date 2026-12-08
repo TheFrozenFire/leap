@@ -16,7 +16,7 @@ use crate::syntax::Syntax;
 use handles::tags;
 use lean_rt::interp::{R, Rt};
 use lean_rt::typed::{Erased, Value};
-use lean_rt::name::NameKey;
+use lean_rt::name::NameRef;
 use lean_rt::obj::*;
 use lean_rt::view::{Array, List, Opt};
 use lean_rt::views::{self as lean, MetavarContext};
@@ -195,21 +195,21 @@ impl Conv {
         if let Some(o) = self.levels.get(&l.0) {
             return Ok(o.clone());
         }
-        use lean_rt::calls::{level_imax, level_max, level_mvar, level_param, level_succ};
+        use super::terms::constructors::{mk_level_max, mk_level_mvar, mk_level_param, mk_level_succ};
         let n = rt.elab().m.st_ref().lv.get(l);
         let o = match n {
             LNode::Zero => Obj::<lean::Level>::zero_impl(),
             LNode::Succ(u) => {
                 let u = self.level(rt, u)?;
-                level_succ(rt, u)?
+                mk_level_succ(rt, u)?
             }
             LNode::Max(u, v) | LNode::IMax(u, v) => {
                 let (u, v) = (self.level(rt, u)?, self.level(rt, v)?);
-                if matches!(n, LNode::Max(..)) { level_max(rt, u, v)? } else { level_imax(rt, u, v)? }
+                mk_level_max(rt, matches!(n, LNode::IMax(..)), u, v)?
             }
             LNode::Param(p) => {
                 let p = syntax::lean_name_owned(&mut rt.host, p);
-                level_param(rt, p)?
+                mk_level_param(p)
             }
             LNode::MVar(m) => {
                 let name = if self.keep_var_names {
@@ -217,7 +217,7 @@ impl Conv {
                 } else {
                     Self::var(&self.lmvar_prefix, self.var_bases[2], m)
                 };
-                level_mvar(rt, name)?
+                mk_level_mvar(name)
             }
         };
         self.levels.insert(l.0, o.clone());
@@ -261,49 +261,43 @@ impl Conv {
                 }
                 continue;
             }
-            use lean_rt::calls::*;
+            use super::terms::constructors::{mk_app, mk_binding, mk_const, mk_fvar, mk_let, mk_mvar, mk_sort};
+            use super::terms::{mk_bvar, mk_mdata, mk_proj};
             let kid = |s: &Self, k: Expr| s.exprs[&k.0].clone();
             let name = |rt: &mut Rt<H<C>>, n| syntax::lean_name_owned(&mut rt.host, n);
             let o = match n {
-                E::BVar(j) => expr_bvar(rt, Obj::<lean_rt::view::Nat>::small(j as usize))?,
-                E::FVar(i) => {
-                    let id = self.fvar(rt, i);
-                    expr_fvar(rt, id)?
-                }
-                E::MVar(m) => {
-                    let id = self.mvar(rt, m);
-                    expr_mvar(rt, id)?
-                }
+                E::BVar(j) => mk_bvar(rt, j as usize)?,
+                E::FVar(i) => mk_fvar(self.fvar(rt, i)),
+                E::MVar(m) => mk_mvar(self.mvar(rt, m)),
                 E::Sort(l) => {
                     let l = self.level(rt, l)?;
-                    expr_sort(rt, l)?
+                    mk_sort(rt, l)?
                 }
                 E::Const(c, us) => {
                     let (c, us) = (name(rt, c), self.levels(rt, us)?);
-                    expr_const(rt, c, us)?
+                    mk_const(rt, c, us)?
                 }
-                E::App(f, a) => expr_app(rt, kid(self, f), kid(self, a))?,
+                E::App(f, a) => mk_app(rt, kid(self, f), kid(self, a))?,
                 E::Lam(y, bi, t, b) | E::Pi(y, bi, t, b) => {
                     let (y, bi) = (name(rt, y), handles::bi_byte(bi) as u8);
-                    if matches!(n, E::Lam(..)) { expr_lam(rt, y, kid(self, t), kid(self, b), bi)? }
-                    else { expr_forall(rt, y, kid(self, t), kid(self, b), bi)? }
+                    mk_binding(rt, if matches!(n, E::Lam(..)) { 6 } else { 7 }, y, kid(self, t), kid(self, b), bi)?
                 }
                 E::Let(y, t, v, b, nondep) => {
                     let y = name(rt, y);
-                    expr_let(rt, y, kid(self, t), kid(self, v), kid(self, b), nondep)?
+                    mk_let(rt, y, kid(self, t), kid(self, v), kid(self, b), nondep)?
                 }
                 E::Nat(_) | E::BigNat(_) | E::Str(_) => {
                     let l = typed(handles::literal(&mut rt.host, x, n))?;
-                    expr_lit(rt, l)?
+                    lean_rt::calls::expr_lit(rt, l)?
                 }
                 E::MData(kv, y) => {
                     let kv = typed(handles::kvmap(&mut rt.host, kv))?;
-                    expr_mdata(rt, kv, kid(self, y))?
+                    mk_mdata(rt, kv, kid(self, y))?
                 }
                 E::Proj(s, j, y) => {
                     let s = name(rt, s);
                     let index = handles::projection_index(&mut rt.host, j);
-                    expr_proj(rt, s, typed(index)?, kid(self, y))?
+                    mk_proj(rt, s, typed(index)?, kid(self, y))?
                 }
             };
             if lasting {
@@ -605,7 +599,7 @@ impl Conv {
     /// own ones as they are.
     fn lean_var_id<C: Core>(&mut self, rt: &mut Rt<H<C>>, n: Ref<'_, lean::Name>, mvar: bool) -> Obj<lean::Name> {
         let hs = &rt.host.hs;
-        let known = if mvar { hs.mvar_bindings().get(&NameKey::of(n)) } else { hs.fvar_of.get(&NameKey::of(n)) };
+        let known = if mvar { hs.mvar_bindings().get(&NameRef(n)) } else { hs.fvar_of.get(&NameRef(n)) };
         match known {
             Some(&i) if mvar => {
                 if !self.live && self.mvars_seen.insert(i) { self.mvars.push(i); }
@@ -957,7 +951,7 @@ impl Conv {
                     let (u, v) = (self.lean_level(rt, u)?, self.lean_level(rt, v)?);
                     level_imax(rt, u, v)?
                 }
-                V::Mvar(x) => match { let id = x.field0(rt)?; rt.host.hs.lmvar_bindings().get(&NameKey::of(id)).copied() } {
+                V::Mvar(x) => match { let id = x.field0(rt)?; rt.host.hs.lmvar_bindings().get(&NameRef(id)).copied() } {
                     Some(m) => {
                         let l = rt.elab().m.st().lv.mvar(m);
                         let l = rt.elab().m.instantiate_level(l);
@@ -1013,7 +1007,7 @@ impl Conv {
                     let x = self.lean_var_id(rt, id, false);
                     expr_fvar(rt, x)?
                 }
-                V::Mvar(x) => match { let id = x.mvar_id(rt)?; rt.host.hs.mvar_bindings().get(&NameKey::of(id)).copied() } {
+                V::Mvar(x) => match { let id = x.mvar_id(rt)?; rt.host.hs.mvar_bindings().get(&NameRef(id)).copied() } {
                     Some(m) => {
                         let e = rt.elab().m.st().mvar(m);
                         self.term(rt, e)?
