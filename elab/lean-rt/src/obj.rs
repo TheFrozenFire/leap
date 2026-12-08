@@ -1534,6 +1534,16 @@ impl Root {
     pub fn adopt(o: O) -> Self {
         Self(std::ptr::NonNull::new(o).expect("a non-null Lean value"))
     }
+    /// The raw pointer of this root.
+    #[inline(always)]
+    pub fn raw(&self) -> O {
+        self.0.as_ptr()
+    }
+    /// The address of this root's object.
+    #[inline(always)]
+    pub fn addr(&self) -> usize {
+        self.0.as_ptr() as usize
+    }
     /// The object, borrowed while the root holds it.
     #[inline(always)]
     pub fn ref_handle(&self) -> Ref<'_> {
@@ -1556,9 +1566,9 @@ impl std::fmt::Debug for Root {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "Root({:p})", self.0) }
 }
 
-impl From<Obj> for Root {
+impl<T> From<Obj<T>> for Root {
     #[inline(always)]
-    fn from(o: Obj) -> Self { Self::adopt(o.into_raw()) }
+    fn from(o: Obj<T>) -> Self { Self::adopt(o.into_raw()) }
 }
 
 impl Clone for Root {

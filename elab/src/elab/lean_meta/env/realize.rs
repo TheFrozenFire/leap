@@ -453,7 +453,7 @@ pub(super) fn version_states<C: Core>(rt: &Rt<H<C>>, v: usize) -> ExtensionState
 
 /// A Lean frame can carry transient states in its version overlay until it escapes.
 fn capture_version_state<C: Core>(rt: &mut Rt<H<C>>, base: &mut ExtensionStates, i: usize, input: State) -> R<()> {
-    if base.get(&i).is_none_or(|state| state.0 != input.0) {
+    if base.get(&i).is_none_or(|state| state != &input) {
         let prior = base.get(&i).map_or(Ref::scalar(0), |s| s.ref_handle());
         let state = State::from(updated_state(rt, input.ref_handle(), prior)?.0);
         base.insert(i, state);

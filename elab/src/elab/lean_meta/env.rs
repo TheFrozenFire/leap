@@ -630,8 +630,7 @@ struct FindStamp {
 struct FindEntry {
     name: State,
     bindings: Bindings,
-    public: bool,
-    generation: u64,
+    gen_and_public: u64,
     value: State,
     /// The objects Lean's lookups made of `value` (`Form`), until made none.
     forms: [Option<State>; 3],
@@ -670,17 +669,20 @@ impl FindMemo {
     }
 
     /// The slot of the entry of `name`, `bindings` and `public` made under `generation`.
+    #[inline]
     fn get(&self, name: Ref<'_>, bindings: &Bindings, public: bool, generation: u64) -> Option<usize> {
         let i = Self::slot(name);
         let e = self.slots[i].as_ref()?;
-        (e.name.ref_handle().same(name) && e.public == public && e.generation == generation && e.bindings.ptr_eq(bindings))
+        let key = (generation << 1) | u64::from(public);
+        (e.name.ref_handle().same(name) && e.gen_and_public == key && e.bindings.ptr_eq(bindings))
             .then_some(i)
     }
 
     /// Enter `value`: the slot of its entry.
     fn insert(&mut self, name: Ref<'_>, bindings: &Bindings, public: bool, generation: u64, value: State) -> usize {
         let i = Self::slot(name);
-        let entry = FindEntry { name: State::of(name), bindings: bindings.clone(), public, generation, value, forms: [None, None, None] };
+        let gen_and_public = (generation << 1) | u64::from(public);
+        let entry = FindEntry { name: State::of(name), bindings: bindings.clone(), gen_and_public, value, forms: [None, None, None] };
         if self.slots[i].replace(entry).is_none() { self.filled.push(i as u32); }
         i
     }
@@ -1457,7 +1459,7 @@ impl BranchExtensionStates {
         }
         let mut roots: Vec<State> = Vec::new();
         let mut indices = FxHashMap::default();
-        let mut add = |s: State| *indices.entry(s.0 as usize).or_insert_with(|| {
+        let mut add = |s: State| *indices.entry(s.addr()).or_insert_with(|| {
             let index = roots.len();
             roots.push(s);
             index
@@ -1626,7 +1628,7 @@ fn caught_up_pins<C: Core>(rt: &mut Rt<H<C>>, pinned: &PinnedStates) -> R<(Exten
         let exts = &rt.host.exts;
         let applied = exts.applied.get(&i).map(|&(_, n)| n);
         let seen = exts.scope_seen.get(&i).copied().unwrap_or(0);
-        let made = exts.pinned_catch_ups.get(&i).filter(|c| c.from.0 == from.0 && c.applied == applied && c.records == records
+        let made = exts.pinned_catch_ups.get(&i).filter(|c| c.from == from && c.applied == applied && c.records == records
             && c.seen == seen && Shared::ptr_eq(&c.scope_log, &exts.scope_log));
         let caught_up = match made {
             Some(c) => c.caught_up.clone(),
@@ -3338,7 +3340,7 @@ fn retired_view<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State, seen: usize) -> 
     let Some(p) = rt.host.exts.applied.get(&i).map(|(p, _)| p.clone()) else { return Ok(s) };
     let exts = &rt.host.exts;
     let revision = exts.retired_revision;
-    if let Some((from, made, view)) = exts.retired_views.get(&(i, seen)) && from.0 == s.0 && *made == revision {
+    if let Some((from, made, view)) = exts.retired_views.get(&(i, seen)) && *from == s && *made == revision {
         return Ok(view.clone());
     }
     let mut visible: Vec<std::rc::Rc<super::Logged>> = exts.retired.iter()
@@ -4174,6 +4176,11 @@ fn environment_contains<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>,
 }
 /// Whether the current branch has constant `name` (borrowed): not one an earlier declaration's asynchronous proof
 /// realized and this branch did not realize again.
+#[inline]
+fn contains_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> R<u64> {
+    let n = super::syntax::native_name_ref(&mut rt.host, name);
+    contains_in_named(rt, env, name, n)
+}
 #[inline]
 fn contains_in_named<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, n: Name) -> R<u64> {
     let e = rt.elab();
@@ -5326,7 +5333,7 @@ fn pending_records<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> bool {
 
 /// Cross the declaration-lifetime boundary when a state enters the module map.
 fn install_state<C: Core>(rt: &mut Rt<H<C>>, index: usize, input: State, path: &'static str) -> R<State> {
-    if rt.host.exts.base.get(&index).is_some_and(|s| s.0 == input.0) {
+    if rt.host.exts.base.get(&index).is_some_and(|s| *s == input) {
         return Ok(input);
     }
     let prior = rt.host.exts.base.get(&index).cloned();
@@ -5413,14 +5420,14 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
         // A pinned state that is still the module's takes the records as the module's state: once, for every
         // diagnostic that pins it.
         let s = rt.host.exts.versions[v - 1][&i].clone();
-        if marks.is_behind(i) && rt.host.exts.base.get(&i).is_some_and(|b| b.0 == s.0)
+        if marks.is_behind(i) && rt.host.exts.base.get(&i).is_some_and(|b| *b == s)
             && rt.host.exts.applied.get(&i).is_some_and(|&(_, taken)| taken == through) && pending_records(rt, i) {
             let caught_up = import_work(rt, |rt| catch_up(rt, i, s))?;
             undo.replaced(&rt.host.exts.versions[v - 1], i);
             rt.host.exts.versions[v - 1].insert(i, caught_up);
             through = rt.host.exts.applied[&i].1;
         } else if marks.is_behind(i) && let Some(c) = rt.host.exts.pinned_catch_ups.get(&i)
-            && c.caught_up.0 == s.0 && c.applied == Some(through) {
+            && c.caught_up == s && c.applied == Some(through) {
             // A pinned state with the scope changes it lacked, as the module's states took them: once, for every
             // diagnostic that pins it.
             if let Some((with_records, last)) = c.with_records.clone() {
@@ -5434,7 +5441,7 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
     }
     let keep_scoped = |rt: &mut Rt<H<C>>, scoped: Vec<(usize, State)>| for (i, s) in scoped {
         let caught_up = rt.host.exts.versions[v - 1][&i].clone();
-        if let Some(c) = rt.host.exts.pinned_catch_ups.get_mut(&i) && c.caught_up.0 == s.0 { c.with_records = Some((caught_up, now)); }
+        if let Some(c) = rt.host.exts.pinned_catch_ups.get_mut(&i) && c.caught_up == s { c.with_records = Some((caught_up, now)); }
     };
     if held.is_empty() {
         keep_scoped(rt, scoped);
@@ -5753,7 +5760,7 @@ fn import_built<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, i: usize) -> R<State> 
     let state = super::meters::publication(i, "build", || built.publish(rt, i), |_| false)?;
     let Some(view) = view else { return Ok(state) };
     let Some(p) = persistent_ext(rt, i)? else { return Ok(state) };
-    let taker = rt.host.exts.applied.get(&i).filter(|(q, taken)| q.0 == p.0 && *taken == 0).map(|_| p);
+    let taker = rt.host.exts.applied.get(&i).filter(|(q, taken)| *q == p && *taken == 0).map(|_| p);
     let exts = &mut rt.host.exts;
     if !exts.import_built.as_ref().is_some_and(|built| built.view.same(&view)) {
         exts.import_built = Some(ImportBuilt { view, states: FxHashMap::default() });
@@ -7720,7 +7727,7 @@ pub(crate) fn own_extension_version<C: Core>(rt: &mut Rt<H<C>>, objects: &mut su
     let result = (|| {
         for (index, state) in rt.host.exts.versions[version - 1].clone() {
             // A state another owned version shares is lasting already.
-            if objects.owned_states.contains(&(state.0 as usize)) { continue; }
+            if objects.owned_states.contains(&state.addr()) { continue; }
             let state = objects.copy_published(rt, state.ref_handle())?;
             objects.owned_states.insert(state.borrow().addr());
             states.insert(index, State::from(state));
@@ -9558,7 +9565,7 @@ fn registry_array<C: Core>(rt: &mut Rt<H<C>>, source_name: &str) -> R<Obj> {
     let input = State::from(reference.borrow().as_any_ref().ok_or_else(|| lean_rt::interp::Trap("registry ref".into()))?.get_owned());
     drop(reference);
     if let Some(cached) = rt.host.exts.registries.get(&f)
-        && cached.input.0 == input.0
+        && cached.input == input
     {
         return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(cached.output.clone().into_obj()).erase());
     }
