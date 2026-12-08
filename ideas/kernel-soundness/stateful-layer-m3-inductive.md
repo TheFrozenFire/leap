@@ -19,6 +19,7 @@ theorem declare_inductive_sim
     {block : declaration.InductiveBlock} {b : BlockDecl}
     {r : core.result.Result Unit error.Error}
     (hrep : Rep s k g ctr)
+    (hinv : Inv k)
     (hden : DenotesInductiveBlock s block b)
     (hrun : declaration.Input.declare s (.Inductive block) = Result.ok (r, s')) :
     ∃ k' g',
@@ -53,7 +54,7 @@ The §1 ↔ §2 interface consists of two theorems for `inductive::add_typed` (`
 theorem add_typed_ok
     {s s₁ : parse.Input} {k : K} {g : RepGhost} {ctr : Nat}
     {block : declaration.InductiveBlock} {b : BlockDecl}
-    (hrep : Rep s k g ctr) (hden : DenotesInductiveBlock s block b)
+    (hrep : Rep s k g ctr) (hinv : Inv k) (hden : DenotesInductiveBlock s block b)
     (hrun : inductive.add_typed s block = Result.ok (.Ok (), s₁)) :
     ∃ (rs : List Row) (sp : List Name) (rows₁ : U32 → Option env.Decl),
       sp ⊆ spelledNames ∧
@@ -233,7 +234,16 @@ The reader's `inductive::add` with `BlockRecords::Export` is outside the call al
 | `genP`, `genSorts` | the locals `binder_locals`, `motive_infos` and `minor_premises` open in `recursor_declarations` (`:1338-1365`) |
 | `restored` | flat route: the generated declarations; nested route: the result of `restore_recursors` |
 
-That every row `containers` lists (and every constant mentioned in `ci.siblingCtors`, including container parameter domains) is a safe installed row of `logical k.entries` is carried as a `SafeIndCtorRefs` clause in `RepRows`: for every safe installed inductive constructor row `rc` in `s.env`, every constant occurring in `rc.ty` is an installed safe row in `logical k.entries`. Neither `DepClosed` (which tracks declaredness, not safety) nor `Inv k` alone suffices before a flush (an unchecked ill-typed deferred constant before a container would make the container's `Checks` vacuous over all `Pred`s, while `BlockLayoutPos` puts only peeled `seeds`, not parameter domains, into `ContainerCatalogueT`); by contrast, `SafeIndCtorRefs` is established directly in `check_ctors` with `unsafe_ = false` (`Engine::infer` rejects any undeclared, unsafe, or partial constant anywhere in `c.d.ty`), is preserved monotonically by all other calls, and keeps `declare_inductive_sim` self-contained over `Rep` without an `Inv k` hypothesis.
+That every row `containers` lists is a safe row of `logical k.entries` needs a fact about rows installed by earlier calls: a constant or projection owner occurring in the type of an installed safe former or constructor is the name of an installed safe row. Nothing in `Rep` or `Inv` gives it as they stand: the dependency marks say only that a marked node's constants are declared (`DepClosed`, `L/Check/NdjsonDeps.lean:1299-1302`), and `Checks` of the earlier block speaks only where a host exists (which an unchecked ill-typed deferred constant before the container can prevent). So `RepRows` carries it as a clause:
+
+```lean
+/-- The types of installed safe formers and constructors mention only installed safe rows. -/
+def SafeBlockRefs (s : parse.Input) (rows : U32 → Option env.Decl) : Prop :=
+  ∀ n d, rows n = some d → d.unsafe_ = false → (isInductive d.kind ∨ isConstructor d.kind) →
+    ∀ m, MentionsName s.t d.ty m → ∃ d', rows m = some d' ∧ d'.unsafe_ = false ∧ d'.partial = false
+```
+
+It is kept by a block's own declare because S2 infers every former type (`inductive.rs:1400`, including the primaries in `nested.inds` inside `generate_auxiliary`) and S4 (N5 `check_original_ctors` on the nested route) every submitted constructor type (`inductive.rs:1542`) in a safe checker, which refuses an unsafe or partial constant (`nbe.rs:5012-5025`), an unsafe or partial projection owner (`nbe.rs:5212-5226`), and an undeclared one; the block's own formers are safe rows at exit. It is kept by rollback because a row mentions only rows installed before it or in its own block (and `RepMarksModel` / `MarkOK` holds `RepRows` at each saved mark). Every other call installs no former or constructor. Sibling formers and constructor rows of each earlier safe former (matching `params`, `nparams`, `all`, `unsafeFlag = false`, `partialFlag = false`, `rc.kind`, and closed `rc.type`) come from `Inv.rows` (`declare_inductive_sim` and `add_typed_ok` carry `Inv k` alongside `Rep`, maintained by `inv_step`).
 
 ### 2.2 Stage by stage
 
