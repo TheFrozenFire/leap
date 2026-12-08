@@ -2768,6 +2768,13 @@ pub fn warm_unmodified_export_empty<C: Core>(e: &mut Elab<C>) {
         if let Err(Trap(t)) = env::warm_unmodified_export_empty(&mut m.rt) {
             eprintln!("warming unmodified export table: {t}");
         }
+        env::warm_imported_image_caches(&mut m.rt);
+    }
+}
+
+pub fn warm_restored_module_caches<C: Core>(e: &mut Elab<C>, module: &str) {
+    if let Some(mut m) = Meta::enter(e) {
+        env::warm_restored_module_caches(&mut m.rt, module);
     }
 }
 

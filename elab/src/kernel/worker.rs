@@ -781,6 +781,41 @@ impl BuildKernel {
         }
     }
 
+    /// Pipelined [`Self::import_section`] for the build zygote: sends `Request::ImportSection` immediately so
+    /// the kernel worker replays the section in parallel with the zygote's metadata/parser restore work,
+    /// draining pending replies before any barrier (`finish`, `fork`, `restage`, `write_image`).
+    pub fn import_section_async(&mut self, module: NativeModule, section: SectionAt) -> Result<(), String> {
+        const MAX_IN_FLIGHT_IMPORTS: usize = 16;
+        match self {
+            Self::Background(w) => {
+                if w.pending.is_some() || w.deferred_failure.is_some() {
+                    w.finish()?;
+                }
+                if w.pending_imports >= MAX_IN_FLIGHT_IMPORTS {
+                    w.pending_imports -= 1;
+                    w.answer()??;
+                }
+                let (index, hash, len) = (module.index, section.hash, section.len);
+                w.request(&Request::ImportSection(module, section));
+                w.pending_imports += 1;
+                w.installed.push((index, hash));
+                w.replayed += len;
+                Ok(())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    /// Whether there are pipelined `import_section_async` replies waiting to be drained.
+    pub fn has_pending_imports(&self) -> bool {
+        match self {
+            Self::Background(w) => w.pending_imports > 0,
+            #[cfg(test)]
+            Self::Local(_) => false,
+        }
+    }
+
     /// Write the dependencies' kernel image to `path` from their bootstrap sections, in replay order,
     /// optionally extending an existing prefix image `(base_path, base_sections)`.
     pub fn write_bootstrap_image(
@@ -1342,7 +1377,15 @@ impl Worker {
         crate::instr::set_background_cycles(total.cycles);
         crate::instr::set_background_cpu_times(total.cpu);
     }
+    fn drain_imports(&mut self) -> Result<(), String> {
+        while self.pending_imports > 0 {
+            self.pending_imports -= 1;
+            self.answer()??;
+        }
+        Ok(())
+    }
     fn finish(&mut self) -> Result<(), String> {
+        self.drain_imports()?;
         if let Some(error) = &self.deferred_failure { return Err(error.clone()); }
         let mut import_err: Option<String> = None;
         while self.pending_imports > 0 {

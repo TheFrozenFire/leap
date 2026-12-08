@@ -578,17 +578,30 @@ pub(in crate::elab::lean_meta) fn warm_module_parser_decodes<C: Core>(
         return Ok(false);
     };
     let mut arrays: Vec<State> = Vec::new();
+    let mut any_needed = false;
     if let Some(parts) = rt.host.exts.module_entries.get(&id) {
         for level in [0usize, 2usize] {
             if let Some(arr) = lookup_entry_part(&parts[level], ext_id) {
                 let s = State::of(arr);
-                if s.ref_handle().array_size() > 0 && arrays.iter().all(|prev| !prev.ref_handle().same(s.ref_handle())) {
+                let n = s.ref_handle().array_size();
+                if n > 0 && arrays.iter().all(|prev| !prev.ref_handle().same(s.ref_handle())) {
+                    if !any_needed {
+                        for k in 0..n {
+                            let entry = arr.array_get(k);
+                            let alpha = entry.field(if entry.obj_tag() == 0 { 0 } else { 1 });
+                            let tag = alpha.obj_tag();
+                            if tag == 2 || (tag == 3 && !rt.host.exts.cached_parser_decodes.contains_key(&alpha.addr())) {
+                                any_needed = true;
+                                break;
+                            }
+                        }
+                    }
                     arrays.push(s);
                 }
             }
         }
     }
-    if arrays.is_empty() {
+    if !any_needed {
         return Ok(false);
     }
     let module_name = rt.elab().module;
