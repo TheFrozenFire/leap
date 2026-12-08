@@ -153,6 +153,10 @@ impl<T: NonZeroId> IdIndex<T> {
     }
 
     pub(super) fn size(&self) -> usize {
+        self.slots.capacity() * std::mem::size_of::<u32>()
+    }
+
+    pub(super) fn live_size(&self) -> usize {
         self.len * std::mem::size_of::<u32>()
     }
 }
