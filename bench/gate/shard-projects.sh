@@ -11,15 +11,20 @@ mkdir -p "$out"
 status=0
 pids=()
 for p in comppoly compstark aeneas; do
-  prefix=$(awk -v p="$p" '$1 == p {split($2, n, "."); print n[1]; exit}' bench/file-build/guards.txt)
+  prefixes=$(awk -v p="$p" '$1 == p {split($2, n, "."); seen[n[1]]=1} END {for (k in seen) print k}' bench/file-build/guards.txt | paste -sd'|' -)
   if [ $# = 0 ]; then
     mapfile -t targets < <(awk -v p="$p" '$1 == p {print $2}' bench/file-build/guards.txt)
   else
-    mapfile -t targets < <(printf '%s\n' "$@" | grep "^$prefix\.")
+    mapfile -t targets < <(printf '%s\n' "$@" | grep -E "^($prefixes)\.")
   fi
   [ ${#targets[@]} != 0 ] || continue
   bash bench/validate-part.sh . "$out" "guard-$p" "${targets[@]}" > "$out/projects-$p.log" 2>&1 &
   pids+=($!)
 done
 for pid in "${pids[@]}"; do wait "$pid" || status=1; done
+# OUT/files keeps each project's statuses and logs; drop build artifacts so remote-run does not copy them back.
+if [ -d "$out/files" ]; then
+  find "$out/files" -mindepth 2 -type f ! -name status.jsonl -delete
+  find "$out/files" -mindepth 2 -type l -delete
+fi
 exit "$status"

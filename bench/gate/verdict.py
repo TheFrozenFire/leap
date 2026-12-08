@@ -128,16 +128,24 @@ def ignored(out, failures):
             failures.append(('ignored', r['test'], 'failed (see ignored/ignored/' + r['test'] + '.log)'))
 
 
-def projects(out, failures):
+def projects(out, failures, items=None):
     """The projects' guard modules (shard-projects.sh's OUT/files/P, as guard-results.py judges a guard run): each one
     built, and it and each project module of its import closure compatible with stock on own imports."""
     sys.path.insert(0, str(REPO / 'bench'))
     from performance import files, own
     built = files(out)
+    want = set(items) if items else None
+    listed = {}
     for line in (REPO / 'bench/file-build/guards.txt').read_text().splitlines():
         if line.strip() and not line.startswith('#'):
             project, module = line.split()
-            if module not in built.get(project, {}):
+            listed[module] = project
+            if (want is None or module in want) and module not in built.get(project, {}):
+                failures.append(('projects', module, 'not built'))
+    if want is not None:
+        all_built = {m for rows in built.values() for m in rows}
+        for module in sorted(want - set(listed)):
+            if module not in all_built:
                 failures.append(('projects', module, 'not built'))
     for project, rows in built.items():
         for module, row in sorted(rows.items()):
@@ -262,8 +270,10 @@ def rerun(out, part, items):
     elif part == 'checks':
         for check in (stock_olean, checkpoints, lsp):
             check(out, failures)
+    elif part == 'projects':
+        projects(out, failures, items)
     else:
-        {'tests': tests, 'ignored': ignored, 'projects': projects, 'stock-olean': stock_olean, 'checkpoints': checkpoints, 'lsp': lsp}[part](out, failures)
+        {'tests': tests, 'ignored': ignored, 'stock-olean': stock_olean, 'checkpoints': checkpoints, 'lsp': lsp}[part](out, failures)
     print('\n'.join([f"rerun {'PASSES' if not failures else 'FAILS'}: {part} {' '.join(items)}"] +
                      [f'  {p} {i}: {f}' for p, i, f in failures]))
     sys.exit(0 if not failures else 1)
