@@ -29,14 +29,12 @@ part() {
   for f in summary.json build/status.jsonl; do [ ! -e "$w/$f" ] || cp "$w/$f" "$out/core/$name/"; done
 }
 # The Init and Std set stays on the VM (/tmp/gate-core/set): copying it back would cost the CI minutes.
-# Use up to 12 lanes on 16-vCPU gate VMs for core/lean (default MAX_LANES is 8).
 rm -f "$out/timing-core-tests.txt"
 cpus=$(nproc 2>/dev/null || echo 8)
-core_lanes=$(( cpus > 12 ? 12 : cpus ))
 test_lanes=$(( cpus / 2 > 1 ? cpus / 2 : 1 ))
-LEAP_BUILD_LANES=$core_lanes timed core part core core $(cat "$here/core-roots.txt")
+timed core part core core $(cat "$here/core-roots.txt")
 if [ -s /tmp/gate-core/set/modules.txt ]; then
-  LEAP_BUILD_LANES=$core_lanes timed lean part lean lean --deps /tmp/gate-core/set $(cat "$here/lean-roots.txt")
+  timed lean part lean lean --deps /tmp/gate-core/set $(cat "$here/lean-roots.txt")
 fi
 mkdir -p "$out/tests"
 pids=()

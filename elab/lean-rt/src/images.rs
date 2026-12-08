@@ -66,6 +66,9 @@ pub struct Images {
     /// Startup cache roots (`~/.cache/leap/startup` and any prebuilt `<toolchain>/startup`) searched for
     /// exact or longest-prefix `ir-functions.bin` caches.
     pub startup_search_dirs: Vec<PathBuf>,
+    /// Running prefix keys matching `image_index`'s `startup_cache` directory names for `modules[..=i]`,
+    /// enabling O(1) prefix-cache lookup without reading unrelated cache directories.
+    pub startup_prefix_keys: Vec<blake3::Hash>,
 }
 
 fn rel_path(n: Ref<'_, crate::views::Name>) -> PathBuf {
@@ -90,6 +93,7 @@ impl Images {
             }),
             registration_cache: None,
             startup_search_dirs: Vec::new(),
+            startup_prefix_keys: Vec::new(),
         }
     }
 
