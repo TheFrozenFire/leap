@@ -169,7 +169,7 @@ pub(super) enum Action {
 
 impl Action {
     fn retain<C: Core>(self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<Self> {
-        let mut keep = |value: env::State| env::retain_value(rt, value.ref_handle()).map(|v| env::State(v.into_raw()));
+        let mut keep = |value: env::State| env::retain_value(rt, value.ref_handle()).map(env::State::from);
         Ok(match self {
             Self::Throw(action) => Self::Throw(keep(action)?),
             Self::Ambiguity(causes) => Self::Ambiguity(causes),
@@ -184,7 +184,7 @@ impl Action {
             Self::Throw(action) => Ok(action.clone()),
             Self::Ambiguity(causes) => boundary::ambiguity_action(rt, causes),
             Self::Rewrite { cause, function, arguments } => {
-                let cause = env::State(cause.data(rt)?.into_raw());
+                let cause = env::State::from(cause.data(rt)?);
                 let action = boundary::meta_action(rt, "Leap.raiseDiagnostic", &mut vec![cause])?;
                 let mut fixed = vec![action];
                 fixed.extend(arguments.iter().cloned());
@@ -552,7 +552,7 @@ pub(super) fn run_frame<C: Core, T>(
         let epoch0 = rt.host.exts.newest_epoch();
         let spec = frame::current_scope_spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?;
         let out = run(rt, spec.clone())?;
-        let env0 = env::State(spec.borrow().env().to_owned().into_raw());
+        let env0 = env::State::of(spec.borrow().env());
         let mut ran = frame::finish(rt, &env0, out, epoch0)?;
         Ok(ran.check().map(|()| ran.value().to_owned()))
     })();
