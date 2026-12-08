@@ -30,8 +30,7 @@ pub(crate) fn check_declaration(
         let frozen = t.frozen();
         let mut en = Engine::new(
             t,
-            Some(frozen.nodes()),
-            Some(frozen.meta()),
+            Some(&frozen),
             env,
             context,
             store,
@@ -183,7 +182,7 @@ impl<'a> Checker<'a> {
     ) -> Self {
         store.new_local_context();
         Self {
-            en: Engine::new(t, None, None, env, context, store, params, unsafe_, false),
+            en: Engine::new(t, None, env, context, store, params, unsafe_, false),
             gadgets: None,
             #[cfg(test)]
             reductions: 0,
@@ -206,7 +205,7 @@ impl<'a> Checker<'a> {
         local_binders: Vec<(u32, Expr)>,
     ) -> Self {
         let mut ck = Self {
-            en: Engine::new(t, None, None, env, context, store, params, unsafe_, false),
+            en: Engine::new(t, None, env, context, store, params, unsafe_, false),
             gadgets: None,
             #[cfg(test)]
             reductions: 0,
