@@ -291,11 +291,11 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
 pub(in crate::elab::lean_meta) fn plan_build_warm_layers<C: Core>(
     rt: &mut Rt<H<C>>, e: &crate::elab::Elab<crate::meta::Meta>, targets: &[u32],
 ) {
-    const MAX_BUILD_LAYERS: usize = 4;
+    const MAX_BUILD_LAYERS: usize = 6;
     if targets.len() < 32 {
         return;
     }
-    let min_readers = (targets.len() / 48).clamp(20, 48);
+    let min_readers = (targets.len() / 48).clamp(16, 48);
     let names = &e.m.st.names;
     let images: FxHashMap<_, _> = module_indices(rt).iter().filter_map(|(text, &image)| {
         let mut native = Name::ANON;
@@ -344,19 +344,54 @@ pub(in crate::elab::lean_meta) fn plan_build_warm_layers<C: Core>(
         }
         target_nodes.push((names.display(tname), cur));
     }
-    let mut candidates: Vec<(usize, usize)> = Vec::new();
-    for (id, node) in nodes.iter().enumerate().skip(1) {
-        if !node.is_entry || node.count < min_readers { continue; }
-        if node.children.values().any(|&c| nodes[c].count >= min_readers) { continue; }
-        candidates.push((node.count * node.entries_depth, id));
+    // Greedy marginal coverage: iteratively pick up to `MAX_BUILD_LAYERS` shared build-module prefixes
+    // that maximize additional saved module-folds across targets, including high-fanout trunks.
+    let mut best_cov = vec![0usize; target_nodes.len()];
+    let mut chosen_ids: Vec<usize> = Vec::new();
+    let mut chosen_set: FxHashSet<usize> = FxHashSet::default();
+    let mut gains = vec![0usize; nodes.len()];
+    for _ in 0..MAX_BUILD_LAYERS {
+        gains.fill(0);
+        for (ti, &(_, mut cur)) in target_nodes.iter().enumerate() {
+            let cov = best_cov[ti];
+            while cur != 0 {
+                let d = nodes[cur].entries_depth;
+                if d <= cov {
+                    break;
+                }
+                if nodes[cur].is_entry && nodes[cur].count >= min_readers && !chosen_set.contains(&cur) {
+                    gains[cur] += d - cov;
+                }
+                cur = nodes[cur].parent;
+            }
+        }
+        let Some((best_id, &best_gain)) = gains.iter().enumerate().skip(1).max_by_key(|&(_, g)| g) else {
+            break;
+        };
+        if best_gain < min_readers * 4 {
+            break;
+        }
+        chosen_ids.push(best_id);
+        chosen_set.insert(best_id);
+        let best_depth = nodes[best_id].entries_depth;
+        for (ti, &(_, mut cur)) in target_nodes.iter().enumerate() {
+            if best_cov[ti] >= best_depth {
+                continue;
+            }
+            while cur != 0 && nodes[cur].entries_depth >= best_depth {
+                if cur == best_id {
+                    best_cov[ti] = best_depth;
+                    break;
+                }
+                cur = nodes[cur].parent;
+            }
+        }
     }
-    candidates.sort_unstable_by(|a, b| b.0.cmp(&a.0));
-    candidates.truncate(MAX_BUILD_LAYERS);
-    if candidates.is_empty() {
+    if chosen_ids.is_empty() {
         return;
     }
-    let mut chosen: FxHashMap<usize, usize> = FxHashMap::default();
-    for (_, id) in candidates {
+    let mut chosen: FxHashMap<usize, (usize, usize)> = FxHashMap::default();
+    for id in chosen_ids {
         let mut path = Vec::new();
         let mut cur = id;
         while cur != 0 {
@@ -367,30 +402,33 @@ pub(in crate::elab::lean_meta) fn plan_build_warm_layers<C: Core>(
         for src in path.into_iter().rev() {
             layer = rt.host.exts.imports.extend(layer, src);
         }
-        chosen.insert(id, layer);
+        chosen.insert(id, (nodes[id].entries_depth, layer));
     }
     rt.host.exts.build_warm_triggers.clear();
     for (name, mut cur) in target_nodes {
+        let mut hit: Vec<(usize, usize)> = Vec::new();
         while cur != 0 {
-            if let Some(&layer) = chosen.get(&cur) {
-                rt.host.exts.build_warm_triggers.insert(name, layer);
-                break;
+            if let Some(&dl) = chosen.get(&cur) {
+                hit.push(dl);
             }
             cur = nodes[cur].parent;
+        }
+        if !hit.is_empty() {
+            hit.sort_unstable_by_key(|&(d, _)| d);
+            rt.host.exts.build_warm_triggers.insert(name, hit.into_iter().map(|(_, l)| l).collect());
         }
     }
 }
 
-/// Return the planned shared build-module layer unlocked when `module` is claimed in the zygote, if not yet warmed.
-pub(in crate::elab::lean_meta) fn claim_warm_build_layer<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Option<usize> {
+/// Return the planned shared build-module layers unlocked when `module` is claimed in the zygote, shallowest first.
+pub(in crate::elab::lean_meta) fn claim_warm_build_layers<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Vec<usize> {
     if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
-        return None;
+        return Vec::new();
     }
-    let layer = rt.host.exts.build_warm_triggers.remove(module)?;
-    if !rt.host.exts.warmed_build_layers.insert(layer) {
-        return None;
-    }
-    Some(layer)
+    let Some(layers) = rt.host.exts.build_warm_triggers.remove(module) else {
+        return Vec::new();
+    };
+    layers.into_iter().filter(|&layer| rt.host.exts.warmed_build_layers.insert(layer)).collect()
 }
 
 /// Fold hot `source_map` extensions over the current dependency-image layer once in the zygote so lanes inherit

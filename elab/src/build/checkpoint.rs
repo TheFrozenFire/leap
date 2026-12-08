@@ -941,10 +941,13 @@ impl<'a> Zygote<'a> {
             if self.stripe.claim_for(k, lane) {
                 self.lane_module[lane] = Some(k);
                 let m = &self.layout.names[k];
-                if let Some(layer) = self.cx.e.lean_meta_claim_warm_build_layer(m) {
+                let warm_layers = self.cx.e.lean_meta_claim_warm_build_layers(m);
+                if !warm_layers.is_empty() {
                     super::driver::enter_module_restore(self.cx, m);
                     super::driver::enter_module_lean_meta(self.cx);
-                    self.cx.e.lean_meta_warm_build_scoped_layer(layer);
+                    for layer in warm_layers {
+                        self.cx.e.lean_meta_warm_build_scoped_layer(layer);
+                    }
                     self.cx.e.m.root_kernels.close();
                     crate::elab::lean_meta::on_zygote_restore(&self.cx.e, "", true);
                 }

@@ -5141,9 +5141,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// Check whether claiming `module` in the zygote unlocks a shared build-module scoped layer to warm.
-    pub(crate) fn lean_meta_claim_warm_build_layer(&mut self, module: &str) -> Option<usize> {
-        let Some(mut meta) = Meta::enter(self) else { return None };
-        env::lifetimes::claim_warm_build_layer(&mut meta.rt, module)
+    pub(crate) fn lean_meta_claim_warm_build_layers(&mut self, module: &str) -> Vec<usize> {
+        let Some(mut meta) = Meta::enter(self) else { return Vec::new() };
+        env::lifetimes::claim_warm_build_layers(&mut meta.rt, module)
     }
 
     /// Fold all hot build-module scoped extensions through shared layer `layer` in the zygote.
