@@ -118,7 +118,7 @@ pub fn is_scalar(o: O) -> bool {
 }
 #[inline(always)]
 pub fn bx(n: usize) -> O {
-    ((n << 1) | 1) as O
+    std::ptr::without_provenance_mut((n << 1) | 1)
 }
 #[inline(always)]
 pub fn unbx(o: O) -> usize {
@@ -341,7 +341,7 @@ pub fn census_small_objects() -> (rustc_hash::FxHashMap<CensusShape, (usize, usi
                 let size = match free.get(&p) {
                     Some(&size) => { free_bytes += size; size }
                     None => {
-                        let r = Ref::from_raw(p as O);
+                        let r = Ref(p.cast(), std::marker::PhantomData::<(&Obj, fn() -> Any)>);
                         let size = r.cell_size();
                         let shape = match r.object_kind() {
                             ObjKind::Ctor(t) => {
@@ -566,7 +566,7 @@ pub(crate) unsafe fn raw_alloc(sz: usize) -> O {
             #[cfg(feature = "heap-check")]
             heap_check::taking(h, c);
             f.heads[c] = *(h as *mut *mut u8);
-            return h as O;
+            return h.cast();
         }
         carve(f, 8 * c)
     })
@@ -589,7 +589,7 @@ unsafe fn permanent_alloc(sz: usize) -> O {
         let object = p.next;
         p.next = object.add(bytes);
         p.live += bytes;
-        object as O
+        object.cast()
     })
 }
 
@@ -618,14 +618,14 @@ unsafe fn carve(f: &mut Free, sz: usize) -> O {
         }
         let p = f.next;
         f.next = p.add(sz);
-        p as O
+        p.cast()
     }
 }
 
 #[cold]
 unsafe fn big_alloc(sz: usize) -> O {
     unsafe {
-        let p = alloc(Layout::from_size_align_unchecked(sz, 8)) as O;
+        let p = alloc(Layout::from_size_align_unchecked(sz, 8)).cast::<Header>();
         if p.is_null() {
             panic!("out of memory");
         }
@@ -737,7 +737,7 @@ pub fn empty_array_literal() -> O {
         size: 0,
         capacity: 0,
     };
-    &raw const EMPTY.header as O
+    (&raw const EMPTY.header).cast_mut()
 }
 
 /// Allocate an array object with `size` uninitialized slots and room for `cap` elements.
@@ -806,7 +806,7 @@ pub unsafe fn alloc_closure(fun: usize, arity: u16, fixed: u16) -> O {
     unsafe {
         let p = raw_alloc(24 + 8 * fixed as usize) as *mut ClosureHeader;
         p.write(ClosureHeader { header: Header::new(1, 0, 0, CLOSURE), fun, arity, fixed });
-        p as O
+        p.cast()
     }
 }
 #[inline(always)]
@@ -848,14 +848,14 @@ fn alloc_cell(tag: u8, v: Option<Obj>, f: Option<Obj>, context: usize, shared: b
             },
             context: AtomicUsize::new(context),
         });
-        p as O
+        p.cast()
     };
     Obj(o, std::marker::PhantomData)
 }
 
 /// A task's result and action are published between schedulers. Pending tasks have shared counts from creation.
 // Heap values are eight-byte aligned and boxed scalars are odd, so this word cannot be a Lean value.
-const OBSERVED_PENDING_TASK: O = 2 as O;
+const OBSERVED_PENDING_TASK: O = std::ptr::without_provenance_mut(2);
 const CONVERTED_TASK_RESULT: usize = 1;
 const STABLE_TASK_RESULT: usize = 2;
 
@@ -960,11 +960,6 @@ impl<T> PublishedObj<T> {
 }
 
 impl Obj {
-    /// Take over the reference `o` its caller owns.
-    #[inline(always)]
-    pub unsafe fn from_raw(o: O) -> Obj {
-        Obj(o, std::marker::PhantomData)
-    }
     /// Take over an owned reference encoded as a machine word.
     #[inline(always)]
     pub unsafe fn from_word(w: u64) -> Obj {
@@ -1012,7 +1007,7 @@ impl Obj {
                 *data.add(i) = v.into_raw();
             }
         }
-        Obj(hdr as O, std::marker::PhantomData)
+        Obj(hdr.cast(), std::marker::PhantomData)
     }
     /// The `List` of `items` in order (`nil` the scalar 0, `cons` constructor 1), which it takes over.
     pub fn list(items: impl DoubleEndedIterator<Item = Obj>) -> Obj {
@@ -1294,14 +1289,14 @@ impl<T> Obj<T> {
 impl<T> Drop for Obj<T> {
     #[inline(always)]
     fn drop(&mut self) {
-        dec(self.0)
+        release_obj(self.0)
     }
 }
 
 impl<T> Clone for Obj<T> {
     #[inline(always)]
     fn clone(&self) -> Obj<T> {
-        inc(self.0);
+        inc_n(self.0, 1);
         Obj(self.0, std::marker::PhantomData)
     }
 }
@@ -1410,12 +1405,12 @@ impl<T> From<Obj<T>> for Root {
 
 impl Clone for Root {
     #[inline(always)]
-    fn clone(&self) -> Self { inc(self.0.0.as_ptr()); Self(self.0) }
+    fn clone(&self) -> Self { inc_n(self.0.0.as_ptr(), 1); Self(self.0) }
 }
 
 impl Drop for Root {
     #[inline(always)]
-    fn drop(&mut self) { dec(self.0.0.as_ptr()); }
+    fn drop(&mut self) { release_obj(self.0.0.as_ptr()); }
 }
 
 /// A persistent object that lives for the rest of the process: a mapped image's, or a static literal. Its count is
@@ -1677,11 +1672,6 @@ impl<'a> Ref<'a> {
     pub fn children(self) -> std::iter::Copied<std::slice::Iter<'a, Ref<'a>>> {
         self.children_slice().iter().copied()
     }
-    /// Borrow `o` for `'a`, during which its owner keeps it.
-    #[inline(always)]
-    pub unsafe fn from_raw(o: O) -> Ref<'a> {
-        Ref(o, std::marker::PhantomData)
-    }
     /// Borrow a reference encoded as a machine word for `'a`, during which its owner keeps it.
     #[inline(always)]
     pub unsafe fn from_word(w: u64) -> Ref<'a> {
@@ -1872,7 +1862,7 @@ impl<'a, T> Ref<'a, T> {
     /// A reference of its own to the value.
     #[inline(always)]
     pub fn to_owned(self) -> Obj<T> {
-        inc(self.0);
+        inc_n(self.0, 1);
         Obj(self.0, std::marker::PhantomData)
     }
     /// A fresh exclusive copy of a borrowed constructor, sharing its fields.
@@ -1890,7 +1880,7 @@ impl<'a, T> Ref<'a, T> {
             r
         };
         for &f in objs {
-            inc(f.0);
+            inc_n(f.0, 1);
         }
         Obj(r, std::marker::PhantomData)
     }
@@ -2041,14 +2031,6 @@ impl<'a, T> Ref<'a, T> {
 // Reference counting.
 
 #[inline(always)]
-pub fn inc(o: O) {
-    if !is_scalar(o) {
-        check_live(o, "inc");
-        watch(o, "inc");
-        unsafe { increase_count(o, 1); }
-    }
-}
-#[inline(always)]
 pub fn inc_n(o: O, n: u32) {
     if !is_scalar(o) {
         check_live(o, "inc");
@@ -2072,7 +2054,7 @@ unsafe fn increase_count(o: O, n: u32) {
 }
 
 #[inline(always)]
-pub fn dec(o: O) {
+fn release_obj(o: O) {
     if !is_scalar(o) {
         check_live(o, "dec");
         watch(o, "dec");
@@ -2818,7 +2800,7 @@ mod tests {
                             else {
                                 let cell = *head;
                                 *head = *(cell as *const *mut u8);
-                                cell as O
+                                cell.cast::<Header>()
                             };
                         *(cell as *mut u64) = step;
                         live.push((cell, bytes, step));
@@ -3972,7 +3954,7 @@ impl<'a> Ref<'a> {
         let slot = self.local_cell_val();
         let value = slot.get();
         assert!(!value.is_null(), "an empty reference");
-        if take { slot.set(ptr::null_mut()); } else { inc(value); }
+        if take { slot.set(ptr::null_mut()); } else { inc_n(value, 1); }
         Obj(value, std::marker::PhantomData)
     }
     #[cold]
@@ -3983,7 +3965,7 @@ impl<'a> Ref<'a> {
             let value = payload.swap(ptr::null_mut(), Ordering::Acquire);
             if !value.is_null() {
                 if !take {
-                    inc(value);
+                    inc_n(value, 1);
                     let empty = payload.swap(value, Ordering::Release);
                     assert!(empty.is_null(), "the shared reference is empty until its reader restores it");
                 }
@@ -4258,7 +4240,7 @@ impl Shell {
                 let data = (dst as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O;
                 for i in 0..n { *data.add(i) = bx(0); }
             }
-            dst as O
+            dst.cast()
         } else if let Some((ch, _)) = r.closure_parts() {
             let fixed = ch.fixed as usize;
             // SAFETY: fresh closure of `r`'s header with `bx(0)` captured-argument slots.

@@ -375,8 +375,10 @@ fn map_signatures(path: &std::path::Path, len: u64) -> Result<Option<&'static [u
     if file.metadata()?.len() != len || len == 0 { return Ok(None); }
     let size = usize::try_from(len).map_err(|_| Error::Format("signatures file too large".into()))?;
     // SAFETY: the file is named by its content and replaced only by rename; the mapping lives for the process.
-    let at = unsafe { libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ, libc::MAP_PRIVATE, file.as_raw_fd(), 0) };
-    if at == libc::MAP_FAILED { return Err(io::Error::last_os_error().into()); }
-    if unsafe { libc::madvise(at, size, libc::MADV_RANDOM) } != 0 { return Err(io::Error::last_os_error().into()); }
-    Ok(Some(unsafe { std::slice::from_raw_parts(at as *const u8, size) }))
+    unsafe {
+        let at = libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ, libc::MAP_PRIVATE, file.as_raw_fd(), 0);
+        if at == libc::MAP_FAILED { return Err(io::Error::last_os_error().into()); }
+        if libc::madvise(at, size, libc::MADV_RANDOM) != 0 { return Err(io::Error::last_os_error().into()); }
+        Ok(Some(std::slice::from_raw_parts(at as *const u8, size)))
+    }
 }

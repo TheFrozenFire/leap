@@ -610,7 +610,7 @@ unsafe fn slot_fun<H: Host>(rt: &mut Rt<H>, slot: *mut u64, name: *const u8) -> 
 
 pub(super) unsafe extern "C" fn n_alloc_ctor(tag: u64, objs: u64, scalars: u64) -> Obj {
     // SAFETY: a constructor of the shape native code asks for, which it initializes.
-    unsafe { Obj::from_raw(alloc_ctor(tag as u8, objs as usize, scalars as usize)) }
+    unsafe { Obj::from_word(alloc_ctor(tag as u8, objs as usize, scalars as usize) as u64) }
 }
 
 pub(super) extern "C" fn n_free(o: Obj) {
@@ -631,7 +631,7 @@ pub(super) unsafe extern "C" fn n_pop_check(cell: u64, class: u64) {
 
 pub(super) unsafe extern "C" fn n_free_cell(o: u64) {
     // SAFETY: a cell whose fields native code took over.
-    unsafe { free_cell(o as O) }
+    unsafe { free_cell(std::ptr::with_exposed_provenance_mut(o as usize)) }
 }
 
 pub(super) unsafe extern "C" fn n_ext_tag<H: Host>(ctx: *mut NativeCtx, o: Ref<'_>) -> u64 {

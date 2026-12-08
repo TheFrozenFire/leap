@@ -68,12 +68,13 @@ pub unsafe extern "C" fn lean_free_object(o: O) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn lean_inc_ref_cold(o: O) {
-    inc(o)
+    inc_n(o, 1)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn lean_dec_ref_cold(o: O) {
-    dec(o)
+pub unsafe extern "C" fn lean_dec_ref_cold(o: O) {
+    // SAFETY: C runtime calls `lean_dec_ref_cold` to release one owned reference.
+    drop(unsafe { Obj::from_word(o as u64) })
 }
 
 /// `lean_inc_ref_n` beyond `LEAN_RC_INC_MAX` references (`lean_mk_array`'s of its element): all `n` of them, and a
@@ -133,7 +134,7 @@ pub unsafe extern "C" fn lean_string_append(s: O, t: O) -> O {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lean_array_push(a: O, v: O) -> O {
     // SAFETY: the C ABI passes `a`, an array, and `v` owned.
-    unsafe { Obj::from_raw(a).cast::<Array<Any>>().push(Obj::from_raw(v)).into_raw() }
+    unsafe { Obj::from_word(a as u64).cast::<Array<Any>>().push(Obj::from_word(v as u64)).into_raw() }
 }
 
 /// `Array.get!` out of bounds: the default, `d`, owned, as stock's panic returns it with panics not aborting.
@@ -187,7 +188,7 @@ pub extern "C" fn lean_big_int64_to_int(n: i64) -> O {
 /// The big `Nat` a C caller lends.
 fn lent_nat<'a>(o: O) -> Ref<'a> {
     // SAFETY: the C caller lends a `Nat` for the call.
-    unsafe { Ref::from_raw(o) }
+    unsafe { Ref::from_word(o as u64) }
 }
 
 /// The low bits of a big `Nat`, borrowed, as `lean_usize_of_nat` takes them.
@@ -267,13 +268,52 @@ impl From<O> for Word {
     fn from(o: O) -> Word { Word(o as u64) }
 }
 
+fn dlerror_string() -> String {
+    // SAFETY: `dlerror` returns null or a NUL-terminated error string from the last dynamic-linker call.
+    unsafe {
+        let e = libc::dlerror();
+        if e.is_null() { String::new() } else { CStr::from_ptr(e).to_string_lossy().into_owned() }
+    }
+}
+
+/// A loaded shared library, closed when dropped (`Lean.Dynlib`).
+pub struct Dynlib(*mut c_void);
+
+impl Dynlib {
+    pub fn load(path: &str) -> Result<Self, String> {
+        let p = std::ffi::CString::new(path).unwrap_or_default();
+        // SAFETY: `p` is a NUL-terminated path.
+        let h = unsafe { libc::dlopen(p.as_ptr(), libc::RTLD_LAZY | libc::RTLD_GLOBAL) };
+        if h.is_null() { Err(dlerror_string()) } else { Ok(Self(h)) }
+    }
+
+    pub fn get(&self, name: &str) -> Option<DynlibSymbol> {
+        let n = std::ffi::CString::new(name).unwrap_or_default();
+        // SAFETY: `self.0` is an open library handle and `n` is NUL-terminated; `dlerror` distinguishes missing from null.
+        unsafe {
+            libc::dlerror();
+            let sym = libc::dlsym(self.0, n.as_ptr());
+            if !libc::dlerror().is_null() { None } else { Some(DynlibSymbol(sym)) }
+        }
+    }
+}
+
+impl Drop for Dynlib {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` came from `dlopen` and is closed once.
+        unsafe { libc::dlclose(self.0) };
+    }
+}
+
+/// A symbol's address in a loaded library (`Lean.Dynlib.Symbol`).
+pub struct DynlibSymbol(#[allow(dead_code)] *mut c_void);
+
 /// Load a shared library with global symbol visibility (`RTLD_GLOBAL`), lazily when `lazy` is true.
 fn load_library(lib: &std::path::Path, lazy: bool) -> Result<(), String> {
     let path = std::ffi::CString::new(lib.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
     let flags = (if lazy { libc::RTLD_LAZY } else { libc::RTLD_NOW }) | libc::RTLD_GLOBAL;
     if unsafe { libc::dlopen(path.as_ptr(), flags) }.is_null() {
-        let e = unsafe { CStr::from_ptr(libc::dlerror()) }.to_string_lossy().into_owned();
-        return Err(format!("loading {}: {e}", lib.display()));
+        return Err(format!("loading {}: {}", lib.display(), dlerror_string()));
     }
     Ok(())
 }
@@ -289,14 +329,23 @@ pub fn load_global_lazy(lib: &std::path::Path) -> Result<(), String> {
     load_library(lib, true)
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn lean_apply_1(f: O, a1: O) -> O { unsafe { apply(f, &[a1]) } }
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn lean_apply_2(f: O, a1: O, a2: O) -> O { unsafe { apply(f, &[a1, a2]) } }
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn lean_apply_3(f: O, a1: O, a2: O, a3: O) -> O { unsafe { apply(f, &[a1, a2, a3]) } }
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn lean_apply_4(f: O, a1: O, a2: O, a3: O, a4: O) -> O { unsafe { apply(f, &[a1, a2, a3, a4]) } }
+macro_rules! lean_apply_fns {
+    ($( $name:ident ( $($arg:ident),+ ) );* $(;)?) => {
+        $(
+            #[unsafe(no_mangle)]
+            pub unsafe extern "C" fn $name(f: O, $($arg: O),+) -> O {
+                unsafe { apply(f, &[$($arg),+]) }
+            }
+        )*
+    };
+}
+
+lean_apply_fns! {
+    lean_apply_1(a1);
+    lean_apply_2(a1, a2);
+    lean_apply_3(a1, a2, a3);
+    lean_apply_4(a1, a2, a3, a4);
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lean_apply_n(f: O, n: u32, args: *const O) -> O {
     unsafe { apply(f, std::slice::from_raw_parts(args, n as usize)) }
