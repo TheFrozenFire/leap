@@ -46,8 +46,9 @@ impl Meta {
             Some(v) => modules().seen_as(v, i, || self.env.kind_tag(&self.st, i) == Kind::AXIOM)?,
         };
         // A definition in the native public scope: its axiom when its module exports it as one.
-        if self.view == super::View::Public && !axiom && self.env.kind_tag(&self.st, i) == Kind::DEFINITION
+        if self.view == super::View::Public && !axiom
             && modules().public_form(i, self.visible_constants.as_ref()) == Exported::Axiom
+            && self.env.kind_tag(&self.st, i) == Kind::DEFINITION
         {
             return Some((i, true));
         }

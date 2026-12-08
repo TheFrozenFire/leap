@@ -378,14 +378,18 @@ impl Store {
             inline[begin] = arg;
             e = fun;
         }
-        let mut prefix = Args::new();
-        while let Some((fun, arg)) = self.ex.app_children(e) {
-            prefix.push(arg);
+        let (head, rem) = self.ex.app_head(e);
+        let rem = rem as usize;
+        let mut out = Args::from_elem(Expr(0), rem + 8);
+        out[rem..].copy_from_slice(&inline);
+        let mut idx = rem;
+        while idx > 0 {
+            let Some((fun, arg)) = self.ex.app_children(e) else { unreachable!("app_head arity") };
+            idx -= 1;
+            out[idx] = arg;
             e = fun;
         }
-        prefix.reverse();
-        prefix.extend_from_slice(&inline);
-        (e, prefix)
+        (head, out)
     }
     pub fn const_name(&self, e: Expr) -> Option<Name> {
         match self.get(e) {
@@ -658,46 +662,48 @@ impl Store {
         self.pool.give(cache);
         r
     }
+    #[inline(always)]
     fn abs_go(&mut self, e: Expr, off: u32, xs: &[u32], cache: &mut TCache) -> Expr {
         if !self.ex.has_fvar(e) {
             return e;
         }
+        self.abs_open(e, off, xs, cache)
+    }
+
+    #[inline(never)]
+    fn abs_open(&mut self, e: Expr, off: u32, xs: &[u32], cache: &mut TCache) -> Expr {
         if let Some(r) = cache.get(e, off) {
             return r;
         }
-        let r = match self.get(e) {
-            E::FVar(x) => match self.fvar_pos(xs, x) {
+        let mut node = self.ex.node(e);
+        let r = match node.tag & 0xff {
+            1 => match self.fvar_pos(xs, node.a) {
                 Some(j) => self.bvar(off + (xs.len() - 1 - j) as u32),
                 None => e,
             },
-            E::App(f, a) => {
-                let f2 = self.abs_go(f, off, xs, cache);
-                let a2 = self.abs_go(a, off, xs, cache);
-                if f2 == f && a2 == a { e } else { self.app(f2, a2) }
+            T_APP => {
+                let f2 = self.abs_go(Expr(node.a), off, xs, cache).0;
+                let a2 = self.abs_go(Expr(node.b), off, xs, cache).0;
+                if f2 == node.a && a2 == node.b { e } else { self.ex.intern(&self.lv, Node { tag: T_APP, a: f2, b: a2, c: 0, d: 0 }) }
             }
-            E::Lam(x, bi, t, b) => {
-                let t2 = self.abs_go(t, off, xs, cache);
-                let b2 = self.abs_go(b, off + 1, xs, cache);
-                if t2 == t && b2 == b { e } else { self.lam(x, bi, t2, b2) }
+            T_LAM | T_PI => {
+                let t2 = self.abs_go(Expr(node.b), off, xs, cache).0;
+                let b2 = self.abs_go(Expr(node.c), off + 1, xs, cache).0;
+                if t2 == node.b && b2 == node.c { e } else { node.b = t2; node.c = b2; self.ex.intern(&self.lv, node) }
             }
-            E::Pi(x, bi, t, b) => {
-                let t2 = self.abs_go(t, off, xs, cache);
-                let b2 = self.abs_go(b, off + 1, xs, cache);
-                if t2 == t && b2 == b { e } else { self.pi(x, bi, t2, b2) }
+            T_LET => {
+                let t2 = self.abs_go(Expr(node.b), off, xs, cache).0;
+                let v2 = self.abs_go(Expr(node.c), off, xs, cache).0;
+                let b2 = self.abs_go(Expr(node.d), off + 1, xs, cache).0;
+                if t2 == node.b && v2 == node.c && b2 == node.d { e } else { node.b = t2; node.c = v2; node.d = b2; self.ex.intern(&self.lv, node) }
             }
-            E::Let(x, t, v, b, nd) => {
-                let t2 = self.abs_go(t, off, xs, cache);
-                let v2 = self.abs_go(v, off, xs, cache);
-                let b2 = self.abs_go(b, off + 1, xs, cache);
-                if t2 == t && v2 == v && b2 == b { e } else { self.mk(E::Let(x, t2, v2, b2, nd)) }
+            T_PROJ => {
+                let x2 = self.abs_go(Expr(node.c), off, xs, cache).0;
+                if x2 == node.c { e } else { node.c = x2; self.ex.intern(&self.lv, node) }
             }
-            E::Proj(n, i, x) => {
-                let x2 = self.abs_go(x, off, xs, cache);
-                if x2 == x { e } else { self.mk(E::Proj(n, i, x2)) }
-            }
-            E::MData(kv, x) => {
-                let x2 = self.abs_go(x, off, xs, cache);
-                if x2 == x { e } else { self.mk(E::MData(kv, x2)) }
+            T_MDATA => {
+                let x2 = self.abs_go(Expr(node.b), off, xs, cache).0;
+                if x2 == node.b { e } else { node.b = x2; self.ex.intern(&self.lv, node) }
             }
             _ => e,
         };
@@ -916,53 +922,54 @@ impl Store {
         self.pool.give(cache);
         r
     }
+    #[inline(always)]
     fn irl_go(&mut self, e: Expr, off: u32, subst: &[Expr], ps: &[Name], us: &[Level], cache: &mut TCache) -> Expr {
-        let has_bvar = self.ex.lbr(e) > off && !subst.is_empty();
-        if !has_bvar {
+        if self.ex.lbr(e) <= off || subst.is_empty() {
             return self.ilp_go(e, ps, us, cache);
         }
+        self.irl_open(e, off, subst, ps, us, cache)
+    }
+
+    #[inline(never)]
+    fn irl_open(&mut self, e: Expr, off: u32, subst: &[Expr], ps: &[Name], us: &[Level], cache: &mut TCache) -> Expr {
         if let Some(r) = cache.get(e, off | 1 << 31) {
             return r;
         }
-        let n = subst.len() as u32;
-        let r = match self.get(e) {
-            E::BVar(i) => {
-                let j = i - off;
+        let mut node = self.ex.node(e);
+        let r = match node.tag & 0xff {
+            T_BVAR => {
+                let n = subst.len() as u32;
+                let j = node.a - off;
                 if j < n {
                     let v = subst[(n - 1 - j) as usize];
                     self.lift_loose(v, 0, off)
                 } else {
-                    self.bvar(i - n)
+                    self.bvar(node.a - n)
                 }
             }
-            E::App(f, a) => {
-                let f2 = self.irl_go(f, off, subst, ps, us, cache);
-                let a2 = self.irl_go(a, off, subst, ps, us, cache);
-                self.app(f2, a2)
+            T_APP => {
+                let f2 = self.irl_go(Expr(node.a), off, subst, ps, us, cache).0;
+                let a2 = self.irl_go(Expr(node.b), off, subst, ps, us, cache).0;
+                self.ex.intern(&self.lv, Node { tag: T_APP, a: f2, b: a2, c: 0, d: 0 })
             }
-            E::Lam(x, bi, t, b) => {
-                let t2 = self.irl_go(t, off, subst, ps, us, cache);
-                let b2 = self.irl_go(b, off + 1, subst, ps, us, cache);
-                self.lam(x, bi, t2, b2)
+            T_LAM | T_PI => {
+                node.b = self.irl_go(Expr(node.b), off, subst, ps, us, cache).0;
+                node.c = self.irl_go(Expr(node.c), off + 1, subst, ps, us, cache).0;
+                self.ex.intern(&self.lv, node)
             }
-            E::Pi(x, bi, t, b) => {
-                let t2 = self.irl_go(t, off, subst, ps, us, cache);
-                let b2 = self.irl_go(b, off + 1, subst, ps, us, cache);
-                self.pi(x, bi, t2, b2)
+            T_LET => {
+                node.b = self.irl_go(Expr(node.b), off, subst, ps, us, cache).0;
+                node.c = self.irl_go(Expr(node.c), off, subst, ps, us, cache).0;
+                node.d = self.irl_go(Expr(node.d), off + 1, subst, ps, us, cache).0;
+                self.ex.intern(&self.lv, node)
             }
-            E::Let(x, t, v, b, nd) => {
-                let t2 = self.irl_go(t, off, subst, ps, us, cache);
-                let v2 = self.irl_go(v, off, subst, ps, us, cache);
-                let b2 = self.irl_go(b, off + 1, subst, ps, us, cache);
-                self.mk(E::Let(x, t2, v2, b2, nd))
+            T_PROJ => {
+                node.c = self.irl_go(Expr(node.c), off, subst, ps, us, cache).0;
+                self.ex.intern(&self.lv, node)
             }
-            E::Proj(s, i, x) => {
-                let x2 = self.irl_go(x, off, subst, ps, us, cache);
-                self.mk(E::Proj(s, i, x2))
-            }
-            E::MData(kv, x) => {
-                let x2 = self.irl_go(x, off, subst, ps, us, cache);
-                self.mk(E::MData(kv, x2))
+            T_MDATA => {
+                node.b = self.irl_go(Expr(node.b), off, subst, ps, us, cache).0;
+                self.ex.intern(&self.lv, node)
             }
             _ => e,
         };

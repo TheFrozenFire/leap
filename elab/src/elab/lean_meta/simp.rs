@@ -338,24 +338,56 @@ impl ErasingSet for lean::MetaSimpSimprocs {
 /// The base whose names need the fewest changes to reach `t`'s. A candidate must retain every name but those `t`
 /// erased (`SimpTheorems.erase` and `Simprocs.erase` take an erased name out of the names they keep), and ties follow
 /// the registry order, unless the state itself matches.
+/// Number of non-null top-level `PhmNode::Entries` slots shared by pointer with `target`.
+fn shared_root_slots<K, V>(base: Ref<'_, PhmNode<K, V>>, target: Ref<'_, PhmNode<K, V>>) -> usize {
+    use lean::{PhmEntryView, PhmNodeView};
+    if base.same(target) {
+        return usize::MAX;
+    }
+    let (PhmNodeView::Entries(eb), PhmNodeView::Entries(et)) = (base.view(), target.view()) else { return 0 };
+    if eb.es().len() != et.es().len() {
+        return 0;
+    }
+    eb.es().iter().zip(et.es().iter())
+        .filter(|&(a, b)| a.same(b) && !matches!(a.view(), PhmEntryView::Null))
+        .count()
+}
+
 fn closest<S: ErasingSet>(bases: &[(Obj<lean::Name>, Obj<S>)], t: Ref<'_, S>) -> Option<usize> {
     if let Some(i) = bases.iter().position(|(_, b)| b.borrow().same(t)) {
         return Some(i);
     }
     let erased = S::erased(t);
     let removable = |k: Ref<'_, S::K>| S::is_erased(erased, k);
-    let mut best = None;
-    let mut limit = usize::MAX;
     let target = S::names(t);
-    for (i, (_, base)) in bases.iter().enumerate() {
-        let base = base.borrow();
+    // Test candidates sharing the most top-level PHM subtrees with `target` first so the true base
+    // establishes a small `limit` immediately instead of walking huge unrelated sets under `usize::MAX`.
+    let mut order: smallvec::SmallVec<[(usize, usize); 32]> = bases.iter().enumerate()
+        .map(|(i, (_, base))| (shared_root_slots(S::names(base.borrow()), target), i))
+        .collect();
+    order.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut best: Option<(usize, usize)> = None;
+    for (_, i) in order {
+        let limit = match best {
+            None => usize::MAX,
+            Some((best_i, best_changes)) => {
+                if best_changes == 0 && i > best_i { continue; }
+                if i < best_i { best_changes.saturating_add(1) } else { best_changes }
+            }
+        };
+        let base = bases[i].1.borrow();
         let mut changes = 0;
         if !phm_extension(S::names(base), target, &S::key_eq, &removable, limit, &mut changes) { continue; }
-        if changes == 0 { return Some(i); }
-        best = Some(i);
-        limit = changes;
+        let better = match best {
+            None => true,
+            Some((best_i, best_changes)) => changes < best_changes || (changes == best_changes && i < best_i),
+        };
+        if better {
+            best = Some((i, changes));
+            if changes == 0 && i == 0 { break; }
+        }
     }
-    best
+    best.map(|(i, _)| i)
 }
 
 /// What a `Simp.Context` and `Methods` map to, or why they do not.
