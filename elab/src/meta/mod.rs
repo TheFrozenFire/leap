@@ -1717,6 +1717,8 @@ pub struct Meta {
     /// The records `add_entry` added since each open overlay (`Core::enter_entries`) began, innermost last, each with
     /// its layer: what the native run itself added, which stays when the overlay's entries go.
     pub overlay_entries: Vec<Vec<(crate::record::RecordLayer, crate::record::Record)>>,
+    /// Top-level simp-only overlay state, lazily promoted on any non-overlay mutation.
+    pub(crate) simp_only_overlay: Option<localinst::SimpOnlyOverlay>,
     /// The environment layer of the records taken now, and whether the layer has taken one.
     pub record_layer: crate::record::RecordLayer,
     pub layer_used: bool,
@@ -1932,6 +1934,7 @@ impl Meta {
             root_kernels: Default::default(),
             kernel_pending: Default::default(),
             overlay_entries: Vec::new(),
+            simp_only_overlay: None,
             record_layer: crate::record::MODULE_LAYER,
             layer_used: false,
             entry_journals: Default::default(),

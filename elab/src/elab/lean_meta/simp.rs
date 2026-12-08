@@ -337,9 +337,15 @@ fn closest<S: ErasingSet>(bases: &[(Obj<lean::Name>, Obj<S>)], t: Ref<'_, S>) ->
     if let Some(i) = bases.iter().position(|(_, b)| b.borrow().same(t)) {
         return Some(i);
     }
-    let mut gone = Vec::new();
-    phm_all(S::erased(t), &mut gone);
-    let removable = |k: Ref<'_, S::K>| gone.iter().any(|&(g, _)| S::key_eq(g, k));
+    let gone = std::cell::OnceCell::new();
+    let removable = |k: Ref<'_, S::K>| {
+        let gone = gone.get_or_init(|| {
+            let mut v = Vec::new();
+            phm_all(S::erased(t), &mut v);
+            v
+        });
+        gone.iter().any(|&(g, _)| S::key_eq(g, k))
+    };
     let mut best = None;
     let mut limit = usize::MAX;
     let target = S::names(t);

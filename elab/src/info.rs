@@ -716,7 +716,7 @@ pub struct SetThm {
 struct SimpEntry {
     from: (crate::shared::Identity<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
         crate::shared::Identity<FxHashMap<num_bigint::BigUint, u32>>, crate::shared::Identity<SimpSets>),
-    records: Vec<crate::record::Record>,
+    records: std::rc::Rc<[crate::record::Record]>,
     to: (crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
         crate::shared::Shared<FxHashMap<num_bigint::BigUint, u32>>),
 }
@@ -729,7 +729,14 @@ struct SimpEntries {
 }
 
 /// The entries [`Info::simp_entries`] keeps.
-const SIMP_ENTRIES: usize = 4;
+const SIMP_ENTRIES: usize = 16;
+
+/// Saved simp-set state for a simp-only calling-environment overlay.
+pub(crate) struct SimpSaved {
+    simp_data: crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
+    big_lits: crate::shared::Shared<FxHashMap<num_bigint::BigUint, u32>>,
+    saved_simp: crate::shared::Shared<Vec<SavedSimpSet>>,
+}
 
 /// The module's simp sets as an entry of Lean code's environment found them ([`Info::simp_identity`]).
 pub(crate) struct SimpIdentity((crate::shared::Identity<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,

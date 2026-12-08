@@ -392,24 +392,24 @@ impl Meta {
 
     /// Apply the records of an entry of Lean code's environment (`enter_entries`): those that add to the simp sets as
     /// an earlier entry that added the same to the same sets made them (`Info::entered_simp`), the others one by one.
-    pub(crate) fn apply_entered_records(&mut self, records: &[crate::record::Record]) {
-        use crate::record::Record;
-        let is_simp = |r: &&Record| matches!(r, Record::SimpThm { .. } | Record::SimpUnfold { .. } | Record::SimpUnfoldThms { .. });
-        let simp: Vec<crate::record::Record> = records.iter().filter(is_simp).cloned().collect();
-        let from = self.info.simp_identity();
-        let entered = !simp.is_empty() && self.info.entered_simp(&simp);
-        self.info.enter_simp(true);
-        for r in records {
-            if entered && is_simp(&r) {
-                self.environment_generation += 1;
-                continue;
+    pub(crate) fn apply_entered_records(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, other: &[crate::record::Record]) {
+        if !simp.is_empty() {
+            let from = self.info.simp_identity();
+            let entered = self.info.entered_simp(simp);
+            self.info.enter_simp(true);
+            if !entered {
+                let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
+                for r in simp.iter() {
+                    self.info.add_record(&mut self.st.names, r, module);
+                }
+                self.info.keep_entered_simp(from, simp.clone());
             }
+            self.entries_changed();
+            self.info.enter_simp(false);
+        }
+        for r in other {
             self.apply_entry(r);
         }
-        if !entered && !simp.is_empty() {
-            self.info.keep_entered_simp(from, simp);
-        }
-        self.info.enter_simp(false);
     }
 
     pub(crate) fn reducibility_view_changed(&mut self) {

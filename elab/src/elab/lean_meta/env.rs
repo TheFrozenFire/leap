@@ -5122,15 +5122,98 @@ pub(in crate::elab) fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<
     changed_extensions_with(rt, env0, env, realize::version_state)
 }
 
-/// The overlay compares the states a native callback reads, including the module's live roots.
-pub(super) fn changed_overlay_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Env<'_>) -> R<Vec<(String, State, usize)>> {
-    changed_extensions_with(rt, env0, env, |rt, version, index| {
-        if version == 0 {
-            rt.host.exts.base.get(&index).cloned()
-        } else {
-            realize::version_state(rt, version, index)
+/// Extension state differences between `env0` and `env` for a calling-environment overlay.
+pub(super) struct OverlayDiff {
+    /// Whether both environments are ordinary versions at the same epoch (so `env`'s per-extension states uniquely
+    /// determine their diffs against `env0`).
+    pub ordinary: bool,
+    /// Persistent extension indices whose state in `env` differs from `env0`.
+    pub changed_idxs: Vec<usize>,
+    /// Simp-set extension indices whose state may differ from `env0`, paired with `env`'s state when `ordinary`.
+    pub compare: Vec<(usize, Option<State>)>,
+}
+
+/// Incrementally synchronize `map` (`ext_idx -> (name_text, name_obj)`) with `persistentEnvExtensionsRef`.
+/// Returns `true` if new persistent extensions were registered since `*len`.
+pub(super) fn sync_pext_names<C: Core>(
+    rt: &mut Rt<H<C>>, len: &mut usize, map: &mut FxHashMap<usize, (String, State)>,
+) -> R<bool> {
+    let r = lean_rt::calls::pexts_ref(rt)?;
+    let pexts = r.borrow().get_owned().erase();
+    let pexts = pexts.borrow();
+    let n = pexts.array_size();
+    if n == *len {
+        return Ok(false);
+    }
+    if n < *len {
+        map.clear();
+        *len = 0;
+    }
+    for k in *len..n {
+        let p = pexts.array_get(k);
+        let i = ext_idx(p.field(0));
+        let name = p.field(1);
+        map.insert(i, (name_text(name), State::of(name)));
+    }
+    *len = n;
+    Ok(true)
+}
+
+/// Extension state differences between `env0` and `env` for a calling-environment overlay, without scanning `pexts`.
+pub(super) fn overlay_diff<C: Core>(
+    rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Env<'_>, simp_indices: &[usize],
+) -> R<OverlayDiff> {
+    let checked0 = Env::of(env0)?;
+    let (exts0, exts) = (checked0.exts(), env.exts());
+    let (v0, v) = (exts_version(exts0)?, exts_version(exts)?);
+    let changed_idxs = if v == v0 || v == 0 || v & (1 << 63) != 0 {
+        Vec::new()
+    } else {
+        let at_overlay = |rt: &Rt<H<C>>, version: usize, index: usize| {
+            if version == 0 {
+                rt.host.exts.base.get(&index).cloned()
+            } else {
+                realize::version_state(rt, version, index)
+            }
+        };
+        rt.host.exts.versions[v - 1].keys().copied()
+            .filter(|&i| at_overlay(rt, v, i) != at_overlay(rt, v0, i))
+            .collect()
+    };
+    if lean_states(exts0) || lean_states(exts) {
+        return Ok(OverlayDiff {
+            ordinary: false,
+            changed_idxs,
+            compare: simp_indices.iter().copied().map(|i| (i, None)).collect(),
+        });
+    }
+    let same_epoch = rt.host.exts.retired.is_empty() || checked0.epoch() == env.epoch();
+    if v == v0 && same_epoch {
+        return Ok(OverlayDiff { ordinary: true, changed_idxs, compare: Vec::new() });
+    }
+    sync_version(rt, v0)?;
+    sync_version(rt, v)?;
+    let special = |rt: &Rt<H<C>>, version: usize| version & (1 << 63) != 0
+        || rt.host.exts.checked_views.contains_key(&version)
+        || rt.host.exts.frozen_lsp_versions.contains(&version)
+        || realize::extension_scope(rt, version) != 0;
+    if !same_epoch || special(rt, v0) || special(rt, v) {
+        return Ok(OverlayDiff {
+            ordinary: false,
+            changed_idxs,
+            compare: simp_indices.iter().copied().map(|i| (i, None)).collect(),
+        });
+    }
+    let at = |rt: &Rt<H<C>>, version: usize, index: usize| realize::version_state(rt, version, index)
+        .or_else(|| rt.host.exts.base.get(&index).cloned());
+    let mut compare = Vec::new();
+    for &i in simp_indices {
+        let sv = at(rt, v, i);
+        if sv != at(rt, v0, i) {
+            compare.push((i, sv));
         }
-    })
+    }
+    Ok(OverlayDiff { ordinary: true, changed_idxs, compare })
 }
 
 fn changed_extensions_with<C: Core>(

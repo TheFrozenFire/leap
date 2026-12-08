@@ -123,6 +123,7 @@ pub struct Checkpoint {
     exporting: bool,
     revision: usize,
     generation: u64,
+    entries_version: u64,
     tables: std::rc::Rc<Tables>,
     active: Vec<Name>,
     unification_hint_scope: UnificationHintScopes,
@@ -214,7 +215,8 @@ impl Meta {
             }
         };
         Checkpoint {
-            exporting: self.exporting, revision: self.env.revision(), generation: self.environment_generation, tables,
+            exporting: self.exporting, revision: self.env.revision(), generation: self.environment_generation,
+            entries_version: self.entries_version, tables,
             active: self.active_ns.clone(), instances: self.local_insts.clone(), erased: self.erased_insts.clone(),
             unification_hint_scope: self.unification_hint_scope.clone(),
             hint_overlay: self.hint_overlay.clone(),
@@ -268,7 +270,9 @@ impl Meta {
         if !crate::shared::Shared::ptr_eq(&self.entry_journals, &saved.journals) {
             self.entry_journals = saved.journals.clone();
         }
-        if self.env.revision() == saved.revision && self.environment_generation == saved.generation && self.exporting == saved.exporting {
+        if self.env.revision() == saved.revision && self.environment_generation == saved.generation
+            && self.entries_version == saved.entries_version && self.exporting == saved.exporting
+        {
             return false;
         }
         self.env.select(saved.revision);

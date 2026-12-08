@@ -185,13 +185,13 @@ impl Info {
     /// The simp sets an earlier entry of Lean code's environment made by applying the simp set records `records`
     /// (theorems, declarations to unfold, their equation lemmas) to the module's current ones, taken as the module's:
     /// what applying them makes ([`Info::simp_entries`]). An entry is kept only where no local simp scope is open.
-    pub(crate) fn entered_simp(&mut self, records: &[Record]) -> bool {
+    pub(crate) fn entered_simp(&mut self, records: &std::rc::Rc<[Record]>) -> bool {
         if !self.saved_simp.is_empty() {
             return false;
         }
         let made = self.simp_entries.borrow().kept.iter()
             .find(|e| e.from.0.is(&self.simp_data) && e.from.1.is(&self.big_lits) && e.from.2.is(&self.simp_sets)
-                && e.records == records)
+                && (std::rc::Rc::ptr_eq(&e.records, records) || e.records.as_ref() == records.as_ref()))
             .map(|e| e.to.clone());
         let Some((sets, big_lits)) = made else { return false };
         self.simp_data = sets;
@@ -206,13 +206,33 @@ impl Info {
     }
 
     /// The module's simp sets are what an entry applying the simp set records `records` made of the sets `from`.
-    pub(crate) fn keep_entered_simp(&self, from: SimpIdentity, records: Vec<Record>) {
+    pub(crate) fn keep_entered_simp(&self, from: SimpIdentity, records: std::rc::Rc<[Record]>) {
         if !self.saved_simp.is_empty() {
             return;
         }
         let kept = &mut self.simp_entries.borrow_mut().kept;
         if kept.len() == SIMP_ENTRIES { kept.remove(0); }
         kept.push(SimpEntry { from: from.0, records, to: (self.simp_data.clone(), self.big_lits.clone()) });
+    }
+
+    pub(crate) fn save_simp_state(&self) -> SimpSaved {
+        SimpSaved { simp_data: self.simp_data.clone(), big_lits: self.big_lits.clone(), saved_simp: self.saved_simp.clone() }
+    }
+
+    pub(crate) fn restore_simp_state(&mut self, saved: SimpSaved) {
+        self.simp_data = saved.simp_data;
+        self.big_lits = saved.big_lits;
+        self.saved_simp = saved.saved_simp;
+    }
+
+    pub(crate) fn swap_simp_state(&mut self, saved: &mut SimpSaved) {
+        std::mem::swap(&mut self.simp_data, &mut saved.simp_data);
+        std::mem::swap(&mut self.big_lits, &mut saved.big_lits);
+        std::mem::swap(&mut self.saved_simp, &mut saved.saved_simp);
+    }
+
+    pub(crate) fn added_len(&self) -> usize {
+        self.added.len()
     }
 
     /// While `entering`, the simp set changes are an entry's ([`Info::simp_entries`]).
@@ -780,7 +800,7 @@ mod tests {
         let keys = vec![Key::Star];
         let add = |s: &mut SimpSet, t| s.add_thm(None, t);
         info.update_simp_set(set, None, thm(keys.clone(), true, 10), add);
-        let records = vec![Record::SimpUnfold { set, unfold: Name(8), scope: None }];
+        let records: std::rc::Rc<[Record]> = std::rc::Rc::from([Record::SimpUnfold { set, unfold: Name(8), scope: None }]);
         let saved = info.clone();
         let from = info.simp_identity();
         info.enter_simp(true);
@@ -799,7 +819,7 @@ mod tests {
         drop(fresh);
         // Other records, or sets the module changed since, are entered anew.
         info.restore(saved.clone());
-        assert!(!info.entered_simp(&[Record::SimpUnfold { set, unfold: Name(9), scope: None }]));
+        assert!(!info.entered_simp(&std::rc::Rc::from([Record::SimpUnfold { set, unfold: Name(9), scope: None }])));
         drop(saved);
         info.update_simp_set(set, None, thm(keys.clone(), true, 30), add);
         assert!(info.simp_entries.borrow().kept.is_empty(), "the module's own addition drops the kept entries");

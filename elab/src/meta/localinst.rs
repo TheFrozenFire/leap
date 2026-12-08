@@ -47,6 +47,7 @@ impl Meta {
         if self.local.scope == *scope {
             return;
         }
+        self.promote_simp_only();
         // A scope that differs only in opening namespaces without scoped instances (a declaration's own namespace)
         // has the same instance index: the namespaces change, and the caches across declarations stay.
         let same_index = self.instance_index_events(scope) == self.instance_index_events(&self.local.scope);
@@ -513,6 +514,13 @@ mod tests {
     }
 }
 
+/// State of an active top-level simp-only overlay: saved simp tables until a non-overlay mutation promotes it to a
+/// full pre-overlay snapshot.
+pub(crate) enum SimpOnlyOverlay {
+    Saved(crate::info::SimpSaved),
+    Promoted(EntriesSnapshot, Option<Rc<super::unification_hint::Overlay>>),
+}
+
 /// The engine's environment entries `Meta::save_entries` saved: its records' effects on `Info` and the instance
 /// index, with the local instances in force then.
 #[derive(Clone)]
@@ -524,9 +532,29 @@ pub struct EntriesSnapshot {
     local_insts: Vec<(Name, u32)>,
     erased: Vec<Name>,
     view: u64,
+    generation: u64,
 }
 
 impl Meta {
+    /// Promote an active top-level simp-only overlay to a full pre-overlay snapshot before any non-overlay mutation.
+    #[inline]
+    pub(crate) fn promote_simp_only(&mut self) {
+        if matches!(self.simp_only_overlay, Some(SimpOnlyOverlay::Saved(_))) {
+            self.promote_simp_only_slow();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn promote_simp_only_slow(&mut self) {
+        let Some(SimpOnlyOverlay::Saved(mut saved)) = self.simp_only_overlay.take() else { return };
+        self.info.swap_simp_state(&mut saved);
+        let full = self.save_entries();
+        let hints = self.hint_overlay.clone();
+        self.info.swap_simp_state(&mut saved);
+        self.simp_only_overlay = Some(SimpOnlyOverlay::Promoted(full, hints));
+    }
+
     /// Save the environment's entries, before records that last only until `restore_entries`.
     pub fn save_entries(&mut self) -> EntriesSnapshot {
         EntriesSnapshot {
@@ -537,11 +565,24 @@ impl Meta {
             local_insts: self.local_insts.clone(),
             erased: self.erased_insts.clone(),
             view: self.synth.view,
+            generation: self.environment_generation,
         }
     }
 
     /// Go back to the entries `save_entries` saved, its local instances in force again.
     pub fn restore_entries(&mut self, saved: EntriesSnapshot) {
+        let inst_unchanged = self.synth.view == saved.view
+            && self.info.red.version() == saved.info.red.version()
+            && self.info.instances.len() == saved.info.instances.len()
+            && self.info.added_len() == saved.info.added_len()
+            && self.info.classes.len() == saved.info.classes.len()
+            && self.local.base == saved.local.base
+            && self.local.local_count == saved.local.local_count
+            && Rc::ptr_eq(&self.local.scope, &saved.local.scope)
+            && self.active_ns == saved.active
+            && self.local_insts == saved.local_insts
+            && self.erased_insts == saved.erased;
+        let gen_changed = self.environment_generation != saved.generation;
         self.entries_changed();
         self.info.restore(saved.info);
         self.inst_trie = saved.inst_trie;
@@ -550,8 +591,12 @@ impl Meta {
         self.local_insts = saved.local_insts;
         self.erased_insts = saved.erased;
         self.truncate_instance_lparams(self.local.base);
-        self.prepare_instance_indexes();
-        self.invalidate_instance_scope();
+        if !inst_unchanged {
+            self.prepare_instance_indexes();
+            self.invalidate_instance_scope();
+        } else if gen_changed {
+            self.environment_generation += 1;
+        }
         self.synth.view = saved.view;
     }
 }
