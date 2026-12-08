@@ -43,7 +43,7 @@ pub fn lake_hash(bytes: &[u8]) -> u64 {
 /// A verified part: its bytes, the address its header names (which its pointers are relative to), its root's address
 /// there, its objects' offsets (a bit per word) and the offsets of the pointers it holds, which relocation rewrites.
 struct Part {
-    words: Box<[std::sync::atomic::AtomicU64]>,
+    words: Box<[std::sync::atomic::AtomicPtr<()>]>,
     len: usize,
     base: usize,
     root: usize,
@@ -57,6 +57,11 @@ impl Part {
 
     /// Where the part's bytes are.
     fn at(&self) -> usize { self.words.as_ptr() as usize }
+
+    /// Pointer with provenance to offset `off` inside this part.
+    fn ptr_at(&self, off: usize) -> *mut () {
+        self.words.as_ptr().cast::<()>().cast_mut().wrapping_byte_add(off)
+    }
 }
 
 /// A module's parts, verified and relocated: their objects are where the parts are.
@@ -231,26 +236,27 @@ fn verify(bytes: Vec<u8>, toolchain: &Toolchain, earlier: &[Part]) -> Result<Par
         && !earlier.iter().any(|e| root >= e.base && root < e.base + e.len && e.starts(root - e.base)) {
         return Err(format!("root {root:#x}: not an object of the image"));
     }
-    let words: Box<[std::sync::atomic::AtomicU64]> = bytes
+    let words: Box<[std::sync::atomic::AtomicPtr<()>]> = bytes
         .chunks_exact(8)
-        .map(|b| std::sync::atomic::AtomicU64::new(u64::from_le_bytes(b.try_into().expect("8 bytes"))))
+        .map(|b| std::sync::atomic::AtomicPtr::new(std::ptr::without_provenance_mut(u64::from_le_bytes(b.try_into().expect("8 bytes")) as usize)))
         .collect();
     Ok(Part { words, len, base, root, starts, pointers })
 }
 
 /// Rewrite the pointers of `part`, verified after `earlier`, to where the objects they point to now are.
 fn relocate(part: &mut Part, earlier: &[Part]) {
-    let (base, len, at) = (part.base, part.len, part.at());
+    use std::sync::atomic::Ordering;
+    let (base, len) = (part.base, part.len);
     for &field in &part.pointers {
-        let w = part.words[field as usize / 8].get_mut();
-        let p = *w as usize;
+        let idx = field as usize / 8;
+        let p = part.words[idx].load(Ordering::Relaxed) as usize;
         let moved = if p >= base && p < base + len {
-            at + (p - base)
+            part.ptr_at(p - base)
         } else {
             let e = earlier.iter().find(|e| p >= e.base && p < e.base + e.len).expect("a verified pointer");
-            e.at() + (p - e.base)
+            e.ptr_at(p - e.base)
         };
-        *w = moved as u64;
+        part.words[idx].store(moved, Ordering::Relaxed);
     }
     part.pointers = Vec::new();
 }

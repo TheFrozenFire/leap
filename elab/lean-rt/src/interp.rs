@@ -190,9 +190,14 @@ pub(crate) struct Stack {
 
 impl Stack {
     pub(crate) fn new() -> Stack {
-        let cap = 1usize << 27;
-        // SAFETY: anonymous private no-reserve mapping of `cap * 8` bytes; checked against `MAP_FAILED` below.
-        let base = unsafe { libc::mmap(std::ptr::null_mut(), cap * 8, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0) };
+        let cap = if cfg!(miri) { 1usize << 16 } else { 1usize << 27 };
+        let flags = if cfg!(miri) {
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS
+        } else {
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE
+        };
+        // SAFETY: anonymous private mapping of `cap * 8` bytes; checked against `MAP_FAILED` below.
+        let base = unsafe { libc::mmap(std::ptr::null_mut(), cap * 8, libc::PROT_READ | libc::PROT_WRITE, flags, -1, 0) };
         assert!(base != libc::MAP_FAILED, "reserving the interpreter's stack");
         Stack { base: base as *mut u64, top: 0, cap }
     }
@@ -204,6 +209,7 @@ impl Stack {
     pub(crate) fn release(&mut self) {
         self.top = 0;
         if !self.base.is_null() {
+            #[cfg(not(miri))]
             // SAFETY: `self.base..self.base + self.cap * 8` is our exclusive `mmap` reservation with no live frames (`top == 0`).
             unsafe { libc::madvise(self.base as *mut libc::c_void, self.cap * 8, libc::MADV_DONTNEED) };
         }

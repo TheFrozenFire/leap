@@ -977,8 +977,8 @@ fn alloc_external(kind: usize, data: usize, other: u8) -> O {
 }
 
 const EXTERNAL_OWNED: u8 = 1;
-static EXTERNAL_FINALIZERS: [std::sync::atomic::AtomicPtr<()>; 256] =
-    [const { std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()) }; 256];
+static EXTERNAL_FINALIZERS: [std::sync::OnceLock<(std::any::TypeId, fn(usize))>; 256] =
+    [const { std::sync::OnceLock::new() }; 256];
 use crate::native::{EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
 
 /// An `EXTERNAL_FIELDS` external (`native::EXTERNAL_FIELDS`) of constructor tag `tag`, with no fields known yet.
@@ -1145,10 +1145,9 @@ impl Obj {
             // SAFETY: the boxed `T` that `external_owned` gave this object, released once on finalization.
             drop(unsafe { Box::from_raw(data as *mut T) });
         }
-        let f: *mut () = (finalize::<T> as fn(usize)) as *mut ();
-        let slot = &EXTERNAL_FINALIZERS[kind];
-        let old = slot.compare_exchange(std::ptr::null_mut(), f, Ordering::Release, Ordering::Relaxed).unwrap_or_else(|old| old);
-        assert!(old.is_null() || old == f, "external kind finalizer");
+        let tid = std::any::TypeId::of::<T>();
+        let &(registered, _) = EXTERNAL_FINALIZERS[kind].get_or_init(|| (tid, finalize::<T>));
+        assert_eq!(registered, tid, "external kind finalizer");
         let o = alloc_external(kind, Box::into_raw(Box::new(value)) as usize, EXTERNAL_OWNED);
         Obj(o, std::marker::PhantomData)
     }
@@ -2906,9 +2905,7 @@ pub(crate) unsafe fn free_cell(o: O) {
             if let Some(class) = crate::capi::c_class(kind) {
                 (class.finalize)(data as *mut std::ffi::c_void);
             } else if other == EXTERNAL_OWNED {
-                let finalize = EXTERNAL_FINALIZERS[kind].load(std::sync::atomic::Ordering::Acquire);
-                assert!(!finalize.is_null(), "owned external finalizer");
-                let finalize: fn(usize) = std::mem::transmute(finalize);
+                let &(_, finalize) = EXTERNAL_FINALIZERS[kind].get().expect("owned external finalizer");
                 finalize(data);
             }
         }
