@@ -5180,11 +5180,6 @@ impl<C: Core> Elab<C> {
 
     /// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries of a restored build module once in the
     /// zygote ([`env::lifetimes::warm_module_parser_decodes`]). Returns true when any entry was warmed.
-    pub(crate) fn lean_meta_module_has_parser_entries(&mut self, module: &str) -> bool {
-        let Some(meta) = Meta::enter(self) else { return false };
-        env::module_has_parser_entries(&meta.rt, module)
-    }
-
     pub(crate) fn lean_meta_warm_module_parser_decodes(&mut self, module: &str, has_parser_entries: bool) -> bool {
         let Some(mut meta) = Meta::enter(self) else { return false };
         env::lifetimes::warm_module_parser_decodes(&mut meta.rt, module, has_parser_entries).unwrap_or(false)

@@ -1754,7 +1754,6 @@ fn run_exe(ws: &Workspace, name: &str, rest: &[String], cfg: BuildCfg) -> i32 {
     };
     if ws.build(&plan, std::slice::from_ref(&exe.root), cfg, true) { return 1; }
     ws.launcher(&exe);
-    ws.finish_plan_cache();
     // As `lake exe` runs it: in the workspace's augmented environment.
     crate::launch::run_program_with_env(&ws.exe_path(&exe), rest, &plan.env)
 }
@@ -2087,19 +2086,6 @@ struct Workspace {
     cached_plan: std::cell::Cell<bool>,
     /// The plan cache's entry of the last plan, when it has one.
     plan_entry: std::cell::RefCell<Option<PathBuf>>,
-    /// Background thread caching a cold workspace plan after its first run compiled `lakefile.lean`.
-    pending_plan_cache: PendingPlanCache,
-}
-
-#[derive(Default)]
-struct PendingPlanCache(std::cell::RefCell<Option<std::thread::JoinHandle<Option<PathBuf>>>>);
-
-impl Drop for PendingPlanCache {
-    fn drop(&mut self) {
-        if let Some(handle) = self.0.borrow_mut().take() {
-            let _ = handle.join();
-        }
-    }
 }
 
 impl Workspace {
@@ -2109,28 +2095,11 @@ impl Workspace {
         use_toolchain(&base);
         let state = dir.join(".lake/leap");
         std::fs::create_dir_all(&state).unwrap_or_else(|e| fail(&format!("{}: {e}", state.display())));
-        Workspace {
-            dir, prefix, base, state,
-            cached_plan: std::cell::Cell::new(false),
-            plan_entry: Default::default(),
-            pending_plan_cache: Default::default(),
-        }
-    }
-
-    /// Wait for any background plan-cache warming thread and record its cached entry.
-    fn finish_plan_cache(&self) {
-        if let Some(handle) = self.pending_plan_cache.0.borrow_mut().take() {
-            if let Ok(Some(entry)) = handle.join() {
-                if self.plan_entry.borrow().is_none() {
-                    *self.plan_entry.borrow_mut() = Some(entry);
-                }
-            }
-        }
+        Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default() }
     }
 
     /// Look up an already-cached plan for `targets` without invoking the resolver or logging progress.
     fn try_cached_plan(&self, targets: &[String], cfg: BuildCfg) -> Option<Plan> {
-        self.finish_plan_cache();
         if cfg.reconfigure || !program_set_cached(&self.base, "resolver", LAKE_OPTIONS) {
             return None;
         }
@@ -2146,7 +2115,6 @@ impl Workspace {
     /// Resolve `targets` into a build plan, distinguishing `unknown target` from other resolver failures.
     /// `announced_resolving` ensures `"Resolving workspace..."` is logged at most once across fallback attempts.
     fn try_plan_inner(&self, targets: &[String], cfg: BuildCfg, announced_resolving: &mut bool) -> Result<Plan, PlanError> {
-        self.finish_plan_cache();
         let path = self.state.join("plan.json");
         let _ = std::fs::remove_file(&path);
         // Lake's resolver is a program of leap's own, run as leap-elab (`IO.appPath`).
@@ -2174,50 +2142,33 @@ impl Workspace {
         // finds the workspace as it left it, is, so that the next build takes the plan from the cache.
         let githash = resolver_githash(&resolver);
         self.seed_lake_configs(&githash);
-        let (code, observed, output) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir, &given);
-        if code == 0 { self.store_lake_configs(&githash); }
-        if code != 0 {
-            let text = String::from_utf8_lossy(&output);
-            if text.contains("unknown target `") {
-                return Err(PlanError::UnknownTarget);
+        for again in [false, true] {
+            let (code, observed, output) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir, &given);
+            if code == 0 { self.store_lake_configs(&githash); }
+            if code != 0 {
+                let text = String::from_utf8_lossy(&output);
+                if text.contains("unknown target `") {
+                    return Err(PlanError::UnknownTarget);
+                }
+                return Err(PlanError::Failed(output));
             }
-            return Err(PlanError::Failed(output));
-        }
-        if !output.is_empty() && cfg.show_info() {
-            clear_any_transient();
-            match cfg.stream {
-                LogStream::Build => std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the resolver's output"),
-                LogStream::Other => std::io::Write::write_all(&mut std::io::stderr(), &output).expect("print the resolver's output"),
+            if !output.is_empty() && cfg.show_info() && !again {
+                clear_any_transient();
+                match cfg.stream {
+                    LogStream::Build => std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the resolver's output"),
+                    LogStream::Other => std::io::Write::write_all(&mut std::io::stderr(), &output).expect("print the resolver's output"),
+                }
             }
+            let plan = Plan::load(&path);
+            let Some(observed) = observed else { return Ok(plan) };
+            std::fs::create_dir_all(entry.parent().expect("the plans' directory")).expect("create the plans' directory");
+            if plan_cache::store(&entry, &path, &plan, &observed, &resolver_given(&resolver)) {
+                *self.plan_entry.borrow_mut() = Some(entry);
+                return Ok(plan);
+            }
+            if again { return Ok(plan); }
         }
-        let plan = Plan::load(&path);
-        let Some(observed) = observed else { return Ok(plan) };
-        std::fs::create_dir_all(entry.parent().expect("the plans' directory")).expect("create the plans' directory");
-        if plan_cache::store(&entry, &path, &plan, &observed, &given) {
-            *self.plan_entry.borrow_mut() = Some(entry);
-            return Ok(plan);
-        }
-        // The first run compiled `lakefile.lean` or updated the workspace, so its observations were not cacheable.
-        // Run the cacheable second pass in the background so the build starts immediately while preserving a warm
-        // plan cache for the next command (`Workspace::finish_plan_cache` joins before exit or `keep`).
-        let bg_path = self.state.join(format!("plan-cache-{}.json", std::process::id()));
-        let mut bg_args = args;
-        bg_args[1] = bg_path.display().to_string();
-        let bg_dir = self.dir.clone();
-        let bg_given = given;
-        let handle = std::thread::spawn(move || {
-            let (code, observed, _) = run_main(&resolver, "LakeOptions", &bg_args, &leap, &bg_dir, &bg_given);
-            let stored = if code == 0 && let Some(observed) = observed && bg_path.is_file() {
-                let bg_plan = Plan::load(&bg_path);
-                plan_cache::store(&entry, &bg_path, &bg_plan, &observed, &bg_given)
-            } else {
-                false
-            };
-            let _ = std::fs::remove_file(&bg_path);
-            stored.then_some(entry)
-        });
-        *self.pending_plan_cache.0.borrow_mut() = Some(handle);
-        Ok(plan)
+        unreachable!("the second run returns")
     }
 
     /// The build plan of `targets` (`LakeOptions`' `plan`, run in the workspace's directory from the [`resolver`]),
@@ -2720,8 +2671,6 @@ impl Workspace {
     /// [`Workspace::kept`] as the plan's dependency modules `dependencies`; written only when that changes it, as the
     /// plan cache observes the file.
     fn keep(&self, dependencies: &[&crate::build::plan::Module]) {
-        if dependencies.is_empty() && !self.kept().exists() { return; }
-        self.finish_plan_cache();
         if write_kept_dependencies(&self.kept(), dependencies) {
             // The plan's resolver run read the list before it: the plan of the new list is the same plan, whose
             // dependency modules the list now names.
@@ -3628,7 +3577,7 @@ pub(crate) fn lsp_workspace_modules(file: &Path, workspace_dir: &Path, lake_mode
     let Ok(prefix) = try_toolchain_prefix() else { return Vec::new() };
     let state = dir.join(".lake/leap");
     let path = state.join("plan-workspace.json");
-    let ws = Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), pending_plan_cache: Default::default() };
+    let ws = Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default() };
     try_workspace_plan_with_progress(&ws, &[], &path, &mut |_| {}).map_or_else(|_| Vec::new(), |plan| workspace_module_infos(&plan))
 }
 
@@ -4793,7 +4742,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         };
     }
     let ws = Workspace {
-        dir: ws_dir.clone(), prefix, base: base_toolchain.clone(), state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), pending_plan_cache: Default::default(),
+        dir: ws_dir.clone(), prefix, base: base_toolchain.clone(), state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(),
     };
 
     let rel_mod = file_path

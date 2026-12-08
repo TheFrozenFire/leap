@@ -164,6 +164,7 @@ pub(super) fn restore_artifact_from(
     let t0 = crate::instr::count_with_workers();
     if !super::recovery::in_lane() {
         super::driver::enter_module_restore(cx, module);
+        super::driver::enter_module_lean_meta(cx);
     } else {
         super::driver::enter_module(cx, module);
     }
@@ -265,13 +266,7 @@ pub(super) fn restore_artifact_from(
     }).collect());
     cx.artifacts.set(k, *hash, artifact.header.origin);
     if load_entries && !super::recovery::in_lane() {
-        let needs_parser_warm = has_parser_entries || cx.e.lean_meta_module_has_parser_entries(module);
-        let warmed = if needs_parser_warm {
-            super::driver::enter_module_lean_meta(cx);
-            cx.e.lean_meta_warm_module_parser_decodes(module, has_parser_entries)
-        } else {
-            false
-        };
+        let warmed = cx.e.lean_meta_warm_module_parser_decodes(module, has_parser_entries);
         if warmed {
             cx.e.m.root_kernels.close();
         }
@@ -387,7 +382,6 @@ pub(super) struct Zygote<'a> {
     inst_restages: usize,
     last_inst_file: Option<std::path::PathBuf>,
     installed_count: usize,
-    prepared_since_ir_release: usize,
     /// The modules whose processes' learned functions it took.
     learned: rustc_hash::FxHashSet<String>,
     /// Process-independent `(encoded_name, computed)` union absorbed from lanes, persisted at build end.
@@ -433,7 +427,7 @@ impl<'a> Zygote<'a> {
         let n = layout.names.len();
         let needs_verify = (0..n).map(|k| lane.is_published(k)).collect();
         let mut zygote = Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, root: lanes.root.clone(), restages: 0,
-            simp_restages: 0, last_simp_file: None, inst_restages: 0, last_inst_file: None, installed_count: 0, prepared_since_ir_release: 0,
+            simp_restages: 0, last_simp_file: None, inst_restages: 0, last_inst_file: None, installed_count: 0,
             learned: Default::default(), persisted_learned: Default::default(), cache,
             uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), lane_module: vec![None; lanes.count],
             ended: Vec::new(), absorbed_directory: false, uncached_count: 0, install_stamp: (u64::MAX, 0), progress, reported: vec![false; n], needs_verify, info_dirty: true };
@@ -446,7 +440,7 @@ impl<'a> Zygote<'a> {
     pub(super) fn forget_in_lane(self) {
         let Zygote {
             cx: _, layout: _, stripe, lane, held: _, settled, trace, kernels: _, root, restages: _,
-            simp_restages: _, last_simp_file, inst_restages: _, last_inst_file, installed_count: _, prepared_since_ir_release: _, learned, persisted_learned, parser_reports, cache: _,
+            simp_restages: _, last_simp_file, inst_restages: _, last_inst_file, installed_count: _, learned, persisted_learned, parser_reports, cache: _,
             lane_module, ended, absorbed_directory: _, uncached_count: _, install_stamp: _, uncached, published, progress, reported, needs_verify,
             info_dirty: _,
         } = self;
@@ -625,9 +619,7 @@ impl<'a> Zygote<'a> {
         // The restored terms stay in the file the lanes map; their pages are the page cache's.
         let mut restaged_heap = false;
         if installed {
-            if self.installed_count / 16 > installed_before / 16 {
-                self.cx.e.m.st.ex.release_file_pages();
-            }
+            self.cx.e.m.st.ex.release_file_pages();
             if remaining > 1 {
                 self.restage_kernel();
                 restaged_heap |= self.restage_simp();
@@ -640,7 +632,6 @@ impl<'a> Zygote<'a> {
         }
         if installed && self.installed_count / 200 > installed_before / 200 {
             crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
-            self.prepared_since_ir_release = 0;
             self.cx.e.m.st.ex.release_file_pages();
             self.cx.e.m.env.release_mapped_pages();
             if !restaged_heap {
@@ -790,10 +781,8 @@ impl<'a> Zygote<'a> {
             }
         }
         let (added, prepared, resolved) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &learned, &slots);
-        self.prepared_since_ir_release += prepared;
-        if self.prepared_since_ir_release >= 64 {
+        if prepared > 0 {
             crate::elab::lean_meta::release_ir_pages(&mut self.cx.e);
-            self.prepared_since_ir_release = 0;
         }
         if added > 0 || prepared > 0 || resolved > 0 {
             if let Some(trace) = &mut self.trace {

@@ -9932,14 +9932,6 @@ fn regular_init_fn<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Na
 /// roots' closure ran theirs when the runtime started (`STARTUP_ROOTS`), as stock's executable runs those of the
 /// modules it links. What the initializers register (extensions, attributes) is in the states computed afterwards.
 /// `Err`: the `IO.Error` an initializer threw, owned, as `importModules`' error.
-/// Whether an already-indexed build module carries any `Lean.Parser.parserExtension` entries.
-pub(in crate::elab::lean_meta) fn module_has_parser_entries<C: Core>(rt: &Rt<H<C>>, module: &str) -> bool {
-    let Some(&id) = rt.host.exts.module_names.ids.get(module) else { return false };
-    let Some(parts) = rt.host.exts.module_entries.get(&id) else { return false };
-    let Some(ext_id) = rt.host.exts.ext_names.get("Lean.Parser.parserExtension") else { return false };
-    [0usize, 2usize].iter().any(|&lvl| lookup_entry_part(&parts[lvl], ext_id).is_some())
-}
-
 pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<(), O>> {
     let env_root = environment(rt, module)?;
     let (header, srcs) = {
