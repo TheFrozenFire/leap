@@ -19,16 +19,17 @@
 # - the Lean Kernel Arena's test archive with both binaries, every good/ test to be accepted and every bad/ test
 #   rejected: OUT/{base,cand}-tests.tsv (expected, exit, verdict, seconds, test, instructions:u) and OUT/tests.sha256;
 # - the candidate's unit tests (`cargo test --release`) and the regression oracle (tests/regress.py) on both binaries:
-#   OUT/test.txt, OUT/{base,cand}-regress.log, OUT/regress.txt;
+#   OUT/test.txt, OUT/{base,cand}-regress.log, OUT/{base,cand}-regress.tsv, OUT/regress-confirm.tsv, OUT/regress.txt;
 # - OUT/summary.json and OUT/summary.txt (plus OUT/lscpu.txt and OUT/binaries.sha256): per side the median instructions,
 #   median CPU time (task-clock), median and minimum wall time, median/max steal %, and median peak RSS, the candidate's
 #   changes in each, the test counts, every test whose verdict differs between the sides, and the verdict (exits 0 on
 #   pass, 1 on fail): pass when the candidate accepted Mathlib in every round, its unit tests passed, both regression
 #   oracle runs completed with no new or changed failures over base and no expected-pass/reject cases timing out or
 #   OOMing on both sides, the arena test list is non-empty and matches base with no wrong or
-#   worsened tests, user instructions rose at most 0.1% (primary gate), every arena test recorded a positive
-#   instructions:u count and no arena test with >= 50M base user instructions rose more than 2% (flagged tests are
-#   rerun over 3 alternating rounds comparing medians before failing), and median peak RSS at most 3%. CPU time
+#   worsened tests, user instructions rose at most 0.1% (primary gate), every arena test and completed regress case
+#   recorded a positive instructions:u count and no arena test or regress case with >= 50M base user instructions rose
+#   more than 2% (or regressed from a completed base verdict to timeout/OOM on candidate; flagged cases are rerun over
+#   3 alternating rounds comparing medians before failing), and median peak RSS at most 3%. CPU time
 #   (task-clock), steal % and wall time are recorded next to each round and in the summary, not gated.
 #
 # Measurement policy:
@@ -248,7 +249,8 @@ for side in base cand; do
 done
 tail -4 "$out/cand-regress.log" > "$out/regress.txt"
 
-# Confirm any regress case (>= 50M base instructions:u) that exceeded +2% on the first pass by rerunning
+# Confirm any regress case (>= 50M base instructions:u) that exceeded +2% on the first pass, or
+# regressed from a completed base verdict to timeout/out-of-memory on the candidate, by rerunning
 # just that exact case for 3 alternating rounds and comparing median instructions:u.
 : > "$out/regress-confirm.tsv"
 python3 - "$out" <<'PY' | while read -r name; do
@@ -258,16 +260,22 @@ def load(side):
     d = {}
     for l in open(f'{out}/{side}-regress.tsv'):
         r = l.rstrip('\n').split('\t')
-        if len(r) >= 3 and r[1] not in ('timeout', 'out-of-memory'):
+        if len(r) >= 3:
             try:
-                d[r[0]] = float(r[2])
+                v = float(r[2])
             except ValueError:
-                pass
+                v = 0.0
+            d[r[0]] = (r[1], v)
     return d
 br, cr = load('base'), load('cand')
 for k in sorted(cr):
-    b, c = br.get(k, 0.0), cr.get(k, 0.0)
-    if b >= 50_000_000 and c > 0 and c / b - 1 > 0.02:
+    if k not in br:
+        continue
+    b_act, b = br[k]
+    c_act, c = cr[k]
+    if b_act in ('timeout', 'out-of-memory') or b < 50_000_000:
+        continue
+    if c_act in ('timeout', 'out-of-memory') or (c > 0 and c / b - 1 > 0.02):
         print(k)
 PY
   for r in 1 2 3; do
@@ -387,7 +395,9 @@ for k in sorted(ct):
         more_insns.append(f'{k}: {bi/1e6:.1f} M -> {ci/1e6:.1f} M ({ci/bi - 1:+.2%})')
 br, cr = regress_perf('base'), regress_perf('cand')
 for side, tbl in (('base', br), ('cand', cr)):
-    s[side]['regress_instructions:u'] = sum(v for _act, v in tbl.values() if v is not None)
+    s[side]['regress_instructions:u'] = sum(
+        v for act, v in tbl.values() if act not in ('timeout', 'out-of-memory') and v is not None
+    )
 missing_reg_insns = [
     f'{side}:{k}'
     for side, tbl in (('base', br), ('cand', cr))
@@ -408,9 +418,10 @@ for k in sorted(cr):
         continue
     b_act, bi = br[k]
     c_act, ci = cr[k]
-    if b_act in ('timeout', 'out-of-memory') or c_act in ('timeout', 'out-of-memory'):
+    if b_act in ('timeout', 'out-of-memory') or bi is None or bi < 50_000_000:
         continue
-    if bi is None or ci is None or bi < 50_000_000 or ci / bi - 1 <= 0.02:
+    cand_no_verdict = c_act in ('timeout', 'out-of-memory')
+    if not cand_no_verdict and (ci is None or ci / bi - 1 <= 0.02):
         continue
     if k in reg_confirm and reg_confirm[k]['base'] and reg_confirm[k]['cand']:
         if any(v <= 0 for v in reg_confirm[k]['base']) or any(v <= 0 for v in reg_confirm[k]['cand']):
@@ -418,6 +429,9 @@ for k in sorted(cr):
             continue
         bi = statistics.median(reg_confirm[k]['base'])
         ci = statistics.median(reg_confirm[k]['cand'])
+    elif cand_no_verdict:
+        missing_reg_insns.append(f'cand:{k}({c_act})')
+        continue
     if bi >= 50_000_000 and ci / bi - 1 > 0.02:
         more_reg_insns.append(f'{k}: {bi/1e6:.1f} M -> {ci/1e6:.1f} M ({ci/bi - 1:+.2%})')
 delta = {k: s['cand'][k] / s['base'][k] - 1 for k in ('instructions:u', 'instructions', 'cpu', 'rss_kib', 'wall', 'wall_min')}

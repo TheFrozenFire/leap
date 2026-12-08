@@ -32,6 +32,7 @@ import concurrent.futures
 import gzip
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -169,24 +170,32 @@ def check_with_insns(path, timeout, threads, count_insns=False):
     if count_insns:
         fd, perf_path = tempfile.mkstemp(prefix="regress-perf-")
         os.close(fd)
-        # Run BINARY via /bin/sh so a signal kill (e.g. cgroup OOM SIGKILL -> 137, or a crash
-        # SIGSEGV -> 139) becomes a normal exit status that `perf stat` forwards instead of 0.
-        cmd += ["perf", "stat", "-x,", "-e", "instructions:u", "-o", perf_path, "--", "/bin/sh", "-c", '"$1"', "_", str(BINARY)]
+        # Run BINARY via /bin/sh with `; exit $?` so both dash and bash fork rather than execing
+        # the last command, turning a signal kill (e.g. cgroup OOM SIGKILL -> 137, or a crash
+        # SIGSEGV -> 139) into a normal exit status that `perf stat` forwards instead of 0.
+        cmd += ["perf", "stat", "-x,", "-e", "instructions:u", "-o", perf_path, "--", "/bin/sh", "-c", '"$1"; exit $?', "_", str(BINARY)]
     else:
         cmd.append(str(BINARY))
     insns = 0
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        env={**os.environ, "KERNEL_THREADS": str(threads)},
+        start_new_session=True,
+    )
     try:
-        process = subprocess.run(
-            cmd,
-            input=data, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-            timeout=timeout, env={**os.environ, "KERNEL_THREADS": str(threads)},
-        )
-        actual, detail = str(process.returncode), process.stderr.decode(errors="replace").strip()
-        if process.returncode in (-9, 137):
+        _, stderr = proc.communicate(input=data, timeout=timeout)
+        actual, detail = str(proc.returncode), stderr.decode(errors="replace").strip()
+        if proc.returncode in (-9, 137):
             actual = "out-of-memory"
         if perf_path is not None:
             insns = parse_insns(perf_path)
     except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.communicate()
         actual, detail = "timeout", ""
     finally:
         if perf_path is not None:
