@@ -3130,13 +3130,13 @@ fn check_one(
         // The diagnostic owns its syntax. A failed check leaves no store to keep.
         return (t, Store::default(), Err(e.context(&env.names()[job.decl.name as usize])));
     }
-    // Release allocations when capacity exceeds the hard cap or terms rose above base;
-    // otherwise clear live entries in place when live bytes exceed the soft budget so
-    // warm tables are reused without munmap/rehash churn or per-job reset thrashing.
-    if oversized || t.checkpoint() != base {
+    // Release allocations when capacity exceeds the hard cap; otherwise clear live
+    // entries in place when live bytes exceed the soft budget or terms rose above base,
+    // so warm tables are reused without munmap/rehash churn or per-job reset thrashing.
+    if oversized {
         store.release_values();
         t.rewind(base);
-    } else if live_size > budget.bytes {
+    } else if live_size > budget.bytes || t.checkpoint() != base {
         store.clear();
         t.rewind(base);
     }
