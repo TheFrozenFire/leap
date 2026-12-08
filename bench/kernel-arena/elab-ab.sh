@@ -20,11 +20,14 @@
 #
 # Verdict (exits 0 on pass, 1 on fail): pass when for both suites every cold and measured round builds cleanly
 # with every module's `status == "built"`, matching non-zero module counts, positive instructions:u /
-# check_instructions / peakCgroup / kernelWorkerPeakPss, within-side instructions:u spread <= 5.0% and
-# check_instructions spread <= 2.0%, median check_instructions rose at most 0.5% (observed noise ~0.06-0.12%),
-# median total instructions:u rose at most 1.0%, median peakCgroup rose at most 5.0% (matching
-# bench/gate/verdict.py), and median kernelWorkerPeakPss rose at most max(5.0%, 50 MiB) (avoiding 250 ms
-# sampling jitter on small workers; note a 500 MiB worker may therefore grow by up to 10%).
+# check_instructions / peakCgroup / kernelWorkerPeakPss (including positive cold peakCgroup and
+# kernelWorkerPeakPss), within-side instructions:u spread <= 5.0% and check_instructions spread <= 2.0%,
+# median check_instructions rose at most 0.5% (observed noise ~0.06-0.12%), median total instructions:u
+# rose at most 1.0%, peakCgroup rose at most 5.0% in both the cold build and the warm median (matching
+# bench/gate/verdict.py), and kernelWorkerPeakPss rose at most max(5.0%, 50 MiB) in both the cold build
+# and the warm median (avoiding 250 ms sampling jitter on small workers; note a 500 MiB worker may therefore
+# grow by up to 10%). The cold line also reports the sum of `dependency snapshot prepared:` and
+# `dependencies loaded:` instructions per side.
 set -euo pipefail
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
@@ -254,6 +257,9 @@ def read_round(suite, side, r):
                 if pss > kw_peak_pss:
                     kw_peak_pss = pss
     log = open(f'{prefix}.log').read()
+    dep_prep = [float(x) for x in re.findall(r'dependency snapshot prepared:\s+([0-9.]+)\s+G instructions', log)]
+    dep_load = [float(x) for x in re.findall(r'dependencies loaded:\s+\d+\s+constants,\s+([0-9.]+)\s+G instructions', log)]
+    dep_insns = (sum(dep_prep) + sum(dep_load)) * 1e9 if (dep_prep and dep_load) else None
     ok = (
         int(open(f'{prefix}.exit').read().strip()) == 0
         and 'file build: ' in log
@@ -279,6 +285,7 @@ def read_round(suite, side, r):
     return {
         'instructions:u': iu,
         'check_instructions': check_insns,
+        'dep_instructions': dep_insns,
         'cpu': cpu,
         'wall': wall,
         'rss_kib': rss_kib,
@@ -303,6 +310,10 @@ for suite in suites:
         cold[side] = c
         if not c['ok'] or c['non_built_modules'] > 0 or c['modules'] == 0:
             failures.append(f'{suite}:{side} cold build failed (ok={c["ok"]}, built={c["built_modules"]}/{c["modules"]})')
+        if c['peak_cgroup_bytes'] <= 0:
+            failures.append(f'{suite}:{side} cold missing peak_cgroup_bytes')
+        if c['kernel_worker_peak_pss_bytes'] <= 0:
+            failures.append(f'{suite}:{side} cold missing kernel_worker_peak_pss_bytes')
         runs = [read_round(suite, side, r) for r in range(1, rounds + 1)]
         if not all(x['ok'] for x in runs):
             failures.append(f'{suite}:{side} failed a build round')
@@ -351,7 +362,7 @@ for suite in suites:
         b, c = sides['base'][k], sides['cand'][k]
         delta[k] = (c / b - 1.0) if b > 0 else 0.0
     cold_delta = {}
-    for k in ('instructions:u', 'check_instructions', 'peak_cgroup_bytes', 'kernel_worker_peak_pss_bytes'):
+    for k in ('instructions:u', 'check_instructions', 'dep_instructions', 'peak_cgroup_bytes', 'kernel_worker_peak_pss_bytes'):
         b, c = (cold['base'][k] or 0.0), (cold['cand'][k] or 0.0)
         cold_delta[k] = (c / b - 1.0) if b > 0 else 0.0
     if delta['check_instructions'] > 0.005:
@@ -364,6 +375,12 @@ for suite in suites:
         sides['cand']['kernel_worker_peak_pss_bytes'] - sides['base']['kernel_worker_peak_pss_bytes']
     ) > 50 * 2**20:
         failures.append(f"{suite} kernel_worker_peak_pss {delta['kernel_worker_peak_pss_bytes']:+.2%}")
+    if cold_delta['peak_cgroup_bytes'] > 0.05:
+        failures.append(f"{suite} cold peak_cgroup {cold_delta['peak_cgroup_bytes']:+.2%}")
+    if cold_delta['kernel_worker_peak_pss_bytes'] > 0.05 and (
+        cold['cand']['kernel_worker_peak_pss_bytes'] - cold['base']['kernel_worker_peak_pss_bytes']
+    ) > 50 * 2**20:
+        failures.append(f"{suite} cold kernel_worker_peak_pss {cold_delta['kernel_worker_peak_pss_bytes']:+.2%}")
     suite_data[suite] = {'sides': sides, 'delta': delta, 'cold': cold, 'cold_delta': cold_delta}
     lines.append(f"[{suite}: {sides['cand']['modules']} modules]")
     for side in ('base', 'cand'):
@@ -377,12 +394,20 @@ for suite in suites:
         f"peakCgroup {delta['peak_cgroup_bytes']:+.2%}  kernelWorkerPss {delta['kernel_worker_peak_pss_bytes']:+.2%}  rss_kib {delta['rss_kib']:+.2%}"
     )
     cb, cc = cold['base'], cold['cand']
+    def fmt_dep(v):
+        return f"{v/1e9:.2f} G" if v is not None else "n/a"
+    dep_delta_str = (
+        f", dep {cold_delta['dep_instructions']:+.2%}"
+        if (cb['dep_instructions'] and cc['dep_instructions'])
+        else ""
+    )
     lines.append(
         f"  cold (1 sample): base {(cb['instructions:u'] or 0)/1e9:.2f} G (check {(cb['check_instructions'] or 0)/1e9:.2f} G, "
-        f"peakCgroup {cb['peak_cgroup_bytes']/2**20:.0f} MiB, kwPss {cb['kernel_worker_peak_pss_bytes']/2**20:.0f} MiB)  "
+        f"dep {fmt_dep(cb['dep_instructions'])}, peakCgroup {cb['peak_cgroup_bytes']/2**20:.0f} MiB, kwPss {cb['kernel_worker_peak_pss_bytes']/2**20:.0f} MiB)  "
         f"cand {(cc['instructions:u'] or 0)/1e9:.2f} G (check {(cc['check_instructions'] or 0)/1e9:.2f} G, "
-        f"peakCgroup {cc['peak_cgroup_bytes']/2**20:.0f} MiB, kwPss {cc['kernel_worker_peak_pss_bytes']/2**20:.0f} MiB)  "
-        f"delta {cold_delta['instructions:u']:+.2%} (check {cold_delta['check_instructions']:+.2%})"
+        f"dep {fmt_dep(cc['dep_instructions'])}, peakCgroup {cc['peak_cgroup_bytes']/2**20:.0f} MiB, kwPss {cc['kernel_worker_peak_pss_bytes']/2**20:.0f} MiB)  "
+        f"delta {cold_delta['instructions:u']:+.2%} (check {cold_delta['check_instructions']:+.2%}{dep_delta_str}, "
+        f"peakCgroup {cold_delta['peak_cgroup_bytes']:+.2%}, kwPss {cold_delta['kernel_worker_peak_pss_bytes']:+.2%})"
     )
 
 summary = {

@@ -16,6 +16,7 @@
 //! are fully inferred and compared, and iota and quotient reduction on families
 //! that may be propositions check that the constructor application really
 //! inhabits the major premise.
+use crate::scope_backend::{PackedKind, PackedMeta};
 use crate::table::{Lossy, Probe, Table, pack};
 use crate::native::Op;
 use crate::{
@@ -923,9 +924,10 @@ enum Step {
 
 pub(crate) struct Engine<'a> {
     pub t: Terms,
-    /// The frozen terms, indexed directly; later terms are read through `t`.
-    nodes: &'a [Node],
-    meta: &'a [Meta],
+    /// The frozen packed terms, indexed directly; later terms are read through `t`.
+    packed: &'a [PackedNode],
+    /// The frozen `Let`/`Proj` side payload pairs, indexed directly.
+    extra: &'a [[u32; 2]],
     #[cfg(debug_assertions)]
     frozen_len: usize,
     pub env: &'a Environment,
@@ -977,12 +979,18 @@ pub(crate) struct Engine<'a> {
 /// Shared access to an engine's state, for its read-only operations. The
 /// term storage, the store and the locals are borrowed for `'v`; the frozen
 /// terms and the environment keep the engine's lifetime `'a`.
+#[cold]
+#[inline(never)]
+fn mask_slow(t: &Terms, e: Expr) -> u64 {
+    t.scope.mask_at(e)
+}
+
 #[derive(Clone, Copy)]
 struct View<'v, 'a: 'v> {
     t: &'v Terms,
     s: &'v Store,
-    nodes: &'a [Node],
-    meta: &'a [Meta],
+    packed: &'a [PackedNode],
+    extra: &'a [[u32; 2]],
     env: &'a Environment,
     context: &'a crate::synthetic::Context,
     known: &'v Known,
@@ -1008,19 +1016,25 @@ impl<'v, 'a> View<'v, 'a> {
     fn quot_family(self, n: Name, binders: usize, domain: bool) -> Option<Name> {
         let mut e = self.decl(n).ok()?.ty;
         for _ in 0..binders {
-            let NodeView::Pi(_, body) = self.view_node(e) else { return None };
-            e = body;
+            let p = self.packed(e);
+            if p.kind() != PackedKind::Pi {
+                return None;
+            }
+            e = p.binary().1;
         }
         if domain {
-            let NodeView::Pi(dom, _) = self.view_node(e) else { return None };
-            e = dom;
+            let p = self.packed(e);
+            if p.kind() != PackedKind::Pi {
+                return None;
+            }
+            e = p.binary().0;
         }
-        while let NodeView::App(f, _) = self.view_node(e) {
-            e = f;
-        }
-        match self.view_node(e) {
-            NodeView::Const(c, _) => Some(c),
-            _ => None,
+        loop {
+            let p = self.packed(e);
+            if p.kind() != PackedKind::App {
+                return (p.kind() == PackedKind::Const).then_some(p.unary());
+            }
+            e = p.binary().0;
         }
     }
 
@@ -1201,96 +1215,97 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     #[inline(always)]
-    fn meta(self, e: Expr) -> Meta {
-        match self.meta.get(e as usize) {
-            Some(&m) => m,
-            None => self.t.meta_at(e),
+    fn packed(self, e: Expr) -> &'v PackedNode {
+        match self.packed.get(e as usize) {
+            Some(p) => p,
+            None => self.t.scope.packed_ref(e),
         }
     }
 
-    /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
-    #[inline]
-    fn mask(self, e: Expr) -> u64 {
-        self.meta(e).mask()
+    #[inline(always)]
+    fn extra(self, idx: u32) -> [u32; 2] {
+        match self.extra.get(idx as usize) {
+            Some(&pair) => pair,
+            None => self.t.scope.extra_pair(idx),
+        }
     }
 
+    #[cfg(test)]
     #[inline(always)]
-    fn node_ref(self, e: Expr) -> &'v Node {
-        match self.nodes.get(e as usize) {
-            Some(n) => n,
-            None => &self.t.nodes[e as usize],
+    fn meta(self, e: Expr) -> Meta {
+        self.t.meta_from_packed(e, *self.packed(e))
+    }
+
+    /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
+    #[inline(always)]
+    fn mask(self, e: Expr) -> u64 {
+        let p = self.packed(e);
+        if let Some(m) = p.inline_mask() {
+            u64::from(m)
+        } else if p.is_all_short() {
+            ALL_VARIABLES
+        } else {
+            mask_slow(self.t, e)
         }
     }
 
     #[inline(always)]
     fn view_node(self, e: Expr) -> NodeView {
-        NodeView::from_node(self.node_ref(e))
+        self.packed(e).decode_view(|idx| self.extra(idx))
     }
 
     /// The universe arguments of constant `e`.
+    #[inline]
     fn universe_args(self, e: Expr) -> SmallVec<[Level; 4]> {
-        let Node::Const(_, us) = self.node_ref(e) else {
-            unreachable!("universe arguments of a non-constant")
-        };
-        SmallVec::from_slice(us)
-    }
-
-    fn nat_literal(self, e: Expr) -> &'v BigUint {
-        let Node::Nat(n) = self.node_ref(e) else {
-            unreachable!("nat literal of a non-nat")
-        };
-        n
+        self.t.const_universe_args_from_packed(*self.packed(e))
     }
 
     fn str_literal(self, e: Expr) -> &'v str {
-        let Node::Str(s) = self.node_ref(e) else {
-            unreachable!("string literal of a non-string")
-        };
-        s
+        self.t.str_literal_at(self.packed(e).unary())
     }
 
-    /// Whether `e` mentions a local.
-    #[inline]
+    #[cfg(test)]
+    #[inline(always)]
     fn has_free(self, e: Expr) -> bool {
-        self.free(e) > 0
-    }
-
-    #[inline]
-    fn free(self, e: Expr) -> u32 {
-        self.meta(e).free
-    }
-
-    #[inline]
-    fn polymorphic(self, e: Expr) -> bool {
-        self.meta(e).polymorphic
+        self.packed(e).has_free()
     }
 
     /// The head of an application and its arguments, last to first: in
     /// `buf` when there are at most `SPINE`, otherwise in `spill`.
+    /// Starts with `buf[..n]` already populated and continues peeling from `e`.
     #[inline(always)]
-    fn peel_apps<'b>(
+    fn peel_apps_from<'b>(
         self,
         mut e: Expr,
+        mut n: usize,
         buf: &'b mut [Expr; SPINE],
         spill: &'b mut Vec<Expr>,
     ) -> (Expr, &'b [Expr]) {
-        let mut n = 0;
-        while let NodeView::App(f, a) = self.view_node(e) {
+        loop {
+            let p = self.packed(e);
+            if p.kind() != PackedKind::App {
+                return (e, &buf[..n]);
+            }
+            let (f, a) = p.binary();
             if n == SPINE {
                 spill.extend_from_slice(buf);
-                while let NodeView::App(f, a) = self.view_node(e) {
+                loop {
+                    let p = self.packed(e);
+                    if p.kind() != PackedKind::App {
+                        return (e, spill);
+                    }
+                    let (f, a) = p.binary();
                     spill.push(a);
                     e = f;
                 }
-                return (e, spill);
             }
             buf[n] = a;
             n += 1;
             e = f;
         }
-        (e, &buf[..n])
     }
 
+    #[inline(always)]
     fn root_of(self, env: EnvId) -> EnvId {
         match self.s.envs[env.0 as usize].subst {
             NONE => ROOT,
@@ -1435,14 +1450,18 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     /// Whether `a` is `eagerReduce _ x`.
+    #[inline(always)]
     fn is_eager_argument(self, a: Expr) -> bool {
-        let NodeView::App(f, _) = self.view_node(a) else {
+        let p = self.packed(a);
+        if p.kind() != PackedKind::App {
             return false;
-        };
-        let NodeView::App(head, _) = self.view_node(f) else {
+        }
+        let pf = self.packed(p.binary().0);
+        if pf.kind() != PackedKind::App {
             return false;
-        };
-        matches!(self.view_node(head), NodeView::Const(n, _) if Some(n) == self.known.eager_reduce)
+        }
+        let ph = self.packed(pf.binary().0);
+        ph.kind() == PackedKind::Const && Some(ph.unary()) == self.known.eager_reduce
     }
 
     /// Whether `v` is a nonzero literal or `Nat.succ` applied to one argument.
@@ -1470,12 +1489,11 @@ impl<'v, 'a> View<'v, 'a> {
 impl<'a> Engine<'a> {
     /// An engine owning the term storage `t` and the store `s`, checking
     /// under universe parameters `params`, with no locals, resolving spellings
-    /// in `context` (in `env` without one). `nodes` and `meta` are the frozen
+    /// in `context` (in `env` without one). `packed` is the frozen
     /// prefix of `t`, read directly.
     pub(crate) fn new(
         t: Terms,
-        nodes: Option<&'a crate::storage::Base<Node>>,
-        meta: Option<&'a crate::storage::Base<Meta>>,
+        frozen: Option<&'a Frozen>,
         env: &'a Environment,
         context: &'a crate::synthetic::Context,
         mut s: Store,
@@ -1507,9 +1525,9 @@ impl<'a> Engine<'a> {
         s.keep_verdicts_for(known);
         Self {
             #[cfg(debug_assertions)]
-            frozen_len: nodes.map_or(usize::MAX, |b| b.len()),
-            nodes: nodes.map_or(&[], |b| b.contiguous()),
-            meta: meta.map_or(&[], |b| b.contiguous()),
+            frozen_len: frozen.map_or(usize::MAX, |f| f.packed().len()),
+            packed: frozen.map_or(&[], |f| f.packed().contiguous()),
+            extra: frozen.map_or(&[], |f| f.extra().contiguous()),
             t,
             env,
             context,
@@ -1550,7 +1568,7 @@ impl<'a> Engine<'a> {
         heartbeats: u64,
         depth: u32,
     ) -> Self {
-        let mut en = Self::new(t, None, None, env, context, Store::default(), Vec::new(), false, false);
+        let mut en = Self::new(t, None, env, context, Store::default(), Vec::new(), false, false);
         en.native = Native::Off;
         en.budget = crate::limits::Budget::fixed(heartbeats);
         en.depth_limit = depth;
@@ -1600,8 +1618,8 @@ impl<'a> Engine<'a> {
         View {
             t: &self.t,
             s: &self.s,
-            nodes: self.nodes,
-            meta: self.meta,
+            packed: self.packed,
+            extra: self.extra,
             env: self.env,
             context: self.context,
             known: &self.known,
@@ -2003,7 +2021,7 @@ impl<'a> Engine<'a> {
         }
         self.exact_vars(e);
         let vars = self.s.exact_vars.get(&e).expect("cached variable set");
-        if self.view().meta(e).short_bound() <= 64 {
+        if self.view().packed(e).short_bound() <= 64 {
             let mut mask = 0;
             let mut i = 0;
             while i < vars.len() {
@@ -2432,30 +2450,36 @@ impl<'a> Engine<'a> {
 
     #[inline(always)]
     fn eval(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        match self.view().view_node(e) {
-            NodeView::Bound(i) => self.view().lookup(env, i),
-            NodeView::App(..)
-            | NodeView::Lam(..)
-            | NodeView::Pi(..)
-            | NodeView::Let(..)
-            | NodeView::Proj(..) => self.eval_memo(env, e),
+        let p = self.view().packed(e);
+        match p.kind() {
+            PackedKind::Bound => self.view().lookup(env, p.unary()),
+            PackedKind::App
+            | PackedKind::Lam
+            | PackedKind::Pi
+            | PackedKind::Let
+            | PackedKind::Proj => self.eval_memo(env, e),
             _ => self.eval_leaf(env, e),
         }
     }
 
     #[inline(never)]
     fn eval_leaf(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        match self.view().view_node(e) {
-            NodeView::Free(i) => self.local(i),
-            NodeView::Sort(0) => {
-                if self.s.prop_val != UNUSED {
-                    return Ok(self.s.prop_val);
-                }
-                let v = self.sort(0);
-                self.s.prop_val = v;
-                Ok(v)
+        let p = self.view().packed(e);
+        match p.kind() {
+            PackedKind::Free => {
+                let i = p.unary();
+                self.local(i)
             }
-            NodeView::Sort(l) => {
+            PackedKind::Sort => {
+                let l = p.unary();
+                if l == 0 {
+                    if self.s.prop_val != UNUSED {
+                        return Ok(self.s.prop_val);
+                    }
+                    let v = self.sort(0);
+                    self.s.prop_val = v;
+                    return Ok(v);
+                }
                 let key = pack(self.s.envs[env.0 as usize].subst, e);
                 if let Some(v) = self.s.consts.get(key) {
                     return Ok(v);
@@ -2468,7 +2492,8 @@ impl<'a> Engine<'a> {
                 }
                 Ok(v)
             }
-            NodeView::Const(n, empty) => {
+            PackedKind::Const => {
+                let (n, empty) = (p.unary(), p.const_empty_levels());
                 if empty {
                     return Ok(self.constant(n, List(0)));
                 }
@@ -2486,7 +2511,7 @@ impl<'a> Engine<'a> {
                 }
                 Ok(v)
             }
-            NodeView::Nat | NodeView::Str => Ok(self.literal(e)),
+            PackedKind::Nat | PackedKind::Str => Ok(self.literal(e)),
             _ => unreachable!("eval_leaf of a compound term"),
         }
     }
@@ -2500,36 +2525,45 @@ impl<'a> Engine<'a> {
     #[cfg(test)]
     #[inline]
     fn fast_key_env(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
-        let meta = self.view().meta(e);
-        self.fast_key_env_with_meta(env, e, meta)
+        let meta = self.view().packed(e).meta();
+        self.fast_key_env_inline(env, e, meta)
     }
 
-    #[inline]
-    fn fast_key_env_with_meta(&mut self, env: EnvId, e: Expr, meta: Meta) -> Result<EnvId> {
-        use crate::scope_backend::KeySupport;
-        let (support, mask) = meta.key_support();
-        match support {
-            KeySupport::Closed => Ok(self.view().root_of(env)),
-            KeySupport::Masked => self.masked_key(env, mask),
-            KeySupport::Sparse => {
-                let node = self.s.envs[env.0 as usize];
-                if meta.loose() > u64::from(node.len) {
-                    return Err("loose bound variable".into());
-                }
-                let complete = is_dense_frame(node.frame_start)
-                    || (node.frame_start == NONE && {
-                        let base = self.s.envs[node.base.0 as usize];
-                        base.len == 0 || is_dense_frame(base.frame_start)
-                    });
-                if !complete
-                    || (node.len <= 128
-                        && matches!(self.view().view_node(e), NodeView::Lam(..) | NodeView::Pi(..)))
-                {
-                    self.sparse_key(env, e)
-                } else {
-                    Ok(env)
-                }
-            }
+    #[inline(always)]
+    fn fast_key_env_inline(&mut self, env: EnvId, e: Expr, meta: PackedMeta) -> Result<EnvId> {
+        if meta.short_bound() == 0 {
+            Ok(self.view().root_of(env))
+        } else if let Some(mask) = meta.inline_mask() {
+            self.masked_key(env, u64::from(mask))
+        } else {
+            self.fast_key_env_slow(env, e)
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn fast_key_env_slow(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
+        let p = *self.view().packed(e);
+        let mask = self.t.scope.mask_from_packed(&p);
+        if mask != ALL_VARIABLES {
+            return self.masked_key(env, mask);
+        }
+        let loose = self.t.scope.loose_from_packed(&p);
+        let node = self.s.envs[env.0 as usize];
+        if loose > u64::from(node.len) {
+            return Err("loose bound variable".into());
+        }
+        let complete = is_dense_frame(node.frame_start)
+            || (node.frame_start == NONE && {
+                let base = self.s.envs[node.base.0 as usize];
+                base.len == 0 || is_dense_frame(base.frame_start)
+            });
+        if !complete
+            || (node.len <= 128 && matches!(p.kind(), PackedKind::Lam | PackedKind::Pi))
+        {
+            self.sparse_key(env, e)
+        } else {
+            Ok(env)
         }
     }
 
@@ -2539,8 +2573,8 @@ impl<'a> Engine<'a> {
     fn eval_memo(&mut self, env: EnvId, e: Expr) -> Result<V> {
         #[cfg(debug_assertions)]
         debug_assert!((e as usize) < self.frozen_len);
-        let meta = self.view().meta(e);
-        if meta.free > 0 {
+        let meta = self.view().packed(e).meta();
+        if meta.has_free() {
             if meta.short_bound() != 0 {
                 return self.guarded(|en| en.eval_compound(env, e));
             }
@@ -2553,7 +2587,7 @@ impl<'a> Engine<'a> {
             self.local_eval.insert(key, v);
             return Ok(v);
         }
-        let key = self.fast_key_env_with_meta(env, e, meta)?;
+        let key = self.fast_key_env_inline(env, e, meta)?;
         if key.0 >= self.first_trial_env {
             return self.scoped_eval(key, e);
         }
@@ -2571,9 +2605,10 @@ impl<'a> Engine<'a> {
         if let Some(&v) = self.s.literals.get(&e) {
             return v;
         }
-        let v = match self.view().view_node(e) {
-            NodeView::Nat => {
-                let n = self.view().nat_literal(e).clone();
+        let p = self.view().packed(e);
+        let v = match p.kind() {
+            PackedKind::Nat => {
+                let n = self.t.nat_literal_at(p.unary()).clone();
                 self.nat(n)
             }
             _ => self.push(Val::Str(e)),
@@ -2618,12 +2653,27 @@ impl<'a> Engine<'a> {
     }
 
     fn eval_compound(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        match self.view().view_node(e) {
-            NodeView::App(..) => self.eval_app(env, e),
-            NodeView::Lam(d, b) => Ok(self.push(Val::Lam(d, env, b))),
-            NodeView::Pi(d, b) => Ok(self.push(Val::Pi(d, env, b))),
-            NodeView::Let(_, value, body) => self.eval_let(env, value, body),
-            NodeView::Proj(n, i, s) => {
+        let p = self.view().packed(e);
+        match p.kind() {
+            PackedKind::App => {
+                let (f, a) = p.binary();
+                self.eval_app(env, f, a)
+            }
+            PackedKind::Lam => {
+                let (d, b) = p.binary();
+                Ok(self.push(Val::Lam(d, env, b)))
+            }
+            PackedKind::Pi => {
+                let (d, b) = p.binary();
+                Ok(self.push(Val::Pi(d, env, b)))
+            }
+            PackedKind::Let => {
+                let [value, body] = self.view().extra(p.extra_index());
+                self.eval_let(env, value, body)
+            }
+            PackedKind::Proj => {
+                let s = p.unary();
+                let [n, i] = self.view().extra(p.extra_index());
                 let s = self.eval(env, s)?;
                 self.project(s, n, i)
             }
@@ -2652,10 +2702,13 @@ impl<'a> Engine<'a> {
     }
 
     #[inline]
-    fn eval_app(&mut self, env: EnvId, e: Expr) -> Result<V> {
+    fn eval_app(&mut self, env: EnvId, first_f: Expr, first_a: Expr) -> Result<V> {
         let (mut buf, mut spill) = ([0; SPINE], Vec::new());
-        let (head, args) = self.view().peel_apps(e, &mut buf, &mut spill);
-        if let NodeView::Const(n, empty) = self.view().view_node(head) {
+        buf[0] = first_a;
+        let (head, args) = self.view().peel_apps_from(first_f, 1, &mut buf, &mut spill);
+        let hp = self.view().packed(head);
+        if hp.kind() == PackedKind::Const {
+            let (n, empty) = (hp.unary(), hp.const_empty_levels());
             let levels = if empty {
                 List(0)
             } else {
@@ -2789,9 +2842,12 @@ impl<'a> Engine<'a> {
         mut lenv: EnvId,
         mut body: Expr,
     ) -> Result<(EnvId, Expr, usize)> {
-        while i > 0
-            && let NodeView::Lam(_, b) = self.view().view_node(body)
-        {
+        while i > 0 {
+            let p = self.view().packed(body);
+            if p.kind() != PackedKind::Lam {
+                break;
+            }
+            let b = p.binary().1;
             i -= 1;
             let a = self.eval(env, args[i])?;
             lenv = self.extend(lenv, a);
@@ -2805,9 +2861,12 @@ impl<'a> Engine<'a> {
         loop {
             let v = self.eval(env, value)?;
             env = self.extend(env, v);
-            match self.view().view_node(body) {
-                NodeView::Let(_, v, b) => (value, body) = (v, b),
-                _ => return self.eval(env, body),
+            let p = self.view().packed(body);
+            if p.kind() == PackedKind::Let {
+                let [nv, nb] = self.view().extra(p.extra_index());
+                (value, body) = (nv, nb);
+            } else {
+                return self.eval(env, body);
             }
         }
     }
@@ -2862,9 +2921,12 @@ impl<'a> Engine<'a> {
     ) -> (EnvId, Expr, usize) {
         let mut env = self.extend(env, args[i]);
         i += 1;
-        while i < args.len()
-            && let NodeView::Lam(_, b) = self.view().view_node(body)
-        {
+        while i < args.len() {
+            let p = self.view().packed(body);
+            if p.kind() != PackedKind::Lam {
+                break;
+            }
+            let b = p.binary().1;
             env = self.extend(env, args[i]);
             body = b;
             i += 1;
@@ -2938,10 +3000,12 @@ impl<'a> Engine<'a> {
     /// The Π at the front of a type: syntactically when the type is a Π
     /// term, otherwise its weak head normal form.
     fn ty_pi(&mut self, t: Ty) -> Result<Pi> {
-        if let Ty::Term(env, e) = t
-            && let NodeView::Pi(d, b) = self.view().view_node(e)
-        {
-            return Ok(Pi::Term(env, d, b));
+        if let Ty::Term(env, e) = t {
+            let p = self.view().packed(e);
+            if p.kind() == PackedKind::Pi {
+                let (d, b) = p.binary();
+                return Ok(Pi::Term(env, d, b));
+            }
         }
         let v = self.ty_value(t)?;
         let p = self.whnf(v)?;
@@ -4404,8 +4468,10 @@ impl<'a> Engine<'a> {
     fn infer(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
         #[cfg(debug_assertions)]
         debug_assert!((e as usize) < self.frozen_len);
-        match self.view().view_node(e) {
-            NodeView::Bound(i) => {
+        let p = self.view().packed(e);
+        match p.kind() {
+            PackedKind::Bound => {
+                let i = p.unary();
                 let v = self.view().lookup(env, i)?;
                 if check {
                     if let Val::Neutral(Head::Var(_, ty), 0) = self.view().val(v) {
@@ -4416,11 +4482,13 @@ impl<'a> Engine<'a> {
                     self.value_type(v)
                 }
             }
-            NodeView::Free(i) => {
+            PackedKind::Free => {
+                let i = p.unary();
                 let v = self.local(i)?;
                 self.value_type(v)
             }
-            NodeView::Sort(l) => {
+            PackedKind::Sort => {
+                let l = p.unary();
                 let l = self.import_level(l);
                 let l = self.subst_level(env, l);
                 if check && !self.s.u.level_allowed(l, &self.params) {
@@ -4429,7 +4497,8 @@ impl<'a> Engine<'a> {
                 let l = self.s.u.succ(l);
                 Ok(self.sort(l))
             }
-            NodeView::Const(n, mono) => {
+            PackedKind::Const => {
+                let (n, mono) = (p.unary(), p.const_empty_levels());
                 let key = pack(if mono { NONE } else { self.s.envs[env.0 as usize].subst }, e);
                 if let Some((t, levels, checked)) = self.s.const_infer.get(key) {
                     if check && checked != self.scope {
@@ -4454,16 +4523,17 @@ impl<'a> Engine<'a> {
                 }
                 Ok(t)
             }
-            NodeView::Nat => {
+            PackedKind::Nat => {
                 let nat = self.view().known(self.known.nat, "Nat")?;
                 Ok(self.named(nat, &[]))
             }
-            NodeView::Str => self.string_type(),
+            PackedKind::Str => self.string_type(),
             _ => {
+                let meta = p.meta();
                 self.heartbeat()?;
-                let meta = self.view().meta(e);
-                let cacheable = meta.free == 0;
-                if !cacheable && check && meta.short_bound() == 0 {
+                let cacheable = !meta.has_free();
+                let closed = meta.short_bound() == 0;
+                if !cacheable && check && closed {
                     let root = self.view().root_of(env);
                     let key = pack(root.0, e);
                     if let Some(t) = self.local_infer.get(key) {
@@ -4473,12 +4543,11 @@ impl<'a> Engine<'a> {
                     self.local_infer.insert(key, t);
                     return Ok(t);
                 }
-                let closed = meta.short_bound() == 0;
                 // Safe checks of closed, monomorphic terms can share a scope.
                 // Unsafe checks use their own scope, even for these terms.
                 let scope = if !check {
                     0
-                } else if !self.unsafe_ && closed && !meta.polymorphic {
+                } else if !self.unsafe_ && closed && !meta.polymorphic() {
                     ANY_SCOPE
                 } else {
                     self.scope
@@ -4486,7 +4555,7 @@ impl<'a> Engine<'a> {
                 if !cacheable {
                     return self.guarded(|en| en.infer_compound(check, env, e));
                 }
-                let key = self.fast_key_env_with_meta(env, e, meta)?;
+                let key = self.fast_key_env_inline(env, e, meta)?;
                 if let Some((t, s)) = self.s.infer.get(pack(key.0, e))
                     && (!check || s == scope)
                 {
@@ -4500,10 +4569,14 @@ impl<'a> Engine<'a> {
     }
 
     fn infer_compound(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
-        match self.view().view_node(e) {
-            NodeView::App(..) => {
+        let p = self.view().packed(e);
+        match p.kind() {
+            PackedKind::App => {
+                let (first_f, first_a) = p.binary();
                 let (mut buf, mut spill) = ([0; SPINE], Vec::new());
-                let (mut head, mut args) = self.view().peel_apps(e, &mut buf, &mut spill);
+                buf[0] = first_a;
+                let (mut head, mut args) =
+                    self.view().peel_apps_from(first_f, 1, &mut buf, &mut spill);
                 // Lean's type checker descends through the function of each application. The
                 // engine peels that spine iteratively, so charge its depth before checking it.
                 if self.depth.saturating_add(u32::try_from(args.len()).unwrap_or(u32::MAX)) > self.depth_limit {
@@ -4515,13 +4588,12 @@ impl<'a> Engine<'a> {
                 let mut head_env = env;
                 let mut args_len = args.len();
                 if !check {
-                    loop {
-                        let NodeView::Lam(dom, body) = self.view().view_node(head) else {
-                            break;
-                        };
-                        if args_len == 0 {
+                    while args_len > 0 {
+                        let hp = self.view().packed(head);
+                        if hp.kind() != PackedKind::Lam {
                             break;
                         }
+                        let (dom, body) = hp.binary();
                         let arg = args[args_len - 1];
                         let _ = self.eval(head_env, dom)?;
                         let av = if self.view().mask(body) & 1 != 0 {
@@ -4537,9 +4609,8 @@ impl<'a> Engine<'a> {
                     if args.is_empty() {
                         return self.infer(false, head_env, head);
                     }
-                } else if args.len() == 1
-                    && let NodeView::Lam(dom, body) = self.view().view_node(head)
-                {
+                } else if args.len() == 1 && self.view().packed(head).kind() == PackedKind::Lam {
+                    let (dom, body) = self.view().packed(head).binary();
                     // Direct checking of a single beta-redex `(fun x : dom => body) arg`:
                     // checks `dom`, checks `body` under fresh `x : dom`, and checks `arg : dom`.
                     // When the inferred body type `bt` is closed, it cannot mention `x`, so
@@ -4593,8 +4664,9 @@ impl<'a> Engine<'a> {
                         {
                             let mut function = e;
                             for _ in 0..args.len() - position - 1 {
-                                if let NodeView::App(f, _) = self.view().view_node(function) {
-                                    function = f;
+                                let fp = self.view().packed(function);
+                                if fp.kind() == PackedKind::App {
+                                    function = fp.binary().0;
                                 }
                             }
                             return Err(self.diagnostic(DiagnosticKind::FunExpected {
@@ -4617,7 +4689,8 @@ impl<'a> Engine<'a> {
                 }
                 self.ty_value(t)
             }
-            NodeView::Lam(dom, body) => {
+            PackedKind::Lam => {
+                let (dom, body) = p.binary();
                 if check {
                     let dt = self.infer(true, env, dom)?;
                     self.source_sort_level(dt, env, dom)?;
@@ -4632,7 +4705,8 @@ impl<'a> Engine<'a> {
                 }
                 Ok(self.push(Val::LamType(dv, env, body)))
             }
-            NodeView::Pi(dom, body) => {
+            PackedKind::Pi => {
+                let (dom, body) = p.binary();
                 let dt = self.infer(check, env, dom)?;
                 let l1 = self.source_sort_level(dt, env, dom)?;
                 let dv = self.eval(env, dom)?;
@@ -4645,7 +4719,9 @@ impl<'a> Engine<'a> {
                 let l = self.s.u.imax(l1, l2);
                 Ok(self.sort(l))
             }
-            NodeView::Let(ty, value, body) => {
+            PackedKind::Let => {
+                let ty = p.unary();
+                let [value, body] = self.view().extra(p.extra_index());
                 if check {
                     let tt = self.infer(true, env, ty)?;
                     self.source_sort_level(tt, env, ty)?;
@@ -4663,7 +4739,9 @@ impl<'a> Engine<'a> {
                 let inner = self.extend(env, v);
                 self.infer(check, inner, body)
             }
-            NodeView::Proj(n, i, s) => {
+            PackedKind::Proj => {
+                let s = p.unary();
+                let [n, i] = self.view().extra(p.extra_index());
                 let st = self.infer(check, env, s)?;
                 let sv = self.eval(env, s)?;
                 match self.projection_type(sv, st, n, i, check) {
@@ -5303,10 +5381,12 @@ impl<'a> Engine<'a> {
             return 0;
         }
         let (mut body, mut arity) = (value, 0);
-        while arity < 64
-            && let NodeView::Lam(_, b) = self.view().view_node(body)
-        {
-            body = b;
+        while arity < 64 {
+            let p = self.view().packed(body);
+            if p.kind() != PackedKind::Lam {
+                break;
+            }
+            body = p.binary().1;
             arity += 1;
         }
         let used = self.view().mask(body);
@@ -5315,9 +5395,11 @@ impl<'a> Engine<'a> {
         }
         let (mut ty, mut absent) = (d.ty, 0);
         for i in 0..arity {
-            let NodeView::Pi(_, rest) = self.view().view_node(ty) else {
+            let p = self.view().packed(ty);
+            if p.kind() != PackedKind::Pi {
                 break;
-            };
+            }
+            let rest = p.binary().1;
             if used >> (arity - 1 - i) & 1 == 0 && self.view().mask(rest) & 1 == 0 {
                 absent |= 1 << i;
             }
@@ -5624,7 +5706,12 @@ impl<'a> Engine<'a> {
     fn check_telescope_inner(&mut self, mut e: Expr, saved_d: u32) -> Result<Level> {
         let mut env = ROOT;
         let mut sorts = SmallVec::<[Level; 8]>::new();
-        while let NodeView::Pi(dom, body) = self.view().view_node(e) {
+        loop {
+            let p = self.view().packed(e);
+            if p.kind() != PackedKind::Pi {
+                break;
+            }
+            let (dom, body) = p.binary();
             if self.depth + (self.d - saved_d) >= self.depth_limit {
                 return Err(Error::Unsupported(crate::error::Diagnostic::resource(
                     KernelException::DeepRecursion,
@@ -5650,14 +5737,15 @@ impl<'a> Engine<'a> {
     }
 
     fn check_telescope(&mut self, ty: Expr) -> Result<Level> {
-        if !matches!(self.view().view_node(ty), NodeView::Pi(..)) || self.view().has_free(ty) {
+        let (kind, meta) = {
+            let p = self.view().packed(ty);
+            (p.kind(), p.meta())
+        };
+        if kind != PackedKind::Pi || meta.has_free() {
             let tt = self.infer(true, ROOT, ty)?;
             return self.sort_level(tt);
         }
-        let scope = if !self.unsafe_
-            && self.view().meta(ty).short_bound() == 0
-            && !self.view().polymorphic(ty)
-        {
+        let scope = if !self.unsafe_ && meta.short_bound() == 0 && !meta.polymorphic() {
             ANY_SCOPE
         } else {
             self.scope
@@ -5693,10 +5781,9 @@ impl<'a> Engine<'a> {
     }
 
     fn check_value(&mut self, value: Expr, ty: Expr) -> Result<bool> {
-        if !matches!(
-            (self.view().view_node(value), self.view().view_node(ty)),
-            (NodeView::Lam(..), NodeView::Pi(..))
-        ) {
+        if self.view().packed(value).kind() != PackedKind::Lam
+            || self.view().packed(ty).kind() != PackedKind::Pi
+        {
             let vt = self.infer(true, ROOT, value)?;
             let tv = self.eval(ROOT, ty)?;
             return self.conv_types(vt, tv);
@@ -5708,9 +5795,17 @@ impl<'a> Engine<'a> {
         let mut all_same = true;
         let mut doms = SmallVec::<[(V, EnvId, Expr); 8]>::new();
         let res = (|| -> Result<bool> {
-            while let (NodeView::Lam(a, body), NodeView::Pi(b, tb)) =
-                (self.view().view_node(v), self.view().view_node(t))
-            {
+            loop {
+                let (a, body, b, tb) = {
+                    let pv = self.view().packed(v);
+                    let pt = self.view().packed(t);
+                    if pv.kind() != PackedKind::Lam || pt.kind() != PackedKind::Pi {
+                        break;
+                    }
+                    let (a, body) = pv.binary();
+                    let (b, tb) = pt.binary();
+                    (a, body, b, tb)
+                };
                 if self.depth + (self.d - saved_d) >= self.depth_limit {
                     return Err(Error::Unsupported(crate::error::Diagnostic::resource(
                         KernelException::DeepRecursion,
@@ -5819,7 +5914,6 @@ mod tests {
         Engine::new(
             Terms::new(),
             None,
-            None,
             environment,
             &crate::synthetic::Context::LIVE,
             Store::default(),
@@ -5889,7 +5983,7 @@ mod tests {
         let literal = input.t.app(s, literal);
         input.declare(Declaration::Definition { signature: signature(two, nt), value: literal, hints: crate::env::Hints::Regular(1), safety: Safety::Safe }).unwrap();
         input.flush().unwrap();
-        let mut en = Engine::new(std::mem::take(&mut input.t), None, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(std::mem::take(&mut input.t), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let unfolded = en.named(two, &[]);
         let value = en.eval(ROOT, literal).ok().unwrap();
         en.budget = crate::limits::Budget::from(crate::limits::Limits::spent());
@@ -5905,7 +5999,7 @@ mod tests {
         let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
         input.read(include_bytes!("../tests/nat-init-4.35.0.ndjson").as_slice(), None).unwrap();
         let mut engine = Engine::new(
-            std::mem::take(&mut input.t), None, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+            std::mem::take(&mut input.t), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
         );
         let zero = engine.nat(BigUint::zero());
         for (name, expected) in [("Nat.gcd", 0u32), ("Nat.pow", 1u32)] {
@@ -5982,7 +6076,7 @@ mod tests {
         let literal = t.node(Node::Str(Arc::new(String::new())));
         let rec_expr = t.constant(rec, &[]);
         let call = t.app(rec_expr, literal);
-        let mut en = Engine::new(t, None, None, env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(t, None, env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let call = en.eval_term(call).unwrap();
         let Val::Neutral(Head::Const(_, ls, _), sp) = en.view().val(call) else { unreachable!() };
         en.iota(rec, ls, sp).ok().expect("iota verdict").is_none()
@@ -6023,7 +6117,7 @@ mod tests {
         let seven = terms.node(Node::Nat(BigUint::from(7u32).into()));
         let body = terms.node(Node::Lam(ty, seven));
         let function = terms.node(Node::Lam(ty, body));
-        let mut en = Engine::new(terms, None, None, &environment, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(terms, None, &environment, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let fallback = en.eval(ROOT, function).ok().unwrap();
         en.s.unfolded.insert((add, List(0)), fallback);
         let plus = en.push(Val::Neutral(Head::Const(add, List(0), Class::Definition), 0));
@@ -6060,7 +6154,7 @@ mod tests {
     #[test]
     fn nested_type_comparison_aborts_an_exhausted_argument_probe() {
         let env = Environment::new();
-        let mut en = Engine::new(Terms::new(), None, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(Terms::new(), None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let prop = en.sort(0);
         let one = en.s.u.succ(0);
         let type_ = en.sort(one);
@@ -6083,7 +6177,6 @@ mod tests {
         let environment = Environment::new();
         let mut engine = Engine::new(
             Terms::new(),
-            None,
             None,
             &environment,
             &crate::synthetic::Context::LIVE,
@@ -6127,8 +6220,7 @@ mod tests {
         let frozen = fork.frozen();
         let mut engine = Engine::new(
             fork,
-            Some(frozen.nodes()),
-            Some(frozen.meta()),
+            Some(&frozen),
             &environment,
             &crate::synthetic::Context::LIVE,
             Store::default(),
@@ -6137,8 +6229,7 @@ mod tests {
             false,
         );
         let lengths = (
-            engine.t.nodes.len(),
-            engine.t.meta.len(),
+            engine.t.node_len(),
             engine.t.u.levels.len(),
         );
         let failure = engine
@@ -6149,8 +6240,7 @@ mod tests {
         assert_eq!(
             lengths,
             (
-                engine.t.nodes.len(),
-                engine.t.meta.len(),
+                engine.t.node_len(),
                 engine.t.u.levels.len()
             ),
             "the failed checking operation does not allocate diagnostic syntax"
@@ -6177,7 +6267,6 @@ mod tests {
         let mut engine = Engine::new(
             Terms::new(),
             None,
-            None,
             &environment,
             &crate::synthetic::Context::LIVE,
             Store::default(),
@@ -6187,8 +6276,7 @@ mod tests {
         );
         let prop = engine.sort(0);
         let lengths = (
-            engine.t.nodes.len(),
-            engine.t.meta.len(),
+            engine.t.node_len(),
             engine.t.u.levels.len(),
         );
         let failure = engine
@@ -6198,8 +6286,7 @@ mod tests {
         assert_eq!(
             lengths,
             (
-                engine.t.nodes.len(),
-                engine.t.meta.len(),
+                engine.t.node_len(),
                 engine.t.u.levels.len()
             )
         );
@@ -6220,7 +6307,6 @@ mod tests {
         let environment = Environment::new();
         let mut engine = Engine::new(
             Terms::new(),
-            None,
             None,
             &environment,
             &crate::synthetic::Context::LIVE,
@@ -6259,7 +6345,6 @@ mod tests {
         let environment = Environment::new();
         let mut engine = Engine::new(
             Terms::new(),
-            None,
             None,
             &environment,
             &crate::synthetic::Context::LIVE,
@@ -6306,7 +6391,7 @@ mod tests {
     #[test]
     fn diagnostics_read_only_mentioned_environment_cells() {
         let environment = Environment::new();
-        let mut engine = Engine::new(Terms::new(), None, None, &environment, &crate::synthetic::Context::LIVE, Store::default(), Vec::new(), false, false);
+        let mut engine = Engine::new(Terms::new(), None, &environment, &crate::synthetic::Context::LIVE, Store::default(), Vec::new(), false, false);
         let prop = engine.t.node(Node::Sort(0));
         let value = engine.sort(0);
         let env = engine.extend(ROOT, value);
@@ -6337,7 +6422,6 @@ mod tests {
         let environment = Environment::new();
         let mut engine = Engine::new(
             Terms::new(),
-            None,
             None,
             &environment,
             &crate::synthetic::Context::LIVE,
@@ -6383,7 +6467,6 @@ mod tests {
         let mut engine = Engine::new(
             Terms::new(),
             None,
-            None,
             &environment,
             &crate::synthetic::Context::LIVE,
             Store::default(),
@@ -6419,7 +6502,6 @@ mod tests {
         let environment = Environment::new();
         let mut engine = Engine::new(
             Terms::new(),
-            None,
             None,
             &environment,
             &crate::synthetic::Context::LIVE,
@@ -6497,7 +6579,6 @@ mod tests {
         let mut engine = Engine::new(
             Terms::new(),
             None,
-            None,
             &environment,
             &crate::synthetic::Context::LIVE,
             Store::default(),
@@ -6568,7 +6649,6 @@ mod tests {
         let mut engine = Engine::new(
             Terms::new(),
             None,
-            None,
             &environment,
             &crate::synthetic::Context::LIVE,
             Store::default(),
@@ -6611,7 +6691,7 @@ mod tests {
     fn pruned_environment_cache_preserves_support_and_closedness_when_masks_change() {
         let environment = Environment::new();
         let mut engine = Engine::new(
-            Terms::new(), None, None, &environment, &crate::synthetic::Context::LIVE, Store::default(), Vec::new(), false, false,
+            Terms::new(), None, &environment, &crate::synthetic::Context::LIVE, Store::default(), Vec::new(), false, false,
         );
         let one = engine.nat(BigUint::one());
         let two = engine.nat(BigUint::from(2u32));
@@ -6943,7 +7023,7 @@ mod tests {
         let app_130 = t.node(Node::App(b0, b130));
         let app_150 = t.node(Node::App(b0, b150));
         t.freeze();
-        let mut en = Engine::new(t, None, None, &env_map, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(t, None, &env_map, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let mut e = ROOT;
         let mut vals = Vec::new();
         let mut lv = 0;
@@ -7076,7 +7156,7 @@ mod tests {
         let dep_redex = t.node(Node::App(dep_lam, a_const));
         let expected_dep_ty = t.node(Node::App(p_const, a_const));
         t.freeze();
-        let mut en = Engine::new(t, None, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(t, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let t_closed = en.infer(true, ROOT, closed_redex).ok().unwrap();
         let pv = en.eval(ROOT, prop).ok().unwrap();
         assert_eq!(en.conv_types(t_closed, pv).ok(), Some(true));

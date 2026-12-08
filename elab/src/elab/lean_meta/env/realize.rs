@@ -328,6 +328,9 @@ impl Scopes {
     pub(super) fn end_declaration(&mut self) { self.objects.end_declaration(); }
     pub(super) fn active(&self) -> usize { self.active }
     pub(super) fn finish_initializers(&mut self, module: Name) { self.imported.remove(&module.0); }
+    pub(super) fn retain_declared(&mut self, mut keep: impl FnMut(u32) -> bool) {
+        self.declared.retain(|&n, _| keep(n));
+    }
     pub(super) fn end_module(&mut self) {
         self.objects.end_module();
         self.declared.clear();

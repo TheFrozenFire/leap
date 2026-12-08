@@ -6,6 +6,7 @@ pub fn max_free(a: u32, b: u32) -> u32 {
     if a >= b { a } else { b }
 }
 
+#[allow(dead_code)]
 pub fn shape(node: &Node, key: u32) -> crate::scope_store::Shape {
     use crate::scope_store::Shape;
     match node {
