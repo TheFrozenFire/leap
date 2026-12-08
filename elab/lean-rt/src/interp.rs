@@ -2333,9 +2333,9 @@ impl<H: Host> Rt<H> {
             }};
         }
         macro_rules! jump {
-            ($to:expr) => {
+            ($to:expr) => {{
                 pc = $to as usize;
-            };
+            }};
         }
         macro_rules! return_value {
             ($value:expr) => {{
@@ -4338,7 +4338,7 @@ mod tests {
             let subtract = named(&mut rt, "Nat.sub");
             let f = named(&mut rt, "tail_closure_loop");
             ir(&mut rt, "tail_closure_loop", 2, vec![], vec![]);
-            let mut program = Prog { ops: vec![
+            let program = Prog { ops: vec![
                 Op::Case { y: 1, t: 0, len: 1 },
                 Op::Val { x: 2, v: bx(1) as u64 },
                 Op::Bi2 { x: 1, bi: Bi::NatSub, y: 1, z: 2, n: 2, f: subtract },
