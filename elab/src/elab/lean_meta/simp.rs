@@ -649,15 +649,18 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
                 rt.elab().add_set_state(&mut ctx, n);
                 // `Leap.localSimpRecords` omits `SimpUnfold` when `SimpUnfoldThms` is present for the same declaration;
                 // mirror any such local `unfold_thms` key that is actually in Lean's `t.to_unfold()`.
-                let candidates: Vec<(Name, u64)> = rt.elab().m.info().simp_data.get(&n)
-                    .map(|s| {
-                        let names = &rt.elab().m.st_ref().names;
-                        s.unfold_thms.keys().copied()
-                            .filter(|u| !ctx.unfold.contains(u))
-                            .map(|u| (u, names.lean_hash(u)))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let candidates: Vec<(Name, u64)> = {
+                    let m = &rt.elab().m;
+                    let names = &m.st_ref().names;
+                    m.info().simp_data.get(&n)
+                        .map(|s| {
+                            s.unfold_thms.keys().copied()
+                                .filter(|u| !ctx.unfold.contains(u))
+                                .map(|u| (u, names.lean_hash(u)))
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                };
                 if !candidates.is_empty() {
                     let to_unfold = t.to_unfold();
                     for (u, h) in candidates {
