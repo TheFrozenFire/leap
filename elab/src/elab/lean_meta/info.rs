@@ -66,10 +66,6 @@ pub struct Conv {
     /// Cached frozen local declarations keyed by `(old_decl.addr(), target_idx)`: avoids refreezing shared decls
     /// across incremental `LocalContext` snapshots, and keeps both old and frozen addresses alive during `Conv`.
     lean_decls: FxHashMap<(usize, usize), (Obj<lean::LocalDecl>, Obj<lean::FVarId>, Obj<lean::LocalDecl>, bool)>,
-    /// Prefix-sharing cache `(prev_frozen_lctx.addr(), frozen_decl.addr()) -> next_frozen_lctx` turning O(n^2)
-    /// incremental `LocalContext` freezing into O(n) with shared `PersistentHashMap`/`PersistentArray` spines.
-    frozen_lctx_empty: Option<Obj<lean::LocalContext>>,
-    frozen_lctx_step: FxHashMap<(usize, usize), Obj<lean::LocalContext>>,
     /// The engine's metavariables and universe metavariables the conversion's objects mention, which its
     /// metavariable context declares.
     mvars: Vec<u32>,
@@ -167,7 +163,7 @@ impl Conv {
             raw_lctxs: Default::default(), tactic_history: History::default(),
             tactic_contexts: Default::default(), pending_contexts: Vec::new(), last_projection: None,
             tactic_roots: None,
-            stxs: Default::default(), elaborators: Default::default(), lean_levels: Default::default(), lean_exprs: Default::default(), lean_mctxs: Default::default(), lean_lctxs: Default::default(), lean_decls: Default::default(), frozen_lctx_empty: None, frozen_lctx_step: Default::default(),
+            stxs: Default::default(), elaborators: Default::default(), lean_levels: Default::default(), lean_exprs: Default::default(), lean_mctxs: Default::default(), lean_lctxs: Default::default(), lean_decls: Default::default(),
             mvars: Vec::new(), mvars_seen: Default::default(), lmvars: Vec::new(), lmvars_seen: Default::default(),
             holes: Vec::new(), insts: Default::default(),
         }
@@ -1407,16 +1403,9 @@ fn freeze_lctx_in<C: Core>(rt: &mut Rt<H<C>>, l: Ref<'_, lean::LocalContext>) ->
         let r = if all_unchanged {
             l.to_owned()
         } else {
-            let mut out = c.frozen_lctx_empty.get_or_insert_with(super::state::lctx_empty_obj).clone();
+            let mut out = super::state::lctx_empty_obj();
             for (id, decl) in frozen {
-                let step = (out.borrow().addr(), decl.borrow().addr());
-                if let Some(next) = c.frozen_lctx_step.get(&step) {
-                    out = next.clone();
-                } else {
-                    let next = super::state::lctx_add_decl(out, id, decl);
-                    c.frozen_lctx_step.insert(step, next.clone());
-                    out = next;
-                }
+                out = super::state::lctx_add_decl(out, id, decl);
             }
             out
         };
