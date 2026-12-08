@@ -2602,16 +2602,21 @@ impl<H: Host> Rt<H> {
                     let value = self.invoke(g, fp, sl!(a, n))?;
                     wr!(x, value);
                 }
-                Op::RefWrite { x, reference, value, a, f: g } => {
+                Op::RefWrite { x, reference, value, swap, a, f: g } => {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
                         let (r, v) = unsafe { (Ref::from_word(val(fp, reference)), Obj::from_word(val(fp, value))) };
-                        crate::prims::sys::ref_set(self, r, v)?;
-                        wr!(x, bx(0) as u64);
+                        if swap {
+                            let old = crate::prims::sys::swap_ref(self, r, v)?;
+                            wr!(x, old.into_raw() as u64);
+                        } else {
+                            crate::prims::sys::ref_set(self, r, v)?;
+                            wr!(x, bx(0) as u64);
+                        }
                         continue;
                     }
                     #[cfg(feature = "rc-check")]
-                    let _ = (reference, value);
+                    let _ = (reference, value, swap);
                     let value = self.invoke(g, fp, sl!(a, 5))?;
                     wr!(x, value);
                 }
@@ -3410,6 +3415,67 @@ mod tests {
         assert_eq!(equal(&mut rt, &[0, 0, left, left, 0]).unwrap(), 1);
         assert_eq!(equal(&mut rt, &[0, 0, left, right, 0]).unwrap(), 0);
     }
+
+    #[test]
+    fn ref_swap_inline_and_nat_bitwise_builtins() {
+        let mut rt = Rt::new(TestHost);
+        let swap = crate::prims::sys::ref_swap::<TestHost>();
+        rt.prim("ST.Prim.Ref.swap", swap.imp, Own::Typed(swap.sig));
+        let swap_id = named(&mut rt, "ST.Prim.Ref.swap");
+        rt.fns[swap_id as usize].head = Some(DeclHead::new(
+            rt.fns[swap_id as usize].name,
+            (0..5).map(|x| Param {
+                x,
+                borrow: x != 3,
+                ty: if matches!(x, 2 | 3) { Ty::Object } else { Ty::Erased },
+            }).collect(),
+            Ty::Object,
+            None,
+        ).into());
+        let f = ir(&mut rt, "swap_reference", 2, vec![], vec![]);
+        rt.fns[f as usize].head.as_mut().unwrap().params[0].borrow = true;
+        rt.fns[f as usize].head.as_mut().unwrap().params[0].ty = Ty::Object;
+        rt.fns[f as usize].head.as_mut().unwrap().params[1].borrow = false;
+        rt.fns[f as usize].head.as_mut().unwrap().params[1].ty = Ty::Object;
+        rt.fns[f as usize].head.as_mut().unwrap().ret = Ty::Object;
+        let code = Code {
+            params: vec![0, 1],
+            nvars: 3,
+            jps: vec![],
+            body: Block {
+                instrs: vec![Instr::VDecl(
+                    2,
+                    Ty::Object,
+                    Expr::Fap(swap_id, vec![Arg::Erased, Arg::Erased, Arg::Var(0), Arg::Var(1), Arg::Erased]),
+                )],
+                term: Box::new(Term::Ret(Arg::Var(2))),
+            },
+        };
+        let p = Box::leak(Box::new(flatten(f, code, &|g| rt.builtin(g))));
+        assert!(matches!(p.ops[0], Op::RefWrite { swap: true, .. }));
+        rt.fns[f as usize].code = Some(p);
+        rt.entry[f as usize] = Entry::Ir(p);
+
+        let old = Obj::string("old");
+        let next = Obj::string("new");
+        let (old_addr, next_addr) = (old.borrow().addr(), next.borrow().addr());
+        let cell = Obj::new_cell_in(REF, old.clone(), Obj::scalar(0), 0);
+        let got = rt.call_objs(f, vec![cell.clone(), next.clone()]).unwrap();
+        assert_eq!(got.borrow().addr(), old_addr);
+        assert_eq!(cell.borrow().cell_value_addr(), next_addr);
+        drop(got);
+        drop(cell);
+        assert!(old.borrow().is_sole_reference() && next.borrow().is_sole_reference());
+        drop((old, next));
+
+        // Verify scalar Nat bitwise/shiftRight builtins in eval_bi.
+        assert_eq!(eval_bi(Bi::NatLand, [bx(0b1101) as u64, bx(0b1011) as u64]), Some(bx(0b1001) as u64));
+        assert_eq!(eval_bi(Bi::NatLor, [bx(0b1100) as u64, bx(0b0011) as u64]), Some(bx(0b1111) as u64));
+        assert_eq!(eval_bi(Bi::NatXor, [bx(0b1101) as u64, bx(0b1011) as u64]), Some(bx(0b0110) as u64));
+        assert_eq!(eval_bi(Bi::NatShr, [bx(0b10110) as u64, bx(2) as u64]), Some(bx(0b101) as u64));
+        assert_eq!(eval_bi(Bi::NatShr, [bx(12345) as u64, bx(64) as u64]), Some(bx(0) as u64));
+    }
+
 
     #[test]
     fn reference_writes_retain_escaped_values_and_propagate_retention_errors() {
