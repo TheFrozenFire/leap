@@ -7719,7 +7719,7 @@ mod tests {
         let stv = ck.en.eval_term(ind_e).unwrap();
         // Pre-normalize `stv` so `projection_type` reaches `ty_pi(ctor_ty)` with a spent budget.
         let stv = ck.en.whnf(stv).ok().unwrap();
-        ck.en.budget = crate::limits::Budget::new(crate::limits::Limits::spent());
+        ck.en.budget = crate::limits::Budget::from(crate::limits::Limits::spent());
         let err = match ck.en.projection_type(sv, stv, ind, 0, false) {
             Err(Failure::Error(err)) => err,
             Ok(_) => panic!("expected timeout"),
