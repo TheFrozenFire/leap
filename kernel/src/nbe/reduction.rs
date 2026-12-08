@@ -471,14 +471,14 @@ impl Engine<'_> {
     /// New environments cannot hit the evaluation memo's pre-region rows.
     /// A collision forgets a successful evaluation. An exact key remains
     /// necessary for every hit; applications and environments still intern normally.
-    pub(super) fn scoped_eval(&mut self, env: EnvId, expr: Expr) -> Result<V> {
+    pub(super) fn scoped_eval(&mut self, env: EnvId, expr: Expr, p: PackedNode) -> Result<V> {
         let hash = pack(env.0, expr).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let i = (hash >> (64 - WINDOW_BITS)) as usize;
         let entry = self.trial_evals[i];
         if entry.env == env && entry.expr == expr {
             return Ok(entry.value);
         }
-        let value = self.guarded(|en| en.eval_compound(env, expr))?;
+        let value = self.guarded(|en| en.eval_compound(env, p))?;
         self.trial_evals[i] = Evaluation { env, expr, value };
         Ok(value)
     }

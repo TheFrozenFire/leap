@@ -263,6 +263,16 @@ fn head_hash(head: Head) -> u64 {
 }
 
 #[inline]
+fn neu_hash_args(head: Head, args: &[V]) -> u32 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let mut h = head_hash(head) ^ u64::from(args.len() as u32);
+    for &v in args {
+        h = (h.rotate_left(5) ^ u64::from(v.0)).wrapping_mul(K);
+    }
+    (h >> 32) as u32
+}
+
+#[inline]
 fn neu_hash_parts(head: Head, prefix: &[V], extra: &[V]) -> u32 {
     const K: u64 = 0x517c_c1b7_2722_0a95;
     let mut h = head_hash(head) ^ u64::from((prefix.len() + extra.len()) as u32);
@@ -284,7 +294,7 @@ fn neu_hash_of(vals: &[Slot], spines: &[Spine], spine_args: &[V], v: V) -> u32 {
     };
     let s = spines[sp as usize];
     let args = &spine_args[s.start as usize..s.end()];
-    neu_hash_parts(head, args, &[])
+    neu_hash_args(head, args)
 }
 
 #[derive(Clone, Copy)]
@@ -928,6 +938,8 @@ pub(crate) struct Engine<'a> {
     packed: &'a [PackedNode],
     /// The frozen `Let`/`Proj` side payload pairs, indexed directly.
     extra: &'a [[u32; 2]],
+    /// Cached per-declaration metadata from `env.checking_cache()`, indexed directly.
+    decl_meta: &'a [DeclMeta],
     #[cfg(debug_assertions)]
     frozen_len: usize,
     pub env: &'a Environment,
@@ -991,6 +1003,7 @@ struct View<'v, 'a: 'v> {
     s: &'v Store,
     packed: &'a [PackedNode],
     extra: &'a [[u32; 2]],
+    decl_meta: &'a [DeclMeta],
     env: &'a Environment,
     context: &'a crate::synthetic::Context,
     known: &'v Known,
@@ -1060,8 +1073,8 @@ impl<'v, 'a> View<'v, 'a> {
 
     #[inline(always)]
     fn class(self, n: Name) -> Class {
-        if let Some(meta) = self.env.checking_cache().and_then(|c| c.decl_meta.as_deref()) {
-            return match meta.get(n as usize).map_or(0, |m| m.class) {
+        if !self.decl_meta.is_empty() {
+            return match self.decl_meta.get(n as usize).map_or(0, |m| m.class) {
                 1 => Class::Definition,
                 2 => Class::Recursor,
                 3 => Class::Constructor,
@@ -1280,19 +1293,19 @@ impl<'v, 'a> View<'v, 'a> {
         mut n: usize,
         buf: &'b mut [Expr; SPINE],
         spill: &'b mut Vec<Expr>,
-    ) -> (Expr, &'b [Expr]) {
+    ) -> (Expr, PackedNode, &'b [Expr]) {
         loop {
-            let p = self.packed(e);
+            let p = *self.packed(e);
             if p.kind() != PackedKind::App {
-                return (e, &buf[..n]);
+                return (e, p, &buf[..n]);
             }
             let (f, a) = p.binary();
             if n == SPINE {
                 spill.extend_from_slice(buf);
                 loop {
-                    let p = self.packed(e);
+                    let p = *self.packed(e);
                     if p.kind() != PackedKind::App {
-                        return (e, spill);
+                        return (e, p, spill);
                     }
                     let (f, a) = p.binary();
                     spill.push(a);
@@ -1423,8 +1436,8 @@ impl<'v, 'a> View<'v, 'a> {
 
     #[inline(always)]
     fn nonrec_structure(self, n: Name) -> bool {
-        if let Some(meta) = self.env.checking_cache().and_then(|c| c.decl_meta.as_deref()) {
-            return meta.get(n as usize).is_some_and(|m| m.flags & 2 != 0);
+        if !self.decl_meta.is_empty() {
+            return self.decl_meta.get(n as usize).is_some_and(|m| m.flags & 2 != 0);
         }
         matches!(&self.env.decls().get(&n).map(|d| &d.kind),
             Some(Kind::Inductive { indices: 0, ctors, recursive: false, .. }) if ctors.len() == 1)
@@ -1435,8 +1448,8 @@ impl<'v, 'a> View<'v, 'a> {
         let Val::Neutral(Head::Const(n, _, Class::Definition), _) = self.val(v) else {
             return (0, 0);
         };
-        if let Some(meta) = self.env.checking_cache().and_then(|c| c.decl_meta.as_deref()) {
-            let m = meta[n as usize];
+        if !self.decl_meta.is_empty() {
+            let m = self.decl_meta[n as usize];
             return ((m.flags >> 2) & 3, m.height);
         }
         match self.env.decls().get(&n).map(|d| &d.kind) {
@@ -1528,6 +1541,10 @@ impl<'a> Engine<'a> {
             frozen_len: frozen.map_or(usize::MAX, |f| f.packed().len()),
             packed: frozen.map_or(&[], |f| f.packed().contiguous()),
             extra: frozen.map_or(&[], |f| f.extra().contiguous()),
+            decl_meta: env
+                .checking_cache()
+                .and_then(|c| c.decl_meta.as_deref())
+                .unwrap_or(&[]),
             t,
             env,
             context,
@@ -1620,6 +1637,7 @@ impl<'a> Engine<'a> {
             s: &self.s,
             packed: self.packed,
             extra: self.extra,
+            decl_meta: self.decl_meta,
             env: self.env,
             context: self.context,
             known: &self.known,
@@ -1757,7 +1775,52 @@ impl<'a> Engine<'a> {
         self.constant(n, l)
     }
 
+    fn neutral_apply_head(&mut self, head: Head, args: &[V]) -> V {
+        let total = args.len();
+        let hash = neu_hash_args(head, args);
+        let vals = &self.s.vals;
+        let spines = &self.s.spines;
+        let spine_args = &self.s.spine_args;
+        let slot = match self.s.neus.probe(
+            hash,
+            |id| {
+                let Val::Neutral(h, sp) = vals[id.0 as usize].val else {
+                    return false;
+                };
+                if h != head {
+                    return false;
+                }
+                if total == 0 {
+                    return sp == 0;
+                }
+                let s = spines[sp as usize];
+                s.len as usize == total && &spine_args[s.start as usize..s.end()] == args
+            },
+            |id| neu_hash_of(vals, spines, spine_args, id),
+        ) {
+            Probe::Found(v) => return v,
+            Probe::Vacant(slot) => slot,
+        };
+        let sp = if total == 0 {
+            0
+        } else {
+            let start = id(self.s.spine_args.len());
+            let len = id(total);
+            assert!(start.checked_add(len).is_some(), "spine argument store exhausted");
+            self.s.spine_args.extend_from_slice(args);
+            let sp = id(self.s.spines.len());
+            self.s.spines.push(Spine { start, len });
+            sp
+        };
+        let v = self.push(Val::Neutral(head, sp));
+        self.s.neus.insert_at(slot, hash, v);
+        v
+    }
+
     fn neutral_apply_slice(&mut self, head: Head, prefix_sp: u32, extra: &[V]) -> V {
+        if prefix_sp == 0 {
+            return self.neutral_apply_head(head, extra);
+        }
         let ps = self.s.spines[prefix_sp as usize];
         let pstart = ps.start as usize;
         let plen = ps.len as usize;
@@ -1815,7 +1878,7 @@ impl<'a> Engine<'a> {
 
     #[inline(always)]
     fn neutral_proj(&mut self, s: V, n: Name, i: u32) -> V {
-        self.neutral_apply_slice(Head::Proj(n, i, s), 0, &[])
+        self.neutral_apply_head(Head::Proj(n, i, s), &[])
     }
 
     /// The value at the head of a spine.
@@ -2450,21 +2513,20 @@ impl<'a> Engine<'a> {
 
     #[inline(always)]
     fn eval(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        let p = self.view().packed(e);
+        let p = *self.view().packed(e);
         match p.kind() {
             PackedKind::Bound => self.view().lookup(env, p.unary()),
             PackedKind::App
             | PackedKind::Lam
             | PackedKind::Pi
             | PackedKind::Let
-            | PackedKind::Proj => self.eval_memo(env, e),
-            _ => self.eval_leaf(env, e),
+            | PackedKind::Proj => self.eval_memo(env, e, p),
+            _ => self.eval_leaf(env, e, p),
         }
     }
 
     #[inline(never)]
-    fn eval_leaf(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        let p = self.view().packed(e);
+    fn eval_leaf(&mut self, env: EnvId, e: Expr, p: PackedNode) -> Result<V> {
         match p.kind() {
             PackedKind::Free => {
                 let i = p.unary();
@@ -2570,31 +2632,31 @@ impl<'a> Engine<'a> {
     /// Evaluate a compound term, memoized under the environment of just the
     /// variables it mentions.
     #[inline(never)]
-    fn eval_memo(&mut self, env: EnvId, e: Expr) -> Result<V> {
+    fn eval_memo(&mut self, env: EnvId, e: Expr, p: PackedNode) -> Result<V> {
         #[cfg(debug_assertions)]
         debug_assert!((e as usize) < self.frozen_len);
-        let meta = self.view().packed(e).meta();
+        let meta = p.meta();
         if meta.has_free() {
             if meta.short_bound() != 0 {
-                return self.guarded(|en| en.eval_compound(env, e));
+                return self.guarded(|en| en.eval_compound(env, p));
             }
             let root = self.view().root_of(env);
             let key = pack(root.0, e);
             if let Some(v) = self.local_eval.get(key) {
                 return Ok(v);
             }
-            let v = self.guarded(|en| en.eval_compound(root, e))?;
+            let v = self.guarded(|en| en.eval_compound(root, p))?;
             self.local_eval.insert(key, v);
             return Ok(v);
         }
         let key = self.fast_key_env_inline(env, e, meta)?;
         if key.0 >= self.first_trial_env {
-            return self.scoped_eval(key, e);
+            return self.scoped_eval(key, e, p);
         }
         if let Some(v) = self.s.eval.get(pack(key.0, e)) {
             return Ok(v);
         }
-        let v = self.guarded(|en| en.eval_compound(key, e))?;
+        let v = self.guarded(|en| en.eval_compound(key, p))?;
         self.s.eval.insert(pack(key.0, e), v);
         Ok(v)
     }
@@ -2652,8 +2714,7 @@ impl<'a> Engine<'a> {
         Ok(v)
     }
 
-    fn eval_compound(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        let p = self.view().packed(e);
+    fn eval_compound(&mut self, env: EnvId, p: PackedNode) -> Result<V> {
         match p.kind() {
             PackedKind::App => {
                 let (f, a) = p.binary();
@@ -2701,36 +2762,62 @@ impl<'a> Engine<'a> {
         }
     }
 
+    #[inline(always)]
+    fn eval_const_head(&mut self, env: EnvId, head: Expr, hp: PackedNode) -> Head {
+        let (n, empty) = (hp.unary(), hp.const_empty_levels());
+        let levels = if empty {
+            List(0)
+        } else {
+            let s = self.s.envs[env.0 as usize].subst;
+            if s == NONE {
+                self.const_levels(head)
+            } else {
+                let key = pack(s, head);
+                if let Some(l) = self.s.const_subst_lists.get(key) {
+                    l
+                } else {
+                    let base = self.const_levels(head);
+                    let l = self.subst_list(env, base);
+                    if (head as usize) < self.t.base_node_len() {
+                        self.s.const_subst_lists.insert(key, l);
+                    }
+                    l
+                }
+            }
+        };
+        Head::Const(n, levels, self.view().class(n))
+    }
+
     #[inline]
     fn eval_app(&mut self, env: EnvId, first_f: Expr, first_a: Expr) -> Result<V> {
+        let fp = *self.view().packed(first_f);
+        if fp.kind() != PackedKind::App {
+            if fp.kind() == PackedKind::Const {
+                let h = self.eval_const_head(env, first_f, fp);
+                let a = self.eval(env, first_a)?;
+                if let Head::Const(n, _, Class::Constructor) = h
+                    && Some(n) == self.known.nat_succ
+                    && let Some(num) = self.view().nat_value(a)
+                {
+                    let next = num + BigUint::one();
+                    return Ok(self.nat(next));
+                }
+                return Ok(self.neutral_apply_head(h, &[a]));
+            }
+            let f = self.eval(env, first_f)?;
+            let a = self.eval(env, first_a)?;
+            return self.apply(f, a);
+        }
         let (mut buf, mut spill) = ([0; SPINE], Vec::new());
         buf[0] = first_a;
-        let (head, args) = self.view().peel_apps_from(first_f, 1, &mut buf, &mut spill);
-        let hp = self.view().packed(head);
+        let (f2, a2) = fp.binary();
+        buf[1] = a2;
+        let (head, hp, args) = self.view().peel_apps_from(f2, 2, &mut buf, &mut spill);
         if hp.kind() == PackedKind::Const {
-            let (n, empty) = (hp.unary(), hp.const_empty_levels());
-            let levels = if empty {
-                List(0)
-            } else {
-                let s = self.s.envs[env.0 as usize].subst;
-                if s == NONE {
-                    self.const_levels(head)
-                } else {
-                    let key = pack(s, head);
-                    if let Some(l) = self.s.const_subst_lists.get(key) {
-                        l
-                    } else {
-                        let base = self.const_levels(head);
-                        let l = self.subst_list(env, base);
-                        if (head as usize) < self.t.base_node_len() {
-                            self.s.const_subst_lists.insert(key, l);
-                        }
-                        l
-                    }
-                }
+            let h = self.eval_const_head(env, head, hp);
+            let Head::Const(n, _, class) = h else {
+                unreachable!()
             };
-            let class = self.view().class(n);
-            let h = Head::Const(n, levels, class);
             let mut i = args.len();
             if class == Class::Constructor && Some(n) == self.known.nat_succ && i > 0 {
                 i -= 1;
@@ -2751,7 +2838,17 @@ impl<'a> Engine<'a> {
                     i -= 1;
                     vals.push(self.eval(env, args[i])?);
                 }
-                return Ok(self.neutral_apply_slice(h, 0, &vals));
+                return Ok(self.neutral_apply_head(h, &vals));
+            }
+            if i <= 4 {
+                let mut vals = [UNUSED; 4];
+                let mut k = 0;
+                while i > 0 {
+                    i -= 1;
+                    vals[k] = self.eval(env, args[i])?;
+                    k += 1;
+                }
+                return Ok(self.neutral_apply_head(h, &vals[..k]));
             }
             if i <= SPINE {
                 let mut vals = [UNUSED; SPINE];
@@ -2761,14 +2858,14 @@ impl<'a> Engine<'a> {
                     vals[k] = self.eval(env, args[i])?;
                     k += 1;
                 }
-                return Ok(self.neutral_apply_slice(h, 0, &vals[..k]));
+                return Ok(self.neutral_apply_head(h, &vals[..k]));
             }
             let mut vals = Vec::with_capacity(i);
             while i > 0 {
                 i -= 1;
                 vals.push(self.eval(env, args[i])?);
             }
-            return Ok(self.neutral_apply_slice(h, 0, &vals));
+            return Ok(self.neutral_apply_head(h, &vals));
         }
         let mut f = self.eval(env, head)?;
         // The arguments are last to first.
@@ -2801,7 +2898,17 @@ impl<'a> Engine<'a> {
                             i -= 1;
                             vals.push(self.eval(env, args[i])?);
                         }
-                        return Ok(self.neutral_apply_slice(h, 0, &vals));
+                        return Ok(self.neutral_apply_head(h, &vals));
+                    }
+                    if i <= 4 {
+                        let mut vals = [UNUSED; 4];
+                        let mut k = 0;
+                        while i > 0 {
+                            i -= 1;
+                            vals[k] = self.eval(env, args[i])?;
+                            k += 1;
+                        }
+                        return Ok(self.neutral_apply_slice(h, sp, &vals[..k]));
                     }
                     if i <= SPINE {
                         let mut vals = [UNUSED; SPINE];
@@ -4529,6 +4636,7 @@ impl<'a> Engine<'a> {
             }
             PackedKind::Str => self.string_type(),
             _ => {
+                let p = *p;
                 let meta = p.meta();
                 self.heartbeat()?;
                 let cacheable = !meta.has_free();
@@ -4539,7 +4647,7 @@ impl<'a> Engine<'a> {
                     if let Some(t) = self.local_infer.get(key) {
                         return Ok(t);
                     }
-                    let t = self.guarded(|en| en.infer_compound(true, root, e))?;
+                    let t = self.guarded(|en| en.infer_compound(true, root, e, p))?;
                     self.local_infer.insert(key, t);
                     return Ok(t);
                 }
@@ -4553,7 +4661,7 @@ impl<'a> Engine<'a> {
                     self.scope
                 };
                 if !cacheable {
-                    return self.guarded(|en| en.infer_compound(check, env, e));
+                    return self.guarded(|en| en.infer_compound(check, env, e, p));
                 }
                 let key = self.fast_key_env_inline(env, e, meta)?;
                 if let Some((t, s)) = self.s.infer.get(pack(key.0, e))
@@ -4561,21 +4669,20 @@ impl<'a> Engine<'a> {
                 {
                     return Ok(t);
                 }
-                let t = self.guarded(|en| en.infer_compound(check, key, e))?;
+                let t = self.guarded(|en| en.infer_compound(check, key, e, p))?;
                 self.s.infer.insert(pack(key.0, e), (t, scope));
                 Ok(t)
             }
         }
     }
 
-    fn infer_compound(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
-        let p = self.view().packed(e);
+    fn infer_compound(&mut self, check: bool, env: EnvId, e: Expr, p: PackedNode) -> Result<V> {
         match p.kind() {
             PackedKind::App => {
                 let (first_f, first_a) = p.binary();
                 let (mut buf, mut spill) = ([0; SPINE], Vec::new());
                 buf[0] = first_a;
-                let (mut head, mut args) =
+                let (mut head, mut hp, mut args) =
                     self.view().peel_apps_from(first_f, 1, &mut buf, &mut spill);
                 // Lean's type checker descends through the function of each application. The
                 // engine peels that spine iteratively, so charge its depth before checking it.
@@ -4589,7 +4696,6 @@ impl<'a> Engine<'a> {
                 let mut args_len = args.len();
                 if !check {
                     while args_len > 0 {
-                        let hp = self.view().packed(head);
                         if hp.kind() != PackedKind::Lam {
                             break;
                         }
@@ -4603,14 +4709,15 @@ impl<'a> Engine<'a> {
                         };
                         head_env = self.extend(head_env, av);
                         head = body;
+                        hp = *self.view().packed(head);
                         args_len -= 1;
                     }
                     args = &args[..args_len];
                     if args.is_empty() {
                         return self.infer(false, head_env, head);
                     }
-                } else if args.len() == 1 && self.view().packed(head).kind() == PackedKind::Lam {
-                    let (dom, body) = self.view().packed(head).binary();
+                } else if args.len() == 1 && hp.kind() == PackedKind::Lam {
+                    let (dom, body) = hp.binary();
                     // Direct checking of a single beta-redex `(fun x : dom => body) arg`:
                     // checks `dom`, checks `body` under fresh `x : dom`, and checks `arg : dom`.
                     // When the inferred body type `bt` is closed, it cannot mention `x`, so
