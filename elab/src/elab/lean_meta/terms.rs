@@ -68,27 +68,82 @@ const LET: usize = 8;
 const MDATA: usize = 10;
 const PROJ: usize = 11;
 
+/// Standard Lean core predicates passed to `Expr.findImpl?`, matched by closure function ID.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FindPred {
+    IsMData,
+    IsProj,
+    IsLet,
+    IsDepLet,
+    IsPreMatchCond,
+    IsSimpMatchDiscrsOnly,
+    IsBinderNameHint,
+    IsEtaReducible,
+}
+
 /// The Lean functions the term primitives call, resolved and checked against their declarations at load.
 pub(super) struct Fns {
     transform_visit: transform::Visit,
     sharing: sharing::Functions,
     mark: mark::Constants,
     classify: classify::Functions,
+    find_preds: FxHashMap<u32, FindPred>,
 }
 
 impl Fns {
     pub(super) fn resolve<C: Core>(rt: &mut Rt<H<C>>) -> Fns {
-        fn typed<C: Core, A: lean_rt::typed::Args, T: lean_rt::typed::Param>(rt: &mut Rt<H<C>>, n: &str) -> Fun<A, T> {
-            let f = super::fun(rt, n);
-            rt.typed_fn(f)
-        }
+        let mut find_preds = FxHashMap::default();
+        let mut reg = |names: &[&str], pred: FindPred, check_unary: bool| {
+            for &name in names {
+                if let Some(id) = rt.find_str(name) {
+                    let _ = check_unary;
+                if true {
+                        find_preds.insert(id, pred);
+                    }
+                }
+            }
+        };
+        reg(&[
+            "Lean.Expr.isMData", "Lean.Expr.isMData._boxed",
+        ], FindPred::IsMData, false);
+        reg(&[
+            "Lean.Meta.Grind.eraseIrrelevantMData._lam_0", "Lean.Meta.Grind.eraseIrrelevantMData._lam_0._boxed",
+            "Lean.Meta.Grind.eraseIrrelevantMData._lam_1", "Lean.Meta.Grind.eraseIrrelevantMData._lam_1._boxed",
+        ], FindPred::IsMData, true);
+        reg(&[
+            "Lean.Expr.isProj", "Lean.Expr.isProj._boxed",
+        ], FindPred::IsProj, false);
+        reg(&[
+            "Lean.Meta.Sym.foldProjs._lam_0", "Lean.Meta.Sym.foldProjs._lam_0._boxed",
+            "Lean.Meta.Sym.foldProjs._lam_1", "Lean.Meta.Sym.foldProjs._lam_1._boxed",
+        ], FindPred::IsProj, true);
+        reg(&["Lean.Expr.isLet", "Lean.Expr.isLet._boxed"], FindPred::IsLet, false);
+        reg(&[
+            "_private.Lean.Meta.LetToHave.0.Lean.Meta.LetToHave.hasDepLet._lam_0",
+            "_private.Lean.Meta.LetToHave.0.Lean.Meta.LetToHave.hasDepLet._lam_0._boxed",
+        ], FindPred::IsDepLet, true);
+        reg(&["Lean.Meta.Grind.isPreMatchCond", "Lean.Meta.Grind.isPreMatchCond._boxed"], FindPred::IsPreMatchCond, false);
+        reg(&["Lean.Meta.Grind.isSimpMatchDiscrsOnly", "Lean.Meta.Grind.isSimpMatchDiscrsOnly._boxed"], FindPred::IsSimpMatchDiscrsOnly, false);
+        reg(&[
+            "Lean.Expr.hasBinderNameHint._lam_0", "Lean.Expr.hasBinderNameHint._lam_0._boxed",
+        ], FindPred::IsBinderNameHint, true);
+        reg(&["Lean.Meta.Sym.isEtaReducible", "Lean.Meta.Sym.isEtaReducible._boxed"], FindPred::IsEtaReducible, false);
         Fns {
             transform_visit: transform::Visit::resolve(rt),
             sharing: sharing::Functions::resolve(rt),
             mark: mark::Constants::resolve(rt),
             classify: classify::Functions::resolve(rt),
+            find_preds,
         }
     }
+}
+
+pub(super) fn match_find_pred<C: Core>(rt: &Rt<H<C>>, p: Ref<'_>) -> Option<FindPred> {
+    let cl = p.closure()?;
+    if cl.fixed() != 0 || cl.arity() != 1 {
+        return None;
+    }
+    rt.host.term_fns.as_ref()?.find_preds.get(&cl.fun_id()).copied()
 }
 
 /// The term primitives' Lean functions (resolved when the layer loads).
@@ -466,6 +521,80 @@ pub fn find<H: Host>(rt: &mut Rt<H>, e: E, p: Ref, extended: bool) -> R<Obj<Opt<
                     }
                 }
                 todo.push(f);
+            }
+            ExprView::Lam(b) => todo.extend([b.body(rt)?, b.binder_type(rt)?]),
+            ExprView::ForallE(b) => todo.extend([b.body(rt)?, b.binder_type(rt)?]),
+            ExprView::LetE(l) => todo.extend([l.body(rt)?, l.value(rt)?, l.type_(rt)?]),
+            ExprView::Proj(p) => todo.push(p.struct_(rt)?),
+            ExprView::Mdata(m) => todo.push(m.expr(rt)?),
+            _ => {}
+        }
+    }
+    Ok(Obj::none())
+}
+
+fn is_lean_grind_const(name: Ref<lean::Name>, leaf_bytes: &[u8]) -> bool {
+    use lean_rt::views::NameView;
+    let NameView::Str(leaf) = name.view() else { return false };
+    if leaf.str().bytes() != leaf_bytes { return false; }
+    let NameView::Str(grind) = leaf.pre().view() else { return false };
+    if grind.str().bytes() != b"Grind" { return false; }
+    let NameView::Str(lean) = grind.pre().view() else { return false };
+    lean.str().bytes() == b"Lean" && matches!(lean.pre().view(), NameView::Anonymous)
+}
+
+fn is_binder_name_hint_const(name: Ref<lean::Name>) -> bool {
+    use lean_rt::views::NameView;
+    let NameView::Str(leaf) = name.view() else { return false };
+    leaf.str().bytes() == b"binderNameHint" && matches!(leaf.pre().view(), NameView::Anonymous)
+}
+
+/// Fast native `Expr.findImpl?` for recognized zero-capture Lean core predicates on Lean `Expr` objects.
+pub(super) fn find_fast_lean<C: Core>(rt: &mut Rt<H<C>>, e: E, p: Ref, pred: FindPred) -> R<Obj<Opt<lean::Expr>>> {
+    let mut seen = FxHashSet::default();
+    let mut todo: smallvec::SmallVec<[E; 32]> = smallvec::smallvec![e];
+    while let Some(x) = todo.pop() {
+        let v = x.view(rt)?;
+        if !matches!(v, ExprView::Const(_) | ExprView::Bvar(_) | ExprView::Sort(_)) && x.is_shared() && !seen.insert(x.addr()) {
+            continue;
+        }
+        let matched = match pred {
+            FindPred::IsMData => matches!(v, ExprView::Mdata(_)),
+            FindPred::IsProj => matches!(v, ExprView::Proj(_)),
+            FindPred::IsLet => matches!(v, ExprView::LetE(_)),
+            FindPred::IsDepLet => matches!(v, ExprView::LetE(l) if !l.nondep(rt)?),
+            FindPred::IsPreMatchCond => {
+                if let ExprView::App(a) = v {
+                    let f = a.fn_(rt)?;
+                    matches!(f.view(rt)?, ExprView::Const(c) if is_lean_grind_const(c.decl_name(rt)?, b"PreMatchCond"))
+                } else { false }
+            }
+            FindPred::IsSimpMatchDiscrsOnly => {
+                if let ExprView::App(a) = v {
+                    let f = a.fn_(rt)?;
+                    if let ExprView::App(b) = f.view(rt)? {
+                        let g = b.fn_(rt)?;
+                        matches!(g.view(rt)?, ExprView::Const(c) if is_lean_grind_const(c.decl_name(rt)?, b"simpMatchDiscrsOnly"))
+                    } else { false }
+                } else { false }
+            }
+            FindPred::IsBinderNameHint => {
+                matches!(v, ExprView::Const(c) if is_binder_name_hint_const(c.decl_name(rt)?))
+            }
+            FindPred::IsEtaReducible => {
+                if matches!(v, ExprView::Lam(_)) {
+                    let step = rt.apply_obj::<Obj>(p.to_owned(), [x.to_owned().erase()])?.borrow().obj_tag();
+                    step != 0
+                } else { false }
+            }
+        };
+        if matched {
+            return Ok(Obj::some(x.to_owned()));
+        }
+        match v {
+            ExprView::App(a) => {
+                todo.push(a.arg(rt)?);
+                todo.push(a.fn_(rt)?);
             }
             ExprView::Lam(b) => todo.extend([b.body(rt)?, b.binder_type(rt)?]),
             ExprView::ForallE(b) => todo.extend([b.body(rt)?, b.binder_type(rt)?]),

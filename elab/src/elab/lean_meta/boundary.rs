@@ -1152,7 +1152,7 @@ fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, m: Meta
 }
 
 /// `inferType e` in the caller's `MetaM` (`m`).
-fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
+pub(super) fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
     // inferFVarType and inferMVarType return the actual declaration type. Its subterms may
     // be hash-consed in the caller's state (for example, in grind's E-graph).
     let declared = match e.view(rt)? {
@@ -1731,12 +1731,19 @@ fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: Ref<'_>, e: Expr, memo: &mut rustc_
 /// `Expr.findImpl? p e`, or `findExtImpl? p e` when `ext` (`p` gives a `FindStep`: `found` 0, `visit` 1, `done` 2):
 /// the first subterm `p` accepts, in Lean's order.
 fn find_of<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, e: Ref<'_, lean::Expr>, ext: bool) -> R<Obj<Opt<lean::Expr>>> {
+    let fast_pred = if !ext { super::terms::match_find_pred(rt, p) } else { None };
     // Lean-owned expressions and lazy value roots are searched through their own projections; only term handles walk
     // the native store (whose handles match their projections).
     if !matches!(handles::kind_of(e.erase()), Some((handles::K_EXPR, _))) {
+        if let Some(pred) = fast_pred {
+            return super::terms::find_fast_lean(rt, e, p, pred);
+        }
         return terms::find(rt, e, p, ext);
     }
     let e = to_expr(&mut rt.host, e.erase())?;
+    if let Some(pred) = fast_pred {
+        return find_fast_kexpr(rt, p, e, pred);
+    }
     let mut seen = rustc_hash::FxHashSet::default();
     let mut todo = vec![e];
     while let Some(x) = todo.pop() {
@@ -1759,6 +1766,65 @@ fn find_of<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, e: Ref<'_, lean::Expr>, ext: 
                 }
                 todo.push(g);
             }
+            E::App(g, y) => todo.extend([y, g]),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
+            E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
+            E::Proj(_, _, y) | E::MData(_, y) => todo.push(y),
+            _ => {}
+        }
+    }
+    Ok(Obj::none())
+}
+
+
+fn find_fast_kexpr<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, root: Expr, pred: super::terms::FindPred) -> R<Obj<Opt<lean::Expr>>> {
+    use super::terms::FindPred;
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut todo: smallvec::SmallVec<[Expr; 32]> = smallvec::smallvec![root];
+    let target_name = match pred {
+        FindPred::IsPreMatchCond => Some(rt.elab().m.st().names.of("Lean.Grind.PreMatchCond")),
+        FindPred::IsSimpMatchDiscrsOnly => Some(rt.elab().m.st().names.of("Lean.Grind.simpMatchDiscrsOnly")),
+        FindPred::IsBinderNameHint => Some(rt.elab().m.st().names.of("binderNameHint")),
+        _ => None,
+    };
+    while let Some(x) = todo.pop() {
+        if !seen.insert(x) {
+            continue;
+        }
+        let node = rt.elab().m.st_ref().get(x);
+        let matched = match pred {
+            FindPred::IsMData => matches!(node, E::MData(..)),
+            FindPred::IsProj => matches!(node, E::Proj(..)),
+            FindPred::IsLet => matches!(node, E::Let(..)),
+            FindPred::IsDepLet => matches!(node, E::Let(_, _, _, _, false)),
+            FindPred::IsPreMatchCond => {
+                let tn = target_name.unwrap();
+                matches!(node, E::App(f, _) if matches!(rt.elab().m.st_ref().get(f), E::Const(c, _) if c == tn))
+            }
+            FindPred::IsSimpMatchDiscrsOnly => {
+                let tn = target_name.unwrap();
+                let st = rt.elab().m.st_ref();
+                matches!(node, E::App(f, _) if matches!(st.get(f), E::App(g, _) if matches!(st.get(g), E::Const(c, _) if c == tn)))
+            }
+            FindPred::IsBinderNameHint => {
+                let tn = target_name.unwrap();
+                matches!(node, E::Const(c, _) if c == tn)
+            }
+            FindPred::IsEtaReducible => {
+                if matches!(node, E::Lam(..)) {
+                    let h = lean_expr(&mut rt.host, x);
+                    let step: Obj = rt.apply_obj(p.to_owned(), [h.clone().erase()])?;
+                    if step.borrow().unbox() != 0 {
+                        return Ok(Obj::some(h));
+                    }
+                }
+                false
+            }
+        };
+        if matched {
+            return Ok(Obj::some(lean_expr(&mut rt.host, x)));
+        }
+        match node {
             E::App(g, y) => todo.extend([y, g]),
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
             E::Let(_, t, v, b, _) => todo.extend([b, v, t]),

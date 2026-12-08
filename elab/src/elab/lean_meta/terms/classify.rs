@@ -714,9 +714,20 @@ fn grind_quick<C: Core>(rt: &mut Rt<H<C>>, mut e: E, ctx: MetaArgs<'_>) -> R<Io<
                         break result_type(rt, ty, ctx)?;
                     }
                     ExprView::Fvar(v) => {
-                        let name = v.fvar_id(rt)?.to_owned();
-                        let typed = meta_call!(rt, calls::fvar_get_type, ctx, name)?;
-                        let Some(mut ty) = typed.borrow().ok() else { return Ok(typed.rethrow()); };
+                        let id = v.fvar_id(rt)?;
+                        let direct_ty = super::super::phm::id_value(ctx.ctx.lctx().fvar_id_to_decl(), id).map(|d| match d.view() {
+                            lean::LocalDeclView::Cdecl(c) => c.type_().to_owned(),
+                            lean::LocalDeclView::Ldecl(l) => l.type_().to_owned(),
+                        });
+                        let typed_holder;
+                        let mut ty = match direct_ty {
+                            Some(ref t) => t.borrow(),
+                            None => {
+                                typed_holder = meta_call!(rt, calls::fvar_get_type, ctx, id.to_owned())?;
+                                let Some(t) = typed_holder.borrow().ok() else { return Ok(typed_holder.rethrow()); };
+                                t
+                            }
+                        };
                         let mut i = 0;
                         while i < args.len() {
                             match ty.view(rt)? {
@@ -743,21 +754,42 @@ fn grind_quick<C: Core>(rt: &mut Rt<H<C>>, mut e: E, ctx: MetaArgs<'_>) -> R<Io<
     Ok(result)
 }
 
-fn grind_proof<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>) -> R<Io<lean::ProofOrDecidableResult>> {
+pub(super) fn grind_proof_in<C: Core>(rt: &mut Rt<H<C>>, e: E, ctx: MetaArgs<'_>) -> R<Io<lean::ProofOrDecidableResult>> {
     use lean::ProofOrDecidableResult as Result;
-    let quick = grind_quick(rt, e.borrow(), ctx)?;
+    let quick = grind_quick(rt, e, ctx)?;
     let Some(value) = quick.borrow().ok() else { return Ok(quick.rethrow()); };
     let kind = value.view();
     if matches!(kind, QuickResultView::No) { return Ok(io_ok(Obj::<Result>::no())); }
-    let typed = meta_call!(owned rt, calls::infer_type, ctx, e)?;
+    let mrefs = super::super::boundary::MetaRefs {
+        ctx: ctx.ctx, sref: ctx.state, cctx: ctx.core_ctx, csref: ctx.core_state,
+    };
+    let typed = super::super::boundary::infer_type_of(rt, e, mrefs)?;
     let Some(ty) = typed.borrow().ok() else { return Ok(typed.rethrow()); };
     if matches!(kind, QuickResultView::Proof) { return Ok(io_ok(Obj::<Result>::proof(ty.to_owned()))); }
     let prop = is_prop(rt, ty.to_owned(), ctx)?;
     let Some(value) = prop.borrow().ok() else { return Ok(prop.rethrow()); };
     if value.obj_tag() != 0 { return Ok(io_ok(Obj::<Result>::proof(ty.to_owned()))); }
+    // Fast-path `isDecidable (ty)` (`match_expr (← whnfCore ty) with | Decidable p => some p | _ => none`).
+    match ty.view(rt)? {
+        ExprView::Sort(_) | ExprView::ForallE(_) | ExprView::Lam(_) | ExprView::Lit(_) => {
+            return Ok(io_ok(Obj::<Result>::no()));
+        }
+        ExprView::App(a) => {
+            let f = a.fn_(rt)?;
+            if let ExprView::Const(c) = f.view(rt)? && name_parts(c.decl_name(rt)?) == Some((None, b"Decidable")) && c.us(rt)?.is_scalar() {
+                let arg = a.arg(rt)?;
+                return Ok(io_ok(Obj::<Result>::decidable(arg.to_owned())));
+            }
+        }
+        _ => {}
+    }
     let decidable = meta_call!(rt, calls::grind_is_decidable, ctx, ty.to_owned())?;
     let Some(value) = decidable.borrow().ok() else { return Ok(decidable.rethrow()); };
     Ok(io_ok(value.get().map_or_else(Obj::<Result>::no, |p| Obj::<Result>::decidable(p.to_owned()))))
+}
+
+fn grind_proof<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>) -> R<Io<lean::ProofOrDecidableResult>> {
+    grind_proof_in(rt, e.borrow(), ctx)
 }
 
 lean_rt::prim! {
