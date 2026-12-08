@@ -72,12 +72,232 @@ theorem PredChain.extends_le {es : List Entry} {chain : List Pred}
     EnvExtends (chain[r₁]'(Nat.lt_of_le_of_lt hle hr₂)).E
       (Roles.ofModel (chain[r₁]'(Nat.lt_of_le_of_lt hle hr₂)).ρ)
       (chain[r₂]'hr₂).E (Roles.ofModel (chain[r₂]'hr₂).ρ) := by
-  sorry
+  induction r₂, hle using Nat.le_induction with
+  | base => exact EnvExtends.refl _ _
+  | succ r₂ hle ih =>
+    exact EnvExtends.trans (ih (Nat.lt_of_succ_lt hr₂)) (hc.extendsStep r₂ hr₂)
 
 /-- Initial `PredChain` at `K.init`.
 Proof idea: `realizes_seed`. -/
-theorem predChain_init : PredChain List.nil ([Pred.seed]) := by
-  sorry
+theorem realizes_pred_seed :
+    Realizes Pred.seed.E (Roles.ofModel Pred.seed.ρ) ([] : List Decl) where
+  declared _ h := by cases h
+  kinds _ h := by cases h
+  count := rfl
+  position _ h := by cases h
+  named _ _ h := by cases h
+  axioms η := by cases η with | there η => cases η
+  outside _ h := by cases h
+
+theorem predChain_init : PredChain List.nil ([Pred.seed]) where
+  lenEq := rfl
+  headSeed := rfl
+  rowsAt r hr := by
+    obtain rfl : r = 0 := by simpa using hr
+    rfl
+  provenanceAt r hr := by
+    obtain rfl : r = 0 := by simpa using hr
+    exact Model.provenance_seed
+  realizesAt r hr := by
+    obtain rfl : r = 0 := by simpa using hr
+    exact realizes_pred_seed
+  extendsStep r hr := by simp at hr
+
+theorem pred_of_mem_takeWhile {α : Type} {p : α → Bool} :
+    ∀ {l : List α} {x : α}, x ∈ l.takeWhile p → p x = true
+  | [], _, h => by cases h
+  | a :: t, x, h => by
+    rw [List.takeWhile_cons] at h
+    split at h
+    · rcases List.mem_cons.mp h with rfl | h
+      · assumption
+      · exact pred_of_mem_takeWhile h
+    · cases h
+
+theorem takeWhile_eq_self_of_all {α : Type} {p : α → Bool} :
+    ∀ {l : List α}, (∀ x ∈ l, p x = true) → l.takeWhile p = l
+  | [], _ => rfl
+  | a :: t, h => by
+    rw [List.takeWhile_cons, ite_eq_left_iff.mpr fun hn => absurd (h a (List.mem_cons_self ..)) hn,
+      takeWhile_eq_self_of_all fun x hx => h x (List.mem_cons_of_mem _ hx)]
+
+theorem checkedPrefix_length_le (es : List Entry) : (checkedPrefix es).length ≤ es.length :=
+  (List.takeWhile_sublist _).length_le
+
+/-- Below the checked-prefix length, cutting `es` keeps every entry checked. -/
+theorem checkedPrefix_take {es : List Entry} {cut : Nat} (hcut : cut ≤ (checkedPrefix es).length) :
+    checkedPrefix (es.take cut) = es.take cut := by
+  have hpre : es.take cut = (checkedPrefix es).take cut := by
+    unfold checkedPrefix at hcut ⊢
+    rw [List.prefix_iff_eq_take.mp (List.takeWhile_prefix (·.checked) (l := es)), List.take_take,
+      Nat.min_eq_left hcut]
+  unfold checkedPrefix
+  refine takeWhile_eq_self_of_all fun x hx => ?_
+  rw [hpre] at hx
+  exact pred_of_mem_takeWhile (List.mem_of_mem_take hx)
+
+theorem checkedPrefix_take_length {es : List Entry} {cut : Nat}
+    (hcut : cut ≤ (checkedPrefix es).length) : (checkedPrefix (es.take cut)).length = cut := by
+  rw [checkedPrefix_take hcut, List.length_take]
+  exact Nat.min_eq_left (hcut.trans (checkedPrefix_length_le es))
+
+theorem flushed_map_decl (k : K) : k.flushed.entries.map (·.decl) = k.entries.map (·.decl) := by
+  simp [K.flushed, List.map_map, Function.comp_def]
+
+theorem flushed_take_map_decl (k : K) (n : Nat) :
+    (k.flushed.entries.take n).map (·.decl) = (k.entries.take n).map (·.decl) := by
+  rw [List.map_take, flushed_map_decl, ← List.map_take]
+
+theorem checkedPrefix_flushed_length (k : K) :
+    (checkedPrefix k.flushed.entries).length = k.entries.length := by
+  have : checkedPrefix k.flushed.entries = k.flushed.entries := by
+    unfold checkedPrefix
+    refine takeWhile_eq_self_of_all fun x hx => ?_
+    obtain ⟨e, -, rfl⟩ := List.mem_map.mp hx
+    rfl
+  rw [this]; simp [K.flushed]
+
+theorem checkedPrefix_le_flushed (k : K) :
+    (checkedPrefix k.entries).length ≤ (checkedPrefix k.flushed.entries).length := by
+  rw [checkedPrefix_flushed_length]; exact checkedPrefix_length_le _
+
+/-- `PredChain` without its length clause. -/
+structure ChainOK (es : List Entry) (chain : List Pred) : Prop where
+  headSeed : chain[0]? = some Pred.seed
+  rowsAt : ∀ r (hr : r < chain.length), (chain[r]'hr).rows = logical (es.take r)
+  provenanceAt : ∀ r (hr : r < chain.length), (chain[r]'hr).Provenance
+  realizesAt : ∀ r (hr : r < chain.length),
+    Realizes (chain[r]'hr).E (Roles.ofModel (chain[r]'hr).ρ) ((es.take r).map (·.decl))
+  extendsStep : ∀ r (hr : r + 1 < chain.length),
+    EnvExtends (chain[r]'(Nat.lt_of_succ_lt hr)).E
+      (Roles.ofModel (chain[r]'(Nat.lt_of_succ_lt hr)).ρ)
+      (chain[r + 1]'hr).E (Roles.ofModel (chain[r + 1]'hr).ρ)
+
+theorem PredChain.chainOK {es : List Entry} {chain : List Pred} (hc : PredChain es chain) :
+    ChainOK es chain :=
+  ⟨hc.headSeed, hc.rowsAt, hc.provenanceAt, hc.realizesAt, hc.extendsStep⟩
+
+theorem ChainOK.predChain {es : List Entry} {chain : List Pred} (hc : ChainOK es chain)
+    (hl : chain.length = (checkedPrefix es).length + 1) : PredChain es chain :=
+  ⟨hl, hc.headSeed, hc.rowsAt, hc.provenanceAt, hc.realizesAt, hc.extendsStep⟩
+
+/-- `ChainOK` only reads `logical` and the declarations of the prefixes it covers. -/
+theorem ChainOK.congr {es es' : List Entry} {chain : List Pred} (hc : ChainOK es chain)
+    (h : ∀ r, r < chain.length → logical (es'.take r) = logical (es.take r) ∧
+      (es'.take r).map (·.decl) = (es.take r).map (·.decl)) :
+    ChainOK es' chain where
+  headSeed := hc.headSeed
+  rowsAt r hr := by rw [(h r hr).1]; exact hc.rowsAt r hr
+  provenanceAt := hc.provenanceAt
+  realizesAt r hr := by rw [(h r hr).2]; exact hc.realizesAt r hr
+  extendsStep := hc.extendsStep
+
+theorem inv_entries {k : K} (h : Inv k) : Inv ⟨k.entries, List.nil, false⟩ :=
+  ⟨h.rows, h.checks, h.spelled, h.refsInCone, ⟨List.Pairwise.nil, fun _ hm => by cases hm⟩⟩
+
+theorem inv_take {es : List Entry} (h : Inv ⟨es, List.nil, false⟩) (n : Nat) :
+    Inv ⟨es.take n, List.nil, false⟩ := by
+  have key : ∀ i e, (es.take n)[i]? = some e → es[i]? = some e ∧ (es.take n).take i = es.take i := by
+    intro i e he
+    rw [List.getElem?_take] at he
+    split at he
+    · rename_i hi
+      exact ⟨he, by rw [List.take_take, Nat.min_eq_left (Nat.le_of_lt hi)]⟩
+    · cases he
+  refine ⟨?_, ?_, ?_, ?_, ⟨List.Pairwise.nil, fun _ hm => by cases hm⟩⟩
+  · intro i e he
+    obtain ⟨he', ht⟩ := key i e he
+    change Model.RowsOf ((es.take n).take i) e.decl e.rows
+    rw [ht]; exact h.rows i e he'
+  · intro i e he hck
+    obtain ⟨he', ht⟩ := key i e he
+    change Model.Checks e.spelled ((es.take n).take i) e.decl e.rows
+    rw [ht]; exact h.checks i e he' hck
+  · intro i e he
+    exact h.spelled i e (key i e he).1
+  · intro i e he np types hd hsafe
+    obtain ⟨he', ht⟩ := key i e he
+    change Model.RefsInCone e.spelled ((es.take n).take i) e.decl e.rows
+    rw [ht]; exact h.refsInCone i e he' np types hd hsafe
+
+/-- Append one predecessor to a `ChainOK` covering `es.take j`, along the checked entry `es[j]`. -/
+theorem ChainOK.extend {es : List Entry} {chain : List Pred} {j : Nat}
+    (hc : ChainOK es chain) (hlen : chain.length = j + 1) (hj : j < es.length)
+    (hinv : Inv ⟨es, List.nil, false⟩)
+    (hchk : Model.Checks es[j].spelled (es.take j) es[j].decl es[j].rows) :
+    ∃ P', ChainOK es (chain ++ [P']) := by
+  have hjc : j < chain.length := by omega
+  have hP : (chain[j]'hjc).rows = logical (es.take j) := hc.rowsAt j hjc
+  have hrows : RowsOf (es.take j) es[j].decl es[j].rows :=
+    hinv.rows j _ (List.getElem?_eq_getElem hj)
+  have hhosts : Model.Hosts (chain[j]'hjc) .id
+      (Model.cone es[j].spelled (es.take j) es[j].decl es[j].rows) := by
+    intro r hr
+    rw [Model.Row.rename_id, hP]
+    exact (Model.cone_sublist _ _ _ _).subset hr
+  obtain ⟨ev'⟩ := hchk _ .id hhosts (Model.RecStable.id _)
+  have ev : Model.CheckEv (chain[j]'hjc) es[j].decl es[j].rows := by
+    rw [Model.Decl.rename_id, Model.rows_rename_id] at ev'
+    exact ev'
+  have hprov := hc.provenanceAt j hjc
+  obtain ⟨hext, hreal⟩ := realizes_step _ (inv_take hinv j) hP hrows ev hprov (hc.realizesAt j hjc)
+  refine ⟨extendPred _ hP hrows ev hprov, ?_⟩
+  have htake : es.take (j + 1) = es.take j ++ [es[j]] := by
+    rw [List.take_add_one, List.getElem?_eq_getElem hj]; rfl
+  have hlast : ∀ (r : Nat) (hr : r < (chain ++ [extendPred _ hP hrows ev hprov]).length),
+      ¬ r < chain.length → (chain ++ [extendPred _ hP hrows ev hprov])[r]'hr =
+        extendPred _ hP hrows ev hprov := by
+    intro r hr hlt
+    simp only [List.length_append, List.length_singleton] at hr
+    rw [List.getElem_append_right (by omega)]
+    simp
+  have hleft : ∀ (r : Nat) (hr : r < (chain ++ [extendPred _ hP hrows ev hprov]).length)
+      (hlt : r < chain.length), (chain ++ [extendPred _ hP hrows ev hprov])[r]'hr = chain[r] :=
+    fun r _ hlt => List.getElem_append_left hlt
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · rw [List.getElem?_append_left (by omega)]; exact hc.headSeed
+  · intro r hr
+    by_cases hlt : r < chain.length
+    · rw [hleft r hr hlt]; exact hc.rowsAt r hlt
+    · have hrj : r = j + 1 := by simp only [List.length_append, List.length_singleton] at hr; omega
+      subst hrj
+      rw [hlast _ hr hlt, Model.extendPred_rows (sp := es[j].spelled), htake, Model.logical_append, ← hP]
+      rfl
+  · intro r hr
+    by_cases hlt : r < chain.length
+    · rw [hleft r hr hlt]; exact hc.provenanceAt r hlt
+    · rw [hlast _ hr hlt]; exact Model.extendPred_provenance _ _ _ _ _
+  · intro r hr
+    by_cases hlt : r < chain.length
+    · rw [hleft r hr hlt]; exact hc.realizesAt r hlt
+    · have hrj : r = j + 1 := by simp only [List.length_append, List.length_singleton] at hr; omega
+      subst hrj
+      rw [hlast _ hr hlt, htake, List.map_append]
+      exact hreal
+  · intro r hr
+    by_cases hlt : r + 1 < chain.length
+    · rw [hleft (r + 1) hr hlt, hleft r _ (by omega)]; exact hc.extendsStep r hlt
+    · have hrj : r = j := by simp only [List.length_append, List.length_singleton] at hr; omega
+      subst hrj
+      rw [hlast _ hr hlt, hleft r _ (by omega)]
+      exact hext
+
+theorem checkedPrefix_append_length (es : List Entry) (e : Entry) :
+    (checkedPrefix (es ++ [e])).length =
+      if (checkedPrefix es).length = es.length ∧ e.checked = true then es.length + 1
+      else (checkedPrefix es).length := by
+  unfold checkedPrefix
+  induction es with
+  | nil => cases h : e.checked <;> simp [h]
+  | cons a t ih =>
+    cases ha : a.checked
+    · simp [ha]
+    · simp only [List.cons_append, List.takeWhile_cons, ha, ↓reduceIte, List.length_cons, ih]
+      split <;> split <;> simp_all
+
+theorem take_append_single_of_le {es : List Entry} {e : Entry} {r : Nat} (hr : r ≤ es.length) :
+    (es ++ [e]).take r = es.take r :=
+  List.take_append_of_le_length hr
 
 /-- Extending a `PredChain` when appending one entry (checked or deferred), preserving the entire
 existing prefix `chain` verbatim.
@@ -87,7 +307,26 @@ theorem predChain_append_entry {es : List Entry} {e : Entry} {chain : List Pred}
     (h : Inv ⟨es ++ [e], List.nil, false⟩) (hc : PredChain es chain) :
     ∃ chain', PredChain (es ++ [e]) chain' ∧
       chain'.take chain.length = chain := by
-  sorry
+  have hcl := checkedPrefix_length_le es
+  have hlen := hc.lenEq
+  have hcong : ChainOK (es ++ [e]) chain := hc.chainOK.congr fun r hr => by
+    rw [take_append_single_of_le (by omega)]; exact ⟨rfl, rfl⟩
+  have hcp := checkedPrefix_append_length es e
+  by_cases hfull : (checkedPrefix es).length = es.length ∧ e.checked = true
+  · simp only [hfull, and_self, ↓reduceIte] at hcp
+    have he : (es ++ [e])[es.length]? = some e := by simp
+    have hchk := h.checks es.length e he hfull.2
+    have hj : es.length < (es ++ [e]).length := by simp
+    have hget : (es ++ [e])[es.length] = e := by simp
+    obtain ⟨P', hP'⟩ := hcong.extend (j := es.length) (by omega) hj h (by
+      rw [hget]
+      have : (es ++ [e]).take es.length = es := by simp
+      change Model.Checks e.spelled ((⟨es ++ [e], List.nil, false⟩ : K).entries.take es.length)
+        e.decl e.rows at hchk
+      exact hchk)
+    exact ⟨chain ++ [P'], hP'.predChain (by simp [hcp]; omega), List.take_left' rfl⟩
+  · simp only [hfull, ↓reduceIte] at hcp
+    exact ⟨chain, hcong.predChain (by rw [hcp]; exact hlen), List.take_length⟩
 
 /-- Extending a `PredChain` across a flush (`k.flushed`), preserving the existing prefix `chain`
 verbatim.
@@ -97,7 +336,32 @@ theorem predChain_flush {k : K} {chain : List Pred}
     (h : Inv k) (hf : k.FlushOK) (hc : PredChain k.entries chain) :
     ∃ chain', PredChain k.flushed.entries chain' ∧
       chain'.take chain.length = chain := by
-  sorry
+  have hinv := inv_entries h
+  have hcl := checkedPrefix_length_le k.entries
+  have hlen := hc.lenEq
+  have build : ∀ n, (checkedPrefix k.entries).length ≤ n → n ≤ k.entries.length →
+      ∃ chain', ChainOK k.entries chain' ∧ chain'.length = n + 1 ∧ chain'.take chain.length = chain := by
+    intro n hn
+    induction n, hn using Nat.le_induction with
+    | base => intro _; exact ⟨chain, hc.chainOK, hlen, List.take_length⟩
+    | succ n hn ih =>
+      intro hle
+      obtain ⟨c, hc', hcl', htk⟩ := ih (by omega)
+      have hj : n < k.entries.length := by omega
+      have he : k.entries[n]? = some k.entries[n] := List.getElem?_eq_getElem hj
+      have hchk : Model.Checks k.entries[n].spelled (k.entries.take n) k.entries[n].decl
+          k.entries[n].rows := by
+        cases hck : k.entries[n].checked
+        · exact hf n _ he hck
+        · exact h.checks n _ he hck
+      obtain ⟨P', hP'⟩ := hc'.extend hcl' hj hinv hchk
+      refine ⟨c ++ [P'], hP', by simp [hcl'], ?_⟩
+      rw [List.take_append_of_le_length (by omega), htk]
+  obtain ⟨c, hc', hcl', htk⟩ := build k.entries.length (by omega) le_rfl
+  refine ⟨c, (hc'.congr fun r _ => ?_).predChain (by rw [hcl', checkedPrefix_flushed_length]), htk⟩
+  constructor
+  · simp [K.flushed, logical, List.flatMap_map, ← List.map_take]
+  · rw [flushed_take_map_decl]
 
 /-- Truncating a `PredChain` on rollback to `cut ≤ (checkedPrefix es).length`.
 Proof idea: `chain.take (cut + 1)` inherits `headSeed`, `rowsAt`, `realizesAt`, `extendsStep`
@@ -105,7 +369,25 @@ since `cut ≤ (checkedPrefix es).length` implies `checkedPrefix (es.take cut) =
 theorem predChain_rollback {es : List Entry} {chain : List Pred} {cut : Nat}
     (hc : PredChain es chain) (hcut : cut ≤ (checkedPrefix es).length) :
     PredChain (es.take cut) (chain.take (cut + 1)) := by
-  sorry
+  have hlen : cut + 1 ≤ chain.length := by rw [hc.lenEq]; omega
+  have htk : ∀ r, r < (chain.take (cut + 1)).length → r ≤ cut ∧ r < chain.length := by
+    intro r hr; simp only [List.length_take] at hr; omega
+  have hes : ∀ r, r ≤ cut → (es.take cut).take r = es.take r := by
+    intro r hr; rw [List.take_take, Nat.min_eq_left hr]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [List.length_take, Nat.min_eq_left hlen, checkedPrefix_take_length hcut]
+  · rw [List.getElem?_take]; simp only [Nat.zero_lt_succ, ↓reduceIte]; exact hc.headSeed
+  · intro r hr
+    obtain ⟨hr₁, hr₂⟩ := htk r hr
+    rw [List.getElem_take, hes r hr₁]; exact hc.rowsAt r hr₂
+  · intro r hr
+    rw [List.getElem_take]; exact hc.provenanceAt r (htk r hr).2
+  · intro r hr
+    obtain ⟨hr₁, hr₂⟩ := htk r hr
+    rw [List.getElem_take, hes r hr₁]; exact hc.realizesAt r hr₂
+  · intro r hr
+    rw [List.getElem_take, List.getElem_take]
+    exact hc.extendsStep r (htk (r + 1) hr).2
 
 /-! ### Lockstep between `Model.K` and `AcceptedState` -/
 
@@ -137,14 +419,46 @@ theorem AcceptedSync.accepted_eq {k : K} {tids : List TokenId} {st : AcceptedSta
     (hs : AcceptedSync k tids st) :
     (st.decls.filter (·.2)).map Prod.fst =
       (k.entries.take (settledCount st.decls)).map (·.decl) := by
-  sorry
+  have key : ∀ l : List (Decl × Bool), (∀ (j : Nat) (p : Decl × Bool), l[j]? = some p →
+      (p.2 = true ↔ j < settledCount l)) → l.filter (·.2) = l.takeWhile (·.2) := by
+    intro l
+    induction l with
+    | nil => intro _; rfl
+    | cons a t ih =>
+      intro hl
+      cases ha : a.2
+      · have hz : settledCount (a :: t) = 0 := by simp [settledCount, ha]
+        have hall : ∀ x ∈ t, x.2 = false := by
+          intro x hx
+          obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hx
+          have := hl (j + 1) t[j] (by simp [hj])
+          rw [hz] at this
+          simpa using this
+        simp only [List.filter_cons, ha, List.takeWhile_cons]
+        simpa [List.filter_eq_nil_iff] using hall
+      · have hs : settledCount (a :: t) = settledCount t + 1 := by
+          simp [settledCount, ha]
+        simp only [List.filter_cons, ha, ↓reduceIte, List.takeWhile_cons]
+        congr 1
+        exact ih fun j p hp => by
+          have := hl (j + 1) p (by simpa using hp)
+          rw [hs] at this
+          simpa using this
+  rw [key _ hs.settledPrefix, List.prefix_iff_eq_take.mp (List.takeWhile_prefix (·.2) (l := st.decls))]
+  change (st.decls.take (settledCount st.decls)).map Prod.fst = _
+  rw [List.map_take, hs.declsEq, ← List.map_take]
 
 /-! ### Per-event `AcceptedSync` step lemmas -/
 
 /-- `AcceptedSync` at `K.init`, `tids = []`, `⟨List.nil, List.nil⟩`.
 Proof idea: every list is empty. -/
-theorem acceptedSync_init : AcceptedSync K.init List.nil ⟨List.nil, List.nil⟩ := by
-  sorry
+theorem acceptedSync_init : AcceptedSync K.init List.nil ⟨List.nil, List.nil⟩ where
+  declsEq := rfl
+  settledPrefix _ _ h := by simp at h
+  settledLeChecked := Nat.zero_le _
+  marksLen := rfl
+  savedLen := rfl
+  savedAt _ hr := absurd hr (Nat.not_lt_zero _)
 
 /-- `AcceptedSync` is preserved by any no-op or `failed := true` step that leaves `entries` and
 `marks` unchanged.
@@ -153,14 +467,26 @@ theorem acceptedSync_noop {k k' : K} {tids : List TokenId} {st : AcceptedState}
     (hs : AcceptedSync k tids st)
     (he : k'.entries = k.entries) (hm : k'.marks = k.marks) :
     AcceptedSync k' tids st := by
-  sorry
+  obtain ⟨es', ms', f'⟩ := k'
+  obtain ⟨es, ms, f⟩ := k
+  simp only at he hm
+  subst he hm
+  obtain ⟨a, b, c, d, e, g⟩ := hs
+  exact ⟨a, b, c, d, e, g⟩
 
 /-- `AcceptedSync` is preserved by `refusedAfter` (`k' = k.flushed`, `st` unchanged).
 Proof idea: `k.flushed.entries` has the same `decl`s and a longer `checkedPrefix` (`k.entries.length`). -/
 theorem acceptedSync_flushed_only {k : K} {tids : List TokenId} {st : AcceptedState}
     (hs : AcceptedSync k tids st) :
-    AcceptedSync k.flushed tids st := by
-  sorry
+    AcceptedSync k.flushed tids st where
+  declsEq := by rw [flushed_map_decl]; exact hs.declsEq
+  settledPrefix := hs.settledPrefix
+  settledLeChecked := hs.settledLeChecked.trans (checkedPrefix_le_flushed k)
+  marksLen := hs.marksLen
+  savedLen := hs.savedLen
+  savedAt r hr := by
+    obtain ⟨h1, h2, h3, h4⟩ := hs.savedAt r hr
+    exact ⟨h1, by rw [flushed_take_map_decl]; exact h2, h3, h4.trans (checkedPrefix_le_flushed k)⟩
 
 /-- `AcceptedSync` is preserved when a fresh declaration `d` is appended (`declareNow` or
 `declareDeferred`) as pending `(d, false)` in `st.decls`.
@@ -171,7 +497,36 @@ theorem acceptedSync_declare_fresh {k : K} {tids : List TokenId} {st : AcceptedS
     (hs : AcceptedSync k tids st) (e : Entry) :
     AcceptedSync { k with entries := k.entries ++ [e] } tids
       { st with decls := st.decls ++ [(e.decl, false)] } := by
-  sorry
+  have hcount : ∀ l : List (Decl × Bool), settledCount (l ++ [(e.decl, false)]) = settledCount l := by
+    intro l
+    induction l with
+    | nil => simp [settledCount]
+    | cons a t ih =>
+      cases ha : a.2 <;> simp_all [settledCount]
+  have hcle : settledCount st.decls ≤ st.decls.length := (List.takeWhile_sublist _).length_le
+  have hck : (checkedPrefix k.entries).length ≤ (checkedPrefix (k.entries ++ [e])).length := by
+    have key : ∀ l : List Entry, (l.takeWhile (·.checked)).length ≤
+        ((l ++ [e]).takeWhile (·.checked)).length := by
+      intro l
+      induction l with
+      | nil => simp
+      | cons a t ih => cases h : a.checked <;> simp [h, ih]
+    exact key k.entries
+  have hlenk : (checkedPrefix k.entries).length ≤ k.entries.length := checkedPrefix_length_le _
+  refine ⟨?_, ?_, ?_, hs.marksLen, hs.savedLen, ?_⟩
+  · simp only [List.map_append, hs.declsEq]; rfl
+  · intro j p hp
+    rw [hcount]
+    rcases Model.getElem?_append_singleton hp with ⟨hj, hp'⟩ | ⟨rfl, rfl⟩
+    · exact hs.settledPrefix j p hp'
+    · simp only [Bool.false_eq_true, false_iff]; omega
+  · rw [hcount]; exact hs.settledLeChecked.trans hck
+  · intro r hr
+    obtain ⟨h1, h2, h3, h4⟩ := hs.savedAt r hr
+    refine ⟨h1, ?_, h3, h4.trans hck⟩
+    simp only
+    rw [List.take_append_of_le_length (h4.trans hlenk)]
+    exact h2
 
 /-- `AcceptedSync` is preserved when `k` flushes (`k.flushed`) and `st` marks all declarations
 settled (`flush .ok`, `query .answer`).
@@ -181,7 +536,24 @@ theorem acceptedSync_settle {k : K} {tids : List TokenId} {st : AcceptedState}
     (hs : AcceptedSync k tids st) :
     AcceptedSync k.flushed tids
       { st with decls := st.decls.map fun p => (p.1, true) } := by
-  sorry
+  have hdl : st.decls.length = k.entries.length := by
+    simpa using congrArg List.length hs.declsEq
+  have hsc : settledCount (st.decls.map fun p => (p.1, true)) = st.decls.length := by
+    unfold settledCount
+    rw [takeWhile_eq_self_of_all fun x hx => by
+      obtain ⟨y, -, rfl⟩ := List.mem_map.mp hx; rfl]
+    simp
+  refine ⟨?_, ?_, ?_, hs.marksLen, hs.savedLen, ?_⟩
+  · rw [flushed_map_decl, ← hs.declsEq]; simp [List.map_map, Function.comp_def]
+  · intro j p hp
+    rw [hsc]
+    obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.mp hp
+    simp only [List.length_map] at hj
+    simp [hj]
+  · rw [hsc, hdl, checkedPrefix_flushed_length]
+  · intro r hr
+    obtain ⟨h1, h2, h3, h4⟩ := hs.savedAt r hr
+    exact ⟨h1, by rw [flushed_take_map_decl]; exact h2, h3, h4.trans (checkedPrefix_le_flushed k)⟩
 
 /-- `AcceptedSync` is preserved on `checkpoint .ok tid` (flush + push mark `k.entries.length` and
 saved snapshot `(tid, settled)`).
@@ -191,7 +563,24 @@ theorem acceptedSync_checkpoint {k : K} {tids : List TokenId} {st : AcceptedStat
     let settled := st.decls.map fun p => (p.1, true)
     AcceptedSync { k.flushed with marks := k.entries.length :: k.marks } (tid :: tids)
       ⟨settled, (tid, settled) :: st.saved⟩ := by
-  sorry
+  intro settled
+  have hset := acceptedSync_settle hs
+  refine ⟨hset.declsEq, hset.settledPrefix, hset.settledLeChecked, ?_, ?_, ?_⟩
+  · simp [hs.marksLen]
+  · simp [hs.savedLen]
+  · intro r hr
+    cases r with
+    | zero =>
+      refine ⟨rfl, ?_, ?_, ?_⟩
+      · change settled.map Prod.fst = (k.flushed.entries.take k.entries.length).map (·.decl)
+        rw [flushed_take_map_decl, List.take_length, ← hs.declsEq]
+        simp [settled, List.map_map, Function.comp_def]
+      · intro p hp
+        obtain ⟨y, -, rfl⟩ := List.mem_map.mp hp
+        rfl
+      · change k.entries.length ≤ (checkedPrefix k.flushed.entries).length
+        rw [checkedPrefix_flushed_length]
+    | succ r => exact hset.savedAt r (by simpa using hr)
 
 /-- `AcceptedSync` is preserved on `commitCp .ok tid` (flush + pop matching top mark/saved entry).
 Proof idea: `acceptedSync_settle` + `hs.savedAt (r + 1)` after popping head `(tid, _)`. -/
@@ -200,7 +589,19 @@ theorem acceptedSync_commit {k : K} {m : Nat} {ms : List Nat}
     (hs : AcceptedSync k (tid :: rest) st) (hmarks : k.marks = m :: ms) :
     AcceptedSync { k.flushed with marks := ms } rest
       { decls := st.decls.map fun p => (p.1, true), saved := st.saved.tail } := by
-  sorry
+  have hset := acceptedSync_settle hs
+  obtain ⟨es, mk, f⟩ := k
+  simp only at hmarks
+  subst hmarks
+  obtain ⟨decls, saved⟩ := st
+  cases saved with
+  | nil => have := hs.savedLen; simp at this
+  | cons sv tail =>
+    refine ⟨hset.declsEq, hset.settledPrefix, hset.settledLeChecked, ?_, ?_, ?_⟩
+    · have := hs.marksLen; simpa using this
+    · have := hs.savedLen; simpa using this
+    · intro r hr
+      exact hset.savedAt (r + 1) (by simpa using hr)
 
 /-- `AcceptedSync` is preserved on `rollbackCp .ok tid` (truncate `k.entries` to top mark `m`,
 restore top saved snapshot `sv.2`, pop both stacks).
@@ -211,7 +612,48 @@ theorem acceptedSync_rollback {k : K} {m : Nat} {ms : List Nat}
     (hinv : Inv k) (hs : AcceptedSync k (tid :: rest) st) (hmarks : k.marks = m :: ms) :
     ∃ sv tail, st.saved = (tid, sv) :: tail ∧
       AcceptedSync ⟨k.entries.take m, ms, false⟩ rest ⟨sv, tail⟩ := by
-  sorry
+  obtain ⟨es, mk, f⟩ := k
+  simp only at hmarks
+  subst hmarks
+  have hpair := hinv.marks.1
+  obtain ⟨decls, saved⟩ := st
+  cases saved with
+  | nil => have := hs.savedLen; simp at this
+  | cons sv0 tail =>
+    obtain ⟨h1, h2, h3, h4⟩ := hs.savedAt 0 (by simp)
+    obtain ⟨tid', sv⟩ := sv0
+    change tid' = tid at h1
+    change sv.map Prod.fst = (es.take m).map (·.decl) at h2
+    change ∀ p ∈ sv, p.2 = true at h3
+    change m ≤ (checkedPrefix es).length at h4
+    subst h1
+    refine ⟨sv, tail, rfl, ?_⟩
+    have hsc : settledCount sv = sv.length := by
+      unfold settledCount; rw [takeWhile_eq_self_of_all h3]
+    have hlen : sv.length = m := by
+      have := congrArg List.length h2
+      simp only [List.length_map, List.length_take] at this
+      rw [this]; exact Nat.min_eq_left (h4.trans (checkedPrefix_length_le es))
+    refine ⟨h2, ?_, ?_, ?_, ?_, ?_⟩
+    · intro j p hp
+      rw [hsc]
+      obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.mp hp
+      exact ⟨fun _ => hj, fun _ => h3 _ (List.getElem_mem _)⟩
+    · change settledCount sv ≤ (checkedPrefix (es.take m)).length
+      rw [hsc, hlen, checkedPrefix_take_length h4]
+    · have := hs.marksLen; simpa using this
+    · have := hs.savedLen; simpa using this
+    · intro r hr
+      obtain ⟨g1, g2, g3, g4⟩ := hs.savedAt (r + 1) (by simpa using hr)
+      have hle : ms[r]'(by have := hs.marksLen; simp at this; omega) ≤ m :=
+        List.rel_of_pairwise_cons hpair (List.getElem_mem _)
+      refine ⟨g1, ?_, g3, ?_⟩
+      · change (tail[r]'_).2.map Prod.fst = ((es.take m).take (ms[r]'_)).map (·.decl)
+        rw [List.take_take, Nat.min_eq_left hle]
+        exact g2
+      · change ms[r]'_ ≤ (checkedPrefix (es.take m)).length
+        rw [checkedPrefix_take_length h4]
+        exact hle
 
 /-! ### Abstract per-event model simulation interface and `trace_sim_core` -/
 
@@ -275,7 +717,7 @@ def ModelEventSim (ms : Nat → InputId → Meaning) (iid : InputId)
         (ms (i + 1) iid).name rawName = some nm ∧
         (ms (i + 1) iid).readRow rawRow = some row ∧
         row.name = nm ∧
-        row ∈ allRows k.entries
+        ∀ r ∈ allRows k.entries, r.name = nm → row = r
   | _, _ =>
       k' = k ∧ tids' = tids
 
@@ -290,8 +732,34 @@ structure TraceInv (tr : Transcript) (ms : Nat → InputId → Meaning)
 
 /-- `StandardQuots` holds vacuously at `K.init` (`entries = []`).
 Proof idea: `List.not_mem_nil`. -/
-theorem standardQuots_init : StandardQuots K.init.entries := by
-  sorry
+theorem standardQuots_init : StandardQuots K.init.entries :=
+  fun _ he => by cases he
+
+/-- `StandardQuots` is preserved by every `Model.Step` whose declarations, if any, are standard
+quotients. -/
+theorem standardQuots_of_step {k k' : K} {c : Model.Call} {o : Model.Outcome}
+    (hsq : StandardQuots k.entries) (hs : Step k c o k')
+    (hq : ∀ d, c = .declare d → o = .ok → ∀ sig qk, d = .quotient sig qk →
+      sig.name = Model.quotName qk) :
+    StandardQuots k'.entries := by
+  have hfl : StandardQuots k.flushed.entries := by
+    intro e he
+    obtain ⟨e₀, he₀, rfl⟩ := List.mem_map.mp he
+    exact hsq e₀ he₀
+  cases hs with
+  | other | declareIdentical | rollbackRefused | refusedBefore => exact hsq
+  | declareRefused | flushRefused | refusedInFlush => exact hsq
+  | flush | query | refusedAfter | checkpoint | commit => exact hfl
+  | declareNow _ _ _ _ _ | declareDeferred _ _ _ _ =>
+    intro e he
+    rcases List.mem_append.mp he with he | he
+    · exact hsq e he
+    · simp only [List.mem_singleton] at he
+      subst he
+      exact hq _ rfl rfl
+  | rollback _ =>
+    intro e he
+    exact hsq e (List.mem_of_mem_take he)
 
 /-- `StandardQuots` is derived inductively across every `ModelEventSim` step: single-process
 `declare` (`kernel/src/quotient.rs:17-25, 46-50`) accepts `.quotient sig qk` only when
@@ -305,7 +773,22 @@ theorem standardQuots_step {ms : Nat → InputId → Meaning} {iid : InputId} {i
     (hsq : StandardQuots k.entries)
     (hsim : ModelEventSim ms iid i ev k k' tids tids') :
     StandardQuots k'.entries := by
-  sorry
+  unfold ModelEventSim at hsim
+  split at hsim
+  · obtain ⟨rfl, -⟩ := hsim; exact hsq
+  split at hsim
+  all_goals first
+    | (obtain ⟨rfl, -⟩ := hsim; exact hsq)
+    | (obtain ⟨hst, -⟩ := hsim
+       exact standardQuots_of_step hsq hst (by intro _ hc; cases hc))
+    | (obtain ⟨⟨_, hst⟩, -⟩ := hsim
+       exact standardQuots_of_step hsq hst (by intro _ _ ho; cases ho))
+    | (obtain ⟨_, _, _, -, -, -, hst, -⟩ := hsim
+       exact standardQuots_of_step hsq hst (by intro _ hc; cases hc))
+    | (obtain ⟨_, -, hst, -⟩ := hsim
+       exact standardQuots_of_step hsq hst (by intro _ hc; cases hc))
+    | (obtain ⟨d, -, hq, hst, -⟩ := hsim
+       exact standardQuots_of_step hsq hst (by intro d' hc _; cases hc; exact hq))
 
 /-- Single-step preservation of `Inv`, `StandardQuots`, `PredChain`, and `AcceptedSync` across one
 event `ev` simulated by `ModelEventSim`, plus prefix preservation whenever `ev` is not an `Ok`
