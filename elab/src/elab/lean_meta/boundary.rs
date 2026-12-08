@@ -22,13 +22,12 @@ use lean_rt::views::{self as lean, ExprView};
 
 type H<C> = MetaHost<C>;
 
-/// Reducibility queries of one immutable Lean environment. Owning the keys keeps pointer identities valid.
+/// Reducibility queries of one immutable Lean environment.
 #[derive(Default)]
 pub(super) struct Reducibility {
     env: Option<Obj>,
-    values: rustc_hash::FxHashMap<lean_rt::name::NameKey, u64>,
-    projections: rustc_hash::FxHashMap<lean_rt::name::NameKey, Obj<Opt<Any>>>,
-    keys: Vec<Obj<lean::Name>>,
+    values: lean_rt::name::NameMap<u64>,
+    projections: lean_rt::name::NameMap<Obj<Opt<Any>>>,
 }
 
 impl Reducibility {
@@ -36,7 +35,6 @@ impl Reducibility {
         self.env = None;
         self.values.clear();
         self.projections.clear();
-        self.keys.clear();
     }
     fn at(&mut self, env: Ref<'_>) {
         if self.env.as_ref().is_none_or(|e| !e.borrow().same(env)) {
@@ -426,7 +424,7 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
         };
         for id in ids.borrow().iter() {
             // An `FVarId` is its unboxed name.
-            let key = lean_rt::name::NameKey::of(id);
+            let key = lean_rt::name::NameRef(id);
             // The ID's variable in the caller's context, of the declarations Lean code made under it (`in_context`).
             let alt = rt.host.hs.fvar_alts().get(&key).and_then(|xs| xs.iter().copied().find(|x| here.contains(x)));
             match alt.or_else(|| rt.host.hs.fvar_of.get(&key).copied()) {
@@ -689,7 +687,7 @@ fn enter_aux_decls<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetaContext>)
     };
     for d in ds.borrow().iter() {
         // `FVarId`, a structure of one field, is its `Name`.
-        let key = lean_rt::name::NameKey::of(d.fst());
+        let key = lean_rt::name::NameRef(d.fst());
         let alt = rt.host.hs.fvar_alts().get(&key).and_then(|xs| xs.iter().copied().find(|x| here.contains(x)));
         let Some(x) = alt.or_else(|| rt.host.hs.fvar_of.get(&key).copied()) else {
             std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(before);
@@ -1292,7 +1290,7 @@ fn emit_meta_traces<C: Core>(rt: &mut Rt<H<C>>, core: Ref<'_, lean::CoreContext>
 /// `synthPending mvar` in the caller's `MetaM` (`m`), in the caller's environment.
 fn synth_pending_of<C: Core>(rt: &mut Rt<H<C>>, mvar: Ref<'_, lean_rt::views::Name>, m: MetaRefs<'_>) -> R<Obj<IoResult<Any>>> {
     let old = m.enter(rt)?;
-    let Some(&mv) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameKey::of(mvar)) else {
+    let Some(&mv) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(mvar)) else {
         return trap(format!("synthPending of a metavariable the engine does not know: {}", lean_rt::name::to_string(mvar)));
     };
     let Some(depth) = m.ctx.synth_pending_depth().small().and_then(|d| u32::try_from(d).ok()) else {
@@ -3072,13 +3070,11 @@ lean_rt::prim! {
     /// Memoize `getReducibilityStatusCore (env) (declName)` in the caller's environment.
     fn reducibility_status[C: Core](rt: H<C>) for lean_rt::overrides::GetReducibilityStatusCore => (env, name) -> u8 {
         rt.host.reducibility.at(env.borrow());
-        if let Some(&value) = rt.host.reducibility.values.get(&lean_rt::name::NameKey::of(name.borrow())) {
+        if let Some(&value) = rt.host.reducibility.values.get(&lean_rt::name::NameRef(name.borrow())) {
             return Ok(value as u8);
         }
         let value: u8 = rt.fallback_fn((env, name.clone()))?;
-        let key = lean_rt::name::NameKey::of(name.borrow());
-        rt.host.reducibility.keys.push(name);
-        rt.host.reducibility.values.insert(key, value as u64);
+        rt.host.reducibility.values.insert(lean_rt::name::NameKey::from_owned(name), value as u64);
         Ok(value)
     }
 }
@@ -3106,14 +3102,12 @@ fn can_unfold_default_of<C: Core>(rt: &mut Rt<H<C>>, cfg: Ref<'_, lean::MetaConf
 /// Projection metadata is immutable for a supplied environment, including negative queries.
 fn projection_info_of<C: Core>(rt: &mut Rt<H<C>>, env: Obj<Any>, name: Obj<lean::Name>) -> R<Obj<Opt<Any>>> {
     rt.host.reducibility.at(env.borrow());
-    if let Some(value) = rt.host.reducibility.projections.get(&lean_rt::name::NameKey::of(name.borrow())) {
+    if let Some(value) = rt.host.reducibility.projections.get(&lean_rt::name::NameRef(name.borrow())) {
         return Ok(value.clone());
     }
     let value: Obj<Opt<Any>> = rt.fallback_fn((env.clone(), name.clone()))?;
     rt.host.reducibility.at(env.borrow());
-    let key = lean_rt::name::NameKey::of(name.borrow());
-    rt.host.reducibility.keys.push(name);
-    rt.host.reducibility.projections.insert(key, value.clone());
+    rt.host.reducibility.projections.insert(lean_rt::name::NameKey::from_owned(name), value.clone());
     Ok(value)
 }
 

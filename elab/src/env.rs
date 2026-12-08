@@ -1,5 +1,6 @@
 //! The environment: constants with their kernel data, the store holding
 //! their terms, and the snapshot that maps it from disk.
+#![forbid(unsafe_code)]
 use crate::expr::{self, Base, Expr, Exprs, Info, KVal, Node};
 use crate::level::{LNode, Level, LevelStore, Levels};
 use crate::name::{MapPrefix, MapVec, Name, Names};
@@ -1939,9 +1940,8 @@ fn abandoned(tmp: &Path) -> bool {
     let Some(name) = tmp.file_name().and_then(|n| n.to_str()) else { return false };
     let mut parts = name.rsplitn(4, '.');
     let (Some("new"), Some(serial), Some(pid), Some(_)) = (parts.next(), parts.next(), parts.next(), parts.next()) else { return false };
-    let (Ok(_), Ok(pid)) = (serial.parse::<u64>(), pid.parse::<libc::pid_t>()) else { return false };
-    let signalled = unsafe { libc::kill(pid, 0) };
-    signalled != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    let (Ok(_), Ok(pid)) = (serial.parse::<u64>(), pid.parse::<u32>()) else { return false };
+    pid > 0 && Path::new("/proc").is_dir() && !Path::new(&format!("/proc/{pid}")).exists()
 }
 
 #[repr(align(64))]

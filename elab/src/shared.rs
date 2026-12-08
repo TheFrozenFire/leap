@@ -477,6 +477,11 @@ pub(crate) fn clear_map<K, V>(map: &mut rustc_hash::FxHashMap<K, V>) {
     else { map.clear(); }
 }
 
+pub(crate) fn clear_name_map<V>(map: &mut lean_rt::name::NameMap<V>) {
+    if map.capacity() > 1 << 16 { *map = Default::default(); }
+    else { map.clear(); }
+}
+
 pub(crate) fn clear_vec<T>(values: &mut Vec<T>) {
     if values.capacity() > 1 << 16 { *values = Vec::new(); }
     else { values.clear(); }
