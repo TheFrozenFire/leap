@@ -134,29 +134,45 @@ impl Plain for Obj {
     fn decode(w: u64) -> crate::interp::R<Self> { given_as(w, |_| true, "an object") }
 }
 
+/// A scalar (non-object) primitive parameter type, safely decoded from any raw `u64` word.
+pub trait ScalarParam: Sized {
+    const SCALAR_PASS: Pass;
+    fn from_word(x: u64) -> Self;
+}
+
+impl<S: ScalarParam> Param for S {
+    const PASS: Pass = S::SCALAR_PASS;
+    #[inline(always)]
+    unsafe fn take(x: u64) -> Self {
+        S::from_word(x)
+    }
+}
+
+impl<S: ScalarParam> Plain for S {
+    #[inline(always)]
+    fn decode(w: u64) -> crate::interp::R<Self> {
+        Ok(S::from_word(w))
+    }
+}
+
 /// An erased parameter (a type or a proof), which the IR passes as a boxed zero.
 #[derive(Clone, Copy)]
 pub struct Erased;
 
-impl Plain for Erased {
+impl ScalarParam for Erased {
+    const SCALAR_PASS: Pass = Pass::Scalar(Ty::Erased);
     #[inline(always)]
-    fn decode(_: u64) -> crate::interp::R<Self> { Ok(Erased) }
-}
-
-impl Param for Erased {
-    const PASS: Pass = Pass::Scalar(Ty::Erased);
-    #[inline(always)]
-    unsafe fn take(_: u64) -> Self {
+    fn from_word(_: u64) -> Self {
         Erased
     }
 }
 
 macro_rules! scalar {
     ($($t:ty: $ir:ident),*) => {$(
-        impl Param for $t {
-            const PASS: Pass = Pass::Scalar(Ty::$ir);
+        impl ScalarParam for $t {
+            const SCALAR_PASS: Pass = Pass::Scalar(Ty::$ir);
             #[inline(always)]
-            unsafe fn take(x: u64) -> Self {
+            fn from_word(x: u64) -> Self {
                 x as $t
             }
         }
@@ -167,18 +183,14 @@ macro_rules! scalar {
                 self as u64
             }
         }
-        impl Plain for $t {
-            #[inline(always)]
-            fn decode(w: u64) -> crate::interp::R<Self> { Ok(w as $t) }
-        }
     )*};
 }
 scalar!(u8: U8, u16: U16, u32: U32, u64: U64, usize: USize);
 
-impl Param for f64 {
-    const PASS: Pass = Pass::Scalar(Ty::Float);
+impl ScalarParam for f64 {
+    const SCALAR_PASS: Pass = Pass::Scalar(Ty::Float);
     #[inline(always)]
-    unsafe fn take(x: u64) -> Self {
+    fn from_word(x: u64) -> Self {
         f64::from_bits(x)
     }
 }
@@ -257,10 +269,10 @@ impl Give for f64 {
 }
 
 /// `Float32`: its bits in the low 32 bits of the slot.
-impl Param for f32 {
-    const PASS: Pass = Pass::Scalar(Ty::Float32);
+impl ScalarParam for f32 {
+    const SCALAR_PASS: Pass = Pass::Scalar(Ty::Float32);
     #[inline(always)]
-    unsafe fn take(x: u64) -> Self {
+    fn from_word(x: u64) -> Self {
         f32::from_bits(x as u32)
     }
 }
@@ -282,26 +294,11 @@ impl Give for bool {
     }
 }
 
-impl Plain for f64 {
-    #[inline(always)]
-    fn decode(w: u64) -> crate::interp::R<Self> { Ok(f64::from_bits(w)) }
-}
-
-impl Plain for f32 {
-    #[inline(always)]
-    fn decode(w: u64) -> crate::interp::R<Self> { Ok(f32::from_bits(w as u32)) }
-}
-
-impl Plain for bool {
-    #[inline(always)]
-    fn decode(w: u64) -> crate::interp::R<Self> { Ok(w as u8 != 0) }
-}
-
 /// `Bool` (`UInt8` in the IR).
-impl Param for bool {
-    const PASS: Pass = Pass::Scalar(Ty::U8);
+impl ScalarParam for bool {
+    const SCALAR_PASS: Pass = Pass::Scalar(Ty::U8);
     #[inline(always)]
-    unsafe fn take(x: u64) -> Self {
+    fn from_word(x: u64) -> Self {
         x as u8 != 0
     }
 }
@@ -504,27 +501,21 @@ impl<S> IrFn<S> {
     }
 }
 
+/// Body of a signature primitive (`prim!`'s signature form), keeping `PrimArgs` sealed inside `typed`.
+pub trait SigImpl<H: Host, S: Signature> {
+    fn call(rt: &mut crate::interp::Rt<H>, params: S::Params<'_>) -> crate::interp::R<u64>;
+}
+
 /// A primitive replacing the function of signature `S` (`prim!`'s signature form), which [`Rt::over_sig`] registers
 /// for that function: it reads the arguments at `S`'s parameter types.
 pub struct SigFn<H: Host, S>(Prim<H>, std::marker::PhantomData<fn() -> S>);
 
 impl<H: Host, S: Signature> SigFn<H, S> {
-    /// The primitive running `f` on its arguments read at `S`'s parameter types. `f` holds no data (a closure that
-    /// captures nothing), so the primitive makes its own copy of it.
+    /// The primitive running `F::call` on its arguments read at `S`'s parameter types.
     #[inline(always)]
-    pub fn new<F>(_f: F) -> Self
-    where
-        F: for<'a> Fn(&mut crate::interp::Rt<H>, S::Params<'a>) -> crate::interp::R<u64> + Copy + 'static,
-    {
-        const { assert!(std::mem::size_of::<F>() == 0, "a signature primitive captures nothing") };
-        fn run<H: Host, S: Signature, F>(rt: &mut crate::interp::Rt<H>, args: &[u64]) -> crate::interp::R<u64>
-        where
-            F: for<'a> Fn(&mut crate::interp::Rt<H>, S::Params<'a>) -> crate::interp::R<u64> + Copy + 'static,
-        {
-            // SAFETY: `F` is zero-sized (`new` checks) and `Copy`, and `new` was given a value of it: its one value
-            // takes no bytes, so this is a copy of that value.
-            let f: F = unsafe { std::mem::MaybeUninit::<F>::uninit().assume_init() };
-            f(rt, S::unpack(PrimArgs(args)))
+    pub fn of<F: SigImpl<H, S>>() -> Self {
+        fn run<H: Host, S: Signature, F: SigImpl<H, S>>(rt: &mut crate::interp::Rt<H>, args: &[u64]) -> crate::interp::R<u64> {
+            F::call(rt, S::unpack(PrimArgs(args)))
         }
         SigFn(run::<H, S, F>, std::marker::PhantomData)
     }
@@ -753,7 +744,7 @@ impl<H: Host> crate::interp::Rt<H> {
         let r = if ir { self.call_ir(f, &words)? } else { self.call(f, &words)? };
         drop(lent);
         // SAFETY: `f`'s result, an object (its declaration says); nullary functions lend their cached constant.
-        Ok(if nullary { unsafe { Ref::from_word(r) }.to_owned() } else { unsafe { Obj::from_word(r) } })
+        Ok(unsafe { if nullary { Ref::from_word(r).to_owned() } else { Obj::from_word(r) } })
     }
 
     /// [`Rt::call_fn`] of `f`'s IR, not the host's replacement of it: a replacement's path for the cases it leaves to
@@ -782,38 +773,50 @@ macro_rules! prim {
         $(#[$m])*
         $vis fn $name<$($gen)*>() -> $crate::typed::SigFn<$host, $sig> {
             let _: fn($ret) -> <$sig as $crate::typed::Signature>::Result = |r| r;
-            $crate::typed::SigFn::<$host, $sig>::new(|__rt, __params| {
-                #[allow(unused_variables, unused_mut)]
-                let ($($p,)*) = __params;
-                let __r = {
-                    let $rt = &mut *__rt;
-                    #[allow(unused_mut)]
-                    let mut typed = move || -> $crate::interp::R<$ret> { $body };
-                    typed()?
-                };
-                #[allow(unused_imports)]
-                use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
-                (&$crate::typed::Returned(std::cell::Cell::new(Some(__r)))).returned(__rt).map($crate::typed::Give::give)
-            })
+            struct __Fn;
+            impl<$($gen)*> $crate::typed::SigImpl<$host, $sig> for __Fn {
+                #[inline(always)]
+                fn call(__rt: &mut $crate::interp::Rt<$host>, __params: <$sig as $crate::typed::Signature>::Params<'_>) -> $crate::interp::R<u64> {
+                    #[allow(unused_variables, unused_mut)]
+                    let ($($p,)*) = __params;
+                    let __r = {
+                        #[allow(unused_variables)]
+                        let $rt = &mut *__rt;
+                        #[allow(unused_mut)]
+                        let mut typed = move || -> $crate::interp::R<$ret> { $body };
+                        typed()?
+                    };
+                    #[allow(unused_imports)]
+                    use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
+                    (&$crate::typed::Returned(std::cell::Cell::new(Some(__r)))).returned(__rt).map($crate::typed::Give::give)
+                }
+            }
+            $crate::typed::SigFn::<$host, $sig>::of::<__Fn>()
         }
     };
     ($(#[$m:meta])* $vis:vis fn $name:ident($rt:ident) for $sig:path => ($($p:ident),* $(,)?) -> $ret:ty $body:block) => {
         $(#[$m])*
         $vis fn $name<H: $crate::interp::Host>() -> $crate::typed::SigFn<H, $sig> {
             let _: fn($ret) -> <$sig as $crate::typed::Signature>::Result = |r| r;
-            $crate::typed::SigFn::<H, $sig>::new(|__rt, __params| {
-                #[allow(unused_variables, unused_mut)]
-                let ($($p,)*) = __params;
-                let __r = {
-                    let $rt = &mut *__rt;
-                    #[allow(unused_mut)]
-                    let mut typed = move || -> $crate::interp::R<$ret> { $body };
-                    typed()?
-                };
-                #[allow(unused_imports)]
-                use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
-                (&$crate::typed::Returned(std::cell::Cell::new(Some(__r)))).returned(__rt).map($crate::typed::Give::give)
-            })
+            struct __Fn;
+            impl<H: $crate::interp::Host> $crate::typed::SigImpl<H, $sig> for __Fn {
+                #[inline(always)]
+                fn call(__rt: &mut $crate::interp::Rt<H>, __params: <$sig as $crate::typed::Signature>::Params<'_>) -> $crate::interp::R<u64> {
+                    #[allow(unused_variables, unused_mut)]
+                    let ($($p,)*) = __params;
+                    let __r = {
+                        #[allow(unused_variables)]
+                        let $rt = &mut *__rt;
+                        #[allow(unused_mut)]
+                        let mut typed = move || -> $crate::interp::R<$ret> { $body };
+                        typed()?
+                    };
+                    #[allow(unused_imports)]
+                    use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
+                    (&$crate::typed::Returned(std::cell::Cell::new(Some(__r)))).returned(__rt).map($crate::typed::Give::give)
+                }
+            }
+            $crate::typed::SigFn::<H, $sig>::of::<__Fn>()
         }
     };
     ($(#[$m:meta])* $vis:vis fn $name:ident[$($gen:tt)*]($rt:ident: $host:ty $(, $p:ident: $t:ty)* $(,)?) -> $ret:ty $body:block) => {

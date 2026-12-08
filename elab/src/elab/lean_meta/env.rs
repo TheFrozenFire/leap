@@ -16,7 +16,7 @@ use crate::record::RecordLayer;
 use lean_rt::images::Images;
 use lean_rt::interp::{Own, Prim, R, Rt, Trap, trap};
 use lean_rt::typed::{Erased, Typed};
-use lean_rt::name::NameKey;
+use lean_rt::name::{NameKey, NameMap, NameRef};
 use lean_rt::obj::*;
 use lean_rt::views as lean;
 use crate::shared::Shared;
@@ -833,13 +833,13 @@ pub struct Exts {
     /// The `ModuleData` of build modules, at the private level or the exported one.
     build_data: FxHashMap<(u32, bool), State>,
     /// The images found so far to declare an auxiliary declaration of the compiler (`extra_owner`), by the image's name.
-    extra_owners: FxHashMap<NameKey, usize>,
+    extra_owners: NameMap<usize>,
     /// The images' IR regions by address (begin, end, image), for the image that holds a declaration (`extra_owner`).
     ir_regions: Vec<(usize, usize, usize)>,
     /// The build modules whose IR (`declMapExt` entries) declares each name, indexed by 128-bit hash of dotted name.
     ir_owners: IrOwners,
     /// On-demand cache of IR declarations requested by `build_ir_decl` (only decls actually queried by the interpreter).
-    build_ir_cache: FxHashMap<NameKey, Ref<'static>>,
+    build_ir_cache: NameMap<Ref<'static>>,
     /// Changes of `ir_owners` and of the modules' headers, which `lean_module_idx` answers from.
     owners_revision: usize,
     /// `lean_module_idx`'s answers by native name, with the module, view and owners revision they hold for.
@@ -1335,6 +1335,17 @@ impl Exts {
     pub fn forget_file_terms(&mut self) {
         self.realizations.end_declaration();
         self.forget_terms();
+    }
+
+    pub(super) fn retain_declared_realizations(&mut self, keep: impl FnMut(u32) -> bool) {
+        self.realizations.retain_declared(keep);
+        loop {
+            self.collect_versions();
+            let collected = self.realizations.collect();
+            let retired = std::mem::take(&mut *self.retired_objects.borrow_mut());
+            if retired.is_empty() && !collected { break; }
+            drop(retired);
+        }
     }
 
     pub fn end_declaration(&mut self) {
@@ -2436,6 +2447,7 @@ fn checked_exts<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<Obj> {
     Ok(kernel.borrow().field(3).to_owned())
 }
 
+/// The extension version of the checked kernel environment of `env` (borrowed) without cloning the extensions object.
 #[inline(always)]
 fn checked_exts_version<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<usize> {
     let task = env.field(2);
@@ -3829,7 +3841,7 @@ pub struct Found {
 }
 
 #[inline(always)]
-fn name_key_hash(k: NameKey) -> u64 {
+fn name_ref_hash(k: NameRef<'_>) -> u64 {
     use std::hash::BuildHasher as _;
     rustc_hash::FxBuildHasher.hash_one(k)
 }
@@ -3873,8 +3885,8 @@ impl Found {
             }
             return false;
         }
-        let key = NameKey::of(name);
-        let Some(k) = self.built.find(name_key_hash(key), |s| NameKey::of(s.ref_handle()) == key) else { return false; };
+        let key = NameRef::from_any(name);
+        let Some(k) = self.built.find(name_ref_hash(key), |s| NameRef::from_any(s.ref_handle()) == key) else { return false; };
         // A built name equal to a retained one is another object: only the retained ones' addresses stay valid.
         if k.ref_handle().same(name) {
             slot.set(name.addr());
@@ -3887,12 +3899,12 @@ impl Found {
             self.persistent.insert(name.addr());
             self.recent.slot(name).set(name.addr());
         } else {
-            let key = NameKey::of(name);
-            let h = name_key_hash(key);
+            let key = NameRef::from_any(name);
+            let h = name_ref_hash(key);
             if let hashbrown::hash_table::Entry::Vacant(e) = self.built.entry(
                 h,
-                |s| NameKey::of(s.ref_handle()) == key,
-                |s| name_key_hash(NameKey::of(s.ref_handle())),
+                |s| NameRef::from_any(s.ref_handle()) == key,
+                |s| name_ref_hash(NameRef::from_any(s.ref_handle())),
             ) {
                 e.insert(State::of(name));
                 self.recent.slot(name).set(name.addr());
@@ -4720,8 +4732,9 @@ pub(super) fn module_data_is_module<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>) -> u
 /// a build module: the first in the images' order, as the runtime's directory of imported functions keeps a name's
 /// first declaration. The directory and the declaration's address answer it, so that no image's IR is read for it.
 fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> Option<usize> {
-    if let Some(&i) = rt.host.exts.extra_owners.get(&NameKey::of(n)) { return Some(i); }
-    let id = rt.find_name(n.downcast::<lean::Name>().ok()?)? as usize;
+    let n_name = n.downcast::<lean::Name>().ok()?;
+    if let Some(&i) = rt.host.exts.extra_owners.get(&NameRef(n_name)) { return Some(i); }
+    let id = rt.find_name(n_name)? as usize;
     let fun = &rt.fns[id];
     let (name, declaration) = (fun.name, fun.head.as_ref()?.source_addr());
     if rt.host.exts.ir_regions.is_empty() {
@@ -5247,15 +5260,108 @@ pub(in crate::elab) fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<
     changed_extensions_with(rt, env0, env, realize::version_state)
 }
 
-/// The overlay compares the states a native callback reads, including the module's live roots.
-pub(super) fn changed_overlay_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Env<'_>) -> R<Vec<(String, State, usize)>> {
-    changed_extensions_with(rt, env0, env, |rt, version, index| {
-        if version == 0 {
-            rt.host.exts.base.get(&index).cloned()
-        } else {
-            realize::version_state(rt, version, index)
+/// Extension state differences between `env0` and `env` for a calling-environment overlay.
+pub(super) struct OverlayDiff {
+    /// Whether both environments are ordinary versions at the same epoch (so `env`'s per-extension states uniquely
+    /// determine their diffs against `env0`).
+    pub ordinary: bool,
+    /// Whether any retired records exist in the module.
+    pub has_retired: bool,
+    /// Persistent extension indices whose state in `env` differs from `env0`, paired with `env`'s state.
+    pub changed: Vec<(usize, Option<State>)>,
+    /// Simp-set extension indices whose state may differ from `env0`, paired with `env`'s state when `ordinary`.
+    pub compare: Vec<(usize, Option<State>)>,
+}
+
+/// Incrementally synchronize `map` (`ext_idx -> (name_text, name_obj)`) with `persistentEnvExtensionsRef`.
+/// Returns `true` if new persistent extensions were registered since `*len`.
+pub(super) fn sync_pext_names<C: Core>(
+    rt: &mut Rt<H<C>>, len: &mut usize, map: &mut FxHashMap<usize, (String, State)>,
+) -> R<bool> {
+    let r = lean_rt::calls::pexts_ref(rt)?;
+    let pexts = r.borrow().get_owned().erase();
+    let pexts = pexts.borrow();
+    let n = pexts.array_size();
+    if n == *len {
+        return Ok(false);
+    }
+    if n < *len {
+        map.clear();
+        *len = 0;
+    }
+    for k in *len..n {
+        let p = pexts.array_get(k);
+        let i = ext_idx(p.field(0));
+        let name = p.field(1);
+        map.insert(i, (name_text(name), State::of(name)));
+    }
+    *len = n;
+    Ok(true)
+}
+
+/// Extension state differences between `env0` and `env` for a calling-environment overlay, without scanning `pexts`.
+pub(super) fn overlay_diff<C: Core>(
+    rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Env<'_>, simp_indices: &[usize],
+) -> R<OverlayDiff> {
+    let checked0 = Env::of(env0)?;
+    let (exts0, exts) = (checked0.exts(), env.exts());
+    let (v0, v) = (exts_version(exts0)?, exts_version(exts)?);
+    let changed = if v == v0 || v == 0 || v & (1 << 63) != 0 {
+        Vec::new()
+    } else {
+        let at_overlay = |rt: &Rt<H<C>>, version: usize, index: usize| {
+            if version == 0 {
+                rt.host.exts.base.get(&index).cloned()
+            } else {
+                realize::version_state(rt, version, index)
+            }
+        };
+        let mut out = Vec::new();
+        for &i in rt.host.exts.versions[v - 1].keys() {
+            let sv = at_overlay(rt, v, i);
+            if sv != at_overlay(rt, v0, i) {
+                out.push((i, sv));
+            }
         }
-    })
+        out
+    };
+    let has_retired = !rt.host.exts.retired.is_empty();
+    if lean_states(exts0) || lean_states(exts) {
+        return Ok(OverlayDiff {
+            ordinary: false,
+            has_retired,
+            changed,
+            compare: simp_indices.iter().copied().map(|i| (i, None)).collect(),
+        });
+    }
+    let same_epoch = !has_retired || checked0.epoch() == env.epoch();
+    if v == v0 && same_epoch {
+        return Ok(OverlayDiff { ordinary: true, has_retired, changed, compare: Vec::new() });
+    }
+    sync_version(rt, v0)?;
+    sync_version(rt, v)?;
+    let special = |rt: &Rt<H<C>>, version: usize| version & (1 << 63) != 0
+        || rt.host.exts.checked_views.contains_key(&version)
+        || rt.host.exts.frozen_lsp_versions.contains(&version)
+        || realize::extension_scope(rt, version) != 0;
+    if !same_epoch || special(rt, v0) || special(rt, v) {
+        return Ok(OverlayDiff {
+            ordinary: false,
+            has_retired,
+            changed,
+            compare: simp_indices.iter().copied().map(|i| (i, None)).collect(),
+        });
+    }
+    let at = |rt: &Rt<H<C>>, version: usize, index: usize| realize::version_state(rt, version, index)
+        .or_else(|| rt.host.exts.base.get(&index).cloned());
+    let mut compare = Vec::new();
+    for &i in simp_indices {
+        let sv = at(rt, v, i);
+        if sv != at(rt, v0, i) {
+            compare.push((i, sv));
+        }
+    }
+    Ok(OverlayDiff { ordinary: true, has_retired, changed, compare })
 }
 
 fn changed_extensions_with<C: Core>(
@@ -5440,8 +5546,16 @@ fn ext_record_bucket_for<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>) -> u8
 
 /// Imported states need updating only when this module has appended source records targeting extension `i`.
 fn pending_records<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> bool {
-    let Some((p, taken)) = rt.host.exts.applied.get(&i).cloned() else { return false };
-    let bucket = ext_record_bucket_for(rt, i, p.ref_handle());
+    let Some(&(ref p, taken)) = rt.host.exts.applied.get(&i) else { return false };
+    if taken >= super::record_revision() {
+        return false;
+    }
+    let bucket = if let Some(&b) = rt.host.exts.ext_record_buckets.get(&i) {
+        b
+    } else {
+        let p = p.clone();
+        ext_record_bucket_for(rt, i, p.ref_handle())
+    };
     let module = rt.elab().module;
     if rt.host.exts.record_module.as_ref().is_none_or(|(name, _)| *name != module) {
         let name = rt.elab().m.st_ref().names.display(module);
@@ -7432,12 +7546,14 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut AxiomCtx<'_>, c: Name) -> R<(
 fn find_ir_decl_in_module<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, n: Ref<'_>) -> Option<Ref<'static>> {
     let ext_id = rt.host.exts.ext_names.get("Lean.IR.declMapExt")?;
     let decls = rt.host.exts.module_ir_entries.get(&id).and_then(|part| lookup_entry_part(part, ext_id))?;
-    let target = NameKey::of(n);
+    let target = NameRef::from_any(n);
     for k in 0..decls.array_size() {
         let d = decls.array_get(k);
-        let decl_name = NameKey::of(d.field(0));
+        let decl_name = NameRef::from_any(d.field(0));
         if decl_name == target {
-            rt.host.exts.build_ir_cache.entry(decl_name).or_insert(d);
+            if !rt.host.exts.build_ir_cache.contains_key(&decl_name) {
+                rt.host.exts.build_ir_cache.insert(NameKey::of(decl_name.0), d);
+            }
             return Some(d);
         }
     }
@@ -7446,7 +7562,7 @@ fn find_ir_decl_in_module<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, n: Ref<'_>) 
 
 /// The IR declaration named `n` (borrowed) that a finished build module exports.
 pub fn build_ir_decl<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> Option<Ref<'static>> {
-    if let Some(&d) = rt.host.exts.build_ir_cache.get(&NameKey::of(n)) {
+    if let Some(&d) = rt.host.exts.build_ir_cache.get(&NameRef::from_any(n)) {
         return Some(d);
     }
     let key = ir_name_key_str(&name_text(n));
@@ -8358,8 +8474,13 @@ pub(crate) fn own_extension_version<C: Core>(rt: &mut Rt<H<C>>, objects: &mut su
     let mut states = rt.host.exts.versions[version - 1].clone();
     let result = (|| {
         for (index, state) in rt.host.exts.versions[version - 1].clone() {
-            // A state another owned version shares is lasting already.
-            if objects.owned_states.contains(&state.addr()) { continue; }
+            // A state another owned version shares, or a live published base/pinned state, is lasting already.
+            if objects.owned_states.contains(&state.addr())
+                || rt.host.exts.base.get(&index).is_some_and(|b| b.addr() == state.addr())
+                || rt.host.exts.pinned_catch_ups.get(&index).is_some_and(|c| c.caught_up.addr() == state.addr())
+            {
+                continue;
+            }
             let state = objects.copy_published(rt, state.ref_handle())?;
             objects.owned_states.insert(state.borrow().addr());
             states.insert(index, State::from(state));
@@ -8595,6 +8716,46 @@ lean_rt::prim! {
     }
 }
 
+/// Direct read of a persistent or simple persistent extension's payload without intermediate `State` clones on the
+/// common path (no checked/frozen LSP views, no pending records or scope ops, no retired records).
+#[inline]
+fn persistent_state_fast<C: Core>(
+    rt: &mut Rt<H<C>>, ext_base: Ref<'_>, v: usize, env: Env<'_>, simple: bool,
+) -> Option<Obj> {
+    let exts = &rt.host.exts;
+    if !exts.checked_views.is_empty() || !exts.frozen_lsp_versions.is_empty() || v & (1 << 63) != 0 {
+        return None;
+    }
+    let i = ext_idx(ext_base);
+    if v != 0 {
+        let now = super::record_revision();
+        let scope = exts.version_scopes[v - 1];
+        let active = exts.realizations.active();
+        if scope == active && exts.version_records[v - 1].earliest < now {
+            return None;
+        }
+        if let Some(s) = exts.versions[v - 1].get(&i) {
+            let r = s.ref_handle().field(1);
+            return Some(if simple { r.field(1).to_owned() } else { r.to_owned() });
+        }
+        if scope != 0 && scope != active {
+            return None;
+        }
+    }
+    if !exts.retired.is_empty() && env.engine() {
+        return None;
+    }
+    if exts.scope_seen.get(&i).copied().unwrap_or(0) != exts.scope_log.len() {
+        return None;
+    }
+    if pending_records(rt, i) {
+        return None;
+    }
+    let s = rt.host.exts.base.get(&i)?;
+    let r = s.ref_handle().field(1);
+    Some(if simple { r.field(1).to_owned() } else { r.to_owned() })
+}
+
 /// `PersistentEnvExtension.getState._redArg`'s state of the persistent extension `ext` in `env` read in `async_mode`
 /// (all borrowed; `async_mode` a scalar): the persistent state's payload, at this environment version.
 #[inline(always)]
@@ -8606,7 +8767,14 @@ fn persistent_state_raw<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, 
 }
 
 fn persistent_state_in<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, async_mode: Ref<'_>) -> R<Obj> {
-    let s = persistent_state_raw(rt, ext, env, async_mode)?;
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
+    let checked = async_mode.unbox() == 0;
+    let v = if checked { checked_exts_version(rt, env.get())? } else { exts_version(env.exts())? };
+    let ext_base = ext.field(0);
+    if let Some(val) = persistent_state_fast(rt, ext_base, v, env, false) {
+        return Ok(val);
+    }
+    let s = env_state(rt, ext_base, v, env)?;
     Ok(s.ref_handle().field(1).to_owned())
 }
 
@@ -8637,7 +8805,14 @@ pub(super) fn with_simple_state<C: Core, T>(
 /// `SimplePersistentEnvExtension.getState`'s state of `ext` in `env` read in `async_mode` (all borrowed; `async_mode` a
 /// scalar), when the engine's states hold it.
 pub(super) fn simple_state_of<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, async_mode: Ref<'_>) -> R<Obj> {
-    let s = persistent_state_raw(rt, ext, env, async_mode)?;
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
+    let checked = async_mode.unbox() == 0;
+    let v = if checked { checked_exts_version(rt, env.get())? } else { exts_version(env.exts())? };
+    let ext_base = ext.field(0);
+    if let Some(val) = persistent_state_fast(rt, ext_base, v, env, true) {
+        return Ok(val);
+    }
+    let s = env_state(rt, ext_base, v, env)?;
     Ok(s.ref_handle().field(1).field(1).to_owned())
 }
 

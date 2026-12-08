@@ -1117,9 +1117,12 @@ struct Watch(std::os::fd::OwnedFd);
 impl Watch {
     fn new(dir: &Path) -> Self {
         use std::os::{fd::FromRawFd, unix::ffi::OsStrExt};
-        let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
-        assert!(fd >= 0, "inotify_init1: {}", std::io::Error::last_os_error());
-        let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+        // SAFETY: `inotify_init1` returns a fresh owned fd when >= 0.
+        let fd = unsafe {
+            let fd = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
+            assert!(fd >= 0, "inotify_init1: {}", std::io::Error::last_os_error());
+            std::os::fd::OwnedFd::from_raw_fd(fd)
+        };
         let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).expect("checkpoint directory path");
         let wd = unsafe { libc::inotify_add_watch(std::os::fd::AsRawFd::as_raw_fd(&fd), path.as_ptr(), libc::IN_CREATE | libc::IN_MOVED_TO) };
         assert!(wd >= 0, "watch {}: {}", dir.display(), std::io::Error::last_os_error());

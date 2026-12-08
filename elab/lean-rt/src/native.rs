@@ -135,10 +135,10 @@ fn unhex(s: &str) -> Option<[u8; 32]> {
 static MODULES: std::sync::Mutex<rustc_hash::FxHashMap<usize, u64>> =
     std::sync::Mutex::new(rustc_hash::FxHashMap::with_hasher(rustc_hash::FxBuildHasher));
 
-fn module_index(d: &'static Desc) -> u64 {
+fn module_index(d: LoadedDesc) -> u64 {
     let mut modules = MODULES.lock().unwrap();
     let next = modules.len();
-    *modules.entry(d as *const Desc as usize).or_insert_with(|| {
+    *modules.entry(d.addr()).or_insert_with(|| {
         assert!(next < MAX_MODULES, "too many native modules");
         let index = next as u64;
         d.set_index(index);
@@ -149,7 +149,7 @@ fn module_index(d: &'static Desc) -> u64 {
 /// A loaded module: its descriptor, where its IR image is mapped, its table (made when the module loads, so native code
 /// reads it without a check), and its library and position in the library's index.
 struct Module {
-    desc: &'static Desc,
+    desc: LoadedDesc,
     begin: usize,
     table: Box<[u64]>,
     library: usize,
@@ -290,7 +290,7 @@ pub struct Loaded {
 
 /// The table of a module of descriptor `d` mapped at `begin`, its slots starting at their stubs or at the callees an
 /// earlier run under the same function directory resolved them to (`resolved`).
-fn make_table<H: Host>(rt: &Rt<H>, d: &Desc, begin: usize, resolved: Option<&[u32]>) -> Box<[u64]> {
+fn make_table<H: Host>(rt: &Rt<H>, d: LoadedDesc, begin: usize, resolved: Option<&[u32]>) -> Box<[u64]> {
     let ns = d.nslots();
     let mut table = vec![0u64; SLOT_WORDS * ns + d.lits().len()].into_boxed_slice();
     for k in 0..ns {
@@ -332,10 +332,10 @@ impl<H: Host> Rt<H> {
             self.native = Some(st);
         }
         let before = resident();
-        let index = Index::load(lib)?;
+        let modules = Index::load(lib)?;
         let mut loaded = Loaded { resident_open: resident().saturating_sub(before), ..Loaded::default() };
         let mut found = Vec::new();
-        for (i, d) in index.modules().enumerate() {
+        for (i, &d) in modules.iter().enumerate() {
             let name = decode_name_obj(d.name());
             match source(name.borrow()) {
                 Some(ModuleSource::Image(im)) if Some(&im.hash) == d.image_hash() => found.push((d, Some(im), i)),
@@ -344,7 +344,7 @@ impl<H: Host> Rt<H> {
             }
         }
         let library = self.native.as_ref().unwrap().libraries.len();
-        let nslots: Vec<usize> = index.modules().map(Desc::nslots).collect();
+        let nslots: Vec<usize> = modules.iter().map(LoadedDesc::nslots).collect();
         let resolved = self.directory_key.as_ref().and_then(|key| read_resolved(&resolved_path(lib, key), &nslots));
         self.native.as_mut().unwrap().libraries.push(Library { path: lib.to_path_buf(), nslots, resolved: resolved.unwrap_or_default() });
         let mut checked_prims = rustc_hash::FxHashSet::default();
@@ -516,9 +516,9 @@ impl<H: Host> Rt<H> {
 
     /// Check each distinct name and inline rule once per library load. Installing native code
     /// leaves the linked function's kind and signature unchanged.
-    fn check_prims(&self, d: &Desc, checked: &mut rustc_hash::FxHashSet<(&'static [u8], &'static [u8])>) -> Result<(), String> {
+    fn check_prims(&self, d: LoadedDesc, checked: &mut rustc_hash::FxHashSet<(&'static [u8], &'static [u8])>) -> Result<(), String> {
         for p in d.prims() {
-            let (name, rule) = (p.name(), p.rule());
+            let (name, rule) = p.name_and_rule();
             if !checked.insert((name, rule)) {
                 continue;
             }

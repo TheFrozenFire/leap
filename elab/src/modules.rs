@@ -1597,10 +1597,16 @@ impl Modules {
             },
         };
         let mut seen = through(self.of_const[i], self.form[i]);
+        if self.adopted.is_empty() {
+            return seen;
+        }
+        let Some(adopters) = self.adopted.get(&(i as u32)) else {
+            return seen;
+        };
         if seen == Some(false) && !is_axiom() {
             return seen;
         }
-        for &(a, f) in self.adopted.get(&(i as u32)).into_iter().flatten() {
+        for &(a, f) in adopters {
             if let Some(axiom) = through(a, f) {
                 if !axiom && !is_axiom() {
                     return Some(false);
