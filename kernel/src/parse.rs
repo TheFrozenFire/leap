@@ -965,7 +965,7 @@ impl Input {
                 if drop_ingest {
                     self.release_ingest_tables();
                 }
-                self.check_queued_with_order(STORE_BYTES, monotonic_deps)?;
+                self.check_queued_with_order((STORE_BASE_BYTES, STORE_BYTES), monotonic_deps)?;
             }
             return Err(late_err);
         }
@@ -2595,7 +2595,10 @@ impl Input {
         let (terms, lease) = self.t.fork_leased();
         let base = terms.checkpoint();
         let store = self.pooled_store();
-        let mut progress = Progress { at: 0, budget: CheckingBudget { bytes: batch.store_budget, large_release: false } };
+        let mut progress = Progress {
+            at: 0,
+            budget: CheckingBudget::new(batch.store_base, batch.store_max),
+        };
         let state = RecheckState { terms, store, batch, seen, before, base };
         let found = match catch_worker(state, &mut progress, recheck_run) {
             Ok((found, store)) => {
@@ -2710,7 +2713,7 @@ impl Input {
     }
     fn flush_with_order(&mut self, use_ns_lex: bool) -> Result<()> {
         self.transaction_ready()?;
-        let result = self.check_queued_with_order(STORE_BYTES, use_ns_lex).and_then(|()| self.clique_complete());
+        let result = self.check_queued_with_order((STORE_BASE_BYTES, STORE_BYTES), use_ns_lex).and_then(|()| self.clique_complete());
         self.transaction_result(result)
     }
     /// Every mutual definition block that was begun has all its members.
@@ -2727,9 +2730,9 @@ impl Input {
     /// every term and environment lease is retired before returning.
     #[cfg(test)]
     fn check_queued(&mut self, store_budget: usize) -> Result<()> {
-        self.check_queued_with_order(store_budget, false)
+        self.check_queued_with_order((store_budget, store_budget), false)
     }
-    fn check_queued_with_order(&mut self, store_budget: usize, use_ns_lex: bool) -> Result<()> {
+    fn check_queued_with_order(&mut self, store_budget: (usize, usize), use_ns_lex: bool) -> Result<()> {
         if self.jobs.is_empty() {
             return Ok(());
         }
@@ -2739,7 +2742,7 @@ impl Input {
         })
     }
     /// Dispatch the queued jobs as a stack-local batch (`check_queued`).
-    fn dispatch_batch(&mut self, store_budget: usize, use_ns_lex: bool) -> Result<(Vec<Dispatched>, Batch)> {
+    fn dispatch_batch(&mut self, (store_base, store_max): (usize, usize), use_ns_lex: bool) -> Result<(Vec<Dispatched>, Batch)> {
         self.t.freeze();
         // Schedule declarations for worker Store cache locality: stable lexicographical
         // namespace order on the monotonic one-shot path (O(n log n) over job names, zero
@@ -2767,7 +2770,8 @@ impl Input {
             env,
             order: order.clone(),
             reordered,
-            store_budget,
+            store_base,
+            store_max,
             snapshot,
         };
         let env = &batch.env;
@@ -2777,7 +2781,7 @@ impl Input {
             // Nobody to share the schedule with: one pass over it.
             self.dispatch(1, |_, terms, store| {
                 let (env, jobs, order) = (env.clone(), jobs.clone(), order.clone());
-                move || worker_entry(terms, &env, store, &jobs, &order, Cursor { next: 0, end: total }, store_budget)
+                move || worker_entry(terms, &env, store, &jobs, &order, Cursor { next: 0, end: total }, (store_base, store_max))
             })
         } else {
             // Partition the reordered schedule into contiguous ranges, one per
@@ -2795,7 +2799,7 @@ impl Input {
             );
             self.dispatch(workers, |worker_id, terms, store| {
                 let (env, jobs, order, queues) = (env.clone(), jobs.clone(), order.clone(), queues.clone());
-                move || worker_entry(terms, &env, store, &jobs, &order, Shared { queues: &queues, worker_id }, store_budget)
+                move || worker_entry(terms, &env, store, &jobs, &order, Shared { queues: &queues, worker_id }, (store_base, store_max))
             })
         };
         let dispatched = match dispatched {
@@ -2894,9 +2898,13 @@ impl Input {
 
 /// Stack of every checking thread; the engine's recursion is bounded.
 pub(crate) const STACK_BYTES: usize = 1 << 30;
-/// Size of the entries at which a worker starts its value store afresh: large
-/// enough that little is recomputed, small enough to bound each worker's memory.
+/// Upper bound of a worker's adaptive live-entry store budget.
 const STORE_BYTES: usize = 216 << 20;
+/// Base live-entry store budget for typical declarations, sized to keep per-worker
+/// hash tables and value arenas cache- and dTLB-resident.
+const STORE_BASE_BYTES: usize = 4 << 20;
+/// Consecutive small declarations before an elevated adaptive budget halves back toward `STORE_BASE_BYTES`.
+const DECAY_STREAK: u32 = 4;
 /// Minimum batch size to reorder for worker store locality.
 const REORDER_MIN_JOBS: usize = 256;
 /// Chunk sizes for contiguous per-worker ranges and tail work-stealing.
@@ -2917,7 +2925,8 @@ struct Batch {
     /// The schedule: the original index of each position.
     order: std::sync::Arc<Vec<usize>>,
     reordered: bool,
-    store_budget: usize,
+    store_base: usize,
+    store_max: usize,
 }
 
 /// Overflow sentinel bit in a 128-bit universe-parameter mask (`0..127` are parameter bits).
@@ -3233,9 +3242,62 @@ fn cover(covered: &mut Coverage, position: usize) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum StoreAction {
+    Keep,
+    Clear,
+    Release,
+}
+
 struct CheckingBudget {
+    base: usize,
+    max: usize,
     bytes: usize,
+    small_streak: u32,
     large_release: bool,
+}
+
+impl CheckingBudget {
+    fn new(base: usize, max: usize) -> Self {
+        Self {
+            base,
+            max: max.max(base),
+            bytes: base,
+            small_streak: 0,
+            large_release: false,
+        }
+    }
+
+    #[cfg(test)]
+    fn fixed(bytes: usize) -> Self {
+        Self::new(bytes, bytes)
+    }
+
+    fn decide(&mut self, live_before: usize, live_size: usize, cap_size: usize) -> StoreAction {
+        let delta = live_size.saturating_sub(live_before);
+        let doubled = delta.saturating_mul(2);
+        if doubled > self.bytes {
+            self.bytes = doubled.min(self.max);
+            self.small_streak = 0;
+        } else if delta > self.base / 2 {
+            self.small_streak = 0;
+        } else {
+            self.small_streak = self.small_streak.saturating_add(1);
+            if self.bytes > self.base && self.small_streak >= DECAY_STREAK {
+                self.bytes = (self.bytes / 2).max(self.base);
+                self.small_streak = 0;
+            }
+        }
+        let oversized = cap_size > self.bytes.saturating_mul(3);
+        self.large_release |= oversized;
+        if oversized {
+            StoreAction::Release
+        } else if live_size > self.bytes {
+            StoreAction::Clear
+        } else {
+            StoreAction::Keep
+        }
+    }
 }
 
 struct Job {
@@ -3419,10 +3481,10 @@ fn worker_entry(
     jobs: &[Job],
     order: &[usize],
     ranges: impl Ranges,
-    store_budget: usize,
+    (store_base, store_max): (usize, usize),
 ) -> (Outcome, bool) {
     let base = terms.checkpoint();
-    let mut progress = Progress { at: 0, budget: CheckingBudget { bytes: store_budget, large_release: false } };
+    let mut progress = Progress { at: 0, budget: CheckingBudget::new(store_base, store_max) };
     let state = WorkerState { terms, store, ranges, env, jobs, order, base };
     match catch_worker(state, &mut progress, worker_run) {
         Ok((r, store, covered)) => ((r, store, progress.budget.large_release, false, covered), true),
@@ -3470,26 +3532,30 @@ fn check_one(
     base: crate::term::TermsCheckpoint,
     budget: &mut CheckingBudget,
 ) -> (Terms, Store, Result<()>) {
+    let live_before = store.live_size();
     let (mut t, mut store, r) = check_job(t, env, store, job);
     let cap_size = store.size();
     let live_size = store.live_size();
-    // Each check starts within budget. Above three budgets of allocated capacity,
-    // release the buffers rather than keeping an oversized reusable store.
-    let oversized = cap_size > budget.bytes.saturating_mul(3);
-    budget.large_release |= oversized;
+    let action = budget.decide(live_before, live_size, cap_size);
     if let Err(e) = r {
         // The diagnostic owns its syntax. A failed check leaves no store to keep.
         return (t, Store::default(), Err(e.context(&env.names()[job.decl.name as usize])));
     }
-    // Release allocations when capacity exceeds the hard cap; otherwise clear live
-    // entries in place when live bytes exceed the soft budget or terms rose above base,
-    // so warm tables are reused without munmap/rehash churn or per-job reset thrashing.
-    if oversized {
-        store.release_values();
-        t.rewind(base);
-    } else if live_size > budget.bytes || t.checkpoint() != base {
-        store.clear();
-        t.rewind(base);
+    match action {
+        StoreAction::Release => {
+            store.release_values();
+            t.rewind(base);
+        }
+        StoreAction::Clear => {
+            store.clear();
+            t.rewind(base);
+        }
+        StoreAction::Keep => {
+            if t.checkpoint() != base {
+                store.clear();
+                t.rewind(base);
+            }
+        }
     }
     (t, store, Ok(()))
 }
@@ -4127,7 +4193,7 @@ mod tests {
         input.t.freeze();
         let job = &input.jobs[0];
         // Ample, and `check_one`'s `2 * bytes` does not overflow.
-        let unlimited = || CheckingBudget { bytes: usize::MAX / 2, large_release: false };
+        let unlimited = || CheckingBudget::fixed(usize::MAX / 2);
         let (t, at_base) = input.t.fork_leased();
         let base = t.checkpoint();
         let (t, store, r) = check_one(t, &input.env, Store::default(), job, base, &mut unlimited());
@@ -4167,7 +4233,7 @@ mod tests {
         let (t, lease) = input.t.fork_leased();
         let base = t.checkpoint();
         // Measure the store live & capacity sizes of one check with an ample budget.
-        let mut ample = CheckingBudget { bytes: usize::MAX / 2, large_release: false };
+        let mut ample = CheckingBudget::fixed(usize::MAX / 2);
         let (t, store, r) = check_one(t, &input.env, Store::default(), job, base, &mut ample);
         r.unwrap();
         let one_check_cap = store.size();
@@ -4175,7 +4241,7 @@ mod tests {
         assert!(one_check_cap > Store::default().size());
         assert!(one_check_live > Store::default().live_size());
         // Soft reset keeps capacity when `cap <= 3 * budget`, while `Store::clear` drops `live_size` back to default.
-        let mut soft = CheckingBudget { bytes: one_check_cap / 2, large_release: false };
+        let mut soft = CheckingBudget::fixed(one_check_cap / 2);
         let (t, mut store, r) = check_one(t, &input.env, store, job, base, &mut soft);
         r.unwrap();
         assert!(!soft.large_release, "soft budget below 3x capacity should not set large_release");
@@ -4187,18 +4253,52 @@ mod tests {
         store = Store::default();
         let (t, store, r) = check_one(t, &input.env, store, job, base, &mut ample);
         r.unwrap();
-        let mut hard = CheckingBudget { bytes: one_check_cap / 4, large_release: false };
+        let mut hard = CheckingBudget::fixed(one_check_cap / 4);
         let (t, store, r) = check_one(t, &input.env, store, job, base, &mut hard);
         r.unwrap();
         assert!(hard.large_release, "capacity above 3x budget must set large_release");
         assert_eq!(store.size(), Store::default().size(), "hard reset must drop capacity");
         // A subsequent check within budget keeps its populated store instead of resetting on every job.
-        let mut room = CheckingBudget { bytes: one_check_cap * 2, large_release: false };
+        let mut room = CheckingBudget::fixed(one_check_cap * 2);
         let (t, store, r) = check_one(t, &input.env, store, job, base, &mut room);
         r.unwrap();
         assert!(store.live_size() > Store::default().live_size(), "next check within budget must keep its store");
         drop(t);
         input.t.retire(lease);
+    }
+
+    #[test]
+    fn adaptive_budget_scales_for_heavy_cluster_and_decays_after_small_jobs() {
+        let base = 4 << 20;
+        let max = 216 << 20;
+        let mut b = CheckingBudget::new(base, max);
+        // Heavy job lifts budget to 2x delta (capped at max) and keeps the store.
+        assert_eq!(b.decide(0, 100 << 20, 160 << 20), StoreAction::Keep);
+        assert_eq!(b.bytes, 200 << 20);
+        assert!(!b.large_release);
+        // Subsequent moderate sibling jobs (> base/2) keep the elevated budget warm.
+        assert_eq!(b.decide(100 << 20, 124 << 20, 200 << 20), StoreAction::Keep);
+        assert_eq!(b.bytes, 200 << 20);
+        // Crossing the elevated soft budget triggers in-place Clear (not Release).
+        assert_eq!(b.decide(180 << 20, 210 << 20, 350 << 20), StoreAction::Clear);
+        assert!(!b.large_release);
+        // Very heavy job saturates at `max` without overflowing and clears in place below 3*max.
+        assert_eq!(b.decide(0, 308 << 20, 522 << 20), StoreAction::Clear);
+        assert_eq!(b.bytes, max);
+        assert!(!b.large_release);
+        // After consecutive small jobs, the elevated budget decays back down and releases oversized capacity.
+        let mut released = false;
+        for _ in 0..32 {
+            if b.decide(0, 1 << 16, 522 << 20) == StoreAction::Release {
+                released = true;
+                break;
+            }
+        }
+        assert!(released);
+        assert!(b.large_release);
+        // Saturating arithmetic handles extreme inputs without overflow.
+        let mut huge = CheckingBudget::new(usize::MAX, usize::MAX);
+        assert_eq!(huge.decide(0, usize::MAX, usize::MAX), StoreAction::Keep);
     }
 
     /// Declare identity functions `names` on `Prop`, those marked `false` at
@@ -4343,7 +4443,7 @@ mod tests {
         let order = [0, 1, 2];
         let (base, lease) = input.t.fork_leased();
         let ((r, _, _, panicked, covered), reusable) =
-            worker_entry(base.fork(), &env, Store::default(), &input.jobs, &order, Cursor { next: 0, end: 3 }, STORE_BYTES);
+            worker_entry(base.fork(), &env, Store::default(), &input.jobs, &order, Cursor { next: 0, end: 3 }, (STORE_BYTES, STORE_BYTES));
         drop(env);
         input.env.retire_snapshot(env_lease);
         drop(base);
@@ -4389,7 +4489,7 @@ mod tests {
         let jobs = std::sync::Arc::new(std::mem::take(&mut input.jobs));
         let order = std::sync::Arc::new((0..jobs.len()).collect::<Vec<_>>());
         let (env, snapshot) = input.env.snapshot_for_checking();
-        let batch = Batch { snapshot, jobs, env, order, reordered: false, store_budget: STORE_BYTES };
+        let batch = Batch { snapshot, jobs, env, order, reordered: false, store_base: STORE_BYTES, store_max: STORE_BYTES };
         // The worker needs no terms: its fork's family is gone at once.
         input.t.freeze();
         let (fork, lease) = input.t.fork_leased();
@@ -4476,7 +4576,7 @@ mod tests {
         let queues = [std::sync::Mutex::new((0, 0)), std::sync::Mutex::new((0, 10))];
         let (base, lease) = input.t.fork_leased();
         let ((r, _, _, panicked, covered), _) = worker_entry(
-            base.fork(), &env, Store::default(), &input.jobs, &order, Shared { queues: &queues, worker_id: 0 }, STORE_BYTES,
+            base.fork(), &env, Store::default(), &input.jobs, &order, Shared { queues: &queues, worker_id: 0 }, (STORE_BYTES, STORE_BYTES),
         );
         drop(env);
         input.env.retire_snapshot(env_lease);
@@ -4588,7 +4688,8 @@ mod tests {
             jobs: std::sync::Arc::new(jobs),
             env,
             reordered: true,
-            store_budget: STORE_BYTES,
+            store_base: STORE_BYTES,
+            store_max: STORE_BYTES,
         };
         let seen = vec![false; batch.jobs.len()];
         let error = input.recheck(&batch, &seen, batch.jobs.len()).unwrap().to_string();
