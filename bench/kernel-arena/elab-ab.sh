@@ -30,6 +30,7 @@ s=${SCRATCH:-$HOME/code/leap-scratch}
 image=$tree/elab/lean-meta/.lake/build/lib/lean
 
 source "$tree/bench/lean-version.sh"
+LEAN="$HOME/.elan/toolchains/$LEAN_ELAN/bin/lean"
 
 comppoly_modules=(
   CompPoly.Fields.Binary.BF64.Basic
