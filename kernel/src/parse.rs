@@ -3011,7 +3011,7 @@ fn cover(covered: &mut Coverage, position: usize) {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum StoreAction {
     Keep,
     Clear,
