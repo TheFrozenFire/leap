@@ -23,10 +23,35 @@ impl ImageRanges {
 
     /// A build module's published entry region contains only immutable serialized data.
     pub(super) fn insert_export(&mut self, begin: usize, size: usize) {
-        let range = (begin, begin + size);
+        if size == 0 { return; }
+        let end = begin + size;
+        let range = (begin, end);
         self.exports.push(range);
-        self.ranges.push(range);
-        self.sort_ranges();
+        let pos = self.ranges.partition_point(|r| r.0 < begin);
+        if pos > 0 && begin <= self.ranges[pos - 1].1 {
+            self.ranges[pos - 1].1 = self.ranges[pos - 1].1.max(end);
+            while pos < self.ranges.len() && self.ranges[pos].0 <= self.ranges[pos - 1].1 {
+                self.ranges[pos - 1].1 = self.ranges[pos - 1].1.max(self.ranges[pos].1);
+                self.ranges.remove(pos);
+            }
+        } else if pos < self.ranges.len() && end >= self.ranges[pos].0 {
+            self.ranges[pos].0 = begin;
+            self.ranges[pos].1 = self.ranges[pos].1.max(end);
+            while pos + 1 < self.ranges.len() && self.ranges[pos + 1].0 <= self.ranges[pos].1 {
+                self.ranges[pos].1 = self.ranges[pos].1.max(self.ranges[pos + 1].1);
+                self.ranges.remove(pos + 1);
+            }
+        } else {
+            self.ranges.insert(pos, range);
+        }
+        if self.max_hi == 0 {
+            self.min_lo = begin;
+            self.max_hi = end;
+        } else {
+            self.min_lo = self.min_lo.min(begin);
+            self.max_hi = self.max_hi.max(end);
+        }
+        self.miss = [(0, 0); 2];
     }
 
     fn sort_ranges(&mut self) {
@@ -62,6 +87,11 @@ impl ImageRanges {
         if m0.0 <= address && address < m0.1 { return false; }
         let h0 = self.hit[0];
         if h0.0 <= address && address < h0.1 { return true; }
+        self.contains_slow(address)
+    }
+
+    #[inline]
+    fn contains_slow(&mut self, address: usize) -> bool {
         let m1 = self.miss[1];
         if m1.0 <= address && address < m1.1 {
             self.miss.swap(0, 1);
@@ -72,11 +102,6 @@ impl ImageRanges {
             self.hit.swap(0, 1);
             return true;
         }
-        self.contains_slow(address)
-    }
-
-    #[inline(never)]
-    fn contains_slow(&mut self, address: usize) -> bool {
         let i = self.ranges.partition_point(|r| r.0 <= address);
         if i > 0 && address < self.ranges[i - 1].1 {
             self.hit[1] = self.hit[0];

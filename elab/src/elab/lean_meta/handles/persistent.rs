@@ -9,8 +9,6 @@ pub(super) struct Persistent {
     pages: FxHashMap<usize, [u64; 8]>,
     len: usize,
     last_miss: Cell<usize>,
-    last_hit_page: Cell<usize>,
-    last_hit_bits: Cell<[u64; 8]>,
 }
 
 impl Default for Persistent {
@@ -19,8 +17,6 @@ impl Default for Persistent {
             pages: FxHashMap::default(),
             len: 0,
             last_miss: Cell::new(usize::MAX),
-            last_hit_page: Cell::new(usize::MAX),
-            last_hit_bits: Cell::new([0; 8]),
         }
     }
 }
@@ -35,17 +31,7 @@ impl Persistent {
         let page_key = address >> 12;
         if page_key == self.last_miss.get() { return false; }
         let bit = address >> 3 & 511;
-        if page_key == self.last_hit_page.get() {
-            return self.last_hit_bits.get()[bit >> 6] & (1 << (bit & 63)) != 0;
-        }
-        self.contains_slow(page_key, bit)
-    }
-
-    #[inline(never)]
-    fn contains_slow(&self, page_key: usize, bit: usize) -> bool {
-        if let Some(&page) = self.pages.get(&page_key) {
-            self.last_hit_page.set(page_key);
-            self.last_hit_bits.set(page);
+        if let Some(page) = self.pages.get(&page_key) {
             page[bit >> 6] & (1 << (bit & 63)) != 0
         } else {
             self.last_miss.set(page_key);
@@ -57,8 +43,7 @@ impl Persistent {
         debug_assert_eq!(address & 7, 0);
         let page_key = address >> 12;
         let bit = address >> 3 & 511;
-        let page = self.pages.entry(page_key).or_default();
-        let word = &mut page[bit >> 6];
+        let word = &mut self.pages.entry(page_key).or_default()[bit >> 6];
         let mask = 1 << (bit & 63);
         let fresh = *word & mask == 0;
         *word |= mask;
@@ -66,9 +51,6 @@ impl Persistent {
             self.len += 1;
             if self.last_miss.get() == page_key {
                 self.last_miss.set(usize::MAX);
-            }
-            if self.last_hit_page.get() == page_key {
-                self.last_hit_bits.set(*page);
             }
         }
         fresh

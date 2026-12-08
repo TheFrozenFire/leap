@@ -698,7 +698,6 @@ pub unsafe fn ctor_scalar(o: O, n: usize, off: usize) -> *mut u8 {
 }
 
 /// [`empty_array_literal`], borrowed for good.
-#[inline]
 #[inline(always)]
 pub fn empty_array() -> Ref<'static> {
     Ref(empty_array_literal(), std::marker::PhantomData)

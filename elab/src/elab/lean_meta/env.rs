@@ -3629,37 +3629,88 @@ fn environment_entry<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) ->
 /// `FindMemo` entry, made first when missing.
 fn find_form<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, form: Form) -> R<Obj> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
-    if env.engine() && env.full() && !name.is_scalar() {
-        let id = env.scope();
-        let consts = env.constants();
-        if (id == 0 || rt.host.exts.realizations.active() == id) && constants_ref(consts).extra.is_none() {
-            let public = env.exporting();
-            let hit = in_environments_view(rt, |rt| {
+    in_environments_view(rt, |rt| {
+        if env.engine() && env.full() && !name.is_scalar() {
+            let id = env.scope();
+            let consts = env.constants();
+            if (id == 0 || rt.host.exts.realizations.active() == id) && constants_ref(consts).extra.is_none() {
+                let public = env.exporting();
                 let generation = memo_generation(&mut rt.host);
                 let bindings = &constants_ref(consts).bindings;
-                let i = rt.host.exts.find_memo.get(name, bindings, public, generation)?;
-                let entry = rt.host.exts.find_memo.slots[i].as_ref()?;
-                let cached = entry.forms[form as usize].as_ref()?.clone();
-                if rt.host.grind_simprocs.is_reading() {
-                    let v = entry.value.ref_handle().to_owned();
-                    read_grind_constant_slow(rt, name, Some(v.borrow()));
+                if let Some(i) = rt.host.exts.find_memo.get(name, bindings, public, generation) {
+                    let entry = rt.host.exts.find_memo.slots[i].as_ref().expect("a filled slot");
+                    if let Some(cached) = entry.forms[form as usize].as_ref() {
+                        let cached = cached.clone();
+                        if rt.host.grind_simprocs.is_reading() {
+                            let v = entry.value.ref_handle().to_owned();
+                            read_grind_constant_slow(rt, name, Some(v.borrow()));
+                        }
+                        return Ok(cached.into_obj());
+                    }
+                    let constant = Constant::from(entry.value.clone());
+                    if rt.host.grind_simprocs.is_reading() {
+                        read_grind_constant_slow(rt, name, Some(constant.ref_handle()));
+                    }
+                    let o = make_form(rt, constant, form);
+                    if let Some(entry) = rt.host.exts.find_memo.slots[i].as_mut() {
+                        entry.forms[form as usize] = Some(State::from(o.clone()));
+                    }
+                    return Ok(o);
                 }
-                Some(cached.into_obj())
-            });
-            if let Some(o) = hit {
-                return Ok(o);
+                return find_form_miss(rt, env, consts, name, form, public, Some(generation));
             }
         }
-    }
-    let (Some(constant), slot) = lookup_entry(rt, env, name)? else { return Ok(Obj::scalar(0)) };
-    if let Some(i) = slot && let Some(o) = rt.host.exts.find_memo.slots[i].as_ref().and_then(|e| e.forms[form as usize].clone()) {
-        return Ok(o.into_obj());
-    }
-    let o = match form {
+        let (Some(constant), slot) = environment_entry(rt, env, name)? else { return Ok(Obj::scalar(0)) };
+        if let Some(i) = slot && let Some(o) = rt.host.exts.find_memo.slots[i].as_ref().and_then(|e| e.forms[form as usize].clone()) {
+            return Ok(o.into_obj());
+        }
+        let o = make_form(rt, constant, form);
+        if let Some(i) = slot && let Some(entry) = rt.host.exts.find_memo.slots[i].as_mut() {
+            entry.forms[form as usize] = Some(State::from(o.clone()));
+        }
+        Ok(o)
+    })
+}
+
+#[inline(always)]
+fn make_form<C: Core>(rt: &Rt<H<C>>, constant: Constant, form: Form) -> Obj {
+    match form {
         Form::Info => some_obj(constant.into_obj()),
         Form::Val => some_obj(constant_val(constant.ref_handle()).to_owned()),
         Form::Async => some_obj(async_constant_info(rt.tasks.owner_id(), &constant)),
-    };
+    }
+}
+
+#[inline(never)]
+fn find_form_miss<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Env<'_>,
+    consts: Ref<'_>,
+    name: Ref<'_>,
+    form: Form,
+    public: bool,
+    generation: Option<u64>,
+) -> R<Obj> {
+    let n = super::syntax::native_name_ref(&mut rt.host, name);
+    let value = realize::with_environment(rt, env, |rt| {
+        Ok(if kernel_only_binding(rt, consts, n) { None }
+            else if let Some(value) = retired_constant(rt, consts, n, public) { value }
+            else if hidden(rt, env, n) { None }
+            else if public { public_constant(&mut rt.host, n) }
+            else { constant_info(&mut rt.host, n) })
+    })?;
+    let mut slot = None;
+    if let (Some(generation), Some(c)) = (generation, &value) {
+        let bindings = &constants_ref(consts).bindings;
+        if !bindings.contains_key(&n.0) && !rt.host.exts.added_at.contains_key(&n.0) && rt.host.elab_ref().m.finds_imported(n)
+            && memo_generation(&mut rt.host) == generation
+        {
+            slot = Some(rt.host.exts.find_memo.insert(name, bindings, public, generation, c.clone()));
+        }
+    }
+    read_grind_constant(rt, name, value.as_ref().map(State::ref_handle));
+    let Some(constant) = value.map(Constant::from) else { return Ok(Obj::scalar(0)) };
+    let o = make_form(rt, constant, form);
     if let Some(i) = slot && let Some(entry) = rt.host.exts.find_memo.slots[i].as_mut() {
         entry.forms[form as usize] = Some(State::from(o.clone()));
     }
