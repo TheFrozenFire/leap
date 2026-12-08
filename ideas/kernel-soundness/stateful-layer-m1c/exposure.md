@@ -85,7 +85,7 @@ theorem reads_substOne {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punitEnv.a
     (hrv : Reads E .all ρ ps hnd Ξ φ (v.close priv) v')
     (hrb : Reads E .all ρ ps hnd (Ξ.snocVar A') (liftFree φ) (b.close priv) b' ∨
            Reads E .all ρ ps hnd (Ξ.snocLet A' v') (liftFree φ) (b.close priv) b') :
-    Reads E .all ρ ps hnd Ξ φ ((b.substOne v 0).close priv) (b'.subst (Subst.snoc Subst.id v'))
+    Reads E .all ρ ps hnd Ξ φ ((b.substOne v 0).close priv) (b'.subst (Subst.id.extend v'))
 
 /-- `Reads` commutes with `OpenTermH.substLevels` on closed terms (parallel to `reads_copyLevels`,
 `Model/Inductive/ReadsTheory.lean:1301`). -/
@@ -261,6 +261,21 @@ def defAuxRoles (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b
     | .inr ⟨_, h⟩ => nomatch h
   coordInj := defAuxCoord_inj P b syn bev
   seedPriv := defAuxCoord_seedPriv P b syn bev
+
+/-- Environment prefix `P.E.as ⟶ (defAuxEnv P b syn bev).as` (`pre := baseToDefAux.sigs`). -/
+def baseToDefAux (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) :
+    P.E.as ⟶ (defAuxEnv P b syn bev).as :=
+  axEnvPrefix P.E (fun s : Fin b.types.length => bev.fe.A (Fin.castAdd syn.registry.length s))
+    b.types.length (Nat.le_refl _) ≫ pubToDefAux P b syn bev
+
+theorem pubToDefAux_extends (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) :
+    Roles.Extends (pubAxRoles P bev.fe bev.primNames_nodup bev.names_fresh)
+      (defAuxRoles P b syn bev) (pubToDefAux P b syn bev)
+
+/-- `defAuxRoles` extends `P.ρ` along `baseToDefAux` (`Roles.Extends.trans` of `axRoles_extends`
+and `pubToDefAux_extends`, `Model/Inductive/Evidence.lean:118, 231`). -/
+theorem baseToDefAux_extends (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) :
+    Roles.Extends P.ρ (defAuxRoles P b syn bev) (baseToDefAux P b syn bev)
 ```
 
 ### 3.2 Unfolding `defAuxEnv` back to `bev.fe.pubEnv` (and `DefeqNoRec`)
@@ -382,21 +397,37 @@ theorem defAux_to_noRec {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
       (primMap P b syn bev (unfoldDefAux P b syn bev e₂))
       (primMap P b syn bev (unfoldDefAux P b syn bev T))
 
-/-- Reflection of `Avoid_I` trees (no `b.types`, no `.priv`) from `Reads defAuxEnv` back to `P.E` (`ζ₀`). -/
-theorem defAux_reads_reflect_base
-    {n m : Nat} {Ξ₀ : LocalTele P.ζ syn.universes.length n m}
-    {φ : Nat → Option (Var n)} {x : OpenTerm}
-    {e : Expr (defAuxSigs P b syn) syn.universes.length n}
-    (hAvoid : OpenTerm.mentions
-      ((b.types.map fun t => SessionHead.name t.sig.name) ++
-        List.ofFn fun a : Fin syn.registry.length => SessionHead.priv a.val) x = false)
-    (hhr : Reads (defAuxEnv P b syn bev) .all (defAuxRoles P b syn bev)
-      syn.universes bev.universes_nodup
-      (localTeleMap ((famAxPrefix P.ζ syn.universes.length b.types.length) ≫ (pubToDefAux P b syn bev).sigs) Ξ₀)
-      φ (x.close bev.priv) e) :
-    ∃ e₀ : Expr P.ζ syn.universes.length n,
-      Reads P.E .all P.ρ syn.universes bev.universes_nodup Ξ₀ φ (x.close bev.priv) e₀ ∧
-      unfoldDefAux P b syn bev e = e₀.map (famAxPrefix P.ζ syn.universes.length b.types.length)
+/-- Meet a `defAuxEnv` reading `hr` in `Γ` with a predecessor `P.E` reading `hr₀` in `Γ₂`
+(typically `ordCtx` from `reads_collapse_gen`, `FieldExchange.lean:2150-2200`) moved up by
+weakening along `ι : Ren n₂ n`.
+
+Proof: lift `hr₀` and `hty₀` into `defAuxEnv` via `Reads.map (baseToDefAux_extends P b syn bev)`
+(`Model/Reads.lean:390`, `localTeleMap_ofCtx`), rename along `ι` inside `defAuxEnv` via
+`reads_rename_ofCtx` (`RecBuild.lean:238`, using `hΓ₂.map`, `hι`, `hφ`, `hty₀.map`, and
+`hcl` lifted across `close`), rewrite `(e₀.map pre).rename ι = (e₀.rename ι).map pre`, and apply
+`reads_unique_defeq_gen` (`ReadsTheory.lean:262`) at `Γ` with both contexts equal. -/
+theorem defAux_reads_meet {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+    {n₂ n : Nat} {Γ₂ : Ctx P.ζ syn.universes.length 0 n₂}
+    {Γ : Ctx (defAuxSigs P b syn) syn.universes.length 0 n} (ι : Ren n₂ n)
+    (hΓ₂ : P.E[Γ₂] ⊢ ok) (hΓ : (defAuxEnv P b syn bev)[Γ] ⊢ ok)
+    (hι : (defAuxEnv P b syn bev)[Γ] ⊢ (fun v => .var (ι v)) ⊣
+      Γ₂.map (baseToDefAux P b syn bev).sigs)
+    {φ₂ : Nat → Option (Var n₂)} {φ : Nat → Option (Var n)}
+    (hφ : ∀ y v, φ₂ y = some v → φ y = some (ι v))
+    {x : OpenTerm} (hcl : x.ClosedAt 0)
+    {e₀ T₀ : Expr P.ζ syn.universes.length n₂}
+    {e T : Expr (defAuxSigs P b syn) syn.universes.length n}
+    (hr₀ : Reads P.E .all P.ρ syn.universes bev.universes_nodup (.ofCtx Γ₂) φ₂ (x.close bev.priv) e₀)
+    (hty₀ : P.E[Γ₂] ⊢ e₀ : T₀)
+    (hr : Reads (defAuxEnv P b syn bev) .all (defAuxRoles P b syn bev) syn.universes
+      bev.universes_nodup (.ofCtx Γ) φ (x.close bev.priv) e)
+    (hty : (defAuxEnv P b syn bev)[Γ] ⊢ e : T) :
+    (defAuxEnv P b syn bev)[Γ] ⊢ e ≡ (e₀.rename ι).map (baseToDefAux P b syn bev).sigs : T
+
+/-- Any expression renamed along `ι` avoids every variable `mask` marks `true` outside `ι`'s range
+(used with `defAux_reads_meet` to obtain `avoidsVar` / `TeleAvoidsChild` without strengthening). -/
+theorem Expr.avoidsVar_rename {ζ : Sigs} {ℓ n₂ n : Nat} {mask : Var n → Bool} (ι : Ren n₂ n)
+    (h : ∀ v, mask (ι v) = false) (e₀ : Expr ζ ℓ n₂) : (e₀.rename ι).avoidsVar mask = true
 ```
 
 ## 4. Container specialization (`specOpen`) and commutation with walks
@@ -458,10 +489,19 @@ theorem specOpen_exposeStepCanon (hθ : ∀ x p, θ x = some p → p.ClosedAt 0)
     {x y : OpenTerm} (hstep : ExposeStepCanon rows₀ x y) :
     ExposeStepCanon rows₀ (specOpen kLevels us θ fl x) (specOpen kLevels us θ fl y)
 
-/-- `specOpen` commutes with `UnannotatesT`. -/
-theorem specOpen_unannotates {unary binary : List Name} {x y : OpenTerm}
-    (hu : UnannotatesT unary binary x y) :
-    UnannotatesT unary binary (specOpen kLevels us θ fl x) (specOpen kLevels us θ fl y)
+/-- `UnannotatesT` is total (terminating by structural size of `x`). -/
+theorem unannotatesT_total (unary binary : List Name) (x : OpenTerm) :
+    ∃ y, UnannotatesT unary binary x y
+
+/-- `specOpen` preserves every `gadgetArg` step (each strip has a `.const` head, never `.free`),
+so composing with any `UnannotatesT` on `specOpen y` gives `UnannotatesT` on `specOpen x`
+unconditionally (even when `θ` substitutes a gadget at a `.free` head of `y`). Together with
+`unannotatesT_total` and `reads_unannotates`, this gives `TypeEq` between `specOpen x` and
+`specOpen y` via their common maximal unannotation `y'`. -/
+theorem specOpen_unannotates {unary binary : List Name} {x y y' : OpenTerm}
+    (hu : UnannotatesT unary binary x y)
+    (hu' : UnannotatesT unary binary (specOpen kLevels us θ fl y) y') :
+    UnannotatesT unary binary (specOpen kLevels us θ fl x) y'
 
 /-- `specOpen` commutes with `.pi`-peeling (for any fresh binder ID `i` with `θ i = none`). -/
 theorem specOpen_peel (hθ : ∀ x p, θ x = some p → p.ClosedAt 0) {i : Nat} (hi : θ i = none)
