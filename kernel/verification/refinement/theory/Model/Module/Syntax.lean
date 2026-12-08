@@ -308,6 +308,7 @@ def μ (cur : List α) : Nat :=
 def Stable (c : List α) : Prop :=
   ∀ y ∈ step X key gen c, y ∈ c
 
+omit [LawfulBEq α] in
 theorem iter_succ' (n : Nat) (cur : List α) :
     iter X key gen (n + 1) cur = step X key gen (iter X key gen n cur) := by
   induction n generalizing cur with
@@ -321,13 +322,14 @@ theorem mem_step {cur : List α} {y : α} :
   refine or_congr_right ⟨?_, ?_⟩
   · rintro ⟨x, hx, hy⟩
     by_cases hk : cur.contains (key x) = true
-    · rw [if_pos hk] at hy
+    · rw [ite_eq_left hk] at hy
       exact ⟨x, hx, List.contains_iff_mem.mp hk, hy⟩
-    · rw [if_neg hk] at hy
+    · rw [ite_eq_right hk] at hy
       cases hy
   · rintro ⟨x, hx, hk, hy⟩
-    exact ⟨x, hx, by rw [if_pos (List.contains_iff_mem.mpr hk)]; exact hy⟩
+    exact ⟨x, hx, by rw [ite_eq_left (List.contains_iff_mem.mpr hk)]; exact hy⟩
 
+omit [LawfulBEq α] in
 theorem subset_step (cur : List α) : ∀ y ∈ cur, y ∈ step X key gen cur :=
   fun _ hy => List.mem_append_left _ hy
 
@@ -344,6 +346,7 @@ theorem iter_mono (n : Nat) {c₁ c₂ : List α} (h : ∀ y ∈ c₁, y ∈ c�
   | zero => exact h
   | succ n ih => exact ih (step_mono X key gen h)
 
+omit [LawfulBEq α] in
 theorem subset_iter (n : Nat) (cur : List α) : ∀ y ∈ cur, y ∈ iter X key gen n cur := by
   induction n generalizing cur with
   | zero => exact fun _ hy => hy
@@ -368,7 +371,7 @@ theorem filter_length_le_of_imp {l : List β} {p q : β → Bool}
   | cons a l ih =>
     have ih' := ih fun x hx => h x (List.mem_cons_of_mem _ hx)
     have ha := h a (List.mem_cons_self ..)
-    cases hp : p a <;> cases hq : q a <;> simp [List.filter_cons, hp, hq] at ha ⊢ <;> omega
+    cases hp : p a <;> cases hq : q a <;> simp [hp, hq] at ha ⊢ <;> omega
 
 theorem imp_of_filter_length_eq {l : List β} {p q : β → Bool}
     (h : ∀ x ∈ l, p x = true → q x = true)
@@ -395,6 +398,7 @@ theorem imp_of_filter_length_eq {l : List β} {p q : β → Bool}
       · exact hp
       · exact ih h' (by omega) x hx hqx
 
+omit [LawfulBEq α] in
 theorem mu_le (c : List α) : μ X key c ≤ X.length :=
   List.length_filter_le _ _
 
@@ -424,7 +428,7 @@ theorem stable_step {c : List α} (hs : Stable X key gen c) :
 theorem stable_or_mu (cur : List α) :
     ∀ n, Stable X key gen (iter X key gen n cur) ∨ n + 1 ≤ μ X key (iter X key gen n cur)
   | 0 => by
-    show Stable X key gen cur ∨ 0 + 1 ≤ μ X key cur
+    change Stable X key gen cur ∨ 0 + 1 ≤ μ X key cur
     by_cases h0 : μ X key cur = 0
     · left
       intro y hy
@@ -461,7 +465,7 @@ end GClosure
 theorem closureIter_eq (arts : List (ModIdx × Nat × Installed)) :
     ∀ n cur, closureIter arts n cur = GClosure.iter arts (·.1) (·.2.2.direct) n cur
   | 0, _ => rfl
-  | n + 1, cur => closureIter_eq arts n _
+  | n + 1, _ => closureIter_eq arts n _
 
 /-! #### Transitive closure properties -/
 

@@ -150,7 +150,7 @@ existing artifacts' entry prefixes (`ts ≤ k.entries.length`), `closureReach`, 
 unchanged; the new artifact satisfies `ArtifactsCertified` from `hrefs` + `hreal`. -/
 theorem ArtifactsCertified.of_importModule {secOfHash : Digest → Option ASection}
     {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASection} {ν : Nat → Name} {new : List MEntry}
-    (hinv : KM.Inv k) (hcert : ArtifactsCertified secOfHash k)
+    (hinv : KM.Inv k) (hview : k.view = none) (hcert : ArtifactsCertified secOfHash k)
     (hrefs : RefsInstalled k.flushed M σ) (hreal : Realized k.flushed M σ ν new)
     (hreg : secOfHash hhash = some σ) :
     ArtifactsCertified secOfHash { k.flushed with

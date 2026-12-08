@@ -20,7 +20,7 @@ theorem coneIter_eq (before : List Entry) (rows : List Row) :
     ∀ n cur, coneIter before rows n cur =
       GClosure.iter rows (·.name) (fun r => r.refs ++ indBlockSiblings before r.name) n cur
   | 0, _ => rfl
-  | n + 1, cur => coneIter_eq before rows n _
+  | n + 1, _ => coneIter_eq before rows n _
 
 theorem mem_cone_iff {sp : List Name} {before : List Entry} {d : Decl} {rs : List Row} {r : Row} :
     r ∈ cone sp before d rs ↔ r ∈ logical before ∧
@@ -124,11 +124,11 @@ theorem closureOfAt_trans {k : KM} (h : KM.Inv k) {o ow ow' : ModIdx}
       fun p hp => hnoart p hp (h.artifactsMono.2 p hp)
     rw [closureOfAt_of_view_some hv] at h₁ h₂ ⊢
     by_cases ho : v.module = o
-    · rw [if_pos ho] at h₁ ⊢
+    · rw [ite_eq_left ho] at h₁ ⊢
       by_cases hw : v.module = ow
-      · rw [if_pos hw] at h₂
+      · rw [ite_eq_left hw] at h₂
         exact h₂
-      · rw [if_neg hw] at h₂
+      · rw [ite_eq_right hw] at h₂
         refine closureReach_ind (P := fun x => x ∈ v.closure)
           (fun x hx => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hx; exact hx ▸ h₁)
           ?_ ow' h₂
@@ -138,13 +138,13 @@ theorem closureOfAt_trans {k : KM} (h : KM.Inv k) {o ow ow' : ModIdx}
         have hpeq : p = (m, ts, art) := eq_of_mem_of_key_nodup hkeys hp hart hp1
         subst hpeq
         exact hdir d hd
-    · rw [if_neg ho] at h₁ ⊢
+    · rw [ite_eq_right ho] at h₁ ⊢
       by_cases hw : v.module = ow
       · exfalso
         rcases mem_closureReach_single hcl h₁ with hwo | ⟨p, hp, hp1⟩
         · exact ho (hw.trans hwo)
         · exact hnokey p hp (hp1.trans hw.symm)
-      · rw [if_neg hw] at h₂
+      · rw [ite_eq_right hw] at h₂
         exact closureReach_trans h₁ h₂
 
 /-- Every inductive-block sibling of a row owned by `ow` has the same owner `ow` (both live in the
@@ -152,7 +152,6 @@ same `MEntry`!).
 Proof idea: `KM.allRows_names_nodup` forces the unique entry matching `r.name` in `indBlockSiblings`
 to be the entry owning `r`, so every sibling in `e.rows` shares `e.owner`. -/
 theorem ownerOf_indBlockSibling {k : KM} (h : KM.Inv k) {i : Nat} {r : Row} {n : Name}
-    (hr : r ∈ logical (k.toK.entries.take i))
     (hsib : n ∈ indBlockSiblings (k.toK.entries.take i) r.name) :
     k.ownerOf n = k.ownerOf r.name := by
   unfold indBlockSiblings at hsib
@@ -198,7 +197,7 @@ theorem cone_in_closure_of_owned_before {k : KM} (h : KM.Inv k) {i : Nat} {e : M
     refine VisibleAt_some_iff.mpr fun ow hown => ?_
     exact closureOfAt_trans h hwr (VisibleAt_some_iff.mp hvis ow hown)
   · intro r hr hP n hn
-    have heq := ownerOf_indBlockSibling h hr hn
+    have heq := ownerOf_indBlockSibling h hn
     refine VisibleAt_some_iff.mpr fun ow hown => ?_
     exact VisibleAt_some_iff.mp hP ow (heq ▸ hown)
 
@@ -249,13 +248,12 @@ theorem Term.mentions_rename (φ : Renaming) (t : Term) :
 theorem Decl.mentions_rename (φ : Renaming) (d : Decl) :
     (d.rename φ).mentions = d.mentions.map φ.f := by
   cases d <;> simp [Decl.rename, Decl.mentions, Signature.rename, IndDecl.rename,
-    CtorDecl.rename, MutualDef.rename, Term.mentions_rename, List.map_flatMap, List.flatMap_map,
-    Function.comp_def]
+    CtorDecl.rename, MutualDef.rename, Term.mentions_rename, List.map_flatMap, List.flatMap_map]
 
 theorem Kind.refs_rename (φ : Renaming) (kd : Kind) :
     (kd.rename φ).refs = kd.refs.map φ.f := by
   cases kd <;> simp [Kind.rename, Kind.refs, Rule.rename, Term.mentions_rename,
-    List.map_flatMap, List.flatMap_map, Function.comp_def]
+    List.map_flatMap, List.flatMap_map]
 
 theorem Row.refs_rename (φ : Renaming) (r : Row) :
     (r.rename φ).refs = r.refs.map φ.f := by

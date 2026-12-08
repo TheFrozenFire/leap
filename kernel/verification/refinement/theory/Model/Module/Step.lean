@@ -492,195 +492,60 @@ theorem eq_of_mem_of_key_nodup {arts : List (ModIdx × Nat × Installed)}
 theorem rowsOf_names {before : List Entry} {d : Decl} {rs : List Row} (h : RowsOf before d rs) :
     (rs.map (·.name)).Nodup ∧ ∀ r ∈ rs, r.name ∉ (allRows before).map (·.name) := by
   cases d with
-  | «axiom» sig u => cases u <;> (first
-      | (obtain ⟨_, hfr, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, hfr, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, _, _, _, hfr, _, _, _, _, _, _, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, hndn, hall, rfl⟩ := h
-         refine ⟨by simpa [List.map_map, Function.comp_def] using hndn, fun r hr => ?_⟩
-         obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
-         exact (hall m hm).2.1.2.1)
-      | (have hb := BlockRows.fresh h
-         refine ⟨hb.1, fun r hr hm => ?_⟩
-         obtain ⟨x, hx, hxn⟩ := List.mem_map.mp hm
-         obtain ⟨_, hlog, hflag, _⟩ := hb.2 r hr
-         cases hs : (!x.unsafeFlag && !x.partialFlag)
-         · apply hflag
-           rw [← hxn]
-           refine List.mem_map_of_mem (List.mem_filter.mpr ⟨hx, ?_⟩)
-           revert hs
-           cases x.unsafeFlag <;> cases x.partialFlag <;> simp
-         · apply hlog
-           rw [← hxn]
-           exact List.mem_map_of_mem (List.mem_filter.mpr ⟨hx, hs⟩)))
-  | definition sig v hs sf => cases sf <;> (first
-      | (obtain ⟨_, hfr, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, hfr, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, _, _, _, hfr, _, _, _, _, _, _, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, hndn, hall, rfl⟩ := h
-         refine ⟨by simpa [List.map_map, Function.comp_def] using hndn, fun r hr => ?_⟩
-         obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
-         exact (hall m hm).2.1.2.1)
-      | (have hb := BlockRows.fresh h
-         refine ⟨hb.1, fun r hr hm => ?_⟩
-         obtain ⟨x, hx, hxn⟩ := List.mem_map.mp hm
-         obtain ⟨_, hlog, hflag, _⟩ := hb.2 r hr
-         cases hs : (!x.unsafeFlag && !x.partialFlag)
-         · apply hflag
-           rw [← hxn]
-           refine List.mem_map_of_mem (List.mem_filter.mpr ⟨hx, ?_⟩)
-           revert hs
-           cases x.unsafeFlag <;> cases x.partialFlag <;> simp
-         · apply hlog
-           rw [← hxn]
-           exact List.mem_map_of_mem (List.mem_filter.mpr ⟨hx, hs⟩)))
-  | «theorem» sig v => (first
-      | (obtain ⟨_, hfr, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, hfr, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, _, _, _, hfr, _, _, _, _, _, _, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, hndn, hall, rfl⟩ := h
-         refine ⟨by simpa [List.map_map, Function.comp_def] using hndn, fun r hr => ?_⟩
-         obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
-         exact (hall m hm).2.1.2.1)
-      | (have hb := BlockRows.fresh h
-         refine ⟨hb.1, fun r hr hm => ?_⟩
-         obtain ⟨x, hx, hxn⟩ := List.mem_map.mp hm
-         obtain ⟨_, hlog, hflag, _⟩ := hb.2 r hr
-         cases hs : (!x.unsafeFlag && !x.partialFlag)
-         · apply hflag
-           rw [← hxn]
-           refine List.mem_map_of_mem (List.mem_filter.mpr ⟨hx, ?_⟩)
-           revert hs
-           cases x.unsafeFlag <;> cases x.partialFlag <;> simp
-         · apply hlog
-           rw [← hxn]
-           exact List.mem_map_of_mem (List.mem_filter.mpr ⟨hx, hs⟩)))
-  | «opaque» sig v u => cases u <;> (first
-      | (obtain ⟨_, hfr, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, hfr, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, _, _, _, hfr, _, _, _, _, _, _, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, hndn, hall, rfl⟩ := h
-         refine ⟨by simpa [List.map_map, Function.comp_def] using hndn, fun r hr => ?_⟩
-         obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
-         exact (hall m hm).2.1.2.1)
-      | (have hb := BlockRows.fresh h
-         refine ⟨hb.1, fun r hr hm => ?_⟩
-         obtain ⟨x, hx, hxn⟩ := List.mem_map.mp hm
-         obtain ⟨_, hlog, hflag, _⟩ := hb.2 r hr
-         cases hs : (!x.unsafeFlag && !x.partialFlag)
-         · apply hflag
-           rw [← hxn]
-           refine List.mem_map_of_mem (List.mem_filter.mpr ⟨hx, ?_⟩)
-           revert hs
-           cases x.unsafeFlag <;> cases x.partialFlag <;> simp
-         · apply hlog
-           rw [← hxn]
-           exact List.mem_map_of_mem (List.mem_filter.mpr ⟨hx, hs⟩)))
-  | quotient sig qk => (first
-      | (obtain ⟨_, hfr, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, hfr, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, _, _, _, hfr, _, _, _, _, _, _, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, hndn, hall, rfl⟩ := h
-         refine ⟨by simpa [List.map_map, Function.comp_def] using hndn, fun r hr => ?_⟩
-         obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
-         exact (hall m hm).2.1.2.1)
-      | (have hb := BlockRows.fresh h
-         refine ⟨hb.1, fun r hr hm => ?_⟩
-         obtain ⟨x, hx, hxn⟩ := List.mem_map.mp hm
-         obtain ⟨_, hlog, hflag, _⟩ := hb.2 r hr
-         cases hs : (!x.unsafeFlag && !x.partialFlag)
-         · apply hflag
-           rw [← hxn]
-           refine List.mem_map_of_mem (List.mem_filter.mpr ⟨hx, ?_⟩)
-           revert hs
-           cases x.unsafeFlag <;> cases x.partialFlag <;> simp
-         · apply hlog
-           rw [← hxn]
-           exact List.mem_map_of_mem (List.mem_filter.mpr ⟨hx, hs⟩)))
-  | «inductive» np types => (first
-      | (obtain ⟨_, hfr, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, hfr, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, _, _, _, hfr, _, _, _, _, _, _, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, hndn, hall, rfl⟩ := h
-         refine ⟨by simpa [List.map_map, Function.comp_def] using hndn, fun r hr => ?_⟩
-         obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
-         exact (hall m hm).2.1.2.1)
-      | (have hb := BlockRows.fresh h
-         refine ⟨hb.1, fun r hr hm => ?_⟩
-         obtain ⟨x, hx, hxn⟩ := List.mem_map.mp hm
-         obtain ⟨_, hlog, hflag, _⟩ := hb.2 r hr
-         cases hs : (!x.unsafeFlag && !x.partialFlag)
-         · apply hflag
-           rw [← hxn]
-           refine List.mem_map_of_mem (List.mem_filter.mpr ⟨hx, ?_⟩)
-           revert hs
-           cases x.unsafeFlag <;> cases x.partialFlag <;> simp
-         · apply hlog
-           rw [← hxn]
-           exact List.mem_map_of_mem (List.mem_filter.mpr ⟨hx, hs⟩)))
-  | mutualDefs defs sf => (first
-      | (obtain ⟨_, hfr, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, hfr, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, _, _, _, hfr, _, _, _, _, _, _, _, rfl⟩ := h
-         exact ⟨List.nodup_singleton _, fun r hr => by
-           simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩)
-      | (obtain ⟨_, _, hndn, hall, rfl⟩ := h
-         refine ⟨by simpa [List.map_map, Function.comp_def] using hndn, fun r hr => ?_⟩
-         obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
-         exact (hall m hm).2.1.2.1)
-      | (have hb := BlockRows.fresh h
-         refine ⟨hb.1, fun r hr hm => ?_⟩
-         obtain ⟨x, hx, hxn⟩ := List.mem_map.mp hm
-         obtain ⟨_, hlog, hflag, _⟩ := hb.2 r hr
-         cases hs : (!x.unsafeFlag && !x.partialFlag)
-         · apply hflag
-           rw [← hxn]
-           refine List.mem_map_of_mem (List.mem_filter.mpr ⟨hx, ?_⟩)
-           revert hs
-           cases x.unsafeFlag <;> cases x.partialFlag <;> simp
-         · apply hlog
-           rw [← hxn]
-           exact List.mem_map_of_mem (List.mem_filter.mpr ⟨hx, hs⟩)))
+  | «axiom» sig u =>
+    cases u
+    · obtain ⟨_, hfr, _, rfl⟩ := h
+      exact ⟨List.nodup_singleton _, fun r hr => by
+        simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩
+    · obtain ⟨_, _, hfr, _, rfl⟩ := h
+      exact ⟨List.nodup_singleton _, fun r hr => by
+        simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩
+  | definition sig v hs sf =>
+    cases sf
+    · obtain ⟨_, hfr, _, rfl⟩ := h
+      exact ⟨List.nodup_singleton _, fun r hr => by
+        simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩
+    · obtain ⟨_, _, hfr, _, rfl⟩ := h
+      exact ⟨List.nodup_singleton _, fun r hr => by
+        simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩
+    · obtain ⟨_, _, hfr, _, rfl⟩ := h
+      exact ⟨List.nodup_singleton _, fun r hr => by
+        simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩
+  | «theorem» sig v =>
+    obtain ⟨_, hfr, _, rfl⟩ := h
+    exact ⟨List.nodup_singleton _, fun r hr => by
+      simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩
+  | «opaque» sig v u =>
+    cases u
+    · obtain ⟨_, hfr, _, rfl⟩ := h
+      exact ⟨List.nodup_singleton _, fun r hr => by
+        simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩
+    · obtain ⟨_, _, hfr, _, rfl⟩ := h
+      exact ⟨List.nodup_singleton _, fun r hr => by
+        simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩
+  | quotient sig qk =>
+    obtain ⟨_, _, _, _, _, hfr, _, _, _, _, _, _, _, rfl⟩ := h
+    exact ⟨List.nodup_singleton _, fun r hr => by
+      simp only [List.mem_singleton] at hr; subst hr; exact hfr.2.1⟩
+  | «inductive» np types =>
+    have hb := BlockRows.fresh h
+    refine ⟨hb.1, fun r hr hm => ?_⟩
+    obtain ⟨x, hx, hxn⟩ := List.mem_map.mp hm
+    obtain ⟨_, hlog, hflag, _⟩ := hb.2 r hr
+    cases hs : (!x.unsafeFlag && !x.partialFlag)
+    · apply hflag
+      rw [← hxn]
+      refine List.mem_map_of_mem (List.mem_filter.mpr ⟨hx, ?_⟩)
+      revert hs
+      cases x.unsafeFlag <;> cases x.partialFlag <;> simp
+    · apply hlog
+      rw [← hxn]
+      exact List.mem_map_of_mem (List.mem_filter.mpr ⟨hx, hs⟩)
+  | mutualDefs defs sf =>
+    obtain ⟨_, _, hndn, hall, rfl⟩ := h
+    refine ⟨by simpa [List.map_map, Function.comp_def] using hndn, fun r hr => ?_⟩
+    obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
+    exact (hall m hm).2.1.2.1
 
 /-- A quotient-kind row comes from a quotient declaration's single safe row. -/
 theorem rowsOf_quot {before : List Entry} {d : Decl} {rs : List Row} (h : RowsOf before d rs)
@@ -690,26 +555,29 @@ theorem rowsOf_quot {before : List Entry} {d : Decl} {rs : List Row} (h : RowsOf
       (qk ≠ .type → (∃ rQ ∈ logical before, rQ.name = fam ∧ rQ.kind = .quotient .type fam eqName) ∧
         ¬ ∃ r' ∈ logical before, ∃ eq', r'.kind = .quotient qk fam eq') := by
   cases d with
-  | «axiom» sig u => cases u <;> (first
-      | (obtain ⟨_, _, _, rfl⟩ := h
-         simp only [List.mem_singleton] at hr; subst hr; cases hk)
-      | (obtain ⟨_, _, _, _, rfl⟩ := h
-         simp only [List.mem_singleton] at hr; subst hr; cases hk))
-  | definition sig v hs sf => cases sf <;> (first
-      | (obtain ⟨_, _, _, rfl⟩ := h
-         simp only [List.mem_singleton] at hr; subst hr; cases hk)
-      | (obtain ⟨_, _, _, _, rfl⟩ := h
-         simp only [List.mem_singleton] at hr; subst hr; cases hk))
-  | «theorem» sig v => (first
-      | (obtain ⟨_, _, _, rfl⟩ := h
-         simp only [List.mem_singleton] at hr; subst hr; cases hk)
-      | (obtain ⟨_, _, _, _, rfl⟩ := h
-         simp only [List.mem_singleton] at hr; subst hr; cases hk))
-  | «opaque» sig v u => cases u <;> (first
-      | (obtain ⟨_, _, _, rfl⟩ := h
-         simp only [List.mem_singleton] at hr; subst hr; cases hk)
-      | (obtain ⟨_, _, _, _, rfl⟩ := h
-         simp only [List.mem_singleton] at hr; subst hr; cases hk))
+  | «axiom» sig u =>
+    cases u
+    · obtain ⟨_, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr; subst hr; cases hk
+  | definition sig v hs sf =>
+    cases sf
+    · obtain ⟨_, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr; subst hr; cases hk
+  | «theorem» sig v =>
+    obtain ⟨_, _, _, rfl⟩ := h
+    simp only [List.mem_singleton] at hr; subst hr; cases hk
+  | «opaque» sig v u =>
+    cases u
+    · obtain ⟨_, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr; subst hr; cases hk
   | quotient sig qk' =>
     obtain ⟨fam', mk', eq', _, _, _, _, _, _, _, hnt, _, _, rfl⟩ := h
     simp only [List.mem_singleton] at hr
@@ -1073,12 +941,12 @@ theorem find?_filter_of_find? {α : Type} {l : List α} {p q : α → Bool} {a :
     | true =>
       simp only [List.find?_cons, hpx, Option.some.injEq] at h
       subst h
-      simp [List.filter_cons, hq, List.find?_cons, hpx]
+      simp [hq, hpx]
     | false =>
       simp only [List.find?_cons, hpx] at h
       by_cases hqx : q x = true
-      · simp [List.filter_cons, hqx, List.find?_cons, hpx, ih h]
-      · simp [List.filter_cons, hqx, ih h]
+      · simp [hqx, hpx, ih h]
+      · simp [hqx, ih h]
 
 /-! ### Invariant helpers and preservation theorems -/
 
@@ -1104,7 +972,7 @@ theorem KM.allRows_names_nodup {k : KM} (h : KM.Inv k) :
   | zero => simp [allRows]
   | succ n ih =>
     by_cases hlt : n < k.toK.entries.length
-    · rw [List.take_succ, List.getElem?_eq_getElem hlt]
+    · rw [List.take_add_one, List.getElem?_eq_getElem hlt]
       have he : k.toK.entries[n]? = some k.toK.entries[n] := List.getElem?_eq_getElem hlt
       obtain ⟨hnd, hfr⟩ := rowsOf_names (h.base.rows n _ he)
       simp only [Option.toList_some, allRows, List.flatMap_append, List.flatMap_cons,
@@ -1336,7 +1204,7 @@ theorem KM.inv_declare {k : KM} {d : Decl} {sp : List Name} {rs : List Row} {ck 
     | none => trivial
     | some v =>
       refine VisibleAt_some_iff.mpr fun ow how => ?_
-      rw [closureOfAt_of_view_some hkv, if_pos rfl]
+      rw [closureOfAt_of_view_some hkv, ite_eq_left rfl]
       unfold Visible at hv
       rw [hkv, how] at hv
       exact hv
@@ -1358,7 +1226,7 @@ theorem KM.inv_declare {k : KM} {d : Decl} {sp : List Name} {rs : List Row} {ck 
       rw [how0, hsome] at how
       simp only [Option.some.injEq] at how
       subst how
-      rw [closureOfAt_of_view_some (hkv''.trans hkv), if_pos rfl]
+      rw [closureOfAt_of_view_some (hkv''.trans hkv), ite_eq_left rfl]
       have hvok := h.viewOK
       rw [hkv] at hvok
       exact hvok.2.1
@@ -1376,16 +1244,16 @@ theorem KM.inv_declare {k : KM} {d : Decl} {sp : List Name} {rs : List Row} {ck 
     artifactsNodup := h.artifactsNodup
     artifactsClosed := h.artifactsClosed
     artifactRows := fun p hp => ⟨by
-        show p.2.2.rows = rowNamesOf (((k.entries ++ _).take p.2.1).filter _)
+        change p.2.2.rows = rowNamesOf (((k.entries ++ _).take p.2.1).filter _)
         rw [htake _ (hartLe p hp)]
         exact (h.artifactRows p hp).1,
       fun i e hle hi => by
         rcases getElem?_append_singleton hi with ⟨_, hi⟩ | ⟨_, rfl⟩
         · exact (h.artifactRows p hp).2 i e hle hi
         · cases hkv : k.view with
-          | none => simp [hkv]
+          | none => simp
           | some v =>
-            simp only [hkv, Option.map_some, ne_eq, Option.some.injEq]
+            simp only [Option.map_some, ne_eq, Option.some.injEq]
             exact fun heq => hnoMod v hkv p hp heq.symm⟩
     ownersClosed := fun e he' o ho => by
       rcases List.mem_append.mp he' with he' | he'
@@ -1416,7 +1284,7 @@ theorem KM.inv_declare {k : KM} {d : Decl} {sp : List Name} {rs : List Row} {ck 
       · exact h.rootOwned hr e he'
       · simp only [List.mem_singleton] at he'
         subst he'
-        show (k.view.map (·.module)).isSome = true
+        change (k.view.map (·.module)).isSome = true
         rw [Option.isSome_map]
         exact hroot hr
     viewOwned := fun hv e he' => by
@@ -1424,7 +1292,7 @@ theorem KM.inv_declare {k : KM} {d : Decl} {sp : List Name} {rs : List Row} {ck 
       · exact h.viewOwned hv e he'
       · simp only [List.mem_singleton] at he'
         subst he'
-        show (k.view.map (·.module)).isSome = true
+        change (k.view.map (·.module)).isSome = true
         rw [Option.isSome_map]
         exact hv
     ownedPrefix := fun i e hi ho j hj e' hj' => by
@@ -1480,7 +1348,7 @@ theorem KM.inv_declare {k : KM} {d : Decl} {sp : List Name} {rs : List Row} {ck 
         obtain ⟨⟨rQ, hrQ, hrQn, hrQk⟩, hnot⟩ := hex hne
         obtain ⟨eQ, heQ, hrQe⟩ := mem_logical_toK hrQ
         refine ⟨⟨eQ, List.mem_append_left _ heQ, rQ, hrQe, hrQn, hrQk, ?_⟩, ?_⟩
-        · show k.view.map (·.module) = eQ.owner
+        · change k.view.map (·.module) = eQ.owner
           rw [← hquotv r₁ hr₁ qk fam eqName hk hne, ← hrQn]
           exact KM.ownerOf_of_mem h heQ hrQe
         · intro i₂ e₂ h₂ r₂ hr₂ eq₂ hk₂
@@ -1572,11 +1440,11 @@ theorem KM.inv_truncate {k : KM} {mk : Mark} {ms : List Mark}
     fun p hp hle => List.mem_filter.mpr ⟨hp, by simpa using hle⟩
   have htakeE : ∀ b, b ≤ mk.len → ({ k with entries := k.entries.take mk.len, marks := ms, artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mk.len), view := mk.view, masked := mk.masked, failed := false } : KM).entries.take b = k.entries.take b := by
     intro b hb
-    show (k.entries.take mk.len).take b = _
+    change (k.entries.take mk.len).take b = _
     rw [List.take_take, Nat.min_eq_left hb]
   have htoK : ∀ i, i ≤ mk.len → ({ k with entries := k.entries.take mk.len, marks := ms, artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mk.len), view := mk.view, masked := mk.masked, failed := false } : KM).toK.entries.take i = k.toK.entries.take i := by
     intro i hi
-    show ((k.entries.take mk.len).map (·.toEntry)).take i = (k.entries.map (·.toEntry)).take i
+    change ((k.entries.take mk.len).map (·.toEntry)).take i = (k.entries.map (·.toEntry)).take i
     rw [← List.map_take, ← List.map_take, List.take_take, Nat.min_eq_left hi]
   -- closures of owners of surviving entries survive truncation
   have hcloT : ∀ e ∈ k.entries.take mk.len, ∀ o, e.owner = some o →
@@ -1594,12 +1462,12 @@ theorem KM.inv_truncate {k : KM} {mk : Mark} {ms : List Mark}
       have hclk : closureOfAt k o = closureReach k.artifacts ([o]) := by
         rcases Option.eq_none_or_eq_some k.view with hkv | ⟨v, hkv⟩
         · exact closureOfAt_of_view_none hkv o
-        · rw [closureOfAt_of_view_some hkv, if_neg (hnokv v hkv)]
+        · rw [closureOfAt_of_view_some hkv, ite_eq_right (hnokv v hkv)]
       have hclk' : closureOfAt ({ k with entries := k.entries.take mk.len, marks := ms, artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mk.len), view := mk.view, masked := mk.masked, failed := false } : KM) o =
           closureReach (k.artifacts.filter fun p => p.2.1 ≤ mk.len) ([o]) := by
         rcases Option.eq_none_or_eq_some mk.view with hkv | ⟨v, hkv⟩
         · exact closureOfAt_of_view_none (k := ({ k with entries := k.entries.take mk.len, marks := ms, artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mk.len), view := mk.view, masked := mk.masked, failed := false } : KM)) hkv o
-        · rw [closureOfAt_of_view_some (k := ({ k with entries := k.entries.take mk.len, marks := ms, artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mk.len), view := mk.view, masked := mk.masked, failed := false } : KM)) hkv, if_neg (hnokv' v hkv)]
+        · rw [closureOfAt_of_view_some (k := ({ k with entries := k.entries.take mk.len, marks := ms, artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mk.len), view := mk.view, masked := mk.masked, failed := false } : KM)) hkv, ite_eq_right (hnokv' v hkv)]
       rw [hclk] at hw
       rw [hclk']
       obtain ⟨o', ts, art⟩ := p
@@ -1612,8 +1480,8 @@ theorem KM.inv_truncate {k : KM} {mk : Mark} {ms : List Mark}
         · exact hmv
       have hvo : v.module = o := by rw [hv] at hmo; simpa using hmo
       have hkv : k.view = some v := (hmkViewEq (by rw [hv]; rfl)).symm.trans hv
-      rw [closureOfAt_of_view_some hkv, if_pos hvo] at hw
-      rw [closureOfAt_of_view_some (k := ({ k with entries := k.entries.take mk.len, marks := ms, artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mk.len), view := mk.view, masked := mk.masked, failed := false } : KM)) hv, if_pos hvo]
+      rw [closureOfAt_of_view_some hkv, ite_eq_left hvo] at hw
+      rw [closureOfAt_of_view_some (k := ({ k with entries := k.entries.take mk.len, marks := ms, artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mk.len), view := mk.view, masked := mk.masked, failed := false } : KM)) hv, ite_eq_left hvo]
       exact hw
   have hvisT : ∀ (i : Nat) (e : MEntry), k.entries[i]? = some e → i < mk.len → ∀ n,
       (n ∈ (allRows (k.toK.entries.take i)).map (·.name) ∨ n ∈ e.rows.map (·.name)) →
@@ -1651,7 +1519,7 @@ theorem KM.inv_truncate {k : KM} {mk : Mark} {ms : List Mark}
     rootNoModMarks := fun hr m hm => h.rootNoModMarks hr m (hms m hm)
     nativesNodup := h.nativesNodup
     artifactsMono := ⟨hmono.sublist (List.filter_sublist.map _), fun p hp => by
-      show p.2.1 ≤ (k.entries.take mk.len).length
+      change p.2.1 ≤ (k.entries.take mk.len).length
       rw [List.length_take, Nat.min_eq_left hL]
       exact (by simpa using (List.mem_filter.mp hp).2)⟩
     artifactsNodup := ⟨(List.filter_sublist.map _).nodup h.artifactsNodup.1,
@@ -1668,7 +1536,7 @@ theorem KM.inv_truncate {k : KM} {mk : Mark} {ms : List Mark}
       · exact Or.inl (KM.artifactOf_isSome_iff.mpr ⟨p, hfilt' p hp hp2, hp1⟩)
       · exact Or.inr hmo
     viewOK := by
-      show ViewOK ({ k with entries := k.entries.take mk.len, marks := ms, artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mk.len), view := mk.view, masked := mk.masked, failed := false } : KM) (k.entries.take mk.len).length mk.view mk.masked
+      change ViewOK ({ k with entries := k.entries.take mk.len, marks := ms, artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mk.len), view := mk.view, masked := mk.masked, failed := false } : KM) (k.entries.take mk.len).length mk.view mk.masked
       rw [List.length_take, Nat.min_eq_left hL]
       exact ViewOK_sub (htakeE _ le_rfl) rfl hfilt (fun p hp hle => hfilt' p hp hle) hmkOK.1
     viewNeedsMark := hvm
@@ -1773,7 +1641,7 @@ theorem KM.inv_beginModule {k : KM} {M : ModuleArg}
       obtain ⟨p, hp, hp1⟩ := ho
       exact hnoIdx p hp (hp1.trans heq.symm)
     rw [closureOfAt_of_view_none (k := k.flushed) hview] at hw
-    rw [closureOfAt_of_view_some (k := ({ k.flushed with marks := ⟨k.entries.length, .modInner, k.view, k.masked⟩ :: ⟨k.entries.length, .modOuter, k.view, k.masked⟩ :: k.marks, view := some ⟨M.index, closureOf k M, false⟩, masked := maskOf k.flushed M.partialAxioms } : KM)) rfl, if_neg hne]
+    rw [closureOfAt_of_view_some (k := ({ k.flushed with marks := ⟨k.entries.length, .modInner, k.view, k.masked⟩ :: ⟨k.entries.length, .modOuter, k.view, k.masked⟩ :: k.marks, view := some ⟨M.index, closureOf k M, false⟩, masked := maskOf k.flushed M.partialAxioms } : KM)) rfl, ite_eq_right hne]
     exact hw
   have hvis : ∀ e ∈ k.flushed.entries, ∀ n,
       VisibleAt k.flushed e.owner n → VisibleAt ({ k.flushed with marks := ⟨k.entries.length, .modInner, k.view, k.masked⟩ :: ⟨k.entries.length, .modOuter, k.view, k.masked⟩ :: k.marks, view := some ⟨M.index, closureOf k M, false⟩, masked := maskOf k.flushed M.partialAxioms } : KM) e.owner n := fun e he n =>
@@ -1894,7 +1762,7 @@ theorem KM.inv_commitModule {k : KM} {M : ModuleArg} {prov : Provenance} {v : Vi
     {mIn mOut : Mark} {ms : List Mark} {σ : ASection} {hhash : Digest}
     (h : KM.Inv k) (hv : k.view = some v) (hvm : v.module = M.index)
     (hclos : ∀ o, o ∈ v.closure ↔ o ∈ closureOf k M) (hf : k.toK.FlushOK)
-    (hm : k.marks = mIn :: mOut :: ms) (hIn : mIn.kind = .modInner) (hOut : mOut.kind = .modOuter)
+    (hm : k.marks = mIn :: mOut :: ms) (hIn : mIn.kind = .modInner)
     (hcopy : ∀ e ∈ k.entries, e.owner = some M.index →
       ∀ r ∈ e.rows, ∀ fn ∈ fixedNames, ¬ IsCopyOf fn r.name)
     (hsec : SectionOf k.flushed M σ) :
@@ -1944,10 +1812,10 @@ theorem KM.inv_commitModule {k : KM} {M : ModuleArg} {prov : Provenance} {v : Vi
     rw [closureOfAt_of_view_none (k := ({ k.flushed with marks := ms, view := mOut.view, masked := mOut.masked, artifacts := (M.index, k.entries.length, ⟨M.name, hhash, M.toolchain, prov, M.imports.map Prod.fst, rowNamesOf (k.flushed.entries.filter (·.owner == some M.index))⟩) :: k.artifacts } : KM)) hOv]
     rw [closureOfAt_of_view_some (k := k.flushed) hv] at hw
     by_cases ho : v.module = o
-    · rw [if_pos ho] at hw
+    · rw [ite_eq_left ho] at hw
       rw [← ho, hvm]
       exact closureOf_sub_cons rfl ow ((hclos ow).mp hw)
-    · rw [if_neg ho] at hw
+    · rw [ite_eq_right ho] at hw
       exact closureReach_mono_arts (fun p hp => List.mem_cons_of_mem _ hp) ow hw
   have hvis : ∀ e ∈ k.flushed.entries, ∀ n,
       VisibleAt k.flushed e.owner n → VisibleAt ({ k.flushed with marks := ms, view := mOut.view, masked := mOut.masked, artifacts := (M.index, k.entries.length, ⟨M.name, hhash, M.toolchain, prov, M.imports.map Prod.fst, rowNamesOf (k.flushed.entries.filter (·.owner == some M.index))⟩) :: k.artifacts } : KM) e.owner n := fun e _ n =>
@@ -1969,7 +1837,7 @@ theorem KM.inv_commitModule {k : KM} {M : ModuleArg} {prov : Provenance} {v : Vi
         obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
         exact h.artifactsMono.2 p hp) h.artifactsMono.1,
       fun p hp => by
-        show p.2.1 ≤ k.flushed.entries.length
+        change p.2.1 ≤ k.flushed.entries.length
         rw [hlenF]
         rcases List.mem_cons.mp hp with rfl | hp
         · exact le_refl _
@@ -1991,12 +1859,12 @@ theorem KM.inv_commitModule {k : KM} {M : ModuleArg} {prov : Provenance} {v : Vi
         obtain ⟨imp, himp, rfl⟩ := List.mem_map.mp hd
         obtain ⟨dir, art, hart, _⟩ := forall₂_exists_left hrefs.2.2.2.1 imp himp
         exact KM.artifactOf_isSome_iff.mp (by
-          show (k.flushed.artifactOf imp.1).isSome
+          change (k.flushed.artifactOf imp.1).isSome
           rw [hart]; rfl)) h.artifactsClosed
     artifactRows := fun p hp => by
       rcases List.mem_cons.mp hp with rfl | hp
       · refine ⟨?_, fun i e hle hi => ?_⟩
-        · show rowNamesOf (k.flushed.entries.filter _) =
+        · change rowNamesOf (k.flushed.entries.filter _) =
             rowNamesOf ((k.flushed.entries.take k.entries.length).filter _)
           rw [List.take_of_length_le (by rw [hlenF])]
         · exfalso
@@ -2176,13 +2044,13 @@ theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASec
   have htoKtake : ∀ j, ({ k.flushed with entries := k.flushed.entries ++ new, artifacts := (M.index, k.flushed.entries.length + new.length, ⟨M.name, hhash, M.toolchain, σ.provenance, M.imports.map Prod.fst, rowNamesOf new⟩) :: k.artifacts } : KM).toK.entries.take (k.flushed.entries.length + j) =
       (k.flushed.entries ++ new.take j).map (·.toEntry) := by
     intro j
-    show ((k.flushed.entries ++ new).map (·.toEntry)).take _ = _
+    change ((k.flushed.entries ++ new).map (·.toEntry)).take _ = _
     rw [← List.map_take, List.take_append, List.take_of_length_le (by omega),
       Nat.add_sub_cancel_left]
   have htoKtakeOld : ∀ i, i ≤ k.flushed.entries.length →
       ({ k.flushed with entries := k.flushed.entries ++ new, artifacts := (M.index, k.flushed.entries.length + new.length, ⟨M.name, hhash, M.toolchain, σ.provenance, M.imports.map Prod.fst, rowNamesOf new⟩) :: k.artifacts } : KM).toK.entries.take i = k.flushed.toK.entries.take i := by
     intro i hi
-    show ((k.flushed.entries ++ new).map (·.toEntry)).take i = (k.flushed.entries.map _).take i
+    change ((k.flushed.entries ++ new).map (·.toEntry)).take i = (k.flushed.entries.map _).take i
     rw [← List.map_take, ← List.map_take, List.take_append_of_le_length hi]
   have hallSubF : ∀ i n, n ∈ (allRows (k.flushed.toK.entries.take i)).map (·.name) →
       n ∈ (allRows k.flushed.toK.entries).map (·.name) := by
@@ -2205,7 +2073,7 @@ theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASec
     obtain ⟨hj, rfl⟩ := hnewAt j e he
     obtain ⟨_, hu, hp, _⟩ := rowsOf_quot (hnew j hj).1 hr hk
     refine List.mem_filter.mpr ⟨?_, by simp [hu, hp]⟩
-    simp only [allRows, List.flatMap_append, List.mem_append]
+    simp only [List.flatMap_append, List.mem_append]
     exact Or.inr (List.mem_flatMap.mpr ⟨new[j].toEntry, List.mem_map_of_mem
       (List.mem_iff_getElem?.mpr ⟨j, by rw [List.getElem?_take_of_lt hjj]; simp [hj]⟩), hr⟩)
   have hoQLog : ∀ (i : Nat) (e : MEntry), k.flushed.entries[i]? = some e → ∀ r ∈ e.rows, ∀ qk fam eqName,
@@ -2232,11 +2100,11 @@ theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASec
     artifactsMono := ⟨List.Pairwise.cons (fun a ha => by
         obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
         have := h.artifactsMono.2 p hp
-        show k.flushed.entries.length + new.length ≥ p.2.1
+        change k.flushed.entries.length + new.length ≥ p.2.1
         rw [hlenF]
         omega) h.artifactsMono.1,
       fun p hp => by
-        show p.2.1 ≤ (k.flushed.entries ++ new).length
+        change p.2.1 ≤ (k.flushed.entries ++ new).length
         rw [List.length_append]
         rcases List.mem_cons.mp hp with rfl | hp
         · exact le_refl _
@@ -2260,12 +2128,12 @@ theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASec
         obtain ⟨imp, himp, rfl⟩ := List.mem_map.mp hd
         obtain ⟨dir, art, hart, _⟩ := forall₂_exists_left hrefs.2.2.2.1 imp himp
         exact KM.artifactOf_isSome_iff.mp (by
-          show (k.flushed.artifactOf imp.1).isSome
+          change (k.flushed.artifactOf imp.1).isSome
           rw [hart]; rfl)) h.artifactsClosed
     artifactRows := fun p hp => by
       rcases List.mem_cons.mp hp with rfl | hp
       · refine ⟨?_, fun i e hle hi => ?_⟩
-        · show rowNamesOf new = rowNamesOf (((k.flushed.entries ++ new).take
+        · change rowNamesOf new = rowNamesOf (((k.flushed.entries ++ new).take
             (k.flushed.entries.length + new.length)).filter _)
           rw [List.take_of_length_le (by simp), List.filter_append]
           have h1 : k.flushed.entries.filter (·.owner == some M.index) = [] := by
@@ -2287,7 +2155,7 @@ theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASec
         have hle : p.2.1 ≤ k.flushed.entries.length := by
           rw [hlenF]; exact h.artifactsMono.2 p hp
         refine ⟨?_, fun i e hle' hi => ?_⟩
-        · show p.2.2.rows = rowNamesOf (((k.flushed.entries ++ new).take p.2.1).filter _)
+        · change p.2.2.rows = rowNamesOf (((k.flushed.entries ++ new).take p.2.1).filter _)
           rw [List.take_append_of_le_length hle]
           exact h1
         · rcases getElem?_append_cases hi with ⟨_, hi'⟩ | ⟨j, _, hj⟩
@@ -2304,7 +2172,7 @@ theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASec
         simp only [Option.some.injEq] at ho
         exact Or.inl (KM.artifactOf_isSome_iff.mpr ⟨_, List.mem_cons_self .., ho⟩)
     viewOK := by
-      show ViewOK _ _ k.view k.masked
+      change ViewOK _ _ k.view k.masked
       have := h.viewOK
       rw [hview] at this ⊢
       exact this
@@ -2558,7 +2426,7 @@ theorem KM.nativeNameOf_cons_ne {k : KM} {i j : ModIdx} {s : String} (hne : j �
   rw [this]
 
 theorem KM.inv_nameNative {k : KM} {i : ModIdx} {s : String} (h : KM.Inv k)
-    (hmarks : k.marks = []) (hfresh : freshNative i s k) :
+    (hfresh : freshNative i s k) :
     KM.Inv { k with natives := (i, s) :: k.natives } := by
   obtain ⟨hs, hnat, hart, hview⟩ := hfresh
   exact { h with
@@ -2608,7 +2476,7 @@ theorem KM.inv_enterRootView {k : KM} {i : ModIdx} {s : String} {imports : List 
       exact hnoIdx p hp (hp1.trans heq.symm)
     rw [closureOfAt_of_view_none hview] at hw
     rw [closureOfAt_of_view_some (k := (KM.mk k.entries k.marks k.failed k.natives k.artifacts
-        (some ⟨i, i :: closureOf' k imports, true⟩) k.isRoot (maskOf k axioms))) rfl, if_neg hne]
+        (some ⟨i, i :: closureOf' k imports, true⟩) k.isRoot (maskOf k axioms))) rfl, ite_eq_right hne]
     exact hw
   have hvis : ∀ e ∈ k.entries, ∀ n, VisibleAt k e.owner n →
       VisibleAt (KM.mk k.entries k.marks k.failed k.natives k.artifacts
@@ -2738,15 +2606,15 @@ theorem KM.inv_step {blake3 : List UInt8 → Digest} {k : KM} {c : MCall} {o : M
   | sessionRefusedBefore _ => exact h
   | sessionRefusedInFlush _ => exact KM.inv_setFailed h
   | sessionRefusedAfter _ _ hf => exact KM.inv_flushed h hf
-  | nameNative _ hmarks hfresh => exact KM.inv_nameNative h hmarks hfresh
+  | nameNative _ _ hfresh => exact KM.inv_nameNative h hfresh
   | nameNativeRefused => exact h
   | beginModule _ hroot hview hno himp hmask hf =>
     exact KM.inv_beginModule h hroot hview hno himp hmask hf
   | beginModuleRefusedBefore => exact h
   | beginModuleRefusedInFlush => exact KM.inv_setFailed h
   | beginModuleRefusedAfter _ hf => exact KM.inv_flushed h hf
-  | commitModule _ hv hvm hclos hf hm hIn hOut hcopy hsec _ _ =>
-    exact KM.inv_commitModule h hv hvm hclos hf hm hIn hOut hcopy hsec
+  | commitModule _ hv hvm hclos hf hm hIn _ hcopy hsec _ _ =>
+    exact KM.inv_commitModule h hv hvm hclos hf hm hIn hcopy hsec
   | commitModuleRefused hm hIn _ => exact KM.inv_truncateModule h hm hIn
   | commitModuleUnowned => exact h
   | importModule _ hview hno hf _ _ hrefs hreal hnoncopy hnew =>
@@ -2789,7 +2657,6 @@ theorem KM.inv_loadBootstrap {k_W : KM} (h : KM.Inv k_W) (hq : k_W.Quiescent)
       refine ⟨q, find?_filter_of_find? hq ?_, hqn⟩
       have hq1 : q.1 = p.1 := by
         simpa using List.find?_some (p := fun q : ModIdx × String => q.1 == p.1) hq
-      beta_reduce
       rw [hq1]
       exact KM.artifactOf_isSome_iff.mpr ⟨p, hp, rfl⟩⟩
     rootOwned := fun _ => hno

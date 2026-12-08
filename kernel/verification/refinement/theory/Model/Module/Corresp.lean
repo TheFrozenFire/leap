@@ -92,12 +92,12 @@ theorem filter_diff_length_eq {dom ran : List Name}
     rw [← List.toFinset_card_of_nodup (hd.filter _)]
     congr 1
     ext x
-    simp [List.mem_filter]
+    simp
   have e2 : (ran.filter fun y => !dom.contains y).length = (ran.toFinset \ dom.toFinset).card := by
     rw [← List.toFinset_card_of_nodup (hr.filter _)]
     congr 1
     ext x
-    simp [List.mem_filter]
+    simp
   have h1 := Finset.card_sdiff_add_card_inter dom.toFinset ran.toFinset
   have h2 := Finset.card_sdiff_add_card_inter ran.toFinset dom.toFinset
   rw [Finset.inter_comm] at h2
@@ -161,9 +161,9 @@ theorem PartialBij.dom_ran_length {pairs : List (Name × Name)} (hp : PartialBij
   simp only [Function.comp_apply]
   have := hp.fixed_iff hmem
   by_cases h1 : p.1 ∈ fixedNames
-  · simp [List.contains_iff_mem, h1, this.mp h1]
+  · simp [h1, this.mp h1]
   · have h2 : p.2 ∉ fixedNames := fun h => h1 (this.mpr h)
-    simp [List.contains_iff_mem, h1, h2]
+    simp [h1, h2]
 
 theorem PartialBij.only_length {pairs : List (Name × Name)} (hp : PartialBij pairs) :
     (pbROnly pairs).length = (pbDOnly pairs).length :=
@@ -177,21 +177,21 @@ theorem pbDOnly_nodup {pairs : List (Name × Name)} (hp : PartialBij pairs) :
 
 theorem mem_pbDOnly {pairs : List (Name × Name)} {x : Name} :
     x ∈ pbDOnly pairs ↔ x ∈ pairs.map Prod.fst ∧ x ∉ fixedNames ∧ x ∉ pbRan pairs := by
-  simp [pbDOnly, pbDom, List.mem_filter, List.contains_iff_mem]
+  simp [pbDOnly, pbDom]
   tauto
 
 theorem mem_pbROnly {pairs : List (Name × Name)} {y : Name} :
     y ∈ pbROnly pairs ↔ y ∈ pairs.map Prod.snd ∧ y ∉ fixedNames ∧ y ∉ pbDom pairs := by
-  simp [pbROnly, pbRan, List.mem_filter, List.contains_iff_mem]
+  simp [pbROnly, pbRan]
   tauto
 
 theorem mem_pbRan {pairs : List (Name × Name)} {y : Name} :
     y ∈ pbRan pairs ↔ y ∈ pairs.map Prod.snd ∧ y ∉ fixedNames := by
-  simp [pbRan, List.mem_filter, List.contains_iff_mem]
+  simp [pbRan]
 
 theorem mem_pbDom {pairs : List (Name × Name)} {x : Name} :
     x ∈ pbDom pairs ↔ x ∈ pairs.map Prod.fst ∧ x ∉ fixedNames := by
-  simp [pbDom, List.mem_filter, List.contains_iff_mem]
+  simp [pbDom]
 
 /-- Lookup in the complementary zip lands in `pbDOnly` from `pbROnly`. -/
 theorem zipLookup_some {pairs : List (Name × Name)} (hp : PartialBij pairs) {n y : Name}
@@ -337,11 +337,11 @@ theorem renaming_of_partial {pairs : List (Name × Name)} (hp : PartialBij pairs
     ∃ φ : Renaming, (∀ p ∈ pairs, φ.f p.1 = p.2) ∧ RecStable φ rs := by
   refine ⟨⟨extendPartialFn pairs, extendPartialFn_inj hp, extendPartialFn_fixed hp⟩, ?_, ?_⟩
   · intro p hpm
-    show extendPartialFn pairs p.1 = p.2
+    change extendPartialFn pairs p.1 = p.2
     rw [extendPartialFn_eq, assocLookup_of_mem hp.domNodup hpm]
   · intro r hr hrec' base s hn
     obtain ⟨r', base', hr', hbase, rfl⟩ := hrec r hr hrec' base s hn
-    show extendPartialFn pairs r.name = .str (extendPartialFn pairs base) s
+    change extendPartialFn pairs r.name = .str (extendPartialFn pairs base) s
     rw [extendPartialFn_eq, assocLookup_of_mem hp.domNodup hr', extendPartialFn_eq,
       assocLookup_of_mem hp.domNodup hbase]
 
@@ -419,7 +419,7 @@ Proof idea: structural induction on the topological suffix of `k_W.artifacts` (`
 Equal hashes give equal `ASection` via `secOfHash`, so `σ.direct` aligns direct imports pairwise by
 `List.Forall₂`, and `hR.artifactsNodup` makes the matched `idxR` unique by module name. -/
 theorem closure_modules_correspond {secOfHash : Digest → Option ASection} {kW kR : KM}
-    (hW : KM.Inv kW) (hR : KM.Inv kR)
+    (hW : KM.Inv kW)
     (hCertW : ArtifactsCertified secOfHash kW) (hCertR : ArtifactsCertified secOfHash kR)
     {idxW idxR : ModIdx} {artW artR : Installed}
     (hArtW : kW.artifactOf idxW = some artW) (hArtR : kR.artifactOf idxR = some artR)
@@ -600,7 +600,7 @@ theorem closure_match {secOfHash : Digest → Option ASection} {kW kR : KM}
     forall₂_align hRefsW.2.2.2.1 hRefs.2.2.2.1 imp himp
   have hhash : artW.hash = artR.hash := by rw [hhW, hhd, hhR, hhdR]
   obtain ⟨mR, aW, aR, hmR, haW, haR, hn, hh, hl⟩ :=
-    closure_modules_correspond hW hR hCertW hCertR hartW hartR hhash mW hmWs
+    closure_modules_correspond hW hCertW hCertR hartW hartR hhash mW hmWs
   obtain ⟨tsW, hmemW⟩ := KM.artifactOf_some haW
   obtain ⟨tsR, hmemR⟩ := KM.artifactOf_some haR
   refine ⟨tsW, aW, mR, tsR, aR, hmemW, hmemR, ?_, ?_, hn, hh, hl⟩
@@ -922,7 +922,7 @@ theorem deps_partialBij {secOfHash : Digest → Option ASection} {kW kR : KM}
         obtain ⟨_, _, _, _, hmemW, _, _, _, _, _⟩ := hmatch aW aR hq
         exact KM.artifact_rows_nodup hW hmemW
       · refine hpw.imp_of_mem fun {q q'} hq hq' hne => ?_
-        show List.Disjoint q.1.rows q'.1.rows
+        change List.Disjoint q.1.rows q'.1.rows
         rw [List.disjoint_left]
         intro n hn hn'
         obtain ⟨m, hm, _⟩ := hownW q hq
@@ -953,7 +953,7 @@ theorem deps_partialBij {secOfHash : Digest → Option ASection} {kW kR : KM}
       · obtain ⟨mR, tsR, hmemR, _⟩ := hownR q hq
         exact KM.artifact_rows_nodup hR hmemR
       · refine hpw.imp_of_mem fun {q q'} hq hq' hne => ?_
-        show List.Disjoint q.2.rows q'.2.rows
+        change List.Disjoint q.2.rows q'.2.rows
         rw [List.disjoint_left]
         intro n hn hn'
         obtain ⟨mR, tsR, hmemR, hnR⟩ := hownR q hq
