@@ -81,8 +81,8 @@ It is defined by one pass over the transcript, keeping a list of declarations ea
 ### 1.4 The theorem
 
 ```lean
-theorem kernel_sound (b : BuildIdentity) :
-    NonVacuous b ∧ InventoryModeled b ∧
+theorem kernel_sound (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
+    NonVacuous b ∧
     ∀ (tr : Transcript), Runs b tr →
       ∃ ms, Readable tr ms ∧
       ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → Σ ζ : Sigs, Σ E : Env ζ, Roles E),
@@ -102,6 +102,8 @@ theorem kernel_sound (b : BuildIdentity) :
         (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid, i₀ ≤ i → NoRollbackBetween tr iid i₀ i →
           EnvExtends (E i₀ hi₀ iid) (ρ i₀ hi₀ iid) (E i hi iid) (ρ i hi iid))
 ```
+
+**Host base (`ExtractionAndHostPremises b`).** Pins `b.kernel = extractedImage` and supplies the Rust library externals of [stateful-layer-premises.md](stateful-layer-premises.md) §0 (`EndStatement/Statement.lean:809-931`). Inventory coverage (`InventoryModeled` / `InventoryModeledM6`) is a separate per-build check on the concrete stamped release build at milestone 6, not a universal conjunct over arbitrary `b : BuildIdentity`.
 
 **0. Non-vacuity (`NonVacuous b`).** There exists a run `Runs b tr₁` that builds `D : Type := Prop`, declares it `Ok`, and flushes `Ok`, and a run `Runs b tr₂` that builds `D : Prop := Prop`, declares it `Ok`, and gets `Err` from `flush`. This rules out a vacuous `Runs` or an always-refusing kernel.
 

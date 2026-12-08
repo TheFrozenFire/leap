@@ -1198,9 +1198,8 @@ def AnswerHoldsM6 {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
 /-- Unconditional companion multi-process soundness theorem (§1.6, zero external-root premises):
     either `F` exhibits an explicit BLAKE3 collision between two distinct sections it wrote,
     or every run satisfies all four clauses of `kernel_sound` and `EnvExtends`. -/
-theorem kernel_sound_dag (b : BuildIdentity) :
+theorem kernel_sound_dag (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
     NonVacuous b ∧
-    InventoryModeledM6 b ∧
     ∀ (F : List TranscriptM6) (W : DagWiring F),
       (∀ k tr, F[k]? = some tr → RunsM6 b tr) →
       HasBlake3Collision F ∨
