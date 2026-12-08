@@ -765,6 +765,7 @@ impl Exts {
         for imports in self.scoped_imports.values_mut() {
             if !imports.lifetime.planned { continue; }
             imports.states.retain(|key, _| *key == 0 || imports.lifetime.last.get(key).is_some_and(|&last| last >= current));
+            imports.simp_inv1.retain(|key, _| imports.states.contains_key(key));
             imports.finalized.retain(|key, _| imports.lifetime.finalized_last.get(key).is_some_and(|&last| last >= current));
         }
     }

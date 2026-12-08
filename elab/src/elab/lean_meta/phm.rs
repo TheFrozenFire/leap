@@ -47,22 +47,28 @@ pub fn phm_insert<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash
         }
         PhmNodeMut::Entries(e) => {
             let i = (hash & 31) as usize;
-            e.try_update_es(|entries| entries.try_update(i, |entry| Ok(match entry.into_mut() {
-                PhmEntryMut::Null => Obj::<Entry<K, V>>::entry(key, value),
-                PhmEntryMut::Ref(r) => r.try_update_node(|node| phm_insert(keys, node, hash >> 5, depth + 1, key, value))?.into_obj(),
-                PhmEntryMut::Entry(mut x) if keys.equal(key.borrow(), entry_key(x.get()))? => {
-                    x.set_key(key);
-                    x.set_val(value);
-                    x.into_obj()
-                }
-                PhmEntryMut::Entry(x) => {
-                    let PhmEntryView::Entry(old) = x.get().view() else { unreachable!("an entry") };
+            e.try_update_es(|entries| entries.try_update(i, |entry| {
+                let is_collision = match entry.borrow().view() {
+                    PhmEntryView::Entry(old) => !keys.equal(key.borrow(), old.key())?,
+                    _ => false,
+                };
+                if is_collision {
+                    let PhmEntryView::Entry(old) = entry.borrow().view() else { unreachable!("an entry") };
                     let (old_key, old_value) = (old.key().to_owned(), old.val().to_owned());
-                    drop(x);
+                    drop(entry);
                     let collision = Obj::<PhmNode<K, V>>::collision(Obj::array_of([old_key, key].into_iter()), Obj::array_of([old_value, value].into_iter()));
-                    Obj::<Entry<K, V>>::ref_(collision)
+                    return Ok(Obj::<Entry<K, V>>::ref_(collision));
                 }
-            }))).map(|e| e.into_obj())
+                Ok(match entry.into_mut() {
+                    PhmEntryMut::Null => Obj::<Entry<K, V>>::entry(key, value),
+                    PhmEntryMut::Ref(r) => r.try_update_node(|node| phm_insert(keys, node, hash >> 5, depth + 1, key, value))?.into_obj(),
+                    PhmEntryMut::Entry(mut x) => {
+                        x.set_key(key);
+                        x.set_val(value);
+                        x.into_obj()
+                    }
+                })
+            })).map(|e| e.into_obj())
         }
     }
 }

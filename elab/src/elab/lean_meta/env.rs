@@ -398,6 +398,8 @@ struct ScopedImports {
     insert: u32,
     /// By entry key.
     states: FxHashMap<usize, (State, State)>,
+    /// Superset of `Name.hash` values of `inv != 0` `SimpOrigin.decl` entries in each checkpoint's `lemmaNames`.
+    simp_inv1: FxHashMap<usize, rustc_hash::FxHashSet<u64>>,
     finalized: FxHashMap<usize, State>,
     published_layer: Option<usize>,
     lifetime: lifetimes::ScopedPlan,
@@ -946,6 +948,7 @@ pub struct Exts {
     lane_invalidated_deps: rustc_hash::FxHashSet<usize>,
     lane_dependency_states: FxHashMap<(usize, usize), State>,
     lane_scoped_states: FxHashMap<(usize, usize), (State, State)>,
+    lane_simp_inv1: FxHashMap<(usize, usize), rustc_hash::FxHashSet<u64>>,
     lane_scoped_finalized: FxHashMap<(usize, usize), State>,
     lane_published_layer: FxHashMap<usize, usize>,
     lane_entry_keys: FxHashMap<usize, lifetimes::LayerKeys>,
@@ -1219,6 +1222,9 @@ impl Exts {
             self.lane_scoped_states.retain(|&(_, key), _| {
                 !project_keys.contains(&key) && !lane_project_keys.contains(&key)
             });
+            self.lane_simp_inv1.retain(|&(_, key), _| {
+                !project_keys.contains(&key) && !lane_project_keys.contains(&key)
+            });
             self.lane_scoped_finalized.retain(|&(_, key), _| {
                 !project_keys.contains(&key) && !lane_project_keys.contains(&key)
             });
@@ -1228,6 +1234,7 @@ impl Exts {
         for imports in self.scoped_imports.values_mut() {
             let lifetime = &imports.lifetime;
             imports.states.retain(|key, _| !self.project_entry_keys.contains(key) || lifetime.planned_key(*key));
+            imports.simp_inv1.retain(|key, _| imports.states.contains_key(key));
             imports.finalized.retain(|key, _| !self.project_entry_keys.contains(key) || lifetime.planned_view(*key));
         }
     }
@@ -6117,7 +6124,9 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         let insert = rt.find_str("Lean.ScopedEnvExtension.ScopedEntries.insert").expect("scoped entry insertion");
         let mut states = FxHashMap::default();
         states.insert(0, (state, scoped));
-        rt.host.exts.scoped_imports.insert(i, ScopedImports { descr: State::of(descr), template, insert, states, finalized: FxHashMap::default(), published_layer: None, lifetime: lifetimes::ScopedPlan::default() });
+        let mut simp_inv1 = FxHashMap::default();
+        simp_inv1.insert(0, rustc_hash::FxHashSet::default());
+        rt.host.exts.scoped_imports.insert(i, ScopedImports { descr: State::of(descr), template, insert, states, simp_inv1, finalized: FxHashMap::default(), published_layer: None, lifetime: lifetimes::ScopedPlan::default() });
         if !crate::build::recovery::in_lane() {
             lifetimes::plan_scoped(rt, i, p)?;
         }
@@ -6208,12 +6217,56 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     let decode = descr.ref_handle().field(2).to_owned();
     let add = descr.ref_handle().field(4).to_owned();
     let simple_decode = rt.host.exts.simple_scoped_decode == Some(decode.borrow().addr());
+    #[derive(Clone, Copy)]
+    enum FastAdd { Simp, Instance, Closure }
+    let fast_add = match add.borrow().closure_info() {
+        Some((fun_id, 2, 0)) => {
+            if Some(fun_id) == rt.find_str("Lean.Meta.SimpTheorems.addSimpEntry") {
+                FastAdd::Simp
+            } else if Some(fun_id) == rt.find_str("Lean.Meta.addInstanceEntry") {
+                FastAdd::Instance
+            } else {
+                FastAdd::Closure
+            }
+        }
+        _ => FastAdd::Closure,
+    };
+    let mut inv1_hashes: Option<rustc_hash::FxHashSet<u64>> = if matches!(fast_add, FastAdd::Simp) {
+        if in_lane {
+            rt.host.exts.lane_simp_inv1.get(&(i, prefix))
+                .or_else(|| rt.host.exts.scoped_imports[&i].simp_inv1.get(&prefix))
+                .cloned()
+        } else {
+            rt.host.exts.scoped_imports[&i].simp_inv1.get(&prefix).cloned()
+        }
+    } else {
+        None
+    };
     for next in pending.into_iter().rev() {
         let (_, entries, depth) = rt.host.exts.entry_source(next);
         for k in 0..entries.array_size() {
             let entry = entries.array_get(k);
             let global = entry.obj_tag() == 0;
             let alpha = entry.field(if global { 0 } else { 1 });
+            if global && simple_decode {
+                match fast_add {
+                    FastAdd::Simp => {
+                        rt.host.exts.lazy_tries.folding = true;
+                        let added = super::simp::trie::map::add_simp_entry_direct(rt, state, alpha, inv1_hashes.as_mut());
+                        rt.host.exts.lazy_tries.folding = false;
+                        state = added?;
+                        continue;
+                    }
+                    FastAdd::Instance => {
+                        rt.host.exts.lazy_tries.folding = true;
+                        let added = super::simp::trie::map::add_instance_entry_direct(rt, state, alpha);
+                        rt.host.exts.lazy_tries.folding = false;
+                        state = added?;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             let beta = if simple_decode || (is_parser && alpha.obj_tag() < 3) {
                 alpha.to_owned()
             } else if is_parser
@@ -6228,7 +6281,11 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 // A simp set's theorem tries take the entry as a lazy subtree: the accumulator is the fold's alone
                 // until it is kept below, and `decode` does not read it.
                 rt.host.exts.lazy_tries.folding = true;
-                let added = rt.apply_obj(add.clone(), [state, beta]);
+                let added = match fast_add {
+                    FastAdd::Simp => super::simp::trie::map::add_simp_entry_direct(rt, state, beta.borrow(), inv1_hashes.as_mut()),
+                    FastAdd::Instance => super::simp::trie::map::add_instance_entry_direct(rt, state, beta.borrow()),
+                    FastAdd::Closure => rt.apply_obj(add.clone(), [state, beta]),
+                };
                 rt.host.exts.lazy_tries.folding = false;
                 state = added?;
             } else {
@@ -6239,6 +6296,9 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             if next == key {
                 super::simp::trie::lazy::seal(rt)?;
                 rt.host.exts.lane_scoped_states.insert((i, next), (State::from(state.clone()), State::from(scoped.clone())));
+                if let Some(set) = &inv1_hashes {
+                    rt.host.exts.lane_simp_inv1.insert((i, next), set.clone());
+                }
             }
         } else if next == key
             || ((do_finalize || rt.host.exts.scoped_imports[&i].lifetime.is_planned())
@@ -6246,7 +6306,11 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         {
             super::simp::trie::lazy::seal(rt)?;
             let saved = (State::from(state.clone()), State::from(scoped.clone()));
-            rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").states.insert(next, saved);
+            let imports = rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports");
+            imports.states.insert(next, saved);
+            if let Some(set) = &inv1_hashes {
+                imports.simp_inv1.insert(next, set.clone());
+            }
         }
     }
     if !do_finalize {

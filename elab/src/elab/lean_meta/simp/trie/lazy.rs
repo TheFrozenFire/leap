@@ -104,6 +104,40 @@ impl LazyTries {
     }
 }
 
+#[inline(always)]
+fn persist_ref<T>(r: Ref<T>) -> Ref<'static, T> {
+    if r.is_persistent() {
+        r.lasting()
+    } else {
+        r.to_owned().persist()
+    }
+}
+
+/// Fast path during an import fold: if `child` is already an open lazy subtree (not in check mode), append
+/// `(keys, value)` directly in place without touching the enclosing HAMT node.
+#[inline]
+pub(super) fn try_append_open<V: LazyValue>(
+    child: Ref<DiscrTrie<V::Lean>>,
+    keys: Ref<Array<DiscrKey>>,
+    value: Ref<V::Lean>,
+) -> bool {
+    let Some(l) = child.external::<LazyTrie<V>>() else { return false };
+    let t = l.get();
+    if !t.open.get() { return false; }
+    let entry = (persist_ref(keys), persist_ref(value));
+    let len = t.len.get();
+    let mut pending_ref = t.pending.borrow_mut();
+    if pending_ref.borrow().entries.len() == len {
+        pending_ref.borrow_mut().entries.push(entry);
+    } else {
+        let next = continued(&pending_ref, len);
+        next.borrow_mut().entries.push(entry);
+        *pending_ref = next;
+    }
+    t.len.set(len + 1);
+    true
+}
+
 /// Whether inserting under a root value defers: always in an import fold, else into a lazy subtree not built yet.
 pub(super) fn defers<V: LazyValue>(lazy: &LazyTries, child: Option<Ref<DiscrTrie<V::Lean>>>) -> bool {
     lazy.folding || child.and_then(|c| c.external::<LazyTrie<V>>()).is_some_and(|l| l.get().built.get().is_none())
@@ -128,20 +162,28 @@ pub(super) fn defer<C: Core, V: LazyValue>(rt: &mut Rt<H<C>>, child: Option<Obj<
         rt.host.exts.lazy_tries.folding = folding;
         Some(built?.persist())
     } else { None };
-    let entry = (keys.to_owned().persist(), value.to_owned().persist());
+    let entry = (persist_ref(keys), persist_ref(value));
     let open = rt.host.exts.lazy_tries.folding;
     let next = match lazy_child {
         Some(l) => {
             let t = l.get();
-            let pending = continued(&t.pending.borrow(), t.len.get());
-            pending.borrow_mut().entries.push(entry);
+            let len = t.len.get();
             if t.open.get() && open {
-                *t.pending.borrow_mut() = pending;
-                t.len.set(t.len.get() + 1);
+                let mut pending_ref = t.pending.borrow_mut();
+                if pending_ref.borrow().entries.len() == len {
+                    pending_ref.borrow_mut().entries.push(entry);
+                } else {
+                    let next = continued(&pending_ref, len);
+                    next.borrow_mut().entries.push(entry);
+                    *pending_ref = next;
+                }
+                t.len.set(len + 1);
                 t.eager.set(eager);
                 None
             } else {
-                Some(LazyTrie { base: t.base, pending: RefCell::new(pending), len: Cell::new(t.len.get() + 1), open: Cell::new(open), built: Cell::new(None), eager: Cell::new(eager) })
+                let pending = continued(&t.pending.borrow(), len);
+                pending.borrow_mut().entries.push(entry);
+                Some(LazyTrie { base: t.base, pending: RefCell::new(pending), len: Cell::new(len + 1), open: Cell::new(open), built: Cell::new(None), eager: Cell::new(eager) })
             }
         }
         None => {

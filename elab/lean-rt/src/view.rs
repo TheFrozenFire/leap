@@ -145,10 +145,10 @@ impl<T> Obj<Array<T>> {
     /// whole array.
     #[inline]
     pub fn try_update<E>(mut self, i: usize, f: impl FnOnce(Obj<T>) -> Result<Obj<T>, E>) -> Result<Self, E> {
-        let slot = &mut self.make_mut()[i];
-        let old = Self::take_slot(slot);
+        let slice = self.make_mut();
+        let old = Self::take_slot(&mut slice[i]);
         let new = f(old)?;
-        drop(std::mem::replace(&mut self.make_mut()[i], new));
+        slice[i] = new;
         Ok(self)
     }
     /// Replace element `i` of the array, made exclusive, releasing the old value.
