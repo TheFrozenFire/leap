@@ -47,7 +47,7 @@ fn class_entry<C: Core, T>(
     map: usize,
     f: impl FnOnce(Option<Ref<'_>>) -> T,
 ) -> R<Option<T>> {
-    let checked = super::Env::of(env)?;
+    let checked = super::Env::resolve(rt, env)?;
     if !checked.engine() {
         return Ok(None);
     }
@@ -61,10 +61,11 @@ fn class_entry<C: Core, T>(
         }
     };
     let mode = p.field(0).field(2);
-    let s = super::simple_state_of(rt, p, checked, mode)?;
-    let smap = s.borrow().field(map).downcast::<lean::SMap<lean::Name, Any>>().map_err(Trap)?;
     let key = name.downcast::<lean::Name>().map_err(Trap)?;
-    Ok(Some(f(lookup(smap, key))))
+    super::with_simple_state(rt, p, checked, mode, |s| {
+        let smap = s.field(map).downcast::<lean::SMap<lean::Name, Any>>().map_err(Trap)?;
+        Ok(Some(f(lookup(smap, key))))
+    })
 }
 
 /// An entry's positions, an `Option`.
@@ -132,7 +133,7 @@ lean_rt::prim! {
 
 fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let n = a.len();
-    let (Some(map), Some(key)) = (rt.object_arg(a, n - 2), rt.object_arg(a, n - 1)) else {
+    let Some([map, key]) = rt.object_args(a, [n - 2, n - 1]) else {
         return rt.fallback(a);
     };
     let map = map.downcast::<lean::SMap<lean::Name, Any>>().map_err(Trap)?;
@@ -142,7 +143,7 @@ fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 fn contains<C: Core, const BOXED: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let n = a.len();
-    let (Some(map), Some(key)) = (rt.object_arg(a, n - 2), rt.object_arg(a, n - 1)) else {
+    let Some([map, key]) = rt.object_args(a, [n - 2, n - 1]) else {
         return rt.fallback(a);
     };
     let map = map.downcast::<lean::SMap<lean::Name, Any>>().map_err(Trap)?;
