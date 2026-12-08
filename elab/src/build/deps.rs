@@ -389,8 +389,30 @@ impl DependencySet {
         if let Some(layers) = layers {
             std::fs::write(staging.join(LAYERS), layers.text()).expect("write the dependency set's layers");
         }
+        let manifest_hash = *blake3::hash(manifest.as_bytes()).as_bytes();
         std::fs::write(staging.join("modules.txt"), manifest).expect("write the dependency set's modules.txt");
-        DependencySet::load_uncached(&staging);
+        // Validate newly added module artifacts and write the set index directly using `base.modules`,
+        // avoiding re-reading thousands of already-validated base artifact headers from disk.
+        let added = super::par::map(modules, |(module, hash)| {
+            let path = crate::artifact::path(&artifacts, hash);
+            let (header, directory) = Artifact::header(&path).unwrap_or_else(|e| panic!("{module}: {e}"));
+            assert_eq!(header.module, *module, "{}: modules.txt names {module} for artifact {}", staging.display(), crate::artifact::hex(hash));
+            SetIndexEntry { hash: *hash, header, directory }
+        });
+        if base.modules.len() + added.len() >= 16 {
+            let mut entries = Vec::with_capacity(base.modules.len() + added.len());
+            for m in &base.modules {
+                entries.push(SetIndexEntry { hash: m.hash, header: m.header.clone(), directory: m.directory.clone() });
+            }
+            entries.extend(added);
+            let idx = SetIndex {
+                version: SET_INDEX_VERSION,
+                toolchain: crate::artifact::toolchain(),
+                manifest_hash,
+                modules: entries,
+            };
+            let _ = try_write_set_index(&staging.join(SET_INDEX), &idx);
+        }
         std::fs::rename(&staging, dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     }
 

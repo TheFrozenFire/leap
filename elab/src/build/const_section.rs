@@ -982,7 +982,7 @@ impl<'a> ConstSection<'a> {
     pub(crate) fn decode_name(&self, id: u32, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> Name {
         if id == 0 { return Name::ANON; }
         if let Some(&n) = memo.names.get(&id) { return n; }
-        let mut chain = Vec::new();
+        let mut chain = smallvec::SmallVec::<[u32; 8]>::new();
         let mut cur = id;
         while cur != 0 && !memo.names.contains_key(&cur) {
             chain.push(cur);

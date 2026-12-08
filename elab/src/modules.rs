@@ -1722,8 +1722,8 @@ impl Modules {
     /// Isolate deferred axiom-view materialization and closure cache in a forked lane to avoid CoW.
     pub fn layer_for_lane(&mut self) {
         self.axioms.layer_for_lane();
-        self.closures = Default::default();
-        self.headers = Default::default();
+        std::mem::forget(std::mem::take(&mut self.closures));
+        std::mem::forget(std::mem::take(&mut self.headers));
     }
     /// The declaration view of a file, including the declarations added by the file itself.
     pub fn visible(&self, m: u32) -> ModuleSet {

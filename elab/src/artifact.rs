@@ -290,7 +290,7 @@ pub fn store_refs(dir: &Path, header: &Header, manifest: &[ImportRef<'_>], secti
             Err(e) => return Err(e),
         }
     };
-    let result = write_image(&mut io::BufWriter::new(file), &header, &entries, sections)
+    let result = write_image(&mut io::BufWriter::with_capacity(256 << 10, file), &header, &entries, sections)
         .and_then(|()| std::fs::rename(&temp, path));
     if let Err(e) = result {
         let _ = std::fs::remove_file(&temp);
@@ -534,7 +534,7 @@ impl Artifact {
     pub fn section(&self, section: Section) -> Result<&[u8], String> {
         let e = self.entry(section)?;
         // Its caller reads it whole: one request for its pages, as the mapping reads no further than a fault.
-        if e.len > 0 {
+        if e.len >= 64 * 1024 {
             let start = e.offset - e.offset % PAGE;
             self.map.advise_range(memmap2::Advice::WillNeed, start, e.offset + e.len - start).map_err(|err| err.to_string())?;
         }

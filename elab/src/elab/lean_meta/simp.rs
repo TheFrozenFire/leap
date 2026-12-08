@@ -929,9 +929,10 @@ type MainOut = Obj<lean::EstOut<Any, Any, Prod<lean::MetaSimpResult, lean::MetaS
 
 fn main_ir<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, why: String) -> R<MainOut> {
     let m = args.m;
-    let t = crate::instr::count();
+    let prof = rt.profile.is_some() || rt.trace_frames;
+    let t = if prof { crate::instr::count() } else { 0 };
     let r = rt.fallback_fn((args.e.clone(), args.ctx.clone(), args.s.clone(), args.methods.clone(), m.ctx, m.sref, m.cctx, m.csref, Erased));
-    let d = crate::instr::count() - t;
+    let d = if prof { crate::instr::count() - t } else { 0 };
     if rt.trace_frames {
         eprintln!("[simp] IR {why}: {:.1} M", d as f64 / 1e6);
     }
@@ -984,9 +985,10 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
         ms_ref: refs.sref.to_owned(), core_ctx: refs.cctx.to_owned(), cs_ref: refs.csref.to_owned() };
     let old = refs.enter(rt)?;
     let senv = Rc::new(env);
-    let t0 = crate::instr::count();
+    let prof = rt.profile.is_some() || rt.trace_frames;
+    let t0 = if prof { crate::instr::count() } else { 0 };
     let mapped = map(rt, args, &senv, cfg);
-    rt.host.simp_counts.mapping += crate::instr::count() - t0;
+    if prof { rt.host.simp_counts.mapping += crate::instr::count() - t0; }
     let mut m = match mapped {
         Ok(m) => m,
         Err(why) => {
@@ -997,7 +999,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
     };
     let run = senv.id();
     state::run_entered(rt, run);
-    let t = crate::instr::count();
+    let t = if prof { crate::instr::count() } else { 0 };
     m.ctx.steps = simp_state.num_steps().to_machine().unwrap_or(u32::MAX);
     // The caches a `Simp.State` carries from one `mainCore` to the next: those of the state this run is handed, when
     // it is the one the last run returned.
@@ -1011,7 +1013,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
     let r = lean_rt::calls::core_options(rt, refs.cctx)
         .and_then(|opts| super::options::with_native(rt, opts, |rt| native_simp(rt, &mut m, args.e.borrow())));
     rt.host.replace_core_state(outer_core);
-    let t_simp = crate::instr::count();
+    let t_simp = if prof { crate::instr::count() } else { 0 };
     let rec = if matches!(&r, Ok(Ok(_))) { Some(recorded(rt, &m)) } else { None };
     let caches = rec.is_some().then(|| m.ctx.take_caches());
     drop(m);
@@ -1032,7 +1034,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
     };
     boundary::leave_from(rt, old, &roots, v0)?;
     rt.host.simp_counts.native.0 += 1;
-    let d = crate::instr::count() - t;
+    let d = if prof { crate::instr::count() - t } else { 0 };
     rt.host.simp_counts.native.1 += d;
     if rt.trace_frames {
         eprintln!("[simp] native {}: {:.1} M ({:.1} M in the native simp)", if r.is_ok() { "ok" } else { "error" }, d as f64 / 1e6, (t_simp - t) as f64 / 1e6);
@@ -1429,7 +1431,8 @@ fn callback<C: Core, T>(rt: &mut Rt<H<C>>, h: &LeanFn, ctx: &mut SimpCtx, root: 
 /// Call `f` on `root` in the context `e`: the value of its result, a `T`.
 fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mut SimpCtx, root: Expr) -> R<crate::meta::R<Obj<T>>> {
     let depth = ctx.discharge_depth;
-    let t0 = crate::instr::count();
+    let prof = rt.profile.is_some() || rt.trace_frames;
+    let t0 = if prof { crate::instr::count() } else { 0 };
     let root_only = [root];
     let mut roots = std::borrow::Cow::Borrowed(root_only.as_slice());
     super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
@@ -1454,7 +1457,7 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
         s.set_in_d_simp(ctx.in_dsimp);
         let arg = boundary::lean_expr(&mut rt.host, root);
         let core_ctx = boundary::core_at_depth(e.core_ctx.borrow(), rt.elab().m.recursion_depth().current);
-        let t1 = crate::instr::count();
+        let t1 = if prof { crate::instr::count() } else { 0 };
         let used0 = simp_used_count(rt, e.sref.borrow())?;
         // The run's context goes with the callback, for the steps it continues the run with; it comes back after.
         rt.host.simp_runs.push(ActiveRun { methods: e.methods.borrow().addr(), ctx: std::mem::take(ctx) });
@@ -1468,7 +1471,7 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
         for o in simp_used_since(rt, e.sref.borrow(), used0)? {
             ctx.stats.used.insert(o);
         }
-        let t2 = crate::instr::count();
+        let t2 = if prof { crate::instr::count() } else { 0 };
         let mctx = ms.with_value(rt, |st| st.mctx().to_owned());
         state::sync(rt, mctx.borrow())?;
         Ok((r, t1, t2))
@@ -1480,9 +1483,11 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
     rt.elab().m.replace_postponed_levels(postponed);
     let cb = &mut rt.host.simp_counts.callbacks;
     cb.0 += 1;
-    cb.1 += t1 - t0;
-    cb.2 += t2 - t1;
-    cb.3 += crate::instr::count() - t2;
+    if prof {
+        cb.1 += t1 - t0;
+        cb.2 += t2 - t1;
+        cb.3 += crate::instr::count() - t2;
+    }
     match r.into_result() {
         Ok(v) => Ok(Ok(v)),
         Err(ex) => Ok(Err(super::frame::exception(rt, ex.borrow())?)),

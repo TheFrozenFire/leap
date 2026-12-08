@@ -532,11 +532,11 @@ impl ImportedConstants {
 
     #[cold]
     #[inline(never)]
-    fn decode_value(&self, i: usize, mapped: &[Rc<MappedModule>], st: &Store) -> Const {
+    fn decode_value(&self, i: usize, mapped: &[Rc<MappedModule>], st: &Store, lane_memos: Option<&LaneMemos>) -> Const {
         match &self.lazy {
             Some(l) => {
                 let meta = l[i];
-                mapped[meta.mod_idx as usize].decode_const(meta.mod_idx, meta.const_idx, st)
+                mapped[meta.mod_idx as usize].decode_const(meta.mod_idx, meta.const_idx, st, lane_memos)
             }
             None => read_const::<true>(&mut R(self.bytes, self.starts[i])),
         }
@@ -544,7 +544,7 @@ impl ImportedConstants {
 
     #[inline]
     fn get_with(&self, i: usize, mapped: &[Rc<MappedModule>], st: &Store) -> &Const {
-        self.decoded[i].get_or_init(|| Box::new(self.decode_value(i, mapped, st)))
+        self.decoded[i].get_or_init(|| Box::new(self.decode_value(i, mapped, st, None)))
     }
 
     #[inline]
@@ -565,24 +565,56 @@ pub(crate) struct Walk {
     steps: std::rc::Rc<[(Name, u32, u32)]>,
 }
 
-struct MappedSlice {
-    mmap: memmap2::Mmap,
-    prefix: usize,
-    len: usize,
+const ZYGOTE_CONST_BASE: usize = 0x5c00_0000_0000;
+const ZYGOTE_CONST_CAP: usize = 16 << 30;
+
+fn zygote_const_append(file: &std::fs::File, offset: usize, len: usize) -> Option<&'static [u8]> {
+    if crate::build::recovery::in_lane()
+        || !crate::elab::lean_meta::is_multi_module_build()
+        || std::env::var_os("LEAP_NO_REGION_PACK").is_some()
+    {
+        return None;
+    }
+    static ARENA: OnceLock<std::sync::Mutex<Result<lean_rt::region::RegionArena, ()>>> = OnceLock::new();
+    let mu = ARENA.get_or_init(|| {
+        let dir = crate::elab::lean_meta::cache_dir().join("region-packs");
+        std::sync::Mutex::new(lean_rt::region::RegionArena::open_bytes(&dir, ZYGOTE_CONST_BASE, ZYGOTE_CONST_CAP).map_err(|_| ()))
+    });
+    let mut guard = mu.lock().ok()?;
+    let Ok(arena) = guard.as_mut() else { return None };
+    arena.append_bytes(file, offset, len).ok().flatten()
+}
+
+enum MappedSlice {
+    Mmap { mmap: memmap2::Mmap, prefix: usize, len: usize },
+    Arena(&'static [u8]),
 }
 
 impl MappedSlice {
     #[inline]
     fn data(&self) -> &[u8] {
-        &self.mmap[self.prefix..self.prefix + self.len]
+        match self {
+            Self::Mmap { mmap, prefix, len } => &mmap[*prefix..*prefix + *len],
+            Self::Arena(bytes) => bytes,
+        }
+    }
+
+    fn release_pages(&self) {
+        match self {
+            Self::Mmap { mmap, .. } => { let _ = crate::expr::release_mmap_pages(mmap); }
+            Self::Arena(bytes) => lean_rt::region::release_arena_slice(bytes),
+        }
     }
 }
 
 fn map_const_slice(file: &std::fs::File, offset: usize, len: usize) -> std::io::Result<MappedSlice> {
     assert!(len > 0, "empty constants section");
+    if let Some(bytes) = zygote_const_append(file, offset, len) {
+        return Ok(MappedSlice::Arena(bytes));
+    }
     let (mmap, prefix) = crate::artifact::map_immutable_range(file, offset, len)?;
     let _ = mmap.advise(memmap2::Advice::Random);
-    Ok(MappedSlice { mmap, prefix, len })
+    Ok(MappedSlice::Mmap { mmap, prefix, len })
 }
 
 enum MappedBacking {
@@ -622,6 +654,8 @@ pub(crate) fn artifact_hash(id: u32) -> crate::artifact::Hash {
 }
 
 /// A mapped artifact's `Section::Constants`, held for on-demand constant, `wf`, `structural`, and proof decoding.
+type LaneMemos = std::cell::RefCell<rustc_hash::FxHashMap<u32, Box<crate::build::const_section::DecodeMemo>>>;
+
 pub struct MappedModule {
     backing: MappedBacking,
     /// The hash naming the artifact the section is part of.
@@ -678,7 +712,7 @@ impl MappedModule {
             MappedBacking::Deferred { slice, .. } => slice.get(),
         };
         if let Some(s) = slice {
-            let _ = crate::expr::release_mmap_pages(&s.mmap);
+            s.release_pages();
         }
     }
 
@@ -705,55 +739,72 @@ impl MappedModule {
         self.artifact_id
     }
 
-    /// Constant `const_idx` with its definition's or opaque's value left to its node, and unless `typed` its type too
-    /// ([`crate::build::const_section::ConstSection::decode_const_shell`]): nothing of it is kept here.
-    fn decode_const_shell(&self, mod_idx: u32, const_idx: u32, typed: bool, st: &Store) -> (Const, Option<u32>) {
-        let sec = self.section();
+    #[inline]
+    fn with_memo<R>(
+        &self,
+        mod_idx: u32,
+        lane_memos: Option<&LaneMemos>,
+        f: impl FnOnce(&mut crate::build::const_section::DecodeMemo) -> R,
+    ) -> R {
+        if let Some(map) = lane_memos {
+            let mut map = map.borrow_mut();
+            let memo = map.entry(mod_idx).or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
+            return f(memo);
+        }
         let mut guard = self.memo.borrow_mut();
         let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
-        let mut sink = crate::build::const_section::SharedStoreSink { st };
-        sec.decode_const_shell(const_idx as usize, Some(mod_idx), typed, &mut sink, memo)
+        f(memo)
+    }
+
+    /// Constant `const_idx` with its definition's or opaque's value left to its node, and unless `typed` its type too
+    /// ([`crate::build::const_section::ConstSection::decode_const_shell`]): nothing of it is kept here.
+    fn decode_const_shell(&self, mod_idx: u32, const_idx: u32, typed: bool, st: &Store, lane_memos: Option<&LaneMemos>) -> (Const, Option<u32>) {
+        let sec = self.section();
+        self.with_memo(mod_idx, lane_memos, |memo| {
+            let mut sink = crate::build::const_section::SharedStoreSink { st };
+            sec.decode_const_shell(const_idx as usize, Some(mod_idx), typed, &mut sink, memo)
+        })
     }
 
     /// Constant `const_idx` without decoding its type or definition/opaque value, returning their artifact node ids.
-    fn decode_lazy_shell(&self, mod_idx: u32, const_idx: u32, st: &Store) -> (Const, u32, Option<u32>) {
+    fn decode_lazy_shell(&self, mod_idx: u32, const_idx: u32, st: &Store, lane_memos: Option<&LaneMemos>) -> (Const, u32, Option<u32>) {
         let sec = self.section();
-        let mut guard = self.memo.borrow_mut();
-        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
-        let mut sink = crate::build::const_section::SharedStoreSink { st };
-        sec.decode_lazy_shell(const_idx as usize, Some(mod_idx), &mut sink, memo)
+        self.with_memo(mod_idx, lane_memos, |memo| {
+            let mut sink = crate::build::const_section::SharedStoreSink { st };
+            sec.decode_lazy_shell(const_idx as usize, Some(mod_idx), &mut sink, memo)
+        })
     }
 
-    fn decode_const(&self, mod_idx: u32, const_idx: u32, st: &Store) -> Const {
+    fn decode_const(&self, mod_idx: u32, const_idx: u32, st: &Store, lane_memos: Option<&LaneMemos>) -> Const {
         let sec = self.section();
-        let mut guard = self.memo.borrow_mut();
-        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
-        let mut sink = crate::build::const_section::SharedStoreSink { st };
-        sec.decode_const(const_idx as usize, Some(mod_idx), &mut sink, memo)
+        self.with_memo(mod_idx, lane_memos, |memo| {
+            let mut sink = crate::build::const_section::SharedStoreSink { st };
+            sec.decode_const(const_idx as usize, Some(mod_idx), &mut sink, memo)
+        })
     }
 
-    fn decode_expr(&self, node_idx: u32, st: &Store) -> Expr {
+    fn decode_expr(&self, mod_idx: u32, node_idx: u32, st: &Store, lane_memos: Option<&LaneMemos>) -> Expr {
         let sec = self.section();
-        let mut guard = self.memo.borrow_mut();
-        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
-        let mut sink = crate::build::const_section::SharedStoreSink { st };
-        sec.decode_expr(node_idx, &mut sink, memo)
+        self.with_memo(mod_idx, lane_memos, |memo| {
+            let mut sink = crate::build::const_section::SharedStoreSink { st };
+            sec.decode_expr(node_idx, &mut sink, memo)
+        })
     }
 
-    fn decode_wf(&self, wf_idx: u32, module: u32, st: &Store) -> WfEqnInfo {
+    fn decode_wf(&self, mod_idx: u32, wf_idx: u32, module: u32, st: &Store, lane_memos: Option<&LaneMemos>) -> WfEqnInfo {
         let sec = self.section();
-        let mut guard = self.memo.borrow_mut();
-        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
-        let mut sink = crate::build::const_section::SharedStoreSink { st };
-        sec.decode_wf(wf_idx as usize, module, &mut sink, memo).1
+        self.with_memo(mod_idx, lane_memos, |memo| {
+            let mut sink = crate::build::const_section::SharedStoreSink { st };
+            sec.decode_wf(wf_idx as usize, module, &mut sink, memo).1
+        })
     }
 
-    fn decode_structural(&self, struct_idx: u32, module: u32, st: &Store) -> StructuralEqnInfo {
+    fn decode_structural(&self, mod_idx: u32, struct_idx: u32, module: u32, st: &Store, lane_memos: Option<&LaneMemos>) -> StructuralEqnInfo {
         let sec = self.section();
-        let mut guard = self.memo.borrow_mut();
-        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
-        let mut sink = crate::build::const_section::SharedStoreSink { st };
-        sec.decode_structural(struct_idx as usize, module, &mut sink, memo).1
+        self.with_memo(mod_idx, lane_memos, |memo| {
+            let mut sink = crate::build::const_section::SharedStoreSink { st };
+            sec.decode_structural(struct_idx as usize, module, &mut sink, memo).1
+        })
     }
 }
 
@@ -909,10 +960,10 @@ impl LocalConstants {
 
     #[cold]
     #[inline(never)]
-    fn decode_value(&self, index: usize, mapped: &[Rc<MappedModule>], st: &Store) -> Const {
+    fn decode_value(&self, index: usize, mapped: &[Rc<MappedModule>], st: &Store, lane_memos: Option<&LaneMemos>) -> Const {
         let (mod_idx, const_idx) = self.meta_at(index).source();
         assert!(mod_idx != u32::MAX, "uninitialized eager constant slot {index}");
-        mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st)
+        mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st, lane_memos)
     }
 
     #[inline]
@@ -929,7 +980,7 @@ impl LocalConstants {
     fn decode_lazy<'a>(&self, index: usize, slot: &'a OnceLock<Box<Const>>, mapped: &[Rc<MappedModule>], st: &Store) -> &'a Const {
         let (mod_idx, const_idx) = self.meta_at(index).source();
         assert!(mod_idx != u32::MAX, "uninitialized eager constant slot {index}");
-        slot.get_or_init(|| Box::new(mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st))).as_ref()
+        slot.get_or_init(|| Box::new(mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st, None))).as_ref()
     }
 
     fn iter<'a>(&'a self, mapped: &'a [Rc<MappedModule>], st: &'a Store) -> impl Iterator<Item = &'a Const> {
@@ -1134,6 +1185,7 @@ pub struct Env {
     pub structural_lazy: crate::shared::Shared<rustc_hash::FxHashMap<Name, LazyStructural>>,
     /// Per-lane side caches enabled after `fork()` so lazy decodes never CoW inherited zygote slot arrays.
     lane_decoded: Option<LaneSlotCache<Const>>,
+    lane_memos: Option<LaneMemos>,
     lane_wf: Option<LaneCache<Name, WfEqnInfo>>,
     lane_structural: Option<LaneCache<Name, StructuralEqnInfo>>,
     revisions: MapVec<ConstantRevision>,
@@ -1175,17 +1227,15 @@ impl Env {
         let index_base = Arc::new(IndexBase::Constants(consts.len()));
         Env { imported: Arc::default(), consts: consts.into_iter().collect(), mapped: Vec::new(), index, index_base,
             wf: Default::default(), structural: Default::default(), wf_lazy: Default::default(),
-            structural_lazy: Default::default(), lane_decoded: None, lane_wf: None, lane_structural: None,
+            structural_lazy: Default::default(), lane_decoded: None, lane_memos: None, lane_wf: None, lane_structural: None,
             revisions: MapVec::default(), revision: 0, last_walk: None, repeated,
             kernel_only: Default::default() }
     }
 
     /// Enable per-lane side caches for lazy decoding after `fork()` so lanes do not CoW inherited zygote slot arrays.
     pub fn layer_for_lane(&mut self) {
-        for m in &self.mapped {
-            if let Some(memo) = m.memo.borrow_mut().as_mut() { memo.freeze_for_lane(); }
-        }
         self.lane_decoded = Some(LaneSlotCache::with_len(self.len()));
+        self.lane_memos = Some(Default::default());
         self.lane_wf = Some(LaneCache::new());
         self.lane_structural = Some(LaneCache::new());
     }
@@ -1201,7 +1251,7 @@ impl Env {
     }
 
     pub(crate) fn decode_mapped_const(&self, mod_idx: u32, const_idx: u32, st: &Store) -> Const {
-        self.mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st)
+        self.mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st, self.lane_memos.as_ref())
     }
 
     pub(crate) fn push_lazy_wf(&mut self, name: Name, mapped_mod: u32, wf_idx: u32, module: u32) {
@@ -1222,11 +1272,11 @@ impl Env {
         }
         if let Some(lane) = &self.lane_wf {
             let (m, idx, module) = lazy.source;
-            return Some(lane.get_or_init(name, || self.mapped[m as usize].decode_wf(idx, module, st)));
+            return Some(lane.get_or_init(name, || self.mapped[m as usize].decode_wf(m, idx, module, st, self.lane_memos.as_ref())));
         }
         Some(lazy.decoded.get_or_init(|| {
             let (m, idx, module) = lazy.source;
-            Box::new(self.mapped[m as usize].decode_wf(idx, module, st))
+            Box::new(self.mapped[m as usize].decode_wf(m, idx, module, st, None))
         }))
     }
 
@@ -1240,11 +1290,11 @@ impl Env {
         }
         if let Some(lane) = &self.lane_structural {
             let (m, idx, module) = lazy.source;
-            return Some(lane.get_or_init(name, || self.mapped[m as usize].decode_structural(idx, module, st)));
+            return Some(lane.get_or_init(name, || self.mapped[m as usize].decode_structural(m, idx, module, st, self.lane_memos.as_ref())));
         }
         Some(lazy.decoded.get_or_init(|| {
             let (m, idx, module) = lazy.source;
-            Box::new(self.mapped[m as usize].decode_structural(idx, module, st))
+            Box::new(self.mapped[m as usize].decode_structural(m, idx, module, st, None))
         }))
     }
 
@@ -1294,7 +1344,7 @@ impl Env {
     #[cold]
     #[inline(never)]
     pub(crate) fn decode_lazy_expr(&self, st: &Store, mod_idx: u32, node_idx: u32) -> Expr {
-        self.mapped[mod_idx as usize].decode_expr(node_idx, st)
+        self.mapped[mod_idx as usize].decode_expr(mod_idx, node_idx, st, self.lane_memos.as_ref())
     }
 
     /// The value of `c`, decoding a lazy theorem proof on demand if needed.
@@ -1396,7 +1446,7 @@ impl Env {
     #[inline(never)]
     fn decode_imported_at(&self, st: &Store, i: usize) -> &Const {
         if let Some(lane) = &self.lane_decoded {
-            return lane.get_or_init(i, || self.imported.decode_value(i, &self.mapped, st));
+            return lane.get_or_init(i, || self.imported.decode_value(i, &self.mapped, st, self.lane_memos.as_ref()));
         }
         self.imported.get_with(i, &self.mapped, st)
     }
@@ -1404,7 +1454,7 @@ impl Env {
     #[inline(never)]
     fn decode_local_at(&self, st: &Store, i: usize, local: usize) -> &Const {
         if let Some(lane) = &self.lane_decoded {
-            return lane.get_or_init(i, || self.consts.decode_value(local, &self.mapped, st));
+            return lane.get_or_init(i, || self.consts.decode_value(local, &self.mapped, st, self.lane_memos.as_ref()));
         }
         self.consts.at(local, &self.mapped, st)
     }
@@ -1578,16 +1628,16 @@ impl Env {
     /// The constant at mapped `(module, row)` without its type or value, with its value's node, decoded for one read and
     /// kept nowhere ([`crate::build::const_section::ConstSection::decode_const_shell`]).
     pub(crate) fn decode_shell(&self, st: &Store, (m, row): (u32, u32)) -> (Const, Option<u32>) {
-        self.mapped[m as usize].decode_const_shell(m, row, false, st)
+        self.mapped[m as usize].decode_const_shell(m, row, false, st, self.lane_memos.as_ref())
     }
     /// [`Env::decode_shell`] returning both the undecoded type's artifact node and the optional value node.
     pub(crate) fn decode_lazy_shell(&self, st: &Store, (m, row): (u32, u32)) -> (Const, u32, Option<u32>) {
-        self.mapped[m as usize].decode_lazy_shell(m, row, st)
+        self.mapped[m as usize].decode_lazy_shell(m, row, st, self.lane_memos.as_ref())
     }
     /// [`Env::decode_shell`] with the type decoded (into `st`'s persistent segment): only the value left to its node.
     #[allow(dead_code)]
     pub(crate) fn decode_typed_shell(&self, st: &Store, (m, row): (u32, u32)) -> (Const, Option<u32>) {
-        self.mapped[m as usize].decode_const_shell(m, row, true, st)
+        self.mapped[m as usize].decode_const_shell(m, row, true, st, self.lane_memos.as_ref())
     }
     /// Constant `i`'s kind ([`Kind::tag`]): its decoded form's, else its artifact record's, which it does not decode.
     pub(crate) fn kind_tag(&self, st: &Store, i: usize) -> u8 {
@@ -2271,7 +2321,7 @@ pub fn load_in(dir: &Path, artifacts_dir: Option<&Path>) -> (Store, Env, u64) {
     let env = Env { imported, consts: LocalConstants::default(),
         mapped, index, index_base: Arc::new(IndexBase::File(index_file)), wf: read_wf(dir).expect("wf.bin").into(),
         structural: read_structural(dir).expect("structural.bin").into(), wf_lazy,
-        structural_lazy, lane_decoded: None, lane_wf: None, lane_structural: None, revisions: MapVec::default(),
+        structural_lazy, lane_decoded: None, lane_memos: None, lane_wf: None, lane_structural: None, revisions: MapVec::default(),
         revision: 0, last_walk: None, repeated: Default::default(), kernel_only: Default::default() };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default(), fvar_alias_ver: 0 }, env, stamp)
 }
