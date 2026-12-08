@@ -19,7 +19,7 @@ namespace Model
 
 open Leap.EndStatement (RawUniv)
 open Leap.SessionTheory (SessionHead DExpr ContainerAt AuxKeyAt AuxEntryAt
-  ReplaceQueueAt sessionLitSupport univCopy)
+  ReplaceQueueAt sessionLitSupport univCopy natLiteralNames stringLiteralNames)
 
 /-! ### Freshness and `ReservedOK` row-independence -/
 
@@ -222,8 +222,8 @@ inductive Term.UniformOccs (primaryNames : List Name) (ps : List Name) (np : Nat
   | bound {d i} : UniformOccs primaryNames ps np d (.bound i)
   | free {d x} : UniformOccs primaryNames ps np d (.free x)
   | sort {d l} : UniformOccs primaryNames ps np d (.sort l)
-  | natLit {d k} : UniformOccs primaryNames ps np d (.natLit k)
-  | strLit {d s} : UniformOccs primaryNames ps np d (.strLit s)
+  | natLit {d k} : (∀ n ∈ natLiteralNames, n ∉ primaryNames) → UniformOccs primaryNames ps np d (.natLit k)
+  | strLit {d s} : (∀ n ∈ stringLiteralNames, n ∉ primaryNames) → UniformOccs primaryNames ps np d (.strLit s)
 
 def UniformOccsOK (b : BlockDecl) (syn : BlockSyn b) : Prop :=
   let primaryNames := b.types.map (·.sig.name)
@@ -247,6 +247,18 @@ structure GroupPartition (rows₀ : List Row) (reg : Registry) where
         r.kind = .former np ni cs rec refl (groupNested g) (groupSibs g) res idx ∧
         reg[a].key.rawLevels = groupLevels g ∧
         reg[a].key.abstractedParams = groupParams g
+  /-- An entry's container is the sibling at its own sort. -/
+  occ : ∀ a : Fin reg.length,
+    (groupSibs (groupOf a))[reg[a].key.containerSort]? = some reg[a].key.containerOcc
+  /-- Entries with one container block, one level list and one parameter list are one group. -/
+  whole : ∀ a₁ a₂ : Fin reg.length,
+    groupSibs (groupOf a₁) = groupSibs (groupOf a₂) →
+    reg[a₁].key.rawLevels = reg[a₂].key.rawLevels →
+    reg[a₁].key.abstractedParams = reg[a₂].key.abstractedParams →
+    groupOf a₁ = groupOf a₂
+  /-- A group has an entry for every sibling of its container. -/
+  complete : ∀ (g : Fin ngroups) (s : Fin (groupSibs g).length),
+    ∃ a : Fin reg.length, groupOf a = g ∧ reg[a].key.containerSort = s.val
 
 /-- Auxiliary `a'` occurs anywhere in the expanded constructors of entry `a`. -/
 def MentionsPriv (outss : List (List (DExpr SessionHead))) (p a a' : Nat) : Prop :=
@@ -299,6 +311,18 @@ def ZeroCheckNestedOK (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) : 
       ∃ (tContainers : List (Name × ContainerAt SessionHead Name))
         (tSeeds tOutss : List (List (DExpr SessionHead)))
         (tReg : Registry) (tParams : Nat) (tLevels : List Name),
+        ∃ hlen : tSeeds.length = (gp.groupSibs g).length,
+        (∀ s : Fin (gp.groupSibs g).length,
+          ∃ rf ∈ rows₀, rf.name = (gp.groupSibs g)[s] ∧ rf.params = tLevels ∧
+            rf.unsafeFlag = false ∧ rf.partialFlag = false ∧
+            ∃ ni cs rec refl res idx,
+              rf.kind = .former tParams ni cs rec refl (gp.groupNested g) (gp.groupSibs g) res idx ∧
+              List.Forall₂ (fun (cn : Name) (seed : DExpr SessionHead) =>
+                ∃ rc ∈ rows₀, rc.name = cn ∧ rc.params = tLevels ∧
+                  rc.unsafeFlag = false ∧ rc.partialFlag = false ∧
+                  ∃ nf, rc.kind = .ctor (gp.groupSibs g)[s] tParams nf ∧
+                  (OpenTerm.toClosedDExpr rc.type.toOpen).bind (DExpr.peelPis tParams) = some seed)
+                cs (tSeeds[s.val]'(by omega))) ∧
         ContainerCatalogueT rows₀ (gp.groupSibs g) tContainers tSeeds ∧
         (if gp.groupNested g = 0 then tReg = [] ∧ tOutss = tSeeds
          else ReplaceQueueAt
