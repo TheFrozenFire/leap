@@ -717,6 +717,43 @@ def build_shard(work, targets, checkpoints, results):
         return next(line.split()[1] for line in Path('/proc/vmstat').read_text().splitlines()
                     if line.startswith('oom_kill '))
 
+    def score_row(d, name, row, msgs, runs, run, want_exit, timed_out, timeout):
+        output, error, guards = rendered(name, msgs)
+        # Our messages carry their end positions; a pile's runner without `printMessageEndPos` prints none.
+        if not PILES[d].options.get('printMessageEndPos'):
+            output = without_end_positions(output)
+        if row is None:
+            status = 'timed out' if timed_out else 'not built'
+        elif row['status'] == 'failed' and not (guards and not error and row.get('kind') == 'Lean.guardMsgsCmd'):
+            status, error = 'failed', True
+        else:
+            status = 'built' if row['status'] == 'failed' else row['status']
+        # A runtime exception native code dropped instead of propagating it fails the test, whatever its output.
+        swallowed = (row or {}).get('runtimeSwallowed', 0)
+        if swallowed:
+            status, error = 'failed', True
+        exit_ = 1 if error else 0
+        want = expected(test_file(d, name))
+        reason = row and row.get('reason')
+        if swallowed:
+            reason = f'{swallowed} runtime exception(s) swallowed (runtimeSwallowed)'
+        if timed_out and row is None:
+            reason = f'over its {timeout:.0f} s limit (stock: {stock[d, name] / 1e9:.1f} G instructions)'
+        if runs:
+            # The run's output and exit status, the module built; its own messages are the compilation's, unchecked.
+            output, exit_ = run if run else ('', None)
+            ran = run is not None and not error and exit_.lstrip('-').isdigit()
+            ok = ok_pos = ran and exit_matches(int(exit_), want_exit) and (want is None or output == want)
+            if run is not None and not ran and not error:
+                status, reason = 'failed', f'main: {exit_}'
+        else:
+            ok = row is not None and exit_ == DIRS[d] and (want is None or output == want)
+            ok_pos = row is not None and exit_ == DIRS[d] and (want is None or without_end_positions(output) == without_end_positions(want))
+        return {'dir': d, 'name': name, 'status': status, 'stage': row and row.get('stage'), 'kind': row and row.get('kind'),
+                'command': row and row.get('command'), 'line': row and row.get('line'), 'reason': reason,
+                'exit': exit_, 'pass': ok, 'passIgnoringEndPos': ok_pos, 'output': output[:4000],
+                'instructions': row and (row.get('instructions') or {}).get('total')}
+
     def build_one(i):
         (q, _, case), build = targets[i].partition('@'), work / f'build-{i}'
         logfile = build.with_suffix('.log')
@@ -769,48 +806,65 @@ def build_shard(work, targets, checkpoints, results):
         if exhausted:
             print(f'{q}: out of memory on the isolated retry', flush=True)
             return memory_exhausted(q)
-        output, error, guards = rendered(name, msgs)
-        # Our messages carry their end positions; a pile's runner without `printMessageEndPos` prints none.
-        if not PILES[d].options.get('printMessageEndPos'):
-            output = without_end_positions(output)
-        if row is None:
-            status = 'timed out' if timed_out else 'not built'
-        elif row['status'] == 'failed' and not (guards and not error and row.get('kind') == 'Lean.guardMsgsCmd'):
-            status, error = 'failed', True
-        else:
-            status = 'built' if row['status'] == 'failed' else row['status']
-        # A runtime exception native code dropped instead of propagating it fails the test, whatever its output.
-        swallowed = (row or {}).get('runtimeSwallowed', 0)
-        if swallowed:
-            status, error = 'failed', True
-        exit_ = 1 if error else 0
-        want = expected(test_file(d, name))
-        reason = row and row.get('reason')
-        if swallowed:
-            reason = f'{swallowed} runtime exception(s) swallowed (runtimeSwallowed)'
-        if timed_out and row is None:
-            reason = f'over its {timeout:.0f} s limit (stock: {stock[d, name] / 1e9:.1f} G instructions)'
-        if runs:
-            # The run's output and exit status, the module built; its own messages are the compilation's, unchecked.
-            output, exit_ = run if run else ('', None)
-            ran = run is not None and not error and exit_.lstrip('-').isdigit()
-            ok = ok_pos = ran and exit_matches(int(exit_), want_exit) and (want is None or output == want)
-            if run is not None and not ran and not error:
-                status, reason = 'failed', f'main: {exit_}'
-        else:
-            ok = row is not None and exit_ == DIRS[d] and (want is None or output == want)
-            ok_pos = row is not None and exit_ == DIRS[d] and (want is None or without_end_positions(output) == without_end_positions(want))
-        return {'dir': d, 'name': name, 'status': status, 'stage': row and row.get('stage'), 'kind': row and row.get('kind'),
-                'command': row and row.get('command'), 'line': row and row.get('line'), 'reason': reason,
-                'exit': exit_, 'pass': ok, 'passIgnoringEndPos': ok_pos, 'output': output[:4000],
-                'instructions': row and (row.get('instructions') or {}).get('total')}
+        return score_row(d, name, row, msgs, runs, run, want_exit, timed_out, timeout)
+
+    def build_batch(batch_idx, d, items):
+        """Build pure-elaboration tests of pile `d` together in one multi-lane zygote, returning indices to retry isolated."""
+        build = work / f'batch-{d}-{batch_idx}'
+        logfile = build.with_suffix('.log')
+        timeout = min(600, max(300, max(test_timeout(stock[d, module]) for _, _, module in items)))
+        with logfile.open('w') as log:
+            run_build(
+                [str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(SCRATCH / 'deps/lean'), str(inputs / 'modules'),
+                 str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(build), '--header-references', *(q for _, q, _ in items)],
+                log, pile_dir(d), {}, timeout)
+        by_mod = {}
+        if (build / 'status.jsonl').is_file():
+            for candidate in map(json.loads, (build / 'status.jsonl').read_text().splitlines()):
+                by_mod[candidate['module'].replace('«', '').replace('»', '')] = candidate
+        retry = []
+        for i, q, module in items:
+            row = by_mod.get(f'{d}.{module}')
+            if row is None:
+                retry.append(i)
+                continue
+            mf = build / f'{row["module"]}.messages'
+            msgs = mf.read_text().splitlines() if mf.is_file() else []
+            scored = score_row(d, module, row, msgs, False, None, None, False, 0)
+            # Only passing rows are accepted from a batch; any failure is verified isolated to rule out cross-test effects.
+            if scored['pass']:
+                results[i] = scored
+            else:
+                retry.append(i)
+        shutil.rmtree(build, ignore_errors=True)
+        return retry
 
     pending = [i for i in range(len(targets)) if i not in results]
+    single = []
+    if checkpoints is None:
+        by_pile = {}
+        for i in pending:
+            q, _, case = targets[i].partition('@')
+            d, module = q.replace('«', '').replace('»', '').split('.', 1)
+            if not case and not PILES[d].runs and not PILES[d].packages:
+                by_pile.setdefault(d, []).append((i, q, module))
+            else:
+                single.append(i)
+        batch_size = 120
+        for d, items in by_pile.items():
+            if len(items) <= 1:
+                single.extend(i for i, _, _ in items)
+                continue
+            for b, start in enumerate(range(0, len(items), batch_size)):
+                single.extend(build_batch(b, d, items[start:start + batch_size]))
+    else:
+        single = pending
+
     # A build's startup makes the VM-local caches the builds read (the startup caches of its image set); on a cold VM
     # the first concurrent builds would each make them inside their time limit. One build's startup runs alone first
     # (`--startup-only`), as validation's measured file builds warm up.
-    warm = [targets[i].partition('@')[0] for i in pending if not PILES[targets[i].split('.')[0]].packages]
-    if warm:
+    warm = [targets[i].partition('@')[0] for i in single if not PILES[targets[i].split('.')[0]].packages]
+    if len(warm) > 1:
         with (work / 'warm.log').open('w') as log:
             warmed = run_build([str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(SCRATCH / 'deps/lean'),
                        str(inputs / 'modules'), str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(work / 'warm'),
@@ -819,29 +873,30 @@ def build_shard(work, targets, checkpoints, results):
             print(f"the startup warm-up exited {warmed}: {(work / 'warm.log').read_text(errors='replace')[-500:]}", flush=True)
     # Three concurrent builds leave room for their native linkers and kernel checkers.
     # An OOM retry isolates tests so the VM's OOM counter identifies the affected test.
-    workers = (1 if oom_retry else 3) if checkpoints else BUILDS
-    batch = 2 * workers if checkpoints else max(1, len(pending))
-    with ThreadPoolExecutor(workers) as ex:
-        for start in range(0, len(pending), batch):
-            error = None
-            futures = {ex.submit(build_one, i): i for i in pending[start:start + batch]}
-            for future in as_completed(futures):
-                i = futures[future]
-                try:
-                    row = future.result()
-                except (OSError, MemoryError) as exc:
-                    if not checkpoints:
-                        raise
-                    if not isinstance(error, OSError):
-                        error = exc
-                    continue
-                if checkpoints:
-                    save_result(checkpoints, i, row)
-                results[i] = row
-                if len(results) % 250 == 0:
-                    print(f'{len(results)} of {len(targets)} tests built', flush=True)
-            if error:
-                raise error
+    if single:
+        workers = (1 if oom_retry else 3) if checkpoints else BUILDS
+        batch = 2 * workers if checkpoints else max(1, len(single))
+        with ThreadPoolExecutor(workers) as ex:
+            for start in range(0, len(single), batch):
+                error = None
+                futures = {ex.submit(build_one, i): i for i in single[start:start + batch]}
+                for future in as_completed(futures):
+                    i = futures[future]
+                    try:
+                        row = future.result()
+                    except (OSError, MemoryError) as exc:
+                        if not checkpoints:
+                            raise
+                        if not isinstance(error, OSError):
+                            error = exc
+                        continue
+                    if checkpoints:
+                        save_result(checkpoints, i, row)
+                    results[i] = row
+                    if len(results) % 250 == 0:
+                        print(f'{len(results)} of {len(targets)} tests built', flush=True)
+                if error:
+                    raise error
 
 
 if __name__ == '__main__':

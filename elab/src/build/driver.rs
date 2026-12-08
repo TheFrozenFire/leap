@@ -595,9 +595,8 @@ fn build_with(
         let mut entered_target = None;
         for (ext_name, target, layer) in crate::elab::lean_meta::scoped_prefixes(&cx.e, &planned_modules) {
             if entered_target != Some(target) {
-                let modules = cx.e.m.modules.as_ref().expect("the build's modules");
-                let name = cx.e.m.st.names.display(modules.name(target)).to_string();
-                enter_module(&mut cx, &name);
+                let mod_name = cx.e.m.modules.as_ref().expect("the build's modules").name(target);
+                enter_module_name(&mut cx, mod_name);
                 entered_target = Some(target);
                 cx.e.lean_meta_warm_image_parser_decodes();
                 cx.e.lean_meta_warm_source_map_base();
@@ -1659,6 +1658,16 @@ pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
     // Lean code run for the module sees what a build of it imports, as the engine does.
     enter_module_lean_meta(cx);
     name
+}
+
+pub(super) fn enter_module_name(cx: &mut Cx, name: crate::name::Name) {
+    cx.e.m.project_opts = Default::default();
+    cx.e.project_options.clear();
+    cx.e.m.opts = cx.e.m.project_opts;
+    cx.e.m.enter_module(name);
+    cx.e.refused_consts.clear();
+    cx.e.simp_const_thms.clear();
+    enter_module_lean_meta(cx);
 }
 
 /// Enter module `m` in the native engine without updating `lean_meta`'s view (used by zygote restores,

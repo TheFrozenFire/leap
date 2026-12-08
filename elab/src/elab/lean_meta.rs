@@ -204,6 +204,10 @@ pub struct MetaHost<C: Core> {
     fns: HostFns,
     exts: env::Exts,
     reducibility: boundary::Reducibility,
+    smart_unfolding_cache: Option<(Obj<lean_rt::views::Options>, bool)>,
+    postponed_cache: Option<(Obj, Vec<crate::meta::Postponed>)>,
+    simp_bases_cache: Option<(Obj, Obj, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpTheorems>)>>)>,
+    simproc_bases_cache: Option<(Obj, Obj, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpSimprocs>)>>)>,
     /// Lean tactics run, numbering the prefixes of their fresh names.
     runs: usize,
     /// The engine's universe metavariable count when each Lean run started, for the order of the metavariables the
@@ -1811,6 +1815,10 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         fns: HostFns::default(),
         exts: env::Exts::bootstrapping(),
         reducibility: boundary::Reducibility::default(),
+        smart_unfolding_cache: None,
+        postponed_cache: None,
+        simp_bases_cache: None,
+        simproc_bases_cache: None,
         runs: 0,
         run_lmvar_counts: Vec::new(),
         im: Images::new(Vec::new()),
@@ -4375,6 +4383,10 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.info_history = Default::default();
         m.rt.host.term_states.clear();
         m.rt.host.macro_stacks.clear();
+        m.rt.host.smart_unfolding_cache = None;
+        m.rt.host.postponed_cache = None;
+        m.rt.host.simp_bases_cache = None;
+        m.rt.host.simproc_bases_cache = None;
         // Retire declaration handles after all host tables above have released their references.
         m.rt.host.hs.end_declaration();
     }

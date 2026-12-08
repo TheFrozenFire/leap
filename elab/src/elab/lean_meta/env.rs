@@ -5300,6 +5300,11 @@ pub(super) fn sync_pext_names<C: Core>(
 }
 
 /// Extension state differences between `env0` and `env` for a calling-environment overlay, without scanning `pexts`.
+impl Exts {
+    #[inline(always)]
+    pub(super) fn has_retired(&self) -> bool { !self.retired.is_empty() }
+}
+
 pub(super) fn overlay_diff<C: Core>(
     rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Env<'_>, simp_indices: &[usize],
 ) -> R<OverlayDiff> {

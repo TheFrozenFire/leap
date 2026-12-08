@@ -3,7 +3,7 @@
 use lean_rt::images::{ImageEntries, Images};
 use lean_rt::obj::Persistent;
 use lean_rt::region::{Region, RegionRange};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -99,9 +99,10 @@ fn module_fingerprints(images: &Images, regions: &[([Region; 3], Option<[Region;
     }).collect()
 }
 
-fn key(images: &Images, regions: &[([Region; 3], Option<[Region; 3]>)]) -> blake3::Hash {
+fn prefix_keys(images: &Images, regions: &[([Region; 3], Option<[Region; 3]>)]) -> (blake3::Hash, Vec<blake3::Hash>) {
     let mut h = blake3::Hasher::new();
     h.update(env!("LEAP_IMAGE_CACHE_ID").as_bytes());
+    let mut pkeys = Vec::with_capacity(images.modules().len());
     for (i, (m, (parts, cold))) in images.modules().iter().zip(regions).enumerate() {
         let name = lean_rt::name::to_string(images.module_name(i));
         h.update(&(name.len() as u64).to_le_bytes());
@@ -109,8 +110,10 @@ fn key(images: &Images, regions: &[([Region; 3], Option<[Region; 3]>)]) -> blake
         h.update(&m.ir.fingerprint);
         h.update(&parts[2].fingerprint);
         h.update(&cold.map_or([0; 32], |c| c[2].fingerprint));
+        pkeys.push(h.finalize());
     }
-    h.finalize()
+    let full = pkeys.last().copied().unwrap_or_else(|| h.finalize());
+    (full, pkeys)
 }
 
 fn resolve_directory(directory: &Directory, regions: &[([Region; 3], Option<[Region; 3]>)]) -> Option<ImageEntries> {
@@ -173,38 +176,54 @@ fn decode(
     Some((resolve_directory(&cached.directory, regions)?, resolve_ir_directory(&cached.ir_directory, ir_regions)?))
 }
 
-/// Candidate `olean-entries.bin` files across `search_dirs` (each dir itself and its immediate subdirectories).
-fn candidate_files(search_dirs: &[PathBuf], file_name: &str) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for root in search_dirs {
-        let direct = root.join(file_name);
-        if direct.is_file() {
-            out.push(direct);
-        }
-        let Ok(entries) = std::fs::read_dir(root) else { continue };
-        for entry in entries.flatten() {
-            let p = entry.path().join(file_name);
-            if p.is_file() {
-                out.push(p);
-            }
-        }
-    }
-    out
-}
-
-/// Find the longest cached prefix of `fps` across `search_dirs`, without touching any mapped module pages.
-fn find_best_prefix(search_dirs: &[PathBuf], fps: &[([u8; 32], [u8; 32], [u8; 32])]) -> Option<(usize, Directory, Directory)> {
+/// Find the longest cached prefix of `fps` across `search_dirs` by checking only direct
+/// `<root>/olean-entries.bin` files and exact `startup_cache` hex directory names for `pkeys` (longest first),
+/// without reading unrelated cache directories or touching any mapped module pages.
+fn find_best_prefix(
+    search_dirs: &[PathBuf],
+    fps: &[([u8; 32], [u8; 32], [u8; 32])],
+    pkeys: &[blake3::Hash],
+) -> Option<(usize, Directory, Directory)> {
     let mut best: Option<(usize, Directory, Directory)> = None;
-    for path in candidate_files(search_dirs, "olean-entries.bin") {
-        let Ok(raw) = std::fs::read(&path) else { continue };
-        let Some(cached) = decode_cached(&raw, None) else { continue };
+    let try_file = |path: &std::path::Path, expected_key: Option<blake3::Hash>, best: &mut Option<(usize, Directory, Directory)>| {
+        let Ok(raw) = std::fs::read(path) else { return false };
+        let Some(cached) = decode_cached(&raw, expected_key) else { return false };
         let p = cached.modules.len();
         if p == 0 || p > fps.len() || cached.modules.as_slice() != &fps[..p] {
-            continue;
+            return false;
         }
         if best.as_ref().is_none_or(|(bp, _, _)| p > *bp) {
-            best = Some((p, cached.directory, cached.ir_directory));
-            if p == fps.len() {
+            *best = Some((p, cached.directory, cached.ir_directory));
+            return true;
+        }
+        false
+    };
+    let mut root_dirs: Vec<(&PathBuf, FxHashSet<String>)> = Vec::with_capacity(search_dirs.len());
+    for root in search_dirs {
+        let direct = root.join("olean-entries.bin");
+        if direct.is_file() {
+            try_file(&direct, None, &mut best);
+        }
+        let mut names = FxHashSet::default();
+        if let Ok(entries) = std::fs::read_dir(root) {
+            for entry in entries.flatten() {
+                if let Ok(name) = entry.file_name().into_string() {
+                    names.insert(name);
+                }
+            }
+        }
+        root_dirs.push((root, names));
+    }
+    for p in (1..=pkeys.len().min(fps.len())).rev() {
+        if best.as_ref().is_some_and(|(bp, _, _)| *bp >= p) {
+            break;
+        }
+        let pkey = pkeys[p - 1];
+        let dir_name = lean_rt::native::hex(&pkey.as_bytes()[..16]);
+        for (root, names) in &root_dirs {
+            if !names.contains(&dir_name) { continue; }
+            let cand = root.join(&dir_name).join("olean-entries.bin");
+            if cand.is_file() && try_file(&cand, Some(pkey), &mut best) {
                 break;
             }
         }
@@ -279,7 +298,7 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
         .map(|i| Ok::<_, lean_rt::region::Error>((images.olean(i)?, images.modules()[i].mapped_cold_olean())))
         .collect::<Result<_, _>>()?;
     let ir_regions: Vec<_> = images.modules().iter().map(|m| (m.ir, m.ir_sig)).collect();
-    let key = key(images, &regions);
+    let (key, pkeys) = prefix_keys(images, &regions);
     let dir = super::startup_cache(&key);
     let path = dir.join("olean-entries.bin");
     let path = path.as_path();
@@ -292,6 +311,7 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
     }
     images.registration_cache = Some((dir.join("ir-functions.bin"), key));
     images.startup_search_dirs = search_dirs.clone();
+    images.startup_prefix_keys = pkeys.clone();
     if let Ok(raw) = std::fs::read(path)
         && let Some((indices, ir_indices)) = decode(&raw, key, &regions, &ir_regions)
     {
@@ -299,7 +319,7 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
         return Ok(());
     }
     let fps = module_fingerprints(images, &regions);
-    let (prefix_len, mut directory, mut ir_directory) = find_best_prefix(&search_dirs, &fps)
+    let (prefix_len, mut directory, mut ir_directory) = find_best_prefix(&search_dirs, &fps, &pkeys)
         .unwrap_or_else(|| (0, Directory::default(), Directory::default()));
     if prefix_len < images.modules().len() {
         let entry_bounds: Vec<([(usize, usize); 3], Option<[(usize, usize); 3]>)> = regions
