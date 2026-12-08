@@ -1,6 +1,6 @@
 module
 
-public import Model.Inductive.Block
+public import Model.Inductive.FieldExchange
 public import Model.Inductive.Layout
 
 /-!
@@ -19,13 +19,7 @@ namespace Model
 open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement
 open Leap.SessionTheory (CtorEv sigsPrefix_eq)
 
-/-! ### 1. The predicate (`blockRoles`, `Installed`, `Pred.Provenance`) -/
-
-/-- The roles after the inductive step at `P`. -/
-abbrev blockRoles (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) :
-    Roles (P.E.snoc (.inductive (blockOf P b syn bev))) P.pre.step :=
-  P.ρ.snocInd (blockOf P b syn bev) (blockDecor P b syn bev) (blockBind P b syn bev)
-    (blockBind_here P b syn bev) (blockBind_inj P b syn bev) (blockBind_fresh P b syn bev)
+/-! ### 1. The predicate (`Installed`, `Pred.Provenance`) -/
 
 /-- One recorded inductive step, and the prefix from its result into `P`. -/
 structure Installed (P : Pred) {ι : IndSig} (η : Head P.ζ (.inductive ι)) where
@@ -135,7 +129,7 @@ private theorem list_lookup_of_nodup_getElem {α β : Type} [BEq α] [LawfulBEq 
     rw [hbeq]
     exact list_lookup_of_nodup_getElem hnd.2 ⟨i, hi'⟩
 
-private theorem blockBind_former (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
+private theorem blockBind_former_prov (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
     (bev : BlockEv P b syn) (s : Fin b.types.length) :
     blockBind P b syn bev (b.types[s]).sig.name = some (.ind .here s) := by
   dsimp only [blockBind, blockCoords]
@@ -161,7 +155,7 @@ private theorem blockBind_former (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
 private theorem blockRoles_former (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
     (bev : BlockEv P b syn) (s : Fin b.types.length) :
     (blockRoles P b syn bev).coord (b.types[s]).sig.name = some (.ind .here s) := by
-  simp only [blockRoles, Roles.snocInd, blockBind_former P b syn bev s, Option.orElse]
+  simp only [blockRoles, Roles.snocInd, blockBind_former_prov P b syn bev s, Option.orElse]
 
 private theorem row_eq_of_name_eq {rows : List Row} (hnd : (rows.map (·.name)).Nodup)
     {r₁ r₂ : Row} (h₁ : r₁ ∈ rows) (h₂ : r₂ ∈ rows) (hnm : r₁.name = r₂.name) :
