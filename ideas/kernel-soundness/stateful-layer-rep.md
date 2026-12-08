@@ -2,9 +2,9 @@
 
 This file gives the Lean text of the simulation relation `Rep` and of the failed-input relation `RepFailed` of the [stateful layer plan](stateful-layer-plan.md), for the parts that do not depend on the two open decisions: the transactions and checkpoint tokens (part 2), the caches (part 3) and the pending jobs (part 4). Part 1, the term-store and name-table invariants and the denotation of handles, is in [stateful-layer-frame.md](stateful-layer-frame.md). Clauses that name the model's types are placeholders, collected in section 6.
 
-The text has not been compiled. Existing predicates are cited with their file and line on the proof trunk `4a07cef17c`, under `kernel/verification/refinement/layered/Layered/`. Rust references are to `kernel/src` at `f7b82d7bdb`. Each clause names the rows of the [field table](stateful-layer-fields.md) it covers. `[S1]` to `[S5]` mark a clause that changes if that simplification lands, with the text after the arrow.
+The text has not been compiled. Existing predicates are cited with their file and line on the proof trunk `4a07cef17c`, under `kernel/verification/refinement/layered/Layered/`. Rust references are to `kernel/src` at the frozen kernel `c34cd01426`. Each clause names the rows of the [field table](stateful-layer-fields.md) it covers.
 
-**Status: co-signed by Fable and Astra** (at `f7b82d7bdb` and trunk `4a07cef17c`: Fable authored, Astra cross-checked all clauses, `IndexIdle` against `parse.rs:45-106`, `checksShape` against `Check/PackageVerdicts.lean:366-370`, and all four departures including `nbe.rs:4110-4133, 4401-4404`).
+**Status: co-signed by Fable and Astra** (at `c34cd01426`; trunk citations at `4a07cef17c`: Fable authored, Astra cross-checks all clauses).
 
 ## 1. Shape
 
@@ -33,9 +33,9 @@ def Rep (s : parse.Input) (k : K) (g : RepGhost) (ctr : Nat) : Prop :=
 def RepFailed (s : parse.Input) (k : K) (g : RepGhost) (ctr : Nat) : Prop :=
   s.transaction_failed = true ∧ k.failed = true ∧
   RepPhysFailed s g.rows ∧      -- part 1 (stateful-layer-frame.md)
+  RepRowsForward s k g ∧        -- part 1, the model's rows are present and denote (section 6)
   RepMarks s k g ctr ∧          -- part 2, unchanged
-  RepCachesFailed s ∧           -- section 5
-  RepJobsFailed s               -- section 5
+  RepCachesFailed s             -- section 5
 ```
 
 `ctr` is the value of the process-wide counter `CHECKPOINTS` (`parse/transaction.rs:8-14`). It is the only state shared between inputs.
@@ -51,9 +51,9 @@ structure MarkOK (below : Nat) (m : SavedMark) : Prop where
   phys       : RepPhys m.inpC m.rowsC
   views      : ViewsIdle m.inpC (below + 1)                               -- Session/Core.lean:66
   live       : EnvOK m.inpC.t m.inpC.env synthetic.Context.LIVE m.rowsC   -- Check/EnvInvariant.lean
-  idle       : m.inpC.jobs.val = [] ∧ m.inpC.pending.val = [] ∧ m.inpC.pending_batch = none ∧
-               m.inpC.transaction_failed = false ∧ m.inpC.env.checking_cache = none
-  entry      : EntryPhys m.inpC ∧ m.inpC.defer_submit = false             -- Check/EntryPhysCore.lean:24
+  idle       : m.inpC.jobs.val = [] ∧ m.inpC.transaction_failed = false ∧
+               m.inpC.env.checking_cache = none
+  entry      : EntryPhys m.inpC                                           -- Check/EntryPhysCore.lean:24
   literals   : LiteralAdmission m.inpC                                    -- Check/NdjsonDeps.lean:1423
   baseHolder : HolderOK m.inpC.t m.inpC.env m.inpC.base_verdicts.1 m.inpC.base_verdicts.2
   -- the token's fields, one clause each (field table 7)
@@ -74,21 +74,21 @@ def DepUndoAt (s : parse.Input) (m : SavedMark) : Prop :=
     (memoFlag s.dependencies j &&
       !(s.dependency_undo.val.drop m.cp.dependency_undo.val).any (fun e => e.val == j))
 
-/-- A reader index map that holds `init` and nothing else, with `k` open checkpoints and nothing
-logged in any of them. -/
-def IndexIdle (m : parse.IndexMap) (init : List U32) (k : Nat) : Prop :=
-  m.dense.val = init ∧ (∀ i, fmLook m.sparse.contents i = none) ∧
+/-- A reader index map that holds the identity on the first `idLen` indices and nothing else, with
+`k` open checkpoints and nothing logged in any of them. -/
+def IndexIdle (m : parse.IndexMap) (idLen : Nat) (k : Nat) : Prop :=
+  m.identity.val = idLen ∧ m.dense.val = [] ∧ (∀ i, fmLook m.sparse.contents i = none) ∧
   match m.undo with
   | none   => k = 0
-  | some u => 0 < k ∧ u.dense.val = init.length ∧ u.replacements.val = [] ∧ u.sparse.val = [] ∧
+  | some u => 0 < k ∧ u.dense.val = idLen ∧ u.replacements.val = [] ∧ u.sparse.val = [] ∧
               u.checkpoints.val = List.replicate (k - 1) (u.dense, 0#usize, 0#usize)
 
 structure RepMarks (s : parse.Input) (k : K) (g : RepGhost) (ctr : Nat) : Prop where
   mark        : ∀ i m, g.marks[i]? = some m → MarkOK (g.marks.length - 1 - i) m
   -- the journals of the current input that hold nothing: the module views and the reader's index maps
   views       : ViewsIdle s g.marks.length                                -- Session/Core.lean:66
-  readers     : IndexIdle s.names [0#u32] g.marks.length ∧ IndexIdle s.levels [0#u32] g.marks.length ∧
-                IndexIdle s.exprs [] g.marks.length
+  readers     : IndexIdle s.names 1 g.marks.length ∧ IndexIdle s.levels 1 g.marks.length ∧
+                IndexIdle s.exprs 0 g.marks.length
   -- the chain of tokens
   transaction : s.transaction = g.marks.head?.map (·.cp.owner)
   parents     : ∀ i m, g.marks[i]? = some m → m.cp.parent = g.marks[i + 1]?.map (·.cp.owner)
@@ -107,9 +107,9 @@ structure RepMarks (s : parse.Input) (k : K) (g : RepGhost) (ctr : Nat) : Prop w
   model       : RepMarksModel k g
 ```
 
-`MarkOK` is `FrameReach` (`Session/Reach.lean:142-160`) without its two clauses about the journal of the Rust prefix (`event`, `cut`), and with `count` and `viewsMark`, which rollback restores (`parse/transaction.rs:588,590`) and `FrameReach` does not state. `DepUndoAt` is `DepUndoOK` (`Session/Reach.lean:163-166`) on the new record. `chain` and `nameChain` are what [stateful-layer-frame.md](stateful-layer-frame.md) calls `ArenasExtend`; a handle that denotes at a mark denotes the same tree in `s` by its `Denotes.mono`.
+`MarkOK` is `FrameReach` (`Session/Reach.lean:142-160`) without its two clauses about the journal of the Rust prefix (`event`, `cut`), and with `count` and `viewsMark`, which rollback restores (`parse/transaction.rs:604,606`) and `FrameReach` does not state. `DepUndoAt` is `DepUndoOK` (`Session/Reach.lean:163-166`) on the new record. `chain` and `nameChain` are the prefix half of what [stateful-layer-frame.md](stateful-layer-frame.md) calls `ArenasExtend`; its cell half follows from them and the arenas' well-formedness at both inputs (`MarkOK.phys` and part 1), and a handle that denotes at a mark denotes the same tree in `s` by its `Denotes.mono`.
 
-**The two idle clauses.** `views` is the clause `InputCore` carries for the current input (`Session/Core.lean:153-162`); it is in `RepMarks` and not in part 1 because its argument is the number of marks, and it holds of a failed input too, since no call in scope writes the views outside a module. `readers` covers the journals of `names`, `levels` and `exprs`, which a checkpoint opens (`parse/transaction.rs:504-506`), a commit closes (`:544-546`) and a rollback undoes (`:576-578`). No call in scope inserts into these maps: they hold what `Input::new` put there (`parse.rs:391-393`; `IndexMap::insert` on an empty map puts index 0 in the dense part, `parse.rs:41-58`, *read*), and each open checkpoint logged nothing (`begin`, `commit`, `rollback`, `parse.rs:66-103`, *read*). So a rollback leaves their contents alone, and `IngestTablesOK` (`Check/NdjsonBuilders.lean:30`) of the input it returns follows from `readers` and part 1 alone: name 0 has the root key (`NameKeysOK`), level 0 is `Zero` (`LevelArenaWF`), and `exprs` is empty. The NDJSON reader is not an entry point of this layer: the signed call alphabet has no reader call (`Call`, `EndStatement/Calls.lean:98-120` on the trunk: creation, the four builders, declare, flush, the three checkpoint calls, the three queries, inspect, the view naming calls and the two memory calls; *read*), and the only writers of the three maps outside the journal calls are the reader's record functions and its release of the ingest tables (`parse.rs:847, 874, 918, 923`, `:557-559`; measured by grep over `parse.rs`, `parse/*.rs`, `declaration.rs`, `inductive.rs`, `quotient.rs`, `builtins.rs`). If the reader is ever added to the alphabet, `IndexIdle` becomes a journal clause with contents.
+**The two idle clauses.** `views` is the clause `InputCore` carries for the current input (`Session/Core.lean:153-162`); it is in `RepMarks` and not in part 1 because its argument is the number of marks, and it holds of a failed input too, since no call in scope writes the views outside a module. `readers` covers the journals of `names`, `levels` and `exprs`, which a checkpoint opens (`parse/transaction.rs:517-519`), a commit closes (`:557-559`) and a rollback undoes (`:589-591`). No call in scope inserts into these maps: they hold what `Input::new` put there (`parse.rs:708-710`; `IndexMap::insert` of `0 ↦ 0` on an empty map lengthens the identity prefix to 1 and leaves the dense part empty, `push_fresh`, `parse.rs:67-73`, called at `:98`, *read*), and each open checkpoint logged nothing (`begin`, `commit`, `rollback`, `parse.rs:108-146`, *read*). So a rollback leaves their contents alone, and `IngestTablesOK` (`Check/NdjsonBuilders.lean:30`) of the input it returns follows from `readers` and part 1 alone: name 0 has the root key (`NameKeysOK`), level 0 is `Zero` (`LevelArenaWF`), and `exprs` is empty. The NDJSON reader is not an entry point of this layer: the signed call alphabet has no reader call (`Call`, `EndStatement/Calls.lean:98-120` on the trunk: creation, the four builders, declare, flush, the three checkpoint calls, the three queries, inspect, the view naming calls and the two memory calls; *read*), and the only writers of the three maps outside the journal calls are the reader's record functions and its release of the ingest tables (`parse.rs:847, 874, 918, 923`, `:557-559`; measured by grep over `parse.rs`, `parse/*.rs`, `declaration.rs`, `inductive.rs`, `quotient.rs`, `builtins.rs`). If the reader is ever added to the alphabet, `IndexIdle` becomes a journal clause with contents.
 
 **The tokens the host holds.** A `Checkpoint` is a value of the host's state, not of the input. The clause that ties it to the marks is stated on the host's token table, once per session state `σ`:
 
@@ -118,11 +118,9 @@ def RepTokens (σ : HostState) (iid : InputId) (g : RepGhost) : Prop :=
   ∀ m ∈ g.marks, σ.tokens m.tokenId = some m.cp
 ```
 
-The simulation theorem of rollback and of commit takes the token from that table. With `transaction` and `owners.1`, `owns_checkpoint` (`parse/transaction.rs:522-528`) returning `Ok` then identifies the token as the innermost mark's.
+The simulation theorem of rollback and of commit takes the token from that table. With `transaction` and `owners.1`, `owns_checkpoint` (`parse/transaction.rs:535-541`) returning `Ok` then identifies the token as the innermost mark's.
 
 **The counter.** The simulation theorem of checkpoint has `ctr` before and `ctr + 1` after, and the new token's owner is `ctr + 1` (`next_checkpoint`, `parse/transaction.rs:11-14`). `owners.2` at the entry gives that it differs from every open owner. No other call changes `ctr`.
-
-**`[S1]`** No clause of part 2 changes. The `idle` clause of `MarkOK` already holds at a checkpoint, which flushes first.
 
 ## 3. Part 3: caches
 
@@ -130,36 +128,44 @@ Covers field table 1.3 (`stores`, `large_checking_release`) and 1.4, and the con
 
 ```lean
 structure RepCaches (s : parse.Input) (g : RepGhost) : Prop where
-  -- spelling context: `context`, `context_source`, `context_reset`, `generations`
-  cached       : CachedContextOK s                                        -- Check/PackageContext.lean:17
-  -- package store: `checks`, a fresh store but for its verdicts and the names they were checked with
-  checksShape  : ∃ fresh, nbe.Store.Insts.CoreDefaultDefault.default = Result.ok fresh ∧
-                   s.checks = { fresh with native := s.checks.native, verdict_known := s.checks.verdict_known }
-  checksHolder : HolderOK s.t s.env s.checks.verdict_known s.checks.native     -- Check/VerdictProvenance.lean:44
+  -- spelling context: `context`, `generations`
+  context      : ContextOK s
+  -- the package's verdicts and the names they were checked with: `package_verdicts`
+  packageHolder : HolderOK s.t s.env s.package_verdicts.1 s.package_verdicts.2   -- Check/VerdictProvenance.lean:44
   -- the base's verdicts: `base_verdicts`
   baseHolder   : HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2
   -- the workers' pool: `stores`
   pool         : ∀ st ∈ s.stores.val, StorePoolEntryOK s g.rows st             -- Check/StorePool.lean:28
-  poolPhys     : ∀ st ∈ s.stores.val, StorePhysOK st s.t.scope.nodes s.env.names -- stateful-layer-frame.md 3.1
+  poolPhys     : ∀ st ∈ s.stores.val, StorePhysOK st s.t.scope s.env.names       -- stateful-layer-frame.md 3.1
   -- dependency marks, reader tables and the open mutual block:
-  -- `dependencies`, `names`, `levels`, `exprs`, `recording_deps`, `dep_graph`, `clique`
+  -- `dependencies`, `names`, `levels`, `exprs`, `recording_deps`, `stream_memo`, `clique`
   entry        : EntryPhys s                                              -- Check/EntryPhysCore.lean:24
   -- the string-package flag and the literals of marked roots: `string_package`
   literals     : LiteralAdmission s                                       -- Check/NdjsonDeps.lean:1423
   -- theorem fingerprints: `fingerprints`
   fingerprints : FingerprintsValidFor s s.fingerprints                    -- Check/Fingerprints.lean:519
   -- fields at their initial value on a session input
-  constant     : s.defer_submit = false ∧ s.env.checking_cache = none ∧ s.env.written = none
+  constant     : s.import_hints = true ∧ s.env.compact_name_intern = none ∧
+                 s.env.checking_cache = none ∧ s.env.written = none
 ```
 
-**The shape of `checks`.** At every call boundary `checks` is what `reset_keeping_verdicts` leaves (`nbe.rs:664-666`): `Input::new` and rollback set a default store (`parse.rs:404`, `parse/transaction.rs:601`), and `finish_package` resets it on both outcomes of a block (`parse.rs:991-996`); its other writers are the stages of a block, which take it and put a store back (`package_store`, `parse.rs:1936-1944`; `record_package_verdicts`, `:1949-1955`) and which `finish_package` follows (`declaration.rs:295,301`), and a change of mask, which resets it as well (`parse/transaction.rs:608-611`). `checksShape` states that exactly, as the first conjunct of `reset_keeping_verdicts_spec` does (`Check/PackageVerdicts.lean:366-370`). Three facts follow from the shape and are lemmas, not clauses: `s.checks.generation = none`; the guard `∀ W ev, NativeOK W ⟨s.checks, ev⟩ → StoreInv W Ghost.init s.checks ev`, which is the second conjunct of that theorem and is to be restated from the shape; and `StorePhysOK s.checks s.t.scope.nodes s.env.names`, since a default store holds no string value and no name.
+```lean
+def ContextOK (s : parse.Input) : Prop :=
+  KnownResolutions s.env s.context s.context.known ∧                    -- Check/EnvInvariant.lean:147
+  s.context.live = false ∧ s.context.generation.val ≤ s.generations.val ∧
+  ∀ text, SpellingText text → ∀ o, parse.views.Input.spelling s text = Result.ok o →
+    synthetic.resolve s.env s.context text = Result.ok o
+```
 
-**`poolPhys`.** A refused call that does not poison must return an input whose stores a later check can still use, and the physical frame lemma of [stateful-layer-frame.md](stateful-layer-frame.md) takes `StorePhysOK` of the store an engine starts from. `StorePoolEntryOK` gives it only through `StoreInv`, which a store of the first disjunct has in some world and not at the input. The clause is kept by growth of the term and name arenas, and a rollback empties the pool. A worker keeps its store across jobs only at the terms of its base (`check_one`, `parse.rs:2664-2671`), so a pooled store's string values are handles of frozen terms.
+**The context and the package's verdicts.** `Input::context` is refreshed where the resolution of a spelling can change, and nowhere else: `refresh_context` (`parse/views.rs:815-824`) is called when a row is inserted at a spelling (`insert_decl_arc`, `parse.rs:2852-2857`), when `with_saved_decls` restores the rows (`:2869`), when a commit closes a module (`parse/transaction.rs:563`), at rollback, always with a new generation (`:607`), and at the view and mask changes (`parse/views.rs:609, 674, 759, 1002, 1047`; `parse/transaction.rs:626`). So `ContextOK` holds at every call boundary with no condition; it is the trunk's `CachedContextOK` (`Check/PackageContext.lean:17`) without its two antecedents, and `PoolEligible.captured` (`Check/StorePool.lean:18`) has no premise on a reset flag. `package_verdicts` is a pair of the names the verdicts were checked with and the verdict map; a block takes it into its own store (`take_package_store`, `parse.rs:2691-2703`) and puts it back on either outcome (`return_package_verdicts`, `:2704-2706`; `inductive.rs:769-771`), and rollback empties it (`parse/transaction.rs:619`). Its one clause is the provenance of the verdicts.
+
+**`poolPhys`.** A refused call that does not poison must return an input whose stores a later check can still use, and the physical frame lemma of [stateful-layer-frame.md](stateful-layer-frame.md) takes `StorePhysOK` of the store an engine starts from. `StorePoolEntryOK` gives it only through `StoreInv`, which a store of the first disjunct has in some world and not at the input. The clause is kept by growth of the term and name arenas, and a rollback empties the pool. A worker keeps its store across jobs only at the terms of its base (`check_one`, `parse.rs:3527-3561`: each of its three store actions rewinds the terms to the worker's base, and `Keep` clears the store first when they are above it), so a pooled store's string values are handles of frozen terms.
 
 **Fields with no clause, and why.**
 
-- **The seven universe-scope fields** (`level_param_ids`, `level_masks`, `param_mask_table`, `param_mask_ids`, `expr_param_ok`, `param_todo`, `param_marked`). The fast universe-scope test `params_within_fast` (`parse.rs:1263-1348`) is a filter in front of the engine's check of the same declaration, and no proof on the trunk uses its answer: the only fact proved about it and used is that it changes nothing but these fields (`params_within_fast_frame`, `Check/UniverseScopeFrame.lean:119-124`, used at `Check/InstallDecls.lean:462-465` and `Check/InstallFrame.lean:226-238`; *read*). A wrong entry can only make the kernel refuse or panic (`parse.rs:1253-1256`), never accept what the engine would refuse (*read*): only a safe declaration consults the tables (`check_universe_scope`, `parse.rs:1249-1257`), and the engine then checks it with every universe level of every constant (`check_constant`, `nbe.rs:4110-4119`) and of every sort (`nbe.rs:4401-4404`, and `:4131-4133` for a sort value) tested against the declaration's parameters. A flagged declaration and a mutual block use the structural scan, which reads the level arena and not the tables (`check_uninterpreted_expr`, `parse.rs:1144-1155`, `:1235-1236`, `:1375-1395`). So these fields are unconstrained in `Rep` and in `RepFailed`, although three of them survive a rollback. This replaces the injectivity clause the plan's section 3.3 lists for them; the plan is to be corrected.
-- **`dep_todo`**: emptied at each use before it is read (`parse.rs:1539-1541`).
+- **The six universe-scope fields** (`level_param_ids`, `level_masks`, `param_mask_table`, `param_mask_ids`, `expr_param_ok`, `param_todo`). The fast universe-scope test `params_within_fast` (`parse.rs:1869-2145`) is a filter in front of the engine's check of the same declaration, and no proof on the trunk uses its answer: the only fact proved about it and used is that it changes nothing but these fields (`params_within_fast_frame`, `Check/UniverseScopeFrame.lean:119-124`, used at `Check/InstallDecls.lean:462-465` and `Check/InstallFrame.lean:226-238`; *read*). A wrong entry can only make the kernel refuse or panic (`parse.rs:1253-1256`), never accept what the engine would refuse (*read*): only a safe declaration consults the tables (`check_universe_scope`, `parse.rs:1249-1257`), and the engine then checks it with every universe level of every constant (`check_constant`, `nbe.rs:4110-4119`) and of every sort (`nbe.rs:4401-4404`, and `:4131-4133` for a sort value) tested against the declaration's parameters. A flagged declaration and a mutual block use the structural scan, which reads the level arena and not the tables (`check_uninterpreted_expr`, `parse.rs:1144-1155`, `:1235-1236`, `:1375-1395`). So these fields are unconstrained in `Rep` and in `RepFailed`, although three of them survive a rollback. This replaces the injectivity clause the plan's section 3.3 lists for them; the plan is to be corrected.
+- **`dep_todo`**: emptied at each use before it is read (`parse.rs:2363-2364`).
+- **`stream_memo`**: read and written only under `recording_deps` (`parse.rs:1894-1925, 2351-2420`), which is false on a session input (`EntryPhys`); reset when a batch is dispatched and at rollback.
 - **`large_checking_release`**: a flag for the caller, read by no check.
 - **`threads`**: constant; it is in `RepMarks.constant`.
 
@@ -167,34 +173,18 @@ structure RepCaches (s : parse.Input) (g : RepGhost) : Prop where
 
 | Clause | Read by |
 |---|---|
-| `cached` | a deferred declare, a flagged declare, a mutual block, each stage of an inductive block. Not by a query or a quotient member, which run at the live context. |
-| `checksShape`, `checksHolder` | an inductive block (`package_store`, `parse.rs:1936-1944`). |
-| `baseHolder` | an inductive block, a flush (`pooled_store`, `:1893-1898`), a query (`pooled_verdicts`, `:1900-1913`). |
+| `context` | a deferred declare, a flagged declare, a mutual block, each stage of an inductive block. Not by a query or a quotient member, which run at the live context. |
+| `packageHolder` | an inductive block (`take_package_store`, `parse.rs:2691-2703`). |
+| `baseHolder` | an inductive block (`stage_store`, `:2680-2690`), a flush (`pooled_store`, `:2637-2642`), a query (`pooled_verdicts`, `:2644-2659`). |
 | `pool`, `poolPhys` | a flush, for the stores handed to workers; a query, for their verdicts only. |
 | `entry`, `literals` | every declare that marks dependencies; a block at its final validation. |
 | `fingerprints` | a declare of a theorem. |
 
-**Conditional forms.**
-
-- **`[S2]`** `cached` → `ContextOK s`, with `context_source` and `context_reset` gone:
-
-  ```lean
-  def ContextOK (s : parse.Input) : Prop :=
-    KnownResolutions s.env s.context s.context.known ∧                    -- Check/EnvInvariant.lean:147
-    s.context.live = false ∧ s.context.generation.val ≤ s.generations.val ∧
-    ∀ text, SpellingText text → ∀ o, parse.views.Input.spelling s text = Result.ok o →
-      synthetic.resolve s.env s.context text = Result.ok o
-  ```
-
-  It is `CachedContextOK` with its two antecedents removed. `PoolEligible.captured` (`Check/StorePool.lean:18`) loses its premise `inp.context_reset = false`.
-- **`[S3]`** `checksShape`, `checksHolder` → one clause, `HolderOK s.t s.env s.package_verdicts.1 s.package_verdicts.2`.
-- **`[S4]`** In `StorePoolEntryOK`, the first disjunct (a store of no generation) → `s.generation = none ∧ HolderOK inp.t inp.env s.verdict_known s.native`. Its third conjunct, that the store's values hold in every world, is no longer needed: `for_context` then resets a store of no generation before any value is read (`nbe.rs:708-715`).
-- **`[S1]`** `pool` is unchanged, but `PoolEligible.batch` (`Check/StorePool.lean:20-21`) has no instance at a call boundary, since no batch is pending there.
-- **`[S5]`** No clause of part 3 changes.
+**The store of a worker.** `StorePoolEntryOK` (`Check/StorePool.lean:28`) keeps both of its branches: `Store::for_context` resets a store only when it has a generation and that generation differs from the context's (`nbe.rs:878-885`), so a store of no generation is used as it is and the third conjunct of its branch, that its values hold in every world, is needed. `PoolEligible.batch` (`Check/StorePool.lean:20-21`) has no instance at a call boundary, since a batch lives inside one flush (`check_queued_with_order`, `parse.rs:2735-2743`).
 
 ## 4. Part 4: pending jobs
 
-Covers `jobs`, `pending`, `pending_batch` (field table 1.3) and the job types (field table 6).
+Covers `jobs` (field table 1.3) and the job types (field table 6).
 
 ```lean
 /-- What holds of one queued job. -/
@@ -206,6 +196,8 @@ structure JobOK (s : parse.Input) (rows : U32 → Option env.Decl) (job : parse.
   known  : KnownResolutions s.env job.context job.context.known
   env    : EnvOK s.t s.env job.context rows
   closed : TermClosed s.t job.decl.ty ∧ ∀ e ∈ job.value.toList, TermClosed s.t e
+  -- the reserved-name validation of the signature, run at declare (`validate_signature`, `parse.rs:1810`)
+  constName : ConstNameOK job.decl
 
 structure RepJobs (s : parse.Input) (k : K) (g : RepGhost) : Prop where
   job        : ∀ j ∈ s.jobs.val, JobOK s g.rows j
@@ -213,8 +205,6 @@ structure RepJobs (s : parse.Input) (k : K) (g : RepGhost) : Prop where
   gens       : ∀ j ∈ s.jobs.val, ∀ j' ∈ s.jobs.val,
                  j.context.generation = j'.context.generation → j.context = j'.context
   gensCached : ∀ j ∈ s.jobs.val, j.context.generation = s.context.generation → j.context = s.context
-  -- no batch is in flight                                                 [S1]
-  quiescent  : s.pending.val = [] ∧ s.pending_batch = none
   -- the queue is the model's unchecked deferred entries, each job with the value and theorem flag
   -- of its declaration, with every constant of its terms among the entries before it, and with a
   -- context that resolves each spelling to the row of that name among the entries before it
@@ -224,9 +214,7 @@ structure RepJobs (s : parse.Input) (k : K) (g : RepGhost) : Prop where
 
 `JobOK` is the part of `JobOf` (`Session/Reach.lean:189-219`) that does not speak of the journal: its fields `row`, `safe`, `params`, `dead`, `known`, `env` and `closed`. The fields of `JobOf` that speak of the journal (`slot`, `isJob`, `body`, `dependencies`, `spell`) are `RepJobsModel`. Its field `tree`, which said that a job's terms lie in the arenas captured before its submission, has no counterpart: the job's terms denote trees by part 1's denotation at the current arenas, and that denotation is kept by growth.
 
-**`[S1]`** Without the simplification, `quiescent` is false after a deferred declare that reaches `BATCH` (`parse.rs:1210-1212`), and the clause is replaced by the three objects that describe a batch in flight between calls: `BatchReach`, `DispatchResults` and `InputReady.returned` (`Session/Reach.lean` on `session-m1`), with `PoolEligible.batch`. They are not restated here. With the simplification, a batch exists only inside a flush, and what a flush needs of it is local to the flush's simulation proof.
-
-**`[S5]`** `JobOK` gains `ConstNameOK`, established at declare. Without it, the reserved-name validation is part of what a flush establishes for each job.
+A batch exists only inside a flush, and what a flush needs of it is local to the flush's simulation proof; `install` only appends to the queue (`parse.rs:1818`).
 
 ## 5. The failed input
 
@@ -234,49 +222,41 @@ structure RepJobs (s : parse.Input) (k : K) (g : RepGhost) : Prop where
 structure RepCachesFailed (s : parse.Input) : Prop where
   -- the base's verdicts are never written
   baseHolder   : HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2
-  -- what rollback keeps of the spelling context
-  contextShape : KnownResolutions s.env s.context s.context.known ∧
-                 s.context.live = false ∧ s.context.generation.val ≤ s.generations.val
   -- fields no call in scope writes and rollback does not restore
-  constant     : s.defer_submit = false ∧ s.recording_deps = false ∧ s.dep_graph.owner.val = [] ∧
-                 s.env.written = none
-
-structure RepJobsFailed (s : parse.Input) : Prop where
-  quiescent : s.pending.val = [] ∧ s.pending_batch = none                 -- [S1]
+  constant     : s.import_hints = true ∧ s.env.compact_name_intern = none ∧ s.env.written = none
 ```
 
-**Why `contextShape` is in the failed relation.** Rollback sets `context_reset` and writes neither `context` nor `generations` (`parse/transaction.rs:599-603`). The input it returns must satisfy `CachedContextOK`, whose fourth conjunct holds because the reset flag is set, and whose first three are these facts about the context the failed input carries. The plan's section 3.3 lists `CachedContextOK` as absent from `RepFailed`; its conditional conjunct is absent, these three are not. `KnownResolutions` at a dead context does not depend on the environment's rows (`resolve_nonlive_env`, `Check/SpellTrack.lean:19`), so the clause survives whatever a refused call left in the environment.
+**Nothing about the spelling context.** Rollback rebuilds it: after restoring the views it calls `refresh_context(true)` (`parse/transaction.rs:606-607`), which resolves every spelling against the restored rows and takes a new generation. So `ContextOK` of the input it returns needs nothing of the failed one. Rollback also sets `recording_deps` to false (`:602`), so that flag needs no clause here either.
 
-**What is absent, by field**, and what rollback does with it (`parse/transaction.rs:565-603`):
+**The rows of a failed input.** A refused declare may leave rows behind (the nested route keeps the auxiliary rows when its run fails, `with_saved_decls`, `parse.rs:2863-2873`), and `get_decl` answers on a failed input (`:743-745`). `RepRowsForward` (section 6) says the model's rows are still there and still denote; the bounds that make every row of `env.decls` readable are in part 1, in both relations.
+
+**What is absent, by field**, and what rollback does with it (`parse/transaction.rs:579-613`):
 
 | Field | In `RepCachesFailed` | Rollback |
 |---|---|---|
-| `checks`, `stores` | nothing | replaced by a default store, an empty pool |
+| `package_verdicts`, `stores` | nothing | emptied (`clear_checking_stores`, `:617-620`) |
 | `views`, the reader index maps | `RepMarks.views`, `RepMarks.readers` | one journal frame closed, contents as they were |
-| `context_source`, `context_reset` | nothing | the flag is set, so the next capture recomputes |
+| `context`, `generations` | nothing | recomputed with a new generation |
 | `jobs` | nothing | cleared |
 | `dependencies`, `dependency_undo` | nothing beyond `RepMarks.depUndo` | marks undone, memo truncated |
 | `fingerprints` | nothing | cleared |
 | `string_package`, `count`, `clique` | nothing | restored from the token, or cleared |
-| the seven universe-scope fields | nothing | two cleared, five kept; no clause in either relation (section 3) |
-
-**`[S1]`** Without the simplification, `RepJobsFailed.quiescent` is replaced by `FinishReady s` (`Session/Reach.lean:341` on the trunk): a batch may be in flight when a later call fails, and rollback joins it first (`parse/transaction.rs:567`).
-
-**`[S2]`** With eager `Input::context` refresh (S2, `rollback` calls `self.refresh_context(true)` after restoring `self.views` instead of setting `context_reset`), `rollback` rebuilds `s.context` fresh and bumps `s.generations`, so `RepCachesFailed.contextShape` drops out completely.
+| the six universe-scope fields | nothing | two cleared, four kept; no clause in either relation (section 3) |
+| `stream_memo`, `recording_deps` | nothing | cleared |
 
 ## 6. Placeholders that wait on the model's Lean text
 
 Three clauses name the model's types. Their content is fixed in prose here and becomes Lean text when `K`, `Row` and `Decl` are written.
 
-1. **`RepRows s k g`** (part 1): the rows of `s.env`, in installation order, denote the rows of `k.entries`, checked or not, safe and flagged, with none missing and none extra; `g.rows` is the row function of `s.env`.
+1. **`RepRows s k g`** (part 1): the rows of `s.env`, in installation order, denote the rows of `k.entries`, checked or not, safe and flagged, with none missing and none extra; `g.rows` is the row function of `s.env`. `RepRowsForward s k g` is its forward half, the one `RepFailed` keeps: every row the model shows (`k.effectiveRows`, which is `allRows k.entries` when no module view masks a row) is the row `g.rows` holds under its name, and denotes it. The converse, that `env.decls` holds no other row, fails after a refused declare.
 2. **`RepMarksModel k g`** (part 2): `g.marks` and `k.marks` have one length, and the rows of the i-th mark's input denote the entries of `k` up to its i-th mark.
 3. **`RepJobsModel s k g`** (part 4): `s.jobs`, in order, are the unchecked deferred entries of `k`; each job's value and theorem flag are its declaration's; every constant in a job's type or value is a row of an entry before the job's; and the job's context resolves each kernel spelling to the row of that name among the entries before the job's, or to none.
 
 ## 7. Differences from the plan's section 3.3, to be carried back into it
 
 1. The universe-scope tables need no clause, in either relation (section 3).
-2. The failed relation keeps three facts about the spelling context (section 5).
+2. The failed relation says nothing about the spelling context, which rollback rebuilds, and keeps the forward half of the rows (section 5).
 3. `RepMarks` needs the token's `count` and the views' mark, and a clause on the host's token table, which is outside the input (section 2).
-4. `checks` is a reset store at every call boundary (`finish_package`, `parse.rs:991-996`), which is stated as `checksShape` and makes the second branch of the store fact an intra-call matter.
+4. The package's verdicts are a pair held by the input, and the store they are checked in is local to a block (`take_package_store`, `return_package_verdicts`), so the store fact about it is an intra-call matter.
 5. `RepMarks` carries `ViewsIdle` of the current input and `IndexIdle` of the three reader index maps, in both relations (section 2).
 6. `RepCaches` carries `StorePhysOK` of each pooled store (section 3).
