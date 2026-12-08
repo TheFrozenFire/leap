@@ -1230,7 +1230,7 @@ impl Storage {
         } else {
             (self.packed[a as usize], self.packed[b as usize])
         };
-        // Fast path: `(u & WIDE_BIT) == 0` implies `rng < u16::MAX` and an inline 31-bit mask.
+        // Fast path 1: `(u & WIDE_BIT) == 0` implies `rng < u16::MAX` and an inline 31-bit mask.
         if ((pa.u | pb.u) & WIDE_BIT) == 0 {
             let right_mask = if binder { pb.u >> 1 } else { pb.u };
             let right_bound = pb.rng.saturating_sub(u16::from(binder));
@@ -1239,6 +1239,20 @@ impl Storage {
             let flags = (pa.flags | pb.flags) & FLAG_POLY;
             let index = next_index(self.packed.len()).expect("expression store exhausted");
             self.packed.push(PackedNode { a, b, u, kind, flags, rng });
+            return index;
+        }
+        // Fast path 2: either child is `U_ALL` with `rng < u16::MAX` (and the other is inline or `U_ALL`),
+        // so the combined mask is `U_ALL` and `rng < u16::MAX`.
+        if pa.rng < u16::MAX
+            && pb.rng < u16::MAX
+            && ((pa.u & WIDE_BIT) == 0 || pa.u == U_ALL)
+            && ((pb.u & WIDE_BIT) == 0 || pb.u == U_ALL)
+        {
+            let right_bound = pb.rng.saturating_sub(u16::from(binder));
+            let rng = pa.rng.max(right_bound);
+            let flags = (pa.flags | pb.flags) & FLAG_POLY;
+            let index = next_index(self.packed.len()).expect("expression store exhausted");
+            self.packed.push(PackedNode { a, b, u: U_ALL, kind, flags, rng });
             return index;
         }
         self.import_compound_slow(n, a, b, pa, pb, binder)
@@ -1300,7 +1314,19 @@ impl Storage {
             return Some(index);
         }
         let free = var.checked_add(1)?;
-        let index = self.pack_and_push(Node::Free(var), Meta { free, ..Meta::default() })?;
+        let index = next_index(self.packed.len())?;
+        let flags = PackedNode::pack_flags(false, free);
+        self.packed.push(PackedNode {
+            a: var,
+            b: 0,
+            u: 0,
+            kind: PackedKind::Free,
+            flags,
+            rng: 0,
+        });
+        if free >= u32::from(FREE_SAT) {
+            self.free_bounds.insert(index, free);
+        }
         self.free_names.insert((var, 0, 0), index);
         Some(index)
     }
@@ -1350,7 +1376,7 @@ impl Storage {
 
     /// Exact fingerprint of stored node `id` matching `verified_node_eq::fingerprint(&self.unpack(id))`
     /// without decoding or allocating a `Node`.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn fingerprint_packed(&self, id: u32) -> u64 {
         use crate::verified_node_eq::mix_hint;
         let p = &self.packed[id as usize];
@@ -1497,6 +1523,57 @@ impl Storage {
                 let free = fa.max(fb);
                 let flags = (free << FREE_SHIFT) | ((pa.flags | pb.flags) & FLAG_POLY);
                 PackedNode { a, b, u, kind, flags, rng }
+            }
+            Node::Let(t, v, b) => {
+                let pt = self.packed[t as usize];
+                let pv = self.packed[v as usize];
+                let pb = self.packed[b as usize];
+                let ft = pt.inline_free();
+                let fv = pv.inline_free();
+                let fb = pb.inline_free();
+                if ((pt.u | pv.u | pb.u) & WIDE_BIT) != 0
+                    || ft >= FREE_SAT
+                    || fv >= FREE_SAT
+                    || fb >= FREE_SAT
+                {
+                    return None;
+                }
+                let Some(index) = next_index(self.packed.len()) else {
+                    return Some(None);
+                };
+                let Ok(extra_idx) = u32::try_from(self.extra.len()) else {
+                    return Some(None);
+                };
+                let rng = pt.rng.max(pv.rng).max(pb.rng.saturating_sub(1));
+                let u = pt.u | pv.u | (pb.u >> 1);
+                let free = ft.max(fv).max(fb);
+                let flags = (free << FREE_SHIFT) | ((pt.flags | pv.flags | pb.flags) & FLAG_POLY);
+                self.extra.push([v, b]);
+                self.packed.push(PackedNode { a: t, b: extra_idx, u, kind: PackedKind::Let, flags, rng });
+                return Some(Some(index));
+            }
+            Node::Proj(n, i, s) => {
+                let ps = self.packed[s as usize];
+                let fs = ps.inline_free();
+                if (ps.u & WIDE_BIT) != 0 || fs >= FREE_SAT {
+                    return None;
+                }
+                let Some(index) = next_index(self.packed.len()) else {
+                    return Some(None);
+                };
+                let Ok(extra_idx) = u32::try_from(self.extra.len()) else {
+                    return Some(None);
+                };
+                self.extra.push([n, i]);
+                self.packed.push(PackedNode {
+                    a: s,
+                    b: extra_idx,
+                    u: ps.u,
+                    kind: PackedKind::Proj,
+                    flags: ps.flags,
+                    rng: ps.rng,
+                });
+                return Some(Some(index));
             }
             _ => return None,
         };
@@ -1678,6 +1755,7 @@ impl Storage {
         }
         // Unlink hints and saturated free bounds newest-first BEFORE truncating
         // side arenas so `fingerprint_packed(id)` still sees valid side-pool entries.
+        let has_free_bounds = !self.free_bounds.is_empty();
         let mut id = self.packed.len();
         while id > cp.packed {
             id -= 1;
@@ -1685,7 +1763,10 @@ impl Storage {
             if !self.hints.pop(hash as u32, id as u32) {
                 return false;
             }
-            if self.packed[id].inline_free() == FREE_SAT && !self.free_bounds.remove_exact(&(id as u32)) {
+            if has_free_bounds
+                && self.packed[id].inline_free() == FREE_SAT
+                && !self.free_bounds.remove_exact(&(id as u32))
+            {
                 return false;
             }
         }

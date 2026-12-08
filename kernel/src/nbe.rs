@@ -1242,6 +1242,8 @@ impl<'v, 'a> View<'v, 'a> {
         let u = self.packed(e).u;
         if (u & WIDE_BIT) == 0 {
             u64::from(u)
+        } else if u == crate::scope_backend::U_ALL {
+            ALL_VARIABLES
         } else {
             mask_slow(self.t, e)
         }

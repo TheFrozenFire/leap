@@ -71,6 +71,12 @@ impl<K, V> Default for Interner<K, V> {
 }
 
 impl<K: Hash + Eq + StableHash + Clone, V> Interner<K, V> {
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.tail.is_empty() && self.base.is_empty()
+    }
+
+    #[inline]
     pub fn get(&self, key: &K) -> Option<&V> {
         if let Some(value) = self.tail.get(key) {
             Some(value)
@@ -79,6 +85,7 @@ impl<K: Hash + Eq + StableHash + Clone, V> Interner<K, V> {
         }
     }
 
+    #[inline]
     pub fn get_local(&self, key: &K) -> Option<&V> {
         self.tail.get(key)
     }
@@ -92,6 +99,7 @@ impl<K: Hash + Eq + StableHash + Clone, V> Interner<K, V> {
     }
 
     // While forks are outstanding, or the tail is already in use, a key goes to the tail.
+    #[inline]
     pub fn insert(&mut self, key: K, value: V) {
         #[cfg(feature = "diagnostic")]
         if !self.private && self.tail.is_empty() && self.leases > 0 {
@@ -117,6 +125,7 @@ impl<K: Hash + Eq + StableHash + Clone, V> Interner<K, V> {
 
     // Remove both bindings when the base is the owner's alone. Otherwise only a
     // tail-only key can be removed while preserving the inherited base.
+    #[inline]
     pub fn remove_exact(&mut self, key: &K) -> bool {
         if !self.private && self.leases == 0 {
             self.tail.remove(key);
