@@ -1,11 +1,11 @@
 elab/lean-rt/src/capi.rs	81	0
 elab/lean-rt/src/containers.rs	8	0
 elab/lean-rt/src/images.rs	3	0
-elab/lean-rt/src/interp.rs	133	0
+elab/lean-rt/src/interp.rs	91	0
 elab/lean-rt/src/learned.rs	1	0
 elab/lean-rt/src/load/directory.rs	1	0
 elab/lean-rt/src/native/abi.rs	59	0
-elab/lean-rt/src/obj.rs	152	1
+elab/lean-rt/src/obj.rs	101	1
 elab/lean-rt/src/prims/uv/handles.rs	2	0
 elab/lean-rt/src/prog.rs	14	0
 elab/lean-rt/src/region.rs	17	0
