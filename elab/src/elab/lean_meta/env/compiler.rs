@@ -9,18 +9,103 @@ struct Index {
     names: NameMap<usize>,
 }
 
+struct CompilerMemoEntry {
+    name: State,
+    ext_and_sig: usize,
+    /// `Some(some_entry)` when an imported entry exists (already wrapped in `Option.some`), or `None` when not imported.
+    result: Option<State>,
+}
+
+const COMPILER_MEMO_BITS: u32 = 12;
+
+struct CompilerMemo {
+    slots: Box<[Option<CompilerMemoEntry>]>,
+    filled: Vec<u32>,
+}
+
+impl Default for CompilerMemo {
+    fn default() -> Self {
+        Self { slots: (0..1 << COMPILER_MEMO_BITS).map(|_| None).collect(), filled: Vec::new() }
+    }
+}
+
+impl CompilerMemo {
+    #[inline(always)]
+    fn slot(name: Ref<'_>, ext_and_sig: usize) -> usize {
+        (name.addr() ^ ext_and_sig.wrapping_mul(0x517c_c1b7_2722_0a95))
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - COMPILER_MEMO_BITS)
+    }
+
+    #[inline(always)]
+    fn get(&self, name: Ref<'_>, ext_and_sig: usize) -> Option<Option<&State>> {
+        let e = self.slots[Self::slot(name, ext_and_sig)].as_ref()?;
+        (e.name.ref_handle().same(name) && e.ext_and_sig == ext_and_sig).then_some(e.result.as_ref())
+    }
+
+    fn insert(&mut self, name: Ref<'_>, ext_and_sig: usize, result: Option<State>) {
+        let i = Self::slot(name, ext_and_sig);
+        let entry = CompilerMemoEntry { name: State::of(name), ext_and_sig, result };
+        if self.slots[i].replace(entry).is_none() {
+            self.filled.push(i as u32);
+        }
+    }
+
+    fn clear(&mut self) {
+        for i in std::mem::take(&mut self.filled) {
+            self.slots[i as usize] = None;
+        }
+    }
+}
+
 /// Imported entry arrays are immutable. Retaining them also makes their addresses stable cache keys.
 #[derive(Default)]
 pub(super) struct Entries {
     by_array: FxHashMap<(usize, bool), Index>,
     mod_key: Option<Name>,
-    by_mod: FxHashMap<(usize, usize), (Option<State>, Option<State>)>,
+    arrays: Vec<State>,
+    by_mod: FxHashMap<(usize, usize), (Option<u32>, Option<u32>)>,
+    imported_memo: CompilerMemo,
 }
 
 impl Entries {
     pub(super) fn clear_module_cache(&mut self) {
         self.mod_key = None;
+        self.arrays.clear();
         self.by_mod.clear();
+        self.imported_memo.clear();
+    }
+
+    fn intern_array(&mut self, arr: Ref<'_>) -> u32 {
+        let id = self.arrays.len() as u32;
+        self.arrays.push(State::of(arr));
+        id
+    }
+
+    fn find_by_id(&mut self, id: u32, name: Ref<'_>, signature: bool) -> Option<Obj> {
+        let array = self.arrays[id as usize].ref_handle();
+        let len = array.array_size();
+        if len == 0 { return None; }
+        if len <= 8 {
+            for i in 0..len {
+                let entry = array.array_get(i);
+                let sig = if signature { entry } else { entry.field(0) };
+                if lean_rt::name::name_quick_cmp(sig.field(0), name).is_eq() {
+                    return Some(entry.to_owned());
+                }
+            }
+            return None;
+        }
+        let index = self.by_array.entry((array.addr(), signature)).or_insert_with(|| {
+            let mut names = NameMap::default();
+            for i in 0..len {
+                let entry = array.array_get(i);
+                let sig = if signature { entry } else { entry.field(0) };
+                names.insert(NameKey::from_any(sig.field(0)), i);
+            }
+            Index { array: State::of(array), names }
+        });
+        let &i = index.names.get(&NameRef::from_any(name))?;
+        Some(index.array.ref_handle().array_get(i).to_owned())
     }
 
     fn find(&mut self, array: Ref<'_>, name: Ref<'_>, signature: bool) -> Option<Obj> {
@@ -68,50 +153,118 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
     let env_ext = ext.field(0);
     // Imported entries belong to the base of the environment and are ready even when its checked
     // branch has work pending.
-    let imported_entry = |rt: &mut Rt<H<C>>| -> R<Obj> {
-        if let Some(module) = lean_module_idx(rt, name)? {
-            let current = rt.elab().module;
-            let ei = ext_idx(env_ext);
-            if rt.host.exts.compiler_entries.mod_key != Some(current) {
-                rt.host.exts.compiler_entries.by_mod.clear();
-                rt.host.exts.compiler_entries.mod_key = Some(current);
+    let ei = ext_idx(env_ext);
+    let active_scope = checked_env.scope() == 0 || rt.host.exts.realizations.active() == checked_env.scope();
+    let memo_key = (ei << 1) | sig as usize;
+    let imported: Obj = if active_scope && !name.is_scalar() {
+        let current = rt.elab().module;
+        if rt.host.exts.compiler_entries.mod_key != Some(current) {
+            rt.host.exts.compiler_entries.clear_module_cache();
+            rt.host.exts.compiler_entries.mod_key = Some(current);
+        }
+        if let Some(hit) = rt.host.exts.compiler_entries.imported_memo.get(name, memo_key) {
+            match hit {
+                Some(some_entry) => return Ok(some_entry.clone().into_obj().into_raw() as u64),
+                None => Obj::scalar(0),
             }
-            let cached = rt.host.exts.compiler_entries.by_mod.get(&(ei, module)).cloned();
-            let pair = if let Some(pair) = cached {
-                Some(pair)
-            } else if let Some((ir_arr, exp_arr)) = single_module_imported_entries(rt, current, env_ext, module)? {
-                let dedup_exp = match (ir_arr, exp_arr) {
-                    (Some(a), Some(b)) if a.same(b) => None,
-                    (_, b) => b,
+        } else {
+            let mut cacheable = true;
+            let result = if let Some(module) = lean_module_idx(rt, name)? {
+                let cached = rt.host.exts.compiler_entries.by_mod.get(&(ei, module)).copied();
+                let pair = if let Some(pair) = cached {
+                    Some(pair)
+                } else if let Some((ir_arr, exp_arr)) = single_module_imported_entries(rt, current, env_ext, module)? {
+                    let dedup_exp = match (ir_arr, exp_arr) {
+                        (Some(a), Some(b)) if a.same(b) => None,
+                        (_, b) => b,
+                    };
+                    let pair = (
+                        ir_arr.map(|a| rt.host.exts.compiler_entries.intern_array(a)),
+                        dedup_exp.map(|a| rt.host.exts.compiler_entries.intern_array(a)),
+                    );
+                    rt.host.exts.compiler_entries.by_mod.insert((ei, module), pair);
+                    Some(pair)
+                } else {
+                    cacheable = false;
+                    None
                 };
-                let pair = (ir_arr.map(State::of), dedup_exp.map(State::of));
-                rt.host.exts.compiler_entries.by_mod.insert((ei, module), pair.clone());
-                Some(pair)
+                if let Some((ir_id, exp_id)) = pair {
+                    let found = ir_id.and_then(|id| rt.host.exts.compiler_entries.find_by_id(id, name, sig))
+                        .or_else(|| exp_id.and_then(|id| rt.host.exts.compiler_entries.find_by_id(id, name, sig)));
+                    found.map(some_obj)
+                } else {
+                    let ir = ir_state(rt, current, env_ext)?;
+                    match module_entry(rt, ir.ref_handle(), module, name, sig) {
+                        Some(entry) => Some(some_obj(entry)),
+                        None => {
+                            let exported = exts_version(checked_env.exts())?;
+                            let imported = state(rt, env_ext, exported)?;
+                            module_entry(rt, imported.ref_handle(), module, name, sig).map(some_obj)
+                        }
+                    }
+                }
             } else {
                 None
             };
-            let found = if let Some((ir_arr, exp_arr)) = pair {
-                ir_arr.as_ref()
-                    .and_then(|arr| rt.host.exts.compiler_entries.find(arr.ref_handle(), name, sig))
-                    .or_else(|| exp_arr.as_ref().and_then(|arr| rt.host.exts.compiler_entries.find(arr.ref_handle(), name, sig)))
-            } else {
-                let ir = ir_state(rt, current, env_ext)?;
-                match module_entry(rt, ir.ref_handle(), module, name, sig) {
-                    Some(entry) => Some(entry),
-                    None => {
-                        let exported = exts_version(checked_env.exts())?;
-                        let imported = state(rt, env_ext, exported)?;
-                        module_entry(rt, imported.ref_handle(), module, name, sig)
-                    }
-                }
-            };
-            if let Some(entry) = found {
-                return Ok(some_obj(entry));
+            if cacheable {
+                rt.host.exts.compiler_entries.imported_memo.insert(
+                    name,
+                    memo_key,
+                    result.as_ref().map(|o| State::from(o.clone())),
+                );
+            }
+            match result {
+                Some(some_entry) => return Ok(some_entry.into_raw() as u64),
+                None => Obj::scalar(0),
             }
         }
-        Ok(Obj::scalar(0))
+    } else {
+        let imported_entry = |rt: &mut Rt<H<C>>| -> R<Obj> {
+            if let Some(module) = lean_module_idx(rt, name)? {
+                let current = rt.elab().module;
+                if rt.host.exts.compiler_entries.mod_key != Some(current) {
+                    rt.host.exts.compiler_entries.clear_module_cache();
+                    rt.host.exts.compiler_entries.mod_key = Some(current);
+                }
+                let cached = rt.host.exts.compiler_entries.by_mod.get(&(ei, module)).copied();
+                let pair = if let Some(pair) = cached {
+                    Some(pair)
+                } else if let Some((ir_arr, exp_arr)) = single_module_imported_entries(rt, current, env_ext, module)? {
+                    let dedup_exp = match (ir_arr, exp_arr) {
+                        (Some(a), Some(b)) if a.same(b) => None,
+                        (_, b) => b,
+                    };
+                    let pair = (
+                        ir_arr.map(|a| rt.host.exts.compiler_entries.intern_array(a)),
+                        dedup_exp.map(|a| rt.host.exts.compiler_entries.intern_array(a)),
+                    );
+                    rt.host.exts.compiler_entries.by_mod.insert((ei, module), pair);
+                    Some(pair)
+                } else {
+                    None
+                };
+                let found = if let Some((ir_id, exp_id)) = pair {
+                    ir_id.and_then(|id| rt.host.exts.compiler_entries.find_by_id(id, name, sig))
+                        .or_else(|| exp_id.and_then(|id| rt.host.exts.compiler_entries.find_by_id(id, name, sig)))
+                } else {
+                    let ir = ir_state(rt, current, env_ext)?;
+                    match module_entry(rt, ir.ref_handle(), module, name, sig) {
+                        Some(entry) => Some(entry),
+                        None => {
+                            let exported = exts_version(checked_env.exts())?;
+                            let imported = state(rt, env_ext, exported)?;
+                            module_entry(rt, imported.ref_handle(), module, name, sig)
+                        }
+                    }
+                };
+                if let Some(entry) = found {
+                    return Ok(some_obj(entry));
+                }
+            }
+            Ok(Obj::scalar(0))
+        };
+        kept_query(rt, checked_env, kind, ext, name, 0, 0, |rt| imported_entry(rt).map(Some), imported_entry)?
     };
-    let imported: Obj = kept_query(rt, checked_env, kind, ext, name, 0, 0, |rt| imported_entry(rt).map(Some), imported_entry)?;
     if !imported.borrow().is_scalar() { return Ok(imported.into_raw() as u64); }
 
     let mode = env_ext.field(2);

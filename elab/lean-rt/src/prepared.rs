@@ -45,8 +45,10 @@ struct Entry {
     erased: bool,
 }
 
+const FILE_MAGIC: &[u8; 4] = b"LPR1";
+
 /// A module's file.
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Default)]
 struct File {
     images: Vec<(String, [u8; 32])>,
     /// Callee names, as `native::encode_name` encodes them.
@@ -55,15 +57,139 @@ struct File {
     entries: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
-/// A module's file as the process uses it.
+fn read_u32(buf: &[u8], pos: &mut usize) -> Option<u32> {
+    let end = pos.checked_add(4)?;
+    let bytes: [u8; 4] = buf.get(*pos..end)?.try_into().ok()?;
+    *pos = end;
+    Some(u32::from_le_bytes(bytes))
+}
+
+fn read_range(buf: &[u8], pos: &mut usize) -> Option<(u32, u32)> {
+    let len = read_u32(buf, pos)? as usize;
+    let start = *pos;
+    let end = start.checked_add(len)?;
+    if end > buf.len() { return None; }
+    *pos = end;
+    Some((u32::try_from(start).ok()?, u32::try_from(end).ok()?))
+}
+
+fn push_bytes(out: &mut Vec<u8>, b: &[u8]) {
+    out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+    out.extend_from_slice(b);
+}
+
+impl File {
+    fn encode(&self) -> Vec<u8> {
+        let cap = 16
+            + self.images.iter().map(|(n, _)| 4 + n.len() + 32).sum::<usize>()
+            + self.names.iter().map(|n| 4 + n.len()).sum::<usize>()
+            + self.entries.iter().map(|(k, v)| 8 + k.len() + v.len()).sum::<usize>();
+        let mut out = Vec::with_capacity(cap);
+        out.extend_from_slice(FILE_MAGIC);
+        out.extend_from_slice(&(self.images.len() as u32).to_le_bytes());
+        for (name, hash) in &self.images {
+            push_bytes(&mut out, name.as_bytes());
+            out.extend_from_slice(hash);
+        }
+        out.extend_from_slice(&(self.names.len() as u32).to_le_bytes());
+        for name in &self.names {
+            push_bytes(&mut out, name);
+        }
+        out.extend_from_slice(&(self.entries.len() as u32).to_le_bytes());
+        for (k, v) in &self.entries {
+            push_bytes(&mut out, k);
+            push_bytes(&mut out, v);
+        }
+        out
+    }
+
+    fn decode(buf: &[u8]) -> Option<Self> {
+        if buf.get(..4) != Some(FILE_MAGIC.as_slice()) { return None; }
+        let mut pos = 4;
+        let n_images = read_u32(buf, &mut pos)? as usize;
+        let mut images = Vec::with_capacity(n_images.min(4096));
+        for _ in 0..n_images {
+            let (s, e) = read_range(buf, &mut pos)?;
+            let name = std::str::from_utf8(&buf[s as usize..e as usize]).ok()?.to_owned();
+            let h_end = pos.checked_add(32)?;
+            let hash: [u8; 32] = buf.get(pos..h_end)?.try_into().ok()?;
+            pos = h_end;
+            images.push((name, hash));
+        }
+        let n_names = read_u32(buf, &mut pos)? as usize;
+        let mut names = Vec::with_capacity(n_names.min(65536));
+        for _ in 0..n_names {
+            let (s, e) = read_range(buf, &mut pos)?;
+            names.push(buf[s as usize..e as usize].to_vec());
+        }
+        let n_entries = read_u32(buf, &mut pos)? as usize;
+        let mut entries = Vec::with_capacity(n_entries.min(65536));
+        for _ in 0..n_entries {
+            let (ks, ke) = read_range(buf, &mut pos)?;
+            let (vs, ve) = read_range(buf, &mut pos)?;
+            entries.push((buf[ks as usize..ke as usize].to_vec(), buf[vs as usize..ve as usize].to_vec()));
+        }
+        (pos == buf.len()).then_some(Self { images, names, entries })
+    }
+}
+
+/// A module's file as the process uses it, backed directly by the raw file bytes without per-entry copies.
 struct Loaded {
+    raw: Vec<u8>,
     /// Where each of the file's images is mapped (`None` for one this process has not loaded); `None` when one of them is
     /// loaded with another hash than the file's.
     begins: Option<Vec<Option<usize>>>,
-    names: Vec<Vec<u8>>,
+    names: Vec<(u32, u32)>,
     /// The function ids of `names`, once resolved.
     fids: Vec<u32>,
-    entries: FxHashMap<Vec<u8>, Vec<u8>>,
+    /// Sorted `(key_range, val_range)` slices into `raw`; `val_range = (0, 0)` once decoded.
+    entries: Vec<((u32, u32), (u32, u32))>,
+}
+
+impl Loaded {
+    fn empty() -> Self {
+        Self { raw: Vec::new(), begins: Some(Vec::new()), names: Vec::new(), fids: Vec::new(), entries: Vec::new() }
+    }
+
+    fn parse(raw: Vec<u8>, by_name: &FxHashMap<String, u32>, images: &[PreparedImage]) -> Option<Self> {
+        if raw.get(..4) != Some(FILE_MAGIC.as_slice()) { return None; }
+        let mut pos = 4;
+        let n_images = read_u32(&raw, &mut pos)? as usize;
+        let mut begins_ok = true;
+        let mut begins = Vec::with_capacity(n_images.min(4096));
+        for _ in 0..n_images {
+            let (s, e) = read_range(&raw, &mut pos)?;
+            let name = std::str::from_utf8(&raw[s as usize..e as usize]).ok()?;
+            let h_end = pos.checked_add(32)?;
+            let hash = raw.get(pos..h_end)?;
+            pos = h_end;
+            if begins_ok {
+                match by_name.get(name) {
+                    None => begins.push(None),
+                    Some(&j) if images[j as usize].hash == hash => begins.push(Some(images[j as usize].begin)),
+                    Some(_) => begins_ok = false,
+                }
+            }
+        }
+        if !begins_ok {
+            return Some(Self { raw: Vec::new(), begins: None, names: Vec::new(), fids: Vec::new(), entries: Vec::new() });
+        }
+        let n_names = read_u32(&raw, &mut pos)? as usize;
+        let mut names = Vec::with_capacity(n_names.min(65536));
+        for _ in 0..n_names {
+            names.push(read_range(&raw, &mut pos)?);
+        }
+        let n_entries = read_u32(&raw, &mut pos)? as usize;
+        let mut entries = Vec::with_capacity(n_entries.min(65536));
+        for _ in 0..n_entries {
+            let kr = read_range(&raw, &mut pos)?;
+            let vr = read_range(&raw, &mut pos)?;
+            entries.push((kr, vr));
+        }
+        if pos != raw.len() { return None; }
+        let fids = vec![UNRESOLVED; names.len()];
+        Some(Self { raw, begins: Some(begins), names, fids, entries })
+    }
 }
 
 const UNRESOLVED: u32 = u32::MAX;
@@ -112,20 +238,15 @@ impl Store {
     }
 
     fn read(&self, i: u32) -> File {
-        std::fs::read(self.path(i)).ok().and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+        std::fs::read(self.path(i)).ok().and_then(|b| File::decode(&b)).unwrap_or_default()
     }
 
     fn loaded(&mut self, i: u32) -> &mut Loaded {
         if self.files[i as usize].is_none() {
-            let f = self.read(i);
-            // An image this process has not loaded leaves the entries that read its literals unused; one loaded with
-            // another hash makes the file stale.
-            let begins = f.images.iter().map(|(n, h)| match self.by_name.get(n) {
-                None => Some(None),
-                Some(&j) => (self.images[j as usize].hash == *h).then_some(Some(self.images[j as usize].begin)),
-            }).collect();
-            let fids = vec![UNRESOLVED; f.names.len()];
-            self.files[i as usize] = Some(Loaded { begins, names: f.names, fids, entries: f.entries.into_iter().collect() });
+            let loaded = std::fs::read(self.path(i)).ok()
+                .and_then(|raw| Loaded::parse(raw, &self.by_name, &self.images))
+                .unwrap_or_else(Loaded::empty);
+            self.files[i as usize] = Some(loaded);
         }
         self.files[i as usize].as_mut().unwrap()
     }
@@ -225,8 +346,13 @@ impl<H: Host> Rt<H> {
         let key = encode_name(self.fns[f as usize].name);
         let file = self.prepared.as_mut()?.loaded(i);
         let begins = file.begins.as_ref()?;
-        // The entry's bytes go once decoded: the function keeps its code for the rest of the run.
-        let e: Entry = bincode::deserialize(&file.entries.remove(&key)?).ok()?;
+        let idx = file.entries.binary_search_by(|&(kr, _)| {
+            file.raw[kr.0 as usize..kr.1 as usize].cmp(&key)
+        }).ok()?;
+        let (vs, ve) = file.entries[idx].1;
+        if vs == ve { return None; }
+        file.entries[idx].1 = (0, 0);
+        let e: Entry = bincode::deserialize(&file.raw[vs as usize..ve as usize]).ok()?;
         let lits: Vec<u64> = e.lits.iter().map(|&(d, off)| begins[d as usize].map(|b| (b + off as usize) as u64)).collect::<Option<_>>()?;
         let mut ops = e.ops;
         for &(k, w, l) in &e.vals {
@@ -256,8 +382,12 @@ impl<H: Host> Rt<H> {
         if f != UNRESOLVED {
             return f;
         }
-        let name = file.names[k as usize].clone();
-        let f = self.fun_by_encoded(&name);
+        let (ns, ne) = file.names[k as usize];
+        let n = decode_name_obj(&file.raw[ns as usize..ne as usize]);
+        let f = match self.find_name(n.borrow()) {
+            Some(f) => f,
+            None => self.fun_id_of(n.borrow()),
+        };
         self.prepared.as_mut().unwrap().files[i as usize].as_mut().unwrap().fids[k as usize] = f;
         f
     }
@@ -367,8 +497,8 @@ impl<H: Host> Rt<H> {
             file.entries.sort();
             let path = st.path(i);
             let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-            if let Ok(b) = bincode::serialize(&file)
-                && std::fs::write(&tmp, b).is_ok()
+            let b = file.encode();
+            if std::fs::write(&tmp, b).is_ok()
             {
                 let _ = std::fs::rename(&tmp, &path);
             }
@@ -382,12 +512,4 @@ impl<H: Host> Rt<H> {
         self.prepared.as_ref().map(|st| (st.hits, st.recorded))
     }
 
-    /// The function of an encoded name, registered if it is new.
-    fn fun_by_encoded(&mut self, p: &[u8]) -> u32 {
-        let n = decode_name_obj(p);
-        match self.find_name(n.borrow()) {
-            Some(f) => f,
-            None => self.fun_id_of(n.borrow()),
-        }
-    }
 }

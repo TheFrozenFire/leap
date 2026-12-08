@@ -2448,20 +2448,28 @@ unsafe fn destroy(mut o: O) {
     const STACK_CAP: usize = 64;
     let mut stack = [std::mem::MaybeUninit::<O>::uninit(); STACK_CAP];
     let mut sp = 0usize;
+    let mut overflowed = false;
     unsafe {
         loop {
             let tag = (*o).tag;
             let mut next: O = std::ptr::null_mut();
             if tag <= MAX_CTOR_TAG {
                 let n = (*o).other as usize;
-                if sp + n > STACK_CAP + 1 { break; }
                 let fields = ctor_objs(o);
                 for i in 0..n {
                     let c = *fields.add(i);
                     check_live(c, "release of a field");
                     watch(c, "release as a field");
                     if !is_scalar(c) && !c.is_null() && release_ref(c) {
-                        if next.is_null() { next = c; } else { stack[sp].write(c); sp += 1; }
+                        if next.is_null() {
+                            next = c;
+                        } else if sp < STACK_CAP {
+                            stack[sp].write(c);
+                            sp += 1;
+                        } else {
+                            overflowed = true;
+                            RELEASES.with(|cell| (*cell.get()).pending.push(c));
+                        }
                     }
                 }
                 raw_free(o, (*o).cs_sz as usize);
@@ -2471,27 +2479,41 @@ unsafe fn destroy(mut o: O) {
                 raw_free(o, align8(24 + (((*o).other & !LINEAR_MARK) as usize) * (*(o as *const ArrayHeader)).capacity));
             } else if tag == CLOSURE {
                 let n = (*(o as *const ClosureHeader)).fixed as usize;
-                if sp + n > STACK_CAP + 1 { break; }
                 let fields = (o as *const u8).add(layout::CLOSURE_ARGS as usize) as *const O;
                 for i in 0..n {
                     let c = *fields.add(i);
                     check_live(c, "release of a field");
                     watch(c, "release as a field");
                     if !is_scalar(c) && !c.is_null() && release_ref(c) {
-                        if next.is_null() { next = c; } else { stack[sp].write(c); sp += 1; }
+                        if next.is_null() {
+                            next = c;
+                        } else if sp < STACK_CAP {
+                            stack[sp].write(c);
+                            sp += 1;
+                        } else {
+                            overflowed = true;
+                            RELEASES.with(|cell| (*cell.get()).pending.push(c));
+                        }
                     }
                 }
                 raw_free(o, align8(24 + 8 * n));
             } else if tag == ARRAY {
                 let n = (*(o as *const ArrayHeader)).size;
-                if sp + n > STACK_CAP + 1 { break; }
                 let fields = (o as *const u8).add(layout::ARRAY_DATA as usize) as *const O;
                 for i in 0..n {
                     let c = *fields.add(i);
                     check_live(c, "release of a field");
                     watch(c, "release as a field");
                     if !is_scalar(c) && !c.is_null() && release_ref(c) {
-                        if next.is_null() { next = c; } else { stack[sp].write(c); sp += 1; }
+                        if next.is_null() {
+                            next = c;
+                        } else if sp < STACK_CAP {
+                            stack[sp].write(c);
+                            sp += 1;
+                        } else {
+                            overflowed = true;
+                            RELEASES.with(|cell| (*cell.get()).pending.push(c));
+                        }
                     }
                 }
                 raw_free(o, align8(24 + 8 * (*(o as *const ArrayHeader)).capacity));
@@ -2517,7 +2539,11 @@ unsafe fn destroy(mut o: O) {
                 o = stack[sp].assume_init();
                 continue;
             }
-            return;
+            if !overflowed {
+                return;
+            }
+            o = std::ptr::null_mut();
+            break;
         }
     }
     RELEASES.with(|cell| unsafe {
@@ -2526,10 +2552,19 @@ unsafe fn destroy(mut o: O) {
             (*releases).pending.push(item.assume_init());
         }
         if (*releases).draining {
-            (*releases).pending.push(o);
+            if !o.is_null() {
+                (*releases).pending.push(o);
+            }
             return;
         }
         (*releases).draining = true;
+        if o.is_null() {
+            let Some(first) = (*releases).pending.pop() else {
+                (*releases).draining = false;
+                return;
+            };
+            o = first;
+        }
         loop {
             let tag = (*o).tag;
             if tag <= MAX_CTOR_TAG {
