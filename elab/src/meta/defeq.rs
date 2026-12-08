@@ -2366,8 +2366,8 @@ impl Meta {
         let ti = self.delta_candidate(t);
         let si = self.delta_candidate(s);
         let k = |me: &mut Self, t: Expr, s: Expr| -> R<Step> {
-            let t = me.whnf_core_defeq(t)?;
-            let s = me.whnf_core_defeq(s)?;
+            let t = me.whnf_core(t)?;
+            let s = me.whnf_core(s)?;
             Ok(match me.quick(t, s)? {
                 LB::True => Step::Eq,
                 LB::False => Step::Diff(t, s),
@@ -2417,41 +2417,34 @@ impl Meta {
     }
 
     fn proj_delta(&mut self, t: Expr, s: Expr, i: u32) -> R<bool> {
-        let mut t = self.whnf_core_defeq(t)?;
-        let mut s = self.whnf_core_defeq(s)?;
+        let t0 = self.whnf_core_defeq(t)?;
+        let s0 = self.whnf_core_defeq(s)?;
+        if self.quick(t0, s0)? == LB::True {
+            return Ok(true);
+        }
+        if let (E::Proj(m1, j1, _), E::Proj(m2, j2, _)) = (self.st.get(t0), self.st.get(s0))
+            && m1 == m2
+            && self.st.ex.proj_index_eq(j1, j2)
+            && self.checkpoint_defeq(true, |me| me.defeq(t0, s0))?
+        {
+            return Ok(true);
+        }
+        let mut t = self.whnf_core(t0)?;
+        let mut s = self.whnf_core(s0)?;
         if self.quick(t, s)? == LB::True {
             return Ok(true);
         }
         loop {
-            let (a, b) = match self.delta_step(t, s)? {
+            match self.delta_step(t, s)? {
                 Step::Cont(a, b) => {
                     t = a;
                     s = b;
-                    continue;
                 }
                 Step::Eq => return Ok(true),
-                Step::Unknown => (t, s),
-                Step::Diff(a, b) => (a, b),
-            };
-            if let (E::Proj(m1, j1, _), E::Proj(m2, j2, _)) = (self.st.get(a), self.st.get(b))
-                && m1 == m2
-                && self.st.ex.proj_index_eq(j1, j2)
-                && self.checkpoint_defeq(true, |me| me.defeq(a, b))?
-            {
-                return Ok(true);
+                // `tryReduceProjs`, on the terms the last step reached.
+                Step::Unknown => return self.try_reduce_projs(t, s, i),
+                Step::Diff(a, b) => return self.try_reduce_projs(a, b, i),
             }
-            let a2 = self.whnf_core(a)?;
-            let b2 = self.whnf_core(b)?;
-            if a2 != a || b2 != b {
-                if self.quick(a2, b2)? == LB::True {
-                    return Ok(true);
-                }
-                t = a2;
-                s = b2;
-                continue;
-            }
-            // `tryReduceProjs`, on the terms the last step reached.
-            return self.try_reduce_projs(a, b, i);
         }
     }
     fn try_reduce_projs(&mut self, t: Expr, s: Expr, i: u32) -> R<bool> {

@@ -819,8 +819,32 @@ impl Meta {
             let rci = self.find(rn)?;
             let rk = match &rci.kind {
                 Kind::Rec { k, nparams, nmotives: 1, nminors, nindices, rules, .. } => {
-                    let ctors: smallvec::SmallVec<[(Name, usize); 8]> = rules.iter().map(|r| (r.ctor, r.nfields as usize)).collect();
-                    Some((*k, *nparams as usize, *nminors as usize, *nindices as usize, ctors))
+                    // Direct matcher dispatch passes only the constructor fields to the minor premise; reject
+                    // recursive recursors whose rules also pass induction hypotheses.
+                    let plain_rules = rules.iter().enumerate().all(|(m, rule)| {
+                        let nf = rule.nfields as usize;
+                        let total_lams = *nparams as usize + 1 + *nminors as usize + nf;
+                        let mut e = rule.rhs;
+                        let mut lams = 0usize;
+                        while lams < total_lams {
+                            match self.st.get(e) {
+                                E::Lam(_, _, _, b) => { e = b; lams += 1; }
+                                E::MData(_, b) => e = b,
+                                _ => return false,
+                            }
+                        }
+                        let (rf, rargs) = self.st.app_args(e);
+                        let minor_bv = (*nminors as usize - 1 - m + nf) as u32;
+                        self.st.get(rf) == E::BVar(minor_bv)
+                            && rargs.len() == nf
+                            && rargs.iter().enumerate().all(|(fi, &a)| self.st.get(a) == E::BVar((nf - 1 - fi) as u32))
+                    });
+                    if plain_rules {
+                        let ctors: smallvec::SmallVec<[(Name, usize); 8]> = rules.iter().map(|r| (r.ctor, r.nfields as usize)).collect();
+                        Some((*k, *nparams as usize, *nminors as usize, *nindices as usize, ctors))
+                    } else {
+                        None
+                    }
                 }
                 _ => None,
             };
@@ -1057,13 +1081,10 @@ impl Meta {
                 ctor_name = self.is_constructor_app(d2);
             }
             let Some(ctor_name) = ctor_name else {
-                if info.structure_like {
+                if info.structure_like || info.k || self.st.ex.has_any_mvar(d2) {
                     return Ok(None);
                 }
-                if info.k || !self.st.ex.has_any_mvar(d2) {
-                    return Ok(Some(Err(None)));
-                }
-                return Ok(Some(Err(Some(d2))));
+                return Ok(Some(Err(None)));
             };
             let Some(&(_, nfields, minor_pos)) = info.ctors.iter().find(|&&(cn, _, _)| cn == ctor_name) else {
                 return Ok(None);
