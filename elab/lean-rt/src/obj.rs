@@ -2184,6 +2184,15 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
         root_h.rc.store(-root_count, Ordering::Relaxed);
         return;
     }
+    #[inline(always)]
+    fn pop_heap(todo: &mut smallvec::SmallVec<[O; 32]>) -> Option<O> {
+        while let Some(p) = todo.pop() {
+            if !is_scalar(p) && !p.is_null() {
+                return Some(p);
+            }
+        }
+        None
+    }
     let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::SmallVec::new();
     let mut seen_tasks = rustc_hash::FxHashSet::default();
     let mut cur = o;
@@ -2197,8 +2206,9 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
                     (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
                 }
                 if span_imm {
-                    if let Some(next) = todo.pop() { cur = next; cur_checked = false; continue; }
-                    break;
+                    let Some(p) = pop_heap(&mut todo) else { return; };
+                    cur = p;
+                    continue;
                 }
             }
         }
@@ -2217,11 +2227,11 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
                     _ => {}
                 }
             }
-            if let Some(next) = todo.pop() { cur = next; continue; }
-            break;
+            let Some(p) = pop_heap(&mut todo) else { return; };
+            cur = p;
+            continue;
         }
         let tag = h.tag;
-        h.rc.store(-count, Ordering::Relaxed);
         let mut next: O = std::ptr::null_mut();
         match tag {
             t if t <= MAX_CTOR_TAG => {
@@ -2304,18 +2314,14 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
             }
             _ => {}
         }
+        h.rc.store(-count, Ordering::Relaxed);
         if !next.is_null() {
             cur = next;
             cur_checked = true;
             continue;
         }
-        loop {
-            let Some(p) = todo.pop() else { return; };
-            if !is_scalar(p) && !p.is_null() {
-                cur = p;
-                break;
-            }
-        }
+        let Some(p) = pop_heap(&mut todo) else { return; };
+        cur = p;
     }
 }
 
@@ -2427,7 +2433,6 @@ pub fn mark_persistent(o: O) {
             continue;
         }
         let tag = h.tag;
-        h.rc.store(0, Ordering::Relaxed);
         let mut next: O = std::ptr::null_mut();
         if tag == TASK {
             mark_task_result(r, &mut todo, &mut seen_tasks);
@@ -2461,6 +2466,7 @@ pub fn mark_persistent(o: O) {
         } else {
             push_borrowable_children(r, &mut todo);
         }
+        h.rc.store(0, Ordering::Relaxed);
         if !next.is_null() {
             cur = next;
             cur_checked = true;
@@ -2546,7 +2552,7 @@ unsafe fn destroy(mut o: O) {
                             top += 1;
                         }
                     });
-                    let sz = if size <= SMALL { size } else { byte_size(o) };
+                    let sz = if size > 0 && size <= SMALL { size } else { byte_size(o) };
                     raw_free(o, sz);
                     if !next.is_null() {
                         o = next;
@@ -2714,6 +2720,25 @@ mod tests {
 
     /// `Ref::cell_size` is the bytes the allocator took for the object: for each kind, what this thread's live
     /// small-object bytes grew by when it was allocated.
+    #[test]
+    fn mark_mt_and_persistent_traverse_ref_and_thunk_cells() {
+        let ref_mt = Obj::new_cell(Obj::string("ref-mt-val"));
+        mark_mt(ref_mt.borrow().0);
+        assert!(ref_mt.borrow().ref_count() < 0);
+        assert!(ref_mt.borrow().read_ref_cell(false).borrow().ref_count() < 0);
+        drop(ref_mt);
+
+        let ref_scalar = Obj::new_cell(Obj::scalar(7));
+        mark_mt(ref_scalar.borrow().0);
+        assert!(ref_scalar.borrow().ref_count() < 0);
+        drop(ref_scalar);
+
+        let ref_p = Obj::new_cell(Obj::string("ref-pers-val"));
+        mark_persistent(ref_p.borrow().0);
+        assert_eq!(ref_p.borrow().ref_count(), 0);
+        assert_eq!(ref_p.borrow().read_ref_cell(false).borrow().ref_count(), 0);
+    }
+
     #[test]
     fn cell_size_is_what_the_allocator_took() {
         fn check(kind: &str, make: impl FnOnce() -> Obj) {

@@ -180,7 +180,12 @@ impl<T: Clone> std::ops::IndexMut<usize> for AppendVec<T> {
 }
 impl<T: Clone + serde::Serialize> serde::Serialize for AppendVec<T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.iter())
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(Some(self.len()))?;
+        for item in self.iter() {
+            seq.serialize_element(item)?;
+        }
+        seq.end()
     }
 }
 impl<'de, T: Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for AppendVec<T> {
@@ -574,6 +579,9 @@ mod tests {
         assert!(Rc::ptr_eq(&v.base.0, &snap.base.0));
         assert_eq!(snap.len(), 2500);
         assert_eq!(snap.iter().copied().collect::<Vec<_>>(), (0..2500u32).collect::<Vec<_>>());
+        let encoded = bincode::serialize(&snap).expect("bincode serialize AppendVec");
+        let decoded: AppendVec<u32> = bincode::deserialize(&encoded).expect("bincode deserialize AppendVec");
+        assert_eq!(decoded.iter().copied().collect::<Vec<_>>(), (0..2500u32).collect::<Vec<_>>());
     }
 }
 
