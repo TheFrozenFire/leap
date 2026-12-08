@@ -1072,7 +1072,6 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     #[inline(always)]
-    #[inline(always)]
     fn class(self, n: Name) -> Class {
         if !self.decl_meta.is_empty() {
             return match self.decl_meta.get(n as usize).map_or(0, |m| m.class) {
@@ -2639,14 +2638,14 @@ impl<'a> Engine<'a> {
         let meta = p.meta();
         if meta.has_free() {
             if meta.short_bound() != 0 {
-                return self.guarded(|en| en.eval_compound(env, e, p));
+                return self.guarded(|en| en.eval_compound(env, p));
             }
             let root = self.view().root_of(env);
             let key = pack(root.0, e);
             if let Some(v) = self.local_eval.get(key) {
                 return Ok(v);
             }
-            let v = self.guarded(|en| en.eval_compound(root, e, p))?;
+            let v = self.guarded(|en| en.eval_compound(root, p))?;
             self.local_eval.insert(key, v);
             return Ok(v);
         }
@@ -2657,7 +2656,7 @@ impl<'a> Engine<'a> {
         if let Some(v) = self.s.eval.get(pack(key.0, e)) {
             return Ok(v);
         }
-        let v = self.guarded(|en| en.eval_compound(key, e, p))?;
+        let v = self.guarded(|en| en.eval_compound(key, p))?;
         self.s.eval.insert(pack(key.0, e), v);
         Ok(v)
     }
@@ -2715,7 +2714,7 @@ impl<'a> Engine<'a> {
         Ok(v)
     }
 
-    fn eval_compound(&mut self, env: EnvId, _e: Expr, p: PackedNode) -> Result<V> {
+    fn eval_compound(&mut self, env: EnvId, p: PackedNode) -> Result<V> {
         match p.kind() {
             PackedKind::App => {
                 let (f, a) = p.binary();

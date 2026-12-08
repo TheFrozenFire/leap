@@ -478,7 +478,7 @@ impl Engine<'_> {
         if entry.env == env && entry.expr == expr {
             return Ok(entry.value);
         }
-        let value = self.guarded(|en| en.eval_compound(env, expr, p))?;
+        let value = self.guarded(|en| en.eval_compound(env, p))?;
         self.trial_evals[i] = Evaluation { env, expr, value };
         Ok(value)
     }
