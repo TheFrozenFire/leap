@@ -43,7 +43,7 @@ theorem secOfHashFrom_of_encodes {blake3 : List UInt8 → Digest} {emitted : Lis
   have hex : ∃ b ∈ emitted, blake3 b = blake3 bytes ∧ ∃ σ : ASection, Encodes σ b :=
     ⟨bytes, hmem, rfl, σ, henc⟩
   unfold secOfHashFrom
-  rw [dif_pos hex]
+  rw [dite_eq_left hex]
   have hspec := Classical.choose_spec hex
   have hb : Classical.choose hex = bytes := hnc _ hspec.1 _ hmem hspec.2.1
   have henc' : Encodes σ (Classical.choose hex) := by rw [hb]; exact henc
@@ -79,8 +79,8 @@ theorem artifact_lookup_cons_ne {k : KM} {idx : ModIdx} {ts : Nat} {art : Instal
     (∀ d, d ≠ idx → k'.artifactOf d = k.artifactOf d) ∧
     (∀ nm, nm ≠ art.name → k'.artifactByName nm = k.artifactByName nm) := by
   refine ⟨fun d hd => ?_, fun nm hnm => ?_⟩
-  · simp [KM.artifactOf, List.find?_cons, Ne.symm hd]
-  · simp [KM.artifactByName, List.find?_cons, Ne.symm hnm]
+  · simp [KM.artifactOf, Ne.symm hd]
+  · simp [KM.artifactByName, Ne.symm hnm]
 
 /-- Prepending a fresh artifact `(idx, ts, art)` whose `art.name` does not occur in `σ₀.referenced`
 leaves `depRowOf k σ₀` unchanged.
@@ -584,7 +584,44 @@ theorem ArtifactsCertified.of_localStep {blake3 : List UInt8 → Digest} {emitte
     (hnoImp : ∀ M bytes h, c ≠ .importModule M bytes h)
     (hemit : ∀ M prov bytes h, c = .commitModule M prov → o = .section bytes h → bytes ∈ emitted) :
     ArtifactsCertified (secOfHashFrom blake3 emitted) k' := by
-  sorry
+  cases hstep with
+  | other => exact hcert
+  | declareIdentical _ _ => exact hcert
+  | declareNow _ _ _ _ _ => exact hcert.of_append_entry hinv
+  | declareDeferred _ _ _ _ => exact hcert.of_append_entry hinv
+  | declareRefused => exact hcert
+  | flush _ _ => exact hcert.of_flushed
+  | flushRefused => exact hcert
+  | query _ _ _ => exact hcert.of_flushed
+  | checkpoint _ _ => exact hcert.of_flushed
+  | commit _ _ _ _ _ => exact hcert.of_flushed
+  | rollback _ _ => exact hcert.of_truncate hinv
+  | sessionRefusedBefore _ => exact hcert
+  | sessionRefusedInFlush _ => exact hcert
+  | sessionRefusedAfter _ _ _ => exact hcert.of_flushed
+  | nameNative _ _ _ => exact hcert
+  | nameNativeRefused => exact hcert
+  | beginModule _ _ _ _ _ _ _ => exact hcert.of_flushed
+  | beginModuleRefusedBefore => exact hcert
+  | beginModuleRefusedInFlush => exact hcert
+  | beginModuleRefusedAfter _ _ => exact hcert.of_flushed
+  | @commitModule M prov v mIn mOut ms σ bytes h _ _ _ _ _ _ _ _ _ hsec henc hblake =>
+    have hreg : secOfHashFrom blake3 emitted h = some σ := by
+      rw [← hblake]
+      exact secOfHashFrom_of_encodes hnc (hemit M prov bytes h rfl rfl) henc
+    exact hcert.of_commitModule hinv hsec hreg
+  | commitModuleRefused _ _ _ => exact hcert.of_truncate hinv
+  | commitModuleUnowned => exact hcert
+  | @importModule M bytes h _ _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd rfl (hnoImp M bytes h)
+  | importModuleRefusedBefore => exact hcert
+  | importModuleRefusedInFlush => exact hcert
+  | importModuleRefusedAfter _ _ => exact hcert.of_flushed
+  | rollbackModule _ _ _ => exact hcert.of_truncate hinv
+  | rollbackModuleRefused => exact hcert
+  | enterRootView _ _ _ _ _ _ => exact hcert
+  | enterRootViewRefused => exact hcert
+  | writeBootstrap _ _ _ _ _ _ _ => exact hcert
+  | writeBootstrapRefused => exact hcert
 
 /-! ### Acyclic multi-process DAG soundness theorem -/
 
@@ -671,7 +708,29 @@ theorem dag_transition_preserves {blake3 : List UInt8 → Digest} {emitted : Lis
     (hk : KM.Inv k ∧ ArtifactsCertified (secOfHashFrom blake3 emitted) k)
     (htr : DagTransition blake3 emitted stateAt cur k k') :
     KM.Inv k' ∧ ArtifactsCertified (secOfHashFrom blake3 emitted) k' := by
-  sorry
+  cases htr with
+  | localStep hs hnoImp hemit =>
+    exact ⟨KM.inv_step hk.1 hs, ArtifactsCertified.of_localStep hnc hk.1 hk.2 hs hnoImp hemit⟩
+  | @importFrom src _ _ M_W M_R bytes hhash σ ν_R new_R hlt hbytes hWMod hclosW hsec henc hblake
+      hview hno hf hrefs hreal hnoncopy hex =>
+    obtain ⟨φ, hφ, rfl⟩ := hex
+    obtain ⟨hW, hCW⟩ := hprev src hlt
+    have hRefsK : RefsInstalled k M_R σ := hrefs
+    have hφK : ∀ p ∈ correspPairs (stateAt src) k M_W σ ν_R, φ.f p.1 = p.2 := hφ
+    have hflat := (deps_rename hW hk.1 hCW hk.2 hsec hRefsK (Realized.of_flushed hreal) φ hφK).2
+    have hreg : secOfHashFrom blake3 emitted hhash = some σ := by
+      rw [← hblake]
+      exact secOfHashFrom_of_encodes hnc hbytes henc
+    have hrealNew := import_realized_transfer hsec hreal hflat
+    exact ⟨KM.inv_importModule hk.1 hview hno hf hrefs hrealNew
+        (import_noncopy_transfer hflat hnoncopy)
+        (import_entries_valid hW hk.1 hCW hk.2 hWMod hclosW hsec hrefs hreal hφ),
+      ArtifactsCertified.of_importModule hk.1 hview hk.2 hrefs hrealNew hreg⟩
+  | loadBootstrapFrom isRoot hlt hq hno =>
+    exact ⟨KM.inv_loadBootstrap (hprev _ hlt).1 hq hno isRoot,
+      (hprev _ hlt).2.of_loadBootstrap isRoot⟩
+  | thawFrom hlt hq =>
+    exact ⟨KM.inv_thaw (hprev _ hlt).1 hq, (hprev _ hlt).2.of_thaw⟩
 
 /-- Unconditional pure-model multi-process DAG soundness (`stateful-layer-m6.md` §4.2):
 for any family of `KM` traces starting from `KM.init` and evolving by `DagTransition`, either
@@ -690,6 +749,30 @@ theorem dag_model_sound {blake3 : List UInt8 → Digest} {emitted : List (List U
       KM.Inv (stateAt site) ∧
       ArtifactsCertified (secOfHashFrom blake3 emitted) (stateAt site) ∧
       Sound (stateAt site).toK) := by
-  sorry
+  by_cases hnc : NoHashCollision blake3 emitted
+  · right
+    have key : ∀ site, KM.Inv (stateAt site) ∧
+        ArtifactsCertified (secOfHashFrom blake3 emitted) (stateAt site) := by
+      intro site
+      refine DagSite.lt_wf.induction (C := fun site => KM.Inv (stateAt site) ∧
+        ArtifactsCertified (secOfHashFrom blake3 emitted) (stateAt site)) site ?_
+      intro site ih
+      obtain ⟨r, st⟩ := site
+      cases st with
+      | zero =>
+        obtain ⟨isRoot, h0⟩ := hinit r
+        rw [h0]
+        exact ⟨KM.inv_init isRoot, ArtifactsCertified.of_init _ isRoot⟩
+      | succ st =>
+        exact dag_transition_preserves hnc (fun s hs => ih s hs)
+          (ih ⟨r, st⟩ (Or.inr ⟨rfl, Nat.lt_succ_self st⟩)) (hstep r st)
+    intro site
+    obtain ⟨h1, h2⟩ := key site
+    exact ⟨h1, h2, KM.sound_of_inv h1⟩
+  · left
+    unfold NoHashCollision at hnc
+    push Not at hnc
+    obtain ⟨s₁, h1, s₂, h2, hh, hne⟩ := hnc
+    exact ⟨s₁, h1, s₂, h2, hne, hh⟩
 
 end Model
