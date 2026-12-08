@@ -539,27 +539,49 @@ impl Store for Storage {
             _ => true,
         }
     }
-    fn lookup_subst(&self, e: u32, value: u32, depth: u32) -> Option<u32> {
+    fn cached_subst(&self, e: u32, value: u32, depth: u32) -> Option<u32> {
         self.subst_cache.get(&(e, value, depth))
     }
-    fn record_subst(&mut self, e: u32, value: u32, depth: u32, result: u32) {
+    fn save_subst(&mut self, e: u32, value: u32, depth: u32, result: u32) {
+        if self.subst_cache.len() > 1_000_000 {
+            self.subst_cache.clear();
+        }
         self.subst_cache.insert((e, value, depth), result);
     }
-    fn lookup_close(&self, e: u32, target: u32, depth: u32) -> Option<u32> {
+    fn cached_abstract(&self, e: u32, target: u32, depth: u32) -> Option<u32> {
         self.abstract_cache.get(&(e, target, depth))
     }
-    fn record_close(&mut self, e: u32, target: u32, depth: u32, result: u32) {
+    fn save_abstract(&mut self, e: u32, target: u32, depth: u32, result: u32) {
         self.abstract_cache.insert((e, target, depth), result);
     }
-    fn lookup_block(&self, e: u32, depth: u32) -> Option<u32> {
-        self.block_cache.get(&(e, depth, 0))
+    fn cached_block(&self, e: u32, depth: u32) -> Option<u32> {
+        self.block_cache.get(&(e, 0, depth))
     }
-    fn record_block(&mut self, e: u32, depth: u32, result: u32) {
-        self.block_cache.insert((e, depth, 0), result);
+    fn save_block(&mut self, e: u32, depth: u32, result: u32) {
+        self.block_cache.insert((e, 0, depth), result);
     }
-    fn rebuild(&mut self, shape: Shape) -> Option<u32> {
-        let node = make_node(shape)?;
-        self.node(node, false, true)
+    fn intern(&mut self, shape: Shape) -> Option<u32> {
+        if let Shape::Rigid(key) = shape {
+            return match self.packed.try_get(key as usize) {
+                Some(p)
+                    if !matches!(
+                        p.kind,
+                        PackedKind::Bound
+                            | PackedKind::App
+                            | PackedKind::Lam
+                            | PackedKind::Pi
+                            | PackedKind::Let
+                            | PackedKind::Proj
+                    ) =>
+                {
+                    Some(key)
+                }
+                _ => None,
+            };
+        }
+        let candidate = make_node(shape)?;
+        // Non-rigid nodes inherit the disjunction of their child flags.
+        self.node(candidate, false, true)
     }
 }
 

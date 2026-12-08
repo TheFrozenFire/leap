@@ -971,13 +971,13 @@ pub(crate) struct Engine<'a> {
 /// Shared access to an engine's state, for its read-only operations. The
 /// term storage, the store and the locals are borrowed for `'v`; the frozen
 /// terms and the environment keep the engine's lifetime `'a`.
-#[derive(Clone, Copy)]
 #[cold]
 #[inline(never)]
 fn packed_slow(t: &Terms, e: Expr) -> PackedNode {
     t.packed_at(e)
 }
 
+#[derive(Clone, Copy)]
 struct View<'v, 'a: 'v> {
     t: &'v Terms,
     s: &'v Store,
@@ -1532,7 +1532,7 @@ impl<'a> Engine<'a> {
         heartbeats: u64,
         depth: u32,
     ) -> Self {
-        let mut en = Self::new(t, None, None, env, context, Store::default(), Vec::new(), false, false);
+        let mut en = Self::new(t, None, env, context, Store::default(), Vec::new(), false, false);
         en.native = Native::Off;
         en.budget = crate::limits::Budget::fixed(heartbeats);
         en.depth_limit = depth;

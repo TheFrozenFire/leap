@@ -521,7 +521,7 @@ impl Input {
     /// The number of interned expressions and universe levels.
     #[inline]
     pub fn term_counts(&self) -> (usize, usize) {
-        self.t.checkpoint()
+        (self.t.node_len(), self.t.u.levels.len())
     }
     /// The number of declaration groups submitted.
     #[inline]
@@ -3118,7 +3118,7 @@ fn worker_loop(
     jobs: &[Job],
     order: &[usize],
     ranges: &mut impl Ranges,
-    base: (usize, usize),
+    base: crate::term::TermsCheckpoint,
     progress: &mut Progress,
     covered: &mut Coverage,
 ) -> (Terms, Store, std::result::Result<(), (usize, crate::error::Error)>) {
@@ -3148,7 +3148,7 @@ struct WorkerState<'a, R> {
     env: &'a Environment,
     jobs: &'a [Job],
     order: &'a [usize],
-    base: (usize, usize),
+    base: crate::term::TermsCheckpoint,
 }
 
 /// `f(state, out)`, or `Err(())` when it panics; `out` keeps what `f` wrote to it before.
@@ -3209,7 +3209,7 @@ fn check_positions(
     order: &[usize],
     (start, end): (usize, usize),
     covered: &mut Coverage,
-    base: (usize, usize),
+    base: crate::term::TermsCheckpoint,
     budget: &mut CheckingBudget,
 ) -> (Terms, Store, std::result::Result<(), (usize, crate::error::Error)>) {
     let mut position = start;
@@ -3233,7 +3233,7 @@ fn check_one(
     env: &Environment,
     store: Store,
     job: &Job,
-    base: (usize, usize),
+    base: crate::term::TermsCheckpoint,
     budget: &mut CheckingBudget,
 ) -> (Terms, Store, Result<()>) {
     let (mut t, mut store, r) = check_job(t, env, store, job);
@@ -3287,7 +3287,7 @@ struct RecheckState<'a> {
     batch: &'a Batch,
     seen: &'a [bool],
     before: usize,
-    base: (usize, usize),
+    base: crate::term::TermsCheckpoint,
 }
 
 /// The cold re-check, run under [`catch_worker`]: check again, in submission order, each job before `before` that no
