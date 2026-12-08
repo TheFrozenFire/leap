@@ -2967,7 +2967,12 @@ pub fn note_inherited_images() {
     }
 }
 
-/// Force the next forked lane to rewrite its `externs.json` (used if the zygote itself executed initializers).
+/// Number of unverified externs currently recorded in the meta runtime.
+pub fn externs_reached_len() -> usize {
+    Meta::<crate::meta::Meta>::enter_alone().map_or(0, |meta| meta.rt.externs_reached.len())
+}
+
+/// Force the next forked lane to rewrite its `externs.json`.
 pub fn mark_externs_stale() {
     INHERITED_EXTERNS.set(usize::MAX - 1);
 }
@@ -5172,21 +5177,6 @@ impl<C: Core> Elab<C> {
         env::lifetimes::warm_module_parser_decodes(&mut meta.rt, module, has_parser_entries).unwrap_or(false)
     }
 
-    pub(crate) fn lean_meta_pending_init_candidates(&mut self) -> (Vec<(String, bool)>, Vec<(usize, String)>) {
-        let Some(meta) = Meta::enter(self) else { return (Vec::new(), Vec::new()) };
-        env::pending_init_candidates(&meta.rt)
-    }
-
-    pub(crate) fn lean_meta_run_dominating_initializers(
-        &mut self,
-        module: crate::name::Name,
-        build_targets: &rustc_hash::FxHashMap<String, bool>,
-        image_targets: &rustc_hash::FxHashSet<usize>,
-    ) -> usize {
-        let Some(mut meta) = Meta::enter(self) else { return 0 };
-        env::run_dominating_initializers(&mut meta.rt, module, build_targets, image_targets).unwrap_or(0)
-    }
-
     /// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries of dependency images visible in the
     /// current view once in the zygote ([`env::lifetimes::warm_image_parser_decodes`]).
     pub(crate) fn lean_meta_warm_image_parser_decodes(&mut self) {
@@ -5201,10 +5191,10 @@ impl<C: Core> Elab<C> {
         let _ = env::lifetimes::warm_source_map_base(&mut meta.rt);
     }
 
-    /// Check whether claiming `module` in the zygote unlocks shared build-module scoped layers to warm.
-    pub(crate) fn lean_meta_claim_warm_build_layers(&mut self, module: &str) -> Vec<usize> {
-        let Some(mut meta) = Meta::enter(self) else { return Vec::new() };
-        env::lifetimes::claim_warm_build_layers(&mut meta.rt, module)
+    /// Check whether claiming `module` in the zygote unlocks a shared build-module scoped layer to warm.
+    pub(crate) fn lean_meta_claim_warm_build_layer(&mut self, module: &str) -> Option<usize> {
+        let Some(mut meta) = Meta::enter(self) else { return None };
+        env::lifetimes::claim_warm_build_layer(&mut meta.rt, module)
     }
 
     /// Fold all hot build-module scoped extensions through shared layer `layer` in the zygote.

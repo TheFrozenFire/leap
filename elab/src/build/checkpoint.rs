@@ -414,10 +414,6 @@ pub(super) struct Zygote<'a> {
     needs_verify: Vec<bool>,
     /// Whether `info` has received installs since the last `prepare_for_fork`.
     info_dirty: bool,
-    /// Next `installed_count` threshold at which to check for dominating `[init]` modules to pre-run in the zygote.
-    preinit_check_at: usize,
-    /// Incremented whenever the zygote itself executes initializers, so each lane refreshes `externs.json` once.
-    externs_gen: u64,
 }
 
 impl<'a> Zygote<'a> {
@@ -440,7 +436,7 @@ impl<'a> Zygote<'a> {
             simp_restages: 0, last_simp_file: None, inst_restages: 0, last_inst_file: None, installed_count: 0, prepared_since_ir_release: 0,
             learned: Default::default(), persisted_learned: Default::default(), cache,
             uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), lane_module: vec![None; lanes.count],
-            ended: Vec::new(), absorbed_directory: false, uncached_count: 0, install_stamp: (u64::MAX, 0), progress, reported: vec![false; n], needs_verify, info_dirty: true, preinit_check_at: 64, externs_gen: 0 };
+            ended: Vec::new(), absorbed_directory: false, uncached_count: 0, install_stamp: (u64::MAX, 0), progress, reported: vec![false; n], needs_verify, info_dirty: true };
         zygote.restage_inst();
         zygote
     }
@@ -452,7 +448,7 @@ impl<'a> Zygote<'a> {
             cx: _, layout: _, stripe, lane, held: _, settled, trace, kernels: _, root, restages: _,
             simp_restages: _, last_simp_file, inst_restages: _, last_inst_file, installed_count: _, prepared_since_ir_release: _, learned, persisted_learned, parser_reports, cache: _,
             lane_module, ended, absorbed_directory: _, uncached_count: _, install_stamp: _, uncached, published, progress, reported, needs_verify,
-            info_dirty: _, preinit_check_at: _, externs_gen: _,
+            info_dirty: _,
         } = self;
         drop(trace);
         drop(progress);
@@ -463,111 +459,6 @@ impl<'a> Zygote<'a> {
             stripe, selected, priority, importers, unpublished_imports, newly_published, newly_ready, owned, local, queue, imports, lp, claimed, gone,
             settled, root, last_simp_file, last_inst_file, learned, persisted_learned, parser_reports, lane_module, ended, uncached, published, reported, needs_verify,
         ));
-    }
-
-    pub(super) fn externs_gen(&self) -> u64 { self.externs_gen }
-
-    /// Run `[init]` initializers once in the zygote for any settled build module or pending dependency image
-    /// that is effectively imported by 100% of all remaining unpublished selected modules.
-    fn preinit_dominating_inits(&mut self) -> bool {
-        if std::env::var_os("LEAP_NO_ZYGOTE_PREINIT").is_some() {
-            return false;
-        }
-        let t0 = std::time::Instant::now();
-        let n = self.layout.names.len();
-        let remaining: Vec<usize> = (self.layout.deps..n)
-            .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k))
-            .collect();
-        if remaining.len() < 32 {
-            return false;
-        }
-        let Some(&d0) = remaining.iter().find(|&&k| self.lane.imports[k].iter().all(|&j| self.settled[j])) else {
-            return false;
-        };
-        let (build_cands, image_cands) = self.cx.e.lean_meta_pending_init_candidates();
-        if build_cands.is_empty() && image_cands.is_empty() {
-            return false;
-        }
-        enum CandKind { Build(String, bool), Image(usize) }
-        let mut cands: FxHashMap<u32, CandKind> = FxHashMap::default();
-        let dominating: Vec<(u32, bool)> = {
-            let Some(modules) = self.cx.e.m.modules.as_ref() else { return false };
-            let names = &self.cx.e.m.st.names;
-            let find_mod = |text: &str| -> Option<u32> {
-                let mut native = crate::name::Name::ANON;
-                for part in text.split('.') {
-                    native = names.find_str(native, part)?;
-                }
-                modules.index(native)
-            };
-            let mut settled_names: rustc_hash::FxHashSet<&str> = rustc_hash::FxHashSet::default();
-            for k in self.layout.deps..n {
-                if self.settled[k] {
-                    settled_names.insert(self.layout.names[k].as_str());
-                }
-            }
-            for (name, comptime_done) in build_cands {
-                if !settled_names.contains(name.as_str()) { continue; }
-                if let Some(idx) = find_mod(&name) {
-                    cands.insert(idx, CandKind::Build(name, comptime_done));
-                }
-            }
-            for (img, name) in image_cands {
-                if let Some(idx) = find_mod(&name) {
-                    cands.insert(idx, CandKind::Image(img));
-                }
-            }
-            if cands.is_empty() {
-                return false;
-            }
-            let mut rem_mods = Vec::with_capacity(remaining.len());
-            for &k in &remaining {
-                let Some(idx) = find_mod(&self.layout.names[k]) else { return false };
-                rem_mods.push(idx);
-            }
-            let cand_ids: Vec<u32> = cands.keys().copied().collect();
-            modules.dominating_imports(&rem_mods, &cand_ids)
-        };
-        let mut build_targets: FxHashMap<String, bool> = FxHashMap::default();
-        let mut image_targets: rustc_hash::FxHashSet<usize> = rustc_hash::FxHashSet::default();
-        for (idx, all_non_runtime) in dominating {
-            let Some(kind) = cands.remove(&idx) else { continue };
-            match kind {
-                CandKind::Build(name, comptime_done) => {
-                    if !comptime_done || all_non_runtime {
-                        build_targets.insert(name, all_non_runtime);
-                    }
-                }
-                CandKind::Image(img) => {
-                    if all_non_runtime {
-                        image_targets.insert(img);
-                    }
-                }
-            }
-        }
-        if build_targets.is_empty() && image_targets.is_empty() {
-            return false;
-        }
-        let d0_name = self.layout.names[d0].clone();
-        let d0_native = super::driver::enter_module_restore(self.cx, &d0_name);
-        let prev_module = std::mem::replace(&mut self.cx.e.module, d0_native);
-        super::driver::enter_module_lean_meta(self.cx);
-        let ran = self.cx.e.lean_meta_run_dominating_initializers(d0_native, &build_targets, &image_targets);
-        if ran > 0 {
-            if let Ok(aliases) = crate::elab::lean_meta::parser::registered_aliases(&mut self.cx.e) {
-                self.cx.ps.import_aliases(aliases);
-            }
-        }
-        self.cx.e.module = prev_module;
-        self.cx.e.m.root_kernels.close();
-        crate::elab::lean_meta::on_zygote_restore(&self.cx.e, "", true);
-        crate::elab::lean_meta::release_ir_pages(&mut self.cx.e);
-        crate::elab::return_freed_memory();
-        if ran > 0 && (std::env::var_os("LEAP_VERBOSE").is_some() || std::env::var_os("LEAP_TRACE_META").is_some()) {
-            eprintln!("zygote pre-initialized {ran} dominating [init] modules at {}/{} settled ({} remaining) in {}ms",
-                self.installed_count, n - self.layout.deps, remaining.len(), t0.elapsed().as_millis());
-        }
-        ran > 0
     }
 
     /// How many selected modules remain unpublished (still needing elaboration or conversion).
@@ -746,12 +637,6 @@ impl<'a> Zygote<'a> {
         if self.info_dirty {
             self.cx.e.m.info.prepare_for_fork(&self.cx.e.m.st.names);
             self.info_dirty = false;
-        }
-        if installed && self.installed_count >= self.preinit_check_at && remaining >= 32 {
-            self.preinit_check_at = self.installed_count + 64;
-            if self.preinit_dominating_inits() {
-                self.externs_gen += 1;
-            }
         }
         if installed && self.installed_count / 200 > installed_before / 200 {
             crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
@@ -1082,18 +967,12 @@ impl<'a> Zygote<'a> {
             if self.stripe.claim_for(k, lane) {
                 self.lane_module[lane] = Some(k);
                 let m = &self.layout.names[k];
-                let warm_layers = self.cx.e.lean_meta_claim_warm_build_layers(m);
-                if !warm_layers.is_empty() {
-                    let m_native = super::driver::enter_module_restore(self.cx, m);
-                    let prev_module = std::mem::replace(&mut self.cx.e.module, m_native);
+                if let Some(layer) = self.cx.e.lean_meta_claim_warm_build_layer(m) {
+                    super::driver::enter_module_restore(self.cx, m);
                     super::driver::enter_module_lean_meta(self.cx);
-                    for layer in warm_layers {
-                        self.cx.e.lean_meta_warm_build_scoped_layer(layer);
-                    }
-                    self.cx.e.module = prev_module;
+                    self.cx.e.lean_meta_warm_build_scoped_layer(layer);
                     self.cx.e.m.root_kernels.close();
                     crate::elab::lean_meta::on_zygote_restore(&self.cx.e, "", true);
-                    crate::elab::lean_meta::release_ir_pages(&mut self.cx.e);
                 }
                 return true;
             }
@@ -1173,7 +1052,20 @@ fn withdraw_stale(stripe: &Stripe, cx: &Cx, layout: &Layout, selected: &[bool]) 
 /// Whether the build starts another module with `running` modules in flight: with [`ADMISSION_MARGIN`] of memory
 /// available, or when none is in flight, so that a build short of memory goes on one module at a time.
 pub(super) fn admits_another(running: usize) -> bool {
-    running == 0 || available_memory() >= ADMISSION_MARGIN
+    if running == 0 { return true; }
+    thread_local! {
+        static CACHED: std::cell::Cell<Option<(std::time::Instant, u64)>> = const { std::cell::Cell::new(None) };
+    }
+    let now = std::time::Instant::now();
+    if let Some((at, avail)) = CACHED.get()
+        && avail >= 2 * ADMISSION_MARGIN
+        && now.duration_since(at) < ADMISSION_POLL
+    {
+        return true;
+    }
+    let avail = available_memory();
+    CACHED.set(Some((now, avail)));
+    avail >= ADMISSION_MARGIN
 }
 
 fn published(dir: &Path, k: usize) -> bool { dir.join(k.to_string()).join("status.json").is_file() }
@@ -1348,51 +1240,6 @@ impl Lane {
             if !selected[k] { continue; }
             let weight = fs::metadata(&layout.files[k]).map_or(1, |m| m.len().max(1));
             priority[k] = weight + importers[k].iter().map(|&d| priority[d]).max().unwrap_or(0);
-        }
-        // When a single build bottleneck `h` (e.g. `Mathlib.Init`) is transitively imported by >=70% of
-        // selected modules, prioritize modules that do NOT import `h` (both `h`'s prerequisites and stray
-        // non-`h` leaves) so `h`'s `[init]` closure dominates 100% of remaining modules early in the build.
-        let sel_count = (layout.deps..n).filter(|&k| selected[k]).count();
-        if sel_count >= 128 && std::env::var_os("LEAP_NO_ZYGOTE_PREINIT").is_none() {
-            // Find the deepest (highest topological index) module imported by >=70% of selected modules.
-            let threshold = (sel_count * 7) / 10;
-            let mut best_hub: Option<usize> = None;
-            // Count descendants via direct reverse-reachability for high-in-degree or sample candidates:
-            // check top-priority modules first (a >=70% dominator is always among the highest-priority nodes).
-            let mut cands: Vec<usize> = (layout.deps..n).filter(|&k| selected[k] && !importers[k].is_empty()).collect();
-            cands.sort_unstable_by(|&a, &b| importers[b].len().cmp(&importers[a].len()).then_with(|| priority[b].cmp(&priority[a])));
-            cands.truncate(64);
-            let mut reach = vec![false; n];
-            for cand in cands {
-                reach.fill(false);
-                reach[cand] = true;
-                let mut count = 0usize;
-                for k in (cand + 1)..n {
-                    if imports[k].iter().any(|&j| reach[j]) {
-                        reach[k] = true;
-                        if selected[k] { count += 1; }
-                    }
-                }
-                if count >= threshold && best_hub.is_none_or(|prev| cand > prev) {
-                    best_hub = Some(cand);
-                }
-            }
-            if let Some(hub) = best_hub {
-                reach.fill(false);
-                reach[hub] = true;
-                for k in (hub + 1)..n {
-                    if imports[k].iter().any(|&j| reach[j]) {
-                        reach[k] = true;
-                    }
-                }
-                let max_prio = priority.iter().copied().max().unwrap_or(0);
-                let boost = max_prio.saturating_add(1);
-                for k in layout.deps..n {
-                    if selected[k] && (!reach[k] || k == hub) {
-                        priority[k] = priority[k].saturating_add(boost);
-                    }
-                }
-            }
         }
         let unpublished_imports = imports.iter().map(|is| is.len() as u32).collect();
         let mut lane = Lane { selected: selected.to_vec(), priority, importers, unpublished_imports, newly_published: Vec::new(),

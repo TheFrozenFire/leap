@@ -153,7 +153,7 @@ pub struct ProcessTree(Option<OwnedFd>, Option<OwnedFd>);
 
 impl ProcessTree {
     pub fn start() -> Self {
-        if !enabled() { return Self(-1, -1); }
+        if !enabled() { return Self(None, None); }
         Self(open(Scope::ProcessTree), open_event(Scope::ProcessTree, Event::Cycles))
     }
 

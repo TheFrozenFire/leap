@@ -649,7 +649,8 @@ fn build_with(
             std::mem::forget(cx);
             return Some(0);
         }
-        let index = match recovery::fork_lanes(lanes, out, shared, &mut zygote) {
+        let track_mem = std::env::var_os("LEAP_PROFILE_BUILD").is_some() || !matches!(inputs, super::Inputs::Plan { .. });
+        let index = match recovery::fork_lanes(lanes, out, shared, track_mem, &mut zygote) {
             recovery::Fork::Parent(code) => {
                 // The lanes handed the zygote what they prepared and resolved: it keeps them for later runs.
                 zygote.save_persisted_learned(&crate::artifact::hex(&set.key()));
