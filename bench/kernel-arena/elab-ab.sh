@@ -12,7 +12,7 @@
 #
 # Verdict (exits 0 on pass, 1 on fail): pass when every round builds cleanly with matching module counts,
 # positive instructions:u and peakCgroup, median instructions:u rose at most 1.0%, and median peakCgroup
-# rose at most 3.0%.
+# rose at most 5.0% (matching bench/gate/verdict.py's peakCgroup gate on parallel file builds).
 set -euo pipefail
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
@@ -190,7 +190,7 @@ for k in ('instructions:u', 'cpu', 'wall', 'rss_kib', 'peak_cgroup_bytes', 'peak
 
 if delta['instructions:u'] > 0.01:
     failures.append(f"instructions:u {delta['instructions:u']:+.2%}")
-if delta['peak_cgroup_bytes'] > 0.03:
+if delta['peak_cgroup_bytes'] > 0.05:
     failures.append(f"peak_cgroup {delta['peak_cgroup_bytes']:+.2%}")
 
 summary = {
