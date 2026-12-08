@@ -32,6 +32,17 @@ theorem exposeStepT_to_canon {rows₀ : List Row} {x₀ x y : OpenTerm}
     (hlvl : OpenTermH.LvlMapEq x₀ x) (hstep : ExposeStepT rows₀ x y) :
     ∃ y₀, ExposeStepCanon rows₀ x₀ y₀ ∧ OpenTermH.LvlMapEq y₀ y
 
+/-- `ExposeStepCanon` bisimulates itself up to `OpenTermH.LvlMapEq`. -/
+theorem exposeStepCanon_lvlMapEq {rows₀ : List Row} {x₁ x₂ y₁ : OpenTerm}
+    (hlvl : OpenTermH.LvlMapEq x₁ x₂) (hstep : ExposeStepCanon rows₀ x₁ y₁) :
+    ∃ y₂, ExposeStepCanon rows₀ x₂ y₂ ∧ OpenTermH.LvlMapEq y₁ y₂
+
+/-- `OpenTermH.LvlMapEq` commutes with `.pi` peeling. -/
+theorem lvlMapEq_peel {A₁ B₁ x₂ : OpenTerm}
+    (hlvl : OpenTermH.LvlMapEq (.pi A₁ B₁) x₂) :
+    ∃ A₂ B₂, x₂ = .pi A₂ B₂ ∧ OpenTermH.LvlMapEq A₁ A₂ ∧ OpenTermH.LvlMapEq B₁ B₂ ∧
+      ∀ i : Nat, OpenTermH.LvlMapEq (B₁.substOne (.free i) 0) (B₂.substOne (.free i) 0)
+
 /-- `UnannotatesT` respects `OpenTermH.LvlMapEq`. -/
 theorem unannotatesT_lvlMapEq {unary binary : List Name} {x₀ x y : OpenTerm}
     (hlvl : OpenTermH.LvlMapEq x₀ x) (hu : UnannotatesT unary binary x y) :
@@ -130,9 +141,30 @@ theorem reads_lvlMapEq_defeq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : puni
     (hr : Reads E .all ρ ps hnd Ξ φ (x.close priv) e)
     (hty₀ : E[Ξ.toCtx] ⊢ e₀.subst Ξ.letSubst : T) :
     E[Ξ.toCtx] ⊢ e₀.subst Ξ.letSubst ≡ e.subst Ξ.letSubst : T
-```
 
-*Note on `Reads` transport across `CtxEquiv`:* we also use the standard structural lemma `reads_ctxEquiv` (25 lines, transporting `Reads.proj`'s typing premise along `CtxEquiv E Ξ₁.toCtx Ξ₂.toCtx` when `Ξ₁.letSubst` and `Ξ₂.letSubst` are `SubstEquiv`).
+/-- Transporting `Reads` across `OpenTermH.LvlMapEq` when the target tree's universe parameters all
+belong to `ps` (same `Expr` `e` by `Level.ext` on `ULevel.Denotes`). -/
+theorem reads_lvlMapEq_exists {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {ρ : Roles E pre} {ps : List Name} (hnd : ps.Nodup) {priv : Nat → Name}
+    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {x₁ x₂ : OpenTerm} {e : Expr ζ ps.length n}
+    (hlvl : OpenTermH.LvlMapEq x₁ x₂)
+    (hlevels : Term.LevelsIn ps (x₂.close priv))
+    (hr₁ : Reads E .all ρ ps hnd Ξ φ (x₁.close priv) e) :
+    Reads E .all ρ ps hnd Ξ φ (x₂.close priv) e
+
+/-- Context-equivalence transport for `Reads`: transports `Reads.proj`'s typing premise along
+`CtxEquiv` (`Leap.SessionTheory.CtxEquiv`) and pointwise `Defeq`-equivalent `letSubst`. -/
+theorem reads_ctxEquiv {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punitEnv.as ⟶ E.as}
+    {ρ : Roles E pre} {ps : List Name} (hnd : ps.Nodup) {n m : Nat}
+    {Ξ₁ Ξ₂ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {t : Term} {e : Expr ζ ps.length n}
+    (hΓ₁ : E[Ξ₁.toCtx] ⊢ ok) (hΓ₂ : E[Ξ₂.toCtx] ⊢ ok)
+    (hctx : CtxEquiv E Ξ₁.toCtx Ξ₂.toCtx)
+    (hsub : ∀ v : Var n, ∃ T, E[Ξ₁.toCtx] ⊢ Ξ₁.letSubst v ≡ Ξ₂.letSubst v : T)
+    (hr : Reads E .all ρ ps hnd Ξ₁ φ t e) :
+    Reads E .all ρ ps hnd Ξ₂ φ t e
+```
 
 ## 3. Transparent auxiliary-definition world (`defAuxEnv`)
 
@@ -215,7 +247,8 @@ def defAuxCoord (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b
 
 def defAuxRoles (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn) :
     Roles (defAuxEnv P b syn bev)
-      ((axPre P bev.fe bev.primNames_nodup bev.names_fresh) ≫ pubToDefAux P b syn bev) where
+      ((axPre P.pre (fun s : Fin b.types.length => bev.fe.A (Fin.castAdd syn.registry.length s))
+          b.types.length (Nat.le_refl _)) ≫ pubToDefAux P b syn bev) where
   coord := defAuxCoord P b syn bev
   indDecor {ι} η :=
     match classifyDefAuxHead syn.registry.length η with
@@ -433,9 +466,54 @@ theorem specOpen_peel (hθ : ∀ x p, θ x = some p → p.ClosedAt 0) {i : Nat} 
     specOpen kLevels us θ fl (B.substOne (.free i) 0) =
       (specOpen kLevels us θ fl B).substOne (.free (fl i)) 0
 
-/-- `specOpen` agrees with `DExpr.instTerms` + `DExpr.copyLevels` on closed constructor bodies
-opened at `P_K` and `fields_K`, and transports `Reads P.E` to `Reads (defAuxEnv …)`
-(via `reads_copyLevels` + `reads_instTerms`, `ReadsTheory.lean:1301, 1734`, and `Reads.map`). -/
+/-- `univCopy` agrees semantically (`ULevel.eval`) with `ULevel.subst`. -/
+theorem univCopy_lvlEq {ps : List Name} {ls : List RawUniv} {u u' : RawUniv} {r : Bool}
+    (hnd : ps.Nodup) (hlen : ls.length = ps.length)
+    (hcopy : univCopy ps ls u = some (u', r)) :
+    ∀ φ, (ULevel.ofRaw u').eval φ = ((ULevel.ofRaw u).subst ps (ls.map ULevel.ofRaw)).eval φ
+
+/-- `specOpen` on a closed `DExpr` opened at `P_K ++ fieldIds_K` is `OpenTermH.LvlMapEq` to
+`DExpr.copyLevels` + `DExpr.instTerms` opened at `P ++ fieldIds_b` (linking `specOpen` to
+the registry's `specializedCtorBodies`, which use `DExpr.copyLevels` / `univCopy`). -/
+theorem specOpen_lvlMapEq_copyLevels_instTerms
+    {kLevels : List Name} (hndK : kLevels.Nodup)
+    {ls : List RawUniv} (hlen : ls.length = kLevels.length)
+    {np_c k : Nat} {absParams : List (DExpr SessionHead)} (hps : absParams.length = np_c)
+    {P : List OpenBinderT} {P_K fieldIds_K fieldIds_b : List Nat}
+    (hPK : P_K.length = np_c) (hfk : fieldIds_K.length = k) (hfb : fieldIds_b.length = k)
+    (hnd_K : (P_K ++ fieldIds_K).Nodup)
+    (habs_cl : ∀ p ∈ absParams, (dexprToOpen p).ClosedAt P.length)
+    (θ : Nat → Option OpenTerm) (fl : Nat → Nat)
+    (hθ : ∀ q : Fin np_c,
+      θ (P_K[q.val]'(by omega)) = some (dexprOpenAt P (absParams[q.val]'(by omega))))
+    (hθ_none : ∀ x ∈ fieldIds_K, θ x = none)
+    (hfl : ∀ j : Fin k, fl (fieldIds_K[j.val]'(by omega)) = fieldIds_b[j.val]'(by omega))
+    {d d_copy : DExpr SessionHead}
+    (hd_cl : (dexprToOpen d).ClosedAt (np_c + k))
+    (hcopy : DExpr.copyLevels kLevels ls d = some d_copy) :
+    OpenTermH.LvlMapEq
+      (specOpen kLevels (ls.map ULevel.ofRaw) θ fl
+        (openAtDepth 0 (P_K ++ fieldIds_K) (dexprToOpen d)))
+      (openAtDepth 0 fieldIds_b (openAtDepth k (P.map Prod.fst)
+        (dexprToOpen (DExpr.instTerms absParams k d_copy))))
+
+/-- Closing/opening bridge on `Reads`: reading a closed `DExpr` with `φ = fun _ => none` is
+equivalent to reading `openAtDepth 0 xs (dexprToOpen d)` with `localMapT xs n`. -/
+theorem reads_openAtDepth_iff {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {ρ : Roles E pre} {ps : List Name} (hnd : ps.Nodup) (priv : Nat → Name)
+    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {xs : List Nat}
+    (hxs : xs.length = n) (hndXs : xs.Nodup)
+    {d : DExpr SessionHead} (hd_cl : (dexprToOpen d).ClosedAt n)
+    {e : Expr ζ ps.length n} :
+    Reads E .all ρ ps hnd Ξ (fun _ => none) (dexprToTerm priv d) e ↔
+      Reads E .all ρ ps hnd Ξ (localMapT xs n) ((openAtDepth 0 xs (dexprToOpen d)).close priv) e
+
+/-- `specOpen` transports typed `Reads P.E` (on a closed container-scope `DExpr` opened at
+`P_K ++ fieldIds_K`) to `Reads (defAuxEnv …)` at `syn.P ++ fieldIds_b`.
+Proof: convert `hrK` to `φ = fun _ => none` via `reads_openAtDepth_iff`, apply `reads_copyLevels`
+and `reads_instTerms` (`ReadsTheory.lean:1301, 1734`, using `hty` and `EntryReadsT` for `absParams`),
+open back via `reads_openAtDepth_iff`, transport across `specOpen_lvlMapEq_copyLevels_instTerms` via
+`reads_lvlMapEq_exists`, and lift along `pubToDefAux` via `Reads.map`. -/
 theorem specOpen_reads {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (a : Fin syn.registry.length) {kLevels : List Name} (hndK : kLevels.Nodup)
     (hkl : kLevels.length = (bev.entry a).J.nlevels)
@@ -444,7 +522,10 @@ theorem specOpen_reads {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
       (List.ofFn fun j => (bev.entry a).us (j.cast hkl.symm)))
     {k : Nat} {Δ_K : Ctx P.ζ (bev.entry a).J.nlevels (bev.entry a).J.nparams ((bev.entry a).J.nparams + k)}
     (hΔ_K : TeleWF P.E (fun _ => True) (P.E.get (bev.entry a).η).block.params Δ_K)
-    {t : Term} {e_K : Expr P.ζ kLevels.length ((bev.entry a).J.nparams + k)}
+    {d : DExpr SessionHead}
+    (hd_cl : (dexprToOpen d).ClosedAt ((bev.entry a).J.nparams + k))
+    (hd_lvl : Term.LevelsIn kLevels (dexprToTerm (fun _ => .anonymous) d))
+    {e_K T_K : Expr P.ζ kLevels.length ((bev.entry a).J.nparams + k)}
     {P_K fieldIds_K fieldIds_b : List Nat} (hPK : P_K.length = (bev.entry a).J.nparams)
     (hfk : fieldIds_K.length = k) (hfb : fieldIds_b.length = k)
     (hnd_K : (P_K ++ fieldIds_K).Nodup) (hnd_b : (syn.P.map Prod.fst ++ fieldIds_b).Nodup)
@@ -455,13 +536,16 @@ theorem specOpen_reads {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (hfl : ∀ j : Fin k, fl (fieldIds_K[j.val]'(by omega)) = fieldIds_b[j.val]'(by omega))
     (hrK : Reads P.E .all P.ρ kLevels hndK
       (LocalTele.ofCtx (hkl ▸ ((P.E.get (bev.entry a).η).block.params ++ Δ_K)))
-      (localMapT (P_K ++ fieldIds_K) ((bev.entry a).J.nparams + k)) t e_K) :
+      (localMapT (P_K ++ fieldIds_K) ((bev.entry a).J.nparams + k))
+      ((openAtDepth 0 (P_K ++ fieldIds_K) (dexprToOpen d)).close fun _ => .anonymous) e_K)
+    (hty : P.E[hkl ▸ ((P.E.get (bev.entry a).η).block.params ++ Δ_K)] ⊢ e_K : T_K) :
     let e := bev.entry a
     let prePub := famAxPrefix P.ζ syn.universes.length b.types.length
     let Ξ_pub := LocalTele.ofCtx
       (bev.fe.paramsUp b.types.length ++ Ctx.substN e.d k ((Δ_K.map prePub){e.us}))
     let Ξ_def := localTeleMap (pubToDefAux P b syn bev).sigs Ξ_pub
-    let t_spec := specOpen kLevels ((syn.registry[a]).key.rawLevels.map ULevel.ofRaw) θ fl t.toOpen
+    let t_spec := specOpen kLevels ((syn.registry[a]).key.rawLevels.map ULevel.ofRaw) θ fl
+      (openAtDepth 0 (P_K ++ fieldIds_K) (dexprToOpen d))
     Reads (defAuxEnv P b syn bev) .all (defAuxRoles P b syn bev)
       syn.universes bev.universes_nodup Ξ_def
       (localMapT (syn.P.map Prod.fst ++ fieldIds_b) (bev.fe.np + k))

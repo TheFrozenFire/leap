@@ -90,10 +90,18 @@ theorem PartialRepl.abstractOne (hregClosed) {s b : OpenTerm}
     (hs : PartialRepl P lsB reg s b) {x : Nat} (hx : x ∉ P.map Prod.fst) :
     PartialRepl P lsB reg (s.abstractOne x) (b.abstractOne x)
 
+-- Helper for (6): `DExpr.abstractParam` shifts block parameters from depth `cb` to depth `0`.
+theorem openAtDepth_abstractParam {np cb : Nat} {xs : List Nat} (hxs : xs.length = np)
+    {d d' : DExpr SessionHead} (h : DExpr.abstractParam np cb 0 d = some d') :
+    openAtDepth cb xs (dexprToOpen d) = openAtDepth 0 xs (dexprToOpen d')
+
 -- Entry from `ReplaceBodyAt` (6):
 theorem PartialRepl.of_replaceBodyAt
-    {containers primary cb e out σ τ}
-    (hrb : ReplaceBodyAt containers primary SessionHead.priv sessionLitSupport P.length
+    {containers primary} {np cb : Nat} {e out σ τ}
+    (hnp : P.length = np)
+    (hcat : ∀ hd ci, containers hd = some ci →
+      hd = .name ci.occ ∧ ci.siblingOccs[ci.sortIdx]? = some ci.occ)
+    (hrb : ReplaceBodyAt containers primary SessionHead.priv sessionLitSupport np
       (lsB.map ULevel.toRaw) cb e σ out τ)
     (hσ : σ.1 <+: reg) (hτ : τ.1 <+: reg) :
     PartialRepl P lsB reg
@@ -136,7 +144,7 @@ theorem PartialRepl.scoped (hregClosed) {xs : List Nat} {s b : OpenTerm}
 ```
 
 *Proof notes:*
-- `(6)`: induction on `ReplaceBodyAt` (`SessionTheory/DiscoverRun.lean:267-305`). At `existing`/`allocate`, `(args.take ci.nparams).mapM (DExpr.abstractParam np cb 0) = some absDs` says `openAtDepth cb (P.map Prod.fst) (dexprToOpen (args.take ci.nparams)) = absDs.map (dexprOpenAt P)`, and `args.drop ci.nparams` matches by `PartialRepl.refl`.
+- `(6)`: induction on `ReplaceBodyAt` (`SessionTheory/DiscoverRun.lean:267-305`). At `existing`/`allocate`, `hcat` identifies `hd = .name ci.occ` and `entries[ci.sortIdx].key.containerOcc = ci.occ` (from `ContainerCatalogueT`, `Layout.lean:105-108`, and `syn.containerFn`, `Layout.lean:22`); `openAtDepth_abstractParam` (generalized to arbitrary `inner : Nat`) turns `(args.take ci.nparams).mapM (DExpr.abstractParam np cb 0) = some absDs` into `openAtDepth cb (P.map Prod.fst) (dexprToOpen (args.take ci.nparams)) = absDs.map (dexprOpenAt P)`, and `args.drop ci.nparams` matches by `PartialRepl.refl`.
 - `(7)` & `(8)`: `hit` cannot fire at a redex or gadget head because `rows₀` has unique names and `.former ≠ .definition`, while `.priv` is never `.lam`/`.letE`/`.name`. In δ, the definition body `v.toOpen.substLevels r.params us` is identical on both sides (`PartialRepl.refl`).
 - `(9)`: structural induction on `PartialRepl`; `hit` is contradicted because `b` mentions `.priv a.val`.
 - `(10)`: structural induction on `PartialRepl`; `hit` introduces only `OpenTermH.vars P` (in `xs` by `hP`) and `rest_b` (in `xs` by IH on `rest_s`).

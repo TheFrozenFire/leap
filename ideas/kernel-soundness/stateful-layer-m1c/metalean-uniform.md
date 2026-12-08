@@ -52,9 +52,7 @@ inductive Expr.SelfUniformNoRec {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) 
       Expr.SelfUniformNoRec E₀ I (Nat.le_succ_of_le hn) (Γ.snoc t) b →
       Expr.SelfUniformNoRec E₀ I hn Γ (.forallE t b)
   | letE {n : Nat} {hn : ι.nparams ≤ n} {Γ t v b} :
-      Expr.SelfUniformNoRec E₀ I hn Γ t →
-      Expr.SelfUniformNoRec E₀ I hn Γ v →
-      Expr.SelfUniformNoRec E₀ I (Nat.le_succ_of_le hn) (Γ.snoc t) b →
+      Expr.SelfUniformNoRec E₀ I hn Γ (b.inst v) →
       Expr.SelfUniformNoRec E₀ I hn Γ (.letE t v b)
   | ind_here {n : Nat} {hn : ι.nparams ≤ n} {Γ} (s : Fin ι.nsorts)
       (is : Fin (ι.nindices s) → Expr (ζ₀.snoc (.inductive ι)) ι.nlevels n) :
@@ -142,7 +140,7 @@ Replace `primAuxParamsUniform` in `Inductive.NestedSupported` (`NestedSupported.
     ∀ q, ((I.auxSorts a).params q).SelfUniformNoRec E₀ I le_rfl (I.params.map (.step .refl))
 ```
 
-*(Existing `ConcreteWitnesses.lean` witnesses pass via `Expr.SelfUniformNoRec.of_selfUniform`.)*
+*(Existing `ConcreteWitnesses.lean` witnesses pass via `Expr.SelfUniformNoRec.of_selfUniform`. We also record the standard 10-line weakening lemma `Expr.SelfUniformNoRec.wk : e.SelfUniformNoRec E₀ I hn Γ → e.wk.SelfUniformNoRec E₀ I (Nat.le_succ_of_le hn) (Γ.snoc A)`, proved by structural induction using `DefeqR.wk` and `Expr.SelfUniform.wk`.)*
 
 ## 3. Verification in `Metalean/SetSemantics/Consistency/NestedModel.lean`
 
@@ -169,7 +167,8 @@ theorem midAtoms_denote_eq_of_selfUniformNoRec
 **Proof by induction on `hsu`:**
 - `of_selfUniform`: `Expr.denote_eq_of_selfUniform (midAtoms_map …) (candAtoms_map …) (midAtoms_ind_eq_candAtoms …) h hγ_p`.
 - `defeq hdef _ ih`: `soundness_noRec` on `midAtoms` (via `midAtoms_map` + `midAtoms_hself`) and `candAtoms` (via `candAtoms_map` + `candAtoms_hself`) on `hdef.instLevel ls` equates `e₁` with `e₂` in both models; `ih` equates `e₂` across models.
-- `app`, `lam`, `forallE`, `letE`, `ind_here`, `ind_there`, `ctor_there`, `recr_there`, `quot*_there`: structural congruence (using `midAtoms_ind_eq_candAtoms` for `ind_here`, `midAtoms_map`/`candAtoms_map` for all `.there` atoms, and extending `γ` by `Fin.snoc γ x` with `x ∈ midAtoms[γ]⟦t{ls}⟧ = candAtoms[γ]⟦t{ls}⟧` for `lam`/`forallE`, and by `midAtoms[γ]⟦v{ls}⟧ = candAtoms[γ]⟦v{ls}⟧` for `letE`).
+- `app`, `lam`, `forallE`, `ind_here`, `ind_there`, `ctor_there`, `recr_there`, `quot*_there`: structural congruence (using `midAtoms_ind_eq_candAtoms` for `ind_here`, `midAtoms_map`/`candAtoms_map` for all `.there` atoms, and extending `γ` by `Fin.snoc γ x` with `x ∈ midAtoms[γ]⟦t{ls}⟧ = candAtoms[γ]⟦t{ls}⟧` for `lam`/`forallE`).
+- `letE _ ih`: in both models, `ε[γ]⟦(.letE t v b){ls}⟧ = ε[Fin.snoc γ (ε[γ]⟦v{ls}⟧)]⟦b{ls}⟧ = ε[γ]⟦(b.inst v){ls}⟧` by `Expr.denote_subst` (`Metalean/SetSemantics/Denote.lean`), so `ih` closes the case with no typing premise on `v` or `t`.
 - **`proj_there` (the new rule):**
   Let `ε₁ := midAtoms …`, `ε₂ := candAtoms …`. By IH, `v_maj := ε₁[γ]⟦maj{ls}⟧ = ε₂[γ]⟦maj{ls}⟧`.
   Case split on `v{ls}.eval ![] = 0`:
@@ -199,24 +198,33 @@ theorem prim_aux_params_uniformOccs {P : Pred} {b : BlockDecl} {syn : BlockSyn b
       OpenTerm.toClosedDExpr t_q.toOpen = some ((syn.registry[a]).key.abstractedParams[q.val]) ∧
       t_q.UniformOccs (b.types.map (·.sig.name)) syn.universes b.params 0
 
-/-- Any `Term.UniformOccs` tree read in `bev.fe.pubEnv` maps under `primMap` to an
-`Expr.SelfUniformNoRec` term in `P.E.snoc (.inductive (blockOf P b syn bev))`. -/
+/-- Any `Term.UniformOccs` tree read in `bev.fe.pubEnv` under an arbitrary `LocalTele` `Ξ`
+(whose `let`-substituted bindings are `SelfUniformNoRec` and whose first `np` slots are the
+block parameter variables) maps under `primMap ∘ subst Ξ.letSubst` to `Expr.SelfUniformNoRec`
+in `P.E.snoc (.inductive (blockOf P b syn bev))`. -/
 theorem uniformOccs_primMap_selfUniformNoRec
     {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {bev : BlockEv P b syn}
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
-    {d : Nat} {Δ : Ctx (famAxSigs P.ζ syn.universes.length b.types.length)
-      syn.universes.length bev.fe.np (bev.fe.np + d)}
-    {t : Term} {e_pub T_pub : Expr (famAxSigs P.ζ syn.universes.length b.types.length)
+    {d m : Nat}
+    {Ξ : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length)
+      syn.universes.length (bev.fe.np + d) (bev.fe.np + m)}
+    {t : Term} {e_pub : Expr (famAxSigs P.ζ syn.universes.length b.types.length)
       syn.universes.length (bev.fe.np + d)}
+    {T_pub : Expr (famAxSigs P.ζ syn.universes.length b.types.length)
+      syn.universes.length (bev.fe.np + m)}
     (hu : t.UniformOccs (b.types.map (·.sig.name)) syn.universes b.params d)
-    (hΓ : bev.fe.pubEnv[bev.fe.paramsUp b.types.length ++ Δ] ⊢ ok)
+    (hΓ : bev.fe.pubEnv[Ξ.toCtx] ⊢ ok)
+    (hP_let : ∀ q : Fin bev.fe.np, Ξ.letSubst ⟨q.val, by omega⟩ = .var ⟨q.val, by omega⟩)
+    (hletUnif : ∀ v : Var (bev.fe.np + d),
+      (primMap P b syn bev (Ξ.letSubst v)).SelfUniformNoRec P.E (blockOf P b syn bev)
+        (by dsimp [blockSig]; omega)
+        (primMapCtx P b syn bev Ξ.toCtx))
     (hrd : Reads bev.fe.pubEnv .all (pubAxRoles P bev.fe bev.primNames_nodup bev.names_fresh)
-      syn.universes bev.universes_nodup
-      (LocalTele.ofCtx (bev.fe.paramsUp b.types.length ++ Δ)) (fun _ => none) t e_pub)
-    (hty : bev.fe.pubEnv[bev.fe.paramsUp b.types.length ++ Δ] ⊢ e_pub : T_pub) :
-    (primMap P b syn bev e_pub).SelfUniformNoRec P.E (blockOf P b syn bev)
+      syn.universes bev.universes_nodup Ξ (fun _ => none) t e_pub)
+    (hty : bev.fe.pubEnv[Ξ.toCtx] ⊢ e_pub.subst Ξ.letSubst : T_pub) :
+    (primMap P b syn bev (e_pub.subst Ξ.letSubst)).SelfUniformNoRec P.E (blockOf P b syn bev)
       (by dsimp [blockSig]; omega)
-      (primMapCtx P b syn bev (bev.fe.paramsUp b.types.length ++ Δ))
+      (primMapCtx P b syn bev Ξ.toCtx)
 
 /-- **N2:** `primAuxParamsUniform` for `I := blockOf P b syn bev`. -/
 theorem blockOf_primAuxParamsUniform
@@ -233,9 +241,12 @@ theorem blockOf_primAuxParamsUniform
 
 *Proof notes:*
 - `prim_aux_params_uniformOccs`: `hex` forces `.priv a` to occur in `syn.outss[s][c]` (`ExposeStepT` never introduces `.priv a`); `ReplaceBodyAt` on `syn.seeds[s][c]` produces `.priv a` only via `existing` or `allocate` at a `ContainerHit` subterm whose `args.take ci.nparams` abstract via `DExpr.abstractParam b.params cb 0` to `syn.registry[a].key.abstractedParams`. By `UniformOccsOK` (`Layout.lean:226`), `syn.seeds[s][c]` satisfies `Term.UniformOccs … 0`, every subterm at depth `cb` satisfies `Term.UniformOccs … cb`, and `abstractParam` shifts `cb` back to `0`.
-- `uniformOccs_primMap_selfUniformNoRec`: induction on `hu` inverting `hrd` and `hty`:
-  - `occ`: `primMap` sends `Term.apps (.const (b.types[s']) (ps.map .param)) paramVars` to `(primTerm s').wkClosed.apps paramVars`; by `famIndTerm_apps_defeqNoRec` (`StageMaps.lean`), this is `DefeqNoRec`-equal to `Ctx.lam (.ind .here s' Level.param (fun p => .var ⟨p.val, _⟩) (fun i => .var ⟨n + i.val, _⟩)) (((I.indices s').map (.step .refl)).wkN d)`, which is `SelfUniformNoRec.of_selfUniform` (even when `ι.nindices s' > 0`, because `I.indices s'` lives in `P.E` with zero `.here`!). Then `SelfUniformNoRec.defeq` closes the case.
-  - `const` (`n ∉ primaryNames`), `bound`, `free`, `sort`, `natLit`, `strLit`: `primMap` maps predecessor heads to `.there _` with no `.here`, hence `of_selfUniform`.
-  - `app`, `lam`, `pi`, `letE`: IH + the corresponding `SelfUniformNoRec` constructor (note for `letE`, `LocalTele.ofCtx` generalizes to arbitrary `LocalTele` via `letSubst`, or `Reads.letE` builds `.letE` directly).
-  - `proj` (`o ∉ primaryNames`): `Reads.proj` builds `canonicalProjTerm … ps_raw … s'`, whose `primMap` image is `.recr (.there η₀) (.inl s₀) ls₀ v (primMap ∘ ps_raw) ms mins hi.elim (primMap s')` with `mins (.inl s₀) c₀ = Ctx.lam (projCaseVar …) (caseTele …)` (`Metalean/Checker/Value/Projection.lean:380-401`) and `∀ ν, v.eval ν = 0 ∨ ((P.E.get η₀).block.level{ls₀}).eval ν ≠ 0` (from `TelescopeProjOK`'s `GenericProjOK`, `Projection.lean`, forbidding Type projection from `Prop`). IH on `s'` + `SelfUniformNoRec.proj_there` closes the case directly.
-- `blockOf_primAuxParamsUniform`: combines the two lemmas with `EntryReadsT` (`Model/Inductive/Evidence.lean`, giving `Reads bev.fe.pubEnv` of `t_q` as `(bev.entry a).d q`) and `reads_unique_defeq_ctx` + `primMap_defeq` + `SelfUniformNoRec.defeq`.
+- `uniformOccs_primMap_selfUniformNoRec`: induction on `hu` generalizing `m, Ξ, e_pub, T_pub`, inverting `hrd` and `hty`:
+  - `occ`: `e_pub.subst Ξ.letSubst = (.const (famAxHead (.inl s')) Level.param).wkClosed.apps (fun q => .var ⟨q.val, _⟩)` (by `hP_let`); `primMap` gives `(primTerm s').wkClosed.apps paramVars`, which by `famIndTerm_apps_defeqNoRec` (`StageMaps.lean`) is `DefeqNoRec`-equal in `primMapCtx Ξ.toCtx` to `Ctx.lam (.ind .here s' Level.param (fun p => .var ⟨p.val, _⟩) (fun i => .var ⟨n + i.val, _⟩)) (((I.indices s').map (.step .refl)).wkN m)`, which is `SelfUniformNoRec.of_selfUniform` (even when `ι.nindices s' > 0`, because `I.indices s'` lives in `P.E` with zero `.here`!). Then `SelfUniformNoRec.defeq` closes the case.
+  - `bound`: `e_pub = .var v`, so `primMap (e_pub.subst Ξ.letSubst) = primMap (Ξ.letSubst v)`, closed immediately by `hletUnif v`.
+  - `const` (`n ∉ primaryNames`), `free`, `sort`, `natLit`, `strLit`: `primMap` maps predecessor heads to `.there _` with no `.here`, hence `of_selfUniform`.
+  - `app`: `Defeq.app_inv` + IH + `SelfUniformNoRec.app`.
+  - `lam`, `pi`: `Defeq.lam_inv` / `Defeq.forallE_ty_inv`; extend `Ξ` to `Ξ.snocVar d'` (lifting `hletUnif` via `SelfUniformNoRec.wk` and `of_selfUniform` for the new variable); IH + `SelfUniformNoRec.lam` / `.forallE`.
+  - `letE`: `Defeq.letE_inv` (`Inversion.lean:852-859`) gives `bev.fe.pubEnv[Ξ.toCtx] ⊢ v'.subst Ξ.letSubst : ty'.subst Ξ.letSubst` and `bev.fe.pubEnv[Ξ.toCtx] ⊢ (b'.subst Ξ.letSubst.lift).inst (v'.subst Ξ.letSubst) : r`, which is `b'.subst (Ξ.snocLet ty' v').letSubst : r` over the same `toCtx`. IH on `v` supplies `hletUnif` for the new variable of `Ξ.snocLet ty' v'`, IH on `b` gives `SelfUniformNoRec … (primMap (b'.subst (Ξ.snocLet ty' v').letSubst))`, and `SelfUniformNoRec.letE` (zeta) closes the case directly.
+  - `proj` (`o ∉ primaryNames`): `Reads.proj` builds `canonicalProjTerm … ps_raw … s'` with `E[Ξ.toCtx] ⊢ s'.subst Ξ.letSubst : .ind η₀ s₀ ls₀ (fun p => (ps_raw p).subst Ξ.letSubst) hi.elim`. Applying `primMap ∘ subst Ξ.letSubst` yields `.recr (.there η₀) (.inl s₀) ls₀ v (primMap ∘ subst Ξ.letSubst ∘ ps_raw) ms mins hi.elim (primMap (s'.subst Ξ.letSubst))` with `mins (.inl s₀) c₀ = Ctx.lam (projCaseVar …) (caseTele …)` (`Metalean/Checker/Value/Projection.lean:380-401`) and `∀ ν, v.eval ν = 0 ∨ ((P.E.get η₀).block.level{ls₀}).eval ν ≠ 0` (from `TelescopeProjOK`'s `GenericProjOK`). IH on `s'` + `SelfUniformNoRec.proj_there` closes the case directly.
+- `blockOf_primAuxParamsUniform`: instantiates `uniformOccs_primMap_selfUniformNoRec` at `Ξ := LocalTele.ofCtx (bev.fe.paramsUp b.types.length)` (where `Ξ.letSubst = Subst.id`, so `hP_let` is `rfl` and `hletUnif` is `of_selfUniform`), combined with `prim_aux_params_uniformOccs`, `EntryReadsT`, `reads_unique_defeq_ctx`, `primMap_defeq`, and `SelfUniformNoRec.defeq`.
