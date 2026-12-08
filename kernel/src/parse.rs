@@ -3338,6 +3338,51 @@ mod tests {
         refused(&mut input, "u_out", vec![w], sort_succ_u);
     }
 
+    #[test]
+    fn universe_masks_handle_127_params_over_256_subsets_and_overflow_fallback() {
+        use crate::declaration::{Declaration, Signature};
+        let mut input = input_with(1);
+        let params: Vec<Name> = (0..130).map(|i| input.env.name(&format!("up_{i}"))).collect();
+        let sorts: Vec<Expr> = params
+            .iter()
+            .map(|&p| {
+                let l = input.t.level(Univ::Param(p));
+                input.t.node(Node::Sort(l))
+            })
+            .collect();
+        // Exercise >256 distinct subsets within the 127-bit mask capacity.
+        for mask in 1u32..=270 {
+            let mut ps = Vec::new();
+            let mut ty = sorts[0];
+            for bit in 0..9 {
+                if (mask & (1 << bit)) != 0 {
+                    ps.push(params[bit]);
+                    ty = sorts[bit];
+                }
+            }
+            let name = input.env.name(&format!("sub_{mask}"));
+            input
+                .declare(Declaration::Axiom { signature: Signature { name, params: ps, ty }, unsafe_: false })
+                .unwrap();
+        }
+        assert!(input.param_mask_table.len() > 256);
+        // Exercise parameters 64..127 (inside u128 mask) and 127..130 (overflow fallback to inductive::params_within).
+        for i in 9..130 {
+            let name = input.env.name(&format!("p_{i}"));
+            input
+                .declare(Declaration::Axiom { signature: Signature { name, params: vec![params[i]], ty: sorts[i] }, unsafe_: false })
+                .unwrap();
+        }
+        assert_eq!(input.level_param_ids.len(), 127);
+        // Overflowed parameter (index 129) must still be rejected when not declared in `params`.
+        let cp = input.checkpoint().unwrap();
+        let bad = input.env.name("bad_overflow");
+        assert!(input
+            .declare(Declaration::Axiom { signature: Signature { name: bad, params: vec![params[128]], ty: sorts[129] }, unsafe_: false })
+            .is_err());
+        input.rollback(cp).unwrap();
+    }
+
     /// The axiom `name : ty`.
     fn axiom_named(input: &mut Input, name: &str, ty: Expr) -> Name {
         use crate::declaration::{Declaration, Signature};
