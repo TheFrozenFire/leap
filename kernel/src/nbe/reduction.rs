@@ -97,6 +97,7 @@ impl ReductionCheckpoint {
             envs,
             frame_values,
             frame_ids,
+            pruned_cache: _,
             exact_vars,
             sparse_envs,
             sparse_keys,
@@ -224,6 +225,7 @@ impl ReductionCheckpoint {
         s.envs.copy_from_slice(&self.envs);
         s.frame_values.truncate(self.frame_values);
         s.frame_ids = self.frame_ids;
+        s.pruned_cache.clear();
         s.exact_vars = self.exact_vars;
         s.sparse_envs = self.sparse_envs;
         s.sparse_keys = self.sparse_keys;

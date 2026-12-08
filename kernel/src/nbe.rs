@@ -347,6 +347,94 @@ impl EnvNode {
 
 const _: () = assert!(std::mem::size_of::<EnvNode>() == 32);
 
+/// Direct-mapped overflow cache for `(env, mask) -> pruned` beyond the
+/// single inline `EnvNode::pruned` slot, with O(1) epoch invalidation.
+const PRUNED_CACHE_BITS: u32 = 14;
+
+#[derive(Clone, Copy, Default)]
+struct PrunedSlot {
+    env: EnvId,
+    pruned: EnvId,
+    epoch: u32,
+}
+
+#[derive(Clone)]
+struct PrunedCache {
+    slots: Vec<PrunedSlot>,
+    epoch: u32,
+}
+
+impl Default for PrunedCache {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            epoch: 1,
+        }
+    }
+}
+
+impl PrunedCache {
+    #[inline(always)]
+    fn idx(env: EnvId, mask: u64) -> usize {
+        const K: u64 = 0x9E37_79B9_7F4A_7C15;
+        ((u64::from(env.0).wrapping_mul(K) ^ mask).wrapping_mul(K) >> (64 - PRUNED_CACHE_BITS))
+            as usize
+    }
+
+    #[inline(always)]
+    fn get(&self, env: EnvId, mask: u64, envs: &[EnvNode]) -> Option<EnvId> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let slot = self.slots[Self::idx(env, mask)];
+        if slot.epoch == self.epoch
+            && slot.env == env
+            && envs[slot.pruned.0 as usize].presence == mask
+        {
+            Some(slot.pruned)
+        } else {
+            None
+        }
+    }
+
+    #[inline(always)]
+    fn insert(&mut self, env: EnvId, mask: u64, pruned: EnvId) {
+        if self.slots.is_empty() {
+            self.alloc();
+        }
+        let i = Self::idx(env, mask);
+        self.slots[i] = PrunedSlot {
+            env,
+            pruned,
+            epoch: self.epoch,
+        };
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn alloc(&mut self) {
+        self.slots = vec![PrunedSlot::default(); 1 << PRUNED_CACHE_BITS];
+    }
+
+    fn clear(&mut self) {
+        if self.slots.is_empty() {
+            return;
+        }
+        if self.epoch == u32::MAX {
+            for slot in &mut self.slots {
+                slot.epoch = 0;
+            }
+            self.epoch = 1;
+        } else {
+            self.epoch += 1;
+        }
+    }
+
+    fn size(&self) -> usize {
+        self.slots.len() * std::mem::size_of::<PrunedSlot>()
+    }
+}
+
 #[inline]
 fn binding_hash(parent: EnvId, value: V) -> u32 {
     (pack(parent.0, value.0).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as u32
@@ -420,6 +508,8 @@ pub(crate) struct Store {
     frame_values: Vec<V>,
     /// Frames by a hash of their substitution, mask and values.
     frame_ids: EnvIndex,
+    /// Overflow cache for `(env, mask) -> pruned` beyond `EnvNode::pruned`.
+    pruned_cache: PrunedCache,
     /// Sorted exact loose-variable sets, including indices beyond 63.
     exact_vars: FxHashMap<Expr, Vec<u32>>,
     /// Representatives agreeing on the universe substitution and listed variables.
@@ -507,6 +597,7 @@ impl Default for Store {
             envs: Default::default(),
             frame_values: Default::default(),
             frame_ids: Default::default(),
+            pruned_cache: Default::default(),
             exact_vars: Default::default(),
             sparse_envs: Default::default(),
             sparse_keys: Default::default(),
@@ -576,6 +667,7 @@ impl Store {
             envs,
             frame_values,
             frame_ids,
+            pruned_cache,
             exact_vars,
             sparse_envs,
             sparse_keys,
@@ -634,6 +726,7 @@ impl Store {
         envs.clear();
         frame_values.clear();
         frame_ids.clear();
+        pruned_cache.clear();
         exact_vars.clear();
         sparse_envs.clear();
         sparse_keys.clear();
@@ -808,6 +901,7 @@ impl Store {
             + vec(&self.envs)
             + vec(&self.frame_values)
             + self.frame_ids.size()
+            + self.pruned_cache.size()
             + map(&self.exact_vars)
             + map(&self.sparse_envs)
             + table(&self.sparse_keys)
@@ -1961,8 +2055,13 @@ impl<'a> Engine<'a> {
         if m == node.presence && node.len <= 64 && !node.is_dense() {
             return Ok(env);
         }
-        if node.pruned != ROOT && self.s.envs[node.pruned.0 as usize].presence == m {
-            return Ok(node.pruned);
+        if node.pruned != ROOT {
+            if self.s.envs[node.pruned.0 as usize].presence == m {
+                return Ok(node.pruned);
+            }
+            if let Some(f) = self.s.pruned_cache.get(env, m, &self.s.envs) {
+                return Ok(f);
+            }
         }
         self.prune(env, m)
     }
@@ -2276,6 +2375,11 @@ impl<'a> Engine<'a> {
                 self.intern_frame(node.subst, m, &stack[..n])
             }
         };
+        let old = self.s.envs[env.0 as usize].pruned;
+        if old != ROOT {
+            let old_mask = self.s.envs[old.0 as usize].presence;
+            self.s.pruned_cache.insert(env, old_mask, old);
+        }
         self.s.envs[env.0 as usize].pruned = f;
         Ok(f)
     }
@@ -7109,6 +7213,49 @@ mod tests {
             Ok(en.closed(lam))
         });
         assert_eq!(rigid_closed.ok(), Some(false));
+    }
+
+    #[test]
+    fn pruned_cache_handles_multiple_masks_and_invalidation() {
+        let mut t = Terms::new();
+        let env_map = Environment::new();
+        let prop = t.node(Node::Sort(0));
+        t.freeze();
+        let mut en = Engine::new(t, None, &env_map, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut e = ROOT;
+        let mut lv = 0;
+        for _ in 0..5u32 {
+            let v = en.sort(lv);
+            lv = en.s.u.succ(lv);
+            e = en.extend(e, v);
+        }
+        // Three distinct proper-subset masks on the same env exercise both `EnvNode::pruned`
+        // and the `PrunedCache` overflow table.
+        let m1 = 1u64 << 0;
+        let m2 = 1u64 << 1;
+        let m3 = (1u64 << 0) | (1u64 << 2);
+        let p1 = en.masked_key(e, m1).ok().unwrap();
+        let p2 = en.masked_key(e, m2).ok().unwrap();
+        let p3 = en.masked_key(e, m3).ok().unwrap();
+        assert_eq!(en.s.pruned_cache.get(e, m1, &en.s.envs), Some(p1));
+        assert_eq!(en.s.pruned_cache.get(e, m2, &en.s.envs), Some(p2));
+        assert_eq!(en.masked_key(e, m1).ok(), Some(p1));
+        assert_eq!(en.masked_key(e, m2).ok(), Some(p2));
+        assert_eq!(en.masked_key(e, m3).ok(), Some(p3));
+        // Reduction rollback invalidates the overflow cache so no truncated `EnvId` survives.
+        let pv = en.eval(ROOT, prop).ok().unwrap();
+        let cp = reduction::ReductionCheckpoint::new(&en);
+        let m4 = (1u64 << 1) | (1u64 << 3);
+        let _ = en.masked_key(e, m4).ok().unwrap();
+        cp.restore(&mut en, pv, pv);
+        assert_eq!(en.s.pruned_cache.get(e, m1, &en.s.envs), None);
+        assert_eq!(en.s.pruned_cache.get(e, m4, &en.s.envs), None);
+        // `Store::clear` also invalidates the overflow cache.
+        let _ = en.masked_key(e, m1).ok().unwrap();
+        let _ = en.masked_key(e, m2).ok().unwrap();
+        assert!(en.s.pruned_cache.get(e, m1, &en.s.envs).is_some());
+        en.s.clear();
+        assert_eq!(en.s.pruned_cache.get(e, m1, &en.s.envs), None);
     }
 
     #[test]
