@@ -55,7 +55,7 @@ pub struct Caches {
     pub infer: FxHashMap<(Expr, bool), Expr>,
     /// Inferred types for metavariable-free terms with free variables whose inference depended on neither
     /// metavariables nor aliased locals, tagged with `Store::fvar_alias_ver`.
-    pub infer_fvar: FxHashMap<(Expr, bool), (Expr, u64)>,
+    pub infer_fvar: FxHashMap<(Expr, super::Ctx, bool), (Expr, u64)>,
     pub unfold: super::termcache::TermCache<Option<Expr>>,
     /// The alternative taken by a matcher's application to its parameters, motive and discriminants, and its
     /// arguments, by that application and transparency.

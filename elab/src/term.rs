@@ -840,13 +840,9 @@ impl Store {
         cache.insert((e, off), r);
         r
     }
-    #[inline]
-    fn is_identity_lparams(&self, ps: &[Name], us: &[Level]) -> bool {
-        ps.len() == us.len() && ps.iter().zip(us).all(|(&p, &u)| matches!(self.lv.get(u), crate::level::LNode::Param(q) if q == p))
-    }
     /// Substitute universe parameters.
     pub fn instantiate_lparams(&mut self, e: Expr, ps: &[Name], us: &[Level]) -> Expr {
-        if ps.is_empty() || !self.ex.has_lparam(e) || self.is_identity_lparams(ps, us) {
+        if ps.is_empty() || !self.ex.has_lparam(e) {
             return e;
         }
         let mut cache = self.pool.take();
@@ -928,7 +924,7 @@ impl Store {
     /// `instantiate_rev_lparams`, with `lists` the level lists already instantiated by `ps := us`, kept by the
     /// caller across calls with the same `ps` and `us`.
     pub fn instantiate_rev_lparams_with(&mut self, e: Expr, subst: &[Expr], ps: &[Name], us: &[Level], lists: &mut Vec<(u32, u32)>) -> Expr {
-        if ps.is_empty() || !self.ex.has_lparam(e) || self.is_identity_lparams(ps, us) {
+        if ps.is_empty() || !self.ex.has_lparam(e) {
             return self.instantiate_rev(e, subst);
         }
         let mut cache = self.pool.take();

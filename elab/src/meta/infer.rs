@@ -134,7 +134,7 @@ impl Meta {
                 let has_mvar = self.st.ex.has_any_mvar(e);
                 let has_fvar = self.st.ex.has_fvar(e);
                 let cache_closed = !has_mvar && !has_fvar;
-                let cache_fvar = !has_mvar && has_fvar;
+                let cache_fvar = !has_mvar && has_fvar && self.can_unfold_custom.is_none() && self.zeta_delta_set.is_empty();
                 // Keyed by the configuration `withInferTypeConfig` puts in force, as Lean's `mkExprConfigCacheKey`:
                 // its transparency is at least `default`, so `all` is what tells the results apart.
                 let all = self.transparency == super::Transparency::All;
@@ -152,12 +152,13 @@ impl Meta {
                     }
                 } else if cache_fvar {
                     let ver = self.st.fvar_alias_ver;
-                    if let Some(&(t, v)) = self.caches.infer_fvar.get(&(e, all)) && v == ver {
+                    let fkey = (e, self.lctx, all);
+                    if let Some(&(t, v)) = self.caches.infer_fvar.get(&fkey) && v == ver {
                         return Ok(t);
                     }
                     if !self.eta_struct && self.config_stashable()
                         && let Some((c, _)) = &self.config_stash[Self::config_slot(true, self.zeta_delta, self.smart_unfolding)]
-                        && let Some(&(t, v)) = c.infer_fvar.get(&(e, all))
+                        && let Some(&(t, v)) = c.infer_fvar.get(&fkey)
                         && v == ver
                     {
                         return Ok(t);
@@ -183,7 +184,7 @@ impl Meta {
                     self.caches.infer.insert((e, all), t);
                 } else if cache_fvar && !dep_mvar && !dep_alias && !self.st.ex.has_any_mvar(t) {
                     let ver = self.st.fvar_alias_ver;
-                    self.caches.infer_fvar.insert((e, all), (t, ver));
+                    self.caches.infer_fvar.insert((e, self.lctx, all), (t, ver));
                 } else {
                     self.infer_memo.put(e.0 as u64 | (all as u64) << 32, (t.0, self.state_id()));
                 }

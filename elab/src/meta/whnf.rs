@@ -1045,7 +1045,8 @@ impl Meta {
             self.at_matcher = matches!(self.transparency, T::Reducible | T::Instances | T::Implicit);
             let d2 = self.whnf(major_val);
             self.at_matcher = old;
-            let mut d2 = self.cleanup_nat_offset(d2?)?;
+            let d2 = self.to_ctor_if_lit(d2?)?;
+            let mut d2 = self.cleanup_nat_offset(d2)?;
             let mut ctor_name = self.is_constructor_app(d2);
             if ctor_name.is_none() && info.k {
                 let old = self.at_matcher;
