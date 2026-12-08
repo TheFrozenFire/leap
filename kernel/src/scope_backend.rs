@@ -317,6 +317,7 @@ pub(crate) enum NodeView {
 pub(crate) struct StorageView<'a> {
     storage: &'a Storage,
     packed: &'a [PackedNode],
+    extra: &'a [[u32; 2]],
 }
 
 impl<'a> StorageView<'a> {
@@ -326,33 +327,66 @@ impl<'a> StorageView<'a> {
     }
 
     #[inline(always)]
-    pub(crate) fn view_node_fast(self, e: u32) -> NodeView {
-        self.storage.view_packed(self.packed[e as usize])
+    fn extra_at(self, idx: u32) -> [u32; 2] {
+        let i = idx as usize;
+        if i < self.extra.len() {
+            self.extra[i]
+        } else {
+            self.storage.extra_at_slow(idx)
+        }
     }
 
     #[inline(always)]
-    fn packed_at(self, e: u32) -> PackedNode {
+    fn decode_view(self, p: &PackedNode) -> NodeView {
+        match p.kind {
+            PackedKind::Bound => NodeView::Bound(p.a),
+            PackedKind::Free => NodeView::Free(p.a),
+            PackedKind::Sort => NodeView::Sort(p.a),
+            PackedKind::Const => NodeView::Const(p.a, p.b == 0),
+            PackedKind::App => NodeView::App(p.a, p.b),
+            PackedKind::Lam => NodeView::Lam(p.a, p.b),
+            PackedKind::Pi => NodeView::Pi(p.a, p.b),
+            PackedKind::Let => {
+                let [v, b] = self.extra_at(p.b);
+                NodeView::Let(p.a, v, b)
+            }
+            PackedKind::Proj => {
+                let [n, i] = self.extra_at(p.b);
+                NodeView::Proj(n, i, p.a)
+            }
+            PackedKind::Nat => NodeView::Nat,
+            PackedKind::Str => NodeView::Str,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn view_node_fast(self, e: u32) -> NodeView {
+        self.decode_view(&self.packed[e as usize])
+    }
+
+    #[inline(always)]
+    fn packed_ref(self, e: u32) -> &'a PackedNode {
         let idx = e as usize;
         if idx < self.packed.len() {
-            self.packed[idx]
+            &self.packed[idx]
         } else {
-            self.storage.packed_at_slow(e)
+            self.storage.packed_ref_slow(e)
         }
     }
 
     #[inline(always)]
     pub(crate) fn view_node(self, e: u32) -> NodeView {
-        self.storage.view_packed(self.packed_at(e))
+        self.decode_view(self.packed_ref(e))
     }
 
     #[inline(always)]
     pub(crate) fn polymorphic_at(self, e: u32) -> bool {
-        self.packed_at(e).polymorphic()
+        self.packed_ref(e).polymorphic()
     }
 
     #[inline(always)]
     pub(crate) fn with_const_universe_args<R>(self, e: u32, f: impl FnOnce(&[u32]) -> R) -> R {
-        self.storage.with_const_universe_args_from_packed(self.packed_at(e), f)
+        self.storage.with_const_universe_args_from_packed(*self.packed_ref(e), f)
     }
 }
 
@@ -655,12 +689,18 @@ impl Storage {
 
     #[cold]
     #[inline(never)]
-    pub(crate) fn packed_at_slow(&self, e: u32) -> PackedNode {
-        self.packed[e as usize]
+    pub(crate) fn packed_ref_slow(&self, e: u32) -> &PackedNode {
+        &self.packed[e as usize]
     }
 
     #[inline(always)]
     pub(crate) fn extra_at(&self, idx: u32) -> [u32; 2] {
+        self.extra[idx as usize]
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn extra_at_slow(&self, idx: u32) -> [u32; 2] {
         self.extra[idx as usize]
     }
 
@@ -877,7 +917,7 @@ impl Storage {
     #[inline(always)]
     pub(crate) fn meta_from_packed(&self, e: u32, p: PackedNode) -> Meta {
         let free_inline = p.inline_free();
-        if p.rng < u16::MAX && (p.u & WIDE_BIT) == 0 && free_inline < FREE_SAT {
+        if (p.u & WIDE_BIT) == 0 && free_inline < FREE_SAT {
             let mask = u64::from(p.u);
             return Meta {
                 support_or_bound: mask,
@@ -1052,6 +1092,7 @@ impl Storage {
         StorageView {
             storage: self,
             packed: self.packed.unfrozen_tail(),
+            extra: self.extra.unfrozen_tail(),
         }
     }
 
@@ -1060,6 +1101,7 @@ impl Storage {
         StorageView {
             storage: self,
             packed: self.packed.base().contiguous(),
+            extra: self.extra.base().contiguous(),
         }
     }
 
@@ -1188,21 +1230,31 @@ impl Storage {
         } else {
             (self.packed[a as usize], self.packed[b as usize])
         };
-        // Fast path: both children have inline short bounds and 31-bit masks (exports have no locals).
-        if pa.rng < u16::MAX
-            && pb.rng < u16::MAX
-            && (pa.u & WIDE_BIT) == 0
-            && (pb.u & WIDE_BIT) == 0
-        {
+        // Fast path: `(u & WIDE_BIT) == 0` implies `rng < u16::MAX` and an inline 31-bit mask.
+        if ((pa.u | pb.u) & WIDE_BIT) == 0 {
             let right_mask = if binder { pb.u >> 1 } else { pb.u };
             let right_bound = pb.rng.saturating_sub(u16::from(binder));
             let rng = pa.rng.max(right_bound);
             let u = pa.u | right_mask;
-            let flags = u8::from(pa.polymorphic() | pb.polymorphic());
+            let flags = (pa.flags | pb.flags) & FLAG_POLY;
             let index = next_index(self.packed.len()).expect("expression store exhausted");
             self.packed.push(PackedNode { a, b, u, kind, flags, rng });
             return index;
         }
+        self.import_compound_slow(n, a, b, pa, pb, binder)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn import_compound_slow(
+        &mut self,
+        n: Node,
+        a: u32,
+        b: u32,
+        pa: PackedNode,
+        pb: PackedNode,
+        binder: bool,
+    ) -> u32 {
         let meta = self
             .meta_from_packed(a, pa)
             .combine(self.meta_from_packed(b, pb), binder, 0);

@@ -108,10 +108,14 @@ impl std::ops::DerefMut for Terms {
 #[derive(Default)]
 pub(crate) struct Frozen {
     packed: std::sync::Arc<crate::storage::Base<PackedNode>>,
+    extra: std::sync::Arc<crate::storage::Base<[u32; 2]>>,
 }
 impl Frozen {
     pub(crate) fn packed(&self) -> &crate::storage::Base<PackedNode> {
         &self.packed
+    }
+    pub(crate) fn extra(&self) -> &crate::storage::Base<[u32; 2]> {
+        &self.extra
     }
 }
 /// The leases of a fork of a term store's bases, which the store counts until they are retired.
@@ -126,6 +130,7 @@ impl Terms {
     pub(crate) fn frozen(&self) -> Frozen {
         Frozen {
             packed: self.scope.packed.shared_base(),
+            extra: self.scope.extra.shared_base(),
         }
     }
     /// Whether forks of this store are outstanding.

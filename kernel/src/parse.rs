@@ -4283,7 +4283,7 @@ mod tests {
             ("parse.rs", "settle_batch", "retire", 1), ("parse.rs", "with_saved_decls", "discard_decls", 1),
             ("parse.rs", "with_saved_decls", "restore_decls", 1), ("parse.rs", "with_saved_decls", "save_decls", 1),
             ("scope_backend.rs", "fork_leased", "fork_leased", 10), ("scope_backend.rs", "retire", "retire", 10),
-            ("term.rs", "fork_leased", "fork_leased", 4), ("term.rs", "frozen", "shared_base", 1),
+            ("term.rs", "fork_leased", "fork_leased", 4), ("term.rs", "frozen", "shared_base", 2),
             ("term.rs", "retire", "retire", 4), ("verified_arena.rs", "drain_from", "arc_exclusive_mut", 1),
             ("verified_arena.rs", "freeze", "arc_exclusive_mut", 1), ("verified_arena.rs", "reserve", "arc_exclusive_mut", 1),
             // `snapshot::freeze` seals an unleased, unforked owner's base before sharing it: the sequence is unchanged.
@@ -4513,7 +4513,7 @@ mod tests {
         let frozen = fork.frozen();
         let store = input.stores.pop().unwrap();
         let mut worker = crate::nbe::Engine::new(
-            fork, Some(frozen.packed()),
+            fork, Some(&frozen),
             &input.env, &crate::synthetic::Context::LIVE, store, vec![], false, false,
         );
         // Diagnostic read-back creates scratch terms without caching their ids.

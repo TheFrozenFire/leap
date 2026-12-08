@@ -30,7 +30,7 @@ pub(crate) fn check_declaration(
         let frozen = t.frozen();
         let mut en = Engine::new(
             t,
-            Some(frozen.packed()),
+            Some(&frozen),
             env,
             context,
             store,
