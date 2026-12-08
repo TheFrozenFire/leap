@@ -3640,7 +3640,7 @@ fn find_form<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, form: Form
                 let i = rt.host.exts.find_memo.get(name, bindings, public, generation)?;
                 let entry = rt.host.exts.find_memo.slots[i].as_ref()?;
                 let cached = entry.forms[form as usize].as_ref()?.clone();
-                if rt.host.grind_simprocs.recording() {
+                if rt.host.grind_simprocs.is_reading() {
                     let v = entry.value.ref_handle().to_owned();
                     read_grind_constant_slow(rt, name, Some(v.borrow()));
                 }
