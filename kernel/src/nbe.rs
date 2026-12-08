@@ -2720,6 +2720,7 @@ impl<'a> Engine<'a> {
 
     /// Intern a pruned frame holding `captured` values for `(subst, m)`.
     fn intern_frame(&mut self, subst: u32, m: u64, captured: &[V]) -> EnvId {
+        debug_assert_eq!(captured.len(), m.count_ones() as usize);
         if captured.len() == 1 {
             return self.intern_frame_one(subst, m, captured[0]);
         }
@@ -3190,12 +3191,12 @@ impl<'a> Engine<'a> {
         }
         let eval_key = pack(key.0, e);
         if matches!(p.kind(), PackedKind::Lam | PackedKind::Pi) {
-            if self.depth >= self.depth_limit {
-                return Err(self.fail_depth_limit());
-            }
             return match self.s.eval.probe(eval_key) {
                 Probe::Found(v) => Ok(v),
                 Probe::Vacant(slot) => {
+                    if self.depth >= self.depth_limit {
+                        return Err(self.fail_depth_limit());
+                    }
                     let (d, b) = p.binary();
                     let val = if p.kind() == PackedKind::Lam {
                         Val::Lam(d, key, b)
