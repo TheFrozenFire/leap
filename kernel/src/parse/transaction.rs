@@ -17,7 +17,7 @@ pub struct Checkpoint {
     /// Its identity, which no other checkpoint of the process has (`fresh_checkpoint`).
     owner: u64,
     parent: Option<u64>,
-    terms: (usize, usize),
+    terms: crate::term::TermsCheckpoint,
     names: usize,
     dependencies: usize,
     dependency_undo: usize,
@@ -128,7 +128,7 @@ mod tests {
         i.commit_checkpoint(&inner).unwrap();
         i.rollback(outer).unwrap();
         assert_eq!(i.t.free_variable(100).unwrap(), retained);
-        assert_eq!(i.t.nodes.len(), 1);
+        assert_eq!(i.t.node_len(), 1);
         assert_eq!(i.t.free_names.get(&(1, 0, 0)), None);
         assert_eq!(i.t.free_names.get(&(2, 0, 0)), None);
         assert_eq!(i.t.free_variable(3).unwrap(), outer_local);
@@ -273,7 +273,7 @@ mod tests {
         assert!(i.jobs.is_empty() && !i.t.leased() && !i.env.held());
         assert_eq!(i.env.decls().len(), 0);
         assert_eq!(i.count, 0);
-        assert_eq!(i.t.nodes.len(), 1);
+        assert_eq!(i.t.node_len(), 1);
     }
 
     #[test]

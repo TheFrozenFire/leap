@@ -10,7 +10,7 @@
 //! Malformed data yields fewer candidates, never an out-of-range read.
 use crate::{
     expr_ast::Node,
-    flat::{HINTS, HINT_TABLE, Image, NAMES, NODES},
+    flat::{HINTS, HINT_TABLE, Image, NAMES, PACKED_NODES},
 };
 use std::sync::Arc;
 
@@ -60,7 +60,7 @@ pub(crate) struct HintIndex {
 impl HintIndex {
     /// The index of `image`, whose section sizes its load checked.
     pub(crate) fn new(image: Arc<Image>) -> Self {
-        let nodes = u32::try_from(image.records(NODES)).expect("node count checked at load");
+        let nodes = u32::try_from(image.records(PACKED_NODES)).expect("node count checked at load");
         let names = u32::try_from(image.records(NAMES)).expect("name count checked at load");
         Self { image, nodes, names }
     }
