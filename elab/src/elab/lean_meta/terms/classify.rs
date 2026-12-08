@@ -183,13 +183,234 @@ fn constructor_prime<C: Core, T: CtorResult>(rt: &mut Rt<H<C>>, e: Obj<lean::Exp
     constructor_result(rt, value, ctx.core_state)
 }
 
-fn atom<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, atom: ExprView, n: usize, ctx: MetaArgs<'_>) -> R<Io<lean::LBool>> {
-    let ty = match atom {
-        ExprView::Const(v) => {
-            let name = v.decl_name(rt)?.to_owned();
-            let levels = v.us(rt)?.to_owned();
-            meta_call!(rt, calls::infer_const_type, ctx, name, levels)?
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ZeroCheck {
+    True,
+    False,
+    HasMVar,
+}
+
+fn always_zero_lean<C: Core>(rt: &mut Rt<H<C>>, level: Ref<lean::Level>) -> R<ZeroCheck> {
+    if matches!(level.view(rt)?, LevelView::Zero) {
+        return Ok(ZeroCheck::True);
+    }
+    if level_data_of(rt, level)? & (1 << 32) != 0 {
+        return Ok(ZeroCheck::HasMVar);
+    }
+    Ok(if always_zero(rt, level)? { ZeroCheck::True } else { ZeroCheck::False })
+}
+
+/// Evaluate `always_zero` on native store `level` under parameter substitution `ps -> us`, without allocating.
+fn always_zero_native_subst<C: Core>(
+    rt: &mut Rt<H<C>>,
+    level: crate::level::Level,
+    ps: &[crate::name::Name],
+    us: &[Ref<'_, lean::Level>],
+) -> R<ZeroCheck> {
+    use crate::level::LNode;
+    let node = rt.elab().m.st_ref().lv.get(level);
+    match node {
+        LNode::Zero => Ok(ZeroCheck::True),
+        LNode::Succ(_) => Ok(ZeroCheck::False),
+        LNode::MVar(_) => Ok(ZeroCheck::HasMVar),
+        LNode::Param(n) => {
+            if let Some(idx) = ps.iter().position(|&p| p == n) {
+                always_zero_lean(rt, us[idx])
+            } else {
+                Ok(ZeroCheck::False)
+            }
         }
+        LNode::IMax(_, b) => always_zero_native_subst(rt, b, ps, us),
+        LNode::Max(a, b) => {
+            let ca = always_zero_native_subst(rt, a, ps, us)?;
+            if ca == ZeroCheck::False { return Ok(ZeroCheck::False); }
+            let cb = always_zero_native_subst(rt, b, ps, us)?;
+            if cb == ZeroCheck::False { return Ok(ZeroCheck::False); }
+            if ca == ZeroCheck::HasMVar || cb == ZeroCheck::HasMVar { Ok(ZeroCheck::HasMVar) } else { Ok(ZeroCheck::True) }
+        }
+    }
+}
+
+/// Evaluate `never_zero` on native store `level` under parameter substitution `ps -> us`, without allocating.
+fn never_zero_native_subst<C: Core>(
+    rt: &mut Rt<H<C>>,
+    level: crate::level::Level,
+    ps: &[crate::name::Name],
+    us: &[Ref<'_, lean::Level>],
+) -> R<bool> {
+    use crate::level::LNode;
+    match rt.elab().m.st_ref().lv.get(level) {
+        LNode::Succ(_) => Ok(true),
+        LNode::Max(a, b) => Ok(never_zero_native_subst(rt, a, ps, us)? || never_zero_native_subst(rt, b, ps, us)?),
+        LNode::IMax(_, b) => never_zero_native_subst(rt, b, ps, us),
+        LNode::Param(n) => {
+            if let Some(idx) = ps.iter().position(|&p| p == n) {
+                never_zero(rt, us[idx])
+            } else {
+                Ok(false)
+            }
+        }
+        LNode::Zero | LNode::MVar(_) => Ok(false),
+    }
+}
+
+/// Fast path for `isArrowProp` on a constant's raw type `ty` (before level instantiation) with `lparams` and `us`.
+/// Returns `Ok(Some(res))` when decided without allocating an instantiated type, or `Ok(None)` to fall back.
+fn arrow_prop_const_fast<C: Core>(
+    rt: &mut Rt<H<C>>,
+    ty: E,
+    lparams: Ref<List<lean::Name>>,
+    us: Ref<List<lean::Level>>,
+    mut arity: usize,
+) -> R<Option<Obj<lean::LBool>>> {
+    use lean::LBool;
+    if let Some((k, _)) = ty.erase().external_word() && k & 0xff == super::super::handles::K_EXPR {
+        let mut cur = crate::expr::Expr((k >> 32) as u32);
+        let st = rt.elab().m.st_ref();
+        loop {
+            match st.get(cur) {
+                crate::expr::E::Pi(_, _, _, b) if arity != 0 => { cur = b; arity -= 1; }
+                crate::expr::E::Pi(..) => return Ok(Some(Obj::<LBool>::false_())),
+                crate::expr::E::Let(_, _, _, b, _) | crate::expr::E::MData(_, b) => cur = b,
+                crate::expr::E::Sort(u) if arity == 0 => {
+                    if !st.lv.has_param(u) && !st.lv.has_mvar(u) {
+                        return Ok(Some(if st.lv.get(u) == crate::level::LNode::Zero {
+                            Obj::<LBool>::true_()
+                        } else {
+                            let is_z = always_zero_native_subst(rt, u, &[], &[])?;
+                            if is_z == ZeroCheck::True { Obj::<LBool>::true_() } else { Obj::<LBool>::false_() }
+                        }));
+                    }
+                    let ps: smallvec::SmallVec<[crate::name::Name; 4]> = lparams.iter()
+                        .map(|n| super::super::syntax::native_name_ref(&mut rt.host, n)).collect();
+                    let us_vec: smallvec::SmallVec<[Ref<lean::Level>; 4]> = us.iter().collect();
+                    return Ok(match always_zero_native_subst(rt, u, &ps, &us_vec)? {
+                        ZeroCheck::True => Some(Obj::<LBool>::true_()),
+                        ZeroCheck::False => Some(Obj::<LBool>::false_()),
+                        ZeroCheck::HasMVar => None,
+                    });
+                }
+                _ => return Ok(Some(Obj::<LBool>::undef())),
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Fast path for `isArrowProposition` on a constant's raw type `ty` (before level instantiation) with `lparams` and `us`.
+fn arrow_proposition_const_fast<C: Core>(
+    rt: &mut Rt<H<C>>,
+    ty: E,
+    lparams: Ref<List<lean::Name>>,
+    us: Ref<List<lean::Level>>,
+    mut arity: usize,
+    ctx: MetaArgs<'_>,
+) -> R<Option<Io<lean::LBool>>> {
+    use lean::LBool;
+    if let Some((k, _)) = ty.erase().external_word() && k & 0xff == super::super::handles::K_EXPR {
+        let mut cur = crate::expr::Expr((k >> 32) as u32);
+        let mut binders: smallvec::SmallVec<[crate::expr::Expr; 16]> = smallvec::SmallVec::new();
+        {
+            let st = rt.elab().m.st_ref();
+            loop {
+                match st.get(cur) {
+                    crate::expr::E::Pi(_, _, d, b) if arity != 0 => { binders.push(d); cur = b; arity -= 1; }
+                    crate::expr::E::Let(_, d, _, b, _) => { binders.push(d); cur = b; }
+                    crate::expr::E::MData(_, b) => cur = b,
+                    crate::expr::E::BVar(idx) if arity == 0 => {
+                        let Some(bi) = binders.len().checked_sub(idx as usize + 1) else {
+                            return Ok(Some(io_ok(Obj::<LBool>::undef())));
+                        };
+                        let mut bt = binders[bi];
+                        loop {
+                            match st.get(bt) {
+                                crate::expr::E::Sort(u) => {
+                                    let ps: smallvec::SmallVec<[crate::name::Name; 4]> = if st.lv.has_param(u) {
+                                        lparams.iter().map(|n| super::super::syntax::native_name_ref(&mut rt.host, n)).collect()
+                                    } else {
+                                        smallvec::SmallVec::new()
+                                    };
+                                    let us_vec: smallvec::SmallVec<[Ref<lean::Level>; 4]> = if ps.is_empty() {
+                                        smallvec::SmallVec::new()
+                                    } else {
+                                        us.iter().collect()
+                                    };
+                                    if never_zero_native_subst(rt, u, &ps, &us_vec)? {
+                                        return Ok(Some(io_ok(Obj::<LBool>::false_())));
+                                    }
+                                    if always_zero_native_subst(rt, u, &ps, &us_vec)? == ZeroCheck::True {
+                                        return Ok(Some(io_ok(Obj::<LBool>::true_())));
+                                    }
+                                    return Ok(Some(io_ok(Obj::<LBool>::undef())));
+                                }
+                                crate::expr::E::App(f, a) => {
+                                    let crate::expr::E::Const(cn, _) = st.get(f) else {
+                                        return Ok(Some(io_ok(Obj::<LBool>::undef())));
+                                    };
+                                    if !st.names.prefix(cn).is_anon() || st.names.part(cn) != crate::name::Part::Str(st.names.find_sym("outParam").unwrap_or(u32::MAX)) {
+                                        return Ok(Some(io_ok(Obj::<LBool>::undef())));
+                                    }
+                                    bt = a;
+                                }
+                                _ => return Ok(Some(io_ok(Obj::<LBool>::undef()))),
+                            }
+                        }
+                    }
+                    _ if arity == 0 => break,
+                    _ => return Ok(Some(io_ok(Obj::<LBool>::undef()))),
+                }
+            }
+        }
+        // `cur` is the peeled return type with `arity == 0`: check if it needs level instantiation.
+        let has_lp = rt.elab().m.st_ref().ex.properties(cur).flags() & (1 << 3) != 0;
+        if !has_lp || lparams.is_scalar() || us.is_scalar() {
+            let body = super::super::handles::term(&mut rt.host, cur);
+            return Ok(Some(quick_ref::<C, false>(rt, body.borrow(), ctx)?));
+        }
+        let body = super::super::handles::term(&mut rt.host, cur);
+        let inst = super::levels::instantiate_list::<C, true>(rt, body.borrow(), lparams, us)?;
+        return Ok(Some(quick_ref::<C, false>(rt, inst.borrow(), ctx)?));
+    }
+    Ok(None)
+}
+
+fn atom<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, atom: ExprView, n: usize, ctx: MetaArgs<'_>) -> R<Io<lean::LBool>> {
+    if let ExprView::Const(v) = atom {
+        let name = v.decl_name(rt)?;
+        let levels = v.us(rt)?;
+        let env = ctx.core_state.get(rt).env().to_owned();
+        if let Some(info) = super::super::env::lookup_constant_info(rt, env.borrow(), name)? {
+            let cv = super::levels::constant_val(info.borrow());
+            let lparams = cv.level_params();
+            if lparams.iter().count() == levels.iter().count() {
+                let raw_ty = cv.type_();
+                if !PROOF {
+                    if let Some(ans) = arrow_prop_const_fast(rt, raw_ty, lparams, levels, n)? {
+                        return Ok(io_ok(ans));
+                    }
+                } else if let Some(ans) = arrow_proposition_const_fast(rt, raw_ty, lparams, levels, n, ctx)? {
+                    return Ok(ans);
+                }
+                let ty = calls::core_type_inst(rt, cv.to_owned(), levels.to_owned(), ctx.core_state, Erased)?;
+                let Some(ty_value) = ty.borrow().ok() else { return Ok(ty.rethrow()); };
+                return if PROOF {
+                    arrow_proposition_ref(rt, ty_value, n, ctx)
+                } else {
+                    arrow_prop_ref(rt, ty_value, n, ctx, false)
+                };
+            }
+        }
+        let name = name.to_owned();
+        let levels = levels.to_owned();
+        let ty = meta_call!(rt, calls::infer_const_type, ctx, name, levels)?;
+        let Some(ty_value) = ty.borrow().ok() else { return Ok(ty.rethrow()); };
+        return if PROOF {
+            arrow_proposition_ref(rt, ty_value, n, ctx)
+        } else {
+            arrow_prop_ref(rt, ty_value, n, ctx, false)
+        };
+    }
+    let ty = match atom {
         ExprView::Fvar(v) => {
             let id = v.fvar_id(rt)?.to_owned();
             meta_call!(rt, calls::infer_fvar_type, ctx, id)?
@@ -201,17 +422,15 @@ fn atom<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, atom: ExprView, n: usize,
         _ => unreachable!("an atomic expression"),
     };
     let Some(ty_value) = ty.borrow().ok() else { return Ok(ty.rethrow()); };
-    let n = Obj::small(n);
     if PROOF {
-        meta_call!(rt, calls::is_arrow_proposition, ctx, ty_value.to_owned(), n.borrow())
+        arrow_proposition_ref(rt, ty_value, n, ctx)
     } else {
-        meta_call!(rt, calls::is_arrow_prop, ctx, ty_value.to_owned(), n)
+        arrow_prop_ref(rt, ty_value, n, ctx, false)
     }
 }
 
-fn quick<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>) -> R<Io<lean::LBool>> {
+fn quick_ref<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, mut cursor: E, ctx: MetaArgs<'_>) -> R<Io<lean::LBool>> {
     use lean::LBool;
-    let mut cursor = e.borrow();
     loop {
         match cursor.view(rt)? {
             ExprView::Bvar(_) | ExprView::Proj(_) => return Ok(io_ok(Obj::<LBool>::undef())),
@@ -222,33 +441,34 @@ fn quick<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx:
             ExprView::LetE(v) => cursor = v.body(rt)?,
             ExprView::Mdata(v) => cursor = v.expr(rt)?,
             v @ (ExprView::Const(_) | ExprView::Fvar(_) | ExprView::Mvar(_)) => return atom::<C, PROOF>(rt, v, 0, ctx),
-            ExprView::App(_) => {
-                let e = if cursor.same(e.borrow()) { e } else { cursor.to_owned() };
-                return rt.fallback_fn((e,).meta(ctx));
-            }
+            ExprView::App(v) => { let f = v.fn_(rt)?; return quick_app_ref::<C, PROOF>(rt, f, 1, ctx); }
+        }
+    }
+}
+
+fn quick<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>) -> R<Io<lean::LBool>> {
+    quick_ref::<C, PROOF>(rt, e.borrow(), ctx)
+}
+
+fn quick_app_ref<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, mut cursor: E, mut arity: usize, ctx: MetaArgs<'_>) -> R<Io<lean::LBool>> {
+    use lean::LBool;
+    loop {
+        match cursor.view(rt)? {
+            ExprView::App(v) => { cursor = v.fn_(rt)?; arity += 1; }
+            ExprView::Mdata(v) => cursor = v.expr(rt)?,
+            ExprView::LetE(v) => cursor = v.body(rt)?,
+            ExprView::Lam(v) if arity != 0 => { cursor = v.body(rt)?; arity -= 1; }
+            ExprView::Lam(_) if !PROOF => return Ok(io_ok(Obj::<LBool>::false_())),
+            ExprView::Lam(v) => { let b = v.body(rt)?; return quick_ref::<C, true>(rt, b, ctx); }
+            v @ (ExprView::Const(_) | ExprView::Fvar(_) | ExprView::Mvar(_)) => return atom::<C, PROOF>(rt, v, arity, ctx),
+            _ => return Ok(io_ok(Obj::<LBool>::undef())),
         }
     }
 }
 
 fn quick_app<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, n: Obj<Nat>, ctx: MetaArgs<'_>) -> R<Io<lean::LBool>> {
-    use lean::LBool;
-    let Some(mut arity) = n.borrow().small() else { return rt.fallback_fn((e, n).meta(ctx)); };
-    let mut cursor = e.borrow();
-    loop {
-        match cursor.view(rt)? {
-            ExprView::App(v) if arity < usize::MAX >> 1 => { cursor = v.fn_(rt)?; arity += 1; }
-            ExprView::Mdata(v) => cursor = v.expr(rt)?,
-            ExprView::LetE(v) => cursor = v.body(rt)?,
-            ExprView::Lam(v) if arity != 0 => { cursor = v.body(rt)?; arity -= 1; }
-            ExprView::Lam(_) if !PROOF => return Ok(io_ok(Obj::<LBool>::false_())),
-            v @ (ExprView::Const(_) | ExprView::Fvar(_) | ExprView::Mvar(_)) => return atom::<C, PROOF>(rt, v, arity, ctx),
-            ExprView::Lam(_) | ExprView::App(_) => {
-                let e = if cursor.same(e.borrow()) { e } else { cursor.to_owned() };
-                return rt.fallback_fn((e, Obj::small(arity)).meta(ctx));
-            }
-            _ => return Ok(io_ok(Obj::<LBool>::undef())),
-        }
-    }
+    let Some(arity) = n.borrow().small() else { return rt.fallback_fn((e, n).meta(ctx)); };
+    quick_app_ref::<C, PROOF>(rt, e.borrow(), arity, ctx)
 }
 
 fn always_zero<C: Core>(rt: &mut Rt<H<C>>, level: Ref<lean::Level>) -> R<bool> {
@@ -264,10 +484,8 @@ fn always_zero<C: Core>(rt: &mut Rt<H<C>>, level: Ref<lean::Level>) -> R<bool> {
     })
 }
 
-fn arrow_prop<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, n: Obj<Nat>, ctx: MetaArgs<'_>) -> R<Io<lean::LBool>> {
+fn arrow_prop_ref<C: Core>(rt: &mut Rt<H<C>>, mut cursor: E, mut arity: usize, ctx: MetaArgs<'_>, in_entry: bool) -> R<Io<lean::LBool>> {
     use lean::LBool;
-    let Some(mut arity) = n.borrow().small() else { return rt.fallback_fn((e, n).meta(ctx)); };
-    let mut cursor = e.borrow();
     loop {
         match cursor.view(rt)? {
             ExprView::Sort(v) if arity == 0 => {
@@ -276,8 +494,10 @@ fn arrow_prop<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, n: Obj<Nat>, ctx: 
                 if level_data_of(rt, level)? & (1 << 32) == 0 {
                     return Ok(io_ok(if always_zero(rt, level)? { Obj::<LBool>::true_() } else { Obj::<LBool>::false_() }));
                 }
-                let e = if cursor.same(e.borrow()) { e } else { cursor.to_owned() };
-                return rt.fallback_fn((e, Obj::small(0)).meta(ctx));
+                if in_entry {
+                    return rt.fallback_fn((cursor.to_owned(), Obj::small(0)).meta(ctx));
+                }
+                return meta_call!(rt, calls::is_arrow_prop, ctx, cursor.to_owned(), Obj::small(0));
             }
             ExprView::ForallE(_) if arity == 0 => return Ok(io_ok(Obj::<LBool>::false_())),
             ExprView::ForallE(v) => { cursor = v.body(rt)?; arity -= 1; }
@@ -286,6 +506,11 @@ fn arrow_prop<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, n: Obj<Nat>, ctx: 
             _ => return Ok(io_ok(Obj::<LBool>::undef())),
         }
     }
+}
+
+fn arrow_prop<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, n: Obj<Nat>, ctx: MetaArgs<'_>) -> R<Io<lean::LBool>> {
+    let Some(arity) = n.borrow().small() else { return rt.fallback_fn((e, n).meta(ctx)); };
+    arrow_prop_ref(rt, e.borrow(), arity, ctx, true)
 }
 
 fn never_zero<C: Core>(rt: &mut Rt<H<C>>, level: Ref<lean::Level>) -> R<bool> {
@@ -322,12 +547,9 @@ fn check_prop<C: Core>(rt: &mut Rt<H<C>>, mut e: E) -> R<Obj<lean::LBool>> {
     }
 }
 
-/// `isArrowProposition'` resolves a result bound variable through the peeled binders' types.
-fn arrow_proposition<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, n: Ref<Nat>, ctx: MetaArgs<'_>) -> R<Io<lean::LBool>> {
+fn arrow_proposition_ref<C: Core>(rt: &mut Rt<H<C>>, mut cursor: E, mut arity: usize, ctx: MetaArgs<'_>) -> R<Io<lean::LBool>> {
     use lean::LBool;
-    let Some(mut arity) = n.small() else { return rt.fallback_fn((e, n).meta(ctx)); };
-    let mut cursor = e.borrow();
-    let mut binders = Vec::new();
+    let mut binders: smallvec::SmallVec<[E; 16]> = smallvec::SmallVec::new();
     loop {
         match cursor.view(rt)? {
             ExprView::ForallE(v) if arity != 0 => { binders.push(v.binder_type(rt)?); cursor = v.body(rt)?; arity -= 1; }
@@ -338,17 +560,20 @@ fn arrow_proposition<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, n: Ref<Nat>
                 let Some(i) = i else { return Ok(io_ok(Obj::<LBool>::undef())) };
                 return Ok(io_ok(check_prop(rt, binders[i])?));
             }
-            _ if arity == 0 => {
-                let e = if cursor.same(e.borrow()) { e } else { cursor.to_owned() };
-                return meta_call!(rt, calls::is_prop_quick, ctx, e);
-            }
+            _ if arity == 0 => return quick_ref::<C, false>(rt, cursor, ctx),
             _ => return Ok(io_ok(Obj::<LBool>::undef())),
         }
     }
 }
 
+/// `isArrowProposition'` resolves a result bound variable through the peeled binders' types.
+fn arrow_proposition<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, n: Ref<Nat>, ctx: MetaArgs<'_>) -> R<Io<lean::LBool>> {
+    let Some(arity) = n.small() else { return rt.fallback_fn((e, n).meta(ctx)); };
+    arrow_proposition_ref(rt, e.borrow(), arity, ctx)
+}
+
 fn is_prop<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>) -> R<Io<Any>> {
-    let quick = meta_call!(rt, calls::is_prop_quick, ctx, e.clone())?;
+    let quick = quick_ref::<C, false>(rt, e.borrow(), ctx)?;
     let Some(answer) = quick.borrow().ok() else { return Ok(quick.rethrow()); };
     match answer.view() {
         LBoolView::False => return Ok(io_ok(Obj::bool_of(false).erase())),
@@ -360,13 +585,13 @@ fn is_prop<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>) ->
     let normalized = meta_call!(rt, calls::whnf_d, ctx, value.to_owned())?;
     let Some(value) = normalized.borrow().ok() else { return Ok(normalized.rethrow()); };
     if !matches!(value.view(rt)?, ExprView::Sort(_)) { return Ok(io_ok(Obj::bool_of(false).erase())); }
-    let answer = meta_call!(rt, calls::is_arrow_prop, ctx, value.to_owned(), Obj::small(0))?;
+    let answer = arrow_prop_ref(rt, value, 0, ctx, false)?;
     let Some(value) = answer.borrow().ok() else { return Ok(answer.rethrow()); };
     Ok(io_ok(Obj::bool_of(matches!(value.view(), LBoolView::True)).erase()))
 }
 
 fn is_proof<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>) -> R<Io<Any>> {
-    let quick = meta_call!(rt, calls::is_proof_quick, ctx, e.clone())?;
+    let quick = quick_ref::<C, true>(rt, e.borrow(), ctx)?;
     let Some(answer) = quick.borrow().ok() else { return Ok(quick.rethrow()); };
     match answer.view() {
         LBoolView::False => return Ok(io_ok(Obj::bool_of(false).erase())),
@@ -375,7 +600,7 @@ fn is_proof<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>) -
     }
     let ty = meta_call!(owned rt, calls::infer_type, ctx, e)?;
     let Some(value) = ty.borrow().ok() else { return Ok(ty.rethrow()); };
-    let prop = meta_call!(rt, calls::is_prop, ctx, value.to_owned())?;
+    let prop = is_prop(rt, value.to_owned(), ctx)?;
     let Some(answer) = prop.borrow().ok() else { return Ok(prop.rethrow()); };
     Ok(io_ok(Obj::bool_of(answer.obj_tag() != 0).erase()))
 }
@@ -386,7 +611,7 @@ fn result_type<C: Core>(rt: &mut Rt<H<C>>, ty: E, ctx: MetaArgs<'_>) -> R<Io<lea
     if let ExprView::Const(head) = head && root_name(head.decl_name(rt)?, b"Decidable") {
         return Ok(io_ok(Obj::<QuickResult>::decidable()));
     }
-    let prop = meta_call!(rt, calls::is_prop_quick, ctx, ty.to_owned())?;
+    let prop = quick_ref::<C, false>(rt, ty, ctx)?;
     let Some(value) = prop.borrow().ok() else { return Ok(prop.rethrow()); };
     match value.view() {
         LBoolView::True => return Ok(io_ok(Obj::<QuickResult>::proof())),
@@ -395,9 +620,17 @@ fn result_type<C: Core>(rt: &mut Rt<H<C>>, ty: E, ctx: MetaArgs<'_>) -> R<Io<lea
     }
     if matches!(ty.view(rt)?, ExprView::Sort(_) | ExprView::ForallE(_)) { return Ok(io_ok(Obj::<QuickResult>::no())); }
     let ExprView::Const(head) = head else { return Ok(io_ok(Obj::<QuickResult>::undef())); };
-    let name = head.decl_name(rt)?.to_owned();
+    let name = head.decl_name(rt)?;
+    let env = ctx.core_state.get(rt).env().to_owned();
+    if let Some(info) = super::super::env::lookup_constant_info(rt, env.borrow(), name)? {
+        return Ok(io_ok(if matches!(info.borrow().view(), ConstantInfoView::InductInfo(_)) {
+            Obj::<QuickResult>::no()
+        } else {
+            Obj::<QuickResult>::undef()
+        }));
+    }
     let f = fns(rt).classify.const_info;
-    let info = rt.call_fn(f, (name,).meta(ctx))?;
+    let info = rt.call_fn(f, (name.to_owned(),).meta(ctx))?;
     let Some(value) = info.borrow().ok() else { return Ok(info.rethrow()); };
     Ok(io_ok(if matches!(value.view(), ConstantInfoView::InductInfo(_)) { Obj::<QuickResult>::no() } else { Obj::<QuickResult>::undef() }))
 }
@@ -414,36 +647,93 @@ fn grind_quick<C: Core>(rt: &mut Rt<H<C>>, mut e: E, ctx: MetaArgs<'_>) -> R<Io<
             ExprView::Lam(v) => { lambda = true; e = v.body(rt)?; }
             _ => {
                 let (head, args) = spine(rt, e)?;
-                let typed = match head.view(rt)? {
+                match head.view(rt)? {
                     ExprView::Const(v) => {
-                        let name = v.decl_name(rt)?.to_owned();
-                        let levels = v.us(rt)?.to_owned();
-                        let f = fns(rt).classify.const_info;
-                        let info = rt.call_fn(f, (name,).meta(ctx))?;
-                        let Some(value) = info.borrow().ok() else { return Ok(info.rethrow()); };
-                        io_ok(calls::instantiate_type_level_params(rt, value, levels)?)
+                        let name = v.decl_name(rt)?;
+                        let levels = v.us(rt)?;
+                        let env = ctx.core_state.get(rt).env().to_owned();
+                        let info = match super::super::env::lookup_constant_info(rt, env.borrow(), name)? {
+                            Some(info) => info,
+                            None => {
+                                let f = fns(rt).classify.const_info;
+                                let out = rt.call_fn(f, (name.to_owned(),).meta(ctx))?;
+                                let Some(value) = out.borrow().ok() else { return Ok(out.rethrow()); };
+                                value.to_owned()
+                            }
+                        };
+                        let cv = super::levels::constant_val(info.borrow());
+                        let raw_ty = cv.type_();
+                        let lparams = cv.level_params();
+                        // Fast native peel on raw K_EXPR constant type before any level instantiation.
+                        if let Some((k, _)) = raw_ty.erase().external_word() && k & 0xff == super::super::handles::K_EXPR {
+                            let mut cur = crate::expr::Expr((k >> 32) as u32);
+                            let mut i = 0usize;
+                            let mut peeled = true;
+                            {
+                                let st = rt.elab().m.st_ref();
+                                while i < args.len() {
+                                    match st.get(cur) {
+                                        crate::expr::E::Pi(_, _, _, b) => { cur = b; i += 1; }
+                                        crate::expr::E::MData(_, b) => cur = b,
+                                        _ => { peeled = false; break; }
+                                    }
+                                }
+                            }
+                            if !peeled {
+                                return Ok(io_ok(Obj::<QuickResult>::undef()));
+                            }
+                            if i != 0 && let crate::expr::E::BVar(bv) = rt.elab().m.st_ref().get(cur) {
+                                let Some(index) = i.checked_sub(bv as usize + 1) else {
+                                    return Ok(io_ok(Obj::<QuickResult>::undef()));
+                                };
+                                break result_type(rt, args[index], ctx)?;
+                            }
+                            let has_lp = rt.elab().m.st_ref().ex.properties(cur).flags() & (1 << 3) != 0;
+                            let body = super::super::handles::term(&mut rt.host, cur);
+                            if !has_lp || lparams.is_scalar() || levels.is_scalar() {
+                                break result_type(rt, body.borrow(), ctx)?;
+                            }
+                            let inst = super::levels::instantiate_list::<C, true>(rt, body.borrow(), lparams, levels)?;
+                            break result_type(rt, inst.borrow(), ctx)?;
+                        }
+                        let inst = calls::instantiate_type_level_params(rt, info.borrow(), levels.to_owned())?;
+                        let mut ty = inst.borrow();
+                        let mut i = 0;
+                        while i < args.len() {
+                            match ty.view(rt)? {
+                                ExprView::ForallE(v) => { ty = v.body(rt)?; i += 1; }
+                                ExprView::Mdata(v) => ty = v.expr(rt)?,
+                                _ => return Ok(io_ok(Obj::<QuickResult>::undef())),
+                            }
+                        }
+                        if i != 0 && let ExprView::Bvar(v) = ty.view(rt)? {
+                            let Some(index) = v.de_bruijn_index(rt)?.small().and_then(|k| i.checked_sub(k + 1))
+                                else { return Ok(io_ok(Obj::<QuickResult>::undef())) };
+                            ty = args[index];
+                        }
+                        break result_type(rt, ty, ctx)?;
                     }
                     ExprView::Fvar(v) => {
                         let name = v.fvar_id(rt)?.to_owned();
-                        meta_call!(rt, calls::fvar_get_type, ctx, name)?
+                        let typed = meta_call!(rt, calls::fvar_get_type, ctx, name)?;
+                        let Some(mut ty) = typed.borrow().ok() else { return Ok(typed.rethrow()); };
+                        let mut i = 0;
+                        while i < args.len() {
+                            match ty.view(rt)? {
+                                ExprView::ForallE(v) => { ty = v.body(rt)?; i += 1; }
+                                ExprView::Mdata(v) => ty = v.expr(rt)?,
+                                _ => return Ok(io_ok(Obj::<QuickResult>::undef())),
+                            }
+                        }
+                        if i != 0 && let ExprView::Bvar(v) = ty.view(rt)? {
+                            let Some(index) = v.de_bruijn_index(rt)?.small().and_then(|k| i.checked_sub(k + 1))
+                                else { return Ok(io_ok(Obj::<QuickResult>::undef())) };
+                            ty = args[index];
+                        }
+                        break result_type(rt, ty, ctx)?;
                     }
                     _ => return Ok(io_ok(Obj::<QuickResult>::undef())),
-                };
-                let Some(mut ty) = typed.borrow().ok() else { return Ok(typed.rethrow()); };
-                let mut i = 0;
-                while i < args.len() {
-                    match ty.view(rt)? {
-                        ExprView::ForallE(v) => { ty = v.body(rt)?; i += 1; }
-                        ExprView::Mdata(v) => ty = v.expr(rt)?,
-                        _ => return Ok(io_ok(Obj::<QuickResult>::undef())),
-                    }
                 }
-                if i != 0 && let ExprView::Bvar(v) = ty.view(rt)? {
-                    let Some(index) = v.de_bruijn_index(rt)?.small().and_then(|k| i.checked_sub(k + 1))
-                        else { return Ok(io_ok(Obj::<QuickResult>::undef())) };
-                    ty = args[index];
-                }
-                break result_type(rt, ty, ctx)?;
             }
         }
     };
@@ -462,7 +752,7 @@ fn grind_proof<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>
     let typed = meta_call!(owned rt, calls::infer_type, ctx, e)?;
     let Some(ty) = typed.borrow().ok() else { return Ok(typed.rethrow()); };
     if matches!(kind, QuickResultView::Proof) { return Ok(io_ok(Obj::<Result>::proof(ty.to_owned()))); }
-    let prop = meta_call!(rt, calls::is_prop, ctx, ty.to_owned())?;
+    let prop = is_prop(rt, ty.to_owned(), ctx)?;
     let Some(value) = prop.borrow().ok() else { return Ok(prop.rethrow()); };
     if value.obj_tag() != 0 { return Ok(io_ok(Obj::<Result>::proof(ty.to_owned()))); }
     let decidable = meta_call!(rt, calls::grind_is_decidable, ctx, ty.to_owned())?;
