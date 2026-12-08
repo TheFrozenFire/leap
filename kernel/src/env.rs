@@ -405,7 +405,7 @@ impl Environment {
     }
     /// Switch a fresh one-shot CLI environment to the compact `(hash32, Name + 1)` interner.
     pub(crate) fn enable_compact_name_intern(&mut self, names_est: usize) {
-        if self.names.len() == 1 && self.decls.is_empty() && self.compact_name_intern.is_none() {
+        if self.names.len() == 1 && self.decls.len() == 0 && self.compact_name_intern.is_none() {
             self.name_intern = Map::default();
             self.compact_name_intern = Some(CompactNameIntern::with_capacity(names_est));
         }
@@ -575,7 +575,7 @@ impl Environment {
                 compact.len += 1;
             }
             let part_arc: Arc<str> = Arc::from(part);
-            let display = self.format_str_display(pre, &part_arc, buf);
+            let display = format_str_display(&self.names, pre, &part_arc, buf);
             return self.record_new_name(n, NameKey::Str(pre, part_arc), display, track_all_displays);
         }
         self.intern_name_in(NameKey::Str(pre, part.into()), buf, track_all_displays)
@@ -615,7 +615,7 @@ impl Environment {
                 compact.slots[i] = (h, n + 1);
                 compact.len += 1;
             }
-            let display = self.format_num_display(pre, &num, buf);
+            let display = format_num_display(&self.names, pre, &num, buf);
             return self.record_new_name(n, NameKey::Num(pre, num), display, track_all_displays);
         }
         self.intern_name_in(NameKey::Num(pre, num), buf, track_all_displays)
@@ -623,44 +623,6 @@ impl Environment {
     /// The structural form of `n`: its prefix and last component.
     pub(crate) fn name_key(&self, n: Name) -> &NameKey {
         &self.name_keys[n as usize]
-    }
-    #[inline]
-    fn format_str_display(&self, pre: Name, part: &Arc<str>, buf: &mut String) -> Arc<str> {
-        if pre == 0 {
-            if needs_escape(part) {
-                buf.clear();
-                buf.push('«');
-                buf.push_str(part);
-                buf.push('»');
-                Arc::from(buf.as_str())
-            } else {
-                Arc::clone(part)
-            }
-        } else {
-            let prefix = &self.names[pre as usize];
-            buf.clear();
-            buf.push_str(prefix);
-            buf.push('.');
-            if needs_escape(part) {
-                buf.push('«');
-                buf.push_str(part);
-                buf.push('»');
-            } else {
-                buf.push_str(part);
-            }
-            Arc::from(buf.as_str())
-        }
-    }
-    #[inline]
-    fn format_num_display(&self, pre: Name, i: &BigUint, buf: &mut String) -> Arc<str> {
-        buf.clear();
-        if pre != 0 {
-            buf.push_str(&self.names[pre as usize]);
-            buf.push('.');
-        }
-        buf.push('#');
-        push_big_decimal(buf, i);
-        Arc::from(buf.as_str())
     }
     #[inline]
     fn record_new_name(&mut self, n: Name, key: NameKey, display: Arc<str>, track_all_displays: bool) -> Name {
@@ -697,8 +659,8 @@ impl Environment {
         let (key, entry) = entry.with_key();
         let display: Arc<str> = match &key {
             NameKey::Root => return 0,
-            NameKey::Str(pre, part) => self.format_str_display(*pre, part, buf),
-            NameKey::Num(pre, i) => self.format_num_display(*pre, i, buf),
+            NameKey::Str(pre, part) => format_str_display(&self.names, *pre, part, buf),
+            NameKey::Num(pre, i) => format_num_display(&self.names, *pre, i, buf),
         };
         assert!(n as usize != usize::MAX, "name arena length overflow");
         entry.insert(n);
@@ -927,6 +889,48 @@ impl Environment {
         drop(map);
         self.decls_ledger.release(label);
     }
+}
+
+/// Format the display text of a string-component name.
+#[inline]
+fn format_str_display(names: &crate::arena::Arena<Arc<str>>, pre: Name, part: &Arc<str>, buf: &mut String) -> Arc<str> {
+    if pre == 0 {
+        if needs_escape(part) {
+            buf.clear();
+            buf.push('«');
+            buf.push_str(part);
+            buf.push('»');
+            Arc::from(buf.as_str())
+        } else {
+            Arc::clone(part)
+        }
+    } else {
+        let prefix = &names[pre as usize];
+        buf.clear();
+        buf.push_str(prefix);
+        buf.push('.');
+        if needs_escape(part) {
+            buf.push('«');
+            buf.push_str(part);
+            buf.push('»');
+        } else {
+            buf.push_str(part);
+        }
+        Arc::from(buf.as_str())
+    }
+}
+
+/// Format the display text of a numeric-component name.
+#[inline]
+fn format_num_display(names: &crate::arena::Arena<Arc<str>>, pre: Name, i: &BigUint, buf: &mut String) -> Arc<str> {
+    buf.clear();
+    if pre != 0 {
+        buf.push_str(&names[pre as usize]);
+        buf.push('.');
+    }
+    buf.push('#');
+    push_big_decimal(buf, i);
+    Arc::from(buf.as_str())
 }
 
 /// Append the canonical decimal digits of a 64-bit unsigned integer.
