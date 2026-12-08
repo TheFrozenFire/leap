@@ -880,8 +880,7 @@ pub enum Promise {}
 /// `none`.
 pub fn new_promise<H: Host>(rt: &mut Rt<H>) -> Obj<Promise> {
     let task = pending_task(rt, Obj::scalar(0));
-    // SAFETY: a promise cell holding its result task.
-    unsafe { cell(rt, PROMISE, task, Obj::scalar(0)).cast() }
+    Obj::promise_in(task, *H::cell_context(rt))
 }
 
 /// A promise argument of a plain primitive: a promise cell, which holds its result task.

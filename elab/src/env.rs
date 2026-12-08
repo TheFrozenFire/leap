@@ -385,7 +385,7 @@ struct ImportedConstants {
     bytes: &'static [u8],
     starts: Vec<usize>,
     lazy: Option<Box<[LazyImportedMeta]>>,
-    decoded: Box<[AtomicPtr<Const>]>,
+    decoded: Box<[std::sync::OnceLock<Box<Const>>]>,
 }
 
 impl ImportedConstants {
@@ -396,12 +396,12 @@ impl ImportedConstants {
             starts.push(r.1);
             read_const::<false>(&mut r);
         }
-        let decoded = (0..starts.len()).map(|_| AtomicPtr::new(std::ptr::null_mut())).collect();
+        let decoded = (0..starts.len()).map(|_| std::sync::OnceLock::new()).collect();
         Self { bytes, starts, lazy: None, decoded }
     }
 
     fn from_lazy(entries: Vec<LazyImportedMeta>) -> Self {
-        let decoded = (0..entries.len()).map(|_| AtomicPtr::new(std::ptr::null_mut())).collect();
+        let decoded = (0..entries.len()).map(|_| std::sync::OnceLock::new()).collect();
         Self { bytes: &[], starts: Vec::new(), lazy: Some(entries.into_boxed_slice()), decoded }
     }
 
@@ -422,21 +422,15 @@ impl ImportedConstants {
     }
 
     fn get(&self, i: usize) -> &Const {
-        let slot = &self.decoded[i];
-        let mut ptr = slot.load(Ordering::Acquire);
-        if ptr.is_null() {
+        self.decoded[i].get_or_init(|| {
             assert!(self.lazy.is_none(), "eager access to undecoded lazy dependency constant {i}");
-            ptr = self.decode(i, slot);
-        }
-        // SAFETY: slots publish a fully decoded constant and keep it alive for this cache's lifetime.
-        unsafe { &*ptr }
+            Box::new(read_const::<true>(&mut R(self.bytes, self.starts[i])))
+        })
     }
 
     #[inline]
     fn get_if_decoded(&self, i: usize) -> Option<&Const> {
-        let ptr = self.decoded[i].load(Ordering::Acquire);
-        // SAFETY: slots publish a fully decoded constant and keep it alive for this cache's lifetime.
-        (!ptr.is_null()).then(|| unsafe { &*ptr })
+        self.decoded[i].get().map(|b| &**b)
     }
 
     #[cold]
@@ -453,16 +447,7 @@ impl ImportedConstants {
 
     #[inline]
     fn get_with(&self, i: usize, mapped: &[Rc<MappedModule>], st: &Store) -> &Const {
-        let slot = &self.decoded[i];
-        let mut ptr = slot.load(Ordering::Acquire);
-        if ptr.is_null() {
-            ptr = match &self.lazy {
-                Some(l) => self.decode_lazy(l[i], slot, mapped, st),
-                None => self.decode(i, slot),
-            };
-        }
-        // SAFETY: slots publish a fully decoded constant and keep it alive for this cache's lifetime.
-        unsafe { &*ptr }
+        self.decoded[i].get_or_init(|| Box::new(self.decode_value(i, mapped, st)))
     }
 
     #[inline]
@@ -470,41 +455,6 @@ impl ImportedConstants {
         match &self.lazy {
             Some(l) => l[i].lparams as usize,
             None => R(self.bytes, self.starts[i] + 4).u32() as usize,
-        }
-    }
-
-    #[cold]
-    fn decode(&self, i: usize, slot: &AtomicPtr<Const>) -> *mut Const {
-        let decoded = Box::into_raw(Box::new(read_const::<true>(&mut R(self.bytes, self.starts[i]))));
-        Self::publish_slot(slot, decoded)
-    }
-
-    #[cold]
-    fn decode_lazy(&self, meta: LazyImportedMeta, slot: &AtomicPtr<Const>, mapped: &[Rc<MappedModule>], st: &Store) -> *mut Const {
-        let decoded = Box::into_raw(Box::new(mapped[meta.mod_idx as usize].decode_const(meta.mod_idx, meta.const_idx, st)));
-        Self::publish_slot(slot, decoded)
-    }
-
-    fn publish_slot(slot: &AtomicPtr<Const>, decoded: *mut Const) -> *mut Const {
-        match slot.compare_exchange(std::ptr::null_mut(), decoded, Ordering::Release, Ordering::Acquire) {
-            Ok(_) => decoded,
-            Err(published) => {
-                // SAFETY: this decoding was never published and the allocation belongs to this call.
-                drop(unsafe { Box::from_raw(decoded) });
-                published
-            }
-        }
-    }
-}
-
-impl Drop for ImportedConstants {
-    fn drop(&mut self) {
-        for slot in self.decoded.iter_mut() {
-            let ptr = *slot.get_mut();
-            if !ptr.is_null() {
-                // SAFETY: the cache owns every published allocation and its final owner is releasing it.
-                drop(unsafe { Box::from_raw(ptr) });
-            }
         }
     }
 }
