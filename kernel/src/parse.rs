@@ -444,6 +444,66 @@ enum FastStep {
     Reject,
 }
 
+/// Incremental canonical decimal ASCII buffer for the next expected dense expression
+/// index (`self.exprs.len()`), with a trailing `}` at `buf[20]` so `app`/`forallE`
+/// match `<id>}` in one slice comparison without SWAR integer parsing.
+struct DecimalCounter {
+    buf: [u8; 21],
+    start: usize,
+}
+
+impl DecimalCounter {
+    fn new(mut n: usize) -> Self {
+        let mut buf = [b'0'; 21];
+        buf[20] = b'}';
+        let mut start = 20;
+        if n == 0 {
+            start = 19;
+        } else {
+            while n > 0 {
+                start -= 1;
+                buf[start] = b'0' + (n % 10) as u8;
+                n /= 10;
+            }
+        }
+        Self { buf, start }
+    }
+    #[inline(always)]
+    fn as_bytes(&self) -> &[u8] {
+        &self.buf[self.start..20]
+    }
+    #[inline(always)]
+    fn as_bytes_with_brace(&self) -> &[u8] {
+        &self.buf[self.start..21]
+    }
+    #[inline(always)]
+    fn bump(&mut self) {
+        if self.buf[19] < b'9' {
+            self.buf[19] += 1;
+        } else {
+            self.bump_carry();
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn bump_carry(&mut self) {
+        let mut i = 19;
+        loop {
+            if self.buf[i] < b'9' {
+                self.buf[i] += 1;
+                return;
+            }
+            self.buf[i] = b'0';
+            if i == self.start {
+                self.start -= 1;
+                self.buf[self.start] = b'1';
+                return;
+            }
+            i -= 1;
+        }
+    }
+}
+
 impl Input {
     /// An import root's input without declarations (`root`), for a root of no imports.
     pub fn new_root(threads: NonZeroUsize) -> Self {
@@ -864,11 +924,25 @@ impl Input {
         name_buf: &mut String,
     ) -> bool {
         let mut bytes = *rest;
+        let exprs_dense = self.exprs.sparse.is_empty();
+        let mut next_ie = DecimalCounter::new(self.exprs.len());
+        if self.recording_deps {
+            let max_new = bytes.len() / 16 + 1;
+            let need_word = (self.t.node_len() + max_new) >> 6;
+            if need_word >= self.stream_memo.deps_ok.len() {
+                self.stream_memo.grow_deps_ok(need_word);
+            }
+        }
         loop {
             let mut c = Exact::new(bytes);
-            match self.fast_compound(&mut c) {
+            match if exprs_dense {
+                self.fast_compound(&mut c, &next_ie)
+            } else {
+                FastStep::TryOther
+            } {
                 FastStep::Committed(more) => {
                     *line_no += 1;
+                    next_ie.bump();
                     bytes = c.remaining();
                     if !more {
                         *rest = bytes;
@@ -876,8 +950,12 @@ impl Input {
                     }
                 }
                 FastStep::TryOther => {
+                    let prev_len = self.exprs.len();
                     if let Some((next, more)) = self.fast_line_other(bytes, use_hints, track_all_displays, name_buf) {
                         *line_no += 1;
+                        if self.exprs.len() != prev_len {
+                            next_ie.bump();
+                        }
                         bytes = next;
                         if !more {
                             *rest = bytes;
@@ -899,7 +977,13 @@ impl Input {
     #[cfg(test)]
     fn fast_line(&mut self, rest: &[u8]) -> Option<usize> {
         let mut c = Exact::new(rest);
-        match self.fast_compound(&mut c) {
+        let step = if self.exprs.sparse.is_empty() {
+            let next_ie = DecimalCounter::new(self.exprs.len());
+            self.fast_compound(&mut c, &next_ie)
+        } else {
+            FastStep::TryOther
+        };
+        match step {
             FastStep::Committed(more) => Some(rest.len() - c.remaining().len() - usize::from(more)),
             FastStep::TryOther => {
                 let mut name_buf = String::new();
@@ -910,10 +994,10 @@ impl Input {
         }
     }
     /// Hot-path compound expression records (`app`, `forallE`, `lam`), which
-    /// make up ~94% of an export. Kept free of stack arrays and rare arms so
-    /// the block loop runs without spills.
+    /// make up ~94% of an export. Caller ensures `self.exprs.sparse.is_empty()`
+    /// and `next_ie` encodes `self.exprs.len()`.
     #[inline(always)]
-    fn fast_compound(&mut self, c: &mut Exact<'_>) -> FastStep {
+    fn fast_compound(&mut self, c: &mut Exact<'_>, next_ie: &DecimalCounter) -> FastStep {
         match c.peek(2) {
             Some(b'a') => {
                 if c.literal(b"{\"app\":{\"arg\":").is_none() {
@@ -927,16 +1011,12 @@ impl Input {
                 if c.literal(b"},\"ie\":").is_none() {
                     return FastStep::Reject;
                 }
-                let Some(id) = c.natural() else { return FastStep::Reject; };
-                if c.literal(b"}").is_none() {
+                if c.literal(next_ie.as_bytes_with_brace()).is_none() {
                     return FastStep::Reject;
                 }
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
                 let Some(a) = self.exprs.next(raw_a) else { return FastStep::Reject; };
                 let Some(f) = self.exprs.next(raw_f) else { return FastStep::Reject; };
-                if self.exprs.fresh(id).is_none() {
-                    return FastStep::Reject;
-                }
                 let e = self.t.import_compound(Node::App(f, a));
                 if self.recording_deps {
                     self.stream_memo.propagate_pair(e, f, a);
@@ -954,14 +1034,10 @@ impl Input {
                 if c.literal(b",\"ie\":").is_none() {
                     return FastStep::Reject;
                 }
-                let Some(id) = c.natural() else { return FastStep::Reject; };
-                if c.literal(b"}").is_none() {
+                if c.literal(next_ie.as_bytes_with_brace()).is_none() {
                     return FastStep::Reject;
                 }
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
-                if self.exprs.fresh(id).is_none() {
-                    return FastStep::Reject;
-                }
                 let e = self.t.import_compound(Node::Pi(d, b));
                 if self.recording_deps {
                     self.stream_memo.propagate_pair(e, d, b);
@@ -973,7 +1049,9 @@ impl Input {
                 if c.literal(b"{\"ie\":").is_none() {
                     return FastStep::TryOther;
                 }
-                let Some(id) = c.natural() else { return FastStep::Reject; };
+                if c.literal(next_ie.as_bytes()).is_none() {
+                    return FastStep::Reject;
+                }
                 if c.peek(2) != Some(b'l') || c.peek(3) != Some(b'a') {
                     return FastStep::TryOther;
                 }
@@ -985,9 +1063,6 @@ impl Input {
                     return FastStep::Reject;
                 }
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
-                if self.exprs.fresh(id).is_none() {
-                    return FastStep::Reject;
-                }
                 let e = self.t.import_compound(Node::Lam(d, b));
                 if self.recording_deps {
                     self.stream_memo.propagate_pair(e, d, b);
