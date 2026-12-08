@@ -2954,7 +2954,7 @@ mod tests {
         let old = pair.replace(0, Obj::string("b"));
         assert_eq!(old.borrow().str(), "a");
         assert_eq!(pair.borrow().field(0).str(), "b");
-        pair.update(1, |v| Obj::scalar(v.borrow().unbox() + 1));
+        pair.update_field(1, |v| Obj::scalar(v.borrow().unbox() + 1));
         assert_eq!(pair.borrow().field(1).unbox(), 3);
         assert!(panics(&mut || { pair.set(2, Obj::scalar(0)); }));
         assert!(panics(&mut || { pair.set_scalar_field::<u8>(2, 0, 1); }));
