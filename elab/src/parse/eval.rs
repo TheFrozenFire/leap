@@ -337,6 +337,7 @@ pub struct Eval<'a, 'b> {
     partials: Vec<(Name, Vec<Th>, Pid)>,
     /// The parser declarations that could not be read, with the reason.
     pub failures: Vec<(Name, String)>,
+    empty_env: Rc<Vec<Th>>,
 }
 
 /// Immutable builtin names shared by parser compilation and command predicates.
@@ -387,7 +388,7 @@ impl Memo {
 impl<'a, 'b> Eval<'a, 'b> {
     pub fn new(src: &'a mut Src<'b>, g: &'a mut Graph, k: &'a Kinds, memo: &'a mut Memo) -> Eval<'a, 'b> {
         let builtins = memo.builtins.get_or_init(|| Builtins::new(src.names_mut()));
-        Eval { src, g, k, prims: &builtins.prims, kn: &builtins.known, consts: &mut memo.consts, stack: Vec::new(), trail: Vec::new(), partials: Vec::new(), failures: Vec::new(), text: "".into() }
+        Eval { src, g, k, prims: &builtins.prims, kn: &builtins.known, consts: &mut memo.consts, stack: Vec::new(), trail: Vec::new(), partials: Vec::new(), failures: Vec::new(), text: "".into(), empty_env: Rc::new(Vec::new()) }
     }
 
     fn val(v: V) -> Th {
@@ -398,6 +399,9 @@ impl<'a, 'b> Eval<'a, 'b> {
     }
 
     fn force(&mut self, t: &Th) -> R<V> {
+        if let Thunk::Val(v) = &*t.borrow() {
+            return Ok(v.clone());
+        }
         let st = std::mem::replace(&mut *t.borrow_mut(), Thunk::Busy);
         let v = match st {
             Thunk::Val(v) => v,
@@ -416,7 +420,7 @@ impl<'a, 'b> Eval<'a, 'b> {
             }
             E::Const(n, _) => self.constant(n),
             E::App(..) => {
-                let mut args = Vec::new();
+                let mut args: smallvec::SmallVec<[Expr; 8]> = smallvec::SmallVec::new();
                 let mut f = e;
                 while let E::App(g, a) = self.src.ex().get(f) {
                     args.push(a);
@@ -464,11 +468,71 @@ impl<'a, 'b> Eval<'a, 'b> {
     }
 
     fn apply_all(&mut self, env: &Rc<Vec<Th>>, f: Expr, args: &[Expr]) -> R<V> {
-        let mut v = self.eval(env, f)?;
-        for &a in args {
-            v = self.apply(v, self.arg(env, a)?)?;
+        let v = self.eval(env, f)?;
+        if args.is_empty() || matches!(v, V::Erased) {
+            return Ok(v);
         }
-        Ok(v)
+        let mut thunks: smallvec::SmallVec<[Th; 8]> = smallvec::SmallVec::with_capacity(args.len());
+        for &a in args {
+            thunks.push(self.arg(env, a)?);
+        }
+        self.apply_many(v, &thunks)
+    }
+
+    fn apply_many(&mut self, mut f: V, args: &[Th]) -> R<V> {
+        let mut pos = 0;
+        while pos < args.len() {
+            match f {
+                V::Erased => return Ok(V::Erased),
+                V::Clo(mut env, mut lam) => {
+                    let start = pos;
+                    while pos < args.len() && let E::Lam(_, _, _, body) = self.src.ex().get(lam) {
+                        lam = body;
+                        pos += 1;
+                    }
+                    Rc::make_mut(&mut env).extend_from_slice(&args[start..pos]);
+                    f = self.eval(&env, lam)?;
+                }
+                V::App(h, mut cur) => match h {
+                    Head::Ctor(_) => {
+                        Rc::make_mut(&mut cur).extend_from_slice(&args[pos..]);
+                        return Ok(V::App(h, cur));
+                    }
+                    Head::Prim(p, arity) => {
+                        let need = (arity as usize).saturating_sub(cur.len());
+                        let take = need.min(args.len() - pos);
+                        Rc::make_mut(&mut cur).extend_from_slice(&args[pos..pos + take]);
+                        pos += take;
+                        if cur.len() == arity as usize {
+                            let vec = Rc::try_unwrap(cur).unwrap_or_else(|r| (*r).clone());
+                            f = self.prim(p, vec)?;
+                        } else {
+                            return Ok(V::App(h, cur));
+                        }
+                    }
+                    Head::Partial(imp, k) => {
+                        let need = (k as usize).saturating_sub(cur.len());
+                        let take = need.min(args.len() - pos);
+                        Rc::make_mut(&mut cur).extend_from_slice(&args[pos..pos + take]);
+                        pos += take;
+                        if cur.len() == k as usize {
+                            let value = self.src.env_get(imp).and_then(|c| c.ready_value()).ok_or("partial def without a value")?;
+                            let vec = Rc::try_unwrap(cur).unwrap_or_else(|r| (*r).clone());
+                            f = self.partial_app(imp, value, vec)?;
+                        } else {
+                            return Ok(V::App(h, cur));
+                        }
+                    }
+                    Head::Rec(r) => {
+                        let mut vec = Rc::try_unwrap(cur).unwrap_or_else(|r| (*r).clone());
+                        vec.extend_from_slice(&args[pos..]);
+                        return self.recursor(r, vec);
+                    }
+                },
+                _ => return Err("application of a non-function".into()),
+            }
+        }
+        Ok(f)
     }
 
     /// The thunk of argument `a`: a variable's own, which keeps an argument the same value across calls
@@ -557,7 +621,7 @@ impl<'a, 'b> Eval<'a, 'b> {
             return Ok(v.clone());
         }
         if let Some(&(p, arity)) = self.prims.get(&n) {
-            let v = V::App(Head::Prim(p, arity as u8), Rc::new(Vec::new()));
+            let v = V::App(Head::Prim(p, arity as u8), self.empty_env.clone());
             return if arity == 0 { self.prim(p, Vec::new()) } else { Ok(v) };
         }
         if n == self.kn.anon {
@@ -599,22 +663,23 @@ impl<'a, 'b> Eval<'a, 'b> {
                 if n == self.kn.nat_zero {
                     V::Nat(0)
                 } else {
-                    V::App(Head::Ctor(n), Rc::new(Vec::new()))
+                    V::App(Head::Ctor(n), self.empty_env.clone())
                 }
             }
-            Of::Rec => V::App(Head::Rec(n), Rc::new(Vec::new())),
+            Of::Rec => V::App(Head::Rec(n), self.empty_env.clone()),
             Of::Erased => V::Erased,
             Of::Def(value, is_parser) => {
                 if is_parser {
                     return self.parser_const(n, value);
                 }
                 self.trail.push(n);
-                let v = self.eval(&Rc::new(Vec::new()), value);
+                let empty = self.empty_env.clone();
+                let v = self.eval(&empty, value);
                 self.trail.pop();
                 v.map_err(|e| if e.contains(" in ") { e } else { format!("{e} in {}", self.src.names().display(n)) })?
             }
             Of::Partial(imp, value, 0) => self.partial_app(imp, value, Vec::new())?,
-            Of::Partial(imp, _, k) => V::App(Head::Partial(imp, k), Rc::new(Vec::new())),
+            Of::Partial(imp, _, k) => V::App(Head::Partial(imp, k), self.empty_env.clone()),
             Of::Opaque => unreachable!(),
         };
         self.consts.insert(n, v.clone());
@@ -627,7 +692,8 @@ impl<'a, 'b> Eval<'a, 'b> {
         self.g.decl_node_insert(hole, n);
         self.consts.insert(n, V::P(hole));
         self.stack.push(n);
-        let r = self.eval(&Rc::new(Vec::new()), value).and_then(|v| self.to_parser(v));
+        let empty = self.empty_env.clone();
+        let r = self.eval(&empty, value).and_then(|v| self.to_parser(v));
         self.stack.pop();
         // A parser we cannot read, its function being one of its own or its definition beyond our evaluator,
         // runs in Lean.
@@ -700,11 +766,9 @@ impl<'a, 'b> Eval<'a, 'b> {
         self.partials.push((imp, args.clone(), hole));
         self.trail.push(imp);
         let r = (|| {
-            let mut f = self.eval(&Rc::new(Vec::new()), value)?;
-            for a in args {
-                f = self.apply(f, a)?;
-            }
-            Ok(f)
+            let empty = self.empty_env.clone();
+            let f = self.eval(&empty, value)?;
+            self.apply_many(f, &args)
         })();
         self.trail.pop();
         self.partials.pop();
@@ -737,18 +801,14 @@ impl<'a, 'b> Eval<'a, 'b> {
             (value, _) => self.ctor_view(value).map_err(|e| format!("{e} in {}", self.src.names().display(r)))?,
         };
         let rule = rules.iter().find(|rl| rl.ctor == ctor).ok_or("no recursor rule")?;
-        let mut v = self.eval(&Rc::new(Vec::new()), rule.rhs)?;
-        for a in args[..np + nmot + nmin].iter() {
-            v = self.apply(v, a.clone())?;
-        }
+        let empty = self.empty_env.clone();
+        let v = self.eval(&empty, rule.rhs)?;
         let nf = rule.nfields as usize;
-        for a in fields[fields.len() - nf..].iter() {
-            v = self.apply(v, a.clone())?;
-        }
-        for a in args[major + 1..].iter() {
-            v = self.apply(v, a.clone())?;
-        }
-        Ok(v)
+        let mut all: smallvec::SmallVec<[Th; 12]> = smallvec::SmallVec::with_capacity(np + nmot + nmin + nf + args.len().saturating_sub(major + 1));
+        all.extend(args[..np + nmot + nmin].iter().cloned());
+        all.extend(fields[fields.len() - nf..].iter().cloned());
+        all.extend(args[major + 1..].iter().cloned());
+        self.apply_many(v, &all)
     }
 
     /// A value as a constructor application.

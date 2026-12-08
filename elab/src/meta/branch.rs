@@ -292,6 +292,7 @@ impl BranchContext {
             .map(|l| l.map(|i| levels[i as usize]))
             .collect();
         m.st.fvar_alias = self.fvar_alias;
+        m.clear_ctx_membership();
         TermRoots {
             names: roots.names.into_iter().take(self.body_names).collect(),
             levels: roots.levels.into_iter().take(self.body_levels).collect(),

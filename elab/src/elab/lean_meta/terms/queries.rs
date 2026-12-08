@@ -270,6 +270,35 @@ lean_rt::prim! {
 /// `AlphaShareCommon.alphaEq`: equality up to physically shared children.
 pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
     if x.same(y) { return Ok(true); }
+    let (rx, ry) = (x.erase(), y.erase());
+    if !rx.is_external() && !ry.is_external() {
+        let tx = rx.obj_tag();
+        if tx != ry.obj_tag() { return Ok(false); }
+        return match tx {
+            5 => Ok(rx.field(0).same(ry.field(0)) && rx.field(1).same(ry.field(1))),
+            6 | 7 => Ok(rx.field(1).same(ry.field(1)) && rx.field(2).same(ry.field(2))),
+            8 => Ok(rx.scalar_field::<u8>(4, 8) == ry.scalar_field::<u8>(4, 8)
+                && rx.field(2).same(ry.field(2))
+                && rx.field(3).same(ry.field(3))),
+            10 => {
+                if !rx.field(1).same(ry.field(1)) { return Ok(false); }
+                lean_rt::calls::kvmap_eqv(
+                    rt,
+                    rx.field(0).downcast().map_err(Trap)?,
+                    ry.field(0).downcast().map_err(Trap)?,
+                )
+            }
+            11 => Ok(rx.field(2).same(ry.field(2))
+                && rx.field(0).downcast::<lean::Name>().map_err(Trap)?.eq(ry.field(0).downcast::<lean::Name>().map_err(Trap)?)
+                && rx.field(1).downcast::<Nat>().map_err(Trap)?.eq(ry.field(1).downcast::<Nat>().map_err(Trap)?)),
+            _ => {
+                if rx.scalar_field::<u64>(rx.num_objs(), 0) as u32 != ry.scalar_field::<u64>(ry.num_objs(), 0) as u32 {
+                    return Ok(false);
+                }
+                eq(rt, x, y, false)
+            }
+        };
+    }
     let (vx, vy) = (x.view(rt)?, y.view(rt)?);
     let t = expr_kind(vx);
     if t <= CONST || t == 9 { return eq(rt, x, y, false); }

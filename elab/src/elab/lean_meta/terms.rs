@@ -425,13 +425,96 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
         let (ae, be) = (a.is_external(), b.is_external());
         if !ae && !be {
             let (ra, rb) = (a.erase(), b.erase());
-            if ra.obj_tag() != rb.obj_tag() {
+            let tag = ra.obj_tag();
+            if tag != rb.obj_tag() {
                 return Ok(false);
             }
             let ha = ra.scalar_field::<u64>(ra.num_objs(), 0) as u32;
             let hb = rb.scalar_field::<u64>(rb.num_objs(), 0) as u32;
             if ha != hb {
                 return Ok(false);
+            }
+            steps += 1;
+            if steps >= 16 {
+                let set = seen.get_or_insert_with(FxHashSet::default);
+                if !set.insert((ra.addr(), rb.addr())) {
+                    continue;
+                }
+            }
+            match tag {
+                0 => {
+                    if !ra.field(0).same(rb.field(0)) {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+                1 | 2 => {
+                    if !name_eq(ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?) {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+                3 => {
+                    if !level_eq(rt, ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?)? {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+                4 => {
+                    if !name_eq(ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?) {
+                        return Ok(false);
+                    }
+                    if !levels_eq(rt, ra.field(1).downcast().map_err(Trap)?, rb.field(1).downcast().map_err(Trap)?)? {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+                5 => {
+                    todo.push((ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?));
+                    todo.push((ra.field(1).downcast().map_err(Trap)?, rb.field(1).downcast().map_err(Trap)?));
+                    continue;
+                }
+                6 | 7 => {
+                    if binders && (ra.scalar_field::<u8>(3, 8) != rb.scalar_field::<u8>(3, 8)
+                        || !name_eq(ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?))
+                    {
+                        return Ok(false);
+                    }
+                    todo.push((ra.field(1).downcast().map_err(Trap)?, rb.field(1).downcast().map_err(Trap)?));
+                    todo.push((ra.field(2).downcast().map_err(Trap)?, rb.field(2).downcast().map_err(Trap)?));
+                    continue;
+                }
+                8 => {
+                    if ra.scalar_field::<u8>(4, 8) != rb.scalar_field::<u8>(4, 8)
+                        || (binders && !name_eq(ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?))
+                    {
+                        return Ok(false);
+                    }
+                    todo.push((ra.field(1).downcast().map_err(Trap)?, rb.field(1).downcast().map_err(Trap)?));
+                    todo.push((ra.field(2).downcast().map_err(Trap)?, rb.field(2).downcast().map_err(Trap)?));
+                    todo.push((ra.field(3).downcast().map_err(Trap)?, rb.field(3).downcast().map_err(Trap)?));
+                    continue;
+                }
+                9 => {
+                    if !lit_eq(ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?) {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+                10 => {
+                    todo.push((ra.field(1).downcast().map_err(Trap)?, rb.field(1).downcast().map_err(Trap)?));
+                    continue;
+                }
+                11 => {
+                    if !name_eq(ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?)
+                        || !ra.field(1).downcast::<Nat>().map_err(Trap)?.eq(rb.field(1).downcast::<Nat>().map_err(Trap)?)
+                    {
+                        return Ok(false);
+                    }
+                    todo.push((ra.field(2).downcast().map_err(Trap)?, rb.field(2).downcast().map_err(Trap)?));
+                    continue;
+                }
+                _ => {}
             }
         } else {
             if ae && be {
@@ -443,10 +526,12 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
                     if ea == eb {
                         continue;
                     }
-                    if !rt.elab().m.st_ref().expr_equal(ea, eb, binders) {
-                        return Ok(false);
+                    if rt.host.hs.fvar_alts().is_empty() {
+                        if !rt.elab().m.st_ref().expr_equal(ea, eb, binders) {
+                            return Ok(false);
+                        }
+                        continue;
                     }
-                    continue;
                 }
             }
             if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
