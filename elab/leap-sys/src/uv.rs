@@ -316,13 +316,21 @@ pub fn version() -> u32 { uv_version() }
 #[derive(Clone, Copy)]
 pub struct UvHandle(*mut uv_handle_t);
 
+enum HandleInit {
+    Plain(unsafe extern "C" fn(*mut uv_loop_t, *mut uv_handle_t) -> c_int),
+    Async(uv_async_cb),
+}
+
 impl UvHandle {
-    /// A new handle of type `t` that `init` initializes on the thread's loop, or libuv's error.
-    fn new(t: c_int, init: unsafe extern "C" fn(*mut uv_loop_t, *mut uv_handle_t) -> c_int) -> Result<Self, i32> {
-        // SAFETY: memory of the handle type's size, which `init` initializes, or which is freed when it fails.
+    /// A new handle of type `t` initialized on the thread's loop, or libuv's error.
+    fn new(t: c_int, init: HandleInit) -> Result<Self, i32> {
+        // SAFETY: memory of the handle type's size, initialized by libuv, or freed when init fails.
         unsafe {
             let h = libc::malloc(uv_handle_size(t));
-            let r = init(uv_loop(), h);
+            let r = match init {
+                HandleInit::Plain(f) => f(uv_loop(), h),
+                HandleInit::Async(cb) => uv_async_init(uv_loop(), h, cb),
+            };
             if r != 0 {
                 libc::free(h);
                 return Err(r);
@@ -330,24 +338,15 @@ impl UvHandle {
             Ok(UvHandle(h))
         }
     }
-    pub fn timer() -> Result<Self, i32> { Self::new(UV_TIMER, uv_timer_init) }
-    pub fn signal() -> Result<Self, i32> { Self::new(UV_SIGNAL, uv_signal_init) }
-    pub fn tcp() -> Result<Self, i32> { Self::new(UV_TCP, uv_tcp_init) }
-    pub fn udp() -> Result<Self, i32> { Self::new(UV_UDP, uv_udp_init) }
+    pub fn timer() -> Result<Self, i32> { Self::new(UV_TIMER, HandleInit::Plain(uv_timer_init)) }
+    pub fn signal() -> Result<Self, i32> { Self::new(UV_SIGNAL, HandleInit::Plain(uv_signal_init)) }
+    pub fn tcp() -> Result<Self, i32> { Self::new(UV_TCP, HandleInit::Plain(uv_tcp_init)) }
+    pub fn udp() -> Result<Self, i32> { Self::new(UV_UDP, HandleInit::Plain(uv_udp_init)) }
 
     /// An async handle on the thread's loop whose `cb` runs when another thread sends it a notification
     /// ([`async_send`]), or libuv's error.
     pub fn async_handle(cb: uv_async_cb) -> Result<Self, i32> {
-        // SAFETY: memory of an async handle's size, which `uv_async_init` initializes, or which is freed when it fails.
-        unsafe {
-            let h = libc::malloc(uv_handle_size(UV_ASYNC));
-            let r = uv_async_init(uv_loop(), h, cb);
-            if r != 0 {
-                libc::free(h);
-                return Err(r);
-            }
-            Ok(UvHandle(h))
-        }
+        Self::new(UV_ASYNC, HandleInit::Async(cb))
     }
 
     /// The handle libuv passes a callback of a handle made here.
@@ -661,8 +660,7 @@ pub fn take_addrinfo(res: *mut addrinfo) -> Vec<IpAddr> {
 
 /// The NUL-terminated text libuv passes a callback.
 pub fn callback_text(p: *const c_char) -> String {
-    // SAFETY: libuv's NUL-terminated text.
-    unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+    String::from_utf8_lossy(&callback_text_bytes(p)).into_owned()
 }
 
 /// The text form of `a`.

@@ -1143,33 +1143,37 @@ pub(super) struct Lane {
 }
 
 /// An inotify watch on the checkpoint directory for created claims and published modules.
-struct Watch(std::os::fd::OwnedFd);
+struct Watch(fs::File);
 
 impl Watch {
     fn new(dir: &Path) -> Self {
-        use std::os::{fd::FromRawFd, unix::ffi::OsStrExt};
-        // SAFETY: `inotify_init1` returns a fresh owned fd when >= 0.
-        let fd = unsafe {
+        use std::os::{fd::{AsRawFd, FromRawFd}, unix::ffi::OsStrExt};
+        let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).expect("checkpoint directory path");
+        // SAFETY: `inotify_init1` returns a fresh owned fd when >= 0; `inotify_add_watch` borrows `path`.
+        let file = unsafe {
             let fd = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
             assert!(fd >= 0, "inotify_init1: {}", std::io::Error::last_os_error());
-            std::os::fd::OwnedFd::from_raw_fd(fd)
+            let file = fs::File::from_raw_fd(fd);
+            let wd = libc::inotify_add_watch(file.as_raw_fd(), path.as_ptr(), libc::IN_CREATE | libc::IN_MOVED_TO);
+            assert!(wd >= 0, "watch {}: {}", dir.display(), std::io::Error::last_os_error());
+            file
         };
-        let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).expect("checkpoint directory path");
-        let wd = unsafe { libc::inotify_add_watch(std::os::fd::AsRawFd::as_raw_fd(&fd), path.as_ptr(), libc::IN_CREATE | libc::IN_MOVED_TO) };
-        assert!(wd >= 0, "watch {}: {}", dir.display(), std::io::Error::last_os_error());
-        Watch(fd)
+        Watch(file)
     }
 
     /// Take the events so far, passing `seen` the name of each entry created or moved into the directory; false when
     /// the kernel dropped some (its queue overflowed), so that only a scan of the directory sees them all.
     fn drain(&self, mut seen: impl FnMut(&[u8])) -> bool {
+        use std::io::Read;
         let mut buf = [0u8; 4096];
         let mut complete = true;
         loop {
-            let n = unsafe { libc::read(std::os::fd::AsRawFd::as_raw_fd(&self.0), buf.as_mut_ptr().cast(), buf.len()) };
-            if n <= 0 { return complete; }
+            let n = match (&self.0).read(&mut buf) {
+                Ok(n) if n > 0 => n,
+                _ => return complete,
+            };
             let mut at = 0;
-            while at < n as usize {
+            while at < n {
                 // `struct inotify_event`: wd, mask, cookie, len, then `len` bytes of NUL-padded name.
                 let mask = u32::from_ne_bytes(buf[at + 4..at + 8].try_into().unwrap());
                 let len = u32::from_ne_bytes(buf[at + 12..at + 16].try_into().unwrap()) as usize;
@@ -1183,10 +1187,9 @@ impl Watch {
 
     /// Block until an event arrives after the last drain, or `timeout` passes.
     fn wait(&self, timeout: Option<Duration>) {
-        let mut pfd = libc::pollfd { fd: std::os::fd::AsRawFd::as_raw_fd(&self.0), events: libc::POLLIN, revents: 0 };
+        let fd = std::os::fd::AsRawFd::as_raw_fd(&self.0);
         let timeout = timeout.map_or(-1, |t| t.as_millis() as libc::c_int);
-        while unsafe { libc::poll(&mut pfd, 1, timeout) } < 0 {
-            let err = std::io::Error::last_os_error();
+        while let Err(err) = leap_sys::process::poll_read(fd, timeout) {
             assert_eq!(err.kind(), std::io::ErrorKind::Interrupted, "poll checkpoint watch: {err}");
         }
     }

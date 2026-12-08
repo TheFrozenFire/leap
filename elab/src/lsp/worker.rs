@@ -819,7 +819,7 @@ fn serve(l: Loop, mut session: Option<LspSession>) -> i32 {
                                 }
                             }
                             Err(err) => {
-                                if stats_enabled || std::env::var_os("LEAP_VERBOSE").is_some() {
+                                if stats_enabled || crate::cli::is_verbose() {
                                     eprintln!("leap-lsp: collect_module_refs failed: {err}");
                                 }
                                 if io_out.emit_module_refs_failure(version, &module_name).is_err() {

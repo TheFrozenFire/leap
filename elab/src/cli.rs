@@ -1046,8 +1046,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             let workspace = std::path::absolute(&workspace).expect("the workspace's directory");
             validate_workspace_dir(&workspace);
             if opts.verbosity == Verbosity::Verbose {
-                // SAFETY: `serve` has not spawned any threads yet.
-                unsafe { std::env::set_var("LEAP_VERBOSE", "1"); }
+                VERBOSE.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             let _ = std::env::set_current_dir(&workspace);
             crate::lsp::serve(&after_dd, true)
@@ -1128,6 +1127,13 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
         }
         other => fail_usage(&format!("unknown command `{other}` (run `leap --help` for usage)")),
     }
+}
+
+/// Process-wide verbose flag set by `leap serve -v` without mutating process environment variables.
+static VERBOSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn is_verbose() -> bool {
+    VERBOSE.load(std::sync::atomic::Ordering::Relaxed) || std::env::var_os("LEAP_VERBOSE").is_some()
 }
 
 /// The installation of [`TOOLCHAIN`] in elan's directory (`ELAN_HOME`, `~/.elan`), or the release's bundled
@@ -3094,28 +3100,7 @@ fn install_child_signal_handlers() {
 /// Configure `cmd` to run in its own process group and die immediately (`SIGKILL`) if `leap` dies (even on `SIGKILL`).
 fn prepare_managed_child(cmd: &mut Command) {
     install_child_signal_handlers();
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        let parent = std::process::id() as libc::pid_t;
-        unsafe {
-            cmd.pre_exec(move || {
-                if libc::setpgid(0, 0) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                #[cfg(target_os = "linux")]
-                {
-                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    if libc::getppid() != parent {
-                        libc::_exit(1);
-                    }
-                }
-                Ok(())
-            });
-        }
-    }
+    leap_sys::process::managed_child_cmd(cmd);
 }
 
 struct ActiveChildGuard {
@@ -4435,7 +4420,7 @@ fn try_workspace_plan_with_progress(
         &ws.dir,
         &[on, ("LEAN_GITHASH", githash)],
     );
-    if !output.is_empty() && std::env::var_os("LEAP_VERBOSE").is_some() {
+    if !output.is_empty() && is_verbose() {
         let _ = std::io::Write::write_all(&mut std::io::stderr(), &output);
     }
     if code != 0 {
@@ -4524,7 +4509,7 @@ fn run_lsp_dep_build(
         return Ok(());
     }
     if !status.success() {
-        if std::env::var_os("LEAP_VERBOSE").is_some() {
+        if is_verbose() {
             let _ = std::io::Write::write_all(&mut std::io::stderr(), out_buf.as_bytes());
             let _ = std::io::Write::write_all(&mut std::io::stderr(), err_buf.as_bytes());
         }

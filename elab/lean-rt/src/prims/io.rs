@@ -19,7 +19,7 @@ use crate::view::IoResult;
 use leap_sys::perf::Counter;
 use leap_sys::stdio::{Stream, errno};
 use crate::view::Opt;
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 use std::io::Write;
 use std::sync::Arc;
 

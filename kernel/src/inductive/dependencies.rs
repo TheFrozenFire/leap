@@ -38,6 +38,35 @@ fn resolve_known_name(needed: &mut FxHashSet<Name>, missing: usize, slot: Option
     }
 }
 
+fn record_name(
+    walk_names: &mut Vec<Name>,
+    seen_names: &mut FxHashSet<Name>,
+    needed: &mut FxHashSet<Name>,
+    missing: &mut usize,
+    name: Name,
+) {
+    if seen_names.insert(name) {
+        *missing = resolve(needed, *missing, name);
+        walk_names.push(name);
+    }
+}
+
+fn record_known_names(
+    walk_names: &mut Vec<Name>,
+    seen_names: &mut FxHashSet<Name>,
+    needed: &mut FxHashSet<Name>,
+    missing: &mut usize,
+    slots: &[Option<Name>],
+) {
+    let mut i = 0;
+    while i < slots.len() && *missing != 0 {
+        if let Some(name) = slots[i] {
+            record_name(walk_names, seen_names, needed, missing, name);
+        }
+        i += 1;
+    }
+}
+
 impl DependencyWalk<'_> {
     /// Append names used by the queued expressions, visiting shared nodes once.
     fn expressions(&mut self) {
@@ -72,6 +101,47 @@ impl DependencyWalk<'_> {
         }
     }
 
+    /// Walk queued expressions, resolving needed names on discovery and stopping
+    /// as soon as every required dependency is accounted for.
+    fn expressions_resolving(
+        &mut self,
+        seen_names: &mut FxHashSet<Name>,
+        needed: &mut FxHashSet<Name>,
+        missing: &mut usize,
+    ) {
+        while *missing != 0 && let Some(e) = self.terms_todo.pop() {
+            if !self.seen.insert(e) {
+                continue;
+            }
+            match self.terms.view_node(e) {
+                NodeView::Const(n, _) => {
+                    record_name(&mut self.names, seen_names, needed, missing, n);
+                }
+                NodeView::Proj(n, _, a) => {
+                    record_name(&mut self.names, seen_names, needed, missing, n);
+                    self.terms_todo.push(a);
+                }
+                NodeView::App(a, b) | NodeView::Pi(a, b) | NodeView::Lam(a, b) => {
+                    self.terms_todo.push(a);
+                    self.terms_todo.push(b);
+                }
+                NodeView::Let(a, b, c) => {
+                    self.terms_todo.push(a);
+                    self.terms_todo.push(b);
+                    self.terms_todo.push(c);
+                }
+                NodeView::Str => {
+                    record_known_names(&mut self.names, seen_names, needed, missing, &self.string_names);
+                    if *missing != 0 && !self.terms.str_literal(e).is_empty() {
+                        record_known_names(&mut self.names, seen_names, needed, missing, &self.character_names);
+                    }
+                }
+                // The numeral expansion uses only the allowed native names.
+                _ => {}
+            }
+        }
+    }
+
     fn recursor_syntax(&mut self, d: &Decl) {
         self.terms_todo.push(d.ty);
         if let Kind::Recursor { rules, .. } = &d.kind {
@@ -83,20 +153,37 @@ impl DependencyWalk<'_> {
         }
     }
 
-    fn declaration(&mut self, input: &Input, d: &Decl) {
+    fn declaration_resolving(
+        &mut self,
+        input: &Input,
+        d: &Decl,
+        seen_names: &mut FxHashSet<Name>,
+        needed: &mut FxHashSet<Name>,
+        missing: &mut usize,
+    ) {
         self.terms_todo.push(d.ty);
         match &d.kind {
             Kind::Definition { value, .. } => self.terms_todo.push(*value),
             Kind::Inductive { ctors, all, .. } => {
-                self.names.extend_from_slice(ctors);
-                self.names.extend_from_slice(all);
-            }
-            Kind::Constructor { induct, .. } => self.names.push(*induct),
-            Kind::Recursor { induct, rules, .. } => {
-                self.names.push(*induct);
                 let mut i = 0;
-                while i < rules.len() {
-                    self.names.push(rules[i].ctor);
+                while i < ctors.len() && *missing != 0 {
+                    record_name(&mut self.names, seen_names, needed, missing, ctors[i]);
+                    i += 1;
+                }
+                i = 0;
+                while i < all.len() && *missing != 0 {
+                    record_name(&mut self.names, seen_names, needed, missing, all[i]);
+                    i += 1;
+                }
+            }
+            Kind::Constructor { induct, .. } => {
+                record_name(&mut self.names, seen_names, needed, missing, *induct);
+            }
+            Kind::Recursor { induct, rules, .. } => {
+                record_name(&mut self.names, seen_names, needed, missing, *induct);
+                let mut i = 0;
+                while i < rules.len() && *missing != 0 {
+                    record_name(&mut self.names, seen_names, needed, missing, rules[i].ctor);
                     self.terms_todo.push(rules[i].rhs);
                     i += 1;
                 }
@@ -105,11 +192,11 @@ impl DependencyWalk<'_> {
             // checked it against, which an import root's view routes.
             Kind::Quot(kind) => {
                 if let Some(name) = crate::quotient::prerequisite_of(input, "Eq") {
-                    self.names.push(name);
+                    record_name(&mut self.names, seen_names, needed, missing, name);
                 }
-                if matches!(kind.as_str(), "lift" | "ind") {
+                if *missing != 0 && matches!(kind.as_str(), "lift" | "ind") {
                     if let Some(name) = crate::quotient::prerequisite_of(input, "Quot.mk") {
-                        self.names.push(name);
+                        record_name(&mut self.names, seen_names, needed, missing, name);
                     }
                 }
             }
@@ -152,29 +239,50 @@ pub(super) fn check(input: &Input, known: crate::nbe::Known, inds: &[Ind], ctors
         missing = resolve(&mut needed, missing, recursors[i].name);
         i += 1;
     }
-    walk.seen = FxHashSet::default();
     i = 0;
     while i < inds.len() {
-        walk.names.push(inds[i].d.name);
+        missing = resolve(&mut needed, missing, inds[i].d.name);
         i += 1;
     }
     i = 0;
     while i < ctors.len() {
-        walk.names.push(ctors[i].d.name);
+        missing = resolve(&mut needed, missing, ctors[i].d.name);
         i += 1;
     }
+    if missing == 0 {
+        return Ok(());
+    }
+    walk.seen.clear();
     let mut seen_names = FxHashSet::default();
+    i = 0;
+    while i < inds.len() {
+        let name = inds[i].d.name;
+        if seen_names.insert(name) {
+            walk.names.push(name);
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < ctors.len() {
+        let name = ctors[i].d.name;
+        if seen_names.insert(name) {
+            walk.names.push(name);
+        }
+        i += 1;
+    }
     let mut next = 0;
-    // Expand only as far as necessary to find every generated dependency.
+    // Expand only as far as necessary to find every generated dependency,
+    // resolving each discovered name immediately so we stop as soon as
+    // `missing` reaches zero.
     while missing != 0 && next < walk.names.len() {
         let name = walk.names[next];
         next += 1;
-        missing = resolve(&mut needed, missing, name);
-        if seen_names.insert(name) {
-            if let Some(d) = input.env.decls().get(&name) {
-                walk.declaration(input, d);
-                walk.expressions();
+        if let Some(d) = input.env.decls().get(&name) {
+            walk.declaration_resolving(input, d, &mut seen_names, &mut needed, &mut missing);
+            if missing == 0 {
+                return Ok(());
             }
+            walk.expressions_resolving(&mut seen_names, &mut needed, &mut missing);
         }
     }
     if missing == 0 {

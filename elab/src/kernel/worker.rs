@@ -423,15 +423,10 @@ impl BuildKernel {
 
     pub fn start_bin(exe: &std::path::Path) -> Result<Self, String> {
         use std::os::unix::process::CommandExt;
-        let parent = std::process::id() as libc::pid_t;
         let mut command = Command::new(exe);
         command.arg0(std::fs::canonicalize(exe).map_err(|e| e.to_string())?).arg("kernel-worker").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(worker_stderr());
         // The child stays in the caller's cgroup and cannot outlive the thread that owns its pipe.
-        unsafe { command.pre_exec(move || {
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 { return Err(std::io::Error::last_os_error()) }
-            if libc::getppid() != parent { libc::_exit(1); }
-            Ok(())
-        }); }
+        leap_sys::process::die_with_parent_cmd(&mut command);
         let mut child = command.spawn().map_err(|e| format!("start kernel worker: {e}"))?;
         let (input, output) = (child.stdin.take().expect("piped stdin"), child.stdout.take().expect("piped stdout"));
         let fd = std::os::fd::AsRawFd::as_raw_fd(&output);
@@ -1308,9 +1303,8 @@ impl Worker {
             self.endpoint.cancel();
         }
         if self.output.buffer().is_empty() {
-            let mut poll = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
             // Until the answer arrives (or the connection ends, which the read reports), polling every 10 ms.
-            while unsafe { libc::poll(&mut poll, 1, 10) } <= 0 {
+            while !leap_sys::process::poll_read(self.fd, 10).unwrap_or(false) {
                 if cancelled() {
                     self.endpoint.cancel();
                     break;
@@ -2658,16 +2652,14 @@ fn release_checking_memory(kernel: &mut Kernel) -> Result<(), String> {
 }
 
 fn allocator_ctl(after_fork: bool) {
-    unsafe extern "C" {
-        fn mi_collect(force: bool);
-        fn leap_allocator_after_fork();
-    }
     // SAFETY: both FFI calls take no pointers; `mi_collect` releases unreferenced pages and
     // `leap_allocator_after_fork` switches the forked child's default mimalloc heap so post-fork
     // allocations do not CoW-dirty inherited template/zygote partial slabs.
-    unsafe {
-        if after_fork { leap_allocator_after_fork(); } else { mi_collect(true); }
+    unsafe extern "C" {
+        safe fn mi_collect(force: bool);
+        safe fn leap_allocator_after_fork();
     }
+    if after_fork { leap_allocator_after_fork(); } else { mi_collect(true); }
 }
 
 /// Return freed allocator pages to the system (mimalloc's `mi_collect(true)`).

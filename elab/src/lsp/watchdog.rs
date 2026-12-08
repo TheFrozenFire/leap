@@ -4,6 +4,7 @@
 //! resolves workspace plans & dependency sets, spawns and supervises one isolated
 //! `leap-elab lsp-worker` child process per open file, handles header-change worker restarts,
 //! routes notifications/requests/cancellations, and enforces clean LSP `shutdown`/`exit`.
+#![forbid(unsafe_code)]
 use crate::lsp::file_map::FileMap;
 use crate::lsp::jsonrpc::{self, ErrorCode, Message, RequestId};
 use crate::lsp::protocol::*;
@@ -209,28 +210,16 @@ impl Watchdog {
         ));
 
         let exe = std::env::current_exe()?;
-        let parent = std::process::id() as libc::pid_t;
         let mut cmd = Command::new(exe);
         cmd.arg("lsp-worker")
             .env(super::template::WATCHDOG, std::process::id().to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::unix::process::CommandExt;
-            unsafe {
-                cmd.pre_exec(move || {
-                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
-                        return Err(io::Error::last_os_error());
-                    }
-                    if libc::getppid() != parent {
-                        libc::_exit(1);
-                    }
-                    Ok(())
-                });
-            }
+        if crate::cli::is_verbose() {
+            cmd.env("LEAP_VERBOSE", "1");
         }
+        leap_sys::process::die_with_parent_cmd(&mut cmd);
         let mut child = cmd.spawn()?;
 
         let child_stdin = child.stdin.take().expect("piped worker stdin");

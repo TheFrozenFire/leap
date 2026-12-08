@@ -97,12 +97,14 @@ impl ReductionCheckpoint {
             envs,
             frame_values,
             frame_ids,
+            pruned_cache: _,
             exact_vars,
             sparse_envs,
             sparse_keys,
             complete_envs,
             sparse_bytes,
             lists: _,
+            lists_bytes: _,
             list1: _,
             list2: _,
             list_ids: _,
@@ -211,10 +213,7 @@ impl ReductionCheckpoint {
             binding_hash(env.parent, env.value)
         });
         self.frame_ids.match_capacity(&s.frame_ids, |id| {
-            let f = self.envs[id.0 as usize];
-            let start = f.frame_start as usize;
-            let end = start + f.presence.count_ones() as usize;
-            frame_hash(f.subst, f.presence, &s.frame_values[start..end])
+            env_frame_hash(&self.envs, &s.frame_values, id)
         });
         s.vals.truncate(self.vals.len());
         s.vals.copy_from_slice(&self.vals);
@@ -224,6 +223,7 @@ impl ReductionCheckpoint {
         s.envs.copy_from_slice(&self.envs);
         s.frame_values.truncate(self.frame_values);
         s.frame_ids = self.frame_ids;
+        s.pruned_cache.clear();
         s.exact_vars = self.exact_vars;
         s.sparse_envs = self.sparse_envs;
         s.sparse_keys = self.sparse_keys;
@@ -308,19 +308,21 @@ impl Engine<'_> {
             });
         }
         for n in &s.envs {
-            assert!(env(n.parent) && env(n.base) && env(n.pruned) && subst(n.subst));
-            if n.frame_start == NONE {
+            assert!(env(n.parent) && env(n.pruned) && subst(n.subst));
+            if n.is_cons() {
+                assert!(env(n.base_env()));
                 assert!(value(n.value));
-            } else if is_dense_frame(n.frame_start) {
-                let start = (n.frame_start & !DENSE_FRAME) as usize;
+            } else if n.is_dense() {
+                assert_eq!(n.link & ENV_PRUNED, 0);
+                let start = n.frame_start() as usize;
                 assert!(start <= s.frame_values.len());
                 assert!((n.len as usize) <= s.frame_values.len() - start);
+            } else if n.presence.is_power_of_two() {
+                assert!(value(n.value));
             } else {
-                assert!((n.frame_start as usize) <= s.frame_values.len());
-                assert!(
-                    n.presence.count_ones() as usize
-                        <= s.frame_values.len() - n.frame_start as usize
-                );
+                let start = n.frame_start() as usize;
+                assert!(start <= s.frame_values.len());
+                assert!(n.presence.count_ones() as usize <= s.frame_values.len() - start);
             }
         }
         assert!(s.frame_values.iter().copied().all(value));
@@ -471,14 +473,14 @@ impl Engine<'_> {
     /// New environments cannot hit the evaluation memo's pre-region rows.
     /// A collision forgets a successful evaluation. An exact key remains
     /// necessary for every hit; applications and environments still intern normally.
-    pub(super) fn scoped_eval(&mut self, env: EnvId, expr: Expr) -> Result<V> {
+    pub(super) fn scoped_eval(&mut self, env: EnvId, expr: Expr, p: PackedNode) -> Result<V> {
         let hash = pack(env.0, expr).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let i = (hash >> (64 - WINDOW_BITS)) as usize;
         let entry = self.trial_evals[i];
         if entry.env == env && entry.expr == expr {
             return Ok(entry.value);
         }
-        let value = self.guarded(|en| en.eval_compound(env, expr))?;
+        let value = self.guarded(|en| en.eval_compound(env, p))?;
         self.trial_evals[i] = Evaluation { env, expr, value };
         Ok(value)
     }
@@ -494,8 +496,9 @@ mod tests {
             let mut environment = Environment::new();
             let mut terms = Terms::new();
             let prop = terms.node(Node::Sort(0));
-            let bound = terms.node(Node::Bound(0));
-            let rhs = terms.node(Node::Let(prop, prop, bound));
+            let bound = terms.node(Node::Bound(1));
+            let inner = terms.node(Node::Let(prop, prop, bound));
+            let rhs = terms.node(Node::Let(prop, prop, inner));
             let name = environment.name("testReduction");
             environment
                 .insert(Decl {

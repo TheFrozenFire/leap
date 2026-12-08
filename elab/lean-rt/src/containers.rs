@@ -227,9 +227,8 @@ fn checked_elems<E>(r: Ref<'_>) {
 }
 
 impl<E: Elem> crate::verified::Shape for ScalarArray<E> {
-    fn shape(o: O, _: &mut crate::verified::Shapes) -> Result<(), String> {
-        // SAFETY: `Shape::shape` is called on a live Lean value `o`.
-        if unsafe { Ref::from_word(o as u64) }.is_scalar_array_of(size_of::<E>()) {
+    fn shape<'a>(o: Ref<'a>, _: &mut crate::verified::Shapes<'a>) -> Result<(), String> {
+        if o.is_scalar_array_of(size_of::<E>()) {
             Ok(())
         } else {
             Err(format!("a scalar array of {}-byte elements", size_of::<E>()))
@@ -338,7 +337,7 @@ fn checked_boxed(r: Ref<'_>, n: usize) {
 }
 
 impl crate::verified::Shape for Int {
-    fn shape(o: O, _: &mut crate::verified::Shapes) -> Result<(), String> {
+    fn shape<'a>(o: Ref<'a>, _: &mut crate::verified::Shapes<'a>) -> Result<(), String> {
         match crate::verified::Ctor::of(o) {
             crate::verified::Ctor::Scalar(_) | crate::verified::Ctor::Other(MPZ) => Ok(()),
             c => Err(format!("an Int: {c}")),
@@ -347,7 +346,7 @@ impl crate::verified::Shape for Int {
 }
 
 impl crate::verified::Shape for Float {
-    fn shape(o: O, _: &mut crate::verified::Shapes) -> Result<(), String> {
+    fn shape<'a>(o: Ref<'a>, _: &mut crate::verified::Shapes<'a>) -> Result<(), String> {
         match crate::verified::Ctor::of(o) {
             crate::verified::Ctor::Heap { tag: 0, objs: 0, size } if size >= 16 => Ok(()),
             c => Err(format!("a boxed Float: {c}")),
@@ -356,7 +355,7 @@ impl crate::verified::Shape for Float {
 }
 
 impl crate::verified::Shape for Float32 {
-    fn shape(o: O, _: &mut crate::verified::Shapes) -> Result<(), String> {
+    fn shape<'a>(o: Ref<'a>, _: &mut crate::verified::Shapes<'a>) -> Result<(), String> {
         match crate::verified::Ctor::of(o) {
             crate::verified::Ctor::Heap { tag: 0, objs: 0, size } if size >= 12 => Ok(()),
             c => Err(format!("a boxed Float32: {c}")),

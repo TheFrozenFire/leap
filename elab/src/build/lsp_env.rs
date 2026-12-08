@@ -1763,7 +1763,7 @@ fn messages_to_interactive_diags(
         ) {
             Ok(diag) => out.push(diag),
             Err(err) => {
-                if std::env::var_os("LEAP_VERBOSE").is_some()
+                if crate::cli::is_verbose()
                     || std::env::var_os("LEAP_LSP_STATS").is_some()
                 {
                     eprintln!("leap-lsp: msg_to_interactive_diag failed: {err}");

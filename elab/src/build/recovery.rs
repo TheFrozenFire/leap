@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::ExitStatus;
@@ -186,15 +186,8 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
     let panic_file = work.join("panic.txt");
     let mut worker = Command::new(std::env::current_exe()?);
     worker.arg("build-worker").args(args).env(RECOVERY, work);
-    let parent = std::process::id() as libc::pid_t;
     // The worker owns a live kernel process, so it must stop when its supervisor dies.
-    unsafe { worker.pre_exec(move || {
-        if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        if libc::getppid() != parent { libc::_exit(1); }
-        Ok(())
-    }); }
+    leap_sys::process::die_with_parent_cmd(&mut worker);
     let striped = std::env::var_os("LEAP_BUILD_STRIPE").is_some();
     loop {
         remove_if_present(&active_file)?;
@@ -360,8 +353,9 @@ pub(super) enum Fork {
 /// lane's kernel worker, while single-threaded (the threads it starts inherit it): the zygote installs, releases and
 /// forks serially for every lane, and a lane that shares its CPU otherwise holds up every lane waiting to be forked.
 pub(crate) fn yield_to_zygote() {
-    if unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 10) } != 0 {
-        panic!("lower a lane's priority: {}", std::io::Error::last_os_error());
+    let err = leap_sys::uv::setpriority(0, 10);
+    if err != 0 {
+        panic!("lower a lane's priority: {}", std::io::Error::from_raw_os_error(-err));
     }
 }
 
@@ -374,13 +368,9 @@ pub(crate) enum Forked {
 
 /// Ask Linux to terminate this forked child with `SIGKILL` when `parent` dies, and exit immediately if `parent` already died.
 pub(crate) fn die_with_parent(parent: libc::pid_t) {
-    #[cfg(target_os = "linux")]
-    // SAFETY: `prctl(PR_SET_PDEATHSIG)` and `getppid` are async-signal-safe and touch no memory.
-    if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 || libc::getppid() != parent } {
+    if !leap_sys::process::set_pdeathsig_kill(parent) {
         leap_sys::process::exit_now(1);
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = parent;
 }
 
 /// Fork this process (`what` names the child in a failure), the child dying with it: fork() copies only the calling
@@ -486,8 +476,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 // Each lane writes its own log, which the build's log takes whole once the lanes end: lanes writing to
                 // one log interleave within lines.
                 let log = fs::File::options().create(true).append(true).open(lanes.root.join(format!("{i}.log"))).expect("open a lane's log");
-                if unsafe { libc::dup2(std::os::fd::AsRawFd::as_raw_fd(&log), libc::STDERR_FILENO) } < 0 {
-                    panic!("redirect a lane's log: {}", std::io::Error::last_os_error());
+                if let Err(e) = leap_sys::process::dup2(std::os::fd::AsRawFd::as_raw_fd(&log), libc::STDERR_FILENO) {
+                    panic!("redirect a lane's log: {}", std::io::Error::from_raw_os_error(e));
                 }
                 // SAFETY: the lane is single-threaded.
                 unsafe {

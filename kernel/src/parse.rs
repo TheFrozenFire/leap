@@ -190,6 +190,24 @@ impl FromIterator<(Index, u32)> for IndexMap {
     }
 }
 pub(crate) fn has_duplicates(names: &[Name]) -> bool {
+    if names.len() <= 1 {
+        return false;
+    }
+    if names.len() <= 16 {
+        let mut i = 0;
+        while i + 1 < names.len() {
+            let n = names[i];
+            let mut j = i + 1;
+            while j < names.len() {
+                if names[j] == n {
+                    return true;
+                }
+                j += 1;
+            }
+            i += 1;
+        }
+        return false;
+    }
     let mut seen = FxHashSet::default();
     for &n in names {
         if !seen.insert(n) {
@@ -316,12 +334,15 @@ impl StreamMemo {
         if we >= self.deps_ok.len() {
             self.grow_deps_ok(we);
         }
-        let slice = &mut self.deps_ok[..=we];
         let ia = a as usize;
         let ib = b as usize;
-        debug_assert!(ia < ie && ib < ie);
-        let bit = ((slice[ia >> 6] >> (ia & 63)) & (slice[ib >> 6] >> (ib & 63)) & 1) << (ie & 63);
-        slice[we] |= bit;
+        let wa = ia >> 6;
+        let wb = ib >> 6;
+        let slice = self.deps_ok.as_mut_slice();
+        if we < slice.len() && wa <= we && wb <= we {
+            let bit = ((slice[wa] >> (ia & 63)) & (slice[wb] >> (ib & 63)) & 1) << (ie & 63);
+            slice[we] |= bit;
+        }
     }
 }
 
@@ -339,6 +360,7 @@ pub struct Input {
     /// environment (no declaration removals while set): cleared in `clear_dependencies`,
     /// `Input::rollback`, and on exit from `read_inner`.
     pub(super) recording_deps: bool,
+    import_hints: bool,
     stream_memo: StreamMemo,
     large_checking_release: bool,
     /// Value stores kept from batch to batch, one per worker.
@@ -365,7 +387,6 @@ pub struct Input {
     param_mask_ids: FxHashMap<u128, u16>,
     expr_param_ok: NodeMemo<u16>,
     param_todo: Vec<Expr>,
-    param_marked: Vec<(Expr, u16)>,
     /// The identity of the innermost open checkpoint.
     transaction: Option<u64>,
     dependency_undo: Vec<usize>,
@@ -421,6 +442,94 @@ enum FastStep {
     TryOther,
     /// Matched a compound tag but failed exact parsing; hand to `general_line`.
     Reject,
+}
+
+/// Incremental canonical decimal ASCII buffer for the next expected dense expression
+/// index (`self.exprs.len()`), with a trailing `}` at `buf[20]` so `app`/`forallE`
+/// match `<id>}` inline via fixed-width word loads without SWAR integer parsing or `bcmp`.
+struct DecimalCounter {
+    buf: [u8; 28],
+    start: usize,
+}
+
+impl DecimalCounter {
+    fn new(mut n: usize) -> Self {
+        let mut buf = [b'0'; 28];
+        buf[20] = b'}';
+        let mut start = 20;
+        if n == 0 {
+            start = 19;
+        } else {
+            while n > 0 {
+                start -= 1;
+                buf[start] = b'0' + (n % 10) as u8;
+                n /= 10;
+            }
+        }
+        Self { buf, start }
+    }
+    #[inline(always)]
+    fn match_bytes(&self, c: &mut Exact<'_>, end: usize) -> Option<()> {
+        let len = end - self.start;
+        let rest = c.remaining();
+        if rest.len() >= 16 && len <= 16 {
+            let exp_slice = &self.buf[self.start..end];
+            if len >= 8 {
+                let lo = u64::from_le_bytes(rest[..8].try_into().unwrap())
+                    ^ u64::from_le_bytes(exp_slice[..8].try_into().unwrap());
+                let hi = u64::from_le_bytes(rest[len - 8..len].try_into().unwrap())
+                    ^ u64::from_le_bytes(exp_slice[len - 8..len].try_into().unwrap());
+                if (lo | hi) == 0 {
+                    c.advance(len);
+                    return Some(());
+                }
+                return None;
+            }
+            let mask = !0u64 >> (64 - 8 * len);
+            let exp = u64::from_le_bytes(self.buf[self.start..self.start + 8].try_into().unwrap());
+            let got = u64::from_le_bytes(rest[..8].try_into().unwrap());
+            if ((got ^ exp) & mask) == 0 {
+                c.advance(len);
+                return Some(());
+            }
+            return None;
+        }
+        c.literal(&self.buf[self.start..end])
+    }
+    #[inline(always)]
+    fn match_digits(&self, c: &mut Exact<'_>) -> Option<()> {
+        self.match_bytes(c, 20)
+    }
+    #[inline(always)]
+    fn match_with_brace(&self, c: &mut Exact<'_>) -> Option<()> {
+        self.match_bytes(c, 21)
+    }
+    #[inline(always)]
+    fn bump(&mut self) {
+        if self.buf[19] < b'9' {
+            self.buf[19] += 1;
+        } else {
+            self.bump_carry();
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn bump_carry(&mut self) {
+        let mut i = 19;
+        loop {
+            if self.buf[i] < b'9' {
+                self.buf[i] += 1;
+                return;
+            }
+            self.buf[i] = b'0';
+            if i == self.start {
+                self.start -= 1;
+                self.buf[self.start] = b'1';
+                return;
+            }
+            i -= 1;
+        }
+    }
 }
 
 impl Input {
@@ -489,6 +598,7 @@ impl Input {
             threads,
             jobs: Vec::new(),
             recording_deps: false,
+            import_hints: true,
             stream_memo: StreamMemo::default(),
             large_checking_release: false,
             stores: Vec::new(),
@@ -504,7 +614,6 @@ impl Input {
             param_mask_ids: FxHashMap::default(),
             expr_param_ok: NodeMemo::default(),
             param_todo: Vec::new(),
-            param_marked: Vec::new(),
             transaction: None,
             dependency_undo: Vec::new(),
             transaction_failed: false,
@@ -658,6 +767,8 @@ impl Input {
             let nodes = usize::try_from(size / 54).unwrap_or(usize::MAX);
             self.t.reserve(nodes);
             self.env.reserve_for_export(nodes, !drop_ingest);
+        } else if drop_ingest && self.transaction.is_none() {
+            self.env.enable_compact_name_intern(256);
         }
         let mut lines = 0u64;
         let mut doc = crate::json::Document::default();
@@ -677,6 +788,7 @@ impl Input {
         // `(generation, ns_key, original_index)`.
         let use_hints = !drop_ingest;
         let track_all_displays = !drop_ingest;
+        let prev_import_hints = std::mem::replace(&mut self.import_hints, use_hints);
         let monotonic_deps = drop_ingest
             && self.transaction.is_none()
             && self.jobs.is_empty()
@@ -729,6 +841,7 @@ impl Input {
             }
         });
         self.recording_deps = false;
+        self.import_hints = prev_import_hints;
         if let Err(late_err) = read_result {
             self.stream_memo = StreamMemo::default();
             if !self.jobs.is_empty() {
@@ -772,7 +885,6 @@ impl Input {
         // Release ingest-only scratch tables before spawning checking workers.
         self.expr_param_ok = NodeMemo::default();
         self.param_todo = Vec::new();
-        self.param_marked = Vec::new();
         self.dep_todo = Vec::new();
         self.stream_memo.param_ok = Vec::new();
         self.stream_memo.deps_ok = Vec::new();
@@ -843,11 +955,25 @@ impl Input {
         name_buf: &mut String,
     ) -> bool {
         let mut bytes = *rest;
+        let exprs_dense = self.exprs.sparse.is_empty();
+        let mut next_ie = DecimalCounter::new(self.exprs.len());
+        if self.recording_deps {
+            let max_new = bytes.len() / 16 + 1;
+            let need_word = (self.t.node_len() + max_new) >> 6;
+            if need_word >= self.stream_memo.deps_ok.len() {
+                self.stream_memo.grow_deps_ok(need_word);
+            }
+        }
         loop {
             let mut c = Exact::new(bytes);
-            match self.fast_compound(&mut c) {
+            match if exprs_dense {
+                self.fast_compound(&mut c, &next_ie)
+            } else {
+                FastStep::TryOther
+            } {
                 FastStep::Committed(more) => {
                     *line_no += 1;
+                    next_ie.bump();
                     bytes = c.remaining();
                     if !more {
                         *rest = bytes;
@@ -855,8 +981,12 @@ impl Input {
                     }
                 }
                 FastStep::TryOther => {
+                    let prev_len = self.exprs.len();
                     if let Some((next, more)) = self.fast_line_other(bytes, use_hints, track_all_displays, name_buf) {
                         *line_no += 1;
+                        if self.exprs.len() != prev_len {
+                            next_ie.bump();
+                        }
                         bytes = next;
                         if !more {
                             *rest = bytes;
@@ -878,7 +1008,13 @@ impl Input {
     #[cfg(test)]
     fn fast_line(&mut self, rest: &[u8]) -> Option<usize> {
         let mut c = Exact::new(rest);
-        match self.fast_compound(&mut c) {
+        let step = if self.exprs.sparse.is_empty() {
+            let next_ie = DecimalCounter::new(self.exprs.len());
+            self.fast_compound(&mut c, &next_ie)
+        } else {
+            FastStep::TryOther
+        };
+        match step {
             FastStep::Committed(more) => Some(rest.len() - c.remaining().len() - usize::from(more)),
             FastStep::TryOther => {
                 let mut name_buf = String::new();
@@ -889,10 +1025,10 @@ impl Input {
         }
     }
     /// Hot-path compound expression records (`app`, `forallE`, `lam`), which
-    /// make up ~94% of an export. Kept free of stack arrays and rare arms so
-    /// the block loop runs without spills.
+    /// make up ~94% of an export. Caller ensures `self.exprs.sparse.is_empty()`
+    /// and `next_ie` encodes `self.exprs.len()`.
     #[inline(always)]
-    fn fast_compound(&mut self, c: &mut Exact<'_>) -> FastStep {
+    fn fast_compound(&mut self, c: &mut Exact<'_>, next_ie: &DecimalCounter) -> FastStep {
         match c.peek(2) {
             Some(b'a') => {
                 if c.literal(b"{\"app\":{\"arg\":").is_none() {
@@ -906,16 +1042,12 @@ impl Input {
                 if c.literal(b"},\"ie\":").is_none() {
                     return FastStep::Reject;
                 }
-                let Some(id) = c.natural() else { return FastStep::Reject; };
-                if c.literal(b"}").is_none() {
+                if next_ie.match_with_brace(c).is_none() {
                     return FastStep::Reject;
                 }
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
                 let Some(a) = self.exprs.next(raw_a) else { return FastStep::Reject; };
                 let Some(f) = self.exprs.next(raw_f) else { return FastStep::Reject; };
-                if self.exprs.fresh(id).is_none() {
-                    return FastStep::Reject;
-                }
                 let e = self.t.import_compound(Node::App(f, a));
                 if self.recording_deps {
                     self.stream_memo.propagate_pair(e, f, a);
@@ -933,14 +1065,10 @@ impl Input {
                 if c.literal(b",\"ie\":").is_none() {
                     return FastStep::Reject;
                 }
-                let Some(id) = c.natural() else { return FastStep::Reject; };
-                if c.literal(b"}").is_none() {
+                if next_ie.match_with_brace(c).is_none() {
                     return FastStep::Reject;
                 }
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
-                if self.exprs.fresh(id).is_none() {
-                    return FastStep::Reject;
-                }
                 let e = self.t.import_compound(Node::Pi(d, b));
                 if self.recording_deps {
                     self.stream_memo.propagate_pair(e, d, b);
@@ -952,7 +1080,9 @@ impl Input {
                 if c.literal(b"{\"ie\":").is_none() {
                     return FastStep::TryOther;
                 }
-                let Some(id) = c.natural() else { return FastStep::Reject; };
+                if next_ie.match_digits(c).is_none() {
+                    return FastStep::Reject;
+                }
                 if c.peek(2) != Some(b'l') || c.peek(3) != Some(b'a') {
                     return FastStep::TryOther;
                 }
@@ -964,9 +1094,6 @@ impl Input {
                     return FastStep::Reject;
                 }
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
-                if self.exprs.fresh(id).is_none() {
-                    return FastStep::Reject;
-                }
                 let e = self.t.import_compound(Node::Lam(d, b));
                 if self.recording_deps {
                     self.stream_memo.propagate_pair(e, d, b);
@@ -1304,7 +1431,7 @@ impl Input {
                 return Ok(());
             }
         };
-        let e = self.t.import_node(n);
+        let e = self.t.import_node_with_hints(n, self.import_hints);
         self.exprs.insert(id, e);
         Ok(())
     }
@@ -1654,7 +1781,6 @@ impl Input {
             }
         }
         self.param_todo.clear();
-        self.param_marked.clear();
         self.param_todo.push(root);
         let mut ok = true;
         let mut overflow = false;
@@ -1673,7 +1799,6 @@ impl Input {
                         break;
                     }
                     param_ok[idx] = mask_id;
-                    self.param_marked.push((e, prev));
                     match view.view_node(e) {
                         crate::term::NodeView::Sort(l) => {
                             let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, l);
@@ -1740,9 +1865,7 @@ impl Input {
                 }
             }
             if !ok || overflow {
-                for &(e, prev) in self.param_marked.iter().rev() {
-                    self.stream_memo.param_ok[e as usize] = prev;
-                }
+                self.stream_memo.param_ok.clear();
                 if overflow {
                     return crate::inductive::params_within(&self.t, root, params);
                 }
@@ -1760,7 +1883,6 @@ impl Input {
                 continue;
             }
             self.expr_param_ok.replace(idx, mask_id);
-            self.param_marked.push((e, prev));
             match view.view_node(e) {
                 crate::term::NodeView::Sort(l) => {
                     let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, l);
@@ -1806,9 +1928,7 @@ impl Input {
             }
         }
         if !ok || overflow {
-            for &(e, prev) in self.param_marked.iter().rev() {
-                self.expr_param_ok.replace(e as usize, prev);
-            }
+            self.expr_param_ok.clear();
             if overflow {
                 return crate::inductive::params_within(&self.t, root, params);
             }
@@ -3120,23 +3240,24 @@ fn check_one(
     budget: &mut CheckingBudget,
 ) -> (Terms, Store, Result<()>) {
     let (mut t, mut store, r) = check_job(t, env, store, job);
-    let size = store.size();
-    // Each check starts within budget. Above two budgets, this one
-    // declaration grew the store by more than a whole reusable store.
-    let oversized = size > 2 * budget.bytes;
+    let cap_size = store.size();
+    let live_size = store.live_size();
+    // Each check starts within budget. Above three budgets of allocated capacity,
+    // release the buffers rather than keeping an oversized reusable store.
+    let oversized = cap_size > budget.bytes.saturating_mul(3);
     budget.large_release |= oversized;
     if let Err(e) = r {
         // The diagnostic owns its syntax. A failed check leaves no store to keep.
         return (t, Store::default(), Err(e.context(&env.names()[job.decl.name as usize])));
     }
-    // An accepted check that left terms above the worker's base, as a retried check could, keeps no store: the store
-    // is kept only at the base's terms.
-    if size > budget.bytes || t.checkpoint() != base {
-        if oversized {
-            store.release_values();
-        } else {
-            store.clear();
-        }
+    // Release allocations when capacity exceeds the hard cap; otherwise clear live
+    // entries in place when live bytes exceed the soft budget or terms rose above base,
+    // so warm tables are reused without munmap/rehash churn or per-job reset thrashing.
+    if oversized {
+        store.release_values();
+        t.rewind(base);
+    } else if live_size > budget.bytes || t.checkpoint() != base {
+        store.clear();
         t.rewind(base);
     }
     (t, store, Ok(()))
@@ -3735,9 +3856,62 @@ mod tests {
         let (t, store, r) = check_one(t, &input.env, store, job, base, &mut unlimited());
         r.unwrap();
         assert_eq!(t.checkpoint(), base);
-        assert_eq!(store.size(), Store::default().size());
+        assert_eq!(store.live_size(), Store::default().live_size());
         drop(t);
         input.t.retire(above_base);
+    }
+
+    #[test]
+    fn check_one_over_budget_releases_capacity_so_next_check_keeps_store() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let value = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        let name = input.env.name("id");
+        input.declare(Declaration::Definition {
+            signature: Signature { name, params: vec![], ty: arrow }, value,
+            hints: Hints::Abbrev, safety: Safety::Safe,
+        }).unwrap();
+        input.t.freeze();
+        let job = &input.jobs[0];
+        let (t, lease) = input.t.fork_leased();
+        let base = t.checkpoint();
+        // Measure the store live & capacity sizes of one check with an ample budget.
+        let mut ample = CheckingBudget { bytes: usize::MAX / 2, large_release: false };
+        let (t, store, r) = check_one(t, &input.env, Store::default(), job, base, &mut ample);
+        r.unwrap();
+        let one_check_cap = store.size();
+        let one_check_live = store.live_size();
+        assert!(one_check_cap > Store::default().size());
+        assert!(one_check_live > Store::default().live_size());
+        // Soft reset keeps capacity when `cap <= 3 * budget`, while `Store::clear` drops `live_size` back to default.
+        let mut soft = CheckingBudget { bytes: one_check_cap / 2, large_release: false };
+        let (t, mut store, r) = check_one(t, &input.env, store, job, base, &mut soft);
+        r.unwrap();
+        assert!(!soft.large_release, "soft budget below 3x capacity should not set large_release");
+        let cap_before_clear = store.size();
+        store.clear();
+        assert_eq!(store.live_size(), Store::default().live_size(), "clear drops live_size to default");
+        assert_eq!(store.size(), cap_before_clear, "clear preserves allocated capacity");
+        // Hard reset (`cap > 3 * budget`) drops capacity back to `Store::default().size()` and sets `large_release`.
+        store = Store::default();
+        let (t, store, r) = check_one(t, &input.env, store, job, base, &mut ample);
+        r.unwrap();
+        let mut hard = CheckingBudget { bytes: one_check_cap / 4, large_release: false };
+        let (t, store, r) = check_one(t, &input.env, store, job, base, &mut hard);
+        r.unwrap();
+        assert!(hard.large_release, "capacity above 3x budget must set large_release");
+        assert_eq!(store.size(), Store::default().size(), "hard reset must drop capacity");
+        // A subsequent check within budget keeps its populated store instead of resetting on every job.
+        let mut room = CheckingBudget { bytes: one_check_cap * 2, large_release: false };
+        let (t, store, r) = check_one(t, &input.env, store, job, base, &mut room);
+        r.unwrap();
+        assert!(store.live_size() > Store::default().live_size(), "next check within budget must keep its store");
+        drop(t);
+        input.t.retire(lease);
     }
 
     /// Declare identity functions `names` on `Prop`, those marked `false` at
@@ -5485,5 +5659,57 @@ mod redeclaration_tests {
         assert_eq!(input.count, count);
         assert_eq!(input.jobs.len(), jobs);
         input.flush().unwrap();
+    }
+
+    #[test]
+    fn decimal_counter_and_has_duplicates_match_exact_semantics() {
+        // Test DecimalCounter across digit-width carries (1->2, 7->8, 8->9, 10->11),
+        // short-slice fallback (< 16 bytes), and prefix/mismatch rejection.
+        for start in [0usize, 8, 98, 9_999_998, 99_999_998, 999_999_998] {
+            let mut dc = DecimalCounter::new(start);
+            for offset in 0..5 {
+                let n = start + offset;
+                let with_brace = format!("{n}}}padding_bytes_012345");
+                let mut c = Exact::new(with_brace.as_bytes());
+                assert!(dc.match_with_brace(&mut c).is_some());
+                assert_eq!(c.remaining(), b"padding_bytes_012345");
+
+                // Short trailing slice (< 16 bytes) hits the fallback path.
+                let short = format!("{n}}}");
+                let mut cs = Exact::new(short.as_bytes());
+                assert!(dc.match_with_brace(&mut cs).is_some());
+                assert_eq!(cs.remaining(), b"");
+
+                // Digits-only match followed by comma (as in `lam`).
+                let lam = format!("{n},\"lam\":padding_012345");
+                let mut cl = Exact::new(lam.as_bytes());
+                assert!(dc.match_digits(&mut cl).is_some());
+                assert!(cl.remaining().starts_with(b",\"lam\":"));
+
+                // Wrong trailing digit or prefix-only match must fail `match_with_brace`.
+                let wrong = format!("{}0}}padding_012345", n);
+                let mut cw = Exact::new(wrong.as_bytes());
+                assert!(dc.match_with_brace(&mut cw).is_none());
+                let other = format!("{}}}padding_012345", n + 1);
+                let mut co = Exact::new(other.as_bytes());
+                assert!(dc.match_with_brace(&mut co).is_none());
+
+                dc.bump();
+            }
+        }
+
+        // Test `has_duplicates` across empty, singleton, small-slice (<= 16), and hash-set (> 16) sizes.
+        assert!(!has_duplicates(&[]));
+        assert!(!has_duplicates(&[7]));
+        for len in [2usize, 3, 15, 16, 17, 32] {
+            let unique: Vec<Name> = (0..len as u32).collect();
+            assert!(!has_duplicates(&unique));
+            let mut dup = unique.clone();
+            dup[len - 1] = unique[0];
+            assert!(has_duplicates(&dup));
+            let mut dup_adj = unique.clone();
+            dup_adj[len - 1] = unique[len - 2];
+            assert!(has_duplicates(&dup_adj));
+        }
     }
 }
