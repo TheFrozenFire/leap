@@ -5587,7 +5587,8 @@ mod group_order_tests {
     fn may_have_nested_distinguishes_ordinary_nested_and_malformed_blocks() {
         let mut input = Input::new(NonZeroUsize::MIN);
         let prop = input.t.node(Node::Sort(0));
-        let type0 = input.t.node(Node::Sort(1));
+        let l1 = input.t.succ(0);
+        let type0 = input.t.node(Node::Sort(l1));
         let b0 = input.t.node(Node::Bound(0));
         let b1 = input.t.node(Node::Bound(1));
 
@@ -5733,7 +5734,8 @@ mod group_order_tests {
     fn dependencies_check_resolves_direct_transitive_and_rejects_outside() {
         let mut input = Input::new(NonZeroUsize::MIN);
         let prop = input.t.node(Node::Sort(0));
-        let type0 = input.t.node(Node::Sort(1));
+        let l1 = input.t.succ(0);
+        let type0 = input.t.node(Node::Sort(l1));
 
         // Declare `Leaf : Prop`, `Mid : Prop := Leaf`, `Outside : Prop`.
         let leaf = input.env.name("Leaf");
