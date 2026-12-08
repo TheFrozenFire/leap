@@ -712,11 +712,11 @@ impl Handles {
     }
     #[cfg(test)]
     pub(super) fn local_count(&self) -> usize { self.local_slots.len() }
+    #[inline(always)]
     fn slot(&mut self, d: usize) -> &mut Slot {
         if d & LOCAL != 0 { &mut self.local_slots[d & !LOCAL] } else { &mut self.slots[d] }
     }
     /// The handle of live slot `d`.
-    #[inline(always)]
     #[inline(always)]
     fn handle(&self, d: usize) -> Ref<'_> {
         self.entry(d).object()
@@ -928,8 +928,21 @@ pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj {
 /// The handle of store term `e`, a Lean `Expr`.
 #[inline]
 pub fn term<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj<lean_rt::views::Expr> {
-    let d = term_slot(h, e);
-    h.hs.entry(d).object_as::<lean_rt::views::Expr>().to_owned()
+    let _meter = super::meters::enter(super::meters::Kind::Terms);
+    let lasting = h.elab_held().m.st_ref().ex.is_lasting(e);
+    if lasting {
+        let d = match h.hs.lasting.get(&e.0) {
+            Some(&d) => d,
+            None => expr_uncached(h, e, true),
+        };
+        h.hs.entries[d].as_ref().expect("a live handle's slot").object_as::<lean_rt::views::Expr>().to_owned()
+    } else {
+        let d = match h.hs.local.get(&e.0) {
+            Some(&d) => d,
+            None => expr_uncached(h, e, false),
+        };
+        h.hs.local_entries[d & !LOCAL].as_ref().expect("a live handle's slot").object_as::<lean_rt::views::Expr>().to_owned()
+    }
 }
 
 /// The slot of the handle of store term `e`.
@@ -1139,7 +1152,7 @@ fn live(o: Ref) -> R<(usize, usize)> {
 /// handle shares the store's immutable term and its cached fields, including unchanged application spines.
 /// Non-handle external views (lazy value roots) stay verbatim in the Lean `Expr.app` object so `(Expr.app f a)` keeps
 /// `f` and `a`'s pointer identity.
-#[inline]
+#[inline(always)]
 pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
     if let Some((fk_full, _)) = f.borrow().external_word()
         && let Some((ak_full, _)) = a.borrow().external_word()
@@ -1169,7 +1182,6 @@ pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
     rt.expr_app_obj(f, a)
 }
 
-#[cold]
 #[inline(never)]
 fn app_miss<C: Core>(rt: &mut Rt<MetaHost<C>>, f_id: u32, a_id: u32, i: usize, persisted: usize) -> usize {
     let value = rt.elab().m.st().app(Expr(f_id), Expr(a_id));
@@ -1428,7 +1440,19 @@ pub fn expr_range<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u32> {
 }
 
 /// Lean's `Expr.data` of a term, a handle or one of Lean's objects.
+#[inline]
 pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
+    let Some((k_full, d)) = o.external_word() else {
+        return Ok(o.scalar_field::<u64>(o.num_objs(), 0));
+    };
+    if k_full & 0xff == K_EXPR && let Some(v) = rt.host.hs.slot(d).data {
+        return Ok(v);
+    }
+    expr_data_slow(rt, o)
+}
+
+#[inline(never)]
+fn expr_data_slow<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     let o = super::lazy_value::resolve(rt, o)?;
     if !o.is_external() {
         return Ok(o.scalar_field::<u64>(o.num_objs(), 0));

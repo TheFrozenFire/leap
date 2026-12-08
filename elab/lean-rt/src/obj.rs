@@ -699,12 +699,13 @@ pub unsafe fn ctor_scalar(o: O, n: usize, off: usize) -> *mut u8 {
 
 /// [`empty_array_literal`], borrowed for good.
 #[inline]
+#[inline(always)]
 pub fn empty_array() -> Ref<'static> {
     Ref(empty_array_literal(), std::marker::PhantomData)
 }
 
 /// The closed Lean literal `#[]`. Like an array in a compacted image, it is shared and updates copy it.
-#[inline]
+#[inline(always)]
 pub fn empty_array_literal() -> O {
     #[repr(C)]
     struct EmptyArray { header: std::cell::UnsafeCell<Header>, size: usize, capacity: usize }
@@ -1595,15 +1596,18 @@ impl Persistent {
     /// `o` when it is persistent, which reads its header.
     pub fn of(o: Ref<'static>) -> Option<Self> { o.is_persistent().then_some(Self(o)) }
     /// [`empty_array`].
+    #[inline(always)]
     pub fn empty_array() -> Self { Self(empty_array()) }
     /// Object `o` of a mapped image, which is never unmapped.
     ///
     /// # Safety
     /// `o` is an object of a mapped image, whose objects are persistent.
+    #[inline(always)]
     pub(crate) unsafe fn image_ref(o: Ref<'static>) -> Self {
         Self(o)
     }
     /// The object.
+    #[inline(always)]
     pub fn get(self) -> Ref<'static> { self.0 }
 }
 
@@ -1633,6 +1637,13 @@ pub struct LastingArray {
 }
 
 impl LastingArray {
+    #[inline]
+    pub fn repeated(field: Persistent, len: usize) -> Self {
+        let o = field.0.0;
+        let array = Obj::<crate::view::Array<Any>>::array_of((0..len).map(|_| Obj(o, std::marker::PhantomData))).erase();
+        Self { array: Root::from(array), counted: Vec::new() }
+    }
+    #[inline]
     pub fn new<'a>(fields: impl ExactSizeIterator<Item = LastingField<'a>>) -> Self {
         let mut counted = Vec::new();
         let items = fields.map(|field| {

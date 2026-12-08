@@ -207,11 +207,12 @@ impl Published {
         let mut dead = Vec::new();
         self.nodes.retain(|node| {
             let b = node.borrow();
-            if b.is_persistent() {
+            let rc = b.ref_count();
+            if rc == 0 {
                 persistent.insert(b.addr());
                 return false;
             }
-            if b.is_sole_reference() { dead.push(b.addr()); }
+            if rc == 1 || rc == -1 { dead.push(b.addr()); }
             true
         });
         let mut children = Vec::new();

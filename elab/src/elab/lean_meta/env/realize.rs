@@ -897,7 +897,7 @@ fn enable_after<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_>, result:
 pub(super) fn modules_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let n = a.len();
     if n < 2 { return rt.fallback(a); }
-    let (Some(map), Some(name)) = (rt.object_arg(a, n - 2), rt.object_arg(a, n - 1)) else { return rt.fallback(a) };
+    let Some([map, name]) = rt.object_args(a, [n - 2, n - 1]) else { return rt.fallback(a) };
     let Some(root) = map.external::<Root>() else {
         return rt.fallback(a);
     };

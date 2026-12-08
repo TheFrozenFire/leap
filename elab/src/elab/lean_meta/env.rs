@@ -931,7 +931,7 @@ pub struct Exts {
     scoped_dependency_layer: usize,
     scoped_entries_layer: usize,
     scoped_imports: FxHashMap<usize, ScopedImports>,
-    scoped_descrs: Option<FxHashMap<usize, State>>,
+    scoped_descrs: Option<FxHashMap<usize, (State, State)>>,
     dependency_states: FxHashMap<(usize, usize), State>,
     /// Per-lane overlays for import caches after `fork()` so lanes never CoW zygote tables.
     lane_mode: bool,
@@ -2007,8 +2007,7 @@ impl OrderedEntries {
         if let Some(table) = empty && table.len() == len {
             return Self { array: table.clone(), immutable: true };
         }
-        let fields = vec![LastingField::Persistent(Persistent::empty_array()); len];
-        let entries = Self::new(fields, true);
+        let entries = Self { array: LastingArray::repeated(Persistent::empty_array(), len), immutable: true };
         *empty = Some(entries.array.clone());
         entries
     }
@@ -2416,13 +2415,23 @@ fn checked_exts<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<Obj> {
     Ok(kernel.borrow().field(3).to_owned())
 }
 
+#[inline(always)]
+fn checked_exts_version<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<usize> {
+    let task = env.field(2);
+    if let Some(kernel) = task.task_result() {
+        return exts_version(kernel.field(3));
+    }
+    let kernel = lean_rt::calls::task_get(rt, Erased, task.to_owned())?;
+    exts_version(kernel.borrow().field(3))
+}
+
 /// Carry completed synchronous and asynchronous extension changes across a native command boundary,
 /// retaining the current branch's local extension states.
 pub(super) fn completed_environment<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Env<'_>) -> R<Obj> {
-    let cv = exts_version(checked_exts(rt, env.get())?.borrow())?;
+    let cv = checked_exts_version(rt, env.get())?;
     let v = exts_version(env.exts())?;
     if cv == v || cv == 0 { return Ok(env.get().to_owned()); }
-    let cv0 = exts_version(checked_exts(rt, env0)?.borrow())?;
+    let cv0 = checked_exts_version(rt, env0)?;
     for version in [v, cv, cv0] { sync_version(rt, version)?; }
     let mut states = realize::version_states(rt, v);
     let mut changed = false;
@@ -3620,6 +3629,28 @@ fn environment_entry<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) ->
 /// `FindMemo` entry, made first when missing.
 fn find_form<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, form: Form) -> R<Obj> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
+    if env.engine() && env.full() && !name.is_scalar() {
+        let id = env.scope();
+        let consts = env.constants();
+        if (id == 0 || rt.host.exts.realizations.active() == id) && constants_ref(consts).extra.is_none() {
+            let public = env.exporting();
+            let hit = in_environments_view(rt, |rt| {
+                let generation = memo_generation(&mut rt.host);
+                let bindings = &constants_ref(consts).bindings;
+                let i = rt.host.exts.find_memo.get(name, bindings, public, generation)?;
+                let entry = rt.host.exts.find_memo.slots[i].as_ref()?;
+                let cached = entry.forms[form as usize].as_ref()?.clone();
+                if rt.host.grind_simprocs.recording() {
+                    let v = entry.value.ref_handle().to_owned();
+                    read_grind_constant_slow(rt, name, Some(v.borrow()));
+                }
+                Some(cached.into_obj())
+            });
+            if let Some(o) = hit {
+                return Ok(o);
+            }
+        }
+    }
     let (Some(constant), slot) = lookup_entry(rt, env, name)? else { return Ok(Obj::scalar(0)) };
     if let Some(i) = slot && let Some(o) = rt.host.exts.find_memo.slots[i].as_ref().and_then(|e| e.forms[form as usize].clone()) {
         return Ok(o.into_obj());
@@ -5810,7 +5841,7 @@ pub(super) fn helper_obj<C: Core>(rt: &mut Rt<H<C>>, f: u32, values: impl IntoIt
     rt.call_objs(f, values.into_iter().collect())
 }
 
-fn scoped_descr<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<State>> {
+fn ensure_scoped_descrs<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
     if rt.host.exts.scoped_descrs.is_none() {
         let r = lean_rt::calls::scoped_exts_ref(rt)?;
         let registered = r.borrow().get_owned().erase();
@@ -5828,14 +5859,24 @@ fn scoped_descr<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<State>> {
                     simp_decode = Some(descr.field(2).addr());
                 }
             }
-            descrs.insert(ext_idx(ext.field(0)), State::of(descr));
+            descrs.insert(ext_idx(ext.field(0)), (State::of(descr), State::of(scoped)));
         }
         if inst_decode.is_some() && inst_decode == simp_decode {
             rt.host.exts.simple_scoped_decode = inst_decode;
         }
         rt.host.exts.scoped_descrs = Some(descrs);
     }
-    Ok(rt.host.exts.scoped_descrs.as_ref().expect("scoped descriptors").get(&i).cloned())
+    Ok(())
+}
+
+fn scoped_descr<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<State>> {
+    ensure_scoped_descrs(rt)?;
+    Ok(rt.host.exts.scoped_descrs.as_ref().expect("scoped descriptors").get(&i).map(|(d, _)| d.clone()))
+}
+
+fn scoped_ext<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<State>> {
+    ensure_scoped_descrs(rt)?;
+    Ok(rt.host.exts.scoped_descrs.as_ref().expect("scoped descriptors").get(&i).map(|(_, e)| e.clone()))
 }
 
 
@@ -6060,8 +6101,9 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
     let scoped_layer = scoped.as_ref().map(|_| if from_entries { rt.host.exts.scoped_entries_layer } else { rt.host.exts.scoped_dependency_layer });
     let mut st = if let Some(descr) = &scoped {
         let target = scoped_layer.expect("scoped import layer");
+        let empty = Persistent::empty_array().get();
         scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.borrow(), target, |_, m, private| {
-            Ok(image_table.get(m, private).unwrap_or_else(Persistent::empty_array).get())
+            Ok(image_table.get(m, private).map_or(empty, Persistent::get))
         })?.into_obj()
     } else if !source_map {
         // An arbitrary extension can depend on order and on empty modules' indices. Its imported state
@@ -6472,11 +6514,8 @@ fn scope_catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State) -> R<State> {
     if pending.is_empty() {
         return Ok(s);
     }
-    let r = lean_rt::calls::scoped_exts_ref(rt)?;
-    let exts = r.borrow().get_owned().erase();
-    let Some(ext) = (0..exts.borrow().array_size()).map(|k| exts.borrow().array_get(k))
-        .find(|e| ext_idx(e.field(1).field(0)) == i) else { return Ok(s) };
-    let ext = ext.downcast::<lean::ScopedEnvExtension<Any, Any, Any>>().map_err(Trap)?.to_owned();
+    let Some(ext_state) = scoped_ext(rt, i)? else { return Ok(s) };
+    let ext = ext_state.ref_handle().downcast::<lean::ScopedEnvExtension<Any, Any, Any>>().map_err(Trap)?.to_owned();
     let mut ops = Vec::with_capacity(pending.len());
     for op in pending {
         let (code, ns, depth) = match op {
@@ -7782,7 +7821,7 @@ fn get_state_unsafe_in<C: Core>(
         };
     }
     let checked = async_mode.is_scalar() && async_mode.unbox() == 0;
-    let v = if checked { exts_version(checked_exts(rt, env.borrow())?.borrow())? } else { exts_version(checked_env_.exts())? };
+    let v = if checked { checked_exts_version(rt, env.borrow())? } else { exts_version(checked_env_.exts())? };
     let s = env_state(rt, ext, v, checked_env_)?;
     Ok(s.into_obj())
 }
@@ -7965,11 +8004,16 @@ lean_rt::prim! {
 
 /// `PersistentEnvExtension.getState._redArg`'s state of the persistent extension `ext` in `env` read in `async_mode`
 /// (all borrowed; `async_mode` a scalar): the persistent state's payload, at this environment version.
-fn persistent_state_in<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, async_mode: Ref<'_>) -> R<Obj> {
+#[inline(always)]
+fn persistent_state_raw<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, async_mode: Ref<'_>) -> R<State> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
     let checked = async_mode.unbox() == 0;
-    let v = if checked { exts_version(checked_exts(rt, env.get())?.borrow())? } else { exts_version(env.exts())? };
-    let s = env_state(rt, ext.field(0), v, env)?;
+    let v = if checked { checked_exts_version(rt, env.get())? } else { exts_version(env.exts())? };
+    env_state(rt, ext.field(0), v, env)
+}
+
+fn persistent_state_in<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, async_mode: Ref<'_>) -> R<Obj> {
+    let s = persistent_state_raw(rt, ext, env, async_mode)?;
     Ok(s.ref_handle().field(1).to_owned())
 }
 
@@ -7983,11 +8027,25 @@ lean_rt::prim! {
     }
 }
 
+/// Apply `f` to `SimplePersistentEnvExtension.getState`'s borrowed state of `ext` in `env` read in `async_mode`,
+/// without cloning the intermediate pair or state object.
+#[inline(always)]
+pub(super) fn with_simple_state<C: Core, T>(
+    rt: &mut Rt<H<C>>,
+    ext: Ref<'_>,
+    env: Env<'_>,
+    async_mode: Ref<'_>,
+    f: impl FnOnce(Ref<'_>) -> R<T>,
+) -> R<T> {
+    let s = persistent_state_raw(rt, ext, env, async_mode)?;
+    f(s.ref_handle().field(1).field(1))
+}
+
 /// `SimplePersistentEnvExtension.getState`'s state of `ext` in `env` read in `async_mode` (all borrowed; `async_mode` a
 /// scalar), when the engine's states hold it.
 pub(super) fn simple_state_of<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, async_mode: Ref<'_>) -> R<Obj> {
-    let pair = persistent_state_in(rt, ext, env, async_mode)?;
-    Ok(pair.borrow().field(1).to_owned())
+    let s = persistent_state_raw(rt, ext, env, async_mode)?;
+    Ok(s.ref_handle().field(1).field(1).to_owned())
 }
 
 lean_rt::prim! {

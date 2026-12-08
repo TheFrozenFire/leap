@@ -6,8 +6,10 @@ pub(super) struct ImageRanges {
     generation: usize,
     exports: Vec<(usize, usize)>,
     ranges: Vec<(usize, usize)>,
-    hit: (usize, usize),
-    miss: (usize, usize),
+    min_lo: usize,
+    max_hi: usize,
+    hit: [(usize, usize); 2],
+    miss: [(usize, usize); 2],
 }
 
 impl ImageRanges {
@@ -23,28 +25,66 @@ impl ImageRanges {
     pub(super) fn insert_export(&mut self, begin: usize, size: usize) {
         let range = (begin, begin + size);
         self.exports.push(range);
-        let pos = self.ranges.partition_point(|r| r.0 < begin);
-        self.ranges.insert(pos, range);
-        self.miss = (0, 0);
+        self.ranges.push(range);
+        self.sort_ranges();
     }
 
     fn sort_ranges(&mut self) {
         self.ranges.extend_from_slice(&self.exports);
         self.ranges.sort_unstable();
-        self.ranges.dedup();
-        self.hit = (0, 0);
-        self.miss = (0, 0);
+        let mut out = 0usize;
+        for i in 0..self.ranges.len() {
+            let r = self.ranges[i];
+            if r.0 >= r.1 { continue; }
+            if out > 0 && r.0 <= self.ranges[out - 1].1 {
+                self.ranges[out - 1].1 = self.ranges[out - 1].1.max(r.1);
+            } else {
+                self.ranges[out] = r;
+                out += 1;
+            }
+        }
+        self.ranges.truncate(out);
+        if let (Some(first), Some(last)) = (self.ranges.first(), self.ranges.last()) {
+            self.min_lo = first.0;
+            self.max_hi = last.1;
+        } else {
+            self.min_lo = 0;
+            self.max_hi = 0;
+        }
+        self.hit = [(0, 0); 2];
+        self.miss = [(0, 0); 2];
     }
 
+    #[inline(always)]
     pub(super) fn contains(&mut self, address: usize) -> bool {
-        if self.miss.0 <= address && address < self.miss.1 { return false; }
-        if self.hit.0 <= address && address < self.hit.1 { return true; }
+        if address < self.min_lo || address >= self.max_hi { return false; }
+        let m0 = self.miss[0];
+        if m0.0 <= address && address < m0.1 { return false; }
+        let h0 = self.hit[0];
+        if h0.0 <= address && address < h0.1 { return true; }
+        let m1 = self.miss[1];
+        if m1.0 <= address && address < m1.1 {
+            self.miss.swap(0, 1);
+            return false;
+        }
+        let h1 = self.hit[1];
+        if h1.0 <= address && address < h1.1 {
+            self.hit.swap(0, 1);
+            return true;
+        }
+        self.contains_slow(address)
+    }
+
+    #[inline(never)]
+    fn contains_slow(&mut self, address: usize) -> bool {
         let i = self.ranges.partition_point(|r| r.0 <= address);
         if i > 0 && address < self.ranges[i - 1].1 {
-            self.hit = self.ranges[i - 1];
+            self.hit[1] = self.hit[0];
+            self.hit[0] = self.ranges[i - 1];
             true
         } else {
-            self.miss = (if i == 0 { 0 } else { self.ranges[i - 1].1 },
+            self.miss[1] = self.miss[0];
+            self.miss[0] = (if i == 0 { 0 } else { self.ranges[i - 1].1 },
                 self.ranges.get(i).map_or(usize::MAX, |r| r.0));
             false
         }
