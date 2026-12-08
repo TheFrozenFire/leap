@@ -2885,4 +2885,944 @@ theorem entry_installed_ctor_link {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
           ((syn.registry[a]).specializedCtorBodies[c_K.val]'(by omega)) σ₁ out_b τ₁ :=
   entry_installed_ctor_link_aux hlay a (bev.entry a).sort (bev.reads.2.2.2.2.2.1 a).1 inst
 
+/-! ### 6. Canonical walks (`CanonWalk`), `partial-replacement.md` §4, and walk typing -/
+
+/-- Canonicalized field walk: `ExposeStepCanon` + `UnannotatesT` on `.pi` domains. -/
+inductive CanonWalk (rows₀ : List Row) (unary binary : List Name) :
+    OpenTerm → List OpenBinderT → OpenTerm → Prop where
+  | done {x} : CanonWalk rows₀ unary binary x List.nil x
+  | expose {x y bs z} : ExposeStepCanon rows₀ x y →
+      CanonWalk rows₀ unary binary y bs z →
+      CanonWalk rows₀ unary binary x bs z
+  | peel {A A' B i bs z} : UnannotatesT unary binary A A' →
+      CanonWalk rows₀ unary binary (B.substOne (.free i) 0) bs z →
+      CanonWalk rows₀ unary binary (.pi A B) ((i, A') :: bs) z
+
+/-- Lifting a `FieldWalkT` to `CanonWalk` across `OpenTermH.LvlMapEq`. -/
+theorem fieldWalkT_to_canonWalk {rows₀ : List Row} {Avoid Indep : OpenTerm → Prop}
+    {unary binary : List Name} {x₀ x : OpenTerm} {bs : List OpenBinderT} {z : OpenTerm}
+    (hw : FieldWalkT rows₀ Avoid Indep unary binary x bs z)
+    (hlvl : OpenTermH.LvlMapEq x₀ x) :
+    ∃ bs₀ z₀, CanonWalk rows₀ unary binary x₀ bs₀ z₀ ∧
+      List.Forall₂ (fun p q => p.1 = q.1 ∧ OpenTermH.LvlMapEq p.2 q.2) bs₀ bs ∧
+      OpenTermH.LvlMapEq z₀ z := by
+  induction hw generalizing x₀ with
+  | done => exact ⟨List.nil, x₀, .done, .nil, hlvl⟩
+  | expose hstep _ ih =>
+    obtain ⟨y₀, hstep₀, hyLvl⟩ := exposeStepT_to_canon hlvl hstep
+    obtain ⟨bs₀, z₀, hw₀, hbs, hz⟩ := ih hyLvl
+    exact ⟨bs₀, z₀, .expose hstep₀ hw₀, hbs, hz⟩
+  | @peel A A' B i bs z hu _ _ _ ih =>
+    obtain ⟨A₀, B₀, rfl, hA, _, hSub⟩ := lvlMapEq_peel (openTermH_lvlMapEq_symm hlvl)
+    obtain ⟨A₀', hu₀, hA'⟩ := unannotatesT_lvlMapEq (openTermH_lvlMapEq_symm hA) hu
+    obtain ⟨bs₀, z₀, hw₀, hbs, hz⟩ := ih (openTermH_lvlMapEq_symm (hSub i))
+    exact ⟨(i, A₀') :: bs₀, z₀, .peel hu₀ hw₀, .cons ⟨rfl, hA'⟩ hbs, hz⟩
+
+/-- Transporting `CanonWalk` across `OpenTermH.LvlMapEq`. -/
+theorem canonWalk_lvlMapEq {rows₀ : List Row} {unary binary : List Name}
+    {x₁ x₂ : OpenTerm} {bs₁ : List OpenBinderT} {z₁ : OpenTerm}
+    (hw : CanonWalk rows₀ unary binary x₁ bs₁ z₁)
+    (hlvl : OpenTermH.LvlMapEq x₁ x₂) :
+    ∃ bs₂ z₂, CanonWalk rows₀ unary binary x₂ bs₂ z₂ ∧
+      List.Forall₂ (fun p q => p.1 = q.1 ∧ OpenTermH.LvlMapEq p.2 q.2) bs₁ bs₂ ∧
+      OpenTermH.LvlMapEq z₁ z₂ := by
+  induction hw generalizing x₂ with
+  | done => exact ⟨List.nil, x₂, .done, .nil, hlvl⟩
+  | expose hstep _ ih =>
+    obtain ⟨y₂, hstep₂, hyLvl⟩ := exposeStepCanon_lvlMapEq hlvl hstep
+    obtain ⟨bs₂, z₂, hw₂, hbs, hz⟩ := ih hyLvl
+    exact ⟨bs₂, z₂, .expose hstep₂ hw₂, hbs, hz⟩
+  | @peel A A' B i bs z hu _ ih =>
+    obtain ⟨A₂, B₂, rfl, hA, _, hSub⟩ := lvlMapEq_peel hlvl
+    obtain ⟨A₂', hu₂, hA'⟩ := unannotatesT_lvlMapEq (openTermH_lvlMapEq_symm hA) hu
+    obtain ⟨bs₂, z₂, hw₂, hbs, hz⟩ := ih (hSub i)
+    exact ⟨(i, A₂') :: bs₂, z₂, .peel hu₂ hw₂,
+      .cons ⟨rfl, openTermH_lvlMapEq_symm hA'⟩ hbs, hz⟩
+
+/-- Monotonicity of `CanonWalk` under row extension. -/
+theorem canonWalk_mono_rows {rows₁ rows₂ : List Row} {unary binary : List Name}
+    (hsub : ∀ r ∈ rows₁, r ∈ rows₂) {x : OpenTerm} {bs : List OpenBinderT} {z : OpenTerm}
+    (hw : CanonWalk rows₁ unary binary x bs z) :
+    CanonWalk rows₂ unary binary x bs z := by
+  induction hw with
+  | done => exact .done
+  | expose hstep _ ih =>
+    refine .expose ?_ ih
+    rcases hstep with h1 | h2 | ⟨n, us, rest, r, v, h, hsp, hr, rest2⟩
+    · exact Or.inl h1
+    · exact Or.inr (Or.inl h2)
+    · exact Or.inr (Or.inr ⟨n, us, rest, r, v, h, hsp, hsub r hr, rest2⟩)
+  | peel hu _ ih => exact .peel hu ih
+
+/-- Backward `PartialRepl` pullback of a `CanonWalk` (`partial-replacement.md` §4):
+every canonical walk on a replaced body pulls back to a canonical walk on the public source
+with `PartialRepl`-related peeled domains and exit. -/
+theorem canonWalk_partialRepl_bwd {P : List OpenBinderT} {lsB : List ULevel} {reg : Registry}
+    {rows₀ : List Row} (hnd : (rows₀.map (·.name)).Nodup)
+    (hregClosed : ∀ a : Fin reg.length, ∀ p ∈ reg[a].key.abstractedParams,
+      (dexprOpenAt P p).ClosedAt 0 ∧ ScopedT (P.map Prod.fst) (dexprOpenAt P p))
+    (hregFormer : ∀ a : Fin reg.length, ∃ r ∈ rows₀, r.name = reg[a].key.containerOcc ∧ r.kind.isFormer = true)
+    {unary binary : List Name} (hg : GadgetsOK rows₀ unary binary)
+    {s b : OpenTerm} {bs_b : List OpenBinderT} {z_b : OpenTerm}
+    (hpr : PartialRepl P lsB reg s b)
+    (hw : CanonWalk rows₀ unary binary b bs_b z_b) :
+    ∃ bs_s z_s, CanonWalk rows₀ unary binary s bs_s z_s ∧
+      List.Forall₂ (fun p q => p.1 = q.1 ∧ PartialRepl P lsB reg p.2 q.2) bs_s bs_b ∧
+      PartialRepl P lsB reg z_s z_b := by
+  induction hw generalizing s with
+  | done => exact ⟨List.nil, s, .done, .nil, hpr⟩
+  | expose hstep _ ih =>
+    obtain ⟨s₁, hstepS, hpr₁⟩ := PartialRepl.step_expose_bwd hnd hregClosed hregFormer hpr hstep
+    obtain ⟨bs_s, z_s, hw_s, hbs, hz⟩ := ih hpr₁
+    exact ⟨bs_s, z_s, .expose hstepS hw_s, hbs, hz⟩
+  | @peel A A' B i bs z hu _ ih =>
+    obtain ⟨As, Bs, rfl, hprA, hprB⟩ := partialRepl_pi_bwd hpr
+    obtain ⟨As', huS, hprA'⟩ := PartialRepl.unannotates_bwd hnd hregFormer hg hprA hu
+    have hprSub : PartialRepl P lsB reg (Bs.substOne (.free i) 0) (B.substOne (.free i) 0) :=
+      PartialRepl.substOne hregClosed hprB .free 0
+    obtain ⟨bs_s, z_s, hw_s, hbs, hz⟩ := ih hprSub
+    exact ⟨(i, As') :: bs_s, z_s, .peel huS hw_s, .cons ⟨rfl, hprA'⟩ hbs, hz⟩
+
+/-- Pushing a `CanonWalk` forward through `specOpen`. -/
+theorem canonWalk_specOpen {kLevels : List Name} {us : List ULevel}
+    {θ : Nat → Option OpenTerm} {fl : Nat → Nat} {rows₀ : List Row}
+    {unary binary : List Name}
+    (hθ : ∀ x p, θ x = some p → p.ClosedAt 0)
+    (hrows : ∀ r ∈ rows₀, ∀ v h, r.kind = .definition v h →
+      r.unsafeFlag = false → r.partialFlag = false →
+      r.params.Nodup ∧ Term.LevelsIn r.params v ∧ ∀ x, v.toOpen.freeIn x = false)
+    {x : OpenTerm} {bs : List OpenBinderT} {z : OpenTerm}
+    (hw : CanonWalk rows₀ unary binary x bs z)
+    (hnone : ∀ p ∈ bs, θ p.1 = none) :
+    ∃ bs', CanonWalk rows₀ unary binary (specOpen kLevels us θ fl x) bs' (specOpen kLevels us θ fl z) ∧
+      List.Forall₂ (fun p q => q.1 = fl p.1 ∧
+        UnannotatesT unary binary (specOpen kLevels us θ fl p.2) q.2) bs bs' := by
+  induction hw with
+  | done => exact ⟨List.nil, .done, .nil⟩
+  | expose hstep _ ih =>
+    obtain ⟨bs', hw', hbs⟩ := ih hnone
+    exact ⟨bs', .expose (specOpen_exposeStepCanon hθ hrows hstep) hw', hbs⟩
+  | @peel A A' B i bs z hu _ ih =>
+    have hi : θ i = none := hnone (i, A') (List.mem_cons_self ..)
+    have hnone' : ∀ p ∈ bs, θ p.1 = none := fun p hp => hnone p (List.mem_cons_of_mem _ hp)
+    obtain ⟨A'', hu''⟩ := unannotatesT_total unary binary (specOpen kLevels us θ fl A')
+    have huSpec : UnannotatesT unary binary (specOpen kLevels us θ fl A) A'' :=
+      specOpen_unannotates hu hu''
+    obtain ⟨bs', hw', hbs⟩ := ih hnone'
+    rw [specOpen_peel hθ hi B] at hw'
+    exact ⟨(fl i, A'') :: bs', .peel huSpec hw', .cons ⟨rfl, hu''⟩ hbs⟩
+
+/-- Matched binder pair between a specialized container walk and an entry walk: same binder ID `i`,
+with pre-unannotation domains `A_s`, `A_b` related by `PartialRepl` and unannotated to `p.2` and `q.2`. -/
+def MatchedBinder (P : List OpenBinderT) (lsB : List ULevel) (reg : Registry)
+    (unaryK binaryK unaryB binaryB : List Name) (p q : OpenBinderT) : Prop :=
+  p.1 = q.1 ∧ ∃ A_s A_b,
+    PartialRepl P lsB reg A_s A_b ∧
+    UnannotatesT unaryK binaryK A_s p.2 ∧
+    UnannotatesT unaryB binaryB A_b q.2
+
+/-- Subcase A / Subcase B dichotomy comparing a specialized container `CanonWalk` against an entry
+`CanonWalk` under `PartialRepl`. -/
+theorem canonWalk_partialRepl_compare {P : List OpenBinderT} {lsB : List ULevel} {reg : Registry}
+    {rows₀ : List Row} (hnd : (rows₀.map (·.name)).Nodup)
+    (hregClosed : ∀ a : Fin reg.length, ∀ p ∈ reg[a].key.abstractedParams,
+      (dexprOpenAt P p).ClosedAt 0 ∧ ScopedT (P.map Prod.fst) (dexprOpenAt P p))
+    (hregFormer : ∀ a : Fin reg.length, ∃ r ∈ rows₀, r.name = reg[a].key.containerOcc ∧ r.kind.isFormer = true)
+    {unaryK binaryK unaryB binaryB : List Name}
+    {s b : OpenTerm} {bs_s bs_b : List OpenBinderT} {z_s z_b : OpenTerm}
+    (hws : CanonWalk rows₀ unaryK binaryK s bs_s z_s)
+    (hwb : CanonWalk rows₀ unaryB binaryB b bs_b z_b)
+    (hpr : PartialRepl P lsB reg s b)
+    (hids : ∀ j (hj1 : j < bs_s.length) (hj2 : j < bs_b.length), (bs_s[j]'hj1).1 = (bs_b[j]'hj2).1) :
+    (∃ bs_b1 bs_b2 b_m,
+      bs_b = bs_b1 ++ bs_b2 ∧
+      List.Forall₂ (MatchedBinder P lsB reg unaryK binaryK unaryB binaryB) bs_s bs_b1 ∧
+      PartialRepl P lsB reg z_s b_m ∧
+      CanonWalk rows₀ unaryB binaryB b_m bs_b2 z_b) ∨
+    (∃ bs_s1 bs_s2 s_j,
+      bs_s = bs_s1 ++ bs_s2 ∧
+      List.Forall₂ (MatchedBinder P lsB reg unaryK binaryK unaryB binaryB) bs_s1 bs_b ∧
+      PartialRepl P lsB reg s_j z_b ∧
+      CanonWalk rows₀ unaryK binaryK s_j bs_s2 z_s ∧
+      ((∃ b', ExposeStepCanon rows₀ z_b b') ∨ (∃ A B, z_b = .pi A B))) := by
+  induction hws generalizing b bs_b with
+  | done =>
+    exact Or.inl ⟨List.nil, bs_b, b, rfl, .nil, hpr, hwb⟩
+  | @expose s₁ s₂ bs_s z_s hstepS hws' ih =>
+    obtain ⟨b₁, hstepB, hpr₁⟩ := PartialRepl.step_expose_fwd hnd hregClosed hregFormer hpr hstepS
+    cases hwb with
+    | done =>
+      exact Or.inr ⟨List.nil, bs_s, s₁, rfl, .nil, hpr, .expose hstepS hws', Or.inl ⟨b₁, hstepB⟩⟩
+    | expose hstepB' hwb' =>
+      have hEq := exposeStepCanon_det hnd hstepB hstepB'
+      subst hEq
+      exact ih hwb' hpr₁ hids
+    | peel _ _ =>
+      exact absurd hstepB exposeStepCanon_not_pi
+  | @peel A_s A_s' B_s i_s bs_s' z_s huS hws' ih =>
+    obtain ⟨A_b, B_b, rfl, hprA, hprB⟩ := partialRepl_pi_fwd hpr
+    cases hwb with
+    | done =>
+      exact Or.inr ⟨List.nil, (i_s, A_s') :: bs_s', .pi A_s B_s, rfl, .nil, hpr, .peel huS hws',
+        Or.inr ⟨A_b, B_b, rfl⟩⟩
+    | expose hstepB _ =>
+      exact absurd hstepB exposeStepCanon_not_pi
+    | @peel _ A_b' _ i_b bs_b' _ huB hwb' =>
+      have hiEq : i_s = i_b := hids 0 (by simp) (by simp)
+      subst hiEq
+      have hprSub : PartialRepl P lsB reg (B_s.substOne (.free i_s) 0) (B_b.substOne (.free i_s) 0) :=
+        PartialRepl.substOne hregClosed hprB .free 0
+      have hids' : ∀ j (hj1 : j < bs_s'.length) (hj2 : j < bs_b'.length),
+          (bs_s'[j]'hj1).1 = (bs_b'[j]'hj2).1 :=
+        fun j hj1 hj2 => hids (j + 1) (Nat.succ_lt_succ hj1) (Nat.succ_lt_succ hj2)
+      have hmatch : MatchedBinder P lsB reg unaryK binaryK unaryB binaryB (i_s, A_s') (i_s, A_b') :=
+        ⟨rfl, A_s, A_b, hprA, huS, huB⟩
+      rcases ih hwb' hprSub hids' with
+        ⟨bs_b1, bs_b2, b_m, hApp, hF2, hprZ, htail⟩ |
+        ⟨bs_s1, bs_s2, s_j, hApp, hF2, hprZ, hrem, hnotStop⟩
+      · exact Or.inl ⟨(i_s, A_b') :: bs_b1, bs_b2, b_m, by rw [hApp]; rfl, .cons hmatch hF2, hprZ, htail⟩
+      · exact Or.inr ⟨(i_s, A_s') :: bs_s1, bs_s2, s_j, by rw [hApp]; rfl, .cons hmatch hF2, hprZ, hrem, hnotStop⟩
+
+private theorem gadgetArg_unique_lists {u₁ b₁ u₂ b₂ : List Name} {x y₁ y₂ : OpenTerm}
+    (h₁ : x.gadgetArg u₁ b₁ = some y₁) (h₂ : x.gadgetArg u₂ b₂ = some y₂) : y₁ = y₂ := by
+  unfold OpenTerm.gadgetArg at h₁ h₂
+  cases hsp : x.spine with
+  | mk hd args =>
+    rw [hsp] at h₁ h₂
+    cases hd with
+    | const sh ls =>
+      cases sh with
+      | name nm =>
+        cases ls with
+        | nil => cases h₁
+        | cons u ls' =>
+          cases ls' with
+          | cons _ _ => cases h₁
+          | nil =>
+            cases args with
+            | nil => cases h₁
+            | cons a rest =>
+              cases rest with
+              | nil =>
+                by_cases c1 : u₁.contains nm = true
+                · simp only [c1, ↓reduceIte, Option.some.injEq] at h₁
+                  by_cases c2 : u₂.contains nm = true
+                  · simp only [c2, ↓reduceIte, Option.some.injEq] at h₂
+                    exact h₁.symm.trans h₂
+                  · simp only [c2, ↓reduceIte] at h₂; cases h₂
+                · simp only [c1, ↓reduceIte] at h₁; cases h₁
+              | cons b rest' =>
+                cases rest' with
+                | nil =>
+                  by_cases c1 : b₁.contains nm = true
+                  · simp only [c1, ↓reduceIte, Option.some.injEq] at h₁
+                    by_cases c2 : b₂.contains nm = true
+                    · simp only [c2, ↓reduceIte, Option.some.injEq] at h₂
+                      exact h₁.symm.trans h₂
+                    · simp only [c2, ↓reduceIte] at h₂; cases h₂
+                  · simp only [c1, ↓reduceIte] at h₁; cases h₁
+                | cons _ _ => cases h₁
+      | priv _ => cases h₁
+    | _ => cases h₁
+
+private theorem openTermH_spine_apps_const_cv {Hd : Type} (hd : Hd) (ls : List ULevel)
+    (args : List (OpenTermH Hd)) :
+    ((OpenTermH.const hd ls).apps args).spine = (.const hd ls, args) := by
+  suffices ∀ (acc : List (OpenTermH Hd)),
+      (((OpenTermH.const hd ls).apps acc).apps args).spine = (.const hd ls, acc ++ args) by
+    simpa [OpenTermH.apps] using this List.nil
+  induction args with
+  | nil =>
+    intro acc
+    induction acc using List.reverseRecOn with
+    | nil => rfl
+    | append_singleton xs x ih =>
+      have happ : (OpenTermH.const hd ls).apps (xs ++ [x]) = .app ((OpenTermH.const hd ls).apps xs) x := by
+        simp [OpenTermH.apps, List.foldl_append]
+      rw [show ((OpenTermH.const hd ls).apps (xs ++ [x])).apps List.nil =
+            (OpenTermH.const hd ls).apps (xs ++ [x]) from rfl, happ]
+      simp only [OpenTermH.spine, show ((OpenTermH.const hd ls).apps xs).spine = (.const hd ls, xs) from by
+        simpa [OpenTermH.apps] using ih]
+      simp
+  | cons a rest ih =>
+    intro acc
+    have happ : (((OpenTermH.const hd ls).apps acc).apps (a :: rest)) =
+        (((OpenTermH.const hd ls).apps (acc ++ [a])).apps rest) := by
+      simp [OpenTermH.apps, List.foldl_append]
+    rw [happ, ih (acc ++ [a]), List.append_assoc]; rfl
+
+private theorem partialRepl_app_right_cv {P : List OpenBinderT} {lsB : List ULevel}
+    {reg : Registry} {s t f_b a_b : OpenTerm}
+    (hpr : PartialRepl P lsB reg s t) (ht : t = .app f_b a_b)
+    (hnotPriv : ∀ (a : Fin reg.length) (rest_b : List OpenTerm),
+      .app f_b a_b ≠ (OpenTermH.const (.priv a.val) lsB).apps (OpenTermH.vars P ++ rest_b)) :
+    ∃ f_s a_s, s = .app f_s a_s ∧ PartialRepl P lsB reg f_s f_b ∧ PartialRepl P lsB reg a_s a_b := by
+  cases hpr with
+  | app hf ha => injection ht with h1 h2; subst h1; subst h2; exact ⟨_, _, rfl, hf, ha⟩
+  | @hit a _ rest_b _ => exact absurd ht.symm (hnotPriv a rest_b)
+  | bound | free | sort | const | lam _ _ | pi _ _ | letE _ _ _ | proj _ | natLit | strLit => cases ht
+
+private theorem partialRepl_constName_right_cv {P : List OpenBinderT} {lsB : List ULevel}
+    {reg : Registry} {s t : OpenTerm} {nm : Name} {ls : List ULevel}
+    (hpr : PartialRepl P lsB reg s t) (ht : t = .const (.name nm) ls) :
+    s = .const (.name nm) ls := by
+  cases hpr with
+  | const => exact ht
+  | @hit a _ rest_b _ =>
+    exfalso
+    have h1 := congrArg OpenTermH.spine ht
+    rw [openTermH_spine_apps_const_cv] at h1
+    simp [OpenTermH.spine] at h1
+  | bound | free | sort | app _ _ | lam _ _ | pi _ _ | letE _ _ _ | proj _ | natLit | strLit => cases ht
+
+private theorem partialRepl_gadget_step_both {P : List OpenBinderT} {lsB : List ULevel}
+    {reg : Registry} {uK bK uB bB : List Name} {x₁ x₂ b₁ b₂ : OpenTerm}
+    (hpr : PartialRepl P lsB reg x₁ b₁)
+    (hgaK : x₁.gadgetArg uK bK = some x₂)
+    (hgaB : b₁.gadgetArg uB bB = some b₂) :
+    PartialRepl P lsB reg x₂ b₂ := by
+  have hbEq : b₁ = b₁.spine.1.apps b₁.spine.2 := (openTermH_spine_apps_eq b₁).symm
+  unfold OpenTerm.gadgetArg at hgaB
+  cases hsp : b₁.spine with
+  | mk hd args =>
+    rw [hsp] at hgaB hbEq
+    cases hd with
+    | const sh ls =>
+      cases sh with
+      | name nm =>
+        cases ls with
+        | nil => cases hgaB
+        | cons u ls' =>
+          cases ls' with
+          | cons _ _ => cases hgaB
+          | nil =>
+            cases args with
+            | nil => cases hgaB
+            | cons a rest =>
+              cases rest with
+              | nil =>
+                by_cases cB : uB.contains nm = true
+                · simp only [cB, ↓reduceIte, Option.some.injEq] at hgaB; subst hgaB
+                  simp only [OpenTermH.apps, List.foldl] at hbEq
+                  obtain ⟨fx, ax, rfl, hfx, hax⟩ := partialRepl_app_right_cv hpr hbEq (fun idx rb hHit => by
+                    have h1 := congrArg OpenTermH.spine hHit
+                    rw [openTermH_spine_apps_const_cv] at h1
+                    simp [OpenTermH.spine] at h1)
+                  have hfxEq := partialRepl_constName_right_cv hfx rfl
+                  subst hfxEq
+                  have hspX : (OpenTermH.app (.const (SessionHead.name nm) ([u])) ax).spine =
+                      (.const (SessionHead.name nm) ([u]), ([ax])) := rfl
+                  unfold OpenTerm.gadgetArg at hgaK
+                  rw [hspX] at hgaK
+                  by_cases cK : uK.contains nm = true
+                  · simp only [cK, ↓reduceIte, Option.some.injEq] at hgaK; subst hgaK; exact hax
+                  · simp only [cK, ↓reduceIte] at hgaK; cases hgaK
+                · simp only [cB, ↓reduceIte] at hgaB; cases hgaB
+              | cons c rest' =>
+                cases rest' with
+                | nil =>
+                  by_cases cB : bB.contains nm = true
+                  · simp only [cB, ↓reduceIte, Option.some.injEq] at hgaB; subst hgaB
+                    simp only [OpenTermH.apps, List.foldl] at hbEq
+                    obtain ⟨fx, cx, rfl, hfx, _⟩ := partialRepl_app_right_cv hpr hbEq (fun idx rb hHit => by
+                      have h1 := congrArg OpenTermH.spine hHit
+                      rw [openTermH_spine_apps_const_cv] at h1
+                      simp [OpenTermH.spine] at h1)
+                    obtain ⟨ffx, ax, rfl, hffx, hax⟩ := partialRepl_app_right_cv hfx rfl (fun idx rb hHit => by
+                      have h1 := congrArg OpenTermH.spine hHit
+                      rw [openTermH_spine_apps_const_cv] at h1
+                      simp [OpenTermH.spine] at h1)
+                    have hffxEq := partialRepl_constName_right_cv hffx rfl
+                    subst hffxEq
+                    have hspX : (OpenTermH.app (.app (.const (SessionHead.name nm) ([u])) ax) cx).spine =
+                        (.const (SessionHead.name nm) ([u]), ([ax, cx])) := rfl
+                    unfold OpenTerm.gadgetArg at hgaK
+                    rw [hspX] at hgaK
+                    by_cases cK : bK.contains nm = true
+                    · simp only [cK, ↓reduceIte, Option.some.injEq] at hgaK; subst hgaK; exact hax
+                    · simp only [cK, ↓reduceIte] at hgaK; cases hgaK
+                  · simp only [cB, ↓reduceIte] at hgaB; cases hgaB
+                | cons _ _ => cases hgaB
+      | priv _ => cases hgaB
+    | _ => cases hgaB
+
+/-- Diamond for two gadget lists across `PartialRepl`: given `PartialRepl A_s A_b`,
+`UnannotatesT uK bK A_s A_s'`, and `UnannotatesT uB bB A_b A_b'`, there is an intermediate term
+`A_mid` with `PartialRepl A_s' A_mid` such that either `A_mid` strips to `A_b'` by `(uB, bB)` or
+`A_b'` strips to `A_mid` by `(uK, bK)`. -/
+theorem partialRepl_two_unannotates {P : List OpenBinderT} {lsB : List ULevel} {reg : Registry}
+    {rows₀ : List Row} (hnd : (rows₀.map (·.name)).Nodup)
+    (hregFormer : ∀ a : Fin reg.length, ∃ r ∈ rows₀, r.name = reg[a].key.containerOcc ∧ r.kind.isFormer = true)
+    {uK bK uB bB : List Name}
+    (hgK : GadgetsOK rows₀ uK bK)
+    {A_s A_s' A_b A_b' : OpenTerm}
+    (hpr : PartialRepl P lsB reg A_s A_b)
+    (huK : UnannotatesT uK bK A_s A_s')
+    (huB : UnannotatesT uB bB A_b A_b') :
+    ∃ A_mid, PartialRepl P lsB reg A_s' A_mid ∧
+      (UnannotatesT uB bB A_mid A_b' ∨ UnannotatesT uK bK A_b' A_mid) := by
+  induction huK generalizing A_b with
+  | done _ => exact ⟨A_b, hpr, Or.inl huB⟩
+  | @strip x₁ x₂ y hgaK huK' ih =>
+    cases huB with
+    | done _ =>
+      obtain ⟨A_mid, huMid, hprMid⟩ :=
+        PartialRepl.unannotates_fwd hnd hregFormer hgK hpr (.strip hgaK huK')
+      exact ⟨A_mid, hprMid, Or.inr huMid⟩
+    | @strip b₁ b₂ _ hgaB huB' =>
+      exact ih (partialRepl_gadget_step_both hpr hgaK hgaB) huB'
+
+private theorem localMapT_append_singleton_none {xs : List Nat} {n i : Nat}
+    (hnd : (xs ++ [i]).Nodup) : localMapT xs n i = none := by
+  have hnot : i ∉ xs := by
+    rw [List.nodup_append] at hnd
+    intro hm; exact hnd.2.2 i hm i (List.mem_singleton_self i) rfl
+  simp only [localMapT]
+  have hidx : xs.idxOf? i = none := List.idxOf?_eq_none_iff.mpr hnot
+  rw [hidx]
+
+private theorem localMapT_append_singleton_self {xs : List Nat} {n i : Nat}
+    (hlen : xs.length = n) (hnd : (xs ++ [i]).Nodup) :
+    localMapT (xs ++ [i]) (n + 1) i = some (Fin.last n) := by
+  have hnot : i ∉ xs := by
+    rw [List.nodup_append] at hnd
+    intro hm; exact hnd.2.2 i hm i (List.mem_singleton_self i) rfl
+  have hidx : (xs ++ [i]).idxOf? i = some n := by
+    rw [List.idxOf?_eq_some_iff]
+    refine ⟨by simp [hlen], by rw [List.getElem_append_right (by omega)]; simp [hlen], ?_⟩
+    intro j hj heq
+    rw [List.getElem_append_left (by omega)] at heq
+    exact hnot (heq ▸ List.getElem_mem (by omega))
+  simp only [localMapT, hidx, Nat.lt_succ_self, ↓reduceDIte]
+  rfl
+
+private theorem localMapT_append_singleton_other {xs : List Nat} {n i y : Nat}
+    (hlen : xs.length = n) (hy : y ≠ i) :
+    localMapT (xs ++ [i]) (n + 1) y = (localMapT xs n y).map Fin.castSucc := by
+  simp only [localMapT]
+  cases h : xs.idxOf? y with
+  | none =>
+    have hnot : y ∉ xs := List.idxOf?_eq_none_iff.mp h
+    have hnot2 : y ∉ xs ++ [i] := by simp [hnot, hy]
+    rw [List.idxOf?_eq_none_iff.mpr hnot2]; rfl
+  | some k =>
+    have ⟨hk, hget, hfirst⟩ := List.idxOf?_eq_some_iff.mp h
+    have hidx2 : (xs ++ [i]).idxOf? y = some k := by
+      rw [List.idxOf?_eq_some_iff]
+      refine ⟨by simp; omega, by rw [List.getElem_append_left hk]; exact hget, ?_⟩
+      intro j hj heq
+      rw [List.getElem_append_left (by omega)] at heq
+      exact hfirst j hj heq
+    rw [hidx2]
+    have hkn : k < n := by omega
+    have hkn1 : k < n + 1 := by omega
+    simp only [hkn, hkn1, ↓reduceDIte, Option.map_some]
+    rfl
+
+private theorem reads_substOne_freshVar_gen {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup} {priv : Nat → Name}
+    (n0 i : Nat) :
+    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ₁ φ₂ : Nat → Option (Var n)}
+      {B : OpenTerm} {d : Nat} {e : Expr ζ ps.length n} (hn : n = n0 + 1 + d),
+      B.ClosedAt (d + 1) →
+      φ₁ i = none → φ₂ i = some ⟨n0, by omega⟩ →
+      (∀ y, y ≠ i → φ₂ y = φ₁ y) →
+      Reads E .all ρ ps hnd Ξ φ₁ (OpenTerm.close priv B) e →
+      Reads E .all ρ ps hnd Ξ φ₂ (OpenTerm.close priv (B.substOne (.free i) d)) e := by
+  intro n m Ξ φ₁ φ₂ B d e hn hcl hnone hhi hother hr
+  induction B generalizing n m Ξ φ₁ φ₂ d e with
+  | bound k =>
+    dsimp [OpenTermH.ClosedAt] at hcl
+    simp only [OpenTermH.substOne, OpenTermH.mapVars]
+    cases hr with
+    | bound hlt =>
+      split
+      · exact .bound hlt
+      · split
+        · rename_i heq
+          have hvar : (⟨n - 1 - k, by omega⟩ : Var n) = ⟨n0, by omega⟩ := Fin.ext (by
+            change n - 1 - k = n0; omega)
+          rw [hvar]
+          exact .free hhi
+        · omega
+  | free y =>
+    simp only [OpenTermH.substOne, OpenTermH.mapVars]
+    cases hr with
+    | free hy =>
+      have hne : y ≠ i := by intro heq; subst heq; rw [hnone] at hy; cases hy
+      exact .free (by rw [hother y hne]; exact hy)
+  | sort _ => cases hr with | sort hu => exact .sort hu
+  | const _ _ => cases hr with | const hls hhd => exact .const hls hhd
+  | natLit _ => cases hr with | natLit h => exact .natLit h
+  | strLit _ => cases hr with | strLit h => exact .strLit h
+  | app f a ihf iha =>
+    cases hr with
+    | app hf ha => exact .app (ihf hn hcl.1 hnone hhi hother hf) (iha hn hcl.2 hnone hhi hother ha)
+  | lam t b iht ihb =>
+    cases hr with
+    | lam ht hb =>
+      refine .lam (iht hn hcl.1 hnone hhi hother ht) (ihb (d := d + 1) (by omega) hcl.2 ?_ ?_ ?_ hb)
+      · simp [liftFree, hnone]
+      · simp [liftFree, hhi]
+      · intro y hy; simp [liftFree, hother y hy]
+  | pi t b iht ihb =>
+    cases hr with
+    | pi ht hb =>
+      refine .pi (iht hn hcl.1 hnone hhi hother ht) (ihb (d := d + 1) (by omega) hcl.2 ?_ ?_ ?_ hb)
+      · simp [liftFree, hnone]
+      · simp [liftFree, hhi]
+      · intro y hy; simp [liftFree, hother y hy]
+  | letE t v b iht ihv ihb =>
+    cases hr with
+    | letE ht hv hb =>
+      refine .letE (iht hn hcl.1 hnone hhi hother ht) (ihv hn hcl.2.1 hnone hhi hother hv)
+        (ihb (d := d + 1) (by omega) hcl.2.2 ?_ ?_ ?_ hb)
+      · simp [liftFree, hnone]
+      · simp [liftFree, hhi]
+      · intro y hy; simp [liftFree, hother y hy]
+  | proj o idx s ihs =>
+    cases hr with
+    | proj hco hdec huniq hlt hfi hs hsty hok hgp =>
+      exact .proj hco hdec huniq hlt hfi (ihs hn hcl hnone hhi hother hs) hsty hok hgp
+
+private theorem reads_abstractOne_freshVar_gen {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup} {priv : Nat → Name}
+    (n0 i : Nat) :
+    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ₁ φ₂ : Nat → Option (Var n)}
+      {t : OpenTerm} {d : Nat} {e : Expr ζ ps.length n} (hn : n = n0 + 1 + d),
+      t.ClosedAt d →
+      φ₁ i = none → φ₂ i = some ⟨n0, by omega⟩ →
+      (∀ y, y ≠ i → φ₂ y = φ₁ y) →
+      Reads E .all ρ ps hnd Ξ φ₂ (OpenTerm.close priv t) e →
+      Reads E .all ρ ps hnd Ξ φ₁
+        (OpenTerm.close priv
+          (t.mapVars (fun _ k => .bound k) (fun d' y => if y = i then .bound d' else .free y) d)) e := by
+  intro n m Ξ φ₁ φ₂ t d e hn hcl hnone hhi hother hr
+  induction t generalizing n m Ξ φ₁ φ₂ d e with
+  | bound k =>
+    cases hr with | bound hlt => exact .bound hlt
+  | free y =>
+    simp only [OpenTermH.mapVars]
+    cases hr with
+    | free hy =>
+      by_cases heq : y = i
+      · subst heq
+        rw [hhi] at hy; injection hy with hvar
+        simp only [↓reduceIte, OpenTerm.close]
+        have hidx : (⟨n - 1 - d, by omega⟩ : Var n) = ⟨n0, by omega⟩ := Fin.ext (by
+          change n - 1 - d = n0; omega)
+        rw [← hvar, ← hidx]
+        exact .bound (by omega)
+      · simp only [heq, ↓reduceIte, OpenTerm.close]
+        rw [hother y heq] at hy
+        exact .free hy
+  | sort _ => cases hr with | sort hu => exact .sort hu
+  | const _ _ => cases hr with | const hls hhd => exact .const hls hhd
+  | natLit _ => cases hr with | natLit h => exact .natLit h
+  | strLit _ => cases hr with | strLit h => exact .strLit h
+  | app f a ihf iha =>
+    cases hr with
+    | app hf ha => exact .app (ihf hn hcl.1 hnone hhi hother hf) (iha hn hcl.2 hnone hhi hother ha)
+  | lam t b iht ihb =>
+    cases hr with
+    | lam ht hb =>
+      refine .lam (iht hn hcl.1 hnone hhi hother ht) (ihb (d := d + 1) (by omega) hcl.2 ?_ ?_ ?_ hb)
+      · simp [liftFree, hnone]
+      · simp [liftFree, hhi]
+      · intro y hy; simp [liftFree, hother y hy]
+  | pi t b iht ihb =>
+    cases hr with
+    | pi ht hb =>
+      refine .pi (iht hn hcl.1 hnone hhi hother ht) (ihb (d := d + 1) (by omega) hcl.2 ?_ ?_ ?_ hb)
+      · simp [liftFree, hnone]
+      · simp [liftFree, hhi]
+      · intro y hy; simp [liftFree, hother y hy]
+  | letE t v b iht ihv ihb =>
+    cases hr with
+    | letE ht hv hb =>
+      refine .letE (iht hn hcl.1 hnone hhi hother ht) (ihv hn hcl.2.1 hnone hhi hother hv)
+        (ihb (d := d + 1) (by omega) hcl.2.2 ?_ ?_ ?_ hb)
+      · simp [liftFree, hnone]
+      · simp [liftFree, hhi]
+      · intro y hy; simp [liftFree, hother y hy]
+  | proj o idx s ihs =>
+    cases hr with
+    | proj hco hdec huniq hlt hfi hs hsty hok hgp =>
+      exact .proj hco hdec huniq hlt hfi (ihs hn hcl hnone hhi hother hs) hsty hok hgp
+
+private def teleCons {ζ : Sigs} {ℓ n k : Nat} (A : Expr ζ ℓ n)
+    (Δ : Ctx ζ ℓ (n + 1) (n + 1 + k)) : Ctx ζ ℓ n (n + (k + 1)) :=
+  ((Tele.nil.snoc A) ++ Δ).castEnd (by omega)
+
+private theorem teleCons_append {ζ : Sigs} {ℓ n k : Nat}
+    (Γ : Ctx ζ ℓ 0 n) (A : Expr ζ ℓ n) (Δ : Ctx ζ ℓ (n + 1) (n + 1 + k)) :
+    Γ ++ teleCons A Δ = ((Γ.snoc A) ++ Δ).castEnd (by omega) := by
+  unfold teleCons
+  have hgo : ∀ {m₁ m₂ : Nat} (h : m₁ = m₂) (T : Ctx ζ ℓ n m₁),
+      Γ ++ T.castEnd h = (Γ ++ T).castEnd h := by
+    intro m₁ m₂ h T; subst h; rfl
+  rw [hgo]
+  have hassoc : ∀ {c : Nat} (T : Ctx ζ ℓ (n + 1) c), Γ ++ (Tele.nil.snoc A ++ T) = Γ.snoc A ++ T := by
+    intro c T
+    induction T with
+    | nil => rfl
+    | snoc _ B ih => exact congrArg (fun C => C.snoc B) ih
+  rw [hassoc Δ]
+
+private theorem teleCons_pi {ζ : Sigs} {ℓ n k : Nat}
+    (A : Expr ζ ℓ n) (Δ : Ctx ζ ℓ (n + 1) (n + 1 + k))
+    (body : Expr ζ ℓ (n + 1 + k)) :
+    Ctx.pi (body.rename (Fin.cast (by omega))) (teleCons A Δ) = .forallE A (Ctx.pi body Δ) := by
+  unfold teleCons
+  have hgo : ∀ {m₁ m₂ : Nat} (h : m₁ = m₂) (T : Ctx ζ ℓ n m₁) (b : Expr ζ ℓ m₁),
+      Ctx.pi (b.rename (Fin.cast h)) (T.castEnd h) = Ctx.pi b T := by
+    intro m₁ m₂ h T b; subst h
+    change Ctx.pi (b.rename Ren.id) T = Ctx.pi b T
+    rw [Expr.rename_id]
+  rw [hgo, tele_append_pi]
+  rfl
+
+private theorem teleCons_snoc {ζ : Sigs} {ℓ n k' : Nat}
+    (A : Expr ζ ℓ n) (Δ' : Ctx ζ ℓ (n + 1) (n + 1 + k')) (B : Expr ζ ℓ (n + 1 + k')) :
+    teleCons A (Δ'.snoc B) = (teleCons A Δ').snoc (B.rename (Fin.cast (Nat.add_right_comm n 1 k'))) := by
+  unfold teleCons
+  have hcast : ∀ {m₁ m₂ : Nat} (h : m₁ = m₂) (T : Ctx ζ ℓ n m₁) (X : Expr ζ ℓ m₁),
+      (T.snoc X).castEnd (congrArg Nat.succ h) = (T.castEnd h).snoc (X.rename (Fin.cast h)) := by
+    intro m₁ m₂ h T X; subst h
+    change T.snoc X = T.snoc (X.rename Ren.id)
+    rw [Expr.rename_id]
+  exact hcast (Nat.add_right_comm n 1 k') ((Tele.nil.snoc A) ++ Δ') B
+
+private theorem teleCons_proj_zero {ζ : Sigs} {ℓ n k : Nat}
+    (A : Expr ζ ℓ n) (Δ : Ctx ζ ℓ (n + 1) (n + 1 + k)) :
+    (teleCons A Δ).proj ⟨0, Nat.succ_pos k⟩ = A := by
+  induction Δ using Tele.addInduction with
+  | nil => rfl
+  | snoc k' Δ' B ih =>
+    rw [teleCons_snoc A Δ' B]
+    exact (Ctx.proj_castSucc (teleCons A Δ') _ ⟨0, Nat.succ_pos k'⟩).trans ih
+
+private theorem teleCons_proj_succ {ζ : Sigs} {ℓ n k : Nat}
+    (A : Expr ζ ℓ n) (Δ : Ctx ζ ℓ (n + 1) (n + 1 + k)) (j : Fin k) :
+    (teleCons A Δ).proj j.succ =
+      (Δ.proj j).rename (Fin.cast (Nat.add_right_comm n 1 j.val)) := by
+  induction Δ using Tele.addInduction with
+  | nil => exact Fin.elim0 j
+  | snoc k' Δ' B ih =>
+    rw [teleCons_snoc A Δ' B]
+    cases j using Fin.lastCases with
+    | last =>
+      rw [Ctx.proj_last Δ' B]
+      exact Ctx.proj_last (teleCons A Δ') (B.rename (Fin.cast (Nat.add_right_comm n 1 k')))
+    | cast j' =>
+      rw [Ctx.proj_castSucc Δ' B j']
+      exact (Ctx.proj_castSucc (teleCons A Δ') _ j'.succ).trans (ih j')
+
+private theorem teleCons_take_succ {ζ : Sigs} {ℓ n k : Nat}
+    (Γ : Ctx ζ ℓ 0 n) (A : Expr ζ ℓ n) (Δ : Ctx ζ ℓ (n + 1) (n + 1 + k))
+    (j : Nat) (hj : j ≤ k) :
+    Γ ++ (teleCons A Δ).take (j + 1) (Nat.succ_le_succ hj) =
+      ((Γ.snoc A) ++ Δ.take j hj).castEnd (by omega) := by
+  induction j with
+  | zero =>
+    simp only [Ctx.take_succ, Ctx.take_zero, teleCons_proj_zero]
+    rfl
+  | succ j' ih =>
+    rw [Ctx.take_succ (teleCons A Δ) (j' + 1), Ctx.take_succ Δ j']
+    change (Γ ++ (teleCons A Δ).take (j' + 1) (Nat.succ_le_succ (Nat.le_of_succ_le hj))).snoc _ = _
+    rw [ih (Nat.le_of_succ_le hj)]
+    have hproj : (teleCons A Δ).proj ⟨j' + 1, Nat.succ_lt_succ hj⟩ =
+        (Δ.proj ⟨j', hj⟩).rename (Fin.cast (Nat.add_right_comm n 1 j')) :=
+      teleCons_proj_succ A Δ ⟨j', hj⟩
+    rw [hproj]
+    have hcast : ∀ {m₁ m₂ : Nat} (h : m₁ = m₂) (G : Ctx ζ ℓ 0 m₁) (X : Expr ζ ℓ m₁),
+        (G.castEnd h).snoc (X.rename (Fin.cast h)) = (G.snoc X).castEnd (congrArg Nat.succ h) := by
+      intro m₁ m₂ h G X; subst h
+      change G.snoc (X.rename Ren.id) = G.snoc X
+      rw [Expr.rename_id]
+    exact hcast (Nat.add_right_comm n 1 j') (Γ.snoc A ++ Δ.take j' (Nat.le_of_succ_le hj)) (Δ.proj ⟨j', hj⟩)
+
+/-- Inverting `Reads` on `OpenTermH.bindRaw false bs z` into a binder telescope `Δ` and body `e_z`. -/
+theorem reads_bindRaw_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup} {priv : Nat → Name}
+    {bs : List OpenBinderT} {z : OpenTerm} {xs : List Nat} {n : Nat}
+    {Γ : Ctx ζ ps.length 0 n} {e : Expr ζ ps.length n} {u : Level ps.length}
+    (hxs : xs.length = n) (hndXs : (xs ++ bs.map Prod.fst).Nodup)
+    (hΓ : E[Γ] ⊢ ok) (hbs_cl : ∀ p ∈ bs, p.2.ClosedAt 0) (hz_cl : z.ClosedAt 0)
+    (hr : Reads E .all ρ ps hnd (.ofCtx Γ) (localMapT xs n) (OpenTerm.close priv (OpenTermH.bindRaw false bs z)) e)
+    (hty : E[Γ] ⊢ e : .sort u) :
+    ∃ (Δ : Ctx ζ ps.length n (n + bs.length)) (e_z : Expr ζ ps.length (n + bs.length)) (u_z : Level ps.length),
+      e = Ctx.pi e_z Δ ∧
+      (E[Γ ++ Δ] ⊢ ok) ∧
+      (E[Γ ++ Δ] ⊢ e_z : .sort u_z) ∧
+      (∀ j : Fin bs.length,
+        Reads E .all ρ ps hnd (.ofCtx (Γ ++ Δ.take j.val (Nat.le_of_lt j.isLt)))
+          (localMapT (xs ++ (bs.take j.val).map Prod.fst) (n + j.val))
+          (OpenTerm.close priv (bs[j]).2) (Δ.proj j)) ∧
+      Reads E .all ρ ps hnd (.ofCtx (Γ ++ Δ))
+        (localMapT (xs ++ bs.map Prod.fst) (n + bs.length))
+        (OpenTerm.close priv z) e_z := by
+  induction bs generalizing xs n Γ e u with
+  | nil =>
+    exact ⟨.nil, e, u, rfl, hΓ, hty, fun j => Fin.elim0 j, by simpa [OpenTermH.bindRaw] using hr⟩
+  | cons p bs' ih =>
+    rcases p with ⟨i, A⟩
+    have hbs'_cl : ∀ q ∈ bs', q.2.ClosedAt 0 := fun q hq => hbs_cl q (List.mem_cons_of_mem _ hq)
+    have hnd1 : (xs ++ [i]).Nodup := by
+      have h : xs ++ i :: bs'.map Prod.fst = (xs ++ [i]) ++ bs'.map Prod.fst := by simp [List.append_assoc]
+      rw [List.map_cons, h, List.nodup_append] at hndXs
+      exact hndXs.1
+    have hnd2 : ((xs ++ [i]) ++ bs'.map Prod.fst).Nodup := by
+      simpa [List.append_assoc] using hndXs
+    cases hr with
+    | @pi _ _ _ _ _ _ eA eB hrA hrB =>
+      obtain ⟨⟨uA, hA_ty⟩, ⟨uB, hB_ty⟩⟩ := Defeq.forallE_inv hty
+      have hΓ' : E[Γ.snoc eA] ⊢ ok := hΓ.snoc ⟨uA, hA_ty⟩
+      have hbindCl : (OpenTermH.bindRaw false bs' z).ClosedAt 0 := bindRaw_closedAt hbs'_cl hz_cl
+      have habsCl : ((OpenTermH.bindRaw false bs' z).abstractOne i).ClosedAt 1 :=
+        openTerm_abstractOne_closedAt hbindCl
+      have hrB_sub := reads_substOne_freshVar_gen (n0 := n) (i := i) (d := 0)
+        (φ₁ := fun y => (localMapT xs n y).map Fin.castSucc)
+        (φ₂ := localMapT (xs ++ [i]) (n + 1))
+        rfl habsCl
+        (by simp [localMapT_append_singleton_none hnd1])
+        (localMapT_append_singleton_self hxs hnd1)
+        (fun y hy => localMapT_append_singleton_other hxs hy)
+        hrB
+      have hsubEq : ((OpenTermH.bindRaw false bs' z).abstractOne i).substOne (.free i) 0 =
+          OpenTermH.bindRaw false bs' z := by
+        have h1 := openAtDepth_singleton_abstractOne hbindCl i
+        have hgo : ∀ (t : OpenTerm) (d : Nat), t.ClosedAt (d + 1) →
+            t.substOne (.free i) d =
+              t.mapVars (fun d' k => if h : 0 + d' ≤ k ∧ k - (0 + d') < ([i] : List Nat).length then
+                .free (([i] : List Nat)[([i] : List Nat).length - 1 - (k - (0 + d'))]'(by omega))
+                else .bound k) (fun _ y => .free y) d := by
+          intro t; induction t with
+          | bound k =>
+            intro d hcl; dsimp [OpenTermH.ClosedAt] at hcl
+            simp only [OpenTermH.substOne, OpenTermH.mapVars, OpenTermH.shift]
+            by_cases hlt : k < d
+            · simp only [hlt, ↓reduceIte]
+              split
+              · omega
+              · rfl
+            · have heq : k = d := by omega
+              subst heq
+              simp only [Nat.lt_irrefl, ↓reduceIte]
+              split
+              · simp
+              · simp at *
+          | free _ | sort _ | const _ _ | natLit _ | strLit _ => intro _ _; rfl
+          | app f a ihf iha => intro d ⟨h1, h2⟩; exact congrArg₂ OpenTermH.app (ihf d h1) (iha d h2)
+          | lam t b iht ihb => intro d ⟨h1, h2⟩; exact congrArg₂ OpenTermH.lam (iht d h1) (ihb (d + 1) h2)
+          | pi t b iht ihb => intro d ⟨h1, h2⟩; exact congrArg₂ OpenTermH.pi (iht d h1) (ihb (d + 1) h2)
+          | letE t v b iht ihv ihb =>
+            intro d ⟨h1, h2, h3⟩
+            change OpenTermH.letE (t.substOne (.free i) d) (v.substOne (.free i) d) (b.substOne (.free i) (d + 1)) = _
+            rw [iht d h1, ihv d h2, ihb (d + 1) h3]; rfl
+          | proj o idx s ihs => intro d h1; exact congrArg (OpenTermH.proj o idx) (ihs d h1)
+        rw [hgo _ 0 habsCl]
+        exact h1
+      rw [hsubEq] at hrB_sub
+      obtain ⟨Δ', e_z', u_z, heB, hΓ_end, hz_ty, hdoms, hrz⟩ :=
+        ih (xs := xs ++ [i]) (n := n + 1) (Γ := Γ.snoc eA) (by simp [hxs]) hnd2 hΓ' hbs'_cl hrB_sub hB_ty
+      have hcast : n + 1 + bs'.length = n + (bs'.length + 1) := by omega
+      refine ⟨teleCons eA Δ', e_z'.rename (Fin.cast hcast), u_z, ?_, ?_, ?_, ?_, ?_⟩
+      · rw [teleCons_pi, ← heB]
+      · rw [teleCons_append]; exact ctxWF_castEnd_cv hcast hΓ_end
+      · rw [teleCons_append]
+        have hgo : ∀ {m₁ m₂ : Nat} (h : m₁ = m₂) (G : Ctx ζ ps.length 0 m₁) (x : Expr ζ ps.length m₁),
+            (E[G] ⊢ x : .sort u_z) → (E[G.castEnd h] ⊢ x.rename (Fin.cast h) : .sort u_z) := by
+          intro m₁ m₂ h G x hx; subst h
+          change E[G] ⊢ x.rename Ren.id : .sort u_z; rwa [Expr.rename_id]
+        exact hgo hcast _ _ hz_ty
+      · intro j
+        cases j using Fin.cases with
+        | zero =>
+          simp only [Fin.val_zero, Ctx.take_zero, List.take_zero, List.map_nil, List.append_nil,
+            Nat.add_zero]
+          change Reads E .all ρ ps hnd (.ofCtx Γ) (localMapT xs n) (OpenTerm.close priv A)
+            ((teleCons eA Δ').proj ⟨0, Nat.succ_pos _⟩)
+          rw [teleCons_proj_zero]; exact hrA
+        | succ j' =>
+          have hdj := hdoms j'
+          dsimp only [Fin.val_succ]
+          rw [teleCons_proj_succ, teleCons_take_succ]
+          have hcastJ : n + 1 + j'.val = n + (j'.val + 1) := Nat.add_right_comm n 1 j'.val
+          have hgo : ∀ {m₁ m₂ : Nat} (h : m₁ = m₂) (G : Ctx ζ ps.length 0 m₁)
+              (ys : List Nat) (t : Term) (x : Expr ζ ps.length m₁),
+              Reads E .all ρ ps hnd (.ofCtx G) (localMapT ys m₁) t x →
+              Reads E .all ρ ps hnd (.ofCtx (G.castEnd h)) (localMapT ys m₂) t (x.rename (Fin.cast h)) := by
+            intro m₁ m₂ h G ys t x hx; subst h
+            change Reads E .all ρ ps hnd (.ofCtx G) (localMapT ys m₁) t (x.rename Ren.id)
+            rwa [Expr.rename_id]
+          have hres := hgo hcastJ _ _ _ _ hdj
+          simpa [List.append_assoc] using hres
+      · rw [teleCons_append]
+        have hgo : ∀ {m₁ m₂ : Nat} (h : m₁ = m₂) (G : Ctx ζ ps.length 0 m₁)
+            (ys : List Nat) (t : Term) (x : Expr ζ ps.length m₁),
+            Reads E .all ρ ps hnd (.ofCtx G) (localMapT ys m₁) t x →
+            Reads E .all ρ ps hnd (.ofCtx (G.castEnd h)) (localMapT ys m₂) t (x.rename (Fin.cast h)) := by
+          intro m₁ m₂ h G ys t x hx; subst h
+          change Reads E .all ρ ps hnd (.ofCtx G) (localMapT ys m₁) t (x.rename Ren.id)
+          rwa [Expr.rename_id]
+        have hres := hgo hcast _ _ _ _ hrz
+        simpa [List.append_assoc] using hres
+where
+  ctxWF_castEnd_cv {m₁ m₂ : Nat} (h : m₁ = m₂) {G : Ctx ζ ps.length 0 m₁} (hG : E[G] ⊢ ok) :
+      E[G.castEnd h] ⊢ ok := by subst h; exact hG
+
+/-- Soundness of a `CanonWalk` on typed `Reads`: produces a telescope `Δ` and body `e_z` reading
+`bs` and `z` (and `bindRaw false bs z`), `Defeq`-equal to `e_x` at `: .sort u`. -/
+theorem canonWalk_reads_bindRaw {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punitEnv.as ⟶ E.as}
+    {ρ : Roles E pre} {rows₀ : List Row} (hdefs : DefRowsRead E ρ rows₀)
+    {unary binary : List Name} (hg : GadgetsOK rows₀ unary binary)
+    {ps : List Name} (hnd : ps.Nodup) {priv : Nat → Name}
+    {x : OpenTerm} {bs : List OpenBinderT} {z : OpenTerm}
+    (hw : CanonWalk rows₀ unary binary x bs z)
+    {xs : List Nat} {n : Nat} {Γ : Ctx ζ ps.length 0 n}
+    {e_x : Expr ζ ps.length n} {u : Level ps.length}
+    (hxs : xs.length = n) (hndXs : (xs ++ bs.map Prod.fst).Nodup)
+    (hΓ : E[Γ] ⊢ ok) (hcl : x.ClosedAt 0)
+    (hrx : Reads E .all ρ ps hnd (.ofCtx Γ) (localMapT xs n) (OpenTerm.close priv x) e_x)
+    (hty : E[Γ] ⊢ e_x : .sort u) :
+    (∀ p ∈ bs, p.2.ClosedAt 0) ∧ z.ClosedAt 0 ∧
+    ∃ (Δ : Ctx ζ ps.length n (n + bs.length)) (e_z : Expr ζ ps.length (n + bs.length)) (u_z : Level ps.length),
+      (E[Γ ++ Δ] ⊢ ok) ∧
+      (E[Γ ++ Δ] ⊢ e_z : .sort u_z) ∧
+      (∀ j : Fin bs.length,
+        Reads E .all ρ ps hnd (.ofCtx (Γ ++ Δ.take j.val (Nat.le_of_lt j.isLt)))
+          (localMapT (xs ++ (bs.take j.val).map Prod.fst) (n + j.val))
+          (OpenTerm.close priv (bs[j]).2) (Δ.proj j)) ∧
+      Reads E .all ρ ps hnd (.ofCtx (Γ ++ Δ))
+        (localMapT (xs ++ bs.map Prod.fst) (n + bs.length))
+        (OpenTerm.close priv z) e_z ∧
+      Reads E .all ρ ps hnd (.ofCtx Γ) (localMapT xs n)
+        (OpenTerm.close priv (OpenTermH.bindRaw false bs z)) (Ctx.pi e_z Δ) ∧
+      (E[Γ] ⊢ e_x ≡ Ctx.pi e_z Δ : .sort u) := by
+  induction hw generalizing xs n Γ e_x u with
+  | done =>
+    exact ⟨(fun _ h => nomatch h), hcl, .nil, e_x, u, hΓ, hty, (fun j => Fin.elim0 j),
+      by simpa using hrx, hrx, hty⟩
+  | @expose x y bs z hstep _ ih =>
+    obtain ⟨hy_cl, e_y, hry, hdeq⟩ :=
+      reads_exposeStepCanon hE hdefs hnd (by rw [localTele_ofCtx_toCtx]; exact hΓ) hcl hstep hrx
+        (by rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, Expr.subst_id]; exact hty)
+    simp only [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, Expr.subst_id] at hdeq
+    obtain ⟨hbs_cl, hz_cl, Δ, e_z, u_z, hΓ_end, hz_ty, hdoms, hrz, hbind, hdeq'⟩ :=
+      ih hxs hndXs hΓ hy_cl hry hdeq.right
+    exact ⟨hbs_cl, hz_cl, Δ, e_z, u_z, hΓ_end, hz_ty, hdoms, hrz, hbind, hdeq.trans hdeq'⟩
+  | @peel A A' B i bs' z hu _ ih =>
+    have hnd1 : (xs ++ [i]).Nodup := by
+      have h : xs ++ i :: bs'.map Prod.fst = (xs ++ [i]) ++ bs'.map Prod.fst := by simp [List.append_assoc]
+      rw [List.map_cons, h, List.nodup_append] at hndXs
+      exact hndXs.1
+    have hnd2 : ((xs ++ [i]) ++ bs'.map Prod.fst).Nodup := by
+      simpa [List.append_assoc] using hndXs
+    cases hrx with
+    | @pi _ _ _ _ _ _ eA eB hrA hrB =>
+      obtain ⟨⟨uA, hA_ty⟩, ⟨uB, hB_ty⟩⟩ := Defeq.forallE_inv hty
+      have hsortConv : E[Γ] ⊢ .sort (uA.imax uB) ≡ .sort u typ := by
+        have hpiTy := Defeq.forallEDF hA_ty hB_ty hB_ty
+        exact Defeq.uniqTy hE hΓ hpiTy hty
+      obtain ⟨hA'_cl, eA', hrA', hA_eq⟩ :=
+        reads_unannotates hE hdefs hg hnd (by rw [localTele_ofCtx_toCtx]; exact hΓ) hcl.1 hu hrA
+          (by rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, Expr.subst_id]; exact hA_ty)
+      simp only [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, Expr.subst_id] at hA_eq
+      have hΓ1 : E[Γ.snoc eA] ⊢ ok := hΓ.snoc ⟨uA, hA_ty⟩
+      have hΓ2 : E[Γ.snoc eA'] ⊢ ok := hΓ.snoc ⟨uA, hA_eq.right⟩
+      have hce : CtxEquiv E (Γ.snoc eA) (Γ.snoc eA') :=
+        CtxEquiv.snoc (ctxEquiv_refl hΓ) (Relation.TransGen.single ⟨uA, hA_eq⟩)
+      have hrB_sub : Reads E .all ρ ps hnd (.ofCtx (Γ.snoc eA)) (localMapT (xs ++ [i]) (n + 1))
+          (OpenTerm.close priv (B.substOne (.free i) 0)) eB :=
+        reads_substOne_freshVar_gen (n0 := n) (i := i) (d := 0)
+          (φ₁ := fun y => (localMapT xs n y).map Fin.castSucc)
+          (φ₂ := localMapT (xs ++ [i]) (n + 1))
+          rfl hcl.2
+          (by simp [localMapT_append_singleton_none hnd1])
+          (localMapT_append_singleton_self hxs hnd1)
+          (fun y hy => localMapT_append_singleton_other hxs hy)
+          hrB
+      have hrB' : Reads E .all ρ ps hnd (.ofCtx (Γ.snoc eA')) (localMapT (xs ++ [i]) (n + 1))
+          (OpenTerm.close priv (B.substOne (.free i) 0)) eB :=
+        reads_ctxEquiv hE hnd
+          (by rw [localTele_ofCtx_toCtx]; exact hΓ1)
+          (by rw [localTele_ofCtx_toCtx]; exact hΓ2)
+          (by rw [localTele_ofCtx_toCtx, localTele_ofCtx_toCtx]; exact hce)
+          (fun v => ⟨(Γ.snoc eA).get v, by
+            rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, localTele_ofCtx_letSubst]
+            exact Defeq.var (hΓ1.get v).choose_spec⟩)
+          hrB_sub (by rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, Expr.subst_id]; exact hB_ty)
+      have hB_ty' : E[Γ.snoc eA'] ⊢ eB : .sort uB := ctxEquiv_toRight hce hB_ty
+      have hsub_cl : (B.substOne (.free i) 0).ClosedAt 0 :=
+        openTermH_closedAt_substOne (v := .free i) trivial hcl.2
+      obtain ⟨hbs'_cl, hz_cl, Δ', e_z', u_z, hΓ_end, hz_ty, hdoms, hrz, hbind', hB_eq⟩ :=
+        ih (xs := xs ++ [i]) (n := n + 1) (Γ := Γ.snoc eA') (by simp [hxs]) hnd2 hΓ2 hsub_cl hrB' hB_ty'
+      have hbindCl : (OpenTermH.bindRaw false bs' z).ClosedAt 0 := bindRaw_closedAt hbs'_cl hz_cl
+      have hrAbs : Reads E .all ρ ps hnd (.snocVar (.ofCtx Γ) eA')
+          (fun y => (localMapT xs n y).map Fin.castSucc)
+          (OpenTerm.close priv ((OpenTermH.bindRaw false bs' z).abstractOne i)) (Ctx.pi e_z' Δ') :=
+        reads_abstractOne_freshVar_gen (n0 := n) (i := i) (d := 0)
+          (φ₁ := fun y => (localMapT xs n y).map Fin.castSucc)
+          (φ₂ := localMapT (xs ++ [i]) (n + 1))
+          rfl hbindCl
+          (by simp [localMapT_append_singleton_none hnd1])
+          (localMapT_append_singleton_self hxs hnd1)
+          (fun y hy => localMapT_append_singleton_other hxs hy)
+          hbind'
+      have hrPi : Reads E .all ρ ps hnd (.ofCtx Γ) (localMapT xs n)
+          (OpenTerm.close priv (OpenTermH.bindRaw false ((i, A') :: bs') z)) (.forallE eA' (Ctx.pi e_z' Δ')) :=
+        .pi hrA' hrAbs
+      have hB_eq1 : E[Γ.snoc eA] ⊢ eB ≡ Ctx.pi e_z' Δ' : .sort uB :=
+        ctxEquiv_toRight (ctxEquiv_symm hce) hB_eq
+      have hpi_eq : E[Γ] ⊢ .forallE eA eB ≡ .forallE eA' (Ctx.pi e_z' Δ') : .sort u :=
+        hsortConv.conv (Defeq.forallEDF hA_eq hB_eq1 hB_eq)
+      have hcast : n + 1 + bs'.length = n + (bs'.length + 1) := by omega
+      refine ⟨fun p hp => (List.mem_cons.mp hp).elim (fun h => h ▸ hA'_cl) (hbs'_cl p), hz_cl,
+        teleCons eA' Δ', e_z'.rename (Fin.cast hcast), u_z, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      · rw [teleCons_append]; exact ctxWF_castEnd_cv hcast hΓ_end
+      · rw [teleCons_append]
+        have hgo : ∀ {m₁ m₂ : Nat} (h : m₁ = m₂) (G : Ctx ζ ps.length 0 m₁) (x : Expr ζ ps.length m₁),
+            (E[G] ⊢ x : .sort u_z) → (E[G.castEnd h] ⊢ x.rename (Fin.cast h) : .sort u_z) := by
+          intro m₁ m₂ h G x hx; subst h
+          change E[G] ⊢ x.rename Ren.id : .sort u_z; rwa [Expr.rename_id]
+        exact hgo hcast _ _ hz_ty
+      · intro j
+        cases j using Fin.cases with
+        | zero =>
+          simp only [Fin.val_zero, Ctx.take_zero, List.take_zero, List.map_nil, List.append_nil,
+            Nat.add_zero]
+          change Reads E .all ρ ps hnd (.ofCtx Γ) (localMapT xs n) (OpenTerm.close priv A')
+            ((teleCons eA' Δ').proj ⟨0, Nat.succ_pos _⟩)
+          rw [teleCons_proj_zero]; exact hrA'
+        | succ j' =>
+          have hdj := hdoms j'
+          dsimp only [Fin.val_succ]
+          rw [teleCons_proj_succ, teleCons_take_succ]
+          have hcastJ : n + 1 + j'.val = n + (j'.val + 1) := Nat.add_right_comm n 1 j'.val
+          have hgo : ∀ {m₁ m₂ : Nat} (h : m₁ = m₂) (G : Ctx ζ ps.length 0 m₁)
+              (ys : List Nat) (t : Term) (x : Expr ζ ps.length m₁),
+              Reads E .all ρ ps hnd (.ofCtx G) (localMapT ys m₁) t x →
+              Reads E .all ρ ps hnd (.ofCtx (G.castEnd h)) (localMapT ys m₂) t (x.rename (Fin.cast h)) := by
+            intro m₁ m₂ h G ys t x hx; subst h
+            change Reads E .all ρ ps hnd (.ofCtx G) (localMapT ys m₁) t (x.rename Ren.id)
+            rwa [Expr.rename_id]
+          have hres := hgo hcastJ _ _ _ _ hdj
+          simpa [List.append_assoc] using hres
+      · rw [teleCons_append]
+        have hgo : ∀ {m₁ m₂ : Nat} (h : m₁ = m₂) (G : Ctx ζ ps.length 0 m₁)
+            (ys : List Nat) (t : Term) (x : Expr ζ ps.length m₁),
+            Reads E .all ρ ps hnd (.ofCtx G) (localMapT ys m₁) t x →
+            Reads E .all ρ ps hnd (.ofCtx (G.castEnd h)) (localMapT ys m₂) t (x.rename (Fin.cast h)) := by
+          intro m₁ m₂ h G ys t x hx; subst h
+          change Reads E .all ρ ps hnd (.ofCtx G) (localMapT ys m₁) t (x.rename Ren.id)
+          rwa [Expr.rename_id]
+        have hres := hgo hcast _ _ _ _ hrz
+        simpa [List.append_assoc] using hres
+      · rw [teleCons_pi]; exact hrPi
+      · rw [teleCons_pi]; exact hpi_eq
+where
+  ctxWF_castEnd_cv {m₁ m₂ : Nat} (h : m₁ = m₂) {G : Ctx ζ ps.length 0 m₁} (hG : E[G] ⊢ ok) :
+      E[G.castEnd h] ⊢ ok := by subst h; exact hG
+
 end Model
