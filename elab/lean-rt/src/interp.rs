@@ -2885,6 +2885,10 @@ impl<H: Host> Rt<H> {
     }
 }
 
+pub fn box_scalar(ty: &Ty, v: u64) -> O {
+    std::ptr::with_exposed_provenance_mut(box_sc(sc(ty), v) as usize)
+}
+
 /// `box` of a scalar of width `sc`.
 #[inline(always)]
 pub fn box_sc(sc: Sc, v: u64) -> u64 {
