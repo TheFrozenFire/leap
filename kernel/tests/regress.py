@@ -169,8 +169,11 @@ def check_with_insns(path, timeout, threads, count_insns=False):
     if count_insns:
         fd, perf_path = tempfile.mkstemp(prefix="regress-perf-")
         os.close(fd)
-        cmd += ["perf", "stat", "-x,", "-e", "instructions:u", "-o", perf_path, "--"]
-    cmd.append(str(BINARY))
+        # Run BINARY via /bin/sh so a signal kill (e.g. cgroup OOM SIGKILL -> 137, or a crash
+        # SIGSEGV -> 139) becomes a normal exit status that `perf stat` forwards instead of 0.
+        cmd += ["perf", "stat", "-x,", "-e", "instructions:u", "-o", perf_path, "--", "/bin/sh", "-c", '"$1"', "_", str(BINARY)]
+    else:
+        cmd.append(str(BINARY))
     insns = 0
     try:
         process = subprocess.run(
