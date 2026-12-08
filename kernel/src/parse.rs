@@ -446,18 +446,22 @@ enum FastStep {
 
 /// Incremental canonical decimal ASCII matcher for the next expected dense
 /// expression index (`self.exprs.len()`). For up to 14 digits (`n < 10^14`,
-/// where `<digits>}\n` fits in 16 bytes), the expected bytes, byte mask, and
-/// increment step live in `u128` registers — zero stack loads/stores, zero
-/// store-to-load forwarding stalls, and one branchless path across every digit
-/// width. Larger indices and < 16-byte block tails use cold helpers.
+/// where `<digits>}\n` fits in 16 bytes), the expected bytes, byte masks, and
+/// increment steps live in explicit `u64` pairs (avoiding 8-byte-store to
+/// 16-byte-XMM-load store-to-load forwarding stalls) with one branchless path
+/// across every digit width. Larger indices and < 16-byte block tails use cold
+/// helpers.
 #[derive(Clone, Copy)]
 struct DecimalCounter {
-    /// Canonical `<digits>}\n` bytes packed little-endian from byte 0.
-    expected: u128,
+    /// Canonical `<digits>}\n` bytes packed little-endian across `(lo, hi)`.
+    expected_lo: u64,
+    expected_hi: u64,
     /// Low `len` bytes set to `0xff` (`len = digits + 2`, in `3..=16`).
-    mask: u128,
-    /// `1u128 << (8 * (len - 3))`, incrementing the last ASCII digit by 1.
-    digit_step: u128,
+    mask_lo: u64,
+    mask_hi: u64,
+    /// `1` in the last ASCII digit's byte lane (in `step_lo` for 1..=8 digits, `step_hi` for 9..=14).
+    step_lo: u64,
+    step_hi: u64,
     value: usize,
     /// Byte length of `<digits>}\n` (`3..=16` when `value < 10^14`, else `0`).
     len: u8,
@@ -494,12 +498,37 @@ impl DecimalCounter {
             buf[digits] = b'}';
             buf[digits + 1] = b'\n';
             let len = (digits + 2) as u8;
-            let expected = u128::from_le_bytes(buf);
+            let expected_lo = u64::from_le_bytes(buf[..8].try_into().unwrap());
+            let expected_hi = u64::from_le_bytes(buf[8..16].try_into().unwrap());
             let mask = !0u128 >> (128 - 8 * usize::from(len));
-            let digit_step = 1u128 << (8 * (digits - 1));
-            Self { expected, mask, digit_step, value: n, len, last_digit }
+            let mask_lo = mask as u64;
+            let mask_hi = (mask >> 64) as u64;
+            let step = 1u128 << (8 * (digits - 1));
+            let step_lo = step as u64;
+            let step_hi = (step >> 64) as u64;
+            Self {
+                expected_lo,
+                expected_hi,
+                mask_lo,
+                mask_hi,
+                step_lo,
+                step_hi,
+                value: n,
+                len,
+                last_digit,
+            }
         } else {
-            Self { expected: 0, mask: 0, digit_step: 0, value: n, len: 0, last_digit }
+            Self {
+                expected_lo: 0,
+                expected_hi: 0,
+                mask_lo: 0,
+                mask_hi: 0,
+                step_lo: 0,
+                step_hi: 0,
+                value: n,
+                len: 0,
+                last_digit,
+            }
         }
     }
     /// Match `<digits>}\n` (`Some(true)`) or `<digits>}` at end-of-block (`Some(false)`).
@@ -507,8 +536,9 @@ impl DecimalCounter {
     fn match_with_brace_eol(&self, c: &mut Exact<'_>) -> Option<bool> {
         let rest = c.remaining();
         if rest.len() >= 16 && self.len != 0 {
-            let got = u128::from_le_bytes(rest[..16].try_into().unwrap());
-            if ((got ^ self.expected) & self.mask) == 0 {
+            let lo = u64::from_le_bytes(rest[..8].try_into().unwrap());
+            let hi = u64::from_le_bytes(rest[8..16].try_into().unwrap());
+            if (((lo ^ self.expected_lo) & self.mask_lo) | ((hi ^ self.expected_hi) & self.mask_hi)) == 0 {
                 c.advance(usize::from(self.len));
                 return Some(true);
             }
@@ -523,9 +553,11 @@ impl DecimalCounter {
     fn match_digits(&self, c: &mut Exact<'_>) -> Option<()> {
         let rest = c.remaining();
         if rest.len() >= 16 && self.len != 0 {
-            let got = u128::from_le_bytes(rest[..16].try_into().unwrap());
-            let dmask = self.mask >> 16;
-            if ((got ^ self.expected) & dmask) == 0 {
+            let lo = u64::from_le_bytes(rest[..8].try_into().unwrap());
+            let hi = u64::from_le_bytes(rest[8..16].try_into().unwrap());
+            let dmask_lo = (self.mask_lo >> 16) | (self.mask_hi << 48);
+            let dmask_hi = self.mask_hi >> 16;
+            if (((lo ^ self.expected_lo) & dmask_lo) | ((hi ^ self.expected_hi) & dmask_hi)) == 0 {
                 c.advance(usize::from(self.len) - 2);
                 return Some(());
             }
@@ -540,9 +572,36 @@ impl DecimalCounter {
         self.value += 1;
         if self.last_digit < 9 && self.len != 0 {
             self.last_digit += 1;
-            self.expected = self.expected.wrapping_add(self.digit_step);
+            self.expected_lo = self.expected_lo.wrapping_add(self.step_lo);
+            self.expected_hi = self.expected_hi.wrapping_add(self.step_hi);
         } else {
-            *self = Self::encode(self.value);
+            *self = Self::bump_carry(*self);
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn bump_carry(mut dc: Self) -> Self {
+        if dc.len == 0 {
+            return Self::encode(dc.value);
+        }
+        let digits = usize::from(dc.len) - 2;
+        let mut buf = [0u8; 16];
+        buf[..8].copy_from_slice(&dc.expected_lo.to_le_bytes());
+        buf[8..16].copy_from_slice(&dc.expected_hi.to_le_bytes());
+        let mut i = digits - 1;
+        loop {
+            if buf[i] < b'9' {
+                buf[i] += 1;
+                dc.expected_lo = u64::from_le_bytes(buf[..8].try_into().unwrap());
+                dc.expected_hi = u64::from_le_bytes(buf[8..16].try_into().unwrap());
+                dc.last_digit = 0;
+                return dc;
+            }
+            buf[i] = b'0';
+            if i == 0 {
+                return Self::encode(dc.value);
+            }
+            i -= 1;
         }
     }
 }
