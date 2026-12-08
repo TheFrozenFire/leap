@@ -100,12 +100,6 @@ pub struct uv_utsname_t {
 }
 
 #[repr(C)]
-pub struct uv_env_item_t {
-    pub name: *mut c_char,
-    pub value: *mut c_char,
-}
-
-#[repr(C)]
 pub struct uv_timeval_t {
     pub tv_sec: libc::c_long,
     pub tv_usec: libc::c_long,
@@ -147,16 +141,16 @@ pub type uv_udp_send_cb = extern "C" fn(*mut uv_req_t, c_int);
 pub type uv_udp_recv_cb = extern "C" fn(*mut uv_handle_t, ssize_t, *const uv_buf_t, *const sockaddr, c_uint);
 
 unsafe extern "C" {
-    pub fn uv_version() -> c_uint;
+    pub safe fn uv_version() -> c_uint;
     pub fn uv_strerror(err: c_int) -> *const c_char;
-    pub fn uv_loop_size() -> usize;
+    pub safe fn uv_loop_size() -> usize;
     pub fn uv_loop_init(l: *mut uv_loop_t) -> c_int;
     pub fn uv_update_time(l: *mut uv_loop_t);
     pub fn uv_run(l: *mut uv_loop_t, mode: c_int) -> c_int;
     pub fn uv_loop_alive(l: *const uv_loop_t) -> c_int;
     pub fn uv_loop_configure(l: *mut uv_loop_t, option: c_int, ...) -> c_int;
-    pub fn uv_handle_size(t: c_int) -> size_t;
-    pub fn uv_req_size(t: c_int) -> size_t;
+    pub safe fn uv_handle_size(t: c_int) -> size_t;
+    pub safe fn uv_req_size(t: c_int) -> size_t;
     pub fn uv_close(h: *mut uv_handle_t, cb: Option<uv_close_cb>);
     pub fn uv_async_init(l: *mut uv_loop_t, h: *mut uv_handle_t, cb: uv_async_cb) -> c_int;
     pub fn uv_async_send(h: *mut uv_handle_t) -> c_int;
@@ -179,8 +173,6 @@ unsafe extern "C" {
     pub fn uv_freeaddrinfo(ai: *mut addrinfo);
     pub fn uv_getnameinfo(l: *mut uv_loop_t, req: *mut uv_req_t, cb: uv_getnameinfo_cb, addr: *const sockaddr, flags: c_int) -> c_int;
 
-    pub fn uv_inet_ntop(af: c_int, src: *const c_void, dst: *mut c_char, size: size_t) -> c_int;
-    pub fn uv_inet_pton(af: c_int, src: *const c_char, dst: *mut c_void) -> c_int;
     pub fn uv_interface_addresses(addresses: *mut *mut uv_interface_address_t, count: *mut c_int) -> c_int;
     pub fn uv_free_interface_addresses(addresses: *mut uv_interface_address_t, count: c_int);
 
@@ -217,16 +209,13 @@ unsafe extern "C" {
     pub fn uv_uptime(uptime: *mut f64) -> c_int;
     pub fn uv_cpu_info(info: *mut *mut uv_cpu_info_t, count: *mut c_int) -> c_int;
     pub fn uv_free_cpu_info(info: *mut uv_cpu_info_t, count: c_int);
-    pub fn uv_get_free_memory() -> u64;
-    pub fn uv_get_total_memory() -> u64;
-    pub fn uv_get_constrained_memory() -> u64;
-    pub fn uv_get_available_memory() -> u64;
-    pub fn uv_hrtime() -> u64;
+    pub safe fn uv_get_free_memory() -> u64;
+    pub safe fn uv_get_total_memory() -> u64;
+    pub safe fn uv_get_constrained_memory() -> u64;
+    pub safe fn uv_get_available_memory() -> u64;
+    pub safe fn uv_hrtime() -> u64;
     pub fn uv_getrusage(rusage: *mut uv_rusage_t) -> c_int;
     pub fn uv_random(l: *mut uv_loop_t, req: *mut uv_req_t, buf: *mut c_void, len: size_t, flags: c_uint, cb: *const c_void) -> c_int;
-    pub fn uv_exepath(buffer: *mut c_char, size: *mut size_t) -> c_int;
-    pub fn uv_cwd(buffer: *mut c_char, size: *mut size_t) -> c_int;
-    pub fn uv_chdir(dir: *const c_char) -> c_int;
     pub fn uv_get_process_title(buffer: *mut c_char, size: size_t) -> c_int;
     pub fn uv_set_process_title(title: *const c_char) -> c_int;
     pub fn uv_os_homedir(buffer: *mut c_char, size: *mut size_t) -> c_int;
@@ -235,13 +224,9 @@ unsafe extern "C" {
     pub fn uv_os_free_passwd(pwd: *mut uv_passwd_t);
     pub fn uv_os_get_group(group: *mut uv_group_t, gid: libc::uid_t) -> c_int;
     pub fn uv_os_free_group(group: *mut uv_group_t);
-    pub fn uv_os_getpid() -> libc::pid_t;
-    pub fn uv_os_getppid() -> libc::pid_t;
+    pub safe fn uv_os_getppid() -> libc::pid_t;
     pub fn uv_os_getpriority(pid: libc::pid_t, priority: *mut c_int) -> c_int;
-    pub fn uv_os_setpriority(pid: libc::pid_t, priority: c_int) -> c_int;
-    pub fn uv_os_environ(envitems: *mut *mut uv_env_item_t, count: *mut c_int) -> c_int;
-    pub fn uv_os_free_environ(envitems: *mut uv_env_item_t, count: c_int);
-    pub fn uv_os_getenv(name: *const c_char, buffer: *mut c_char, size: *mut size_t) -> c_int;
+    pub safe fn uv_os_setpriority(pid: libc::pid_t, priority: c_int) -> c_int;
     pub fn uv_os_setenv(name: *const c_char, value: *const c_char) -> c_int;
     pub fn uv_os_unsetenv(name: *const c_char) -> c_int;
     pub fn uv_os_gethostname(buffer: *mut c_char, size: *mut size_t) -> c_int;
@@ -324,10 +309,7 @@ pub fn strerror(code: i32) -> String {
 }
 
 /// libuv's version, `major << 16 | minor << 8 | patch`.
-pub fn version() -> u32 {
-    // SAFETY: no arguments.
-    unsafe { uv_version() }
-}
+pub fn version() -> u32 { uv_version() }
 
 /// A libuv handle initialized on the thread's loop, closed (and its memory freed) by [`UvHandle::close`]. Its owner
 /// closes it once, after which no copy is used: a handle's state ([`UvState`]) closes its handle when released.
@@ -403,27 +385,26 @@ impl UvHandle {
             uv_timer_start(self.0, cb, timeout, repeat)
         }
     }
-    pub fn timer_stop(self) -> i32 {
-        // SAFETY: a timer handle.
-        unsafe { uv_timer_stop(self.0) }
+    fn stop(self, f: unsafe extern "C" fn(*mut uv_handle_t) -> c_int) -> i32 {
+        // SAFETY: a live handle of the kind `f` accepts.
+        unsafe { f(self.0) }
     }
+    fn set_int(self, f: unsafe extern "C" fn(*mut uv_handle_t, c_int) -> c_int, v: c_int) -> i32 {
+        // SAFETY: a live handle of the kind `f` accepts.
+        unsafe { f(self.0, v) }
+    }
+    pub fn timer_stop(self) -> i32 { self.stop(uv_timer_stop) }
     pub fn signal_start(self, cb: uv_signal_cb, signum: i32, oneshot: bool) -> i32 {
         // SAFETY: a signal handle.
         unsafe { if oneshot { uv_signal_start_oneshot(self.0, cb, signum) } else { uv_signal_start(self.0, cb, signum) } }
     }
-    pub fn signal_stop(self) -> i32 {
-        // SAFETY: a signal handle.
-        unsafe { uv_signal_stop(self.0) }
-    }
+    pub fn signal_stop(self) -> i32 { self.stop(uv_signal_stop) }
 
     pub fn read_start(self, alloc: uv_alloc_cb, read: uv_read_cb) -> i32 {
         // SAFETY: a stream (TCP) handle.
         unsafe { uv_read_start(self.0, alloc, read) }
     }
-    pub fn read_stop(self) -> i32 {
-        // SAFETY: a stream (TCP) handle.
-        unsafe { uv_read_stop(self.0) }
-    }
+    pub fn read_stop(self) -> i32 { self.stop(uv_read_stop) }
     pub fn listen(self, backlog: i32, cb: uv_connection_cb) -> i32 {
         // SAFETY: a stream (TCP) handle.
         unsafe { uv_listen(self.0, backlog, cb) }
@@ -437,10 +418,7 @@ impl UvHandle {
         // SAFETY: a TCP handle and a socket address libuv reads.
         unsafe { uv_tcp_bind(self.0, addr.as_ptr(), 0) }
     }
-    pub fn tcp_nodelay(self, enable: bool) -> i32 {
-        // SAFETY: a TCP handle.
-        unsafe { uv_tcp_nodelay(self.0, enable as c_int) }
-    }
+    pub fn tcp_nodelay(self, enable: bool) -> i32 { self.set_int(uv_tcp_nodelay, enable as c_int) }
     pub fn tcp_keepalive(self, enable: i32, delay: u32) -> i32 {
         // SAFETY: a TCP handle.
         unsafe { uv_tcp_keepalive(self.0, enable, delay) }
@@ -460,28 +438,13 @@ impl UvHandle {
         // SAFETY: a UDP handle.
         unsafe { uv_udp_recv_start(self.0, alloc, recv) }
     }
-    pub fn udp_recv_stop(self) -> i32 {
-        // SAFETY: a UDP handle.
-        unsafe { uv_udp_recv_stop(self.0) }
-    }
+    pub fn udp_recv_stop(self) -> i32 { self.stop(uv_udp_recv_stop) }
     pub fn udp_peername(self) -> Result<SockAddr, i32> { name(self.0, uv_udp_getpeername) }
     pub fn udp_sockname(self) -> Result<SockAddr, i32> { name(self.0, uv_udp_getsockname) }
-    pub fn udp_set_broadcast(self, on: bool) -> i32 {
-        // SAFETY: a UDP handle.
-        unsafe { uv_udp_set_broadcast(self.0, on as c_int) }
-    }
-    pub fn udp_set_ttl(self, ttl: i32) -> i32 {
-        // SAFETY: a UDP handle.
-        unsafe { uv_udp_set_ttl(self.0, ttl) }
-    }
-    pub fn udp_set_multicast_loop(self, on: bool) -> i32 {
-        // SAFETY: a UDP handle.
-        unsafe { uv_udp_set_multicast_loop(self.0, on as c_int) }
-    }
-    pub fn udp_set_multicast_ttl(self, ttl: i32) -> i32 {
-        // SAFETY: a UDP handle.
-        unsafe { uv_udp_set_multicast_ttl(self.0, ttl) }
-    }
+    pub fn udp_set_broadcast(self, on: bool) -> i32 { self.set_int(uv_udp_set_broadcast, on as c_int) }
+    pub fn udp_set_ttl(self, ttl: i32) -> i32 { self.set_int(uv_udp_set_ttl, ttl) }
+    pub fn udp_set_multicast_loop(self, on: bool) -> i32 { self.set_int(uv_udp_set_multicast_loop, on as c_int) }
+    pub fn udp_set_multicast_ttl(self, ttl: i32) -> i32 { self.set_int(uv_udp_set_multicast_ttl, ttl) }
     pub fn udp_set_multicast_interface(self, interface: &CStr) -> i32 {
         // SAFETY: a UDP handle and a NUL-terminated address text.
         unsafe { uv_udp_set_multicast_interface(self.0, interface.as_ptr()) }
@@ -704,28 +667,21 @@ pub fn callback_text(p: *const c_char) -> String {
 
 /// The text form of `a`.
 pub fn ntop(a: IpAddr) -> CString {
-    let mut buf = [0 as c_char; 64];
-    let (af, src) = match &a {
-        IpAddr::V4(x) => (AF_INET, x as *const in_addr as *const c_void),
-        IpAddr::V6(x) => (AF_INET6, x as *const in6_addr as *const c_void),
+    let text = match a {
+        IpAddr::V4(x) => std::net::Ipv4Addr::from(u32::from_be(x.s_addr)).to_string(),
+        IpAddr::V6(x) => std::net::Ipv6Addr::from(x.s6_addr).to_string(),
     };
-    // SAFETY: an address of family `af`; libuv writes a NUL-terminated text into `buf`, which holds any.
-    unsafe {
-        assert_eq!(uv_inet_ntop(af, src, buf.as_mut_ptr(), buf.len()), 0);
-        CStr::from_ptr(buf.as_ptr()).to_owned()
-    }
+    CString::new(text).expect("formatted IP address contains no NUL")
 }
 /// The IPv4 address `text` names.
 pub fn pton_v4(text: &CStr) -> Option<in_addr> {
-    let mut a = in_addr { s_addr: 0 };
-    // SAFETY: a NUL-terminated text and an `in_addr` libuv writes.
-    (unsafe { uv_inet_pton(AF_INET, text.as_ptr(), &mut a as *mut in_addr as *mut c_void) } == 0).then_some(a)
+    let addr: std::net::Ipv4Addr = text.to_str().ok()?.parse().ok()?;
+    Some(in_addr { s_addr: u32::from(addr).to_be() })
 }
 /// The IPv6 address `text` names.
 pub fn pton_v6(text: &CStr) -> Option<in6_addr> {
-    let mut a = in6_addr { s6_addr: [0; 16] };
-    // SAFETY: a NUL-terminated text and an `in6_addr` libuv writes.
-    (unsafe { uv_inet_pton(AF_INET6, text.as_ptr(), &mut a as *mut in6_addr as *mut c_void) } == 0).then_some(a)
+    let addr: std::net::Ipv6Addr = text.to_str().ok()?.parse().ok()?;
+    Some(in6_addr { s6_addr: addr.octets() })
 }
 
 /// A network interface's IPv4 or IPv6 address.
@@ -775,11 +731,20 @@ fn buffered(f: unsafe extern "C" fn(*mut c_char, *mut size_t) -> c_int, capacity
     let r = unsafe { f(buf.as_mut_ptr(), &mut size) };
     if r < 0 { Err(r) } else { Ok(until_nul(&buf)) }
 }
-pub fn cwd() -> Result<Vec<u8>, i32> { buffered(uv_cwd, libc::PATH_MAX as usize) }
+fn io_err(e: std::io::Error) -> i32 {
+    -e.raw_os_error().unwrap_or(libc::EINVAL)
+}
+pub fn cwd() -> Result<Vec<u8>, i32> {
+    use std::os::unix::ffi::OsStringExt;
+    std::env::current_dir().map(|p| p.into_os_string().into_vec()).map_err(io_err)
+}
 pub fn homedir() -> Result<Vec<u8>, i32> { buffered(uv_os_homedir, libc::PATH_MAX as usize) }
 pub fn tmpdir() -> Result<Vec<u8>, i32> { buffered(uv_os_tmpdir, libc::PATH_MAX as usize) }
 pub fn hostname() -> Result<Vec<u8>, i32> { buffered(uv_os_gethostname, 256) }
-pub fn exepath() -> Result<Vec<u8>, i32> { buffered(uv_exepath, libc::PATH_MAX as usize) }
+pub fn exepath() -> Result<Vec<u8>, i32> {
+    use std::os::unix::ffi::OsStringExt;
+    std::env::current_exe().map(|p| p.into_os_string().into_vec()).map_err(io_err)
+}
 pub fn process_title() -> Result<Vec<u8>, i32> {
     let mut buf = [0 as c_char; 512];
     // SAFETY: a buffer of its length, which libuv writes a NUL-terminated text into.
@@ -791,8 +756,11 @@ pub fn set_process_title(title: &CStr) -> i32 {
     unsafe { uv_set_process_title(title.as_ptr()) }
 }
 pub fn chdir(dir: &CStr) -> i32 {
-    // SAFETY: a NUL-terminated path.
-    unsafe { uv_chdir(dir.as_ptr()) }
+    use std::os::unix::ffi::OsStrExt;
+    match std::env::set_current_dir(std::ffi::OsStr::from_bytes(dir.to_bytes())) {
+        Ok(()) => 0,
+        Err(e) => io_err(e),
+    }
 }
 pub fn uptime() -> Result<f64, i32> {
     let mut t = 0.0;
@@ -800,44 +768,20 @@ pub fn uptime() -> Result<f64, i32> {
     let r = unsafe { uv_uptime(&mut t) };
     if r < 0 { Err(r) } else { Ok(t) }
 }
-pub fn getpid() -> i32 {
-    // SAFETY: no arguments.
-    unsafe { uv_os_getpid() }
-}
-pub fn getppid() -> i32 {
-    // SAFETY: no arguments.
-    unsafe { uv_os_getppid() }
-}
-pub fn hrtime() -> u64 {
-    // SAFETY: no arguments.
-    unsafe { uv_hrtime() }
-}
-pub fn free_memory() -> u64 {
-    // SAFETY: no arguments.
-    unsafe { uv_get_free_memory() }
-}
-pub fn total_memory() -> u64 {
-    // SAFETY: no arguments.
-    unsafe { uv_get_total_memory() }
-}
-pub fn constrained_memory() -> u64 {
-    // SAFETY: no arguments.
-    unsafe { uv_get_constrained_memory() }
-}
-pub fn available_memory() -> u64 {
-    // SAFETY: no arguments.
-    unsafe { uv_get_available_memory() }
-}
+pub fn getpid() -> i32 { std::process::id() as i32 }
+pub fn getppid() -> i32 { uv_os_getppid() }
+pub fn hrtime() -> u64 { uv_hrtime() }
+pub fn free_memory() -> u64 { uv_get_free_memory() }
+pub fn total_memory() -> u64 { uv_get_total_memory() }
+pub fn constrained_memory() -> u64 { uv_get_constrained_memory() }
+pub fn available_memory() -> u64 { uv_get_available_memory() }
 pub fn getpriority(pid: i32) -> Result<i32, i32> {
     let mut p = 0;
     // SAFETY: an `int` libuv writes.
     let r = unsafe { uv_os_getpriority(pid, &mut p) };
     if r < 0 { Err(r) } else { Ok(p) }
 }
-pub fn setpriority(pid: i32, priority: i32) -> i32 {
-    // SAFETY: plain arguments.
-    unsafe { uv_os_setpriority(pid, priority) }
-}
+pub fn setpriority(pid: i32, priority: i32) -> i32 { uv_os_setpriority(pid, priority) }
 
 /// A CPU's model, speed and times (user, nice, sys, idle, irq).
 pub struct CpuInfo {
@@ -916,33 +860,17 @@ fn callback_text_bytes(p: *const c_char) -> Vec<u8> {
 
 /// The environment's (name, value) pairs.
 pub fn environ() -> Result<Vec<(Vec<u8>, Vec<u8>)>, i32> {
-    let mut env: *mut uv_env_item_t = std::ptr::null_mut();
-    let mut count = 0;
-    // SAFETY: libuv fills `env` with `count` entries of NUL-terminated texts, freed once.
-    unsafe {
-        let r = uv_os_environ(&mut env, &mut count);
-        if r < 0 { return Err(r); }
-        let out = (0..count as usize).map(|i| {
-            let e = &*env.add(i);
-            (callback_text_bytes(e.name), callback_text_bytes(e.value))
-        }).collect();
-        uv_os_free_environ(env, count);
-        Ok(out)
-    }
+    use std::os::unix::ffi::OsStringExt;
+    Ok(std::env::vars_os().map(|(k, v)| (k.into_vec(), v.into_vec())).collect())
 }
 /// The value of environment variable `name`, if set.
 pub fn getenv(name: &CStr) -> Result<Option<Vec<u8>>, i32> {
-    let mut buf = vec![0 as c_char; 1024];
-    let mut size = buf.len();
-    // SAFETY: a NUL-terminated name and a buffer of `size` bytes libuv writes, given the size it asks for when short.
-    let mut r = unsafe { uv_os_getenv(name.as_ptr(), buf.as_mut_ptr(), &mut size) };
-    if r == UV_ENOBUFS {
-        buf = vec![0 as c_char; size];
-        // SAFETY: as above.
-        r = unsafe { uv_os_getenv(name.as_ptr(), buf.as_mut_ptr(), &mut size) };
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let bytes = name.to_bytes();
+    if bytes.is_empty() || bytes.contains(&b'=') {
+        return Err(-libc::EINVAL);
     }
-    if r == -libc::ENOENT { return Ok(None); }
-    if r < 0 { Err(r) } else { Ok(Some(until_nul(&buf))) }
+    Ok(std::env::var_os(std::ffi::OsStr::from_bytes(bytes)).map(OsStringExt::into_vec))
 }
 pub fn setenv(name: &CStr, value: &CStr) -> i32 {
     // SAFETY: NUL-terminated texts.
@@ -955,15 +883,17 @@ pub fn unsetenv(name: &CStr) -> i32 {
 /// The system's name, release, version and machine.
 pub fn uname() -> Result<[Vec<u8>; 4], i32> {
     // SAFETY: an all-zero `uv_utsname_t` libuv fills.
-    let mut u: uv_utsname_t = unsafe { std::mem::zeroed() };
-    // SAFETY: as above.
-    let r = unsafe { uv_os_uname(&mut u) };
+    let (r, u) = unsafe {
+        let mut u: uv_utsname_t = std::mem::zeroed();
+        (uv_os_uname(&mut u), u)
+    };
     if r < 0 { Err(r) } else { Ok([until_nul(&u.sysname), until_nul(&u.release), until_nul(&u.version), until_nul(&u.machine)]) }
 }
 pub fn getrusage() -> Result<uv_rusage_t, i32> {
     // SAFETY: an all-zero `uv_rusage_t` libuv fills.
-    let mut u: uv_rusage_t = unsafe { std::mem::zeroed() };
-    // SAFETY: as above.
-    let r = unsafe { uv_getrusage(&mut u) };
+    let (r, u) = unsafe {
+        let mut u: uv_rusage_t = std::mem::zeroed();
+        (uv_getrusage(&mut u), u)
+    };
     if r < 0 { Err(r) } else { Ok(u) }
 }

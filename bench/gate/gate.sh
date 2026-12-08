@@ -32,7 +32,8 @@ shard() {
   local name=$1 t=$SECONDS status=0
   shift
   # On the gate VMs, whoever calls: land runs with its caller's own VM in REMOTE_VM, which remote-run would take.
-  env -u REMOTE_VM REMOTE_TYPE=xlarge bench/remote/remote-run "$@" > "$out/$name.log" 2>&1 || status=$?
+  # REMOTE_COMMIT checks out SHA in each gate VM's persistent /home/agent/land worktree so cargo and lean-meta stay warm.
+  env -u REMOTE_VM REMOTE_COMMIT="$sha" REMOTE_TYPE=xlarge bench/remote/remote-run "$@" > "$out/$name.log" 2>&1 || status=$?
   echo "$name $status $((SECONDS - t)) $(grep -q '^remote: resuming .*, stopped while idle$' "$out/$name.log" && echo cold || echo warm)" >> "$out/shards.txt"
 }
 # start NAME CMD...: shard NAME in the background, listed in OUT/planned.txt first, so that the verdict fails a shard
