@@ -37,6 +37,7 @@ elab/src/elab/lean_meta/handles.rs	kvmap	set	beats	1
 elab/src/elab/lean_meta/handles.rs	uncounted	read		1
 elab/src/elab/lean_meta/handles.rs	uncounted	set	beats	1
 elab/src/elab/lean_meta/precompiled.rs	install	instructions		2
+elab/src/elab/lean_meta/terms.rs	eq	unit	crate::units::Path::Eqv	1
 elab/src/elab/lean_meta/traces.rs	with_trace_node	read		1
 elab/src/elab/simp.rs	lpo_lt	unit	crate::units::Path::Order	1
 elab/src/elab/simp.rs	rewrite	unit	crate::units::Path::Discr	1
