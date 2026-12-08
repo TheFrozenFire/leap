@@ -50,7 +50,6 @@ def ImportsInstalled (k : KM) (M : ModuleArg) : Prop :=
 module and not already installed, `s` is non-empty and fresh among installed artifact names, and
 every direct import in `imports` is installed. -/
 def ImportsEntered (k : KM) (i : ModIdx) (s : String) (imports : List ModIdx) : Prop :=
-  s ≠ "" ∧
   k.nativeNameOf i = none ∧
   k.artifactOf i = none ∧
   (∀ a ∈ k.artifacts, a.2.2.name ≠ s) ∧
@@ -86,8 +85,6 @@ def DeclareViewOK (k : KM) (d : Decl) (sp : List Name) (rs : List Row) : Prop :=
     n ∈ (allRows k.toK.entries).map (·.name) ∧ Visible k n) ∧
   (∀ n ∈ d.mentions ++ rs.flatMap Row.refs,
     (n ∈ (allRows k.toK.entries).map (·.name) ∧ Visible k n) ∨ n ∈ rs.map (·.name)) ∧
-  (∀ v, k.view = some v → (k.nativeNameOf v.module).isSome →
-    ∀ r ∈ rs, ∀ fn ∈ fixedNames, ¬ IsCopyOf fn r.name) ∧
   (∀ r ∈ rs, ∀ qk fam eqName,
     r.kind = .quotient qk fam eqName → qk ≠ .type →
     k.ownerOf fam = k.view.map (·.module))
@@ -200,6 +197,8 @@ inductive KM.Step (blake3 : List UInt8 → Digest) : KM → MCall → MOutcome �
       (∀ o, o ∈ v.closure ↔ o ∈ closureOf k M) →
       k.toK.FlushOK →
       k.marks = mIn :: mOut :: ms → mIn.kind = .modInner → mOut.kind = .modOuter →
+      (∀ e ∈ k.entries, e.owner = some M.index →
+        ∀ r ∈ e.rows, ∀ fn ∈ fixedNames, ¬ IsCopyOf fn r.name) →
       SectionOf k.flushed M σ → Encodes σ bytes → blake3 bytes = h →
       KM.Step blake3 k (.commitModule M prov) (.section bytes h)
         { k.flushed with
@@ -292,7 +291,12 @@ def KM.Quiescent (k : KM) : Prop :=
 
 /-- Initialize a new `KM` from a bootstrap snapshot writer state `k_W` (`loadBootstrap`). -/
 def KM.loadBootstrap (k_W : KM) (isRoot : Bool) : KM :=
-  { k_W with marks := [], view := none, masked := [], isRoot := isRoot }
+  { k_W with
+    natives := k_W.natives.filter fun p => (k_W.artifactOf p.1).isSome
+    marks := []
+    view := none
+    masked := []
+    isRoot := isRoot }
 
 /-- Initialize a new `KM` from a frozen state `fr` (`thaw`). -/
 def KM.thaw (fr : FrozenK) : KM :=
@@ -340,7 +344,7 @@ def ViewOK (k : KM) (bound : Nat) (v? : Option View) (masked : List MaskedDef) :
 
 /-- In native modules, no row is a relocated copy of any `fixedNames` entry. -/
 def FixedNamesUnrelocated (k : KM) : Prop :=
-  ∀ e ∈ k.entries, ∀ o, e.owner = some o → (k.nativeNameOf o).isSome →
+  ∀ e ∈ k.entries, ∀ o, e.owner = some o → (k.artifactOf o).isSome →
     ∀ r ∈ e.rows, ∀ fn ∈ fixedNames, ¬ IsCopyOf fn r.name
 
 /-- Per-family quotient uniqueness and same-module ownership (`views.rs:953-995`). -/
@@ -1060,6 +1064,22 @@ theorem inv_append_entries {K0 : K} (h : Model.Inv K0) (N : List Entry)
     simp only [List.length_append]
     exact Nat.le_trans (h.marks.2 m hm) (Nat.le_add_right _ _)⟩
 
+theorem find?_filter_of_find? {α : Type} {l : List α} {p q : α → Bool} {a : α}
+    (h : l.find? p = some a) (hq : q a = true) : (l.filter q).find? p = some a := by
+  induction l with
+  | nil => cases h
+  | cons x l ih =>
+    cases hpx : p x with
+    | true =>
+      simp only [List.find?_cons, hpx, Option.some.injEq] at h
+      subst h
+      simp [List.filter_cons, hq, List.find?_cons, hpx]
+    | false =>
+      simp only [List.find?_cons, hpx] at h
+      by_cases hqx : q x = true
+      · simp [List.filter_cons, hqx, List.find?_cons, hpx, ih h]
+      · simp [List.filter_cons, hqx, ih h]
+
 /-! ### Invariant helpers and preservation theorems -/
 
 /-- `KM.Inv` holds on `KM.init root`.
@@ -1276,7 +1296,7 @@ theorem KM.inv_declare {k : KM} {d : Decl} {sp : List Name} {rs : List Row} {ck 
     (hchk : ck = true → Checks sp k.toK.entries d rs)
     (hview : DeclareViewOK k d sp rs) :
     KM.Inv { k with entries := k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] } := by
-  obtain ⟨hroot, hspv, hdeps, hnat, hquotv⟩ := hview
+  obtain ⟨hroot, hspv, hdeps, hquotv⟩ := hview
   obtain ⟨_, hfresh⟩ := rowsOf_names hrows
   have he : ({ k with entries := k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] }
       : KM).entries = k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] := rfl
@@ -1439,7 +1459,9 @@ theorem KM.inv_declare {k : KM} {d : Decl} {sp : List Name} {rs : List Row} {ck 
         | some v =>
           simp only [hkv, Option.map_some, Option.some.injEq] at ho
           subst ho
-          exact hnat v hkv hn r hr fn hfn
+          exfalso
+          obtain ⟨p, hp, hp1⟩ := KM.artifactOf_isSome_iff.mp hn
+          exact hnoMod v hkv p hp hp1
     quotUnique := by
       intro i₁ e₁ h₁ r₁ hr₁ qk fam eqName hk hne
       -- facts about the new row, if `e₁` or `e₂` is the new entry
@@ -1674,8 +1696,10 @@ theorem KM.inv_truncate {k : KM} {mk : Mark} {ms : List Mark}
       rcases h2 e he o ho with ⟨p, hp, hp1, hp2⟩ | hmo
       · exact Or.inl ⟨p, hfilt' p hp (Nat.le_trans hp2 hle), hp1, hp2⟩
       · exact Or.inr hmo
-    fixedUnrelocated := fun e he o ho hn r hr fn hfn =>
-      h.fixedUnrelocated e (List.mem_of_mem_take he) o ho hn r hr fn hfn
+    fixedUnrelocated := fun e he o ho hn r hr fn hfn => by
+      obtain ⟨p, hp, hp1⟩ := KM.artifactOf_isSome_iff.mp hn
+      exact h.fixedUnrelocated e (List.mem_of_mem_take he) o ho
+        (KM.artifactOf_isSome_iff.mpr ⟨p, hfilt p hp, hp1⟩) r hr fn hfn
     quotUnique := fun i₁ e₁ h₁ r₁ hr₁ qk fam eqName hk hne => by
       obtain ⟨hlt, h₁'⟩ := getElem?_take_some (n := mk.len) (L := k.entries) h₁
       obtain ⟨⟨eQ, heQ, rQ, hrQ, hn, hkQ, how⟩, huniq⟩ :=
@@ -1871,6 +1895,8 @@ theorem KM.inv_commitModule {k : KM} {M : ModuleArg} {prov : Provenance} {v : Vi
     (h : KM.Inv k) (hv : k.view = some v) (hvm : v.module = M.index)
     (hclos : ∀ o, o ∈ v.closure ↔ o ∈ closureOf k M) (hf : k.toK.FlushOK)
     (hm : k.marks = mIn :: mOut :: ms) (hIn : mIn.kind = .modInner) (hOut : mOut.kind = .modOuter)
+    (hcopy : ∀ e ∈ k.entries, e.owner = some M.index →
+      ∀ r ∈ e.rows, ∀ fn ∈ fixedNames, ¬ IsCopyOf fn r.name)
     (hsec : SectionOf k.flushed M σ) :
     KM.Inv { k.flushed with
       marks := ms
@@ -2020,7 +2046,14 @@ theorem KM.inv_commitModule {k : KM} {M : ModuleArg} {prov : Provenance} {v : Vi
         · exact Or.inl ⟨p, List.mem_cons_of_mem _ hp, hp1, hp2⟩
         · rw [hmn] at h3
           cases h3
-    fixedUnrelocated := hfl.fixedUnrelocated
+    fixedUnrelocated := fun e he o ho hn r hr fn hfn => by
+      obtain ⟨p, hp, hp1⟩ := KM.artifactOf_isSome_iff.mp hn
+      rcases List.mem_cons.mp hp with rfl | hp
+      · simp only [KM.flushed, List.mem_map] at he
+        obtain ⟨e₀, h₀, rfl⟩ := he
+        have hoM : o = M.index := hp1.symm
+        exact hcopy e₀ h₀ (by rw [← hoM]; exact ho) r hr fn hfn
+      · exact hfl.fixedUnrelocated e he o ho (KM.artifactOf_isSome_iff.mpr ⟨p, hp, hp1⟩) r hr fn hfn
     quotUnique := hfl.quotUnique
     spelledVisible := fun i e hi n hn => by
       obtain ⟨a, b, c, dv⟩ := hfl.spelledVisible i e hi n hn
@@ -2304,7 +2337,8 @@ theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASec
           cases h3
     fixedUnrelocated := fun e he o ho hn r hr fn hfn => by
       rcases List.mem_append.mp he with he | he
-      · exact hfl.fixedUnrelocated e he o ho hn r hr fn hfn
+      · exact hfl.fixedUnrelocated e he o ho
+          (KM.artifactOf_isSome_iff.mpr (hownArt e he o ho)) r hr fn hfn
       · exact hnoncopy e he r hr fn hfn
     quotUnique := by
       intro i₁ e₁ h₁ r₁ hr₁ qk fam eqName hk hne
@@ -2527,17 +2561,6 @@ theorem KM.inv_nameNative {k : KM} {i : ModIdx} {s : String} (h : KM.Inv k)
     (hmarks : k.marks = []) (hfresh : freshNative i s k) :
     KM.Inv { k with natives := (i, s) :: k.natives } := by
   obtain ⟨hs, hnat, hart, hview⟩ := hfresh
-  have hownNe : ∀ e ∈ k.entries, ∀ o, e.owner = some o → o ≠ i := by
-    intro e he o ho hoi
-    rcases h.ownersClosed e he o ho with h1 | h1
-    · obtain ⟨p, hp, hp1⟩ := KM.artifactOf_isSome_iff.mp h1
-      exact (hart p hp).1 (hp1.trans hoi)
-    · cases hv : k.view with
-      | none => rw [hv] at h1; cases h1
-      | some v =>
-        rw [hv] at h1
-        simp only [Option.map_some, Option.some.injEq] at h1
-        exact hview v hv (h1.trans hoi)
   exact { h with
     nativesNodup := ⟨List.nodup_cons.mpr ⟨fun hm => by
           obtain ⟨p, hp, hpi⟩ := List.mem_map.mp hm
@@ -2551,10 +2574,7 @@ theorem KM.inv_nameNative {k : KM} {i : ModIdx} {s : String} (h : KM.Inv k)
         · exact h.nativesNodup.2.2 p hp⟩
     artifactsNodup := ⟨h.artifactsNodup.1, h.artifactsNodup.2.1, fun p hp => by
       rw [KM.nativeNameOf_cons_ne (hart p hp).1]
-      exact h.artifactsNodup.2.2 p hp⟩
-    fixedUnrelocated := fun e he o ho hn r hr fn hfn => by
-      rw [KM.nativeNameOf_cons_ne (hownNe e he o ho)] at hn
-      exact h.fixedUnrelocated e he o ho hn r hr fn hfn }
+      exact h.artifactsNodup.2.2 p hp⟩ }
 
 theorem KM.inv_enterRootView {k : KM} {i : ModIdx} {s : String} {imports : List ModIdx}
     {axioms : List (ModIdx × Name)} (h : KM.Inv k) (hroot : k.isRoot = true)
@@ -2571,7 +2591,7 @@ theorem KM.inv_enterRootView {k : KM} {i : ModIdx} {s : String} {imports : List 
       cases this
   have hnoIdx : ∀ p ∈ k.artifacts, p.1 ≠ i := fun p hp hpe => by
     have hs : (k.artifactOf i).isSome := KM.artifactOf_isSome_iff.mpr ⟨p, hp, hpe⟩
-    rw [hent.2.2.1] at hs
+    rw [hent.2.1] at hs
     cases hs
   have hownArt : ∀ e ∈ k.entries, ∀ o, e.owner = some o → ∃ p ∈ k.artifacts, p.1 = o := by
     intro e he o ho
@@ -2605,7 +2625,7 @@ theorem KM.inv_enterRootView {k : KM} {i : ModIdx} {s : String} {imports : List 
           · exact ho
         obtain ⟨⟨o', ts, art⟩, hp, hp1⟩ : ∃ p ∈ k.artifacts, p.1 = o := by
           rcases mem_closureReach_seeds h.artifactsClosed ho' with hs | hs
-          · exact KM.artifactOf_isSome_iff.mp (hent.2.2.2.2 o hs)
+          · exact KM.artifactOf_isSome_iff.mp (hent.2.2.2 o hs)
           · exact hs
         simp only at hp1
         subst hp1
@@ -2725,8 +2745,8 @@ theorem KM.inv_step {blake3 : List UInt8 → Digest} {k : KM} {c : MCall} {o : M
   | beginModuleRefusedBefore => exact h
   | beginModuleRefusedInFlush => exact KM.inv_setFailed h
   | beginModuleRefusedAfter _ hf => exact KM.inv_flushed h hf
-  | commitModule _ hv hvm hclos hf hm hIn hOut hsec _ _ =>
-    exact KM.inv_commitModule h hv hvm hclos hf hm hIn hOut hsec
+  | commitModule _ hv hvm hclos hf hm hIn hOut hcopy hsec _ _ =>
+    exact KM.inv_commitModule h hv hvm hclos hf hm hIn hOut hcopy hsec
   | commitModuleRefused hm hIn _ => exact KM.inv_truncateModule h hm hIn
   | commitModuleUnowned => exact h
   | importModule _ hview hno hf _ _ hrefs hreal hnoncopy hnew =>
@@ -2758,6 +2778,20 @@ theorem KM.inv_loadBootstrap {k_W : KM} (h : KM.Inv k_W) (hq : k_W.Quiescent)
   subst hm hv hmask
   exact { h with
     rootNoModMarks := fun _ m hm => by cases hm
+    nativesNodup := ⟨(List.filter_sublist.map _).nodup h.nativesNodup.1,
+      (List.filter_sublist.map _).nodup h.nativesNodup.2.1,
+      fun p hp => h.nativesNodup.2.2 p (List.mem_of_mem_filter hp)⟩
+    artifactsNodup := ⟨h.artifactsNodup.1, h.artifactsNodup.2.1, fun p hp => by
+      have h1 := h.artifactsNodup.2.2 p hp
+      unfold KM.nativeNameOf at h1 ⊢
+      simp only [Option.map_eq_some_iff] at h1 ⊢
+      obtain ⟨q, hq, hqn⟩ := h1
+      refine ⟨q, find?_filter_of_find? hq ?_, hqn⟩
+      have hq1 : q.1 = p.1 := by
+        simpa using List.find?_some (p := fun q : ModIdx × String => q.1 == p.1) hq
+      beta_reduce
+      rw [hq1]
+      exact KM.artifactOf_isSome_iff.mpr ⟨p, hp, rfl⟩⟩
     rootOwned := fun _ => hno
     viewOK := rfl
     marksViewOK := fun _ hm => by cases hm
