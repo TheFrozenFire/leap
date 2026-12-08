@@ -306,9 +306,6 @@ def OpenTermH.freeIn (x : Nat) : OpenTermH Hd → Bool
   | .proj _ _ s => s.freeIn x
   | _ => false
 
-/-- Structural tree equality up to semantic `ULevel.eval` equality (`T/Inductive/Syntax.lean:171-185`,
-needed because `subst_level` in `term.rs:478-482` / `verified_level_store.rs:86-115` simplifies
-`max`/`imax` when rebuilding levels). -/
 /-- Bound-variable closure at depth `d` on open trees: every `.bound i` under `d` enclosing
 binders satisfies `i < d`. The pieces of an opened telescope satisfy `ClosedAt 0`. -/
 def OpenTermH.ClosedAt : Nat → OpenTermH Hd → Prop
@@ -319,6 +316,9 @@ def OpenTermH.ClosedAt : Nat → OpenTermH Hd → Prop
   | d, .letE t v b => t.ClosedAt d ∧ v.ClosedAt d ∧ b.ClosedAt (d + 1)
   | d, .proj _ _ s => s.ClosedAt d
 
+/-- Structural tree equality up to semantic `ULevel.eval` equality (`T/Inductive/Syntax.lean:171-185`,
+needed because `subst_level` in `term.rs:478-482` / `verified_level_store.rs:86-115` simplifies
+`max`/`imax` when rebuilding levels). -/
 inductive OpenTermH.LvlMapEq : OpenTermH Hd → OpenTermH Hd → Prop where
   | bound {i} : LvlMapEq (.bound i) (.bound i)
   | free {x} : LvlMapEq (.free x) (.free x)
