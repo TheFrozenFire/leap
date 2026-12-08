@@ -461,6 +461,15 @@ impl Objects {
 
     /// Convert a changed extension state. The previous state has already escaped the declaration,
     /// so physically shared parts can be retained, including cells with the runtime's escape barrier.
+    /// Certify an already-immutable compound value (such as the `PersistentEnvExtensionState` wrapper around
+    /// immutable `OrderedEntries` and an already-published payload) so subsequent `copy_delta` calls see
+    /// `known_prior == true` and diff only the changed subtree instead of walking the full graph.
+    pub(crate) fn certify_published(&mut self, o: Ref<'_>) {
+        if !o.is_scalar() && !o.is_persistent() {
+            self.published.retain(o);
+        }
+    }
+
     pub(crate) fn copy_delta<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<(Obj, bool)> {
         self.copy_graph::<_, true>(rt, root, previous)
     }

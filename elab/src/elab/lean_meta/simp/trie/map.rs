@@ -217,14 +217,17 @@ lean_rt::prim! {
 fn add_theorem_in<C: Core>(rt: &mut Rt<H<C>>, mut state: Obj<lean::MetaSimpTheorems>, theorem: Obj<lean::MetaSimpTheorem>) -> R<Obj<lean::MetaSimpTheorems>> {
         let origin = theorem.borrow().origin();
         if let SimpOriginView::Decl(decl) = origin.view() {
-            let converse = origin.to_owned().into_mut();
-            let SimpOriginMut::Decl(mut converse) = converse else { unreachable!("a declaration origin") };
-            converse.set_inv(decl.inv() ^ 1);
-            let converse = converse.into_obj();
+            let want_inv = decl.inv() ^ 1;
+            let decl_name = decl.decl_name();
+            let hash = lean_rt::name::mix_hash(decl_name.hash(), if want_inv == 0 { 13 } else { 11 });
             let names = state.borrow().lemma_names();
-            let hash = OriginKey::hash_key(converse.borrow());
-            if phm::phm_find(names, hash, |k| Ok::<_, Infallible>(OriginKey::eq_key(k, converse.borrow())))
-                .unwrap_or_else(|never| match never {}).is_some() {
+            if phm::phm_find(names, hash, |k| Ok::<_, Infallible>(
+                matches!(k.view(), SimpOriginView::Decl(other) if other.inv() == want_inv && other.decl_name().eq(decl_name))
+            )).unwrap_or_else(|never| match never {}).is_some() {
+                let converse = origin.to_owned().into_mut();
+                let SimpOriginMut::Decl(mut converse) = converse else { unreachable!("a declaration origin") };
+                converse.set_inv(want_inv);
+                let converse = converse.into_obj();
                 let f = rt.typed_fn(rt.find_str("Lean.Meta.SimpTheorems.eraseCore").expect("simp erasure"));
                 state = rt.call_fn(f, (state, converse))?;
             }
