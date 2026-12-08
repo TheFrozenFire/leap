@@ -5,21 +5,26 @@
 #   bench/remote/remote-run submit -- bash bench/kernel-arena/elab-ab.sh OUT [ROUNDS] [BASE]
 #
 # Fixed workload (two suites, both built over the published CompPoly dependency set with cold page cache
-# after one unmeasured warm-up build per binary into a per-side isolated LEAP_BUILD_CACHE):
+# into a per-side isolated LEAP_BUILD_CACHE):
 #   1. comppoly (41 modules): heavy kernel-check/memory modules (BF64.Basic, BF128Ghash certificate,
 #      Montgomery Native64x8) plus the 4 CompPoly guard modules.
 #   2. mathlib (29 modules): multi-domain Mathlib slice from bench/mathlib-slices/check-files.txt
 #      sitting directly above deps/comppoly (Algebra, Analysis/Complex, RingTheory, Topology).
 #
-# Per suite and alternating round, measures user instructions (`perf stat -e instructions:u,task-clock`),
-# cgroup peak anonymous memory (`bench/cgroup-anon-peak.py`), kernel-worker peak PSS (max PSS of
-# `name == "exe"` in `memory-samples.jsonl`), peak RSS (`/usr/bin/time`), and wall time.
+# Per suite, runs one measured cold build per binary (capturing the cold dependency-snapshot / ingest path),
+# one short `--startup-only` warm-up pass so driver caches settle before round 1, and ROUNDS alternating
+# measured rounds. Each measured build records total user instructions (`perf stat -e instructions:u,task-clock`),
+# kernel check-phase instructions summed from per-module `status.jsonl` (`instructions.check`), cgroup peak
+# anonymous memory (`bench/cgroup-anon-peak.py`), kernel-worker peak PSS (max PSS of `name == "exe"` in
+# `memory-samples.jsonl`), peak RSS (`/usr/bin/time`), and wall time.
 #
-# Verdict (exits 0 on pass, 1 on fail): pass when for both suites every round builds cleanly with
-# matching non-zero module counts, positive instructions:u / peakCgroup / kernelWorkerPeakPss,
-# within-side instructions:u spread <= 5.0% (catching accidental cache evictions or incomplete work),
-# median instructions:u rose at most 1.0%, median peakCgroup rose at most 5.0% (matching bench/gate/verdict.py),
-# and median kernelWorkerPeakPss rose at most max(5.0%, 50 MiB) (avoiding 250 ms sampling jitter on small workers).
+# Verdict (exits 0 on pass, 1 on fail): pass when for both suites every cold and measured round builds cleanly
+# with every module's `status == "built"`, matching non-zero module counts, positive instructions:u /
+# check_instructions / peakCgroup / kernelWorkerPeakPss, within-side instructions:u spread <= 5.0% and
+# check_instructions spread <= 2.0%, median check_instructions rose at most 0.5% (observed noise ~0.06-0.12%),
+# median total instructions:u rose at most 1.0%, median peakCgroup rose at most 5.0% (matching
+# bench/gate/verdict.py), and median kernelWorkerPeakPss rose at most max(5.0%, 50 MiB) (avoiding 250 ms
+# sampling jitter on small workers; note a 500 MiB worker may therefore grow by up to 10%).
 set -euo pipefail
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
@@ -117,38 +122,11 @@ PY
 LEAN_PATH="$stock_lean_path" "$LEAN" --run "$tree/bench/file-build/ParseExport.lean" \
   "$ml_inputs/parse.jsonl" "${mathlib_modules[@]}" >> "$out/mathlib-prep.log" 2>&1
 
-# Build native lib & run one unmeasured warm-up build per binary for both suites into a per-side
-# isolated LEAP_BUILD_CACHE. Isolating LEAP_BUILD_CACHE prevents cache.rs's PROJECT retention
-# (keep: 2) from evicting the other binary's dependency/kernel-base snapshot on alternating rounds,
-# and running the full build warms `learned/` slot caches so round 1 matches rounds 2..N.
-for side in base cand; do
-  mkdir -p "$work/cache-$side"
-  LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" "$tree/elab/native.sh" "$work/bin/$side" > "$out/native-$side.log" 2>&1
-  for suite in comppoly mathlib; do
-    warm="$work/warm-${suite}-${side}"
-    rm -rf "$warm"
-    if [ "$suite" = comppoly ]; then
-      LEAP_BUILD_CACHE="$work/cache-$side" LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
-        taskset -c 0-7 "$work/bin/$side" build "$proj_checkout" "$deps" \
-          "$s/verif-elab/comppoly-env/modules" "$s/verif-elab/comppoly-env/meta" \
-          "$s/parse/stock/comppoly/export.jsonl" "$warm" "${comppoly_modules[@]}" \
-          > "$out/warm-${suite}-${side}.log" 2>&1
-    else
-      LEAP_BUILD_CACHE="$work/cache-$side" LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
-        taskset -c 0-7 "$work/bin/$side" build "$ml_inputs/source" "$deps" \
-          "$ml_inputs/modules" "$ml_inputs/meta" "$ml_inputs/parse.jsonl" "$warm" \
-          --lake-workspace "$proj_checkout" "${mathlib_modules[@]}" \
-          > "$out/warm-${suite}-${side}.log" 2>&1
-    fi
-    rm -rf "$warm"
-  done
-done
-
 run_one() {
-  local suite=$1 side=$2 r=$3
-  local d="$work/run-${suite}-${side}-${r}"
+  local suite=$1 side=$2 tag=$3
+  local d="$work/run-${suite}-${side}-${tag}"
   rm -rf "$d"
-  local prefix="$out/${suite}-${side}-${r}"
+  local prefix="$out/${suite}-${side}-${tag}"
   local perf_out="${prefix}.perf"
   local time_out="${prefix}.time"
   local peak_out="${prefix}.peak"
@@ -176,7 +154,7 @@ run_one() {
 
   local rc=0
   PEAK="$peak_out" SAMPLER="$sampler" XDG_RUNTIME_DIR="/run/user/$(id -u)" \
-    LEAP_BUILD_CACHE="$work/cache-$side" LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
+    LEAP_LOG_STARTUP=1 LEAP_BUILD_CACHE="$work/cache-$side" LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
     taskset -c 0-7 /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
     'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
      perf stat -x, -e instructions:u,task-clock -o "$1" -- /usr/bin/time -f "TIME %e %M" -o "$2" "${@:3}"
@@ -199,6 +177,34 @@ run_one() {
   fi
   rm -rf "$d"
 }
+
+# Build native lib & run one measured cold build per binary/suite into a per-side isolated
+# LEAP_BUILD_CACHE (preventing cache.rs's PROJECT retention keep:2 from evicting the other binary's
+# snapshots on alternating rounds, and capturing the cold dependency-snapshot / ingest path),
+# followed by a short `--startup-only` pass so all driver caches settle before measured round 1.
+for side in base cand; do
+  mkdir -p "$work/cache-$side"
+  LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" "$tree/elab/native.sh" "$work/bin/$side" > "$out/native-$side.log" 2>&1
+  for suite in comppoly mathlib; do
+    run_one "$suite" "$side" cold
+    warm2="$work/warm2-${suite}-${side}"
+    rm -rf "$warm2"
+    if [ "$suite" = comppoly ]; then
+      LEAP_LOG_STARTUP=1 LEAP_BUILD_CACHE="$work/cache-$side" LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
+        taskset -c 0-7 "$work/bin/$side" build "$proj_checkout" "$deps" \
+          "$s/verif-elab/comppoly-env/modules" "$s/verif-elab/comppoly-env/meta" \
+          "$s/parse/stock/comppoly/export.jsonl" "$warm2" --startup-only "${comppoly_modules[@]}" \
+          > "$out/warm2-${suite}-${side}.log" 2>&1
+    else
+      LEAP_LOG_STARTUP=1 LEAP_BUILD_CACHE="$work/cache-$side" LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
+        taskset -c 0-7 "$work/bin/$side" build "$ml_inputs/source" "$deps" \
+          "$ml_inputs/modules" "$ml_inputs/meta" "$ml_inputs/parse.jsonl" "$warm2" \
+          --startup-only --lake-workspace "$proj_checkout" "${mathlib_modules[@]}" \
+          > "$out/warm2-${suite}-${side}.log" 2>&1
+    fi
+    rm -rf "$warm2"
+  done
+done
 
 for r in $(seq 1 "$rounds"); do
   if [ $((r % 2)) -eq 1 ]; then pair="base cand"; else pair="cand base"; fi
@@ -254,8 +260,25 @@ def read_round(suite, side, r):
         and 'build failed: ' not in log
     )
     status_lines = [l for l in open(f'{prefix}.status.jsonl').read().splitlines() if l.strip()]
+    built = 0
+    non_built = 0
+    check_sum = 0.0
+    check_missing = False
+    for line in status_lines:
+        row = json.loads(line)
+        if row.get('status') == 'built':
+            built += 1
+        else:
+            non_built += 1
+        chk = (row.get('instructions') or {}).get('check')
+        if chk is None:
+            check_missing = True
+        else:
+            check_sum += float(chk)
+    check_insns = None if (check_missing or not status_lines or check_sum <= 0) else check_sum
     return {
         'instructions:u': iu,
+        'check_instructions': check_insns,
         'cpu': cpu,
         'wall': wall,
         'rss_kib': rss_kib,
@@ -264,6 +287,8 @@ def read_round(suite, side, r):
         'kernel_worker_peak_pss_bytes': kw_peak_pss,
         'ok': ok,
         'modules': len(status_lines),
+        'built_modules': built,
+        'non_built_modules': non_built,
     }
 
 suite_data = {}
@@ -272,12 +297,22 @@ lines = [f"elab-ab base {open(f'{out}/base').read().strip()[:10]}  cand {open(f'
 
 for suite in suites:
     sides = {}
+    cold = {}
     for side in ('base', 'cand'):
+        c = read_round(suite, side, 'cold')
+        cold[side] = c
+        if not c['ok'] or c['non_built_modules'] > 0 or c['modules'] == 0:
+            failures.append(f'{suite}:{side} cold build failed (ok={c["ok"]}, built={c["built_modules"]}/{c["modules"]})')
         runs = [read_round(suite, side, r) for r in range(1, rounds + 1)]
         if not all(x['ok'] for x in runs):
             failures.append(f'{suite}:{side} failed a build round')
+        if any(x['non_built_modules'] > 0 for x in runs):
+            bad = [f"{x['built_modules']}/{x['modules']}" for x in runs]
+            failures.append(f'{suite}:{side} non-built module rows ({", ".join(bad)})')
         if any(x['instructions:u'] is None or x['instructions:u'] <= 0 for x in runs):
             failures.append(f'{suite}:{side} missing instructions:u')
+        if any(x['check_instructions'] is None or x['check_instructions'] <= 0 for x in runs):
+            failures.append(f'{suite}:{side} missing check_instructions')
         if any(x['peak_cgroup_bytes'] <= 0 for x in runs):
             failures.append(f'{suite}:{side} missing peak_cgroup_bytes')
         if any(x['kernel_worker_peak_pss_bytes'] <= 0 for x in runs):
@@ -290,10 +325,17 @@ for suite in suites:
         if spread > 0.05:
             per = ', '.join(f'{v/1e9:.2f}G' for v in ius)
             failures.append(f'{suite}:{side} inconsistent round instructions ({spread:+.2%}: {per})')
+        chks = [x['check_instructions'] for x in runs if x['check_instructions'] is not None and x['check_instructions'] > 0]
+        check_spread = (max(chks) / min(chks) - 1.0) if len(chks) >= 2 else 0.0
+        if check_spread > 0.02:
+            per = ', '.join(f'{v/1e9:.2f}G' for v in chks)
+            failures.append(f'{suite}:{side} inconsistent round check instructions ({check_spread:+.2%}: {per})')
         sides[side] = {
             'runs': runs,
             'instructions:u': statistics.median(x['instructions:u'] or 0.0 for x in runs),
             'instructions_spread': spread,
+            'check_instructions': statistics.median(x['check_instructions'] or 0.0 for x in runs),
+            'check_spread': check_spread,
             'cpu': statistics.median(x['cpu'] for x in runs),
             'wall': statistics.median(x['wall'] for x in runs),
             'rss_kib': statistics.median(x['rss_kib'] for x in runs),
@@ -305,9 +347,15 @@ for suite in suites:
     if sides['base']['modules'] != sides['cand']['modules']:
         failures.append(f"{suite} module count mismatch (base {sides['base']['modules']}, cand {sides['cand']['modules']})")
     delta = {}
-    for k in ('instructions:u', 'cpu', 'wall', 'rss_kib', 'peak_cgroup_bytes', 'peak_memory_bytes', 'kernel_worker_peak_pss_bytes'):
+    for k in ('instructions:u', 'check_instructions', 'cpu', 'wall', 'rss_kib', 'peak_cgroup_bytes', 'peak_memory_bytes', 'kernel_worker_peak_pss_bytes'):
         b, c = sides['base'][k], sides['cand'][k]
         delta[k] = (c / b - 1.0) if b > 0 else 0.0
+    cold_delta = {}
+    for k in ('instructions:u', 'check_instructions', 'peak_cgroup_bytes', 'kernel_worker_peak_pss_bytes'):
+        b, c = (cold['base'][k] or 0.0), (cold['cand'][k] or 0.0)
+        cold_delta[k] = (c / b - 1.0) if b > 0 else 0.0
+    if delta['check_instructions'] > 0.005:
+        failures.append(f"{suite} check_instructions {delta['check_instructions']:+.2%}")
     if delta['instructions:u'] > 0.01:
         failures.append(f"{suite} instructions:u {delta['instructions:u']:+.2%}")
     if delta['peak_cgroup_bytes'] > 0.05:
@@ -316,17 +364,25 @@ for suite in suites:
         sides['cand']['kernel_worker_peak_pss_bytes'] - sides['base']['kernel_worker_peak_pss_bytes']
     ) > 50 * 2**20:
         failures.append(f"{suite} kernel_worker_peak_pss {delta['kernel_worker_peak_pss_bytes']:+.2%}")
-    suite_data[suite] = {'sides': sides, 'delta': delta}
+    suite_data[suite] = {'sides': sides, 'delta': delta, 'cold': cold, 'cold_delta': cold_delta}
     lines.append(f"[{suite}: {sides['cand']['modules']} modules]")
     for side in ('base', 'cand'):
         x = sides[side]
         lines.append(
-            f"  {side}: instructions:u {x['instructions:u']/1e9:.2f} G  cpu {x['cpu']:.1f} s  wall {x['wall']:.1f} s  "
+            f"  {side}: instructions:u {x['instructions:u']/1e9:.2f} G  check {x['check_instructions']/1e9:.2f} G  cpu {x['cpu']:.1f} s  wall {x['wall']:.1f} s  "
             f"peakCgroup {x['peak_cgroup_bytes']/2**20:.0f} MiB  kernelWorkerPss {x['kernel_worker_peak_pss_bytes']/2**20:.0f} MiB  RSS {x['rss_kib']/1024:.0f} MiB"
         )
     lines.append(
-        f"  delta: instructions:u {delta['instructions:u']:+.2%}  cpu {delta['cpu']:+.2%}  wall {delta['wall']:+.2%}  "
+        f"  delta: instructions:u {delta['instructions:u']:+.2%}  check {delta['check_instructions']:+.2%}  cpu {delta['cpu']:+.2%}  wall {delta['wall']:+.2%}  "
         f"peakCgroup {delta['peak_cgroup_bytes']:+.2%}  kernelWorkerPss {delta['kernel_worker_peak_pss_bytes']:+.2%}  rss_kib {delta['rss_kib']:+.2%}"
+    )
+    cb, cc = cold['base'], cold['cand']
+    lines.append(
+        f"  cold (1 sample): base {(cb['instructions:u'] or 0)/1e9:.2f} G (check {(cb['check_instructions'] or 0)/1e9:.2f} G, "
+        f"peakCgroup {cb['peak_cgroup_bytes']/2**20:.0f} MiB, kwPss {cb['kernel_worker_peak_pss_bytes']/2**20:.0f} MiB)  "
+        f"cand {(cc['instructions:u'] or 0)/1e9:.2f} G (check {(cc['check_instructions'] or 0)/1e9:.2f} G, "
+        f"peakCgroup {cc['peak_cgroup_bytes']/2**20:.0f} MiB, kwPss {cc['kernel_worker_peak_pss_bytes']/2**20:.0f} MiB)  "
+        f"delta {cold_delta['instructions:u']:+.2%} (check {cold_delta['check_instructions']:+.2%})"
     )
 
 summary = {
