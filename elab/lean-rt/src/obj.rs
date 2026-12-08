@@ -2340,9 +2340,6 @@ pub fn mark_persistent(o: O) {
         root_h.rc.store(0, Ordering::Relaxed);
         return;
     }
-    if max != 0 && ranges.is_none() {
-        ranges = Some(IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-    }
     let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::smallvec![o];
     let mut seen_tasks = rustc_hash::FxHashSet::default();
     let mut seen_promises = rustc_hash::FxHashSet::default();
@@ -2354,13 +2351,16 @@ pub fn mark_persistent(o: O) {
         }
         if first {
             first = false;
-        } else if let Some(ranges) = ranges.as_deref() {
+        } else if max != 0 {
             let addr = o as usize;
-            if addr < span_lo || addr >= span_hi {
-                (span_lo, span_hi, span_imm) = range_span(ranges, min, max, addr);
-            }
-            if span_imm {
-                continue;
+            if addr >= min && addr < max {
+                if addr < span_lo || addr >= span_hi {
+                    let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
+                    (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
+                }
+                if span_imm {
+                    continue;
+                }
             }
         }
         let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
@@ -2376,16 +2376,44 @@ pub fn mark_persistent(o: O) {
             h.rc.fetch_sub(1, Ordering::Relaxed);
             match t {
                 TASK => mark_task_result(r, &mut todo, &mut seen_tasks),
-                PROMISE => todo.push(r.cell_val_atomic().load(Ordering::Relaxed)),
+                PROMISE => {
+                    let v = r.cell_val_atomic().load(Ordering::Relaxed);
+                    if !is_scalar(v) && !v.is_null() { todo.push(v); }
+                }
                 _ => {}
             }
             continue;
         }
-        if h.tag == TASK {
-            mark_task_result(r, &mut todo, &mut seen_tasks);
-            todo.push(r.cell_fun_atomic().load(Ordering::Acquire));
-        } else {
-            push_borrowable_children(r, &mut todo);
+        let tag = h.tag;
+        if tag <= MAX_CTOR_TAG {
+            if h.other != 0 {
+                for &c in r.ctor_parts().expect("constructor").1 {
+                    if !is_scalar(c.0) && !c.0.is_null() {
+                        todo.push(c.0);
+                    }
+                }
+            }
+            h.rc.store(0, Ordering::Relaxed);
+            continue;
+        }
+        match tag {
+            ARRAY => {
+                for &c in r.array_parts().expect("array").1 {
+                    if !is_scalar(c.0) && !c.0.is_null() { todo.push(c.0); }
+                }
+            }
+            CLOSURE => {
+                for &c in r.closure_parts().expect("closure").1 {
+                    if !is_scalar(c.0) && !c.0.is_null() { todo.push(c.0); }
+                }
+            }
+            STRING | MPZ | SCALAR_ARRAY => {}
+            TASK => {
+                mark_task_result(r, &mut todo, &mut seen_tasks);
+                let fun = r.cell_fun_atomic().load(Ordering::Acquire);
+                if !is_scalar(fun) && !fun.is_null() { todo.push(fun); }
+            }
+            _ => push_borrowable_children(r, &mut todo),
         }
         h.rc.store(0, Ordering::Relaxed);
     }

@@ -217,13 +217,30 @@ impl Published {
             };
             if fields.is_empty() { continue; }
             if o.same(root) || rc != 1 {
+                let mut has_child = false;
+                for &field in fields {
+                    if !field.is_scalar() && !images.contains(field.addr()) {
+                        has_child = true;
+                        break;
+                    }
+                }
+                if !has_child {
+                    if o.same(root) {
+                        if rc == 0 {
+                            persistent.insert(addr);
+                        } else {
+                            self.nodes.insert(Root::of(o));
+                        }
+                    }
+                    continue;
+                }
                 if !self.path.push(addr) { return false; }
                 pending.push(o);
                 pending.push(Ref::scalar(0));
                 self.open.push(true);
             }
             for &field in fields.iter().rev() {
-                if !field.is_scalar() {
+                if !field.is_scalar() && !images.contains(field.addr()) {
                     pending.push(field);
                 }
             }
@@ -286,12 +303,29 @@ impl Published {
             if fields.is_empty() { continue; }
             if prior.is_scalar() {
                 if o.same(root) || rc != 1 {
+                    let mut has_child = false;
+                    for &field in fields {
+                        if !field.is_scalar() && !images.contains(field.addr()) {
+                            has_child = true;
+                            break;
+                        }
+                    }
+                    if !has_child {
+                        if o.same(root) {
+                            if rc == 0 {
+                                persistent.insert(addr);
+                            } else {
+                                self.nodes.insert(Root::of(o));
+                            }
+                        }
+                        continue;
+                    }
                     if !self.path.push(addr) { return false; }
                     pending.push((Ref::scalar(0), o));
                     self.open.push(true);
                 }
                 for &field in fields.iter().rev() {
-                    if !field.is_scalar() {
+                    if !field.is_scalar() && !images.contains(field.addr()) {
                         pending.push((field, Ref::scalar(0)));
                     }
                 }
