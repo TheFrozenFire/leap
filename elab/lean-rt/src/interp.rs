@@ -2603,7 +2603,7 @@ impl<H: Host> Rt<H> {
                         let index = unsafe { val(fp, index) };
                         let index = if usize { index as usize } else { (index >> 1) as usize };
                         let value = unsafe { Ref::from_word(rd!(array) as u64) }.array_get(index);
-                        let word = if owned { value.to_owned().into_word() } else { value.word() };
+                        let word = if owned { value.to_owned().into_raw() as u64 } else { value.addr() as u64 };
                         wr!(x, word);
                         continue;
                     }

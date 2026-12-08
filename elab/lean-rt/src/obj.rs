@@ -1097,17 +1097,32 @@ impl Obj {
     }
 }
 
-impl<T> Obj<T> {
+impl Obj {
     /// Replace field `i` of an exclusive constructor by `v`, releasing the old value.
     #[inline(always)]
     #[track_caller]
     pub fn set<F>(&mut self, i: usize, v: Obj<F>) {
-        drop(self.replace(i, v));
+        self.set_field(i, v.erase());
     }
     /// Replace field `i` of an exclusive constructor by `v`, giving back the old value.
     #[inline(always)]
     #[track_caller]
     pub fn replace<F>(&mut self, i: usize, v: Obj<F>) -> Obj {
+        self.replace_field(i, v.erase())
+    }
+}
+
+impl<T> Obj<T> {
+    /// Replace field `i` of an exclusive constructor by `v`, releasing the old value.
+    #[inline(always)]
+    #[track_caller]
+    pub(crate) fn set_field(&mut self, i: usize, v: Obj) {
+        drop(self.replace_field(i, v));
+    }
+    /// Replace field `i` of an exclusive constructor by `v`, giving back the old value.
+    #[inline(always)]
+    #[track_caller]
+    pub(crate) fn replace_field(&mut self, i: usize, v: Obj) -> Obj {
         if self.borrow().erase().ctor_layout().is_none_or(|(objs, _)| i >= objs) || !self.is_exclusive() { misuse("replacing a field", self.0); }
         // SAFETY: field `i` of an exclusive constructor.
         unsafe {
@@ -1123,6 +1138,12 @@ impl<T> Obj<T> {
     pub fn set_usize_field(&mut self, i: usize, v: usize) {
         self.set_scalar_field(i, 0, v);
     }
+    /// Write `USize` word `i` of an exclusive constructor.
+    #[inline(always)]
+    #[track_caller]
+    pub(crate) fn set_usize_at(&mut self, i: usize, v: usize) {
+        self.set_usize_field(i, v);
+    }
     /// Write the scalar at byte `off` past the first `n` words of an exclusive constructor.
     #[inline(always)]
     #[track_caller]
@@ -1131,24 +1152,30 @@ impl<T> Obj<T> {
         // SAFETY: the bytes are the scalars of an exclusive constructor.
         unsafe { (ctor_scalar(self.0, n, off) as *mut S).write_unaligned(v) }
     }
+    /// Write the scalar at byte `off` past the first `n` words of an exclusive constructor.
+    #[inline(always)]
+    #[track_caller]
+    pub(crate) fn set_scalar_at<S: Copy>(&mut self, n: usize, off: usize, v: S) {
+        self.set_scalar_field(n, off, v);
+    }
     /// Run `f` on field `i` of an exclusive constructor and store what it gives.
     #[inline(always)]
     #[track_caller]
-    pub(crate) fn update(&mut self, i: usize, f: impl FnOnce(Obj) -> Obj) {
-        let old = self.replace(i, Obj::scalar(0));
+    pub(crate) fn update_field(&mut self, i: usize, f: impl FnOnce(Obj) -> Obj) {
+        let old = self.replace_field(i, Obj::scalar(0));
         // The field holds no value of its type while `f` runs: unwinding out of it would leave the hole behind.
         let guard = AbortOnUnwind;
         let new = f(old);
         std::mem::forget(guard);
-        self.set(i, new);
+        self.set_field(i, new);
     }
     /// Run `f` on field `i` of an exclusive constructor and store the value it gives. On its error the field holds a
     /// boxed 0, which only a caller that drops the whole value may allow.
     #[inline(always)]
     #[track_caller]
-    pub(crate) fn try_update<E>(&mut self, i: usize, f: impl FnOnce(Obj) -> Result<Obj, E>) -> Result<(), E> {
-        let new = f(self.replace(i, Obj::scalar(0)))?;
-        self.set(i, new);
+    pub(crate) fn try_update_field<E>(&mut self, i: usize, f: impl FnOnce(Obj) -> Result<Obj, E>) -> Result<(), E> {
+        let new = f(self.replace_field(i, Obj::scalar(0)))?;
+        self.set_field(i, new);
         Ok(())
     }
 }
@@ -1481,7 +1508,7 @@ impl Drop for LastingArray {
     fn drop(&mut self) {
         let o = self.array.0.0.as_ptr();
         // SAFETY: the root's array, emptied as its only reference before the root releases it.
-        if unsafe { is_exclusive(o) && { set_array_size(o, 0); true } } {
+        if unsafe { is_exclusive(o) && { (*(o as *mut ArrayHeader)).size = 0; true } } {
             for &field in &self.counted { drop(Obj::<Any>(field, std::marker::PhantomData)); }
         }
     }

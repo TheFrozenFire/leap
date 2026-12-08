@@ -113,37 +113,6 @@ impl<T> Obj<T> {
     pub(crate) fn unshared_obj(self) -> Obj<T> {
         self.unshared()
     }
-    /// Replace object field `i` of an exclusive constructor by `v`, giving back the old value.
-    #[inline(always)]
-    pub(crate) fn replace_field(&mut self, i: usize, v: Obj) -> Obj {
-        self.replace(i, v)
-    }
-    /// Run `f` on object field `i` of an exclusive constructor and store what it gives.
-    #[inline(always)]
-    pub(crate) fn update_field(&mut self, i: usize, f: impl FnOnce(Obj) -> Obj) {
-        self.update(i, f)
-    }
-    /// Run `f` on object field `i` of an exclusive constructor and store the value it gives. On its error the field
-    /// holds a boxed 0, which only a caller that drops the whole value may allow.
-    #[inline(always)]
-    pub(crate) fn try_update_field<E>(&mut self, i: usize, f: impl FnOnce(Obj) -> Result<Obj, E>) -> Result<(), E> {
-        self.try_update(i, f)
-    }
-    /// Replace object field `i` of an exclusive constructor, releasing the old value.
-    #[inline(always)]
-    pub(crate) fn set_field(&mut self, i: usize, v: Obj) {
-        self.set(i, v)
-    }
-    /// Write `USize` word `i` of an exclusive constructor.
-    #[inline(always)]
-    pub(crate) fn set_usize_at(&mut self, i: usize, v: usize) {
-        self.set_usize_field(i, v)
-    }
-    /// Write the scalar at byte `off` past the first `n` words of an exclusive constructor.
-    #[inline(always)]
-    pub(crate) fn set_scalar_at<S: Copy>(&mut self, n: usize, off: usize, v: S) {
-        self.set_scalar_field(n, off, v)
-    }
 }
 
 impl<T> Obj<Array<T>> {
