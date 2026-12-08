@@ -272,3 +272,5 @@ String.ofList as StringOfList
 Lean.Name.beq as NameBeq
 Lean.Json.compress as JsonCompress
 Leap.realizeValueIsolated as LeapRealizeValueIsolated
+Lean.Meta.LibrarySearch.libSearchFindDecls as LibrarySearchFindDecls
+Lean.Meta.LibrarySearch.getStarLemmas as LibrarySearchGetStarLemmas
