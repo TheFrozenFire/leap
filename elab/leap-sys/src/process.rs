@@ -21,62 +21,36 @@ pub struct Spawned {
     pub ours: [Option<i32>; 3],
 }
 
-/// A pipe whose ends close on `exec`.
-fn pipe() -> Result<[i32; 2], i32> {
-    let mut fds = [0i32; 2];
-    // SAFETY: `pipe2` writes the two descriptors into an array of two.
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } == -1 { Err(errno()) } else { Ok(fds) }
-}
-
-fn close_fd(fd: i32) {
-    // SAFETY: descriptor owned by this module and closed once.
-    unsafe { libc::close(fd); }
-}
-
-/// Close both ends of the pipes `pipes` made.
-fn close_pipes(pipes: &[Option<[i32; 2]>; 3]) {
-    for p in pipes.iter().flatten() {
-        close_fd(p[0]);
-        close_fd(p[1]);
-    }
-}
-
 /// Start program `argv[0]` with arguments `argv` and environment `env`, executing the first of `candidates` (its
 /// resolutions on the search path) that runs, in directory `cwd`, leading a session of its own with `setsid`, with its
 /// standard streams set up as `stdio` says: the child, or `errno`.
 pub fn spawn(argv: &[CString], env: &[CString], candidates: &[CString], cwd: Option<&CStr>, setsid: bool, stdio: [Stdio; 3]) -> Result<Spawned, i32> {
+    use std::os::fd::{AsRawFd, IntoRawFd};
     let mut argv_p: Vec<*const libc::c_char> = argv.iter().map(|a| a.as_ptr()).collect();
     argv_p.push(std::ptr::null());
     let mut env_p: Vec<*const libc::c_char> = env.iter().map(|e| e.as_ptr()).collect();
     env_p.push(std::ptr::null());
-    let mut pipes: [Option<[i32; 2]>; 3] = [None; 3];
+    let mut pipes: [Option<(std::io::PipeReader, std::io::PipeWriter)>; 3] = [None, None, None];
+    let mut raw_pipes: [Option<[i32; 2]>; 3] = [None; 3];
     for (i, m) in stdio.iter().enumerate() {
         if *m == Stdio::Piped {
-            match pipe() {
-                Ok(p) => pipes[i] = Some(p),
-                Err(e) => {
-                    close_pipes(&pipes);
-                    return Err(e);
-                }
-            }
+            let (rx, tx) = std::io::pipe().map_err(|e| e.raw_os_error().unwrap_or(libc::EMFILE))?;
+            raw_pipes[i] = Some([rx.as_raw_fd(), tx.as_raw_fd()]);
+            pipes[i] = Some((rx, tx));
         }
     }
     // SAFETY: the child calls only async-signal-safe functions, on C strings and descriptors made before the fork.
     let pid = unsafe { libc::fork() };
     if pid == 0 {
-        child(&argv[0], &argv_p, &env_p, candidates, cwd, setsid, stdio, &pipes)
+        child(&argv[0], &argv_p, &env_p, candidates, cwd, setsid, stdio, &raw_pipes)
     }
     if pid == -1 {
-        let e = errno();
-        close_pipes(&pipes);
-        return Err(e);
+        return Err(errno());
     }
     let mut ours = [None; 3];
-    for (fd, p) in pipes.iter().enumerate() {
-        if let Some(p) = p {
-            let (theirs, mine) = if fd == 0 { (p[0], p[1]) } else { (p[1], p[0]) };
-            close_fd(theirs);
-            ours[fd] = Some(mine);
+    for (fd, p) in pipes.into_iter().enumerate() {
+        if let Some((rx, tx)) = p {
+            ours[fd] = Some(if fd == 0 { drop(rx); tx.into_raw_fd() } else { drop(tx); rx.into_raw_fd() });
         }
     }
     Ok(Spawned { pid, ours })
@@ -163,27 +137,53 @@ pub fn set_pdeathsig_kill(parent: libc::pid_t) -> bool {
     }
 }
 
-/// Configure `cmd` so Linux sends `SIGKILL` to the spawned child if the calling parent exits.
-pub fn die_with_parent_cmd(cmd: &mut std::process::Command) {
-    #[cfg(target_os = "linux")]
+fn configure_child_cmd(cmd: &mut std::process::Command, new_pgrp: bool) {
+    #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         let parent = std::process::id() as libc::pid_t;
-        // SAFETY: the hook runs only async-signal-safe `prctl`, `getppid`, and `_exit`.
+        // SAFETY: the hook runs only async-signal-safe `setpgid`, `prctl`, `getppid`, and `_exit`.
         unsafe {
             cmd.pre_exec(move || {
-                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                if new_pgrp && libc::setpgid(0, 0) != 0 {
                     return Err(std::io::Error::last_os_error());
                 }
-                if libc::getppid() != parent {
-                    libc::_exit(1);
+                #[cfg(target_os = "linux")]
+                {
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    if libc::getppid() != parent {
+                        libc::_exit(1);
+                    }
                 }
+                #[cfg(not(target_os = "linux"))]
+                let _ = parent;
                 Ok(())
             });
         }
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = cmd;
+    #[cfg(not(unix))]
+    let _ = (cmd, new_pgrp);
+}
+
+/// Configure `cmd` so Linux sends `SIGKILL` to the spawned child if the calling parent exits.
+pub fn die_with_parent_cmd(cmd: &mut std::process::Command) {
+    configure_child_cmd(cmd, false);
+}
+
+/// Configure `cmd` to lead its own process group and die with `SIGKILL` if the calling parent exits.
+pub fn managed_child_cmd(cmd: &mut std::process::Command) {
+    configure_child_cmd(cmd, true);
+}
+
+/// Poll `fd` for readability up to `timeout_ms` milliseconds (-1 waits forever); returns `Ok(true)` if ready,
+/// `Ok(false)` on timeout, or `Err(io::Error)` on failure (including `EINTR`).
+pub fn poll_read(fd: i32, timeout_ms: i32) -> std::io::Result<bool> {
+    let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+    // SAFETY: `poll` reads and updates the single `pollfd` on the stack.
+    let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+    if rc < 0 { Err(std::io::Error::last_os_error()) } else { Ok(rc > 0) }
 }
 
 /// `SIGKILL` to process `pid`, or to the process group it leads with `group`: `errno` when that fails.

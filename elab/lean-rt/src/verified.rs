@@ -10,7 +10,7 @@
 //!
 //! Well-formed is not well-typed: whether an object is the Lean value its reader takes it for rests on the trace, that
 //! stock Lean of this toolchain wrote these bytes.
-use crate::obj::{ARRAY, MAX_CTOR_TAG, MPZ, O, SCALAR_ARRAY, STRING, THUNK};
+use crate::obj::{ARRAY, MAX_CTOR_TAG, MPZ, Ref, SCALAR_ARRAY, STRING, THUNK};
 use std::path::Path;
 
 /// A header's size, then the root's word.
@@ -265,10 +265,8 @@ pub enum Ctor {
 impl Ctor {
     /// The value `o` of a verified image, as a constructor's.
     #[inline(always)]
-    pub fn of(o: O) -> Ctor {
-        if crate::obj::is_scalar(o) { return Ctor::Scalar(crate::obj::unbx(o)); }
-        // SAFETY: a verified image's pointers are to whole objects of it.
-        let h = unsafe { &*o };
+    pub fn of(o: Ref<'_>) -> Ctor {
+        let Some(h) = o.header() else { return Ctor::Scalar(o.unbox()); };
         if h.tag <= MAX_CTOR_TAG { Ctor::Heap { tag: h.tag, objs: h.other as usize, size: h.cs_sz as usize } } else { Ctor::Other(h.tag) }
     }
 }
@@ -287,49 +285,47 @@ impl std::fmt::Display for Ctor {
 /// their layouts, and Lean core's containers): each constructor's tag, fields and size, so that reading one through its
 /// view stays within it. The check of a value queues its object fields' ([`Shapes`]).
 pub trait Shape {
-    fn shape(o: O, todo: &mut Shapes) -> Result<(), String>;
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String>;
 }
 
 /// The values still to check, each with its type's check, and those checked (a value shared by several holders, at
 /// one type, is checked once). `None` when checking the outermost object alone ([`Shapes::outermost`]): 8 bytes, no
 /// stack work or drop glue.
 #[derive(Default)]
-pub struct Shapes {
-    inner: Option<Box<ShapesInner>>,
+pub struct Shapes<'a> {
+    inner: Option<Box<ShapesInner<'a>>>,
 }
 
 #[derive(Default)]
-struct ShapesInner {
-    todo: Vec<(O, fn(O, &mut Shapes) -> Result<(), String>)>,
+struct ShapesInner<'a> {
+    todo: Vec<(Ref<'a>, fn(Ref<'a>, &mut Shapes<'a>) -> Result<(), String>)>,
     seen: rustc_hash::FxHashSet<(usize, usize)>,
 }
 
-impl Shapes {
+impl<'a> Shapes<'a> {
     /// Queue object field `i` of the checked constructor `o` for a check as a `T`.
     #[inline(always)]
-    pub fn push<T: Shape>(&mut self, o: O, i: usize) {
+    pub fn push<T: Shape>(&mut self, o: Ref<'a>, i: usize) {
         if self.inner.is_none() { return; }
-        // SAFETY: `o` is a constructor checked to hold more than `i` object fields.
-        let f = unsafe { crate::obj::Ref::from_word(o as u64) }.field(i);
-        self.queue::<T>(std::ptr::with_exposed_provenance_mut(f.addr()));
+        self.queue::<T>(o.field(i));
     }
 
     #[cold]
-    fn queue<T: Shape>(&mut self, f: O) {
+    fn queue<T: Shape>(&mut self, f: Ref<'a>) {
         let Some(inner) = self.inner.as_deref_mut() else { return; };
-        let check = T::shape as fn(O, &mut Shapes) -> Result<(), String>;
-        if inner.seen.insert((f as usize, check as usize)) { inner.todo.push((f, check)); }
+        let check = T::shape as fn(Ref<'a>, &mut Shapes<'a>) -> Result<(), String>;
+        if inner.seen.insert((f.addr(), check as usize)) { inner.todo.push((f, check)); }
     }
 
     /// Check that the value `o` is a `T` in its outermost object, what it holds unchecked.
     #[inline(always)]
-    pub(crate) fn outermost<T: Shape>(o: O) -> Result<(), String> {
+    pub(crate) fn outermost<T: Shape>(o: Ref<'a>) -> Result<(), String> {
         T::shape(o, &mut Shapes { inner: None })
     }
 
     /// Check that the value `o` of a verified image is a `T`, and so are the values it holds, as far as their types are
     /// known.
-    pub(crate) fn check<T: Shape>(o: O) -> Result<(), String> {
+    pub(crate) fn check<T: Shape>(o: Ref<'a>) -> Result<(), String> {
         let mut shapes = Shapes { inner: Some(Box::default()) };
         shapes.queue::<T>(o);
         while let Some((o, check)) = shapes.inner.as_deref_mut().and_then(|i| i.todo.pop()) {
@@ -348,17 +344,16 @@ pub(crate) fn bad_shape(expected: &'static str, c: Ctor) -> String {
 /// A value of a type the views do not know: not checked, and not read through a view.
 impl Shape for crate::obj::Any {
     #[inline(always)]
-    fn shape(_: O, _: &mut Shapes) -> Result<(), String> { Ok(()) }
+    fn shape<'a>(_: Ref<'a>, _: &mut Shapes<'a>) -> Result<(), String> { Ok(()) }
 }
 
 impl<T: Shape> Shape for crate::view::Array<T> {
     #[inline]
-    fn shape(o: O, todo: &mut Shapes) -> Result<(), String> {
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
         if !matches!(Ctor::of(o), Ctor::Other(ARRAY)) { return Err(bad_shape("an array", Ctor::of(o))); }
         if todo.inner.is_none() { return Ok(()); }
-        // SAFETY: `o` is a verified array whose elements are live.
-        for e in unsafe { crate::obj::Ref::from_word(o as u64) }.children() {
-            todo.queue::<T>(std::ptr::with_exposed_provenance_mut(e.addr()));
+        for e in o.children() {
+            todo.queue::<T>(e);
         }
         Ok(())
     }
@@ -366,7 +361,7 @@ impl<T: Shape> Shape for crate::view::Array<T> {
 
 impl<T: Shape> Shape for crate::view::List<T> {
     #[inline]
-    fn shape(o: O, todo: &mut Shapes) -> Result<(), String> {
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
         match Ctor::of(o) {
             Ctor::Scalar(0) => Ok(()),
             Ctor::Heap { tag: 1, objs: 2, size } if size >= 24 => {
@@ -381,7 +376,7 @@ impl<T: Shape> Shape for crate::view::List<T> {
 
 impl<T: Shape> Shape for crate::view::Opt<T> {
     #[inline]
-    fn shape(o: O, todo: &mut Shapes) -> Result<(), String> {
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
         match Ctor::of(o) {
             Ctor::Scalar(0) => Ok(()),
             Ctor::Heap { tag: 1, objs: 1, size } if size >= 16 => { todo.push::<T>(o, 0); Ok(()) }
@@ -392,7 +387,7 @@ impl<T: Shape> Shape for crate::view::Opt<T> {
 
 impl<A: Shape, B: Shape> Shape for crate::view::Prod<A, B> {
     #[inline]
-    fn shape(o: O, todo: &mut Shapes) -> Result<(), String> {
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
         match Ctor::of(o) {
             Ctor::Heap { tag: 0, objs: 2, size } if size >= 24 => { todo.push::<A>(o, 0); todo.push::<B>(o, 1); Ok(()) }
             c => Err(bad_shape("a pair", c)),
@@ -402,7 +397,7 @@ impl<A: Shape, B: Shape> Shape for crate::view::Prod<A, B> {
 
 impl Shape for crate::view::Nat {
     #[inline]
-    fn shape(o: O, _: &mut Shapes) -> Result<(), String> {
+    fn shape<'a>(o: Ref<'a>, _: &mut Shapes<'a>) -> Result<(), String> {
         match Ctor::of(o) {
             Ctor::Scalar(_) | Ctor::Other(MPZ) => Ok(()),
             c => Err(bad_shape("a natural number", c)),
@@ -412,7 +407,7 @@ impl Shape for crate::view::Nat {
 
 impl Shape for crate::view::Str {
     #[inline]
-    fn shape(o: O, _: &mut Shapes) -> Result<(), String> {
+    fn shape<'a>(o: Ref<'a>, _: &mut Shapes<'a>) -> Result<(), String> {
         match Ctor::of(o) {
             Ctor::Other(STRING) => Ok(()),
             c => Err(bad_shape("a string", c)),
@@ -422,7 +417,7 @@ impl Shape for crate::view::Str {
 
 impl Shape for crate::view::Bool {
     #[inline]
-    fn shape(o: O, _: &mut Shapes) -> Result<(), String> {
+    fn shape<'a>(o: Ref<'a>, _: &mut Shapes<'a>) -> Result<(), String> {
         match Ctor::of(o) {
             Ctor::Scalar(0 | 1) => Ok(()),
             c => Err(bad_shape("a Bool", c)),
@@ -433,7 +428,7 @@ impl Shape for crate::view::Bool {
 /// An image holds no mutable cell.
 impl<T> Shape for crate::view::StRef<T> {
     #[inline]
-    fn shape(o: O, _: &mut Shapes) -> Result<(), String> { Err(bad_shape("a reference", Ctor::of(o))) }
+    fn shape<'a>(o: Ref<'a>, _: &mut Shapes<'a>) -> Result<(), String> { Err(bad_shape("a reference", Ctor::of(o))) }
 }
 
 #[cfg(test)]

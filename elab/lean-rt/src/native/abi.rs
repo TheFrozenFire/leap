@@ -562,8 +562,11 @@ pub(super) unsafe extern "C" fn n_apply<H: Host>(ctx: *mut NativeCtx, c: Obj, ar
 
 pub(super) unsafe extern "C" fn n_constant<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name: *const u8) -> u64 {
     // SAFETY: native code's context, a slot of its module's table and the slot's callee name.
-    let rt = unsafe { rt::<H>(ctx) };
-    let f = unsafe { slot_fun(rt, slot, name) };
+    let (rt, f) = unsafe {
+        let rt = rt::<H>(ctx);
+        let f = slot_fun(rt, slot, name);
+        (rt, f)
+    };
     let r = rt.call(f, &[]);
     if let Ok(v) = r && rt.is_constant(f) {
         rt.cache_constant(slot as usize, v);
@@ -573,16 +576,23 @@ pub(super) unsafe extern "C" fn n_constant<H: Host>(ctx: *mut NativeCtx, slot: *
 
 pub(super) unsafe extern "C" fn n_pap<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name: *const u8, args: *const Obj, n: u64) -> u64 {
     // SAFETY: as `n_constant`; and the `n` owned arguments, which the closure takes over.
-    let (rt, a) = unsafe { (rt::<H>(ctx), std::slice::from_raw_parts(args as *const u64, n as usize)) };
-    let f = unsafe { slot_fun(rt, slot, name) };
+    let (rt, a, f) = unsafe {
+        let rt = rt::<H>(ctx);
+        let a = std::slice::from_raw_parts(args as *const u64, n as usize);
+        let f = slot_fun(rt, slot, name);
+        (rt, a, f)
+    };
     let r = rt.partial_application(f, a);
     ok(rt, r)
 }
 
 pub(super) unsafe extern "C" fn n_first<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name: *const u8) -> u64 {
     // SAFETY: as `n_constant`.
-    let rt = unsafe { rt::<H>(ctx) };
-    let f = unsafe { slot_fun(rt, slot, name) };
+    let (rt, f) = unsafe {
+        let rt = rt::<H>(ctx);
+        let f = slot_fun(rt, slot, name);
+        (rt, f)
+    };
     let fun = &rt.fns[f as usize];
     if matches!(fun.kind, Kind::Prim(..)) {
         if fun.head.as_ref().is_some_and(|h| h.ext.is_some()) {

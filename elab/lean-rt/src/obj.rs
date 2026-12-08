@@ -141,9 +141,13 @@ pub fn watch(o: O, what: &str) {
     {
         let w = WATCH.load(std::sync::atomic::Ordering::Relaxed);
         if w != 0 && o as usize == w {
-            let rc = if is_scalar(o) { 0 } else { unsafe { (*o).rc.load(Ordering::Relaxed) } };
+            let (rc, tag) = if is_scalar(o) { (0, 0) } else {
+                // SAFETY: `watch` inspects a live watched heap object under `rc-check`.
+                let h = unsafe { &*o };
+                (h.rc.load(Ordering::Relaxed), h.tag)
+            };
             let fr = crate::segv::frames();
-            eprintln!("[watch] {what} rc {rc} tag {} in {fr}", unsafe { (*o).tag });
+            eprintln!("[watch] {what} rc {rc} tag {tag} in {fr}");
         }
     }
     #[cfg(not(feature = "rc-check"))]
@@ -1925,13 +1929,13 @@ impl<'a, T> Ref<'a, T> {
     /// The value as a `U`, checked to be one in its outermost object: what it holds keeps its types unchecked.
     #[inline(always)]
     pub fn downcast<U: crate::verified::Shape>(self) -> Result<Ref<'a, U>, String> {
-        crate::verified::Shapes::outermost::<U>(self.0)?;
+        crate::verified::Shapes::outermost::<U>(self.erase())?;
         Ok(Ref(self.0, std::marker::PhantomData))
     }
     /// The value as a `U`, checked to be one with all it holds, as far as their types are known: for values leap did
     /// not make (images it did not write).
     pub fn check_shape<U: crate::verified::Shape>(self) -> Result<Ref<'a, U>, String> {
-        crate::verified::Shapes::check::<U>(self.0)?;
+        crate::verified::Shapes::check::<U>(self.erase())?;
         Ok(Ref(self.0, std::marker::PhantomData))
     }
     /// The raw header tag of a heap object, `None` for a scalar.

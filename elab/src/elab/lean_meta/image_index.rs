@@ -1,4 +1,5 @@
 //! The locations of each extension's exported arrays in the immutable dependency images.
+#![forbid(unsafe_code)]
 use lean_rt::images::{ImageEntries, Images};
 use lean_rt::obj::Persistent;
 use lean_rt::region::Region;
@@ -211,25 +212,16 @@ fn find_best_prefix(search_dirs: &[PathBuf], fps: &[([u8; 32], [u8; 32], [u8; 32
     best
 }
 
-fn advise_range(begin: usize, size: usize, advice: libc::c_int) {
-    if size > 0 {
-        // SAFETY: `(begin, size)` is a valid immutable `MAP_PRIVATE` file mapping with no pointer fixups (`begin == base`).
-        unsafe { libc::madvise(begin as *mut libc::c_void, size, advice); }
-    }
-}
-
 /// Release clean file-backed pages of an un-displaced region back to the OS (`MADV_DONTNEED`).
 /// A displaced region (`begin != base`) holds relocated pointers in private anon pages and must not be dropped.
 fn release_region(r: &Region) {
-    if r.begin == r.base {
-        advise_range(r.begin, r.size, libc::MADV_DONTNEED);
-    }
+    r.release_pages();
 }
 
-/// Issue parallel `MADV_WILLNEED` across un-displaced mapped ranges so cold disk scans run with I/O concurrency.
-fn prefetch_ranges(ranges: &[(usize, usize)]) {
-    if ranges.len() >= 16 {
-        crate::build::par::map(ranges, |&(begin, size)| advise_range(begin, size, libc::MADV_WILLNEED));
+/// Issue parallel `MADV_WILLNEED` across un-displaced mapped regions so cold disk scans run with I/O concurrency.
+fn prefetch_regions(regions: &[Region]) {
+    if regions.len() >= 16 {
+        crate::build::par::map(regions, Region::prefetch);
     }
 }
 
@@ -260,10 +252,10 @@ pub(super) fn release_ir_pages(images: &Images) {
     }
 }
 
-/// Release clean un-displaced immutable mapped ranges (`(begin, size)`) back to the OS (`MADV_DONTNEED`).
-pub(super) fn release_ranges(ranges: &[(usize, usize)]) {
-    for &(begin, size) in ranges {
-        advise_range(begin, size, libc::MADV_DONTNEED);
+/// Release clean un-displaced immutable mapped regions back to the OS (`MADV_DONTNEED`).
+pub(super) fn release_regions(regions: &[Region]) {
+    for r in regions {
+        r.release_pages();
     }
 }
 
@@ -418,16 +410,16 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
     }
     // If `ir-functions.bin` is not yet cached, prefetch un-displaced `Section::Ir` mappings in parallel before `load_rt`.
     if !dir.join("ir-functions.bin").is_file() {
-        let ir_ranges: Vec<(usize, usize)> = images
+        let ir_regions: Vec<Region> = images
             .modules()
             .iter()
             .skip(prefix_len)
             .filter(|m| m.ir.begin == m.ir.base && m.ir.size > 0)
-            .map(|m| (m.ir.begin, m.ir.size))
+            .map(|m| m.ir)
             .collect();
-        let total_ir: usize = ir_ranges.iter().map(|&(_, s)| s).sum();
+        let total_ir: usize = ir_regions.iter().map(|r| r.size).sum();
         if total_ir <= 512 << 20 {
-            prefetch_ranges(&ir_ranges);
+            prefetch_regions(&ir_regions);
         }
     }
     if let (Some(indices), Some(ir_indices)) = (resolve_directory(&directory, &regions), resolve_ir_directory(&ir_directory, &ir_regions)) {

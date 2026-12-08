@@ -84,6 +84,9 @@ pub(crate) fn ensure(
     if let Some(src) = src_search_override {
         cmd.env("LEAN_SRC_PATH", src);
     }
+    if crate::cli::is_verbose() {
+        cmd.env("LEAP_VERBOSE", "1");
+    }
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("start the language server's template: {e}"))?;

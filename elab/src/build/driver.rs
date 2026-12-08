@@ -1101,7 +1101,7 @@ fn compare_ir(
 
 fn startup_phase(name: &str, start: &mut u64) {
     if std::env::var_os("LEAP_LOG_STARTUP").is_some()
-        || std::env::var_os("LEAP_VERBOSE").is_some()
+        || crate::cli::is_verbose()
     {
         let end = crate::instr::raw();
         let (anon, file) = resident();
@@ -1120,9 +1120,8 @@ fn resident() -> (u64, u64) {
 }
 
 fn monotonic_now() -> libc::timespec {
-    let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
-    clock
+    let ns = leap_sys::uv::hrtime();
+    libc::timespec { tv_sec: (ns / 1_000_000_000) as libc::time_t, tv_nsec: (ns % 1_000_000_000) as libc::c_long }
 }
 
 /// Module boundaries on perf's monotonic clock, for instruction samples attributed to individual modules.
@@ -3211,10 +3210,8 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
             // spawned by the running program writes diagnostics to the build log, never into `M.run`.
             use std::os::fd::AsFd;
             let build_stderr = std::io::stderr().as_fd().try_clone_to_owned().ok();
-            unsafe {
-                libc::dup2(output.as_raw_fd(), 1);
-                libc::dup2(output.as_raw_fd(), 2);
-            }
+            let _ = leap_sys::process::dup2(output.as_raw_fd(), 1);
+            let _ = leap_sys::process::dup2(output.as_raw_fd(), 2);
             if let Some(fd) = build_stderr {
                 crate::kernel::worker::set_worker_stderr(fd);
             }

@@ -127,12 +127,15 @@ impl<T> Obj<Array<T>> {
     pub fn replace(&mut self, i: usize, v: Obj<T>) -> Obj<T> {
         std::mem::replace(&mut self.make_mut()[i], v)
     }
+    fn take_slot(slot: &mut Obj<T>) -> Obj<T> {
+        // SAFETY: scalar 0 holds the slot unread transiently; caller restores or drops the array whole.
+        std::mem::replace(slot, unsafe { Obj::scalar(0).cast() })
+    }
     /// Run `f` on element `i` of the array, made exclusive, and store what it gives.
     #[inline]
     pub fn update(&mut self, i: usize, f: impl FnOnce(Obj<T>) -> Obj<T>) {
         let slot = &mut self.make_mut()[i];
-        // SAFETY: scalar 0 holds the slot unread while `f` runs; unwinding aborts so no hole escapes.
-        let old = std::mem::replace(slot, unsafe { Obj::scalar(0).cast() });
+        let old = Self::take_slot(slot);
         let guard = crate::obj::AbortOnUnwind;
         let new = f(old);
         std::mem::forget(guard);
@@ -143,8 +146,7 @@ impl<T> Obj<Array<T>> {
     #[inline]
     pub fn try_update<E>(mut self, i: usize, f: impl FnOnce(Obj<T>) -> Result<Obj<T>, E>) -> Result<Self, E> {
         let slot = &mut self.make_mut()[i];
-        // SAFETY: scalar 0 holds the slot unread while `f` runs; on `Err`, `self` is dropped whole.
-        let old = std::mem::replace(slot, unsafe { Obj::scalar(0).cast() });
+        let old = Self::take_slot(slot);
         let new = f(old)?;
         drop(std::mem::replace(&mut self.make_mut()[i], new));
         Ok(self)
@@ -161,30 +163,13 @@ impl<'a, T: 'a> Ref<'a, Array<T>> {
     pub fn as_slice(self) -> &'a [Ref<'a, T>] {
         self.array_slice()
     }
-}
-
-impl<'a, T> Ref<'a, Array<T>> {
-    #[inline(always)]
-    pub fn len(self) -> usize {
-        self.erase().array_size()
-    }
-    #[inline(always)]
-    pub fn is_empty(self) -> bool {
-        self.len() == 0
-    }
     /// Element `i`, when the array has it.
     #[inline(always)]
     pub fn get(self, i: usize) -> Option<Ref<'a, T>> {
-        (i < self.len()).then(|| self.at(i))
+        self.array_slice().get(i).copied()
     }
     pub fn iter(self) -> impl DoubleEndedIterator<Item = Ref<'a, T>> + ExactSizeIterator {
-        (0..self.len()).map(move |i| self.at(i))
-    }
-    /// Element `i`, which the array has.
-    #[inline(always)]
-    fn at(self, i: usize) -> Ref<'a, T> {
-        // SAFETY: an in-bounds element of the typed array, a `T` it holds while borrowed.
-        unsafe { self.erase().array_get(i).cast() }
+        self.array_slice().iter().copied()
     }
     /// `Array.binSearchAux`: an element between `lo` and `hi` (inclusive, `hi` below the size) that `compare` finds
     /// equal, halving the range by `compare`'s order.
@@ -205,6 +190,17 @@ impl<'a, T> Ref<'a, Array<T>> {
                 std::cmp::Ordering::Equal => return Some(entry),
             }
         }
+    }
+}
+
+impl<'a, T> Ref<'a, Array<T>> {
+    #[inline(always)]
+    pub fn len(self) -> usize {
+        self.erase().array_size()
+    }
+    #[inline(always)]
+    pub fn is_empty(self) -> bool {
+        self.len() == 0
     }
 }
 
