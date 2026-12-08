@@ -734,17 +734,12 @@ pub struct Exprs {
     properties: Slab<u32>,
     local: LocalTable,
     local_hashes: Vec<u32>,
-    /// Generation-tagged 2-way set-associative cache for `App(f, a)` interning: `[[f|(a<<32), res|(gen<<32)]; 2]`.
-    /// MRU in way 0, LRU in way 1; both ways sit in one 32-byte half-cache-line with single-u64 key compare.
-    app_front: Box<[[[u64; 2]; 2]]>,
+    /// Generation-tagged 2-way set-associative cache for `App(f, a)` interning: `[[f, a, result, gen]; 2]`.
+    /// MRU in way 0, LRU in way 1; both ways sit in one 32-byte half-cache-line with zero `StoredNode` reads on hit.
+    app_front: Box<[[[u32; 4]; 2]]>,
     app_front_shift: u32,
     app_front_misses: usize,
     app_front_gen: u32,
-    /// Direct L1 caches for small `BVar`, `FVar`, and `MVar` leaves (0 = empty, else `expr.0 + 1`),
-    /// cleared on checkpoint/rewind to preserve persisted-first-use accounting.
-    bvar_cache: [u32; 128],
-    fvar_cache: Vec<u32>,
-    mvar_cache: Vec<u32>,
     /// The index of the persisted terms: all of them, or in a lane those it persisted itself (`zygote_index`).
     pindex: std::cell::RefCell<PersistedIndex>,
     /// In a lane, the index of the terms the zygote had persisted when it forked the lane: read, never written, so
@@ -815,13 +810,10 @@ impl Exprs {
             properties: Slab::new(persistent_capacity),
             local: LocalTable::new(),
             local_hashes: Vec::new(),
-            app_front: vec![[[0; 2]; 2]; 1 << (CACHE_MIN_BITS - 1)].into_boxed_slice(),
+            app_front: vec![[[0; 4]; 2]; 1 << (CACHE_MIN_BITS - 1)].into_boxed_slice(),
             app_front_shift: 32 - (CACHE_MIN_BITS - 1),
             app_front_misses: 0,
             app_front_gen: 1,
-            bvar_cache: [0; 128],
-            fvar_cache: Vec::new(),
-            mvar_cache: Vec::new(),
             pindex: std::cell::RefCell::new(PersistedIndex::new(0)),
             zygote_index: None,
             front: vec![[0; 2]; 1 << CACHE_MIN_BITS].into_boxed_slice(),
@@ -1182,15 +1174,8 @@ impl Exprs {
         self.app_front_misses = 0;
         self.app_front_gen = self.app_front_gen.wrapping_add(1);
         if self.app_front_gen == 0 {
-            self.app_front.fill([[0; 2]; 2]);
+            self.app_front.fill([[0; 4]; 2]);
             self.app_front_gen = 1;
-        }
-        self.bvar_cache = [0; 128];
-        if !self.fvar_cache.is_empty() {
-            if self.fvar_cache.capacity() > 4096 { self.fvar_cache = Vec::new(); } else { self.fvar_cache.clear(); }
-        }
-        if !self.mvar_cache.is_empty() {
-            if self.mvar_cache.capacity() > 4096 { self.mvar_cache = Vec::new(); } else { self.mvar_cache.clear(); }
         }
     }
 
@@ -1198,26 +1183,25 @@ impl Exprs {
     fn grow_app_front(&mut self) {
         const APP_FRONT_MAX_BUCKET_BITS: u32 = 15;
         let bits = (32 - self.app_front_shift + 2).min(APP_FRONT_MAX_BUCKET_BITS);
-        self.app_front = vec![[[0; 2]; 2]; 1 << bits].into_boxed_slice();
+        self.app_front = vec![[[0; 4]; 2]; 1 << bits].into_boxed_slice();
         self.app_front_shift = 32 - bits;
         self.app_front_misses = 0;
         self.app_front_gen = 1;
     }
 
     /// Fast path for `E::App(f, a)` interning: computes `hash_app` once in registers and checks an inline
-    /// 2-way set-associative `[f|(a<<32), res|(gen<<32)]` cache with zero `StoredNode` slab reads on hit.
+    /// 2-way set-associative `[f, a, result, gen]` cache with zero `StoredNode` slab reads on hit.
     #[inline]
     fn intern_app_fast(&mut self, lv: &LevelStore, f: Expr, a: Expr) -> Expr {
         let h = hash_app(f.0, a.0);
-        let key = u64::from(f.0) | (u64::from(a.0) << 32);
         let slot = (h >> self.app_front_shift) as usize;
         let [w0, w1] = self.app_front[slot];
         let g = self.app_front_gen;
-        if w0[0] == key && (w0[1] >> 32) as u32 == g {
-            return Expr(w0[1] as u32);
+        if w0[3] == g && w0[0] == f.0 && w0[1] == a.0 {
+            return Expr(w0[2]);
         }
-        if w1[0] == key && (w1[1] >> 32) as u32 == g {
-            return Expr(w1[1] as u32);
+        if w1[3] == g && w1[0] == f.0 && w1[1] == a.0 {
+            return Expr(w1[2]);
         }
         let e = self.intern_slow(lv, Node { tag: T_APP, a: f.0, b: a.0, c: 0, d: 0 }, h);
         self.app_front_misses += 1;
@@ -1227,7 +1211,7 @@ impl Exprs {
         let slot = (h >> self.app_front_shift) as usize;
         let b = &mut self.app_front[slot];
         b[1] = b[0];
-        b[0] = [key, u64::from(e.0) | (u64::from(self.app_front_gen) << 32)];
+        b[0] = [f.0, a.0, e.0, self.app_front_gen];
         e
     }
 
@@ -1267,42 +1251,8 @@ impl Exprs {
     #[inline(always)]
     pub fn intern(&mut self, lv: &LevelStore, n: Node) -> Expr {
         crate::units::unit(crate::units::Path::Store);
-        match n.tag {
-            T_APP => return self.intern_app_fast(lv, Expr(n.a), Expr(n.b)),
-            T_BVAR if (n.a as usize) < 128 => {
-                let v = self.bvar_cache[n.a as usize];
-                if v != 0 {
-                    return Expr(v - 1);
-                }
-                let e = self.intern_regs(lv, u64::from(T_BVAR) | (u64::from(n.a) << 32), 0, 0);
-                self.bvar_cache[n.a as usize] = e.0 + 1;
-                return e;
-            }
-            T_FVAR if (n.a as usize) < 65536 => {
-                let idx = n.a as usize;
-                if let Some(&v) = self.fvar_cache.get(idx) && v != 0 {
-                    return Expr(v - 1);
-                }
-                let e = self.intern_regs(lv, u64::from(T_FVAR) | (u64::from(n.a) << 32), 0, 0);
-                if idx >= self.fvar_cache.len() {
-                    self.fvar_cache.resize(idx + 1, 0);
-                }
-                self.fvar_cache[idx] = e.0 + 1;
-                return e;
-            }
-            T_MVAR if (n.a as usize) < 65536 => {
-                let idx = n.a as usize;
-                if let Some(&v) = self.mvar_cache.get(idx) && v != 0 {
-                    return Expr(v - 1);
-                }
-                let e = self.intern_regs(lv, u64::from(T_MVAR) | (u64::from(n.a) << 32), 0, 0);
-                if idx >= self.mvar_cache.len() {
-                    self.mvar_cache.resize(idx + 1, 0);
-                }
-                self.mvar_cache[idx] = e.0 + 1;
-                return e;
-            }
-            _ => {}
+        if n.tag == T_APP {
+            return self.intern_app_fast(lv, Expr(n.a), Expr(n.b));
         }
         self.intern_regs(lv, u64::from(n.tag) | (u64::from(n.a) << 32), u64::from(n.b) | (u64::from(n.c) << 32), n.d)
     }
@@ -1632,12 +1582,9 @@ impl Exprs {
         // A local copy may sit in the front cache: from now on interning finds the persisted one.
         self.front[(h >> self.front_shift) as usize] = [e.0, self.front_gen];
         if n.tag == T_APP {
-            let key = u64::from(n.a) | (u64::from(n.b) << 32);
             let b = &mut self.app_front[(h >> self.app_front_shift) as usize];
-            if b[0][0] == key { b[0][1] = 0; }
-            if b[1][0] == key { b[1][1] = 0; }
-        } else if n.tag == T_BVAR && (n.a as usize) < 128 {
-            self.bvar_cache[n.a as usize] = 0;
+            if b[0][0] == n.a && b[0][1] == n.b { b[0][3] = 0; }
+            if b[1][0] == n.a && b[1][1] == n.b { b[1][3] = 0; }
         }
         Some(e)
     }
@@ -1797,8 +1744,8 @@ impl Exprs {
         self.nodes.truncate(n);
         self.properties.truncate(n);
         self.local_hashes.truncate(n);
-        // Keep the table's size up to 64K slots (256 KiB) across declarations to avoid repeated grow/rebuild cycles.
-        let cap = ((self.nodes.len() + 1) * 4).next_power_of_two().max(1 << 16);
+        // Keep the table's size unless it is far larger than what remains needs.
+        let cap = ((self.nodes.len() + 1) * 4).next_power_of_two().max(1 << 12);
         let cap = if self.local.slots.len() > 4 * cap { cap } else { self.local.slots.len() };
         self.local.rebuild(cap, self.local_hashes.iter().copied());
         self.clear_front();
