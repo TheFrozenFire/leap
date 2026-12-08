@@ -3126,14 +3126,10 @@ fn check_one(
         // The diagnostic owns its syntax. A failed check leaves no store to keep.
         return (t, Store::default(), Err(e.context(&env.names()[job.decl.name as usize])));
     }
-    // An accepted check that left terms above the worker's base, as a retried check could, keeps no store: the store
-    // is kept only at the base's terms.
+    // An accepted check that exceeded the capacity budget or left terms above the worker's base releases its value
+    // allocations so subsequent checks start back at `Store::default().size()` rather than resetting on every job.
     if size > budget.bytes || t.checkpoint() != base {
-        if oversized {
-            store.release_values();
-        } else {
-            store.clear();
-        }
+        store.release_values();
         t.rewind(base);
     }
     (t, store, Ok(()))
@@ -3682,6 +3678,45 @@ mod tests {
         assert_eq!(store.size(), Store::default().size());
         drop(t);
         input.t.retire(above_base);
+    }
+
+    #[test]
+    fn check_one_over_budget_releases_capacity_so_next_check_keeps_store() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let value = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        let name = input.env.name("id");
+        input.declare(Declaration::Definition {
+            signature: Signature { name, params: vec![], ty: arrow }, value,
+            hints: Hints::Abbrev, safety: Safety::Safe,
+        }).unwrap();
+        input.t.freeze();
+        let job = &input.jobs[0];
+        let (t, lease) = input.t.fork_leased();
+        let base = t.checkpoint();
+        // Measure the store capacity of one check with an ample budget.
+        let mut ample = CheckingBudget { bytes: usize::MAX / 2, large_release: false };
+        let (t, store, r) = check_one(t, &input.env, Store::default(), job, base, &mut ample);
+        r.unwrap();
+        let one_check_size = store.size();
+        assert!(one_check_size > Store::default().size());
+        // Choose a budget between `one_check_size / 2` and `one_check_size` so `size > bytes` and `size <= 2 * bytes`.
+        let mut tight = CheckingBudget { bytes: one_check_size - 1, large_release: false };
+        let (t, store, r) = check_one(t, &input.env, store, job, base, &mut tight);
+        r.unwrap();
+        assert!(!tight.large_release, "between 1x and 2x budget should not set large_release");
+        assert_eq!(store.size(), Store::default().size(), "over-budget reset must drop capacity");
+        // A subsequent check within budget keeps its populated store instead of resetting on every job.
+        let mut room = CheckingBudget { bytes: one_check_size * 2, large_release: false };
+        let (t, store, r) = check_one(t, &input.env, store, job, base, &mut room);
+        r.unwrap();
+        assert!(store.size() > Store::default().size(), "next check within budget must keep its store");
+        drop(t);
+        input.t.retire(lease);
     }
 
     /// Declare identity functions `names` on `Prop`, those marked `false` at

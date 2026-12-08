@@ -89,6 +89,7 @@ impl EnvIndex {
         self.slots.iter().all(|word| *word == 0 || ((word & self.id_mask) as usize) < end)
     }
 
+    #[cfg(test)]
     pub(super) fn clear(&mut self) {
         if self.len > 0 {
             self.slots.fill(0);
@@ -102,7 +103,7 @@ impl EnvIndex {
     }
 
     pub(super) fn size(&self) -> usize {
-        self.len * std::mem::size_of::<u32>()
+        self.slots.capacity() * std::mem::size_of::<u32>()
     }
 }
 
@@ -191,6 +192,7 @@ impl NeuIndex {
         self.slots.iter().all(|word| *word == 0 || ((word & self.id_mask) as usize) < end)
     }
 
+    #[cfg(test)]
     pub(super) fn clear(&mut self) {
         if self.len > 0 {
             self.slots.fill(0);
@@ -204,7 +206,7 @@ impl NeuIndex {
     }
 
     pub(super) fn size(&self) -> usize {
-        self.len * std::mem::size_of::<u32>()
+        self.slots.capacity() * std::mem::size_of::<u32>()
     }
 }
 

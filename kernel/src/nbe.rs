@@ -393,6 +393,8 @@ pub(crate) struct Store {
     /// Variable and value vector payloads owned by the sparse-key caches.
     sparse_bytes: usize,
     lists: Vec<Box<[Level]>>,
+    /// Heap payload bytes owned by `lists` and `list_ids` boxed slices.
+    lists_bytes: usize,
     list1: Table<List>,
     list2: Table<List>,
     list_ids: FxHashMap<Box<[Level]>, List>,
@@ -476,6 +478,7 @@ impl Default for Store {
             complete_envs: Default::default(),
             sparse_bytes: 0,
             lists: Default::default(),
+            lists_bytes: 0,
             list1: Default::default(),
             list2: Default::default(),
             list_ids: Default::default(),
@@ -528,6 +531,7 @@ impl Store {
     /// Start afresh, keeping what is known about constants independently of
     /// any value (relevance signatures and arithmetic authorizations) and the
     /// tables' allocations.
+    #[cfg(test)]
     pub(crate) fn clear(&mut self) {
         let Store {
             u,
@@ -545,6 +549,7 @@ impl Store {
             complete_envs,
             sparse_bytes,
             lists,
+            lists_bytes,
             list1,
             list2,
             list_ids,
@@ -603,6 +608,7 @@ impl Store {
         complete_envs.clear();
         *sparse_bytes = 0;
         lists.clear();
+        *lists_bytes = 0;
         list1.clear();
         list2.clear();
         list_ids.clear();
@@ -750,53 +756,152 @@ impl Store {
         }
     }
 
-    /// The bytes the store's table entries occupy.
     /// Start a local context whose locals are new values.
     pub(crate) fn new_local_context(&mut self) {
         self.context = self.context.checked_add(1).expect("local context overflow");
         self.insts.clear();
     }
 
+    /// The bytes of heap capacity currently allocated across every value and
+    /// cache table of the store (everything released by [`Store::release_values`]).
     pub(crate) fn size(&self) -> usize {
         fn vec<T>(v: &Vec<T>) -> usize {
-            v.len() * std::mem::size_of::<T>()
+            v.capacity() * std::mem::size_of::<T>()
+        }
+        fn map_cap<K, T>(cap: usize) -> usize {
+            let buckets = if cap == 0 {
+                0
+            } else {
+                cap.saturating_add(cap / 7).next_power_of_two()
+            };
+            buckets * (std::mem::size_of::<(K, T)>() + 1)
         }
         fn map<K, T>(m: &FxHashMap<K, T>) -> usize {
-            m.len() * (std::mem::size_of::<(K, T)>() + 1)
+            map_cap::<K, T>(m.capacity())
         }
         fn table<T: Copy + Default>(t: &Table<T>) -> usize {
             t.size()
         }
-        vec(&self.vals)
-            + vec(&self.spines)
-            + vec(&self.spine_args)
-            + vec(&self.envs)
-            + vec(&self.frame_values)
-            + self.frame_ids.size()
-            + map(&self.exact_vars)
-            + map(&self.sparse_envs)
-            + table(&self.sparse_keys)
-            + table(&self.complete_envs)
-            + self.sparse_bytes
-            + self.neus.size()
-            + self.extended.size()
-            + table(&self.eval)
-            + table(&self.consts)
-            + table(&self.const_infer)
-            + table(&self.infer)
-            + map(&self.types)
-            + table(&self.checked)
-            + map(&self.props)
-            + vec(&self.closed)
-            + map(&self.const_types)
-            + map(&self.unfolded)
-            + self
-                .equal
+        let Store {
+            u,
+            level_eqs,
+            imported,
+            vals,
+            spines,
+            spine_args,
+            envs,
+            frame_values,
+            frame_ids,
+            exact_vars,
+            sparse_envs,
+            sparse_keys,
+            complete_envs,
+            sparse_bytes,
+            lists,
+            lists_bytes,
+            list1,
+            list2,
+            list_ids,
+            nats,
+            nat_ids,
+            substs,
+            locals,
+            neus,
+            heads,
+            vars,
+            insts,
+            sorts,
+            prop_val: _,
+            extended,
+            subst_ids,
+            local_ids,
+            context: _,
+            literals,
+            subst_levels,
+            subst_lists,
+            eval,
+            consts,
+            const_infer,
+            const_lists,
+            const_subst_lists,
+            const_types,
+            unfolded,
+            rules,
+            infer,
+            types,
+            checked,
+            props,
+            closed,
+            equal,
+            unequal,
+            incongruent,
+            scopes,
+            last_scope,
+            // Name-keyed metadata preserved across `release_values()`.
+            native: _,
+            signatures: _,
+            generation: _,
+            verdict_known: _,
+        } = self;
+        let (u_base_cap, u_tail_cap) = u.levels.allocation_counts();
+        let (_, um_base_cap, _, um_tail_cap) = u.map.allocation_counts();
+        (u_base_cap + u_tail_cap) * std::mem::size_of::<crate::term::Univ>()
+            + map_cap::<crate::term::Univ, Level>(um_base_cap)
+            + map_cap::<crate::term::Univ, Level>(um_tail_cap)
+            + map(level_eqs)
+            + table(imported)
+            + vec(vals)
+            + vec(spines)
+            + vec(spine_args)
+            + vec(envs)
+            + vec(frame_values)
+            + frame_ids.size()
+            + map(exact_vars)
+            + map(sparse_envs)
+            + table(sparse_keys)
+            + table(complete_envs)
+            + *sparse_bytes
+            + vec(lists)
+            + *lists_bytes
+            + table(list1)
+            + table(list2)
+            + map(list_ids)
+            + vec(nats)
+            + map(nat_ids)
+            + vec(substs)
+            + vec(locals)
+            + neus.size()
+            + table(heads)
+            + table(vars)
+            + insts.size()
+            + table(sorts)
+            + extended.size()
+            + table(subst_ids)
+            + map(local_ids)
+            + map(literals)
+            + table(subst_levels)
+            + table(subst_lists)
+            + table(eval)
+            + table(consts)
+            + table(const_infer)
+            + table(const_lists)
+            + table(const_subst_lists)
+            + map(const_types)
+            + map(unfolded)
+            + map(rules)
+            + table(infer)
+            + map(types)
+            + table(checked)
+            + map(props)
+            + vec(closed)
+            + equal
                 .iter()
-                .chain(&self.unequal)
-                .chain(&self.incongruent)
+                .chain(unequal)
+                .chain(incongruent)
                 .map(table)
                 .sum::<usize>()
+            + map(scopes)
+            + vec(&last_scope.0)
     }
 }
 
@@ -1672,6 +1777,7 @@ impl<'a> Engine<'a> {
             }
             let l = List(id(self.s.lists.len()));
             self.s.lists.push(levels.into());
+            self.s.lists_bytes += std::mem::size_of::<Level>();
             self.s.list1.insert(key, l);
             return l;
         }
@@ -1684,6 +1790,7 @@ impl<'a> Engine<'a> {
                 }
                 let l = List(id(self.s.lists.len()));
                 self.s.lists.push(levels.into());
+                self.s.lists_bytes += 2 * std::mem::size_of::<Level>();
                 self.s.list2.insert(key, l);
                 return l;
             }
@@ -1694,6 +1801,7 @@ impl<'a> Engine<'a> {
         let l = List(id(self.s.lists.len()));
         self.s.lists.push(levels.into());
         self.s.list_ids.insert(levels.into(), l);
+        self.s.lists_bytes += 2 * len * std::mem::size_of::<Level>();
         l
     }
 
@@ -2007,7 +2115,7 @@ impl<'a> Engine<'a> {
                     _ => {}
                 }
             }
-            self.s.sparse_bytes += vars.len() * std::mem::size_of::<u32>();
+            self.s.sparse_bytes += vars.capacity() * std::mem::size_of::<u32>();
             self.s.exact_vars.insert(e, vars);
         }
     }
@@ -2085,7 +2193,7 @@ impl<'a> Engine<'a> {
         let canonical = match self.s.sparse_envs.get(&key) {
             Some(&canonical) => canonical,
             None => {
-                self.s.sparse_bytes += key.1.len() * std::mem::size_of::<(u32, V)>();
+                self.s.sparse_bytes += key.1.capacity() * std::mem::size_of::<(u32, V)>();
                 let canonical = self.prune_sparse(env, &key.1);
                 self.s.sparse_envs.insert(key, canonical);
                 canonical
@@ -6418,6 +6526,42 @@ mod tests {
     }
 
     #[test]
+    fn store_size_counts_capacity_of_every_table() {
+        let mut store = Store::default();
+        let default_size = store.size();
+        // Reserving capacity without pushing entries must grow `size()`.
+        store.vals.reserve(512);
+        let after_vals = store.size();
+        assert!(after_vals >= default_size + 512 * std::mem::size_of::<Slot>());
+        // Every previously-omitted table must contribute its allocated capacity.
+        let mut prev = after_vals;
+        let checks: [(&str, fn(&mut Store)); 14] = [
+            ("u", |s| { for i in 1..=64 { s.u.level(crate::term::Univ::Param(i)); } }),
+            ("level_eqs", |s| { s.level_eqs.reserve(64); }),
+            ("imported", |s| { s.imported.insert(1, 1); }),
+            ("list1", |s| { s.list1.insert(1, List(1)); }),
+            ("list2", |s| { s.list2.insert(1, List(1)); }),
+            ("heads", |s| { s.heads.insert(1, V(1)); }),
+            ("vars", |s| { s.vars.insert(1, V(1)); }),
+            ("insts", |s| { s.insts.insert(1, V(1)); }),
+            ("sorts", |s| { s.sorts.insert(1, V(1)); }),
+            ("subst_ids", |s| { s.subst_ids.insert(1, 1); }),
+            ("subst_levels", |s| { s.subst_levels.insert(1, 1); }),
+            ("subst_lists", |s| { s.subst_lists.insert(1, List(1)); }),
+            ("const_lists", |s| { s.const_lists.insert(1, List(1)); }),
+            ("const_subst_lists", |s| { s.const_subst_lists.insert(1, List(1)); }),
+        ];
+        for (name, grow) in checks {
+            grow(&mut store);
+            let now = store.size();
+            assert!(now > prev, "growing `{name}` did not increase Store::size() ({prev} -> {now})");
+            prev = now;
+        }
+        store.release_values();
+        assert_eq!(store.size(), default_size);
+    }
+
+    #[test]
     fn closedness_cache_tracks_immutable_graphs_and_is_cleared_with_values() {
         let environment = Environment::new();
         let mut engine = Engine::new(
@@ -6665,7 +6809,9 @@ mod tests {
         let before = engine.s.size();
         engine.key_env(env, term).ok().unwrap();
         assert!(engine.s.size() >= before + engine.s.sparse_bytes);
-        assert_eq!(engine.s.sparse_bytes, 4 + 8);
+        let expected_sparse_bytes = engine.s.exact_vars[&term].capacity() * std::mem::size_of::<u32>()
+            + std::mem::size_of::<(u32, V)>();
+        assert_eq!(engine.s.sparse_bytes, expected_sparse_bytes);
         assert!(!engine.s.exact_vars.is_empty());
         assert!(!engine.s.sparse_envs.is_empty());
         assert_ne!(engine.s.sparse_keys.len(), 0);

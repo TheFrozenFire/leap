@@ -103,6 +103,7 @@ impl ReductionCheckpoint {
             complete_envs,
             sparse_bytes,
             lists: _,
+            lists_bytes: _,
             list1: _,
             list2: _,
             list_ids: _,

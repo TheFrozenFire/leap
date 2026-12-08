@@ -153,9 +153,10 @@ impl<T: Copy + Default> Table<T> {
     }
 
     pub(crate) fn size(&self) -> usize {
-        self.len * std::mem::size_of::<Slot<T>>()
+        self.slots.capacity() * std::mem::size_of::<Slot<T>>()
     }
 
+    #[cfg(test)]
     pub(crate) fn clear(&mut self) {
         if self.len > 0 {
             if self.slots.len() > (1 << 16) && self.len * 4 < self.slots.len() {
@@ -279,7 +280,7 @@ impl<T: Copy + Default, const BITS: u32> Lossy<T, BITS> {
     }
 
     pub(crate) fn size(&self) -> usize {
-        self.slots.len() * std::mem::size_of::<LossySlot<T>>()
+        self.slots.capacity() * std::mem::size_of::<LossySlot<T>>()
     }
 
     #[cfg(any(debug_assertions, test))]
