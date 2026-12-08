@@ -1569,7 +1569,7 @@ impl<'a> Ref<'a> {
     }
     /// Checked `Header` view of a live heap object, `None` for a boxed scalar.
     #[inline(always)]
-    fn header(self) -> Option<&'a Header> {
+    pub(crate) fn header(self) -> Option<&'a Header> {
         if is_scalar(self.0) { return None; }
         check_live(self.0, "header");
         // SAFETY: a non-scalar `Ref<'a>` points to a live Lean object for `'a`; `Header.rc` is `AtomicI32`.

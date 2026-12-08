@@ -287,7 +287,8 @@ def shapeImpl (name : Name) (mt : String) (ts : List String) (ctors : Array VCto
       arms := arms ++ s!"            Ctor::Heap \{ tag: {i.cidx}, objs: {i.size}, size } if size >= {8 + 8 * (i.size + i.usize) + i.ssize} => \{{pushes} Ok(()) }\n"
   if hosted then
     arms := arms ++ "            Ctor::Other(crate::obj::EXTERNAL) => Ok(()),\n"
-  return s!"impl{generics} Shape for {mt} \{\n    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> \{\n        match Ctor::of(o) \{\n{arms}            c => Err(format!(\"a {name}: \{c}\")),\n        }\n    }\n}\n\n"
+  let todoParam := if ctors.any (·.fields.any fun | .obj .. => true | _ => false) then "todo" else "_todo"
+  return s!"impl{generics} Shape for {mt} \{\n    fn shape<'a>(o: Ref<'a>, {todoParam}: &mut Shapes<'a>) -> Result<(), String> \{\n        match Ctor::of(o) \{\n{arms}            c => Err(format!(\"a {name}: \{c}\")),\n        }\n    }\n}\n\n"
 
 def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
   let m := e.marker
