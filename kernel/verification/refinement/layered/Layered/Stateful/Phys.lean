@@ -87,6 +87,12 @@ and level handles in `t`. -/
 def EnvHandlesIn (t : term.Terms) (rows : U32 → Option env.Decl) : Prop :=
   ∀ n d, rows n = some d → DeclHandlesIn t d
 
+/-- Every installed `.Quot str` row in `rows` carries a valid quotient tag (`"type"`, `"ctor"`,
+`"lift"`, or `"ind"`), so `Meaning.readRow` / `DenotesRow` decodes every installed row on both
+unpoisoned and failed inputs (Flag 2a-4). -/
+def QuotKindValid (rows : U32 → Option env.Decl) : Prop :=
+  ∀ n d str, rows n = some d → d.kind = .Quot str → (quotKindOfStr? str).isSome
+
 /-- No snapshot lease, save holder, or term-fork lease is active on `s`.
 Holds at every quiescent session boundary (and after `declare` under S1). -/
 def Unleased (s : parse.Input) : Prop :=
@@ -111,6 +117,7 @@ structure RepPhysFailed (s : parse.Input) (rows : U32 → Option env.Decl) : Pro
   termNames : TermNamesIn s.t s.env.names
   envNames : EnvNamesIn rows (arenaLen s.env.names)
   envHandles : EnvHandlesIn s.t rows
+  quotValid : QuotKindValid rows
   unpacked : InputUnpacked s
   freshBase : s.t.scope.hints.packed = none ∧ s.t.scope.base_len = 0#usize
   unleased : Unleased s
@@ -135,17 +142,13 @@ theorem repPhysFailed_arenas_wf {s : parse.Input} {rows : U32 → Option env.Dec
     InMemoryArenaWF s.env.name_keys := by
   sorry
 
-/-- Prefix on `arenaVals` plus `InMemoryArenaWF` on both sides implies `ArenaExtends` on all five
-arenas (`nodes`, `meta`, `u.levels`, `names`, `name_keys`).
+/-- Prefix on `arenaVals` plus `RepPhysFailed` (`InMemoryArenaWF`) on both sides yields the full
+5-arena `ArenasExtend s₀ s` (`TermsPrefix`, `NamesPrefix`, and `ArenaExtends` on all five arenas).
 Proof idea: `arenaCell_eq_vals` (`EnvTransaction.lean:49`) on each arena. -/
-theorem arenaExtends_of_prefix_wf {s₀ s : parse.Input} {rows₀ rows : U32 → Option env.Decl}
+theorem arenasExtend_of_prefix_wf {s₀ s : parse.Input} {rows₀ rows : U32 → Option env.Decl}
     (hp₀ : RepPhysFailed s₀ rows₀) (hp : RepPhysFailed s rows)
     (ht : TermsPrefix s₀.t s.t) (hn : NamesPrefix s₀.env s.env) :
-    ArenaExtends s₀.t.scope.nodes s.t.scope.nodes ∧
-    ArenaExtends s₀.t.scope.«meta» s.t.scope.«meta» ∧
-    ArenaExtends s₀.t.u.levels s.t.u.levels ∧
-    ArenaExtends s₀.env.names s.env.names ∧
-    ArenaExtends s₀.env.name_keys s.env.name_keys := by
+    ArenasExtend s₀ s := by
   sorry
 
 /-- `TermNamesIn` is preserved when `names` grows (`NamesPrefix`). -/
@@ -191,13 +194,11 @@ theorem denotesTerm_total_of_wf {s : parse.Input} {rows : U32 → Option env.Dec
     ∃ t, DenotesTerm s e t := by
   sorry
 
-/-- Every installed row in a physically well-formed input (even failed) denotes some `Model.Row`
-provided any `.Quot str` kind carries a valid quotient tag.
-Proof idea: `DeclNamesIn`, `DeclHandlesIn`, and `denotes{Name,Level,Term}_total_of_wf`. -/
+/-- Every installed row in a physically well-formed input (even failed) denotes some `Model.Row`.
+Proof idea: `DeclNamesIn`, `DeclHandlesIn`, `QuotKindValid`, and `denotes{Name,Level,Term}_total_of_wf`. -/
 theorem denotesRow_total_of_wf {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows) {h : U32} {raw : env.Decl}
-    (hrow : rows h = some raw)
-    (hquot : ∀ str, raw.kind = .Quot str → (quotKindOfStr? str).isSome) :
+    (hrow : rows h = some raw) :
     ∃ r, DenotesRow s raw r := by
   sorry
 
@@ -206,22 +207,19 @@ theorem denotesRow_total_of_wf {s : parse.Input} {rows : U32 → Option env.Decl
 Proof idea: `total_of_wf` at `s₀`, lifted along `ArenaExtends` (`arenaExtends_of_prefix_wf`),
 unified by `Denotes*.functional`. -/
 theorem denotesName_restrict {s₀ s : parse.Input} {rows₀ rows : U32 → Option env.Decl}
-    (hp₀ : RepPhysFailed s₀ rows₀) (hp : RepPhysFailed s rows)
-    (ht : TermsPrefix s₀.t s.t) (hnPre : NamesPrefix s₀.env s.env)
+    (hp₀ : RepPhysFailed s₀ rows₀) (hext : ArenasExtend s₀ s)
     {n : U32} (hn : n.val < arenaLen s₀.env.name_keys) {nm : Model.Name}
     (h : DenotesName s n nm) : DenotesName s₀ n nm := by
   sorry
 
 theorem denotesLevel_restrict {s₀ s : parse.Input} {rows₀ rows : U32 → Option env.Decl}
-    (hp₀ : RepPhysFailed s₀ rows₀) (hp : RepPhysFailed s rows)
-    (ht : TermsPrefix s₀.t s.t) (hnPre : NamesPrefix s₀.env s.env)
+    (hp₀ : RepPhysFailed s₀ rows₀) (hext : ArenasExtend s₀ s)
     {l : U32} (hl : l.val < arenaLen s₀.t.u.levels) {u : Model.ULevel}
     (h : DenotesLevel s l u) : DenotesLevel s₀ l u := by
   sorry
 
 theorem denotesTerm_restrict {s₀ s : parse.Input} {rows₀ rows : U32 → Option env.Decl}
-    (hp₀ : RepPhysFailed s₀ rows₀) (hp : RepPhysFailed s rows)
-    (ht : TermsPrefix s₀.t s.t) (hnPre : NamesPrefix s₀.env s.env)
+    (hp₀ : RepPhysFailed s₀ rows₀) (hext : ArenasExtend s₀ s)
     {e : U32} (he : e.val < arenaLen s₀.t.scope.nodes) {t : Model.Term}
     (h : DenotesTerm s e t) : DenotesTerm s₀ e t := by
   sorry

@@ -27,9 +27,9 @@ Re-pin notes (`kernel/src` at `c34cd01426`):
 - S4 did NOT land: `Store::for_context` still uses `is_some_and`, keeping `StorePoolEntryOK`'s
   `generation = none` value clause.
 - S5 did NOT land: `validate_worker_signature` still runs `builtins::validate` on the worker.
-- Pending Flag 2a-4 co-sign: `RepFailed` will also carry the forward half of `RepRows` (each row of
-  `allRows k.entries` — or `k.effectiveRows` under M6 — is physically present in `s.env` and
-  denotes it).
+- Co-signed Flag 2a-4: `RepPhysFailed` carries `EnvHandlesIn` and `QuotKindValid`, and `RepFailed`
+  carries the forward half of `RepRows` (`RepRowsForward`: every row of `allRows k.entries` — or
+  `k.effectiveRows` under M6 — is physically present in `s.env` and denotes it).
 -/
 
 set_option autoImplicit false
@@ -162,11 +162,18 @@ def Rep (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) : Prop :=
   RepCaches s g ∧
   RepJobs s k g
 
+/-- Forward half of `RepRows` carried by `RepFailed` (co-signed Flag 2a-4): every accepted row in
+`allRows k.entries` (lifted to `k.effectiveRows` under M6 module views) remains physically present
+in `g.rows` and denotes it, while tolerating leftover debris rows from a failed run. -/
+def RepRowsForward (s : parse.Input) (k : Model.K) (g : RepGhost) : Prop :=
+  ∀ r ∈ Model.allRows k.entries, ∃ h raw, g.rows h = some raw ∧ DenotesRow s raw r
+
 /-- Simulation relation for a failed (poisoned) input, strong enough for `rollback`, builders,
 and inspections (`get_decl`). -/
 def RepFailed (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) : Prop :=
   s.transaction_failed = true ∧ k.failed = true ∧
   RepPhysFailed s g.rows ∧
+  RepRowsForward s k g ∧
   RepMarks s k g ctr ∧
   RepCachesFailed s ∧
   RepJobsFailed s

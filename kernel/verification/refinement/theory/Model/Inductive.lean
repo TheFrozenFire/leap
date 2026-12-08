@@ -226,4 +226,63 @@ public theorem BlockRows.recRows {rows₀ : List Row} {flagged : List Name} {b :
       ∃ r' ∈ rs, r'.name = n ∧ ∃ p i m mi rules kk T, r'.kind = .recursor p i m mi rules kk T :=
   False.elim h
 
+
+/-- Every non-recursor row installed by a block layout is named after a submitted type former or
+constructor of `b` (co-signed Flag 2a-3). -/
+public theorem BlockRows.nonRec_primary {rows₀ : List Row} {flagged : List Name} {b : BlockDecl}
+    {rs : List Row} (h : BlockRows rows₀ flagged b rs) :
+    ∀ r ∈ rs,
+      (∀ p i m mi rules kk T, r.kind ≠ .recursor p i m mi rules kk T) →
+      ∃ t ∈ b.types, r.name = t.sig.name ∨ ∃ c ∈ t.ctors, r.name = c.sig.name :=
+  False.elim h
+
+/-- Unsafe inductive block: `extendBlock` leaves `P` unchanged (co-signed Flag 2a-5). -/
+public theorem extendBlock_unsafe (P : Pred) {flagged : List Name} {b : BlockDecl}
+    {rs : List Row} (hrows : BlockRows P.rows flagged b rs) (ev : BlockCheckEv P b rs)
+    (hprov : P.Provenance)
+    (_hflag : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = false) :
+    extendBlock P hrows ev hprov = P :=
+  False.elim hrows
+
+/-- Safe inductive block: `extendBlock` snocs one `.inductive I` entry onto `P.E`, extends `P.ρ`
+monotonically, binds every submitted former/constructor and generated recursor at `Head.here` with
+matching metadata and submitted row signatures, and binds no other new names (co-signed Flag 2a-5). -/
+public theorem extendBlock_safe_shape (P : Pred) {flagged : List Name} {b : BlockDecl}
+    {rs : List Row} (hrows : BlockRows P.rows flagged b rs) (ev : BlockCheckEv P b rs)
+    (hprov : P.Provenance)
+    (_hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true) :
+    let P' := extendBlock P hrows ev hprov
+    ∃ (ι : IndSig) (I : Metalean.Inductive P.ζ ι)
+      (ρ' : Roles (P.E.snoc (.inductive I)) P.pre.step),
+      (⟨P'.ζ, P'.E, P'.pre, P'.ρ⟩ :
+        Σ ζ : Sigs, Σ E : Env ζ, Σ pre : punitEnv.as ⟶ E.as, Roles E pre) =
+      ⟨P.ζ.snoc (.inductive ι), P.E.snoc (.inductive I), P.pre.step, ρ'⟩ ∧
+      Roles.Extends P.ρ ρ' (Env.Prefix.step .refl) ∧
+      ι.nparams = b.params ∧
+      (∃ d, ρ'.indDecor Head.here = some d) ∧
+      (∃ hs : b.types.length = ι.nsorts,
+        ∀ i : Fin b.types.length,
+          let t := b.types[i]
+          let s : Fin ι.nsorts := i.cast hs
+          ρ'.coord t.sig.name = some (.ind Head.here s) ∧
+          ι.nindices s = t.indices ∧
+          ρ'.coord (.str t.sig.name "rec") = some (.recr Head.here (.inl s)) ∧
+          (∃ r ∈ rs, r.name = t.sig.name ∧ r.params = t.sig.params ∧ r.type = t.sig.type ∧
+            r.unsafeFlag = false ∧ r.partialFlag = false) ∧
+          ∃ hc : t.ctors.length = ι.nctors s,
+            ∀ j : Fin t.ctors.length,
+              let c := t.ctors[j]
+              ρ'.coord c.sig.name = some (.ctor Head.here s (j.cast hc)) ∧
+              ι.allCtorArity (.inl s) (j.cast hc) = c.fields ∧
+              ∃ r ∈ rs, r.name = c.sig.name ∧ r.params = c.sig.params ∧ r.type = c.sig.type ∧
+                r.unsafeFlag = false ∧ r.partialFlag = false) ∧
+      (∀ t₀, b.types.head? = some t₀ → ∀ a : Fin ι.nnested,
+        ρ'.coord (.str t₀.sig.name s!"rec_{a.val + 1}") = some (.recr Head.here (.inr a))) ∧
+      (∀ n rc, ρ'.coord n = some rc →
+        (∃ rc₀, P.ρ.coord n = some rc₀ ∧ rc = rc₀.map (Sigs.Prefix.step .refl)) ∨
+        (n ∈ rs.map (·.name) ∧
+          ((∃ t ∈ b.types, n = t.sig.name ∨ ∃ c ∈ t.ctors, n = c.sig.name) ∨
+           ∃ s : ι.SortIdx, rc = .recr Head.here s))) :=
+  False.elim hrows
+
 end Model

@@ -109,7 +109,7 @@ theorem rep_phys_strName {s s' : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows) (hstr : strToUTF8? part = some partStr)
     (hpfx : DenotesName s pfx nmPfx)
     (hcall : parse.Input.str_name s pfx part = .ok (res, s')) :
-    RepPhysFailed s' rows ∧ TermsPrefix s.t s'.t ∧ NamesPrefix s.env s'.env ∧
+    RepPhysFailed s' rows ∧ ArenasExtend s s' ∧
     res.val < arenaLen s'.env.names ∧
     DenotesName s' res (.str nmPfx partStr) ∧
     (RepPhys s rows → RepPhys s' rows) := by
@@ -120,7 +120,7 @@ theorem rep_phys_numName {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {pfx res : U32} {num : num_bigint.biguint.BigUint} {nmPfx : Model.Name}
     (hp : RepPhysFailed s rows) (hpfx : DenotesName s pfx nmPfx)
     (hcall : parse.Input.num_name s pfx num = .ok (res, s')) :
-    RepPhysFailed s' rows ∧ TermsPrefix s.t s'.t ∧ NamesPrefix s.env s'.env ∧
+    RepPhysFailed s' rows ∧ ArenasExtend s s' ∧
     res.val < arenaLen s'.env.names ∧
     DenotesName s' res (.num nmPfx num.val) ∧
     (RepPhys s rows → RepPhys s' rows) := by
@@ -131,7 +131,7 @@ theorem rep_phys_level {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {u : level_ast.Univ} {res : U32}
     (hp : RepPhysFailed s rows) (hu : UnivNamesIn (arenaLen s.env.names) u)
     (hcall : parse.Input.level s u = .ok (res, s')) :
-    RepPhysFailed s' rows ∧ TermsPrefix s.t s'.t ∧ s'.env = s.env ∧
+    RepPhysFailed s' rows ∧ ArenasExtend s s' ∧ s'.env = s.env ∧
     res.val < arenaLen s'.t.u.levels ∧
     (RepPhys s rows → RepPhys s' rows) := by
   sorry
@@ -141,7 +141,7 @@ theorem rep_phys_node {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {nd : expr_ast.Node} {res : U32}
     (hp : RepPhysFailed s rows) (hnd : NodeNamesIn (arenaLen s.env.names) nd)
     (hcall : parse.Input.node s nd = .ok (res, s')) :
-    RepPhysFailed s' rows ∧ TermsPrefix s.t s'.t ∧ s'.env = s.env ∧
+    RepPhysFailed s' rows ∧ ArenasExtend s s' ∧ s'.env = s.env ∧
     res.val < arenaLen s'.t.scope.nodes ∧
     (RepPhys s rows → RepPhys s' rows) := by
   sorry
@@ -168,7 +168,7 @@ theorem rep_caches_clear_checking_stores {s s' : parse.Input} {g : RepGhost}
 theorem rep_phys_releaseMem {s s' : parse.Input} {g : RepGhost}
     (hp : RepPhys s g.rows) (hc : RepCaches s g)
     (hcall : parse.Input.release_checking_memory s = .ok (.Ok (), s')) :
-    RepPhys s' g.rows ∧ RepCaches s' g ∧ TermsPrefix s.t s'.t ∧ NamesPrefix s.env s'.env := by
+    RepPhys s' g.rows ∧ RepCaches s' g ∧ ArenasExtend s s' := by
   sorry
 
 /-- `take_large_checking_release` only resets `large_checking_release`, preserving `Rep` and `RepFailed`. -/
@@ -213,7 +213,7 @@ theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr
       let m : SavedMark := ⟨s', cp, tid, e0, g.rows⟩
       let k' : Model.K := { k with marks := k.entries.length :: k.marks }
       let g' : RepGhost := { g with marks := m :: g.marks }
-      Rep s' k' g' (ctr + 1) ∧ TermsPrefix s.t s'.t ∧ NamesPrefix s.env s'.env := by
+      Rep s' k' g' (ctr + 1) ∧ ArenasExtend s s' := by
   sorry
 
 /-- `commit_checkpoint` on an owned innermost checkpoint `m` (after flush succeeds) pops `m` from
@@ -226,7 +226,7 @@ theorem rep_commit_checkpoint_ok {s s' : parse.Input} {k : Model.K} {m : SavedMa
     (hquiesc : s.jobs.val = [])
     (hcall : parse.transaction.Input.commit_checkpoint s m.cp = .ok (.Ok (), s')) :
     Rep s' { k with marks := krest } ⟨rows, rest⟩ ctr ∧
-    TermsPrefix s.t s'.t ∧ NamesPrefix s.env s'.env := by
+    ArenasExtend s s' := by
   sorry
 
 /-- `commit_checkpoint` on a non-owned (stale or wrong-input) checkpoint returns `.Err` and leaves
@@ -251,11 +251,7 @@ theorem rep_rollback_owned {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hj : RepJobsFailed s)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     Rep s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ ctr ∧
-    arenaVals s'.t.scope.nodes = arenaVals m.inpC.t.scope.nodes ∧
-    arenaVals s'.t.scope.«meta» = arenaVals m.inpC.t.scope.«meta» ∧
-    arenaVals s'.t.u.levels = arenaVals m.inpC.t.u.levels ∧
-    arenaVals s'.env.names = arenaVals m.inpC.env.names ∧
-    arenaVals s'.env.name_keys = arenaVals m.inpC.env.name_keys := by
+    ArenasExtend m.inpC s' ∧ ArenasExtend s' m.inpC := by
   sorry
 
 /-- `rollback` on a non-owned (stale or wrong-input) checkpoint returns `.Err` and leaves `s`
