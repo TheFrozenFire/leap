@@ -5,7 +5,17 @@ use crate::arena::{Arena, Interner};
 use rustc_hash::FxHashMap;
 
 pub type Expr = u32;
-pub(crate) use crate::scope_backend::{ALL_VARIABLES, Meta, NodeView};
+#[cfg(test)]
+pub(crate) use crate::scope_backend::Meta;
+pub(crate) use crate::scope_backend::{
+    ALL_VARIABLES, NodeView, PackedNode, StorageCheckpoint,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TermsCheckpoint {
+    pub(crate) storage: StorageCheckpoint,
+    pub(crate) levels: usize,
+}
 pub type Level = u32;
 pub type Name = u32;
 
@@ -99,18 +109,18 @@ impl std::ops::DerefMut for Terms {
 /// the store.
 #[derive(Default)]
 pub(crate) struct Frozen {
-    nodes: std::sync::Arc<crate::storage::Base<Node>>,
-    meta: std::sync::Arc<crate::storage::Base<Meta>>,
+    packed: std::sync::Arc<crate::storage::Base<PackedNode>>,
+    extra: std::sync::Arc<crate::storage::Base<[u32; 2]>>,
 }
 impl Frozen {
-    pub(crate) fn nodes(&self) -> &crate::storage::Base<Node> {
-        &self.nodes
+    pub(crate) fn packed(&self) -> &crate::storage::Base<PackedNode> {
+        &self.packed
     }
-    pub(crate) fn meta(&self) -> &crate::storage::Base<Meta> {
-        &self.meta
+    pub(crate) fn extra(&self) -> &crate::storage::Base<[u32; 2]> {
+        &self.extra
     }
 }
-/// The leases of a fork of a term store's six bases, which the store counts until they are retired.
+/// The leases of a fork of a term store's bases, which the store counts until they are retired.
 #[must_use]
 pub(crate) struct TermsLease {
     scope: crate::scope_backend::StorageLease,
@@ -120,14 +130,12 @@ pub(crate) struct TermsLease {
 impl Terms {
     /// The frozen prefix of this fork, read while the fork is lent mutably (`check::check_declaration`).
     pub(crate) fn frozen(&self) -> Frozen {
-        Frozen {
-            nodes: self.scope.nodes.shared_base(),
-            meta: self.scope.meta.shared_base(),
-        }
+        let (packed, extra) = self.scope.frozen_bases();
+        Frozen { packed, extra }
     }
     /// Whether forks of this store are outstanding.
     pub(crate) fn leased(&self) -> bool {
-        self.scope.nodes.leased()
+        self.scope.leased()
     }
     pub(crate) fn new() -> Self {
         Self::default()
@@ -164,19 +172,22 @@ impl Terms {
         assert!(self.scope.freeze(), "cannot freeze expression storage");
         self.u.freeze();
     }
-    pub(crate) fn checkpoint(&self) -> (usize, usize) {
-        (self.node_len(), self.u.levels.len())
+    pub(crate) fn checkpoint(&self) -> TermsCheckpoint {
+        TermsCheckpoint {
+            storage: self.scope.checkpoint(),
+            levels: self.u.levels.len(),
+        }
     }
-    pub(crate) fn rewind(&mut self, (nodes, levels): (usize, usize)) {
-        self.rewind_nodes(nodes);
-        self.u.rewind(levels);
+    pub(crate) fn rewind(&mut self, cp: TermsCheckpoint) {
+        self.rewind_nodes(cp.storage);
+        self.u.rewind(cp.levels);
     }
-    /// Rewind the expressions to the first `nodes`, keeping every level.
-    pub(crate) fn rewind_nodes(&mut self, nodes: usize) {
+    /// Rewind the expressions to `storage`, keeping every level.
+    pub(crate) fn rewind_nodes(&mut self, storage: StorageCheckpoint) {
         self.instantiated.clear();
         self.instance_params.clear();
         self.instance_levels.clear();
-        assert!(self.scope.rewind(nodes), "cannot rewind expression storage");
+        assert!(self.scope.rewind(storage), "cannot rewind expression storage");
     }
 
     pub(crate) fn node(&mut self, n: Node) -> Expr {
@@ -209,12 +220,12 @@ impl Terms {
         self.scope.hints = crate::scope_backend::TermHints::default();
     }
     pub(crate) fn same_structure(&self, a: Expr, b: Expr) -> bool {
-        crate::verified_structural::same(&self.nodes, a, b)
+        crate::verified_structural::same(&self.scope, a, b)
     }
     /// Whether `a` and `b` are the same nested auxiliary key: structurally
     /// equal, with levels compared by structure.
     pub(crate) fn same_nested_key(&self, a: Expr, b: Expr) -> bool {
-        crate::nested_key::same_key(&self.nodes, &self.u.levels, a, b)
+        crate::nested_key::same_key(&self.scope, &self.u.levels, a, b)
     }
     pub(crate) fn level(&mut self, n: Univ) -> Level {
         self.u.level(n)
@@ -246,10 +257,10 @@ impl Terms {
         f
     }
     pub(crate) fn head_arity(&self, e: Expr) -> (Expr, usize) {
-        crate::verified_structural::head_arity(&self.nodes, e)
+        crate::verified_structural::head_arity(&self.scope, e)
     }
     pub(crate) fn spine(&self, e: Expr) -> (Expr, crate::small_args::Arguments) {
-        crate::verified_structural::spine(&self.nodes, e)
+        crate::verified_structural::spine(&self.scope, e)
     }
     pub(crate) fn constant(&mut self, n: Name, us: &[Level]) -> Expr {
         self.node(Node::Const(n, universe_args(us)))
@@ -563,7 +574,7 @@ mod tests {
             assert_eq!(terms.free_names.get(&(100, 0, 0)), Some(retained));
             assert_eq!(terms.free_names.get(&(1, 0, 0)), None);
             assert_eq!(terms.free_variable(100).unwrap(), retained);
-            assert_eq!(terms.node_len(), checkpoint.0);
+            assert_eq!(terms.node_len(), checkpoint.storage.packed);
             assert_eq!(terms.free_variable(2).unwrap(), removed);
             assert_eq!(terms.free_names.get(&(1, 0, 0)), None);
             let recreated = terms.free_variable(1).unwrap();

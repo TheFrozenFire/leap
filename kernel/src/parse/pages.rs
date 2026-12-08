@@ -40,8 +40,7 @@ impl Budget {
     }
 
     fn visit_input(&mut self, input: &mut Input) {
-        self.visit(&mut input.t.scope.nodes);
-        self.visit(&mut input.t.scope.meta);
+        input.t.scope.trim_pass(self);
         self.visit(&mut input.t.u.levels);
         self.visit(&mut input.t.u.map);
         input.env.trim_pass(self);

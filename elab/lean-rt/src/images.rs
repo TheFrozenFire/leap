@@ -383,7 +383,7 @@ impl Images {
     /// Module `m`'s IR declarations (`Lean.IR.declMapExt`'s entries), which its mapped image holds.
     pub fn ir_decls(m: &Module) -> Option<Ref<'static, crate::view::Array<crate::views::IrDecl>>> {
         // SAFETY: an IR image's `declMapExt` entries are its `Lean.IR.Decl`s, which live for the process.
-        Self::entries(m.ir.root(), "Lean.IR.declMapExt").map(|e| unsafe { e.cast() })
+        Self::entries(m.ir.root(), "Lean.IR.declMapExt").map(|e| e.downcast().expect("declMapExt entries"))
     }
 
     /// Map module `i`'s `.olean` parts (a module outside the module system has one, its IR image).

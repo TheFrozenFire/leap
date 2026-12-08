@@ -116,6 +116,14 @@ impl<T> Arena<T> {
         self.tail.push(value);
     }
 
+    pub fn can_truncate(&self, n: usize) -> bool {
+        if n >= self.base.len() {
+            n <= self.len()
+        } else {
+            !self.private && self.tail.is_empty() && self.leases == 0 && self.base.can_rewind(n)
+        }
+    }
+
     pub fn truncate(&mut self, n: usize) -> bool {
         if n >= self.base.len() {
             self.tail.truncate(n - self.base.len());
