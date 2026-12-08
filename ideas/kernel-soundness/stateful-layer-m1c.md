@@ -573,12 +573,20 @@ def ExposeStepT (rows₀ : List Row) (x y : OpenTerm) : Prop :=
     OpenTermH.LvlMapEq (v.toOpen.substLevels r.params us) V' ∧
     y = V'.apps rest)
 
-/-- Opening a former type's telescope by head exposures and Π-peeling. -/
-inductive TeleOpensT (rows₀ : List Row) : OpenTerm → List OpenBinderT → OpenTerm → Prop where
-  | done {x} : TeleOpensT rows₀ x [] x
-  | expose {x y bs z} : ExposeStepT rows₀ x y → TeleOpensT rows₀ y bs z → TeleOpensT rows₀ x bs z
-  | peel {A B i bs z} : TeleOpensT rows₀ (B.substOne (.free i) 0) bs z →
-      TeleOpensT rows₀ (.pi A B) ((i, A) :: bs) z
+/-- Syntactic shapes that `Checker::is_whnf` (`check.rs:431-455`) recognizes without looking up a row. -/
+def OpenTermH.isWhnfShape {Hd : Type} : OpenTermH Hd → Bool
+  | .pi _ _ | .sort _ | .free _ | .bound _ | .lam _ _ | .natLit _ | .strLit _ => true
+  | _ => false
+
+/-- Syntactic opening of a former type's telescope: a `Π` is peeled keeping any `Simple` domain
+unchanged (non-simple domains may have gadgets stripped by `unannotated` or convert up to `defeq`,
+certified by `FormerReadsT`); any non-WHNF-shape term may be replaced by its `Checker::whnf` reduct. -/
+inductive FormerOpensT : OpenTerm → List OpenBinderT → OpenTerm → Prop where
+  | done {x} : FormerOpensT x [] x
+  | reduce {x y bs z} : x.isWhnfShape = false → FormerOpensT y bs z → FormerOpensT x bs z
+  | peel {A A' B i bs z} : (A.Simple → A' = A) →
+      FormerOpensT (B.substOne (.free i) 0) bs z →
+      FormerOpensT (.pi A B) ((i, A') :: bs) z
 
 /-- Field walk from a written field domain to its ordinary or recursive exit.
 Note: deliberately omits the trunk's `¬ (Avoid x ∧ Indep x)` guard and tests `Avoid`/`Indep` on
@@ -921,14 +929,27 @@ def BlockLayoutPos (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs :
   GroupOrderOK rows₀ b syn ∧
   ZeroCheckNestedOK rows₀ b syn
 
-/-- Host-transport lemma for M3 (`Checks` on an inductive block) and M6 (`rowsOf_rename`). -/
+/-- Row-list transport lemma for M6 (`rowsOf_rename`) and M3 (`Checks` via `blockLayoutPos_hosts`).
+`syn.keep` drops gadgets/containers outside the cone before renaming by `ν`. -/
+theorem blockLayoutPos_rows_rename {sp : List Name} {before : List Entry} {b : BlockDecl}
+    {syn : BlockSyn b} {rs : List Row} {rows' : List Row} {ν : Renaming}
+    (hpos : BlockLayoutPos (logical before) b syn rs)
+    (hcone : ∀ r ∈ cone sp before (.inductive b.params b.types) rs, r.rename ν ∈ rows')
+    (hrec : RecStable ν rs) :
+    BlockLayoutPos rows' (b.rename ν)
+      ((syn.keep fun n => (coneClosed sp before (.inductive b.params b.types) rs).contains n).rename ν)
+      (rs.map (·.rename ν))
+
+/-- Host-transport corollary for M3 (`Checks` on an inductive block) at `rows' := P.rows`. -/
 theorem blockLayoutPos_hosts {sp : List Name} {before : List Entry} {b : BlockDecl}
     {syn : BlockSyn b} {rs : List Row}
     (hpos : BlockLayoutPos (logical before) b syn rs) :
     ∀ (P : Pred) (ν : Renaming),
       Hosts P ν (cone sp before (.inductive b.params b.types) rs) →
       RecStable ν rs →
-      BlockLayoutPos P.rows (b.rename ν) (syn.rename ν) (rs.map (·.rename ν))
+      BlockLayoutPos P.rows (b.rename ν)
+        ((syn.keep fun n => (coneClosed sp before (.inductive b.params b.types) rs).contains n).rename ν)
+        (rs.map (·.rename ν))
 
 /-- Unsafe block layout (zero lookups into `rows₀`, since unsafe blocks may nest through unsafe
 containers absent from `logical before`; agrees with `Identical` at `Model/Syntax.lean:227-238`). -/
@@ -1280,11 +1301,13 @@ The abstracted parameters of a key are de Bruijn over the block parameters (`pri
 *The generator's input.*
 
 ```lean
-def GenSortOfT (rows₀ : List Row) {k : Nat} (genP : List (OpenBinderH GenHead)) (former : OpenTerm)
-    (s : GenSortT k) : Prop :=
+def GenSortOfT {k : Nat} (isFirst : Bool) (genP : List (OpenBinderH GenHead))
+    (former : OpenTerm) (s : GenSortT k) : Prop :=
   ∃ (P' idx : List OpenBinderT) (l : ULevel),
-    P'.map OpenBinderT.toGen = genP ∧ idx.map OpenBinderT.toGen = s.indices ∧
-    TeleOpensT rows₀ former (P' ++ idx) (.sort l)
+    P'.map Prod.fst = genP.map Prod.fst ∧
+    (isFirst = true → P'.map OpenBinderT.toGen = genP) ∧
+    idx.map OpenBinderT.toGen = s.indices ∧
+    FormerOpensT former (P' ++ idx) (.sort l)
 
 def recShapeT (P earlier args : List (OpenBinderH GenHead)) (head : GenTerm) (indices : List GenTerm) :
     GenTerm :=
@@ -1374,7 +1397,7 @@ def GenRestoreOK (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs : L
     (∀ j : Fin (memberCountT b syn.registry),
       some (syn.genSorts j).family = famHead b syn j.val ∧
       some (syn.genSorts j).recName = recHead b syn j.val ∧
-      GenSortOfT rows₀ syn.genP (syn.former j) (syn.genSorts j) ∧
+      GenSortOfT (j.val == 0) syn.genP (syn.former j) (syn.genSorts j) ∧
       (syn.genSorts j).ctors.length = ctorsOfT syn.outss j.val ∧
       ∀ (c : Fin (ctorsOfT syn.outss j.val)) (gc : GenCtorT (memberCountT b syn.registry)),
         (syn.genSorts j).ctors[c.val]? = some gc →
@@ -1406,7 +1429,7 @@ def GenRestoreOK (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs : L
       InstalledPackageT rs b.types.length (totalCtorsT b) syn.restored
 ```
 
-This is `genSortsOK`, `genWF`, `restoreMaps`, `restoredEq` and `installed` of the trunk's `BlockSyntax` (`T/Inductive/BlockSyntax.lean:423-461`). The only reference to `rows₀` outside `GenSortOfT` (whose `TeleOpensT` is positive by 1.2) is the lookup of each container's former row, which is positive and inside the cone, so `GenRestoreOK` meets conditions (a) and (b) of `blockLayoutPos_hosts`. Under a renaming, `RecStable ν rs` is what makes the two recursor name forms commute with `ν` (`.str T "rec"` and `.str T₀ s!"rec_{a + 1}"`).
+This is `genSortsOK`, `genWF`, `restoreMaps`, `restoredEq` and `installed` of the trunk's `BlockSyntax` (`T/Inductive/BlockSyntax.lean:423-461`). `GenSortOfT` is independent of `rows₀` (transporting directly under `OpenTerm.rename ν`), so the only reference to `rows₀` in `GenRestoreOK` is the positive lookup of each container's former row inside the cone, and `GenRestoreOK` meets conditions (a) and (b) of `blockLayoutPos_rows_rename`. Under a renaming, `RecStable ν rs` is what makes the two recursor name forms commute with `ν` (`.str T "rec"` and `.str T₀ s!"rec_{a + 1}"`).
 
 Consequences the later sections use: the recursor rows of `rs` are `p + r` in number, named `.str (b.types[s]).sig.name "rec"` for `s < p` and `.str (b.types[0]).sig.name s!"rec_{a + 1}"` for `a < r`, which with the former rows' `nested = r` is exactly `IsGeneratedRecName` (`Model/Syntax.lean:170-174`); and `blockRowNames b syn` (1.3.3) is the former names, the constructor names, and these.
 
