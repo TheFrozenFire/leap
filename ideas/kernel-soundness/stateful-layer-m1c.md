@@ -1407,9 +1407,22 @@ def Term.LevelsIn (ps : List Name) : Term → Prop
   | .letE t v b => t.LevelsIn ps ∧ v.LevelsIn ps ∧ b.LevelsIn ps
   | .proj _ _ s => s.LevelsIn ps
 
+/-- `t` contains a `.const n ls` node at some position. -/
+def Term.HasConst (n : Name) (ls : List ULevel) : Term → Prop
+  | .const n' ls' => n' = n ∧ ls' = ls
+  | .app f a => f.HasConst n ls ∨ a.HasConst n ls
+  | .lam t b | .pi t b => t.HasConst n ls ∨ b.HasConst n ls
+  | .letE t v b => t.HasConst n ls ∨ v.HasConst n ls ∨ b.HasConst n ls
+  | .proj _ _ s => s.HasConst n ls
+  | .bound _ | .free _ | .natLit _ | .strLit _ | .sort _ => False
+
 /-- The rows after the formers and the public constructors are the restored package, in order.
 Trees are compared up to the value of their levels, as in the δ-step of 1.2, so the installed tree's
-own levels are bounded separately: equal values do not bound the parameters a level mentions. -/
+own levels are bounded separately: equal values do not bound the parameters a level mentions.
+Occurrences of the package's own recursor names in a rule's right-hand side keep the row's literal
+universe parameters (`Recursors::rule` emits `constant(self.names[*j], self.levels)` with
+`self.levels = param_levels(recps)`, `inductive.rs:1349, 1358, 1936`, preserved by
+`restore_binders` at `:3425`). -/
 def InstalledPackageT (rs : List Row) (p totalCtors : Nat) (G : GeneratedPackageT) : Prop :=
   rs.length = p + totalCtors + G.length ∧
   ∀ j : Fin G.length, ∃ r, rs[p + totalCtors + j.val]? = some r ∧
@@ -1417,7 +1430,9 @@ def InstalledPackageT (rs : List Row) (p totalCtors : Nat) (G : GeneratedPackage
     OpenTermH.LvlMapEq G[j].type.toOpen r.type.toOpen ∧ r.type.LevelsIn r.params ∧
     ∃ rules, r.kind = .recursor G[j].nparams G[j].nindices G[j].nmotives G[j].nminors rules G[j].k G[j].owner ∧
       List.Forall₂ (fun (ri gi : Rule) => ri.ctor = gi.ctor ∧ ri.nfields = gi.nfields ∧
-        OpenTermH.LvlMapEq gi.rhs.toOpen ri.rhs.toOpen ∧ ri.rhs.LevelsIn r.params) rules G[j].rules
+        OpenTermH.LvlMapEq gi.rhs.toOpen ri.rhs.toOpen ∧ ri.rhs.LevelsIn r.params ∧
+        ∀ n ls, ri.rhs.HasConst n ls → n ∈ G.map (·.name) → ls = r.params.map ULevel.param)
+        rules G[j].rules
 ```
 
 *The clause.* Write `p := b.types.length`, `r := syn.registry.length`, `k := memberCountT b syn.registry`, and for `j : Fin k`:
