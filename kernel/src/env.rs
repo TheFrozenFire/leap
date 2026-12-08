@@ -697,7 +697,7 @@ impl Environment {
         if d.name == 0 {
             return Err("a declaration cannot have the anonymous name".into());
         }
-        if !self.decls_ledger.held() && self.written.is_none() {
+        if !self.decls_held() && self.written.is_none() {
             let name = d.name;
             if let Some(decls) = Arc::get_mut(&mut self.decls) {
                 if !decls.insert_if_absent(name, d) {
