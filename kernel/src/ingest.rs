@@ -262,17 +262,8 @@ impl<'a> Exact<'a> {
                 }
             }
         }
-        self.natural_cold()
-    }
-    #[cold]
-    #[inline(never)]
-    fn natural_cold(&mut self) -> Option<u64> {
-        let s = self.rest;
-        let (n, len) = bytewise_natural(s)?;
-        if len > 1 && s[0] == b'0' {
-            return None;
-        }
-        self.rest = &s[len..];
+        let (n, rest) = natural_cold(s)?;
+        self.rest = rest;
         Some(n)
     }
     /// A string without escapes or control characters.
@@ -287,19 +278,18 @@ impl<'a> Exact<'a> {
     pub(crate) fn peek(&self, offset: usize) -> Option<u8> {
         self.rest.get(offset).copied()
     }
-    #[inline]
+    #[inline(always)]
     pub(crate) fn binder_info(&mut self) -> Option<()> {
-        let lit: &[u8] = match self.peek(1)? {
-            b'd' => b"\"default\"",
-            b's' => b"\"strictImplicit\"",
+        match self.peek(1)? {
+            b'd' => self.literal(b"\"default\""),
+            b's' => self.literal(b"\"strictImplicit\""),
             b'i' => match self.peek(2)? {
-                b'm' => b"\"implicit\"",
-                b'n' => b"\"instImplicit\"",
-                _ => return None,
+                b'm' => self.literal(b"\"implicit\""),
+                b'n' => self.literal(b"\"instImplicit\""),
+                _ => None,
             },
-            _ => return None,
-        };
-        self.literal(lit)
+            _ => None,
+        }
     }
     /// The end of the line, if the cursor is there: the length of the line
     /// relative to `start_len` (the byte length at `Exact::new`).
@@ -336,6 +326,18 @@ fn plain_end(bytes: &[u8], mut at: usize) -> Option<usize> {
         }
     }
     None
+}
+
+/// Cold fallback for `Exact::natural` (10..=19 digits or < 9 bytes remaining).
+/// Takes the slice by value so `Exact` stays in registers on the hot path.
+#[cold]
+#[inline(never)]
+fn natural_cold(s: &[u8]) -> Option<(u64, &[u8])> {
+    let (n, len) = bytewise_natural(s)?;
+    if len > 1 && s[0] == b'0' {
+        return None;
+    }
+    Some((n, &s[len..]))
 }
 
 /// The leading run of 1 to 19 digits of `s`, read a byte at a time: its
