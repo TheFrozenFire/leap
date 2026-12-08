@@ -852,25 +852,21 @@ pub const CELL_CONTEXT_MARK: u8 = 0xc7;
 /// A cell whose contents may be read outside the native context that created it.
 pub const ESCAPED_CONTEXT: usize = usize::MAX;
 
-/// A one-field cell: `ST.Ref`, or a thunk or task (value, and for a thunk the closure computing it).
+/// A one-field cell: `ST.Ref`, `Thunk`, `Task` or `Promise` (value, optional function/action, native context).
 /// The runtime's allocation appends a native context identity to Lean's cell layout.
-unsafe fn alloc_cell(tag: u8, v: O, f: O) -> O {
+fn alloc_cell(tag: u8, v: Option<Obj>, f: Option<Obj>, context: usize, shared: bool) -> Obj {
     count_object();
-    unsafe {
+    // SAFETY: allocates and fully initializes a fresh 32-byte cell taking ownership of `v` and `f`.
+    let o = unsafe {
         let o = raw_alloc(32);
         init(o, tag, CELL_CONTEXT_MARK, 32);
-        *((o as *mut u8).add(layout::CELL_VALUE as usize) as *mut O) = v;
-        *((o as *mut u8).add(layout::CELL_FUN as usize) as *mut O) = f;
-        *((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize) = 0;
+        if shared { (*o).rc = -1; }
+        *((o as *mut u8).add(layout::CELL_VALUE as usize) as *mut O) = v.map_or(ptr::null_mut(), Obj::into_raw);
+        *((o as *mut u8).add(layout::CELL_FUN as usize) as *mut O) = f.map_or(ptr::null_mut(), Obj::into_raw);
+        *((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize) = context;
         o
-    }
-}
-#[inline(always)]
-unsafe fn cell_context(o: O) -> usize {
-    unsafe {
-        if (*o).other == CELL_CONTEXT_MARK { *((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *const usize) }
-        else { ESCAPED_CONTEXT }
-    }
+    };
+    Obj(o, std::marker::PhantomData)
 }
 #[inline(always)]
 unsafe fn set_cell_context(o: O, context: usize) {
@@ -937,11 +933,6 @@ unsafe fn cell_fun(o: O) -> *mut O {
 const OBSERVED_PENDING_TASK: O = 2 as O;
 const CONVERTED_TASK_RESULT: usize = 1;
 const STABLE_TASK_RESULT: usize = 2;
-
-unsafe fn task_context<'a>(o: O) -> Option<&'a AtomicUsize> {
-    if unsafe { (*o).other } != CELL_CONTEXT_MARK { return None; }
-    Some(unsafe { AtomicUsize::from_ptr((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize) })
-}
 
 pub unsafe fn task_result(o: O) -> O {
     let result = unsafe { AtomicPtr::from_ptr(cell_val(o)).load(Ordering::Acquire) };
@@ -1205,48 +1196,23 @@ impl Obj {
     /// A completed task of `value`, owned by the runtime `owner`.
     pub fn completed_task(value: Obj, owner: usize) -> Obj {
         assert!(owner > 0 && owner < usize::MAX / 4, "a completed task has a runtime owner");
-        let v = value.into_raw();
-        // SAFETY: the task takes over the value's reference.
-        let task = unsafe {
-            let task = alloc_cell(TASK, v, bx(0));
-            set_cell_context(task, owner << 2);
-            if is_scalar(v) || (!v.is_null() && ref_count(v) == 0) {
-                task_context(task).expect("a local task has a context").fetch_or(CONVERTED_TASK_RESULT, Ordering::Release);
-            }
-            task
-        };
-        Obj(task, std::marker::PhantomData)
+        let converted = value.borrow().is_scalar() || value.borrow().is_persistent();
+        let ctx = (owner << 2) | if converted { CONVERTED_TASK_RESULT } else { 0 };
+        alloc_cell(TASK, Some(value), Some(Obj::scalar(0)), ctx, false)
     }
     /// A pending task holding `action`, owned by `owner` and marked shared from creation.
     pub fn pending_task(action: Obj, owner: usize) -> Obj {
         mark_mt_task_action(action.0);
-        // SAFETY: a fresh shared task cell taking over `action`.
-        let task = unsafe {
-            let task = alloc_cell(TASK, ptr::null_mut(), action.into_raw());
-            (*task).rc = -1;
-            set_cell_context(task, owner << 2);
-            task
-        };
-        Obj(task, std::marker::PhantomData)
+        alloc_cell(TASK, None, Some(action), owner << 2, true)
     }
     /// A new cell (`REF`, `THUNK`, `PROMISE`) in native `context`.
     pub fn new_cell_in(tag: u8, value: Obj, fun: Obj, context: usize) -> Obj {
         assert!(matches!(tag, REF | THUNK | PROMISE), "a cell tag");
-        let cell = unsafe {
-            let cell = alloc_cell(tag, value.into_raw(), fun.into_raw());
-            set_cell_context(cell, context);
-            cell
-        };
-        Obj(cell, std::marker::PhantomData)
+        alloc_cell(tag, Some(value), Some(fun), context, false)
     }
     /// An unevaluated thunk holding closure `fun` in native `context`.
     pub fn new_thunk_in(fun: Obj, context: usize) -> Obj {
-        let cell = unsafe {
-            let cell = alloc_cell(THUNK, ptr::null_mut(), fun.into_raw());
-            set_cell_context(cell, context);
-            cell
-        };
-        Obj(cell, std::marker::PhantomData)
+        alloc_cell(THUNK, None, Some(fun), context, false)
     }
     /// A closure of function `fun` of `arity` parameters, none of them applied.
     pub fn closure(fun: u32, arity: u16) -> Obj {
@@ -3554,27 +3520,65 @@ pub struct TaskState {
 }
 
 impl<'a> Ref<'a> {
+    /// Atomic view of a cell's (`REF`, `THUNK`, `TASK`, `PROMISE`) value slot.
+    #[inline(always)]
+    fn cell_val_atomic(self) -> &'a AtomicPtr<Header> {
+        assert!(matches!(self.heap_tag(), Some(REF | THUNK | TASK | PROMISE)), "a cell");
+        // SAFETY: `self` is a live cell whose value slot is 8-byte aligned.
+        unsafe { AtomicPtr::from_ptr(cell_val(self.0)) }
+    }
+    /// Atomic view of a thunk or task's function/action slot.
+    #[inline(always)]
+    fn cell_fun_atomic(self) -> &'a AtomicPtr<Header> {
+        assert!(matches!(self.heap_tag(), Some(THUNK | TASK)), "a thunk or task");
+        // SAFETY: `self` is a live thunk or task whose function slot is 8-byte aligned.
+        unsafe { AtomicPtr::from_ptr(cell_fun(self.0)) }
+    }
+    /// Single-threaded interior-mutable view of a local cell's value slot.
+    #[inline(always)]
+    fn local_cell_val(self) -> &'a std::cell::Cell<O> {
+        assert!(matches!(self.heap_tag(), Some(REF | THUNK)) && !self.is_shared_cell(), "a local cell");
+        // SAFETY: `self` is an unshared local cell; `Cell<O>` has identical layout to `O` without creating `&mut`.
+        unsafe { &*(cell_val(self.0) as *const std::cell::Cell<O>) }
+    }
+    /// Single-threaded interior-mutable view of a local cell's function slot.
+    #[inline(always)]
+    fn local_cell_fun(self) -> &'a std::cell::Cell<O> {
+        assert!(matches!(self.heap_tag(), Some(REF | THUNK)) && !self.is_shared_cell(), "a local cell");
+        // SAFETY: `self` is an unshared local cell; `Cell<O>` has identical layout to `O` without creating `&mut`.
+        unsafe { &*(cell_fun(self.0) as *const std::cell::Cell<O>) }
+    }
+    /// Atomic view of a task's context word, if it has one (`CELL_CONTEXT_MARK`).
+    #[inline(always)]
+    fn task_context_atomic(self) -> Option<&'a AtomicUsize> {
+        assert!(self.heap_tag() == Some(TASK), "a task");
+        // SAFETY: `self` is a live task; when marked, its context word is 8-byte aligned.
+        unsafe {
+            ((*self.0).other == CELL_CONTEXT_MARK)
+                .then(|| AtomicUsize::from_ptr((self.0 as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize))
+        }
+    }
+    #[inline(always)]
+    fn task_result_raw(self) -> O {
+        let result = self.cell_val_atomic().load(Ordering::Acquire);
+        if result == OBSERVED_PENDING_TASK { ptr::null_mut() } else { result }
+    }
     /// A mutable cell's value and function (an `ST.Ref`'s or an unevaluated thunk's; either can be empty), owned, when
     /// no other thread shares the cell; `None` for another value.
     pub fn cell_contents(self) -> Option<(Option<Obj>, Option<Obj>)> {
-        if !matches!(self.object_kind(), ObjKind::Ref | ObjKind::Thunk) || self.ref_count() <= 0 { return None; }
-        // SAFETY: an unshared cell's two slots, read on its thread.
-        let parts = unsafe { [*cell_val(self.0), *cell_fun(self.0)] };
+        if !matches!(self.object_kind(), ObjKind::Ref | ObjKind::Thunk) || self.is_shared_cell() { return None; }
+        let parts = [self.local_cell_val().get(), self.local_cell_fun().get()];
         let [v, f] = parts.map(|p| (!p.is_null()).then(|| Ref(p, std::marker::PhantomData).to_owned()));
         Some((v, f))
     }
     /// Let the unshared cell escape its context ([`ESCAPED_CONTEXT`]), its value and function `value` and `fun` from
     /// now on (an empty one stays empty).
     pub fn escape_cell(self, value: Option<Obj>, fun: Option<Obj>) {
-        assert!(matches!(self.object_kind(), ObjKind::Ref | ObjKind::Thunk) && self.ref_count() > 0, "an unshared cell");
-        // SAFETY: an unshared cell, written on its thread; what it held was lent only as owned copies
-        // ([`Ref::cell_contents`]).
-        unsafe {
-            set_cell_context(self.0, ESCAPED_CONTEXT);
-            for (slot, new) in [cell_val(self.0), cell_fun(self.0)].into_iter().zip([value, fun]) {
-                let old = std::mem::replace(&mut *slot, new.map_or(std::ptr::null_mut(), Obj::into_raw));
-                if !old.is_null() { drop(Obj::<Any>(old, std::marker::PhantomData)); }
-            }
+        assert!(matches!(self.object_kind(), ObjKind::Ref | ObjKind::Thunk) && !self.is_shared_cell(), "an unshared cell");
+        self.set_cell_context(ESCAPED_CONTEXT);
+        for (slot, new) in [self.local_cell_val(), self.local_cell_fun()].into_iter().zip([value, fun]) {
+            let old = slot.replace(new.map_or(std::ptr::null_mut(), Obj::into_raw));
+            if !old.is_null() { drop(Obj::<Any>(old, std::marker::PhantomData)); }
         }
     }
     /// Whether this cell is shared across threads or persistent.
@@ -3592,8 +3596,7 @@ impl<'a> Ref<'a> {
     pub fn put_shared_ref(self, value: Obj) {
         assert!(matches!(self.object_kind(), ObjKind::Ref), "a reference cell");
         value.mark_mt();
-        let slot = unsafe { published_cell_value(self.0) };
-        assert!(slot.compare_exchange(ptr::null_mut(), value.into_raw(), Ordering::Release, Ordering::Relaxed).is_ok(),
+        assert!(self.cell_val_atomic().compare_exchange(ptr::null_mut(), value.into_raw(), Ordering::Release, Ordering::Relaxed).is_ok(),
             "put on a shared reference requires taking its old value");
     }
     /// Atomically replace a full shared `REF` cell's value, transferring the previous reference to the caller.
@@ -3601,19 +3604,17 @@ impl<'a> Ref<'a> {
         assert!(matches!(self.object_kind(), ObjKind::Ref), "a reference cell");
         let v = value.into_raw();
         mark_mt(v);
-        let prev = unsafe {
-            let slot = published_cell_value(self.0);
-            let mut previous = slot.load(Ordering::Relaxed);
-            loop {
-                if !previous.is_null() {
-                    match slot.compare_exchange_weak(previous, v, Ordering::AcqRel, Ordering::Relaxed) {
-                        Ok(old) => break old,
-                        Err(current) => previous = current,
-                    }
-                } else {
-                    std::hint::spin_loop();
-                    previous = slot.load(Ordering::Relaxed);
+        let slot = self.cell_val_atomic();
+        let mut previous = slot.load(Ordering::Relaxed);
+        let prev = loop {
+            if !previous.is_null() {
+                match slot.compare_exchange_weak(previous, v, Ordering::AcqRel, Ordering::Relaxed) {
+                    Ok(old) => break old,
+                    Err(current) => previous = current,
                 }
+            } else {
+                std::hint::spin_loop();
+                previous = slot.load(Ordering::Relaxed);
             }
         };
         Obj(prev, std::marker::PhantomData)
@@ -3622,18 +3623,14 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn set_local_ref(self, value: Obj) {
         assert!(matches!(self.object_kind(), ObjKind::Ref) && !self.is_shared_cell(), "a local reference cell");
-        unsafe {
-            let p = cell_val(self.0);
-            let old = *p;
-            *p = value.into_raw();
-            if !old.is_null() { drop(Obj::<Any>(old, std::marker::PhantomData)); }
-        }
+        let old = self.local_cell_val().replace(value.into_raw());
+        if !old.is_null() { drop(Obj::<Any>(old, std::marker::PhantomData)); }
     }
     /// Replace a full local `REF` cell's value, returning the previous reference.
     #[inline(always)]
     pub fn swap_local_ref(self, value: Obj) -> Obj {
         assert!(matches!(self.object_kind(), ObjKind::Ref) && !self.is_shared_cell(), "a local reference cell");
-        let previous = unsafe { std::mem::replace(&mut *cell_val(self.0), value.into_raw()) };
+        let previous = self.local_cell_val().replace(value.into_raw());
         assert!(!previous.is_null(), "an empty reference");
         Obj(previous, std::marker::PhantomData)
     }
@@ -3641,7 +3638,7 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn take_local_ref(self) -> Obj {
         assert!(matches!(self.object_kind(), ObjKind::Ref) && !self.is_shared_cell(), "a local reference cell");
-        let previous = unsafe { std::mem::replace(&mut *cell_val(self.0), ptr::null_mut()) };
+        let previous = self.local_cell_val().replace(ptr::null_mut());
         assert!(!previous.is_null(), "an empty reference");
         Obj(previous, std::marker::PhantomData)
     }
@@ -3649,135 +3646,129 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn restore_local_ref(self, value: Obj) {
         assert!(matches!(self.object_kind(), ObjKind::Ref) && !self.is_shared_cell(), "a local reference cell");
-        unsafe { *cell_val(self.0) = value.into_raw(); }
+        self.local_cell_val().set(value.into_raw());
     }
     /// Borrow a local `REF` cell's value while its runtime is borrowed.
     #[inline(always)]
     pub fn local_ref_borrow(self) -> Ref<'a> {
         assert!(matches!(self.object_kind(), ObjKind::Ref) && !self.is_shared_cell(), "a shared reference requires an owning read");
-        Ref(unsafe { *cell_val(self.0) }, std::marker::PhantomData)
+        Ref(self.local_cell_val().get(), std::marker::PhantomData)
     }
-    /// The address currently stored in a local `REF` or `THUNK` cell's value slot (`0` when empty).
+    /// The address currently stored in a `REF` or `THUNK` cell's value slot (`0` when empty).
     #[inline(always)]
     pub fn cell_value_addr(self) -> usize {
         assert!(matches!(self.object_kind(), ObjKind::Ref | ObjKind::Thunk), "a cell");
-        unsafe { *cell_val(self.0) as usize }
+        self.cell_val_atomic().load(Ordering::Relaxed) as usize
     }
     /// Read a boxed scalar word stored in a cooperative sync `REF` cell (mutex/condvar state).
     #[inline(always)]
     pub fn read_scalar_cell(self) -> usize {
         assert!(matches!(self.object_kind(), ObjKind::Ref), "a sync cell");
-        unbx(unsafe { *cell_val(self.0) })
+        unbx(self.cell_val_atomic().load(Ordering::Relaxed))
     }
     /// Write a boxed scalar word into a cooperative sync `REF` cell (mutex/condvar state).
     #[inline(always)]
     pub fn write_scalar_cell(self, value: usize) {
         assert!(matches!(self.object_kind(), ObjKind::Ref), "a sync cell");
-        unsafe { *cell_val(self.0) = bx(value); }
+        self.cell_val_atomic().store(bx(value), Ordering::Relaxed);
     }
     /// Read a thunk's evaluated value, owned, if it has already been forced.
     #[inline(always)]
     pub fn thunk_value_owned(self) -> Option<Obj> {
         assert!(matches!(self.object_kind(), ObjKind::Thunk), "a thunk");
-        let v = unsafe { thunk_value(self.0) };
+        let v = if self.is_shared_cell() { self.cell_val_atomic().load(Ordering::Acquire) } else { self.local_cell_val().get() };
         (!v.is_null()).then(|| Ref(v, std::marker::PhantomData).to_owned())
     }
     /// Take the closure out of an unforced local thunk, leaving its closure slot as `Unit`.
     #[inline(always)]
     pub fn thunk_take_local_closure(self) -> Obj {
         assert!(matches!(self.object_kind(), ObjKind::Thunk) && !self.is_shared_cell(), "a local thunk");
-        let f = unsafe { std::mem::replace(&mut *cell_fun(self.0), bx(0)) };
-        Obj(f, std::marker::PhantomData)
+        Obj(self.local_cell_fun().replace(bx(0)), std::marker::PhantomData)
     }
     /// Store an evaluated local thunk's value and return an owned reference to it.
     #[inline(always)]
     pub fn thunk_set_local_value(self, value: Obj) -> Obj {
         assert!(matches!(self.object_kind(), ObjKind::Thunk) && !self.is_shared_cell(), "a local thunk");
         let copy = value.clone();
-        unsafe { *cell_val(self.0) = value.into_raw(); }
+        self.local_cell_val().set(value.into_raw());
         copy
     }
     /// Atomically claim a shared thunk's closure for evaluation; `None` while another thread is evaluating it.
     pub fn thunk_take_shared_closure(self) -> Option<Obj> {
         assert!(matches!(self.object_kind(), ObjKind::Thunk), "a thunk");
-        let f = unsafe { AtomicPtr::from_ptr(cell_fun(self.0)).swap(ptr::null_mut(), Ordering::Acquire) };
+        let f = self.cell_fun_atomic().swap(ptr::null_mut(), Ordering::Acquire);
         (!f.is_null()).then(|| Obj(f, std::marker::PhantomData))
     }
     /// Restore a shared thunk's closure after an evaluation trap.
     pub fn thunk_restore_shared_closure(self, fun: Obj) {
         assert!(matches!(self.object_kind(), ObjKind::Thunk), "a thunk");
-        unsafe { AtomicPtr::from_ptr(cell_fun(self.0)).store(fun.into_raw(), Ordering::Release); }
+        self.cell_fun_atomic().store(fun.into_raw(), Ordering::Release);
     }
     /// Publish a shared thunk's evaluated value and return an owned reference to it.
     pub fn thunk_publish_shared_value(self, value: Obj) -> Obj {
         assert!(matches!(self.object_kind(), ObjKind::Thunk), "a thunk");
         value.mark_mt();
         let copy = value.clone();
-        unsafe { published_cell_value(self.0).store(value.into_raw(), Ordering::Release); }
+        self.cell_val_atomic().store(value.into_raw(), Ordering::Release);
         copy
     }
     /// The task a promise resolves, owned, when it has one.
     pub fn promise_task(self) -> Option<Obj> {
         assert!(matches!(self.object_kind(), ObjKind::Promise), "a promise");
-        // SAFETY: a promise's task slot.
-        let t = unsafe { *cell_val(self.0) };
+        let t = self.cell_val_atomic().load(Ordering::Relaxed);
         (!t.is_null()).then(|| Ref(t, std::marker::PhantomData).to_owned())
     }
     /// The task a promise resolves, borrowed for as long as the promise lives.
     #[inline(always)]
     pub fn promise_task_ref(self) -> Ref<'a> {
         assert!(matches!(self.object_kind(), ObjKind::Promise), "a promise");
-        Ref(unsafe { *cell_val(self.0) }, std::marker::PhantomData)
+        Ref(self.cell_val_atomic().load(Ordering::Relaxed), std::marker::PhantomData)
     }
     /// A task's owning runtime id (`ESCAPED_CONTEXT` if persistent/escaped).
     #[inline(always)]
     pub fn task_owner(self) -> usize {
-        assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
-        unsafe { task_context(self.0).map_or(ESCAPED_CONTEXT, |c| c.load(Ordering::Relaxed) >> 2) }
+        self.task_context_atomic().map_or(ESCAPED_CONTEXT, |c| c.load(Ordering::Relaxed) >> 2)
     }
     /// A task's state.
     pub fn task_state(self) -> TaskState {
         assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
-        // SAFETY: a task's result slot and flags, read atomically.
-        unsafe {
-            let result = task_result(self.0);
-            let completed = !result.is_null();
-            let converted = completed && (is_scalar(result) || task_context(self.0).is_none_or(|c| c.load(Ordering::Acquire) & CONVERTED_TASK_RESULT != 0));
-            let stable = completed && (is_scalar(result) || task_context(self.0).is_some_and(|c| c.load(Ordering::Acquire) & STABLE_TASK_RESULT != 0));
-            let owner = task_context(self.0).map_or(ESCAPED_CONTEXT, |c| c.load(Ordering::Relaxed) >> 2);
-            TaskState { completed, converted, stable, owner }
-        }
+        let result = self.task_result_raw();
+        let completed = !result.is_null();
+        let ctx = self.task_context_atomic();
+        let converted = completed && (is_scalar(result) || ctx.is_none_or(|c| c.load(Ordering::Acquire) & CONVERTED_TASK_RESULT != 0));
+        let stable = completed && (is_scalar(result) || ctx.is_some_and(|c| c.load(Ordering::Acquire) & STABLE_TASK_RESULT != 0));
+        let owner = ctx.map_or(ESCAPED_CONTEXT, |c| c.load(Ordering::Relaxed) >> 2);
+        TaskState { completed, converted, stable, owner }
     }
     /// A completed task's result, owned.
     pub fn task_result_owned(self) -> Option<Obj> {
         assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
-        // SAFETY: a task's result slot, read atomically; a completed task keeps its result until it is converted.
-        let r = unsafe { task_result(self.0) };
+        let r = self.task_result_raw();
         (!r.is_null()).then(|| Ref(r, std::marker::PhantomData).to_owned())
     }
     /// Whether this task's action slot holds a scalar (including `Unit` or a failure marker).
     #[inline(always)]
     pub fn task_action_scalar(self) -> Option<usize> {
         assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
-        let a = unsafe { AtomicPtr::from_ptr(cell_fun(self.0)).load(Ordering::Acquire) };
+        let a = self.cell_fun_atomic().load(Ordering::Acquire);
         is_scalar(a).then(|| unbx(a))
     }
     /// An owned handle to this task's current action object.
     pub fn task_action_owned(self) -> Obj {
         assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
-        let a = unsafe { AtomicPtr::from_ptr(cell_fun(self.0)).load(Ordering::Acquire) };
+        let a = self.cell_fun_atomic().load(Ordering::Acquire);
         Ref(a, std::marker::PhantomData).to_owned()
     }
     /// Atomically replace this task's action with `action`, returning the previous one.
     pub fn task_replace_action(self, action: Obj) -> Obj {
         assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
-        let prev = unsafe { AtomicPtr::from_ptr(cell_fun(self.0)).swap(action.into_raw(), Ordering::AcqRel) };
+        let prev = self.cell_fun_atomic().swap(action.into_raw(), Ordering::AcqRel);
         Obj(prev, std::marker::PhantomData)
     }
     /// Publish a scheduled task's result; return whether a foreign scheduler must be woken.
     pub fn task_publish(self, value: Obj) -> bool {
         assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
-        let previous = unsafe { AtomicPtr::from_ptr(cell_val(self.0)).swap(value.into_raw(), Ordering::AcqRel) };
+        let previous = self.cell_val_atomic().swap(value.into_raw(), Ordering::AcqRel);
         assert!(previous.is_null() || previous == OBSERVED_PENDING_TASK, "a task resolves once");
         previous == OBSERVED_PENDING_TASK
     }
@@ -3785,7 +3776,7 @@ impl<'a> Ref<'a> {
     pub fn task_try_publish_local(self, value: Obj) -> TaskLocalPublish {
         assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
         let v = value.into_raw();
-        let res = unsafe { AtomicPtr::from_ptr(cell_val(self.0)).compare_exchange(ptr::null_mut(), v, Ordering::Release, Ordering::Acquire) };
+        let res = self.cell_val_atomic().compare_exchange(ptr::null_mut(), v, Ordering::Release, Ordering::Acquire);
         match res {
             Ok(_) => TaskLocalPublish::Published,
             Err(current) if current == OBSERVED_PENDING_TASK => TaskLocalPublish::Observed(Obj(v, std::marker::PhantomData)),
@@ -3796,14 +3787,12 @@ impl<'a> Ref<'a> {
     pub fn task_try_publish(self, value: Obj) -> Option<bool> {
         assert!(self.heap_tag() == Some(TASK), "a task");
         let v = value.into_raw();
-        let published = unsafe {
-            let slot = AtomicPtr::from_ptr(cell_val(self.0));
-            loop {
-                let previous = slot.load(Ordering::Acquire);
-                if !previous.is_null() && previous != OBSERVED_PENDING_TASK { break None; }
-                if slot.compare_exchange(previous, v, Ordering::AcqRel, Ordering::Acquire).is_ok() {
-                    break Some(previous == OBSERVED_PENDING_TASK);
-                }
+        let slot = self.cell_val_atomic();
+        let published = loop {
+            let previous = slot.load(Ordering::Acquire);
+            if !previous.is_null() && previous != OBSERVED_PENDING_TASK { break None; }
+            if slot.compare_exchange(previous, v, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                break Some(previous == OBSERVED_PENDING_TASK);
             }
         };
         if published.is_none() { drop(Obj::<Any>(v, std::marker::PhantomData)); }
@@ -3811,20 +3800,17 @@ impl<'a> Ref<'a> {
     }
     /// Mark a local task's result as converted to a lasting host value.
     pub fn task_mark_result_converted(self) {
-        assert!(self.heap_tag() == Some(TASK), "a task");
-        unsafe { task_context(self.0).expect("a local task has a context").fetch_or(CONVERTED_TASK_RESULT, Ordering::Release); }
+        self.task_context_atomic().expect("a local task has a context").fetch_or(CONVERTED_TASK_RESULT, Ordering::Release);
     }
     /// Mark a pending task as observed by a foreign runtime.
     pub fn task_observe(self) {
         assert!(self.heap_tag() == Some(TASK), "a task");
-        unsafe {
-            let _ = AtomicPtr::from_ptr(cell_val(self.0)).compare_exchange(ptr::null_mut(), OBSERVED_PENDING_TASK, Ordering::AcqRel, Ordering::Acquire);
-        }
+        let _ = self.cell_val_atomic().compare_exchange(ptr::null_mut(), OBSERVED_PENDING_TASK, Ordering::AcqRel, Ordering::Acquire);
     }
     /// Whether this pending task has been observed by a foreign runtime.
     pub fn task_has_foreign_observer(self) -> bool {
         assert!(self.heap_tag() == Some(TASK), "a task");
-        unsafe { AtomicPtr::from_ptr(cell_val(self.0)).load(Ordering::Acquire) == OBSERVED_PENDING_TASK }
+        self.cell_val_atomic().load(Ordering::Acquire) == OBSERVED_PENDING_TASK
     }
     /// Replace the result of the completed, unconverted task of runtime `owner` (its only writer) with its conversion
     /// `value`, stable or not: the result is lent only as owned copies ([`Ref::task_result_owned`]).
@@ -3833,15 +3819,13 @@ impl<'a> Ref<'a> {
         assert_eq!(self.task_owner(), owner, "a task result is converted on its owning runtime");
         assert!(!self.task_state().converted, "a task result is converted once");
         let v = value.into_raw();
-        unsafe {
-            let slot = AtomicPtr::from_ptr(cell_val(self.0));
-            let old = slot.load(Ordering::Acquire);
-            assert!(!old.is_null() && old != OBSERVED_PENDING_TASK, "a completed task has a result");
-            assert!(slot.compare_exchange(old, v, Ordering::AcqRel, Ordering::Acquire).is_ok(), "an unpublished task has one writer");
-            let flags = CONVERTED_TASK_RESULT | if stable { STABLE_TASK_RESULT } else { 0 };
-            task_context(self.0).unwrap().fetch_or(flags, Ordering::Release);
-            drop(Obj::<Any>(old, std::marker::PhantomData));
-        }
+        let slot = self.cell_val_atomic();
+        let old = slot.load(Ordering::Acquire);
+        assert!(!old.is_null() && old != OBSERVED_PENDING_TASK, "a completed task has a result");
+        assert!(slot.compare_exchange(old, v, Ordering::AcqRel, Ordering::Acquire).is_ok(), "an unpublished task has one writer");
+        let flags = CONVERTED_TASK_RESULT | if stable { STABLE_TASK_RESULT } else { 0 };
+        self.task_context_atomic().unwrap().fetch_or(flags, Ordering::Release);
+        drop(Obj::<Any>(old, std::marker::PhantomData));
     }
 }
 
@@ -3961,26 +3945,23 @@ impl Holder {
 impl Obj {
     /// A new mutable cell (`ST.Ref`) of value `value`.
     pub fn new_cell(value: Obj) -> Obj {
-        // SAFETY: a fresh cell, which takes the value over.
-        Obj(unsafe { alloc_cell(REF, value.into_raw(), bx(0)) }, std::marker::PhantomData)
+        alloc_cell(REF, Some(value), Some(Obj::scalar(0)), 0, false)
     }
 }
 
 impl Ref<'_> {
     /// Set the unshared cell's value to `value` (`ST.Ref.set`); what it held was lent only as owned copies.
     pub fn set_cell(self, value: Obj) {
-        assert!(self.heap_tag() == Some(REF) && self.ref_count() > 0, "an unshared cell");
-        // SAFETY: an unshared cell's value slot, written on its thread.
-        unsafe {
-            let old = std::mem::replace(&mut *cell_val(self.0), value.into_raw());
-            if !old.is_null() { drop(Obj::<Any>(old, std::marker::PhantomData)); }
-        }
+        self.set_local_ref(value);
     }
     /// A cell's context (`set_cell_context`).
     pub fn cell_context(self) -> usize {
         assert!(matches!(self.heap_tag(), Some(REF | THUNK | PROMISE | TASK)), "a cell");
-        // SAFETY: a cell's context word.
-        unsafe { cell_context(self.0) }
+        // SAFETY: a live cell's context word when `CELL_CONTEXT_MARK` is set.
+        unsafe {
+            if (*self.0).other == CELL_CONTEXT_MARK { *((self.0 as *mut u8).add(layout::CELL_CONTEXT as usize) as *const usize) }
+            else { ESCAPED_CONTEXT }
+        }
     }
     /// Set a cell's context to `context`.
     pub fn set_cell_context(self, context: usize) {

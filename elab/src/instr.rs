@@ -52,7 +52,7 @@ pub fn multiplexed() -> bool { MULTIPLEXED.load(std::sync::atomic::Ordering::Rel
 /// In a forked process: the inherited counters count the parent's thread, so this thread counts afresh from here.
 pub fn after_fork() {
     for fd in [&FD, &FD_THREADS, &CYCLES_THREADS] {
-        *fd.borrow_mut() = CounterSlot::Unopened;
+        fd.with_borrow_mut(|slot| *slot = CounterSlot::Unopened);
     }
     for total in [&EXCLUDED, &BACKGROUND, &UNCHARGED, &TOOLS, &TOOLS_CYCLES, &BACKGROUND_CYCLES] { total.set(0); }
     EXCLUDING.set(0);
