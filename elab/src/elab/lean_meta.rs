@@ -75,6 +75,7 @@ mod state;
 mod tactic_dispatch;
 mod syntax;
 mod terms;
+mod keyed_decls;
 mod parser_ext;
 mod trie;
 #[cfg(test)]

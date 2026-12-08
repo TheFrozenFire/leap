@@ -1057,6 +1057,15 @@ pub struct Exts {
     /// The shared static closure `ofOLeanEntry := fun _ a => return a` of `registerSimpleScopedEnvExtension`,
     /// self-verified at registration time so `scoped_state` skips identity `rt.apply` round-trips.
     simple_scoped_decode: Option<usize>,
+    /// Function ids of `Lean.KeyedDeclsAttribute`'s `ofOLeanEntry` and `addEntry` closures,
+    /// self-verified at registration time from `macroAttribute` and `tacticElabAttribute`.
+    keyed_decls_decode_fn: Option<u32>,
+    keyed_decls_add_fn: Option<u32>,
+    /// Decoded `KeyedDeclsAttribute.AttributeEntry` results pre-computed once in the zygote,
+    /// keyed by `(ext_idx, alpha_addr)` so forked lanes reuse them without re-running `evalConstCheck`.
+    cached_keyed_decodes: FxHashMap<(usize, usize), State>,
+    /// Dependency image indices whose `KeyedDeclsAttribute` entries have already been pre-decoded in the zygote.
+    warmed_keyed_images: rustc_hash::FxHashSet<usize>,
     /// Persistent extension indices verified to export empty arrays when the module has not modified them.
     unmodified_export_empty: rustc_hash::FxHashSet<usize>,
     warmed_unmodified_pexts: usize,
@@ -6342,6 +6351,8 @@ fn ensure_scoped_descrs<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
         let registered = r.borrow().get_owned().erase();
         let mut descrs = FxHashMap::default();
         let (mut inst_decode, mut simp_decode) = (None, None);
+        let (mut macro_decode, mut tactic_decode) = (None, None);
+        let (mut macro_add, mut tactic_add) = (None, None);
         for k in 0..registered.borrow().array_size() {
             let scoped = registered.borrow().array_get(k);
             let descr = scoped.field(0);
@@ -6352,12 +6363,24 @@ fn ensure_scoped_descrs<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
                     inst_decode = Some(descr.field(2).addr());
                 } else if ext_name == "Lean.Meta.simpExtension" {
                     simp_decode = Some(descr.field(2).addr());
+                } else if ext_name == "Lean.Elab.macroAttribute" {
+                    macro_decode = descr.field(2).closure_info().map(|(f, _, _)| f);
+                    macro_add = descr.field(4).closure_info().and_then(|(f, ar, fx)| (ar == 2 && fx == 0).then_some(f));
+                } else if ext_name == "Lean.Elab.Tactic.tacticElabAttribute" {
+                    tactic_decode = descr.field(2).closure_info().map(|(f, _, _)| f);
+                    tactic_add = descr.field(4).closure_info().and_then(|(f, ar, fx)| (ar == 2 && fx == 0).then_some(f));
                 }
             }
             descrs.insert(ext_idx(ext.field(0)), (State::of(descr), State::of(scoped)));
         }
         if inst_decode.is_some() && inst_decode == simp_decode {
             rt.host.exts.simple_scoped_decode = inst_decode;
+        }
+        if macro_decode.is_some() && macro_decode == tactic_decode {
+            rt.host.exts.keyed_decls_decode_fn = macro_decode;
+        }
+        if macro_add.is_some() && macro_add == tactic_add {
+            rt.host.exts.keyed_decls_add_fn = macro_add;
         }
         rt.host.exts.scoped_descrs = Some(descrs);
     }
@@ -6495,14 +6518,18 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     let decode = descr.ref_handle().field(2).to_owned();
     let add = descr.ref_handle().field(4).to_owned();
     let simple_decode = rt.host.exts.simple_scoped_decode == Some(decode.borrow().addr());
+    let is_keyed_decode = decode.borrow().closure_info()
+        .is_some_and(|(f, _, _)| Some(f) == rt.host.exts.keyed_decls_decode_fn);
     #[derive(Clone, Copy)]
-    enum FastAdd { Simp, Instance, Closure }
+    enum FastAdd { Simp, Instance, KeyedDecls, Closure }
     let fast_add = match add.borrow().closure_info() {
         Some((fun_id, 2, 0)) => {
             if Some(fun_id) == rt.find_str("Lean.Meta.SimpTheorems.addSimpEntry") {
                 FastAdd::Simp
             } else if Some(fun_id) == rt.find_str("Lean.Meta.addInstanceEntry") {
                 FastAdd::Instance
+            } else if Some(fun_id) == rt.host.exts.keyed_decls_add_fn {
+                FastAdd::KeyedDecls
             } else {
                 FastAdd::Closure
             }
@@ -6592,16 +6619,43 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 && let Some(cached) = rt.host.exts.cached_parser_decodes.get(&alpha.addr())
             {
                 cached.clone().into_obj()
+            } else if is_keyed_decode
+                && let Some(cached) = rt.host.exts.cached_keyed_decodes.get(&(i, alpha.addr())).cloned()
+            {
+                if pure && !realize::is_certified(rt, cached.ref_handle()) {
+                    pure = false;
+                }
+                cached.into_obj()
             } else {
                 let out = rt.apply_obj(decode.clone(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
                 let decoded = est_value_obj(rt, out, "scoped imported entry")?;
-                if pure {
-                    if !realize::is_immutable_graph(rt, decoded.borrow()) {
-                        pure = false;
+                if !in_lane && is_keyed_decode && realize::is_certified(rt, alpha) {
+                    decoded.borrow().lasting();
+                    if let Ok(published) = realize::imported_state(rt, decoded.borrow(), Ref::scalar(0)) {
+                        published.borrow().lasting();
+                        rt.host.exts.cached_keyed_decodes.insert((i, alpha.addr()), State::from(published.clone()));
+                        if pure {
+                            epoch = lean_rt::obj::impure_epoch();
+                        }
+                        published
+                    } else {
+                        if pure {
+                            if !realize::is_immutable_graph(rt, decoded.borrow()) {
+                                pure = false;
+                            }
+                            epoch = lean_rt::obj::impure_epoch();
+                        }
+                        decoded
                     }
-                    epoch = lean_rt::obj::impure_epoch();
+                } else {
+                    if pure {
+                        if !realize::is_immutable_graph(rt, decoded.borrow()) {
+                            pure = false;
+                        }
+                        epoch = lean_rt::obj::impure_epoch();
+                    }
+                    decoded
                 }
-                decoded
             };
             if global {
                 // A simp set's theorem tries take the entry as a lazy subtree: the accumulator is the fold's alone
@@ -6610,6 +6664,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 let added = match fast_add {
                     FastAdd::Simp => super::simp::trie::map::add_simp_entry_direct(rt, state, beta.borrow(), inv1_hashes.as_mut()),
                     FastAdd::Instance => super::simp::trie::map::add_instance_entry_direct(rt, state, beta.borrow()),
+                    FastAdd::KeyedDecls => super::keyed_decls::add_entry_direct(rt, &add, state, beta),
                     FastAdd::Closure => rt.apply_obj(add.clone(), [state, beta]),
                 };
                 rt.host.exts.lazy_tries.folding = false;
