@@ -1836,14 +1836,11 @@ fn sort_and_dedup_entries<C: Core>(rt: &mut Rt<H<C>>, entries: &mut Vec<BucketEn
     }
 }
 
-fn add_import_closure<C: Core>(rt: &Rt<H<C>>) -> R<Obj<Any>> {
+fn add_import_closure<C: Core>(rt: &mut Rt<H<C>>) -> R<Obj<Any>> {
     let fid = rt
         .find_str(ADD_IMPORT_NAME)
         .ok_or_else(|| Trap(format!("missing {ADD_IMPORT_NAME}")))?;
-    let arity = rt
-        .arity(fid)
-        .ok_or_else(|| Trap(format!("missing arity for {ADD_IMPORT_NAME}")))?;
-    Ok(Obj::closure(fid, arity as u16))
+    super::closure(rt, fid)
 }
 
 fn key_to_query_subkey<C: Core>(rt: &Rt<H<C>>, k: Ref<'_, lean::LazyDiscrKey>) -> QuerySubKey {
@@ -2474,6 +2471,16 @@ mod tests {
             assert_eq!(stars.borrow().len(), 1);
             let entry = stars.borrow().get(0).unwrap();
             assert!(entry.fst().same(star_name.borrow()));
+
+            // Regression: `add_import_closure` must use the boxed consuming entry point (`._boxed`)
+            // so `addConstImportData`'s closure application does not leak `Core.Context`/`Meta.Context`/refs.
+            let act = add_import_closure(rt).expect("addImport closure");
+            let fn_id = act.borrow().closure_fn() as u32;
+            let fn_name = rt.name_of(fn_id);
+            assert!(
+                fn_name.ends_with("._boxed"),
+                "addImport closure must resolve to boxed wrapper, got {fn_name}"
+            );
         }).unwrap().join().unwrap();
     }
 

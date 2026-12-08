@@ -1336,6 +1336,17 @@ impl Exts {
         self.forget_terms();
     }
 
+    pub(super) fn retain_declared_realizations(&mut self, keep: impl FnMut(u32) -> bool) {
+        self.realizations.retain_declared(keep);
+        loop {
+            self.collect_versions();
+            let collected = self.realizations.collect();
+            let retired = std::mem::take(&mut *self.retired_objects.borrow_mut());
+            if retired.is_empty() && !collected { break; }
+            drop(retired);
+        }
+    }
+
     pub fn end_declaration(&mut self) {
         self.forget_terms();
         self.realizations.end_declaration();
