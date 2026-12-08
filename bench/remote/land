@@ -10,7 +10,7 @@
 # unit tests) comes from the central lanes, the nightly and validation of each main head, not from a landing: validation runs the fixture suite
 # (elab/tests/checkpoints.rs) and the unit tests on each validated head. If main moves, merges again and repeats the
 # compile check (every target, the tests included) when the new commits change source or build files; the first merge
-# gets it too. A passing CI's push is its merge queue batch's head, a fast-forward of main. Speed and memory are not landing checks: validation
+# gets it too. Speed and memory are not landing checks: validation
 # measures each batch of landings, and its bisector names the commit behind a regression.
 # Main never expects shared data that no published generation has, and a landing never holds the shared data's write
 # lock (shared-write's) while it waits for a VM: what its candidate reads that main's generation does not have is made
@@ -99,7 +99,8 @@ merge() {
   }
 }
 # lower_budget: the budgets of the files whose counts this landing lowered below main's, lowered in a commit of its own,
-# made before the CI, which tests it: two landings lowering one file conflict on the table and ride batches of their own.
+# made just before each push under land.lock: made at an earlier merge, two landings lowering one file would conflict on
+# the table at their next merge.
 lower_budget() {
   local table index blob
   table=$(mktemp)
@@ -140,8 +141,7 @@ guard() {
       { echo "land: the compatibility guard failed (above)" >&2; exit 1; }
     return
   fi
-  cidir=$dir
-  echo "land: the CI on ${head:0:10} through the merge queue, into $dir (its progress below)" >&2
+  echo "land: the CI on ${head:0:10}, into $dir (its progress below)" >&2
   "$HOME/code/leap/bench/gate/gate.sh" "$head" "$dir" ||
     { echo "land: the CI failed (above; its verdict in $dir/verdict.txt): run its failing items on your VM with the commands it ends with, then land again" >&2; exit 1; }
 }
@@ -310,17 +310,8 @@ if [ "$(fingerprint "$head")" != "$(fingerprint "$checked")" ]; then
   stage &
   staging=$!
 fi
-lower_budget
-cidir=
 guard
 ci=passed
-# The merge queue's batch head (OUT/head): this candidate on main and the batches ahead of it, now landed, a
-# fast-forward of main.
-if [ -n "$cidir" ] && [ -s "$cidir/head" ]; then
-  head=$(cat "$cidir/head")
-  git fetch -q origin
-  checked=$(git rev-parse origin/main)
-fi
 if [ -n "$staging" ]; then
   enter shared
   wait "$staging" || exit 1
@@ -351,10 +342,9 @@ while :; do
   if [ -n "$late" ]; then
     (source "$remote/lib.sh" && shared_prepare) || { echo "land: preparing the shared data's next generation failed (above); not pushing" >&2; exit 1; }
   fi
+  lower_budget
   while ! git push -q origin "$head:main" 2> "$err"; do
     git fetch -q origin
-    # Another candidate of the batch pushed its head.
-    git merge-base --is-ancestor "$head" origin/main && break
     git merge-base --is-ancestor origin/main "$head" && { cat "$err"; echo "land: the push was rejected, not because main moved" >&2; exit 1; } >&2
     echo "land: main moved since the merge; merging it again" >&2
     before=$checked
@@ -371,6 +361,7 @@ while :; do
       again=1
       break
     fi
+    lower_budget
   done
   [ -n "$again" ] || { pushed=1; break; }
   echo "land: the merge changed what the shared data must be; staging it again" >&2

@@ -37,7 +37,7 @@ Your own stream (from the orchestrator) says which of these you're driving. Spee
 - Land when ready; whoever lands second merges. Don't hold or narrow your work to avoid merge conflicts; wait on another branch only for a real code dependency.
 - A deviation from stock in the gate (`bench/lean-tests/deviations.tsv`) needs the orchestrator: propose it with its reason.
 - Changes under `kernel/` need the kernel-proof coordinator's accept before landing (T3 thread `150cff60-70e5-4c5a-bc88-7107551809b4`; see `kernel/AGENTS.md`, "Changing the kernel"). Never touch `kernel/verification`.
-- Land and move on: when a CI batch fails, the infra worker finds whose change failed which tests. You hear only of a failure your own change causes: your land event's `ciVerdict` names the failing tests and the `bench/gate/rerun.sh` commands that run them again. Fix, push and land again.
+- A red CI is yours to fix: your land event's `ciVerdict` names the failing tests and the `bench/gate/rerun.sh` commands that run them again. Fix, push and land again.
 
 ## Your VM
 
@@ -67,7 +67,7 @@ Message another worker with `t3_thread_send` to its thread below. Send with `mod
 - module artifacts and memory: thread:delegated-task:command%3Amcp%3Ab9099e6c-f58f-4296-9c82-5e65c6a4affa%3Adelegate-task%3A9fe577a1-5223-47fc-a672-f4c92cd5f98f
 - runtime safety: thread:delegated-task:command%3Amcp%3A09ada4f1-b73d-4c3c-a997-9304601cb402%3Adelegate-task%3A7771967a-fb8c-41b9-83b4-21ac2c5ffdb3
 - runtime safety, second worker: thread:delegated-task:command%3Amcp%3A72da7fc8-0ee7-4fad-8203-2f157f2074a4%3Adelegate-task%3A714d7c36-ecd5-4fd5-a9d6-129db70ad1a3
-- infra (untangles failed CI batches): thread:delegated-task:command%3Amcp%3Ab667ea6c-5a23-458e-903d-2170cc9f63cb%3Adelegate-task%3A8d8dfe71-881a-45f8-b5c5-64d5be98292b
+- infra (land and the CI): thread:delegated-task:command%3Amcp%3Ab667ea6c-5a23-458e-903d-2170cc9f63cb%3Adelegate-task%3A8d8dfe71-881a-45f8-b5c5-64d5be98292b
 
 ## Checked by land
 
