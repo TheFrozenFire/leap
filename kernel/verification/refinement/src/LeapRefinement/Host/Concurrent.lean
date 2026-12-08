@@ -235,14 +235,632 @@ def ExecPinnedConcurrent (b : BuildIdentity) (pref : RustPrefix) : Prop :=
 
 theorem OpenPublic_append {p : Nat} (xs ys : List (Label sessionABI p)) :
     OpenPublic (xs ++ ys) = ys.foldl openPublicStep (OpenPublic xs) := by
-  sorry
+  simp [OpenPublic, List.foldl_append]
 
-/-- Between `enterABI` and `leaveABI` of an exclusive call on `iid`, no other label in `inner`
-mutates or drops `inputs iid` under `DisjointLivePublic`.
-Proof idea: induct along `inner`; `DisjointLivePublic` prevents any other `enterABI` with
-`.exclusive iid` or `.dropPublic (.input iid)` while `(owner, .exclusive iid) ∈ OpenPublic`,
-and `PublicWellBracketed` ensures no matching `leaveABI` for an exclusive call on `iid` occurs
-without an open exclusive activation on `iid`. -/
+private theorem setKey_ne {α β : Type} [DecidableEq α] {f : α → β} {k x : α} {v : β}
+    (h : x ≠ k) : setKey f k v x = f x := by
+  simp [setKey, h]
+
+private theorem sessionLeaveState_nextInputId_le {st st' : HostState} {c : Call}
+    {args : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c args ret}
+    (h : sessionLeaveState st c args ret out = some st') :
+    st.nextInputId ≤ st'.nextInputId := by
+  cases c with
+  | newInput _ =>
+    simp only [sessionLeaveState] at h
+    split at h
+    · cases h; exact Nat.le_succ _
+    · cases h
+  | inspect _ _ =>
+    cases h; exact Nat.le_refl _
+  | checkpoint iid =>
+    rcases out with ⟨inp', rawRet⟩
+    cases ret <;> cases rawRet <;> simp only [sessionLeaveState] at h
+    · split at h <;> cases h; exact Nat.le_refl _
+    · cases h
+    · cases h
+    · split at h <;> cases h; exact Nat.le_refl _
+  | commitCp iid tid =>
+    cases ret <;> simp only [sessionLeaveState] at h
+    · split at h
+      · split at h <;> cases h; exact Nat.le_refl _
+      · cases h
+    · cases h; exact Nat.le_refl _
+  | rollbackCp iid tid =>
+    cases ret <;> simp only [sessionLeaveState] at h
+    · split at h
+      · split at h <;> cases h; exact Nat.le_refl _
+      · cases h
+    · cases h; exact Nat.le_refl _
+  | strName _ _ _ | numName _ _ _ | level _ _ | node _ _ | declare _ _ | flush _
+  | whnfUnder _ _ _ _ | inferUnder _ _ _ _ | defEqUnder _ _ _ _ _ | viewOp _ _
+  | releaseMem _ | takeRelease _ =>
+    cases h; exact Nat.le_refl _
+
+private theorem sessionLeaveState_none_ge {st st' : HostState} {c : Call}
+    {args : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c args ret}
+    (h : sessionLeaveState st c args ret out = some st')
+    (hge : ∀ id, st.nextInputId ≤ id → st.inputs id = none)
+    (hacc : ∀ iid, receiverAccess c = .exclusive iid → iid < st.nextInputId) :
+    ∀ id, st'.nextInputId ≤ id → st'.inputs id = none := by
+  cases c with
+  | newInput _ =>
+    simp only [sessionLeaveState] at h
+    split at h
+    · cases h
+      intro id hid
+      dsimp only at hid ⊢
+      rw [setKey_ne (Nat.ne_of_gt (Nat.lt_of_succ_le hid))]
+      exact hge id (Nat.le_of_succ_le hid)
+    · cases h
+  | inspect _ _ =>
+    cases h; exact hge
+  | checkpoint iid =>
+    have hlt : iid < st.nextInputId := hacc iid rfl
+    rcases out with ⟨inp', rawRet⟩
+    cases ret <;> cases rawRet <;> simp only [sessionLeaveState] at h
+    · split at h
+      · cases h; intro id hid; dsimp only at hid ⊢
+        rw [setKey_ne (Nat.ne_of_gt (Nat.lt_of_lt_of_le hlt hid))]; exact hge id hid
+      · cases h
+    · cases h
+    · cases h
+    · split at h
+      · cases h; intro id hid; dsimp only at hid ⊢
+        rw [setKey_ne (Nat.ne_of_gt (Nat.lt_of_lt_of_le hlt hid))]; exact hge id hid
+      · cases h
+  | commitCp iid tid =>
+    have hlt : iid < st.nextInputId := hacc iid rfl
+    cases ret <;> simp only [sessionLeaveState] at h
+    · split at h
+      · split at h
+        · cases h; intro id hid; dsimp only at hid ⊢
+          rw [setKey_ne (Nat.ne_of_gt (Nat.lt_of_lt_of_le hlt hid))]; exact hge id hid
+        · cases h
+      · cases h
+    · cases h; intro id hid; dsimp only at hid ⊢
+      rw [setKey_ne (Nat.ne_of_gt (Nat.lt_of_lt_of_le hlt hid))]; exact hge id hid
+  | rollbackCp iid tid =>
+    have hlt : iid < st.nextInputId := hacc iid rfl
+    cases ret <;> simp only [sessionLeaveState] at h
+    · split at h
+      · split at h
+        · cases h; intro id hid; dsimp only at hid ⊢
+          rw [setKey_ne (Nat.ne_of_gt (Nat.lt_of_lt_of_le hlt hid))]; exact hge id hid
+        · cases h
+      · cases h
+    · cases h; intro id hid; dsimp only at hid ⊢
+      rw [setKey_ne (Nat.ne_of_gt (Nat.lt_of_lt_of_le hlt hid))]; exact hge id hid
+  | strName iid _ _ | numName iid _ _ | level iid _ | node iid _ | declare iid _ | flush iid
+  | whnfUnder iid _ _ _ | inferUnder iid _ _ _ | defEqUnder iid _ _ _ _ | viewOp iid _
+  | releaseMem iid | takeRelease iid =>
+    have hlt : iid < st.nextInputId := hacc iid rfl
+    cases h; intro id hid; dsimp only at hid ⊢
+    rw [setKey_ne (Nat.ne_of_gt (Nat.lt_of_lt_of_le hlt hid))]; exact hge id hid
+
+private theorem sessionArgsAt_input_some {st : HostState} {c : Call} {args : SessionArgs c}
+    {iid : InputId}
+    (hargs : sessionArgsAt st c = some args)
+    (hacc : receiverAccess c = .exclusive iid ∨ receiverAccess c = .shared iid) :
+    (st.inputs iid).isSome := by
+  cases c <;> simp only [receiverAccess, reduceCtorEq, or_self] at hacc
+  all_goals rcases hacc with h | h <;> try cases h
+  all_goals simp only [sessionArgsAt] at hargs
+  all_goals try (rw [hargs]; rfl)
+  all_goals
+    cases hget : st.inputs iid with
+    | none => simp [hget] at hargs
+    | some _ => rfl
+
+private theorem sessionLeaveState_preserves_input {st st' : HostState} {c : Call}
+    {args : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c args ret}
+    {iid : InputId}
+    (h : sessionLeaveState st c args ret out = some st')
+    (hne : receiverAccess c ≠ .exclusive iid)
+    (hlt : iid < st.nextInputId) :
+    st'.inputs iid = st.inputs iid := by
+  cases c with
+  | newInput _ =>
+    simp only [sessionLeaveState] at h
+    split at h
+    · cases h; dsimp only; exact setKey_ne (Nat.ne_of_lt hlt)
+    · cases h
+  | inspect _ _ =>
+    cases h; rfl
+  | checkpoint j =>
+    have hji : iid ≠ j := fun heq => hne (by simp [receiverAccess, heq])
+    rcases out with ⟨inp', rawRet⟩
+    cases ret <;> cases rawRet <;> simp only [sessionLeaveState] at h
+    · split at h <;> cases h; dsimp only; exact setKey_ne hji
+    · cases h
+    · cases h
+    · split at h <;> cases h; dsimp only; exact setKey_ne hji
+  | commitCp j tid =>
+    have hji : iid ≠ j := fun heq => hne (by simp [receiverAccess, heq])
+    cases ret <;> simp only [sessionLeaveState] at h
+    · split at h
+      · split at h <;> cases h; dsimp only; exact setKey_ne hji
+      · cases h
+    · cases h; dsimp only; exact setKey_ne hji
+  | rollbackCp j tid =>
+    have hji : iid ≠ j := fun heq => hne (by simp [receiverAccess, heq])
+    cases ret <;> simp only [sessionLeaveState] at h
+    · split at h
+      · split at h <;> cases h; dsimp only; exact setKey_ne hji
+      · cases h
+    · cases h; dsimp only; exact setKey_ne hji
+  | strName j _ _ | numName j _ _ | level j _ | node j _ | declare j _ | flush j
+  | whnfUnder j _ _ _ | inferUnder j _ _ _ | defEqUnder j _ _ _ _ | viewOp j _
+  | releaseMem j | takeRelease j =>
+    have hji : iid ≠ j := fun heq => hne (by simp [receiverAccess, heq])
+    cases h; dsimp only; exact setKey_ne hji
+
+private theorem sessionDropState_preserves_input {st st' : HostState} {d : SessionDrop}
+    {iid : InputId} (h : sessionDropState st d = some st') (hne : d ≠ .input iid) :
+    st'.inputs iid = st.inputs iid := by
+  cases d with
+  | input j =>
+    cases h; dsimp only
+    exact setKey_ne (fun heq => hne (congrArg SessionDrop.input heq.symm))
+  | token _ =>
+    cases h; rfl
+
+private theorem openPublic_mem_of_enter {p : Nat} {pre : List (Label sessionABI p)}
+    {owner : Activation p} {c : Call} {args : SessionArgs c} :
+    (owner, receiverAccess c) ∈ OpenPublic (pre ++ [⟨owner, .enterABI c args⟩]) := by
+  rw [OpenPublic_append]
+  simp [openPublicStep]
+
+private theorem openPublic_mem_preserved {p : Nat} {xs : List (Label sessionABI p)}
+    {acc : List (Activation p × ReceiverAccess)} {owner : Activation p} {a : ReceiverAccess}
+    (hmem : (owner, a) ∈ acc)
+    (hno : ∀ l ∈ xs, l.activation = owner → l.isABI = false) :
+    (owner, a) ∈ xs.foldl openPublicStep acc := by
+  induction xs generalizing acc with
+  | nil => exact hmem
+  | cons l ls ih =>
+    apply ih _ (fun l' hl' => hno l' (List.mem_cons_of_mem _ hl'))
+    have hl : l.activation = owner → l.isABI = false := hno l (List.mem_cons_self ..)
+    cases hobs : l.observation with
+    | enterABI c args =>
+      simp only [openPublicStep, hobs]
+      exact List.mem_cons_of_mem _ hmem
+    | leaveABI c args ret out =>
+      simp only [openPublicStep, hobs, List.mem_filter, decide_eq_true_eq]
+      refine ⟨hmem, fun heq => ?_⟩
+      have hfalse := hl heq.symm
+      simp [Label.isABI, hobs] at hfalse
+    | _ =>
+      simp only [openPublicStep, hobs]
+      exact hmem
+
+private theorem activationReplay_nextTicket_le {A p} {code : CodeTable A}
+    {s t : Activations code p} {ls : List (Label A p)}
+    (h : ActivationReplay s ls t) : s.nextTicket ≤ t.nextTicket := by
+  induction h with
+  | nil => exact Nat.le_refl _
+  | cons hstep _ ih => exact Nat.le_trans hstep.current.monotone ih
+
+private theorem activationReplay_split {A p} {code : CodeTable A}
+    {s u : Activations code p} {xs ys : List (Label A p)}
+    (h : ActivationReplay s (xs ++ ys) u) :
+    ∃ t, ActivationReplay s xs t ∧ ActivationReplay t ys u := by
+  induction xs generalizing s with
+  | nil => exact ⟨s, .nil _, h⟩
+  | cons l ls ih =>
+    cases h with
+    | cons hstep htail =>
+      obtain ⟨t, h1, h2⟩ := ih htail
+      exact ⟨t, .cons hstep h1, h2⟩
+
+private theorem no_enter_same_owner_after {A p} {code : CodeTable A}
+    {s u : Activations code p} {prior rest : List (Label A p)}
+    {owner : Activation p} {c : A.Call} {args : A.Args c}
+    (h : ActivationReplay s (prior ++ ⟨owner, .enterABI c args⟩ :: rest) u) :
+    ∀ l ∈ rest, ∀ c' args', l ≠ ⟨owner, .enterABI c' args'⟩ := by
+  obtain ⟨t₁, _, htail⟩ := activationReplay_split h
+  cases htail with
+  | @cons _ _ tMid _ _ hEnter hRest =>
+    have hcur := hEnter.current
+    simp only [Label.bracket] at hcur
+    have hfresh : owner.ticket.serial = t₁.nextTicket ∧ tMid.nextTicket = t₁.nextTicket + 1 := by
+      generalize t₁.stack owner.lane = stk₁ at hcur
+      generalize tMid.stack owner.lane = stk₂ at hcur
+      generalize hn : tMid.nextTicket = n₂ at hcur
+      cases hcur with
+      | enter hf => exact ⟨hf, rfl⟩
+    intro l hl c' args' heq
+    subst heq
+    obtain ⟨pre, post, rfl⟩ := List.append_of_mem hl
+    obtain ⟨t₂, hPre, hTail₂⟩ := activationReplay_split hRest
+    cases hTail₂ with
+    | @cons _ _ tMid₂ _ _ hEnter₂ _ =>
+      have hcur₂ := hEnter₂.current
+      simp only [Label.bracket] at hcur₂
+      have hfresh₂ : owner.ticket.serial = t₂.nextTicket := by
+        generalize t₂.stack owner.lane = stk₁ at hcur₂
+        generalize tMid₂.stack owner.lane = stk₂ at hcur₂
+        generalize tMid₂.nextTicket = n₂ at hcur₂
+        cases hcur₂ with
+        | enter hf => exact hf
+      have hle := activationReplay_nextTicket_le hPre
+      omega
+
+private theorem inner_no_owner_abi {σ : ConcurrentRuntime}
+    {owner : Activation σ.p} {prior inner later : List (Label sessionABI σ.p)}
+    {c : Call} {args : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c args ret}
+    (hlog : σ.log = prior ++ ⟨owner, .enterABI c args⟩ ::
+      (inner ++ ⟨owner, .leaveABI c args ret out⟩ :: later)) :
+    ∀ l' ∈ inner, l'.activation = owner → l'.isABI = false := by
+  have hLeavePref :
+      (prior ++ ⟨owner, .enterABI c args⟩ :: inner) ++ [⟨owner, .leaveABI c args ret out⟩] <+: σ.log := by
+    rw [hlog]; refine ⟨later, ?_⟩; simp [List.append_assoc]
+  obtain ⟨_, prior', inner', heq, hno'⟩ := σ.bracketed.1 _ _ hLeavePref c args ret out rfl
+  have hact := (hlog ▸ σ.replay).activations
+  by_cases hlen : prior'.length ≤ prior.length
+  · intro l' hl' hown
+    have hmem : l' ∈ inner' := by
+      have hdrop := congrArg (List.drop (prior'.length + 1)) heq
+      have h1 : (prior' ++ ⟨owner, .enterABI c args⟩ :: inner').drop (prior'.length + 1) = inner' := by
+        rw [show prior' ++ ⟨owner, .enterABI c args⟩ :: inner' =
+          (prior' ++ [⟨owner, .enterABI c args⟩]) ++ inner' by simp,
+          List.drop_append_of_le_length (by simp)]
+        simp
+      rw [h1] at hdrop
+      rw [← hdrop]
+      have h2 : inner = (prior ++ ⟨owner, .enterABI c args⟩ :: inner).drop (prior.length + 1) := by
+        rw [show prior ++ ⟨owner, .enterABI c args⟩ :: inner =
+          (prior ++ [⟨owner, .enterABI c args⟩]) ++ inner by simp,
+          List.drop_append_of_le_length (by simp)]
+        simp
+      have hsub : List.drop (prior.length + 1) (prior ++ ⟨owner, .enterABI c args⟩ :: inner) <:+
+          List.drop (prior'.length + 1) (prior ++ ⟨owner, .enterABI c args⟩ :: inner) := by
+        have : prior.length + 1 = (prior'.length + 1) + (prior.length - prior'.length) := by omega
+        rw [this, ← List.drop_drop]
+        exact List.drop_suffix ..
+      rw [h2] at hl'
+      exact hsub.subset hl'
+    exact hno' l' hmem hown
+  · exfalso
+    have hgt : prior.length < prior'.length := Nat.lt_of_not_ge hlen
+    have hidx : (prior ++ ⟨owner, .enterABI c args⟩ :: inner)[prior'.length]? =
+        some ⟨owner, .enterABI c args⟩ := by
+      rw [heq, List.getElem?_append_right (Nat.le_refl _)]
+      simp
+    have hmemIn : ⟨owner, .enterABI c args⟩ ∈ inner := by
+      rw [List.getElem?_append_right (by omega)] at hidx
+      cases hd : prior'.length - prior.length with
+      | zero => omega
+      | succ k =>
+        rw [hd, List.getElem?_cons_succ] at hidx
+        exact List.mem_of_getElem? hidx
+    exact no_enter_same_owner_after hact ⟨owner, .enterABI c args⟩
+      (List.mem_append_left _ hmemIn) c args rfl
+
+private theorem openPublic_no_exclusive_while_held {σ : ConcurrentRuntime}
+    {owner : Activation σ.p} {prior inner later : List (Label sessionABI σ.p)}
+    {c : Call} {args : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c args ret}
+    {iid : InputId}
+    (hlog : σ.log = prior ++ ⟨owner, .enterABI c args⟩ ::
+      (inner ++ ⟨owner, .leaveABI c args ret out⟩ :: later))
+    (hacc : receiverAccess c = .exclusive iid ∨ receiverAccess c = .shared iid) :
+    ∀ innerPre, innerPre <+: inner →
+      ∀ act', (act', .exclusive iid) ∈ OpenPublic (prior ++ ⟨owner, .enterABI c args⟩ :: innerPre) →
+        act' = owner := by
+  have hnoInner := inner_no_owner_abi hlog
+  intro innerPre
+  induction innerPre using List.reverseRecOn with
+  | nil =>
+    intro hpref act' hmem
+    rcases hpref with ⟨innerRest, rfl⟩
+    have hEnterPref : prior ++ [⟨owner, .enterABI c args⟩] <+: σ.log := by
+      rw [hlog]
+      refine ⟨innerRest ++ ⟨owner, .leaveABI c args ret out⟩ :: later, ?_⟩
+      simp [List.append_assoc]
+    have hdisjEnter := σ.disjoint.1 prior ⟨owner, .enterABI c args⟩ hEnterPref c args rfl
+    have hmem' : (act', .exclusive iid) ∈
+        (owner, receiverAccess c) :: OpenPublic prior := by
+      simpa [OpenPublic, List.foldl_append, openPublicStep] using hmem
+    rcases List.mem_cons.mp hmem' with heq | hprior
+    · exact congrArg Prod.fst heq
+    · rcases hacc with he | hs
+      · rw [he] at hdisjEnter
+        exact False.elim ((hdisjEnter.2 act').1 hprior)
+      · rw [hs] at hdisjEnter
+        exact False.elim (hdisjEnter.2 act' hprior)
+  | append_singleton xs l ih =>
+    intro hpref act' hmem
+    rcases hpref with ⟨innerRest, hinnerEq⟩
+    have hxsPref : xs <+: inner := ⟨l :: innerRest, by simpa [List.append_assoc] using hinnerEq⟩
+    have hPrefL : (prior ++ ⟨owner, .enterABI c args⟩ :: xs) ++ [l] <+: σ.log := by
+      rw [hlog, ← hinnerEq]
+      refine ⟨innerRest ++ ⟨owner, .leaveABI c args ret out⟩ :: later, ?_⟩
+      simp [List.append_assoc]
+    have hxsNo : ∀ l' ∈ xs, l'.activation = owner → l'.isABI = false :=
+      fun l' hl' => hnoInner l' (hxsPref.subset hl')
+    have hOwnerIn : (owner, receiverAccess c) ∈ OpenPublic (prior ++ ⟨owner, .enterABI c args⟩ :: xs) := by
+      rw [show prior ++ ⟨owner, .enterABI c args⟩ :: xs =
+        (prior ++ [⟨owner, .enterABI c args⟩]) ++ xs by simp [List.append_assoc]]
+      rw [OpenPublic_append]
+      exact openPublic_mem_preserved openPublic_mem_of_enter hxsNo
+    rw [show prior ++ ⟨owner, .enterABI c args⟩ :: (xs ++ [l]) =
+      (prior ++ ⟨owner, .enterABI c args⟩ :: xs) ++ [l] by simp [List.append_assoc],
+      OpenPublic_append] at hmem
+    simp only [List.foldl_cons, List.foldl_nil] at hmem
+    cases hobs : l.observation with
+    | enterABI c' args' =>
+      simp only [openPublicStep, hobs, List.mem_cons] at hmem
+      rcases hmem with heq | hprev
+      · have hacc' : receiverAccess c' = .exclusive iid := (congrArg Prod.snd heq).symm
+        have hd := σ.disjoint.1 _ l hPrefL c' args' hobs
+        rw [hacc'] at hd
+        rcases hacc with he | hs
+        · rw [he] at hOwnerIn
+          exact False.elim ((hd.2 owner).1 hOwnerIn)
+        · rw [hs] at hOwnerIn
+          exact False.elim ((hd.2 owner).2 hOwnerIn)
+      · exact ih hxsPref act' hprev
+    | leaveABI c' args' ret' out' =>
+      simp only [openPublicStep, hobs, List.mem_filter] at hmem
+      exact ih hxsPref act' hmem.1
+    | _ =>
+      simp only [openPublicStep, hobs] at hmem
+      exact ih hxsPref act' hmem
+
+private theorem boundaryReplay_nextInputId_le {p : Nat} {code : CodeTable sessionABI}
+    {atom : AtomicExecution p} {history ls : List (Label sessionABI p)}
+    {s t : Resources code p}
+    (h : BoundaryReplay (sessionPublicOps p) atom history s ls t) :
+    s.public.nextInputId ≤ t.public.nextInputId := by
+  induction h with
+  | nil => exact Nat.le_refl _
+  | @cons _ _ l _ _ _ head _ ih =>
+    have hpub := head.publicEffect
+    cases hobs : l.observation with
+    | enterABI c args =>
+      simp only [PublicStep, sessionPublicOps, hobs] at hpub
+      rcases hpub with ⟨_, _, hif⟩
+      split at hif
+      · rw [← Option.some.inj hif] at ih; exact ih
+      · cases hif
+    | leaveABI c args ret out =>
+      simp only [PublicStep, sessionPublicOps, hobs] at hpub
+      exact Nat.le_trans (sessionLeaveState_nextInputId_le hpub) ih
+    | dropPublic d =>
+      simp only [PublicStep, sessionPublicOps, hobs] at hpub
+      cases d with
+      | input _ => rw [← Option.some.inj hpub] at ih; exact ih
+      | token _ => rw [← Option.some.inj hpub] at ih; exact ih
+    | _ =>
+      simp only [PublicStep, hobs] at hpub
+      rw [hpub] at ih; exact ih
+
+private theorem boundaryReplay_open_input_lt {σ : ConcurrentRuntime}
+    {pre : List (Label sessionABI σ.p)} {s : Resources σ.code σ.p}
+    (hpref : pre <+: σ.log)
+    (hrep : BoundaryReplay (sessionPublicOps σ.p) σ.atom [] σ.base pre s) :
+    (∀ id, s.public.nextInputId ≤ id → s.public.inputs id = none) ∧
+    (∀ act iid, (act, .exclusive iid) ∈ OpenPublic pre → iid < s.public.nextInputId) := by
+  induction pre using List.reverseRecOn generalizing s with
+  | nil =>
+    cases hrep
+    refine ⟨?_, by simp [OpenPublic]⟩
+    rw [σ.initPub]
+    intro id _; rfl
+  | append_singleton xs l ih =>
+    obtain ⟨mid, hxs, hl⟩ := hrep.split
+    cases hl with
+    | cons hstep hnil =>
+      cases hnil
+      have hxsPref : xs <+: σ.log := List.IsPrefix.trans ⟨[l], rfl⟩ hpref
+      obtain ⟨hge, hopen⟩ := ih hxsPref hxs
+      have hpub := hstep.publicEffect
+      cases hobs : l.observation with
+      | enterABI c args =>
+        simp only [PublicStep, sessionPublicOps, hobs] at hpub
+        rcases hpub with ⟨_, _, hif⟩
+        split at hif
+        · rename_i hargs
+          have hEq := Option.some.inj hif
+          rw [← hEq]
+          refine ⟨hge, ?_⟩
+          intro act iid hmem
+          rw [OpenPublic_append] at hmem
+          simp only [List.foldl_cons, List.foldl_nil, openPublicStep, hobs, List.mem_cons] at hmem
+          rcases hmem with heq | hprev
+          · have hacc : receiverAccess c = .exclusive iid := (congrArg Prod.snd heq).symm
+            have hsome := sessionArgsAt_input_some hargs (Or.inl hacc)
+            by_contra hnot
+            have hnone := hge iid (Nat.le_of_not_lt hnot)
+            simp [hnone] at hsome
+          · exact hopen act iid hprev
+        · cases hif
+      | leaveABI c args ret out =>
+        simp only [PublicStep, sessionPublicOps, hobs] at hpub
+        have hle := sessionLeaveState_nextInputId_le hpub
+        have hbr := σ.bracketed.1 xs l hpref c args ret out hobs
+        have haccLt : ∀ iid, receiverAccess c = .exclusive iid → iid < mid.public.nextInputId := by
+          intro iid he
+          have hmem := hbr.1
+          rw [he] at hmem
+          exact hopen l.activation iid hmem
+        refine ⟨sessionLeaveState_none_ge hpub hge haccLt, ?_⟩
+        intro act iid hmem
+        rw [OpenPublic_append] at hmem
+        simp only [List.foldl_cons, List.foldl_nil, openPublicStep, hobs, List.mem_filter] at hmem
+        exact Nat.lt_of_lt_of_le (hopen act iid hmem.1) hle
+      | dropPublic d =>
+        simp only [PublicStep, sessionPublicOps, hobs] at hpub
+        cases d with
+        | input j =>
+          have hEq := Option.some.inj hpub
+          rw [← hEq]
+          refine ⟨?_, ?_⟩
+          · intro id hid
+            dsimp only at hid ⊢
+            by_cases hji : id = j
+            · simp [setKey, hji]
+            · rw [setKey_ne hji]; exact hge id hid
+          · intro act iid hmem
+            rw [OpenPublic_append] at hmem
+            simp only [List.foldl_cons, List.foldl_nil, openPublicStep, hobs] at hmem
+            exact hopen act iid hmem
+        | token _ =>
+          have hEq := Option.some.inj hpub
+          rw [← hEq]
+          refine ⟨hge, ?_⟩
+          intro act iid hmem
+          rw [OpenPublic_append] at hmem
+          simp only [List.foldl_cons, List.foldl_nil, openPublicStep, hobs] at hmem
+          exact hopen act iid hmem
+      | _ =>
+        simp only [PublicStep, hobs] at hpub
+        rw [hpub]
+        refine ⟨hge, ?_⟩
+        intro act iid hmem
+        rw [OpenPublic_append] at hmem
+        simp only [List.foldl_cons, List.foldl_nil, openPublicStep, hobs] at hmem
+        exact hopen act iid hmem
+
+private theorem boundaryReplay_public_det {p : Nat} {code : CodeTable sessionABI}
+    {atom : AtomicExecution p} {hist ls : List (Label sessionABI p)}
+    {a₁ a₂ b₁ b₂ : Resources code p}
+    (ha : a₁.public = a₂.public)
+    (hr₁ : BoundaryReplay (sessionPublicOps p) atom hist a₁ ls b₁)
+    (hr₂ : BoundaryReplay (sessionPublicOps p) atom hist a₂ ls b₂) :
+    b₁.public = b₂.public := by
+  induction hr₁ generalizing a₂ b₂ with
+  | nil => cases hr₂; exact ha
+  | @cons history s l m₁ ls f₁ hs₁ _ ih =>
+    cases hr₂ with
+    | @cons _ _ _ m₂ _ _ hs₂ ht₂ =>
+      have hm : m₁.public = m₂.public := by
+        have hp₁ := hs₁.publicEffect
+        have hp₂ := hs₂.publicEffect
+        cases hobs : l.observation with
+        | enterABI c args =>
+          simp only [PublicStep, sessionPublicOps, hobs] at hp₁ hp₂
+          rcases hp₁ with ⟨_, _, h1⟩; rcases hp₂ with ⟨_, _, h2⟩
+          rw [ha] at h1
+          split at h1
+          · rename_i hcond
+            simp [hcond] at h2
+            exact (Option.some.inj h1).symm.trans h2.2
+          · cases h1
+        | leaveABI c args ret out =>
+          simp only [PublicStep, sessionPublicOps, hobs] at hp₁ hp₂
+          rw [ha] at hp₁
+          exact Option.some.inj (hp₁.symm.trans hp₂)
+        | dropPublic d =>
+          simp only [PublicStep, sessionPublicOps, hobs] at hp₁ hp₂
+          rw [ha] at hp₁
+          exact Option.some.inj (hp₁.symm.trans hp₂)
+        | _ =>
+          simp only [PublicStep, hobs] at hp₁ hp₂
+          exact hp₁.trans (ha.trans hp₂.symm)
+      exact ih hm ht₂
+
+private theorem input_preserved_during_span {σ : ConcurrentRuntime}
+    {owner : Activation σ.p} {prior inner later : List (Label sessionABI σ.p)}
+    {c : Call} {args : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c args ret}
+    {iid : InputId}
+    (hlog : σ.log = prior ++ ⟨owner, .enterABI c args⟩ ::
+      (inner ++ ⟨owner, .leaveABI c args ret out⟩ :: later))
+    (hacc : receiverAccess c = .exclusive iid ∨ receiverAccess c = .shared iid) :
+    ∀ s₁ s₂,
+      BoundaryReplay (sessionPublicOps σ.p) σ.atom [] σ.base prior s₁ →
+      BoundaryReplay (sessionPublicOps σ.p) σ.atom
+        (prior ++ [⟨owner, .enterABI c args⟩]) s₁ inner s₂ →
+      s₂.public.inputs iid = s₁.public.inputs iid := by
+  have hnoInner := inner_no_owner_abi hlog
+  have hnoExcl := openPublic_no_exclusive_while_held hlog hacc
+  intro s₁ s₂ hprior hinner
+  obtain ⟨sBefore, sAfter, hRepBefore, hEnterStep, _⟩ := (hlog ▸ σ.replay).stepAt
+  have hEnterPub := hEnterStep.publicEffect
+  simp only [PublicStep, sessionPublicOps] at hEnterPub
+  rcases hEnterPub with ⟨_, _, hif⟩
+  split at hif
+  swap
+  · cases hif
+  rename_i hargs
+  have hpubEq : s₁.public = sBefore.public :=
+    boundaryReplay_public_det rfl hprior hRepBefore
+  have hsome : (s₁.public.inputs iid).isSome := by
+    rw [hpubEq]
+    exact sessionArgsAt_input_some hargs hacc
+  have hpriorPref : prior <+: σ.log := by
+    rw [hlog]; exact ⟨_, rfl⟩
+  obtain ⟨hge₁, _⟩ := boundaryReplay_open_input_lt hpriorPref hprior
+  have hiidLt : iid < s₁.public.nextInputId := by
+    by_contra hnot
+    have hnone := hge₁ iid (Nat.le_of_not_lt hnot)
+    simp [hnone] at hsome
+  suffices hstep : ∀ (preIn rem : List (Label sessionABI σ.p)) (m : Resources σ.code σ.p),
+      inner = preIn ++ rem →
+      iid < m.public.nextInputId →
+      BoundaryReplay (sessionPublicOps σ.p) σ.atom
+        (prior ++ [⟨owner, .enterABI c args⟩] ++ preIn) m rem s₂ →
+      s₂.public.inputs iid = m.public.inputs iid by
+    exact hstep [] inner s₁ rfl hiidLt (by simpa using hinner)
+  intro preIn rem
+  induction rem generalizing preIn with
+  | nil =>
+    intro m _ _ hrem
+    cases hrem; rfl
+  | cons l ls ih =>
+    intro m hEq hlt hrem
+    cases hrem with
+    | @cons _ _ _ mid _ _ hl htail =>
+      have hpreInPref : preIn <+: inner := ⟨l :: ls, hEq.symm⟩
+      have hPrefL : (prior ++ ⟨owner, .enterABI c args⟩ :: preIn) ++ [l] <+: σ.log := by
+        rw [hlog, hEq]
+        refine ⟨ls ++ ⟨owner, .leaveABI c args ret out⟩ :: later, ?_⟩
+        simp [List.append_assoc]
+      have hpreNo : ∀ l' ∈ preIn, l'.activation = owner → l'.isABI = false :=
+        fun l' hl' => hnoInner l' (hEq ▸ List.mem_append_left _ hl')
+      have hOwnerIn : (owner, receiverAccess c) ∈ OpenPublic (prior ++ ⟨owner, .enterABI c args⟩ :: preIn) := by
+        rw [show prior ++ ⟨owner, .enterABI c args⟩ :: preIn =
+          (prior ++ [⟨owner, .enterABI c args⟩]) ++ preIn by simp [List.append_assoc],
+          OpenPublic_append]
+        exact openPublic_mem_preserved openPublic_mem_of_enter hpreNo
+      have hpub := hl.publicEffect
+      have hmidLt : iid < mid.public.nextInputId :=
+        Nat.lt_of_lt_of_le hlt (boundaryReplay_nextInputId_le (.cons hl (.nil _ _)))
+      have hmidEq : mid.public.inputs iid = m.public.inputs iid := by
+        cases hobs : l.observation with
+        | enterABI c' args' =>
+          simp only [PublicStep, sessionPublicOps, hobs] at hpub
+          rcases hpub with ⟨_, _, h1⟩
+          split at h1
+          · rw [← Option.some.inj h1]
+          · cases h1
+        | leaveABI c' args' ret' out' =>
+          simp only [PublicStep, sessionPublicOps, hobs] at hpub
+          have hbr := σ.bracketed.1 _ l hPrefL c' args' ret' out' hobs
+          have hne : receiverAccess c' ≠ .exclusive iid := by
+            intro heq
+            have hmem := hbr.1
+            rw [heq] at hmem
+            have hactEq : l.activation = owner := hnoExcl preIn hpreInPref l.activation hmem
+            have hfalse := hnoInner l (hEq ▸ List.mem_append_right _ (List.mem_cons_self ..)) hactEq
+            simp [Label.isABI, hobs] at hfalse
+          exact sessionLeaveState_preserves_input hpub hne hlt
+        | dropPublic d =>
+          simp only [PublicStep, sessionPublicOps, hobs] at hpub
+          have hne : d ≠ .input iid := by
+            intro heq
+            subst heq
+            have hd := σ.disjoint.2 _ l hPrefL iid hobs owner
+            rcases hacc with he | hs
+            · rw [he] at hOwnerIn; exact hd.1 hOwnerIn
+            · rw [hs] at hOwnerIn; exact hd.2 hOwnerIn
+          exact sessionDropState_preserves_input hpub hne
+        | _ =>
+          simp only [PublicStep, hobs] at hpub
+          rw [hpub]
+      rw [ih (preIn ++ [l]) mid (by simp [hEq, List.append_assoc]) hmidLt (by simpa [List.append_assoc] using htail)]
+      exact hmidEq
+
 theorem DisjointLivePublic.exclusive_input_preserved {σ : ConcurrentRuntime}
     {owner : Activation σ.p} {prior inner later : List (Label sessionABI σ.p)}
     {c : Call} {args : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c args ret}
@@ -254,13 +872,9 @@ theorem DisjointLivePublic.exclusive_input_preserved {σ : ConcurrentRuntime}
       BoundaryReplay (sessionPublicOps σ.p) σ.atom [] σ.base prior s₁ →
       BoundaryReplay (sessionPublicOps σ.p) σ.atom
         (prior ++ [⟨owner, .enterABI c args⟩]) s₁ inner s₂ →
-      s₂.public.inputs iid = s₁.public.inputs iid := by
-  sorry
+      s₂.public.inputs iid = s₁.public.inputs iid :=
+  input_preserved_during_span hlog (Or.inl hacc)
 
-/-- Between `enterABI` and `leaveABI` of a shared (`inspect`) call on `iid`, no label in `inner`
-mutates or drops `inputs iid`.
-Proof idea: symmetric to `exclusive_input_preserved`, using the `.shared iid` clause of
-`DisjointLivePublic`. -/
 theorem DisjointLivePublic.shared_input_preserved {σ : ConcurrentRuntime}
     {owner : Activation σ.p} {prior inner later : List (Label sessionABI σ.p)}
     {c : Call} {args : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c args ret}
@@ -272,34 +886,43 @@ theorem DisjointLivePublic.shared_input_preserved {σ : ConcurrentRuntime}
       BoundaryReplay (sessionPublicOps σ.p) σ.atom [] σ.base prior s₁ →
       BoundaryReplay (sessionPublicOps σ.p) σ.atom
         (prior ++ [⟨owner, .enterABI c args⟩]) s₁ inner s₂ →
-      s₂.public.inputs iid = s₁.public.inputs iid := by
-  sorry
+      s₂.public.inputs iid = s₁.public.inputs iid :=
+  input_preserved_during_span hlog (Or.inr hacc)
 
-/-- Every completed call in `ExecToConcurrent` satisfies `BodyEq` on its activation's own cursor.
-Proof idea: unpack `h` at index `k`, then apply `sessionEntry_replay_bodyEq` to `σ.replay` with
-`σ.initAct` and `σ.codeAbi`. -/
 theorem ExecToConcurrent.to_bodyEq {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     (h : ExecToConcurrent b pref σ) {k : Nat} (hk : k < pref.length) :
     ∃ (w : ArmWitness (pref[k]'hk).call) (q : Cursor signature),
       RetainedFrame (pref[k]'hk) w ∧ Matches sourceCall q ∧ BodyEq (pref[k]'hk) w q := by
-  sorry
+  obtain ⟨_, _, hstep⟩ := h
+  obtain ⟨_, owner, prior, inner, later, args, out, hlog, _, hret⟩ := hstep k hk
+  refine ⟨sessionArmWitness (pref[k]'hk).call args (pref[k]'hk).ret out,
+    cursorFor owner inner, hret, ?_, ?_⟩
+  · exact σ.matchesSource owner prior inner later (pref[k]'hk).call args (pref[k]'hk).ret out hlog
+  · exact sessionEntry_replay_bodyEq (pref[k]'hk) args out (σ.codeAbi _ _) (hlog ▸ σ.replay)
+      σ.initAct
 
-/-- Every return index `k < pref.length` of a concurrent execution satisfies `StepPinned b` from
-`endState (pref.take k)` (`host-interface.md:333-338`).
-Proof idea: combine `ExecToConcurrent.to_bodyEq`, `sourceEq_iff_bodyEq`, and `HostFrameBetween`
-from `ExecToConcurrent`. -/
 theorem ExecToConcurrent.leave_at_endState {b : BuildIdentity} {pref : RustPrefix}
     {σ : ConcurrentRuntime} (h : ExecToConcurrent b pref σ) {k : Nat} (hk : k < pref.length) :
     StepPinned b (endState (pref.take k)) (pref[k]'hk) := by
-  sorry
+  obtain ⟨w, q, hret, hmatch, hbody⟩ := h.to_bodyEq hk
+  have hsrc : SourceEq (pref[k]'hk) w := (sourceEq_iff_bodyEq (pref[k]'hk) w).2 ⟨q, hmatch, hbody⟩
+  exact ⟨h.1, (stepGraph_iff_retained _ _).2 ⟨(h.2.2 k hk).1, w, hret, hsrc⟩⟩
 
-/-- Corollary: `ExecPinnedConcurrent` implies every prefix satisfies `ExecPinned` (giving direct
-compatibility with per-step simulation induction in M5).
-Proof idea: induct on `pref` backwards using `ExecToConcurrent.leave_at_endState` and
-`ExecPinned.snoc`. -/
 theorem ExecPinnedConcurrent.to_execPinned {b : BuildIdentity} {pref : RustPrefix}
     (h : ExecPinnedConcurrent b pref) : ExecPinned b pref := by
-  sorry
+  obtain ⟨σ, hσ⟩ := h
+  have htake : ∀ n, n ≤ pref.length → ExecPinned b (pref.take n) := by
+    intro n
+    induction n with
+    | zero =>
+      intro _
+      exact .nil
+    | succ n ih =>
+      intro hle
+      have hlt : n < pref.length := Nat.lt_of_succ_le hle
+      rw [List.take_succ_eq_append_getElem hlt]
+      exact .snoc (ih (Nat.le_of_lt hlt)) (hσ.leave_at_endState hlt)
+  simpa using htake pref.length (Nat.le_refl _)
 
 /-- Serial `ExecPinned` embeds into `ExecPinnedConcurrent` (`host-interface.md:330-331`):
 every serial execution is a non-overlapping concurrent log where `OpenPublic = []` at each
