@@ -129,7 +129,9 @@ pub(crate) struct SnapshotLease {
 /// The declarations as a nested generation found them, held under their label until restored or discarded.
 #[must_use]
 pub(crate) struct SavedDecls {
-    map: Arc<Map<Name, Arc<Decl>>>,
+    /// `Some` when another holder already shared `decls` at save time; `None` when the owner's map was
+    /// exclusive and records nested writes in its undo log (`Map::begin`/`rollback`/`commit`).
+    map: Option<Arc<Map<Name, Arc<Decl>>>>,
     label: u64,
 }
 
@@ -751,20 +753,32 @@ impl Environment {
     /// The declarations as they are, kept while a nested generation writes its own (`restore_decls`, `discard_decls`).
     pub(crate) fn save_decls(&mut self) -> SavedDecls {
         let label = self.decls_ledger.hold();
-        SavedDecls { map: Arc::clone(&self.decls), label }
+        let map = if let Some(decls) = Arc::get_mut(&mut self.decls) {
+            decls.begin();
+            None
+        } else {
+            Some(Arc::clone(&self.decls))
+        };
+        SavedDecls { map, label }
     }
     /// Make the saved declarations current again, under their own label, and release the save.
     pub(crate) fn restore_decls(&mut self, saved: SavedDecls) {
         let SavedDecls { map, label } = saved;
         self.checking_cache = None;
-        self.decls = map;
+        match map {
+            Some(map) => self.decls = map,
+            None => Arc::make_mut(&mut self.decls).rollback(),
+        }
         self.decls_ledger.label = label;
         self.decls_ledger.release(label);
     }
     /// Release a save, keeping the declarations as they are now.
     pub(crate) fn discard_decls(&mut self, saved: SavedDecls) {
         let SavedDecls { map, label } = saved;
-        drop(map);
+        match map {
+            Some(map) => drop(map),
+            None => Arc::make_mut(&mut self.decls).commit(),
+        }
         self.decls_ledger.release(label);
     }
 }
@@ -1090,6 +1104,51 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(env.names()[first as usize], env.names()[second as usize]);
         assert_eq!(env.name_map()[&env.names()[second as usize]], first);
+    }
+    #[test]
+    fn save_decls_undo_path_handles_restore_discard_transactions_and_shared_fallback() {
+        let mut env = Environment::new();
+        let (a, b, c, d) = (env.name("A"), env.name("B"), env.name("C"), env.name("D"));
+        let axiom = |name| Decl { name, params: vec![], ty: 0, kind: Kind::Axiom, unsafe_: false, partial: false, identity: None };
+        env.insert(axiom(a)).unwrap();
+
+        // Exclusive undo path: restore reverts writes and restores the label without cloning the map.
+        let label_before = env.decls_label();
+        let saved = env.save_decls();
+        assert!(saved.map.is_none());
+        assert!(env.begin_transaction().is_err());
+        env.insert(axiom(b)).unwrap();
+        assert!(env.contains_decl(b));
+        env.restore_decls(saved);
+        assert_eq!(env.decls_label(), label_before);
+        assert!(env.contains_decl(a) && !env.contains_decl(b));
+
+        // Exclusive undo path nested inside an active transaction: restore and discard preserve the outer tx.
+        let cp = env.begin_transaction().unwrap();
+        env.insert(axiom(b)).unwrap();
+        let s1 = env.save_decls();
+        assert!(s1.map.is_none());
+        env.insert(axiom(c)).unwrap();
+        env.restore_decls(s1);
+        assert!(env.contains_decl(b) && !env.contains_decl(c));
+        let s2 = env.save_decls();
+        assert!(s2.map.is_none());
+        env.insert(axiom(c)).unwrap();
+        env.discard_decls(s2);
+        assert!(env.contains_decl(b) && env.contains_decl(c));
+        env.rollback_transaction(cp);
+        assert!(env.contains_decl(a) && !env.contains_decl(b) && !env.contains_decl(c));
+
+        // Shared fallback path: when a snapshot already holds `decls`, `save_decls` keeps the Arc clone.
+        let (snap, lease) = env.snapshot_for_checking();
+        let s3 = env.save_decls();
+        assert!(s3.map.is_some());
+        env.insert(axiom(d)).unwrap();
+        assert!(env.contains_decl(d) && !snap.contains_decl(d));
+        env.restore_decls(s3);
+        assert!(!env.contains_decl(d));
+        drop(snap);
+        env.retire_snapshot(lease);
     }
 }
 
