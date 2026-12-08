@@ -76,6 +76,10 @@ impl Artifacts {
         self.kernel[k] = Some(hash);
     }
 
+    pub(super) fn kernel_hash(&self, k: usize) -> Option<Hash> {
+        self.kernel[k]
+    }
+
     pub(super) fn record_partial_axioms<'a>(&mut self, k: usize, st: &crate::env::Store,
         consts: impl IntoIterator<Item = &'a crate::env::Const>, visibility: &serde_json::Value,
     ) {
