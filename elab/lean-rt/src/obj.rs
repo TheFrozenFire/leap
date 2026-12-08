@@ -161,10 +161,6 @@ pub unsafe fn sarray_elem(o: O) -> usize {
 pub fn obj_tag(o: O) -> usize {
     if is_scalar(o) { unbx(o) } else { unsafe { (*o).tag as usize } }
 }
-#[inline(always)]
-pub unsafe fn is_persistent(o: O) -> bool {
-    unsafe { ref_count(o) == 0 }
-}
 
 // Allocation.
 //
@@ -763,7 +759,8 @@ pub unsafe fn sarray_data(o: O) -> *mut u8 {
 }
 
 /// A string object for `s`, with capacity `cap` bytes (at least `s.len() + 1`).
-pub unsafe fn alloc_string_cap(s: &[u8], cap: usize, len_chars: usize) -> O {
+pub fn alloc_string_cap(s: &[u8], cap: usize, len_chars: usize) -> O {
+    assert!(cap >= s.len() + 1, "string capacity must fit bytes and terminator");
     unsafe { let o = raw_alloc(32 + cap); init_string(o, s, cap, len_chars); o }
 }
 
@@ -781,7 +778,7 @@ unsafe fn init_string(o: O, s: &[u8], cap: usize, len_chars: usize) {
 }
 
 pub fn mk_string(s: &str) -> O {
-    unsafe { alloc_string_cap(s.as_bytes(), s.len() + 1, s.chars().count()) }
+    alloc_string_cap(s.as_bytes(), s.len() + 1, s.chars().count())
 }
 
 /// A persistent string in immutable-cache storage.
@@ -807,10 +804,6 @@ pub unsafe fn str_bytes<'a>(o: O) -> &'a [u8] {
         let p = o as *mut u8;
         std::slice::from_raw_parts(p.add(layout::STRING_DATA as usize), *(p.add(layout::STRING_SIZE as usize) as *const usize) - 1)
     }
-}
-#[inline(always)]
-pub unsafe fn str_ref<'a>(o: O) -> &'a str {
-    unsafe { std::str::from_utf8_unchecked(str_bytes(o)) }
 }
 #[inline(always)]
 pub unsafe fn str_size(o: O) -> usize {
@@ -934,14 +927,6 @@ unsafe fn read_shared_ref(o: O, take: bool) -> O {
     }
 }
 
-/// Give an empty shared cell its new value. The caller holds the token moved out by `take`.
-pub(crate) unsafe fn put_shared_ref(o: O, value: O) {
-    mark_mt(value);
-    let slot = unsafe { published_cell_value(o) };
-    assert!(slot.compare_exchange(ptr::null_mut(), value, Ordering::Release, Ordering::Relaxed).is_ok(),
-        "put on a shared reference requires taking its old value");
-}
-
 #[inline(always)]
 unsafe fn cell_fun(o: O) -> *mut O {
     unsafe { (o as *mut u8).add(layout::CELL_FUN as usize) as *mut O }
@@ -978,7 +963,7 @@ pub enum TaskLocalPublish {
 }
 
 /// An external object: a kind and a payload, both chosen by the host (store handles).
-pub unsafe fn alloc_external(kind: usize, data: usize) -> O {
+pub fn alloc_external(kind: usize, data: usize) -> O {
     count_object();
     unsafe {
         let o = raw_alloc(24);
@@ -995,7 +980,7 @@ static EXTERNAL_FINALIZERS: [std::sync::atomic::AtomicUsize; 256] =
 use crate::native::{EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
 
 /// An `EXTERNAL_FIELDS` external (`native::EXTERNAL_FIELDS`) of constructor tag `tag`, with no fields known yet.
-pub unsafe fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
+pub fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
     let size = layout::EXTERNAL_FIELDS as usize + 8 * EXTERNAL_FIELD_COUNT;
     count_object();
     unsafe {
@@ -1014,7 +999,7 @@ pub unsafe fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
 #[inline(always)]
 pub unsafe fn set_external_field(o: O, i: usize, v: O) {
     unsafe {
-        if (*o).other == EXTERNAL_FIELDS && i < EXTERNAL_FIELD_COUNT && !is_mt(o) {
+        if (*o).other == EXTERNAL_FIELDS && i < EXTERNAL_FIELD_COUNT && ref_count(o) >= 0 {
             *((o as *mut u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *mut usize) = v as usize;
         }
     }
@@ -1048,7 +1033,7 @@ pub unsafe fn alloc_external_owned(kind: usize, data: usize, finalize: unsafe fn
     let slot = &EXTERNAL_FINALIZERS[kind];
     let old = slot.compare_exchange(0, finalize as usize, Relaxed, Relaxed).unwrap_or_else(|old| old);
     assert!(old == 0 || old == finalize as usize, "external kind finalizer");
-    let o = unsafe { alloc_external(kind, data) };
+    let o = alloc_external(kind, data);
     unsafe { (*o).other = EXTERNAL_OWNED; }
     o
 }
@@ -1210,14 +1195,12 @@ impl Obj {
     /// An external object of the host's kind `kind` holding the word `data`, which it does not own: a marker whose
     /// kind and word the host reads back ([`Ref::external_word`]).
     pub fn external_word(kind: usize, data: usize) -> Obj {
-        // SAFETY: an external object owning nothing, so nothing to finalize.
-        Obj(unsafe { alloc_external(kind, data) }, std::marker::PhantomData)
+        Obj(alloc_external(kind, data), std::marker::PhantomData)
     }
     /// An `EXTERNAL_FIELDS` external object of the host's kind `kind` and word `data`, standing for a constructor of tag
     /// `tag` whose fields it records ([`Ref::record_external_field`]).
     pub fn external_fields(kind: usize, data: usize, tag: usize) -> Obj {
-        // SAFETY: an external object with no fields recorded yet.
-        Obj(unsafe { alloc_external_fields(kind, data, tag) }, std::marker::PhantomData)
+        Obj(alloc_external_fields(kind, data, tag), std::marker::PhantomData)
     }
     /// A completed task of `value`, owned by the runtime `owner`.
     pub fn completed_task(value: Obj, owner: usize) -> Obj {
@@ -1227,7 +1210,7 @@ impl Obj {
         let task = unsafe {
             let task = alloc_cell(TASK, v, bx(0));
             set_cell_context(task, owner << 2);
-            if is_scalar(v) || (!v.is_null() && is_persistent(v)) {
+            if is_scalar(v) || (!v.is_null() && ref_count(v) == 0) {
                 task_context(task).expect("a local task has a context").fetch_or(CONVERTED_TASK_RESULT, Ordering::Release);
             }
             task
@@ -1834,7 +1817,7 @@ impl<'a> Ref<'a> {
     #[track_caller]
     pub fn str(self) -> &'a str {
         if self.heap_tag() != Some(STRING) { misuse("reading a string", self.0); }
-        unsafe { str_ref(self.0) }
+        unsafe { std::str::from_utf8_unchecked(str_bytes(self.0)) }
     }
     /// The bytes of a string, without the terminator.
     #[inline(always)]
@@ -2129,20 +2112,6 @@ fn mt_inc(o: O, n: u32) {
 #[inline(always)]
 fn mt_release(o: O) -> bool {
     unsafe { atomic_count(o).fetch_add(1, Ordering::AcqRel) == -1 }
-}
-
-/// Whether `o` (an object) is shared between threads.
-#[inline(always)]
-pub unsafe fn is_mt(o: O) -> bool {
-    unsafe { ref_count(o) < 0 }
-}
-
-/// Whether one reference keeps `o` (an object), the caller's: a cache that holds one may release `o` as unused. The
-/// count is read atomically, since another thread may be changing a shared object's.
-#[inline(always)]
-pub unsafe fn sole_reference(o: O) -> bool {
-    let rc = unsafe { atomic_count(o).load(Ordering::Acquire) };
-    rc == 1 || rc == -1
 }
 
 /// Share `o` and everything it reaches between threads (`lean_mark_mt`): their counts become atomic. The traversal
@@ -2487,17 +2456,6 @@ pub unsafe fn free_cell(o: O) {
         }
         let sz = byte_size(o);
         raw_free(o, sz);
-    }
-}
-
-/// `lean_dec_ref` of `o`'s fields and free its cell, for `reset` when the object is unique: the fields
-/// are released and the cell is kept for `reuse`.
-pub unsafe fn release_fields(o: O) {
-    unsafe {
-        for i in 0..ctor_num_objs(o) {
-            dec(ctor_get(o, i));
-            ctor_set(o, i, bx(0));
-        }
     }
 }
 
@@ -3398,11 +3356,13 @@ impl Obj {
 }
 
 impl Ref<'_> {
-    /// Whether one reference keeps the value, an object (`sole_reference`): its holder's. False for a scalar.
+    /// Whether one reference keeps the value, an object: its holder's. False for a scalar.
     #[inline(always)]
     pub fn is_sole_reference(self) -> bool {
+        if is_scalar(self.0) { return false; }
         // SAFETY: an object's count, read atomically.
-        !is_scalar(self.0) && unsafe { sole_reference(self.0) }
+        let rc = unsafe { atomic_count(self.0).load(Ordering::Acquire) };
+        rc == 1 || rc == -1
     }
 }
 
@@ -3427,8 +3387,7 @@ const _: () = assert!(std::mem::size_of::<Option<ExternalEntry>>() == 8 * (2 + E
 impl ExternalEntry {
     /// A new object of kind word `kind` and data word `data`, standing for a constructor of tag `tag`, with no fields.
     pub fn new(kind: usize, data: usize, tag: usize) -> Self {
-        // SAFETY: a fresh object, carrying no fields.
-        let object = unsafe { alloc_external_fields(kind, data, tag) };
+        let object = alloc_external_fields(kind, data, tag);
         Self { object: std::ptr::NonNull::new(object).expect("an allocated object"), fields: [std::ptr::null_mut(); EXTERNAL_FIELD_COUNT], prior: None }
     }
     #[inline(always)]
@@ -3518,7 +3477,7 @@ impl ExternalEntry {
             // SAFETY: the entry's object, whose words every reader loads atomically; one shared between threads
             // carries nothing (`mark_mt`).
             unsafe {
-                if !is_mt(o) { retire_external_fields(o); }
+                if ref_count(o) >= 0 { retire_external_fields(o); }
                 external_word_at(o, layout::EXTERNAL_KIND).store(kind, Ordering::Release);
             }
             self.set_moved();
@@ -3553,7 +3512,7 @@ impl ExternalEntry {
         let o = self.ptr();
         // SAFETY: the entry's object; one shared between threads carries nothing (`mark_mt`).
         if self.carries() {
-            unsafe { if !is_mt(o) { clear_external_fields(o); } }
+            unsafe { if ref_count(o) >= 0 { clear_external_fields(o); } }
         }
     }
 }
@@ -3627,7 +3586,10 @@ impl<'a> Ref<'a> {
     /// Store `value` into an empty shared `REF` cell after `take`.
     pub fn put_shared_ref(self, value: Obj) {
         assert!(matches!(self.object_kind(), ObjKind::Ref), "a reference cell");
-        unsafe { put_shared_ref(self.0, value.into_raw()); }
+        value.mark_mt();
+        let slot = unsafe { published_cell_value(self.0) };
+        assert!(slot.compare_exchange(ptr::null_mut(), value.into_raw(), Ordering::Release, Ordering::Relaxed).is_ok(),
+            "put on a shared reference requires taking its old value");
     }
     /// Atomically replace a full shared `REF` cell's value, transferring the previous reference to the caller.
     pub fn swap_shared_ref(self, value: Obj) -> Obj {
