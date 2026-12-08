@@ -1587,8 +1587,8 @@ impl<'a> Ref<'a> {
         // SAFETY: `self` is a live constructor of `n` object fields and `scalar_len` trailing scalar bytes.
         unsafe {
             let base = self.0 as *const u8;
-            let objs = if n == 0 { &[] } else { std::slice::from_raw_parts(base.add(layout::HEADER as usize) as *const Ref<'a>, n) };
-            let scalars = if scalar_len == 0 { &[] } else { std::slice::from_raw_parts(base.add(scalar_off), scalar_len) };
+            let objs = std::slice::from_raw_parts(base.add(layout::HEADER as usize) as *const Ref<'a>, n);
+            let scalars = std::slice::from_raw_parts(base.add(scalar_off), scalar_len);
             Some((h, objs, scalars))
         }
     }
@@ -1600,7 +1600,7 @@ impl<'a> Ref<'a> {
         // SAFETY: `self` is a live `ARRAY` with `ArrayHeader` followed by `size` contiguous object words.
         unsafe {
             let ah = &*(self.0 as *const ArrayHeader);
-            let elems = if ah.size == 0 { &[] } else { std::slice::from_raw_parts((self.0 as *const u8).add(layout::ARRAY_DATA as usize) as *const Ref<'a>, ah.size) };
+            let elems = std::slice::from_raw_parts((self.0 as *const u8).add(layout::ARRAY_DATA as usize) as *const Ref<'a>, ah.size);
             Some((ah, elems))
         }
     }
@@ -1614,7 +1614,7 @@ impl<'a> Ref<'a> {
         unsafe {
             let ah = &*(self.0 as *const ArrayHeader);
             let nbytes = ah.size * elem;
-            let bytes = if nbytes == 0 { &[] } else { std::slice::from_raw_parts((self.0 as *const u8).add(layout::ARRAY_DATA as usize), nbytes) };
+            let bytes = std::slice::from_raw_parts((self.0 as *const u8).add(layout::ARRAY_DATA as usize), nbytes);
             Some((ah, elem, bytes))
         }
     }
@@ -1639,7 +1639,7 @@ impl<'a> Ref<'a> {
         unsafe {
             let ch = &*(self.0 as *const ClosureHeader);
             let n = ch.fixed as usize;
-            let args = if n == 0 { &[] } else { std::slice::from_raw_parts((self.0 as *const u8).add(layout::CLOSURE_ARGS as usize) as *const Ref<'a>, n) };
+            let args = std::slice::from_raw_parts((self.0 as *const u8).add(layout::CLOSURE_ARGS as usize) as *const Ref<'a>, n);
             Some((ch, args))
         }
     }

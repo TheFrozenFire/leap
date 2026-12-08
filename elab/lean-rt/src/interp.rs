@@ -113,30 +113,25 @@ struct RetFrame {
     dst: u32,
 }
 
-/// Argument words materialized out of a frame so the caller can release the borrow on [`Stack`].
-enum ArgBuf {
-    Inline([u64; INLINE], usize),
-    Heap(Vec<u64>),
-}
-
-impl ArgBuf {
-    #[inline(always)]
-    fn load(frame: &[u64], a: &[u32]) -> Self {
-        if a.len() <= INLINE {
-            let mut b = [0u64; INLINE];
-            copy_args(&mut b[..a.len()], frame, a);
-            Self::Inline(b, a.len())
-        } else {
-            Self::Heap(a.iter().map(|&y| frame[y as usize]).collect())
-        }
-    }
-    #[inline(always)]
-    fn as_slice(&self) -> &[u64] {
-        match self {
-            Self::Inline(b, n) => &b[..*n],
-            Self::Heap(v) => v,
-        }
-    }
+/// Materialize argument words out of a frame into an in-place stack buffer (or `Vec` above `INLINE`)
+/// so the borrow of `Stack` ends before `$body` runs.
+macro_rules! with_frame_vals {
+    ($stack:expr, $fp:expr, $a:expr, |$vs:ident| $body:expr) => {{
+        let _a: &[u32] = $a;
+        let mut _inline = [0u64; INLINE];
+        let _heap: Vec<u64>;
+        let $vs: &[u64] = {
+            let _frame = &$stack.words()[$fp..];
+            if _a.len() <= INLINE {
+                copy_args(&mut _inline[.._a.len()], _frame, _a);
+                &_inline[.._a.len()]
+            } else {
+                _heap = _a.iter().map(|&y| _frame[y as usize]).collect();
+                &_heap
+            }
+        };
+        $body
+    }};
 }
 
 /// Supply a saturated closure's captures and new arguments, transferring its owned captures.
@@ -169,8 +164,44 @@ unsafe fn with_closure_args<T>(c: O, append: impl FnOnce(&mut [u64]), k: impl Fn
 /// Write the values of arguments `a` (variables of `src`) into `dst`.
 #[inline(always)]
 fn copy_args(dst: &mut [u64], src: &[u64], a: &[u32]) {
-    for (d, &y) in dst.iter_mut().zip(a) {
-        *d = src[y as usize];
+    match a {
+        [] => {}
+        &[a0] => dst[0] = src[a0 as usize],
+        &[a0, a1] => {
+            dst[0] = src[a0 as usize];
+            dst[1] = src[a1 as usize];
+        }
+        &[a0, a1, a2] => {
+            dst[0] = src[a0 as usize];
+            dst[1] = src[a1 as usize];
+            dst[2] = src[a2 as usize];
+        }
+        &[a0, a1, a2, a3] => {
+            dst[0] = src[a0 as usize];
+            dst[1] = src[a1 as usize];
+            dst[2] = src[a2 as usize];
+            dst[3] = src[a3 as usize];
+        }
+        &[a0, a1, a2, a3, a4] => {
+            dst[0] = src[a0 as usize];
+            dst[1] = src[a1 as usize];
+            dst[2] = src[a2 as usize];
+            dst[3] = src[a3 as usize];
+            dst[4] = src[a4 as usize];
+        }
+        &[a0, a1, a2, a3, a4, a5] => {
+            dst[0] = src[a0 as usize];
+            dst[1] = src[a1 as usize];
+            dst[2] = src[a2 as usize];
+            dst[3] = src[a3 as usize];
+            dst[4] = src[a4 as usize];
+            dst[5] = src[a5 as usize];
+        }
+        _ => {
+            for (d, &y) in dst.iter_mut().zip(a) {
+                *d = src[y as usize];
+            }
+        }
     }
 }
 
@@ -206,33 +237,31 @@ impl Stack {
     }
     /// A stack with no room, the place of one a fiber took.
     pub(crate) fn none() -> Stack {
-        Stack { base: std::ptr::null_mut(), top: 0, cap: 0, ret_stack: Vec::new() }
+        Stack { base: std::ptr::NonNull::dangling().as_ptr(), top: 0, cap: 0, ret_stack: Vec::new() }
     }
     /// Release the frames and the pages they touched, keeping the reservation.
     pub(crate) fn release(&mut self) {
         self.top = 0;
         self.ret_stack.clear();
-        if !self.base.is_null() {
+        if self.cap > 0 {
             unsafe { libc::madvise(self.base as *mut libc::c_void, self.cap * 8, libc::MADV_DONTNEED) };
         }
     }
     #[inline(always)]
     fn words(&self) -> &[u64] {
-        if self.top == 0 {
-            &[]
-        } else {
-            // SAFETY: `self.base` is valid for `self.top <= self.cap` words.
-            unsafe { std::slice::from_raw_parts(self.base, self.top) }
-        }
+        // SAFETY: `self.base` is non-null aligned and valid for `self.top <= self.cap` words.
+        unsafe { std::slice::from_raw_parts(self.base, self.top) }
     }
     #[inline(always)]
     fn words_mut(&mut self) -> &mut [u64] {
-        if self.top == 0 {
-            &mut []
-        } else {
-            // SAFETY: `self.base` is exclusively owned by `&mut self` and valid for `self.top <= self.cap` words.
-            unsafe { std::slice::from_raw_parts_mut(self.base, self.top) }
-        }
+        // SAFETY: `self.base` is non-null aligned, exclusively owned by `&mut self`, and valid for `self.top <= self.cap` words.
+        unsafe { std::slice::from_raw_parts_mut(self.base, self.top) }
+    }
+    #[inline(always)]
+    fn frame_ptr(&self, fp: usize) -> *mut u64 {
+        debug_assert!(fp <= self.top);
+        // SAFETY: `fp <= self.top <= self.cap` within the fixed mmap reservation.
+        unsafe { self.base.add(fp) }
     }
     /// A frame of `n` variables.
     #[inline(always)]
@@ -262,7 +291,7 @@ impl Stack {
 
 impl Drop for Stack {
     fn drop(&mut self) {
-        if !self.base.is_null() {
+        if self.cap > 0 {
             unsafe { libc::munmap(self.base as *mut libc::c_void, self.cap * 8) };
         }
     }
@@ -2152,30 +2181,28 @@ impl<H: Host> Rt<H> {
                 return r;
             }
             Entry::Prim(pf, owned) if !self.trace && self.profile.is_none() => {
-                let vals = ArgBuf::load(&self.stack.words()[fp..], a);
-                let vs = vals.as_slice();
-                self.frames.push(g);
-                let metered = self.meter_switch(if self.fns[g as usize].host { 2 } else { 1 });
-                let result = pf(self, vs);
-                self.meter_switch(metered);
-                let mut m = owned;
-                while m != 0 {
-                    // SAFETY: `owned` bitmask names arguments owned by this primitive call.
-                    drop(unsafe { Obj::from_word(vs[m.trailing_zeros() as usize]) });
-                    m &= m - 1;
-                }
-                let r = result?;
-                self.frames.pop();
-                return Ok(r);
+                return with_frame_vals!(self.stack, fp, a, |vs| {
+                    self.frames.push(g);
+                    let metered = self.meter_switch(if self.fns[g as usize].host { 2 } else { 1 });
+                    let result = pf(self, vs);
+                    self.meter_switch(metered);
+                    let mut m = owned;
+                    while m != 0 {
+                        // SAFETY: `owned` bitmask names arguments owned by this primitive call.
+                        drop(unsafe { Obj::from_word(vs[m.trailing_zeros() as usize]) });
+                        m &= m - 1;
+                    }
+                    let r = result?;
+                    self.frames.pop();
+                    Ok(r)
+                });
             }
             Entry::Native(n) if !self.trace => {
-                let vals = ArgBuf::load(&self.stack.words()[fp..], a);
-                return self.call_native(n, vals.as_slice());
+                return with_frame_vals!(self.stack, fp, a, |vs| self.call_native(n, vs));
             }
             _ => {}
         }
-        let vals = ArgBuf::load(&self.stack.words()[fp..], a);
-        self.call(g, vals.as_slice())
+        with_frame_vals!(self.stack, fp, a, |vs| self.call(g, vs))
     }
 
     #[inline(always)]
@@ -2307,6 +2334,8 @@ impl<H: Host> Rt<H> {
     fn run(&mut self, mut p: &'static Prog, mut fp: usize) -> R<u64> {
         let mut depth = 0usize;
         let mut pc = 0usize;
+        // Cached pointer to the active frame's base in the fixed mmap stack reservation.
+        let mut fptr = self.stack.frame_ptr(fp);
         // Sampling charges inline primitives to their caller, as it does inlined IR bodies.
         let inline = !self.trace;
         // Argument list `n` from `a` of the side array.
@@ -2317,19 +2346,21 @@ impl<H: Host> Rt<H> {
         }
         macro_rules! val {
             ($x:expr) => {
-                self.stack.words()[fp + $x as usize]
+                // SAFETY: flattened IR variable indices are strictly below `p.nvars`.
+                unsafe { *fptr.add($x as usize) }
             };
         }
         macro_rules! rd {
             ($x:expr) => {{
-                let o: O = std::ptr::with_exposed_provenance_mut(self.stack.words()[fp + $x as usize] as usize);
+                let o: O = std::ptr::with_exposed_provenance_mut(val!($x) as usize);
                 o
             }};
         }
         macro_rules! wr {
             ($x:expr, $v:expr) => {{
                 let v = $v;
-                self.stack.words_mut()[fp + $x as usize] = v;
+                // SAFETY: flattened IR variable indices are strictly below `p.nvars`.
+                unsafe { *fptr.add($x as usize) = v; }
             }};
         }
         macro_rules! jump {
@@ -2346,6 +2377,7 @@ impl<H: Host> Rt<H> {
                 self.stack.pop(fp);
                 self.frames.pop();
                 (p, fp, pc) = (ret.prog, ret.fp, ret.pc);
+                fptr = self.stack.frame_ptr(fp);
                 wr!(ret.dst, v);
             }};
         }
@@ -2365,12 +2397,12 @@ impl<H: Host> Rt<H> {
                             if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                             let nfp = if tail {
                                 // The argument variables overlap the caller's replacement frame.
-                                let values = ArgBuf::load(&self.stack.words()[fp..], sl!(a, n));
-                                self.stack.pop(fp);
-                                let nfp = self.stack.frame(q)?;
-                                let vs = values.as_slice();
-                                self.stack.words_mut()[nfp + fixed..nfp + fixed + vs.len()].copy_from_slice(vs);
-                                nfp
+                                with_frame_vals!(self.stack, fp, sl!(a, n), |vs| {
+                                    self.stack.pop(fp);
+                                    let nfp = self.stack.frame(q)?;
+                                    self.stack.words_mut()[nfp + fixed..nfp + fixed + vs.len()].copy_from_slice(vs);
+                                    Ok::<_, Trap>(nfp)
+                                })?
                             } else {
                                 let nfp = self.stack.frame(q)?;
                                 let (caller, callee) = self.stack.words_mut().split_at_mut(nfp);
@@ -2401,25 +2433,27 @@ impl<H: Host> Rt<H> {
                                 depth += 1;
                             }
                             (p, fp, pc) = (q, nfp, 0);
+                            fptr = self.stack.frame_ptr(fp);
                             continue;
                         }
                         if fixed + n as usize == arity {
-                            let extra = ArgBuf::load(&self.stack.words()[fp..], sl!(a, n));
-                            let result = unsafe { with_closure_args(cl,
-                                |values| values.copy_from_slice(extra.as_slice()),
-                                |values| self.call_applied(g, values)) }?;
+                            let result = with_frame_vals!(self.stack, fp, sl!(a, n), |extra| {
+                                unsafe { with_closure_args(cl,
+                                    |values| values.copy_from_slice(extra),
+                                    |values| self.call_applied(g, values)) }
+                            })?;
                             if tail { return_value!(result); } else { wr!(x, result); }
                             continue;
                         }
                     }
                 }
-                let values = ArgBuf::load(&self.stack.words()[fp..], sl!(a, n));
-                let r = self.apply_words(rd!(c), values.as_slice())?;
+                let r = with_frame_vals!(self.stack, fp, sl!(a, n), |vs| self.apply_words(rd!(c), vs))?;
                 if tail { return_value!(r as u64); } else { wr!(x, r as u64); }
             }};
         }
         loop {
-            let op = p.ops[pc];
+            // SAFETY: flattened programs always terminate each path with a return, jump, or trap.
+            let op = unsafe { *p.ops.get_unchecked(pc) };
             pc += 1;
             match op {
                 Op::Tail { f: g, a, n, .. } => {
@@ -2429,13 +2463,15 @@ impl<H: Host> Rt<H> {
                     {
                         if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                         // Arguments can overlap the replacement frame.
-                        let values = ArgBuf::load(&self.stack.words()[fp..], sl!(a, n));
-                        self.stack.pop(fp);
-                        let nfp = self.stack.frame(q)?;
-                        let vs = values.as_slice();
-                        self.stack.words_mut()[nfp..nfp + vs.len()].copy_from_slice(vs);
+                        let nfp = with_frame_vals!(self.stack, fp, sl!(a, n), |vs| {
+                            self.stack.pop(fp);
+                            let nfp = self.stack.frame(q)?;
+                            self.stack.words_mut()[nfp..nfp + vs.len()].copy_from_slice(vs);
+                            Ok::<_, Trap>(nfp)
+                        })?;
                         *self.frames.last_mut().expect("IR tail caller") = g;
                         (p, fp, pc) = (q, nfp, 0);
+                        fptr = self.stack.frame_ptr(fp);
                         continue;
                     }
                     let v = self.invoke(g, fp, sl!(a, n))?;
@@ -2454,6 +2490,7 @@ impl<H: Host> Rt<H> {
                         self.stack.ret_stack.push(RetFrame { prog: p, fp, pc, dst: x });
                         depth += 1;
                         (p, fp, pc) = (q, nfp, 0);
+                        fptr = self.stack.frame_ptr(fp);
                         continue;
                     }
                     match self.entry[g as usize] {

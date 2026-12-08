@@ -467,40 +467,28 @@ impl LocalTable {
     }
 }
 
-enum BaseBacking {
-    Static(&'static [Node]),
-    Snapshot { image: memmap2::Mmap, len: usize },
-}
-
 /// Immutable dependency nodes. All node reads borrow this owner, so releasing the
 /// mapping between modules cannot overlap a borrow of its contents.
 pub struct BaseNodes {
-    backing: BaseBacking,
+    nodes: crate::name::MapPrefix<Node>,
 }
 
 pub(crate) use crate::name::release_mmap_pages;
 
 impl BaseNodes {
     pub fn from_static(nodes: &'static [Node]) -> Self {
-        Self { backing: BaseBacking::Static(nodes) }
+        Self { nodes: crate::name::MapPrefix::from_static(nodes) }
     }
 
     pub(crate) fn from_snapshot(image: Option<memmap2::Mmap>, prefix: Option<usize>) -> Self {
         match image {
             None => Self::from_static(&[]),
-            Some(image) => {
-                let total = bytemuck::cast_slice::<u8, Node>(&image[..]).len();
-                let len = prefix.unwrap_or(total);
-                assert!(len <= total, "snapshot node prefix {len} exceeds {total}");
-                Self { backing: BaseBacking::Snapshot { image, len } }
-            }
+            Some(image) => Self { nodes: crate::name::MapPrefix::from_mmap(image, prefix) },
         }
     }
 
     pub(crate) fn release_pages(&mut self) {
-        if let BaseBacking::Snapshot { image, .. } = &mut self.backing {
-            release_mmap_pages(image).expect("release dependency node pages");
-        }
+        self.nodes.release_file_pages().expect("release dependency node pages");
     }
 }
 
@@ -511,12 +499,9 @@ impl Default for BaseNodes {
 impl std::ops::Deref for BaseNodes {
     type Target = [Node];
 
-    #[inline]
+    #[inline(always)]
     fn deref(&self) -> &[Node] {
-        match &self.backing {
-            BaseBacking::Static(nodes) => nodes,
-            BaseBacking::Snapshot { image, len } => &bytemuck::cast_slice(&image[..])[..*len],
-        }
+        self.nodes.as_slice()
     }
 }
 
