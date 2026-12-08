@@ -60,7 +60,7 @@ pub struct NativeCtx {
     /// `alloc_ctor(tag, objects, scalar bytes)`: a new constructor object, owned.
     pub alloc_ctor: unsafe extern "C" fn(u64, u64, u64) -> Obj,
     /// `free(o)`: releases the owned `o` (native code calls it when the count is 1, checked code for every `dec`).
-    pub free: unsafe extern "C" fn(Obj),
+    pub free: extern "C" fn(Obj),
     /// `del`: the cell alone, whose fields native code took over, so no value.
     pub free_cell: unsafe extern "C" fn(u64),
     /// `ext_tag(ctx, o)`, `ext_proj(ctx, o, i)`, `ext_sproj(ctx, o, n, off)`: the host's meaning of the borrowed external
@@ -75,9 +75,9 @@ pub struct NativeCtx {
     pub first: unsafe extern "C" fn(*mut NativeCtx, *mut u64, *const u8) -> u64,
     /// The runtime's name and expression helpers of the host forms (`Bi::for_host`): `name_node(parent, component,
     /// kind)`, `name_cmp(a, b)` (`Name.quickCmp` as 0, 1, 2), `app_data(f, a)` (`Expr.mkAppData`).
-    pub name_node: unsafe extern "C" fn(Obj, Obj, u64) -> Obj,
-    pub name_cmp: unsafe extern "C" fn(Ref<'_, Name>, Ref<'_, Name>) -> u64,
-    pub app_data: unsafe extern "C" fn(u64, u64) -> u64,
+    pub name_node: extern "C" fn(Obj, Obj, u64) -> Obj,
+    pub name_cmp: extern "C" fn(Ref<'_, Name>, Ref<'_, Name>) -> u64,
+    pub app_data: extern "C" fn(u64, u64) -> u64,
     /// The runtime thread's small-object free lists and heartbeat count (`obj::small_lists`), which native code pops
     /// and counts as `alloc_ctor` does, calling it when a list is empty.
     pub heads: *mut *mut u8,
@@ -86,10 +86,10 @@ pub struct NativeCtx {
     pub expr_app: unsafe extern "C" fn(*mut NativeCtx, Obj, Obj) -> u64,
     /// `live(o)`: the runtime's `check_live`, which [`CHECKED`] code calls before it changes an object's count or
     /// reads or writes the object.
-    pub live: unsafe extern "C" fn(Ref<'_>),
+    pub live: extern "C" fn(Ref<'_>),
     /// `name_eq(a, b)`: `Name.beq` of two names of the same cached hash, which the code of the form compares inline
     /// otherwise.
-    pub name_eq: unsafe extern "C" fn(Ref<'_, Name>, Ref<'_, Name>) -> u64,
+    pub name_eq: extern "C" fn(Ref<'_, Name>, Ref<'_, Name>) -> u64,
     /// `pop_check(cell, class)`: under [`HEAP_CHECK`], that the cell of `8 * class` bytes native code takes from its
     /// free list holds what freeing it left (`obj::heap_check`).
     pub pop_check: unsafe extern "C" fn(u64, u64),
@@ -617,7 +617,7 @@ pub(super) extern "C" fn n_free(o: Obj) {
 }
 
 pub(super) extern "C" fn n_live(o: Ref<'_>) {
-    check_live(o.raw(), "native code's use")
+    o.check_live("native code's use")
 }
 
 pub(super) unsafe extern "C" fn n_pop_check(cell: u64, class: u64) {
@@ -668,11 +668,13 @@ pub(super) unsafe extern "C" fn n_trap<H: Host>(ctx: *mut NativeCtx, msg: *const
     raise(rt, ctx, Trap(String::from_utf8_lossy(m).into_owned()));
 }
 
-pub(super) unsafe extern "C" fn n_name_node(p: Obj, c: Obj, kind: u64) -> Obj {
-    // SAFETY: native code hands over a `Name` and, for `kind == 1`, a `Str`, else a `Nat`.
-    unsafe {
-        if kind == 1 { crate::name::str_node(p.cast(), c.cast()) } else { crate::name::num_node(p.cast(), c.cast()) }.erase()
-    }
+pub(super) extern "C" fn n_name_node(p: Obj, c: Obj, kind: u64) -> Obj {
+    let p = p.downcast::<Name>().expect("Name parent");
+    if kind == 1 {
+        crate::name::str_node(p, c.downcast().expect("Name string component"))
+    } else {
+        crate::name::num_node(p, c.downcast().expect("Name numeral component"))
+    }.erase()
 }
 
 pub(super) extern "C" fn n_name_cmp(a: Ref<'_, Name>, b: Ref<'_, Name>) -> u64 {

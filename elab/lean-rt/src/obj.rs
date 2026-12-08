@@ -2032,6 +2032,11 @@ impl<'a, T> Ref<'a, T> {
     pub fn is_persistent(self) -> bool {
         !self.is_scalar() && self.ref_count() == 0
     }
+    /// Under `rc-check`: verify that `self` is live.
+    #[inline(always)]
+    pub fn check_live(self, what: &str) {
+        check_live(self.0, what)
+    }
     /// The object's address, which identifies it while it lives.
     #[inline(always)]
     pub fn addr(self) -> usize {

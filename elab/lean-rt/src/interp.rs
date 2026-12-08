@@ -132,9 +132,9 @@ unsafe fn with_closure_args<T>(c: O, append: impl FnOnce(*mut u64), k: impl FnOn
 #[inline(always)]
 unsafe fn with_vals<T>(fp: *mut u64, a: &[u32], k: impl FnOnce(&[u64]) -> T) -> T {
     if a.len() <= INLINE {
-        let mut b = [std::mem::MaybeUninit::<u64>::uninit(); INLINE];
-        unsafe { copy_args(b.as_mut_ptr().cast(), fp, a); }
-        k(unsafe { &*(&b[..a.len()] as *const [std::mem::MaybeUninit<u64>] as *const [u64]) })
+        let mut b = [0u64; INLINE];
+        unsafe { copy_args(b.as_mut_ptr(), fp, a); }
+        k(&b[..a.len()])
     } else {
         let v: Vec<u64> = a.iter().map(|&a| unsafe { val(fp, a) }).collect();
         k(&v)
@@ -2178,8 +2178,7 @@ impl<H: Host> Rt<H> {
 
     fn expr_is_app_of(&mut self, mut e: Ref<'_>, name: Ref<'_, crate::views::Name>) -> R<bool> {
         while self.expr_tag(e)? == 5 { e = self.expr_field(e, 0)?; }
-        // SAFETY: `Expr.const`'s field 0 is a `Name`.
-        Ok(self.expr_tag(e)? == 4 && crate::name::eq(unsafe { self.expr_field(e, 0)?.cast() }, name))
+        Ok(self.expr_tag(e)? == 4 && crate::name::eq(self.expr_field(e, 0)?.downcast().expect("Expr.const name"), name))
     }
 
     fn expr_app_num_args(&mut self, mut e: Ref<'_>, mdata: bool) -> R<usize> {
