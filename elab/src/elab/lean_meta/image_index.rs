@@ -464,20 +464,22 @@ mod tests {
     fn scan_preserves_pointer_fixups_in_parts_at_their_preferred_address() {
         // Model three separate parts. The second and third contain relocated pointers
         // into the first, which could not be mapped at its preferred address.
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
-        let ptr = unsafe { libc::mmap(std::ptr::null_mut(), 3 * page, libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0) };
-        assert_ne!(ptr, libc::MAP_FAILED);
+        const PART_SIZE: usize = 64 * 1024;
+        let mut map = memmap2::MmapMut::map_anon(3 * PART_SIZE).unwrap();
+        let base_addr = map.as_ptr() as usize;
         let mut parts = std::array::from_fn(|i| {
-            let begin = ptr as usize + i * page;
-            Region { base: begin, begin, root: std::ptr::null_mut(), size: page, fingerprint: [0; 32] }
+            let begin = base_addr + i * PART_SIZE;
+            Region { base: begin, begin, root: std::ptr::null_mut(), size: PART_SIZE, fingerprint: [0; 32] }
         });
         parts[0].base = 0;
-        unsafe {
-            for part in &parts[1..] { *(part.begin as *mut usize) = parts[0].begin; }
-            release_scan_pages(&parts);
-            for part in &parts[1..] { assert_eq!(*(part.begin as *const usize), parts[0].begin); }
-            assert_eq!(libc::munmap(ptr, 3 * page), 0);
+        let target = parts[0].begin.to_ne_bytes();
+        for i in 1..3 {
+            map[i * PART_SIZE..i * PART_SIZE + size_of::<usize>()].copy_from_slice(&target);
+        }
+        release_scan_pages(&parts);
+        for i in 1..3 {
+            let got = usize::from_ne_bytes(map[i * PART_SIZE..i * PART_SIZE + size_of::<usize>()].try_into().unwrap());
+            assert_eq!(got, parts[0].begin);
         }
     }
 

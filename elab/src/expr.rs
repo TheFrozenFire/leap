@@ -1,6 +1,7 @@
 //! Hash-consed expressions in one store: an immutable base holding the
 //! environment's terms (mapped from a snapshot) and a growable local part for
 //! the terms made while elaborating, discarded after each declaration.
+#![forbid(unsafe_code)]
 pub(crate) mod syntax_value;
 use crate::level::{self, Level, LevelStore, Levels};
 use crate::name::Name;
@@ -472,38 +473,25 @@ impl LocalTable {
 /// Immutable dependency nodes. All node reads borrow this owner, so releasing the
 /// mapping between modules cannot overlap a borrow of its contents.
 pub struct BaseNodes {
-    nodes: std::ptr::NonNull<[Node]>,
-    image: Option<memmap2::Mmap>,
+    nodes: crate::name::MapPrefix<Node>,
 }
 
-// SAFETY: a base contains immutable nodes, backed by its owned mapping or by a static slice.
-unsafe impl Send for BaseNodes {}
-unsafe impl Sync for BaseNodes {}
-
-/// Release clean pages of an immutable read-only file mapping back to the OS (`MADV_DONTNEED`),
-/// dropping them from this process's page tables while keeping the pages in the kernel page cache.
-pub(crate) fn release_mmap_pages(image: &memmap2::Mmap) -> std::io::Result<()> {
-    // SAFETY: callers only pass read-only mappings of immutable files (written atomically by rename,
-    // never mutated in place), so `MADV_DONTNEED` only unmaps clean file-backed PTEs and subsequent
-    // reads fault the identical immutable bytes back from the page cache.
-    unsafe { image.unchecked_advise(memmap2::UncheckedAdvice::DontNeed) }
-}
+pub(crate) use crate::name::release_mmap_pages;
 
 impl BaseNodes {
     pub fn from_static(nodes: &'static [Node]) -> Self {
-        Self { nodes: std::ptr::NonNull::from(nodes), image: None }
+        Self { nodes: crate::name::MapPrefix::from_static(nodes) }
     }
 
     pub(crate) fn from_snapshot(image: Option<memmap2::Mmap>, prefix: Option<usize>) -> Self {
-        let nodes: &[Node] = image.as_ref().map_or(&[], |map| bytemuck::cast_slice(&map[..]));
-        let nodes = std::ptr::NonNull::from(&nodes[..prefix.unwrap_or(nodes.len())]);
-        Self { nodes, image }
+        match image {
+            None => Self::from_static(&[]),
+            Some(image) => Self { nodes: crate::name::MapPrefix::from_mmap(image, prefix) },
+        }
     }
 
     pub(crate) fn release_pages(&mut self) {
-        if let Some(image) = &mut self.image {
-            release_mmap_pages(image).expect("release dependency node pages");
-        }
+        self.nodes.release_file_pages().expect("release dependency node pages");
     }
 }
 
@@ -514,10 +502,9 @@ impl Default for BaseNodes {
 impl std::ops::Deref for BaseNodes {
     type Target = [Node];
 
-    #[inline]
+    #[inline(always)]
     fn deref(&self) -> &[Node] {
-        // SAFETY: the node slice is static or comes from the immutable mapping owned by self.
-        unsafe { self.nodes.as_ref() }
+        self.nodes.as_slice()
     }
 }
 
@@ -538,120 +525,8 @@ pub const PERSIST_BASE: u32 = 1 << 30;
 /// The index range reserved for terms local to a declaration or the ingest of an environment.
 pub const LOCAL_CAP: usize = 1 << 28;
 
-/// The terms (or their data) made after the environment: a declaration's from index 0, the persisted ones from
-/// `LOCAL_CAP`, in one mapping whose pages are committed when written, so one subtraction finds either.
-struct Slab<T: Copy> {
-    mapping: std::sync::Arc<SlabMapping<T>>,
-    ptr: *mut T,
-    len: usize,
-    plen: std::cell::Cell<usize>,
-    persistent_capacity: usize,
-    /// Largest local prefix truncated since unused pages were returned to the OS.
-    truncated: usize,
-}
-
-/// The owner of a slab reservation. A persisted prefix keeps it mapped after the writer leaves.
-struct SlabMapping<T> {
-    ptr: *mut T,
-    bytes: usize,
-}
-
-// SAFETY: the mapping owner provides no data access. Slab has exclusive access to its local segment
-// and appends its persisted entries. Readers can only borrow initialized persisted entries.
-unsafe impl<T: Send> Send for SlabMapping<T> {}
-unsafe impl<T: Sync> Sync for SlabMapping<T> {}
-
-impl<T> Drop for SlabMapping<T> {
-    fn drop(&mut self) {
-        // SAFETY: the reservation is unmapped by its last owner.
-        unsafe { libc::munmap(self.ptr.cast(), self.bytes); }
-    }
-}
-
-/// A read-only prefix of the terms persisted at the time it was taken.
-struct PersistedSlab<T> {
-    mapping: std::sync::Arc<SlabMapping<T>>,
-    len: usize,
-}
-
-impl<T> PersistedSlab<T> {
-    fn as_slice(&self) -> &[T] {
-        // SAFETY: the writer initialized the prefix before it was shared and never overwrites it.
-        unsafe { std::slice::from_raw_parts(self.mapping.ptr.add(LOCAL_CAP), self.len) }
-    }
-}
-
-impl<T: Copy> Slab<T> {
-    fn new(persistent_capacity: usize) -> Slab<T> {
-        let bytes = (LOCAL_CAP + persistent_capacity) * std::mem::size_of::<T>();
-        // SAFETY: an anonymous private mapping, owned by the slab and unmapped when it is dropped.
-        let p = unsafe {
-            libc::mmap(std::ptr::null_mut(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0)
-        };
-        assert!(p != libc::MAP_FAILED, "mapping the term store");
-        let ptr = p.cast::<T>();
-        Slab { mapping: std::sync::Arc::new(SlabMapping { ptr, bytes }), ptr, len: 0, plen: std::cell::Cell::new(0), persistent_capacity, truncated: 0 }
-    }
-    #[inline(always)]
-    fn at(&self, i: usize) -> &T {
-        debug_assert!(i < self.len || (i >= LOCAL_CAP && i < LOCAL_CAP + self.plen.get()));
-        // SAFETY: `i` is below `len` or in the persisted part, both written and inside the mapping.
-        unsafe { &*self.ptr.add(i) }
-    }
-    fn len(&self) -> usize {
-        self.len
-    }
-    fn push(&mut self, x: T) {
-        assert!(self.len < LOCAL_CAP, "a declaration made more than {LOCAL_CAP} terms");
-        // SAFETY: inside the mapping's local part.
-        unsafe { self.ptr.add(self.len).write(x) };
-        self.len += 1;
-    }
-    fn truncate(&mut self, n: usize) {
-        self.truncated = self.truncated.max(self.len);
-        self.len = self.len.min(n);
-    }
-    fn release_unused(&mut self) {
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        assert!(page > 0, "the OS page size");
-        let page = page as usize;
-        let size = std::mem::size_of::<T>();
-        // Keep a small reusable prefix; persistent entries live beyond the local address range.
-        let begin = (self.len * size).max(1 << 20).div_ceil(page) * page;
-        let end = (self.truncated * size).div_ceil(page) * page;
-        if begin < end {
-            // SAFETY: whole pages of this slab's private mapping, beyond its live local prefix and
-            // before the persistent segment. Slab elements are Copy and require no destruction.
-            let result = unsafe { libc::madvise((self.ptr as *mut u8).add(begin).cast(), end - begin, libc::MADV_DONTNEED) };
-            assert_eq!(result, 0, "release unused term pages: {}", std::io::Error::last_os_error());
-        }
-        self.truncated = self.len;
-    }
-    fn local(&self) -> &[T] {
-        // SAFETY: the first `len` entries are written.
-        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
-    }
-    fn persisted(&self) -> &[T] {
-        // SAFETY: the `plen` entries from `LOCAL_CAP` are written.
-        unsafe { std::slice::from_raw_parts(self.ptr.add(LOCAL_CAP), self.plen.get()) }
-    }
-    fn persisted_prefix(&self) -> PersistedSlab<T> {
-        PersistedSlab { mapping: self.mapping.clone(), len: self.plen.get() }
-    }
-
-    fn persist(&mut self, x: T) {
-        self.persist_shared(x);
-    }
-    /// Append `x` to the persistent segment through `&self`. Sound because the slab is a fixed
-    /// mmap reservation and writes occur strictly past `LOCAL_CAP + plen`.
-    fn persist_shared(&self, x: T) {
-        let plen = self.plen.get();
-        debug_assert!(plen < self.persistent_capacity);
-        // SAFETY: the caller reserves this index in the mapping's persistent part.
-        unsafe { self.ptr.add(LOCAL_CAP + plen).write(x) };
-        self.plen.set(plen + 1);
-    }
-}
+type Slab<T> = crate::name::Slab<T, LOCAL_CAP>;
+type PersistedSlab<T> = crate::name::PersistedSlab<T, LOCAL_CAP>;
 
 const CHUNK_SLOTS: usize = 26;
 
@@ -1102,7 +977,7 @@ impl Exprs {
 
     /// The number of terms in the persistent segment.
     pub fn persisted_len(&self) -> usize {
-        self.nodes.plen.get()
+        self.nodes.plen()
     }
     /// Whether `e` outlives the declaration: it is in the environment, made before the checkpoint, or persisted.
     pub fn is_lasting(&self, e: Expr) -> bool {
@@ -1359,8 +1234,8 @@ impl Exprs {
             Ok(idx) => return Some(Expr(self.persist_start() + idx)),
             Err(slot) => slot,
         };
-        let plen = self.nodes.plen.get();
-        if plen == self.nodes.persistent_capacity {
+        let plen = self.nodes.plen();
+        if plen == self.nodes.persistent_capacity() {
             return None;
         }
         let (x, y) = (self.properties(f), self.properties(a));
@@ -1485,7 +1360,7 @@ impl Exprs {
                     return e;
                 }
                 if self.closed_persisted {
-                    let pslot = if self.nodes.plen.get() > 0 {
+                    let pslot = if self.nodes.plen() > 0 {
                         let persisted = self.nodes.persisted();
                         if let Some(idx) = self.zygote_index.as_ref().and_then(|z| z.find_app(h, f.0, a.0, persisted)) {
                             self.note_persisted_use(idx as usize);
@@ -1508,7 +1383,7 @@ impl Exprs {
                     }
                     Insert::PersistedApp(pslot)
                 } else {
-                    if self.nodes.plen.get() > 0 && let Some(idx) = self.persisted_find_app_mut(h, f.0, a.0) {
+                    if self.nodes.plen() > 0 && let Some(idx) = self.persisted_find_app_mut(h, f.0, a.0) {
                         self.note_persisted_use(idx as usize);
                         return Expr(persist_start + idx);
                     }
@@ -1532,7 +1407,7 @@ impl Exprs {
                     return e;
                 }
                 if self.closed_persisted {
-                    let pslot = if self.nodes.plen.get() > 0 {
+                    let pslot = if self.nodes.plen() > 0 {
                         let persisted = self.nodes.persisted();
                         if let Some(idx) = self.zygote_index.as_ref().and_then(|z| z.find(h, &n, persisted)) {
                             self.note_persisted_use(idx as usize);
@@ -1555,7 +1430,7 @@ impl Exprs {
                     }
                     Insert::Persisted(pslot)
                 } else {
-                    if self.nodes.plen.get() > 0 && let Some(idx) = self.persisted_find_mut(h, &n) {
+                    if self.nodes.plen() > 0 && let Some(idx) = self.persisted_find_mut(h, &n) {
                         self.note_persisted_use(idx as usize);
                         return Expr(persist_start + idx);
                     }
@@ -1587,8 +1462,8 @@ impl Exprs {
             }
             Insert::PersistedApp(slot) => {
                 self.closed_made += 1;
-                let plen = self.nodes.plen.get();
-                assert!(plen < self.nodes.persistent_capacity, "persistent expr segment full");
+                let plen = self.nodes.plen();
+                assert!(plen < self.nodes.persistent_capacity(), "persistent expr segment full");
                 let (f, a) = (Expr(n.a), Expr(n.b));
                 let (x, y) = (self.properties(f), self.properties(a));
                 let properties = (x.lbr().max(y.lbr()).min(0xff_ffff) << 8) | (x.flags() | y.flags());
@@ -1616,8 +1491,8 @@ impl Exprs {
             }
             Insert::Persisted(slot) => {
                 self.closed_made += 1;
-                let plen = self.nodes.plen.get();
-                assert!(plen < self.nodes.persistent_capacity, "persistent expr segment full");
+                let plen = self.nodes.plen();
+                assert!(plen < self.nodes.persistent_capacity(), "persistent expr segment full");
                 let properties = self.compute_properties(lv, &n);
                 let idx = plen as u32;
                 self.nodes.persist(StoredNode::pack(self.cache_spine(n)));
@@ -1694,8 +1569,8 @@ impl Exprs {
             Ok(idx) => return Some(Expr(self.persist_start() + idx)),
             Err(slot) => slot,
         };
-        let plen = self.nodes.plen.get();
-        if plen == self.nodes.persistent_capacity {
+        let plen = self.nodes.plen();
+        if plen == self.nodes.persistent_capacity() {
             return None;
         }
         let properties = self.compute_properties(lv, &n);
@@ -1741,8 +1616,8 @@ impl Exprs {
             Ok(idx) => return Some(Expr(self.persist_start() + idx)),
             Err(slot) => slot,
         };
-        let plen = self.nodes.plen.get();
-        if plen == self.nodes.persistent_capacity {
+        let plen = self.nodes.plen();
+        if plen == self.nodes.persistent_capacity() {
             return None;
         }
         let properties = self.compute_properties(lv, &n);
@@ -1768,7 +1643,7 @@ impl Exprs {
     /// terms the lane persists, so that the lane's interning writes no page of the zygote's index.
     pub(crate) fn layer_for_lane(&mut self) {
         assert!(self.zygote_index.is_none(), "a lane forked from a lane");
-        let own = PersistedIndex::new(self.nodes.plen.get());
+        let own = PersistedIndex::new(self.nodes.plen());
         self.zygote_index = Some(std::mem::replace(self.pindex.get_mut(), own));
     }
     /// The id of the first persisted term.
@@ -2235,7 +2110,7 @@ mod tests {
         for (i, &e) in first.iter().chain(&own).enumerate() {
             assert_eq!(st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i as u32))), Some(e));
         }
-        assert_eq!(st.ex.nodes.plen.get(), (n + 2 * OPEN_RUN as u32) as usize);
+        assert_eq!(st.ex.nodes.plen(), (n + 2 * OPEN_RUN as u32) as usize);
     }
 
     #[test]
@@ -2330,48 +2205,5 @@ mod tests {
         assert_eq!(argument, operand);
         assert_eq!(*st.ex.proj_index_value(index), wide);
         assert_eq!(index, st.ex.proj_index(wide));
-    }
-
-    #[test]
-    fn persisted_slab_prefix_is_stable_across_append_and_release() {
-        let mut slab = Slab::<u64>::new(2);
-        slab.persist(17);
-        let prefix = slab.persisted_prefix();
-        let ready = std::sync::Barrier::new(2);
-        std::thread::scope(|scope| {
-            let ready_ref = &ready;
-            let read = scope.spawn(move || {
-                ready_ref.wait();
-                assert_eq!(prefix.as_slice(), &[17]);
-            });
-            slab.persist(29);
-            assert_eq!(slab.persisted(), &[17, 29]);
-            drop(slab);
-            ready.wait();
-            read.join().unwrap();
-        });
-    }
-
-    #[test]
-    fn slab_reclamation_preserves_live_partial_pages_and_persisted_terms() {
-        let mut slab = Slab::<u64>::new(1);
-        let count = (4 << 20) / 8;
-        let kept = (2 << 20) / 8 + 3;
-        for i in 0..count { slab.push(i as u64 + 1); }
-        slab.persist(0x123456789);
-        slab.truncate(kept);
-        slab.release_unused();
-        for i in 0..kept { assert_eq!(*slab.at(i), i as u64 + 1); }
-        assert_eq!(*slab.at(LOCAL_CAP), 0x123456789);
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
-        let discarded = (kept * 8).div_ceil(page) * page / 8;
-        // The discarded page remains mapped and is demand-zero memory.
-        assert_eq!(unsafe { *slab.ptr.add(discarded) }, 0);
-        for i in kept..count { slab.push(i as u64 + 2); }
-        slab.release_unused();
-        for i in kept..count { assert_eq!(*slab.at(i), i as u64 + 2); }
-        slab.truncate(0);
-        slab.release_unused();
-        assert_eq!(*slab.at(LOCAL_CAP), 0x123456789);
     }
 }

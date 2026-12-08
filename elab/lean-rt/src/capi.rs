@@ -17,21 +17,18 @@ pub struct ExternalClass {
 
 /// The registered C classes, at most [`CLASS_SLOTS`]: a C external object's kind is a slot's address, which tells it
 /// from a host's kind word (an index below 256, or a handle's word of `lean_meta`, whose low byte is no multiple of 8).
-static CLASSES: [ClassSlot; CLASS_SLOTS] = [const { ClassSlot(std::cell::UnsafeCell::new(std::mem::MaybeUninit::uninit())) }; CLASS_SLOTS];
-static REGISTERED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static CLASSES: [std::sync::OnceLock<ExternalClass>; CLASS_SLOTS] = [const { std::sync::OnceLock::new() }; CLASS_SLOTS];
 const CLASS_SLOTS: usize = 256;
 
-#[repr(transparent)]
-struct ClassSlot(std::cell::UnsafeCell<std::mem::MaybeUninit<ExternalClass>>);
-// A slot is written once, by the registration that claims it, before its address is handed out.
-unsafe impl Sync for ClassSlot {}
-
-/// The C class of external object `o`, made by `lean_alloc_external` with a registered class.
-pub fn c_class(o: O) -> Option<&'static ExternalClass> {
-    let offset = unsafe { external_kind(o) }.wrapping_sub(CLASSES.as_ptr() as usize);
-    let i = offset / size_of::<ClassSlot>();
-    (offset % size_of::<ClassSlot>() == 0 && i < REGISTERED.load(std::sync::atomic::Ordering::Acquire).min(CLASS_SLOTS))
-        .then(|| unsafe { (*CLASSES[i].0.get()).assume_init_ref() })
+/// The C class registered at kind address `kind`, if any.
+pub fn c_class(kind: usize) -> Option<&'static ExternalClass> {
+    let base = CLASSES.as_ptr() as usize;
+    let end = base + size_of_val(&CLASSES);
+    if kind < base || kind >= end {
+        return None;
+    }
+    let i = (kind - base) / size_of::<std::sync::OnceLock<ExternalClass>>();
+    CLASSES[i].get().filter(|c| (*c as *const ExternalClass as usize) == kind)
 }
 
 #[unsafe(no_mangle)]
@@ -42,11 +39,7 @@ pub extern "C" fn lean_register_external_class(
     static CLAIMED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let i = CLAIMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     assert!(i < CLASS_SLOTS, "more than {CLASS_SLOTS} C external classes");
-    let class = unsafe { (*CLASSES[i].0.get()).write(ExternalClass { finalize, foreach }) as *const ExternalClass };
-    while REGISTERED.compare_exchange_weak(i, i + 1, std::sync::atomic::Ordering::Release, std::sync::atomic::Ordering::Relaxed).is_err() {
-        std::hint::spin_loop();
-    }
-    class
+    CLASSES[i].get_or_init(|| ExternalClass { finalize, foreach }) as *const ExternalClass
 }
 
 /// An object of `sz` bytes whose header the caller sets (`lean_set_st_header`), with its size in `m_cs_sz` as `lean.h`
@@ -87,7 +80,7 @@ pub extern "C" fn lean_dec_ref_cold(o: O) {
 /// count they would overflow an internal panic.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lean_inc_ref_huge_n(o: O, n: usize) {
-    let count = unsafe { ref_count(o) }.unsigned_abs() as u64;
+    let count = unsafe { Ref::from_word(o as u64) }.ref_count().unsigned_abs() as u64;
     match u32::try_from(n) {
         Ok(n) if count + n as u64 <= i32::MAX as u64 => inc_n(o, n),
         _ => lean_internal_panic_rc_overflow(),
@@ -108,7 +101,7 @@ pub unsafe extern "C" fn lean_internal_panic(msg: *const c_char) -> ! {
 
 fn internal_panic(msg: &str) -> ! {
     eprintln!("INTERNAL PANIC: {msg}");
-    unsafe { libc::_exit(1) }
+    leap_sys::process::exit_now(1)
 }
 
 #[unsafe(no_mangle)]
@@ -133,11 +126,8 @@ pub unsafe extern "C" fn lean_mk_string_from_bytes(s: *const c_char, n: usize) -
 /// `s ++ t`: `s` owned, `t` borrowed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lean_string_append(s: O, t: O) -> O {
-    // SAFETY: the C ABI passes `s` owned and `t` borrowed, both strings; `t` is copied first, as it may be `s`.
-    unsafe {
-        let b = str_bytes(t).to_vec();
-        crate::containers::append_bytes(s, &b, str_len(t), b.len())
-    }
+    // SAFETY: the C ABI passes `s` owned and `t` borrowed, both strings; `push_str` handles aliasing.
+    unsafe { Obj::from_word(s as u64).cast::<crate::view::Str>().push_str(Ref::from_word(t as u64).cast()).into_raw() }
 }
 
 #[unsafe(no_mangle)]
@@ -351,12 +341,12 @@ mod tests {
     #[test]
     fn only_registered_classes_are_c_classes() {
         let class = lean_register_external_class(finalize, foreach);
-        let c = unsafe { alloc_external(class as usize, 0) };
-        assert!(c_class(c).is_some_and(|k| std::ptr::eq(k, class)));
+        let c = Obj::external_word(class as usize, 0);
+        assert!(c_class(c.borrow().external_word().unwrap().0).is_some_and(|k| std::ptr::eq(k, class)));
         // A handle's kind word: its kind, owner and store id.
-        let handle = unsafe { alloc_external(1 | 3 << 8 | 5 << 32, 0) };
-        assert!(c_class(handle).is_none());
-        let host = unsafe { alloc_external(73, 0) };
-        assert!(c_class(host).is_none());
+        let handle = Obj::external_word(1 | 3 << 8 | 5 << 32, 0);
+        assert!(c_class(handle.borrow().external_word().unwrap().0).is_none());
+        let host = Obj::external_word(73, 0);
+        assert!(c_class(host.borrow().external_word().unwrap().0).is_none());
     }
 }
