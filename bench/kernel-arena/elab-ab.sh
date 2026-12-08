@@ -5,7 +5,7 @@
 #   bench/remote/remote-run submit -- bash bench/kernel-arena/elab-ab.sh OUT [ROUNDS] [BASE]
 #
 # Fixed workload (two suites, both built over the published CompPoly dependency set with cold page cache
-# after a --startup-only warm-up per binary):
+# after a --startup-only warm-up into a per-side isolated LEAP_BUILD_CACHE):
 #   1. comppoly (41 modules): heavy kernel-check/memory modules (BF64.Basic, BF128Ghash certificate,
 #      Montgomery Native64x8) plus the 4 CompPoly guard modules.
 #   2. mathlib (29 modules): multi-domain Mathlib slice from bench/mathlib-slices/check-files.txt
@@ -16,8 +16,9 @@
 # `name == "exe"` in `memory-samples.jsonl`), peak RSS (`/usr/bin/time`), and wall time.
 #
 # Verdict (exits 0 on pass, 1 on fail): pass when for both suites every round builds cleanly with
-# matching non-zero module counts, positive instructions:u / peakCgroup / kernelWorkerPeakPss, median
-# instructions:u rose at most 1.0%, median peakCgroup rose at most 5.0% (matching bench/gate/verdict.py),
+# matching non-zero module counts, positive instructions:u / peakCgroup / kernelWorkerPeakPss,
+# within-side instructions:u spread <= 5.0% (catching accidental cache evictions or incomplete work),
+# median instructions:u rose at most 1.0%, median peakCgroup rose at most 5.0% (matching bench/gate/verdict.py),
 # and median kernelWorkerPeakPss rose at most max(5.0%, 50 MiB) (avoiding 250 ms sampling jitter on small workers).
 set -euo pipefail
 mkdir -p "$1"
@@ -116,20 +117,23 @@ PY
 LEAN_PATH="$stock_lean_path" "$LEAN" --run "$tree/bench/file-build/ParseExport.lean" \
   "$ml_inputs/parse.jsonl" "${mathlib_modules[@]}" >> "$out/mathlib-prep.log" 2>&1
 
-# Build native lib & warm VM-local startup caches once per binary for both suites
+# Build native lib & warm per-side isolated build caches once per binary for both suites.
+# Using a per-side LEAP_BUILD_CACHE prevents cache.rs's PROJECT retention (keep: 2) from
+# evicting the other binary's dependency/kernel-base snapshot on alternating rounds.
 for side in base cand; do
+  mkdir -p "$work/cache-$side"
   LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" "$tree/elab/native.sh" "$work/bin/$side" > "$out/native-$side.log" 2>&1
   for suite in comppoly mathlib; do
     warm="$work/warm-${suite}-${side}"
     rm -rf "$warm"
     if [ "$suite" = comppoly ]; then
-      LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
+      LEAP_BUILD_CACHE="$work/cache-$side" LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
         taskset -c 0-7 "$work/bin/$side" build "$proj_checkout" "$deps" \
           "$s/verif-elab/comppoly-env/modules" "$s/verif-elab/comppoly-env/meta" \
           "$s/parse/stock/comppoly/export.jsonl" "$warm" --startup-only "${comppoly_modules[@]}" \
           > "$out/warm-${suite}-${side}.log" 2>&1
     else
-      LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
+      LEAP_BUILD_CACHE="$work/cache-$side" LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
         taskset -c 0-7 "$work/bin/$side" build "$ml_inputs/source" "$deps" \
           "$ml_inputs/modules" "$ml_inputs/meta" "$ml_inputs/parse.jsonl" "$warm" \
           --lake-workspace "$proj_checkout" --startup-only "${mathlib_modules[@]}" \
@@ -171,7 +175,7 @@ run_one() {
 
   local rc=0
   PEAK="$peak_out" SAMPLER="$sampler" XDG_RUNTIME_DIR="/run/user/$(id -u)" \
-    LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
+    LEAP_BUILD_CACHE="$work/cache-$side" LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
     taskset -c 0-7 /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
     'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
      perf stat -x, -e instructions:u,task-clock -o "$1" -- /usr/bin/time -f "TIME %e %M" -o "$2" "${@:3}"
@@ -280,9 +284,15 @@ for suite in suites:
         mod_counts = {x['modules'] for x in runs}
         if len(mod_counts) != 1 or next(iter(mod_counts)) == 0:
             failures.append(f'{suite}:{side} inconsistent/empty module counts: {sorted(mod_counts)}')
+        ius = [x['instructions:u'] for x in runs if x['instructions:u'] is not None and x['instructions:u'] > 0]
+        spread = (max(ius) / min(ius) - 1.0) if len(ius) >= 2 else 0.0
+        if spread > 0.05:
+            per = ', '.join(f'{v/1e9:.2f}G' for v in ius)
+            failures.append(f'{suite}:{side} inconsistent round instructions ({spread:+.2%}: {per})')
         sides[side] = {
             'runs': runs,
             'instructions:u': statistics.median(x['instructions:u'] or 0.0 for x in runs),
+            'instructions_spread': spread,
             'cpu': statistics.median(x['cpu'] for x in runs),
             'wall': statistics.median(x['wall'] for x in runs),
             'rss_kib': statistics.median(x['rss_kib'] for x in runs),
