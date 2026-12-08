@@ -997,6 +997,29 @@ def BlockRows (rows₀ : List Row) (flagged : List Name) (b : BlockDecl) (rs : L
 
 (For an unsafe block, `ReservedOK rows₀ r` rejects every reserved name because `r.unsafeFlag = true`; for a safe block, it enforces the canonical shapes of all 7 reserved inductives and 8 constructors and refuses the 4 reserved axioms and 4 quotient names.)
 
+**What `Model.Inductive` exports about a block's rows.** `BlockRows` is a `public def` without `@[expose]`, so that replacing `Model/Inductive.lean` leaves `Model/Step.lean` untouched; a module that imports it cannot unfold it. The facts other modules need about the rows a block installs are therefore four exported lemmas, stated here and proved in that file. `BlockFresh` is exposed (it speaks of lists only), and `Model/Inductive.lean` imports `Model.Host` for `cone` and `RecStable`.
+
+```lean
+theorem BlockRows.fresh {rows₀ : List Row} {flagged : List Name} {b : BlockDecl} {rs : List Row}
+    (h : BlockRows rows₀ flagged b rs) : BlockFresh rows₀ flagged rs
+
+theorem BlockRows.reservedOK {rows₀ : List Row} {flagged : List Name} {b : BlockDecl} {rs : List Row}
+    (h : BlockRows rows₀ flagged b rs) : ∀ r ∈ rs, ReservedOK rows₀ r
+
+theorem BlockRows.not_quotient {rows₀ : List Row} {flagged : List Name} {b : BlockDecl} {rs : List Row}
+    (h : BlockRows rows₀ flagged b rs) : ∀ r ∈ rs, ∀ qk fam eqName, r.kind ≠ .quotient qk fam eqName
+
+theorem BlockRows.rename {sp : List Name} {before before' : List Entry} {flagged flagged' : List Name}
+    {b : BlockDecl} {rs : List Row} {φ : Renaming}
+    (hrows : BlockRows (logical before) flagged b rs)
+    (hcone : ∀ r ∈ cone sp before (.inductive b.params b.types) rs, r.rename φ ∈ logical before')
+    (hrec : RecStable φ rs)
+    (hfresh : BlockFresh (logical before') flagged' (rs.map (·.rename φ))) :
+    BlockRows (logical before') flagged' (b.rename φ) (rs.map (·.rename φ))
+```
+
+*Proofs.* `fresh` and `reservedOK` are the first two conjuncts of `BlockRows`. `not_quotient`: in both layouts the length clause splits `rs` into the formers, the constructors and the recursors, and each range fixes the kind (`.former`, `.ctor`, `.recursor`). `rename`: freshness is the hypothesis; `ReservedOK` of a renamed row does not depend on the row list (`reservedOK_inductive_rows_indep`) and a `Renaming` is injective and fixes the reserved names; `isUnsafe` is preserved (`BlockDecl.isUnsafe_rename`); the unsafe layout has no lookup and commutes with `φ`, with `RecStable φ rs` for the two recursor name forms; the safe layout is `blockLayoutPos_rows_rename` at `rows' := logical before'`, whose `syn.keep` the existential over `syn` absorbs. Milestone 6's Lemma M3 uses `rename` at `flaggedNames before` and `flaggedNames before'` for its inductive arm.
+
 **Host-parametric `BlockCheckEv`, `block_wf`, `block_supported`, and structural `extendBlock`.** `BlockEv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) : Type`, `Roles.snocInd`, `blockSig`, `blockOf`, `blockDecor`, and `blockBind` (with `blockBind_here`, `blockBind_inj`, `blockBind_fresh`) are defined in full in §1.3 below. To avoid dependent-match casts in `extendBlock`, `BlockCheckEv` is a function type over `b.isUnsafe = false`:
 
 ```lean
