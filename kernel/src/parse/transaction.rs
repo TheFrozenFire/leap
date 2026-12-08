@@ -597,7 +597,9 @@ impl Input {
         }
         self.dependencies.truncate(checkpoint.dependencies);
         self.expr_param_ok.clear();
-        self.dep_graph.param_ok.clear();
+        self.stream_memo.param_ok.clear();
+        self.stream_memo.deps_ok.clear();
+        self.recording_deps = false;
         self.level_masks.clear();
         self.count = checkpoint.count;
         self.string_package = checkpoint.string_package;

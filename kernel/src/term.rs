@@ -129,10 +129,6 @@ impl Terms {
     pub(crate) fn leased(&self) -> bool {
         self.scope.nodes.leased()
     }
-    /// The frozen node prefix, lent for the duration of a borrow.
-    pub(crate) fn base_nodes(&self) -> &crate::storage::Base<Node> {
-        self.scope.nodes.base()
-    }
     pub(crate) fn new() -> Self {
         Self::default()
     }

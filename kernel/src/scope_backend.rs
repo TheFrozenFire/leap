@@ -137,8 +137,12 @@ impl Meta {
 }
 
 /// Allocation-free copy projection of a stored expression node.
+/// Allocation-free copy projection of a stored expression node.
 /// Avoids cloning `UniverseArgs`, `BigUint`, or `String` on hot traversal paths
 /// while staying independent of how nodes are packed in `Storage`.
+///
+/// Projection invariant: for every valid handle `e`,
+/// `view_node(e) == NodeView::from_node(&unpack(e))`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NodeView {
     Bound(u32),
@@ -185,16 +189,6 @@ pub(crate) struct StorageView<'a> {
 }
 
 impl<'a> StorageView<'a> {
-    #[inline(always)]
-    pub(crate) fn is_unfrozen_contiguous(self) -> bool {
-        !self.nodes.is_empty()
-    }
-
-    #[inline(always)]
-    pub(crate) fn view_node_fast(self, e: u32) -> NodeView {
-        NodeView::from_node(&self.nodes[e as usize])
-    }
-
     #[inline(always)]
     fn node_ref(self, e: u32) -> &'a Node {
         let idx = e as usize;
@@ -427,12 +421,6 @@ impl Storage {
         self.nodes[e as usize].clone()
     }
 
-    /// Checked total node read returning `None` when `e` is out of bounds.
-    #[inline]
-    pub(crate) fn try_unpack(&self, e: u32) -> Option<Node> {
-        self.nodes.try_get(e as usize).cloned()
-    }
-
     /// Allocation-free copy projection of the stored entry at `e`.
     #[inline(always)]
     pub(crate) fn view_node(&self, e: u32) -> NodeView {
@@ -445,7 +433,9 @@ impl Storage {
         self.nodes.try_get(e as usize).map(NodeView::from_node)
     }
 
-    /// Universe arguments of `Node::Const` at `e`.
+    /// Owned copy of the universe arguments of `Node::Const` at `e`.
+    /// Used when the caller mutates `Terms` while iterating over the levels;
+    /// read-only hot loops use [`Self::with_const_universe_args`] to avoid copying.
     #[inline]
     pub(crate) fn const_universe_args(&self, e: u32) -> smallvec::SmallVec<[u32; 4]> {
         let Node::Const(_, us) = &self.nodes[e as usize] else {
@@ -514,6 +504,8 @@ impl Storage {
         self.meta[e as usize].short_bound()
     }
 
+    /// Borrow the universe arguments of `Node::Const` at `e` without copying into a `SmallVec`.
+    /// Used in read-only hot loops (`parse.rs` stream checks, `inductive.rs` predicates).
     #[inline(always)]
     pub(crate) fn with_const_universe_args<R>(&self, e: u32, f: impl FnOnce(&[u32]) -> R) -> R {
         let Node::Const(_, us) = &self.nodes[e as usize] else {
