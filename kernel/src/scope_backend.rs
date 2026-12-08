@@ -1505,7 +1505,8 @@ impl Storage {
     }
 
     /// Fast inline pack-and-push for common nodes whose metadata fits inline
-    /// (`(u & WIDE_BIT) == 0` and `free < FREE_SAT`) and require no side arena.
+    /// (inline 31-bit mask or `U_ALL` with `rng < u16::MAX`, plus inline or
+    /// sorted-arena `free_bounds`) without building `Meta` or the cold 7-tuple.
     #[inline(always)]
     fn try_push_inline(&mut self, node: &Node, leaf: bool) -> Option<Option<u32>> {
         let packed = match *node {
@@ -1513,6 +1514,14 @@ impl Storage {
                 a: i,
                 b: 0,
                 u: 1u32 << i,
+                kind: PackedKind::Bound,
+                flags: 0,
+                rng: (i + 1) as u16,
+            },
+            Node::Bound(i) if (64..u32::from(u16::MAX) - 1).contains(&i) => PackedNode {
+                a: i,
+                b: 0,
+                u: U_ALL,
                 kind: PackedKind::Bound,
                 flags: 0,
                 rng: (i + 1) as u16,
@@ -1552,18 +1561,25 @@ impl Storage {
                 };
                 let pa = self.packed[a as usize];
                 let pb = self.packed[b as usize];
-                if ((pa.u | pb.u) & WIDE_BIT) != 0 {
+                let u = if ((pa.u | pb.u) & WIDE_BIT) == 0 {
+                    let right_mask = if binder { pb.u >> 1 } else { pb.u };
+                    pa.u | right_mask
+                } else if pa.rng < u16::MAX
+                    && pb.rng < u16::MAX
+                    && ((pa.u & WIDE_BIT) == 0 || pa.u == U_ALL)
+                    && ((pb.u & WIDE_BIT) == 0 || pb.u == U_ALL)
+                {
+                    U_ALL
+                } else {
                     return None;
-                }
+                };
                 let Some(index) = next_index(self.packed.len()) else {
                     return Some(None);
                 };
                 let fa = pa.inline_free();
                 let fb = pb.inline_free();
-                let right_mask = if binder { pb.u >> 1 } else { pb.u };
                 let right_bound = pb.rng.saturating_sub(u16::from(binder));
                 let rng = pa.rng.max(right_bound);
-                let u = pa.u | right_mask;
                 let poly = (pa.flags | pb.flags) & FLAG_POLY;
                 if fa < FREE_SAT && fb < FREE_SAT {
                     let flags = (fa.max(fb) << FREE_SHIFT) | poly;
@@ -1582,9 +1598,19 @@ impl Storage {
                 let pt = self.packed[t as usize];
                 let pv = self.packed[v as usize];
                 let pb = self.packed[b as usize];
-                if ((pt.u | pv.u | pb.u) & WIDE_BIT) != 0 {
+                let u = if ((pt.u | pv.u | pb.u) & WIDE_BIT) == 0 {
+                    pt.u | pv.u | (pb.u >> 1)
+                } else if pt.rng < u16::MAX
+                    && pv.rng < u16::MAX
+                    && pb.rng < u16::MAX
+                    && ((pt.u & WIDE_BIT) == 0 || pt.u == U_ALL)
+                    && ((pv.u & WIDE_BIT) == 0 || pv.u == U_ALL)
+                    && ((pb.u & WIDE_BIT) == 0 || pb.u == U_ALL)
+                {
+                    U_ALL
+                } else {
                     return None;
-                }
+                };
                 let Some(index) = next_index(self.packed.len()) else {
                     return Some(None);
                 };
@@ -1595,7 +1621,6 @@ impl Storage {
                 let fv = pv.inline_free();
                 let fb = pb.inline_free();
                 let rng = pt.rng.max(pv.rng).max(pb.rng.saturating_sub(1));
-                let u = pt.u | pv.u | (pb.u >> 1);
                 let poly = (pt.flags | pv.flags | pb.flags) & FLAG_POLY;
                 if ft < FREE_SAT && fv < FREE_SAT && fb < FREE_SAT {
                     let flags = (ft.max(fv).max(fb) << FREE_SHIFT) | poly;
@@ -1615,7 +1640,7 @@ impl Storage {
             }
             Node::Proj(n, i, s) => {
                 let ps = self.packed[s as usize];
-                if (ps.u & WIDE_BIT) != 0 {
+                if ps.rng == u16::MAX || ((ps.u & WIDE_BIT) != 0 && ps.u != U_ALL) {
                     return None;
                 }
                 let Some(index) = next_index(self.packed.len()) else {
