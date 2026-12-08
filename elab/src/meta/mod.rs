@@ -1175,6 +1175,14 @@ fn empty_infer_memo() -> InferMemo {
     }
 }
 
+pub(super) struct RealizationMemos {
+    pub(super) imv_memo: Box<[ImvMemoSlot]>,
+    pub(super) assign_epoch: u64,
+    pub(super) undo_epoch: u64,
+    pub(super) whnf_memo: WhnfMemo,
+    pub(super) infer_memo: InferMemo,
+}
+
 type MVarNames = im::HashMap<Name, u32, rustc_hash::FxBuildHasher>;
 
 /// Assignments and user names to restore when instance search revisits a saved state.
@@ -1542,6 +1550,8 @@ pub struct Meta {
     pub st: Store,
     /// Empty stores used while a realization borrows the active term store, one per nesting depth.
     realization_stores: Vec<Store>,
+    /// Recycled memo tables of finished realizations (`fork_realization`), avoiding 1.15 MiB zeroed reallocations.
+    realization_memos: Vec<RealizationMemos>,
     /// Membership tables of finished realizations, cleared, for the next one's (`fork_realization`).
     membership_pool: Vec<ctx::Membership>,
     pub env: Env,
@@ -1819,6 +1829,40 @@ impl Meta {
     }
 
     fn with_known(st: Store, env: Env, info: Info, k: crate::known::Known) -> Meta {
+        Self::with_known_memos(st, env, info, k, None, false)
+    }
+
+    pub(super) fn with_known_memos(
+        st: Store, env: Env, info: Info, k: crate::known::Known,
+        memos: Option<RealizationMemos>, vacant: bool,
+    ) -> Meta {
+        let (imv_memo, assign_epoch, undo_epoch, whnf_memo, infer_memo) = if vacant {
+            (
+                Box::new([]) as Box<[ImvMemoSlot]>,
+                1,
+                1,
+                WhnfMemo { slots: Box::new([]), generation: 1 },
+                InferMemo { slots: Box::new([]), generation: 1 },
+            )
+        } else if let Some(mut memos) = memos {
+            memos.whnf_memo.clear();
+            memos.infer_memo.clear();
+            let (assign_epoch, undo_epoch) = if memos.assign_epoch < u64::MAX - 1 && memos.undo_epoch < u64::MAX - 1 {
+                (memos.assign_epoch + 1, memos.undo_epoch + 1)
+            } else {
+                memos.imv_memo.fill(ImvMemoSlot(0, 0, 0, 0));
+                (1, 1)
+            };
+            (memos.imv_memo, assign_epoch, undo_epoch, memos.whnf_memo, memos.infer_memo)
+        } else {
+            (
+                bytemuck::allocation::zeroed_slice_box(1 << IMV_MEMO_BITS),
+                1,
+                1,
+                empty_whnf_memo(),
+                empty_infer_memo(),
+            )
+        };
         let mut m = Meta {
             exported_lookup: false,
             view: View::Declaration,
@@ -1827,6 +1871,7 @@ impl Meta {
             view_epoch: 0,
             st,
             realization_stores: Vec::new(),
+            realization_memos: Vec::new(),
             membership_pool: Vec::new(),
             env,
             info,
@@ -1905,15 +1950,15 @@ impl Meta {
             snap_path: (0, Vec::new()),
             points: Vec::new(),
             undone: Default::default(),
-            assign_epoch: 1,
+            assign_epoch,
             state_ids: vec![1],
             next_state_id: 1,
             // These integer tables also use epoch zero for empty entries.
-            imv_memo: bytemuck::allocation::zeroed_slice_box(1 << IMV_MEMO_BITS),
-            undo_epoch: 1,
+            imv_memo,
+            undo_epoch,
             undo_floors: Vec::new(),
-            whnf_memo: empty_whnf_memo(),
-            infer_memo: empty_infer_memo(),
+            whnf_memo,
+            infer_memo,
             free_whnf_memos: Vec::new(),
             free_infer_memos: Vec::new(),
             trace_tc: TRACE_FLAGS.0,
@@ -3319,17 +3364,30 @@ impl Meta {
     /// After `swap_task_registers` installed the next task's registers and gave `out` the running one's: the
     /// installed caches stay when both run under the same settings and the next holds none of its own; otherwise
     /// `out` takes them, and the next task's own (or new ones) are installed.
-    pub fn switch_task_caches(&mut self, out: &mut TaskRegisters) {
+    pub fn switch_task_caches(&mut self, out: &mut TaskRegisters, finished: bool) {
         let own = out.caches.take();
         if own.is_none() && self.cache_settings().is_some() && self.cache_settings() == out.cache_settings() { return; }
-        let next = own.unwrap_or_else(|| TaskCaches { caches: Default::default(), transient: Default::default(),
-            whnf_memo: empty_whnf_memo(), infer_memo: empty_infer_memo() });
-        out.caches = Some(TaskCaches {
-            caches: std::mem::replace(&mut self.caches, next.caches),
-            transient: std::mem::replace(&mut self.dq.transient, next.transient),
-            whnf_memo: std::mem::replace(&mut self.whnf_memo, next.whnf_memo),
-            infer_memo: std::mem::replace(&mut self.infer_memo, next.infer_memo),
+        let next = own.unwrap_or_else(|| TaskCaches {
+            caches: Default::default(),
+            transient: Default::default(),
+            whnf_memo: self.take_whnf_memo(),
+            infer_memo: self.take_infer_memo(),
         });
+        let old_caches = std::mem::replace(&mut self.caches, next.caches);
+        let old_transient = std::mem::replace(&mut self.dq.transient, next.transient);
+        let old_whnf = std::mem::replace(&mut self.whnf_memo, next.whnf_memo);
+        let old_infer = std::mem::replace(&mut self.infer_memo, next.infer_memo);
+        if finished {
+            self.return_whnf_memo(old_whnf);
+            self.return_infer_memo(old_infer);
+        } else {
+            out.caches = Some(TaskCaches {
+                caches: old_caches,
+                transient: old_transient,
+                whnf_memo: old_whnf,
+                infer_memo: old_infer,
+            });
+        }
     }
     /// The assignments made since `base`: a delta on the deepest level of the snapshot path the state still
     /// extends.

@@ -2421,13 +2421,24 @@ fn checked_exts<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<Obj> {
     Ok(kernel.borrow().field(3).to_owned())
 }
 
+/// The extension version of the checked kernel environment of `env` (borrowed) without cloning the extensions object.
+#[inline]
+fn checked_exts_version<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<usize> {
+    let task = env.field(2);
+    if let Some(kernel) = task.task_result() {
+        return exts_version(kernel.field(3));
+    }
+    let kernel = lean_rt::calls::task_get(rt, Erased, task.to_owned())?;
+    exts_version(kernel.borrow().field(3))
+}
+
 /// Carry completed synchronous and asynchronous extension changes across a native command boundary,
 /// retaining the current branch's local extension states.
 pub(super) fn completed_environment<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Env<'_>) -> R<Obj> {
-    let cv = exts_version(checked_exts(rt, env.get())?.borrow())?;
+    let cv = checked_exts_version(rt, env.get())?;
     let v = exts_version(env.exts())?;
     if cv == v || cv == 0 { return Ok(env.get().to_owned()); }
-    let cv0 = exts_version(checked_exts(rt, env0)?.borrow())?;
+    let cv0 = checked_exts_version(rt, env0)?;
     for version in [v, cv, cv0] { sync_version(rt, version)?; }
     let mut states = realize::version_states(rt, v);
     let mut changed = false;
@@ -5408,8 +5419,16 @@ fn ext_record_bucket_for<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>) -> u8
 
 /// Imported states need updating only when this module has appended source records targeting extension `i`.
 fn pending_records<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> bool {
-    let Some((p, taken)) = rt.host.exts.applied.get(&i).cloned() else { return false };
-    let bucket = ext_record_bucket_for(rt, i, p.ref_handle());
+    let Some(&(ref p, taken)) = rt.host.exts.applied.get(&i) else { return false };
+    if taken >= super::record_revision() {
+        return false;
+    }
+    let bucket = if let Some(&b) = rt.host.exts.ext_record_buckets.get(&i) {
+        b
+    } else {
+        let p = p.clone();
+        ext_record_bucket_for(rt, i, p.ref_handle())
+    };
     let module = rt.elab().module;
     if rt.host.exts.record_module.as_ref().is_none_or(|(name, _)| *name != module) {
         let name = rt.elab().m.st_ref().names.display(module);
@@ -8021,8 +8040,13 @@ pub(crate) fn own_extension_version<C: Core>(rt: &mut Rt<H<C>>, objects: &mut su
     let mut states = rt.host.exts.versions[version - 1].clone();
     let result = (|| {
         for (index, state) in rt.host.exts.versions[version - 1].clone() {
-            // A state another owned version shares is lasting already.
-            if objects.owned_states.contains(&(state.0 as usize)) { continue; }
+            // A state another owned version shares, or a live published base/pinned state, is lasting already.
+            if objects.owned_states.contains(&(state.0 as usize))
+                || rt.host.exts.base.get(&index).is_some_and(|b| b.0 == state.0)
+                || rt.host.exts.pinned_catch_ups.get(&index).is_some_and(|c| c.caught_up.0 == state.0)
+            {
+                continue;
+            }
             let state = objects.copy_published(rt, state.ref_handle())?;
             objects.owned_states.insert(state.borrow().addr());
             states.insert(index, State(state.into_raw()));
@@ -8258,13 +8282,57 @@ lean_rt::prim! {
     }
 }
 
+/// Direct read of a persistent or simple persistent extension's payload without intermediate `State` clones on the
+/// common path (no checked/frozen LSP views, no pending records or scope ops, no retired records).
+#[inline]
+fn persistent_state_fast<C: Core>(
+    rt: &mut Rt<H<C>>, ext_base: Ref<'_>, v: usize, env: Env<'_>, simple: bool,
+) -> Option<Obj> {
+    let exts = &rt.host.exts;
+    if !exts.checked_views.is_empty() || !exts.frozen_lsp_versions.is_empty() || v & (1 << 63) != 0 {
+        return None;
+    }
+    let i = ext_idx(ext_base);
+    if v != 0 {
+        let now = super::record_revision();
+        let scope = exts.version_scopes[v - 1];
+        let active = exts.realizations.active();
+        if scope == active && exts.version_records[v - 1].earliest < now {
+            return None;
+        }
+        if let Some(s) = exts.versions[v - 1].get(&i) {
+            let r = s.ref_handle().field(1);
+            return Some(if simple { r.field(1).to_owned() } else { r.to_owned() });
+        }
+        if scope != 0 && scope != active {
+            return None;
+        }
+    }
+    if !exts.retired.is_empty() && env.engine() {
+        return None;
+    }
+    if exts.scope_seen.get(&i).copied().unwrap_or(0) != exts.scope_log.len() {
+        return None;
+    }
+    if pending_records(rt, i) {
+        return None;
+    }
+    let s = rt.host.exts.base.get(&i)?;
+    let r = s.ref_handle().field(1);
+    Some(if simple { r.field(1).to_owned() } else { r.to_owned() })
+}
+
 /// `PersistentEnvExtension.getState._redArg`'s state of the persistent extension `ext` in `env` read in `async_mode`
 /// (all borrowed; `async_mode` a scalar): the persistent state's payload, at this environment version.
 fn persistent_state_in<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, async_mode: Ref<'_>) -> R<Obj> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
     let checked = async_mode.unbox() == 0;
-    let v = if checked { exts_version(checked_exts(rt, env.get())?.borrow())? } else { exts_version(env.exts())? };
-    let s = env_state(rt, ext.field(0), v, env)?;
+    let v = if checked { checked_exts_version(rt, env.get())? } else { exts_version(env.exts())? };
+    let ext_base = ext.field(0);
+    if let Some(val) = persistent_state_fast(rt, ext_base, v, env, false) {
+        return Ok(val);
+    }
+    let s = env_state(rt, ext_base, v, env)?;
     Ok(s.ref_handle().field(1).to_owned())
 }
 
@@ -8281,8 +8349,15 @@ lean_rt::prim! {
 /// `SimplePersistentEnvExtension.getState`'s state of `ext` in `env` read in `async_mode` (all borrowed; `async_mode` a
 /// scalar), when the engine's states hold it.
 pub(super) fn simple_state_of<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, async_mode: Ref<'_>) -> R<Obj> {
-    let pair = persistent_state_in(rt, ext, env, async_mode)?;
-    Ok(pair.borrow().field(1).to_owned())
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
+    let checked = async_mode.unbox() == 0;
+    let v = if checked { checked_exts_version(rt, env.get())? } else { exts_version(env.exts())? };
+    let ext_base = ext.field(0);
+    if let Some(val) = persistent_state_fast(rt, ext_base, v, env, true) {
+        return Ok(val);
+    }
+    let s = env_state(rt, ext_base, v, env)?;
+    Ok(s.ref_handle().field(1).field(1).to_owned())
 }
 
 lean_rt::prim! {

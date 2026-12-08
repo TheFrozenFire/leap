@@ -493,7 +493,7 @@ pub trait Core: 'static {
     fn new_task_registers(&self) -> crate::meta::TaskRegisters;
     fn swap_task_registers(&mut self, r: &mut crate::meta::TaskRegisters);
     /// `Meta::switch_task_caches`.
-    fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters);
+    fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters, finished: bool);
     /// `processPostponed (mayPostpone := true) (exceptionOnFailure := true)`: retry the postponed level constraints,
     /// those still stuck staying postponed; the constraint `lhs =?= rhs` that fails, if one does.
     fn retry_postponed_levels(&mut self, may_postpone: bool) -> R<Result<(), crate::meta::levels::PostponedFailure>>;
@@ -1623,8 +1623,8 @@ impl Core for Meta {
     fn swap_task_registers(&mut self, r: &mut crate::meta::TaskRegisters) {
         Meta::swap_task_registers(self, r)
     }
-    fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters) {
-        Meta::switch_task_caches(self, out)
+    fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters, finished: bool) {
+        Meta::switch_task_caches(self, out, finished)
     }
     fn retry_postponed_levels(&mut self, may_postpone: bool) -> R<Result<(), crate::meta::levels::PostponedFailure>> {
         self.retry_postponed_cfg(may_postpone)

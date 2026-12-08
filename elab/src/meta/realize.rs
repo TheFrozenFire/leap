@@ -391,13 +391,15 @@ impl Meta {
     }
 
     /// An engine of this one's known constants that holds nothing else ([`crate::core::Core::vacant`]).
+    /// Swap-only placeholder shell: skips allocating the 1.15 MiB reduction memo tables.
     pub fn vacant(&self) -> Meta {
-        Meta::with_known(Store::empty(), Env::new(Vec::new()), crate::info::Info::default(), self.k.clone())
+        Meta::with_known_memos(Store::empty(), Env::new(Vec::new()), crate::info::Info::default(), self.k.clone(), None, true)
     }
 
     pub fn fork_realization(&mut self, env: &Environment) -> Meta {
         let empty = self.realization_stores.pop().unwrap_or_else(Store::empty);
-        let mut inner = Meta::with_known(empty, Env::new(Vec::new()), env.info.clone(), self.k.clone());
+        let memos = self.realization_memos.pop();
+        let mut inner = Meta::with_known_memos(empty, Env::new(Vec::new()), env.info.clone(), self.k.clone(), memos, false);
         Self::swap_realization_data(self, &mut inner);
         // An import root's environment checks with the root's kernel, the others with the module's.
         let (from, to) = (inner.root_kernels.key(self.modules.as_ref()), inner.root_kernels.key(env.modules.as_ref()));
@@ -467,13 +469,22 @@ impl Meta {
         if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
         self.hb.counted = self.st.ex.made_nodes();
         self.realization_stores.push(inner.st);
+        if self.realization_memos.len() < 2 {
+            self.realization_memos.push(super::RealizationMemos {
+                imv_memo: inner.imv_memo,
+                assign_epoch: inner.assign_epoch,
+                undo_epoch: inner.undo_epoch,
+                whnf_memo: inner.whnf_memo,
+                infer_memo: inner.infer_memo,
+            });
+        }
     }
 
     fn swap_realization_data(a: &mut Meta, b: &mut Meta) {
         macro_rules! shared { ($($field:ident),* $(,)?) => { $(std::mem::swap(&mut a.$field, &mut b.$field);)* } }
         // Native variable IDs are unique within the shared term store. Each fresh context allocates after
         // the existing IDs, while the Lean name maps determine which of them its context can reach.
-        shared!(st, env, kernel, root_kernels, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign, realization_stores, membership_pool);
+        shared!(st, env, kernel, root_kernels, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign, realization_stores, realization_memos, membership_pool);
         std::mem::swap(&mut a.st.fvar_alias, &mut b.st.fvar_alias);
     }
 }
@@ -686,5 +697,32 @@ mod tests {
         let inner = m.fork_realization(&saved);
         assert!(inner.st.fvar_alias.is_empty());
         m.restore_realization(inner);
+    }
+
+    #[test]
+    fn fork_realization_recycles_memos_without_stale_entries() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let prop = m.st.prop();
+        let mv = m.new_mvar(prop, super::super::MKind::Natural);
+        let crate::expr::E::MVar(mv_id) = m.st.get(mv) else { panic!("expected mvar") };
+        let env = m.realization_environment(false);
+        let mut inner = m.fork_realization(&env);
+        let imv_ptr = inner.imv_memo.as_ptr();
+        let whnf_ptr = inner.whnf_memo.slots.as_ptr();
+        let infer_ptr = inner.infer_memo.slots.as_ptr();
+        // Populate imv_memo in first realization.
+        let r1 = inner.instantiate_mvars(mv);
+        assert_eq!(r1, mv);
+        m.restore_realization(inner);
+        assert_eq!(m.realization_memos.len(), 1);
+        // Assign mv before second realization; recycled imv_memo must not return stale uninstantiated mv.
+        m.assign(mv_id, prop);
+        let env2 = m.realization_environment(false);
+        let mut inner2 = m.fork_realization(&env2);
+        assert_eq!(inner2.imv_memo.as_ptr(), imv_ptr);
+        assert_eq!(inner2.whnf_memo.slots.as_ptr(), whnf_ptr);
+        assert_eq!(inner2.infer_memo.slots.as_ptr(), infer_ptr);
+        assert_eq!(inner2.instantiate_mvars(mv), prop);
+        m.restore_realization(inner2);
     }
 }
