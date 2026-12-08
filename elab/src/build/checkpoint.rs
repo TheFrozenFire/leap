@@ -277,6 +277,7 @@ pub(super) fn restore_artifact_from(
         if warmed {
             cx.e.m.root_kernels.close();
         }
+        crate::elab::lean_meta::warm_restored_module_caches(&mut cx.e, module);
         crate::elab::lean_meta::on_zygote_restore(&cx.e, module, warmed);
     }
     Some([t1 - t0, t2 - t1, crate::instr::count_with_workers() - t2])
