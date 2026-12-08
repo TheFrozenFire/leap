@@ -694,8 +694,35 @@ pub(crate) struct Logged {
     pub(super) lean_entries: std::cell::OnceCell<env::State>,
 }
 /// A module's records in the order they were logged (by increasing id), with the id of the latest, or 0.
-#[derive(Clone, Default)]
-struct RecordLog { key: RecordKey, last: usize, entries: im::Vector<std::rc::Rc<Logged>> }
+#[derive(Clone)]
+struct RecordLog {
+    key: RecordKey,
+    last: usize,
+    last_by_bucket: [usize; records::RECORD_BUCKET_COUNT],
+    entries: im::Vector<std::rc::Rc<Logged>>,
+}
+
+impl Default for RecordLog {
+    fn default() -> Self {
+        Self {
+            key: RecordKey::default(),
+            last: 0,
+            last_by_bucket: [0; records::RECORD_BUCKET_COUNT],
+            entries: im::Vector::new(),
+        }
+    }
+}
+
+impl RecordLog {
+    fn note_record(&mut self, rec: &crate::record::Record, id: usize) {
+        let mut m = records::record_bucket_mask(rec);
+        while m != 0 {
+            let b = m.trailing_zeros() as usize;
+            if id > self.last_by_bucket[b] { self.last_by_bucket[b] = id; }
+            m &= m - 1;
+        }
+    }
+}
 type Records = im::HashMap<String, RecordLog, rustc_hash::FxBuildHasher>;
 
 /// Persistent extension states and record logs at a native backtracking point. Runtime handles and fresh-name
@@ -871,6 +898,7 @@ fn push_record(module: String, rec: &crate::record::Record, layer: crate::record
         log.entries.push_back(entry.clone());
         log.key = RecordKey { count: log.entries.len(), revision };
         log.last = revision;
+        log.note_record(rec, revision);
         entry
     })
 }
@@ -885,7 +913,17 @@ fn drop_logged(module: &str, dropped: &impl Fn(crate::record::RecordLayer) -> bo
         let revision = RECORD_REVISION.get() + 1;
         RECORD_REVISION.set(revision);
         let last = kept.last().map_or(0, |l| l.id as usize);
-        *log = RecordLog { key: RecordKey { count: kept.len(), revision }, last, entries: kept };
+        let mut next = RecordLog { key: RecordKey { count: kept.len(), revision }, last, last_by_bucket: [0; records::RECORD_BUCKET_COUNT], entries: kept };
+        for l in &next.entries {
+            let mut m = records::record_bucket_mask(&l.record);
+            let id = l.id as usize;
+            while m != 0 {
+                let b = m.trailing_zeros() as usize;
+                if id > next.last_by_bucket[b] { next.last_by_bucket[b] = id; }
+                m &= m - 1;
+            }
+        }
+        *log = next;
         removed
     })
 }
@@ -899,6 +937,7 @@ fn resume_logged(module: &str, restored: &[std::rc::Rc<Logged>]) {
         for record in restored {
             if let Err(index) = log.entries.binary_search_by(|r| r.id.cmp(&record.id)) {
                 log.entries.insert(index, record.clone());
+                log.note_record(&record.record, record.id as usize);
             }
         }
         let revision = RECORD_REVISION.get() + 1;
@@ -915,7 +954,7 @@ pub fn drop_records(module: &str) {
         if let Some(log) = r.borrow_mut().get_mut(module) {
             let revision = RECORD_REVISION.get() + 1;
             RECORD_REVISION.set(revision);
-            *log = RecordLog { key: RecordKey { count: 0, revision }, last: 0, entries: im::Vector::new() };
+            *log = RecordLog { key: RecordKey { count: 0, revision }, last: 0, last_by_bucket: [0; records::RECORD_BUCKET_COUNT], entries: im::Vector::new() };
         }
     });
 }
@@ -1153,6 +1192,11 @@ pub(crate) fn record_revision() -> usize {
 /// The revision that logged the latest record `module`'s log holds, or 0.
 fn last_record(module: &str) -> usize {
     RECORDS.with(|r| r.borrow().get(module).map_or(0, |log| log.last))
+}
+
+/// The revision that logged the latest record in `module`'s log targeting bucket `bucket`, or 0.
+fn last_record_for_bucket(module: &str, bucket: u8) -> usize {
+    RECORDS.with(|r| r.borrow().get(module).map_or(0, |log| log.last_by_bucket[bucket as usize]))
 }
 
 /// The records of `module` logged after revision `revision` that its log still holds, in order: a slice sharing the
@@ -2750,6 +2794,11 @@ pub fn partial_fixpoint_eqn_info<C: Core>(
 
 /// The planned target and scoped layer through which a zygote folds each hot scoped extension's imported state for its
 /// lanes ([`env::lifetimes::scoped_prefixes`]).
+pub fn plan_build_warm_layers(e: &Elab<crate::meta::Meta>, targets: &[u32]) {
+    let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return };
+    env::lifetimes::plan_build_warm_layers(&mut meta.rt, e, targets);
+}
+
 pub fn scoped_prefixes(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Vec<(&'static str, u32, usize)> {
     let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return Vec::new() };
     env::lifetimes::scoped_prefixes(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {
@@ -5038,16 +5087,44 @@ impl<C: Core> Elab<C> {
     /// meet its error where stock does.
     pub(crate) fn lean_meta_warm_scoped_prefix(&mut self, ext_name: &str, layer: usize) {
         let Some(mut meta) = Meta::enter(self) else { return };
-        let r = env::lifetimes::warm_scoped_prefix(&mut meta.rt, ext_name, layer);
+        let r = env::lifetimes::warm_scoped_prefix(&mut meta.rt, ext_name, layer, true);
         drop(meta);
         if let Err(Trap(t)) = r { eprintln!("the lanes' {ext_name} prefix: {t}"); }
     }
 
     /// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries of a restored build module once in the
-    /// zygote ([`env::lifetimes::warm_module_parser_decodes`]).
-    pub(crate) fn lean_meta_warm_module_parser_decodes(&mut self, module: &str, has_parser_entries: bool) {
+    /// zygote ([`env::lifetimes::warm_module_parser_decodes`]). Returns true when any entry was warmed.
+    pub(crate) fn lean_meta_warm_module_parser_decodes(&mut self, module: &str, has_parser_entries: bool) -> bool {
+        let Some(mut meta) = Meta::enter(self) else { return false };
+        env::lifetimes::warm_module_parser_decodes(&mut meta.rt, module, has_parser_entries).unwrap_or(false)
+    }
+
+    /// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries of dependency images visible in the
+    /// current view once in the zygote ([`env::lifetimes::warm_image_parser_decodes`]).
+    pub(crate) fn lean_meta_warm_image_parser_decodes(&mut self) {
         let Some(mut meta) = Meta::enter(self) else { return };
-        let _ = env::lifetimes::warm_module_parser_decodes(&mut meta.rt, module, has_parser_entries);
+        let _ = env::lifetimes::warm_image_parser_decodes(&mut meta.rt);
+    }
+
+    /// Fold hot `source_map` extensions (`Lean.classExtension`, `Lean.Meta.Match.Extension.extension`) over the
+    /// current dependency-image layer once in the zygote so lanes share them without CoW.
+    pub(crate) fn lean_meta_warm_source_map_base(&mut self) {
+        let Some(mut meta) = Meta::enter(self) else { return };
+        let _ = env::lifetimes::warm_source_map_base(&mut meta.rt);
+    }
+
+    /// Check whether claiming `module` in the zygote unlocks a shared build-module scoped layer to warm.
+    pub(crate) fn lean_meta_claim_warm_build_layer(&mut self, module: &str) -> Option<usize> {
+        let Some(mut meta) = Meta::enter(self) else { return None };
+        env::lifetimes::claim_warm_build_layer(&mut meta.rt, module)
+    }
+
+    /// Fold all hot build-module scoped extensions through shared layer `layer` in the zygote.
+    pub(crate) fn lean_meta_warm_build_scoped_layer(&mut self, layer: usize) {
+        let Some(mut meta) = Meta::enter(self) else { return };
+        for &ext_name in env::lifetimes::WARMED_BUILD_EXTENSIONS {
+            let _ = env::lifetimes::warm_scoped_prefix(&mut meta.rt, ext_name, layer, false);
+        }
     }
 
     /// Lean's parser extension takes up the parser entries a command registered (each global, scoped or local), as

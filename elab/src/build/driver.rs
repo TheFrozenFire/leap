@@ -590,6 +590,7 @@ fn build_with(
     let out: &Path = if let Some(lanes) = lanes {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
         // Hot scoped extensions' states for the dependency-image imports every lane's target starts with, folded once here.
+        crate::elab::lean_meta::plan_build_warm_layers(&cx.e, &planned_modules);
         let mut entered_target = None;
         for (ext_name, target, layer) in crate::elab::lean_meta::scoped_prefixes(&cx.e, &planned_modules) {
             if entered_target != Some(target) {
@@ -597,6 +598,8 @@ fn build_with(
                 let name = cx.e.m.st.names.display(modules.name(target)).to_string();
                 enter_module(&mut cx, &name);
                 entered_target = Some(target);
+                cx.e.lean_meta_warm_image_parser_decodes();
+                cx.e.lean_meta_warm_source_map_base();
             }
             cx.e.lean_meta_warm_scoped_prefix(ext_name, layer);
         }
