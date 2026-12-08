@@ -323,27 +323,27 @@ def OpenTermH.isWhnfShape : OpenTermH Hd → Bool
   | .pi _ _ | .lam _ _ | .sort _ | .free _ | .bound _ | .natLit _ | .strLit _ => true
   | _ => false
 
-/-- The kernel's opening of a former: a Π is peeled with its domain stripped of gadgets; a term of
-another shape may be replaced by the weak head normal form the engine certified, about which the
-layout says nothing. -/
-inductive FormerOpensT (unary binary : List Name) : OpenTerm → List OpenBinderT → OpenTerm → Prop where
-  | done {x} : FormerOpensT unary binary x [] x
-  | reduce {x y bs z} : x.isWhnfShape = false → FormerOpensT unary binary y bs z →
-      FormerOpensT unary binary x bs z
-  | peel {A A' B i bs z} : UnannotatesT unary binary A A' →
-      FormerOpensT unary binary (B.substOne (.free i) 0) bs z →
-      FormerOpensT unary binary (.pi A B) ((i, A') :: bs) z
+/-- The kernel's opening of a former. A Π is peeled; its binder's type is the domain stripped of
+gadgets, of which the layout keeps only that a domain built from `.pi`, `.sort` and variables is
+unchanged. A term of another shape may be replaced by the weak head normal form the engine certified,
+about which the layout says nothing. -/
+inductive FormerOpensT : OpenTerm → List OpenBinderT → OpenTerm → Prop where
+  | done {x} : FormerOpensT x [] x
+  | reduce {x y bs z} : x.isWhnfShape = false → FormerOpensT y bs z → FormerOpensT x bs z
+  | peel {A A' B i bs z} : (A.Simple → A' = A) →
+      FormerOpensT (B.substOne (.free i) 0) bs z →
+      FormerOpensT (.pi A B) ((i, A') :: bs) z
 
-def GenSortOfT (unary binary : List Name) {k : Nat} (isFirst : Bool)
+def GenSortOfT {k : Nat} (isFirst : Bool)
     (genP : List (OpenBinderH GenHead)) (former : OpenTerm) (s : GenSortT k) : Prop :=
   ∃ (P' idx : List OpenBinderT) (l : ULevel),
     P'.map Prod.fst = genP.map Prod.fst ∧
     (isFirst = true → P'.map OpenBinderT.toGen = genP) ∧
     idx.map OpenBinderT.toGen = s.indices ∧
-    FormerOpensT unary binary former (P' ++ idx) (.sort l)
+    FormerOpensT former (P' ++ idx) (.sort l)
 ```
 
-`GenRestoreOK` calls it with `isFirst := (j.val == 0)` and the block's gadget lists. It has no row lookup, so it transports to every host as it stands. `teleOpensT_simple_binders` keeps its proof: `reduce` cannot start from a term built from `.pi`, `.sort` and variables, and `UnannotatesT` is the identity on one. At a later former the ids of `P'` are the generator's, because `instantiate_pis` substitutes the generator's parameter locals (`:1709-1714`, `:1737`). The trunk's flat refinement avoided this clause with the coverage restriction `FormersLiteral` (`L/Check/InductiveObligations.lean:154`), which this route does not keep.
+`GenRestoreOK` calls it with `isFirst := (j.val == 0)`. It has no row lookup and no gadget list, so it commutes with a renaming and with `syn.keep` as it stands; a peel stated with `UnannotatesT` would not, because the pruned gadget lists of `syn.keep` need the names of the domain in the cone, and nothing constrains the term after a `reduce`. `teleOpensT_simple_binders` keeps its statement: `reduce` cannot start from a term built from `.pi`, `.sort` and variables, and a peel leaves such a domain unchanged. On the kernel's side the peel's condition holds because `unannotated` changes only an application (`:615-624`). At a later former the ids of `P'` are the generator's, because `instantiate_pis` substitutes the generator's parameter locals (`:1709-1714`, `:1737`). The trunk's flat refinement avoided this clause with the coverage restriction `FormersLiteral` (`L/Check/InductiveObligations.lean:154`), which this route does not keep.
 
 **Transport over a row list.** Milestone 6's `rowsOf_rename` carries the layout to `logical before'`, which is not a `Pred`'s rows when entries are unchecked. `blockLayoutPos_hosts` (`Model/Inductive/Hosts.lean:5748`) is therefore stated for a row list `rows'` with `∀ r ∈ cone sp before (.inductive b.params b.types) rs, r.rename ν ∈ rows'`, and the `Pred` form is its corollary.
 
