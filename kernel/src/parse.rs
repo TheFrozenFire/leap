@@ -259,7 +259,7 @@ const CHECKED_UNOWNED: u32 = u32::MAX - 2;
 #[derive(Default)]
 struct StreamMemo {
     /// Flat per-expression universe-parameter mask id during monotonic whole-stream import.
-    param_ok: Vec<u8>,
+    param_ok: Vec<u16>,
     /// Packed 1-bit-per-node dependency-checked bitset. Bit `e` is set only when every
     /// `Const` and `Proj` typeName under node `e` is installed in the environment and every
     /// `Nat` or `Str` literal under `e` has passed its literal-support check. Because
@@ -360,12 +360,12 @@ pub struct Input {
     dep_todo: Vec<Expr>,
     /// Memoized universe-parameter bitmasks for `check_universe_scope`.
     level_param_ids: FxHashMap<Name, u8>,
-    level_masks: NodeMemo<Option<u64>>,
-    param_mask_table: Vec<u64>,
-    param_mask_ids: FxHashMap<u64, u8>,
-    expr_param_ok: NodeMemo<u8>,
+    level_masks: NodeMemo<Option<u128>>,
+    param_mask_table: Vec<u128>,
+    param_mask_ids: FxHashMap<u128, u16>,
+    expr_param_ok: NodeMemo<u16>,
     param_todo: Vec<Expr>,
-    param_marked: Vec<(Expr, u8)>,
+    param_marked: Vec<(Expr, u16)>,
     /// The identity of the innermost open checkpoint.
     transaction: Option<u64>,
     dependency_undo: Vec<usize>,
@@ -1613,12 +1613,12 @@ impl Input {
         }
     }
 
-    fn level_param_bit(&mut self, name: Name) -> Option<u64> {
+    fn level_param_bit(&mut self, name: Name) -> Option<u128> {
         level_param_bit_in(&mut self.level_param_ids, name)
     }
 
     fn params_within_fast(&mut self, root: Expr, params: &[Name]) -> bool {
-        let mut decl_mask = 0u64;
+        let mut decl_mask = 0u128;
         for &p in params {
             let Some(bit) = self.level_param_bit(p) else {
                 return crate::inductive::params_within(&self.t, root, params);
@@ -1627,8 +1627,8 @@ impl Input {
         }
         let mask_id = if let Some(&id) = self.param_mask_ids.get(&decl_mask) {
             id
-        } else if self.param_mask_table.len() < 256 {
-            let id = self.param_mask_table.len() as u8;
+        } else if self.param_mask_table.len() < 65_536 {
+            let id = self.param_mask_table.len() as u16;
             self.param_mask_table.push(decl_mask);
             self.param_mask_ids.insert(decl_mask, id);
             id
@@ -1697,7 +1697,7 @@ impl Input {
                     match node {
                         Node::Sort(l) => {
                             let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, *l);
-                            if lm & (1u64 << 63) != 0 {
+                            if lm & LEVEL_MASK_OVERFLOW != 0 {
                                 overflow = true;
                                 break 'walk;
                             }
@@ -1786,7 +1786,7 @@ impl Input {
             match node {
                 Node::Sort(l) => {
                     let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, *l);
-                    if lm & (1u64 << 63) != 0 {
+                    if lm & LEVEL_MASK_OVERFLOW != 0 {
                         overflow = true;
                         break;
                     }
@@ -2593,15 +2593,18 @@ struct Batch {
     store_budget: usize,
 }
 
+/// Overflow sentinel bit in a 128-bit universe-parameter mask (`0..127` are parameter bits).
+const LEVEL_MASK_OVERFLOW: u128 = 1u128 << 127;
+
 /// Whether the universe levels `us` use only the parameters in `decl_mask`, and whether one of their masks overflowed
 /// (then the first is `true`): the outcome of the first level that decides.
 fn check_level_masks(
-    us: &[Level], levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option<u64>>, ids: &mut FxHashMap<Name, u8>, decl_mask: u64,
+    us: &[Level], levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option<u128>>, ids: &mut FxHashMap<Name, u8>, decl_mask: u128,
 ) -> (bool, bool) {
     let mut i = 0;
     while i < us.len() {
         let lm = level_mask_of(levels, masks, ids, us[i]);
-        if lm & (1u64 << 63) != 0 {
+        if lm & LEVEL_MASK_OVERFLOW != 0 {
             return (true, true);
         }
         if lm & !decl_mask != 0 {
@@ -2613,23 +2616,23 @@ fn check_level_masks(
 }
 
 /// The bit of universe parameter `name` in a level mask, given in the order parameters are first asked for: `None`
-/// once 63 are given.
-fn level_param_bit_in(ids: &mut FxHashMap<Name, u8>, name: Name) -> Option<u64> {
+/// once 127 are given.
+fn level_param_bit_in(ids: &mut FxHashMap<Name, u8>, name: Name) -> Option<u128> {
     if let Some(&bit) = ids.get(&name) {
-        return Some(1u64 << bit);
+        return Some(1u128 << bit);
     }
     let next = ids.len();
-    if next >= 63 {
+    if next >= 127 {
         return None;
     }
     let bit = next as u8;
     ids.insert(name, bit);
-    Some(1u64 << bit)
+    Some(1u128 << bit)
 }
 
-/// The universe parameters level `l` mentions, as bits of `level_param_bit_in` (bit 63: one without a bit), memoized
+/// The universe parameters level `l` mentions, as bits of `level_param_bit_in` (bit 127: one without a bit), memoized
 /// in `masks` for `l` and the levels it is made of, and for no other level.
-fn level_mask_of(levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option<u64>>, ids: &mut FxHashMap<Name, u8>, l: Level) -> u64 {
+fn level_mask_of(levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option<u128>>, ids: &mut FxHashMap<Name, u8>, l: Level) -> u128 {
     masks.cover(levels.len());
     if let Some(mask) = masks.get(l as usize) {
         return mask;
@@ -2642,7 +2645,7 @@ fn level_mask_of(levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option
         }
         let mask = match levels[x as usize] {
             Univ::Zero => Some(0),
-            Univ::Param(p) => Some(level_param_bit_in(ids, p).unwrap_or(1u64 << 63)),
+            Univ::Param(p) => Some(level_param_bit_in(ids, p).unwrap_or(LEVEL_MASK_OVERFLOW)),
             Univ::Succ(a) => {
                 let ma = masks.get(a as usize);
                 if ma.is_none() {
