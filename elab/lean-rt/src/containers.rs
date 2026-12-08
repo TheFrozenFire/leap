@@ -599,12 +599,8 @@ pub struct External<T>(PhantomData<T>);
 impl<T: ExternalKind> Obj<External<T>> {
     /// A new object owning `value`.
     pub fn new(value: T) -> Self {
-        unsafe fn finalize<T>(data: usize) {
-            // SAFETY: the boxed `T` that `new` gave the object, released once.
-            drop(unsafe { Box::from_raw(data as *mut T) });
-        }
-        // SAFETY: an external object of `T`'s kind owning the boxed value, which `finalize` drops.
-        unsafe { Obj::from_word(alloc_external_owned(T::KIND, Box::into_raw(Box::new(value)) as usize, finalize::<T>) as u64).cast() }
+        // SAFETY: an external object of `T`'s kind owning `value`, which `Obj::external_owned` drops on finalization.
+        unsafe { Obj::external_owned(T::KIND, value).cast() }
     }
 }
 

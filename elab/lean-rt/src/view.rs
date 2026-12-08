@@ -562,15 +562,31 @@ pub struct ProdMut<A, B>(Obj<Prod<A, B>>);
 impl<A, B> ProdMut<A, B> {
     pub fn get(&self) -> Ref<'_, Prod<A, B>> { self.0.borrow() }
     pub fn into_obj(self) -> Obj<Prod<A, B>> { self.0 }
-    pub fn replace_fst(&mut self, v: Obj<A>) -> Obj<A> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
-    pub fn update_fst(&mut self, f: impl FnOnce(Obj<A>) -> Obj<A>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    #[inline(always)]
+    fn replace_at<X>(&mut self, i: usize, v: Obj<X>) -> Obj<X> {
+        // SAFETY: field `i` of `Prod<A, B>` holds type `X`.
+        unsafe { self.0.replace_field(i, v.erase()).cast() }
+    }
+    #[inline(always)]
+    fn update_at<X>(&mut self, i: usize, f: impl FnOnce(Obj<X>) -> Obj<X>) {
+        // SAFETY: field `i` of `Prod<A, B>` holds type `X`.
+        self.0.update_field(i, |old| f(unsafe { old.cast() }).erase());
+    }
+    #[inline(always)]
+    fn try_update_at<X, E>(mut self, i: usize, f: impl FnOnce(Obj<X>) -> Result<Obj<X>, E>) -> Result<Self, E> {
+        // SAFETY: field `i` of `Prod<A, B>` holds type `X`; on `Err`, `self` is dropped whole.
+        self.0.try_update_field(i, |old| f(unsafe { old.cast() }).map(Obj::erase))?;
+        Ok(self)
+    }
+    pub fn replace_fst(&mut self, v: Obj<A>) -> Obj<A> { self.replace_at(0, v) }
+    pub fn update_fst(&mut self, f: impl FnOnce(Obj<A>) -> Obj<A>) { self.update_at(0, f) }
     pub fn set_fst(&mut self, v: Obj<A>) { self.0.set_field(0, v.erase()) }
-    pub fn replace_snd(&mut self, v: Obj<B>) -> Obj<B> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
-    pub fn update_snd(&mut self, f: impl FnOnce(Obj<B>) -> Obj<B>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    pub fn replace_snd(&mut self, v: Obj<B>) -> Obj<B> { self.replace_at(1, v) }
+    pub fn update_snd(&mut self, f: impl FnOnce(Obj<B>) -> Obj<B>) { self.update_at(1, f) }
     /// The first component, given to `f`, which gives the new value or an error, which drops the whole pair.
-    pub fn try_update_fst<E>(mut self, f: impl FnOnce(Obj<A>) -> Result<Obj<A>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    pub fn try_update_fst<E>(self, f: impl FnOnce(Obj<A>) -> Result<Obj<A>, E>) -> Result<Self, E> { self.try_update_at(0, f) }
     /// The second component, given to `f`, which gives the new value or an error, which drops the whole pair.
-    pub fn try_update_snd<E>(mut self, f: impl FnOnce(Obj<B>) -> Result<Obj<B>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    pub fn try_update_snd<E>(self, f: impl FnOnce(Obj<B>) -> Result<Obj<B>, E>) -> Result<Self, E> { self.try_update_at(1, f) }
     pub fn set_snd(&mut self, v: Obj<B>) { self.0.set_field(1, v.erase()) }
 }
 

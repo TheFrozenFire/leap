@@ -692,15 +692,16 @@ impl Compactor {
                         SCALAR_ARRAY | STRING | MPZ => {}
                         THUNK | TASK | REF => {
                             has_mutable_cells = true;
-                            let v = if t == REF && shared_ref(o) {
-                                let value = crate::obj::Obj::from_word(read_ref(o, false) as u64);
+                            let r_o = Ref::from_word(o as u64);
+                            let v = if t == REF && r_o.is_shared_cell() {
+                                let value = r_o.read_ref_cell(false);
                                 let raw: O = std::ptr::with_exposed_provenance_mut(value.borrow().addr());
                                 ref_values.insert(o as usize, (raw, value));
                                 raw
                             } else if t == THUNK {
-                                thunk_value(o)
+                                r_o.thunk_value_ref().map_or(std::ptr::null_mut(), |v| std::ptr::with_exposed_provenance_mut(v.addr()))
                             } else if t == TASK {
-                                task_result(o)
+                                r_o.task_result().map_or(std::ptr::null_mut(), |v| std::ptr::with_exposed_provenance_mut(v.addr()))
                             } else {
                                 *cell_val(o)
                             };
@@ -759,7 +760,7 @@ impl Compactor {
                     ARRAY => 24 + 8 * array_size(o),
                     SCALAR_ARRAY => 24 + sarray_elem(o) * array_size(o),
                     STRING => 32 + str_size(o),
-                    MPZ => 24 + 8 * mpz_limbs(&mpz_value(o)).len(),
+                    MPZ => 24 + 8 * mpz_limbs(&Ref::from_word(o as u64).big_number().expect("a big number")).len(),
                     THUNK | TASK => 24,
                     CLOSURE => 24 + 8 * closure_fixed(o),
                     _ => unreachable!("visited above"),
@@ -805,7 +806,7 @@ impl Compactor {
                     }
                     MPZ => {
                         header(&mut b, 0, 0);
-                        let v = mpz_value(o);
+                        let v = Ref::from_word(o as u64).big_number().expect("a big number");
                         let limbs = mpz_limbs(&v);
                         let n = limbs.len() as i32;
                         b[8..12].copy_from_slice(&n.to_le_bytes());
@@ -818,7 +819,9 @@ impl Compactor {
                     }
                     THUNK | TASK => {
                         header(&mut b, 24, 0);
-                        let value = if t == THUNK { thunk_value(o) } else { task_result(o) };
+                        let r_o = Ref::from_word(o as u64);
+                        let value = if t == THUNK { r_o.thunk_value_ref() } else { r_o.task_result() }
+                            .map_or(std::ptr::null_mut(), |v| std::ptr::with_exposed_provenance_mut(v.addr()));
                         put(&mut b, 8, ptr(value));
                     }
                     CLOSURE => {

@@ -21,7 +21,7 @@ static CLASSES: [std::sync::OnceLock<ExternalClass>; CLASS_SLOTS] = [const { std
 const CLASS_SLOTS: usize = 256;
 
 /// The C class registered at kind address `kind`, if any.
-fn c_class_by_kind(kind: usize) -> Option<&'static ExternalClass> {
+pub fn c_class(kind: usize) -> Option<&'static ExternalClass> {
     let base = CLASSES.as_ptr() as usize;
     let end = base + size_of_val(&CLASSES);
     if kind < base || kind >= end {
@@ -29,11 +29,6 @@ fn c_class_by_kind(kind: usize) -> Option<&'static ExternalClass> {
     }
     let i = (kind - base) / size_of::<std::sync::OnceLock<ExternalClass>>();
     CLASSES[i].get().filter(|c| (*c as *const ExternalClass as usize) == kind)
-}
-
-/// The C class of external object `o`, made by `lean_alloc_external` with a registered class.
-pub fn c_class(o: O) -> Option<&'static ExternalClass> {
-    c_class_by_kind(unsafe { external_kind(o) })
 }
 
 #[unsafe(no_mangle)]
@@ -350,11 +345,11 @@ mod tests {
     fn only_registered_classes_are_c_classes() {
         let class = lean_register_external_class(finalize, foreach);
         let c = Obj::external_word(class as usize, 0);
-        assert!(c_class_by_kind(c.borrow().external_word().unwrap().0).is_some_and(|k| std::ptr::eq(k, class)));
+        assert!(c_class(c.borrow().external_word().unwrap().0).is_some_and(|k| std::ptr::eq(k, class)));
         // A handle's kind word: its kind, owner and store id.
         let handle = Obj::external_word(1 | 3 << 8 | 5 << 32, 0);
-        assert!(c_class_by_kind(handle.borrow().external_word().unwrap().0).is_none());
+        assert!(c_class(handle.borrow().external_word().unwrap().0).is_none());
         let host = Obj::external_word(73, 0);
-        assert!(c_class_by_kind(host.borrow().external_word().unwrap().0).is_none());
+        assert!(c_class(host.borrow().external_word().unwrap().0).is_none());
     }
 }

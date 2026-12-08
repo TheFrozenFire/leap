@@ -676,11 +676,6 @@ pub unsafe fn ctor_objs(o: O) -> *mut O {
     unsafe { (o as *mut u8).add(layout::HEADER as usize) as *mut O }
 }
 #[inline(always)]
-pub unsafe fn ctor_get(o: O, i: usize) -> O {
-    check_live(o, "field read");
-    unsafe { *ctor_objs(o).add(i) }
-}
-#[inline(always)]
 pub unsafe fn ctor_set(o: O, i: usize, v: O) {
     watch(o, "ctor_set");
     watch(v, "stored by ctor_set");
@@ -879,22 +874,11 @@ pub unsafe fn cell_val(o: O) -> *mut O {
     unsafe { (o as *mut u8).add(layout::CELL_VALUE as usize) as *mut O }
 }
 
-/// Persistent references also communicate between threads, even though their count does not change.
-#[inline(always)]
-pub unsafe fn shared_ref(o: O) -> bool {
-    unsafe { ref_count(o) <= 0 }
-}
-
-/// The atomic payload of a cell that has been published.
-unsafe fn published_cell_value<'a>(o: O) -> &'a AtomicPtr<Header> {
-    unsafe { AtomicPtr::from_ptr(cell_val(o)) }
-}
-
 /// Read a reference, taking its ownership token if requested.
 #[inline(always)]
 pub unsafe fn read_ref(o: O, take: bool) -> O {
     unsafe {
-        if shared_ref(o) { return read_shared_ref(o, take); }
+        if ref_count(o) <= 0 { return read_shared_ref(o, take); }
         let slot = cell_val(o);
         let value = *slot;
         assert!(!value.is_null(), "an empty reference");
@@ -906,7 +890,7 @@ pub unsafe fn read_ref(o: O, take: bool) -> O {
 #[cold]
 unsafe fn read_shared_ref(o: O, take: bool) -> O {
     unsafe {
-        let payload = published_cell_value(o);
+        let payload = AtomicPtr::from_ptr(cell_val(o));
         loop {
             // Taking the cell's reference keeps the object alive until we can duplicate it.
             let value = payload.swap(ptr::null_mut(), Ordering::Acquire);
@@ -933,18 +917,6 @@ unsafe fn cell_fun(o: O) -> *mut O {
 const OBSERVED_PENDING_TASK: O = 2 as O;
 const CONVERTED_TASK_RESULT: usize = 1;
 const STABLE_TASK_RESULT: usize = 2;
-
-pub unsafe fn task_result(o: O) -> O {
-    let result = unsafe { AtomicPtr::from_ptr(cell_val(o)).load(Ordering::Acquire) };
-    if result == OBSERVED_PENDING_TASK { ptr::null_mut() } else { result }
-}
-
-/// Read a thunk's published value. Once a thunk has a value, it owns it for the remainder of its lifetime.
-pub unsafe fn thunk_value(o: O) -> O {
-    unsafe {
-        if ref_count(o) <= 0 { published_cell_value(o).load(Ordering::Acquire) } else { *cell_val(o) }
-    }
-}
 
 /// Result of attempting to publish a local task result before another runtime observes the task.
 pub enum TaskLocalPublish {
@@ -985,65 +957,6 @@ pub fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
     }
 }
 
-/// Record field `i` of an `EXTERNAL_FIELDS` object `o` (no-op for other externals, and for one shared between threads,
-/// which carries no fields): `v`, borrowed from its keeper.
-#[inline(always)]
-pub unsafe fn set_external_field(o: O, i: usize, v: O) {
-    unsafe {
-        if (*o).other == EXTERNAL_FIELDS && i < EXTERNAL_FIELD_COUNT && ref_count(o) >= 0 {
-            *((o as *mut u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *mut usize) = v as usize;
-        }
-    }
-}
-
-/// Forget the fields an `EXTERNAL_FIELDS` object `o` carries (no-op for other externals), when its keeper releases them.
-#[inline(always)]
-pub unsafe fn clear_external_fields(o: O) {
-    unsafe {
-        if (*o).other == EXTERNAL_FIELDS {
-            for i in 0..EXTERNAL_FIELD_COUNT { *((o as *mut u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *mut usize) = 0; }
-        }
-    }
-}
-
-/// Forget everything an `EXTERNAL_FIELDS` object `o` carries, its tag too (no-op for other externals): native code
-/// asks the host about it from now on.
-#[inline(always)]
-pub unsafe fn retire_external_fields(o: O) {
-    unsafe {
-        if (*o).other == EXTERNAL_FIELDS {
-            *((o as *mut u8).add(layout::EXTERNAL_TAG as usize) as *mut usize) = 0;
-            clear_external_fields(o);
-        }
-    }
-}
-
-/// An external payload owned by its object. A kind has one finalizer, which may release Lean objects owned by the payload.
-pub unsafe fn alloc_external_owned(kind: usize, data: usize, finalize: unsafe fn(usize)) -> O {
-    use std::sync::atomic::Ordering::Relaxed;
-    let slot = &EXTERNAL_FINALIZERS[kind];
-    let old = slot.compare_exchange(0, finalize as usize, Relaxed, Relaxed).unwrap_or_else(|old| old);
-    assert!(old == 0 || old == finalize as usize, "external kind finalizer");
-    let o = alloc_external(kind, data);
-    unsafe { (*o).other = EXTERNAL_OWNED; }
-    o
-}
-/// An external object's kind word. A host may rewrite it while other threads hold the object ([`ExternalEntry`]):
-/// the load acquires what the rewrite released.
-#[inline(always)]
-pub unsafe fn external_kind(o: O) -> usize {
-    unsafe { external_word_at(o, layout::EXTERNAL_KIND).load(Ordering::Acquire) }
-}
-/// An external object's data word, which a host may rewrite after its kind ([`external_kind`]).
-#[inline(always)]
-pub unsafe fn external_data(o: O) -> usize {
-    unsafe { external_word_at(o, layout::EXTERNAL_DATA).load(Ordering::Relaxed) }
-}
-#[inline(always)]
-unsafe fn external_word_at<'a>(o: O, offset: u64) -> &'a std::sync::atomic::AtomicUsize {
-    unsafe { std::sync::atomic::AtomicUsize::from_ptr((o as *mut u8).add(offset as usize) as *mut usize) }
-}
-
 /// A big number (`Nat` beyond `2^63 - 1`, `Int` beyond 32 bits).
 pub fn alloc_mpz(v: BigInt) -> O {
     count_object();
@@ -1052,27 +965,6 @@ pub fn alloc_mpz(v: BigInt) -> O {
         init(o, MPZ, MPZ_OURS, 0);
         ptr::write((o as *mut u8).add(8) as *mut BigInt, v);
         o
-    }
-}
-
-/// The value of a big number, from either layout.
-pub unsafe fn mpz_value(o: O) -> BigInt {
-    unsafe {
-        if (*o).other == MPZ_OURS {
-            return (*((o as *mut u8).add(8) as *const BigInt)).clone();
-        }
-        // GMP's `__mpz_struct` { int alloc; int size; limb* d } with the limbs following the object.
-        let p = o as *mut u8;
-        let size = *(p.add(12) as *const i32);
-        let n = size.unsigned_abs() as usize;
-        let limbs = std::slice::from_raw_parts(p.add(24) as *const u64, n);
-        let mut digits = Vec::with_capacity(n * 2);
-        for &l in limbs {
-            digits.push(l as u32);
-            digits.push((l >> 32) as u32);
-        }
-        let mag = num_bigint::BigUint::from_slice(&digits);
-        BigInt::from_biguint(if size < 0 { num_bigint::Sign::Minus } else { num_bigint::Sign::Plus }, mag)
     }
 }
 
@@ -1188,6 +1080,22 @@ impl Obj {
     pub fn external_word(kind: usize, data: usize) -> Obj {
         Obj(alloc_external(kind, data), std::marker::PhantomData)
     }
+    /// An external object owning a boxed Rust `value` of kind `kind`, dropped when the object is freed.
+    /// Each kind has a single finalizer type.
+    pub fn external_owned<T: 'static>(kind: usize, value: T) -> Obj {
+        fn finalize<T>(data: usize) {
+            // SAFETY: the boxed `T` that `external_owned` gave this object, released once on finalization.
+            drop(unsafe { Box::from_raw(data as *mut T) });
+        }
+        let f: fn(usize) = finalize::<T>;
+        let slot = &EXTERNAL_FINALIZERS[kind];
+        let old = slot.compare_exchange(0, f as usize, Ordering::Relaxed, Ordering::Relaxed).unwrap_or_else(|old| old);
+        assert!(old == 0 || old == f as usize, "external kind finalizer");
+        let o = alloc_external(kind, Box::into_raw(Box::new(value)) as usize);
+        // SAFETY: `o` is a fresh exclusive external object just allocated above.
+        unsafe { (*o).other = EXTERNAL_OWNED; }
+        Obj(o, std::marker::PhantomData)
+    }
     /// An `EXTERNAL_FIELDS` external object of the host's kind `kind` and word `data`, standing for a constructor of tag
     /// `tag` whose fields it records ([`Ref::record_external_field`]).
     pub fn external_fields(kind: usize, data: usize, tag: usize) -> Obj {
@@ -1243,7 +1151,8 @@ impl Obj {
         if self.borrow().ctor_layout().is_none_or(|(objs, _)| i >= objs) || !self.is_exclusive() { misuse("replacing a field", self.0); }
         // SAFETY: field `i` of an exclusive constructor.
         unsafe {
-            let old = ctor_get(self.0, i);
+            check_live(self.0, "field read");
+            let old = *ctor_objs(self.0).add(i);
             ctor_set(self.0, i, v.into_raw());
             Obj(old, std::marker::PhantomData)
         }
@@ -1647,11 +1556,45 @@ impl<T> Clone for Ref<'_, T> {
 impl<T> Copy for Ref<'_, T> {}
 
 impl<'a> Ref<'a> {
+    /// Atomic view of an external object's kind or data word at `offset`.
+    #[inline(always)]
+    fn external_word_atomic(self, offset: u64) -> &'a AtomicUsize {
+        assert!(self.is_external(), "an external object");
+        // SAFETY: `self` is a live external object whose kind and data words are 8-byte aligned.
+        unsafe { AtomicUsize::from_ptr((self.0 as *mut u8).add(offset as usize) as *mut usize) }
+    }
+    /// Record field `i` of an `EXTERNAL_FIELDS` object (no-op for other externals or shared ones).
+    #[inline(always)]
+    fn set_external_field_raw(self, i: usize, v: O) {
+        if !self.is_external() || i >= EXTERNAL_FIELD_COUNT || self.ref_count() < 0 { return; }
+        // SAFETY: `self` is a live unshared external object; if marked `EXTERNAL_FIELDS`, slot `i` is in bounds.
+        unsafe {
+            if (*self.0).other == EXTERNAL_FIELDS {
+                *((self.0 as *mut u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *mut usize) = v as usize;
+            }
+        }
+    }
+    /// Clear carried fields of an `EXTERNAL_FIELDS` object (and its carried tag when `retire` is true).
+    #[inline(always)]
+    fn clear_external_fields(self, retire: bool) {
+        if !self.is_external() { return; }
+        // SAFETY: `self` is a live external object; if marked `EXTERNAL_FIELDS`, its tag and field slots are in bounds.
+        unsafe {
+            if (*self.0).other == EXTERNAL_FIELDS {
+                if retire { *((self.0 as *mut u8).add(layout::EXTERNAL_TAG as usize) as *mut usize) = 0; }
+                for i in 0..EXTERNAL_FIELD_COUNT {
+                    *((self.0 as *mut u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *mut usize) = 0;
+                }
+            }
+        }
+    }
     /// The kind and word of an external object, `None` for another value.
     #[inline(always)]
     pub fn external_word(self) -> Option<(usize, usize)> {
-        // SAFETY: an external object's kind and data words.
-        self.is_external().then(|| unsafe { (external_kind(self.0), external_data(self.0)) })
+        self.is_external().then(|| (
+            self.external_word_atomic(layout::EXTERNAL_KIND).load(Ordering::Acquire),
+            self.external_word_atomic(layout::EXTERNAL_DATA).load(Ordering::Relaxed),
+        ))
     }
     /// What the value is in a single tag dispatch, returning a compound's child slice directly.
     #[inline(always)]
@@ -1735,18 +1678,22 @@ impl<'a> Ref<'a> {
     /// Record `v`, a persistent object, as field `i` of the `EXTERNAL_FIELDS` external object `self` (no-op for
     /// another object).
     pub fn record_external_field(self, i: usize, v: Ref<'static>) {
-        // SAFETY: `set_external_field` checks the object's kind; `v` is never freed.
-        unsafe { set_external_field(self.0, i, v.0) }
+        self.set_external_field_raw(i, v.0);
     }
     /// The result of a task, `None` while it is pending: a completed task keeps its result as long as it lives.
     #[inline(always)]
     #[track_caller]
     pub fn task_result(self) -> Option<Ref<'a>> {
-        // SAFETY: a task's header and result slot, which once set stays.
-        let r = unsafe {
-            if is_scalar(self.0) || tag(self.0) != TASK { misuse("reading a task", self.0); }
-            task_result(self.0)
-        };
+        if self.heap_tag() != Some(TASK) { misuse("reading a task", self.0); }
+        let r = self.task_result_raw();
+        (!r.is_null()).then_some(Ref(r, std::marker::PhantomData))
+    }
+    /// The evaluated value of a thunk, `None` while unevaluated: once forced, a thunk keeps its value while alive.
+    #[inline(always)]
+    #[track_caller]
+    pub fn thunk_value_ref(self) -> Option<Ref<'a>> {
+        if self.heap_tag() != Some(THUNK) { misuse("reading a thunk", self.0); }
+        let r = self.thunk_value_raw();
         (!r.is_null()).then_some(Ref(r, std::marker::PhantomData))
     }
     /// Field `i` of a constructor.
@@ -1756,7 +1703,8 @@ impl<'a> Ref<'a> {
         // SAFETY: the header of an object, and field `i` of a constructor of more object fields.
         unsafe {
             if is_scalar(self.0) || tag(self.0) > MAX_CTOR_TAG || i >= ctor_num_objs(self.0) { misuse("reading a field", self.0); }
-            Ref(ctor_get(self.0, i), std::marker::PhantomData)
+            check_live(self.0, "field read");
+            Ref(*ctor_objs(self.0).add(i), std::marker::PhantomData)
         }
     }
     /// Element `i` of an array.
@@ -1848,19 +1796,17 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn cell<'r, H: crate::interp::Host>(self, _rt: &'r crate::interp::Rt<H>) -> Ref<'r> where 'a: 'r {
-        if !matches!(self.heap_tag(), Some(THUNK | TASK | REF | PROMISE)) { misuse("reading a cell", self.0); }
-        unsafe {
-            let value = match tag(self.0) {
-                THUNK => thunk_value(self.0),
-                TASK => task_result(self.0),
-                REF => {
-                    assert!(!shared_ref(self.0), "a shared reference requires an owning read");
-                    *cell_val(self.0)
-                }
-                _ => *cell_val(self.0),
-            };
-            Ref(value, std::marker::PhantomData)
-        }
+        let value = match self.heap_tag() {
+            Some(THUNK) => self.thunk_value_raw(),
+            Some(TASK) => self.task_result_raw(),
+            Some(REF) => {
+                assert!(!self.is_shared_cell(), "a shared reference requires an owning read");
+                self.local_cell_val().get()
+            }
+            Some(PROMISE) => self.cell_val_atomic().load(Ordering::Relaxed),
+            _ => misuse("reading a cell", self.0),
+        };
+        Ref(value, std::marker::PhantomData)
     }
 }
 
@@ -2180,11 +2126,12 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
             match (*o).tag {
                 REF | THUNK => set_cell_context(o, ESCAPED_CONTEXT),
                 TASK => {
-                    if observe_tasks { mark_task_result(o, &mut todo, &mut seen_tasks); }
-                    else { todo.push(task_result(o)); }
-                    todo.push(AtomicPtr::from_ptr(cell_fun(o)).load(Ordering::Acquire));
+                    let r = Ref(o, std::marker::PhantomData);
+                    if observe_tasks { mark_task_result(r, &mut todo, &mut seen_tasks); }
+                    else { todo.push(r.task_result_raw()); }
+                    todo.push(r.cell_fun_atomic().load(Ordering::Acquire));
                 }
-                EXTERNAL => retire_external_fields(o),
+                EXTERNAL => Ref(o, std::marker::PhantomData).clear_external_fields(true),
                 _ => {}
             }
             if tag(o) != TASK { children(o, &mut todo); }
@@ -2193,10 +2140,9 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
     }
 }
 
-unsafe fn mark_task_result(o: O, todo: &mut Vec<O>, seen: &mut rustc_hash::FxHashSet<usize>) {
-    if !seen.insert(o as usize) { return; }
-    let r = Ref(o, std::marker::PhantomData);
-    let result = unsafe { task_result(o) };
+fn mark_task_result(r: Ref<'_>, todo: &mut Vec<O>, seen: &mut rustc_hash::FxHashSet<usize>) {
+    if !seen.insert(r.0 as usize) { return; }
+    let result = r.task_result_raw();
     if result.is_null() {
         r.task_observe();
     } else {
@@ -2243,15 +2189,16 @@ pub fn mark_persistent(o: O) {
                 if t == PROMISE && !seen_promises.insert(o as usize) { continue; }
                 mt_inc(o, 1);
                 match t {
-                    TASK => mark_task_result(o, &mut todo, &mut seen_tasks),
+                    TASK => mark_task_result(Ref(o, std::marker::PhantomData), &mut todo, &mut seen_tasks),
                     PROMISE => todo.push(*cell_val(o)),
                     _ => {}
                 }
                 continue;
             }
             if tag(o) == TASK {
-                mark_task_result(o, &mut todo, &mut seen_tasks);
-                todo.push(AtomicPtr::from_ptr(cell_fun(o)).load(Ordering::Acquire));
+                let r = Ref(o, std::marker::PhantomData);
+                mark_task_result(r, &mut todo, &mut seen_tasks);
+                todo.push(r.cell_fun_atomic().load(Ordering::Acquire));
             } else {
                 children(o, &mut todo);
             }
@@ -2267,7 +2214,7 @@ pub unsafe fn children(o: O, out: &mut Vec<O>) {
         let t = (*o).tag;
         if t <= MAX_CTOR_TAG {
             for i in 0..ctor_num_objs(o) {
-                out.push(ctor_get(o, i));
+                out.push(*ctor_objs(o).add(i));
             }
         } else {
             match t {
@@ -2281,11 +2228,12 @@ pub unsafe fn children(o: O, out: &mut Vec<O>) {
                         out.push(*closure_args(o).add(i));
                     }
                 }
-                REF if shared_ref(o) => {}
-                THUNK if ref_count(o) <= 0 => out.push(thunk_value(o)),
+                REF if ref_count(o) <= 0 => {}
+                THUNK if ref_count(o) <= 0 => out.push(Ref(o, std::marker::PhantomData).thunk_value_raw()),
                 TASK => {
-                    out.push(task_result(o));
-                    out.push(AtomicPtr::from_ptr(cell_fun(o)).load(Ordering::Acquire));
+                    let r = Ref(o, std::marker::PhantomData);
+                    out.push(r.task_result_raw());
+                    out.push(r.cell_fun_atomic().load(Ordering::Acquire));
                 }
                 PROMISE | REF | THUNK => {
                     out.push(*cell_val(o));
@@ -2371,7 +2319,7 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
         let t = (*o).tag;
         if t <= MAX_CTOR_TAG {
             for i in 0..ctor_num_objs(o) {
-                rel(ctor_get(o, i), todo);
+                rel(*ctor_objs(o).add(i), todo);
             }
         } else {
             match t {
@@ -2393,8 +2341,9 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
                             if observed { crate::tasks::notify_shared_completion(); }
                         }
                     }
-                    rel(if t == TASK { task_result(o) } else { *cell_val(o) }, todo);
-                    rel(if t == TASK { AtomicPtr::from_ptr(cell_fun(o)).load(Ordering::Acquire) } else { *cell_fun(o) }, todo);
+                    let r = Ref(o, std::marker::PhantomData);
+                    rel(if t == TASK { r.task_result_raw() } else { *cell_val(o) }, todo);
+                    rel(if t == TASK { r.cell_fun_atomic().load(Ordering::Acquire) } else { *cell_fun(o) }, todo);
                 }
                 _ => {}
             }
@@ -2417,13 +2366,16 @@ pub unsafe fn free_cell(o: O) {
     unsafe {
         if (*o).tag == MPZ {
             ptr::drop_in_place((o as *mut u8).add(8) as *mut BigInt);
-        } else if (*o).tag == EXTERNAL && let Some(class) = crate::capi::c_class(o) {
-            (class.finalize)(external_data(o) as *mut std::ffi::c_void);
-        } else if (*o).tag == EXTERNAL && (*o).other == EXTERNAL_OWNED {
-            let finalize = EXTERNAL_FINALIZERS[external_kind(o)].load(std::sync::atomic::Ordering::Relaxed);
-            assert_ne!(finalize, 0, "owned external finalizer");
-            let finalize: unsafe fn(usize) = std::mem::transmute(finalize);
-            finalize(external_data(o));
+        } else if (*o).tag == EXTERNAL {
+            let (kind, data) = Ref(o, std::marker::PhantomData).external_word().expect("an external");
+            if let Some(class) = crate::capi::c_class(kind) {
+                (class.finalize)(data as *mut std::ffi::c_void);
+            } else if (*o).other == EXTERNAL_OWNED {
+                let finalize = EXTERNAL_FINALIZERS[kind].load(std::sync::atomic::Ordering::Relaxed);
+                assert_ne!(finalize, 0, "owned external finalizer");
+                let finalize: fn(usize) = std::mem::transmute(finalize);
+                finalize(data);
+            }
         }
         let sz = byte_size(o);
         raw_free(o, sz);
@@ -2440,7 +2392,7 @@ pub unsafe fn copy_ctor(o: O) -> O {
         let header = layout::HEADER as usize;
         ptr::copy_nonoverlapping(o.cast::<u8>().add(header), r.cast::<u8>().add(header), size as usize - header);
         for i in 0..ctor_num_objs(r) {
-            inc(ctor_get(r, i));
+            inc(*ctor_objs(r).add(i));
         }
         r
     }
@@ -2904,15 +2856,13 @@ mod tests {
         use crate::layout::{EXTERNAL_FIELDS as FIELDS, EXTERNAL_TAG as TAG};
         let child = Obj::ctor(0, [], 8);
         let o = Obj::external_fields(7, 0, 2);
-        unsafe {
-            set_external_field(o.0, 1, child.0);
-            let carried = |o: O| [TAG, FIELDS + 8].map(|off| *((o as *mut u8).add(off as usize) as *const usize));
-            assert_eq!(carried(o.0), [3, child.0 as usize]);
-            o.mark_mt();
-            assert_eq!(carried(o.0), [0, 0]);
-            set_external_field(o.0, 1, child.0);
-            assert_eq!(carried(o.0), [0, 0]);
-        }
+        let carried = |o: Ref<'_>| [TAG, FIELDS + 8].map(|off| unsafe { *((o.0 as *mut u8).add(off as usize) as *const usize) });
+        o.borrow().set_external_field_raw(1, child.0);
+        assert_eq!(carried(o.borrow()), [3, child.0 as usize]);
+        o.mark_mt();
+        assert_eq!(carried(o.borrow()), [0, 0]);
+        o.borrow().set_external_field_raw(1, child.0);
+        assert_eq!(carried(o.borrow()), [0, 0]);
     }
 
     #[test]
@@ -3075,9 +3025,24 @@ impl Obj<crate::view::Array<Any>> {
 impl<'a> Ref<'a> {
     /// The value of a big number object (a `Nat` or `Int` too large for a scalar), `None` for another value.
     pub fn big_number(self) -> Option<BigInt> {
-        if is_scalar(self.0) { return None; }
-        // SAFETY: a heap object's header gives its kind; a big number object holds its value in either layout.
-        unsafe { (tag(self.0) == MPZ).then(|| mpz_value(self.0)) }
+        if self.heap_tag() != Some(MPZ) { return None; }
+        // SAFETY: `self` is a live `MPZ` object holding either our `BigInt` or GMP's `__mpz_struct` + limbs.
+        unsafe {
+            if (*self.0).other == MPZ_OURS {
+                return Some((*((self.0 as *mut u8).add(8) as *const BigInt)).clone());
+            }
+            let p = self.0 as *mut u8;
+            let size = *(p.add(12) as *const i32);
+            let n = size.unsigned_abs() as usize;
+            let limbs = std::slice::from_raw_parts(p.add(24) as *const u64, n);
+            let mut digits = Vec::with_capacity(n * 2);
+            for &l in limbs {
+                digits.push(l as u32);
+                digits.push((l >> 32) as u32);
+            }
+            let mag = num_bigint::BigUint::from_slice(&digits);
+            Some(BigInt::from_biguint(if size < 0 { num_bigint::Sign::Minus } else { num_bigint::Sign::Plus }, mag))
+        }
     }
     /// Read the whole value of a nonnegative, one-word big number without allocating.
     #[cold]
@@ -3401,8 +3366,7 @@ impl ExternalEntry {
         assert!(self.fields[i].is_null(), "setting a field twice");
         let v = v.into_raw();
         if self.carries() {
-            // SAFETY: the entry's object, which carries a field the entry owns.
-            unsafe { set_external_field(self.ptr(), i, v) };
+            self.object().set_external_field_raw(i, v);
         }
         self.fields[i] = v;
     }
@@ -3427,12 +3391,9 @@ impl ExternalEntry {
     pub fn move_to(mut self, kind: usize, data: usize) -> ExternalEntry {
         assert!(self.carries() && self.prior.is_none(), "moving a retired or moved object");
         self.uncarry();
-        let o = self.ptr();
-        // SAFETY: an external object's words, which every reader loads atomically.
-        unsafe {
-            external_word_at(o, layout::EXTERNAL_DATA).store(data, Ordering::Relaxed);
-            external_word_at(o, layout::EXTERNAL_KIND).store(kind, Ordering::Release);
-        }
+        let obj = self.object();
+        obj.external_word_atomic(layout::EXTERNAL_DATA).store(data, Ordering::Relaxed);
+        obj.external_word_atomic(layout::EXTERNAL_KIND).store(kind, Ordering::Release);
         let fields = std::mem::replace(&mut self.fields, [std::ptr::null_mut(); EXTERNAL_FIELD_COUNT]);
         let object = self.object;
         // The new entry takes this one's reference over.
@@ -3444,13 +3405,9 @@ impl ExternalEntry {
     /// reference.
     pub fn retire(&mut self, kind: usize) {
         if self.carries() {
-            let o = self.ptr();
-            // SAFETY: the entry's object, whose words every reader loads atomically; one shared between threads
-            // carries nothing (`mark_mt`).
-            unsafe {
-                if ref_count(o) >= 0 { retire_external_fields(o); }
-                external_word_at(o, layout::EXTERNAL_KIND).store(kind, Ordering::Release);
-            }
+            let obj = self.object();
+            if obj.ref_count() >= 0 { obj.clear_external_fields(true); }
+            obj.external_word_atomic(layout::EXTERNAL_KIND).store(kind, Ordering::Release);
             self.set_moved();
         }
     }
@@ -3480,10 +3437,8 @@ impl ExternalEntry {
         }
     }
     fn uncarry(&mut self) {
-        let o = self.ptr();
-        // SAFETY: the entry's object; one shared between threads carries nothing (`mark_mt`).
-        if self.carries() {
-            unsafe { if ref_count(o) >= 0 { clear_external_fields(o); } }
+        if self.carries() && self.object().ref_count() >= 0 {
+            self.object().clear_external_fields(false);
         }
     }
 }
@@ -3562,6 +3517,10 @@ impl<'a> Ref<'a> {
     fn task_result_raw(self) -> O {
         let result = self.cell_val_atomic().load(Ordering::Acquire);
         if result == OBSERVED_PENDING_TASK { ptr::null_mut() } else { result }
+    }
+    #[inline(always)]
+    fn thunk_value_raw(self) -> O {
+        if self.is_shared_cell() { self.cell_val_atomic().load(Ordering::Acquire) } else { self.local_cell_val().get() }
     }
     /// A mutable cell's value and function (an `ST.Ref`'s or an unevaluated thunk's; either can be empty), owned, when
     /// no other thread shares the cell; `None` for another value.
@@ -3676,7 +3635,7 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn thunk_value_owned(self) -> Option<Obj> {
         assert!(matches!(self.object_kind(), ObjKind::Thunk), "a thunk");
-        let v = if self.is_shared_cell() { self.cell_val_atomic().load(Ordering::Acquire) } else { self.local_cell_val().get() };
+        let v = self.thunk_value_raw();
         (!v.is_null()).then(|| Ref(v, std::marker::PhantomData).to_owned())
     }
     /// Take the closure out of an unforced local thunk, leaving its closure slot as `Unit`.
