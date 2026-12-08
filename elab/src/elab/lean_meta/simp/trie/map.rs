@@ -1,7 +1,7 @@
 //! The simp trie root's `PersistentHashMap.alterAux` specialization.
 #![forbid(unsafe_code)]
 use super::*;
-use lean_rt::views::{PhmEntry, PhmEntryMut, PhmEntryView, PhmNode, PhmNodeMut, PhmNodeView, MetaSimpEntryMut, MetaSimpEntryView, SimpOriginView, SimpOriginMut};
+use lean_rt::views::{PhmEntry, PhmEntryMut, PhmEntryView, PhmNode, PhmNodeMut, PhmNodeView, MetaSimpEntryView, SimpOriginView, SimpOriginMut};
 use crate::elab::lean_meta::phm::{self, Keys};
 use std::convert::Infallible;
 
@@ -27,7 +27,7 @@ struct DiscrKeyKey;
 impl MapKey for DiscrKeyKey {
     type Key = lean::DiscrKey;
     fn eq_key(a: Ref<Self::Key>, b: Ref<Self::Key>) -> bool {
-        a.same(b) || (!key_lt_typed(a, b) && !key_lt_typed(b, a))
+        key_eq_typed(a, b)
     }
     fn hash_key(a: Ref<Self::Key>) -> u64 {
         use lean_rt::name::mix_hash;
@@ -132,26 +132,26 @@ fn alter<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<lean::DiscrKey>>,
     }
     let PhmNodeMut::Entries(n) = node.into_mut() else { unreachable!("entries") };
     let j = (hash & 31) as usize;
-    n.try_update_es(|entries| entries.try_update(j, |entry| Ok(match entry.into_mut() {
-        PhmEntryMut::Null => Obj::<Entry<lean::DiscrKey, DiscrTrie<V::Lean>>>::entry(key.to_owned(), grow::<C, V>(rt, keys, value, None)?),
-        PhmEntryMut::Entry(e) => {
-            let PhmEntryView::Entry(old) = e.get().view() else { unreachable!("an entry") };
-            if DiscrKeyKey::eq_key(key, old.key()) {
+    n.try_update_es(|entries| entries.try_update(j, |entry| {
+        if let PhmEntryView::Entry(old) = entry.borrow().view() && !DiscrKeyKey::eq_key(key, old.key()) {
+            let (old_key, child) = (old.key().to_owned(), old.val().to_owned());
+            drop(entry);
+            return Ok(Obj::<Entry<lean::DiscrKey, DiscrTrie<V::Lean>>>::ref_(Obj::<PhmNode<lean::DiscrKey, DiscrTrie<V::Lean>>>::collision(
+                Obj::array_of([old_key, key.to_owned()].into_iter()),
+                Obj::array_of([child, grow::<C, V>(rt, keys, value, None)?].into_iter()))));
+        }
+        Ok(match entry.into_mut() {
+            PhmEntryMut::Null => Obj::<Entry<lean::DiscrKey, DiscrTrie<V::Lean>>>::entry(key.to_owned(), grow::<C, V>(rt, keys, value, None)?),
+            PhmEntryMut::Entry(e) => {
                 let mut e = e.try_update_val(|child| grow::<C, V>(rt, keys, value, Some(child)))?;
                 e.set_key(key.to_owned());
                 e.into_obj()
-            } else {
-                let (old_key, child) = (old.key().to_owned(), old.val().to_owned());
-                drop(e);
-                Obj::<Entry<lean::DiscrKey, DiscrTrie<V::Lean>>>::ref_(Obj::<PhmNode<lean::DiscrKey, DiscrTrie<V::Lean>>>::collision(
-                    Obj::array_of([old_key, key.to_owned()].into_iter()),
-                    Obj::array_of([child, grow::<C, V>(rt, keys, value, None)?].into_iter())))
             }
-        }
-        PhmEntryMut::Ref(r) => {
-            r.try_update_node(|node| alter::<C, V>(rt, keys, value, node, hash >> 5, depth + 1, key))?.into_obj()
-        }
-    }))).map(|n| n.into_obj())
+            PhmEntryMut::Ref(r) => {
+                r.try_update_node(|node| alter::<C, V>(rt, keys, value, node, hash >> 5, depth + 1, key))?.into_obj()
+            }
+        })
+    })).map(|n| n.into_obj())
 }
 
 macro_rules! alter_prim {
@@ -194,20 +194,18 @@ lean_rt::prim! {
 fn add_theorem_in<C: Core>(rt: &mut Rt<H<C>>, mut state: Obj<lean::MetaSimpTheorems>, theorem: Obj<lean::MetaSimpTheorem>) -> R<Obj<lean::MetaSimpTheorems>> {
         let origin = theorem.borrow().origin();
         if let SimpOriginView::Decl(decl) = origin.view() {
-            let decl_name = decl.decl_name();
             let conv_inv = decl.inv() ^ 1;
+            let decl_name = decl.decl_name();
             let hash = lean_rt::name::mix_hash(decl_name.hash(), if conv_inv == 0 { 13 } else { 11 });
             let names = state.borrow().lemma_names();
-            if phm::phm_find(names, hash, |k| Ok::<_, Infallible>(match k.view() {
-                SimpOriginView::Decl(kd) => kd.inv() == conv_inv && kd.decl_name().eq(decl_name),
-                _ => false,
-            })).unwrap_or_else(|never| match never {}).is_some() {
-                let converse = origin.to_owned().into_mut();
-                let SimpOriginMut::Decl(mut converse) = converse else { unreachable!("a declaration origin") };
+            if phm::phm_find(names, hash, |k| Ok::<_, Infallible>(matches!(
+                k.view(),
+                SimpOriginView::Decl(d) if d.inv() == conv_inv && d.decl_name().eq(decl_name)
+            ))).unwrap_or_else(|never| match never {}).is_some() {
+                let SimpOriginMut::Decl(mut converse) = origin.to_owned().into_mut() else { unreachable!("a declaration origin") };
                 converse.set_inv(conv_inv);
-                let converse = converse.into_obj();
                 let f = rt.typed_fn(rt.find_str("Lean.Meta.SimpTheorems.eraseCore").expect("simp erasure"));
-                state = rt.call_fn(f, (state, converse))?;
+                state = rt.call_fn(f, (state, converse.into_obj()))?;
             }
         }
         let state = state.into_mut();
@@ -236,27 +234,24 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// Update the theorem trie, unfold set, or equation-name map.
     fn add_entry[C: Core](rt: H<C>) for lean_rt::overrides::SimpTheoremsAddSimpEntry => (state, entry) -> Obj<lean::MetaSimpTheorems> {
-        match entry.into_mut() {
-            MetaSimpEntryMut::Thm(e) => {
-                let MetaSimpEntryView::Thm(thm) = e.get().view() else { unreachable!("a theorem entry") };
+        match entry.borrow().view() {
+            MetaSimpEntryView::Thm(thm) => {
                 let theorem = thm.field0().to_owned();
-                drop(e);
+                drop(entry);
                 add_theorem_in(rt, state, theorem)
             }
-            MetaSimpEntryMut::ToUnfold(e) => {
-                let MetaSimpEntryView::ToUnfold(unfold) = e.get().view() else { unreachable!("an unfold entry") };
+            MetaSimpEntryView::ToUnfold(unfold) => {
                 let name = unfold.field0().to_owned();
-                drop(e);
+                drop(entry);
                 let mut s = state.into_mut();
                 let hash = name.borrow().hash();
                 s.update_to_unfold(|old| phm::phm_insert(&mut NameKey, old, hash, 1, name, Obj::scalar(0))
                     .unwrap_or_else(|never| match never {}));
                 Ok(s.into_obj())
             }
-            MetaSimpEntryMut::ToUnfoldThms(e) => {
-                let MetaSimpEntryView::ToUnfoldThms(unfold) = e.get().view() else { unreachable!("an unfold-theorems entry") };
+            MetaSimpEntryView::ToUnfoldThms(unfold) => {
                 let (name, names) = (unfold.field0().to_owned(), unfold.field1().to_owned());
-                drop(e);
+                drop(entry);
                 let mut s = state.into_mut();
                 let hash = name.borrow().hash();
                 s.update_to_unfold_thms(|old| phm::phm_insert(&mut NameKey, old, hash, 1, name, names)

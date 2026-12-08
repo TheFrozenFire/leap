@@ -74,15 +74,16 @@ fn theorem_insert_in<C: Core>(rt: &mut Rt<H<C>>, state: Obj<State>, theorem: Obj
     let origin = theorem.borrow().origin().to_owned();
     let hash = name.borrow().hash();
     let origin_hash = Origins.hash(origin.borrow()).unwrap();
-    let old = phm::phm_find(state.borrow().smap(), hash, |k| Names.equal(name.borrow(), k)).unwrap()
-        .map_or_else(|| Obj::<TheoremList>::list_of(std::iter::empty()), |(_, v)| v.to_owned());
-    let old_origin = phm::phm_find(state.borrow().omap(), origin_hash, |k| Origins.equal(origin.borrow(), k)).unwrap()
-        .map_or_else(|| Obj::<TheoremList>::list_of(std::iter::empty()), |(_, v)| v.to_owned());
     let mut state = state.into_mut();
     state.update_origins(|origins| phm::phm_insert(&mut Origins, origins, origin_hash, 1, origin.clone(), Obj::scalar(0)).unwrap());
     state.update_erased(|erased| phm::phm_erase(&mut Origins, erased, origin_hash, origin.borrow()).unwrap());
-    state.update_smap(|smap| phm::phm_insert(&mut Names, smap, hash, 1, name, Obj::<TheoremList>::cons(theorem.clone(), old)).unwrap());
-    state.update_omap(|omap| phm::phm_insert(&mut Origins, omap, origin_hash, 1, origin, Obj::<TheoremList>::cons(theorem, old_origin)).unwrap());
+    let thm_for_smap = theorem.clone();
+    state.update_smap(|smap| phm::phm_modify(&mut Names, smap, hash, 1, name, |old| {
+        Obj::<TheoremList>::cons(thm_for_smap, old.unwrap_or_else(|| Obj::<TheoremList>::list_of(std::iter::empty())))
+    }).unwrap());
+    state.update_omap(|omap| phm::phm_modify(&mut Origins, omap, origin_hash, 1, origin, |old| {
+        Obj::<TheoremList>::cons(theorem, old.unwrap_or_else(|| Obj::<TheoremList>::list_of(std::iter::empty())))
+    }).unwrap());
     Ok(state.into_obj())
 }
 

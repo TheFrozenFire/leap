@@ -17,12 +17,6 @@ type Entry<K, V> = PhmEntry<K, V, PhmNode<K, V>>;
 
 fn null<K, V>() -> Obj<Entry<K, V>> { Obj::<Entry<K, V>>::null() }
 
-/// The key of an `entry`.
-fn entry_key<K, V>(e: Ref<Entry<K, V>>) -> Ref<K> {
-    let PhmEntryView::Entry(x) = e.view() else { unreachable!("an entry") };
-    x.key()
-}
-
 /// Lean's `insertAux`, on owned nodes, keys and values. Collision expansion preserves array order.
 pub fn phm_insert<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash: u64, depth: u64, key: Obj<K>, value: Obj<V>) -> Result<Obj<PhmNode<K, V>>, S::Error> {
     match node.into_mut() {
@@ -47,22 +41,86 @@ pub fn phm_insert<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash
         }
         PhmNodeMut::Entries(e) => {
             let i = (hash & 31) as usize;
-            e.try_update_es(|entries| entries.try_update(i, |entry| Ok(match entry.into_mut() {
-                PhmEntryMut::Null => Obj::<Entry<K, V>>::entry(key, value),
-                PhmEntryMut::Ref(r) => r.try_update_node(|node| phm_insert(keys, node, hash >> 5, depth + 1, key, value))?.into_obj(),
-                PhmEntryMut::Entry(mut x) if keys.equal(key.borrow(), entry_key(x.get()))? => {
-                    x.set_key(key);
-                    x.set_val(value);
-                    x.into_obj()
-                }
-                PhmEntryMut::Entry(x) => {
-                    let PhmEntryView::Entry(old) = x.get().view() else { unreachable!("an entry") };
+            e.try_update_es(|entries| entries.try_update(i, |entry| {
+                if let PhmEntryView::Entry(old) = entry.borrow().view() && !keys.equal(key.borrow(), old.key())? {
                     let (old_key, old_value) = (old.key().to_owned(), old.val().to_owned());
-                    drop(x);
+                    drop(entry);
                     let collision = Obj::<PhmNode<K, V>>::collision(Obj::array_of([old_key, key].into_iter()), Obj::array_of([old_value, value].into_iter()));
-                    Obj::<Entry<K, V>>::ref_(collision)
+                    return Ok(Obj::<Entry<K, V>>::ref_(collision));
                 }
-            }))).map(|e| e.into_obj())
+                Ok(match entry.into_mut() {
+                    PhmEntryMut::Null => Obj::<Entry<K, V>>::entry(key, value),
+                    PhmEntryMut::Ref(r) => r.try_update_node(|node| phm_insert(keys, node, hash >> 5, depth + 1, key, value))?.into_obj(),
+                    PhmEntryMut::Entry(mut x) => {
+                        x.set_key(key);
+                        x.set_val(value);
+                        x.into_obj()
+                    }
+                })
+            })).map(|e| e.into_obj())
+        }
+    }
+}
+
+
+/// Single-pass update of `key` in `node`: calls `update(old_value)` once and stores its result,
+/// preserving Lean's collision expansion order.
+pub fn phm_modify<K, V, S: Keys<K>>(
+    keys: &mut S,
+    node: Obj<PhmNode<K, V>>,
+    hash: u64,
+    depth: u64,
+    key: Obj<K>,
+    update: impl FnOnce(Option<Obj<V>>) -> Obj<V>,
+) -> Result<Obj<PhmNode<K, V>>, S::Error> {
+    match node.into_mut() {
+        PhmNodeMut::Collision(mut c) => {
+            let (mut ks, mut vs) = (c.replace_ks(Obj::empty()), c.replace_vs(Obj::empty()));
+            let n = ks.borrow().len();
+            let mut i = 0;
+            while i < n && !keys.equal(key.borrow(), ks.borrow().get(i).expect("a key"))? { i += 1; }
+            if i < n {
+                ks.put(i, key);
+                vs.update(i, |old| update(Some(old)));
+            } else {
+                ks = ks.push(key);
+                vs = vs.push(update(None));
+            }
+            let size = ks.borrow().len();
+            if depth >= 7 || size < 4 {
+                c.set_ks(ks); c.set_vs(vs);
+                return Ok(c.into_obj());
+            }
+            drop(c);
+            let mut root = Obj::<PhmNode<K, V>>::entries(Obj::array_of((0..32).map(|_| null())));
+            for (k, v) in ks.borrow().iter().zip(vs.borrow().iter()) {
+                let h = keys.hash(k)? >> (5 * (depth - 1));
+                root = phm_insert(keys, root, h, depth, k.to_owned(), v.to_owned())?;
+            }
+            Ok(root)
+        }
+        PhmNodeMut::Entries(e) => {
+            let i = (hash & 31) as usize;
+            e.try_update_es(|entries| entries.try_update(i, |entry| {
+                if let PhmEntryView::Entry(old) = entry.borrow().view() && !keys.equal(key.borrow(), old.key())? {
+                    let (old_key, old_value) = (old.key().to_owned(), old.val().to_owned());
+                    drop(entry);
+                    let collision = Obj::<PhmNode<K, V>>::collision(
+                        Obj::array_of([old_key, key].into_iter()),
+                        Obj::array_of([old_value, update(None)].into_iter()),
+                    );
+                    return Ok(Obj::<Entry<K, V>>::ref_(collision));
+                }
+                Ok(match entry.into_mut() {
+                    PhmEntryMut::Null => Obj::<Entry<K, V>>::entry(key, update(None)),
+                    PhmEntryMut::Ref(r) => r.try_update_node(|node| phm_modify(keys, node, hash >> 5, depth + 1, key, update))?.into_obj(),
+                    PhmEntryMut::Entry(mut x) => {
+                        x.set_key(key);
+                        x.update_val(|old| update(Some(old)));
+                        x.into_obj()
+                    }
+                })
+            })).map(|e| e.into_obj())
         }
     }
 }
@@ -114,6 +172,7 @@ pub fn phm_erase<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash:
         PhmNodeView::Entries(e) => match e.es().get(index).expect("a node of 32 entries").view() {
             PhmEntryView::Null => return Ok(node),
             PhmEntryView::Entry(x) if !keys.equal(key, x.key())? => return Ok(node),
+            PhmEntryView::Ref(r) if phm_find(r.node(), hash >> 5, |k| keys.equal(key, k))?.is_none() => return Ok(node),
             _ => {}
         },
     }

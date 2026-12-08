@@ -4190,8 +4190,8 @@ fn constant_at<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>, n: Name) -> Option<S
 }
 // `SMap.find? (m) (k)` and `SMap.find?' (m) (k)`, each specialization, on the engine's constant map.
 fn smap_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let _meter = super::meters::enter(super::meters::Kind::Environment);
     let Some((consts, key)) = constants_arg(rt, a) else { return rt.fallback(a) };
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     Ok(match constants_find(rt, consts, key)? {
         Some(c) => some_obj(c.into_obj()).into_raw() as u64,
         None => bx(0) as u64,
@@ -4199,16 +4199,16 @@ fn smap_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 // `SMap.contains (m) (k)`, each specialization, on the engine's constant map.
 fn smap_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let _meter = super::meters::enter(super::meters::Kind::Environment);
     let Some((consts, key)) = constants_arg(rt, a) else { return rt.fallback(a) };
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     Ok(constants_find(rt, consts, key)?.is_some() as u64)
 }
 // `SMap.insert (m) (k) (v)` and `SMap.insert' (m) (k) (v)`, each specialization, on the engine's constant map:
 // inserts into the handle's `extra` overlay without materializing `SMap.map₁` (`imported_constant_map`). It takes
 // its arguments as the declaration does, so that another map's insert, which runs the IR, gets the map it owns.
 fn smap_insert<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let _meter = super::meters::enter(super::meters::Kind::Environment);
     let Some(i) = constants_arg_index(rt, a) else { return rt.fallback_given(a) };
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     let (Some(consts), Some(key), Some(val)) = (rt.object_arg(a, i), rt.object_arg(a, i + 1), rt.object_arg(a, i + 2)) else {
         return rt.fallback_given(a);
     };
@@ -4365,15 +4365,20 @@ lean_rt::prim! {
             return rt.fallback_fn((env, decl_name));
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
-        // In another branch of the module being elaborated, an imported constant's module is the module's answer.
         let id = checked.scope();
-        if id != 0 && rt.host.exts.realizations.active() != id && realize::context_module(rt, id) == rt.elab().module {
+        if id == 0 || rt.host.exts.realizations.active() == id {
+            return Ok(match lean_module_idx(rt, decl_name)? {
+                Some(k) => some_obj(Obj::scalar(k)),
+                None => Obj::scalar(0),
+            });
+        }
+        // In another branch of the module being elaborated, an imported constant's module is the module's answer.
+        if realize::context_module(rt, id) == rt.elab().module {
             if let Some(k) = lean_module_idx(rt, decl_name)? {
                 return Ok(some_obj(Obj::scalar(k)));
             }
         }
         realize::with_environment(rt, checked, |rt| {
-            let _meter = super::meters::enter(super::meters::Kind::Environment);
             Ok(match lean_module_idx(rt, decl_name)? {
                 Some(k) => some_obj(Obj::scalar(k)),
                 None => Obj::scalar(0),
@@ -6820,6 +6825,7 @@ pub fn on_zygote_restore<C: Core>(rt: &mut Rt<H<C>>, module: &str, warmed_parser
     rt.host.exts.imported_states.clear();
     rt.host.exts.decl_entries_mod = None;
     rt.host.exts.decl_entries_cache.clear();
+    rt.host.exts.compiler_entries.clear_module_cache();
     rt.host.exts.ir_states.clear();
     rt.host.exts.import_states.clear();
     rt.host.exts.server_states.clear();
@@ -6898,6 +6904,7 @@ fn enter_module_resolved<C: Core>(
     rt.host.exts.imported_states.clear();
     rt.host.exts.decl_entries_mod = None;
     rt.host.exts.decl_entries_cache.clear();
+    rt.host.exts.compiler_entries.clear_module_cache();
     rt.host.exts.ir_states.clear();
     rt.host.exts.import_states.clear();
     rt.host.exts.server_states.clear();
@@ -6959,6 +6966,7 @@ fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.import_built = None;
     rt.host.exts.decl_entries_mod = None;
     rt.host.exts.decl_entries_cache.clear();
+    rt.host.exts.compiler_entries.clear_module_cache();
     rt.host.exts.retired.clear();
     rt.host.exts.retired_views.clear();
     rt.host.exts.discarded.clear();
@@ -9067,6 +9075,7 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, nam
         let ei = ext_idx(ext.field(0));
         if rt.host.exts.decl_entries_mod != Some(module) {
             rt.host.exts.decl_entries_cache.clear();
+    rt.host.exts.compiler_entries.clear_module_cache();
             rt.host.exts.decl_entries_mod = Some(module);
         }
         if let Some(cached) = rt.host.exts.decl_entries_cache.get(&(ei, i)) {

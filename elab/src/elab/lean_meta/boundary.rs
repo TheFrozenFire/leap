@@ -1580,8 +1580,8 @@ pub(super) fn lean_expr<C: Core>(h: &mut H<C>, e: Expr) -> Obj<lean::Expr> {
     handles::term(h, e)
 }
 /// The store terms of `os`, when the engine has a variable for each they mention (`known_expr`).
-fn known_terms<C: Core>(rt: &mut Rt<H<C>>, os: &[Ref<'_, lean::Expr>]) -> R<Option<Vec<Expr>>> {
-    let mut v = Vec::with_capacity(os.len());
+fn known_terms<C: Core>(rt: &mut Rt<H<C>>, os: &[Ref<'_, lean::Expr>]) -> R<Option<smallvec::SmallVec<[Expr; 8]>>> {
+    let mut v = smallvec::SmallVec::with_capacity(os.len());
     for &o in os {
         match handles::known_expr(&mut rt.host, o.erase())? {
             Some(e) => v.push(e),
