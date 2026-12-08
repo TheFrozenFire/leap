@@ -248,9 +248,9 @@ pub(super) fn restore_artifact_from(
     let t2 = crate::instr::count_with_workers();
     cx.e.restore_recursion(&output.recursion);
     let meta = &mut cx.e.m;
-    for record in crate::record_bin::decode(&mut meta.st.names, section(Section::Records)).expect("checkpoint records") {
-        meta.install_entry(&record);
-    }
+    crate::record_bin::decode_each(meta, |m| &mut m.st.names, section(Section::Records), |m, record| {
+        m.install_entry(&record);
+    }).expect("checkpoint records");
     crate::elab::lean_meta::drop_records(module);
     meta.entries_changed();
     let entries: Vec<_> = output.parser.as_array().expect("parser entries").iter()

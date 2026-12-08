@@ -631,6 +631,9 @@ fn build_with(
         }
         if entered_target.is_some() {
             crate::elab::lean_meta::warm_unmodified_export_empty(&mut cx.e);
+            if let Ok(aliases) = crate::elab::lean_meta::parser::registered_aliases(&mut cx.e) {
+                cx.ps.import_aliases(aliases);
+            }
             crate::elab::lean_meta::on_zygote_restore(&cx.e, "", true);
             cx.e.m.root_kernels.close();
         }

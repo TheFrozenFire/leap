@@ -1062,8 +1062,8 @@ pub struct Exts {
     /// validated against the active `Names` table via `(anchor_name, anchor_text)` and monotonic length.
     name_cache_anchor: Option<(Name, String)>,
     name_cache_len: usize,
-    image_by_name: FxHashMap<Name, Option<usize>>,
-    module_id_by_name: FxHashMap<Name, ModuleId>,
+    image_by_name: crate::shared::LaneMap<Name, Option<usize>>,
+    module_id_by_name: crate::shared::LaneMap<Name, ModuleId>,
     /// Cold compiler/LSP entries a build module exports at each olean level (`Section::ColdEntries`).
     pub(super) module_cold_entries: crate::shared::LaneMap<ModuleId, [ModuleEntryPart; 3]>,
     /// Unmapped `Section::ColdEntries` descriptors for installed build modules, read-only in forked lanes.
@@ -1154,6 +1154,8 @@ impl Exts {
         self.ir_owners.layer_for_lane();
         self.imported_modules.layer_for_lane();
         self.build_data.layer_for_lane();
+        self.image_by_name.layer_for_lane();
+        self.module_id_by_name.layer_for_lane();
         self.module_entries.layer_for_lane();
         self.pending_module_entries.layer_for_lane();
         self.build_has_regular_init.layer_for_lane();
@@ -1854,8 +1856,8 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     use crate::modules::IrPhases;
     module_indices(rt);
     ensure_is_artifact_module(rt);
-    // Per module: its source, native name (if already known), Lean name, import all, exported, meta, IR phases, data.
-    let mut mods: Vec<(Src, Option<Name>, Obj<lean::Name>, bool, bool, bool, IrPhases, bool)> = Vec::new();
+    // Per module: its source, native name (if already known), import all, exported, meta, IR phases, data.
+    let mut mods: Vec<(Src, Option<Name>, bool, bool, bool, IrPhases, bool)> = Vec::new();
     let known = rt.elab().m.module_header(module);
     let (is_module, imports) = match &known {
         Some(h) => {
@@ -1866,10 +1868,8 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                     None => {
                         let text = rt.elab().m.st_ref().names.display(*name);
                         let i = rt.host.exts.module_indices.get(&text).copied();
-                        if i.is_none() {
-                            let id = rt.host.exts.intern_module(&text);
-                            rt.host.exts.module_id_by_name.insert(*name, id);
-                        }
+                        let id = rt.host.exts.intern_module(&text);
+                        rt.host.exts.module_id_by_name.insert(*name, id);
                         rt.host.exts.image_by_name.insert(*name, i);
                         i
                     }
@@ -1889,11 +1889,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                         Src::Build(*name, id)
                     }
                 };
-                let n = match src {
-                    Src::Image(i) => rt.host.im.module_name(i as usize).to_owned(),
-                    Src::Build(n, _) => super::syntax::lean_name_owned(&mut rt.host, n),
-                };
-                mods.push((src, Some(*name), n, e.import_all, e.is_exported, e.is_meta, e.ir_phases, e.has_data));
+                mods.push((src, Some(*name), e.import_all, e.is_exported, e.is_meta, e.ir_phases, e.has_data));
             }
             let imports: Vec<Obj> = h.imports.iter().map(|&(m, public, all, meta)| {
                 import_obj(super::syntax::lean_name_owned(&mut rt.host, m).erase(), all, public, meta)
@@ -1904,20 +1900,26 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
             let n_im = rt.host.im.modules().len();
             mods.reserve(n_im);
             for i in 0..n_im {
-                mods.push((Src::Image(u32::try_from(i).expect("image module index")), None, rt.host.im.module_name(i).to_owned(), true, true, false, IrPhases::All, true));
+                mods.push((Src::Image(u32::try_from(i).expect("image module index")), None, true, true, false, IrPhases::All, true));
             }
             (true, Vec::new())
         }
     };
+    let n_im = rt.host.im.modules().len();
     let (mut modules, mut all, mut data) = (Vec::with_capacity(mods.len()), Vec::new(), Vec::with_capacity(mods.len()));
-    let mut image_pos = FxHashMap::with_capacity_and_hasher(mods.len(), Default::default());
-    let mut build_pos = FxHashMap::default();
+    let mut image_pos = FxHashMap::with_capacity_and_hasher(n_im.min(mods.len()), Default::default());
+    let mut build_pos = FxHashMap::with_capacity_and_hasher(mods.len().saturating_sub(n_im), Default::default());
     let mut by_native_module = FxHashMap::with_capacity_and_hasher(mods.len(), Default::default());
-    for (k, (src, native_opt, name, import_all, exported, meta, phases, has_data)) in mods.iter().enumerate() {
-        let (src, import_all, exported, meta, phases, has_data) = (*src, *import_all, *exported, *meta, *phases, *has_data);
-        let native = match *native_opt {
+    for (k, &(src, native_opt, import_all, exported, meta, phases, has_data)) in mods.iter().enumerate() {
+        let native = match native_opt {
             Some(n) => n,
-            None => super::syntax::native_name_ref(&mut rt.host, name.borrow()),
+            None => match src {
+                Src::Image(i) => {
+                    let n = rt.host.im.module_name(i as usize);
+                    super::syntax::native_name_ref(&mut rt.host, n)
+                }
+                Src::Build(n, _) => n,
+            },
         };
         by_native_module.insert(native, k);
         let flags = import_all as u8 | (exported as u8) << 1 | (meta as u8) << 2
@@ -1925,7 +1927,11 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
         let e = if let Some(&e) = rt.host.exts.imported_modules.get(&(native, flags)) {
             e
         } else {
-            let import = import_obj(name.clone().erase(), import_all, exported, meta);
+            let name = match src {
+                Src::Image(i) => rt.host.im.module_name(i as usize).to_owned(),
+                Src::Build(n, _) => super::syntax::lean_name_owned(&mut rt.host, n),
+            };
+            let import = import_obj(name.erase(), import_all, exported, meta);
             let mut e = Obj::ctor(0, [import], 2);
             e.set_scalar_field::<u8>(1, 0, phases as u8);
             e.set_scalar_field::<u8>(1, 1, has_data as u8);
@@ -1963,7 +1969,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     let mut h = Obj::ctor(0, [main, array(imports), array(Vec::new()), array(modules), opaque(1).to_owned(), array(all), array(data)], 5);
     h.set_scalar_field::<u32>(7, 0, 1);
     h.set_scalar_field::<u8>(7, 4, is_module as u8);
-    let srcs: Vec<(Src, Option<OLeanLevel>)> = mods.iter().map(|m| (m.0, m.7.then(|| OLeanLevel::declaration(m.3)))).collect();
+    let srcs: Vec<(Src, Option<OLeanLevel>)> = mods.iter().map(|m| (m.0, m.6.then(|| OLeanLevel::declaration(m.2)))).collect();
     let mut images_without_data = Vec::new();
     let mut builds_without_data = Vec::new();
     for (k, &(src, data)) in srcs.iter().enumerate() {
@@ -4535,6 +4541,31 @@ pub fn build_image_caches<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
         image_entry_table(rt, &name)?;
     }
     ensure_is_artifact_module(rt);
+    module_indices(rt);
+    let n_im = rt.host.im.modules().len();
+    for i in 0..n_im {
+        let lean_name = rt.host.im.module_name(i);
+        let text = lean_rt::name::to_string(lean_name);
+        let native = {
+            let names = &rt.elab().m.st_ref().names;
+            let mut n = Name::ANON;
+            let mut ok = true;
+            for part in text.split('.') {
+                if let Some(next) = names.find_str(n, part) {
+                    n = next;
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            ok.then_some(n)
+        };
+        if let Some(native) = native {
+            let id = rt.host.exts.intern_module(&text);
+            rt.host.exts.image_by_name.insert(native, Some(i));
+            rt.host.exts.module_id_by_name.insert(native, id);
+        }
+    }
     Ok(())
 }
 
@@ -6594,8 +6625,8 @@ pub fn enter_module_names<C: Core>(
             Some((an, at)) => names.display(*an) == *at,
         };
     if !valid {
-        rt.host.exts.image_by_name.clear();
-        rt.host.exts.module_id_by_name.clear();
+        rt.host.exts.image_by_name = Default::default();
+        rt.host.exts.module_id_by_name = Default::default();
         rt.host.exts.name_cache_anchor = None;
     }
     rt.host.exts.name_cache_len = nlen;
@@ -6613,10 +6644,8 @@ pub fn enter_module_names<C: Core>(
             None => {
                 let text = names.display(n);
                 let i = rt.host.exts.module_indices.get(&text).copied();
-                if i.is_none() {
-                    let id = rt.host.exts.intern_module(&text);
-                    rt.host.exts.module_id_by_name.insert(n, id);
-                }
+                let id = rt.host.exts.intern_module(&text);
+                rt.host.exts.module_id_by_name.insert(n, id);
                 rt.host.exts.image_by_name.insert(n, i);
                 i
             }
@@ -8022,13 +8051,13 @@ fn index_module_entries<C: Core>(
     };
     rt.host.exts.build_has_regular_init.insert(id, init_in_entries || init_in_ir);
     if !rt.host.exts.lane_mode && super::is_multi_module_build() {
-        prepopulate_build_header_entries(rt, module);
+        prepopulate_build_header_entries(rt, module, id);
     }
 }
 
 /// Pre-populate immutable `imported_modules` and `build_data` descriptors in the zygote when a build module is
 /// installed, so forked lanes inherit them via `LaneMap` without per-lane allocations or CoW page faults.
-fn prepopulate_build_header_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str) {
+fn prepopulate_build_header_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, id: ModuleId) {
     use crate::modules::IrPhases;
     let native = {
         let names = &rt.elab().m.st_ref().names;
@@ -8039,6 +8068,8 @@ fn prepopulate_build_header_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str) {
         }
         n
     };
+    rt.host.exts.image_by_name.insert(native, None);
+    rt.host.exts.module_id_by_name.insert(native, id);
     let Some(is_module) = rt.elab().m.module_is_module(native) else { return };
     let lean_name = super::syntax::lean_name_owned(&mut rt.host, native);
     for import_all in [false, true] {
