@@ -150,7 +150,7 @@ inductive KM.Step (blake3 : List UInt8 → Digest) : KM → MCall → MOutcome �
         { k.flushed with marks := ⟨k.entries.length, .session, k.view, k.masked⟩ :: k.marks }
   | commit {k m ms} :
       k.failed = false → k.toK.FlushOK →
-      k.marks = m :: ms → m.kind = .session →
+      k.marks = m :: ms → m.kind = .session → (m.view = none → k.view = none) →
       KM.Step blake3 k (.session .commit) .ok { k.flushed with marks := ms }
   | rollback {k m ms} :
       k.marks = m :: ms → m.kind = .session →
@@ -376,7 +376,10 @@ structure KM.Inv (k : KM) : Prop where
     ∀ e ∈ k.entries, ∀ o, e.owner = some o →
       (k.artifactOf o).isSome ∨ k.view.map (·.module) = some o
   viewOK : ViewOK k k.entries.length k.view k.masked
-  viewNeedsMark : k.view.isSome → k.marks ≠ []
+  viewNeedsMark : k.view.isSome → ∃ mk ∈ k.marks, mk.view = none
+  marksView : ∀ (i : Nat) (mk : Mark), k.marks[i]? = some mk → mk.view.isSome →
+    mk.view = k.view ∧ ∀ m' ∈ k.marks.take i, m'.kind = .session ∧ m'.view = mk.view
+  moduleOwned : ∀ v, k.view = some v → v.root = false → NoUnowned k
   modMarksNeedView : k.view = none → ∀ m ∈ k.marks, m.kind = .session
   sessionNoneNoMod : ∀ (i : Nat) (mk : Mark), k.marks[i]? = some mk →
     mk.kind = .session → mk.view = none → ∀ m' ∈ k.marks.drop (i + 1), m'.kind = .session
@@ -450,11 +453,9 @@ Proof idea: `base` from 1a rollback; `ArtifactsClosed.filter_le` for `artifactsC
 `h.marksViewOK mk` restores `viewOK` and `ownersClosed`; earlier entries' `ownerOf` and
 `closureOfAt` are unchanged by truncating newer entries/artifacts. -/
 theorem KM.inv_truncate {k : KM} {mk : Mark} {ms : List Mark}
-    (h : KM.Inv k) (hmk : mk ∈ k.marks)
+    (h : KM.Inv k) (hsuf : ∃ pre, k.marks = pre ++ mk :: ms)
     (hpaired : MarksPaired ms)
-    (hsub : ∀ m ∈ ms, m ∈ k.marks)
-    (hlen : ∀ m ∈ ms, m.len ≤ mk.len)
-    (hvm : mk.view.isSome → ms ≠ [])
+    (hvm : mk.view.isSome → ∃ m' ∈ ms, m'.view = none)
     (hnone : mk.view = none → ∀ m ∈ ms, m.kind = .session)
     (hsess : ∀ (i : Nat) (m : Mark), ms[i]? = some m →
       m.kind = .session → m.view = none → ∀ m' ∈ ms.drop (i + 1), m'.kind = .session) :
