@@ -207,11 +207,11 @@ def accessors (c : VCtor) (hosted : Bool) (this : String) : String := Id.run do
       | .obj name _ m i, true =>
         s!"    pub fn {name}<H: Host>(self, rt: &mut Rt<H>) -> R<Ref<'a, {m}>> \{ unsafe \{ {this}.hosted_field(rt, {cidx}, {size}, {i}) } }\n"
       | .usize name _ i, _ =>
-        s!"    pub fn {name}(self) -> usize \{ unsafe \{ {this}.usize_field({cidx}, {size}, {i}) } }\n"
+        s!"    pub fn {name}(self) -> usize \{ {this}.usize_field({cidx}, {size}, {i}) }\n"
       | .scalar name _ t off, false =>
-        s!"    pub fn {name}(self) -> {t} \{ unsafe \{ {this}.scalar_at({cidx}, {size}, {n}, {off}) } }\n"
+        s!"    pub fn {name}(self) -> {t} \{ {this}.scalar_at({cidx}, {size}, {n}, {off}) }\n"
       | .scalar name _ t off, true =>
-        s!"    pub fn {name}<H: Host>(self, rt: &mut Rt<H>) -> R<{t}> \{ unsafe \{ {this}.hosted_scalar(rt, {cidx}, {size}, {n}, {off}) } }\n"
+        s!"    pub fn {name}<H: Host>(self, rt: &mut Rt<H>) -> R<{t}> \{ {this}.hosted_scalar(rt, {cidx}, {size}, {n}, {off}) }\n"
   return out
 
 /-- A builder of `c`'s values from their relevant fields, named `fnName`. -/
@@ -259,11 +259,11 @@ def mutator (c : VCtor) (ty : String) (mt : String) (tps : String) : String := I
         s!"    /// `{name} : {l}`, replaced by `v`: the old value.\n    #[inline(always)]\n    pub fn replace_{unescape name}(&mut self, v: Obj<{m}>) -> Obj<{m}> \{ unsafe \{ self.0.replace_field({i}, v.erase()).cast() } }\n" ++
         s!"    /// `{name} : {l}`, given to `f`, which gives the new value.\n    #[inline(always)]\n    pub fn update_{unescape name}(&mut self, f: impl FnOnce(Obj<{m}>) -> Obj<{m}>) \{ unsafe \{ self.0.update_field({i}, |old| f(old.cast()).erase()) } }\n" ++
         s!"    /// `{name} : {l}`, given to `f`, which gives the new value or an error, which drops the whole value.\n    #[inline(always)]\n    pub fn try_update_{unescape name}<E>(mut self, f: impl FnOnce(Obj<{m}>) -> Result<Obj<{m}>, E>) -> Result<Self, E> \{ unsafe \{ self.0.try_update_field({i}, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }\n" ++
-        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: Obj<{m}>) \{ unsafe \{ self.0.set_field({i}, v.erase()) } }\n"
+        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: Obj<{m}>) \{ self.0.set_field({i}, v.erase()) }\n"
       | .usize name _ i =>
-        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: usize) \{ unsafe \{ self.0.set_usize_at({i}, v) } }\n"
+        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: usize) \{ self.0.set_usize_at({i}, v) }\n"
       | .scalar name _ t off =>
-        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: {t}) \{ unsafe \{ self.0.set_scalar_at({n}, {off}, v) } }\n"
+        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: {t}) \{ self.0.set_scalar_at({n}, {off}, v) }\n"
   return out ++ "}\n\n"
 
 /-- `Clone` and `Copy` for a view type that holds a `Ref` (deriving them would require them of the parameters). -/
@@ -287,7 +287,8 @@ def shapeImpl (name : Name) (mt : String) (ts : List String) (ctors : Array VCto
       arms := arms ++ s!"            Ctor::Heap \{ tag: {i.cidx}, objs: {i.size}, size } if size >= {8 + 8 * (i.size + i.usize) + i.ssize} => \{{pushes} Ok(()) }\n"
   if hosted then
     arms := arms ++ "            Ctor::Other(crate::obj::EXTERNAL) => Ok(()),\n"
-  return s!"impl{generics} Shape for {mt} \{\n    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> \{\n        match Ctor::of(o) \{\n{arms}            c => Err(format!(\"a {name}: \{c}\")),\n        }\n    }\n}\n\n"
+  let todoParam := if ctors.any (·.fields.any fun | .obj .. => true | _ => false) then "todo" else "_todo"
+  return s!"impl{generics} Shape for {mt} \{\n    fn shape<'a>(o: Ref<'a>, {todoParam}: &mut Shapes<'a>) -> Result<(), String> \{\n        match Ctor::of(o) \{\n{arms}            c => Err(format!(\"a {name}: \{c}\")),\n        }\n    }\n}\n\n"
 
 def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
   let m := e.marker

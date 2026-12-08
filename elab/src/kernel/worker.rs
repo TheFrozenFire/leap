@@ -336,20 +336,15 @@ fn receive_next<T: serde::de::DeserializeOwned>(r: &mut impl Read) -> Result<Opt
 
 /// Optional stderr fd for spawned kernel workers (`--run-main` redirects fd 2 to the program's output
 /// file, so kernel workers inherit this saved build-stderr fd instead of polluting program output).
-static WORKER_STDERR_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+static WORKER_STDERR: std::sync::OnceLock<std::os::fd::OwnedFd> = std::sync::OnceLock::new();
 
-pub(crate) fn set_worker_stderr_fd(fd: std::os::fd::RawFd) {
-    WORKER_STDERR_FD.store(fd, std::sync::atomic::Ordering::Relaxed);
+pub(crate) fn set_worker_stderr(fd: std::os::fd::OwnedFd) {
+    let _ = WORKER_STDERR.set(fd);
 }
 
 fn worker_stderr() -> Stdio {
-    use std::os::fd::FromRawFd;
-    let saved = WORKER_STDERR_FD.load(std::sync::atomic::Ordering::Relaxed);
-    if saved >= 0 {
-        let dup = unsafe { libc::fcntl(saved, libc::F_DUPFD_CLOEXEC, 3) };
-        if dup >= 0 {
-            return Stdio::from(unsafe { std::fs::File::from_raw_fd(dup) });
-        }
+    if let Some(saved) = WORKER_STDERR.get() && let Ok(dup) = saved.try_clone() {
+        return Stdio::from(dup);
     }
     Stdio::inherit()
 }
@@ -428,15 +423,10 @@ impl BuildKernel {
 
     pub fn start_bin(exe: &std::path::Path) -> Result<Self, String> {
         use std::os::unix::process::CommandExt;
-        let parent = unsafe { libc::getpid() };
         let mut command = Command::new(exe);
         command.arg0(std::fs::canonicalize(exe).map_err(|e| e.to_string())?).arg("kernel-worker").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(worker_stderr());
         // The child stays in the caller's cgroup and cannot outlive the thread that owns its pipe.
-        unsafe { command.pre_exec(move || {
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 { return Err(std::io::Error::last_os_error()) }
-            if libc::getppid() != parent { libc::_exit(1); }
-            Ok(())
-        }); }
+        leap_sys::process::die_with_parent_cmd(&mut command);
         let mut child = command.spawn().map_err(|e| format!("start kernel worker: {e}"))?;
         let (input, output) = (child.stdin.take().expect("piped stdin"), child.stdout.take().expect("piped stdout"));
         let fd = std::os::fd::AsRawFd::as_raw_fd(&output);
@@ -1277,9 +1267,8 @@ impl Worker {
             self.endpoint.cancel();
         }
         if self.output.buffer().is_empty() {
-            let mut poll = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
             // Until the answer arrives (or the connection ends, which the read reports), polling every 10 ms.
-            while unsafe { libc::poll(&mut poll, 1, 10) } <= 0 {
+            while !leap_sys::process::poll_read(self.fd, 10).unwrap_or(false) {
                 if cancelled() {
                     self.endpoint.cancel();
                     break;
@@ -2611,16 +2600,14 @@ fn release_checking_memory(kernel: &mut Kernel) -> Result<(), String> {
 }
 
 fn allocator_ctl(after_fork: bool) {
-    unsafe extern "C" {
-        fn mi_collect(force: bool);
-        fn leap_allocator_after_fork();
-    }
     // SAFETY: both FFI calls take no pointers; `mi_collect` releases unreferenced pages and
     // `leap_allocator_after_fork` switches the forked child's default mimalloc heap so post-fork
     // allocations do not CoW-dirty inherited template/zygote partial slabs.
-    unsafe {
-        if after_fork { leap_allocator_after_fork(); } else { mi_collect(true); }
+    unsafe extern "C" {
+        safe fn mi_collect(force: bool);
+        safe fn leap_allocator_after_fork();
     }
+    if after_fork { leap_allocator_after_fork(); } else { mi_collect(true); }
 }
 
 /// Return freed allocator pages to the system (mimalloc's `mi_collect(true)`).
@@ -2651,7 +2638,7 @@ pub fn serve() {
     };
     use std::io::Write;
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
-    unsafe { libc::_exit(code) }
+    leap_sys::process::exit_now(code)
 }
 
 #[cfg(test)]

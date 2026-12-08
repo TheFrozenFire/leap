@@ -1046,8 +1046,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             let workspace = std::path::absolute(&workspace).expect("the workspace's directory");
             validate_workspace_dir(&workspace);
             if opts.verbosity == Verbosity::Verbose {
-                // SAFETY: `serve` has not spawned any threads yet.
-                unsafe { std::env::set_var("LEAP_VERBOSE", "1"); }
+                VERBOSE.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             let _ = std::env::set_current_dir(&workspace);
             crate::lsp::serve(&after_dd, true)
@@ -1128,6 +1127,13 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
         }
         other => fail_usage(&format!("unknown command `{other}` (run `leap --help` for usage)")),
     }
+}
+
+/// Process-wide verbose flag set by `leap serve -v` without mutating process environment variables.
+static VERBOSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn is_verbose() -> bool {
+    VERBOSE.load(std::sync::atomic::Ordering::Relaxed) || std::env::var_os("LEAP_VERBOSE").is_some()
 }
 
 /// The installation of [`TOOLCHAIN`] in elan's directory (`ELAN_HOME`, `~/.elan`), or the release's bundled
@@ -1749,16 +1755,7 @@ fn run_exe(ws: &Workspace, name: &str, rest: &[String], cfg: BuildCfg) -> i32 {
     if ws.build(&plan, std::slice::from_ref(&exe.root), cfg, true) { return 1; }
     ws.launcher(&exe);
     // As `lake exe` runs it: in the workspace's augmented environment.
-    for (name, value) in &plan.env {
-        // SAFETY: the command line's process has one thread; what it starts inherits the environment.
-        unsafe {
-            match value {
-                Some(value) => std::env::set_var(name, value),
-                None => std::env::remove_var(name),
-            }
-        }
-    }
-    crate::launch::run_program(&ws.exe_path(&exe), rest)
+    crate::launch::run_program_with_env(&ws.exe_path(&exe), rest, &plan.env)
 }
 
 fn fail(message: &str) -> ! {
@@ -2109,8 +2106,6 @@ impl Workspace {
         let path = self.state.join("plan.json");
         let leap = std::env::current_exe().expect("this executable");
         let resolver = resolver(&self.base, &[]);
-        // SAFETY: the command line's process has one thread; what it starts inherits the environment.
-        unsafe { std::env::set_var("LEAN_GITHASH", resolver_githash(&resolver)); }
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
         let cached = plan_cache::lookup(&entry, &path, &resolver_given(&resolver));
         self.cached_plan.set(cached.is_some());
@@ -2125,11 +2120,9 @@ impl Workspace {
         // Lake's resolver is a program of leap's own, run as leap-elab (`IO.appPath`).
         let leap = std::env::current_exe().expect("this executable");
         let resolver = self.prepared_resolver(cfg);
-        // The resolver's githash ([`resolver_githash`]) is this process's: the plan cache observes it as the run does.
-        // SAFETY: the command line's process has one thread; what it starts inherits the environment.
-        unsafe { std::env::set_var("LEAN_GITHASH", resolver_githash(&resolver)); }
+        let given = resolver_given(&resolver);
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
-        let cached = if cfg.reconfigure { None } else { plan_cache::lookup(&entry, &path, &resolver_given(&resolver)) };
+        let cached = if cfg.reconfigure { None } else { plan_cache::lookup(&entry, &path, &given) };
         self.cached_plan.set(cached.is_some());
         *self.plan_entry.borrow_mut() = cached.is_some().then(|| entry.clone());
         if let Some(plan) = cached {
@@ -2150,7 +2143,7 @@ impl Workspace {
         let githash = resolver_githash(&resolver);
         self.seed_lake_configs(&githash);
         for again in [false, true] {
-            let (code, observed, output) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir, &[]);
+            let (code, observed, output) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir, &given);
             if code == 0 { self.store_lake_configs(&githash); }
             if code != 0 {
                 let text = String::from_utf8_lossy(&output);
@@ -3076,13 +3069,12 @@ extern "C" fn handle_termination_signal(sig: libc::c_int) {
     let prev = RECEIVED_SIGNAL.swap(sig, std::sync::atomic::Ordering::AcqRel);
     let pgid = ACTIVE_CHILD_PGID.load(std::sync::atomic::Ordering::Acquire);
     if pgid > 0 {
-        // SAFETY: `kill` is async-signal-safe; `-pgid` signals the entire child process group.
-        unsafe { libc::kill(-pgid, libc::SIGKILL); }
+        let _ = leap_sys::process::kill(-pgid, true);
     }
     // On a second signal, or when no managed child wait loop is active to run cleanups, exit immediately.
     if prev != 0 || pgid <= 0 {
-        // SAFETY: `_exit` is async-signal-safe; standard 128+sig exit status.
-        unsafe { libc::_exit(128 + sig); }
+        // `_exit` is async-signal-safe; standard 128+sig exit status.
+        leap_sys::process::exit_now(128 + sig);
     }
 }
 
@@ -3108,28 +3100,7 @@ fn install_child_signal_handlers() {
 /// Configure `cmd` to run in its own process group and die immediately (`SIGKILL`) if `leap` dies (even on `SIGKILL`).
 fn prepare_managed_child(cmd: &mut Command) {
     install_child_signal_handlers();
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        let parent = unsafe { libc::getpid() };
-        unsafe {
-            cmd.pre_exec(move || {
-                if libc::setpgid(0, 0) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                #[cfg(target_os = "linux")]
-                {
-                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    if libc::getppid() != parent {
-                        libc::_exit(1);
-                    }
-                }
-                Ok(())
-            });
-        }
-    }
+    leap_sys::process::managed_child_cmd(cmd);
 }
 
 struct ActiveChildGuard {
@@ -3144,9 +3115,7 @@ impl ActiveChildGuard {
         let sig = RECEIVED_SIGNAL.load(std::sync::atomic::Ordering::Acquire);
         if sig != 0 {
             #[cfg(unix)]
-            unsafe {
-                libc::kill(-pgid, libc::SIGKILL);
-            }
+            let _ = leap_sys::process::kill(pgid, true);
             ACTIVE_CHILD_PGID.store(0, std::sync::atomic::Ordering::Release);
             exit_clean(128 + sig);
         }
@@ -3165,7 +3134,7 @@ impl Drop for ActiveChildGuard {
             ACTIVE_CHILD_PGID.store(0, std::sync::atomic::Ordering::Release);
             #[cfg(unix)]
             if self.pgid > 0 {
-                unsafe { libc::kill(-self.pgid, libc::SIGKILL); }
+                let _ = leap_sys::process::kill(self.pgid, true);
             }
         }
     }
@@ -3398,7 +3367,7 @@ fn run_build_streaming(
         if RECEIVED_SIGNAL.load(std::sync::atomic::Ordering::Acquire) != 0 {
             #[cfg(unix)]
             if guard.pgid > 0 {
-                unsafe { libc::kill(-guard.pgid, libc::SIGKILL); }
+                let _ = leap_sys::process::kill(guard.pgid, true);
             }
             let _ = child.wait();
             guard.disarm();
@@ -4002,7 +3971,7 @@ fn quiet_build(build: &mut Command, out: &Path, log: &Path, mut follow: Option<F
         if RECEIVED_SIGNAL.load(std::sync::atomic::Ordering::Acquire) != 0 {
             #[cfg(unix)]
             if guard.pgid > 0 {
-                unsafe { libc::kill(-guard.pgid, libc::SIGKILL); }
+                let _ = leap_sys::process::kill(guard.pgid, true);
             }
             let _ = child.wait();
             guard.disarm();
@@ -4047,17 +4016,26 @@ fn own_build(cmd: &mut Command) {
 pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path, env: &[(&str, String)])
     -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>)
 {
+    let env: Vec<(String, Option<String>)> = env.iter().map(|(k, v)| ((*k).to_owned(), Some(v.clone()))).collect();
+    run_program(set, module, args, app, cwd, &env, false)
+}
+
+/// [`run_main`] with optional environment removals (`None` removes the variable).
+pub fn run_main_with_env(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path, env: &[(String, Option<String>)])
+    -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>)
+{
     run_program(set, module, args, app, cwd, env, false)
 }
 
 /// [`run_main`] of a program the user runs (`lake update`, a script driver, `lean --run`): its output, standard
 /// output and error both, printed to standard output as it writes it. Its exit status.
 pub fn run_main_live(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path, env: &[(&str, String)]) -> i32 {
-    run_program(set, module, args, app, cwd, env, true).0
+    let env: Vec<(String, Option<String>)> = env.iter().map(|(k, v)| ((*k).to_owned(), Some(v.clone()))).collect();
+    run_program(set, module, args, app, cwd, &env, true).0
 }
 
 /// [`run_main`]'s run, its output followed live when `live` ([`run_main_live`]).
-fn run_program(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path, env: &[(&str, String)], live: bool)
+fn run_program(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path, env: &[(String, Option<String>)], live: bool)
     -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>)
 {
     let temp = TempDir::new("leap-run");
@@ -4074,7 +4052,13 @@ fn run_program(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
     own_build(&mut build);
     build.arg("build").arg("--plan").arg(dir.join("plan.json")).arg(set).arg(&out).arg("Leap.RunMain").arg("--app-path").arg(app)
-        .arg("--run-main").args(args).envs(env.iter().map(|(k, v)| (k, v))).env_remove("LEAP_LEAN_PATH");
+        .arg("--run-main").args(args).env_remove("LEAP_LEAN_PATH");
+    for (k, v) in env {
+        match v {
+            Some(v) => { build.env(k, v); }
+            None => { build.env_remove(k); }
+        }
+    }
     let follow = live.then(|| Follow { path: out.join("Leap.RunMain.run"), offset: 0 });
     quiet_build(build.current_dir(cwd).stdin(Stdio::inherit()), &out, &dir.join("build.log"), follow);
     let row: serde_json::Value = serde_json::from_str(std::fs::read_to_string(out.join("status.jsonl")).expect("the run's status").trim())
@@ -4436,7 +4420,7 @@ fn try_workspace_plan_with_progress(
         &ws.dir,
         &[on, ("LEAN_GITHASH", githash)],
     );
-    if !output.is_empty() && std::env::var_os("LEAP_VERBOSE").is_some() {
+    if !output.is_empty() && is_verbose() {
         let _ = std::io::Write::write_all(&mut std::io::stderr(), &output);
     }
     if code != 0 {
@@ -4497,7 +4481,7 @@ fn run_lsp_dep_build(
             cancelled = true;
             #[cfg(unix)]
             if pgid > 0 {
-                unsafe { libc::kill(-pgid, libc::SIGKILL); }
+                let _ = leap_sys::process::kill(pgid, true);
             }
             let _ = child.kill();
             break;
@@ -4525,7 +4509,7 @@ fn run_lsp_dep_build(
         return Ok(());
     }
     if !status.success() {
-        if std::env::var_os("LEAP_VERBOSE").is_some() {
+        if is_verbose() {
             let _ = std::io::Write::write_all(&mut std::io::stderr(), out_buf.as_bytes());
             let _ = std::io::Write::write_all(&mut std::io::stderr(), err_buf.as_bytes());
         }

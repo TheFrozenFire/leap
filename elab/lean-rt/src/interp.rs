@@ -7,7 +7,7 @@
 //! explicit `inc`/`dec`; a primitive receives its arguments with the ownership its declaration states.
 use crate::ir::*;
 use crate::prog::*;
-use crate::name::NameKey;
+use crate::name::{NameKey, NameMap, NameRef};
 use crate::obj::*;
 use crate::views::NameView;
 use rustc_hash::FxHashMap;
@@ -132,9 +132,9 @@ unsafe fn with_closure_args<T>(c: O, append: impl FnOnce(*mut u64), k: impl FnOn
 #[inline(always)]
 unsafe fn with_vals<T>(fp: *mut u64, a: &[u32], k: impl FnOnce(&[u64]) -> T) -> T {
     if a.len() <= INLINE {
-        let mut b = [std::mem::MaybeUninit::<u64>::uninit(); INLINE];
-        unsafe { copy_args(b.as_mut_ptr().cast(), fp, a); }
-        k(unsafe { &*(&b[..a.len()] as *const [std::mem::MaybeUninit<u64>] as *const [u64]) })
+        let mut b = [0u64; INLINE];
+        unsafe { copy_args(b.as_mut_ptr(), fp, a); }
+        k(&b[..a.len()])
     } else {
         let v: Vec<u64> = a.iter().map(|&a| unsafe { val(fp, a) }).collect();
         k(&v)
@@ -741,19 +741,19 @@ fn component_hash(n: Ref<'_, crate::views::Name>) -> u64 {
     hash_bytes(component(n.view(), &mut [0u8; 20]).iter().copied())
 }
 
-/// Hash each prefix in one forward pass. The scratch entries stay in deepest-first order so
+/// Hash each prefix in one forward pass. The entries stay in deepest-first order so
 /// specialization resolution can prefer the nearest registered ancestor.
-fn text_hashes(n: Ref<'_, crate::views::Name>, prefixes: &mut Vec<(NameKey, u64)>) -> u64 {
+fn text_hashes<'a>(n: Ref<'a, crate::views::Name>, prefixes: &mut smallvec::SmallVec<[(Ref<'a, crate::views::Name>, u64); 16]>) -> u64 {
     prefixes.clear();
     let mut at = n;
     while let Some(pre) = prefix(at.view()) {
-        prefixes.push((NameKey::of(at), 0));
+        prefixes.push((at, 0));
         at = pre;
     }
     let (mut h, mut digits) = (0xcbf29ce484222325u64, [0u8; 20]);
     for (i, (name, hash)) in prefixes.iter_mut().rev().enumerate() {
         if i != 0 { h = (h ^ b'.' as u64).wrapping_mul(0x100000001b3); }
-        for &b in component(name.name().view(), &mut digits) {
+        for &b in component(name.view(), &mut digits) {
             h = (h ^ b as u64).wrapping_mul(0x100000001b3);
         }
         *hash = h;
@@ -840,13 +840,12 @@ pub struct Rt<H: Host> {
     signature_errors: Vec<String>,
     /// The functions of [`crate::calls::CALLS`], by index: each one's id here, or [`UNRESOLVED`] ([`Rt::resolve_calls`]).
     pub(crate) calls: Vec<u32>,
-    by_name: hashbrown::HashMap<NameKey, u32, rustc_hash::FxBuildHasher>,
+    by_name: NameMap<u32>,
     /// The names the process this one was forked from registered ([`Rt::begin_learning`]), read here and never written:
     /// a forked lane registers into `by_name`, a table of its own, so that it copies none of the inherited table's
     /// pages.
-    inherited_by_name: hashbrown::HashMap<NameKey, u32, rustc_hash::FxBuildHasher>,
+    inherited_by_name: NameMap<u32>,
     pub(crate) imported_names: crate::load::FunctionIndex,
-    name_prefixes: Vec<(NameKey, u64)>,
     /// The hashes (`hash_bytes`) of every dot-separated suffix of the registered primitives', overrides' and
     /// specialized overrides' names: a name whose last component's text is none of them is none of theirs, nor is a
     /// specialization of one unless the name before its `_at_`/`spec_` component ends in one.
@@ -919,7 +918,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
+        Rt { registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
     }
 
     /// Replace the temporary cold-load name hash map with a compact imported `FunctionIndex` and trim slack.
@@ -1146,17 +1145,17 @@ impl<H: Host> Rt<H> {
     }
 
     /// The override of function `name`: its own, or that of the function it specializes.
-    fn override_of(&self, name: Ref<'_, crate::views::Name>, h: u64) -> Option<(Prim<H>, Own)> {
+    fn override_of(&self, name: Ref<'_, crate::views::Name>, h: u64, prefixes: &[(Ref<'_, crate::views::Name>, u64)]) -> Option<(Prim<H>, Own)> {
         if let Some(o) = self.overrides.get(h, name).or_else(|| self.specialized.get(h, name)) {
             return Some(o);
         }
         // A specialization can name several enclosing specializations. Prefer the narrowest
         // registered seam, including the owner just before its `spec_i` suffix.
-        for (i, &(n, _)) in self.name_prefixes.iter().enumerate() {
-            if let Some((component, _)) = str_part(n.name()) && (component == b"_at_" || component.starts_with(b"spec_")) {
-                let (parent, hash) = self.name_prefixes.get(i + 1).copied()
-                    .unwrap_or((NameKey::of(crate::name::anonymous()), 0xcbf29ce484222325));
-                if let Some(o) = self.specialized.get(hash, parent.name()) { return Some(o); }
+        for (i, &(n, _)) in prefixes.iter().enumerate() {
+            if let Some((component, _)) = str_part(n) && (component == b"_at_" || component.starts_with(b"spec_")) {
+                let (parent, hash) = prefixes.get(i + 1).copied()
+                    .unwrap_or((crate::name::anonymous(), 0xcbf29ce484222325));
+                if let Some(o) = self.specialized.get(hash, parent) { return Some(o); }
             }
         }
         None
@@ -1442,8 +1441,9 @@ impl<H: Host> Rt<H> {
         if !self.may_be_registered(name) {
             return (Kind::Missing, false);
         }
-        let h = text_hashes(name, &mut self.name_prefixes);
-        let over = self.override_of(name, h);
+        let mut prefixes = smallvec::SmallVec::new();
+        let h = text_hashes(name, &mut prefixes);
+        let over = self.override_of(name, h, &prefixes);
         let kind = match over.or_else(|| self.prims.get(h, name)) {
             Some((p, o)) => Kind::Prim(p, o),
             None => Kind::Missing,
@@ -1476,7 +1476,7 @@ impl<H: Host> Rt<H> {
 
     /// The id of the function named `name`, if it has one.
     pub fn find_name(&self, name: Ref<'_, crate::views::Name>) -> Option<u32> {
-        let key = NameKey::of(name);
+        let key = NameRef(name);
         self.by_name.get(&key).or_else(|| self.inherited_by_name.get(&key)).copied().or_else(|| self.imported_names.find(name, &self.fns))
     }
 
@@ -2084,18 +2084,15 @@ impl<H: Host> Rt<H> {
         let mut shared = false;
         if ret_obj && v != 0 && v & 1 == 0 {
             // SAFETY: the constant's non-scalar object value, owned until marked persistent below.
-            let r = unsafe { Ref::from_word(v) };
-            if self.host.can_hold_local_handles() && !r.is_persistent() {
-                let old = unsafe { Obj::from_word(v) };
-                let lasting = H::retain_cell_value(self, old.borrow(), bx(0) as usize);
-                drop(old);
-                v = lasting?.into_raw() as u64;
-            }
-            if v != 0 && v & 1 == 0 {
-                let r = unsafe { Ref::from_word(v) };
-                r.mark_persistent();
-                shared = r.is_mt();
-            }
+            let obj = unsafe { Obj::from_word(v) };
+            let obj = if self.host.can_hold_local_handles() && !obj.borrow().is_persistent() {
+                H::retain_cell_value(self, obj.borrow(), bx(0) as usize)?
+            } else {
+                obj
+            };
+            obj.mark_persistent();
+            shared = obj.borrow().is_mt();
+            v = obj.into_raw() as u64;
         }
         self.entry[f as usize] = if shared { Entry::ConstShared(v) } else { Entry::Const(v) };
         self.learn_constant(f);
@@ -2158,26 +2155,18 @@ impl<H: Host> Rt<H> {
 
     #[inline(always)]
     fn expr_tag(&mut self, e: Ref<'_>) -> R<usize> {
-        let o: O = std::ptr::with_exposed_provenance_mut(e.addr());
-        // SAFETY: `e` is a heap `Expr` object or external expression handle.
-        let t = unsafe { tag(o) };
+        let t = e.tag();
         if t == EXTERNAL { H::ext_tag(self, e) } else { Ok(t as usize) }
     }
 
     #[inline(always)]
     fn expr_field<'a>(&mut self, e: Ref<'a>, i: usize) -> R<Ref<'a>> {
-        let o: O = std::ptr::with_exposed_provenance_mut(e.addr());
-        // SAFETY: `e` is a heap `Expr` constructor with object field `i`, or an external handle.
-        unsafe {
-            if tag(o) == EXTERNAL { H::ext_proj(self, e, i) } else { Ok(Ref::from_word(*ctor_objs(o).add(i) as u64)) }
-        }
+        if e.is_external() { H::ext_proj(self, e, i) } else { Ok(e.field(i)) }
     }
 
     fn expr_app_fn(&mut self, mut e: Ref<'_>, mdata: bool) -> R<Obj> {
         loop {
-            let o: O = std::ptr::with_exposed_provenance_mut(e.addr());
-            // SAFETY: `e` is a heap `Expr` object or external handle.
-            let t = unsafe { tag(o) };
+            let t = e.tag();
             if t == EXTERNAL { return H::ext_expr_app_fn(self, e, mdata); }
             match t {
                 5 => e = self.expr_field(e, 0)?,
@@ -2189,16 +2178,13 @@ impl<H: Host> Rt<H> {
 
     fn expr_is_app_of(&mut self, mut e: Ref<'_>, name: Ref<'_, crate::views::Name>) -> R<bool> {
         while self.expr_tag(e)? == 5 { e = self.expr_field(e, 0)?; }
-        // SAFETY: `Expr.const`'s field 0 is a `Name`.
-        Ok(self.expr_tag(e)? == 4 && crate::name::eq(unsafe { self.expr_field(e, 0)?.cast() }, name))
+        Ok(self.expr_tag(e)? == 4 && crate::name::eq(self.expr_field(e, 0)?.downcast().expect("Expr.const name"), name))
     }
 
     fn expr_app_num_args(&mut self, mut e: Ref<'_>, mdata: bool) -> R<usize> {
         let mut n = 0;
         loop {
-            let o: O = std::ptr::with_exposed_provenance_mut(e.addr());
-            // SAFETY: `e` is a heap `Expr` object or external handle.
-            let t = unsafe { tag(o) };
+            let t = e.tag();
             if t == EXTERNAL { return Ok(n + H::ext_expr_app_num_args(self, e, mdata)?); }
             match t {
                 5 => { e = self.expr_field(e, 0)?; n += 1; }
@@ -2209,11 +2195,7 @@ impl<H: Host> Rt<H> {
     }
 
     fn expr_data(&mut self, e: Ref<'_>) -> R<u64> {
-        let o: O = std::ptr::with_exposed_provenance_mut(e.addr());
-        // SAFETY: `e` is an `Expr` constructor whose scalar area starts with its 8-byte data, or an external handle.
-        unsafe {
-            if tag(o) == EXTERNAL { H::ext_sproj(self, e, 0, 0) } else { Ok(*(ctor_scalar(o, ctor_num_objs(o), 0) as *const u64)) }
-        }
+        if e.is_external() { H::ext_sproj(self, e, 0, 0) } else { Ok(e.scalar_field::<u64>(e.num_objs(), 0)) }
     }
 
     fn expr_flags(&mut self, e: Ref<'_>) -> R<u64> {
@@ -2230,14 +2212,9 @@ impl<H: Host> Rt<H> {
 
     pub fn expr_app_object(&mut self, f: Obj, a: Obj) -> R<Obj> {
         let data = expr_app_data(self.expr_data(f.borrow())?, self.expr_data(a.borrow())?);
-        // SAFETY: fresh `Expr.app` constructor (tag 5, 2 object fields, 8 scalar bytes) taking over `f` and `a`.
-        unsafe {
-            let r = alloc_ctor(5, 2, 8);
-            ctor_set(r, 0, f.into_raw());
-            ctor_set(r, 1, a.into_raw());
-            *(ctor_scalar(r, 2, 0) as *mut u64) = data;
-            Ok(Obj::from_word(r as u64))
-        }
+        let mut r = Obj::ctor(5, [f, a], 8);
+        r.set_scalar_field(2, 0, data);
+        Ok(r)
     }
 
     /// Lean's `consumeMData.consumeTypeAnnotations`, repeated until the expression is unchanged.
@@ -2250,12 +2227,9 @@ impl<H: Host> Rt<H> {
                     let f = self.expr_field(e, 0)?;
                     let (head, n) = if self.expr_tag(f)? == 5 { (self.expr_field(f, 0)?, 2) } else { (f, 1) };
                     if self.expr_tag(head)? != 4 { break; }
-                    let name: O = std::ptr::with_exposed_provenance_mut(self.expr_field(head, 0)?.addr());
-                    // SAFETY: `Expr.const`'s field 0 is a `Name` (`Name.str` has prefix at 0 and string at 1).
-                    let s = unsafe {
-                        if is_scalar(name) || tag(name) != 1 || *ctor_objs(name) != bx(0) { break; }
-                        str_bytes(*ctor_objs(name).add(1))
-                    };
+                    let name = self.expr_field(head, 0)?;
+                    if name.is_scalar() || name.tag() != 1 || !name.field(0).is_scalar() || name.field(0).unbox() != 0 { break; }
+                    let s = name.field(1).bytes();
                     if n == 1 && matches!(s, b"outParam" | b"semiOutParam") {
                         e = self.expr_field(e, 1)?;
                     } else if n == 2 && matches!(s, b"optParam" | b"autoParam") {
@@ -2266,6 +2240,36 @@ impl<H: Host> Rt<H> {
             }
         }
         Ok(e)
+    }
+
+    #[inline(always)]
+    unsafe fn proj_obj(&mut self, o: O, i: u32) -> R<O> {
+        unsafe {
+            if tag(o) == EXTERNAL {
+                Ok(std::ptr::with_exposed_provenance_mut(H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr()))
+            } else {
+                Ok(*ctor_objs(o).add(i as usize))
+            }
+        }
+    }
+
+    #[cfg(not(feature = "rc-check"))]
+    #[inline(always)]
+    unsafe fn eval_bi2(&mut self, bi: Bi, a: [u64; 2]) -> R<Option<u64>> {
+        unsafe {
+            Ok(match bi {
+                Bi::ExprApp => Some(self.expr_app(Obj::from_word(a[0]), Obj::from_word(a[1]))?.into_raw() as u64),
+                Bi::ExprCleanup => Some(self.cleanup_annotations(Obj::from_word(a[0]))?.into_raw() as u64),
+                Bi::ExprHash => Some(self.expr_data(Ref::from_word(a[0]))? as u32 as u64),
+                Bi::ExprHas { shift, width } => Some(u64::from((self.expr_flags(Ref::from_word(a[0]))? >> shift) & ((1u64 << width) - 1) != 0)),
+                Bi::ExprIs(tag) => Some(u64::from(self.expr_tag(Ref::from_word(a[0]))? == tag as usize)),
+                Bi::ExprIsAtomic => Some(u64::from(matches!(self.expr_tag(Ref::from_word(a[0]))?, 0..=4 | 9))),
+                Bi::ExprIsAppOf => Some(u64::from(self.expr_is_app_of(Ref::from_word(a[0]), Ref::from_word(a[1]).cast())?)),
+                Bi::ExprAppFn { mdata } => Some(self.expr_app_fn(Ref::from_word(a[0]), mdata)?.into_raw() as u64),
+                Bi::ExprAppNumArgs { mdata } => Some(bx(self.expr_app_num_args(Ref::from_word(a[0]), mdata)?) as u64),
+                _ => eval_bi(bi, a),
+            })
+        }
     }
 
     fn cleanup_annotations(&mut self, root: Obj) -> R<Obj> {
@@ -2466,16 +2470,13 @@ impl<H: Host> Rt<H> {
                     wr!(x, value);
                 }
                 Op::Proj { x, i, y } => {
-                    let o = rd!(y);
-                    let v = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr() as u64 } else { *ctor_objs(o).add(i as usize) as u64 } };
+                    let v = unsafe { self.proj_obj(rd!(y), i)? } as u64;
                     wr!(x, v);
                 }
                 Op::ProjPair { first: [x, i, y], second: [next, j, z] } => {
-                    let o = rd!(y);
-                    let value = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr() as u64 } else { *ctor_objs(o).add(i as usize) as u64 } };
+                    let value = unsafe { self.proj_obj(rd!(y), i)? } as u64;
                     wr!(x, value);
-                    let o = rd!(z);
-                    let value = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, Ref::from_word(o as u64), j as usize)?.addr() as u64 } else { *ctor_objs(o).add(j as usize) as u64 } };
+                    let value = unsafe { self.proj_obj(rd!(z), j)? } as u64;
                     wr!(next, value);
                 }
                 Op::Inc { x, n } => inc_n(rd!(x), n),
@@ -2491,24 +2492,32 @@ impl<H: Host> Rt<H> {
                     }
                 }
                 Op::ProjInc { x, i, y, n } => {
-                    let o = rd!(y);
-                    let v = unsafe { if tag(o) == EXTERNAL { std::ptr::with_exposed_provenance_mut(H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr()) } else { *ctor_objs(o).add(i as usize) } };
+                    let v = unsafe { self.proj_obj(rd!(y), i)? };
                     inc_n(v, n);
                     wr!(x, v as u64);
                 }
                 Op::TakeProj { x, i, y, n } => {
                     let o = rd!(y);
-                    let (external, v) = unsafe {
+                    let v = unsafe {
                         let external = tag(o) == EXTERNAL;
-                        let v = if external { std::ptr::with_exposed_provenance_mut(H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr()) } else { *ctor_objs(o).add(i as usize) };
-                        (external, v)
+                        let v = if external {
+                            std::ptr::with_exposed_provenance_mut(H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr())
+                        } else {
+                            let v = *ctor_objs(o).add(i as usize);
+                            if is_exclusive(o) {
+                                ctor_set(o, i as usize, bx(0));
+                                inc_n(v, n - 1);
+                                drop(Obj::from_word(o as u64));
+                                wr!(x, v as u64);
+                                continue;
+                            }
+                            v
+                        };
+                        inc_n(v, n);
+                        drop(Obj::from_word(o as u64));
+                        v
                     };
-                    if !external && unsafe { is_exclusive(o) } {
-                        unsafe { ctor_set(o, i as usize, bx(0)); }
-                        inc_n(v, n - 1);
-                    } else { inc_n(v, n); }
                     wr!(x, v as u64);
-                    drop(unsafe { Obj::from_word(o as u64) });
                 }
                 Op::Case { y, t, len } => {
                     let v = unsafe { *fp.add(y as usize) };
@@ -2566,7 +2575,7 @@ impl<H: Host> Rt<H> {
                 Op::RefRead { x, reference, take, a, n, f: g } => {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
-                        let value = unsafe { read_ref(rd!(reference), take) };
+                        let value = unsafe { Ref::from_word(rd!(reference) as u64) }.read_ref_cell(take).into_raw();
                         wr!(x, value as u64);
                         continue;
                     }
@@ -2598,9 +2607,9 @@ impl<H: Host> Rt<H> {
                     if inline {
                         let index = unsafe { val(fp, index) };
                         let index = if usize { index as usize } else { (index >> 1) as usize };
-                        let value = unsafe { array_get(rd!(array), index) };
-                        if owned { inc_n(value, 1); }
-                        wr!(x, value as u64);
+                        let value = unsafe { Ref::from_word(rd!(array) as u64) }.array_get(index);
+                        let word = if owned { value.to_owned().into_raw() as u64 } else { value.addr() as u64 };
+                        wr!(x, word);
                         continue;
                     }
                     #[cfg(feature = "rc-check")]
@@ -2630,18 +2639,7 @@ impl<H: Host> Rt<H> {
                     #[cfg(feature = "rc-check")]
                     let _ = bi;
                     #[cfg(not(feature = "rc-check"))]
-                    if inline && let Some(r) = match bi {
-                        Bi::ExprApp => Some(self.expr_app(unsafe { Obj::from_word(val(fp, y)) }, unsafe { Obj::from_word(val(fp, z)) })?.into_raw() as u64),
-                        Bi::ExprCleanup => Some(self.cleanup_annotations(unsafe { Obj::from_word(val(fp, y)) })?.into_raw() as u64),
-                        Bi::ExprHash => Some(self.expr_data(unsafe { Ref::from_word(val(fp, y)) })? as u32 as u64),
-                        Bi::ExprHas { shift, width } => Some(u64::from((self.expr_flags(unsafe { Ref::from_word(val(fp, y)) })? >> shift) & ((1u64 << width) - 1) != 0)),
-                        Bi::ExprIs(tag) => Some(u64::from(self.expr_tag(unsafe { Ref::from_word(val(fp, y)) })? == tag as usize)),
-                        Bi::ExprIsAtomic => Some(u64::from(matches!(self.expr_tag(unsafe { Ref::from_word(val(fp, y)) })?, 0..=4 | 9))),
-                        Bi::ExprIsAppOf => Some(u64::from(self.expr_is_app_of(unsafe { Ref::from_word(val(fp, y)) }, unsafe { Ref::from_word(val(fp, z)).cast() })?)),
-                        Bi::ExprAppFn { mdata } => Some(self.expr_app_fn(unsafe { Ref::from_word(val(fp, y)) }, mdata)?.into_raw() as u64),
-                        Bi::ExprAppNumArgs { mdata } => Some(bx(self.expr_app_num_args(unsafe { Ref::from_word(val(fp, y)) }, mdata)?) as u64),
-                        _ => eval_bi(bi, unsafe { [val(fp, y), val(fp, z)] }),
-                    } {
+                    if inline && let Some(r) = unsafe { self.eval_bi2(bi, [val(fp, y), val(fp, z)])? } {
                         wr!(x, r);
                         continue;
                     }
@@ -2650,17 +2648,10 @@ impl<H: Host> Rt<H> {
                     wr!(x, v);
                 }
                 Op::BiCase { x, bi, y, z, f: g, t } => {
-                    let mut value = None;
                     #[cfg(not(feature = "rc-check"))]
-                    if inline {
-                        value = match bi {
-                            Bi::ExprHas { shift, width } => Some(u64::from((self.expr_flags(unsafe { Ref::from_word(val(fp, y)) })? >> shift) & ((1u64 << width) - 1) != 0)),
-                            Bi::ExprIs(tag) => Some(u64::from(self.expr_tag(unsafe { Ref::from_word(val(fp, y)) })? == tag as usize)),
-                            Bi::ExprIsAtomic => Some(u64::from(matches!(self.expr_tag(unsafe { Ref::from_word(val(fp, y)) })?, 0..=4 | 9))),
-                            Bi::ExprIsAppOf => Some(u64::from(self.expr_is_app_of(unsafe { Ref::from_word(val(fp, y)) }, unsafe { Ref::from_word(val(fp, z)).cast() })?)),
-                            _ => eval_bi(bi, unsafe { [val(fp, y), val(fp, z)] }),
-                        };
-                    }
+                    let value = if inline { unsafe { self.eval_bi2(bi, [val(fp, y), val(fp, z)])? } } else { None };
+                    #[cfg(feature = "rc-check")]
+                    let value = None;
                     let value = match value {
                         Some(value) => value,
                         None => {
@@ -2853,42 +2844,25 @@ impl<H: Host> Rt<H> {
 }
 
 pub fn box_scalar(ty: &Ty, v: u64) -> O {
-    unsafe {
-        match ty {
-            Ty::U8 | Ty::U16 | Ty::U32 => bx(v as usize),
-            Ty::U64 | Ty::USize | Ty::Float => {
-                let o = alloc_ctor(0, 0, 8);
-                *(ctor_scalar(o, 0, 0) as *mut u64) = v;
-                o
-            }
-            Ty::Float32 => {
-                let o = alloc_ctor(0, 0, 4);
-                *(ctor_scalar(o, 0, 0) as *mut u32) = v as u32;
-                o
-            }
-            _ => std::ptr::with_exposed_provenance_mut(v as usize),
-        }
-    }
+    box_sc(sc(ty), v)
 }
 
 /// `box` of a scalar of width `sc`.
 #[inline(always)]
 pub fn box_sc(sc: Sc, v: u64) -> O {
-    unsafe {
-        match sc {
-            Sc::U8 | Sc::U16 | Sc::U32 => bx(v as usize),
-            Sc::U64 | Sc::USize | Sc::Float => {
-                let o = alloc_ctor(0, 0, 8);
-                *(ctor_scalar(o, 0, 0) as *mut u64) = v;
-                o
-            }
-            Sc::Float32 => {
-                let o = alloc_ctor(0, 0, 4);
-                *(ctor_scalar(o, 0, 0) as *mut u32) = v as u32;
-                o
-            }
-            Sc::Obj => std::ptr::with_exposed_provenance_mut(v as usize),
+    match sc {
+        Sc::U8 | Sc::U16 | Sc::U32 => bx(v as usize),
+        Sc::U64 | Sc::USize | Sc::Float => {
+            let mut o = Obj::ctor::<0>(0, [], 8);
+            o.set_scalar_field(0, 0, v);
+            o.into_raw()
         }
+        Sc::Float32 => {
+            let mut o = Obj::ctor::<0>(0, [], 4);
+            o.set_scalar_field(0, 0, v as u32);
+            o.into_raw()
+        }
+        Sc::Obj => std::ptr::with_exposed_provenance_mut(v as usize),
     }
 }
 
@@ -3135,13 +3109,11 @@ mod tests {
         let worker = std::thread::spawn(move || {
             started.send(()).unwrap();
             let input = release.recv().unwrap().into_obj();
-            // SAFETY: the new constructor contains only ordinary Lean objects.
-            sender.finish(unsafe { PublishedObj::new(Obj::ctor(0, [input, Obj::scalar(41)], 0)) });
+            sender.finish(PublishedObj::pure(Obj::ctor(0, [input, Obj::scalar(41)], 0)).unwrap());
         });
         running.recv_timeout(Duration::from_secs(2)).unwrap();
         let text = Obj::string("worker input");
-        // SAFETY: an ordinary Lean string has no host state.
-        finish.send(unsafe { PublishedObj::new(text.clone()) }).unwrap();
+        finish.send(PublishedObj::pure(text.clone()).unwrap()).unwrap();
         let value = obj_word((crate::tasks::io_wait().imp)(&mut rt, &[0, task.into_raw() as u64, 0]).unwrap());
         assert!(value.borrow().field(0).same(text.borrow()));
         assert_eq!(value.borrow().field(1).unbox(), 41);
@@ -3204,18 +3176,21 @@ mod tests {
         use std::sync::mpsc::{Sender, channel};
         use std::time::Duration;
 
+        static PENDING: std::sync::Mutex<Option<Sender<()>>> = std::sync::Mutex::new(None);
+
         extern "C" fn signal(handle: *mut uv_handle_t) {
             let handle = UvHandle::of_callback(handle);
-            let sender = unsafe { Box::from_raw(handle.data().cast::<Sender<()>>()) };
-            let _ = sender.send(());
+            if let Some(sender) = PENDING.lock().unwrap().take() {
+                let _ = sender.send(());
+            }
             handle.close();
         }
 
         let _event_loop = TASK_UV_TEST.lock().unwrap();
         let mut rt = Rt::new(TestHost);
         let (sender, receiver) = channel::<()>();
+        *PENDING.lock().unwrap() = Some(sender);
         let timer = UvHandle::timer().unwrap();
-        timer.set_data(Box::into_raw(Box::new(sender)).cast());
         assert_eq!(timer.timer_start(signal, 1, 0), 0);
         let result = crate::tasks::blocking(&mut rt, move || receiver.recv_timeout(Duration::from_secs(2)));
         while uv::run_once(&mut rt).unwrap() {}
@@ -3228,9 +3203,13 @@ mod tests {
         use leap_sys::uv::uv_handle_t;
         use crate::tasks::{io_map_task, io_wait, new_promise, promise_result_opt, resolve, sleep};
 
+        thread_local! {
+            static PENDING_PROMISE: std::cell::RefCell<Option<Obj<crate::tasks::Promise>>> = const { std::cell::RefCell::new(None) };
+        }
+
         extern "C" fn signal(handle: *mut uv_handle_t) {
             let handle = UvHandle::of_callback(handle);
-            let promise: Obj<crate::tasks::Promise> = unsafe { obj_word(handle.data() as u64).cast() };
+            let promise = PENDING_PROMISE.with(|p| p.borrow_mut().take()).expect("pending promise");
             handle.close();
             uv::in_callback::<TestHost>(|rt| resolve(rt, promise.borrow(), Obj::scalar(41)));
         }
@@ -3246,12 +3225,12 @@ mod tests {
         rt.prim("delay_timer_result", delay, Own::Decl);
         let f = named(&mut rt, "delay_timer_result");
         rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, (0..2).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(), Ty::TObject, None).into());
-        let promise = new_promise(&mut rt).into_raw();
-        let source = (promise_result_opt().imp)(&mut rt, &[0, promise as u64]).unwrap();
+        let promise = new_promise(&mut rt);
+        let source = (promise_result_opt().imp)(&mut rt, &[0, promise.borrow().addr() as u64]).unwrap();
         let closure = Obj::closure(f, 2);
         let task = (io_map_task().imp)(&mut rt, &[0, 0, closure.into_raw() as u64, source, bx(0) as u64, 1, 0]).unwrap();
+        PENDING_PROMISE.with(|p| *p.borrow_mut() = Some(promise));
         let timer = UvHandle::timer().unwrap();
-        timer.set_data(promise.cast());
         assert_eq!(timer.timer_start(signal, 1, 0), 0);
         assert_eq!((io_wait().imp)(&mut rt, &[0, task, 0]).unwrap(), bx(42) as u64);
         while uv::run_once(&mut rt).unwrap() {}
@@ -3279,7 +3258,12 @@ mod tests {
 
     fn ir<H: Host>(rt: &mut Rt<H>, name: &str, np: u32, ops: Vec<Op>, args: Vec<u32>) -> u32 {
         let f = named(rt, name);
-        let p = Box::leak(Box::new(Prog { ops, args, tables: Vec::new(), nvars: 2, np, erased: false }));
+        let nvars = ops.iter().map(|op| match *op {
+            Op::Ctor { x, .. } | Op::Fap { x, .. } | Op::Val { x, .. } | Op::Bi2 { x, .. } | Op::Tail { x, .. } | Op::Pap { x, .. } => x + 1,
+            Op::Ret { y } => y + 1,
+            _ => 0,
+        }).max().unwrap_or(0).max(np).max(2);
+        let p = Box::leak(Box::new(Prog { ops, args, tables: Vec::new(), nvars, np, erased: false }));
         rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, (0..np).map(|x| Param { x, borrow: true, ty: Ty::U64 }).collect(), Ty::U64, None).into());
         rt.fns[f as usize].kind = Kind::Ir;
         rt.fns[f as usize].code = Some(p);
@@ -3518,7 +3502,7 @@ mod tests {
                     let cell = Obj::new_cell_in(REF, old.clone(), Obj::scalar(0), context);
                     let cell_raw: O = std::ptr::with_exposed_provenance_mut(cell.borrow().addr());
                     if persistent {
-                        unsafe { (*cell_raw).rc = 0; }
+                        unsafe { (*cell_raw).rc.store(0, std::sync::atomic::Ordering::Relaxed); }
                         if !fail {
                             old.mark_mt();
                             drop(cell.borrow().read_ref_cell(true));
@@ -3530,7 +3514,7 @@ mod tests {
                     assert_eq!(rt.host.calls, usize::from(escaped));
                     assert_eq!(cell.borrow().cell_value_addr(), if escaped && fail { old_addr } else { value_addr });
                     assert_eq!(cell.borrow().cell_context(), if escaped && !persistent { ESCAPED_CONTEXT } else { context });
-                    if persistent { unsafe { (*cell_raw).rc = 1; } }
+                    if persistent { unsafe { (*cell_raw).rc.store(1, std::sync::atomic::Ordering::Relaxed); } }
                     drop(cell);
                     assert!(old.borrow().is_sole_reference() && value.borrow().is_sole_reference());
                     drop((old, value));
@@ -3684,13 +3668,14 @@ mod tests {
             (mk_str(mk_str(anonymous(), ""), "tail"), None),
             (anonymous(), None),
         ] {
-            let h = text_hashes(n.borrow(), &mut rt.name_prefixes);
-            for &(prefix, hash) in &rt.name_prefixes {
+            let mut prefixes = smallvec::SmallVec::new();
+            let h = text_hashes(n.borrow(), &mut prefixes);
+            for &(prefix, hash) in &prefixes {
                 let mut bytes = Vec::new();
-                rev_text(prefix.name(), |b| bytes.push(b));
+                rev_text(prefix, |b| bytes.push(b));
                 assert_eq!(hash, hash_bytes(bytes.into_iter().rev()));
             }
-            let selected = rt.override_of(n.borrow(), h).map(|(f, _)| f(&mut rt, &[]).unwrap());
+            let selected = rt.override_of(n.borrow(), h, &prefixes).map(|(f, _)| f(&mut rt, &[]).unwrap());
             assert_eq!(selected, expected);
         }
     }
@@ -3813,12 +3798,14 @@ mod tests {
             "Map.contains._at_.Env.realizeValue.spec_0._redArg",
             "Map.contains._at_.Env.realizeValue._at_.Meta.funInfo.spec_1.spec_2"] {
             let n = Obj::<crate::views::Name>::of_str(name);
-            let h = text_hashes(n.borrow(), &mut rt.name_prefixes);
-            assert!(rt.override_of(n.borrow(), h).is_some(), "{name}");
+            let mut prefixes = smallvec::SmallVec::new();
+            let h = text_hashes(n.borrow(), &mut prefixes);
+            assert!(rt.override_of(n.borrow(), h, &prefixes).is_some(), "{name}");
         }
         let n = Obj::<crate::views::Name>::of_str("Map.contains._at_.Meta.dependsOn.spec_0");
-        let h = text_hashes(n.borrow(), &mut rt.name_prefixes);
-        assert!(rt.override_of(n.borrow(), h).is_none());
+        let mut prefixes = smallvec::SmallVec::new();
+        let h = text_hashes(n.borrow(), &mut prefixes);
+        assert!(rt.override_of(n.borrow(), h, &prefixes).is_none());
     }
 
     #[test]

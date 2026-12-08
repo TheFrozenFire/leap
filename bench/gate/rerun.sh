@@ -5,6 +5,8 @@
 # and a worker on its own. PART runs its ITEMs only, or the whole part:
 #   ignored ITEM...        the elaborator's ignored tests so named (bench/ignored-tests.sh)
 #   tests ITEM...          the Lean tests so named, in the CI's two shards (bench/lean-tests/run.py build)
+#   projects ITEM...       the projects' guard modules so named, with the project modules they import, over the
+#                          published dependency sets (shard-projects.sh); without ITEMs all of them
 #   core ITEM...           Lean core's modules so named, Init and Std ones over nothing, Lean and Lake ones over the CI's
 #                          Init and Std set (bench/file-build/dependencies.py); without ITEMs the CI's whole slice
 #   mathlib-K ITEM...      a Mathlib shard's modules so named with their closures, cold, compared with stock
@@ -19,6 +21,7 @@ rm -rf "$out"
 mkdir -p "$out"
 case $part in
   ignored) bash bench/ignored-tests.sh . "$out/ignored" "$@" ;;
+  projects) bash bench/gate/shard-projects.sh "$out" "$@" ;;
   tests)
     if [ $# = 0 ]; then cp bench/gate/tests.txt "$out/tests.txt"; else printf '%s\n' "$@" > "$out/tests.txt"; fi
     mkdir -p "$out/tests"

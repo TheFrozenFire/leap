@@ -1,6 +1,6 @@
 //! The images of an import closure: each module's `.ir` (with `.ir.sig`) and, on demand, its `.olean`
 //! parts, found on a search path laid out as Lean's `LEAN_PATH` (`A/B/C.ir` for module `A.B.C`).
-use crate::name::{Comp, NameKey, name_components};
+use crate::name::{Comp, NameKey, NameMap, NameRef, NameSet, name_components};
 use crate::obj::*;
 use crate::region::{self, Region, module_data};
 use std::path::PathBuf;
@@ -66,6 +66,9 @@ pub struct Images {
     /// Startup cache roots (`~/.cache/leap/startup` and any prebuilt `<toolchain>/startup`) searched for
     /// exact or longest-prefix `ir-functions.bin` caches.
     pub startup_search_dirs: Vec<PathBuf>,
+    /// Running prefix keys matching `image_index`'s `startup_cache` directory names for `modules[..=i]`,
+    /// enabling O(1) prefix-cache lookup without reading unrelated cache directories.
+    pub startup_prefix_keys: Vec<blake3::Hash>,
 }
 
 fn rel_path(n: Ref<'_, crate::views::Name>) -> PathBuf {
@@ -90,6 +93,7 @@ impl Images {
             }),
             registration_cache: None,
             startup_search_dirs: Vec::new(),
+            startup_prefix_keys: Vec::new(),
         }
     }
 
@@ -138,14 +142,17 @@ impl Images {
         root: Ref<'static>,
         module: usize,
         side: usize,
-        names: &mut FxHashMap<NameKey, Arc<str>>,
+        names: &mut NameMap<Arc<str>>,
         directory: &mut ImageEntries,
     ) {
         let entries = root.field(module_data::ENTRIES);
         for k in 0..entries.array_size() {
             let pair = entries.array_get(k);
-            let name = pair.field(0);
-            let text = names.entry(NameKey::of(name)).or_insert_with(|| Arc::from(crate::name::to_string(name.downcast().expect("extension name"))));
+            let name = pair.field(0).downcast::<crate::views::Name>().expect("extension name");
+            let text = match names.get(&NameRef(name)) {
+                Some(text) => text,
+                None => names.entry(NameKey::of(name)).or_insert_with(|| Arc::from(crate::name::to_string(name))),
+            };
             let rows = directory.entry(Arc::clone(text)).or_default();
             if rows.last().is_none_or(|r| r.0 != module) {
                 rows.push((module, [None; 2]));
@@ -162,7 +169,7 @@ impl Images {
     /// without touching pages of earlier modules).
     pub fn scan_entries_range(&self, range: std::ops::Range<usize>) -> Result<ImageEntries, region::Error> {
         let mut directory = ImageEntries::default();
-        let mut names = FxHashMap::default();
+        let mut names = NameMap::default();
         for i in range {
             for parts in [Some(self.olean(i)?), self.modules()[i].cold_olean].into_iter().flatten() {
                 for (side, part) in [0, 2].into_iter().enumerate() {
@@ -176,7 +183,7 @@ impl Images {
     /// Scan `ModuleData.entries` of `Section::Ir` / `.ir` roots for modules in `range` only.
     pub fn scan_ir_entries_range(&self, range: std::ops::Range<usize>) -> Result<ImageEntries, region::Error> {
         let mut directory = ImageEntries::default();
-        let mut names = FxHashMap::default();
+        let mut names = NameMap::default();
         for i in range {
             Self::collect_root_entries(self.modules()[i].ir.root(), i, 0, &mut names, &mut directory);
         }
@@ -320,7 +327,7 @@ impl Images {
     /// gives taken from it.
     fn read_imports(&self, roots: &[Ref<'static, crate::views::Name>], provided: &mut dyn FnMut(&str) -> Option<Provided>) -> Result<Vec<Module>, region::Error> {
         let mut modules = Vec::new();
-        let mut seen = rustc_hash::FxHashSet::default();
+        let mut seen = NameSet::default();
         // Depth-first, post-order, with an explicit stack: (module, its image, next import index).
         type Image = (Region, Option<Region>, PathBuf, Option<([Region; 3], Option<[Region; 3]>, bool)>);
         let mut stack: Vec<(Ref<'static, crate::views::Name>, Option<Image>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
@@ -353,8 +360,8 @@ impl Images {
             };
             let imports = ir.root().field(module_data::IMPORTS);
             let next_import = (next..imports.array_size()).find_map(|i| {
-                let m = imports.array_get(i).field(0);
-                (!seen.contains(&NameKey::of(m))).then(|| (i + 1, m.downcast::<crate::views::Name>().expect("import module name")))
+                let m = imports.array_get(i).field(0).downcast::<crate::views::Name>().expect("import module name");
+                (!seen.contains(&NameRef(m))).then_some((i + 1, m))
             });
             if let Some((next, m)) = next_import {
                 stack.push((n, Some((ir, ir_sig, path, olean)), next));

@@ -306,19 +306,17 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         Bi::MixHash => Some(crate::name::mix_hash(a[0], a[1])),
         Bi::PtrAddr => Some(a[1]),
         Bi::ExprData | Bi::ExprHash => {
-            let o: O = std::ptr::with_exposed_provenance_mut(a[0] as usize);
-            // SAFETY: a Lean `Expr` object; external handles return `None` to dispatch to the host override.
-            unsafe {
-                if tag(o) != EXTERNAL {
-                    let data = *(ctor_scalar(o, ctor_num_objs(o), 0) as *const u64);
-                    Some(if bi == Bi::ExprHash { data as u32 as u64 } else { data })
-                } else { None }
-            }
+            // SAFETY: a Lean `Expr` object borrowed for the call; external handles return `None` to dispatch to the host override.
+            let r = unsafe { Ref::from_word(a[0]) };
+            (!r.is_external()).then(|| {
+                let data = r.scalar_field::<u64>(r.num_objs(), 0);
+                if bi == Bi::ExprHash { data as u32 as u64 } else { data }
+            })
         }
         Bi::ExprMkAppData => Some(expr_app_data(a[0], a[1])),
         Bi::ArraySize | Bi::ArrayUSize => {
             // SAFETY: an `Array` object borrowed for the call.
-            let n = unsafe { array_size(std::ptr::with_exposed_provenance_mut(a[1] as usize)) };
+            let n = unsafe { Ref::from_word(a[1]) }.array_size();
             Some(if bi == Bi::ArraySize { bx(n) as u64 } else { n as u64 })
         }
         _ => unreachable!("{bi:?} is not a scalar inline form"),
@@ -333,25 +331,21 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
         Bi::Get { owned, usize } => {
             let i = if usize { a[2] as usize } else { (a[2] >> 1) as usize };
             // SAFETY: an in-bounds `Array` read; `owned` retains a reference for the caller.
-            let x = unsafe { array_get(std::ptr::with_exposed_provenance_mut(a[1] as usize), i) };
-            if owned { inc_n(x, 1); }
-            Some(x as u64)
+            let x = unsafe { Ref::from_word(a[1]) }.array_get(i);
+            Some(if owned { x.to_owned().into_raw() as u64 } else { x.addr() as u64 })
         }
         Bi::GetD { owned } => {
             let i = if a[3] & 1 == 1 { (a[3] >> 1) as usize } else { usize::MAX };
-            let arr: O = std::ptr::with_exposed_provenance_mut(a[2] as usize);
             // SAFETY: an `Array` object borrowed for the call.
-            unsafe {
-                if i < array_size(arr) {
-                    let x = array_get(arr, i);
-                    if owned { inc_n(x, 1); }
-                    Some(x as u64)
-                } else if owned {
-                    // `Array.get!Internal` reports the panic: the primitive's path.
-                    None
-                } else {
-                    Some(a[1])
-                }
+            let arr = unsafe { Ref::from_word(a[2]) };
+            if i < arr.array_size() {
+                let x = arr.array_get(i);
+                Some(if owned { x.to_owned().into_raw() as u64 } else { x.addr() as u64 })
+            } else if owned {
+                // `Array.get!Internal` reports the panic: the primitive's path.
+                None
+            } else {
+                Some(a[1])
             }
         }
         Bi::Push => {
@@ -382,7 +376,7 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
             }
             Some(arr.rotate_insert(i, j).into_raw() as u64)
         }
-        Bi::RefGet | Bi::RefTake => Some(unsafe { read_ref(std::ptr::with_exposed_provenance_mut(a[2] as usize), bi == Bi::RefTake) } as u64),
+        Bi::RefGet | Bi::RefTake => Some(unsafe { Ref::from_word(a[2]) }.read_ref_cell(bi == Bi::RefTake).into_raw() as u64),
         Bi::RefPut | Bi::RefSwap => None,
         _ => unreachable!("{bi:?} is a scalar inline form"),
     }

@@ -595,9 +595,8 @@ fn build_with(
         let mut entered_target = None;
         for (ext_name, target, layer) in crate::elab::lean_meta::scoped_prefixes(&cx.e, &planned_modules) {
             if entered_target != Some(target) {
-                let modules = cx.e.m.modules.as_ref().expect("the build's modules");
-                let name = cx.e.m.st.names.display(modules.name(target)).to_string();
-                enter_module(&mut cx, &name);
+                let mod_name = cx.e.m.modules.as_ref().expect("the build's modules").name(target);
+                enter_module_name(&mut cx, mod_name);
                 entered_target = Some(target);
                 cx.e.lean_meta_warm_image_parser_decodes();
                 cx.e.lean_meta_warm_source_map_base();
@@ -1101,7 +1100,7 @@ fn compare_ir(
 
 fn startup_phase(name: &str, start: &mut u64) {
     if std::env::var_os("LEAP_LOG_STARTUP").is_some()
-        || std::env::var_os("LEAP_VERBOSE").is_some()
+        || crate::cli::is_verbose()
     {
         let end = crate::instr::raw();
         let (anon, file) = resident();
@@ -1119,10 +1118,14 @@ fn resident() -> (u64, u64) {
     (field("RssAnon:"), field("RssFile:"))
 }
 
+fn monotonic_now() -> libc::timespec {
+    let ns = leap_sys::uv::hrtime();
+    libc::timespec { tv_sec: (ns / 1_000_000_000) as libc::time_t, tv_nsec: (ns % 1_000_000_000) as libc::c_long }
+}
+
 /// Module boundaries on perf's monotonic clock, for instruction samples attributed to individual modules.
 fn profile_module(module: &str, entering: bool) {
-    let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
+    let clock = monotonic_now();
     eprintln!("module profile: {}.{:09} {} {module} pid {}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" }, std::process::id());
 }
 
@@ -1185,8 +1188,7 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
         Boundary::End => ("end", String::new()),
         Boundary::Last(errors) => ("end", format!(" status {}", command_status(errors))),
     };
-    let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
+    let clock = monotonic_now();
     eprintln!("command profile: {}.{:09} {phase} {module}:{line}:{k} instructions {} raw {} heartbeats {heartbeats} \
         nodes {nodes} charged {charged} meta_ir {meta_ir} meta_native {meta_native}{units}{status}", clock.tv_sec, clock.tv_nsec,
         crate::instr::count(), crate::instr::raw());
@@ -1656,6 +1658,16 @@ pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
     // Lean code run for the module sees what a build of it imports, as the engine does.
     enter_module_lean_meta(cx);
     name
+}
+
+pub(super) fn enter_module_name(cx: &mut Cx, name: crate::name::Name) {
+    cx.e.m.project_opts = Default::default();
+    cx.e.project_options.clear();
+    cx.e.m.opts = cx.e.m.project_opts;
+    cx.e.m.enter_module(name);
+    cx.e.refused_consts.clear();
+    cx.e.simp_const_thms.clear();
+    enter_module_lean_meta(cx);
 }
 
 /// Enter module `m` in the native engine without updating `lean_meta`'s view (used by zygote restores,
@@ -3198,25 +3210,19 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
     // open pipes nor extra threads cross `fork()`.
     cx.e.m.root_kernels.close_workers();
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
-    let parent = unsafe { libc::getpid() };
+    let parent = std::process::id() as libc::pid_t;
     match unsafe { libc::fork() } {
         -1 => panic!("fork the run of {m}'s main: {}", std::io::Error::last_os_error()),
         0 => {
-            #[cfg(target_os = "linux")]
-            if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0
-                || unsafe { libc::getppid() } != parent
-            {
-                unsafe { libc::_exit(1) }
-            }
+            super::recovery::die_with_parent(parent);
             // Save the build's stderr before redirecting fd 1/2 into `output`, so any kernel worker
             // spawned by the running program writes diagnostics to the build log, never into `M.run`.
-            let build_stderr = unsafe { libc::fcntl(2, libc::F_DUPFD_CLOEXEC, 3) };
-            unsafe {
-                libc::dup2(output.as_raw_fd(), 1);
-                libc::dup2(output.as_raw_fd(), 2);
-            }
-            if build_stderr >= 0 {
-                crate::kernel::worker::set_worker_stderr_fd(build_stderr);
+            use std::os::fd::AsFd;
+            let build_stderr = std::io::stderr().as_fd().try_clone_to_owned().ok();
+            let _ = leap_sys::process::dup2(output.as_raw_fd(), 1);
+            let _ = leap_sys::process::dup2(output.as_raw_fd(), 2);
+            if let Some(fd) = build_stderr {
+                crate::kernel::worker::set_worker_stderr(fd);
             }
             let code = match crate::elab::lean_meta::run_main(&mut cx.e, args, &app_path, &cx.out.join(format!("{m}.observed"))) {
                 Ok(code) => code as i32,
@@ -3227,13 +3233,11 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
             };
             cx.e.m.root_kernels.close();
             let _ = (std::io::stdout().flush(), std::io::stderr().flush());
-            unsafe { libc::_exit(code) }
+            leap_sys::process::exit_now(code)
         }
         child => {
-            let mut status = 0;
-            if unsafe { libc::waitpid(child, &mut status, 0) } != child {
-                panic!("wait for the run of {m}'s main: {}", std::io::Error::last_os_error());
-            }
+            let status = leap_sys::process::wait(child)
+                .unwrap_or_else(|e| panic!("wait for the run of {m}'s main: {}", std::io::Error::from_raw_os_error(e)));
             let code = if libc::WIFSIGNALED(status) { 128 + libc::WTERMSIG(status) } else { libc::WEXITSTATUS(status) };
             if !exit_file.exists() {
                 std::fs::write(&exit_file, format!("{code}\n")).expect("the run's exit status");

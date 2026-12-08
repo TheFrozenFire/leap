@@ -387,12 +387,10 @@ impl Artifact {
     /// reads every dependency's header and maps the few artifacts whose sections it reads.
     pub fn header(path: &Path) -> Result<(Header, Directory), String> {
         use std::os::unix::fs::FileExt;
-        use std::os::fd::AsRawFd;
         let fail = |e: String| format!("{}: {e}", path.display());
         let file = std::fs::File::open(path).map_err(|e| fail(e.to_string()))?;
         // Only the pages read: readahead around them would read the artifact's first sections into the page cache.
-        let advice = unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_RANDOM) };
-        if advice != 0 { return Err(fail(io::Error::from_raw_os_error(advice).to_string())); }
+        lean_rt::region::try_advise_random(&file, 0, 0).map_err(|e| fail(e.to_string()))?;
         let len = file.metadata().map_err(|e| fail(e.to_string()))?.len() as usize;
         let read = |at: usize, n: usize| -> Result<Vec<u8>, String> {
             let mut b = vec![0; n];
