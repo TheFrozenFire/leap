@@ -4333,15 +4333,20 @@ lean_rt::prim! {
             return rt.fallback_fn((env, decl_name));
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
-        // In another branch of the module being elaborated, an imported constant's module is the module's answer.
         let id = checked.scope();
-        if id != 0 && rt.host.exts.realizations.active() != id && realize::context_module(rt, id) == rt.elab().module {
+        if id == 0 || rt.host.exts.realizations.active() == id {
+            return Ok(match lean_module_idx(rt, decl_name)? {
+                Some(k) => some_obj(Obj::scalar(k)),
+                None => Obj::scalar(0),
+            });
+        }
+        // In another branch of the module being elaborated, an imported constant's module is the module's answer.
+        if realize::context_module(rt, id) == rt.elab().module {
             if let Some(k) = lean_module_idx(rt, decl_name)? {
                 return Ok(some_obj(Obj::scalar(k)));
             }
         }
         realize::with_environment(rt, checked, |rt| {
-            let _meter = super::meters::enter(super::meters::Kind::Environment);
             Ok(match lean_module_idx(rt, decl_name)? {
                 Some(k) => some_obj(Obj::scalar(k)),
                 None => Obj::scalar(0),
