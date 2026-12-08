@@ -3143,7 +3143,7 @@ mod tests {
         let lam_drop = store.import_compound(Node::Lam(closed, b31));
         assert_eq!(store.meta_at(lam_drop).mask(), 1u64 << 30);
 
-        store.rewind_to(cp);
+        store.rewind(cp);
         assert_eq!(store.wide_masks_len(), 2);
         assert_eq!(store.meta_at(b40).mask(), 1u64 << 40);
         assert_eq!(store.meta_at(b45).mask(), 1u64 << 45);
