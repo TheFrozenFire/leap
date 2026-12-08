@@ -1311,8 +1311,7 @@ impl Exprs {
     /// Fast path for `E::App(f, a)` interning: computes `hash_app` once in registers and checks an inline
     /// 2-way set-associative `[f, a, result, gen]` cache with zero `StoredNode` slab reads on hit.
     #[inline]
-    pub fn intern_app(&mut self, f: Expr, a: Expr) -> Expr {
-        crate::units::unit(crate::units::Path::Store);
+    fn intern_app_fast(&mut self, lv: &LevelStore, f: Expr, a: Expr) -> Expr {
         let h = hash_app(f.0, a.0);
         let slot = (h >> self.app_front_shift) as usize;
         let [w0, w1] = self.app_front[slot];
@@ -1323,7 +1322,7 @@ impl Exprs {
         if w1[3] == g && w1[0] == f.0 && w1[1] == a.0 {
             return Expr(w1[2]);
         }
-        let e = self.intern_app_slow(f, a, h);
+        let e = self.intern_slow(lv, Node { tag: T_APP, a: f.0, b: a.0, c: 0, d: 0 }, h);
         self.app_front_misses += 1;
         if self.app_front_misses > self.app_front.len() * 2 && self.app_front.len() < (1 << 15) {
             self.grow_app_front();
@@ -1333,47 +1332,6 @@ impl Exprs {
         b[1] = b[0];
         b[0] = [f.0, a.0, e.0, self.app_front_gen];
         e
-    }
-
-    #[inline(never)]
-    fn intern_app_slow(&mut self, f: Expr, a: Expr, h: u32) -> Expr {
-        if f.0 < self.base_len && a.0 < self.base_len
-            && let Some(e) = self.base_find_app(f.0, a.0, h)
-        {
-            return e;
-        }
-        let persist_start = self.persist_start();
-        let f_local = f.0 >= self.base_len && f.0 < persist_start;
-        let a_local = a.0 >= self.base_len && a.0 < persist_start;
-        if self.nodes.plen.get() > 0 && !f_local && !a_local && let Some(idx) = self.persisted_find_app_mut(h, f.0, a.0) {
-            self.note_persisted_use(idx as usize);
-            return Expr(persist_start + idx);
-        }
-        let slot = match self.local.find_app(h, f.0, a.0, self.nodes.local()) {
-            Ok(idx) => return Expr(self.base_len + idx),
-            Err(slot) => slot,
-        };
-        crate::units::unit(crate::units::Path::Store);
-        if self.closed_persisted {
-            let ck = self.base_len + self.checkpoint.0 as u32;
-            if (f.0 < ck || f.0 >= persist_start) && (a.0 < ck || a.0 >= persist_start) {
-                self.closed_made += 1;
-                let e = self.intern_persisted_app(f, a, h).expect("persistent expr segment full");
-                self.note_persisted_by_declaration(e);
-                return e;
-            }
-        }
-        let (x, y) = (self.properties(f), self.properties(a));
-        let properties = (x.lbr().max(y.lbr()).min(0xff_ffff) << 8) | (x.flags() | y.flags());
-        let (head, k) = self.app_head(f);
-        let packed = StoredNode { tag: T_APP as u16, a: f.0, b: a.0, c: head.0, d: k + 1 };
-        let idx = self.nodes.len() as u32;
-        self.nodes.push(packed);
-        self.properties.push(properties);
-        self.local_hashes.push(h);
-        debug_assert_eq!(self.nodes.local()[idx as usize].hash(), h, "a stored term's hash is its interned node's");
-        self.local.insert(slot, h, idx, self.local_hashes.iter().copied());
-        Expr(self.base_len + idx)
     }
 
     fn intern_persisted_app(&mut self, f: Expr, a: Expr, h: u32) -> Option<Expr> {
@@ -1411,15 +1369,15 @@ impl Exprs {
 
     #[inline(always)]
     pub fn intern(&mut self, lv: &LevelStore, n: Node) -> Expr {
+        crate::units::unit(crate::units::Path::Store);
         if n.tag == T_APP {
-            return self.intern_app(Expr(n.a), Expr(n.b));
+            return self.intern_app_fast(lv, Expr(n.a), Expr(n.b));
         }
         self.intern_regs(lv, u64::from(n.tag) | (u64::from(n.a) << 32), u64::from(n.b) | (u64::from(n.c) << 32), n.d)
     }
 
     #[inline]
     fn intern_regs(&mut self, lv: &LevelStore, tag_a: u64, b_c: u64, d: u32) -> Expr {
-        crate::units::unit(crate::units::Path::Store);
         let h = hash_packed(tag_a, b_c, d);
         let [fv, fg] = self.front[(h >> self.front_shift) as usize];
         // The front holds only the terms the declaration interned or made (it is emptied at each checkpoint and rewind,
@@ -1498,20 +1456,64 @@ impl Exprs {
 
     #[inline(never)]
     fn intern_slow(&mut self, lv: &LevelStore, n: Node, h: u32) -> Expr {
-        if self.may_be_base(&n)
-            && let Some(e) = self.base_find(&n, h)
-        {
-            return e;
-        }
-        if self.nodes.plen.get() > 0 && !self.has_local_child(&n) && let Some(idx) = self.persisted_find_mut(h, &n) {
-            self.note_persisted_use(idx as usize);
-            return Expr(self.persist_start() + idx);
-        }
-        let slot = match self.local.find(h, &n, self.nodes.local()) {
-            Ok(idx) => return Expr(self.base_len + idx),
-            Err(slot) => slot,
+        let slot = if n.tag == T_APP {
+            let (f, a) = (Expr(n.a), Expr(n.b));
+            if f.0 < self.base_len && a.0 < self.base_len
+                && let Some(e) = self.base_find_app(f.0, a.0, h)
+            {
+                return e;
+            }
+            let persist_start = self.persist_start();
+            let f_local = f.0 >= self.base_len && f.0 < persist_start;
+            let a_local = a.0 >= self.base_len && a.0 < persist_start;
+            if self.nodes.plen.get() > 0 && !f_local && !a_local && let Some(idx) = self.persisted_find_app_mut(h, f.0, a.0) {
+                self.note_persisted_use(idx as usize);
+                return Expr(persist_start + idx);
+            }
+            match self.local.find_app(h, f.0, a.0, self.nodes.local()) {
+                Ok(idx) => return Expr(self.base_len + idx),
+                Err(slot) => slot,
+            }
+        } else {
+            if self.may_be_base(&n)
+                && let Some(e) = self.base_find(&n, h)
+            {
+                return e;
+            }
+            if self.nodes.plen.get() > 0 && !self.has_local_child(&n) && let Some(idx) = self.persisted_find_mut(h, &n) {
+                self.note_persisted_use(idx as usize);
+                return Expr(self.persist_start() + idx);
+            }
+            match self.local.find(h, &n, self.nodes.local()) {
+                Ok(idx) => return Expr(self.base_len + idx),
+                Err(slot) => slot,
+            }
         };
         crate::units::unit(crate::units::Path::Store);
+        if n.tag == T_APP {
+            let (f, a) = (Expr(n.a), Expr(n.b));
+            if self.closed_persisted {
+                let persist_start = self.persist_start();
+                let ck = self.base_len + self.checkpoint.0 as u32;
+                if (f.0 < ck || f.0 >= persist_start) && (a.0 < ck || a.0 >= persist_start) {
+                    self.closed_made += 1;
+                    let e = self.intern_persisted_app(f, a, h).expect("persistent expr segment full");
+                    self.note_persisted_by_declaration(e);
+                    return e;
+                }
+            }
+            let (x, y) = (self.properties(f), self.properties(a));
+            let properties = (x.lbr().max(y.lbr()).min(0xff_ffff) << 8) | (x.flags() | y.flags());
+            let (head, k) = self.app_head(f);
+            let packed = StoredNode { tag: T_APP as u16, a: f.0, b: a.0, c: head.0, d: k + 1 };
+            let idx = self.nodes.len() as u32;
+            self.nodes.push(packed);
+            self.properties.push(properties);
+            self.local_hashes.push(h);
+            debug_assert_eq!(self.nodes.local()[idx as usize].hash(), h, "a stored term's hash is its interned node's");
+            self.local.insert(slot, h, idx, self.local_hashes.iter().copied());
+            return Expr(self.base_len + idx);
+        }
         if self.closed_persisted && self.is_closed(lv, &n) {
             self.closed_made += 1;
             let e = self.intern_persisted(lv, n).expect("persistent expr segment full");

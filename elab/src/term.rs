@@ -167,7 +167,7 @@ impl Store {
     }
     #[inline]
     pub fn app(&mut self, f: Expr, a: Expr) -> Expr {
-        self.ex.intern_app(f, a)
+        self.ex.intern(&self.lv, Node { tag: T_APP, a: f.0, b: a.0, c: 0, d: 0 })
     }
     pub fn apps(&mut self, mut f: Expr, args: &[Expr]) -> Expr {
         for &a in args {
@@ -488,7 +488,7 @@ impl Store {
             T_APP => {
                 let f = self.inst_go(Expr(node.a), off, subst, cache);
                 let a = self.inst_go(Expr(node.b), off, subst, cache);
-                return self.ex.intern_app(f, a);
+                return self.ex.intern(&self.lv, Node { tag: T_APP, a: f.0, b: a.0, c: 0, d: 0 });
             }
             T_LAM | T_PI => {
                 node.b = self.inst_go(Expr(node.b), off, subst, cache).0;
@@ -756,7 +756,7 @@ impl Store {
             e
         } else {
             if node.tag == T_APP {
-                self.ex.intern_app(Expr(updated.a), Expr(updated.b))
+                self.ex.intern(&self.lv, updated)
             } else {
                 self.ex.intern(&self.lv, updated)
             }
