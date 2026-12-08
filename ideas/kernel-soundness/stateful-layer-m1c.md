@@ -309,6 +309,16 @@ def OpenTermH.freeIn (x : Nat) : OpenTermH Hd → Bool
 /-- Structural tree equality up to semantic `ULevel.eval` equality (`T/Inductive/Syntax.lean:171-185`,
 needed because `subst_level` in `term.rs:478-482` / `verified_level_store.rs:86-115` simplifies
 `max`/`imax` when rebuilding levels). -/
+/-- Bound-variable closure at depth `d` on open trees: every `.bound i` under `d` enclosing
+binders satisfies `i < d`. The pieces of an opened telescope satisfy `ClosedAt 0`. -/
+def OpenTermH.ClosedAt : Nat → OpenTermH Hd → Prop
+  | d, .bound i => i < d
+  | _, .free _ | _, .sort _ | _, .const _ _ | _, .natLit _ | _, .strLit _ => True
+  | d, .app f a => f.ClosedAt d ∧ a.ClosedAt d
+  | d, .lam t b | d, .pi t b => t.ClosedAt d ∧ b.ClosedAt (d + 1)
+  | d, .letE t v b => t.ClosedAt d ∧ v.ClosedAt d ∧ b.ClosedAt (d + 1)
+  | d, .proj _ _ s => s.ClosedAt d
+
 inductive OpenTermH.LvlMapEq : OpenTermH Hd → OpenTermH Hd → Prop where
   | bound {i} : LvlMapEq (.bound i) (.bound i)
   | free {x} : LvlMapEq (.free x) (.free x)
@@ -627,8 +637,10 @@ def OpenedCtorT (unary binary : List Name) (root : OpenTerm) (P params : List Op
   params.map Prod.fst = P.map Prod.fst ∧
   root = OpenTermH.bindRaw false params (OpenTermH.bindRaw false fields ret) ∧
   unannotated.length = fields.length ∧
-  ∀ (g : Fin fields.length) (hu : g.val < unannotated.length),
-    UnannotatesT unary binary (fields[g]).2 unannotated[g.val]
+  (∀ (g : Fin fields.length) (hu : g.val < unannotated.length),
+    UnannotatesT unary binary (fields[g]).2 unannotated[g.val]) ∧
+  (P.map Prod.fst ++ fields.map Prod.fst).Nodup ∧
+  (∀ p ∈ params, p.2.ClosedAt 0) ∧ (∀ f ∈ fields, f.2.ClosedAt 0) ∧ ret.ClosedAt 0
 
 def FieldWalkAtT (rows₀ : List Row) (unary binary : List Name) (b : BlockDecl) (reg : Registry)
     (levels : List ULevel) (P : List OpenBinderT) (arity : Nat → Nat)
@@ -856,7 +868,14 @@ def BlockLayoutPos (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs :
     ∃ r ∈ rows₀, r.name = syn.registry[a].key.containerOcc ∧
       ∃ np ni cs rec refl nst all res idx,
         r.kind = .former np ni cs rec refl nst all res idx ∧
-        syn.arity (b.types.length + a.val) = ni) ∧
+        syn.arity (b.types.length + a.val) = ni ∧
+        ∃ (fDExpr rDExpr peeled copied : DExpr SessionHead),
+          OpenTerm.toClosedDExpr (syn.former (Fin.natAdd b.types.length a)) = some fDExpr ∧
+          OpenTerm.toClosedDExpr r.type.toOpen = some rDExpr ∧
+          DExpr.peelPis np rDExpr = some peeled ∧
+          DExpr.copyLevels r.params syn.registry[a].key.rawLevels peeled = some copied ∧
+          DExpr.peelPis b.params fDExpr =
+            some (DExpr.instTerms syn.registry[a].key.abstractedParams 0 copied)) ∧
   (∀ s c, syn.pubRoot s c = ((b.types[s]).ctors[c]).sig.type) ∧
   (∀ j c,
     (syn.registry = [] →
@@ -871,7 +890,10 @@ def BlockLayoutPos (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs :
     (syn.pubRoot s c).toOpen =
       OpenTermH.bindRaw false (syn.pubParams s c) (OpenTermH.bindRaw false (syn.pubFields s c) (syn.pubRet s c)) ∧
     ((b.types[s]).ctors[c]).fields = (syn.pubFields s c).length ∧
-    (syn.P.map Prod.fst ++ (syn.pubFields s c).map Prod.fst).Nodup) ∧
+    (syn.P.map Prod.fst ++ (syn.pubFields s c).map Prod.fst).Nodup ∧
+    (∀ p ∈ syn.pubParams s c, p.2.ClosedAt 0) ∧
+    (∀ f ∈ syn.pubFields s c, f.2.ClosedAt 0) ∧
+    (syn.pubRet s c).ClosedAt 0) ∧
   (∀ j c, OpenedCtorT syn.unaryGadgets syn.binaryGadgets (syn.expandedRoot j c)
     syn.P (syn.ctorParams j c) (syn.fields j c) (syn.unannotated j c) (syn.ret j c)) ∧
   (∀ j c g,
@@ -1291,16 +1313,35 @@ def GenCtorOfT (unary binary : List Name) (genP : List (OpenBinderH GenHead)) (r
 *The installed recursor rows.*
 
 ```lean
+/-- Every universe parameter occurring in `l` belongs to `ps`. -/
+def ULevel.ParamsIn (ps : List Name) : ULevel → Prop
+  | .zero => True
+  | .succ l => l.ParamsIn ps
+  | .max a b => a.ParamsIn ps ∧ b.ParamsIn ps
+  | .imax a b => a.ParamsIn ps ∧ b.ParamsIn ps
+  | .param n => n ∈ ps
+
+/-- Every universe parameter occurring anywhere in `t` belongs to `ps`. -/
+def Term.LevelsIn (ps : List Name) : Term → Prop
+  | .bound _ | .free _ | .natLit _ | .strLit _ => True
+  | .sort l => l.ParamsIn ps
+  | .const _ ls => ∀ l ∈ ls, l.ParamsIn ps
+  | .app f a => f.LevelsIn ps ∧ a.LevelsIn ps
+  | .lam t b | .pi t b => t.LevelsIn ps ∧ b.LevelsIn ps
+  | .letE t v b => t.LevelsIn ps ∧ v.LevelsIn ps ∧ b.LevelsIn ps
+  | .proj _ _ s => s.LevelsIn ps
+
 /-- The rows after the formers and the public constructors are the restored package, in order.
-Trees are compared up to the value of their levels, as in the δ-step of 1.2. -/
+Trees are compared up to the value of their levels, as in the δ-step of 1.2, so the installed tree's
+own levels are bounded separately: equal values do not bound the parameters a level mentions. -/
 def InstalledPackageT (rs : List Row) (p totalCtors : Nat) (G : GeneratedPackageT) : Prop :=
   rs.length = p + totalCtors + G.length ∧
   ∀ j : Fin G.length, ∃ r, rs[p + totalCtors + j.val]? = some r ∧
     r.name = G[j].name ∧ r.params = G[j].universes ∧ r.unsafeFlag = false ∧ r.partialFlag = false ∧
-    OpenTermH.LvlMapEq G[j].type.toOpen r.type.toOpen ∧
+    OpenTermH.LvlMapEq G[j].type.toOpen r.type.toOpen ∧ r.type.LevelsIn r.params ∧
     ∃ rules, r.kind = .recursor G[j].nparams G[j].nindices G[j].nmotives G[j].nminors rules G[j].k G[j].owner ∧
       List.Forall₂ (fun (ri gi : Rule) => ri.ctor = gi.ctor ∧ ri.nfields = gi.nfields ∧
-        OpenTermH.LvlMapEq gi.rhs.toOpen ri.rhs.toOpen) rules G[j].rules
+        OpenTermH.LvlMapEq gi.rhs.toOpen ri.rhs.toOpen ∧ ri.rhs.LevelsIn r.params) rules G[j].rules
 ```
 
 *The clause.* Write `p := b.types.length`, `r := syn.registry.length`, `k := memberCountT b syn.registry`, and for `j : Fin k`:
@@ -1975,6 +2016,19 @@ Each row is one item of `BlockEv`, with the stage of `check_block` that establis
 
 The last three rows are not in the signed plan. They are part of `BlockLayoutPos` and are used only by the support half (section 5 and 0.3).
 
+### 2.1 Layout clauses that describe what the kernel constructs
+
+`BlockRows` is a hypothesis of the model's step, so milestone 3 owes each of its clauses for every block the kernel accepts. Four clauses are not checks the kernel makes on its input but properties of terms it builds or of the witness `syn`; the table gives the code that makes each hold and what milestone 3 proves from it. Lean lines are at `origin/model-m1c` `d219be0e14`; Rust lines are at `origin/main` `7b5730d1d2`, *read* unless marked.
+
+| Clause | Lean | Kernel code | What milestone 3 proves |
+|---|---|---|---|
+| The auxiliary former is the container member's type, at the occurrence's levels and parameters, bound over the block's parameters | `BlockLayoutPos`, `Layout.lean:384-395` | `Nested::add_auxiliary` (`inductive.rs:3146`): `copy_levels` of the member's type (`:42`, refusing a level count that differs at `:73`), `instantiate_params`, which strips a syntactic `Pi` per parameter and refuses anything else (`:2993-3001`), then `bind` over the block's parameters (`:2978`); the index count is the member's | the term `add_auxiliary` returns reads as `syn.former (Fin.natAdd b.types.length a)`, and the three `DExpr` operations describe those three calls |
+| The ids of an opened constructor's parameters and fields are distinct | `OpenedCtorT`, `Layout.lean:184` | `Checker::local` (`check.rs:248-249`) takes the index `Engine::push_local` returns, the length of the local context before the push (`nbe.rs:1584-1589`) | the ids the kernel opens one constructor with are pairwise distinct |
+| Opened domains and return terms have no loose bound variable | `OpenedCtorT`, `Layout.lean:185`; the public constructors, `:411-413` | a bound variable beyond the environment is refused when it is reached (`View::lookup`, `nbe.rs:1108-1113`), and every constructor type is inferred (*inferred* from the constructor phase, IT 6.4, not from one check); opening puts a local for each bound variable | an accepted constructor type is closed, and so is each piece of its opening. The clause is needed in the layout because `root = bindRaw params (bindRaw fields ret)` alone also holds of pieces that refer to each other by raw bound variables |
+| An installed recursor's type and rule right-hand sides mention only the row's universe parameters | `InstalledPackageT`, `Generate.lean:313, 317` | `verify_rec` (`inductive.rs:2160`): when the supplied parameter names differ from the generated ones, `params_within` on the type and every rule (`:2181-2186`); when they are the same, `instantiate_levels` returns its argument for the identity substitution (`term.rs:376-380`) and `same_term` (`:299`) compares sorts and constants by level handle, so the supplied tree is the generated one. The typed entry installs the generated rows | `LevelsIn` of the installed rows, in the first case from the check, in the other two from the generated package, whose levels are the block's and the eliminator's (a lemma about `GenerateViewsT` and `RestoreViewsT`, on the theory side) |
+
+`blockLayoutPos_hosts` carries the first clause to a host: it is a strictly positive lookup in `rows₀`, and the `DExpr` operations commute with the renaming.
+
 ## 3. Well-formedness
 
 ### 3.1 The proof
@@ -2085,16 +2139,19 @@ The minimum over entries is what makes both N7a and N7b indifferent to a state h
 
 ## 6. Size
 
-| Part | Lines | Basis |
-|---|---|---|
-| `axInst_sound`, its commutation lemmas and four instances | 2,500–4,000 | the transcribed proof `famAxTarget_to_noRec` and its commutation lemmas are about 1,900 lines of `FamAxBridge.lean` (*signed*: LF:360-2283) |
-| Collapse, the block, `InductiveBlockWF`, S1 to S3 | 1,500–3,000 | IT 4, 5, 7; `inductiveBlockWF_of_famAx` and its strengthening companions are about 450 lines for a weaker statement (`L/Check/InductiveSoundness.lean:488-942`, *signed*) |
-| Submitted and generated correspondences on `Reads` | 1,500–3,000 | IT 8, 9; statements exist; G4's two lemmas are quarry in `InductiveBridge.lean` |
-| Rows denote, P1 | 500–1,000 | IT 11 |
-| Support, flat | 150–300 | section 4 |
-| Support, nested, N1 to N5 | 1,000–2,500 | section 5; the layered bridge is 720 lines with the certificates as hypotheses |
-| Zero graph | 300–800 | N6 |
-| `Metalean` `NestedCtorValid`/`StateEqNoRec` relaxation | 1,000–2,000 | §0.4 (`NestedSupported.lean`: `StateEqNoRec` + `of_eq`/`symm`/`trans`/`fam`, `defeqNoRec_subst_congr`, `typeEqNoRec_subst_congr`, moved `levelRel_of_eval_eq`/`levelOk_of_eval_eq`/`nestedSupported₀_of_positive_states`; `NestedInductive.lean`: 4 rewrite sites + `mem_pi_of_proj_eq_reachable` + `hrecReachIff`; `NestedZero.lean`: 14 rewrite sites + `hSk ▸`/`haux ▸` data transports + `InstOf_eq_of_stateEqNoRec`; `NestedModel.lean`: 1 `haux ▸`; delete unreachable value-kernel `verifyZeroRanks_sound` upward + part 3 of `NestedSetSupported.lean`; update `ConcreteWitnesses.lean` `Tree` proof body) |
-| Rank at level zero | 700–1,500 | N7a (`Mask` + `group_order` for ordinary containers: 300–600); N7b + N8 (confined R1–R4 check for nested containers: 400–900) |
+Lines of Lean per part. "Planned" is the estimate made before the part was written; "Written" is *measured* on `origin/model-m1c` at `d219be0e14` (`theory/Model/Inductive/`, 51,914 lines in 20 files, no `sorry`). The basis column says what the estimate rested on, because that decided how good it was.
 
-The total is 9,200 to 18,100 lines (including the 1,000–2,000-line `Metalean` relaxation of 0.4), against the plan's original 6,000 to 12,000. The difference is the support half (not counted separately in the original plan) plus the `Node::Proj` `Metalean` relaxation.
+| Part | Planned | Written | Basis of the estimate |
+|---|---|---|---|
+| `axInst_sound`, its commutation lemmas and four instances | 2,500–4,000 | 2,136 (`AxInst`) | an existing proof: `famAxTarget_to_noRec` and its commutation lemmas, about 1,900 lines of `FamAxBridge.lean` |
+| Collapse, the block, `InductiveBlockWF`, S1 to S3 | 1,500–3,000 | 3,952 (`Collapse` 1,685, `Block` 982, `BlockWF` 1,285) | an existing proof of a weaker statement: `inductiveBlockWF_of_famAx`, about 450 lines |
+| The interface of section 1 as definitions | not counted | 3,343 (`Syntax` 646, `Layout` 473, `Generate` 373, `StageMaps` 1,237, `Evidence` 614) | none |
+| Submitted and generated correspondences on `Reads` (IT 8, 9) | 1,500–3,000 | 42,240 (`FieldExchange` 2,232, `PrimaryExchange` 4,032, `PropProjNew` 8,837, `ReadsTheory` 2,975, `ReplaceTheory` 4,057, `RecSpec` 2,700, `RecRows` 3,286, `RecGen` 6,991, `RecBuild` 4,493, `RecPrefix` 2,637), with the final assembly of the recursor rows still to write | statements only |
+| Support, flat | 150–300 | 243 (`FlatSupport`) | section 4, a short direct proof |
+| Rows denote, P1, `block_wf`, `blockLayoutPos_hosts` | 500–1,000 | none | IT 11; statements fixed by what is written |
+| Support, nested, N1 to N5 | 1,000–2,500 | none | statements only: the layered bridge is 720 lines *with the certificates as hypotheses*, and the certificates are what N1 to N5 prove |
+| Zero graph, N6 | 300–800 | none | statements only |
+| `Metalean` `NestedCtorValid`/`StateEqNoRec` relaxation | 1,000–2,000 | none (`metalean/` is unchanged on the branch) | the edit list of §0.4 against existing proofs |
+| Rank at level zero, N7a, N7b, N8 | 700–1,500 (N7a 300–600; N7b and N8 400–900) | none | N7a: an existing check and `Mask`; N7b and N8: statements only, for a check with no earlier proof |
+
+What the written parts show: an estimate that rested on an existing proof came out between 0.5 and 1.3 times its range; the one that rested on statements came out at 14 to 28 times. The planned total of 9,200 to 18,100 lines is therefore not an estimate of the whole. The parts still to write that rest on statements only (N1 to N6, N7b, N8) keep their planned figures as lower bounds until section 5 gives each as an exact Lean statement with its hypotheses checked against `BlockEv`, `BlockLayoutPos` and `NestedSupported₀`; their sizes are then estimated per statement, with the basis named.
