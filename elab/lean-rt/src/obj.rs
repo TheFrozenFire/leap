@@ -1127,7 +1127,7 @@ impl<T> PublishedObj<T> {
     /// host payloads and closures must be meaningful on the receiver and safe to drop
     /// there. A pending task's result can be awaited by another runtime.
     pub unsafe fn new(object: Obj<T>) -> Self {
-        mark_mt(object.borrow().raw());
+        object.mark_mt();
         Self(object)
     }
 
@@ -3530,16 +3530,16 @@ impl ExternalEntry {
     pub fn retire_if_used(mut self, kind: usize) -> Option<Self> {
         if self.is_unused() {
             for f in self.fields {
-                if !f.is_null() { dec(f); }
+                if !f.is_null() { drop(Obj(f, std::marker::PhantomData)); }
             }
             if let Some(prior) = self.prior.take() {
                 for f in *prior {
-                    if !f.is_null() { dec(f); }
+                    if !f.is_null() { drop(Obj(f, std::marker::PhantomData)); }
                 }
             }
             let o = self.ptr();
             std::mem::forget(self);
-            dec(o);
+            drop(Obj(o, std::marker::PhantomData));
             return None;
         }
         self.retire(kind);
@@ -3564,18 +3564,18 @@ impl Drop for ExternalEntry {
         if self.is_unused() {
             // Sole reference: no other thread or Lean code holds `self.ptr()`, and freeing it does not read fields.
             for f in self.fields {
-                if !f.is_null() { dec(f); }
+                if !f.is_null() { drop(Obj(f, std::marker::PhantomData)); }
             }
             if let Some(prior) = self.prior.take() {
                 for f in *prior {
-                    if !f.is_null() { dec(f); }
+                    if !f.is_null() { drop(Obj(f, std::marker::PhantomData)); }
                 }
             }
         } else {
             self.uncarry();
         }
         // Otherwise the fields stay: borrows of them may last as long as the object, which others hold.
-        dec(self.ptr());
+        drop(Obj(self.ptr(), std::marker::PhantomData));
     }
 }
 
@@ -3596,7 +3596,7 @@ impl<'a> Ref<'a> {
         if !matches!(self.object_kind(), ObjKind::Ref | ObjKind::Thunk) || self.ref_count() <= 0 { return None; }
         // SAFETY: an unshared cell's two slots, read on its thread.
         let parts = unsafe { [*cell_val(self.0), *cell_fun(self.0)] };
-        let [v, f] = parts.map(|p| (!p.is_null()).then(|| { inc(p); Obj(p, std::marker::PhantomData) }));
+        let [v, f] = parts.map(|p| (!p.is_null()).then(|| Ref(p, std::marker::PhantomData).to_owned()));
         Some((v, f))
     }
     /// Let the unshared cell escape its context ([`ESCAPED_CONTEXT`]), its value and function `value` and `fun` from
@@ -3609,7 +3609,7 @@ impl<'a> Ref<'a> {
             set_cell_context(self.0, ESCAPED_CONTEXT);
             for (slot, new) in [cell_val(self.0), cell_fun(self.0)].into_iter().zip([value, fun]) {
                 let old = std::mem::replace(&mut *slot, new.map_or(std::ptr::null_mut(), Obj::into_raw));
-                if !old.is_null() { dec(old); }
+                if !old.is_null() { drop(Obj(old, std::marker::PhantomData)); }
             }
         }
     }
@@ -3659,7 +3659,7 @@ impl<'a> Ref<'a> {
             let p = cell_val(self.0);
             let old = *p;
             *p = value.into_raw();
-            if !old.is_null() { dec(old); }
+            if !old.is_null() { drop(Obj(old, std::marker::PhantomData)); }
         }
     }
     /// Replace a full local `REF` cell's value, returning the previous reference.
@@ -3713,7 +3713,7 @@ impl<'a> Ref<'a> {
     pub fn thunk_value_owned(self) -> Option<Obj> {
         assert!(matches!(self.object_kind(), ObjKind::Thunk), "a thunk");
         let v = unsafe { thunk_value(self.0) };
-        (!v.is_null()).then(|| { inc(v); Obj(v, std::marker::PhantomData) })
+        (!v.is_null()).then(|| Ref(v, std::marker::PhantomData).to_owned())
     }
     /// Take the closure out of an unforced local thunk, leaving its closure slot as `Unit`.
     #[inline(always)]
@@ -3744,18 +3744,17 @@ impl<'a> Ref<'a> {
     /// Publish a shared thunk's evaluated value and return an owned reference to it.
     pub fn thunk_publish_shared_value(self, value: Obj) -> Obj {
         assert!(matches!(self.object_kind(), ObjKind::Thunk), "a thunk");
-        let v = value.into_raw();
-        mark_mt(v);
-        inc(v);
-        unsafe { published_cell_value(self.0).store(v, Ordering::Release); }
-        Obj(v, std::marker::PhantomData)
+        value.mark_mt();
+        let copy = value.clone();
+        unsafe { published_cell_value(self.0).store(value.into_raw(), Ordering::Release); }
+        copy
     }
     /// The task a promise resolves, owned, when it has one.
     pub fn promise_task(self) -> Option<Obj> {
         assert!(matches!(self.object_kind(), ObjKind::Promise), "a promise");
         // SAFETY: a promise's task slot.
         let t = unsafe { *cell_val(self.0) };
-        (!t.is_null()).then(|| { inc(t); Obj(t, std::marker::PhantomData) })
+        (!t.is_null()).then(|| Ref(t, std::marker::PhantomData).to_owned())
     }
     /// The task a promise resolves, borrowed for as long as the promise lives.
     #[inline(always)]
@@ -3787,7 +3786,7 @@ impl<'a> Ref<'a> {
         assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
         // SAFETY: a task's result slot, read atomically; a completed task keeps its result until it is converted.
         let r = unsafe { task_result(self.0) };
-        (!r.is_null()).then(|| { inc(r); Obj(r, std::marker::PhantomData) })
+        (!r.is_null()).then(|| Ref(r, std::marker::PhantomData).to_owned())
     }
     /// Whether this task's action slot holds a scalar (including `Unit` or a failure marker).
     #[inline(always)]
@@ -3800,8 +3799,7 @@ impl<'a> Ref<'a> {
     pub fn task_action_owned(self) -> Obj {
         assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
         let a = unsafe { AtomicPtr::from_ptr(cell_fun(self.0)).load(Ordering::Acquire) };
-        inc(a);
-        Obj(a, std::marker::PhantomData)
+        Ref(a, std::marker::PhantomData).to_owned()
     }
     /// Atomically replace this task's action with `action`, returning the previous one.
     pub fn task_replace_action(self, action: Obj) -> Obj {
@@ -3824,7 +3822,7 @@ impl<'a> Ref<'a> {
         match res {
             Ok(_) => TaskLocalPublish::Published,
             Err(current) if current == OBSERVED_PENDING_TASK => TaskLocalPublish::Observed(Obj(v, std::marker::PhantomData)),
-            Err(_) => { dec(v); TaskLocalPublish::AlreadyResolved }
+            Err(_) => { drop(Obj(v, std::marker::PhantomData)); TaskLocalPublish::AlreadyResolved }
         }
     }
     /// Resolve a promise's result once; return whether a foreign scheduler must be woken, or `None` if resolved.
@@ -3841,7 +3839,7 @@ impl<'a> Ref<'a> {
                 }
             }
         };
-        if published.is_none() { dec(v); }
+        if published.is_none() { drop(Obj(v, std::marker::PhantomData)); }
         published
     }
     /// Mark a local task's result as converted to a lasting host value.
@@ -3875,7 +3873,7 @@ impl<'a> Ref<'a> {
             assert!(slot.compare_exchange(old, v, Ordering::AcqRel, Ordering::Acquire).is_ok(), "an unpublished task has one writer");
             let flags = CONVERTED_TASK_RESULT | if stable { STABLE_TASK_RESULT } else { 0 };
             task_context(self.0).unwrap().fetch_or(flags, Ordering::Release);
-            dec(old);
+            drop(Obj(old, std::marker::PhantomData));
         }
     }
 }
@@ -4008,7 +4006,7 @@ impl Ref<'_> {
         // SAFETY: an unshared cell's value slot, written on its thread.
         unsafe {
             let old = std::mem::replace(&mut *cell_val(self.0), value.into_raw());
-            if !old.is_null() { dec(old); }
+            if !old.is_null() { drop(Obj(old, std::marker::PhantomData)); }
         }
     }
     /// A cell's context (`set_cell_context`).

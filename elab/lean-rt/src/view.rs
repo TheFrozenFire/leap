@@ -504,7 +504,7 @@ impl<'a, E, S, T> Ref<'a, crate::views::EstOut<E, S, T>> {
     /// The exception of an `error` result.
     #[inline(always)]
     pub fn error(self) -> Option<Ref<'a>> {
-        if self.tag() == 1 { Some(unsafe { self.obj_field(1, 1, 0) }) } else { None }
+        if self.tag() == 1 { Some(self.erase().field(0)) } else { None }
     }
 }
 

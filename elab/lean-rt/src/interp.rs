@@ -2084,18 +2084,15 @@ impl<H: Host> Rt<H> {
         let mut shared = false;
         if ret_obj && v != 0 && v & 1 == 0 {
             // SAFETY: the constant's non-scalar object value, owned until marked persistent below.
-            let r = unsafe { Ref::from_word(v) };
-            if self.host.can_hold_local_handles() && !r.is_persistent() {
-                let old = unsafe { Obj::from_word(v) };
-                let lasting = H::retain_cell_value(self, old.borrow(), bx(0) as usize);
-                drop(old);
-                v = lasting?.into_raw() as u64;
-            }
-            if v != 0 && v & 1 == 0 {
-                let r = unsafe { Ref::from_word(v) };
-                r.mark_persistent();
-                shared = r.is_mt();
-            }
+            let obj = unsafe { Obj::from_word(v) };
+            let obj = if self.host.can_hold_local_handles() && !obj.borrow().is_persistent() {
+                H::retain_cell_value(self, obj.borrow(), bx(0) as usize)?
+            } else {
+                obj
+            };
+            obj.mark_persistent();
+            shared = obj.borrow().is_mt();
+            v = obj.into_raw() as u64;
         }
         self.entry[f as usize] = if shared { Entry::ConstShared(v) } else { Entry::Const(v) };
         self.learn_constant(f);
@@ -2158,26 +2155,18 @@ impl<H: Host> Rt<H> {
 
     #[inline(always)]
     fn expr_tag(&mut self, e: Ref<'_>) -> R<usize> {
-        let o: O = std::ptr::with_exposed_provenance_mut(e.addr());
-        // SAFETY: `e` is a heap `Expr` object or external expression handle.
-        let t = unsafe { tag(o) };
+        let t = e.tag();
         if t == EXTERNAL { H::ext_tag(self, e) } else { Ok(t as usize) }
     }
 
     #[inline(always)]
     fn expr_field<'a>(&mut self, e: Ref<'a>, i: usize) -> R<Ref<'a>> {
-        let o: O = std::ptr::with_exposed_provenance_mut(e.addr());
-        // SAFETY: `e` is a heap `Expr` constructor with object field `i`, or an external handle.
-        unsafe {
-            if tag(o) == EXTERNAL { H::ext_proj(self, e, i) } else { Ok(Ref::from_word(*ctor_objs(o).add(i) as u64)) }
-        }
+        if e.is_external() { H::ext_proj(self, e, i) } else { Ok(e.field(i)) }
     }
 
     fn expr_app_fn(&mut self, mut e: Ref<'_>, mdata: bool) -> R<Obj> {
         loop {
-            let o: O = std::ptr::with_exposed_provenance_mut(e.addr());
-            // SAFETY: `e` is a heap `Expr` object or external handle.
-            let t = unsafe { tag(o) };
+            let t = e.tag();
             if t == EXTERNAL { return H::ext_expr_app_fn(self, e, mdata); }
             match t {
                 5 => e = self.expr_field(e, 0)?,
@@ -2196,9 +2185,7 @@ impl<H: Host> Rt<H> {
     fn expr_app_num_args(&mut self, mut e: Ref<'_>, mdata: bool) -> R<usize> {
         let mut n = 0;
         loop {
-            let o: O = std::ptr::with_exposed_provenance_mut(e.addr());
-            // SAFETY: `e` is a heap `Expr` object or external handle.
-            let t = unsafe { tag(o) };
+            let t = e.tag();
             if t == EXTERNAL { return Ok(n + H::ext_expr_app_num_args(self, e, mdata)?); }
             match t {
                 5 => { e = self.expr_field(e, 0)?; n += 1; }
@@ -2209,11 +2196,7 @@ impl<H: Host> Rt<H> {
     }
 
     fn expr_data(&mut self, e: Ref<'_>) -> R<u64> {
-        let o: O = std::ptr::with_exposed_provenance_mut(e.addr());
-        // SAFETY: `e` is an `Expr` constructor whose scalar area starts with its 8-byte data, or an external handle.
-        unsafe {
-            if tag(o) == EXTERNAL { H::ext_sproj(self, e, 0, 0) } else { Ok(*(ctor_scalar(o, ctor_num_objs(o), 0) as *const u64)) }
-        }
+        if e.is_external() { H::ext_sproj(self, e, 0, 0) } else { Ok(e.scalar_field::<u64>(e.num_objs(), 0)) }
     }
 
     fn expr_flags(&mut self, e: Ref<'_>) -> R<u64> {
@@ -2230,14 +2213,9 @@ impl<H: Host> Rt<H> {
 
     pub fn expr_app_object(&mut self, f: Obj, a: Obj) -> R<Obj> {
         let data = expr_app_data(self.expr_data(f.borrow())?, self.expr_data(a.borrow())?);
-        // SAFETY: fresh `Expr.app` constructor (tag 5, 2 object fields, 8 scalar bytes) taking over `f` and `a`.
-        unsafe {
-            let r = alloc_ctor(5, 2, 8);
-            ctor_set(r, 0, f.into_raw());
-            ctor_set(r, 1, a.into_raw());
-            *(ctor_scalar(r, 2, 0) as *mut u64) = data;
-            Ok(Obj::from_word(r as u64))
-        }
+        let mut r = Obj::ctor(5, [f, a], 8);
+        r.set_scalar_field(2, 0, data);
+        Ok(r)
     }
 
     /// Lean's `consumeMData.consumeTypeAnnotations`, repeated until the expression is unchanged.
@@ -2250,12 +2228,9 @@ impl<H: Host> Rt<H> {
                     let f = self.expr_field(e, 0)?;
                     let (head, n) = if self.expr_tag(f)? == 5 { (self.expr_field(f, 0)?, 2) } else { (f, 1) };
                     if self.expr_tag(head)? != 4 { break; }
-                    let name: O = std::ptr::with_exposed_provenance_mut(self.expr_field(head, 0)?.addr());
-                    // SAFETY: `Expr.const`'s field 0 is a `Name` (`Name.str` has prefix at 0 and string at 1).
-                    let s = unsafe {
-                        if is_scalar(name) || tag(name) != 1 || *ctor_objs(name) != bx(0) { break; }
-                        str_bytes(*ctor_objs(name).add(1))
-                    };
+                    let name = self.expr_field(head, 0)?;
+                    if name.is_scalar() || name.tag() != 1 || !name.field(0).is_scalar() || name.field(0).unbox() != 0 { break; }
+                    let s = name.field(1).bytes();
                     if n == 1 && matches!(s, b"outParam" | b"semiOutParam") {
                         e = self.expr_field(e, 1)?;
                     } else if n == 2 && matches!(s, b"optParam" | b"autoParam") {
@@ -2266,6 +2241,36 @@ impl<H: Host> Rt<H> {
             }
         }
         Ok(e)
+    }
+
+    #[inline(always)]
+    unsafe fn proj_obj(&mut self, o: O, i: u32) -> R<O> {
+        unsafe {
+            if tag(o) == EXTERNAL {
+                Ok(std::ptr::with_exposed_provenance_mut(H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr()))
+            } else {
+                Ok(*ctor_objs(o).add(i as usize))
+            }
+        }
+    }
+
+    #[cfg(not(feature = "rc-check"))]
+    #[inline(always)]
+    unsafe fn eval_bi2(&mut self, bi: Bi, a: [u64; 2]) -> R<Option<u64>> {
+        unsafe {
+            Ok(match bi {
+                Bi::ExprApp => Some(self.expr_app(Obj::from_word(a[0]), Obj::from_word(a[1]))?.into_raw() as u64),
+                Bi::ExprCleanup => Some(self.cleanup_annotations(Obj::from_word(a[0]))?.into_raw() as u64),
+                Bi::ExprHash => Some(self.expr_data(Ref::from_word(a[0]))? as u32 as u64),
+                Bi::ExprHas { shift, width } => Some(u64::from((self.expr_flags(Ref::from_word(a[0]))? >> shift) & ((1u64 << width) - 1) != 0)),
+                Bi::ExprIs(tag) => Some(u64::from(self.expr_tag(Ref::from_word(a[0]))? == tag as usize)),
+                Bi::ExprIsAtomic => Some(u64::from(matches!(self.expr_tag(Ref::from_word(a[0]))?, 0..=4 | 9))),
+                Bi::ExprIsAppOf => Some(u64::from(self.expr_is_app_of(Ref::from_word(a[0]), Ref::from_word(a[1]).cast())?)),
+                Bi::ExprAppFn { mdata } => Some(self.expr_app_fn(Ref::from_word(a[0]), mdata)?.into_raw() as u64),
+                Bi::ExprAppNumArgs { mdata } => Some(bx(self.expr_app_num_args(Ref::from_word(a[0]), mdata)?) as u64),
+                _ => eval_bi(bi, a),
+            })
+        }
     }
 
     fn cleanup_annotations(&mut self, root: Obj) -> R<Obj> {
@@ -2466,16 +2471,13 @@ impl<H: Host> Rt<H> {
                     wr!(x, value);
                 }
                 Op::Proj { x, i, y } => {
-                    let o = rd!(y);
-                    let v = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr() as u64 } else { *ctor_objs(o).add(i as usize) as u64 } };
+                    let v = unsafe { self.proj_obj(rd!(y), i)? } as u64;
                     wr!(x, v);
                 }
                 Op::ProjPair { first: [x, i, y], second: [next, j, z] } => {
-                    let o = rd!(y);
-                    let value = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr() as u64 } else { *ctor_objs(o).add(i as usize) as u64 } };
+                    let value = unsafe { self.proj_obj(rd!(y), i)? } as u64;
                     wr!(x, value);
-                    let o = rd!(z);
-                    let value = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, Ref::from_word(o as u64), j as usize)?.addr() as u64 } else { *ctor_objs(o).add(j as usize) as u64 } };
+                    let value = unsafe { self.proj_obj(rd!(z), j)? } as u64;
                     wr!(next, value);
                 }
                 Op::Inc { x, n } => inc_n(rd!(x), n),
@@ -2491,24 +2493,32 @@ impl<H: Host> Rt<H> {
                     }
                 }
                 Op::ProjInc { x, i, y, n } => {
-                    let o = rd!(y);
-                    let v = unsafe { if tag(o) == EXTERNAL { std::ptr::with_exposed_provenance_mut(H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr()) } else { *ctor_objs(o).add(i as usize) } };
+                    let v = unsafe { self.proj_obj(rd!(y), i)? };
                     inc_n(v, n);
                     wr!(x, v as u64);
                 }
                 Op::TakeProj { x, i, y, n } => {
                     let o = rd!(y);
-                    let (external, v) = unsafe {
+                    let v = unsafe {
                         let external = tag(o) == EXTERNAL;
-                        let v = if external { std::ptr::with_exposed_provenance_mut(H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr()) } else { *ctor_objs(o).add(i as usize) };
-                        (external, v)
+                        let v = if external {
+                            std::ptr::with_exposed_provenance_mut(H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr())
+                        } else {
+                            let v = *ctor_objs(o).add(i as usize);
+                            if is_exclusive(o) {
+                                ctor_set(o, i as usize, bx(0));
+                                inc_n(v, n - 1);
+                                drop(Obj::from_word(o as u64));
+                                wr!(x, v as u64);
+                                continue;
+                            }
+                            v
+                        };
+                        inc_n(v, n);
+                        drop(Obj::from_word(o as u64));
+                        v
                     };
-                    if !external && unsafe { is_exclusive(o) } {
-                        unsafe { ctor_set(o, i as usize, bx(0)); }
-                        inc_n(v, n - 1);
-                    } else { inc_n(v, n); }
                     wr!(x, v as u64);
-                    drop(unsafe { Obj::from_word(o as u64) });
                 }
                 Op::Case { y, t, len } => {
                     let v = unsafe { *fp.add(y as usize) };
@@ -2625,18 +2635,7 @@ impl<H: Host> Rt<H> {
                     #[cfg(feature = "rc-check")]
                     let _ = bi;
                     #[cfg(not(feature = "rc-check"))]
-                    if inline && let Some(r) = match bi {
-                        Bi::ExprApp => Some(self.expr_app(unsafe { Obj::from_word(val(fp, y)) }, unsafe { Obj::from_word(val(fp, z)) })?.into_raw() as u64),
-                        Bi::ExprCleanup => Some(self.cleanup_annotations(unsafe { Obj::from_word(val(fp, y)) })?.into_raw() as u64),
-                        Bi::ExprHash => Some(self.expr_data(unsafe { Ref::from_word(val(fp, y)) })? as u32 as u64),
-                        Bi::ExprHas { shift, width } => Some(u64::from((self.expr_flags(unsafe { Ref::from_word(val(fp, y)) })? >> shift) & ((1u64 << width) - 1) != 0)),
-                        Bi::ExprIs(tag) => Some(u64::from(self.expr_tag(unsafe { Ref::from_word(val(fp, y)) })? == tag as usize)),
-                        Bi::ExprIsAtomic => Some(u64::from(matches!(self.expr_tag(unsafe { Ref::from_word(val(fp, y)) })?, 0..=4 | 9))),
-                        Bi::ExprIsAppOf => Some(u64::from(self.expr_is_app_of(unsafe { Ref::from_word(val(fp, y)) }, unsafe { Ref::from_word(val(fp, z)).cast() })?)),
-                        Bi::ExprAppFn { mdata } => Some(self.expr_app_fn(unsafe { Ref::from_word(val(fp, y)) }, mdata)?.into_raw() as u64),
-                        Bi::ExprAppNumArgs { mdata } => Some(bx(self.expr_app_num_args(unsafe { Ref::from_word(val(fp, y)) }, mdata)?) as u64),
-                        _ => eval_bi(bi, unsafe { [val(fp, y), val(fp, z)] }),
-                    } {
+                    if inline && let Some(r) = unsafe { self.eval_bi2(bi, [val(fp, y), val(fp, z)])? } {
                         wr!(x, r);
                         continue;
                     }
@@ -2645,17 +2644,10 @@ impl<H: Host> Rt<H> {
                     wr!(x, v);
                 }
                 Op::BiCase { x, bi, y, z, f: g, t } => {
-                    let mut value = None;
                     #[cfg(not(feature = "rc-check"))]
-                    if inline {
-                        value = match bi {
-                            Bi::ExprHas { shift, width } => Some(u64::from((self.expr_flags(unsafe { Ref::from_word(val(fp, y)) })? >> shift) & ((1u64 << width) - 1) != 0)),
-                            Bi::ExprIs(tag) => Some(u64::from(self.expr_tag(unsafe { Ref::from_word(val(fp, y)) })? == tag as usize)),
-                            Bi::ExprIsAtomic => Some(u64::from(matches!(self.expr_tag(unsafe { Ref::from_word(val(fp, y)) })?, 0..=4 | 9))),
-                            Bi::ExprIsAppOf => Some(u64::from(self.expr_is_app_of(unsafe { Ref::from_word(val(fp, y)) }, unsafe { Ref::from_word(val(fp, z)).cast() })?)),
-                            _ => eval_bi(bi, unsafe { [val(fp, y), val(fp, z)] }),
-                        };
-                    }
+                    let value = if inline { unsafe { self.eval_bi2(bi, [val(fp, y), val(fp, z)])? } } else { None };
+                    #[cfg(feature = "rc-check")]
+                    let value = None;
                     let value = match value {
                         Some(value) => value,
                         None => {
@@ -2848,42 +2840,25 @@ impl<H: Host> Rt<H> {
 }
 
 pub fn box_scalar(ty: &Ty, v: u64) -> O {
-    unsafe {
-        match ty {
-            Ty::U8 | Ty::U16 | Ty::U32 => bx(v as usize),
-            Ty::U64 | Ty::USize | Ty::Float => {
-                let o = alloc_ctor(0, 0, 8);
-                *(ctor_scalar(o, 0, 0) as *mut u64) = v;
-                o
-            }
-            Ty::Float32 => {
-                let o = alloc_ctor(0, 0, 4);
-                *(ctor_scalar(o, 0, 0) as *mut u32) = v as u32;
-                o
-            }
-            _ => std::ptr::with_exposed_provenance_mut(v as usize),
-        }
-    }
+    box_sc(sc(ty), v)
 }
 
 /// `box` of a scalar of width `sc`.
 #[inline(always)]
 pub fn box_sc(sc: Sc, v: u64) -> O {
-    unsafe {
-        match sc {
-            Sc::U8 | Sc::U16 | Sc::U32 => bx(v as usize),
-            Sc::U64 | Sc::USize | Sc::Float => {
-                let o = alloc_ctor(0, 0, 8);
-                *(ctor_scalar(o, 0, 0) as *mut u64) = v;
-                o
-            }
-            Sc::Float32 => {
-                let o = alloc_ctor(0, 0, 4);
-                *(ctor_scalar(o, 0, 0) as *mut u32) = v as u32;
-                o
-            }
-            Sc::Obj => std::ptr::with_exposed_provenance_mut(v as usize),
+    match sc {
+        Sc::U8 | Sc::U16 | Sc::U32 => bx(v as usize),
+        Sc::U64 | Sc::USize | Sc::Float => {
+            let mut o = Obj::ctor::<0>(0, [], 8);
+            o.set_scalar_field(0, 0, v);
+            o.into_raw()
         }
+        Sc::Float32 => {
+            let mut o = Obj::ctor::<0>(0, [], 4);
+            o.set_scalar_field(0, 0, v as u32);
+            o.into_raw()
+        }
+        Sc::Obj => std::ptr::with_exposed_provenance_mut(v as usize),
     }
 }
 
@@ -3130,13 +3105,11 @@ mod tests {
         let worker = std::thread::spawn(move || {
             started.send(()).unwrap();
             let input = release.recv().unwrap().into_obj();
-            // SAFETY: the new constructor contains only ordinary Lean objects.
-            sender.finish(unsafe { PublishedObj::new(Obj::ctor(0, [input, Obj::scalar(41)], 0)) });
+            sender.finish(PublishedObj::pure(Obj::ctor(0, [input, Obj::scalar(41)], 0)).unwrap());
         });
         running.recv_timeout(Duration::from_secs(2)).unwrap();
         let text = Obj::string("worker input");
-        // SAFETY: an ordinary Lean string has no host state.
-        finish.send(unsafe { PublishedObj::new(text.clone()) }).unwrap();
+        finish.send(PublishedObj::pure(text.clone()).unwrap()).unwrap();
         let value = obj_word((crate::tasks::io_wait().imp)(&mut rt, &[0, task.into_raw() as u64, 0]).unwrap());
         assert!(value.borrow().field(0).same(text.borrow()));
         assert_eq!(value.borrow().field(1).unbox(), 41);
@@ -3199,18 +3172,21 @@ mod tests {
         use std::sync::mpsc::{Sender, channel};
         use std::time::Duration;
 
+        static PENDING: std::sync::Mutex<Option<Sender<()>>> = std::sync::Mutex::new(None);
+
         extern "C" fn signal(handle: *mut uv_handle_t) {
             let handle = UvHandle::of_callback(handle);
-            let sender = unsafe { Box::from_raw(handle.data().cast::<Sender<()>>()) };
-            let _ = sender.send(());
+            if let Some(sender) = PENDING.lock().unwrap().take() {
+                let _ = sender.send(());
+            }
             handle.close();
         }
 
         let _event_loop = TASK_UV_TEST.lock().unwrap();
         let mut rt = Rt::new(TestHost);
         let (sender, receiver) = channel::<()>();
+        *PENDING.lock().unwrap() = Some(sender);
         let timer = UvHandle::timer().unwrap();
-        timer.set_data(Box::into_raw(Box::new(sender)).cast());
         assert_eq!(timer.timer_start(signal, 1, 0), 0);
         let result = crate::tasks::blocking(&mut rt, move || receiver.recv_timeout(Duration::from_secs(2)));
         while uv::run_once(&mut rt).unwrap() {}
@@ -3223,9 +3199,13 @@ mod tests {
         use leap_sys::uv::uv_handle_t;
         use crate::tasks::{io_map_task, io_wait, new_promise, promise_result_opt, resolve, sleep};
 
+        thread_local! {
+            static PENDING_PROMISE: std::cell::RefCell<Option<Obj<crate::tasks::Promise>>> = const { std::cell::RefCell::new(None) };
+        }
+
         extern "C" fn signal(handle: *mut uv_handle_t) {
             let handle = UvHandle::of_callback(handle);
-            let promise: Obj<crate::tasks::Promise> = unsafe { obj_word(handle.data() as u64).cast() };
+            let promise = PENDING_PROMISE.with(|p| p.borrow_mut().take()).expect("pending promise");
             handle.close();
             uv::in_callback::<TestHost>(|rt| resolve(rt, promise.borrow(), Obj::scalar(41)));
         }
@@ -3241,12 +3221,12 @@ mod tests {
         rt.prim("delay_timer_result", delay, Own::Decl);
         let f = named(&mut rt, "delay_timer_result");
         rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, (0..2).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(), Ty::TObject, None).into());
-        let promise = new_promise(&mut rt).into_raw();
-        let source = (promise_result_opt().imp)(&mut rt, &[0, promise as u64]).unwrap();
+        let promise = new_promise(&mut rt);
+        let source = (promise_result_opt().imp)(&mut rt, &[0, promise.borrow().addr() as u64]).unwrap();
         let closure = Obj::closure(f, 2);
         let task = (io_map_task().imp)(&mut rt, &[0, 0, closure.into_raw() as u64, source, bx(0) as u64, 1, 0]).unwrap();
+        PENDING_PROMISE.with(|p| *p.borrow_mut() = Some(promise));
         let timer = UvHandle::timer().unwrap();
-        timer.set_data(promise.cast());
         assert_eq!(timer.timer_start(signal, 1, 0), 0);
         assert_eq!((io_wait().imp)(&mut rt, &[0, task, 0]).unwrap(), bx(42) as u64);
         while uv::run_once(&mut rt).unwrap() {}
