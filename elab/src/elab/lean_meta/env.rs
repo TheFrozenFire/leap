@@ -6433,6 +6433,12 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         && realize::is_certified(rt, state.borrow())
         && realize::is_certified(rt, scoped.borrow());
     let mut epoch = lean_rt::obj::impure_epoch();
+    let fast_parser = is_parser
+        && matches!(
+            add.borrow().closure_info(),
+            Some((fun_id, 2, 0)) if Some(fun_id) == rt.find_str("Lean.Parser.ParserExtension.addEntryImpl")
+        );
+    let mut seen_tokens = if fast_parser { Some(super::parser_ext::SeenTokens::default()) } else { None };
     for next in pending.into_iter().rev() {
         let (_, entries, depth) = rt.host.exts.entry_source(next);
         if pure && !realize::is_certified(rt, entries) {
@@ -6442,28 +6448,32 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             let entry = entries.array_get(k);
             let global = entry.obj_tag() == 0;
             let alpha = entry.field(if global { 0 } else { 1 });
-            if is_parser && global {
-                match alpha.obj_tag() {
-                    0 => {
-                        let bs = alpha.field(0).bytes();
-                        if !bs.is_empty() && parser_trie_contains(state.borrow().field(0), bs) {
-                            continue;
-                        }
-                    }
-                    1 => {
-                        let kind = alpha.field(0);
-                        if phm_name_contains(state.borrow().field(1), kind, name_raw_hash(kind)) {
-                            continue;
-                        }
-                    }
-                    2 => {
-                        let cat = alpha.field(0);
-                        if phm_name_contains(state.borrow().field(2), cat, name_raw_hash(cat)) {
-                            continue;
-                        }
-                    }
-                    _ => {}
+            if global && let Some(seen) = seen_tokens.as_mut() {
+                if alpha.obj_tag() < 3 {
+                    state = super::parser_ext::add_parser_entry_direct(rt, &add, state, alpha, seen)?;
+                    continue;
                 }
+                if let Some(cached) = rt.host.exts.cached_parser_decodes.get(&alpha.addr()) {
+                    if pure && !realize::is_certified(rt, cached.ref_handle()) {
+                        pure = false;
+                    }
+                    let typed_state = state.downcast::<lean::ParserExtensionState>().map_err(Trap)?;
+                    let typed_entry = cached.ref_handle().downcast::<lean::ParserExtensionEntry>().map_err(Trap)?;
+                    match super::parser_ext::add_entry_core(typed_state, typed_entry, Some(seen))? {
+                        Ok(next) => { state = next.erase(); continue; }
+                        Err(s) => {
+                            let beta = cached.clone().into_obj();
+                            state = rt.apply_obj(add.clone(), [s.erase(), beta])?;
+                            if pure && lean_rt::obj::impure_epoch() != epoch { pure = false; }
+                            continue;
+                        }
+                    }
+                }
+                let out = rt.apply_obj(decode.clone(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
+                let beta = est_value_obj(rt, out, "scoped imported entry")?;
+                state = super::parser_ext::add_parser_entry_direct(rt, &add, state, beta.borrow(), seen)?;
+                if pure && lean_rt::obj::impure_epoch() != epoch { pure = false; }
+                continue;
             }
             if global && simple_decode {
                 match fast_add {

@@ -75,6 +75,7 @@ mod state;
 mod tactic_dispatch;
 mod syntax;
 mod terms;
+mod parser_ext;
 mod trie;
 #[cfg(test)]
 mod test_util;
@@ -1890,6 +1891,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         lsp_server::register(rt);
         grind::register(rt);
         parser::register(rt);
+        parser_ext::register(rt);
         trie::register(rt);
     };
     match shared {
