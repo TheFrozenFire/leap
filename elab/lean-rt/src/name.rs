@@ -32,7 +32,16 @@ pub fn num_node(p: Obj<Name>, i: Obj<Nat>) -> Obj<Name> {
 
 /// `Name.appendCore`.
 pub fn append(prefix: Ref<'_, Name>, suffix: Ref<'_, Name>) -> Obj<Name> {
-    let mut components = Vec::new();
+    if prefix.is_scalar() {
+        return suffix.to_owned();
+    }
+    match suffix.view() {
+        NameView::Anonymous => return prefix.to_owned(),
+        NameView::Str(x) if x.pre().is_scalar() => return str_node(prefix.to_owned(), x.str().to_owned()),
+        NameView::Num(x) if x.pre().is_scalar() => return num_node(prefix.to_owned(), x.i().to_owned()),
+        _ => {}
+    }
+    let mut components: smallvec::SmallVec<[NameView<'_>; 8]> = smallvec::SmallVec::new();
     let mut n = suffix;
     loop {
         match n.view() {
@@ -108,11 +117,18 @@ fn nat_cmp(x: Ref<'_, Nat>, y: Ref<'_, Nat>) -> std::cmp::Ordering {
 }
 
 /// Lean's `Name.quickCmp`: hash first, then components from the last component to the prefix.
-pub fn quick_cmp(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> std::cmp::Ordering {
+#[inline(always)]
+pub fn quick_cmp(a: Ref<'_, Name>, b: Ref<'_, Name>) -> std::cmp::Ordering {
     use std::cmp::Ordering::*;
     if a.same(b) { return Equal; }
     let cmp = hash(a).cmp(&hash(b));
     if cmp != Equal { return cmp; }
+    quick_cmp_same_hash(a, b)
+}
+
+#[inline(never)]
+fn quick_cmp_same_hash(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> std::cmp::Ordering {
+    use std::cmp::Ordering::*;
     loop {
         if a.same(b) { return Equal; }
         let (cmp, pa, pb) = match (a.view(), b.view()) {
