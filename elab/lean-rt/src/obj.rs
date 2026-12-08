@@ -1519,8 +1519,7 @@ impl LastingArray {
                 LastingField::Persistent(p) => p.0,
                 LastingField::Lasting(o) => {
                     if !o.is_scalar() && !o.is_persistent() {
-                        inc(o.0);
-                        counted.push(o.0);
+                        counted.push(o.to_owned().into_raw());
                     }
                     o
                 }
@@ -1539,10 +1538,10 @@ impl LastingArray {
 
 impl Drop for LastingArray {
     fn drop(&mut self) {
-        let o = self.array.raw();
+        let o = self.array.0.0.as_ptr();
         // SAFETY: the root's array, emptied as its only reference before the root releases it.
         if unsafe { is_exclusive(o) && { set_array_size(o, 0); true } } {
-            for &field in &self.counted { dec(field); }
+            for &field in &self.counted { drop(Obj::<Any>(field, std::marker::PhantomData)); }
         }
     }
 }

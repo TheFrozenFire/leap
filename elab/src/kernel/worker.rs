@@ -336,20 +336,15 @@ fn receive_next<T: serde::de::DeserializeOwned>(r: &mut impl Read) -> Result<Opt
 
 /// Optional stderr fd for spawned kernel workers (`--run-main` redirects fd 2 to the program's output
 /// file, so kernel workers inherit this saved build-stderr fd instead of polluting program output).
-static WORKER_STDERR_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+static WORKER_STDERR: std::sync::OnceLock<std::os::fd::OwnedFd> = std::sync::OnceLock::new();
 
-pub(crate) fn set_worker_stderr_fd(fd: std::os::fd::RawFd) {
-    WORKER_STDERR_FD.store(fd, std::sync::atomic::Ordering::Relaxed);
+pub(crate) fn set_worker_stderr(fd: std::os::fd::OwnedFd) {
+    let _ = WORKER_STDERR.set(fd);
 }
 
 fn worker_stderr() -> Stdio {
-    use std::os::fd::FromRawFd;
-    let saved = WORKER_STDERR_FD.load(std::sync::atomic::Ordering::Relaxed);
-    if saved >= 0 {
-        let dup = unsafe { libc::fcntl(saved, libc::F_DUPFD_CLOEXEC, 3) };
-        if dup >= 0 {
-            return Stdio::from(unsafe { std::fs::File::from_raw_fd(dup) });
-        }
+    if let Some(saved) = WORKER_STDERR.get() && let Ok(dup) = saved.try_clone() {
+        return Stdio::from(dup);
     }
     Stdio::inherit()
 }
