@@ -958,6 +958,49 @@ theorem ViewOK_sub {k k' : KM} {b : Nat} (he : k'.entries.take b = k.entries.tak
     · rw [he]
       exact h5
 
+theorem mem_closureReach_seeds {arts : List (ModIdx × Nat × Installed)}
+    (hcl : ArtifactsClosed arts) {seeds : List ModIdx} {m : ModIdx}
+    (hm : m ∈ closureReach arts seeds) : m ∈ seeds ∨ ∃ p ∈ arts, p.1 = m :=
+  closureReach_ind (P := fun m => m ∈ seeds ∨ ∃ p ∈ arts, p.1 = m) (fun _ hx => Or.inl hx)
+    (fun _ _ _ _ hart _ hd => Or.inr (hcl.direct_mem hart hd)) m hm
+
+theorem VisibleAt_mono {k k' : KM} {o : Option ModIdx} {n : Name}
+    (hown : k'.ownerOf n = k.ownerOf n)
+    (hcl : ∀ o' ow, o = some o' → ow ∈ closureOfAt k o' → ow ∈ closureOfAt k' o') :
+    VisibleAt k o n → VisibleAt k' o n := by
+  cases o with
+  | none => intro _; trivial
+  | some o' =>
+    intro hv
+    refine VisibleAt_some_iff.mpr fun ow how => ?_
+    rw [hown] at how
+    exact hcl o' ow rfl (VisibleAt_some_iff.mp hv ow how)
+
+theorem maskOf_mem {k : KM} {axioms : List (ModIdx × Name)} {m : MaskedDef}
+    (hm : m ∈ maskOf k axioms) :
+    ∃ p ∈ axioms, findRow k.toK.entries p.2 = some m.original ∧ m.actualName = p.2 := by
+  unfold maskOf at hm
+  obtain ⟨⟨a, n⟩, hp, hpm⟩ := List.mem_filterMap.mp hm
+  simp only [Option.map_eq_some_iff] at hpm
+  obtain ⟨r, hr, rfl⟩ := hpm
+  exact ⟨(a, n), hp, hr, rfl⟩
+
+/-- The closure of a freshly installed artifact contains its own index and its imports' closure. -/
+theorem closureOf_sub_cons {arts : List (ModIdx × Nat × Installed)} {idx : ModIdx} {ts : Nat}
+    {art : Installed} {imports : List ModIdx} (hdir : art.direct = imports) :
+    ∀ ow, ow ∈ idx :: closureReach arts imports →
+      ow ∈ closureReach ((idx, ts, art) :: arts) ([idx]) := by
+  intro ow how
+  rcases List.mem_cons.mp how with rfl | how
+  · exact closureReach_self _ _ (List.mem_singleton_self _)
+  · refine closureReach_ind (P := fun x => x ∈ closureReach ((idx, ts, art) :: arts) ([idx]))
+      ?_ ?_ ow how
+    · intro x hx
+      exact closureReach_closed (closureReach_self _ _ (List.mem_singleton_self _))
+        (List.mem_cons_self ..) (by rw [hdir]; exact hx)
+    · intro m ts' art' d hart hP hd
+      exact closureReach_closed hP (List.mem_cons_of_mem _ hart) hd
+
 /-! ### Invariant helpers and preservation theorems -/
 
 /-- `KM.Inv` holds on `KM.init root`.
@@ -1615,7 +1658,149 @@ theorem KM.inv_beginModule {k : KM} {M : ModuleArg}
                ⟨k.entries.length, .modOuter, k.view, k.masked⟩ :: k.marks
       view := some ⟨M.index, closureOf k M, false⟩
       masked := maskOf k.flushed M.partialAxioms } := by
-  sorry
+  have hfl := KM.inv_flushed h hf
+  have hmasked : k.masked = [] := by
+    have := h.viewOK
+    rw [hview] at this
+    exact this
+  have hallNone : ∀ m ∈ k.marks, m.view = none := by
+    intro m hm
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hm
+    rcases Option.eq_none_or_eq_some m.view with hn | ⟨v, hv⟩
+    · exact hn
+    · have := (h.marksView i m hi (by rw [hv]; rfl)).1
+      rw [hv, hview] at this
+      cases this
+  have hallSess := h.modMarksNeedView hview
+  have hnoIdx : ∀ p ∈ k.artifacts, p.1 ≠ M.index := fun p hp hpe => by
+    have hs : (k.artifactOf M.index).isSome := KM.artifactOf_isSome_iff.mpr ⟨p, hp, hpe⟩
+    rw [himp.2.1] at hs
+    cases hs
+  have hownArt : ∀ e ∈ k.flushed.entries, ∀ o, e.owner = some o → ∃ p ∈ k.artifacts, p.1 = o := by
+    intro e he o ho
+    rcases hfl.ownersClosed e he o ho with h1 | h1
+    · exact KM.artifactOf_isSome_iff.mp h1
+    · change k.view.map (·.module) = some o at h1
+      rw [hview] at h1
+      cases h1
+  have hcloEq : ∀ o, (∃ p ∈ k.artifacts, p.1 = o) →
+      ∀ ow, ow ∈ closureOfAt k.flushed o → ow ∈ closureOfAt ({ k.flushed with marks := ⟨k.entries.length, .modInner, k.view, k.masked⟩ :: ⟨k.entries.length, .modOuter, k.view, k.masked⟩ :: k.marks, view := some ⟨M.index, closureOf k M, false⟩, masked := maskOf k.flushed M.partialAxioms } : KM) o := by
+    intro o ho ow hw
+    have hne : M.index ≠ o := fun heq => by
+      obtain ⟨p, hp, hp1⟩ := ho
+      exact hnoIdx p hp (hp1.trans heq.symm)
+    rw [closureOfAt_of_view_none (k := k.flushed) hview] at hw
+    rw [closureOfAt_of_view_some (k := ({ k.flushed with marks := ⟨k.entries.length, .modInner, k.view, k.masked⟩ :: ⟨k.entries.length, .modOuter, k.view, k.masked⟩ :: k.marks, view := some ⟨M.index, closureOf k M, false⟩, masked := maskOf k.flushed M.partialAxioms } : KM)) rfl, if_neg hne]
+    exact hw
+  have hvis : ∀ e ∈ k.flushed.entries, ∀ n,
+      VisibleAt k.flushed e.owner n → VisibleAt ({ k.flushed with marks := ⟨k.entries.length, .modInner, k.view, k.masked⟩ :: ⟨k.entries.length, .modOuter, k.view, k.masked⟩ :: k.marks, view := some ⟨M.index, closureOf k M, false⟩, masked := maskOf k.flushed M.partialAxioms } : KM) e.owner n := fun e he n =>
+    VisibleAt_mono rfl (fun o ow ho hw => hcloEq o (hownArt e he o ho) ow hw)
+  have hlenF : k.flushed.entries.length = k.entries.length := by simp [KM.flushed]
+  have hmarksLe : ∀ a ∈ k.marks.map (·.len), k.entries.length ≥ a := fun a ha => by
+    obtain ⟨m, hm, rfl⟩ := List.mem_map.mp ha
+    exact KM.marks_len_le h m hm
+  exact {
+    base := by
+      refine ⟨hfl.base.rows, hfl.base.checks, hfl.base.spelled, ?_, ?_⟩
+      · simp only [KM.toK, List.map_cons, List.pairwise_cons, List.mem_cons]
+        refine ⟨?_, hmarksLe, by simpa [KM.toK] using h.base.marks.1⟩
+        rintro a (rfl | ha)
+        · exact le_refl _
+        · exact hmarksLe a ha
+      · intro a ha
+        simp only [KM.toK, List.map_cons, List.mem_cons, List.length_map] at ha ⊢
+        rw [hlenF]
+        rcases ha with rfl | rfl | ha
+        · exact le_refl _
+        · exact le_refl _
+        · exact hmarksLe a ha
+    marksPaired := .modPair rfl rfl rfl hview hview hmasked hmasked hallSess h.marksPaired
+    rootNoModMarks := fun hr => by
+      change k.isRoot = true at hr
+      rw [hroot] at hr
+      cases hr
+    nativesNodup := hfl.nativesNodup
+    artifactsMono := hfl.artifactsMono
+    artifactsNodup := hfl.artifactsNodup
+    artifactsClosed := hfl.artifactsClosed
+    artifactRows := hfl.artifactRows
+    ownersClosed := fun e he o ho => Or.inl (KM.artifactOf_isSome_iff.mpr (hownArt e he o ho))
+    viewOK := by
+      refine ⟨hroot.symm, List.mem_cons_self .., fun p hp _ => hnoIdx p hp, ?_, ?_⟩
+      · intro o ho hne
+        have ho' : o ∈ closureReach k.artifacts (M.imports.map Prod.fst) := by
+          rcases List.mem_cons.mp ho with rfl | ho
+          · exact absurd rfl hne
+          · exact ho
+        obtain ⟨⟨o', ts, art⟩, hp, hp1⟩ : ∃ p ∈ k.artifacts, p.1 = o := by
+          rcases mem_closureReach_seeds h.artifactsClosed ho' with hs | hs
+          · obtain ⟨⟨i, d⟩, hi, rfl⟩ := List.mem_map.mp hs
+            obtain ⟨art, hart, _⟩ := himp.2.2 (i, d) hi
+            exact KM.artifactOf_isSome_iff.mp (by rw [hart]; rfl)
+          · exact hs
+        simp only at hp1
+        subst hp1
+        refine ⟨(o', ts, art), hp, rfl, by rw [hlenF]; exact h.artifactsMono.2 _ hp, ?_⟩
+        intro d hd
+        exact List.mem_cons_of_mem _ (closureReach_closed ho' hp hd)
+      · intro m hm
+        obtain ⟨p, hp, hfind, hname⟩ := maskOf_mem hm
+        obtain ⟨_, _, r, hr, hpart, hunsafe⟩ := hmask.2 p hp
+        rw [hfind] at hr
+        cases hr
+        refine ⟨m.original, ?_, rfl, hpart, hunsafe⟩
+        rw [hname]
+        simpa [List.take_length, KM.toK] using hfind
+    viewNeedsMark := fun _ => ⟨_, List.mem_cons_self .., hview⟩
+    marksView := fun i mk hi hs => by
+      exfalso
+      have hmk : mk ∈ ({ k.flushed with marks := ⟨k.entries.length, .modInner, k.view, k.masked⟩ :: ⟨k.entries.length, .modOuter, k.view, k.masked⟩ :: k.marks, view := some ⟨M.index, closureOf k M, false⟩, masked := maskOf k.flushed M.partialAxioms } : KM).marks := List.mem_of_getElem? hi
+      simp only [List.mem_cons] at hmk
+      rcases hmk with rfl | rfl | hmk
+      · rw [hview] at hs; cases hs
+      · rw [hview] at hs; cases hs
+      · rw [hallNone mk hmk] at hs; cases hs
+    rootOwned := fun hr => by
+      change k.isRoot = true at hr
+      rw [hroot] at hr
+      cases hr
+    viewOwned := fun _ e he => by
+      simp only [KM.flushed, List.mem_map] at he
+      obtain ⟨e₀, h₀, rfl⟩ := he
+      exact hno e₀ h₀
+    ownedPrefix := hfl.ownedPrefix
+    modMarksNeedView := fun hv => by cases hv
+    sessionNoneNoMod := fun i mk hi hk hv m' hm' => by
+      match i, hi with
+      | 0, hi =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
+        subst hi
+        cases hk
+      | 1, hi =>
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hi
+        subst hi
+        cases hk
+      | j + 2, _ =>
+        simp only [List.drop_succ_cons] at hm'
+        exact hallSess m' (List.mem_of_mem_drop hm')
+    marksViewOK := fun mk hmk => by
+      simp only [List.mem_cons] at hmk
+      rcases hmk with rfl | rfl | hmk
+      · refine ⟨by simp only [hview]; exact hmasked, fun e he o ho => Or.inl ?_⟩
+        obtain ⟨⟨o', ts, art⟩, hp, hp1⟩ := hownArt e (List.mem_of_mem_take he) o ho
+        exact ⟨(o', ts, art), hp, hp1, h.artifactsMono.2 _ hp⟩
+      · refine ⟨by simp only [hview]; exact hmasked, fun e he o ho => Or.inl ?_⟩
+        obtain ⟨⟨o', ts, art⟩, hp, hp1⟩ := hownArt e (List.mem_of_mem_take he) o ho
+        exact ⟨(o', ts, art), hp, hp1, h.artifactsMono.2 _ hp⟩
+      · exact hfl.marksViewOK mk hmk
+    fixedUnrelocated := hfl.fixedUnrelocated
+    quotUnique := hfl.quotUnique
+    spelledVisible := fun i e hi n hn => by
+      obtain ⟨a, b, c, dv⟩ := hfl.spelledVisible i e hi n hn
+      exact ⟨a, b, c, hvis e (List.mem_of_getElem? hi) n dv⟩
+    depsVisible := fun i e hi n hn => by
+      obtain ⟨a, dv⟩ := hfl.depsVisible i e hi n hn
+      exact ⟨a, hvis e (List.mem_of_getElem? hi) n dv⟩ }
 
 /-- `KM.Inv` is preserved by `commitModule`.
 Proof idea: `inv_flushed` first; `h.marksPaired` gives `mOut.view = none`, `mOut.masked = []`, and
