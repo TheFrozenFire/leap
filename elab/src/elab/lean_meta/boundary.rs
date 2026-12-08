@@ -1795,9 +1795,19 @@ fn find_of<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, e: Ref<'_, lean::Expr>, ext: 
 }
 
 
-fn find_fast_kexpr<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, root: Expr, pred: super::terms::FindPred) -> R<Obj<Opt<lean::Expr>>> {
+pub(super) fn find_fast_kexpr<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, root: Expr, pred: super::terms::FindPred) -> R<Obj<Opt<lean::Expr>>> {
     use super::terms::FindPred;
-    let mut seen = rustc_hash::FxHashSet::default();
+    let req_flag: u32 = match pred {
+        FindPred::IsMData => crate::expr::F_MDATA,
+        FindPred::IsProj => crate::expr::F_PROJ,
+        FindPred::IsLet | FindPred::IsDepLet => crate::expr::F_LET,
+        _ => 0,
+    };
+    if req_flag != 0 && (rt.elab().m.st_ref().ex.flags(root) & req_flag) == 0 {
+        return Ok(Obj::none());
+    }
+    let mut seen: Option<rustc_hash::FxHashSet<Expr>> = None;
+    let mut steps: usize = 0;
     let mut todo: smallvec::SmallVec<[Expr; 32]> = smallvec::smallvec![root];
     let target_name = match pred {
         FindPred::IsPreMatchCond => Some(rt.elab().m.st().names.of("Lean.Grind.PreMatchCond")),
@@ -1806,10 +1816,15 @@ fn find_fast_kexpr<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, root: Expr, pred: sup
         _ => None,
     };
     while let Some(x) = todo.pop() {
-        if !seen.insert(x) {
-            continue;
+        steps += 1;
+        if steps >= 16 {
+            let set = seen.get_or_insert_with(rustc_hash::FxHashSet::default);
+            if !set.insert(x) {
+                continue;
+            }
         }
-        let node = rt.elab().m.st_ref().get(x);
+        let st = rt.elab().m.st_ref();
+        let node = st.get(x);
         let matched = match pred {
             FindPred::IsMData => matches!(node, E::MData(..)),
             FindPred::IsProj => matches!(node, E::Proj(..)),
@@ -1817,11 +1832,10 @@ fn find_fast_kexpr<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, root: Expr, pred: sup
             FindPred::IsDepLet => matches!(node, E::Let(_, _, _, _, false)),
             FindPred::IsPreMatchCond => {
                 let tn = target_name.unwrap();
-                matches!(node, E::App(f, _) if matches!(rt.elab().m.st_ref().get(f), E::Const(c, _) if c == tn))
+                matches!(node, E::App(f, _) if matches!(st.get(f), E::Const(c, _) if c == tn))
             }
             FindPred::IsSimpMatchDiscrsOnly => {
                 let tn = target_name.unwrap();
-                let st = rt.elab().m.st_ref();
                 matches!(node, E::App(f, _) if matches!(st.get(f), E::App(g, _) if matches!(st.get(g), E::Const(c, _) if c == tn)))
             }
             FindPred::IsBinderNameHint => {
@@ -1842,11 +1856,17 @@ fn find_fast_kexpr<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, root: Expr, pred: sup
         if matched {
             return Ok(Obj::some(lean_expr(&mut rt.host, x)));
         }
+        let st = rt.elab().m.st_ref();
+        let push_if = |todo: &mut smallvec::SmallVec<[Expr; 32]>, c: Expr| {
+            if req_flag == 0 || (st.ex.flags(c) & req_flag) != 0 {
+                todo.push(c);
+            }
+        };
         match node {
-            E::App(g, y) => todo.extend([y, g]),
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
-            E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
-            E::Proj(_, _, y) | E::MData(_, y) => todo.push(y),
+            E::App(g, y) => { push_if(&mut todo, y); push_if(&mut todo, g); }
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => { push_if(&mut todo, b); push_if(&mut todo, t); }
+            E::Let(_, t, v, b, _) => { push_if(&mut todo, b); push_if(&mut todo, v); push_if(&mut todo, t); }
+            E::Proj(_, _, y) | E::MData(_, y) => push_if(&mut todo, y),
             _ => {}
         }
     }
