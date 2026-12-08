@@ -1345,7 +1345,15 @@ pub(super) fn literal<C: Core>(h: &mut MetaHost<C>, e: Expr, n: E) -> Obj {
 
 /// `sproj[n, off]` on a handle: the cached `data` (offset 0), a binder's `BinderInfo` or a let's `nonDep`
 /// (offset 8).
+#[inline]
 pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, _n: usize, off: usize) -> R<u64> {
+    if off == 0
+        && let Some((k_full, d)) = o.external_word()
+        && k_full & 0xff == K_EXPR
+        && let Some(v) = rt.host.hs.slot(d).data
+    {
+        return Ok(v);
+    }
     let o = super::lazy_value::resolve(rt, o)?;
     if !o.is_external() {
         let n = o.num_objs();
