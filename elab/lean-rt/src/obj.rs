@@ -748,6 +748,7 @@ fn align8(n: usize) -> usize {
 
 /// Allocate a constructor cell of `tag`, `num_objs` uninitialized object slots, and `scalar_sz` zeroed scalar bytes.
 #[inline(always)]
+#[inline(always)]
 fn alloc_ctor_cell(tag: u8, num_objs: usize, scalar_sz: usize, permanent: bool) -> O {
     let sz = align8(8 + 8 * num_objs + scalar_sz);
     let o = if permanent { permanent_alloc(sz) } else { count_object(); raw_alloc(sz) };
@@ -1085,24 +1086,28 @@ impl Obj {
     }
     /// [`Obj::ctor`] with as many object fields as `fields` yields.
     #[inline(always)]
-    pub fn ctor_of(tag: u8, mut fields: impl ExactSizeIterator<Item = Obj>, scalar_sz: usize) -> Obj {
-        Self::ctor_from_fn(tag, fields.len(), scalar_sz, |_| fields.next().expect("ExactSizeIterator length"))
-    }
-    /// A constructor of tag `tag`, `num_objs` object fields produced by `f(0..num_objs)`, and `scalar_sz` zeroed scalar bytes.
-    #[inline(always)]
-    pub fn ctor_from_fn(tag: u8, num_objs: usize, scalar_sz: usize, mut f: impl FnMut(usize) -> Obj) -> Obj {
+    pub fn ctor_of(tag: u8, fields: impl ExactSizeIterator<Item = Obj>, scalar_sz: usize) -> Obj {
+        let num_objs = fields.len();
         assert!(tag <= MAX_CTOR_TAG && num_objs <= u8::MAX as usize, "valid constructor header");
         let o = alloc_ctor_cell(tag, num_objs, scalar_sz, false);
         // SAFETY: `o` is a fresh exclusive constructor cell; all `num_objs` slots are written before wrapping in `Obj`.
         unsafe {
             let slots = std::slice::from_raw_parts_mut((o as *mut u8).add(layout::HEADER as usize) as *mut O, num_objs);
-            for (i, slot) in slots.iter_mut().enumerate() {
-                let v = f(i).into_raw();
-                watch(v, "stored by ctor");
-                *slot = v;
+            let mut written = 0usize;
+            for (slot, v) in slots.iter_mut().zip(fields) {
+                let raw = v.into_raw();
+                watch(raw, "stored by ctor");
+                *slot = raw;
+                written += 1;
             }
+            debug_assert_eq!(written, num_objs, "ExactSizeIterator length mismatch");
         }
         Obj(o, std::marker::PhantomData)
+    }
+    /// A constructor of tag `tag`, `num_objs` object fields produced by `f(0..num_objs)`, and `scalar_sz` zeroed scalar bytes.
+    #[inline(always)]
+    pub fn ctor_from_fn(tag: u8, num_objs: usize, scalar_sz: usize, mut f: impl FnMut(usize) -> Obj) -> Obj {
+        Self::ctor_of(tag, (0..num_objs).map(|i| f(i)), scalar_sz)
     }
     /// A string object for `s`.
     #[inline(always)]
@@ -1242,8 +1247,7 @@ impl Obj {
     #[inline(always)]
     pub fn reset_ctor(mut self, n: usize) -> Obj {
         watch(self.0, "reset");
-        if self.is_exclusive() {
-            let Some((_, objs, _)) = self.ctor_parts_mut() else { misuse("resetting a constructor", self.0); };
+        if let Some((_, objs)) = self.ctor_fields_mut() {
             assert!(n <= objs.len(), "reset field count exceeds constructor fields");
             for slot in &mut objs[..n] {
                 let old = std::mem::replace(slot, bx(0));
@@ -1256,24 +1260,44 @@ impl Obj {
         }
     }
     /// Reuse a reset token (IR's `reuse`): allocates a fresh constructor if `self` is a scalar, or reuses `self`'s
-    /// exclusive cell in place, optionally updating its tag and writing `size` object fields from `f(0..size)`.
+    /// exclusive cell in place, optionally updating its tag and writing `fields` into its object slots.
     #[inline(always)]
-    pub fn reuse_ctor_from_fn(mut self, cidx: u8, size: usize, scalar_sz: usize, upd: bool, mut f: impl FnMut(usize) -> Obj) -> Obj {
+    pub fn reuse_ctor_of(mut self, cidx: u8, scalar_sz: usize, upd: bool, fields: impl ExactSizeIterator<Item = Obj>) -> Obj {
         if self.borrow().is_scalar() {
-            return Self::ctor_from_fn(cidx, size, scalar_sz, f);
+            return Self::ctor_of(cidx, fields, scalar_sz);
         }
         assert!(cidx <= MAX_CTOR_TAG, "valid constructor tag");
-        let Some((h, objs, _)) = self.ctor_parts_mut() else { misuse("reusing a constructor", self.0); };
-        assert_eq!(objs.len(), size, "reuse object field count");
+        let Some((h, objs)) = self.ctor_fields_mut() else { misuse("reusing a constructor", self.0); };
+        assert_eq!(objs.len(), fields.len(), "reuse object field count");
         if upd {
             h.tag = cidx;
         }
-        for (i, slot) in objs.iter_mut().enumerate() {
-            let v = f(i).into_raw();
-            watch(v, "stored by reuse");
-            *slot = v;
+        for (slot, v) in objs.iter_mut().zip(fields) {
+            let raw = v.into_raw();
+            watch(raw, "stored by reuse");
+            *slot = raw;
         }
         self
+    }
+    /// Take field `i` from a constructor `self` with `n` references while dropping `self` (IR's `TakeProj`):
+    /// returns `Ok(field)` for a constructor (moving the field out without RC traffic when `self` is exclusive),
+    /// or `Err(self)` when `self` is not a constructor (e.g. an external object).
+    #[inline(always)]
+    pub fn take_ctor_field(mut self, i: usize, n: u32) -> Result<Obj, Obj> {
+        let Some((h, fields)) = self.borrow().ctor_header_and_fields() else { return Err(self); };
+        let v = if h.rc.load(Ordering::Relaxed) == 1 {
+            let (_, objs) = self.ctor_fields_mut().expect("exclusive constructor");
+            let old = std::mem::replace(&mut objs[i], bx(0));
+            let v = Obj(old, std::marker::PhantomData);
+            if n > 1 { v.borrow().retain_n(n - 1); }
+            v
+        } else {
+            let v = fields[i];
+            v.retain_n(n);
+            Obj(v.0, std::marker::PhantomData)
+        };
+        drop(self);
+        Ok(v)
     }
     /// Free an exclusive object's cell alone without releasing its children (IR's `del` / `lean_del_object`),
     /// or no-op for a scalar.
@@ -1322,7 +1346,7 @@ impl Obj {
     #[track_caller]
     pub fn set_field_unowned(&mut self, i: usize, v: Obj) {
         let o = self.0;
-        let Some((_, objs, _)) = self.ctor_parts_mut() else { misuse("setting a field", o); };
+        let Some((_, objs)) = self.ctor_fields_mut() else { misuse("setting a field", o); };
         let Some(slot) = objs.get_mut(i) else { misuse("setting a field", o); };
         let raw = v.into_raw();
         watch(o, "ctor_set");
@@ -1334,7 +1358,7 @@ impl Obj {
     #[track_caller]
     pub fn set_tag(&mut self, tag: u8) {
         assert!(tag <= MAX_CTOR_TAG, "valid constructor tag");
-        let Some((h, _, _)) = self.ctor_parts_mut() else { misuse("setting a constructor tag", self.0); };
+        let Some((h, _)) = self.ctor_fields_mut() else { misuse("setting a constructor tag", self.0); };
         h.tag = tag;
     }
 }
@@ -1343,15 +1367,30 @@ impl<T> Obj<T> {
     /// Exclusive mutable access to a heap object's header.
     #[inline(always)]
     fn header_mut(&mut self) -> &mut Header {
-        assert!(!is_scalar(self.0) && self.is_exclusive(), "mutating a shared or scalar header");
+        assert!(self.is_exclusive(), "mutating a shared or scalar header");
         check_live(self.0, "header_mut");
         // SAFETY: `self` is an exclusive (`rc == 1`), live, non-scalar Lean object.
         unsafe { &mut *self.0 }
     }
+    /// Exclusive mutable access to a constructor's `(header, object_fields)`.
+    #[inline(always)]
+    fn ctor_fields_mut(&mut self) -> Option<(&mut Header, &mut [O])> {
+        if !self.is_exclusive() { return None; }
+        check_live(self.0, "ctor_fields_mut");
+        let base = self.0 as *mut u8;
+        // SAFETY: `self` is an exclusive (`rc == 1`), live constructor; header (`0..8`) and object fields
+        // (`8..8 + 8*n`) are disjoint ranges within the allocation.
+        unsafe {
+            let h = &mut *self.0;
+            if h.tag > MAX_CTOR_TAG { return None; }
+            let objs = std::slice::from_raw_parts_mut(base.add(layout::HEADER as usize) as *mut O, h.other as usize);
+            Some((h, objs))
+        }
+    }
     /// Exclusive mutable access to a constructor's `(header, object_fields, scalar_bytes)`.
     #[inline(always)]
     fn ctor_parts_mut(&mut self) -> Option<(&mut Header, &mut [O], &mut [u8])> {
-        if is_scalar(self.0) || !self.is_exclusive() { return None; }
+        if !self.is_exclusive() { return None; }
         check_live(self.0, "ctor_parts_mut");
         let base = self.0 as *mut u8;
         // SAFETY: `self` is an exclusive (`rc == 1`), live constructor; header (`0..8`), object fields
@@ -1435,7 +1474,7 @@ impl<T> Obj<T> {
     #[track_caller]
     pub(crate) fn replace_field(&mut self, i: usize, v: Obj) -> Obj {
         let o = self.0;
-        let Some((_, objs, _)) = self.ctor_parts_mut() else { misuse("replacing a field", o); };
+        let Some((_, objs)) = self.ctor_fields_mut() else { misuse("replacing a field", o); };
         let Some(slot) = objs.get_mut(i) else { misuse("replacing a field", o); };
         let raw = v.into_raw();
         watch(o, "ctor_set");
@@ -1459,13 +1498,23 @@ impl<T> Obj<T> {
     #[inline(always)]
     #[track_caller]
     pub fn set_scalar_field<S: Copy>(&mut self, n: usize, off: usize, v: S) {
-        let Some((_, objs, scalars)) = self.ctor_parts_mut() else { misuse("setting a scalar field", self.0); };
-        let start = n.checked_sub(objs.len()).and_then(|d| d.checked_mul(8)).and_then(|d| d.checked_add(off));
-        let Some(dst) = start.and_then(|s| scalars.get_mut(s..s + std::mem::size_of::<S>())) else {
-            misuse("setting a scalar field", self.0);
-        };
-        // SAFETY: `dst` is an exclusive byte slice of length `size_of::<S>()` inside this constructor's scalar area.
-        unsafe { (dst.as_mut_ptr() as *mut S).write_unaligned(v) }
+        if !self.is_exclusive() { misuse("setting a scalar field", self.0); }
+        check_live(self.0, "set_scalar_field");
+        let base = self.0 as *mut u8;
+        // SAFETY: `self` is an exclusive (`rc == 1`), live constructor; the bounds check verifies
+        // `[byte_off .. end]` lies within the constructor's scalar area `[8 + 8*other .. cs_sz]`.
+        unsafe {
+            let h = &*self.0;
+            if h.tag > MAX_CTOR_TAG || n < h.other as usize || n > 8192 || off > 65536 {
+                misuse("setting a scalar field", self.0);
+            }
+            let byte_off = layout::HEADER as usize + 8 * n + off;
+            let end = byte_off + std::mem::size_of::<S>();
+            if end > h.cs_sz as usize {
+                misuse("setting a scalar field", self.0);
+            }
+            (base.add(byte_off) as *mut S).write_unaligned(v);
+        }
     }
     /// Write the scalar at byte `off` past the first `n` words of an exclusive constructor.
     #[inline(always)]
@@ -1928,21 +1977,30 @@ impl<'a> Ref<'a> {
         let field = unsafe { *((self.0 as *const u8).add(layout::HEADER as usize) as *const O).add(i) };
         Ref(field, std::marker::PhantomData)
     }
+    /// Checked constructor object-fields slice, `None` for scalars and non-constructors.
+    #[inline(always)]
+    pub fn ctor_fields(self) -> Option<&'a [Ref<'a>]> {
+        self.ctor_header_and_fields().map(|(_, objs)| objs)
+    }
+    /// Checked constructor `(header, object_fields)`, `None` for scalars and non-constructors.
+    #[inline(always)]
+    fn ctor_header_and_fields(self) -> Option<(&'a Header, &'a [Ref<'a>])> {
+        let h = self.header()?;
+        if h.tag > MAX_CTOR_TAG { return None; }
+        // SAFETY: `self` is a live constructor of `h.other` object fields immediately following `Header`.
+        Some((h, unsafe {
+            std::slice::from_raw_parts((self.0 as *const u8).add(layout::HEADER as usize) as *const Ref<'a>, h.other as usize)
+        }))
+    }
     /// Checked constructor layout: `(header, object_fields, scalar_bytes)`.
     #[inline(always)]
     fn ctor_parts(self) -> Option<(&'a Header, &'a [Ref<'a>], &'a [u8])> {
-        let h = self.header()?;
-        if h.tag > MAX_CTOR_TAG { return None; }
-        let n = h.other as usize;
-        let scalar_off = layout::HEADER as usize + 8 * n;
+        let (h, objs) = self.ctor_header_and_fields()?;
+        let scalar_off = layout::HEADER as usize + 8 * objs.len();
         let scalar_len = (h.cs_sz as usize).saturating_sub(scalar_off);
-        // SAFETY: `self` is a live constructor of `n` object fields and `scalar_len` trailing scalar bytes.
-        unsafe {
-            let base = self.0 as *const u8;
-            let objs = std::slice::from_raw_parts(base.add(layout::HEADER as usize) as *const Ref<'a>, n);
-            let scalars = std::slice::from_raw_parts(base.add(scalar_off), scalar_len);
-            Some((h, objs, scalars))
-        }
+        // SAFETY: `self` is a live constructor with `scalar_len` trailing scalar bytes at `scalar_off`.
+        let scalars = unsafe { std::slice::from_raw_parts((self.0 as *const u8).add(scalar_off), scalar_len) };
+        Some((h, objs, scalars))
     }
     /// Checked array layout: `(header, elements)`.
     #[inline(always)]
@@ -2000,7 +2058,7 @@ impl<'a> Ref<'a> {
     pub fn graph_node(self) -> GraphNode<'a> {
         let Some(h) = self.header() else { return GraphNode::Leaf; };
         if h.tag <= MAX_CTOR_TAG {
-            GraphNode::Compound(self.ctor_parts().expect("constructor").1)
+            GraphNode::Compound(self.ctor_fields().expect("constructor"))
         } else {
             match h.tag {
                 ARRAY => GraphNode::Compound(self.array_parts().expect("array").1),
@@ -2084,7 +2142,7 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn field(self, i: usize) -> Ref<'a> {
-        let Some((_, objs, _)) = self.ctor_parts() else { misuse("reading a field", self.0); };
+        let Some(objs) = self.ctor_fields() else { misuse("reading a field", self.0); };
         objs.get(i).copied().unwrap_or_else(|| misuse("reading a field", self.0))
     }
     /// Element `i` of an array.
@@ -2151,13 +2209,17 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn scalar_field<S: Copy>(self, n: usize, off: usize) -> S {
-        let Some((_, objs, scalars)) = self.ctor_parts() else { misuse("reading a scalar field", self.0); };
-        let start = n.checked_sub(objs.len()).and_then(|d| d.checked_mul(8)).and_then(|d| d.checked_add(off));
-        let Some(slice) = start.and_then(|s| scalars.get(s..s + std::mem::size_of::<S>())) else {
+        let Some(h) = self.header() else { misuse("reading a scalar field", self.0); };
+        if h.tag > MAX_CTOR_TAG || n < h.other as usize || n > 8192 || off > 65536 {
             misuse("reading a scalar field", self.0);
-        };
-        // SAFETY: `slice` has length `size_of::<S>()` inside the constructor's initialized scalar area.
-        unsafe { (slice.as_ptr() as *const S).read_unaligned() }
+        }
+        let byte_off = layout::HEADER as usize + 8 * n + off;
+        let end = byte_off + std::mem::size_of::<S>();
+        if end > h.cs_sz as usize {
+            misuse("reading a scalar field", self.0);
+        }
+        // SAFETY: `self` is a live constructor and `[byte_off .. end]` lies within its initialized scalar area `[8 + 8*other .. cs_sz]`.
+        unsafe { ((self.0 as *const u8).add(byte_off) as *const S).read_unaligned() }
     }
     /// The scalar bytes of a constructor: those past its object fields, within its size.
     #[track_caller]
@@ -2404,12 +2466,10 @@ fn increase_count(h: &Header, n: u32) {
 
 #[inline(always)]
 fn release_obj(o: O) {
-    if !is_scalar(o) {
-        check_live(o, "dec");
+    let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+    if let Some(h) = r.header() {
         watch(o, "dec");
-        // SAFETY: `o` is a live owned heap object whose reference is being released.
-        let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
-        if let Some(h) = r.header() && release_ref(h) {
+        if release_ref(h) {
             // SAFETY: `release_ref` just dropped the final reference to `o`.
             unsafe { destroy(o); }
         }
@@ -2420,10 +2480,13 @@ fn release_obj(o: O) {
 #[inline(always)]
 fn release_ref(h: &Header) -> bool {
     let count = h.rc.load(Ordering::Relaxed);
-    if count <= 0 { return count < 0 && h.rc.fetch_add(1, Ordering::AcqRel) == -1; }
-    // A positive count is owned by this thread.
-    h.rc.store(count - 1, Ordering::Relaxed);
-    count == 1
+    if count == 1 { return true; }
+    if count > 1 {
+        // A positive count is owned by this thread.
+        h.rc.store(count - 1, Ordering::Relaxed);
+        return false;
+    }
+    count < 0 && h.rc.fetch_add(1, Ordering::AcqRel) == -1
 }
 
 /// Share `o` and everything it reaches between threads (`lean_mark_mt`): their counts become atomic. The traversal
@@ -2714,7 +2777,7 @@ unsafe fn destroy(mut o: O) {
     let mut spill: smallvec::SmallVec<[O; 8]> = smallvec::SmallVec::new();
     loop {
         let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
-        if let Some((h, fields, _)) = r.ctor_parts() && (h.cs_sz as usize) <= SMALL {
+        if let Some((h, fields)) = r.ctor_header_and_fields() && (h.cs_sz as usize) <= SMALL {
             let size = h.cs_sz as usize;
             let mut next: O = std::ptr::null_mut();
             release_ctor_children(fields, |c| {
@@ -2747,7 +2810,7 @@ unsafe fn destroy(mut o: O) {
             (*releases).draining = true;
             loop {
                 let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
-                if let Some((h, fields, _)) = r.ctor_parts() && (h.cs_sz as usize) <= SMALL {
+                if let Some((h, fields)) = r.ctor_header_and_fields() && (h.cs_sz as usize) <= SMALL {
                     let sz = h.cs_sz as usize;
                     let mut next: O = std::ptr::null_mut();
                     release_ctor_children(fields, |c| {

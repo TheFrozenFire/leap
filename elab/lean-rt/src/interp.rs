@@ -2265,10 +2265,10 @@ impl<H: Host> Rt<H> {
 
     #[inline(always)]
     fn proj_ref<'a>(&mut self, o: Ref<'a>, i: usize) -> R<Ref<'a>> {
-        if o.is_external() {
-            H::ext_proj(self, o, i)
+        if let Some(fields) = o.ctor_fields() {
+            Ok(fields[i])
         } else {
-            Ok(o.field(i))
+            H::ext_proj(self, o, i)
         }
     }
 
@@ -2560,30 +2560,24 @@ impl<H: Host> Rt<H> {
                     wr!(x, v.addr() as u64);
                 }
                 Op::TakeProj { x, i, y, n } => {
-                    let mut o = obj_at!(y);
-                    let v = if o.borrow().is_external() {
-                        let v = H::ext_proj(self, o.borrow(), i as usize)?;
-                        v.retain_n(n);
-                        v.addr() as u64
-                    } else if o.is_exclusive() {
-                        let v = o.replace(i as usize, Obj::scalar(0));
-                        if n > 1 { v.borrow().retain_n(n - 1); }
-                        v.into_raw() as u64
-                    } else {
-                        let v = o.borrow().field(i as usize);
-                        v.retain_n(n);
-                        v.addr() as u64
+                    let v = match obj_at!(y).take_ctor_field(i as usize, n) {
+                        Ok(v) => v.into_raw() as u64,
+                        Err(o) => {
+                            let v = H::ext_proj(self, o.borrow(), i as usize)?;
+                            v.retain_n(n);
+                            let word = v.addr() as u64;
+                            drop(o);
+                            word
+                        }
                     };
-                    drop(o);
                     wr!(x, v);
                 }
                 Op::Case { y, t, len } => {
                     let r = ref_at!(y);
-                    let tg = if r.is_scalar() {
-                        r.unbox()
-                    } else {
-                        let tg = r.tag();
-                        if tg == EXTERNAL { H::ext_tag(self, r)? } else { tg as usize }
+                    let tg = match r.header() {
+                        None => r.unbox(),
+                        Some(h) if h.tag == EXTERNAL => H::ext_tag(self, r)?,
+                        Some(h) => h.tag as usize,
                     };
                     let e = if tg < len as usize { table_at!(t as usize + tg) } else { table_at!((t + len) as usize) };
                     if e == 0 {
@@ -2606,13 +2600,11 @@ impl<H: Host> Rt<H> {
                     return_value!(v);
                 }
                 Op::CtorRet { cidx, size, scalar, a } => {
-                    let fields = sl!(a, size);
-                    let o = Obj::ctor_from_fn(cidx as u8, size as usize, scalar as usize, |i| obj_at!(fields[i]));
+                    let o = Obj::ctor_of(cidx as u8, sl!(a, size).iter().map(|&y| obj_at!(y)), scalar as usize);
                     return_value!(o.into_raw() as u64);
                 }
                 Op::Ctor { x, cidx, size, scalar, a } => {
-                    let fields = sl!(a, size);
-                    let o = Obj::ctor_from_fn(cidx as u8, size as usize, scalar as usize, |i| obj_at!(fields[i]));
+                    let o = Obj::ctor_of(cidx as u8, sl!(a, size).iter().map(|&y| obj_at!(y)), scalar as usize);
                     wr!(x, o.into_raw() as u64);
                 }
                 Op::Val { x, v } => wr!(x, v),
@@ -2731,8 +2723,7 @@ impl<H: Host> Rt<H> {
                     wr!(x, obj_at!(y).reset_ctor(n as usize).into_raw() as u64);
                 }
                 Op::Reuse { x, y, cidx, size, scalar, upd, a } => {
-                    let fields = sl!(a, size);
-                    let o = obj_at!(y).reuse_ctor_from_fn(cidx as u8, size as usize, scalar as usize, upd, |i| obj_at!(fields[i]));
+                    let o = obj_at!(y).reuse_ctor_of(cidx as u8, scalar as usize, upd, sl!(a, size).iter().map(|&z| obj_at!(z)));
                     wr!(x, o.into_raw() as u64);
                 }
                 Op::UProj { x, i, y } => wr!(x, ref_at!(y).scalar_field::<u64>(i as usize, 0)),
