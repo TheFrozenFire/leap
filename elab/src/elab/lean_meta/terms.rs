@@ -213,87 +213,159 @@ enum Step {
     Recurse,
 }
 
-/// A replacement callback: a subterm and its binder depth, and the replacement or `Recurse` to visit its children.
-type Replace<'f, C> = dyn FnMut(&mut Rt<H<C>>, E, u32) -> R<Step> + 'f;
-
 /// `replace`: the term with `f`'s replacements, `f` seeing each subterm and its binder depth.
-fn replace<C: Core>(rt: &mut Rt<H<C>>, e: E, f: &mut Replace<C>) -> R<Obj<lean::Expr>> {
+fn replace<C: Core, F: FnMut(&mut Rt<H<C>>, E, u32) -> R<Step>>(rt: &mut Rt<H<C>>, e: E, f: &mut F) -> R<Obj<lean::Expr>> {
     let mut cache: FxHashMap<(usize, u32), Obj<lean::Expr>> = FxHashMap::default();
-    go(rt, e, 0, f, &mut cache, true, true)
+    go::<C, true, _, _>(rt, e, 0, &|_, _, _| Ok(false), f, &mut cache, true)
+}
+
+/// `replace` with an O(1) pruning predicate checked BEFORE touching the memo table, so shared pruned subterms never
+/// hash or probe the cache.
+fn replace_pruned<C: Core, P: Fn(&mut Rt<H<C>>, E, u32) -> R<bool>, F: FnMut(&mut Rt<H<C>>, E, u32) -> R<Step>>(
+    rt: &mut Rt<H<C>>, e: E, prune: P, f: &mut F,
+) -> R<Obj<lean::Expr>> {
+    let mut cache: FxHashMap<(usize, u32), Obj<lean::Expr>> = FxHashMap::default();
+    go::<C, true, _, _>(rt, e, 0, &prune, f, &mut cache, true)
 }
 
 /// [`replace`] for an `f` whose replacements do not depend on the binder depth: a shared subterm is visited once
 /// wherever it occurs, as Lean's `instantiateMVars` caches by the term alone.
-fn replace_at_any_depth<C: Core>(rt: &mut Rt<H<C>>, e: E, f: &mut Replace<C>) -> R<Obj<lean::Expr>> {
+fn replace_at_any_depth<C: Core, F: FnMut(&mut Rt<H<C>>, E, u32) -> R<Step>>(rt: &mut Rt<H<C>>, e: E, f: &mut F) -> R<Obj<lean::Expr>> {
     let mut cache: FxHashMap<(usize, u32), Obj<lean::Expr>> = FxHashMap::default();
-    go(rt, e, 0, f, &mut cache, false, true)
+    go::<C, false, _, _>(rt, e, 0, &|_, _, _| Ok(false), f, &mut cache, true)
 }
 
-fn go<C: Core>(rt: &mut Rt<H<C>>, e: E, off: u32, f: &mut Replace<C>, cache: &mut FxHashMap<(usize, u32), Obj<lean::Expr>>, by_depth: bool, root: bool) -> R<Obj<lean::Expr>> {
+fn go<C: Core, const BY_DEPTH: bool, P: Fn(&mut Rt<H<C>>, E, u32) -> R<bool>, F: FnMut(&mut Rt<H<C>>, E, u32) -> R<Step>>(
+    rt: &mut Rt<H<C>>, e: E, off: u32, prune: &P, f: &mut F,
+    cache: &mut FxHashMap<(usize, u32), Obj<lean::Expr>>, root: bool,
+) -> R<Obj<lean::Expr>> {
+    if prune(rt, e, off)? {
+        return Ok(e.to_owned());
+    }
     let shared = !root && e.is_shared();
-    let key = (e.addr(), if by_depth { off } else { 0 });
+    let key = (e.addr(), if BY_DEPTH { off } else { 0 });
     if shared && let Some(r) = cache.get(&key) {
         return Ok(r.clone());
     }
     let r = match f(rt, e, off)? {
         Step::Keep => return Ok(e.to_owned()),
         Step::Replace(r) => r,
-        Step::Recurse => match e.view(rt)? {
-            ExprView::App(v) => {
-                let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
-                let a = go(rt, x, off, f, cache, by_depth, false)?;
-                let b = go(rt, y, off, f, cache, by_depth, false)?;
-                if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
-                else { mk_app(rt, a, b)? }
-            }
-            ExprView::Lam(v) => {
-                let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-                let ty = go(rt, x, off, f, cache, by_depth, false)?;
-                let b = go(rt, y, off + 1, f, cache, by_depth, false)?;
-                if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
-                else {
-                    let n = v.binder_name(rt)?.to_owned();
-                    let bi = v.binder_info(rt)?;
-                    mk_binding(rt, LAM, n, ty, b, bi)?
+        Step::Recurse => {
+            let er = e.erase();
+            if !er.is_external() {
+                match er.obj_tag() {
+                    APP => {
+                        let x: E = er.field(0).downcast().map_err(Trap)?;
+                        let y: E = er.field(1).downcast().map_err(Trap)?;
+                        let a = go::<C, BY_DEPTH, P, F>(rt, x, off, prune, f, cache, false)?;
+                        let b = go::<C, BY_DEPTH, P, F>(rt, y, off, prune, f, cache, false)?;
+                        if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
+                        else { mk_app(rt, a, b)? }
+                    }
+                    LAM | FORALL => {
+                        let kind = er.obj_tag();
+                        let x: E = er.field(1).downcast().map_err(Trap)?;
+                        let y: E = er.field(2).downcast().map_err(Trap)?;
+                        let ty = go::<C, BY_DEPTH, P, F>(rt, x, off, prune, f, cache, false)?;
+                        let b = go::<C, BY_DEPTH, P, F>(rt, y, off + 1, prune, f, cache, false)?;
+                        if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
+                        else {
+                            let n = er.field(0).downcast::<lean::Name>().map_err(Trap)?.to_owned();
+                            let bi = er.scalar_field::<u8>(3, 8);
+                            mk_binding(rt, kind, n, ty, b, bi)?
+                        }
+                    }
+                    LET => {
+                        let x: E = er.field(1).downcast().map_err(Trap)?;
+                        let y: E = er.field(2).downcast().map_err(Trap)?;
+                        let z: E = er.field(3).downcast().map_err(Trap)?;
+                        let ty = go::<C, BY_DEPTH, P, F>(rt, x, off, prune, f, cache, false)?;
+                        let val = go::<C, BY_DEPTH, P, F>(rt, y, off, prune, f, cache, false)?;
+                        let b = go::<C, BY_DEPTH, P, F>(rt, z, off + 1, prune, f, cache, false)?;
+                        if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) { drop((ty, val, b)); e.to_owned() }
+                        else {
+                            let n = er.field(0).downcast::<lean::Name>().map_err(Trap)?.to_owned();
+                            let nd = er.scalar_field::<u8>(4, 8) != 0;
+                            mk_let(rt, n, ty, val, b, nd)?
+                        }
+                    }
+                    MDATA => {
+                        let old: E = er.field(1).downcast().map_err(Trap)?;
+                        let x = go::<C, BY_DEPTH, P, F>(rt, old, off, prune, f, cache, false)?;
+                        if x.borrow().same(old) { drop(x); e.to_owned() }
+                        else { let d = er.field(0).downcast::<lean::KVMap>().map_err(Trap)?.to_owned(); mk_mdata(rt, d, x)? }
+                    }
+                    PROJ => {
+                        let old: E = er.field(2).downcast().map_err(Trap)?;
+                        let x = go::<C, BY_DEPTH, P, F>(rt, old, off, prune, f, cache, false)?;
+                        if x.borrow().same(old) { drop(x); e.to_owned() }
+                        else {
+                            let s = er.field(0).downcast::<lean::Name>().map_err(Trap)?.to_owned();
+                            let i = er.field(1).downcast::<Nat>().map_err(Trap)?.to_owned();
+                            mk_proj(rt, s, i, x)?
+                        }
+                    }
+                    _ => return Ok(e.to_owned()),
+                }
+            } else {
+                match e.view(rt)? {
+                    ExprView::App(v) => {
+                        let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
+                        let a = go::<C, BY_DEPTH, P, F>(rt, x, off, prune, f, cache, false)?;
+                        let b = go::<C, BY_DEPTH, P, F>(rt, y, off, prune, f, cache, false)?;
+                        if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
+                        else { mk_app(rt, a, b)? }
+                    }
+                    ExprView::Lam(v) => {
+                        let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
+                        let ty = go::<C, BY_DEPTH, P, F>(rt, x, off, prune, f, cache, false)?;
+                        let b = go::<C, BY_DEPTH, P, F>(rt, y, off + 1, prune, f, cache, false)?;
+                        if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
+                        else {
+                            let n = v.binder_name(rt)?.to_owned();
+                            let bi = v.binder_info(rt)?;
+                            mk_binding(rt, LAM, n, ty, b, bi)?
+                        }
+                    }
+                    ExprView::ForallE(v) => {
+                        let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
+                        let ty = go::<C, BY_DEPTH, P, F>(rt, x, off, prune, f, cache, false)?;
+                        let b = go::<C, BY_DEPTH, P, F>(rt, y, off + 1, prune, f, cache, false)?;
+                        if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
+                        else {
+                            let n = v.binder_name(rt)?.to_owned();
+                            let bi = v.binder_info(rt)?;
+                            mk_binding(rt, FORALL, n, ty, b, bi)?
+                        }
+                    }
+                    ExprView::LetE(v) => {
+                        let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
+                        let ty = go::<C, BY_DEPTH, P, F>(rt, x, off, prune, f, cache, false)?;
+                        let val = go::<C, BY_DEPTH, P, F>(rt, y, off, prune, f, cache, false)?;
+                        let b = go::<C, BY_DEPTH, P, F>(rt, z, off + 1, prune, f, cache, false)?;
+                        if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) { drop((ty, val, b)); e.to_owned() }
+                        else {
+                            let n = v.decl_name(rt)?.to_owned();
+                            let nd = v.nondep(rt)?;
+                            mk_let(rt, n, ty, val, b, nd)?
+                        }
+                    }
+                    ExprView::Mdata(v) => {
+                        let old = v.expr(rt)?;
+                        let x = go::<C, BY_DEPTH, P, F>(rt, old, off, prune, f, cache, false)?;
+                        if x.borrow().same(old) { drop(x); e.to_owned() }
+                        else { let d = v.data(rt)?.to_owned(); mk_mdata(rt, d, x)? }
+                    }
+                    ExprView::Proj(v) => {
+                        let old = v.struct_(rt)?;
+                        let x = go::<C, BY_DEPTH, P, F>(rt, old, off, prune, f, cache, false)?;
+                        if x.borrow().same(old) { drop(x); e.to_owned() }
+                        else { let s = v.type_name(rt)?.to_owned(); let i = v.idx(rt)?.to_owned(); mk_proj(rt, s, i, x)? }
+                    }
+                    _ => return Ok(e.to_owned()),
                 }
             }
-            ExprView::ForallE(v) => {
-                let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-                let ty = go(rt, x, off, f, cache, by_depth, false)?;
-                let b = go(rt, y, off + 1, f, cache, by_depth, false)?;
-                if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
-                else {
-                    let n = v.binder_name(rt)?.to_owned();
-                    let bi = v.binder_info(rt)?;
-                    mk_binding(rt, FORALL, n, ty, b, bi)?
-                }
-            }
-            ExprView::LetE(v) => {
-                let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
-                let ty = go(rt, x, off, f, cache, by_depth, false)?;
-                let val = go(rt, y, off, f, cache, by_depth, false)?;
-                let b = go(rt, z, off + 1, f, cache, by_depth, false)?;
-                if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) { drop((ty, val, b)); e.to_owned() }
-                else {
-                    let n = v.decl_name(rt)?.to_owned();
-                    let nd = v.nondep(rt)?;
-                    mk_let(rt, n, ty, val, b, nd)?
-                }
-            }
-            ExprView::Mdata(v) => {
-                let old = v.expr(rt)?;
-                let x = go(rt, old, off, f, cache, by_depth, false)?;
-                if x.borrow().same(old) { drop(x); e.to_owned() }
-                else { let d = v.data(rt)?.to_owned(); mk_mdata(rt, d, x)? }
-            }
-            ExprView::Proj(v) => {
-                let old = v.struct_(rt)?;
-                let x = go(rt, old, off, f, cache, by_depth, false)?;
-                if x.borrow().same(old) { drop(x); e.to_owned() }
-                else { let s = v.type_name(rt)?.to_owned(); let i = v.idx(rt)?.to_owned(); mk_proj(rt, s, i, x)? }
-            }
-            _ => return Ok(e.to_owned()),
-        },
+        }
     };
     if shared {
         cache.insert(key, r.clone());
@@ -327,18 +399,15 @@ fn variable<'a, C: Core>(rt: &mut Rt<H<C>>, e: E<'a>) -> R<Option<(usize, Ref<'a
 /// `abstract e xs`: occurrences of the free variables or metavariables `xs[i]` become loose bound variables,
 /// `xs[n - 1]` the innermost.
 pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: E, xs: &[E]) -> R<Obj<lean::Expr>> {
-    if !has_fvar(rt, e)? && !has_mvar(rt, e)? {
+    if expr_flags(rt, e)? & (3 << 40) == 0 {
         return Ok(e.to_owned());
     }
-    let mut keys = Vec::new();
+    let mut keys: smallvec::SmallVec<[Option<(usize, Ref<'_, lean::Name>)>; 8]> = smallvec::SmallVec::with_capacity(xs.len());
     for &x in xs {
         keys.push(variable(rt, x)?);
     }
     let n = xs.len();
-    replace(rt, e, &mut |rt, m, off| {
-        if !has_fvar(rt, m)? && !has_mvar(rt, m)? {
-            return keep(m);
-        }
+    replace_pruned(rt, e, |rt, m, _| Ok(expr_flags(rt, m)? & (3 << 40) == 0), &mut |rt, m, off| {
         if let Some((t, id)) = variable(rt, m)? {
             for i in (0..n).rev() {
                 if keys[i].is_some_and(|(k, x)| k == t && lean_rt::name::eq(x, id)) {
@@ -411,20 +480,56 @@ fn name_eq(x: Ref<lean::Name>, y: Ref<lean::Name>) -> bool {
 
 /// Structural equality of terms on Lean objects: `Expr.equal` with `binders`, `Expr.eqv` (binder names and
 /// infos ignored) without.
-pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
+pub fn eq<'a, 'b, C: Core>(rt: &mut Rt<H<C>>, a: E<'a>, b: E<'b>, binders: bool) -> R<bool> {
     if a.same(b) {
         return Ok(true);
     }
-    let mut todo: smallvec::SmallVec<[(E, E); 16]> = smallvec::smallvec![(a, b)];
+    let (ra0, rb0) = (a.erase(), b.erase());
+    let (ae0, be0) = (ra0.is_external(), rb0.is_external());
+    if !ae0 && !be0 {
+        if ra0.obj_tag() != rb0.obj_tag()
+            || ra0.scalar_field::<u64>(ra0.num_objs(), 0) as u32 != rb0.scalar_field::<u64>(rb0.num_objs(), 0) as u32
+        {
+            return Ok(false);
+        }
+    } else if ae0 && be0 {
+        if let (Some((ka, _)), Some((kb, _))) = (ra0.external_word(), rb0.external_word())
+            && ka & 0xff == super::handles::K_EXPR
+            && kb & 0xff == super::handles::K_EXPR
+        {
+            let (ea, eb) = (crate::expr::Expr((ka >> 32) as u32), crate::expr::Expr((kb >> 32) as u32));
+            if ea == eb {
+                return Ok(true);
+            }
+            if rt.host.hs.fvar_alts().is_empty() {
+                return Ok(rt.elab().m.st_ref().expr_equal(ea, eb, binders));
+            }
+        }
+    } else {
+        let (h_side, p_side) = if ae0 { (ra0, rb0) } else { (rb0, ra0) };
+        if let Some((kh, dh)) = h_side.external_word()
+            && kh & 0xff == super::handles::K_EXPR
+        {
+            if super::handles::handle_tag(kh) != p_side.obj_tag() {
+                return Ok(false);
+            }
+            if let Some(hd) = rt.host.hs.slot_data(dh)
+                && hd as u32 != p_side.scalar_field::<u64>(p_side.num_objs(), 0) as u32
+            {
+                return Ok(false);
+            }
+            return eq_native_lean_ref(rt, crate::expr::Expr((kh >> 32) as u32), p_side, binders);
+        }
+    }
+    let mut todo: smallvec::SmallVec<[(Ref<'a>, Ref<'b>); 16]> = smallvec::smallvec![(ra0, rb0)];
     let mut seen: Option<FxHashSet<(usize, usize)>> = None;
     let mut steps: usize = 0;
-    while let Some((a, b)) = todo.pop() {
-        if a.same(b) {
+    while let Some((ra, rb)) = todo.pop() {
+        if ra.same(rb) {
             continue;
         }
-        let (ae, be) = (a.is_external(), b.is_external());
+        let (ae, be) = (ra.is_external(), rb.is_external());
         if !ae && !be {
-            let (ra, rb) = (a.erase(), b.erase());
             let tag = ra.obj_tag();
             if tag != rb.obj_tag() {
                 return Ok(false);
@@ -470,8 +575,10 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
                     continue;
                 }
                 5 => {
-                    todo.push((ra.field(0).downcast().map_err(Trap)?, rb.field(0).downcast().map_err(Trap)?));
-                    todo.push((ra.field(1).downcast().map_err(Trap)?, rb.field(1).downcast().map_err(Trap)?));
+                    let (fa, fb) = (ra.field(0), rb.field(0));
+                    let (aa, ab) = (ra.field(1), rb.field(1));
+                    if !fa.same(fb) { todo.push((fa, fb)); }
+                    if !aa.same(ab) { todo.push((aa, ab)); }
                     continue;
                 }
                 6 | 7 => {
@@ -480,8 +587,10 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
                     {
                         return Ok(false);
                     }
-                    todo.push((ra.field(1).downcast().map_err(Trap)?, rb.field(1).downcast().map_err(Trap)?));
-                    todo.push((ra.field(2).downcast().map_err(Trap)?, rb.field(2).downcast().map_err(Trap)?));
+                    let (ta, tb) = (ra.field(1), rb.field(1));
+                    let (ba, bb) = (ra.field(2), rb.field(2));
+                    if !ta.same(tb) { todo.push((ta, tb)); }
+                    if !ba.same(bb) { todo.push((ba, bb)); }
                     continue;
                 }
                 8 => {
@@ -490,9 +599,12 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
                     {
                         return Ok(false);
                     }
-                    todo.push((ra.field(1).downcast().map_err(Trap)?, rb.field(1).downcast().map_err(Trap)?));
-                    todo.push((ra.field(2).downcast().map_err(Trap)?, rb.field(2).downcast().map_err(Trap)?));
-                    todo.push((ra.field(3).downcast().map_err(Trap)?, rb.field(3).downcast().map_err(Trap)?));
+                    let (ta, tb) = (ra.field(1), rb.field(1));
+                    let (va, vb) = (ra.field(2), rb.field(2));
+                    let (ba, bb) = (ra.field(3), rb.field(3));
+                    if !ta.same(tb) { todo.push((ta, tb)); }
+                    if !va.same(vb) { todo.push((va, vb)); }
+                    if !ba.same(bb) { todo.push((ba, bb)); }
                     continue;
                 }
                 9 => {
@@ -502,7 +614,8 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
                     continue;
                 }
                 10 => {
-                    todo.push((ra.field(1).downcast().map_err(Trap)?, rb.field(1).downcast().map_err(Trap)?));
+                    let (ba, bb) = (ra.field(1), rb.field(1));
+                    if !ba.same(bb) { todo.push((ba, bb)); }
                     continue;
                 }
                 11 => {
@@ -511,14 +624,15 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
                     {
                         return Ok(false);
                     }
-                    todo.push((ra.field(2).downcast().map_err(Trap)?, rb.field(2).downcast().map_err(Trap)?));
+                    let (ba, bb) = (ra.field(2), rb.field(2));
+                    if !ba.same(bb) { todo.push((ba, bb)); }
                     continue;
                 }
                 _ => {}
             }
         } else {
             if ae && be {
-                if let (Some((ka, _)), Some((kb, _))) = (a.erase().external_word(), b.erase().external_word())
+                if let (Some((ka, _)), Some((kb, _))) = (ra.external_word(), rb.external_word())
                     && ka & 0xff == super::handles::K_EXPR
                     && kb & 0xff == super::handles::K_EXPR
                 {
@@ -534,25 +648,25 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
                     }
                 }
             } else if ae != be {
-                let (h_side, p_side) = if ae { (a, b) } else { (b, a) };
-                if let Some((kh, dh)) = h_side.erase().external_word()
+                let (h_side, p_side) = if ae { (ra, rb) } else { (rb, ra) };
+                if let Some((kh, dh)) = h_side.external_word()
                     && kh & 0xff == super::handles::K_EXPR
                 {
-                    let pr = p_side.erase();
-                    if rt.host.hs.slot_tag(dh) != pr.obj_tag() {
+                    if super::handles::handle_tag(kh) != p_side.obj_tag() {
                         return Ok(false);
                     }
                     if let Some(hd) = rt.host.hs.slot_data(dh)
-                        && hd as u32 != pr.scalar_field::<u64>(pr.num_objs(), 0) as u32
+                        && hd as u32 != p_side.scalar_field::<u64>(p_side.num_objs(), 0) as u32
                     {
                         return Ok(false);
                     }
-                    if !eq_native_lean(rt, crate::expr::Expr((kh >> 32) as u32), p_side, binders)? {
+                    if !eq_native_lean_ref(rt, crate::expr::Expr((kh >> 32) as u32), p_side, binders)? {
                         return Ok(false);
                     }
                     continue;
                 }
             }
+            let (a, b): (E<'a>, E<'b>) = (ra.downcast().map_err(Trap)?, rb.downcast().map_err(Trap)?);
             if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
                 return Ok(false);
             }
@@ -560,10 +674,11 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
         steps += 1;
         if steps >= 16 {
             let set = seen.get_or_insert_with(FxHashSet::default);
-            if !set.insert((a.addr(), b.addr())) {
+            if !set.insert((ra.addr(), rb.addr())) {
                 continue;
             }
         }
+        let (a, b): (E<'a>, E<'b>) = (ra.downcast().map_err(Trap)?, rb.downcast().map_err(Trap)?);
         match (a.view(rt)?, b.view(rt)?) {
             (ExprView::Bvar(x), ExprView::Bvar(y)) => {
                 if !x.de_bruijn_index(rt)?.same(y.de_bruijn_index(rt)?) {
@@ -600,31 +715,31 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
                     return Ok(false);
                 }
             }
-            (ExprView::App(x), ExprView::App(y)) => todo.extend([(x.fn_(rt)?, y.fn_(rt)?), (x.arg(rt)?, y.arg(rt)?)]),
+            (ExprView::App(x), ExprView::App(y)) => todo.extend([(x.fn_(rt)?.erase(), y.fn_(rt)?.erase()), (x.arg(rt)?.erase(), y.arg(rt)?.erase())]),
             (ExprView::Lam(x), ExprView::Lam(y)) => {
                 if binders && (!name_eq(x.binder_name(rt)?, y.binder_name(rt)?) || x.binder_info(rt)? != y.binder_info(rt)?) {
                     return Ok(false);
                 }
-                todo.extend([(x.binder_type(rt)?, y.binder_type(rt)?), (x.body(rt)?, y.body(rt)?)]);
+                todo.extend([(x.binder_type(rt)?.erase(), y.binder_type(rt)?.erase()), (x.body(rt)?.erase(), y.body(rt)?.erase())]);
             }
             (ExprView::ForallE(x), ExprView::ForallE(y)) => {
                 if binders && (!name_eq(x.binder_name(rt)?, y.binder_name(rt)?) || x.binder_info(rt)? != y.binder_info(rt)?) {
                     return Ok(false);
                 }
-                todo.extend([(x.binder_type(rt)?, y.binder_type(rt)?), (x.body(rt)?, y.body(rt)?)]);
+                todo.extend([(x.binder_type(rt)?.erase(), y.binder_type(rt)?.erase()), (x.body(rt)?.erase(), y.body(rt)?.erase())]);
             }
             (ExprView::LetE(x), ExprView::LetE(y)) => {
                 if x.nondep(rt)? != y.nondep(rt)? || (binders && !name_eq(x.decl_name(rt)?, y.decl_name(rt)?)) {
                     return Ok(false);
                 }
-                todo.extend([(x.type_(rt)?, y.type_(rt)?), (x.value(rt)?, y.value(rt)?), (x.body(rt)?, y.body(rt)?)]);
+                todo.extend([(x.type_(rt)?.erase(), y.type_(rt)?.erase()), (x.value(rt)?.erase(), y.value(rt)?.erase()), (x.body(rt)?.erase(), y.body(rt)?.erase())]);
             }
-            (ExprView::Mdata(x), ExprView::Mdata(y)) => todo.push((x.expr(rt)?, y.expr(rt)?)),
+            (ExprView::Mdata(x), ExprView::Mdata(y)) => todo.push((x.expr(rt)?.erase(), y.expr(rt)?.erase())),
             (ExprView::Proj(x), ExprView::Proj(y)) => {
                 if !name_eq(x.type_name(rt)?, y.type_name(rt)?) || !x.idx(rt)?.eq(y.idx(rt)?) {
                     return Ok(false);
                 }
-                todo.push((x.struct_(rt)?, y.struct_(rt)?));
+                todo.push((x.struct_(rt)?.erase(), y.struct_(rt)?.erase()));
             }
             _ => return Ok(false),
         }
@@ -699,12 +814,15 @@ fn levels_eq_native_lean<C: Core>(rt: &mut Rt<H<C>>, us: crate::level::Levels, m
 /// Zero-handle structural comparison of a native store `Expr` against a Lean `Expr`,
 /// avoiding temporary `K_EXPR` child handle projections on mixed `K_EXPR` vs plain Lean `Expr` trees.
 pub(super) fn eq_native_lean<C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Expr, b: E, binders: bool) -> R<bool> {
+    eq_native_lean_ref(rt, ea, b.erase(), binders)
+}
+
+fn eq_native_lean_ref<'b, C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Expr, br0: Ref<'b>, binders: bool) -> R<bool> {
     use crate::expr::{E as NE, ProjIndex};
-    let mut todo: smallvec::SmallVec<[(crate::expr::Expr, E); 8]> = smallvec::smallvec![(ea, b)];
+    let mut todo: smallvec::SmallVec<[(crate::expr::Expr, Ref<'b>); 8]> = smallvec::smallvec![(ea, br0)];
     let mut seen: Option<FxHashSet<(u32, usize)>> = None;
     let mut steps = 0usize;
-    while let Some((ea, b)) = todo.pop() {
-        let br = b.erase();
+    while let Some((ea, br)) = todo.pop() {
         if br.is_external() {
             if let Some((kb, _)) = br.external_word()
                 && kb & 0xff == super::handles::K_EXPR
@@ -721,7 +839,8 @@ pub(super) fn eq_native_lean<C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Expr, 
                 }
             }
             let a_obj = super::handles::term(&mut rt.host, ea);
-            if !eq(rt, a_obj.borrow(), b, binders)? {
+            let b_typed: E<'b> = br.downcast().map_err(Trap)?;
+            if !eq(rt, a_obj.borrow(), b_typed, binders)? {
                 return Ok(false);
             }
             continue;
@@ -760,8 +879,8 @@ pub(super) fn eq_native_lean<C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Expr, 
                 if !levels_eq_native_lean(rt, us, br.field(1).downcast().map_err(Trap)?)? { return Ok(false); }
             }
             (NE::App(f, a), 5) => {
-                todo.push((f, br.field(0).downcast().map_err(Trap)?));
-                todo.push((a, br.field(1).downcast().map_err(Trap)?));
+                todo.push((f, br.field(0)));
+                todo.push((a, br.field(1)));
             }
             (NE::Lam(n, bi, t, body), 6) | (NE::Pi(n, bi, t, body), 7) => {
                 if binders && (bi.code() != br.scalar_field::<u8>(3, 8)
@@ -769,8 +888,8 @@ pub(super) fn eq_native_lean<C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Expr, 
                 {
                     return Ok(false);
                 }
-                todo.push((t, br.field(1).downcast().map_err(Trap)?));
-                todo.push((body, br.field(2).downcast().map_err(Trap)?));
+                todo.push((t, br.field(1)));
+                todo.push((body, br.field(2)));
             }
             (NE::Let(n, t, v, body, nd), 8) => {
                 if nd != (br.scalar_field::<u8>(4, 8) != 0)
@@ -778,9 +897,9 @@ pub(super) fn eq_native_lean<C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Expr, 
                 {
                     return Ok(false);
                 }
-                todo.push((t, br.field(1).downcast().map_err(Trap)?));
-                todo.push((v, br.field(2).downcast().map_err(Trap)?));
-                todo.push((body, br.field(3).downcast().map_err(Trap)?));
+                todo.push((t, br.field(1)));
+                todo.push((v, br.field(2)));
+                todo.push((body, br.field(3)));
             }
             (NE::Nat(k), 9) => {
                 let lit = br.field(0).downcast::<lean::Literal>().map_err(Trap)?;
@@ -810,7 +929,7 @@ pub(super) fn eq_native_lean<C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Expr, 
                 if !ok { return Ok(false); }
             }
             (NE::MData(_, body), 10) => {
-                todo.push((body, br.field(1).downcast().map_err(Trap)?));
+                todo.push((body, br.field(1)));
             }
             (NE::Proj(s, idx, body), 11) => {
                 if !super::syntax::same_name(&rt.elab().m.st_ref().names, s, br.field(0)) { return Ok(false); }
@@ -820,7 +939,7 @@ pub(super) fn eq_native_lean<C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Expr, 
                     ProjIndex::Big(bi) => idx_ref.big() == num_bigint::BigInt::from(rt.elab().m.st_ref().ex.bignats[bi as usize].clone()),
                 };
                 if !ok { return Ok(false); }
-                todo.push((body, br.field(2).downcast().map_err(Trap)?));
+                todo.push((body, br.field(2)));
             }
             _ => return Ok(false),
         }
@@ -896,9 +1015,149 @@ fn is_binder_name_hint_const(name: Ref<lean::Name>) -> bool {
 
 /// Fast native `Expr.findImpl?` for recognized zero-capture Lean core predicates on Lean `Expr` objects.
 pub(super) fn find_fast_lean<C: Core>(rt: &mut Rt<H<C>>, e: E, p: Ref, pred: FindPred) -> R<Obj<Opt<lean::Expr>>> {
+    let req_flag: u32 = match pred {
+        FindPred::IsMData => crate::expr::F_MDATA,
+        FindPred::IsProj => crate::expr::F_PROJ,
+        FindPred::IsLet | FindPred::IsDepLet => crate::expr::F_LET,
+        _ => 0,
+    };
     let mut seen = FxHashSet::default();
-    let mut todo: smallvec::SmallVec<[E; 32]> = smallvec::smallvec![e];
-    while let Some(x) = todo.pop() {
+    let mut todo: smallvec::SmallVec<[Ref<'_>; 32]> = smallvec::smallvec![e.erase()];
+    while let Some(rx) = todo.pop() {
+        if !rx.is_external() {
+            let tag = rx.obj_tag();
+            match tag {
+                0 | 1 | 2 | 3 | 9 => continue,
+                4 => {
+                    if pred == FindPred::IsBinderNameHint {
+                        let name = rx.field(0);
+                        if !name.is_scalar() && name.obj_tag() == 1 && name.field(0).is_scalar()
+                            && is_binder_name_hint_const(name.downcast().map_err(Trap)?)
+                        {
+                            return Ok(Obj::some(rx.downcast::<lean::Expr>().map_err(Trap)?.to_owned()));
+                        }
+                    }
+                    continue;
+                }
+                5 => {
+                    if rx.is_shared() && !seen.insert(rx.addr()) {
+                        continue;
+                    }
+                    match pred {
+                        FindPred::IsPreMatchCond => {
+                            let f = rx.field(0);
+                            let hit = if !f.is_external() {
+                                f.obj_tag() == 4 && is_lean_grind_const(f.field(0).downcast().map_err(Trap)?, b"PreMatchCond")
+                            } else if let Some((kf, _)) = f.external_word() && kf & 0xff == super::handles::K_EXPR {
+                                let ef = crate::expr::Expr((kf >> 32) as u32);
+                                let tn = rt.elab().m.st().names.of("Lean.Grind.PreMatchCond");
+                                matches!(rt.elab().m.st_ref().get(ef), crate::expr::E::Const(c, _) if c == tn)
+                            } else {
+                                let fv = f.downcast::<lean::Expr>().map_err(Trap)?.view(rt)?;
+                                matches!(fv, ExprView::Const(c) if is_lean_grind_const(c.decl_name(rt)?, b"PreMatchCond"))
+                            };
+                            if hit {
+                                return Ok(Obj::some(rx.downcast::<lean::Expr>().map_err(Trap)?.to_owned()));
+                            }
+                        }
+                        FindPred::IsSimpMatchDiscrsOnly => {
+                            let f = rx.field(0);
+                            let hit = if !f.is_external() {
+                                if f.obj_tag() == 5 {
+                                    let g = f.field(0);
+                                    if !g.is_external() {
+                                        g.obj_tag() == 4 && is_lean_grind_const(g.field(0).downcast().map_err(Trap)?, b"simpMatchDiscrsOnly")
+                                    } else {
+                                        let gv = g.downcast::<lean::Expr>().map_err(Trap)?.view(rt)?;
+                                        matches!(gv, ExprView::Const(c) if is_lean_grind_const(c.decl_name(rt)?, b"simpMatchDiscrsOnly"))
+                                    }
+                                } else { false }
+                            } else if let Some((kf, _)) = f.external_word() && kf & 0xff == super::handles::K_EXPR {
+                                let ef = crate::expr::Expr((kf >> 32) as u32);
+                                let tn = rt.elab().m.st().names.of("Lean.Grind.simpMatchDiscrsOnly");
+                                let st = rt.elab().m.st_ref();
+                                matches!(st.get(ef), crate::expr::E::App(g, _) if matches!(st.get(g), crate::expr::E::Const(c, _) if c == tn))
+                            } else {
+                                let fv = f.downcast::<lean::Expr>().map_err(Trap)?.view(rt)?;
+                                if let ExprView::App(b) = fv {
+                                    let g = b.fn_(rt)?;
+                                    matches!(g.view(rt)?, ExprView::Const(c) if is_lean_grind_const(c.decl_name(rt)?, b"simpMatchDiscrsOnly"))
+                                } else { false }
+                            };
+                            if hit {
+                                return Ok(Obj::some(rx.downcast::<lean::Expr>().map_err(Trap)?.to_owned()));
+                            }
+                        }
+                        _ => {}
+                    }
+                    todo.push(rx.field(1));
+                    todo.push(rx.field(0));
+                    continue;
+                }
+                6 | 7 => {
+                    if rx.is_shared() && !seen.insert(rx.addr()) {
+                        continue;
+                    }
+                    if tag == 6 && pred == FindPred::IsEtaReducible {
+                        let step = rt.apply_obj::<Obj>(p.to_owned(), [rx.to_owned()])?.borrow().obj_tag();
+                        if step != 0 {
+                            return Ok(Obj::some(rx.downcast::<lean::Expr>().map_err(Trap)?.to_owned()));
+                        }
+                    }
+                    todo.push(rx.field(2));
+                    todo.push(rx.field(1));
+                    continue;
+                }
+                8 => {
+                    if rx.is_shared() && !seen.insert(rx.addr()) {
+                        continue;
+                    }
+                    if pred == FindPred::IsLet || (pred == FindPred::IsDepLet && rx.scalar_field::<u8>(4, 8) == 0) {
+                        return Ok(Obj::some(rx.downcast::<lean::Expr>().map_err(Trap)?.to_owned()));
+                    }
+                    todo.push(rx.field(3));
+                    todo.push(rx.field(2));
+                    todo.push(rx.field(1));
+                    continue;
+                }
+                10 => {
+                    if rx.is_shared() && !seen.insert(rx.addr()) {
+                        continue;
+                    }
+                    if pred == FindPred::IsMData {
+                        return Ok(Obj::some(rx.downcast::<lean::Expr>().map_err(Trap)?.to_owned()));
+                    }
+                    todo.push(rx.field(1));
+                    continue;
+                }
+                11 => {
+                    if rx.is_shared() && !seen.insert(rx.addr()) {
+                        continue;
+                    }
+                    if pred == FindPred::IsProj {
+                        return Ok(Obj::some(rx.downcast::<lean::Expr>().map_err(Trap)?.to_owned()));
+                    }
+                    todo.push(rx.field(2));
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if let Some((k, _)) = rx.external_word() && k & 0xff == super::handles::K_EXPR {
+            if rx.is_shared() && !seen.insert(rx.addr()) {
+                continue;
+            }
+            let ek = crate::expr::Expr((k >> 32) as u32);
+            if req_flag != 0 && (rt.elab().m.st_ref().ex.flags(ek) & req_flag) == 0 {
+                continue;
+            }
+            let res = super::boundary::find_fast_kexpr(rt, p, ek, pred)?;
+            if res.borrow().obj_tag() != 0 {
+                return Ok(res);
+            }
+            continue;
+        }
+        let x: E = rx.downcast().map_err(Trap)?;
         let v = x.view(rt)?;
         if !matches!(v, ExprView::Const(_) | ExprView::Bvar(_) | ExprView::Sort(_)) && x.is_shared() && !seen.insert(x.addr()) {
             continue;
@@ -938,14 +1197,14 @@ pub(super) fn find_fast_lean<C: Core>(rt: &mut Rt<H<C>>, e: E, p: Ref, pred: Fin
         }
         match v {
             ExprView::App(a) => {
-                todo.push(a.arg(rt)?);
-                todo.push(a.fn_(rt)?);
+                todo.push(a.arg(rt)?.erase());
+                todo.push(a.fn_(rt)?.erase());
             }
-            ExprView::Lam(b) => todo.extend([b.body(rt)?, b.binder_type(rt)?]),
-            ExprView::ForallE(b) => todo.extend([b.body(rt)?, b.binder_type(rt)?]),
-            ExprView::LetE(l) => todo.extend([l.body(rt)?, l.value(rt)?, l.type_(rt)?]),
-            ExprView::Proj(p) => todo.push(p.struct_(rt)?),
-            ExprView::Mdata(m) => todo.push(m.expr(rt)?),
+            ExprView::Lam(b) => todo.extend([b.body(rt)?.erase(), b.binder_type(rt)?.erase()]),
+            ExprView::ForallE(b) => todo.extend([b.body(rt)?.erase(), b.binder_type(rt)?.erase()]),
+            ExprView::LetE(l) => todo.extend([l.body(rt)?.erase(), l.value(rt)?.erase(), l.type_(rt)?.erase()]),
+            ExprView::Proj(p) => todo.push(p.struct_(rt)?.erase()),
+            ExprView::Mdata(m) => todo.push(m.expr(rt)?.erase()),
             _ => {}
         }
     }
@@ -1251,11 +1510,7 @@ pub fn lift<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, d: u32) -> R<Obj<lean::Exp
     if d == 0 || s >= range(rt, e)? {
         return Ok(e.to_owned());
     }
-    replace(rt, e, &mut |rt, m, off| {
-        let Some(s1) = s.checked_add(off) else { return keep(m) };
-        if s1 >= range(rt, m)? {
-            return keep(m);
-        }
+    replace_pruned(rt, e, |rt, m, off| Ok(match s.checked_add(off) { Some(s1) => s1 >= range(rt, m)?, None => true }), &mut |rt, m, _off| {
         if let Some(i) = bvar_index(rt, m)? {
             let index = i.checked_add(d).ok_or_else(|| Trap("too many bound variables".into()))?;
             return Ok(Step::Replace(mk_bvar(rt, index as usize)?));
@@ -1269,11 +1524,7 @@ pub fn lower<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, d: u32) -> R<Obj<lean::Ex
     if d == 0 || d > s || s >= range(rt, e)? {
         return Ok(e.to_owned());
     }
-    replace(rt, e, &mut |rt, m, off| {
-        let Some(s1) = s.checked_add(off) else { return keep(m) };
-        if s1 >= range(rt, m)? {
-            return keep(m);
-        }
+    replace_pruned(rt, e, |rt, m, off| Ok(match s.checked_add(off) { Some(s1) => s1 >= range(rt, m)?, None => true }), &mut |rt, m, _off| {
         if let Some(i) = bvar_index(rt, m)? {
             return Ok(Step::Replace(mk_bvar(rt, (i - d) as usize)?));
         }
@@ -1288,11 +1539,8 @@ pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, subst: &[E], rev: b
     if n == 0 || s >= range(rt, e)? {
         return Ok(e.to_owned());
     }
-    replace(rt, e, &mut |rt, m, off| {
-        let Some(s1) = s.checked_add(off) else { return keep(m) };
-        if s1 >= range(rt, m)? {
-            return keep(m);
-        }
+    replace_pruned(rt, e, |rt, m, off| Ok(match s.checked_add(off) { Some(s1) => s1 >= range(rt, m)?, None => true }), &mut |rt, m, off| {
+        let s1 = s + off;
         if let Some(i) = bvar_index(rt, m)? && i >= s1 {
             let k = (i - s1) as usize;
             if k < n {

@@ -3,6 +3,21 @@
 use crate::name::{MapPrefix, MapVec, Name, Names, Part};
 use rustc_hash::FxHashMap;
 
+const LEVEL_FRONT_BITS: u32 = 10;
+
+#[derive(Clone, Copy)]
+struct LevelFront {
+    node: LNode,
+    level: Level,
+    epoch: u64,
+}
+
+impl Default for LevelFront {
+    fn default() -> Self {
+        Self { node: LNode::Zero, level: Level(0), epoch: 0 }
+    }
+}
+
 /// The order of universe metavariables `Level.normLt` sorts by: Lean compares their names.
 pub type MVarLt<'a> = &'a dyn Fn(u32, u32) -> bool;
 
@@ -74,7 +89,9 @@ impl PublishedLevels {
 pub struct LevelStore {
     nodes: LevelVec<LNode>,
     flags: LevelVec<u8>,
-    map: std::cell::RefCell<FxHashMap<LNode, Level>>,
+    map: std::cell::RefCell<hashbrown::HashTable<Level>>,
+    front: Box<[LevelFront]>,
+    front_epoch: std::cell::Cell<u64>,
     lists: LevelVec<(u32, u32)>,
     list_data: LevelVec<Level>,
     list_flags: LevelVec<u8>,
@@ -106,7 +123,9 @@ impl LevelStore {
         let mut s = LevelStore {
             nodes: LevelVec::default(),
             flags: LevelVec::default(),
-            map: std::cell::RefCell::default(),
+            map: std::cell::RefCell::new(hashbrown::HashTable::new()),
+            front: vec![LevelFront::default(); 1 << LEVEL_FRONT_BITS].into_boxed_slice(),
+            front_epoch: std::cell::Cell::new(1),
             lists: LevelVec::default(),
             list_data: LevelVec::default(),
             list_flags: LevelVec::default(),
@@ -126,8 +145,46 @@ impl LevelStore {
         s.checkpoint();
         s
     }
+    #[inline(always)]
+    fn hash_lnode(n: LNode) -> u64 {
+        let (tag, a, b) = match n {
+            LNode::Zero => (0u64, 0u64, 0u64),
+            LNode::Succ(x) => (1, x.0 as u64, 0),
+            LNode::Max(x, y) => (2, x.0 as u64, y.0 as u64),
+            LNode::IMax(x, y) => (3, x.0 as u64, y.0 as u64),
+            LNode::Param(x) => (4, x.0 as u64, 0),
+            LNode::MVar(x) => (5, x as u64, 0),
+        };
+        let mut h = (tag | (a << 32)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        h ^= b;
+        h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        h ^ (h >> 31)
+    }
+
+    #[inline(always)]
+    fn invalidate_front(&self) {
+        self.front_epoch.set(self.front_epoch.get() + 1);
+    }
+
+    #[inline]
     pub fn mk(&mut self, n: LNode) -> Level {
-        if let Some(&l) = self.map.get_mut().get(&n) {
+        let h = Self::hash_lnode(n);
+        let slot = (h >> (64 - LEVEL_FRONT_BITS)) as usize;
+        let ep = self.front_epoch.get();
+        let f = self.front[slot];
+        if f.epoch == ep && f.node == n {
+            return f.level;
+        }
+        let l = self.mk_slow(n, h);
+        self.front[slot] = LevelFront { node: n, level: l, epoch: self.front_epoch.get() };
+        l
+    }
+
+    #[inline(never)]
+    fn mk_slow(&mut self, n: LNode, h: u64) -> Level {
+        let (nodes, pnodes) = (&self.nodes, &self.pnodes);
+        let get_node = |id: Level| if id.0 < PERSIST_BASE { nodes[id.0 as usize] } else { pnodes[(id.0 - PERSIST_BASE) as usize] };
+        if let Some(&l) = self.map.get_mut().find(h, |&id| get_node(id) == n) {
             return l;
         }
         if self.closed_persisted && self.node_flags(n) & HAS_MVAR == 0 {
@@ -137,7 +194,11 @@ impl LevelStore {
         let l = Level(self.nodes.len() as u32);
         self.nodes.push(n);
         self.flags.push(f);
-        self.map.get_mut().insert(n, l);
+        let (nodes, pnodes) = (&self.nodes, &self.pnodes);
+        self.map.get_mut().insert_unique(h, l, |&id| {
+            let kn = if id.0 < PERSIST_BASE { nodes[id.0 as usize] } else { pnodes[(id.0 - PERSIST_BASE) as usize] };
+            Self::hash_lnode(kn)
+        });
         l
     }
     fn node_flags(&self, n: LNode) -> u8 {
@@ -198,30 +259,55 @@ impl LevelStore {
             LNode::IMax(a, b) => LNode::IMax(self.persist(a)?, self.persist(b)?),
             n => n,
         };
-        if let Some(&p) = self.map.get_mut().get(&n)
-            && self.is_lasting(p)
+        let h = Self::hash_lnode(n);
         {
-            return Some(p);
+            let (nodes, pnodes) = (&self.nodes, &self.pnodes);
+            let get_node = |id: Level| if id.0 < PERSIST_BASE { nodes[id.0 as usize] } else { pnodes[(id.0 - PERSIST_BASE) as usize] };
+            if let Some(&p) = self.map.get_mut().find(h, |&id| get_node(id) == n)
+                && ((p.0 as usize) < self.base.0 || p.0 >= PERSIST_BASE)
+            {
+                return Some(p);
+            }
         }
         let p = Level(PERSIST_BASE.checked_add(u32::try_from(self.pnodes.len()).ok()?)?);
         let f = self.node_flags(n);
         self.pnodes.push(n);
         self.pflags.push(f);
-        self.map.get_mut().insert(n, p);
+        {
+            let (nodes, pnodes) = (&self.nodes, &self.pnodes);
+            let get_node = |id: Level| if id.0 < PERSIST_BASE { nodes[id.0 as usize] } else { pnodes[(id.0 - PERSIST_BASE) as usize] };
+            let map = self.map.get_mut();
+            if let Some(slot) = map.find_mut(h, |&id| get_node(id) == n) {
+                *slot = p;
+            } else {
+                map.insert_unique(h, p, |&id| Self::hash_lnode(get_node(id)));
+            }
+        }
+        self.invalidate_front();
         Some(p)
     }
     /// Intern a lasting level node (all children lasting, no mvars) into the persistent segment through `&self`.
     pub(crate) fn intern_persisted_shared(&self, n: LNode) -> Option<Level> {
-        if let Some(&p) = self.map.borrow().get(&n)
-            && self.is_lasting(p)
+        let h = Self::hash_lnode(n);
         {
-            return Some(p);
+            let map = self.map.borrow();
+            if let Some(&p) = map.find(h, |&id| self.get(id) == n)
+                && self.is_lasting(p)
+            {
+                return Some(p);
+            }
         }
         let p = Level(PERSIST_BASE.checked_add(u32::try_from(self.pnodes.len()).ok()?)?);
         let f = self.node_flags(n);
         self.pnodes.push_shared(n);
         self.pflags.push_shared(f);
-        self.map.borrow_mut().insert(n, p);
+        let mut map = self.map.borrow_mut();
+        if let Some(slot) = map.find_mut(h, |&id| self.get(id) == n) {
+            *slot = p;
+        } else {
+            map.insert_unique(h, p, |&id| Self::hash_lnode(self.get(id)));
+        }
+        self.invalidate_front();
         Some(p)
     }
     /// Whether `ls` outlives the declaration, as `is_lasting`.
@@ -617,14 +703,14 @@ impl LevelStore {
             // Entries now naming a persisted copy stay.
             let map = self.map.get_mut();
             for i in n..self.nodes.len() {
-                if let std::collections::hash_map::Entry::Occupied(e) = map.entry(self.nodes[i])
-                    && *e.get() == Level(i as u32)
-                {
-                    e.remove();
+                let h = Self::hash_lnode(self.nodes[i]);
+                if let Ok(entry) = map.find_entry(h, |&id| id == Level(i as u32)) {
+                    entry.remove();
                 }
             }
             self.nodes.truncate(n);
             self.flags.truncate(n);
+            self.invalidate_front();
         }
         if l < self.lists.len() {
             let list_map = self.list_map.get_mut();
