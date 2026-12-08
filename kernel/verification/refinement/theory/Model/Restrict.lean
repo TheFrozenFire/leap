@@ -6,8 +6,9 @@ public import Model.Module.Rename
 # Dependency-closed restriction of `RowsOf` and predecessor folding (`stateful-layer-end.md` §2.5)
 
 Specializes M6a's `rowsOf_rename` at `φ = Renaming.id` to obtain `rowsOf_restrict`, defines
-`DepClosedSublist` for dependency-closed entry sublists of a checked history `es`, and folds
-`extendPred` over any `DepClosedSublist` using `Inv.checks` directly at `ν = Renaming.id`.
+`DepClosedSublist` for dependency-closed entry sublists of a checked history `es`, drills
+`cone_subset_of_depClosedSublist` via `cone_ind` + `indBlockSiblings_subset_of_depClosedSublist`,
+and folds `extendPred` over any `DepClosedSublist` using `Inv.checks` directly at `ν = Renaming.id`.
 -/
 
 @[expose] public section
@@ -18,6 +19,26 @@ open Metalean Metalean.Checker.Value Leap.EndStatement
 
 /-- Proof idea: `Renaming.id.f` is the identity, so every `RecStable` equation holds by `rfl`. -/
 theorem recStable_id (rs : List Row) : RecStable Renaming.id rs := by
+  sorry
+
+/-- Every row list installed by `RowsOf` has pairwise distinct row names.
+Proof idea: case split on `d`; single-row kinds have length 1, `.mutualDefs` gives
+`(defs.map (·.sig.name)).Nodup`, and `.inductive` gives `BlockRows.fresh.1`. -/
+theorem rowsOf_rows_nodup {before : List Entry} {d : Decl} {rs : List Row}
+    (hrows : RowsOf before d rs) : (rs.map (·.name)).Nodup := by
+  sorry
+
+/-- Every row name installed by `RowsOf before d rs` is fresh in `allRows before`.
+Proof idea: case split on `d`; non-inductive arms give `FreshName before`, and `.inductive` gives
+`BlockRows.fresh` (disjoint from `logical before` and `flaggedNames before`, hence `allRows before`). -/
+theorem rowsOf_fresh {before : List Entry} {d : Decl} {rs : List Row}
+    (hrows : RowsOf before d rs) : ∀ r ∈ rs, FreshName before r.name := by
+  sorry
+
+/-- Row names across `allRows es` are pairwise distinct in any invariant history `es`.
+Proof idea: induction on `es` using `rowsOf_rows_nodup` and `rowsOf_fresh` at each `h.rows i e`. -/
+theorem Inv.allRows_names_nodup {es : List Entry} (h : Inv ⟨es, List.nil, false⟩) :
+    ((allRows es).map (·.name)).Nodup := by
   sorry
 
 /-! ### `rowsOf_restrict` (`φ = Renaming.id` specialization of `rowsOf_rename`) -/
@@ -79,8 +100,9 @@ theorem DepClosedSublist.logical_take_subset {es es' : List Entry}
 /-- `RowsOf` holds at every position `r` of a dependency-closed sublist `es'` of an invariant
 state `⟨es, [], false⟩`.
 Proof idea: apply `rowsOf_restrict` to `h.rows (hsub.idx r)`: `hcone` is `hsub.coneIn r`,
-`hfresh` and `hquot` weaken along `allRows_take_subset`/`logical_take_subset`, `hnd` comes from
-`RowsOf`, and `hSafeRes` comes from `inv_safe_reserved_prereqs`. -/
+`hfresh` and `hquot` weaken along `allRows_take_subset`/`logical_take_subset` (using `rowsOf_fresh`
+and `RowsOfQuot` on `es.take (hsub.idx r)`), `hnd` is `rowsOf_rows_nodup`, and `hSafeRes` comes
+from `inv_safe_reserved_prereqs`. -/
 theorem rowsOf_of_depClosedSublist {es es' : List Entry}
     (h : Inv ⟨es, List.nil, false⟩) (hsub : DepClosedSublist es es')
     (r : Fin es'.length) :
@@ -109,14 +131,33 @@ theorem pred_of_depClosedSublist {es es' : List Entry}
     ∃ P : Pred, P.rows = logical es' := by
   sorry
 
+/-! ### Drilling `cone_subset_of_depClosedSublist` via `cone_ind` -/
 
+/-- In an invariant history `es`, if `row` lies in `logical (es'.take r)` of a `DepClosedSublist`,
+then every inductive-block sibling of `row.name` in `es.take (hsub.idx r)` also belongs to
+`indBlockSiblings (es'.take r) row.name`.
+Proof idea: locate `j < r` with `row ∈ es'[j].rows`; `es'[j] = es[hsub.idx j]` (`hsub.idx j < hsub.idx r`).
+By `Inv.allRows_names_nodup h`, `es[hsub.idx j]` is the unique entry in `es.take (hsub.idx r)`
+containing a row named `row.name`, so any entry matched by `indBlockSiblings (es.take (hsub.idx r))`
+equals `es'[j] ∈ es'.take r`. -/
+theorem indBlockSiblings_subset_of_depClosedSublist {es es' : List Entry}
+    (h : Inv ⟨es, List.nil, false⟩) (hsub : DepClosedSublist es es')
+    (r : Fin es'.length) {row : Row} (hrow : row ∈ logical (es'.take r.val)) :
+    ∀ n ∈ indBlockSiblings (es.take (hsub.idx r).val) row.name,
+      n ∈ indBlockSiblings (es'.take r.val) row.name := by
+  sorry
 
 /-- For a dependency-closed sublist `es'` of an invariant history `es`, every row in
 `cone e.spelled (es.take (hsub.idx r)) e.decl e.rows` also belongs to
 `cone e.spelled (es'.take r) e.decl e.rows`.
-Proof idea: induction along `cone` in `es.take (hsub.idx r)`; every visited row lies in
-`logical (es'.take r)` by `hsub.coneIn r`, and whole-entry inclusion + unique names (`FreshName`)
-gives `indBlockSiblings (es.take (hsub.idx r)) row.name ⊆ indBlockSiblings (es'.take r) row.name`. -/
+Proof idea: apply `cone_ind` on `cone₁ := cone e.spelled (es.take (hsub.idx r)) e.decl e.rows` with
+`P n := (∀ r₀ ∈ logical before₁, r₀.name = n → r₀ ∈ cone₁) ∧ (∀ r₀ ∈ logical before₂, r₀.name = n → r₀ ∈ cone₂)`:
+- `hbase`: `mem_cone_of_seed` on both sides;
+- `hrefs`: `P.1` gives `r₀ ∈ cone₁`, `hsub.coneIn r` gives `r₀ ∈ logical before₂`, `P.2` gives
+  `r₀ ∈ cone₂`, and `cone_closed_refs` closes both conjuncts;
+- `hsibs`: same, using `indBlockSiblings_subset_of_depClosedSublist` + `cone_closed_indBlockSiblings`.
+Finally, for any `row ∈ cone₁`, `cone_ind` gives `P row.name`, `hsub.coneIn r` puts `row ∈ logical before₂`,
+and `P.2 row` yields `row ∈ cone₂`. -/
 theorem cone_subset_of_depClosedSublist {es es' : List Entry}
     (h : Inv ⟨es, List.nil, false⟩) (hsub : DepClosedSublist es es')
     (r : Fin es'.length) :

@@ -287,6 +287,25 @@ structure TraceInv (tr : Transcript) (ms : Nat → InputId → Meaning)
   chainOK : PredChain (k i iid).entries (chain i iid)
   sync : AcceptedSync (k i iid) (tids i iid) (acceptedState (tr.take i) ms iid)
 
+/-- `StandardQuots` holds vacuously at `K.init` (`entries = []`).
+Proof idea: `List.not_mem_nil`. -/
+theorem standardQuots_init : StandardQuots K.init.entries := by
+  sorry
+
+/-- `StandardQuots` is derived inductively across every `ModelEventSim` step: single-process
+`declare` (`kernel/src/quotient.rs:17-25, 46-50`) accepts `.quotient sig qk` only when
+`sig.name = Model.quotName qk`, and every other `Model.Step` either keeps, flushes, or truncates
+`k.entries`.
+Proof idea: case split on `ModelEventSim` and `Model.Step`; `declareNow`/`declareDeferred` append
+one entry discharged by the quotient-name clause of `ModelEventSim`, `flushed` preserves `decl`,
+and `rollback` takes a prefix. -/
+theorem standardQuots_step {ms : Nat → InputId → Meaning} {iid : InputId} {i : Nat} {ev : Event}
+    {k k' : K} {tids tids' : List TokenId}
+    (hsq : StandardQuots k.entries)
+    (hsim : ModelEventSim ms iid i ev k k' tids tids') :
+    StandardQuots k'.entries := by
+  sorry
+
 /-- Single-step preservation of `Inv`, `StandardQuots`, `PredChain`, and `AcceptedSync` across one
 event `ev` simulated by `ModelEventSim`, plus prefix preservation whenever `ev` is not an `Ok`
 rollback on `iid`.
