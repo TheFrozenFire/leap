@@ -685,6 +685,73 @@ theorem deps_transport {secOfHash : Digest → Option ASection} {kW kR : KM}
   simp only [List.getElem?_eq_getElem hi, List.getElem?_eq_getElem hiR, Option.getD_some]
   exact hpair
 
+/-- A section reference that resolves by name in `kW` lies in `M_W`'s import closure, given that its
+certified resolution does. -/
+theorem closure_ref_mem {kW : KM} (hW : KM.Inv kW) {M_W : ModuleArg} {σ : ASection}
+    {seeds : List ModIdx}
+    (hsub : ∀ x ∈ closureReach kW.artifacts seeds, x ∈ closureOf' kW (M_W.imports.map Prod.fst))
+    (href : ∀ p ∈ σ.referenced, ∃ ridx rart, ridx ∈ closureReach kW.artifacts seeds ∧
+      kW.artifactOf ridx = some rart ∧ rart.name = p.1) :
+    ∀ (s : Nat) (refName : String) (refHash : Digest) (idx : ModIdx) (art : Installed),
+      σ.referenced[s]? = some (refName, refHash) →
+      kW.artifactByName refName = some (idx, art) →
+      idx ∈ closureOf' kW (M_W.imports.map Prod.fst) := by
+  intro s refName refHash idx art hs hby
+  obtain ⟨ridx, rart, hridx, hrart, hrn⟩ := href _ (List.mem_of_getElem? hs)
+  obtain ⟨tsr, hmemr⟩ := KM.artifactOf_some hrart
+  have := KM.artifactByName_of_mem hW.artifactsNodup.2.1 hmemr
+  simp only at hrn
+  rw [hrn, hby] at this
+  simp only [Option.some.injEq, Prod.mk.injEq] at this
+  rw [this.1]
+  exact hsub ridx hridx
+
+/-- The own rows of an artifact in `M_W`'s closure transport under `φ` onto the own rows of the
+matched receiver artifact, block by block in length. -/
+theorem artifact_flat_transport {secOfHash : Digest → Option ASection} {kW kR : KM}
+    {M_W M_R : ModuleArg} {σ_M : ASection} {ν_R : Nat → Name}
+    (hW : KM.Inv kW) (hR : KM.Inv kR)
+    (hCertW : ArtifactsCertified secOfHash kW) (hCertR : ArtifactsCertified secOfHash kR)
+    (hRefsW : RefsInstalled kW M_W σ_M) (hRefs : RefsInstalled kR M_R σ_M)
+    (φ : Renaming) (hφ : ∀ p ∈ correspPairs kW kR M_W σ_M ν_R, φ.f p.1 = p.2)
+    {o : ModIdx} (hoc : o ∈ closureOf' kW (M_W.imports.map Prod.fst)) :
+    ∃ tsW aW mR tsR aR, (o, tsW, aW) ∈ kW.artifacts ∧ (mR, tsR, aR) ∈ kR.artifacts ∧
+      mR ∈ closureOf' kR (M_R.imports.map Prod.fst) ∧
+      (((kW.entries.take tsW).filter (·.owner == some o)).flatMap (·.rows)).map (·.rename φ) =
+        ((kR.entries.take tsR).filter (·.owner == some mR)).flatMap (·.rows) ∧
+      ((kW.entries.take tsW).filter (·.owner == some o)).map (·.rows.length) =
+        ((kR.entries.take tsR).filter (·.owner == some mR)).map (·.rows.length) := by
+  obtain ⟨tsW, aW, mR, tsR, aR, hmemW, hmemR, hbyR, hmR, _, hh, hl⟩ :=
+    closure_match hW hR hCertW hCertR hRefsW hRefs o hoc
+  obtain ⟨σ, hσ, _, _, hrefsσ, hbσ, hrowsW, hblkW, hlenW, _⟩ := hCertW.unpack hmemW
+  obtain ⟨σR, hσR, _, _, _, _, hrowsR, hblkR, hlenR, _⟩ := hCertR.unpack hmemR
+  have hσeq : σR = σ := by
+    rw [hh] at hσ
+    exact Option.some.inj (hσR.symm.trans hσ)
+  rw [hσeq] at hrowsR hlenR hblkR
+  refine ⟨tsW, aW, mR, tsR, aR, hmemW, hmemR, hmR, ?_, hblkW.symm.trans hblkR⟩
+  have hownEq : ∀ i, i < σ.rowCount →
+      (φ.f ∘ fun i => (aW.rows[i]?).getD .anonymous) i = (aR.rows[i]?).getD .anonymous := by
+    intro i hi
+    have hiW : i < aW.rows.length := by omega
+    have hiR : i < aR.rows.length := by omega
+    simp only [Function.comp_apply, List.getElem?_eq_getElem hiW,
+      List.getElem?_eq_getElem hiR, Option.getD_some]
+    exact hφ _ (mem_correspPairs_dep (σ_M := σ_M) (ν_R := ν_R) hmemW hoc hbyR hiW hiR)
+  rw [hrowsW, ASection.inst_rename, hrowsR]
+  refine ASection.inst_congr hownEq (fun i hs => hownEq i (hbσ.1 i hs)) ?_
+  refine deps_transport hW hR hCertW hCertR hRefsW hRefs φ hφ hbσ ?_
+  refine closure_ref_mem hW (seeds := aW.direct) ?_ (fun p hp => ?_)
+  · intro x hx
+    refine closureReach_trans hoc ?_
+    refine closureReach_ind (P := fun x => x ∈ closureReach kW.artifacts ([o])) ?_ ?_ x hx
+    · intro y hy
+      exact closureReach_closed (closureReach_self _ _ (List.mem_singleton_self _)) hmemW hy
+    · intro m ts art d hart hP hd
+      exact closureReach_closed hP hart hd
+  · obtain ⟨ridx, rart, h1, h2, h3, _⟩ := hrefsσ p hp
+    exact ⟨ridx, rart, h1, h2, h3⟩
+
 /-- Lemma D, transport of the closure's rows and `M_W`'s own rows. -/
 theorem deps_rename {secOfHash : Digest → Option ASection} {kW kR : KM}
     {M_W M_R : ModuleArg} {σ_M : ASection} {ν_R : Nat → Name} {new_R : List MEntry}
@@ -698,36 +765,10 @@ theorem deps_rename {secOfHash : Digest → Option ASection} {kW kR : KM}
     ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows)).map (·.rename φ) =
       new_R.flatMap (·.rows) := by
   have hRefsW := hSec.1
-  -- references that resolve by name lie in the closure
-  have hclRef : ∀ (σ : ASection) (seeds : List ModIdx),
-      (∀ x ∈ closureReach kW.artifacts seeds, x ∈ closureOf' kW (M_W.imports.map Prod.fst)) →
-      (∀ p ∈ σ.referenced, ∃ ridx rart, ridx ∈ closureReach kW.artifacts seeds ∧
-        kW.artifactOf ridx = some rart ∧ rart.name = p.1) →
-      ∀ (s : Nat) (refName : String) (refHash : Digest) (idx : ModIdx) (art : Installed),
-        σ.referenced[s]? = some (refName, refHash) →
-        kW.artifactByName refName = some (idx, art) →
-        idx ∈ closureOf' kW (M_W.imports.map Prod.fst) := by
-    intro σ seeds hsub href s refName refHash idx art hs hby
-    obtain ⟨ridx, rart, hridx, hrart, hrn⟩ := href _ (List.mem_of_getElem? hs)
-    obtain ⟨tsr, hmemr⟩ := KM.artifactOf_some hrart
-    have := KM.artifactByName_of_mem hW.artifactsNodup.2.1 hmemr
-    simp only at hrn
-    rw [hrn, hby] at this
-    simp only [Option.some.injEq, Prod.mk.injEq] at this
-    rw [this.1]
-    exact hsub ridx hridx
   refine ⟨?_, ?_⟩
   · intro e he o ho hoc r hr
-    -- `o` is an installed artifact
-    obtain ⟨tsW, aW, mR, tsR, aR, hmemW, hmemR, hbyR, _, _, hh, hl⟩ :=
-      closure_match hW hR hCertW hCertR hRefsW hRefs o hoc
-    obtain ⟨σ, hσ, _, _, hrefsσ, hbσ, hrowsW, _, hlenW, _⟩ := hCertW.unpack hmemW
-    obtain ⟨σR, hσR, _, _, _, _, hrowsR, _, hlenR, _⟩ := hCertR.unpack hmemR
-    have hσeq : σR = σ := by
-      rw [hh] at hσ
-      exact Option.some.inj (hσR.symm.trans hσ)
-    rw [hσeq] at hrowsR hlenR
-    -- `e` lies before the artifact's timestamp
+    obtain ⟨tsW, aW, mR, tsR, aR, hmemW, _, _, hflat, _⟩ :=
+      artifact_flat_transport hW hR hCertW hCertR hRefsW hRefs φ hφ hoc
     obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp he
     have hit : i < tsW := by
       by_contra hge
@@ -736,33 +777,8 @@ theorem deps_rename {secOfHash : Digest → Option ASection} {kW kR : KM}
       List.mem_flatMap.mpr ⟨e, List.mem_filter.mpr
         ⟨List.mem_iff_getElem?.mpr ⟨i, by rw [List.getElem?_take_of_lt hit]; exact hi⟩,
           by simp [ho]⟩, hr⟩
-    rw [hrowsW] at hrOwn
     have hmap := List.mem_map_of_mem (f := (·.rename φ)) hrOwn
-    rw [ASection.inst_rename] at hmap
-    have hcongr : σ.inst (φ.f ∘ fun i => (aW.rows[i]?).getD .anonymous)
-        (fun s i => φ.f (depRowOf kW σ s i)) =
-        σ.inst (fun i => (aR.rows[i]?).getD .anonymous) (depRowOf kR σ) := by
-      have hownEq : ∀ i, i < σ.rowCount →
-          (φ.f ∘ fun i => (aW.rows[i]?).getD .anonymous) i = (aR.rows[i]?).getD .anonymous := by
-        intro i hi
-        have hiW : i < aW.rows.length := by omega
-        have hiR : i < aR.rows.length := by omega
-        simp only [Function.comp_apply, List.getElem?_eq_getElem hiW,
-          List.getElem?_eq_getElem hiR, Option.getD_some]
-        exact hφ _ (mem_correspPairs_dep (σ_M := σ_M) (ν_R := ν_R) hmemW hoc hbyR hiW hiR)
-      refine ASection.inst_congr hownEq (fun i hs => hownEq i (hbσ.1 i hs)) ?_
-      refine deps_transport hW hR hCertW hCertR hRefsW hRefs φ hφ hbσ ?_
-      refine hclRef σ aW.direct ?_ (fun p hp => ?_)
-      · intro x hx
-        refine closureReach_trans hoc ?_
-        refine closureReach_ind (P := fun x => x ∈ closureReach kW.artifacts ([o])) ?_ ?_ x hx
-        · intro y hy
-          exact closureReach_closed (closureReach_self _ _ (List.mem_singleton_self _)) hmemW hy
-        · intro m ts art d hart hP hd
-          exact closureReach_closed hP hart hd
-      · obtain ⟨ridx, rart, h1, h2, h3, _⟩ := hrefsσ p hp
-        exact ⟨ridx, rart, h1, h2, h3⟩
-    rw [hcongr, ← hrowsR] at hmap
+    rw [hflat] at hmap
     rw [allRows_toK]
     obtain ⟨e', he', hre'⟩ := List.mem_flatMap.mp hmap
     exact List.mem_flatMap.mpr ⟨e', List.mem_of_mem_take (List.mem_filter.mp he').1, hre'⟩
@@ -777,7 +793,7 @@ theorem deps_rename {secOfHash : Digest → Option ASection} {kW kR : KM}
       fun i hi => hφ _ (mem_correspPairs_own (kR := kR) hSec hi)
     refine ASection.inst_congr hownEq (fun i hs => hownEq i (hbW.1 i hs)) ?_
     refine deps_transport hW hR hCertW hCertR hRefsW hRefs φ hφ hbW ?_
-    refine hclRef σ_M (M_W.imports.map Prod.fst) (fun x hx => hx) (fun p hp => ?_)
+    refine closure_ref_mem hW (seeds := M_W.imports.map Prod.fst) (fun x hx => hx) (fun p hp => ?_)
     obtain ⟨idx, art, h1, h2, h3, _⟩ := hRefsW.2.2.2.2.2 p hp
     exact ⟨idx, art, h1, h2, h3⟩
 

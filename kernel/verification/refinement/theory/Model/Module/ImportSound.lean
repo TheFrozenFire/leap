@@ -31,7 +31,7 @@ theorem filter_index_canon {α : Type} (q : α → Bool) : ∀ (L : List α) (i 
   | [], i, hi => by simp at hi
   | x :: L, i, hi => by
     by_cases hx : q x = true
-    · have hf : (x :: L).filter q = x :: L.filter q := by simp [List.filter_cons, hx]
+    · have hf : (x :: L).filter q = x :: L.filter q := by simp [hx]
       cases i with
       | zero => exact ⟨0, by simp, by simp [hf], by simp⟩
       | succ i =>
@@ -41,7 +41,7 @@ theorem filter_index_canon {α : Type} (q : α → Bool) : ∀ (L : List α) (i 
         · simp only [List.getElem_cons_succ, h1]
           simp [hf]
         · rw [List.take_succ_cons, List.filter_cons_of_pos hx, h2, hf, List.take_succ_cons]
-    · have hf : (x :: L).filter q = L.filter q := by simp [List.filter_cons, hx]
+    · have hf : (x :: L).filter q = L.filter q := by simp [hx]
       have hi' : i < (L.filter q).length := by rw [hf] at hi; exact hi
       obtain ⟨idx, h, h1, h2⟩ := filter_index_canon q L i hi'
       refine ⟨idx + 1, by simp; omega, ?_, ?_⟩
@@ -166,8 +166,8 @@ theorem import_realized_transfer {kW kR : KM} {M_W M_R : ModuleArg} {σ_M : ASec
 
 /-- Non-copy of `fixedNames` transfers from `new_R` to `new`.
 Proof idea: `import_entry_rows_eq` gives equal flat row sets `new.flatMap (·.rows) = new_R.flatMap (·.rows)`. -/
-theorem import_noncopy_transfer {kW kR : KM} {M_W M_R : ModuleArg} {σ_M : ASection}
-    {ν_R : Nat → Name} {new_R : List MEntry} {φ : Renaming}
+theorem import_noncopy_transfer {kW : KM} {M_W M_R : ModuleArg} {new_R : List MEntry}
+    {φ : Renaming}
     (hflat : ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows)).map (·.rename φ) =
       new_R.flatMap (·.rows))
     (hnoncopy : ∀ e ∈ new_R, ∀ r ∈ e.rows, ∀ fn ∈ fixedNames, ¬ IsCopyOf fn r.name) :
@@ -264,7 +264,7 @@ rows land in `logical kR.flushed.toK.entries` by `import_strict_closure_visible`
 theorem import_cone_in_prefix {secOfHash : Digest → Option ASection} {kW kR : KM}
     {M_W M_R : ModuleArg} {σ_M : ASection} {ν_R : Nat → Name} {new_R : List MEntry}
     {φ : Renaming}
-    (hW : KM.Inv kW) (hR : KM.Inv kR) (hviewR : kR.view = none)
+    (hW : KM.Inv kW) (hR : KM.Inv kR)
     (hCertW : ArtifactsCertified secOfHash kW) (hCertR : ArtifactsCertified secOfHash kR)
     (hclosW : ∀ o, o ∈ closureOfAt kW M_W.index ↔ o ∈ closureOf kW M_W)
     (hSec : SectionOf kW M_W σ_M)
@@ -349,6 +349,90 @@ theorem visibleInClosure_of_new {kR : KM} {M_R : ModuleArg} {new : List MEntry}
     simp only [Option.bind_some]
     rw [hown e' (List.mem_of_find?_eq_some hf)]
     exact List.mem_cons_self ..
+
+/-- A row of kind former, constructor or recursor comes from an inductive block. -/
+theorem rowsOf_inductive_of_kind {before : List Entry} {d : Decl} {rs : List Row}
+    (h : RowsOf before d rs) {r : Row} (hr : r ∈ rs)
+    (hk : (∃ np ni ctors rec refl nst all res idx,
+        r.kind = .former np ni ctors rec refl nst all res idx) ∨
+      (∃ ind np nf, r.kind = .ctor ind np nf) ∨
+      (∃ p i m mi rules kk T, r.kind = .recursor p i m mi rules kk T)) :
+    ∃ np types, d = .inductive np types := by
+  cases d with
+  | «axiom» sig u =>
+    cases u
+    · obtain ⟨_, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr
+      subst hr
+      rcases hk with ⟨_, _, _, _, _, _, _, _, _, hk⟩ | ⟨_, _, _, hk⟩ | ⟨_, _, _, _, _, _, _, hk⟩ <;>
+        cases hk
+    · obtain ⟨_, _, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr
+      subst hr
+      rcases hk with ⟨_, _, _, _, _, _, _, _, _, hk⟩ | ⟨_, _, _, hk⟩ | ⟨_, _, _, _, _, _, _, hk⟩ <;>
+        cases hk
+  | definition sig v hs sf =>
+    cases sf
+    · obtain ⟨_, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr
+      subst hr
+      rcases hk with ⟨_, _, _, _, _, _, _, _, _, hk⟩ | ⟨_, _, _, hk⟩ | ⟨_, _, _, _, _, _, _, hk⟩ <;>
+        cases hk
+    · obtain ⟨_, _, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr
+      subst hr
+      rcases hk with ⟨_, _, _, _, _, _, _, _, _, hk⟩ | ⟨_, _, _, hk⟩ | ⟨_, _, _, _, _, _, _, hk⟩ <;>
+        cases hk
+    · obtain ⟨_, _, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr
+      subst hr
+      rcases hk with ⟨_, _, _, _, _, _, _, _, _, hk⟩ | ⟨_, _, _, hk⟩ | ⟨_, _, _, _, _, _, _, hk⟩ <;>
+        cases hk
+  | «theorem» sig v =>
+    obtain ⟨_, _, _, rfl⟩ := h
+    simp only [List.mem_singleton] at hr
+    subst hr
+    rcases hk with ⟨_, _, _, _, _, _, _, _, _, hk⟩ | ⟨_, _, _, hk⟩ | ⟨_, _, _, _, _, _, _, hk⟩ <;>
+      cases hk
+  | «opaque» sig v u =>
+    cases u
+    · obtain ⟨_, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr
+      subst hr
+      rcases hk with ⟨_, _, _, _, _, _, _, _, _, hk⟩ | ⟨_, _, _, hk⟩ | ⟨_, _, _, _, _, _, _, hk⟩ <;>
+        cases hk
+    · obtain ⟨_, _, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr
+      subst hr
+      rcases hk with ⟨_, _, _, _, _, _, _, _, _, hk⟩ | ⟨_, _, _, hk⟩ | ⟨_, _, _, _, _, _, _, hk⟩ <;>
+        cases hk
+  | quotient sig qk =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := h
+    simp only [List.mem_singleton] at hr
+    subst hr
+    rcases hk with ⟨_, _, _, _, _, _, _, _, _, hk⟩ | ⟨_, _, _, hk⟩ | ⟨_, _, _, _, _, _, _, hk⟩ <;>
+    cases hk
+  | «inductive» np types => exact ⟨np, types, rfl⟩
+  | mutualDefs defs sf =>
+    obtain ⟨_, _, _, _, rfl⟩ := h
+    obtain ⟨m, _, rfl⟩ := List.mem_map.mp hr
+    rcases hk with ⟨_, _, _, _, _, _, _, _, _, hk⟩ | ⟨_, _, _, hk⟩ | ⟨_, _, _, _, _, _, _, hk⟩ <;>
+    cases hk
+
+/-- Every own row of the writer maps under `φ` to a name fresh in the receiver. -/
+theorem own_row_freshName {kW kR : KM} {M_W M_R : ModuleArg} {σ_M : ASection} {ν_R : Nat → Name}
+    {new_R : List MEntry} {φ : Renaming}
+    (hSec : SectionOf kW M_W σ_M) (hReal : Realized kR M_R σ_M ν_R new_R)
+    (hφ : ∀ p ∈ correspPairs kW kR M_W σ_M ν_R, φ.f p.1 = p.2) :
+    ∀ r ∈ (kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows),
+      FreshName kR.toK.entries (φ.f r.name) := by
+  intro r hr
+  obtain ⟨k, hk, rfl⟩ := List.mem_iff_getElem.mp hr
+  have hk' : k < σ_M.rowCount := by rw [← sectionOf_own_len hSec]; exact hk
+  have hpair := hφ _ (mem_correspPairs_own (kR := kR) (ν_R := ν_R) hSec hk')
+  simp only [List.getElem?_eq_getElem hk, Option.map_some, Option.getD_some] at hpair
+  rw [hpair]
+  exact hReal.2.2.1 k hk'
 
 /-- Spelled-name and dependency visibility transport from writer `kW` to receiver `kExt` for each
 renamed own entry `new[i]`.
@@ -526,7 +610,7 @@ Proof idea:
 theorem import_entries_valid {secOfHash : Digest → Option ASection} {kW kR : KM}
     {M_W M_R : ModuleArg} {σ_M : ASection} {ν_R : Nat → Name} {new_R : List MEntry}
     {φ : Renaming}
-    (hW : KM.Inv kW) (hR : KM.Inv kR) (hviewR : kR.view = none)
+    (hW : KM.Inv kW) (hR : KM.Inv kR)
     (hCertW : ArtifactsCertified secOfHash kW) (hCertR : ArtifactsCertified secOfHash kR)
     (hWMod : ∀ e ∈ kW.entries, e.owner = some M_W.index → e.checked = true)
     (hclosW : ∀ o, o ∈ closureOfAt kW M_W.index ↔ o ∈ closureOf kW M_W)
@@ -549,7 +633,272 @@ theorem import_entries_valid {secOfHash : Digest → Option ASection} {kW kR : K
       (∀ r ∈ e.rows, ∀ qk fam eqName, r.kind = .quotient qk fam eqName → qk ≠ .type →
         ∃ j < i, ∃ eQ, new[j]? = some eQ ∧
           ∃ rQ ∈ eQ.rows, rQ.name = fam ∧ rQ.kind = .quotient .type fam eqName) := by
-  sorry
+  intro ownEntriesW new i hi e pre kExt
+  have hiW : i < ownEntriesW.length := by simpa [new] using hi
+  obtain ⟨idxW, hidx, heq, hpre⟩ :=
+    ownEntries_index_embed (kW := kW) (modIdx := M_W.index) i hiW
+  have he : kW.entries[idxW]? = some (ownEntriesW[i]'hiW) := by
+    rw [List.getElem?_eq_getElem hidx, heq]
+  have heW : ownEntriesW[i]'hiW ∈ ownEntriesW := List.getElem_mem _
+  have hown : (ownEntriesW[i]'hiW).owner = some M_W.index := by
+    have := (List.mem_filter.mp heW).2
+    simpa using this
+  have he_def : e = (ownEntriesW[i]'hiW).renameForImport φ M_R.index := by simp [e, new]
+  have hφ' : ∀ p ∈ correspPairs kW kR M_W σ_M ν_R, φ.f p.1 = p.2 := hφ
+  have hRefsK : RefsInstalled kR M_R σ_M := hRefs
+  have hRealK := Realized.of_flushed hReal
+  have hnd : ((kW.entries.flatMap (·.rows)).map (·.name)).Nodup := by
+    simpa [allRows_toK] using KM.allRows_names_nodup hW
+  -- every writer row of an own entry is an own row
+  have hOwnRow : ∀ me ∈ ownEntriesW, ∀ r ∈ me.rows,
+      r ∈ ownEntriesW.flatMap (·.rows) := fun me hme r hr => List.mem_flatMap.mpr ⟨me, hme, hr⟩
+  -- `φ` is recursor-stable on own rows
+  have hrecOwn : RecStable φ (ownEntriesW.flatMap (·.rows)) := by
+    intro r hr hrec base s hn
+    obtain ⟨r', base', h1, h2, rfl⟩ := deps_recParents hSec hReal r hr hrec base s hn
+    rw [hφ _ h1, hφ _ h2]
+  have hrecE : RecStable φ (ownEntriesW[i]'hiW).rows :=
+    fun r hr => hrecOwn r (hOwnRow _ heW r hr)
+  -- the predecessor splits into the receiver and the earlier imported entries
+  have hpreEq : pre = kR.flushed.toK.entries ++ (new.take i).map (·.toEntry) := by
+    simp [pre, KM.toK]
+  -- names of imported rows are pairwise distinct
+  have hnewNames : ((new.flatMap (·.rows)).map (·.name)).Nodup := by
+    have hflatNew : new.flatMap (·.rows) = (ownEntriesW.flatMap (·.rows)).map (·.rename φ) := by
+      simp [new, MEntry.renameForImport, List.flatMap_map, List.map_flatMap]
+    rw [hflatNew, List.map_map]
+    have := (hSec.2.2.2.2.1).map φ.inj
+    simpa [List.map_map, Function.comp_def, Row.rename] using this
+  have hdisj : ∀ r' ∈ allRows ((new.take i).map (·.toEntry)), ∀ r'' ∈ e.rows,
+      r'.name ≠ r''.name := by
+    intro r' hr' r'' hr'' hn
+    have hsplit : new = new.take i ++ (new[i]'hi :: new.drop (i + 1)) := by
+      rw [List.getElem_cons_drop hi, List.take_append_drop]
+    rw [hsplit, List.flatMap_append, List.map_append] at hnewNames
+    have h1 : r'.name ∈ ((new.take i).flatMap (·.rows)).map (·.name) := by
+      simp only [allRows, List.flatMap_map] at hr'
+      exact List.mem_map_of_mem hr'
+    have h2 : r''.name ∈ ((new[i]'hi :: new.drop (i + 1)).flatMap (·.rows)).map (·.name) :=
+      List.mem_map_of_mem (List.mem_flatMap.mpr ⟨_, List.mem_cons_self .., hr''⟩)
+    exact (List.nodup_append.mp hnewNames).2.2 _ h1 _ h2 hn
+  -- freshness of every renamed own row in the predecessor
+  have hfresh : ∀ r ∈ (ownEntriesW[i]'hiW).rows, FreshName pre (φ.f r.name) := by
+    intro r hr
+    have hFK := own_row_freshName hSec hReal hφ r (hOwnRow _ heW r hr)
+    have hrE : r.rename φ ∈ e.rows := by
+      rw [he_def]
+      exact List.mem_map_of_mem hr
+    have hnot : φ.f r.name ∉ (allRows pre).map (·.name) := by
+      intro hmem
+      rw [hpreEq] at hmem
+      simp only [allRows, List.flatMap_append, List.map_append, List.mem_append] at hmem
+      rcases hmem with hmem | hmem
+      · exact hFK.2.1 hmem
+      · obtain ⟨r', hr', hr'n⟩ := List.mem_map.mp hmem
+        exact hdisj r' hr' _ hrE hr'n
+    refine ⟨hFK.1, hnot, ?_⟩
+    rintro ⟨f, hf, np, ni, ctors, rc, rf, nst, all, res, idx, hkf, hnf⟩
+    apply hnot
+    rw [hpreEq] at hf ⊢
+    simp only [allRows, List.flatMap_append, List.mem_append] at hf
+    simp only [allRows, List.flatMap_append, List.map_append, List.mem_append]
+    rcases hf with hf | hf
+    · -- `f` is a receiver row
+      left
+      have hf' : f ∈ allRows kR.toK.entries := by rw [← allRows_flushed]; exact hf
+      rw [allRows_toK] at hf'
+      obtain ⟨ef, hef, hfe⟩ := List.mem_flatMap.mp hf'
+      obtain ⟨jf, hjf⟩ := List.mem_iff_getElem?.mp hef
+      have hrowsF := hR.base.rows jf _ (KM.toK_getElem? hjf)
+      obtain ⟨np', types', hd⟩ := rowsOf_inductive_of_kind hrowsF hfe (Or.inl ⟨_, _, _, _, _, _, _, _, _, hkf⟩)
+      change RowsOf _ ef.decl ef.rows at hrowsF
+      rw [hd] at hrowsF
+      obtain ⟨r', hr', hr'n, _⟩ := BlockRows.recRows hrowsF f hfe _ _ _ _ _ _ _ _ _ _ hkf hnf
+      rw [← hr'n]
+      have : r' ∈ allRows kR.flushed.toK.entries := by
+        rw [allRows_flushed, allRows_toK]
+        exact List.mem_flatMap.mpr ⟨ef, hef, hr'⟩
+      exact List.mem_map_of_mem (f := fun x : Row => x.name) (by simpa [allRows] using this)
+    · -- `f` is a row of an earlier imported entry
+      right
+      simp only [List.flatMap_map] at hf
+      obtain ⟨eN, heN, hfe⟩ := List.mem_flatMap.mp hf
+      rw [show new.take i = (ownEntriesW.take i).map (MEntry.renameForImport φ M_R.index) by
+        simp [new, List.map_take]] at heN
+      obtain ⟨me, hme, rfl⟩ := List.mem_map.mp heN
+      simp only [MEntry.renameForImport, List.mem_map] at hfe
+      obtain ⟨fW, hfW, rfl⟩ := hfe
+      have hmeO : me ∈ ownEntriesW := List.mem_of_mem_take hme
+      have hmeK : me ∈ kW.entries := (List.mem_filter.mp hmeO).1
+      obtain ⟨jm, hjm⟩ := List.mem_iff_getElem?.mp hmeK
+      -- the writer former and its kind
+      obtain ⟨ctors₀, all₀, hkW, rfl, rfl⟩ : ∃ ctors₀ all₀,
+          fW.kind = .former np ni ctors₀ rc rf nst all₀ res idx ∧
+          ctors = ctors₀.map φ.f ∧ all = all₀.map φ.f := by
+        cases hk : fW.kind <;> simp [Row.rename, Kind.rename, hk] at hkf
+        obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hkf
+        exact ⟨_, _, rfl, rfl, rfl⟩
+      have hrowsM := hW.base.rows jm _ (KM.toK_getElem? hjm)
+      obtain ⟨np', types', hd⟩ := rowsOf_inductive_of_kind hrowsM hfW
+        (Or.inl ⟨_, _, _, _, _, _, _, _, _, hkW⟩)
+      change RowsOf _ me.decl me.rows at hrowsM
+      rw [hd] at hrowsM
+      -- the generated name in the writer
+      obtain ⟨suf, hsuf, hnW⟩ : ∃ suf : String, (∃ n₀ : Name, (n₀ = .str fW.name "rec" ∨
+          (all₀.head? = some fW.name ∧ ∃ k : Nat, 1 ≤ k ∧ k ≤ nst ∧ n₀ = .str fW.name s!"rec_{k}")) ∧
+          n₀ = .str fW.name suf) ∧ φ.f r.name = .str (φ.f fW.name) suf := by
+        rcases hnf with hn | ⟨hhead, k, hk1, hk2, hn⟩
+        · exact ⟨"rec", ⟨_, Or.inl rfl, rfl⟩, hn⟩
+        · refine ⟨s!"rec_{k}", ⟨_, Or.inr ⟨?_, k, hk1, hk2, rfl⟩, rfl⟩, hn⟩
+          simp only [List.head?_map, Option.map_eq_some_iff] at hhead
+          obtain ⟨a, ha, haf⟩ := hhead
+          rw [ha, φ.inj haf]
+      obtain ⟨n₀, hn₀, rfl⟩ := hsuf
+      obtain ⟨rW', hrW', hrW'n, hrW'k⟩ :=
+        BlockRows.recRows hrowsM fW hfW _ _ _ _ _ _ _ _ _ _ hkW hn₀
+      have hφr := hrecOwn rW' (hOwnRow me hmeO rW' hrW') hrW'k fW.name suf hrW'n
+      rw [hnW, ← hφr]
+      refine List.mem_map.mpr ⟨rW'.rename φ, ?_, rfl⟩
+      simp only [List.flatMap_map]
+      exact List.mem_flatMap.mpr ⟨me.renameForImport φ M_R.index,
+        by rw [show new.take i = (ownEntriesW.take i).map (MEntry.renameForImport φ M_R.index) by
+          simp [new, List.map_take]]; exact List.mem_map_of_mem hme,
+        List.mem_map_of_mem hrW'⟩
+  -- the writer's checks and layout at `idxW`
+  have hWck : (ownEntriesW[i]'hiW).checked = true := hWMod _ (List.mem_of_getElem? he) hown
+  have hrowsW := hW.base.rows idxW _ (KM.toK_getElem? he)
+  have hchkW := hW.base.checks idxW _ (KM.toK_getElem? he) hWck
+  have hcone := import_cone_in_prefix hW hR hCertW hCertR hclosW hSec hRefs hReal hφ i hiW
+    idxW hidx heq hpre
+  have hSafeRes : ∀ r ∈ allRows (kW.toK.entries.take idxW), r.name ∈ reservedPrereqNames →
+      r.unsafeFlag = false ∧ r.partialFlag = false := fun r hr hn =>
+    inv_safe_reserved_prereqs hW.base r
+      (by
+        obtain ⟨e', he', hre'⟩ := List.mem_flatMap.mp hr
+        exact List.mem_flatMap.mpr ⟨e', List.mem_of_mem_take he', hre'⟩) hn
+  -- receiver per-family quotient uniqueness, from `Realized`
+  have hRealNew := import_realized_transfer hSec hReal (deps_rename hW hR hCertW hCertR hSec hRefsK
+    hRealK φ hφ').2
+  have hquot : ∀ r ∈ (ownEntriesW[i]'hiW).rows, ∀ qk fam eqName,
+      r.kind = .quotient qk fam eqName → qk ≠ .type →
+      ¬ ∃ r' ∈ logical pre, ∃ eq', r'.kind = .quotient qk (φ.f fam) eq' := by
+    intro r hr qk fam eqName hk hne
+    have hgi : new[i]? = some e := List.getElem?_eq_getElem hi
+    have hrE : r.rename φ ∈ e.rows := by rw [he_def]; exact List.mem_map_of_mem hr
+    have := hRealNew.2.2.2.2.2.2.2.2 i e hgi (r.rename φ) hrE qk (φ.f fam) (φ.f eqName)
+      (by simp [Row.rename, hk, Kind.rename]) hne
+    rwa [hpreEq]
+  -- sibling transport for the writer cone
+  have hsibs : ∀ r ∈ cone (ownEntriesW[i]'hiW).spelled (kW.toK.entries.take idxW)
+      (ownEntriesW[i]'hiW).decl (ownEntriesW[i]'hiW).rows,
+      ∀ n ∈ indBlockSiblings (kW.toK.entries.take idxW) r.name,
+        φ.f n ∈ indBlockSiblings pre (φ.f r.name) := by
+    intro r hr n hn
+    unfold indBlockSiblings at hn
+    obtain ⟨e', he', hn'⟩ := List.mem_flatMap.mp hn
+    obtain ⟨me, hme, j, hj, hji, rfl⟩ := mem_toK_take he'
+    split at hn'
+    · rename_i np types hdecl
+      split at hn'
+      · rename_i hany
+        obtain ⟨rr, hrr, hrrn⟩ := List.any_eq_true.mp hany
+        have hrrn' : rr.name = r.name := by simpa using hrrn
+        obtain ⟨rn, hrn, rfl⟩ := List.mem_map.mp hn'
+        obtain ⟨ow, how⟩ := Option.isSome_iff_exists.mp
+          (hW.ownedPrefix idxW _ he (by rw [hown]; rfl) j hji me hj)
+        have hvis := cone_in_closure hW he hown r hr
+        have hownR : kW.ownerOf r.name = some ow := by
+          rw [← hrrn', KM.ownerOf_of_mem hW hme hrr, how]
+        have hcl := VisibleAt_some_iff.mp hvis ow hownR
+        rw [hclosW] at hcl
+        -- target entry in `pre` with the renamed rows and an inductive declaration
+        suffices hex : ∃ eT ∈ pre, (∃ np' types', eT.decl = .inductive np' types') ∧
+            rr.rename φ ∈ eT.rows ∧ rn.rename φ ∈ eT.rows by
+          obtain ⟨eT, heT, ⟨np', types', hdT⟩, hrrT, hrnT⟩ := hex
+          refine List.mem_flatMap.mpr ⟨eT, heT, ?_⟩
+          rw [hdT]
+          simp only
+          rw [ite_eq_left (List.any_eq_true.mpr ⟨rr.rename φ, hrrT, by simp [Row.rename, hrrn']⟩)]
+          exact List.mem_map_of_mem (f := (·.name)) hrnT
+        rcases List.mem_cons.mp hcl with rfl | hcl'
+        · -- an own entry before `idxW`
+          have hmeT : me ∈ (kW.entries.take idxW).filter (·.owner == some M_W.index) :=
+            List.mem_filter.mpr ⟨List.mem_iff_getElem?.mpr
+              ⟨j, by rw [List.getElem?_take_of_lt hji]; exact hj⟩, by simp [how]⟩
+          rw [hpre] at hmeT
+          have hnew : me.renameForImport φ M_R.index ∈ new.take i := by
+            rw [show new.take i = (ownEntriesW.take i).map (MEntry.renameForImport φ M_R.index) by
+              simp [new, List.map_take]]
+            exact List.mem_map_of_mem hmeT
+          refine ⟨(me.renameForImport φ M_R.index).toEntry, ?_, ⟨np, types.map (·.rename φ), ?_⟩,
+            List.mem_map_of_mem hrr, List.mem_map_of_mem hrn⟩
+          · rw [hpreEq]
+            exact List.mem_append_right _ (List.mem_map_of_mem hnew)
+          · change me.decl.rename φ = _
+            change me.decl = _ at hdecl
+            rw [hdecl]
+            rfl
+        · -- an entry of an artifact in the strict import closure
+          obtain ⟨tsW, aW, mR, tsR, aR, hmemW, hmemR, _, hflat, hlens⟩ :=
+            artifact_flat_transport hW hR hCertW hCertR hSec.1 hRefsK φ hφ' hcl'
+          have hEq : ((kW.entries.take tsW).filter (·.owner == some ow)).map
+              (fun e => e.rows.map (·.rename φ)) =
+              ((kR.entries.take tsR).filter (·.owner == some mR)).map (·.rows) := by
+            refine list_eq_of_flatten_eq_and_lengths_eq ?_ ?_
+            · simpa [List.map_map, Function.comp_def] using hlens
+            · rw [← List.flatMap_def, ← List.flatMap_def, ← hflat, List.map_flatMap]
+          have hjt : j < tsW := by
+            by_contra hge
+            exact (hW.artifactRows _ hmemW).2 j me (show tsW ≤ j by omega) hj how
+          have hmeL : me ∈ (kW.entries.take tsW).filter (·.owner == some ow) :=
+            List.mem_filter.mpr ⟨List.mem_iff_getElem?.mpr
+              ⟨j, by rw [List.getElem?_take_of_lt hjt]; exact hj⟩, by simp [how]⟩
+          obtain ⟨q, hq, hqe⟩ := List.mem_iff_getElem.mp hmeL
+          have hqR : q < ((kR.entries.take tsR).filter (·.owner == some mR)).length := by
+            have := congrArg List.length hEq
+            simp only [List.length_map] at this
+            omega
+          set eR := ((kR.entries.take tsR).filter (·.owner == some mR))[q]'hqR with heR
+          have heRrows : eR.rows = me.rows.map (·.rename φ) := by
+            have := congrArg (fun l => l[q]?) hEq
+            simp only [List.getElem?_map, List.getElem?_eq_getElem hq,
+              List.getElem?_eq_getElem hqR, Option.map_some, Option.some.injEq] at this
+            rw [heR, ← this, hqe]
+          have heRK : eR ∈ kR.entries :=
+            List.mem_of_mem_take (List.mem_filter.mp (List.getElem_mem hqR)).1
+          obtain ⟨jR, hjR⟩ := List.mem_iff_getElem?.mp heRK
+          -- the receiver entry is an inductive block
+          have hrowsMe := hW.base.rows j _ (KM.toK_getElem? hj)
+          change RowsOf _ me.decl me.rows at hrowsMe
+          change me.decl = _ at hdecl
+          rw [hdecl] at hrowsMe
+          have hkind := BlockRows.kinds hrowsMe rr hrr
+          have hrrR : rr.rename φ ∈ eR.rows := by rw [heRrows]; exact List.mem_map_of_mem hrr
+          obtain ⟨np', types', hdR⟩ := rowsOf_inductive_of_kind
+            (hR.base.rows jR _ (KM.toK_getElem? hjR)) hrrR (by
+              rcases hkind with ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, hk⟩ | ⟨a1, a2, a3, hk⟩ |
+                ⟨a1, a2, a3, a4, a5, a6, a7, hk⟩
+              · exact Or.inl ⟨a1, a2, a3.map φ.f, a4, a5, a6, a7.map φ.f, a8, a9,
+                  by simp [Row.rename, hk, Kind.rename]⟩
+              · exact Or.inr (Or.inl ⟨φ.f a1, a2, a3, by simp [Row.rename, hk, Kind.rename]⟩)
+              · exact Or.inr (Or.inr ⟨a1, a2, a3, a4, a5.map (·.rename φ), a6, φ.f a7,
+                  by simp [Row.rename, hk, Kind.rename]⟩))
+          refine ⟨({ eR with checked := true } : MEntry).toEntry, ?_, ⟨np', types', hdR⟩,
+            hrrR, by rw [heRrows]; exact List.mem_map_of_mem hrn⟩
+          rw [hpreEq]
+          refine List.mem_append_left _ ?_
+          change _ ∈ (kR.entries.map fun e => { e with checked := true }).map (·.toEntry)
+          exact List.mem_map_of_mem (List.mem_map_of_mem heRK)
+      · cases hn'
+    · cases hn'
+  have hvis := import_spelled_and_deps_visible hW hR hCertW hCertR hclosW hSec hRefs hReal hφ i hi
+  have hqp := import_quot_prereq (M_R := M_R) (φ := φ) hW i hi
+  refine ⟨?_, ?_, hvis.1, hvis.2, hqp⟩
+  · rw [he_def]
+    exact rowsOf_rename (sp := (ownEntriesW[i]'hiW).spelled) hrowsW hcone hrecE hfresh hSafeRes hquot
+  · rw [he_def]
+    refine checks_rename hchkW hrecE ?_
+    exact cone_rename_subset (fun n hn => (hW.spelledVisible idxW _ he n hn).1) hcone hsibs
 
 /-- End-to-end certified module import theorem (`stateful-layer-m6.md` §4.2):
 from a certified writer `kW` and receiver `kR` realizing the same `ASection`, produces the total
@@ -578,6 +927,19 @@ theorem importModule_sound {secOfHash : Digest → Option ASection} {kW kR : KM}
         artifacts := (M_R.index, kR.flushed.entries.length + new.length,
           ⟨M_R.name, hhash, M_R.toolchain, σ_M.provenance, M_R.imports.map Prod.fst,
             rowNamesOf new⟩) :: kR.artifacts } := by
-  sorry
+  intro ownEntriesW
+  have hRefsK : RefsInstalled kR M_R σ_M := hRefs
+  have hRealK := Realized.of_flushed hReal
+  obtain ⟨hpb, _, hφ3, hrec4⟩ := deps_correspond hW hR hCertW hCertR hSec hRefsK hRealK
+  obtain ⟨φ, hext, _⟩ := renaming_of_partial hpb (rs := ownEntriesW.flatMap (·.rows)) hrec4
+  have hφ : ∀ p ∈ correspPairs kW kR.flushed M_W σ_M ν_R, φ.f p.1 = p.2 := hext
+  have hflat := (hφ3 φ hext).2
+  refine ⟨φ, ?_, ?_⟩
+  · rw [← hflat]
+    simp [MEntry.renameForImport, List.flatMap_map, List.map_flatMap, ownEntriesW]
+  · exact KM.inv_importModule hR hviewR hnoR hfR hRefs
+      (import_realized_transfer hSec hReal hflat)
+      (import_noncopy_transfer hflat hnoncopy)
+      (import_entries_valid hW hR hCertW hCertR hWMod hclosW hSec hRefs hReal hφ)
 
 end Model
