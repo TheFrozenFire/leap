@@ -142,26 +142,14 @@ impl CompactNameIntern {
     }
     #[inline(always)]
     fn hash_str(pre: Name, s: &str) -> u32 {
-        let mut h: u64 = (pre as u64).wrapping_mul(0x517cc1b727220a95) ^ 0x9e3779b97f4a7c15;
-        let bytes = s.as_bytes();
-        let mut i = 0;
-        while i + 8 <= bytes.len() {
-            let w = u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
-            h = (h.rotate_left(5) ^ w).wrapping_mul(0x517cc1b727220a95);
-            i += 8;
-        }
-        while i < bytes.len() {
-            h = (h.rotate_left(5) ^ (bytes[i] as u64)).wrapping_mul(0x517cc1b727220a95);
-            i += 1;
-        }
+        use std::hash::BuildHasher;
+        let h = rustc_hash::FxBuildHasher.hash_one((1u8, pre, s));
         ((h >> 32) ^ h) as u32
     }
     #[inline(always)]
     fn hash_num(pre: Name, n: &BigUint) -> u32 {
-        let mut h: u64 = (pre as u64).wrapping_mul(0x517cc1b727220a95) ^ 0xbf58476d1ce4e5b9;
-        for d in n.iter_u64_digits() {
-            h = (h.rotate_left(5) ^ d).wrapping_mul(0x517cc1b727220a95);
-        }
+        use std::hash::BuildHasher;
+        let h = rustc_hash::FxBuildHasher.hash_one((2u8, pre, n));
         ((h >> 32) ^ h) as u32
     }
     #[inline(always)]
