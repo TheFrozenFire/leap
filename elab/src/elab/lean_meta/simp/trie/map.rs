@@ -60,7 +60,7 @@ impl OriginKey {
         match origin.view() {
             SimpOriginView::Decl(v) => v.decl_name(),
             SimpOriginView::Fvar(v) => v.fvar_id(),
-            SimpOriginView::Stx(v) => v.id(),
+            SimpOriginView::Stx(v) => v.id_(),
             SimpOriginView::Other(v) => v.name(),
         }
     }

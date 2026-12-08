@@ -193,3 +193,24 @@ Lean.Meta.LazyDiscrTree.Cache as LazyImportCache
 Lean.Meta.LazyDiscrTree.ImportFailure as LazyImportFailure
 Lean.Meta.LazyDiscrTree as LazyDiscrTree
 Lean.EffectiveImport
+Lean.Elab.Info as Info
+Lean.Elab.TermInfo as TermInfo
+Lean.Elab.PartialTermInfo as PartialTermInfo
+Lean.Elab.CommandInfo as CommandInfo
+Lean.Elab.TacticInfo as TacticInfo
+Lean.Elab.MacroExpansionInfo as MacroExpansionInfo
+Lean.Elab.FieldInfo as FieldInfo
+Lean.Elab.FieldRedeclInfo as FieldRedeclInfo
+Lean.Elab.CompletionInfo as CompletionInfo
+Lean.Elab.ErrorNameInfo as ErrorNameInfo
+Lean.Elab.FVarAliasInfo as FVarAliasInfo
+Lean.Elab.CustomInfo as CustomInfo
+Lean.Elab.UserWidgetInfo as UserWidgetInfo
+Lean.Elab.DelabTermInfo as DelabTermInfo
+Lean.Elab.PartialContextInfo as PartialContextInfo
+Lean.Elab.ContextInfo as ContextInfo
+Lean.Elab.Term.BodyInfo as BodyInfo
+Lean.Elab.InlayHint as InlayHint
+Lean.Elab.ElabInfo as ElabInfo
+Lean.Elab.CommandContextInfo as CommandContextInfo
+Lean.Widget.WidgetInstance as WidgetInstance
