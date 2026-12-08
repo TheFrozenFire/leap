@@ -249,6 +249,7 @@ impl<C: Core> Elab<C> {
         self.m.restore(s.meta.clone());
         self.restore_term_state(s);
         self.restore_env(&s.env);
+        super::lean_meta::retain_declared_realizations::<C>(&self.realizations_enabled);
     }
 
     fn restore_term_state(&mut self, s: &ElabSaved<C>) {
