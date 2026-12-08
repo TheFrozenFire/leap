@@ -79,9 +79,28 @@ Write `ev := bev.ctor (Fin.natAdd p a) c_aux`. For each `k ≤ nOrd`, let `ordCu
 /-- Monotone renaming `ordCtx P ev (ordCut k hk) _ ↪ defAuxOrdCtx a c k hk` mapping each
 parameter `q` to `q` and each non-child ordinary slot `i` to `np + f'` where
 `wr a c f' = (ev.ordBefore (ordCut k hk))[i]`. Misses every child slot (`auxIsChild f' = true`). -/
+def nonChildBefore (k : Nat) (hk : k ≤ nOrd) : List (Fin k) :=
+  (List.finRange k).filter fun f' => !auxIsChild P b syn bev a c (f'.castLE hk)
+
+/-- The ordinary-exit written fields before the cut are the non-child ordinary fields before `k`,
+in order (`aux_recField_isRec`, `ExitReadsT`, D3). -/
+theorem ordBefore_ordCut (k : Nat) (hk : k ≤ nOrd) :
+    ((bev.ctor (Fin.natAdd p a) c_aux).ordBefore (ordCut k hk)).map (·.val) =
+      (nonChildBefore k hk).map fun f' => (wr a c (f'.castLE hk)).val
+
 def ordToDefAuxRen (k : Nat) (hk : k ≤ nOrd) :
     Ren (bev.fe.np + ((bev.ctor (Fin.natAdd p a) c_aux).ordBefore (ordCut k hk)).length)
-      (bev.fe.np + k)
+      (bev.fe.np + k) := fun v =>
+  if h : v.val < bev.fe.np then ⟨v.val, by omega⟩
+  else ⟨bev.fe.np + ((nonChildBefore k hk)[v.val - bev.fe.np]'(by
+      have := congrArg List.length (ordBefore_ordCut k hk); simp at this; omega)).val, by omega⟩
+
+/-- At the written position of a native recursive field the ordinary-only context is the one at an
+ordinary cut: between two ordinary fields only native recursive fields are written. -/
+theorem ordBefore_wrRec (r_f : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nrecFields) :
+    ∃ (k : Nat) (hk : k ≤ nOrd),
+      (bev.ctor (Fin.natAdd p a) c_aux).ordBefore (wrRec a c r_f).val =
+        (bev.ctor (Fin.natAdd p a) c_aux).ordBefore (ordCut k hk)
 
 /-- `ordToDefAuxRen` misses every position marked `true` by `childAvoidMask` (so
 `Expr.avoidsVar_rename` gives `avoidsVar = true` / `TeleAvoidsChild` in one line). -/
@@ -156,7 +175,7 @@ Because `ExposeStepCanon` is deterministic (`exposeStepCanon_det`), `.pi` is nev
   3. By `PartialRepl.scoped`, `b_m_canon` is `ScopedT (syn.P ++ ordIds_b f ++ args_b1.map Prod.fst)` (**zero** recursive locals from `recIdsBeforeT`!).
   4. By `PartialRepl.reads_exists` in `defAuxEnv`, `b_m_canon` reads as `e_bm` in `defAuxOrdCtx ++ args_b1` with `TypeEq` to `tail_s0`'s (hence `tail_s`'s) reading.
   5. Running the tail walk `b_m → (args_b2, tail_b)` via `reads_exposeStepCanon` + `reads_unannotates` in `defAuxEnv` over `defAuxOrdCtx ++ args_b1` reaches `(args_b_canon, tail_b_canon)` (`LvlMapEq` to `(args_b, tail_b)`) with `TypeEq` in `defAuxEnv[defAuxOrdCtx f]` to `st.substParams (ordinary f).type`:
-     - **`exit_b = .ordinary` (`auxIsChild … f = false`):** `ev.exit g = .ordinary O _` supplies the collapsed `P.E`-reading `e₀ := collapseExpr P ev g.val _ O` of `t_b := OpenTermH.bindRaw false args_b tail_b` in `ordCtx P ev g.val _` (`reads_collapse_gen`, `FieldExchange.lean:2198-2215`). Bridging `t_b_canon` to `t_b` by `reads_lvlMapEq_exists` and applying `defAux_reads_meet` (`ordToDefAuxRen f.val _`, `ordCtx_ren_wf f.val _`) equates `t_b`'s `defAuxEnv`-reading to `(e₀.rename (ordToDefAuxRen f.val _)).map pre` in `defAuxEnv[defAuxOrdCtx f]`, proving `aux_ordNonChild_defAux` (which advances `ordCtx_ren_wf` to `f + 1`), and `defAux_to_noRec` + `Expr.avoidsVar_rename` (`ordToDefAuxRen_avoids`) give `aux_ordNonChild`.
+     - **`exit_b = .ordinary` (`auxIsChild … f = false`):** `ev.exit g = .ordinary O _` supplies the collapsed `P.E`-reading `e₀ := collapseExpr P ev g.val _ O` of `t_b := OpenTermH.bindRaw false args_b tail_b` in `ordCtx P ev g.val _` (`reads_collapse_gen`, `FieldExchange.lean:2198-2215`); the reading it collapses is the one `ExitReadsT` gives for an ordinary exit, of this same tree, as `O` (`Model/Inductive/Evidence.lean:448-460`), and `ExitReadsT` also makes `syn.exits` and `ev.exit` agree in kind, which turns `auxIsChild … f = false` into the hypothesis `hO` of `aux_ordNonChild_defAux`. Bridging `t_b_canon` to `t_b` by `reads_lvlMapEq_exists` and applying `defAux_reads_meet` (`ordToDefAuxRen f.val _`, `ordCtx_ren_wf f.val _`) equates `t_b`'s `defAuxEnv`-reading to `(e₀.rename (ordToDefAuxRen f.val _)).map pre` in `defAuxEnv[defAuxOrdCtx f]`, proving `aux_ordNonChild_defAux` (which advances `ordCtx_ren_wf` to `f + 1`), and `defAux_to_noRec` + `Expr.avoidsVar_rename` (`ordToDefAuxRen_avoids`) give `aux_ordNonChild`.
      - **`exit_b = .recursive tgt indices` (`auxIsChild … f = true`):** `ev.exit g = .recursive …` already collapses `args_b` to `tele_col : Ctx P.ζ` (over `ordCtx P ev g.val _`) and each `indices[i]` to `idx_col i : Expr P.ζ` (over `ordCtx P ev g.val _ ++ tele_col`) via `reads_collapse_gen`. Applying `defAux_reads_meet` iteratively along `args_b` (extending `ordToDefAuxRen f.val _` by `Ren.liftN` at each binder) and to each `indices[i]` equates `args_b` and `indices` in `defAuxEnv` to `tele := tele_col.rename (ordToDefAuxRen f.val _)` and `indices₀ i := (idx_col i).rename ((ordToDefAuxRen f.val _).liftN arity)`. `Expr.avoidsVar_rename` (`ordToDefAuxRen_avoids`) gives `TeleAvoidsChild`, and `defAux_to_noRec` maps `famAxHead (.inl s')` / `defAuxHead k'` directly to `NestedTarget.sortExpr S f.val arity tgt indices₀` (by `famIndTerm_apps_defeqNoRec` and `restoreTerm` β-reduction), giving `NestedPosField.conv` with `pf.target = tgt` (matching `syn.exits … (wr a c f)`).
 
 - **Subcase B (`W_b` stops strictly early at step `j < m`, at `b_j` with `FieldWalkT.done`):**
@@ -204,7 +223,7 @@ theorem aux_ordNonChild_defAux (f : Fin nOrd) (his : auxIsChild P b syn bev a c 
     let e₀ := collapseExpr P (bev.ctor (Fin.natAdd p a) c_aux) (wr a c f).val (wr a c f).isLt.le hO.choose
     let ty_defAux :=
       ((((((P.E.get e.η).block.ctors e.sort c).ordinary f).type.map
-        (famAxPrefix P.ζ syn.universes.length b.types.length)){e.us}).substN e.d f.val).map
+        (famAxPrefix P.ζ syn.universes.length b.types.length)){e.us}).subst (Subst.liftN e.d f.val)).map
         (pubToDefAux P b syn bev).sigs
     (defAuxEnv P b syn bev)[defAuxOrdCtx P b syn bev a c f.val (Nat.le_of_lt f.isLt)] ⊢
       ty_defAux ≡ (e₀.rename (ordToDefAuxRen f.val (Nat.le_of_lt f.isLt))).map
@@ -494,7 +513,7 @@ theorem aux_recField_valid
    - If structural `PartialRepl.app` held at the root, `b_m_canon` would be headed by the predecessor `.former` of `tail_s0` (neutral for `ExposeStepCanon`, not `.pi`, not in `b.types`, not `.priv`), forcing `W_b` to stop at `b_m` where `.recursive` fails (wrong head) and `.ordinary` fails (either `ps_b` mentions `.priv`, or `ps_b = ps_tgt` mentions `b.types`).
    - Thus `PartialRepl.hit` fires at the root of `tail_s0` for some `k' : Fin r`: `b_m_canon.spine = (.const (.priv k'.val) lsB, OpenTermH.vars syn.P ++ idx_b_canon)`, forcing `W_b` to exit `.recursive (.inr k') idx_b` at `b_m`. By `SpecOrigin.head_occ` (Case 1) or `SpecOrigin.head_priv` (Case 2) on `SpecOrigin … tail_K_exp_canon tail_s0`, `tail_s0` carries the exact literal head, levels, and opened parameter trees of `auxRecTargetKeyMatch` (and both `ULevel.ofRaw` and `dexprOpenAt syn.P` are injective, the latter on closed `DExpr`s since `syn.P.map Prod.fst` is `Nodup`); matching against `PartialRepl.hit` at `k'` yields `auxRecTargetKeyMatch … (syn.registry[k']).key` literally!
 3. **`NestedRecTargetMatches`:** from the key match, `S k'` and `st.fam tgt_K` share head and sort (by D2/D4 of [provenance.md](provenance.md)), levels (by `Level.ext` + `univCopy_denotes`, `ReadsTheory.lean:890`), and `DefeqNoRec`-convertible parameters (by `reads_copyLevels` + `reads_instTerms` + `reads_unique_defeq_ctx` + `primMap`).
-4. **`recTeleNoHere` and `recIdxNoHere`:** `args_b` (length `rfd.arity`) are `Avoid_I ∧ Indep_I` and `TypeEq`-equal to `args_s0` in `defAuxEnv` over `defAuxOrdCtx nOrd`; `idx_b` are `Avoid_I ∧ Indep_I`, so `PartialRepl.eq_of_no_priv` gives `idx_s0 = idx_b_canon`. At written position `g := wrRec a c r_f`, `ev.exit g = .recursive …` already collapses `args_b` and `idx_b` in `ordCtx P ev g.val _` (`reads_collapse_gen`). Restricting `ordToDefAuxRen nOrd le_rfl` to the non-child ordinary fields `f'` with `wr a c f' < g.val` gives a monotone injection `ordCtx P ev g.val _ ↪ defAuxOrdCtx nOrd` missing all child slots (well-typed in `defAuxEnv[defAuxOrdCtx nOrd]` by weakening each `aux_ordNonChild_defAux f'` from `defAuxOrdCtx f'` to `defAuxOrdCtx nOrd`); applying `defAux_reads_meet` (iteratively along `args_b`, extending by `Ren.liftN`) + `defAux_to_noRec` + `Expr.avoidsVar_rename` gives `b₀` (with `avoidsVar childAvoidMask`) and `r₀` in `P.E`.
+4. **`recTeleNoHere` and `recIdxNoHere`:** `args_b` (length `rfd.arity`) are `Avoid_I ∧ Indep_I` and `TypeEq`-equal to `args_s0` in `defAuxEnv` over `defAuxOrdCtx nOrd`; `idx_b` are `Avoid_I ∧ Indep_I`, so `PartialRepl.eq_of_no_priv` gives `idx_s0 = idx_b_canon`. At written position `g := wrRec a c r_f`, `ev.exit g = .recursive …` already collapses `args_b` and `idx_b` in `ordCtx P ev g.val _` (`reads_collapse_gen`). By `ordBefore_wrRec` (§1) the context `ordCtx P ev g.val _` is `ordCtx P ev (ordCut k hk) _` for some `k`, and `fun v => (ordToDefAuxRen k hk v).castLE _` is a monotone injection into `defAuxOrdCtx nOrd` missing all child slots, well typed in `defAuxEnv[defAuxOrdCtx nOrd]` by weakening `ordCtx_ren_wf k hk` over the later ordinary fields; applying `defAux_reads_meet` (iteratively along `args_b`, extending by `Ren.liftN`) + `defAux_to_noRec` + `Expr.avoidsVar_rename` gives `b₀` (with `avoidsVar childAvoidMask`) and `r₀` in `P.E`.
 
 ### 3.3 Data field `recTargetIdx` and `auxRecTargetMatch`
 
