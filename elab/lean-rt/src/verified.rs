@@ -310,8 +310,8 @@ impl Shapes {
     pub fn push<T: Shape>(&mut self, o: O, i: usize) {
         if self.inner.is_none() { return; }
         // SAFETY: `o` is a constructor checked to hold more than `i` object fields.
-        let f = unsafe { *crate::obj::ctor_objs(o).add(i) };
-        self.queue::<T>(f);
+        let f = unsafe { crate::obj::Ref::from_word(o as u64) }.field(i);
+        self.queue::<T>(std::ptr::with_exposed_provenance_mut(f.addr()));
     }
 
     #[cold]
@@ -356,8 +356,10 @@ impl<T: Shape> Shape for crate::view::Array<T> {
     fn shape(o: O, todo: &mut Shapes) -> Result<(), String> {
         if !matches!(Ctor::of(o), Ctor::Other(ARRAY)) { return Err(bad_shape("an array", Ctor::of(o))); }
         if todo.inner.is_none() { return Ok(()); }
-        // SAFETY: a verified array's elements are within it.
-        for i in 0..unsafe { crate::obj::array_size(o) } { todo.queue::<T>(unsafe { crate::obj::array_get(o, i) }); }
+        // SAFETY: `o` is a verified array whose elements are live.
+        for e in unsafe { crate::obj::Ref::from_word(o as u64) }.children() {
+            todo.queue::<T>(std::ptr::with_exposed_provenance_mut(e.addr()));
+        }
         Ok(())
     }
 }

@@ -16,7 +16,7 @@ use crate::record::RecordLayer;
 use lean_rt::images::Images;
 use lean_rt::interp::{Own, Prim, R, Rt, Trap, trap};
 use lean_rt::typed::{Erased, Typed};
-use lean_rt::name::NameKey;
+use lean_rt::name::{NameKey, NameMap, NameRef};
 use lean_rt::obj::*;
 use lean_rt::views as lean;
 use crate::shared::Shared;
@@ -833,13 +833,13 @@ pub struct Exts {
     /// The `ModuleData` of build modules, at the private level or the exported one.
     build_data: FxHashMap<(u32, bool), State>,
     /// The images found so far to declare an auxiliary declaration of the compiler (`extra_owner`), by the image's name.
-    extra_owners: FxHashMap<NameKey, usize>,
+    extra_owners: NameMap<usize>,
     /// The images' IR regions by address (begin, end, image), for the image that holds a declaration (`extra_owner`).
     ir_regions: Vec<(usize, usize, usize)>,
     /// The build modules whose IR (`declMapExt` entries) declares each name, indexed by 128-bit hash of dotted name.
     ir_owners: IrOwners,
     /// On-demand cache of IR declarations requested by `build_ir_decl` (only decls actually queried by the interpreter).
-    build_ir_cache: FxHashMap<NameKey, Ref<'static>>,
+    build_ir_cache: NameMap<Ref<'static>>,
     /// Changes of `ir_owners` and of the modules' headers, which `lean_module_idx` answers from.
     owners_revision: usize,
     /// `lean_module_idx`'s answers by native name, with the module, view and owners revision they hold for.
@@ -3841,7 +3841,7 @@ pub struct Found {
 }
 
 #[inline(always)]
-fn name_key_hash(k: NameKey) -> u64 {
+fn name_ref_hash(k: NameRef<'_>) -> u64 {
     use std::hash::BuildHasher as _;
     rustc_hash::FxBuildHasher.hash_one(k)
 }
@@ -3885,8 +3885,8 @@ impl Found {
             }
             return false;
         }
-        let key = NameKey::of(name);
-        let Some(k) = self.built.find(name_key_hash(key), |s| NameKey::of(s.ref_handle()) == key) else { return false; };
+        let key = NameRef::from_any(name);
+        let Some(k) = self.built.find(name_ref_hash(key), |s| NameRef::from_any(s.ref_handle()) == key) else { return false; };
         // A built name equal to a retained one is another object: only the retained ones' addresses stay valid.
         if k.ref_handle().same(name) {
             slot.set(name.addr());
@@ -3899,12 +3899,12 @@ impl Found {
             self.persistent.insert(name.addr());
             self.recent.slot(name).set(name.addr());
         } else {
-            let key = NameKey::of(name);
-            let h = name_key_hash(key);
+            let key = NameRef::from_any(name);
+            let h = name_ref_hash(key);
             if let hashbrown::hash_table::Entry::Vacant(e) = self.built.entry(
                 h,
-                |s| NameKey::of(s.ref_handle()) == key,
-                |s| name_key_hash(NameKey::of(s.ref_handle())),
+                |s| NameRef::from_any(s.ref_handle()) == key,
+                |s| name_ref_hash(NameRef::from_any(s.ref_handle())),
             ) {
                 e.insert(State::of(name));
                 self.recent.slot(name).set(name.addr());
@@ -4732,8 +4732,9 @@ pub(super) fn module_data_is_module<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>) -> u
 /// a build module: the first in the images' order, as the runtime's directory of imported functions keeps a name's
 /// first declaration. The directory and the declaration's address answer it, so that no image's IR is read for it.
 fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> Option<usize> {
-    if let Some(&i) = rt.host.exts.extra_owners.get(&NameKey::of(n)) { return Some(i); }
-    let id = rt.find_name(n.downcast::<lean::Name>().ok()?)? as usize;
+    let n_name = n.downcast::<lean::Name>().ok()?;
+    if let Some(&i) = rt.host.exts.extra_owners.get(&NameRef(n_name)) { return Some(i); }
+    let id = rt.find_name(n_name)? as usize;
     let fun = &rt.fns[id];
     let (name, declaration) = (fun.name, fun.head.as_ref()?.source_addr());
     if rt.host.exts.ir_regions.is_empty() {
@@ -7545,12 +7546,14 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut AxiomCtx<'_>, c: Name) -> R<(
 fn find_ir_decl_in_module<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, n: Ref<'_>) -> Option<Ref<'static>> {
     let ext_id = rt.host.exts.ext_names.get("Lean.IR.declMapExt")?;
     let decls = rt.host.exts.module_ir_entries.get(&id).and_then(|part| lookup_entry_part(part, ext_id))?;
-    let target = NameKey::of(n);
+    let target = NameRef::from_any(n);
     for k in 0..decls.array_size() {
         let d = decls.array_get(k);
-        let decl_name = NameKey::of(d.field(0));
+        let decl_name = NameRef::from_any(d.field(0));
         if decl_name == target {
-            rt.host.exts.build_ir_cache.entry(decl_name).or_insert(d);
+            if !rt.host.exts.build_ir_cache.contains_key(&decl_name) {
+                rt.host.exts.build_ir_cache.insert(NameKey::of(decl_name.0), d);
+            }
             return Some(d);
         }
     }
@@ -7559,7 +7562,7 @@ fn find_ir_decl_in_module<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, n: Ref<'_>) 
 
 /// The IR declaration named `n` (borrowed) that a finished build module exports.
 pub fn build_ir_decl<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> Option<Ref<'static>> {
-    if let Some(&d) = rt.host.exts.build_ir_cache.get(&NameKey::of(n)) {
+    if let Some(&d) = rt.host.exts.build_ir_cache.get(&NameRef::from_any(n)) {
         return Some(d);
     }
     let key = ir_name_key_str(&name_text(n));
