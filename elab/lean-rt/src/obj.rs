@@ -13,27 +13,87 @@ use crate::layout;
 
 #[repr(C)]
 pub struct Header {
-    pub(crate) rc: i32,
+    pub(crate) rc: AtomicI32,
     pub cs_sz: u16,
     pub other: u8,
     pub tag: u8,
 }
 
+impl Header {
+    #[inline(always)]
+    const fn new(rc: i32, cs_sz: u16, other: u8, tag: u8) -> Self {
+        Self { rc: AtomicI32::new(rc), cs_sz, other, tag }
+    }
+    #[inline(always)]
+    fn init(&mut self, tag: u8, other: u8, cs_sz: u16) {
+        self.rc = AtomicI32::new(1);
+        self.cs_sz = cs_sz;
+        self.other = other;
+        self.tag = tag;
+    }
+}
+
+#[repr(C)]
+struct ArrayHeader {
+    header: Header,
+    size: usize,
+    capacity: usize,
+}
+
+#[repr(C)]
+struct StringHeader {
+    header: Header,
+    size: usize,
+    capacity: usize,
+    length: usize,
+}
+
+#[repr(C)]
+struct ClosureHeader {
+    header: Header,
+    fun: usize,
+    arity: u16,
+    fixed: u16,
+}
+
+#[repr(C)]
+struct CellValHeader {
+    header: Header,
+    value: AtomicPtr<Header>,
+}
+
+#[repr(C)]
+struct CellFunHeader {
+    base: CellValHeader,
+    fun: AtomicPtr<Header>,
+}
+
+#[repr(C)]
+struct CellCtxHeader {
+    base: CellFunHeader,
+    context: AtomicUsize,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<Header>() == layout::HEADER as usize);
+    assert!(std::mem::offset_of!(ArrayHeader, size) == layout::ARRAY_SIZE as usize);
+    assert!(std::mem::offset_of!(ArrayHeader, capacity) == layout::ARRAY_CAPACITY as usize);
+    assert!(std::mem::size_of::<ArrayHeader>() == layout::ARRAY_DATA as usize);
+    assert!(std::mem::offset_of!(StringHeader, size) == layout::STRING_SIZE as usize);
+    assert!(std::mem::offset_of!(StringHeader, capacity) == layout::STRING_CAPACITY as usize);
+    assert!(std::mem::offset_of!(StringHeader, length) == layout::STRING_LENGTH as usize);
+    assert!(std::mem::size_of::<StringHeader>() == layout::STRING_DATA as usize);
+    assert!(std::mem::offset_of!(ClosureHeader, fun) == layout::CLOSURE_FUN as usize);
+    assert!(std::mem::offset_of!(ClosureHeader, arity) == layout::CLOSURE_ARITY as usize);
+    assert!(std::mem::offset_of!(ClosureHeader, fixed) == layout::CLOSURE_FIXED as usize);
+    assert!(std::mem::size_of::<ClosureHeader>() == layout::CLOSURE_ARGS as usize);
+    assert!(std::mem::offset_of!(CellValHeader, value) == layout::CELL_VALUE as usize);
+    assert!(std::mem::offset_of!(CellFunHeader, fun) == layout::CELL_FUN as usize);
+    assert!(std::mem::offset_of!(CellCtxHeader, context) == layout::CELL_CONTEXT as usize);
+};
+
 /// A Lean value: an object pointer or a boxed scalar.
 pub type O = *mut Header;
-
-/// The atomic view of a live object's reference count. A plain write requires that its thread
-/// owns the object or has released its last reference.
-#[inline(always)]
-unsafe fn atomic_count<'a>(o: O) -> &'a AtomicI32 {
-    unsafe { AtomicI32::from_ptr(&raw mut (*o).rc) }
-}
-
-/// The signed reference count of a live heap object. A negative count belongs to a shared object.
-#[inline(always)]
-pub unsafe fn ref_count(o: O) -> i32 {
-    unsafe { atomic_count(o).load(Ordering::Relaxed) }
-}
 
 pub const MAX_CTOR_TAG: u8 = 243;
 pub const PROMISE: u8 = 244;
@@ -81,7 +141,7 @@ pub fn watch(o: O, what: &str) {
     {
         let w = WATCH.load(std::sync::atomic::Ordering::Relaxed);
         if w != 0 && o as usize == w {
-            let rc = if is_scalar(o) { 0 } else { unsafe { ref_count(o) } };
+            let rc = if is_scalar(o) { 0 } else { unsafe { (*o).rc.load(Ordering::Relaxed) } };
             let fr = crate::segv::frames();
             eprintln!("[watch] {what} rc {rc} tag {} in {fr}", unsafe { (*o).tag });
         }
@@ -98,7 +158,7 @@ const POISON: i32 = -0x5eadbeef;
 #[cfg(feature = "rc-check")]
 #[inline(always)]
 pub fn is_freed(o: O) -> bool {
-    !is_scalar(o) && !o.is_null() && unsafe { ref_count(o) == POISON }
+    !is_scalar(o) && !o.is_null() && unsafe { (*o).rc.load(Ordering::Relaxed) == POISON }
 }
 
 /// Under `rc-check`: that `o` (an object) is live.
@@ -118,19 +178,6 @@ pub fn check_live(o: O, what: &str) {
 /// The top bit of `m_other` on an array, scalar array or string: the linearity mark `markLinear` sets. Every copy of
 /// a marked value is marked; copying a shared marked value is an error under `LEAN_ABORT_ON_NONLINEAR`.
 pub const LINEAR_MARK: u8 = 0x80;
-#[inline(always)]
-pub unsafe fn is_marked_linear(o: O) -> bool {
-    unsafe { (*o).other & LINEAR_MARK != 0 }
-}
-/// Give `copy`, a fresh copy of `src`, `src`'s linearity mark.
-#[inline(always)]
-pub unsafe fn carry_linear_mark(src: O, copy: O) {
-    unsafe {
-        if is_marked_linear(src) {
-            (*copy).other |= LINEAR_MARK;
-        }
-    }
-}
 /// Report that a value marked linear (`what` names its kind) is about to be copied because it is shared, when
 /// `LEAN_ABORT_ON_NONLINEAR` asks for the check.
 pub fn report_nonlinear(what: &str) {
@@ -141,11 +188,6 @@ pub fn report_nonlinear(what: &str) {
         let _ = writeln!(std::io::stderr().lock(), "INTERNAL PANIC: {what} was used non-linearly");
         std::process::exit(1);
     }
-}
-/// The element size of a scalar array.
-#[inline(always)]
-pub unsafe fn sarray_elem(o: O) -> usize {
-    unsafe { ((*o).other & !LINEAR_MARK) as usize }
 }
 /// `lean_obj_tag`: the constructor index of a boxed scalar or an object.
 #[inline(always)]
@@ -596,7 +638,7 @@ unsafe fn raw_free(o: O, sz: usize) {
     #[cfg(feature = "rc-check")]
     unsafe {
         let _ = sz;
-        (*o).rc = POISON;
+        (*o).rc.store(POISON, Ordering::Relaxed);
     }
     #[cfg(not(feature = "rc-check"))]
     unsafe {
@@ -620,14 +662,6 @@ unsafe fn raw_free(o: O, sz: usize) {
 fn align8(n: usize) -> usize {
     (n + 7) & !7
 }
-unsafe fn init(o: O, tag: u8, other: u8, cs_sz: u16) {
-    unsafe {
-        (*o).rc = 1;
-        (*o).tag = tag;
-        (*o).other = other;
-        (*o).cs_sz = cs_sz;
-    }
-}
 
 /// `lean_alloc_ctor`, with the scalar area zeroed (fields not set read as 0, `false`).
 pub unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
@@ -644,7 +678,7 @@ pub fn cached_ctor_u64(tag: u8, a: Ref<'static>, b: Ref<'static>, scalar: u64) -
     let o = unsafe {
         let o = permanent_alloc(sz);
         init_ctor(o, tag, 2, sz);
-        (*o).rc = 0;
+        (*o).rc.store(0, Ordering::Relaxed);
         ctor_set(o, 0, a.0);
         ctor_set(o, 1, b.0);
         *(ctor_scalar(o, 2, 0) as *mut u64) = scalar;
@@ -656,7 +690,7 @@ pub fn cached_ctor_u64(tag: u8, a: Ref<'static>, b: Ref<'static>, scalar: u64) -
 #[inline(always)]
 unsafe fn init_ctor(o: O, tag: u8, num_objs: usize, sz: usize) {
     unsafe {
-        init(o, tag, num_objs as u8, sz as u16);
+        (*o).init(tag, num_objs as u8, sz as u16);
         // The scalar area is whole words, usually few.
         let w = (o as *mut u64).add(1 + num_objs);
         match (sz - 8 - 8 * num_objs) / 8 {
@@ -672,10 +706,6 @@ unsafe fn init_ctor(o: O, tag: u8, num_objs: usize, sz: usize) {
     }
 }
 
-#[inline(always)]
-pub unsafe fn ctor_num_objs(o: O) -> usize {
-    unsafe { (*o).other as usize }
-}
 #[inline(always)]
 pub unsafe fn ctor_objs(o: O) -> *mut O {
     unsafe { (o as *mut u8).add(layout::HEADER as usize) as *mut O }
@@ -702,60 +732,32 @@ pub fn empty_array() -> Ref<'static> {
 /// The closed Lean literal `#[]`. Like an array in a compacted image, it is shared and updates copy it.
 #[inline(always)]
 pub fn empty_array_literal() -> O {
-    #[repr(C)]
-    struct EmptyArray { header: std::cell::UnsafeCell<Header>, size: usize, capacity: usize }
-    // SAFETY: the persistent array never changes. Its count must be addressable as atomic storage.
-    unsafe impl Sync for EmptyArray {}
-    static EMPTY: EmptyArray = EmptyArray {
-        header: std::cell::UnsafeCell::new(Header { rc: 0, cs_sz: 0, other: 0, tag: ARRAY }),
-        size: 0, capacity: 0,
+    static EMPTY: ArrayHeader = ArrayHeader {
+        header: Header::new(0, 0, 0, ARRAY),
+        size: 0,
+        capacity: 0,
     };
-    EMPTY.header.get()
+    &raw const EMPTY.header as O
 }
 
-pub unsafe fn alloc_array(size: usize, cap: usize) -> O {
+/// Allocate an array object with `size` uninitialized slots and room for `cap` elements.
+fn alloc_array_raw(size: usize, cap: usize) -> *mut ArrayHeader {
+    // SAFETY: allocates `24 + 8 * cap` bytes and initializes its `ArrayHeader`.
     unsafe {
-        let o = raw_alloc(24 + 8 * cap);
-        init(o, ARRAY, 0, 0);
-        *((o as *mut u8).add(layout::ARRAY_SIZE as usize) as *mut usize) = size;
-        *((o as *mut u8).add(layout::ARRAY_CAPACITY as usize) as *mut usize) = cap;
-        o
+        let p = raw_alloc(24 + 8 * cap) as *mut ArrayHeader;
+        p.write(ArrayHeader { header: Header::new(1, 0, 0, ARRAY), size, capacity: cap });
+        p
     }
-}
-#[inline(always)]
-pub unsafe fn array_size(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(layout::ARRAY_SIZE as usize) as *const usize) }
-}
-#[inline(always)]
-pub unsafe fn set_array_size(o: O, n: usize) {
-    unsafe { *((o as *mut u8).add(layout::ARRAY_SIZE as usize) as *mut usize) = n }
-}
-#[inline(always)]
-pub unsafe fn array_cap(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(layout::ARRAY_CAPACITY as usize) as *const usize) }
-}
-#[inline(always)]
-pub unsafe fn array_data(o: O) -> *mut O {
-    unsafe { (o as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O }
-}
-#[inline(always)]
-pub unsafe fn array_get(o: O, i: usize) -> O {
-    unsafe { *array_data(o).add(i) }
 }
 
-/// A scalar array of `elem` bytes per element (`ByteArray`, `FloatArray`).
-pub unsafe fn alloc_sarray(elem: usize, size: usize, cap: usize) -> O {
+/// Allocate a scalar array object of `elem`-byte elements with `size` elements and room for `cap`.
+fn alloc_sarray_raw(elem: usize, size: usize, cap: usize) -> *mut ArrayHeader {
+    // SAFETY: allocates `24 + elem * cap` bytes and initializes its `ArrayHeader`.
     unsafe {
-        let o = raw_alloc(24 + elem * cap);
-        init(o, SCALAR_ARRAY, elem as u8, 0);
-        *((o as *mut u8).add(layout::ARRAY_SIZE as usize) as *mut usize) = size;
-        *((o as *mut u8).add(layout::ARRAY_CAPACITY as usize) as *mut usize) = cap;
-        o
+        let p = raw_alloc(24 + elem * cap) as *mut ArrayHeader;
+        p.write(ArrayHeader { header: Header::new(1, 0, elem as u8, SCALAR_ARRAY), size, capacity: cap });
+        p
     }
-}
-#[inline(always)]
-pub unsafe fn sarray_data(o: O) -> *mut u8 {
-    unsafe { (o as *mut u8).add(layout::ARRAY_DATA as usize) }
 }
 
 /// A string object for `s`, with capacity `cap` bytes (at least `s.len() + 1`).
@@ -767,13 +769,15 @@ pub fn alloc_string_cap(s: &[u8], cap: usize, len_chars: usize) -> O {
 #[inline(always)]
 unsafe fn init_string(o: O, s: &[u8], cap: usize, len_chars: usize) {
     unsafe {
-        init(o, STRING, 0, 0);
-        let p = o as *mut u8;
-        *(p.add(layout::STRING_SIZE as usize) as *mut usize) = s.len() + 1;
-        *(p.add(layout::STRING_CAPACITY as usize) as *mut usize) = cap;
-        *(p.add(layout::STRING_LENGTH as usize) as *mut usize) = len_chars;
-        ptr::copy_nonoverlapping(s.as_ptr(), p.add(layout::STRING_DATA as usize), s.len());
-        *p.add(32 + s.len()) = 0;
+        (o as *mut StringHeader).write(StringHeader {
+            header: Header::new(1, 0, 0, STRING),
+            size: s.len() + 1,
+            capacity: cap,
+            length: len_chars,
+        });
+        let data = (o as *mut u8).add(layout::STRING_DATA as usize);
+        ptr::copy_nonoverlapping(s.as_ptr(), data, s.len());
+        *data.add(s.len()) = 0;
     }
 }
 
@@ -787,7 +791,7 @@ pub fn mk_cached_string(s: &str) -> O {
         let cap = s.len() + 1;
         let o = permanent_alloc(32 + cap);
         init_string(o, s.as_bytes(), cap, s.chars().count());
-        (*o).rc = 0;
+        (*o).rc.store(0, Ordering::Relaxed);
         o
     }
 }
@@ -797,46 +801,25 @@ pub fn cached_string(s: &str) -> Ref<'static> {
     Ref(mk_cached_string(s), std::marker::PhantomData)
 }
 
-/// The bytes of a string object, without the terminator.
-#[inline(always)]
-pub unsafe fn str_bytes<'a>(o: O) -> &'a [u8] {
-    unsafe {
-        let p = o as *mut u8;
-        std::slice::from_raw_parts(p.add(layout::STRING_DATA as usize), *(p.add(layout::STRING_SIZE as usize) as *const usize) - 1)
-    }
-}
-#[inline(always)]
-pub unsafe fn str_size(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(layout::STRING_SIZE as usize) as *const usize) }
-}
-#[inline(always)]
-pub unsafe fn str_cap(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(layout::STRING_CAPACITY as usize) as *const usize) }
-}
-
 /// A closure of `arity` arguments of which `fixed` are given; `fun` is the interpreter's function id.
 pub unsafe fn alloc_closure(fun: usize, arity: u16, fixed: u16) -> O {
     unsafe {
-        let o = raw_alloc(24 + 8 * fixed as usize);
-        init(o, CLOSURE, 0, 0);
-        let p = o as *mut u8;
-        *(p.add(layout::CLOSURE_FUN as usize) as *mut usize) = fun;
-        *(p.add(layout::CLOSURE_ARITY as usize) as *mut u16) = arity;
-        *(p.add(layout::CLOSURE_FIXED as usize) as *mut u16) = fixed;
-        o
+        let p = raw_alloc(24 + 8 * fixed as usize) as *mut ClosureHeader;
+        p.write(ClosureHeader { header: Header::new(1, 0, 0, CLOSURE), fun, arity, fixed });
+        p as O
     }
 }
 #[inline(always)]
 pub unsafe fn closure_fun(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(layout::CLOSURE_FUN as usize) as *const usize) }
+    unsafe { (*(o as *const ClosureHeader)).fun }
 }
 #[inline(always)]
 pub unsafe fn closure_arity(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(layout::CLOSURE_ARITY as usize) as *const u16) as usize }
+    unsafe { (*(o as *const ClosureHeader)).arity as usize }
 }
 #[inline(always)]
 pub unsafe fn closure_fixed(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(layout::CLOSURE_FIXED as usize) as *const u16) as usize }
+    unsafe { (*(o as *const ClosureHeader)).fixed as usize }
 }
 #[inline(always)]
 pub unsafe fn closure_args(o: O) -> *mut O {
@@ -854,63 +837,20 @@ fn alloc_cell(tag: u8, v: Option<Obj>, f: Option<Obj>, context: usize, shared: b
     count_object();
     // SAFETY: allocates and fully initializes a fresh 32-byte cell taking ownership of `v` and `f`.
     let o = unsafe {
-        let o = raw_alloc(32);
-        init(o, tag, CELL_CONTEXT_MARK, 32);
-        if shared { (*o).rc = -1; }
-        *((o as *mut u8).add(layout::CELL_VALUE as usize) as *mut O) = v.map_or(ptr::null_mut(), Obj::into_raw);
-        *((o as *mut u8).add(layout::CELL_FUN as usize) as *mut O) = f.map_or(ptr::null_mut(), Obj::into_raw);
-        *((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize) = context;
-        o
+        let p = raw_alloc(32) as *mut CellCtxHeader;
+        p.write(CellCtxHeader {
+            base: CellFunHeader {
+                base: CellValHeader {
+                    header: Header::new(if shared { -1 } else { 1 }, 32, CELL_CONTEXT_MARK, tag),
+                    value: AtomicPtr::new(v.map_or(ptr::null_mut(), Obj::into_raw)),
+                },
+                fun: AtomicPtr::new(f.map_or(ptr::null_mut(), Obj::into_raw)),
+            },
+            context: AtomicUsize::new(context),
+        });
+        p as O
     };
     Obj(o, std::marker::PhantomData)
-}
-#[inline(always)]
-unsafe fn set_cell_context(o: O, context: usize) {
-    unsafe {
-        if (*o).other == CELL_CONTEXT_MARK { *((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize) = context; }
-    }
-}
-#[inline(always)]
-pub unsafe fn cell_val(o: O) -> *mut O {
-    unsafe { (o as *mut u8).add(layout::CELL_VALUE as usize) as *mut O }
-}
-
-/// Read a reference, taking its ownership token if requested.
-#[inline(always)]
-pub unsafe fn read_ref(o: O, take: bool) -> O {
-    unsafe {
-        if ref_count(o) <= 0 { return read_shared_ref(o, take); }
-        let slot = cell_val(o);
-        let value = *slot;
-        assert!(!value.is_null(), "an empty reference");
-        if take { *slot = ptr::null_mut(); } else { inc(value); }
-        value
-    }
-}
-
-#[cold]
-unsafe fn read_shared_ref(o: O, take: bool) -> O {
-    unsafe {
-        let payload = AtomicPtr::from_ptr(cell_val(o));
-        loop {
-            // Taking the cell's reference keeps the object alive until we can duplicate it.
-            let value = payload.swap(ptr::null_mut(), Ordering::Acquire);
-            if !value.is_null() {
-                if !take {
-                    inc(value);
-                    let empty = payload.swap(value, Ordering::Release);
-                    assert!(empty.is_null(), "the shared reference is empty until its reader restores it");
-                }
-                return value;
-            }
-            std::hint::spin_loop();
-        }
-    }
-}
-
-#[inline(always)]
-unsafe fn cell_fun(o: O) -> *mut O {
-    unsafe { (o as *mut u8).add(layout::CELL_FUN as usize) as *mut O }
 }
 
 /// A task's result and action are published between schedulers. Pending tasks have shared counts from creation.
@@ -931,7 +871,7 @@ pub fn alloc_external(kind: usize, data: usize) -> O {
     count_object();
     unsafe {
         let o = raw_alloc(24);
-        init(o, EXTERNAL, 0, 24);
+        (*o).init(EXTERNAL, 0, 24);
         *((o as *mut u8).add(layout::EXTERNAL_KIND as usize) as *mut usize) = kind;
         *((o as *mut u8).add(layout::EXTERNAL_DATA as usize) as *mut usize) = data;
         o
@@ -949,7 +889,7 @@ pub fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
     count_object();
     unsafe {
         let o = raw_alloc(size);
-        init(o, EXTERNAL, EXTERNAL_FIELDS, size as u16);
+        (*o).init(EXTERNAL, EXTERNAL_FIELDS, size as u16);
         *((o as *mut u8).add(8) as *mut usize) = kind;
         *((o as *mut u8).add(16) as *mut usize) = data;
         *((o as *mut u8).add(layout::EXTERNAL_TAG as usize) as *mut usize) = tag + 1;
@@ -963,7 +903,7 @@ pub fn alloc_mpz(v: BigInt) -> O {
     count_object();
     unsafe {
         let o = raw_alloc(8 + std::mem::size_of::<BigInt>());
-        init(o, MPZ, MPZ_OURS, 0);
+        (*o).init(MPZ, MPZ_OURS, 0);
         ptr::write((o as *mut u8).add(8) as *mut BigInt, v);
         o
     }
@@ -1063,14 +1003,16 @@ impl Obj {
     }
     /// An array of `items`, which it takes over.
     pub fn array(items: impl ExactSizeIterator<Item = Obj>) -> Obj {
+        let n = items.len();
+        let hdr = alloc_array_raw(n, n);
+        // SAFETY: `hdr` is a fresh exclusive array with room for `n` elements.
         unsafe {
-            let n = items.len();
-            let o = alloc_array(n, n);
+            let data = (hdr as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O;
             for (i, v) in items.enumerate() {
-                *array_data(o).add(i) = v.into_raw();
+                *data.add(i) = v.into_raw();
             }
-            Obj(o, std::marker::PhantomData)
         }
+        Obj(hdr as O, std::marker::PhantomData)
     }
     /// The `List` of `items` in order (`nil` the scalar 0, `cons` constructor 1), which it takes over.
     pub fn list(items: impl DoubleEndedIterator<Item = Obj>) -> Obj {
@@ -1139,6 +1081,23 @@ impl Obj {
             Obj(c, std::marker::PhantomData)
         }
     }
+    /// Replace element `i` of an exclusive array by `v`, giving back the old value.
+    #[inline(always)]
+    #[track_caller]
+    pub fn array_replace<F>(&mut self, i: usize, v: Obj<F>) -> Obj {
+        if self.borrow().array_len().is_none_or(|n| i >= n) || !self.is_exclusive() { misuse("replacing an element", self.0); }
+        // SAFETY: element `i` of an exclusive array.
+        Obj(unsafe { std::mem::replace(&mut *((self.0 as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O).add(i), v.into_raw()) }, std::marker::PhantomData)
+    }
+    /// Replace element `i` of an exclusive array by `v`, releasing the old value.
+    #[inline(always)]
+    #[track_caller]
+    pub fn array_set<F>(&mut self, i: usize, v: Obj<F>) {
+        drop(self.array_replace(i, v));
+    }
+}
+
+impl<T> Obj<T> {
     /// Replace field `i` of an exclusive constructor by `v`, releasing the old value.
     #[inline(always)]
     #[track_caller]
@@ -1149,7 +1108,7 @@ impl Obj {
     #[inline(always)]
     #[track_caller]
     pub fn replace<F>(&mut self, i: usize, v: Obj<F>) -> Obj {
-        if self.borrow().ctor_layout().is_none_or(|(objs, _)| i >= objs) || !self.is_exclusive() { misuse("replacing a field", self.0); }
+        if self.borrow().erase().ctor_layout().is_none_or(|(objs, _)| i >= objs) || !self.is_exclusive() { misuse("replacing a field", self.0); }
         // SAFETY: field `i` of an exclusive constructor.
         unsafe {
             check_live(self.0, "field read");
@@ -1157,20 +1116,6 @@ impl Obj {
             ctor_set(self.0, i, v.into_raw());
             Obj(old, std::marker::PhantomData)
         }
-    }
-    /// Replace element `i` of an exclusive array by `v`, giving back the old value.
-    #[inline(always)]
-    #[track_caller]
-    pub fn array_replace<F>(&mut self, i: usize, v: Obj<F>) -> Obj {
-        if self.borrow().array_len().is_none_or(|n| i >= n) || !self.is_exclusive() { misuse("replacing an element", self.0); }
-        // SAFETY: element `i` of an exclusive array.
-        Obj(unsafe { std::mem::replace(&mut *array_data(self.0).add(i), v.into_raw()) }, std::marker::PhantomData)
-    }
-    /// Replace element `i` of an exclusive array by `v`, releasing the old value.
-    #[inline(always)]
-    #[track_caller]
-    pub fn array_set<F>(&mut self, i: usize, v: Obj<F>) {
-        drop(self.array_replace(i, v));
     }
     /// Write word `i` (counting the object fields) of an exclusive constructor: a `USize` field.
     #[inline(always)]
@@ -1182,7 +1127,7 @@ impl Obj {
     #[inline(always)]
     #[track_caller]
     pub fn set_scalar_field<S: Copy>(&mut self, n: usize, off: usize, v: S) {
-        if !self.borrow().scalar_in_bounds(n, off, std::mem::size_of::<S>()) || !self.is_exclusive() { misuse("setting a scalar field", self.0); }
+        if !self.borrow().erase().scalar_in_bounds(n, off, std::mem::size_of::<S>()) || !self.is_exclusive() { misuse("setting a scalar field", self.0); }
         // SAFETY: the bytes are the scalars of an exclusive constructor.
         unsafe { (ctor_scalar(self.0, n, off) as *mut S).write_unaligned(v) }
     }
@@ -1295,9 +1240,9 @@ impl<T> Obj<T> {
         if self.is_exclusive() {
             return self;
         }
-        let copy = unsafe { copy_ctor(self.0) };
+        let copy = self.borrow().copy_ctor();
         drop(self);
-        Obj(copy, std::marker::PhantomData)
+        copy
     }
     /// The same reference, its Lean type forgotten.
     #[inline(always)]
@@ -1596,31 +1541,98 @@ impl<'a> Ref<'a> {
             self.external_word_atomic(layout::EXTERNAL_DATA).load(Ordering::Relaxed),
         ))
     }
+    /// Checked `Header` view of a live heap object, `None` for a boxed scalar.
+    #[inline(always)]
+    fn header(self) -> Option<&'a Header> {
+        if is_scalar(self.0) { return None; }
+        check_live(self.0, "header");
+        // SAFETY: a non-scalar `Ref<'a>` points to a live Lean object for `'a`; `Header.rc` is `AtomicI32`.
+        Some(unsafe { &*self.0 })
+    }
+    /// Checked constructor layout: `(header, object_fields, scalar_bytes)`.
+    #[inline(always)]
+    fn ctor_parts(self) -> Option<(&'a Header, &'a [Ref<'a>], &'a [u8])> {
+        let h = self.header()?;
+        if h.tag > MAX_CTOR_TAG { return None; }
+        let n = h.other as usize;
+        let scalar_off = layout::HEADER as usize + 8 * n;
+        let scalar_len = (h.cs_sz as usize).saturating_sub(scalar_off);
+        // SAFETY: `self` is a live constructor of `n` object fields and `scalar_len` trailing scalar bytes.
+        unsafe {
+            let base = self.0 as *const u8;
+            let objs = if n == 0 { &[] } else { std::slice::from_raw_parts(base.add(layout::HEADER as usize) as *const Ref<'a>, n) };
+            let scalars = if scalar_len == 0 { &[] } else { std::slice::from_raw_parts(base.add(scalar_off), scalar_len) };
+            Some((h, objs, scalars))
+        }
+    }
+    /// Checked array layout: `(header, elements)`.
+    #[inline(always)]
+    fn array_parts(self) -> Option<(&'a ArrayHeader, &'a [Ref<'a>])> {
+        let h = self.header()?;
+        if h.tag != ARRAY { return None; }
+        // SAFETY: `self` is a live `ARRAY` with `ArrayHeader` followed by `size` contiguous object words.
+        unsafe {
+            let ah = &*(self.0 as *const ArrayHeader);
+            let elems = if ah.size == 0 { &[] } else { std::slice::from_raw_parts((self.0 as *const u8).add(layout::ARRAY_DATA as usize) as *const Ref<'a>, ah.size) };
+            Some((ah, elems))
+        }
+    }
+    /// Checked scalar array layout: `(header, elem_size, bytes)`.
+    #[inline(always)]
+    fn sarray_parts(self) -> Option<(&'a ArrayHeader, usize, &'a [u8])> {
+        let h = self.header()?;
+        if h.tag != SCALAR_ARRAY { return None; }
+        let elem = (h.other & !LINEAR_MARK) as usize;
+        // SAFETY: `self` is a live `SCALAR_ARRAY` with `ArrayHeader` followed by `size * elem` payload bytes.
+        unsafe {
+            let ah = &*(self.0 as *const ArrayHeader);
+            let nbytes = ah.size * elem;
+            let bytes = if nbytes == 0 { &[] } else { std::slice::from_raw_parts((self.0 as *const u8).add(layout::ARRAY_DATA as usize), nbytes) };
+            Some((ah, elem, bytes))
+        }
+    }
+    /// Checked string layout: `(header, utf8_str_without_nul)`.
+    #[inline(always)]
+    fn string_parts(self) -> Option<(&'a StringHeader, &'a str)> {
+        let h = self.header()?;
+        if h.tag != STRING { return None; }
+        // SAFETY: `self` is a live `STRING` with `StringHeader` followed by `size - 1` valid UTF-8 bytes and NUL.
+        unsafe {
+            let sh = &*(self.0 as *const StringHeader);
+            let bytes = std::slice::from_raw_parts((self.0 as *const u8).add(layout::STRING_DATA as usize), sh.size - 1);
+            Some((sh, std::str::from_utf8_unchecked(bytes)))
+        }
+    }
+    /// Checked closure layout: `(header, captured_args)`.
+    #[inline(always)]
+    fn closure_parts(self) -> Option<(&'a ClosureHeader, &'a [Ref<'a>])> {
+        let h = self.header()?;
+        if h.tag != CLOSURE { return None; }
+        // SAFETY: `self` is a live `CLOSURE` with `ClosureHeader` followed by `fixed` object words.
+        unsafe {
+            let ch = &*(self.0 as *const ClosureHeader);
+            let n = ch.fixed as usize;
+            let args = if n == 0 { &[] } else { std::slice::from_raw_parts((self.0 as *const u8).add(layout::CLOSURE_ARGS as usize) as *const Ref<'a>, n) };
+            Some((ch, args))
+        }
+    }
     /// What the value is in a single tag dispatch, returning a compound's child slice directly.
     #[inline(always)]
     pub fn graph_node(self) -> GraphNode<'a> {
-        if is_scalar(self.0) { return GraphNode::Leaf; }
-        // SAFETY: `self.0` is a live Lean object for `'a`; `Ref<'a>` is `#[repr(transparent)]` over `O`,
-        // and each compound stores its object children contiguously at its payload pointer.
-        unsafe {
-            let t = tag(self.0);
-            let (ptr, len) = if t <= MAX_CTOR_TAG {
-                (ctor_objs(self.0) as *const Ref<'a>, ctor_num_objs(self.0))
-            } else if t == ARRAY {
-                (array_data(self.0) as *const Ref<'a>, array_size(self.0))
-            } else if t == CLOSURE {
-                (closure_args(self.0) as *const Ref<'a>, closure_fixed(self.0))
-            } else {
-                return match t {
-                    PROMISE => GraphNode::Promise,
-                    REF => GraphNode::Ref,
-                    THUNK => GraphNode::Thunk,
-                    TASK => GraphNode::Task,
-                    EXTERNAL => GraphNode::External,
-                    _ => GraphNode::Leaf,
-                };
-            };
-            GraphNode::Compound(if len == 0 { &[] } else { std::slice::from_raw_parts(ptr, len) })
+        let Some(h) = self.header() else { return GraphNode::Leaf; };
+        if h.tag <= MAX_CTOR_TAG {
+            GraphNode::Compound(self.ctor_parts().expect("constructor").1)
+        } else {
+            match h.tag {
+                ARRAY => GraphNode::Compound(self.array_parts().expect("array").1),
+                CLOSURE => GraphNode::Compound(self.closure_parts().expect("closure").1),
+                PROMISE => GraphNode::Promise,
+                REF => GraphNode::Ref,
+                THUNK => GraphNode::Thunk,
+                TASK => GraphNode::Task,
+                EXTERNAL => GraphNode::External,
+                _ => GraphNode::Leaf,
+            }
         }
     }
     /// The values an immutable compound holds, in order: a constructor's object fields, an array's elements and a
@@ -1700,53 +1712,62 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn field(self, i: usize) -> Ref<'a> {
-        // SAFETY: the header of an object, and field `i` of a constructor of more object fields.
-        unsafe {
-            if is_scalar(self.0) || tag(self.0) > MAX_CTOR_TAG || i >= ctor_num_objs(self.0) { misuse("reading a field", self.0); }
-            check_live(self.0, "field read");
-            Ref(*ctor_objs(self.0).add(i), std::marker::PhantomData)
-        }
+        let Some((_, objs, _)) = self.ctor_parts() else { misuse("reading a field", self.0); };
+        objs.get(i).copied().unwrap_or_else(|| misuse("reading a field", self.0))
     }
     /// Element `i` of an array.
     #[inline(always)]
     #[track_caller]
     pub fn array_get(self, i: usize) -> Ref<'a> {
-        // SAFETY: the header of an object, and element `i` of an array of more elements.
-        unsafe {
-            if is_scalar(self.0) || tag(self.0) != ARRAY || i >= array_size(self.0) { misuse("reading an element", self.0); }
-            Ref(array_get(self.0, i), std::marker::PhantomData)
-        }
+        let Some((_, elems)) = self.array_parts() else { misuse("reading an element", self.0); };
+        elems.get(i).copied().unwrap_or_else(|| misuse("reading an element", self.0))
     }
     /// The size of an array.
     #[inline(always)]
     #[track_caller]
     pub fn array_size(self) -> usize {
-        // A scalar array keeps its size where an array does.
-        match self.heap_tag() {
-            Some(ARRAY | SCALAR_ARRAY) => unsafe { array_size(self.0) },
-            _ => misuse("reading an array's size", self.0),
+        if let Some((ah, _)) = self.array_parts() {
+            ah.size
+        } else if let Some((ah, _, _)) = self.sarray_parts() {
+            ah.size
+        } else {
+            misuse("reading an array's size", self.0)
+        }
+    }
+    /// The capacity of an array or scalar array.
+    #[inline(always)]
+    #[track_caller]
+    pub(crate) fn array_cap(self) -> usize {
+        if let Some((ah, _)) = self.array_parts() {
+            ah.capacity
+        } else if let Some((ah, _, _)) = self.sarray_parts() {
+            ah.capacity
+        } else {
+            misuse("reading an array's capacity", self.0)
         }
     }
     #[inline(always)]
     #[track_caller]
     pub fn str(self) -> &'a str {
-        if self.heap_tag() != Some(STRING) { misuse("reading a string", self.0); }
-        unsafe { std::str::from_utf8_unchecked(str_bytes(self.0)) }
+        self.string_parts().unwrap_or_else(|| misuse("reading a string", self.0)).1
     }
     /// The bytes of a string, without the terminator.
     #[inline(always)]
     #[track_caller]
     pub fn bytes(self) -> &'a [u8] {
-        if self.heap_tag() != Some(STRING) { misuse("reading a string", self.0); }
-        unsafe { str_bytes(self.0) }
+        self.str().as_bytes()
     }
     /// The Unicode character count recorded in a string's header.
     #[inline(always)]
     #[track_caller]
     pub fn str_char_count(self) -> usize {
-        if self.heap_tag() != Some(STRING) { misuse("reading a string", self.0); }
-        // SAFETY: `self` is a live `STRING` object whose header records its character count.
-        unsafe { *((self.0 as *mut u8).add(layout::STRING_LENGTH as usize) as *const usize) }
+        self.string_parts().unwrap_or_else(|| misuse("reading a string", self.0)).0.length
+    }
+    /// The capacity (in bytes, including NUL) recorded in a string's header.
+    #[inline(always)]
+    #[track_caller]
+    pub(crate) fn str_capacity(self) -> usize {
+        self.string_parts().unwrap_or_else(|| misuse("reading a string", self.0)).0.capacity
     }
     /// The object fields of a constructor.
     #[inline(always)]
@@ -1758,8 +1779,16 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn scalar_field<S: Copy>(self, n: usize, off: usize) -> S {
-        if !self.scalar_in_bounds(n, off, std::mem::size_of::<S>()) { misuse("reading a scalar field", self.0); }
-        unsafe { (ctor_scalar(self.0, n, off) as *const S).read_unaligned() }
+        let Some((h, _, scalars)) = self.ctor_parts() else { misuse("reading a scalar field", self.0); };
+        let objs = h.other as usize;
+        let Some(rel) = n.checked_sub(objs).and_then(|d| d.checked_mul(8)).and_then(|d| d.checked_add(off)) else {
+            misuse("reading a scalar field", self.0);
+        };
+        let Some(bytes) = scalars.get(rel..rel + std::mem::size_of::<S>()) else {
+            misuse("reading a scalar field", self.0);
+        };
+        // SAFETY: `bytes` is a slice of length `size_of::<S>()`; `S: Copy` can be read unaligned.
+        unsafe { (bytes.as_ptr() as *const S).read_unaligned() }
     }
     /// Whether bytes `[off, off + len)` past the first `n` words of a constructor are its scalars: past its object
     /// fields and within its size.
@@ -1770,25 +1799,19 @@ impl<'a> Ref<'a> {
     /// The scalar bytes of a constructor: those past its object fields, within its size.
     #[track_caller]
     pub fn scalars(self) -> &'a [u8] {
-        let Some((objs, bytes)) = self.ctor_layout() else { misuse("reading a constructor's scalars", self.0) };
-        // SAFETY: the constructor's bytes past its header and object fields.
-        unsafe { std::slice::from_raw_parts(ctor_scalar(self.0, objs, 0) as *const u8, bytes - 8 - 8 * objs) }
+        self.ctor_parts().unwrap_or_else(|| misuse("reading a constructor's scalars", self.0)).2
     }
     /// A scalar array's element size and its elements' bytes.
     #[track_caller]
     pub fn scalar_array(self) -> (usize, &'a [u8]) {
-        if self.heap_tag() != Some(SCALAR_ARRAY) { misuse("reading a scalar array", self.0); }
-        // SAFETY: a scalar array's elements, its size of them, each of its element size.
-        unsafe {
-            let elem = sarray_elem(self.0);
-            (elem, std::slice::from_raw_parts(sarray_data(self.0) as *const u8, array_size(self.0) * elem))
-        }
+        let Some((_, elem, bytes)) = self.sarray_parts() else { misuse("reading a scalar array", self.0); };
+        (elem, bytes)
     }
     /// The object fields and byte size of a constructor; none for another value.
     #[inline(always)]
     pub(crate) fn ctor_layout(self) -> Option<(usize, usize)> {
-        // SAFETY: the header of an object, and a constructor's field count and size.
-        unsafe { (!is_scalar(self.0) && tag(self.0) <= MAX_CTOR_TAG).then(|| (ctor_num_objs(self.0), (*self.0).cs_sz as usize)) }
+        let h = self.header()?;
+        (h.tag <= MAX_CTOR_TAG).then_some((h.other as usize, h.cs_sz as usize))
     }
     /// Whether the value is a constructor object.
     #[inline(always)]
@@ -1833,8 +1856,21 @@ impl<'a, T> Ref<'a, T> {
     /// A fresh exclusive copy of a borrowed constructor, sharing its fields.
     #[inline(always)]
     pub fn copy_ctor(self) -> Obj<T> {
-        assert!(self.erase().is_ctor(), "copying a borrowed constructor of another object kind");
-        Obj(unsafe { copy_ctor(self.0) }, std::marker::PhantomData)
+        let (h, objs, _) = self.erase().ctor_parts().expect("copying a borrowed constructor of another object kind");
+        let size = h.cs_sz as usize;
+        count_object();
+        // SAFETY: allocates `size` bytes, copies header+payload of constructor `self`, and increments each object field.
+        let r = unsafe {
+            let r = raw_alloc(size);
+            (*r).init(h.tag, h.other, h.cs_sz);
+            let hdr = layout::HEADER as usize;
+            ptr::copy_nonoverlapping(self.0.cast::<u8>().add(hdr), r.cast::<u8>().add(hdr), size - hdr);
+            r
+        };
+        for &f in objs {
+            inc(f.0);
+        }
+        Obj(r, std::marker::PhantomData)
     }
     /// The same value, its Lean type forgotten.
     #[inline(always)]
@@ -1867,8 +1903,7 @@ impl<'a, T> Ref<'a, T> {
     #[inline(always)]
     #[track_caller]
     pub fn tag(self) -> u8 {
-        if is_scalar(self.0) { misuse("reading a tag", self.0); }
-        unsafe { tag(self.0) }
+        self.erase().header().unwrap_or_else(|| misuse("reading a tag", self.0)).tag
     }
     /// The value as the `U` that `typed` is, when it is the same object: typed by identity, with no check of its own.
     #[inline(always)]
@@ -1890,7 +1925,7 @@ impl<'a, T> Ref<'a, T> {
     /// The raw header tag of a heap object, `None` for a scalar.
     #[inline(always)]
     fn heap_tag(self) -> Option<u8> {
-        if is_scalar(self.0) { None } else { Some(unsafe { tag(self.0) }) }
+        self.erase().header().map(|h| h.tag)
     }
     /// What the value is: a boxed scalar or the kind of object, read from its header.
     #[inline(always)]
@@ -1916,9 +1951,23 @@ impl<'a, T> Ref<'a, T> {
     /// string's capacity, not its length, rounded to the allocator's 8-byte classes; 0 for a boxed scalar.
     #[inline]
     pub fn cell_size(self) -> usize {
-        if is_scalar(self.0) { return 0; }
-        // SAFETY: a non-scalar `Ref` is a live object, whose header and capacity fields its allocation wrote.
-        align8(unsafe { byte_size(self.0) })
+        let r = self.erase();
+        let Some(h) = r.header() else { return 0; };
+        let sz = if h.tag <= MAX_CTOR_TAG {
+            h.cs_sz as usize
+        } else {
+            match h.tag {
+                ARRAY => 24 + 8 * r.array_cap(),
+                SCALAR_ARRAY => 24 + ((h.other & !LINEAR_MARK) as usize) * r.array_cap(),
+                STRING => 32 + r.str_capacity(),
+                CLOSURE => 24 + 8 * r.closure_parts().expect("closure").0.fixed as usize,
+                PROMISE | REF | THUNK | TASK => if h.other == CELL_CONTEXT_MARK { 32 } else { 24 },
+                EXTERNAL => h.cs_sz as usize,
+                MPZ => 8 + std::mem::size_of::<BigInt>(),
+                t => unreachable!("byte size of an object with tag {t}"),
+            }
+        };
+        align8(sz)
     }
     /// The constructor index of a boxed scalar or an object (`lean_obj_tag`).
     #[inline(always)]
@@ -1933,9 +1982,7 @@ impl<'a, T> Ref<'a, T> {
     /// The object's reference count: 0 for a persistent object, negative for a multi-threaded one's references.
     #[inline(always)]
     pub fn ref_count(self) -> i32 {
-        if self.is_scalar() { return 0; }
-        // SAFETY: the header of a live object, read atomically.
-        unsafe { ref_count(self.0) }
+        self.erase().header().map_or(0, |h| h.rc.load(Ordering::Relaxed))
     }
     /// Whether this object is shared between threads (atomic negative reference count).
     #[inline(always)]
@@ -1991,12 +2038,13 @@ pub fn inc_n(o: O, n: u32) {
 #[inline(always)]
 unsafe fn increase_count(o: O, n: u32) {
     unsafe {
-        let count = ref_count(o);
+        let rc = &(*o).rc;
+        let count = rc.load(Ordering::Relaxed);
         if count > 0 {
             // A positive count is owned by this thread.
-            (*o).rc = count + n as i32;
+            rc.store(count + n as i32, Ordering::Relaxed);
         } else if count < 0 {
-            mt_inc(o, n);
+            rc.fetch_sub(n as i32, Ordering::Relaxed);
         }
     }
 }
@@ -2018,25 +2066,13 @@ pub fn dec(o: O) {
 #[inline(always)]
 unsafe fn release_ref(o: O) -> bool {
     unsafe {
-        let count = ref_count(o);
-        if count <= 0 { return count < 0 && mt_release(o); }
+        let rc = &(*o).rc;
+        let count = rc.load(Ordering::Relaxed);
+        if count <= 0 { return count < 0 && rc.fetch_add(1, Ordering::AcqRel) == -1; }
         // A positive count is owned by this thread.
-        (*o).rc = count - 1;
+        rc.store(count - 1, Ordering::Relaxed);
         count == 1
     }
-}
-
-/// Take `n` references to an object shared between threads: one atomic instruction, inline, so that the paths around
-/// it keep their registers.
-#[inline(always)]
-fn mt_inc(o: O, n: u32) {
-    unsafe { atomic_count(o).fetch_sub(n as i32, Ordering::Relaxed); }
-}
-
-/// Release one edge to an object shared between threads: the last one frees it, on whichever thread releases it.
-#[inline(always)]
-fn mt_release(o: O) -> bool {
-    unsafe { atomic_count(o).fetch_add(1, Ordering::AcqRel) == -1 }
 }
 
 /// Share `o` and everything it reaches between threads (`lean_mark_mt`): their counts become atomic. The traversal
@@ -2106,7 +2142,7 @@ fn is_in_immutable_range(addr: usize) -> bool {
 
 fn mark_mt_inner(o: O, observe_tasks: bool) {
     if is_scalar(o) || o.is_null() || is_in_immutable_range(o as usize) { return; }
-    if unsafe { ref_count(o) <= 0 && !matches!(tag(o), TASK | PROMISE) } { return; }
+    if unsafe { (*o).rc.load(Ordering::Relaxed) <= 0 && !matches!(tag(o), TASK | PROMISE) } { return; }
     let max = IMMUTABLE_MAX.load(Ordering::Acquire);
     let min = IMMUTABLE_MIN.load(Ordering::Acquire);
     let ranges = (max != 0).then(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
@@ -2119,32 +2155,31 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
         if let Some(ranges) = ranges.as_deref() && range_contains(ranges, min, max, o as usize) {
             continue;
         }
-        unsafe {
-            let count = ref_count(o);
-            if count <= 0 {
-                if observe_tasks {
-                    match tag(o) {
-                        TASK => mark_task_result(Ref(o, std::marker::PhantomData), &mut todo, &mut seen_tasks),
-                        PROMISE => todo.push(*cell_val(o)),
-                        _ => {}
-                    }
+        let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+        let h = r.header().expect("heap object");
+        let count = h.rc.load(Ordering::Relaxed);
+        if count <= 0 {
+            if observe_tasks {
+                match h.tag {
+                    TASK => mark_task_result(r, &mut todo, &mut seen_tasks),
+                    PROMISE => todo.push(r.cell_val_atomic().load(Ordering::Relaxed)),
+                    _ => {}
                 }
-                continue;
             }
-            match (*o).tag {
-                REF | THUNK => set_cell_context(o, ESCAPED_CONTEXT),
-                TASK => {
-                    let r = Ref(o, std::marker::PhantomData);
-                    if observe_tasks { mark_task_result(r, &mut todo, &mut seen_tasks); }
-                    else { todo.push(r.task_result_raw()); }
-                    todo.push(r.cell_fun_atomic().load(Ordering::Acquire));
-                }
-                EXTERNAL => Ref(o, std::marker::PhantomData).clear_external_fields(true),
-                _ => {}
-            }
-            if tag(o) != TASK { children(o, &mut todo); }
-            (*o).rc = -count;
+            continue;
         }
+        match h.tag {
+            REF | THUNK => r.set_cell_context(ESCAPED_CONTEXT),
+            TASK => {
+                if observe_tasks { mark_task_result(r, &mut todo, &mut seen_tasks); }
+                else { todo.push(r.task_result_raw()); }
+                todo.push(r.cell_fun_atomic().load(Ordering::Acquire));
+            }
+            EXTERNAL => r.clear_external_fields(true),
+            _ => {}
+        }
+        if h.tag != TASK { push_borrowable_children(r, &mut todo); }
+        h.rc.store(-count, Ordering::Relaxed);
     }
 }
 
@@ -2161,17 +2196,17 @@ fn mark_task_result(r: Ref<'_>, todo: &mut Vec<O>, seen: &mut rustc_hash::FxHash
 /// `lean_is_exclusive`: the only reference, so that it may be updated in place.
 #[inline(always)]
 pub unsafe fn is_exclusive(o: O) -> bool {
-    unsafe { ref_count(o) == 1 }
+    unsafe { (*o).rc.load(Ordering::Relaxed) == 1 }
 }
 /// `isShared`: more than one reference (persistent objects count as shared).
 #[inline(always)]
 pub unsafe fn is_shared(o: O) -> bool {
-    unsafe { ref_count(o) != 1 }
+    unsafe { (*o).rc.load(Ordering::Relaxed) != 1 }
 }
 /// Make `o` and everything it reaches persistent (cached constants). An object shared between threads keeps its
 /// atomic count, which other threads may be changing, and stays alive instead through one reference never released.
 pub fn mark_persistent(o: O) {
-    if is_scalar(o) || o.is_null() || is_in_immutable_range(o as usize) || unsafe { ref_count(o) == 0 } { return; }
+    if is_scalar(o) || o.is_null() || is_in_immutable_range(o as usize) || unsafe { (*o).rc.load(Ordering::Relaxed) == 0 } { return; }
     let max = IMMUTABLE_MAX.load(Ordering::Acquire);
     let min = IMMUTABLE_MIN.load(Ordering::Acquire);
     let ranges = (max != 0).then(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
@@ -2186,91 +2221,60 @@ pub fn mark_persistent(o: O) {
         if let Some(ranges) = ranges.as_deref() && range_contains(ranges, min, max, o as usize) {
             continue;
         }
-        unsafe {
-            let count = ref_count(o);
-            if count == 0 {
-                continue;
-            }
-            if count < 0 {
-                let t = tag(o);
-                if t == TASK && seen_tasks.contains(&(o as usize)) { continue; }
-                if t == PROMISE && !seen_promises.insert(o as usize) { continue; }
-                mt_inc(o, 1);
-                match t {
-                    TASK => mark_task_result(Ref(o, std::marker::PhantomData), &mut todo, &mut seen_tasks),
-                    PROMISE => todo.push(*cell_val(o)),
-                    _ => {}
-                }
-                continue;
-            }
-            if tag(o) == TASK {
-                let r = Ref(o, std::marker::PhantomData);
-                mark_task_result(r, &mut todo, &mut seen_tasks);
-                todo.push(r.cell_fun_atomic().load(Ordering::Acquire));
-            } else {
-                children(o, &mut todo);
-            }
-            (*o).rc = 0;
+        let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+        let h = r.header().expect("heap object");
+        let count = h.rc.load(Ordering::Relaxed);
+        if count == 0 {
+            continue;
         }
+        if count < 0 {
+            let t = h.tag;
+            if t == TASK && seen_tasks.contains(&(o as usize)) { continue; }
+            if t == PROMISE && !seen_promises.insert(o as usize) { continue; }
+            h.rc.fetch_sub(1, Ordering::Relaxed);
+            match t {
+                TASK => mark_task_result(r, &mut todo, &mut seen_tasks),
+                PROMISE => todo.push(r.cell_val_atomic().load(Ordering::Relaxed)),
+                _ => {}
+            }
+            continue;
+        }
+        if h.tag == TASK {
+            mark_task_result(r, &mut todo, &mut seen_tasks);
+            todo.push(r.cell_fun_atomic().load(Ordering::Acquire));
+        } else {
+            push_borrowable_children(r, &mut todo);
+        }
+        h.rc.store(0, Ordering::Relaxed);
     }
 }
 
-/// The objects `o` keeps alive through borrowable edges. A published reference can replace its value
-/// at any time. Take an owning snapshot with `read_ref` to traverse its payload.
-pub unsafe fn children(o: O, out: &mut Vec<O>) {
-    unsafe {
-        let t = (*o).tag;
-        if t <= MAX_CTOR_TAG {
-            for i in 0..ctor_num_objs(o) {
-                out.push(*ctor_objs(o).add(i));
-            }
-        } else {
-            match t {
-                ARRAY => {
-                    for i in 0..array_size(o) {
-                        out.push(array_get(o, i));
-                    }
-                }
-                CLOSURE => {
-                    for i in 0..closure_fixed(o) {
-                        out.push(*closure_args(o).add(i));
-                    }
-                }
-                REF if ref_count(o) <= 0 => {}
-                THUNK if ref_count(o) <= 0 => out.push(Ref(o, std::marker::PhantomData).thunk_value_raw()),
-                TASK => {
-                    let r = Ref(o, std::marker::PhantomData);
-                    out.push(r.task_result_raw());
-                    out.push(r.cell_fun_atomic().load(Ordering::Acquire));
-                }
-                PROMISE | REF | THUNK => {
-                    out.push(*cell_val(o));
-                    out.push(*cell_fun(o));
-                }
-                _ => {}
-            }
+/// Push the objects `r` keeps alive through borrowable edges onto `out`.
+fn push_borrowable_children(r: Ref<'_>, out: &mut Vec<O>) {
+    match r.graph_node() {
+        GraphNode::Compound(fields) => out.extend(fields.iter().map(|c| c.0)),
+        GraphNode::Ref if r.is_shared_cell() => {}
+        GraphNode::Thunk if r.is_shared_cell() => out.push(r.thunk_value_raw()),
+        GraphNode::Task => {
+            out.push(r.task_result_raw());
+            out.push(r.cell_fun_atomic().load(Ordering::Acquire));
         }
+        GraphNode::Promise => {
+            out.push(r.cell_val_atomic().load(Ordering::Relaxed));
+            out.push(r.cell_fun_raw_relaxed());
+        }
+        GraphNode::Ref | GraphNode::Thunk => {
+            out.push(r.local_cell_val().get());
+            out.push(r.local_cell_fun().get());
+        }
+        GraphNode::External | GraphNode::Leaf => {}
     }
 }
 
 /// The byte size of an object allocated here.
-unsafe fn byte_size(o: O) -> usize {
-    unsafe {
-        let t = (*o).tag;
-        if t <= MAX_CTOR_TAG {
-            return (*o).cs_sz as usize;
-        }
-        match t {
-            ARRAY => 24 + 8 * array_cap(o),
-            SCALAR_ARRAY => 24 + sarray_elem(o) * array_cap(o),
-            STRING => 32 + str_cap(o),
-            CLOSURE => 24 + 8 * closure_fixed(o),
-            PROMISE | REF | THUNK | TASK => if (*o).other == CELL_CONTEXT_MARK { 32 } else { 24 },
-            EXTERNAL => (*o).cs_sz as usize,
-            MPZ => 8 + std::mem::size_of::<BigInt>(),
-            _ => unreachable!("byte size of an object with tag {t}"),
-        }
-    }
+#[inline(always)]
+fn byte_size(o: O) -> usize {
+    Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>).cell_size()
 }
 
 /// Drain objects whose final reference has been released, including work added by finalizers.
@@ -2314,7 +2318,7 @@ unsafe fn destroy(mut o: O) {
 
 /// Release the references `o` holds: those dropping to zero are pushed on `todo` to be freed.
 #[inline(always)]
-unsafe fn release_children(o: O, todo: &mut Vec<O>) {
+fn release_children(o: O, todo: &mut Vec<O>) {
     #[inline(always)]
     fn rel(c: O, todo: &mut Vec<O>) {
         check_live(c, "release of a field");
@@ -2323,39 +2327,31 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
             todo.push(c);
         }
     }
-    unsafe {
-        let t = (*o).tag;
-        if t <= MAX_CTOR_TAG {
-            for i in 0..ctor_num_objs(o) {
-                rel(*ctor_objs(o).add(i), todo);
-            }
-        } else {
-            match t {
-                ARRAY => {
-                    for i in 0..array_size(o) {
-                        rel(array_get(o, i), todo);
-                    }
-                }
-                CLOSURE => {
-                    for i in 0..closure_fixed(o) {
-                        rel(*closure_args(o).add(i), todo);
-                    }
-                }
-                PROMISE | REF | THUNK | TASK => {
-                    if t == PROMISE {
-                        let task = *cell_val(o);
-                        if let Some(observed) = Ref(task, std::marker::PhantomData).task_try_publish(Obj::scalar(0)) {
-                            DROPPED_PROMISES.with(|d| d.borrow_mut().push(task as usize));
-                            if observed { crate::tasks::notify_shared_completion(); }
-                        }
-                    }
-                    let r = Ref(o, std::marker::PhantomData);
-                    rel(if t == TASK { r.task_result_raw() } else { *cell_val(o) }, todo);
-                    rel(if t == TASK { r.cell_fun_atomic().load(Ordering::Acquire) } else { *cell_fun(o) }, todo);
-                }
-                _ => {}
+    let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+    match r.graph_node() {
+        GraphNode::Compound(fields) => {
+            for &c in fields {
+                rel(c.0, todo);
             }
         }
+        GraphNode::Promise => {
+            let task = r.cell_val_atomic().load(Ordering::Relaxed);
+            if let Some(observed) = Ref(task, std::marker::PhantomData).task_try_publish(Obj::scalar(0)) {
+                DROPPED_PROMISES.with(|d| d.borrow_mut().push(task as usize));
+                if observed { crate::tasks::notify_shared_completion(); }
+            }
+            rel(task, todo);
+            rel(r.cell_fun_raw_relaxed(), todo);
+        }
+        GraphNode::Task => {
+            rel(r.task_result_raw(), todo);
+            rel(r.cell_fun_atomic().load(Ordering::Acquire), todo);
+        }
+        GraphNode::Ref | GraphNode::Thunk => {
+            rel(r.cell_val_atomic().load(Ordering::Relaxed), todo);
+            rel(r.cell_fun_raw_relaxed(), todo);
+        }
+        GraphNode::External | GraphNode::Leaf => {}
     }
 }
 
@@ -2387,37 +2383,6 @@ pub unsafe fn free_cell(o: O) {
         }
         let sz = byte_size(o);
         raw_free(o, sz);
-    }
-}
-
-/// A copy of a constructor object (fields shared, reference counts incremented).
-pub unsafe fn copy_ctor(o: O) -> O {
-    count_object();
-    unsafe {
-        let size = (*o).cs_sz;
-        let r = raw_alloc(size as usize);
-        init(r, (*o).tag, (*o).other, size);
-        let header = layout::HEADER as usize;
-        ptr::copy_nonoverlapping(o.cast::<u8>().add(header), r.cast::<u8>().add(header), size as usize - header);
-        for i in 0..ctor_num_objs(r) {
-            inc(*ctor_objs(r).add(i));
-        }
-        r
-    }
-}
-
-/// A copy of an array with capacity `cap` (elements shared).
-pub unsafe fn copy_array(o: O, cap: usize) -> O {
-    unsafe {
-        let n = array_size(o);
-        let r = alloc_array(n, cap.max(n));
-        carry_linear_mark(o, r);
-        for i in 0..n {
-            let x = array_get(o, i);
-            inc(x);
-            *array_data(r).add(i) = x;
-        }
-        r
     }
 }
 
@@ -2742,7 +2707,7 @@ mod tests {
         // An object already shared, over a child left unshared so that a traversal past it would show.
         let below = Obj::ctor(0, [], 8);
         let shared = Obj::ctor(0, [below], 0);
-        unsafe { (*shared.0).rc = -1; }
+        unsafe { (*shared.0).rc.store(-1, Ordering::Relaxed); }
         let plain = Obj::ctor(0, [], 8);
         let root = Obj::ctor(0, [persistent, shared, plain.clone()], 0);
         root.mark_mt();
@@ -2798,7 +2763,7 @@ mod tests {
             });
             if persistent {
                 // This fixture owns the cell, and its other reader has left.
-                unsafe { (*reference.0).rc = 1; }
+                unsafe { (*reference.0).rc.store(1, Ordering::Relaxed); }
             }
             drop(reference);
         }
@@ -2992,8 +2957,7 @@ impl<'a> Ref<'a> {
     /// Whether the value is a scalar array of `elem`-byte elements.
     #[inline(always)]
     pub fn is_scalar_array_of(self, elem: usize) -> bool {
-        // SAFETY: a heap object's header gives its kind, and a scalar array's its element size.
-        !is_scalar(self.0) && unsafe { tag(self.0) == SCALAR_ARRAY && sarray_elem(self.0) == elem }
+        self.header().is_some_and(|h| h.tag == SCALAR_ARRAY && (h.other & !LINEAR_MARK) as usize == elem)
     }
 }
 
@@ -3084,16 +3048,14 @@ impl<'a> Ref<'a> {
     /// Whether this container (`ARRAY`, `SCALAR_ARRAY`, or `STRING`) has its linearity mark set.
     #[inline(always)]
     pub(crate) fn linear_mark_set(self) -> bool {
-        assert!(matches!(self.heap_tag(), Some(ARRAY | SCALAR_ARRAY | STRING)), "a container");
-        // SAFETY: `self` is a live container whose `other` header byte holds `LINEAR_MARK`.
-        unsafe { is_marked_linear(self.0) }
+        let Some(h) = self.header() else { panic!("a container"); };
+        assert!(matches!(h.tag, ARRAY | SCALAR_ARRAY | STRING), "a container");
+        h.other & LINEAR_MARK != 0
     }
     /// A closure's `(fun_id, arity, fixed)` if this value is a closure.
     #[inline(always)]
     pub fn closure_info(self) -> Option<(u32, usize, usize)> {
-        if self.heap_tag() != Some(CLOSURE) { return None; }
-        // SAFETY: a closure's header.
-        unsafe { Some((closure_fun(self.0) as u32, closure_arity(self.0), closure_fixed(self.0))) }
+        self.closure_parts().map(|(ch, _)| (ch.fun as u32, ch.arity as usize, ch.fixed as usize))
     }
 }
 
@@ -3104,6 +3066,291 @@ impl<T> Obj<T> {
         assert!(self.is_exclusive() && matches!(self.borrow().heap_tag(), Some(ARRAY | SCALAR_ARRAY | STRING)), "an exclusive container");
         // SAFETY: `self` is an exclusive container whose `other` header byte holds `LINEAR_MARK`.
         unsafe { (*self.0).other |= LINEAR_MARK; }
+    }
+}
+
+/// Safe container layout operations for `Array<T>`, `Str`, and `ScalarArray<E>`, keeping all
+/// low-level header and payload pointer arithmetic inside `obj.rs`.
+impl<'a, T: 'a> Ref<'a, crate::view::Array<T>> {
+    /// The elements, borrowed as long as the array is.
+    #[inline(always)]
+    pub(crate) fn array_slice(self) -> &'a [Ref<'a, T>] {
+        let (_, elems) = self.erase().array_parts().expect("an array");
+        // SAFETY: `Ref<'a, T>` and `Ref<'a>` are both `#[repr(transparent)]` over `O`, and every element of `Array<T>` is a `T`.
+        unsafe { std::slice::from_raw_parts(elems.as_ptr() as *const Ref<'a, T>, elems.len()) }
+    }
+}
+
+impl<T> Obj<crate::view::Array<T>> {
+    /// An empty array with room for `capacity` elements.
+    pub(crate) fn array_with_capacity(capacity: usize) -> Self {
+        Obj(alloc_array_raw(0, capacity).cast(), std::marker::PhantomData)
+    }
+    /// The array, exclusive, with room for `extra` more elements. A shared array is copied, reporting nonlinear use.
+    #[inline]
+    pub(crate) fn array_reserve(self, extra: usize) -> Self {
+        let r = self.borrow().erase();
+        let (ah, elems) = r.array_parts().expect("an array");
+        let n = ah.size;
+        let marked = ah.header.other & LINEAR_MARK != 0;
+        if self.is_exclusive() {
+            if extra == 0 || ah.capacity >= n + extra {
+                return self;
+            }
+            let a = self.into_raw();
+            let dst = alloc_array_raw(n, (n + extra).max(2 * n + 1));
+            // SAFETY: `a` is exclusive; elements move into `dst` and `a` is freed empty.
+            unsafe {
+                if marked { (*dst).header.other |= LINEAR_MARK; }
+                ptr::copy_nonoverlapping((a as *const u8).add(layout::ARRAY_DATA as usize) as *const O, (dst as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O, n);
+                (*(a as *mut ArrayHeader)).size = 0;
+                free_cell(a);
+            }
+            Obj(dst.cast(), std::marker::PhantomData)
+        } else {
+            if marked {
+                report_nonlinear("array marked by `Array.markLinear`");
+            }
+            let cap = if extra == 0 { n } else { (n + extra).max(2 * n + 1) };
+            let dst = alloc_array_raw(n, cap);
+            // SAFETY: `dst` is a fresh exclusive array with room for `n` elements.
+            unsafe {
+                if marked { (*dst).header.other |= LINEAR_MARK; }
+                let out = (dst as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O;
+                for (i, &e) in elems.iter().enumerate() {
+                    inc_n(e.0, 1);
+                    *out.add(i) = e.0;
+                }
+            }
+            drop(self);
+            Obj(dst.cast(), std::marker::PhantomData)
+        }
+    }
+    /// Exclusive mutable slice of an array's elements.
+    #[inline]
+    pub(crate) fn array_slice_mut(&mut self) -> &mut [Obj<T>] {
+        let a = std::mem::replace(self, Obj::empty_array()).array_reserve(0);
+        *self = a;
+        let n = self.borrow().erase().array_parts().expect("an array").0.size;
+        // SAFETY: `self` is exclusive and `Obj<T>` is `#[repr(transparent)]` over `O`.
+        unsafe { std::slice::from_raw_parts_mut((self.0 as *mut u8).add(layout::ARRAY_DATA as usize) as *mut Obj<T>, n) }
+    }
+    /// Append `v` in place when exclusive.
+    pub(crate) fn array_push(self, v: Obj<T>) -> Self {
+        let a = self.array_reserve(1);
+        // SAFETY: `a` is exclusive with room for at least one more element.
+        unsafe {
+            let ah = &mut *(a.0 as *mut ArrayHeader);
+            let n = ah.size;
+            *((a.0 as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O).add(n) = v.into_raw();
+            ah.size = n + 1;
+        }
+        a
+    }
+    /// Remove and return the last element, if any.
+    pub(crate) fn array_pop_value(self) -> (Self, Option<Obj<T>>) {
+        if self.borrow().erase().array_size() == 0 {
+            return (self, None);
+        }
+        let a = self.array_reserve(0);
+        // SAFETY: `a` is exclusive and non-empty; ownership of the last slot moves out as size shrinks.
+        let v = unsafe {
+            let ah = &mut *(a.0 as *mut ArrayHeader);
+            let n = ah.size - 1;
+            let raw = *((a.0 as *const u8).add(layout::ARRAY_DATA as usize) as *const O).add(n);
+            ah.size = n;
+            Obj(raw, std::marker::PhantomData)
+        };
+        (a, Some(v))
+    }
+    /// Append all elements from borrowed `values`.
+    pub(crate) fn array_extend_from(self, values: Ref<'_, crate::view::Array<T>>) -> Self {
+        let len = values.array_slice().len();
+        if len == 0 {
+            return self;
+        }
+        let aliased = values.0 == self.0;
+        let a = self.array_reserve(len);
+        // SAFETY: `a` is exclusive with room for `len` more elements; if `aliased`, the source
+        // elements were moved into `a[0..offset]`, otherwise `values` is a distinct live array.
+        unsafe {
+            let ah = &mut *(a.0 as *mut ArrayHeader);
+            let offset = ah.size;
+            let base = (a.0 as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O;
+            let target = base.add(offset);
+            if aliased {
+                for i in 0..len {
+                    let elem = *base.add(i);
+                    inc_n(elem, 1);
+                    *target.add(i) = elem;
+                }
+            } else {
+                for (i, &v) in values.array_slice().iter().enumerate() {
+                    *target.add(i) = v.to_owned().into_raw();
+                }
+            }
+            ah.size = offset + len;
+        }
+        a
+    }
+}
+
+impl Obj<crate::view::Str> {
+    /// Ensure a string is exclusive, copying it (and preserving its linearity mark) if shared.
+    pub(crate) fn string_unshared(self) -> Self {
+        if self.is_exclusive() {
+            return self;
+        }
+        let r = self.borrow().erase();
+        let (sh, text) = r.string_parts().expect("a string");
+        let marked = sh.header.other & LINEAR_MARK != 0;
+        if marked {
+            report_nonlinear("string marked by `String.markLinear`");
+        }
+        let copy = alloc_string_cap(text.as_bytes(), sh.capacity, sh.length);
+        drop(self);
+        let mut out = Obj(copy, std::marker::PhantomData);
+        if marked { out.set_linear_mark_exclusive(); }
+        out
+    }
+    /// Append valid UTF-8 `t` (`n` Unicode scalar values) with room for `reserve` more bytes.
+    pub(crate) fn string_append(self, t: &str, n: usize, reserve: usize) -> Self {
+        let r = self.borrow().erase();
+        let (sh, text) = r.string_parts().expect("a string");
+        let required = sh.size + reserve;
+        let marked = sh.header.other & LINEAR_MARK != 0;
+        let tb = t.as_bytes();
+        let (target, old) = if self.is_exclusive() && sh.capacity >= required {
+            (self, None)
+        } else {
+            let cap = if self.is_exclusive() { sh.capacity + required } else {
+                if marked { report_nonlinear("string marked by `String.markLinear`"); }
+                2 * required
+            };
+            let copy = alloc_string_cap(text.as_bytes(), cap, sh.length);
+            let mut out = Obj(copy, std::marker::PhantomData);
+            if marked { out.set_linear_mark_exclusive(); }
+            (out, Some(self))
+        };
+        // SAFETY: `target` is an exclusive `STRING` with capacity >= `sh.size + tb.len()`, and
+        // `old` stays alive until after the copy in case `t` aliases `self`.
+        unsafe {
+            let sh = &mut *(target.0 as *mut StringHeader);
+            let old_len = sh.size - 1;
+            let dst = (target.0 as *mut u8).add(layout::STRING_DATA as usize + old_len);
+            ptr::copy_nonoverlapping(tb.as_ptr(), dst, tb.len());
+            *dst.add(tb.len()) = 0;
+            sh.size += tb.len();
+            sh.length += n;
+        }
+        drop(old);
+        target
+    }
+}
+
+impl<'a, E: crate::containers::Elem> Ref<'a, crate::containers::ScalarArray<E>> {
+    /// The elements, borrowed as long as the scalar array is.
+    #[inline(always)]
+    pub(crate) fn sarray_slice(self) -> &'a [E] {
+        let (_, elem, bytes) = self.erase().sarray_parts().expect("a scalar array");
+        debug_assert_eq!(elem, std::mem::size_of::<E>());
+        // SAFETY: payload is 8-byte aligned (`ARRAY_DATA == 24`), `E` is `u8` or `f64`, and `bytes.len() == size * size_of::<E>()`.
+        unsafe { std::slice::from_raw_parts(bytes.as_ptr() as *const E, bytes.len() / std::mem::size_of::<E>()) }
+    }
+}
+
+impl<E: crate::containers::Elem> Obj<crate::containers::ScalarArray<E>> {
+    /// Allocate an empty scalar array with capacity `capacity` elements.
+    pub(crate) fn sarray_with_capacity(capacity: usize) -> Self {
+        Obj(alloc_sarray_raw(std::mem::size_of::<E>(), 0, capacity).cast(), std::marker::PhantomData)
+    }
+    /// Allocate a scalar array populated with `values`.
+    pub(crate) fn sarray_of_slice(values: &[E]) -> Self {
+        let dst = alloc_sarray_raw(std::mem::size_of::<E>(), values.len(), values.len());
+        // SAFETY: `dst` is a fresh exclusive scalar array sized for `values.len()` elements of `E`.
+        unsafe {
+            ptr::copy_nonoverlapping(values.as_ptr(), (dst as *mut u8).add(layout::ARRAY_DATA as usize) as *mut E, values.len());
+        }
+        Obj(dst.cast(), std::marker::PhantomData)
+    }
+    fn sarray_copy(self, cap: usize) -> Self {
+        let r = self.borrow().erase();
+        let (ah, elem, bytes) = r.sarray_parts().expect("a scalar array");
+        let marked = ah.header.other & LINEAR_MARK != 0;
+        if !self.is_exclusive() && marked {
+            report_nonlinear("scalar array marked by `markLinear`");
+        }
+        let dst = alloc_sarray_raw(elem, ah.size, cap.max(ah.size));
+        // SAFETY: `dst` is a fresh exclusive scalar array with room for `bytes.len()` bytes.
+        unsafe {
+            if marked { (*dst).header.other |= LINEAR_MARK; }
+            ptr::copy_nonoverlapping(bytes.as_ptr(), (dst as *mut u8).add(layout::ARRAY_DATA as usize), bytes.len());
+        }
+        drop(self);
+        Obj(dst.cast(), std::marker::PhantomData)
+    }
+    /// Ensure exclusive ownership with room for `extra` more elements.
+    pub(crate) fn sarray_reserve(self, extra: usize) -> Self {
+        let (ah, _, _) = self.borrow().erase().sarray_parts().expect("a scalar array");
+        let (n, cap) = (ah.size, ah.capacity);
+        if self.is_exclusive() && cap >= n + extra {
+            return self;
+        }
+        let new_cap = if cap >= n + extra { cap } else { (n + extra).max(2 * cap).max(8) };
+        self.sarray_copy(new_cap)
+    }
+    /// Exclusive mutable slice of a scalar array's elements.
+    pub(crate) fn sarray_slice_mut(&mut self) -> &mut [E] {
+        let placeholder = Obj(bx(0), std::marker::PhantomData);
+        let a = std::mem::replace(self, placeholder).sarray_reserve(0);
+        *self = a;
+        let n = self.borrow().erase().sarray_parts().expect("a scalar array").0.size;
+        // SAFETY: `self` is exclusive with 8-byte aligned payload of `n` `E`s.
+        unsafe { std::slice::from_raw_parts_mut((self.0 as *mut u8).add(layout::ARRAY_DATA as usize) as *mut E, n) }
+    }
+    /// Append `v` in place when exclusive.
+    pub(crate) fn sarray_push(self, v: E) -> Self {
+        let a = self.sarray_reserve(1);
+        // SAFETY: `a` is exclusive with room for one more element.
+        unsafe {
+            let ah = &mut *(a.0 as *mut ArrayHeader);
+            let n = ah.size;
+            *((a.0 as *mut u8).add(layout::ARRAY_DATA as usize) as *mut E).add(n) = v;
+            ah.size = n + 1;
+        }
+        a
+    }
+    /// Copy `len` elements from `src[src_off..]` to `self[dest_off..]`, growing if needed.
+    pub(crate) fn sarray_copy_slice(self, src: Ref<'_, crate::containers::ScalarArray<E>>, src_off: usize, dest_off: usize, len: usize, exact: bool) -> Self {
+        let ssz = src.sarray_slice().len();
+        if src_off > ssz {
+            return self;
+        }
+        let len = len.min(ssz - src_off);
+        let (ah, _, _) = self.borrow().erase().sarray_parts().expect("a scalar array");
+        let dsz = ah.size;
+        let doff = dest_off.min(dsz);
+        let n = dsz.max(doff + len);
+        let aliased = src.0 == self.0;
+        let src_ptr = src.0 as *const u8;
+        let dst = if ah.capacity < n {
+            self.sarray_copy(if exact { n } else { 2 * n })
+        } else {
+            self.sarray_reserve(0)
+        };
+        // SAFETY: `dst` is exclusive with capacity >= `n`; when `aliased`, `dst` already holds all
+        // `dsz == ssz` elements copied from `self`, avoiding UAF if `self` was freed on realloc.
+        unsafe {
+            let dst_base = (dst.0 as *mut u8).add(layout::ARRAY_DATA as usize) as *mut E;
+            let src_elems = if aliased {
+                (dst_base as *const E).add(src_off)
+            } else {
+                (src_ptr.add(layout::ARRAY_DATA as usize) as *const E).add(src_off)
+            };
+            ptr::copy(src_elems, dst_base.add(doff), len);
+            (*(dst.0 as *mut ArrayHeader)).size = n;
+        }
+        dst
     }
 }
 
@@ -3159,54 +3406,47 @@ impl Obj {
 
 // Lean's sharing (`ShareCommon`): an object's value as its salient bytes, which sharing compares and hashes.
 
-/// The part of an object's storage that contributes to its value, excluding unused capacity.
-unsafe fn salient_size(o: O) -> usize {
-    unsafe {
-        match tag(o) {
-            t if t <= MAX_CTOR_TAG => (*o).cs_sz as usize,
-            ARRAY => 24 + 8 * array_size(o),
-            SCALAR_ARRAY => 24 + sarray_elem(o) * array_size(o),
-            STRING => 32 + str_size(o),
-            CLOSURE => 24 + 8 * closure_fixed(o),
-            REF | PROMISE => 16,
-            THUNK | TASK | EXTERNAL => 24,
-            _ => (*o).cs_sz as usize,
-        }
-    }
-}
-
-unsafe fn salient_body<'a>(o: O) -> &'a [u8] {
-    unsafe { std::slice::from_raw_parts(o.cast::<u8>().add(8), salient_size(o) - 8) }
+/// The salient payload bytes past the 8-byte header, excluding unused capacity.
+fn salient_body<'a>(r: Ref<'a>) -> &'a [u8] {
+    let h = r.header().expect("heap object");
+    let size = match h.tag {
+        t if t <= MAX_CTOR_TAG => h.cs_sz as usize,
+        ARRAY => 24 + 8 * r.array_size(),
+        SCALAR_ARRAY => 24 + ((h.other & !LINEAR_MARK) as usize) * r.array_size(),
+        STRING => 32 + r.bytes().len() + 1,
+        CLOSURE => 24 + 8 * r.closure_parts().expect("closure").0.fixed as usize,
+        REF | PROMISE => 16,
+        THUNK | TASK | EXTERNAL => 24,
+        _ => h.cs_sz as usize,
+    };
+    // SAFETY: `r` is a live heap object with at least `size` initialized salient bytes.
+    unsafe { std::slice::from_raw_parts(r.0.cast::<u8>().add(8), size - 8) }
 }
 
 /// Equality of the salient bytes of a non-scalar object. Child objects compare by pointer.
-fn share_equal(a: O, b: O) -> bool {
-    if a == b {
+fn share_equal(a: Ref<'_>, b: Ref<'_>) -> bool {
+    if a.same(b) {
         return true;
     }
-    if is_scalar(a) || is_scalar(b) {
+    let (Some(ha), Some(hb)) = (a.header(), b.header()) else {
+        return false;
+    };
+    if ha.tag != hb.tag {
         return false;
     }
-    unsafe {
-        let t = tag(a);
-        if t != tag(b) {
-            return false;
-        }
-        if t == MPZ {
-            return Ref(a, std::marker::PhantomData).big_number() == Ref(b, std::marker::PhantomData).big_number();
-        }
-        if t == CLOSURE {
-            let n = closure_fixed(a);
-            return (*a).other == (*b).other
-                && closure_fun(a) == closure_fun(b)
-                && closure_arity(a) == closure_arity(b)
-                && n == closure_fixed(b)
-                && (0..n).all(|i| *closure_args(a).add(i) == *closure_args(b).add(i));
-        }
-        (*a).other == (*b).other
-            && salient_size(a) == salient_size(b)
-            && salient_body(a) == salient_body(b)
+    if ha.tag == MPZ {
+        return a.big_number() == b.big_number();
     }
+    if ha.tag == CLOSURE {
+        let (ca, args_a) = a.closure_parts().expect("closure");
+        let (cb, args_b) = b.closure_parts().expect("closure");
+        return ha.other == hb.other
+            && ca.fun == cb.fun
+            && ca.arity == cb.arity
+            && args_a.len() == args_b.len()
+            && args_a.iter().zip(args_b).all(|(x, y)| x.same(*y));
+    }
+    ha.other == hb.other && salient_body(a) == salient_body(b)
 }
 
 fn combine_hash(mut h: u64, mut k: u64) -> u64 {
@@ -3243,67 +3483,58 @@ fn hash_bytes(bytes: &[u8], seed: u64) -> u64 {
 }
 
 /// Lean's object hash over the salient body; big integers use their numeric low word.
-fn share_hash(o: O) -> u64 {
-    if is_scalar(o) {
-        return o as u64;
+fn share_hash(r: Ref<'_>) -> u64 {
+    let Some(h) = r.header() else {
+        return r.0 as u64;
+    };
+    let t = h.tag;
+    if t == MPZ {
+        let (sign, digits) = r.big_number().expect("a big number").to_u32_digits();
+        let low = digits.first().copied().unwrap_or(0);
+        let low = if sign == num_bigint::Sign::Minus { low.wrapping_neg() } else { low };
+        return combine_hash(t as u64, low as u64);
     }
-    unsafe {
-        let t = tag(o);
-        if t == MPZ {
-            let (sign, digits) = Ref(o, std::marker::PhantomData).big_number().expect("a big number").to_u32_digits();
-            let low = digits.first().copied().unwrap_or(0);
-            let low = if sign == num_bigint::Sign::Minus {
-                low.wrapping_neg()
-            } else {
-                low
-            };
-            return combine_hash(t as u64, low as u64);
+    let seed = combine_hash(t as u64, h.other as u64) as u32 as u64;
+    if t == CLOSURE {
+        let (c, args) = r.closure_parts().expect("closure");
+        let mut bytes = Vec::with_capacity(16 + 8 * args.len());
+        bytes.extend_from_slice(&c.fun.to_le_bytes());
+        bytes.extend_from_slice(&c.arity.to_le_bytes());
+        bytes.extend_from_slice(&c.fixed.to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        for &arg in args {
+            bytes.extend_from_slice(&arg.addr().to_le_bytes());
         }
-        let seed = combine_hash(t as u64, (*o).other as u64) as u32 as u64;
-        if t == CLOSURE {
-            let mut bytes = Vec::with_capacity(16 + 8 * closure_fixed(o));
-            bytes.extend_from_slice(&closure_fun(o).to_le_bytes());
-            bytes.extend_from_slice(&(closure_arity(o) as u16).to_le_bytes());
-            bytes.extend_from_slice(&(closure_fixed(o) as u16).to_le_bytes());
-            bytes.extend_from_slice(&[0; 4]);
-            for i in 0..closure_fixed(o) {
-                bytes.extend_from_slice(&(*closure_args(o).add(i) as usize).to_le_bytes());
-            }
-            return hash_bytes(&bytes, seed);
-        }
-        hash_bytes(salient_body(o), seed)
+        return hash_bytes(&bytes, seed);
     }
+    hash_bytes(salient_body(r), seed)
 }
 
 impl<'a> Ref<'a> {
     /// Whether the value equals `other` as Lean's sharing compares objects (`lean_sharecommon_eq`): the same scalar or
     /// object, or objects of the same kind and salient bytes (object fields by pointer), big numbers by value.
     pub fn share_eq(self, other: Ref<'_>) -> bool {
-        share_equal(self.0, other.0)
+        share_equal(self, other)
     }
     /// The value's hash as Lean's sharing computes it (`lean_sharecommon_hash`), over its salient bytes.
     pub fn share_hash(self) -> u64 {
-        share_hash(self.0)
+        share_hash(self)
     }
     /// An exclusive copy of a string, scalar array or big number, with the same salient bytes; a panic for another
     /// value.
     pub fn fresh_copy(self) -> Obj {
-        let o = self.0;
-        // SAFETY: a heap object of the kind checked, copied into a fresh object of its size and contents.
-        let copy = unsafe {
-            match (!is_scalar(o)).then(|| tag(o)) {
-                Some(SCALAR_ARRAY) => {
-                    let (n, elem) = (array_size(o), sarray_elem(o));
-                    let copy = alloc_sarray(elem, n, n);
-                    std::ptr::copy_nonoverlapping(sarray_data(o), sarray_data(copy), elem * n);
-                    copy
-                }
-                Some(STRING) => alloc_string_cap(self.bytes(), self.bytes().len() + 1, self.str_char_count()),
-                Some(MPZ) => alloc_mpz(self.big_number().expect("a big number")),
-                _ => misuse("copying a value that is not a string, scalar array or big number", o),
+        match self.heap_tag() {
+            Some(SCALAR_ARRAY) => {
+                let (ah, elem, bytes) = self.sarray_parts().expect("a scalar array");
+                let dst = alloc_sarray_raw(elem, ah.size, ah.size);
+                // SAFETY: `dst` is a fresh exclusive scalar array sized for `bytes.len()` bytes.
+                unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), (dst as *mut u8).add(layout::ARRAY_DATA as usize), bytes.len()); }
+                Obj(dst.cast(), std::marker::PhantomData)
             }
-        };
-        Obj(copy, std::marker::PhantomData)
+            Some(STRING) => Obj(alloc_string_cap(self.bytes(), self.bytes().len() + 1, self.str_char_count()), std::marker::PhantomData),
+            Some(MPZ) => Obj::big_int(self.big_number().expect("a big number")),
+            _ => misuse("copying a value that is not a string, scalar array or big number", self.0),
+        }
     }
 }
 
@@ -3320,10 +3551,10 @@ impl Ref<'_> {
     /// Whether one reference keeps the value, an object: its holder's. False for a scalar.
     #[inline(always)]
     pub fn is_sole_reference(self) -> bool {
-        if is_scalar(self.0) { return false; }
-        // SAFETY: an object's count, read atomically.
-        let rc = unsafe { atomic_count(self.0).load(Ordering::Acquire) };
-        rc == 1 || rc == -1
+        self.header().is_some_and(|h| {
+            let rc = h.rc.load(Ordering::Acquire);
+            rc == 1 || rc == -1
+        })
     }
 }
 
@@ -3499,44 +3730,68 @@ pub struct TaskState {
     pub owner: usize,
 }
 
+/// Single-threaded relaxed accessor for a local cell's pointer slot (no atomic RMW on x86-64/aarch64).
+#[derive(Clone, Copy)]
+struct LocalSlot<'a>(&'a AtomicPtr<Header>);
+impl LocalSlot<'_> {
+    #[inline(always)]
+    fn get(self) -> O { self.0.load(Ordering::Relaxed) }
+    #[inline(always)]
+    fn set(self, v: O) { self.0.store(v, Ordering::Relaxed); }
+    #[inline(always)]
+    fn replace(self, v: O) -> O {
+        let old = self.0.load(Ordering::Relaxed);
+        self.0.store(v, Ordering::Relaxed);
+        old
+    }
+}
+
 impl<'a> Ref<'a> {
     /// Atomic view of a cell's (`REF`, `THUNK`, `TASK`, `PROMISE`) value slot.
     #[inline(always)]
     fn cell_val_atomic(self) -> &'a AtomicPtr<Header> {
         assert!(matches!(self.heap_tag(), Some(REF | THUNK | TASK | PROMISE)), "a cell");
-        // SAFETY: `self` is a live cell whose value slot is 8-byte aligned.
-        unsafe { AtomicPtr::from_ptr(cell_val(self.0)) }
+        // SAFETY: `self` is a live cell with at least `CellValHeader` (16 bytes).
+        unsafe { &(*(self.0 as *const CellValHeader)).value }
     }
-    /// Atomic view of a thunk or task's function/action slot.
+    /// Atomic view of a thunk, task, or 24+/32-byte cell's function/action slot.
     #[inline(always)]
     fn cell_fun_atomic(self) -> &'a AtomicPtr<Header> {
-        assert!(matches!(self.heap_tag(), Some(THUNK | TASK)), "a thunk or task");
-        // SAFETY: `self` is a live thunk or task whose function slot is 8-byte aligned.
-        unsafe { AtomicPtr::from_ptr(cell_fun(self.0)) }
+        assert!(matches!(self.heap_tag(), Some(REF | THUNK | TASK | PROMISE)), "a cell with fun slot");
+        // SAFETY: `self` is a live 24+/32-byte cell with `CellFunHeader`.
+        unsafe { &(*(self.0 as *const CellFunHeader)).fun }
+    }
+    #[inline(always)]
+    fn cell_fun_raw_relaxed(self) -> O {
+        let h = self.header().expect("a cell");
+        if h.tag == REF && h.cs_sz < 24 { return ptr::null_mut(); }
+        self.cell_fun_atomic().load(Ordering::Relaxed)
     }
     /// Single-threaded interior-mutable view of a local cell's value slot.
     #[inline(always)]
-    fn local_cell_val(self) -> &'a std::cell::Cell<O> {
+    fn local_cell_val(self) -> LocalSlot<'a> {
         assert!(matches!(self.heap_tag(), Some(REF | THUNK)) && !self.is_shared_cell(), "a local cell");
-        // SAFETY: `self` is an unshared local cell; `Cell<O>` has identical layout to `O` without creating `&mut`.
-        unsafe { &*(cell_val(self.0) as *const std::cell::Cell<O>) }
+        LocalSlot(self.cell_val_atomic())
     }
     /// Single-threaded interior-mutable view of a local cell's function slot.
     #[inline(always)]
-    fn local_cell_fun(self) -> &'a std::cell::Cell<O> {
+    fn local_cell_fun(self) -> LocalSlot<'a> {
         assert!(matches!(self.heap_tag(), Some(REF | THUNK)) && !self.is_shared_cell(), "a local cell");
-        // SAFETY: `self` is an unshared local cell; `Cell<O>` has identical layout to `O` without creating `&mut`.
-        unsafe { &*(cell_fun(self.0) as *const std::cell::Cell<O>) }
+        LocalSlot(self.cell_fun_atomic())
+    }
+    /// Atomic view of a cell's context word, if it has one (`CELL_CONTEXT_MARK`).
+    #[inline(always)]
+    fn cell_context_atomic(self) -> Option<&'a AtomicUsize> {
+        let h = self.header()?;
+        assert!(matches!(h.tag, REF | THUNK | TASK | PROMISE), "a cell");
+        // SAFETY: `self` is a live 32-byte cell when `other == CELL_CONTEXT_MARK`.
+        (h.other == CELL_CONTEXT_MARK).then(|| unsafe { &(*(self.0 as *const CellCtxHeader)).context })
     }
     /// Atomic view of a task's context word, if it has one (`CELL_CONTEXT_MARK`).
     #[inline(always)]
     fn task_context_atomic(self) -> Option<&'a AtomicUsize> {
         assert!(self.heap_tag() == Some(TASK), "a task");
-        // SAFETY: `self` is a live task; when marked, its context word is 8-byte aligned.
-        unsafe {
-            ((*self.0).other == CELL_CONTEXT_MARK)
-                .then(|| AtomicUsize::from_ptr((self.0 as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize))
-        }
+        self.cell_context_atomic()
     }
     #[inline(always)]
     fn task_result_raw(self) -> O {
@@ -3574,7 +3829,31 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn read_ref_cell(self, take: bool) -> Obj {
         assert!(matches!(self.object_kind(), ObjKind::Ref), "a reference cell");
-        Obj(unsafe { read_ref(self.0, take) }, std::marker::PhantomData)
+        if self.is_shared_cell() {
+            return self.read_shared_ref_cell(take);
+        }
+        let slot = self.local_cell_val();
+        let value = slot.get();
+        assert!(!value.is_null(), "an empty reference");
+        if take { slot.set(ptr::null_mut()); } else { inc(value); }
+        Obj(value, std::marker::PhantomData)
+    }
+    #[cold]
+    fn read_shared_ref_cell(self, take: bool) -> Obj {
+        let payload = self.cell_val_atomic();
+        loop {
+            // Taking the cell's reference keeps the object alive until we can duplicate it.
+            let value = payload.swap(ptr::null_mut(), Ordering::Acquire);
+            if !value.is_null() {
+                if !take {
+                    inc(value);
+                    let empty = payload.swap(value, Ordering::Release);
+                    assert!(empty.is_null(), "the shared reference is empty until its reader restores it");
+                }
+                return Obj(value, std::marker::PhantomData);
+            }
+            std::hint::spin_loop();
+        }
     }
     /// Store `value` into an empty shared `REF` cell after `take`.
     pub fn put_shared_ref(self, value: Obj) {
@@ -3823,35 +4102,36 @@ impl Shell {
     /// A shell of `r`'s shape, a constructor with object fields, an array or a closure.
     #[inline]
     pub fn of(r: Ref<'_>) -> Shell {
-        let o = r.0;
-        // SAFETY: a fresh object of `o`'s kind and size, its object fields scalars.
-        let copy = unsafe {
-            match r.heap_tag() {
-                Some(t) if t <= MAX_CTOR_TAG => {
-                    let size = (*o).cs_sz as usize;
-                    let n = ctor_num_objs(o);
-                    let scalar_off = layout::HEADER as usize + n * 8;
-                    let scalar_sz = size - scalar_off;
-                    let copy = alloc_ctor(t, n, scalar_sz);
-                    for i in 0..n { ctor_set(copy, i, bx(0)); }
-                    if scalar_sz > 0 {
-                        ptr::copy_nonoverlapping(o.cast::<u8>().add(scalar_off), copy.cast::<u8>().add(scalar_off), scalar_sz);
-                    }
-                    copy
+        let copy = if let Some((h, objs, scalars)) = r.ctor_parts() {
+            let n = objs.len();
+            // SAFETY: allocates a constructor of `r`'s shape with `bx(0)` object slots and `r`'s scalar bytes.
+            unsafe {
+                let copy = alloc_ctor(h.tag, n, scalars.len());
+                for i in 0..n { ctor_set(copy, i, bx(0)); }
+                if !scalars.is_empty() {
+                    ptr::copy_nonoverlapping(scalars.as_ptr(), copy.cast::<u8>().add(layout::HEADER as usize + n * 8), scalars.len());
                 }
-                Some(ARRAY) => {
-                    let n = array_size(o);
-                    let copy = alloc_array(n, n);
-                    for i in 0..n { *array_data(copy).add(i) = bx(0); }
-                    copy
-                }
-                Some(CLOSURE) => {
-                    let copy = alloc_closure(closure_fun(o), closure_arity(o) as u16, closure_fixed(o) as u16);
-                    for i in 0..closure_fixed(o) { *closure_args(copy).add(i) = bx(0); }
-                    copy
-                }
-                _ => misuse(&format!("a shell of {:?}", r.object_kind()), o),
+                copy
             }
+        } else if let Some((ah, _)) = r.array_parts() {
+            let n = ah.size;
+            let dst = alloc_array_raw(n, n);
+            // SAFETY: fresh exclusive array of `n` scalar `bx(0)` slots.
+            unsafe {
+                let data = (dst as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O;
+                for i in 0..n { *data.add(i) = bx(0); }
+            }
+            dst as O
+        } else if let Some((ch, _)) = r.closure_parts() {
+            let fixed = ch.fixed as usize;
+            // SAFETY: fresh closure of `r`'s header with `bx(0)` captured-argument slots.
+            unsafe {
+                let copy = alloc_closure(ch.fun, ch.arity, ch.fixed);
+                for i in 0..fixed { *closure_args(copy).add(i) = bx(0); }
+                copy
+            }
+        } else {
+            misuse(&format!("a shell of {:?}", r.object_kind()), r.0)
         };
         Shell(Obj(copy, std::marker::PhantomData))
     }
@@ -3863,20 +4143,23 @@ impl Shell {
     /// Set object field `i` (a constructor's, an array element, a closure's argument), a scalar until now, to `v`.
     #[inline(always)]
     pub fn set(&mut self, i: usize, v: Obj) {
+        let r = self.0.borrow();
         let o = self.0.0;
+        let slot_off = if let Some((_, objs, _)) = r.ctor_parts() {
+            assert!(i < objs.len());
+            layout::HEADER as usize + 8 * i
+        } else if let Some((_, elems)) = r.array_parts() {
+            assert!(i < elems.len());
+            layout::ARRAY_DATA as usize + 8 * i
+        } else if let Some((_, args)) = r.closure_parts() {
+            assert!(i < args.len());
+            layout::CLOSURE_ARGS as usize + 8 * i
+        } else {
+            misuse("setting a shell field", o)
+        };
         // SAFETY: field `i` of the shell, within its size, a scalar so far: no object is released.
         unsafe {
-            let t = tag(o);
-            let slot = if t <= MAX_CTOR_TAG {
-                assert!(i < ctor_num_objs(o));
-                ctor_objs(o).add(i)
-            } else if t == ARRAY {
-                assert!(i < array_size(o));
-                array_data(o).add(i)
-            } else {
-                assert!(i < closure_fixed(o));
-                closure_args(o).add(i)
-            };
+            let slot = (o as *mut u8).add(slot_off) as *mut O;
             assert!(is_scalar(*slot), "a shell's field is set once");
             *slot = v.into_raw();
         }
@@ -3940,18 +4223,14 @@ impl Ref<'_> {
     }
     /// A cell's context (`set_cell_context`).
     pub fn cell_context(self) -> usize {
-        assert!(matches!(self.heap_tag(), Some(REF | THUNK | PROMISE | TASK)), "a cell");
-        // SAFETY: a live cell's context word when `CELL_CONTEXT_MARK` is set.
-        unsafe {
-            if (*self.0).other == CELL_CONTEXT_MARK { *((self.0 as *mut u8).add(layout::CELL_CONTEXT as usize) as *const usize) }
-            else { ESCAPED_CONTEXT }
-        }
+        self.cell_context_atomic().map_or(ESCAPED_CONTEXT, |c| c.load(Ordering::Relaxed))
     }
     /// Set a cell's context to `context`.
     pub fn set_cell_context(self, context: usize) {
         assert!(matches!(self.heap_tag(), Some(REF | THUNK)), "a cell");
-        // SAFETY: a cell's context word, written on its thread.
-        unsafe { set_cell_context(self.0, context) };
+        if let Some(c) = self.cell_context_atomic() {
+            c.store(context, Ordering::Relaxed);
+        }
     }
 }
 

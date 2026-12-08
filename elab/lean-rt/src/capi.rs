@@ -80,7 +80,7 @@ pub extern "C" fn lean_dec_ref_cold(o: O) {
 /// count they would overflow an internal panic.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lean_inc_ref_huge_n(o: O, n: usize) {
-    let count = unsafe { ref_count(o) }.unsigned_abs() as u64;
+    let count = unsafe { Ref::from_word(o as u64) }.ref_count().unsigned_abs() as u64;
     match u32::try_from(n) {
         Ok(n) if count + n as u64 <= i32::MAX as u64 => inc_n(o, n),
         _ => lean_internal_panic_rc_overflow(),
@@ -126,12 +126,8 @@ pub unsafe extern "C" fn lean_mk_string_from_bytes(s: *const c_char, n: usize) -
 /// `s ++ t`: `s` owned, `t` borrowed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lean_string_append(s: O, t: O) -> O {
-    // SAFETY: the C ABI passes `s` owned and `t` borrowed, both strings; `t` is copied first, as it may be `s`.
-    unsafe {
-        let t = Ref::from_word(t as u64);
-        let b = t.bytes().to_vec();
-        crate::containers::append_bytes(s, &b, t.str_char_count(), b.len())
-    }
+    // SAFETY: the C ABI passes `s` owned and `t` borrowed, both strings; `push_str` handles aliasing.
+    unsafe { Obj::from_word(s as u64).cast::<crate::view::Str>().push_str(Ref::from_word(t as u64).cast()).into_raw() }
 }
 
 #[unsafe(no_mangle)]

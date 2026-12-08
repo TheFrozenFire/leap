@@ -70,19 +70,19 @@ impl<'a, T> Ref<'a, T> {
     #[inline(always)]
     pub(crate) unsafe fn obj_field<F>(self, cidx: u8, size: usize, i: usize) -> Ref<'a, F> {
         checked(self.erase(), cidx, size);
-        unsafe { Ref::from_word(*ctor_objs(std::ptr::with_exposed_provenance_mut(self.addr())).add(i) as u64).cast() }
+        unsafe { self.erase().field(i).cast() }
     }
     /// Word `i` (counting the object fields) of a value built by constructor `cidx`: a `USize` field.
     #[inline(always)]
-    pub(crate) unsafe fn usize_field(self, cidx: u8, size: usize, i: usize) -> usize {
+    pub(crate) fn usize_field(self, cidx: u8, size: usize, i: usize) -> usize {
         checked(self.erase(), cidx, size);
-        unsafe { *(ctor_objs(std::ptr::with_exposed_provenance_mut(self.addr())).add(i) as *const usize) }
+        self.erase().scalar_field::<usize>(i, 0)
     }
     /// The scalar at byte `off` past the first `n` words of a value built by constructor `cidx`.
     #[inline(always)]
-    pub(crate) unsafe fn scalar_at<S: Copy>(self, cidx: u8, size: usize, n: usize, off: usize) -> S {
+    pub(crate) fn scalar_at<S: Copy>(self, cidx: u8, size: usize, n: usize, off: usize) -> S {
         checked(self.erase(), cidx, size);
-        unsafe { (ctor_scalar(std::ptr::with_exposed_provenance_mut(self.addr()), n, off) as *const S).read_unaligned() }
+        self.erase().scalar_field::<S>(n, off)
     }
     /// The constructor index of a value of a hosted type (the interpreter's `case`).
     #[inline(always)]
@@ -99,21 +99,15 @@ impl<'a, T> Ref<'a, T> {
     }
     /// [`Ref::scalar_at`] of a value of a hosted type.
     #[inline(always)]
-    pub(crate) unsafe fn hosted_scalar<S: Scalar, H: Host>(self, rt: &mut Rt<H>, cidx: u8, size: usize, n: usize, off: usize) -> R<S> {
+    pub(crate) fn hosted_scalar<S: Scalar, H: Host>(self, rt: &mut Rt<H>, cidx: u8, size: usize, n: usize, off: usize) -> R<S> {
         if self.is_external() {
             return H::ext_sproj(rt, self.erase(), n, off).map(S::from_word);
         }
-        Ok(unsafe { self.scalar_at(cidx, size, n, off) })
+        Ok(self.scalar_at(cidx, size, n, off))
     }
 }
 
 impl<T> Obj<T> {
-    /// The same object as an untyped handle, in place.
-    #[inline(always)]
-    fn untyped(&mut self) -> &mut Obj {
-        // `Obj<T>` is `repr(transparent)` over the object pointer for every `T`.
-        unsafe { &mut *(self as *mut Obj<T> as *mut Obj) }
-    }
     /// The constructor itself when exclusive, else a copy sharing its fields.
     #[inline(always)]
     pub(crate) fn unshared_obj(self) -> Obj<T> {
@@ -122,33 +116,33 @@ impl<T> Obj<T> {
     /// Replace object field `i` of an exclusive constructor by `v`, giving back the old value.
     #[inline(always)]
     pub(crate) fn replace_field(&mut self, i: usize, v: Obj) -> Obj {
-        self.untyped().replace(i, v)
+        self.replace(i, v)
     }
     /// Run `f` on object field `i` of an exclusive constructor and store what it gives.
     #[inline(always)]
     pub(crate) fn update_field(&mut self, i: usize, f: impl FnOnce(Obj) -> Obj) {
-        self.untyped().update(i, f)
+        self.update(i, f)
     }
     /// Run `f` on object field `i` of an exclusive constructor and store the value it gives. On its error the field
     /// holds a boxed 0, which only a caller that drops the whole value may allow.
     #[inline(always)]
     pub(crate) fn try_update_field<E>(&mut self, i: usize, f: impl FnOnce(Obj) -> Result<Obj, E>) -> Result<(), E> {
-        self.untyped().try_update(i, f)
+        self.try_update(i, f)
     }
     /// Replace object field `i` of an exclusive constructor, releasing the old value.
     #[inline(always)]
     pub(crate) fn set_field(&mut self, i: usize, v: Obj) {
-        self.untyped().set(i, v)
+        self.set(i, v)
     }
     /// Write `USize` word `i` of an exclusive constructor.
     #[inline(always)]
     pub(crate) fn set_usize_at(&mut self, i: usize, v: usize) {
-        self.untyped().set_usize_field(i, v)
+        self.set_usize_field(i, v)
     }
     /// Write the scalar at byte `off` past the first `n` words of an exclusive constructor.
     #[inline(always)]
     pub(crate) fn set_scalar_at<S: Copy>(&mut self, n: usize, off: usize, v: S) {
-        self.untyped().set_scalar_field(n, off, v)
+        self.set_scalar_field(n, off, v)
     }
 }
 
@@ -196,9 +190,7 @@ impl<'a, T: 'a> Ref<'a, Array<T>> {
     /// The elements, borrowed as long as the array is.
     #[inline(always)]
     pub fn as_slice(self) -> &'a [Ref<'a, T>] {
-        let o: O = std::ptr::with_exposed_provenance_mut(self.addr());
-        // SAFETY: `Ref<'a, T>` is `#[repr(transparent)]` over `O`, and each element of `Array<T>` is a `T`.
-        unsafe { std::slice::from_raw_parts(array_data(o) as *const Ref<'a, T>, array_size(o)) }
+        self.array_slice()
     }
 }
 

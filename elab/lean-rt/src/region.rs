@@ -448,24 +448,26 @@ fn relocate_to(r: &Region, deps: &[Region], target_base: usize) -> Result<O, Str
         let end = r.begin + r.size;
         while next < end {
             let o: O = std::ptr::with_exposed_provenance_mut(next);
+            let r_o = Ref::from_word(o as u64);
             let t = tag(o);
             let sz;
             if t <= MAX_CTOR_TAG {
                 let fields = (o as *mut O).add(1);
-                for i in 0..ctor_num_objs(o) {
+                for i in 0..(*o).other as usize {
                     *fields.add(i) = fix(*fields.add(i), r, deps, target_base)?;
                 }
                 sz = (*o).cs_sz as usize;
             } else {
                 match t {
                     ARRAY => {
-                        for i in 0..array_size(o) {
-                            *array_data(o).add(i) = fix(array_get(o, i), r, deps, target_base)?;
+                        let data = (o as *mut u8).add(crate::layout::ARRAY_DATA as usize) as *mut O;
+                        for i in 0..r_o.array_size() {
+                            *data.add(i) = fix(*data.add(i), r, deps, target_base)?;
                         }
-                        sz = 24 + 8 * array_cap(o);
+                        sz = 24 + 8 * r_o.array_cap();
                     }
-                    SCALAR_ARRAY => sz = 24 + sarray_elem(o) * array_cap(o),
-                    STRING => sz = 32 + str_cap(o),
+                    SCALAR_ARRAY => sz = 24 + (((*o).other & !LINEAR_MARK) as usize) * r_o.array_cap(),
+                    STRING => sz = 32 + r_o.str_capacity(),
                     MPZ => {
                         let p = o as *mut u8;
                         let n = (*(p.add(12) as *const i32)).unsigned_abs() as usize;
@@ -473,7 +475,8 @@ fn relocate_to(r: &Region, deps: &[Region], target_base: usize) -> Result<O, Str
                         sz = 24 + 8 * n;
                     }
                     THUNK | REF | TASK => {
-                        *cell_val(o) = fix(*cell_val(o), r, deps, target_base)?;
+                        let val = (o as *mut u8).add(crate::layout::CELL_VALUE as usize) as *mut O;
+                        *val = fix(*val, r, deps, target_base)?;
                         sz = if t == REF { 16 } else { 24 };
                     }
                     CLOSURE => {
@@ -500,12 +503,13 @@ fn for_each_object(r: &Region, mut f: impl FnMut(O, u8)) {
         let end = r.begin + r.size;
         while next < end {
             let o: O = std::ptr::with_exposed_provenance_mut(next);
+            let r_o = Ref::from_word(o as u64);
             let t = tag(o);
             let sz = if t <= MAX_CTOR_TAG { (*o).cs_sz as usize } else {
                 match t {
-                    ARRAY => 24 + 8 * array_cap(o),
-                    SCALAR_ARRAY => 24 + sarray_elem(o) * array_cap(o),
-                    STRING => 32 + str_cap(o),
+                    ARRAY => 24 + 8 * r_o.array_cap(),
+                    SCALAR_ARRAY => 24 + (((*o).other & !LINEAR_MARK) as usize) * r_o.array_cap(),
+                    STRING => 32 + r_o.str_capacity(),
                     MPZ => 24 + 8 * (*((o as *const u8).add(12) as *const i32)).unsigned_abs() as usize,
                     REF => 16,
                     THUNK | TASK => 24,
@@ -921,7 +925,7 @@ impl Compactor {
                     let t = tag(o);
                     match t {
                         _ if t <= MAX_CTOR_TAG => {
-                            let n = ctor_num_objs(o);
+                            let n = (*o).other as usize;
                             let size = (*o).cs_sz as usize;
                             if n == 0 {
                                 let wlen = (size + 7) >> 3;
@@ -956,7 +960,7 @@ impl Compactor {
                             frames.push(Frame { o, tag: t, kind: FrameKind::Ctor { n, size }, next: n, vals_start, at_slot, at_cap });
                         }
                         ARRAY => {
-                            let n = array_size(o);
+                            let n = Ref::from_word(o as u64).array_size();
                             if n == 0 {
                                 buf[0] = pack_header(0, 0, ARRAY);
                                 buf[1] = 0;
@@ -980,7 +984,8 @@ impl Compactor {
                             frames.push(Frame { o, tag: t, kind: FrameKind::Array { n }, next: n, vals_start, at_slot, at_cap });
                         }
                         STRING => {
-                            let n = str_size(o);
+                            let r_o = Ref::from_word(o as u64);
+                            let n = r_o.bytes().len() + 1;
                             let size = 32 + n;
                             let wlen = (size + 7) >> 3;
                             let words: &mut [u64] = if wlen <= buf.len() {
@@ -992,7 +997,7 @@ impl Compactor {
                             words[0] = pack_header(0, 0, STRING);
                             words[1] = n as u64;
                             words[2] = n as u64;
-                            words[3] = Ref::from_word(o as u64).str_char_count() as u64;
+                            words[3] = r_o.str_char_count() as u64;
                             words[wlen - 1] = 0;
                             if n > 0 {
                                 let dst = words.as_mut_ptr().cast::<u8>().add(32);
@@ -1009,8 +1014,9 @@ impl Compactor {
                             break 'step_a;
                         }
                         SCALAR_ARRAY => {
-                            let n = array_size(o);
-                            let nbytes = sarray_elem(o) * n;
+                            let r_o = Ref::from_word(o as u64);
+                            let n = r_o.array_size();
+                            let nbytes = r_o.scalar_array().1.len();
                             let size = 24 + nbytes;
                             let wlen = (size + 7) >> 3;
                             let words: &mut [u64] = if wlen <= buf.len() {
@@ -1075,7 +1081,7 @@ impl Compactor {
                             } else if t == TASK {
                                 r_o.task_result().map_or(std::ptr::null_mut(), |v| std::ptr::with_exposed_provenance_mut(v.addr()))
                             } else {
-                                *cell_val(o)
+                                std::ptr::with_exposed_provenance_mut(r_o.local_ref_borrow().addr())
                             };
                             if v.is_null() {
                                 return Err(fail("an unforced thunk".into()));
@@ -1144,7 +1150,7 @@ impl Compactor {
                         let idx = parent.next;
                         let c = match parent.kind {
                             FrameKind::Ctor { .. } => *(parent.o as *const O).add(1 + idx),
-                            FrameKind::Array { .. } => *array_data(parent.o).add(idx),
+                            FrameKind::Array { .. } => std::ptr::with_exposed_provenance_mut(Ref::from_word(parent.o as u64).array_get(idx).addr()),
                             FrameKind::Closure { fun_name, .. } => {
                                 if idx == 0 { fun_name } else { *closure_args(parent.o).add(idx - 1) }
                             }

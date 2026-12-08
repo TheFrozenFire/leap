@@ -2575,7 +2575,7 @@ impl<H: Host> Rt<H> {
                 Op::RefRead { x, reference, take, a, n, f: g } => {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
-                        let value = unsafe { read_ref(rd!(reference), take) };
+                        let value = unsafe { Ref::from_word(rd!(reference) as u64) }.read_ref_cell(take).into_raw();
                         wr!(x, value as u64);
                         continue;
                     }
@@ -2602,9 +2602,9 @@ impl<H: Host> Rt<H> {
                     if inline {
                         let index = unsafe { val(fp, index) };
                         let index = if usize { index as usize } else { (index >> 1) as usize };
-                        let value = unsafe { array_get(rd!(array), index) };
-                        if owned { inc_n(value, 1); }
-                        wr!(x, value as u64);
+                        let value = unsafe { Ref::from_word(rd!(array) as u64) }.array_get(index);
+                        let word = if owned { value.to_owned().into_word() } else { value.word() };
+                        wr!(x, word);
                         continue;
                     }
                     #[cfg(feature = "rc-check")]
@@ -3431,7 +3431,7 @@ mod tests {
                     let cell = Obj::new_cell_in(REF, old.clone(), Obj::scalar(0), context);
                     let cell_raw: O = std::ptr::with_exposed_provenance_mut(cell.borrow().addr());
                     if persistent {
-                        unsafe { (*cell_raw).rc = 0; }
+                        unsafe { (*cell_raw).rc.store(0, std::sync::atomic::Ordering::Relaxed); }
                         if !fail {
                             old.mark_mt();
                             drop(cell.borrow().read_ref_cell(true));
@@ -3443,7 +3443,7 @@ mod tests {
                     assert_eq!(rt.host.calls, usize::from(escaped));
                     assert_eq!(cell.borrow().cell_value_addr(), if escaped && fail { old_addr } else { value_addr });
                     assert_eq!(cell.borrow().cell_context(), if escaped && !persistent { ESCAPED_CONTEXT } else { context });
-                    if persistent { unsafe { (*cell_raw).rc = 1; } }
+                    if persistent { unsafe { (*cell_raw).rc.store(1, std::sync::atomic::Ordering::Relaxed); } }
                     drop(cell);
                     assert!(old.borrow().is_sole_reference() && value.borrow().is_sole_reference());
                     drop((old, value));
