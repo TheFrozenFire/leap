@@ -49,8 +49,51 @@ impl Region {
     }
     /// Decode a `rel` produced by [`Region::encode_ref`] back into a borrowed object inside this region.
     pub fn decode_ref(&self, rel: usize) -> Option<crate::obj::Ref<'static>> {
-        decode_ptr(self, rel).map(|p| unsafe { crate::obj::Ref::from_word(p as u64) })
+        if rel == 0 {
+            None
+        } else if rel & 1 == 1 {
+            Some(crate::obj::Ref::scalar(rel >> 1))
+        } else {
+            self.object_at(rel, 8)
+        }
     }
+    /// The un-displaced (`begin == base`) mapped byte range of this region, safe to advise from worker threads.
+    pub fn undisplaced_range(&self) -> Option<RegionRange> {
+        (self.begin == self.base && self.size > 0).then_some(RegionRange { begin: self.begin, size: self.size })
+    }
+    /// Release clean file-backed pages of an un-displaced region back to the OS (`MADV_DONTNEED`).
+    /// A displaced region (`begin != base`) holds relocated pointers in private anon pages and is untouched.
+    pub fn release_pages(&self) {
+        if let Some(r) = self.undisplaced_range() {
+            r.release_pages();
+        }
+    }
+}
+
+/// An un-displaced (`begin == base`) permanent file-backed range of a [`Region`], safe to advise across threads.
+#[derive(Clone, Copy)]
+pub struct RegionRange {
+    begin: usize,
+    size: usize,
+}
+
+impl RegionRange {
+    pub fn size(self) -> usize { self.size }
+    fn advise(self, advice: libc::c_int) {
+        // SAFETY: constructed only from an un-displaced permanent `Region` (`begin == base`, `size > 0`).
+        unsafe { libc::madvise(self.begin as *mut libc::c_void, self.size, advice); }
+    }
+    /// Release clean file-backed pages back to the OS (`MADV_DONTNEED`).
+    pub fn release_pages(self) {
+        self.advise(libc::MADV_DONTNEED);
+    }
+    /// Request the kernel to read pages ahead (`MADV_WILLNEED`).
+    pub fn prefetch(self) {
+        self.advise(libc::MADV_WILLNEED);
+    }
+}
+
+impl Region {
     /// Borrow the permanent image object at byte `offset` within this region (at least `min_bytes` wide).
     pub fn object_at(&self, offset: usize, min_bytes: usize) -> Option<crate::obj::Ref<'static>> {
         if offset < 96 || offset % 8 != 0 || offset.checked_add(min_bytes)? > self.size {
@@ -102,8 +145,7 @@ impl CompactedMapping {
     }
     /// The root object, borrowed while this value lives.
     pub fn root(&self) -> crate::obj::Ref<'_> {
-        // SAFETY: the region's root, mapped until the region is freed, which consumes this value.
-        unsafe { crate::obj::Ref::from_word(self.0.root as u64) }
+        self.0.root()
     }
     /// The mapping's size, the address its pointers assume, and the root's offset from its start.
     pub fn layout(&self) -> (usize, usize, usize) {
@@ -169,9 +211,15 @@ pub struct CachedHeader {
 
 /// Advise the kernel against sequential readahead on `[offset, offset + size)` of `file` before
 /// header probes (`read_at` / `read_exact_at`).
-pub fn advise_random(file: &File, offset: usize, size: usize) {
+pub fn try_advise_random(file: &File, offset: usize, size: usize) -> std::io::Result<()> {
     // SAFETY: `file.as_raw_fd()` is an open descriptor; `posix_fadvise` is advisory.
-    let _ = unsafe { libc::posix_fadvise(file.as_raw_fd(), offset as libc::off_t, size as libc::off_t, libc::POSIX_FADV_RANDOM) };
+    let rc = unsafe { libc::posix_fadvise(file.as_raw_fd(), offset as libc::off_t, size as libc::off_t, libc::POSIX_FADV_RANDOM) };
+    if rc == 0 { Ok(()) } else { Err(std::io::Error::from_raw_os_error(rc)) }
+}
+
+/// Advise the kernel against sequential readahead on `[offset, offset + size)` of `file`, ignoring errors.
+pub fn advise_random(file: &File, offset: usize, size: usize) {
+    let _ = try_advise_random(file, offset, size);
 }
 
 /// Encode `value` relative to `region` (scalar kept as odd `usize`, pointer as offset in `[HEADER + 8, size)`).
@@ -384,9 +432,9 @@ impl RegionArena {
         Self::open_inner(dir, base, cap, false)
     }
 
-    /// The `(base, used_bytes)` range populated so far in this read-only `MAP_SHARED` file arena.
-    pub fn used_range(&self) -> (usize, usize) {
-        (self.base, self.cursor)
+    /// The populated range of this read-only `MAP_SHARED` file arena, if non-empty.
+    pub fn used_range(&self) -> Option<RegionRange> {
+        (self.cursor > 0).then_some(RegionRange { begin: self.base, size: self.cursor })
     }
 
     pub fn append_section(&mut self, src: &File, offset: usize, len: usize, content: &[u8; 32]) -> Result<Option<Region>, Error> {
@@ -426,8 +474,7 @@ impl RegionArena {
 pub fn release_arena_slice(bytes: &[u8]) {
     let aligned = bytes.len().next_multiple_of(4096);
     if aligned == 0 { return; }
-    // SAFETY: `bytes` starts at a page-aligned offset of a `RegionArena` mapping covering `aligned` bytes.
-    unsafe { libc::madvise(bytes.as_ptr() as *mut libc::c_void, aligned, libc::MADV_DONTNEED); }
+    RegionRange { begin: bytes.as_ptr() as usize, size: aligned }.release_pages();
 }
 
 fn map_file(path: &std::path::Path, f: &File, offset: usize, size: usize, fingerprint: [u8; 32], deps: &[Region]) -> Result<Region, Error> {
@@ -914,7 +961,7 @@ impl Compactor {
                     }
                     let mut o = cur;
                     let mut a = o as usize;
-                    let mut slot_opt = cur_slot.take();
+                    let slot_opt = cur_slot.take();
                     if slot_opt.is_none() {
                         if let Some(x) = self.at.get(a) {
                             if x == Self::IN_PROGRESS {

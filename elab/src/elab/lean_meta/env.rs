@@ -1128,7 +1128,7 @@ pub struct Exts {
     resolved_ir_unknown: rustc_hash::FxHashSet<ModuleId>,
     /// Un-displaced, immutable mapped regions of build modules (`Section::Entries`, `Section::ColdEntries`, `Section::Ir`)
     /// whose clean file-backed pages can be released with `MADV_DONTNEED` from the zygote's page tables.
-    mapped_build_regions: Vec<(usize, usize)>,
+    mapped_build_regions: Vec<lean_rt::region::Region>,
     /// The content hash of each build module's entries (its artifact's section), which its precompiled library is kept
     /// by.
     module_entries_content: crate::shared::LaneMap<ModuleId, [u8; 32]>,
@@ -1194,7 +1194,7 @@ impl Exts {
     #[inline]
     pub(super) fn in_lane_mode(&self) -> bool { self.lane_mode }
 
-    pub(super) fn mapped_build_regions(&self) -> &[(usize, usize)] {
+    pub(super) fn mapped_build_regions(&self) -> &[lean_rt::region::Region] {
         &self.mapped_build_regions
     }
 
@@ -5455,6 +5455,11 @@ pub(super) fn sync_pext_names<C: Core>(
 }
 
 /// Extension state differences between `env0` and `env` for a calling-environment overlay, without scanning `pexts`.
+impl Exts {
+    #[inline(always)]
+    pub(super) fn has_retired(&self) -> bool { !self.retired.is_empty() }
+}
+
 pub(super) fn overlay_diff<C: Core>(
     rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Env<'_>, simp_indices: &[usize],
 ) -> R<OverlayDiff> {
@@ -7857,12 +7862,11 @@ pub(super) fn zygote_pack_append(file: &std::fs::File, offset: usize, len: usize
 
 /// The `(base, used_bytes)` range populated so far in the zygote's read-only `MAP_SHARED` region pack,
 /// for releasing clean file-backed PTEs from the zygote's page tables without discarding file data.
-pub(super) fn zygote_pack_used_range() -> Option<(usize, usize)> {
+pub(super) fn zygote_pack_used_range() -> Option<lean_rt::region::RegionRange> {
     ZYGOTE_ARENA.with(|cell| {
         let slot = cell.borrow();
         let Ok(arena) = slot.as_ref()?.as_ref() else { return None };
-        let (base, used) = arena.used_range();
-        (used > 0).then_some((base, used))
+        arena.used_range()
     })
 }
 
@@ -7888,7 +7892,7 @@ pub(super) fn ensure_module_ir_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
     if immutable {
         rt.host.hs.register_export(region);
         if !rt.host.exts.lane_mode && region.begin == region.base {
-            rt.host.exts.mapped_build_regions.push((region.begin, region.size));
+            rt.host.exts.mapped_build_regions.push(region);
         }
     }
     let part = compact_entries(&mut rt.host.exts.ext_names, region.root());
@@ -7958,7 +7962,7 @@ pub fn install_module_entries<C: Core>(
     if immutable {
         rt.host.hs.register_export(region);
         if !rt.host.exts.lane_mode && region.begin == region.base {
-            rt.host.exts.mapped_build_regions.push((region.begin, region.size));
+            rt.host.exts.mapped_build_regions.push(region);
         }
     }
     add_module_entries(rt, module, region.root(), content, pending_cold, has_cold_split, pending_ir);
@@ -8005,7 +8009,7 @@ pub(super) fn ensure_module_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: Module
     if immutable {
         rt.host.hs.register_export(region);
         if !rt.host.exts.lane_mode && region.begin == region.base {
-            rt.host.exts.mapped_build_regions.push((region.begin, region.size));
+            rt.host.exts.mapped_build_regions.push(region);
         }
     }
     let parts = compact_module_entries_parts(&mut rt.host.exts.ext_names, region.root());
@@ -8034,7 +8038,7 @@ pub(super) fn ensure_module_cold_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: M
     if immutable {
         rt.host.hs.register_export(region);
         if !rt.host.exts.lane_mode && region.begin == region.base {
-            rt.host.exts.mapped_build_regions.push((region.begin, region.size));
+            rt.host.exts.mapped_build_regions.push(region);
         }
     }
     let parts = compact_module_entries_parts(&mut rt.host.exts.ext_names, region.root());

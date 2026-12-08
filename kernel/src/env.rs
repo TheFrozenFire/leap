@@ -664,17 +664,15 @@ impl Environment {
         }
     }
     #[inline(always)]
-    pub(crate) fn get(&self, n: Name) -> crate::check::Result<&Decl> {
+    pub(crate) fn get_opt(&self, n: Name) -> Option<&Decl> {
         if let Some(dense) = self.checking_cache().and_then(|c| c.dense_decls.as_deref()) {
-            return dense
-                .get(n as usize)
-                .and_then(|d| d.as_deref())
-                .ok_or_else(|| self.unknown_constant(n));
+            return dense.get(n as usize).and_then(|d| d.as_deref());
         }
-        self.decls
-            .get(&n)
-            .map(Arc::as_ref)
-            .ok_or_else(|| self.unknown_constant(n))
+        self.decls.get(&n).map(Arc::as_ref)
+    }
+    #[inline(always)]
+    pub(crate) fn get(&self, n: Name) -> crate::check::Result<&Decl> {
+        self.get_opt(n).ok_or_else(|| self.unknown_constant(n))
     }
     #[inline(always)]
     pub(crate) fn contains_decl(&self, n: Name) -> bool {

@@ -413,7 +413,7 @@ fn enter_in_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool
 
 fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool, branch: crate::meta::BranchState) -> R<EnteredMeta<'a>> {
     sync_context(rt, m)?;
-    let pending = super::postponed::read_state(rt, m.sref)?;
+    let (entry_postponed, pending) = super::postponed::read_state(rt, m.sref)?;
     let mctx = m.ctx;
     let mut zeta_set = rustc_hash::FxHashSet::default();
     if !mctx.zeta_delta_set().is_scalar() {
@@ -480,8 +480,9 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     let diagnostics = m.cctx.diag();
     let outer_diagnostics = std::mem::replace(&mut engine.opts_mut().diagnostics, diagnostics);
     let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
-    let smart_unfolding = engine.enter_smart_unfolding(super::options::smart_unfolding(m.cctx));
-    Ok(EnteredMeta { m, config: Some(config), pending, reduction,
+    let su = super::options::smart_unfolding_cached(rt, m.cctx);
+    let smart_unfolding = rt.elab().m.enter_smart_unfolding(su);
+    Ok(EnteredMeta { m, config: Some(config), pending, entry_postponed, reduction,
         outer_diagnostics, smart_unfolding, view, branch: Some(branch), records: None })
 }
 
@@ -549,6 +550,7 @@ pub(super) struct EnteredMeta<'a> {
     m: MetaRefs<'a>,
     config: Option<crate::core::MetaConfigSaved>,
     pending: Vec<crate::meta::Postponed>,
+    entry_postponed: Option<(Obj, Vec<crate::meta::Postponed>)>,
     reduction: Option<crate::meta::diagnostics::Reduction>,
     outer_diagnostics: bool,
     smart_unfolding: Option<Box<crate::meta::SmartUnfoldingSaved>>,
@@ -562,9 +564,9 @@ pub(super) struct EnteredMeta<'a> {
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
 fn enter_independent<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<EnteredMeta<'a>> {
     sync_context(rt, m)?;
-    let pending = super::postponed::read_state(rt, m.sref)?;
+    let (entry_postponed, pending) = super::postponed::read_state(rt, m.sref)?;
     let pending = rt.elab().m.replace_postponed_levels(pending);
-    Ok(EnteredMeta { m, config: None, pending, reduction: None,
+    Ok(EnteredMeta { m, config: None, pending, entry_postponed, reduction: None,
         outer_diagnostics: rt.elab().m.opts().diagnostics, smart_unfolding: None, view: None, branch: None, records: None })
 }
 
@@ -619,7 +621,7 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, old: EnteredMeta<'_>, publish: bool) ->
     let m = old.m;
     if let Some(outer) = old.branch { super::leave_caller(rt, outer); }
     let pending = rt.elab().m.replace_postponed_levels(old.pending);
-    let written = if publish { super::postponed::write_state(rt, m.sref, &pending, m.cctx, m.ctx) } else { Ok(()) };
+    let written = if publish { super::postponed::write_state(rt, m.sref, &pending, old.entry_postponed.as_ref(), m.cctx, m.ctx) } else { Ok(()) };
     let Some(config) = old.config else { return written };
     let engine = &mut rt.elab().m;
     engine.exit_smart_unfolding(old.smart_unfolding);
@@ -1150,7 +1152,7 @@ fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, m: Meta
 }
 
 /// `inferType e` in the caller's `MetaM` (`m`).
-fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
+pub(super) fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
     // inferFVarType and inferMVarType return the actual declaration type. Its subterms may
     // be hash-consed in the caller's state (for example, in grind's E-graph).
     let declared = match e.view(rt)? {
@@ -1174,6 +1176,18 @@ fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs
             let id = v.mvar_id(rt)?;
             let st = m.sref.get_owned();
             super::phm::id_value(st.borrow().mctx().decls(), id).map(|d| d.type_().to_owned())
+        }
+        ExprView::Sort(v) => {
+            let u = v.u(rt)?.to_owned();
+            let succ = super::terms::constructors::mk_level_succ(rt, u)?;
+            Some(super::terms::constructors::mk_sort(rt, succ)?)
+        }
+        ExprView::Lit(v) => {
+            let name = match v.field0(rt)?.view() {
+                lean::LiteralView::NatVal(_) => Obj::<lean::Name>::of_str("Nat"),
+                lean::LiteralView::StrVal(_) => Obj::<lean::Name>::of_str("String"),
+            };
+            Some(super::terms::constructors::mk_const(rt, name, Obj::list_of(std::iter::empty()))?)
         }
         _ => None,
     };
@@ -1206,6 +1220,9 @@ fn infer_const_type_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, us
         return lean_rt::calls::throw_unknown_const(rt, name.to_owned(), m.cctx, m.csref, Erased).map(Obj::rethrow);
     };
     if cv.level_params().iter().count() == us.iter().count() {
+        if let Some(hit) = super::terms::core_type_cache(rt, cv, us, m.csref)? {
+            return Ok(hit);
+        }
         return lean_rt::calls::core_type_inst(rt, cv.to_owned(), us.to_owned(), m.csref, Erased);
     }
     lean_rt::calls::throw_incorrect_levels(rt, name.to_owned(), us.to_owned(), m.ctx, m.sref, m.cctx, m.csref, Erased).map(Obj::rethrow)
@@ -1217,7 +1234,7 @@ fn is_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, t: Ref<'_, lean::Expr>, s: Ref<'_, l
     let x = entered_try!(rt, old, to_expr_here(rt, t));
     let y = entered_try!(rt, old, to_expr_here(rt, s));
     let env = state_env(m.csref);
-    let r = match traced_meta(rt, m.cctx, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y)))) {
+    let r = match traced_meta(rt, m.cctx, |rt| super::overlay::with_defeq(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y)))) {
         Ok(r) => r,
         Err(t) => {
             leave(rt, old, &[])?;
@@ -1282,7 +1299,7 @@ fn synth_pending_of<C: Core>(rt: &mut Rt<H<C>>, mvar: Ref<'_, lean_rt::views::Na
     };
     let env = state_env(m.csref);
     let r = entered_try!(rt, old, traced_meta(rt, m.cctx, |rt| {
-        super::overlay::with(rt, env, |rt| Ok(rt.elab().m.synth_pending(mv, depth)))
+        super::overlay::with_synth(rt, env, |rt| Ok(rt.elab().m.synth_pending(mv, depth)))
     }));
     let e = rt.elab().m.st().mvar(mv);
     let r = match engine_err(rt, r) {
@@ -1321,7 +1338,7 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: Met
     let env = state_env(m.csref);
     let exporting = entered_try!(rt, old, super::env::Env::of(env.borrow())).exporting();
     let r = traced_meta(rt, m.cctx, |rt| {
-        super::overlay::with(rt, env, |rt| {
+        super::overlay::with_synth(rt, env, |rt| {
             Ok(rt.elab().with_exporting(exporting, |elab| elab.m.synth_instance(ty)))
         })
     });
@@ -1729,12 +1746,19 @@ fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: Ref<'_>, e: Expr, memo: &mut rustc_
 /// `Expr.findImpl? p e`, or `findExtImpl? p e` when `ext` (`p` gives a `FindStep`: `found` 0, `visit` 1, `done` 2):
 /// the first subterm `p` accepts, in Lean's order.
 fn find_of<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, e: Ref<'_, lean::Expr>, ext: bool) -> R<Obj<Opt<lean::Expr>>> {
+    let fast_pred = if !ext { super::terms::match_find_pred(rt, p) } else { None };
     // Lean-owned expressions and lazy value roots are searched through their own projections; only term handles walk
     // the native store (whose handles match their projections).
     if !matches!(handles::kind_of(e.erase()), Some((handles::K_EXPR, _))) {
+        if let Some(pred) = fast_pred {
+            return super::terms::find_fast_lean(rt, e, p, pred);
+        }
         return terms::find(rt, e, p, ext);
     }
     let e = to_expr(&mut rt.host, e.erase())?;
+    if let Some(pred) = fast_pred {
+        return find_fast_kexpr(rt, p, e, pred);
+    }
     let mut seen = rustc_hash::FxHashSet::default();
     let mut todo = vec![e];
     while let Some(x) = todo.pop() {
@@ -1757,6 +1781,65 @@ fn find_of<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, e: Ref<'_, lean::Expr>, ext: 
                 }
                 todo.push(g);
             }
+            E::App(g, y) => todo.extend([y, g]),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
+            E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
+            E::Proj(_, _, y) | E::MData(_, y) => todo.push(y),
+            _ => {}
+        }
+    }
+    Ok(Obj::none())
+}
+
+
+fn find_fast_kexpr<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, root: Expr, pred: super::terms::FindPred) -> R<Obj<Opt<lean::Expr>>> {
+    use super::terms::FindPred;
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut todo: smallvec::SmallVec<[Expr; 32]> = smallvec::smallvec![root];
+    let target_name = match pred {
+        FindPred::IsPreMatchCond => Some(rt.elab().m.st().names.of("Lean.Grind.PreMatchCond")),
+        FindPred::IsSimpMatchDiscrsOnly => Some(rt.elab().m.st().names.of("Lean.Grind.simpMatchDiscrsOnly")),
+        FindPred::IsBinderNameHint => Some(rt.elab().m.st().names.of("binderNameHint")),
+        _ => None,
+    };
+    while let Some(x) = todo.pop() {
+        if !seen.insert(x) {
+            continue;
+        }
+        let node = rt.elab().m.st_ref().get(x);
+        let matched = match pred {
+            FindPred::IsMData => matches!(node, E::MData(..)),
+            FindPred::IsProj => matches!(node, E::Proj(..)),
+            FindPred::IsLet => matches!(node, E::Let(..)),
+            FindPred::IsDepLet => matches!(node, E::Let(_, _, _, _, false)),
+            FindPred::IsPreMatchCond => {
+                let tn = target_name.unwrap();
+                matches!(node, E::App(f, _) if matches!(rt.elab().m.st_ref().get(f), E::Const(c, _) if c == tn))
+            }
+            FindPred::IsSimpMatchDiscrsOnly => {
+                let tn = target_name.unwrap();
+                let st = rt.elab().m.st_ref();
+                matches!(node, E::App(f, _) if matches!(st.get(f), E::App(g, _) if matches!(st.get(g), E::Const(c, _) if c == tn)))
+            }
+            FindPred::IsBinderNameHint => {
+                let tn = target_name.unwrap();
+                matches!(node, E::Const(c, _) if c == tn)
+            }
+            FindPred::IsEtaReducible => {
+                if matches!(node, E::Lam(..)) {
+                    let h = lean_expr(&mut rt.host, x);
+                    let step: Obj = rt.apply_obj(p.to_owned(), [h.clone().erase()])?;
+                    if step.borrow().unbox() != 0 {
+                        return Ok(Obj::some(h));
+                    }
+                }
+                false
+            }
+        };
+        if matched {
+            return Ok(Obj::some(lean_expr(&mut rt.host, x)));
+        }
+        match node {
             E::App(g, y) => todo.extend([y, g]),
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
             E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
@@ -2825,7 +2908,7 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
     };
     let env = state_env(m.csref);
     let fresh0 = rt.elab().app_builder_fresh;
-    let r = super::overlay::with(rt, env, |rt| {
+    let r = super::overlay::with_synth(rt, env, |rt| {
         let e = rt.elab();
         Ok(match native_head {
             Err(c) => e.mk_app_m_built(c, &xs),
@@ -2961,6 +3044,26 @@ lean_rt::prim! {
         }
         rt.fallback_fn((env, name))
     }
+}
+
+/// Cached `getReducibilityStatusCore (env) (name)` in `rt.host.reducibility`, avoiding interpreter dispatch on hit.
+pub(super) fn reducibility_status_cached<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_, lean::Name>) -> R<u8> {
+    rt.host.reducibility.at(env);
+    let key = lean_rt::name::NameKey::of(name);
+    if let Some(&value) = rt.host.reducibility.values.get(&key) {
+        return Ok(value as u8);
+    }
+    lean_rt::calls::get_reducibility_status_core(rt, env.to_owned(), name.to_owned())
+}
+
+/// Cached `getProjectionFnInfo? (env) (name)` (isSome check) in `rt.host.reducibility`, avoiding dispatch on hit.
+pub(super) fn is_projection_fn_cached<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_, lean::Name>) -> R<bool> {
+    rt.host.reducibility.at(env);
+    let key = lean_rt::name::NameKey::of(name);
+    if let Some(value) = rt.host.reducibility.projections.get(&key) {
+        return Ok(value.borrow().get().is_some());
+    }
+    Ok(lean_rt::calls::get_projection_fn_info(rt, env.to_owned(), name.to_owned())?.borrow().get().is_some())
 }
 
 lean_rt::prim! {

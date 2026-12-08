@@ -1184,11 +1184,29 @@ impl Core for Meta {
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved {
         if self.overlay_entries.is_empty() && self.entry_journals.is_empty()
-            && other.is_empty() && instances.is_none() && hints.is_none() && reducibility.is_empty()
+            && other.is_empty() && instances.is_none()
         {
-            self.simp_only_overlay = Some(crate::meta::localinst::SimpOnlyOverlay::Saved(self.info.save_simp_state()));
+            let has_simp = !simp.is_empty() || !defeq_tags.is_empty();
+            let saved_simp = has_simp.then(|| self.info.save_simp_state());
+            let saved_red = (!reducibility.is_empty()).then(|| (self.info.red.clone(), self.synth.view));
+            let saved_hints = hints.is_some().then(|| self.hint_overlay.clone());
+            self.simp_only_overlay = Some(crate::meta::localinst::SimpOnlyOverlay::Saved(
+                crate::meta::localinst::LightSaved { simp: saved_simp, red: saved_red, hints: saved_hints },
+            ));
             self.overlay_entries.push(Vec::new());
-            self.apply_entered_records(simp, defeq_tags, &[]);
+            if has_simp {
+                self.apply_entered_records(simp, defeq_tags, &[]);
+            }
+            if let Some(hints) = hints {
+                self.enter_hint_overlay(hints);
+            }
+            if !reducibility.is_empty() {
+                for &(name, status) in reducibility {
+                    self.info.red.insert(name, status);
+                    self.info.red.add_extra(None, name, status);
+                }
+                self.reducibility_view_changed();
+            }
             return EntriesSaved::SimpOnly;
         }
         self.promote_simp_only();
@@ -1214,11 +1232,21 @@ impl Core for Meta {
     fn exit_entries(&mut self, saved: EntriesSaved) {
         let (entries, hints) = match saved {
             EntriesSaved::SimpOnly => match self.simp_only_overlay.take().expect("exit_entries SimpOnly without enter_entries") {
-                crate::meta::localinst::SimpOnlyOverlay::Saved(saved_simp) => {
+                crate::meta::localinst::SimpOnlyOverlay::Saved(saved) => {
                     let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
                     debug_assert!(added.is_empty());
                     self.entries_changed();
-                    self.info.restore_simp_state(saved_simp);
+                    if let Some(saved_simp) = saved.simp {
+                        self.info.restore_simp_state(saved_simp);
+                    }
+                    if let Some(saved_hints) = saved.hints {
+                        self.restore_hint_overlay(saved_hints);
+                    }
+                    if let Some((saved_red, saved_view)) = saved.red {
+                        self.info.red = saved_red;
+                        self.reducibility_view_changed();
+                        self.synth.view = saved_view;
+                    }
                     return;
                 }
                 crate::meta::localinst::SimpOnlyOverlay::Promoted(entries, hints) => (entries, hints),

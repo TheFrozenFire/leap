@@ -204,6 +204,10 @@ pub struct MetaHost<C: Core> {
     fns: HostFns,
     exts: env::Exts,
     reducibility: boundary::Reducibility,
+    smart_unfolding_cache: Option<(Obj<lean_rt::views::Options>, bool)>,
+    postponed_cache: Option<(Obj, Vec<crate::meta::Postponed>)>,
+    simp_bases_cache: Option<(Obj, Obj, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpTheorems>)>>)>,
+    simproc_bases_cache: Option<(Obj, Obj, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpSimprocs>)>>)>,
     /// Lean tactics run, numbering the prefixes of their fresh names.
     runs: usize,
     /// The engine's universe metavariable count when each Lean run started, for the order of the metavariables the
@@ -1811,6 +1815,10 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         fns: HostFns::default(),
         exts: env::Exts::bootstrapping(),
         reducibility: boundary::Reducibility::default(),
+        smart_unfolding_cache: None,
+        postponed_cache: None,
+        simp_bases_cache: None,
+        simproc_bases_cache: None,
         runs: 0,
         run_lmvar_counts: Vec::new(),
         im: Images::new(Vec::new()),
@@ -2116,7 +2124,7 @@ impl<C: Core> Meta<C> {
             let t = std::time::Instant::now();
             let n = rt.init_order.len();
             let failed = rt.run_inits();
-            if std::env::var_os("LEAP_TRACE_META").is_some() || std::env::var_os("LEAP_VERBOSE").is_some() {
+            if std::env::var_os("LEAP_TRACE_META").is_some() || crate::cli::is_verbose() {
                 eprintln!("meta layer: ran {n} initializers in {:?}, {} failed", t.elapsed(), failed.len());
                 for f in &failed {
                     eprintln!("[init] failed: {f}");
@@ -2891,7 +2899,7 @@ pub fn build_image_caches<C: Core>(e: &mut Elab<C>) {
 pub fn release_ir_pages<C: Core>(e: &mut Elab<C>) {
     let Some(meta) = Meta::enter(e) else { return };
     image_index::release_ir_pages(&meta.rt.host.im);
-    image_index::release_ranges(meta.rt.host.exts.mapped_build_regions());
+    image_index::release_regions(meta.rt.host.exts.mapped_build_regions());
 }
 
 /// Release clean `Section::Ir`, `Section::Entries`, and built-module image pages from the
@@ -2900,9 +2908,9 @@ pub fn release_image_pages<C: Core>(e: &mut Elab<C>) {
     let Some(meta) = Meta::enter(e) else { return };
     image_index::release_ir_pages(&meta.rt.host.im);
     image_index::release_entries_pages(&meta.rt.host.im);
-    image_index::release_ranges(meta.rt.host.exts.mapped_build_regions());
+    image_index::release_regions(meta.rt.host.exts.mapped_build_regions());
     if let Some(range) = env::zygote_pack_used_range() {
-        image_index::release_ranges(&[range]);
+        range.release_pages();
     }
 }
 
@@ -2932,7 +2940,8 @@ pub fn save_learned(dir: &std::path::Path, module: &str) {
     if raw_learned.is_empty() && slots.is_empty() { return; }
     // Only a declaration in an image or build region present at the fork is the zygote's object at the same address.
     let (images, regions) = INHERITED.get();
-    let ranges = inherited_ranges(&meta.rt.host.im.modules()[..images], &meta.rt.host.exts.mapped_build_regions()[..regions]);
+    let region_bounds: Vec<(usize, usize)> = meta.rt.host.exts.mapped_build_regions()[..regions].iter().map(|r| (r.begin, r.size)).collect();
+    let ranges = inherited_ranges(&meta.rt.host.im.modules()[..images], &region_bounds);
     let learned: Vec<_> = raw_learned.into_iter().map(|(n, a, c)| (n, inherited_address(&ranges, a), c)).collect();
     let bytes = bincode::serialize(&(learned, slots)).expect("encode what a process learned");
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
@@ -4316,7 +4325,7 @@ fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
         if same { rt.export(f, g); } else { differing.push(name_string(s.borrow())); }
     }
     if !differing.is_empty()
-        && (std::env::var_os("LEAP_TRACE_META").is_some() || std::env::var_os("LEAP_VERBOSE").is_some())
+        && (std::env::var_os("LEAP_TRACE_META").is_some() || crate::cli::is_verbose())
     {
         eprintln!("[toolchain] {} stock names not run as ours, their calling conventions differing: {}", differing.len(), differing.iter().take(10).cloned().collect::<Vec<_>>().join(" "));
     }
@@ -4431,6 +4440,10 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.info_history = Default::default();
         m.rt.host.term_states.clear();
         m.rt.host.macro_stacks.clear();
+        m.rt.host.smart_unfolding_cache = None;
+        m.rt.host.postponed_cache = None;
+        m.rt.host.simp_bases_cache = None;
+        m.rt.host.simproc_bases_cache = None;
         // Retire declaration handles after all host tables above have released their references.
         m.rt.host.hs.end_declaration();
     }
