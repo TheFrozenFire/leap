@@ -762,7 +762,6 @@ pub(crate) fn add_typed(
 fn check_block(
     input: &mut Input,
     inds: Vec<Ind>,
-    ind_names: Vec<Name>,
     ctors: Vec<Ctor>,
     header: BlockHeader,
     recursors: BlockRecords,
@@ -776,7 +775,6 @@ fn check_block_with_store(
     input: &mut Input,
     checks: &mut Store,
     inds: Vec<Ind>,
-    ind_names: Vec<Name>,
     ctors: Vec<Ctor>,
     header: BlockHeader,
     recursors: BlockRecords,
@@ -5600,7 +5598,8 @@ mod group_order_tests {
         let box_c = input.t.constant(box_n, &[]);
         let box_b0 = input.t.app(box_c, b0);
         let box_b1 = input.t.app(box_c, b1);
-        let box_mk_ty = input.t.node(Node::Pi(type0, input.t.node(Node::Pi(b0, box_b1))));
+        let box_mk_inner = input.t.node(Node::Pi(b0, box_b1));
+        let box_mk_ty = input.t.node(Node::Pi(type0, box_mk_inner));
         input
             .declare(Declaration::Inductive(InductiveBlock {
                 params: 1,
@@ -5620,18 +5619,16 @@ mod group_order_tests {
 
         let pair_n = input.env.name("Pair");
         let pair_mk = input.env.str_name(pair_n, "mk");
-        let pair_ty = input.t.node(Node::Pi(type0, input.t.node(Node::Pi(type0, type0))));
+        let pair_ty_inner = input.t.node(Node::Pi(type0, type0));
+        let pair_ty = input.t.node(Node::Pi(type0, pair_ty_inner));
         let pair_c = input.t.constant(pair_n, &[]);
         let b2 = input.t.node(Node::Bound(2));
         let b3 = input.t.node(Node::Bound(3));
         let pair_ret = input.t.apps(pair_c, &[b3, b2]);
-        let pair_mk_ty = input.t.node(Node::Pi(
-            type0,
-            input.t.node(Node::Pi(
-                type0,
-                input.t.node(Node::Pi(b1, input.t.node(Node::Pi(b1, pair_ret)))),
-            )),
-        ));
+        let pair_mk_3 = input.t.node(Node::Pi(b1, pair_ret));
+        let pair_mk_2 = input.t.node(Node::Pi(b1, pair_mk_3));
+        let pair_mk_1 = input.t.node(Node::Pi(type0, pair_mk_2));
+        let pair_mk_ty = input.t.node(Node::Pi(type0, pair_mk_1));
         input
             .declare(Declaration::Inductive(InductiveBlock {
                 params: 2,
@@ -5694,30 +5691,30 @@ mod group_order_tests {
         };
 
         // Ordinary recursive inductive with `Box α` (mentions param, not `T`) and direct `T α` field -> false.
-        let ord_ctor_ty = input.t.node(Node::Pi(
-            type0,
-            input.t.node(Node::Pi(
-                box_b0,
-                input.t.node(Node::Pi(t_b1, input.t.app(t_c, b2))),
-            )),
-        ));
+        let t_b2 = input.t.app(t_c, b2);
+        let ord_2 = input.t.node(Node::Pi(t_b1, t_b2));
+        let ord_1 = input.t.node(Node::Pi(box_b0, ord_2));
+        let ord_ctor_ty = input.t.node(Node::Pi(type0, ord_1));
         let (inds, ctors) = make_block(box_ty, 1, 0, ord_ctor_ty);
         assert!(!may_have_nested(&input, &inds, &ctors, &BlockRecords::Generated));
 
         // Nested in 1-param container `Box (T α)` -> true.
         let box_t = input.t.app(box_c, t_b0);
-        let nested_box_ty = input.t.node(Node::Pi(type0, input.t.node(Node::Pi(box_t, t_b1))));
+        let nested_box_inner = input.t.node(Node::Pi(box_t, t_b1));
+        let nested_box_ty = input.t.node(Node::Pi(type0, nested_box_inner));
         let (inds, ctors) = make_block(box_ty, 1, 0, nested_box_ty);
         assert!(may_have_nested(&input, &inds, &ctors, &BlockRecords::Generated));
 
         // Nested in first or second param of 2-param container `Pair (T α) α` and `Pair α (T α)` -> true.
         let pair_first = input.t.apps(pair_c, &[t_b0, b0]);
-        let ctor_first = input.t.node(Node::Pi(type0, input.t.node(Node::Pi(pair_first, t_b1))));
+        let ctor_first_inner = input.t.node(Node::Pi(pair_first, t_b1));
+        let ctor_first = input.t.node(Node::Pi(type0, ctor_first_inner));
         let (inds, ctors) = make_block(box_ty, 1, 0, ctor_first);
         assert!(may_have_nested(&input, &inds, &ctors, &BlockRecords::Generated));
 
         let pair_second = input.t.apps(pair_c, &[b0, t_b0]);
-        let ctor_second = input.t.node(Node::Pi(type0, input.t.node(Node::Pi(pair_second, t_b1))));
+        let ctor_second_inner = input.t.node(Node::Pi(pair_second, t_b1));
+        let ctor_second = input.t.node(Node::Pi(type0, ctor_second_inner));
         let (inds, ctors) = make_block(box_ty, 1, 0, ctor_second);
         assert!(may_have_nested(&input, &inds, &ctors, &BlockRecords::Generated));
 
