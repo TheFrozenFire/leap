@@ -283,7 +283,7 @@ def Encodes (σ : ASection) (bytes : List UInt8) : Prop :=
 Proof idea: immediate from `Option.some.inj` on `h₁.symm.trans h₂`. -/
 theorem Encodes.unique {σ₁ σ₂ : ASection} {bytes : List UInt8}
     (h₁ : Encodes σ₁ bytes) (h₂ : Encodes σ₂ bytes) : σ₁ = σ₂ := by
-  sorry
+  exact Option.some.inj (h₁.symm.trans h₂)
 
 /-! ### Instantiation of abstract sections (`ASection.inst`) -/
 
@@ -354,48 +354,128 @@ def ASection.refs (σ : ASection) : List DRef :=
 
 theorem DRef.inst_rename (φ : Renaming) (own : Nat → Name) (deps : Nat → Nat → Name) (r : DRef) :
     φ.f (r.inst own deps) = r.inst (φ.f ∘ own) (fun s i => φ.f (deps s i)) := by
-  sorry
+  cases r <;> rfl
 
 /-- Proof idea: structural induction on `t`, using `DRef.inst_rename` on `.const` and `.proj`. -/
 theorem STerm.inst_rename (φ : Renaming) (own : Nat → Name) (deps : Nat → Nat → Name) (t : STerm) :
     (t.inst own deps).rename φ = t.inst (φ.f ∘ own) (fun s i => φ.f (deps s i)) := by
-  sorry
+  induction t with
+  | const r us => simp only [STerm.inst, Term.rename, DRef.inst_rename]
+  | proj o idx s ih => simp only [STerm.inst, Term.rename, DRef.inst_rename, ih]
+  | _ => simp_all [STerm.inst, Term.rename]
 
 theorem SRule.inst_rename (φ : Renaming) (own : Nat → Name) (deps : Nat → Nat → Name) (rl : SRule) :
     (rl.inst own deps).rename φ = rl.inst (φ.f ∘ own) (fun s i => φ.f (deps s i)) := by
-  sorry
+  simp [SRule.inst, Rule.rename, STerm.inst_rename, DRef.inst_rename]
 
 /-- Proof idea: cases on `kd`; for `.quotient q`, `φ.fixed` fixes `` `Quot `` and `` `Eq `` since
 both belong to `fixedNames`. -/
 theorem SKind.inst_rename (φ : Renaming) (own : Nat → Name) (deps : Nat → Nat → Name) (kd : SKind) :
     (kd.inst own deps).rename φ = kd.inst (φ.f ∘ own) (fun s i => φ.f (deps s i)) := by
-  sorry
+  cases kd with
+  | quotient q =>
+    simp only [SKind.inst, Kind.rename]
+    rw [φ.fixed _ (by simp [fixedNames]), φ.fixed _ (by simp [fixedNames])]
+  | _ =>
+    simp [SKind.inst, Kind.rename, STerm.inst_rename, SRule.inst_rename, DRef.inst_rename,
+      List.map_map, Function.comp_def]
 
 theorem SRow.inst_rename (φ : Renaming) (own : Nat → Name) (deps : Nat → Nat → Name)
     (idx : Nat) (r : SRow) :
     (r.inst own deps idx).rename φ = r.inst (φ.f ∘ own) (fun s i => φ.f (deps s i)) idx := by
-  sorry
+  simp [SRow.inst, Row.rename, STerm.inst_rename, SKind.inst_rename]
 
 /-- Renaming an instantiated section is instantiating it with the renamed own/dep maps.
 Proof idea: `List.map_map` + `SRow.inst_rename`. -/
 theorem ASection.inst_rename (φ : Renaming) (own : Nat → Name) (deps : Nat → Nat → Name)
     (σ : ASection) :
     (σ.inst own deps).map (·.rename φ) = σ.inst (φ.f ∘ own) (fun s i => φ.f (deps s i)) := by
-  sorry
+  simp [ASection.inst, List.map_map, Function.comp_def, SRow.inst_rename]
+
+private theorem DRef.inst_congr_aux {own₁ own₂ : Nat → Name} {deps₁ deps₂ : Nat → Nat → Name}
+    {L : List DRef}
+    (hown : ∀ i, DRef.self i ∈ L → own₁ i = own₂ i)
+    (hdep : ∀ s i, DRef.dep s i ∈ L → deps₁ s i = deps₂ s i)
+    {r : DRef} (hr : r ∈ L) : r.inst own₁ deps₁ = r.inst own₂ deps₂ := by
+  cases r with
+  | self i => exact hown i hr
+  | dep s i => exact hdep s i hr
+
+private theorem STerm.inst_congr_aux {own₁ own₂ : Nat → Name} {deps₁ deps₂ : Nat → Nat → Name}
+    {L : List DRef}
+    (hown : ∀ i, DRef.self i ∈ L → own₁ i = own₂ i)
+    (hdep : ∀ s i, DRef.dep s i ∈ L → deps₁ s i = deps₂ s i) :
+    ∀ t : STerm, (∀ r ∈ t.refs, r ∈ L) → t.inst own₁ deps₁ = t.inst own₂ deps₂
+  | .bound _, _ | .sort _, _ | .natLit _, _ | .strLit _, _ => rfl
+  | .const r us, h => by
+      simp only [STerm.inst]
+      rw [DRef.inst_congr_aux hown hdep (h r (by simp [STerm.refs]))]
+  | .app f a, h => by
+      simp only [STerm.inst]
+      rw [STerm.inst_congr_aux hown hdep f (fun r hr => h r (by simp [STerm.refs, hr])),
+        STerm.inst_congr_aux hown hdep a (fun r hr => h r (by simp [STerm.refs, hr]))]
+  | .lam d b, h => by
+      simp only [STerm.inst]
+      rw [STerm.inst_congr_aux hown hdep d (fun r hr => h r (by simp [STerm.refs, hr])),
+        STerm.inst_congr_aux hown hdep b (fun r hr => h r (by simp [STerm.refs, hr]))]
+  | .pi d b, h => by
+      simp only [STerm.inst]
+      rw [STerm.inst_congr_aux hown hdep d (fun r hr => h r (by simp [STerm.refs, hr])),
+        STerm.inst_congr_aux hown hdep b (fun r hr => h r (by simp [STerm.refs, hr]))]
+  | .letE t v b, h => by
+      simp only [STerm.inst]
+      rw [STerm.inst_congr_aux hown hdep t (fun r hr => h r (by simp [STerm.refs, hr])),
+        STerm.inst_congr_aux hown hdep v (fun r hr => h r (by simp [STerm.refs, hr])),
+        STerm.inst_congr_aux hown hdep b (fun r hr => h r (by simp [STerm.refs, hr]))]
+  | .proj o idx s, h => by
+      simp only [STerm.inst]
+      rw [DRef.inst_congr_aux hown hdep (h o (by simp [STerm.refs])),
+        STerm.inst_congr_aux hown hdep s (fun r hr => h r (by simp [STerm.refs, hr]))]
+
+private theorem SKind.inst_congr_aux {own₁ own₂ : Nat → Name} {deps₁ deps₂ : Nat → Nat → Name}
+    {L : List DRef}
+    (hown : ∀ i, DRef.self i ∈ L → own₁ i = own₂ i)
+    (hdep : ∀ s i, DRef.dep s i ∈ L → deps₁ s i = deps₂ s i) :
+    ∀ kd : SKind, (∀ r ∈ kd.refs, r ∈ L) → kd.inst own₁ deps₁ = kd.inst own₂ deps₂
+  | .axiom, _ | .opaque, _ | .quotient _, _ => rfl
+  | .definition v hs, h => by
+      simp only [SKind.inst]
+      rw [STerm.inst_congr_aux hown hdep v (fun r hr => h r (by simpa [SKind.refs] using hr))]
+  | .former np ni ctors rec refl nst all res idx, h => by
+      simp only [SKind.inst]
+      rw [List.map_congr_left (fun r hr => DRef.inst_congr_aux hown hdep
+            (h r (by simp [SKind.refs, hr]))),
+        List.map_congr_left (l := all) (fun r hr => DRef.inst_congr_aux hown hdep
+            (h r (by simp [SKind.refs, hr])))]
+  | .ctor ind np nf, h => by
+      simp only [SKind.inst]
+      rw [DRef.inst_congr_aux hown hdep (h ind (by simp [SKind.refs]))]
+  | .recursor np ni nm nmin rules kf ind, h => by
+      simp only [SKind.inst]
+      rw [DRef.inst_congr_aux hown hdep (h ind (by simp [SKind.refs]))]
+      congr 1
+      refine List.map_congr_left fun rl hrl => ?_
+      simp only [SRule.inst]
+      rw [DRef.inst_congr_aux hown hdep (h rl.ctor (by
+            simp only [SKind.refs, List.mem_cons, List.mem_flatMap]
+            exact Or.inr ⟨rl, hrl, Or.inl rfl⟩)),
+        STerm.inst_congr_aux hown hdep rl.rhs (fun r hr => h r (by
+            simp only [SKind.refs, List.mem_cons, List.mem_flatMap]
+            exact Or.inr ⟨rl, hrl, Or.inr hr⟩))]
 
 /-- Proof idea: structural induction on `t` tracking membership in `t.refs`. -/
 theorem STerm.inst_congr {own₁ own₂ : Nat → Name} {deps₁ deps₂ : Nat → Nat → Name} {t : STerm}
     (hown : ∀ i, DRef.self i ∈ t.refs → own₁ i = own₂ i)
     (hdep : ∀ s i, DRef.dep s i ∈ t.refs → deps₁ s i = deps₂ s i) :
     t.inst own₁ deps₁ = t.inst own₂ deps₂ := by
-  sorry
+  exact STerm.inst_congr_aux hown hdep t fun _ hr => hr
 
 /-- Proof idea: cases on `kd`, using `STerm.inst_congr` and `List.map_congr_left`. -/
 theorem SKind.inst_congr {own₁ own₂ : Nat → Name} {deps₁ deps₂ : Nat → Nat → Name} {kd : SKind}
     (hown : ∀ i, DRef.self i ∈ kd.refs → own₁ i = own₂ i)
     (hdep : ∀ s i, DRef.dep s i ∈ kd.refs → deps₁ s i = deps₂ s i) :
     kd.inst own₁ deps₁ = kd.inst own₂ deps₂ := by
-  sorry
+  exact SKind.inst_congr_aux hown hdep kd fun _ hr => hr
 
 /-- Congruence of `ASection.inst`: depends only on `own` at `< σ.rowCount` and `deps` at
 referenced `(slot, row)` pairs.
@@ -406,20 +486,29 @@ theorem ASection.inst_congr {σ : ASection} {own₁ own₂ : Nat → Name}
     (hself : ∀ i, DRef.self i ∈ σ.refs → own₁ i = own₂ i)
     (hdep : ∀ s i, DRef.dep s i ∈ σ.refs → deps₁ s i = deps₂ s i) :
     σ.inst own₁ deps₁ = σ.inst own₂ deps₂ := by
-  sorry
+  unfold ASection.inst
+  refine List.map_congr_left fun i _ => ?_
+  have hmem : σ.flatRows[i.val] ∈ σ.flatRows := List.getElem_mem _
+  have hsub : ∀ r ∈ (σ.flatRows[i.val]).refs, r ∈ σ.refs := fun r hr =>
+    List.mem_flatMap.mpr ⟨_, hmem, hr⟩
+  simp only [SRow.inst]
+  rw [hown i.val i.isLt,
+    STerm.inst_congr_aux hself hdep _ (fun r hr => hsub r (List.mem_append_left _ hr)),
+    SKind.inst_congr_aux hself hdep _ (fun r hr => hsub r (List.mem_append_right _ hr))]
 
 theorem ASection.inst_length (σ : ASection) (own : Nat → Name) (deps : Nat → Nat → Name) :
     (σ.inst own deps).length = σ.rowCount := by
-  sorry
+  simp [ASection.inst]
 
 theorem ASection.inst_map_name (σ : ASection) (own : Nat → Name) (deps : Nat → Nat → Name) :
     (σ.inst own deps).map (·.name) = (List.finRange σ.rowCount).map fun i => own i.val := by
-  sorry
+  simp [ASection.inst, List.map_map, Function.comp_def, SRow.inst]
 
 theorem ASection.inst_getElem? (σ : ASection) (own : Nat → Name) (deps : Nat → Nat → Name)
     (i : Nat) (hi : i < σ.rowCount) :
     (σ.inst own deps)[i]? = some ((σ.flatRows[i]'hi).inst own deps i) := by
-  sorry
+  simp [ASection.inst, hi]
+  rfl
 
 /-! ### Dependency lookup, relocation laws, `RefsInstalled`, `SectionOf`, and `Realized` -/
 
