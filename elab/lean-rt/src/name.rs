@@ -32,23 +32,29 @@ pub fn num_node(p: Obj<Name>, i: Obj<Nat>) -> Obj<Name> {
 
 /// `Name.appendCore`.
 pub fn append(prefix: Ref<'_, Name>, suffix: Ref<'_, Name>) -> Obj<Name> {
+    if suffix.is_scalar() {
+        return prefix.to_owned();
+    }
     if prefix.is_scalar() {
         return suffix.to_owned();
     }
     match suffix.view() {
-        NameView::Anonymous => return prefix.to_owned(),
         NameView::Str(x) if x.pre().is_scalar() => return str_node(prefix.to_owned(), x.str().to_owned()),
         NameView::Num(x) if x.pre().is_scalar() => return num_node(prefix.to_owned(), x.i().to_owned()),
         _ => {}
     }
-    let mut components: smallvec::SmallVec<[NameView<'_>; 8]> = smallvec::SmallVec::new();
+    let mut components = smallvec::SmallVec::<[NameView<'_>; 8]>::new();
     let mut n = suffix;
     loop {
         match n.view() {
             NameView::Anonymous => break,
-            v @ (NameView::Str(_) | NameView::Num(_)) => {
+            v @ NameView::Str(x) => {
                 components.push(v);
-                n = match v { NameView::Str(x) => x.pre(), NameView::Num(x) => x.pre(), NameView::Anonymous => unreachable!() };
+                n = x.pre();
+            }
+            v @ NameView::Num(x) => {
+                components.push(v);
+                n = x.pre();
             }
         }
     }

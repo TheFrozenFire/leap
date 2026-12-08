@@ -1604,13 +1604,6 @@ fn inst_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, subst: &[Ref<'_, 
         }
         return terms::constructors::instantiate_native_expr(rt, native, 0, subst, rev);
     }
-    if let Some(mut values) = known_terms(rt, subst)?
-        && let Some(native) = handles::known_expr(&mut rt.host, e.erase())?
-    {
-        if !rev { values.reverse(); }
-        let r = rt.elab().m.st().instantiate_rev(native, &values);
-        return Ok(lean_expr(&mut rt.host, r));
-    }
     terms::instantiate(rt, e, 0, subst, rev)
 }
 /// `instantiateRange` and `instantiateRevRange`: `subst[begin..end]`, which must be within it.
@@ -1624,10 +1617,13 @@ fn inst_range<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, begin: Ref<'_,
 }
 /// `abstract`: free variables (or metavariables) `xs` to bound variables, `xs[n - 1]` the innermost.
 fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, xs: &[Ref<'_, lean::Expr>]) -> R<Obj<lean::Expr>> {
-    let mut all = vec![e];
-    all.extend_from_slice(xs);
-    if let Some(v) = known_terms(rt, &all)? {
-        let ids: Option<Vec<u32>> = v[1..]
+    if xs.is_empty() || (handles::expr_flags(rt, e.erase())? >> 40) & 3 == 0 {
+        return Ok(e.to_owned());
+    }
+    if let Some(native) = handles::expr_handle(&mut rt.host, e.erase())?
+        && let Some(v) = known_terms(rt, xs)?
+    {
+        let ids: Option<smallvec::SmallVec<[u32; 8]>> = v
             .iter()
             .map(|&x| match rt.elab().m.st_ref().get(x) {
                 E::FVar(i) => Some(i),
@@ -1635,11 +1631,11 @@ fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, xs: &[Ref<'_,
             })
             .collect();
         if let Some(ids) = ids {
-            let r = rt.elab().m.st().abstract_fvars(v[0], &ids);
+            let r = rt.elab().m.st().abstract_fvars(native, &ids);
             return Ok(lean_expr(&mut rt.host, r));
         }
     }
-    // Lean code's own variables, or metavariables abstracted (`abstractM`).
+    // Plain Lean objects, Lean code's own variables, or metavariables abstracted (`abstractM`).
     terms::abstract_(rt, e, xs)
 }
 /// `Expr.liftLooseBVars e s d`.
@@ -1650,7 +1646,7 @@ fn lift_loose_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, s: Ref<'_, 
     if s >= range { return Ok(e.to_owned()); }
     let d: u32 = u32::try_from(d).ok().filter(|&d| d <= MAX_BVAR_RANGE.saturating_sub(range))
         .ok_or_else(|| Trap("too many bound variables".into()))?;
-    match handles::known_expr(&mut rt.host, e.erase())? {
+    match handles::expr_handle(&mut rt.host, e.erase())? {
         Some(e) => {
             let r = rt.elab().m.st().lift_loose(e, s, d);
             Ok(lean_expr(&mut rt.host, r))
@@ -1663,7 +1659,7 @@ fn lower_loose_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, s: Ref<'_,
     let Some(s) = s.to_machine::<u32>() else { return Ok(e.to_owned()) };
     let Some(d) = d.to_machine::<u32>().filter(|&d| d != 0 && d <= s) else { return Ok(e.to_owned()) };
     if s >= handles::expr_range(rt, e.erase())? { return Ok(e.to_owned()); }
-    match handles::known_expr(&mut rt.host, e.erase())? {
+    match handles::expr_handle(&mut rt.host, e.erase())? {
         Some(e) => {
             let r = rt.elab().m.st().lower_loose(e, s, d);
             Ok(lean_expr(&mut rt.host, r))
@@ -1674,8 +1670,8 @@ fn lower_loose_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, s: Ref<'_,
 /// `Expr.hasLooseBVar e index`.
 pub(super) fn has_loose_bvar_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, index: Ref<'_, Nat>) -> R<bool> {
     let Some(i) = index.to_machine::<u32>() else { return Ok(false) };
-    if i >= handles::expr_range(rt, e.erase())? { return Ok(false); }
-    match handles::known_expr(&mut rt.host, e.erase())? {
+    if i >= handles::expr_range(rt, e.erase())? { return Ok(false) };
+    match handles::expr_handle(&mut rt.host, e.erase())? {
         Some(e) => Ok(rt.elab().m.st_ref().has_loose_bvar(e, i)),
         None => terms::has_loose_bvar(rt, e, i),
     }
@@ -1684,7 +1680,7 @@ pub(super) fn has_loose_bvar_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Exp
 /// `Expr.replaceImpl f e`: replace subterms where `f` gives a replacement, top-down.
 fn replace_of<C: Core>(rt: &mut Rt<H<C>>, f: Ref<'_>, e: Ref<'_, lean::Expr>) -> R<Obj<lean::Expr>> {
     // On store terms while the replacements are terms the engine knows; on Lean objects otherwise.
-    if let Some(x) = handles::known_expr(&mut rt.host, e.erase())? {
+    if let Some(x) = handles::expr_handle(&mut rt.host, e.erase())? {
         let mut memo = rustc_hash::FxHashMap::default();
         if let Some(r) = replace_go(rt, f, x, &mut memo)? {
             // Nothing replaced: the term itself, as Lean's `replace` gives it back (`update*` keeps what did not

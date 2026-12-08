@@ -30,6 +30,13 @@ Lean.SMap.find?._at_.Lean.ScopedEnvExtension.ScopedEntries.insert.spec_0
 Lean.SMap.find?._at_.Lean.ScopedEnvExtension.ScopedEntries.insert.spec_0._boxed
 Lean.SMap.find?._at_.Lean.ScopedEnvExtension.ScopedEntries.insert.spec_0._redArg
 Lean.SMap.find?._at_.Lean.ScopedEnvExtension.ScopedEntries.insert.spec_0._redArg._boxed
+Lean.SMap.insert._at_.Lean.ClassState.addEntry.spec_0._redArg
+Lean.SMap.insert._at_.Lean.Compiler.LCNF.Simp.ConstantFold.builtinFolders.spec_0._redArg
+Lean.SMap.insert._at_.Lean.Meta.Match.Extension.State.addEntry.spec_0._redArg
+Lean.SMap.insert._at_.Lean.Meta.addSimpCongrTheoremEntry.spec_0._redArg
+Lean.SMap.insert._at_.Lean.ScopedEnvExtension.ScopedEntries.insert.spec_1._redArg
+Lean.SMap.insert._at_.Lean.addAliasEntry.spec_1._redArg
+Lean.SMap.insert._at_._private.Lean.KeyedDeclsAttribute.0.Lean.KeyedDeclsAttribute.Table.insert.spec_1._redArg
 Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0
 List.beq._at_.Lean.Core.instantiateTypeLevelParams.spec_2
 List.elem._at_.Lean.Meta.Grind.ParentSet.insert.spec_0
