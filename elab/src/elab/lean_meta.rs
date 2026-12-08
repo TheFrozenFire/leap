@@ -30,6 +30,7 @@ mod instances;
 mod kernel_exception;
 mod layers;
 mod lazy_value;
+mod library_search;
 mod lend;
 use lend::Lend;
 mod lsp_server;
@@ -1576,6 +1577,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         rt.over_typed("leap.macro.resolveGlobalName", m_resolve_global_name::<C>());
         boundary::register(rt);
         discr_tree::register(rt);
+        library_search::register(rt);
         externs::register(rt);
         simp::register(rt);
         env::register(rt);
