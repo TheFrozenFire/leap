@@ -43,7 +43,7 @@ pub fn lake_hash(bytes: &[u8]) -> u64 {
 /// A verified part: its bytes, the address its header names (which its pointers are relative to), its root's address
 /// there, its objects' offsets (a bit per word) and the offsets of the pointers it holds, which relocation rewrites.
 struct Part {
-    words: Box<[u64]>,
+    words: Box<[std::sync::atomic::AtomicU64]>,
     len: usize,
     base: usize,
     root: usize,
@@ -231,8 +231,10 @@ fn verify(bytes: Vec<u8>, toolchain: &Toolchain, earlier: &[Part]) -> Result<Par
         && !earlier.iter().any(|e| root >= e.base && root < e.base + e.len && e.starts(root - e.base)) {
         return Err(format!("root {root:#x}: not an object of the image"));
     }
-    let mut words = vec![0u64; len / 8].into_boxed_slice();
-    for (w, b) in words.iter_mut().zip(bytes.chunks_exact(8)) { *w = u64::from_le_bytes(b.try_into().expect("8 bytes")); }
+    let words: Box<[std::sync::atomic::AtomicU64]> = bytes
+        .chunks_exact(8)
+        .map(|b| std::sync::atomic::AtomicU64::new(u64::from_le_bytes(b.try_into().expect("8 bytes"))))
+        .collect();
     Ok(Part { words, len, base, root, starts, pointers })
 }
 
@@ -240,7 +242,7 @@ fn verify(bytes: Vec<u8>, toolchain: &Toolchain, earlier: &[Part]) -> Result<Par
 fn relocate(part: &mut Part, earlier: &[Part]) {
     let (base, len, at) = (part.base, part.len, part.at());
     for &field in &part.pointers {
-        let w = &mut part.words[field as usize / 8];
+        let w = part.words[field as usize / 8].get_mut();
         let p = *w as usize;
         let moved = if p >= base && p < base + len {
             at + (p - base)
