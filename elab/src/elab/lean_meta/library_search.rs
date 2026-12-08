@@ -232,6 +232,11 @@ pub(super) struct LibrarySearchCache {
     eq_fallback: Vec<BucketEntry>,
     query_trees: FxHashMap<QueryKey, Obj<lean::LazyDiscrTree<Any>>>,
     imported_star_lemmas: Option<Obj<Array<DeclModEntry>>>,
+    /// Local star-lemma names already defined at the first `libSearchFindDecls`/`getStarLemmas`
+    /// call for this imported header. Matches stock Lean 4.35's `starLemmasExt` order: local star
+    /// lemmas present during initial import-tree setup precede imported star lemmas, while local
+    /// star lemmas declared afterward are appended after imported star lemmas.
+    initial_local_star: Option<FxHashSet<Name>>,
 }
 
 impl LibrarySearchCache {
@@ -257,6 +262,7 @@ impl LibrarySearchCache {
             eq_fallback: Vec::new(),
             query_trees: FxHashMap::default(),
             imported_star_lemmas: None,
+            initial_local_star: None,
         }
     }
 
@@ -1836,14 +1842,11 @@ fn sort_and_dedup_entries<C: Core>(rt: &mut Rt<H<C>>, entries: &mut Vec<BucketEn
     }
 }
 
-fn add_import_closure<C: Core>(rt: &Rt<H<C>>) -> R<Obj<Any>> {
+fn add_import_closure<C: Core>(rt: &mut Rt<H<C>>) -> R<Obj<Any>> {
     let fid = rt
         .find_str(ADD_IMPORT_NAME)
         .ok_or_else(|| Trap(format!("missing {ADD_IMPORT_NAME}")))?;
-    let arity = rt
-        .arity(fid)
-        .ok_or_else(|| Trap(format!("missing arity for {ADD_IMPORT_NAME}")))?;
-    Ok(Obj::closure(fid, arity as u16))
+    super::closure(rt, fid)
 }
 
 fn key_to_query_subkey<C: Core>(rt: &Rt<H<C>>, k: Ref<'_, lean::LazyDiscrKey>) -> QuerySubKey {
@@ -2045,6 +2048,27 @@ fn build_local_tree<C: Core>(
     }
 }
 
+fn record_initial_local_star<C: Core>(rt: &mut Rt<H<C>>, local_dropped: Ref<'_, Array<DeclModEntry>>) {
+    if rt
+        .host
+        .exts
+        .library_search
+        .as_ref()
+        .is_some_and(|c| c.initial_local_star.is_some())
+    {
+        return;
+    }
+    let mut names = FxHashSet::default();
+    for i in 0..local_dropped.len() {
+        if let Some(entry) = local_dropped.get(i) {
+            names.insert(super::syntax::native_name_ref(&mut rt.host, entry.fst().erase()));
+        }
+    }
+    if let Some(cache) = &mut rt.host.exts.library_search {
+        cache.initial_local_star = Some(names);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Overrides
 // ---------------------------------------------------------------------------
@@ -2061,7 +2085,7 @@ lean_rt::prim! {
         let dropped_keys = calls::library_search_dropped_keys(rt)?;
 
         // 1. Local module search (exact match to stock's `createModuleTreeRef` + `findModuleMatches`).
-        let (_, local_tree) = match build_local_tree(rt, act.clone(), dropped_keys.borrow(), mctx, mstate, cctx, cstate)? {
+        let (local_dropped, local_tree) = match build_local_tree(rt, act.clone(), dropped_keys.borrow(), mctx, mstate, cctx, cstate)? {
             Ok(pair) => pair,
             Err(exc) => return Ok(Obj::<IoResult<Array<DeclModEntry>>>::error(exc)),
         };
@@ -2085,6 +2109,7 @@ lean_rt::prim! {
         let env = cstate.get(rt).env().to_owned();
         let header = calls::env_header(rt, env.borrow())?;
         ensure_stage1(rt, header.borrow())?;
+        record_initial_local_star(rt, local_dropped.borrow());
 
         // 3. Classify query `ty` under `withReducible` using Lean's exact `MatchClone.getKeyArgs`.
         let mctx_red = mctx_with_reducible(rt, mctx)?;
@@ -2246,6 +2271,7 @@ lean_rt::prim! {
         let env = cstate.get(rt).env().to_owned();
         let header = calls::env_header(rt, env.borrow())?;
         ensure_stage1(rt, header.borrow())?;
+        record_initial_local_star(rt, local_dropped.borrow());
 
         let imported_dropped = if let Some(cached) = rt
             .host
@@ -2287,13 +2313,30 @@ lean_rt::prim! {
 
         let local_len = local_dropped.borrow().len();
         let imp_len = imported_dropped.borrow().len();
-        let mut combined = Vec::with_capacity(local_len + imp_len);
+        let mut before_init = Vec::new();
+        let mut after_init = Vec::new();
         for i in 0..local_len {
-            combined.push(local_dropped.borrow().get(i).expect("local star").to_owned());
+            let entry = local_dropped.borrow().get(i).expect("local star").to_owned();
+            let n = super::syntax::native_name_ref(&mut rt.host, entry.borrow().fst().erase());
+            let in_init = rt
+                .host
+                .exts
+                .library_search
+                .as_ref()
+                .and_then(|c| c.initial_local_star.as_ref())
+                .is_some_and(|set| set.contains(&n));
+            if in_init {
+                before_init.push(entry);
+            } else {
+                after_init.push(entry);
+            }
         }
+        let mut combined = Vec::with_capacity(local_len + imp_len);
+        combined.extend(before_init);
         for i in 0..imp_len {
             combined.push(imported_dropped.borrow().get(i).expect("imported star").to_owned());
         }
+        combined.extend(after_init);
         let out = Obj::<Array<DeclModEntry>>::array_of(combined.into_iter());
         Ok(Obj::<IoResult<Array<DeclModEntry>>>::ok(out))
     }
@@ -2474,6 +2517,16 @@ mod tests {
             assert_eq!(stars.borrow().len(), 1);
             let entry = stars.borrow().get(0).unwrap();
             assert!(entry.fst().same(star_name.borrow()));
+
+            // Regression: `add_import_closure` must use the boxed consuming entry point (`._boxed`)
+            // so `addConstImportData`'s closure application does not leak `Core.Context`/`Meta.Context`/refs.
+            let act = add_import_closure(rt).expect("addImport closure");
+            let fn_id = act.borrow().closure().expect("closure").fun_id();
+            let fn_name = rt.name_of(fn_id);
+            assert!(
+                fn_name.ends_with("._boxed"),
+                "addImport closure must resolve to boxed wrapper, got {fn_name}"
+            );
         }).unwrap().join().unwrap();
     }
 

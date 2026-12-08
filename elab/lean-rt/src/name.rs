@@ -66,8 +66,7 @@ pub fn hash(n: Ref<'_, Name>) -> u64 {
 /// Lean's `Name.quickCmp`: hash first, then components from the last component to the prefix.
 #[inline(always)]
 pub fn name_quick_cmp(a: Ref<'_>, b: Ref<'_>) -> std::cmp::Ordering {
-    // SAFETY: the caller lends two names.
-    unsafe { quick_cmp(a.cast(), b.cast()) }
+    quick_cmp(a.downcast::<Name>().expect("a Lean.Name"), b.downcast::<Name>().expect("a Lean.Name"))
 }
 
 /// Lean's `Name.beq`.
@@ -84,7 +83,7 @@ fn eq_same_hash(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> bool {
     loop {
         let (pa, pb) = match (a.view(), b.view()) {
             (NameView::Str(x), NameView::Str(y)) => {
-                if x.str().bytes() != y.str().bytes() { return false; }
+                if !x.str().same(y.str()) && x.str().bytes() != y.str().bytes() { return false; }
                 (x.pre(), y.pre())
             }
             (NameView::Num(x), NameView::Num(y)) => {
@@ -121,7 +120,7 @@ pub fn quick_cmp(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> std::cmp::Orderi
             (NameView::Num(x), NameView::Num(y)) => (nat_cmp(x.i(), y.i()), x.pre(), y.pre()),
             (NameView::Num(_), NameView::Str(_)) => return Less,
             (NameView::Str(_), NameView::Num(_)) => return Greater,
-            (NameView::Str(x), NameView::Str(y)) => (x.str().bytes().cmp(y.str().bytes()), x.pre(), y.pre()),
+            (NameView::Str(x), NameView::Str(y)) => (if x.str().same(y.str()) { Equal } else { x.str().bytes().cmp(y.str().bytes()) }, x.pre(), y.pre()),
         };
         if cmp != Equal { return cmp; }
         (a, b) = (pa, pb);
@@ -138,7 +137,7 @@ pub fn cmp(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> std::cmp::Ordering {
         let (next, pa, pb) = match (a.view(), b.view()) {
             (NameView::Anonymous, _) => return Less,
             (_, NameView::Anonymous) => return Greater,
-            (NameView::Str(x), NameView::Str(y)) => (x.str().bytes().cmp(y.str().bytes()), x.pre(), y.pre()),
+            (NameView::Str(x), NameView::Str(y)) => (if x.str().same(y.str()) { Equal } else { x.str().bytes().cmp(y.str().bytes()) }, x.pre(), y.pre()),
             (NameView::Num(x), NameView::Num(y)) => (nat_cmp(x.i(), y.i()), x.pre(), y.pre()),
             (NameView::Num(_), NameView::Str(_)) => return Less,
             (NameView::Str(_), NameView::Num(_)) => return Greater,
@@ -313,16 +312,14 @@ pub fn anonymous() -> Ref<'static, Name> {
 /// `Name.str p s` in immutable-cache storage.
 pub fn cached_name_str(p: Ref<'static, Name>, s: &str) -> Ref<'static, Name> {
     let h = mix_hash(hash(p), string_hash(s.as_bytes()));
-    // SAFETY: a `Name.str` constructor in permanent immutable-cache storage.
-    unsafe { cached_ctor_u64(1, p.erase(), cached_string(s), h).cast() }
+    cached_ctor_u64(1, p.erase(), cached_string(s), h).downcast().expect("a cached Name.str")
 }
 
 /// `Name.num p k` in immutable-cache storage.
 pub fn cached_name_num(p: Ref<'static, Name>, k: usize) -> Ref<'static, Name> {
     let h = mix_hash(hash(p), k as u64);
     let num = if k <= usize::MAX >> 1 { Ref::scalar(k) } else { Obj::<Nat>::of_u64(k as u64).persist().erase() };
-    // SAFETY: a `Name.num` constructor in permanent immutable-cache storage.
-    unsafe { cached_ctor_u64(2, p.erase(), num, h).cast() }
+    cached_ctor_u64(2, p.erase(), num, h).downcast().expect("a cached Name.num")
 }
 
 #[cfg(test)]
