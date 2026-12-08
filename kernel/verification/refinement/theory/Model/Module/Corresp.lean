@@ -53,12 +53,32 @@ def extendPartialFn (pairs : List (Name × Name)) (n : Name) : Name :=
 theorem assocLookup_of_mem {pairs : List (Name × Name)} (hnd : (pairs.map Prod.fst).Nodup)
     {x y : Name} (hmem : (x, y) ∈ pairs) :
     assocLookup pairs x = some y := by
-  sorry
+  unfold assocLookup
+  cases hf : pairs.find? (·.1 == x) with
+  | none =>
+    exfalso
+    have := List.find?_eq_none.mp hf _ hmem
+    simp at this
+  | some p =>
+    have hp := List.mem_of_find?_eq_some hf
+    have hpx : p.1 = x := by
+      simpa using List.find?_some (p := fun p : Name × Name => p.1 == x) hf
+    have := List.inj_on_of_nodup_map hnd hp hmem hpx
+    subst this
+    rfl
 
 theorem assocLookup_eq_some_iff {pairs : List (Name × Name)} (hnd : (pairs.map Prod.fst).Nodup)
     {x y : Name} :
     assocLookup pairs x = some y ↔ (x, y) ∈ pairs := by
-  sorry
+  refine ⟨fun h => ?_, assocLookup_of_mem hnd⟩
+  unfold assocLookup at h
+  simp only [Option.map_eq_some_iff] at h
+  obtain ⟨p, hp, rfl⟩ := h
+  have hpx : p.1 = x := by
+    simpa using List.find?_some (p := fun p : Name × Name => p.1 == x) hp
+  have hmem := List.mem_of_find?_eq_some hp
+  rw [← hpx]
+  exact hmem
 
 /-- `dOnly` and `rOnly` have equal length because `dom` and `ran` are `Nodup` lists of equal length.
 Proof idea: both `|dom \ ran| + |dom ∩ ran| = |dom|` and `|ran \ dom| + |ran ∩ dom| = |ran|`, and
@@ -67,7 +87,126 @@ theorem filter_diff_length_eq {dom ran : List Name}
     (hd : dom.Nodup) (hr : ran.Nodup) (hlen : dom.length = ran.length) :
     (dom.filter fun x => !ran.contains x).length =
       (ran.filter fun y => !dom.contains y).length := by
-  sorry
+  classical
+  have e1 : (dom.filter fun x => !ran.contains x).length = (dom.toFinset \ ran.toFinset).card := by
+    rw [← List.toFinset_card_of_nodup (hd.filter _)]
+    congr 1
+    ext x
+    simp [List.mem_filter]
+  have e2 : (ran.filter fun y => !dom.contains y).length = (ran.toFinset \ dom.toFinset).card := by
+    rw [← List.toFinset_card_of_nodup (hr.filter _)]
+    congr 1
+    ext x
+    simp [List.mem_filter]
+  have h1 := Finset.card_sdiff_add_card_inter dom.toFinset ran.toFinset
+  have h2 := Finset.card_sdiff_add_card_inter ran.toFinset dom.toFinset
+  rw [Finset.inter_comm] at h2
+  rw [List.toFinset_card_of_nodup hd] at h1
+  rw [List.toFinset_card_of_nodup hr] at h2
+  rw [e1, e2]
+  omega
+
+/-! ### Proof helpers for `extendPartialFn` -/
+
+/-- Non-fixed domain names of `pairs`. -/
+def pbDom (pairs : List (Name × Name)) : List Name :=
+  (pairs.map Prod.fst).filter (fun x => !fixedNames.contains x)
+
+/-- Non-fixed range names of `pairs`. -/
+def pbRan (pairs : List (Name × Name)) : List Name :=
+  (pairs.map Prod.snd).filter (fun y => !fixedNames.contains y)
+
+def pbDOnly (pairs : List (Name × Name)) : List Name :=
+  (pbDom pairs).filter (fun x => !(pbRan pairs).contains x)
+
+def pbROnly (pairs : List (Name × Name)) : List Name :=
+  (pbRan pairs).filter (fun y => !(pbDom pairs).contains y)
+
+theorem extendPartialFn_eq (pairs : List (Name × Name)) (n : Name) :
+    extendPartialFn pairs n =
+      match assocLookup pairs n with
+      | some y => y
+      | none =>
+        match assocLookup ((pbROnly pairs).zip (pbDOnly pairs)) n with
+        | some y => y
+        | none => n := rfl
+
+theorem assocLookup_eq_none_iff {pairs : List (Name × Name)} {x : Name} :
+    assocLookup pairs x = none ↔ x ∉ pairs.map Prod.fst := by
+  unfold assocLookup
+  rw [Option.map_eq_none_iff, List.find?_eq_none]
+  simp only [beq_iff_eq, List.mem_map]
+  constructor
+  · rintro h ⟨p, hp, rfl⟩
+    exact h p hp rfl
+  · intro h p hp hpx
+    exact h ⟨p, hp, hpx⟩
+
+theorem PartialBij.fixed_iff {pairs : List (Name × Name)} (hp : PartialBij pairs)
+    {p : Name × Name} (hmem : p ∈ pairs) : p.1 ∈ fixedNames ↔ p.2 ∈ fixedNames := by
+  constructor
+  · intro h
+    rw [hp.fixesFixed p hmem h]
+    exact h
+  · intro h
+    by_contra hn
+    exact hp.avoidsFixed p hmem hn h
+
+theorem PartialBij.dom_ran_length {pairs : List (Name × Name)} (hp : PartialBij pairs) :
+    (pbDom pairs).length = (pbRan pairs).length := by
+  unfold pbDom pbRan
+  rw [List.filter_map, List.filter_map, List.length_map, List.length_map]
+  congr 1
+  refine List.filter_congr fun p hmem => ?_
+  simp only [Function.comp_apply]
+  have := hp.fixed_iff hmem
+  by_cases h1 : p.1 ∈ fixedNames
+  · simp [List.contains_iff_mem, h1, this.mp h1]
+  · have h2 : p.2 ∉ fixedNames := fun h => h1 (this.mpr h)
+    simp [List.contains_iff_mem, h1, h2]
+
+theorem PartialBij.only_length {pairs : List (Name × Name)} (hp : PartialBij pairs) :
+    (pbROnly pairs).length = (pbDOnly pairs).length :=
+  (filter_diff_length_eq (hp.domNodup.filter _) (hp.ranNodup.filter _) hp.dom_ran_length).symm
+
+theorem pbROnly_nodup {pairs : List (Name × Name)} (hp : PartialBij pairs) :
+    (pbROnly pairs).Nodup := (hp.ranNodup.filter _).filter _
+
+theorem pbDOnly_nodup {pairs : List (Name × Name)} (hp : PartialBij pairs) :
+    (pbDOnly pairs).Nodup := (hp.domNodup.filter _).filter _
+
+theorem mem_pbDOnly {pairs : List (Name × Name)} {x : Name} :
+    x ∈ pbDOnly pairs ↔ x ∈ pairs.map Prod.fst ∧ x ∉ fixedNames ∧ x ∉ pbRan pairs := by
+  simp [pbDOnly, pbDom, List.mem_filter, List.contains_iff_mem]
+  tauto
+
+theorem mem_pbROnly {pairs : List (Name × Name)} {y : Name} :
+    y ∈ pbROnly pairs ↔ y ∈ pairs.map Prod.snd ∧ y ∉ fixedNames ∧ y ∉ pbDom pairs := by
+  simp [pbROnly, pbRan, List.mem_filter, List.contains_iff_mem]
+  tauto
+
+theorem mem_pbRan {pairs : List (Name × Name)} {y : Name} :
+    y ∈ pbRan pairs ↔ y ∈ pairs.map Prod.snd ∧ y ∉ fixedNames := by
+  simp [pbRan, List.mem_filter, List.contains_iff_mem]
+
+theorem mem_pbDom {pairs : List (Name × Name)} {x : Name} :
+    x ∈ pbDom pairs ↔ x ∈ pairs.map Prod.fst ∧ x ∉ fixedNames := by
+  simp [pbDom, List.mem_filter, List.contains_iff_mem]
+
+/-- Lookup in the complementary zip lands in `pbDOnly` from `pbROnly`. -/
+theorem zipLookup_some {pairs : List (Name × Name)} (hp : PartialBij pairs) {n y : Name}
+    (h : assocLookup ((pbROnly pairs).zip (pbDOnly pairs)) n = some y) :
+    (n, y) ∈ (pbROnly pairs).zip (pbDOnly pairs) ∧ n ∈ pbROnly pairs ∧ y ∈ pbDOnly pairs := by
+  have hnd : (((pbROnly pairs).zip (pbDOnly pairs)).map Prod.fst).Nodup := by
+    rw [List.map_fst_zip (by rw [hp.only_length])]
+    exact pbROnly_nodup hp
+  have hmem := (assocLookup_eq_some_iff hnd).mp h
+  exact ⟨hmem, List.of_mem_zip hmem⟩
+
+theorem zipLookup_none {pairs : List (Name × Name)} (hp : PartialBij pairs) {n : Name}
+    (h : assocLookup ((pbROnly pairs).zip (pbDOnly pairs)) n = none) : n ∉ pbROnly pairs := by
+  rw [assocLookup_eq_none_iff, List.map_fst_zip (by rw [hp.only_length])] at h
+  exact h
 
 /-- `extendPartialFn pairs` is injective whenever `PartialBij pairs`.
 Proof idea: case split on the three branches (`assocLookup pairs`, `assocLookup (rOnly.zip dOnly)`,
@@ -76,14 +215,113 @@ and identity). Their images are `ran ∪ (dom ∩ fixed)`, `dOnly = dom \ ran`, 
 `dOnly.Nodup` on the second via `filter_diff_length_eq`, identity on the third). -/
 theorem extendPartialFn_inj {pairs : List (Name × Name)} (hp : PartialBij pairs) :
     Function.Injective (extendPartialFn pairs) := by
-  sorry
+  intro a b hab
+  rw [extendPartialFn_eq, extendPartialFn_eq] at hab
+  have hsndInj : ∀ {a b y : Name}, (a, y) ∈ pairs → (b, y) ∈ pairs → a = b := by
+    intro a b y ha hb
+    have := List.inj_on_of_nodup_map hp.ranNodup ha hb rfl
+    simp only [Prod.mk.injEq] at this
+    exact this.1
+  have hzsnd : (((pbROnly pairs).zip (pbDOnly pairs)).map Prod.snd).Nodup := by
+    rw [List.map_snd_zip (by rw [hp.only_length])]
+    exact pbDOnly_nodup hp
+  -- image of the first branch is not in `pbDOnly`
+  have h12 : ∀ {a y : Name}, (a, y) ∈ pairs → y ∉ pbDOnly pairs := by
+    intro a y ha hy
+    obtain ⟨_, hyf, hyR⟩ := mem_pbDOnly.mp hy
+    exact hyR (mem_pbRan.mpr ⟨List.mem_map_of_mem (f := Prod.snd) ha, hyf⟩)
+  -- image of the first branch is not a fixed point outside the domain and `pbROnly`
+  have h13 : ∀ {a b : Name}, (a, b) ∈ pairs → b ∉ pairs.map Prod.fst → b ∉ pbROnly pairs →
+      False := by
+    intro a b hab hbD hbR
+    by_cases hbf : b ∈ fixedNames
+    · have haf : a ∈ fixedNames := (hp.fixed_iff hab).mpr hbf
+      have := hp.fixesFixed _ hab haf
+      simp only at this
+      subst this
+      exact hbD (List.mem_map_of_mem (f := Prod.fst) hab)
+    · exact hbR (mem_pbROnly.mpr ⟨List.mem_map_of_mem (f := Prod.snd) hab, hbf,
+        fun h => hbD (mem_pbDom.mp h).1⟩)
+  -- image of the second branch is in the domain
+  have h23 : ∀ {y : Name}, y ∈ pbDOnly pairs → y ∈ pairs.map Prod.fst :=
+    fun hy => (mem_pbDOnly.mp hy).1
+  cases ha : assocLookup pairs a with
+  | some ya =>
+    have hamem := (assocLookup_eq_some_iff hp.domNodup).mp ha
+    cases hb : assocLookup pairs b with
+    | some yb =>
+      have hbmem := (assocLookup_eq_some_iff hp.domNodup).mp hb
+      simp only [ha, hb] at hab
+      subst hab
+      exact hsndInj hamem hbmem
+    | none =>
+      have hbD := assocLookup_eq_none_iff.mp hb
+      cases hzb : assocLookup ((pbROnly pairs).zip (pbDOnly pairs)) b with
+      | some yb =>
+        simp only [ha, hb, hzb] at hab
+        subst hab
+        exact absurd (zipLookup_some hp hzb).2.2 (h12 hamem)
+      | none =>
+        simp only [ha, hb, hzb] at hab
+        subst hab
+        exact (h13 hamem hbD (zipLookup_none hp hzb)).elim
+  | none =>
+    have haD := assocLookup_eq_none_iff.mp ha
+    cases hb : assocLookup pairs b with
+    | some yb =>
+      have hbmem := (assocLookup_eq_some_iff hp.domNodup).mp hb
+      cases hza : assocLookup ((pbROnly pairs).zip (pbDOnly pairs)) a with
+      | some ya =>
+        simp only [ha, hb, hza] at hab
+        subst hab
+        exact absurd (zipLookup_some hp hza).2.2 (h12 hbmem)
+      | none =>
+        simp only [ha, hb, hza] at hab
+        subst hab
+        exact (h13 hbmem haD (zipLookup_none hp hza)).elim
+    | none =>
+      have hbD := assocLookup_eq_none_iff.mp hb
+      cases hza : assocLookup ((pbROnly pairs).zip (pbDOnly pairs)) a with
+      | some ya =>
+        have hza' := zipLookup_some hp hza
+        cases hzb : assocLookup ((pbROnly pairs).zip (pbDOnly pairs)) b with
+        | some yb =>
+          have hzb' := zipLookup_some hp hzb
+          simp only [ha, hb, hza, hzb] at hab
+          subst hab
+          have := List.inj_on_of_nodup_map hzsnd hza'.1 hzb'.1 rfl
+          simp only [Prod.mk.injEq] at this
+          exact this.1
+        | none =>
+          simp only [ha, hb, hza, hzb] at hab
+          subst hab
+          exact absurd (h23 hza'.2.2) hbD
+      | none =>
+        cases hzb : assocLookup ((pbROnly pairs).zip (pbDOnly pairs)) b with
+        | some yb =>
+          have hzb' := zipLookup_some hp hzb
+          simp only [ha, hb, hza, hzb] at hab
+          subst hab
+          exact absurd (h23 hzb'.2.2) haD
+        | none =>
+          simp only [ha, hb, hza, hzb] at hab
+          exact hab
 
 /-- `extendPartialFn pairs` fixes every `n ∈ fixedNames`.
 Proof idea: if `assocLookup pairs n = some y`, `hp.fixesFixed` gives `y = n`; otherwise `n ∉ rOnly`
 because `ran` excludes `fixedNames`, so `extendPartialFn` returns `n`. -/
 theorem extendPartialFn_fixed {pairs : List (Name × Name)} (hp : PartialBij pairs) :
     ∀ n ∈ fixedNames, extendPartialFn pairs n = n := by
-  sorry
+  intro n hn
+  rw [extendPartialFn_eq]
+  cases ha : assocLookup pairs n with
+  | some y =>
+    have hmem := (assocLookup_eq_some_iff hp.domNodup).mp ha
+    exact hp.fixesFixed _ hmem hn
+  | none =>
+    cases hz : assocLookup ((pbROnly pairs).zip (pbDOnly pairs)) n with
+    | some y => exact absurd hn (mem_pbROnly.mp (zipLookup_some hp hz).2.1).2.1
+    | none => rfl
 
 /-- **Lemma D′ (`renaming_of_partial`, §4.2).** Every finite partial bijection `pairs` preserving
 `fixedNames` extends to a total injective `φ : Renaming`, and satisfies `RecStable φ rs` whenever
@@ -97,7 +335,15 @@ theorem renaming_of_partial {pairs : List (Name × Name)} (hp : PartialBij pairs
       ∀ base s, r.name = .str base s →
         ∃ r' base', (r.name, r') ∈ pairs ∧ (base, base') ∈ pairs ∧ r' = .str base' s) :
     ∃ φ : Renaming, (∀ p ∈ pairs, φ.f p.1 = p.2) ∧ RecStable φ rs := by
-  sorry
+  refine ⟨⟨extendPartialFn pairs, extendPartialFn_inj hp, extendPartialFn_fixed hp⟩, ?_, ?_⟩
+  · intro p hpm
+    show extendPartialFn pairs p.1 = p.2
+    rw [extendPartialFn_eq, assocLookup_of_mem hp.domNodup hpm]
+  · intro r hr hrec' base s hn
+    obtain ⟨r', base', hr', hbase, rfl⟩ := hrec r hr hrec' base s hn
+    show extendPartialFn pairs r.name = .str (extendPartialFn pairs base) s
+    rw [extendPartialFn_eq, assocLookup_of_mem hp.domNodup hr', extendPartialFn_eq,
+      assocLookup_of_mem hp.domNodup hbase]
 
 /-! ### Certified installed-artifact registry and Lemma D (`deps_correspond`) -/
 
