@@ -2268,29 +2268,27 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
             (*o).rc = -count;
             return;
         }
-    }
-    if max != 0 && ranges.is_none() {
-        ranges = Some(IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-    }
-    let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::smallvec![o];
-    let mut seen_tasks = rustc_hash::FxHashSet::default();
-    let mut first = true;
-    while let Some(o) = todo.pop() {
-        if is_scalar(o) || o.is_null() {
-            continue;
+        if max != 0 && ranges.is_none() {
+            ranges = Some(IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
         }
-        if first {
-            first = false;
-        } else if let Some(ranges) = ranges.as_deref() {
-            let addr = o as usize;
-            if addr < span_lo || addr >= span_hi {
-                (span_lo, span_hi, span_imm) = range_span(ranges, min, max, addr);
-            }
-            if span_imm {
+        let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::smallvec![o];
+        let mut seen_tasks = rustc_hash::FxHashSet::default();
+        let mut first = true;
+        while let Some(o) = todo.pop() {
+            if is_scalar(o) || o.is_null() {
                 continue;
             }
-        }
-        unsafe {
+            if first {
+                first = false;
+            } else if let Some(ranges) = ranges.as_deref() {
+                let addr = o as usize;
+                if addr < span_lo || addr >= span_hi {
+                    (span_lo, span_hi, span_imm) = range_span(ranges, min, max, addr);
+                }
+                if span_imm {
+                    continue;
+                }
+            }
             let count = ref_count(o);
             if count <= 0 {
                 if observe_tasks {
@@ -2363,31 +2361,29 @@ pub fn mark_persistent(o: O) {
             (*o).rc = 0;
             return;
         }
-    }
-    if max != 0 && ranges.is_none() {
-        ranges = Some(IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-    }
-    let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::smallvec![o];
-    let mut seen_tasks = rustc_hash::FxHashSet::default();
-    let mut seen_promises = rustc_hash::FxHashSet::default();
-    let mut first = true;
-    while let Some(o) = todo.pop() {
-        // A thunk not forced yet holds a null value.
-        if is_scalar(o) || o.is_null() {
-            continue;
+        if max != 0 && ranges.is_none() {
+            ranges = Some(IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
         }
-        if first {
-            first = false;
-        } else if let Some(ranges) = ranges.as_deref() {
-            let addr = o as usize;
-            if addr < span_lo || addr >= span_hi {
-                (span_lo, span_hi, span_imm) = range_span(ranges, min, max, addr);
-            }
-            if span_imm {
+        let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::smallvec![o];
+        let mut seen_tasks = rustc_hash::FxHashSet::default();
+        let mut seen_promises = rustc_hash::FxHashSet::default();
+        let mut first = true;
+        while let Some(o) = todo.pop() {
+            // A thunk not forced yet holds a null value.
+            if is_scalar(o) || o.is_null() {
                 continue;
             }
-        }
-        unsafe {
+            if first {
+                first = false;
+            } else if let Some(ranges) = ranges.as_deref() {
+                let addr = o as usize;
+                if addr < span_lo || addr >= span_hi {
+                    (span_lo, span_hi, span_imm) = range_span(ranges, min, max, addr);
+                }
+                if span_imm {
+                    continue;
+                }
+            }
             let count = ref_count(o);
             if count == 0 {
                 continue;
@@ -2472,18 +2468,17 @@ unsafe fn byte_size(o: O) -> usize {
 }
 
 /// Drain objects whose final reference has been released, including work added by finalizers.
-#[inline(always)]
-unsafe fn release_ctor_children(o: O, mut push: impl FnMut(O)) {
-    unsafe {
-        for i in 0..ctor_num_objs(o) {
-            let c = ctor_get(o, i);
-            check_live(c, "release of a field");
-            watch(c, "release as a field");
-            if !is_scalar(c) && !c.is_null() && release_ref(c) {
-                push(c);
+macro_rules! release_ctor_fields {
+    ($o:expr, |$c:ident| $body:expr) => {{
+        for i in 0..ctor_num_objs($o) {
+            let $c = ctor_get($o, i);
+            check_live($c, "release of a field");
+            watch($c, "release as a field");
+            if !is_scalar($c) && !$c.is_null() && release_ref($c) {
+                $body
             }
         }
-    }
+    }};
 }
 
 unsafe fn destroy(mut o: O) {
@@ -2503,7 +2498,7 @@ unsafe fn destroy(mut o: O) {
             let size = (*o).cs_sz as usize;
             if (*o).tag <= MAX_CTOR_TAG && size <= SMALL {
                 let mut next: O = std::ptr::null_mut();
-                release_ctor_children(o, |c| {
+                release_ctor_fields!(o, |c| {
                     if next.is_null() { next = c; } else { spill.push(c); }
                 });
                 raw_free(o, size);
@@ -2532,7 +2527,7 @@ unsafe fn destroy(mut o: O) {
             let sz = (*o).cs_sz as usize;
             if (*o).tag <= MAX_CTOR_TAG && sz <= SMALL {
                 let mut next: O = std::ptr::null_mut();
-                release_ctor_children(o, |c| {
+                release_ctor_fields!(o, |c| {
                     if next.is_null() { next = c; } else { (*releases).pending.push(c); }
                 });
                 raw_free(o, sz);
@@ -2566,7 +2561,7 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
     unsafe {
         let t = (*o).tag;
         if t <= MAX_CTOR_TAG {
-            release_ctor_children(o, |c| todo.push(c));
+            release_ctor_fields!(o, |c| todo.push(c));
         } else {
             match t {
                 ARRAY => {
