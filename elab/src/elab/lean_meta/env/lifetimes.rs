@@ -294,11 +294,11 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
 pub(in crate::elab::lean_meta) fn plan_build_warm_layers<C: Core>(
     rt: &mut Rt<H<C>>, e: &crate::elab::Elab<crate::meta::Meta>, targets: &[u32],
 ) {
-    const MAX_BUILD_LAYERS: usize = 4;
+    const MAX_BUILD_LAYERS: usize = 8;
     if targets.len() < 32 {
         return;
     }
-    let min_readers = (targets.len() / 48).clamp(20, 48);
+    let min_readers = (targets.len() / 64).clamp(16, 40);
     let names = &e.m.st.names;
     let images: FxHashMap<_, _> = module_indices(rt).iter().filter_map(|(text, &image)| {
         let mut native = Name::ANON;
@@ -347,19 +347,62 @@ pub(in crate::elab::lean_meta) fn plan_build_warm_layers<C: Core>(
         }
         target_nodes.push((names.display(tname), cur));
     }
-    let mut candidates: Vec<(usize, usize)> = Vec::new();
-    for (id, node) in nodes.iter().enumerate().skip(1) {
-        if !node.is_entry || node.count < min_readers { continue; }
-        if node.children.values().any(|&c| nodes[c].count >= min_readers) { continue; }
-        candidates.push((node.count * node.entries_depth, id));
+    // Greedily pick up to `MAX_BUILD_LAYERS` entry-module checkpoints maximizing incremental saved fold steps
+    // across all targets, covering both shared trunks and deep subtrees.
+    let mut best_depth: Vec<usize> = vec![0; target_nodes.len()];
+    let mut picked: Vec<usize> = Vec::with_capacity(MAX_BUILD_LAYERS);
+    let mut is_picked: Vec<bool> = vec![false; nodes.len()];
+    let mut gain: Vec<usize> = vec![0; nodes.len()];
+    for _ in 0..MAX_BUILD_LAYERS {
+        gain.fill(0);
+        for (ti, &(_, mut cur)) in target_nodes.iter().enumerate() {
+            let cov = best_depth[ti];
+            while cur != 0 {
+                let d = nodes[cur].entries_depth;
+                if d <= cov {
+                    break;
+                }
+                if nodes[cur].is_entry {
+                    gain[cur] += d - cov;
+                }
+                cur = nodes[cur].parent;
+            }
+        }
+        let mut best_id = 0usize;
+        let mut best_gain = 0usize;
+        for (id, node) in nodes.iter().enumerate().skip(1) {
+            if !node.is_entry || is_picked[id] || node.count < min_readers {
+                continue;
+            }
+            if gain[id] > best_gain {
+                best_gain = gain[id];
+                best_id = id;
+            }
+        }
+        if best_id == 0 {
+            break;
+        }
+        is_picked[best_id] = true;
+        picked.push(best_id);
+        let picked_depth = nodes[best_id].entries_depth;
+        for (ti, &(_, mut cur)) in target_nodes.iter().enumerate() {
+            if best_depth[ti] >= picked_depth {
+                continue;
+            }
+            while cur != 0 && nodes[cur].entries_depth >= picked_depth {
+                if cur == best_id {
+                    best_depth[ti] = picked_depth;
+                    break;
+                }
+                cur = nodes[cur].parent;
+            }
+        }
     }
-    candidates.sort_unstable_by(|a, b| b.0.cmp(&a.0));
-    candidates.truncate(MAX_BUILD_LAYERS);
-    if candidates.is_empty() {
+    if picked.is_empty() {
         return;
     }
     let mut chosen: FxHashMap<usize, usize> = FxHashMap::default();
-    for (_, id) in candidates {
+    for id in picked {
         let mut path = Vec::new();
         let mut cur = id;
         while cur != 0 {
