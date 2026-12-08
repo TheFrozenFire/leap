@@ -7438,7 +7438,9 @@ fn find_ir_decl_in_module<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, n: Ref<'_>) 
         let d = decls.array_get(k);
         let decl_name = NameRef::from_any(d.field(0));
         if decl_name == target {
-            rt.host.exts.build_ir_cache.entry_ref(&decl_name).or_insert(d);
+            if !rt.host.exts.build_ir_cache.contains_key(&decl_name) {
+                rt.host.exts.build_ir_cache.insert(NameKey::of(decl_name.0), d);
+            }
             return Some(d);
         }
     }

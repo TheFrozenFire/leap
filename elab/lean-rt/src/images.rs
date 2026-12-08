@@ -145,7 +145,10 @@ impl Images {
         for k in 0..entries.array_size() {
             let pair = entries.array_get(k);
             let name = pair.field(0).downcast::<crate::views::Name>().expect("extension name");
-            let text = names.entry_ref(&NameRef(name)).or_insert_with(|| Arc::from(crate::name::to_string(name)));
+            let text = match names.get(&NameRef(name)) {
+                Some(text) => text,
+                None => names.entry(NameKey::of(name)).or_insert_with(|| Arc::from(crate::name::to_string(name))),
+            };
             let rows = directory.entry(Arc::clone(text)).or_default();
             if rows.last().is_none_or(|r| r.0 != module) {
                 rows.push((module, [None; 2]));

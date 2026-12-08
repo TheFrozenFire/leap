@@ -1297,7 +1297,10 @@ fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> NameMap
             };
             let f = rt.fun_id_of(a.decl_name());
             let x = exported.contains(&key(a));
-            t.entry_ref(&NameRef(a.key())).or_default().push((f, ns, i, x));
+            match t.get_mut(&NameRef(a.key())) {
+                Some(es) => es.push((f, ns, i, x)),
+                None => { t.insert(NameKey::of(a.key()), vec![(f, ns, i, x)]); }
+            }
         }
     }
     t
