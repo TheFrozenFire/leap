@@ -174,6 +174,30 @@ pub(in super::super) fn expr_eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders:
     if a.same(b) {
         return Ok(true);
     }
+    let (ae, be) = (a.erase(), b.erase());
+    if !ae.is_external() && !be.is_external() {
+        if ae.obj_tag() != be.obj_tag()
+            || ae.scalar_field::<u64>(ae.num_objs(), 0) as u32 != be.scalar_field::<u64>(be.num_objs(), 0) as u32
+        {
+            return Ok(false);
+        }
+        return eq(rt, a, b, binders);
+    }
+    if let (Some((ka, _)), Some((kb, _))) = (ae.external_word(), be.external_word())
+        && ka & 0xff == super::super::handles::K_EXPR
+        && kb & 0xff == super::super::handles::K_EXPR
+    {
+        let (xa, xb) = (crate::expr::Expr((ka >> 32) as u32), crate::expr::Expr((kb >> 32) as u32));
+        if xa == xb {
+            return Ok(true);
+        }
+        if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
+            return Ok(false);
+        }
+        if rt.host.hs.fvar_alts().is_empty() {
+            return Ok(rt.elab().m.st_ref().expr_equal(xa, xb, binders));
+        }
+    }
     // Lean rejects unequal cached hashes before traversing either expression.
     if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
         return Ok(false);
