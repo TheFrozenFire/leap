@@ -341,7 +341,7 @@ pub fn census_small_objects() -> (rustc_hash::FxHashMap<CensusShape, (usize, usi
                 let size = match free.get(&p) {
                     Some(&size) => { free_bytes += size; size }
                     None => {
-                        let r = Ref(p.cast(), std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+                        let r = Ref::from_word(p as u64);
                         let size = r.cell_size();
                         let shape = match r.object_kind() {
                             ObjKind::Ctor(t) => {
