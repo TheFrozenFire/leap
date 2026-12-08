@@ -904,6 +904,8 @@ pub struct Rt<H: Host> {
     pub(crate) background_tasks: Vec<crate::tasks::Completion<H>>,
     /// Native code, once loaded.
     pub(crate) native: Option<Box<crate::native::State>>,
+    /// Compiled native code for host-overridden functions and `_redArg` expansions, used by [`Rt::call_ir`].
+    pub(crate) fallback_native: FxHashMap<u32, crate::native::NativeFn>,
     /// Prepared code kept across runs ([`Rt::open_prepared`]).
     pub(crate) prepared: Option<Box<crate::prepared::Store>>,
     /// The value last taken from each converted cell (an escaped or shared one, `ST.Ref.take`), unowned, by the cell's
@@ -918,7 +920,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
+        Rt { registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), learning: None, directory_key: None }
     }
 
     /// Replace the temporary cold-load name hash map with a compact imported `FunctionIndex` and trim slack.
@@ -1308,6 +1310,7 @@ impl<H: Host> Rt<H> {
         f.head = None;
         f.code = None;
         let native = f.native.take().is_some();
+        self.fallback_native.remove(&id);
         self.entry[id as usize] = Entry::Slow;
         self.inline_bodies.remove(&id);
         self.primitive_builtins.borrow_mut().remove(&id);
@@ -1325,6 +1328,12 @@ impl<H: Host> Rt<H> {
         if params {
             self.entry[f as usize] = Entry::Native(n);
         }
+    }
+
+    /// Record compiled native code `n` for `f`'s original Lean IR when `f` is replaced by a host override
+    /// or `_redArg` expansion, so [`Rt::call_ir`] / [`Rt::fallback`] runs native code instead of interpreting.
+    pub(crate) fn set_fallback_native(&mut self, f: u32, n: crate::native::NativeFn) {
+        self.fallback_native.insert(f, n);
     }
 
     /// Call `f` from native code, as the interpreter's `invoke` calls a primitive whose entry is resolved.
@@ -1932,8 +1941,16 @@ impl<H: Host> Rt<H> {
         let metered = self.meter_switch(1);
         let outer = self.frames.is_empty();
         if outer && let Some(p) = &mut self.profile { p.reset(); }
-        let code = self.code(f);
-        let r = self.enter(f, code, args);
+        let r = if let Some(&n) = self.fallback_native.get(&f)
+            && !self.trace
+            && !self.check_ownership
+            && self.fns[f as usize].head.as_ref().is_some_and(|h| h.params.len() == args.len())
+        {
+            self.call_native(n, args)
+        } else {
+            let code = self.code(f);
+            self.enter(f, code, args)
+        };
         if outer && let Some(p) = &mut self.profile { p.sample(&[f]); }
         self.meter_switch(metered);
         r

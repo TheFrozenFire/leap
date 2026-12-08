@@ -151,7 +151,7 @@ fn inline_form(name: &str, nargs: usize) -> Option<Form> {
         "String.Pos.Raw.next" | "String.Internal.next" if nargs == 2 => return Some(Form::StrNext),
         "String.Pos.Raw.next'" | "String.Pos.next" if nargs == 3 => return Some(Form::StrNext),
         "String.Pos.Raw.get" | "String.Internal.get" if nargs == 2 => return Some(Form::StrGet),
-        "String.Pos.Raw.get'" if nargs == 3 => return Some(Form::StrGet),
+        "String.Pos.Raw.get'" | "String.decodeChar" if nargs == 3 => return Some(Form::StrGet),
         "String.Pos.Raw.atEnd" | "String.Internal.atEnd" if nargs == 2 => return Some(Form::StrAtEnd),
         "ByteArray.size" if nargs == 1 => return Some(Form::BytesSize { string: false }),
         "String.utf8ByteSize" if nargs == 1 => return Some(Form::BytesSize { string: true }),

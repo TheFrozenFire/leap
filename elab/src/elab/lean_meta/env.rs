@@ -4170,8 +4170,8 @@ fn constant_at<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>, n: Name) -> Option<S
 }
 // `SMap.find? (m) (k)` and `SMap.find?' (m) (k)`, each specialization, on the engine's constant map.
 fn smap_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let _meter = super::meters::enter(super::meters::Kind::Environment);
     let Some((consts, key)) = constants_arg(rt, a) else { return rt.fallback(a) };
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     Ok(match constants_find(rt, consts, key)? {
         Some(c) => some_obj(c.into_obj()).into_raw() as u64,
         None => bx(0) as u64,
@@ -4179,16 +4179,16 @@ fn smap_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 // `SMap.contains (m) (k)`, each specialization, on the engine's constant map.
 fn smap_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let _meter = super::meters::enter(super::meters::Kind::Environment);
     let Some((consts, key)) = constants_arg(rt, a) else { return rt.fallback(a) };
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     Ok(constants_find(rt, consts, key)?.is_some() as u64)
 }
 // `SMap.insert (m) (k) (v)` and `SMap.insert' (m) (k) (v)`, each specialization, on the engine's constant map:
 // inserts into the handle's `extra` overlay without materializing `SMap.map₁` (`imported_constant_map`). It takes
 // its arguments as the declaration does, so that another map's insert, which runs the IR, gets the map it owns.
 fn smap_insert<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let _meter = super::meters::enter(super::meters::Kind::Environment);
     let Some(i) = constants_arg_index(rt, a) else { return rt.fallback_given(a) };
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     let (Some(consts), Some(key), Some(val)) = (rt.object_arg(a, i), rt.object_arg(a, i + 1), rt.object_arg(a, i + 2)) else {
         return rt.fallback_given(a);
     };
