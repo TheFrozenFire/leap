@@ -449,6 +449,26 @@ fn frame_hash(subst: u32, mask: u64, values: &[V]) -> u32 {
     (hash >> 32) as u32
 }
 
+#[inline]
+fn frame_hash_one(subst: u32, mask: u64, value: V) -> u32 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let hash = (u64::from(subst) ^ mask.rotate_left(32)).wrapping_mul(K);
+    let hash = (hash.rotate_left(5) ^ u64::from(value.0)).wrapping_mul(K);
+    (hash >> 32) as u32
+}
+
+#[inline]
+fn env_frame_hash(envs: &[EnvNode], values: &[V], id: EnvId) -> u32 {
+    let f = &envs[id.0 as usize];
+    if f.presence.is_power_of_two() {
+        frame_hash_one(f.subst, f.presence, f.value)
+    } else {
+        let old = f.frame_start() as usize;
+        let end = old + f.presence.count_ones() as usize;
+        frame_hash(f.subst, f.presence, &values[old..end])
+    }
+}
+
 struct Subst {
     params: Arc<[Name]>,
     levels: List,
@@ -1504,6 +1524,9 @@ impl<'v, 'a> View<'v, 'a> {
                 if node.presence & (1 << i) == 0 {
                     return Err(LookupErr::OutsidePruned);
                 }
+                if node.presence.is_power_of_two() {
+                    return Ok(node.value);
+                }
                 let below = node.presence & ((1u64 << i) - 1);
                 return Ok(self.s.frame_values[(node.frame_start() + below.count_ones()) as usize]);
             }
@@ -1753,7 +1776,11 @@ impl<'v, 'a> View<'v, 'a> {
                     }
                     break;
                 }
-                self.push_closed_frame(node.frame_start(), node.presence, todo);
+                if node.presence.is_power_of_two() {
+                    todo.push((node.value, false));
+                } else {
+                    self.push_closed_frame(node.frame_start(), node.presence, todo);
+                }
             } else {
                 todo.push((node.value, false));
             }
@@ -2520,8 +2547,12 @@ impl<'a> Engine<'a> {
                 if relative >= 64 || node.presence & (1 << relative) == 0 {
                     return Err(self.fail_str("variable outside its pruned environment"));
                 }
-                let below = node.presence & ((1u64 << relative) - 1);
-                self.s.frame_values[(node.frame_start() + below.count_ones()) as usize]
+                if node.presence.is_power_of_two() {
+                    node.value
+                } else {
+                    let below = node.presence & ((1u64 << relative) - 1);
+                    self.s.frame_values[(node.frame_start() + below.count_ones()) as usize]
+                }
             };
             values.push((index, value));
             i += 1;
@@ -2555,19 +2586,28 @@ impl<'a> Engine<'a> {
             while first > 0 && values[first - 1].0 >= base {
                 first -= 1;
             }
-            let start = frame_id(self.s.frame_values.len());
-            let mut mask = 0;
+            let mut mask = 0u64;
             let mut i = first;
             while i < end {
                 mask |= 1u64 << (values[i].0 - base);
-                self.s.frame_values.push(values[i].1);
                 i += 1;
             }
-            parent = self.sparse_frame(parent, len - base, subst, mask, start);
+            let (start, inline_val) = if end - first == 1 {
+                (0, values[first].1)
+            } else {
+                let start = frame_id(self.s.frame_values.len());
+                let mut i = first;
+                while i < end {
+                    self.s.frame_values.push(values[i].1);
+                    i += 1;
+                }
+                (start, V(0))
+            };
+            parent = self.sparse_frame(parent, len - base, subst, mask, start, inline_val);
             end = first;
         }
         if base > 0 {
-            parent = self.sparse_frame(parent, len, subst, 0, frame_id(self.s.frame_values.len()));
+            parent = self.sparse_frame(parent, len, subst, 0, frame_id(self.s.frame_values.len()), V(0));
         }
         parent
     }
@@ -2580,11 +2620,12 @@ impl<'a> Engine<'a> {
         subst: u32,
         mask: u64,
         start: u32,
+        value: V,
     ) -> EnvId {
         let env = env_id(self.s.envs.len());
         self.s.envs.push(EnvNode {
             parent,
-            value: V(0),
+            value,
             len,
             subst,
             link: start | ENV_PRUNED,
@@ -2628,9 +2669,43 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    /// Intern a 1-variable pruned frame inline in `EnvNode::value` (no `frame_values` entry).
+    fn intern_frame_one(&mut self, subst: u32, m: u64, v: V) -> EnvId {
+        debug_assert!(m.is_power_of_two());
+        let hash = frame_hash_one(subst, m, v);
+        let envs = &self.s.envs;
+        let values = &self.s.frame_values;
+        match self.s.frame_ids.probe(
+            hash,
+            |id| {
+                let f = &envs[id.0 as usize];
+                f.subst == subst && f.presence == m && f.value == v
+            },
+            |id| env_frame_hash(envs, values, id),
+        ) {
+            Probe::Found(f) => f,
+            Probe::Vacant(slot) => {
+                let f = env_id(self.s.envs.len());
+                self.s.envs.push(EnvNode {
+                    parent: ROOT,
+                    value: v,
+                    len: 64 - m.leading_zeros(),
+                    subst,
+                    link: ENV_PRUNED,
+                    pruned: ROOT,
+                    presence: m,
+                });
+                self.s.frame_ids.insert_at(slot, hash, f);
+                f
+            }
+        }
+    }
+
     /// Intern a pruned frame holding `captured` values for `(subst, m)`.
-    #[inline]
     fn intern_frame(&mut self, subst: u32, m: u64, captured: &[V]) -> EnvId {
+        if captured.len() == 1 {
+            return self.intern_frame_one(subst, m, captured[0]);
+        }
         let hash = frame_hash(subst, m, captured);
         let envs = &self.s.envs;
         let values = &self.s.frame_values;
@@ -2643,12 +2718,7 @@ impl<'a> Engine<'a> {
                     && f.presence == m
                     && values[old..old + captured.len()] == *captured
             },
-            |id| {
-                let f = &envs[id.0 as usize];
-                let old = f.frame_start() as usize;
-                let end = old + f.presence.count_ones() as usize;
-                frame_hash(f.subst, f.presence, &values[old..end])
-            },
+            |id| env_frame_hash(envs, values, id),
         ) {
             Probe::Found(f) => f,
             Probe::Vacant(slot) => {
@@ -2680,23 +2750,23 @@ impl<'a> Engine<'a> {
         }
         let f = if m == 0 {
             self.intern_frame(node.subst, 0, &[])
+        } else if m.is_power_of_two() {
+            let v = self.lookup(env, m.trailing_zeros())?;
+            self.intern_frame_one(node.subst, m, v)
+        } else if m.count_ones() <= 8 {
+            let mut stack = [UNUSED; 8];
+            let n = match self.collect_values_slice(env, m, &mut stack) {
+                Ok(n) => n,
+                Err(err) => return Err(self.fail_lookup(err)),
+            };
+            self.intern_frame(node.subst, m, &stack[..n])
         } else {
-            let m1 = m & (m - 1);
-            if m1 == 0 {
-                let v = self.lookup(env, m.trailing_zeros())?;
-                self.intern_frame(node.subst, m, &[v])
-            } else if m1 & (m1 - 1) == 0 {
-                let v0 = self.lookup(env, m.trailing_zeros())?;
-                let v1 = self.lookup(env, m1.trailing_zeros())?;
-                self.intern_frame(node.subst, m, &[v0, v1])
-            } else {
-                let mut stack = [UNUSED; 64];
-                let n = match self.collect_values_slice(env, m, &mut stack) {
-                    Ok(n) => n,
-                    Err(err) => return Err(self.fail_lookup(err)),
-                };
-                self.intern_frame(node.subst, m, &stack[..n])
-            }
+            let mut stack = [UNUSED; 64];
+            let n = match self.collect_values_slice(env, m, &mut stack) {
+                Ok(n) => n,
+                Err(err) => return Err(self.fail_lookup(err)),
+            };
+            self.intern_frame(node.subst, m, &stack[..n])
         };
         let old = self.s.envs[env.0 as usize].pruned;
         if old != ROOT {
@@ -2713,7 +2783,7 @@ impl<'a> Engine<'a> {
         &self,
         env: EnvId,
         m: u64,
-        out: &mut [V; 64],
+        out: &mut [V],
     ) -> std::result::Result<usize, LookupErr> {
         let envs = &self.s.envs;
         let frame_values = &self.s.frame_values;
@@ -2735,15 +2805,19 @@ impl<'a> Engine<'a> {
                     }
                     break;
                 }
-                let start = node.frame_start() as usize;
                 if bits & !node.presence != 0 {
                     return Err(LookupErr::OutsidePruned);
                 }
-                if bits == node.presence {
+                if node.presence.is_power_of_two() {
+                    out[count] = node.value;
+                    count += 1;
+                } else if bits == node.presence {
+                    let start = node.frame_start() as usize;
                     let n = node.presence.count_ones() as usize;
                     out[count..count + n].copy_from_slice(&frame_values[start..start + n]);
                     count += n;
                 } else {
+                    let start = node.frame_start() as usize;
                     let mask = node.presence;
                     while bits != 0 {
                         let below = mask & ((1u64 << bits.trailing_zeros()) - 1);
@@ -2773,6 +2847,77 @@ impl<'a> Engine<'a> {
             }
         }
         Ok(count)
+    }
+
+    /// Collect values of `m` from `base` extended by `pushed` (oldest first,
+    /// `pushed[pushed.len() - 1]` is index `0`).
+    fn collect_values_pushed(
+        &self,
+        base: EnvId,
+        pushed: &[V],
+        m: u64,
+        out: &mut [V],
+    ) -> std::result::Result<usize, LookupErr> {
+        let k = pushed.len();
+        let mut count = 0usize;
+        if k >= 64 {
+            let mut bits = m;
+            while bits != 0 {
+                let idx = bits.trailing_zeros() as usize;
+                out[count] = pushed[k - 1 - idx];
+                count += 1;
+                bits &= bits - 1;
+            }
+            return Ok(count);
+        }
+        let low_mask = (1u64 << k) - 1;
+        let mut low = m & low_mask;
+        while low != 0 {
+            let idx = low.trailing_zeros() as usize;
+            out[count] = pushed[k - 1 - idx];
+            count += 1;
+            low &= low - 1;
+        }
+        let high = m >> k;
+        if high != 0 {
+            let base_node = self.s.envs[base.0 as usize];
+            if 64 - high.leading_zeros() > base_node.len {
+                return Err(LookupErr::LooseBound);
+            }
+            let n = self.collect_values_slice(base, high, &mut out[count..])?;
+            count += n;
+        }
+        Ok(count)
+    }
+
+    /// Build the canonical pruned frame for mask `m` over `base` extended by `pushed`,
+    /// without allocating intermediate cons nodes in `Store::envs` / `Store::extended`.
+    fn prune_pushed(&mut self, base: EnvId, pushed: &[V], m: u64) -> Result<EnvId> {
+        let subst = self.s.envs[base.0 as usize].subst;
+        if m.is_power_of_two() {
+            let idx = m.trailing_zeros() as usize;
+            let v = if idx < pushed.len() {
+                pushed[pushed.len() - 1 - idx]
+            } else {
+                self.lookup(base, (idx - pushed.len()) as u32)?
+            };
+            return Ok(self.intern_frame_one(subst, m, v));
+        }
+        if m.count_ones() <= 8 {
+            let mut stack = [UNUSED; 8];
+            let n = match self.collect_values_pushed(base, pushed, m, &mut stack) {
+                Ok(n) => n,
+                Err(err) => return Err(self.fail_lookup(err)),
+            };
+            Ok(self.intern_frame(subst, m, &stack[..n]))
+        } else {
+            let mut stack = [UNUSED; 64];
+            let n = match self.collect_values_pushed(base, pushed, m, &mut stack) {
+                Ok(n) => n,
+                Err(err) => return Err(self.fail_lookup(err)),
+            };
+            Ok(self.intern_frame(subst, m, &stack[..n]))
+        }
     }
 
     /// The root environment of constant `n`'s universe substitution.
@@ -3019,13 +3164,49 @@ impl<'a> Engine<'a> {
         }
     }
 
+    /// Evaluate a compound term whose canonical key environment is already known
+    /// (no free variables).
+    #[inline]
+    fn eval_memo_keyed(&mut self, key: EnvId, e: Expr, p: PackedNode) -> Result<V> {
+        if key.0 >= self.first_trial_env {
+            return self.scoped_eval(key, e);
+        }
+        let eval_key = pack(key.0, e);
+        if matches!(p.kind(), PackedKind::Lam | PackedKind::Pi) {
+            if self.depth >= self.depth_limit {
+                return Err(self.fail_depth_limit());
+            }
+            return match self.s.eval.probe(eval_key) {
+                Probe::Found(v) => Ok(v),
+                Probe::Vacant(slot) => {
+                    let (d, b) = p.binary();
+                    let val = if p.kind() == PackedKind::Lam {
+                        Val::Lam(d, key, b)
+                    } else {
+                        Val::Pi(d, key, b)
+                    };
+                    let v = self.push(val);
+                    self.s.eval.insert_at(slot, eval_key, v);
+                    Ok(v)
+                }
+            };
+        }
+        if let Some(v) = self.s.eval.get(eval_key) {
+            return Ok(v);
+        }
+        let v = self.guarded(|en| en.eval_compound(key, e))?;
+        self.s.eval.insert(eval_key, v);
+        Ok(v)
+    }
+
     /// Evaluate a compound term, memoized under the environment of just the
     /// variables it mentions.
     #[inline(never)]
     fn eval_memo(&mut self, env: EnvId, e: Expr) -> Result<V> {
         #[cfg(debug_assertions)]
         debug_assert!((e as usize) < self.frozen_len);
-        let meta = self.view().packed(e).meta();
+        let p = *self.view().packed(e);
+        let meta = p.meta();
         if meta.has_free() {
             if meta.short_bound() != 0 {
                 return self.guarded(|en| en.eval_compound(env, e));
@@ -3040,15 +3221,50 @@ impl<'a> Engine<'a> {
             return Ok(v);
         }
         let key = self.fast_key_env_inline(env, e, meta)?;
-        if key.0 >= self.first_trial_env {
-            return self.scoped_eval(key, e);
+        self.eval_memo_keyed(key, e, p)
+    }
+
+    /// Evaluate `body` under `env` extended by `pushed` (oldest first, so
+    /// `pushed[pushed.len() - 1]` is bound variable `0`), bypassing dead
+    /// intermediate `extend` calls when `body` is a bound variable, closed, or
+    /// has a mask below 64 without free variables.
+    fn eval_under_args(&mut self, mut env: EnvId, pushed: &[V], body: Expr) -> Result<V> {
+        let bp = *self.view().packed(body);
+        if bp.kind() == PackedKind::Bound {
+            let idx = bp.unary() as usize;
+            return if idx < pushed.len() {
+                Ok(pushed[pushed.len() - 1 - idx])
+            } else {
+                self.lookup(env, (idx - pushed.len()) as u32)
+            };
         }
-        if let Some(v) = self.s.eval.get(pack(key.0, e)) {
-            return Ok(v);
+        let meta = bp.meta();
+        if meta.short_bound() == 0 {
+            return self.eval(self.view().root_of(env), body);
         }
-        let v = self.guarded(|en| en.eval_compound(key, e))?;
-        self.s.eval.insert(pack(key.0, e), v);
-        Ok(v)
+        if !meta.has_free() {
+            let m = if let Some(im) = meta.inline_mask() {
+                u64::from(im)
+            } else {
+                self.t.scope.mask_from_packed(&bp)
+            };
+            if m != ALL_VARIABLES {
+                let k = pushed.len();
+                let node = self.s.envs[env.0 as usize];
+                let cons_hit = k == 1
+                    && node.len < 64
+                    && !node.is_dense()
+                    && m == ((node.presence << 1) | 1);
+                if !cons_hit {
+                    let frame = self.prune_pushed(env, pushed, m)?;
+                    return self.eval_memo_keyed(frame, body, bp);
+                }
+            }
+        }
+        for &v in pushed {
+            env = self.extend(env, v);
+        }
+        self.eval(env, body)
     }
 
     fn literal(&mut self, e: Expr) -> V {
@@ -3135,10 +3351,7 @@ impl<'a> Engine<'a> {
 
     fn apply(&mut self, f: V, a: V) -> Result<V> {
         match self.view().val(f) {
-            Val::Lam(_, env, body) => {
-                let env = self.extend(env, a);
-                self.eval(env, body)
-            }
+            Val::Lam(_, env, body) => self.eval_under_args(env, &[a], body),
             Val::Neutral(Head::Const(n, _, Class::Constructor), 0)
                 if Some(n) == self.known.nat_succ && self.view().nat_value(a).is_some() =>
             {
@@ -3228,12 +3441,9 @@ impl<'a> Engine<'a> {
         while i > 0 {
             match self.view().val(f) {
                 Val::Lam(_, lenv, body) => {
-                    i -= 1;
-                    let a = self.eval(env, args[i])?;
-                    let lenv = self.extend(lenv, a);
-                    let (lenv, body, next) = self.eval_lam_args(env, args, i, lenv, body)?;
+                    let (next, val) = self.eval_lam_args(env, args, i, lenv, body)?;
                     i = next;
-                    f = self.eval(lenv, body)?;
+                    f = val;
                 }
                 Val::Neutral(h, sp) => {
                     if sp == 0
@@ -3281,10 +3491,8 @@ impl<'a> Engine<'a> {
         }
         Ok(f)
     }
-    /// Extends `lenv` by the arguments before `args[i]`, last to first,
-    /// while `body` is a λ, as consecutive λs take their arguments at once.
-    /// Returns the environment, the remaining body and the number of
-    /// arguments left.
+    /// Evaluates consecutive λ applications against `args[..i]` (last to first)
+    /// without building dead intermediate cons nodes.
     #[inline]
     fn eval_lam_args(
         &mut self,
@@ -3293,7 +3501,11 @@ impl<'a> Engine<'a> {
         mut i: usize,
         mut lenv: EnvId,
         mut body: Expr,
-    ) -> Result<(EnvId, Expr, usize)> {
+    ) -> Result<(usize, V)> {
+        let mut pushed = [UNUSED; SPINE];
+        i -= 1;
+        pushed[0] = self.eval(env, args[i])?;
+        let mut n = 1usize;
         while i > 0 {
             let p = self.view().packed(body);
             if p.kind() != PackedKind::Lam {
@@ -3302,23 +3514,31 @@ impl<'a> Engine<'a> {
             let b = p.binary().1;
             i -= 1;
             let a = self.eval(env, args[i])?;
-            lenv = self.extend(lenv, a);
+            if n == SPINE {
+                for &v in &pushed {
+                    lenv = self.extend(lenv, v);
+                }
+                n = 0;
+            }
+            pushed[n] = a;
+            n += 1;
             body = b;
         }
-        Ok((lenv, body, i))
+        let val = self.eval_under_args(lenv, &pushed[..n], body)?;
+        Ok((i, val))
     }
     /// Evaluates a chain of `let`s, the first binding `value` in `body`.
     #[inline]
     fn eval_let(&mut self, mut env: EnvId, mut value: Expr, mut body: Expr) -> Result<V> {
         loop {
             let v = self.eval(env, value)?;
-            env = self.extend(env, v);
             let p = self.view().packed(body);
             if p.kind() == PackedKind::Let {
+                env = self.extend(env, v);
                 let [nv, nb] = self.view().extra(p.extra_index());
                 (value, body) = (nv, nb);
             } else {
-                return self.eval(env, body);
+                return self.eval_under_args(env, &[v], body);
             }
         }
     }
@@ -3327,9 +3547,18 @@ impl<'a> Engine<'a> {
         while i < args.len() {
             match self.view().val(f) {
                 Val::Lam(_, env, body) => {
-                    let (env, body, next) = self.enter_lams(env, body, args, i);
-                    i = next;
-                    f = self.eval(env, body)?;
+                    let start = i;
+                    let mut cur_body = body;
+                    i += 1;
+                    while i < args.len() {
+                        let p = self.view().packed(cur_body);
+                        if p.kind() != PackedKind::Lam {
+                            break;
+                        }
+                        cur_body = p.binary().1;
+                        i += 1;
+                    }
+                    f = self.eval_under_args(env, &args[start..i], cur_body)?;
                 }
                 Val::Neutral(head, sp) => {
                     if sp == 0
@@ -3359,31 +3588,6 @@ impl<'a> Engine<'a> {
         }
         let args: SmallVec<[V; 16]> = SmallVec::from_slice(self.view().args(sp));
         self.apply_many(f, &args)
-    }
-    /// Extends `env` by `args[i]` and the following arguments while `body`
-    /// is a λ, as consecutive λs take their arguments at once. Returns the
-    /// environment, the remaining body and the index of the next argument.
-    #[inline]
-    fn enter_lams(
-        &mut self,
-        env: EnvId,
-        mut body: Expr,
-        args: &[V],
-        mut i: usize,
-    ) -> (EnvId, Expr, usize) {
-        let mut env = self.extend(env, args[i]);
-        i += 1;
-        while i < args.len() {
-            let p = self.view().packed(body);
-            if p.kind() != PackedKind::Lam {
-                break;
-            }
-            let b = p.binary().1;
-            env = self.extend(env, args[i]);
-            body = b;
-            i += 1;
-        }
-        (env, body, i)
     }
 
     fn project(&mut self, s: V, n: Name, i: u32) -> Result<V> {
@@ -3486,7 +3690,18 @@ impl<'a> Engine<'a> {
     /// The codomain at argument `a`.
     fn pi_apply(&mut self, pi: Pi, a: V) -> Result<Ty> {
         match pi {
-            Pi::Term(env, _, b) | Pi::Closure(_, env, b) => Ok(Ty::Term(self.extend(env, a), b)),
+            Pi::Term(env, _, b) | Pi::Closure(_, env, b) => {
+                let bp = self.view().packed(b);
+                if bp.meta().short_bound() == 0 {
+                    Ok(Ty::Term(self.view().root_of(env), b))
+                } else if bp.kind() == PackedKind::Bound {
+                    let i = bp.unary();
+                    let v = if i == 0 { a } else { self.lookup(env, i - 1)? };
+                    Ok(Ty::Value(v))
+                } else {
+                    Ok(Ty::Term(self.extend(env, a), b))
+                }
+            }
             Pi::Value(p) => self.instantiate(p, a).map(Ty::Value),
         }
     }
@@ -3499,8 +3714,7 @@ impl<'a> Engine<'a> {
                 if let Some(v) = self.s.insts.get(key) {
                     return Ok(v);
                 }
-                let env = self.extend(env, a);
-                let v = self.eval(env, body)?;
+                let v = self.eval_under_args(env, &[a], body)?;
                 self.s.insts.insert(key, v);
                 Ok(v)
             }
@@ -5144,13 +5358,14 @@ impl<'a> Engine<'a> {
                     return self.infer(false, inner, body);
                 }
                 let mut t = Ty::Value(self.infer(check, head_env, head)?);
-                for (position, &a) in args.iter().rev().enumerate() {
+                let mut idx = args.len();
+                while idx > 0 {
                     let pi = match self.ty_pi(t) {
                         Ok(pi) => pi,
                         Err(Fail) => {
                             if self.take_error_if_msg("function type expected").is_some() {
                                 let mut function = e;
-                                for _ in 0..args.len() - position - 1 {
+                                for _ in 0..idx - 1 {
                                     let fp = self.view().packed(function);
                                     if fp.kind() == PackedKind::App {
                                         function = fp.binary().0;
@@ -5164,16 +5379,109 @@ impl<'a> Engine<'a> {
                             return Err(Fail);
                         }
                     };
-                    if check {
-                        let dom = self.pi_domain(pi)?;
-                        self.check_argument(e, env, a, dom, t, args.len() - position - 1)?;
+                    match pi {
+                        Pi::Value(p) => {
+                            idx -= 1;
+                            let a = args[idx];
+                            if check {
+                                let dom = self.lam_domain(p)?;
+                                self.check_argument(e, env, a, dom, t, idx)?;
+                            }
+                            let av = if !self.binds_unused(p) {
+                                self.eval(env, a)?
+                            } else {
+                                UNUSED
+                            };
+                            t = Ty::Value(self.instantiate(p, av)?);
+                        }
+                        Pi::Term(mut pi_env, mut dom, mut body)
+                        | Pi::Closure(_, mut pi_env, mut body) => {
+                            let mut cur_pi_expr = match t {
+                                Ty::Term(_, pe) => Some(pe),
+                                Ty::Value(_) => None,
+                            };
+                            let mut pushed = [UNUSED; SPINE];
+                            let mut n = 0usize;
+                            loop {
+                                idx -= 1;
+                                let a = args[idx];
+                                if check {
+                                    let dom_v = if n == 0 {
+                                        match pi {
+                                            Pi::Closure(p, ..) if cur_pi_expr.is_none() => {
+                                                self.lam_domain(p)?
+                                            }
+                                            _ => self.eval(pi_env, dom)?,
+                                        }
+                                    } else {
+                                        self.eval_under_args(pi_env, &pushed[..n], dom)?
+                                    };
+                                    let previous = self.eager;
+                                    self.eager |= self.view().is_eager_argument(a);
+                                    let r = match self.infer(true, env, a) {
+                                        Ok(at) => self.conv_types(dom_v, at),
+                                        Err(err) => Err(err),
+                                    };
+                                    self.eager = previous;
+                                    if !r? {
+                                        let fn_type = if let Some(pe) = cur_pi_expr {
+                                            let mut fe = pi_env;
+                                            for &v in &pushed[..n] {
+                                                fe = self.extend(fe, v);
+                                            }
+                                            Ty::Term(fe, pe)
+                                        } else {
+                                            t
+                                        };
+                                        let at = self.infer(true, env, a)?;
+                                        return Err(self.diagnostic(DiagnosticKind::Mismatch(
+                                            Mismatch {
+                                                e,
+                                                a,
+                                                dom: dom_v,
+                                                at,
+                                                fn_type,
+                                                env,
+                                                remaining: idx,
+                                            },
+                                        )));
+                                    }
+                                }
+                                let av = if self.view().mask(body) & 1 != 0 {
+                                    self.eval(env, a)?
+                                } else {
+                                    UNUSED
+                                };
+                                let bp = *self.view().packed(body);
+                                if bp.meta().short_bound() == 0 {
+                                    pi_env = self.view().root_of(pi_env);
+                                    n = 0;
+                                } else {
+                                    if n == SPINE {
+                                        for &v in &pushed {
+                                            pi_env = self.extend(pi_env, v);
+                                        }
+                                        n = 0;
+                                    }
+                                    pushed[n] = av;
+                                    n += 1;
+                                }
+                                if idx > 0 && bp.kind() == PackedKind::Pi {
+                                    cur_pi_expr = Some(body);
+                                    let (nd, nb) = bp.binary();
+                                    dom = nd;
+                                    body = nb;
+                                    continue;
+                                }
+                                t = if n == 0 {
+                                    Ty::Term(pi_env, body)
+                                } else {
+                                    Ty::Value(self.eval_under_args(pi_env, &pushed[..n], body)?)
+                                };
+                                break;
+                            }
+                        }
                     }
-                    let av = if self.pi_uses_binder(pi) {
-                        self.eval(env, a)?
-                    } else {
-                        UNUSED
-                    };
-                    t = self.pi_apply(pi, av)?;
                 }
                 self.ty_value(t)
             }

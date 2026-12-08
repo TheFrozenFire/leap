@@ -213,10 +213,7 @@ impl ReductionCheckpoint {
             binding_hash(env.parent, env.value)
         });
         self.frame_ids.match_capacity(&s.frame_ids, |id| {
-            let f = self.envs[id.0 as usize];
-            let start = f.frame_start() as usize;
-            let end = start + f.presence.count_ones() as usize;
-            frame_hash(f.subst, f.presence, &s.frame_values[start..end])
+            env_frame_hash(&self.envs, &s.frame_values, id)
         });
         s.vals.truncate(self.vals.len());
         s.vals.copy_from_slice(&self.vals);
@@ -320,6 +317,8 @@ impl Engine<'_> {
                 let start = n.frame_start() as usize;
                 assert!(start <= s.frame_values.len());
                 assert!((n.len as usize) <= s.frame_values.len() - start);
+            } else if n.presence.is_power_of_two() {
+                assert!(value(n.value));
             } else {
                 let start = n.frame_start() as usize;
                 assert!(start <= s.frame_values.len());
