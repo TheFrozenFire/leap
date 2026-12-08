@@ -24,7 +24,7 @@ use lean_rt::interp::{R, Rt, Trap, trap};
 use lean_rt::name::{NameKey, NameRef, NameSet};
 use lean_rt::obj::*;
 use lean_rt::view::{Array, Nat, Opt};
-use lean_rt::views::{LocalDeclView, PersistentArray, PersistentArrayNode, PersistentArrayNodeView, PhmNode};
+use lean_rt::views::{LocalDeclView, PersistentArray, PersistentArrayNode, PersistentArrayNodeMut, PersistentArrayNodeView, PhmNode};
 use lean_rt::views as lean;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -771,7 +771,7 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<Obj<lean::Local
     let mut prev = rt.host.sync.converted_ctx.get(&prefix.0).copied().flatten();
     let mut l = match prev {
         Some(e) => rt.host.sync.converted[e].lctx.clone(),
-        None => lean_rt::calls::lctx_empty(rt)?,
+        None => lctx_empty_obj(),
     };
     for (ctx, x) in suffix.into_iter().rev() {
         // The variable's user name in this context (`LocalDecl.userName`).
@@ -800,10 +800,10 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<Obj<lean::Local
                 let full = super::syntax::lean_name_owned(&mut rt.host, full);
                 lean_rt::calls::lctx_mk_aux_decl(rt, l, id, un, ty, full)?
             }
-            (None, kind) => lean_rt::calls::lctx_mk_local_decl(rt, l, id, un, ty, bi, kind.lean_index() as u8)?,
+            (None, kind) => lctx_mk_local_decl(l, id, un, ty, bi, kind.lean_index() as u8),
             (Some(v), kind) => {
                 let v = super::handles::term(&mut rt.host, v);
-                lean_rt::calls::lctx_mk_let_decl(rt, l, id, un, ty, v, d.nondep, kind.lean_index() as u8)?
+                lctx_mk_let_decl(l, id, un, ty, v, d.nondep, kind.lean_index() as u8)
             }
         };
         let e = rt.host.sync.converted.len();
@@ -842,6 +842,134 @@ pub fn lean_insts<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<Obj<Array<lean
     let a = Obj::<Array<lean::LocalInstance>>::array_of(v.into_iter());
     rt.host.sync.insts_of.insert(c.0, a.clone());
     Ok(a)
+}
+
+const PA_INIT_SHIFT: usize = 5;
+const PA_BRANCHING: usize = 32;
+
+/// An empty `Lean.PersistentArray`, matching `PersistentArray.empty`.
+pub(super) fn pa_empty<T>() -> Obj<PersistentArray<T>> {
+    Obj::<PersistentArray<T>>::new(
+        Obj::<PersistentArrayNode<T>>::node(Obj::empty()),
+        Obj::empty(),
+        Obj::small(0),
+        PA_INIT_SHIFT,
+        Obj::small(0),
+    )
+}
+
+fn pa_mk_new_path<T>(shift: usize, a: Obj<Array<T>>) -> Obj<PersistentArrayNode<T>> {
+    if shift == 0 {
+        Obj::<PersistentArrayNode<T>>::leaf(a)
+    } else {
+        let child = pa_mk_new_path(shift - PA_INIT_SHIFT, a);
+        Obj::<PersistentArrayNode<T>>::node(Obj::array_of([child].into_iter()))
+    }
+}
+
+fn pa_insert_new_leaf<T>(
+    root: Obj<PersistentArrayNode<T>>, i: usize, shift: usize, a: Obj<Array<T>>,
+) -> Obj<PersistentArrayNode<T>> {
+    match root.into_mut() {
+        PersistentArrayNodeMut::Node(mut n) => {
+            if i < PA_BRANCHING {
+                n.update_cs(|cs| cs.push(Obj::<PersistentArrayNode<T>>::leaf(a)));
+            } else {
+                let j = i >> shift;
+                let rem = i & ((1usize << shift) - 1);
+                let next_shift = shift - PA_INIT_SHIFT;
+                n.update_cs(|mut cs| {
+                    if j < cs.borrow().len() {
+                        cs.update(j, |c| pa_insert_new_leaf(c, rem, next_shift, a));
+                        cs
+                    } else {
+                        cs.push(pa_mk_new_path(next_shift, a))
+                    }
+                });
+            }
+            n.into_obj()
+        }
+        PersistentArrayNodeMut::Leaf(l) => l.into_obj(),
+    }
+}
+
+/// `PersistentArray.push`, preserving Lean's exact radix-32 tree shape and tail invariants.
+pub(super) fn pa_push<T>(pa: Obj<PersistentArray<T>>, a: Obj<T>) -> Obj<PersistentArray<T>> {
+    let old_size = pa.borrow().size().to_machine::<usize>().expect("PersistentArray size");
+    let new_size = old_size + 1;
+    let mut pa = pa.into_mut();
+    let mut tail = pa.replace_tail(Obj::empty());
+    tail = tail.push(a);
+    pa.set_size(Obj::small(new_size));
+    if tail.borrow().len() < PA_BRANCHING || old_size >= (usize::MAX / 8) {
+        pa.set_tail(tail);
+        return pa.into_obj();
+    }
+    let shift = pa.get().shift();
+    let cap = 1usize.checked_shl((shift + PA_INIT_SHIFT) as u32).unwrap_or(usize::MAX);
+    if new_size <= cap {
+        pa.update_root(|root| pa_insert_new_leaf(root, new_size - 1, shift, tail));
+        pa.set_tail(Obj::empty());
+        pa.set_tail_off(Obj::small(new_size));
+    } else {
+        let old_root = pa.replace_root(Obj::<PersistentArrayNode<T>>::node(Obj::empty()));
+        let new_branch = pa_mk_new_path(shift, tail);
+        pa.set_root(Obj::<PersistentArrayNode<T>>::node(Obj::array_of([old_root, new_branch].into_iter())));
+        pa.set_tail(Obj::empty());
+        pa.set_shift(shift + PA_INIT_SHIFT);
+        pa.set_tail_off(Obj::small(new_size));
+    }
+    pa.into_obj()
+}
+
+struct FVarKeys;
+impl super::phm::Keys<lean::FVarId> for FVarKeys {
+    type Error = std::convert::Infallible;
+    fn hash(&mut self, key: Ref<lean::FVarId>) -> Result<u64, Self::Error> {
+        Ok(lean_rt::name::mix_hash(0, key.hash()))
+    }
+    fn equal(&mut self, a: Ref<lean::FVarId>, b: Ref<lean::FVarId>) -> Result<bool, Self::Error> {
+        Ok(lean_rt::name::eq(a, b))
+    }
+}
+
+/// An empty `Lean.LocalContext`.
+pub(super) fn lctx_empty_obj() -> Obj<lean::LocalContext> {
+    let entries = Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<lean::FVarId, lean::LocalDecl, PhmNode<lean::FVarId, lean::LocalDecl>>>::null()));
+    let map = Obj::<PhmNode<lean::FVarId, lean::LocalDecl>>::entries(entries);
+    Obj::<lean::LocalContext>::new(map, pa_empty(), Obj::<lean::TreeImpl<lean::FVarId, lean::Name>>::leaf())
+}
+
+/// Append a `LocalDecl` (whose index already equals `lctx.decls.size`) to `lctx`.
+pub(super) fn lctx_add_decl(
+    lctx: Obj<lean::LocalContext>, fvar_id: Obj<lean::FVarId>, decl: Obj<lean::LocalDecl>,
+) -> Obj<lean::LocalContext> {
+    let hash = lean_rt::name::mix_hash(0, fvar_id.borrow().hash());
+    let mut lctx = lctx.into_mut();
+    lctx.update_fvar_id_to_decl(|map| {
+        let Ok(map) = super::phm::phm_insert(&mut FVarKeys, map, hash, 1, fvar_id, decl.clone());
+        map
+    });
+    lctx.update_decls(|decls| pa_push(decls, Obj::some(decl)));
+    lctx.into_obj()
+}
+
+/// `Lean.LocalContext.mkLocalDecl` in Rust.
+pub(super) fn lctx_mk_local_decl(
+    lctx: Obj<lean::LocalContext>, fvar_id: Obj<lean::FVarId>, user_name: Obj<lean::Name>, ty: Obj<lean::Expr>, bi: u8, kind: u8,
+) -> Obj<lean::LocalContext> {
+    let idx = lctx.borrow().decls().size().to_owned();
+    let decl = Obj::<lean::LocalDecl>::cdecl(idx, fvar_id.clone(), user_name, ty, bi, kind);
+    lctx_add_decl(lctx, fvar_id, decl)
+}
+
+/// `Lean.LocalContext.mkLetDecl` in Rust.
+pub(super) fn lctx_mk_let_decl(
+    lctx: Obj<lean::LocalContext>, fvar_id: Obj<lean::FVarId>, user_name: Obj<lean::Name>, ty: Obj<lean::Expr>, value: Obj<lean::Expr>, nondep: bool, kind: u8,
+) -> Obj<lean::LocalContext> {
+    let idx = lctx.borrow().decls().size().to_owned();
+    let decl = Obj::<lean::LocalDecl>::ldecl(idx, fvar_id.clone(), user_name, ty, value, nondep, kind);
+    lctx_add_decl(lctx, fvar_id, decl)
 }
 
 /// The elements of a `PersistentArray`, in order.
@@ -2645,5 +2773,27 @@ mod isolated_memo_tests {
         agree(&mut inner, &m);
         m.restore(undo);
         agree(&mut inner, &m);
+    }
+}
+
+#[cfg(test)]
+mod pa_tests {
+    #[test]
+    fn pa_push_preserves_order_and_structure_across_shifts() {
+        let mut pa = super::pa_empty::<lean_rt::view::Nat>();
+        let n = 1100usize;
+        for i in 0..n {
+            pa = super::pa_push(pa, lean_rt::obj::Obj::small(i));
+        }
+        assert_eq!(pa.borrow().size().small(), Some(n));
+        assert_eq!(pa.borrow().shift(), 10);
+        assert_eq!(pa.borrow().tail_off().small(), Some(1088));
+        assert_eq!(pa.borrow().tail().len(), 12);
+        let mut elems = Vec::new();
+        super::pa_elems(pa.borrow(), &mut elems);
+        assert_eq!(elems.len(), n);
+        for (i, e) in elems.into_iter().enumerate() {
+            assert_eq!(e.small(), Some(i));
+        }
     }
 }

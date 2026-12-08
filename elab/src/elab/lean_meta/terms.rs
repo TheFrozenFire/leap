@@ -232,7 +232,7 @@ fn replace_at_any_depth<C: Core>(rt: &mut Rt<H<C>>, e: E, f: &mut Replace<C>) ->
 fn go<C: Core>(rt: &mut Rt<H<C>>, e: E, off: u32, f: &mut Replace<C>, cache: &mut FxHashMap<(usize, u32), Obj<lean::Expr>>, by_depth: bool, root: bool) -> R<Obj<lean::Expr>> {
     let shared = !root && e.is_shared();
     let key = (e.addr(), if by_depth { off } else { 0 });
-    if shared && let Some(r) = cache.get(&key) {
+    if shared && !cache.is_empty() && let Some(r) = cache.get(&key) {
         return Ok(r.clone());
     }
     let r = match f(rt, e, off)? {
@@ -888,8 +888,8 @@ fn range<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<u32> {
 }
 
 /// The application spine of `e`: its head and arguments, in order.
-fn spine<'a, C: Core>(rt: &mut Rt<H<C>>, e: E<'a>) -> R<(E<'a>, Vec<E<'a>>)> {
-    let mut args = Vec::new();
+fn spine<'a, C: Core>(rt: &mut Rt<H<C>>, e: E<'a>) -> R<(E<'a>, smallvec::SmallVec<[E<'a>; 8]>)> {
+    let mut args = smallvec::SmallVec::new();
     let mut h = e;
     while let ExprView::App(a) = h.view(rt)? {
         args.push(a.arg(rt)?);
@@ -897,6 +897,53 @@ fn spine<'a, C: Core>(rt: &mut Rt<H<C>>, e: E<'a>) -> R<(E<'a>, Vec<E<'a>>)> {
     }
     args.reverse();
     Ok((h, args))
+}
+
+/// The head metavariable of `e` if `e` is `mvar` or an application spine headed by an `mvar`, without allocating.
+fn head_mvar<'a, C: Core>(rt: &mut Rt<H<C>>, mut h: E<'a>) -> R<Option<E<'a>>> {
+    loop {
+        if !h.is_external() {
+            let raw = h.erase();
+            let tag = raw.obj_tag();
+            if tag == MVAR {
+                return Ok(Some(h));
+            }
+            if tag != APP {
+                return Ok(None);
+            }
+            let fn_raw = raw.field(0);
+            if !fn_raw.is_external() && ((fn_raw.scalar_field::<u64>(fn_raw.num_objs(), 0) >> 41) & 1) == 0 {
+                return Ok(None);
+            }
+            h = match h.view(rt)? {
+                ExprView::App(a) => a.fn_(rt)?,
+                _ => unreachable!("checked APP tag"),
+            };
+        } else {
+            match h.view(rt)? {
+                ExprView::Mvar(_) => return Ok(Some(h)),
+                ExprView::App(a) => {
+                    let f = a.fn_(rt)?;
+                    if (expr_flags(rt, f)? >> 41) & 1 == 0 {
+                        return Ok(None);
+                    }
+                    h = f;
+                }
+                _ => return Ok(None),
+            }
+        }
+    }
+}
+
+/// The application spine arguments of `e`, in order (called only when the head is a known/assigned mvar).
+fn spine_args<'a, C: Core>(rt: &mut Rt<H<C>>, mut h: E<'a>) -> R<smallvec::SmallVec<[E<'a>; 8]>> {
+    let mut args = smallvec::SmallVec::new();
+    while let ExprView::App(a) = h.view(rt)? {
+        args.push(a.arg(rt)?);
+        h = a.fn_(rt)?;
+    }
+    args.reverse();
+    Ok(args)
 }
 
 /// `instantiateMVars e`: each largest subterm with metavariables that the engine knows instantiated by the engine.
@@ -921,18 +968,16 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>>
         if !matches!(m.view(rt)?, ExprView::App(_)) {
             return Ok(Step::Recurse);
         }
-        let (h, args) = spine(rt, m)?;
-        if !matches!(h.view(rt)?, ExprView::Mvar(_)) {
-            return Ok(Step::Recurse);
-        }
+        let Some(h) = head_mvar(rt, m)? else { return Ok(Step::Recurse) };
         let Some(x) = known_expr(&mut rt.host, h)? else { return Ok(Step::Recurse) };
         let r = rt.elab().m.instantiate_mvars(x);
         if r == x {
             return Ok(Step::Recurse);
         }
+        let args = spine_args(rt, m)?;
         let head = expr(&mut rt.host, r);
-        let args = args.iter().map(|&a| instantiate_mvars(rt, a)).collect::<R<Vec<Obj<lean::Expr>>>>()?;
-        let args: Vec<E> = args.iter().map(Obj::borrow).collect();
+        let args = args.iter().map(|&a| instantiate_mvars(rt, a)).collect::<R<smallvec::SmallVec<[Obj<lean::Expr>; 8]>>>()?;
+        let args: smallvec::SmallVec<[E; 8]> = args.iter().map(Obj::borrow).collect();
         beta(rt, head.borrow(), &args).map(Step::Replace)
     })
 }
@@ -981,28 +1026,114 @@ pub fn lower<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, d: u32) -> R<Obj<lean::Ex
     })
 }
 
+#[inline(always)]
+fn expr_lbr<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u32> {
+    if !e.is_external() {
+        let raw = e.erase();
+        Ok((raw.scalar_field::<u64>(raw.num_objs(), 0) >> 44) as u32)
+    } else {
+        range(rt, e)
+    }
+}
+
 /// `instantiate e s subst`: a loose bound variable `s + i` becomes `subst[i]` (or `subst[n - 1 - i]` when
 /// `rev`), lifted under binders; those beyond are lowered by `n`.
 pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, subst: &[E], rev: bool) -> R<Obj<lean::Expr>> {
     let n = subst.len();
-    if n == 0 || s >= range(rt, e)? {
+    if n == 0 || s >= expr_lbr(rt, e)? {
         return Ok(e.to_owned());
     }
-    replace(rt, e, &mut |rt, m, off| {
-        let Some(s1) = s.checked_add(off) else { return keep(m) };
-        if s1 >= range(rt, m)? {
-            return keep(m);
-        }
-        if let Some(i) = bvar_index(rt, m)? && i >= s1 {
-            let k = (i - s1) as usize;
-            if k < n {
-                let v = if rev { subst[n - 1 - k] } else { subst[k] };
-                return Ok(Step::Replace(lift(rt, v, 0, off)?));
+    let mut cache: FxHashMap<(usize, u32), Obj<lean::Expr>> = FxHashMap::default();
+    instantiate_go(rt, e, s, 0, subst, rev, &mut cache, true)
+}
+
+fn instantiate_go<C: Core>(
+    rt: &mut Rt<H<C>>, e: E, s: u32, off: u32, subst: &[E], rev: bool,
+    cache: &mut FxHashMap<(usize, u32), Obj<lean::Expr>>, root: bool,
+) -> R<Obj<lean::Expr>> {
+    let Some(s1) = s.checked_add(off) else { return Ok(e.to_owned()) };
+    if s1 >= expr_lbr(rt, e)? {
+        return Ok(e.to_owned());
+    }
+    let shared = !root && e.is_shared();
+    let key = (e.addr(), off);
+    if shared && !cache.is_empty() && let Some(r) = cache.get(&key) {
+        return Ok(r.clone());
+    }
+    let r = match e.view(rt)? {
+        ExprView::Bvar(v) => {
+            if let Some(i) = v.de_bruijn_index(rt)?.to_machine::<u32>() && i >= s1 {
+                let n = subst.len();
+                let k = (i - s1) as usize;
+                if k < n {
+                    let sv = if rev { subst[n - 1 - k] } else { subst[k] };
+                    if off == 0 { sv.to_owned() } else { lift(rt, sv, 0, off)? }
+                } else {
+                    mk_bvar(rt, i as usize - n)?
+                }
+            } else {
+                return Ok(e.to_owned());
             }
-            return Ok(Step::Replace(mk_bvar(rt, i as usize - n)?));
         }
-        Ok(Step::Recurse)
-    })
+        ExprView::App(v) => {
+            let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
+            let a = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
+            let b = instantiate_go(rt, y, s, off, subst, rev, cache, false)?;
+            if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
+            else { mk_app(rt, a, b)? }
+        }
+        ExprView::Lam(v) => {
+            let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
+            let ty = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
+            let b = instantiate_go(rt, y, s, off + 1, subst, rev, cache, false)?;
+            if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
+            else {
+                let name = v.binder_name(rt)?.to_owned();
+                let bi = v.binder_info(rt)?;
+                mk_binding(rt, LAM, name, ty, b, bi)?
+            }
+        }
+        ExprView::ForallE(v) => {
+            let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
+            let ty = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
+            let b = instantiate_go(rt, y, s, off + 1, subst, rev, cache, false)?;
+            if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
+            else {
+                let name = v.binder_name(rt)?.to_owned();
+                let bi = v.binder_info(rt)?;
+                mk_binding(rt, FORALL, name, ty, b, bi)?
+            }
+        }
+        ExprView::LetE(v) => {
+            let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
+            let ty = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
+            let val = instantiate_go(rt, y, s, off, subst, rev, cache, false)?;
+            let b = instantiate_go(rt, z, s, off + 1, subst, rev, cache, false)?;
+            if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) { drop((ty, val, b)); e.to_owned() }
+            else {
+                let name = v.decl_name(rt)?.to_owned();
+                let nd = v.nondep(rt)?;
+                mk_let(rt, name, ty, val, b, nd)?
+            }
+        }
+        ExprView::Mdata(v) => {
+            let old = v.expr(rt)?;
+            let x = instantiate_go(rt, old, s, off, subst, rev, cache, false)?;
+            if x.borrow().same(old) { drop(x); e.to_owned() }
+            else { let d = v.data(rt)?.to_owned(); mk_mdata(rt, d, x)? }
+        }
+        ExprView::Proj(v) => {
+            let old = v.struct_(rt)?;
+            let x = instantiate_go(rt, old, s, off, subst, rev, cache, false)?;
+            if x.borrow().same(old) { drop(x); e.to_owned() }
+            else { let sn = v.type_name(rt)?.to_owned(); let i = v.idx(rt)?.to_owned(); mk_proj(rt, sn, i, x)? }
+        }
+        _ => return Ok(e.to_owned()),
+    };
+    if shared {
+        cache.insert(key, r.clone());
+    }
+    Ok(r)
 }
 
 /// `hasLooseBVar e i`.
@@ -1128,21 +1259,23 @@ fn instantiate_assignments_in<C: Core, const FROZEN: bool>(rt: &mut Rt<H<C>>, mc
             }
         }
         if !expr_mvars { return Ok(Step::Recurse); }
-        if !matches!(m.view(rt)?, ExprView::Mvar(_) | ExprView::App(_)) {
-            return Ok(Step::Recurse);
-        }
-        let (h, args) = spine(rt, m)?;
-        let ExprView::Mvar(v) = h.view(rt)? else { return Ok(Step::Recurse) };
+        let Some(h) = head_mvar(rt, m)? else { return Ok(Step::Recurse) };
+        let ExprView::Mvar(v) = h.view(rt)? else { unreachable!("head_mvar returns Mvar") };
         let name = v.mvar_id(rt)?;
         if let Some(value) = super::phm::id_value(mctx.e_assignment(), name) {
             let value = instantiate_assignments_in::<C, FROZEN>(rt, mctx, value, done, false)?;
-            let args = args.iter().map(|&a| instantiate_assignments_in::<C, FROZEN>(rt, mctx, a, done, false)).collect::<R<Vec<Obj<lean::Expr>>>>()?;
-            let args: Vec<E> = args.iter().map(Obj::borrow).collect();
+            if h.same(m) {
+                return Ok(Step::Replace(value));
+            }
+            let args = spine_args(rt, m)?;
+            let args = args.iter().map(|&a| instantiate_assignments_in::<C, FROZEN>(rt, mctx, a, done, false)).collect::<R<smallvec::SmallVec<[Obj<lean::Expr>; 8]>>>()?;
+            let args: smallvec::SmallVec<[E; 8]> = args.iter().map(Obj::borrow).collect();
             return beta(rt, value.borrow(), &args).map(Step::Replace);
         }
         let Some(a) = super::phm::id_value(mctx.d_assignment(), name) else { return Ok(Step::Recurse) };
         let (fvars, pending) = (a.fvars(), a.mvar_id_pending());
         let n = fvars.len();
+        let args = spine_args(rt, m)?;
         if args.len() < n {
             return Ok(Step::Recurse);
         }
@@ -1162,13 +1295,13 @@ fn instantiate_assignments_in<C: Core, const FROZEN: bool>(rt: &mut Rt<H<C>>, mc
         if has_mvar(rt, value.borrow())? {
             return Ok(Step::Recurse);
         }
-        let xs: Vec<E> = fvars.iter().collect();
+        let xs: smallvec::SmallVec<[E; 8]> = fvars.iter().collect();
         let body = abstract_(rt, value.borrow(), &xs);
         drop(xs);
         drop(value);
         let body = body?;
-        let args = args.iter().map(|&a| instantiate_assignments_in::<C, FROZEN>(rt, mctx, a, done, false)).collect::<R<Vec<Obj<lean::Expr>>>>()?;
-        let args: Vec<E> = args.iter().map(Obj::borrow).collect();
+        let args = args.iter().map(|&a| instantiate_assignments_in::<C, FROZEN>(rt, mctx, a, done, false)).collect::<R<smallvec::SmallVec<[Obj<lean::Expr>; 8]>>>()?;
+        let args: smallvec::SmallVec<[E; 8]> = args.iter().map(Obj::borrow).collect();
         let r = instantiate(rt, body.borrow(), 0, &args[..n], true)?;
         apply(rt, r, &args[n..]).map(Step::Replace)
     })?;

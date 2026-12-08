@@ -42,7 +42,7 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
     let Some([env, ext, name]) = rt.object_args(a, [n - 3, n - 2, n - 1]) else {
         return rt.fallback(a);
     };
-    let checked_env = super::Env::of(env)?;
+    let checked_env = super::Env::resolve(rt, env)?;
     if !checked_env.engine() { return rt.fallback(a); }
     let kind = 5 + sig as u8;
     let env_ext = ext.field(0);
