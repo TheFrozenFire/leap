@@ -440,6 +440,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
     let works: Vec<PathBuf> = (0..lanes.count).map(|i| {
         let work = lanes.root.join(format!(".recovery-{i}"));
         fs::create_dir_all(&work).expect("create a lane's recovery directory");
+        fs::create_dir_all(lanes.root.join(i.to_string())).expect("create a lane's output directory");
         work
     }).collect();
     let mut failures: Vec<Failures> = (0..lanes.count).map(|_| Failures::new()).collect();
@@ -452,16 +453,21 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
     let mut codes = vec![None; lanes.count];
     // The lanes between two processes, lowest index first.
     let mut idle: std::collections::BTreeSet<usize> = (0..lanes.count).collect();
+    let mut lane_dirty = vec![true; lanes.count];
     // In the lane: its index; in the parent: none, with the lane running.
     let fork = |i: usize, module: usize, kernel: Option<(String, crate::kernel::worker::EndpointId)>, failures: &Failures,
+                dirty: &mut bool, oom_before: Option<u64>,
                 running: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, watch: &mut Watch| -> Option<usize> {
         let work = &works[i];
-        for f in ["active.json", "panic.txt"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
-        let skips = work.join("skips.json");
-        if !failures.is_empty() || !skips.exists() {
-            fs::write(&skips, serde_json::to_vec(failures).expect("serialize skips")).expect("write a lane's skips");
+        if *dirty {
+            for f in ["active.json", "panic.txt"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
+            let skips = work.join("skips.json");
+            if !failures.is_empty() || !skips.exists() {
+                fs::write(&skips, serde_json::to_vec(failures).expect("serialize skips")).expect("write a lane's skips");
+            }
+            *dirty = false;
         }
-        *watch = Watch { oom_before: oom_kills(), kernel: kernel.as_ref().map(|k| k.1), ..Watch::default() };
+        *watch = Watch { oom_before, kernel: kernel.as_ref().map(|k| k.1), ..Watch::default() };
         let (done_read, done_write) = std::io::pipe().expect("a lane's pipe");
         super::memory::collapse_heap();
         match fork_child("a lane") {
@@ -526,6 +532,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         zygote.absorb();
         reap_leaving(&mut leaving, &mut idle);
         let mut install_paused = false;
+        let mut oom_batch: Option<Option<u64>> = None;
         for round in 0..2 {
             if round == 1 {
                 install_paused = zygote.install(&mut || reap_leaving(&mut leaving, &mut idle));
@@ -549,8 +556,9 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 held_back = false;
                 if !zygote.claim(i) { break; }
                 idle.remove(&i);
+                let oom = *oom_batch.get_or_insert_with(oom_kills);
                 let kernel = zygote.fork_kernel(i);
-                if let Some(i) = fork(i, zygote.module_of(i), kernel, &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); }
+                if let Some(i) = fork(i, zygote.module_of(i), kernel, &failures[i], &mut lane_dirty[i], oom, &mut running, &mut watch[i]) { return Fork::Lane(i); }
             }
         }
         if install_paused && !idle.is_empty() && !held_back {
@@ -630,6 +638,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 continue;
             }
             let i = running.remove(&pid).expect("a lane process").lane;
+            lane_dirty[i] = true;
             zygote.lane_ended(i);
             watch[i].kill_kernel();
             let result = <ExitStatus as ExitStatusExt>::from_raw(status);
@@ -646,7 +655,10 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                     codes[i] = Some(code);
                 }
                 // The lane replays the module it claimed, without what it faulted in.
-                None => if let Some(i) = fork(i, zygote.module_of(i), zygote.fork_kernel(i), &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); },
+                None => {
+                    let oom = oom_kills();
+                    if let Some(i) = fork(i, zygote.module_of(i), zygote.fork_kernel(i), &failures[i], &mut lane_dirty[i], oom, &mut running, &mut watch[i]) { return Fork::Lane(i); }
+                }
             }
         }
     }

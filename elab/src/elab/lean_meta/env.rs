@@ -140,6 +140,11 @@ impl ExtNames {
     pub(super) fn name(&self, id: u16) -> &str {
         &self.names[id as usize]
     }
+
+    #[inline]
+    pub(super) fn len(&self) -> usize {
+        self.names.len()
+    }
 }
 
 /// Sorted `(ext_id, entries_array)` slice for one olean level of a build module.
@@ -328,6 +333,7 @@ fn compact_entries(ext_names: &mut ExtNames, raw: Ref<'static>) -> ModuleEntryPa
     // Stable sort + dedup keeps the first entry per extension name, matching `Images::index_entries`.
     entries.sort_by_key(|&(ext_id, _)| ext_id);
     entries.dedup_by_key(|&mut (ext_id, _)| ext_id);
+    entries.retain(|&(_, arr)| non_empty_array(arr));
     entries.into_boxed_slice()
 }
 
@@ -829,9 +835,9 @@ pub struct Exts {
     /// The imports of each module's environment, with its header.
     headers: FxHashMap<u32, Imported>,
     /// Immutable imported-module descriptors shared by headers with the same effective import flags.
-    imported_modules: FxHashMap<(Name, u8), Ref<'static>>,
+    imported_modules: crate::shared::LaneMap<(Name, u8), Ref<'static>>,
     /// The `ModuleData` of build modules, at the private level or the exported one.
-    build_data: FxHashMap<(u32, bool), State>,
+    build_data: crate::shared::LaneMap<(u32, bool), State>,
     /// The images found so far to declare an auxiliary declaration of the compiler (`extra_owner`), by the image's name.
     extra_owners: FxHashMap<NameKey, usize>,
     /// The images' IR regions by address (begin, end, image), for the image that holds a declaration (`extra_owner`).
@@ -1018,6 +1024,8 @@ pub struct Exts {
     pub(super) module_entries: crate::shared::LaneMap<ModuleId, [ModuleEntryPart; 3]>,
     /// Unmapped `Section::Entries` descriptors for installed build modules, read-only in forked lanes.
     pending_module_entries: crate::shared::LaneMap<ModuleId, PendingModuleEntries>,
+    /// Whether an installed build module may carry `Lean.regularInitAttr` entries in its entries or IR sections.
+    build_has_regular_init: crate::shared::LaneMap<ModuleId, bool>,
     /// Incremented whenever `module_entries` / `pending_module_entries` changes, to invalidate `project_ext_index`.
     entries_revision: usize,
     /// Per-view inverted index `ext_id -> [(ModuleId, non-empty array)]` for non-cold `module_entries`,
@@ -1132,6 +1140,9 @@ impl Exts {
 
     fn module_name(&self, id: ModuleId) -> std::rc::Rc<str> { self.module_names.names[id.0 as usize].clone() }
 
+    #[inline]
+    pub(super) fn in_lane_mode(&self) -> bool { self.lane_mode }
+
     pub(super) fn mapped_build_regions(&self) -> &[(usize, usize)] {
         &self.mapped_build_regions
     }
@@ -1140,8 +1151,11 @@ impl Exts {
         self.lane_mode = true;
         self.project_ext_index = None;
         self.ir_owners.layer_for_lane();
+        self.imported_modules.layer_for_lane();
+        self.build_data.layer_for_lane();
         self.module_entries.layer_for_lane();
         self.pending_module_entries.layer_for_lane();
+        self.build_has_regular_init.layer_for_lane();
         self.module_cold_entries.layer_for_lane();
         self.pending_module_cold_entries.layer_for_lane();
         self.module_entries_content.layer_for_lane();
@@ -1777,7 +1791,7 @@ struct ProjectExtIndex {
     project: crate::shared::Shared<Vec<(ModuleId, bool)>>,
     main_module: Option<ModuleId>,
     entries_revision: usize,
-    by_ext: FxHashMap<u16, Vec<(ModuleId, Ref<'static>)>>,
+    by_ext: Vec<Vec<(ModuleId, Ref<'static>)>>,
 }
 
 /// Where an imported module's data comes from: a dependency's image, or a module of the build.
@@ -1896,13 +1910,17 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
         by_native_module.insert(native, k);
         let flags = import_all as u8 | (exported as u8) << 1 | (meta as u8) << 2
             | (phases as u8) << 3 | (has_data as u8) << 5;
-        let e = *rt.host.exts.imported_modules.entry((native, flags)).or_insert_with(|| {
+        let e = if let Some(&e) = rt.host.exts.imported_modules.get(&(native, flags)) {
+            e
+        } else {
             let import = import_obj(name.clone().erase(), import_all, exported, meta);
             let mut e = Obj::ctor(0, [import], 2);
             e.set_scalar_field::<u8>(1, 0, phases as u8);
             e.set_scalar_field::<u8>(1, 1, has_data as u8);
-            e.persist()
-        });
+            let persisted = e.persist();
+            rt.host.exts.imported_modules.insert((native, flags), persisted);
+            persisted
+        };
         if import_all {
             all.push(e.to_owned());
         }
@@ -4920,18 +4938,20 @@ fn ensure_project_ext_index<C: Core>(rt: &mut Rt<H<C>>) {
     let project = rt.host.exts.project.clone();
     let main_module = rt.host.exts.main_module;
     let entries_revision = rt.host.exts.entries_revision;
-    let mut by_ext: FxHashMap<u16, Vec<(ModuleId, Ref<'static>)>> = FxHashMap::default();
+    let mut by_ext: Vec<Vec<(ModuleId, Ref<'static>)>> = vec![Vec::new(); rt.host.exts.ext_names.len()];
     for &(m, private) in project.iter() {
         if Some(m) == main_module {
             continue;
         }
         ensure_module_entries_by_id(rt, m);
+        let n_exts = rt.host.exts.ext_names.len();
+        if by_ext.len() < n_exts {
+            by_ext.resize_with(n_exts, Vec::new);
+        }
         let level = OLeanLevel::declaration(private) as usize;
         if let Some(parts) = rt.host.exts.module_entries.get(&m) {
             for &(ext_id, arr) in parts[level].iter() {
-                if non_empty_array(arr) {
-                    by_ext.entry(ext_id).or_default().push((m, arr));
-                }
+                by_ext[ext_id as usize].push((m, arr));
             }
         }
     }
@@ -4948,7 +4968,7 @@ fn collect_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> Vec<(Modul
             return Vec::new();
         };
         return rt.host.exts.project_ext_index.as_ref()
-            .and_then(|idx| idx.by_ext.get(&ext_id))
+            .and_then(|idx| idx.by_ext.get(ext_id as usize))
             .cloned()
             .unwrap_or_default();
     }
@@ -6029,7 +6049,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                             ensure_project_ext_index(rt);
                             let eid = ext_id.or_else(|| rt.host.exts.ext_names.get(&name));
                             let map = eid.and_then(|id| {
-                                rt.host.exts.project_ext_index.as_ref()?.by_ext.get(&id).map(|v| {
+                                rt.host.exts.project_ext_index.as_ref()?.by_ext.get(id as usize).map(|v| {
                                     v.iter().copied().collect::<FxHashMap<ModuleId, Ref<'static>>>()
                                 })
                             }).unwrap_or_default();
@@ -7189,8 +7209,8 @@ thread_local! {
     static ZYGOTE_ARENA: std::cell::RefCell<Option<Result<lean_rt::region::RegionArena, ()>>> = const { std::cell::RefCell::new(None) };
 }
 
-fn zygote_pack_append(file: &std::fs::File, offset: usize, len: usize, hash: &[u8; 32]) -> Option<lean_rt::region::Region> {
-    if std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return None; }
+pub(super) fn zygote_pack_append(file: &std::fs::File, offset: usize, len: usize, hash: &[u8; 32]) -> Option<lean_rt::region::Region> {
+    if !super::is_multi_module_build() || std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return None; }
     ZYGOTE_ARENA.with(|cell| {
         let mut slot = cell.borrow_mut();
         let arena = slot.get_or_insert_with(|| {
@@ -7455,6 +7475,7 @@ pub fn install_pending_module_entries<C: Core>(
     forget_record_entries(rt);
     rt.host.exts.module_entries.remove_own(&id);
     rt.host.exts.pending_module_entries.insert(id, pending_entries);
+    rt.host.exts.build_has_regular_init.insert(id, true);
     install_pending_cold(rt, id, pending_cold, has_cold_split);
     if let Some(pending) = pending_ir {
         install_pending_ir(rt, id, pending);
@@ -7508,19 +7529,73 @@ fn index_module_entries<C: Core>(
 ) {
     let parts = compact_module_entries_parts(&mut rt.host.exts.ext_names, root);
     let id = rt.host.exts.intern_module(module);
+    let init_ext_id = rt.host.exts.ext_names.get("Lean.regularInitAttr");
+    let init_in_entries = init_ext_id.is_some_and(|eid| {
+        parts.iter().any(|part| lookup_entry_part(part, eid).is_some())
+    });
     rt.host.exts.pending_module_entries.remove_own(&id);
     rt.host.exts.module_entries.insert(id, parts);
     install_pending_cold(rt, id, pending_cold, has_cold_split);
-    if let Some(pending) = pending_ir {
+    let init_in_ir = if let Some(pending) = pending_ir {
+        let has_ir_init = pending.exts.as_ref().is_none_or(|exts| exts.iter().any(|e| e == "Lean.regularInitAttr"));
         install_pending_ir(rt, id, pending);
+        has_ir_init
     } else if root.num_objs() >= 4 {
         let part = compact_entries(&mut rt.host.exts.ext_names, root.field(3));
+        let has_ir_init = rt.host.exts.ext_names.get("Lean.regularInitAttr")
+            .is_some_and(|eid| lookup_entry_part(&part, eid).is_some());
         if rt.host.exts.module_ir_entries.remove_own(&id).is_some() {
             rt.host.exts.ir_owners.remove_module(id);
             rt.host.exts.build_ir_cache.clear();
         }
         index_ir_decls_owners(rt, id, &part);
         rt.host.exts.module_ir_entries.insert(id, part);
+        has_ir_init
+    } else {
+        false
+    };
+    rt.host.exts.build_has_regular_init.insert(id, init_in_entries || init_in_ir);
+    if !rt.host.exts.lane_mode && super::is_multi_module_build() {
+        prepopulate_build_header_entries(rt, module);
+    }
+}
+
+/// Pre-populate immutable `imported_modules` and `build_data` descriptors in the zygote when a build module is
+/// installed, so forked lanes inherit them via `LaneMap` without per-lane allocations or CoW page faults.
+fn prepopulate_build_header_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str) {
+    use crate::modules::IrPhases;
+    let native = {
+        let names = &rt.elab().m.st_ref().names;
+        let mut n = Name::ANON;
+        for part in module.split('.') {
+            let Some(next) = names.find_str(n, part) else { return };
+            n = next;
+        }
+        n
+    };
+    let Some(is_module) = rt.elab().m.module_is_module(native) else { return };
+    let lean_name = super::syntax::lean_name_owned(&mut rt.host, native);
+    for import_all in [false, true] {
+        // Common effective import flags: `exported = true`, `meta = false`, `phases = IrPhases::All`, `has_data = true`.
+        let flags = (import_all as u8) | (1u8 << 1) | ((IrPhases::All as u8) << 3) | (1u8 << 5);
+        if rt.host.exts.imported_modules.get(&(native, flags)).is_none() {
+            let import = import_obj(lean_name.clone().erase(), import_all, true, false);
+            let mut e = Obj::ctor(0, [import], 2);
+            e.set_scalar_field::<u8>(1, 0, IrPhases::All as u8);
+            e.set_scalar_field::<u8>(1, 1, 1);
+            rt.host.exts.imported_modules.insert((native, flags), e.persist());
+        }
+    }
+    if !super::precompiled::is_precompiled(module) {
+        let empty = || empty_array().to_owned();
+        for private in [false, true] {
+            if rt.host.exts.build_data.get(&(native.0, private)).is_none() {
+                let mut root = Obj::ctor(0, [empty(), empty(), empty(), empty(), empty()], 1);
+                root.set_scalar_field::<u8>(5, 0, is_module as u8);
+                let d = State::of(module_data_external(rt, ModuleDataSource::Build(native), private, root.persist()));
+                rt.host.exts.build_data.insert((native.0, private), d);
+            }
+        }
     }
 }
 
@@ -9028,7 +9103,10 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
         let i = imported(rt, module)?;
         (i.header.clone(), i.srcs.clone())
     };
-    let waiting = |rt: &Rt<H<C>>, src: &Src| match src { Src::Image(i) => rt.host.pending_inits.contains_key(&(*i as usize)), Src::Build(_, _) => true };
+    let waiting = |rt: &Rt<H<C>>, src: &Src| match src {
+        Src::Image(i) => rt.host.pending_inits.contains_key(&(*i as usize)),
+        Src::Build(_, id) => rt.host.exts.build_has_regular_init.get(id).copied().unwrap_or(true),
+    };
     if !srcs.iter().any(|(src, _)| waiting(rt, src)) {
         return Ok(Ok(()));
     }

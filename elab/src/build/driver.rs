@@ -660,7 +660,6 @@ fn build_with(
         startup = crate::instr::count_with_workers();
         startup_cycles = crate::instr::cycles_with_workers();
         lane_out = lanes.root.join(index.to_string());
-        std::fs::create_dir_all(&lane_out).expect("create the lane's output directory");
         cx.out = lane_out.clone();
         recovery = Recovery::start();
         let track_lane_mem = std::env::var_os("LEAP_PROFILE_BUILD").is_some() || !matches!(inputs, super::Inputs::Plan { .. });
@@ -690,9 +689,9 @@ fn build_with(
         crate::instr::cycles_with_workers() - startup_cycles);
     // Stand-ins count among the project's own modules: the dependency board counts the set's. A module installed from
     // its artifact, by the zygote or here, is a unit of the build's trace: its importers' units wait for it.
-    let mut installed = held.present.clone();
+    let mut installed = if stripe.is_some() && lane.is_some() { Vec::new() } else { held.present.clone() };
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
-    let mut sequential = order.clone().into_iter();
+    let mut sequential = if stripe.is_some() && lane.is_some() { Vec::new() } else { order.clone() }.into_iter();
     // The module this process built last: a lane's process leaves what it learned under its name.
     let mut built_module: Option<String> = None;
     while let Some(k) = match (&stripe, &mut lane) { (Some(stripe), Some(lane)) => lane.next(stripe), _ => sequential.next() } {
@@ -1001,7 +1000,10 @@ fn build_with(
         line["elapsedMs"] = json!(wall_start.elapsed().as_millis() as u64);
         std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).expect("write status");
         status.flush().expect("flush status");
-        let imports: Vec<String> = project_imports().map(|j| format!("{}/{}", layout.names[j], if installed[j] { "restore" } else { "write" })).collect();
+        let imports: Vec<String> = project_imports().map(|j| {
+            let restored = installed.get(j).copied().unwrap_or_else(|| held.present[j]);
+            format!("{}/{}", layout.names[j], if restored { "restore" } else { "write" })
+        }).collect();
         let (main_start, kernel_cpu_start) = cpu_start;
         let (main_end, kernel_end) = (main_cpu_times(), crate::instr::background_cpu_times());
         let cycles_end = [crate::instr::cycles_with_threads() + crate::instr::tools_cycles(), crate::instr::background_cycles()];
@@ -1031,20 +1033,26 @@ fn build_with(
     }
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
-    let mut externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
     let externs_path = out.join("externs.json");
-    let skip_externs = stripe.is_some() && externs.as_array().is_some_and(|a| a.is_empty()) && externs_path.is_file();
-    if !skip_externs {
-        // A lane's processes report the externs their modules reached: the lane's are their union.
-        if stripe.is_some() && let Ok(text) = std::fs::read_to_string(&externs_path) {
-            let earlier: serde_json::Value = serde_json::from_str(&text).expect("a lane's externs.json");
-            let list = externs.as_array_mut().expect("the externs reached");
-            for e in earlier.as_array().expect("a lane's externs").iter() {
-                if !list.contains(e) { list.push(e.clone()); }
+    let externs_unchanged = recovery::in_lane()
+        && stripe.is_some()
+        && externs_path.is_file()
+        && crate::elab::lean_meta::externs_unchanged_since_fork::<crate::meta::Meta>();
+    if !externs_unchanged {
+        let mut externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
+        let skip_externs = stripe.is_some() && externs.as_array().is_some_and(|a| a.is_empty()) && externs_path.is_file();
+        if !skip_externs {
+            // A lane's processes report the externs their modules reached: the lane's are their union.
+            if stripe.is_some() && let Ok(text) = std::fs::read_to_string(&externs_path) {
+                let earlier: serde_json::Value = serde_json::from_str(&text).expect("a lane's externs.json");
+                let list = externs.as_array_mut().expect("the externs reached");
+                for e in earlier.as_array().expect("a lane's externs").iter() {
+                    if !list.contains(e) { list.push(e.clone()); }
+                }
             }
+            eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
+            std::fs::write(&externs_path, format!("{externs}\n")).expect("write externs.json");
         }
-        eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
-        std::fs::write(&externs_path, format!("{externs}\n")).expect("write externs.json");
     }
     let teardown = crate::instr::count_with_workers();
     if recovery::in_lane() && let (Some(path), Some(m)) = (super::census::file(), &built_module) {

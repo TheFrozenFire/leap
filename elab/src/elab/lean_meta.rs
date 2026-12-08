@@ -1611,7 +1611,7 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
     use std::os::unix::fs::FileExt;
     if std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return false; }
     // Only pack when building enough modules that lane forking amortizes the pack (skip native.sh, lakefile, 1-2 file builds).
-    if running_program() || BUILD_MODULES.with(|b| b.borrow().len() < 16) { return false; }
+    if !is_multi_module_build() { return false; }
     let toolchain = toolchain_set();
     let complete = toolchain.as_ref().is_some_and(|t| t.contains_key("LeapMeta"));
     let mut raw: Vec<([u8; 32], std::path::PathBuf, usize, usize)> = Vec::new();
@@ -2822,6 +2822,8 @@ thread_local! {
     /// How many images and mapped build regions this lane's process inherited from its zygote ([`note_inherited_images`]):
     /// a declaration in one of them is the zygote's object at the same address.
     static INHERITED: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    /// Number of entries in `rt.externs_reached` inherited from the zygote at fork time (`externs_reached` is append-only).
+    static INHERITED_EXTERNS: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
 }
 
 /// The ranges of the first `images` images' IR and the first `regions` mapped build regions, sorted: where an inherited
@@ -2941,6 +2943,14 @@ pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Lea
 pub fn note_inherited_images() {
     let Some(meta) = Meta::<crate::meta::Meta>::enter_alone() else { return };
     INHERITED.set((meta.rt.host.im.modules().len(), meta.rt.host.exts.mapped_build_regions().len()));
+    INHERITED_EXTERNS.set(meta.rt.externs_reached.len());
+}
+
+/// Whether no new externs have been added to `rt.externs_reached` since this lane forked from its zygote.
+pub fn externs_unchanged_since_fork<C: Core>() -> bool {
+    let inherited = INHERITED_EXTERNS.get();
+    if inherited == usize::MAX { return false; }
+    Meta::<C>::enter_alone().is_some_and(|meta| meta.rt.externs_reached.len() == inherited)
 }
 
 /// Load the process-independent learned function set `(encoded_name, computed)` persisted for `key`
@@ -3665,15 +3675,9 @@ pub(crate) fn install_module_entries<C: Core>(
     let pending_cold = pending_cold_of(artifact, cold_entries_immutable, cold_entries_exts);
     let pending_ir = pending_ir_of(artifact, ir_immutable, ir_exts, ir_decls);
     if pending_ir.is_some() {
-        let (offset, len, mut content) = artifact.place(crate::artifact::Section::Entries)
+        let (offset, len, entries_hash) = artifact.place(crate::artifact::Section::Entries)
             .map_err(|e| format!("{module}: {e}"))?;
-        let pending_entries = env::PendingModuleEntries {
-            path: artifact.path.clone(),
-            offset,
-            len,
-            hash: content,
-            immutable: entries_immutable,
-        };
+        let mut content = entries_hash;
         if pending_cold.is_some() || pending_ir.is_some() {
             let mut h = blake3::Hasher::new();
             h.update(&content);
@@ -3685,6 +3689,23 @@ pub(crate) fn install_module_entries<C: Core>(
             }
             content = *h.finalize().as_bytes();
         }
+        // In a multi-module build zygote, pack immutable `Section::Entries` directly into the single shared
+        // `ZygotePack` VMA and index it once so forked lanes inherit it without per-lane open/mmap/index churn.
+        if !meta.rt.host.exts.in_lane_mode()
+            && is_multi_module_build()
+            && entries_immutable != Some(false)
+            && let Some(region) = env::zygote_pack_append(&artifact.file, offset, len, &entries_hash)
+        {
+            env::install_module_entries(&mut meta.rt, module, region, content, true, pending_cold, has_cold_split, pending_ir);
+            return Ok(());
+        }
+        let pending_entries = env::PendingModuleEntries {
+            path: artifact.path.clone(),
+            offset,
+            len,
+            hash: entries_hash,
+            immutable: entries_immutable,
+        };
         env::install_pending_module_entries(&mut meta.rt, module, pending_entries, content, pending_cold, has_cold_split, pending_ir);
         return Ok(());
     }
@@ -3997,6 +4018,11 @@ pub fn set_running_program() {
 }
 
 /// Whether this process runs a program (`--run-main`): its Lean code runs outside any native frame.
+/// Whether this process is running a multi-module build large enough to amortize packed read-only VMA arenas.
+pub(crate) fn is_multi_module_build() -> bool {
+    !running_program() && BUILD_MODULES.with(|b| b.borrow().len() >= 16)
+}
+
 pub(super) fn running_program() -> bool {
     RUNNING_PROGRAM.get()
 }

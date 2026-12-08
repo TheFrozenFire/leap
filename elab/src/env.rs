@@ -518,24 +518,56 @@ pub(crate) struct Walk {
     steps: std::rc::Rc<[(Name, u32, u32)]>,
 }
 
-struct MappedSlice {
-    mmap: memmap2::Mmap,
-    prefix: usize,
-    len: usize,
+const ZYGOTE_CONST_BASE: usize = 0x5c00_0000_0000;
+const ZYGOTE_CONST_CAP: usize = 16 << 30;
+
+fn zygote_const_append(file: &std::fs::File, offset: usize, len: usize) -> Option<&'static [u8]> {
+    if crate::build::recovery::in_lane()
+        || !crate::elab::lean_meta::is_multi_module_build()
+        || std::env::var_os("LEAP_NO_REGION_PACK").is_some()
+    {
+        return None;
+    }
+    static ARENA: OnceLock<std::sync::Mutex<Result<lean_rt::region::RegionArena, ()>>> = OnceLock::new();
+    let mu = ARENA.get_or_init(|| {
+        let dir = crate::elab::lean_meta::cache_dir().join("region-packs");
+        std::sync::Mutex::new(lean_rt::region::RegionArena::open_bytes(&dir, ZYGOTE_CONST_BASE, ZYGOTE_CONST_CAP).map_err(|_| ()))
+    });
+    let mut guard = mu.lock().ok()?;
+    let Ok(arena) = guard.as_mut() else { return None };
+    arena.append_bytes(file, offset, len).ok().flatten()
+}
+
+enum MappedSlice {
+    Mmap { mmap: memmap2::Mmap, prefix: usize, len: usize },
+    Arena(&'static [u8]),
 }
 
 impl MappedSlice {
     #[inline]
     fn data(&self) -> &[u8] {
-        &self.mmap[self.prefix..self.prefix + self.len]
+        match self {
+            Self::Mmap { mmap, prefix, len } => &mmap[*prefix..*prefix + *len],
+            Self::Arena(bytes) => bytes,
+        }
+    }
+
+    fn release_pages(&self) {
+        match self {
+            Self::Mmap { mmap, .. } => { let _ = crate::expr::release_mmap_pages(mmap); }
+            Self::Arena(bytes) => lean_rt::region::release_arena_slice(bytes),
+        }
     }
 }
 
 fn map_const_slice(file: &std::fs::File, offset: usize, len: usize) -> std::io::Result<MappedSlice> {
     assert!(len > 0, "empty constants section");
+    if let Some(bytes) = zygote_const_append(file, offset, len) {
+        return Ok(MappedSlice::Arena(bytes));
+    }
     let (mmap, prefix) = crate::artifact::map_immutable_range(file, offset, len)?;
     let _ = mmap.advise(memmap2::Advice::Random);
-    Ok(MappedSlice { mmap, prefix, len })
+    Ok(MappedSlice::Mmap { mmap, prefix, len })
 }
 
 enum MappedBacking {
@@ -631,7 +663,7 @@ impl MappedModule {
             MappedBacking::Deferred { slice, .. } => slice.get(),
         };
         if let Some(s) = slice {
-            let _ = crate::expr::release_mmap_pages(&s.mmap);
+            s.release_pages();
         }
     }
 

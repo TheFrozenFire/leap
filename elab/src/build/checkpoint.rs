@@ -403,6 +403,8 @@ pub(super) struct Zygote<'a> {
     reported: Vec<bool>,
     /// Modules whose checkpoint came from outside this run's lanes (pre-existing checkpoint or user cache) and must be verified.
     needs_verify: Vec<bool>,
+    /// Whether `info` has received installs since the last `prepare_for_fork`.
+    info_dirty: bool,
 }
 
 impl<'a> Zygote<'a> {
@@ -425,7 +427,7 @@ impl<'a> Zygote<'a> {
             simp_restages: 0, last_simp_file: None, inst_restages: 0, last_inst_file: None, installed_count: 0,
             learned: Default::default(), persisted_learned: Default::default(), cache,
             uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), lane_module: vec![None; lanes.count],
-            ended: Vec::new(), absorbed_directory: false, uncached_count: 0, install_stamp: (u64::MAX, 0), progress, reported: vec![false; n], needs_verify };
+            ended: Vec::new(), absorbed_directory: false, uncached_count: 0, install_stamp: (u64::MAX, 0), progress, reported: vec![false; n], needs_verify, info_dirty: true };
         zygote.restage_inst();
         zygote
     }
@@ -437,6 +439,7 @@ impl<'a> Zygote<'a> {
             cx: _, layout: _, stripe, lane, held: _, settled, trace, kernels: _, root, restages: _,
             simp_restages: _, last_simp_file, inst_restages: _, last_inst_file, installed_count: _, learned, persisted_learned, parser_reports, cache: _,
             lane_module, ended, absorbed_directory: _, uncached_count: _, install_stamp: _, uncached, published, progress, reported, needs_verify,
+            info_dirty: _,
         } = self;
         drop(trace);
         drop(progress);
@@ -552,20 +555,30 @@ impl<'a> Zygote<'a> {
             return false;
         }
         let n = self.layout.names.len();
-        let mut needed = vec![false; n];
-        // A module to build needs its imports, and so does each import it needs: with the user's cache, a module is one
-        // to build once the cache lacks it (`publish_cached`), and one not keyed yet waits.
-        for d in (self.layout.deps..n).rev() {
-            let to_build = !self.lane.is_published(d) && (self.cache.is_none() || self.uncached[d]);
-            if self.lane.selected[d] && (needed[d] || to_build) {
-                for &j in &self.lane.imports[d] { needed[j] = true; }
-            }
-        }
+        // Lazily compute the full transitive `needed` bitmap only if a candidate module has no direct unpublished dependent.
+        let mut needed_full: Option<Vec<bool>> = None;
+        let has_cache = self.cache.is_some();
         let installed_before = self.installed_count;
         let mut installed = false;
         let mut paused = false;
         for k in self.layout.deps..n {
-            if !needed[k] || self.settled[k] || !self.lane.is_published(k) { continue; }
+            if self.settled[k] || !self.lane.is_published(k) { continue; }
+            let directly_needed = self.lane.importers[k].iter().any(|&d| {
+                self.lane.selected[d] && !self.lane.is_published(d) && (!has_cache || self.uncached[d])
+            });
+            if !directly_needed {
+                let needed = needed_full.get_or_insert_with(|| {
+                    let mut needed = vec![false; n];
+                    for d in (self.layout.deps..n).rev() {
+                        let to_build = !self.lane.is_published(d) && (!has_cache || self.uncached[d]);
+                        if self.lane.selected[d] && (needed[d] || to_build) {
+                            for &j in &self.lane.imports[d] { needed[j] = true; }
+                        }
+                    }
+                    needed
+                });
+                if !needed[k] { continue; }
+            }
             // An import still to be built decides whether this module's checkpoint is this build's once it is.
             if self.lane.imports[k].iter().any(|&j| !self.settled[j]) { continue; }
             let row = self.stripe.load(k, false).expect("a published module's checkpoint");
@@ -588,6 +601,7 @@ impl<'a> Zygote<'a> {
                 std::io::Write::write_all(&mut self.trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
                 installed = true;
                 self.installed_count += 1;
+                self.info_dirty = true;
             }
             self.settled[k] = true;
             if install == Install::Installed && (leaving_reaped() || self.a_lane_finished()) {
@@ -607,7 +621,10 @@ impl<'a> Zygote<'a> {
                 restaged_heap |= self.restage_inst();
             }
         }
-        self.cx.e.m.info.prepare_for_fork(&self.cx.e.m.st.names);
+        if self.info_dirty {
+            self.cx.e.m.info.prepare_for_fork(&self.cx.e.m.st.names);
+            self.info_dirty = false;
+        }
         if installed && self.installed_count / 200 > installed_before / 200 {
             crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
             self.cx.e.m.env.release_mapped_pages();
@@ -867,21 +884,26 @@ impl<'a> Zygote<'a> {
     /// of the modules whose processes ended since ([`Zygote::lane_ended`]). The lanes' shared state is then ready for
     /// the next fork.
     pub(super) fn absorb(&mut self) {
-        let dir = self.stripe.learned_dir();
-        let files: Vec<PathBuf> = if self.absorbed_directory {
-            std::mem::take(&mut self.ended).into_iter()
-                .flat_map(|k| ["bin", "parsers"].map(|x| dir.join(format!("{}.{x}", self.layout.names[k]))))
-                .filter(|p| p.is_file()).collect()
-        } else {
-            self.absorbed_directory = true;
-            self.ended.clear();
-            fs::read_dir(&dir).map_or_else(|_| Vec::new(), |files| files.map(|f| f.expect("a learned file").path()).collect())
-        };
-        if self.remaining_unpublished() > 1 {
-            self.absorb_learned(&files);
-            self.absorb_parser_reports(&files);
+        if !self.absorbed_directory || !self.ended.is_empty() {
+            let dir = self.stripe.learned_dir();
+            let files: Vec<PathBuf> = if self.absorbed_directory {
+                std::mem::take(&mut self.ended).into_iter()
+                    .flat_map(|k| ["bin", "parsers"].map(|x| dir.join(format!("{}.{x}", self.layout.names[k]))))
+                    .filter(|p| p.is_file()).collect()
+            } else {
+                self.absorbed_directory = true;
+                self.ended.clear();
+                fs::read_dir(&dir).map_or_else(|_| Vec::new(), |files| files.map(|f| f.expect("a learned file").path()).collect())
+            };
+            if !files.is_empty() && self.remaining_unpublished() > 1 {
+                self.absorb_learned(&files);
+                self.absorb_parser_reports(&files);
+            }
         }
-        self.cx.e.m.info.prepare_for_fork(&self.cx.e.m.st.names);
+        if self.info_dirty {
+            self.cx.e.m.info.prepare_for_fork(&self.cx.e.m.st.names);
+            self.info_dirty = false;
+        }
     }
 
     /// Lane `lane`'s process ended: what it learned about its module, [`Zygote::absorb`] takes.
