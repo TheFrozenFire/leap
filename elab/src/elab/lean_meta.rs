@@ -2299,6 +2299,9 @@ impl<C: Core> Meta<C> {
         if !core {
             return go(self);
         }
+        if !crate::instr::enabled() {
+            return go(self);
+        }
         let t = crate::instr::count();
         self.rt.host.core_depth += 1;
         let r = go(self);
@@ -4888,11 +4891,15 @@ impl<C: Core> Elab<C> {
         };
         let mut kept_trees: Vec<crate::elab::info_tree::LeanTree> = Vec::new();
         let result = (|| {
-            let (start, started) = (crate::instr::count(), std::time::Instant::now());
+            let prof_linters = meta.rt.profile.is_some() || meta.rt.categories.is_some();
+            let timing = prof_linters.then(|| (crate::instr::count(), std::time::Instant::now()));
             let converted = info::convert(&mut meta.rt, &trees, &holes);
-            let (converted_at, converted_time) = (crate::instr::count(), std::time::Instant::now());
-            meta.rt.host.linter_instructions[0] += converted_at - start;
-            meta.rt.host.linter_time[0] += converted_time - started;
+            let converted_timing = timing.map(|(start, started)| {
+                let (at, now) = (crate::instr::count(), std::time::Instant::now());
+                meta.rt.host.linter_instructions[0] += at - start;
+                meta.rt.host.linter_time[0] += now - started;
+                (at, now)
+            });
             let el = meta.rt.elab();
             (el.info.trees, el.info.assignment) = (trees, holes);
             let trees = converted.map_err(|Trap(t)| format!("linter info trees: {t}"))?;
@@ -4902,8 +4909,10 @@ impl<C: Core> Elab<C> {
             let outer = meta.rt.elab().begin_lint_realized();
             let r = meta.run_lean_command(stx.clone(), |rt, spec| lean_rt::calls::run_frontend_linters(rt, spec, stx, array, lean_rt::typed::Erased));
             meta.rt.elab().end_lint_realized(outer);
-            meta.rt.host.linter_instructions[1] += crate::instr::count() - converted_at;
-            meta.rt.host.linter_time[1] += converted_time.elapsed();
+            if let Some((converted_at, converted_time)) = converted_timing {
+                meta.rt.host.linter_instructions[1] += crate::instr::count() - converted_at;
+                meta.rt.host.linter_time[1] += converted_time.elapsed();
+            }
             r
         })();
         drop(meta);

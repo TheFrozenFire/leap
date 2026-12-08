@@ -433,9 +433,11 @@ pub(crate) fn in_lane() -> bool { IN_LANE.load(std::sync::atomic::Ordering::Rela
 /// first unit.
 pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote: &mut super::checkpoint::Zygote) -> Fork {
     let main = std::process::id();
-    let unit = serde_json::json!({"unit": "startup", "module": null, "stage": "startup", "instructions": startup.0,
-        "cycles": startup.1, "after": [], "resource": null});
-    fs::write(lanes.root.join("startup.jsonl"), format!("{unit}\n")).expect("write the lanes' startup unit");
+    if crate::instr::enabled() {
+        let unit = serde_json::json!({"unit": "startup", "module": null, "stage": "startup", "instructions": startup.0,
+            "cycles": startup.1, "after": [], "resource": null});
+        fs::write(lanes.root.join("startup.jsonl"), format!("{unit}\n")).expect("write the lanes' startup unit");
+    }
     let mut recorder = super::memory::Recorder::new(out, false);
     let works: Vec<PathBuf> = (0..lanes.count).map(|i| {
         let work = lanes.root.join(format!(".recovery-{i}"));
@@ -822,7 +824,7 @@ mod lanes {
                 if !target.exists() { let _ = fs::hard_link(e.path(), &target); }
             }
         }
-        merge_traces(&root, out, lanes);
+        if crate::instr::enabled() { merge_traces(&root, out, lanes); }
         code
     }
 

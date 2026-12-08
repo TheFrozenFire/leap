@@ -65,7 +65,7 @@ pub(super) struct Stages {
 /// striped build, the instructions each restored module cost to install. A sequential build runs elaboration,
 /// compilation and writing on its main thread and checks on its one kernel worker, the units' serial resources.
 struct Trace {
-    file: std::fs::File,
+    file: Option<std::fs::File>,
     striped: bool,
 }
 
@@ -73,9 +73,12 @@ impl Trace {
     /// A lane is a process per module: each of its processes, a replay after a fault included, appends its units to
     /// the lane's. A sequential replay builds every module again.
     fn start(out: &Path, striped: bool, startup: u64, startup_cycles: u64) -> Self {
+        if !crate::instr::enabled() {
+            return Trace { file: None, striped };
+        }
         let file = std::fs::File::options().create(true).write(true).append(striped).truncate(!striped)
             .open(out.join("trace.jsonl")).expect("trace.jsonl");
-        let mut trace = Trace { file, striped };
+        let mut trace = Trace { file: Some(file), striped };
         let mut unit = json!({"unit": "startup", "module": null, "stage": "startup", "instructions": startup, "cycles": startup_cycles,
             "after": [], "resource": null});
         if striped { unit["perModule"] = json!(true); }
@@ -85,12 +88,14 @@ impl Trace {
 
     /// A module this process restored from its artifact: published by another, so it waits for nothing here.
     fn restore(&mut self, module: &str, instructions: u64, cycles: u64) {
+        if self.file.is_none() { return; }
         self.write(&json!({"unit": format!("{module}/restore"), "module": module, "stage": "restore", "instructions": instructions,
             "cycles": cycles, "after": [], "resource": null}));
     }
 
     fn write(&mut self, unit: &serde_json::Value) {
-        std::io::Write::write_all(&mut self.file, format!("{unit}\n").as_bytes()).expect("write trace");
+        let Some(file) = &mut self.file else { return };
+        std::io::Write::write_all(file, format!("{unit}\n").as_bytes()).expect("write trace");
     }
 
     /// The units of `module` from its status row's `instructions` and its kernel worker's: elaboration is the rest of
@@ -100,6 +105,7 @@ impl Trace {
     /// their instructions. Its `cycles` are counted the same way: `cycles` is the build thread's and the kernel worker's.
     fn module(&mut self, module: &str, imports: &[String], instructions: &serde_json::Value, kernel: u64, main_cpu: [u64; 2],
               kernel_cpu: [u64; 2], cycles: [u64; 2]) {
+        if self.file.is_none() { return; }
         let get = |key: &str| instructions[key].as_u64().unwrap_or(0);
         let (compile, write) = (get("compile"), get("write"));
         let elaborate = get("total").saturating_sub(kernel + compile + write + get("compare"));
@@ -217,6 +223,12 @@ fn build_with(
     let kernel_start = crate::instr::count_with_workers();
     // A probe checks too: Lean code that catches the kernel's refusal of a declaration takes another path. A lanes
     // build's worker is the zygote's, which forks one for each of the lanes' processes.
+    if matches!(inputs, super::Inputs::Plan { .. })
+        && std::env::var_os("LEAP_PROFILE_BUILD").is_none()
+        && std::env::var_os("LEAP_PROFILE_META").is_none()
+    {
+        crate::instr::disable();
+    }
     let kernel_worker = crate::kernel::worker::BuildKernel::start();
     if let Err(e) = &kernel_worker { eprintln!("kernel check: {e}"); }
     let dependency_start = crate::instr::count_with_workers();

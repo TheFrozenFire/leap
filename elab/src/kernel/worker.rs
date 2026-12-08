@@ -433,6 +433,9 @@ impl BuildKernel {
         let parent = unsafe { libc::getpid() };
         let mut command = Command::new(exe);
         command.arg0(std::fs::canonicalize(exe).map_err(|e| e.to_string())?).arg("kernel-worker").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(worker_stderr());
+        if !crate::instr::enabled() {
+            command.env("LEAP_NO_INSTR", "1");
+        }
         // The child stays in the caller's cgroup and cannot outlive the thread that owns its pipe.
         unsafe { command.pre_exec(move || {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 { return Err(std::io::Error::last_os_error()) }
@@ -1725,6 +1728,7 @@ impl EndpointId {
     /// The user and system CPU time of the endpoint's threads, in nanoseconds: its requests thread and its checking
     /// threads, over every client its slot served.
     pub fn cpu_times(&self) -> [u64; 2] {
+        if !crate::instr::enabled() { return [0; 2]; }
         let name = endpoint_name(self.slot);
         // `USER_HZ`, in which `/proc` counts CPU time: 100 on Linux.
         const TICK: u64 = 10_000_000;
@@ -2712,6 +2716,9 @@ fn reset_request_terms(kernel: &mut Kernel, store: &mut Store) {
 }
 
 pub fn serve() {
+    if std::env::var_os("LEAP_NO_INSTR").is_some() {
+        crate::instr::disable();
+    }
     // The base runs on a thread of its own, which carries its endpoint's name (the process's main thread names the
     // process): the first slot's.
     let result = starter().and_then(|()| std::thread::Builder::new().name(endpoint_name(0)).stack_size(crate::stack::STACK_BYTES)
